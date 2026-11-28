@@ -81,6 +81,14 @@ struct ImportedMaterial {
     std::string name;
     Vec3 base_color{1.0f, 1.0f, 1.0f};
     float alpha = 1.0f; // not drawn yet
+    // glTF's alphaMode MASK or BLEND (the base colour map's alpha says
+    // where the surface is), MASK's alphaCutoff (0.5 when left out; BLEND
+    // has none) and doubleSided. Importers of the file decide what to
+    // make of them (the editor: hair cards, by the material's name).
+    bool cut_out = false;
+    bool blended = false;
+    float alpha_cutoff = 0.5f;
+    bool two_sided = false;
     float roughness = 1.0f;
     float metallic = 1.0f;
     Vec3 emissive{};

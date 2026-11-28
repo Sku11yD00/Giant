@@ -282,6 +282,30 @@ GIANT_TEST("geometry: glTF texture coordinates and tangents are read, or tangent
     }
 }
 
+GIANT_TEST("geometry: a material's alpha mode, cutoff and sides are read") {
+    const ImportResult plain = import_gltf_memory(two_material_quad("n.png"));
+    GIANT_CHECK(plain.ok() && plain.materials.size() == 2);
+    for (const ImportedMaterial& m : plain.materials) {
+        GIANT_CHECK(!m.cut_out && !m.blended && !m.two_sided && m.alpha_cutoff == 0.5f);
+    }
+    const auto paint = [](const std::string& json) {
+        const ImportResult r = import_gltf_memory(two_material_quad("n.png", "PNGDATA1", json));
+        GIANT_CHECK(r.ok() && r.materials.size() == 2);
+        for (const ImportedMaterial& m : r.materials) {
+            if (m.name == "p") return m;
+        }
+        return ImportedMaterial{};
+    };
+    const ImportedMaterial mask = paint(R"({"name":"p","alphaMode":"MASK","alphaCutoff":0.25,"doubleSided":true})");
+    GIANT_CHECK(mask.cut_out && !mask.blended && mask.two_sided && mask.alpha_cutoff == 0.25f);
+    const ImportedMaterial unset = paint(R"({"name":"p","alphaMode":"MASK"})");
+    GIANT_CHECK(unset.cut_out && unset.alpha_cutoff == 0.5f && !unset.two_sided);
+    const ImportedMaterial blend = paint(R"({"name":"p","alphaMode":"BLEND","alphaCutoff":0.9})");
+    GIANT_CHECK(blend.cut_out && blend.blended && blend.alpha_cutoff == 0.5f);
+    const ImportedMaterial wild = paint(R"({"name":"p","alphaMode":"MASK","alphaCutoff":7})");
+    GIANT_CHECK(wild.cut_out && wild.alpha_cutoff == 1.0f);
+}
+
 GIANT_TEST("geometry: each triangle's material is kept, and a mesh comes apart by it") {
     const ImportResult r = import_gltf_memory(two_material_quad("n.png"));
     GIANT_CHECK(r.ok() && r.materials.size() == 2 && r.triangle_materials.size() == r.mesh.indices.size() / 3);

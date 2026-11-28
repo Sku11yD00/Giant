@@ -53,8 +53,25 @@ std::string image_path(const geometry::ImportedImage& image, const std::string& 
     return path;
 }
 
+// A material named as hair on cards (or the lashes, brows and beards made
+// the same way): "hair", "lash", "brow" or "beard" in its name, in any case.
+bool named_as_hair(std::string_view name) {
+    std::string lower(name);
+    for (char& c : lower) {
+        if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+    }
+    for (const char* word : {"hair", "lash", "brow", "beard"}) {
+        if (lower.find(word) != std::string::npos) return true;
+    }
+    return false;
+}
+
+// `part`: one part of a mesh drawn in parts, which may come in as hair
+// cards (a cut-out or blended material with a base colour map, named as
+// hair: lit as hair, from both sides, cut out at the file's cutoff or,
+// blended, at 0.4).
 world::Material file_material(const geometry::ImportedMaterial& m, const std::string& mesh_path, bool maps,
-                              std::vector<std::string>& warnings) {
+                              std::vector<std::string>& warnings, bool part = false) {
     world::Material out;
     out.base_color = m.base_color;
     out.roughness = m.roughness;
@@ -71,6 +88,18 @@ world::Material file_material(const geometry::ImportedMaterial& m, const std::st
     if (m.names_roughness_metal && out.maps.roughness_metal.empty() && out.metallic > 0.0f) {
         out.metallic = 0.0f;
         warnings.push_back("\"" + m.name + "\"'s metallic-roughness map was left out, so it is drawn as a non-metal");
+    }
+    if (m.cut_out) {
+        if (part && !out.maps.base_color.empty() && named_as_hair(m.name)) {
+            out.hair_cards = world::HairCardLook{};
+            out.two_sided = true;
+            out.alpha_cutoff = m.blended ? 0.4f : std::clamp(m.alpha_cutoff, 0.05f, 0.95f);
+            out.metallic = 0.0f;
+        } else {
+            warnings.push_back("\"" + m.name + "\" is a cut-out or blended material: drawn solid unless the entity or its "
+                               "part is given an alpha_cutoff (a part named as hair, lashes, brows or a beard, with a "
+                               "base colour map, comes in as hair cards by itself)");
+        }
     }
     return out;
 }
@@ -263,7 +292,7 @@ MeshLibrary::Loaded MeshLibrary::import(const std::string& path, Mesh* replace) 
                 // (Told of by the part's name, which is what its look is given by.)
                 geometry::ImportedMaterial m = imported.materials[sources[p].material];
                 m.name = part.name;
-                part.material = file_material(m, path, true, mesh->warnings);
+                part.material = file_material(m, path, true, mesh->warnings, true);
             }
         }
         // Entities given the file take its biggest part's look for their own fields.

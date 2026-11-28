@@ -2389,6 +2389,21 @@ light yet), cards cast the shadows their cut-outs do (no softening for
 thin hair), and flat cards want bent normals or a normal map, as any
 highlight does.
 
+A character file's hairstyle comes in as hair cards by itself. The glTF
+importer keeps each material's `alphaMode`, `alphaCutoff` and
+`doubleSided` (`geometry::ImportedMaterial`), and the mesh library
+(`file_material`) makes a part's look hair cards when its material is a
+cut-out or blended one with a base colour map and is named as hair
+("hair", "lash", "brow" or "beard" in its name, any case): the default
+look, two sides, cut out at the file's cutoff (0.4 when blended; nothing
+is blended here). Such a part draws with its own sides and cut-out, not
+the entity's, and a look the entity gives it (`parts`) starts from
+them. `import_mesh` says which parts came in so. The first part (most
+triangles) is the entity's own look and is never made hair cards, and
+other cut-out materials still draw solid, with a warning, unless given
+an `alpha_cutoff`. The hair is a part of the skinned mesh, so it follows
+the head's joints as the rest of the character does; it is not simulated.
+
 Skin in worlds and the editor (C4c). `world::Material::skin`
 (`world::SkinLook`, optional: none is not skin) is saved with entity, kit
 piece and scatter item materials as a `skin` object (its numbers all written, the

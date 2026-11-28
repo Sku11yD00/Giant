@@ -51,8 +51,12 @@ inline std::vector<u8> make_glb(std::string json, std::vector<u8> bin) {
 // "rust": base colour factor (0.5, 0.25, 1), roughness 0.3, metallic 0.7,
 // emissive (1, 0.5, 0) at strength 4, base colour image in the buffer
 // (`png`, image/png), normal image `normal_uri` (a file beside), and
-// occlusion image as a data URI ("ABC").
-inline std::vector<u8> two_material_quad(const std::string& normal_uri, const std::string& png = "PNGDATA1") {
+// occlusion image as a data URI ("ABC"). `paint`: another material in
+// "paint"'s place (its JSON).
+inline std::vector<u8> two_material_quad(
+    const std::string& normal_uri, const std::string& png = "PNGDATA1",
+    const std::string& paint =
+        R"({"name":"paint","pbrMetallicRoughness":{"metallicRoughnessTexture":{"index":0,"texCoord":1}}})") {
     std::vector<u8> bin;
     append(bin, std::vector<float>{0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0});
     append(bin, std::vector<float>{0, 1, 1, 1, 1, 0, 0, 0});
@@ -64,7 +68,7 @@ inline std::vector<u8> two_material_quad(const std::string& normal_uri, const st
         R"("scene":0,"scenes":[{"nodes":[0]}],"nodes":[{"mesh":0}],)"
         R"("meshes":[{"primitives":[{"attributes":{"POSITION":0,"TEXCOORD_0":1},"indices":2,"material":0},)"
         R"({"attributes":{"POSITION":0,"TEXCOORD_0":1},"indices":3,"material":1}]}],)"
-        R"("materials":[{"name":"paint","pbrMetallicRoughness":{"metallicRoughnessTexture":{"index":0,"texCoord":1}}},)"
+        R"("materials":[)" + paint + R"(,)"
         R"({"name":"rust","pbrMetallicRoughness":{"baseColorFactor":[0.5,0.25,1,1],"roughnessFactor":0.3,)"
         R"("metallicFactor":0.7,"baseColorTexture":{"index":0}},"normalTexture":{"index":1},)"
         R"("occlusionTexture":{"index":2},"emissiveFactor":[1,0.5,0],)"

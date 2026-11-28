@@ -205,7 +205,11 @@ Json mesh_json(const MeshLibrary::Mesh& m) {
               {"warnings", m.warnings}};
     if (!m.parts.empty()) {
         Json parts = Json::array();
-        for (const MeshLibrary::Part& part : m.parts) parts.push_back({{"name", part.name}, {"triangles", part.triangles}});
+        for (const MeshLibrary::Part& part : m.parts) {
+            Json p = {{"name", part.name}, {"triangles", part.triangles}};
+            if (part.material && part.material->hair_cards) p["hair_cards"] = true; // it came in as hair cards
+            parts.push_back(std::move(p));
+        }
         j["parts"] = std::move(parts);
     }
     if (m.material) {
@@ -550,11 +554,14 @@ std::string apply_parts(const Json& parts, Entity& e, EditorState& state) {
             look = had->material;
         } else {
             // As it draws without a look of its own: the file's, under the entity's surface settings.
+            // (Hair cards from the file keep their own sides and cut-out.)
             if (file->parts[index].material) look = *file->parts[index].material;
-            look.two_sided = e.material.two_sided;
-            look.translucency = e.material.translucency;
-            look.alpha_cutoff = e.material.alpha_cutoff;
-            look.canopy = e.material.canopy;
+            if (!look.hair_cards) {
+                look.two_sided = e.material.two_sided;
+                look.translucency = e.material.translucency;
+                look.alpha_cutoff = e.material.alpha_cutoff;
+                look.canopy = e.material.canopy;
+            }
         }
         if (given.contains("base_color")) look.base_color = vec3_from(given["base_color"]);
         if (given.contains("roughness")) look.roughness = given["roughness"].get<float>();

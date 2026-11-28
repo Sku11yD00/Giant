@@ -395,7 +395,10 @@ void emit(world::Shape shape, const std::string& mesh_path, const world::Transfo
             } else if (own_look != nullptr) {
                 i.material = material_index(*own_look, out, file->has_uvs, false, &m);
             } else {
-                i.material = material_index(part.material ? *part.material : plain, out, file->has_uvs, false, &m, &m);
+                // (A part that came in as hair cards has its own sides and cut-out.)
+                const bool cards = part.material && part.material->hair_cards;
+                i.material = material_index(part.material ? *part.material : plain, out, file->has_uvs, false, &m,
+                                            cards ? nullptr : &m);
             }
             cell.instances.push_back(i);
         }

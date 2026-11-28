@@ -991,6 +991,105 @@ GIANT_TEST("textures: set_entity takes maps, refuses missing files, and get_text
     GIANT_CHECK(run("reload_textures", Json::object()).ok);
 }
 
+GIANT_TEST("textures: a character file's hair comes in as hair cards: a cut-out part named as hair, drawn two-sided "
+           "and cut out whatever the entity's surface") {
+    const std::filesystem::path dir = fresh_dir("giant_gltf_hair");
+    std::vector<u8> rgba(16 * 16 * 4, 200);
+    const std::string png = encode_png_rgba(16, 16, rgba);
+    const auto write = [&](const char* name, const std::string& material) {
+        const std::vector<u8> glb = geometry::testing::two_material_quad("n.png", png, material);
+        std::ofstream(dir / name, std::ios::binary)
+            .write(reinterpret_cast<const char*>(glb.data()), static_cast<std::streamsize>(glb.size()));
+        return (dir / name).generic_string();
+    };
+    const std::string head = write(
+        "head.glb", R"({"name":"Hair_Cards","alphaMode":"MASK","alphaCutoff":0.3,"doubleSided":true,)"
+                    R"("pbrMetallicRoughness":{"baseColorTexture":{"index":0},"roughnessFactor":0.4,"metallicFactor":0.5}})");
+    // Blended lashes: cut out at 0.4. A cut-out fence, and hair with no map: not hair cards, and said so.
+    const std::string lashes = write("lashes.glb", R"({"name":"EyeLashes","alphaMode":"BLEND",)"
+                                                   R"("pbrMetallicRoughness":{"baseColorTexture":{"index":0}}})");
+    const std::string fence = write("fence.glb", R"({"name":"fence","alphaMode":"MASK",)"
+                                                 R"("pbrMetallicRoughness":{"baseColorTexture":{"index":0}}})");
+    const std::string bald = write("bald.glb", R"({"name":"hair","alphaMode":"MASK","pbrMetallicRoughness":{}})");
+    const std::string solid = write("solid.glb", R"({"name":"hair","pbrMetallicRoughness":{"baseColorTexture":{"index":0}}})");
+
+    rhi::DeviceDesc desc;
+    desc.backend = rhi::Backend::null;
+    auto device = rhi::create_device(desc);
+    auto renderer = render::Renderer::create(*device);
+    GIANT_CHECK(renderer != nullptr);
+    if (renderer == nullptr) return;
+    ai::CommandRegistry commands;
+    MeshLibrary meshes(renderer.get());
+    EditorState state;
+    state.meshes = &meshes;
+    register_scene_commands(commands, state);
+    const auto run = [&](const char* name, const Json& args) { return commands.execute(name, args, {}); };
+
+    const auto imported = run("import_mesh", {{"path", head}});
+    GIANT_CHECK(imported.ok && imported.value["parts"].size() == 2 && imported.value["parts"][1]["name"] == "Hair_Cards" &&
+                imported.value["parts"][1]["hair_cards"] == true && !imported.value["parts"][0].contains("hair_cards"));
+    if (!imported.ok) return;
+    const MeshLibrary::Mesh* mesh = meshes.find(head);
+    GIANT_CHECK(mesh != nullptr && mesh->parts.size() == 2 && mesh->parts[1].material);
+    if (mesh == nullptr || mesh->parts.size() != 2 || !mesh->parts[1].material) return;
+    const world::Material& hair = *mesh->parts[1].material;
+    GIANT_CHECK(hair.hair_cards == world::HairCardLook{} && hair.two_sided && hair.alpha_cutoff == 0.3f &&
+                hair.metallic == 0.0f && hair.roughness == 0.4f && hair.maps.base_color == head + "#image0");
+    GIANT_CHECK(!mesh->parts[0].material->hair_cards && !mesh->material->hair_cards);
+    const auto part_of = [&](const std::string& path) -> const world::Material* {
+        const auto r = run("import_mesh", {{"path", path}});
+        const MeshLibrary::Mesh* m = r.ok ? meshes.find(path) : nullptr;
+        return m != nullptr && m->parts.size() == 2 && m->parts[1].material ? &*m->parts[1].material : nullptr;
+    };
+    const world::Material* lash = part_of(lashes);
+    GIANT_CHECK(lash != nullptr && lash->hair_cards && lash->two_sided && lash->alpha_cutoff == 0.4f);
+    const auto warned = [&](const std::string& path) {
+        const MeshLibrary::Mesh* m = meshes.find(path);
+        if (m == nullptr) return false;
+        for (const std::string& w : m->warnings) {
+            if (w.find("cut-out or blended") != std::string::npos) return true;
+        }
+        return false;
+    };
+    for (const std::string& path : {fence, bald}) {
+        const world::Material* plain = part_of(path);
+        GIANT_CHECK(plain != nullptr && !plain->hair_cards && !plain->two_sided && plain->alpha_cutoff == 0.0f && warned(path));
+    }
+    const world::Material* opaque = part_of(solid);
+    GIANT_CHECK(opaque != nullptr && !opaque->hair_cards && !warned(solid) && !warned(head) && !warned(lashes));
+
+    // Drawn: the hair part is hair cards, two-sided and cut out, though the entity is neither.
+    const auto made = run("create_entity", {{"mesh", head}});
+    GIANT_CHECK(made.ok);
+    if (!made.ok) return;
+    const u64 id = made.value["id"].get<u64>();
+    SceneFrame frame;
+    scene_frame(state.scene, *renderer, meshes, frame);
+    const auto cards = [&] {
+        const render::Material* found = nullptr;
+        for (const render::Instance& i : frame.instances) {
+            if (i.mesh == mesh->parts[1].id) found = &frame.materials[i.material];
+        }
+        return found;
+    };
+    const render::Material* drawn = cards();
+    GIANT_CHECK(frame.hair_card_looks.size() == 1 && drawn != nullptr && drawn->hair_card_look == 0 && drawn->two_sided &&
+                drawn->alpha_cutoff == 0.3f);
+    // Given a look of its own, the part starts from the file's: still hair cards with its sides and cut-out.
+    const auto tuned = run("set_entity", {{"id", id}, {"parts", {{"Hair_Cards", {{"hair_cards", {{"shine", 2.0}}}}}}}});
+    GIANT_CHECK(tuned.ok && tuned.value["parts"]["Hair_Cards"]["hair_cards"]["shine"].get<float>() == 2.0f &&
+                tuned.value["parts"]["Hair_Cards"]["two_sided"] == true &&
+                tuned.value["parts"]["Hair_Cards"]["alpha_cutoff"].get<float>() == 0.3f);
+    scene_frame(state.scene, *renderer, meshes, frame);
+    drawn = cards();
+    GIANT_CHECK(drawn != nullptr && drawn->hair_card_look < frame.hair_card_looks.size() &&
+                frame.hair_card_looks[drawn->hair_card_look].shine == 2.0f && drawn->two_sided);
+    // And it can be taken off: a plain cut-out then.
+    const auto off = run("set_entity", {{"id", id}, {"parts", {{"Hair_Cards", {{"hair_cards", {{"on", false}}}}}}}});
+    GIANT_CHECK(off.ok && !off.value["parts"]["Hair_Cards"].contains("hair_cards"));
+}
+
 GIANT_TEST("textures: a glTF's own look comes with it, its images named inside it and cooked from there") {
     const std::filesystem::path dir = fresh_dir("giant_gltf_look");
     std::filesystem::create_directories(dir / "maps");
