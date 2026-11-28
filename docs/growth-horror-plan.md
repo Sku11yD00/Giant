@@ -54,6 +54,9 @@ says otherwise. Design only; the engine thread builds.
   tell which one offers her hand: accept your wife's, decline the
   succubus pretending to be her. Take the succubus's hand and she
   crushes you: back to a checkpoint.
+- **Ending: she is saved and back to normal.**
+- **Animations: the owner makes them in Blender (or other software
+  brought into Blender) and exports them in her .glb.**
 - Earlier answers that still hold: checkpoints with limited lives; the
   owner has her model (Blender, exported as .glb); a 500 m+ size in the
   finale.
@@ -191,9 +194,9 @@ The draft balance aims for a mix being best: no single choice wins.
   (two taps before she lifts you), the mark's glow seen through the
   opening, her breathing. Early on the tells are clear; near the top
   the succubus copies more of them.
-- **The top (Draft).** The last switch wakes the spire; its rite tears
-  the succubus out of her. The ending is the owner's to choose (see
-  questions).
+- **The top.** The last switch wakes the spire; its rite tears the
+  succubus out of her. **Ending (Owner): she is saved and back to her
+  normal size.**
 
 ## Monsters of the cursed land (Draft)
 
@@ -284,7 +287,7 @@ two days or more.
 | Lantern | moving shadowed spot and point lights (L2a) | a light held by the player, oil | S |
 | Gloomy days, nights | day/night clock, weather presets, height fog, clouds (L1) | a "cursed" weather that never clears | S |
 | Her model | skinned meshes with LOD, skin, eyes, strand hair, cloth (N5) | none; the owner has the model | none |
-| **Her animations** | glTF import with skin, clips and shape keys; motion database and matcher (C7) | import her clips; retarget bought or captured motion if used | S to M |
+| **Her animations** | glTF import with skin, clips and shape keys; motion database and matcher (C7) | her clips come in her .glb from Blender (no retargeting needed); tag clips for motion matching | S |
 | **Cutscenes** | animation player, audio, cameras | a timeline: camera path, character clips, shape keys, sounds, subtitles; plays in game, skippable | M |
 | **Live growth** | entity scale; hair and cloth follow entity scale | animate a character's scale smoothly at runtime with hit shapes, physics, hair, cloth, shadows and LOD following, no hitch; strand width, cloth step and LOD thresholds by size | L |
 | **Motion at scale** | motion matching (C7), ragdoll (C8) | playback slows with size, stride scales, foot locking (C7d), footstep events | M |
@@ -308,7 +311,7 @@ two days or more.
 | Occlusion by her | bone capsules within 150 m, sized for people | range and sizes scale with her | S |
 | Interiors | voxel GI | check and fix light leaking through thin walls | S |
 
-Engine work total: about 24 to 27 PRs. A piece takes about half a day end
+Engine work total: about 24 to 26 PRs. A piece takes about half a day end
 to end (two reviewers, about 80 minutes of PR checks, then a main build of
 about 2 h 45 min for the owner's download): two to three merged pieces a
 day, so roughly 10 to 13 days once it starts. The game side (her brain,
@@ -331,8 +334,4 @@ Suggested build order (each a playable step):
 
 ## Open questions for the owner
 
-1. The ending: when you reach the top, is she saved and back to her own
-   size, saved but staying a giantess, or does it depend on how you
-   played (a good and a bad ending)?
-2. How you will make her animations: by hand in Blender, bought motion
-   capture, or captured.
+None right now (all answered 2026-11-28). Drafts above stand until the owner changes them.
