@@ -166,6 +166,16 @@ The draft balance aims for a mix being best: no single choice wins.
 
 - Growth is continuous on screen (a spurt plays over 5 to 20 seconds
   with sound and a world reaction).
+- **Spurts get less predictable with corruption (Owner, 2026-11-28).**
+  Early on spurts are regular: similar size, at a steady rhythm, with
+  warning signs (she goes quiet, flushes, the mark pulses), so the player
+  learns to plan around them. As corruption rises, each spurt rolls
+  wider: it can be the same as before or far bigger, and they come more
+  often, with less warning. Draft numbers (data): corruption 0 to 30%,
+  spurt +5 to 10% of her height every 6 to 8 minutes; 30 to 70%, +5 to
+  25% every 3 to 8 minutes; 70% and up, +5 to 60% every 1 to 8
+  minutes, sometimes two in a row. Slowing her (satisfying her, relics,
+  rest) narrows the roll again for a while.
 - **Growth feels good (Owner, 2026-11-28).** OUTGROWN is a growth fetish
   game, so spurts are sensual: she moans and breathes through them, her
   body reacts with pleasure, and the scene lingers on it. By day that
