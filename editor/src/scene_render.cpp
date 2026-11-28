@@ -76,7 +76,8 @@ void set_textures(render::Material& r, const std::array<u32, 4>& refs, const Tex
 // `wind`: another material's sway and flutter in place of `m`'s own, and
 // `surface`: another's surface settings (two sides, translucency, cut-out,
 // canopy): a mesh part's look on an entity (every part bends as the entity
-// does; a part's file look says nothing of its surface, so the entity's).
+// does; a part's file look says nothing of its surface, so the entity's,
+// but for a part that came in as hair cards, which has its own).
 u32 material_index(const world::Material& m, SceneFrame& out, bool textured = false, bool terrain = false,
                    const world::Material* wind = nullptr, const world::Material* surface = nullptr) {
     const world::Material& bends = wind != nullptr ? *wind : m;

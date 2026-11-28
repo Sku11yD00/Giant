@@ -54,16 +54,31 @@ std::string image_path(const geometry::ImportedImage& image, const std::string& 
 }
 
 // A material named as hair on cards (or the lashes, brows and beards made
-// the same way): "hair", "lash", "brow" or "beard" in its name, in any case.
+// the same way): one of its name's words (parted where it is not a letter
+// and where a capital follows a small letter; any case) begins with
+// "hair" or is one of the others ("Hair_Cards", "EyeLashes", "eyebrows";
+// not "chair", "Brown_Jacket" or "splash").
 bool named_as_hair(std::string_view name) {
-    std::string lower(name);
-    for (char& c : lower) {
-        if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+    const auto letter = [](char c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'); };
+    const auto capital = [](char c) { return c >= 'A' && c <= 'Z'; };
+    std::string word;
+    const auto hair = [&] {
+        if (word.starts_with("hair")) return true;
+        for (const char* other : {"lash", "lashes", "eyelash", "eyelashes", "brow", "brows", "eyebrow", "eyebrows",
+                                  "beard", "beards", "mustache", "moustache", "bangs", "ponytail", "wig"}) {
+            if (word == other) return true;
+        }
+        return false;
+    };
+    for (usize i = 0; i < name.size(); ++i) {
+        const char c = name[i];
+        if (!letter(c) || (capital(c) && i > 0 && letter(name[i - 1]) && !capital(name[i - 1]))) {
+            if (hair()) return true;
+            word.clear();
+        }
+        if (letter(c)) word.push_back(capital(c) ? static_cast<char>(c - 'A' + 'a') : c);
     }
-    for (const char* word : {"hair", "lash", "brow", "beard"}) {
-        if (lower.find(word) != std::string::npos) return true;
-    }
-    return false;
+    return hair();
 }
 
 // `part`: one part of a mesh drawn in parts, which may come in as hair
@@ -95,10 +110,13 @@ world::Material file_material(const geometry::ImportedMaterial& m, const std::st
             out.two_sided = true;
             out.alpha_cutoff = m.blended ? 0.4f : std::clamp(m.alpha_cutoff, 0.05f, 0.95f);
             out.metallic = 0.0f;
+        } else if (named_as_hair(m.name) && !out.maps.base_color.empty()) {
+            warnings.push_back("\"" + m.name + "\" looks like hair on cards but is the file's own look (its only or first "
+                               "part), which takes the entity's: give the entity hair_cards, two_sided and an alpha_cutoff");
         } else {
             warnings.push_back("\"" + m.name + "\" is a cut-out or blended material: drawn solid unless the entity or its "
-                               "part is given an alpha_cutoff (a part named as hair, lashes, brows or a beard, with a "
-                               "base colour map, comes in as hair cards by itself)");
+                               "part is given an alpha_cutoff (a part with a base colour map and hair, lash, brow or "
+                               "beard as a word of its name comes in as hair cards by itself)");
         }
     }
     return out;
@@ -174,6 +192,17 @@ MeshLibrary::Loaded MeshLibrary::import(const std::string& path, Mesh* replace) 
     // Most triangles first (a named material before the default at a tie; else the file's order).
     std::stable_sort(sources.begin(), sources.end(),
                      [](const PartSource& a, const PartSource& b) { return a.triangles > b.triangles; });
+    // But never hair on cards first where anything else could be: the first part takes the
+    // entity's own look and surface, and a hairstyle can have more triangles than the body.
+    const auto hair_cards = [&](const PartSource& s) {
+        return s.material != geometry::k_default_material && s.triangles > 0 && imported.materials[s.material].cut_out &&
+               named_as_hair(imported.materials[s.material].name);
+    };
+    if (!sources.empty() && hair_cards(sources.front())) {
+        const auto other = std::find_if(sources.begin(), sources.end(),
+                                        [&](const PartSource& s) { return s.triangles > 0 && !hair_cards(s); });
+        if (other != sources.end()) std::rotate(sources.begin(), other, other + 1);
+    }
     const bool in_parts = sources.size() >= 2 && sources.size() <= k_max_parts &&
                           imported.triangle_materials.size() == imported.mesh.indices.size() / 3;
     std::vector<geometry::ClusterMesh> part_clusters;
@@ -292,7 +321,7 @@ MeshLibrary::Loaded MeshLibrary::import(const std::string& path, Mesh* replace) 
                 // (Told of by the part's name, which is what its look is given by.)
                 geometry::ImportedMaterial m = imported.materials[sources[p].material];
                 m.name = part.name;
-                part.material = file_material(m, path, true, mesh->warnings, true);
+                part.material = file_material(m, path, true, mesh->warnings, p > 0 && imported.has_uvs);
             }
         }
         // Entities given the file take its biggest part's look for their own fields.
@@ -319,6 +348,13 @@ MeshLibrary::Loaded MeshLibrary::import(const std::string& path, Mesh* replace) 
         } else {
             const bool maps = busiest.triangles * 4 >= total * 3;
             mesh->material = file_material(busiest, path, maps, mesh->warnings);
+            // (The others are not looked at: said here.)
+            usize cut_outs = 0;
+            for (usize m = 1; m < imported.materials.size(); ++m) cut_outs += imported.materials[m].cut_out ? 1u : 0u;
+            if (cut_outs > 0) {
+                mesh->warnings.push_back(std::to_string(cut_outs) + " more of the file's materials are cut-out or blended: "
+                                         "drawn solid, as the file is not drawn in parts");
+            }
             if (imported.materials.size() > 1 || imported.default_material_triangles > 0) {
                 mesh->warnings.push_back(
                     "the file has " + std::to_string(imported.materials.size() + (imported.default_material_triangles > 0 ? 1 : 0)) +

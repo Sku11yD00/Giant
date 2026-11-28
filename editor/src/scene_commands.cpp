@@ -502,7 +502,7 @@ Json entity_properties() {
            "{\"eyes\": {\"eye\": {}}, \"hair\": {\"hair_cards\": {}, \"two_sided\": true, \"alpha_cutoff\": 0.5}}. The first "
            "part (most triangles) is the entity's own look, set by the entity's fields, not here. A part "
            "named here starts from the file's look for it under the entity's two_sided, translucency, "
-           "alpha_cutoff and canopy; fields given change it, fields left out keep their value; null takes "
+           "alpha_cutoff and canopy (a part that came in as hair cards: with its own); fields given change it, fields left out keep their value; null takes "
            "the entity's look for the part off again (back to the file's). Every part sways and flutters "
            "as the entity does. Needs shape mesh with its file imported; kept when the mesh changes "
            "(names the new file lacks do nothing)."}}},
@@ -2033,7 +2033,12 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
          "emissive or maps given with it. A file using 2 to 16 materials is drawn in parts (parts: each "
          "material's name and triangles, most first): the first part takes the entity's look, the others "
          "the file's own looks under the entity's sway, flutter, sides and cut-out (or a look the entity gives "
-         "it by name: parts on create_entity and set_entity). (More than 16: drawn whole with "
+         "it by name: parts on create_entity and set_entity). A character's hairstyle comes in as hair cards by "
+         "itself: a part whose material is a cut-out or blended one with a base colour map and hair, lash, brow or "
+         "beard as a word of its name (\"Hair_Cards\", \"EyeLashes\"; English names only) is hair_cards, two-sided "
+         "and cut out at the file's cutoff (0.4 when blended) whatever the entity's sides and cut-out, is never the "
+         "first part, and is listed with hair_cards true; tune it or take it off with parts. Other cut-out "
+         "materials draw solid and are warned of. (More than 16: drawn whole with "
          "the busiest material, its maps only if it covers three quarters of the triangles.) Not undoable: it loads an asset and changes no entity.",
          Json{{"type", "object"},
               {"additionalProperties", false},

@@ -2394,14 +2394,20 @@ importer keeps each material's `alphaMode`, `alphaCutoff` and
 `doubleSided` (`geometry::ImportedMaterial`), and the mesh library
 (`file_material`) makes a part's look hair cards when its material is a
 cut-out or blended one with a base colour map and is named as hair
-("hair", "lash", "brow" or "beard" in its name, any case): the default
+(a word of its name begins with "hair" or is "lash", "brow", "beard" or
+the like, any case, words parted at capitals and at what is not a
+letter: English names only; the file needs uvs): the default
 look, two sides, cut out at the file's cutoff (0.4 when blended; nothing
 is blended here). Such a part draws with its own sides and cut-out, not
 the entity's, and a look the entity gives it (`parts`) starts from
-them. `import_mesh` says which parts came in so. The first part (most
-triangles) is the entity's own look and is never made hair cards, and
-other cut-out materials still draw solid, with a warning, unless given
-an `alpha_cutoff`. The hair is a part of the skinned mesh, so it follows
+them. `import_mesh` says which parts came in so. The first part is the
+entity's own look, so hair is never first: with the most triangles it
+goes after the busiest part that is not hair. A file that is hair alone
+takes the entity's look and is warned of, and other cut-out materials
+still draw solid, with a warning, unless given an `alpha_cutoff`. Known
+gaps, the cut-out path's own: a cut-out draws solid until its base
+colour map has come, and a cut-out material coming into use or leaving
+it draws the sun's shadow pages again (within their budget). The hair is a part of the skinned mesh, so it follows
 the head's joints as the rest of the character does; it is not simulated.
 
 Skin in worlds and the editor (C4c). `world::Material::skin`

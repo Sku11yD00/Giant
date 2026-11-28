@@ -1059,6 +1059,46 @@ GIANT_TEST("textures: a character file's hair comes in as hair cards: a cut-out 
     const world::Material* opaque = part_of(solid);
     GIANT_CHECK(opaque != nullptr && !opaque->hair_cards && !warned(solid) && !warned(head) && !warned(lashes));
 
+    // Names: a word of the name, not letters inside another word.
+    for (const char* name : {"chair", "Brown_Jacket", "splash", "browser"}) {
+        const std::string path = write("not.glb", std::string(R"({"name":")") + name +
+                                                      R"(","alphaMode":"MASK","pbrMetallicRoughness":{"baseColorTexture":{"index":0}}})");
+        GIANT_CHECK(run("import_mesh", {{"path", path}, {"reload", true}}).ok);
+        const MeshLibrary::Mesh* m = meshes.find(path);
+        GIANT_CHECK(m != nullptr && m->parts.size() == 2 && m->parts[1].material && !m->parts[1].material->hair_cards);
+    }
+    for (const char* name : {"HairCards", "long hair 02", "Eyebrows", "eye_lashes", "Beard.001", "hairstyle"}) {
+        const std::string path = write("is.glb", std::string(R"({"name":")") + name +
+                                                     R"(","alphaMode":"MASK","pbrMetallicRoughness":{"baseColorTexture":{"index":0}}})");
+        GIANT_CHECK(run("import_mesh", {{"path", path}, {"reload", true}}).ok);
+        const MeshLibrary::Mesh* m = meshes.find(path);
+        GIANT_CHECK(m != nullptr && m->parts.size() == 2 && m->parts[1].material && m->parts[1].material->hair_cards);
+    }
+    // A hairstyle with more triangles than the rest: still not the first part (which takes the entity's look).
+    {
+        std::vector<u8> glb = geometry::testing::two_material_quad(
+            "n.png", png, R"({"name":"skin","pbrMetallicRoughness":{"roughnessFactor":0.5,"metallicFactor":0}})");
+        std::string text(glb.begin(), glb.end());
+        const std::string from = R"({"name":"rust",)";
+        const usize at = text.find(from);
+        GIANT_CHECK(at != std::string::npos);
+        if (at == std::string::npos) return;
+        text.replace(at, from.size(), R"({"name":"hair",)"); // (the same length)
+        const std::string from_mode = R"("emissiveFactor":[1,0.5,0],)";
+        const usize mode = text.find(from_mode);
+        GIANT_CHECK(mode != std::string::npos);
+        if (mode == std::string::npos) return;
+        text.replace(mode, from_mode.size(), R"("alphaMode":"BLEND"       ,)"); // (and here)
+        std::ofstream(dir / "big.glb", std::ios::binary).write(text.data(), static_cast<std::streamsize>(text.size()));
+        const std::string big = (dir / "big.glb").generic_string();
+        const auto r = run("import_mesh", {{"path", big}});
+        GIANT_CHECK(r.ok && r.value["parts"].size() == 2 && r.value["parts"][0]["name"] == "skin" &&
+                    r.value["parts"][0]["triangles"] == 1 && r.value["parts"][1]["name"] == "hair" &&
+                    r.value["parts"][1]["triangles"] == 2 && r.value["parts"][1]["hair_cards"] == true);
+        const MeshLibrary::Mesh* m = meshes.find(big);
+        GIANT_CHECK(m != nullptr && m->material && !m->material->hair_cards && m->material->roughness == 0.5f);
+    }
+
     // Drawn: the hair part is hair cards, two-sided and cut out, though the entity is neither.
     const auto made = run("create_entity", {{"mesh", head}});
     GIANT_CHECK(made.ok);
@@ -1076,6 +1116,18 @@ GIANT_TEST("textures: a character file's hair comes in as hair cards: a cut-out 
     const render::Material* drawn = cards();
     GIANT_CHECK(frame.hair_card_looks.size() == 1 && drawn != nullptr && drawn->hair_card_look == 0 && drawn->two_sided &&
                 drawn->alpha_cutoff == 0.3f);
+    // Whatever the entity's surface: the hair keeps its own, the first part takes the entity's.
+    GIANT_CHECK(run("set_entity", {{"id", id}, {"alpha_cutoff", 0.75}, {"translucency", 0.5}}).ok);
+    scene_frame(state.scene, *renderer, meshes, frame);
+    drawn = cards();
+    GIANT_CHECK(drawn != nullptr && drawn->alpha_cutoff == 0.3f && drawn->translucency == 0.0f && drawn->two_sided);
+    for (const render::Instance& i : frame.instances) {
+        if (i.mesh == mesh->parts[0].id) {
+            GIANT_CHECK(frame.materials[i.material].alpha_cutoff == 0.75f && !frame.materials[i.material].two_sided &&
+                        frame.materials[i.material].hair_card_look == render::k_no_hair_card_look);
+        }
+    }
+    GIANT_CHECK(run("set_entity", {{"id", id}, {"alpha_cutoff", 0.0}, {"translucency", 0.0}}).ok);
     // Given a look of its own, the part starts from the file's: still hair cards with its sides and cut-out.
     const auto tuned = run("set_entity", {{"id", id}, {"parts", {{"Hair_Cards", {{"hair_cards", {{"shine", 2.0}}}}}}}});
     GIANT_CHECK(tuned.ok && tuned.value["parts"]["Hair_Cards"]["hair_cards"]["shine"].get<float>() == 2.0f &&
