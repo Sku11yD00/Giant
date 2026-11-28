@@ -1,4 +1,4 @@
-# Game plan: the growth horror test game (title to be picked)
+# Game plan: OUTGROWN, the growth horror test game
 
 The first game on Giant (owner's choice, 2026-11-28). A small, single-player,
 first-person, grimdark horror game whose real job is to prove out giantess
@@ -36,7 +36,8 @@ left to carry it out before she is too big to stop.
 - **Setting: grimdark fantasy after the end of the world**, a chapel with
   a priest who warns you about the succubus who has taken over the world;
   each night she gets stronger and bigger; you are trying to defeat her.
-- Title: new options to pick from (OUTGROWN no longer fits).
+- **Title: OUTGROWN** (owner, 2026-11-28, after seeing other options).
+- **Model comes from Blender**, exported as needed: glTF binary (.glb), one skin, no Draco or meshopt compression (what the engine's importer reads).
 
 ## Pillars
 
@@ -312,7 +313,4 @@ Suggested build order (each a playable step):
 
 ## Open questions for the owner
 
-1. Title: pick from the options offered on 2026-11-28, or name it.
-2. Her model: what format is it in (FBX, glTF, Blender file), and does it
-   already have a skeleton? How do you plan to make the animations (by
-   hand, bought packs, or capture)?
+1. How the animations will be made: by hand in Blender, bought motion capture packs, or captured.
