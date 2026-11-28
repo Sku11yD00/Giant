@@ -84,8 +84,8 @@ first growth; the church, where the priest names the inverted spire and
 the trail to it. Playable from the church door.
 
 **The trail (Draft).** A chain of legs through the forbidden lands. Each
-leg is one day and one night, ending at a waystation (a checkpoint, the
-trader, a place to rest). Legs are hand built for the first playable;
+leg is one day and one night, ending at one of the priest's churches (a
+checkpoint, a place to rest, the trader nearby). Legs are hand built for the first playable;
 later games of OUTGROWN could generate some, as PILGRIM-style runs do.
 
 | Leg | Land (Draft) | Her size by day / night peak |
@@ -99,6 +99,28 @@ later games of OUTGROWN could generate some, as PILGRIM-style runs do.
 
 Sizes are a baseline: how the nights go moves them a lot (below).
 
+**Landmarks along the road (Owner, 2026-11-28).** As you travel the
+trail, landmarks come into view beside the road:
+
+- **Abandoned villages and cities**, and the dungeons under them: where
+  you scavenge relics, valuables and the means to shrink her. Bigger
+  ruins hold bigger loot (and bigger dangers), so her size decides what
+  you can carry off.
+- **Churches the priest set up ahead of you.** Places to rest, for you
+  and for her even when she is huge, and where the relics and items you
+  found can reduce her size and her corruption. What they can do depends
+  on what you bring.
+
+Draft details: each church has consecrated ground around it (a ring of
+standing stones, wide enough for her to lie down at any size) so she can
+rest outside while you go in. Inside, the altar takes offerings: a relic
+for a rite that shrinks her, holy items that lower corruption, rarer ones
+that do both. Resting there passes the night safely once, as a
+checkpoint, and calms her spurts for a while. The priest himself is never
+there, only his signs (Draft: candles still warm, notes left for you),
+which keeps a small mystery about how he stays ahead of you. The
+trader travels between churches.
+
 **Doom (Draft).** If she reaches world-ending size (about 1,500 m, data)
 before the spire, the world ends: game over, back to the start of the
 leg. That is the succubus's win and the reason every night matters.
@@ -106,7 +128,7 @@ leg. That is the succubus's win and the reason every night matters.
 **Lives (Draft).** Death comes from the cursed land, not from her
 directly: monsters, falls, traps, being caught underfoot by accident,
 and the false hand at the spire. Three lives per leg; a death costs one
-and returns you to the last checkpoint (waystations and shrines along a
+and returns you to the last checkpoint (the priest's churches and shrines along a
 leg). Losing all three restarts the leg.
 
 ## Day: your wife
@@ -185,7 +207,7 @@ The draft balance aims for a mix being best: no single choice wins.
   lines, body animation and sound, scaled to her size.
 - Drivers (data): corruption over the days, growth sources at night,
   time left unchecked at night, uncontrolled spurts by day at high
-  corruption. Slowed by satisfying her, relics, rest at waystations.
+  corruption. Slowed by satisfying her, relics, rest at the priest's churches.
   Reduced by shrinking means bought or found.
 - **Her clothes** rip off completely in the prologue (Owner). On the trail
   she wears what you can find or make her (Draft: sheets, sailcloth, a
@@ -234,7 +256,8 @@ item you hold up.
 ## First playable scope
 
 - The prologue: two cutscenes (the owner animates them), the church.
-- Legs 1 to 3 (three days and nights), the trader at each waystation.
+- Legs 1 to 3 (three days and nights), a priest's church at the end of each,
+  the trader, two abandoned villages and one dungeon per leg.
 - Leg 4 and the full spire finale. Finale climb: 6 switches.
 - Her: day and night personas, follow and commands, carrying loot,
   riding and climbing on her, playful and hot moods, growth sources,
