@@ -243,6 +243,38 @@ struct EyeLook {
     bool operator==(const EyeLook&) const = default;
 };
 
+// Hair on cards (characters): strips of mesh with the hair painted on
+// them (the base colour map's alpha cuts the strands out: give the
+// material an alpha_cutoff and two sides), lit as hair, not as a flat
+// sheet: two highlights run across the strands, a white one of `shine` (0
+// to 4) moved `shift` (-0.5 to 0.5) along them toward the roots, and a
+// second in the hair's own colour of `second_shine` (0 to 4) moved the
+// other way; `backlight` (0 to 1) of the light from behind glows through.
+// The strands run along the cards' v (from v = 0, the roots, to 1, the
+// tips; `along_u`: along u; `flip`: roots at 1), darker toward the roots
+// by `root_darkness` (0 to 1). Across a card, `strands` (1 to 1024 over
+// the whole width of the uvs) strands each catch the light a little
+// apart, by `variation` (0 to 1), so a highlight is a band of streaks
+// and not a stripe. The material's roughness (and its map's) is the
+// highlights' width, its metal is not used, and its occlusion map says
+// how deep a strand lies under the others (white: on top): the deep
+// ones take less of the lights too, by `depth_shade` (0 to 1). Cheaper
+// than strands by far and the same at every distance: for crowds and
+// open worlds.
+struct HairCardLook {
+    float shine = 1.0f;
+    float second_shine = 0.6f;
+    float shift = 0.1f;
+    float backlight = 0.4f;
+    float root_darkness = 0.3f;
+    float strands = 96.0f;
+    float variation = 0.3f;
+    float depth_shade = 0.5f;
+    bool along_u = false;
+    bool flip = false;
+    bool operator==(const HairCardLook&) const = default;
+};
+
 // A physically based material (metal/roughness, as artists know it).
 struct Material {
     Vec3 base_color{0.8f, 0.8f, 0.8f}; // linear, 0 to 1
@@ -270,6 +302,7 @@ struct Material {
     MaterialMaps maps; // entities, kit pieces and scatter items (kept, not drawn, on decals and cloth)
     std::optional<SkinLook> skin; // skin (none: not skin); not on the ground
     std::optional<EyeLook> eye;   // an eye (none: not one; never with skin); not on the ground
+    std::optional<HairCardLook> hair_cards; // hair on cards (none: not; never with skin or an eye); not on the ground
     bool operator==(const Material&) const = default;
 };
 

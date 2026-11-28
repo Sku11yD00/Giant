@@ -71,6 +71,7 @@ Json part_look_json(const world::Material& m) {
     if (!m.maps.empty() || m.maps.normal_green_down) j["maps"] = maps_json(m.maps);
     if (m.skin) j["skin"] = skin_json(*m.skin);
     if (m.eye) j["eye"] = eye_json(*m.eye);
+    if (m.hair_cards) j["hair_cards"] = hair_cards_json(*m.hair_cards);
     return j;
 }
 
@@ -109,6 +110,9 @@ Json entity_json(const Entity& e) {
     }
     if (e.material.eye) {
         j["eye"] = eye_json(*e.material.eye);
+    }
+    if (e.material.hair_cards) {
+        j["hair_cards"] = hair_cards_json(*e.material.hair_cards);
     }
     if (!e.kit.empty()) {
         j["kit"] = e.kit;
@@ -468,6 +472,7 @@ Json entity_properties() {
         {"maps", maps_schema()},
         {"skin", skin_schema()},
         {"eye", eye_schema()},
+        {"hair_cards", hair_cards_schema()},
         {"parts",
          {{"type", "object"},
           {"maxProperties", world::k_max_entity_parts},
@@ -485,11 +490,12 @@ Json entity_properties() {
               {"canopy", number(0, 1, "As the entity's.")},
               {"maps", maps_schema()},
               {"skin", skin_schema()},
-              {"eye", eye_schema()}}}}},
+              {"eye", eye_schema()},
+              {"hair_cards", hair_cards_schema()}}}}},
           {"description",
            "Looks of its own for the parts of a mesh drawn in parts (a file using 2 to 16 materials; "
            "import_mesh and list_meshes name the parts, each a material of the file), by part name: "
-           "{\"eyes\": {\"eye\": {}}, \"hair\": {\"two_sided\": true, \"alpha_cutoff\": 0.5}}. The first "
+           "{\"eyes\": {\"eye\": {}}, \"hair\": {\"hair_cards\": {}, \"two_sided\": true, \"alpha_cutoff\": 0.5}}. The first "
            "part (most triangles) is the entity's own look, set by the entity's fields, not here. A part "
            "named here starts from the file's look for it under the entity's two_sided, translucency, "
            "alpha_cutoff and canopy; fields given change it, fields left out keep their value; null takes "

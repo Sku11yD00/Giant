@@ -76,6 +76,10 @@ struct SceneFrame {
     // the same way.
     std::vector<render::EyeLook> eye_looks;
     std::vector<u32> eye_key; // each look's twelve key words (MaterialKey bits 29 to 40)
+    // Hair card materials' looks (render::Material::hair_card_look), shared
+    // and capped the same way.
+    std::vector<render::HairCardLook> hair_card_looks;
+    std::vector<u32> hair_card_key; // each look's ten key words (MaterialKey bits 42 to 51)
     std::vector<render::Decal> decals;
     std::vector<render::LocalLight> lights; // the lamps entities and kit pieces carry (world::Lamp)
     u32 cells_rebuilt = 0; // by the last scene_frame
@@ -148,6 +152,7 @@ struct SceneFrame {
         float alpha_cutoff = 0.0f;
         u32 skin_look = render::k_no_skin_look; // (materials[i] has it only while used)
         u32 eye_look = render::k_no_eye_look;   // (the same)
+        u32 hair_card_look = render::k_no_hair_card_look; // (the same)
     };
     std::vector<MaterialKind> material_kind;
     u64 textures_version = ~u64{0};
@@ -159,13 +164,15 @@ struct SceneFrame {
     // an unused material holds one, freeing it).
     bool skin_refused = false;
     bool eye_refused = false; // (the same, for eyes)
+    bool hair_cards_refused = false; // (and for hair cards)
 
     struct MaterialKey {
         // The values, the texture refs, 1 for the ground's terrain material,
         // then two-sided, translucency, alpha cutoff and canopy; then skin:
         // 1 when it is, its seven values and its detail map's ref; then an
-        // eye: 1 when it is, and its twelve values.
-        u32 bits[41];
+        // eye: 1 when it is, and its twelve values; then hair cards: 1
+        // when it is, and their ten values.
+        u32 bits[52];
         bool operator==(const MaterialKey&) const = default;
     };
     struct MaterialHash {

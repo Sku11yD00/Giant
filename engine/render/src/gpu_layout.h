@@ -91,6 +91,7 @@ inline constexpr u32 k_material_two_sided = 2;
 inline constexpr u32 k_material_cut_out = 4;
 inline constexpr u32 k_material_skin = 8;        // Material::flags: skin (its look index + 1 in bits 8 to 15)
 inline constexpr u32 k_material_eye = 16;        // Material::flags: an eye (its look index + 1 in the same bits; never with skin)
+inline constexpr u32 k_material_hair_cards = 32; // Material::flags: hair on cards (its look index + 1 in the same bits; never with skin or an eye)
 inline constexpr u32 k_material_look_shift = 8;
 // A material's kind, as the visibility raster draws it in its own pass
 // (RasterPush::kinds): opaque one-sided 0, opaque two-sided 1, cut-out
@@ -546,8 +547,31 @@ struct ResolveExtras {
     u32 hair_depth;
     u32 hair_opacity;
     u32 sample_vis;
+    // Hair card looks (gpu::HairCardLook each; hair_card_look_count 0: none).
+    u32 hair_card_looks;
+    u32 hair_card_looks_offset;
+    u32 hair_card_look_count;
+    u32 pad_cards;
 };
-static_assert(sizeof(ResolveExtras) == 352);
+static_assert(sizeof(ResolveExtras) == 368);
+
+// A hair card look (render::HairCardLook, cleaned): resolve.slang's
+// hair_cards.
+struct HairCardLook {
+    float shine;
+    float second_shine;
+    float shift;
+    float backlight;
+    float root_darkness;
+    float strands;
+    float variation;
+    float depth_shade;
+    float along_u; // 1: the strands run along u
+    float flip;    // 1: the roots are at 1
+    float pad[2];
+};
+static_assert(sizeof(HairCardLook) == 48);
+inline constexpr u32 k_hair_card_look_bytes = 48; // resolve.slang's
 
 // An eye look (render::EyeLook, cleaned): resolve.slang's eye_surface.
 struct EyeLook {

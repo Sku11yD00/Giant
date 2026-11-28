@@ -116,6 +116,13 @@ u32 material_index(const world::Material& m, SceneFrame& out, bool textured = fa
                                e.painted ? 1.0f : 0.0f, e.cornea_roughness, e.bulge, e.shade};
         std::memcpy(&key.bits[29], eye, sizeof(eye));
     }
+    if (m.hair_cards && !m.skin && !m.eye && !terrain) {
+        const world::HairCardLook& h = *m.hair_cards;
+        key.bits[41] = 1u;
+        const float cards[10] = {h.shine,   h.second_shine, h.shift,       h.backlight,          h.root_darkness,
+                                 h.strands, h.variation,    h.depth_shade, h.along_u ? 1.0f : 0.0f, h.flip ? 1.0f : 0.0f};
+        std::memcpy(&key.bits[42], cards, sizeof(cards));
+    }
     const auto [it, added] = out.lookup.try_emplace(key, static_cast<u32>(out.materials.size()));
     if (added) {
         render::Material r;
@@ -189,10 +196,38 @@ u32 material_index(const world::Material& m, SceneFrame& out, bool textured = fa
                 out.eye_looks.push_back(look);
             }
         }
+        // Hair cards: looks alike shared the same way.
+        if (key.bits[41] != 0u) {
+            for (usize l = 0; l < out.hair_card_looks.size() && r.hair_card_look == render::k_no_hair_card_look; ++l) {
+                if (std::memcmp(&out.hair_card_key[l * 10], &key.bits[42], 10 * sizeof(u32)) == 0) {
+                    r.hair_card_look = static_cast<u32>(l);
+                }
+            }
+            if (r.hair_card_look == render::k_no_hair_card_look &&
+                out.hair_card_looks.size() >= render::k_max_hair_card_looks) {
+                out.hair_cards_refused = true; // drawn as plain for now
+            } else if (r.hair_card_look == render::k_no_hair_card_look) {
+                const world::HairCardLook& h = *m.hair_cards;
+                out.hair_card_key.insert(out.hair_card_key.end(), &key.bits[42], &key.bits[52]);
+                render::HairCardLook look;
+                look.shine = h.shine;
+                look.second_shine = h.second_shine;
+                look.shift = h.shift;
+                look.backlight = h.backlight;
+                look.root_darkness = h.root_darkness;
+                look.strands = h.strands;
+                look.variation = h.variation;
+                look.depth_shade = h.depth_shade;
+                look.along_u = h.along_u;
+                look.flip = h.flip;
+                r.hair_card_look = static_cast<u32>(out.hair_card_looks.size());
+                out.hair_card_looks.push_back(look);
+            }
+        }
         if (out.textures != nullptr) set_textures(r, refs, *out.textures, w.alpha_cutoff);
         out.materials.push_back(r);
         out.material_textures.push_back(refs);
-        out.material_kind.push_back({w.two_sided, w.alpha_cutoff, r.skin_look, r.eye_look});
+        out.material_kind.push_back({w.two_sided, w.alpha_cutoff, r.skin_look, r.eye_look, r.hair_card_look});
         out.users.push_back(0);
     }
     ++out.users[it->second];
@@ -900,6 +935,9 @@ void start_over(const world::Scene& scene, const TerrainMeshes* terrain, const F
     out.eye_looks.clear();
     out.eye_key.clear();
     out.eye_refused = false;
+    out.hair_card_looks.clear();
+    out.hair_card_key.clear();
+    out.hair_cards_refused = false;
     out.material_textures.clear();
     out.material_kind.clear();
     out.users.clear();
@@ -1165,6 +1203,7 @@ bool same_kit(const world::Kit& a, const world::Kit& b) {
             p.material.alpha_cutoff != q.material.alpha_cutoff || p.material.canopy != q.material.canopy ||
             !(p.material.maps == q.material.maps) || !(p.material.skin == q.material.skin) ||
             !(p.material.eye == q.material.eye) ||
+            !(p.material.hair_cards == q.material.hair_cards) ||
             p.decal.shape != q.decal.shape || p.decal.opacity != q.decal.opacity ||
             p.decal.softness != q.decal.softness || p.decal.seed != q.decal.seed || !(p.lamp == q.lamp)) {
             return false;
@@ -1444,6 +1483,15 @@ void scene_frame(world::Scene& scene, const render::Renderer& renderer, const Me
         }
         for (usize l = 0; l < held.size() && !compact; ++l) compact = held[l] && !used[l];
     }
+    if (!compact && out.hair_cards_refused) { // hair cards, the same
+        std::array<bool, render::k_max_hair_card_looks> used{};
+        std::array<bool, render::k_max_hair_card_looks> held{};
+        for (usize i = 0; i < out.users.size(); ++i) {
+            const u32 look = out.material_kind[i].hair_card_look;
+            if (look < render::k_max_hair_card_looks) (out.users[i] != 0 ? used : held)[look] = true;
+        }
+        for (usize l = 0; l < held.size() && !compact; ++l) compact = held[l] && !used[l];
+    }
     if (compact) {
         start_over(scene, terrain, far, scatter, out);
         out.cells_rebuilt = 0; // counted once, by the full rebuild
@@ -1511,6 +1559,7 @@ void scene_frame(world::Scene& scene, const render::Renderer& renderer, const Me
         // (and skin: one lingering would keep skin's pass running)
         out.materials[i].skin_look = used ? out.material_kind[i].skin_look : render::k_no_skin_look;
         out.materials[i].eye_look = used ? out.material_kind[i].eye_look : render::k_no_eye_look;
+        out.materials[i].hair_card_look = used ? out.material_kind[i].hair_card_look : render::k_no_hair_card_look;
     }
     // Textures that came (or changed) since: every material asking for them
     // draws them from now on.

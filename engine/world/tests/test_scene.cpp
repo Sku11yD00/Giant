@@ -1371,6 +1371,91 @@ GIANT_TEST("world: an eye saves and loads, only when set, is checked, and is nev
     }
 }
 
+GIANT_TEST("world: hair cards save and load with entities, scatter items and kit pieces, are checked, and are "
+           "never skin or an eye too") {
+    Scene scene;
+    Entity hair = named("Hair");
+    HairCardLook look;
+    look.shine = 2.0f;
+    look.second_shine = 0.25f;
+    look.shift = -0.25f;
+    look.backlight = 0.75f;
+    look.root_darkness = 0.5f;
+    look.strands = 48.0f;
+    look.variation = 0.125f;
+    look.depth_shade = 0.25f;
+    look.along_u = true;
+    look.flip = true;
+    hair.material.hair_cards = look;
+    scene.add(hair);
+    scene.add(named("Rock"));
+    ScatterLayer layer;
+    layer.name = "wigs";
+    ScatterItem item;
+    item.material.hair_cards = HairCardLook{};
+    layer.items.push_back(item);
+    scene.scatter.push_back(layer);
+    Kit kit;
+    kit.name = "head";
+    KitPiece piece;
+    piece.material.hair_cards = look;
+    piece.material.hair_cards->strands = 200.0f;
+    kit.pieces.push_back(piece);
+    scene.kits.push_back(kit);
+    const std::string text = save_scene(scene);
+    usize count = 0; // the hair's, the item's and the piece's, not the rock's
+    for (usize at = text.find("\"hair_cards\""); at != std::string::npos; at = text.find("\"hair_cards\"", at + 1)) ++count;
+    GIANT_CHECK(count == 3);
+    Scene loaded;
+    GIANT_CHECK(!load_scene(text, loaded).has_value());
+    GIANT_CHECK(loaded.find(1) && loaded.find(1)->material.hair_cards == look);
+    GIANT_CHECK(loaded.find(2) && !loaded.find(2)->material.hair_cards);
+    GIANT_CHECK(loaded.scatter.size() == 1 && loaded.scatter[0].items[0].material.hair_cards == HairCardLook{});
+    GIANT_CHECK(loaded.kits.size() == 1 && loaded.kits[0].pieces[0].material.hair_cards == piece.material.hair_cards);
+    GIANT_CHECK(save_scene(loaded) == text);
+    // Fields left out take their defaults.
+    Scene sparse;
+    GIANT_CHECK(!load_scene(R"({"format": "giant-scene", "version": 1, "entities": [{"id": 1, "material": {"hair_cards": {"shine": 0.5}}}]})",
+                            sparse)
+                     .has_value());
+    const Entity* e = sparse.find(1);
+    GIANT_CHECK(e != nullptr && e->material.hair_cards && e->material.hair_cards->shine == 0.5f &&
+                e->material.hair_cards->strands == 96.0f && !e->material.hair_cards->along_u &&
+                !e->material.hair_cards->flip);
+    for (const char* bad_look : {R"({"shine": 9})", R"({"shift": 0.75})", R"({"strands": 0})", R"({"backlight": -1})",
+                                 R"({"along_u": 1})", R"({"curls": 1})"}) {
+        Scene bad;
+        const std::string json =
+            std::string(R"({"format": "giant-scene", "version": 1, "entities": [{"id": 1, "material": {"hair_cards": )") +
+            bad_look + "}}]}";
+        const auto error = load_scene(json, bad);
+        GIANT_CHECK(error.has_value() && contains(error->message, "hair_cards"));
+    }
+    for (const char* two :
+         {R"({"format": "giant-scene", "version": 1, "entities": [{"id": 1, "material": {"skin": {}, "hair_cards": {}}}]})",
+          R"({"format": "giant-scene", "version": 1, "entities": [{"id": 1, "material": {"eye": {}, "hair_cards": {}}}]})",
+          R"({"format": "giant-scene", "version": 1, "scatter": [{"name": "s", "items": [{"material": {"eye": {}, "hair_cards": {}}}]}]})",
+          R"({"format": "giant-scene", "version": 1, "kits": [{"name": "k", "pieces": [{"material": {"skin": {}, "hair_cards": {}}}]}]})"}) {
+        Scene refused;
+        const auto error = load_scene(two, refused);
+        GIANT_CHECK(error.has_value() && contains(error->message, "not two of them"));
+    }
+    // Set with skin or an eye in code, the other alone is saved, so the file still loads.
+    Scene both;
+    Entity skinned = named("Skin");
+    skinned.material.skin = SkinLook{};
+    skinned.material.hair_cards = look;
+    both.add(skinned);
+    Entity eyed = named("Eye");
+    eyed.material.eye = EyeLook{};
+    eyed.material.hair_cards = look;
+    both.add(eyed);
+    Scene one;
+    GIANT_CHECK(!load_scene(save_scene(both), one).has_value());
+    GIANT_CHECK(one.find(1) && one.find(1)->material.skin && !one.find(1)->material.hair_cards);
+    GIANT_CHECK(one.find(2) && one.find(2)->material.eye && !one.find(2)->material.hair_cards);
+}
+
 GIANT_TEST("world: a player start saves and loads with a scene and a world, only when set, and is checked") {
     Scene scene;
     GIANT_CHECK(!contains(save_scene(scene), "player_start"));

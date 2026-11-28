@@ -75,6 +75,7 @@ Json item_schema() {
               {"maps", maps_schema()},
               {"skin", skin_schema()},
               {"eye", eye_schema()},
+              {"hair_cards", hair_cards_schema()},
               {"weight", number(1e-6, 1e6, "How often it is picked, against the layer's other items. Default 1.")},
               {"scale", pair(0.0001, 10000, "[min, max] uniform scale, picked evenly. Default [1, 1].")},
               {"align", number(0, 1, "0 upright (trees), 1 along the ground's slope (rocks). Default 0.")},
@@ -233,6 +234,7 @@ Json layer_json(const ScatterLayer& l) {
         if (!i.material.maps.empty() || i.material.maps.normal_green_down) j["maps"] = maps_json(i.material.maps);
         if (i.material.skin) j["skin"] = skin_json(*i.material.skin);
         if (i.material.eye) j["eye"] = eye_json(*i.material.eye);
+        if (i.material.hair_cards) j["hair_cards"] = hair_cards_json(*i.material.hair_cards);
         j["weight"] = i.weight;
         j["scale"] = {i.scale_min, i.scale_max};
         j["align"] = i.align;

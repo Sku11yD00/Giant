@@ -4740,6 +4740,171 @@ GIANT_TEST("render: d3d12 an eye: a black pupil in a coloured iris with a dark r
     device->destroy(target);
 }
 
+GIANT_TEST("render: d3d12 hair cards: a highlight across the strands and not along them, light from behind "
+           "glowing through, darker roots, strands apart that fade when finer than a pixel") {
+    rhi::DeviceDesc desc;
+    desc.backend = rhi::Backend::d3d12;
+    desc.software_adapter = true;
+    desc.debug_layer = true;
+    auto device = rhi::create_device(desc);
+    if (device == nullptr) return; // not on Windows
+    auto renderer = Renderer::create(*device);
+    GIANT_CHECK(renderer != nullptr);
+    if (renderer == nullptr) return;
+    constexpr u32 k_w = 64, k_h = 64;
+    rhi::TextureDesc target_desc;
+    target_desc.width = k_w;
+    target_desc.height = k_h;
+    target_desc.format = rhi::Format::rgba8_srgb;
+    target_desc.usage = rhi::TextureUsage::render_target;
+    const rhi::TextureHandle target = device->create_texture(target_desc);
+    // A 1 m square as one card (its uvs 0 to 1), seen from 0.5 m straight above.
+    std::vector<Instance> instances(1);
+    instances[0].mesh = renderer->builtin(BuiltinMesh::plane);
+    instances[0].position = DVec3{300.0, 0.0, 0.0};
+    std::vector<Material> materials(1);
+    materials[0].base_color = {0.5f, 0.3f, 0.1f};
+    materials[0].roughness = 0.4f;
+    materials[0].hair_card_look = 0;
+    std::vector<HairCardLook> looks(1);
+    looks[0].shine = 4.0f;
+    looks[0].second_shine = 0.0f;
+    looks[0].shift = 0.0f;
+    looks[0].backlight = 0.0f;
+    looks[0].root_darkness = 0.0f;
+    looks[0].variation = 0.0f;
+    FrameInput frame;
+    frame.settings.auto_exposure = false;
+    frame.settings.bloom = false;
+    frame.settings.shadows = false;
+    frame.settings.gi = false;
+    frame.settings.physical_sky = false;
+    frame.settings.reflections = false;
+    frame.settings.screen_space_reflections = false;
+    frame.settings.antialiasing = false;
+    frame.settings.ambient_occlusion = false;
+    frame.settings.contact_shadows = false;
+    frame.view.position = {300.0, 0.5, 0.0};
+    frame.view.orientation = quat_from_axis_angle({1.0f, 0.0f, 0.0f}, -1.5707963f);
+    frame.lighting.background = {0.0f, 0.0f, 0.0f};
+    frame.lighting.sun_light = {3.0f, 3.0f, 3.0f};
+    frame.lighting.sky_light = {0.0f, 0.0f, 0.0f};
+    frame.lighting.ground_light = {0.0f, 0.0f, 0.0f};
+    const auto draw = [&](Vec3 sun) {
+        frame.lighting.sun_direction = normalize_or_zero(sun);
+        frame.instances = instances;
+        frame.materials = materials;
+        frame.hair_card_looks = looks;
+        for (int i = 0; i < 4; ++i) {
+            rhi::CommandList* cmd = device->begin_frame(nullptr);
+            GIANT_CHECK(cmd != nullptr);
+            if (cmd != nullptr) {
+                renderer->render(*cmd, target, frame);
+                device->end_frame();
+            }
+        }
+        device->wait_idle();
+        return device->read_texture(target);
+    };
+    // A pixel's three channels summed (-1: no image).
+    const auto at = [](const std::vector<u8>& image, u32 x, u32 y) {
+        const usize i = (static_cast<usize>(y) * k_w + x) * 4;
+        return i + 2 < image.size() ? image[i] + image[i + 1] + image[i + 2] : -1;
+    };
+    const Vec3 over_x{1.0f, 1.0f, 0.0f}; // the sun 45 degrees off, toward +X
+    const Vec3 over_z{0.0f, 1.0f, 1.0f}; // and toward +Z
+    const Vec3 above{0.0f, 1.0f, 0.0f};
+    // The highlight: seen from above, the half vector leans the sun's way.
+    // Across the strands it stays square to them (the band is on the
+    // middle); along them it does not (no highlight). Which of X and Z
+    // the strands run along is the square's uvs' to say: `along_u` swaps them.
+    const int v_x = at(draw(over_x), 32, 32);
+    const int v_z = at(draw(over_z), 32, 32);
+    looks[0].along_u = true;
+    const int u_x = at(draw(over_x), 32, 32);
+    const int u_z = at(draw(over_z), 32, 32);
+    looks[0].along_u = false;
+    // Not hair cards (or a look that is not there): the same from both.
+    materials[0].hair_card_look = k_no_hair_card_look;
+    const int plain_x = at(draw(over_x), 32, 32);
+    const int plain_z = at(draw(over_z), 32, 32);
+    materials[0].hair_card_look = 5;
+    const int missing_x = at(draw(over_x), 32, 32);
+    materials[0].hair_card_look = 0;
+    // The sun behind the card: dark, but for the backlight.
+    looks[0].shine = 0.0f;
+    const int behind_dark = at(draw({0.0f, -1.0f, 0.0f}), 32, 32);
+    looks[0].backlight = 1.0f;
+    const int behind_lit = at(draw({0.0f, -1.0f, 0.0f}), 32, 32);
+    looks[0].backlight = 0.0f;
+    // A lamp 45 degrees off the middle lights it as the sun does (the band
+    // across the strands); one under the card, casting no shadow, not at
+    // all, whatever the backlight (nothing says what is in the way).
+    looks[0].shine = 4.0f;
+    const Vec3 sun_light = frame.lighting.sun_light;
+    frame.lighting.sun_light = {0.0f, 0.0f, 0.0f};
+    std::vector<LocalLight> lights(1);
+    lights[0].range = 4.0f;
+    lights[0].position = {300.5, 0.5, 0.0};
+    frame.lights = lights;
+    const int lamp_x = at(draw(above), 32, 32);
+    lights[0].position = {300.0, 0.5, 0.5};
+    const int lamp_z = at(draw(above), 32, 32);
+    looks[0].backlight = 1.0f;
+    lights[0].position = {300.0, -0.5, 0.0};
+    const int lamp_under = at(draw(above), 32, 32);
+    looks[0].backlight = 0.0f;
+    looks[0].shine = 0.0f;
+    frame.lights = {};
+    frame.lighting.sun_light = sun_light;
+    // The roots: one end of the strands' axis darker, the other with `flip`.
+    looks[0].root_darkness = 1.0f;
+    const std::vector<u8> rooted = draw(above);
+    looks[0].flip = true;
+    const std::vector<u8> flipped = draw(above);
+    looks[0].flip = false;
+    looks[0].root_darkness = 0.0f;
+    const int root_x = at(rooted, 56, 32) - at(rooted, 8, 32);
+    const int root_y = at(rooted, 32, 56) - at(rooted, 32, 8);
+    const int flip_x = at(flipped, 56, 32) - at(flipped, 8, 32);
+    const int flip_y = at(flipped, 32, 56) - at(flipped, 32, 8);
+    // Strands apart: the middle row and column, the most a pixel differs
+    // from the first (across the strands a lot, along them not).
+    const auto spread = [&](const std::vector<u8>& image, bool row) {
+        int most = 0;
+        for (u32 i = 8; i < 56; ++i) {
+            most = std::max(most, std::abs((row ? at(image, i, 32) : at(image, 32, i)) - (row ? at(image, 8, 32) : at(image, 32, 8))));
+        }
+        return most;
+    };
+    const std::vector<u8> even = draw(above);
+    looks[0].variation = 1.0f;
+    looks[0].strands = 16.0f;
+    const std::vector<u8> streaked = draw(above);
+    looks[0].strands = 1024.0f; // several strands a pixel: faded out
+    const std::vector<u8> fine = draw(above);
+    const int even_most = std::max(spread(even, true), spread(even, false));
+    const int streak_across = std::max(spread(streaked, true), spread(streaked, false));
+    const int streak_along = std::min(spread(streaked, true), spread(streaked, false));
+    const int fine_most = std::max(spread(fine, true), spread(fine, false));
+    std::printf("    hair cards: lamp over x %d, over z %d, under %d\n", lamp_x, lamp_z, lamp_under);
+    GIANT_CHECK(std::abs(lamp_x - lamp_z) > 30 && (lamp_x > lamp_z) == (v_x > v_z) && lamp_under >= 0 && lamp_under < 12);
+    std::printf("    hair cards: strands along v, sun over x %d, over z %d; along u %d, %d; plain %d, %d, missing %d; "
+                "behind %d, with backlight %d; roots %d %d, flipped %d %d; strands: even %d, across %d, along %d, fine %d\n",
+                v_x, v_z, u_x, u_z, plain_x, plain_z, missing_x, behind_dark, behind_lit, root_x, root_y, flip_x, flip_y,
+                even_most, streak_across, streak_along, fine_most);
+    GIANT_CHECK(v_x >= 0 && std::abs(v_x - v_z) > 60);
+    GIANT_CHECK(std::abs(u_x - u_z) > 60 && (v_x > v_z) != (u_x > u_z));
+    GIANT_CHECK(std::abs(plain_x - plain_z) <= 6 && std::abs(missing_x - plain_x) <= 3);
+    GIANT_CHECK(behind_dark >= 0 && behind_dark < 12 && behind_lit > 150);
+    GIANT_CHECK(std::max(std::abs(root_x), std::abs(root_y)) > 40 && std::min(std::abs(root_x), std::abs(root_y)) <= 9);
+    GIANT_CHECK(std::abs(root_x) > std::abs(root_y) ? root_x * flip_x < 0 && std::abs(flip_x) > 40
+                                                    : root_y * flip_y < 0 && std::abs(flip_y) > 40);
+    GIANT_CHECK(even_most <= 9 && fine_most <= 9 && streak_across > 30 && streak_along <= 9);
+    GIANT_CHECK(!device->device_lost() && device->validation_errors() == 0);
+    device->destroy(target);
+}
+
 GIANT_TEST("render: d3d12 terrain layers: grass on the level, rock on the steep, snow up high") {
     rhi::DeviceDesc desc;
     desc.backend = rhi::Backend::d3d12;

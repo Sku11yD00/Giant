@@ -59,4 +59,7 @@ gpu::SkinLook to_gpu(const SkinLook& look, u32 detail);
 // taken as the defaults).
 gpu::EyeLook to_gpu(const EyeLook& look);
 
+// A hair card look for the GPU, the same way.
+gpu::HairCardLook to_gpu(const HairCardLook& look);
+
 } // namespace giant::render
