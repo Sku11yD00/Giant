@@ -62,6 +62,9 @@ struct Extras {
     uint hair_casters;       // the first so many of them shade the world by their tiles (0: none)
     uint hair_depth;         // the hair shadows' tiles (hair_shadow.slang)
     uint hair_opacity;
+    uint hair_card_looks;    // gpu::HairCardLook each at hair_card_looks_offset (hair_card_look_count 0: none)
+    uint hair_card_looks_offset;
+    uint hair_card_look_count;
 };
 
 Extras load_extras(uint descriptor, uint offset) {
@@ -165,6 +168,10 @@ Extras load_extras(uint descriptor, uint offset) {
     o.hair_depth = hc.y;
     o.hair_opacity = hc.z;
     o.sample_vis = hc.w;
+    const uint4 cards = b.Load4(at + 352);
+    o.hair_card_looks = cards.x;
+    o.hair_card_looks_offset = cards.y;
+    o.hair_card_look_count = cards.z;
     return o;
 }
 

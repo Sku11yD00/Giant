@@ -2337,6 +2337,43 @@ as skin's do), and a material with an eye is never given a skin look. Over
 MCP `eye` sits beside `skin` on entities and scatter items
 (`editor/src/material_maps.h`): setting one takes the other off.
 
+Hair on cards. Strands (C6, below) are for the few heads near the camera;
+a material with a hair card look (`world::Material::hair_cards`, a
+`world::HairCardLook`, saved as a `hair_cards` object; `render::HairCardLook`,
+`FrameInput::hair_card_looks`, `Material::hair_card_look`; never with skin
+or an eye, in files, over MCP and in the scene frame, which shares looks
+alike up to `render::k_max_hair_card_looks` as it does eyes') is the hair
+for everything else: strips of mesh with the hair painted on them, cut
+out by the base colour map's alpha (`alpha_cutoff`, `two_sided`), drawn
+with every other mesh in the visibility buffer (clusters, LOD, culling,
+shadows, the voxel world, skinning: nothing of its own, no pass, no
+sorting, no blending) and lit as hair in `resolve.slang`: `hair_cards`
+reads the look (`gpu::HairCardLook`, 48 bytes, uploaded only on frames
+with such materials; the flags carry `k_material_hair_cards` and the
+look's index in the bits skin uses) and `hair_light` takes GGX's and
+Lambert's place for the sun and the lamps. The strands run along the
+cards' v (`along_u`: u; roots at 0, `flip`: at 1), their direction the
+tangent frame's (hair card pixels rebuild uvs and tangents even without
+textures). Two highlights run across them (Kajiya and Kay's strand lobe
+as Scheuermann shifts it along the normal: a white one `shift` toward
+the tips, one in the hair's colour as far toward the roots and twice as
+wide; their width the material's roughness, widened by specular
+anti-aliasing and a lamp's size as GGX's is), the diffuse light wraps
+half way round, and light from behind glows through by `backlight`, most
+looking toward the light; a card is shadowed on the side its light is on.
+Across a card `strands` strands differ in lightness and in where their
+highlights sit by `variation` (a smooth step between neighbours, from a
+hash of the strand's number: nothing stored), fading out where a strand
+is narrower than two pixels so far hair does not shimmer; the roots are
+darker by `root_darkness`, and the occlusion map is the strands' depth,
+dimming the deep ones' direct light too by `depth_shade`. The cost is a
+few dozen instructions on hair's own pixels and a branch on the others;
+the cut-out edges are multisampling's, so thin tips fade by their share
+of a pixel with no blending over frames. Each eye of a headset draws it
+as it draws any mesh. The ambient light and reflections are the plain
+material's (no strand lobe for the sky's light yet), and cards cast the
+shadows their cut-outs do (no softening for thin hair).
+
 Skin in worlds and the editor (C4c). `world::Material::skin`
 (`world::SkinLook`, optional: none is not skin) is saved with entity, kit
 piece and scatter item materials as a `skin` object (its numbers all written, the
@@ -2432,7 +2469,8 @@ matcher is saved: a loaded game picks a first frame again.
 
 ### Hair (C6)
 
-Hair is strands, not cards (plan: C6, five parts). C6a is the data.
+Hair near the camera is strands (plan: C6, five parts; cards for all the
+rest: "Hair on cards" above). C6a is the data.
 `geometry::Groom` (`giant/geometry/groom.h`) holds every strand as
 `k_strand_points` (16) points, root first, in the space of what the hair
 hangs on at rest, with the scalp's normal at the root and a seed for the

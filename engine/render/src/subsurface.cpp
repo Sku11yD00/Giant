@@ -81,6 +81,22 @@ gpu::EyeLook to_gpu(const EyeLook& look) {
     return out;
 }
 
+gpu::HairCardLook to_gpu(const HairCardLook& look) {
+    const HairCardLook d;
+    gpu::HairCardLook out{};
+    out.shine = finite_in(look.shine, 0.0f, 4.0f, d.shine);
+    out.second_shine = finite_in(look.second_shine, 0.0f, 4.0f, d.second_shine);
+    out.shift = finite_in(look.shift, -0.5f, 0.5f, d.shift);
+    out.backlight = finite_in(look.backlight, 0.0f, 1.0f, d.backlight);
+    out.root_darkness = finite_in(look.root_darkness, 0.0f, 1.0f, d.root_darkness);
+    out.strands = finite_in(look.strands, 1.0f, 1024.0f, d.strands);
+    out.variation = finite_in(look.variation, 0.0f, 1.0f, d.variation);
+    out.depth_shade = finite_in(look.depth_shade, 0.0f, 1.0f, d.depth_shade);
+    out.along_u = look.along_u ? 1.0f : 0.0f;
+    out.flip = look.flip ? 1.0f : 0.0f;
+    return out;
+}
+
 SubsurfaceKernel subsurface_kernel() {
     // Each tap stands for the stretch halfway to its neighbours; the
     // profile is integrated over it (a few samples), so the narrow

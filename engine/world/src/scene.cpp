@@ -655,6 +655,22 @@ void write_wind(Json& material, const Material& m) {
         eye["shade"] = e.shade;
         material["eye"] = std::move(eye);
     }
+    // (Nor hair cards with either: the other alone is kept.)
+    if (m.hair_cards && !m.skin && !m.eye) {
+        const HairCardLook& h = *m.hair_cards;
+        Json hair = Json::object();
+        hair["shine"] = h.shine;
+        hair["second_shine"] = h.second_shine;
+        hair["shift"] = h.shift;
+        hair["backlight"] = h.backlight;
+        hair["root_darkness"] = h.root_darkness;
+        hair["strands"] = h.strands;
+        hair["variation"] = h.variation;
+        hair["depth_shade"] = h.depth_shade;
+        if (h.along_u) hair["along_u"] = true;
+        if (h.flip) hair["flip"] = true;
+        material["hair_cards"] = std::move(hair);
+    }
 }
 
 } // namespace
@@ -1825,6 +1841,30 @@ void read_eye(Reader& r, const std::string& path, Material& material, std::strin
     }
 }
 
+// A material's hair cards, when it has them (never with skin or an eye).
+void read_hair_cards(Reader& r, const std::string& path, Material& material, std::string& error) {
+    if (const Json* m = r.get("hair_cards", false); m != nullptr && r.ok()) {
+        if (material.skin || material.eye) {
+            r.fail("hair_cards", "a material is skin, an eye or hair cards, not two of them");
+            return;
+        }
+        Reader hr(*m, path + ".hair_cards", error);
+        HairCardLook h;
+        hr.number("shine", h.shine, 0, 4);
+        hr.number("second_shine", h.second_shine, 0, 4);
+        hr.number("shift", h.shift, -0.5, 0.5);
+        hr.number("backlight", h.backlight, 0, 1);
+        hr.number("root_darkness", h.root_darkness, 0, 1);
+        hr.number("strands", h.strands, 1, 1024);
+        hr.number("variation", h.variation, 0, 1);
+        hr.number("depth_shade", h.depth_shade, 0, 1);
+        hr.boolean("along_u", h.along_u);
+        hr.boolean("flip", h.flip);
+        hr.finish();
+        if (hr.ok()) material.hair_cards = h;
+    }
+}
+
 // A material (material_json): keys left out keep `material`'s values.
 void read_material(const Json& json, const std::string& path, Material& material, std::string& error) {
     Reader mr(json, path, error);
@@ -1842,6 +1882,7 @@ void read_material(const Json& json, const std::string& path, Material& material
     read_maps(mr, path, material.maps, error);
     read_skin(mr, path, material.skin, error);
     read_eye(mr, path, material, error);
+    read_hair_cards(mr, path, material, error);
     mr.finish();
 }
 
@@ -2957,6 +2998,7 @@ void read_scatter_layer(const Json& json, const std::string& path, ScatterLayer&
                 read_maps(mr, at + ".material", item.material.maps, error);
                 read_skin(mr, at + ".material", item.material.skin, error);
                 read_eye(mr, at + ".material", item.material, error);
+                read_hair_cards(mr, at + ".material", item.material, error);
                 mr.finish();
             }
             ir.number("weight", item.weight, 1e-6, 1e6);

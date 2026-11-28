@@ -243,17 +243,103 @@ inline ai::Json eye_json(const world::EyeLook& e) {
     return j;
 }
 
-// Skin and eye arguments onto a material: a material is one or the
-// other, the one given last here (the eye, given both) taking the other
-// off. Returns what is wrong, or "".
+// A material's hair cards over MCP (world::HairCardLook): the
+// "hair_cards" argument entities and scatter items share, and how it
+// reads back.
+inline ai::Json hair_cards_schema() {
+    const auto number = [](double lo, double hi, const char* description) {
+        return ai::Json{{"type", "number"}, {"minimum", lo}, {"maximum", hi}, {"description", description}};
+    };
+    return {{"type", "object"},
+            {"additionalProperties", false},
+            {"properties",
+             {{"on", {{"type", "boolean"}, {"description", "false: not hair cards any more. Default true."}}},
+              {"shine", number(0, 4, "The white highlight across the strands. Default 1.")},
+              {"second_shine", number(0, 4, "The second highlight, in the hair's colour and twice as wide. "
+                                            "Default 0.6.")},
+              {"shift", number(-0.5, 0.5, "How far the white highlight sits toward the tips and the second "
+                                          "toward the roots. Default 0.1.")},
+              {"backlight", number(0, 1, "Light from behind glowing through the hair. Default 0.4.")},
+              {"root_darkness", number(0, 1, "How much darker the roots are. Default 0.3.")},
+              {"strands", number(1, 1024, "Strands across the whole width of the uvs: each catches the light "
+                                          "a little apart. Default 96.")},
+              {"variation", number(0, 1, "How much the strands differ, in lightness and in where their "
+                                         "highlights sit. Default 0.3.")},
+              {"depth_shade", number(0, 1, "How much less of the lights the deep strands take (the "
+                                           "occlusion map: white on top). Default 0.5.")},
+              {"along_u", {{"type", "boolean"},
+                           {"description", "The strands run along the uvs' u, not v. Default false."}}},
+              {"flip", {{"type", "boolean"},
+                        {"description", "The roots are at 1 of the uvs, not 0. Default false."}}}}},
+            {"description",
+             "Hair on cards (characters): strips of mesh with the hair painted on them, lit as hair (two "
+             "highlights across the strands, soft wrapped light, light glowing through from behind), not as "
+             "flat sheets. Far cheaper than strands and the same at every distance: for open worlds and "
+             "crowds. Give the material a base_color map with alpha, alpha_cutoff (0.3 to 0.5) and two_sided; "
+             "the strands run along the uvs' v from the roots at 0. Roughness is the highlights' width (0.3 "
+             "to 0.5 usual), metallic is not used. Fields left out keep their value (the defaults when it "
+             "was not hair cards). A material is skin, an eye or hair cards: setting one takes the others "
+             "off. Not on the ground."}};
+}
+
+// (Nothing here can fail either.)
+inline void apply_hair_cards(const ai::Json& json, std::optional<world::HairCardLook>& cards) {
+    if (!json.value("on", true)) {
+        cards.reset();
+        return;
+    }
+    world::HairCardLook h = cards.value_or(world::HairCardLook{});
+    h.shine = json.value("shine", h.shine);
+    h.second_shine = json.value("second_shine", h.second_shine);
+    h.shift = json.value("shift", h.shift);
+    h.backlight = json.value("backlight", h.backlight);
+    h.root_darkness = json.value("root_darkness", h.root_darkness);
+    h.strands = json.value("strands", h.strands);
+    h.variation = json.value("variation", h.variation);
+    h.depth_shade = json.value("depth_shade", h.depth_shade);
+    h.along_u = json.value("along_u", h.along_u);
+    h.flip = json.value("flip", h.flip);
+    cards = h;
+}
+
+inline ai::Json hair_cards_json(const world::HairCardLook& h) {
+    ai::Json j = {{"shine", h.shine},
+                  {"second_shine", h.second_shine},
+                  {"shift", h.shift},
+                  {"backlight", h.backlight},
+                  {"root_darkness", h.root_darkness},
+                  {"strands", h.strands},
+                  {"variation", h.variation},
+                  {"depth_shade", h.depth_shade}};
+    if (h.along_u) j["along_u"] = true;
+    if (h.flip) j["flip"] = true;
+    return j;
+}
+
+// Skin, eye and hair card arguments onto a material: a material is one
+// of them, the one given last here (hair cards, then the eye, given
+// several) taking the others off. Returns what is wrong, or "".
 inline std::string apply_skin_and_eye(const ai::Json& args, world::Material& material) {
     if (args.contains("skin")) {
         if (std::string bad = apply_skin(args["skin"], material.skin); !bad.empty()) return bad;
-        if (material.skin) material.eye.reset();
+        if (material.skin) {
+            material.eye.reset();
+            material.hair_cards.reset();
+        }
     }
     if (args.contains("eye")) {
         apply_eye(args["eye"], material.eye);
-        if (material.eye) material.skin.reset();
+        if (material.eye) {
+            material.skin.reset();
+            material.hair_cards.reset();
+        }
+    }
+    if (args.contains("hair_cards")) {
+        apply_hair_cards(args["hair_cards"], material.hair_cards);
+        if (material.hair_cards) {
+            material.skin.reset();
+            material.eye.reset();
+        }
     }
     return {};
 }

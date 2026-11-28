@@ -92,6 +92,35 @@ GIANT_TEST("subsurface: a skin look for the GPU keeps its values in range, its d
     GIANT_CHECK(low.transmission == 0.0f && low.detail_tiling == 256.0f);
 }
 
+GIANT_TEST("hair cards: a look for the GPU keeps its values in range, the defaults for what is not a number") {
+    HairCardLook look;
+    const gpu::HairCardLook plain = to_gpu(look);
+    GIANT_CHECK(plain.shine == 1.0f && plain.second_shine == 0.6f && plain.shift == 0.1f && plain.backlight == 0.4f);
+    GIANT_CHECK(plain.root_darkness == 0.3f && plain.strands == 96.0f && plain.variation == 0.3f &&
+                plain.depth_shade == 0.5f && plain.along_u == 0.0f && plain.flip == 0.0f);
+    look.shine = 9.0f;
+    look.second_shine = -1.0f;
+    look.shift = 2.0f;
+    look.backlight = 3.0f;
+    look.root_darkness = -4.0f;
+    look.strands = 0.0f;
+    look.variation = 5.0f;
+    look.depth_shade = 7.0f;
+    look.along_u = true;
+    look.flip = true;
+    const gpu::HairCardLook kept = to_gpu(look);
+    GIANT_CHECK(kept.shine == 4.0f && kept.second_shine == 0.0f && kept.shift == 0.5f && kept.backlight == 1.0f);
+    GIANT_CHECK(kept.root_darkness == 0.0f && kept.strands == 1.0f && kept.variation == 1.0f && kept.depth_shade == 1.0f &&
+                kept.along_u == 1.0f && kept.flip == 1.0f);
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    look.shine = nan;
+    look.shift = std::numeric_limits<float>::infinity();
+    look.strands = nan;
+    look.backlight = nan;
+    const gpu::HairCardLook fixed = to_gpu(look);
+    GIANT_CHECK(fixed.shine == 1.0f && fixed.shift == 0.1f && fixed.strands == 96.0f && fixed.backlight == 0.4f);
+}
+
 GIANT_TEST("eyes: an eye look for the GPU keeps its values in range, the defaults for what is not a number") {
     EyeLook look;
     const gpu::EyeLook plain = to_gpu(look);

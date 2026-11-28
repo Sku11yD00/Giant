@@ -769,6 +769,121 @@ GIANT_TEST("textures: eye looks go to the renderer, shared by eyes alike; an eye
     eyes();
 }
 
+GIANT_TEST("textures: hair card looks go to the renderer, shared by hair alike; never with skin or an eye; a full "
+           "table draws plain") {
+    rhi::DeviceDesc desc;
+    desc.backend = rhi::Backend::null;
+    auto device = rhi::create_device(desc);
+    auto renderer = render::Renderer::create(*device);
+    GIANT_CHECK(renderer != nullptr);
+    if (renderer == nullptr) return;
+    MeshLibrary meshes(renderer.get());
+    SceneFrame frame;
+    world::Scene scene;
+    world::Entity hair;
+    hair.shape = world::Shape::plane;
+    world::HairCardLook look;
+    look.shine = 2.0f;
+    look.strands = 48.0f;
+    look.along_u = true;
+    hair.material.hair_cards = look;
+    hair.material.two_sided = true;
+    const world::EntityId first = scene.add(hair);
+    world::Entity red = hair; // another colour, the same look
+    red.material.base_color = {0.6f, 0.1f, 0.05f};
+    red.transform.position = {2.0, 0.0, 0.0};
+    scene.add(red);
+    world::Entity straight = hair; // another look
+    straight.material.hair_cards->flip = true;
+    straight.transform.position = {4.0, 0.0, 0.0};
+    scene.add(straight);
+    world::Entity face = hair; // skin too (only code can): skin, not hair cards
+    face.material.skin = world::SkinLook{};
+    face.transform.position = {6.0, 0.0, 0.0};
+    scene.add(face);
+    world::Entity ball = hair; // and an eye too: an eye
+    ball.material.eye = world::EyeLook{};
+    ball.transform.position = {8.0, 0.0, 0.0};
+    scene.add(ball);
+    scene_frame(scene, *renderer, meshes, frame);
+    GIANT_CHECK(frame.materials.size() == 5 && frame.hair_card_looks.size() == 2);
+    GIANT_CHECK(frame.skin_looks.size() == 1 && frame.eye_looks.size() == 1);
+    const auto cards = [&] {
+        usize n = 0;
+        for (usize i = 0; i < frame.materials.size(); ++i) {
+            const render::Material& m = frame.materials[i];
+            if (m.hair_card_look == render::k_no_hair_card_look) continue;
+            ++n;
+            GIANT_CHECK(m.hair_card_look < frame.hair_card_looks.size() && m.skin_look == render::k_no_skin_look &&
+                        m.eye_look == render::k_no_eye_look && m.two_sided);
+        }
+        return n;
+    };
+    GIANT_CHECK(cards() == 3);
+    GIANT_CHECK(frame.hair_card_looks[0].shine == 2.0f && frame.hair_card_looks[0].strands == 48.0f &&
+                frame.hair_card_looks[0].along_u && !frame.hair_card_looks[0].flip && frame.hair_card_looks[1].flip);
+    // Unused, a material is not hair cards for the renderer; used again, it is.
+    scene.remove(first);
+    scene_frame(scene, *renderer, meshes, frame);
+    GIANT_CHECK(frame.materials.size() == 5 && cards() == 2);
+    scene.add(hair);
+    scene_frame(scene, *renderer, meshes, frame);
+    GIANT_CHECK(cards() == 3 && frame.hair_card_looks.size() == 2);
+    // A full table: later hair draws plain until a look is freed.
+    std::vector<world::EntityId> crowd;
+    for (u32 i = 0; i < render::k_max_hair_card_looks; ++i) {
+        world::Entity e = hair;
+        e.material.hair_cards->variation = 0.001f * static_cast<float>(i + 1);
+        e.transform.position = {0.0, 0.0, 2.0 * static_cast<double>(i + 1)};
+        crowd.push_back(scene.add(e));
+    }
+    scene_frame(scene, *renderer, meshes, frame);
+    GIANT_CHECK(frame.hair_card_looks.size() == render::k_max_hair_card_looks);
+    const auto plain = [&] {
+        usize n = 0;
+        for (usize i = 0; i < frame.materials.size(); ++i) {
+            n += frame.materials[i].hair_card_look == render::k_no_hair_card_look && frame.users[i] > 0 ? 1u : 0u;
+        }
+        return n;
+    };
+    GIANT_CHECK(plain() == 4); // the skin's, the eye's and the two past the table's end
+    scene.remove(crowd[0]); // its look's last user: one refused takes its place
+    scene_frame(scene, *renderer, meshes, frame);
+    GIANT_CHECK(plain() == 3);
+    cards(); // every look still in the table
+    // A kit's piece is hair cards too, and a change to its look alone is drawn.
+    world::Kit kit;
+    kit.name = "wig";
+    world::KitPiece piece;
+    piece.shape = world::Shape::plane;
+    piece.material.hair_cards = world::HairCardLook{};
+    piece.material.hair_cards->backlight = 0.875f;
+    kit.pieces.push_back(piece);
+    scene.kits.push_back(kit);
+    scene.remove(crowd[1]); // (room for the other refused look, and for its own)
+    scene.remove(crowd[2]);
+    world::Entity placed;
+    placed.shape = world::Shape::kit;
+    placed.kit = "wig";
+    placed.transform.position = {-20.0, 0.0, 0.0};
+    scene.add(placed);
+    scene_frame(scene, *renderer, meshes, frame);
+    const auto lit = [&](float backlight) {
+        usize n = 0;
+        for (usize i = 0; i < frame.materials.size(); ++i) {
+            const u32 at = frame.materials[i].hair_card_look;
+            n += frame.users[i] > 0 && at != render::k_no_hair_card_look && frame.hair_card_looks[at].backlight == backlight
+                     ? 1u
+                     : 0u;
+        }
+        return n;
+    };
+    GIANT_CHECK(lit(0.875f) == 1 && lit(0.625f) == 0);
+    scene.kits[0].pieces[0].material.hair_cards->backlight = 0.625f;
+    scene_frame(scene, *renderer, meshes, frame);
+    GIANT_CHECK(lit(0.875f) == 0 && lit(0.625f) == 1);
+}
+
 GIANT_TEST("textures: set_entity takes maps, refuses missing files, and get_textures reports them") {
     const std::filesystem::path dir = fresh_dir("giant_texture_commands");
     const std::string albedo = write_png(dir / "albedo.png", 16, 16, 255, 0, 0);
@@ -843,6 +958,26 @@ GIANT_TEST("textures: set_entity takes maps, refuses missing files, and get_text
     const auto kept = run("set_entity", {{"id", id}, {"skin", {{"on", false}}}});
     GIANT_CHECK(kept.ok && !kept.value.contains("skin") && kept.value["eye"]["bulge"].get<float>() == 0.5f);
     GIANT_CHECK(run("set_entity", {{"id", id}, {"eye", {{"on", false}}}}).ok);
+    // Hair cards: fields left out keep theirs; they take skin and an eye off, and those them.
+    GIANT_CHECK(run("set_entity", {{"id", id}, {"skin", {{"scatter", 0.02}}}}).ok);
+    const auto carded = run("set_entity", {{"id", id}, {"hair_cards", {{"shine", 2.0}, {"along_u", true}}}});
+    GIANT_CHECK(carded.ok && !carded.value.contains("skin") && carded.value["hair_cards"]["shine"].get<float>() == 2.0f &&
+                carded.value["hair_cards"]["along_u"] == true && carded.value["hair_cards"]["strands"].get<float>() == 96.0f &&
+                !carded.value["hair_cards"].contains("flip"));
+    const auto more = run("set_entity", {{"id", id}, {"hair_cards", {{"backlight", 0.75}}}});
+    GIANT_CHECK(more.ok && more.value["hair_cards"]["backlight"].get<float>() == 0.75f &&
+                more.value["hair_cards"]["shine"].get<float>() == 2.0f);
+    GIANT_CHECK(!run("set_entity", {{"id", id}, {"hair_cards", {{"shine", 9.0}}}}).ok);
+    GIANT_CHECK(!run("set_entity", {{"id", id}, {"hair_cards", {{"curls", 1.0}}}}).ok);
+    const auto to_eye = run("set_entity", {{"id", id}, {"eye", {{"bulge", 0.5}}}});
+    GIANT_CHECK(to_eye.ok && to_eye.value.contains("eye") && !to_eye.value.contains("hair_cards"));
+    GIANT_CHECK(commands.undo());
+    GIANT_CHECK(state.scene.find(id)->material.hair_cards && !state.scene.find(id)->material.eye &&
+                state.scene.find(id)->material.hair_cards->backlight == 0.75f);
+    const auto all = run("set_entity", {{"id", id}, {"skin", {{"scatter", 0.02}}}, {"eye", {{"bulge", 0.5}}}, {"hair_cards", {{"shine", 1.5}}}});
+    GIANT_CHECK(all.ok && all.value.contains("hair_cards") && !all.value.contains("skin") && !all.value.contains("eye"));
+    const auto cards_off = run("set_entity", {{"id", id}, {"hair_cards", {{"on", false}}}});
+    GIANT_CHECK(cards_off.ok && !cards_off.value.contains("hair_cards") && !cards_off.value.contains("skin"));
 
     // Waiting asks for what the scene names, before any frame has drawn it.
     GIANT_CHECK(run("create_entity", {{"name", "ball"}, {"shape", "sphere"}, {"maps", {{"base_color", albedo}}}}).ok);
