@@ -984,6 +984,14 @@ def gi_gate(tool, call, check):
     check("skin" not in tool("get_entity", {"id": face}), "skin comes off")
     last = settle()
     check(not last["subsurface_scattering"], f"with no skin the pass stops, got {last['subsurface_scattering']}")
+    # Hair cards (drawn in shading itself too): kept, fields left out at their defaults, off again.
+    tool("set_entity", {"id": face, "hair_cards": {"shine": 2.0, "along_u": True}})
+    cards = tool("get_entity", {"id": face}).get("hair_cards", {})
+    check(abs(cards.get("shine", 0) - 2.0) < 1e-6 and abs(cards.get("strands", 0) - 96.0) < 1e-6
+          and cards.get("along_u") is True, f"an entity keeps its hair cards, got {cards}")
+    settle()
+    tool("set_entity", {"id": face, "hair_cards": {"on": False}})
+    check("hair_cards" not in tool("get_entity", {"id": face}), "hair cards come off")
     # Part C5: an eye (drawn in shading itself: no pass of its own).
     tool("set_entity", {"id": face, "eye": {"iris_radius": 0.2, "iris_color": [0.1, 0.3, 0.9]}})
     eye = tool("get_entity", {"id": face}).get("eye", {})

@@ -149,8 +149,8 @@ inline constexpr u32 k_max_hair_card_looks = 255;
 // as hair. The strands run along the cards' v, from the roots at v = 0
 // to the tips at 1 (`along_u`: along u; `flip`: roots at 1). Two
 // highlights run across them (Scheuermann's two shifted lobes, after
-// Kajiya and Kay): a white one moved `shift` toward the tips and one in
-// the hair's colour moved as far toward the roots and twice as wide,
+// Kajiya and Kay): a white one moved `shift` toward the roots and one in
+// the hair's colour moved as far toward the tips and twice as wide,
 // their width the material's roughness; light from behind glows through
 // by `backlight`, and the diffuse light wraps round (hair is not a
 // sheet). Across a card `strands` strands (over one unit of uv) each
@@ -158,8 +158,8 @@ inline constexpr u32 k_max_hair_card_looks = 255;
 // `root_darkness`; the material's occlusion map says how deep a strand
 // lies (white: on top), and the deep ones take less of the lights too, by
 // `depth_shade`. Metal is not used. With multisampling a card's cut-out
-// edge takes its share of the pixel, so strands thinner than a pixel
-// fade and do not blink.
+// edge over anything but its own head's other cards takes its share of
+// the pixel, so thin tips fade and do not blink.
 struct HairCardLook {
     float shine = 1.0f;         // 0 to 4
     float second_shine = 0.6f;  // 0 to 4

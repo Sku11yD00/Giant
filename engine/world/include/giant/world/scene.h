@@ -247,7 +247,7 @@ struct EyeLook {
 // them (the base colour map's alpha cuts the strands out: give the
 // material an alpha_cutoff and two sides), lit as hair, not as a flat
 // sheet: two highlights run across the strands, a white one of `shine` (0
-// to 4) moved `shift` (-0.5 to 0.5) along them toward the tips, and a
+// to 4) moved `shift` (-0.5 to 0.5) along them toward the roots, and a
 // second in the hair's own colour of `second_shine` (0 to 4) moved the
 // other way; `backlight` (0 to 1) of the light from behind glows through.
 // The strands run along the cards' v (from v = 0, the roots, to 1, the

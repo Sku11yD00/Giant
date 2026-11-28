@@ -372,8 +372,9 @@ struct Lobes {
     float2 scale; // times the roughness
     float mix;
     bool hair;
-    float3 strand; // hair: along the strands toward the tips (unit, in the surface)
-    float4 card;   // hair: shine, second_shine, the two highlights' shifts along the strand
+    float3 strand;  // hair: along the strands, leant for the first highlight (unit)
+    float3 strand2; // and for the second
+    float2 card;    // hair: shine, second_shine
     float backlight;
 };
 Lobes one_lobe() {
@@ -383,7 +384,8 @@ Lobes one_lobe() {
     k.mix = 0.0;
     k.hair = false;
     k.strand = float3(1.0, 0.0, 0.0);
-    k.card = float4(0.0, 0.0, 0.0, 0.0);
+    k.strand2 = k.strand;
+    k.card = float2(0.0, 0.0);
     k.backlight = 0.0;
     return k;
 }
@@ -416,16 +418,17 @@ float highlight(Lobes k, float alpha, float rough, float variance, float widen, 
 
 // One of hair's highlights (Kajiya and Kay's, as Scheuermann shifts it):
 // light off a strand is a cone round it, so the highlight runs across the
-// strands where the half vector stands square to them. `shift` leans the
-// strand along the normal, which moves the band along the hair; `alpha`
-// its width (GGX's alpha: a Blinn-Phong lobe as wide, which keeps its
-// energy as it widens).
-float strand_highlight(float3 strand, float3 n, float3 h, float shift, float alpha) {
-    const float3 t = safe_normalize(strand + n * shift, strand);
+// strands where the half vector stands square to them. `t`: the strand,
+// leant along the normal (hair_cards), which moves the band along the
+// hair; `alpha` its width (GGX's alpha: a Blinn-Phong lobe as wide, which
+// keeps its energy as it widens; never under a roughness of a quarter, so
+// a flat card does not flash whole as it turns).
+float strand_highlight(float3 t, float3 h, float alpha) {
     const float t_dot_h = dot(t, h);
-    const float a = clamp(alpha, 0.03, 1.0);
+    const float a = clamp(alpha, 0.0625, 1.0);
     const float exponent = 2.0 / (a * a) - 2.0;
-    const float sin_th = sqrt(saturate(1.0 - t_dot_h * t_dot_h));
+    // (Never 0: 0 to the power 0, a lobe at its widest, is no number.)
+    const float sin_th = sqrt(clamp(1.0 - t_dot_h * t_dot_h, 1e-6, 1.0));
     // (Over the sphere sin^e sums to about 2 pi sqrt(2 pi / (e + 1.5)).)
     return pow(sin_th, exponent) * sqrt(exponent + 1.5) * (1.0 / 15.75) * smoothstep(-1.0, 0.0, t_dot_h);
 }
@@ -434,24 +437,33 @@ float strand_highlight(float3 strand, float3 n, float3 h, float shift, float alp
 // eye for the light's colour, the cosine in it. The diffuse light wraps
 // half way round (hair is strands, not a sheet), the light from behind
 // glows through in the hair's colour (most looking toward the light: a
-// rim), and two highlights run across the strands, a white one and one
-// in the hair's colour twice as wide. `diffuse`: its diffuse part. The
+// rim: asked for only where a shadow says what is in the way), and two
+// highlights run across the strands, a white one and one in the hair's
+// colour twice as wide. `diffuse`: its diffuse part. The
 // caller shadows it on the side the light is on.
 float3 hair_light(Lobes k, float3 base, float alpha, float3 n, float3 v, float3 l, out float3 diffuse) {
     const float n_dot_l = dot(n, l);
     const float wrap = saturate((n_dot_l + 0.5) / 2.25); // (keeps its energy: Lambert's over 1.5 squared)
-    const float rim = lerp(0.3, 1.0, pow(saturate(-dot(v, l)), 3.0));
+    const float toward = saturate(-dot(v, l));
+    const float rim = lerp(0.3, 1.0, toward * toward * toward);
     const float back = k.backlight * saturate(-n_dot_l) * rim;
     diffuse = base * ((wrap + back) / k_pi);
     if (wrap <= 0.0) {
         return diffuse;
     }
     const float3 h = safe_normalize(v + l, n);
-    const float first = strand_highlight(k.strand, n, h, k.card.z, alpha) * k.card.x;
-    const float second = strand_highlight(k.strand, n, h, k.card.w, min(alpha * 2.0, 1.0)) * k.card.y;
+    const float first = strand_highlight(k.strand, h, alpha) * k.card.x;
+    const float second = strand_highlight(k.strand2, h, min(alpha * 2.0, 1.0)) * k.card.y;
     const float fresnel = f_schlick(float3(0.04, 0.04, 0.04), saturate(dot(v, h))).x;
     // (The second passed through the strand and back: its colour, a quarter.)
     return diffuse + (float3(fresnel, fresnel, fresnel) * first + base * (0.25 * second)) * saturate(n_dot_l + 0.5);
+}
+
+// The normal a hair card's shadow lookup is pushed along: toward the side
+// the light is on, less as the light grazes the card (through nothing
+// when it lies in it), so no line shows where the side changes.
+float3 hair_shadow_side(float3 surface_n, float3 l) {
+    return surface_n * clamp(dot(surface_n, l) * 8.0, -1.0, 1.0);
 }
 
 // Lights a surface: one sun (GGX specular, Lambert diffuse) plus the
@@ -493,19 +505,21 @@ float3 shade(Extras e, Frame f, float3 world, float3 n, float3 base, float rough
     const float3 f_avg = f0 + (1.0 - f0) / 21.0;
     const float3 fms_ems = fss_ess * f_avg * ems / (1.0 - ems * f_avg);
 
-    const float3 fresnel = f_schlick(f0, v_dot_h);
-    // The sun's highlight, compensated the same way (Filament).
-    const float3 energy = 1.0 + f0 * (1.0 / max(ess, 0.05) - 1.0);
-    const float3 specular =
-        highlight(lobes, alpha, rough, variance, 0.0, n_dot_h, n_dot_v, n_dot_l) * fresnel * energy;
-    const float3 diffuse = (1.0 - fresnel) * diffuse_color / k_pi;
-    float3 color = (diffuse + specular) * f.sun_light.rgb * (n_dot_l * sun);
-    diffuse_part = diffuse * f.sun_light.rgb * (n_dot_l * sun);
+    float3 color;
     if (lobes.hair) {
         // (`sun`: of the side the sun is on, shade_surface.)
         float3 hair_diffuse;
         color = hair_light(lobes, diffuse_color, alpha, n, v, l, hair_diffuse) * f.sun_light.rgb * sun;
         diffuse_part = hair_diffuse * f.sun_light.rgb * sun;
+    } else {
+        const float3 fresnel = f_schlick(f0, v_dot_h);
+        // The sun's highlight, compensated the same way (Filament).
+        const float3 energy = 1.0 + f0 * (1.0 / max(ess, 0.05) - 1.0);
+        const float3 specular =
+            highlight(lobes, alpha, rough, variance, 0.0, n_dot_h, n_dot_v, n_dot_l) * fresnel * energy;
+        const float3 diffuse = (1.0 - fresnel) * diffuse_color / k_pi;
+        color = (diffuse + specular) * f.sun_light.rgb * (n_dot_l * sun);
+        diffuse_part = diffuse * f.sun_light.rgb * (n_dot_l * sun);
     }
 
     // Ambient: the sky's light from all round (or the hemisphere of sky
@@ -595,9 +609,16 @@ float3 local_lighting(Extras e, Frame f, float2 position, float3 world, float3 n
             continue;
         }
         if (lobes.hair) {
-            // Hair cards: lit from either side, shadowed on the light's.
-            if (light.shadow != 0u && e.local.atlas_on != 0u) {
-                falloff *= light_shadow(e.local, b, light, world, dot(surface_n, l) < 0.0 ? -surface_n : surface_n);
+            // Hair cards: lit from either side, shadowed on the light's
+            // (not asked where none of it would show).
+            // From behind only by lamps that cast shadows: of the others
+            // nothing says a head is in the way.
+            const bool shadowed = light.shadow != 0u && e.local.atlas_on != 0u;
+            if (dot(n, l) <= (shadowed && lobes.backlight > 0.0 ? -2.0 : shadowed ? -0.5 : 0.0)) {
+                continue;
+            }
+            if (shadowed) {
+                falloff *= light_shadow(e.local, b, light, world, hair_shadow_side(surface_n, l));
                 if (falloff <= 0.0) {
                     continue;
                 }
@@ -812,8 +833,8 @@ static const uint k_hair_card_look_bytes = 48; // gpu::HairCardLook
 // strands' direction and highlights for hair_light, and the hair's colour
 // as its strands vary it: darker at the roots, each strand a little
 // lighter or darker and its highlights a little along from its
-// neighbours' (a smooth step from strand to strand; fading out where a
-// strand is narrower than two pixels, so far hair does not shimmer), and
+// neighbours' (a smooth step from strand to strand; fading out from where
+// a strand is four pixels wide to two, so far hair does not shimmer), and
 // the deep strands (`depth`: the occlusion map, white on top) dimmer.
 // Off (`flags` not hair cards, or no such look): `k` and `base` as they were.
 void hair_cards(Extras e, Hit s, float3 n, float depth, inout Lobes k, inout float3 base, inout float metal) {
@@ -834,7 +855,9 @@ void hair_cards(Extras e, Hit s, float3 n, float depth, inout Lobes k, inout flo
     const float3 t = safe_normalize(s.tangent.xyz - s.n * dot(s.n, s.tangent.xyz), float3(1.0, 0.0, 0.0));
     const float3 tips = (along_u ? t : cross(s.n, t) * s.tangent.w) * (flip ? -1.0 : 1.0);
     k.hair = true;
-    k.strand = safe_normalize(tips - n * dot(n, tips), tips);
+    // (With no tangent to go by, any way in the surface.)
+    const float3 strand = safe_normalize(tips - n * dot(n, tips),
+                                         normalize(cross(n, abs(n.y) < 0.9 ? float3(0.0, 1.0, 0.0) : float3(1.0, 0.0, 0.0))));
     k.backlight = a.w;
     metal = 0.0;
     float along = along_u ? s.uv.x : s.uv.y;
@@ -847,12 +870,19 @@ void hair_cards(Extras e, Hit s, float3 n, float depth, inout Lobes k, inout flo
     const float w = smoothstep(0.0, 1.0, across - cell);
     const uint c0 = uint(int(cell) & 0xFFFF);
     const uint c1 = (c0 + 1u) & 0xFFFFu;
-    const float lightness = lerp(hash01(c0 * 2u), hash01(c1 * 2u), w) - 0.5;
-    const float moved = lerp(hash01(c0 * 2u + 1u), hash01(c1 * 2u + 1u), w) - 0.5;
-    const float vary = b.z * saturate(pixels - 1.0);
+    const uint seed = 0x9E3779B9u; // (strand 0's hash would be 0 without)
+    const float lightness = lerp(hash01(c0 * 2u + seed), hash01(c1 * 2u + seed), w) - 0.5;
+    const float moved = lerp(hash01(c0 * 2u + 1u + seed), hash01(c1 * 2u + 1u + seed), w) - 0.5;
+    const float vary = b.z * saturate(pixels * 0.5 - 1.0);
     const float dim = lerp(1.0, saturate(depth), b.w);
     base *= (1.0 - b.x * (1.0 - smoothstep(0.0, 0.5, along))) * (1.0 + vary * lightness) * dim;
-    k.card = float4(a.x * dim, a.y * dim, a.z + vary * 0.2 * moved, -a.z + vary * 0.2 * moved);
+    k.card = float2(a.x, a.y) * dim;
+    // The white highlight toward the roots, the coloured toward the tips
+    // (as on real hair), leant along the mesh's own outward side: seen
+    // from behind they keep their places.
+    const float3 out_n = dot(n, s.n) < 0.0 ? -n : n;
+    k.strand = safe_normalize(strand + out_n * (vary * 0.2 * moved - a.z), strand);
+    k.strand2 = safe_normalize(strand + out_n * (vary * 0.2 * moved + a.z), strand);
 }
 
 static const uint k_eye_look_bytes = 48; // gpu::EyeLook
@@ -1159,7 +1189,7 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
         emissive = float3(0.0, 0.0, 0.0);
     }
     // (Hair cards are lit from either side: shadowed on the sun's.)
-    const float3 sun_side = lobes.hair && dot(surface_n, f.sun_direction.xyz) < 0.0 ? -surface_n : surface_n;
+    const float3 sun_side = lobes.hair ? hair_shadow_side(surface_n, f.sun_direction.xyz) : surface_n;
     float sun = sun_visibility(extras.shadows, world, sun_side, f.sun_direction.xyz, pixel_size * shown_pixels(f));
     if (sun > 0.0) {
         sun *= hair_shade(extras, f.sun_direction.xyz, world); // a head's own hair on its face, on the ground
@@ -1181,7 +1211,9 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
     float4 cone = float4(0.0, 0.0, 0.0, 0.0);
     float cone_weight = 0.0;
     if (own && (extras.reflect_on & 1u) != 0u) {
-        cone_weight = saturate((k_voxel_reflection_rough - dry_rough) / k_reflection_fade);
+        // (Not for hair cards: a card's mirror direction says nothing of
+        // strands; the hemisphere's light does for them.)
+        cone_weight = lobes.hair ? 0.0 : saturate((k_voxel_reflection_rough - dry_rough) / k_reflection_fade);
         if (cone_weight > 0.0) {
             const float roughness = clamp(dry_rough, 0.045, 1.0);
             const float3 r = reflect(-safe_normalize(-world, n), n);
@@ -1228,7 +1260,7 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
     // rain or snow drawn over it; small at the distances skin shows).
     const float3 spread_light = (diffuse_sun + diffuse_lamps) * scatter_strength;
     color -= spread_light;
-    if (translucency > 0.0) {
+    if (translucency > 0.0 && !lobes.hair) { // (hair cards have their backlight)
         // Thin surfaces lit from behind: the sun through them, tinted by
         // their colour, shadowed as the side facing it (the leaf itself
         // does not shade its own back).
@@ -1248,7 +1280,7 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
         o.subsurface = float4(min(spread_light * through, float3(60000.0, 60000.0, 60000.0)), scatter);
     }
     const float screen_weight =
-        (extras.reflect_on & 2u) != 0u ? saturate((k_screen_reflection_rough - rough) / k_reflection_fade) : 0.0;
+        (extras.reflect_on & 2u) != 0u && !lobes.hair ? saturate((k_screen_reflection_rough - rough) / k_reflection_fade) : 0.0;
     const uint3 q = uint3(round(saturate(spec_weight * (screen_weight * through)) * 1023.0));
     o.gloss = uint2(q.x | (q.y << 10) | (q.z << 20), pack_octahedral(n));
     o.reflected = float4(min(spec_light, float3(60000.0, 60000.0, 60000.0)), 0.0);

@@ -4837,6 +4837,26 @@ GIANT_TEST("render: d3d12 hair cards: a highlight across the strands and not alo
     looks[0].backlight = 1.0f;
     const int behind_lit = at(draw({0.0f, -1.0f, 0.0f}), 32, 32);
     looks[0].backlight = 0.0f;
+    // A lamp 45 degrees off the middle lights it as the sun does (the band
+    // across the strands); one under the card, casting no shadow, not at
+    // all, whatever the backlight (nothing says what is in the way).
+    looks[0].shine = 4.0f;
+    const Vec3 sun_light = frame.lighting.sun_light;
+    frame.lighting.sun_light = {0.0f, 0.0f, 0.0f};
+    std::vector<LocalLight> lights(1);
+    lights[0].range = 4.0f;
+    lights[0].position = {300.5, 0.5, 0.0};
+    frame.lights = lights;
+    const int lamp_x = at(draw(above), 32, 32);
+    lights[0].position = {300.0, 0.5, 0.5};
+    const int lamp_z = at(draw(above), 32, 32);
+    looks[0].backlight = 1.0f;
+    lights[0].position = {300.0, -0.5, 0.0};
+    const int lamp_under = at(draw(above), 32, 32);
+    looks[0].backlight = 0.0f;
+    looks[0].shine = 0.0f;
+    frame.lights = {};
+    frame.lighting.sun_light = sun_light;
     // The roots: one end of the strands' axis darker, the other with `flip`.
     looks[0].root_darkness = 1.0f;
     const std::vector<u8> rooted = draw(above);
@@ -4867,6 +4887,8 @@ GIANT_TEST("render: d3d12 hair cards: a highlight across the strands and not alo
     const int streak_across = std::max(spread(streaked, true), spread(streaked, false));
     const int streak_along = std::min(spread(streaked, true), spread(streaked, false));
     const int fine_most = std::max(spread(fine, true), spread(fine, false));
+    std::printf("    hair cards: lamp over x %d, over z %d, under %d\n", lamp_x, lamp_z, lamp_under);
+    GIANT_CHECK(std::abs(lamp_x - lamp_z) > 30 && (lamp_x > lamp_z) == (v_x > v_z) && lamp_under >= 0 && lamp_under < 12);
     std::printf("    hair cards: strands along v, sun over x %d, over z %d; along u %d, %d; plain %d, %d, missing %d; "
                 "behind %d, with backlight %d; roots %d %d, flipped %d %d; strands: even %d, across %d, along %d, fine %d\n",
                 v_x, v_z, u_x, u_z, plain_x, plain_z, missing_x, behind_dark, behind_lit, root_x, root_y, flip_x, flip_y,
@@ -4878,7 +4900,7 @@ GIANT_TEST("render: d3d12 hair cards: a highlight across the strands and not alo
     GIANT_CHECK(std::max(std::abs(root_x), std::abs(root_y)) > 40 && std::min(std::abs(root_x), std::abs(root_y)) <= 9);
     GIANT_CHECK(std::abs(root_x) > std::abs(root_y) ? root_x * flip_x < 0 && std::abs(flip_x) > 40
                                                     : root_y * flip_y < 0 && std::abs(flip_y) > 40);
-    GIANT_CHECK(even_most <= 9 && fine_most <= 9 && streak_across > 60 && streak_along <= 9);
+    GIANT_CHECK(even_most <= 9 && fine_most <= 9 && streak_across > 30 && streak_along <= 9);
     GIANT_CHECK(!device->device_lost() && device->validation_errors() == 0);
     device->destroy(target);
 }

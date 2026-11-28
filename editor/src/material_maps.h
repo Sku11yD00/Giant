@@ -257,8 +257,8 @@ inline ai::Json hair_cards_schema() {
               {"shine", number(0, 4, "The white highlight across the strands. Default 1.")},
               {"second_shine", number(0, 4, "The second highlight, in the hair's colour and twice as wide. "
                                             "Default 0.6.")},
-              {"shift", number(-0.5, 0.5, "How far the white highlight sits toward the tips and the second "
-                                          "toward the roots. Default 0.1.")},
+              {"shift", number(-0.5, 0.5, "How far the white highlight sits toward the roots and the second "
+                                          "toward the tips. Default 0.1.")},
               {"backlight", number(0, 1, "Light from behind glowing through the hair. Default 0.4.")},
               {"root_darkness", number(0, 1, "How much darker the roots are. Default 0.3.")},
               {"strands", number(1, 1024, "Strands across the whole width of the uvs: each catches the light "
@@ -276,7 +276,8 @@ inline ai::Json hair_cards_schema() {
              "highlights across the strands, soft wrapped light, light glowing through from behind), not as "
              "flat sheets. Far cheaper than strands and the same at every distance: for open worlds and "
              "crowds. Give the material a base_color map with alpha, alpha_cutoff (0.3 to 0.5) and two_sided; "
-             "the strands run along the uvs' v from the roots at 0. Roughness is the highlights' width (0.3 "
+             "each card's strands run along the uvs' v from the roots at 0 to the tips at 1. Flat cards want "
+             "bent normals or a normal map. Roughness is the highlights' width (0.3 "
              "to 0.5 usual), metallic is not used. Fields left out keep their value (the defaults when it "
              "was not hair cards). A material is skin, an eye or hair cards: setting one takes the others "
              "off. Not on the ground."}};
