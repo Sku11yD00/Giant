@@ -166,6 +166,13 @@ The draft balance aims for a mix being best: no single choice wins.
 
 - Growth is continuous on screen (a spurt plays over 5 to 20 seconds
   with sound and a world reaction).
+- **Growth feels good (Owner, 2026-11-28).** OUTGROWN is a growth fetish
+  game, so spurts are sensual: she moans and breathes through them, her
+  body reacts with pleasure, and the scene lingers on it. By day that
+  pleasure fights her fear (she is ashamed and scared of hurting you,
+  and still cannot help how it feels), which grows with corruption. By
+  night the succubus revels in it openly. Each spurt has its own voice
+  lines, body animation and sound, scaled to her size.
 - Drivers (data): corruption over the days, growth sources at night,
   time left unchecked at night, uncontrolled spurts by day at high
   corruption. Slowed by satisfying her, relics, rest at waystations.
@@ -173,9 +180,9 @@ The draft balance aims for a mix being best: no single choice wins.
 - **Her clothes** rip off completely in the prologue (Owner). On the trail
   she wears what you can find or make her (Draft: sheets, sailcloth, a
   tent); each spurt strains and tears it, and bigger coverings are
-  something to scavenge. Rating: the game has nudity and sexual themes;
-  the Steam page needs the mature content survey and a matching age
-  rating.
+  something to scavenge. Rating: the game has nudity and sexual content;
+  the Steam page needs the mature content survey, and it will likely be
+  marked adult-only sexual content.
 
 ## The inverted spire (finale)
 
@@ -265,7 +272,7 @@ stride by size):
 
 - Day: idle, walk, careful walk near you, kneel, sit, pick up (small and
   large things), carry, hold you in a hand, set you on her shoulder,
-  offer a hand, flinch back, cry, spurt (scared).
+  offer a hand, flinch back, cry, spurt (pleasure fighting fear, stronger with corruption).
 - Night: predatory walk, crouch and peer, playful idle, lie down (for
   massage), command gestures, reach into openings, grab, toy with you,
   "too hot" restlessness, feed at a growth source, spurt (pleasure),
@@ -301,7 +308,7 @@ two days or more.
 | Senses | people hear and see (LW5), behaviours as data (LW6) | her senses from her own eye height by size; monsters hunting by sound and dark | S |
 | Monsters | people, walkers, perception, ragdolls | two creature kinds, chase and attack (game side behaviour data) | M (game) |
 | Wife, succubus, corruption, growth drivers, trader | behaviours as data, C# scripts, gameplay inventory, UI screens from data | game side: personas, moods, commands, growth sources, trade screen, money | M (game) |
-| Her voice, footsteps, horror mix | audio mixer, propagation, sounds | scale-aware footsteps, her voice near or far, music and stingers, mix states | M |
+| Her voice, footsteps, horror mix | audio mixer, propagation, sounds | scale-aware footsteps, her voice near or far (moans and breathing during spurts, deeper and fuller as she grows), music and stingers, mix states | M |
 | Scripted beats, legs, lives | C# scripts, game saves | trigger volumes, a beat sequencer, legs as chapters, checkpoints and lives | S |
 | Inverted spire | static meshes, local lights | switches that open ways (game side), the spire as a huge interior | S (game) |
 | Menu, settings, saves, package, gate | game mode, settings, saves, `package_game`, loading screen, game gate (N7) | the game's world and data | none |
