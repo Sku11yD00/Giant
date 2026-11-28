@@ -164,7 +164,9 @@ regions, story voice lines beyond placeholders, VR.
 ## Performance budget
 
 - Target: RTX 3060 class, 16 GB, 1080p native, 60 fps, judged by the 99th
-  percentile frame time and hitches, not the average (rule 9). The 5090
+  percentile frame time and hitches, not the average (rule 9). This is a
+  goal, not a known result: nothing has been measured on a 3060 class
+  card yet. The 5090
   test bench at 1440p: 120 fps.
 - Night makes this cheaper and harder: almost no sun shadows, but the
   lantern and haven lamps are moving shadowed local lights. Budget: the
@@ -187,6 +189,7 @@ regions, story voice lines beyond placeholders, VR.
   motion controllers later (the owner has Index controllers).
 - Camera shake from her steps is a setting and is carried mostly by sound
   and the world shaking, not the camera, so VR can drop it.
+- Every rendering piece must work drawn once per eye.
 - Scale is the point, and scale reads best in VR: keep real-world sizes
   (doors 2 m, her eyes at real proportions) everywhere.
 
@@ -202,7 +205,7 @@ two days or more.
 | Lantern | moving shadowed spot and point lights (L2a) | a light held by the player, shading it, oil | S |
 | Night | day/night clock, moon, stars, height fog (L1) | none for first playable; local light-shaft fog later if the 3060 budget allows | none |
 | Giantess model | skinned meshes with LOD, skin, eyes, strand hair, cloth (N5) | none; needs the asset | none |
-| **Live growth** | entity scale; hair and cloth follow entity scale | animate a character's scale smoothly at runtime with hit shapes, physics, hair, cloth, shadows and LOD all following, no hitch | M |
+| **Live growth** | entity scale; hair and cloth follow entity scale | animate a character's scale smoothly at runtime with hit shapes, physics, hair, cloth, shadows and LOD all following, no hitch; strand width, cloth step and LOD thresholds re-tuned by size (built at human scale) | L |
 | **Motion at scale** | motion matching (C7), ragdoll (C8) | playback slows with size, stride scales, foot locking (C7d, deferred until now), footstep events | M |
 | Footsteps hit the world | craters and footprints, kept damage, falling trees, breakable buildings (N4 parts 4 to 8) | footstep events drive craters, shake and audio by her size | S |
 | **Reach and grab** | carry a character by a body (N4 part 9) | arm reach (IK) to a point: through a window, down from above; hand as kinematic body; struggle hook | M |
@@ -215,19 +218,27 @@ two days or more.
 | Scripted beats | C# scripts | trigger volumes and a simple beat sequencer | S |
 | Caught and carried | carry character | carry the player in her hand, nest, comfort-safe camera | S |
 | Menu, settings, saves, package, gate | game mode, settings, saves, `package_game`, loading screen, game gate (N7) | the test game's world and data | none |
-| Huge character far away | skinned LOD, virtual shadow pages | check her shadow and LOD at 200 m and 2 km; fix what the gate finds | S |
+| Huge character far away | skinned LOD | check her LOD at 200 m and 2 km; fix what the gate finds | S |
+| **Huge character in the light** | voxel world holds static things only; skinned meshes bounce no light | a coarse voxel pose for huge characters, so a 50 to 200 m giantess blocks sky light, bounce light and voxel reflections | M to L |
+| **Her shadow** | virtual shadow pages, 64 pages per frame budget | a skinned instance dirties every page under it each time it moves; at 200 m that is far over budget, so huge casters need their own shadow path | M |
+| Occlusion by her | bone capsules for the nearest 1024 characters within 150 m, sized for people | range and capsule sizes scale with her (or the voxel pose replaces it) | S |
+| Night interiors | voxel GI | check and fix light leaking through thin house walls at night | S |
 
-Engine work total: about 12 to 15 PRs. At the engine thread's usual pace
-of several merged pieces a day, the engine side is a rough three to four
-days once it starts. The game side (world, brain data, items, beats) runs
-alongside. Earliest first playable: around Saturday 2026-12-05, Chicago
-time, if the giantess model is in hand by midweek. This is an estimate;
-the engine thread will set its own ETAs per piece.
+Engine work total: about 16 to 19 PRs (the last four rows were added by
+the engine thread's review of this table). A piece takes about half a day
+end to end (two reviewers, about 80 minutes of PR checks, then a main
+build of about 2 h 45 min for the owner's download), so two to three
+merged pieces a day: roughly 7 to 9 days once it starts. The game side
+(world, brain data, items, beats) runs alongside. Earliest first
+playable: around Tuesday 2026-12-08, Chicago time, if the giantess model
+is in hand by midweek. This is an estimate; the engine thread sets its
+own ETAs per piece.
 
 Suggested build order (each a playable step):
 
 1. Live growth + motion at scale (spawn her, grow her by command, watch).
-2. Footsteps hit the world, senses and navigation at her size.
+2. Footsteps hit the world, senses and navigation at her size, her shadow
+   and voxel pose (she must look right at 70 to 200 m).
 3. Reach and grab, carried, roof lift.
 4. Player crouch, lantern, hiding, doors.
 5. Audio, scripted beats.
