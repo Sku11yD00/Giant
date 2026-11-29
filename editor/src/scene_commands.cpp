@@ -208,6 +208,8 @@ Json mesh_json(const MeshLibrary::Mesh& m) {
         for (const MeshLibrary::Part& part : m.parts) {
             Json p = {{"name", part.name}, {"triangles", part.triangles}};
             if (part.material && part.material->hair_cards) p["hair_cards"] = true; // it came in as hair cards
+            if (part.cut_out) p["cut_out"] = true; // cut out by its colour map's alpha, as the file says
+            if (part.hidden) p["hidden"] = true;   // a clear shell: not drawn unless given a look
             parts.push_back(std::move(p));
         }
         j["parts"] = std::move(parts);
@@ -502,7 +504,7 @@ Json entity_properties() {
            "{\"eyes\": {\"eye\": {}}, \"hair\": {\"hair_cards\": {}, \"two_sided\": true, \"alpha_cutoff\": 0.5}}. The first "
            "part (most triangles) is the entity's own look, set by the entity's fields, not here. A part "
            "named here starts from the file's look for it under the entity's two_sided, translucency, "
-           "alpha_cutoff and canopy (a part that came in as hair cards: with its own); fields given change it, fields left out keep their value; null takes "
+           "alpha_cutoff and canopy (a part that came in as hair cards or cut out: with its own); fields given change it, fields left out keep their value; null takes "
            "the entity's look for the part off again (back to the file's). Every part sways and flutters "
            "as the entity does. Needs shape mesh with its file imported; kept when the mesh changes "
            "(names the new file lacks do nothing)."}}},
@@ -554,9 +556,9 @@ std::string apply_parts(const Json& parts, Entity& e, EditorState& state) {
             look = had->material;
         } else {
             // As it draws without a look of its own: the file's, under the entity's surface settings.
-            // (Hair cards from the file keep their own sides and cut-out.)
+            // (A part the file cuts out keeps its own sides and cut-out, as it draws.)
             if (file->parts[index].material) look = *file->parts[index].material;
-            if (!look.hair_cards) {
+            if (!file->parts[index].cut_out || (!look.hair_cards && e.material.alpha_cutoff != 0.0f)) {
                 look.two_sided = e.material.two_sided;
                 look.translucency = e.material.translucency;
                 look.alpha_cutoff = e.material.alpha_cutoff;
@@ -2037,8 +2039,12 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
          "itself: a part whose material is a cut-out or blended one with a base colour map and hair, lash, brow or "
          "beard as a word of its name (\"Hair_Cards\", \"EyeLashes\"; English names only) is hair_cards, two-sided "
          "and cut out at the file's cutoff (0.4 when blended) whatever the entity's sides and cut-out, is never the "
-         "first part, and is listed with hair_cards true; tune it or take it off with parts. Other cut-out "
-         "materials draw solid and are warned of. (More than 16: drawn whole with "
+         "first part, and is listed with hair_cards true; tune it or take it off with parts. Any other part whose "
+         "material is a cut-out or blended one with a base colour map (a dress with holes, a fence) is cut out by "
+         "the map at the file's cutoff and sides (listed with cut_out true) while the entity has no alpha_cutoff "
+         "of its own. A clear shell (blended, no map, under half there: a cornea over an eye) is not drawn (hidden "
+         "true) unless the entity gives the part a look. A glow only an emissive map places is no glow (emissive "
+         "maps are not drawn). Cut-out materials with no map draw solid and are warned of. (More than 16: drawn whole with "
          "the busiest material, its maps only if it covers three quarters of the triangles.) Not undoable: it loads an asset and changes no entity.",
          Json{{"type", "object"},
               {"additionalProperties", false},

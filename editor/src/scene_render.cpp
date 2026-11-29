@@ -395,11 +395,16 @@ void emit(world::Shape shape, const std::string& mesh_path, const world::Transfo
                 i.material = material_index(m, out, file->has_uvs);
             } else if (own_look != nullptr) {
                 i.material = material_index(*own_look, out, file->has_uvs, false, &m);
+            } else if (part.hidden) {
+                continue; // a clear shell: nothing is blended
             } else {
-                // (A part that came in as hair cards has its own sides and cut-out.)
-                const bool cards = part.material && part.material->hair_cards;
+                // (A part the file cuts out has its own sides and cut-out, unless the entity is
+                // a cut-out itself, a tree with its leaves: then the entity's, with its
+                // translucency and canopy. Hair cards always their own.)
+                const bool own_surface = part.cut_out && part.material &&
+                                         (part.material->hair_cards || m.alpha_cutoff == 0.0f);
                 i.material = material_index(part.material ? *part.material : plain, out, file->has_uvs, false, &m,
-                                            cards ? nullptr : &m);
+                                            own_surface ? nullptr : &m);
             }
             cell.instances.push_back(i);
         }

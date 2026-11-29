@@ -81,12 +81,20 @@ bool named_as_hair(std::string_view name) {
     return hair();
 }
 
-// `part`: one part of a mesh drawn in parts, which may come in as hair
-// cards (a cut-out or blended material with a base colour map, named as
-// hair: lit as hair, from both sides, cut out at the file's cutoff or,
-// blended, at 0.4).
+// A blended material with no base colour map and alpha under a half: a
+// clear shell (a cornea, glass), which would hide what is under it drawn
+// solid.
+bool clear_shell(const geometry::ImportedMaterial& m) {
+    return m.blended && m.base_color_image.empty() && m.alpha < 0.5f;
+}
+
+// `part`: one part of a mesh drawn in parts after the first, which keeps
+// what the file says of its surface: a cut-out or blended material with a
+// base colour map is cut out by the map's alpha (at the file's cutoff or,
+// blended, at 0.4; from both sides if the file says so), and one named as
+// hair is hair cards (lit as hair, from both sides). `cut_out`: it is.
 world::Material file_material(const geometry::ImportedMaterial& m, const std::string& mesh_path, bool maps,
-                              std::vector<std::string>& warnings, bool part = false) {
+                              std::vector<std::string>& warnings, bool part = false, bool* cut_out = nullptr) {
     world::Material out;
     out.base_color = m.base_color;
     out.roughness = m.roughness;
@@ -104,19 +112,31 @@ world::Material file_material(const geometry::ImportedMaterial& m, const std::st
         out.metallic = 0.0f;
         warnings.push_back("\"" + m.name + "\"'s metallic-roughness map was left out, so it is drawn as a non-metal");
     }
+    // An emissive map says where it glows: without the map, all of it would.
+    if (m.names_emissive && (out.emissive.x > 0.0f || out.emissive.y > 0.0f || out.emissive.z > 0.0f)) {
+        out.emissive = {};
+        warnings.push_back("\"" + m.name + "\"'s emissive map is not drawn, so it gives off no light");
+    }
     if (m.cut_out) {
-        if (part && !out.maps.base_color.empty() && named_as_hair(m.name)) {
-            out.hair_cards = world::HairCardLook{};
-            out.two_sided = true;
+        if (part && !out.maps.base_color.empty()) {
             out.alpha_cutoff = m.blended ? 0.4f : std::clamp(m.alpha_cutoff, 0.05f, 0.95f);
-            out.metallic = 0.0f;
+            out.two_sided = m.two_sided;
+            if (cut_out != nullptr) *cut_out = true;
+            if (named_as_hair(m.name)) {
+                out.hair_cards = world::HairCardLook{};
+                out.two_sided = true;
+                out.metallic = 0.0f;
+            }
+        } else if (part && clear_shell(m)) {
+            warnings.push_back("\"" + m.name + "\" is a clear shell (blended, no colour map): not drawn, as nothing is "
+                               "blended, unless the entity gives the part a look");
         } else if (named_as_hair(m.name) && !out.maps.base_color.empty()) {
             warnings.push_back("\"" + m.name + "\" looks like hair on cards but is the file's own look (its only or first "
                                "part), which takes the entity's: give the entity hair_cards, two_sided and an alpha_cutoff");
         } else {
-            warnings.push_back("\"" + m.name + "\" is a cut-out or blended material: drawn solid unless the entity or its "
-                               "part is given an alpha_cutoff (a part with a base colour map and hair, lash, brow or "
-                               "beard as a word of its name comes in as hair cards by itself)");
+            warnings.push_back("\"" + m.name + "\" is a cut-out or blended material drawn solid (it is the file's own "
+                               "look, which takes the entity's surface, or has no base colour map to cut it out by): "
+                               "give the entity or its part an alpha_cutoff");
         }
     }
     return out;
@@ -321,7 +341,9 @@ MeshLibrary::Loaded MeshLibrary::import(const std::string& path, Mesh* replace) 
                 // (Told of by the part's name, which is what its look is given by.)
                 geometry::ImportedMaterial m = imported.materials[sources[p].material];
                 m.name = part.name;
-                part.material = file_material(m, path, true, mesh->warnings, p > 0 && imported.has_uvs);
+                const bool later = p > 0 && imported.has_uvs;
+                part.material = file_material(m, path, true, mesh->warnings, later, &part.cut_out);
+                part.hidden = later && part.material->maps.base_color.empty() && clear_shell(m);
             }
         }
         // Entities given the file take its biggest part's look for their own fields.

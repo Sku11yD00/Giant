@@ -2403,8 +2403,17 @@ the entity's, and a look the entity gives it (`parts`) starts from
 them. `import_mesh` says which parts came in so. The first part is the
 entity's own look, so hair is never first: with the most triangles it
 goes after the busiest part that is not hair. A file that is hair alone
-takes the entity's look and is warned of, and other cut-out materials
-still draw solid, with a warning, unless given an `alpha_cutoff`. Known
+takes the entity's look and is warned of. Any other part after the
+first whose material is a cut-out or blended one with a base colour map
+(a dress with holes, a fence) is cut out by the map too, at the file's
+cutoff and sides (`MeshLibrary::Part::cut_out`), while the entity has no
+`alpha_cutoff` of its own; with one, the part takes the entity's surface
+as before. A clear shell (blended, no map, alpha under a half: a cornea
+over an eye) would hide what is under it when drawn solid, so it is not
+drawn (`Part::hidden`) unless the entity gives the part a look. A glow
+that only an emissive map places (maps not drawn yet) is taken off, or
+the whole surface would glow. Cut-out materials with no map still draw
+solid, with a warning. Known
 gaps, the cut-out path's own: a cut-out draws solid until its base
 colour map has come, and a cut-out material coming into use or leaving
 it draws the sun's shadow pages again (within their budget). The hair is a part of the skinned mesh, so it follows

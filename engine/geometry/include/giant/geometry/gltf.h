@@ -84,7 +84,8 @@ struct ImportedMaterial {
     // glTF's alphaMode MASK or BLEND (the base colour map's alpha says
     // where the surface is), MASK's alphaCutoff (0.5 when left out; BLEND
     // has none) and doubleSided. Importers of the file decide what to
-    // make of them (the editor: hair cards, by the material's name).
+    // make of them (the editor: cut-out parts, hair cards by the
+    // material's name, clear shells left out).
     bool cut_out = false;
     bool blended = false;
     float alpha_cutoff = 0.5f;
@@ -92,6 +93,7 @@ struct ImportedMaterial {
     float roughness = 1.0f;
     float metallic = 1.0f;
     Vec3 emissive{};
+    bool names_emissive = false; // the file gives an emissive map (not read): `emissive` scales it, and is not the whole surface's
     ImportedImage base_color_image;
     ImportedImage normal_image;
     ImportedImage roughness_metal_image; // glTF metallicRoughnessTexture: roughness G, metallic B

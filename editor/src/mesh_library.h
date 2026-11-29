@@ -56,6 +56,12 @@ public:
         u32 triangles = 0;
         render::MeshId id = render::k_no_mesh; // in its rest pose; k_no_mesh without a renderer
         std::optional<world::Material> material; // the file's look for it; none: the default look
+        // The file's material is a cut-out or blended one drawn cut out by its base colour map's
+        // alpha (hair cards among them): `material` has its own sides and cut-out.
+        bool cut_out = false;
+        // A clear shell (blended, no base colour map, alpha under a half: a cornea over an eye,
+        // glass): not drawn, as nothing is blended, unless the entity gives the part a look.
+        bool hidden = false;
     };
     static constexpr usize k_max_parts = 16; // a file with more materials is drawn whole, with one look
     // A part of at least this many triangles with a quarter of its corners

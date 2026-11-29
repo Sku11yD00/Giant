@@ -1011,6 +1011,12 @@ GIANT_TEST("textures: a character file's hair comes in as hair cards: a cut-out 
     const std::string fence = write("fence.glb", R"({"name":"fence","alphaMode":"MASK",)"
                                                  R"("pbrMetallicRoughness":{"baseColorTexture":{"index":0}}})");
     const std::string bald = write("bald.glb", R"({"name":"hair","alphaMode":"MASK","pbrMetallicRoughness":{}})");
+    const std::string shell = write("shell.glb", R"({"name":"Cornea","alphaMode":"BLEND",)"
+                                                 R"("pbrMetallicRoughness":{"baseColorFactor":[1,1,1,0.1]}})");
+    const std::string tinted = write("tinted.glb", R"({"name":"glass","alphaMode":"BLEND",)"
+                                                   R"("pbrMetallicRoughness":{"baseColorFactor":[1,1,1,0.8]}})");
+    const std::string glow = write("glow.glb", R"({"name":"glow","emissiveFactor":[1,1,1],"emissiveTexture":{"index":0},)"
+                                               R"("pbrMetallicRoughness":{}})");
     const std::string solid = write("solid.glb", R"({"name":"hair","pbrMetallicRoughness":{"baseColorTexture":{"index":0}}})");
 
     rhi::DeviceDesc desc;
@@ -1052,9 +1058,39 @@ GIANT_TEST("textures: a character file's hair comes in as hair cards: a cut-out 
         }
         return false;
     };
-    for (const std::string& path : {fence, bald}) {
-        const world::Material* plain = part_of(path);
-        GIANT_CHECK(plain != nullptr && !plain->hair_cards && !plain->two_sided && plain->alpha_cutoff == 0.0f && warned(path));
+    // The fence is cut out as its file says (the default cutoff, one side), with nothing to tell.
+    const world::Material* cut = part_of(fence);
+    GIANT_CHECK(cut != nullptr && !cut->hair_cards && !cut->two_sided && cut->alpha_cutoff == 0.5f && !warned(fence));
+    {
+        const MeshLibrary::Mesh* m = meshes.find(fence);
+        GIANT_CHECK(m != nullptr && m->parts.size() == 2 && m->parts[1].cut_out && !m->parts[1].hidden && !m->parts[0].cut_out);
+    }
+    const world::Material* plain = part_of(bald);
+    GIANT_CHECK(plain != nullptr && !plain->hair_cards && !plain->two_sided && plain->alpha_cutoff == 0.0f && warned(bald));
+    // A clear shell (blended, no map, nearly all clear) is not drawn; a blended one that is mostly there is, solid.
+    {
+        const auto r = run("import_mesh", {{"path", shell}});
+        const MeshLibrary::Mesh* m = r.ok ? meshes.find(shell) : nullptr;
+        GIANT_CHECK(m != nullptr && m->parts.size() == 2 && m->parts[1].hidden && !m->parts[1].cut_out && !m->parts[0].hidden &&
+                    r.value["parts"][1]["hidden"] == true && !r.value["parts"][0].contains("hidden") && !warned(shell));
+        bool told = false;
+        if (m != nullptr) {
+            for (const std::string& w : m->warnings) told = told || w.find("clear shell") != std::string::npos;
+        }
+        GIANT_CHECK(told);
+        const world::Material* tint = part_of(tinted);
+        const MeshLibrary::Mesh* t = meshes.find(tinted);
+        GIANT_CHECK(tint != nullptr && t != nullptr && !t->parts[1].hidden && warned(tinted));
+    }
+    // A glow that only its map (not drawn) places is no glow.
+    {
+        const world::Material* lit = part_of(glow);
+        const MeshLibrary::Mesh* m = meshes.find(glow);
+        bool told = false;
+        if (m != nullptr) {
+            for (const std::string& w : m->warnings) told = told || w.find("gives off no light") != std::string::npos;
+        }
+        GIANT_CHECK(lit != nullptr && lit->emissive.x == 0.0f && lit->emissive.y == 0.0f && lit->emissive.z == 0.0f && told);
     }
     const world::Material* opaque = part_of(solid);
     GIANT_CHECK(opaque != nullptr && !opaque->hair_cards && !warned(solid) && !warned(head) && !warned(lashes));
@@ -1140,6 +1176,36 @@ GIANT_TEST("textures: a character file's hair comes in as hair cards: a cut-out 
     // And it can be taken off: a plain cut-out then.
     const auto off = run("set_entity", {{"id", id}, {"parts", {{"Hair_Cards", {{"hair_cards", {{"on", false}}}}}}}});
     GIANT_CHECK(off.ok && !off.value["parts"]["Hair_Cards"].contains("hair_cards"));
+
+    // A cut-out part that is not hair keeps the file's cut-out while the entity has none, and takes the
+    // entity's when it has; a clear shell is not drawn at all.
+    const auto fenced = run("create_entity", {{"mesh", fence}});
+    const auto shelled = run("create_entity", {{"mesh", shell}});
+    GIANT_CHECK(fenced.ok && shelled.ok);
+    if (!fenced.ok || !shelled.ok) return;
+    const MeshLibrary::Mesh* fence_mesh = meshes.find(fence);
+    const MeshLibrary::Mesh* shell_mesh = meshes.find(shell);
+    GIANT_CHECK(fence_mesh != nullptr && shell_mesh != nullptr);
+    if (fence_mesh == nullptr || shell_mesh == nullptr) return;
+    const auto drawn_part = [&](const MeshLibrary::Mesh& of) {
+        const render::Material* found = nullptr;
+        for (const render::Instance& i : frame.instances) {
+            if (i.mesh == of.parts[1].id) found = &frame.materials[i.material];
+        }
+        return found;
+    };
+    scene_frame(state.scene, *renderer, meshes, frame);
+    const render::Material* rails = drawn_part(*fence_mesh);
+    GIANT_CHECK(rails != nullptr && rails->alpha_cutoff == 0.5f && !rails->two_sided &&
+                rails->hair_card_look == render::k_no_hair_card_look);
+    GIANT_CHECK(drawn_part(*shell_mesh) == nullptr);
+    bool first_drawn = false;
+    for (const render::Instance& i : frame.instances) first_drawn = first_drawn || i.mesh == shell_mesh->parts[0].id;
+    GIANT_CHECK(first_drawn);
+    GIANT_CHECK(run("set_entity", {{"id", fenced.value["id"]}, {"alpha_cutoff", 0.75}, {"two_sided", true}}).ok);
+    scene_frame(state.scene, *renderer, meshes, frame);
+    rails = drawn_part(*fence_mesh);
+    GIANT_CHECK(rails != nullptr && rails->alpha_cutoff == 0.75f && rails->two_sided);
 }
 
 GIANT_TEST("textures: a glTF's own look comes with it, its images named inside it and cooked from there") {
