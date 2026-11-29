@@ -1013,6 +1013,12 @@ GIANT_TEST("textures: a character file's hair comes in as hair cards: a cut-out 
     const std::string bald = write("bald.glb", R"({"name":"hair","alphaMode":"MASK","pbrMetallicRoughness":{}})");
     const std::string shell = write("shell.glb", R"({"name":"Cornea","alphaMode":"BLEND",)"
                                                  R"("pbrMetallicRoughness":{"baseColorFactor":[1,1,1,0.1]}})");
+    // (a shell with a map whose own alpha is solid: the factor's alpha makes it clear all the same)
+    const std::string mapped_shell = write("mapped_shell.glb", R"({"name":"Tearline","alphaMode":"BLEND",)"
+        R"("pbrMetallicRoughness":{"baseColorFactor":[1,1,1,0.1],"baseColorTexture":{"index":0}}})");
+    // (a cut-out whose factor halves the map's alpha: the map is cut at twice the cutoff)
+    const std::string faded = write("faded.glb", R"({"name":"net","alphaMode":"MASK","alphaCutoff":0.3,)"
+        R"("pbrMetallicRoughness":{"baseColorFactor":[1,1,1,0.5],"baseColorTexture":{"index":0}}})");
     const std::string tinted = write("tinted.glb", R"({"name":"glass","alphaMode":"BLEND",)"
                                                    R"("pbrMetallicRoughness":{"baseColorFactor":[1,1,1,0.8]}})");
     const std::string glow = write("glow.glb", R"({"name":"glow","emissiveFactor":[1,1,1],"emissiveTexture":{"index":0},)"
@@ -1078,6 +1084,14 @@ GIANT_TEST("textures: a character file's hair comes in as hair cards: a cut-out 
             for (const std::string& w : m->warnings) told = told || w.find("clear shell") != std::string::npos;
         }
         GIANT_CHECK(told);
+        const world::Material* tear = part_of(mapped_shell);
+        const MeshLibrary::Mesh* tm = meshes.find(mapped_shell);
+        GIANT_CHECK(tear != nullptr && tm != nullptr && tm->parts[1].hidden && !tm->parts[1].cut_out && tear->alpha_cutoff == 0.0f);
+        const world::Material* net = part_of(faded);
+        GIANT_CHECK(net != nullptr && net->alpha_cutoff == 0.6f);
+        const auto fence_json = run("import_mesh", {{"path", fence}});
+        GIANT_CHECK(fence_json.ok && fence_json.value["parts"][1]["cut_out"] == true &&
+                    !fence_json.value["parts"][1].contains("hidden") && !fence_json.value["parts"][0].contains("cut_out"));
         const world::Material* tint = part_of(tinted);
         const MeshLibrary::Mesh* t = meshes.find(tinted);
         GIANT_CHECK(tint != nullptr && t != nullptr && !t->parts[1].hidden && warned(tinted));
@@ -1202,10 +1216,28 @@ GIANT_TEST("textures: a character file's hair comes in as hair cards: a cut-out 
     bool first_drawn = false;
     for (const render::Instance& i : frame.instances) first_drawn = first_drawn || i.mesh == shell_mesh->parts[0].id;
     GIANT_CHECK(first_drawn);
-    GIANT_CHECK(run("set_entity", {{"id", fenced.value["id"]}, {"alpha_cutoff", 0.75}, {"two_sided", true}}).ok);
+    // The entity's sides, translucency and canopy still reach it; its cut-out too once it has one.
+    GIANT_CHECK(run("set_entity", {{"id", fenced.value["id"]}, {"two_sided", true}, {"translucency", 0.5}}).ok);
+    scene_frame(state.scene, *renderer, meshes, frame);
+    rails = drawn_part(*fence_mesh);
+    GIANT_CHECK(rails != nullptr && rails->alpha_cutoff == 0.5f && rails->two_sided && rails->translucency == 0.5f);
+    // A look of its own starts from what it drew with.
+    const auto own = run("set_entity", {{"id", fenced.value["id"]}, {"parts", {{"fence", {{"roughness", 0.2}}}}}});
+    GIANT_CHECK(own.ok && own.value["parts"]["fence"]["alpha_cutoff"].get<float>() == 0.5f &&
+                own.value["parts"]["fence"]["two_sided"] == true &&
+                own.value["parts"]["fence"]["translucency"].get<float>() == 0.5f);
+    GIANT_CHECK(run("set_entity", {{"id", fenced.value["id"]}, {"parts", {{"fence", nullptr}}}}).ok);
+    GIANT_CHECK(run("set_entity", {{"id", fenced.value["id"]}, {"alpha_cutoff", 0.75}}).ok);
     scene_frame(state.scene, *renderer, meshes, frame);
     rails = drawn_part(*fence_mesh);
     GIANT_CHECK(rails != nullptr && rails->alpha_cutoff == 0.75f && rails->two_sided);
+    // A shell given a look is drawn (solid: nothing is blended), and hidden again when it is taken back.
+    GIANT_CHECK(run("set_entity", {{"id", shelled.value["id"]}, {"parts", {{"Cornea", {{"roughness", 0.1}}}}}}).ok);
+    scene_frame(state.scene, *renderer, meshes, frame);
+    GIANT_CHECK(drawn_part(*shell_mesh) != nullptr);
+    GIANT_CHECK(run("set_entity", {{"id", shelled.value["id"]}, {"parts", {{"Cornea", nullptr}}}}).ok);
+    scene_frame(state.scene, *renderer, meshes, frame);
+    GIANT_CHECK(drawn_part(*shell_mesh) == nullptr);
 }
 
 GIANT_TEST("textures: a glTF's own look comes with it, its images named inside it and cooked from there") {
@@ -1527,6 +1559,7 @@ GIANT_TEST("textures: a cut-out material tells the voxel world how much of it it
     GIANT_CHECK(frame.materials[0].base_color_texture != render::k_no_texture);
     GIANT_CHECK(std::abs(frame.materials[0].coverage - 0.25f) < 0.03f);
     GIANT_CHECK(frame.materials[0].base_color_average.y > 0.3f);
+    GIANT_CHECK(frame.materials[0].alpha_cutoff == 0.5f); // holes: a cut-out for the renderer
     // A lower cutoff leaves more (a new material row, its texture ready).
     scene.modify(id)->material.alpha_cutoff = 0.2f;
     scene_frame(scene, *renderer, meshes, frame);
@@ -1535,6 +1568,19 @@ GIANT_TEST("textures: a cut-out material tells the voxel world how much of it it
         if (frame.users[i] > 0) {
             found = true;
             GIANT_CHECK(frame.materials[i].coverage > 0.97f);
+        }
+    }
+    GIANT_CHECK(found);
+    // A cutoff no texel is under leaves no holes: solid for the renderer (early depth, no
+    // alpha test in shadows), though the material is a cut-out by its fields.
+    scene.modify(id)->material.alpha_cutoff = 0.1f;
+    scene_frame(scene, *renderer, meshes, frame);
+    found = false;
+    for (usize i = 0; i < frame.materials.size(); ++i) {
+        if (frame.users[i] > 0) {
+            found = true;
+            GIANT_CHECK(frame.materials[i].coverage == 1.0f && frame.materials[i].alpha_cutoff == 0.0f &&
+                        frame.materials[i].base_color_texture != render::k_no_texture);
         }
     }
     GIANT_CHECK(found);

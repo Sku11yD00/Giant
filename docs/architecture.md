@@ -2405,15 +2405,23 @@ entity's own look, so hair is never first: with the most triangles it
 goes after the busiest part that is not hair. A file that is hair alone
 takes the entity's look and is warned of. Any other part after the
 first whose material is a cut-out or blended one with a base colour map
-(a dress with holes, a fence) is cut out by the map too, at the file's
-cutoff and sides (`MeshLibrary::Part::cut_out`), while the entity has no
-`alpha_cutoff` of its own; with one, the part takes the entity's surface
-as before. A clear shell (blended, no map, alpha under a half: a cornea
-over an eye) would hide what is under it when drawn solid, so it is not
-drawn (`Part::hidden`) unless the entity gives the part a look. A glow
+(a dress with holes, a fence) is cut out by the map too
+(`MeshLibrary::Part::cut_out`): at the file's cutoff over the base
+colour factor's alpha (0.4 when blended, warned of) while the entity has
+no `alpha_cutoff` of its own, two-sided if the file or the entity says
+so, with the entity's translucency and canopy (`Part::surface_on`, which
+drawing and `parts` both go by). Files often mark solid surfaces blended,
+and a cut-out gives up early depth and is alpha tested in shadows, so
+`scene_frame` sends a material as a cut-out only while its base colour
+map is not here yet or has a texel under the cutoff (the map's coverage
+summary). A clear shell (blended, base colour alpha under 0.4, map or
+not: a cornea over an eye, a window pane) would hide what is under it
+when drawn solid, so entities do not draw it (`Part::hidden`) unless one
+gives the part a look; it is still clustered and posed, scatter and
+files drawn whole still draw it, and kit pieces cannot name it. A glow
 that only an emissive map places (maps not drawn yet) is taken off, or
-the whole surface would glow. Cut-out materials with no map still draw
-solid, with a warning. Known
+the whole surface would glow. Cut-out materials with no map, or on the
+first part, still draw solid, with a warning. Known
 gaps, the cut-out path's own: a cut-out draws solid until its base
 colour map has come, and a cut-out material coming into use or leaving
 it draws the sun's shadow pages again (within their budget). The hair is a part of the skinned mesh, so it follows

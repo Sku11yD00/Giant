@@ -398,13 +398,11 @@ void emit(world::Shape shape, const std::string& mesh_path, const world::Transfo
             } else if (part.hidden) {
                 continue; // a clear shell: nothing is blended
             } else {
-                // (A part the file cuts out has its own sides and cut-out, unless the entity is
-                // a cut-out itself, a tree with its leaves: then the entity's, with its
-                // translucency and canopy. Hair cards always their own.)
-                const bool own_surface = part.cut_out && part.material &&
-                                         (part.material->hair_cards || m.alpha_cutoff == 0.0f);
+                // (The entity's surface, but for what the file cuts out: Part::surface_on.)
+                world::Material surface;
+                const bool entitys = part.surface_on(m, surface);
                 i.material = material_index(part.material ? *part.material : plain, out, file->has_uvs, false, &m,
-                                            own_surface ? nullptr : &m);
+                                            entitys ? &surface : nullptr);
             }
             cell.instances.push_back(i);
         }
@@ -1564,7 +1562,10 @@ void scene_frame(world::Scene& scene, const render::Renderer& renderer, const Me
     for (usize i = 0; i < out.materials.size(); ++i) {
         const bool used = out.users[i] > 0;
         out.materials[i].two_sided = used && out.material_kind[i].two_sided;
-        out.materials[i].alpha_cutoff = used ? out.material_kind[i].alpha_cutoff : 0.0f;
+        // (nor is one cut out whose map, now here, has no texel under its cutoff: files often
+        // mark solid surfaces as blended, and a cut-out gives up early depth)
+        const bool holes = out.materials[i].base_color_texture == render::k_no_texture || out.materials[i].coverage < 1.0f;
+        out.materials[i].alpha_cutoff = used && holes ? out.material_kind[i].alpha_cutoff : 0.0f;
         // (and skin: one lingering would keep skin's pass running)
         out.materials[i].skin_look = used ? out.material_kind[i].skin_look : render::k_no_skin_look;
         out.materials[i].eye_look = used ? out.material_kind[i].eye_look : render::k_no_eye_look;

@@ -85,7 +85,7 @@ bool named_as_hair(std::string_view name) {
 // clear shell (a cornea, glass), which would hide what is under it drawn
 // solid.
 bool clear_shell(const geometry::ImportedMaterial& m) {
-    return m.blended && m.base_color_image.empty() && m.alpha < 0.5f;
+    return m.blended && m.alpha < 0.4f;
 }
 
 // `part`: one part of a mesh drawn in parts after the first, which keeps
@@ -94,7 +94,8 @@ bool clear_shell(const geometry::ImportedMaterial& m) {
 // blended, at 0.4; from both sides if the file says so), and one named as
 // hair is hair cards (lit as hair, from both sides). `cut_out`: it is.
 world::Material file_material(const geometry::ImportedMaterial& m, const std::string& mesh_path, bool maps,
-                              std::vector<std::string>& warnings, bool part = false, bool* cut_out = nullptr) {
+                              std::vector<std::string>& warnings, bool part = false, bool* cut_out = nullptr,
+                              bool shell = false) {
     world::Material out;
     out.base_color = m.base_color;
     out.roughness = m.roughness;
@@ -115,28 +116,36 @@ world::Material file_material(const geometry::ImportedMaterial& m, const std::st
     // An emissive map says where it glows: without the map, all of it would.
     if (m.names_emissive && (out.emissive.x > 0.0f || out.emissive.y > 0.0f || out.emissive.z > 0.0f)) {
         out.emissive = {};
-        warnings.push_back("\"" + m.name + "\"'s emissive map is not drawn, so it gives off no light");
+        warnings.push_back("\"" + m.name + "\"'s emissive map is not drawn, so it gives off no light: give the "
+                           "entity or its part an emissive for an even glow");
     }
     if (m.cut_out) {
-        if (part && !out.maps.base_color.empty()) {
-            out.alpha_cutoff = m.blended ? 0.4f : std::clamp(m.alpha_cutoff, 0.05f, 0.95f);
+        const bool hair = named_as_hair(m.name) && !out.maps.base_color.empty();
+        if (shell) {
+            warnings.push_back("\"" + m.name + "\" is a clear shell (blended, nearly all clear): not drawn, as nothing is "
+                               "blended, unless the entity gives the part a look");
+        } else if (part && !out.maps.base_color.empty()) {
+            // (glTF's alpha is the map's times the factor's: the cutoff is the map's share of it.)
+            out.alpha_cutoff = m.blended ? 0.4f : std::clamp(m.alpha_cutoff / std::max(m.alpha, 0.05f), 0.05f, 0.95f);
             out.two_sided = m.two_sided;
             if (cut_out != nullptr) *cut_out = true;
-            if (named_as_hair(m.name)) {
+            if (hair) {
                 out.hair_cards = world::HairCardLook{};
                 out.two_sided = true;
                 out.metallic = 0.0f;
+            } else if (m.blended) {
+                warnings.push_back("\"" + m.name + "\" is blended in its file: drawn cut out where its colour map's alpha "
+                                   "is under 0.4, solid elsewhere (nothing is blended); give the part an alpha_cutoff to move it");
             }
-        } else if (part && clear_shell(m)) {
-            warnings.push_back("\"" + m.name + "\" is a clear shell (blended, no colour map): not drawn, as nothing is "
-                               "blended, unless the entity gives the part a look");
-        } else if (named_as_hair(m.name) && !out.maps.base_color.empty()) {
+        } else if (out.maps.base_color.empty()) {
+            warnings.push_back("\"" + m.name + "\" is a cut-out or blended material with no base colour map to cut it out "
+                               "by: drawn solid");
+        } else if (hair) {
             warnings.push_back("\"" + m.name + "\" looks like hair on cards but is the file's own look (its only or first "
                                "part), which takes the entity's: give the entity hair_cards, two_sided and an alpha_cutoff");
         } else {
             warnings.push_back("\"" + m.name + "\" is a cut-out or blended material drawn solid (it is the file's own "
-                               "look, which takes the entity's surface, or has no base colour map to cut it out by): "
-                               "give the entity or its part an alpha_cutoff");
+                               "look, which takes the entity's surface): give the entity an alpha_cutoff");
         }
     }
     return out;
@@ -342,8 +351,8 @@ MeshLibrary::Loaded MeshLibrary::import(const std::string& path, Mesh* replace) 
                 geometry::ImportedMaterial m = imported.materials[sources[p].material];
                 m.name = part.name;
                 const bool later = p > 0 && imported.has_uvs;
-                part.material = file_material(m, path, true, mesh->warnings, later, &part.cut_out);
-                part.hidden = later && part.material->maps.base_color.empty() && clear_shell(m);
+                part.hidden = p > 0 && clear_shell(m);
+                part.material = file_material(m, path, true, mesh->warnings, later, &part.cut_out, part.hidden);
             }
         }
         // Entities given the file take its biggest part's look for their own fields.

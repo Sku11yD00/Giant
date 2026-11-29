@@ -1477,7 +1477,6 @@ ImportedMaterial read_material(const cgltf_data& data, const cgltf_material& m, 
     out.normal_image = read_image(data, m.normal_texture, warnings);
     out.occlusion_image = read_image(data, m.occlusion_texture, warnings);
     out.names_emissive = m.emissive_texture.texture != nullptr;
-    if (out.names_emissive) warnings.emplace_back("emissive textures are not drawn yet");
     out.cut_out = m.alpha_mode != cgltf_alpha_mode_opaque;
     out.blended = m.alpha_mode == cgltf_alpha_mode_blend;
     out.alpha_cutoff = m.alpha_mode == cgltf_alpha_mode_mask ? unit(m.alpha_cutoff, 0.5f) : 0.5f;
