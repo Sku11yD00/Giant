@@ -6800,8 +6800,40 @@ the view, so every mesh casts at the detail its shadow texels need.
   the pages resident and drawn, those waiting, those asked for that found
   no room (as of the newest requests), and the raster passes. The work is
   timed as "shadows".
-- Not yet: casters left to the far field (small things past 3 km) cast
-  nothing; finer geometry streaming in does not redraw the pages it falls
+- Casters left to the far field (small things past 3 km) are in no page.
+  They shade what is drawn there (the ground, big buildings) through
+  their voxels instead (shadows part 3, `resolve.slang`): a sunlit pixel
+  between `far_field_distance` and three times it marches the voxel world
+  towards the sun, seeing stand-in voxels alone, as far as the tallest
+  stand-in's shadow reaches with the sun that high (three of
+  `far_field_max_radius` over the sun's height, six at most: 300 m, so
+  with the sun under 20 degrees far shadows end short). A hit takes
+  `RenderSettings::far_field_shadows` of the sun's light (0.7 by default),
+  times: 48 m over the voxel's size where it is larger (voxels are 32 m
+  from 3 km, 64 m from 4.1 km, 128 m from 8.2 km: a lone tree's 64 m
+  voxel is not a 64 m tree); the voxel's size over the pixel's footprint
+  on the ground where that is larger (so a shadow smaller than a pixel
+  tends to a mean and does not blink as the camera moves); a fade over
+  the second half of the reach; and a fade to nothing from twice the
+  distance to three times. The march begins on the level that holds the
+  pixel, and is not made where no level has a stand-in, under full
+  cloud or in a page's shadow (the sun under 2%), at night with no moon,
+  or for surfaces facing away from the sun. A stand-in still drawn as a
+  mesh skips its own voxels, and the ray leaves out the part of it within
+  two radii past the distance, where a thing may still be drawn and in
+  the pages (one whose sphere crosses the distance is), so nothing there
+  shades twice (and a thing left to the voxels inside that band casts
+  nothing). The shadows are as blocky as the far field is (a wood darkens
+  the ground beside it; a lone far tree's is a voxel wide) and step where
+  a voxel level takes over, as the stand-ins themselves do; where the
+  pixel is on a coarser level than what shades it, the shadow is as wide
+  as the coarser voxel. Not shaded this way: stand-in voxels by one
+  another, water, particles, hair, the light through thin surfaces, and
+  anything nearer than the distance by what is past it. A stand-in past
+  the band that is still drawn (one that moves, or that the voxel world
+  does not hold yet) shades both ways. The march is part of the shading
+  pass ("resolve"), with no timing of its own.
+- Not yet: finer geometry streaming in does not redraw the pages it falls
   on; a shadow culling list that overflows leaves holes in its pages
   until they are next drawn. (Lamps' shadows: "Local lights".)
 

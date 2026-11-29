@@ -1617,6 +1617,129 @@ GIANT_TEST("render: d3d12 global illumination bounces colour and shuts out the s
     device->destroy(target);
 }
 
+GIANT_TEST("render: d3d12 a small thing left to the far field shades the ground drawn there; strength 0, not") {
+    rhi::DeviceDesc desc;
+    desc.backend = rhi::Backend::d3d12;
+    desc.software_adapter = true;
+    desc.debug_layer = true;
+    auto device = rhi::create_device(desc);
+    if (device == nullptr) {
+        return; // not on Windows
+    }
+    RendererDesc rd;
+    rd.voxel_clipmap.levels = 6;
+    rd.voxel_clipmap.bricks_per_axis = 16;
+    rd.voxel_bricks = 4096;
+    auto renderer = Renderer::create(*device, rd);
+    GIANT_CHECK(renderer != nullptr);
+    if (renderer == nullptr) {
+        return;
+    }
+    constexpr u32 k_w = 96, k_h = 64;
+    rhi::TextureDesc target_desc;
+    target_desc.width = k_w;
+    target_desc.height = k_h;
+    target_desc.format = rhi::Format::rgba8_srgb;
+    target_desc.usage = rhi::TextureUsage::render_target;
+    const rhi::TextureHandle target = device->create_texture(target_desc);
+
+    // A wide floor (always a mesh, as a terrain tile is) and a 4 m block on it 40 m ahead, the
+    // far field beginning 20 m out and taking things up to 5 m in radius: the block is left to
+    // the voxel world, in no shadow page. The camera 15 m up looks down at it through a narrow
+    // view (a quarter of a metre a pixel there); the sun, from the right and 45 degrees up,
+    // throws the block's shadow 4 m to the left of it.
+    const DVec3 origin{25'000.0, 40.0, -60'000.0};
+    std::vector<Instance> instances(2);
+    instances[0].mesh = renderer->builtin(BuiltinMesh::plane);
+    instances[0].position = origin;
+    instances[0].scale = {400.0f, 1.0f, 400.0f};
+    instances[0].material = 0;
+    instances[0].always_mesh = true;
+    instances[1].mesh = renderer->builtin(BuiltinMesh::cube);
+    instances[1].position = origin + DVec3{0.0, 2.0, -40.0};
+    instances[1].scale = {4.0f, 4.0f, 4.0f};
+    instances[1].material = 1;
+    std::vector<Material> materials(2);
+    materials[0].base_color = {0.6f, 0.6f, 0.6f};
+    materials[0].roughness = 0.9f;
+    materials[1].base_color = {0.05f, 0.5f, 0.05f};
+    materials[1].roughness = 0.9f;
+    FrameInput frame;
+    frame.settings.auto_exposure = false;
+    frame.settings.bloom = false;
+    frame.settings.antialiasing = false;
+    frame.settings.multisampling = false;
+    frame.settings.reflections = false;
+    frame.settings.voxel_ms_per_frame = 1000.0f;
+    frame.settings.gi_bricks_per_frame = 4096;
+    frame.settings.far_field_distance = 20.0f;
+    frame.settings.far_field_max_radius = 5.0f;
+    frame.view.position = origin + DVec3{0.0, 15.0, 0.0};
+    frame.view.orientation = quat_from_axis_angle({1.0f, 0.0f, 0.0f}, -std::atan2(15.0f, 40.0f));
+    frame.view.vertical_fov_degrees = 20.0f;
+    frame.instances = instances;
+    frame.materials = materials;
+    frame.lighting.sun_direction = normalize_or_zero(Vec3{1.0f, 1.0f, 0.0f});
+    frame.lighting.sun_light = {3.0f, 3.0f, 3.0f};
+    frame.lighting.sky_light = {0.4f, 0.4f, 0.4f};
+    frame.lighting.ground_light = {0.4f, 0.4f, 0.4f};
+    const auto draw = [&](int frames) {
+        for (int i = 0; i < frames; ++i) {
+            rhi::CommandList* cmd = device->begin_frame(nullptr);
+            GIANT_CHECK(cmd != nullptr);
+            if (cmd != nullptr) {
+                renderer->render(*cmd, target, frame);
+                device->end_frame();
+            }
+        }
+        device->wait_idle();
+        return device->read_texture(target);
+    };
+    // Until the voxel world holds the block and it is left to it (the sun's shadows off till
+    // then, so no page holds the block's mesh).
+    frame.settings.shadows = false;
+    for (int i = 0; i < 40 && renderer->last_stats().far_culled == 0; ++i) draw(2);
+    GIANT_CHECK(renderer->last_stats().far_field && renderer->last_stats().far_culled == 1);
+    frame.settings.shadows = true;
+    frame.settings.far_field_shadows = 0.0f;
+    const auto off = draw(12);
+    frame.settings.far_field_shadows = 0.7f;
+    const auto on = draw(12);
+    GIANT_CHECK(renderer->last_stats().far_culled == 1 && renderer->last_stats().shadows);
+    const usize size = usize{k_w} * k_h * 4;
+    GIANT_CHECK(off.size() == size && on.size() == size);
+    if (off.size() == size && on.size() == size) {
+        // Darker pixels: some, none far to the right of the block (the shadow lies to its
+        // left); no pixel is brighter.
+        u32 darker = 0, right = 0, brighter = 0;
+        u32 x0 = k_w, x1 = 0, y0 = k_h, y1 = 0;
+        for (u32 y = 0; y < k_h; ++y) {
+            for (u32 x = 0; x < k_w; ++x) {
+                const usize at = (usize{y} * k_w + x) * 4;
+                const int was = int{off[at]} + int{off[at + 1]} + int{off[at + 2]};
+                const int now = int{on[at]} + int{on[at + 1]} + int{on[at + 2]};
+                if (now > was + 6) ++brighter;
+                if (now < was - 30) {
+                    ++darker;
+                    right += x > k_w / 2 + 18 ? 1u : 0u; // (the block's own voxels reach a voxel past its side)
+                    x0 = std::min(x0, x);
+                    x1 = std::max(x1, x);
+                    y0 = std::min(y0, y);
+                    y1 = std::max(y1, y);
+                }
+            }
+        }
+        std::printf("far shadow: %u darker pixels (%u far right of the block), columns %u to %u, rows %u to %u, %u brighter\n",
+                    darker, right, x0, x1, y0, y1, brighter);
+        GIANT_CHECK(darker >= 12 && darker < k_w * k_h / 4);
+        GIANT_CHECK(right == 0 && brighter == 0);
+        GIANT_CHECK(x0 >= 8); // (4 m of shadow and a voxel: 20 pixels or so from the block's side, not to the edge)
+    }
+    GIANT_CHECK(!device->device_lost());
+    GIANT_CHECK(device->validation_errors() == 0);
+    device->destroy(target);
+}
+
 GIANT_TEST("render: d3d12 reflects a block in a mirror floor, from the voxels and the screen") {
     rhi::DeviceDesc desc;
     desc.backend = rhi::Backend::d3d12;

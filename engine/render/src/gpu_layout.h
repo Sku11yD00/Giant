@@ -458,7 +458,7 @@ struct ResolveExtras {
     float shadow_y[4];
     float shadow_z[4];   // z.w: the depth offset (depths from the CPU's anchor, ShadowPages::depth_offset)
     // What uses the voxel fields at the top (either sets them).
-    u32 far_on;   // 1: the far field marches
+    u32 far_on;   // bit 0: the far field marches; bits 8 to 15: how dark its stand-ins' shadows are, of 255 (0: none)
     u32 gi_on;    // 1: bounce light from the lit voxels (voxel_gi.slang)
     u32 gi_light; // write descriptor of the voxel light pool (u32 per voxel, brick after brick)
     // Reflections. Bit 0: voxel cones (needs gi_on); bit 1: glossy pixels

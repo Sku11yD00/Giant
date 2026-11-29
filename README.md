@@ -102,7 +102,8 @@ Milestone **N2, voxel world and GI** (done in code; gate: a 20 km view that stay
   system as the meshes. Shadows are cached: only the patches something on
   screen needs are drawn, and only again when something that casts onto
   them moves, a few dozen patches a frame at most, so a static scene costs
-  next to nothing. Far voxels are shadowed too. "Sun shadows" in the Engine
+  next to nothing. Far voxels are shadowed too, and the small far things
+  they stand in for (trees past 3 km) shade the ground there, coarsely. "Sun shadows" in the Engine
   panel (or `set_render_settings` `shadows`) turns them off;
   `last_frame.shadows` shows the work.
 - Part 5a (done): global illumination. Sunlight bounces off the scene and
