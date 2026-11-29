@@ -869,6 +869,10 @@ Json render_settings_json(const EditorState& state) {
             {"planar_reflection_scale", state.render_settings.planar_reflection_scale},
             {"planar_reflection_distance", state.render_settings.planar_reflection_distance},
             {"planar_reflection_far", state.render_settings.planar_reflection_far},
+            {"planar_water", state.render_settings.planar_water},
+            {"planar_water_scale", state.render_settings.planar_water_scale},
+            {"planar_water_distance", state.render_settings.planar_water_distance},
+            {"planar_water_far", state.render_settings.planar_water_far},
             {"shadows", state.render_settings.shadows},
             {"shadow_pages_per_frame", state.render_settings.shadow_pages_per_frame},
             {"gi", state.render_settings.gi},
@@ -923,6 +927,7 @@ Json render_settings_json(const EditorState& state) {
               {"lights_merged", s.lights_merged},
               {"planar_reflection", s.planar_reflection},
               {"planar_reflector", s.planar_reflector},
+              {"planar_water", s.planar_water},
               {"particles",
                {{"alive", s.particles}, {"born", s.particles_born}, {"dropped", s.particles_dropped},
                 {"cut", s.particles_cut}, {"drawn", s.particles_drawn}}},
@@ -2255,6 +2260,15 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
          "planar_reflection_distance: metres from the camera within which a mirror gets its image, fading out "
          "over the last fifth (default 60). planar_reflection_far: metres from the mirrored camera past which "
          "nothing is drawn into the image, the sky showing there (default 250; 0: no limit, dearer). "
+         "planar_water: lakes and seas mirror the world the same way (default on; needs planar_reflections and "
+         "water): still water shows what stands over it sharp, off screen too, waves bend it; one reflector a "
+         "frame, a mirror or a water, the one covering most of the screen (last_frame.planar_water says water's "
+         "was drawn). planar_water_scale: its image's size, of the frame's (0.25 to 1, default 0.5: waves blur it). "
+         "planar_water_distance: metres from the camera within which water gets its image (default 150; for a sea, "
+         "the camera's height over it). planar_water_far: metres from the mirrored camera past which nothing is "
+         "drawn into water's image (default 200; 0: no limit; planar_reflection_far is a mirror's): further "
+         "things show by the screen's and the voxels' reflections as before. Water gets a view only while the "
+         "frame draws some of it, and the image has no ground textures (terrain shows its flat colour). "
          "shadows: sun shadows from virtual shadow pages (default on; lit view with GPU culling): pages "
          "are drawn when shading first needs them and again when what casts onto them changes, at most "
          "shadow_pages_per_frame a frame (default 64); last_frame.shadows has the pool and this frame's work. "
@@ -2343,6 +2357,10 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
                 {"planar_reflection_distance", number(0, 10000, "Metres within which a mirror gets its image. Default 60.")},
                 {"planar_reflection_far",
                  number(0, 100000, "Metres past which nothing is drawn into a mirror's image. Default 250; 0: no limit.")},
+                {"planar_water", {{"type", "boolean"}}},
+                {"planar_water_scale", number(0.25, 1, "Water's mirror image, of the frame's size. Default 0.5.")},
+                {"planar_water_distance", number(0, 10000, "Metres within which water gets its mirror image. Default 150.")},
+                {"planar_water_far", number(0, 100000, "Metres past which nothing is drawn into water's image. Default 200; 0: no limit.")},
                 {"shadows", {{"type", "boolean"}}},
                 {"shadow_pages_per_frame", {{"type", "integer"}, {"minimum", 1}, {"maximum", 4096},
                                             {"description", "Pages drawn a frame at most. Default 64."}}},
@@ -2439,6 +2457,10 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
              r.planar_reflection_scale = args.value("planar_reflection_scale", r.planar_reflection_scale);
              r.planar_reflection_distance = args.value("planar_reflection_distance", r.planar_reflection_distance);
              r.planar_reflection_far = args.value("planar_reflection_far", r.planar_reflection_far);
+             r.planar_water = args.value("planar_water", r.planar_water);
+             r.planar_water_scale = args.value("planar_water_scale", r.planar_water_scale);
+             r.planar_water_distance = args.value("planar_water_distance", r.planar_water_distance);
+             r.planar_water_far = args.value("planar_water_far", r.planar_water_far);
              r.shadows = args.value("shadows", r.shadows);
              r.shadow_pages_per_frame = args.value("shadow_pages_per_frame", r.shadow_pages_per_frame);
              r.gi = args.value("gi", r.gi);

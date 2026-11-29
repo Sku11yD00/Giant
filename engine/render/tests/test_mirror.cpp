@@ -196,7 +196,8 @@ GIANT_TEST("mirror: the image is drawn only where the reflector is on screen, fl
     const float wide = (m.x1 - m.x0) * 0.5f * 320.0f;
     GIANT_CHECK(static_cast<float>(box[0]) <= left - 1.0f && static_cast<float>(box[0]) > left - 3.0f);
     GIANT_CHECK(static_cast<float>(box[2]) >= wide + 2.0f && static_cast<float>(box[2]) <= wide + 4.0f);
-    // Crossing the plane the camera stands in (the camera right by a long mirror): all of it.
+    // Crossing the plane the camera stands in (the camera over a floor): the screen up to
+    // the floor's far edge, a metre down 20 m off (just under the horizon), no more.
     Reflector floor;
     floor.center = {0.0, -1.0, 6.0};
     floor.across = {20.0f, 0.0f, 0.0f};
@@ -204,7 +205,88 @@ GIANT_TEST("mirror: the image is drawn only where the reflector is on screen, fl
     const MirrorView f = plan_mirror(std::vector<Reflector>{floor}, view, k_aspect, 60.0f);
     GIANT_CHECK(f.on && about(f.normal.y, 1.0f));
     mirror_scissor(f, 320, 180, box);
-    GIANT_CHECK(box[0] == 0 && box[1] == 0 && box[2] == 320 && box[3] == 180);
+    GIANT_CHECK(box[0] == 0 && box[2] == 320 && box[1] > 92 && box[1] < 98 && box[1] + box[3] == 180);
+    GIANT_CHECK(about(f.x0, -1.0f) && about(f.x1, 1.0f) && about(f.y0, -1.0f) && f.y1 < -0.05f && f.y1 > -0.12f);
+    // Looking down at it: all of the screen.
+    view.orientation = quat_from_axis_angle({1.0f, 0.0f, 0.0f}, -1.2f);
+    const MirrorView down = plan_mirror(std::vector<Reflector>{floor}, view, k_aspect, 60.0f);
+    mirror_scissor(down, 320, 180, box);
+    GIANT_CHECK(down.on && box[0] == 0 && box[1] == 0 && box[2] == 320 && box[3] == 180);
+}
+
+GIANT_TEST("mirror: water's reflectors go by their own distance; the view says it is water's") {
+    View view;
+    view.position = {0.0, 2.0, 0.0};
+    // A wall mirror 20 m ahead and a lake's surface under the camera.
+    std::vector<Reflector> reflectors{wall_mirror({0.0, 2.0, -20.0})};
+    Reflector lake;
+    lake.center = {0.0, 0.0, -30.0};
+    lake.across = {40.0f, 0.0f, 0.0f};
+    lake.up = {0.0f, 0.0f, -40.0f};
+    lake.water = true;
+    reflectors.push_back(lake);
+    // One distance for both (none given for water): the lake covers more.
+    MirrorView m = plan_mirror(reflectors, view, k_aspect, 60.0f);
+    GIANT_CHECK(m.on && m.reflector == 1 && m.water && about(m.normal.y, 1.0f) && about(m.offset, 2.0f, 1e-3f));
+    // Water's own: none at 0 (the mirror then), its own reach otherwise.
+    m = plan_mirror(reflectors, view, k_aspect, 60.0f, nullptr, 0.0f);
+    GIANT_CHECK(m.on && m.reflector == 0 && !m.water);
+    m = plan_mirror(reflectors, view, k_aspect, 10.0f, nullptr, 150.0f);
+    GIANT_CHECK(m.on && m.reflector == 1 && m.water && about(m.fade, 1.0f));
+    GIANT_CHECK(choose_reflector(reflectors, view, k_aspect, 10.0f, nullptr, 1.0f) == ~0u);
+    GIANT_CHECK(choose_reflector(reflectors, view, k_aspect, 0.0f, nullptr, 150.0f) == 1);
+    // No more of the screen than was seen of it: the mirror takes the view from a
+    // water hardly seen, and all of it from one not seen at all.
+    const std::vector<float> seen_little{4.0f, 0.01f};
+    GIANT_CHECK(choose_reflector(reflectors, view, k_aspect, 60.0f, nullptr, 150.0f, seen_little) == 0);
+    const std::vector<float> seen_none{4.0f, 0.0f};
+    GIANT_CHECK(choose_reflector(reflectors, view, k_aspect, 0.0f, nullptr, 150.0f, seen_none) == ~0u);
+    const std::vector<float> seen_all{4.0f, 4.0f};
+    GIANT_CHECK(choose_reflector(reflectors, view, k_aspect, 60.0f, nullptr, 150.0f, seen_all) == 1);
+    // A sea's square follows the camera: kept as last frame's by its level near where it was.
+    const DVec3 was{3.0, 0.0, -28.0};
+    reflectors[0] = wall_mirror({0.0, 2.0, -20.0});
+    reflectors[0].across = {1.2f, 0.0f, 0.0f};
+    const std::vector<float> seen_like{4.0f, 0.018f}; // (the mirror covers 0.020: more, but not a quarter more)
+    GIANT_CHECK(choose_reflector(reflectors, view, k_aspect, 60.0f, nullptr, 150.0f, seen_like) == 0);
+    GIANT_CHECK(choose_reflector(reflectors, view, k_aspect, 60.0f, &was, 150.0f, seen_like) == 1);
+    // Under the water: none (it reflects on its upper side).
+    view.position = {0.0, -1.0, 0.0};
+    GIANT_CHECK(choose_reflector(reflectors, view, k_aspect, 0.0f, nullptr, 150.0f) == ~0u);
+}
+
+GIANT_TEST("mirror: a reflector partly off screen culls by its box on the screen, not its far edges") {
+    View view;
+    view.position = {0.0, 2.0, 0.0};
+    // A sea's square, kilometres across, under the camera.
+    Reflector sea;
+    sea.center = {0.0, 0.0, 0.0};
+    sea.across = {8192.0f, 0.0f, 0.0f};
+    sea.up = {0.0f, 0.0f, -8192.0f};
+    sea.water = true;
+    const MirrorView m = mirror_view(sea, view, k_aspect, 150.0f);
+    GIANT_CHECK(m.on && m.water);
+    // Ahead of the camera over the water: kept. Behind it, or far to the side of the
+    // view, though over the square: culled (the planes through its edges would keep both).
+    GIANT_CHECK(inside(m, {0.0f, 3.0f, -30.0f}) && inside(m, {10.0f, 1.0f, -40.0f}));
+    GIANT_CHECK(!inside(m, {0.0f, 3.0f, 30.0f}) && !inside(m, {200.0f, 3.0f, -30.0f}));
+    GIANT_CHECK(!inside(m, {0.0f, -5.0f, -30.0f})); // under the water
+    // What the frame's camera sees mirrored in the water is inside: a point over the
+    // water, its reflection on screen below the horizon.
+    const Mat4 own = Renderer::view_projection(view, k_aspect);
+    for (const Vec3& thing : {Vec3{0.0f, 4.0f, -25.0f}, Vec3{-20.0f, 8.0f, -60.0f}, Vec3{30.0f, 2.0f, -80.0f}}) {
+        const Vec3 reflected{thing.x, -4.0f - thing.y, thing.z}; // (the plane 2 m under the camera)
+        const Vec3 seen = projected(own, reflected);
+        if (std::abs(seen.x) < 0.98f && std::abs(seen.y) < 0.98f) {
+            GIANT_CHECK(inside(m, thing));
+            const Vec3 drawn = projected(m.view_proj, thing);
+            GIANT_CHECK(about(drawn.x, -seen.x, 2e-3f) && about(drawn.y, seen.y, 2e-3f));
+        }
+    }
+    // A mirror all on screen keeps the planes through its edges (tighter for a turned one).
+    view.position = {0.0, 0.0, 3.0};
+    const MirrorView wall = mirror_view(wall_mirror(), view, k_aspect, 60.0f);
+    GIANT_CHECK(wall.on && inside(wall, {0.0f, 0.0f, 1.0f}) && !inside(wall, {30.0f, 0.0f, 1.0f}));
 }
 
 GIANT_TEST("mirror: last frame's reflector keeps the view until another covers a quarter more") {

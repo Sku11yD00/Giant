@@ -123,7 +123,8 @@ def main() -> int:
             # GPU culling with occlusion: two raster passes, multisampling's
             # sorting and shading, then screen reflections, tone mapping and
             # SMAA's three.
-            if frame["draws"] != 4 or frame["post_draws"] != 5:
+            # (A mirror's or water's mirrored view, drawn while one shows, is two more draws.)
+            if frame["draws"] - (2 if frame["planar_reflection"] else 0) != 4 or frame["post_draws"] != 5:
                 bad_draws.append((stop, frame["draws"], frame["post_draws"]))
 
         flown = editor.fly(path, each_stop)

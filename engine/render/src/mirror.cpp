@@ -20,6 +20,7 @@ struct Candidate {
     float distance = 0.0f; // from the camera to the nearest of it
     float x0 = 0.0f, y0 = 0.0f, x1 = 0.0f, y1 = 0.0f;
     float area = 0.0f;     // of the screen it may cover (its box's)
+    bool clipped = false;  // some of it is off the screen or behind the camera: its box is the tighter bound
 };
 
 // The camera's axes and the tangents of its half angles.
@@ -82,20 +83,22 @@ bool measure(const Reflector& r, const View& view, const Lens& lens, float dista
     if (!(k.distance < distance)) {
         return false;
     }
-    // Its corners on the screen: their box, or the whole screen when it
-    // crosses the plane the camera stands in.
-    bool crossing = false;
+    // What of it lies ahead of the camera, on the screen: its box (its
+    // outline cut at the camera's near plane first, so a floor or a sea
+    // the camera stands on covers the screen up to its horizon, no more).
     bool any_ahead = false;
     k.x0 = k.y0 = 3.0e38f;
     k.x1 = k.y1 = -3.0e38f;
+    Vec3 corners[4];
+    float depths[4];
     for (u32 corner = 0; corner < 4; ++corner) {
-        const Vec3 p = c + k.across * ((corner & 1u) != 0u ? k.half_width : -k.half_width) +
-                       k.up * ((corner & 2u) != 0u ? k.half_height : -k.half_height);
-        const float depth = dot(p, forward);
-        if (!(depth > near_plane)) {
-            crossing = true;
-            continue;
-        }
+        const bool east = corner == 1 || corner == 2;
+        const bool north = corner >= 2;
+        corners[corner] = c + k.across * (east ? k.half_width : -k.half_width) +
+                          k.up * (north ? k.half_height : -k.half_height);
+        depths[corner] = dot(corners[corner], forward);
+    }
+    const auto cover = [&](const Vec3& p, float depth) {
         any_ahead = true;
         const float x = dot(p, right) / (depth * tan_x);
         const float y = dot(p, above) / (depth * tan_y);
@@ -103,14 +106,24 @@ bool measure(const Reflector& r, const View& view, const Lens& lens, float dista
         k.x1 = std::max(k.x1, x);
         k.y0 = std::min(k.y0, y);
         k.y1 = std::max(k.y1, y);
+    };
+    for (u32 corner = 0; corner < 4; ++corner) {
+        const u32 next = (corner + 1) % 4;
+        const bool ahead = depths[corner] > near_plane;
+        if (ahead) {
+            cover(corners[corner], depths[corner]);
+        }
+        k.clipped = k.clipped || !ahead;
+        if (ahead != (depths[next] > near_plane)) {
+            // The edge's point on the near plane.
+            const float t = (near_plane - depths[corner]) / (depths[next] - depths[corner]);
+            cover(corners[corner] + (corners[next] - corners[corner]) * t, near_plane);
+        }
     }
     if (!any_ahead) {
         return false; // behind the camera
     }
-    if (crossing) {
-        k.x0 = k.y0 = -1.0f;
-        k.x1 = k.y1 = 1.0f;
-    }
+    k.clipped = k.clipped || k.x0 < -1.0f || k.y0 < -1.0f || k.x1 > 1.0f || k.y1 > 1.0f;
     k.x0 = std::max(k.x0, -1.0f);
     k.y0 = std::max(k.y0, -1.0f);
     k.x1 = std::min(k.x1, 1.0f);
@@ -127,8 +140,8 @@ bool usable(float aspect, float distance) { return aspect > 0.0f && distance > 0
 } // namespace
 
 u32 choose_reflector(std::span<const Reflector> reflectors, const View& view, float aspect, float distance,
-                     const DVec3* last) {
-    if (reflectors.empty() || !usable(aspect, distance)) {
+                     const DVec3* last, float water_distance, std::span<const float> cover) {
+    if (reflectors.empty() || !(aspect > 0.0f)) {
         return ~0u;
     }
     const Lens lens = lens_of(view, aspect);
@@ -138,15 +151,28 @@ u32 choose_reflector(std::span<const Reflector> reflectors, const View& view, fl
     u32 kept_index = ~0u;
     for (usize i = 0; i < reflectors.size(); ++i) {
         Candidate k;
-        if (!measure(reflectors[i], view, lens, distance, k)) {
+        const float reach = reflectors[i].water && water_distance >= 0.0f ? water_distance : distance;
+        if (!usable(aspect, reach) || !measure(reflectors[i], view, lens, reach, k)) {
             continue;
+        }
+        // (No more of the screen than it was seen to cover.)
+        if (i < cover.size()) {
+            if (!(cover[i] > 0.0f)) {
+                continue;
+            }
+            k.area = std::min(k.area, cover[i]);
         }
         // The one covering most (the nearer of two that cover as much; the first given of two alike).
         if (best_index == ~0u || k.area > best.area || (k.area == best.area && k.distance < best.distance)) {
             best = k;
             best_index = static_cast<u32>(i);
         }
-        if (last != nullptr && kept_index == ~0u && reflectors[i].center == *last) {
+        // (Water's by its level near where it was: a sea's square follows the camera.)
+        const DVec3& at = reflectors[i].center;
+        const bool same = last != nullptr &&
+                          (at == *last || (reflectors[i].water && at.y == last->y &&
+                                           std::abs(at.x - last->x) + std::abs(at.z - last->z) < 64.0));
+        if (same && kept_index == ~0u) {
             kept = k;
             kept_index = static_cast<u32>(i);
         }
@@ -159,12 +185,13 @@ u32 choose_reflector(std::span<const Reflector> reflectors, const View& view, fl
 }
 
 MirrorView plan_mirror(std::span<const Reflector> reflectors, const View& view, float aspect, float distance,
-                       const DVec3* last) {
-    const u32 chosen = choose_reflector(reflectors, view, aspect, distance, last);
+                       const DVec3* last, float water_distance, std::span<const float> cover) {
+    const u32 chosen = choose_reflector(reflectors, view, aspect, distance, last, water_distance, cover);
     if (chosen == ~0u) {
         return {};
     }
-    MirrorView out = mirror_view(reflectors[chosen], view, aspect, distance);
+    const float reach = reflectors[chosen].water && water_distance >= 0.0f ? water_distance : distance;
+    MirrorView out = mirror_view(reflectors[chosen], view, aspect, reach);
     out.reflector = chosen;
     return out;
 }
@@ -195,6 +222,7 @@ MirrorView mirror_view(const Reflector& reflector, const View& view, float aspec
     const float near_plane = lens.near_plane;
 
     out.on = true;
+    out.water = reflector.water;
     out.normal = best.normal;
     out.offset = best.height;
     out.center = best.center;
@@ -234,6 +262,28 @@ MirrorView mirror_view(const Reflector& reflector, const View& view, float aspec
         out.planes[e * 4 + 1] = side.y;
         out.planes[e * 4 + 2] = side.z;
         out.planes[e * 4 + 3] = -dot(side, out.eye);
+    }
+    if (best.clipped) {
+        // Not all of it shows: what the mirrored camera sees through its box on the screen
+        // is the tighter bound (a sea's edges are kilometres off: the planes through them
+        // would keep everything over the water, all round). Its image is the frame's
+        // flipped left to right, so its box runs from -x1 to -x0.
+        const Vec3 right = rotate(out.view.orientation, {1, 0, 0});
+        const Vec3 above = rotate(out.view.orientation, {0, 1, 0});
+        const Vec3 forward = rotate(out.view.orientation, {0, 0, -1});
+        const Vec3 sides[4] = {
+            right + forward * (best.x1 * tan_x),  // left of the image: x >= -x1
+            forward * (-best.x0 * tan_x) - right, // right: x <= -x0
+            above - forward * (best.y0 * tan_y),  // bottom: y >= y0
+            forward * (best.y1 * tan_y) - above,  // top: y <= y1
+        };
+        for (u32 e = 0; e < 4; ++e) {
+            const Vec3 side = normalize_or_zero(sides[e]);
+            out.planes[e * 4 + 0] = side.x;
+            out.planes[e * 4 + 1] = side.y;
+            out.planes[e * 4 + 2] = side.z;
+            out.planes[e * 4 + 3] = -dot(side, out.eye);
+        }
     }
     out.planes[16] = n.x;
     out.planes[17] = n.y;

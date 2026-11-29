@@ -434,11 +434,20 @@ inline constexpr u32 k_max_dust_puffs = 32;
 // mirror is. In the mirrored view: meshes with their materials, the sun and
 // its shadows, lamps and theirs, global illumination, the sky and fog; not
 // hair strands, particles, water, decals, the ground's layers, the far
-// field's voxels, clouds, or a second mirror.
+// field's voxels, clouds, or a second mirror. Seas (FrameInput::seas) are
+// reflectors of themselves (water's: see `water`).
 struct Reflector {
     DVec3 center{};
     Vec3 across{0.5f, 0.0f, 0.0f}; // from its middle to the middle of its right edge
     Vec3 up{0.0f, 0.5f, 0.0f};     // and to the middle of its top edge (taken at right angles to `across`)
+    // Water's surface (a lake's or a sea's level, facing up; the rectangle
+    // may be larger than the water): the water pass shows the image in its
+    // waves, where the mirrored view drew something (the sky stays the
+    // water's own), on the plane. It counts for no more of the screen than
+    // the water pass drew of such water a frame or two before, and gets no
+    // view while none shows. Its own settings:
+    // RenderSettings::planar_water, _scale, _distance.
+    bool water = false;
 };
 
 // A part of a character's body for the light round it (characters plan C2):
@@ -669,6 +678,16 @@ struct RenderSettings {
     // anything from its culling, so this bounds what a mirror costs
     // (0: no limit; past it the image shows the sky).
     float planar_reflection_far = 250.0f;
+    // Water's surface as a mirror (Reflector::water; needs
+    // planar_reflections): its image's size, of the frame's (0.25 to 1: the
+    // waves blur it, so half by default, a quarter of a mirror's pixels),
+    // and how far from the camera water still gets one.
+    bool planar_water = true;
+    float planar_water_scale = 0.5f;
+    float planar_water_distance = 150.0f;
+    // How far water's mirrored view draws (planar_reflection_far is a
+    // mirror's): metres from the mirrored eye, 0: no limit.
+    float planar_water_far = 200.0f;
     // Sun shadows (lit view, GPU culling only). Pages are drawn when shading
     // first asks for them and again when what casts onto them changes; at
     // most shadow_pages_per_frame a frame (at least one when any wait),
@@ -1128,7 +1147,8 @@ struct RenderStats {
     bool reflections = false;        // voxel cones on
     bool screen_reflections = false; // screen-space rays on
     bool planar_reflection = false;  // a reflector's mirrored view drawn
-    u32 planar_reflector = 0;        // which of FrameInput::reflectors (when drawn)
+    u32 planar_reflector = 0;        // which of FrameInput::reflectors (when drawn; past them: a sea, of those the camera is over, in FrameInput::seas' order)
+    bool planar_water = false;       // the view drawn is water's surface's
     bool ambient_occlusion = false;  // GTAO on
     bool contact_shadows = false;    // the sun's contact shadows marched
     bool subsurface_scattering = false; // skin's light spread this frame
@@ -1555,8 +1575,15 @@ private:
     // A mirror (src/mirror.h): its targets (the frame's size times `scale`), then the world
     // drawn and shaded again as m_mirror sees it, into m_mirror_radiance. `push` and `extras`:
     // the frame's own shading's, which the mirrored view's start from.
-    bool ensure_mirror_targets(float scale);
-    void drop_mirror_targets();
+    bool ensure_mirror_targets(u32 set, float scale);
+    void drop_mirror_targets(u32 set);
+    // What the water pass saw a frame or two ago of the seas [0] and of the
+    // other water [1], of the screen (all of it: 4; 0: none, or no count).
+    void water_seen(float seen[2]) const;
+    void drop_mirror_targets() {
+        drop_mirror_targets(0);
+        drop_mirror_targets(1);
+    }
     bool raster_mirror(rhi::CommandList& cmd, const FrameData& data, const FrameInput& frame,
                        const gpu::FrameConstants& base);
     bool shade_mirror(rhi::CommandList& cmd, const FrameData& data, const FrameInput& frame,
@@ -1819,12 +1846,22 @@ private:
     std::unique_ptr<LightBins> m_mirror_bins; // the lamps in its clusters
     std::vector<u32> m_light_of_source;       // scratch: a frame's lamp to its light in m_light_bins
     CullBuffers m_mirror_cull;                // its own lists: drawn after the view's
-    rhi::TextureHandle m_mirror_vis;          // rg32_uint
-    rhi::TextureHandle m_mirror_depth;        // depth32_float
-    rhi::TextureHandle m_mirror_radiance;     // rgba16_float: its light, flipped left to right
-    u32 m_mirror_width = 0;
-    u32 m_mirror_height = 0;
-    bool m_mirror_failed = false;             // no room for its targets at this size: not tried each frame
+    struct MirrorTargets {
+        rhi::TextureHandle vis;      // rg32_uint
+        rhi::TextureHandle depth;    // depth32_float
+        rhi::TextureHandle radiance; // rgba16_float: its light, flipped left to right
+        u32 width = 0;
+        u32 height = 0;
+        bool failed = false; // no room for them at this size: not tried each frame
+    };
+    std::vector<Reflector> m_reflectors; // the frame's and its seas' (kept between frames: no allocation)
+    std::vector<float> m_reflector_cover; // the most of the screen each counts for (mirror.h's `cover`)
+    bool m_mirror_sea = false;            // this frame's reflector is a sea's surface
+    rhi::BufferHandle m_water_seen;       // two u32: water pixels the water pass drew (one in 64), seas' and the rest's
+    rhi::BufferHandle m_water_seen_readback[3];
+    u64 m_water_seen_frame[3] = {~u64{0}, ~u64{0}, ~u64{0}};
+    MirrorTargets m_mirror_targets[2]; // a mirror's, and water's (smaller: planar_water_scale)
+    u32 m_mirror_set = 0;              // which of them this frame's view draws into
     std::unique_ptr<gpu::SkyParams> m_sky_params; // this frame's (the mirror's view takes a copy)
     rhi::TransientMemory m_mirror_frame;      // its frame constants, this frame's
     u32 m_mirror_box[4] = {0, 0, 0, 0};       // the pixels of its image the reflector covers

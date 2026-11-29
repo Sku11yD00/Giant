@@ -379,7 +379,8 @@ Renderer::~Renderer() {
         m_device.destroy(t.next);
     }
     for (const rhi::BufferHandle b : {m_feedback, m_feedback_zero, m_feedback_readback[0], m_feedback_readback[1],
-                                      m_feedback_readback[2], m_dfg}) {
+                                      m_feedback_readback[2], m_dfg, m_water_seen, m_water_seen_readback[0],
+                                      m_water_seen_readback[1], m_water_seen_readback[2]}) {
         m_device.destroy(b);
     }
     m_device.destroy(m_depth);
@@ -837,6 +838,25 @@ bool Renderer::init() {
         if (!m_feedback.valid() || !m_feedback_zero.valid() || !m_feedback_readback[0].valid() ||
             !m_feedback_readback[1].valid() || !m_feedback_readback[2].valid()) {
             log_error("render", "could not create texture streaming's feedback");
+            return false;
+        }
+    }
+    // What the water pass sees of the water (two counts: the seas', the rest's).
+    {
+        rhi::BufferDesc seen;
+        seen.size = 8;
+        seen.usage = rhi::BufferUsage::shader_read | rhi::BufferUsage::shader_write;
+        seen.name = "water seen";
+        m_water_seen = m_device.create_buffer(seen);
+        seen.usage = rhi::BufferUsage::none;
+        seen.memory = rhi::Memory::readback;
+        seen.name = "water seen (read back)";
+        for (rhi::BufferHandle& b : m_water_seen_readback) {
+            b = m_device.create_buffer(seen);
+        }
+        if (!m_water_seen.valid() || !m_water_seen_readback[0].valid() || !m_water_seen_readback[1].valid() ||
+            !m_water_seen_readback[2].valid()) {
+            log_error("render", "could not create the water pass's counts");
             return false;
         }
     }
@@ -3241,57 +3261,94 @@ void Renderer::draw_shadows(rhi::CommandList& cmd, FrameData& data, const FrameI
     cmd.end_timing();
 }
 
-void Renderer::drop_mirror_targets() {
-    for (rhi::TextureHandle* t : {&m_mirror_vis, &m_mirror_depth, &m_mirror_radiance}) {
-        m_device.destroy(*t); // (deferred by the device until the GPU is done with them)
-        *t = {};
+void Renderer::water_seen(float seen[2]) const {
+    seen[0] = seen[1] = 0.0f;
+    if (m_device.backend() == rhi::Backend::null) {
+        seen[0] = seen[1] = 4.0f; // (nothing is drawn to count: all of it, as given)
+        return;
     }
-    m_mirror_width = 0;
-    m_mirror_height = 0;
-    m_mirror_failed = false;
+    // The newest count the GPU is done with; none in the last frames (no water pass ran): none seen.
+    const u64 now = m_device.frames_completed();
+    u32 best = 3;
+    for (u32 i = 0; i < 3; ++i) {
+        const u64 tag = m_water_seen_frame[i];
+        if (tag != ~u64{0} && tag + rhi::Device::k_frames_in_flight <= now && now - tag <= 8 &&
+            (best == 3 || tag > m_water_seen_frame[best])) {
+            best = i;
+        }
+    }
+    const u8* bytes = best < 3 ? m_device.mapped(m_water_seen_readback[best]) : nullptr;
+    if (bytes == nullptr || m_width == 0 || m_height == 0) {
+        return;
+    }
+    u32 counts[2];
+    std::memcpy(counts, bytes, sizeof(counts));
+    // (One pixel in 64 is counted, water.slang's k_seen_step squared; under two: none
+    // worth a view. In the units of a reflector's box: all the screen is 4.)
+    const float pixels = static_cast<float>(m_width) * static_cast<float>(m_height);
+    for (u32 i = 0; i < 2; ++i) {
+        seen[i] = counts[i] >= 2 ? std::min(static_cast<float>(counts[i]) * 64.0f * 4.0f / pixels, 4.0f) : 0.0f;
+    }
 }
 
-bool Renderer::ensure_mirror_targets(float scale) {
+void Renderer::drop_mirror_targets(u32 set) {
+    MirrorTargets& targets = m_mirror_targets[set];
+    for (rhi::TextureHandle* t : {&targets.vis, &targets.depth, &targets.radiance}) {
+        m_device.destroy(*t); // (deferred by the device until the GPU is done with them)
+    }
+    targets = MirrorTargets{};
+}
+
+bool Renderer::ensure_mirror_targets(u32 set, float scale) {
+    MirrorTargets& targets = m_mirror_targets[set];
     const float share = std::isfinite(scale) ? std::clamp(scale, 0.25f, 1.0f) : 1.0f;
     const u32 width = std::max<u32>(static_cast<u32>(std::lround(static_cast<float>(m_width) * share)), 1u);
     const u32 height = std::max<u32>(static_cast<u32>(std::lround(static_cast<float>(m_height) * share)), 1u);
-    if (m_mirror_width == width && m_mirror_height == height) {
-        return !m_mirror_failed;
+    if (targets.width == width && targets.height == height) {
+        return !targets.failed;
     }
-    drop_mirror_targets();
+    drop_mirror_targets(set);
     rhi::TextureDesc desc;
     desc.width = width;
     desc.height = height;
     desc.format = rhi::Format::depth32_float;
     desc.usage = rhi::TextureUsage::depth_target | rhi::TextureUsage::sampled;
     desc.name = "mirror depth";
-    m_mirror_depth = m_device.create_texture(desc);
+    targets.depth = m_device.create_texture(desc);
     desc.format = rhi::Format::rg32_uint;
     desc.usage = rhi::TextureUsage::render_target | rhi::TextureUsage::sampled;
     desc.name = "mirror visibility buffer";
-    m_mirror_vis = m_device.create_texture(desc);
+    targets.vis = m_device.create_texture(desc);
     desc.format = rhi::Format::rgba16_float;
     desc.name = "mirror radiance";
-    m_mirror_radiance = m_device.create_texture(desc);
-    m_mirror_width = width;
-    m_mirror_height = height;
-    if (!m_mirror_depth.valid() || !m_mirror_vis.valid() || !m_mirror_radiance.valid()) {
+    targets.radiance = m_device.create_texture(desc);
+    targets.width = width;
+    targets.height = height;
+    if (!targets.depth.valid() || !targets.vis.valid() || !targets.radiance.valid()) {
         // Not tried again each frame at this size (the size is remembered).
-        for (rhi::TextureHandle* t : {&m_mirror_vis, &m_mirror_depth, &m_mirror_radiance}) {
+        for (rhi::TextureHandle* t : {&targets.vis, &targets.depth, &targets.radiance}) {
             m_device.destroy(*t);
             *t = {};
         }
-        m_mirror_failed = true;
+        targets.failed = true;
         log_error("render", "mirrors: no room for the mirrored view's targets");
         return false;
     }
     return true;
 }
 
+namespace {
+// How far a mirrored view draws (0: no limit): a mirror's, or water's.
+float mirror_reach(const RenderSettings& settings, bool water) {
+    const float reach = water ? settings.planar_water_far : settings.planar_reflection_far;
+    return std::isfinite(reach) ? std::clamp(reach, 0.0f, 1.0e6f) : 0.0f;
+}
+} // namespace
+
 bool Renderer::raster_mirror(rhi::CommandList& cmd, const FrameData& data, const FrameInput& frame,
                              const gpu::FrameConstants& base) {
     const MirrorView& m = *m_mirror;
-    mirror_scissor(m, m_mirror_width, m_mirror_height, m_mirror_box);
+    mirror_scissor(m, m_mirror_targets[m_mirror_set].width, m_mirror_targets[m_mirror_set].height, m_mirror_box);
     if (!m.on || data.instance_count == 0 || m_mirror_box[2] == 0 || m_mirror_box[3] == 0) {
         return false;
     }
@@ -3309,8 +3366,7 @@ bool Renderer::raster_mirror(rhi::CommandList& cmd, const FrameData& data, const
     }
     // (How far it draws: common.slang's far_cut. Nothing hides anything from its culling, so
     // without it a mirror would draw all the world in its cone.)
-    const float reach = frame.settings.planar_reflection_far;
-    view_rows[3] = std::isfinite(reach) ? std::clamp(reach, 0.0f, 1.0e6f) : 0.0f;
+    view_rows[3] = mirror_reach(frame.settings, m.water);
     std::memcpy(k.view_rows, view_rows, sizeof(view_rows));
     std::memcpy(k.prev_view_rows, view_rows, sizeof(view_rows));
     std::memcpy(k.planes, m.planes, sizeof(m.planes));
@@ -3320,10 +3376,10 @@ bool Renderer::raster_mirror(rhi::CommandList& cmd, const FrameData& data, const
     set4(k.ray_x, rotate(m.view.orientation, {1, 0, 0}) * (tan_y * m_aspect), m.eye.x);
     set4(k.ray_y, rotate(m.view.orientation, {0, 1, 0}) * tan_y, m.eye.y);
     set4(k.ray_z, rotate(m.view.orientation, {0, 0, -1}), m.eye.z);
-    k.width = static_cast<float>(m_mirror_width);
-    k.height = static_cast<float>(m_mirror_height);
+    k.width = static_cast<float>(m_mirror_targets[m_mirror_set].width);
+    k.height = static_cast<float>(m_mirror_targets[m_mirror_set].height);
     // (Detail by the mirrored image's own pixels.)
-    k.pixels_per_unit = 0.5f / tan_y * static_cast<float>(m_mirror_height);
+    k.pixels_per_unit = 0.5f / tan_y * static_cast<float>(m_mirror_targets[m_mirror_set].height);
     k.grow[1] = grow_of(frame.settings) / k.pixels_per_unit;
     k.occlusion = 0;          // no depth pyramid of its own
     k.camera_delta[3] = 0.0f;
@@ -3344,13 +3400,14 @@ bool Renderer::raster_mirror(rhi::CommandList& cmd, const FrameData& data, const
     cmd.barrier(c.counters, rhi::ResourceState::shader_read);
     cmd.barrier(c.visible, rhi::ResourceState::shader_read);
     rhi::RenderPassDesc pass;
-    pass.colors[0] = {m_mirror_vis, rhi::LoadOp::clear, {0.0f, 0.0f, 0.0f, 0.0f}};
-    pass.depth = {m_mirror_depth, rhi::LoadOp::clear, 0.0f};
+    pass.colors[0] = {m_mirror_targets[m_mirror_set].vis, rhi::LoadOp::clear, {0.0f, 0.0f, 0.0f, 0.0f}};
+    pass.depth = {m_mirror_targets[m_mirror_set].depth, rhi::LoadOp::clear, 0.0f};
     cmd.begin_render_pass(pass);
     cmd.set_scissor(m_mirror_box[0], m_mirror_box[1], m_mirror_box[2], m_mirror_box[3]);
     draw_kinds(cmd, data, data.use_mesh_shaders ? m_raster_mesh : m_raster_vertex, m_mirror_frame, &c);
     cmd.end_render_pass();
-    cmd.barrier(m_mirror_vis, rhi::ResourceState::shader_read);
+    cmd.barrier(m_mirror_targets[m_mirror_set].vis, rhi::ResourceState::shader_read);
+    cmd.barrier(m_mirror_targets[m_mirror_set].depth, rhi::ResourceState::shader_read); // (water reads what it drew)
     cmd.end_timing();
     return true;
 }
@@ -3398,7 +3455,7 @@ bool Renderer::shade_mirror(rhi::CommandList& cmd, const FrameData& data, const 
     // its box is written, and the frame reads no other: nothing to clear.)
     rhi::RenderPassDesc shade;
     const Vec3& bg = frame.lighting.background;
-    shade.colors[0] = {m_mirror_radiance, rhi::LoadOp::discard, {bg.x, bg.y, bg.z, 0.0f}};
+    shade.colors[0] = {m_mirror_targets[m_mirror_set].radiance, rhi::LoadOp::discard, {bg.x, bg.y, bg.z, 0.0f}};
     cmd.begin_render_pass(shade);
     cmd.set_scissor(m_mirror_box[0], m_mirror_box[1], m_mirror_box[2], m_mirror_box[3]);
     cmd.set_pipeline(m_resolve_direct);
@@ -3407,7 +3464,7 @@ bool Renderer::shade_mirror(rhi::CommandList& cmd, const FrameData& data, const 
     p.frame_offset = m_mirror_frame.offset;
     p.visible = m_device.read_descriptor(m_mirror_cull.visible);
     p.visible_offset = 0;
-    p.vis = m_device.read_descriptor(m_mirror_vis);
+    p.vis = m_device.read_descriptor(m_mirror_targets[m_mirror_set].vis);
     p.tile_columns = 0; // no decals: their tiles are the frame's
     p.tile_rows = 0;
     p.extras = extras_memory.descriptor;
@@ -3416,7 +3473,7 @@ bool Renderer::shade_mirror(rhi::CommandList& cmd, const FrameData& data, const 
     cmd.draw(3);
     ++m_stats.draws;
     cmd.end_render_pass();
-    cmd.barrier(m_mirror_radiance, rhi::ResourceState::shader_read);
+    cmd.barrier(m_mirror_targets[m_mirror_set].radiance, rhi::ResourceState::shader_read);
     cmd.end_timing();
     return true;
 }
@@ -3974,16 +4031,61 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     m_mirror_drawn = false;
     m_mirror_bins->lights.clear();
     m_mirror_bins->sources.clear();
-    if (settings.planar_reflections && gpu && lit_view && ensure_mirror_targets(settings.planar_reflection_scale) &&
-        !m_valid.empty() && ensure_cull_buffers(m_mirror_cull, static_cast<u32>(m_valid.size())) &&
-        !frame.reflectors.empty()) {
-        const float reach = std::isfinite(settings.planar_reflection_distance)
-                                ? std::clamp(settings.planar_reflection_distance, 0.0f, 10000.0f)
-                                : 0.0f;
-        *m_mirror = plan_mirror(frame.reflectors, frame.view, aspect, reach, m_mirror_kept ? &m_mirror_last : nullptr);
+    m_reflectors.clear();
+    m_reflector_cover.clear();
+    m_mirror_sea = false;
+    const bool water_mirrors = settings.planar_reflections && settings.planar_water && settings.water;
+    if (!settings.planar_reflections && m_mirror_targets[0].width != 0) drop_mirror_targets(0);
+    if (!water_mirrors && m_mirror_targets[1].width != 0) drop_mirror_targets(1); // (made again with the setting)
+    if (settings.planar_reflections && gpu && lit_view) {
+        // (Both sets of targets before anything else is asked: neither waits for its first reflector.)
+        const bool mirrors = ensure_mirror_targets(0, settings.planar_reflection_scale);
+        const bool waters = water_mirrors &&
+                            ensure_mirror_targets(1, std::isfinite(settings.planar_water_scale) ? settings.planar_water_scale : 0.5f);
+        const bool lists = !m_valid.empty() && ensure_cull_buffers(m_mirror_cull, static_cast<u32>(m_valid.size()));
+        if (lists && (mirrors || waters)) {
+            // What the water pass saw of the seas and of the other water a frame or two
+            // ago: a water's rectangle says little of what shows of it (a sea's is
+            // everywhere under the camera), so it counts for no more than was seen, and
+            // gets no view while none is (inland, indoors, behind a hill).
+            float seen[2] = {0.0f, 0.0f};
+            water_seen(seen);
+            m_reflectors.assign(frame.reflectors.begin(), frame.reflectors.end());
+            for (const Reflector& r : m_reflectors) {
+                m_reflector_cover.push_back(r.water ? seen[1] : 4.0f);
+            }
+            // The seas' surfaces: of each, the square round the camera in which something
+            // within the view's reach can be mirrored (nothing further off is drawn).
+            const float reach = mirror_reach(settings, true);
+            for (const SeaSurface& sea : waters ? frame.seas : std::span<const SeaSurface>{}) {
+                const double over_sea = frame.view.position.y - sea.level;
+                if (!std::isfinite(over_sea) || !(over_sea > 0.0) || over_sea >= 1.0e6) {
+                    continue;
+                }
+                const float h = static_cast<float>(over_sea);
+                const float half = reach > 0.0f ? std::sqrt(std::max(reach * reach - h * h, 1.0f)) : 8192.0f;
+                Reflector r;
+                r.center = {frame.view.position.x, sea.level, frame.view.position.z};
+                r.across = {half, 0.0f, 0.0f};
+                r.up = {0.0f, 0.0f, -half};
+                r.water = true;
+                m_reflectors.push_back(r);
+                m_reflector_cover.push_back(seen[0]);
+            }
+        }
+        if (!m_reflectors.empty()) {
+            const auto metres = [](float d) { return std::isfinite(d) ? std::clamp(d, 0.0f, 10000.0f) : 0.0f; };
+            *m_mirror = plan_mirror(m_reflectors, frame.view, aspect, mirrors ? metres(settings.planar_reflection_distance) : 0.0f,
+                                    m_mirror_kept ? &m_mirror_last : nullptr,
+                                    waters ? metres(settings.planar_water_distance) : 0.0f, m_reflector_cover);
+        }
     }
     m_mirror_kept = m_mirror->on;
-    if (m_mirror->on) m_mirror_last = frame.reflectors[m_mirror->reflector].center;
+    if (m_mirror->on) {
+        m_mirror_last = m_reflectors[m_mirror->reflector].center;
+        m_mirror_set = m_mirror->water ? 1u : 0u;
+        m_mirror_sea = m_mirror->reflector >= frame.reflectors.size();
+    }
     // Local lights near enough, binned into the view's clusters (lit views).
     if (!frame.lights.empty() && settings.local_lights && lit_view) {
         bin_lights(frame.lights, frame.view, aspect, frustum, *m_light_bins);
@@ -4704,17 +4806,32 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     // A mirror: the world as the frame's reflector shows it, drawn and shaded first; the
     // reflector's own pixels then show that image.
     extras.planar = data.frame.descriptor;
+    extras.planar_depth = data.frame.descriptor;
+    // (What the water pass sees of the water, for the choice of a reflector: water_seen.)
+    extras.water_seen = m_water_seen.valid() ? m_device.write_descriptor(m_water_seen) : data.frame.descriptor;
+    extras.water_seen_on = m_water_seen.valid() && frame.settings.water ? 1u : 0u;
     if (m_mirror_drawn && shade_mirror(cmd, data, frame, push, extras, sky)) {
         const MirrorView& mirror = *m_mirror;
-        extras.planar = m_device.read_descriptor(m_mirror_radiance);
-        extras.planar_on = 1;
+        extras.planar = m_device.read_descriptor(m_mirror_targets[m_mirror_set].radiance);
+        extras.planar_on = mirror.water ? 2u : 1u;
+        extras.planar_depth = m_device.read_descriptor(m_mirror_targets[m_mirror_set].depth);
+        // (A sea rides its swell about the plane; a lake lies in it, and a river beside it must not take its image.)
+        extras.planar_reach = m_mirror_sea ? 1.0f : 0.1f;
+        extras.planar_far = mirror_reach(frame.settings, mirror.water);
         extras.planar_fade = mirror.fade;
+        // (The image is drawn in the reflector's box alone: what water's waves may read of it.)
+        const MirrorTargets& image = m_mirror_targets[m_mirror_set];
+        extras.planar_box[0] = (static_cast<float>(m_mirror_box[0]) + 0.5f) / static_cast<float>(image.width);
+        extras.planar_box[1] = (static_cast<float>(m_mirror_box[1]) + 0.5f) / static_cast<float>(image.height);
+        extras.planar_box[2] = (static_cast<float>(m_mirror_box[0] + m_mirror_box[2]) - 0.5f) / static_cast<float>(image.width);
+        extras.planar_box[3] = (static_cast<float>(m_mirror_box[1] + m_mirror_box[3]) - 0.5f) / static_cast<float>(image.height);
         set4(extras.planar_plane, mirror.normal, mirror.offset);
         set4(extras.planar_center, mirror.center, 0.0f);
         set4(extras.planar_across, mirror.across, 0.0f);
         set4(extras.planar_up, mirror.up, 0.0f);
         m_stats.planar_reflection = true;
         m_stats.planar_reflector = mirror.reflector;
+        m_stats.planar_water = mirror.water;
     }
     const rhi::TransientMemory extras_memory = cmd.upload(bytes_of_one(extras));
     m_shading_extras = extras_memory; // the water's lighting too (this frame's)
@@ -4894,6 +5011,12 @@ rhi::TextureHandle Renderer::draw_water(rhi::CommandList& cmd, const FrameData& 
     std::memcpy(bytes + swell_at, swell.data(), swell.size() * sizeof(gpu::SwellWave));
     std::memcpy(bytes + radii_at, radii.data(), radii.size() * sizeof(float));
     cmd.begin_timing("water");
+    if (m_water_seen.valid()) {
+        cmd.barrier(m_feedback_zero, rhi::ResourceState::copy_source);
+        cmd.barrier(m_water_seen, rhi::ResourceState::copy_dest);
+        cmd.copy_buffer(m_water_seen, 0, m_feedback_zero, 0, 8);
+        cmd.barrier(m_water_seen, rhi::ResourceState::shader_write);
+    }
     cmd.barrier(light, rhi::ResourceState::shader_read);
     cmd.barrier(m_depth, rhi::ResourceState::shader_read);
     rhi::RenderPassDesc pass;
@@ -4966,6 +5089,13 @@ rhi::TextureHandle Renderer::draw_water(rhi::CommandList& cmd, const FrameData& 
     m_stats.underwater = under_on;
     m_stats.water_triangles = triangles;
     cmd.end_render_pass();
+    if (m_water_seen.valid()) {
+        const u64 frame_index = m_device.frames_completed();
+        const u32 slot = static_cast<u32>(frame_index % 3);
+        cmd.barrier(m_water_seen, rhi::ResourceState::copy_source);
+        cmd.copy_buffer(m_water_seen_readback[slot], 0, m_water_seen, 0, 8);
+        m_water_seen_frame[slot] = frame_index;
+    }
     cmd.end_timing();
     return m_water_light;
 }

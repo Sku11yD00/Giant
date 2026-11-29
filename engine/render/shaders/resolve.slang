@@ -1292,7 +1292,7 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
     // view's image (every surface of the pixel: an edge against a mirror
     // must not show a seam).
     float planar = 0.0;
-    if (extras.planar_on != 0u && !lobes.hair) {
+    if (extras.planar_on == 1u && !lobes.hair) {
         const float off = dot(extras.planar_plane.xyz, world) + extras.planar_plane.w;
         const float3 q = world - extras.planar_center.xyz;
         const float2 on = float2(dot(q, extras.planar_across.xyz), dot(q, extras.planar_up.xyz));

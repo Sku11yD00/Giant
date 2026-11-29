@@ -7051,8 +7051,59 @@ reflections are as sharp moving as standing still.
   distance from the glass, so far things can flicker against each other
   in it (surfaces closer than about 6 cm at 1 km, seen from 1.7 m off;
   worse nearer the glass, and the far limit keeps most of it out); a
-  moving mirror rebuilds its cell each frame; not for water yet
-  (its waves, clouds and the terrain's layers come first).
+  moving mirror rebuilds its cell each frame.
+- Water as a mirror (`planar_water`; `Reflector::water`): a lake's still
+  surface (the rectangle round its shore at its level, from the editor's
+  `WaterMeshes::reflectors`) and each sea's (a square under the camera
+  the renderer makes itself, as wide as anything within the view's reach
+  can be mirrored in) are reflectors like a mirror's, chosen with them:
+  one view a frame, the one covering most of the screen. A water's
+  rectangle says little of what shows of it, so it counts for no more of
+  the screen than the water pass drew of such water a frame or two
+  before (`Renderer::water_seen`: the pass counts one water pixel in 64,
+  the seas' apart from the rest's, read back as the culling's counts
+  are), and gets no view while none shows: inland, indoors or behind a
+  hill a sea costs nothing, and a wall mirror keeps its view from a sea
+  glimpsed through a window. A reflector the camera stands on covers the
+  screen up to its far edge or horizon only (its outline is cut at the
+  near plane, `measure` in `mirror.cpp`), and one partly off screen is
+  culled by the mirrored camera's view through its box on the screen,
+  not by the planes through its far edges (which, for a sea, would keep
+  everything over the water all round). Water has its own distance
+  (`planar_water_distance`, 150 m; for a sea, the camera's height over
+  it), its own reach (`planar_water_far`, 200 m from the mirrored eye)
+  and its own, smaller targets (`planar_water_scale`, a half: waves blur
+  the image; 5 bytes a frame's pixel more, 10 MB at 1080p, 18 MB at
+  1440p, 41 MB at 4K, made with the setting and dropped with it; half
+  the height also draws about one level of detail coarser). Shading
+  leaves it alone (`planar_on` 2); the water pass (`water.slang`) looks
+  the image up for a point 20 m down the wave's mirror direction,
+  mirrored in the plane and projected by the frame's own camera (still
+  water: its own pixel, flipped; a wave's lean moves it), kept inside
+  what was drawn this frame (`planar_box`), for water on the plane (a
+  lake within 0.1 m, none from 0.2 m, so a river beside it takes none of
+  it; a sea within 1 m, none from 2 m: its swell rides about the plane)
+  and no further from the mirrored eye than the view drew. The four
+  texels round the place are weighed by hand, only those the mirrored
+  view drew something in (its depth says): where all four hold
+  something, in still unfaded water, that is the water's mirror and
+  neither the screen's ray nor the voxel cone is traced for the pixel;
+  where none does (its sky, or past its reach) the water's own sky, the
+  screen's ray and the cone stand as before, so far hills still show;
+  between, the image lies over them by its share. Not for rivers (their
+  surfaces slope) nor from under water (the surface reflects on its
+  upper side). Known limits: the image is that of still water at the
+  reflector's level (high swell shifts it against the waves); one
+  distance down the mirror direction for every wave (near things shift a
+  little too much, far ones too little); the image has no ground
+  textures (a shore's terrain shows its flat colour in it), nor the
+  other things a mirror's image lacks; over open sea with nothing in
+  reach the view is still culled and its sky shaded, for nothing (no
+  count of what it drew is read back yet); a sea in view takes the box
+  below the horizon whatever of it is water; the counts are a frame or
+  two late, so water's image comes in two frames after the water does;
+  not measured on any GPU, the mainstream card least of all: "mirror" in
+  the timings is the number to watch on a coast.
 - Known limits: reflections in mirrors show what shading gave the
   reflected point (a mirror in a mirror shows the voxel reflection, not a
   second sharp one); screen reflections are mirror sharp up to their
@@ -7080,7 +7131,9 @@ over the target frame time). Where it stands:
 - Not measured yet: a mirror's view ("mirror" in the GPU's timings). It
   culls every instance once more and draws and shades its share of the
   screen again within `planar_reflection_far`; a mirror filling the
-  screen is the worst case. To be timed on the reference GPU and the
+  screen is the worst case for a mirror, and a coast is the everyday
+  case for water (a sea or lake in view: the box below the horizon at
+  half size, within `planar_water_far`). No gate times it yet. To be timed on the reference GPU and the
   mainstream card with a full-screen mirror before a default below 1 for
   `planar_reflection_scale` is ruled out.
 - Done: no shader compiles at run time (shaders are built ahead) and every

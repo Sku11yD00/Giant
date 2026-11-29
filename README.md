@@ -131,6 +131,15 @@ Milestone **N2, voxel world and GI** (done in code; gate: a 20 km view that stay
   `set_render_settings` `planar_reflections`, `planar_reflection_scale`,
   `planar_reflection_distance`, `planar_reflection_far`) turn them off or
   make them cheaper.
+- Water mirrors (done): lakes and seas mirror what stands near them the
+  same way, so still water shows trees, buildings and characters within
+  200 m sharp, off screen too, and waves bend the image; further things
+  show as before. Drawn at half size, and only while water is on screen
+  ("Water mirrors the world", "Water mirror size", "Water mirror
+  distance" and "Water mirror sees" in the Engine panel, or
+  `set_render_settings` `planar_water`, `planar_water_scale`,
+  `planar_water_distance`, `planar_water_far`). The ground in the image
+  is its flat colour, without its textures.
 - Part 6: the N2 gate. The N1 town and forest in a 40 km landscape with wet
   streets, a still lake, hills out to 19 km and villages and woods 4 to 18
   km off. With everything on (voxel world, far field, sun shadows, global
