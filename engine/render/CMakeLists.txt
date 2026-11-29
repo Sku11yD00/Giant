@@ -4,6 +4,7 @@ giant_module(render
     src/decals.cpp
     src/occluders.cpp
     src/lights.cpp
+    src/mirror.cpp
     src/local_shadows.cpp
     src/streaming.cpp
     src/skin_lod.cpp
@@ -118,6 +119,7 @@ giant_module_tests(render
     tests/test_particles.cpp
     tests/test_hair_render.cpp
     tests/test_lights.cpp
+    tests/test_mirror.cpp
     tests/test_local_shadows.cpp
     tests/test_streaming.cpp
     tests/test_voxel_scene.cpp

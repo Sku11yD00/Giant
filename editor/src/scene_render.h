@@ -82,6 +82,7 @@ struct SceneFrame {
     std::vector<u32> hair_card_key; // each look's ten key words (MaterialKey bits 42 to 51)
     std::vector<render::Decal> decals;
     std::vector<render::LocalLight> lights; // the lamps entities and kit pieces carry (world::Lamp)
+    std::vector<render::Reflector> reflectors; // the mirrors entities carry (world::Mirror)
     u32 cells_rebuilt = 0; // by the last scene_frame
     // What scene_frame took from the scene (it takes them all), kept for the
     // other followers of its changes (the physics), who take it in turn
@@ -191,6 +192,7 @@ struct SceneFrame {
         std::vector<render::Instance> instances;
         std::vector<render::Decal> decals;
         std::vector<render::LocalLight> lights;
+        std::vector<render::Reflector> reflectors;
         u64 version = 0; // new each rebuild, unique in the process (0: never built)
         bool dirty = true;
         // Only its ground changed (a terrain tile's or far ground's mesh, the

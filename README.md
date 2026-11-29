@@ -122,6 +122,15 @@ Milestone **N2, voxel world and GI** (done in code; gate: a 20 km view that stay
   "Screen-space reflections" in the Engine panel (or `set_render_settings`
   `reflections`, `screen_space_reflections`) turn them off;
   `last_frame.reflections` shows which were traced.
+- Mirrors (done): a true mirror shows what is behind you and off screen,
+  sharp. Any flat smooth object can carry one ("Mirror" in its settings,
+  "+ Mirror" for a ready wall mirror, or `set_entity` `mirror`): the world
+  is drawn a second time as the mirror covering most of the screen shows
+  it, only as large as the mirror is on screen. "Mirrors", "Mirror image
+  size", "Mirror distance" and "Mirror sees" in the Engine panel (or
+  `set_render_settings` `planar_reflections`, `planar_reflection_scale`,
+  `planar_reflection_distance`, `planar_reflection_far`) turn them off or
+  make them cheaper.
 - Part 6: the N2 gate. The N1 town and forest in a 40 km landscape with wet
   streets, a still lake, hills out to 19 km and villages and woods 4 to 18
   km off. With everything on (voxel world, far field, sun shadows, global

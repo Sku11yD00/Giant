@@ -210,7 +210,9 @@ Hit surface_at(Frame f, float4 position, uint2 vis) {
 
     const float2 ndc = float2((position.x / f.width) * 2.0 - 1.0, 1.0 - (position.y / f.height) * 2.0);
     const float3 dir = f.ray_x.xyz * ndc.x + f.ray_y.xyz * ndc.y + f.ray_z.xyz;
-    const float4 here = plane_barycentrics(dir, a, b, c);
+    // (From the eye: the origin for the frame's own view.)
+    const float3 eye = eye_of(f);
+    const float4 here = plane_barycentrics(dir, a - eye, b - eye, c - eye);
     const float3 w = on_triangle(here.xyz);
     const float3 n0 = cluster_normal(pool, geometry, cluster, corners.x);
     const float3 n1 = cluster_normal(pool, geometry, cluster, corners.y);
@@ -244,9 +246,9 @@ Hit surface_at(Frame f, float4 position, uint2 vis) {
         const float2 uv2 = cluster_uv(pool, geometry, cluster, corners.z);
         h.uv = uv0 * w.x + uv1 * w.y + uv2 * w.z;
         const float2 uv_here = uv0 * here.x + uv1 * here.y + uv2 * here.z;
-        h.uv_dx = uv_step(plane_barycentrics(dir + f.ray_x.xyz * (2.0 / f.width), a, b, c), uv_here, uv0, uv1, uv2,
+        h.uv_dx = uv_step(plane_barycentrics(dir + f.ray_x.xyz * (2.0 / f.width), a - eye, b - eye, c - eye), uv_here, uv0, uv1, uv2,
                           float2(1.0, 0.0));
-        h.uv_dy = uv_step(plane_barycentrics(dir - f.ray_y.xyz * (2.0 / f.height), a, b, c), uv_here, uv0, uv1, uv2,
+        h.uv_dy = uv_step(plane_barycentrics(dir - f.ray_y.xyz * (2.0 / f.height), a - eye, b - eye, c - eye), uv_here, uv0, uv1, uv2,
                           float2(0.0, 1.0));
     }
     if (h.textures.y != k_no_texture || skin) {
@@ -481,7 +483,7 @@ float3 hair_shadow_side(float3 surface_n, float3 l) {
 float3 shade(Extras e, Frame f, float3 world, float3 n, float3 base, float rough, float metal, float3 emissive, float variance,
              float sun, float4 bounce, float4 cone, float cone_weight, float occlusion, float3 bend, float3 bounced,
              Lobes lobes, out float3 spec_weight, out float3 spec_light, out float3 diffuse_part) {
-    const float3 v = safe_normalize(-world, n);
+    const float3 v = safe_normalize(eye_of(f) - world, n);
     const float3 l = f.sun_direction.xyz;
     const float3 h = safe_normalize(v + l, n);
     // Clamped so a mirror-smooth surface keeps a visible, stable highlight.
@@ -575,12 +577,12 @@ float3 local_lighting(Extras e, Frame f, float2 position, float3 world, float3 n
         return sum;
     }
     ByteAddressBuffer b = read_buffer(e.local.buffer);
-    const float depth = -dot(f.view_rows[2].xyz, world);
+    const float depth = depth_ahead(f, world); // (of the view's own eye)
     const uint2 listed = light_cluster(e.local, b, position, f.width, f.height, depth);
     if (listed.y == 0u) {
         return sum;
     }
-    const float3 v = safe_normalize(-world, n);
+    const float3 v = safe_normalize(eye_of(f) - world, n);
     const float alpha = lobe_alpha(rough, variance);
     const float metallic = saturate(metal);
     const float3 f0 = lerp(float3(0.04, 0.04, 0.04), base, metallic);
@@ -683,7 +685,7 @@ void ambient_occlusion(Extras e, Frame f, uint2 pixel, float3 world, float3 surf
     const float z = -dot(f.view_rows[2].xyz, world); // this pixel's view depth
     // How much depth changes over a full-size pixel on this surface (its
     // slope as seen), so grazing ground still matches its texels.
-    const float3 v = safe_normalize(-world, surface_n);
+    const float3 v = safe_normalize(eye_of(f) - world, surface_n);
     const float n_dot_v = max(abs(dot(surface_n, v)), 0.05);
     const float pixel_size = z * 2.0 / max(f.p11 * f.height, 1e-6);
     const float step_depth = pixel_size * sqrt(max(1.0 - n_dot_v * n_dot_v, 0.0)) / n_dot_v;
@@ -733,6 +735,15 @@ static const uint k_view_lighting = 5;
 static const float k_voxel_reflection_rough = 0.6;
 static const float k_screen_reflection_rough = 0.4;
 static const float k_reflection_fade = 0.15;
+// A mirror's view (planar reflections, src/mirror.h) shows on the frame's
+// reflector where the surface is smooth enough to show a sharp image: all of
+// it up to k_planar_rough less k_planar_fade, none from k_planar_rough (the
+// voxel cone and the screen's reflections do for rougher ones); on surfaces
+// within k_planar_reach metres of its plane (none from twice that) that face
+// as it does.
+static const float k_planar_rough = 0.2;
+static const float k_planar_fade = 0.1;
+static const float k_planar_reach = 0.02;
 
 // Octahedral unit vector in 16 + 16 bits (reflect.slang decodes it).
 uint pack_octahedral(float3 n) {
@@ -1118,13 +1129,14 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
     float occlusion = 1.0;
     // An eye: its textures where the ray bent at the cornea lands.
     Hit textured = s;
-    const Eye eye = eye_surface(extras, textured, safe_normalize(-world, n), n);
+    const float3 from_eye = world - eye_of(f); // (the view's own eye: the origin but in a mirror's view)
+    const Eye eye = eye_surface(extras, textured, safe_normalize(-from_eye, n), n);
     apply_textures(textured, base, rough, metal, occlusion);
     eye_colors(eye, base, rough, metal);
     variance += eye.variance;
     const uint material_flags = materials.Load(material_at + 48);
     const float translucency = asfloat(materials.Load(material_at + 52));
-    const bool from_behind = (material_flags & k_material_two_sided) != 0u && dot(s.face_n, world) > 0.0;
+    const bool from_behind = (material_flags & k_material_two_sided) != 0u && dot(s.face_n, from_eye) > 0.0;
     if (from_behind) {
         // Two-sided, seen from behind: lit as the side facing the viewer.
         surface_n = -surface_n;
@@ -1158,7 +1170,7 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
         n = safe_normalize(lerp(n, out_n, canopy), out_n);
         // Never turned away from the viewer (the side of a crown seen
         // edge-on): a normal facing away lights as grazing and sparkles.
-        const float3 to_eye = safe_normalize(-world, n);
+        const float3 to_eye = safe_normalize(-from_eye, n);
         n = safe_normalize(n + to_eye * max(0.0, 0.05 - dot(n, to_eye)), n);
     }
     if (extras.terrain_on != 0u && (material_flags & k_material_terrain) != 0u) {
@@ -1173,7 +1185,8 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
     if (own) {
         texture_feedback(extras, f, s, pixel);
     }
-    const float pixel_size = length(world) * 2.0 / max(f.p11 * f.height, 1e-6);
+    const float eye_distance = length(from_eye);
+    const float pixel_size = eye_distance * 2.0 / max(f.p11 * f.height, 1e-6);
     float decal_wet;
     apply_decals(push.decals, push.decal_offset, push.tile_offset, push.entry_offset, push.tile_columns,
                  push.tile_rows, pixel, world, n, pixel_size, base, rough, metal, emissive, decal_wet);
@@ -1275,18 +1288,43 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
     // screen's weight for reflect.slang.
     float4 cone = float4(0.0, 0.0, 0.0, 0.0);
     float cone_weight = 0.0;
-    if (own && (extras.reflect_on & 1u) != 0u) {
+    // A mirror first: how much of this surface's reflection is the mirrored
+    // view's image (every surface of the pixel: an edge against a mirror
+    // must not show a seam).
+    float planar = 0.0;
+    if (extras.planar_on != 0u && !lobes.hair) {
+        const float off = dot(extras.planar_plane.xyz, world) + extras.planar_plane.w;
+        const float3 q = world - extras.planar_center.xyz;
+        const float2 on = float2(dot(q, extras.planar_across.xyz), dot(q, extras.planar_up.xyz));
+        if (all(abs(on) <= float2(1.0, 1.0))) {
+            planar = extras.planar_fade * saturate((k_planar_rough - rough) / k_planar_fade) *
+                     saturate(2.0 - abs(off) / k_planar_reach) *
+                     saturate((dot(surface_n, extras.planar_plane.xyz) - 0.99) * 200.0);
+        }
+    }
+    if (own && (extras.reflect_on & 1u) != 0u && planar < 0.999) {
         // (Not for hair cards: a card's mirror direction says nothing of
         // strands; the hemisphere's light does for them.)
         cone_weight = lobes.hair ? 0.0 : saturate((k_voxel_reflection_rough - dry_rough) / k_reflection_fade);
         if (cone_weight > 0.0) {
             const float roughness = clamp(dry_rough, 0.045, 1.0);
-            const float3 r = reflect(-safe_normalize(-world, n), n);
+            const float3 r = reflect(-safe_normalize(-from_eye, n), n);
             VoxelWorld all_voxels = w;
             all_voxels.stand_ins = 0u; // everything reflects, not only the far field's stand-ins
             cone = trace_reflection(all_voxels, write_buffer(extras.gi_light), f, world, surface_n, r,
                                     clamp(roughness * roughness, 0.03, 0.577));
         }
+    }
+    if (planar > 0.0) {
+        // The frame's pixel, flipped left to right, in the mirror's image
+        // (which may be smaller than the frame: filtered).
+        const float2 uv = float2(1.0 - position.x / f.width, position.y / f.height);
+        const float4 image = read_texture(extras.planar).SampleLevel(get_sampler(k_sampler_linear_clamp), uv, 0.0);
+        // (A flat background, shown as it is: taken back to light.)
+        const float3 light = min(image.a > 0.5 ? image.rgb : image.rgb / max(f.exposure, 1e-6),
+                                 float3(60000.0, 60000.0, 60000.0));
+        cone = lerp(cone * cone_weight, float4(light, 1.0), planar);
+        cone_weight = 1.0;
     }
     float3 spec_weight;
     float3 spec_light;
@@ -1337,15 +1375,17 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
     }
     float through = 1.0; // of the reflection, which reflect.slang adds over the fog and clouds
     if (sky_on) {
-        color = under_sky(sky, color, view_dir, length(world), pixel, through);
+        color = under_sky(sky, color, view_dir, eye_distance, pixel, through);
     }
-    color = apply_dust(extras, f, color, view_dir, length(world), through);
+    color = apply_dust(extras, f, color, view_dir, eye_distance, through);
     Shaded o = lit_output(color);
     if (scatter_strength > 0.0) {
         o.subsurface = float4(min(spread_light * through, float3(60000.0, 60000.0, 60000.0)), scatter);
     }
     const float screen_weight =
-        (extras.reflect_on & 2u) != 0u && !lobes.hair ? saturate((k_screen_reflection_rough - rough) / k_reflection_fade) : 0.0;
+        (extras.reflect_on & 2u) != 0u && !lobes.hair
+            ? saturate((k_screen_reflection_rough - rough) / k_reflection_fade) * (1.0 - planar) // (a mirror has its image)
+            : 0.0;
     const uint3 q = uint3(round(saturate(spec_weight * (screen_weight * through)) * 1023.0));
     o.gloss = uint2(q.x | (q.y << 10) | (q.z << 20), pack_octahedral(n));
     o.reflected = float4(min(spec_light, float3(60000.0, 60000.0, 60000.0)), 0.0);

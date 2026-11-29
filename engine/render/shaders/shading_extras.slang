@@ -65,6 +65,15 @@ struct Extras {
     uint hair_card_looks;    // gpu::HairCardLook each at hair_card_looks_offset (hair_card_look_count 0: none)
     uint hair_card_looks_offset;
     uint hair_card_look_count;
+    // A mirror (planar reflections, src/mirror.h): the mirrored view's light,
+    // which the reflector's own pixels show (planar_on 0: none).
+    uint planar;
+    uint planar_on;
+    float planar_fade;    // 1 near; 0 at the distance it is left out from
+    float4 planar_plane;  // the reflector's plane, camera-relative: xyz . p + w, the metres p is in front of it
+    float3 planar_center; // its middle
+    float3 planar_across; // (p - middle) . this: -1 to 1 across it
+    float3 planar_up;     // and up it
 };
 
 Extras load_extras(uint descriptor, uint offset) {
@@ -174,6 +183,14 @@ Extras load_extras(uint descriptor, uint offset) {
     o.hair_card_looks = cards.x;
     o.hair_card_looks_offset = cards.y;
     o.hair_card_look_count = cards.z;
+    const uint4 pl = b.Load4(at + 368);
+    o.planar = pl.x;
+    o.planar_on = pl.y;
+    o.planar_fade = asfloat(pl.z);
+    o.planar_plane = asfloat(b.Load4(at + 384));
+    o.planar_center = asfloat(b.Load3(at + 400));
+    o.planar_across = asfloat(b.Load3(at + 416));
+    o.planar_up = asfloat(b.Load3(at + 432));
     return o;
 }
 
