@@ -72,6 +72,13 @@ add_executable(giant_editor
 )
 target_link_libraries(giant_editor PRIVATE giant::core giant::platform giant::rhi giant::geometry giant::texture giant::render giant::world giant::sim giant::nav giant::audio giant::save giant::script
                       giant::ui giant::ai third_party::imgui)
+# The main thread's stack: 8 MB as on Linux, not Windows' 1 MB. run() keeps the editor's whole state
+# on it, and a GPU driver compiling a large shader on the calling thread (the software adapter does)
+# recurses deep under Renderer::create: with 1 MB the editor died at start-up when the shading
+# shader grew (soft shadow edges).
+if(MSVC)
+  target_link_options(giant_editor PRIVATE /STACK:8388608)
+endif()
 if(GIANT_DOTNET)
   add_dependencies(giant_editor giant_managed) # the C# API ships next to the editor
 endif()
