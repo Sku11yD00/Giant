@@ -1,6 +1,13 @@
 // Shadows for local lights (lights part L3): depth tiles in an atlas, one
 // per spot light and six per point light (a cube round it), for the
-// nearest lights in view that cast shadows (LocalLight::shadow_id). Tiles
+// nearest lights in view that cast shadows (LocalLight::shadow_id). A
+// light near the camera takes tiles of 256 x 256; one far enough that a
+// texel of a 128 x 128 tile, on what it lights half its range away, is
+// about a pixel of the view (`small_texels`), tiles of 128 x 128, a quarter
+// the room and the drawing (shadows part 2: more lamps cast in the same
+// atlas), as do the furthest when the atlas would not hold them all. A
+// light changing size is shaded from the tiles it had until the new are
+// drawn. Tiles
 // are kept from frame to frame by the light's id and drawn again only when
 // the light changes or a caster near it comes, goes or moves (the sun
 // shadow pages' changed boxes and posed skinned meshes), a few faces a
@@ -31,8 +38,9 @@
 
 namespace giant::render {
 
-inline constexpr u32 k_local_shadow_size = 256; // texels across a tile
-inline constexpr u32 k_max_shadowed_lights = 64; // per frame
+inline constexpr u32 k_local_shadow_size = 256; // texels across a tile (a near light's)
+inline constexpr u32 k_local_shadow_small = 128; // and across a far light's: a quarter of one
+inline constexpr u32 k_max_shadowed_lights = 128; // per frame
 
 // A light that may cast shadows this frame, nearest first.
 struct ShadowCandidate {
@@ -43,14 +51,15 @@ struct ShadowCandidate {
 class LocalShadows {
 public:
     struct Face {
-        u32 tile = 0;
+        u32 tile = 0;      // its first quarter tile (128 x 128 texels) in the atlas
+        u32 size = k_local_shadow_size; // texels across
         DVec3 position{};  // the light (world)
         Vec3 forward{};    // F
         Vec3 right{};      // R
         float tan_half = 1.0f;
         float near = 0.1f;
         float range = 1.0f; // the light's, for detail
-        u32 first_tile = 0; // its light's first tile (the faces of one light share it)
+        u32 first_tile = 0; // its light's first quarter tile (the faces of one light share it)
     };
     // A shadowed light this frame: its GPU record goes beside the lights.
     struct Shadowed {
@@ -58,7 +67,7 @@ public:
         gpu::LightShadow record{};
     };
 
-    explicit LocalShadows(u32 tiles) : m_tiles(tiles), m_owner(tiles, k_free) {}
+    explicit LocalShadows(u32 tiles) : m_tiles(tiles), m_owner(usize{tiles} * 4, k_free) {}
 
     // Plans this frame: which lights keep or get tiles, which faces to draw
     // (at most `budget`). `changed`: the casters' changed boxes; `all`: all
@@ -74,16 +83,24 @@ public:
     const std::vector<Face>& draws() const { return m_draws; }
     const std::vector<Shadowed>& shadowed() const { return m_shadowed; }
     u32 tiles() const { return m_tiles; }
-    u32 tiles_used() const;
+    u32 tiles_used() const; // (quarters rounded up)
+    // A light takes small tiles where a small tile's texel, on what it lights half its range
+    // away, covers no more than `small_texels` pixels of the view (`pixel_angle`: a pixel's
+    // angle, radians; 0 either: never small), and large ones again a quarter nearer than that
+    // (so one at the edge keeps what it has). Set before plan().
+    float small_texels = 1.0f;
+    float pixel_angle = 0.0f;
+    u32 small() const { return m_small; }     // this frame's shadowed lights on small tiles
+    u32 no_room() const { return m_no_room; } // this frame's lights left without tiles
     u32 waiting() const { return m_waiting; } // faces of this frame's lights not drawn yet (or stale)
 
     // The face set of a light: its axis and right (spot: from its direction).
     static void face_axes(LightKind kind, const Vec3& direction, u32 face, Vec3& forward, Vec3& right);
-    static float tan_half(LightKind kind, float outer_angle);
+    static float tan_half(LightKind kind, float outer_angle, u32 size = k_local_shadow_size);
     // Whether a face of a light at `light` may see the box [lo, hi] (the
     // box against the face's four sides; conservative).
     static bool face_sees_box(LightKind kind, const Vec3& direction, float outer, u32 face, const DVec3& light,
-                              const DVec3& lo, const DVec3& hi);
+                              const DVec3& lo, const DVec3& hi, u32 size = k_local_shadow_size);
     // Camera-relative world to the face's clip space (reverse depth, no far plane).
     static Mat4 face_matrix(const Face& face, const DVec3& camera);
     // The face's culling planes (inward; camera-relative): 4 sides and far
@@ -96,11 +113,18 @@ public:
 private:
     static constexpr u32 k_free = ~0u;
     struct Entry {
-        u32 first = 0;      // first tile
-        u32 count = 0;      // 1 or 6
+        u32 first = 0;      // first quarter tile
+        u32 count = 0;      // faces: 1 or 6
+        u32 size = k_local_shadow_size; // texels across each
         u32 drawn = 0;      // faces drawn (bit per face)
         u32 dirty = 0;      // faces to draw (again)
         u64 used = 0;       // last frame it was a candidate
+        // Changing size: the tiles it had stand in (was_size 0: none) until every face they
+        // held is drawn at the new size.
+        u32 was_first = 0;
+        u32 was_size = 0;
+        u32 was_drawn = 0;
+        u64 retry = 0;      // no room for its new size: not tried again before this frame
         // What its tiles are for (this frame's light).
         DVec3 position{};
         Vec3 direction{};
@@ -115,16 +139,28 @@ private:
         Vec3 face_right{};     // face 0's right axis as drawn (a spot's)
         u64 face_frame[6]{};   // when each was last drawn
     };
-    bool allocate(u32 count, u32& first);
+    // `count` quarter tiles in a row: the lowest free (large tiles) or, `top`, the highest
+    // (small ones: the two kinds meet in the middle, so small ones do not split the room).
+    bool allocate(u32 count, bool top, u32& first);
+    // The same, and when none is free, the row that costs least to clear: of lights not wanted
+    // this frame first, then of wanted ones further than `rank` (they find room again in their
+    // turn, or go without: the nearest come first). Never of a nearer one's, or `id`'s own.
+    bool find_room(u32 count, bool top, u32 id, u32 rank, u32& first);
+    void give_back(u32 first, u32 quarter_tiles);
+    static u32 quarters(u32 size) { return (size / k_local_shadow_small) * (size / k_local_shadow_small); }
     void release(u32 id);
 
     u32 m_tiles;
-    std::vector<u32> m_owner; // per tile: the id using it, or k_free
+    std::vector<u32> m_owner; // per quarter tile: the id using it, or k_free
     std::unordered_map<u32, Entry> m_entries;
     std::vector<Face> m_draws;
     std::vector<Shadowed> m_shadowed;
     u64 m_frame = 0;
     u32 m_waiting = 0;
+    u32 m_small = 0;
+    u32 m_no_room = 0;
+    u32 m_failed = ~0u; // this plan: no row of this many quarter tiles (or more) is to be had
+    std::vector<std::pair<u32, u32>> m_rank; // this plan's lights: id, place (by id)
 };
 
 } // namespace giant::render

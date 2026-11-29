@@ -197,7 +197,7 @@ Json light_schema() {
                                  "steady at 0; the same at the same time, each running one its own way). Default 0.3.")},
               {"source_radius", number(0, 10, "Metres: the glow's size. Default 0.2.")},
               {"shadows", {{"type", "boolean"},
-                           {"description", "It casts shadows (with the lamps: the nearest 64 in view that cast "
+                           {"description", "It casts shadows (with the lamps: the nearest 128 in view that cast "
                                            "do). Default off."}}},
               {"shadow_near", number(0.01, 10, "Metres: nothing nearer the light casts. Default 0.1.")}}},
             {"description", "The light it gives while it runs (a fire's glow), a point lamp: an entity's or "

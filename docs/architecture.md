@@ -723,10 +723,24 @@ an offline cooker can use it without a device.
   of one lamp keeps it as it is. Far lamps are grouped by distance alone,
   in view or not, and the group then tested for view, so turning the view
   never changes a group (only crossing a cell size's distance does).
-  Merged lamps cast no shadows: a casting lamp sharing its cell with
-  another (past 1 km for the gate's lanterns and street lights, 512 m for
-  its 6 m window lamps) loses its shadow even when fewer than 64 nearer
-  ones cast; one alone in its cell keeps it. The voxel world's lamps (below) are never merged here.
+  A merged group whose lamps are packed together (none further from their
+  middle than 0.15 of the smallest's range: a chandelier's bulbs, a rack
+  of candles), large enough to see (its reach at least a 128th of its
+  distance) and with a lamp that casts shadows casts one shadow from its
+  middle (shadows part 2). The group's light is then put at the plain mean
+  of its lamps' places, not their power-weighted centre, so a flickering
+  flame moves neither the light nor its shadow and nothing is drawn again
+  for it; its id is made of its lamps' smallest shadow id, so its tiles are
+  kept while that lamp is in the group, however far the camera goes;
+  nothing nearer the middle than its lamps casts (their fittings: and so a
+  wall they hang right on may not, as before when they cast nothing). At
+  256 m the group goes from each casting lamp's own shadow to the one
+  (both kept, so going back and forth draws nothing again). A group
+  spread wider casts none, as a shadow from the wrong place is worse: a
+  casting lamp sharing its cell with another further off than that (past
+  1 km for the gate's lanterns and street lights, 512 m for its 6 m
+  window lamps) loses its shadow even when fewer than 128 nearer ones
+  cast; one alone in its cell keeps it. The voxel world's lamps (below) are never merged here.
   `RenderStats::light_lamps` counts the lamps the shaded lights stand
   for, `lights_merged` the merged ones. Shading
   finds its pixel's cluster and lights the surface with each light listed
@@ -749,7 +763,30 @@ an offline cooker can use it without a device.
   from depth tiles of 256 x 256 in one atlas buffer
   (`RendererDesc::local_shadow_tiles`, 192 by default: 48 MiB), a spot one
   tile, a point light six (a cube round it, each face a little over 90
-  degrees so filtering at its edge stays inside it). Depth is near /
+  degrees so filtering at its edge stays inside it). A light far enough
+  from the camera (shadows part 2) takes tiles of 128 x 128, a quarter the
+  room (the atlas is handed out in quarter tiles, large ones from its
+  bottom and small ones from its top so the small do not split the room
+  the large need; `gpu::LightShadow::size`). Far enough is where a texel
+  of a small tile, on what the light shows half its range away, covers no
+  more than `RenderSettings::local_shadow_small_texels` pixels of the view
+  (1: about 7.5 of a point light's ranges away at 1080 lines and 60
+  degrees, 4.3 at 90 degrees, twice as far at 2160 lines or with a wide
+  spot; 0: never): about a pixel there, up to twice that at the edge of
+  its reach, and the texel and a half shading stands off the surface is
+  twice a large tile's, so it is the look a large tile has at half the
+  distance, not finer. A light changes size a quarter either side of that
+  line, not at it, and is shaded from the tiles it had until every face is
+  drawn at the new size (it holds both meanwhile). When the lights that
+  cast want more than the atlas holds, the furthest take small tiles so
+  more have a shadow, but the nearest (up to a quarter of the atlas: 8
+  point lights) keep large ones; what then does not fit goes without, the
+  furthest first: a nearer light with no room takes the tiles of lights
+  not wanted this frame, then of the furthest wanted ones (which are
+  unshadowed until drawn again, if they find room). So the default 48 MiB
+  holds 8 near point lights and 96 far ones, or 128 far ones, where it
+  held 32 (`RenderStats::local_shadow_small` and `local_shadow_no_room`
+  count the lights on small tiles and those left without). Depth is near /
   distance along the face's axis, larger nearer, written by the sun's
   shadow raster pipelines (`RasterPush::local_size` switches them to a
   tile, `InterlockedMax`). A light's faces drawn in a frame share one GPU
@@ -762,7 +799,8 @@ an offline cooker can use it without a device.
   most of the cost (the night gate's street: 24 faces each culling the
   whole world to the horizon, 2.6 ms on an RTX 5090).
   Tiles are kept by id frame to frame: a face is drawn again only when its
-  light changes (range, cone, near: unshadowed until drawn), moves (the
+  light changes (cone, near: unshadowed until drawn; range alone: what was
+  drawn stands in), moves (the
   faces drawn from within 1% of its range, or 1 cm, keep shading
   meanwhile, so a swinging lantern over the budget keeps a shadow), or a
   caster near it comes, goes or moves (the sun pages' changed boxes and
@@ -770,8 +808,10 @@ an offline cooker can use it without a device.
   and only the faces that see the box: a sign swinging beside a lantern
   redraws the one face looking at it; the old depths stand in). At most
   `RenderSettings::local_shadow_faces_per_frame` faces (24) are drawn a
-  frame, for at most 64 lights: faces with nothing to shade with first,
-  then those whose old depths stand in, each drawn longest ago first, so
+  frame, for at most 128 lights: faces with nothing to shade with first,
+  then those whose old depths stand in, each drawn longest ago first (a
+  large tile's wait counted twice: when there are more than the budget, a
+  near light's faces come round twice as often as a far one's), so
   lights changing every frame share the budget and all their faces come
   round; lights not wanted
   for 600 frames give their tiles back, and when tiles run out the oldest

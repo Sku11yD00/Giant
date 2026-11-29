@@ -335,7 +335,7 @@ Json entity_properties() {
             {"source_radius", number(0, 10, "Metres: the bulb's size (bigger is softer close by, with broader "
                                             "highlights). Default 0.05.")},
             {"shadows", {{"type", "boolean"},
-                         {"description", "It casts shadows (the nearest 64 lamps in view that cast do; a "
+                         {"description", "It casts shadows (the nearest 128 lamps in view that cast do; a "
                                          "point lamp costs six times a spot). Default off."}}},
             {"shadow_near", number(0.01, 10, "Metres from the light within which nothing casts (so its own "
                                              "lantern glass or shade does not darken everything). Default 0.1.")}}},
@@ -831,6 +831,7 @@ Json render_settings_json(const EditorState& state) {
             {"local_lights", state.render_settings.local_lights},
             {"local_shadows", state.render_settings.local_shadows},
             {"local_shadow_faces_per_frame", state.render_settings.local_shadow_faces_per_frame},
+            {"local_shadow_small_texels", state.render_settings.local_shadow_small_texels},
             {"water", state.render_settings.water},
             {"particles", state.render_settings.particles},
             {"physical_sky", state.render_settings.physical_sky},
@@ -872,7 +873,9 @@ Json render_settings_json(const EditorState& state) {
               {"lamp_shadows",
                {{"lights", s.local_shadows}, {"drawn", s.local_shadow_drawn}, {"culls", s.local_shadow_culls},
                 {"waiting", s.local_shadow_waiting},
-                {"tiles", s.local_shadow_tiles}}},
+                {"tiles", s.local_shadow_tiles},
+                {"small", s.local_shadow_small},
+                {"no_room", s.local_shadow_no_room}}},
               {"cells", {{"count", s.cells}, {"changed", s.cells_changed}}},
               {"streaming",
                {{"pool_bytes", s.pool_bytes}, {"pool_used_bytes", s.pool_used_bytes},
@@ -2226,10 +2229,13 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
          "local_lights: the lamps entities and kit pieces carry (their lamp settings) light the scene "
          "(default on; lit views; last_frame.lights says how many were in view, light_overflow when the "
          "furthest were left out). "
-         "local_shadows: lamps with shadows on cast them (the nearest 64 in view; needs shadows; default on); "
+         "local_shadows: lamps with shadows on cast them (the nearest 128 in view; needs shadows; default on); "
          "their shadow tiles are kept and drawn again only when the lamp or something near it changes, at "
          "most local_shadow_faces_per_frame faces a frame (a spot is one, a point lamp six; default 24); "
-         "last_frame.lamp_shadows has the lamps shaded with shadows, faces drawn (and the GPU cullings they took, one a light) and waiting, and tiles in use. "
+         "a lamp far enough that a texel of a small tile (a quarter of the room) covers no more than "
+         "local_shadow_small_texels pixels takes small tiles (default 1; 0: never; up to 4: sooner, coarser), and when "
+         "the room runs out the furthest lamps take small tiles so the nearest keep large ones; "
+         "last_frame.lamp_shadows has the lamps shaded with shadows, faces drawn (and the GPU cullings they took, one a light) and waiting, tiles in use, how many of the lamps are on small tiles and how many found no room. "
          "physical_sky: with a weather set, the air's light scattered many times (a deeper sky, the glow "
          "after sunset), the clear air between the camera and what it sees (far land fades blue, out to "
          "aerial_distance metres, default 32000) and the ambient light taken from the sky itself all round "
@@ -2285,6 +2291,7 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
                 {"local_shadows", {{"type", "boolean"}}},
                 {"local_shadow_faces_per_frame", {{"type", "integer"}, {"minimum", 1}, {"maximum", 384},
                                                   {"description", "Lamp shadow faces drawn a frame at most. Default 24."}}},
+                {"local_shadow_small_texels", number(0, 4, "Pixels a small lamp shadow tile's texel may cover before a far lamp takes small tiles. Default 1; 0: never.")},
                 {"water", {{"type", "boolean"}}},
                 {"particles", {{"type", "boolean"}}},
                 {"physical_sky", {{"type", "boolean"}}},
@@ -2372,6 +2379,7 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
              r.local_lights = args.value("local_lights", r.local_lights);
              r.local_shadows = args.value("local_shadows", r.local_shadows);
              r.local_shadow_faces_per_frame = args.value("local_shadow_faces_per_frame", r.local_shadow_faces_per_frame);
+             r.local_shadow_small_texels = args.value("local_shadow_small_texels", r.local_shadow_small_texels);
              r.water = args.value("water", r.water);
              r.particles = args.value("particles", r.particles);
              r.physical_sky = args.value("physical_sky", r.physical_sky);

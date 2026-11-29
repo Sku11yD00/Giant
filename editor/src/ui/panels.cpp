@@ -1778,8 +1778,9 @@ void EditorPanels::draw_engine(const FrameInfo& frame) {
         if (stats.light_overflow) {
             ImGui::TextColored(ImVec4(1.0f, 0.4f, 0.3f, 1.0f), "Too many lights in view: the furthest left out");
         }
-        ImGui::Text("Lamp shadows: %u lamps, %u faces drawn, %u waiting, %u tiles", stats.local_shadows,
-                    stats.local_shadow_drawn, stats.local_shadow_waiting, stats.local_shadow_tiles);
+        ImGui::Text("Lamp shadows: %u lamps (%u on small tiles, %u without room), %u faces drawn, %u waiting, %u tiles",
+                    stats.local_shadows, stats.local_shadow_small, stats.local_shadow_no_room, stats.local_shadow_drawn,
+                    stats.local_shadow_waiting, stats.local_shadow_tiles);
         ImGui::Text("Water: %u triangles%s", stats.water_triangles, stats.underwater ? " (camera under water)" : "");
         if (m_state.water_broken_lakes > 0) {
             ImGui::TextColored(ImVec4(1.0f, 0.4f, 0.3f, 1.0f), "Water: %u lakes not drawn (their shore crosses itself)",

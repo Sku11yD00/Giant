@@ -130,6 +130,8 @@ void bin_lights(std::span<const LocalLight> lights, const View& view, float aspe
                 const geometry::Frustum& frustum, LightBins& out) {
     out.lights.clear();
     out.sources.clear();
+    out.merged_lamps.clear();
+    out.merged_at.clear();
     out.entries.clear();
     out.overflow = false;
     out.lamps = 0;
@@ -192,7 +194,9 @@ void bin_lights(std::span<const LocalLight> lights, const View& view, float aspe
                 const u64 level = static_cast<u64>(std::log2(cell)) & 0x3full;
                 const u64 k = level | (at(l.position.x) << 6) | (at(l.position.y) << 25) | (at(l.position.z) << 44);
                 const auto [it, added] = group_of.try_emplace(k, static_cast<u32>(groups.size()));
-                if (added) groups.emplace_back();
+                if (added) {
+                    groups.emplace_back();
+                }
                 groups[it->second].lamps.push_back(i);
                 continue;
             }
@@ -237,6 +241,27 @@ void bin_lights(std::span<const LocalLight> lights, const View& view, float aspe
         const float peak = std::max({total.x, total.y, total.z});
         if (!(weight > 0.0) || !(peak > 0.0f) || !std::isfinite(peak)) continue;
         centre = centre * (1.0 / weight);
+        // One shadow for lamps packed together (a chandelier's bulbs, a rack of candles) when
+        // one of them casts: from their middle, the plain mean of their places (it stays put as
+        // one flickers, so the shadow is not drawn again for that), where the light is then put
+        // too. Lamps spread wider cast none, as before: a shadow from the wrong place is worse
+        // than none. Nor does a group too small to see.
+        DVec3 middle{};
+        double least = 1.0e30; // the smallest range among them
+        double clear = 0.0;    // the widest of their own shadows' near distances
+        u32 caster = 0;        // the smallest shadow id among them (0: none casts)
+        for (const u32 i : g.lamps) {
+            const LocalLight& l = lights[i];
+            middle = middle + l.position;
+            least = std::min(least, double(clamped_range(l.range)));
+            clear = std::max(clear, double(std::isfinite(l.shadow_near) ? std::clamp(l.shadow_near, 0.0f, 1000.0f) : 0.1f));
+            if (l.shadow_id != 0 && (caster == 0 || l.shadow_id < caster)) caster = l.shadow_id;
+        }
+        middle = middle * (1.0 / double(g.lamps.size()));
+        double apart = 0.0; // the furthest of them from the middle
+        for (const u32 i : g.lamps) apart = std::max(apart, double(length(lights[i].position - middle)));
+        const bool casts = caster != 0 && apart <= least * double(k_light_merge_shadow_spread);
+        if (casts) centre = middle;
         double reach = 0.0;
         double spread = 0.0; // power-weighted mean squared distance from the centre
         for (usize k = 0; k < g.lamps.size(); ++k) {
@@ -257,6 +282,20 @@ void bin_lights(std::span<const LocalLight> lights, const View& view, float aspe
         m.intensity = static_cast<float>(std::min(double(peak) * scale, double(k_max_light)));
         m.color = total * (1.0f / peak);
         if (!(m.intensity > 0.0f) || !std::isfinite(m.intensity)) continue;
+        if (casts && double(m.range) >= double(length(to_camera_relative(centre, view.position))) * double(k_light_merge_shadow_size)) {
+            // Its id is made of its lamps' smallest: the same while that lamp is in the group,
+            // however far the camera goes (and not that lamp's own, whose tiles are kept for
+            // when it is near again). The top bit keeps it from an entity's lamp's; from an
+            // effect's or another group's, only chance does (the nearer of two then casts).
+            u64 h = (u64{caster} + 1u) * 0x9E3779B97F4A7C15ull;
+            h ^= h >> 29;
+            m.shadow_id = static_cast<u32>(h) | 0x80000000u;
+            if (m.shadow_id == ~0u) m.shadow_id = 0x80000001u; // (~0: the renderer's free tile)
+            // Nothing among the lamps casts (their fittings): in steps, so lamps that swing do
+            // not change it every frame (a change leaves the group unshadowed until drawn).
+            const double step = least / 16.0;
+            m.shadow_near = static_cast<float>(std::min(std::ceil(apart / step) * step + clear, double(m.range)));
+        }
         Vec3 c;
         float r;
         light_bounds(m, view.position, c, r);
@@ -309,9 +348,11 @@ void bin_lights(std::span<const LocalLight> lights, const View& view, float aspe
         boxes.push_back(b);
         out.lights.push_back(to_gpu(c.merged ? merged[c.index] : lights[c.index], view.position));
         out.sources.push_back(c.merged ? k_merged_light : c.index);
+        out.merged_at.push_back(c.merged ? c.index : k_merged_light);
         out.merged += c.merged ? 1u : 0u;
         out.lamps += c.lamps;
     }
+    out.merged_lamps = std::move(merged);
 
     // Count per cluster (the first k_max_lights_per_cluster in order),
     // then place each light's index in its clusters in the same order.
