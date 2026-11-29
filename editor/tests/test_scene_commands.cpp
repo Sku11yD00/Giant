@@ -206,6 +206,10 @@ GIANT_TEST("editor: render settings are view state") {
     GIANT_CHECK(f.run("set_render_settings", {{"shadow_softness", 0.0}}).ok && f.state.render_settings.shadow_softness == 0.0f);
     GIANT_CHECK(!f.run("set_render_settings", {{"shadow_softness", 4.5}}).ok && !f.run("set_render_settings", {{"shadow_softness", -1.0}}).ok);
     GIANT_CHECK(f.run("set_render_settings", {{"shadow_softness", 2.0}}).value["shadow_softness"] == 2.0);
+    // The far field's shadows: 0 (none) to 1.
+    GIANT_CHECK(f.run("get_render_settings").value["far_field_shadows"].get<float>() == 0.7f);
+    GIANT_CHECK(f.run("set_render_settings", {{"far_field_shadows", 0.0}}).ok && f.state.render_settings.far_field_shadows == 0.0f);
+    GIANT_CHECK(!f.run("set_render_settings", {{"far_field_shadows", 1.5}}).ok);
     // Small lamp shadow tiles: where a texel is a pixel by default, 0 (never) to 4.
     GIANT_CHECK(f.run("get_render_settings").value["local_shadow_small_texels"] == 1.0);
     GIANT_CHECK(f.run("set_render_settings", {{"local_shadow_small_texels", 0.0}}).ok && f.state.render_settings.local_shadow_small_texels == 0.0f);

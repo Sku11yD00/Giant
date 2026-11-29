@@ -625,6 +625,13 @@ struct RenderSettings {
     bool voxel_far_field = true;
     float far_field_distance = 3000.0f;
     float far_field_max_radius = 50.0f;
+    // The far field's shadows (with `shadows`): what is drawn past the
+    // distance (the ground, big buildings) is shaded by the small things
+    // the voxel world stands in for there, which are in no shadow page: a
+    // march of their voxels towards the sun for each sunlit pixel that far.
+    // How dark, 0 to 1: a voxel is larger than what it stands for, so not
+    // full by default. 0: none (as before: far trees cast nothing).
+    float far_field_shadows = 0.7f;
     // Sun shadows (lit view, GPU culling only). Pages are drawn when shading
     // first asks for them and again when what casts onto them changes; at
     // most shadow_pages_per_frame a frame (at least one when any wait),

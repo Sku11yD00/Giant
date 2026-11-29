@@ -23,7 +23,7 @@ struct Extras {
     float far_start;  // metres from the camera
     float far_radius; // instances this small are stand-ins (RenderSettings::far_field_max_radius)
     Shadows shadows;
-    uint far_on;      // 1: the far field marches
+    uint far_on;      // bit 0: the far field marches; bits 8 to 15: how dark its stand-ins' shadows are, of 255 (0: none)
     uint gi_on;       // 1: global illumination from the voxel light
     uint gi_light;    // write descriptor of the voxel light pool
     uint reflect_on;  // bit 0: voxel cone reflections; bit 1: mark pixels for the screen's

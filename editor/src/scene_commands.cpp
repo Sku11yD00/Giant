@@ -815,6 +815,7 @@ Json render_settings_json(const EditorState& state) {
             {"voxel_far_field", state.render_settings.voxel_far_field},
             {"far_field_distance", state.render_settings.far_field_distance},
             {"far_field_max_radius", state.render_settings.far_field_max_radius},
+            {"far_field_shadows", state.render_settings.far_field_shadows},
             {"shadows", state.render_settings.shadows},
             {"shadow_pages_per_frame", state.render_settings.shadow_pages_per_frame},
             {"gi", state.render_settings.gi},
@@ -2189,7 +2190,9 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
          "voxel_ms_per_frame: CPU time each frame may spend building it (default 1). "
          "voxel_far_field: past far_field_distance metres (default 3000) the voxel world stands in "
          "for instances whose bounding radius is at most far_field_max_radius metres (default 50); "
-         "they are not drawn as meshes (lit view, voxel_world on; last_frame.far_field.culled counts them). "
+         "they are not drawn as meshes (lit view, voxel_world on; last_frame.far_field.culled counts them); "
+         "far_field_shadows: how dark the shadows are that those far small things cast on the ground and buildings "
+         "drawn there, from their voxels (0 to 1, default 0.7; 0: none; needs shadows). "
          "shadows: sun shadows from virtual shadow pages (default on; lit view with GPU culling): pages "
          "are drawn when shading first needs them and again when what casts onto them changes, at most "
          "shadow_pages_per_frame a frame (default 64); last_frame.shadows has the pool and this frame's work. "
@@ -2272,6 +2275,7 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
                 {"voxel_far_field", {{"type", "boolean"}}},
                 {"far_field_distance", number(0, 1e6, "Metres from the camera. Default 3000.")},
                 {"far_field_max_radius", number(0, 1e6, "Metres. Default 50.")},
+                {"far_field_shadows", number(0, 1, "How dark far small things' shadows are on what is drawn past far_field_distance. Default 0.7; 0: none.")},
                 {"shadows", {{"type", "boolean"}}},
                 {"shadow_pages_per_frame", {{"type", "integer"}, {"minimum", 1}, {"maximum", 4096},
                                             {"description", "Pages drawn a frame at most. Default 64."}}},
@@ -2363,6 +2367,7 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
              r.voxel_far_field = args.value("voxel_far_field", r.voxel_far_field);
              r.far_field_distance = args.value("far_field_distance", r.far_field_distance);
              r.far_field_max_radius = args.value("far_field_max_radius", r.far_field_max_radius);
+             r.far_field_shadows = args.value("far_field_shadows", r.far_field_shadows);
              r.shadows = args.value("shadows", r.shadows);
              r.shadow_pages_per_frame = args.value("shadow_pages_per_frame", r.shadow_pages_per_frame);
              r.gi = args.value("gi", r.gi);

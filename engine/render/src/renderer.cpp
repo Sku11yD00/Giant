@@ -4267,6 +4267,7 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     push.tile_rows = data.tile_rows;
     push.specular_aa = settings.specular_antialiasing ? 1u : 0u;
     gpu::ResolveExtras extras{};
+    const bool shadows = m_shadows_on && data.shadow_table.data != nullptr && data.shadow_levels.data != nullptr;
     // Nothing the far field could show (no level has stand-ins): no march.
     const bool far_march = far_field && data.voxel_levels.data != nullptr &&
                            std::any_of(m_voxel_levels.begin(), m_voxel_levels.end(),
@@ -4289,7 +4290,14 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
         extras.voxel_bricks_per_axis = static_cast<u32>(m_voxels->clipmap().desc().bricks_per_axis);
         extras.far_start = static_cast<float>(far_distance);
         extras.far_radius = static_cast<float>(far_radius);
-        extras.far_on = far_march ? 1u : 0u;
+        // (Their shadows on what is drawn past the distance: with the sun's shadows, and a
+        // sun or moon that gives light.)
+        const Vec3 sun_light = frame.lighting.sun_light;
+        const bool sun_shines = sun_light.x > 0.0f || sun_light.y > 0.0f || sun_light.z > 0.0f;
+        const float far_shade = shadows && sun_shines && std::isfinite(settings.far_field_shadows)
+                                    ? std::clamp(settings.far_field_shadows, 0.0f, 1.0f)
+                                    : 0.0f;
+        extras.far_on = far_march ? 1u | (static_cast<u32>(std::lround(far_shade * 255.0f)) << 8) : 0u;
     }
     extras.gi_lamps = data.frame.descriptor;
     if (gi) {
@@ -4304,7 +4312,6 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     extras.sky_params = sky ? sky_params.descriptor : data.frame.descriptor;
     extras.sky_params_offset = sky ? sky_params.offset : 0u;
     extras.sky_on = sky ? 1u : 0u;
-    const bool shadows = m_shadows_on && data.shadow_table.data != nullptr && data.shadow_levels.data != nullptr;
     if (shadows) {
         extras.shadow_atlas = m_device.read_descriptor(m_shadow_atlas);
         extras.shadow_table = data.shadow_table.descriptor;

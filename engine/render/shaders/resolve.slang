@@ -983,6 +983,9 @@ void eye_colors(Eye o, inout float3 base, inout float rough, inout float metal) 
     metal = 0.0;
 }
 
+// Voxels up to this size (metres) cast the far field's shadows at full strength; larger, less.
+static const float k_far_shade_voxel = 48.0;
+
 // `spread`: skin's diffuse light goes to Shaded::subsurface (for
 // subsurface.slang to spread) instead of radiance.
 // What one surface in a pixel shows: `vis` its triangle (x 0: nothing
@@ -1198,6 +1201,68 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
     if (sky_on) {
         clouds = cloud_shadow(sky, world);
         sun *= clouds;
+    }
+    // The far field's shadows (shadows part 3): past far_start the small things the voxel world
+    // stands in for are in no shadow page (they are not drawn), so what is drawn there, the
+    // ground beside a far wood, looks to their voxels for them: one march towards the sun,
+    // seeing stand-in voxels alone. Only for pixels the sun still reaches (not under cloud,
+    // in a page's shadow or at night), from far_start out to three times that (where it has
+    // faded to nothing: voxels are 64 m and more by then), and none where no level has a
+    // stand-in.
+    const float far_shade = float(extras.far_on >> 8) * (1.0 / 255.0);
+    const float far_end = extras.far_start * 3.0;
+    const float away2 = dot(world, world);
+    if (lit_path && far_shade > 0.0 && sun > 0.02 && dot(sun_side, f.sun_direction.xyz) > 0.0 &&
+        away2 > extras.far_start * extras.far_start && away2 < far_end * far_end) {
+        const float3 l = f.sun_direction.xyz;
+        // (A stand-in still drawn as a mesh there does not shade itself with its own voxels.)
+        const float4 own_voxels = !s.always_mesh && s.radius <= extras.far_radius ? float4(s.center, s.radius)
+                                                                                  : float4(0.0, 0.0, 0.0, -1.0);
+        // As far as the tallest stand-in's shadow goes with the sun this high (and half as
+        // much again for ground rising towards it), six of its radius at most (the sun 20
+        // degrees up; lower, far shadows end there).
+        float reach = min(extras.far_radius * 6.0, extras.far_radius * 3.0 / max(l.y, 0.17));
+        reach = max(reach, 1.0);
+        // Things within two radii past far_start may still be drawn (one whose sphere
+        // crosses it is), with a shadow in the pages: their voxels must not shade twice. So
+        // the ray leaves out its part inside that sphere round the camera.
+        const float drawn = extras.far_start + 2.0 * extras.far_radius;
+        const float along = dot(world, l);
+        const float outside = away2 - drawn * drawn;
+        const float root = along * along - outside;
+        float begin = 0.0;
+        if (root > 0.0) {
+            if (outside < 0.0) {
+                begin = sqrt(root) - along; // from inside it: where the ray leaves
+            } else if (along < 0.0) {
+                reach = min(reach, -along - sqrt(root)); // towards it: up to where it enters
+            }
+        }
+        // The level to begin on: the one before the first whose window can hold the pixel
+        // (the march finds the right one from there; from 0 it would look at each on the way).
+        ByteAddressBuffer far_levels = read_buffer(w.levels);
+        const float half_window = load_level(far_levels, w.levels_offset, 0).brick_size * float(w.bricks_per_axis) * 0.5;
+        const float widest = max(abs(world.x), max(abs(world.y), abs(world.z)));
+        const uint begin_level = uint(clamp(floor(log2(max(widest / max(half_window, 1e-6), 1.0))), 0.0, 31.0));
+        float shade_t = 0.0;
+        float shade_voxel = 0.0;
+        uint shade_packed = 0u;
+        uint shade_at = 0u;
+        if (begin < reach &&
+            march_voxels_sized(w, world, l, begin_level, begin, reach, own_voxels, float4(0.0, 0.0, 0.0, 0.0), shade_t,
+                               shade_packed, shade_at, shade_voxel)) {
+            // A voxel is larger than what it stands for, and so is its shadow: not full, and
+            // less the coarser the voxel (a lone tree's 64 m voxel is not a 64 m tree); less
+            // where the voxel is smaller than the pixel's footprint on the ground, which
+            // would else flicker between lit and shaded as the camera moves; fading along
+            // its length, and towards far_end.
+            const float footprint = pixel_size / max(dot(surface_n, -view_dir), 0.05);
+            const float amount = far_shade * saturate(k_far_shade_voxel / max(shade_voxel, 1e-3)) *
+                                 saturate(shade_voxel / max(footprint, 1e-6)) *
+                                 (1.0 - smoothstep(0.5 * reach, reach, shade_t)) *
+                                 saturate((far_end - sqrt(away2)) / max(extras.far_start, 1e-3));
+            sun *= 1.0 - amount;
+        }
     }
     if (screen && extras.contact_on != 0u && sun > 0.0 && dot(surface_n, f.sun_direction.xyz) > 0.0) {
         sun *= read_texture_float(extras.contact).Load(int3(int2(pixel), 0));
