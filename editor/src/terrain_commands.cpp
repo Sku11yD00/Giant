@@ -5,6 +5,7 @@
 #include "material_maps.h"
 #include "physics_state.h"
 #include "terrain_meshes.h"
+#include "ground_relief.h"
 #include "world_streaming.h"
 
 #include "giant/core/assert.h"
@@ -233,7 +234,9 @@ Json layer_json(const world::TerrainLayer& l) {
             {"slope_blend", l.slope_blend},
             {"min_height", l.min_height},
             {"max_height", l.max_height},
-            {"height_blend", l.height_blend}};
+            {"height_blend", l.height_blend},
+            {"relief_map", l.relief_map},
+            {"relief", l.relief}};
 }
 
 Json material_json(const world::TerrainMaterial& m) {
@@ -271,7 +274,15 @@ Json layer_schema() {
               {"slope_blend", number(0, 90, "Degrees over which it fades in at the slope band's edges. Default 5.")},
               {"min_height", number(-h, h, "Lies where the ground is at least this high, metres above 0. Default -10000.")},
               {"max_height", number(-h, h, "And at most this high. Default 10000.")},
-              {"height_blend", number(0, h, "Metres over which it fades in at the height band's edges. Default 10.")}}}};
+              {"height_blend", number(0, h, "Metres over which it fades in at the height band's edges. Default 10.")},
+              {"relief_map",
+               {{"type", "string"},
+                {"description", "A height image (its red; mid grey is level; PNG or JPEG) mapped like the others: near the "
+                                "camera the ground's mesh is pushed up and down by it where the layer lies, so stones "
+                                "stand up with a true outline and real shadows. \"\" for none. A missing file is refused."}}},
+              {"relief", number(0, world::k_max_terrain_relief,
+                                "Metres from the relief image's darkest to its brightest (beach rocks: 0.1 to 0.3). "
+                                "Default 0: none.")}}}};
 }
 
 // Lowest and highest height of the tiles in `cells` that exist.
@@ -894,6 +905,21 @@ void register_terrain_commands(ai::CommandRegistry& registry, EditorState& state
                  l.min_height = j.value("min_height", l.min_height);
                  l.max_height = j.value("max_height", l.max_height);
                  l.height_blend = j.value("height_blend", l.height_blend);
+                 l.relief = j.value("relief", l.relief);
+                 l.relief_map = j.value("relief_map", l.relief_map);
+                 if (!l.relief_map.empty()) {
+                     l.relief_map = MeshLibrary::normalize(l.relief_map);
+                     // (One the layers name already is taken as it is, as their other images are.)
+                     const std::vector<world::TerrainLayer>& now = state.scene.terrain.material.layers;
+                     const bool named = std::any_of(now.begin(), now.end(), [&](const world::TerrainLayer& o) {
+                         return o.relief_map == l.relief_map;
+                     });
+                     std::error_code ec;
+                     if (!named && !std::filesystem::is_regular_file(path_from_utf8(l.relief_map), ec)) {
+                         return CommandResult::failure("layers[" + std::to_string(layers.size()) +
+                                                       "].relief_map: no such file: " + l.relief_map);
+                     }
+                 }
                  if (j.contains("maps")) {
                      // Images the layers name already are taken as they are
                      // (read back and sent again, even if a file has gone
@@ -928,6 +954,39 @@ void register_terrain_commands(ai::CommandRegistry& registry, EditorState& state
                                          [&state, after] { state.scene.terrain.material = after; }));
              return CommandResult::success(material_json(after));
          }});
+
+    // (A setting of the view, not an edit of the ground: nothing is lifted for it.)
+    const bool relief_added = registry.add(
+        {"set_terrain_relief",
+         "Settings of the ground's relief (the dense meshes near the camera that layers' relief images "
+         "push up and down; set_terrain_layers): this machine's, not saved with the world. Only what is "
+         "given changes. Returns them all.",
+         Json{{"type", "object"},
+              {"additionalProperties", false},
+              {"properties",
+               {{"on", {{"type", "boolean"}, {"description", "false: every tile draws its own mesh (no relief is built or kept)."}}},
+                {"detail",
+                 {{"type", "integer"},
+                  {"minimum", 1},
+                  {"maximum", 16},
+                  {"description",
+                   "Vertices a height sample each way (default 6: a vertex every 11 cm on 1 m samples, about "
+                   "300,000 triangles and 45 MB a tile; 4 for a weaker machine: under half both)."}}},
+                {"reach",
+                 {{"type", "integer"},
+                  {"minimum", 0},
+                  {"maximum", 2},
+                  {"description", "Tiles each way from the camera's that get relief (default 1: nine tiles; 0: its own alone)."}}}}}},
+         false,
+         [&state](const Json& args, CommandContext&) {
+             if (state.ground_relief == nullptr) return CommandResult::failure("the ground has no relief here");
+             GroundRelief& g = *state.ground_relief;
+             g.on = args.value("on", g.on);
+             g.detail = args.value("detail", g.detail);
+             g.reach = args.value("reach", g.reach);
+             return CommandResult::success(Json{{"on", g.on}, {"detail", g.detail}, {"reach", g.reach}});
+         }});
+    GIANT_ASSERT(relief_added, "terrain command could not be registered");
 
     add(registry, state,
         {"get_terrain",
@@ -968,6 +1027,16 @@ void register_terrain_commands(ai::CommandRegistry& registry, EditorState& state
                                   {"building", s.building + t.untaken_changes()},
                                   {"built", s.built},
                                   {"triangles", s.triangles}};
+             }
+             if (state.ground_relief != nullptr) {
+                 const GroundReliefStats s = state.ground_relief->stats();
+                 out["relief"] = {{"on", state.ground_relief->on},
+                                  {"detail", state.ground_relief->detail},
+                                  {"reach", state.ground_relief->reach},
+                                  {"tiles", s.tiles},         {"building", s.building},
+                                  {"images", s.images},       {"failed_images", s.failed},
+                                  {"built", s.built},         {"triangles", s.triangles},
+                                  {"last_build_ms", s.last_build_ms}};
              }
              if (args.contains("points")) {
                  Json heights = Json::array();

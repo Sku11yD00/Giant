@@ -47,8 +47,25 @@ struct TerrainLayer {
     float min_height = -10000.0f;
     float max_height = 10000.0f;
     float height_blend = 10.0f;
+    // Relief: near the camera the ground's mesh is pushed up and down by
+    // this image (its red, mid grey level; mapped from above every
+    // `tiling` metres like the others) over `relief` metres from its
+    // darkest to its brightest, where the layer lies, so stones in the
+    // images stand up: a true outline and real shadows (the editor's
+    // GroundRelief). 0 or no image: none.
+    std::string relief_map;
+    float relief = 0.0f;
     bool operator==(const TerrainLayer&) const = default;
 };
+constexpr float k_max_terrain_relief = 2.0f; // metres
+
+// 1 inside [lo, hi], fading to 0 over `soft` centred on each edge (as the
+// renderer's terrain.slang: where a layer's slope and height bands hold).
+inline float terrain_band(float x, float lo, float hi, float soft) {
+    const float s = soft > 1e-3f ? soft : 1e-3f;
+    const auto unit = [](float v) { return v < 0.0f ? 0.0f : (v > 1.0f ? 1.0f : v); };
+    return unit((x - lo) / s + 0.5f) * unit((hi - x) / s + 0.5f);
+}
 constexpr usize k_max_terrain_layers = 8; // render::k_max_terrain_layers
 constexpr float k_min_terrain_tiling = 0.05f;
 constexpr float k_max_terrain_tiling = 1000.0f;

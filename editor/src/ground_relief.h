@@ -1,0 +1,192 @@
+// Relief: the ground near the camera as dense meshes pushed up and down by
+// its layers' relief images (world::TerrainLayer::relief_map), so stones
+// in the images stand up with a true outline and cast real shadows. Not a
+// trick in the pixel shader: real triangles, drawn through the same
+// clusters and levels of detail as any dense mesh, so they are right for
+// each eye of a headset and in every pass (shadows, voxels) without any
+// of them knowing.
+//
+// The camera's tile and those around it (`reach`) are each built on a
+// worker thread (AGENTS.md rule 9: nothing here stalls a frame), `detail`
+// vertices to a height sample, and drawn in place of the tile's own mesh
+// (TerrainMeshes::draw_instead) once the renderer can draw them; a tile
+// out of reach and `keep` metres off goes back to its own, and so does one
+// whose ground or paint changed, until it is built again. A tile comes into
+// reach a whole tile away (64 m), where its relief is a pixel or two, so
+// the change is not seen; one built late (after flying in fast) changes
+// where it stands.
+//
+// What walks, falls or is scattered stands on the ground's heights, not on
+// the relief (which is level on average: mid grey is the ground).
+#pragma once
+
+#include "terrain_meshes.h"
+
+#include "giant/core/jobs.h"
+#include "giant/core/math.h"
+#include "giant/render/renderer.h"
+#include "giant/world/terrain.h"
+
+#include <chrono>
+#include <memory>
+#include <mutex>
+#include <string>
+#include <unordered_map>
+#include <vector>
+
+namespace giant::texture {
+struct Image;
+}
+
+namespace giant::editor {
+
+// A relief image's heights (0 to 1, from its red), with smaller levels
+// (each half the one before, averaged) so a coarse mesh reads no noise.
+struct ReliefImage {
+    struct Level {
+        u32 width = 0;
+        u32 height = 0;
+        std::vector<float> heights; // rows top to bottom (v from 0)
+    };
+    // The first: the image itself, or its first level of at most k_max_side a side (1024 texels
+    // a repeat are finer than the mesh by far at any tiling worth its relief).
+    std::vector<Level> levels;
+    static constexpr u32 k_max_side = 1024;
+    // At (u, v), which wrap, between the texels of the finest level whose
+    // texels are at least `span` of a repeat wide (0: the image itself).
+    // 0.5 (level) when there is no image.
+    float at(double u, double v, double span) const;
+};
+ReliefImage relief_image(const texture::Image& image);
+bool load_relief_image(const std::string& path, ReliefImage& out, std::string& error);
+
+// What a tile's relief mesh is made from.
+struct ReliefInput {
+    world::CellCoord cell;
+    TileHeights heights; // (its skirt hangs from the relief's edges)
+    u32 detail = 6;      // vertices a height sample, each way (1 to 16)
+    struct Layer {
+        world::TerrainLayer layer; // its bands, tiling and relief (the images' paths are not read)
+        std::shared_ptr<const ReliefImage> image; // none: no relief from it
+    };
+    std::vector<Layer> layers;
+    // Painted weights at samples 0 to samples() each way (the last the
+    // next tiles' first): (samples + 1)^2 * k_paint_channels, or empty
+    // (none painted here).
+    std::vector<u8> paint;
+};
+// How far up (metres) the relief lifts the ground at a point of the tile,
+// (x, z) metres from its corner, where the ground there is `height` high
+// and `slope` degrees from level: each layer's image about mid grey times
+// its relief, by how much of the layer shows (the stack the renderer
+// draws: bands or paint, the larger, each covering those under it; without
+// the sharpening by brightness at their edges).
+float relief_at(const ReliefInput& in, double x, double z, float height, float slope);
+// The tile's surface as tile_surface gives it, `detail` times finer each
+// way, lifted by relief_at. Normals are the smooth ground's (the layers'
+// normal maps shade the stones, as before; the mesh gives their outline
+// and shadows).
+TileSurface relief_surface(const ReliefInput& in);
+
+struct GroundReliefStats {
+    u32 tiles = 0;     // drawn with relief
+    u32 building = 0;  // being built, or built and waiting for the renderer
+    u32 images = 0;    // relief images read
+    u32 failed = 0;    // that could not be read
+    u64 built = 0;     // ever
+    u64 triangles = 0; // in the drawn relief meshes, at full detail
+    float last_build_ms = 0.0f; // the last build's time on its worker
+};
+
+class GroundRelief {
+public:
+    // Without a renderer (tests), meshes are built and counted only.
+    GroundRelief(render::Renderer* renderer, TerrainMeshes& ground);
+    ~GroundRelief();
+    GroundRelief(const GroundRelief&) = delete;
+    GroundRelief& operator=(const GroundRelief&) = delete;
+
+    // Once a frame, after the ground's own update: reads images the
+    // layers newly name (on a worker), starts builds for tiles in reach
+    // whose ground, paint or layers changed (nearest first, `builds` at
+    // once), hands one built mesh a frame to the renderer and swaps it in
+    // once it can draw, and lets go of tiles out of `keep`.
+    void update(const world::Terrain& terrain, const DVec3& camera);
+    // Blocks until every tile in reach is built and drawn (tests, tools
+    // and a loading screen's end; never in a frame of play).
+    void finish(const world::Terrain& terrain, const DVec3& camera);
+    // Whether nothing in reach waits to be read, built or drawn.
+    bool settled() const { return m_settled; }
+    GroundReliefStats stats() const;
+
+    // Vertices a height sample each way: 6 is a vertex every 11 cm on 1 m samples, about
+    // 300,000 triangles and 45 MB of memory a tile (0.6 s of one worker to build); 8 is 8 cm
+    // finer for nearly twice both.
+    u32 detail = 6;
+    i32 reach = 1; // tiles each way from the camera's that get relief
+    // A tile out of reach (so a whole tile or more away) keeps its relief while the camera is
+    // within this many metres of it, so stepping back and forth over a tile's edge builds nothing.
+    double keep = world::k_cell_size + 16.0;
+    u32 builds = 1; // at once (a loading screen: more)
+    bool on = true; // off: every tile draws its own mesh
+    // No relief is built while the camera moves faster than this over the ground (metres a
+    // second, smoothed over a quarter second) or is higher than this above it: what is flown
+    // over is not looked at closely, and each tile built costs its voxels and shadows too.
+    double max_speed = 25.0;
+    double max_height = 120.0;
+    float skirt_depth = 0.0f; // as TerrainMeshes::skirt_depth
+
+private:
+    struct Tile {
+        render::MeshId mesh = render::k_no_mesh;    // drawn in the tile's place
+        render::MeshId pending = render::k_no_mesh; // handed to the renderer, not yet drawable
+        u64 key = 0;         // what `mesh` was made from (0: nothing drawn)
+        u64 pending_key = 0;
+        u64 wanted = 0;      // the build in flight's key (0: none)
+        u64 failed = 0;      // a key whose mesh the renderer did not take: not built again
+        u32 triangles = 0;
+        u32 pending_triangles = 0;
+        bool counted = false; // (without a renderer: counted as drawn)
+    };
+    struct Result {
+        world::CellCoord cell;
+        u64 key = 0;
+        std::shared_ptr<render::PreparedMesh> mesh; // (none without a renderer)
+        u32 triangles = 0;
+        float ms = 0.0f;
+    };
+    struct Image {
+        std::shared_ptr<const ReliefImage> image; // none while being read, or failed
+        bool done = false;
+    };
+
+    u64 key_of(const world::Terrain& terrain, world::CellCoord cell) const;
+    void start(const world::Terrain& terrain, world::CellCoord cell, Tile& tile, u64 key);
+    void drop(world::CellCoord cell, Tile& tile);
+    void commit(world::CellCoord cell, Tile& tile); // its pending mesh takes the tile's place
+    void take_results(const world::Terrain& terrain);
+
+    render::Renderer* m_renderer;
+    TerrainMeshes& m_ground;
+    std::unordered_map<world::CellCoord, Tile, world::CellCoordHash> m_tiles;
+    std::unordered_map<std::string, Image> m_images;
+    std::vector<world::TerrainLayer> m_layers; // as last seen
+    u64 m_layers_key = 0;
+    u32 m_in_flight = 0;
+    u64 m_built = 0;
+    float m_last_build_ms = 0.0f;
+    bool m_settled = true;
+    bool m_finishing = false; // finish(): whatever the camera's speed
+    bool m_seen = false;
+    DVec3 m_last_camera{};
+    std::chrono::steady_clock::time_point m_last_time{};
+    double m_speed = 0.0;
+
+    std::mutex m_mutex; // protects m_done and m_read
+    std::vector<Result> m_done;
+    std::vector<std::pair<std::string, std::shared_ptr<const ReliefImage>>> m_read;
+    WaitGroup m_work;
+    JobSystem m_jobs{4}; // (one busy in play: `builds`); last: destroyed (finishing its jobs) first
+};
+
+} // namespace giant::editor

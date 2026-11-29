@@ -171,8 +171,19 @@ void ClusterPacking::pack(const geometry::ClusterMesh& data, u32 cluster) {
 
 bool GeometryStreamer::add(u32 mesh, const geometry::ClusterMesh& data, std::vector<gpu::Cluster>& clusters,
                            bool posed) {
-    GIANT_ASSERT(clusters.size() == data.clusters.size(), "one gpu cluster per cluster");
+    return add(mesh, lay_out(data, clusters), posed);
+}
+
+bool GeometryStreamer::add(u32 mesh, std::shared_ptr<const Layout> lay, bool posed) {
+    if (!lay) return false;
     MeshState m;
+    m.lay = std::move(lay);
+    return start(mesh, std::move(m), posed);
+}
+
+std::shared_ptr<const GeometryStreamer::Layout> GeometryStreamer::lay_out(const geometry::ClusterMesh& data,
+                                                                          std::vector<gpu::Cluster>& clusters) {
+    GIANT_ASSERT(clusters.size() == data.clusters.size(), "one gpu cluster per cluster");
     const std::shared_ptr<Layout> lay = std::make_shared<Layout>();
     Layout& L = *lay;
     const usize groups = data.groups.size();
@@ -197,7 +208,7 @@ bool GeometryStreamer::add(u32 mesh, const geometry::ClusterMesh& data, std::vec
             if (order.size() > geometry::k_cluster_max_vertices ||
                 c.triangle_count > geometry::k_cluster_max_triangles) {
                 log_error("render", "a cluster is over 128 vertices or triangles; mesh not added");
-                return false;
+                return nullptr;
             }
             out.vertex_count = static_cast<u32>(order.size());
             out.triangle_count = c.triangle_count;
@@ -223,8 +234,7 @@ bool GeometryStreamer::add(u32 mesh, const geometry::ClusterMesh& data, std::vec
     for (u32 g = 0; g < groups; ++g) {
         L.coarsest = std::max(L.coarsest, L.depth[g]);
     }
-    m.lay = lay;
-    return start(mesh, std::move(m), posed);
+    return lay;
 }
 
 bool GeometryStreamer::add_copy(u32 mesh, u32 of) {

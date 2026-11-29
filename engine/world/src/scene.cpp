@@ -1012,6 +1012,8 @@ Json terrain_material_json(const TerrainMaterial& m) {
                    {"min_slope", l.min_slope}, {"max_slope", l.max_slope}, {"slope_blend", l.slope_blend},
                    {"min_height", l.min_height}, {"max_height", l.max_height}, {"height_blend", l.height_blend}};
             write_maps(j, l.maps);
+            if (!l.relief_map.empty()) j["relief_map"] = l.relief_map;
+            if (l.relief != 0.0f) j["relief"] = l.relief;
             layers.push_back(std::move(j));
         }
         out["layers"] = std::move(layers);
@@ -2716,6 +2718,8 @@ void read_terrain_layer(Reader& r, const std::string& path, TerrainLayer& l, std
     r.number("min_height", l.min_height, -k_max_terrain_layer_height, k_max_terrain_layer_height);
     r.number("max_height", l.max_height, -k_max_terrain_layer_height, k_max_terrain_layer_height);
     r.number("height_blend", l.height_blend, 0, k_max_terrain_layer_height);
+    r.string("relief_map", l.relief_map, false, k_max_mesh_path_bytes);
+    r.number("relief", l.relief, 0, k_max_terrain_relief);
     read_maps(r, path, l.maps, error);
     if (r.ok() && !l.maps.occlusion.empty()) r.fail("maps", "occlusion has no place on the ground's layers");
 }

@@ -59,6 +59,7 @@
 #include "weather_state.h"
 #include "terrain_brush_tool.h"
 #include "terrain_meshes.h"
+#include "ground_relief.h"
 #include "world_streaming.h"
 #include "game_menus.h"
 #include "view_jump.h"
@@ -546,6 +547,11 @@ int run(const Options& options) {
     state.terrain_meshes = &terrain_meshes;
     editor::TerrainPaintSync terrain_paint; // the tiles' paint, handed to the renderer
     terrain_meshes.skirt_depth = 8.0f; // hides the gaps where the far ground's chunks meet the tiles
+    // The ground near the camera pushed up by its layers' relief images (after the ground's
+    // meshes, which it draws in place of: released first).
+    editor::GroundRelief ground_relief(renderer.get(), terrain_meshes);
+    ground_relief.skirt_depth = terrain_meshes.skirt_depth; // and where relief meets a tile without
+    state.ground_relief = &ground_relief;
     editor::FarGround far_ground(renderer.get()); // after the renderer: released first
     state.far_ground = &far_ground;
     editor::ScatterPlacer scatter;
@@ -788,8 +794,10 @@ int run(const Options& options) {
                 far_meshes.start_ms_per_frame = start_ms;
             }
             terrain_meshes.more_workers = loading ? editor::MoreWorkers::for_loading() : 0u;
+            ground_relief.builds = loading ? 4u : 1u; // (its four workers: a build is most of a second of one)
         }
         terrain_meshes.update(state.scene.terrain);
+        ground_relief.update(state.scene.terrain, state.camera.position);
         {
             // The terrain's parts, within its phase (a screenshot's frame is the command's).
             const auto paint_began = clock::now();

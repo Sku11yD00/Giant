@@ -1174,6 +1174,9 @@ inline constexpr std::array<const char*, static_cast<usize>(CpuSection::count)> 
     "tables", "light",     "culling", "shadows", "sky",       "shading", "particles"};
 using CpuSectionMs = std::array<float, static_cast<usize>(CpuSection::count)>;
 
+// A mesh ready to be added (Renderer::prepare_mesh).
+struct PreparedMesh;
+
 class Renderer {
     struct ConstructKey {
         explicit ConstructKey() = default;
@@ -1193,6 +1196,14 @@ public:
     // an id once they remove it (an instance left with it would draw
     // whatever mesh comes next). Safe mid-frame.
     MeshId add_mesh(geometry::ClusterMesh mesh);
+    // The same in two steps, for big meshes made on worker threads (the
+    // ground's relief tiles): prepare_mesh does everything that takes time
+    // by the mesh's size (packing its clusters for the pool, its tables),
+    // reads nothing of a renderer's and may run on any thread; add_mesh
+    // then only makes its buffers (the size of its cluster tables, not of
+    // its triangles). None, and k_no_mesh, for a mesh add_mesh refuses.
+    static std::shared_ptr<PreparedMesh> prepare_mesh(geometry::ClusterMesh mesh);
+    MeshId add_mesh(std::shared_ptr<PreparedMesh> prepared);
     // A skinned mesh (geometry::build_skinned_clusters, its original
     // triangles alone or with its levels of detail), with `joints` joints.
     // Each is its own copy, one per character: set_pose poses it on the GPU

@@ -81,6 +81,10 @@ public:
     void update(world::Terrain& terrain);
     // The tile's mesh drawn now (k_no_mesh: none yet, or no renderer).
     render::MeshId mesh(world::CellCoord cell) const;
+    // Draws `mesh` (the caller's own, kept while set) in the tile's place wherever the tile
+    // has a mesh drawn; k_no_mesh: the tile's own again. The tile counts as changed.
+    // (GroundRelief's dense meshes near the camera.)
+    void draw_instead(world::CellCoord cell, render::MeshId mesh);
     // Whether the tile has a mesh drawn (without a renderer: one built).
     bool drawn(world::CellCoord cell) const;
     // Cells whose mesh changed (came, went or was replaced) since the last call.
@@ -195,6 +199,7 @@ private:
     u64 m_serial = 0;
     u64 m_built = 0;
     std::unordered_map<world::CellCoord, Tile, world::CellCoordHash> m_tiles;
+    std::unordered_map<world::CellCoord, render::MeshId, world::CellCoordHash> m_instead; // draw_instead
     std::deque<world::CellCoord> m_queue; // waiting to start, oldest first
     // Tiles gone, their meshes to be freed, oldest first (one may be listed twice, or be back
     // or freed already: Tile::gone says which still are).

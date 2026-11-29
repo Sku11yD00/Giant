@@ -868,7 +868,139 @@ void Renderer::destroy(Mesh& mesh) {
     mesh = {};
 }
 
-MeshId Renderer::add_mesh(geometry::ClusterMesh data) { return add(std::move(data), nullptr, nullptr, 0); }
+namespace {
+
+// A mesh's tables for the GPU (its clusters' places in the pool are the
+// streamer's to fill) and the depth of its tree: false, with the reason
+// logged, for a tree the GPU cannot walk. Reads nothing but the mesh.
+bool describe_mesh(const geometry::ClusterMesh& data, std::vector<gpu::Cluster>& clusters, std::vector<gpu::Group>& groups,
+                   std::vector<gpu::Node>& nodes, u32& tree_levels) {
+    // Per cluster: where its geometry sits in its group's streamed data
+    // (the streamer lays that out below), then its LOD data.
+    clusters.assign(data.clusters.size(), gpu::Cluster{});
+    for (u32 ci = 0; ci < data.clusters.size(); ++ci) {
+        const geometry::Cluster& c = data.clusters[ci];
+        gpu::Cluster& g = clusters[ci];
+        g.group = c.group;
+        g.refined = c.refined >= 0 ? static_cast<u32>(c.refined) : gpu::k_no_group;
+        g.level = data.groups[c.group].depth;
+        set_bounds(g.bounds, c.bounds.center, c.bounds.radius);
+    }
+    groups.clear();
+    groups.reserve(data.groups.size());
+    for (const geometry::ClusterGroup& gr : data.groups) {
+        gpu::Group g{};
+        set_bounds(g.bounds, gr.simplified.center, gr.simplified.radius);
+        g.error = gr.simplified.error;
+        g.first_cluster = gr.first_cluster;
+        g.cluster_count = gr.cluster_count;
+        g.depth = gr.depth;
+        groups.push_back(g);
+    }
+    nodes.clear();
+    nodes.reserve(data.nodes.size());
+    for (const geometry::ClusterNode& n : data.nodes) {
+        gpu::Node g{};
+        set_bounds(g.bounds, n.bounds.center, n.bounds.radius);
+        g.error = n.bounds.error;
+        g.group = n.group >= 0 ? static_cast<u32>(n.group) : gpu::k_no_group;
+        g.child_offset = n.child_offset;
+        g.child_count = n.child_count;
+        nodes.push_back(g);
+    }
+    // The GPU walks one tree level per dispatch: find the deepest.
+    tree_levels = 0;
+    {
+        std::vector<std::pair<u32, u32>> stack; // node, depth
+        for (u32 r = 0; r < data.levels && r < data.nodes.size(); ++r) {
+            stack.push_back({r, 0});
+        }
+        while (!stack.empty()) {
+            const auto [node, depth] = stack.back();
+            stack.pop_back();
+            tree_levels = std::max(tree_levels, depth + 1);
+            const geometry::ClusterNode& n = data.nodes[node];
+            if (n.group < 0 && depth + 1 <= gpu::k_max_tree_levels) {
+                for (u32 i = 0; i < n.child_count; ++i) {
+                    stack.push_back({n.child_offset + i, depth + 1});
+                }
+            }
+        }
+    }
+    if (tree_levels == 0 || tree_levels > gpu::k_max_tree_levels) {
+        log_error("render", "a mesh's LOD tree is empty or deeper than 24 levels; mesh not added");
+        return false;
+    }
+    return true;
+}
+
+} // namespace
+
+// A mesh ready to be added: all that takes time by its size, done.
+struct PreparedMesh {
+    std::shared_ptr<const geometry::ClusterMesh> data;
+    std::vector<gpu::Cluster> clusters;
+    std::vector<gpu::Group> groups;
+    std::vector<gpu::Node> nodes;
+    u32 tree_levels = 0;
+    float top = 0.0f;
+    std::shared_ptr<const GeometryStreamer::Layout> lay;
+};
+
+MeshId Renderer::add_mesh(geometry::ClusterMesh data) { return add_mesh(prepare_mesh(std::move(data))); }
+
+std::shared_ptr<PreparedMesh> Renderer::prepare_mesh(geometry::ClusterMesh data) {
+    if (data.empty()) return nullptr;
+    const std::shared_ptr<PreparedMesh> out = std::make_shared<PreparedMesh>();
+    if (!describe_mesh(data, out->clusters, out->groups, out->nodes, out->tree_levels)) return nullptr;
+    out->lay = GeometryStreamer::lay_out(data, out->clusters);
+    if (!out->lay) return nullptr;
+    for (const geometry::Vertex& v : data.vertices) {
+        if (std::isfinite(v.position.y)) out->top = std::max(out->top, v.position.y);
+    }
+    out->data = std::make_shared<const geometry::ClusterMesh>(std::move(data));
+    return out;
+}
+
+MeshId Renderer::add_mesh(std::shared_ptr<PreparedMesh> prepared) {
+    if (!prepared || m_meshes.size() >= k_no_mesh) return k_no_mesh;
+    // A removed mesh's slot first (as add).
+    const u32 id = m_free_meshes.empty() ? static_cast<u32>(m_meshes.size()) : m_free_meshes.back();
+    if (!m_streamer->add(id, prepared->lay, false)) return k_no_mesh;
+    const auto upload = [this](std::span<const u8> bytes, const char* name) {
+        rhi::BufferDesc desc;
+        desc.usage = rhi::BufferUsage::shader_read;
+        desc.size = std::max<u64>(bytes.size(), 4);
+        desc.name = name;
+        return m_device.create_buffer(desc, bytes);
+    };
+    Mesh mesh;
+    mesh.clusters = upload(bytes_of(prepared->clusters), "mesh clusters");
+    mesh.groups = upload(bytes_of(prepared->groups), "mesh cluster groups");
+    mesh.nodes = upload(bytes_of(prepared->nodes), "mesh LOD tree");
+    mesh.shared = std::make_shared<SharedBuffers>();
+    mesh.shared->device = &m_device;
+    mesh.shared->groups = mesh.groups;
+    mesh.shared->nodes = mesh.nodes;
+    if (!mesh.clusters.valid() || !mesh.groups.valid() || !mesh.nodes.valid()) {
+        destroy(mesh);
+        m_streamer->remove(id);
+        log_error("render", "could not upload a mesh (out of GPU memory?)");
+        return k_no_mesh;
+    }
+    mesh.tree_levels = prepared->tree_levels;
+    mesh.top = prepared->top;
+    mesh.data = std::move(prepared->data);
+    mesh.live = true;
+    if (id == m_meshes.size()) {
+        m_meshes.push_back(std::move(mesh));
+    } else {
+        m_free_meshes.pop_back();
+        m_meshes[id] = std::move(mesh);
+    }
+    ++m_meshes_version;
+    return id;
+}
 
 MeshId Renderer::add_skinned_mesh(geometry::SkinnedClusterMesh skinned, u32 joints) {
     const geometry::ClusterMesh& data = skinned.mesh;
@@ -1050,62 +1182,11 @@ MeshId Renderer::add(geometry::ClusterMesh data, const std::vector<geometry::Ski
     if (data.empty() || m_meshes.size() >= k_no_mesh) {
         return k_no_mesh;
     }
-    // Per cluster: where its geometry sits in its group's streamed data
-    // (the streamer lays that out below), then its LOD data.
-    std::vector<gpu::Cluster> clusters(data.clusters.size());
-    for (u32 ci = 0; ci < data.clusters.size(); ++ci) {
-        const geometry::Cluster& c = data.clusters[ci];
-        gpu::Cluster& g = clusters[ci];
-        g.group = c.group;
-        g.refined = c.refined >= 0 ? static_cast<u32>(c.refined) : gpu::k_no_group;
-        g.level = data.groups[c.group].depth;
-        set_bounds(g.bounds, c.bounds.center, c.bounds.radius);
-    }
+    std::vector<gpu::Cluster> clusters;
     std::vector<gpu::Group> groups;
-    groups.reserve(data.groups.size());
-    for (const geometry::ClusterGroup& gr : data.groups) {
-        gpu::Group g{};
-        set_bounds(g.bounds, gr.simplified.center, gr.simplified.radius);
-        g.error = gr.simplified.error;
-        g.first_cluster = gr.first_cluster;
-        g.cluster_count = gr.cluster_count;
-        g.depth = gr.depth;
-        groups.push_back(g);
-    }
     std::vector<gpu::Node> nodes;
-    nodes.reserve(data.nodes.size());
-    for (const geometry::ClusterNode& n : data.nodes) {
-        gpu::Node g{};
-        set_bounds(g.bounds, n.bounds.center, n.bounds.radius);
-        g.error = n.bounds.error;
-        g.group = n.group >= 0 ? static_cast<u32>(n.group) : gpu::k_no_group;
-        g.child_offset = n.child_offset;
-        g.child_count = n.child_count;
-        nodes.push_back(g);
-    }
-    // The GPU walks one tree level per dispatch: find the deepest.
     u32 tree_levels = 0;
-    {
-        std::vector<std::pair<u32, u32>> stack; // node, depth
-        for (u32 r = 0; r < data.levels && r < data.nodes.size(); ++r) {
-            stack.push_back({r, 0});
-        }
-        while (!stack.empty()) {
-            const auto [node, depth] = stack.back();
-            stack.pop_back();
-            tree_levels = std::max(tree_levels, depth + 1);
-            const geometry::ClusterNode& n = data.nodes[node];
-            if (n.group < 0 && depth + 1 <= gpu::k_max_tree_levels) {
-                for (u32 i = 0; i < n.child_count; ++i) {
-                    stack.push_back({n.child_offset + i, depth + 1});
-                }
-            }
-        }
-    }
-    if (tree_levels == 0 || tree_levels > gpu::k_max_tree_levels) {
-        log_error("render", "a mesh's LOD tree is empty or deeper than 24 levels; mesh not added");
-        return k_no_mesh;
-    }
+    if (!describe_mesh(data, clusters, groups, nodes, tree_levels)) return k_no_mesh;
 
     Mesh mesh;
     const auto upload = [this](std::span<const u8> bytes, const char* name) {

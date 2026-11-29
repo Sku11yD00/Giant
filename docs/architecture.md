@@ -1177,6 +1177,55 @@ cut into tiles, one per world cell, kept in `Scene::terrain`:
   numbers) to the next mesh added, so rebuilt tiles do not grow the mesh
   table every frame walks; callers stop drawing an id when they remove
   it.
+- **Relief** (`editor/src/ground_relief.h`). A layer's `relief_map` and
+  `relief` (metres) make stones in its images stand up, as real
+  triangles and not in the pixel shader, so every pass (the view, each
+  eye of a headset, shadows, voxels) sees them without knowing.
+  `GroundRelief` reads the images on a worker (`ReliefImage`: heights
+  from the red, with averaged smaller levels so a mesh reads the level
+  its vertices can show) and builds the camera's tile and the eight
+  about it (`reach`) as dense tile surfaces (`relief_surface`: the
+  tile's own triangles split `detail` times each way, 6 by default: a
+  vertex every 11 cm on 1 m samples, about 300,000 triangles), each
+  vertex lifted by `relief_at`: every layer's image about mid grey times
+  its relief, by how much of the layer shows there (the stack
+  `terrain.slang` draws: slope and height bands or paint, the larger,
+  each covering those under it, `world::terrain_band`; without the
+  edge sharpening by brightness). The lift is a function of the place in
+  the world, so neighbouring relief tiles meet, and the edge vertices are
+  locked at every level of detail as a tile's are; a tile with relief
+  meets one without behind the skirts. Normals stay the smooth ground's:
+  the layers' normal maps shade the stones as before, and the mesh gives
+  their outline, their shadows and their parallax (relief shaded twice
+  would be too strong). A build is `build_clusters` and
+  `Renderer::prepare_mesh` (the clusters packed and the mesh's tables
+  made: all that handing a mesh to the renderer costs but the
+  bookkeeping, which `add_mesh(prepared)` does in the frame) on one of
+  four workers (0.6 s a tile here; one at a time in play, four behind a
+  loading screen, which waits for them), handed to the renderer one a
+  frame and drawn in the tile's place (`TerrainMeshes::draw_instead`)
+  once it can draw, so nothing blinks. A tile comes into reach a whole
+  tile away (64 m), where 0.2 m of relief is a pixel or two; one built
+  late (after fast travel) changes where it stands. A tile out of reach
+  keeps its relief while the camera is within 80 m of it (`keep`) and is
+  dropped at once when what it was made from changes; one in reach whose
+  ground or paint changed draws its own mesh (which follows a brush at
+  once) until its relief is built again, and a build made from what has
+  changed since is thrown away. None is built while the camera moves
+  faster than 25 m/s over the ground or is more than 120 m above it
+  (`max_speed`, `max_height`: ground flown over is not looked at
+  closely, and every tile built costs its voxels and shadows again); a
+  loading screen builds whatever. `set_terrain_relief` turns it off or
+  sets `detail` and `reach` (a machine's settings, not the world's). A
+  relief image keeps its levels of 1024 texels a side and less (finer
+  than the mesh at any tiling worth its relief). Each tile is keyed
+  by the versions of its heights and its neighbours', its paint and the
+  layers' relief settings, so nothing is hashed or copied in a frame
+  that builds nothing. Cost: the triangles are streamed and culled as
+  any dense mesh's (the geometry pool's budget is unchanged); about
+  45 MB of memory a tile here, 400 to 550 MB with nine to twelve near.
+  Not measured on a GPU. Physics, walking, scatter and the far ground
+  use the ground's own heights (the relief is level on average).
 - **Drawing.** `scene_frame` puts each built tile first in its cell, at
   the cell's corner, with the terrain's material and
   `render::Instance::always_mesh`: the far field never stands in for it

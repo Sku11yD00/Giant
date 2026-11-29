@@ -3,6 +3,7 @@
 #include "../src/mesh_library.h"
 #include "../src/scene_render.h"
 #include "../src/terrain_brush_tool.h"
+#include "../src/ground_relief.h"
 #include "../src/terrain_meshes.h"
 #include "../src/world_streaming.h"
 
@@ -719,6 +720,88 @@ GIANT_TEST("terrain commands: saved with the scene") {
     GIANT_CHECK(f.state.scene.terrain.size() == 2 && f.state.scene.terrain.tiles() == made.tiles());
     std::error_code e;
     std::filesystem::remove(file, e);
+}
+
+GIANT_TEST("terrain commands: a layer's relief is set, checked, read back and saved with the scene") {
+    Fixture f;
+    const std::filesystem::path dir = std::filesystem::temp_directory_path() / "giant_terrain_relief";
+    std::filesystem::create_directories(dir);
+    const std::string image = (dir / "rocks height.png").generic_string();
+    std::ofstream(dir / "rocks height.png", std::ios::binary) << "png";
+    GIANT_CHECK(f.run("create_terrain", {{"from", {0, 0}}, {"to", {10, 10}}}).ok);
+    ai::CommandResult r = f.run("set_terrain_layers", {{"layers", Json::array({Json{{"relief_map", image}, {"relief", 0.25}}})}});
+    const std::vector<world::TerrainLayer>& layers = f.state.scene.terrain.material.layers;
+    GIANT_CHECK(r.ok && layers.size() == 1 && layers[0].relief_map == image && layers[0].relief == 0.25f);
+    GIANT_CHECK(r.value["layers"][0]["relief_map"] == image && r.value["layers"][0]["relief"].get<float>() == 0.25f);
+    // Left out: none. A file that is not there, or a relief out of range: refused.
+    GIANT_CHECK(world::TerrainLayer{}.relief == 0.0f && world::TerrainLayer{}.relief_map.empty());
+    r = f.run("set_terrain_layers", {{"layers", Json::array({Json{{"relief_map", "no/such/height.png"}}})}});
+    GIANT_CHECK(!r.ok && r.error.find("layers[0].relief_map") != std::string::npos);
+    GIANT_CHECK(!f.run("set_terrain_layers", {{"layers", Json::array({Json{{"relief", 2.5}}})}}).ok);
+    GIANT_CHECK(!f.run("set_terrain_layers", {{"layers", Json::array({Json{{"relief", -0.1}}})}}).ok);
+    GIANT_CHECK(layers.size() == 1 && layers[0].relief == 0.25f);
+    // Saved and loaded with the scene; and one named already goes back as it is with its file gone.
+    const std::filesystem::path file = dir / "relief.scene.json";
+    GIANT_CHECK(f.run("save_scene", {{"path", file.string()}}).ok);
+    GIANT_CHECK(f.run("new_scene").ok && f.state.scene.terrain.material.layers.empty());
+    GIANT_CHECK(f.run("load_scene", {{"path", file.string()}}).ok);
+    const std::vector<world::TerrainLayer>& loaded = f.state.scene.terrain.material.layers;
+    GIANT_CHECK(loaded.size() == 1 && loaded[0].relief_map == image && loaded[0].relief == 0.25f);
+    std::error_code e;
+    std::filesystem::remove(dir / "rocks height.png", e);
+    Json back = f.run("get_terrain").value["material"]["layers"];
+    back[0]["relief"] = 0.5;
+    r = f.run("set_terrain_layers", {{"layers", back}});
+    GIANT_CHECK(r.ok && f.state.scene.terrain.material.layers[0].relief == 0.5f &&
+                f.state.scene.terrain.material.layers[0].relief_map == image);
+    GIANT_CHECK(f.run("undo").ok && f.state.scene.terrain.material.layers[0].relief == 0.25f);
+    // Its settings (this machine's): only what is given changes; out of range is refused.
+    GIANT_CHECK(!f.run("set_terrain_relief", {{"on", false}}).ok); // (no relief here: said)
+    TerrainMeshes ground(nullptr);
+    GroundRelief relief(nullptr, ground);
+    f.state.ground_relief = &relief;
+    r = f.run("set_terrain_relief", {{"detail", 4}});
+    GIANT_CHECK(r.ok && relief.detail == 4 && relief.reach == 1 && relief.on && r.value["reach"] == 1 && r.value["on"] == true);
+    r = f.run("set_terrain_relief", {{"on", false}, {"reach", 0}});
+    GIANT_CHECK(r.ok && !relief.on && relief.reach == 0 && relief.detail == 4);
+    GIANT_CHECK(!f.run("set_terrain_relief", {{"detail", 0}}).ok && !f.run("set_terrain_relief", {{"reach", 3}}).ok);
+    GIANT_CHECK(!f.run("set_terrain_relief", {{"detail", 17}}).ok && relief.detail == 4);
+    const Json told = f.run("get_terrain").value["relief"];
+    GIANT_CHECK(told["on"] == false && told["detail"] == 4 && told["reach"] == 0);
+    f.state.ground_relief = nullptr;
+    std::filesystem::remove_all(dir, e);
+}
+
+GIANT_TEST("terrain meshes: another's mesh is drawn in a tile's place while set, and the tile counts as changed") {
+    rhi::DeviceDesc desc;
+    desc.backend = rhi::Backend::null;
+    auto device = rhi::create_device(desc);
+    auto renderer = render::Renderer::create(*device);
+    GIANT_CHECK(renderer != nullptr);
+    if (renderer == nullptr) return;
+    Terrain t;
+    t.set_samples(8);
+    t.set({0, 0}, Terrain::Heights(64, 1.0f));
+    TerrainMeshes m(renderer.get());
+    // No mesh of its own yet: nothing is drawn there, whatever is set.
+    m.draw_instead({0, 0}, 77);
+    GIANT_CHECK(m.mesh({0, 0}) == render::k_no_mesh);
+    for (u32 i = 0; i < 2000 && m.mesh({0, 0}) == render::k_no_mesh; ++i) {
+        m.finish(t);
+    }
+    const render::MeshId own = [&] {
+        m.draw_instead({0, 0}, render::k_no_mesh);
+        return m.mesh({0, 0});
+    }();
+    GIANT_CHECK(own != render::k_no_mesh);
+    m.take_changed();
+    m.draw_instead({0, 0}, own + 1000);
+    GIANT_CHECK(m.mesh({0, 0}) == own + 1000 && m.drawn({0, 0}));
+    GIANT_CHECK((m.take_changed() == std::vector<CellCoord>{CellCoord{0, 0}}));
+    m.draw_instead({0, 0}, render::k_no_mesh);
+    GIANT_CHECK(m.mesh({0, 0}) == own && m.take_changed().size() == 1);
+    m.draw_instead({0, 0}, render::k_no_mesh); // nothing set: nothing changed
+    GIANT_CHECK(m.take_changed().empty());
 }
 
 GIANT_TEST("terrain commands: sculpt a stroke, undone in one step; a drag's calls are one step too") {
