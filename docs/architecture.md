@@ -6633,7 +6633,8 @@ the view, so every mesh casts at the detail its shadow texels need.
   a bit in a request buffer (and, while the page is not drawn yet, for
   each coarser page it falls back to, until one is drawn, and for the
   level above the one it uses, so a fallback is there when a new sun makes
-  pages draw again, coarse levels first). The bits are
+  pages draw again, coarse levels first; and for the pages soft edges
+  read, below). The bits are
   read back two frames later, with the windows they were made in: a slot
   whose page has changed since is dropped. Each page asked for gets room
   in the pool (1024 pages, a 64 MiB atlas of u32 depths,
@@ -6670,6 +6671,55 @@ the view, so every mesh casts at the detail its shadow texels need.
   Shadows follow the
   stepped sun, so they may lag the lighting's sun by up to a quarter of a
   degree (a 100 m tower's shadow by about 0.4 m).
+- Soft edges by distance (contact hardening, shadows part 1;
+  `RenderSettings::shadow_softness`, 1 by default: the real sun, 0: hard
+  as before, up to 4; MCP `set_render_settings`). A shadow's edge is as
+  wide as the sun looks from the ground (0.53 degrees: 9.3 mm a metre)
+  times the distance to what casts it, at most 0.5 m
+  (`k_shadow_soft_reach`): a post's shadow is sharp at its foot and soft
+  at its top's. Nothing is blended over frames and nothing is noisy
+  (rule 2): the clipmap's coarser levels are the wider filters.
+  `shadow_soften` reads how far the casters are on one coarse level
+  (level 5: 2 x 2 texels of 0.26 m, bilinear, which sees what is about
+  to shade the point as well as what does; the width narrows to nothing
+  as the last caster leaves those texels, so soft meets hard without a
+  step), takes the level whose 3 x 3 filter is as wide as the edge
+  (between two levels, so the width changes smoothly; level 4 at most,
+  whose filter reaches no further than the search sees: edges of 0.26 m
+  at the widest), and keeps the sharp filter's answer for what casts
+  from too near to be soft (its edge under a texel of the point's own
+  level, or nearer than the wider filters' margin; fading out to twice
+  that far, so a leaning post's sharp shadow runs into the soft one), so
+  a pebble under a tree's soft shade keeps its crisp shadow. Casters are
+  drawn half a texel fatter on every level ("Growing"): the wide
+  filters take that back (`grown`), or every soft edge would sit half a
+  coarse texel out and a wire high up would cast a band a third as dark
+  as a wall's; with it a thin far thing's shade is its width over the
+  edge's, as it should be. Coarser
+  levels are looked up with the point's own level's push off the surface
+  (a coarse level's own would move the edge by a texel of it) and a
+  wider depth margin. Pages: every lit-facing pixel nearer than the
+  search level's own distance (some 250 m at 1080p) asks for its level 5
+  page (33 m square: a few tens in view), and pixels with far casters
+  for the one or two levels of their filter; until those are drawn the
+  finer answer stands (hard, then soft a few frames after a shadow first
+  shows). They are live pages like any other: what moves on them draws
+  them again within the page budget. While a previous view stands in
+  (the sun stepped), its own coarse pages soften its answer, so edges
+  stay soft through the hand-over. Cost, in taps of two reads each
+  beside the 16 of the hard filter: 4 where nothing far is before the
+  point; 20 well inside a far caster's shadow or well clear of it (the
+  wider filter says all dark or all lit, as the point's own does); up to
+  52 in the edge itself. None where the pixel's own level is as coarse
+  as the search's, on what faces away from the sun, for hair strands and
+  particles, or with softness 0. One filter body in a loop (the shader
+  is inlined wherever the sun is looked up). Known limits: the ground
+  and skinned meshes are not grown, so their soft edges sit half a
+  coarse texel in; in a far caster's soft edge, ground at the foot of a
+  kerb or wall a hand higher can take a faint shade from it (the wide
+  filter's texels land on the higher surface), and under a sun within
+  some 6 degrees of grazing the wide filters see the ground itself. Not
+  measured on a GPU.
 - Drawing is budgeted: at most `shadow_pages_per_frame` pages a frame (64
   by default, at least one when any wait), drawn pages only if asked for
   in the last 30 frames: pages never drawn first (coarse levels first), then the
@@ -6713,8 +6763,7 @@ the view, so every mesh casts at the detail its shadow texels need.
 - Not yet: casters left to the far field (small things past 3 km) cast
   nothing; finer geometry streaming in does not redraw the pages it falls
   on; a shadow culling list that overflows leaves holes in its pages
-  until they are next drawn; no contact-hardening (soft shadows by
-  distance) or local lights.
+  until they are next drawn. (Lamps' shadows: "Local lights".)
 
 ## Global illumination
 

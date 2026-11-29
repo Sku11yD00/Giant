@@ -299,7 +299,7 @@ void cs_light(uint3 id : SV_DispatchThreadID) {
     float sun[3];
     [unroll] for (uint q = 0u; q < 3u; ++q) {
         const float3 at = points[2u + q * 6u];
-        float reaches = have ? sun_visibility(e.shadows, at, l, l, 0.01) : 1.0;
+        float reaches = have ? sun_visibility(e.shadows, at, l, l, 0.01, false) : 1.0;
         if (sky_on) {
             reaches *= cloud_shadow(sky, at);
         }

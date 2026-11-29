@@ -97,6 +97,7 @@ Extras load_extras(uint descriptor, uint offset) {
     o.shadows.x = x.xyz;
     o.shadows.depth_scale = x.w;
     o.shadows.y = y.xyz;
+    o.shadows.soft = y.w;
     o.shadows.z = z.xyz;
     o.shadows.depth_offset = z.w;
     const uint4 g = b.Load4(at + 112);
@@ -135,6 +136,7 @@ Extras load_extras(uint descriptor, uint offset) {
     o.shadows.prev_on = px.w > 0.5 ? 1u : 0u;
     o.shadows.prev_x = px.xyz;
     o.shadows.prev_y = py.xyz;
+    o.shadows.grow = py.w;
     o.shadows.prev_z = pz.xyz;
     o.shadows.prev_depth_offset = pz.w;
     const uint4 lo = b.Load4(at + 256);

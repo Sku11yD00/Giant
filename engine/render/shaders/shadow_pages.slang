@@ -45,6 +45,8 @@ struct Shadows {
     float3 prev_y;
     float3 prev_z;
     float prev_depth_offset;
+    float soft; // the sun's width as seen from the ground (the tangent of its angle); 0: hard edges
+    float grow; // how far casters were grown when drawn, texels of each level (RenderSettings::grow_pixels)
 };
 
 struct ShadowLevel {
@@ -97,8 +99,12 @@ void shadow_request(Shadows s, uint level, uint slot) {
 // (or its page is not drawn: then it does not count), 0 where it does.
 // `valid` is 0 when its page is not drawn.
 // `level_at`: the level's first table entry, bytes.
+// `reach` (depth units; 0: any): only what is no further than this before
+// `depth` counts (what casts from near, whose edge is sharp), less and less
+// from there to twice as far (so a leaning post's sharp shadow fades into
+// the soft one and is not cut).
 float shadow_tap(ByteAddressBuffer table, ByteAddressBuffer atlas, uint level_at, ShadowLevel l, int2 texel,
-                 float depth, out float valid) {
+                 float depth, float reach, out float valid) {
     valid = 0.0;
     if (any(texel < int2(0, 0)) || any(texel >= int2(k_shadow_window, k_shadow_window))) {
         return 1.0;
@@ -111,7 +117,10 @@ float shadow_tap(ByteAddressBuffer table, ByteAddressBuffer atlas, uint level_at
     const uint2 local = uint2(texel) % k_shadow_texels;
     const uint index = (entry & 0xFFFFu) * (k_shadow_texels * k_shadow_texels) + local.y * k_shadow_texels + local.x;
     const float stored = asfloat(atlas.Load(index * 4));
-    return stored > depth ? 0.0 : 1.0;
+    if (stored <= depth) {
+        return 1.0;
+    }
+    return reach <= 0.0 ? 0.0 : saturate((stored - depth) / reach - 1.0);
 }
 
 // The bilinear 3 x 3 texel test about `uv` (16 taps): soft by a texel,
@@ -119,7 +128,7 @@ float shadow_tap(ByteAddressBuffer table, ByteAddressBuffer atlas, uint level_at
 // filter reaches are asked for (the current view only). -1: nothing drawn
 // under it.
 float shadow_filter(Shadows s, ByteAddressBuffer table, ByteAddressBuffer atlas, uint level, uint level_at,
-                    ShadowLevel lv, float2 uv, uint slot, float depth, bool ask) {
+                    ShadowLevel lv, float2 uv, uint slot, float depth, bool ask, float reach = 0.0) {
     const float2 start = uv - 0.5;
     const int2 base = int2(floor(start)) - int2(1, 1);
     const float2 f = start - floor(start);
@@ -131,7 +140,7 @@ float shadow_filter(Shadows s, ByteAddressBuffer table, ByteAddressBuffer atlas,
             const float wx = i == 0 ? 1.0 - f.x : i == 3 ? f.x : 1.0;
             const int2 texel = base + int2(i, j);
             float valid;
-            const float v = shadow_tap(table, atlas, level_at, lv, texel, depth, valid);
+            const float v = shadow_tap(table, atlas, level_at, lv, texel, depth, reach, valid);
             lit += v * wx * wy * valid;
             weight += wx * wy * valid;
             // A neighbouring page the filter reaches: asked for too.
@@ -146,31 +155,205 @@ float shadow_filter(Shadows s, ByteAddressBuffer table, ByteAddressBuffer atlas,
     return weight > 0.0 ? lit / weight : 1.0;
 }
 
-// The previous view's light on a level, where its page there is drawn
-// (else -1: not there either).
-float shadow_previous(Shadows s, ByteAddressBuffer levels, ByteAddressBuffer table, ByteAddressBuffer atlas,
-                      uint count, uint level, float3 world, float3 n, float tangent) {
-    const ShadowLevel lv = load_shadow_level(levels, s.levels_offset, count + level);
-    const float3 p = world + n * (lv.texel_size * 1.5);
-    const float2 uv = (float2(dot(p, s.prev_x), dot(p, s.prev_y)) - lv.origin) / lv.texel_size;
-    if (any(uv < float2(2.0, 2.0)) || any(uv >= float2(k_shadow_window - 2, k_shadow_window - 2))) {
-        return -1.0;
+// A view of the sun's (the current, or the one before it that stands in
+// while the current's pages are drawn): its axes, and where its levels
+// start in the levels and the table.
+struct ShadowView {
+    float3 x;
+    float3 y;
+    float3 z;
+    float depth_offset;
+    uint first;
+};
+
+ShadowView shadow_view(Shadows s, uint count, bool previous) {
+    ShadowView v;
+    v.x = previous ? s.prev_x : s.x;
+    v.y = previous ? s.prev_y : s.y;
+    v.z = previous ? s.prev_z : s.z;
+    v.depth_offset = previous ? s.prev_depth_offset : s.depth_offset;
+    v.first = previous ? count : 0u;
+    return v;
+}
+
+// A level's lookup for a point: where, how deep, and whether its page is
+// drawn. The point is pushed off its surface by `push` metres (more where
+// the sun grazes it), and its depth has a margin of `margin` texels (by the
+// slope's tangent too) for the filter's slope.
+struct ShadowAt {
+    ShadowLevel lv;
+    float2 uv;
+    float depth;
+    uint level; // in its view
+    uint slot;
+    uint level_at; // its first table entry, bytes
+    bool inside;   // the window holds it with room for the filter (2 texels each side)
+    bool drawn;
+};
+
+ShadowAt shadow_at(Shadows s, ByteAddressBuffer levels, ByteAddressBuffer table, ShadowView view, uint level,
+                   float3 world, float3 n, float tangent, float push, float margin) {
+    ShadowAt a;
+    a.lv = load_shadow_level(levels, s.levels_offset, view.first + level);
+    const float3 p = world + n * (push > 0.0 ? push : a.lv.texel_size * 1.5);
+    a.uv = (float2(dot(p, view.x), dot(p, view.y)) - a.lv.origin) / a.lv.texel_size;
+    a.inside = all(a.uv >= float2(2.0, 2.0)) && all(a.uv < float2(k_shadow_window - 2, k_shadow_window - 2));
+    // Past the far end of the depth range nothing is stored (0): kept at 0
+    // there, so empty texels never shadow it.
+    a.depth = max(0.5 - dot(p, view.z) * s.depth_scale + view.depth_offset +
+                      a.lv.texel_size * (1.0 + margin * tangent) * s.depth_scale,
+                  0.0);
+    a.level = level;
+    a.level_at = s.table_offset + ((view.first + level) * 256) * 4;
+    a.slot = 0;
+    a.drawn = false;
+    if (a.inside) {
+        a.slot = shadow_slot(a.lv, int2(floor(a.uv)));
+        const uint entry = table.Load(a.level_at + a.slot * 4);
+        a.drawn = entry != k_shadow_no_page && (entry & k_shadow_drawn_bit) != 0u;
     }
-    const uint level_at = s.table_offset + ((count + level) * 256) * 4;
-    const uint slot = shadow_slot(lv, int2(floor(uv)));
-    const uint entry = table.Load(level_at + slot * 4);
-    if (entry == k_shadow_no_page || (entry & k_shadow_drawn_bit) == 0u) {
-        return -1.0;
+    return a;
+}
+
+// Soft edges by distance (contact hardening): a shadow's edge is as wide as
+// the sun looks from the ground (half a degree) times how far what casts it
+// is, so a post's shadow is sharp at its foot and soft at its top's, and a
+// tower's softer still. Nothing is blended over frames and nothing is noisy
+// (AGENTS.md rule 2): the clipmap's coarser levels are the wider filters.
+//
+// How far the casters are is read on one coarse level (2 x 2 texels about
+// the point, of about half the widest edge's width: k_shadow_soft_reach),
+// which sees what is about to shade the point as well as what does. The
+// edge's width picks the level whose 3 x 3 filter is that wide (between two
+// levels, so the width changes smoothly). What casts from too near to be
+// soft (its edge under a texel of the point's own level) keeps the sharp
+// filter's answer, so a pebble under a tree's soft shade still has its own
+// crisp shadow.
+//
+// Cost (a tap is two reads): the search's 4 taps where nothing far is
+// before the point; 16 more well inside a far caster's shadow or well out
+// of it (the wider of the two filters says all dark or all lit, as the
+// point's own does); up to 48 more in the edge itself. None where the
+// point's own level is as coarse as the search's (far away), on what faces
+// away from the sun, or with softness 0.
+static const float k_shadow_soft_reach = 0.5; // the widest edge, metres
+
+// The level casters' distances are read on.
+uint shadow_search_level(Shadows s, uint count) {
+    // (A hair under, so a texel of exactly a power of two picks the same level on every GPU.)
+    return min(uint(max(ceil(log2(k_shadow_soft_reach * 0.5 / s.texel) - 0.01), 0.0)), count - 1);
+}
+
+// `hard`: the point's own level's filter (`own`); `search`: its lookup on
+// the search level of the same view (coarser than its own). `ask`: pages of
+// the wider filters are asked for (the current view only). Returns the
+// softened light. (One way out and one filter in a loop: this is inlined
+// wherever the sun is looked up.)
+float shadow_soften(Shadows s, ByteAddressBuffer levels, ByteAddressBuffer table, ByteAddressBuffer atlas,
+                    ShadowView view, ShadowAt own, ShadowAt search, float3 world, float3 n, float tangent, float hard,
+                    bool ask) {
+    float result = hard;
+    // How far before the point what the search's texels hold is, metres
+    // (bilinear; what is within the level's margin is the ground itself).
+    const float2 start = search.uv - 0.5;
+    const int2 base = int2(floor(start));
+    const float2 f = start - floor(start);
+    float gap = 0.0;
+    float weight = 0.0;
+    [unroll] for (uint k = 0; k < 4; ++k) {
+        const int2 texel = base + int2(k & 1u, k >> 1u);
+        const uint entry = table.Load(search.level_at + shadow_slot(search.lv, texel) * 4);
+        if (entry != k_shadow_no_page && (entry & k_shadow_drawn_bit) != 0u) {
+            const uint2 local = uint2(texel) % k_shadow_texels;
+            const uint index = (entry & 0xFFFFu) * (k_shadow_texels * k_shadow_texels) + local.y * k_shadow_texels + local.x;
+            const float stored = asfloat(atlas.Load(index * 4));
+            const float w = ((k & 1u) != 0u ? f.x : 1.0 - f.x) * ((k >> 1u) != 0u ? f.y : 1.0 - f.y);
+            if (stored > search.depth) {
+                gap += (stored - search.depth) / s.depth_scale * w;
+                weight += w;
+            }
+        }
     }
-    const float depth = max(0.5 - dot(p, s.prev_z) * s.depth_scale + s.prev_depth_offset +
-                                lv.texel_size * (1.0 + 2.0 * tangent) * s.depth_scale,
-                            0.0);
-    return shadow_filter(s, table, atlas, level, level_at, lv, uv, slot, depth, false);
+    // The edge's width (narrowing to nothing as the last caster leaves
+    // the search's texels, so the soft answer meets the hard one there),
+    // and the level whose filter is that wide. The 3 x 3 bilinear filter's
+    // edge is three texels, of which the casters' growing (they are drawn
+    // `grow` of a texel fatter each side, so thin ones do not blink) takes
+    // one at the default: `ungrow` takes it back, or every edge would sit
+    // half a coarse texel out and a wire high up would cast a band a third
+    // as dark as a wall's. No wider than the level under the search's,
+    // whose filter reaches no further than the search sees.
+    const float grown = clamp(s.grow, 0.0, 1.0) * 2.0 / 3.0;
+    const float width = weight > 0.0 ? min(gap / weight * s.soft, k_shadow_soft_reach) * saturate(weight * 4.0) : 0.0;
+    const float wide = log2(max(width / ((3.0 - 3.0 * grown) * s.texel), 1e-6));
+    if (wide > float(own.level)) {
+        const uint lower = min(uint(wide), search.level - 1);
+        const float between = lower >= search.level - 1 ? 0.0 : wide - float(lower);
+        const uint upper = between > 0.0 ? lower + 1 : lower;
+        const float push = own.lv.texel_size * 1.5;
+        // Three filters at most: the wider level's, the one under it, and
+        // the point's own with what casts from near alone.
+        float wider = hard;
+        float soft = hard;
+        float sharp = 1.0;
+        bool settled = false;
+        [loop] for (uint turn = 0; turn < 3; ++turn) {
+            const uint level = turn == 0 ? upper : turn == 1 ? lower : own.level;
+            // (A level that is the point's own is `hard`; the lower one is
+            // the wider one where the width falls on a level.)
+            const bool skip = settled || (turn < 2 && level <= own.level) || (turn == 1 && lower == upper) ||
+                              (turn == 2 && hard >= 1.0);
+            if (skip) {
+                if (turn == 1 && lower == upper) {
+                    soft = wider;
+                }
+                continue;
+            }
+            ShadowAt a = own;
+            float reach = 0.0;
+            if (turn < 2) {
+                // (With the point's own push off the surface: a coarse
+                // level's own would move the edge by a texel of it; a wider
+                // margin makes up for it.)
+                a = shadow_at(s, levels, table, view, level, world, n, tangent, push, 3.0);
+                if (ask && a.inside) {
+                    shadow_request(s, level, a.slot);
+                }
+            } else {
+                // (As far as the wider filters' margin at least: what is
+                // nearer than that they do not see.)
+                const ShadowLevel top = load_shadow_level(levels, s.levels_offset, view.first + upper);
+                reach = max(own.lv.texel_size / s.soft, top.texel_size * (1.0 + 3.0 * tangent)) * s.depth_scale;
+            }
+            if (!a.drawn) {
+                continue; // (not drawn yet: the finer answer stands)
+            }
+            float lit = shadow_filter(s, table, atlas, level, a.level_at, a.lv, a.uv, a.slot, a.depth, false, reach);
+            if (turn < 2) {
+                lit = 1.0 - saturate((1.0 - lit - grown) / (1.0 - grown)); // (ungrown)
+            }
+            if (turn == 0) {
+                wider = lit;
+                // All dark or all lit as the point's own filter, whose texels lie inside it: so is all between.
+                settled = (lit <= 0.0 && hard <= 0.0) || (lit >= 1.0 && hard >= 1.0);
+            } else if (turn == 1) {
+                soft = lit;
+            } else {
+                sharp = lit;
+            }
+        }
+        if (!settled) {
+            result = min(sharp, lerp(soft, wider, lower == upper ? 1.0 : between));
+        }
+    }
+    return result;
 }
 
 // How much of the sun reaches a camera-relative point with normal `n`
 // (unit) and sun direction `l`, whose pixel covers `pixel_size` metres.
-float sun_visibility(Shadows s, float3 world, float3 n, float3 l, float pixel_size) {
+// `soften`: its shadows' edges widen with distance (shadow_soften); not for
+// what is too fine or too many to show it (hair strands, particles).
+float sun_visibility(Shadows s, float3 world, float3 n, float3 l, float pixel_size, bool soften = true) {
     if (s.level_count == 0u) {
         return 1.0;
     }
@@ -180,51 +363,73 @@ float sun_visibility(Shadows s, float3 world, float3 n, float3 l, float pixel_si
     const uint count = min(s.level_count, k_shadow_max_levels);
     // No finer than the pixel: a texel of about the pixel's size.
     const float wanted = log2(max(pixel_size / s.texel, 1.0));
-    uint level = min(uint(wanted), count - 1);
+    const uint first = min(uint(wanted), count - 1);
     const float n_dot_l = saturate(dot(n, l));
     const float tangent = min(sqrt(max(1.0 - n_dot_l * n_dot_l, 0.0)) / max(n_dot_l, 1e-3), 4.0);
-    for (; level < count; ++level) {
-        const ShadowLevel lv = load_shadow_level(levels, s.levels_offset, level);
-        // Pushed off the surface along its normal (more where the sun
-        // grazes it), and a depth margin for the filter's slope.
-        const float3 p = world + n * (lv.texel_size * 1.5);
-        const float2 uv = (float2(dot(p, s.x), dot(p, s.y)) - lv.origin) / lv.texel_size;
-        // Room for the filter (2 texels each side) inside the window.
-        if (any(uv < float2(2.0, 2.0)) || any(uv >= float2(k_shadow_window - 2, k_shadow_window - 2))) {
+    const ShadowView current = shadow_view(s, count, false);
+    const ShadowView before = shadow_view(s, count, true);
+    // The finest level from `first` whose page is drawn, in the current
+    // view or, where that one is not drawn yet, the previous view's page on
+    // the same level (before a coarser level is tried). One way out, the
+    // loop from 0 (as sun_thickness, and why).
+    ShadowAt own;
+    bool found = false;
+    bool previous = false;
+    for (uint level = 0; level < count; ++level) {
+        if (found || level < first) {
             continue;
         }
-        const int2 centre = int2(floor(uv));
-        const uint slot = shadow_slot(lv, centre);
-        shadow_request(s, level, slot);
-        const uint entry = table.Load(s.table_offset + (level * 256 + slot) * 4);
-        if (entry == k_shadow_no_page || (entry & k_shadow_drawn_bit) == 0u) {
-            // Not drawn yet: the previous view's page on this level stands
-            // in, else a coarser level.
-            if (s.prev_on != 0u) {
-                const float before = shadow_previous(s, levels, table, atlas, count, level, world, n, tangent);
-                if (before >= 0.0) {
-                    return before;
+        const ShadowAt a = shadow_at(s, levels, table, current, level, world, n, tangent, 0.0, 2.0);
+        if (!a.inside) {
+            continue;
+        }
+        shadow_request(s, level, a.slot);
+        if (a.drawn) {
+            // The next level up is asked for too, so a fallback stays there for
+            // when this page is drawn again (a new sun: coarse levels first).
+            if (level + 1 < count) {
+                const ShadowLevel up = load_shadow_level(levels, s.levels_offset, level + 1);
+                const float2 up_uv = (float2(dot(world, s.x), dot(world, s.y)) - up.origin) / up.texel_size;
+                if (all(up_uv >= float2(0.0, 0.0)) && all(up_uv < float2(k_shadow_window, k_shadow_window))) {
+                    shadow_request(s, level + 1, shadow_slot(up, int2(floor(up_uv))));
                 }
             }
-            continue;
-        }
-        // The next level up is asked for too, so a fallback stays there for
-        // when this page is drawn again (a new sun: coarse levels first).
-        if (level + 1 < count) {
-            const ShadowLevel up = load_shadow_level(levels, s.levels_offset, level + 1);
-            const float2 up_uv = (float2(dot(world, s.x), dot(world, s.y)) - up.origin) / up.texel_size;
-            if (all(up_uv >= float2(0.0, 0.0)) && all(up_uv < float2(k_shadow_window, k_shadow_window))) {
-                shadow_request(s, level + 1, shadow_slot(up, int2(floor(up_uv))));
+            own = a;
+            found = true;
+        } else if (s.prev_on != 0u) {
+            const ShadowAt b = shadow_at(s, levels, table, before, level, world, n, tangent, 0.0, 2.0);
+            if (b.inside && b.drawn) {
+                own = b;
+                found = true;
+                previous = true;
             }
         }
-        // Past the far end of the depth range nothing is stored (0): kept
-        // at 0 there, so empty texels never shadow it.
-        const float depth = max(0.5 - dot(p, s.z) * s.depth_scale + s.depth_offset +
-                                    lv.texel_size * (1.0 + 2.0 * tangent) * s.depth_scale,
-                                0.0);
-        return shadow_filter(s, table, atlas, level, s.table_offset + (level * 256) * 4, lv, uv, slot, depth, true);
     }
-    return 1.0;
+    float lit = 1.0;
+    if (found) {
+        lit = shadow_filter(s, table, atlas, own.level, own.level_at, own.lv, own.uv, own.slot, own.depth, !previous);
+        const uint search = shadow_search_level(s, count);
+        if (soften && s.soft > 0.0 && n_dot_l > 0.0 && search > own.level) {
+            const float push = own.lv.texel_size * 1.5;
+            ShadowAt far_at = shadow_at(s, levels, table, current, search, world, n, tangent, push, 3.0);
+            // (Asked for in the current view whichever stands in, so it is
+            // there when the point's own page is.)
+            if (far_at.inside) {
+                shadow_request(s, search, far_at.slot);
+            }
+            if (previous) {
+                far_at = shadow_at(s, levels, table, before, search, world, n, tangent, push, 3.0);
+            }
+            if (far_at.inside && far_at.drawn) {
+                if (previous) {
+                    lit = shadow_soften(s, levels, table, atlas, before, own, far_at, world, n, tangent, lit, false);
+                } else {
+                    lit = shadow_soften(s, levels, table, atlas, current, own, far_at, world, n, tangent, lit, true);
+                }
+            }
+        }
+    }
+    return lit;
 }
 
 // The sun's path through what lies before a camera-relative point with
