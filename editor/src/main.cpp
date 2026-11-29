@@ -74,6 +74,7 @@
 #include "giant/core/text.h"
 #include "giant/core/text_files.h"
 #include "giant/core/thread_time.h"
+#include "giant/platform/crash_report.h"
 #include "giant/platform/line_reader.h"
 #include "giant/platform/window.h"
 #include "giant/render/renderer.h"
@@ -446,6 +447,7 @@ private:
 int run(const Options& options) {
     // Before anything logs, so the AI can read start-up messages too.
     const LogHistory log_history;
+    platform::report_crashes(); // (a fault says where before the program goes)
     // This thread makes the frames: a step ahead of the workers it wakes (rule 9; Windows).
     if (prefer_this_thread()) {
         log_info("editor", "the main thread runs a step ahead of the worker threads");
@@ -526,6 +528,7 @@ int run(const Options& options) {
     if (renderer == nullptr) {
         return 1;
     }
+    log_info("editor", "renderer ready"); // (start-up's steps, so a run that dies in one says which)
 
     editor::MeshLibrary meshes(renderer.get()); // after the renderer: released first
     editor::EditorState state;
@@ -626,6 +629,7 @@ int run(const Options& options) {
     state.probe_voxels = [&renderer](const DVec3& p) { return renderer->probe_voxels(p); };
     ai::CommandRegistry commands;
     editor::register_editor_commands(commands, state);
+    log_info("editor", "commands ready");
 
     std::unique_ptr<platform::LineReader> mcp_reader;
     std::unique_ptr<platform::LineWriter> mcp_writer;
@@ -1245,6 +1249,7 @@ int run(const Options& options) {
         }
         record_frame(*cmd, swap_chain->current_texture());
         device->end_frame();
+        if (device->frames_completed() == 1) log_info("editor", "first frame drawn");
         mark(editor::FramePhase::end_frame);
         // After the frame's cells were built from the scene: loads and
         // unloads world cells (what joins the scene draws next frame).

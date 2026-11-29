@@ -1,6 +1,7 @@
 giant_module(platform
   SOURCES
     src/audio_sdl.cpp
+    src/crash_report.cpp
     src/line_reader.cpp
     src/line_writer.cpp
     src/window_sdl.cpp
