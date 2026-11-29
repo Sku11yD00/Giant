@@ -1973,9 +1973,17 @@ void EditorPanels::draw_engine(const FrameInfo& frame) {
             run("set_render_settings", {{"planar_reflections", mirrors}});
         }
         if (r.planar_reflections) {
-            float mirror_scale = r.planar_reflection_scale;
+            // (Set when the slider is let go: each new size makes the image's targets again.)
+            static float mirror_scale_drag = -1.0f;
+            float mirror_scale = mirror_scale_drag > 0.0f ? mirror_scale_drag : r.planar_reflection_scale;
             if (ImGui::SliderFloat("Mirror image size", &mirror_scale, 0.25f, 1.0f, "%.2f")) {
-                run("set_render_settings", {{"planar_reflection_scale", std::clamp(mirror_scale, 0.25f, 1.0f)}});
+                mirror_scale_drag = std::clamp(mirror_scale, 0.25f, 1.0f);
+            }
+            if (ImGui::IsItemDeactivatedAfterEdit() && mirror_scale_drag > 0.0f) {
+                run("set_render_settings", {{"planar_reflection_scale", mirror_scale_drag}});
+            }
+            if (!ImGui::IsItemActive()) {
+                mirror_scale_drag = -1.0f;
             }
             float mirror_distance = r.planar_reflection_distance;
             if (ImGui::SliderFloat("Mirror distance", &mirror_distance, 5.0f, 500.0f, "%.0f m")) {
@@ -1990,6 +1998,41 @@ void EditorPanels::draw_engine(const FrameInfo& frame) {
             }
             if (ImGui::IsItemHovered()) {
                 ImGui::SetTooltip("How far a mirror's image reaches (the sky past it). 0: no limit, dearer.");
+            }
+            bool water_mirror = r.planar_water;
+            if (ImGui::Checkbox("Water mirrors the world", &water_mirror)) {
+                run("set_render_settings", {{"planar_water", water_mirror}});
+            }
+            if (ImGui::IsItemHovered()) {
+                ImGui::SetTooltip("Lakes and seas show what stands over them, sharp, off screen too.\n"
+                                  "The world is drawn a second time for it, at the size below.");
+            }
+            if (r.planar_water) {
+                static float water_scale_drag = -1.0f;
+                float water_scale = water_scale_drag > 0.0f ? water_scale_drag : r.planar_water_scale;
+                if (ImGui::SliderFloat("Water mirror size", &water_scale, 0.25f, 1.0f, "%.2f")) {
+                    water_scale_drag = std::clamp(water_scale, 0.25f, 1.0f);
+                }
+                if (ImGui::IsItemDeactivatedAfterEdit() && water_scale_drag > 0.0f) {
+                    run("set_render_settings", {{"planar_water_scale", water_scale_drag}});
+                }
+                if (!ImGui::IsItemActive()) {
+                    water_scale_drag = -1.0f;
+                }
+                float water_distance = r.planar_water_distance;
+                if (ImGui::SliderFloat("Water mirror distance", &water_distance, 5.0f, 1000.0f, "%.0f m")) {
+                    run("set_render_settings", {{"planar_water_distance", std::clamp(water_distance, 5.0f, 1000.0f)}});
+                }
+                if (ImGui::IsItemHovered()) {
+                    ImGui::SetTooltip("Water further from the camera than this shows no image\n(for a sea: the camera's height over it).");
+                }
+                float water_far = r.planar_water_far;
+                if (ImGui::SliderFloat("Water mirror sees", &water_far, 0.0f, 2000.0f, "%.0f m")) {
+                    run("set_render_settings", {{"planar_water_far", std::clamp(water_far, 0.0f, 2000.0f)}});
+                }
+                if (ImGui::IsItemHovered()) {
+                    ImGui::SetTooltip("How far water's image reaches. 0: no limit, dearer.");
+                }
             }
         }
         bool characters = r.character_occlusion;

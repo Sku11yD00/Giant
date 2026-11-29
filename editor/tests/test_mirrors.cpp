@@ -142,6 +142,17 @@ GIANT_TEST("mirrors: an entity's mirror is a reflector on its face, scaled and t
     GIANT_CHECK(f.run("get_render_settings").value["planar_reflection_far"] == 40.0);
     GIANT_CHECK(f.state.render_settings.planar_reflection_far == 40.0f);
     GIANT_CHECK(!f.run("set_render_settings", {{"planar_reflection_far", -1.0}}).ok);
+    // Water's own settings.
+    GIANT_CHECK(f.run("get_render_settings").value["planar_water"] == true);
+    GIANT_CHECK(f.run("set_render_settings", {{"planar_water", false}, {"planar_water_scale", 0.75}, {"planar_water_distance", 80.0}}).ok);
+    GIANT_CHECK(!f.state.render_settings.planar_water && f.state.render_settings.planar_water_scale == 0.75f &&
+                f.state.render_settings.planar_water_distance == 80.0f);
+    GIANT_CHECK(!f.run("set_render_settings", {{"planar_water_scale", 2.0}}).ok);
+    GIANT_CHECK(f.run("get_render_settings").value["last_frame"]["planar_water"] == false);
+    GIANT_CHECK(f.run("get_render_settings").value["planar_water_scale"] == 0.75 &&
+                f.run("get_render_settings").value["planar_water_distance"] == 80.0 &&
+                f.run("get_render_settings").value["planar_water_far"] == 200.0);
+    GIANT_CHECK(f.run("set_render_settings", {{"planar_water_far", 0.0}}).ok && f.state.render_settings.planar_water_far == 0.0f);
     // A sphere has no flat face: it keeps the setting and carries no mirror.
     const auto ball = f.run("create_entity", {{"shape", "sphere"}, {"mirror", {{"on", true}}}});
     GIANT_CHECK(ball.ok);

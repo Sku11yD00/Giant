@@ -121,6 +121,15 @@ GIANT_TEST("water meshes: lakes at their level, rivers as strips with their flow
     water.push_back(hidden);
     m.update(water);
     GIANT_CHECK(m.rebuilds() == 2 && m.broken_lakes() == 0); // the lake and the river (the hidden one is not cut)
+    // The lake's still surface is a reflector for the renderer (water's, facing up, the
+    // rectangle round its shore at its level); the river's and the hidden lake's are not.
+    GIANT_CHECK(m.reflectors().size() == 1);
+    if (m.reflectors().size() == 1) {
+        const render::Reflector& r = m.reflectors()[0];
+        GIANT_CHECK(r.water && r.center.x == 5.0 && r.center.y == 3.0 && r.center.z == 5.0);
+        GIANT_CHECK(r.across.x == 5.0f && r.across.y == 0.0f && r.across.z == 0.0f);
+        GIANT_CHECK(r.up.x == 0.0f && r.up.y == 0.0f && r.up.z == -5.0f);
+    }
     GIANT_CHECK(m.looks().size() == 2 && m.looks()[0].color.y == 0.2f && m.looks()[0].waves == 2.0f);
     // Lowest first: the lake (3 m) then the river (to 5 m). The lake: 4
     // vertices, 2 triangles; the river: 4 corners and 2 triangles a stretch.

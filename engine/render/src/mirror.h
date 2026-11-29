@@ -7,7 +7,9 @@
 // reflection at (1 - u, v) of the mirror's image. One reflector a frame gets
 // a view: the one facing the camera, in view and near enough that covers
 // most of the screen (last frame's keeps it until another covers a quarter
-// more, so two alike do not swap as the camera moves).
+// more, so two alike do not swap as the camera moves). Water's surfaces
+// are reflectors too (Reflector::water: the water pass shows the image,
+// not shading), with a distance of their own.
 //
 // Choosing (choose_reflector) is apart from the view (mirror_view): a frame
 // with two eyes chooses once, by the head's view, and makes each eye its own
@@ -41,6 +43,7 @@ inline constexpr float k_mirror_fade = 0.2f;
 
 struct MirrorView {
     bool on = false;
+    bool water = false; // the reflector is water's surface (Reflector::water)
     u32 reflector = 0;  // its index among the frame's
     View view;          // the mirrored camera
     Vec3 eye{};         // its place, relative to the frame's camera
@@ -51,7 +54,10 @@ struct MirrorView {
     Vec3 up{};          // and over half its height
     float fade = 0.0f;  // 1 near; 0 at the distance
     float distance = 0.0f; // metres from the camera to the nearest of it
-    float planes[20]{}; // culling: through the mirrored eye and the reflector's edges, and its plane
+    // Culling: through the mirrored eye and the reflector's edges (or, when
+    // some of it is off screen or behind the camera, the edges of its box
+    // on the screen: the tighter), and its plane.
+    float planes[20]{};
     Mat4 view_proj;     // positions relative to the frame's camera to the mirrored view's clip space
     // What the reflector covers of the frame, in the frame's own
     // normalised device coordinates (x right, y up).
@@ -61,9 +67,14 @@ struct MirrorView {
 // The reflector to mirror this frame: its index, or ~0u for none. `distance`:
 // reflectors further than this from the camera get none. `last`: where last
 // frame's chosen one's middle was (it keeps the view unless another covers
-// k_mirror_takeover times as much), or null.
+// k_mirror_takeover times as much), or null. `water_distance`: the distance
+// for water's reflectors (under 0: `distance` for them too). `cover`: for
+// each reflector (those past its end: no limit) the most of the screen it
+// counts as covering, in the units of the box (all the screen: 4): what was
+// seen of a water's surface, which its rectangle says little of (0: none
+// seen, it gets no view).
 u32 choose_reflector(std::span<const Reflector> reflectors, const View& view, float aspect, float distance,
-                     const DVec3* last = nullptr);
+                     const DVec3* last = nullptr, float water_distance = -1.0f, std::span<const float> cover = {});
 
 // The mirrored view of one reflector (on false: it faces away, is out of
 // view or too far; `reflector` is left 0).
@@ -71,7 +82,7 @@ MirrorView mirror_view(const Reflector& reflector, const View& view, float aspec
 
 // Both: the view of the reflector chosen (its index in `reflector`).
 MirrorView plan_mirror(std::span<const Reflector> reflectors, const View& view, float aspect, float distance,
-                       const DVec3* last = nullptr);
+                       const DVec3* last = nullptr, float water_distance = -1.0f, std::span<const float> cover = {});
 
 // The view's culling planes as a frustum round its own eye (what
 // bin_lights takes: positions relative to the mirrored camera).

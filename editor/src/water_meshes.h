@@ -59,6 +59,10 @@ public:
     std::span<const u32> indices() const { return m_indices; }
     std::span<const render::WaterLook> looks() const { return m_looks; }
     std::span<const render::SeaSurface> seas() const { return m_seas; }
+    // The lakes' still surfaces as the renderer's reflectors (water's:
+    // render::Reflector::water), each the rectangle round its shore at its
+    // level. (The seas' the renderer makes itself; a river's surface slopes.)
+    std::span<const render::Reflector> reflectors() const { return m_reflectors; }
     // Of indices(), how many come before the seas (bodies lower than the
     // lowest sea: drawn under it, render::FrameInput::water_indices_under_seas).
     u32 indices_under_seas() const { return m_under_seas; }
@@ -84,6 +88,7 @@ private:
     std::vector<u32> m_indices;
     std::vector<render::WaterLook> m_looks;
     std::vector<render::SeaSurface> m_seas; // lowest first
+    std::vector<render::Reflector> m_reflectors;
     u32 m_under_seas = 0;
     u32 m_rebuilds = 0;
     u32 m_broken = 0;

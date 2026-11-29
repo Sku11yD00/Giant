@@ -1019,6 +1019,7 @@ GIANT_TEST("water render: d3d12 the sea rises with the swell over the horizon; t
     looks[0].waves = 1.0f;
     const std::vector<SeaSurface> seas{{0.0, 0}};
     frame.seas = seas;
+    frame.settings.planar_water = false; // (the sea's own mirror: the mirrored view has its test below)
     frame.water_looks = looks;
     // One wave 60 m long, 2.5 m up and down, its crest 15 m ahead (-z).
     const float k = 6.2831853f / 60.0f;
@@ -1251,6 +1252,220 @@ GIANT_TEST("water render: d3d12 rain rings the water near by and roughens it; a 
                 rings, dry_change, storm, fresh, breeze);
     GIANT_CHECK(rings > 40 && dry_change == 0);
     GIANT_CHECK(storm > 1000 && fresh < 40 && breeze == 0);
+    GIANT_CHECK(!device->device_lost() && device->validation_errors() == 0);
+    device->destroy(target);
+}
+
+GIANT_TEST("water render: a sea or a lake's reflector gets the mirrored view, water's own (null device)") {
+    rhi::DeviceDesc desc;
+    desc.backend = rhi::Backend::null;
+    auto device = rhi::create_device(desc);
+    auto renderer = Renderer::create(*device);
+    GIANT_CHECK(renderer != nullptr);
+    if (renderer == nullptr) return;
+    rhi::TextureDesc target_desc;
+    target_desc.width = 32;
+    target_desc.height = 16;
+    target_desc.format = rhi::Format::rgba8_srgb;
+    target_desc.usage = rhi::TextureUsage::render_target;
+    const rhi::TextureHandle target = device->create_texture(target_desc);
+    std::vector<Instance> instances(1);
+    instances[0].mesh = renderer->builtin(BuiltinMesh::cube);
+    instances[0].position = {0.0, 2.0, -6.0};
+    std::vector<SeaSurface> seas(1);
+    seas[0].level = -1.0;
+    FrameInput frame;
+    frame.instances = instances;
+    const auto draw = [&] {
+        rhi::CommandList* cmd = device->begin_frame(nullptr);
+        GIANT_CHECK(cmd != nullptr);
+        if (cmd != nullptr) {
+            renderer->render(*cmd, target, frame);
+            device->end_frame();
+        }
+        return renderer->last_stats();
+    };
+    RenderStats s = draw();
+    GIANT_CHECK(!s.planar_reflection && !s.planar_water);
+    const u32 plain = s.draws;
+    // The sea under the camera: its surface is the frame's reflector (past the frame's own).
+    frame.seas = seas;
+    s = draw();
+    GIANT_CHECK(s.planar_reflection && s.planar_water && s.planar_reflector == 0);
+    GIANT_CHECK(s.draws == plain + 2); // the mirrored view's raster and shading
+    // A lake's rectangle, given by the caller, covering less: the sea still.
+    std::vector<Reflector> reflectors(1);
+    reflectors[0].center = {0.0, -0.5, -30.0};
+    reflectors[0].across = {5.0f, 0.0f, 0.0f};
+    reflectors[0].up = {0.0f, 0.0f, -5.0f};
+    reflectors[0].water = true;
+    frame.reflectors = reflectors;
+    s = draw();
+    GIANT_CHECK(s.planar_reflection && s.planar_water && s.planar_reflector == 1);
+    frame.seas = {};
+    s = draw();
+    GIANT_CHECK(s.planar_reflection && s.planar_water && s.planar_reflector == 0);
+    // Further than water's distance: none; nor with water's mirror off, water off or mirrors off.
+    frame.settings.planar_water_distance = 10.0f;
+    GIANT_CHECK(!draw().planar_reflection);
+    frame.settings.planar_water_distance = 150.0f;
+    frame.settings.planar_water = false;
+    GIANT_CHECK(!draw().planar_reflection);
+    frame.settings.planar_water = true;
+    frame.settings.water = false;
+    GIANT_CHECK(!draw().planar_reflection);
+    frame.settings.water = true;
+    frame.settings.planar_reflections = false;
+    GIANT_CHECK(!draw().planar_reflection);
+    frame.settings.planar_reflections = true;
+    frame.settings.planar_water_scale = std::numeric_limits<float>::quiet_NaN(); // (taken as a half)
+    GIANT_CHECK(draw().planar_water);
+    // (On this device nothing is drawn to count: water counts for all its box.)
+    // Under the sea: its surface reflects on its upper side only.
+    frame.reflectors = {};
+    frame.seas = seas;
+    frame.view.position = {0.0, -3.0, 0.0};
+    GIANT_CHECK(!draw().planar_reflection);
+    GIANT_CHECK(!device->device_lost());
+    device->destroy(target);
+}
+
+GIANT_TEST("water render: d3d12 still water mirrors a glowing post by the mirrored view, on the side it stands") {
+    rhi::DeviceDesc desc;
+    desc.backend = rhi::Backend::d3d12;
+    desc.software_adapter = true;
+    desc.debug_layer = true;
+    auto device = rhi::create_device(desc);
+    if (device == nullptr) return; // not on Windows
+    auto renderer = Renderer::create(*device);
+    GIANT_CHECK(renderer != nullptr);
+    if (renderer == nullptr) return;
+    constexpr u32 k_w = 64, k_h = 64;
+    rhi::TextureDesc target_desc;
+    target_desc.width = k_w;
+    target_desc.height = k_h;
+    target_desc.format = rhi::Format::rgba8_srgb;
+    target_desc.usage = rhi::TextureUsage::render_target;
+    const rhi::TextureHandle target = device->create_texture(target_desc);
+    // Deep still water at y = 0 over a dark bed, and a red glowing post 4 m wide and 6 m
+    // tall standing in it 40 m ahead, 6 m to the right. The camera 2 m up looks out
+    // nearly flat: the post's image in the water lies under it, about columns 37 to 43
+    // and rows 28 to 36 of 64. The screen's and the voxels' reflections are off: only
+    // the mirrored view can show it.
+    const DVec3 origin{12'000.0, 30.0, -7'000.0};
+    std::vector<Instance> instances(2);
+    instances[0].mesh = renderer->builtin(BuiltinMesh::plane);
+    instances[0].position = origin + DVec3{0.0, -30.0, 0.0};
+    instances[0].scale = {400.0f, 1.0f, 400.0f};
+    instances[1].mesh = renderer->builtin(BuiltinMesh::cube);
+    instances[1].position = origin + DVec3{6.0, 3.0, -40.0};
+    instances[1].scale = {4.0f, 6.0f, 1.0f};
+    instances[1].material = 1;
+    std::vector<Material> materials(2);
+    materials[0].base_color = {0.03f, 0.03f, 0.03f};
+    materials[0].roughness = 0.9f;
+    materials[1].base_color = {0.0f, 0.0f, 0.0f};
+    materials[1].emissive = {2.0f, 0.0f, 0.0f};
+    std::vector<WaterVertex> v;
+    std::vector<u32> idx;
+    square(v, idx, origin, 300.0);
+    std::vector<WaterLook> looks(1);
+    looks[0].waves = 0.0f;
+    std::vector<Reflector> reflectors(1);
+    reflectors[0].center = origin;
+    reflectors[0].across = {300.0f, 0.0f, 0.0f};
+    reflectors[0].up = {0.0f, 0.0f, -300.0f};
+    reflectors[0].water = true;
+    FrameInput frame;
+    frame.settings.auto_exposure = false;
+    frame.settings.bloom = false;
+    frame.settings.shadows = false;
+    frame.settings.gi = false;
+    frame.settings.physical_sky = false;
+    frame.settings.reflections = false;
+    frame.settings.screen_space_reflections = false;
+    frame.settings.antialiasing = false;
+    frame.settings.multisampling = false;
+    frame.settings.ambient_occlusion = false;
+    frame.settings.contact_shadows = false;
+    frame.instances = instances;
+    frame.materials = materials;
+    frame.water_vertices = v;
+    frame.water_indices = idx;
+    frame.water_looks = looks;
+    frame.reflectors = reflectors;
+    frame.lighting.background = {0.3f, 0.3f, 0.3f};
+    frame.lighting.sun_direction = {0.0f, 1.0f, 0.0f};
+    frame.lighting.sun_light = {0.0f, 0.0f, 0.0f};
+    frame.lighting.sky_light = {0.3f, 0.3f, 0.3f};
+    frame.lighting.ground_light = {0.02f, 0.02f, 0.02f};
+    frame.view.position = origin + DVec3{0.0, 2.0, 0.0};
+    frame.view.orientation = quat_from_axis_angle({1.0f, 0.0f, 0.0f}, -0.12f);
+    const auto draw = [&] {
+        int quiet = 0;
+        for (int i = 0; i < 64 && (i < 3 || quiet < 4); ++i) {
+            rhi::CommandList* cmd = device->begin_frame(nullptr);
+            GIANT_CHECK(cmd != nullptr);
+            if (cmd != nullptr) {
+                renderer->render(*cmd, target, frame);
+                device->end_frame();
+            }
+            const RenderStats& st = renderer->last_stats();
+            quiet = st.streamed_in == 0 && st.waiting == 0 ? quiet + 1 : 0;
+        }
+        device->wait_idle();
+        return device->read_texture(target);
+    };
+    // Red pixels below the waterline's row (the post itself stands above it), right and left of the middle.
+    const auto reds = [](const std::vector<u8>& image, u32 x0, u32 x1) {
+        u32 n = 0;
+        for (u32 y = 30; y < k_h; ++y) {
+            for (u32 x = x0; x < x1; ++x) {
+                const usize i = (static_cast<usize>(y) * k_w + x) * 4;
+                n += i + 3 < image.size() && int{image[i]} - std::max(int{image[i + 1]}, int{image[i + 2]}) > 50 ? 1u : 0u;
+            }
+        }
+        return n;
+    };
+    frame.settings.planar_water = false;
+    const std::vector<u8> without = draw();
+    GIANT_CHECK(!renderer->last_stats().planar_reflection);
+    frame.settings.planar_water = true;
+    const std::vector<u8> half = draw();
+    GIANT_CHECK(renderer->last_stats().planar_reflection && renderer->last_stats().planar_water);
+    frame.settings.planar_water_scale = 1.0f;
+    const std::vector<u8> full = draw();
+    GIANT_CHECK(renderer->last_stats().planar_water);
+    std::printf("    red water pixels right of the middle: %u without, %u at half size, %u at full; left: %u, %u\n",
+                reds(without, 32, 64), reds(half, 32, 64), reds(full, 32, 64), reds(half, 0, 32), reds(full, 0, 32));
+    GIANT_CHECK(reds(without, 0, 64) == 0);
+    GIANT_CHECK(reds(half, 34, 47) >= 12 && reds(full, 34, 47) >= 12);
+    GIANT_CHECK(reds(half, 0, 32) == 0 && reds(full, 0, 32) == 0 && reds(full, 48, 64) == 0);
+    // Past its reach the mirrored view draws nothing, and where it drew nothing the water
+    // keeps what it had: with the sky on (the image's sky is not taken for something
+    // drawn) and the screen's reflections, the post, 40 m off with a reach of 20 m, shows
+    // by the screen's ray, as it does with water's mirror off.
+    frame.settings.planar_water_scale = 0.5f;
+    frame.settings.planar_water_far = 20.0f;
+    frame.settings.reflections = true; // (screen reflections need both; GI off: no voxel cones)
+    frame.settings.screen_space_reflections = true;
+    frame.sky.on = true;
+    frame.sky.fog_density = 0.0f;
+    const std::vector<u8> beyond = draw();
+    GIANT_CHECK(renderer->last_stats().planar_reflection && renderer->last_stats().planar_water);
+    frame.settings.planar_water = false;
+    const std::vector<u8> screen_only = draw();
+    GIANT_CHECK(!renderer->last_stats().planar_reflection);
+    std::printf("    past its reach, by the screen's ray: %u red water pixels with water's mirror, %u without\n",
+                reds(beyond, 32, 64), reds(screen_only, 32, 64));
+    GIANT_CHECK(reds(screen_only, 34, 47) >= 8 && reds(beyond, 34, 47) + 4 >= reds(screen_only, 34, 47));
+    // Within reach again, the sky still on: the mirrored view's image.
+    frame.settings.planar_water = true;
+    frame.settings.planar_water_far = 200.0f;
+    frame.settings.reflections = false;
+    frame.settings.screen_space_reflections = false;
+    const std::vector<u8> under_sky = draw();
+    GIANT_CHECK(renderer->last_stats().planar_water && reds(under_sky, 34, 47) >= 12 && reds(under_sky, 0, 32) == 0);
     GIANT_CHECK(!device->device_lost() && device->validation_errors() == 0);
     device->destroy(target);
 }

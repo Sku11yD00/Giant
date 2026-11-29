@@ -554,17 +554,23 @@ struct ResolveExtras {
     u32 hair_card_look_count;
     u32 pad_cards;
     // A mirror (planar reflections, mirror.h): the mirrored view's light,
-    // which the reflector's own pixels show (planar_on 0: none).
+    // which the reflector's own pixels show (planar_on 0: none; 1: a
+    // mirror, shading's; 2: water's surface, the water pass's).
     u32 planar;
     u32 planar_on;
     float planar_fade;     // 1 near; 0 at the distance it is left out from
-    u32 pad_planar;
+    u32 planar_depth;      // the mirrored view's depth (0: nothing drawn there)
     float planar_plane[4];  // the reflector's plane, camera-relative: xyz . p + w, the metres p is in front of it
     float planar_center[4]; // its middle
     float planar_across[4]; // (p - middle) . this: -1 to 1 across it
     float planar_up[4];     // and up it
+    float planar_box[4];    // what of the image was drawn this frame, in its uv: left, top, right, bottom (texel middles)
+    u32 water_seen;         // two counts the water pass adds to (write): sea pixels, other water's (one in 64)
+    u32 water_seen_on;
+    float planar_reach;     // water: metres from the plane within which it shows the image (none from twice that)
+    float planar_far;       // how far from the mirrored eye the view drew (0: no limit)
 };
-static_assert(sizeof(ResolveExtras) == 448);
+static_assert(sizeof(ResolveExtras) == 480);
 
 // A hair card look (render::HairCardLook, cleaned): resolve.slang's
 // hair_cards.

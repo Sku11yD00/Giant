@@ -406,6 +406,7 @@ void WaterMeshes::assemble() {
     m_indices.clear();
     m_looks.clear();
     m_seas.clear();
+    m_reflectors.clear();
     m_under_seas = 0;
     m_broken = 0;
     // Looks in the scene's order; bodies lowest first.
@@ -430,6 +431,15 @@ void WaterMeshes::assemble() {
             continue;
         }
         const bool lake = b.water.kind == world::WaterKind::lake;
+        double x0 = 0.0, z0 = 0.0, x1 = 0.0, z1 = 0.0;
+        if (lake && !b.broken && !b.indices.empty() && world::water_bounds(b.water, x0, z0, x1, z1)) {
+            render::Reflector r;
+            r.center = {0.5 * (x0 + x1), static_cast<double>(b.water.level), 0.5 * (z0 + z1)};
+            r.across = {static_cast<float>(0.5 * (x1 - x0)), 0.0f, 0.0f};
+            r.up = {0.0f, 0.0f, -static_cast<float>(0.5 * (z1 - z0))}; // (facing up)
+            r.water = true;
+            m_reflectors.push_back(r);
+        }
         for (render::WaterVertex v : b.vertices) {
             v.look = look[i];
             if (lake) v.position.y = b.water.level;

@@ -66,7 +66,8 @@ struct Extras {
     uint hair_card_looks_offset;
     uint hair_card_look_count;
     // A mirror (planar reflections, src/mirror.h): the mirrored view's light,
-    // which the reflector's own pixels show (planar_on 0: none).
+    // which the reflector's own pixels show (planar_on 0: none; 1: a
+    // mirror, shading's; 2: water's surface, the water pass's).
     uint planar;
     uint planar_on;
     float planar_fade;    // 1 near; 0 at the distance it is left out from
@@ -74,6 +75,12 @@ struct Extras {
     float3 planar_center; // its middle
     float3 planar_across; // (p - middle) . this: -1 to 1 across it
     float3 planar_up;     // and up it
+    float4 planar_box;    // what of the image was drawn, in its uv: left, top, right, bottom
+    uint planar_depth;    // the mirrored view's depth (0: nothing drawn there)
+    uint water_seen;      // two counts the water pass adds to: sea pixels, other water's
+    uint water_seen_on;
+    float planar_reach;   // water: metres from the plane within which it shows the image
+    float planar_far;     // how far from the mirrored eye the view drew (0: no limit)
 };
 
 Extras load_extras(uint descriptor, uint offset) {
@@ -191,6 +198,13 @@ Extras load_extras(uint descriptor, uint offset) {
     o.planar_center = asfloat(b.Load3(at + 400));
     o.planar_across = asfloat(b.Load3(at + 416));
     o.planar_up = asfloat(b.Load3(at + 432));
+    o.planar_box = asfloat(b.Load4(at + 448));
+    o.planar_depth = pl.w;
+    const uint4 seen = b.Load4(at + 464);
+    o.water_seen = seen.x;
+    o.water_seen_on = seen.y;
+    o.planar_reach = asfloat(seen.z);
+    o.planar_far = asfloat(seen.w);
     return o;
 }
 

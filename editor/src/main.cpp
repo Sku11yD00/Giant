@@ -739,6 +739,7 @@ int run(const Options& options) {
     std::vector<render::Decal> wet_decals;   // what went in the water, wet a while
     std::vector<render::Decal> frame_decals; // the scene's and those
     std::vector<render::LocalLight> frame_lights; // the scene's lamps and the effects' lights
+    std::vector<render::Reflector> frame_reflectors; // the scene's mirrors and the lakes' surfaces
     frame_lights.reserve(render::k_max_lights + editor::EffectsState::k_max_effect_lights);
     float render_seconds = 1.0f / 60.0f; // since the last frame (auto exposure eases over it)
     float particle_seconds = 0.0f;       // the game's since the last frame (particles move by it)
@@ -913,6 +914,12 @@ int run(const Options& options) {
         input.water_indices = water_meshes.indices();
         input.water_looks = water_meshes.looks();
         input.seas = water_meshes.seas();
+        // (The lakes' surfaces mirror the world as the scene's mirrors do.)
+        if (!water_meshes.reflectors().empty()) {
+            frame_reflectors.assign(scene_frame.reflectors.begin(), scene_frame.reflectors.end());
+            frame_reflectors.insert(frame_reflectors.end(), water_meshes.reflectors().begin(), water_meshes.reflectors().end());
+            input.reflectors = frame_reflectors;
+        }
         input.water_indices_under_seas = water_meshes.indices_under_seas();
         input.water_version = water_meshes.version();
         if (input.settings.water && input.settings.debug_view == render::DebugView::lit) {

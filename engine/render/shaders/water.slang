@@ -98,6 +98,8 @@ static const float k_foam_albedo = 0.8;
 static const float k_caustic_fade = 10.0;    // metres of depth over which caustics blur away (e-folding)
 static const float k_caustic_ripples = 3.0;  // the waves' curvature taken this many times: they stand for many finer ripples, which focus more
 static const float k_water_cone = 0.05;      // the voxel cone's width (tangent) for the mirror (trace_reflection widens it to a sixth of its distance)
+static const uint k_seen_step = 8;           // one water pixel in this many each way is counted (Renderer::water_seen)
+static const float k_planar_ray = 20.0;      // metres along the mirror direction at which the mirrored view is looked up (what a wave's lean moves the image by)
 static const float k_flow_period = 2.0;      // seconds running water carries its waves before they start again (water.h's k_water_flow_period)
 static const float k_run_rough = 4.0;        // m/s at which running water is as rough as it gets of itself (rapids roughen it more)
 static const float k_slope_most = 10.0;      // a vertex's slope: snorm16 of this (water.h's k_water_slope_most)
@@ -847,14 +849,72 @@ float4 ps_main(WaterVaryings i) : SV_Target {
     const float3 r = reflect(v, n);
     const float3 r_up = normalize(float3(r.x, max(r.y, 0.01), r.z));
     float3 mirrored = sky_on ? sample_sky(sky, r_up) : ambient_light(f, r_up);
+    // The world mirrored in its still surface (planar reflections, src/mirror.h:
+    // this water is the frame's reflector): what the mirrored view drew along
+    // the mirror direction, sharp, behind the camera and off screen too. A
+    // point down the mirror direction, mirrored in the plane, is where the
+    // frame's camera would see its reflection in still water; the image holds
+    // it there, flipped left to right. Where that view drew nothing (its sky,
+    // or past its distance: its depth says) the rest below stands; the four
+    // texels round the place are weighed by hand, those drawn alone, so no
+    // sky or background bleeds in at a thing's outline.
+    // (What the water pass sees of the water, for the choice of the frame's
+    // reflector: one pixel in k_seen_step squared counted, the seas' apart.)
+    if (have && e.water_seen_on != 0u && (pixel.x % k_seen_step) == 0 && (pixel.y % k_seen_step) == 0) {
+        uint was;
+        write_buffer(e.water_seen).InterlockedAdd(push.sea_on != 0u ? 0 : 4, 1u, was);
+    }
+    float planar = 0.0;
+    float3 planar_light = float3(0.0, 0.0, 0.0);
+    if (mirror_shows && have && e.planar_on == 2u) {
+        const float off = dot(e.planar_plane.xyz, p) + e.planar_plane.w;
+        const float3 q = p - e.planar_center;
+        const float on_plane = saturate(2.0 - abs(off) / max(e.planar_reach, 1e-3));
+        // (Nothing further from the mirrored eye than the view drew can be in it.)
+        const float3 mirrored_eye = e.planar_plane.xyz * (-2.0 * e.planar_plane.w);
+        const bool in_reach = e.planar_far <= 0.0 || length(p - mirrored_eye) < e.planar_far;
+        if (on_plane > 0.0 && in_reach && abs(dot(q, e.planar_across)) <= 1.0 && abs(dot(q, e.planar_up)) <= 1.0) {
+            const float3 along = p + r_up * k_planar_ray;
+            const float3 under = along - e.planar_plane.xyz * (2.0 * (dot(e.planar_plane.xyz, along) + e.planar_plane.w));
+            const float4 clip = to_clip(f, under);
+            if (clip.w > 1e-4) {
+                const float2 uv = clamp(float2(0.5 - 0.5 * clip.x / clip.w, 0.5 - 0.5 * clip.y / clip.w), e.planar_box.xy, e.planar_box.zw);
+                Texture2D<float4> image = read_texture(e.planar);
+                Texture2D<float> image_depth = read_texture_float(e.planar_depth);
+                uint image_w, image_h;
+                image.GetDimensions(image_w, image_h);
+                const float2 size = float2(image_w, image_h);
+                // (Texel middles; the box holds the uv half a texel inside what was drawn.)
+                const float2 at_texel = uv * size - 0.5;
+                const int2 corner = int2(floor(at_texel));
+                const float2 part = at_texel - float2(corner);
+                const int2 first = int2(floor(e.planar_box.xy * size));
+                const int2 last = int2(floor(e.planar_box.zw * size));
+                float3 sum = float3(0.0, 0.0, 0.0);
+                float drawn = 0.0;
+                for (int tap = 0; tap < 4; ++tap) {
+                    const int2 step = int2(tap & 1, tap >> 1);
+                    const int2 texel = clamp(corner + step, first, last);
+                    const float weight = (step.x != 0 ? part.x : 1.0 - part.x) * (step.y != 0 ? part.y : 1.0 - part.y);
+                    const float covered = image_depth.Load(int3(texel, 0)) > 0.0 ? weight : 0.0;
+                    sum += image.Load(int3(texel, 0)).rgb * covered;
+                    drawn += covered;
+                }
+                if (drawn > 1e-4) {
+                    planar = e.planar_fade * on_plane * drawn;
+                    planar_light = min(sum / drawn, float3(60000.0, 60000.0, 60000.0));
+                }
+            }
+        }
+    }
     int2 hit_px = int2(0, 0);
     float trust = 0.0;
-    const bool on_screen = mirror_shows && have && (e.reflect_on & 2u) != 0u && screen_ray(f, depth, p + float3(0.0, 2.0 * footprint * max(-v.y, 0.05), 0.0), r_up, hit_px, trust)
+    const bool on_screen = planar < 0.999 && mirror_shows && have && (e.reflect_on & 2u) != 0u && screen_ray(f, depth, p + float3(0.0, 2.0 * footprint * max(-v.y, 0.05), 0.0), r_up, hit_px, trust)
                            && trust > 0.0 && light.Load(int3(hit_px, 0)).a > 0.0;
     if (!on_screen) {
         trust = 0.0;
     }
-    if (mirror_shows && have && (e.reflect_on & 1u) != 0u && e.gi_on != 0u && trust < 0.99) {
+    if (planar < 0.999 && mirror_shows && have && (e.reflect_on & 1u) != 0u && e.gi_on != 0u && trust < 0.99) {
         VoxelWorld w;
         w.pool = e.voxel_pool;
         w.table = e.voxel_table;
@@ -868,6 +928,12 @@ float4 ps_main(WaterVaryings i) : SV_Target {
         const float4 cone = trace_reflection(w, write_buffer(e.gi_light), f, p, float3(0.0, 1.0, 0.0), r_up, k_water_cone);
         mirrored = cone.rgb + (1.0 - cone.a) * mirrored;
     }
+    // The mirrored view's image over both: planar of it, the rest the sky's
+    // or the cone's with the screen's over them (added below, against the
+    // mirror it was traced over).
+    const float3 traced = mirrored;
+    mirrored = lerp(mirrored, planar_light, planar);
+    trust *= 1.0 - planar;
     // The sun's glint off the waves (GGX), and the lamps'.
     // (Rain too far to make out roughens it.)
     const float alpha = 0.02 + 0.03 * saturate(look.waves) + 0.08 * rough + 0.06 * rain_here * (1.0 - rain_fine * saturate(1.0 - speed / 0.5)); // the glint's spread
@@ -905,7 +971,7 @@ float4 ps_main(WaterVaryings i) : SV_Target {
     color += max(seen - air, float3(0.0, 0.0, 0.0)) * transmitted * ((1.0 - fresnel) * (1.0 - foam) * gather);
     // The screen's reflection over the mirror's (it holds its own air, as reflect.slang's).
     if (trust > 0.0) {
-        color += (light.Load(int3(hit_px, 0)).rgb - mirrored) * (fresnel * (1.0 - foam) * through * trust);
+        color += (light.Load(int3(hit_px, 0)).rgb - traced) * (fresnel * (1.0 - foam) * through * trust);
     }
     color = min(max(color, float3(0.0, 0.0, 0.0)), float3(60000.0, 60000.0, 60000.0));
     return float4(color, 1.0);
