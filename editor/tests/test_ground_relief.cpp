@@ -144,6 +144,86 @@ GIANT_TEST("ground relief: a tile's surface is the ground's, finer, lifted, with
     GIANT_CHECK(skirted.mesh.vertices.size() == usize{row} * row + 4u * row &&
                 skirted.mesh.indices.size() == usize{32} * 32 * 6 + 4u * 32u * 12u);
     GIANT_CHECK(skirted.mesh.vertices[usize{row} * row + 1].position.y == s.mesh.vertices[1].position.y - 8.0f);
+
+    // Positions are told from whole counts: far from the origin, the same stripes.
+    ReliefInput off = in;
+    off.cell = {4000, -4000};
+    off.heights.skirt = 0.0f;
+    const TileSurface there = relief_surface(off);
+    bool as_here = there.mesh.vertices.size() == s.mesh.vertices.size();
+    for (usize i = 0; as_here && i < s.mesh.vertices.size(); ++i) {
+        as_here = std::abs(there.mesh.vertices[i].position.y - s.mesh.vertices[i].position.y) < 1e-4f;
+    }
+    GIANT_CHECK(as_here);
+}
+
+GIANT_TEST("ground relief: an image larger than any mesh reads keeps its first level of 1024 a side or less") {
+    const ReliefImage big = relief_image(image_of(4096, 2048, [](u32 x, u32) { return static_cast<u8>(x < 2048 ? 0 : 255); }));
+    GIANT_CHECK(!big.levels.empty() && big.levels[0].width == 1024 && big.levels[0].height == 512);
+    GIANT_CHECK(big.levels.back().width == 1 && big.levels.back().height == 1);
+    GIANT_CHECK(big.at(0.25, 0.5, 0.0) == 0.0f && big.at(0.75, 0.5, 0.0) == 1.0f);
+    const ReliefImage small = relief_image(image_of(1024, 1024, [](u32, u32) { return u8{255}; }));
+    GIANT_CHECK(small.levels[0].width == 1024);
+}
+
+GIANT_TEST("ground relief: none is built while flying fast or high, nor when off, and a loading screen builds whatever") {
+    Terrain t;
+    t.set_samples(8);
+    for (i32 z = -2; z <= 2; ++z) {
+        for (i32 x = -2; x <= 2; ++x) t.set({x, z}, Terrain::Heights(64, 1.0f));
+    }
+    TerrainMeshes ground(nullptr);
+    ground.finish(t);
+    GroundRelief relief(nullptr, ground);
+    relief.detail = 2;
+    relief.reach = 0;
+    const std::filesystem::path dir = std::filesystem::temp_directory_path() / "giant_ground_relief_held";
+    std::filesystem::remove_all(dir);
+    std::filesystem::create_directories(dir);
+    const texture::Image image = image_of(4, 4, [](u32 x, u32) { return static_cast<u8>(x % 2 == 0 ? 0 : 255); });
+    const std::string png = encode_png_rgba(4, 4, image.rgba);
+    std::ofstream(dir / "h.png", std::ios::binary).write(png.data(), static_cast<std::streamsize>(png.size()));
+    world::TerrainLayer rocks;
+    rocks.relief_map = (dir / "h.png").generic_string();
+    rocks.relief = 0.2f;
+    t.material.layers = {rocks};
+    // Frames until `until` (the workers are given time between them), `limit` at most.
+    const auto frames = [&](DVec3 camera, auto until, u32 limit = 1000) {
+        for (u32 i = 0; i < limit && !until(); ++i) {
+            relief.update(t, camera);
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+    };
+    // High over the ground: the image is read, nothing is built, and nothing waits.
+    const DVec3 high{10.0, 1.0 + 500.0, 10.0};
+    relief.max_height = 120.0;
+    frames(high, [&] { return relief.stats().images == 1; });
+    frames(high, [] { return false; }, 60);
+    GIANT_CHECK(relief.stats().images == 1 && relief.stats().built == 0 && relief.stats().tiles == 0 && relief.settled());
+    // A loading screen's end builds it all the same.
+    relief.finish(t, high);
+    GIANT_CHECK(relief.stats().built == 1 && relief.stats().tiles == 1);
+    // Off: the tile goes back to its own mesh and none is built; on again: built again.
+    relief.on = false;
+    relief.finish(t, {10.0, 2.0, 10.0});
+    GIANT_CHECK(relief.stats().tiles == 0 && relief.stats().built == 1 && relief.settled());
+    relief.on = true;
+    // Down on the ground and still: built.
+    frames({10.0, 2.0, 10.0}, [&] { return relief.stats().tiles == 1; });
+    GIANT_CHECK(relief.stats().tiles == 1 && relief.stats().built == 2);
+    // Fast over it (a tile a frame): the next tiles get none while it lasts.
+    relief.max_speed = 25.0;
+    double x = 10.0;
+    for (u32 i = 0; i < 40; ++i) {
+        x += 3.0; // (at 5 ms a frame: 600 m/s)
+        relief.update(t, {x, 2.0, 10.0});
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    GIANT_CHECK(relief.stats().built == 2);
+    // Stopped: the speed falls away and the tile under the camera is built.
+    frames({x, 2.0, 10.0}, [&] { return relief.stats().built == 3; });
+    GIANT_CHECK(relief.stats().built == 3);
+    std::filesystem::remove_all(dir);
 }
 
 GIANT_TEST("ground relief: tiles meet along their edges, and there is none where there is no ground") {
@@ -313,9 +393,27 @@ GIANT_TEST("ground relief: a built tile is drawn in its tile's place once the re
     GIANT_CHECK(ground.mesh({0, 0}) != own && ground.mesh({0, 0}) != render::k_no_mesh && ground.mesh({1, 0}) == other);
     const std::vector<CellCoord> changed = ground.take_changed();
     GIANT_CHECK(std::find(changed.begin(), changed.end(), CellCoord{0, 0}) != changed.end());
-    // Relief taken off: its own mesh again.
+    // The ground sculpted under it: its own mesh, which follows at once, shows until the new
+    // relief is built (stale relief would hide the brush's work for most of a second).
+    const render::MeshId with_relief = ground.mesh({0, 0});
+    t.modify({0, 0})->at(9) = 3.0f;
+    relief.update(t, camera);
+    GIANT_CHECK(ground.mesh({0, 0}) != with_relief && relief.stats().tiles == 0 && !relief.settled());
+    // Sculpted again while that one is built: what was made from the stroke before is not drawn.
+    t.modify({0, 0})->at(9) = 4.0f;
+    const u64 built = relief.stats().built;
+    for (u32 i = 0; i < 400 && relief.stats().built == built; ++i) {
+        relief.update(t, camera);
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    GIANT_CHECK(relief.stats().built == built + 1 && relief.stats().tiles == 0 && !relief.settled());
+    frames([&] { return relief.stats().tiles == 1 && relief.settled(); });
+    GIANT_CHECK(relief.stats().tiles == 1 && relief.stats().built == built + 2);
+    ground.take_changed();
+    // Relief taken off: its own mesh again (the sculpted ground's).
+    const render::MeshId lifted = ground.mesh({0, 0});
     t.material.layers[0].relief = 0.0f;
     frames([&] { return relief.stats().tiles == 0; });
-    GIANT_CHECK(ground.mesh({0, 0}) == own && ground.take_changed().size() == 1);
+    GIANT_CHECK(ground.mesh({0, 0}) != lifted && ground.mesh({0, 0}) != render::k_no_mesh && ground.take_changed().size() == 1);
     std::filesystem::remove_all(dir);
 }

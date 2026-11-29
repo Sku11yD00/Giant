@@ -955,6 +955,39 @@ void register_terrain_commands(ai::CommandRegistry& registry, EditorState& state
              return CommandResult::success(material_json(after));
          }});
 
+    // (A setting of the view, not an edit of the ground: nothing is lifted for it.)
+    const bool relief_added = registry.add(
+        {"set_terrain_relief",
+         "Settings of the ground's relief (the dense meshes near the camera that layers' relief images "
+         "push up and down; set_terrain_layers): this machine's, not saved with the world. Only what is "
+         "given changes. Returns them all.",
+         Json{{"type", "object"},
+              {"additionalProperties", false},
+              {"properties",
+               {{"on", {{"type", "boolean"}, {"description", "false: every tile draws its own mesh (no relief is built or kept)."}}},
+                {"detail",
+                 {{"type", "integer"},
+                  {"minimum", 1},
+                  {"maximum", 16},
+                  {"description",
+                   "Vertices a height sample each way (default 6: a vertex every 11 cm on 1 m samples, about "
+                   "300,000 triangles and 45 MB a tile; 4 for a weaker machine: under half both)."}}},
+                {"reach",
+                 {{"type", "integer"},
+                  {"minimum", 0},
+                  {"maximum", 2},
+                  {"description", "Tiles each way from the camera's that get relief (default 1: nine tiles; 0: its own alone)."}}}}}},
+         false,
+         [&state](const Json& args, CommandContext&) {
+             if (state.ground_relief == nullptr) return CommandResult::failure("the ground has no relief here");
+             GroundRelief& g = *state.ground_relief;
+             g.on = args.value("on", g.on);
+             g.detail = args.value("detail", g.detail);
+             g.reach = args.value("reach", g.reach);
+             return CommandResult::success(Json{{"on", g.on}, {"detail", g.detail}, {"reach", g.reach}});
+         }});
+    GIANT_ASSERT(relief_added, "terrain command could not be registered");
+
     add(registry, state,
         {"get_terrain",
          "Describes the terrain: tiles, samples per tile side and their spacing, the cells it "
@@ -997,7 +1030,10 @@ void register_terrain_commands(ai::CommandRegistry& registry, EditorState& state
              }
              if (state.ground_relief != nullptr) {
                  const GroundReliefStats s = state.ground_relief->stats();
-                 out["relief"] = {{"tiles", s.tiles},         {"building", s.building},
+                 out["relief"] = {{"on", state.ground_relief->on},
+                                  {"detail", state.ground_relief->detail},
+                                  {"reach", state.ground_relief->reach},
+                                  {"tiles", s.tiles},         {"building", s.building},
                                   {"images", s.images},       {"failed_images", s.failed},
                                   {"built", s.built},         {"triangles", s.triangles},
                                   {"last_build_ms", s.last_build_ms}};

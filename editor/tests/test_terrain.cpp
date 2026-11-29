@@ -3,6 +3,7 @@
 #include "../src/mesh_library.h"
 #include "../src/scene_render.h"
 #include "../src/terrain_brush_tool.h"
+#include "../src/ground_relief.h"
 #include "../src/terrain_meshes.h"
 #include "../src/world_streaming.h"
 
@@ -754,6 +755,20 @@ GIANT_TEST("terrain commands: a layer's relief is set, checked, read back and sa
     GIANT_CHECK(r.ok && f.state.scene.terrain.material.layers[0].relief == 0.5f &&
                 f.state.scene.terrain.material.layers[0].relief_map == image);
     GIANT_CHECK(f.run("undo").ok && f.state.scene.terrain.material.layers[0].relief == 0.25f);
+    // Its settings (this machine's): only what is given changes; out of range is refused.
+    GIANT_CHECK(!f.run("set_terrain_relief", {{"on", false}}).ok); // (no relief here: said)
+    TerrainMeshes ground(nullptr);
+    GroundRelief relief(nullptr, ground);
+    f.state.ground_relief = &relief;
+    r = f.run("set_terrain_relief", {{"detail", 4}});
+    GIANT_CHECK(r.ok && relief.detail == 4 && relief.reach == 1 && relief.on && r.value["reach"] == 1 && r.value["on"] == true);
+    r = f.run("set_terrain_relief", {{"on", false}, {"reach", 0}});
+    GIANT_CHECK(r.ok && !relief.on && relief.reach == 0 && relief.detail == 4);
+    GIANT_CHECK(!f.run("set_terrain_relief", {{"detail", 0}}).ok && !f.run("set_terrain_relief", {{"reach", 3}}).ok);
+    GIANT_CHECK(!f.run("set_terrain_relief", {{"detail", 17}}).ok && relief.detail == 4);
+    const Json told = f.run("get_terrain").value["relief"];
+    GIANT_CHECK(told["on"] == false && told["detail"] == 4 && told["reach"] == 0);
+    f.state.ground_relief = nullptr;
     std::filesystem::remove_all(dir, e);
 }
 

@@ -10,7 +10,8 @@
 // worker thread (AGENTS.md rule 9: nothing here stalls a frame), `detail`
 // vertices to a height sample, and drawn in place of the tile's own mesh
 // (TerrainMeshes::draw_instead) once the renderer can draw them; a tile
-// out of reach and `keep` metres off goes back to its own. A tile comes into
+// out of reach and `keep` metres off goes back to its own, and so does one
+// whose ground or paint changed, until it is built again. A tile comes into
 // reach a whole tile away (64 m), where its relief is a pixel or two, so
 // the change is not seen; one built late (after flying in fast) changes
 // where it stands.
@@ -26,6 +27,7 @@
 #include "giant/render/renderer.h"
 #include "giant/world/terrain.h"
 
+#include <chrono>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -46,7 +48,10 @@ struct ReliefImage {
         u32 height = 0;
         std::vector<float> heights; // rows top to bottom (v from 0)
     };
-    std::vector<Level> levels; // the first: the image itself
+    // The first: the image itself, or its first level of at most k_max_side a side (1024 texels
+    // a repeat are finer than the mesh by far at any tiling worth its relief).
+    std::vector<Level> levels;
+    static constexpr u32 k_max_side = 1024;
     // At (u, v), which wrap, between the texels of the finest level whose
     // texels are at least `span` of a repeat wide (0: the image itself).
     // 0.5 (level) when there is no image.
@@ -115,7 +120,7 @@ public:
     GroundReliefStats stats() const;
 
     // Vertices a height sample each way: 6 is a vertex every 11 cm on 1 m samples, about
-    // 300,000 triangles and 40 MB of memory a tile (0.6 s of one worker to build); 8 is 8 cm
+    // 300,000 triangles and 45 MB of memory a tile (0.6 s of one worker to build); 8 is 8 cm
     // finer for nearly twice both.
     u32 detail = 6;
     i32 reach = 1; // tiles each way from the camera's that get relief
@@ -123,6 +128,12 @@ public:
     // within this many metres of it, so stepping back and forth over a tile's edge builds nothing.
     double keep = world::k_cell_size + 16.0;
     u32 builds = 1; // at once (a loading screen: more)
+    bool on = true; // off: every tile draws its own mesh
+    // No relief is built while the camera moves faster than this over the ground (metres a
+    // second, smoothed over a quarter second) or is higher than this above it: what is flown
+    // over is not looked at closely, and each tile built costs its voxels and shadows too.
+    double max_speed = 25.0;
+    double max_height = 120.0;
     float skirt_depth = 0.0f; // as TerrainMeshes::skirt_depth
 
 private:
@@ -140,7 +151,7 @@ private:
     struct Result {
         world::CellCoord cell;
         u64 key = 0;
-        geometry::ClusterMesh mesh;
+        std::shared_ptr<render::PreparedMesh> mesh; // (none without a renderer)
         u32 triangles = 0;
         float ms = 0.0f;
     };
@@ -153,7 +164,7 @@ private:
     void start(const world::Terrain& terrain, world::CellCoord cell, Tile& tile, u64 key);
     void drop(world::CellCoord cell, Tile& tile);
     void commit(world::CellCoord cell, Tile& tile); // its pending mesh takes the tile's place
-    void take_results();
+    void take_results(const world::Terrain& terrain);
 
     render::Renderer* m_renderer;
     TerrainMeshes& m_ground;
@@ -165,6 +176,11 @@ private:
     u64 m_built = 0;
     float m_last_build_ms = 0.0f;
     bool m_settled = true;
+    bool m_finishing = false; // finish(): whatever the camera's speed
+    bool m_seen = false;
+    DVec3 m_last_camera{};
+    std::chrono::steady_clock::time_point m_last_time{};
+    double m_speed = 0.0;
 
     std::mutex m_mutex; // protects m_done and m_read
     std::vector<Result> m_done;

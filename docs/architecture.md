@@ -1197,15 +1197,28 @@ cut into tiles, one per world cell, kept in `Scene::terrain`:
   meets one without behind the skirts. Normals stay the smooth ground's:
   the layers' normal maps shade the stones as before, and the mesh gives
   their outline, their shadows and their parallax (relief shaded twice
-  would be too strong). A build is `build_clusters` on one of four
-  workers (0.6 s a tile here; one at a time in play, four behind a
+  would be too strong). A build is `build_clusters` and
+  `Renderer::prepare_mesh` (the clusters packed and the mesh's tables
+  made: all that handing a mesh to the renderer costs but the
+  bookkeeping, which `add_mesh(prepared)` does in the frame) on one of
+  four workers (0.6 s a tile here; one at a time in play, four behind a
   loading screen, which waits for them), handed to the renderer one a
   frame and drawn in the tile's place (`TerrainMeshes::draw_instead`)
   once it can draw, so nothing blinks. A tile comes into reach a whole
   tile away (64 m), where 0.2 m of relief is a pixel or two; one built
   late (after fast travel) changes where it stands. A tile out of reach
   keeps its relief while the camera is within 80 m of it (`keep`) and is
-  dropped at once when what it was made from changes. Each tile is keyed
+  dropped at once when what it was made from changes; one in reach whose
+  ground or paint changed draws its own mesh (which follows a brush at
+  once) until its relief is built again, and a build made from what has
+  changed since is thrown away. None is built while the camera moves
+  faster than 25 m/s over the ground or is more than 120 m above it
+  (`max_speed`, `max_height`: ground flown over is not looked at
+  closely, and every tile built costs its voxels and shadows again); a
+  loading screen builds whatever. `set_terrain_relief` turns it off or
+  sets `detail` and `reach` (a machine's settings, not the world's). A
+  relief image keeps its levels of 1024 texels a side and less (finer
+  than the mesh at any tiling worth its relief). Each tile is keyed
   by the versions of its heights and its neighbours', its paint and the
   layers' relief settings, so nothing is hashed or copied in a frame
   that builds nothing. Cost: the triangles are streamed and culled as

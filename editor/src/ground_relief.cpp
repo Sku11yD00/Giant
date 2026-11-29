@@ -1,5 +1,6 @@
 #include "ground_relief.h"
 
+#include "giant/core/log.h"
 #include "giant/core/text.h"
 #include "giant/texture/texture.h"
 
@@ -11,12 +12,11 @@
 #include <fstream>
 #include <iterator>
 #include <limits>
+#include <optional>
 
 namespace giant::editor {
 
 namespace {
-
-constexpr float k_nan = std::numeric_limits<float>::quiet_NaN();
 
 u64 mix(u64 h, u64 v) {
     h ^= v + 0x9E3779B97F4A7C15ull + (h << 6) + (h >> 2);
@@ -103,6 +103,13 @@ ReliefImage relief_image(const texture::Image& image) {
         }
         out.levels.push_back(std::move(half));
     }
+    // Levels finer than any mesh here reads are let go (a 4096 image's own would be 64 MB).
+    usize first = 0;
+    while (first + 1 < out.levels.size() &&
+           (out.levels[first].width > ReliefImage::k_max_side || out.levels[first].height > ReliefImage::k_max_side)) {
+        ++first;
+    }
+    out.levels.erase(out.levels.begin(), out.levels.begin() + static_cast<std::ptrdiff_t>(first));
     return out;
 }
 
@@ -226,8 +233,9 @@ TileSurface relief_surface(const ReliefInput& in) {
         const float x = static_cast<float>(qi * d + a) * step;
         const float z = static_cast<float>(qj * d + b) * step;
         const float slope = std::acos(std::clamp(normal.y, 0.0f, 1.0f)) * 57.29578f;
-        const float lift = relief_at(in, static_cast<double>(qi) * in.heights.spacing + static_cast<double>(a) * step,
-                                     static_cast<double>(qj) * in.heights.spacing + static_cast<double>(b) * step, y, slope);
+        // (In doubles from whole counts, so two tiles' shared edge reads the images at the same place.)
+        const float lift = relief_at(in, static_cast<double>(qi * d + a) * in.heights.spacing / d,
+                                     static_cast<double>(qj * d + b) * in.heights.spacing / d, y, slope);
         out.mesh.vertices[v].position = {x, y + lift, z};
         out.mesh.vertices[v].normal = normal;
         const u32 I = qi * d + a;
@@ -353,7 +361,10 @@ void GroundRelief::start(const world::Terrain& terrain, world::CellCoord cell, T
     ReliefInput in;
     in.cell = cell;
     in.heights = tile_heights(terrain, cell);
-    in.heights.skirt = skirt_depth;
+    // (Its skirt only hides where it meets a tile without relief, or a coarser cut of one with.)
+    float lifts = 0.5f;
+    for (const world::TerrainLayer& l : m_layers) lifts += has_relief(l) ? l.relief : 0.0f;
+    in.heights.skirt = std::min(skirt_depth, lifts);
     in.detail = detail;
     for (const world::TerrainLayer& l : m_layers) {
         ReliefInput::Layer layer;
@@ -391,14 +402,16 @@ void GroundRelief::start(const world::Terrain& terrain, world::CellCoord cell, T
         r.key = key;
         r.triangles = static_cast<u32>(surface.mesh.indices.size() / 3);
         // (The ground does not grow: terrain_meshes.cpp.)
-        r.mesh = geometry::build_clusters(surface.mesh, surface.edge, geometry::Growing{false, {}});
+        geometry::ClusterMesh mesh = geometry::build_clusters(surface.mesh, surface.edge, geometry::Growing{false, {}});
+        // (And what handing it to the renderer would cost a frame: its clusters packed, its tables.)
+        if (m_renderer != nullptr) r.mesh = render::Renderer::prepare_mesh(std::move(mesh));
         r.ms = std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - began).count();
         const std::lock_guard lock(m_mutex);
         m_done.push_back(std::move(r));
     });
 }
 
-void GroundRelief::take_results() {
+void GroundRelief::take_results(const world::Terrain& terrain) {
     std::vector<Result> done;
     std::vector<std::pair<std::string, std::shared_ptr<const ReliefImage>>> read;
     {
@@ -423,6 +436,7 @@ void GroundRelief::take_results() {
         if (found == m_tiles.end()) continue; // let go while it was built
         Tile& tile = found->second;
         if (tile.wanted == r.key) tile.wanted = 0;
+        if (r.key != key_of(terrain, r.cell)) continue; // made from what has changed since: built again
         if (m_renderer == nullptr) {
             tile.key = r.key;
             tile.triangles = r.triangles;
@@ -438,13 +452,13 @@ void GroundRelief::take_results() {
 }
 
 void GroundRelief::update(const world::Terrain& terrain, const DVec3& camera) {
-    take_results();
     // The layers: any change to what relief is made from builds every tile again.
     const std::vector<world::TerrainLayer>& layers = terrain.material.layers;
     if (layers != m_layers) {
         m_layers = layers;
         m_layers_key = layers_key(layers);
     }
+    take_results(terrain);
     bool wanted = false;
     bool reading = false;
     for (const world::TerrainLayer& l : m_layers) {
@@ -455,6 +469,7 @@ void GroundRelief::update(const world::Terrain& terrain, const DVec3& camera) {
                 auto image = std::make_shared<ReliefImage>();
                 std::string error;
                 const bool ok = load_relief_image(path, *image, error);
+                if (!ok) log_warning("editor", "relief image " + path + ": " + error + "; no relief from it");
                 const std::lock_guard lock(m_mutex);
                 m_read.emplace_back(path, ok ? std::move(image) : nullptr);
             });
@@ -462,6 +477,7 @@ void GroundRelief::update(const world::Terrain& terrain, const DVec3& camera) {
         if (!entry->second.done) reading = true;
         if (entry->second.done && entry->second.image) wanted = true;
     }
+    wanted = wanted && on;
     // Images no layer names any more are let go (one named again is read again: a file changed).
     for (auto it = m_images.begin(); it != m_images.end();) {
         const bool named = std::any_of(m_layers.begin(), m_layers.end(), [&](const world::TerrainLayer& l) {
@@ -483,15 +499,25 @@ void GroundRelief::update(const world::Terrain& terrain, const DVec3& camera) {
         // (One kept beyond reach is not built again: once what it was made from has changed,
         // it goes back too.)
         const bool stale = !in_reach && it->second.key != 0 && it->second.key != key_of(terrain, c);
-        if ((far_off || stale || !wanted || terrain.find(c) == nullptr) && it->second.wanted == 0) {
+        if ((far_off || stale || !wanted || !on || terrain.find(c) == nullptr) && it->second.wanted == 0) {
             drop(c, it->second);
             it = m_tiles.erase(it);
         } else {
             ++it;
         }
     }
+    // Flying over, or through fast: relief would be built for ground that is not looked at closely.
+    const auto now = std::chrono::steady_clock::now();
+    const double seconds = std::chrono::duration<double>(now - m_last_time).count();
+    const double moved = std::hypot(camera.x - m_last_camera.x, camera.z - m_last_camera.z);
+    if (m_seen && seconds > 1e-4) m_speed += (moved / seconds - m_speed) * std::min(seconds * 4.0, 1.0);
+    m_last_time = now;
+    m_last_camera = camera;
+    m_seen = true;
+    const std::optional<double> under = terrain.height_at(camera.x, camera.z);
+    const bool held = on && !m_finishing && (m_speed > max_speed || (under && camera.y - *under > max_height));
     bool settled = !reading;
-    if (wanted && !reading) {
+    if (wanted && !reading && !held) {
         // Nearest first: the camera's tile, then the ring.
         std::vector<world::CellCoord> cells;
         for (i32 dz = -reach; dz <= reach; ++dz) {
@@ -508,9 +534,15 @@ void GroundRelief::update(const world::Terrain& terrain, const DVec3& camera) {
             if (terrain.find(c) == nullptr || !m_ground.drawn(c)) continue;
             Tile& tile = m_tiles[c];
             const u64 key = key_of(terrain, c);
+            // Made from what has changed (the ground sculpted, painted): the tile's own mesh, which
+            // follows at once, shows until the new relief is there.
+            if (tile.key != 0 && tile.key != key) drop(c, tile);
+            if (tile.pending_key != 0 && tile.pending_key != key) drop(c, tile);
             const bool current = tile.key == key || tile.pending_key == key || tile.wanted == key || tile.failed == key;
             if (!current && tile.wanted == 0 && m_in_flight < std::max<u32>(builds, 1)) start(terrain, c, tile, key);
-            if (tile.key != key && tile.failed != key) settled = false;
+            // (One handed to the renderer waits on its streaming alone: a loading screen leaves that
+            // to its own wait for the GPU.)
+            if (tile.key != key && tile.failed != key && tile.pending_key != key) settled = false;
         }
     }
     // Meshes the renderer can draw now take their tiles' place.
@@ -534,6 +566,7 @@ void GroundRelief::commit(world::CellCoord cell, Tile& tile) {
 void GroundRelief::finish(const world::Terrain& terrain, const DVec3& camera) {
     const u32 kept = builds;
     builds = std::numeric_limits<u32>::max();
+    m_finishing = true;
     for (;;) {
         update(terrain, camera);
         // Not drawable yet: with no frames to stream them in, swapped in now (as TerrainMeshes::finish).
@@ -552,6 +585,7 @@ void GroundRelief::finish(const world::Terrain& terrain, const DVec3& camera) {
         m_jobs.wait(m_work);
     }
     builds = kept;
+    m_finishing = false;
 }
 
 } // namespace giant::editor

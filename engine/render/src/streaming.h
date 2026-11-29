@@ -129,6 +129,22 @@ public:
     // shows only its groups from a floor depth up, plus its terminal ones:
     // the rest count as not loaded for culling, so the pose pass need not
     // move detail no view draws. See aim_floor.
+    // A mesh's geometry laid out for the pool, and its group structure:
+    // the same for every copy of it.
+    struct Layout {
+        std::vector<u8> blob;          // every group's geometry, back to back
+        std::vector<u64> blob_offsets; // per group, plus the end: bytes into blob
+        geometry::GroupLinks links;
+        std::vector<u32> depth;
+        std::vector<u8> root;
+        u32 coarsest = 0; // the deepest group's depth
+    };
+    // The layout alone, filling `clusters`' places in it: reads nothing of
+    // a streamer's, so any thread may make one (a big mesh's is
+    // milliseconds of packing). None where add refuses the mesh.
+    static std::shared_ptr<const Layout> lay_out(const geometry::ClusterMesh& data, std::vector<gpu::Cluster>& clusters);
+    // The mesh, from a layout made already: no more than its tables.
+    bool add(u32 mesh, std::shared_ptr<const Layout> lay, bool posed = false);
     bool add(u32 mesh, const geometry::ClusterMesh& data, std::vector<gpu::Cluster>& clusters, bool posed = false);
     // Another mesh streaming the same geometry as `of` (a posed copy: a
     // character drawn in its own pose), sharing its laid-out geometry; its
@@ -189,16 +205,6 @@ public:
     const StreamingStats& stats() const { return m_stats; }
 
 private:
-    // A mesh's geometry laid out for the pool, and its group structure:
-    // the same for every copy of it.
-    struct Layout {
-        std::vector<u8> blob;          // every group's geometry, back to back
-        std::vector<u64> blob_offsets; // per group, plus the end: bytes into blob
-        geometry::GroupLinks links;
-        std::vector<u32> depth;
-        std::vector<u8> root;
-        u32 coarsest = 0; // the deepest group's depth
-    };
     struct MeshState {
         bool live = false;
         bool roots_loaded = false;
