@@ -217,8 +217,10 @@ def main() -> int:
                 shots[0] += 1
             if frame["overflow"] or frame["voxels"]["overflow"] or frame["decal_overflow"] or frame["light_overflow"]:
                 overflow.append(stop)
-            # (Less the particles' two passes, which run while anything is alive.)
-            got = (frame["draws"], frame["post_draws"] - (2 if frame["particles"]["drawn"] else 0))
+            # (Less the particles' two passes, which run while anything is alive, and a
+            # mirror's or water's mirrored view, drawn while one shows: two more draws.)
+            got = (frame["draws"] - (2 if frame["planar_reflection"] else 0),
+                   frame["post_draws"] - (2 if frame["particles"]["drawn"] else 0))
             if draws is None:
                 draws = got
             elif got != draws:

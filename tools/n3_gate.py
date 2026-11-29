@@ -356,7 +356,9 @@ def main() -> int:
                 overflow.append(stop)
             # (Less the particles' two passes: they run while anything is alive,
             # as the storm's splashes and leaves come and go.)
-            got = (frame["draws"], frame["post_draws"] - (2 if frame["particles"]["drawn"] else 0))
+            # (Less a mirror's or water's mirrored view, drawn while one shows: two more.)
+            got = (frame["draws"] - (2 if frame["planar_reflection"] else 0),
+                   frame["post_draws"] - (2 if frame["particles"]["drawn"] else 0))
             if draws is None:
                 draws = got
             elif got != draws:
