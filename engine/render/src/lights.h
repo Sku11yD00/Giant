@@ -16,9 +16,15 @@
 // as much as they all did (a spot as the point light sending as much
 // light down its cone). Lamps are grouped by distance alone, in view or not, so turning
 // the view never changes a group. A far town's thousand lamps so take a
-// few dozen lights, not hundreds in each of its clusters; merged lamps
-// cast no shadows (a casting lamp that far sharing its cell loses its
-// shadow; one alone in its cell keeps it).
+// few dozen lights, not hundreds in each of its clusters. A group whose
+// lamps are packed together (none further from their middle than
+// k_light_merge_shadow_spread of the smallest's range), large enough to
+// see (its reach at least k_light_merge_shadow_size of its distance) and
+// with a lamp that casts shadows casts one shadow, from its middle (where
+// the group's light is then put: the plain mean of its lamps' places, which
+// does not move as one of them flickers); a group spread wider casts none
+// (a casting lamp in it loses its shadow that far away; one alone in its
+// cell keeps its own).
 #pragma once
 
 #include "giant/core/math.h"
@@ -40,11 +46,18 @@ inline constexpr float k_light_near = 0.5f;  // metres: slice 0 reaches from the
 inline constexpr float k_light_far = 4096.0f; // metres: lights wholly further are left out
 inline constexpr float k_light_merge_distance = 256.0f; // metres: lamps further may merge
 inline constexpr float k_light_merge_angle = 1.0f / 32.0f; // a merge cell across, per metre away
+inline constexpr float k_light_merge_shadow_spread = 0.15f; // (of the smallest range: packed lamps cast one shadow)
+inline constexpr float k_light_merge_shadow_size = 1.0f / 128.0f; // (reach over distance: smaller groups cast none)
 inline constexpr u32 k_merged_light = ~0u; // LightBins::sources of a merged light
 
 struct LightBins {
     std::vector<gpu::Light> lights; // those shaded, nearest first
     std::vector<u32> sources;       // each one's index in the frame's lights (k_merged_light: merged)
+    // The merged ones as lamps (one that casts shadows for its group has a shadow_id, made of
+    // its lamps' smallest, and a shadow_near past its lamps), and each light's index among
+    // them (k_merged_light: not merged).
+    std::vector<LocalLight> merged_lamps;
+    std::vector<u32> merged_at;
     std::vector<u32> clusters;      // per cluster: first entry, count
     std::vector<u32> entries;       // light indices, cluster by cluster
     bool overflow = false;          // a limit was reached: some lights were left out somewhere

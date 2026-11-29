@@ -52,16 +52,18 @@ LocalLight load_light(ByteAddressBuffer b, uint at) {
 }
 
 // Shadows (src/local_shadows.h): a spot's one tile, a point light's six
-// (+x, -x, +y, -y, +z, -z), 256 x 256 depths each (near / distance along
-// the face's axis, larger nearer; 0 nothing).
-static const uint k_light_shadow_size = 256;
+// (+x, -x, +y, -y, +z, -z), 256 x 256 depths each for a light near the
+// camera and 128 x 128 for one far from it (near / distance along the
+// face's axis, larger nearer; 0 nothing). A light's faces follow one
+// another in the atlas from its first quarter tile (128 x 128 words).
+static const uint k_light_shadow_quarter = 128 * 128;
 static const uint k_light_shadow_bytes = 32; // gpu::LightShadow
 
 // One depth tap: 1 if `receiver` is as near as what the tile holds there.
-float light_shadow_tap(ByteAddressBuffer atlas, uint tile, int2 texel, float receiver) {
-    const uint2 t = uint2(clamp(texel, int2(0, 0), int2(k_light_shadow_size - 1, k_light_shadow_size - 1)));
-    const float stored = asfloat(atlas.Load((tile * k_light_shadow_size * k_light_shadow_size +
-                                             t.y * k_light_shadow_size + t.x) * 4));
+// (`first`: the face's first word; `size`: texels across it.)
+float light_shadow_tap(ByteAddressBuffer atlas, uint first, uint size, int2 texel, float receiver) {
+    const uint2 t = uint2(clamp(texel, int2(0, 0), int2(size - 1, size - 1)));
+    const float stored = asfloat(atlas.Load((first + t.y * size + t.x) * 4));
     return stored <= receiver * 1.0005 ? 1.0 : 0.0;
 }
 
@@ -72,7 +74,8 @@ float light_shadow_tap(ByteAddressBuffer atlas, uint tile, int2 texel, float rec
 // tile). `push`: moved along `push_n` by that many texels first (off the
 // surface: no acne; or into it).
 struct LightTexel {
-    uint tile;
+    uint first; // the face's first word in the atlas
+    uint size;  // texels across it
     float2 p;
     float receiver;
     float near_dist;
@@ -82,7 +85,8 @@ struct LightTexel {
 
 bool light_texel(LocalLights ls, ByteAddressBuffer b, LocalLight light, float3 d, float3 push_n, float push,
                  out LightTexel o) {
-    o.tile = 0u;
+    o.first = 0u;
+    o.size = 1u;
     o.p = float2(0.0, 0.0);
     o.receiver = 0.0;
     o.along = 0.0;
@@ -90,6 +94,7 @@ bool light_texel(LocalLights ls, ByteAddressBuffer b, LocalLight light, float3 d
     const uint at = ls.shadows + (light.shadow - 1u) * k_light_shadow_bytes;
     const float4 a = asfloat(b.Load4(at));
     const float3 spot_right = asfloat(b.Load3(at + 16));
+    const uint size = clamp(b.Load(at + 28), 1u, 256u);
     const float near_dist = a.x;
     o.near_dist = near_dist;
     const uint tile = asuint(a.y);
@@ -122,7 +127,7 @@ bool light_texel(LocalLights ls, ByteAddressBuffer b, LocalLight light, float3 d
     if (along <= near_dist) {
         return false;
     }
-    const float texel = 2.0 * tan_half * along / float(k_light_shadow_size);
+    const float texel = 2.0 * tan_half * along / float(size);
     o.along = along;
     o.texel = texel;
     d += push_n * (push * texel);
@@ -136,8 +141,9 @@ bool light_texel(LocalLights ls, ByteAddressBuffer b, LocalLight light, float3 d
     if (abs(x) > 1.0 || abs(y) > 1.0) {
         return false; // outside the tile (a spot's cone ends before)
     }
-    o.tile = tile + face;
-    o.p = float2(0.5 + 0.5 * x, 0.5 - 0.5 * y) * float(k_light_shadow_size) - 0.5;
+    o.first = tile * k_light_shadow_quarter + face * size * size;
+    o.size = size;
+    o.p = float2(0.5 + 0.5 * x, 0.5 - 0.5 * y) * float(size) - 0.5;
     o.receiver = near_dist / along;
     return true;
 }
@@ -153,10 +159,10 @@ float light_shadow(LocalLights ls, ByteAddressBuffer b, LocalLight light, float3
     const int2 i = int2(floor(t.p));
     const float2 w = t.p - floor(t.p);
     ByteAddressBuffer atlas = read_buffer(ls.atlas);
-    const float s00 = light_shadow_tap(atlas, t.tile, i, t.receiver);
-    const float s10 = light_shadow_tap(atlas, t.tile, i + int2(1, 0), t.receiver);
-    const float s01 = light_shadow_tap(atlas, t.tile, i + int2(0, 1), t.receiver);
-    const float s11 = light_shadow_tap(atlas, t.tile, i + int2(1, 1), t.receiver);
+    const float s00 = light_shadow_tap(atlas, t.first, t.size, i, t.receiver);
+    const float s10 = light_shadow_tap(atlas, t.first, t.size, i + int2(1, 0), t.receiver);
+    const float s01 = light_shadow_tap(atlas, t.first, t.size, i + int2(0, 1), t.receiver);
+    const float s11 = light_shadow_tap(atlas, t.first, t.size, i + int2(1, 1), t.receiver);
     return lerp(lerp(s00, s10, w.x), lerp(s01, s11, w.x), w.y);
 }
 
@@ -185,9 +191,8 @@ float light_thickness(LocalLights ls, ByteAddressBuffer b, LocalLight light, flo
     float through[4];
     [unroll] for (uint k = 0; k < 4; ++k) {
         const int2 q = clamp(i + int2(k & 1u, k >> 1u), int2(0, 0),
-                             int2(k_light_shadow_size - 1, k_light_shadow_size - 1));
-        const float stored = asfloat(atlas.Load((t.tile * k_light_shadow_size * k_light_shadow_size +
-                                                 uint(q.y) * k_light_shadow_size + uint(q.x)) * 4));
+                             int2(t.size - 1, t.size - 1));
+        const float stored = asfloat(atlas.Load((t.first + uint(q.y) * t.size + uint(q.x)) * 4));
         const float raw = (along - t.near_dist / max(stored, 1e-20)) * to_ray + slant;
         if (stored <= 0.0 || raw < -2.0 * t.texel) {
             return -1.0;

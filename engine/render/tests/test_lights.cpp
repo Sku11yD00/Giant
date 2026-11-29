@@ -281,6 +281,81 @@ GIANT_TEST("lights: a spot's bounding sphere holds its cone") {
     }
 }
 
+GIANT_TEST("lights: far lamps packed together cast one shadow from their centre; spread wider, none") {
+    const Camera cam;
+    // A chandelier 600 m off (16 m cells there): six bulbs 0.5 m from its middle, reaching 6 m,
+    // one of them casting. And two lamps 5 m apart reaching 4 m: too spread for one shadow.
+    std::vector<LocalLight> lights;
+    for (int k = 0; k < 6; ++k) {
+        const double a = 1.0471975512 * k;
+        LocalLight l = point_at({4.0 + 0.5 * std::cos(a), 3.0, -604.0 + 0.5 * std::sin(a)}, 6.0f);
+        l.shadow_near = 0.2f;
+        if (k == 2) l.shadow_id = 77;
+        lights.push_back(l);
+    }
+    for (const double x : {-40.0, -35.0}) {
+        LocalLight l = point_at({x, 3.0, -604.0}, 4.0f);
+        l.shadow_id = x < -37.0 ? 5u : 6u;
+        lights.push_back(l);
+    }
+    LightBins bins;
+    cam.bin(lights, bins);
+    GIANT_CHECK(bins.merged == 2 && bins.lights.size() == 2 && bins.lamps == 8);
+    GIANT_CHECK(bins.merged_at.size() == 2 && bins.merged_lamps.size() == 2);
+    u32 id = 0;
+    for (u32 i = 0; i < bins.lights.size(); ++i) {
+        GIANT_CHECK(bins.sources[i] == k_merged_light && bins.merged_at[i] < bins.merged_lamps.size());
+        const LocalLight& m = bins.merged_lamps[bins.merged_at[i]];
+        if (m.position.x > 0.0) {
+            // The chandelier: from its middle, clear of its own bulbs, within its reach.
+            GIANT_CHECK(m.shadow_id != 0 && (m.shadow_id & 0x80000000u) != 0);
+            GIANT_CHECK(std::fabs(m.position.x - 4.0) < 1e-3 && std::fabs(m.position.z + 604.0) < 1e-3);
+            GIANT_CHECK(m.shadow_near >= 0.7f && m.shadow_near <= 1.0f && m.shadow_near < m.range * 0.5f);
+            GIANT_CHECK(m.range >= 6.5f - 1e-3f && m.range < 6.6f);
+            id = m.shadow_id;
+        } else {
+            GIANT_CHECK(m.shadow_id == 0);
+        }
+    }
+    GIANT_CHECK(id != 0);
+    // The same id from a step aside or with the view turned (its tiles are kept); none once no
+    // bulb casts.
+    View v;
+    v.position = {3.0, 1.0, 2.0};
+    const Camera aside(v);
+    LightBins again;
+    aside.bin(lights, again);
+    bool same = false;
+    for (const LocalLight& m : again.merged_lamps) same = same || m.shadow_id == id;
+    GIANT_CHECK(same);
+    // A bulb flickering moves nothing of the shadow (it is not drawn again for that).
+    const auto chandelier = [](const LightBins& b) {
+        for (const LocalLight& m : b.merged_lamps)
+            if (m.shadow_id != 0) return m;
+        return LocalLight{};
+    };
+    const LocalLight before = chandelier(bins);
+    lights[4].intensity *= 3.0f;
+    cam.bin(lights, again);
+    const LocalLight after = chandelier(again);
+    GIANT_CHECK(after.shadow_id == id && after.position == before.position && after.range == before.range &&
+                after.shadow_near == before.shadow_near && after.intensity > before.intensity);
+    // Too small to see from 2 km: no shadow.
+    View distant;
+    distant.position = {0.0, 0.0, 1400.0};
+    Camera(distant).bin(lights, again);
+    GIANT_CHECK(again.merged >= 1);
+    for (const LocalLight& m : again.merged_lamps) GIANT_CHECK(m.shadow_id == 0);
+    lights[2].shadow_id = 0;
+    cam.bin(lights, again);
+    for (const LocalLight& m : again.merged_lamps) GIANT_CHECK(m.shadow_id == 0);
+    // Not merged: no merged lamps are left from the frame before.
+    lights.resize(1);
+    lights[0].position = {0.0, 0.0, -20.0};
+    cam.bin(lights, again);
+    GIANT_CHECK(again.merged_lamps.empty() && again.merged_at.size() == 1 && again.merged_at[0] == k_merged_light);
+}
+
 GIANT_TEST("lights: far lamps merge by cell, keeping their light; near, big or lone ones stay themselves") {
     const Camera cam;
     std::vector<LocalLight> lights;
@@ -289,7 +364,7 @@ GIANT_TEST("lights: far lamps merge by cell, keeping their light; near, big or l
         for (int z = 0; z < 30; ++z) {
             LocalLight l = point_at({-150.0 + 10.0 * x, -5.0, -1500.0 - 10.0 * z}, 6.0f);
             l.intensity = 3.0f;
-            l.shadow_id = 1 + u32(x * 30 + z); // (merged: no shadows)
+            l.shadow_id = 1 + u32(x * 30 + z); // (merged, spread wider than they reach: no shadows)
             lights.push_back(l);
         }
     }

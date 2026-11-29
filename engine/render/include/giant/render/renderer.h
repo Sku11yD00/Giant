@@ -702,6 +702,13 @@ struct RenderSettings {
     // a face not drawn yet lets its light through).
     bool local_shadows = true;
     u32 local_shadow_faces_per_frame = 24;
+    // A lamp far enough that a texel of a small shadow tile (128 x 128, a
+    // quarter of a large one's room), on what it lights half its range
+    // away, covers no more than this many pixels takes small tiles: the
+    // same room then holds four times the lamps. 1: about 7 of its ranges
+    // away at 1080 lines and 60 degrees. 0: never (large tiles for all);
+    // up to 4: sooner, coarser.
+    float local_shadow_small_texels = 1.0f;
     // The physical sky (with FrameInput::sky on): the air's light scattered
     // many times (a brighter, deeper sky, and the glow after sunset), the
     // clear air between the camera and what it sees (far hills fade blue
@@ -1111,7 +1118,9 @@ struct RenderStats {
     u32 local_shadow_drawn = 0;   // shadow tile faces drawn this frame
     u32 local_shadow_culls = 0;   // GPU cullings they took (one per light: its faces share it)
     u32 local_shadow_waiting = 0; // faces of shadowed lights not drawn yet, or to draw again
-    u32 local_shadow_tiles = 0;   // tiles in use (of RendererDesc::local_shadow_tiles)
+    u32 local_shadow_tiles = 0;   // tiles in use (of RendererDesc::local_shadow_tiles; quarters rounded up)
+    u32 local_shadow_small = 0;   // of the lights shaded with shadows, those on small tiles
+    u32 local_shadow_no_room = 0; // lights that cast but found no tiles this frame (the furthest)
     u32 gi_lamps = 0;             // lamps lighting the voxel bricks lit this frame (global illumination)
     u32 water_triangles = 0;      // water triangles drawn (in view or not: the GPU clips them)
     bool water_overflow = false;  // past k_max_water_vertices or _triangles: some left out
@@ -1154,8 +1163,9 @@ struct RendererDesc {
     // 64 MiB), made on the first frame with shadows.
     u32 shadow_pages = 1024;
     // Local lights' shadow tiles of 256 x 256 depths (256 KiB each; the
-    // default is 48 MiB): a spot light takes one, a point light six. Made
-    // on the first frame with a shadowed light.
+    // default is 48 MiB): a spot light takes one, a point light six; one
+    // far from the camera (6 of its ranges) a quarter of that. Made on the
+    // first frame with a shadowed light.
     u32 local_shadow_tiles = 192;
 };
 
@@ -1543,7 +1553,7 @@ private:
     std::unique_ptr<DecalBins> m_decal_bins; // this frame's, reused
     std::unique_ptr<LightBins> m_light_bins; // this frame's, reused
     std::unique_ptr<LocalShadows> m_local_shadows;
-    rhi::BufferHandle m_local_atlas; // u32 depths, tile after tile of 256 x 256 (made when first wanted)
+    rhi::BufferHandle m_local_atlas; // u32 depths, quarter tile after quarter tile of 128 x 128 (a large face four in a row: 256 x 256; made when first wanted)
     bool m_local_atlas_failed = false;
     bool m_local_planned = false; // this frame
     bool m_local_were_on = false;
@@ -1660,6 +1670,7 @@ private:
     rhi::TextureHandle m_color;   // shaded image before anti-aliasing (rgba8_srgb)
     rhi::TextureHandle m_super;   // supersampling: the finished frame before it is averaged down (rgba8_srgb; else invalid)
     float m_super_scale = 1.0f;   // this frame: its pixels down one of the target's (1: not supersampled)
+    u32 m_frame_height = 1;       // this frame: lines drawn (supersampling's too)
     float m_aspect = 1.0f;        // this frame: the target's width over its height (the view's shape)
     u64 m_super_failed = ~u64{0}; // pixels of the smallest larger frame that could not be made (none as big is tried until the setting changes)
     float m_super_asked = 1.0f;   // the setting m_super_failed is for

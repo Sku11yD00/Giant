@@ -159,11 +159,11 @@ static_assert(sizeof(Light) == 64);
 // (tan) and a spot's right axis.
 struct LightShadow {
     float near;
-    u32 tile;
+    u32 tile; // its first face's first quarter tile (128 x 128 texels); its faces follow one another
     u32 drawn;
     float tan_half;
     float right[3];
-    u32 pad;
+    u32 size; // texels across each face (256 or 128)
 };
 static_assert(sizeof(LightShadow) == 32);
 

@@ -2112,6 +2112,8 @@ void Renderer::read_gpu_stats() {
         m_stats.local_shadow_drawn = cpu.local_shadow_drawn;
         m_stats.local_shadow_waiting = cpu.local_shadow_waiting;
         m_stats.local_shadow_tiles = cpu.local_shadow_tiles;
+        m_stats.local_shadow_small = cpu.local_shadow_small;
+        m_stats.local_shadow_no_room = cpu.local_shadow_no_room;
         particle_stats();
         m_stats.particles_drawn = cpu.particles_drawn;
         m_stats.hair_grooms = cpu.hair_grooms;
@@ -2764,13 +2766,15 @@ void Renderer::draw_local_shadows(rhi::CommandList& cmd, FrameData& data, const 
     if (faces.empty()) return;
     cmd.begin_timing("lamp shadows");
     // The tiles drawn again start empty (as pages of the sun's clear: four
-    // 128 x 128 pages a tile).
+    // 128 x 128 pages a large face, one a small).
     constexpr u32 page_words = ShadowPages::k_page_texels * ShadowPages::k_page_texels;
+    static_assert(page_words == k_local_shadow_small * k_local_shadow_small); // (a quarter tile is a page)
     constexpr u32 pages_per_tile = k_local_shadow_size * k_local_shadow_size / page_words;
     std::vector<u32> pages;
     pages.reserve(faces.size() * pages_per_tile);
     for (const LocalShadows::Face& f : faces) {
-        for (u32 k = 0; k < pages_per_tile; ++k) pages.push_back(f.tile * pages_per_tile + k);
+        const u32 held = f.size * f.size / page_words;
+        for (u32 k = 0; k < held; ++k) pages.push_back(f.tile + k);
     }
     const rhi::TransientMemory list = cmd.upload(bytes_of(pages));
     if (list.data == nullptr) {
@@ -2809,7 +2813,7 @@ void Renderer::draw_local_shadows(rhi::CommandList& cmd, FrameData& data, const 
         std::memcpy(k.view_proj, m.m, sizeof(k.view_proj));
         LocalShadows::face_planes(f, frame.view.position, k.planes);
         // Detail by the texel half way out (the error over a distance that never wins).
-        const double texel = 2.0 * f.tan_half * 0.5 * f.range / k_local_shadow_size;
+        const double texel = 2.0 * f.tan_half * 0.5 * f.range / f.size;
         constexpr float k_far = 1.0e7f;
         k.near_plane = k_far;
         k.pixels_per_unit = float(double(k_far) / std::max(texel, 1e-4));
@@ -2846,8 +2850,8 @@ void Renderer::draw_local_shadows(rhi::CommandList& cmd, FrameData& data, const 
         cmd.barrier(m_local_atlas, rhi::ResourceState::shader_write);
         rhi::RenderPassDesc pass;
         pass.color_count = 0;
-        pass.width = k_local_shadow_size;
-        pass.height = k_local_shadow_size;
+        pass.width = f.size;
+        pass.height = f.size;
         cmd.begin_render_pass(pass);
         const bool mesh = data.use_mesh_shaders && m_shadow_mesh.valid();
         gpu::RasterPush r{};
@@ -2863,8 +2867,8 @@ void Renderer::draw_local_shadows(rhi::CommandList& cmd, FrameData& data, const 
         r.range_offset = gpu::k_slot_range * 4;
         r.shadow_atlas = m_device.write_descriptor(m_local_atlas);
         r.shadow_table = data.frame.descriptor; // (unused for tiles)
-        r.shadow_table_offset = f.tile * k_local_shadow_size * k_local_shadow_size;
-        r.local_size = k_local_shadow_size;
+        r.shadow_table_offset = f.tile * k_local_shadow_small * k_local_shadow_small;
+        r.local_size = f.size;
         r.materials = data.materials.descriptor;
         r.material_offset = data.materials.offset;
         r.material_count = data.material_count;
@@ -3319,6 +3323,7 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     // its shape still lines up).
     m_super_scale = static_cast<float>(height) / static_cast<float>(std::max(target_height, 1u));
     m_aspect = static_cast<float>(target_width) / static_cast<float>(std::max(target_height, 1u));
+    m_frame_height = std::max(height, 1u);
     const rhi::TextureHandle shown = target; // what the caller sees
     if (shrinks) {
         target = m_super;
@@ -3763,6 +3768,8 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     } else {
         m_light_bins->lights.clear();
         m_light_bins->sources.clear();
+        m_light_bins->merged_lamps.clear();
+        m_light_bins->merged_at.clear();
         m_light_bins->overflow = false;
         m_light_bins->lamps = 0;
         m_light_bins->merged = 0;
@@ -3774,7 +3781,13 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     m_local_culls = 0;
     if (!m_light_bins->lights.empty() && m_shadows_on && settings.local_shadows) {
         bool any = false;
-        for (const u32 s : m_light_bins->sources) any = any || (s != k_merged_light && frame.lights[s].shadow_id != 0);
+        // A light's lamp: the frame's own, or far lamps merged into one (which casts one shadow
+        // from its centre when any of them casts).
+        const auto lamp_of = [&](usize i) -> const LocalLight& {
+            const u32 s = m_light_bins->sources[i];
+            return s != k_merged_light ? frame.lights[s] : m_light_bins->merged_lamps[m_light_bins->merged_at[i]];
+        };
+        for (usize i = 0; i < m_light_bins->sources.size(); ++i) any = any || lamp_of(i).shadow_id != 0;
         if (any && ensure_local_atlas()) {
             if (!m_local_were_on) {
                 m_local_shadows->invalidate_all(); // casters may have changed meanwhile
@@ -3782,12 +3795,16 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
             }
             std::vector<ShadowCandidate> candidates;
             for (u32 i = 0; i < m_light_bins->sources.size(); ++i) {
-                if (m_light_bins->sources[i] == k_merged_light) continue; // (merged far lamps cast none)
-                const LocalLight& l = frame.lights[m_light_bins->sources[i]];
+                const LocalLight& l = lamp_of(i);
                 if (l.shadow_id != 0) candidates.push_back({i, &l});
             }
             // Casters changed: the sun pages' boxes and posed skinned meshes'.
             for (const auto& [key, box] : m_shadows->changed_boxes()) m_local_changed.push_back(box);
+            // (A pixel's angle: small tiles for lamps whose texels are no larger.)
+            const float view_fov = degrees_to_radians(std::clamp(frame.view.vertical_fov_degrees, 1.0f, 170.0f));
+            m_local_shadows->pixel_angle = 2.0f * std::tan(view_fov * 0.5f) / static_cast<float>(m_frame_height);
+            m_local_shadows->small_texels =
+                std::isfinite(settings.local_shadow_small_texels) ? std::clamp(settings.local_shadow_small_texels, 0.0f, 4.0f) : 1.0f;
             m_local_shadows->plan(candidates, frame.view.position, m_local_changed, m_shadows->changed_all(),
                                   std::clamp<u32>(settings.local_shadow_faces_per_frame, 1u, 384u));
             m_local_planned = true;
@@ -5236,6 +5253,8 @@ void Renderer::finish_stats(const FrameData& data) {
     m_stats.local_shadow_culls = m_local_culls;
     m_stats.local_shadow_waiting = m_local_planned ? m_local_shadows->waiting() : 0u;
     m_stats.local_shadow_tiles = m_local_shadows->tiles_used();
+    m_stats.local_shadow_small = m_local_planned ? m_local_shadows->small() : 0u;
+    m_stats.local_shadow_no_room = m_local_planned ? m_local_shadows->no_room() : 0u;
 }
 
 void Renderer::draw_voxels(rhi::CommandList& cmd, rhi::TextureHandle target, const FrameData& data,

@@ -22,7 +22,7 @@ where the screen allows. It passes when:
   average under 16.7 ms, 99th percentile under 20.8 ms, at most one
   hitch), over the whole flight and over each leg on its own;
 - the lamps were there: over 1000 lamps in view at once some time in the
-  flight, 64 shadowed at once in the town, lamps lighting the voxel
+  flight, at least 64 shadowed at once in the town, lamps lighting the voxel
   world (its bounce and reflections, the far town glowing), and the
   lamp lists never overflowed (far lamps are merged a cell at a time,
   src/lights.h: the far town's thousand lamps would otherwise fill its
@@ -55,7 +55,7 @@ FAR_SIDE = 18                # houses a side
 FAR_SPACING = 14.0
 LAMP_BUDGET_MS = 2.0         # the lamps' GPU time (shadows, shading, the voxel world's light)
 MIN_IN_VIEW = 1000           # lamps in view at once, some time in the flight
-SHADOWED = 64                # lamps shaded with shadows at once, in the town (the renderer's most)
+SHADOWED = 64                # lamps shaded with shadows at once, in the town, at least (the renderer's most is 128)
 LAMPS_OFF = {"local_lights": False}
 LAMPS_ON = {"local_lights": True, "local_shadows": True}
 

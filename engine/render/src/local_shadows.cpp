@@ -9,6 +9,7 @@ namespace giant::render {
 namespace {
 
 constexpr u64 k_forget_frames = 600; // an entry unused this long gives its tiles back
+constexpr u64 k_retry_frames = 30;   // one with no room for the size it wants asks again this much later
 constexpr float k_guard = 2.0f;      // texels of guard band round a cube face
 constexpr double k_sway_margin = 2.0; // metres: what a swaying thing may move from its rest box
 
@@ -32,13 +33,13 @@ float clamped_near(const LocalLight& l, float range) {
 } // namespace
 
 bool LocalShadows::face_sees_box(LightKind kind, const Vec3& direction, float outer, u32 face, const DVec3& light,
-                                 const DVec3& lo, const DVec3& hi) {
+                                 const DVec3& lo, const DVec3& hi, u32 size) {
     if (!(lo.x <= hi.x && lo.y <= hi.y && lo.z <= hi.z)) return false;
     Vec3 forward;
     Vec3 right;
     face_axes(kind, direction, face, forward, right);
     const Vec3 up = cross(right, forward);
-    const double t = tan_half(kind, outer);
+    const double t = tan_half(kind, outer, size);
     // The box's centre (from the light) and half extents.
     const DVec3 c{0.5 * (lo.x + hi.x) - light.x, 0.5 * (lo.y + hi.y) - light.y, 0.5 * (lo.z + hi.z) - light.z};
     const DVec3 e{0.5 * (hi.x - lo.x), 0.5 * (hi.y - lo.y), 0.5 * (hi.z - lo.z)};
@@ -78,13 +79,14 @@ void LocalShadows::face_axes(LightKind kind, const Vec3& direction, u32 face, Ve
     }
 }
 
-float LocalShadows::tan_half(LightKind kind, float outer_angle) {
+float LocalShadows::tan_half(LightKind kind, float outer_angle, u32 size) {
+    const float guard = 1.0f + 2.0f * k_guard / static_cast<float>(std::max(size, 1u));
     if (kind == LightKind::spot) {
         const float a = std::isfinite(outer_angle) ? std::clamp(outer_angle, 0.001f, 1.553f) : 1.553f;
-        return std::tan(a) * (1.0f + 2.0f * k_guard / static_cast<float>(k_local_shadow_size));
+        return std::tan(a) * guard;
     }
     // A little over 45 degrees: k_guard texels each side for filtering.
-    return 1.0f + 2.0f * k_guard / static_cast<float>(k_local_shadow_size);
+    return guard;
 }
 
 Mat4 LocalShadows::face_matrix(const Face& f, const DVec3& camera) {
@@ -146,11 +148,26 @@ void LocalShadows::light_planes(const Face& f, const DVec3& camera, float out[20
 u32 LocalShadows::tiles_used() const {
     u32 n = 0;
     for (const u32 o : m_owner) n += o != k_free ? 1u : 0u;
-    return n;
+    return (n + 3) / 4;
 }
 
-bool LocalShadows::allocate(u32 count, u32& first) {
-    for (u32 t = 0; t + count <= m_tiles; ++t) {
+bool LocalShadows::allocate(u32 count, bool top, u32& first) {
+    const u32 room = static_cast<u32>(m_owner.size());
+    if (count == 0 || count > room) return false;
+    if (top) {
+        for (u32 t = room - count + 1; t-- > 0;) {
+            u32 k = count;
+            while (k > 0 && m_owner[t + k - 1] == k_free) --k;
+            if (k == 0) {
+                first = t;
+                return true;
+            }
+            if (t < count - k) break;
+            t -= count - k; // (below the taken tile, with the loop's own step)
+        }
+        return false;
+    }
+    for (u32 t = 0; t + count <= room; ++t) {
         u32 k = 0;
         while (k < count && m_owner[t + k] == k_free) ++k;
         if (k == count) {
@@ -162,10 +179,64 @@ bool LocalShadows::allocate(u32 count, u32& first) {
     return false;
 }
 
+bool LocalShadows::find_room(u32 count, bool top, u32 id, u32 rank, u32& first) {
+    if (count >= m_failed) return false; // (a nearer light found none this plan)
+    if (allocate(count, top, first)) return true;
+    const u32 room = static_cast<u32>(m_owner.size());
+    constexpr u32 k_never = ~0u;
+    constexpr u32 k_wanted = 1024; // a wanted light's tiles against an unwanted one's
+    const auto cost_of = [&](u32 owner) {
+        if (owner == k_free) return 0u;
+        if (owner == id) return k_never;
+        const auto at = std::lower_bound(m_rank.begin(), m_rank.end(), std::pair<u32, u32>{owner, 0u});
+        if (at == m_rank.end() || at->first != owner) return 1u;
+        // (The furthest first: each place nearer costs a little more.)
+        return at->second > rank ? k_wanted - std::min(at->second, k_max_shadowed_lights) * 4u : k_never;
+    };
+    u32 best = k_never;
+    u32 best_at = 0;
+    for (u32 t = 0; count <= room && t + count <= room; ++t) {
+        u32 cost = 0;
+        u32 before = k_free;
+        u32 k = 0;
+        for (; k < count; ++k) {
+            const u32 owner = m_owner[t + k];
+            if (owner == before) continue;
+            before = owner;
+            const u32 c = cost_of(owner);
+            if (c == k_never) break;
+            cost += c;
+        }
+        if (k < count) {
+            t += k; // past the one that stays
+            continue;
+        }
+        if (cost < best || (top && cost == best)) {
+            best = cost;
+            best_at = t;
+        }
+    }
+    if (best == k_never) {
+        m_failed = count;
+        return false;
+    }
+    for (u32 k = 0; k < count; ++k) {
+        if (m_owner[best_at + k] != k_free) release(m_owner[best_at + k]);
+    }
+    first = best_at;
+    return true;
+}
+
+void LocalShadows::give_back(u32 first, u32 quarter_tiles) {
+    for (u32 k = 0; k < quarter_tiles; ++k) m_owner[first + k] = k_free;
+}
+
 void LocalShadows::release(u32 id) {
     const auto it = m_entries.find(id);
     if (it == m_entries.end()) return;
-    for (u32 k = 0; k < it->second.count; ++k) m_owner[it->second.first + k] = k_free;
+    const Entry& e = it->second;
+    give_back(e.first, e.count * quarters(e.size));
+    if (e.was_size != 0) give_back(e.was_first, e.count * quarters(e.was_size));
     m_entries.erase(it);
 }
 
@@ -175,7 +246,9 @@ void LocalShadows::undo_draws(usize from) {
         const u32 id = f.tile < m_owner.size() ? m_owner[f.tile] : k_free;
         const auto it = m_entries.find(id);
         if (it == m_entries.end()) continue;
-        const u32 face = f.tile - it->second.first;
+        if (f.tile < it->second.first) continue;
+        const u32 face = (f.tile - it->second.first) / quarters(it->second.size);
+        if (face >= it->second.count) continue; // (the tiles it had before a change of size)
         it->second.dirty |= 1u << face;
         it->second.drawn &= ~(1u << face); // what the tile holds is unknown
     }
@@ -188,15 +261,19 @@ void LocalShadows::invalidate_all() {
 
 void LocalShadows::plan(std::span<const ShadowCandidate> candidates, const DVec3& camera,
                         std::span<const std::pair<DVec3, DVec3>> changed, bool all, u32 budget) {
-    (void)camera;
     ++m_frame;
     m_draws.clear();
     m_shadowed.clear();
     m_waiting = 0;
+    m_small = 0;
+    m_no_room = 0;
+    m_failed = ~0u;
     // Entries long unused give their tiles back.
     for (auto it = m_entries.begin(); it != m_entries.end();) {
         if (it->second.used + k_forget_frames < m_frame) {
-            for (u32 k = 0; k < it->second.count; ++k) m_owner[it->second.first + k] = k_free;
+            const Entry& e = it->second;
+            give_back(e.first, e.count * quarters(e.size));
+            if (e.was_size != 0) give_back(e.was_first, e.count * quarters(e.was_size));
             it = m_entries.erase(it);
         } else {
             ++it;
@@ -223,7 +300,7 @@ void LocalShadows::plan(std::span<const ShadowCandidate> candidates, const DVec3
                                 std::isfinite(hi.x) && std::isfinite(hi.y) && std::isfinite(hi.z);
             for (u32 face = 0; face < e.count; ++face) {
                 if ((e.dirty & (1u << face)) != 0u) continue;
-                if (!finite || face_sees_box(e.kind, e.direction, e.outer, face, e.position, lo, hi)) {
+                if (!finite || face_sees_box(e.kind, e.direction, e.outer, face, e.position, lo, hi, e.size)) {
                     e.dirty |= 1u << face;
                 }
             }
@@ -233,62 +310,144 @@ void LocalShadows::plan(std::span<const ShadowCandidate> candidates, const DVec3
         u32 light;
         u32 id;
         LocalLight params;
+        u32 count;
+        u32 size;
+        float range;
+        float near_at;
+        bool shadowed;
     };
+    // This frame's lights, nearest first, and the size of tiles each is to have.
     std::vector<Taken> taken;
+    u32 asked = 0; // quarter tiles
     for (const ShadowCandidate& c : candidates) {
         if (taken.size() >= k_max_shadowed_lights) break;
-        if (c.source == nullptr || c.source->shadow_id == 0) continue;
+        if (c.source == nullptr || c.source->shadow_id == 0 || c.source->shadow_id == k_free) continue;
         const LocalLight& l = *c.source;
         const u32 id = l.shadow_id;
         const auto twice = std::find_if(taken.begin(), taken.end(), [id](const Taken& t) { return t.id == id; });
         if (twice != taken.end()) continue; // one shadow per id (the nearest light with it)
-        const u32 count = l.kind == LightKind::spot ? 1u : 6u;
-        const float range = std::isfinite(l.range) ? std::clamp(l.range, 0.01f, 1000.0f) : 0.01f;
+        Taken t{c.light, id, l, l.kind == LightKind::spot ? 1u : 6u, k_local_shadow_size, 0.0f, 0.0f, false};
+        t.range = std::isfinite(l.range) ? std::clamp(l.range, 0.01f, 1000.0f) : 0.01f;
+        t.near_at = clamped_near(l, t.range);
+        // Small tiles where a texel of one, on what the light shows half its range away, is no
+        // more than `small_texels` pixels of the view. One that has tiles keeps their size
+        // until a quarter past that line either way.
+        const float outer = l.kind == LightKind::spot ? l.outer_angle : 0.0f;
+        const double per_pixel = double(pixel_angle) * double(small_texels) * double(k_local_shadow_small);
+        if (per_pixel > 0.0 && std::isfinite(per_pixel)) {
+            const double line = double(tan_half(l.kind, outer, k_local_shadow_small)) / per_pixel;
+            const DVec3 off = l.position - camera;
+            const double away = std::sqrt(off.x * off.x + off.y * off.y + off.z * off.z) / double(t.range);
+            if (away > line) t.size = k_local_shadow_small;
+            const auto it = m_entries.find(id);
+            if (it != m_entries.end() && it->second.count == t.count && it->second.size != t.size) {
+                const bool keep = it->second.size == k_local_shadow_small ? away > line * 0.75 : !(away > line * 1.25);
+                if (keep) t.size = it->second.size;
+            }
+        }
+        asked += t.count * quarters(t.size);
+        taken.push_back(t);
+    }
+    // More than the atlas holds: the furthest of them take small tiles, so the nearest keep
+    // their large ones and more of them have a shadow at all. The nearest, up to a quarter of
+    // the atlas, keep large tiles whatever comes: what then does not fit goes without, the
+    // furthest first (a coarse shadow beside the camera shows more than none far down the
+    // street).
+    usize kept = 0;
+    for (u32 held = 0; kept < taken.size(); ++kept) {
+        held += taken[kept].count * quarters(taken[kept].size);
+        if (held > m_owner.size() / 4) break;
+    }
+    for (usize i = taken.size(); i-- > kept && asked > m_owner.size();) {
+        if (taken[i].size == k_local_shadow_small) continue;
+        asked -= taken[i].count * (quarters(taken[i].size) - 1u);
+        taken[i].size = k_local_shadow_small;
+    }
+    m_rank.clear();
+    for (u32 i = 0; i < taken.size(); ++i) m_rank.push_back({taken[i].id, i});
+    std::sort(m_rank.begin(), m_rank.end());
+    for (u32 order = 0; order < taken.size(); ++order) {
+        Taken& t = taken[order];
+        const LocalLight& l = t.params;
+        const u32 id = t.id;
+        const u32 count = t.count;
+        const float range = t.range;
         const Vec3 direction = l.kind == LightKind::spot ? unit_or(l.direction, {0.0f, -1.0f, 0.0f}) : Vec3{};
         const float outer = l.kind == LightKind::spot ? l.outer_angle : 0.0f;
-        const float near = clamped_near(l, range);
+        const float near = t.near_at;
         auto it = m_entries.find(id);
         if (it != m_entries.end() && it->second.count != count) {
             release(id);
             it = m_entries.end();
         }
+        const u32 every = (1u << count) - 1u;
+        if (it != m_entries.end() && it->second.size != t.size && m_frame >= it->second.retry) {
+            // A change of size: room for the new tiles is found while it holds the old, which
+            // stand in until the new are drawn (no room: it keeps what it has for a while).
+            Entry& e = it->second;
+            if (e.was_size != 0) { // (a change not finished: what it has drawn of it is what it has)
+                give_back(e.was_first, count * quarters(e.was_size));
+                e.was_size = 0;
+            }
+            u32 first = 0;
+            if (find_room(count * quarters(t.size), t.size == k_local_shadow_small, id, order, first)) {
+                if (e.drawn != 0) {
+                    e.was_first = e.first;
+                    e.was_size = e.size;
+                    e.was_drawn = e.drawn;
+                } else {
+                    give_back(e.first, count * quarters(e.size));
+                }
+                e.first = first;
+                e.size = t.size;
+                e.drawn = 0;
+                e.dirty = every;
+                for (u32 k = 0; k < count * quarters(e.size); ++k) m_owner[first + k] = id;
+            } else {
+                e.retry = m_frame + k_retry_frames;
+            }
+        }
         if (it == m_entries.end()) {
             u32 first = 0;
-            bool ok = allocate(count, first);
-            // Out of tiles: those of lights not wanted this frame, oldest first.
-            while (!ok) {
-                u32 oldest = 0;
-                u64 when = ~u64{0};
-                for (const auto& [other, e] : m_entries) {
-                    if (e.used < m_frame && e.used < when) {
-                        when = e.used;
-                        oldest = other;
-                    }
-                }
-                if (when == ~u64{0}) break;
-                release(oldest);
-                ok = allocate(count, first);
+            u32 size = t.size;
+            bool ok = find_room(count * quarters(size), size == k_local_shadow_small, id, order, first);
+            if (!ok && size != k_local_shadow_small) { // (no room for large ones: small ones)
+                size = k_local_shadow_small;
+                ok = find_room(count * quarters(size), true, id, order, first);
             }
-            if (!ok) continue; // no room: unshadowed
+            if (!ok) { // no room: unshadowed
+                ++m_no_room;
+                continue;
+            }
             Entry e;
             e.first = first;
             e.count = count;
-            e.dirty = (1u << count) - 1u;
-            for (u32 k = 0; k < count; ++k) m_owner[first + k] = id;
+            e.size = size;
+            e.dirty = every;
+            if (size != t.size) e.retry = m_frame + k_retry_frames;
+            for (u32 k = 0; k < count * quarters(size); ++k) m_owner[first + k] = id;
             it = m_entries.emplace(id, e).first;
         }
+        t.shadowed = true;
         Entry& e = it->second;
         e.used = m_frame;
         // Changed: drawn again, unshadowed until then (old depths would put
-        // shadows in the wrong places). Moved: drawn again, the faces drawn
-        // from near enough standing in meanwhile.
-        if (e.kind != l.kind || e.range != range || e.outer != outer || e.near != near) {
+        // shadows in the wrong places). Its range alone, or moved: drawn again, what was drawn
+        // (to the old range; from near enough) standing in meanwhile.
+        if (e.kind != l.kind || e.outer != outer || e.near != near) {
             e.kind = l.kind;
-            e.range = range;
             e.outer = outer;
             e.near = near;
             e.drawn = 0;
-            e.dirty = (1u << count) - 1u;
+            e.dirty = every;
+            if (e.was_size != 0) {
+                give_back(e.was_first, count * quarters(e.was_size));
+                e.was_size = 0;
+            }
+        }
+        if (e.range != range) {
+            e.range = range;
+            e.dirty = every;
         }
         if (!(e.position == l.position) || !(e.direction == direction)) {
             e.position = l.position;
@@ -305,10 +464,10 @@ void LocalShadows::plan(std::span<const ShadowCandidate> candidates, const DVec3
                     (l.kind == LightKind::spot &&
                      (dot(e.face_direction[f], direction) < 0.9999f || dot(e.face_right, right) < 0.9999f))) {
                     e.drawn &= ~(1u << f);
+                    e.was_drawn &= ~(1u << f);
                 }
             }
         }
-        taken.push_back({c.light, id, l});
     }
     // Faces to draw: those with nothing to shade with first, then those
     // whose old depths stand in, each drawn longest ago first (never drawn
@@ -320,21 +479,29 @@ void LocalShadows::plan(std::span<const ShadowCandidate> candidates, const DVec3
         u32 face;
         u32 stale;  // 0: nothing drawn there, 1: old depths stand in
         u64 frame;  // when last drawn
+        u64 age;    // frames since, a large tile's counted twice
     };
     // (A light's faces dirtied together tie, so they go together, one
     // culling for them; one cut short by the budget finishes first next
     // time, its rest then the oldest.)
     std::vector<Want> wants;
     for (u32 i = 0; i < taken.size(); ++i) {
+        if (!taken[i].shadowed) continue;
         const Entry& e = m_entries.at(taken[i].id);
+        const u32 stands = e.drawn | (e.was_size != 0 ? e.was_drawn : 0u);
+        // (Stale faces of near lights, on large tiles, come round twice as often as far ones'
+        // when there are more than the budget: a walker's shadow under the lamp beside the
+        // camera moves more smoothly than one down the street needs to.)
+        const u64 weight = e.size == k_local_shadow_small ? 1u : 2u;
         for (u32 face = 0; face < e.count; ++face) {
             if ((e.dirty & (1u << face)) == 0u) continue;
-            wants.push_back({i, face, (e.drawn >> face) & 1u, e.face_frame[face]});
+            wants.push_back({i, face, (stands >> face) & 1u, e.face_frame[face], (m_frame - e.face_frame[face]) * weight});
         }
     }
     std::stable_sort(wants.begin(), wants.end(), [](const Want& a, const Want& b) {
         if (a.stale != b.stale) return a.stale < b.stale;
-        if (a.frame != b.frame) return a.frame < b.frame; // (0: never drawn, first)
+        if (a.stale == 0u && a.frame != b.frame) return a.frame < b.frame; // (0: never drawn, first)
+        if (a.stale != 0u && a.age != b.age) return a.age > b.age;
         return a.order < b.order;
     });
     if (wants.size() > budget) wants.resize(budget);
@@ -344,10 +511,11 @@ void LocalShadows::plan(std::span<const ShadowCandidate> candidates, const DVec3
     for (const Want& w : wants) {
         Entry& e = m_entries.at(taken[w.order].id);
         Face f;
-        f.tile = e.first + w.face;
+        f.tile = e.first + w.face * quarters(e.size);
+        f.size = e.size;
         f.position = e.position;
         face_axes(e.kind, e.direction, w.face, f.forward, f.right);
-        f.tan_half = tan_half(e.kind, e.outer);
+        f.tan_half = tan_half(e.kind, e.outer, e.size);
         f.near = e.near;
         f.range = e.range;
         f.first_tile = e.first;
@@ -360,15 +528,26 @@ void LocalShadows::plan(std::span<const ShadowCandidate> candidates, const DVec3
         e.drawn |= 1u << w.face;
     }
     for (const Taken& t : taken) {
+        if (!t.shadowed) continue;
         Entry& e = m_entries.at(t.id);
         m_waiting += static_cast<u32>(std::popcount(e.dirty));
-        if (e.drawn == 0) continue; // nothing to shade with yet
+        // A change of size is done once every face the old tiles held is drawn on the new.
+        if (e.was_size != 0 && (e.was_drawn & ~e.drawn) == 0u) {
+            give_back(e.was_first, e.count * quarters(e.was_size));
+            e.was_size = 0;
+        }
+        const bool was = e.was_size != 0;
+        const u32 drawn = was ? e.was_drawn : e.drawn;
+        const u32 size = was ? e.was_size : e.size;
+        if (drawn == 0) continue; // nothing to shade with yet
+        m_small += size == k_local_shadow_small ? 1u : 0u;
         Shadowed s;
         s.light = t.light;
         s.record.near = e.near;
-        s.record.tile = e.first;
-        s.record.drawn = e.drawn;
-        s.record.tan_half = tan_half(e.kind, e.outer);
+        s.record.tile = was ? e.was_first : e.first;
+        s.record.drawn = drawn;
+        s.record.tan_half = tan_half(e.kind, e.outer, size);
+        s.record.size = size;
         // (The right axis its face was drawn with.)
         s.record.right[0] = e.face_right.x;
         s.record.right[1] = e.face_right.y;

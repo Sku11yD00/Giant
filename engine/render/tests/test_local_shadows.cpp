@@ -6,6 +6,7 @@
 #include "giant_test.h"
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <random>
 #include <vector>
@@ -37,6 +38,11 @@ void plan(LocalShadows& s, const std::vector<LocalLight>& lights, u32 budget = 2
     s.plan(candidates(lights), DVec3{}, changed, all, budget);
 }
 
+// Small tiles for lights further than 6 of their ranges (a point light's).
+void small_from_six(LocalShadows& s) {
+    s.pixel_angle = (1.0f + 4.0f / 128.0f) / (128.0f * 6.0f);
+}
+
 const LocalShadows::Shadowed* shadowed(const LocalShadows& s, u32 light) {
     for (const LocalShadows::Shadowed& x : s.shadowed())
         if (x.light == light) return &x;
@@ -64,7 +70,7 @@ GIANT_TEST("local shadows: a spot takes one tile, a point light six; drawn once,
     GIANT_CHECK(q != nullptr && q->record.drawn == 0x1u);
     GIANT_CHECK(p != nullptr && q != nullptr && p->record.tile != q->record.tile);
     // The faces drawn are the light's tiles, in face order.
-    for (u32 f = 0; f < 6 && p != nullptr; ++f) GIANT_CHECK(s.draws()[f].tile == p->record.tile + f);
+    for (u32 f = 0; f < 6 && p != nullptr; ++f) GIANT_CHECK(s.draws()[f].tile == p->record.tile + f * 4); // (in quarter tiles)
     plan(s, lights);
     GIANT_CHECK(s.draws().empty());
     GIANT_CHECK(s.shadowed().size() == 2 && s.tiles_used() == 7);
@@ -360,7 +366,7 @@ GIANT_TEST("local shadows: lights changing every frame share the budget, every f
         for (const LocalShadows::Face& f : s.draws()) {
             const u32 base0 = shadowed(s, 0)->record.tile;
             const u32 base1 = shadowed(s, 1)->record.tile;
-            const u32 k = f.tile >= base0 && f.tile < base0 + 6 ? f.tile - base0 : 6 + (f.tile - base1);
+            const u32 k = f.tile >= base0 && f.tile < base0 + 24 ? (f.tile - base0) / 4 : 6 + (f.tile - base1) / 4;
             if (k < 12) ++times[k];
         }
         GIANT_CHECK(shadowed(s, 0)->record.drawn == 0x3fu && shadowed(s, 1)->record.drawn == 0x3fu);
@@ -373,7 +379,7 @@ GIANT_TEST("local shadows: lights changing every frame share the budget, every f
     for (int frame = 0; frame < 4; ++frame) {
         swing[0].position.x = 0.01 * (frame % 2);
         plan(s, swing, frame == 0 ? 24 : 2);
-        for (const LocalShadows::Face& f : s.draws()) seen |= 1u << (f.tile - shadowed(s, 0)->record.tile);
+        for (const LocalShadows::Face& f : s.draws()) seen |= 1u << ((f.tile - shadowed(s, 0)->record.tile) / 4);
         GIANT_CHECK(shadowed(s, 0)->record.drawn == 0x3fu);
     }
     GIANT_CHECK(seen == 0x3fu);
@@ -389,8 +395,8 @@ GIANT_TEST("local shadows: lights changing every frame share the budget, every f
         for (const LocalShadows::Face& f : fast.draws()) {
             for (u32 l = 0; l < 2; ++l) {
                 const LocalShadows::Shadowed* sh = shadowed(fast, l);
-                if (sh != nullptr && f.tile >= sh->record.tile && f.tile < sh->record.tile + 6)
-                    got[l] |= 1u << (f.tile - sh->record.tile);
+                if (sh != nullptr && f.tile >= sh->record.tile && f.tile < sh->record.tile + 24)
+                    got[l] |= 1u << ((f.tile - sh->record.tile) / 4);
             }
         }
     }
@@ -445,4 +451,133 @@ GIANT_TEST("local shadows: a spot keeps the right axis it was drawn with, droppe
     spot[0].direction = normalize_or_zero(Vec3{0.9001f, -std::sqrt(1.0f - 0.9001f * 0.9001f), 0.0f});
     plan(s, spot, 0);
     GIANT_CHECK(shadowed(s, 0) == nullptr);
+}
+
+GIANT_TEST("local shadows: a light far from the camera takes small tiles, a quarter the room; near again, large") {
+    LocalShadows s(16); // 64 quarter tiles
+    small_from_six(s);
+    std::vector<LocalLight> lights{lamp(1, {0.0, 0.0, 0.0}), lamp(2, {100.0, 0.0, 0.0})}; // (range 5 m)
+    const auto run = [&](const DVec3& camera, u32 budget = 24) {
+        s.plan(candidates(lights), camera, {}, false, budget);
+    };
+    // The camera by the first: it is large (24 quarters), the other 20 ranges off small (6).
+    run({1.0, 0.0, 0.0});
+    const LocalShadows::Shadowed* a = shadowed(s, 0);
+    const LocalShadows::Shadowed* b = shadowed(s, 1);
+    GIANT_CHECK(a != nullptr && b != nullptr && s.draws().size() == 12);
+    if (a == nullptr || b == nullptr) return;
+    GIANT_CHECK(a->record.size == 256 && b->record.size == 128 && a->record.drawn == 0x3fu && b->record.drawn == 0x3fu);
+    GIANT_CHECK(s.tiles_used() == 8); // (30 quarters)
+    // Its faces follow one another, each a quarter tile, drawn at its size; the guard band is as many texels.
+    for (u32 f = 0; f < 6; ++f) {
+        const LocalShadows::Face& face = s.draws()[6 + f];
+        GIANT_CHECK(face.tile == b->record.tile + f && face.size == 128);
+        GIANT_CHECK(std::abs(face.tan_half - (1.0f + 4.0f / 128.0f)) < 1e-6f && face.tan_half == b->record.tan_half);
+    }
+    GIANT_CHECK(std::abs(a->record.tan_half - (1.0f + 4.0f / 256.0f)) < 1e-6f);
+    // Nothing changes while the camera stays, or moves a little about the line (6 ranges: 30 m):
+    // from 31 m off the first keeps its large tiles, and the second, 25 m off, its small ones.
+    run({1.0, 0.0, 0.0});
+    GIANT_CHECK(s.draws().empty());
+    lights[1].position = {32.0, 0.0, 0.0};
+    run({1.0, 0.0, 0.0}); // (moved: drawn again, its small tiles kept: 31 m off)
+    GIANT_CHECK(shadowed(s, 1) != nullptr && shadowed(s, 1)->record.size == 128);
+    run({7.0, 0.0, 0.0}); // (25 m off: still small, over three quarters of the line)
+    GIANT_CHECK(s.draws().empty() && shadowed(s, 1)->record.size == 128);
+    // Well inside the line: large tiles, drawn at once (unshadowed only if the budget ran out).
+    run({20.0, 0.0, 0.0});
+    GIANT_CHECK(shadowed(s, 1) != nullptr && shadowed(s, 1)->record.size == 256 && shadowed(s, 1)->record.drawn == 0x3fu);
+    GIANT_CHECK(shadowed(s, 0)->record.size == 256 && s.draws().size() == 6); // (the first, 20 m off, keeps its own)
+    GIANT_CHECK(s.tiles_used() == 12);
+    // Far from both: both small, in the room the large ones had.
+    run({20.0, 400.0, 0.0});
+    GIANT_CHECK(shadowed(s, 0)->record.size == 128 && shadowed(s, 1)->record.size == 128 && s.tiles_used() == 3);
+    // Large tiles are handed out from the bottom of the atlas and small ones from the top, so
+    // small ones do not split the room large ones need.
+    LocalShadows two(16);
+    small_from_six(two);
+    std::vector<LocalLight> pair{lamp(1, {0.0, 0.0, 0.0}), lamp(2, {100.0, 0.0, 0.0})};
+    two.plan(candidates(pair), DVec3{}, {}, false, 24);
+    GIANT_CHECK(shadowed(two, 0)->record.tile == 0 && shadowed(two, 1)->record.tile == 64 - 6);
+    // More near lights than the atlas holds large: the furthest take small tiles (here all of
+    // them: the room is too small to keep one large), so each has a shadow.
+    LocalShadows full(8); // 32 quarters
+    small_from_six(full);
+    std::vector<LocalLight> three{lamp(1, {0.0, 0.0, 0.0}), lamp(2, {3.0, 0.0, 0.0}), lamp(3, {6.0, 0.0, 0.0})};
+    full.plan(candidates(three), DVec3{}, {}, false, 24);
+    for (u32 i = 0; i < 3; ++i) GIANT_CHECK(shadowed(full, i) != nullptr && shadowed(full, i)->record.size == 128);
+    GIANT_CHECK(full.small() == 3 && full.no_room() == 0 && full.tiles_used() == 5);
+    full.plan(candidates(three), DVec3{}, {}, false, 24);
+    GIANT_CHECK(full.draws().empty());
+    // Never small with the setting at 0.
+    LocalShadows never(16);
+    small_from_six(never);
+    never.small_texels = 0.0f;
+    never.plan(candidates(pair), DVec3{}, {}, false, 24);
+    GIANT_CHECK(shadowed(never, 1) != nullptr && shadowed(never, 1)->record.size == 256 && never.small() == 0);
+}
+
+GIANT_TEST("local shadows: a change of size keeps the old tiles' shadow until the new are drawn") {
+    LocalShadows s(16);
+    small_from_six(s);
+    std::vector<LocalLight> lights{lamp(1, {100.0, 0.0, 0.0})};
+    s.plan(candidates(lights), DVec3{}, {}, false, 24);
+    GIANT_CHECK(shadowed(s, 0) != nullptr && shadowed(s, 0)->record.size == 128 && s.tiles_used() == 2);
+    const u32 old = shadowed(s, 0)->record.tile;
+    // The camera comes near, two faces a frame: the small tiles shade until all six large are in.
+    const DVec3 by{99.0, 0.0, 0.0};
+    for (int frame = 0; frame < 2; ++frame) {
+        s.plan(candidates(lights), by, {}, false, 2);
+        GIANT_CHECK(s.draws().size() == 2 && s.draws()[0].size == 256);
+        const LocalShadows::Shadowed* x = shadowed(s, 0);
+        GIANT_CHECK(x != nullptr && x->record.size == 128 && x->record.tile == old && x->record.drawn == 0x3fu);
+        GIANT_CHECK(s.tiles_used() == 8); // (6 + 24 quarters)
+    }
+    s.undo_draws(1); // (one of them could not be drawn: it is drawn again, the old still standing in)
+    s.plan(candidates(lights), by, {}, false, 2);
+    GIANT_CHECK(shadowed(s, 0)->record.size == 128 && s.draws().size() == 2);
+    s.plan(candidates(lights), by, {}, false, 2);
+    const LocalShadows::Shadowed* x = shadowed(s, 0);
+    GIANT_CHECK(x != nullptr && x->record.size == 256 && x->record.drawn == 0x3fu && s.tiles_used() == 6);
+    s.plan(candidates(lights), by, {}, false, 2);
+    GIANT_CHECK(s.draws().empty() && s.waiting() == 0);
+    // Its range alone changing draws it again with what was drawn standing in; its near
+    // distance leaves it unshadowed until drawn.
+    lights[0].range = 5.5f;
+    s.plan(candidates(lights), by, {}, false, 2);
+    GIANT_CHECK(shadowed(s, 0) != nullptr && shadowed(s, 0)->record.drawn == 0x3fu && s.waiting() == 4);
+    lights[0].shadow_near = 0.5f;
+    s.plan(candidates(lights), by, {}, false, 2);
+    GIANT_CHECK(shadowed(s, 0) != nullptr && std::popcount(shadowed(s, 0)->record.drawn) == 2);
+}
+
+GIANT_TEST("local shadows: a full atlas: the light by the camera takes room from the furthest, once") {
+    LocalShadows s(32); // 128 quarters: 21 far point lights fill it (126)
+    small_from_six(s);
+    std::vector<LocalLight> lights;
+    for (u32 i = 0; i < 21; ++i) lights.push_back(lamp(1 + i, {100.0 + 40.0 * i, 0.0, 0.0}));
+    s.plan(candidates(lights), DVec3{}, {}, false, 384);
+    GIANT_CHECK(s.shadowed().size() == 21 && s.small() == 21 && s.no_room() == 0 && s.tiles_used() == 32);
+    // The camera goes to the first: it gets large tiles (its small ones shading meanwhile),
+    // the furthest lights give up theirs, and the ones between keep theirs.
+    const DVec3 by{99.0, 0.0, 0.0};
+    s.plan(candidates(lights), by, {}, false, 384);
+    GIANT_CHECK(shadowed(s, 0) != nullptr && shadowed(s, 0)->record.drawn == 0x3fu);
+    s.plan(candidates(lights), by, {}, false, 384);
+    GIANT_CHECK(shadowed(s, 0) != nullptr && shadowed(s, 0)->record.size == 256 && shadowed(s, 0)->record.tile == 0);
+    for (int frame = 0; frame < 3; ++frame) s.plan(candidates(lights), by, {}, false, 384);
+    GIANT_CHECK(s.draws().empty() && s.no_room() == 3 && s.shadowed().size() == 18 && s.small() == 17);
+    for (u32 i = 0; i < 18; ++i) GIANT_CHECK(shadowed(s, i) != nullptr && shadowed(s, i)->record.drawn == 0x3fu);
+    for (u32 i = 18; i < 21; ++i) GIANT_CHECK(shadowed(s, i) == nullptr);
+}
+
+GIANT_TEST("local shadows: undoing a small face's draw marks that face") {
+    LocalShadows s(4);
+    small_from_six(s);
+    std::vector<LocalLight> lights{lamp(1, {100.0, 0.0, 0.0})};
+    s.plan(candidates(lights), DVec3{}, {}, false, 24);
+    GIANT_CHECK(s.draws().size() == 6 && s.draws()[3].size == 128);
+    s.undo_draws(3); // faces 3, 4, 5 were not drawn
+    s.plan(candidates(lights), DVec3{}, {}, false, 24);
+    GIANT_CHECK(s.draws().size() == 3 && s.draws()[0].tile == shadowed(s, 0)->record.tile + 3);
 }
