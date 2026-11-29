@@ -136,7 +136,10 @@ if(GIANT_BUILD_TESTS)
   # The software adapter's pixel tests take ~215 s of a debug build's ~295 s
   # on a CI Windows runner (2026-11), and more on a slow one: well past the
   # default 120 s, and no test of its own is slow (the slowest takes ~10 s).
-  set_tests_properties(render PROPERTIES TIMEOUT 600)
+  # By 2026-11-29 the suite took 340 to 540 s there by the runner (the same
+  # commit), and twice ran past 600 s with every test passing and the
+  # slowest at 19 s: the limit is for a hang, so it is well clear of that.
+  set_tests_properties(render PROPERTIES TIMEOUT 1500)
 endif()
 if(GIANT_BUILD_TESTS AND GIANT_REQUIRE_VALIDATION)
   target_compile_definitions(giant_render_tests PRIVATE GIANT_REQUIRE_VALIDATION=1)
