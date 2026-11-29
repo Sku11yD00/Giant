@@ -1270,6 +1270,134 @@ GIANT_TEST("render: d3d12 casts sun shadows from shadow pages") {
     device->destroy(target);
 }
 
+GIANT_TEST("render: d3d12 a shadow's edge is soft far from what casts it and sharp by it; softness 0 is hard") {
+    rhi::DeviceDesc desc;
+    desc.backend = rhi::Backend::d3d12;
+    desc.software_adapter = true;
+    desc.debug_layer = true;
+    auto device = rhi::create_device(desc);
+    if (device == nullptr) {
+        return; // not on Windows
+    }
+    auto renderer = Renderer::create(*device);
+    GIANT_CHECK(renderer != nullptr);
+    if (renderer == nullptr) {
+        return;
+    }
+    constexpr u32 k_w = 96, k_h = 64;
+    rhi::TextureDesc target_desc;
+    target_desc.width = k_w;
+    target_desc.height = k_h;
+    target_desc.format = rhi::Format::rgba8_srgb;
+    target_desc.usage = rhi::TextureUsage::render_target;
+    const rhi::TextureHandle target = device->create_texture(target_desc);
+
+    // Ground; the camera 1 m up looking straight down (screen right is +X,
+    // screen down is +Z; about 1.8 cm of ground a pixel). A plate 30 m up
+    // whose shadow's edge runs along x = -0.3 m (the sun to the +X side, 37 m
+    // of light between the plate and the ground: an edge some 0.35 m wide
+    // under the real sun, 0.43 m on the ground), and a small block standing
+    // on the ground in that edge at x = -0.05 m, z = 0.4 m, its own shadow
+    // falling 15 cm towards -X (x from -0.30 to -0.15; the block's top hides
+    // the ground from -0.19 on).
+    const DVec3 origin{-40'000.0, 120.0, 70'000.0};
+    std::vector<Instance> instances(3);
+    instances[0].mesh = renderer->builtin(BuiltinMesh::plane);
+    instances[0].position = origin;
+    instances[0].scale = {40.0f, 1.0f, 40.0f};
+    instances[1].mesh = renderer->builtin(BuiltinMesh::cube);
+    instances[1].position = origin + DVec3{18.125, 30.0, 0.0};
+    instances[1].scale = {8.0f, 0.2f, 8.0f};
+    instances[2].mesh = renderer->builtin(BuiltinMesh::cube);
+    instances[2].position = origin + DVec3{-0.05, 0.1, 0.4};
+    instances[2].scale = {0.2f, 0.2f, 0.2f};
+    std::vector<Material> materials(1);
+    materials[0].base_color = {0.7f, 0.7f, 0.7f};
+    materials[0].roughness = 0.9f;
+    FrameInput frame;
+    frame.settings.auto_exposure = false;
+    frame.settings.bloom = false;
+    frame.settings.antialiasing = false;
+    frame.settings.gi = false;
+    frame.settings.ambient_occlusion = false; // (the sun's shadow alone)
+    frame.settings.contact_shadows = false;
+    frame.view.position = origin + DVec3{0.0, 1.0, 0.0};
+    frame.view.orientation = quat_from_axis_angle({1.0f, 0.0f, 0.0f}, -k_pi * 0.5f);
+    frame.instances = instances;
+    frame.materials = materials;
+    frame.lighting.sun_direction = normalize_or_zero(Vec3{0.6f, 0.8f, 0.0f});
+    frame.lighting.sun_light = {3.0f, 3.0f, 3.0f};
+    frame.lighting.sky_light = {0.1f, 0.1f, 0.1f};
+    frame.lighting.ground_light = {0.1f, 0.1f, 0.1f};
+    const auto draw = [&](float softness) {
+        frame.settings.shadow_softness = softness;
+        for (int i = 0; i < 40; ++i) { // (pages are asked for, read back and drawn; the wider filters' after)
+            rhi::CommandList* cmd = device->begin_frame(nullptr);
+            GIANT_CHECK(cmd != nullptr);
+            if (cmd != nullptr) {
+                renderer->render(*cmd, target, frame);
+                device->end_frame();
+            }
+        }
+        device->wait_idle();
+        return device->read_texture(target);
+    };
+    const auto hard = draw(0.0f);
+    const auto slight = draw(0.25f);
+    const auto soft = draw(1.0f);
+    const auto hazy = draw(NAN); // (not a number: the real sun's)
+    GIANT_CHECK(renderer->last_stats().shadows && renderer->last_stats().shadow_waiting == 0);
+    GIANT_CHECK(hard.size() == k_w * k_h * 4 && soft.size() == hard.size() && hazy.size() == hard.size());
+    if (hard.size() == k_w * k_h * 4 && soft.size() == hard.size() && hazy.size() == hard.size()) {
+        const auto at = [](const std::vector<u8>& p, u32 x, u32 y) { return int{p[(static_cast<usize>(y) * k_w + x) * 4]}; };
+        const u32 row = k_h / 2 - 8; // (clear of the block)
+        const int dark = at(hard, 2, row);        // x = -0.83 m: under the plate
+        const int lit = at(hard, k_w / 2 + 8, row); // x = +0.14 m: in the sun
+        GIANT_CHECK(dark < lit / 2);
+        // How many pixels of the row lie between shade and sun.
+        const auto edge = [&](const std::vector<u8>& p) {
+            u32 n = 0;
+            for (u32 x = 0; x < k_w; ++x) {
+                const int v = at(p, x, row);
+                n += v > dark + (lit - dark) / 8 && v < lit - (lit - dark) / 8 ? 1u : 0u;
+            }
+            return n;
+        };
+        std::printf("soft shadows: dark %d, lit %d, edge %u pixels hard, %u at a quarter, %u soft\n", dark, lit, edge(hard),
+                    edge(slight), edge(soft));
+        GIANT_CHECK(edge(hard) <= 5);
+        GIANT_CHECK(edge(soft) >= 8 && edge(soft) <= 30);
+        GIANT_CHECK(edge(slight) + 3 <= edge(soft)); // (a quarter of the sun: a narrower edge)
+        // It rises from shade to sun without a step back or a jump, and its ends are the hard shadow's.
+        bool rising = true;
+        int jump = 0;
+        for (u32 x = 1; x < k_w / 2 + 16; ++x) {
+            rising = rising && at(soft, x, row) >= at(soft, x - 1, row) - 2;
+            jump = std::max(jump, at(soft, x, row) - at(soft, x - 1, row));
+        }
+        std::printf("soft shadows: the largest step between two pixels of the edge is %d\n", jump);
+        GIANT_CHECK(rising && jump <= (lit - dark) / 4);
+        GIANT_CHECK(std::abs(at(soft, 2, row) - dark) <= 4 && std::abs(at(soft, k_w / 2 + 16, row) - lit) <= 4);
+        // The block's own shadow, cast from a hand's width, is sharp and dark in the plate's soft
+        // edge: at x = -0.23 m (inside it) as dark as under the plate, where the row clear of the
+        // block is well lit; at x = -0.36 m (6 cm outside it) the plate's soft edge as on that row.
+        const u32 block_row = k_h / 2 + 22;
+        const u32 inside = k_w / 2 - 13, outside = k_w / 2 - 20;
+        std::printf("soft shadows: in the block's shadow %d (the clear row there %d), beside it %d (the clear row %d)\n",
+                    at(soft, inside, block_row), at(soft, inside, row), at(soft, outside, block_row), at(soft, outside, row));
+        GIANT_CHECK(at(soft, inside, row) > dark + (lit - dark) / 4);
+        GIANT_CHECK(at(soft, inside, block_row) <= dark + 8);
+        GIANT_CHECK(std::abs(at(soft, outside, block_row) - at(soft, outside, row)) <= (lit - dark) / 8);
+        // Not a number is the default.
+        bool same = true;
+        for (u32 x = 0; x < k_w; ++x) same = same && std::abs(at(hazy, x, row) - at(soft, x, row)) <= 2;
+        GIANT_CHECK(same);
+    }
+    GIANT_CHECK(!device->device_lost());
+    GIANT_CHECK(device->validation_errors() == 0);
+    device->destroy(target);
+}
+
 GIANT_TEST("render: d3d12 sways what the wind moves, as the CPU works it out, near the camera only") {
     rhi::DeviceDesc desc;
     desc.backend = rhi::Backend::d3d12;

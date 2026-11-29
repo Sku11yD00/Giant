@@ -4305,7 +4305,10 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
             out[3] = static_cast<float>(w);
         };
         axis(extras.shadow_x, b.x, 1.0 / m_shadows->desc().depth_range);
-        axis(extras.shadow_y, b.y, 0.0);
+        // (y.w: the sun's width as seen from the ground, the tangent of its
+        // angle (0.533 degrees), times the softness asked for; 0: hard edges.)
+        const float softness = frame.settings.shadow_softness;
+        axis(extras.shadow_y, b.y, 0.0093 * (std::isfinite(softness) ? std::clamp(softness, 0.0f, 4.0f) : 1.0f));
         axis(extras.shadow_z, b.z, m_shadows->depth_offset(frame.view.position));
         if (m_shadows->has_previous()) {
             const ShadowPages::Basis& p = m_shadows->previous_basis();
@@ -4313,6 +4316,7 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
             axis(extras.shadow_prev_y, p.y, 0.0);
             axis(extras.shadow_prev_z, p.z, m_shadows->previous_depth_offset(frame.view.position));
         }
+        extras.shadow_prev_y[3] = grow_of(frame.settings); // (what casters were grown by: soft edges take it back)
     }
     // Dust in the air (lit views): the first puffs given, camera-relative.
     extras.dust_puffs = data.frame.descriptor;

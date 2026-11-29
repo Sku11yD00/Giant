@@ -825,6 +825,7 @@ Json render_settings_json(const EditorState& state) {
             {"ambient_occlusion_radius", state.render_settings.ambient_occlusion_radius},
             {"contact_shadows", state.render_settings.contact_shadows},
             {"contact_shadow_length", state.render_settings.contact_shadow_length},
+            {"shadow_softness", state.render_settings.shadow_softness},
             {"character_occlusion", state.render_settings.character_occlusion},
             {"subsurface_scattering", state.render_settings.subsurface_scattering},
             {"local_lights", state.render_settings.local_lights},
@@ -2203,6 +2204,9 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
          "the crease under a rock), from this frame's depth marched towards the sun for "
          "contact_shadow_length metres (default 0.3, never past 48 pixels; default on; lit views; "
          "last_frame.contact_shadows). "
+         "shadow_softness: the sun's shadows have edges that widen with the distance to what casts them "
+         "(sharp at a post's foot, soft at its top's; 1: the real sun, the default; 0: hard edges "
+         "everywhere, the cheapest; up to 4: a hazier sun; nothing is blended over frames). "
          "subsurface_scattering: skin (set_entity's skin) spreads its light under the surface in a pass of "
          "its own after shading, red furthest (default on; lit views; last_frame.subsurface_scattering: it "
          "ran); off, skin takes its light where it lands (its two-lobe highlight and light through thin "
@@ -2274,6 +2278,7 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
                 {"ambient_occlusion_radius", number(0.1, 4, "Metres creases and contact are looked for out to. Default 1.")},
                 {"contact_shadows", {{"type", "boolean"}}},
                 {"contact_shadow_length", number(0.05, 2, "Metres contact shadows are looked for towards the sun. Default 0.3.")},
+                {"shadow_softness", number(0, 4, "How soft the sun's shadows get with distance from what casts them. 1: the real sun (default); 0: hard.")},
                 {"character_occlusion", {{"type", "boolean"}}},
                 {"subsurface_scattering", {{"type", "boolean"}}},
                 {"local_lights", {{"type", "boolean"}}},
@@ -2361,6 +2366,7 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
              r.ambient_occlusion_radius = args.value("ambient_occlusion_radius", r.ambient_occlusion_radius);
              r.contact_shadows = args.value("contact_shadows", r.contact_shadows);
              r.contact_shadow_length = args.value("contact_shadow_length", r.contact_shadow_length);
+             r.shadow_softness = args.value("shadow_softness", r.shadow_softness);
              r.character_occlusion = args.value("character_occlusion", r.character_occlusion);
              r.subsurface_scattering = args.value("subsurface_scattering", r.subsurface_scattering);
              r.local_lights = args.value("local_lights", r.local_lights);

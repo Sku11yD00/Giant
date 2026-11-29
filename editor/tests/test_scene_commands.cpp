@@ -201,6 +201,11 @@ GIANT_TEST("editor: render settings are view state") {
     GIANT_CHECK(!f.commands.can_undo());
     GIANT_CHECK(!f.run("set_render_settings", {{"lod_error_pixels", 0.0}}).ok); // below the minimum
     GIANT_CHECK(!f.run("set_render_settings", {{"debug_view", "wireframe"}}).ok);
+    // Shadow softness: the real sun by default, 0 (hard) to 4.
+    GIANT_CHECK(f.run("get_render_settings").value["shadow_softness"] == 1.0);
+    GIANT_CHECK(f.run("set_render_settings", {{"shadow_softness", 0.0}}).ok && f.state.render_settings.shadow_softness == 0.0f);
+    GIANT_CHECK(!f.run("set_render_settings", {{"shadow_softness", 4.5}}).ok && !f.run("set_render_settings", {{"shadow_softness", -1.0}}).ok);
+    GIANT_CHECK(f.run("set_render_settings", {{"shadow_softness", 2.0}}).value["shadow_softness"] == 2.0);
     GIANT_CHECK(f.run("get_render_settings").value["lod_error_pixels"] == 4.0);
     const auto culling = f.run("set_render_settings", {{"gpu_culling", false},
                                                        {"occlusion_culling", false},

@@ -1913,6 +1913,10 @@ void EditorPanels::draw_engine(const FrameInfo& frame) {
         if (ImGui::Checkbox("Contact shadows", &contact)) {
             run("set_render_settings", {{"contact_shadows", contact}});
         }
+        float softness = r.shadow_softness;
+        if (ImGui::SliderFloat("Shadow softness", &softness, 0.0f, 4.0f, "%.2f")) {
+            run("set_render_settings", {{"shadow_softness", std::clamp(softness, 0.0f, 4.0f)}});
+        }
         bool characters = r.character_occlusion;
         if (ImGui::Checkbox("Characters shade the light round them", &characters)) {
             run("set_render_settings", {{"character_occlusion", characters}});
