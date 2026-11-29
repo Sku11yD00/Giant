@@ -53,8 +53,49 @@ std::string image_path(const geometry::ImportedImage& image, const std::string& 
     return path;
 }
 
+// A material named as hair on cards (or the lashes, brows and beards made
+// the same way): one of its name's words (parted where it is not a letter
+// and where a capital follows a small letter; any case) begins with
+// "hair" or is one of the others ("Hair_Cards", "EyeLashes", "eyebrows";
+// not "chair", "Brown_Jacket" or "splash").
+bool named_as_hair(std::string_view name) {
+    const auto letter = [](char c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'); };
+    const auto capital = [](char c) { return c >= 'A' && c <= 'Z'; };
+    std::string word;
+    const auto hair = [&] {
+        if (word.starts_with("hair")) return true;
+        for (const char* other : {"lash", "lashes", "eyelash", "eyelashes", "brow", "brows", "eyebrow", "eyebrows",
+                                  "beard", "beards", "mustache", "moustache", "bangs", "ponytail", "wig"}) {
+            if (word == other) return true;
+        }
+        return false;
+    };
+    for (usize i = 0; i < name.size(); ++i) {
+        const char c = name[i];
+        if (!letter(c) || (capital(c) && i > 0 && letter(name[i - 1]) && !capital(name[i - 1]))) {
+            if (hair()) return true;
+            word.clear();
+        }
+        if (letter(c)) word.push_back(capital(c) ? static_cast<char>(c - 'A' + 'a') : c);
+    }
+    return hair();
+}
+
+// A blended material with no base colour map and alpha under a half: a
+// clear shell (a cornea, glass), which would hide what is under it drawn
+// solid.
+bool clear_shell(const geometry::ImportedMaterial& m) {
+    return m.blended && m.alpha < 0.4f;
+}
+
+// `part`: one part of a mesh drawn in parts after the first, which keeps
+// what the file says of its surface: a cut-out or blended material with a
+// base colour map is cut out by the map's alpha (at the file's cutoff or,
+// blended, at 0.4; from both sides if the file says so), and one named as
+// hair is hair cards (lit as hair, from both sides). `cut_out`: it is.
 world::Material file_material(const geometry::ImportedMaterial& m, const std::string& mesh_path, bool maps,
-                              std::vector<std::string>& warnings) {
+                              std::vector<std::string>& warnings, bool part = false, bool* cut_out = nullptr,
+                              bool shell = false) {
     world::Material out;
     out.base_color = m.base_color;
     out.roughness = m.roughness;
@@ -71,6 +112,41 @@ world::Material file_material(const geometry::ImportedMaterial& m, const std::st
     if (m.names_roughness_metal && out.maps.roughness_metal.empty() && out.metallic > 0.0f) {
         out.metallic = 0.0f;
         warnings.push_back("\"" + m.name + "\"'s metallic-roughness map was left out, so it is drawn as a non-metal");
+    }
+    // An emissive map says where it glows: without the map, all of it would.
+    if (m.names_emissive && (out.emissive.x > 0.0f || out.emissive.y > 0.0f || out.emissive.z > 0.0f)) {
+        out.emissive = {};
+        warnings.push_back("\"" + m.name + "\"'s emissive map is not drawn, so it gives off no light: give the "
+                           "entity or its part an emissive for an even glow");
+    }
+    if (m.cut_out) {
+        const bool hair = named_as_hair(m.name) && !out.maps.base_color.empty();
+        if (shell) {
+            warnings.push_back("\"" + m.name + "\" is a clear shell (blended, nearly all clear): not drawn, as nothing is "
+                               "blended, unless the entity gives the part a look");
+        } else if (part && !out.maps.base_color.empty()) {
+            // (glTF's alpha is the map's times the factor's: the cutoff is the map's share of it.)
+            out.alpha_cutoff = m.blended ? 0.4f : std::clamp(m.alpha_cutoff / std::max(m.alpha, 0.05f), 0.05f, 0.95f);
+            out.two_sided = m.two_sided;
+            if (cut_out != nullptr) *cut_out = true;
+            if (hair) {
+                out.hair_cards = world::HairCardLook{};
+                out.two_sided = true;
+                out.metallic = 0.0f;
+            } else if (m.blended) {
+                warnings.push_back("\"" + m.name + "\" is blended in its file: drawn cut out where its colour map's alpha "
+                                   "is under 0.4, solid elsewhere (nothing is blended); give the part an alpha_cutoff to move it");
+            }
+        } else if (out.maps.base_color.empty()) {
+            warnings.push_back("\"" + m.name + "\" is a cut-out or blended material with no base colour map to cut it out "
+                               "by: drawn solid");
+        } else if (hair) {
+            warnings.push_back("\"" + m.name + "\" looks like hair on cards but is the file's own look (its only or first "
+                               "part), which takes the entity's: give the entity hair_cards, two_sided and an alpha_cutoff");
+        } else {
+            warnings.push_back("\"" + m.name + "\" is a cut-out or blended material drawn solid (it is the file's own "
+                               "look, which takes the entity's surface): give the entity an alpha_cutoff");
+        }
     }
     return out;
 }
@@ -145,6 +221,17 @@ MeshLibrary::Loaded MeshLibrary::import(const std::string& path, Mesh* replace) 
     // Most triangles first (a named material before the default at a tie; else the file's order).
     std::stable_sort(sources.begin(), sources.end(),
                      [](const PartSource& a, const PartSource& b) { return a.triangles > b.triangles; });
+    // But never hair on cards first where anything else could be: the first part takes the
+    // entity's own look and surface, and a hairstyle can have more triangles than the body.
+    const auto hair_cards = [&](const PartSource& s) {
+        return s.material != geometry::k_default_material && s.triangles > 0 && imported.materials[s.material].cut_out &&
+               named_as_hair(imported.materials[s.material].name);
+    };
+    if (!sources.empty() && hair_cards(sources.front())) {
+        const auto other = std::find_if(sources.begin(), sources.end(),
+                                        [&](const PartSource& s) { return s.triangles > 0 && !hair_cards(s); });
+        if (other != sources.end()) std::rotate(sources.begin(), other, other + 1);
+    }
     const bool in_parts = sources.size() >= 2 && sources.size() <= k_max_parts &&
                           imported.triangle_materials.size() == imported.mesh.indices.size() / 3;
     std::vector<geometry::ClusterMesh> part_clusters;
@@ -263,7 +350,9 @@ MeshLibrary::Loaded MeshLibrary::import(const std::string& path, Mesh* replace) 
                 // (Told of by the part's name, which is what its look is given by.)
                 geometry::ImportedMaterial m = imported.materials[sources[p].material];
                 m.name = part.name;
-                part.material = file_material(m, path, true, mesh->warnings);
+                const bool later = p > 0 && imported.has_uvs;
+                part.hidden = p > 0 && clear_shell(m);
+                part.material = file_material(m, path, true, mesh->warnings, later, &part.cut_out, part.hidden);
             }
         }
         // Entities given the file take its biggest part's look for their own fields.
@@ -290,6 +379,13 @@ MeshLibrary::Loaded MeshLibrary::import(const std::string& path, Mesh* replace) 
         } else {
             const bool maps = busiest.triangles * 4 >= total * 3;
             mesh->material = file_material(busiest, path, maps, mesh->warnings);
+            // (The others are not looked at: said here.)
+            usize cut_outs = 0;
+            for (usize m = 1; m < imported.materials.size(); ++m) cut_outs += imported.materials[m].cut_out ? 1u : 0u;
+            if (cut_outs > 0) {
+                mesh->warnings.push_back(std::to_string(cut_outs) + " more of the file's materials are cut-out or blended: "
+                                         "drawn solid, as the file is not drawn in parts");
+            }
             if (imported.materials.size() > 1 || imported.default_material_triangles > 0) {
                 mesh->warnings.push_back(
                     "the file has " + std::to_string(imported.materials.size() + (imported.default_material_triangles > 0 ? 1 : 0)) +

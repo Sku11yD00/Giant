@@ -1476,10 +1476,11 @@ ImportedMaterial read_material(const cgltf_data& data, const cgltf_material& m, 
                     unit(m.emissive_factor[2], 0) * strength};
     out.normal_image = read_image(data, m.normal_texture, warnings);
     out.occlusion_image = read_image(data, m.occlusion_texture, warnings);
-    if (m.emissive_texture.texture != nullptr) warnings.emplace_back("emissive textures are not drawn yet");
-    if (m.alpha_mode != cgltf_alpha_mode_opaque) {
-        warnings.emplace_back("alpha (cut-out or blended) materials are drawn opaque for now");
-    }
+    out.names_emissive = m.emissive_texture.texture != nullptr;
+    out.cut_out = m.alpha_mode != cgltf_alpha_mode_opaque;
+    out.blended = m.alpha_mode == cgltf_alpha_mode_blend;
+    out.alpha_cutoff = m.alpha_mode == cgltf_alpha_mode_mask ? unit(m.alpha_cutoff, 0.5f) : 0.5f;
+    out.two_sided = m.double_sided != 0;
     return out;
 }
 

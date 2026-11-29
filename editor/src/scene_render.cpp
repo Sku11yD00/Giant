@@ -76,7 +76,8 @@ void set_textures(render::Material& r, const std::array<u32, 4>& refs, const Tex
 // `wind`: another material's sway and flutter in place of `m`'s own, and
 // `surface`: another's surface settings (two sides, translucency, cut-out,
 // canopy): a mesh part's look on an entity (every part bends as the entity
-// does; a part's file look says nothing of its surface, so the entity's).
+// does; a part's file look says nothing of its surface, so the entity's,
+// but for a part that came in as hair cards, which has its own).
 u32 material_index(const world::Material& m, SceneFrame& out, bool textured = false, bool terrain = false,
                    const world::Material* wind = nullptr, const world::Material* surface = nullptr) {
     const world::Material& bends = wind != nullptr ? *wind : m;
@@ -394,8 +395,14 @@ void emit(world::Shape shape, const std::string& mesh_path, const world::Transfo
                 i.material = material_index(m, out, file->has_uvs);
             } else if (own_look != nullptr) {
                 i.material = material_index(*own_look, out, file->has_uvs, false, &m);
+            } else if (part.hidden) {
+                continue; // a clear shell: nothing is blended
             } else {
-                i.material = material_index(part.material ? *part.material : plain, out, file->has_uvs, false, &m, &m);
+                // (The entity's surface, but for what the file cuts out: Part::surface_on.)
+                world::Material surface;
+                const bool entitys = part.surface_on(m, surface);
+                i.material = material_index(part.material ? *part.material : plain, out, file->has_uvs, false, &m,
+                                            entitys ? &surface : nullptr);
             }
             cell.instances.push_back(i);
         }
@@ -1555,7 +1562,10 @@ void scene_frame(world::Scene& scene, const render::Renderer& renderer, const Me
     for (usize i = 0; i < out.materials.size(); ++i) {
         const bool used = out.users[i] > 0;
         out.materials[i].two_sided = used && out.material_kind[i].two_sided;
-        out.materials[i].alpha_cutoff = used ? out.material_kind[i].alpha_cutoff : 0.0f;
+        // (nor is one cut out whose map, now here, has no texel under its cutoff: files often
+        // mark solid surfaces as blended, and a cut-out gives up early depth)
+        const bool holes = out.materials[i].base_color_texture == render::k_no_texture || out.materials[i].coverage < 1.0f;
+        out.materials[i].alpha_cutoff = used && holes ? out.material_kind[i].alpha_cutoff : 0.0f;
         // (and skin: one lingering would keep skin's pass running)
         out.materials[i].skin_look = used ? out.material_kind[i].skin_look : render::k_no_skin_look;
         out.materials[i].eye_look = used ? out.material_kind[i].eye_look : render::k_no_eye_look;

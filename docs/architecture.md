@@ -2389,6 +2389,44 @@ light yet), cards cast the shadows their cut-outs do (no softening for
 thin hair), and flat cards want bent normals or a normal map, as any
 highlight does.
 
+A character file's hairstyle comes in as hair cards by itself. The glTF
+importer keeps each material's `alphaMode`, `alphaCutoff` and
+`doubleSided` (`geometry::ImportedMaterial`), and the mesh library
+(`file_material`) makes a part's look hair cards when its material is a
+cut-out or blended one with a base colour map and is named as hair
+(a word of its name begins with "hair" or is "lash", "brow", "beard" or
+the like, any case, words parted at capitals and at what is not a
+letter: English names only; the file needs uvs): the default
+look, two sides, cut out at the file's cutoff (0.4 when blended; nothing
+is blended here). Such a part draws with its own sides and cut-out, not
+the entity's, and a look the entity gives it (`parts`) starts from
+them. `import_mesh` says which parts came in so. The first part is the
+entity's own look, so hair is never first: with the most triangles it
+goes after the busiest part that is not hair. A file that is hair alone
+takes the entity's look and is warned of. Any other part after the
+first whose material is a cut-out or blended one with a base colour map
+(a dress with holes, a fence) is cut out by the map too
+(`MeshLibrary::Part::cut_out`): at the file's cutoff over the base
+colour factor's alpha (0.4 when blended, warned of) while the entity has
+no `alpha_cutoff` of its own, two-sided if the file or the entity says
+so, with the entity's translucency and canopy (`Part::surface_on`, which
+drawing and `parts` both go by). Files often mark solid surfaces blended,
+and a cut-out gives up early depth and is alpha tested in shadows, so
+`scene_frame` sends a material as a cut-out only while its base colour
+map is not here yet or has a texel under the cutoff (the map's coverage
+summary). A clear shell (blended, base colour alpha under 0.4, map or
+not: a cornea over an eye, a window pane) would hide what is under it
+when drawn solid, so entities do not draw it (`Part::hidden`) unless one
+gives the part a look; it is still clustered and posed, scatter and
+files drawn whole still draw it, and kit pieces cannot name it. A glow
+that only an emissive map places (maps not drawn yet) is taken off, or
+the whole surface would glow. Cut-out materials with no map, or on the
+first part, still draw solid, with a warning. Known
+gaps, the cut-out path's own: a cut-out draws solid until its base
+colour map has come, and a cut-out material coming into use or leaving
+it draws the sun's shadow pages again (within their budget). The hair is a part of the skinned mesh, so it follows
+the head's joints as the rest of the character does; it is not simulated.
+
 Skin in worlds and the editor (C4c). `world::Material::skin`
 (`world::SkinLook`, optional: none is not skin) is saved with entity, kit
 piece and scatter item materials as a `skin` object (its numbers all written, the
