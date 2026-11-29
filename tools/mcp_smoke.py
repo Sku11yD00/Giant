@@ -861,7 +861,9 @@ def player_gate(tool, call, check):
     camera = tool("get_camera")
     player = tool("play", {"on": True})
     check(player["playing"] and abs(player["position"][1]) < 0.05, f"the player stands on the ground, got {player}")
-    tool("show_toast", {"text": "Smoke test \u2013 caf\u00e9", "seconds": 5})
+    # (Long enough to outlast the frames between here and the check: a slow runner's
+    # software frames take over two seconds each, and a toast's time is the wall clock's.)
+    tool("show_toast", {"text": "Smoke test \u2013 caf\u00e9", "seconds": 30})
     call("ping")
     game_ui = tool("get_game_ui")
     check(game_ui["shown"] and game_ui["toasts"] == 1 and game_ui["font"]["glyphs"] > 300 and game_ui["vertices"] > 32
