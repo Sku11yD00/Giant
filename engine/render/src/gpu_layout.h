@@ -291,7 +291,8 @@ struct CullPush {
     u32 requests;
     u32 request_capacity;
     u32 usage;
-    u32 pad[2];
+    u32 request_counters; // whose counters count the streaming requests (the lists' own, or the frame's for a mirror's view)
+    u32 pad;
 };
 static_assert(sizeof(CullPush) == 112);
 
@@ -552,8 +553,18 @@ struct ResolveExtras {
     u32 hair_card_looks_offset;
     u32 hair_card_look_count;
     u32 pad_cards;
+    // A mirror (planar reflections, mirror.h): the mirrored view's light,
+    // which the reflector's own pixels show (planar_on 0: none).
+    u32 planar;
+    u32 planar_on;
+    float planar_fade;     // 1 near; 0 at the distance it is left out from
+    u32 pad_planar;
+    float planar_plane[4];  // the reflector's plane, camera-relative: xyz . p + w, the metres p is in front of it
+    float planar_center[4]; // its middle
+    float planar_across[4]; // (p - middle) . this: -1 to 1 across it
+    float planar_up[4];     // and up it
 };
-static_assert(sizeof(ResolveExtras) == 368);
+static_assert(sizeof(ResolveExtras) == 448);
 
 // A hair card look (render::HairCardLook, cleaned): resolve.slang's
 // hair_cards.

@@ -156,6 +156,14 @@ Json entity_json(const Entity& e) {
                      {"shadows", l.shadows},
                      {"shadow_near", l.shadow_near}};
     }
+    if (!(e.mirror == world::Mirror{})) {
+        const world::Mirror& m = e.mirror; // kept while off
+        j["mirror"] = {{"on", m.on},
+                       {"facing", world::to_string(m.facing)},
+                       {"width", m.width},
+                       {"height", m.height},
+                       {"offset", vec3_json(m.offset)}};
+    }
     if (!(e.hair == world::Hair{})) {
         const world::Hair& h = e.hair; // kept while off
         j["hair"] = {{"on", h.on},
@@ -343,6 +351,36 @@ Json entity_properties() {
                           "lit view out to 4 km, following it as it moves or swings. Any shape; a hidden entity "
                           "gives none. Pair it with emissive for the bulb itself to glow. Without shadows it "
                           "lights through walls. Kept while off. A kit piece's lamp lights every placement (not scatter's); for cloth the offset is in metres (its scale is unused)."}}},
+        {"mirror",
+         {{"type", "object"},
+          {"additionalProperties", false},
+          {"properties",
+           {{"on", {{"type", "boolean"}, {"description", "It carries a mirror. Default off."}}},
+            {"facing",
+             {{"enum", {"front", "up"}},
+              {"description", "front: the mirror reflects on the entity's own +z side, its height up the entity's "
+                              "y (a wall mirror; the default). up: on its +y side, its height along its z (a "
+                              "polished floor, a table top)."}}},
+            {"width", number(0.01, 1000, "Across the entity's own x, before its scale (a unit cube or plane "
+                                         "scaled to size: 1 covers it). Default 1.")},
+            {"height", number(0.01, 1000, "Up its y (front) or along its z (up), before its scale. Default 1.")},
+            {"offset", triple(-100, 100, "Where the mirror's middle is from the entity's origin, in its own space "
+                                         "(scaled and turned with it). It must lie on the surface that is to "
+                                         "reflect, within 2 cm: [0, 0, 0.5] for a cube's front face, [0, 0.5, 0] "
+                                         "for its top, [0, 0, 0] for a plane facing up. Default [0, 0, 0].")}}},
+          {"description", "A true mirror (planar reflections): the world is drawn a second time as the mirror "
+                          "shows it, so it shows what is behind the camera and off screen, sharp, which the other "
+                          "reflections cannot. This says where the mirror is; the entity's own surface there "
+                          "shows the image where it is smooth: give it metallic 1 and roughness 0.03 for mirror "
+                          "glass (the image fades out between roughness 0.1 and 0.2; base_color tints it). Cube, "
+                          "plane and mesh entities; a hidden one carries none. One mirror is drawn a "
+                          "frame: the one facing the camera, in view and within "
+                          "render_settings.planar_reflection_distance that covers most of the screen (the others "
+                          "fall back on the screen's and the voxels' reflections), and it costs about what its "
+                          "share of the screen costs to draw again. In the image: meshes with their materials, "
+                          "the sun, lamps and their shadows, bounce light, the sky and fog; not hair strands, "
+                          "particles, water, decals, terrain layers' textures, clouds, or another mirror. Kept "
+                          "while off."}}},
         {"hair",
          {{"type", "object"},
           {"additionalProperties", false},
@@ -644,6 +682,17 @@ std::string apply_fields(const Json& args, Entity& e, EditorState& state) {
         e.lamp.shadows = l.value("shadows", e.lamp.shadows);
         e.lamp.shadow_near = l.value("shadow_near", e.lamp.shadow_near);
     }
+    if (args.contains("mirror")) {
+        const Json& m = args["mirror"];
+        e.mirror.on = m.value("on", e.mirror.on);
+        if (m.contains("facing")) {
+            e.mirror.facing =
+                world::mirror_facing_from_string(m["facing"].get<std::string>()).value_or(e.mirror.facing);
+        }
+        e.mirror.width = m.value("width", e.mirror.width);
+        e.mirror.height = m.value("height", e.mirror.height);
+        if (m.contains("offset")) e.mirror.offset = vec3_from(m["offset"]);
+    }
     if (args.contains("hair")) {
         const Json& h = args["hair"];
         world::Hair& o = e.hair;
@@ -816,6 +865,10 @@ Json render_settings_json(const EditorState& state) {
             {"far_field_distance", state.render_settings.far_field_distance},
             {"far_field_max_radius", state.render_settings.far_field_max_radius},
             {"far_field_shadows", state.render_settings.far_field_shadows},
+            {"planar_reflections", state.render_settings.planar_reflections},
+            {"planar_reflection_scale", state.render_settings.planar_reflection_scale},
+            {"planar_reflection_distance", state.render_settings.planar_reflection_distance},
+            {"planar_reflection_far", state.render_settings.planar_reflection_far},
             {"shadows", state.render_settings.shadows},
             {"shadow_pages_per_frame", state.render_settings.shadow_pages_per_frame},
             {"gi", state.render_settings.gi},
@@ -868,6 +921,8 @@ Json render_settings_json(const EditorState& state) {
               {"materials", s.materials}, {"decals", s.decals}, {"decal_overflow", s.decal_overflow},
               {"lights", s.lights}, {"light_overflow", s.light_overflow}, {"lamps_in_view", s.light_lamps},
               {"lights_merged", s.lights_merged},
+              {"planar_reflection", s.planar_reflection},
+              {"planar_reflector", s.planar_reflector},
               {"particles",
                {{"alive", s.particles}, {"born", s.particles_born}, {"dropped", s.particles_dropped},
                 {"cut", s.particles_cut}, {"drawn", s.particles_drawn}}},
@@ -2193,6 +2248,13 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
          "they are not drawn as meshes (lit view, voxel_world on; last_frame.far_field.culled counts them); "
          "far_field_shadows: how dark the shadows are that those far small things cast on the ground and buildings "
          "drawn there, from their voxels (0 to 1, default 0.7; 0: none; needs shadows). "
+         "planar_reflections: mirrors (entities with `mirror` on; default on; lit view with GPU culling): the "
+         "world is drawn again as the mirror facing the camera shows it, and the mirror's smooth surface shows "
+         "that image (last_frame.planar_reflection says whether one was drawn). planar_reflection_scale: the "
+         "image's size, of the frame's (0.25 to 1, default 1; smaller is cheaper and softer). "
+         "planar_reflection_distance: metres from the camera within which a mirror gets its image, fading out "
+         "over the last fifth (default 60). planar_reflection_far: metres from the mirrored camera past which "
+         "nothing is drawn into the image, the sky showing there (default 250; 0: no limit, dearer). "
          "shadows: sun shadows from virtual shadow pages (default on; lit view with GPU culling): pages "
          "are drawn when shading first needs them and again when what casts onto them changes, at most "
          "shadow_pages_per_frame a frame (default 64); last_frame.shadows has the pool and this frame's work. "
@@ -2276,6 +2338,11 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
                 {"far_field_distance", number(0, 1e6, "Metres from the camera. Default 3000.")},
                 {"far_field_max_radius", number(0, 1e6, "Metres. Default 50.")},
                 {"far_field_shadows", number(0, 1, "How dark far small things' shadows are on what is drawn past far_field_distance. Default 0.7; 0: none.")},
+                {"planar_reflections", {{"type", "boolean"}}},
+                {"planar_reflection_scale", number(0.25, 1, "A mirror's image, of the frame's size. Default 1.")},
+                {"planar_reflection_distance", number(0, 10000, "Metres within which a mirror gets its image. Default 60.")},
+                {"planar_reflection_far",
+                 number(0, 100000, "Metres past which nothing is drawn into a mirror's image. Default 250; 0: no limit.")},
                 {"shadows", {{"type", "boolean"}}},
                 {"shadow_pages_per_frame", {{"type", "integer"}, {"minimum", 1}, {"maximum", 4096},
                                             {"description", "Pages drawn a frame at most. Default 64."}}},
@@ -2368,6 +2435,10 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
              r.far_field_distance = args.value("far_field_distance", r.far_field_distance);
              r.far_field_max_radius = args.value("far_field_max_radius", r.far_field_max_radius);
              r.far_field_shadows = args.value("far_field_shadows", r.far_field_shadows);
+             r.planar_reflections = args.value("planar_reflections", r.planar_reflections);
+             r.planar_reflection_scale = args.value("planar_reflection_scale", r.planar_reflection_scale);
+             r.planar_reflection_distance = args.value("planar_reflection_distance", r.planar_reflection_distance);
+             r.planar_reflection_far = args.value("planar_reflection_far", r.planar_reflection_far);
              r.shadows = args.value("shadows", r.shadows);
              r.shadow_pages_per_frame = args.value("shadow_pages_per_frame", r.shadow_pages_per_frame);
              r.gi = args.value("gi", r.gi);

@@ -1,0 +1,257 @@
+// A mirror's view (src/mirror.h): the camera mirrored in a reflector's plane.
+#include "mirror.h"
+
+#include "giant/render/renderer.h"
+#include "giant_test.h"
+
+#include <cmath>
+#include <limits>
+#include <vector>
+
+using namespace giant;
+using namespace giant::render;
+
+namespace {
+
+constexpr float k_aspect = 16.0f / 9.0f;
+
+// A mirror 4 m wide and 2 m tall in the plane z = 0, facing +Z, its middle at `center`.
+Reflector wall_mirror(const DVec3& center = {}) {
+    Reflector r;
+    r.center = center;
+    r.across = {2.0f, 0.0f, 0.0f};
+    r.up = {0.0f, 1.0f, 0.0f};
+    return r;
+}
+
+// Clip space to normalised device coordinates and depth.
+Vec3 projected(const Mat4& m, const Vec3& p) {
+    const Vec4 c = m * Vec4{p.x, p.y, p.z, 1.0f};
+    return {c.x / c.w, c.y / c.w, c.z / c.w};
+}
+
+bool inside(const MirrorView& m, const Vec3& p) {
+    for (u32 i = 0; i < 5; ++i) {
+        if (m.planes[i * 4] * p.x + m.planes[i * 4 + 1] * p.y + m.planes[i * 4 + 2] * p.z + m.planes[i * 4 + 3] < 0.0f) {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool about(float a, float b, float within = 1e-4f) { return std::abs(a - b) <= within; }
+
+} // namespace
+
+GIANT_TEST("mirror: the mirrored camera stands behind the plane, turned, its image the reflection flipped") {
+    View view;
+    view.position = {70'000.3, 50.2, -20'000.0 + 3.0};
+    const std::vector<Reflector> reflectors{wall_mirror({70'000.0, 50.0, -20'000.0})};
+    const MirrorView m = plan_mirror(reflectors, view, k_aspect, 60.0f);
+    GIANT_CHECK(m.on && m.reflector == 0);
+    if (!m.on) {
+        return;
+    }
+    // The camera 3 m in front: its mirrored eye 6 m behind it, looking back out.
+    GIANT_CHECK(about(m.eye.x, 0.0f) && about(m.eye.y, 0.0f) && about(m.eye.z, -6.0f, 1e-3f));
+    GIANT_CHECK(about(static_cast<float>(m.view.position.z - view.position.z), -6.0f, 1e-3f));
+    const Vec3 forward = rotate(m.view.orientation, {0, 0, -1});
+    const Vec3 right = rotate(m.view.orientation, {1, 0, 0});
+    const Vec3 above = rotate(m.view.orientation, {0, 1, 0});
+    GIANT_CHECK(about(forward.z, 1.0f) && about(right.x, -1.0f) && about(above.y, 1.0f));
+    GIANT_CHECK(about(m.normal.z, 1.0f) && about(m.offset, 3.0f, 1e-3f));
+    // A thing in front of the mirror (camera-relative): the frame's camera sees its
+    // reflection, the thing's place mirrored in the plane, at some pixel; the mirrored
+    // view draws the thing itself at that pixel flipped left to right.
+    const Mat4 own = Renderer::view_projection(view, k_aspect);
+    for (const Vec3& thing : {Vec3{0.4f, 0.3f, -1.0f}, Vec3{-1.2f, -0.5f, 2.0f}, Vec3{0.9f, 0.1f, 9.0f},
+                              Vec3{9.0f, 0.1f, 2.0f}, Vec3{0.2f, 6.0f, 4.0f}}) {
+        const Vec3 reflected{thing.x, thing.y, -6.0f - thing.z};
+        const Vec3 seen = projected(own, reflected);
+        const Vec3 drawn = projected(m.view_proj, thing);
+        GIANT_CHECK(about(drawn.x, -seen.x, 1e-3f) && about(drawn.y, seen.y, 1e-3f));
+        GIANT_CHECK(drawn.z > 0.0f && drawn.z < 1.0f);
+        // Culling keeps it when its reflection shows in the glass: the ray from the camera to
+        // the reflection crosses the plane within the reflector's rectangle.
+        const float t = -3.0f / reflected.z;
+        const bool in_glass = std::abs(reflected.x * t - m.center.x) <= 2.0f && std::abs(reflected.y * t - m.center.y) <= 1.0f;
+        GIANT_CHECK(inside(m, thing) == in_glass);
+    }
+    // Depth: 1 at the plane (a margin in front of it), falling with the distance along a
+    // ray; what lies behind the mirror is past 1 (clipped) and outside its culling.
+    const Vec3 at_plane = projected(m.view_proj, {0.0f, 0.0f, -3.0f + k_mirror_margin});
+    GIANT_CHECK(about(at_plane.z, 1.0f, 1e-4f));
+    float last = 1.0f;
+    for (float t = 0.1f; t < 500.0f; t *= 1.7f) {
+        const Vec3 p = projected(m.view_proj, {0.05f * t, 0.02f * t, -3.0f + t});
+        GIANT_CHECK(p.z < last && p.z > 0.0f);
+        last = p.z;
+    }
+    GIANT_CHECK(projected(m.view_proj, {0.0f, 0.0f, -3.5f}).z > 1.0f);
+    GIANT_CHECK(!inside(m, {0.0f, 0.0f, -3.5f}));
+    // In front, but to the side of all the reflector shows: culled.
+    GIANT_CHECK(!inside(m, {30.0f, 0.0f, 1.0f}) && !inside(m, {0.0f, 30.0f, 1.0f}));
+    // The reflector's own measures: -1 to 1 across and up it.
+    const Vec3 corner = m.center + Vec3{2.0f, 1.0f, 0.0f};
+    GIANT_CHECK(about(dot(corner - m.center, m.across), 1.0f) && about(dot(corner - m.center, m.up), 1.0f));
+    GIANT_CHECK(about(m.fade, 1.0f));
+}
+
+GIANT_TEST("mirror: a turned camera and a tilted mirror still meet pixel for pixel") {
+    View view;
+    view.position = {5.0, 2.0, 4.0};
+    view.orientation = quat_from_axis_angle({0.0f, 1.0f, 0.0f}, 0.5f) * quat_from_axis_angle({1.0f, 0.0f, 0.0f}, -0.2f);
+    view.vertical_fov_degrees = 75.0f;
+    Reflector r;
+    r.center = {4.0, 1.0, 0.0};
+    const Quat tilt = quat_from_axis_angle(normalize_or_zero(Vec3{1.0f, 0.3f, 0.0f}), 0.4f);
+    r.across = rotate(tilt, {1.5f, 0.0f, 0.0f});
+    r.up = rotate(tilt, {0.0f, 2.5f, 0.0f});
+    const std::vector<Reflector> reflectors{r};
+    const MirrorView m = plan_mirror(reflectors, view, k_aspect, 60.0f);
+    GIANT_CHECK(m.on);
+    if (!m.on) {
+        return;
+    }
+    const Vec3 n = rotate(tilt, {0.0f, 0.0f, 1.0f});
+    GIANT_CHECK(about(dot(n, m.normal), 1.0f));
+    const Mat4 own = Renderer::view_projection(view, k_aspect);
+    for (const Vec3& thing : {Vec3{0.0f, 0.5f, 1.0f}, Vec3{-2.0f, 1.0f, -1.0f}, Vec3{1.0f, -1.0f, 3.0f}}) {
+        const float ahead = dot(m.normal, thing) + m.offset;
+        if (!(ahead > 0.1f)) {
+            continue;
+        }
+        const Vec3 reflected = thing - m.normal * (2.0f * ahead);
+        const Vec3 seen = projected(own, reflected);
+        const Vec3 drawn = projected(m.view_proj, thing);
+        GIANT_CHECK(about(drawn.x, -seen.x, 2e-3f) && about(drawn.y, seen.y, 2e-3f));
+    }
+}
+
+GIANT_TEST("mirror: none from behind, out of view, too far or with bad numbers; the one covering most wins") {
+    View view;
+    view.position = {0.0, 0.0, 3.0};
+    std::vector<Reflector> reflectors{wall_mirror()};
+    GIANT_CHECK(plan_mirror(reflectors, view, k_aspect, 60.0f).on);
+    GIANT_CHECK(!plan_mirror({}, view, k_aspect, 60.0f).on);
+    GIANT_CHECK(!plan_mirror(reflectors, view, k_aspect, 0.0f).on);
+    GIANT_CHECK(!plan_mirror(reflectors, view, k_aspect, 2.5f).on); // 3 m off
+    // Fading out over the last fifth of the distance.
+    const float fade = plan_mirror(reflectors, view, k_aspect, 3.3f).fade;
+    GIANT_CHECK(fade > 0.3f && fade < 0.6f);
+    // From behind it; and in its own surface.
+    view.position = {0.0, 0.0, -3.0};
+    view.orientation = quat_from_axis_angle({0.0f, 1.0f, 0.0f}, k_pi);
+    GIANT_CHECK(!plan_mirror(reflectors, view, k_aspect, 60.0f).on);
+    view.position = {0.0, 0.0, 0.005};
+    GIANT_CHECK(!plan_mirror(reflectors, view, k_aspect, 60.0f).on);
+    // In front of it, looking away.
+    view.position = {0.0, 0.0, 3.0};
+    GIANT_CHECK(!plan_mirror(reflectors, view, k_aspect, 60.0f).on);
+    // Looking at it, but it is off to the side of the view.
+    view.orientation = {};
+    reflectors[0].center = {40.0, 0.0, 0.0};
+    GIANT_CHECK(!plan_mirror(reflectors, view, k_aspect, 60.0f).on);
+    // Bad numbers and no size: left out, the good one after them found.
+    reflectors[0] = wall_mirror();
+    reflectors[0].across = {std::numeric_limits<float>::quiet_NaN(), 0.0f, 0.0f};
+    reflectors.push_back(wall_mirror());
+    reflectors[1].up = {0.0f, 0.0f, 0.0f};
+    reflectors.push_back(wall_mirror());
+    reflectors[2].up = {4.0f, 0.0f, 0.0f}; // along `across`: no height
+    reflectors.push_back(wall_mirror({1.0e30, 0.0, 0.0}));
+    GIANT_CHECK(!plan_mirror(reflectors, view, k_aspect, 60.0f).on);
+    reflectors.push_back(wall_mirror());
+    GIANT_CHECK(plan_mirror(reflectors, view, k_aspect, 60.0f).reflector == 4);
+    // Two in view: the one covering more of the screen.
+    reflectors.clear();
+    reflectors.push_back(wall_mirror({-1.5, 0.0, 0.0}));
+    reflectors[0].across = {0.25f, 0.0f, 0.0f};
+    reflectors.push_back(wall_mirror({1.0, 0.0, 0.0}));
+    reflectors[1].across = {1.0f, 0.0f, 0.0f};
+    GIANT_CHECK(plan_mirror(reflectors, view, k_aspect, 60.0f).reflector == 1);
+    std::swap(reflectors[0], reflectors[1]);
+    GIANT_CHECK(plan_mirror(reflectors, view, k_aspect, 60.0f).reflector == 0);
+    // A slanted `up` is straightened: the plane is across's and up's all the same.
+    Reflector slanted = wall_mirror();
+    slanted.up = {0.7f, 1.0f, 0.0f};
+    const MirrorView m = plan_mirror(std::vector<Reflector>{slanted}, view, k_aspect, 60.0f);
+    GIANT_CHECK(m.on && about(m.normal.z, 1.0f) && about(m.up.x, 0.0f) && about(m.up.y, 1.0f));
+}
+
+GIANT_TEST("mirror: the image is drawn only where the reflector is on screen, flipped") {
+    View view;
+    view.position = {0.0, 0.0, 6.0};
+    // A small mirror left of the middle, above it.
+    Reflector r = wall_mirror({-2.0, 1.0, 0.0});
+    r.across = {0.5f, 0.0f, 0.0f};
+    r.up = {0.0f, 0.5f, 0.0f};
+    const MirrorView m = plan_mirror(std::vector<Reflector>{r}, view, k_aspect, 60.0f);
+    GIANT_CHECK(m.on && m.x1 < 0.0f && m.y0 > 0.0f);
+    u32 box[4];
+    mirror_scissor(m, 320, 180, box);
+    // Left on screen: right in the image; above: above. A pixel more all round.
+    GIANT_CHECK(box[0] > 160 && box[0] + box[2] <= 320 && box[1] < 90 && box[1] + box[3] <= 90);
+    const float left = (0.5f - 0.5f * m.x1) * 320.0f;
+    const float wide = (m.x1 - m.x0) * 0.5f * 320.0f;
+    GIANT_CHECK(static_cast<float>(box[0]) <= left - 1.0f && static_cast<float>(box[0]) > left - 3.0f);
+    GIANT_CHECK(static_cast<float>(box[2]) >= wide + 2.0f && static_cast<float>(box[2]) <= wide + 4.0f);
+    // Crossing the plane the camera stands in (the camera right by a long mirror): all of it.
+    Reflector floor;
+    floor.center = {0.0, -1.0, 6.0};
+    floor.across = {20.0f, 0.0f, 0.0f};
+    floor.up = {0.0f, 0.0f, -20.0f};
+    const MirrorView f = plan_mirror(std::vector<Reflector>{floor}, view, k_aspect, 60.0f);
+    GIANT_CHECK(f.on && about(f.normal.y, 1.0f));
+    mirror_scissor(f, 320, 180, box);
+    GIANT_CHECK(box[0] == 0 && box[1] == 0 && box[2] == 320 && box[3] == 180);
+}
+
+GIANT_TEST("mirror: last frame's reflector keeps the view until another covers a quarter more") {
+    View view;
+    view.position = {0.0, 0.0, 6.0};
+    std::vector<Reflector> reflectors;
+    reflectors.push_back(wall_mirror({-2.0, 0.0, 0.0}));
+    reflectors[0].across = {1.0f, 0.0f, 0.0f};
+    reflectors.push_back(wall_mirror({2.0, 0.0, 0.0}));
+    reflectors[1].across = {1.1f, 0.0f, 0.0f}; // a tenth more
+    GIANT_CHECK(choose_reflector(reflectors, view, k_aspect, 60.0f) == 1);
+    const DVec3 first = reflectors[0].center;
+    const DVec3 second = reflectors[1].center;
+    GIANT_CHECK(choose_reflector(reflectors, view, k_aspect, 60.0f, &first) == 0);
+    GIANT_CHECK(choose_reflector(reflectors, view, k_aspect, 60.0f, &second) == 1);
+    GIANT_CHECK(plan_mirror(reflectors, view, k_aspect, 60.0f, &first).reflector == 0);
+    // Half as much again: it takes the view.
+    reflectors[1].across = {1.5f, 0.0f, 0.0f};
+    GIANT_CHECK(choose_reflector(reflectors, view, k_aspect, 60.0f, &first) == 1);
+    // Last frame's gone (or no longer one that gets a view): the one covering most.
+    reflectors[1].across = {1.1f, 0.0f, 0.0f};
+    const DVec3 gone{50.0, 0.0, 0.0};
+    GIANT_CHECK(choose_reflector(reflectors, view, k_aspect, 60.0f, &gone) == 1);
+    reflectors[0].up = {0.0f, 0.0f, 0.0f};
+    GIANT_CHECK(choose_reflector(reflectors, view, k_aspect, 60.0f, &first) == 1);
+    GIANT_CHECK(choose_reflector({}, view, k_aspect, 60.0f, &first) == ~0u);
+    // One reflector's view, whichever was chosen (each eye of two makes its own).
+    const MirrorView m = mirror_view(reflectors[1], view, k_aspect, 60.0f);
+    GIANT_CHECK(m.on && m.reflector == 0 && about(m.offset, 6.0f, 1e-3f));
+    GIANT_CHECK(!mirror_view(reflectors[0], view, k_aspect, 60.0f).on);
+}
+
+GIANT_TEST("mirror: its culling as a frustum round its own eye keeps what its planes keep") {
+    View view;
+    view.position = {0.5, 0.2, 3.0};
+    const MirrorView m = mirror_view(wall_mirror(), view, k_aspect, 60.0f);
+    GIANT_CHECK(m.on);
+    const geometry::Frustum f = mirror_frustum(m);
+    u32 kept = 0;
+    for (const Vec3& p : {Vec3{0.0f, 0.0f, 1.0f}, Vec3{-1.0f, 0.5f, 4.0f}, Vec3{30.0f, 0.0f, 1.0f}, Vec3{0.0f, -20.0f, 2.0f},
+                          Vec3{0.0f, 0.0f, -3.5f}, Vec3{3.0f, 1.0f, 8.0f}}) {
+        const bool in = geometry::sphere_in_frustum(f, p - m.eye, 0.0f);
+        GIANT_CHECK(in == inside(m, p));
+        kept += in ? 1u : 0u;
+    }
+    GIANT_CHECK(kept >= 2 && kept <= 4);
+    // A lamp just outside it reaches in by its range.
+    GIANT_CHECK(!geometry::sphere_in_frustum(f, Vec3{0.0f, 0.0f, -3.5f} - m.eye, 0.1f));
+    GIANT_CHECK(geometry::sphere_in_frustum(f, Vec3{0.0f, 0.0f, -3.5f} - m.eye, 1.0f));
+}

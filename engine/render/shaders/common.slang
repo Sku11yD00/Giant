@@ -15,6 +15,7 @@ struct Frame {
     float4 planes[5];     // frustum, xyz inward normal, w offset
     float4 camera_delta;  // xyz: this camera minus last frame's camera; w: 1 if last frame's HZB is usable
     float4 ray_x;         // camera-relative ray through pixel ndc (x, y): ray_x * x + ray_y * y + ray_z
+                          // (their w: the eye's place, camera-relative: eye_of below)
     float4 ray_y;
     float4 ray_z;
     float4 sun_direction;
@@ -400,7 +401,7 @@ float grow_by(Frame f, float depth) { return f.grow.x + f.grow.y * depth; }
 // pixels lie across one of the target's (1: none).
 float shown_pixels(Frame f) { return max(f.grow.z, 1.0); }
 // A camera-relative point's metres in front of the eye.
-float depth_ahead(Frame f, float3 at) { return -dot(f.view_rows[2].xyz, at); }
+float depth_ahead(Frame f, float3 at) { return -dot(f.view_rows[2].xyz, at - float3(f.ray_x.w, f.ray_y.w, f.ray_z.w)); }
 // The furthest anything in a sphere is drawn from where it is (culling's
 // spheres are wider by it).
 float grow_reach(Frame f, float3 centre, float radius) {
@@ -468,6 +469,14 @@ uint3 cluster_triangle(ByteAddressBuffer pool, uint base, Cluster c, uint triang
 
 // --- LOD and culling (as geometry::projected_error and select_clusters) -------------
 
+// Where the view's eye is, camera-relative: the origin for the frame's own view; elsewhere for
+// a view of the same frame from another place (a mirror's: the eye behind the glass), which
+// shares the frame's camera-relative instances.
+float3 eye_of(Frame f) { return float3(f.ray_x.w, f.ray_y.w, f.ray_z.w); }
+// How far from the eye the view draws, metres (0: all the way; a mirror's
+// view stops short): in the spare w of the view's first row.
+float far_cut(Frame f) { return f.view_rows[0].w; }
+
 // Pixels the error of `bounds` (mesh space) covers for instance `i`.
 // `reach` widens the sphere (mesh units): a skinned mesh's LOD spheres are
 // at bind and its pose moves no vertex further than that.
@@ -476,7 +485,7 @@ float projected_error(Frame f, Instance i, float4 bounds, float error, float rea
         return 1.0e30; // never replaced: always "too coarse to swap for something coarser"
     }
     const float3 c = to_world(i, bounds.xyz);
-    const float d = length(c) - (bounds.w + reach) * i.max_scale;
+    const float d = length(c - eye_of(f)) - (bounds.w + reach) * i.max_scale;
     return error * i.max_scale / max(d, f.near_plane) * f.pixels_per_unit;
 }
 

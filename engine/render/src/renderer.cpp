@@ -7,6 +7,7 @@
 #include "decals.h"
 #include "occluders.h"
 #include "lights.h"
+#include "mirror.h"
 #include "local_shadows.h"
 #include "voxel_lamps.h"
 #include "water.h"
@@ -243,6 +244,12 @@ struct Renderer::FrameData {
     u32 light_count = 0; // 0: no local lights this frame
     u32 light_shadow_offset = 0;
     u32 local_shadows = 0; // LightShadow records there
+    // The same for a mirror's view (the lamps in its clusters; the frame's LightShadow records again).
+    rhi::TransientMemory mirror_lights;
+    u32 mirror_light_cluster_offset = 0;
+    u32 mirror_light_entry_offset = 0;
+    u32 mirror_light_count = 0;
+    u32 mirror_light_shadow_offset = 0;
     rhi::TransientMemory instances;
     rhi::TransientMemory meshes;
     u32 instance_count = 0;
@@ -299,7 +306,10 @@ std::unique_ptr<Renderer> Renderer::create(rhi::Device& device, const RendererDe
 
 Renderer::Renderer(ConstructKey, rhi::Device& device, const RendererDesc& desc)
     : m_device(device), m_desc(desc), m_decal_bins(std::make_unique<DecalBins>()),
-      m_light_bins(std::make_unique<LightBins>()) {}
+      m_light_bins(std::make_unique<LightBins>()) {
+    m_mirror = std::make_unique<MirrorView>();
+    m_mirror_bins = std::make_unique<LightBins>();
+}
 
 Renderer::~Renderer() {
     // Deferred by the device until the GPU is done with them.
@@ -385,7 +395,8 @@ Renderer::~Renderer() {
     m_device.destroy(m_radiance);
     m_device.destroy(m_gloss);
     m_device.destroy(m_fallback);
-    for (const CullBuffers* c : {&m_cull, &m_shadow_cull}) {
+    drop_mirror_targets();
+    for (const CullBuffers* c : {&m_cull, &m_shadow_cull, &m_mirror_cull}) {
         for (const rhi::BufferHandle b : {c->counters, c->args, c->queues[0], c->queues[1], c->visible,
                                           c->occluded_clusters, c->occluded_instances, c->readback[0],
                                           c->readback[1], c->readback[2]}) {
@@ -1795,6 +1806,7 @@ bool Renderer::ensure_targets(u32 width, u32 height, bool super) {
         m_device.destroy(t);
         t = {};
     }
+    drop_mirror_targets(); // by the frame's size: made again when next wanted
     m_device.destroy(m_ao_raw); // half the frame's size: made again below
     m_device.destroy(m_ao);
     m_ao_raw = {};
@@ -2392,12 +2404,21 @@ void Renderer::raster(rhi::CommandList& cmd, const FrameData& data, u32 pass, bo
         data.use_mesh_shaders
             ? (m_multisampled ? (eight ? m_raster_mesh_samples8 : m_raster_mesh_samples) : m_raster_mesh)
             : (m_multisampled ? (eight ? m_raster_vertex_samples8 : m_raster_vertex_samples) : m_raster_vertex);
-    const bool drawing = gpu || data.entry_count > 0;
+    if (gpu || data.entry_count > 0) {
+        draw_kinds(cmd, data, pipelines, data.frame, gpu ? &m_cull : nullptr);
+    }
+    cmd.end_render_pass();
+    cmd.end_timing();
+}
+
+void Renderer::draw_kinds(rhi::CommandList& cmd, const FrameData& data,
+                          const std::array<rhi::PipelineHandle, 4>& pipelines, const rhi::TransientMemory& frame,
+                          const CullBuffers* culled) {
     // A draw for each kind of material in the frame (opaque one-sided
     // first; each draw skips the other kinds' clusters). With one kind only,
     // the draw takes every cluster.
     const bool one_kind = (data.kinds & (data.kinds - 1u)) == 0u;
-    for (u32 kind = 0; drawing && kind < gpu::k_material_kinds; ++kind) {
+    for (u32 kind = 0; kind < gpu::k_material_kinds; ++kind) {
         if ((data.kinds & (1u << kind)) == 0u) continue;
         cmd.set_pipeline(pipelines[kind]);
         gpu::RasterPush push{};
@@ -2405,16 +2426,16 @@ void Renderer::raster(rhi::CommandList& cmd, const FrameData& data, u32 pass, bo
         push.materials = data.materials.descriptor;
         push.material_offset = data.materials.offset;
         push.material_count = data.material_count;
-        push.frame = data.frame.descriptor;
-        push.frame_offset = data.frame.offset;
+        push.frame = frame.descriptor;
+        push.frame_offset = frame.offset;
         push.instances = data.instances.descriptor;
         push.instance_offset = data.instances.offset;
         push.meshes = data.meshes.descriptor;
         push.mesh_offset = data.meshes.offset;
-        if (gpu) {
-            push.visible = m_device.read_descriptor(m_cull.visible);
+        if (culled != nullptr) {
+            push.visible = m_device.read_descriptor(culled->visible);
             push.visible_offset = 0;
-            push.range = m_device.read_descriptor(m_cull.counters);
+            push.range = m_device.read_descriptor(culled->counters);
             push.range_offset = gpu::k_slot_range * 4;
         } else {
             push.visible = data.entries.descriptor;
@@ -2423,10 +2444,10 @@ void Renderer::raster(rhi::CommandList& cmd, const FrameData& data, u32 pass, bo
             push.range_offset = data.range.offset;
         }
         cmd.push(push);
-        if (gpu && data.use_mesh_shaders) {
-            cmd.dispatch_mesh_indirect(m_cull.args, gpu::k_args_raster);
-        } else if (gpu) {
-            cmd.draw_indirect(m_cull.args, gpu::k_args_raster + 16);
+        if (culled != nullptr && data.use_mesh_shaders) {
+            cmd.dispatch_mesh_indirect(culled->args, gpu::k_args_raster);
+        } else if (culled != nullptr) {
+            cmd.draw_indirect(culled->args, gpu::k_args_raster + 16);
         } else if (data.use_mesh_shaders) {
             const u32 n = data.entry_count;
             cmd.dispatch_mesh(std::min(n, k_max_mesh_groups), groups_of(n, k_max_mesh_groups));
@@ -2435,8 +2456,6 @@ void Renderer::raster(rhi::CommandList& cmd, const FrameData& data, u32 pass, bo
         }
         ++m_stats.draws;
     }
-    cmd.end_render_pass();
-    cmd.end_timing();
 }
 
 void Renderer::build_hzb(rhi::CommandList& cmd) {
@@ -2601,6 +2620,7 @@ gpu::CullPush Renderer::cull_push(const CullBuffers& c, const FrameData& data, c
     // marks still keep the groups they use loaded.
     base.request_capacity = streaming_requests ? GeometryStreamer::k_request_capacity : 0u;
     base.usage = m_device.write_descriptor(m_streamer->usage());
+    base.request_counters = base.counters;
     return base;
 }
 
@@ -2695,7 +2715,12 @@ void Renderer::cull_on_gpu(rhi::CommandList& cmd, const FrameData& data) {
         build_hzb(cmd);
     }
 
-    // Counts for the stats, read once the GPU is done with this frame.
+}
+
+void Renderer::finish_cull(rhi::CommandList& cmd) {
+    // Counts for the stats and the streaming requests (the view's, and a mirror's view's
+    // after them), read once the GPU is done with this frame.
+    CullBuffers& c = m_cull;
     const u64 frame_index = m_device.frames_completed();
     const u32 slot = static_cast<u32>(frame_index % 3);
     cmd.barrier(c.counters, rhi::ResourceState::copy_source);
@@ -3214,6 +3239,186 @@ void Renderer::draw_shadows(rhi::CommandList& cmd, FrameData& data, const FrameI
     }
     cmd.barrier(m_shadow_atlas, rhi::ResourceState::shader_read);
     cmd.end_timing();
+}
+
+void Renderer::drop_mirror_targets() {
+    for (rhi::TextureHandle* t : {&m_mirror_vis, &m_mirror_depth, &m_mirror_radiance}) {
+        m_device.destroy(*t); // (deferred by the device until the GPU is done with them)
+        *t = {};
+    }
+    m_mirror_width = 0;
+    m_mirror_height = 0;
+    m_mirror_failed = false;
+}
+
+bool Renderer::ensure_mirror_targets(float scale) {
+    const float share = std::isfinite(scale) ? std::clamp(scale, 0.25f, 1.0f) : 1.0f;
+    const u32 width = std::max<u32>(static_cast<u32>(std::lround(static_cast<float>(m_width) * share)), 1u);
+    const u32 height = std::max<u32>(static_cast<u32>(std::lround(static_cast<float>(m_height) * share)), 1u);
+    if (m_mirror_width == width && m_mirror_height == height) {
+        return !m_mirror_failed;
+    }
+    drop_mirror_targets();
+    rhi::TextureDesc desc;
+    desc.width = width;
+    desc.height = height;
+    desc.format = rhi::Format::depth32_float;
+    desc.usage = rhi::TextureUsage::depth_target | rhi::TextureUsage::sampled;
+    desc.name = "mirror depth";
+    m_mirror_depth = m_device.create_texture(desc);
+    desc.format = rhi::Format::rg32_uint;
+    desc.usage = rhi::TextureUsage::render_target | rhi::TextureUsage::sampled;
+    desc.name = "mirror visibility buffer";
+    m_mirror_vis = m_device.create_texture(desc);
+    desc.format = rhi::Format::rgba16_float;
+    desc.name = "mirror radiance";
+    m_mirror_radiance = m_device.create_texture(desc);
+    m_mirror_width = width;
+    m_mirror_height = height;
+    if (!m_mirror_depth.valid() || !m_mirror_vis.valid() || !m_mirror_radiance.valid()) {
+        // Not tried again each frame at this size (the size is remembered).
+        for (rhi::TextureHandle* t : {&m_mirror_vis, &m_mirror_depth, &m_mirror_radiance}) {
+            m_device.destroy(*t);
+            *t = {};
+        }
+        m_mirror_failed = true;
+        log_error("render", "mirrors: no room for the mirrored view's targets");
+        return false;
+    }
+    return true;
+}
+
+bool Renderer::raster_mirror(rhi::CommandList& cmd, const FrameData& data, const FrameInput& frame,
+                             const gpu::FrameConstants& base) {
+    const MirrorView& m = *m_mirror;
+    mirror_scissor(m, m_mirror_width, m_mirror_height, m_mirror_box);
+    if (!m.on || data.instance_count == 0 || m_mirror_box[2] == 0 || m_mirror_box[3] == 0) {
+        return false;
+    }
+    // The frame's constants for the mirrored camera: positions stay relative to the frame's
+    // camera, so its eye goes with them (the rays' w: common.slang's eye_of).
+    gpu::FrameConstants k = base;
+    std::memcpy(k.view_proj, m.view_proj.m, sizeof(k.view_proj));
+    const Mat4 view = view_from_orientation(m.view.orientation);
+    float view_rows[12];
+    for (int r = 0; r < 3; ++r) {
+        for (int col = 0; col < 3; ++col) {
+            view_rows[r * 4 + col] = view.at(r, col);
+        }
+        view_rows[r * 4 + 3] = 0.0f;
+    }
+    // (How far it draws: common.slang's far_cut. Nothing hides anything from its culling, so
+    // without it a mirror would draw all the world in its cone.)
+    const float reach = frame.settings.planar_reflection_far;
+    view_rows[3] = std::isfinite(reach) ? std::clamp(reach, 0.0f, 1.0e6f) : 0.0f;
+    std::memcpy(k.view_rows, view_rows, sizeof(view_rows));
+    std::memcpy(k.prev_view_rows, view_rows, sizeof(view_rows));
+    std::memcpy(k.planes, m.planes, sizeof(m.planes));
+    static_assert(sizeof(k.planes) == sizeof(m.planes));
+    const float view_fov = degrees_to_radians(std::clamp(m.view.vertical_fov_degrees, 1.0f, 170.0f));
+    const float tan_y = std::tan(view_fov * 0.5f);
+    set4(k.ray_x, rotate(m.view.orientation, {1, 0, 0}) * (tan_y * m_aspect), m.eye.x);
+    set4(k.ray_y, rotate(m.view.orientation, {0, 1, 0}) * tan_y, m.eye.y);
+    set4(k.ray_z, rotate(m.view.orientation, {0, 0, -1}), m.eye.z);
+    k.width = static_cast<float>(m_mirror_width);
+    k.height = static_cast<float>(m_mirror_height);
+    // (Detail by the mirrored image's own pixels.)
+    k.pixels_per_unit = 0.5f / tan_y * static_cast<float>(m_mirror_height);
+    k.grow[1] = grow_of(frame.settings) / k.pixels_per_unit;
+    k.occlusion = 0;          // no depth pyramid of its own
+    k.camera_delta[3] = 0.0f;
+    m_mirror_frame = cmd.upload(bytes_of_one(k));
+    if (m_mirror_frame.data == nullptr) {
+        return false; // out of memory: no mirror this frame
+    }
+    cmd.begin_timing("mirror");
+    // What its view holds (asking streaming for what is not loaded, after the view's own
+    // requests in the same list: what only a mirror shows is as fine as the rest), then
+    // drawn by the frame's own pipelines, one sample a pixel.
+    CullBuffers& c = m_mirror_cull;
+    gpu::CullPush cull = cull_push(c, data, m_mirror_frame, true);
+    cull.request_counters = m_device.write_descriptor(m_cull.counters);
+    cmd.barrier(m_cull.counters, rhi::ResourceState::shader_write);
+    cull_first_pass(cmd, c, data, cull);
+    cmd.barrier(c.args, rhi::ResourceState::indirect_argument);
+    cmd.barrier(c.counters, rhi::ResourceState::shader_read);
+    cmd.barrier(c.visible, rhi::ResourceState::shader_read);
+    rhi::RenderPassDesc pass;
+    pass.colors[0] = {m_mirror_vis, rhi::LoadOp::clear, {0.0f, 0.0f, 0.0f, 0.0f}};
+    pass.depth = {m_mirror_depth, rhi::LoadOp::clear, 0.0f};
+    cmd.begin_render_pass(pass);
+    cmd.set_scissor(m_mirror_box[0], m_mirror_box[1], m_mirror_box[2], m_mirror_box[3]);
+    draw_kinds(cmd, data, data.use_mesh_shaders ? m_raster_mesh : m_raster_vertex, m_mirror_frame, &c);
+    cmd.end_render_pass();
+    cmd.barrier(m_mirror_vis, rhi::ResourceState::shader_read);
+    cmd.end_timing();
+    return true;
+}
+
+bool Renderer::shade_mirror(rhi::CommandList& cmd, const FrameData& data, const FrameInput& frame,
+                            const gpu::ResolvePush& push, const gpu::ResolveExtras& extras, bool sky) {
+    // Shading's extras for it: what goes by the frame's own pixels is left out (the far
+    // field, ambient occlusion, contact shadows, characters' occlusion, the ground's layers,
+    // hair's shade, dust, the screen's and the voxels' reflections, multisampling, the clouds
+    // and the air over the view, what falls), and its lamps are its own clusters'.
+    gpu::ResolveExtras e = extras;
+    e.far_on = 0;
+    e.reflect_on = 0;
+    e.ao_on = 0;
+    e.contact_on = 0;
+    e.occlusion_on = 0;
+    e.terrain_on = 0;
+    e.hair_casters = 0;
+    e.dust_count = 0;
+    e.sample_groups = rhi::k_no_descriptor;
+    e.planar_on = 0;
+    const bool lamps = data.mirror_lights.data != nullptr && data.mirror_light_count != 0;
+    e.lights = lamps ? data.mirror_lights.descriptor : data.frame.descriptor;
+    e.light_count = lamps ? data.mirror_light_count : 0u;
+    e.light_offset = lamps ? data.mirror_lights.offset : 0u;
+    e.light_cluster_offset = data.mirror_light_cluster_offset;
+    e.light_entry_offset = data.mirror_light_entry_offset;
+    e.light_shadow_offset = data.mirror_light_shadow_offset;
+    if (sky && m_sky_params != nullptr) {
+        gpu::SkyParams p = *m_sky_params;
+        p.flags &= ~1u;         // no clouds before its pixels (the cloud targets are the frame's)
+        p.atmosphere &= ~2u;    // nor the air over the view (its froxels are the frame's)
+        p.weather_flags &= ~1u; // nor rain or snow falling (the frame's falls over the mirror already)
+        const rhi::TransientMemory params = cmd.upload(bytes_of_one(p));
+        e.sky_params = params.data != nullptr ? params.descriptor : data.frame.descriptor;
+        e.sky_params_offset = params.data != nullptr ? params.offset : 0u;
+        e.sky_on = params.data != nullptr ? 1u : 0u;
+    }
+    const rhi::TransientMemory extras_memory = cmd.upload(bytes_of_one(e));
+    if (extras_memory.data == nullptr) {
+        return false; // out of memory: no mirror this frame
+    }
+    cmd.begin_timing("mirror");
+    // Shaded as the frame is, by the pass without the screen's reflections. (Every pixel of
+    // its box is written, and the frame reads no other: nothing to clear.)
+    rhi::RenderPassDesc shade;
+    const Vec3& bg = frame.lighting.background;
+    shade.colors[0] = {m_mirror_radiance, rhi::LoadOp::discard, {bg.x, bg.y, bg.z, 0.0f}};
+    cmd.begin_render_pass(shade);
+    cmd.set_scissor(m_mirror_box[0], m_mirror_box[1], m_mirror_box[2], m_mirror_box[3]);
+    cmd.set_pipeline(m_resolve_direct);
+    gpu::ResolvePush p = push;
+    p.frame = m_mirror_frame.descriptor;
+    p.frame_offset = m_mirror_frame.offset;
+    p.visible = m_device.read_descriptor(m_mirror_cull.visible);
+    p.visible_offset = 0;
+    p.vis = m_device.read_descriptor(m_mirror_vis);
+    p.tile_columns = 0; // no decals: their tiles are the frame's
+    p.tile_rows = 0;
+    p.extras = extras_memory.descriptor;
+    p.extras_offset = extras_memory.offset;
+    cmd.push(p);
+    cmd.draw(3);
+    ++m_stats.draws;
+    cmd.end_render_pass();
+    cmd.barrier(m_mirror_radiance, rhi::ResourceState::shader_read);
+    cmd.end_timing();
+    return true;
 }
 
 void Renderer::update_particles(rhi::CommandList& cmd, const FrameInput& frame) {
@@ -3762,9 +3967,37 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
         log_warning("render", "too many decals on screen; some are not drawn");
     }
 
+    // A mirror (planar reflections): the reflector to mirror this frame, if any (a lit view
+    // with GPU culling and something to draw). Its targets and lists are made with the
+    // setting on, mirrors or none (rule 9: not when the first one streams in).
+    *m_mirror = MirrorView{};
+    m_mirror_drawn = false;
+    m_mirror_bins->lights.clear();
+    m_mirror_bins->sources.clear();
+    if (settings.planar_reflections && gpu && lit_view && ensure_mirror_targets(settings.planar_reflection_scale) &&
+        !m_valid.empty() && ensure_cull_buffers(m_mirror_cull, static_cast<u32>(m_valid.size())) &&
+        !frame.reflectors.empty()) {
+        const float reach = std::isfinite(settings.planar_reflection_distance)
+                                ? std::clamp(settings.planar_reflection_distance, 0.0f, 10000.0f)
+                                : 0.0f;
+        *m_mirror = plan_mirror(frame.reflectors, frame.view, aspect, reach, m_mirror_kept ? &m_mirror_last : nullptr);
+    }
+    m_mirror_kept = m_mirror->on;
+    if (m_mirror->on) m_mirror_last = frame.reflectors[m_mirror->reflector].center;
     // Local lights near enough, binned into the view's clusters (lit views).
     if (!frame.lights.empty() && settings.local_lights && lit_view) {
         bin_lights(frame.lights, frame.view, aspect, frustum, *m_light_bins);
+        if (m_mirror->on) {
+            // And into the mirrored view's: those reaching what the reflector can show (not
+            // all behind the camera, nor those behind the glass), their places kept relative
+            // to the frame's camera.
+            bin_lights(frame.lights, m_mirror->view, aspect, mirror_frustum(*m_mirror), *m_mirror_bins);
+            for (gpu::Light& l : m_mirror_bins->lights) {
+                l.position[0] += m_mirror->eye.x;
+                l.position[1] += m_mirror->eye.y;
+                l.position[2] += m_mirror->eye.z;
+            }
+        }
     } else {
         m_light_bins->lights.clear();
         m_light_bins->sources.clear();
@@ -3779,8 +4012,25 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     m_local_planned = false;
     m_local_drawn = 0;
     m_local_culls = 0;
-    if (!m_light_bins->lights.empty() && m_shadows_on && settings.local_shadows) {
+    // (A mirror's lamps too: those its view alone shades cast in it as the rest do. Far
+    // lamps merged for it cast none there: their groups are not the frame's.)
+    const u32 own_lights = static_cast<u32>(m_light_bins->lights.size());
+    if ((own_lights != 0 || !m_mirror_bins->lights.empty()) && m_shadows_on && settings.local_shadows) {
+        // Each of the frame's lamps to its light in the view (~0: not shaded there).
+        m_light_of_source.clear();
+        if (!m_mirror_bins->lights.empty()) {
+            m_light_of_source.assign(frame.lights.size(), ~0u);
+            for (u32 i = 0; i < own_lights; ++i) {
+                const u32 source = m_light_bins->sources[i];
+                if (source != k_merged_light) m_light_of_source[source] = i;
+            }
+        }
+        const auto mirror_only = [&](usize j) {
+            const u32 source = m_mirror_bins->sources[j];
+            return source != k_merged_light && m_light_of_source[source] == ~0u && frame.lights[source].shadow_id != 0;
+        };
         bool any = false;
+        for (usize j = 0; j < m_mirror_bins->sources.size(); ++j) any = any || mirror_only(j);
         // A light's lamp: the frame's own, or far lamps merged into one (which casts one shadow
         // from its centre when any of them casts).
         const auto lamp_of = [&](usize i) -> const LocalLight& {
@@ -3798,6 +4048,21 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
                 const LocalLight& l = lamp_of(i);
                 if (l.shadow_id != 0) candidates.push_back({i, &l});
             }
+            const usize own_candidates = candidates.size();
+            for (u32 j = 0; j < m_mirror_bins->sources.size(); ++j) {
+                if (mirror_only(j)) candidates.push_back({own_lights + j, &frame.lights[m_mirror_bins->sources[j]]});
+            }
+            if (candidates.size() != own_candidates) {
+                // The plan takes them nearest first (the nearest keep large tiles, the furthest
+                // go without): the mirror's among the view's own by their distance.
+                const auto away = [&](const ShadowCandidate& c) {
+                    const DVec3 d = c.source->position - frame.view.position;
+                    const double d2 = dot(d, d);
+                    return std::isfinite(d2) ? d2 : std::numeric_limits<double>::max();
+                };
+                std::stable_sort(candidates.begin(), candidates.end(),
+                                 [&](const ShadowCandidate& x, const ShadowCandidate& y) { return away(x) < away(y); });
+            }
             // Casters changed: the sun pages' boxes and posed skinned meshes'.
             for (const auto& [key, box] : m_shadows->changed_boxes()) m_local_changed.push_back(box);
             // (A pixel's angle: small tiles for lamps whose texels are no larger.)
@@ -3809,36 +4074,56 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
                                   std::clamp<u32>(settings.local_shadow_faces_per_frame, 1u, 384u));
             m_local_planned = true;
             const std::vector<LocalShadows::Shadowed>& shadowed = m_local_shadows->shadowed();
-            for (u32 i = 0; i < shadowed.size(); ++i) m_light_bins->lights[shadowed[i].light].shadow = i + 1;
+            for (u32 i = 0; i < shadowed.size(); ++i) {
+                const u32 which = shadowed[i].light;
+                (which < own_lights ? m_light_bins->lights[which] : m_mirror_bins->lights[which - own_lights]).shadow = i + 1;
+            }
+            // The mirror's lights the view shades too: the same shadows.
+            for (usize j = 0; j < m_mirror_bins->sources.size(); ++j) {
+                const u32 source = m_mirror_bins->sources[j];
+                if (source != k_merged_light && m_light_of_source[source] != ~0u) {
+                    m_mirror_bins->lights[j].shadow = m_light_bins->lights[m_light_of_source[source]].shadow;
+                }
+            }
         }
     }
     if (!m_local_planned) {
         m_local_were_on = false; // casters' changes go unseen meanwhile: all drawn again when back
     }
-    if (!m_light_bins->lights.empty()) {
-        const LightBins& bins = *m_light_bins;
+    // The lights, their clusters and entries, then the shadows' records, in one allocation
+    // (the mirrored view's the same way, with the records again).
+    const auto upload_lights = [&](const LightBins& bins, rhi::TransientMemory& memory, u32& cluster_offset,
+                                   u32& entry_offset, u32& count, u32& shadow_offset) {
         const usize light_bytes = bins.lights.size() * sizeof(gpu::Light);
         const usize cluster_bytes = bins.clusters.size() * 4;
         const usize entry_bytes = std::max<usize>(bins.entries.size(), 1) * 4;
         const std::vector<LocalShadows::Shadowed>* shadowed = m_local_planned ? &m_local_shadows->shadowed() : nullptr;
         const usize shadow_bytes = shadowed != nullptr ? shadowed->size() * sizeof(gpu::LightShadow) : 0;
-        const usize total = light_bytes + cluster_bytes + entry_bytes + shadow_bytes;
-        data.lights = cmd.allocate(static_cast<u32>(total));
-        if (data.lights.data != nullptr) {
-            std::memcpy(data.lights.data, bins.lights.data(), light_bytes);
-            std::memcpy(data.lights.data + light_bytes, bins.clusters.data(), cluster_bytes);
-            std::memcpy(data.lights.data + light_bytes + cluster_bytes, bins.entries.data(), bins.entries.size() * 4);
-            data.light_offset = data.lights.offset;
-            data.light_cluster_offset = data.lights.offset + static_cast<u32>(light_bytes);
-            data.light_entry_offset = data.light_cluster_offset + static_cast<u32>(cluster_bytes);
-            data.light_count = static_cast<u32>(bins.lights.size());
-            data.light_shadow_offset = data.light_entry_offset + static_cast<u32>(entry_bytes);
-            u8* records = data.lights.data + light_bytes + cluster_bytes + entry_bytes;
-            for (usize i = 0; shadowed != nullptr && i < shadowed->size(); ++i) {
-                std::memcpy(records + i * sizeof(gpu::LightShadow), &(*shadowed)[i].record, sizeof(gpu::LightShadow));
-            }
-            data.local_shadows = shadowed != nullptr ? static_cast<u32>(shadowed->size()) : 0u;
+        memory = cmd.allocate(static_cast<u32>(light_bytes + cluster_bytes + entry_bytes + shadow_bytes));
+        if (memory.data == nullptr) {
+            return;
         }
+        std::memcpy(memory.data, bins.lights.data(), light_bytes);
+        std::memcpy(memory.data + light_bytes, bins.clusters.data(), cluster_bytes);
+        std::memcpy(memory.data + light_bytes + cluster_bytes, bins.entries.data(), bins.entries.size() * 4);
+        cluster_offset = memory.offset + static_cast<u32>(light_bytes);
+        entry_offset = cluster_offset + static_cast<u32>(cluster_bytes);
+        count = static_cast<u32>(bins.lights.size());
+        shadow_offset = entry_offset + static_cast<u32>(entry_bytes);
+        u8* records = memory.data + light_bytes + cluster_bytes + entry_bytes;
+        for (usize i = 0; shadowed != nullptr && i < shadowed->size(); ++i) {
+            std::memcpy(records + i * sizeof(gpu::LightShadow), &(*shadowed)[i].record, sizeof(gpu::LightShadow));
+        }
+        data.local_shadows = shadowed != nullptr ? static_cast<u32>(shadowed->size()) : 0u;
+    };
+    if (!m_light_bins->lights.empty()) {
+        upload_lights(*m_light_bins, data.lights, data.light_cluster_offset, data.light_entry_offset, data.light_count,
+                      data.light_shadow_offset);
+        data.light_offset = data.lights.offset;
+    }
+    if (!m_mirror_bins->lights.empty()) {
+        upload_lights(*m_mirror_bins, data.mirror_lights, data.mirror_light_cluster_offset,
+                      data.mirror_light_entry_offset, data.mirror_light_count, data.mirror_light_shadow_offset);
     }
     if (m_light_bins->overflow && !m_lights_logged) {
         m_lights_logged = true;
@@ -3905,6 +4190,10 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
 
     if (gpu && !m_valid.empty()) {
         cull_on_gpu(cmd, data); // counts its raster passes in m_stats.draws
+        // A mirror's view: culled and drawn here, so what it asks of streaming goes with the
+        // view's own (shaded later, with the frame).
+        m_mirror_drawn = m_mirror->on && raster_mirror(cmd, data, frame, k);
+        finish_cull(cmd);
         const u32 draws = m_stats.draws;
         m_stats = m_gpu_stats;
         m_stats.draws = draws;
@@ -4210,7 +4499,6 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     if (settings.debug_view == DebugView::lit && settings.hair && !frame.hair.empty()) {
         prepare_hair(cmd, data, frame);
     }
-    cmd.begin_timing("shading");
     // Shading writes the light before exposure into m_radiance (with
     // screen reflections, also what they need, and their pass adds them
     // into m_scene); post() then measures it, blooms it, exposes and tone
@@ -4236,9 +4524,6 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
         cmd.copy_buffer(m_feedback, 0, m_feedback_zero, 0, u64{m_feedback_count} * 4);
         cmd.barrier(m_feedback, rhi::ResourceState::shader_write);
     }
-    cmd.begin_render_pass(pass);
-    cmd.set_pipeline(screen_reflections ? (spread ? m_resolve_spread : m_resolve)
-                                        : (spread ? m_resolve_direct_spread : m_resolve_direct));
     gpu::ResolvePush push{};
     set4(push.background, bg, 1.0f);
     push.frame = data.frame.descriptor;
@@ -4416,15 +4701,32 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
         data.hair_tiles ? std::min(static_cast<u32>(m_hair_plan->grooms.size()), k_hair_casters) : 0u;
     extras.hair_depth = data.hair_tiles ? m_device.read_descriptor(m_hair_shadow_depth) : data.frame.descriptor;
     extras.hair_opacity = data.hair_tiles ? m_device.read_descriptor(m_hair_shadow_opacity) : data.frame.descriptor;
+    // A mirror: the world as the frame's reflector shows it, drawn and shaded first; the
+    // reflector's own pixels then show that image.
+    extras.planar = data.frame.descriptor;
+    if (m_mirror_drawn && shade_mirror(cmd, data, frame, push, extras, sky)) {
+        const MirrorView& mirror = *m_mirror;
+        extras.planar = m_device.read_descriptor(m_mirror_radiance);
+        extras.planar_on = 1;
+        extras.planar_fade = mirror.fade;
+        set4(extras.planar_plane, mirror.normal, mirror.offset);
+        set4(extras.planar_center, mirror.center, 0.0f);
+        set4(extras.planar_across, mirror.across, 0.0f);
+        set4(extras.planar_up, mirror.up, 0.0f);
+        m_stats.planar_reflection = true;
+        m_stats.planar_reflector = mirror.reflector;
+    }
     const rhi::TransientMemory extras_memory = cmd.upload(bytes_of_one(extras));
     m_shading_extras = extras_memory; // the water's lighting too (this frame's)
     push.extras = extras_memory.data != nullptr ? extras_memory.descriptor : data.frame.descriptor;
     push.extras_offset = extras_memory.data != nullptr ? extras_memory.offset : 0u;
     if (extras_memory.data == nullptr) {
-        cmd.end_render_pass();
-        cmd.end_timing();
         return; // out of memory: the device is lost
     }
+    cmd.begin_timing("shading"); // (after the mirror's own)
+    cmd.begin_render_pass(pass);
+    cmd.set_pipeline(screen_reflections ? (spread ? m_resolve_spread : m_resolve)
+                                        : (spread ? m_resolve_direct_spread : m_resolve_direct));
     cmd.push(push);
     cmd.draw(3);
     ++m_stats.draws;
@@ -5804,6 +6106,8 @@ bool Renderer::draw_sky(rhi::CommandList& cmd, const FrameData& data, const Fram
     if (params.data == nullptr) {
         return false; // out of memory: the flat sky this frame
     }
+    if (m_sky_params == nullptr) m_sky_params = std::make_unique<gpu::SkyParams>();
+    *m_sky_params = p; // (a mirror's view takes a copy)
     gpu::SkyPush push{};
     push.params = params.descriptor;
     push.params_offset = params.offset;

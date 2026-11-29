@@ -134,6 +134,29 @@ struct Lamp {
     bool operator==(const Lamp&) const = default;
 };
 
+// A mirror an entity carries (render::Reflector; planar reflections): a flat
+// rectangle through its origin plus `offset` (in its own space, scaled and
+// turned with it, as the rectangle is), `width` across its own X. Facing
+// `front` it reflects on its +Z side, `height` up its own Y (a wall mirror:
+// on a cube's front face with offset [0, 0, 0.5]); facing `up`, on its +Y
+// side, `height` along its own Z (a polished floor: a plane as it lies, or a
+// cube's top with offset [0, 0.5, 0]). The entity's own smooth surface there
+// shows the mirrored world (give it a metallic material with roughness under
+// 0.1); this says only where the mirror is. Kept while off. Cube, plane and
+// mesh entities (a flat face to show it).
+enum class MirrorFacing : u8 { front, up };
+const char* to_string(MirrorFacing facing);
+std::optional<MirrorFacing> mirror_facing_from_string(std::string_view name);
+
+struct Mirror {
+    bool on = false;
+    MirrorFacing facing = MirrorFacing::front;
+    float width = 1.0f;  // 0.01 to 1000, before the entity's scale
+    float height = 1.0f; // 0.01 to 1000
+    Vec3 offset{};       // -100 to 100 each
+    bool operator==(const Mirror&) const = default;
+};
+
 // Hair an entity wears (when on): strands grown from the top of its shape
 // (cube and sphere entities) or from a character's skin round one of its
 // joints (mesh entities with a skinned file: `joint`), simulated near the
@@ -372,6 +395,7 @@ struct Entity {
     ClothSettings cloth; // used when shape is `cloth` (kept when the shape changes)
     SwingSettings swing; // when on: cube, sphere, plane, mesh and kit entities swing (kept otherwise)
     Lamp lamp;           // when on: it gives light, any shape (hidden entities give none)
+    Mirror mirror;       // when on: cube, sphere, plane and mesh entities carry a mirror (hidden ones none)
     EntityEffect effect; // when on: it runs the effect where it stands (effects.h), any shape
     Hair hair;           // when on: cube and sphere entities wear hair (kept otherwise)
     bool visible = true;

@@ -54,6 +54,9 @@ struct ShadowLevel;
 struct FrameConstants;
 struct CullPush;
 struct HairPush;
+struct ResolvePush;
+struct ResolveExtras;
+struct SkyParams;
 }
 class GeometryStreamer; // src/streaming.h
 class VoxelScene;       // src/voxel_scene.h
@@ -64,6 +67,7 @@ class VoxelLight;       // src/voxel_light.h
 struct ShadowWindows;
 struct DecalBins;       // src/decals.h
 struct LightBins;       // src/lights.h
+struct MirrorView;      // src/mirror.h
 class LocalShadows;     // src/local_shadows.h
 class VoxelLamps;       // src/voxel_lamps.h
 class ParticleRing;     // src/particles.h
@@ -417,6 +421,26 @@ struct DustPuff {
 // Puffs one frame draws at most (the first of FrameInput::dust).
 inline constexpr u32 k_max_dust_puffs = 32;
 
+// A flat rectangle that reflects like a mirror (planar reflections): a
+// mirror's glass, a polished floor. It reflects on the side
+// cross(across, up) points to. The renderer draws the world a second time as
+// the reflector shows it (lit view, GPU culling) and its smooth surfaces
+// (roughness under 0.2: sharp up to 0.1) lying in the rectangle show that
+// image, which the screen's and the voxels' reflections cannot give: what is
+// behind the camera or off screen, at the frame's own sharpness. One
+// reflector a frame: the one facing the camera, in view and within
+// RenderSettings::planar_reflection_distance that covers most of the screen.
+// The surface itself is whatever mesh lies there; this says only where the
+// mirror is. In the mirrored view: meshes with their materials, the sun and
+// its shadows, lamps and theirs, global illumination, the sky and fog; not
+// hair strands, particles, water, decals, the ground's layers, the far
+// field's voxels, clouds, or a second mirror.
+struct Reflector {
+    DVec3 center{};
+    Vec3 across{0.5f, 0.0f, 0.0f}; // from its middle to the middle of its right edge
+    Vec3 up{0.0f, 0.5f, 0.0f};     // and to the middle of its top edge (taken at right angles to `across`)
+};
+
 // A part of a character's body for the light round it (characters plan C2):
 // a capsule (the segment a to b, `radius` round it) that shuts the sky's and
 // the bounced light out of what is near it, and gives some back as its own
@@ -632,6 +656,19 @@ struct RenderSettings {
     // How dark, 0 to 1: a voxel is larger than what it stands for, so not
     // full by default. 0: none (as before: far trees cast nothing).
     float far_field_shadows = 0.7f;
+    // Mirrors (FrameInput::reflectors; lit view, GPU culling only): the
+    // world drawn again as the frame's reflector shows it. The mirrored
+    // image's size, of the frame's (0.25 to 1; drawn only where the reflector
+    // is on screen, without multisampling), and how far from the camera a
+    // reflector still gets one (metres; fading out over the last fifth).
+    bool planar_reflections = true;
+    float planar_reflection_scale = 1.0f;
+    float planar_reflection_distance = 60.0f;
+    // How far from the mirrored eye (as far behind the reflector as the
+    // camera is in front) the mirrored view draws, metres: nothing hides
+    // anything from its culling, so this bounds what a mirror costs
+    // (0: no limit; past it the image shows the sky).
+    float planar_reflection_far = 250.0f;
     // Sun shadows (lit view, GPU culling only). Pages are drawn when shading
     // first asks for them and again when what casts onto them changes; at
     // most shadow_pages_per_frame a frame (at least one when any wait),
@@ -964,6 +1001,8 @@ struct FrameInput {
     std::span<const Occluder> occluders;
     // Lamps (lit views; see LocalLight).
     std::span<const LocalLight> lights;
+    // Mirrors (lit views; see Reflector).
+    std::span<const Reflector> reflectors;
     // Particles born this frame (ParticleBurst), and the styles they and
     // those alive draw with (the same index the same style from frame to
     // frame; past k_max_particle_styles: left out). Their clock is
@@ -1088,6 +1127,8 @@ struct RenderStats {
     // Reflections (this frame).
     bool reflections = false;        // voxel cones on
     bool screen_reflections = false; // screen-space rays on
+    bool planar_reflection = false;  // a reflector's mirrored view drawn
+    u32 planar_reflector = 0;        // which of FrameInput::reflectors (when drawn)
     bool ambient_occlusion = false;  // GTAO on
     bool contact_shadows = false;    // the sun's contact shadows marched
     bool subsurface_scattering = false; // skin's light spread this frame
@@ -1511,6 +1552,20 @@ private:
     // Uploads the page table and levels into `data` (shading reads them).
     void draw_shadows(rhi::CommandList& cmd, FrameData& data, const FrameInput& frame,
                       const gpu::FrameConstants& base);
+    // A mirror (src/mirror.h): its targets (the frame's size times `scale`), then the world
+    // drawn and shaded again as m_mirror sees it, into m_mirror_radiance. `push` and `extras`:
+    // the frame's own shading's, which the mirrored view's start from.
+    bool ensure_mirror_targets(float scale);
+    void drop_mirror_targets();
+    bool raster_mirror(rhi::CommandList& cmd, const FrameData& data, const FrameInput& frame,
+                       const gpu::FrameConstants& base);
+    bool shade_mirror(rhi::CommandList& cmd, const FrameData& data, const FrameInput& frame,
+                      const gpu::ResolvePush& push, const gpu::ResolveExtras& extras, bool sky);
+    // The view's GPU counts and streaming requests set to be read back (after a mirror's view added its own).
+    void finish_cull(rhi::CommandList& cmd);
+    // A draw for each kind of material in the frame, of the clusters `culled` lists (null: the CPU's picks).
+    void draw_kinds(rhi::CommandList& cmd, const FrameData& data, const std::array<rhi::PipelineHandle, 4>& pipelines,
+                    const rhi::TransientMemory& frame, const CullBuffers* culled);
     void raster(rhi::CommandList& cmd, const FrameData& data, u32 pass, bool gpu);
     void build_hzb(rhi::CommandList& cmd);
     void smaa(rhi::CommandList& cmd, rhi::TextureHandle target, const Vec3& background); // after shading, into target
@@ -1759,6 +1814,23 @@ private:
     // Sun shadows.
     std::unique_ptr<ShadowPages> m_shadows;
     CullBuffers m_shadow_cull; // its own lists: pages are drawn after the view's raster
+    // A mirror's view (planar reflections, src/mirror.h).
+    std::unique_ptr<MirrorView> m_mirror;     // this frame's (on false: none)
+    std::unique_ptr<LightBins> m_mirror_bins; // the lamps in its clusters
+    std::vector<u32> m_light_of_source;       // scratch: a frame's lamp to its light in m_light_bins
+    CullBuffers m_mirror_cull;                // its own lists: drawn after the view's
+    rhi::TextureHandle m_mirror_vis;          // rg32_uint
+    rhi::TextureHandle m_mirror_depth;        // depth32_float
+    rhi::TextureHandle m_mirror_radiance;     // rgba16_float: its light, flipped left to right
+    u32 m_mirror_width = 0;
+    u32 m_mirror_height = 0;
+    bool m_mirror_failed = false;             // no room for its targets at this size: not tried each frame
+    std::unique_ptr<gpu::SkyParams> m_sky_params; // this frame's (the mirror's view takes a copy)
+    rhi::TransientMemory m_mirror_frame;      // its frame constants, this frame's
+    u32 m_mirror_box[4] = {0, 0, 0, 0};       // the pixels of its image the reflector covers
+    bool m_mirror_drawn = false;              // culled and drawn this frame: to shade
+    bool m_mirror_kept = false;               // last frame had one, its reflector's middle at:
+    DVec3 m_mirror_last{};
     rhi::BufferHandle m_shadow_atlas;    // u32 depths, page after page
     rhi::BufferHandle m_shadow_requests; // a bit per page slot, written by shading
     rhi::BufferHandle m_shadow_readback[3];

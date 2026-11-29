@@ -326,6 +326,25 @@ void emit_lamp(const world::Lamp& lamp, const world::Transform& t, SceneFrame::C
     cell.lights.push_back(l);
 }
 
+// An entity's mirror (world::Mirror) where the entity is drawn: its rectangle scaled and turned
+// with it.
+bool mirror_shape(world::Shape shape) {
+    return shape == world::Shape::cube || shape == world::Shape::plane || shape == world::Shape::mesh;
+}
+
+void emit_mirror(const world::Mirror& mirror, const world::Transform& t, SceneFrame::Cell& cell) {
+    if (!mirror.on) return;
+    const Vec3 s = t.scale;
+    const Vec3 offset = rotate(t.rotation, {mirror.offset.x * s.x, mirror.offset.y * s.y, mirror.offset.z * s.z});
+    render::Reflector r;
+    r.center = t.position + DVec3{offset.x, offset.y, offset.z};
+    r.across = rotate(t.rotation, {0.5f * mirror.width * s.x, 0.0f, 0.0f});
+    // (Facing up: its height towards -z, so that across x up points up.)
+    r.up = mirror.facing == world::MirrorFacing::up ? rotate(t.rotation, {0.0f, 0.0f, -0.5f * mirror.height * s.z})
+                                                    : rotate(t.rotation, {0.0f, 0.5f * mirror.height * s.y, 0.0f});
+    cell.reflectors.push_back(r);
+}
+
 // One drawable thing (an entity, or a piece of a placed kit).
 void emit(world::Shape shape, const std::string& mesh_path, const world::Transform& t, const world::Material& m,
           const world::DecalSettings& d, const render::Renderer& renderer, const MeshLibrary& meshes,
@@ -605,6 +624,7 @@ bool rebuild(const world::Scene& scene, const render::Renderer& renderer, const 
     cell.instances.clear();
     cell.decals.clear();
     cell.lights.clear();
+    cell.reflectors.clear();
     emit_ground(scene, terrain, far, coord, out, cell);
     cell.ground_count = static_cast<u32>(cell.instances.size());
     cell.ground_dirty = false;
@@ -647,6 +667,7 @@ bool rebuild(const world::Scene& scene, const render::Renderer& renderer, const 
             emit(e->shape, e->mesh, at, e->material, e->decal, renderer, meshes, out, cell, own, moves, own_parts,
                  e->parts.empty() ? nullptr : &e->parts);
             emit_lamp(e->lamp, at, cell, lamp_shadow_id(e->lamp, id, 0), e->shape != world::Shape::cloth);
+            if (mirror_shape(e->shape)) emit_mirror(e->mirror, at, cell);
             slot();
             continue;
         }
@@ -816,6 +837,9 @@ bool rebuild_moved(const world::Scene& scene, const MeshLibrary& meshes, SceneFr
             slot->decal_first + slot->decals > cell.decals.size() ||
             slot->light_first + slot->lights > cell.lights.size()) {
             return false;
+        }
+        if (e->mirror.on && mirror_shape(e->shape)) {
+            return false; // a mirror that moves: the cell's are gathered again
         }
         const world::Transform& at = drawn_at(out, *e);
         const bool moves = entity_moves(out, *e);
@@ -1644,10 +1668,12 @@ void scene_frame(world::Scene& scene, const render::Renderer& renderer, const Me
               });
     out.decals.clear();
     out.lights.clear();
+    out.reflectors.clear();
     for (const world::CellCoord coord : out.order) {
         const SceneFrame::Cell& cell = out.grid.at(coord);
         out.decals.insert(out.decals.end(), cell.decals.begin(), cell.decals.end());
         out.lights.insert(out.lights.end(), cell.lights.begin(), cell.lights.end());
+        out.reflectors.insert(out.reflectors.end(), cell.reflectors.begin(), cell.reflectors.end());
     }
 }
 

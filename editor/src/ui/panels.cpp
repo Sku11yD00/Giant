@@ -696,6 +696,16 @@ void EditorPanels::draw_outliner() {
                       {"lamp", {{"on", true}}}});
     }
     ImGui::SameLine();
+    if (ImGui::SmallButton("+ Mirror")) {
+        // A wall mirror: a thin slab of mirror glass, its front face the mirror.
+        create_ahead({{"shape", "cube"},
+                      {"scale", {1.2, 1.8, 0.04}},
+                      {"base_color", {0.92, 0.92, 0.92}},
+                      {"metallic", 1.0},
+                      {"roughness", 0.03},
+                      {"mirror", {{"on", true}, {"offset", {0.0, 0.0, 0.5}}}}});
+    }
+    ImGui::SameLine();
     if (ImGui::SmallButton("+ Hair")) {
         // A head of brown hair to the shoulders (put hair on a character in its own settings).
         create_ahead({{"shape", "sphere"},
@@ -1084,6 +1094,46 @@ void EditorPanels::draw_properties() {
                     // (0.01f as a double is under the command's least of 0.01.)
                     set("lamp", {{"shadow_near", std::max(static_cast<double>(std::clamp(near, 0.01f, 10.0f)), 0.01)}});
                 }
+            }
+        }
+    }
+    if (e->shape == world::Shape::cube || e->shape == world::Shape::plane || e->shape == world::Shape::mesh) {
+        const world::Mirror& mirror = e->mirror;
+        bool on = mirror.on;
+        if (ImGui::Checkbox("Mirror", &on)) {
+            if (on && mirror == world::Mirror{}) {
+                // First turned on: where this shape's surface is (a plane's as it lies, a cube's front face).
+                if (e->shape == world::Shape::plane) {
+                    set("mirror", {{"on", true}, {"facing", "up"}});
+                } else {
+                    set("mirror", {{"on", true}, {"offset", {0.0, 0.0, e->shape == world::Shape::cube ? 0.5 : 0.0}}});
+                }
+            } else {
+                set("mirror", {{"on", on}});
+            }
+        }
+        if (ImGui::IsItemHovered()) {
+            ImGui::SetTooltip("A true mirror on its flat face: it shows what is behind you too.\n"
+                              "Give it Metallic 1 and Roughness under 0.1 to show the image.");
+        }
+        if (mirror.on) {
+            int facing = static_cast<int>(mirror.facing);
+            const char* const facings[] = {"front", "up"};
+            if (ImGui::Combo("Mirror faces", &facing, facings, IM_ARRAYSIZE(facings))) {
+                set("mirror", {{"facing", facings[facing]}});
+            }
+            float size[2] = {mirror.width, mirror.height};
+            if (ImGui::DragFloat2("Mirror size", size, 0.01f, 0.01f, 1000.0f, "%.2f")) {
+                set("mirror", {{"width", std::max(static_cast<double>(std::clamp(size[0], 0.01f, 1000.0f)), 0.01)},
+                               {"height", std::max(static_cast<double>(std::clamp(size[1], 0.01f, 1000.0f)), 0.01)}});
+            }
+            float offset[3] = {mirror.offset.x, mirror.offset.y, mirror.offset.z};
+            if (ImGui::DragFloat3("Mirror offset", offset, 0.01f, -100.0f, 100.0f, "%.2f")) {
+                set("mirror", {{"offset", {std::clamp(offset[0], -100.0f, 100.0f), std::clamp(offset[1], -100.0f, 100.0f),
+                                           std::clamp(offset[2], -100.0f, 100.0f)}}});
+            }
+            if (e->material.roughness > 0.2f) {
+                ImGui::TextDisabled("Too rough to show its image: set Roughness under 0.1.");
             }
         }
     }
@@ -1917,6 +1967,30 @@ void EditorPanels::draw_engine(const FrameInfo& frame) {
         float softness = r.shadow_softness;
         if (ImGui::SliderFloat("Shadow softness", &softness, 0.0f, 4.0f, "%.2f")) {
             run("set_render_settings", {{"shadow_softness", std::clamp(softness, 0.0f, 4.0f)}});
+        }
+        bool mirrors = r.planar_reflections;
+        if (ImGui::Checkbox("Mirrors", &mirrors)) {
+            run("set_render_settings", {{"planar_reflections", mirrors}});
+        }
+        if (r.planar_reflections) {
+            float mirror_scale = r.planar_reflection_scale;
+            if (ImGui::SliderFloat("Mirror image size", &mirror_scale, 0.25f, 1.0f, "%.2f")) {
+                run("set_render_settings", {{"planar_reflection_scale", std::clamp(mirror_scale, 0.25f, 1.0f)}});
+            }
+            float mirror_distance = r.planar_reflection_distance;
+            if (ImGui::SliderFloat("Mirror distance", &mirror_distance, 5.0f, 500.0f, "%.0f m")) {
+                run("set_render_settings", {{"planar_reflection_distance", std::clamp(mirror_distance, 5.0f, 500.0f)}});
+            }
+            if (ImGui::IsItemHovered()) {
+                ImGui::SetTooltip("Mirrors further from the camera than this show no image.");
+            }
+            float mirror_far = r.planar_reflection_far;
+            if (ImGui::SliderFloat("Mirror sees", &mirror_far, 0.0f, 2000.0f, "%.0f m")) {
+                run("set_render_settings", {{"planar_reflection_far", std::clamp(mirror_far, 0.0f, 2000.0f)}});
+            }
+            if (ImGui::IsItemHovered()) {
+                ImGui::SetTooltip("How far a mirror's image reaches (the sky past it). 0: no limit, dearer.");
+            }
         }
         bool characters = r.character_occlusion;
         if (ImGui::Checkbox("Characters shade the light round them", &characters)) {

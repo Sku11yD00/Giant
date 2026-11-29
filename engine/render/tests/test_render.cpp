@@ -3226,6 +3226,221 @@ GIANT_TEST("render: lamp shadows are drawn once, again when a caster near moves,
     GIANT_CHECK(st.lights == 2 && st.local_shadows == 0 && st.local_shadow_drawn == 0);
 }
 
+GIANT_TEST("render: a reflector in view gets a mirrored view, with the lamps behind the camera (null device)") {
+    NullScene s;
+    if (s.renderer == nullptr) return;
+    // A wall 3 m ahead with a mirror on it, a block and a lamp behind the camera.
+    std::vector<Instance> instances(2);
+    instances[0].mesh = s.renderer->builtin(BuiltinMesh::cube);
+    instances[0].position = {0.0, 1.5, -3.05};
+    instances[0].scale = {4.0f, 3.0f, 0.1f};
+    instances[1].mesh = s.renderer->builtin(BuiltinMesh::cube);
+    instances[1].position = {1.0, 1.5, 2.0};
+    std::vector<LocalLight> lights(1);
+    lights[0].position = {0.0, 2.5, 6.0};
+    lights[0].range = 4.0f; // (not reaching the camera's own view)
+    lights[0].shadow_id = 9;
+    std::vector<Reflector> reflectors(1);
+    reflectors[0].center = {0.0, 1.5, -3.0};
+    reflectors[0].across = {2.0f, 0.0f, 0.0f};
+    reflectors[0].up = {0.0f, 1.5f, 0.0f};
+    FrameInput frame;
+    frame.instances = instances;
+    frame.lights = lights;
+    frame.view.position = {0.0, 1.5, 0.0};
+    frame.settings.antialiasing = false;
+    // Without: the lamp is behind the camera, shaded nowhere, casting nothing.
+    RenderStats st = s.draw(frame);
+    GIANT_CHECK(!st.planar_reflection && st.lights == 0 && st.local_shadows == 0);
+    const u32 plain_draws = st.draws;
+    frame.reflectors = reflectors;
+    st = s.draw(frame);
+    GIANT_CHECK(st.planar_reflection && st.planar_reflector == 0);
+    GIANT_CHECK(st.draws == plain_draws + 2); // its raster and its shading
+    // Timed on its own, before the frame's shading.
+    std::vector<std::string> timed;
+    for (const rhi::GpuTiming& t : s.device->gpu_timings()) timed.push_back(t.name);
+    const auto mirror_at = std::find(timed.begin(), timed.end(), "mirror");
+    GIANT_CHECK(mirror_at != timed.end() && std::find(mirror_at, timed.end(), "shading") != timed.end());
+    // The lamp lights what the mirror shows, and casts there.
+    GIANT_CHECK(st.lights == 0 && st.local_shadows == 1 && st.local_shadow_drawn == 6);
+    st = s.draw(frame);
+    GIANT_CHECK(st.planar_reflection && st.local_shadows == 1 && st.local_shadow_drawn == 0); // kept
+    // Off by the setting, in a view that is not lit, with CPU culling, too far off, or
+    // from behind the mirror.
+    frame.settings.planar_reflections = false;
+    GIANT_CHECK(!s.draw(frame).planar_reflection);
+    frame.settings.planar_reflections = true;
+    frame.settings.debug_view = DebugView::clusters;
+    GIANT_CHECK(!s.draw(frame).planar_reflection);
+    frame.settings.debug_view = DebugView::lit;
+    frame.settings.gpu_culling = false;
+    GIANT_CHECK(!s.draw(frame).planar_reflection);
+    frame.settings.gpu_culling = true;
+    frame.settings.planar_reflection_distance = 2.0f;
+    GIANT_CHECK(!s.draw(frame).planar_reflection);
+    frame.settings.planar_reflection_distance = std::numeric_limits<float>::quiet_NaN();
+    GIANT_CHECK(!s.draw(frame).planar_reflection);
+    frame.settings.planar_reflection_distance = 60.0f;
+    frame.settings.planar_reflection_scale = std::numeric_limits<float>::quiet_NaN(); // (taken as 1)
+    GIANT_CHECK(s.draw(frame).planar_reflection);
+    frame.settings.planar_reflection_scale = 0.5f;
+    GIANT_CHECK(s.draw(frame).planar_reflection);
+    frame.view.position = {0.0, 1.5, -8.0};
+    frame.view.orientation = quat_from_axis_angle({0.0f, 1.0f, 0.0f}, k_pi);
+    GIANT_CHECK(!s.draw(frame).planar_reflection);
+}
+
+GIANT_TEST("render: d3d12 a mirror shows what is behind the camera, on the side it is on; without a reflector, not") {
+    rhi::DeviceDesc desc;
+    desc.backend = rhi::Backend::d3d12;
+    desc.software_adapter = true;
+    desc.debug_layer = true;
+    auto device = rhi::create_device(desc);
+    if (device == nullptr) {
+        return; // not on Windows
+    }
+    auto renderer = Renderer::create(*device);
+    GIANT_CHECK(renderer != nullptr);
+    if (renderer == nullptr) {
+        return;
+    }
+    constexpr u32 k_w = 96, k_h = 64;
+    rhi::TextureDesc target_desc;
+    target_desc.width = k_w;
+    target_desc.height = k_h;
+    target_desc.format = rhi::Format::rgba8_srgb;
+    target_desc.usage = rhi::TextureUsage::render_target;
+    const rhi::TextureHandle target = device->create_texture(target_desc);
+
+    // A polished metal wall 3 m ahead (its face at z = -2.95), 4 m wide and 3 m tall, and a
+    // glowing red block a metre across behind the camera, 1.5 m to its right: in the wall's
+    // mirror image it stands 0.56 m right of the middle (about column 58 of 96), 0.37 m
+    // across there (7 pixels). Nothing on screen or in the voxels' reflections can show it.
+    const DVec3 origin{-30'000.0, 80.0, 45'000.0};
+    std::vector<Instance> instances(2);
+    instances[0].mesh = renderer->builtin(BuiltinMesh::cube);
+    instances[0].position = origin + DVec3{0.0, 1.5, -3.0};
+    instances[0].scale = {4.0f, 3.0f, 0.1f};
+    instances[0].material = 0;
+    instances[1].mesh = renderer->builtin(BuiltinMesh::cube);
+    instances[1].position = origin + DVec3{1.5, 1.5, 2.0};
+    instances[1].material = 1;
+    std::vector<Material> materials(2);
+    materials[0].base_color = {0.9f, 0.9f, 0.9f};
+    materials[0].roughness = 0.03f;
+    materials[0].metallic = 1.0f;
+    materials[1].base_color = {0.8f, 0.02f, 0.02f};
+    materials[1].roughness = 0.9f;
+    materials[1].emissive = {1.0f, 0.0f, 0.0f};
+    std::vector<Reflector> reflectors(1);
+    reflectors[0].center = origin + DVec3{0.0, 1.5, -2.95};
+    reflectors[0].across = {2.0f, 0.0f, 0.0f};
+    reflectors[0].up = {0.0f, 1.5f, 0.0f};
+    FrameInput frame;
+    frame.settings.auto_exposure = false;
+    frame.settings.bloom = false;
+    frame.settings.antialiasing = false;
+    frame.settings.multisampling = false;
+    frame.settings.reflections = false; // (the voxels' and the screen's: the mirror's image alone)
+    frame.settings.screen_space_reflections = false;
+    frame.settings.gi = false;
+    frame.view.position = origin + DVec3{0.0, 1.5, 0.0};
+    frame.instances = instances;
+    frame.materials = materials;
+    frame.lighting.sun_direction = normalize_or_zero(Vec3{0.2f, 1.0f, 0.5f});
+    frame.lighting.sun_light = {1.0f, 1.0f, 1.0f};
+    frame.lighting.sky_light = {0.2f, 0.2f, 0.2f};
+    frame.lighting.ground_light = {0.2f, 0.2f, 0.2f};
+    const auto draw = [&] {
+        for (int i = 0; i < 3; ++i) {
+            rhi::CommandList* cmd = device->begin_frame(nullptr);
+            GIANT_CHECK(cmd != nullptr);
+            if (cmd != nullptr) {
+                renderer->render(*cmd, target, frame);
+                device->end_frame();
+            }
+        }
+        device->wait_idle();
+        return device->read_texture(target);
+    };
+    const auto plain = draw();
+    GIANT_CHECK(!renderer->last_stats().planar_reflection);
+    frame.reflectors = reflectors;
+    const auto mirrored = draw();
+    GIANT_CHECK(renderer->last_stats().planar_reflection);
+    frame.settings.planar_reflection_scale = 0.5f; // a smaller image shows it at the same place
+    const auto half = draw();
+    GIANT_CHECK(renderer->last_stats().planar_reflection);
+    const usize size = usize{k_w} * k_h * 4;
+    GIANT_CHECK(plain.size() == size && mirrored.size() == size && half.size() == size);
+    if (plain.size() == size && mirrored.size() == size && half.size() == size) {
+        const auto red = [](const std::vector<u8>& p, u32 x, u32 y) {
+            const usize at = (usize{y} * k_w + x) * 4;
+            return int{p[at]} - std::max(int{p[at + 1]}, int{p[at + 2]});
+        };
+        std::printf("mirror: red at (58, 32) %d plain, %d mirrored, %d at half size; at (38, 32) %d mirrored\n",
+                    red(plain, 58, 32), red(mirrored, 58, 32), red(half, 58, 32), red(mirrored, 38, 32));
+        // The block in the mirror, right of the middle; nothing red without the reflector,
+        // nor at the same place left of the middle (a mirror does not swap sides).
+        GIANT_CHECK(red(mirrored, 58, 32) > 80 && red(half, 58, 32) > 80);
+        GIANT_CHECK(red(plain, 58, 32) < 20 && red(mirrored, 38, 32) < 20);
+        // All of the red in the image: about the block's size there, and nowhere far from it.
+        u32 count = 0, stray = 0;
+        for (u32 y = 0; y < k_h; ++y) {
+            for (u32 x = 0; x < k_w; ++x) {
+                if (red(mirrored, x, y) > 80) {
+                    ++count;
+                    stray += x < 52 || x > 65 || y < 26 || y > 38 ? 1u : 0u;
+                }
+            }
+        }
+        std::printf("mirror: %u red pixels, %u away from the block's image\n", count, stray);
+        GIANT_CHECK(count >= 25 && count <= 90 && stray == 0);
+    }
+    // A view that stops short draws nothing past its distance: the block, 8 m from the
+    // mirrored camera, is gone from the image at 5 m.
+    frame.settings.planar_reflection_scale = 1.0f;
+    frame.settings.planar_reflection_far = 5.0f;
+    const auto cut = draw();
+    GIANT_CHECK(renderer->last_stats().planar_reflection);
+    frame.settings.planar_reflection_far = 250.0f;
+    // A lamp behind the camera, shaded nowhere in the frame's own view, lights what the
+    // mirror shows: a white block left of the camera, green from the lamp in front of it.
+    instances.push_back(instances[1]);
+    instances[2].position = origin + DVec3{-1.5, 1.5, 2.0};
+    instances[2].material = 2;
+    materials.push_back({});
+    materials[2].base_color = {0.8f, 0.8f, 0.8f};
+    materials[2].roughness = 0.9f;
+    frame.instances = instances;
+    frame.materials = materials;
+    const auto unlit = draw();
+    std::vector<LocalLight> lamps(1);
+    lamps[0].position = origin + DVec3{-1.5, 1.5, 0.9};
+    lamps[0].color = {0.0f, 1.0f, 0.0f};
+    lamps[0].intensity = 6.0f;
+    lamps[0].range = 1.4f;
+    frame.lights = lamps;
+    const auto lamped = draw();
+    GIANT_CHECK(renderer->last_stats().planar_reflection && renderer->last_stats().lights == 0);
+    GIANT_CHECK(cut.size() == size && unlit.size() == size && lamped.size() == size);
+    if (cut.size() == size && unlit.size() == size && lamped.size() == size) {
+        const auto tint = [](const std::vector<u8>& p, u32 x, u32 y, u32 channel) {
+            const usize at = (usize{y} * k_w + x) * 4;
+            return int{p[at + channel]} - std::max(int{p[at + (channel + 1) % 3]}, int{p[at + (channel + 2) % 3]});
+        };
+        std::printf("mirror: red at (58, 32) %d cut at 5 m; green at (38, 32) %d without the lamp, %d with it\n",
+                    tint(cut, 58, 32, 0), tint(unlit, 38, 32, 1), tint(lamped, 38, 32, 1));
+        GIANT_CHECK(tint(cut, 58, 32, 0) < 20);
+        GIANT_CHECK(tint(unlit, 38, 32, 1) < 20 && tint(lamped, 38, 32, 1) > 40);
+        GIANT_CHECK(tint(lamped, 58, 32, 0) > 80); // (the red block still where it was)
+    }
+    GIANT_CHECK(!device->device_lost());
+    GIANT_CHECK(device->validation_errors() == 0);
+    device->destroy(target);
+}
+
 GIANT_TEST("render: d3d12 a lamp's shadow falls behind a block; a spot's too; without an id light goes through") {
     rhi::DeviceDesc desc;
     desc.backend = rhi::Backend::d3d12;

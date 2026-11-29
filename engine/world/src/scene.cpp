@@ -115,6 +115,21 @@ std::optional<HairAxes> hair_axes_from_string(std::string_view name) {
     return std::nullopt;
 }
 
+const char* to_string(MirrorFacing facing) {
+    switch (facing) {
+    case MirrorFacing::front: return "front";
+    case MirrorFacing::up: return "up";
+    }
+    return "front";
+}
+
+std::optional<MirrorFacing> mirror_facing_from_string(std::string_view name) {
+    for (const MirrorFacing f : {MirrorFacing::front, MirrorFacing::up}) {
+        if (name == to_string(f)) return f;
+    }
+    return std::nullopt;
+}
+
 std::optional<LampKind> lamp_kind_from_string(std::string_view name) {
     for (const LampKind k : {LampKind::point, LampKind::spot}) {
         if (name == to_string(k)) {
@@ -728,6 +743,14 @@ Json lamp_json(const Lamp& l) {
             {"shadow_near", l.shadow_near}};
 }
 
+Json mirror_json(const Mirror& m) {
+    return {{"on", m.on},
+            {"facing", to_string(m.facing)},
+            {"width", m.width},
+            {"height", m.height},
+            {"offset", vec3_json(m.offset)}};
+}
+
 Json hair_json(const Hair& h) {
     return {{"on", h.on},
             {"strands", h.strands},
@@ -1201,6 +1224,7 @@ Json entity_json(const Entity& e) {
                            {"weight", w.weight}, {"limit", w.limit}};
     }
     if (!(e.lamp == Lamp{})) entity["lamp"] = lamp_json(e.lamp);
+    if (!(e.mirror == Mirror{})) entity["mirror"] = mirror_json(e.mirror);
     if (!e.parts.empty()) entity["parts"] = parts_json(e.parts);
     if (!(e.hair == Hair{})) entity["hair"] = hair_json(e.hair);
     if (!(e.effect == EntityEffect{})) {
@@ -1975,6 +1999,26 @@ void read_lamp(Reader& r, const std::string& path, Lamp& l, std::string& error) 
     }
 }
 
+void read_mirror(Reader& r, const std::string& path, Mirror& m, std::string& error) {
+    if (const Json* j = r.get("mirror", false); j != nullptr && r.ok()) {
+        Reader mr(*j, path + ".mirror", error);
+        mr.boolean("on", m.on);
+        std::string facing = to_string(m.facing);
+        mr.string("facing", facing);
+        if (mr.ok()) {
+            if (const auto parsed = mirror_facing_from_string(facing)) {
+                m.facing = *parsed;
+            } else {
+                mr.fail("facing", "must be front or up");
+            }
+        }
+        mr.number("width", m.width, 0.01, 1000);
+        mr.number("height", m.height, 0.01, 1000);
+        mr.vec3("offset", m.offset, -100, 100);
+        mr.finish();
+    }
+}
+
 void read_hair(Reader& r, const std::string& path, Hair& h, std::string& error) {
     if (const Json* j = r.get("hair", false); j != nullptr && r.ok()) {
         Reader hr(*j, path + ".hair", error);
@@ -2130,6 +2174,7 @@ void read_entity(const Json& json, const std::string& path, Entity& e, std::stri
     }
     read_parts(r, path, e.parts, error);
     read_lamp(r, path, e.lamp, error);
+    read_mirror(r, path, e.mirror, error);
     read_hair(r, path, e.hair, error);
     if (const Json* f = r.get("effect", false); f != nullptr && r.ok()) {
         Reader fr(*f, path + ".effect", error);

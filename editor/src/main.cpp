@@ -893,6 +893,7 @@ int run(const Options& options) {
             input.decals = frame_decals;
         }
         input.lights = scene_frame.lights;
+        input.reflectors = scene_frame.reflectors;
         if (!effects.lights().empty()) { // (a fire's glow: last update's, as its particles)
             frame_lights.assign(scene_frame.lights.begin(), scene_frame.lights.end());
             frame_lights.insert(frame_lights.end(), effects.lights().begin(), effects.lights().end());

@@ -568,6 +568,42 @@ GIANT_TEST("world: lamps on entities and kit pieces save and load, only when set
     }
 }
 
+GIANT_TEST("world: a mirror on an entity saves and loads, only when set, within its ranges") {
+    Scene scene;
+    Entity glass = named("Bathroom mirror");
+    glass.mirror.on = true;
+    glass.mirror.width = 1.2f;
+    glass.mirror.height = 0.8f;
+    glass.mirror.offset = {0.0f, 0.0f, 0.5f};
+    scene.add(glass);
+    Entity floor = named("Ballroom floor");
+    floor.shape = Shape::plane;
+    floor.mirror.facing = MirrorFacing::up; // kept while off
+    scene.add(floor);
+    scene.add(named("Rock"));
+    const std::string text = save_scene(scene);
+    usize mirrors = 0;
+    for (usize at = text.find("\"mirror\": {"); at != std::string::npos; at = text.find("\"mirror\": {", at + 1)) ++mirrors;
+    GIANT_CHECK(mirrors == 2); // not the rock's
+    Scene loaded;
+    GIANT_CHECK(!load_scene(text, loaded).has_value());
+    GIANT_CHECK(loaded.find(1) && loaded.find(1)->mirror == glass.mirror);
+    GIANT_CHECK(loaded.find(2) && loaded.find(2)->mirror == floor.mirror && !loaded.find(2)->mirror.on);
+    GIANT_CHECK(loaded.find(3) && loaded.find(3)->mirror == Mirror{});
+    GIANT_CHECK(save_scene(loaded) == text);
+    GIANT_CHECK(mirror_facing_from_string("up") == MirrorFacing::up && !mirror_facing_from_string("down"));
+    for (const char* bad_scene :
+         {R"({"format": "giant-scene", "version": 1, "entities": [{"id": 1, "mirror": {"facing": "down"}}]})",
+          R"({"format": "giant-scene", "version": 1, "entities": [{"id": 1, "mirror": {"width": 0}}]})",
+          R"({"format": "giant-scene", "version": 1, "entities": [{"id": 1, "mirror": {"height": 2000}}]})",
+          R"({"format": "giant-scene", "version": 1, "entities": [{"id": 1, "mirror": {"offset": [0, 0, 200]}}]})",
+          R"({"format": "giant-scene", "version": 1, "entities": [{"id": 1, "mirror": {"on": 1}}]})",
+          R"({"format": "giant-scene", "version": 1, "entities": [{"id": 1, "mirror": {"tint": 1}}]})"}) {
+        Scene bad;
+        GIANT_CHECK(load_scene(bad_scene, bad).has_value());
+    }
+}
+
 GIANT_TEST("world: a mesh entity's animation saves and loads, and only when set") {
     Scene scene;
     Entity walker = named("Walker");

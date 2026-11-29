@@ -57,7 +57,7 @@ struct CullPush {
     uint requests;           // streaming: (mesh, group) pairs wanted but not loaded
     uint request_capacity;
     uint usage;              // streaming: per global group, the last frame that used it
-    uint pad0;
+    uint request_counters;   // whose counters count the requests (a mirror's view adds to the frame's own list)
     uint pad1;
 };
 ConstantBuffer<CullPush> push : register(b0);
@@ -172,6 +172,10 @@ void cs_instances(uint3 id : SV_DispatchThreadID) {
     if (push.pass == 0 && !sphere_in_frustum(f, c, r)) {
         return;
     }
+    // (A view that stops short, a mirror's: nothing wholly past its distance.)
+    if (far_cut(f) > 0.0 && length(c - eye_of(f)) - r > far_cut(f)) {
+        return;
+    }
     if (occluded(f, read_buffer(push.hzb), c, r, push.pass == 0)) {
         if (push.pass == 1) {
             return;
@@ -193,7 +197,7 @@ void cs_instances(uint3 id : SV_DispatchThreadID) {
 // loads it within a budget; until then coarser clusters stand in).
 void request_group(uint mesh, uint group) {
     uint at;
-    counters().InterlockedAdd(k_slot_requests * 4, 1, at);
+    write_buffer(push.request_counters).InterlockedAdd(k_slot_requests * 4, 1, at);
     if (at < push.request_capacity) {
         write_buffer(push.requests).Store2(at * k_entry_bytes, uint2(mesh, group));
     }

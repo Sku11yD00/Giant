@@ -6977,6 +6977,82 @@ reflections are as sharp moving as standing still.
 - Targets: 24 bytes a pixel (about 88 MB at 1440p). `RenderStats::
   reflections` and `screen_reflections` (`last_frame.reflections.voxel`
   and `.screen` over MCP) say which are on.
+- Mirrors (planar reflections; `src/mirror.h`, `Renderer::raster_mirror`
+  and `shade_mirror`, `planar_reflections`): what the two above cannot give, a sharp image of
+  what is behind the camera or off screen. The game hands the frame its
+  flat reflecting rectangles (`FrameInput::reflectors`: an entity's
+  `mirror`, `world::Mirror`); one a frame gets a view, the one facing the
+  camera, in view and within `planar_reflection_distance` (60 m, fading
+  out over the last fifth) that covers most of the screen (last frame's
+  keeps the view until another covers a quarter more, so two alike do not
+  swap as the camera moves; `choose_reflector` is apart from
+  `mirror_view`, so a frame with two eyes can choose once and make each
+  eye its own view). The frame's
+  camera is mirrored in its plane: an ordinary camera (turned, not
+  flipped: a half turn about the plane's normal after one about its own
+  right), with the frame's field of view, so the frame's pixel (u, v)
+  finds its reflection at (1 - u, v) of the mirror's image, triangles
+  keep their winding and the frame's own pipelines draw it (none made at
+  run time, rule 9). Positions stay relative to the frame's camera, so
+  the mirrored view's constants carry its eye (the w of `Frame::ray_x`,
+  `_y`, `_z`; `eye_of` in `common.slang`: LOD, growing, the view vector,
+  fog's distance and the lamps' cluster depth go by it), and its depth is
+  cut at the reflector's plane, 5 mm in front (nothing behind a
+  mirror, nor the mirror itself, is in its image): clip z = w - s d, with
+  d the metres in front of the plane, which falls along every ray as
+  depth must. It is culled on the GPU into lists of its own
+  (`m_mirror_cull`) by the planes through the mirrored eye and the
+  reflector's edges and the reflector's plane, and no further than
+  `planar_reflection_far` from its eye (250 m; 0: no limit; `far_cut` in
+  `common.slang`: nothing hides anything from this culling, so without it
+  a mirror would draw all the world in its cone). The cluster groups and
+  textures it needs are asked of the streamer with the frame's own (one
+  request list, `CullPush::request_counters`), so what only the mirror
+  shows loads as fine as what the camera sees. It is drawn into a
+  visibility buffer of its own (one sample a pixel,
+  `planar_reflection_scale` of the frame's size times the supersampling,
+  20 bytes a pixel: 41 MB at 1080p, 74 MB at 1440p and 166 MB at 4K at the
+  default 1, and about 18 MB of culling lists; made at the first lit frame
+  with the setting on, not when the first mirror comes into view: rule 9)
+  and shaded by `ps_direct` with the frame's own extras less what goes by
+  the frame's pixels; both passes are scissored to the reflector's box on
+  screen. Its cost: the culling of all instances once more (the frame's
+  culls them twice), then the drawing and shading of its share of the
+  screen once more, of what its cone holds within its far limit, which
+  may be more than the camera's own view holds; a mirror filling the
+  screen about doubles the frame's raster and direct shading (lower
+  `planar_reflection_scale` where that is too dear: 0.75 is hard to tell
+  from 1 on rough glass, and no number here is measured on the mainstream
+  card yet). Lamps are binned a second time for the mirrored view's cone
+  (`m_mirror_bins`, `mirror_frustum`), and those only it shades join the
+  frame's own in the plan of the lamp shadows, the nearest first, so a
+  lamp behind the camera lights and shadows what the mirror shows. Then the frame's
+  shading: a surface within 2 cm of the plane (none from 4 cm), facing as
+  it does (within about 8 degrees), inside the rectangle and smooth (all of the image up to
+  roughness 0.1, none from 0.2) takes the image as its reflection in the
+  voxel cone's place, and the screen's reflections leave it alone; every
+  surface of a multisampled pixel does, so things in front of a mirror
+  keep clean edges. In the image: meshes with their materials, the sun and
+  its shadows (the pages the mirrored pixels ask for come a frame later,
+  as any do), lamps, global illumination, the sky and fog. Not in it: hair
+  strands, particles, dust, rain and snow, water, decals, the ground's
+  layers (terrain shows its flat colour), the far field's voxels,
+  volumetric clouds and the air over the view (their targets are the
+  frame's), ambient occlusion, characters' occlusion, hair's shade,
+  contact shadows, light spreading under skin, the image's own
+  multisampling, and reflections (a mirror in a mirror shows the sky's
+  light). Timed as "mirror";
+  `RenderStats::planar_reflection` (`last_frame.planar_reflection`) says
+  one was drawn, `planar_reflector` which. Known limits: one reflector a frame (a second mirror in
+  view falls back on the two above); nothing hides the reflector or
+  anything in its view from the culling (a mirror behind a wall is still
+  drawn; the far limit alone bounds it); the image's depth is as fine as
+  an ordinary view's with a near plane at about 0.6 of the camera's
+  distance from the glass, so far things can flicker against each other
+  in it (surfaces closer than about 6 cm at 1 km, seen from 1.7 m off;
+  worse nearer the glass, and the far limit keeps most of it out); a
+  moving mirror rebuilds its cell each frame; not for water yet
+  (its waves, clouds and the terrain's layers come first).
 - Known limits: reflections in mirrors show what shading gave the
   reflected point (a mirror in a mirror shows the voxel reflection, not a
   second sharp one); screen reflections are mirror sharp up to their
@@ -7001,6 +7077,12 @@ over the target frame time). Where it stands:
   held one is waited for too. Not seen in the gates; if it shows as
   hitches on a machine with every core busy, the fix is fewer voxel
   workers there, not a longer hold.
+- Not measured yet: a mirror's view ("mirror" in the GPU's timings). It
+  culls every instance once more and draws and shades its share of the
+  screen again within `planar_reflection_far`; a mirror filling the
+  screen is the worst case. To be timed on the reference GPU and the
+  mainstream card with a full-screen mirror before a default below 1 for
+  `planar_reflection_scale` is ruled out.
 - Done: no shader compiles at run time (shaders are built ahead) and every
   pipeline is created at load (`Renderer::init`, the device's UI pipeline).
   The C# GC runs in background, sustained low latency mode, and the script
