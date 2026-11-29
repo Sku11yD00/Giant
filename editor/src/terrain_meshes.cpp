@@ -163,7 +163,21 @@ TerrainMeshes::~TerrainMeshes() {
 
 render::MeshId TerrainMeshes::mesh(world::CellCoord cell) const {
     const auto it = m_tiles.find(cell);
-    return it == m_tiles.end() ? render::k_no_mesh : it->second.mesh;
+    if (it == m_tiles.end() || it->second.mesh == render::k_no_mesh) return render::k_no_mesh;
+    if (!m_instead.empty()) {
+        const auto instead = m_instead.find(cell);
+        if (instead != m_instead.end()) return instead->second;
+    }
+    return it->second.mesh;
+}
+
+void TerrainMeshes::draw_instead(world::CellCoord cell, render::MeshId mesh) {
+    if (mesh == render::k_no_mesh) {
+        if (m_instead.erase(cell) == 0) return;
+    } else {
+        m_instead[cell] = mesh;
+    }
+    m_changed.push_back(cell);
 }
 
 bool TerrainMeshes::drawn(world::CellCoord cell) const {

@@ -1,0 +1,321 @@
+// The ground's relief: dense meshes near the camera lifted by the layers' relief images.
+#include "../src/ground_relief.h"
+
+#include "giant_test.h"
+
+#include "giant/core/png.h"
+#include "giant/texture/texture.h"
+
+#include "giant/rhi/rhi.h"
+
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <filesystem>
+#include <fstream>
+#include <thread>
+
+using namespace giant;
+using namespace giant::editor;
+using world::CellCoord;
+using world::Terrain;
+
+namespace {
+
+// An image `w` wide whose red is `of(x, y)`.
+template <typename F>
+texture::Image image_of(u32 w, u32 h, F of) {
+    texture::Image image;
+    image.width = w;
+    image.height = h;
+    image.rgba.resize(usize{w} * h * 4, 255);
+    for (u32 y = 0; y < h; ++y) {
+        for (u32 x = 0; x < w; ++x) image.rgba[(usize{y} * w + x) * 4] = of(x, y);
+    }
+    return image;
+}
+
+std::shared_ptr<const ReliefImage> shared(const texture::Image& image) {
+    return std::make_shared<ReliefImage>(relief_image(image));
+}
+
+ReliefInput flat_input(u32 samples, u32 detail, float height = 0.0f) {
+    Terrain t;
+    t.set_samples(samples);
+    for (i32 z = -1; z <= 1; ++z) {
+        for (i32 x = -1; x <= 1; ++x) t.set({x, z}, Terrain::Heights(usize{samples} * samples, height));
+    }
+    ReliefInput in;
+    in.cell = {0, 0};
+    in.heights = tile_heights(t, {0, 0});
+    in.detail = detail;
+    return in;
+}
+
+} // namespace
+
+GIANT_TEST("ground relief: an image's heights are read between its texels, wrap, and average in its smaller levels") {
+    // Left half black, right half white, 8 wide.
+    const ReliefImage r = relief_image(image_of(8, 4, [](u32 x, u32) { return static_cast<u8>(x < 4 ? 0 : 255); }));
+    GIANT_CHECK(r.levels.size() == 4 && r.levels[1].width == 4 && r.levels[3].width == 1 && r.levels[3].height == 1);
+    GIANT_CHECK(r.at(0.25, 0.5, 0.0) == 0.0f && r.at(0.75, 0.5, 0.0) == 1.0f);
+    GIANT_CHECK(std::abs(r.at(0.5, 0.5, 0.0) - 0.5f) < 1e-5f); // between the two texels at the middle
+    GIANT_CHECK(std::abs(r.at(0.0, 0.5, 0.0) - 0.5f) < 1e-5f); // and across the wrap
+    GIANT_CHECK(r.at(1.25, -3.5, 0.0) == 0.0f && r.at(-0.25, 7.5, 0.0) == 1.0f);
+    // A mesh too coarse for the image reads a smaller level: all of it, its average.
+    GIANT_CHECK(std::abs(r.at(0.25, 0.5, 1.0) - 0.5f) < 1e-5f);
+    GIANT_CHECK(r.at(0.25, 0.5, 0.2) == 0.0f); // (texels a quarter wide still tell the halves apart)
+    GIANT_CHECK(ReliefImage{}.at(0.3, 0.3, 0.0) == 0.5f);
+    GIANT_CHECK(relief_image(texture::Image{}).levels.empty());
+}
+
+GIANT_TEST("ground relief: each layer lifts the ground by its image where it shows") {
+    ReliefInput in = flat_input(8, 4);
+    ReliefInput::Layer rocks;
+    rocks.layer.relief = 0.2f;
+    rocks.layer.tiling = 4.0f;
+    rocks.image = shared(image_of(2, 2, [](u32, u32) { return u8{255}; }));
+    in.layers.push_back(rocks);
+    GIANT_CHECK(std::abs(relief_at(in, 3.0, 5.0, 0.0f, 0.0f) - 0.1f) < 1e-6f); // white: half the relief up
+    // A layer over it on steep ground, with no relief: flat there, and half way at its band's edge.
+    ReliefInput::Layer cliff;
+    cliff.layer.min_slope = 30.0f;
+    cliff.layer.slope_blend = 10.0f;
+    in.layers.push_back(cliff);
+    GIANT_CHECK(std::abs(relief_at(in, 3.0, 5.0, 0.0f, 10.0f) - 0.1f) < 1e-6f);
+    GIANT_CHECK(relief_at(in, 3.0, 5.0, 0.0f, 60.0f) == 0.0f);
+    GIANT_CHECK(std::abs(relief_at(in, 3.0, 5.0, 0.0f, 30.0f) - 0.05f) < 1e-6f);
+    // Painted on level ground: it covers as far as it is painted, between the samples.
+    in.paint.assign(usize{9} * 9 * world::k_paint_channels, 0);
+    in.paint[(usize{2} * 9 + 2) * world::k_paint_channels] = 255; // sample (2, 2) at (16 m, 16 m): layer 1
+    GIANT_CHECK(relief_at(in, 16.0, 16.0, 0.0f, 0.0f) == 0.0f);
+    GIANT_CHECK(std::abs(relief_at(in, 20.0, 16.0, 0.0f, 0.0f) - 0.05f) < 1e-6f);
+    GIANT_CHECK(std::abs(relief_at(in, 24.0, 16.0, 0.0f, 0.0f) - 0.1f) < 1e-6f);
+    // Black digs as far as white lifts; no image, or no relief, does nothing.
+    in.layers.resize(1);
+    in.layers[0].image = shared(image_of(2, 2, [](u32, u32) { return u8{0}; }));
+    GIANT_CHECK(std::abs(relief_at(in, 3.0, 5.0, 0.0f, 0.0f) + 0.1f) < 1e-6f);
+    in.layers[0].image = nullptr;
+    GIANT_CHECK(relief_at(in, 3.0, 5.0, 0.0f, 0.0f) == 0.0f);
+}
+
+GIANT_TEST("ground relief: a tile's surface is the ground's, finer, lifted, with the ground's normals") {
+    // Without relief and at detail 1: tile_surface's own.
+    ReliefInput plain = flat_input(8, 1, 2.0f);
+    const TileSurface a = tile_surface(plain.heights);
+    const TileSurface b = relief_surface(plain);
+    GIANT_CHECK(a.mesh.vertices.size() == b.mesh.vertices.size() && a.mesh.indices == b.mesh.indices && a.edge == b.edge);
+    bool same = a.mesh.vertices.size() == b.mesh.vertices.size();
+    for (usize i = 0; same && i < a.mesh.vertices.size(); ++i) {
+        same = a.mesh.vertices[i].position == b.mesh.vertices[i].position && a.mesh.vertices[i].normal == b.mesh.vertices[i].normal;
+    }
+    GIANT_CHECK(same);
+
+    // Stripes 4 m wide along x (tiling 8 m, an image 2 wide), 8 samples of 8 m, 4 vertices a sample.
+    ReliefInput in = flat_input(8, 4, 2.0f);
+    ReliefInput::Layer stripes;
+    stripes.layer.relief = 0.5f;
+    stripes.layer.tiling = 8.0f;
+    stripes.image = shared(image_of(2, 1, [](u32 x, u32) { return static_cast<u8>(x == 0 ? 0 : 255); }));
+    in.layers.push_back(stripes);
+    const TileSurface s = relief_surface(in);
+    const u32 row = 8 * 4 + 1;
+    GIANT_CHECK(s.mesh.vertices.size() == usize{row} * row && s.mesh.indices.size() == usize{32} * 32 * 6);
+    float lowest = 1e9f, highest = -1e9f;
+    bool up = true, placed = true, edges = true;
+    for (u32 j = 0; j < row; ++j) {
+        for (u32 i = 0; i < row; ++i) {
+            const geometry::Vertex& v = s.mesh.vertices[usize{j} * row + i];
+            lowest = std::min(lowest, v.position.y);
+            highest = std::max(highest, v.position.y);
+            up = up && v.normal == Vec3{0.0f, 1.0f, 0.0f};
+            placed = placed && v.position.x == static_cast<float>(i) * 2.0f && v.position.z == static_cast<float>(j) * 2.0f;
+            edges = edges && (s.edge[usize{j} * row + i] != 0) == (i == 0 || j == 0 || i == row - 1 || j == row - 1);
+        }
+    }
+    GIANT_CHECK(up && placed && edges);
+    GIANT_CHECK(std::abs(lowest - 1.75f) < 1e-5f && std::abs(highest - 2.25f) < 1e-5f);
+    // (x = 2 m is the middle of the black stripe, x = 6 m of the white.)
+    GIANT_CHECK(std::abs(s.mesh.vertices[1].position.y - 1.75f) < 1e-5f && std::abs(s.mesh.vertices[3].position.y - 2.25f) < 1e-5f);
+
+    // A skirt hangs from the relief's own edge.
+    in.heights.skirt = 8.0f;
+    const TileSurface skirted = relief_surface(in);
+    GIANT_CHECK(skirted.mesh.vertices.size() == usize{row} * row + 4u * row &&
+                skirted.mesh.indices.size() == usize{32} * 32 * 6 + 4u * 32u * 12u);
+    GIANT_CHECK(skirted.mesh.vertices[usize{row} * row + 1].position.y == s.mesh.vertices[1].position.y - 8.0f);
+}
+
+GIANT_TEST("ground relief: tiles meet along their edges, and there is none where there is no ground") {
+    Terrain t;
+    t.set_samples(8);
+    const auto bumpy = [&](CellCoord c) {
+        Terrain::Heights h(64);
+        for (usize j = 0; j < 8; ++j) {
+            for (usize i = 0; i < 8; ++i) {
+                h[j * 8 + i] = std::sin(0.05f * static_cast<float>(c.x * 64 + static_cast<i32>(i) * 8)) * 3.0f +
+                               std::cos(0.07f * static_cast<float>(c.z * 64 + static_cast<i32>(j) * 8)) * 2.0f;
+            }
+        }
+        return h;
+    };
+    for (i32 z = 0; z < 2; ++z) {
+        for (i32 x = 0; x < 3; ++x) t.set({x, z}, bumpy({x, z}));
+    }
+    ReliefInput::Layer rocks;
+    rocks.layer.relief = 0.3f;
+    rocks.layer.tiling = 48.0f; // (does not divide a tile: the image runs on across the edge)
+    rocks.image = shared(image_of(16, 16, [](u32 x, u32 y) { return static_cast<u8>((x * 37 + y * 91) % 256); }));
+    const auto surface = [&](CellCoord c) {
+        ReliefInput in;
+        in.cell = c;
+        in.heights = tile_heights(t, c);
+        in.detail = 4;
+        in.layers.push_back(rocks);
+        return relief_surface(in);
+    };
+    const TileSurface a = surface({0, 0});
+    const TileSurface b = surface({1, 0});
+    const u32 row = 33;
+    bool meet = true;
+    float lifted = 0.0f;
+    for (u32 j = 0; j < row; ++j) {
+        const geometry::Vertex& va = a.mesh.vertices[usize{j} * row + 32];
+        const geometry::Vertex& vb = b.mesh.vertices[usize{j} * row];
+        meet = meet && std::abs(va.position.y - vb.position.y) < 1e-4f && va.position.z == vb.position.z &&
+               std::abs(va.normal.x - vb.normal.x) < 1e-5f && std::abs(va.normal.y - vb.normal.y) < 1e-5f;
+        lifted = std::max(lifted, std::abs(va.position.y - static_cast<float>(*t.height_at(64.0, j * 2.0))));
+    }
+    GIANT_CHECK(meet);
+    GIANT_CHECK(lifted > 0.05f && lifted <= 0.15f + 1e-4f);
+    // {2, 0}'s +x neighbour is missing: its last column of squares has no ground past the edge
+    // sample, as tile_surface leaves it (no triangles there), and nothing reads what is not set.
+    const TileSurface plain = tile_surface(tile_heights(t, {2, 0}));
+    const TileSurface edge = surface({2, 0});
+    GIANT_CHECK(edge.mesh.indices.size() == plain.mesh.indices.size() * 16);
+    bool finite = true;
+    for (const u32 i : edge.mesh.indices) finite = finite && std::isfinite(edge.mesh.vertices[i].position.y);
+    GIANT_CHECK(finite);
+}
+
+GIANT_TEST("ground relief: tiles round the camera are built off the main thread, follow it, and follow changes") {
+    const std::filesystem::path dir = std::filesystem::temp_directory_path() / "giant_ground_relief";
+    std::filesystem::remove_all(dir);
+    std::filesystem::create_directories(dir);
+    const texture::Image image = image_of(8, 8, [](u32 x, u32 y) { return static_cast<u8>((x + y) % 2 == 0 ? 40 : 220); });
+    const std::string png = encode_png_rgba(image.width, image.height, image.rgba);
+    const std::string path = (dir / "rocks.png").generic_string();
+    std::ofstream(dir / "rocks.png", std::ios::binary).write(png.data(), static_cast<std::streamsize>(png.size()));
+
+    Terrain t;
+    t.set_samples(8);
+    for (i32 z = -3; z <= 3; ++z) {
+        for (i32 x = -3; x <= 3; ++x) t.set({x, z}, Terrain::Heights(64, 1.0f));
+    }
+    TerrainMeshes ground(nullptr);
+    ground.finish(t);
+    GroundRelief relief(nullptr, ground);
+    relief.detail = 4;
+    const DVec3 camera{10.0, 2.0, 10.0};
+    // No layer with relief: nothing is built.
+    relief.finish(t, camera);
+    GIANT_CHECK(relief.stats().tiles == 0 && relief.stats().built == 0 && relief.settled());
+    world::TerrainLayer rocks;
+    rocks.relief_map = path;
+    rocks.relief = 0.2f;
+    t.material.layers = {rocks};
+    relief.update(t, camera);
+    GIANT_CHECK(!relief.settled()); // (the image is read on a worker first)
+    relief.finish(t, camera);
+    GroundReliefStats s = relief.stats();
+    GIANT_CHECK(s.tiles == 9 && s.building == 0 && s.built == 9 && s.images == 1 && s.failed == 0 && relief.settled());
+    GIANT_CHECK(s.triangles == 9u * 32u * 32u * 2u);
+    // Nothing changed: nothing is built again.
+    relief.finish(t, camera);
+    GIANT_CHECK(relief.stats().built == 9);
+    // A tile on: three new tiles come into reach; those just behind are kept (within `keep` metres).
+    relief.finish(t, {70.0, 2.0, 10.0});
+    GIANT_CHECK(relief.stats().built == 12 && relief.stats().tiles == 12);
+    // Further into it: they go back to their own meshes. Stepping back builds them again.
+    relief.finish(t, {90.0, 2.0, 10.0});
+    GIANT_CHECK(relief.stats().built == 12 && relief.stats().tiles == 9);
+    // Two tiles on (the ground ends a tile further): one new column, and the one just out of reach kept.
+    relief.finish(t, {200.0, 2.0, 10.0});
+    GIANT_CHECK(relief.stats().tiles == 9 && relief.stats().built == 15);
+    // The ground sculpted: that tile and those whose meshes reach into it.
+    const u64 before = relief.stats().built;
+    t.modify({3, 0})->at(9) = 2.0f;
+    ground.finish(t);
+    relief.finish(t, {200.0, 2.0, 10.0});
+    GIANT_CHECK(relief.stats().built > before && relief.stats().built <= before + 9);
+    // The relief's height changed: every tile in reach again; taken off: none are drawn.
+    const u64 sculpted = relief.stats().built;
+    t.material.layers[0].relief = 0.1f;
+    relief.finish(t, {200.0, 2.0, 10.0});
+    GIANT_CHECK(relief.stats().built == sculpted + 6 && relief.stats().tiles == 6);
+    // (One kept beyond reach is not built again: it goes back to its own.)
+    relief.finish(t, {130.0, 2.0, 10.0});
+    relief.finish(t, {194.0, 2.0, 10.0});
+    GIANT_CHECK(relief.stats().tiles == 9 && relief.stats().built == sculpted + 9);
+    t.material.layers[0].relief = 0.15f;
+    relief.finish(t, {194.0, 2.0, 10.0});
+    GIANT_CHECK(relief.stats().tiles == 6 && relief.stats().built == sculpted + 15);
+    t.material.layers[0].relief = 0.0f;
+    relief.finish(t, {200.0, 2.0, 10.0});
+    GIANT_CHECK(relief.stats().tiles == 0 && relief.settled());
+    // An image that cannot be read: said so, nothing built, and nothing waits for it.
+    t.material.layers[0].relief = 0.2f;
+    t.material.layers[0].relief_map = (dir / "none.png").generic_string();
+    relief.finish(t, {200.0, 2.0, 10.0});
+    GIANT_CHECK(relief.stats().tiles == 0 && relief.stats().failed == 1 && relief.settled());
+    std::filesystem::remove_all(dir);
+}
+
+GIANT_TEST("ground relief: a built tile is drawn in its tile's place once the renderer can draw it, and given back") {
+    rhi::DeviceDesc desc;
+    desc.backend = rhi::Backend::null;
+    auto device = rhi::create_device(desc);
+    auto renderer = render::Renderer::create(*device);
+    GIANT_CHECK(renderer != nullptr);
+    if (renderer == nullptr) return;
+    Terrain t;
+    t.set_samples(8);
+    t.set({0, 0}, Terrain::Heights(64, 1.0f));
+    t.set({1, 0}, Terrain::Heights(64, 1.0f));
+    TerrainMeshes ground(renderer.get());
+    GroundRelief relief(renderer.get(), ground);
+    relief.detail = 2;
+    relief.reach = 0; // the camera's tile alone
+    const DVec3 camera{10.0, 2.0, 10.0};
+    const auto frames = [&](auto until) {
+        for (u32 i = 0; i < 4 && !until(); ++i) {
+            ground.finish(t);
+            relief.finish(t, camera);
+        }
+    };
+    frames([&] { return ground.mesh({0, 0}) != render::k_no_mesh && ground.mesh({1, 0}) != render::k_no_mesh; });
+    const render::MeshId own = ground.mesh({0, 0});
+    const render::MeshId other = ground.mesh({1, 0});
+    GIANT_CHECK(own != render::k_no_mesh && other != render::k_no_mesh && relief.stats().tiles == 0);
+    const std::filesystem::path dir = std::filesystem::temp_directory_path() / "giant_ground_relief_drawn";
+    std::filesystem::create_directories(dir);
+    const texture::Image pixels = image_of(4, 4, [](u32 x, u32 y) { return static_cast<u8>((x + y) % 2 == 0 ? 0 : 255); });
+    const std::string png = encode_png_rgba(4, 4, pixels.rgba);
+    std::ofstream(dir / "h.png", std::ios::binary).write(png.data(), static_cast<std::streamsize>(png.size()));
+    world::TerrainLayer rocks;
+    rocks.relief_map = (dir / "h.png").generic_string();
+    rocks.relief = 0.2f;
+    t.material.layers = {rocks};
+    ground.take_changed();
+    frames([&] { return relief.stats().tiles == 1 && relief.settled(); });
+    GIANT_CHECK(relief.stats().tiles == 1 && relief.stats().triangles == 16u * 16u * 2u);
+    // The camera's tile draws the relief's mesh; the other keeps its own; the tile counts as changed.
+    GIANT_CHECK(ground.mesh({0, 0}) != own && ground.mesh({0, 0}) != render::k_no_mesh && ground.mesh({1, 0}) == other);
+    const std::vector<CellCoord> changed = ground.take_changed();
+    GIANT_CHECK(std::find(changed.begin(), changed.end(), CellCoord{0, 0}) != changed.end());
+    // Relief taken off: its own mesh again.
+    t.material.layers[0].relief = 0.0f;
+    frames([&] { return relief.stats().tiles == 0; });
+    GIANT_CHECK(ground.mesh({0, 0}) == own && ground.take_changed().size() == 1);
+    std::filesystem::remove_all(dir);
+}

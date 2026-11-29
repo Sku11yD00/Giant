@@ -50,6 +50,7 @@ struct BrushSettings {
 class MeshLibrary;
 class TextureLibrary;
 class TerrainMeshes;
+class GroundRelief;
 class FarGround;
 class ScatterPlacer;
 class WeatherState;
@@ -257,6 +258,8 @@ struct EditorState {
     WorldStreaming* world = nullptr;
     // The terrain's tile meshes (get_terrain reports them); set by main.
     TerrainMeshes* terrain_meshes = nullptr;
+    // The ground's relief near the camera (get_terrain reports it); set by main.
+    GroundRelief* ground_relief = nullptr;
     // The streamed world's far ground (get_terrain reports it; save_world
     // hands it the chunks written); set by main.
     FarGround* far_ground = nullptr;

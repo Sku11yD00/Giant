@@ -8,6 +8,7 @@
 #include "pose_bakes.h"
 #include "scatter_placer.h"
 #include "terrain_meshes.h"
+#include "ground_relief.h"
 #include "texture_library.h"
 #include "world_streaming.h"
 
@@ -643,6 +644,8 @@ void GameMenus::arrive() {
         m_arriving.ground = ground.building - ground.waiting;
         ground_waiting = ground.waiting;
     }
+    // (The ground's relief round the player: there when the screen lifts, not changing underfoot after.)
+    if (m_state.ground_relief != nullptr && !m_state.ground_relief->settled()) ++m_arriving.ground;
     m_arriving.scatter = m_state.scatter != nullptr ? m_state.scatter->stats().building : 0u;
     m_arriving.far_ground = 0;
     if (m_state.far_ground != nullptr) {

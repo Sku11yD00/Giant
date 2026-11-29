@@ -5,6 +5,7 @@
 #include "material_maps.h"
 #include "physics_state.h"
 #include "terrain_meshes.h"
+#include "ground_relief.h"
 #include "world_streaming.h"
 
 #include "giant/core/assert.h"
@@ -233,7 +234,9 @@ Json layer_json(const world::TerrainLayer& l) {
             {"slope_blend", l.slope_blend},
             {"min_height", l.min_height},
             {"max_height", l.max_height},
-            {"height_blend", l.height_blend}};
+            {"height_blend", l.height_blend},
+            {"relief_map", l.relief_map},
+            {"relief", l.relief}};
 }
 
 Json material_json(const world::TerrainMaterial& m) {
@@ -271,7 +274,15 @@ Json layer_schema() {
               {"slope_blend", number(0, 90, "Degrees over which it fades in at the slope band's edges. Default 5.")},
               {"min_height", number(-h, h, "Lies where the ground is at least this high, metres above 0. Default -10000.")},
               {"max_height", number(-h, h, "And at most this high. Default 10000.")},
-              {"height_blend", number(0, h, "Metres over which it fades in at the height band's edges. Default 10.")}}}};
+              {"height_blend", number(0, h, "Metres over which it fades in at the height band's edges. Default 10.")},
+              {"relief_map",
+               {{"type", "string"},
+                {"description", "A height image (its red; mid grey is level; PNG or JPEG) mapped like the others: near the "
+                                "camera the ground's mesh is pushed up and down by it where the layer lies, so stones "
+                                "stand up with a true outline and real shadows. \"\" for none. A missing file is refused."}}},
+              {"relief", number(0, world::k_max_terrain_relief,
+                                "Metres from the relief image's darkest to its brightest (beach rocks: 0.1 to 0.3). "
+                                "Default 0: none.")}}}};
 }
 
 // Lowest and highest height of the tiles in `cells` that exist.
@@ -894,6 +905,21 @@ void register_terrain_commands(ai::CommandRegistry& registry, EditorState& state
                  l.min_height = j.value("min_height", l.min_height);
                  l.max_height = j.value("max_height", l.max_height);
                  l.height_blend = j.value("height_blend", l.height_blend);
+                 l.relief = j.value("relief", l.relief);
+                 l.relief_map = j.value("relief_map", l.relief_map);
+                 if (!l.relief_map.empty()) {
+                     l.relief_map = MeshLibrary::normalize(l.relief_map);
+                     // (One the layers name already is taken as it is, as their other images are.)
+                     const std::vector<world::TerrainLayer>& now = state.scene.terrain.material.layers;
+                     const bool named = std::any_of(now.begin(), now.end(), [&](const world::TerrainLayer& o) {
+                         return o.relief_map == l.relief_map;
+                     });
+                     std::error_code ec;
+                     if (!named && !std::filesystem::is_regular_file(path_from_utf8(l.relief_map), ec)) {
+                         return CommandResult::failure("layers[" + std::to_string(layers.size()) +
+                                                       "].relief_map: no such file: " + l.relief_map);
+                     }
+                 }
                  if (j.contains("maps")) {
                      // Images the layers name already are taken as they are
                      // (read back and sent again, even if a file has gone
@@ -968,6 +994,13 @@ void register_terrain_commands(ai::CommandRegistry& registry, EditorState& state
                                   {"building", s.building + t.untaken_changes()},
                                   {"built", s.built},
                                   {"triangles", s.triangles}};
+             }
+             if (state.ground_relief != nullptr) {
+                 const GroundReliefStats s = state.ground_relief->stats();
+                 out["relief"] = {{"tiles", s.tiles},         {"building", s.building},
+                                  {"images", s.images},       {"failed_images", s.failed},
+                                  {"built", s.built},         {"triangles", s.triangles},
+                                  {"last_build_ms", s.last_build_ms}};
              }
              if (args.contains("points")) {
                  Json heights = Json::array();

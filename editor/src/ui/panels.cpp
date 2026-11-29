@@ -541,7 +541,9 @@ void EditorPanels::draw_terrain_layers() {
                            {"slope_blend", l.slope_blend},
                            {"min_height", l.min_height},
                            {"max_height", l.max_height},
-                           {"height_blend", l.height_blend}});
+                           {"height_blend", l.height_blend},
+                           {"relief_map", l.relief_map},
+                           {"relief", l.relief}});
         }
         return out;
     };
@@ -575,6 +577,12 @@ void EditorPanels::draw_terrain_layers() {
             if (ImGui::SliderFloat("Tiling (m)", &tiling, world::k_min_terrain_tiling, 64.0f, "%.2f",
                                    ImGuiSliderFlags_Logarithmic)) {
                 field("tiling", std::clamp(tiling, world::k_min_terrain_tiling, world::k_max_terrain_tiling));
+            }
+            if (!l.relief_map.empty()) {
+                float relief = l.relief;
+                if (ImGui::SliderFloat("Relief (m)", &relief, 0.0f, world::k_max_terrain_relief, "%.2f")) {
+                    field("relief", std::clamp(relief, 0.0f, world::k_max_terrain_relief));
+                }
             }
             if (i > 0) {
                 float slope[2] = {l.min_slope, l.max_slope};
