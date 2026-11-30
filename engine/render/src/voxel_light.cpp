@@ -104,7 +104,8 @@ void VoxelLight::plan(const VoxelScene& scene, u32 budget, std::span<const Voxel
     // Where bodies changed: a slice of the pool looked through for bricks in
     // their boxes (with voxels the bodies count on) not lit for a few frames.
     const auto rested = [&](u32 i) { return m_stamp[i] == 0 || m_frame - m_stamp[i] > k_voxel_light_rest; };
-    if (!changes.empty()) {
+    const u32 share = limit / 4; // theirs of the budget (under four: none, they are the round's)
+    if (!changes.empty() && share > 0) {
         const voxel::Clipmap& clipmap = scene.clipmap();
         double most = 0.0;
         for (const VoxelBodyChange& c : changes) most = std::max(most, c.voxel);
@@ -132,7 +133,7 @@ void VoxelLight::plan(const VoxelScene& scene, u32 budget, std::span<const Voxel
     }
     // Those next: up to a quarter of the budget, the round left half of its own at least.
     {
-        const usize upto = std::min<usize>(m_jobs.size() + limit / 4, limit - std::min(limit, std::max(1u, reserve / 2)));
+        const usize upto = std::min<usize>(m_jobs.size() + share, limit - std::min(limit, std::max(1u, reserve / 2)));
         while (m_jobs.size() < upto && !m_soon.empty()) {
             const u32 i = m_soon.front();
             m_soon.pop_front();

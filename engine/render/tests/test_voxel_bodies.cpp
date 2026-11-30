@@ -147,6 +147,13 @@ GIANT_TEST("voxel bodies: capsules far outside the levels they count on are left
     std::vector<Occluder> list{capsule(there, there + DVec3{0.0, 0.5, 0.0}, 0.05f)};
     bodies.list(list, jobs, clipmap, camera, {});
     GIANT_CHECK(bodies.entries().empty() && bodies.listed() == 0);
+    // A leg (10 cm) is taken by the fine brick it shades from 60 m up-sun, at the window's edge.
+    const Vec3 east = normalize_or_zero(Vec3{1.0f, 1.0f, 0.0f});
+    const DVec3 edge{30.0, 1.0, 1.0};
+    const std::vector<gpu::LightJob> at_edge{job_at(clipmap, 0, edge)};
+    list = {capsule(edge + DVec3{42.0, 42.0, 0.0}, edge + DVec3{42.0, 42.5, 0.0}, 0.1f)};
+    bodies.list(list, at_edge, clipmap, camera, east);
+    GIANT_CHECK(count_of(bodies.jobs()[0]) == 1);
     // A giant's leg there is taken by the coarse brick it stands in.
     list = {capsule(there, there + DVec3{0.0, 60.0, 0.0}, 12.0f)};
     bodies.list(list, jobs, clipmap, camera, {});
@@ -169,12 +176,13 @@ GIANT_TEST("voxel bodies: where bodies changed is kept as boxes for a while; bod
     if (bodies.changes().size() == 1) {
         const VoxelBodyChange& c = bodies.changes()[0];
         GIANT_CHECK(c.lo.x <= here.x - 1.6 && c.hi.x >= here.x + 1.6 && c.hi.y >= here.y + 2.1 && c.lo.z <= here.z - 1.6);
-        GIANT_CHECK(c.lo.x <= here.x - 1.5 && c.lo.y <= here.y - 1.5 && c.hi.x < here.x + 10.0); // the shadow's side; no wider
+        GIANT_CHECK(c.lo.x <= here.x - 7.0 && c.lo.y <= here.y - 7.0 && c.hi.x < here.x + 3.0); // the shadow's side; no wider
         GIANT_CHECK(std::fabs(c.voxel - 0.8) < 1e-6); // bricks with voxels up to four radii
     }
     // Standing still (breathing: a few centimetres): no new box, and the old one runs out.
     for (u32 i = 0; i < k_voxel_body_change_frames; ++i) {
-        list[0].b.y = here.y + 0.5 + 0.01 * static_cast<double>(i % 3);
+        list[0].b.y = here.y + 0.49 + 0.01 * static_cast<double>(i % 3); // (1.49 to 1.51: across a round number)
+        list[0].a.x = here.x - 0.02 + 0.02 * static_cast<double>(i % 3);
         bodies.track(list, sun);
         GIANT_CHECK(bodies.changes().size() == 1);
     }
@@ -186,21 +194,29 @@ GIANT_TEST("voxel bodies: where bodies changed is kept as boxes for a while; bod
     bodies.track(list, sun);
     GIANT_CHECK(bodies.changes().size() == 1);
     if (bodies.changes().size() == 1) GIANT_CHECK(bodies.changes()[0].hi.x >= here.x + 2.6 && bodies.changes()[0].lo.x <= here.x - 1.6);
-    // The order they come in does not matter; one leaving is a change where it was.
-    list.push_back(capsule(here + DVec3{3.0, 0.0, 0.0}, here + DVec3{3.0, 0.5, 0.0}, 0.3f));
-    bodies.track(list, sun);
-    for (u32 i = 0; i <= k_voxel_body_change_frames; ++i) {
-        std::swap(list[0], list[1]);
-        bodies.track(list, sun);
-    }
+    // One coming into the middle of the list, or leaving it, is a change where it is; the others are none.
+    list.push_back(capsule(here + DVec3{500.0, 0.0, 0.0}, here + DVec3{500.0, 0.5, 0.0}, 0.2f));
+    for (u32 i = 0; i <= k_voxel_body_change_frames + 1; ++i) bodies.track(list, sun);
     GIANT_CHECK(bodies.changes().empty());
-    bodies.track({}, sun);
+    const DVec3 between = here + DVec3{200.0, 0.0, 0.0};
+    list.insert(list.begin() + 1, capsule(between, between + DVec3{0.0, 0.5, 0.0}, 0.2f));
+    bodies.track(list, sun);
     GIANT_CHECK(bodies.changes().size() == 1);
+    if (bodies.changes().size() == 1) GIANT_CHECK(bodies.changes()[0].lo.x > here.x + 150.0 && bodies.changes()[0].hi.x < here.x + 250.0);
+    for (u32 i = 0; i <= k_voxel_body_change_frames; ++i) bodies.track(list, sun);
+    GIANT_CHECK(bodies.changes().empty());
+    list.erase(list.begin());
+    bodies.track(list, sun);
+    GIANT_CHECK(bodies.changes().size() == 1);
+    if (bodies.changes().size() == 1) GIANT_CHECK(bodies.changes()[0].hi.x < here.x + 50.0);
+    bodies.track({}, sun);
+    GIANT_CHECK(bodies.changes().size() == 3);
     // A crowd on the move: never more boxes than the limit.
     list.clear();
     for (int i = 0; i < 200; ++i) list.push_back(capsule({i * 50.0, 1.0, 0.0}, {i * 50.0, 1.5, 0.0}, 0.2f));
     bodies.track(list, sun);
     GIANT_CHECK(bodies.changes().size() == k_voxel_body_changes);
+    for (const VoxelBodyChange& c : bodies.changes()) GIANT_CHECK(c.hi.x - c.lo.x < 40.0); // (none grown round the rest)
     // Forgotten (global illumination off): none; the next look takes every body as new.
     bodies.forget();
     GIANT_CHECK(bodies.changes().empty());

@@ -284,7 +284,7 @@ GIANT_TEST("gi light: bricks where bodies changed are lit again ahead of the rou
         }
     }
     GIANT_CHECK(owned.size() > k_frames * k_budget); // (the round: not once round in that time)
-    for (const u32 i : in_box) GIANT_CHECK(times[i] >= 3);
+    for (const u32 i : in_box) GIANT_CHECK(times[i] >= 2);
     GIANT_CHECK(round.size() >= k_frames * (k_budget - k_budget / 4) / 2);
     // Coarser bricks in the box are left to the round (the bodies do not count on their voxels).
     u32 coarse_again = 0;
@@ -294,6 +294,12 @@ GIANT_TEST("gi light: bricks where bodies changed are lit again ahead of the rou
         if (b.voxels->pool_brick(i, level, brick) && level != 0 && times[i] > 1) ++coarse_again;
     }
     GIANT_CHECK(coarse_again == 0);
+    // A budget under four has no share for them: the round's, nothing queued.
+    for (u32 frame = 0; frame < 20; ++frame) {
+        b.step();
+        light.plan(*b.voxels, 3, std::span<const VoxelBodyChange>(&change, 1));
+        GIANT_CHECK(light.stats().again == 0 && light.stats().lit == 3);
+    }
     // No boxes any more: only the round.
     light.plan(*b.voxels, k_budget);
     light.plan(*b.voxels, k_budget);

@@ -7073,20 +7073,22 @@ as standing still.
   between: if one does, the voxel is neither shaded nor lit by them.
 
   Bricks with no capsule near cost nothing more. So that the light
-  follows what moves, the bodies are summed up by 32 m cell each frame
-  (where each is to a quarter metre): a cell whose sum changed gives a
-  box round what its bodies reach and shade, kept for 90 frames after
-  the last change (32 boxes at most). The light's planner looks through
-  4,096 pool indices a frame for bricks in a box (with voxels the bodies
-  count on) not lit in the last 8 frames, and lights them after the new
-  bricks and before the round, with up to a quarter of the budget
-  (`last_frame.gi` is unchanged; the round keeps at least half its
-  share). A walking character's shade and tint so follow within a
-  handful of frames near it where the budget allows; a crowd spread
-  over many bricks, or a giant whose boxes hold more bricks than that
-  share lights, follows more slowly, down to the round's pace. The
-  pixels' own shadows and contact shade are exact meanwhile. Bodies
-  standing still (breathing) give no boxes.
+  follows what moves, each body is held each frame against where it was
+  last noted: one that moved more than a quarter metre from there, came
+  or went gives a box round what it reaches and the nearer part of its
+  shadow (8 m down-sun and 6 times its size; the far end of a long
+  evening shadow is the round's), one box a 32 m cell, kept for 90
+  frames after the last change (32 boxes at most; past that the oldest
+  makes way). The light's planner looks through 4,096 pool indices a
+  frame for bricks in a box (with voxels the bodies count on) not lit
+  in the last 8 frames, and lights them after the new bricks and before
+  the round, with up to a quarter of the budget (none of a budget under
+  four; the round keeps at least half its share). A walking character's
+  shade and tint so follow within a handful of frames near it where the
+  budget allows; a crowd spread over many bricks, or a giant whose
+  boxes hold more bricks than that share lights, follows more slowly,
+  down to the round's pace. The pixels' own shadows and contact shade
+  are exact meanwhile. Bodies standing still, breathing, give no boxes.
   `RenderStats::gi_bodies` (`last_frame.gi.bodies`): capsules taken by
   the bricks lit this frame. The editor hands over characters within
   150 m, further for big ones (times their thickest capsule over
@@ -7300,8 +7302,10 @@ over the target frame time). Where it stands:
   to bricks near them instead of the round. On the CPU: the listing
   looks through the grid for the bricks lit that frame (256 by default;
   each capsule a metre thick or more is looked at by every one of
-  them), the tracking sorts the frame's capsules by cell, and the
-  planner looks at 4,096 pool indices a frame while any box lasts. To
+  them, and a brick by a packed crowd looks at each of its capsules:
+  some 10 microseconds a brick by a thousand, by estimate), the
+  tracking holds each capsule against its anchor, and the planner
+  looks at 4,096 pool indices a frame while any box lasts. To
   be timed on the reference GPU and the mainstream card.
 - Not measured yet: glass ("glass" in the GPU's timings). Free in
   frames with no glass instance's bounds in the view. With glass, one more pass of the glass

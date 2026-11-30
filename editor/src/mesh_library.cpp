@@ -335,6 +335,9 @@ MeshLibrary::Loaded MeshLibrary::import(const std::string& path, Mesh* replace) 
         skinned->clips = std::move(imported.skinned->clips);
         skinned->joint_radius = std::move(imported.skinned->joint_radius);
         skinned->capsules = std::move(imported.skinned->capsules);
+        for (const anim::BoneCapsule& c : skinned->capsules) {
+            if (std::isfinite(c.radius)) skinned->thickest_capsule = std::max(skinned->thickest_capsule, c.radius);
+        }
         skinned->rest_model.resize(skinned->skeleton.size());
         anim::model_matrices(skinned->skeleton, skinned->skeleton.rest, skinned->rest_model);
     }

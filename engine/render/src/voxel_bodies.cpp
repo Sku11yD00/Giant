@@ -45,21 +45,49 @@ bool finite(const DVec3& v) { return std::isfinite(v.x) && std::isfinite(v.y) &&
 
 } // namespace
 
-namespace {
-
-u64 mix(u64 h, u64 v) {
-    h ^= v + 0x9e3779b97f4a7c15ull + (h << 6) + (h >> 2);
-    return h * 0xff51afd7ed558ccdull;
+void VoxelBodies::forget() {
+    m_anchors.clear();
+    m_changes.clear();
 }
 
-u64 quarter(double v) { return static_cast<u64>(static_cast<i64>(std::floor(v * 4.0))); }
-
-} // namespace
-
-void VoxelBodies::forget() {
-    m_tracked.clear();
-    m_tracked_before.clear();
-    m_changes.clear();
+void VoxelBodies::changed(const Anchor& at, const DVec3& from_sun) {
+    const double radius = static_cast<double>(at.radius);
+    const double half = length(at.b - at.a) * 0.5;
+    const DVec3 mid = (at.a + at.b) * 0.5;
+    VoxelBodyChange change;
+    const auto c = [](double v) { return static_cast<i64>(std::floor(v / k_voxel_body_track_cell)); };
+    change.cell = key(c(mid.x), c(mid.y), c(mid.z));
+    // What it reaches, and the ground the nearer part of its shadow falls on.
+    const double reach = radius * static_cast<double>(k_voxel_body_reach);
+    const DVec3 pad{reach, reach, reach};
+    change.lo = DVec3{std::min(at.a.x, at.b.x), std::min(at.a.y, at.b.y), std::min(at.a.z, at.b.z)} - pad;
+    change.hi = DVec3{std::max(at.a.x, at.b.x), std::max(at.a.y, at.b.y), std::max(at.a.z, at.b.z)} + pad;
+    const DVec3 shadow = mid + from_sun * std::min(k_voxel_body_shadow_box + 6.0 * (half + radius), 1e5);
+    if (dot(from_sun, from_sun) > 0.0) {
+        change.lo = DVec3{std::min(change.lo.x, shadow.x - radius), std::min(change.lo.y, shadow.y - radius),
+                          std::min(change.lo.z, shadow.z - radius)};
+        change.hi = DVec3{std::max(change.hi.x, shadow.x + radius), std::max(change.hi.y, shadow.y + radius),
+                          std::max(change.hi.z, shadow.z + radius)};
+    }
+    change.voxel = radius / static_cast<double>(k_voxel_body_least);
+    change.until = m_track + k_voxel_body_change_frames;
+    // Its cell's box from before grows; else a new one, or (full) in place of the one soonest gone
+    // (whose bricks are the round's again).
+    for (VoxelBodyChange& into : m_changes) {
+        if (into.cell != change.cell) continue;
+        into.lo = DVec3{std::min(into.lo.x, change.lo.x), std::min(into.lo.y, change.lo.y), std::min(into.lo.z, change.lo.z)};
+        into.hi = DVec3{std::max(into.hi.x, change.hi.x), std::max(into.hi.y, change.hi.y), std::max(into.hi.z, change.hi.z)};
+        into.voxel = std::max(into.voxel, change.voxel);
+        into.until = change.until;
+        return;
+    }
+    if (m_changes.size() < k_voxel_body_changes) {
+        m_changes.push_back(change);
+        return;
+    }
+    VoxelBodyChange& oldest = *std::min_element(
+        m_changes.begin(), m_changes.end(), [](const VoxelBodyChange& x, const VoxelBodyChange& y) { return x.until < y.until; });
+    if (oldest.until < change.until) oldest = change; // (all this frame's: the rest is the round's)
 }
 
 void VoxelBodies::track(std::span<const Occluder> occluders, const Vec3& sun) {
@@ -68,101 +96,51 @@ void VoxelBodies::track(std::span<const Occluder> occluders, const Vec3& sun) {
         m_changes.clear();
         m_track = 1;
     }
-    std::swap(m_tracked, m_tracked_before);
-    m_tracked.clear();
+    std::erase_if(m_changes, [this](const VoxelBodyChange& c) { return c.until < m_track; });
     const bool sun_up = std::isfinite(sun.x + sun.y + sun.z) && dot(sun, sun) > 0.25f;
     const DVec3 from_sun = sun_up ? DVec3{sun.x, sun.y, sun.z} * (-1.0 / static_cast<double>(length(sun))) : DVec3{};
-    for (const Occluder& o : occluders) {
-        if (!finite(o.a) || !finite(o.b) || !std::isfinite(o.radius) || !(o.radius > 0.0f)) continue;
-        const double radius = static_cast<double>(std::min(o.radius, k_voxel_body_max_radius));
-        const double half = length(o.b - o.a) * 0.5;
-        if (!(half <= static_cast<double>(k_voxel_body_max_half))) continue;
-        const DVec3 mid = (o.a + o.b) * 0.5;
-        const auto c = [](double v) { return static_cast<i64>(std::floor(v / k_voxel_body_track_cell)); };
-        Tracked t;
-        t.cell = key(c(mid.x), c(mid.y), c(mid.z));
-        // (Where it is to a quarter metre: one breathing where it stands sums up the same.)
-        u64 h = mix(quarter(o.a.x), quarter(o.a.y));
-        h = mix(h, quarter(o.a.z));
-        h = mix(h, quarter(o.b.x));
-        h = mix(h, quarter(o.b.y));
-        h = mix(h, quarter(o.b.z));
-        t.sum = mix(h, quarter(radius));
-        // What it reaches, and the ground its shadow falls on (as far as six times its size).
-        const double reach = radius * static_cast<double>(k_voxel_body_reach);
-        const DVec3 pad{reach, reach, reach};
-        t.lo = DVec3{std::min(o.a.x, o.b.x), std::min(o.a.y, o.b.y), std::min(o.a.z, o.b.z)} - pad;
-        t.hi = DVec3{std::max(o.a.x, o.b.x), std::max(o.a.y, o.b.y), std::max(o.a.z, o.b.z)} + pad;
-        const DVec3 shadow = mid + from_sun * (6.0 * (half + radius));
-        t.lo = DVec3{std::min(t.lo.x, shadow.x - radius), std::min(t.lo.y, shadow.y - radius), std::min(t.lo.z, shadow.z - radius)};
-        t.hi = DVec3{std::max(t.hi.x, shadow.x + radius), std::max(t.hi.y, shadow.y + radius), std::max(t.hi.z, shadow.z + radius)};
-        t.voxel = radius / static_cast<double>(k_voxel_body_least);
-        m_tracked.push_back(t);
-    }
-    // One sum a cell (whatever the order its bodies come in).
-    std::sort(m_tracked.begin(), m_tracked.end(), [](const Tracked& x, const Tracked& y) { return x.cell < y.cell; });
-    usize kept = 0;
-    for (usize i = 0; i < m_tracked.size();) {
-        Tracked t = m_tracked[i];
-        usize j = i + 1;
-        for (; j < m_tracked.size() && m_tracked[j].cell == t.cell; ++j) {
-            const Tracked& o = m_tracked[j];
-            t.sum += o.sum;
-            t.lo = DVec3{std::min(t.lo.x, o.lo.x), std::min(t.lo.y, o.lo.y), std::min(t.lo.z, o.lo.z)};
-            t.hi = DVec3{std::max(t.hi.x, o.hi.x), std::max(t.hi.y, o.hi.y), std::max(t.hi.z, o.hi.z)};
-            t.voxel = std::max(t.voxel, o.voxel);
-        }
-        m_tracked[kept++] = t;
-        i = j;
-    }
-    m_tracked.resize(kept);
-    // Boxes past their time go.
-    std::erase_if(m_changes, [this](const VoxelBodyChange& c) { return c.until < m_track; });
-    // Cells whose sum differs, came or went: a box round what was there and what is.
-    const auto changed = [this](const Tracked* was, const Tracked* is) {
-        const Tracked& t = is != nullptr ? *is : *was;
-        VoxelBodyChange change;
-        change.cell = t.cell;
-        change.lo = t.lo;
-        change.hi = t.hi;
-        change.voxel = t.voxel;
-        if (was != nullptr && is != nullptr) {
-            change.lo = DVec3{std::min(was->lo.x, is->lo.x), std::min(was->lo.y, is->lo.y), std::min(was->lo.z, is->lo.z)};
-            change.hi = DVec3{std::max(was->hi.x, is->hi.x), std::max(was->hi.y, is->hi.y), std::max(was->hi.z, is->hi.z)};
-            change.voxel = std::max(was->voxel, is->voxel);
-        }
-        change.until = m_track + k_voxel_body_change_frames;
-        // Its cell's box from before grows; else a new one, or (full) the one soonest gone.
-        VoxelBodyChange* into = nullptr;
-        for (VoxelBodyChange& c : m_changes) {
-            if (c.cell == change.cell) into = &c;
-        }
-        if (into == nullptr && m_changes.size() < k_voxel_body_changes) {
-            m_changes.push_back(change);
-            return;
-        }
-        if (into == nullptr) {
-            into = &*std::min_element(m_changes.begin(), m_changes.end(),
-                                      [](const VoxelBodyChange& x, const VoxelBodyChange& y) { return x.until < y.until; });
-            into->cell = change.cell;
-        }
-        into->lo = DVec3{std::min(into->lo.x, change.lo.x), std::min(into->lo.y, change.lo.y), std::min(into->lo.z, change.lo.z)};
-        into->hi = DVec3{std::max(into->hi.x, change.hi.x), std::max(into->hi.y, change.hi.y), std::max(into->hi.z, change.hi.z)};
-        into->voxel = std::max(into->voxel, change.voxel);
-        into->until = change.until;
+    // Each body against where it was last noted (its anchor), in the order they come: the same while
+    // within a quarter metre of it, so one breathing where it stands is no change. Bodies come in the
+    // same order from frame to frame but for those that came or went, which are looked for a little
+    // way on in either list.
+    constexpr double k_same = 0.25 * 0.25, k_moved = 2.0 * 2.0;
+    constexpr usize k_ahead = 64;
+    const auto apart = [](const Anchor& x, const Anchor& y) {
+        const DVec3 da = x.a - y.a, db = x.b - y.b;
+        return std::max(dot(da, da), dot(db, db));
     };
-    usize a = 0, b = 0;
-    while (a < m_tracked_before.size() || b < m_tracked.size()) {
-        if (b == m_tracked.size() || (a < m_tracked_before.size() && m_tracked_before[a].cell < m_tracked[b].cell)) {
-            changed(&m_tracked_before[a++], nullptr);
-        } else if (a == m_tracked_before.size() || m_tracked[b].cell < m_tracked_before[a].cell) {
-            changed(nullptr, &m_tracked[b++]);
-        } else {
-            if (m_tracked_before[a].sum != m_tracked[b].sum) changed(&m_tracked_before[a], &m_tracked[b]);
-            ++a;
-            ++b;
+    const auto same = [&](const Anchor& x, const Anchor& y) { return x.radius == y.radius && apart(x, y) <= k_same; };
+    m_anchors_next.clear();
+    usize j = 0;
+    for (usize i = 0; i < occluders.size(); ++i) {
+        const Occluder& o = occluders[i];
+        if (!finite(o.a) || !finite(o.b) || !std::isfinite(o.radius) || !(o.radius > 0.0f)) continue;
+        if (!(length(o.b - o.a) * 0.5 <= static_cast<double>(k_voxel_body_max_half))) continue;
+        const Anchor now{o.a, o.b, std::min(o.radius, k_voxel_body_max_radius)};
+        const usize m = m_anchors.size();
+        if (j < m && same(now, m_anchors[j])) {
+            m_anchors_next.push_back(m_anchors[j++]);
+            continue;
         }
+        if (j < m && !(now.radius == m_anchors[j].radius && apart(now, m_anchors[j]) <= k_moved)) {
+            // Not this one moved: bodies went (its anchor is further on), or it is new (the anchor's is).
+            usize k = j + 1;
+            while (k < m && k <= j + k_ahead && !same(now, m_anchors[k])) ++k;
+            if (k < m && k <= j + k_ahead) {
+                for (; j < k; ++j) changed(m_anchors[j], from_sun);
+                m_anchors_next.push_back(m_anchors[j++]);
+                continue;
+            }
+            changed(now, from_sun);
+            m_anchors_next.push_back(now);
+            continue; // (the anchor waits for its own, or goes at the end)
+        }
+        if (j < m) changed(m_anchors[j++], from_sun); // moved: where it was, and where it is
+        changed(now, from_sun);
+        m_anchors_next.push_back(now);
     }
+    for (; j < m_anchors.size(); ++j) changed(m_anchors[j], from_sun);
+    std::swap(m_anchors, m_anchors_next);
 }
 
 void VoxelBodies::list(std::span<const Occluder> occluders, std::span<const gpu::LightJob> in,

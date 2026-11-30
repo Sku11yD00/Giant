@@ -22,12 +22,12 @@
 // shader hands over between 3 and 4 radii, as that pass fades).
 //
 // The voxel light follows what moves only as its bricks are lit again, so
-// where bodies changed is tracked (track(), before VoxelLight::plan): the
-// bodies are summed up by 32 m cell (where each is to a quarter metre),
-// and a cell whose sum differs from the frame before's gives a box (what
-// its bodies reach and shade, as they were and are) whose bricks are lit
-// again ahead of the round for a second and a half. Bodies standing still
-// give none.
+// where bodies changed is tracked (track(), before VoxelLight::plan):
+// each body is held against where it was last noted, and one that moved
+// more than a quarter metre from there, came or went gives a box (what it
+// reaches and the nearer part of its shadow, where it was and is; one box
+// a 32 m cell) whose bricks are lit again ahead of the round for a second
+// and a half. Bodies standing still, breathing, give none.
 #pragma once
 
 #include "giant/core/math.h"
@@ -50,7 +50,8 @@ inline constexpr float k_voxel_body_big_radius = 1.0f;  // metres: from here eve
 inline constexpr double k_voxel_body_shadow = 64.0;     // metres a small capsule's shadow is looked for
 inline constexpr float k_voxel_body_max_radius = 1000.0f;
 inline constexpr float k_voxel_body_max_half = 10000.0f; // metres: half a capsule's length at most
-inline constexpr double k_voxel_body_track_cell = 32.0; // metres: bodies are summed up by cells this size
+inline constexpr double k_voxel_body_track_cell = 32.0; // metres: changes are kept as one box a cell this size
+inline constexpr double k_voxel_body_shadow_box = 8.0;  // metres down-sun of a body its box reaches (and 6 times its size)
 inline constexpr u32 k_voxel_body_changes = 32;         // boxes of change kept at most
 inline constexpr u32 k_voxel_body_change_frames = 90;   // frames a box stays after its last change
 
@@ -99,13 +100,12 @@ private:
         double score;
     };
     std::vector<Body> m_bodies;
-    struct Tracked {
-        u64 cell;
-        u64 sum;
-        DVec3 lo, hi;
-        double voxel;
+    struct Anchor {
+        DVec3 a, b;
+        float radius;
     };
-    std::vector<Tracked> m_tracked, m_tracked_before; // by cell
+    void changed(const Anchor& at, const DVec3& from_sun);
+    std::vector<Anchor> m_anchors, m_anchors_next; // where each body was last noted, in the order they came
     std::vector<VoxelBodyChange> m_changes;
     u32 m_track = 0;
     i64 m_cell_lo[3] = {0, 0, 0}, m_cell_hi[3] = {-1, -1, -1}; // the grid's cells in use
