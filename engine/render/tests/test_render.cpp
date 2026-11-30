@@ -6,7 +6,6 @@
 
 #include <algorithm>
 #include <array>
-#include <chrono>
 #include <cmath>
 #include <cstdlib>
 #include <cstdio>
@@ -6268,46 +6267,23 @@ GIANT_TEST("render: d3d12 glass: what is behind shows through it, tinted and fro
     std::vector<Instance> instances;
     std::vector<Material> materials;
     bool glass_seen = false;
-    // Each step said as it is taken, at once (stderr, flushed): the Windows check's software
-    // adapter has timed out in this test, and what it was doing then is the question.
-    const auto started = std::chrono::steady_clock::now();
-    int draws = 0;
-    const auto mark = [&](const char* what, int i) {
-        const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
-        std::fprintf(stderr, "    glass test %7.2f s: draw %d frame %d %s%s\n", seconds, draws, i, what,
-                     device->device_lost() ? " (device lost)" : "");
-        std::fflush(stderr);
-    };
     const auto draw = [&] {
         frame.instances = instances;
         frame.materials = materials;
         int quiet = 0;
-        ++draws;
         for (int i = 0; i < 64 && (i < 8 || quiet < 4); ++i) {
-            const bool say = i < 2 || i % 16 == 0;
-            if (say) mark("begins", i);
             rhi::CommandList* cmd = device->begin_frame(nullptr);
             GIANT_CHECK(cmd != nullptr);
             if (cmd != nullptr) {
                 renderer->render(*cmd, target, frame);
-                if (say) mark("recorded", i);
                 device->end_frame();
             }
             const RenderStats& st = renderer->last_stats();
-            if (say) {
-                std::fprintf(stderr, "      glass %d, streamed in %u, waiting %u, shadow waiting %u, draws %u\n", int(st.glass),
-                             unsigned(st.streamed_in), unsigned(st.waiting), unsigned(st.shadow_waiting), unsigned(st.draws));
-                mark("ended", i);
-            }
             quiet = st.streamed_in == 0 && st.waiting == 0 && st.shadow_waiting == 0 ? quiet + 1 : 0;
         }
         glass_seen = renderer->last_stats().glass;
-        mark("waits for the device", -1);
         device->wait_idle();
-        mark("reads the target", -1);
-        auto image = device->read_texture(target);
-        mark("done", -1);
-        return image;
+        return device->read_texture(target);
     };
     const auto pixel = [](const std::vector<u8>& image, u32 x, u32 y) {
         const usize i = (static_cast<usize>(y) * k_w + x) * 4;
@@ -6341,11 +6317,13 @@ GIANT_TEST("render: d3d12 glass: what is behind shows through it, tinted and fro
 
     // A lit white wall 4 m off behind the pane: white through clear glass
     // (a little is lost to the pane's own reflection), red through red.
-    instances.assign(2, instances[0]);
+    const Instance pane = instances[0]; // (a copy: assign() may not be given one of the vector's own)
+    instances.assign(2, pane);
     instances[1].scale = {12.0f, 12.0f, 12.0f};
     instances[1].position = DVec3{0.0, 0.0, -4.0};
     instances[1].material = 1;
-    materials.assign(2, materials[0]);
+    const Material pane_glass = materials[0];
+    materials.assign(2, pane_glass);
     materials[1] = Material{};
     materials[1].base_color = {1.0f, 1.0f, 1.0f};
     materials[1].roughness = 0.9f;
