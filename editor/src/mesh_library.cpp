@@ -263,9 +263,41 @@ MeshLibrary::Loaded MeshLibrary::import(const std::string& path, Mesh* replace) 
         u16 material = geometry::k_default_material;
         u64 triangles = 0;
     };
+    // A Character Creator character: its export's JSON beside the FBX says the rest of each
+    // material (the maps the FBX has no place for, and which is skin, an eye, teeth, hair).
+    std::optional<CcCharacter> cc;
+    std::string cc_why;
+    if (geometry::is_fbx_path(file)) cc = read_cc_character_beside(file, cc_why);
+    const std::string folder = to_utf8(from_utf8(path).parent_path());
+    const auto cc_of = [&](u16 material) -> const CcMaterial* {
+        return cc && material != geometry::k_default_material ? cc->find(imported.materials[material].name) : nullptr;
+    };
+    // What of it is not drawn at all is no part (it would be posed and counted for nothing):
+    // the lids' shade and the tear line, which the eye's look gives; the eyeball under a cornea
+    // drawn as the eye; a cornea with no colour map (the eyeball is then the eye).
+    std::vector<u8> undrawn(imported.materials.size(), 0);
+    if (cc) {
+        for (usize m = 0; m < imported.materials.size() && m < geometry::k_default_material; ++m) {
+            const CcMaterial* material = cc_of(static_cast<u16>(m));
+            if (material == nullptr) continue;
+            const std::string& name = imported.materials[m].name;
+            if (material->shader == CcShader::eye_occlusion || material->shader == CcShader::tearline) {
+                undrawn[m] = 1;
+            } else if (material->shader == CcShader::eye && cc_is_cornea(name)) {
+                if (cc_is_file(folder, imported.materials[m].base_color_image.path) || cc_is_file(folder, material->base_color)) {
+                    const std::string eyeball = cc_eyeball_of(name);
+                    for (usize other = 0; other < imported.materials.size(); ++other) {
+                        if (other != m && imported.materials[other].name == eyeball) undrawn[other] = 1;
+                    }
+                } else {
+                    undrawn[m] = 1;
+                }
+            }
+        }
+    }
     std::vector<PartSource> sources;
     for (usize m = 0; m < imported.materials.size() && m < geometry::k_default_material; ++m) {
-        sources.push_back({static_cast<u16>(m), imported.materials[m].triangles});
+        if (undrawn[m] == 0) sources.push_back({static_cast<u16>(m), imported.materials[m].triangles});
     }
     if (imported.default_material_triangles > 0) {
         sources.push_back({geometry::k_default_material, imported.default_material_triangles});
@@ -283,6 +315,21 @@ MeshLibrary::Loaded MeshLibrary::import(const std::string& path, Mesh* replace) 
         const auto other = std::find_if(sources.begin(), sources.end(),
                                         [&](const PartSource& s) { return s.triangles > 0 && !hair_cards(s); });
         if (other != sources.end()) std::rotate(sources.begin(), other, other + 1);
+    }
+    // A character's own look is its skin (the biggest of it); never hair or what an opacity
+    // map cuts out, which only the JSON may say.
+    if (cc) {
+        const auto skin = std::find_if(sources.begin(), sources.end(), [&](const PartSource& s) {
+            const CcMaterial* material = cc_of(s.material);
+            return s.triangles > 0 && material != nullptr && material->shader == CcShader::skin;
+        });
+        const auto uncut = std::find_if(sources.begin(), sources.end(), [&](const PartSource& s) {
+            const CcMaterial* material = cc_of(s.material);
+            return s.triangles > 0 && !hair_cards(s) &&
+                   (material == nullptr || (material->shader != CcShader::hair && material->opacity.empty()));
+        });
+        const auto first = skin != sources.end() ? skin : uncut;
+        if (first != sources.end()) std::rotate(sources.begin(), first, first + 1);
     }
     const bool in_parts = sources.size() >= 2 && sources.size() <= k_max_parts &&
                           imported.triangle_materials.size() == imported.mesh.indices.size() / 3;
@@ -410,51 +457,37 @@ MeshLibrary::Loaded MeshLibrary::import(const std::string& path, Mesh* replace) 
                 part.material = file_material(m, path, true, mesh->warnings, later, &part.cut_out, part.hidden);
             }
         }
-        // A Character Creator character: its export's JSON beside the FBX says the rest of each
-        // material (the maps the FBX has no place for, and which is skin, an eye, teeth, hair).
-        if (geometry::is_fbx_path(file)) {
-            std::string why;
-            if (const std::optional<CcCharacter> cc = read_cc_character_beside(file, why)) {
-                const std::string folder = to_utf8(from_utf8(path).parent_path());
-                const auto own = [&](usize p) -> const CcMaterial* {
-                    if (sources[p].material == geometry::k_default_material || !mesh->parts[p].material) return nullptr;
-                    const auto at = cc->materials.find(imported.materials[sources[p].material].name);
-                    return at == cc->materials.end() ? nullptr : &at->second;
-                };
-                // Corneas first: an eyeball under one drawn as the eye is not drawn.
-                std::vector<std::string> eyeballs_under;
-                usize taken = 0;
-                for (const bool corneas : {true, false}) {
-                    for (usize p = 0; p < sources.size(); ++p) {
-                        const CcMaterial* material = own(p);
-                        if (material == nullptr) continue;
-                        const std::string& name = imported.materials[sources[p].material].name;
-                        if ((material->shader == CcShader::eye && cc_is_cornea(name)) != corneas) continue;
-                        Part& part = mesh->parts[p];
-                        const bool under = std::find(eyeballs_under.begin(), eyeballs_under.end(), name) != eyeballs_under.end();
-                        const CcPart made = apply_cc_material(*material, name, folder, under, named_as_hair(name), *part.material, mesh->warnings);
-                        // (The first part is the entity's own look: never hidden, never cut out.)
-                        part.hidden = p > 0 && made.hidden;
-                        part.cut_out = p > 0 && imported.has_uvs && (made.cut_out || (part.cut_out && !made.hidden && part.material->alpha_cutoff > 0.0f));
-                        if (!part.cut_out) part.material->alpha_cutoff = 0.0f;
-                        if (corneas && !made.hidden) {
-                            eyeballs_under.push_back(cc_eyeball_of(name));
-                            // (Said of it as a clear shell before the JSON was read: drawn after all.)
-                            std::erase_if(mesh->warnings, [&](const std::string& w) {
-                                return w.starts_with("\"" + part.name + "\" is a clear shell");
-                            });
-                        }
-                        ++taken;
-                    }
+        if (cc) {
+            usize taken = 0;
+            for (usize p = 0; p < sources.size(); ++p) {
+                const CcMaterial* material = cc_of(sources[p].material);
+                Part& part = mesh->parts[p];
+                if (material == nullptr || !part.material) continue;
+                const std::string& name = imported.materials[sources[p].material].name;
+                const CcPart made = apply_cc_material(*material, name, folder, false, named_as_hair(name), *part.material, mesh->warnings);
+                // (The first part is the entity's own look: never hidden, never cut out. A clear
+                // shell the JSON says nothing more of stays one.)
+                const bool was_hidden = part.hidden;
+                part.hidden = p > 0 && (made.hidden || (part.hidden && !made.solid));
+                part.cut_out = p > 0 && imported.has_uvs && !part.hidden && !made.solid &&
+                               (made.cut_out || (part.cut_out && part.material->alpha_cutoff > 0.0f));
+                if (!part.cut_out) {
+                    part.material->alpha_cutoff = 0.0f;
+                    part.material->hair_cards.reset();
                 }
-                if (taken == 0) {
-                    mesh->warnings.push_back("the JSON beside it names none of its materials: read as a plain FBX");
-                } else {
-                    mesh->character_creator = cc->generation.empty() ? std::string("Character Creator") : cc->generation;
+                if (was_hidden && !part.hidden) {
+                    // (Said of it as a clear shell before the JSON was read: drawn after all.)
+                    std::erase_if(mesh->warnings, [&](const std::string& w) { return w.starts_with("\"" + part.name + "\" is a clear shell"); });
                 }
-            } else if (!why.empty()) {
-                mesh->warnings.push_back(why);
+                ++taken;
             }
+            if (taken == 0) {
+                mesh->warnings.push_back("the JSON beside it names none of its materials: read as a plain FBX");
+            } else {
+                mesh->character_creator = cc->generation.empty() ? std::string("Character Creator") : cc->generation;
+            }
+        } else if (!cc_why.empty()) {
+            mesh->warnings.push_back(cc_why);
         }
         // Entities given the file take its biggest part's look for their own fields.
         mesh->material = mesh->parts.front().material;
@@ -480,21 +513,16 @@ MeshLibrary::Loaded MeshLibrary::import(const std::string& path, Mesh* replace) 
         } else {
             const bool maps = busiest.triangles * 4 >= total * 3;
             mesh->material = file_material(busiest, path, maps, mesh->warnings);
-            // (One material: a Character Creator prop. Its look from the JSON beside it, never
+            // (Drawn whole: a Character Creator prop. Its look from the JSON beside it, never
             // hidden or cut out, as it is the entity's own.)
-            if (maps && geometry::is_fbx_path(file)) {
-                std::string why;
-                if (const std::optional<CcCharacter> cc = read_cc_character_beside(file, why)) {
-                    if (const auto at = cc->materials.find(busiest.name); at != cc->materials.end()) {
-                        const float cutoff = mesh->material->alpha_cutoff;
-                        apply_cc_material(at->second, busiest.name, to_utf8(from_utf8(path).parent_path()), false, false,
-                                          *mesh->material, mesh->warnings);
-                        mesh->material->alpha_cutoff = cutoff;
-                        mesh->character_creator = cc->generation.empty() ? std::string("Character Creator") : cc->generation;
-                    }
-                } else if (!why.empty()) {
-                    mesh->warnings.push_back(why);
-                }
+            if (const CcMaterial* material = maps ? cc_of(0) : nullptr) {
+                const float cutoff = mesh->material->alpha_cutoff;
+                apply_cc_material(*material, busiest.name, folder, false, false, *mesh->material, mesh->warnings);
+                mesh->material->alpha_cutoff = cutoff;
+                mesh->material->hair_cards.reset();
+                mesh->character_creator = cc->generation.empty() ? std::string("Character Creator") : cc->generation;
+            } else if (!cc_why.empty()) {
+                mesh->warnings.push_back(cc_why);
             }
             // (The others are not looked at: said here.)
             usize cut_outs = 0;

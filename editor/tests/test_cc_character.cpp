@@ -1,5 +1,6 @@
 #include "../src/cc_character.h"
 
+#include "../src/material_maps.h"
 #include "../src/mesh_library.h"
 #include "fbx_test_files.h"
 #include "giant_test.h"
@@ -8,6 +9,7 @@
 #include <filesystem>
 #include <fstream>
 #include <string>
+#include <utility>
 #include <vector>
 
 using namespace giant;
@@ -129,6 +131,9 @@ GIANT_TEST("character creator: the export's JSON is read by material: its maps, 
     GIANT_CHECK(!read_cc_character("[1, 2]", error));
     GIANT_CHECK(!read_cc_character(R"({"a": {"Object": {"a": {}}}})", error) && error.find("Character Creator") != std::string::npos);
     GIANT_CHECK(read_cc_character(R"({"a": {"Object": {"a": {"Meshes": {"m": {"Materials": {"x": 3, "y": {}}}}}}}})", error).has_value());
+    // Found by name, whatever its letters' case; read past a byte order mark.
+    GIANT_CHECK(cc->find("Std_Tongue") != nullptr && cc->find("std_tongue") == cc->find("Std_Tongue") && cc->find("Tongue") == nullptr);
+    GIANT_CHECK(read_cc_character(std::string("\xEF\xBB\xBF") + k_json, error).has_value());
     GIANT_CHECK(cc_is_cornea("Std_Cornea_R") && !cc_is_cornea("Std_Eye_R") && cc_eyeball_of("Std_Cornea_R") == "Std_Eye_R");
 }
 
@@ -175,7 +180,8 @@ GIANT_TEST("character creator: skin, eyes, teeth, tongue and hair take the engin
     part = apply_cc_material(of("Std_Cornea_L"), "Std_Cornea_L", folder.name, false, false, cornea, warnings);
     GIANT_CHECK(!part.hidden && !part.cut_out && cornea.eye.has_value() && cornea.alpha_cutoff == 0.0f);
     if (cornea.eye) {
-        GIANT_CHECK(cornea.eye->painted && std::abs(cornea.eye->iris_radius - 0.16f) < 1e-6f);
+        // (Painted: where the iris lies in the image, 0.147 of the sclera's 0.93, not the eye's own size.)
+        GIANT_CHECK(cornea.eye->painted && std::abs(cornea.eye->iris_radius - 0.147f / 0.93f) < 1e-5f);
         GIANT_CHECK(std::abs(cornea.eye->limbal_darkness - 0.8f) < 1e-6f && cornea.eye->bulge == 0.1f);
     }
     GIANT_CHECK(cornea.maps.base_color == folder.at("eye.png"));
@@ -198,7 +204,8 @@ GIANT_TEST("character creator: skin, eyes, teeth, tongue and hair take the engin
     world::Material teeth;
     teeth.metallic = 0.5f;
     apply_cc_material(of("Std_Upper_Teeth"), "Std_Upper_Teeth", folder.name, false, false, teeth, warnings);
-    GIANT_CHECK(teeth.roughness == 0.25f && teeth.metallic == 0.0f && !teeth.skin);
+    GIANT_CHECK(teeth.roughness == 0.4f && teeth.metallic == 0.0f && !teeth.skin);
+    GIANT_CHECK(std::abs(teeth.base_color.x - world::Material{}.base_color.x * 0.7f) < 1e-6f); // (dimmed as its shader dims it)
     world::Material tongue;
     apply_cc_material(of("Std_Tongue"), "Std_Tongue", folder.name, false, false, tongue, warnings);
     GIANT_CHECK(tongue.skin.has_value() && tongue.skin->strength == 0.6f && tongue.roughness == 0.3f);
@@ -206,12 +213,28 @@ GIANT_TEST("character creator: skin, eyes, teeth, tongue and hair take the engin
     // Hair: cards cut out by the opacity map, lit as hair, from both sides.
     world::Material hair;
     part = apply_cc_material(of("Hair_Transparency"), "Hair_Transparency", folder.name, false, true, hair, warnings);
-    GIANT_CHECK(part.cut_out && !part.hidden && hair.hair_cards.has_value() && hair.two_sided && hair.alpha_cutoff == 0.4f);
+    GIANT_CHECK(part.cut_out && !part.hidden && hair.hair_cards.has_value() && hair.two_sided && hair.alpha_cutoff == 0.3f);
     GIANT_CHECK(hair.maps.base_color == folder.at("hair.png") && hair.maps.opacity == folder.at("hair_Opacity.png"));
     // Lashes have no shader of their own: cut out by their opacity map, hair by their name.
     world::Material lash;
     part = apply_cc_material(of("Std_Eyelash"), "Std_Eyelash", folder.name, false, true, lash, warnings);
     GIANT_CHECK(part.cut_out && lash.hair_cards.has_value() && lash.maps.opacity == folder.at("lash_Opacity.png"));
+    GIANT_CHECK(lash.alpha_cutoff == 0.2f); // (thin strokes painted to be blended)
+    // An opacity image that is the colour image is that image's own alpha; a huge number is held in range.
+    CcMaterial same = of("Std_Eyelash");
+    same.opacity = same.base_color;
+    same.numbers["Iris UV Radius"] = 1e300;
+    world::Material one;
+    part = apply_cc_material(same, "Std_Eyelash", folder.name, false, true, one, warnings);
+    GIANT_CHECK(one.maps.opacity.empty() && !part.cut_out);
+    // A plain metal with no metalness map keeps the file's value; skin by its name alone is skin.
+    world::Material buckle;
+    buckle.metallic = 1.0f;
+    apply_cc_material(of("Shirt"), "Buckle", folder.name, false, false, buckle, warnings);
+    GIANT_CHECK(buckle.metallic == 1.0f && !buckle.skin);
+    world::Material game_skin;
+    part = apply_cc_material(of("Shirt"), "Ga_Skin_Body", folder.name, false, false, game_skin, warnings);
+    GIANT_CHECK(game_skin.skin.has_value() && part.solid);
     // A plain material with nothing to cut it by stays solid.
     world::Material shirt;
     part = apply_cc_material(of("Shirt"), "Shirt", folder.name, false, false, shirt, warnings);
@@ -249,4 +272,115 @@ GIANT_TEST("character creator: an FBX with the export's JSON beside it comes in 
     { std::ofstream(folder.dir / "Hero.json", std::ios::binary) << "{\"settings\": 1}"; }
     const MeshLibrary::Loaded other = meshes.reload((folder.dir / "Hero.fbx").generic_string());
     GIANT_CHECK(other.mesh != nullptr && other.mesh->character_creator.empty() && warned(other.mesh->warnings, "the JSON beside it"));
+}
+
+namespace {
+
+// A flat mesh of quads in a row, each run of them a material of its own (name, quads), with uvs.
+std::string parts_fbx(const std::vector<std::pair<const char*, int>>& materials) {
+    int quads = 0;
+    for (const auto& m : materials) quads += m.second;
+    std::string vertices, indices, uvs, of;
+    for (int q = 0; q < quads; ++q) {
+        const std::string x0 = std::to_string(q * 10), x1 = std::to_string(q * 10 + 10);
+        vertices += std::string(q ? "," : "") + x0 + ",0,0," + x1 + ",0,0," + x1 + ",0,10," + x0 + ",0,10";
+        const int v = q * 4;
+        indices += std::string(q ? "," : "") + std::to_string(v) + "," + std::to_string(v + 1) + "," + std::to_string(v + 2) + "," +
+                   std::to_string(-(v + 3) - 1);
+        uvs += std::string(q ? "," : "") + "0,0,1,0,1,1,0,1";
+    }
+    std::string objects, links;
+    int quad = 0;
+    for (usize m = 0; m < materials.size(); ++m) {
+        for (int q = 0; q < materials[m].second; ++q, ++quad) of += std::string(quad ? "," : "") + std::to_string(m);
+        const std::string id = std::to_string(400 + m);
+        objects += "\tMaterial: " + id + ", \"Material::" + materials[m].first + "\", \"\" {\n\t\tVersion: 102\n\t\tShadingModel: \"phong\"\n\t}\n";
+        links += "\tC: \"OO\"," + id + ",200\n";
+    }
+    return "; FBX 7.4.0 project file\nFBXHeaderExtension:  {\n\tFBXHeaderVersion: 1003\n\tFBXVersion: 7400\n}\n"
+           "GlobalSettings:  {\n\tVersion: 1000\n\tProperties70:  {\n\t\tP: \"UpAxis\", \"int\", \"Integer\", \"\",2\n"
+           "\t\tP: \"UnitScaleFactor\", \"double\", \"Number\", \"\",1\n\t}\n}\n"
+           "Objects:  {\n\tGeometry: 100, \"Geometry::Body\", \"Mesh\" {\n\t\tVertices: *" + std::to_string(quads * 12) + " {\n\t\t\ta: " + vertices +
+           "\n\t\t}\n\t\tPolygonVertexIndex: *" + std::to_string(quads * 4) + " {\n\t\t\ta: " + indices +
+           "\n\t\t}\n\t\tLayerElementUV: 0 {\n\t\t\tVersion: 101\n\t\t\tName: \"map1\"\n\t\t\tMappingInformationType: \"ByPolygonVertex\"\n"
+           "\t\t\tReferenceInformationType: \"Direct\"\n\t\t\tUV: *" + std::to_string(quads * 8) + " {\n\t\t\t\ta: " + uvs +
+           "\n\t\t\t}\n\t\t}\n\t\tLayerElementMaterial: 0 {\n\t\t\tVersion: 101\n\t\t\tName: \"\"\n"
+           "\t\t\tMappingInformationType: \"ByPolygon\"\n\t\t\tReferenceInformationType: \"IndexToDirect\"\n\t\t\tMaterials: *" +
+           std::to_string(quads) + " {\n\t\t\t\ta: " + of +
+           "\n\t\t\t}\n\t\t}\n\t\tLayer: 0 {\n\t\t\tVersion: 100\n\t\t\tLayerElement:  {\n\t\t\t\tType: \"LayerElementUV\"\n\t\t\t\tTypedIndex: 0\n\t\t\t}\n"
+           "\t\t\tLayerElement:  {\n\t\t\t\tType: \"LayerElementMaterial\"\n\t\t\t\tTypedIndex: 0\n\t\t\t}\n\t\t}\n\t}\n"
+           "\tModel: 200, \"Model::Body\", \"Mesh\" {\n\t\tVersion: 232\n\t}\n" + objects +
+           "}\nConnections:  {\n\tC: \"OO\",200,0\n\tC: \"OO\",100,200\n" + links + "}\n";
+}
+
+} // namespace
+
+GIANT_TEST("character creator: a character's parts: skin first, the eye's shells and the eyeball under its cornea no parts at all") {
+    const Folder folder("giant_cc_parts");
+    for (const char* file : {"eye.png", "hair.png", "hair_Opacity.png", "lash.png", "lash_Opacity.png", "body_Normal.png",
+                             "body_Roughness.png", "body_Metallic.png", "body_AO.png", "pores.png"}) {
+        folder.put(file);
+    }
+    // The hair has the most triangles, as a head of it does.
+    const std::vector<std::pair<const char*, int>> materials = {
+        {"Hair_Transparency", 6}, {"Std_Skin_Body", 3}, {"Std_Nails", 1},       {"Std_Eye_L", 1},      {"Std_Cornea_L", 1},
+        {"Std_Eye_Occlusion_L", 1}, {"Std_Tearline_L", 1}, {"Std_Upper_Teeth", 1}, {"Std_Tongue", 1}, {"Std_Eyelash", 1},
+        {"Shirt", 2}};
+    { std::ofstream(folder.dir / "Hero.fbx", std::ios::binary) << parts_fbx(materials); }
+    { std::ofstream(folder.dir / "Hero.json", std::ios::binary) << k_json; }
+    MeshLibrary meshes{nullptr};
+    const MeshLibrary::Loaded loaded = meshes.load((folder.dir / "Hero.fbx").generic_string());
+    GIANT_CHECK(loaded.mesh != nullptr);
+    if (loaded.mesh == nullptr) {
+        std::fprintf(stderr, "    %s\n", loaded.error.c_str());
+        return;
+    }
+    const MeshLibrary::Mesh& mesh = *loaded.mesh;
+    GIANT_CHECK(mesh.character_creator == "G3Plus" && mesh.file_materials == 11);
+    const auto part = [&](const char* name) -> const MeshLibrary::Part* {
+        for (const MeshLibrary::Part& p : mesh.parts) {
+            if (p.name == name) return &p;
+        }
+        return nullptr;
+    };
+    // Eight parts of the eleven materials: the lids' shade, the tear line and the eyeball are none.
+    GIANT_CHECK(mesh.parts.size() == 8 && part("Std_Eye_Occlusion_L") == nullptr && part("Std_Tearline_L") == nullptr &&
+                part("Std_Eye_L") == nullptr);
+    if (mesh.parts.size() != 8) return;
+    // The body's skin is the entity's own look, though the hair has more triangles.
+    GIANT_CHECK(mesh.parts[0].name == "Std_Skin_Body" && !mesh.parts[0].hidden && !mesh.parts[0].cut_out);
+    GIANT_CHECK(mesh.material && mesh.material->skin.has_value() && mesh.material->maps.normal == folder.at("body_Normal.png"));
+    const MeshLibrary::Part* cornea = part("Std_Cornea_L");
+    GIANT_CHECK(cornea != nullptr && !cornea->hidden && !cornea->cut_out && cornea->material && cornea->material->eye.has_value());
+    const MeshLibrary::Part* hair = part("Hair_Transparency");
+    GIANT_CHECK(hair != nullptr && hair->cut_out && hair->material && hair->material->hair_cards.has_value() &&
+                hair->material->alpha_cutoff == 0.3f && hair->material->maps.opacity == folder.at("hair_Opacity.png"));
+    const MeshLibrary::Part* lash = part("Std_Eyelash");
+    GIANT_CHECK(lash != nullptr && lash->cut_out && lash->material && lash->material->hair_cards.has_value());
+    const MeshLibrary::Part* nails = part("Std_Nails");
+    GIANT_CHECK(nails != nullptr && nails->material && nails->material->skin.has_value());
+    const MeshLibrary::Part* shirt = part("Shirt");
+    GIANT_CHECK(shirt != nullptr && !shirt->cut_out && !shirt->hidden && shirt->material && !shirt->material->skin);
+    GIANT_CHECK(!warned(mesh.warnings, "clear shell"));
+
+    // An entity given the file takes the skin with its look, unless it gives its own.
+    world::Material own;
+    take_file_look(mesh, own, ai::Json::object());
+    GIANT_CHECK(own.skin.has_value() && own.maps.roughness == folder.at("body_Roughness.png"));
+    world::Material eyed;
+    eyed.eye = world::EyeLook{};
+    take_file_look(mesh, eyed, {{"eye", ai::Json::object()}});
+    GIANT_CHECK(eyed.eye.has_value() && !eyed.skin);
+
+    // With no colour map for the cornea the eyeball is the eye, and the cornea no part.
+    std::filesystem::remove(folder.dir / "textures" / "eye.png");
+    const MeshLibrary::Loaded again = meshes.reload((folder.dir / "Hero.fbx").generic_string());
+    GIANT_CHECK(again.mesh != nullptr);
+    if (again.mesh == nullptr) return;
+    bool has_cornea = false, eyeball_eye = false;
+    for (const MeshLibrary::Part& p : again.mesh->parts) {
+        has_cornea = has_cornea || p.name == "Std_Cornea_L";
+        eyeball_eye = eyeball_eye || (p.name == "Std_Eye_L" && p.material && p.material->eye.has_value() && !p.material->eye->painted);
+    }
+    GIANT_CHECK(!has_cornea && eyeball_eye && again.mesh->parts.size() == 8);
 }

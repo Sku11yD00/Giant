@@ -158,6 +158,7 @@ void character_occluders(const world::Scene& scene, const MeshLibrary& meshes, c
             TextureLibrary::Key key;
             key.path = e->material.maps.base_color;
             key.slot = TextureLibrary::Slot::base_color;
+            if (e->material.maps.opacity != e->material.maps.base_color) key.second = e->material.maps.opacity;
             const TextureLibrary::Entry* map = textures->entry(textures->request(key));
             if (map != nullptr && map->status == TextureLibrary::Status::ready) {
                 const Vec3 m = map->summary.average_at(e->material.alpha_cutoff);

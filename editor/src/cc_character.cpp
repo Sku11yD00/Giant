@@ -55,6 +55,7 @@ CcShader shader_of(std::string_view name) {
     if (name.starts_with("RLEyeTearline") || name.starts_with("RLTearline")) return CcShader::tearline;
     if (name.starts_with("RLTeethGum")) return CcShader::teeth;
     if (name == "RLTongue") return CcShader::tongue;
+    if (name == "RLSSS" || name == "SSS") return CcShader::flesh;
     if (name == "RLHair") return CcShader::hair;
     return CcShader::plain;
 }
@@ -147,7 +148,11 @@ std::optional<CcCharacter> read_cc_character_beside(const std::filesystem::path&
     std::error_code ec;
     if (!std::filesystem::is_regular_file(json, ec)) return std::nullopt;
     const auto size = std::filesystem::file_size(json, ec);
-    if (ec || size > k_max_cc_json_bytes) {
+    if (ec) {
+        error = "the JSON beside it could not be read";
+        return std::nullopt;
+    }
+    if (size > k_max_cc_json_bytes) {
         error = "the JSON beside it is over 16 MiB: not read";
         return std::nullopt;
     }
@@ -171,6 +176,25 @@ std::vector<std::string> cc_image_names(const CcCharacter& character) {
         }
     }
     return names;
+}
+
+const CcMaterial* CcCharacter::find(std::string_view name) const {
+    if (const auto at = materials.find(name); at != materials.end()) return &at->second;
+    const auto lower = [](char c) { return c >= 'A' && c <= 'Z' ? static_cast<char>(c + 32) : c; };
+    for (const auto& [key, material] : materials) {
+        if (key.size() == name.size() &&
+            std::equal(key.begin(), key.end(), name.begin(), [&](char a, char b) { return lower(a) == lower(b); })) {
+            return &material;
+        }
+    }
+    return nullptr;
+}
+
+bool cc_is_file(const std::string& folder, const std::string& named) {
+    if (named.empty()) return false;
+    const std::string path = MeshLibrary::normalize(folder.empty() ? named : folder + "/" + named);
+    std::error_code ec;
+    return path.size() <= world::k_max_mesh_path_bytes && std::filesystem::is_regular_file(from_utf8(path), ec);
 }
 
 bool cc_is_cornea(std::string_view name) {
@@ -210,34 +234,46 @@ CcPart apply_cc_material(const CcMaterial& cc, std::string_view name, const std:
         if (maps.metallic.empty()) maps.metallic = file(cc.metallic);
         // (As painted: the FBX's own values are a Phong material's, not these maps' scale.)
         if (!maps.roughness.empty()) material.roughness = 1.0f;
-        material.metallic = maps.metallic.empty() ? 0.0f : 1.0f;
+        if (!maps.metallic.empty()) material.metallic = 1.0f;
     }
-    if (maps.opacity.empty() && !maps.base_color.empty() && !cc.opacity.empty() && cc.opacity != cc.base_color) {
+    if (maps.opacity.empty() && !maps.base_color.empty() && !cc.opacity.empty()) {
         maps.opacity = file(cc.opacity);
+        if (maps.opacity == maps.base_color) maps.opacity.clear(); // (the colour map's own alpha)
     }
     const bool cut = !maps.opacity.empty() || (material.alpha_cutoff > 0.0f && !maps.base_color.empty());
-    const auto cut_out = [&] {
+    // (Their opacity is painted to be blended: a low cutoff keeps the thin strokes.)
+    const auto cut_out = [&](float cutoff) {
         part.cut_out = true;
-        if (material.alpha_cutoff <= 0.0f) material.alpha_cutoff = 0.4f;
+        if (material.alpha_cutoff <= 0.0f) material.alpha_cutoff = cutoff;
     };
     const auto solid = [&] {
+        part.solid = true;
         material.alpha_cutoff = 0.0f;
         material.glass = false;
         material.hair_cards.reset();
+        maps.opacity.clear();
     };
-    const auto unit = [](double v, float lo, float hi) { return std::clamp(static_cast<float>(v), lo, hi); };
-    switch (cc.shader) {
-    case CcShader::skin: {
-        solid();
+    const auto unit = [](double v, double lo, double hi) { return static_cast<float>(std::clamp(v, lo, hi)); };
+    const auto skin_of = [&](double tiling, float strength) {
         world::SkinLook skin;
         skin.detail_normal = file(cc.micro_normal);
-        skin.detail_tiling = unit(cc.number("MicroNormal Tiling", cc.number("Micro Normal Tiling", 20.0)), 1.0f, 256.0f);
-        if (cc.scatter_radius) skin.scatter = unit(*cc.scatter_radius * 0.01, 0.0005f, 0.1f); // (centimetres)
+        skin.detail_tiling = unit(tiling, 1.0, 256.0);
+        if (cc.scatter_radius) skin.scatter = unit(*cc.scatter_radius * 0.01, 0.0005, 0.1); // (centimetres)
+        skin.strength = strength;
         material.metallic = 0.0f;
         material.eye.reset();
         material.skin = skin;
+    };
+    const bool skin_named = name.starts_with("Std_Skin_") || name.starts_with("Ga_Skin_");
+    switch (cc.shader == CcShader::plain && skin_named ? CcShader::skin : cc.shader) {
+    case CcShader::skin:
+        solid();
+        skin_of(cc.number("MicroNormal Tiling", 20.0), 1.0f);
         break;
-    }
+    case CcShader::flesh:
+        solid();
+        skin_of(cc.number("MicroNormal Tiling", 20.0), 0.5f);
+        break;
     case CcShader::eye: {
         const bool cornea = cc_is_cornea(name);
         if (cornea ? maps.base_color.empty() : cornea_drawn) {
@@ -247,11 +283,13 @@ CcPart apply_cc_material(const CcMaterial& cc, std::string_view name, const std:
         solid();
         world::EyeLook eye;
         eye.painted = !maps.base_color.empty();
-        eye.iris_radius = unit(cc.number("Iris UV Radius", 0.15), 0.02f, 0.5f);
-        eye.limbal_darkness = unit(cc.number("Limbus Dark Scale", 6.5) / 10.0, 0.0f, 1.0f);
+        // Painted, the iris fills a fixed share of the image whatever the eye's own iris size
+        // (Character Creator scales the image to it): 0.147 of the sclera's share of the uv.
+        eye.iris_radius = eye.painted ? unit(0.147 / std::clamp(cc.number("Sclera UV Radius", 0.93), 0.3, 1.0), 0.02, 0.5)
+                                      : unit(cc.number("Iris UV Radius", 0.15), 0.02, 0.5);
+        eye.limbal_darkness = unit(cc.number("Limbus Dark Scale", 9.0) / 10.0, 0.0, 1.0);
         // (A cornea's mesh bulges over the iris itself: the look's own bulge only a little on top.)
         if (cornea) eye.bulge = 0.1f;
-        maps.opacity.clear();
         material.metallic = 0.0f;
         material.skin.reset();
         material.eye = eye;
@@ -259,26 +297,25 @@ CcPart apply_cc_material(const CcMaterial& cc, std::string_view name, const std:
     }
     case CcShader::eye_occlusion:
     case CcShader::tearline: part.hidden = true; break;
-    case CcShader::teeth:
+    case CcShader::teeth: {
         solid();
         material.metallic = 0.0f;
-        if (maps.roughness.empty() && maps.roughness_metal.empty()) material.roughness = 0.25f; // (wet enamel)
+        // (Character Creator dims the mouth in its shader: its "Teeth Brightness".)
+        const float bright = unit(cc.number("Teeth Brightness", 0.7), 0.05, 1.0);
+        material.base_color = {material.base_color.x * bright, material.base_color.y * bright, material.base_color.z * bright};
+        if (maps.roughness.empty() && maps.roughness_metal.empty()) material.roughness = unit(cc.number("Front Roughness", 0.4), 0.05, 1.0);
         break;
+    }
     case CcShader::tongue: {
         solid();
-        world::SkinLook flesh;
-        flesh.scatter = 0.008f;
-        flesh.strength = 0.6f;
-        flesh.detail_normal = file(cc.micro_normal);
-        flesh.detail_tiling = unit(cc.number("MicroNormal Tiling", 4.0), 1.0f, 256.0f);
-        material.metallic = 0.0f;
-        if (maps.roughness.empty() && maps.roughness_metal.empty()) material.roughness = 0.3f;
-        material.skin = flesh;
+        skin_of(cc.number("MicroNormal Tiling", 4.0), 0.6f);
+        material.skin->scatter = 0.008f;
+        if (maps.roughness.empty() && maps.roughness_metal.empty()) material.roughness = unit(cc.number("Front Roughness", 0.3), 0.05, 1.0);
         break;
     }
     case CcShader::hair:
         if (!maps.base_color.empty()) {
-            cut_out();
+            cut_out(0.3f);
             material.hair_cards = world::HairCardLook{};
             material.two_sided = true;
             material.metallic = 0.0f;
@@ -286,7 +323,7 @@ CcPart apply_cc_material(const CcMaterial& cc, std::string_view name, const std:
         break;
     case CcShader::plain:
         if (cut) {
-            cut_out();
+            cut_out(hair_named ? 0.2f : 0.4f);
             material.two_sided = material.two_sided || cc.two_sided;
             if (hair_named) {
                 material.hair_cards = world::HairCardLook{};

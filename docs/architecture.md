@@ -2416,37 +2416,62 @@ any FBX, then each part takes from the JSON (`list_meshes`:
 parts):
 - the maps the FBX did not give (files in the folder only; a path that
   leaves it is passed over), drawn as painted (roughness 1 with a
-  roughness map; metal only with a metalness map);
-- skin (`RLSkin`, `RLHead`: head, body, arms, legs, nails): the engine's
-  skin look, its fine normal map the JSON's "MicroNormal" at "MicroNormal
-  Tiling", its scatter the JSON's radius;
-- eyes (`RLEye`): the engine's eye look with the painted iris, its radius
-  the JSON's "Iris UV Radius". The cornea's mesh is drawn as the eye when
-  it has a colour map (the eyeball under it is then not drawn); else the
-  eyeball. The lids' shade and the tear line (`RLEyeOcclusion`,
-  `RLEyeTearline`: blended shells) are not drawn: the eye look's own
-  shade stands in;
-- teeth (`RLTeethGum`): wet non-metal; the tongue (`RLTongue`): flesh, a
-  skin look with less scatter;
+  roughness map, metallic 1 with a metalness map);
+- skin (`RLSkin`, `RLHead`: head, body, arms, legs, nails; a material
+  named `Std_Skin_...` or `Ga_Skin_...` too): the engine's skin look, its
+  fine normal map the JSON's "MicroNormal" at "MicroNormal Tiling", its
+  scatter the JSON's radius (read as centimetres). `RLSSS`: the same at
+  half strength;
+- eyes (`RLEye`): the engine's eye look with the painted iris, at the
+  share of the image Character Creator paints it to (0.147 of the JSON's
+  "Sclera UV Radius"). The cornea's mesh is drawn as the eye when it has
+  a colour map, and the eyeball under it is then no part at all; else
+  the eyeball is the eye and the cornea no part. The lids' shade and the
+  tear line (`RLEyeOcclusion`, `RLEyeTearline`: blended shells) are no
+  parts either: the eye look's own shade stands in. What is no part is
+  not built, posed or counted;
+- teeth (`RLTeethGum`): non-metal, dimmed by the JSON's "Teeth
+  Brightness" as its shader dims them, as rough as its "Front Roughness";
+  the tongue (`RLTongue`): flesh, a skin look with less scatter;
 - hair (`RLHair`), and lashes and brows by their names: hair on cards,
-  cut out by the opacity image, from both sides.
-An entity's own `parts` still override any of it. A character has more
-materials than the 16 parts a mesh drew, so a mesh now draws up to 32
-parts (`MeshLibrary::k_max_parts`, `world::k_max_entity_parts`); each part
-is a draw of its own per character in view, which is what bounds how many
-such characters a frame affords, not this limit. A game's package takes
-the JSON and the images it names along.
+  cut out by the opacity image at a low cutoff (0.3, lashes and brows
+  0.2: they are painted to be blended, and nothing is), from both sides.
+The character's own look, its first part, is its skin with the most
+triangles, never hair, so an entity given the file is skin where the
+file's is (`take_file_look`). An entity's own `parts` still override any
+of it. A character has more materials than the 16 parts a mesh drew, so
+a mesh now draws up to 32 parts (`MeshLibrary::k_max_parts`,
+`world::k_max_entity_parts`). A game's package takes the JSON and the
+images it names along.
+
 What it is built on: the JSON's key names and shader names as the public
 Blender importer for these exports reads them (read for the format's
 facts; none of its code is here), not yet a real Character Creator 5
 export, so names that changed in version 5 would be passed over until one
-is tried. Not read yet: the masks that vary roughness and scatter over the
-face, the cavity and specular masks, the teeth and tongue's own masks,
-hair's root, ID and flow maps (the hair look's own strands stand in), the
-dye and tint numbers, and the expression wrinkle maps (their own piece).
-Cost: at import, one small JSON read; at run time nothing new (the looks
-are the engine's existing skin, eye and hair passes; the separate images
-cook to the textures a packed one would).
+is tried; whether its normal maps are green-up (taken so) and the
+radius's unit are not checked against one either. Not read yet: each
+map's "Strength", the materials' "Diffuse Color", the sclera's own image
+and brightness, the masks that vary roughness and scatter over the face,
+the cavity and specular masks, the teeth and tongue's gradient occlusion
+and masks, hair's root, ID and flow maps (the hair look's own strands
+stand in), the dye and tint numbers, "Node Type" (hair is told by its
+shader or its name), and the expression wrinkle maps (their own piece).
+Two meshes of one character that share a material's name draw alike (the
+JSON is read by material name).
+
+Cost. At import, one small JSON read. At run time the looks are the
+engine's existing skin, eye and hair passes and the separate images cook
+to the textures a packed one would, so no pass or texture slot is new.
+What a character does cost is its parts: each is a draw of its own and,
+animated, a posed copy of its own (its joints and morph weights set each
+frame), about 12 to 25 for a clothed character. That is fine for the
+few characters near the camera and too much for a crowd, which should
+stay on the far figures; sharing one pose between a character's parts
+is the piece that would lift it. A character's maps, around a dozen
+materials of three or four images each, are near 0.25 GiB cooked at
+2,048 texels a side and four times that at 4,096 (the streaming budget
+is 1 GiB): export characters at 2,048 unless one fills the screen. None
+of this is measured on a mainstream card yet.
 
 Drawing them (`render`). A skinned mesh is built by
 `geometry::build_skinned_clusters`: its original triangles alone, one

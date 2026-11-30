@@ -1684,6 +1684,17 @@ GIANT_TEST("textures: grey roughness and metalness images cook as one; an opacit
     const TextureLibrary::Entry* color_entry = textures.entry(refs[0]);
     GIANT_CHECK(color_entry != nullptr && color_entry->status == TextureLibrary::Status::ready);
     GIANT_CHECK(color_entry->summary.coverage[8] < 0.01f);
+    // (Another cache file than the colour alone has; a key with no second image is named as before.)
+    GIANT_CHECK(textures.cache_file(color_entry->key) !=
+                textures.cache_file(TextureLibrary::Key{maps.base_color, TextureLibrary::Slot::base_color}));
+    // Images of no size or cut short are left as they are.
+    texture::Image none;
+    TextureLibrary::pack_grey(none, false, nullptr, false);
+    texture::Image cut = rough;
+    cut.rgba.resize(5);
+    TextureLibrary::take_opacity(cut, metal);
+    TextureLibrary::take_opacity(color, none);
+    GIANT_CHECK(none.rgba.empty() && cut.rgba.size() == 5 && color.rgba[3 * 4 + 3] == 157);
     // Without it, all of it; and that is another texture.
     world::MaterialMaps solid = maps;
     solid.opacity.clear();

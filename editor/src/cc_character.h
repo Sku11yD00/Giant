@@ -22,7 +22,8 @@ namespace giant::editor {
 // The JSON's shader for a material, as the engine tells them apart.
 enum class CcShader : u8 {
     plain,         // "Pbr", "Tra", or one this does not know: the maps and values alone
-    skin,          // RLSkin, RLHead: the body, the head, the nails
+    skin,          // RLSkin, RLHead: the body, the head, the nails (and "Std_Skin_", "Ga_Skin_" by name)
+    flesh,         // RLSSS: what light passes into a little (scatter at half strength)
     eye,           // RLEye: the eyeball and the cornea over it
     eye_occlusion, // RLEyeOcclusion: the shade of the lids, a blended shell
     tearline,      // RLEyeTearline: the wet line at the lid, a blended shell
@@ -47,8 +48,11 @@ struct CcMaterial {
 
 struct CcCharacter {
     std::string generation; // "Generation" of the first character in the file
-    // By material name (the FBX's): the first of a name two meshes share.
+    // By material name (the FBX's). A name two of the character's meshes share keeps one
+    // entry (the first by the meshes' names): both then draw alike.
     std::map<std::string, CcMaterial, std::less<>> materials;
+    // The material of this name, or of this name but for its letters' case; null: none.
+    const CcMaterial* find(std::string_view name) const;
 };
 
 // Reads the JSON text. None (with why in `error`) if it is not JSON or not
@@ -73,9 +77,13 @@ std::optional<CcCharacter> read_cc_character_beside(const std::filesystem::path&
 struct CcPart {
     bool hidden = false;
     bool cut_out = false; // by its colour map's alpha (hair, lashes)
+    bool solid = false;   // drawn solid whatever the FBX said of its opacity (skin, an eye, teeth)
 };
 CcPart apply_cc_material(const CcMaterial& cc, std::string_view name, const std::string& folder, bool cornea_drawn,
                          bool hair_named, world::Material& material, std::vector<std::string>& warnings);
+
+// True if `named` (a path the JSON or the FBX gives, from `folder`) is a file.
+bool cc_is_file(const std::string& folder, const std::string& named);
 
 // Every image file the JSON names that the import may read (each once), from its folder.
 std::vector<std::string> cc_image_names(const CcCharacter& character);

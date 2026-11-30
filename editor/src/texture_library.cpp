@@ -226,8 +226,11 @@ void TextureLibrary::take_opacity(texture::Image& image, const texture::Image& o
 usize TextureLibrary::KeyHash::operator()(const Key& k) const {
     u64 h = hash_text(k_fnv_basis, k.path);
     h = hash_text(h, k.normal);
-    h = hash_text(h, k.second);
-    h = (h ^ static_cast<u64>(k.grey)) * k_fnv_prime;
+    // (Only where set: a key without them hashes as it did, so the textures cooked before keep their files.)
+    if (!k.second.empty() || k.grey != 0) {
+        h = hash_text(h, k.second);
+        h = (h ^ static_cast<u64>(k.grey)) * k_fnv_prime;
+    }
     h = (h ^ static_cast<u64>(k.slot)) * k_fnv_prime;
     h = (h ^ (k.green_down ? 1u : 0u)) * k_fnv_prime;
     return static_cast<usize>(h);
@@ -329,7 +332,7 @@ std::array<TextureLibrary::Ref, 4> TextureLibrary::request(const world::Material
         surface.grey = 2;
     }
     Key color = key(maps.base_color, Slot::base_color, false);
-    if (!maps.base_color.empty()) color.second = maps.opacity;
+    if (!maps.base_color.empty() && maps.opacity != maps.base_color) color.second = maps.opacity; // (the same file: its own alpha)
     return {request(color), request(key(maps.normal, Slot::normal, green_down)),
             request(surface), request(key(maps.occlusion, Slot::occlusion, false))};
 }

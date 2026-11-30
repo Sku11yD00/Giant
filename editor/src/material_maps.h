@@ -371,6 +371,17 @@ inline void take_file_look(const MeshLibrary::Mesh& mesh, world::Material& mater
     material.emissive = args.contains("emissive") ? given.emissive : file.emissive;
     // (Glass is the file's too: a file whose own look is glass makes it glass, another takes it off.)
     if (!args.contains("glass")) material.glass = file.glass;
+    // (Skin and an eye too, where the file says so: a Character Creator character's own look is its
+    // biggest part's, its body's skin. A file that says neither leaves the entity's as it is.)
+    if (!whole && !args.contains("skin") && !args.contains("eye")) {
+        if (file.skin) {
+            material.skin = file.skin;
+            material.eye.reset();
+        } else if (file.eye) {
+            material.eye = file.eye;
+            material.skin.reset();
+        }
+    }
     material.maps = file.maps;
     if (const auto maps = args.find("maps"); maps != args.end()) {
         apply_maps(*maps, material.maps); // (checked when first applied)
