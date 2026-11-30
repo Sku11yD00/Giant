@@ -1202,6 +1202,34 @@ GIANT_TEST("world: a cell's tile paint saves and loads exactly with its heights;
     GIANT_CHECK(back.size() == 1);
 }
 
+GIANT_TEST("world: glass materials save and load, only when set, and are checked") {
+    Scene scene;
+    Entity pane = named("Pane");
+    pane.material.glass = true;
+    pane.material.refraction = 0.25f;
+    scene.add(pane);
+    scene.add(named("Rock"));
+    ScatterLayer layer;
+    layer.name = "bottles";
+    ScatterItem bottle;
+    bottle.material.glass = true;
+    layer.items.push_back(bottle);
+    scene.scatter.push_back(layer);
+    const std::string text = save_scene(scene);
+    GIANT_CHECK(text.find("\"glass\"") != text.rfind("\"glass\""));            // the pane's and the bottles'
+    GIANT_CHECK(text.find("\"refraction\"") == text.rfind("\"refraction\"")); // the pane's alone (the bottles' is the default)
+    Scene loaded;
+    GIANT_CHECK(!load_scene(text, loaded).has_value());
+    GIANT_CHECK(loaded.find(1) && loaded.find(1)->material.glass && loaded.find(1)->material.refraction == 0.25f);
+    GIANT_CHECK(loaded.find(2) && !loaded.find(2)->material.glass && loaded.find(2)->material.refraction == 0.05f);
+    GIANT_CHECK(loaded.scatter[0].items[0].material.glass);
+    GIANT_CHECK(save_scene(loaded) == text);
+    Scene bad;
+    const auto error = load_scene(
+        R"({"format": "giant-scene", "version": 1, "entities": [{"id": 1, "material": {"glass": true, "refraction": 2}}]})", bad);
+    GIANT_CHECK(error.has_value() && contains(error->message, "refraction"));
+}
+
 GIANT_TEST("world: two-sided and translucent materials save and load, only when set, and are checked") {
     Scene scene;
     Entity leaf = named("Leaf");

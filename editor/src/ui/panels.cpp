@@ -1192,6 +1192,20 @@ void EditorPanels::draw_properties() {
         }
         set("emissive", triple_json(emissive));
     }
+    bool glass = e->material.glass;
+    if (ImGui::Checkbox("Glass", &glass)) {
+        set("glass", glass);
+    }
+    if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip("Seen through: tinted by its colour (white is clear),\n"
+                          "frosted by its roughness. Casts no shadow.");
+    }
+    if (glass) {
+        float refraction = e->material.refraction;
+        if (ImGui::SliderFloat("Glass bends", &refraction, 0.0f, 1.0f)) {
+            set("refraction", std::clamp(refraction, 0.0f, 1.0f));
+        }
+    }
     bool visible = e->visible;
     if (ImGui::Checkbox("Visible", &visible)) {
         set("visible", visible);
@@ -2034,6 +2048,13 @@ void EditorPanels::draw_engine(const FrameInfo& frame) {
                     ImGui::SetTooltip("How far water's image reaches. 0: no limit, dearer.");
                 }
             }
+        }
+        bool glass_on = r.glass;
+        if (ImGui::Checkbox("See-through glass", &glass_on)) {
+            run("set_render_settings", {{"glass", glass_on}});
+        }
+        if (ImGui::IsItemHovered()) {
+            ImGui::SetTooltip("Glass materials are seen through. Off: drawn solid.");
         }
         bool air_light = r.air_light;
         if (ImGui::Checkbox("Light shafts and lamps in fog", &air_light)) {

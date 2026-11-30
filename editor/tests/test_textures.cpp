@@ -1,6 +1,7 @@
 // Material textures: image files cooked in the background, kept in a disk
 // cache, uploaded under a budget, and drawn by the materials naming them.
 #include "../src/editor_commands.h"
+#include "../src/material_maps.h"
 #include "../src/mesh_library.h"
 #include "../src/scatter_placer.h"
 #include "../src/scene_render.h"
@@ -1021,6 +1022,9 @@ GIANT_TEST("textures: a character file's hair comes in as hair cards: a cut-out 
         R"("pbrMetallicRoughness":{"baseColorFactor":[1,1,1,0.5],"baseColorTexture":{"index":0}}})");
     const std::string tinted = write("tinted.glb", R"({"name":"glass","alphaMode":"BLEND",)"
                                                    R"("pbrMetallicRoughness":{"baseColorFactor":[1,1,1,0.8]}})");
+    // (a clear shell named as glass: see-through glass, tinted as far as it is not clear)
+    const std::string pane = write("pane.glb", R"({"name":"Window_Glass","alphaMode":"BLEND",)"
+        R"("pbrMetallicRoughness":{"baseColorFactor":[0.2,0.8,0.2,0.2],"roughnessFactor":0.1,"metallicFactor":0.5}})");
     const std::string glow = write("glow.glb", R"({"name":"glow","emissiveFactor":[1,1,1],"emissiveTexture":{"index":0},)"
                                                R"("pbrMetallicRoughness":{}})");
     const std::string solid = write("solid.glb", R"({"name":"hair","pbrMetallicRoughness":{"baseColorTexture":{"index":0}}})");
@@ -1095,6 +1099,48 @@ GIANT_TEST("textures: a character file's hair comes in as hair cards: a cut-out 
         const world::Material* tint = part_of(tinted);
         const MeshLibrary::Mesh* t = meshes.find(tinted);
         GIANT_CHECK(tint != nullptr && t != nullptr && !t->parts[1].hidden && warned(tinted));
+    }
+    // A clear shell named as glass is glass: drawn, seen through, tinted half as far as a fifth clear says.
+    {
+        const auto r = run("import_mesh", {{"path", pane}});
+        const world::Material* glass = part_of(pane);
+        const MeshLibrary::Mesh* m = meshes.find(pane);
+        GIANT_CHECK(r.ok && r.value["parts"][1]["glass"] == true && !r.value["parts"][1].contains("hidden") &&
+                    !r.value["parts"][0].contains("glass"));
+        GIANT_CHECK(glass != nullptr && m != nullptr && !m->parts[1].hidden && glass->glass && glass->two_sided &&
+                    glass->metallic == 0.0f && glass->roughness == 0.1f && glass->maps.base_color.empty());
+        if (glass != nullptr) {
+            GIANT_CHECK(std::abs(glass->base_color.x - 0.6f) < 1e-5f && std::abs(glass->base_color.y - 0.9f) < 1e-5f);
+        }
+        const auto placed = run("create_entity", {{"mesh", pane}});
+        GIANT_CHECK(placed.ok);
+        if (placed.ok && m != nullptr) {
+            SceneFrame glazed;
+            scene_frame(state.scene, *renderer, meshes, glazed);
+            const render::Material* drawn = nullptr;
+            for (const render::Instance& i : glazed.instances) {
+                if (i.mesh == m->parts[1].id) drawn = &glazed.materials[i.material];
+            }
+            GIANT_CHECK(drawn != nullptr && drawn->glass && drawn->refraction == 0.05f);
+            GIANT_CHECK(run("delete_entities", {{"ids", {placed.value["id"]}}}).ok);
+            // With nothing drawing it, no material is glass to the renderer (its pass would stay on).
+            scene_frame(state.scene, *renderer, meshes, glazed);
+            GIANT_CHECK(std::none_of(glazed.materials.begin(), glazed.materials.end(),
+                                     [](const render::Material& mat) { return mat.glass; }));
+        }
+        // A file whose own look is glass makes what is given it glass, unless it says; another file leaves it.
+        MeshLibrary::Mesh whole;
+        whole.material = world::Material{};
+        whole.material->glass = true;
+        world::Material taken;
+        take_file_look(whole, taken, Json::object());
+        GIANT_CHECK(taken.glass);
+        taken.glass = false;
+        take_file_look(whole, taken, Json{{"glass", false}});
+        GIANT_CHECK(!taken.glass);
+        taken.glass = true;
+        take_file_look(MeshLibrary::Mesh{}, taken, Json::object());
+        GIANT_CHECK(!taken.glass);
     }
     // A glow that only its map (not drawn) places is no glow.
     {

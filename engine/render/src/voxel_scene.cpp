@@ -490,6 +490,10 @@ float VoxelScene::coverage_of(const Instance& in, std::span<const Material> mate
         return 1.0f;
     }
     const Material& m = materials[in.material];
+    // Glass is not held: it blocks no light and the far field does not show it.
+    if (m.glass) {
+        return 0.0f;
+    }
     // Cut out only as the renderer draws it (a cutoff and a texture);
     // NaN counts as solid.
     if (!(m.alpha_cutoff > 0.0f) || m.base_color_texture == k_no_texture || !(m.coverage >= 0.0f)) {

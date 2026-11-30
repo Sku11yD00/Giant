@@ -92,12 +92,17 @@ inline constexpr u32 k_material_cut_out = 4;
 inline constexpr u32 k_material_skin = 8;        // Material::flags: skin (its look index + 1 in bits 8 to 15)
 inline constexpr u32 k_material_eye = 16;        // Material::flags: an eye (its look index + 1 in the same bits; never with skin)
 inline constexpr u32 k_material_hair_cards = 32; // Material::flags: hair on cards (its look index + 1 in the same bits; never with skin or an eye)
+inline constexpr u32 k_material_glass = 64;      // Material::flags: glass (never terrain, skin, an eye, hair or a cut-out; its refraction in translucency)
 inline constexpr u32 k_material_look_shift = 8;
 // A material's kind, as the visibility raster draws it in its own pass
 // (RasterPush::kinds): opaque one-sided 0, opaque two-sided 1, cut-out
 // one-sided 2, cut-out two-sided 3.
+// Glass is kind 4: not in those passes (nor in shadows), drawn into its own
+// visibility buffer after them.
 inline constexpr u32 k_material_kinds = 4;
+inline constexpr u32 k_material_kind_glass = 4;
 inline constexpr u32 material_kind(u32 flags) {
+    if ((flags & k_material_glass) != 0u) return k_material_kind_glass;
     return ((flags & k_material_two_sided) != 0u ? 1u : 0u) + ((flags & k_material_cut_out) != 0u ? 2u : 0u);
 }
 
@@ -430,8 +435,10 @@ struct ResolvePush {
     u32 specular_aa;
     u32 extras; // read descriptor of the ResolveExtras (push constants hold 128 bytes)
     u32 extras_offset;
+    u32 behind; // ps_glass: read descriptors of the light behind the glass and the scene's depth
+    u32 depth;
 };
-static_assert(sizeof(ResolvePush) == 100);
+static_assert(sizeof(ResolvePush) == 108);
 
 // The rest of what shading needs, in the frame's transient memory.
 struct ResolveExtras {

@@ -140,6 +140,14 @@ Milestone **N2, voxel world and GI** (done in code; gate: a 20 km view that stay
   `set_render_settings` `planar_water`, `planar_water_scale`,
   `planar_water_distance`, `planar_water_far`). The ground in the image
   is its flat colour, without its textures.
+- See-through glass (done): windows, bottles, visors and ice are seen
+  through, tinted by their colour, bending what is behind them, frosted
+  when rough, with highlights and reflections of their own. Drawn in one
+  pass over the finished frame with nothing blended over frames
+  ("Glass" on an entity; "See-through glass" in the Engine panel;
+  `set_entity` `glass`, `refraction`; `set_render_settings` `glass`).
+  Imported files' clear materials named as glass come in as glass. The
+  nearest glass in a pixel only; glass casts no shadow.
 - Light shafts and lamps in fog (done): the sun cuts shafts through fog
   and dust where shadows fall (between trees, through windows), and
   lamps light the fog round them, with their shadows. Worked out in a

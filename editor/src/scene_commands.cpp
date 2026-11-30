@@ -66,6 +66,8 @@ Json part_look_json(const world::Material& m) {
               {"emissive", vec3_json(m.emissive)},
               {"two_sided", m.two_sided},
               {"translucency", m.translucency},
+              {"glass", m.glass},
+              {"refraction", m.refraction},
               {"alpha_cutoff", m.alpha_cutoff},
               {"canopy", m.canopy}};
     if (!m.maps.empty() || m.maps.normal_green_down) j["maps"] = maps_json(m.maps);
@@ -92,6 +94,8 @@ Json entity_json(const Entity& e) {
             {"flutter", e.material.flutter},
             {"two_sided", e.material.two_sided},
             {"translucency", e.material.translucency},
+            {"glass", e.material.glass},
+            {"refraction", e.material.refraction},
             {"alpha_cutoff", e.material.alpha_cutoff},
             {"canopy", e.material.canopy},
             {"visible", e.visible},
@@ -218,6 +222,7 @@ Json mesh_json(const MeshLibrary::Mesh& m) {
             if (part.material && part.material->hair_cards) p["hair_cards"] = true; // it came in as hair cards
             if (part.cut_out) p["cut_out"] = true; // cut out by its colour map's alpha, as the file says
             if (part.hidden) p["hidden"] = true;   // a clear shell: not drawn unless given a look
+            if (part.material && part.material->glass) p["glass"] = true; // a clear shell named as glass
             parts.push_back(std::move(p));
         }
         j["parts"] = std::move(parts);
@@ -506,6 +511,11 @@ Json entity_properties() {
                                        "grass, cloth, thin sheets). Default false."}}},
         {"translucency", number(0, 1, "How much sun shines through it to the side away from the sun, tinted by its "
                                       "colour (leaves 0.3 to 0.6). Default 0.")},
+        {"glass", {{"type", "boolean"},
+                   {"description", "Glass (windows, bottles, visors, ice): seen through, tinted by its colour (white: "
+                                   "clear), blurred by its roughness (frosted), with highlights and reflections of "
+                                   "its own; the nearest glass in a pixel only, and it casts no shadow. Default false."}}},
+        {"refraction", number(0, 1, "Glass: how far it bends what is behind it (a pane 0.05, a bottle 0.5). Default 0.05.")},
         {"alpha_cutoff", number(0, 1, "Cut-outs (leaves on cards, grass, fences): where the base colour map's alpha "
                                       "is under this, nothing is there, in the image and in shadows (0.5 usual). "
                                       "Needs a base_color map with alpha. Default 0: solid.")},
@@ -530,6 +540,8 @@ Json entity_properties() {
               {"emissive", triple(0, 1000, "Linear RGB light it gives off.")},
               {"two_sided", {{"type", "boolean"}, {"description", "Drawn from both sides (hair cards, lashes)."}}},
               {"translucency", number(0, 1, "How much sun shines through it.")},
+              {"glass", {{"type", "boolean"}, {"description", "Glass: seen through (as the entity's)."}}},
+              {"refraction", number(0, 1, "Glass: how far it bends what is behind it.")},
               {"alpha_cutoff", number(0, 1, "Cut-outs: nothing where the base colour map's alpha is under this.")},
               {"canopy", number(0, 1, "As the entity's.")},
               {"maps", maps_schema()},
@@ -604,6 +616,8 @@ std::string apply_parts(const Json& parts, Entity& e, EditorState& state) {
         if (given.contains("emissive")) look.emissive = vec3_from(given["emissive"]);
         if (given.contains("two_sided")) look.two_sided = given["two_sided"].get<bool>();
         if (given.contains("translucency")) look.translucency = given["translucency"].get<float>();
+        if (given.contains("glass")) look.glass = given["glass"].get<bool>();
+        if (given.contains("refraction")) look.refraction = given["refraction"].get<float>();
         if (given.contains("alpha_cutoff")) look.alpha_cutoff = given["alpha_cutoff"].get<float>();
         if (given.contains("canopy")) look.canopy = given["canopy"].get<float>();
         if (given.contains("maps")) {
@@ -755,6 +769,8 @@ std::string apply_fields(const Json& args, Entity& e, EditorState& state) {
     if (args.contains("flutter")) e.material.flutter = args["flutter"].get<float>();
     if (args.contains("two_sided")) e.material.two_sided = args["two_sided"].get<bool>();
     if (args.contains("translucency")) e.material.translucency = args["translucency"].get<float>();
+    if (args.contains("glass")) e.material.glass = args["glass"].get<bool>();
+    if (args.contains("refraction")) e.material.refraction = args["refraction"].get<float>();
     if (args.contains("alpha_cutoff")) e.material.alpha_cutoff = args["alpha_cutoff"].get<float>();
     if (args.contains("canopy")) e.material.canopy = args["canopy"].get<float>();
     if (args.contains("maps")) {
@@ -894,6 +910,7 @@ Json render_settings_json(const EditorState& state) {
             {"particles", state.render_settings.particles},
             {"physical_sky", state.render_settings.physical_sky},
             {"aerial_distance", state.render_settings.aerial_distance},
+            {"glass", state.render_settings.glass},
             {"air_light", state.render_settings.air_light},
             {"air_light_distance", state.render_settings.air_light_distance},
             {"air_dust", state.render_settings.air_dust},
@@ -931,6 +948,7 @@ Json render_settings_json(const EditorState& state) {
               {"planar_reflection", s.planar_reflection},
               {"planar_reflector", s.planar_reflector},
               {"planar_water", s.planar_water},
+              {"glass", s.glass},
               {"air_light", s.air_light},
               {"particles",
                {{"alive", s.particles}, {"born", s.particles_born}, {"dropped", s.particles_dropped},
@@ -2323,6 +2341,10 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
          "after sunset), the clear air between the camera and what it sees (far land fades blue, out to "
          "aerial_distance metres, default 32000) and the ambient light taken from the sky itself all round "
          "instead of the flat sky and ground colours (default on). "
+         "glass: glass materials are seen through (default on; lit views): drawn after the solid world into a "
+         "buffer of their own and lit over what is behind, tinted, bent and (rough glass) blurred, in one pass "
+         "with nothing blended over frames; off, or in a debug view, glass is drawn solid (last_frame.glass says "
+         "its pass ran: glass with its bounds in the view; the GPU pass \"glass\"). "
          "air_light: light shafts, and lamps lit in fog (default on; with a weather set; lit views): the fog within "
          "air_light_distance metres (default 300) is darker where the sun's shadows fall through it, lamps light "
          "the fog and dust round them with their shadows, and air_dust (what the dust in the air scatters per "
@@ -2395,6 +2417,7 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
                 {"particles", {{"type", "boolean"}}},
                 {"physical_sky", {{"type", "boolean"}}},
                 {"aerial_distance", number(1000, 100000, "Metres the air over the view is worked out to. Default 32000.")},
+                {"glass", {{"type", "boolean"}}},
                 {"air_light", {{"type", "boolean"}}},
                 {"air_light_distance", number(50, 2000, "Metres from the camera light shafts and lamps in fog are worked out to. Default 300.")},
                 {"air_dust", number(0, 0.01, "What the dust in the air scatters, per metre. Default 0.0001; 0: none.")},
@@ -2495,6 +2518,7 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
              r.particles = args.value("particles", r.particles);
              r.physical_sky = args.value("physical_sky", r.physical_sky);
              r.aerial_distance = args.value("aerial_distance", r.aerial_distance);
+             r.glass = args.value("glass", r.glass);
              r.air_light = args.value("air_light", r.air_light);
              r.air_light_distance = args.value("air_light_distance", r.air_light_distance);
              r.air_dust = args.value("air_dust", r.air_dust);
