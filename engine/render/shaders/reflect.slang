@@ -32,8 +32,16 @@ struct ReflectPush {
     uint depth;    // the scene depth (reverse-Z)
     uint on;       // 1: trace screen reflections
     uint blur;     // levels of blurred radiance (0: all sharp)
-    uint levels[6];
-    uint pad[2];
+    // (Each its own field: an array in a constant buffer puts every element on a 16-byte row,
+    // which is not how gpu_layout.h packs them.)
+    uint level0;
+    uint level1;
+    uint level2;
+    uint level3;
+    uint level4;
+    uint level5;
+    uint pad0;
+    uint pad1;
 };
 ConstantBuffer<ReflectPush> push : register(b0);
 
@@ -64,11 +72,12 @@ float4 seen_light(Texture2D<float4> radiance, Frame f, int2 px, float across) {
         return lit;
     }
     const SamplerState clamped = get_sampler(k_sampler_linear_clamp);
+    const uint levels[6] = { push.level0, push.level1, push.level2, push.level3, push.level4, push.level5 };
     const float2 uv = (float2(px) + 0.5) / float2(f.width, f.height);
     const uint lower = uint(max(floor(level), 0.0));
-    const float4 fine = level < 0.0 ? lit : read_texture(push.levels[lower]).SampleLevel(clamped, uv, 0.0);
+    const float4 fine = level < 0.0 ? lit : read_texture(levels[lower]).SampleLevel(clamped, uv, 0.0);
     const uint upper = level < 0.0 ? 0u : min(lower + 1u, push.blur - 1u);
-    const float4 coarse = read_texture(push.levels[upper]).SampleLevel(clamped, uv, 0.0);
+    const float4 coarse = read_texture(levels[upper]).SampleLevel(clamped, uv, 0.0);
     return lerp(fine, coarse, level < 0.0 ? level + 1.0 : level - float(lower));
 }
 
