@@ -728,7 +728,7 @@ struct FogLightPush {
     u32 target; // write descriptor
     float dust; // what the dust in the air scatters, per metre
     u32 sun_on;
-    u32 pad;
+    u32 depth;  // read descriptor: the frame's depth
 };
 static_assert(sizeof(FogLightPush) == 32);
 

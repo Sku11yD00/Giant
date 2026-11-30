@@ -259,7 +259,7 @@ def weather_cost(editor, at, rounds=3):
             return None, caught_up, toggled
         # Wet ground's extra screen reflections are timed apart from shading.
         extra_reflections = on.get("screen reflections", 0.0) - off.get("screen reflections", 0.0)
-        # The light in the air (light shafts, lamps in fog) is timed apart too.
+        # The light in the air (light shafts, lamps in fog) is timed apart too, and is within the weather's budget.
         costs.append(on["sky"] + on.get("clouds", 0.0) + on.get("air light", 0.0) + on["shading"] - off["shading"] +
                      extra_reflections)
     return sorted(costs)[len(costs) // 2], caught_up, toggled

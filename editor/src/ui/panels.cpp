@@ -2056,7 +2056,8 @@ void EditorPanels::draw_engine(const FrameInfo& frame) {
                 run("set_render_settings", {{"air_dust", std::clamp(dust, 0.0f, 100.0f) / 10000.0f}});
             }
             if (ImGui::IsItemHovered()) {
-                ImGui::SetTooltip("Dust shows shafts and the lamps' glow on a clear day too. 0: only fog does.");
+                ImGui::SetTooltip("Dust shows shafts and the lamps' glow on a clear day too. 0: only fog does.\n"
+                                  "(What it scatters in ten kilometres; 1 is a clear day.)");
             }
         }
         bool characters = r.character_occlusion;

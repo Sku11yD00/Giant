@@ -790,7 +790,7 @@ struct RenderSettings {
     // shafts and the lamps' glow on a clear day too. Worked out in froxels
     // over the view (160 x 90 x 64) every frame from that frame alone:
     // nothing is blended over frames, so nothing smears. Open ground in fog
-    // looks as without it.
+    // looks as without it but for the dust's light.
     bool air_light = true;
     float air_light_distance = 300.0f; // 50 to 2000
     float air_dust = 0.0001f;          // 0 to 0.01

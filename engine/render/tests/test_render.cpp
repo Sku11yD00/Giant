@@ -5980,7 +5980,6 @@ GIANT_TEST("render: the light in the air is worked out before shading, with fog 
     frame.instances = instances;
     frame.view.position = {0.0, 2.0, 0.0};
     frame.lighting.sun_direction = normalize_or_zero(Vec3{0.3f, 0.8f, -0.4f});
-    frame.settings.gpu_culling = false;
     frame.settings.antialiasing = false;
     const auto timed = [&s](const char* name) {
         const auto timings = s.device->gpu_timings();
@@ -6006,7 +6005,14 @@ GIANT_TEST("render: the light in the air is worked out before shading, with fog 
     frame.settings.air_dust = 0.0f;
     st = s.draw(frame);
     GIANT_CHECK(!st.air_light && !timed("air light"));
+    // Fog, and the sun's shadows to fall through it; without them the sun alone changes nothing.
     frame.sky.fog_density = 0.02f;
+    st = s.draw(frame);
+    GIANT_CHECK(st.shadows && st.air_light);
+    frame.settings.shadows = false;
+    st = s.draw(frame);
+    GIANT_CHECK(!st.air_light);
+    frame.settings.shadows = true;
     st = s.draw(frame);
     GIANT_CHECK(st.air_light);
     // No sun and no lamp: nothing to light it; a lamp alone does.
@@ -6048,15 +6054,16 @@ GIANT_TEST("render: d3d12 light shafts: fog in a wall's shadow is darker; a lamp
     target_desc.usage = rhi::TextureUsage::render_target;
     const rhi::TextureHandle target = device->create_texture(target_desc);
     // A dark ground; the sun from the right (+x), 37 degrees up. A wall on
-    // the right (40 m tall, from 25 to 55 m ahead) shades the air the
-    // camera looks through ahead: the fog there, 25 to 55 m off.
+    // the right (40 m tall, from 10 to 70 m ahead) shades the air the
+    // camera looks through ahead: the fog there, 10 to 70 m off (over half
+    // of what comes through of it).
     std::vector<Instance> instances(2);
     instances[0].mesh = renderer->builtin(BuiltinMesh::plane);
     instances[0].scale = {4000.0f, 1.0f, 4000.0f};
     instances[0].always_mesh = true;
     instances[1].mesh = renderer->builtin(BuiltinMesh::cube);
     instances[1].position = DVec3{20.0, 20.0, -40.0};
-    instances[1].scale = {1.0f, 40.0f, 30.0f};
+    instances[1].scale = {1.0f, 40.0f, 60.0f};
     instances[1].always_mesh = true;
     std::vector<Material> materials(1);
     materials[0].base_color = {0.2f, 0.2f, 0.2f};
@@ -6119,7 +6126,7 @@ GIANT_TEST("render: d3d12 light shafts: fog in a wall's shadow is darker; a lamp
     std::printf("    fog ahead: in the wall's shade %d, without the light in the air %d; open %d, plain %d\n",
                 green(shaded, x, y), green(plain, x, y), green(open, x, y), green(open_plain, x, y));
     GIANT_CHECK(green(plain, x, y) > 40);
-    GIANT_CHECK(green(shaded, x, y) + 6 < green(plain, x, y));
+    GIANT_CHECK(green(shaded, x, y) + 10 < green(plain, x, y));
     GIANT_CHECK(std::abs(green(open, x, y) - green(open_plain, x, y)) <= 2);
     // Night, a lamp 8 m ahead over the ground: the fog round it glows, most
     // towards it; the dust alone gives a fainter glow.

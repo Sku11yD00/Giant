@@ -110,9 +110,8 @@ static const uint k_sky_params_bytes = 352;
 static const uint k_fog_light_width = 160;
 static const uint k_fog_light_height = 90;
 static const uint k_fog_light_slices = 64;
-// The share of the fog's light left where the sun does not reach it (the
-// sky's part of it).
-static const float k_fog_shade = 0.35;
+// The most of the fog's light the sun's shadow takes away (fog_sun_share).
+static const float k_fog_sun_most = 0.75;
 static const uint k_cover_size = 256;       // texels a side (gpu: renderer.cpp k_cover_size)
 static const float k_weather_wrap = 4096.0; // metres: ground patterns repeat this far
 
@@ -605,6 +604,19 @@ float4 fog_light_at(Sky s, uint2 pixel, float distance) {
         a = fog_light_slice(s, uv, uint(k0));
     }
     return lerp(a, b, k - k0);
+}
+
+// The share of the fog's light that is the sun's own (what a shadow
+// through the fog takes away): the sun through the clouds' mean shade
+// against the sky's light from all round, so shafts are strong on a clear
+// day and fade under an overcast sky. At most k_fog_sun_most.
+float fog_sun_share(Sky s) {
+    const float3 luma = float3(0.2126, 0.7152, 0.0722);
+    const float clouds = (s.flags & 1u) != 0u ? 1.0 - 0.65 * s.cloud_cover * s.cloud_density : 1.0;
+    const float sun = dot(s.sun_light, luma) * saturate(clouds);
+    // (The sky's light on a surface, over pi: from every way round, about half as much again.)
+    const float sky = dot(sky_light_of(s), luma) * 4.7;
+    return min(sun / max(sun + sky, 1e-6), k_fog_sun_most);
 }
 
 // The colour fog fades towards, looking along `dir`: the horizon's.

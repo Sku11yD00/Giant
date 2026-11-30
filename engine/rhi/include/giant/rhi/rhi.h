@@ -419,7 +419,7 @@ struct GpuTiming {
 };
 
 // Timed scopes per frame; more are not timed (logged once).
-constexpr u32 k_max_gpu_timings = 32;
+constexpr u32 k_max_gpu_timings = 48;
 
 class CommandList {
 public:

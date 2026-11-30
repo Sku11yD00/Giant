@@ -4407,6 +4407,7 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     const bool sky = frame.sky.on && lit_view && draw_sky(cmd, data, frame, sky_params);
     if (!sky) {
         m_sky_ambient_made = false; // (not kept up: the flat colours until it is filled again)
+        m_air_light_on = false;
     }
     mark(CpuSection::sky);
     // Ambient occlusion (lit views) from this frame's depth, at half size.
@@ -4860,6 +4861,8 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
         air.dust = air_dust_of(frame.settings);
         const Vec3 sun_light = frame.lighting.sun_light;
         air.sun_on = sun_light.x > 0.0f || sun_light.y > 0.0f || sun_light.z > 0.0f ? 1u : 0u;
+        air.depth = m_device.read_descriptor(m_depth);
+        cmd.barrier(m_depth, rhi::ResourceState::shader_read);
         cmd.barrier(m_air_light, rhi::ResourceState::shader_write);
         cmd.set_pipeline(m_air_light_pass);
         air.target = m_device.write_descriptor(m_air_light);
@@ -6268,7 +6271,9 @@ bool Renderer::draw_sky(rhi::CommandList& cmd, const FrameData& data, const Fram
     p.fog_light = m_device.read_descriptor(m_air_light);
     const float dust = air_dust_of(settings);
     const bool sun_shines = light.sun_light.x > 0.0f || light.sun_light.y > 0.0f || light.sun_light.z > 0.0f;
-    m_air_light_on = settings.air_light && (p.fog_density > 0.0f || dust > 0.0f) && (sun_shines || data.light_count != 0);
+    // (A sun with nothing to show its shadows by, no dust and no shadows of its own, changes nothing.)
+    m_air_light_on = settings.air_light && (p.fog_density > 0.0f || dust > 0.0f) &&
+                     (data.light_count != 0 || (sun_shines && (dust > 0.0f || m_shadows_on)));
     p.fog_light_far =
         m_air_light_on ? std::clamp(finite(settings.air_light_distance, 300.0f), 50.0f, 2000.0f) : 0.0f;
     params = cmd.upload(bytes_of_one(p));

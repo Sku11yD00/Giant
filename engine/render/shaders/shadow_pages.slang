@@ -352,7 +352,10 @@ float shadow_soften(Shadows s, ByteAddressBuffer levels, ByteAddressBuffer table
 // How much of the sun reaches a camera-relative point in the air, `size`
 // metres across (a froxel of fog_light.slang): the finest drawn level no
 // finer than it (nor than k_shadow_air_texel: the air's shadows are soft,
-// and it asks for no fine pages), four taps. Its page is asked for.
+// and it asks for no fine pages), four taps, nothing counting that casts
+// from within half its size (the air against a wall or over the ground is
+// not in their shade). Its page is asked for; where it is not drawn yet,
+// the previous view's page on the same level stands in (as sun_visibility).
 static const float k_shadow_air_texel = 0.12; // metres
 
 float sun_in_air(Shadows s, float3 world, float size) {
@@ -363,25 +366,38 @@ float sun_in_air(Shadows s, float3 world, float size) {
     ByteAddressBuffer table = read_buffer(s.table);
     ByteAddressBuffer atlas = read_buffer(s.atlas);
     const uint count = min(s.level_count, k_shadow_max_levels);
-    const uint first = min(uint(log2(max(max(size, k_shadow_air_texel) / s.texel, 1.0))), count - 1);
+    const float across = max(size, k_shadow_air_texel);
+    const uint first = min(uint(log2(max(across / s.texel, 1.0))), count - 1);
     const ShadowView current = shadow_view(s, count, false);
-    float lit = 1.0;
+    const ShadowView before = shadow_view(s, count, true);
+    const float3 none = float3(0.0, 0.0, 0.0);
+    ShadowAt own;
     bool found = false;
     // (One way out, the loop from 0: as sun_visibility.)
-    for (uint level = 0; level < count; ++level) {
+    [loop] for (uint level = 0; level < count; ++level) {
         if (found || level < first) {
             continue;
         }
-        const ShadowAt a = shadow_at(s, levels, table, current, level, world, float3(0.0, 0.0, 0.0), 0.0, 1e-6, 0.0);
+        const ShadowAt a = shadow_at(s, levels, table, current, level, world, none, 0.0, 1e-6, 0.0);
         if (!a.inside) {
             continue;
         }
         shadow_request(s, level, a.slot);
-        if (!a.drawn) {
-            continue;
+        if (a.drawn) {
+            own = a;
+            found = true;
+        } else if (s.prev_on != 0u) {
+            const ShadowAt b = shadow_at(s, levels, table, before, level, world, none, 0.0, 1e-6, 0.0);
+            if (b.inside && b.drawn) {
+                own = b;
+                found = true;
+            }
         }
-        found = true;
-        const float2 start = a.uv - 0.5;
+    }
+    float lit = 1.0;
+    if (found) {
+        const float depth = own.depth + 0.5 * across * s.depth_scale;
+        const float2 start = own.uv - 0.5;
         const int2 base = int2(floor(start));
         const float2 f = start - floor(start);
         float sum = 0.0;
@@ -390,7 +406,7 @@ float sun_in_air(Shadows s, float3 world, float size) {
             [unroll] for (int i = 0; i < 2; ++i) {
                 const float w = (i == 0 ? 1.0 - f.x : f.x) * (j == 0 ? 1.0 - f.y : f.y);
                 float valid;
-                const float v = shadow_tap(table, atlas, a.level_at, a.lv, base + int2(i, j), a.depth, 0.0, valid);
+                const float v = shadow_tap(table, atlas, own.level_at, own.lv, base + int2(i, j), depth, 0.0, valid);
                 sum += v * w * valid;
                 weight += w * valid;
             }
