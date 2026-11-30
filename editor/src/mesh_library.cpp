@@ -96,8 +96,8 @@ bool named_as_glass(std::string_view name) {
     const auto capital = [](char c) { return c >= 'A' && c <= 'Z'; };
     std::string word;
     const auto glass = [&] {
-        for (const char* one : {"glass", "glasses", "window", "windows", "windshield", "windscreen", "visor", "bottle",
-                                "bottles", "pane", "panes", "lens", "lenses", "crystal", "jar", "glazing"}) {
+        for (const char* one : {"glass", "window", "windows", "windshield", "windscreen", "visor", "bottle", "bottles",
+                                "pane", "panes", "jar", "glazing"}) {
             if (word == one) return true;
         }
         return false;
@@ -120,7 +120,8 @@ bool named_as_glass(std::string_view name) {
 // hair is hair cards (lit as hair, from both sides). `cut_out`: it is.
 // `shell`: a clear shell that is not drawn. One named as glass (any part,
 // or the file's only look) is see-through glass instead, tinted by the
-// file's colour as far as its alpha says (a clearer one tints less).
+// file's colour as far as its alpha says (a clearer one tints less); not
+// without `maps` (a look for the whole file that covers too little of it).
 world::Material file_material(const geometry::ImportedMaterial& m, const std::string& mesh_path, bool maps,
                               std::vector<std::string>& warnings, bool part = false, bool* cut_out = nullptr,
                               bool shell = false) {
@@ -147,7 +148,7 @@ world::Material file_material(const geometry::ImportedMaterial& m, const std::st
         warnings.push_back("\"" + m.name + "\"'s emissive map is not drawn, so it gives off no light: give the "
                            "entity or its part an emissive for an even glow");
     }
-    if (clear_shell(m) && named_as_glass(m.name)) {
+    if (maps && clear_shell(m) && named_as_glass(m.name)) {
         const float tint = std::clamp(m.alpha * 2.5f, 0.0f, 1.0f);
         out.glass = true;
         out.two_sided = true;

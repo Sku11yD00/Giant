@@ -234,7 +234,7 @@ u32 material_index(const world::Material& m, SceneFrame& out, bool textured = fa
         if (out.textures != nullptr) set_textures(r, refs, *out.textures, w.alpha_cutoff);
         out.materials.push_back(r);
         out.material_textures.push_back(refs);
-        out.material_kind.push_back({w.two_sided, w.alpha_cutoff, r.skin_look, r.eye_look, r.hair_card_look});
+        out.material_kind.push_back({w.two_sided, w.alpha_cutoff, r.skin_look, r.eye_look, r.hair_card_look, r.glass});
         out.users.push_back(0);
     }
     ++out.users[it->second];
@@ -1601,6 +1601,7 @@ void scene_frame(world::Scene& scene, const render::Renderer& renderer, const Me
         out.materials[i].skin_look = used ? out.material_kind[i].skin_look : render::k_no_skin_look;
         out.materials[i].eye_look = used ? out.material_kind[i].eye_look : render::k_no_eye_look;
         out.materials[i].hair_card_look = used ? out.material_kind[i].hair_card_look : render::k_no_hair_card_look;
+        out.materials[i].glass = used && out.material_kind[i].glass;
     }
     // Textures that came (or changed) since: every material asking for them
     // draws them from now on.

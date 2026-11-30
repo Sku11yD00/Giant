@@ -659,7 +659,6 @@ bool Renderer::init() {
     resolve.pixel = shaders::resolve_glass_ps();
     resolve.name = "glass";
     m_glass = m_device.create_pipeline(resolve);
-    resolve.pixel = shaders::resolve_direct_ps();
     // With skin's light set aside for subsurface.slang (a target more).
     resolve.pixel = shaders::resolve_direct_spread_ps();
     resolve.color_formats[1] = rhi::Format::rgba16_float;
@@ -808,7 +807,7 @@ bool Renderer::init() {
           m_bloom_down, m_bloom_up, m_post, m_ao_gtao, m_ao_denoise, m_contact_pass, m_occlusion_pass, m_terrain_pass, m_water_copy,
           m_water, m_particle_prepare, m_particle_draw, m_particle_composite, m_resolve_spread,
           m_resolve_direct_spread, m_subsurface_pass, m_hair_pose, m_hair_shadow_front, m_hair_shadow_sums,
-          m_hair_light_pass, m_hair_front, m_hair_draw, m_hair_composite, m_hair_depth_pass}) {
+          m_hair_light_pass, m_hair_front, m_hair_draw, m_hair_composite, m_hair_depth_pass, m_glass}) {
         if (!p.valid()) {
             log_error("render", "could not create the renderer's pipelines");
             return false;
@@ -3042,9 +3041,14 @@ void Renderer::plan_shadows(const FrameInput& frame, bool on) {
     }
     // Only what is drawn as a mesh casts (not the instances left to the
     // voxel world, nor those whose mesh is not ready).
+    // Nor does glass cast (one made glass, or solid again, changes here: its pages are drawn again).
+    const bool glass_on = frame.settings.glass && frame.settings.debug_view == DebugView::lit;
     m_casts.assign(frame.instances.size(), 0);
     for (const u32 i : m_valid) {
-        m_casts[i] = 1;
+        const u32 material = frame.instances[i].material;
+        const bool glass = glass_on && material < frame.materials.size() && frame.materials[material].glass &&
+                           !frame.materials[material].terrain;
+        m_casts[i] = glass ? 0 : 1;
     }
     m_shadows->track(frame.instances, frame.cells, m_casts, m_meshes_version, [this](MeshId id) { return mesh(id); });
     sway_shadows(frame);
@@ -3824,6 +3828,25 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     const Mat4 view_proj = view_projection(frame.view, aspect);
     const Mat4 view = view_from_orientation(frame.view.orientation);
     const geometry::Frustum frustum = geometry::frustum_from_view_projection(view_proj);
+    // Glass's passes only with an instance of glass whose bounds are in the view.
+    m_glass_in_view = false;
+    if (frame.settings.glass && frame.settings.debug_view == DebugView::lit) {
+        for (const u32 i : m_valid) {
+            const Instance& in = frame.instances[i];
+            if (in.material >= frame.materials.size() || !frame.materials[in.material].glass) continue;
+            const geometry::ClusterMesh* m = mesh(in.mesh);
+            if (m == nullptr) continue;
+            const Skin* skin = m_meshes[in.mesh].skin.get();
+            const geometry::Sphere& b = skin != nullptr ? skin->bounds : m->bounds;
+            const Vec3 c = to_camera_relative(in.position, frame.view.position) +
+                           rotate(in.rotation, Vec3{b.center.x * in.scale.x, b.center.y * in.scale.y, b.center.z * in.scale.z});
+            const float s = std::max({std::fabs(in.scale.x), std::fabs(in.scale.y), std::fabs(in.scale.z)});
+            if (geometry::sphere_in_frustum(frustum, c, b.radius * s)) {
+                m_glass_in_view = true;
+                break;
+            }
+        }
+    }
     gpu::FrameConstants k{};
     std::memcpy(k.view_proj, view_proj.m, sizeof(k.view_proj));
     float view_rows[12];
@@ -4001,6 +4024,8 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
         const u32 look = ((m.flags >> gpu::k_material_look_shift) & 255u) - 1u;
         data.spread = data.spread || to_gpu(frame.skin_looks[look], rhi::k_no_descriptor).strength > 0.0f;
     }
+    // (Glass with none of it in the view: no pass of its own this frame.)
+    if (!m_glass_in_view) data.kinds &= ~(1u << gpu::k_material_kind_glass);
     // Skin looks (only with skin to use them).
     data.skin_look_count = 0;
     if (data.skin) {
@@ -4942,7 +4967,9 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     cmd.draw(3);
     ++m_stats.draws;
     cmd.end_render_pass();
-    if (feedback) {
+    // (With glass to come, after it: glass's textures are asked for by its own pass.)
+    const bool glass_feedback = feedback && m_glass_drawn && frame.settings.debug_view == DebugView::lit;
+    const auto read_feedback = [&] {
         // Read back once the GPU is done (read_texture_feedback), with which
         // textures each material had.
         const u64 frame_index = m_device.frames_completed();
@@ -4951,7 +4978,8 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
         cmd.copy_buffer(m_feedback_readback[slot], 0, m_feedback, 0, u64{m_feedback_count} * 4);
         m_feedback_frame[slot] = frame_index;
         std::swap(m_feedback_materials[slot], m_feedback_now);
-    }
+    };
+    if (feedback && !glass_feedback) read_feedback();
     cmd.end_timing();
     // The skin's light spread, then added to the rest: m_subsurface[0]
     // stands for the radiance from here on.
@@ -4998,6 +5026,7 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     if (frame.settings.debug_view == DebugView::lit && frame.settings.water) exposed = draw_water(cmd, data, frame, exposed);
     // Glass over the solid world, hair and water (the lit view only); particles then go over it.
     if (m_glass_drawn) exposed = draw_glass(cmd, data, frame, exposed);
+    if (glass_feedback) read_feedback();
     // Particles over it all (the lit view only, like water).
     if (frame.settings.debug_view == DebugView::lit && frame.settings.particles) {
         exposed = draw_particles(cmd, data, frame, exposed);

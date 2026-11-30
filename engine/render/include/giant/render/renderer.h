@@ -57,7 +57,6 @@ struct HairPush;
 struct ResolvePush;
 struct ResolveExtras;
 struct SkyParams;
-struct ResolvePush;
 }
 class GeometryStreamer; // src/streaming.h
 class VoxelScene;       // src/voxel_scene.h
@@ -1220,7 +1219,7 @@ struct RenderStats {
     u32 local_shadow_small = 0;   // of the lights shaded with shadows, those on small tiles
     u32 local_shadow_no_room = 0; // lights that cast but found no tiles this frame (the furthest)
     u32 gi_lamps = 0;             // lamps lighting the voxel bricks lit this frame (global illumination)
-    bool glass = false;           // glass drawn this frame (Material::glass in view or not: the GPU culls it)
+    bool glass = false;           // glass drawn this frame (an instance of it with its bounds in the view, hidden or not)
     u32 water_triangles = 0;      // water triangles drawn (in view or not: the GPU clips them)
     bool water_overflow = false;  // past k_max_water_vertices or _triangles: some left out
     u32 water_dropped = 0;        // triangles left out for bad indices or numbers
@@ -1828,6 +1827,7 @@ private:
     rhi::PipelineHandle m_glass;
     std::unique_ptr<gpu::ResolvePush> m_glass_push; // shading's, this frame's
     bool m_glass_drawn = false;                     // this frame's glass is in m_glass_vis
+    bool m_glass_in_view = false;                   // an instance drawn as glass has its bounds in the view
     std::unique_ptr<Grooms> m_grooms;      // hair: the grooms added (src/hair.h)
     u32 m_groom_slots_made = 0;            // slots that ever held a groom
     std::unique_ptr<HairPlan> m_hair_plan; // this frame's plan (its memory kept)

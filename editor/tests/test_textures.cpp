@@ -1123,6 +1123,10 @@ GIANT_TEST("textures: a character file's hair comes in as hair cards: a cut-out 
             }
             GIANT_CHECK(drawn != nullptr && drawn->glass && drawn->refraction == 0.05f);
             GIANT_CHECK(run("delete_entities", {{"ids", {placed.value["id"]}}}).ok);
+            // With nothing drawing it, no material is glass to the renderer (its pass would stay on).
+            scene_frame(state.scene, *renderer, meshes, glazed);
+            GIANT_CHECK(std::none_of(glazed.materials.begin(), glazed.materials.end(),
+                                     [](const render::Material& mat) { return mat.glass; }));
         }
         // A file whose own look is glass makes what is given it glass, unless it says; another file leaves it.
         MeshLibrary::Mesh whole;
@@ -1133,6 +1137,9 @@ GIANT_TEST("textures: a character file's hair comes in as hair cards: a cut-out 
         GIANT_CHECK(taken.glass);
         taken.glass = false;
         take_file_look(whole, taken, Json{{"glass", false}});
+        GIANT_CHECK(!taken.glass);
+        taken.glass = true;
+        take_file_look(MeshLibrary::Mesh{}, taken, Json::object());
         GIANT_CHECK(!taken.glass);
     }
     // A glow that only its map (not drawn) places is no glow.

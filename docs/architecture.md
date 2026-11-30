@@ -1545,7 +1545,11 @@ cut into tiles, one per world cell, kept in `Scene::terrain`:
   are drawn into a visibility buffer and depth of their own: the
   nearest glass in each pixel. After shading, the sky, water and screen
   reflections, and before particles, one full-screen pass ("glass" in
-  the GPU's timings; only in frames with glass in view) reads it: where
+  the GPU's timings) reads it. Both passes run only in frames where an
+  instance of glass has its bounding sphere in the view (a check on the
+  CPU over the frame's instances; a material no instance uses is not
+  glass to the renderer), so a world full of windows costs nothing
+  while none is ahead: where
   glass is nearer than the solid world, the surface is rebuilt from its
   triangle as shading does and shown as its own light (highlights of the
   sun and lamps with their shadows, the sky's and voxel world's
@@ -1557,7 +1561,7 @@ cut into tiles, one per world cell, kept in `Scene::terrain`:
   1) and, for rough glass, over nine taps in a spiral as wide as
   roughness squared times 40 pixels at 1080 (frosted glass); a tap
   showing something before the glass is left out, so nothing in front
-  bleeds in. The fog and haze before the glass, which the lit frame
+  bleeds in. The fog, haze and dust before the glass, which the lit frame
   already carries, is taken off before the tint and the glass's own is
   put on by its shading. All in one frame from that frame alone: nothing
   is blended over frames. Limits: the nearest glass in a pixel only (a
@@ -1565,7 +1569,16 @@ cut into tiles, one per world cell, kept in `Scene::terrain`:
   not show); no shadow, tinted or not; no decals, ambient occlusion or
   contact shadows on it; one sample a pixel, so with multisampling a
   pane's edge is as hard as with it off; not in mirrors' or water's
-  images. With `glass` off, or in a debug view, glass is drawn solid.
+  images; particles behind a pane are drawn over it and water over a
+  glass thing is drawn under it (neither is sorted against glass); a
+  solid edge before glass (a window bar, hair's thin ends) takes the
+  glass's tint in the pixels it shares. Textures on glass are asked for
+  by the glass's own pass (the texture feedback is read back after it in
+  frames with glass). Glass far off stays a mesh (it has no stand-in in
+  the far field). With `glass` off, or in a debug view, glass is drawn
+  solid (and casts shadows again: the pages are drawn anew), though the
+  voxel world still leaves it out. Its three screen-size targets are
+  made in the first frame with glass in view and kept.
 - **The light in the air (`shaders/fog_light.slang`; `air_light`): light
   shafts, and lamps lit in fog.** One compute pass before shading ("air
   light" in the GPU's timings), in froxels over the view: 160 x 90 rays
@@ -7223,7 +7236,7 @@ over the target frame time). Where it stands:
   mainstream card with a full-screen mirror before a default below 1 for
   `planar_reflection_scale` is ruled out.
 - Not measured yet: glass ("glass" in the GPU's timings). Free in
-  frames with no glass in view. With glass, one more pass of the glass
+  frames with no glass instance's bounds in the view. With glass, one more pass of the glass
   clusters' visibility, and one full-screen pass that shades each glass
   pixel once more (as a surface is: sun shadow, lamps, reflection) with
   one to nine lookups of the frame behind; other pixels are a copy. A

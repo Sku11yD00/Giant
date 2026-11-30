@@ -2344,7 +2344,7 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
          "glass: glass materials are seen through (default on; lit views): drawn after the solid world into a "
          "buffer of their own and lit over what is behind, tinted, bent and (rough glass) blurred, in one pass "
          "with nothing blended over frames; off, or in a debug view, glass is drawn solid (last_frame.glass says "
-         "glass was in view; the GPU pass \"glass\"). "
+         "its pass ran: glass with its bounds in the view; the GPU pass \"glass\"). "
          "air_light: light shafts, and lamps lit in fog (default on; with a weather set; lit views): the fog within "
          "air_light_distance metres (default 300) is darker where the sun's shadows fall through it, lamps light "
          "the fog and dust round them with their shadows, and air_dust (what the dust in the air scatters per "

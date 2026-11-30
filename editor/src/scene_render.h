@@ -154,6 +154,7 @@ struct SceneFrame {
         u32 skin_look = render::k_no_skin_look; // (materials[i] has it only while used)
         u32 eye_look = render::k_no_eye_look;   // (the same)
         u32 hair_card_look = render::k_no_hair_card_look; // (the same)
+        bool glass = false;                               // (the same: one unused would keep glass's pass on)
     };
     std::vector<MaterialKind> material_kind;
     u64 textures_version = ~u64{0};

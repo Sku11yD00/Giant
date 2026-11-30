@@ -638,10 +638,8 @@ void write_wind(Json& material, const Material& m) {
     if (m.flutter != 0.0f) material["flutter"] = m.flutter;
     if (m.two_sided) material["two_sided"] = true;
     if (m.translucency != 0.0f) material["translucency"] = m.translucency;
-    if (m.glass) {
-        material["glass"] = true;
-        material["refraction"] = m.refraction;
-    }
+    if (m.glass) material["glass"] = true;
+    if (m.refraction != 0.05f) material["refraction"] = m.refraction;
     if (m.alpha_cutoff != 0.0f) material["alpha_cutoff"] = m.alpha_cutoff;
     if (m.canopy != 0.0f) material["canopy"] = m.canopy;
     write_maps(material, m.maps);

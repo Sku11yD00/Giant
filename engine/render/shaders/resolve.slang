@@ -1210,6 +1210,11 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
     } else if (!lighting_view) {
         wet_surface(decal_wet, base, rough, metal);
     }
+    if (glass) {
+        // (Wet or snowed on, still its gloss alone: no colour of its own.)
+        base = float3(0.0, 0.0, 0.0);
+        metal = 0.0;
+    }
     if (lighting_view) {
         base = k_lighting_albedo;
         metal = 0.0;
@@ -1632,8 +1637,8 @@ float4 ps_glass(float4 position : SV_Position) : SV_Target {
     const float glass_z = depth_ahead(f, s.world);
     Texture2D<float> scene = read_texture_float(push.depth);
     const float d = scene.Load(int3(pixel, 0));
-    // Behind something solid, or where the far field stands in for the meshes: none.
-    if ((d > 0.0 && f.near_plane / d <= glass_z) || ((extras.far_on & 1u) != 0u && distance > extras.far_start)) {
+    // Behind something solid: none.
+    if (d > 0.0 && f.near_plane / d <= glass_z) {
         return behind;
     }
     s.shading_n = bent_normal(s);
@@ -1687,6 +1692,10 @@ float4 ps_glass(float4 position : SV_Position) : SV_Target {
         const Sky sky = load_sky(extras.sky_params, extras.sky_params_offset);
         float unused;
         air = under_sky(sky, air, v, distance, uint2(pixel), unused);
+    }
+    {
+        float unused = 1.0;
+        air = apply_dust(extras, f, air, v, distance, unused);
     }
     const Shaded own = shade_surface(f, extras, position, vis, s, 0.0, false, true, false);
     const float3 shown = own.radiance.rgb + max(through - air, float3(0.0, 0.0, 0.0)) * tint * (1.0 - fresnel);

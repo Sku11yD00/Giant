@@ -6195,6 +6195,15 @@ GIANT_TEST("render: glass is drawn in a pass of its own after shading, only with
     st = s.settle(frame);
     GIANT_CHECK(st.glass && before("shading", "glass") && before("glass", "post"));
     GIANT_CHECK(st.draws > solid_draws);
+    // None of it in the view (behind the camera): no pass, though the material is there.
+    instances[1].position = {0.0, 1.0, 50.0};
+    frame.instances = instances;
+    st = s.settle(frame);
+    GIANT_CHECK(!st.glass && !timed("glass"));
+    instances[1].position = {0.0, 1.0, -5.0};
+    frame.instances = instances;
+    st = s.settle(frame);
+    GIANT_CHECK(st.glass && timed("glass"));
     // The setting off, or a debug view: drawn solid, as before.
     frame.settings.glass = false;
     st = s.settle(frame);
@@ -6213,7 +6222,7 @@ GIANT_TEST("render: glass is drawn in a pass of its own after shading, only with
     st = s.settle(frame);
     GIANT_CHECK(st.glass && timed("glass"));
     // Without multisampling too.
-    frame.settings.antialiasing = false;
+    frame.settings.multisampling = false;
     st = s.settle(frame);
     GIANT_CHECK(st.glass && timed("glass"));
     GIANT_CHECK(!s.device->device_lost());

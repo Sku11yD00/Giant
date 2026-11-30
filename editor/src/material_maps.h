@@ -359,8 +359,8 @@ inline void take_file_look(const MeshLibrary::Mesh& mesh, world::Material& mater
     material.roughness = args.contains("roughness") ? given.roughness : file.roughness;
     material.metallic = args.contains("metallic") ? given.metallic : file.metallic;
     material.emissive = args.contains("emissive") ? given.emissive : file.emissive;
-    // (A file whose own look is glass makes it glass; nothing else of the surface is the file's.)
-    if (file.glass && !args.contains("glass")) material.glass = true;
+    // (Glass is the file's too: a file whose own look is glass makes it glass, another takes it off.)
+    if (!args.contains("glass")) material.glass = file.glass;
     material.maps = file.maps;
     if (const auto maps = args.find("maps"); maps != args.end()) {
         apply_maps(*maps, material.maps); // (checked when first applied)

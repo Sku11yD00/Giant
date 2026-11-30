@@ -233,10 +233,8 @@ Json layer_json(const ScatterLayer& l) {
         if (i.material.flutter != 0.0f) j["flutter"] = i.material.flutter;
         if (i.material.two_sided) j["two_sided"] = true;
         if (i.material.translucency != 0.0f) j["translucency"] = i.material.translucency;
-        if (i.material.glass) {
-            j["glass"] = true;
-            j["refraction"] = i.material.refraction;
-        }
+        if (i.material.glass) j["glass"] = true;
+        if (i.material.refraction != 0.05f) j["refraction"] = i.material.refraction;
         if (i.material.alpha_cutoff != 0.0f) j["alpha_cutoff"] = i.material.alpha_cutoff;
         if (i.material.canopy != 0.0f) j["canopy"] = i.material.canopy;
         if (!i.material.maps.empty() || i.material.maps.normal_green_down) j["maps"] = maps_json(i.material.maps);
