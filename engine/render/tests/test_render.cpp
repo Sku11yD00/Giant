@@ -1896,12 +1896,12 @@ GIANT_TEST("render: the sky's passes run before shading in lit views, the clouds
     frame.sky.on = true;
     st = s.draw(frame); // no cover: the air alone
     GIANT_CHECK(st.sky && st.physical_sky && !st.clouds && !st.cloud_shadows);
-    GIANT_CHECK(names() == (std::vector<std::string>{"streaming", "voxels", "gi", "raster", "multisampling", "sky", "ambient occlusion", "contact shadows", "shading", "screen reflections", "post"}));
+    GIANT_CHECK(names() == (std::vector<std::string>{"streaming", "voxels", "gi", "raster", "multisampling", "sky", "ambient occlusion", "contact shadows", "air light", "shading", "screen reflections", "post"}));
     // The physical sky's passes run inside "sky"; off, the single-scattered sky and the flat ambient colours.
     frame.settings.physical_sky = false;
     st = s.draw(frame);
     GIANT_CHECK(st.sky && !st.physical_sky);
-    GIANT_CHECK(names() == (std::vector<std::string>{"streaming", "voxels", "gi", "raster", "multisampling", "sky", "ambient occlusion", "contact shadows", "shading", "screen reflections", "post"}));
+    GIANT_CHECK(names() == (std::vector<std::string>{"streaming", "voxels", "gi", "raster", "multisampling", "sky", "ambient occlusion", "contact shadows", "air light", "shading", "screen reflections", "post"}));
     frame.settings.physical_sky = true;
     frame.settings.aerial_distance = NAN; // (kept in range)
     st = s.draw(frame);
@@ -1911,7 +1911,7 @@ GIANT_TEST("render: the sky's passes run before shading in lit views, the clouds
     st = s.draw(frame);
     GIANT_CHECK(st.sky && st.clouds && st.cloud_shadows);
     GIANT_CHECK(names() ==
-                (std::vector<std::string>{"streaming", "voxels", "gi", "raster", "multisampling", "sky", "clouds", "ambient occlusion", "contact shadows", "shading", "screen reflections", "post"}));
+                (std::vector<std::string>{"streaming", "voxels", "gi", "raster", "multisampling", "sky", "clouds", "ambient occlusion", "contact shadows", "air light", "shading", "screen reflections", "post"}));
     // Settings turn them off; a sun below the horizon casts no cloud shadows.
     frame.settings.cloud_shadows = false;
     st = s.draw(frame);
@@ -5962,6 +5962,198 @@ GIANT_TEST("render: d3d12 cut-outs: cut-away texels show what is behind, and let
     std::printf("    ground: under a solid card %d, a cut-away one %d, none %d\n", shaded[0], through[0], open[0]);
     GIANT_CHECK(through[0] > shaded[0] + 40);
     GIANT_CHECK(std::abs(through[0] - open[0]) <= 3);
+    GIANT_CHECK(!device->device_lost() && device->validation_errors() == 0);
+    device->destroy(target);
+}
+
+GIANT_TEST("render: the light in the air is worked out before shading, with fog or dust and a light to show") {
+    NullScene s;
+    if (s.renderer == nullptr) return;
+    std::vector<Instance> instances(1);
+    instances[0].mesh = s.renderer->builtin(BuiltinMesh::plane);
+    instances[0].scale = {100.0f, 1.0f, 100.0f};
+    std::vector<LocalLight> lights(1);
+    lights[0].position = {0.0, 2.0, -6.0};
+    lights[0].range = 8.0f;
+    lights[0].intensity = 5.0f;
+    FrameInput frame;
+    frame.instances = instances;
+    frame.view.position = {0.0, 2.0, 0.0};
+    frame.lighting.sun_direction = normalize_or_zero(Vec3{0.3f, 0.8f, -0.4f});
+    frame.settings.antialiasing = false;
+    const auto timed = [&s](const char* name) {
+        const auto timings = s.device->gpu_timings();
+        return std::any_of(timings.begin(), timings.end(), [name](const rhi::GpuTiming& t) { return t.name == name; });
+    };
+    const auto before = [&s](const char* a, const char* b) {
+        usize at_a = 0, at_b = 0, i = 0;
+        for (const rhi::GpuTiming& t : s.device->gpu_timings()) {
+            ++i;
+            if (t.name == a) at_a = i;
+            if (t.name == b) at_b = i;
+        }
+        return at_a != 0 && at_b != 0 && at_a < at_b;
+    };
+    // Without a sky: none.
+    RenderStats st = s.draw(frame);
+    GIANT_CHECK(!st.air_light && !timed("air light"));
+    // A clear day: the dust in the air shows the sun's shafts.
+    frame.sky.on = true;
+    st = s.draw(frame);
+    GIANT_CHECK(st.air_light && before("sky", "air light") && before("air light", "shading"));
+    // No dust and no fog: nothing to show it.
+    frame.settings.air_dust = 0.0f;
+    st = s.draw(frame);
+    GIANT_CHECK(!st.air_light && !timed("air light"));
+    // Fog, and the sun's shadows to fall through it; without them the sun alone changes nothing.
+    frame.sky.fog_density = 0.02f;
+    st = s.draw(frame);
+    GIANT_CHECK(st.shadows && st.air_light);
+    frame.settings.shadows = false;
+    st = s.draw(frame);
+    GIANT_CHECK(!st.air_light);
+    frame.settings.shadows = true;
+    st = s.draw(frame);
+    GIANT_CHECK(st.air_light);
+    // No sun and no lamp: nothing to light it; a lamp alone does.
+    frame.lighting.sun_light = {0.0f, 0.0f, 0.0f};
+    st = s.draw(frame);
+    GIANT_CHECK(!st.air_light);
+    frame.lights = lights;
+    st = s.draw(frame);
+    GIANT_CHECK(st.lights == 1 && st.air_light);
+    // Off; odd values are kept in range; views of the geometry have none.
+    frame.settings.air_light = false;
+    st = s.draw(frame);
+    GIANT_CHECK(!st.air_light && !timed("air light"));
+    frame.settings.air_light = true;
+    frame.settings.air_light_distance = NAN;
+    frame.settings.air_dust = NAN;
+    st = s.draw(frame);
+    GIANT_CHECK(st.air_light);
+    frame.settings.debug_view = DebugView::triangles;
+    st = s.draw(frame);
+    GIANT_CHECK(!st.air_light);
+}
+
+GIANT_TEST("render: d3d12 light shafts: fog in a wall's shadow is darker; a lamp lights the fog round it") {
+    rhi::DeviceDesc desc;
+    desc.backend = rhi::Backend::d3d12;
+    desc.software_adapter = true;
+    desc.debug_layer = true;
+    auto device = rhi::create_device(desc);
+    if (device == nullptr) return; // not on Windows
+    auto renderer = Renderer::create(*device);
+    GIANT_CHECK(renderer != nullptr);
+    if (renderer == nullptr) return;
+    constexpr u32 k_w = 160, k_h = 90;
+    rhi::TextureDesc target_desc;
+    target_desc.width = k_w;
+    target_desc.height = k_h;
+    target_desc.format = rhi::Format::rgba8_srgb;
+    target_desc.usage = rhi::TextureUsage::render_target;
+    const rhi::TextureHandle target = device->create_texture(target_desc);
+    // A dark ground; the sun from the right (+x), 37 degrees up. A wall on
+    // the right (40 m tall, from 10 to 70 m ahead) shades the air the
+    // camera looks through ahead: the fog there, 10 to 70 m off (over half
+    // of what comes through of it).
+    std::vector<Instance> instances(2);
+    instances[0].mesh = renderer->builtin(BuiltinMesh::plane);
+    instances[0].scale = {4000.0f, 1.0f, 4000.0f};
+    instances[0].always_mesh = true;
+    instances[1].mesh = renderer->builtin(BuiltinMesh::cube);
+    instances[1].position = DVec3{20.0, 20.0, -40.0};
+    instances[1].scale = {1.0f, 40.0f, 60.0f};
+    instances[1].always_mesh = true;
+    std::vector<Material> materials(1);
+    materials[0].base_color = {0.2f, 0.2f, 0.2f};
+    materials[0].roughness = 0.9f;
+    FrameInput frame;
+    frame.settings.auto_exposure = false;
+    frame.settings.bloom = false;
+    frame.settings.gi = false;
+    frame.settings.voxel_world = false;
+    frame.settings.antialiasing = false;
+    frame.settings.ambient_occlusion = false;
+    frame.settings.contact_shadows = false;
+    frame.settings.reflections = false;
+    frame.settings.physical_sky = false;
+    frame.settings.air_dust = 0.0f; // (the fog alone first)
+    frame.view.position = {0.0, 2.0, 0.0};
+    frame.view.vertical_fov_degrees = 50.0f;
+    frame.instances = instances;
+    frame.materials = materials;
+    frame.lighting.sun_direction = normalize_or_zero(Vec3{0.8f, 0.6f, 0.0f});
+    frame.lighting.sun_light = {2.6f, 2.5f, 2.3f};
+    frame.lighting.sky_light = {0.15f, 0.25f, 0.45f};
+    frame.lighting.ground_light = {0.08f, 0.07f, 0.06f};
+    frame.sky.on = true;
+    frame.sky.sun_top = {3.0f, 3.0f, 3.0f};
+    frame.sky.fog_density = 0.02f;
+    frame.sky.fog_falloff = 1.0f / 200.0f;
+    const auto draw = [&] {
+        int quiet = 0;
+        for (int i = 0; i < 64 && (i < 8 || quiet < 4); ++i) {
+            rhi::CommandList* cmd = device->begin_frame(nullptr);
+            GIANT_CHECK(cmd != nullptr);
+            if (cmd != nullptr) {
+                renderer->render(*cmd, target, frame);
+                device->end_frame();
+            }
+            const RenderStats& st = renderer->last_stats();
+            quiet = st.streamed_in == 0 && st.waiting == 0 && st.shadow_drawn == 0 && st.shadow_waiting == 0 ? quiet + 1 : 0;
+        }
+        device->wait_idle();
+        return device->read_texture(target);
+    };
+    // The pixel looked at: straight ahead, a little over the horizon (fog, far off).
+    const auto green = [](const std::vector<u8>& image, u32 x, u32 y) {
+        const usize i = (static_cast<usize>(y) * k_w + x) * 4;
+        return i + 3 < image.size() ? static_cast<int>(image[i + 1]) : -1;
+    };
+    const u32 x = k_w / 2, y = k_h / 2 - 4;
+    const std::vector<u8> shaded = draw();
+    GIANT_CHECK(renderer->last_stats().air_light);
+    frame.settings.air_light = false;
+    const std::vector<u8> plain = draw();
+    GIANT_CHECK(!renderer->last_stats().air_light);
+    // Without the wall the fog is as without the light in the air: open ground does not change.
+    frame.settings.air_light = true;
+    frame.instances = std::span<const Instance>(instances.data(), 1);
+    const std::vector<u8> open = draw();
+    frame.settings.air_light = false;
+    const std::vector<u8> open_plain = draw();
+    std::printf("    fog ahead: in the wall's shade %d, without the light in the air %d; open %d, plain %d\n",
+                green(shaded, x, y), green(plain, x, y), green(open, x, y), green(open_plain, x, y));
+    GIANT_CHECK(green(plain, x, y) > 40);
+    GIANT_CHECK(green(shaded, x, y) + 10 < green(plain, x, y));
+    GIANT_CHECK(std::abs(green(open, x, y) - green(open_plain, x, y)) <= 2);
+    // Night, a lamp 8 m ahead over the ground: the fog round it glows, most
+    // towards it; the dust alone gives a fainter glow.
+    std::vector<LocalLight> lights(1);
+    lights[0].position = {0.0, 2.0, -8.0};
+    lights[0].range = 12.0f;
+    lights[0].intensity = 40.0f;
+    frame.lights = lights;
+    frame.lighting.sun_light = {0.0f, 0.0f, 0.0f};
+    frame.lighting.sky_light = {0.0f, 0.0f, 0.0f};
+    frame.lighting.ground_light = {0.0f, 0.0f, 0.0f};
+    frame.settings.shadows = false;
+    frame.settings.air_light = true;
+    const std::vector<u8> glow = draw();
+    GIANT_CHECK(renderer->last_stats().air_light && renderer->last_stats().lights == 1);
+    frame.settings.air_light = false;
+    const std::vector<u8> dark = draw();
+    frame.settings.air_light = true;
+    frame.sky.fog_density = 0.0f;
+    frame.settings.air_dust = 0.01f;
+    const std::vector<u8> dusty = draw();
+    const u32 up = k_h / 2 - 20; // over the lamp, well off the ground
+    std::printf("    lamp in fog: at it %d, to the side %d, without %d; in dust %d\n", green(glow, x, up),
+                green(glow, 8, up), green(dark, x, up), green(dusty, x, up));
+    GIANT_CHECK(green(glow, x, up) > green(dark, x, up) + 6);
+    GIANT_CHECK(green(glow, x, up) > green(glow, 8, up));
+    GIANT_CHECK(green(dusty, x, up) > 0);
     GIANT_CHECK(!device->device_lost() && device->validation_errors() == 0);
     device->destroy(target);
 }

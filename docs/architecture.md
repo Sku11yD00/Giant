@@ -1529,10 +1529,64 @@ cut into tiles, one per world cell, kept in `Scene::terrain`:
   times darker in the shade than the old flat colours, which were tuned
   by eye. Exposure (part 2) brings the image back up, and light is still
   in the engine's relative units until then. The air over the view has
-  no shadows (no light shafts yet). The multiple-scattering table takes
+  no shadows (the fog and the dust near the camera have: the light in the
+  air, below). The multiple-scattering table takes
   the sun's angle at the camera everywhere along a ray (as single
   scattering always has), so very long horizon rays shift the twilight
   glow slightly.
+- **The light in the air (`shaders/fog_light.slang`; `air_light`): light
+  shafts, and lamps lit in fog.** One compute pass before shading ("air
+  light" in the GPU's timings), in froxels over the view: 160 x 90 rays
+  through the screen, each marched over 64 slices (slice k ends
+  `air_light_distance` * ((k + 1) / 64)^2 away, default 300 m), the
+  slices side by side in one rgba16 float texture (10240 x 90) as the air
+  over the view's are. Each froxel looks up:
+  - the sun's shadow (`sun_in_air`, shadow_pages.slang: four taps on the
+    finest drawn level no finer than the froxel is wide or half as long,
+    and never finer than 12 cm a texel, so the air asks for no fine
+    pages; its page is asked for as a surface's would be, the previous
+    view's standing in while a new one is drawn; what casts from within
+    half the froxel's size does not count, so the air against a wall is
+    not in its shade);
+  - the lamps listed in its cluster, scattered evenly: each one's inverse
+    square summed along the slice's stretch of the ray in closed form
+    (the arc tangents; a sample at the middle would swell and fall as
+    the slice slid past a lamp), with its reach, cone and shadow as at
+    the stretch's point nearest the lamp;
+  - the fog's density at its height, and the dust's (`air_dust`, per
+    metre, even everywhere: what shows shafts and lamps' glow on a clear
+    day).
+
+  A slice holds, from the camera to its end, the light added on the way
+  (the lamps' in fog and dust, the sun's in the dust under the clouds'
+  shadows, each dimmed by the fog before it) and the share of the fog on
+  the way that the sun reaches, weighted by how much of that fog comes
+  through to the camera. `clouds_and_fog` (shading_extras.slang, so
+  surfaces, water, particles and hair alike) reads it with a linear
+  filter across and between slices (`fog_light_at`): the fog within
+  reach is darker by the share in shade times the sun's own part of the
+  fog's light (`fog_sun_share`: the sun through the clouds' mean shade
+  against the sky's light from all round, at most 0.75: strong shafts
+  on a clear day, faint ones under an overcast sky), and the added
+  light goes over it all. A ray stops at the furthest thing its froxel
+  shows (nine pixels of the frame's depth) and where no fog lets
+  anything back through; the slices past there hold what it had, so
+  nothing is looked up under the ground or behind a wall. Where nothing shades the fog the share is 1, so open ground in fog
+  is exactly as without the pass. Every frame from that frame alone
+  (AGENTS.md rule 2): no history and no dither, so nothing smears or
+  crawls; the price is soft shafts (a froxel is 12 pixels wide at 1080
+  lines) and steps of a slice's depth where a shadow's edge lies along
+  the view. It runs with a sky, in lit views, when there is fog or dust
+  and a sun, moon or lamp to light it (`last_frame.air_light`). A
+  mirror's view has none (the froxels are the frame's). Not yet: the
+  clear air's own haze further off than the reach takes no shadows
+  (shafts from clouds and mountains), a lamp's glow is even all round
+  (no forward scattering), under water it is the air's, a mirror's
+  image has even fog and no glow, the dust is a layer of its own over
+  the clear air's haze (even at every height, with no dimming of its
+  own, and more of it the longer the reach), and at the outline of
+  something near, the fog behind it is read half from the froxel that
+  stopped at it (a soft edge 6 pixels wide at 1080 lines).
 - **Exposure, bloom and tone mapping (photoreal part 2, `shaders/post.slang`,
   `src/exposure.h`).** Shading (and the screen reflections) write the
   light before exposure into an rgba16 float target (alpha 1 where it is
@@ -7136,6 +7190,14 @@ over the target frame time). Where it stands:
   half size, within `planar_water_far`). No gate times it yet. To be timed on the reference GPU and the
   mainstream card with a full-screen mirror before a default below 1 for
   `planar_reflection_scale` is ruled out.
+- Not measured yet: the light in the air ("air light" in the GPU's
+  timings): up to 921,600 froxels a frame (fewer: a ray stops at what
+  its froxel shows), each a shadow lookup of four taps
+  and its cluster's lamps (each lamp with a shadow four taps more). Its
+  cost does not depend on the screen's size. Dearest in a street of many
+  shadowed lamps in fog. To be timed on the reference GPU and the
+  mainstream card; fewer slices or froxels is the lever if it is over
+  0.5 ms there.
 - Done: no shader compiles at run time (shaders are built ahead) and every
   pipeline is created at load (`Renderer::init`, the device's UI pipeline).
   The C# GC runs in background, sustained low latency mode, and the script

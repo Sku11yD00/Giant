@@ -142,7 +142,9 @@ def lamp_cost(editor, at, rounds=3):
         if "shading" not in on or "shading" not in off:
             return None, None, caught_up, toggled
         parts = {"shadows": on.get("lamp shadows", 0.0), "shading": on["shading"] - off["shading"],
-                 "voxel light": on.get("gi", 0.0) - off.get("gi", 0.0)}
+                 "voxel light": on.get("gi", 0.0) - off.get("gi", 0.0),
+                 # (The lamps' light in the fog and dust: fog_light.slang.)
+                 "air": on.get("air light", 0.0) - off.get("air light", 0.0)}
         costs.append((sum(parts.values()), parts))
     costs.sort(key=lambda c: c[0])
     cost, parts = costs[len(costs) // 2]

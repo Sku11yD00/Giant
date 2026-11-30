@@ -230,6 +230,17 @@ GIANT_TEST("editor: render settings are view state") {
     GIANT_CHECK(sky.ok && sky.value["physical_sky"] == false && sky.value["aerial_distance"] == 20000.0);
     GIANT_CHECK(!f.state.render_settings.physical_sky && f.state.render_settings.aerial_distance == 20000.0f);
     GIANT_CHECK(!f.run("set_render_settings", {{"aerial_distance", 500}}).ok);
+    // The light in the air (light shafts, lamps in fog): on by default, its reach and the dust kept in range.
+    const auto air_before = f.run("get_render_settings");
+    GIANT_CHECK(air_before.value["air_light"] == true && air_before.value["air_light_distance"] == 300.0 &&
+                air_before.value["last_frame"].contains("air_light"));
+    const auto air = f.run("set_render_settings", {{"air_light", false}, {"air_light_distance", 120}, {"air_dust", 0.001}});
+    GIANT_CHECK(air.ok && air.value["air_light"] == false && air.value["air_light_distance"] == 120.0);
+    GIANT_CHECK(!f.state.render_settings.air_light && f.state.render_settings.air_light_distance == 120.0f &&
+                f.state.render_settings.air_dust == 0.001f);
+    GIANT_CHECK(!f.run("set_render_settings", {{"air_light_distance", 10}}).ok);
+    GIANT_CHECK(!f.run("set_render_settings", {{"air_dust", 0.5}}).ok);
+    GIANT_CHECK(f.run("set_render_settings", {{"air_light", true}, {"air_light_distance", 300}, {"air_dust", 0.0001}}).ok);
     GIANT_CHECK(f.run("set_render_settings", {{"physical_sky", true}}).ok && f.state.render_settings.physical_sky);
     // Exposure, bloom and the tone mapper.
     const auto shown = f.run("get_render_settings");

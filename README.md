@@ -140,6 +140,13 @@ Milestone **N2, voxel world and GI** (done in code; gate: a 20 km view that stay
   `set_render_settings` `planar_water`, `planar_water_scale`,
   `planar_water_distance`, `planar_water_far`). The ground in the image
   is its flat colour, without its textures.
+- Light shafts and lamps in fog (done): the sun cuts shafts through fog
+  and dust where shadows fall (between trees, through windows), and
+  lamps light the fog round them, with their shadows. Worked out in a
+  coarse grid over the view every frame, with nothing blended over
+  frames, so nothing smears ("Light shafts and lamps in fog", "Shafts
+  reach" and "Dust in the air" in the Engine panel, or
+  `set_render_settings` `air_light`, `air_light_distance`, `air_dust`).
 - Part 6: the N2 gate. The N1 town and forest in a 40 km landscape with wet
   streets, a still lake, hills out to 19 km and villages and woods 4 to 18
   km off. With everything on (voxel world, far field, sun shadows, global
