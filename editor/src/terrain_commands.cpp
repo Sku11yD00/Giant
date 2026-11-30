@@ -251,6 +251,9 @@ Json layer_schema() {
     // The maps a layer uses (an occlusion map has no place on the ground).
     Json maps = maps_schema();
     maps["properties"].erase("occlusion");
+    maps["properties"].erase("roughness");
+    maps["properties"].erase("metallic");
+    maps["properties"].erase("opacity");
     maps["description"] = "Image files mapped by world position every `tiling` metres (from above, and "
                           "from the sides where steep). Paths from the editor's working folder; \"\" "
                           "removes one. roughness_metal's green (roughness) multiplies roughness; its "

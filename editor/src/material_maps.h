@@ -34,6 +34,13 @@ inline ai::Json maps_schema() {
                                        "bumps do not sparkle.")},
               {"occlusion", path("Ambient occlusion image (red): dims sky, bounce and reflected light in "
                                  "creases, not the sun.")},
+              {"roughness", path("A grey roughness image of its own (as FBX exporters and Character Creator "
+                                 "write them), multiplying roughness. Read where there is no roughness_metal.")},
+              {"metallic", path("A grey metalness image of its own, multiplying metallic. Read where there "
+                                "is no roughness_metal.")},
+              {"opacity", path("A grey opacity image of its own (white: there), for cut-outs whose file keeps "
+                               "it apart from the colour: it becomes the base_color map's alpha. Read only "
+                               "with a base_color map.")},
               {"normal_green_down", {{"type", "boolean"},
                                      {"description", "The normal map was made for DirectX (green "
                                                      "pointing down the image). Default false."}}}}},
@@ -73,7 +80,10 @@ inline std::string apply_maps(const ai::Json& json, world::MaterialMaps& maps) {
     for (const auto& [key, out] : {std::pair<const char*, std::string*>{"base_color", &maps.base_color},
                                    {"normal", &maps.normal},
                                    {"roughness_metal", &maps.roughness_metal},
-                                   {"occlusion", &maps.occlusion}}) {
+                                   {"occlusion", &maps.occlusion},
+                                   {"roughness", &maps.roughness},
+                                   {"metallic", &maps.metallic},
+                                   {"opacity", &maps.opacity}}) {
         if (std::string bad = field(key, *out); !bad.empty()) return bad;
     }
     maps.normal_green_down = json.value("normal_green_down", maps.normal_green_down);
@@ -373,6 +383,9 @@ inline ai::Json maps_json(const world::MaterialMaps& maps) {
     if (!maps.normal.empty()) j["normal"] = maps.normal;
     if (!maps.roughness_metal.empty()) j["roughness_metal"] = maps.roughness_metal;
     if (!maps.occlusion.empty()) j["occlusion"] = maps.occlusion;
+    if (!maps.roughness.empty()) j["roughness"] = maps.roughness;
+    if (!maps.metallic.empty()) j["metallic"] = maps.metallic;
+    if (!maps.opacity.empty()) j["opacity"] = maps.opacity;
     if (maps.normal_green_down) j["normal_green_down"] = true;
     return j;
 }

@@ -823,6 +823,8 @@ bool each_mod_file(World& world, const Each& each) {
     const auto material = [&each](auto& m, const std::string& where) {
         return each(m.maps.base_color, where + "maps.base_color") && each(m.maps.normal, where + "maps.normal") &&
                each(m.maps.roughness_metal, where + "maps.roughness_metal") && each(m.maps.occlusion, where + "maps.occlusion") &&
+               each(m.maps.roughness, where + "maps.roughness") && each(m.maps.metallic, where + "maps.metallic") &&
+               each(m.maps.opacity, where + "maps.opacity") &&
                (!m.skin || each(m.skin->detail_normal, where + "skin.detail_normal"));
     };
     for (usize i = 0; i < world.person_looks.size(); ++i) {

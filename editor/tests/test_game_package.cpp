@@ -162,6 +162,24 @@ GIANT_TEST("game package: an .fbx takes the image files it names in its folder a
     GIANT_CHECK(!has("people/textures/not named.png") && !has("skin_normal.png") && files.outside.empty() && files.unread.empty());
 }
 
+GIANT_TEST("game package: a Character Creator character takes its JSON and the images that names along") {
+    const Work work;
+    put(work.working / "people" / "hero.fbx", geometry::testing::skinned_strip_fbx());
+    put(work.working / "people" / "hero.json",
+        R"({"H": {"Object": {"H": {"Meshes": {"Body": {"Materials": {"Std_Skin_Body": {"Textures": {
+            "Roughness": {"Texture Path": "textures/rough.png"}, "AO": {"Texture Path": "textures/gone.png"},
+            "Metallic": {"Texture Path": "../outside.png"}},
+            "Custom Shader": {"Shader Name": "RLSkin", "Image": {"MicroNormal": {"Texture Path": "textures/pores.png"}}}}}}}}}}})");
+    put(work.working / "people" / "textures" / "rough.png", "png");
+    put(work.working / "people" / "textures" / "pores.png", "png");
+    put(work.working / "outside.png", "png");
+    put(work.world / "cells" / "2_0.cell.json", R"({"entities": [{"mesh": "people/hero.fbx"}]})");
+    const WorldFiles files = world_files(work.world, work.working);
+    const auto has = [&files](const char* name) { return std::find(files.files.begin(), files.files.end(), name) != files.files.end(); };
+    GIANT_CHECK(has("people/hero.fbx") && has("people/hero.json") && has("people/textures/rough.png") && has("people/textures/pores.png"));
+    GIANT_CHECK(!has("people/textures/gone.png") && !has("outside.png") && files.unread.empty());
+}
+
 GIANT_TEST("game package: an .fbx that cannot be read is told of, and still packed") {
     const Work work;
     put(work.working / "people" / "broken.fbx", "not an fbx at all");

@@ -37,6 +37,7 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace giant::editor {
@@ -59,6 +60,14 @@ public:
         Slot slot = Slot::base_color;
         bool green_down = false; // normal and roughness_metal: the normal map is DirectX-authored
         std::string normal;      // roughness_metal: the material's normal map ("" for none)
+        // roughness_metal from grey images of one each (MaterialMaps::roughness, metallic): 1,
+        // `path` is the roughness image and `second` the metalness one ("" for none); 2,
+        // `path` is the metalness image and there is no roughness one. 0: a packed image.
+        u8 grey = 0;
+        std::string second; // roughness_metal: the metalness image; base_color: an opacity image (grey) that becomes its alpha
+        Key() = default;
+        Key(std::string path_, Slot slot_, bool green_down_ = false, std::string normal_ = {})
+            : path(std::move(path_)), slot(slot_), green_down(green_down_), normal(std::move(normal_)) {}
         bool operator==(const Key&) const = default;
     };
     struct KeyHash {
@@ -181,6 +190,15 @@ public:
     // (the file's image 2; any name, as glTFs can be .vrm and the like).
     // False for a plain path.
     static bool split_image_ref(std::string_view path, std::string& file, u32& image);
+
+    // Grey images of roughness and of metalness made one glTF metallic-roughness image in
+    // `image` (roughness G, metallic B): `image` is the roughness one, or with `is_metal` the
+    // metalness one (roughness then all 1: the material's value rules). `metal`: the metalness
+    // image beside a roughness one (any size: read at the same place on the surface); none
+    // where `named` says one was to be there: no metal; none at all: all 1.
+    static void pack_grey(texture::Image& image, bool is_metal, const texture::Image* metal, bool named);
+    // A colour image's alpha made its own times a grey opacity image's (white: there; any size).
+    static void take_opacity(texture::Image& image, const texture::Image& opacity);
 
 private:
     struct Done;

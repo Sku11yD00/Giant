@@ -99,6 +99,12 @@ struct ImportedMaterial {
     ImportedImage roughness_metal_image; // glTF metallicRoughnessTexture: roughness G, metallic B
     bool names_roughness_metal = false;  // the file gives one (even if not read): its factors scale it
     ImportedImage occlusion_image;       // R
+    // From an FBX only (glTF has no place for them): a grey roughness image and a grey
+    // metalness image of their own, and an opacity image apart from the colour map (grey:
+    // white is there). Files in the FBX's folder.
+    ImportedImage roughness_image;
+    ImportedImage metallic_image;
+    ImportedImage opacity_image;
     u64 triangles = 0;                   // of the mesh drawn with it
 };
 

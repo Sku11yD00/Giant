@@ -264,6 +264,12 @@ struct WeldHash {
 };
 
 // A blend shape's weight over a clip (the clip by its place among those written).
+// Maps a material has that glTF has no place for: image files from the FBX's folder.
+struct FbxMaterialMaps {
+    std::string name;
+    std::string roughness, metallic, opacity;
+};
+
 struct FbxMorphCurve {
     usize clip = 0;
     std::string name;
@@ -799,17 +805,23 @@ private:
         return true;
     }
 
-    // The image file a texture names, as an index in m_images: -1 (warned of) if it is not to be had.
-    i32 image(const ufbx_texture* texture, const std::string& material) {
-        if (texture == nullptr) return -1;
+    // The image file a texture names, from the FBX's folder: "" (warned of) if it is not to be had.
+    std::string map_file(const ufbx_texture* texture, const std::string& material) {
+        if (texture == nullptr) return {};
         if (texture->type != UFBX_TEXTURE_FILE && texture->file_textures.count > 0) texture = texture->file_textures.data[0];
         std::string base;
-        const std::string chosen = image_path(*texture, m_look, m_folder, m_stem, base);
+        std::string chosen = image_path(*texture, m_look, m_folder, m_stem, base);
         if (chosen.empty()) {
             warn("a map of \"" + material + "\" (" + (base.empty() ? std::string("unnamed") : base) +
                  ") is not a file in the FBX's folder and was left out (images kept inside an FBX are not read: export them as files)");
-            return -1;
         }
+        return chosen;
+    }
+
+    // The same, as an index in m_images: -1 if it is not to be had.
+    i32 image(const ufbx_texture* texture, const std::string& material) {
+        const std::string chosen = map_file(texture, material);
+        if (chosen.empty()) return -1;
         const auto had = m_image_of.find(chosen);
         if (had != m_image_of.end()) return had->second;
         std::string uri;
@@ -852,9 +864,20 @@ private:
         const double alpha = material.pbr.opacity.has_value && opacity_map == nullptr ? unit(material.pbr.opacity.value_real, 1.0) : 1.0;
         const double roughness = material.pbr.roughness.has_value ? unit(material.pbr.roughness.value_real, 0.6) : 0.6;
         const double metallic = material.pbr.metalness.has_value ? unit(material.pbr.metalness.value_real, 0.0) : 0.0;
-        if (material.pbr.roughness.texture != nullptr || material.pbr.metalness.texture != nullptr) {
-            warn("roughness and metalness maps of an FBX are not read (it keeps them as two images): give them in the entity's "
-                 "or the part's maps");
+        // Roughness and metalness maps, an image each, are handed on beside the glTF (which has
+        // one packed image for both): only from a material that is physically based in the file
+        // (a Phong one's would be its shininess, which runs the other way).
+        FbxMaterialMaps own;
+        own.name = name;
+        const bool physical = material.shader_type != UFBX_SHADER_UNKNOWN && material.shader_type != UFBX_SHADER_FBX_LAMBERT &&
+                              material.shader_type != UFBX_SHADER_FBX_PHONG;
+        if (physical) {
+            own.roughness = map_file(material.pbr.roughness.texture, name);
+            own.metallic = map_file(material.pbr.metalness.texture, name);
+        } else if (material.pbr.roughness.texture != nullptr || material.pbr.metalness.texture != nullptr ||
+                   material.fbx.specular_exponent.texture != nullptr) {
+            warn("a shininess map of \"" + name + "\" is not read (the material is not a physically based one in the file): "
+                 "give a roughness map in the entity's or the part's maps");
         }
         std::string json = "{\"name\":" + json_text(name) + ",\"pbrMetallicRoughness\":{\"baseColorFactor\":[" + number(rgb[0]) + "," +
                            number(rgb[1]) + "," + number(rgb[2]) + "," + number(alpha) + "],\"roughnessFactor\":" + number(roughness) +
@@ -864,11 +887,13 @@ private:
         if (normal_image >= 0) json += ",\"normalTexture\":{\"index\":" + std::to_string(normal_image) + "}";
         if (opacity_map != nullptr || alpha < 1.0) {
             json += ",\"alphaMode\":\"BLEND\"";
+            // (An opacity map that is the colour map's own file is that map's alpha.)
             if (opacity_map != nullptr && (color_map == nullptr || text(opacity_map->filename) != text(color_map->filename))) {
-                warn("\"" + name + "\" has an opacity map that is a file of its own, which is not read yet: it is cut out by its "
-                                   "colour map's alpha (none there: drawn solid)");
+                own.opacity = map_file(opacity_map, name);
             }
         }
+        if (!own.roughness.empty() || !own.metallic.empty() || !own.opacity.empty()) m_material_maps.push_back(std::move(own));
+        m_material_names.push_back(name);
         index = static_cast<i32>(m_materials.size());
         m_materials.push_back(json + "}");
         return index;
@@ -1059,6 +1084,8 @@ private:
 
 public:
     std::vector<FbxMorphCurve> m_morph_curves;
+    std::vector<FbxMaterialMaps> m_material_maps;
+    std::vector<std::string> m_material_names; // every material written, as named
     usize m_clips = 0; // animations written, in the clips' order
 
 private:
@@ -1168,12 +1195,36 @@ void add_morph_curves(const std::vector<FbxMorphCurve>& curves, usize clips, Imp
     }
 }
 
+// Hands the maps glTF has no place for to the materials read, by name (a name two of the
+// file's materials share: left out, said once).
+void add_material_maps(const std::vector<FbxMaterialMaps>& maps, const std::vector<std::string>& names, ImportResult& result) {
+    bool shared = false;
+    for (const FbxMaterialMaps& own : maps) {
+        if (std::count(names.begin(), names.end(), own.name) != 1) {
+            shared = true;
+            continue;
+        }
+        for (ImportedMaterial& m : result.materials) {
+            if (m.name != own.name) continue;
+            m.roughness_image.path = own.roughness;
+            m.metallic_image.path = own.metallic;
+            m.opacity_image.path = own.opacity;
+        }
+    }
+    if (shared) {
+        const std::string said = "materials sharing a name: their roughness, metalness and opacity maps were left out";
+        if (std::find(result.warnings.begin(), result.warnings.end(), said) == result.warnings.end()) result.warnings.push_back(said);
+    }
+}
+
 // `owned`: the vector `bytes` are in, when it is the import's to free as soon as ufbx has read it.
 ImportResult import(std::span<const u8> bytes, const std::string& path_utf8, bool from_file, std::vector<u8>* owned = nullptr) {
     ImportResult result;
     std::string json;
     std::vector<u8> bin;
     std::vector<FbxMorphCurve> curves;
+    std::vector<FbxMaterialMaps> maps;
+    std::vector<std::string> material_names;
     usize clips = 0;
     {
         ufbx_load_opts opts{};
@@ -1212,6 +1263,8 @@ ImportResult import(std::span<const u8> bytes, const std::string& path_utf8, boo
         json = std::move(converter.m_json);
         bin = converter.take_bin();
         curves = std::move(converter.m_morph_curves);
+        maps = std::move(converter.m_material_maps);
+        material_names = std::move(converter.m_material_names);
         clips = converter.m_clips;
     }
     // The scene is freed by here; the buffer once the .glb holds it; the .glb once it is read.
@@ -1223,6 +1276,7 @@ ImportResult import(std::span<const u8> bytes, const std::string& path_utf8, boo
     std::vector<u8>().swap(glb);
     result.warnings.insert(result.warnings.begin(), warnings.begin(), warnings.end());
     if (result.ok() && result.skinned && !curves.empty()) add_morph_curves(curves, clips, result);
+    if (result.ok() && !maps.empty()) add_material_maps(maps, material_names, result);
     return result;
 }
 

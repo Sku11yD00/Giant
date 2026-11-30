@@ -78,7 +78,7 @@ public:
             return true;
         }
     };
-    static constexpr usize k_max_parts = 16; // a file with more materials is drawn whole, with one look
+    static constexpr usize k_max_parts = 32; // a file with more materials is drawn whole, with one look
     // A part of at least this many triangles with a quarter of its corners
     // where it meets other parts (kept at every level of detail) is warned of.
     static constexpr u64 k_seam_warning_triangles = 4096;
@@ -103,6 +103,10 @@ public:
         // default covers most.
         std::optional<world::Material> material;
         u32 file_materials = 0; // materials the file's shown meshes use
+        // An FBX with a Character Creator export's JSON beside it that names its materials
+        // (cc_character.h): the JSON's "Generation" ("Character Creator" if it gives none).
+        // "": not one.
+        std::string character_creator;
         // Its parts (empty: drawn whole, `id`, with one look). The first is
         // the one an entity's own look fields are drawn on (`material` is
         // its look, with its maps); the rest take the file's. Scatter

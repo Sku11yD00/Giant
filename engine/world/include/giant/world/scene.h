@@ -375,7 +375,7 @@ struct EntityAnimation {
 // but for `sway` and `flutter`, which every part takes from the entity so
 // that the mesh moves as one, and `surface`, which is the entity's.
 // Names no part of the file has (or its first part's) do nothing.
-constexpr usize k_max_entity_parts = 16;
+constexpr usize k_max_entity_parts = 32;
 struct PartLook {
     std::string name; // the part's name (the material's in the file, "" for triangles with none); each once an entity
     Material material;

@@ -154,6 +154,11 @@ Milestone **N2, voxel world and GI** (done in code; gate: a 20 km view that stay
   blend shapes with their animation, and the colour and normal maps beside
   the file. For characters from Reallusion Character Creator, Mixamo,
   Maya, 3ds Max and Blender (`import_mesh`, or `mesh` on an entity).
+- Character Creator characters (done, awaiting a real export to tune
+  on): an FBX exported from Reallusion Character Creator with its JSON
+  beside it comes in with skin, eyes, teeth, tongue, hair and lashes set
+  to the engine's own looks, and the roughness, metalness, occlusion and
+  opacity images the JSON names (`editor/src/cc_character.h`).
 - See-through glass (done): windows, bottles, visors and ice are seen
   through, tinted by their colour, bending what is behind them, frosted
   when rough, with highlights and reflections of their own. Drawn in one

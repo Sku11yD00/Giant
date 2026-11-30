@@ -1,0 +1,88 @@
+// Characters from Reallusion Character Creator: what its FBX export's JSON
+// (the "<name>.json" written beside "<name>.fbx") says of each material,
+// and the engine's look for it. The FBX itself carries only a colour and a
+// normal map a material; the JSON names the rest (roughness, metalness,
+// occlusion and opacity images, the skin's fine normal map) and which of
+// Character Creator's shaders draws it (skin, eye, teeth, tongue, hair):
+// docs/architecture.md "Character Creator characters".
+#pragma once
+
+#include "giant/core/types.h"
+#include "giant/world/scene.h"
+
+#include <filesystem>
+#include <map>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace giant::editor {
+
+// The JSON's shader for a material, as the engine tells them apart.
+enum class CcShader : u8 {
+    plain,         // "Pbr", "Tra", or one this does not know: the maps and values alone
+    skin,          // RLSkin, RLHead: the body, the head, the nails
+    eye,           // RLEye: the eyeball and the cornea over it
+    eye_occlusion, // RLEyeOcclusion: the shade of the lids, a blended shell
+    tearline,      // RLEyeTearline: the wet line at the lid, a blended shell
+    teeth,         // RLTeethGum
+    tongue,        // RLTongue
+    hair,          // RLHair: hair on cards
+};
+
+struct CcMaterial {
+    CcShader shader = CcShader::plain;
+    std::string shader_name; // as the file gives it
+    // Image files, as the JSON names them (from its folder, '/'; "" for none).
+    std::string base_color, normal, roughness, metallic, occlusion, opacity;
+    std::string micro_normal; // the skin's (teeth's, tongue's) fine normal map
+    // The shader's numbers by their names in the file ("MicroNormal Tiling",
+    // "Iris UV Radius"): the finite ones.
+    std::map<std::string, double, std::less<>> numbers;
+    std::optional<double> scatter_radius; // "Subsurface Scatter"."Radius", centimetres
+    bool two_sided = false;
+    double number(std::string_view name, double otherwise) const;
+};
+
+struct CcCharacter {
+    std::string generation; // "Generation" of the first character in the file
+    // By material name (the FBX's): the first of a name two meshes share.
+    std::map<std::string, CcMaterial, std::less<>> materials;
+};
+
+// Reads the JSON text. None (with why in `error`) if it is not JSON or not
+// a Character Creator export; unknown keys are passed over. A texture path
+// that is absolute or leaves the folder ("..", a drive) is left out.
+std::optional<CcCharacter> read_cc_character(std::string_view text, std::string& error);
+
+// The JSON beside an FBX ("<stem>.json" in its folder), read (at most 16 MiB):
+// none if there is none or it is not one (`error` then says why when a file
+// was there).
+std::optional<CcCharacter> read_cc_character_beside(const std::filesystem::path& fbx, std::string& error);
+
+// What a material of the character is drawn as, onto `material` (the look
+// the FBX gave: its values and maps are kept, and the JSON's maps added
+// where it has none). `folder`: the FBX's, as the mesh's path names it (""
+// or "people/hero"); an image is taken only if it is a file there.
+// `cornea_drawn`: for an eyeball, its cornea is drawn as the eye (corneas
+// are applied first). `hair_named`: the material's name says hair, lashes
+// or brows. `hidden`: the part is not to be drawn at all (the lids' shade
+// and the tear line, which the eye's look gives; the eyeball under a cornea
+// drawn as the eye; a cornea with no colour map over an eyeball that is).
+struct CcPart {
+    bool hidden = false;
+    bool cut_out = false; // by its colour map's alpha (hair, lashes)
+};
+CcPart apply_cc_material(const CcMaterial& cc, std::string_view name, const std::string& folder, bool cornea_drawn,
+                         bool hair_named, world::Material& material, std::vector<std::string>& warnings);
+
+// Every image file the JSON names that the import may read (each once), from its folder.
+std::vector<std::string> cc_image_names(const CcCharacter& character);
+
+// True for a cornea's material name ("Std_Cornea_L"); the eyeball's under it
+// ("Std_Eye_L") by `eyeball_of`.
+bool cc_is_cornea(std::string_view name);
+std::string cc_eyeball_of(std::string_view cornea);
+
+} // namespace giant::editor

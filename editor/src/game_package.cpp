@@ -1,5 +1,7 @@
 #include "game_package.h"
 
+#include "cc_character.h"
+
 #include "editor_commands.h"
 #include "mesh_library.h"
 #include "physics_state.h"
@@ -175,6 +177,19 @@ void follow_gltf(const fs::path& working, std::set<std::string>& files, std::set
                 const std::string folder = slashed(path_from_utf8(file).parent_path());
                 std::vector<std::string> images;
                 if (!geometry::fbx_image_names(working / path_from_utf8(file), images)) unread.push_back(file);
+                // (A Character Creator character: its export's JSON beside it, and the images that names.)
+                std::string why;
+                if (const std::optional<CcCharacter> cc = read_cc_character_beside(working / path_from_utf8(file), why)) {
+                    fs::path json = path_from_utf8(file);
+                    json.replace_extension(".json");
+                    images.push_back(slashed(json.filename()));
+                    for (std::string& image : cc_image_names(*cc)) {
+                        std::error_code ec;
+                        if (fs::is_regular_file(working / path_from_utf8(folder.empty() ? image : folder + "/" + image), ec)) {
+                            images.push_back(std::move(image));
+                        }
+                    }
+                }
                 for (const std::string& image : images) {
                     const std::string key = MeshLibrary::normalize(folder.empty() ? image : folder + "/" + image);
                     if (path_inside(key) && files.insert(key).second) more = true;

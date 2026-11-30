@@ -24,11 +24,13 @@
 // colour and normal maps where they are image files in the FBX's folder
 // (its "relative filename", else a file of that name beside it or in
 // "textures" or "<file>.fbm"); a material with an opacity map or opacity
-// under 1 is read as blended (cut out by its colour map's alpha: an opacity
-// map that is another file is not read yet, warned of). Images inside the
-// file, and roughness and metalness maps (FBX keeps them apart; the engine
-// reads glTF's packed one), are left to the entity's own maps, warned of.
-// Cameras and lights are not read (docs/architecture.md "FBX files").
+// under 1 is read as blended (cut out by its colour map's alpha, or by an
+// opacity map that is a file of its own: ImportedMaterial::opacity_image).
+// A physically based material's roughness and metalness maps, an image
+// each in FBX, are handed on as they are (roughness_image, metallic_image);
+// a Phong material's shininess map is not read, warned of. Images inside
+// the file are not read, warned of. Cameras and lights are not read
+// (docs/architecture.md "FBX files").
 #pragma once
 
 #include "giant/geometry/gltf.h"

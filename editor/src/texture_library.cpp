@@ -62,6 +62,26 @@ bool load_image(const std::string& path, texture::Image& out, std::string& error
     return texture::decode_image(bytes, out, error);
 }
 
+// The red of `from` where texel (x, y) of an image `width` by `height` lies (the same place on
+// the surface in both; blended between texels when the sizes differ).
+u8 grey_at(const texture::Image& from, u32 x, u32 y, u32 width, u32 height) {
+    if (from.width == width && from.height == height) return from.rgba[(static_cast<usize>(y) * width + x) * 4];
+    const float u = (static_cast<float>(x) + 0.5f) / static_cast<float>(width) * static_cast<float>(from.width) - 0.5f;
+    const float v = (static_cast<float>(y) + 0.5f) / static_cast<float>(height) * static_cast<float>(from.height) - 0.5f;
+    const float fx = std::clamp(u, 0.0f, static_cast<float>(from.width - 1));
+    const float fy = std::clamp(v, 0.0f, static_cast<float>(from.height - 1));
+    const u32 x0 = static_cast<u32>(fx), y0 = static_cast<u32>(fy);
+    const u32 x1 = std::min(x0 + 1, from.width - 1), y1 = std::min(y0 + 1, from.height - 1);
+    const float tx = fx - static_cast<float>(x0), ty = fy - static_cast<float>(y0);
+    const auto at = [&](u32 px, u32 py) { return static_cast<float>(from.rgba[(static_cast<usize>(py) * from.width + px) * 4]); };
+    const float value = (at(x0, y0) * (1.0f - tx) + at(x1, y0) * tx) * (1.0f - ty) + (at(x0, y1) * (1.0f - tx) + at(x1, y1) * tx) * ty;
+    return static_cast<u8>(std::clamp(value + 0.5f, 0.0f, 255.0f));
+}
+
+bool whole(const texture::Image& image) {
+    return image.width > 0 && image.height > 0 && image.rgba.size() >= static_cast<usize>(image.width) * image.height * 4;
+}
+
 constexpr u64 k_fnv_basis = 1469598103934665603ull;
 constexpr u64 k_fnv_prime = 1099511628211ull;
 
@@ -178,9 +198,36 @@ const char* TextureLibrary::to_string(Status status) {
     return "cooking";
 }
 
+void TextureLibrary::pack_grey(texture::Image& image, bool is_metal, const texture::Image* metal, bool named) {
+    if (!whole(image)) return;
+    const bool has_metal = metal != nullptr && whole(*metal);
+    for (u32 y = 0; y < image.height; ++y) {
+        for (u32 x = 0; x < image.width; ++x) {
+            u8* texel = &image.rgba[(static_cast<usize>(y) * image.width + x) * 4];
+            const u8 grey = texel[0];
+            texel[0] = 255;
+            texel[1] = is_metal ? u8{255} : grey;
+            texel[2] = is_metal ? grey : has_metal ? grey_at(*metal, x, y, image.width, image.height) : named ? u8{0} : u8{255};
+            texel[3] = 255;
+        }
+    }
+}
+
+void TextureLibrary::take_opacity(texture::Image& image, const texture::Image& opacity) {
+    if (!whole(image) || !whole(opacity)) return;
+    for (u32 y = 0; y < image.height; ++y) {
+        for (u32 x = 0; x < image.width; ++x) {
+            u8& alpha = image.rgba[(static_cast<usize>(y) * image.width + x) * 4 + 3];
+            alpha = static_cast<u8>((static_cast<u32>(alpha) * grey_at(opacity, x, y, image.width, image.height) + 127) / 255);
+        }
+    }
+}
+
 usize TextureLibrary::KeyHash::operator()(const Key& k) const {
     u64 h = hash_text(k_fnv_basis, k.path);
     h = hash_text(h, k.normal);
+    h = hash_text(h, k.second);
+    h = (h ^ static_cast<u64>(k.grey)) * k_fnv_prime;
     h = (h ^ static_cast<u64>(k.slot)) * k_fnv_prime;
     h = (h ^ (k.green_down ? 1u : 0u)) * k_fnv_prime;
     return static_cast<usize>(h);
@@ -215,6 +262,11 @@ std::filesystem::path TextureLibrary::cache_file(const Key& key, u32 max_side) c
         state = hash_file_state(state, key.normal, normal_ok);
         state = hash_u64(state, normal_ok ? 1u : 2u); // a missing normal map cooks without one
     }
+    if (!key.second.empty()) {
+        bool metallic_ok = true;
+        state = hash_file_state(state, key.second, metallic_ok);
+        state = hash_u64(state, metallic_ok ? 3u : 4u); // (a missing one cooks as no metal, and says so)
+    }
     if (!ok) return {};
     return m_cache / (hex(named) + "-" + hex(state) + ".gtex");
 }
@@ -227,6 +279,7 @@ TextureLibrary::Ref TextureLibrary::request(const Key& given) {
         Key key = given;
         key.path = MeshLibrary::normalize(given.path);
         if (!key.normal.empty()) key.normal = MeshLibrary::normalize(given.normal);
+        if (!key.second.empty()) key.second = MeshLibrary::normalize(given.second);
         auto known = m_lookup.find(key);
         if (known == m_lookup.end()) {
             known = m_lookup.emplace(key, static_cast<Ref>(m_entries.size())).first;
@@ -258,10 +311,27 @@ TextureLibrary::Ref TextureLibrary::request(const world::SkinLook& skin) {
 
 std::array<TextureLibrary::Ref, 4> TextureLibrary::request(const world::MaterialMaps& maps) {
     const bool green_down = maps.normal_green_down && !maps.normal.empty();
-    return {request({maps.base_color, Slot::base_color, false, {}}),
-            request({maps.normal, Slot::normal, green_down, {}}),
-            request({maps.roughness_metal, Slot::roughness_metal, green_down, maps.normal}),
-            request({maps.occlusion, Slot::occlusion, false, {}})};
+    const auto key = [](const std::string& path, Slot slot, bool down) {
+        Key k;
+        k.path = path;
+        k.slot = slot;
+        k.green_down = down;
+        return k;
+    };
+    Key surface = key(maps.roughness_metal, Slot::roughness_metal, green_down);
+    surface.normal = maps.normal;
+    if (maps.roughness_metal.empty() && !maps.roughness.empty()) {
+        surface.path = maps.roughness;
+        surface.grey = 1;
+        surface.second = maps.metallic;
+    } else if (maps.roughness_metal.empty() && !maps.metallic.empty()) {
+        surface.path = maps.metallic;
+        surface.grey = 2;
+    }
+    Key color = key(maps.base_color, Slot::base_color, false);
+    if (!maps.base_color.empty()) color.second = maps.opacity;
+    return {request(color), request(key(maps.normal, Slot::normal, green_down)),
+            request(surface), request(key(maps.occlusion, Slot::occlusion, false))};
 }
 
 render::TextureId TextureLibrary::id(Ref ref) const {
@@ -379,6 +449,26 @@ void TextureLibrary::cook_into(const Key& key, u32 max_side, Done& result) {
             if (!load_image(key.path, image, done->error)) {
                 done->error = key.path + ": " + done->error;
             } else {
+                if (key.slot == Slot::base_color && !key.second.empty()) {
+                    texture::Image opacity;
+                    std::string why;
+                    if (load_image(key.second, opacity, why)) {
+                        take_opacity(image, opacity);
+                    } else {
+                        done->warning = "opacity map " + key.second + " left out: " + why;
+                    }
+                }
+                if (key.slot == Slot::roughness_metal && key.grey != 0) {
+                    texture::Image metal;
+                    bool has_metal = false;
+                    if (!key.second.empty()) {
+                        std::string why;
+                        has_metal = load_image(key.second, metal, why);
+                        if (!has_metal) done->warning = "metalness map " + key.second + " left out (no metal drawn): " + why;
+                    }
+                    pack_grey(image, key.grey == 2, key.second.empty() ? nullptr : (has_metal ? &metal : nullptr),
+                              !key.second.empty());
+                }
                 if (key.slot == Slot::roughness_metal && !key.normal.empty()) {
                     std::string why;
                     if (load_image(key.normal, normal, why)) {

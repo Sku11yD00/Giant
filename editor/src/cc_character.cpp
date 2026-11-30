@@ -1,0 +1,302 @@
+#include "cc_character.h"
+
+#include "giant/ai/json.h"
+#include "mesh_library.h"
+
+#include <algorithm>
+#include <cmath>
+#include <fstream>
+#include <system_error>
+
+namespace giant::editor {
+
+namespace {
+
+using ai::Json;
+
+constexpr u64 k_max_cc_json_bytes = u64{16} << 20;
+constexpr usize k_max_cc_materials = 4096;
+
+std::filesystem::path from_utf8(const std::string& text) {
+    return std::filesystem::path(std::u8string(text.begin(), text.end()));
+}
+
+const Json* member(const Json& of, const char* key) {
+    if (!of.is_object()) return nullptr;
+    const auto at = of.find(key);
+    return at == of.end() ? nullptr : &*at;
+}
+
+// A path the JSON names, as one inside its folder with '/': "" if it is not one.
+std::string inside(const Json* texture) {
+    if (texture == nullptr) return {};
+    const Json* named = member(*texture, "Texture Path");
+    if (named == nullptr || !named->is_string()) return {};
+    std::string path = named->get<std::string>();
+    if (path.empty() || path.size() > world::k_max_mesh_path_bytes) return {};
+    std::replace(path.begin(), path.end(), '\\', '/');
+    while (path.starts_with("./")) path.erase(0, 2);
+    if (path.empty() || path.front() == '/' || path.find(':') != std::string::npos) return {};
+    for (usize at = 0; at < path.size();) {
+        const usize end = std::min(path.find('/', at), path.size());
+        if (path.compare(at, end - at, "..") == 0) return {};
+        at = end + 1;
+    }
+    for (const char c : path) {
+        if (static_cast<unsigned char>(c) < 0x20) return {};
+    }
+    return path;
+}
+
+CcShader shader_of(std::string_view name) {
+    if (name == "RLSkin" || name == "RLHead") return CcShader::skin;
+    if (name == "RLEye") return CcShader::eye;
+    if (name.starts_with("RLEyeOcclusion")) return CcShader::eye_occlusion;
+    if (name.starts_with("RLEyeTearline") || name.starts_with("RLTearline")) return CcShader::tearline;
+    if (name.starts_with("RLTeethGum")) return CcShader::teeth;
+    if (name == "RLTongue") return CcShader::tongue;
+    if (name == "RLHair") return CcShader::hair;
+    return CcShader::plain;
+}
+
+CcMaterial read_material(const Json& m) {
+    CcMaterial out;
+    if (const Json* two = member(m, "Two Side"); two != nullptr && two->is_boolean()) out.two_sided = two->get<bool>();
+    if (const Json* textures = member(m, "Textures")) {
+        out.base_color = inside(member(*textures, "Base Color"));
+        out.normal = inside(member(*textures, "Normal"));
+        out.roughness = inside(member(*textures, "Roughness"));
+        out.metallic = inside(member(*textures, "Metallic"));
+        out.occlusion = inside(member(*textures, "AO"));
+        out.opacity = inside(member(*textures, "Opacity"));
+    }
+    if (const Json* custom = member(m, "Custom Shader")) {
+        if (const Json* name = member(*custom, "Shader Name"); name != nullptr && name->is_string()) {
+            out.shader_name = name->get<std::string>();
+            out.shader = shader_of(out.shader_name);
+        }
+        if (const Json* images = member(*custom, "Image")) {
+            out.micro_normal = inside(member(*images, "MicroNormal"));
+        }
+        if (const Json* variables = member(*custom, "Variable"); variables != nullptr && variables->is_object()) {
+            for (auto it = variables->begin(); it != variables->end() && out.numbers.size() < 512; ++it) {
+                if (!it->is_number()) continue;
+                const double value = it->get<double>();
+                if (std::isfinite(value)) out.numbers.emplace(it.key(), value);
+            }
+        }
+    }
+    if (const Json* scatter = member(m, "Subsurface Scatter")) {
+        if (const Json* radius = member(*scatter, "Radius"); radius != nullptr && radius->is_number()) {
+            const double value = radius->get<double>();
+            if (std::isfinite(value)) out.scatter_radius = value;
+        }
+    }
+    return out;
+}
+
+} // namespace
+
+double CcMaterial::number(std::string_view name, double otherwise) const {
+    const auto at = numbers.find(name);
+    return at == numbers.end() ? otherwise : at->second;
+}
+
+std::optional<CcCharacter> read_cc_character(std::string_view text, std::string& error) {
+    const Json root = Json::parse(text.begin(), text.end(), nullptr, false);
+    if (root.is_discarded() || !root.is_object()) {
+        error = "not JSON";
+        return std::nullopt;
+    }
+    CcCharacter out;
+    bool found = false;
+    // {"<name>": {"Object": {"<name>": {"Generation": .., "Meshes": {"<mesh>": {"Materials": {"<material>": ..}}}}}}}
+    for (auto top = root.begin(); top != root.end(); ++top) {
+        const Json* objects = member(*top, "Object");
+        if (objects == nullptr || !objects->is_object()) continue;
+        for (auto object = objects->begin(); object != objects->end(); ++object) {
+            const Json* meshes = member(*object, "Meshes");
+            if (meshes == nullptr || !meshes->is_object()) continue;
+            found = true;
+            if (out.generation.empty()) {
+                if (const Json* generation = member(*object, "Generation"); generation != nullptr && generation->is_string()) {
+                    out.generation = generation->get<std::string>();
+                }
+            }
+            for (auto mesh = meshes->begin(); mesh != meshes->end(); ++mesh) {
+                const Json* materials = member(*mesh, "Materials");
+                if (materials == nullptr || !materials->is_object()) continue;
+                for (auto material = materials->begin(); material != materials->end(); ++material) {
+                    if (!material->is_object() || out.materials.size() >= k_max_cc_materials) continue;
+                    out.materials.emplace(material.key(), read_material(*material)); // (the first of a name is kept)
+                }
+            }
+        }
+    }
+    if (!found) {
+        error = "not a Character Creator export's JSON (no \"Object\" with \"Meshes\")";
+        return std::nullopt;
+    }
+    return out;
+}
+
+std::optional<CcCharacter> read_cc_character_beside(const std::filesystem::path& fbx, std::string& error) {
+    error.clear();
+    std::filesystem::path json = fbx;
+    json.replace_extension(".json");
+    std::error_code ec;
+    if (!std::filesystem::is_regular_file(json, ec)) return std::nullopt;
+    const auto size = std::filesystem::file_size(json, ec);
+    if (ec || size > k_max_cc_json_bytes) {
+        error = "the JSON beside it is over 16 MiB: not read";
+        return std::nullopt;
+    }
+    std::ifstream in(json, std::ios::binary);
+    std::string text(static_cast<usize>(size), '\0');
+    if (!in || (size > 0 && !in.read(text.data(), static_cast<std::streamsize>(size)))) {
+        error = "the JSON beside it could not be read";
+        return std::nullopt;
+    }
+    std::string why;
+    auto read = read_cc_character(text, why);
+    if (!read) error = "the JSON beside it is " + why;
+    return read;
+}
+
+std::vector<std::string> cc_image_names(const CcCharacter& character) {
+    std::vector<std::string> names;
+    for (const auto& [name, m] : character.materials) {
+        for (const std::string* image : {&m.base_color, &m.normal, &m.roughness, &m.metallic, &m.occlusion, &m.opacity, &m.micro_normal}) {
+            if (!image->empty() && std::find(names.begin(), names.end(), *image) == names.end()) names.push_back(*image);
+        }
+    }
+    return names;
+}
+
+bool cc_is_cornea(std::string_view name) {
+    return name.find("Cornea") != std::string_view::npos;
+}
+
+std::string cc_eyeball_of(std::string_view cornea) {
+    std::string out(cornea);
+    const usize at = out.find("Cornea");
+    if (at != std::string::npos) out.replace(at, 6, "Eye");
+    return out;
+}
+
+CcPart apply_cc_material(const CcMaterial& cc, std::string_view name, const std::string& folder, bool cornea_drawn,
+                         bool hair_named, world::Material& material, std::vector<std::string>& warnings) {
+    CcPart part;
+    const auto file = [&](const std::string& named) -> std::string {
+        if (named.empty()) return {};
+        const std::string path = MeshLibrary::normalize(folder.empty() ? named : folder + "/" + named);
+        std::error_code ec;
+        if (path.size() > world::k_max_mesh_path_bytes || !std::filesystem::is_regular_file(from_utf8(path), ec)) {
+            warnings.push_back("the image " + path + " the character's JSON names for \"" + std::string(name) +
+                               "\" is missing; that map was left out");
+            return {};
+        }
+        return path;
+    };
+    world::MaterialMaps& maps = material.maps;
+    if (maps.base_color.empty()) {
+        maps.base_color = file(cc.base_color);
+        if (!maps.base_color.empty()) material.base_color = {1.0f, 1.0f, 1.0f}; // (the map is the colour)
+    }
+    if (maps.normal.empty()) maps.normal = file(cc.normal);
+    if (maps.occlusion.empty()) maps.occlusion = file(cc.occlusion);
+    if (maps.roughness_metal.empty()) {
+        if (maps.roughness.empty()) maps.roughness = file(cc.roughness);
+        if (maps.metallic.empty()) maps.metallic = file(cc.metallic);
+        // (As painted: the FBX's own values are a Phong material's, not these maps' scale.)
+        if (!maps.roughness.empty()) material.roughness = 1.0f;
+        material.metallic = maps.metallic.empty() ? 0.0f : 1.0f;
+    }
+    if (maps.opacity.empty() && !maps.base_color.empty() && !cc.opacity.empty() && cc.opacity != cc.base_color) {
+        maps.opacity = file(cc.opacity);
+    }
+    const bool cut = !maps.opacity.empty() || (material.alpha_cutoff > 0.0f && !maps.base_color.empty());
+    const auto cut_out = [&] {
+        part.cut_out = true;
+        if (material.alpha_cutoff <= 0.0f) material.alpha_cutoff = 0.4f;
+    };
+    const auto solid = [&] {
+        material.alpha_cutoff = 0.0f;
+        material.glass = false;
+        material.hair_cards.reset();
+    };
+    const auto unit = [](double v, float lo, float hi) { return std::clamp(static_cast<float>(v), lo, hi); };
+    switch (cc.shader) {
+    case CcShader::skin: {
+        solid();
+        world::SkinLook skin;
+        skin.detail_normal = file(cc.micro_normal);
+        skin.detail_tiling = unit(cc.number("MicroNormal Tiling", cc.number("Micro Normal Tiling", 20.0)), 1.0f, 256.0f);
+        if (cc.scatter_radius) skin.scatter = unit(*cc.scatter_radius * 0.01, 0.0005f, 0.1f); // (centimetres)
+        material.metallic = 0.0f;
+        material.eye.reset();
+        material.skin = skin;
+        break;
+    }
+    case CcShader::eye: {
+        const bool cornea = cc_is_cornea(name);
+        if (cornea ? maps.base_color.empty() : cornea_drawn) {
+            part.hidden = true;
+            break;
+        }
+        solid();
+        world::EyeLook eye;
+        eye.painted = !maps.base_color.empty();
+        eye.iris_radius = unit(cc.number("Iris UV Radius", 0.15), 0.02f, 0.5f);
+        eye.limbal_darkness = unit(cc.number("Limbus Dark Scale", 6.5) / 10.0, 0.0f, 1.0f);
+        // (A cornea's mesh bulges over the iris itself: the look's own bulge only a little on top.)
+        if (cornea) eye.bulge = 0.1f;
+        maps.opacity.clear();
+        material.metallic = 0.0f;
+        material.skin.reset();
+        material.eye = eye;
+        break;
+    }
+    case CcShader::eye_occlusion:
+    case CcShader::tearline: part.hidden = true; break;
+    case CcShader::teeth:
+        solid();
+        material.metallic = 0.0f;
+        if (maps.roughness.empty() && maps.roughness_metal.empty()) material.roughness = 0.25f; // (wet enamel)
+        break;
+    case CcShader::tongue: {
+        solid();
+        world::SkinLook flesh;
+        flesh.scatter = 0.008f;
+        flesh.strength = 0.6f;
+        flesh.detail_normal = file(cc.micro_normal);
+        flesh.detail_tiling = unit(cc.number("MicroNormal Tiling", 4.0), 1.0f, 256.0f);
+        material.metallic = 0.0f;
+        if (maps.roughness.empty() && maps.roughness_metal.empty()) material.roughness = 0.3f;
+        material.skin = flesh;
+        break;
+    }
+    case CcShader::hair:
+        if (!maps.base_color.empty()) {
+            cut_out();
+            material.hair_cards = world::HairCardLook{};
+            material.two_sided = true;
+            material.metallic = 0.0f;
+        }
+        break;
+    case CcShader::plain:
+        if (cut) {
+            cut_out();
+            material.two_sided = material.two_sided || cc.two_sided;
+            if (hair_named) {
+                material.hair_cards = world::HairCardLook{};
+                material.two_sided = true;
+                material.metallic = 0.0f;
+            }
+        }
+        break;
+    }
+    return part;
+}
+
+} // namespace giant::editor

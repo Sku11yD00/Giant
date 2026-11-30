@@ -309,8 +309,8 @@ GIANT_TEST("fbx: a second mesh bound in another pose is set on the one skeleton 
                        {1.5f, 1.5f, 0}, 1e-4f));
 }
 
-GIANT_TEST("fbx: what a material gives that is not read is said: an opacity map of its own, a second uv set") {
-    // An opacity map in a file that is not the colour map's: the part is see-through, and warned of.
+GIANT_TEST("fbx: an opacity map of its own is handed on beside the colour map; a second uv set is said to be left out") {
+    // An opacity map in a file that is not the colour map's: the part is blended, the map named.
     std::string text = fbx_with(skinned_strip_fbx(), "\tAnimationStack: 600,",
                                 "\tTexture: 502, \"Texture::Holes\", \"\" {\n\t\tType: \"TextureVideoClip\"\n\t\tVersion: 202\n"
                                 "\t\tFileName: \"C:\\Art\\Hero\\textures\\holes.png\"\n\t\tRelativeFilename: \"textures\\holes.png\"\n\t}\n"
@@ -320,10 +320,12 @@ GIANT_TEST("fbx: what a material gives that is not read is said: an opacity map 
     if (!r.ok()) std::fprintf(stderr, "    %s\n", r.error.c_str());
     GIANT_CHECK(r.ok() && r.materials.size() == 1);
     if (!r.ok() || r.materials.size() != 1) return;
-    GIANT_CHECK(r.materials[0].blended && warned(r, "opacity map"));
-    // The plain file: solid, nothing said of opacity or of uv sets.
+    GIANT_CHECK(r.materials[0].blended && r.materials[0].opacity_image.path == "textures/holes.png");
+    GIANT_CHECK(r.materials[0].roughness_image.empty() && r.materials[0].metallic_image.empty());
+    // The plain file: solid, no opacity map, nothing said of uv sets.
     r = import_fbx_memory(bytes_of(skinned_strip_fbx()));
-    GIANT_CHECK(r.ok() && r.materials.size() == 1 && !r.materials[0].blended && !warned(r, "opacity map") && !warned(r, "texture coordinates"));
+    GIANT_CHECK(r.ok() && r.materials.size() == 1 && !r.materials[0].blended && r.materials[0].opacity_image.empty() &&
+                !warned(r, "texture coordinates"));
 
     // A second uv set: the first is read.
     text = fbx_with(skinned_strip_fbx(), "\t\tLayerElementMaterial: 0 {",

@@ -724,7 +724,7 @@ GIANT_TEST("world: an entity's looks for the parts of its mesh save and load, on
         GIANT_CHECK(error.has_value() && contains(error->message, expected));
         if (error.has_value() && !contains(error->message, expected)) std::fprintf(stderr, "    %s\n", error->message.c_str());
     };
-    refused(R"({"eyes": {}})", "parts must be a list of at most 16 parts' looks");
+    refused(R"({"eyes": {}})", "parts must be a list of at most 32 parts' looks");
     refused(R"([{"material": {}}])", "name is missing");
     refused(R"([{"name": "a"}])", "material is missing");
     refused(R"([{"name": "a", "material": {}}, {"name": "a", "material": {}}])", "parts names \"a\" twice");
@@ -732,8 +732,8 @@ GIANT_TEST("world: an entity's looks for the parts of its mesh save and load, on
     refused(R"([{"name": "a", "material": {}, "more": 1}])", "more is not a known key");
     refused(R"([{"name": "a", "material": {"skin": {}, "eye": {}}}])", "skin or an eye, not both");
     std::string many = "[";
-    for (int i = 0; i < 17; ++i) many += std::string(i ? "," : "") + R"({"name": "p)" + std::to_string(i) + R"(", "material": {}})";
-    refused(many + "]", "parts must be a list of at most 16 parts' looks");
+    for (int i = 0; i < 33; ++i) many += std::string(i ? "," : "") + R"({"name": "p)" + std::to_string(i) + R"(", "material": {}})";
+    refused(many + "]", "parts must be a list of at most 32 parts' looks");
 }
 
 GIANT_TEST("world: kits and decals save and load") {

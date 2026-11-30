@@ -215,6 +215,7 @@ Json mesh_json(const MeshLibrary::Mesh& m) {
               {"uvs", m.has_uvs},
               {"materials", m.file_materials},
               {"warnings", m.warnings}};
+    if (!m.character_creator.empty()) j["character_creator"] = m.character_creator;
     if (!m.parts.empty()) {
         Json parts = Json::array();
         for (const MeshLibrary::Part& part : m.parts) {
@@ -223,6 +224,8 @@ Json mesh_json(const MeshLibrary::Mesh& m) {
             if (part.cut_out) p["cut_out"] = true; // cut out by its colour map's alpha, as the file says
             if (part.hidden) p["hidden"] = true;   // a clear shell: not drawn unless given a look
             if (part.material && part.material->glass) p["glass"] = true; // a clear shell named as glass
+            if (part.material && part.material->skin) p["skin"] = true;   // a Character Creator character's skin
+            if (part.material && part.material->eye) p["eye"] = true;     // and its eye
             parts.push_back(std::move(p));
         }
         j["parts"] = std::move(parts);
