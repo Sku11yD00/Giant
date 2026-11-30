@@ -572,7 +572,12 @@ an offline cooker can use it without a device.
   the old ones standing in meanwhile: "Sun shadows", part L1b.)
 - **Textures from files (photoreal part 3a-3c).** `world::Material::maps`
   names image files (base colour, normal, glTF metallic-roughness, glTF
-  occlusion; `normal_green_down` for DirectX normal maps), saved under
+  occlusion; `normal_green_down` for DirectX normal maps; and, as FBX
+  exporters and Character Creator write them, a grey `roughness` and a
+  grey `metallic` image of one each, cooked into the one texture where
+  there is no packed image (the metalness image read at the roughness
+  one's texels when their sizes differ), and a grey `opacity` image that
+  becomes the colour map's alpha: no texture more on the GPU), saved under
   `"material": {"maps": ...}` on entities, kit pieces and scatter items,
   only when set. The editor's `TextureLibrary` cooks each (file, slot) the
   first time a drawn material asks for it, at most two at once (one a
@@ -603,7 +608,7 @@ an offline cooker can use it without a device.
   Triangles drawn with no material count for the default one. A mesh is
   one material in the renderer (its raster pipeline, shadows, cut-outs
   and wind go by the instance's material), so a file that uses two to
-  sixteen materials is drawn in **parts**: the importer keeps each
+  thirty-two materials is drawn in **parts**: the importer keeps each
   triangle's material (`ImportResult::triangle_materials`),
   `geometry::part_of` takes one material's triangles out as a mesh of
   its own (a skinned one with its weights and every morph target by
@@ -650,7 +655,7 @@ an offline cooker can use it without a device.
   draw the whole mesh with one look (a scattered piece that took the
   first part's maps from the file draws them only where the whole look
   keeps them), as does a file with more than
-  sixteen materials: for those `MeshLibrary` keeps the one with the
+  thirty-two materials: for those `MeshLibrary` keeps the one with the
   most triangles as the file's look (none if the default has more), with
   its maps only when it covers at least three quarters of the triangles. Images inside the file are named
   `"<mesh path>#image<N>"` and never copied out: texture workers read
@@ -2372,7 +2377,12 @@ conversion does:
   the file's relative name, else its own name beside the FBX, in
   `textures` or in `<file>.fbm`; never a path outside the folder). Opacity
   marks the material blended (cut out by its colour map's alpha, as glTF
-  ones are).
+  ones are, or by an opacity map that is a file of its own). FBX keeps
+  roughness, metalness and opacity as an image each, where glTF packs
+  them: a physically based material's are handed on beside the glTF
+  (`ImportedMaterial::roughness_image`, `metallic_image`,
+  `opacity_image`) and cooked together by the editor
+  (`MaterialMaps::roughness`, `metallic`, `opacity`: "Textures from files").
 A one-off check while it was built (not a test in the repo: the files are
 ufbx's own samples) set posed imports against the reference meshes ufbx
 ships for files from Blender, Maya and 3ds Max (skinned, with pivots and Z
@@ -2380,10 +2390,10 @@ up): within a tenth of a millimetre at the keys. Where a mesh's clusters
 do not agree on where it was bound (meshes bound in different poses to one
 skeleton), each vertex is placed by its own bones' binds, weighted. Not
 read yet, and warned of: a map that is not a file in the FBX's folder
-(images kept inside the FBX too), roughness and metalness maps (FBX keeps
-them as two images, the engine reads glTF's packed one), an opacity map
-that is a file of its own, in-between blend shapes, a second uv set.
-Cameras and lights are not read, without a word. A character keeps 256
+(images kept inside the FBX too), a Phong material's shininess map (it
+runs the other way from roughness), in-between blend shapes, a second uv
+set.
+Cameras and lights are not read, without a word. A character keeps 512
 morph targets, as from glTF: weight curves of shapes past them are
 dropped, counted in one warning. Blend shapes of a file with no skin are
 skipped, as glTF's are. Cost: a load-time step only (nothing at run time).
@@ -2394,6 +2404,84 @@ runs it holds ufbx's scene, then the .glb, then the glTF read, one after
 the other (each freed before the next grows), so its peak is the largest
 of them beside what is already made, not their sum (not measured on a
 full Character Creator export yet).
+
+**Character Creator characters** (`editor/src/cc_character.h`). Reallusion
+Character Creator's FBX export writes `<name>.fbx`, `<name>.json` and a
+`textures` folder. The FBX carries a colour and a normal map a material;
+the JSON says the rest: each material's roughness, metalness, occlusion
+and opacity images, which of Character Creator's shaders draws it, and
+that shader's numbers. An FBX with such a JSON beside it is imported as
+any FBX, then each part takes from the JSON (`list_meshes`:
+`character_creator`, and `skin`, `eye`, `hair_cards`, `hidden` on its
+parts):
+- the maps the FBX did not give (files in the folder only; a path that
+  leaves it is passed over), drawn as painted (roughness 1 with a
+  roughness map, metallic 1 with a metalness map);
+- skin (`RLSkin`, `RLHead`: head, body, arms, legs, nails; a material
+  named `Std_Skin_...` or `Ga_Skin_...` too): the engine's skin look, its
+  fine normal map the JSON's "MicroNormal" at "MicroNormal Tiling", its
+  scatter the JSON's radius (read as centimetres). `RLSSS`: the same at
+  half strength;
+- eyes (`RLEye`): the engine's eye look with the painted iris, at the
+  share of the image Character Creator paints it to (0.147 of the JSON's
+  "Sclera UV Radius"). The cornea's mesh is drawn as the eye when it has
+  a colour map, and the eyeball under it is then no part at all; else
+  the eyeball is the eye and the cornea no part. The lids' shade and the
+  tear line (`RLEyeOcclusion`, `RLEyeTearline`: blended shells) are no
+  parts either: the eye look's own shade stands in. What is no part is
+  not built, posed or counted;
+- teeth (`RLTeethGum`): non-metal, dimmed by the JSON's "Teeth
+  Brightness" as its shader dims them, as rough as its "Front Roughness";
+  the tongue (`RLTongue`): flesh, a skin look with less scatter;
+- hair (`RLHair`), and lashes, brows and a hairstyle's scalp and base
+  layers by their names or the JSON's "Node Type" (Hair, Eyelash, Brow,
+  Beard): hair on cards, cut out by the opacity image at a low cutoff
+  (0.3, the plain layers 0.2: they are painted to be blended, and
+  nothing is), from both sides.
+The character's own look, its first part, is its skin with the most
+triangles, never hair, so an entity given the file is skin where the
+file's is (`take_file_look`). An entity's own `parts` still override any
+of it. A character has more materials than the 16 parts a mesh drew, so
+a mesh now draws up to 32 parts (`MeshLibrary::k_max_parts`,
+`world::k_max_entity_parts`). A game's package takes the JSON and the
+images it names along.
+
+What it is built on: the JSON's key names and shader names as the public
+Blender importer for these exports reads them (read for the format's
+facts; none of its code is here), and one real Character Creator 5
+export run through the import (26 materials: 20 parts, 99 joints, 489
+blend shapes, about 2 s), without its `textures` folder, so the maps
+kept there (roughness, occlusion, the skin's fine normal) and how it
+looks drawn are not yet checked; whether its normal maps are green-up
+(taken so) and the radius's unit are not checked either. An export
+copied without that folder says so once: the first three missing images
+are named and the rest counted. A face of this kind has near 500 blend
+shapes, so a mesh keeps up to 512 morph targets
+(`geometry::k_max_morph_targets`, 256 before; the skinning pass reads a
+vertex's moves only, so the cost is by what moves a vertex, not by the
+count). Not read yet: each
+map's "Strength", the materials' "Diffuse Color", the sclera's own image
+and brightness, the masks that vary roughness and scatter over the face,
+the cavity and specular masks, the teeth and tongue's gradient occlusion
+and masks, hair's root, ID and flow maps (the hair look's own strands
+stand in), the dye and tint numbers, and the expression wrinkle maps (their own
+piece).
+Two meshes of one character that share a material's name draw alike (the
+JSON is read by material name).
+
+Cost. At import, one small JSON read. At run time the looks are the
+engine's existing skin, eye and hair passes and the separate images cook
+to the textures a packed one would, so no pass or texture slot is new.
+What a character does cost is its parts: each is a draw of its own and,
+animated, a posed copy of its own (its joints and morph weights set each
+frame), about 12 to 25 for a clothed character. That is fine for the
+few characters near the camera and too much for a crowd, which should
+stay on the far figures; sharing one pose between a character's parts
+is the piece that would lift it. A character's maps, around a dozen
+materials of three or four images each, are near 0.25 GiB cooked at
+2,048 texels a side and four times that at 4,096 (the streaming budget
+is 1 GiB): export characters at 2,048 unless one fills the screen. None
+of this is measured on a mainstream card yet.
 
 Drawing them (`render`). A skinned mesh is built by
 `geometry::build_skinned_clusters`: its original triangles alone, one

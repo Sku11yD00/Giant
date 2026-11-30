@@ -18,16 +18,26 @@ constexpr usize k_max_mesh_path_bytes = 1024;
 // roughness_metal is a glTF metallic-roughness image (roughness in G,
 // metallic in B) multiplying roughness and metallic, filtered with the
 // normal map's detail; occlusion is a glTF occlusion image (R), dimming
-// ambient and reflected light. Drawn on built-in shapes and on meshes whose
-// file has uvs; others draw the plain values.
+// ambient and reflected light. `roughness` and `metallic` are grey images
+// of one each (as FBX exporters and Character Creator write them),
+// multiplying as roughness_metal's two channels do and cooked into one
+// texture with them: read only where there is no roughness_metal.
+// `opacity` is a grey image (white: there) that becomes the colour map's
+// alpha (times its own), for cut-outs whose file keeps it apart: read only
+// with a base_color map. The ground's layers have none of the three. Drawn on built-in shapes and on meshes
+// whose file has uvs; others draw the plain values.
 struct MaterialMaps {
     std::string base_color;
     std::string normal;
     std::string roughness_metal;
     std::string occlusion;
+    std::string roughness;
+    std::string metallic;
+    std::string opacity;
     bool normal_green_down = false;
     bool empty() const {
-        return base_color.empty() && normal.empty() && roughness_metal.empty() && occlusion.empty();
+        return base_color.empty() && normal.empty() && roughness_metal.empty() && occlusion.empty() && roughness.empty() &&
+               metallic.empty() && opacity.empty();
     }
     bool operator==(const MaterialMaps&) const = default;
 };

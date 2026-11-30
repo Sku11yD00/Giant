@@ -215,6 +215,7 @@ Json mesh_json(const MeshLibrary::Mesh& m) {
               {"uvs", m.has_uvs},
               {"materials", m.file_materials},
               {"warnings", m.warnings}};
+    if (!m.character_creator.empty()) j["character_creator"] = m.character_creator;
     if (!m.parts.empty()) {
         Json parts = Json::array();
         for (const MeshLibrary::Part& part : m.parts) {
@@ -223,6 +224,8 @@ Json mesh_json(const MeshLibrary::Mesh& m) {
             if (part.cut_out) p["cut_out"] = true; // cut out by its colour map's alpha, as the file says
             if (part.hidden) p["hidden"] = true;   // a clear shell: not drawn unless given a look
             if (part.material && part.material->glass) p["glass"] = true; // a clear shell named as glass
+            if (part.material && part.material->skin) p["skin"] = true;   // a Character Creator character's skin
+            if (part.material && part.material->eye) p["eye"] = true;     // and its eye
             parts.push_back(std::move(p));
         }
         j["parts"] = std::move(parts);
@@ -549,7 +552,7 @@ Json entity_properties() {
               {"eye", eye_schema()},
               {"hair_cards", hair_cards_schema()}}}}},
           {"description",
-           "Looks of its own for the parts of a mesh drawn in parts (a file using 2 to 16 materials; "
+           "Looks of its own for the parts of a mesh drawn in parts (a file using 2 to 32 materials; "
            "import_mesh and list_meshes name the parts, each a material of the file), by part name: "
            "{\"eyes\": {\"eye\": {}}, \"hair\": {\"hair_cards\": {}, \"two_sided\": true, \"alpha_cutoff\": 0.5}}. The first "
            "part (most triangles) is the entity's own look, set by the entity's fields, not here. A part "
@@ -2119,7 +2122,7 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
          "changes). Large files take a few seconds. Returns the file's own look too (material: "
          "the material with the most triangles: its values and maps; images inside the file named "
          "\"file.glb#image2\"), which entities given this mesh take, under any base_color, roughness, metallic, "
-         "emissive or maps given with it. A file using 2 to 16 materials is drawn in parts (parts: each "
+         "emissive or maps given with it. A file using 2 to 32 materials is drawn in parts (parts: each "
          "material's name and triangles, most first): the first part takes the entity's look, the others "
          "the file's own looks under the entity's sway, flutter, sides and cut-out (or a look the entity gives "
          "it by name: parts on create_entity and set_entity). A character's hairstyle comes in as hair cards by "

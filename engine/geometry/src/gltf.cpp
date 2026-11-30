@@ -279,7 +279,7 @@ public:
                     m_morph_slots.emplace(name, slot);
                     target.morphs->emplace_back().name = std::move(name);
                 } else {
-                    warn_once(m_warned_morph_count, "morph targets past the 256th were skipped");
+                    warn_once(m_warned_morph_count, "morph targets past the 512th were skipped");
                     m_morph_slot.push_back(-1);
                     continue;
                 }

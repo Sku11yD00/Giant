@@ -526,7 +526,7 @@ GIANT_TEST("scene cells: a placed kit with a piece in parts moves in place, each
     GIANT_CHECK(now[0].mesh == loaded.mesh->parts[0].id && now[1].mesh == loaded.mesh->parts[1].id);
 }
 
-GIANT_TEST("mesh parts: triangles with no material are a part of their own; more than sixteen materials draw whole") {
+GIANT_TEST("mesh parts: triangles with no material are a part of their own; more than thirty-two materials draw whole") {
     Cells c;
     if (c.renderer == nullptr) return;
     const std::filesystem::path dir = std::filesystem::temp_directory_path() / "giant_scene_cells_tests";
@@ -562,7 +562,7 @@ GIANT_TEST("mesh parts: triangles with no material are a part of their own; more
     GIANT_CHECK(c.frame.materials[now[0].material].base_color == Vec3(0.0f, 0.0f, 1.0f) &&
                 c.frame.materials[now[1].material].base_color == Vec3(1.0f, 1.0f, 1.0f));
 
-    // One triangle a material: sixteen is still in parts, seventeen is drawn whole (and says so).
+    // One triangle a material: thirty-two are still in parts, thirty-three are drawn whole (and says so).
     // (`names`: the materials', one each; a null one has no name.)
     const auto many_named = [&](const std::string& file, const std::vector<const char*>& names) {
         const u32 materials = static_cast<u32>(names.size());
@@ -596,8 +596,8 @@ GIANT_TEST("mesh parts: triangles with no material are a part of their own; more
         for (const std::string& name : made) names.push_back(name.c_str());
         return many_named("many" + std::to_string(materials), names);
     };
-    const MeshLibrary::Loaded sixteen = many(16);
-    GIANT_CHECK(sixteen.mesh != nullptr && sixteen.mesh->parts.size() == 16 && sixteen.mesh->file_materials == 16);
+    const MeshLibrary::Loaded most = many(32);
+    GIANT_CHECK(most.mesh != nullptr && most.mesh->parts.size() == 32 && most.mesh->file_materials == 32);
     // Materials with no names: every part still has a name of its own.
     const MeshLibrary::Loaded unnamed = many_named("unnamed", {nullptr, nullptr, nullptr});
     GIANT_CHECK(unnamed.mesh != nullptr && unnamed.mesh->parts.size() == 3);
@@ -612,21 +612,21 @@ GIANT_TEST("mesh parts: triangles with no material are a part of their own; more
         GIANT_CHECK(alike.mesh->parts[0].name == "a" && alike.mesh->parts[1].name == "a (3)" &&
                     alike.mesh->parts[2].name == "a (2)" && alike.mesh->parts[3].name == "a (4)");
     }
-    const MeshLibrary::Loaded seventeen = many(17);
-    GIANT_CHECK(seventeen.mesh != nullptr && seventeen.mesh->parts.empty() && seventeen.mesh->file_materials == 17 &&
-                seventeen.mesh->material && seventeen.mesh->whole_material == seventeen.mesh->material);
-    if (seventeen.mesh == nullptr) return;
+    const MeshLibrary::Loaded over = many(33);
+    GIANT_CHECK(over.mesh != nullptr && over.mesh->parts.empty() && over.mesh->file_materials == 33 &&
+                over.mesh->material && over.mesh->whole_material == over.mesh->material);
+    if (over.mesh == nullptr) return;
     bool told = false;
-    for (const std::string& w : seventeen.mesh->warnings) told = told || w.find("too many to draw each as a part") != std::string::npos;
+    for (const std::string& w : over.mesh->warnings) told = told || w.find("too many to draw each as a part") != std::string::npos;
     GIANT_CHECK(told);
     world::Entity whole;
     whole.shape = world::Shape::mesh;
-    whole.mesh = seventeen.mesh->path;
+    whole.mesh = over.mesh->path;
     whole.transform.position = {5.0, 0.0, 0.0};
     c.scene.add(whole);
     c.build();
     now = c.live();
-    GIANT_CHECK(now.size() == 3 && now[2].mesh == seventeen.mesh->id);
+    GIANT_CHECK(now.size() == 3 && now[2].mesh == over.mesh->id);
 }
 
 GIANT_TEST("mesh parts: a file whose materials are woven through each other is warned of") {

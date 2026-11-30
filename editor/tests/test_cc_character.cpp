@@ -1,0 +1,389 @@
+#include "../src/cc_character.h"
+
+#include "../src/material_maps.h"
+#include "../src/mesh_library.h"
+#include "fbx_test_files.h"
+#include "giant_test.h"
+
+#include <algorithm>
+#include <filesystem>
+#include <fstream>
+#include <string>
+#include <utility>
+#include <vector>
+
+using namespace giant;
+using namespace giant::editor;
+
+namespace {
+
+// A Character Creator export's JSON, as far as the import reads it.
+const char* k_json = R"({
+  "Hero": {
+    "Version": "1.10",
+    "Object": {
+      "Hero": {
+        "Generation": "G3Plus",
+        "Meshes": {
+          "CC_Base_Body": {
+            "Materials": {
+              "Std_Skin_Body": {
+                "Material Type": "Pbr", "Two Side": false,
+                "Textures": {
+                  "Base Color": {"Texture Path": "textures/body_Diffuse.png", "Strength": 100},
+                  "Normal": {"Texture Path": "textures\\body_Normal.png"},
+                  "Roughness": {"Texture Path": "textures/body_Roughness.png"},
+                  "Metallic": {"Texture Path": "textures/body_Metallic.png"},
+                  "AO": {"Texture Path": "textures/body_AO.png"}
+                },
+                "Custom Shader": {
+                  "Shader Name": "RLSkin",
+                  "Image": {"MicroNormal": {"Texture Path": "textures/pores.png"}},
+                  "Variable": {"MicroNormal Tiling": 25, "Skin Color": [255, 200, 180], "Odd": "text"}
+                },
+                "Subsurface Scatter": {"Falloff": [255, 94, 66], "Radius": 1.5}
+              },
+              "Std_Nails": {"Custom Shader": {"Shader Name": "RLSkin"}}
+            }
+          },
+          "CC_Base_Eye": {
+            "Materials": {
+              "Std_Eye_L": {"Textures": {"Base Color": {"Texture Path": "textures/eye.png"}},
+                            "Custom Shader": {"Shader Name": "RLEye", "Variable": {"Iris UV Radius": 0.16}}},
+              "Std_Cornea_L": {"Textures": {"Base Color": {"Texture Path": "textures/eye.png"}},
+                               "Custom Shader": {"Shader Name": "RLEye", "Variable": {"Iris UV Radius": 0.16, "Limbus Dark Scale": 8}}},
+              "Std_Skin_Body": {"Custom Shader": {"Shader Name": "RLHair"}}
+            }
+          },
+          "CC_Base_EyeOcclusion": {"Materials": {"Std_Eye_Occlusion_L": {"Custom Shader": {"Shader Name": "RLEyeOcclusion_Plus"}}}},
+          "CC_Base_Tearline": {"Materials": {"Std_Tearline_L": {"Custom Shader": {"Shader Name": "RLEyeTearline"}}}},
+          "CC_Base_Teeth": {"Materials": {"Std_Upper_Teeth": {"Custom Shader": {"Shader Name": "RLTeethGum"}}}},
+          "CC_Base_Tongue": {"Materials": {"Std_Tongue": {"Custom Shader": {"Shader Name": "RLTongue"}}}},
+          "Hair": {"Materials": {
+            "Hair_Transparency": {"Two Side": true,
+              "Textures": {"Base Color": {"Texture Path": "textures/hair.png"}, "Opacity": {"Texture Path": "textures/hair_Opacity.png"}},
+              "Custom Shader": {"Shader Name": "RLHair"}},
+            "Scalp_Base": {"Material Type": "Tra", "Node Type": "Hair"},
+            "Std_Eyelash": {"Material Type": "Tra",
+              "Textures": {"Base Color": {"Texture Path": "textures/lash.png"}, "Opacity": {"Texture Path": "textures/lash_Opacity.png"}}},
+            "Shirt": {"Material Type": "Pbr",
+              "Textures": {"Base Color": {"Texture Path": "C:/Elsewhere/shirt.png"}, "Normal": {"Texture Path": "../up/shirt_n.png"},
+                           "Roughness": {"Texture Path": "/abs/rough.png"}, "AO": {"Texture Path": 7}}}
+          }}
+        }
+      }
+    }
+  }
+})";
+
+bool warned(const std::vector<std::string>& warnings, const char* part) {
+    return std::any_of(warnings.begin(), warnings.end(), [part](const std::string& w) { return w.find(part) != std::string::npos; });
+}
+
+struct Folder {
+    std::filesystem::path dir;
+    std::string name; // as a mesh's path names it
+    explicit Folder(const char* leaf) : dir(std::filesystem::temp_directory_path() / leaf), name(dir.generic_string()) {
+        std::error_code ec;
+        std::filesystem::remove_all(dir, ec);
+        std::filesystem::create_directories(dir / "textures");
+    }
+    ~Folder() {
+        std::error_code ec;
+        std::filesystem::remove_all(dir, ec);
+    }
+    void put(const char* file) const { std::ofstream(dir / "textures" / file, std::ios::binary) << "png"; }
+    std::string at(const char* file) const { return MeshLibrary::normalize(name + "/textures/" + file); }
+};
+
+} // namespace
+
+GIANT_TEST("character creator: the export's JSON is read by material: its maps, its shader and the shader's numbers") {
+    std::string error;
+    const std::optional<CcCharacter> cc = read_cc_character(k_json, error);
+    GIANT_CHECK(cc.has_value() && error.empty());
+    if (!cc) return;
+    GIANT_CHECK(cc->generation == "G3Plus" && cc->materials.size() == 12);
+    const auto body = cc->materials.find("Std_Skin_Body");
+    GIANT_CHECK(body != cc->materials.end());
+    if (body == cc->materials.end()) return;
+    const CcMaterial& skin = body->second; // (the first of the name: the body's, not the eye mesh's)
+    GIANT_CHECK(skin.shader == CcShader::skin && skin.shader_name == "RLSkin" && !skin.two_sided);
+    GIANT_CHECK(skin.base_color == "textures/body_Diffuse.png" && skin.normal == "textures/body_Normal.png");
+    GIANT_CHECK(skin.roughness == "textures/body_Roughness.png" && skin.metallic == "textures/body_Metallic.png");
+    GIANT_CHECK(skin.occlusion == "textures/body_AO.png" && skin.opacity.empty() && skin.micro_normal == "textures/pores.png");
+    GIANT_CHECK(skin.number("MicroNormal Tiling", 0.0) == 25.0 && skin.number("Odd", -1.0) == -1.0 && skin.numbers.size() == 1);
+    GIANT_CHECK(skin.scatter_radius && *skin.scatter_radius == 1.5);
+    const auto shader = [&](const char* name) {
+        const auto at = cc->materials.find(name);
+        return at == cc->materials.end() ? CcShader::plain : at->second.shader;
+    };
+    GIANT_CHECK(shader("Std_Eye_L") == CcShader::eye && shader("Std_Cornea_L") == CcShader::eye);
+    GIANT_CHECK(shader("Std_Eye_Occlusion_L") == CcShader::eye_occlusion && shader("Std_Tearline_L") == CcShader::tearline);
+    GIANT_CHECK(shader("Std_Upper_Teeth") == CcShader::teeth && shader("Std_Tongue") == CcShader::tongue);
+    GIANT_CHECK(shader("Hair_Transparency") == CcShader::hair && shader("Std_Eyelash") == CcShader::plain);
+    GIANT_CHECK(cc->materials.find("Hair_Transparency")->second.two_sided);
+    // ("Node Type" marks a hairstyle's scalp and base layers, which no shader or name does.)
+    GIANT_CHECK(cc->find("Scalp_Base") != nullptr && cc->find("Scalp_Base")->hair_node && !cc->find("Shirt")->hair_node);
+    // Paths that leave the folder, name a drive or are no text: left out.
+    const CcMaterial& shirt = cc->materials.find("Shirt")->second;
+    GIANT_CHECK(shirt.base_color.empty() && shirt.normal.empty() && shirt.roughness.empty() && shirt.occlusion.empty());
+
+    // What is not one.
+    GIANT_CHECK(!read_cc_character("not json", error) && error == "not JSON");
+    GIANT_CHECK(!read_cc_character("[1, 2]", error));
+    GIANT_CHECK(!read_cc_character(R"({"a": {"Object": {"a": {}}}})", error) && error.find("Character Creator") != std::string::npos);
+    GIANT_CHECK(read_cc_character(R"({"a": {"Object": {"a": {"Meshes": {"m": {"Materials": {"x": 3, "y": {}}}}}}}})", error).has_value());
+    // Found by name, whatever its letters' case; read past a byte order mark.
+    GIANT_CHECK(cc->find("Std_Tongue") != nullptr && cc->find("std_tongue") == cc->find("Std_Tongue") && cc->find("Tongue") == nullptr);
+    GIANT_CHECK(read_cc_character(std::string("\xEF\xBB\xBF") + k_json, error).has_value());
+    GIANT_CHECK(cc_is_cornea("Std_Cornea_R") && !cc_is_cornea("Std_Eye_R") && cc_eyeball_of("Std_Cornea_R") == "Std_Eye_R");
+}
+
+GIANT_TEST("character creator: skin, eyes, teeth, tongue and hair take the engine's looks; shells the eye's look gives are not drawn") {
+    const Folder folder("giant_cc_looks");
+    for (const char* file : {"body_Normal.png", "body_Roughness.png", "body_AO.png", "pores.png", "eye.png", "hair.png",
+                             "hair_Opacity.png", "lash.png", "lash_Opacity.png"}) {
+        folder.put(file);
+    }
+    std::string error;
+    const std::optional<CcCharacter> cc = read_cc_character(k_json, error);
+    GIANT_CHECK(cc.has_value());
+    if (!cc) return;
+    const auto of = [&](const char* name) -> const CcMaterial& { return cc->materials.find(name)->second; };
+    std::vector<std::string> warnings;
+
+    // Skin: the FBX gave the colour map; the JSON the rest. The missing files are said, once each.
+    world::Material body;
+    body.base_color = {1, 1, 1};
+    body.roughness = 0.6f;
+    body.metallic = 0.3f;
+    body.maps.base_color = "from_the_fbx.png";
+    CcPart part = apply_cc_material(of("Std_Skin_Body"), "Std_Skin_Body", folder.name, false, false, body, warnings);
+    GIANT_CHECK(!part.hidden && !part.cut_out);
+    GIANT_CHECK(body.maps.base_color == "from_the_fbx.png" && body.maps.normal == folder.at("body_Normal.png"));
+    GIANT_CHECK(body.maps.roughness == folder.at("body_Roughness.png") && body.maps.metallic.empty());
+    GIANT_CHECK(body.maps.occlusion == folder.at("body_AO.png") && body.maps.opacity.empty());
+    GIANT_CHECK(body.roughness == 1.0f && body.metallic == 0.0f); // (the map as painted; no metal without its map)
+    GIANT_CHECK(body.skin.has_value() && !body.eye && !body.hair_cards);
+    if (body.skin) {
+        GIANT_CHECK(body.skin->detail_normal == folder.at("pores.png") && body.skin->detail_tiling == 25.0f);
+        GIANT_CHECK(std::abs(body.skin->scatter - 0.015f) < 1e-6f);
+    }
+    GIANT_CHECK(warnings.size() == 1 && warned(warnings, "body_Metallic.png") && warned(warnings, "Std_Skin_Body"));
+    warnings.clear();
+    // Nails are skin with nothing more said.
+    world::Material nails;
+    apply_cc_material(of("Std_Nails"), "Std_Nails", folder.name, false, false, nails, warnings);
+    GIANT_CHECK(nails.skin.has_value() && nails.skin->detail_normal.empty() && nails.skin->detail_tiling == 20.0f && warnings.empty());
+
+    // The cornea with a colour map is the eye; the eyeball under it is then not drawn.
+    world::Material cornea;
+    cornea.alpha_cutoff = 0.4f;
+    part = apply_cc_material(of("Std_Cornea_L"), "Std_Cornea_L", folder.name, false, false, cornea, warnings);
+    GIANT_CHECK(!part.hidden && !part.cut_out && cornea.eye.has_value() && cornea.alpha_cutoff == 0.0f);
+    if (cornea.eye) {
+        // (Painted: where the iris lies in the image, 0.147 of the sclera's 0.93, not the eye's own size.)
+        GIANT_CHECK(cornea.eye->painted && std::abs(cornea.eye->iris_radius - 0.147f / 0.93f) < 1e-5f);
+        GIANT_CHECK(std::abs(cornea.eye->limbal_darkness - 0.8f) < 1e-6f && cornea.eye->bulge == 0.1f);
+    }
+    GIANT_CHECK(cornea.maps.base_color == folder.at("eye.png"));
+    world::Material eyeball;
+    GIANT_CHECK(apply_cc_material(of("Std_Eye_L"), "Std_Eye_L", folder.name, true, false, eyeball, warnings).hidden);
+    // With no cornea drawn the eyeball is the eye; a cornea with no colour map is not drawn.
+    world::Material lone;
+    part = apply_cc_material(of("Std_Eye_L"), "Std_Eye_L", folder.name, false, false, lone, warnings);
+    GIANT_CHECK(!part.hidden && lone.eye.has_value() && lone.eye->bulge == world::EyeLook{}.bulge);
+    world::Material bare;
+    CcMaterial no_map = of("Std_Cornea_L");
+    no_map.base_color.clear();
+    GIANT_CHECK(apply_cc_material(no_map, "Std_Cornea_L", folder.name, false, false, bare, warnings).hidden);
+    // The lids' shade and the tear line: the eye's look gives them.
+    world::Material shell;
+    GIANT_CHECK(apply_cc_material(of("Std_Eye_Occlusion_L"), "Std_Eye_Occlusion_L", folder.name, false, false, shell, warnings).hidden);
+    GIANT_CHECK(apply_cc_material(of("Std_Tearline_L"), "Std_Tearline_L", folder.name, false, false, shell, warnings).hidden);
+
+    // Teeth are wet and no metal; a tongue is flesh.
+    world::Material teeth;
+    teeth.metallic = 0.5f;
+    apply_cc_material(of("Std_Upper_Teeth"), "Std_Upper_Teeth", folder.name, false, false, teeth, warnings);
+    GIANT_CHECK(teeth.roughness == 0.4f && teeth.metallic == 0.0f && !teeth.skin);
+    GIANT_CHECK(std::abs(teeth.base_color.x - world::Material{}.base_color.x * 0.7f) < 1e-6f); // (dimmed as its shader dims it)
+    world::Material tongue;
+    apply_cc_material(of("Std_Tongue"), "Std_Tongue", folder.name, false, false, tongue, warnings);
+    GIANT_CHECK(tongue.skin.has_value() && tongue.skin->strength == 0.6f && tongue.roughness == 0.3f);
+
+    // Hair: cards cut out by the opacity map, lit as hair, from both sides.
+    world::Material hair;
+    part = apply_cc_material(of("Hair_Transparency"), "Hair_Transparency", folder.name, false, true, hair, warnings);
+    GIANT_CHECK(part.cut_out && !part.hidden && hair.hair_cards.has_value() && hair.two_sided && hair.alpha_cutoff == 0.3f);
+    GIANT_CHECK(hair.maps.base_color == folder.at("hair.png") && hair.maps.opacity == folder.at("hair_Opacity.png"));
+    // Lashes have no shader of their own: cut out by their opacity map, hair by their name.
+    world::Material lash;
+    part = apply_cc_material(of("Std_Eyelash"), "Std_Eyelash", folder.name, false, true, lash, warnings);
+    GIANT_CHECK(part.cut_out && lash.hair_cards.has_value() && lash.maps.opacity == folder.at("lash_Opacity.png"));
+    GIANT_CHECK(lash.alpha_cutoff == 0.2f); // (thin strokes painted to be blended)
+    // An opacity image that is the colour image is that image's own alpha; a huge number is held in range.
+    CcMaterial same = of("Std_Eyelash");
+    same.opacity = same.base_color;
+    same.numbers["Iris UV Radius"] = 1e300;
+    world::Material one;
+    part = apply_cc_material(same, "Std_Eyelash", folder.name, false, true, one, warnings);
+    GIANT_CHECK(one.maps.opacity.empty() && !part.cut_out);
+    // A plain metal with no metalness map keeps the file's value; skin by its name alone is skin.
+    world::Material buckle;
+    buckle.metallic = 1.0f;
+    apply_cc_material(of("Shirt"), "Buckle", folder.name, false, false, buckle, warnings);
+    GIANT_CHECK(buckle.metallic == 1.0f && !buckle.skin);
+    world::Material game_skin;
+    part = apply_cc_material(of("Shirt"), "Ga_Skin_Body", folder.name, false, false, game_skin, warnings);
+    GIANT_CHECK(game_skin.skin.has_value() && part.solid);
+    // A plain material with nothing to cut it by stays solid.
+    world::Material shirt;
+    part = apply_cc_material(of("Shirt"), "Shirt", folder.name, false, false, shirt, warnings);
+    GIANT_CHECK(!part.cut_out && !part.hidden && shirt.alpha_cutoff == 0.0f && shirt.maps.empty() && !shirt.skin);
+    GIANT_CHECK(warnings.empty());
+}
+
+GIANT_TEST("character creator: an FBX with the export's JSON beside it comes in with its skin and the JSON's maps") {
+    const Folder folder("giant_cc_import");
+    { std::ofstream(folder.dir / "Hero.fbx", std::ios::binary) << geometry::testing::skinned_strip_fbx(); }
+    { std::ofstream(folder.dir / "Hero.json", std::ios::binary) << k_json; }
+    { std::ofstream(folder.dir / "textures" / "skin colour.png", std::ios::binary) << "png"; }
+    for (const char* file : {"body_Normal.png", "body_Roughness.png", "body_Metallic.png", "body_AO.png", "pores.png"}) folder.put(file);
+    MeshLibrary meshes{nullptr};
+    const MeshLibrary::Loaded loaded = meshes.load((folder.dir / "Hero.fbx").generic_string());
+    GIANT_CHECK(loaded.mesh != nullptr);
+    if (loaded.mesh == nullptr) {
+        std::fprintf(stderr, "    %s\n", loaded.error.c_str());
+        return;
+    }
+    const MeshLibrary::Mesh& mesh = *loaded.mesh;
+    GIANT_CHECK(mesh.character_creator == "G3Plus" && mesh.material.has_value());
+    if (!mesh.material) return;
+    const world::Material& m = *mesh.material;
+    // The colour map is the FBX's own; its normal map (named outside the folder) the JSON's.
+    GIANT_CHECK(m.maps.base_color == folder.at("skin colour.png") && m.maps.normal == folder.at("body_Normal.png"));
+    GIANT_CHECK(m.maps.roughness == folder.at("body_Roughness.png") && m.maps.metallic == folder.at("body_Metallic.png"));
+    GIANT_CHECK(m.maps.occlusion == folder.at("body_AO.png") && m.roughness == 1.0f && m.metallic == 0.0f);
+    GIANT_CHECK(m.skin.has_value() && m.skin->detail_normal == folder.at("pores.png") && m.alpha_cutoff == 0.0f);
+
+    // No JSON: a plain FBX. One that is not an export's: said, and read plain.
+    std::filesystem::remove(folder.dir / "Hero.json");
+    const MeshLibrary::Loaded plain = meshes.reload((folder.dir / "Hero.fbx").generic_string());
+    GIANT_CHECK(plain.mesh != nullptr && plain.mesh->character_creator.empty() && plain.mesh->material && !plain.mesh->material->skin);
+    { std::ofstream(folder.dir / "Hero.json", std::ios::binary) << "{\"settings\": 1}"; }
+    const MeshLibrary::Loaded other = meshes.reload((folder.dir / "Hero.fbx").generic_string());
+    GIANT_CHECK(other.mesh != nullptr && other.mesh->character_creator.empty() && warned(other.mesh->warnings, "the JSON beside it"));
+}
+
+namespace {
+
+// A flat mesh of quads in a row, each run of them a material of its own (name, quads), with uvs.
+std::string parts_fbx(const std::vector<std::pair<const char*, int>>& materials) {
+    int quads = 0;
+    for (const auto& m : materials) quads += m.second;
+    std::string vertices, indices, uvs, of;
+    for (int q = 0; q < quads; ++q) {
+        const std::string x0 = std::to_string(q * 10), x1 = std::to_string(q * 10 + 10);
+        vertices += std::string(q ? "," : "") + x0 + ",0,0," + x1 + ",0,0," + x1 + ",0,10," + x0 + ",0,10";
+        const int v = q * 4;
+        indices += std::string(q ? "," : "") + std::to_string(v) + "," + std::to_string(v + 1) + "," + std::to_string(v + 2) + "," +
+                   std::to_string(-(v + 3) - 1);
+        uvs += std::string(q ? "," : "") + "0,0,1,0,1,1,0,1";
+    }
+    std::string objects, links;
+    int quad = 0;
+    for (usize m = 0; m < materials.size(); ++m) {
+        for (int q = 0; q < materials[m].second; ++q, ++quad) of += std::string(quad ? "," : "") + std::to_string(m);
+        const std::string id = std::to_string(400 + m);
+        objects += "\tMaterial: " + id + ", \"Material::" + materials[m].first + "\", \"\" {\n\t\tVersion: 102\n\t\tShadingModel: \"phong\"\n\t}\n";
+        links += "\tC: \"OO\"," + id + ",200\n";
+    }
+    return "; FBX 7.4.0 project file\nFBXHeaderExtension:  {\n\tFBXHeaderVersion: 1003\n\tFBXVersion: 7400\n}\n"
+           "GlobalSettings:  {\n\tVersion: 1000\n\tProperties70:  {\n\t\tP: \"UpAxis\", \"int\", \"Integer\", \"\",2\n"
+           "\t\tP: \"UnitScaleFactor\", \"double\", \"Number\", \"\",1\n\t}\n}\n"
+           "Objects:  {\n\tGeometry: 100, \"Geometry::Body\", \"Mesh\" {\n\t\tVertices: *" + std::to_string(quads * 12) + " {\n\t\t\ta: " + vertices +
+           "\n\t\t}\n\t\tPolygonVertexIndex: *" + std::to_string(quads * 4) + " {\n\t\t\ta: " + indices +
+           "\n\t\t}\n\t\tLayerElementUV: 0 {\n\t\t\tVersion: 101\n\t\t\tName: \"map1\"\n\t\t\tMappingInformationType: \"ByPolygonVertex\"\n"
+           "\t\t\tReferenceInformationType: \"Direct\"\n\t\t\tUV: *" + std::to_string(quads * 8) + " {\n\t\t\t\ta: " + uvs +
+           "\n\t\t\t}\n\t\t}\n\t\tLayerElementMaterial: 0 {\n\t\t\tVersion: 101\n\t\t\tName: \"\"\n"
+           "\t\t\tMappingInformationType: \"ByPolygon\"\n\t\t\tReferenceInformationType: \"IndexToDirect\"\n\t\t\tMaterials: *" +
+           std::to_string(quads) + " {\n\t\t\t\ta: " + of +
+           "\n\t\t\t}\n\t\t}\n\t\tLayer: 0 {\n\t\t\tVersion: 100\n\t\t\tLayerElement:  {\n\t\t\t\tType: \"LayerElementUV\"\n\t\t\t\tTypedIndex: 0\n\t\t\t}\n"
+           "\t\t\tLayerElement:  {\n\t\t\t\tType: \"LayerElementMaterial\"\n\t\t\t\tTypedIndex: 0\n\t\t\t}\n\t\t}\n\t}\n"
+           "\tModel: 200, \"Model::Body\", \"Mesh\" {\n\t\tVersion: 232\n\t}\n" + objects +
+           "}\nConnections:  {\n\tC: \"OO\",200,0\n\tC: \"OO\",100,200\n" + links + "}\n";
+}
+
+} // namespace
+
+GIANT_TEST("character creator: a character's parts: skin first, the eye's shells and the eyeball under its cornea no parts at all") {
+    const Folder folder("giant_cc_parts");
+    for (const char* file : {"eye.png", "hair.png", "hair_Opacity.png", "lash.png", "lash_Opacity.png", "body_Normal.png",
+                             "body_Roughness.png", "body_Metallic.png", "body_AO.png", "pores.png"}) {
+        folder.put(file);
+    }
+    // The hair has the most triangles, as a head of it does.
+    const std::vector<std::pair<const char*, int>> materials = {
+        {"Hair_Transparency", 6}, {"Std_Skin_Body", 3}, {"Std_Nails", 1},       {"Std_Eye_L", 1},      {"Std_Cornea_L", 1},
+        {"Std_Eye_Occlusion_L", 1}, {"Std_Tearline_L", 1}, {"Std_Upper_Teeth", 1}, {"Std_Tongue", 1}, {"Std_Eyelash", 1},
+        {"Shirt", 2}};
+    { std::ofstream(folder.dir / "Hero.fbx", std::ios::binary) << parts_fbx(materials); }
+    { std::ofstream(folder.dir / "Hero.json", std::ios::binary) << k_json; }
+    MeshLibrary meshes{nullptr};
+    const MeshLibrary::Loaded loaded = meshes.load((folder.dir / "Hero.fbx").generic_string());
+    GIANT_CHECK(loaded.mesh != nullptr);
+    if (loaded.mesh == nullptr) {
+        std::fprintf(stderr, "    %s\n", loaded.error.c_str());
+        return;
+    }
+    const MeshLibrary::Mesh& mesh = *loaded.mesh;
+    GIANT_CHECK(mesh.character_creator == "G3Plus" && mesh.file_materials == 11);
+    const auto part = [&](const char* name) -> const MeshLibrary::Part* {
+        for (const MeshLibrary::Part& p : mesh.parts) {
+            if (p.name == name) return &p;
+        }
+        return nullptr;
+    };
+    // Eight parts of the eleven materials: the lids' shade, the tear line and the eyeball are none.
+    GIANT_CHECK(mesh.parts.size() == 8 && part("Std_Eye_Occlusion_L") == nullptr && part("Std_Tearline_L") == nullptr &&
+                part("Std_Eye_L") == nullptr);
+    if (mesh.parts.size() != 8) return;
+    // The body's skin is the entity's own look, though the hair has more triangles.
+    GIANT_CHECK(mesh.parts[0].name == "Std_Skin_Body" && !mesh.parts[0].hidden && !mesh.parts[0].cut_out);
+    GIANT_CHECK(mesh.material && mesh.material->skin.has_value() && mesh.material->maps.normal == folder.at("body_Normal.png"));
+    const MeshLibrary::Part* cornea = part("Std_Cornea_L");
+    GIANT_CHECK(cornea != nullptr && !cornea->hidden && !cornea->cut_out && cornea->material && cornea->material->eye.has_value());
+    const MeshLibrary::Part* hair = part("Hair_Transparency");
+    GIANT_CHECK(hair != nullptr && hair->cut_out && hair->material && hair->material->hair_cards.has_value() &&
+                hair->material->alpha_cutoff == 0.3f && hair->material->maps.opacity == folder.at("hair_Opacity.png"));
+    const MeshLibrary::Part* lash = part("Std_Eyelash");
+    GIANT_CHECK(lash != nullptr && lash->cut_out && lash->material && lash->material->hair_cards.has_value());
+    const MeshLibrary::Part* nails = part("Std_Nails");
+    GIANT_CHECK(nails != nullptr && nails->material && nails->material->skin.has_value());
+    const MeshLibrary::Part* shirt = part("Shirt");
+    GIANT_CHECK(shirt != nullptr && !shirt->cut_out && !shirt->hidden && shirt->material && !shirt->material->skin);
+    GIANT_CHECK(!warned(mesh.warnings, "clear shell"));
+
+    // An entity given the file takes the skin with its look, unless it gives its own.
+    world::Material own;
+    take_file_look(mesh, own, ai::Json::object());
+    GIANT_CHECK(own.skin.has_value() && own.maps.roughness == folder.at("body_Roughness.png"));
+    world::Material eyed;
+    eyed.eye = world::EyeLook{};
+    take_file_look(mesh, eyed, {{"eye", ai::Json::object()}});
+    GIANT_CHECK(eyed.eye.has_value() && !eyed.skin);
+
+    // With no colour map for the cornea the eyeball is the eye, and the cornea no part.
+    std::filesystem::remove(folder.dir / "textures" / "eye.png");
+    const MeshLibrary::Loaded again = meshes.reload((folder.dir / "Hero.fbx").generic_string());
+    GIANT_CHECK(again.mesh != nullptr);
+    if (again.mesh == nullptr) return;
+    bool has_cornea = false, eyeball_eye = false;
+    for (const MeshLibrary::Part& p : again.mesh->parts) {
+        has_cornea = has_cornea || p.name == "Std_Cornea_L";
+        eyeball_eye = eyeball_eye || (p.name == "Std_Eye_L" && p.material && p.material->eye.has_value() && !p.material->eye->painted);
+    }
+    GIANT_CHECK(!has_cornea && eyeball_eye && again.mesh->parts.size() == 8);
+}

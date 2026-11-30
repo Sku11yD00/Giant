@@ -1090,7 +1090,7 @@ MeshId Renderer::add_skinned_mesh(geometry::SkinnedClusterMesh skinned, u32 join
         }
     }
     if (skinned.morphs.size() > geometry::k_max_morph_targets) {
-        log_error("render", "a skinned mesh has more than 256 morph targets; not added");
+        log_error("render", "a skinned mesh has more than 512 morph targets; not added");
         return k_no_mesh;
     }
     {

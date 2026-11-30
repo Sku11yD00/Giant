@@ -628,6 +628,9 @@ void write_maps(Json& material, const MaterialMaps& maps) {
     if (!maps.normal.empty()) out["normal"] = maps.normal;
     if (!maps.roughness_metal.empty()) out["roughness_metal"] = maps.roughness_metal;
     if (!maps.occlusion.empty()) out["occlusion"] = maps.occlusion;
+    if (!maps.roughness.empty()) out["roughness"] = maps.roughness;
+    if (!maps.metallic.empty()) out["metallic"] = maps.metallic;
+    if (!maps.opacity.empty()) out["opacity"] = maps.opacity;
     if (maps.normal_green_down) out["normal_green_down"] = true;
     material["maps"] = std::move(out);
 }
@@ -1812,6 +1815,9 @@ void read_maps(Reader& r, const std::string& path, MaterialMaps& out, std::strin
         mr.string("normal", out.normal, false, k_max_mesh_path_bytes);
         mr.string("roughness_metal", out.roughness_metal, false, k_max_mesh_path_bytes);
         mr.string("occlusion", out.occlusion, false, k_max_mesh_path_bytes);
+        mr.string("roughness", out.roughness, false, k_max_mesh_path_bytes);
+        mr.string("metallic", out.metallic, false, k_max_mesh_path_bytes);
+        mr.string("opacity", out.opacity, false, k_max_mesh_path_bytes);
         mr.boolean("normal_green_down", out.normal_green_down);
         mr.finish();
     }
@@ -2771,6 +2777,9 @@ void read_terrain_layer(Reader& r, const std::string& path, TerrainLayer& l, std
     r.number("relief", l.relief, 0, k_max_terrain_relief);
     read_maps(r, path, l.maps, error);
     if (r.ok() && !l.maps.occlusion.empty()) r.fail("maps", "occlusion has no place on the ground's layers");
+    if (r.ok() && (!l.maps.roughness.empty() || !l.maps.metallic.empty() || !l.maps.opacity.empty())) {
+        r.fail("maps", "roughness, metallic and opacity images of their own have no place on the ground's layers (roughness_metal has)");
+    }
 }
 
 // "samples" and "material" of a terrain (or a world's terrain settings).

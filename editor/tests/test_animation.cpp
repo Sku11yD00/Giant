@@ -1702,8 +1702,8 @@ GIANT_TEST("mesh parts: an entity gives a part a look of its own, by name; the r
     GIANT_CHECK(both.ok && f.state.scene.entities().size() == before + 2);
     // More looks than an entity keeps, and a kit's piece (which takes none): refused as arguments.
     Json many = Json::object();
-    for (int i = 0; i < 17; ++i) many["p" + std::to_string(i)] = nullptr;
-    refused({{"id", arm}, {"parts", many}}, "parts: allows at most 16 keys");
+    for (int i = 0; i < 33; ++i) many["p" + std::to_string(i)] = nullptr;
+    refused({{"id", arm}, {"parts", many}}, "parts: allows at most 32 keys");
     const Json with_parts = {{"mesh", f.arm}, {"parts", {{"steel", Json::object()}}}};
     const auto piece = f.run("create_kit", {{"name", "k"}, {"pieces", Json::array({with_parts})}});
     GIANT_CHECK(!piece.ok && piece.error.find("parts") != std::string::npos);

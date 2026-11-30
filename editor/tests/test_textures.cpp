@@ -1631,3 +1631,90 @@ GIANT_TEST("textures: a cut-out material tells the voxel world how much of it it
     }
     GIANT_CHECK(found);
 }
+
+GIANT_TEST("textures: grey roughness and metalness images cook as one; an opacity image becomes the colour's alpha") {
+    // Packed by hand: roughness to green, metalness to blue (read where the texel lies when the sizes differ).
+    texture::Image rough;
+    rough.width = 4;
+    rough.height = 2;
+    rough.rgba.assign(4 * 2 * 4, 0);
+    for (usize i = 0; i < 8; ++i) rough.rgba[i * 4] = static_cast<u8>(i * 30);
+    texture::Image metal;
+    metal.width = 2;
+    metal.height = 1;
+    metal.rgba = {0, 9, 9, 9, 200, 9, 9, 9};
+    texture::Image packed = rough;
+    TextureLibrary::pack_grey(packed, false, &metal, true);
+    for (usize i = 0; i < 8; ++i) GIANT_CHECK(packed.rgba[i * 4] == 255 && packed.rgba[i * 4 + 1] == i * 30 && packed.rgba[i * 4 + 3] == 255);
+    GIANT_CHECK(packed.rgba[2] == 0 && packed.rgba[3 * 4 + 2] == 200 && packed.rgba[1 * 4 + 2] > 0 && packed.rgba[1 * 4 + 2] < 200);
+    GIANT_CHECK(packed.rgba[4 * 4 + 2] == 0 && packed.rgba[7 * 4 + 2] == 200);
+    // No metalness image: the material's value rules (all 1); one named that could not be had: no metal.
+    packed = rough;
+    TextureLibrary::pack_grey(packed, false, nullptr, false);
+    GIANT_CHECK(packed.rgba[2] == 255 && packed.rgba[5 * 4 + 1] == 150);
+    packed = rough;
+    TextureLibrary::pack_grey(packed, false, nullptr, true);
+    GIANT_CHECK(packed.rgba[2] == 0);
+    // A metalness image alone: roughness all 1.
+    packed = rough;
+    TextureLibrary::pack_grey(packed, true, nullptr, false);
+    GIANT_CHECK(packed.rgba[3 * 4 + 1] == 255 && packed.rgba[3 * 4 + 2] == 90);
+    // Opacity times the colour's own alpha.
+    texture::Image color = rough;
+    for (usize i = 0; i < 8; ++i) color.rgba[i * 4 + 3] = 200;
+    TextureLibrary::take_opacity(color, metal);
+    GIANT_CHECK(color.rgba[3] == 0 && color.rgba[3 * 4 + 3] == 157 && color.rgba[3 * 4] == 90);
+
+    // Through the library: a material's maps ask for one texture of the two images.
+    const std::filesystem::path dir = fresh_dir("giant_texture_grey");
+    world::MaterialMaps maps;
+    maps.roughness = write_png(dir / "rough.png", 16, 16, 128, 128, 128);
+    maps.metallic = write_png(dir / "metal.png", 8, 8, 255, 255, 255);
+    maps.base_color = write_png(dir / "colour.png", 16, 16, 200, 100, 50);
+    maps.opacity = write_png(dir / "holes.png", 16, 16, 0, 0, 0);
+    TextureLibrary textures(nullptr, dir / "cache");
+    const std::array<TextureLibrary::Ref, 4> refs = textures.request(maps);
+    GIANT_CHECK(refs[0] != TextureLibrary::k_no_ref && refs[2] != TextureLibrary::k_no_ref && refs[1] == TextureLibrary::k_no_ref);
+    GIANT_CHECK(textures.request(maps) == refs);
+    textures.finish();
+    const TextureLibrary::Entry* surface = textures.entry(refs[2]);
+    GIANT_CHECK(surface != nullptr && surface->status == TextureLibrary::Status::ready && surface->warning.empty());
+    GIANT_CHECK(surface->key.grey == 1 && surface->key.second == maps.metallic && surface->width == 16);
+    // The colour with its opacity image: nothing of it is there (the image is black).
+    const TextureLibrary::Entry* color_entry = textures.entry(refs[0]);
+    GIANT_CHECK(color_entry != nullptr && color_entry->status == TextureLibrary::Status::ready);
+    GIANT_CHECK(color_entry->summary.coverage[8] < 0.01f);
+    // (Another cache file than the colour alone has; a key with no second image is named as before.)
+    GIANT_CHECK(textures.cache_file(color_entry->key) !=
+                textures.cache_file(TextureLibrary::Key{maps.base_color, TextureLibrary::Slot::base_color}));
+    // Images of no size or cut short are left as they are.
+    texture::Image none;
+    TextureLibrary::pack_grey(none, false, nullptr, false);
+    texture::Image cut = rough;
+    cut.rgba.resize(5);
+    TextureLibrary::take_opacity(cut, metal);
+    TextureLibrary::take_opacity(color, none);
+    GIANT_CHECK(none.rgba.empty() && cut.rgba.size() == 5 && color.rgba[3 * 4 + 3] == 157);
+    // Without it, all of it; and that is another texture.
+    world::MaterialMaps solid = maps;
+    solid.opacity.clear();
+    const std::array<TextureLibrary::Ref, 4> plain = textures.request(solid);
+    textures.finish();
+    GIANT_CHECK(plain[0] != refs[0] && plain[2] == refs[2] && textures.entry(plain[0])->summary.coverage[8] > 0.99f);
+    // A packed image wins over the two; a metalness image alone is taken; one that is missing is said.
+    world::MaterialMaps both = maps;
+    both.roughness_metal = write_png(dir / "orm.png", 16, 16, 255, 128, 0);
+    const TextureLibrary::Ref packed_ref = textures.request(both)[2];
+    world::MaterialMaps metal_only;
+    metal_only.metallic = maps.metallic;
+    const TextureLibrary::Ref metal_ref = textures.request(metal_only)[2];
+    world::MaterialMaps gone = maps;
+    gone.metallic = (dir / "gone.png").generic_string();
+    const TextureLibrary::Ref gone_ref = textures.request(gone)[2];
+    textures.finish();
+    GIANT_CHECK(packed_ref != refs[2] && textures.entry(packed_ref)->key.grey == 0);
+    GIANT_CHECK(metal_ref != TextureLibrary::k_no_ref && textures.entry(metal_ref)->key.grey == 2 &&
+                textures.entry(metal_ref)->status == TextureLibrary::Status::ready);
+    GIANT_CHECK(textures.entry(gone_ref)->status == TextureLibrary::Status::ready &&
+                textures.entry(gone_ref)->warning.find("gone.png") != std::string::npos);
+}
