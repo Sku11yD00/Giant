@@ -512,6 +512,10 @@ GIANT_TEST("character light: capsules of characters near the camera, where they 
     GIANT_CHECK(out.empty());
     GIANT_CHECK(f.state.scene.find(far_arm) != nullptr);
     // The render setting and the frame's count over MCP.
+    GIANT_CHECK(f.state.render_settings.gi_characters);
+    GIANT_CHECK(f.run("set_render_settings", {{"gi_characters", false}}).value["gi_characters"] == false &&
+                !f.state.render_settings.gi_characters);
+    GIANT_CHECK(f.run("set_render_settings", {{"gi_characters", true}}).ok && f.state.render_settings.gi_characters);
     GIANT_CHECK(f.run("set_render_settings", {{"character_occlusion", false}}).ok);
     GIANT_CHECK(!f.state.render_settings.character_occlusion);
     const auto settings = f.run("get_render_settings");

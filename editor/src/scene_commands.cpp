@@ -901,6 +901,7 @@ Json render_settings_json(const EditorState& state) {
             {"contact_shadow_length", state.render_settings.contact_shadow_length},
             {"shadow_softness", state.render_settings.shadow_softness},
             {"character_occlusion", state.render_settings.character_occlusion},
+            {"gi_characters", state.render_settings.gi_characters},
             {"subsurface_scattering", state.render_settings.subsurface_scattering},
             {"local_lights", state.render_settings.local_lights},
             {"local_shadows", state.render_settings.local_shadows},
@@ -983,7 +984,8 @@ Json render_settings_json(const EditorState& state) {
                 {"draws", s.shadow_draws}}},
               {"gi",
                {{"on", s.gi}, {"lit", s.gi_lit}, {"cleared", s.gi_cleared}, {"waiting", s.gi_waiting},
-                {"lamps", s.gi_lamps}}},
+                {"lamps", s.gi_lamps},
+                {"bodies", s.gi_bodies}}},
               {"reflections", {{"voxel", s.reflections}, {"screen", s.screen_reflections}}},
               {"ambient_occlusion", s.ambient_occlusion},
               {"contact_shadows", s.contact_shadows},
@@ -2315,6 +2317,13 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
          "its own after shading, red furthest (default on; lit views; last_frame.subsurface_scattering: it "
          "ran); off, skin takes its light where it lands (its two-lobe highlight and light through thin "
          "parts stay). "
+         "gi_characters: characters in the bounce light (default on; with gi): their bodies (the same capsules) "
+         "shade the voxel world's light from the sun, so the ground in a character's shadow bounces none, hide "
+         "their share of its sky, and send on the sunlight that falls on them in their colour, so a sunlit "
+         "character tints what is near; capsules over half a metre thick hand their shade on the ambient light "
+         "from character_occlusion to it (all of it from a metre and a half), so a giant's reaches as far as it "
+         "is big, at any distance; it follows them within a round of the light (last_frame.gi.bodies: capsules "
+         "the bricks lit this frame took). "
          "character_occlusion: characters' bodies (their hit capsules) shut the sky's and bounced light out "
          "round them, a person darkening the ground about their feet, and give some back in their own colour "
          "(default on; lit views; last_frame.occluders: capsules used, the nearest 1024 in view within 150 m). "
@@ -2407,6 +2416,7 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
                 {"contact_shadow_length", number(0.05, 2, "Metres contact shadows are looked for towards the sun. Default 0.3.")},
                 {"shadow_softness", number(0, 4, "How soft the sun's shadows get with distance from what casts them. 1: the real sun (default); 0: hard.")},
                 {"character_occlusion", {{"type", "boolean"}}},
+                {"gi_characters", {{"type", "boolean"}}},
                 {"subsurface_scattering", {{"type", "boolean"}}},
                 {"local_lights", {{"type", "boolean"}}},
                 {"local_shadows", {{"type", "boolean"}}},
@@ -2509,6 +2519,7 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
              r.contact_shadow_length = args.value("contact_shadow_length", r.contact_shadow_length);
              r.shadow_softness = args.value("shadow_softness", r.shadow_softness);
              r.character_occlusion = args.value("character_occlusion", r.character_occlusion);
+             r.gi_characters = args.value("gi_characters", r.gi_characters);
              r.subsurface_scattering = args.value("subsurface_scattering", r.subsurface_scattering);
              r.local_lights = args.value("local_lights", r.local_lights);
              r.local_shadows = args.value("local_shadows", r.local_shadows);

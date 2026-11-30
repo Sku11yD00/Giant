@@ -1,5 +1,7 @@
 #include "occluders.h"
 
+#include "voxel_bodies.h"
+
 #include <algorithm>
 #include <cmath>
 
@@ -21,7 +23,7 @@ u32 pack_albedo(const Vec3& c) {
 
 void pick_occluders(std::span<const Occluder> occluders, const DVec3& camera, const Mat4& view,
                     const geometry::Frustum& frustum, std::vector<gpu::GpuOccluder>& out,
-                    std::vector<std::pair<float, u32>>& scratch) {
+                    std::vector<std::pair<float, u32>>& scratch, bool voxel_shade) {
     const auto to_view = [&view](const Vec3& p) {
         return Vec3{view.at(0, 0) * p.x + view.at(0, 1) * p.y + view.at(0, 2) * p.z,
                     view.at(1, 0) * p.x + view.at(1, 1) * p.y + view.at(1, 2) * p.z,
@@ -32,6 +34,7 @@ void pick_occluders(std::span<const Occluder> occluders, const DVec3& camera, co
     for (usize i = 0; i < occluders.size(); ++i) {
         const Occluder& o = occluders[i];
         if (!finite(o.a) || !finite(o.b) || !std::isfinite(o.radius) || !(o.radius > 0.0f)) continue;
+        if (voxel_shade && voxel_body_weight(o.radius) >= 1.0f) continue; // (the voxel light's whole)
         const float radius = std::min(o.radius, 10.0f);
         const Vec3 a = to_camera_relative(o.a, camera);
         const Vec3 b = to_camera_relative(o.b, camera);
@@ -63,7 +66,10 @@ void pick_occluders(std::span<const Occluder> occluders, const DVec3& camera, co
         g.b[0] = b.x;
         g.b[1] = b.y;
         g.b[2] = b.z;
-        g.albedo = pack_albedo(o.albedo);
+        // (Bits 25 to 30: the share of its shade that is the voxel light's, in 126ths; never all the
+        // exponent's bits, as the shader carries the word in a float.)
+        const u32 weak = voxel_shade ? static_cast<u32>(std::lround(voxel_body_weight(o.radius) * 126.0f)) : 0u;
+        g.albedo = pack_albedo(o.albedo) | (std::min(weak, 126u) << 24);
         out.push_back(g);
     }
 }

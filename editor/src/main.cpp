@@ -941,7 +941,7 @@ int run(const Options& options) {
         input.dust = dust_frame;
         // Characters' bodies, for the light round them (where they are drawn).
         occluder_frame.clear();
-        if (input.settings.character_occlusion) {
+        if (input.settings.character_occlusion || (input.settings.gi && input.settings.gi_characters)) {
             editor::character_occluders(state.scene, meshes, animation, &textures, &physics.poses(), &walkers.poses(),
                                         &swing.poses(), state.camera.position, occluder_frame, &ragdolls.poses());
         }

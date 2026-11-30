@@ -70,6 +70,7 @@ struct LightBins;       // src/lights.h
 struct MirrorView;      // src/mirror.h
 class LocalShadows;     // src/local_shadows.h
 class VoxelLamps;       // src/voxel_lamps.h
+class VoxelBodies;      // src/voxel_bodies.h
 class ParticleRing;     // src/particles.h
 class Grooms;           // src/hair.h
 struct PreparedGroom;   // src/hair.h: a groom packed for add_groom
@@ -756,6 +757,14 @@ struct RenderSettings {
     // standing on the ground darkens it round their feet) and give back
     // their own colour.
     bool character_occlusion = true;
+    // Characters in the bounce light (global illumination on; src/
+    // voxel_bodies.h): their capsules (FrameInput::occluders) shade the
+    // voxel world's light from the sun, hide their share of its sky and
+    // send on the sunlight on them, so the ground in a character's shadow
+    // bounces none and a sunlit one tints what is near. Big capsules'
+    // shade on the ambient light is taken by it from character_occlusion
+    // (a giant's is not limited to that pass's reach). Off: neither.
+    bool gi_characters = true;
     // Local lights (FrameInput::lights; lit views).
     bool local_lights = true;
     // Glass (Material::glass; the lit view): seen through. Off: drawn solid.
@@ -1219,6 +1228,7 @@ struct RenderStats {
     u32 local_shadow_small = 0;   // of the lights shaded with shadows, those on small tiles
     u32 local_shadow_no_room = 0; // lights that cast but found no tiles this frame (the furthest)
     u32 gi_lamps = 0;             // lamps lighting the voxel bricks lit this frame (global illumination)
+    u32 gi_bodies = 0;            // characters' capsules taken by the voxel bricks lit this frame (gi_characters)
     bool glass = false;           // glass drawn this frame (an instance of it with its bounds in the view, hidden or not)
     u32 water_triangles = 0;      // water triangles drawn (in view or not: the GPU clips them)
     bool water_overflow = false;  // past k_max_water_vertices or _triangles: some left out
@@ -1946,6 +1956,8 @@ private:
     bool m_voxel_lamps_seen = false; // some frame has had lamps under global illumination
     std::unique_ptr<VoxelLamps> m_voxel_lamp_lists;
     u32 m_gi_lamps = 0; // lamps listed this frame
+    std::unique_ptr<VoxelBodies> m_voxel_body_lists;
+    u32 m_gi_bodies = 0; // bodies listed this frame
     bool m_gi_on = false; // this frame
     rhi::PipelineHandle m_light_clear;
     rhi::PipelineHandle m_light_voxels;

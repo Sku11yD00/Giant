@@ -928,9 +928,20 @@ struct LightJob {
     u32 level;
     u32 lamp_first; // its lamps (src/voxel_lamps.h): u32 entries in LightPush's list
     u32 lamp_count;
-    i32 brick[4]; // xyz: its brick coordinate on the level
+    i32 brick[4]; // xyz: its brick coordinate on the level; w: its bodies (src/voxel_bodies.h): first entry << 4 | count
 };
 static_assert(sizeof(LightJob) == 32);
+
+// A character's capsule in the voxel world's light (src/voxel_bodies.h), camera-relative.
+struct VoxelBody {
+    float a[3];
+    float radius;
+    float b[3];
+    float weight; // of its shade on the ambient light that is the voxel light's (voxel_body_weight)
+    float albedo[3];
+    float pad;
+};
+static_assert(sizeof(VoxelBody) == 48);
 
 struct LightPush {
     u32 frame;
@@ -953,7 +964,11 @@ struct LightPush {
     u32 lamp_lights;
     u32 lamp_lights_offset;
     u32 lamp_entries_offset;
-    u32 pad[3];
+    // Bodies (src/voxel_bodies.h): this frame's (VoxelBody each) and the
+    // jobs' entries (u32 body index each); no job has any when there are none.
+    u32 bodies;
+    u32 bodies_offset;
+    u32 body_entries_offset;
 };
 static_assert(sizeof(LightPush) == 80);
 inline constexpr u32 k_no_brick = ~0u;  // a slot with nothing in it

@@ -66,7 +66,7 @@ private:
 // the rest pose), whatever its body (walkers have none), placed where it is
 // drawn (as the scene frame: `moving` the physics' poses, then `walking`
 // the walkers' (before them `fallen`, the ragdolls'), then `swinging` the swings', else its transform; each may
-// be null), for those within render::k_occluder_distance of `camera` (5 m x
+// be null), for those within render::k_occluder_distance of `camera` (times its scale, for one bigger than it was made; 5 m x
 // its scale allowed for its reach from its origin), in the colour it is
 // drawn in: its base colour, times its base colour map's average (by its
 // alpha cutoff) once that is ready, for a mesh with texture coordinates

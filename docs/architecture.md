@@ -2423,8 +2423,9 @@ for in `k_keep_frames` (checked every `k_usage_interval` updates). A
 character coming close draws coarser for a frame or two, as streaming
 does. Shadow pages under a skinned mesh's instances are dirtied when its
 pose or place changes. Skinned meshes are never left to the far field, and
-the voxel world does not hold them (they bounce no light yet: a known gap,
-until a coarse pose is voxelized). The editor imports skinned files with
+the voxel world does not hold them (their capsules shade and tint its
+light instead: "Characters in the bounce light" under Global
+illumination). The editor imports skinned files with
 their levels (cloth sheets stay one level). Morph targets (C3a) come in
 with a skinned file (`SkinnedTriangleMesh::morphs`, sparse deltas per
 vertex, gltf.h) and are carried through the cluster build to its vertices:
@@ -7037,6 +7038,43 @@ as standing still.
   average, by its alpha cutoff, once that is ready), each frame the
   setting is on.
 
+- Characters in the bounce light (`gi_characters`, `src/voxel_bodies.h`,
+  voxel_light.slang): the same capsules are handed to the bricks lit each
+  frame, as lamps are. A brick takes at most 12: those standing between
+  it and the sun first (small ones looked for 64 m towards it, capsules
+  a metre thick or more however far), then those within 8 radii that
+  cover most of its sky; a capsule thinner than a quarter of the brick's
+  voxels does not count there, so far, coarse bricks only take giants.
+  Small capsules are found through a 16 m grid, big ones are looked at by
+  every brick. For each brick the GPU first marches once from every
+  listed capsule towards the sun (is it in the sun itself?), then each
+  filled voxel:
+  - loses its sun bit if a capsule crosses its ray to the sun, so the
+    ground in a character's shadow bounces no sunlight (and the far
+    field and reflections, which shade voxels by that bit, show a
+    giant's shadow on them);
+  - has its gathered light dimmed by the share of its hemisphere each
+    capsule hides (the cosine times the solid angle of a ball on the
+    capsule's axis nearest it, as the pixels' pass takes it), times the
+    capsule's weight: 0 up to half a metre of radius, 1 from a metre and
+    a half. The pixels' pass weakens the same capsules by the same weight
+    (and leaves out those wholly the voxel light's), so nothing is
+    shaded twice, people keep their exact contact shade, and a giant's
+    shade is not held to that pass's 4 radii, 150 m or 1,024 capsules;
+  - gains the light the capsule sends on: its colour times the sunlight
+    on a matt ball seen from the voxel's side (none from its dark side,
+    none if the march found it in shade) and, by its weight, the sky's
+    light, over the same share. One march towards the brightest capsule
+    checks that no wall stands between.
+
+  Bricks with no capsule near cost nothing more. The light follows a
+  moving character as the round of the pool comes by (within the pool's
+  bricks over the budget frames, sooner the fewer bricks there are):
+  the pixels' own shadows and contact shade are exact meanwhile.
+  `RenderStats::gi_bodies` (`last_frame.gi.bodies`): capsules taken by
+  the bricks lit this frame. The editor hands over characters within
+  150 m times their scale.
+
 ## Reflections
 
 Glossy surfaces reflect along the mirror direction, traced every frame
@@ -7235,6 +7273,14 @@ over the target frame time). Where it stands:
   half size, within `planar_water_far`). No gate times it yet. To be timed on the reference GPU and the
   mainstream card with a full-screen mirror before a default below 1 for
   `planar_reflection_scale` is ruled out.
+- Not measured yet: characters in the bounce light (part of "gi" in the
+  GPU's timings). Bricks with no capsule listed cost what they did. A
+  brick with some: one march a capsule, and per filled voxel a ray test
+  and a few dozen operations a capsule (12 at most) and at most one
+  march more. Dearest standing under a giant, where every brick lit
+  lists capsules. On the CPU, the listing looks through the grid for the
+  bricks lit that frame (256 by default). To be timed on the reference
+  GPU and the mainstream card.
 - Not measured yet: glass ("glass" in the GPU's timings). Free in
   frames with no glass instance's bounds in the view. With glass, one more pass of the glass
   clusters' visibility, and one full-screen pass that shades each glass

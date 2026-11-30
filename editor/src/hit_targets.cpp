@@ -135,8 +135,9 @@ void character_occluders(const world::Scene& scene, const MeshLibrary& meshes, c
         }
         const world::Transform& t = *drawn;
         const float scale = std::max({std::fabs(t.scale.x), std::fabs(t.scale.y), std::fabs(t.scale.z)});
+        // (A giant counts from as much farther as it is bigger: the voxel world's light takes its shade.)
         if (!(length(t.position - camera) - k_reach_from_origin * static_cast<double>(scale) <=
-              static_cast<double>(render::k_occluder_distance))) {
+              static_cast<double>(render::k_occluder_distance) * std::max(1.0, static_cast<double>(scale)))) {
             continue;
         }
         const MeshLibrary::Mesh* mesh = meshes.find_normalized(e->mesh);
