@@ -5,6 +5,7 @@
 #include "giant/core/text.h"
 #include "giant/core/text_files.h"
 
+#include "fbx_test_files.h"
 #include "giant_test.h"
 
 #include <algorithm>
@@ -146,6 +147,28 @@ GIANT_TEST("game package: game.json as text and back; what is no game is refused
     // Nor a spelling Windows reads as another file's.
     GIANT_CHECK(!path_inside("./a") && !path_inside("a/./b") && !path_inside("a/") && !path_inside("keys/claude_key.txt.") &&
                 !path_inside("keys /a") && !path_inside("CLAUDE~1.TXT"));
+}
+
+GIANT_TEST("game package: an .fbx takes the image files it names in its folder along") {
+    const Work work;
+    put(work.working / "people" / "hero.fbx", geometry::testing::skinned_strip_fbx());
+    put(work.working / "people" / "textures" / "skin colour.png", "png");
+    put(work.working / "people" / "textures" / "not named.png", "png");
+    put(work.working / "skin_normal.png", "png"); // (the name of its normal map, but not in its folder)
+    put(work.world / "cells" / "2_0.cell.json", R"({"entities": [{"mesh": "people/hero.fbx"}]})");
+    const WorldFiles files = world_files(work.world, work.working);
+    const auto has = [&files](const char* name) { return std::find(files.files.begin(), files.files.end(), name) != files.files.end(); };
+    GIANT_CHECK(has("people/hero.fbx") && has("people/textures/skin colour.png"));
+    GIANT_CHECK(!has("people/textures/not named.png") && !has("skin_normal.png") && files.outside.empty() && files.unread.empty());
+}
+
+GIANT_TEST("game package: an .fbx that cannot be read is told of, and still packed") {
+    const Work work;
+    put(work.working / "people" / "broken.fbx", "not an fbx at all");
+    put(work.world / "cells" / "2_0.cell.json", R"({"entities": [{"mesh": "people/broken.fbx"}]})");
+    const WorldFiles files = world_files(work.world, work.working);
+    GIANT_CHECK(std::find(files.files.begin(), files.files.end(), "people/broken.fbx") != files.files.end());
+    GIANT_CHECK(std::find(files.unread.begin(), files.unread.end(), "people/broken.fbx") != files.unread.end());
 }
 
 GIANT_TEST("game package: the files a world's text names are found, those of a .gltf too, and those it cannot take are told") {

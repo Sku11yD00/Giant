@@ -11,6 +11,7 @@
 #include "giant/core/assert.h"
 #include "giant/core/text.h"
 #include "giant/core/text_files.h"
+#include "giant/geometry/fbx.h"
 #include "giant/world/material_maps.h"
 
 #include <algorithm>
@@ -168,7 +169,19 @@ void follow_gltf(const fs::path& working, std::set<std::string>& files, std::set
         more = false;
         const std::set<std::string> now = files; // (a copy: names_in adds to `files`)
         for (const std::string& file : now) {
-            if (extension_of(path_from_utf8(file)) != ".gltf" || !looked.insert(file).second) continue;
+            const std::string extension = extension_of(path_from_utf8(file));
+            if (extension == ".fbx" && looked.insert(file).second) {
+                // (An .fbx names its maps too: those that are files in its folder, as its import finds them.)
+                const std::string folder = slashed(path_from_utf8(file).parent_path());
+                std::vector<std::string> images;
+                if (!geometry::fbx_image_names(working / path_from_utf8(file), images)) unread.push_back(file);
+                for (const std::string& image : images) {
+                    const std::string key = MeshLibrary::normalize(folder.empty() ? image : folder + "/" + image);
+                    if (path_inside(key) && files.insert(key).second) more = true;
+                }
+                continue;
+            }
+            if (extension != ".gltf" || !looked.insert(file).second) continue;
             more = true;
             const std::optional<std::string> text = read_text_file(working / path_from_utf8(file), k_most_text_bytes);
             if (!text) {

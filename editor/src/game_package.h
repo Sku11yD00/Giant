@@ -25,7 +25,8 @@
 //
 // The files a world uses are found in its text: every string in its JSON
 // files (world.json, the cells, the mods') that names a file under the
-// working folder is one, and for a .gltf the files it names in turn. A
+// working folder is one, and for a .gltf the files it names in turn (for an
+// .fbx the image files it names that are in its folder). A
 // string that only looks like a file's path costs a file copied for
 // nothing; a file named by an absolute path, or one outside the working
 // folder, cannot go into the folder at its path and is refused by name. A
@@ -81,7 +82,7 @@ bool path_inside(std::string_view path);
 struct WorldFiles {
     std::vector<std::string> files;
     std::vector<std::string> outside;
-    std::vector<std::string> unread; // .gltf files that could not be read for what they name
+    std::vector<std::string> unread; // .gltf and .fbx files that could not be read for what they name
     std::string error;               // not empty: the world's folder or a JSON file of it could not be read
 };
 WorldFiles world_files(const std::filesystem::path& world_folder, const std::filesystem::path& working_folder);

@@ -149,6 +149,11 @@ Milestone **N2, voxel world and GI** (done in code; gate: a 20 km view that stay
   that move is worked out again ahead of the rest ("Characters in the
   bounce light" in the Engine panel; `set_render_settings`
   `gi_characters`).
+- FBX characters (done): an `.fbx` imports as a `.glb` does: meshes in
+  metres whatever the file's units, the skeleton, every animation, face
+  blend shapes with their animation, and the colour and normal maps beside
+  the file. For characters from Reallusion Character Creator, Mixamo,
+  Maya, 3ds Max and Blender (`import_mesh`, or `mesh` on an entity).
 - See-through glass (done): windows, bottles, visors and ice are seen
   through, tinted by their colour, bending what is behind them, frosted
   when rough, with highlights and reflections of their own. Drawn in one

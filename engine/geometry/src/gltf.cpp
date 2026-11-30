@@ -1,5 +1,7 @@
 #include "giant/geometry/gltf.h"
 
+#include "gltf_bytes.h"
+
 #include <cgltf.h>
 
 #include <algorithm>
@@ -207,7 +209,7 @@ struct Target {
 
 class Importer {
 public:
-    explicit Importer(ImportResult& result) : m_result(result) {}
+    Importer(ImportResult& result, u64 morph_values) : m_result(result), m_morph_values(morph_values) {}
 
     bool node(const cgltf_node* node) {
         if (node->mesh == nullptr) {
@@ -238,8 +240,8 @@ public:
             }
             // (Bounded per node too: a mesh may be shown by many.)
             m_morph_values_read += target_count;
-            if (m_morph_values_read > k_max_import_vertices) {
-                return fail("the file's morph targets move more than 48 million vertices");
+            if (m_morph_values_read > m_morph_values) {
+                return fail("the file's morph targets move more than " + std::to_string(m_morph_values / 1000000) + " million vertices");
             }
             // Names to slots, kept over the import (not rebuilt per node).
             if (m_morph_owner != target.morphs) {
@@ -851,8 +853,8 @@ private:
         }
         // Bounded like vertices (a target over zeros costs the file nothing).
         m_morph_values_read += vertex_count;
-        if (m_morph_values_read > k_max_import_vertices) {
-            return fail("the file's morph targets move more than 48 million vertices");
+        if (m_morph_values_read > m_morph_values) {
+            return fail("the file's morph targets move more than " + std::to_string(m_morph_values / 1000000) + " million vertices");
         }
         out.resize(vertex_count);
         if (vertex_count > 0 && cgltf_accessor_unpack_floats(accessor, &out[0].x, vertex_count * 3) != vertex_count * 3) {
@@ -887,8 +889,8 @@ private:
             if (dp == nullptr && !normals) continue;
             // Every vertex added is visited (flat ones: three per triangle).
             m_morph_values_read += m_sources.size();
-            if (m_morph_values_read > k_max_import_vertices) {
-                return fail("the file's morph targets move more than 48 million vertices");
+            if (m_morph_values_read > m_morph_values) {
+                return fail("the file's morph targets move more than " + std::to_string(m_morph_values / 1000000) + " million vertices");
             }
             if (dp != nullptr && !unpack_delta(dp, vertex_count, m_delta_p)) return false;
             if (dp == nullptr) m_delta_p.assign(vertex_count, Vec3{});
@@ -986,6 +988,7 @@ private:
     std::vector<i32> m_morph_slot; // per mesh: each of its targets' morph (-1: dropped)
     std::vector<Vec3> m_delta_p, m_delta_n; // one morph target's, per primitive vertex
     u64 m_morph_values_read = 0;
+    u64 m_morph_values = k_max_import_vertices; // read at most
     bool m_warned_morph_count = false;
     bool m_warned_morph_names = false;
     const std::vector<MorphTarget>* m_morph_owner = nullptr; // what m_morph_slots indexes
@@ -1484,7 +1487,8 @@ ImportedMaterial read_material(const cgltf_data& data, const cgltf_material& m, 
     return out;
 }
 
-ImportResult import(std::span<const u8> bytes, const std::string& path_utf8, bool allow_files) {
+ImportResult import(std::span<const u8> bytes, const std::string& path_utf8, bool allow_files,
+                    u64 morph_values = k_max_import_vertices) {
     ImportResult result;
     FileContext context;
     context.allow_files = allow_files;
@@ -1569,7 +1573,7 @@ ImportResult import(std::span<const u8> bytes, const std::string& path_utf8, boo
         }
         skin = node->skin;
     }
-    Importer importer(result);
+    Importer importer(result, morph_values);
     if (skin != nullptr) {
         if (!import_skinned(*data, *skin, shown, importer, result)) {
             result.mesh = {};
@@ -1660,6 +1664,10 @@ bool read_gltf_bytes(const std::filesystem::path& path, std::vector<u8>& bytes, 
 }
 
 } // namespace
+
+ImportResult import_gltf_bytes(std::span<const u8> bytes, const std::string& path_utf8, bool allow_files, u64 morph_values) {
+    return import(bytes, path_utf8, allow_files, morph_values);
+}
 
 ImportResult import_gltf_file(const std::filesystem::path& path) {
     std::vector<u8> bytes;

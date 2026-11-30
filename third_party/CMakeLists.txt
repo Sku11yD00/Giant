@@ -106,6 +106,24 @@ target_include_directories(cgltf_lib SYSTEM PUBLIC ${cgltf_SOURCE_DIR})
 set_target_properties(cgltf_lib PROPERTIES POSITION_INDEPENDENT_CODE ON)
 add_library(third_party::cgltf ALIAS cgltf_lib)
 
+# ufbx: FBX reader for mesh import (MIT licence or public domain), one
+# source file. Compiled here, outside our warning flags.
+FetchContent_Declare(ufbx
+  GIT_REPOSITORY https://github.com/ufbx/ufbx.git
+  # Shallow clone of the release tag (commit 6bdef5f5546281a126f9d45999a1674b533fa299).
+  GIT_TAG v0.21.2
+  GIT_SHALLOW TRUE
+  SOURCE_SUBDIR no-cmake
+)
+FetchContent_MakeAvailable(ufbx)
+add_library(ufbx_lib STATIC ${ufbx_SOURCE_DIR}/ufbx.c)
+target_include_directories(ufbx_lib SYSTEM PUBLIC ${ufbx_SOURCE_DIR})
+set_target_properties(ufbx_lib PROPERTIES POSITION_INDEPENDENT_CODE ON)
+if(NOT MSVC)
+  target_link_libraries(ufbx_lib PUBLIC m)
+endif()
+add_library(third_party::ufbx ALIAS ufbx_lib)
+
 # Jolt Physics: rigid bodies and collision for sim (MIT licence). Double
 # precision, so bodies keep millimetres across a 30 km world. Built from its
 # own CMake project with its extras (samples, tests, GPU compute, debug

@@ -9,6 +9,7 @@
 #include "../src/scene_render.h"
 
 #include "giant_test.h"
+#include "fbx_test_files.h"
 #include "gltf_test_files.h"
 
 #include <cstring>
@@ -139,6 +140,39 @@ struct Fixture {
 bool near(double a, double b, double tolerance = 1e-3) { return std::fabs(a - b) <= tolerance; }
 
 } // namespace
+
+GIANT_TEST("animation: an FBX character imports as a glTF one does: its skeleton, clips, face shapes and maps") {
+    Fixture f;
+    const std::filesystem::path dir = std::filesystem::temp_directory_path() / "giant_fbx_editor";
+    std::error_code ec;
+    std::filesystem::remove_all(dir, ec);
+    std::filesystem::create_directories(dir / "textures");
+    { std::ofstream(dir / "Hero.FBX", std::ios::binary) << geometry::testing::skinned_strip_fbx(); }
+    { std::ofstream(dir / "textures" / "skin colour.png", std::ios::binary) << "png"; }
+    const std::string fbx = (dir / "Hero.FBX").generic_string();
+    const auto imported = f.run("import_mesh", {{"path", fbx}});
+    GIANT_CHECK(imported.ok);
+    if (!imported.ok) {
+        std::fprintf(stderr, "    %s\n", imported.error.c_str());
+        return;
+    }
+    GIANT_CHECK(imported.value["triangles"].get<u32>() == 4 && imported.value["uvs"].get<bool>());
+    // The colour map is the file in the FBX's folder; the normal map it names elsewhere is warned of.
+    GIANT_CHECK(imported.value["material"]["maps"]["base_color"].get<std::string>() == (dir / "textures" / "skin colour.png").generic_string());
+    const auto listed = f.run("list_animations", {{"path", fbx}});
+    GIANT_CHECK(listed.ok && listed.value["skinned"].get<bool>() && listed.value["joints"].get<u32>() == 2);
+    if (!listed.ok) return;
+    const Json& clips = listed.value["clips"];
+    GIANT_CHECK(clips.size() == 2 && clips[0]["name"] == "Wave" && clips[1]["name"] == "Grin");
+    GIANT_CHECK(near(clips[0]["seconds"].get<double>(), 1.0) && near(clips[1]["seconds"].get<double>(), 1.0));
+    GIANT_CHECK(listed.value["morph_targets"].size() == 1 && listed.value["morph_targets"][0]["name"] == "Smile");
+    // An entity draws it, skinned.
+    const auto made = f.run("create_entity", {{"mesh", fbx}});
+    GIANT_CHECK(made.ok && made.value["shape"] == "mesh");
+    const MeshLibrary::Mesh* mesh = f.meshes->find(fbx);
+    GIANT_CHECK(mesh != nullptr && mesh->skinned != nullptr && mesh->skinned->find_clip("Grin") == 1);
+    std::filesystem::remove_all(dir, ec);
+}
 
 GIANT_TEST("animation: a skinned file lists its clips and joints; others have none") {
     Fixture f;

@@ -2112,7 +2112,8 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
 
     add(registry,
         {"import_mesh",
-         "Imports a glTF (.gltf with its buffers) or .glb file and builds its cluster LOD, so "
+         "Imports a glTF (.gltf with its buffers), .glb or .fbx file (FBX: any units and up axis, read in metres with Y up; "
+         "skins, blend shapes, clips and the colour and normal maps that are files in its folder) and builds its cluster LOD, so "
          "entities can draw it (create_entity with mesh). Returns its triangle and cluster "
          "counts. Already-imported files return at once unless reload is true (to pick up "
          "changes). Large files take a few seconds. Returns the file's own look too (material: "

@@ -721,7 +721,7 @@ void EditorPanels::draw_outliner() {
     ImGui::EndDisabled();
     // An imported mesh: a glTF or GLB path from the working folder.
     ImGui::SetNextItemWidth(-ImGui::CalcTextSize("+ Mesh").x - ImGui::GetStyle().FramePadding.x * 4);
-    const bool entered = ImGui::InputTextWithHint("##mesh_path", "assets/model.glb", m_import_path.data(),
+    const bool entered = ImGui::InputTextWithHint("##mesh_path", "assets/model.glb or .fbx", m_import_path.data(),
                                                   m_import_path.size(), ImGuiInputTextFlags_EnterReturnsTrue);
     ImGui::SameLine();
     if ((ImGui::SmallButton("+ Mesh") || entered) && m_import_path[0] != '\0') {

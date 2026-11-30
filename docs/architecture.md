@@ -181,7 +181,7 @@ chosen on the GPU into a visibility buffer, then shades it (see Geometry).
 ## Geometry
 
 `geometry` holds meshes as plain data and everything done to them on the
-CPU: glTF/GLB import (cgltf), and cluster LOD (meshoptimizer and its
+CPU: glTF/GLB import (cgltf), FBX import (ufbx), and cluster LOD (meshoptimizer and its
 `clusterlod.h`). It knows nothing about the GPU, so tools, tests and later
 an offline cooker can use it without a device.
 
@@ -2338,6 +2338,62 @@ unanimated (kits, scatter, the bind-pose preview) keeps working.
 Validation refuses joint indices out of range, mismatched inverse binds,
 key times that do not increase, values that do not match their keys,
 clips over an hour, more than 1024 joints and more than 8 million keys.
+
+**FBX files** (`giant/geometry/fbx.h`; how characters come from Reallusion
+Character Creator, Mixamo, Maya, 3ds Max and Blender) are read by ufbx and
+written out as a .glb in memory, which the glTF importer above then reads:
+one reader of skeletons, clips, morph targets, hit capsules and materials
+to keep right, and an FBX character is the same thing in the engine as a
+glTF one. ufbx turns the file to metres with +Y up whatever it was written
+in (Character Creator writes centimetres) by changing the geometry and the
+bones' places, so the skeleton has no hundredfold scale in it. What the
+conversion does:
+- Polygons are cut into triangles and their corners welded (by vertex,
+  normal and uv); a part per material. Normals are the file's, or made.
+- All the file's skinned meshes become one character on one skin: its
+  joints are every bone a cluster names and every node above one (the root
+  bone nothing is skinned to, the armature: so what moves them, a walk's
+  root motion, moves the character). Each mesh's vertices are placed where
+  they were bound in the world (the cluster's bind matrix), so meshes with
+  transforms of their own share the skeleton; the four heaviest bones a
+  vertex are kept.
+- Blend shapes become morph targets named by their shape, so a face, its
+  lashes and its teeth merge by name as glTF ones do. Their normals are
+  made, not read: each vertex's normal over its faces (by area) before and
+  after the shape moves them, as sparse moves of the vertices that turn.
+  An FBX's own shape normals differ by exporter and are often left zero.
+- Each animation stack is baked by ufbx to keys 30 a second (fewer where a
+  straight line holds) and becomes a clip of the joints it moves. Blend
+  shape weights' curves are put on the clip after the glTF read, a morph
+  channel per shape with its own keys (glTF's form, every target at every
+  key, would not fit a face of hundreds of shapes over a long clip).
+- Materials: the colour, roughness and metalness values ufbx finds, and
+  the colour and normal maps that are image files in the FBX's folder (by
+  the file's relative name, else its own name beside the FBX, in
+  `textures` or in `<file>.fbm`; never a path outside the folder). Opacity
+  marks the material blended (cut out by its colour map's alpha, as glTF
+  ones are).
+A one-off check while it was built (not a test in the repo: the files are
+ufbx's own samples) set posed imports against the reference meshes ufbx
+ships for files from Blender, Maya and 3ds Max (skinned, with pivots and Z
+up): within a tenth of a millimetre at the keys. Where a mesh's clusters
+do not agree on where it was bound (meshes bound in different poses to one
+skeleton), each vertex is placed by its own bones' binds, weighted. Not
+read yet, and warned of: a map that is not a file in the FBX's folder
+(images kept inside the FBX too), roughness and metalness maps (FBX keeps
+them as two images, the engine reads glTF's packed one), an opacity map
+that is a file of its own, in-between blend shapes, a second uv set.
+Cameras and lights are not read, without a word. A character keeps 256
+morph targets, as from glTF: weight curves of shapes past them are
+dropped, counted in one warning. Blend shapes of a file with no skin are
+skipped, as glTF's are. Cost: a load-time step only (nothing at run time).
+The import runs where a glTF's does, on the thread that asked for it, and
+keeps no cooked copy, so a big character is read again each time the
+editor or game starts with it (a cooked cache is its own piece). While it
+runs it holds ufbx's scene, then the .glb, then the glTF read, one after
+the other (each freed before the next grows), so its peak is the largest
+of them beside what is already made, not their sum (not measured on a
+full Character Creator export yet).
 
 Drawing them (`render`). A skinned mesh is built by
 `geometry::build_skinned_clusters`: its original triangles alone, one

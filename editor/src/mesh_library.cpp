@@ -2,6 +2,7 @@
 
 #include "giant/core/log.h"
 #include "giant/geometry/clusters.h"
+#include "giant/geometry/fbx.h"
 #include "giant/geometry/gltf.h"
 
 #include <algorithm>
@@ -242,7 +243,8 @@ MeshLibrary::Loaded MeshLibrary::import(const std::string& path, Mesh* replace) 
         return {nullptr, "no file given"};
     }
     const auto start = std::chrono::steady_clock::now();
-    geometry::ImportResult imported = geometry::import_gltf_file(from_utf8(path));
+    const std::filesystem::path file = from_utf8(path);
+    geometry::ImportResult imported = geometry::is_fbx_path(file) ? geometry::import_fbx_file(file) : geometry::import_gltf_file(file);
     if (!imported.ok()) {
         return {nullptr, path + ": " + imported.error};
     }
