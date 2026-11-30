@@ -46,8 +46,10 @@ struct FaceWrinkles {
 
 // Where the shapes `shapes` (of `mesh.morphs`) strain the triangles of
 // `mesh` whose entry in `triangle_parts` is `part`: on the grid over
-// their uvs, 255 where an edge changes length most, 0 where none does,
-// smoothed a texel. All 0 when the shapes move nothing of the part.
+// their uvs, most where an edge changes length most (255 over a patch of
+// it; a thin line of strain less, being smoothed a texel), 0 where none
+// does. The grid knows nothing of uv islands: a region at an island's rim
+// reaches a texel onto its neighbour. All 0 when the shapes move nothing of the part.
 std::vector<u8> strain_region(const geometry::SkinnedTriangleMesh& mesh, std::span<const u16> triangle_parts, u16 part,
                               std::span<const u32> shapes);
 
@@ -60,8 +62,9 @@ void fit_box(FaceWrinkles::Rule& rule);
 // its rules' there, 255 at most. `shown` is each rule's value this call
 // (sized to the rules): the grid is only written, and true returned, when
 // they differ from what `shown` held (so a face holding still costs a
-// compare).
+// compare). `scale` (0 to 1) fades every rule (a face going small on
+// screen). Rules past k_max_rules show nothing.
 bool wrinkle_grid(const FaceWrinkles& face, std::span<const float> weights, std::vector<float>& shown,
-                  std::vector<u32>& grid);
+                  std::vector<u32>& grid, float scale = 1.0f);
 
 } // namespace giant::editor

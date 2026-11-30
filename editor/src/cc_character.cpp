@@ -118,9 +118,9 @@ CcMaterial read_material(const Json& m) {
                 // "head_wm1_normal_head_wm13_lips_DL": the first "wm" says the set, what follows the last the crease.
                 const usize first = rule.name.find("_wm");
                 const usize last = rule.name.rfind("_wm");
-                if (first == std::string::npos || first + 3 >= rule.name.size()) continue;
+                if (first == std::string::npos || first + 4 >= rule.name.size()) continue;
                 const char digit = rule.name[first + 3];
-                if (digit < '1' || digit > '3') continue;
+                if (digit < '1' || digit > '3' || rule.name[first + 4] != '_') continue; // ("wm13": no one set)
                 rule.set = static_cast<u8>(digit - '1');
                 usize at = last + 3;
                 while (at < rule.name.size() && rule.name[at] >= '0' && rule.name[at] <= '9') ++at;

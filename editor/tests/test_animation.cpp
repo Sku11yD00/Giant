@@ -20,6 +20,7 @@
 #include "giant/world/scene.h"
 
 #include <cmath>
+#include <limits>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
@@ -1762,10 +1763,17 @@ GIANT_TEST("expression wrinkles: an animated Character Creator face takes a slot
     const MeshLibrary::Mesh* mesh = f.meshes->find(f.arm);
     GIANT_CHECK(mesh != nullptr && mesh->skinned != nullptr && mesh->skinned->wrinkles != nullptr);
     if (mesh == nullptr || mesh->skinned == nullptr || mesh->skinned->wrinkles == nullptr) return;
+    // (As main, but for the size on screen, which is `scale` here.)
+    float scale = 1.0f;
     const auto pose = [&] {
-        pose_faces(f.frame, f.state.scene, [&](world::EntityId id, const FaceWrinkles& face) -> const std::vector<float>* {
+        pose_faces(f.frame, f.state.scene, [&](world::EntityId id, const FaceWrinkles& face) {
+            FacePose out;
             const AnimationState::Animated* a = f.animation->find(id);
-            return a != nullptr && a->skinned != nullptr && a->skinned->wrinkles.get() == &face ? &a->morphs : nullptr;
+            if (a != nullptr && a->drawn && a->skinned != nullptr && a->skinned->wrinkles.get() == &face) {
+                out.weights = &a->morphs;
+                out.scale = scale;
+            }
+            return out;
         });
     };
     // Standing still (its file's own mesh drawn): no face, and no skin look that names one.
@@ -1811,6 +1819,18 @@ GIANT_TEST("expression wrinkles: an animated Character Creator face takes a slot
     const u32 full = most(0);
     pose();
     GIANT_CHECK(most(0) > 16 && most(0) < full);
+    // Small on screen its creases fade out (and its slot stays its own); none under 100 pixels, all from 140.
+    const u32 half = most(0);
+    scale = 0.5f;
+    pose();
+    GIANT_CHECK(most(0) > 4 && most(0) < half && f.frame.faces[0].entity == hero);
+    scale = 0.0f;
+    pose();
+    GIANT_CHECK(most(0) == 0 && f.frame.faces[0].entity == hero);
+    scale = 1.0f;
+    GIANT_CHECK(face_wrinkle_scale(0.0f) == 0.0f && face_wrinkle_scale(100.0f) == 0.0f && face_wrinkle_scale(140.0f) == 1.0f &&
+                face_wrinkle_scale(4000.0f) == 1.0f && face_wrinkle_scale(120.0f) == 0.5f &&
+                face_wrinkle_scale(std::numeric_limits<float>::quiet_NaN()) == 0.0f);
 
     // A second of them has a slot of its own; gone, the first's is free again for the next.
     const world::EntityId other = f.add_arm(3.0);
@@ -1827,5 +1847,29 @@ GIANT_TEST("expression wrinkles: an animated Character Creator face takes a slot
     pose();
     GIANT_CHECK(f.frame.faces.size() == 2 && f.frame.faces[0].entity == 0 && f.frame.skin_wrinkles[0].weights.empty() &&
                 f.frame.faces[1].entity == other);
+    const world::EntityId third = f.add_arm(6.0);
+    GIANT_CHECK(f.run("set_animation", {{"id", third}, {"clip", "Wave"}}).ok);
+    for (int i = 0; i < 8 && !f.get(third)["drawn"].get<bool>(); ++i) f.frame_step(1.0 / 60.0);
+    f.frame_step(1.0 / 60.0);
+    pose();
+    GIANT_CHECK(f.frame.faces.size() == 2 && f.frame.faces[0].entity == third && f.frame.faces[1].entity == other);
+
+    // One that stops being animated is drawn from the file's mesh again, plain: its slot is given
+    // up, and no look drawn names it.
+    GIANT_CHECK(f.run("set_animation", {{"id", other}, {"clip", ""}}).ok);
+    f.frame_step(1.0 / 60.0);
+    pose();
+    GIANT_CHECK(f.animation->find(other) == nullptr && f.frame.faces.size() == 2 && f.frame.faces[1].entity == 0 &&
+                f.frame.faces[0].entity == third);
+    u32 named = 0;
+    for (const render::Instance& i : f.frame.instances) {
+        if (i.mesh == render::k_no_mesh) continue;
+        const u32 look = f.frame.materials[i.material].skin_look;
+        if (look < f.frame.skin_looks.size() && f.frame.skin_looks[look].wrinkles != render::k_no_skin_wrinkles) {
+            ++named;
+            GIANT_CHECK(f.frame.skin_looks[look].wrinkles == 0);
+        }
+    }
+    GIANT_CHECK(named == 1);
     std::filesystem::remove_all(dir, ec);
 }

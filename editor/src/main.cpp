@@ -883,16 +883,15 @@ int run(const Options& options) {
         input.materials = scene_frame.materials;
         input.skin_looks = scene_frame.skin_looks;
         // (Faces crease by the pose their entities hold now.)
-        editor::pose_faces(scene_frame, state.scene,
-                           [&animation](world::EntityId id, const editor::FaceWrinkles& face) -> const std::vector<float>* {
-                               // (Not for one small on screen: its creases are under a pixel, and a
-                               // crowd's faces are not worked out.)
-                               const editor::AnimationState::Animated* a = animation.find(id);
-                               return a != nullptr && a->skinned != nullptr && a->skinned->wrinkles.get() == &face &&
-                                              a->pixels >= editor::k_face_wrinkle_pixels
-                                          ? &a->morphs
-                                          : nullptr;
-                           });
+        editor::pose_faces(scene_frame, state.scene, [&animation](world::EntityId id, const editor::FaceWrinkles& face) {
+            editor::FacePose pose;
+            const editor::AnimationState::Animated* a = animation.find(id);
+            if (a != nullptr && a->drawn && a->skinned != nullptr && a->skinned->wrinkles.get() == &face) {
+                pose.weights = &a->morphs;
+                pose.scale = editor::face_wrinkle_scale(a->pixels);
+            }
+            return pose;
+        });
         input.skin_wrinkles = scene_frame.skin_wrinkles;
         input.eye_looks = scene_frame.eye_looks;
         input.hair_card_looks = scene_frame.hair_card_looks;

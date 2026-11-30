@@ -82,6 +82,7 @@ public:
         }
     };
     static constexpr usize k_max_parts = 32; // a file with more materials is drawn whole, with one look
+    static constexpr usize k_max_wrinkle_triangles = 400000; // a head with more comes in without expression wrinkles
     // A part of at least this many triangles with a quarter of its corners
     // where it meets other parts (kept at every level of detail) is warned of.
     static constexpr u64 k_seam_warning_triangles = 4096;

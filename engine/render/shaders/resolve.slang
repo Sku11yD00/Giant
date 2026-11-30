@@ -859,14 +859,14 @@ float3 skin_wrinkle_normal(Extras e, Hit s, float3 n) {
         return n;
     }
     const float3 w = wrinkle_weights(e, at, s.uv);
-    if (max(w.x, max(w.y, w.z)) < 0.004) {
+    if (max(w.x, max(w.y, w.z)) < 0.002) {
         return n;
     }
     const uint3 maps = read_buffer(e.skin_looks).Load3(at);
     const float3 t = safe_normalize(s.tangent.xyz - s.n * dot(s.n, s.tangent.xyz), float3(1.0, 0.0, 0.0));
     const float3 b = cross(s.n, t) * s.tangent.w;
     for (uint set = 0u; set < 3u; ++set) {
-        if (w[set] < 0.004 || maps[set] == k_no_texture) {
+        if (w[set] < 0.002 || maps[set] == k_no_texture) {
             continue;
         }
         const float2 xy = material_sample(maps[set], s).rg * 2.0 - 1.0;
@@ -884,14 +884,14 @@ void skin_wrinkle_colors(Extras e, Hit s, float4 plain, inout float3 base, inout
         return;
     }
     const float3 w = wrinkle_weights(e, at, s.uv);
-    if (max(w.x, max(w.y, w.z)) < 0.004) {
+    if (max(w.x, max(w.y, w.z)) < 0.002) {
         return;
     }
     ByteAddressBuffer b = read_buffer(e.skin_looks);
     const uint3 roughs = b.Load3(at + 12);
     const uint3 colors = b.Load3(at + 24);
     for (uint set = 0u; set < 3u; ++set) {
-        if (w[set] < 0.004) {
+        if (w[set] < 0.002) {
             continue;
         }
         if (colors[set] != k_no_texture) {

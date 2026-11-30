@@ -79,6 +79,7 @@ std::vector<u8> strain_region(const geometry::SkinnedTriangleMesh& mesh, std::sp
         float& texel = grid[static_cast<usize>(y) * k_n + static_cast<usize>(x)];
         texel = std::max(texel, v);
     };
+    i64 budget = i64{4} << 20; // texels looked at inside triangles
     for (usize t = 0; t < triangle_parts.size(); ++t) {
         if (triangle_parts[t] != part) continue;
         const u32 corners[3] = {indices[t * 3], indices[t * 3 + 1], indices[t * 3 + 2]};
@@ -103,6 +104,12 @@ std::vector<u8> strain_region(const geometry::SkinnedTriangleMesh& mesh, std::sp
         const int x1 = std::min(static_cast<int>(k_n) - 1, static_cast<int>(std::floor(std::max({x[0], x[1], x[2]}))));
         const int y0 = std::max(0, static_cast<int>(std::floor(std::min({y[0], y[1], y[2]}))));
         const int y1 = std::min(static_cast<int>(k_n) - 1, static_cast<int>(std::floor(std::max({y[0], y[1], y[2]}))));
+        // (A real face's triangles are small on the grid. A file of huge ones folded over each
+        // other is cut short: past the budget, corners only.)
+        if (x1 < x0 || y1 < y0) continue;
+        const i64 tests = i64{x1 - x0 + 1} * i64{y1 - y0 + 1};
+        if (tests > budget) continue;
+        budget -= tests;
         for (int py = y0; py <= y1; ++py) {
             for (int px = x0; px <= x1; ++px) {
                 const float cx = static_cast<float>(px) + 0.5f;
@@ -155,25 +162,31 @@ void fit_box(FaceWrinkles::Rule& rule) {
 }
 
 bool wrinkle_grid(const FaceWrinkles& face, std::span<const float> weights, std::vector<float>& shown,
-                  std::vector<u32>& grid) {
+                  std::vector<u32>& grid, float scale) {
     const usize texels = usize{k_n} * k_n;
-    std::vector<float> now(face.rules.size(), 0.0f);
-    for (usize r = 0; r < face.rules.size(); ++r) {
+    const usize rules = std::min(face.rules.size(), FaceWrinkles::k_max_rules);
+    const float fade = std::isfinite(scale) ? std::clamp(scale, 0.0f, 1.0f) : 0.0f;
+    float now[FaceWrinkles::k_max_rules];
+    bool same = grid.size() == texels && shown.size() == face.rules.size();
+    for (usize r = 0; r < rules; ++r) {
         const FaceWrinkles::Rule& rule = face.rules[r];
         float most = 0.0f;
         for (const u32 shape : rule.shapes) {
             if (shape < weights.size() && std::isfinite(weights[shape])) most = std::max(most, weights[shape]);
         }
-        const float value = std::clamp(most, 0.0f, 1.0f) * std::clamp(rule.weight, 0.0f, 1.0f);
+        const float own = std::isfinite(rule.weight) ? std::clamp(rule.weight, 0.0f, 1.0f) : 0.0f;
+        const float value = std::clamp(most, 0.0f, 1.0f) * own * fade;
         // (In 255ths: a pose that moves a shape by less changes nothing shown.)
         now[r] = rule.set < render::k_wrinkle_sets && rule.region.size() == texels ? std::round(value * 255.0f) / 255.0f : 0.0f;
+        same = same && shown[r] == now[r];
     }
-    if (grid.size() == texels && shown == now) return false;
-    shown = now;
+    if (same) return false;
+    shown.assign(face.rules.size(), 0.0f);
+    std::copy(now, now + rules, shown.begin());
     grid.assign(texels, 0u);
     std::vector<float> sums(texels * render::k_wrinkle_sets, 0.0f);
     bool any = false;
-    for (usize r = 0; r < face.rules.size(); ++r) {
+    for (usize r = 0; r < rules; ++r) {
         if (now[r] <= 0.0f) continue;
         any = true;
         const FaceWrinkles::Rule& rule = face.rules[r];

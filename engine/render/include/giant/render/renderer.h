@@ -219,8 +219,8 @@ inline constexpr u32 k_no_skin_wrinkles = 0xFFFFFFFFu;
 // set's `normal` (linear, as the material's own), and takes its roughness
 // (`roughness`, linear: R) and colour (`base_color`, sRGB) toward the
 // set's, by that weight. A set's maps are only read (and only wanted
-// sharp) where its weight is over nothing, so a face at rest costs four
-// reads of the grid and no more. k_no_texture: that map as the skin's own.
+// sharp) where its weight is over nothing, and a face whose whole grid is
+// 0 (at rest) is not sent at all: its skin is shaded as skin without. k_no_texture: that map as the skin's own.
 // This frame's pose alone: nothing is kept from frame to frame.
 inline constexpr u32 k_wrinkle_grid = 64;
 inline constexpr u32 k_wrinkle_sets = 3;

@@ -4673,6 +4673,21 @@ GIANT_TEST("render: d3d12 materials sample colour, normal and occlusion textures
                     flushed_left[2], flushed_right[0], flushed_right[1], flushed_right[2]);
         GIANT_CHECK(flushed_left[0] > flushed_left[1] * 2 && flushed_left[0] > flushed_left[2] * 2);
         GIANT_CHECK(std::abs(flushed_right[0] - flushed_right[2]) <= 12);
+        // The third set's (the top byte of the three) over the low-v half only: rows run along v.
+        faces[0].base_color[1] = k_no_texture;
+        faces[0].base_color[2] = colour;
+        for (u32 y = 0; y < k_wrinkle_grid; ++y) {
+            for (u32 x = 0; x < k_wrinkle_grid; ++x) grid[usize{y} * k_wrinkle_grid + x] = y < k_wrinkle_grid / 2 ? 255u << 16 : 0u;
+        }
+        const auto rows = draw(skin, 2.0, head_on, 3.0f, 0.02f);
+        const auto rows_up = pixel(rows, k_w / 2 - quarter, k_h / 2 - quarter);
+        const auto rows_down = pixel(rows, k_w / 2 - quarter, k_h / 2 + quarter);
+        std::printf("    wrinkles' rows: up %d %d %d, down %d %d %d\n", rows_up[0], rows_up[1], rows_up[2], rows_down[0],
+                    rows_down[1], rows_down[2]);
+        const bool up_red = rows_up[0] > rows_up[1] * 2 && rows_up[0] > rows_up[2] * 2;
+        const bool down_red = rows_down[0] > rows_down[1] * 2 && rows_down[0] > rows_down[2] * 2;
+        GIANT_CHECK(up_red != down_red);
+        GIANT_CHECK(std::abs(up_red ? rows_down[0] - rows_down[2] : rows_up[0] - rows_up[2]) <= 12);
         // A grid of another size, or a face past the list: no wrinkles, and nothing read out of range.
         faces[0].weights = std::span<const u32>(grid).first(16);
         GIANT_CHECK(std::abs(centre(skin, sun_right, 3.0f, 0.02f) - skin_flat) <= 2);

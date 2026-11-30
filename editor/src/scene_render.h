@@ -320,13 +320,25 @@ struct SceneFrame {
 // marked moving for as long as it is one. With `figures`, those are drawn
 // too (render::Instance::moves: they come, go and are put elsewhere), in cells of their
 // own; without, none are.
-// Each face's wrinkles for this frame: `pose_of` gives an entity's morph weights now, or
-// null when it is not animated with the mesh those wrinkles are of just now (no creases
-// then). A face whose entity has left `scene` gives its slot up. Once a frame, after the animation's step and before the renderer takes the frame:
-// SceneFrame::skin_wrinkles is what it reads.
-inline constexpr float k_face_wrinkle_pixels = 120.0f; // an animated entity's size on screen (its pose sphere's radius) under which its face is left plain
+// Each face's wrinkles for this frame. `pose_of` says how an entity's face is now: its
+// morph weights and how much of its creases to show (face_wrinkle_scale of its size on
+// screen), or no weights when it is no longer drawn posed with the mesh those wrinkles are
+// of (its cell was made again without the face, so its slot is given up, as is that of an
+// entity that left `scene`). Once a frame, after the animation's step and the scene
+// frame, before the renderer takes it: SceneFrame::skin_wrinkles is what it reads.
+struct FacePose {
+    const std::vector<float>* weights = nullptr;
+    float scale = 1.0f;
+};
+// How much of a face's creases show by its animated entity's size on screen (its pose
+// sphere's radius in pixels): none under 100 (they are under a pixel, and a crowd's faces
+// are not worked out), all from 140, eased between so nothing pops.
+inline float face_wrinkle_scale(float pixels) {
+    const float t = (pixels - 100.0f) / 40.0f;
+    return t > 0.0f ? (t < 1.0f ? t * t * (3.0f - 2.0f * t) : 1.0f) : 0.0f; // (NaN: 0)
+}
 void pose_faces(SceneFrame& out, const world::Scene& scene,
-                const std::function<const std::vector<float>*(world::EntityId, const FaceWrinkles&)>& pose_of);
+                const std::function<FacePose(world::EntityId, const FaceWrinkles&)>& pose_of);
 
 void scene_frame(world::Scene& scene, const render::Renderer& renderer, const MeshLibrary& meshes,
                  SceneFrame& out, TerrainMeshes* terrain = nullptr, FarGround* far = nullptr,

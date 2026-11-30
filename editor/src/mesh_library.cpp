@@ -406,8 +406,20 @@ MeshLibrary::Loaded MeshLibrary::import(const std::string& path, Mesh* replace) 
                     face->base_color[set] = image(from.base_color[set]);
                     mapped = mapped || !face->normal[set].empty() || !face->roughness[set].empty() || !face->base_color[set].empty();
                 }
+                if (!mapped) {
+                    imported.warnings.push_back("the face's wrinkle maps are missing (the export's textures folder): no expression wrinkles");
+                    continue;
+                }
+                // (A region is a pass over the head's triangles a shape: not for a head past any real one.)
+                if (source.triangles > k_max_wrinkle_triangles) {
+                    imported.warnings.push_back("the face has too many triangles for expression wrinkles (" +
+                                                std::to_string(source.triangles) + ", over " +
+                                                std::to_string(k_max_wrinkle_triangles) + "): none");
+                    continue;
+                }
                 usize unknown = 0;
                 usize still = 0;
+                std::vector<std::vector<std::string>> names_of; // each kept rule's shapes by name
                 for (const CcWrinkles::Rule& rule : from.rules) {
                     if (face->rules.size() >= FaceWrinkles::k_max_rules) break;
                     FaceWrinkles::Rule made;
@@ -420,6 +432,7 @@ MeshLibrary::Loaded MeshLibrary::import(const std::string& path, Mesh* replace) 
                             if (imported.skinned->mesh.morphs[t].name == shape) {
                                 made.shapes.push_back(static_cast<u32>(t));
                                 names.push_back(shape);
+                                break; // (the first of a name)
                             }
                         }
                     }
@@ -427,14 +440,33 @@ MeshLibrary::Loaded MeshLibrary::import(const std::string& path, Mesh* replace) 
                         ++unknown;
                         continue;
                     }
-                    made.region = strain_region(imported.skinned->mesh, imported.triangle_materials, source.material, made.shapes);
+                    // Rules the same shapes bring on crease the same place: in one set they are one
+                    // rule (the stronger: summed, the set would be full at a part of the shape's
+                    // travel), in another the region is the same.
+                    usize alike = names_of.size();
+                    bool merged = false;
+                    for (usize k = 0; k < names_of.size(); ++k) {
+                        if (names_of[k] != names) continue;
+                        alike = k;
+                        if (face->rules[k].set == made.set) {
+                            face->rules[k].weight = std::max(face->rules[k].weight, made.weight);
+                            merged = true;
+                            break;
+                        }
+                    }
+                    if (merged) continue;
+                    if (alike < names_of.size()) {
+                        made.region = face->rules[alike].region;
+                    } else {
+                        made.region = strain_region(imported.skinned->mesh, imported.triangle_materials, source.material, made.shapes);
+                    }
                     if (std::all_of(made.region.begin(), made.region.end(), [](u8 v) { return v == 0; })) {
                         ++still;
                         continue;
                     }
                     fit_box(made);
                     face->rules.push_back(std::move(made));
-                    wrinkle_shapes.push_back(std::move(names));
+                    names_of.push_back(std::move(names));
                 }
                 if (unknown + still > 0) {
                     imported.warnings.push_back(std::to_string(unknown + still) + " of the face's " + std::to_string(from.rules.size()) +
@@ -442,26 +474,33 @@ MeshLibrary::Loaded MeshLibrary::import(const std::string& path, Mesh* replace) 
                                             " with no blend shape this knows in the file, " + std::to_string(still) +
                                             " whose shapes do not strain the face)");
                 }
-                if (!mapped) {
-                    imported.warnings.push_back("the face's wrinkle maps are missing (the export's textures folder): no expression wrinkles");
-                } else if (!face->rules.empty()) {
+                if (!face->rules.empty()) {
                     wrinkles = std::move(face);
+                    wrinkle_shapes = std::move(names_of);
                 }
             }
         }
         // With its levels of detail: far characters draw (and pose) coarse.
         skinned->clusters = geometry::build_skinned_clusters(imported.skinned->mesh, true);
         if (wrinkles) {
-            // (By the built mesh's own order of targets: what a pose's weights are in.)
+            // (By the built mesh's own order of targets: what a pose's weights are in. A rule none
+            // of whose shapes the built mesh kept shows nothing, and is dropped.)
+            std::vector<FaceWrinkles::Rule> kept;
             for (usize r = 0; r < wrinkles->rules.size(); ++r) {
-                wrinkles->rules[r].shapes.clear();
+                FaceWrinkles::Rule& rule = wrinkles->rules[r];
+                rule.shapes.clear();
                 for (const std::string& name : wrinkle_shapes[r]) {
                     for (usize t = 0; t < skinned->clusters.morphs.size(); ++t) {
-                        if (skinned->clusters.morphs[t].name == name) wrinkles->rules[r].shapes.push_back(static_cast<u32>(t));
+                        if (skinned->clusters.morphs[t].name == name) {
+                            rule.shapes.push_back(static_cast<u32>(t));
+                            break;
+                        }
                     }
                 }
+                if (!rule.shapes.empty()) kept.push_back(std::move(rule));
             }
-            skinned->wrinkles = std::move(wrinkles);
+            wrinkles->rules = std::move(kept);
+            if (!wrinkles->rules.empty()) skinned->wrinkles = std::move(wrinkles);
         }
         imported.skinned->mesh = {};
         if (skinned->clusters.mesh.empty() || imported.skinned->skeleton.size() > render::k_max_skin_joints) {

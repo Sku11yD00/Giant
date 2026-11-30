@@ -2497,7 +2497,12 @@ and the export gives one and a half:
   not Reallusion's mask: a region can sit a little off where an artist
   would paint it, and two rules of one set whose regions overlap can
   show a little of each other's creases (the open jaw strains most of
-  the lower face).
+  the lower face). The grid knows nothing of uv islands either: a region
+  at an island's rim reaches a texel onto its neighbour. Rules of one set
+  that the same shapes bring on (the three cheek raises) are one rule,
+  the strongest: summed they would fill the set at a third of the
+  shape's travel. A head of over 400,000 triangles comes in without
+  wrinkles (a region is a pass over the head a shape).
 - *How much it shows now* (`wrinkle_grid`). Each frame a rule's value is
   the largest weight of its shapes in the entity's pose (0 to 1) times
   the rule's weight times the block's overall weight; a set's weight in
@@ -2509,33 +2514,49 @@ The renderer knows nothing of rules: `FrameInput::skin_wrinkles` is, per
 face, nine textures and the grid (one `u32` a texel, a set a byte), and
 a skin look names its face (`SkinLook::wrinkles`). The grids ride in the
 skin looks' buffer the frame already uploads (16 KB a face, at most
-`k_max_skin_wrinkles` = 64 faces; later ones show none). In the resolve
-pass a skin pixel whose look has a face reads the grid's four texels
-round its uv; where every set is under 1/255 that is all it costs.
+`k_max_skin_wrinkles` = 64 faces; later ones show none). A face whose
+whole grid is 0 (at rest, or small on screen) is not sent and its skin
+is shaded exactly as skin without: no cost at all. On a creased face a
+skin pixel reads the grid's four texels round its uv, twice (once for
+the normal, once for colour and roughness); where every set is under
+half a 255th that is all it costs.
 Elsewhere the shading normal turns toward each showing set's normal map,
 and the colour and roughness toward its maps, by the set's weight: one
-to three more texture reads a showing set. Nothing is kept between
+to three more texture reads a showing set (through the materials' own
+sampler: up to nine on a face with every set showing in one place,
+which a real face does not do, as a set is a few expressions). Nothing
+is kept between
 frames, so nothing smears, and each eye of a headset reads the same
 grid. A set whose weight is 0 over the whole grid is not asked of the
-texture streamer that frame, so a resting face keeps only its plain
-maps resident; the wrinkle maps stream in as a face first moves (they
-can be a few frames late the first time).
+texture streamer that frame: a face's nine maps are cooked and their
+coarse levels loaded when it takes its slot, and their fine levels
+stream in when a set first shows and go again some two seconds after
+it stops, so an expression after a pause sharpens over its first
+frames (no hitch: the coarse levels are always there). A showing set
+is asked for at its sharpest whatever the face's size; by the size on
+screen, as a material's own maps are, is left open.
 
-In the editor each animated entity whose mesh has wrinkles takes a face
-slot when its cell is built (`SceneFrame::faces`); the head part's skin
-look carries the slot, so two characters of one file crease apart.
+In the editor each entity drawn animated whose mesh has wrinkles takes a
+face slot when its cell is built (`SceneFrame::faces`); the head part's
+skin look carries the slot, so two characters of one file crease apart.
+The slot is given up when the entity stops being drawn animated or
+leaves the scene. There are 64: with more such characters animated at
+once the first 64 built have faces, wherever they stand, and another
+gets one when its cell is next made after a slot is free.
 `pose_faces` fills the grids once a frame from the animation's morph
 weights, and only writes a grid again when a rule's value (in 255ths)
 changed: a face holding still costs a compare of its rules, and one
 that moves sums only the showing rules, each over the box round its
-region (a few hundred texels). A face small on screen (its entity's pose
-sphere under 120 pixels, where creases are under a pixel) is left plain
-and not worked out, so a crowd costs nothing. An entity
+region (a few hundred texels). A face small on screen fades out
+(`face_wrinkle_scale`: all of it from a pose sphere of 140 pixels, none
+under 100, where creases are under a pixel): its grid is then 0, which
+costs the compare here and nothing in the renderer. What a far
+character still holds is its slot and its nine maps' coarse levels. An entity
 that is not animated (drawn from the file's shared mesh) has no face. A
 mesh drawn whole (one material, or more than 32) has none either.
 
-Tried on one real CC5 export: all 43 of its rules come in (19, 12 and 12
-a set) and their regions sit where the names say (brows, lids, nose,
+Tried on one real CC5 export: all 43 of its rules come in, as 39 (the
+cheek raises merged; 19, 12 and 8 a set) and their regions sit where the names say (brows, lids, nose,
 mouth corners, chin, neck). Not yet seen drawn on a GPU with a real
 face (the D3D12 test draws a flat patch); how close the creases sit to
 Character Creator's own viewport is for the first look in the editor to

@@ -4046,6 +4046,13 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
             const u32 w = frame.skin_looks[i].wrinkles;
             if (w < faces && m_wrinkle_at[w] == 0xFFFFFFFFu &&
                 frame.skin_wrinkles[w].weights.size() == usize{k_wrinkle_grid} * k_wrinkle_grid) {
+                // (A face at rest, its grid all 0, is as one without: nothing sent, nothing read.)
+                u32 any = 0;
+                for (const u32 texel : frame.skin_wrinkles[w].weights) any |= texel;
+                if ((any & 0xFFFFFFu) == 0u) {
+                    m_wrinkle_at[w] = 0xFFFFFFFEu; // looked at: none
+                    continue;
+                }
                 m_wrinkle_at[w] = static_cast<u32>(looks * sizeof(gpu::SkinLook)) + wrinkled++ * gpu::k_skin_wrinkle_bytes;
             }
         }
@@ -4058,11 +4065,11 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
             for (usize i = 0; i < looks; ++i) {
                 const SkinLook& look = frame.skin_looks[i];
                 gpu::SkinLook g = to_gpu(look, texture_descriptor(look.detail_normal, false));
-                if (look.wrinkles < faces) g.wrinkles = m_wrinkle_at[look.wrinkles];
+                if (look.wrinkles < faces && m_wrinkle_at[look.wrinkles] < 0xFFFFFFFEu) g.wrinkles = m_wrinkle_at[look.wrinkles];
                 std::memcpy(data.skin_looks.data + i * sizeof(gpu::SkinLook), &g, sizeof(g));
             }
             for (usize w = 0; w < faces; ++w) {
-                if (m_wrinkle_at[w] == 0xFFFFFFFFu) continue;
+                if (m_wrinkle_at[w] >= 0xFFFFFFFEu) continue;
                 const SkinWrinkles& face = frame.skin_wrinkles[w];
                 // Which sets show anywhere: only those are read, and wanted sharp.
                 u32 any = 0;

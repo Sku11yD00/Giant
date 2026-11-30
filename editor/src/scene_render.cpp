@@ -109,6 +109,7 @@ u32 face_slot(SceneFrame& out, world::EntityId entity, const std::shared_ptr<con
                 TextureLibrary::Key(wrinkles->normal[set], TextureLibrary::Slot::normal, wrinkles->normal_green_down));
             TextureLibrary::Key rough(wrinkles->roughness[set], TextureLibrary::Slot::roughness_metal);
             rough.grey = 1;
+            rough.normal = wrinkles->normal[set]; // (rougher far off by its own creases, as a material's is by its normal map)
             face.maps[3 + set] = out.textures->request(rough);
             face.maps[6 + set] = out.textures->request(
                 TextureLibrary::Key(wrinkles->base_color[set], TextureLibrary::Slot::base_color));
@@ -450,8 +451,12 @@ void emit(world::Shape shape, const std::string& mesh_path, const world::Transfo
             const MeshLibrary::Part& part = file->parts[p];
             i.mesh = !posed ? part.id : p == 0 ? own : (*own_parts)[p - 1];
             if (i.mesh == render::k_no_mesh) continue;
-            const u32 face = wrinkles != nullptr && part.name == wrinkles->part ? face_slot(out, entity, file->skinned->wrinkles)
-                                                                                 : k_no_face;
+            // (Its slot taken only for a look that will name it: skin, on a mesh with uvs.)
+            const auto face_of = [&](const world::Material& used) {
+                return wrinkles != nullptr && part.name == wrinkles->part && file->has_uvs && used.skin.has_value()
+                           ? face_slot(out, entity, file->skinned->wrinkles)
+                           : k_no_face;
+            };
             // The others keep what files do not say (how it sways, its sides and cut-out) from
             // the entity, so the whole thing moves as one.
             // A part the entity names (`looks`) takes that look whole, but for how it bends.
@@ -462,17 +467,17 @@ void emit(world::Shape shape, const std::string& mesh_path, const world::Transfo
                 }
             }
             if (p == 0) {
-                i.material = material_index(m, out, file->has_uvs, false, nullptr, nullptr, face);
+                i.material = material_index(m, out, file->has_uvs, false, nullptr, nullptr, face_of(m));
             } else if (own_look != nullptr) {
-                i.material = material_index(*own_look, out, file->has_uvs, false, &m, nullptr, face);
+                i.material = material_index(*own_look, out, file->has_uvs, false, &m, nullptr, face_of(*own_look));
             } else if (part.hidden) {
                 continue; // a clear shell: nothing is blended
             } else {
                 // (The entity's surface, but for what the file cuts out: Part::surface_on.)
                 world::Material surface;
                 const bool entitys = part.surface_on(m, surface);
-                i.material = material_index(part.material ? *part.material : plain, out, file->has_uvs, false, &m,
-                                            entitys ? &surface : nullptr, face);
+                const world::Material& used = part.material ? *part.material : plain;
+                i.material = material_index(used, out, file->has_uvs, false, &m, entitys ? &surface : nullptr, face_of(used));
             }
             cell.instances.push_back(i);
         }
@@ -1322,20 +1327,18 @@ std::vector<std::string> changed_kits(const std::vector<world::Kit>& before, con
 } // namespace
 
 void pose_faces(SceneFrame& out, const world::Scene& scene,
-                const std::function<const std::vector<float>*(world::EntityId, const FaceWrinkles&)>& pose_of) {
+                const std::function<FacePose(world::EntityId, const FaceWrinkles&)>& pose_of) {
     out.skin_wrinkles.assign(out.faces.size(), render::SkinWrinkles{});
     for (usize i = 0; i < out.faces.size(); ++i) {
         SceneFrame::Face& face = out.faces[i];
         if (face.entity == 0 || face.wrinkles == nullptr) continue;
-        if (scene.find(face.entity) == nullptr) {
-            face = {}; // (gone, and nothing drawn names its slot any more: free)
+        // (Gone, or drawn from its file's mesh again: nothing drawn names its slot any more.)
+        const FacePose pose = scene.find(face.entity) != nullptr ? pose_of(face.entity, *face.wrinkles) : FacePose{};
+        if (pose.weights == nullptr) {
+            face = {};
             continue;
         }
-        // (Not animated just now, frozen say: no creases, and the slot stays its own, as its
-        // material still names it.)
-        const std::vector<float>* pose = pose_of(face.entity, *face.wrinkles);
-        if (pose == nullptr) continue;
-        wrinkle_grid(*face.wrinkles, *pose, face.shown, face.grid);
+        wrinkle_grid(*face.wrinkles, *pose.weights, face.shown, face.grid, pose.scale);
         render::SkinWrinkles& r = out.skin_wrinkles[i];
         if (out.textures != nullptr) {
             for (u32 set = 0; set < render::k_wrinkle_sets; ++set) {
