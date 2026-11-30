@@ -937,9 +937,9 @@ struct VoxelBody {
     float a[3];
     float radius;
     float b[3];
-    float weight; // of its shade on the ambient light that is the voxel light's (voxel_body_weight)
+    float pad0;
     float albedo[3];
-    float pad;
+    float pad1;
 };
 static_assert(sizeof(VoxelBody) == 48);
 

@@ -3736,8 +3736,13 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
               ensure_voxel_light();
 
     if (m_gi_on) {
-        m_light_plan->plan(*m_voxels, std::clamp<u32>(settings.gi_bricks_per_frame, 1u, 4096u));
+        // (Where characters' bodies changed since the last frame: lit again ahead of the round.)
+        m_voxel_body_lists->track(settings.gi_characters ? frame.occluders : std::span<const Occluder>{},
+                                  normalize_or_zero(frame.lighting.sun_direction));
+        m_light_plan->plan(*m_voxels, std::clamp<u32>(settings.gi_bricks_per_frame, 1u, 4096u),
+                           m_voxel_body_lists->changes());
     } else {
+        m_voxel_body_lists->forget();
         m_light_plan->off();
     }
     mark(CpuSection::gi_plan);
@@ -4556,8 +4561,7 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     bool character_occlusion = false;
     m_stats.occluders = 0;
     if (settings.character_occlusion && lit_view && !frame.occluders.empty()) {
-        pick_occluders(frame.occluders, frame.view.position, view, frustum, m_gpu_occluders, m_occluder_order,
-                       m_gi_on && settings.gi_characters);
+        pick_occluders(frame.occluders, frame.view.position, view, frustum, m_gpu_occluders, m_occluder_order);
         if (!m_gpu_occluders.empty() && !m_occlusion.valid()) {
             rhi::TextureDesc desc;
             desc.width = m_width;
@@ -6191,6 +6195,7 @@ bool Renderer::light_voxels(rhi::CommandList& cmd, const FrameData& data, const 
             const rhi::TransientMemory up = cmd.allocate(static_cast<u32>(total));
             if (up.data == nullptr) {
                 m_voxel_lamp_lists->drop(); // lit without lamps this time
+                for (gpu::LightJob& j : m_voxel_body_lists->jobs()) j.lamp_count = 0; // (its copy of them too)
             } else {
                 if (light_bytes > 0) std::memcpy(up.data, ls.data(), light_bytes);
                 if (!es.empty()) std::memcpy(up.data + light_bytes, es.data(), es.size() * 4);

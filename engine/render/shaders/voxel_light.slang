@@ -99,9 +99,14 @@ float3 lamp_on_voxel(VoxelWorld w, LocalLight lamp, float3 centre, float3 n, flo
 
 // --- Characters' bodies (src/voxel_bodies.h) --------------------------------
 //
-// The capsules a brick lists: each shades its voxels from the sun, hides
-// its share of their sky and bounce light, and sends on the sunlight that
-// falls on it.
+// The capsules a brick lists. One standing between a voxel and the sun
+// shades it. Each hides the share of the voxel's sky and bounce light a
+// ball there would (the cosine times the ball's solid angle over pi) and
+// gives part of it back in its colour: within 4 radii that is the
+// character occlusion pass's, on the pixels (occluders.slang, fading over
+// its last radius), so here only what lies past it counts, in from 3 to 4
+// radii and out again from 6 to 8. The sunlight falling on a capsule is
+// sent on to the voxels round it (out to 8 radii as well).
 static const uint k_max_voxel_bodies = 12;
 static const uint k_voxel_body_bytes = 48;
 
@@ -109,7 +114,6 @@ struct VoxelBody {
     float3 a;
     float radius;
     float3 b;
-    float weight;
     float3 albedo;
 };
 
@@ -120,7 +124,6 @@ VoxelBody load_body(ByteAddressBuffer buffer, uint at) {
     body.a = a.xyz;
     body.radius = a.w;
     body.b = b.xyz;
-    body.weight = b.w;
     body.albedo = asfloat(buffer.Load3(at + 32));
     return body;
 }
@@ -215,8 +218,10 @@ void cs_light(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
     const float size = l.brick_size / 8.0;
     const float3 sun_dir = f.sun_direction.xyz;
     const bool sun_up = dot(sun_dir, sun_dir) > 0.5;
-    // Its bodies: whether the sun reaches each (one march a body a brick, from
-    // just outside it on the sun's side through the voxel world).
+    // Its bodies: whether the sun reaches each (one march a body a brick:
+    // from just outside its end nearest the sun, through the voxel world at
+    // its finest; and none of the brick's much wider capsules, a giant's
+    // leg, in the way).
     const uint body_word = jobs.Load(at + 28);
     const uint body_first = body_word >> 4;
     const uint body_count = min(body_word & 15u, k_max_voxel_bodies);
@@ -226,20 +231,27 @@ void cs_light(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
         if (sun_up) {
             const VoxelBody body = load_body(
                 bodies, push.bodies_offset + bodies.Load(push.body_entries_offset + (body_first + lane) * 4) * k_voxel_body_bytes);
-            const float3 from = (body.a + body.b) * 0.5 + sun_dir * (body.radius + size);
+            const float finest = load_level(read_buffer(push.levels), push.levels_offset, 0u).brick_size / 8.0;
+            const float3 end = dot(body.b - body.a, sun_dir) > 0.0 ? body.b : body.a;
+            const float3 from = end + sun_dir * (body.radius + finest);
             float hit_t;
             uint hit;
             uint hit_at;
-            lit = march_voxels_from(w, from, sun_dir, level, size * 0.5, 3.0e38, float4(0.0, 0.0, 0.0, -1.0),
+            lit = march_voxels_from(w, from, sun_dir, 0u, 0.0, 3.0e38, float4(0.0, 0.0, 0.0, -1.0),
                                     float4(0.0, 0.0, 0.0, 0.0), hit_t, hit, hit_at)
                       ? 0.0
                       : 1.0;
+            for (uint o = 0; o < body_count && lit > 0.0; ++o) {
+                const VoxelBody other = load_body(
+                    bodies, push.bodies_offset + bodies.Load(push.body_entries_offset + (body_first + o) * 4) * k_voxel_body_bytes);
+                if (o != lane && other.radius >= 2.0 * body.radius && body_blocks(other, from, sun_dir)) {
+                    lit = 0.0;
+                }
+            }
         }
         g_body_sun[lane] = lit;
     }
-    if (body_count != 0u) {
-        GroupMemoryBarrierWithGroupSync();
-    }
+    GroupMemoryBarrierWithGroupSync();
     const uint count = g_count;
     for (uint j = lane; j < count; j += 64) {
         const uint i = g_filled[j];
@@ -249,14 +261,13 @@ void cs_light(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
         // Out of its own voxel first, along the normal.
         const float3 origin = centre + n * size;
         bool sun = false;
-        // Its bodies: one between it and the sun shades it; each hides the
-        // share of its sky and bounce light a ball there would (the cosine
-        // times the ball's solid angle over pi, as the character occlusion
-        // pass takes it, by the weight that is the voxel light's) and sends
-        // on the sunlight on it, and by that weight the sky's.
+        // Its bodies (see above).
         bool body_shade = false;
-        float body_through = 1.0;
-        float3 body_light = float3(0.0, 0.0, 0.0);
+        float body_through = 1.0;                      // of its ambient light, past the far share they hide
+        float3 body_back = float3(0.0, 0.0, 0.0);      // of what they hide, the share given back, by colour
+        float3 body_sunlit = float3(0.0, 0.0, 0.0);    // the sunlight on them, sent on
+        float body_hidden = 0.0;                       // what they hide, summed
+        float body_open = 1.0;                         // ...and multiplied (overlapping capsules hide the same sky)
         float body_most = 0.0;
         float3 body_towards = float3(0.0, 0.0, 0.0);
         float body_gap = 0.0;
@@ -268,22 +279,23 @@ void cs_light(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
             const float d = max(length(to), 1e-4);
             const float3 dir = to / d;
             const float r = body.radius;
+            const float out_of_reach = saturate((8.0 * r - d) / (2.0 * r));
             // (Inside it: less the deeper, as the pixels' pass has it.)
             const float solid = d >= r ? (r * r) / (d * d) : (d * d) / (r * r);
-            const float hidden = min(saturate(dot(n, dir)) * solid, 0.9);
+            const float hidden = min(saturate(dot(n, dir)) * solid, 0.9) * out_of_reach;
             if (hidden <= 0.0) {
                 continue;
             }
-            body_through *= 1.0 - hidden * body.weight;
-            float3 sent = sky_radiance(f, -dir) * body.weight;
+            const float far_share = hidden * saturate(d / r - 3.0);
+            body_through *= 1.0 - far_share;
+            body_back += body.albedo * (0.5 * far_share);
+            body_hidden += hidden;
+            body_open *= 1.0 - hidden;
             if (sun_up) {
-                sent += f.sun_light.rgb * (g_body_sun[q] * lit_ball(dot(sun_dir, -dir)));
+                body_sunlit += body.albedo * (g_body_sun[q] * lit_ball(dot(sun_dir, -dir)) * hidden);
             }
-            const float3 added = body.albedo * sent * hidden;
-            body_light += added;
-            const float most = max(added.x, max(added.y, added.z));
-            if (most > body_most) {
-                body_most = most;
+            if (hidden > body_most) {
+                body_most = hidden;
                 body_towards = dir;
                 body_gap = d - r;
             }
@@ -299,18 +311,22 @@ void cs_light(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
                                      float4(n, dot(n, centre) + size), hit_t, hit, hit_at);
         }
         float3 bounce = gather_cones(w, light, f, origin, n, centre + n * size, level, size);
-        if (body_count != 0u) {
-            // Their light only where the voxel world lets the brightest of them be seen (a wall between: none).
-            if (body_most > 1e-4 && body_gap > size) {
+        if (body_most > 1e-4) {
+            // Only where the voxel world lets the one hiding most be seen (a wall between: as if none).
+            bool seen = true;
+            if (body_gap > size) {
                 float hit_t;
                 uint hit;
                 uint hit_at;
-                if (march_voxels_from(w, origin, body_towards, level, size * 0.5, body_gap, float4(0.0, 0.0, 0.0, -1.0),
-                                      float4(n, dot(n, centre) + size), hit_t, hit, hit_at)) {
-                    body_light = float3(0.0, 0.0, 0.0);
-                }
+                seen = !march_voxels_from(w, origin, body_towards, level, size * 0.5, body_gap, float4(0.0, 0.0, 0.0, -1.0),
+                                          float4(n, dot(n, centre) + size), hit_t, hit, hit_at);
             }
-            bounce = bounce * body_through + body_light;
+            if (seen) {
+                // (Capsules one behind another hide the same sky: their light counts once.)
+                const float once = min(1.0, (1.0 - body_open) / max(body_hidden, 1e-6));
+                bounce = bounce * (body_through + min(body_back, float3(1.0, 1.0, 1.0) * (1.0 - body_through))) +
+                         body_sunlit * f.sun_light.rgb * (once / k_gi_pi);
+            }
         }
         light.Store((index * k_brick_voxels + i) * 4, pack_light(bounce, sun));
         if (push.lamps_on != 0u) {

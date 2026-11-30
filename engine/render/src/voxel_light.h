@@ -15,6 +15,12 @@
 //   frames, and light bounces once more each time round. A quarter of the
 //   budget is kept for the round, so it goes on while new bricks keep
 //   coming (the camera flying fast).
+// - where characters' bodies changed (src/voxel_bodies.h hands in boxes),
+//   the bricks in reach are lit again ahead of the round, so their shade
+//   and light follow them: a slice of the pool is looked through each
+//   frame for bricks in the boxes not lit for a few frames; they take up
+//   to a quarter of the budget, after the new bricks, and leave the round
+//   at least half of what is kept for it.
 // Nothing is lit when global illumination is off; turned on again, the
 // bricks put in the pool meanwhile are cleared and lit first (the voxel
 // world numbers its placements), the rest keep their light until the round
@@ -23,6 +29,7 @@
 
 #include "giant/core/types.h"
 #include "gpu_layout.h"
+#include "voxel_bodies.h"
 
 #include <deque>
 #include <span>
@@ -36,7 +43,11 @@ struct VoxelLightStats {
     u32 lit = 0;     // bricks lit this frame
     u32 cleared = 0; // bricks cleared this frame
     u32 waiting = 0; // new or rebuilt bricks not lit yet
+    u32 again = 0;   // of those lit: ahead of the round, for bodies that changed
 };
+
+inline constexpr u32 k_voxel_light_scan = 4096; // pool indices looked at a frame for bricks where bodies changed
+inline constexpr u32 k_voxel_light_rest = 8;    // frames a brick lit for them is left before it is lit for them again
 
 class VoxelLight {
 public:
@@ -46,8 +57,9 @@ public:
     VoxelLight& operator=(const VoxelLight&) = delete;
 
     // This frame's work, after the voxel world's update: up to `budget`
-    // bricks lit (at least one when any are in the pool).
-    void plan(const VoxelScene& scene, u32 budget);
+    // bricks lit (at least one when any are in the pool). `changes`:
+    // where bodies changed (VoxelBodies::changes()).
+    void plan(const VoxelScene& scene, u32 budget, std::span<const VoxelBodyChange> changes = {});
     // A frame without global illumination: what the voxel world places
     // meanwhile is caught up with next time.
     void off();
@@ -70,7 +82,9 @@ private:
     std::vector<u32> m_clears;
     std::vector<gpu::LightJob> m_jobs;
     std::deque<u32> m_urgent;  // pool indices to light before the round
-    std::vector<u8> m_queued;  // per pool index: in m_urgent
+    std::deque<u32> m_soon;    // pool indices to light after those, before the round (bodies changed there)
+    std::vector<u8> m_queued;  // per pool index: 1 in m_urgent, 2 in m_soon
+    u32 m_scan = 0;            // the next pool index looked at for m_soon
     std::vector<u32> m_stamp;  // per pool index: the plan() that last lit it
     std::vector<u32> m_cleared; // per pool index: the plan() that last cleared it
     u32 m_frame = 0;

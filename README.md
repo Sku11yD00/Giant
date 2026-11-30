@@ -142,10 +142,11 @@ Milestone **N2, voxel world and GI** (done in code; gate: a 20 km view that stay
   is its flat colour, without its textures.
 - Characters in the bounce light (done): the ground in a character's
   shadow no longer bounces sunlight, and a sunlit character tints what
-  is near in its colour. Sized for giants: a giant dims and tints what
-  it stands over, at any distance, without the limits of the small-scale
-  character shading ("Characters in the bounce light" in the Engine
-  panel; `set_render_settings` `gi_characters`).
+  is near in its colour. Sized for giants too: a giant's limbs count on
+  the coarse, far parts of the lit world, and the light near bodies
+  that move is worked out again ahead of the rest ("Characters in the
+  bounce light" in the Engine panel; `set_render_settings`
+  `gi_characters`).
 - See-through glass (done): windows, bottles, visors and ice are seen
   through, tinted by their colour, bending what is behind them, frosted
   when rough, with highlights and reflections of their own. Drawn in one

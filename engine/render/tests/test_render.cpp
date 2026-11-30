@@ -6430,6 +6430,7 @@ GIANT_TEST("render: d3d12 a character's body shades the voxel world's light from
     rhi::DeviceDesc desc;
     desc.backend = rhi::Backend::d3d12;
     desc.debug_layer = true;
+    desc.software_adapter = true;
     auto device = rhi::create_device(desc);
     if (device == nullptr) return; // not on Windows
     RendererDesc rd;
@@ -6509,13 +6510,13 @@ GIANT_TEST("render: d3d12 a character's body shades the voxel world's light from
     GIANT_CHECK(renderer->last_stats().gi && renderer->last_stats().gi_bodies == 1);
     const std::vector<u8> without = draw(false);
     GIANT_CHECK(renderer->last_stats().gi_bodies == 0);
-    std::printf("    voxels' green in the body's shadow (x = -2.1): with %d, without %d; red-green east of it (x = 2.2): with %d, "
+    std::printf("    voxels' green in the body's shadow (x = -2.1): with %d, without %d; red-green east of it (x = 1.6): with %d, "
                 "without %d; far from it (x = 4.6) green: with %d, without %d\n",
-                at(with, -2.1, 1), at(without, -2.1, 1), at(with, 2.2, 0) - at(with, 2.2, 1),
-                at(without, 2.2, 0) - at(without, 2.2, 1), at(with, 4.6, 1), at(without, 4.6, 1));
+                at(with, -2.1, 1), at(without, -2.1, 1), at(with, 1.6, 0) - at(with, 1.6, 1),
+                at(without, 1.6, 0) - at(without, 1.6, 1), at(with, 4.6, 1), at(without, 4.6, 1));
     GIANT_CHECK(at(without, -2.1, 1) > 40);
     GIANT_CHECK(at(with, -2.1, 1) >= 0 && at(with, -2.1, 1) * 2 < at(without, -2.1, 1));
-    GIANT_CHECK(at(with, 2.2, 0) - at(with, 2.2, 1) > at(without, 2.2, 0) - at(without, 2.2, 1) + 3);
+    GIANT_CHECK(at(with, 1.6, 0) - at(with, 1.6, 1) > at(without, 1.6, 0) - at(without, 1.6, 1) + 3);
     GIANT_CHECK(at(with, 4.6, 1) > 40 && std::abs(at(with, 4.6, 1) - at(without, 4.6, 1)) <= 12);
     GIANT_CHECK(!device->device_lost() && device->validation_errors() == 0);
     device->destroy(target);

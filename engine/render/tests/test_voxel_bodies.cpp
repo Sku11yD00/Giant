@@ -2,8 +2,6 @@
 // capsules each voxel brick lit this frame takes.
 #include "voxel_bodies.h"
 
-#include "occluders.h"
-
 #include "giant_test.h"
 
 #include <algorithm>
@@ -70,7 +68,7 @@ GIANT_TEST("voxel bodies: a brick takes the capsules near it, camera-relative, a
     if (bodies.bodies().size() == 1) {
         const gpu::VoxelBody& g = bodies.bodies()[0];
         GIANT_CHECK(std::fabs(g.a[0] - 3.0f) < 1e-4f && std::fabs(g.a[1] - 1.0f) < 1e-4f && std::fabs(g.b[1] - 1.5f) < 1e-4f);
-        GIANT_CHECK(g.radius == 0.1f && g.weight == 0.0f);
+        GIANT_CHECK(g.radius == 0.1f);
         GIANT_CHECK(g.albedo[0] == 1.0f && g.albedo[1] == 0.25f && g.albedo[2] == 1.0f); // held within 0 to 1
     }
     // Two bricks sharing a body list it once.
@@ -105,7 +103,6 @@ GIANT_TEST("voxel bodies: a capsule between a brick and the sun is taken first; 
     list = {capsule(far_up, far_up + DVec3{0.0, 40.0, 0.0}, 8.0f)};
     bodies.list(list, jobs, clipmap, camera, sun);
     GIANT_CHECK(radii(bodies, bodies.jobs()[0]) == std::vector<float>{8.0f});
-    if (!bodies.bodies().empty()) GIANT_CHECK(bodies.bodies()[0].weight == 1.0f);
     // A shadow caster comes before a nearer capsule that only hides sky.
     list = {capsule(here, here + DVec3{0.0, 0.2, 0.0}, 0.3f), capsule(far_up, far_up + DVec3{0.0, 40.0, 0.0}, 8.0f)};
     // (the near one lies on the brick's own ray to the sun too: move it off it)
@@ -139,25 +136,75 @@ GIANT_TEST("voxel bodies: thin capsules do not count on coarse levels, and a bri
     GIANT_CHECK(std::is_sorted(kept.begin(), kept.end(), [](float a, float b) { return a > b; }));
 }
 
-GIANT_TEST("voxel bodies: the voxel light takes a capsule's shade from the pixels' pass as it grows") {
-    GIANT_CHECK(voxel_body_weight(0.1f) == 0.0f && voxel_body_weight(0.5f) == 0.0f && voxel_body_weight(1.5f) == 1.0f &&
-                voxel_body_weight(50.0f) == 1.0f);
-    GIANT_CHECK(std::fabs(voxel_body_weight(1.0f) - 0.5f) < 1e-6f);
-    // The pixels' pass: a small capsule whole, a middling one weakened, a giant's left out.
-    std::vector<Occluder> list{capsule({0.0, 0.0, -3.0}, {0.0, 0.5, -3.0}, 0.1f), capsule({1.0, 0.0, -3.0}, {1.0, 0.5, -3.0}, 1.0f),
-                               capsule({0.0, 0.0, -6.0}, {0.0, 3.0, -6.0}, 3.0f)};
-    const Mat4 view{};
-    geometry::Frustum everything{};
-    for (auto& plane : everything.planes) plane = {0.0f, 0.0f, 0.0f, 1.0f};
-    std::vector<gpu::GpuOccluder> out;
-    std::vector<std::pair<float, u32>> scratch;
-    pick_occluders(list, {}, view, everything, out, scratch, false);
-    GIANT_CHECK(out.size() == 3 && std::all_of(out.begin(), out.end(), [](const gpu::GpuOccluder& g) { return (g.albedo >> 24) == 0u; }));
-    pick_occluders(list, {}, view, everything, out, scratch, true);
-    GIANT_CHECK(out.size() == 2);
-    if (out.size() == 2) {
-        u32 weak[2] = {out[0].albedo >> 24, out[1].albedo >> 24};
-        std::sort(weak, weak + 2);
-        GIANT_CHECK(weak[0] == 0u && weak[1] == 63u);
+GIANT_TEST("voxel bodies: capsules far outside the levels they count on are left out, giants never") {
+    const voxel::Clipmap clipmap;
+    const DVec3 camera{0.0, 0.0, 0.0};
+    VoxelBodies bodies;
+    // An arm (5 cm) counts on the finest level only: 800 m away it is on no brick of it, and not listed
+    // even by a brick there on a coarse level (which it is too thin for anyway).
+    const DVec3 there{800.0, 1.0, 0.0};
+    const std::vector<gpu::LightJob> jobs{job_at(clipmap, 0, {1.0, 1.0, 1.0}), job_at(clipmap, 5, there)};
+    std::vector<Occluder> list{capsule(there, there + DVec3{0.0, 0.5, 0.0}, 0.05f)};
+    bodies.list(list, jobs, clipmap, camera, {});
+    GIANT_CHECK(bodies.entries().empty() && bodies.listed() == 0);
+    // A giant's leg there is taken by the coarse brick it stands in.
+    list = {capsule(there, there + DVec3{0.0, 60.0, 0.0}, 12.0f)};
+    bodies.list(list, jobs, clipmap, camera, {});
+    GIANT_CHECK(count_of(bodies.jobs()[0]) == 0 && count_of(bodies.jobs()[1]) == 1);
+    // Sizes past the limits: held to 1000 m wide, left out when longer than 20 km.
+    list = {capsule(there, there + DVec3{0.0, 60.0, 0.0}, 5000.0f), capsule(there, there + DVec3{0.0, 30'000.0, 0.0}, 12.0f)};
+    bodies.list(list, jobs, clipmap, camera, {});
+    GIANT_CHECK(bodies.bodies().size() == 1);
+    if (bodies.bodies().size() == 1) GIANT_CHECK(bodies.bodies()[0].radius == k_voxel_body_max_radius);
+}
+
+GIANT_TEST("voxel bodies: where bodies changed is kept as boxes for a while; bodies standing still give none") {
+    VoxelBodies bodies;
+    const Vec3 sun = normalize_or_zero(Vec3{1.0f, 1.0f, 0.0f});
+    const DVec3 here{100.0, 1.0, 100.0};
+    std::vector<Occluder> list{capsule(here, here + DVec3{0.0, 0.5, 0.0}, 0.2f)};
+    // New: a box round what it reaches (8 radii) and the ground its shadow falls on, down-sun.
+    bodies.track(list, sun);
+    GIANT_CHECK(bodies.changes().size() == 1);
+    if (bodies.changes().size() == 1) {
+        const VoxelBodyChange& c = bodies.changes()[0];
+        GIANT_CHECK(c.lo.x <= here.x - 1.6 && c.hi.x >= here.x + 1.6 && c.hi.y >= here.y + 2.1 && c.lo.z <= here.z - 1.6);
+        GIANT_CHECK(c.lo.x <= here.x - 1.5 && c.lo.y <= here.y - 1.5 && c.hi.x < here.x + 10.0); // the shadow's side; no wider
+        GIANT_CHECK(std::fabs(c.voxel - 0.8) < 1e-6); // bricks with voxels up to four radii
     }
+    // Standing still (breathing: a few centimetres): no new box, and the old one runs out.
+    for (u32 i = 0; i < k_voxel_body_change_frames; ++i) {
+        list[0].b.y = here.y + 0.5 + 0.01 * static_cast<double>(i % 3);
+        bodies.track(list, sun);
+        GIANT_CHECK(bodies.changes().size() == 1);
+    }
+    bodies.track(list, sun);
+    GIANT_CHECK(bodies.changes().empty());
+    // A step: a box round where it was and is.
+    list[0].a.x += 1.0;
+    list[0].b.x += 1.0;
+    bodies.track(list, sun);
+    GIANT_CHECK(bodies.changes().size() == 1);
+    if (bodies.changes().size() == 1) GIANT_CHECK(bodies.changes()[0].hi.x >= here.x + 2.6 && bodies.changes()[0].lo.x <= here.x - 1.6);
+    // The order they come in does not matter; one leaving is a change where it was.
+    list.push_back(capsule(here + DVec3{3.0, 0.0, 0.0}, here + DVec3{3.0, 0.5, 0.0}, 0.3f));
+    bodies.track(list, sun);
+    for (u32 i = 0; i <= k_voxel_body_change_frames; ++i) {
+        std::swap(list[0], list[1]);
+        bodies.track(list, sun);
+    }
+    GIANT_CHECK(bodies.changes().empty());
+    bodies.track({}, sun);
+    GIANT_CHECK(bodies.changes().size() == 1);
+    // A crowd on the move: never more boxes than the limit.
+    list.clear();
+    for (int i = 0; i < 200; ++i) list.push_back(capsule({i * 50.0, 1.0, 0.0}, {i * 50.0, 1.5, 0.0}, 0.2f));
+    bodies.track(list, sun);
+    GIANT_CHECK(bodies.changes().size() == k_voxel_body_changes);
+    // Forgotten (global illumination off): none; the next look takes every body as new.
+    bodies.forget();
+    GIANT_CHECK(bodies.changes().empty());
+    list.resize(1);
+    bodies.track(list, sun);
+    GIANT_CHECK(bodies.changes().size() == 1);
 }

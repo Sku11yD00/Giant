@@ -135,14 +135,22 @@ void character_occluders(const world::Scene& scene, const MeshLibrary& meshes, c
         }
         const world::Transform& t = *drawn;
         const float scale = std::max({std::fabs(t.scale.x), std::fabs(t.scale.y), std::fabs(t.scale.z)});
-        // (A giant counts from as much farther as it is bigger: the voxel world's light takes its shade.)
-        if (!(length(t.position - camera) - k_reach_from_origin * static_cast<double>(scale) <=
-              static_cast<double>(render::k_occluder_distance) * std::max(1.0, static_cast<double>(scale)))) {
-            continue;
-        }
+        const double away = length(t.position - camera) - k_reach_from_origin * static_cast<double>(scale);
+        const bool near_enough = away <= static_cast<double>(render::k_occluder_distance);
+        if (!near_enough && !(away <= static_cast<double>(render::k_occluder_distance) * 4000.0)) continue; // (or not a number)
         const MeshLibrary::Mesh* mesh = meshes.find_normalized(e->mesh);
         if (mesh == nullptr || mesh->skinned == nullptr) continue;
         const MeshLibrary::Skinned& s = *mesh->skinned;
+        if (!near_enough) {
+            // A giant counts from as much farther as its thickest capsule is wider than a person's limb
+            // (a quarter metre): the voxel world's light takes its shade on the coarse, far bricks.
+            float thickest = 0.0f;
+            for (const anim::BoneCapsule& b : s.capsules) thickest = std::max(thickest, b.radius);
+            if (!(away <= static_cast<double>(render::k_occluder_distance) *
+                              std::max(1.0, static_cast<double>(thickest * scale) / 0.25))) {
+                continue;
+            }
+        }
         const AnimationState::Animated* a = animation.find(id);
         const bool posed = a != nullptr && a->posed && (a->drawn || !animation.draws()) && a->skinned == mesh->skinned &&
                            a->model.size() == s.skeleton.size();

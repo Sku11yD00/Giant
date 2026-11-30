@@ -189,13 +189,10 @@ void cs_occlusion(uint3 id : SV_DispatchThreadID, uint gi : SV_GroupIndex) {
         if (distance >= reach || distance <= 1e-6) continue;
         const float d = max(distance, radius);
         const float fade = saturate((reach - distance) / (0.25 * reach));
-        const uint c = asuint(bc.w);
-        // (A big capsule's shade is partly or wholly the voxel light's: voxel_bodies.h.)
-        const float strength = 1.0 - float((c >> 24) & 127u) / 126.0;
-        const float hidden =
-            saturate(dot(n, to / distance)) * (radius * radius) / (d * d) * fade * inside * k_most_hidden * strength;
+        const float hidden = saturate(dot(n, to / distance)) * (radius * radius) / (d * d) * fade * inside * k_most_hidden;
         if (hidden <= 0.0) continue;
         open *= 1.0 - hidden;
+        const uint c = asuint(bc.w);
         const float3 albedo = float3(float(c & 255u), float((c >> 8) & 255u), float((c >> 16) & 255u)) / 255.0;
         // (Its side towards the point sees about half the light from all round.)
         bounce += albedo * (0.5 * hidden);

@@ -7046,34 +7046,51 @@ as standing still.
   cover most of its sky; a capsule thinner than a quarter of the brick's
   voxels does not count there, so far, coarse bricks only take giants.
   Small capsules are found through a 16 m grid, big ones are looked at by
-  every brick. For each brick the GPU first marches once from every
-  listed capsule towards the sun (is it in the sun itself?), then each
-  filled voxel:
+  every brick. For each brick the GPU first finds whether each listed
+  capsule is in the sun itself (one march from its end nearest the sun
+  through the voxel world at its finest; a capsule at least twice as
+  wide in the way, a giant's leg, shades it too), then each filled voxel:
   - loses its sun bit if a capsule crosses its ray to the sun, so the
-    ground in a character's shadow bounces no sunlight (and the far
-    field and reflections, which shade voxels by that bit, show a
-    giant's shadow on them);
+    ground in a character's shadow bounces no sunlight, and cones and
+    voxel reflections that meet it see it dark (the far field's own
+    shadows do not read the bit: a giant's shadow on far ground is the
+    shadow maps' and the far field's as before);
   - has its gathered light dimmed by the share of its hemisphere each
     capsule hides (the cosine times the solid angle of a ball on the
-    capsule's axis nearest it, as the pixels' pass takes it), times the
-    capsule's weight: 0 up to half a metre of radius, 1 from a metre and
-    a half. The pixels' pass weakens the same capsules by the same weight
-    (and leaves out those wholly the voxel light's), so nothing is
-    shaded twice, people keep their exact contact shade, and a giant's
-    shade is not held to that pass's 4 radii, 150 m or 1,024 capsules;
-  - gains the light the capsule sends on: its colour times the sunlight
-    on a matt ball seen from the voxel's side (none from its dark side,
-    none if the march found it in shade) and, by its weight, the sky's
-    light, over the same share. One march towards the brightest capsule
-    checks that no wall stands between.
+    capsule's axis nearest it), but only past the pixels' pass: that
+    pass shades within 4 radii, exact every frame, fading over its last
+    radius, so the voxel light's share comes in from 3 to 4 radii and
+    goes out again from 6 to 8. Nothing is shaded twice, and the pixels'
+    pass is as it was. Half of what is hidden comes back in the
+    capsules' colour, as in that pass;
+  - gains the sunlight the capsule sends on: its colour times the
+    sunlight on a matt ball seen from the voxel's side (none from its
+    dark side, none if it stands in shade), over the same share out to
+    8 radii. Capsules one behind another (a body's parts) hide the same
+    sky, so their light is scaled to count once.
 
-  Bricks with no capsule near cost nothing more. The light follows a
-  moving character as the round of the pool comes by (within the pool's
-  bricks over the budget frames, sooner the fewer bricks there are):
-  the pixels' own shadows and contact shade are exact meanwhile.
+  One march towards the capsule hiding most checks that no wall stands
+  between: if one does, the voxel is neither shaded nor lit by them.
+
+  Bricks with no capsule near cost nothing more. So that the light
+  follows what moves, the bodies are summed up by 32 m cell each frame
+  (where each is to a quarter metre): a cell whose sum changed gives a
+  box round what its bodies reach and shade, kept for 90 frames after
+  the last change (32 boxes at most). The light's planner looks through
+  4,096 pool indices a frame for bricks in a box (with voxels the bodies
+  count on) not lit in the last 8 frames, and lights them after the new
+  bricks and before the round, with up to a quarter of the budget
+  (`last_frame.gi` is unchanged; the round keeps at least half its
+  share). A walking character's shade and tint so follow within a
+  handful of frames near it where the budget allows; a crowd spread
+  over many bricks, or a giant whose boxes hold more bricks than that
+  share lights, follows more slowly, down to the round's pace. The
+  pixels' own shadows and contact shade are exact meanwhile. Bodies
+  standing still (breathing) give no boxes.
   `RenderStats::gi_bodies` (`last_frame.gi.bodies`): capsules taken by
   the bricks lit this frame. The editor hands over characters within
-  150 m times their scale.
+  150 m, further for big ones (times their thickest capsule over
+  0.25 m).
 
 ## Reflections
 
@@ -7274,13 +7291,18 @@ over the target frame time). Where it stands:
   mainstream card with a full-screen mirror before a default below 1 for
   `planar_reflection_scale` is ruled out.
 - Not measured yet: characters in the bounce light (part of "gi" in the
-  GPU's timings). Bricks with no capsule listed cost what they did. A
-  brick with some: one march a capsule, and per filled voxel a ray test
-  and a few dozen operations a capsule (12 at most) and at most one
-  march more. Dearest standing under a giant, where every brick lit
-  lists capsules. On the CPU, the listing looks through the grid for the
-  bricks lit that frame (256 by default). To be timed on the reference
-  GPU and the mainstream card.
+  GPU's timings; the CPU's part in "gi plan" and the frame's light
+  step). Bricks with no capsule listed cost what they did. A brick with
+  some: one march a capsule, and per filled voxel a ray test and a few
+  dozen operations a capsule (12 at most) and at most one march more.
+  Dearest standing under a giant, where every brick lit lists capsules,
+  and with bodies on the move, when up to a quarter of the budget goes
+  to bricks near them instead of the round. On the CPU: the listing
+  looks through the grid for the bricks lit that frame (256 by default;
+  each capsule a metre thick or more is looked at by every one of
+  them), the tracking sorts the frame's capsules by cell, and the
+  planner looks at 4,096 pool indices a frame while any box lasts. To
+  be timed on the reference GPU and the mainstream card.
 - Not measured yet: glass ("glass" in the GPU's timings). Free in
   frames with no glass instance's bounds in the view. With glass, one more pass of the glass
   clusters' visibility, and one full-screen pass that shades each glass

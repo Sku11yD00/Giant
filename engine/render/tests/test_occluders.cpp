@@ -65,14 +65,14 @@ GIANT_TEST("occluders: those in view and near enough are kept, nearest first, ca
     // Big radii are kept to 10 m; past k_max_occluders only the nearest.
     std::vector<Occluder> many;
     for (u32 i = 0; i < k_max_occluders + 100; ++i) {
-        many.push_back(capsule({0.0, 0.0, -2.0 - 0.1 * i}, {0.0, 1.0, -2.0 - 0.1 * i}, i == 0 ? 50.0f : 0.1f));
+        many.push_back(capsule({0.0, 0.0, -2.0 - 0.1 * i}, {0.0, 1.0, -2.0 - 0.1 * i}, i == 0 ? 5000.0f : 0.1f));
     }
     pick_occluders(many, DVec3{}, Mat4{}, frustum, out, scratch);
     GIANT_CHECK(out.size() == k_max_occluders);
     float farthest = 0.0f;
     for (const gpu::GpuOccluder& g : out) farthest = std::max(farthest, -g.a[2]);
     GIANT_CHECK(farthest < 2.0f + 0.1f * k_max_occluders);
-    GIANT_CHECK(out[0].radius == 10.0f);
+    GIANT_CHECK(out[0].radius == 1000.0f); // (a giant's limb counts as it is, up to a kilometre)
     // None: nothing.
     pick_occluders({}, DVec3{}, Mat4{}, frustum, out, scratch);
     GIANT_CHECK(out.empty());

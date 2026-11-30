@@ -472,7 +472,7 @@ struct Reflector {
 struct Occluder {
     DVec3 a{};
     DVec3 b{};
-    float radius = 0.1f; // metres (at most 10)
+    float radius = 0.1f; // metres (at most 1000)
     Vec3 albedo{0.5f, 0.5f, 0.5f};
 };
 // Occluders one frame uses at most (the nearest of those in view), and how
@@ -759,11 +759,10 @@ struct RenderSettings {
     bool character_occlusion = true;
     // Characters in the bounce light (global illumination on; src/
     // voxel_bodies.h): their capsules (FrameInput::occluders) shade the
-    // voxel world's light from the sun, hide their share of its sky and
-    // send on the sunlight on them, so the ground in a character's shadow
-    // bounces none and a sunlit one tints what is near. Big capsules'
-    // shade on the ambient light is taken by it from character_occlusion
-    // (a giant's is not limited to that pass's reach). Off: neither.
+    // voxel world's light from the sun, hide their share of its sky past
+    // character_occlusion's reach (out to 8 radii) and send on the sunlight
+    // on them, so the ground in a character's shadow bounces none and a
+    // sunlit one tints what is near. Off: none of it.
     bool gi_characters = true;
     // Local lights (FrameInput::lights; lit views).
     bool local_lights = true;

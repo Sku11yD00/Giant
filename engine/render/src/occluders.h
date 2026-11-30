@@ -27,11 +27,8 @@ inline constexpr float k_occluder_reach = 4.0f;
 // `frustum` holds camera-relative positions; `view` turns them to view
 // space (Renderer's view_from_orientation: the records are in view space);
 // `scratch` is kept between frames (no allocation once it has grown).
-// `voxel_shade`: the voxel world's light takes big capsules' shade
-// (src/voxel_bodies.h, voxel_body_weight): each is weakened by the share
-// that is the voxel light's, and one wholly its is left out.
 void pick_occluders(std::span<const Occluder> occluders, const DVec3& camera, const Mat4& view,
                     const geometry::Frustum& frustum, std::vector<gpu::GpuOccluder>& out,
-                    std::vector<std::pair<float, u32>>& scratch, bool voxel_shade = false);
+                    std::vector<std::pair<float, u32>>& scratch);
 
 } // namespace giant::render

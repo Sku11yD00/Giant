@@ -16,10 +16,18 @@
 // k_voxel_body_cell cells; those of k_voxel_body_big_radius or more are
 // looked at by every brick (giants: few).
 //
-// Small bodies' shade on the pixels near them is the character occlusion
-// pass's (src/occluders.h), exact every frame; the voxel light takes over
-// as a capsule grows (voxel_body_weight), so a giant's shade is not
-// limited to that pass's reach, distance or count.
+// The shade on the ambient light within 4 radii of a capsule is the
+// character occlusion pass's (src/occluders.h), exact every frame on the
+// pixels; the voxel light takes the rest of it, out to the reach (the
+// shader hands over between 3 and 4 radii, as that pass fades).
+//
+// The voxel light follows what moves only as its bricks are lit again, so
+// where bodies changed is tracked (track(), before VoxelLight::plan): the
+// bodies are summed up by 32 m cell (where each is to a quarter metre),
+// and a cell whose sum differs from the frame before's gives a box (what
+// its bodies reach and shade, as they were and are) whose bricks are lit
+// again ahead of the round for a second and a half. Bodies standing still
+// give none.
 #pragma once
 
 #include "giant/core/math.h"
@@ -42,11 +50,18 @@ inline constexpr float k_voxel_body_big_radius = 1.0f;  // metres: from here eve
 inline constexpr double k_voxel_body_shadow = 64.0;     // metres a small capsule's shadow is looked for
 inline constexpr float k_voxel_body_max_radius = 1000.0f;
 inline constexpr float k_voxel_body_max_half = 10000.0f; // metres: half a capsule's length at most
+inline constexpr double k_voxel_body_track_cell = 32.0; // metres: bodies are summed up by cells this size
+inline constexpr u32 k_voxel_body_changes = 32;         // boxes of change kept at most
+inline constexpr u32 k_voxel_body_change_frames = 90;   // frames a box stays after its last change
 
-// How much of a capsule's shade on the ambient light is the voxel light's
-// (the rest is the character occlusion pass's): 0 up to half a metre of
-// radius, 1 from a metre and a half.
-float voxel_body_weight(float radius);
+// Where bodies changed: bricks in `lo`..`hi` (world) with voxels of
+// `voxel` metres at most are to be lit again soon.
+struct VoxelBodyChange {
+    DVec3 lo, hi;
+    double voxel = 0.0;
+    u64 cell = 0;
+    u32 until = 0; // the track() count it lasts to
+};
 
 class VoxelBodies {
 public:
@@ -56,6 +71,13 @@ public:
     // direction to the sun, or zero with none to cast shadows by.
     void list(std::span<const Occluder> occluders, std::span<const gpu::LightJob> jobs, const voxel::Clipmap& clipmap,
               const DVec3& camera, const Vec3& sun);
+    // Every frame the voxel world is lit, before its bricks are picked
+    // (none: an empty span, so what was shaded is lit again): where the
+    // bodies changed since the last call.
+    void track(std::span<const Occluder> occluders, const Vec3& sun);
+    // Nothing is lit this frame: forgotten (the next track() takes every body as new).
+    void forget();
+    std::span<const VoxelBodyChange> changes() const { return m_changes; }
 
     std::vector<gpu::LightJob>& jobs() { return m_jobs; }
     const std::vector<gpu::VoxelBody>& bodies() const { return m_gpu; }
@@ -67,6 +89,8 @@ private:
         u32 source;  // index in the frame's occluders
         DVec3 a, b;  // world
         double radius;
+        DVec3 mid;
+        double half; // of its length
         u32 gpu = ~0u; // index in m_gpu this frame
         u64 stamp = 0;
     };
@@ -75,6 +99,17 @@ private:
         double score;
     };
     std::vector<Body> m_bodies;
+    struct Tracked {
+        u64 cell;
+        u64 sum;
+        DVec3 lo, hi;
+        double voxel;
+    };
+    std::vector<Tracked> m_tracked, m_tracked_before; // by cell
+    std::vector<VoxelBodyChange> m_changes;
+    u32 m_track = 0;
+    i64 m_cell_lo[3] = {0, 0, 0}, m_cell_hi[3] = {-1, -1, -1}; // the grid's cells in use
+    std::vector<u64> m_looked;                  // cells a brick has looked in
     std::vector<u32> m_big;                     // bodies every brick looks at
     std::vector<std::pair<u64, u32>> m_cells;   // (cell, body) sorted: the small ones by the cells their reach touches
     std::vector<Pick> m_picks;
