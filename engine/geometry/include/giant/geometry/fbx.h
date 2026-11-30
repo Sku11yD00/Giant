@@ -1,0 +1,51 @@
+// FBX import (binary or ASCII .fbx), through ufbx: how characters come from
+// Reallusion Character Creator, Mixamo, Maya, 3ds Max and Blender.
+//
+// The file is read as the glTF import reads a .glb (gltf.h: one triangle
+// mesh, one skin with its skeleton, clips, morph targets, materials), and
+// gives the same ImportResult. It is turned to metres with +Y up whatever
+// units and axes it was written in (Character Creator writes centimetres).
+//
+// Read: every mesh a node shows, its polygons cut into triangles, with
+// normals (made where the file has none), the first uv set, and one part
+// per material; skin clusters (all of the file's skinned meshes as one
+// character on one skeleton: the four heaviest bones a vertex), blend
+// shapes as morph targets (named by their shape, merged by name over the
+// meshes, so one weight moves a face, its lashes and its teeth; their
+// normals are made from the moved surface, as files' own are not to be
+// trusted), and each animation stack as a clip, sampled (bones only: blend
+// shape weights' animation is not read yet).
+//
+// Materials: the colour, roughness and metalness the file gives, and its
+// colour and normal maps where they are image files in the FBX's folder
+// (its "relative filename", else a file of that name beside it or in
+// "textures" or "<file>.fbm"); a material with an opacity map or opacity
+// under 1 is read as blended (cut out by its colour map's alpha: an opacity
+// map that is another file is not read yet, warned of). Images inside the
+// file, and roughness and metalness maps (FBX keeps them apart; the engine
+// reads glTF's packed one), are left to the entity's own maps, warned of.
+#pragma once
+
+#include "giant/geometry/gltf.h"
+
+namespace giant::geometry {
+
+// Blend shapes move this many vertices at most over a file (more: refused).
+inline constexpr u64 k_max_fbx_morph_values = 8 * k_max_import_vertices;
+
+// Reads an .fbx file (at most k_max_import_file_bytes).
+ImportResult import_fbx_file(const std::filesystem::path& path);
+
+// Reads an .fbx from memory: images it names are listed, none looked for.
+ImportResult import_fbx_memory(std::span<const u8> data);
+
+// The image files an .fbx names that are there in its folder (as the import
+// finds a material's maps; every texture of the file, used or not): paths
+// from the folder, UTF-8 with '/'. For what packs a game's files. Empty if
+// it names none or cannot be read.
+std::vector<std::string> fbx_image_names(const std::filesystem::path& path);
+
+// True for a path ending ".fbx" (any case).
+bool is_fbx_path(const std::filesystem::path& path);
+
+} // namespace giant::geometry

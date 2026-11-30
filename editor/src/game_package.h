@@ -25,7 +25,8 @@
 //
 // The files a world uses are found in its text: every string in its JSON
 // files (world.json, the cells, the mods') that names a file under the
-// working folder is one, and for a .gltf the files it names in turn. A
+// working folder is one, and for a .gltf the files it names in turn (for an
+// .fbx the image files it names that are in its folder). A
 // string that only looks like a file's path costs a file copied for
 // nothing; a file named by an absolute path, or one outside the working
 // folder, cannot go into the folder at its path and is refused by name. A

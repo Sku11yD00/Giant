@@ -59,7 +59,7 @@ const char* mcp_instructions() {
            "Build scenes with create_entities (many at once) or create_entity, change them with "
            "set_entity and set_lighting, frame them with set_camera (look_at is easiest) and "
            "check the result with capture_screenshot. Imported models: create_entity with mesh "
-           "(a .glb or .gltf path; imported on first use, or import_mesh first to see its "
+           "(a .glb, .gltf or .fbx path; imported on first use, or import_mesh first to see its "
            "size); set_render_settings shows how LOD works (debug_view lod_levels). Ground: "
            "create_terrain (flat or hills), then get_terrain with points gives heights to stand "
            "things on. Units are "
