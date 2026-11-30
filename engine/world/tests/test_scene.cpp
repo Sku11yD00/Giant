@@ -351,6 +351,10 @@ GIANT_TEST("world: a material's image files save and load, and only when set") {
     wall.shape = Shape::mesh;
     wall.mesh = "assets/wall.glb";
     wall.material.maps.base_color = "assets/planks.png";
+    // (Grey images of one thing each, as FBX exporters write them.)
+    wall.material.maps.roughness = "assets/planks_roughness.png";
+    wall.material.maps.metallic = "assets/planks_metallic.png";
+    wall.material.maps.opacity = "assets/planks_opacity.png";
     kit.pieces.push_back(wall);
     scene.kits.push_back(kit);
     ScatterLayer layer;
