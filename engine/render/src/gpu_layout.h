@@ -623,9 +623,25 @@ struct SkinLook {
     float transmission; // 0 to 1
     u32 detail_normal;  // a texture's read descriptor (rhi::k_no_descriptor: none)
     float detail_tiling;
+    u32 wrinkles; // byte offset of its SkinWrinkles in the looks' buffer (0xFFFFFFFF: none)
+    u32 pad0;
+    u32 pad1;
+    u32 pad2;
 };
-static_assert(sizeof(SkinLook) == 32);
-inline constexpr u32 k_skin_look_bytes = 32; // resolve.slang's
+static_assert(sizeof(SkinLook) == 48);
+inline constexpr u32 k_skin_look_bytes = 48; // resolve.slang's
+
+// A face's expression wrinkles (render::SkinWrinkles), after the looks in
+// their buffer: the sets' maps (read descriptors; k_no_descriptor: none),
+// then the grid, a u32 a texel (a set's weight in each low byte).
+struct SkinWrinkles {
+    u32 normal[3];
+    u32 roughness[3];
+    u32 base_color[3];
+    u32 pad[3];
+};
+static_assert(sizeof(SkinWrinkles) == 48);
+inline constexpr u32 k_skin_wrinkle_bytes = 48 + 64 * 64 * 4; // with its grid
 
 // The separable skin blur (subsurface.slang): one direction a dispatch.
 struct SubsurfacePush {

@@ -203,6 +203,33 @@ struct SkinLook {
     float transmission = 1.0f; // 0 to 1
     TextureId detail_normal = k_no_texture;
     float detail_tiling = 16.0f; // 1 to 256
+    // Its expression wrinkles (FrameInput::skin_wrinkles; k_no_skin_wrinkles: none).
+    u32 wrinkles = 0xFFFFFFFFu;
+};
+inline constexpr u32 k_no_skin_wrinkles = 0xFFFFFFFFu;
+
+// Expression wrinkles of one face this frame: up to three sets of maps
+// drawn over the skin's own (each a whole map of the same uvs: the face
+// with one family of expressions' creases in it), and how much of each
+// set shows where, as a coarse grid over the uvs: k_wrinkle_grid squared
+// texels, row by row from v = 0, a set's weight (0 to 255) in each of the
+// low three bytes (set 0 lowest). The game fills the grid from the face's
+// pose (which shapes are on, and where each creases the skin); a pixel
+// reads it smoothed between texels, then bends its normal toward each
+// set's `normal` (linear, as the material's own), and takes its roughness
+// (`roughness`, linear: R) and colour (`base_color`, sRGB) toward the
+// set's, by that weight. A set's maps are only read (and only wanted
+// sharp) where its weight is over nothing, so a face at rest costs four
+// reads of the grid and no more. k_no_texture: that map as the skin's own.
+// This frame's pose alone: nothing is kept from frame to frame.
+inline constexpr u32 k_wrinkle_grid = 64;
+inline constexpr u32 k_wrinkle_sets = 3;
+inline constexpr u32 k_max_skin_wrinkles = 64; // faces a frame (past them: no wrinkles)
+struct SkinWrinkles {
+    TextureId normal[k_wrinkle_sets] = {k_no_texture, k_no_texture, k_no_texture};
+    TextureId roughness[k_wrinkle_sets] = {k_no_texture, k_no_texture, k_no_texture};
+    TextureId base_color[k_wrinkle_sets] = {k_no_texture, k_no_texture, k_no_texture};
+    std::span<const u32> weights; // k_wrinkle_grid * k_wrinkle_grid (another size: no wrinkles)
 };
 
 // How a surface looks (metal/roughness PBR). Instances share them by index
@@ -1089,6 +1116,8 @@ struct FrameInput {
     double water_seconds = 0.0;
     // Skin looks (Material::skin_look; at most k_max_skin_looks count).
     std::span<const SkinLook> skin_looks;
+    // Faces' expression wrinkles (SkinLook::wrinkles; at most k_max_skin_wrinkles).
+    std::span<const SkinWrinkles> skin_wrinkles;
     // Eye looks (Material::eye_look; at most k_max_eye_looks count).
     std::span<const EyeLook> eye_looks;
     // Hair card looks (Material::hair_card_look; at most k_max_hair_card_looks count).
@@ -2045,6 +2074,7 @@ private:
     std::vector<u32> m_free_textures;    // removed slots, reused by add_texture
     std::deque<u32> m_texture_changes;   // slots with a change waiting or under way, oldest first
     bool m_texture_kind_logged = false;
+    std::vector<u32> m_wrinkle_at; // this frame: each face's wrinkles in the skin looks' buffer (render scratch)
     u64 m_texture_bytes = 0;             // resident, all slots
     rhi::BufferHandle m_feedback;        // u32 per material: ceil(-log2 footprint) + 1, largest
     rhi::BufferHandle m_feedback_zero;   // zeros, copied over it each frame
