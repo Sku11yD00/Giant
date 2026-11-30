@@ -11,6 +11,7 @@
 #include "giant/world/scene.h"
 
 #include <array>
+#include <functional>
 #include <map>
 #include <optional>
 #include <span>
@@ -71,7 +72,19 @@ struct SceneFrame {
     // (TextureLibrary ref, k_no_ref for none).
     std::vector<render::SkinLook> skin_looks;
     std::vector<u32> skin_detail;
-    std::vector<u32> skin_key; // each look's eight key words (MaterialKey bits 20 to 27)
+    std::vector<u32> skin_key; // each look's nine key words (MaterialKey bits 19 to 27)
+    // Faces with expression wrinkles (FaceWrinkles): an animated entity whose mesh has them
+    // takes a slot (at most render::k_max_skin_wrinkles; later ones show none), its head's
+    // skin look names it, and pose_faces fills its grid from the entity's pose each frame.
+    struct Face {
+        world::EntityId entity = 0; // 0: a free slot
+        std::shared_ptr<const FaceWrinkles> wrinkles;
+        std::array<u32, 9> maps{}; // TextureLibrary refs: the sets' normal, roughness and colour maps
+        std::vector<float> shown;  // each rule's value in the grid
+        std::vector<u32> grid;
+    };
+    std::vector<Face> faces;
+    std::vector<render::SkinWrinkles> skin_wrinkles; // the renderer's, one a face (pose_faces)
     // Eye materials' looks (render::Material::eye_look), shared and capped
     // the same way.
     std::vector<render::EyeLook> eye_looks;
@@ -307,6 +320,14 @@ struct SceneFrame {
 // marked moving for as long as it is one. With `figures`, those are drawn
 // too (render::Instance::moves: they come, go and are put elsewhere), in cells of their
 // own; without, none are.
+// Each face's wrinkles for this frame: `pose_of` gives an entity's morph weights now, or
+// null when it is not animated with the mesh those wrinkles are of just now (no creases
+// then). A face whose entity has left `scene` gives its slot up. Once a frame, after the animation's step and before the renderer takes the frame:
+// SceneFrame::skin_wrinkles is what it reads.
+inline constexpr float k_face_wrinkle_pixels = 120.0f; // an animated entity's size on screen (its pose sphere's radius) under which its face is left plain
+void pose_faces(SceneFrame& out, const world::Scene& scene,
+                const std::function<const std::vector<float>*(world::EntityId, const FaceWrinkles&)>& pose_of);
+
 void scene_frame(world::Scene& scene, const render::Renderer& renderer, const MeshLibrary& meshes,
                  SceneFrame& out, TerrainMeshes* terrain = nullptr, FarGround* far = nullptr,
                  ScatterPlacer* scatter = nullptr,

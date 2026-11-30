@@ -32,6 +32,24 @@ enum class CcShader : u8 {
     hair,          // RLHair: hair on cards
 };
 
+// A head's expression wrinkles as the JSON gives them ("Wrinkle"): three sets of maps and
+// the rules that bring them on. A rule's name ("head_wm1_normal_head_wm1_blink_L") says its
+// set (wm1: the first) and its crease ("blink_L").
+struct CcWrinkles {
+    std::string normal[3], roughness[3], base_color[3]; // image files, as CcMaterial's
+    struct Rule {
+        std::string name;
+        std::string crease;
+        u8 set = 0;          // 0 to 2
+        float weight = 1.0f; // the rule's own times the overall weight, 0 to 1
+    };
+    std::vector<Rule> rules;
+};
+
+// The blend shapes of a Character Creator face that bring a crease on ("blink_L": the left
+// eye's blink), by their names in its FBX; none for a crease this does not know.
+std::vector<std::string> cc_crease_shapes(std::string_view crease);
+
 struct CcMaterial {
     CcShader shader = CcShader::plain;
     std::string shader_name; // as the file gives it
@@ -43,6 +61,7 @@ struct CcMaterial {
     std::map<std::string, double, std::less<>> numbers;
     std::optional<double> scatter_radius; // "Subsurface Scatter"."Radius", centimetres
     bool two_sided = false;
+    std::optional<CcWrinkles> wrinkles; // a head's ("Wrinkle"), when it has rules and a map
     bool hair_node = false; // "Node Type" says hair, a lash, a brow or a beard (their scalp and base layers too)
     double number(std::string_view name, double otherwise) const;
 };
