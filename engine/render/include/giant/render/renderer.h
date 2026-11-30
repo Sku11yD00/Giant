@@ -726,7 +726,7 @@ struct RenderSettings {
     bool screen_space_reflections = true;
     // Blurry reflections (with screen_space_reflections): a rougher
     // surface's screen reflection is taken from this frame's light blurred
-    // as wide as its highlight where the ray lands (the light halved five
+    // as wide as its highlight where the ray lands (the light halved six
     // times, each frame: nothing from earlier frames), and screen
     // reflections reach rougher surfaces (roughness 0.5 instead of 0.4).
     // Off: every screen reflection mirror sharp.
@@ -1871,12 +1871,8 @@ private:
     rhi::TextureHandle m_bloom_ups[k_bloom_levels - 1];
     u32 m_bloom_width[k_bloom_levels] = {};
     u32 m_bloom_height[k_bloom_levels] = {};
-    // Blurry reflections: shading's light halved k_glossy_levels times
-    // (sized as bloom's first levels, made by its pass), before the
-    // screen reflections read it.
-    static constexpr u32 k_glossy_levels = 5;
-    rhi::TextureHandle m_glossy[k_glossy_levels];
-    bool m_glossy_ready = false;
+    // (Blurry reflections make their levels in m_bloom_downs too, before
+    // the screen reflections read them: bloom fills them again after.)
     // Auto exposure: the histogram, read back once the GPU is done with it.
     rhi::BufferHandle m_histogram_bins; // src/exposure.h's bins
     rhi::BufferHandle m_histogram_readback[3];

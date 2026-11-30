@@ -2304,7 +2304,7 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
          "through the lit voxel world as wide as the highlight (needs gi), and with screen_space_reflections "
          "(default on) a sharp reflection from the image itself where what it meets is on screen; with "
          "glossy_reflections (default on) that one is blurred as wide as a rougher surface's highlight (from "
-         "this frame's light halved five times, nothing from earlier frames) and reaches roughness 0.5 instead "
+         "this frame's light halved six times, nothing from earlier frames) and reaches roughness 0.5 instead "
          "of 0.4; off, every screen reflection is mirror sharp; "
          "last_frame.reflections says which are on. "
          "ambient_occlusion: creases, corners and contact darken the ambient light and reflections, found "

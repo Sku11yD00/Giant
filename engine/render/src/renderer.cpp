@@ -375,9 +375,6 @@ Renderer::~Renderer() {
     for (const rhi::TextureHandle t : m_bloom_ups) {
         m_device.destroy(t);
     }
-    for (const rhi::TextureHandle t : m_glossy) {
-        m_device.destroy(t);
-    }
     m_device.destroy(m_scene);
     for (const rhi::BufferHandle b : {m_histogram_bins, m_histogram_readback[0], m_histogram_readback[1],
                                       m_histogram_readback[2]}) {
@@ -1852,11 +1849,6 @@ bool Renderer::ensure_targets(u32 width, u32 height, bool super) {
         m_device.destroy(t);
         t = {};
     }
-    for (rhi::TextureHandle& t : m_glossy) {
-        m_device.destroy(t);
-        t = {};
-    }
-    m_glossy_ready = false;
     drop_mirror_targets(); // by the frame's size: made again when next wanted
     m_device.destroy(m_ao_raw); // half the frame's size: made again below
     m_device.destroy(m_ao);
@@ -1972,7 +1964,6 @@ bool Renderer::ensure_targets(u32 width, u32 height, bool super) {
 
 bool Renderer::ensure_post_targets() {
     bool ok = true;
-    bool glossy = true;
     u32 w = m_width;
     u32 h = m_height;
     for (u32 i = 0; i < k_bloom_levels; ++i) {
@@ -1994,19 +1985,11 @@ bool Renderer::ensure_post_targets() {
             ok = ok && t.valid();
         };
         make(m_bloom_downs[i], "bloom: down");
-        if (i < k_glossy_levels) {
-            const bool before = ok;
-            ok = true;
-            make(m_glossy[i], "reflections: the light blurred");
-            glossy = glossy && ok;
-            ok = before; // (bloom's own)
-        }
         if (i + 1 < k_bloom_levels) {
             make(m_bloom_ups[i], "bloom: up");
         }
     }
     m_bloom_ready = ok;
-    m_glossy_ready = glossy;
     // Ambient occlusion: half the frame's size.
     m_ao_width = std::max((m_width + 1) / 2, 1u);
     m_ao_height = std::max((m_height + 1) / 2, 1u);
@@ -4511,7 +4494,7 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     const bool reflections = settings.reflections && lit_view;
     const bool voxel_reflections = reflections && gi;
     const bool screen_reflections = reflections && settings.screen_space_reflections;
-    const bool glossy_reflections = screen_reflections && settings.glossy_reflections && m_glossy_ready;
+    const bool glossy_reflections = screen_reflections && settings.glossy_reflections && m_bloom_ready;
     // The sky (lit views): its view table, cloud shadows and clouds, before shading.
     rhi::TransientMemory sky_params{};
     const bool sky = frame.sky.on && lit_view && draw_sky(cmd, data, frame, sky_params);
@@ -5024,27 +5007,28 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
         cmd.barrier(m_depth, rhi::ResourceState::shader_read);
         gpu::ReflectPush reflect{};
         if (glossy_reflections) {
-            // The light halved five times (bloom's pass: lit texels only, the brightest held), for
-            // rougher surfaces' reflections.
+            // The light halved six times (bloom's pass and its targets, which it fills again later:
+            // lit texels only, without its cap on the brightest), for rougher surfaces' reflections.
             gpu::PostPush down{};
             down.frame = data.frame.descriptor;
             down.frame_offset = data.frame.offset;
             rhi::TextureHandle from = radiance;
-            for (u32 i = 0; i < k_glossy_levels; ++i) {
-                cmd.barrier(m_glossy[i], rhi::ResourceState::shader_write);
+            for (u32 i = 0; i < k_bloom_levels; ++i) {
+                cmd.barrier(m_bloom_downs[i], rhi::ResourceState::shader_write);
                 cmd.set_pipeline(m_bloom_down);
                 down.source = m_device.read_descriptor(from);
-                down.target = m_device.write_descriptor(m_glossy[i]);
+                down.target = m_device.write_descriptor(m_bloom_downs[i]);
                 down.width = m_bloom_width[i];
                 down.height = m_bloom_height[i];
-                down.flags = i == 0 ? 1u : 0u;
+                down.flags = i == 0 ? 9u : 0u;
                 cmd.push(down);
                 cmd.dispatch((down.width + 7) / 8, (down.height + 7) / 8);
-                cmd.barrier(m_glossy[i], rhi::ResourceState::shader_read);
-                from = m_glossy[i];
-                reflect.levels[i] = m_device.read_descriptor(m_glossy[i]);
+                cmd.barrier(m_bloom_downs[i], rhi::ResourceState::shader_read);
+                from = m_bloom_downs[i];
+                reflect.levels[i] = m_device.read_descriptor(m_bloom_downs[i]);
             }
-            reflect.blur = k_glossy_levels;
+            static_assert(std::size(reflect.levels) == k_bloom_levels);
+            reflect.blur = k_bloom_levels;
         }
         rhi::RenderPassDesc finish;
         // Cleared all the same: defined where no draw is recorded (the null device).

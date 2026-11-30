@@ -14,6 +14,10 @@
 // read from this frame's radiance halved that many times (push.levels,
 // made just before: lit texels only, alpha their share), between two
 // levels. A mirror-smooth surface reads the radiance itself, as before.
+// A ray that goes on into the open past a thing's outline still gathers
+// the part of its cone that thing fills, from the levels where it ended,
+// so a blurred reflection is soft on both sides of its outline. Rays of
+// rougher surfaces (over 0.3) take half the steps: their blur hides it.
 //
 // Layout: ReflectPush in src/gpu_layout.h.
 #include "common.slang"
@@ -28,8 +32,8 @@ struct ReflectPush {
     uint depth;    // the scene depth (reverse-Z)
     uint on;       // 1: trace screen reflections
     uint blur;     // levels of blurred radiance (0: all sharp)
-    uint levels[5];
-    uint pad[3];
+    uint levels[6];
+    uint pad[2];
 };
 ConstantBuffer<ReflectPush> push : register(b0);
 
@@ -53,8 +57,9 @@ float3 unpack_octahedral(uint packed) {
 float4 seen_light(Texture2D<float4> radiance, Frame f, int2 px, float across) {
     const float4 sharp = radiance.Load(int3(px, 0));
     const float4 lit = float4(sharp.rgb * saturate(sharp.a), saturate(sharp.a));
-    // A level's texels are 2^(level + 1) pixels, spread over about twice that by its taps.
-    const float level = min(log2(max(across, 1.0)) - 1.0, float(push.blur) - 1.0);
+    // A level's texels are 2^(level + 1) pixels, spread over about twice that by its taps
+    // (half a level finer than the cone's width: about a highlight's spread).
+    const float level = min(log2(max(across, 1.0)) - 1.5, float(push.blur) - 1.0);
     if (push.blur == 0u || level <= -1.0) {
         return lit;
     }
@@ -93,21 +98,39 @@ float4 ps_main(float4 position : SV_Position) : SV_Target {
             const float pixel_size = length(world) * 2.0 / max(f.p11 * f.height, 1e-6);
             int2 hit_px;
             float trust;
-            if (screen_ray(f, read_texture_float(push.depth), world + n * (2.0 * pixel_size), r, hit_px, trust) && trust > 0.0) {
+            int2 end_px;
+            float end_t;
+            float end_trust;
+            const float rough = push.blur != 0u ? float(gloss.y >> 26) / 63.0 : 0.0;
+            const float cone_tan = min(rough * rough, 0.577); // (the voxel cone's)
+            const bool coarse = rough > 0.3;
+            const float3 from = world + n * (2.0 * pixel_size);
+            const bool met = screen_ray_steps(f, read_texture_float(push.depth), from, r, coarse ? k_ssr_steps / 2 : k_ssr_steps,
+                                              coarse ? 4u : k_ssr_refine, hit_px, trust, end_px, end_t, end_trust);
+            const float pixel_tan = 2.0 / max(f.p11 * f.height, 1e-6);
+            if (met && trust > 0.0) {
                 // How wide the highlight's cone is where the ray lands, in pixels there.
                 float across = 0.0;
                 if (push.blur != 0u) {
-                    const float rough = float(gloss.y >> 26) / 63.0;
                     const float hd = read_texture_float(push.depth).Load(int3(hit_px, 0));
                     const float2 hit_ndc = float2((float(hit_px.x) + 0.5) / f.width * 2.0 - 1.0, 1.0 - (float(hit_px.y) + 0.5) / f.height * 2.0);
                     const float3 hit = (f.ray_x.xyz * hit_ndc.x + f.ray_y.xyz * hit_ndc.y + f.ray_z.xyz) * (f.near_plane / max(hd, 1e-9));
-                    const float cone_tan = rough < 0.05 ? 0.0 : min(rough * rough, 0.577);
-                    across = 2.0 * cone_tan * length(hit - world) / max(length(hit) * 2.0 / max(f.p11 * f.height, 1e-6), 1e-6);
+                    across = 2.0 * cone_tan * length(hit - world) / max(length(hit) * pixel_tan, 1e-6);
                 }
                 const float4 seen = seen_light(radiance, f, hit_px, across);
                 if (seen.a > 0.0) { // lit surfaces (not the background), by their share of the cone
                     const float3 used = read_texture(push.fallback).Load(int3(pixel, 0)).rgb;
                     color += weight * trust * (seen.rgb - used * seen.a);
+                }
+            } else if (!met && end_trust > 0.0 && push.blur != 0u) {
+                // Into the open: what of its cone the things round where it ended fill (none of a
+                // narrow cone's: the pixel there is not what the ray met).
+                const float3 end = from + r * end_t;
+                const float across = 2.0 * cone_tan * end_t / max(length(end) * pixel_tan, 1e-6);
+                if (across > 3.0) {
+                    const float4 seen = seen_light(radiance, f, end_px, across);
+                    const float3 used = read_texture(push.fallback).Load(int3(pixel, 0)).rgb;
+                    color += weight * (end_trust * saturate(across - 3.0)) * (seen.rgb - used * seen.a);
                 }
             }
         }

@@ -1904,7 +1904,7 @@ GIANT_TEST("render: d3d12 a rougher floor's screen reflection is blurred, a bloc
     // The mirror floor test's scene, the floor a brushed metal (roughness
     // 0.3: its highlight's cone is 0.18 as wide as it is long), no voxel
     // reflections. Row 88 of the centre column (2.9 m ahead) reflects the
-    // green block some 3.4 m on; the block's side edges are 1 m either side.
+    // green block some 2.4 m on; the block's side edges are 1 m either side.
     const DVec3 origin{25'000.0, 40.0, -60'000.0};
     std::vector<Instance> instances(2);
     instances[0].mesh = renderer->builtin(BuiltinMesh::plane);

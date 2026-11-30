@@ -1406,7 +1406,9 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
                        k_reflection_fade) *
                   (1.0 - planar) // (a mirror has its image)
             : 0.0;
-    const uint3 q = uint3(round(saturate(spec_weight * (screen_weight * through)) * 1023.0));
+    // (Under a fiftieth it is not worth a ray: rough plastics and stone seen face on.)
+    const float3 screen_part = saturate(spec_weight * (screen_weight * through));
+    const uint3 q = max(screen_part.x, max(screen_part.y, screen_part.z)) < 0.02 ? uint3(0u, 0u, 0u) : uint3(round(screen_part * 1023.0));
     o.gloss = uint2(q.x | (q.y << 10) | (q.z << 20), pack_gloss_normal(n, rough));
     o.reflected = float4(min(spec_light, float3(60000.0, 60000.0, 60000.0)), 0.0);
     return o;

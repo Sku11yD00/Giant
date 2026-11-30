@@ -1975,7 +1975,7 @@ void EditorPanels::draw_engine(const FrameInfo& frame) {
         if (ImGui::Checkbox("Blurry reflections on rougher surfaces", &glossy)) {
             run("set_render_settings", {{"glossy_reflections", glossy}});
         }
-        if (ImGui::IsItemHovered()) {
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
             ImGui::SetTooltip("Brushed metal, worn floors, wet stone: their reflections\n"
                               "from the screen are blurred as their roughness asks.\n"
                               "Off: every screen reflection is mirror sharp.");
