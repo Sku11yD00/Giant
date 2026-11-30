@@ -4494,6 +4494,7 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     const bool reflections = settings.reflections && lit_view;
     const bool voxel_reflections = reflections && gi;
     const bool screen_reflections = reflections && settings.screen_space_reflections;
+    const bool glossy_reflections = screen_reflections && settings.glossy_reflections && m_bloom_ready;
     // The sky (lit views): its view table, cloud shadows and clouds, before shading.
     rhi::TransientMemory sky_params{};
     const bool sky = frame.sky.on && lit_view && draw_sky(cmd, data, frame, sky_params);
@@ -4796,7 +4797,7 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
             extras.gi_lamps_on = 1;
         }
     }
-    extras.reflect_on = (voxel_reflections ? 1u : 0u) | (screen_reflections ? 2u : 0u);
+    extras.reflect_on = (voxel_reflections ? 1u : 0u) | (screen_reflections ? 2u : 0u) | (glossy_reflections ? 4u : 0u);
     extras.sky_params = sky ? sky_params.descriptor : data.frame.descriptor;
     extras.sky_params_offset = sky ? sky_params.offset : 0u;
     extras.sky_on = sky ? 1u : 0u;
@@ -5004,12 +5005,36 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
         cmd.barrier(m_gloss, rhi::ResourceState::shader_read);
         cmd.barrier(m_fallback, rhi::ResourceState::shader_read);
         cmd.barrier(m_depth, rhi::ResourceState::shader_read);
+        gpu::ReflectPush reflect{};
+        if (glossy_reflections) {
+            // The light halved six times (bloom's pass and its targets, which it fills again later:
+            // lit texels only, without its cap on the brightest), for rougher surfaces' reflections.
+            gpu::PostPush down{};
+            down.frame = data.frame.descriptor;
+            down.frame_offset = data.frame.offset;
+            rhi::TextureHandle from = radiance;
+            for (u32 i = 0; i < k_bloom_levels; ++i) {
+                cmd.barrier(m_bloom_downs[i], rhi::ResourceState::shader_write);
+                cmd.set_pipeline(m_bloom_down);
+                down.source = m_device.read_descriptor(from);
+                down.target = m_device.write_descriptor(m_bloom_downs[i]);
+                down.width = m_bloom_width[i];
+                down.height = m_bloom_height[i];
+                down.flags = i == 0 ? 9u : 0u;
+                cmd.push(down);
+                cmd.dispatch((down.width + 7) / 8, (down.height + 7) / 8);
+                cmd.barrier(m_bloom_downs[i], rhi::ResourceState::shader_read);
+                from = m_bloom_downs[i];
+                reflect.levels[i] = m_device.read_descriptor(m_bloom_downs[i]);
+            }
+            static_assert(std::size(reflect.levels) == k_bloom_levels);
+            reflect.blur = k_bloom_levels;
+        }
         rhi::RenderPassDesc finish;
         // Cleared all the same: defined where no draw is recorded (the null device).
         finish.colors[0] = {m_scene, rhi::LoadOp::clear, {bg.x, bg.y, bg.z, 0.0f}};
         cmd.begin_render_pass(finish);
         cmd.set_pipeline(m_reflect);
-        gpu::ReflectPush reflect{};
         reflect.frame = data.frame.descriptor;
         reflect.frame_offset = data.frame.offset;
         reflect.radiance = m_device.read_descriptor(radiance);
@@ -5041,6 +5066,7 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     post(cmd, data, frame, exposed, shaded, lit_view);
     m_stats.reflections = voxel_reflections;
     m_stats.screen_reflections = screen_reflections;
+    m_stats.glossy_reflections = glossy_reflections;
     if (shadows) {
         // What shading asked for, read back once the GPU is done with it.
         const u64 frame_index = m_device.frames_completed();

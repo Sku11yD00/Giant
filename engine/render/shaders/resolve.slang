@@ -736,7 +736,8 @@ static const uint k_view_lighting = 5;
 // colours, dimmed by global illumination, stay); the screen's, sharp as a
 // mirror, fade out sooner.
 static const float k_voxel_reflection_rough = 0.6;
-static const float k_screen_reflection_rough = 0.4;
+static const float k_screen_reflection_rough = 0.4; // mirror sharp only: none past it
+static const float k_glossy_reflection_rough = 0.5; // blurred by roughness (reflect_on bit 2): none past it
 static const float k_reflection_fade = 0.15;
 // A mirror's view (planar reflections, src/mirror.h) shows on the frame's
 // reflector where the surface is smooth enough to show a sharp image: all of
@@ -748,21 +749,22 @@ static const float k_planar_rough = 0.2;
 static const float k_planar_fade = 0.1;
 static const float k_planar_reach = 0.02;
 
-// Octahedral unit vector in 16 + 16 bits (reflect.slang decodes it).
-uint pack_octahedral(float3 n) {
+// The gloss target's y (reflect.slang unpacks it): the normal in 13 bits a
+// side (a 70th of a degree) and the roughness in 6, in 64ths.
+uint pack_gloss_normal(float3 n, float rough) {
     float2 p = n.xy / (abs(n.x) + abs(n.y) + abs(n.z));
     if (n.z < 0.0) {
         p = (1.0 - abs(p.yx)) * float2(p.x >= 0.0 ? 1.0 : -1.0, p.y >= 0.0 ? 1.0 : -1.0);
     }
-    const uint2 q = uint2(round(saturate(p * 0.5 + 0.5) * 65535.0));
-    return q.x | (q.y << 16);
+    const uint2 q = uint2(round(saturate(p * 0.5 + 0.5) * 8191.0));
+    return q.x | (q.y << 13) | (uint(round(saturate(rough) * 63.0)) << 26);
 }
 
 // What a pixel's shading gives (each entry point writes what it has
 // targets for).
 struct Shaded {
     float4 radiance;  // before exposure; a: 1 to tone map, 0 as it is (background, debug views)
-    uint2 gloss;      // x: the screen reflection's weight (10:10:10; 0: none), y: the normal
+    uint2 gloss;      // x: the screen reflection's weight (10:10:10; 0: none), y: the normal and roughness (pack_gloss_normal)
     float4 reflected; // rgb: the reflected light shading used, which the screen's replaces
     float4 subsurface; // skin: rgb its light to spread (left out of radiance), a its scatter in metres (0: none)
 };
@@ -1400,10 +1402,14 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
     }
     const float screen_weight =
         (extras.reflect_on & 2u) != 0u && !lobes.hair
-            ? saturate((k_screen_reflection_rough - rough) / k_reflection_fade) * (1.0 - planar) // (a mirror has its image)
+            ? saturate((((extras.reflect_on & 4u) != 0u ? k_glossy_reflection_rough : k_screen_reflection_rough) - rough) /
+                       k_reflection_fade) *
+                  (1.0 - planar) // (a mirror has its image)
             : 0.0;
-    const uint3 q = uint3(round(saturate(spec_weight * (screen_weight * through)) * 1023.0));
-    o.gloss = uint2(q.x | (q.y << 10) | (q.z << 20), pack_octahedral(n));
+    // (Under a fiftieth it is not worth a ray: rough plastics and stone seen face on.)
+    const float3 screen_part = saturate(spec_weight * (screen_weight * through));
+    const uint3 q = max(screen_part.x, max(screen_part.y, screen_part.z)) < 0.02 ? uint3(0u, 0u, 0u) : uint3(round(screen_part * 1023.0));
+    o.gloss = uint2(q.x | (q.y << 10) | (q.z << 20), pack_gloss_normal(n, rough));
     o.reflected = float4(min(spec_light, float3(60000.0, 60000.0, 60000.0)), 0.0);
     return o;
 }

@@ -26,7 +26,7 @@ struct PostPush {
     uint target; // write: the level made, or the histogram's bins
     uint width;  // of what is made (the histogram: the image)
     uint height;
-    uint flags;  // bit 0: the first level down; bit 1: AgX; bit 2: bloom
+    uint flags;  // bit 0: the first level down; bit 1: AgX; bit 2: bloom; bit 3: the first level uncapped
     float strength; // bloom
     float levels;   // bloom: how many levels make its top
     uint pad[2];
@@ -121,7 +121,8 @@ void cs_bloom_down(uint3 id : SV_DispatchThreadID) {
     const float2 t = 1.0 / float2(size);
     const float2 uv = (float2(id.xy) + 0.5) / float2(push.width, push.height);
     const bool first = (push.flags & 1u) != 0u;
-    const float exposure = first ? max(load_frame(push.frame, push.frame_offset).exposure, 0.0) : 1.0;
+    // (Bit 3: the first level without the cap once exposed: reflect.slang's levels, which must hold a lamp's light.)
+    const float exposure = !first ? 1.0 : (push.flags & 8u) != 0u ? 0.0 : max(load_frame(push.frame, push.frame_offset).exposure, 0.0);
     const float4 a = bloom_tap(uv + t * float2(-2.0, -2.0), first, exposure, size);
     const float4 b = bloom_tap(uv + t * float2(0.0, -2.0), first, exposure, size);
     const float4 c = bloom_tap(uv + t * float2(2.0, -2.0), first, exposure, size);

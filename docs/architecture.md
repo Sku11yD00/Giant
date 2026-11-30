@@ -7118,21 +7118,53 @@ reflections are as sharp moving as standing still.
 - Screen space (`reflect.slang`, `screen_space_reflections`): shading
   writes radiance before exposure (rgba16 float), and for glossy pixels
   the reflection's weight (Fresnel times the roughness fades, 10:10:10)
-  with the normal (octahedral, rg32 uint) and the reflected light it used
+  with the normal and roughness (octahedral 13:13 and 6 bits, rg32 uint) and the reflected light it used
   (rgba16 float). A full-screen pass then marches each glossy pixel's
   mirror ray against the depth buffer (32 steps, closer together near the
   surface, out to 200 m, then 6 halvings; surfaces taken to be
   0.3 m + 2% of their distance thick); where it hits a lit surface, that
   pixel's radiance replaces the reflected light shading used. It fades out
   at the screen's edges, for rays coming back at the camera and from
-  roughness 0.25 to 0.4 (mirror sharp: no blur yet). It adds them to the
+  roughness 0.35 to 0.5 (0.25 to 0.4 without blurry reflections, below). It adds them to the
   light before exposure, into a target of its own (`post_draws` counts
   it), timed apart from shading as "screen reflections" (photoreal part
   4d); with screen reflections off, shading writes the light alone
   (`ps_direct`). Either way the post pass then exposes and tone maps.
-- Targets: 24 bytes a pixel (about 88 MB at 1440p). `RenderStats::
-  reflections` and `screen_reflections` (`last_frame.reflections.voxel`
-  and `.screen` over MCP) say which are on.
+- Blurry reflections (`glossy_reflections`, on by default): a rough
+  surface reflects a cone, not a ray. Before the pass above, this frame's
+  radiance is halved six times (bloom's 13-tap pass into bloom's own
+  targets, which bloom fills again later, so no memory more: lit texels
+  only, each level's alpha the share of it lit, so the background never
+  bleeds in; without bloom's cap on the brightest, so a lamp's streak on
+  wet ground keeps its light). Where a pixel's ray lands, its
+  highlight's cone (as the voxel cone's: the tangent roughness squared,
+  0.577 at most) is so many pixels across, from the ray's length and the
+  distance of what it hit; the light is read from the two levels whose
+  texels are about half that wide, mixed (a cone under a pixel and a
+  half across reads the radiance itself, as before). The lit share
+  takes the place of that much of the reflected light shading used; the
+  rest keeps it. A ray that misses and ends on screen in the open (past
+  a thing's outline, into the sky) reads the levels where it ended the
+  same way, when its cone is over 3 pixels there, so a blurred
+  reflection is soft on both sides of its outline. Rays of surfaces
+  rougher than 0.3 take 16 steps and 4 halvings, not 32 and 6; and a
+  pixel whose screen reflection would weigh under a fiftieth (rough
+  plastic or stone seen face on) is not traced at all, blurry
+  reflections on or off. It is this frame's light alone: nothing is
+  blended over frames, so a blurred reflection is as steady moving as
+  still. Known limits, as in any blur of the screen: what stands in
+  front of the reflected thing near where the ray lands is mixed in;
+  the blur is round (not stretched at grazing angles); past the last
+  level (some 128 pixels) it grows no wider, which at roughness 0.4 and
+  over is the usual case for long rays, so those reflect sharper than
+  they should (the fade to the voxel cone from 0.35 hides part of it);
+  the coarsest levels are read with plain filtering, so a small bright
+  thing reflected by a rough metal can show as a soft square that
+  shifts a little as it moves; and the outside of an outline is blurred
+  by the ray's length to where it ended, wider than the inside's. Off:
+  every screen reflection mirror sharp, to roughness 0.4.
+  `RenderStats::glossy_reflections` (`last_frame.reflections.glossy`).
+- Targets: 24 bytes a pixel (about 88 MB at 1440p).
 - Mirrors (planar reflections; `src/mirror.h`, `Renderer::raster_mirror`
   and `shade_mirror`, `planar_reflections`): what the two above cannot give, a sharp image of
   what is behind the camera or off screen. The game hands the frame its
@@ -7262,8 +7294,8 @@ reflections are as sharp moving as standing still.
   the timings is the number to watch on a coast.
 - Known limits: reflections in mirrors show what shading gave the
   reflected point (a mirror in a mirror shows the voxel reflection, not a
-  second sharp one); screen reflections are mirror sharp up to their
-  roughness limit; voxel reflections are only as fine as the voxels they
+  second sharp one); water's and glass's own screen reflections are
+  mirror sharp; voxel reflections are only as fine as the voxels they
   meet (coarse further out, and they lose the foot of distant things
   standing on the reflecting plane), miss emissive light and leak through
   thin walls; far voxels (the far field) do not reflect.
@@ -7307,6 +7339,18 @@ over the target frame time). Where it stands:
   tracking holds each capsule against its anchor, and the planner
   looks at 4,096 pool indices a frame while any box lasts. To
   be timed on the reference GPU and the mainstream card.
+- Not measured yet: blurry reflections (part of "screen reflections" in
+  the GPU's timings). Six compute passes over a third of the frame's
+  pixels in all, 13 taps each (bloom's cost over again; the first level
+  is most of it), then two filtered reads more a glossy pixel. Screen
+  reflections now also trace surfaces of roughness 0.4 to 0.5, which in
+  a scene of worn materials can be many more pixels than before, though
+  at half the steps and not where the reflection would weigh under a
+  fiftieth. By estimate, with most of the screen tracing, 1 to 2 ms on
+  the mainstream card at 1080p to 1440p, and twice that for two eyes:
+  that share is the number to watch, and `glossy_reflections` off gives
+  the old cost back. A cheaper first level (16 reads a texel for 52) is
+  the next step if the chain measures dear.
 - Not measured yet: glass ("glass" in the GPU's timings). Free in
   frames with no glass instance's bounds in the view. With glass, one more pass of the glass
   clusters' visibility, and one full-screen pass that shades each glass

@@ -761,9 +761,11 @@ struct ReflectPush {
     u32 fallback;
     u32 depth;
     u32 on;       // 1: trace screen reflections
-    u32 pad;
+    u32 blur;     // how many of `levels` there are (0: every reflection sharp)
+    u32 levels[6]; // read descriptors: the radiance halved once, twice, ... (rgb times a: the lit share)
+    u32 pad[2];
 };
-static_assert(sizeof(ReflectPush) == 32);
+static_assert(sizeof(ReflectPush) == 64);
 
 // post.slang's PostPush (all its passes): the histogram, bloom, exposure
 // and tone mapping.
@@ -775,7 +777,7 @@ struct PostPush {
     u32 target; // write descriptor: the level made, or the histogram's bins
     u32 width;  // of what is made (the histogram: the image)
     u32 height;
-    u32 flags;  // bit 0: the first level down; bit 1: AgX; bit 2: bloom
+    u32 flags;  // bit 0: the first level down; bit 1: AgX; bit 2: bloom; bit 3: the first level uncapped
     float strength;
     float levels;
     u32 pad[2];

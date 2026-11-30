@@ -30,12 +30,19 @@ float scene_distance(Frame f, Texture2D<float> depth, float3 q, out int2 px) {
 }
 
 // The ray from `p` (camera-relative, already off the surface) along `r`
-// (unit) against the depth buffer. True on a hit: `hit_px` is the pixel it
-// hits, `trust` how much to trust it (screen edges, rays back at the
-// camera).
-bool screen_ray(Frame f, Texture2D<float> depth, float3 p, float3 r, out int2 hit_px, out float trust) {
+// (unit) against the depth buffer, in `steps` steps and `refine` halvings.
+// True on a hit: `hit_px` is the pixel it hits, `trust` how much to trust
+// it (screen edges, rays back at the camera). On a miss that ended on
+// screen in front of what is drawn there (the ray went on into the open),
+// `end_trust` is as much for where it ended: pixel `end_px`, `end_t` along
+// it; 0 when it left the screen or ended behind something.
+bool screen_ray_steps(Frame f, Texture2D<float> depth, float3 p, float3 r, uint steps, uint refine, out int2 hit_px,
+                      out float trust, out int2 end_px, out float end_t, out float end_trust) {
     hit_px = int2(0, 0);
     trust = 0.0;
+    end_px = int2(0, 0);
+    end_t = 0.0;
+    end_trust = 0.0;
     const float3 vo = float3(dot(f.view_rows[0].xyz, p), dot(f.view_rows[1].xyz, p), dot(f.view_rows[2].xyz, p));
     const float3 vr = float3(dot(f.view_rows[0].xyz, r), dot(f.view_rows[1].xyz, r), dot(f.view_rows[2].xyz, r));
     // Rays coming back at the camera meet what is behind it: faded out.
@@ -51,9 +58,11 @@ bool screen_ray(Frame f, Texture2D<float> depth, float3 p, float3 r, out int2 hi
         return false;
     }
     float before = 0.0;
+    bool open = false; // the last step was in front of what the screen shows
+    float2 open_uv = float2(0.0, 0.0);
     [loop]
-    for (uint i = 0; i < k_ssr_steps; ++i) {
-        const float k = float(i + 1) / float(k_ssr_steps);
+    for (uint i = 0; i < steps; ++i) {
+        const float k = float(i + 1) / float(steps);
         const float t = len * k * k; // finer near the surface
         const float3 q = vo + vr * t;
         const float2 uv = ndc_to_uv(float2(f.p00 * q.x, f.p11 * q.y) / -q.z);
@@ -62,11 +71,12 @@ bool screen_ray(Frame f, Texture2D<float> depth, float3 p, float3 r, out int2 hi
         }
         int2 px;
         if (-q.z > scene_distance(f, depth, q, px)) {
+            open = false;
             // Behind what the screen shows: find where it went in.
             float lo = before;
             float hi = t;
             [loop]
-            for (uint j = 0; j < k_ssr_refine; ++j) {
+            for (uint j = 0; j < refine; ++j) {
                 const float mid = 0.5 * (lo + hi);
                 const float3 m = vo + vr * mid;
                 int2 mpx;
@@ -88,8 +98,22 @@ bool screen_ray(Frame f, Texture2D<float> depth, float3 p, float3 r, out int2 hi
             // Passed behind something thin: go on, from in front of it.
         } else {
             before = t;
+            open = true;
+            open_uv = uv;
+            end_px = px;
         }
     }
+    if (open) {
+        end_t = before;
+        end_trust = towards * edge_fade(open_uv);
+    }
     return false;
+}
+
+bool screen_ray(Frame f, Texture2D<float> depth, float3 p, float3 r, out int2 hit_px, out float trust) {
+    int2 end_px;
+    float end_t;
+    float end_trust;
+    return screen_ray_steps(f, depth, p, r, k_ssr_steps, k_ssr_refine, hit_px, trust, end_px, end_t, end_trust);
 }
 

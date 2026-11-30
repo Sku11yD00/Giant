@@ -895,6 +895,7 @@ Json render_settings_json(const EditorState& state) {
             {"gi_bricks_per_frame", state.render_settings.gi_bricks_per_frame},
             {"reflections", state.render_settings.reflections},
             {"screen_space_reflections", state.render_settings.screen_space_reflections},
+            {"glossy_reflections", state.render_settings.glossy_reflections},
             {"ambient_occlusion", state.render_settings.ambient_occlusion},
             {"ambient_occlusion_radius", state.render_settings.ambient_occlusion_radius},
             {"contact_shadows", state.render_settings.contact_shadows},
@@ -986,7 +987,7 @@ Json render_settings_json(const EditorState& state) {
                {{"on", s.gi}, {"lit", s.gi_lit}, {"cleared", s.gi_cleared}, {"waiting", s.gi_waiting},
                 {"lamps", s.gi_lamps},
                 {"bodies", s.gi_bodies}}},
-              {"reflections", {{"voxel", s.reflections}, {"screen", s.screen_reflections}}},
+              {"reflections", {{"voxel", s.reflections}, {"screen", s.screen_reflections}, {"glossy", s.glossy_reflections}}},
               {"ambient_occlusion", s.ambient_occlusion},
               {"contact_shadows", s.contact_shadows},
               {"subsurface_scattering", s.subsurface_scattering},
@@ -2301,7 +2302,10 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
          "again a frame, new and rebuilt ones first; last_frame.gi has this frame's work. "
          "reflections: glossy surfaces reflect along the mirror direction (default on; lit views): a cone "
          "through the lit voxel world as wide as the highlight (needs gi), and with screen_space_reflections "
-         "(default on) a sharp reflection from the image itself where what it meets is on screen; "
+         "(default on) a sharp reflection from the image itself where what it meets is on screen; with "
+         "glossy_reflections (default on) that one is blurred as wide as a rougher surface's highlight (from "
+         "this frame's light halved six times, nothing from earlier frames) and reaches roughness 0.5 instead "
+         "of 0.4; off, every screen reflection is mirror sharp; "
          "last_frame.reflections says which are on. "
          "ambient_occlusion: creases, corners and contact darken the ambient light and reflections, found "
          "in this frame's depth out to ambient_occlusion_radius metres (default 1), and the ambient light "
@@ -2410,6 +2414,7 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
                                          {"description", "Voxel bricks lit a frame at most. Default 256."}}},
                 {"reflections", {{"type", "boolean"}}},
                 {"screen_space_reflections", {{"type", "boolean"}}},
+                {"glossy_reflections", {{"type", "boolean"}}},
                 {"ambient_occlusion", {{"type", "boolean"}}},
                 {"ambient_occlusion_radius", number(0.1, 4, "Metres creases and contact are looked for out to. Default 1.")},
                 {"contact_shadows", {{"type", "boolean"}}},
@@ -2513,6 +2518,7 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
              r.gi_bricks_per_frame = args.value("gi_bricks_per_frame", r.gi_bricks_per_frame);
              r.reflections = args.value("reflections", r.reflections);
              r.screen_space_reflections = args.value("screen_space_reflections", r.screen_space_reflections);
+             r.glossy_reflections = args.value("glossy_reflections", r.glossy_reflections);
              r.ambient_occlusion = args.value("ambient_occlusion", r.ambient_occlusion);
              r.ambient_occlusion_radius = args.value("ambient_occlusion_radius", r.ambient_occlusion_radius);
              r.contact_shadows = args.value("contact_shadows", r.contact_shadows);

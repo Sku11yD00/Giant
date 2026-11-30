@@ -1970,6 +1970,17 @@ void EditorPanels::draw_engine(const FrameInfo& frame) {
         if (ImGui::Checkbox("Screen-space reflections", &ssr)) {
             run("set_render_settings", {{"screen_space_reflections", ssr}});
         }
+        ImGui::BeginDisabled(!r.screen_space_reflections);
+        bool glossy = r.glossy_reflections;
+        if (ImGui::Checkbox("Blurry reflections on rougher surfaces", &glossy)) {
+            run("set_render_settings", {{"glossy_reflections", glossy}});
+        }
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+            ImGui::SetTooltip("Brushed metal, worn floors, wet stone: their reflections\n"
+                              "from the screen are blurred as their roughness asks.\n"
+                              "Off: every screen reflection is mirror sharp.");
+        }
+        ImGui::EndDisabled();
         ImGui::EndDisabled();
         bool ao = r.ambient_occlusion;
         if (ImGui::Checkbox("Ambient occlusion", &ao)) {
