@@ -2373,15 +2373,27 @@ conversion does:
   `textures` or in `<file>.fbm`; never a path outside the folder). Opacity
   marks the material blended (cut out by its colour map's alpha, as glTF
   ones are).
-Checked against the posed reference meshes ufbx ships for files from
-Blender, Maya and 3ds Max (skinned, with pivots and Z up): within a tenth
-of a millimetre at the keys. Not read yet (each warned of): images kept
-inside the FBX, roughness and metalness maps (FBX keeps them as two
-images, the engine reads glTF's packed one), an opacity map that is a file
-of its own, in-between blend shapes, a second uv set, cameras and lights.
-Blend shapes of a file with no skin are skipped, as glTF's are. Cost: a
-load-time step only (nothing at run time); the .glb in memory is about the
-size of the meshes again until the import ends.
+A one-off check while it was built (not a test in the repo: the files are
+ufbx's own samples) set posed imports against the reference meshes ufbx
+ships for files from Blender, Maya and 3ds Max (skinned, with pivots and Z
+up): within a tenth of a millimetre at the keys. Where a mesh's clusters
+do not agree on where it was bound (meshes bound in different poses to one
+skeleton), each vertex is placed by its own bones' binds, weighted. Not
+read yet, and warned of: a map that is not a file in the FBX's folder
+(images kept inside the FBX too), roughness and metalness maps (FBX keeps
+them as two images, the engine reads glTF's packed one), an opacity map
+that is a file of its own, in-between blend shapes, a second uv set.
+Cameras and lights are not read, without a word. A character keeps 256
+morph targets, as from glTF: weight curves of shapes past them are
+dropped, counted in one warning. Blend shapes of a file with no skin are
+skipped, as glTF's are. Cost: a load-time step only (nothing at run time).
+The import runs where a glTF's does, on the thread that asked for it, and
+keeps no cooked copy, so a big character is read again each time the
+editor or game starts with it (a cooked cache is its own piece). While it
+runs it holds ufbx's scene, then the .glb, then the glTF read, one after
+the other (each freed before the next grows), so its peak is the largest
+of them beside what is already made, not their sum (not measured on a
+full Character Creator export yet).
 
 Drawing them (`render`). A skinned mesh is built by
 `geometry::build_skinned_clusters`: its original triangles alone, one

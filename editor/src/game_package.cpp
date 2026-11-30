@@ -173,7 +173,9 @@ void follow_gltf(const fs::path& working, std::set<std::string>& files, std::set
             if (extension == ".fbx" && looked.insert(file).second) {
                 // (An .fbx names its maps too: those that are files in its folder, as its import finds them.)
                 const std::string folder = slashed(path_from_utf8(file).parent_path());
-                for (const std::string& image : geometry::fbx_image_names(working / path_from_utf8(file))) {
+                std::vector<std::string> images;
+                if (!geometry::fbx_image_names(working / path_from_utf8(file), images)) unread.push_back(file);
+                for (const std::string& image : images) {
                     const std::string key = MeshLibrary::normalize(folder.empty() ? image : folder + "/" + image);
                     if (path_inside(key) && files.insert(key).second) more = true;
                 }

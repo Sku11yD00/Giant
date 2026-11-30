@@ -189,6 +189,54 @@ std::string image_path(const ufbx_texture& texture, bool look, const std::filesy
     return {};
 }
 
+// Where a skinned mesh's vertices go: to where they were bound, in the world, so every mesh on the
+// skeleton shares its space. FBX poses a vertex as the sum over its bones of weight * the bone *
+// the cluster's geometry-to-bone; the skin made here poses it as weight * the bone * the inverse
+// of the bind kept for that bone (the first mesh's). The two agree when the vertex is placed by
+// the sum of weight * that kept bind * its own cluster's geometry-to-bone: one matrix for the
+// whole mesh in a file bound in one pose (`place`), a blend by the vertex's weights otherwise
+// (a mesh bound with a bone somewhere else, as clothes fitted later can be).
+struct Placement {
+    ufbx_matrix place = ufbx_identity_matrix;
+    ufbx_matrix turn = ufbx_identity_matrix; // for normals
+    bool blended = false;
+    const ufbx_skin_deformer* skin = nullptr;
+    std::vector<ufbx_matrix> of_cluster;
+    std::vector<u8> has; // per cluster: it has a matrix
+
+    ufbx_matrix at(u32 vertex) const {
+        if (!blended || skin == nullptr || vertex >= skin->vertices.count) return place;
+        const ufbx_skin_vertex sv = skin->vertices.data[vertex];
+        ufbx_matrix sum{};
+        double total = 0.0;
+        for (u32 w = 0; w < sv.num_weights && sv.weight_begin + w < skin->weights.count; ++w) {
+            const ufbx_skin_weight& sw = skin->weights.data[sv.weight_begin + w];
+            const double weight = static_cast<double>(sw.weight);
+            if (sw.cluster_index >= of_cluster.size() || has[sw.cluster_index] == 0 || !(weight > 0.0) || !std::isfinite(weight)) continue;
+            const ufbx_matrix& m = of_cluster[sw.cluster_index];
+            for (int c = 0; c < 4; ++c) {
+                sum.cols[c].x += static_cast<ufbx_real>(weight) * m.cols[c].x;
+                sum.cols[c].y += static_cast<ufbx_real>(weight) * m.cols[c].y;
+                sum.cols[c].z += static_cast<ufbx_real>(weight) * m.cols[c].z;
+            }
+            total += weight;
+        }
+        if (!(total > 0.0)) return place;
+        for (ufbx_vec3& c : sum.cols) {
+            c.x = static_cast<ufbx_real>(static_cast<double>(c.x) / total);
+            c.y = static_cast<ufbx_real>(static_cast<double>(c.y) / total);
+            c.z = static_cast<ufbx_real>(static_cast<double>(c.z) / total);
+        }
+        return finite(sum) ? sum : place;
+    }
+    ufbx_matrix turn_at(u32 vertex) const {
+        if (!blended) return turn;
+        const ufbx_matrix m = at(vertex);
+        const ufbx_matrix n = ufbx_matrix_for_normals(&m);
+        return finite(n) ? n : turn;
+    }
+};
+
 // One material's triangles of a mesh, its vertices welded.
 struct Part {
     const ufbx_material* material = nullptr;
@@ -196,8 +244,6 @@ struct Part {
     std::vector<u16> joints;
     std::vector<u32> indices;
     std::vector<u32> source; // each vertex's FBX vertex
-    // Its vertices by the FBX vertex they came from: head[v] the first, next[i] the one after (~0u: none).
-    std::vector<u32> head, next;
 };
 
 struct WeldKey {
@@ -229,8 +275,8 @@ public:
     Converter(const ufbx_scene& scene, ImportResult& result, bool look, std::filesystem::path folder, std::string stem)
         : m_scene(scene), m_result(result), m_look(look), m_folder(std::move(folder)), m_stem(std::move(stem)) {}
 
-    // The .glb, or empty with m_result.error set.
-    std::vector<u8> run() {
+    // Writes the scene out: the .glb's JSON (m_json) and buffer (take_bin). False with m_result.error set.
+    bool run() {
         m_joint_of.assign(m_scene.nodes.count, -1);
         m_mesh_of.assign(m_scene.meshes.count, -1);
         m_mesh_skinned.assign(m_scene.meshes.count, 0);
@@ -239,7 +285,7 @@ public:
         for (usize i = 0; i < m_scene.meshes.count; ++i) {
             const ufbx_mesh& mesh = *m_scene.meshes.data[i];
             if (mesh.instances.count == 0) continue;
-            if (!convert(mesh)) return {};
+            if (!convert(mesh)) return false;
         }
         std::vector<std::string> nodes;
         nodes.reserve(m_scene.nodes.count);
@@ -260,7 +306,7 @@ public:
             }
             json += ",\"skins\":[{\"joints\":[" + joined(members) + "],\"inverseBindMatrices\":" +
                     std::to_string(m_glb.floats(inverse, 16, "MAT4")) + "}]";
-            animations(json);
+            if (!animations(json)) return false;
         }
         if (!m_materials.empty()) json += ",\"materials\":[" + joined(m_materials) + "]";
         if (!m_images.empty()) {
@@ -278,26 +324,13 @@ public:
         while (bin.size() % 4 != 0) bin.push_back(0);
         if (json.size() > k_max_glb_bytes || bin.size() > k_max_glb_bytes - json.size()) {
             m_result.error = "the file is too big to import (over 3 GiB of meshes and animation)";
-            return {};
+            return false;
         }
-        std::vector<u8> out;
-        out.reserve(28 + json.size() + bin.size());
-        const auto put = [&out](usize v) {
-            for (int i = 0; i < 4; ++i) out.push_back(static_cast<u8>(v >> (8 * i)));
-        };
-        put(0x46546C67); // "glTF"
-        put(2);
-        put(12 + 8 + json.size() + (bin.empty() ? 0 : 8 + bin.size()));
-        put(json.size());
-        put(0x4E4F534A); // JSON
-        out.insert(out.end(), json.begin(), json.end());
-        if (!bin.empty()) {
-            put(bin.size());
-            put(0x004E4942); // BIN
-            out.insert(out.end(), bin.begin(), bin.end());
-        }
-        return out;
+        m_json = std::move(json);
+        return true;
     }
+    std::vector<u8> take_bin() { return std::move(m_glb.bin); }
+    std::string m_json;
 
 private:
     void warn(const std::string& text_) {
@@ -327,21 +360,7 @@ private:
                 const ufbx_skin_cluster& cluster = *skin->clusters.data[c];
                 if (cluster.bone_node == nullptr || !finite(cluster.bind_to_world)) continue;
                 i32& joint = m_joint_of[cluster.bone_node->typed_id];
-                if (joint >= 0) {
-                    // Two meshes bound to one bone standing in two places: the first stands.
-                    const ufbx_matrix& had = m_bind[static_cast<usize>(joint)];
-                    double apart = 0.0;
-                    for (int k = 0; k < 4; ++k) {
-                        apart = std::max({apart, std::abs(static_cast<double>(had.cols[k].x - cluster.bind_to_world.cols[k].x)),
-                                          std::abs(static_cast<double>(had.cols[k].y - cluster.bind_to_world.cols[k].y)),
-                                          std::abs(static_cast<double>(had.cols[k].z - cluster.bind_to_world.cols[k].z))});
-                    }
-                    if (apart > 1e-3) {
-                        warn("its meshes were bound with a bone in two different poses: the first is used, and the others' "
-                             "vertices on that bone may stand off");
-                    }
-                    continue;
-                }
+                if (joint >= 0) continue; // (bound again in another pose: the first stands, and Placement makes up for it)
                 joint = static_cast<i32>(m_joints.size());
                 m_joints.push_back(cluster.bone_node);
                 m_bind.push_back(cluster.bind_to_world);
@@ -368,33 +387,49 @@ private:
             return false;
         }
         const ufbx_skin_deformer* skin = skin_of(mesh);
-        // Skinned vertices go to where they were bound, in the world: one space for every mesh on the skeleton.
-        ufbx_matrix place = ufbx_identity_matrix;
-        if (skin != nullptr) {
-            for (usize c = 0; c < skin->clusters.count; ++c) {
-                const ufbx_skin_cluster& cluster = *skin->clusters.data[c];
-                if (cluster.bone_node == nullptr || m_joint_of[cluster.bone_node->typed_id] < 0) continue;
-                const ufbx_matrix m = ufbx_matrix_mul(&cluster.bind_to_world, &cluster.geometry_to_bone);
-                const double det = static_cast<double>(ufbx_matrix_determinant(&m));
-                if (finite(m) && std::isfinite(det) && det != 0.0) {
-                    place = m;
-                    break;
-                }
-            }
-        }
-        const ufbx_matrix turn = ufbx_matrix_for_normals(&place);
-        const bool mirrored = static_cast<double>(ufbx_matrix_determinant(&place)) < 0.0;
-        if (skin != nullptr && mesh.skin_deformers.count > 1) warn("a mesh with two skins: its first is used");
-
-        // What each cluster is in the skin.
+        // What each cluster is in the skin, and where it puts the mesh (Placement).
         std::vector<i32> cluster_joint;
+        Placement placement;
         if (skin != nullptr) {
             cluster_joint.resize(skin->clusters.count, -1);
+            placement.of_cluster.resize(skin->clusters.count, ufbx_identity_matrix);
+            placement.has.resize(skin->clusters.count, 0);
+            bool any = false;
+            double size = 0.0, apart = 0.0;
             for (usize c = 0; c < skin->clusters.count; ++c) {
-                const ufbx_node* bone = skin->clusters.data[c]->bone_node;
-                if (bone != nullptr) cluster_joint[c] = m_joint_of[bone->typed_id];
+                const ufbx_skin_cluster& cluster = *skin->clusters.data[c];
+                const i32 joint = cluster.bone_node != nullptr ? m_joint_of[cluster.bone_node->typed_id] : -1;
+                if (joint < 0) continue;
+                cluster_joint[c] = joint;
+                const ufbx_matrix m = ufbx_matrix_mul(&m_bind[static_cast<usize>(joint)], &cluster.geometry_to_bone);
+                const double det = static_cast<double>(ufbx_matrix_determinant(&m));
+                if (!finite(m) || !std::isfinite(det) || det == 0.0) continue;
+                placement.of_cluster[c] = m;
+                placement.has[c] = 1;
+                if (!any) {
+                    any = true;
+                    placement.place = m;
+                }
+                for (int k = 0; k < 4; ++k) {
+                    const ufbx_vec3& a = placement.place.cols[k];
+                    const ufbx_vec3& b = m.cols[k];
+                    size = std::max({size, std::abs(static_cast<double>(a.x)), std::abs(static_cast<double>(a.y)), std::abs(static_cast<double>(a.z))});
+                    apart = std::max({apart, std::abs(static_cast<double>(a.x - b.x)), std::abs(static_cast<double>(a.y - b.y)),
+                                      std::abs(static_cast<double>(a.z - b.z))});
+                }
+            }
+            if (!any) {
+                skin = nullptr; // (no bone of it could be used: the mesh as it stands)
+                cluster_joint.clear();
+            } else {
+                placement.skin = skin;
+                placement.blended = apart > 1e-5 * (1.0 + size);
+                if (mesh.skin_deformers.count > 1) warn("a mesh with two skins: its first is used");
             }
         }
+        placement.turn = ufbx_matrix_for_normals(&placement.place);
+        const bool mirrored = static_cast<double>(ufbx_matrix_determinant(&placement.place)) < 0.0;
+        if (mesh.uv_sets.count > 1) warn("a second set of texture coordinates was left out (the first is read)");
 
         std::vector<Part> parts;
         std::vector<u32> corners(std::max<usize>(mesh.max_face_triangles, 1) * 3);
@@ -427,8 +462,9 @@ private:
                         }
                         const auto [it, added] = welded.try_emplace(key, static_cast<u32>(part.source.size()));
                         if (added) {
-                            const ufbx_vec3 p = ufbx_transform_position(&place, mesh.vertices.data[key.vertex]);
-                            const ufbx_vec3 turned = normalized(ufbx_transform_direction(&turn, n));
+                            const ufbx_matrix here = placement.at(key.vertex), here_turn = placement.turn_at(key.vertex);
+                            const ufbx_vec3 p = ufbx_transform_position(&here, mesh.vertices.data[key.vertex]);
+                            const ufbx_vec3 turned = normalized(ufbx_transform_direction(&here_turn, n));
                             part.positions.insert(part.positions.end(), {to_float(p.x), to_float(p.y), to_float(p.z)});
                             part.normals.insert(part.normals.end(), {to_float(turned.x), to_float(turned.y), to_float(turned.z)});
                             if (has_uv) part.uvs.insert(part.uvs.end(), {key.values[3], key.values[4]});
@@ -472,20 +508,31 @@ private:
                     warn("a mesh has over " + std::to_string(k_max_morph_targets * 4) + " blend shapes: the rest were left out");
                     break;
                 }
-                targets.push_back({shape_name(channel), channel.target_shape, static_cast<double>(channel.weight)});
+                targets.push_back({shape_name(channel, targets.size()), channel.target_shape, static_cast<double>(channel.weight)});
             }
+        }
+        // (Each part lists every target: a file of very many parts and shapes is not a character.)
+        if (!targets.empty() && parts.size() * targets.size() > (usize{1} << 20)) {
+            warn("a mesh of " + std::to_string(parts.size()) + " material parts and " + std::to_string(targets.size()) +
+                 " blend shapes: its shapes were left out");
+            targets.clear();
         }
         std::vector<std::vector<std::string>> part_targets(parts.size());
         if (!targets.empty()) {
-            for (Part& part : parts) {
-                part.head.assign(mesh.num_vertices, ~0u);
-                part.next.assign(part.source.size(), ~0u);
-                for (u32 i = 0; i < part.source.size(); ++i) {
-                    part.next[i] = part.head[part.source[i]];
-                    part.head[part.source[i]] = i;
+            // The parts' vertices by the FBX vertex they came from: (part, vertex in it), from at[v] to at[v + 1].
+            std::vector<u32> at(mesh.num_vertices + 1, 0);
+            for (const Part& part : parts) {
+                for (const u32 v : part.source) ++at[v + 1];
+            }
+            for (usize v = 0; v < mesh.num_vertices; ++v) at[v + 1] += at[v];
+            std::vector<std::pair<u32, u32>> made(at[mesh.num_vertices]);
+            {
+                std::vector<u32> fill(at.begin(), at.end() - 1);
+                for (u32 p = 0; p < parts.size(); ++p) {
+                    for (u32 i = 0; i < parts[p].source.size(); ++i) made[fill[parts[p].source[i]]++] = {p, i};
                 }
             }
-            if (!morphs(mesh, targets.size(), [&targets](usize t) { return targets[t].shape; }, place, turn, parts, part_targets)) {
+            if (!morphs(mesh, targets.size(), [&targets](usize t) { return targets[t].shape; }, placement, parts, at, made, part_targets)) {
                 return false;
             }
         }
@@ -570,8 +617,9 @@ private:
     // surface as the shape leaves it (each vertex's normal over its faces, by their areas, before and
     // after), which holds whatever the file wrote for the shape's normals.
     template <typename ShapeOf>
-    bool morphs(const ufbx_mesh& mesh, usize target_count, const ShapeOf& shape_of, const ufbx_matrix& place,
-                const ufbx_matrix& turn, const std::vector<Part>& parts, std::vector<std::vector<std::string>>& part_targets) {
+    bool morphs(const ufbx_mesh& mesh, usize target_count, const ShapeOf& shape_of, const Placement& placement,
+                const std::vector<Part>& parts, const std::vector<u32>& made_at, const std::vector<std::pair<u32, u32>>& made,
+                std::vector<std::vector<std::string>>& part_targets) {
         const usize vertex_count = mesh.num_vertices;
         const auto vertex_of = [&mesh](usize index) { return mesh.vertex_indices.data[index]; };
         struct V3 {
@@ -622,7 +670,8 @@ private:
             const double l = std::sqrt(v.x * v.x + v.y * v.y + v.z * v.z);
             return l > 0.0 && std::isfinite(l) ? V3{v.x / l, v.y / l, v.z / l} : V3{};
         };
-        const auto turned = [&turn, &unit](const V3& n) {
+        const auto turned = [&placement, &unit](u32 vertex, const V3& n) {
+            const ufbx_matrix turn = placement.turn_at(vertex);
             ufbx_vec3 v;
             v.x = static_cast<ufbx_real>(n.x);
             v.y = static_cast<ufbx_real>(n.y);
@@ -635,7 +684,8 @@ private:
         std::vector<u32> moved_at(vertex_count, ~0u), changed_at(vertex_count, ~0u), face_at(mesh.faces.count, ~0u);
         std::vector<u32> moved, changed; // this shape's vertices
         std::vector<V3> turns;           // of `changed`, in bind space
-        std::vector<std::pair<u32, std::array<float, 3>>> found;
+        using Found = std::pair<u32, std::array<float, 3>>;
+        std::vector<std::vector<Found>> found_moves(parts.size()), found_turns(parts.size()); // per part
         std::vector<u32> sparse_at;
         std::vector<float> sparse_values;
         for (usize t = 0; t < target_count; ++t) {
@@ -691,49 +741,54 @@ private:
             }
             turns.reserve(changed.size());
             for (const u32 c : changed) {
-                const V3 was = turned(summed[c]);
-                const V3 now = turned(V3{summed[c].x + change[c].x, summed[c].y + change[c].y, summed[c].z + change[c].z});
+                const V3 was = turned(c, summed[c]);
+                const V3 now = turned(c, V3{summed[c].x + change[c].x, summed[c].y + change[c].y, summed[c].z + change[c].z});
                 const bool both = (was.x != 0.0 || was.y != 0.0 || was.z != 0.0) && (now.x != 0.0 || now.y != 0.0 || now.z != 0.0);
                 turns.push_back(both ? V3{now.x - was.x, now.y - was.y, now.z - was.z} : V3{});
             }
+            // Each of `vertices` with its three values, to the parts' vertices made from it.
+            const auto spread = [&](const std::vector<u32>& vertices, const auto& value, std::vector<std::vector<Found>>& into) {
+                for (std::vector<Found>& list : into) list.clear();
+                for (usize i = 0; i < vertices.size(); ++i) {
+                    const u32 v = vertices[i];
+                    if (made_at[v] == made_at[v + 1]) continue;
+                    const std::array<float, 3> d = value(i, v);
+                    if (d[0] * d[0] + d[1] * d[1] + d[2] * d[2] <= 1e-12f) continue;
+                    for (u32 e = made_at[v]; e < made_at[v + 1]; ++e) into[made[e].first].push_back({made[e].second, d});
+                }
+            };
+            spread(moved, [&](usize, u32 v) {
+                ufbx_vec3 d;
+                d.x = static_cast<ufbx_real>(offset[v].x);
+                d.y = static_cast<ufbx_real>(offset[v].y);
+                d.z = static_cast<ufbx_real>(offset[v].z);
+                const ufbx_matrix here = placement.at(v);
+                const ufbx_vec3 placed = ufbx_transform_direction(&here, d);
+                return std::array<float, 3>{to_float(placed.x), to_float(placed.y), to_float(placed.z)};
+            }, found_moves);
+            spread(changed, [&](usize i, u32) {
+                // (Under 1e-4 of a turn is none: the square's floor here is 1e-12, so cut at 1e-8 first.)
+                const V3& d = turns[i];
+                if (d.x * d.x + d.y * d.y + d.z * d.z <= 1e-8) return std::array<float, 3>{0.0f, 0.0f, 0.0f};
+                return std::array<float, 3>{static_cast<float>(d.x), static_cast<float>(d.y), static_cast<float>(d.z)};
+            }, found_turns);
             for (usize p = 0; p < parts.size(); ++p) {
-                const Part& part = parts[p];
                 std::string json = "{";
-                // The part's vertices among `vertices`, each with its three values, as a sparse accessor.
-                const auto gather = [&](const std::vector<u32>& vertices, const auto& value, const char* name) {
-                    found.clear();
-                    for (usize i = 0; i < vertices.size(); ++i) {
-                        const u32 v = vertices[i];
-                        if (part.head[v] == ~0u) continue;
-                        const std::array<float, 3> d = value(i, v);
-                        if (d[0] * d[0] + d[1] * d[1] + d[2] * d[2] <= 1e-12f) continue;
-                        for (u32 w = part.head[v]; w != ~0u; w = part.next[w]) found.push_back({w, d});
-                    }
+                // A sparse accessor of the part's vertices found (in rising order).
+                const auto write = [&](std::vector<Found>& found, const char* name) {
                     if (found.empty()) return;
-                    std::sort(found.begin(), found.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+                    std::sort(found.begin(), found.end(), [](const Found& a, const Found& b) { return a.first < b.first; });
                     sparse_at.clear();
                     sparse_values.clear();
-                    for (const auto& entry : found) {
+                    for (const Found& entry : found) {
                         sparse_at.push_back(entry.first);
                         sparse_values.insert(sparse_values.end(), entry.second.begin(), entry.second.end());
                     }
                     if (json.size() > 1) json += ',';
-                    json += std::string("\"") + name + "\":" + std::to_string(m_glb.sparse(sparse_at, sparse_values, part.source.size()));
+                    json += std::string("\"") + name + "\":" + std::to_string(m_glb.sparse(sparse_at, sparse_values, parts[p].source.size()));
                 };
-                gather(moved, [&](usize, u32 v) {
-                    ufbx_vec3 d;
-                    d.x = static_cast<ufbx_real>(offset[v].x);
-                    d.y = static_cast<ufbx_real>(offset[v].y);
-                    d.z = static_cast<ufbx_real>(offset[v].z);
-                    const ufbx_vec3 placed = ufbx_transform_direction(&place, d);
-                    return std::array<float, 3>{to_float(placed.x), to_float(placed.y), to_float(placed.z)};
-                }, "POSITION");
-                gather(changed, [&](usize i, u32) {
-                    // (Under 1e-4 of a turn is none: the square's floor here is 1e-12, so cut at 1e-8 first.)
-                    const V3& d = turns[i];
-                    if (d.x * d.x + d.y * d.y + d.z * d.z <= 1e-8) return std::array<float, 3>{0.0f, 0.0f, 0.0f};
-                    return std::array<float, 3>{static_cast<float>(d.x), static_cast<float>(d.y), static_cast<float>(d.z)};
-                }, "NORMAL");
+                write(found_moves[p], "POSITION");
+                write(found_turns[p], "NORMAL");
                 part_targets[p].push_back(json + "}");
             }
             if (m_glb.bin.size() > k_max_glb_bytes) {
@@ -809,7 +864,7 @@ private:
         if (normal_image >= 0) json += ",\"normalTexture\":{\"index\":" + std::to_string(normal_image) + "}";
         if (opacity_map != nullptr || alpha < 1.0) {
             json += ",\"alphaMode\":\"BLEND\"";
-            if (opacity_map != nullptr && color_map != nullptr && text(opacity_map->filename) != text(color_map->filename)) {
+            if (opacity_map != nullptr && (color_map == nullptr || text(opacity_map->filename) != text(color_map->filename))) {
                 warn("\"" + name + "\" has an opacity map that is a file of its own, which is not read yet: it is cut out by its "
                                    "colour map's alpha (none there: drawn solid)");
             }
@@ -850,13 +905,15 @@ private:
 
     // Each animation stack as a clip: the nodes' moves sampled (ufbx bakes its curves to keys to blend
     // in straight lines), those that hold still at their rest left out.
-    void animations(std::string& json) {
+    bool animations(std::string& json) {
         std::vector<std::string> clips;
         for (usize s = 0; s < m_scene.anim_stacks.count; ++s) {
             const ufbx_anim_stack& stack = *m_scene.anim_stacks.data[s];
             ufbx_bake_opts opts{};
             opts.trim_start_time = true;
             opts.key_reduction_enabled = true;
+            opts.temp_allocator.memory_limit = k_max_fbx_memory;
+            opts.result_allocator.memory_limit = k_max_fbx_memory;
             ufbx_error error{};
             const std::unique_ptr<ufbx_baked_anim, BakeDeleter> bake(ufbx_bake_anim(&m_scene, stack.anim, &opts, &error));
             if (!bake) {
@@ -865,6 +922,8 @@ private:
             }
             std::vector<std::string> samplers, channels;
             const auto add = [&](u32 target, const char* path, const std::vector<float>& times, const std::vector<float>& values, usize components) {
+                m_keys += times.size();
+                if (m_keys > anim::k_max_keys) return; // (refused below)
                 const u32 in = m_glb.floats(times, 1, "SCALAR", true);
                 const u32 out = m_glb.floats(values, components, components == 4 ? "VEC4" : "VEC3");
                 channels.push_back("{\"sampler\":" + std::to_string(samplers.size()) + ",\"target\":{\"node\":" + std::to_string(target) +
@@ -930,25 +989,29 @@ private:
             }
             bool morphed = false;
             if (!weights.empty()) {
-                std::unordered_map<std::string, bool> seen; // (shapes of one name share a weight: the first mesh's curve)
+                std::unordered_map<std::string, bool> seen; // (shapes of one name share a weight: the first curve that moves)
                 for (usize m = 0; m < m_scene.meshes.count; ++m) {
                     const ufbx_mesh& mesh = *m_scene.meshes.data[m];
                     if (m_mesh_of[mesh.typed_id] < 0) continue;
+                    usize index = 0; // among the mesh's shapes, as convert() counts them
                     for (usize d = 0; d < mesh.blend_deformers.count; ++d) {
                         const ufbx_blend_deformer& deformer = *mesh.blend_deformers.data[d];
                         for (usize c = 0; c < deformer.channels.count; ++c) {
                             const ufbx_blend_channel& channel = *deformer.channels.data[c];
+                            if (channel.target_shape == nullptr) continue;
+                            const usize at = index++;
                             const auto found = weights.find(channel.element_id);
-                            if (channel.target_shape == nullptr || found == weights.end()) continue;
+                            if (found == weights.end()) continue;
                             const ufbx_baked_prop& prop = *found->second;
-                            if (prop.keys.count == 0 || !seen.emplace(shape_name(channel), true).second) continue;
+                            if (prop.keys.count == 0) continue;
                             if (prop.constant_value &&
                                 std::abs(static_cast<double>(prop.keys.data[0].value.x) / 100.0 - static_cast<double>(channel.weight)) < 1e-6) {
                                 continue;
                             }
                             FbxMorphCurve curve;
                             curve.clip = clips.size();
-                            curve.name = shape_name(channel);
+                            curve.name = shape_name(channel, at);
+                            if (!seen.emplace(curve.name, true).second) continue;
                             for (usize k = 0; k < prop.keys.count; ++k) {
                                 const double value = static_cast<double>(prop.keys.data[k].value.x) / 100.0;
                                 if (!std::isfinite(value)) continue;
@@ -956,11 +1019,17 @@ private:
                                 curve.values.push_back(static_cast<float>(std::clamp(value, -8.0, 8.0)));
                             }
                             if (curve.times.empty()) continue;
+                            m_keys += curve.times.size();
+                            if (m_keys > anim::k_max_keys) break;
                             m_morph_curves.push_back(std::move(curve));
                             morphed = true;
                         }
                     }
                 }
+            }
+            if (m_keys > anim::k_max_keys || m_glb.bin.size() > k_max_glb_bytes) {
+                m_result.error = "the file's animations have more than 8 million keys";
+                return false;
             }
             if (channels.empty() && !morphed) continue;
             std::string clip = "{\"name\":" + json_text(text(stack.name));
@@ -969,6 +1038,7 @@ private:
         }
         if (!clips.empty()) json += ",\"animations\":[" + joined(clips) + "]";
         m_clips = clips.size();
+        return true;
     }
 
     // A key's time after those in `times`: as a float, and past the last (a step is two keys a
@@ -979,10 +1049,12 @@ private:
         return std::nextafter(times.back(), std::numeric_limits<float>::infinity());
     }
 
-    // What a blend shape's morph target is called: its shape's name, else its channel's.
-    static std::string shape_name(const ufbx_blend_channel& channel) {
+    // What a blend shape's morph target is called: its shape's name, else its channel's, else by
+    // its place in the mesh (never empty: the clips' curves find their target by it).
+    static std::string shape_name(const ufbx_blend_channel& channel, usize index) {
         std::string name = channel.target_shape != nullptr ? text(channel.target_shape->name) : std::string();
-        return name.empty() ? text(channel.name) : name;
+        if (name.empty()) name = text(channel.name);
+        return name.empty() ? "shape " + std::to_string(index + 1) : name;
     }
 
 public:
@@ -1006,40 +1078,71 @@ private:
     std::unordered_map<std::string, i32> m_image_of;
     u64 m_triangles = 0;
     u64 m_morph_values = 0;
+    usize m_keys = 0; // of the clips, over the file
 };
 
+// The .glb of a JSON chunk and a buffer (both padded to four bytes).
+std::vector<u8> glb_of(const std::string& json, const std::vector<u8>& bin) {
+    std::vector<u8> out;
+    out.reserve(28 + json.size() + bin.size());
+    const auto put = [&out](usize v) {
+        for (int i = 0; i < 4; ++i) out.push_back(static_cast<u8>(v >> (8 * i)));
+    };
+    put(0x46546C67); // "glTF"
+    put(2);
+    put(12 + 8 + json.size() + (bin.empty() ? 0 : 8 + bin.size()));
+    put(json.size());
+    put(0x4E4F534A); // JSON
+    out.insert(out.end(), json.begin(), json.end());
+    if (!bin.empty()) {
+        put(bin.size());
+        put(0x004E4942); // BIN
+        out.insert(out.end(), bin.begin(), bin.end());
+    }
+    return out;
+}
+
 // The blend shape weights' curves, as morph channels of the clips the glTF import made (one a
-// stack written, in their order), each on the morph target of its shape's name.
-void add_morph_curves(const Converter& converter, ImportResult& result) {
+// stack written, in their order: `clips` of them), each on the morph target of its shape's name.
+void add_morph_curves(const std::vector<FbxMorphCurve>& curves, usize clips, ImportResult& result) {
     SkinnedImport& skinned = *result.skinned;
     const auto warn = [&result](const std::string& text_) {
         if (std::find(result.warnings.begin(), result.warnings.end(), text_) == result.warnings.end()) result.warnings.push_back(text_);
     };
-    if (skinned.clips.size() != converter.m_clips) {
+    if (skinned.clips.size() != clips) {
         warn("the animation of blend shape weights was left out (the file's clips could not be told apart)");
         return;
     }
     std::unordered_map<std::string, u32> morph_of;
     for (u32 m = 0; m < skinned.mesh.morphs.size(); ++m) morph_of.emplace(skinned.mesh.morphs[m].name, m);
-    usize keys = 0;
-    for (const anim::Clip& clip : skinned.clips) {
-        for (const anim::Channel& channel : clip.channels) keys += channel.values.size();
-    }
-    std::vector<usize> had(skinned.clips.size());
-    for (usize c = 0; c < had.size(); ++c) had[c] = skinned.clips[c].channels.size();
-    for (const FbxMorphCurve& curve : converter.m_morph_curves) {
-        std::string name = curve.name; // (cut as the import cuts a target's name)
+    // (As the import cuts a target's name.)
+    const auto cut = [](std::string name) {
         if (name.size() > k_max_morph_name_bytes) {
             usize bytes = k_max_morph_name_bytes;
             while (bytes > 0 && (static_cast<u8>(name[bytes]) & 0xC0) == 0x80) --bytes;
             name.resize(bytes);
         }
-        const auto found = morph_of.find(name);
-        if (found == morph_of.end() || curve.clip >= skinned.clips.size()) continue; // (a shape the import left out)
-        keys += curve.times.size();
-        if (keys > anim::k_max_keys) {
-            warn("the file's animations have more than 8 million keys: the rest of its blend shape weights' animation was left out");
-            break;
+        return name;
+    };
+    std::vector<usize> had(skinned.clips.size());
+    std::vector<float> lasted(skinned.clips.size());
+    for (usize c = 0; c < had.size(); ++c) {
+        had[c] = skinned.clips[c].channels.size();
+        lasted[c] = skinned.clips[c].duration;
+    }
+    usize lost = 0;
+    for (const FbxMorphCurve& curve : curves) {
+        if (curve.clip >= skinned.clips.size() || curve.times.empty()) continue;
+        // By its name, or as that name stands in the .glb's JSON (the glTF import keeps a name
+        // with a quote or a backslash in it as written there).
+        auto found = morph_of.find(cut(curve.name));
+        if (found == morph_of.end()) {
+            const std::string written = json_text(curve.name);
+            found = morph_of.find(cut(written.substr(1, written.size() - 2)));
+        }
+        if (found == morph_of.end()) {
+            ++lost;
+            continue;
         }
         anim::Clip& clip = skinned.clips[curve.clip];
         anim::Channel channel;
@@ -1052,50 +1155,74 @@ void add_morph_curves(const Converter& converter, ImportResult& result) {
         clip.duration = std::max(clip.duration, curve.times.back());
         clip.channels.push_back(std::move(channel));
     }
+    if (lost > 0) {
+        warn(std::to_string(lost) + " blend shape weight curves move shapes the import did not keep (a character keeps " +
+             std::to_string(k_max_morph_targets) + " morph targets): their animation was left out");
+    }
     for (usize c = 0; c < skinned.clips.size(); ++c) {
         anim::Clip& clip = skinned.clips[c];
         if (clip.channels.size() == had[c] || anim::validate(clip, skinned.skeleton, skinned.mesh.morphs.size()).empty()) continue;
         clip.channels.resize(had[c]);
+        clip.duration = lasted[c];
         warn("the animation of blend shape weights in \"" + clip.name + "\" could not be kept");
     }
 }
 
-ImportResult import(std::span<const u8> bytes, const std::string& path_utf8, bool from_file) {
+// `owned`: the vector `bytes` are in, when it is the import's to free as soon as ufbx has read it.
+ImportResult import(std::span<const u8> bytes, const std::string& path_utf8, bool from_file, std::vector<u8>* owned = nullptr) {
     ImportResult result;
-    ufbx_load_opts opts{};
-    opts.target_axes = ufbx_axes_right_handed_y_up;
-    opts.target_unit_meters = 1.0f;
-    opts.space_conversion = UFBX_SPACE_CONVERSION_MODIFY_GEOMETRY;
-    opts.geometry_transform_handling = UFBX_GEOMETRY_TRANSFORM_HANDLING_MODIFY_GEOMETRY;
-    opts.inherit_mode_handling = UFBX_INHERIT_MODE_HANDLING_COMPENSATE;
-    opts.generate_missing_normals = true;
-    opts.normalize_normals = true;
-    opts.clean_skin_weights = true;
-    opts.ignore_embedded = true;     // (images inside the file are not read)
-    opts.load_external_files = false; // (nothing the file names is opened by ufbx)
-    opts.temp_allocator.memory_limit = k_max_fbx_memory;
-    opts.result_allocator.memory_limit = k_max_fbx_memory;
-    ufbx_error error{};
-    const std::unique_ptr<ufbx_scene, SceneDeleter> scene(ufbx_load_memory(bytes.data(), bytes.size(), &opts, &error));
-    if (!scene) {
-        result.error = "not an FBX file the import can read (" + text(error.description) + ")";
-        return result;
+    std::string json;
+    std::vector<u8> bin;
+    std::vector<FbxMorphCurve> curves;
+    usize clips = 0;
+    {
+        ufbx_load_opts opts{};
+        opts.target_axes = ufbx_axes_right_handed_y_up;
+        opts.target_unit_meters = 1.0f;
+        opts.space_conversion = UFBX_SPACE_CONVERSION_MODIFY_GEOMETRY;
+        opts.geometry_transform_handling = UFBX_GEOMETRY_TRANSFORM_HANDLING_MODIFY_GEOMETRY;
+        opts.inherit_mode_handling = UFBX_INHERIT_MODE_HANDLING_COMPENSATE;
+        opts.generate_missing_normals = true;
+        opts.normalize_normals = true;
+        opts.clean_skin_weights = true;
+        opts.ignore_embedded = true;      // (images inside the file are not read)
+        opts.load_external_files = false; // (nothing the file names is opened by ufbx)
+        opts.temp_allocator.memory_limit = k_max_fbx_memory;
+        opts.result_allocator.memory_limit = k_max_fbx_memory;
+        ufbx_error error{};
+        const std::unique_ptr<ufbx_scene, SceneDeleter> scene(ufbx_load_memory(bytes.data(), bytes.size(), &opts, &error));
+        if (owned != nullptr) std::vector<u8>().swap(*owned); // (the scene holds its own copy of what it read)
+        if (!scene) {
+            result.error = "not an FBX file the import can read (" + text(error.description) + ")";
+            return result;
+        }
+        std::filesystem::path folder;
+        std::string stem;
+        if (from_file) {
+            const std::filesystem::path file(std::u8string(path_utf8.begin(), path_utf8.end()));
+            folder = file.parent_path().lexically_normal();
+            const std::u8string name = file.stem().u8string();
+            stem.assign(name.begin(), name.end());
+        }
+        Converter converter(*scene, result, from_file, folder, stem);
+        if (!converter.run()) {
+            if (result.error.empty()) result.error = "the file could not be read";
+            return result;
+        }
+        json = std::move(converter.m_json);
+        bin = converter.take_bin();
+        curves = std::move(converter.m_morph_curves);
+        clips = converter.m_clips;
     }
-    std::filesystem::path folder;
-    std::string stem;
-    if (from_file) {
-        const std::filesystem::path file(std::u8string(path_utf8.begin(), path_utf8.end()));
-        folder = file.parent_path().lexically_normal();
-        const std::u8string name = file.stem().u8string();
-        stem.assign(name.begin(), name.end());
-    }
-    Converter converter(*scene, result, from_file, folder, stem);
-    const std::vector<u8> glb = converter.run();
-    if (!result.error.empty()) return result;
+    // The scene is freed by here; the buffer once the .glb holds it; the .glb once it is read.
+    std::vector<u8> glb = glb_of(json, bin);
+    std::vector<u8>().swap(bin);
+    std::string().swap(json);
     std::vector<std::string> warnings = std::move(result.warnings);
     result = import_gltf_bytes(glb, path_utf8, from_file, k_max_fbx_morph_values);
+    std::vector<u8>().swap(glb);
     result.warnings.insert(result.warnings.begin(), warnings.begin(), warnings.end());
-    if (result.ok() && result.skinned && !converter.m_morph_curves.empty()) add_morph_curves(converter, result);
+    if (result.ok() && result.skinned && !curves.empty()) add_morph_curves(curves, clips, result);
     return result;
 }
 
@@ -1129,18 +1256,18 @@ ImportResult import_fbx_file(const std::filesystem::path& path) {
     std::filesystem::path full = std::filesystem::absolute(path, ec);
     if (ec) full = path;
     const std::u8string utf8 = full.u8string();
-    return import(bytes, std::string(utf8.begin(), utf8.end()), true);
+    return import(bytes, std::string(utf8.begin(), utf8.end()), true, &bytes);
 }
 
-std::vector<std::string> fbx_image_names(const std::filesystem::path& path) {
-    std::vector<std::string> names;
+bool fbx_image_names(const std::filesystem::path& path, std::vector<std::string>& names) {
+    names.clear();
     std::ifstream file(path, std::ios::binary | std::ios::ate);
-    if (!file) return names;
+    if (!file) return false;
     const std::streamoff length = file.tellg();
-    if (length <= 0 || static_cast<u64>(length) > k_max_import_file_bytes) return names;
+    if (length <= 0 || static_cast<u64>(length) > k_max_import_file_bytes) return false;
     std::vector<u8> bytes(static_cast<usize>(length));
     file.seekg(0);
-    if (!file.read(reinterpret_cast<char*>(bytes.data()), length)) return names;
+    if (!file.read(reinterpret_cast<char*>(bytes.data()), length)) return false;
     ufbx_load_opts opts{};
     opts.ignore_geometry = true;
     opts.ignore_animation = true;
@@ -1150,7 +1277,7 @@ std::vector<std::string> fbx_image_names(const std::filesystem::path& path) {
     opts.result_allocator.memory_limit = k_max_fbx_memory;
     ufbx_error error{};
     const std::unique_ptr<ufbx_scene, SceneDeleter> scene(ufbx_load_memory(bytes.data(), bytes.size(), &opts, &error));
-    if (!scene) return names;
+    if (!scene) return false;
     std::error_code ec;
     std::filesystem::path full = std::filesystem::absolute(path, ec);
     if (ec) full = path;
@@ -1164,7 +1291,7 @@ std::vector<std::string> fbx_image_names(const std::filesystem::path& path) {
         std::string name = image_path(texture, true, folder, stem, base);
         if (!name.empty() && std::find(names.begin(), names.end(), name) == names.end()) names.push_back(std::move(name));
     }
-    return names;
+    return true;
 }
 
 ImportResult import_fbx_memory(std::span<const u8> data) { return import(data, std::string(), false); }

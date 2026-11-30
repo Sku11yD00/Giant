@@ -196,6 +196,7 @@ GIANT_TEST("fbx: a file with no skin is one mesh in metres; what is not FBX is r
     GIANT_CHECK(r.ok() && !r.skinned.has_value() && r.mesh.vertices.size() == 6 && r.mesh.indices.size() == 12);
     GIANT_CHECK(vertex_at(r.mesh, {2, 0.5f, 0}) != ~0u && vertex_at(r.mesh, {0, 0, 0}) != ~0u);
     for (const Vertex& v : r.mesh.vertices) GIANT_CHECK(close3(v.normal, {0, 0, 1}));
+    GIANT_CHECK(warned(r, "morph targets are imported for skinned meshes only"));
 
     const std::string junk = "not an fbx at all";
     ImportResult bad = import_fbx_memory(bytes_of(junk));
@@ -210,4 +211,152 @@ GIANT_TEST("fbx: a file with no skin is one mesh in metres; what is not FBX is r
     }
     GIANT_CHECK(!import_fbx_file(std::filesystem::temp_directory_path() / "giant_no_such_file.fbx").ok());
     GIANT_CHECK(is_fbx_path("people/Hero.FBX") && is_fbx_path("a.fbx") && !is_fbx_path("a.glb") && !is_fbx_path("fbx"));
+}
+
+GIANT_TEST("fbx: a node above the skeleton's root is a joint too, so what moves it moves the character") {
+    std::string text = fbx_with(skinned_strip_fbx(), "\tModel: 201,", "\tModel: 203, \"Model::Armature\", \"Null\" {\n\t\tVersion: 232\n\t}\n\tModel: 201,");
+    text = fbx_with(text, "\tC: \"OO\",201,0", "\tC: \"OO\",203,0\n\tC: \"OO\",201,203");
+    const ImportResult r = import_fbx_memory(bytes_of(text));
+    if (!r.ok()) std::fprintf(stderr, "    %s\n", r.error.c_str());
+    GIANT_CHECK(r.ok() && r.skinned.has_value());
+    if (!r.ok() || !r.skinned) return;
+    const anim::Skeleton& skeleton = r.skinned->skeleton;
+    GIANT_CHECK(skeleton.size() == 3 && anim::validate(skeleton).empty());
+    if (skeleton.size() != 3) return;
+    const auto joint = [&skeleton](const char* name) {
+        const auto at = std::find(skeleton.names.begin(), skeleton.names.end(), name);
+        return at == skeleton.names.end() ? -1 : static_cast<int>(at - skeleton.names.begin());
+    };
+    const int armature = joint("Armature"), root = joint("Root"), tip = joint("Tip");
+    GIANT_CHECK(armature >= 0 && root >= 0 && tip >= 0);
+    if (armature < 0 || root < 0 || tip < 0) return;
+    GIANT_CHECK(skeleton.parents[static_cast<usize>(armature)] == -1 && skeleton.parents[static_cast<usize>(root)] == armature &&
+                skeleton.parents[static_cast<usize>(tip)] == root);
+    GIANT_CHECK(vertex_at(r.skinned->mesh.mesh, {2, 0.5f, 0}) != ~0u);
+}
+
+GIANT_TEST("fbx: a second mesh bound in another pose is set on the one skeleton where its bones put it") {
+    // A second strip a metre higher, bound with Tip 150 cm along X (the first's was 100): its far
+    // end, 50 cm past that Tip, rests 50 cm past the skeleton's, at 1.5 m.
+    const std::string objects = R"fbx(	Geometry: 110, "Geometry::Coat", "Mesh" {
+		Vertices: *18 {
+			a: 0,0,100,100,0,100,200,0,100,0,0,150,100,0,150,200,0,150
+		}
+		PolygonVertexIndex: *8 {
+			a: 0,1,4,-4,1,2,5,-5
+		}
+	}
+	Model: 210, "Model::Coat", "Mesh" {
+		Version: 232
+	}
+	Deformer: 320, "Deformer::CoatSkin", "Skin" {
+		Version: 101
+	}
+	Deformer: 321, "SubDeformer::CoatRoot", "Cluster" {
+		Version: 100
+		Indexes: *2 {
+			a: 0,3
+		}
+		Weights: *2 {
+			a: 1,1
+		}
+		Transform: *16 {
+			a: 1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1
+		}
+		TransformLink: *16 {
+			a: 1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1
+		}
+	}
+	Deformer: 322, "SubDeformer::CoatTip", "Cluster" {
+		Version: 100
+		Indexes: *4 {
+			a: 1,4,2,5
+		}
+		Weights: *4 {
+			a: 1,1,1,1
+		}
+		Transform: *16 {
+			a: 1,0,0,0,0,1,0,0,0,0,1,0,-150,0,0,1
+		}
+		TransformLink: *16 {
+			a: 1,0,0,0,0,1,0,0,0,0,1,0,150,0,0,1
+		}
+	}
+)fbx";
+    const std::string links = "\tC: \"OO\",210,0\n\tC: \"OO\",110,210\n\tC: \"OO\",320,110\n\tC: \"OO\",321,320\n\tC: \"OO\",322,320\n"
+                              "\tC: \"OO\",201,321\n\tC: \"OO\",202,322\n";
+    std::string text = fbx_with(skinned_strip_fbx(), "\tModel: 200,", objects + "\tModel: 200,");
+    text = fbx_with(text, "\tC: \"OO\",601,600", links + "\tC: \"OO\",601,600");
+    const ImportResult r = import_fbx_memory(bytes_of(text));
+    if (!r.ok()) std::fprintf(stderr, "    %s\n", r.error.c_str());
+    GIANT_CHECK(r.ok() && r.skinned.has_value());
+    if (!r.ok() || !r.skinned) return;
+    const SkinnedImport& s = *r.skinned;
+    const TriangleMesh& mesh = s.mesh.mesh;
+    GIANT_CHECK(s.skeleton.size() == 2 && mesh.vertices.size() == 12 && mesh.indices.size() == 24);
+    // The first strip as before; the coat's Root end where it was, its Tip's vertices 50 cm back.
+    GIANT_CHECK(vertex_at(mesh, {2, 0.5f, 0}) != ~0u && vertex_at(mesh, {0, 1, 0}) != ~0u && vertex_at(mesh, {0, 1.5f, 0}) != ~0u);
+    GIANT_CHECK(vertex_at(mesh, {1.5f, 1, 0}) != ~0u && vertex_at(mesh, {1.5f, 1.5f, 0}) != ~0u && vertex_at(mesh, {0.5f, 1, 0}) != ~0u);
+    GIANT_CHECK(vertex_at(mesh, {2, 1, 0}) == ~0u);
+    // Skinned at rest it stays there (the skeleton's own bind, not the coat's).
+    const u32 end = vertex_at(mesh, {1.5f, 1.5f, 0});
+    if (end == ~0u || s.skeleton.size() != 2) return;
+    std::vector<anim::JointTransform> local(s.skeleton.rest.begin(), s.skeleton.rest.end());
+    std::vector<Mat4> model(2), skin(2);
+    anim::model_matrices(s.skeleton, local, model);
+    anim::skin_matrices(s.skeleton, model, skin);
+    GIANT_CHECK(close3(anim::skin_point(skin, s.mesh.weights[end].joints, s.mesh.weights[end].weights, mesh.vertices[end].position),
+                       {1.5f, 1.5f, 0}, 1e-4f));
+}
+
+GIANT_TEST("fbx: what a material gives that is not read is said: an opacity map of its own, a second uv set") {
+    // An opacity map in a file that is not the colour map's: the part is see-through, and warned of.
+    std::string text = fbx_with(skinned_strip_fbx(), "\tAnimationStack: 600,",
+                                "\tTexture: 502, \"Texture::Holes\", \"\" {\n\t\tType: \"TextureVideoClip\"\n\t\tVersion: 202\n"
+                                "\t\tFileName: \"C:\\Art\\Hero\\textures\\holes.png\"\n\t\tRelativeFilename: \"textures\\holes.png\"\n\t}\n"
+                                "\tAnimationStack: 600,");
+    text = fbx_with(text, "\tC: \"OP\",501,400, \"NormalMap\"", "\tC: \"OP\",501,400, \"NormalMap\"\n\tC: \"OP\",502,400, \"TransparentColor\"");
+    ImportResult r = import_fbx_memory(bytes_of(text));
+    if (!r.ok()) std::fprintf(stderr, "    %s\n", r.error.c_str());
+    GIANT_CHECK(r.ok() && r.materials.size() == 1);
+    if (!r.ok() || r.materials.size() != 1) return;
+    GIANT_CHECK(r.materials[0].blended && warned(r, "opacity map"));
+    // The plain file: solid, nothing said of opacity or of uv sets.
+    r = import_fbx_memory(bytes_of(skinned_strip_fbx()));
+    GIANT_CHECK(r.ok() && r.materials.size() == 1 && !r.materials[0].blended && !warned(r, "opacity map") && !warned(r, "texture coordinates"));
+
+    // A second uv set: the first is read.
+    text = fbx_with(skinned_strip_fbx(), "\t\tLayerElementMaterial: 0 {",
+                    "\t\tLayerElementUV: 1 {\n\t\t\tVersion: 101\n\t\t\tName: \"map2\"\n\t\t\tMappingInformationType: \"ByPolygonVertex\"\n"
+                    "\t\t\tReferenceInformationType: \"Direct\"\n\t\t\tUV: *16 {\n\t\t\t\ta: 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0\n\t\t\t}\n\t\t}\n"
+                    "\t\tLayerElementMaterial: 0 {");
+    text = fbx_with(text, "\t}\n\tGeometry: 101,",
+                    "\t\tLayer: 1 {\n\t\t\tVersion: 100\n\t\t\tLayerElement:  {\n\t\t\t\tType: \"LayerElementUV\"\n\t\t\t\tTypedIndex: 1\n"
+                    "\t\t\t}\n\t\t}\n\t}\n\tGeometry: 101,");
+    r = import_fbx_memory(bytes_of(text));
+    GIANT_CHECK(r.ok() && r.skinned.has_value() && warned(r, "second set of texture coordinates"));
+    if (!r.ok() || !r.skinned) return;
+    const u32 corner = vertex_at(r.skinned->mesh.mesh, {2, 0.5f, 0});
+    GIANT_CHECK(corner != ~0u && std::fabs(r.skinned->mesh.mesh.vertices[corner].uv.u - 1.0f) < 1e-5f);
+}
+
+GIANT_TEST("fbx: the image files a file names are listed for packing, and a file that cannot be read says so") {
+    const std::filesystem::path dir = std::filesystem::temp_directory_path() / "giant_fbx_names";
+    std::error_code ec;
+    std::filesystem::remove_all(dir, ec);
+    std::filesystem::create_directories(dir / "textures");
+    { std::ofstream(dir / "hero.fbx", std::ios::binary) << skinned_strip_fbx(); }
+    { std::ofstream(dir / "junk.fbx", std::ios::binary) << "not an fbx at all"; }
+    { std::ofstream(dir / "textures" / "skin colour.png", std::ios::binary) << "png"; }
+    std::vector<std::string> names;
+    GIANT_CHECK(fbx_image_names(dir / "hero.fbx", names));
+    GIANT_CHECK(names == std::vector<std::string>({"textures/skin colour.png"})); // (the normal map is not there)
+    { std::ofstream(dir / "skin_normal.png", std::ios::binary) << "png"; }
+    names.clear();
+    GIANT_CHECK(fbx_image_names(dir / "hero.fbx", names) && names.size() == 2);
+    GIANT_CHECK(std::find(names.begin(), names.end(), "skin_normal.png") != names.end());
+    names.clear();
+    GIANT_CHECK(!fbx_image_names(dir / "junk.fbx", names) && names.empty());
+    GIANT_CHECK(!fbx_image_names(dir / "none.fbx", names) && names.empty());
+    std::filesystem::remove_all(dir, ec);
 }
