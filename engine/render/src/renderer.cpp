@@ -9,6 +9,7 @@
 #include "lights.h"
 #include "mirror.h"
 #include "local_shadows.h"
+#include "voxel_bodies.h"
 #include "voxel_lamps.h"
 #include "water.h"
 #include "brdf.h"
@@ -503,6 +504,7 @@ bool Renderer::init() {
     m_bloom_up = compute(shaders::bloom_up_cs(), "bloom: up");
     m_light_plan = std::make_unique<VoxelLight>(m_voxels->capacity());
     m_voxel_lamp_lists = std::make_unique<VoxelLamps>();
+    m_voxel_body_lists = std::make_unique<VoxelBodies>();
     ShadowDesc shadow_desc;
     shadow_desc.pool_pages = m_desc.shadow_pages;
     m_shadows = std::make_unique<ShadowPages>(shadow_desc);
@@ -3734,8 +3736,13 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
               ensure_voxel_light();
 
     if (m_gi_on) {
-        m_light_plan->plan(*m_voxels, std::clamp<u32>(settings.gi_bricks_per_frame, 1u, 4096u));
+        // (Where characters' bodies changed since the last frame: lit again ahead of the round.)
+        m_voxel_body_lists->track(settings.gi_characters ? frame.occluders : std::span<const Occluder>{},
+                                  normalize_or_zero(frame.lighting.sun_direction));
+        m_light_plan->plan(*m_voxels, std::clamp<u32>(settings.gi_bricks_per_frame, 1u, 4096u),
+                           m_voxel_body_lists->changes());
     } else {
+        m_voxel_body_lists->forget();
         m_light_plan->off();
     }
     mark(CpuSection::gi_plan);
@@ -6025,6 +6032,7 @@ void Renderer::copy_streaming_stats() {
     m_stats.gi_cleared = gi.cleared;
     m_stats.gi_waiting = gi.waiting;
     m_stats.gi_lamps = m_gi_on ? m_gi_lamps : 0u;
+    m_stats.gi_bodies = m_gi_on ? m_gi_bodies : 0u;
 }
 
 bool Renderer::ensure_voxel_light() {
@@ -6117,6 +6125,7 @@ void Renderer::spread_skin(rhi::CommandList& cmd, const FrameData& data, const r
 
 bool Renderer::light_voxels(rhi::CommandList& cmd, const FrameData& data, const FrameInput& frame) {
     m_gi_lamps = 0;
+    m_gi_bodies = 0;
     if (!m_gi_on) {
         return true;
     }
@@ -6133,6 +6142,13 @@ bool Renderer::light_voxels(rhi::CommandList& cmd, const FrameData& data, const 
         m_voxel_lamp_lists->list(lit, jobs, m_voxels->clipmap(), frame.view.position);
         jobs = m_voxel_lamp_lists->jobs();
     }
+    // And with the characters' capsules each brick takes (none: the jobs as they are).
+    const bool bodies = frame.settings.gi_characters && !frame.occluders.empty() && !jobs.empty();
+    if (bodies) {
+        m_voxel_body_lists->list(frame.occluders, jobs, m_voxels->clipmap(), frame.view.position,
+                                 normalize_or_zero(frame.lighting.sun_direction));
+        if (!m_voxel_body_lists->entries().empty()) jobs = m_voxel_body_lists->jobs();
+    }
     if (data.voxel_levels.data == nullptr) {
         m_light_plan->lost(); // out of memory: nothing lit, the clears again next time
     } else if (!clears.empty() || !jobs.empty()) {
@@ -6148,6 +6164,24 @@ bool Renderer::light_voxels(rhi::CommandList& cmd, const FrameData& data, const 
         push.light = m_device.write_descriptor(m_voxel_light);
         push.lamps = push.light;
         push.lamp_lights = data.frame.descriptor;
+        push.bodies = data.frame.descriptor; // (never loaded: no job lists any)
+        if (bodies && !m_voxel_body_lists->entries().empty()) {
+            // This frame's bodies, then the jobs' entries.
+            const std::vector<gpu::VoxelBody>& bs = m_voxel_body_lists->bodies();
+            const std::vector<u32>& es = m_voxel_body_lists->entries();
+            const usize body_bytes = bs.size() * sizeof(gpu::VoxelBody);
+            const rhi::TransientMemory up = cmd.allocate(static_cast<u32>(body_bytes + es.size() * 4));
+            if (up.data == nullptr) {
+                jobs = lamps ? std::span<const gpu::LightJob>(m_voxel_lamp_lists->jobs()) : m_light_plan->jobs(); // lit without them this time
+            } else {
+                std::memcpy(up.data, bs.data(), body_bytes);
+                std::memcpy(up.data + body_bytes, es.data(), es.size() * 4);
+                push.bodies = up.descriptor;
+                push.bodies_offset = up.offset;
+                push.body_entries_offset = up.offset + static_cast<u32>(body_bytes);
+                m_gi_bodies = m_voxel_body_lists->listed();
+            }
+        }
         cmd.barrier(m_voxel_light, rhi::ResourceState::shader_write); // after last frame's reads
         if (lamps) {
             push.lamps = m_device.write_descriptor(m_voxel_lamps);
@@ -6161,6 +6195,7 @@ bool Renderer::light_voxels(rhi::CommandList& cmd, const FrameData& data, const 
             const rhi::TransientMemory up = cmd.allocate(static_cast<u32>(total));
             if (up.data == nullptr) {
                 m_voxel_lamp_lists->drop(); // lit without lamps this time
+                for (gpu::LightJob& j : m_voxel_body_lists->jobs()) j.lamp_count = 0; // (its copy of them too)
             } else {
                 if (light_bytes > 0) std::memcpy(up.data, ls.data(), light_bytes);
                 if (!es.empty()) std::memcpy(up.data + light_bytes, es.data(), es.size() * 4);

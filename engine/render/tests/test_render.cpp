@@ -6385,3 +6385,139 @@ GIANT_TEST("render: d3d12 glass: what is behind shows through it, tinted and fro
     GIANT_CHECK(!device->device_lost() && device->validation_errors() == 0);
     device->destroy(target);
 }
+
+GIANT_TEST("render: characters' capsules are taken by the voxel bricks lit, under global illumination (null device)") {
+    NullScene s;
+    if (s.renderer == nullptr) return;
+    std::vector<Instance> instances(1);
+    instances[0].mesh = s.renderer->builtin(BuiltinMesh::plane);
+    instances[0].scale = {20.0f, 1.0f, 20.0f};
+    std::vector<Occluder> bodies(2);
+    bodies[0].a = {0.0, 1.0, -3.0};
+    bodies[0].b = {0.0, 2.0, -3.0};
+    bodies[0].radius = 2.0f;
+    bodies[1].a = {0.0, 1.0, 9000.0}; // near no brick
+    bodies[1].b = {0.0, 1.5, 9000.0};
+    bodies[1].radius = 0.2f;
+    FrameInput frame;
+    frame.instances = instances;
+    frame.occluders = bodies;
+    frame.view.position = {0.0, 3.0, 0.0};
+    frame.lighting.sun_direction = {0.0f, 0.0f, 0.0f}; // (no sun: the far one shades nothing either)
+    frame.settings.antialiasing = false;
+    frame.settings.voxel_ms_per_frame = 1000.0f;
+    RenderStats st = s.draw(frame);
+    for (int i = 0; i < 64 && (st.voxel_pending > 0 || st.gi_waiting > 0 || st.gi_bodies == 0); ++i) st = s.draw(frame);
+    GIANT_CHECK(st.gi && st.gi_bodies == 1);
+    frame.settings.gi_characters = false;
+    st = s.draw(frame);
+    GIANT_CHECK(st.gi && st.gi_bodies == 0);
+    frame.settings.gi_characters = true;
+    frame.settings.character_occlusion = false; // (the pixels' pass off: the voxel light's part stays)
+    st = s.draw(frame);
+    GIANT_CHECK(st.gi && st.gi_bodies == 1);
+    frame.settings.gi = false;
+    st = s.draw(frame);
+    GIANT_CHECK(!st.gi && st.gi_bodies == 0);
+    frame.settings.gi = true;
+    frame.occluders = {};
+    st = s.draw(frame);
+    GIANT_CHECK(st.gi && st.gi_bodies == 0);
+    GIANT_CHECK(!s.device->device_lost());
+}
+
+GIANT_TEST("render: d3d12 a character's body shades the voxel world's light from the sun and tints what is near it") {
+    rhi::DeviceDesc desc;
+    desc.backend = rhi::Backend::d3d12;
+    desc.debug_layer = true;
+    desc.software_adapter = true;
+    auto device = rhi::create_device(desc);
+    if (device == nullptr) return; // not on Windows
+    RendererDesc rd;
+    rd.voxel_clipmap.levels = 6;
+    rd.voxel_clipmap.bricks_per_axis = 16;
+    rd.voxel_bricks = 4096;
+    auto renderer = Renderer::create(*device, rd);
+    GIANT_CHECK(renderer != nullptr);
+    if (renderer == nullptr) return;
+    constexpr u32 k_w = 96, k_h = 64;
+    rhi::TextureDesc target_desc;
+    target_desc.width = k_w;
+    target_desc.height = k_h;
+    target_desc.format = rhi::Format::rgba8_srgb;
+    target_desc.usage = rhi::TextureUsage::render_target;
+    const rhi::TextureHandle target = device->create_texture(target_desc);
+    // White ground under a sun 37 degrees up in the east (+X), no sky. A red
+    // body 3 m wide (a capsule, with no mesh: nothing draws or shadows the
+    // pixels) hangs with its middle 1.6 m up: its shadow lies on the ground
+    // from x = -4.6 to 0.4. The camera 6 m up looks down (screen right is
+    // +X, some 0.108 m a pixel).
+    const DVec3 origin{-40'000.0, 120.0, 70'000.0};
+    std::vector<Instance> instances(1);
+    instances[0].mesh = renderer->builtin(BuiltinMesh::plane);
+    instances[0].position = origin;
+    instances[0].scale = {12.0f, 1.0f, 12.0f};
+    std::vector<Material> materials(1);
+    materials[0].base_color = {0.8f, 0.8f, 0.8f};
+    materials[0].roughness = 0.9f;
+    std::vector<Occluder> bodies(1);
+    bodies[0].a = origin + DVec3{0.0, 1.6, -0.3};
+    bodies[0].b = origin + DVec3{0.0, 1.6, 0.3};
+    bodies[0].radius = 1.5f;
+    bodies[0].albedo = {1.0f, 0.0f, 0.0f};
+    FrameInput frame;
+    frame.settings.auto_exposure = false;
+    frame.settings.bloom = false;
+    frame.settings.antialiasing = false;
+    frame.settings.physical_sky = false;
+    frame.settings.ambient_occlusion = false;
+    frame.settings.contact_shadows = false;
+    frame.settings.voxel_ms_per_frame = 1000.0f;
+    frame.settings.gi_bricks_per_frame = 4096;
+    frame.settings.debug_view = DebugView::voxels;
+    frame.view.position = origin + DVec3{0.0, 6.0, 0.0};
+    frame.view.orientation = quat_from_axis_angle({1.0f, 0.0f, 0.0f}, -k_pi * 0.5f);
+    frame.instances = instances;
+    frame.materials = materials;
+    frame.occluders = bodies;
+    frame.lighting.background = {0.0f, 0.0f, 0.0f};
+    frame.lighting.sun_direction = {0.8f, 0.6f, 0.0f};
+    frame.lighting.sun_light = {3.0f, 3.0f, 3.0f};
+    frame.lighting.sky_light = {0.0f, 0.0f, 0.0f};
+    frame.lighting.ground_light = {0.0f, 0.0f, 0.0f};
+    const auto draw = [&](bool characters) {
+        frame.settings.gi_characters = characters;
+        for (int i = 0; i < 16; ++i) {
+            rhi::CommandList* cmd = device->begin_frame(nullptr);
+            GIANT_CHECK(cmd != nullptr);
+            if (cmd != nullptr) {
+                renderer->render(*cmd, target, frame);
+                device->end_frame();
+            }
+        }
+        device->wait_idle();
+        return device->read_texture(target);
+    };
+    const auto at = [](const std::vector<u8>& p, double x, u32 c) {
+        const u32 col = static_cast<u32>(static_cast<int>(k_w / 2) + static_cast<int>(x / 0.108));
+        const usize i = (static_cast<usize>(k_h / 2) * k_w + col) * 4 + c;
+        return i < p.size() ? int{p[i]} : -1;
+    };
+    // The voxel world as it is lit (the voxel view): with the body, the
+    // ground in its shadow is dark and the sunlit ground east of it, which
+    // sees its lit side, is redder; without, neither.
+    const std::vector<u8> with = draw(true);
+    GIANT_CHECK(renderer->last_stats().gi && renderer->last_stats().gi_bodies == 1);
+    const std::vector<u8> without = draw(false);
+    GIANT_CHECK(renderer->last_stats().gi_bodies == 0);
+    std::printf("    voxels' green in the body's shadow (x = -2.1): with %d, without %d; red-green east of it (x = 1.6): with %d, "
+                "without %d; far from it (x = 4.6) green: with %d, without %d\n",
+                at(with, -2.1, 1), at(without, -2.1, 1), at(with, 1.6, 0) - at(with, 1.6, 1),
+                at(without, 1.6, 0) - at(without, 1.6, 1), at(with, 4.6, 1), at(without, 4.6, 1));
+    GIANT_CHECK(at(without, -2.1, 1) > 40);
+    GIANT_CHECK(at(with, -2.1, 1) >= 0 && at(with, -2.1, 1) * 2 < at(without, -2.1, 1));
+    GIANT_CHECK(at(with, 1.6, 0) - at(with, 1.6, 1) > at(without, 1.6, 0) - at(without, 1.6, 1) + 3);
+    GIANT_CHECK(at(with, 4.6, 1) > 40 && std::abs(at(with, 4.6, 1) - at(without, 4.6, 1)) <= 12);
+    GIANT_CHECK(!device->device_lost() && device->validation_errors() == 0);
+    device->destroy(target);
+}

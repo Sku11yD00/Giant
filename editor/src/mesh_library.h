@@ -36,6 +36,7 @@ public:
         std::vector<anim::Clip> clips; // names unique
         std::vector<float> joint_radius; // per joint, for anim::pose_bounds
         std::vector<anim::BoneCapsule> capsules; // hit shapes round the bones (joint space)
+        float thickest_capsule = 0.0f;           // the widest of their radii
         std::vector<Mat4> rest_model;            // each joint's model matrix in the rest pose
         geometry::SkinnedClusterMesh clusters; // bind space, base level
         // The same by part (Mesh::parts, one each in that order; none when

@@ -13,8 +13,8 @@ VoxelLight::VoxelLight(u32 capacity)
 VoxelLight::~VoxelLight() = default;
 
 void VoxelLight::queue(u32 index) {
-    if (index < m_capacity && m_queued[index] == 0) {
-        m_queued[index] = 1;
+    if (index < m_capacity && m_queued[index] != 1) {
+        m_queued[index] = 1; // (one in m_soon is dropped there when reached)
         m_urgent.push_back(index);
     }
 }
@@ -34,7 +34,7 @@ void VoxelLight::lost() {
     }
 }
 
-void VoxelLight::plan(const VoxelScene& scene, u32 budget) {
+void VoxelLight::plan(const VoxelScene& scene, u32 budget, std::span<const VoxelBodyChange> changes) {
     m_clears.clear();
     m_jobs.clear();
     m_stats = {};
@@ -101,6 +101,50 @@ void VoxelLight::plan(const VoxelScene& scene, u32 budget) {
     // least one; with a budget of one, every other frame).
     const u32 reserve = limit > 1 ? std::max(1u, limit / 4) : (m_frame & 1u);
     urgent(limit - reserve);
+    // Where bodies changed: a slice of the pool looked through for bricks in
+    // their boxes (with voxels the bodies count on) not lit for a few frames.
+    const auto rested = [&](u32 i) { return m_stamp[i] == 0 || m_frame - m_stamp[i] > k_voxel_light_rest; };
+    const u32 share = limit / 4; // theirs of the budget (under four: none, they are the round's)
+    if (!changes.empty() && share > 0) {
+        const voxel::Clipmap& clipmap = scene.clipmap();
+        double most = 0.0;
+        for (const VoxelBodyChange& c : changes) most = std::max(most, c.voxel);
+        for (u32 looked = 0; looked < std::min(capacity, k_voxel_light_scan); ++looked) {
+            const u32 i = m_scan;
+            m_scan = m_scan + 1 < capacity ? m_scan + 1 : 0;
+            if (m_queued[i] != 0 || !rested(i) || !scene.pool_brick(i, level, brick)) continue;
+            const double size = clipmap.brick_size(level);
+            if (size / 8.0 > most) continue;
+            const DVec3 lo = clipmap.brick_min(level, brick);
+            for (const VoxelBodyChange& c : changes) {
+                if (size / 8.0 <= c.voxel && lo.x <= c.hi.x && lo.y <= c.hi.y && lo.z <= c.hi.z && lo.x + size >= c.lo.x &&
+                    lo.y + size >= c.lo.y && lo.z + size >= c.lo.z) {
+                    m_queued[i] = 2;
+                    m_soon.push_back(i);
+                    break;
+                }
+            }
+        }
+    } else if (!m_soon.empty()) {
+        for (const u32 i : m_soon) {
+            if (m_queued[i] == 2) m_queued[i] = 0;
+        }
+        m_soon.clear(); // nothing changing any more: the round's
+    }
+    // Those next: up to a quarter of the budget, the round left half of its own at least.
+    {
+        const usize upto = std::min<usize>(m_jobs.size() + share, limit - std::min(limit, std::max(1u, reserve / 2)));
+        while (m_jobs.size() < upto && !m_soon.empty()) {
+            const u32 i = m_soon.front();
+            m_soon.pop_front();
+            if (m_queued[i] != 2) continue; // new or rebuilt since: lit as that
+            m_queued[i] = 0;
+            if (!rested(i)) continue; // the round came by
+            const usize before = m_jobs.size();
+            add(i);
+            m_stats.again += static_cast<u32>(m_jobs.size() - before);
+        }
+    }
     // The round: one look at each pool index at most per frame, stopping
     // once every brick in the pool has been looked at.
     const u32 bricks = scene.stats().bricks;
@@ -112,7 +156,7 @@ void VoxelLight::plan(const VoxelScene& scene, u32 budget) {
             continue;
         }
         ++found;
-        if (m_queued[i] == 0) {
+        if (m_queued[i] != 1) {
             add(i);
         }
     }

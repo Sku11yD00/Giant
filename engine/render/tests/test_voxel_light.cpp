@@ -236,6 +236,76 @@ GIANT_TEST("gi light: a quarter of the budget goes round while new bricks keep c
     GIANT_CHECK(owned_lit == b.owned().size());
 }
 
+GIANT_TEST("gi light: bricks where bodies changed are lit again ahead of the round, within their share") {
+    Bench b;
+    GIANT_CHECK(b.voxels->init());
+    Instance ground;
+    ground.mesh = 0;
+    ground.position = {0.0, -0.05, 0.0};
+    ground.scale = {1000.0f, 0.1f, 1000.0f};
+    b.instances = {ground};
+    b.step();
+    const std::set<u32> owned = b.owned();
+    VoxelLight light(b.voxels->capacity());
+    constexpr u32 k_budget = 8;
+    for (int frame = 0; frame < 1000 && (frame == 0 || light.stats().waiting > 0); ++frame) {
+        light.plan(*b.voxels, k_budget);
+        b.step();
+    }
+    GIANT_CHECK(light.stats().again == 0);
+    // A box round a few fine bricks near the camera (level 0: 2 m bricks, 0.25 m voxels).
+    VoxelBodyChange change;
+    change.lo = {-1.0, -1.0, -1.0};
+    change.hi = {1.0, 1.0, 1.0};
+    change.voxel = 0.3;
+    std::set<u32> in_box;
+    for (const u32 i : owned) {
+        u32 level = 0;
+        voxel::BrickCoord brick;
+        if (!b.voxels->pool_brick(i, level, brick) || level != 0) continue;
+        const DVec3 lo = b.voxels->clipmap().brick_min(0, brick);
+        if (lo.x <= 1.0 && lo.x + 2.0 >= -1.0 && lo.y <= 1.0 && lo.y + 2.0 >= -1.0 && lo.z <= 1.0 && lo.z + 2.0 >= -1.0) in_box.insert(i);
+    }
+    GIANT_CHECK(in_box.size() >= 4 && in_box.size() * 4 < owned.size());
+    // While the box lasts each of them is lit again every dozen frames or so (the round alone would take
+    // bricks / budget frames), never more than a quarter of the budget a frame, and the round goes on.
+    std::vector<u32> times(b.voxels->capacity(), 0);
+    std::set<u32> round;
+    constexpr u32 k_frames = 30;
+    for (u32 frame = 0; frame < k_frames; ++frame) {
+        b.step();
+        light.plan(*b.voxels, k_budget, std::span<const VoxelBodyChange>(&change, 1));
+        GIANT_CHECK(light.stats().again <= k_budget / 4 && light.stats().lit == k_budget);
+        const std::vector<u32> now = indices_of(light.jobs());
+        GIANT_CHECK(std::set<u32>(now.begin(), now.end()).size() == now.size());
+        for (const u32 i : now) {
+            ++times[i];
+            round.insert(i);
+        }
+    }
+    GIANT_CHECK(owned.size() > k_frames * k_budget); // (the round: not once round in that time)
+    for (const u32 i : in_box) GIANT_CHECK(times[i] >= 2);
+    GIANT_CHECK(round.size() >= k_frames * (k_budget - k_budget / 4) / 2);
+    // Coarser bricks in the box are left to the round (the bodies do not count on their voxels).
+    u32 coarse_again = 0;
+    for (const u32 i : owned) {
+        u32 level = 0;
+        voxel::BrickCoord brick;
+        if (b.voxels->pool_brick(i, level, brick) && level != 0 && times[i] > 1) ++coarse_again;
+    }
+    GIANT_CHECK(coarse_again == 0);
+    // A budget under four has no share for them: the round's, nothing queued.
+    for (u32 frame = 0; frame < 20; ++frame) {
+        b.step();
+        light.plan(*b.voxels, 3, std::span<const VoxelBodyChange>(&change, 1));
+        GIANT_CHECK(light.stats().again == 0 && light.stats().lit == 3);
+    }
+    // No boxes any more: only the round.
+    light.plan(*b.voxels, k_budget);
+    light.plan(*b.voxels, k_budget);
+    GIANT_CHECK(light.stats().again == 0);
+}
+
 GIANT_TEST("gi light: the renderer lights voxels in the lit views and the voxel view only") {
     rhi::DeviceDesc desc;
     desc.backend = rhi::Backend::null;

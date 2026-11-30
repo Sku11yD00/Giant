@@ -32,12 +32,12 @@ void pick_occluders(std::span<const Occluder> occluders, const DVec3& camera, co
     for (usize i = 0; i < occluders.size(); ++i) {
         const Occluder& o = occluders[i];
         if (!finite(o.a) || !finite(o.b) || !std::isfinite(o.radius) || !(o.radius > 0.0f)) continue;
-        const float radius = std::min(o.radius, 10.0f);
+        const float radius = std::min(o.radius, 1000.0f);
         const Vec3 a = to_camera_relative(o.a, camera);
         const Vec3 b = to_camera_relative(o.b, camera);
         const Vec3 mid = (a + b) * 0.5f;
         const float half = length(b - a) * 0.5f;
-        if (!std::isfinite(half) || half > 100.0f) continue; // (a capsule this long is no body part)
+        if (!std::isfinite(half) || half > 10000.0f) continue; // (a capsule this long is no body part, even a giant's)
         const float reach = half + radius * k_occluder_reach;
         // The nearest point of its reach to the camera.
         const float t = std::clamp(-dot(a, b - a) / std::max(dot(b - a, b - a), 1e-12f), 0.0f, 1.0f);
@@ -59,7 +59,7 @@ void pick_occluders(std::span<const Occluder> occluders, const DVec3& camera, co
         g.a[0] = a.x;
         g.a[1] = a.y;
         g.a[2] = a.z;
-        g.radius = std::min(o.radius, 10.0f);
+        g.radius = std::min(o.radius, 1000.0f);
         g.b[0] = b.x;
         g.b[1] = b.y;
         g.b[2] = b.z;

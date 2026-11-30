@@ -1827,7 +1827,8 @@ void EditorPanels::draw_engine(const FrameInfo& frame) {
             }
         }
         if (stats.gi) {
-            ImGui::Text("GI: %u bricks lit, %u waiting, %u lamps", stats.gi_lit, stats.gi_waiting, stats.gi_lamps);
+            ImGui::Text("GI: %u bricks lit, %u waiting, %u lamps, %u bodies", stats.gi_lit, stats.gi_waiting, stats.gi_lamps,
+                        stats.gi_bodies);
         }
         if (stats.reflections || stats.screen_reflections) {
             ImGui::Text("Reflections: %s%s", stats.reflections ? "voxel cones" : "",
@@ -2084,6 +2085,15 @@ void EditorPanels::draw_engine(const FrameInfo& frame) {
         bool characters = r.character_occlusion;
         if (ImGui::Checkbox("Characters shade the light round them", &characters)) {
             run("set_render_settings", {{"character_occlusion", characters}});
+        }
+        bool gi_characters = r.gi_characters;
+        if (ImGui::Checkbox("Characters in the bounce light", &gi_characters)) {
+            run("set_render_settings", {{"gi_characters", gi_characters}});
+        }
+        if (ImGui::IsItemHovered()) {
+            ImGui::SetTooltip("Characters shade and tint the light bounced round them:\n"
+                              "the ground in their shadow bounces none, a sunlit one\n"
+                              "colours what is near. A giant dims what it stands over.");
         }
         bool skin = r.subsurface_scattering;
         if (ImGui::Checkbox("Skin light spreads under its surface", &skin)) {
