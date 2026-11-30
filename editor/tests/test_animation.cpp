@@ -521,6 +521,12 @@ GIANT_TEST("character light: capsules of characters near the camera, where they 
     const auto settings = f.run("get_render_settings");
     GIANT_CHECK(settings.ok && settings.value["character_occlusion"] == false &&
                 settings.value["last_frame"].contains("occluders"));
+    // Blurry reflections, the same way.
+    GIANT_CHECK(settings.ok && settings.value["glossy_reflections"] == true &&
+                settings.value["last_frame"]["reflections"].contains("glossy"));
+    GIANT_CHECK(f.run("set_render_settings", {{"glossy_reflections", false}}).value["glossy_reflections"] == false &&
+                !f.state.render_settings.glossy_reflections);
+    GIANT_CHECK(f.run("set_render_settings", {{"glossy_reflections", true}}).ok && f.state.render_settings.glossy_reflections);
     // Skin's spread, the same way.
     GIANT_CHECK(settings.ok && settings.value["subsurface_scattering"] == true &&
                 settings.value["last_frame"].contains("subsurface_scattering"));

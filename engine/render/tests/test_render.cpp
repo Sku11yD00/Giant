@@ -694,9 +694,15 @@ GIANT_TEST("render: reflections trace voxel cones with gi, and the screen in a p
     frame.view.position = {0.0, 1.5, 0.0};
     frame.settings.antialiasing = false;
     RenderStats st = s.draw(frame);
-    GIANT_CHECK(st.reflections && st.screen_reflections);
+    GIANT_CHECK(st.reflections && st.screen_reflections && st.glossy_reflections);
     // Shading, then the pass that reflects, then exposure and tone mapping.
     GIANT_CHECK(st.post_draws == 2);
+    // Blurry reflections: the light halved before that pass (compute: no draws more), or not.
+    frame.settings.glossy_reflections = false;
+    st = s.draw(frame);
+    GIANT_CHECK(st.screen_reflections && !st.glossy_reflections && st.post_draws == 2);
+    frame.settings.glossy_reflections = true;
+    st = s.draw(frame);
     GIANT_CHECK(s.device->last_frame_stats().draws == st.draws + st.post_draws + st.shadow_draws);
     // Without global illumination, only the screen's.
     frame.settings.gi = false;
@@ -705,7 +711,7 @@ GIANT_TEST("render: reflections trace voxel cones with gi, and the screen in a p
     frame.settings.gi = true;
     frame.settings.screen_space_reflections = false;
     st = s.draw(frame);
-    GIANT_CHECK(st.reflections && !st.screen_reflections && st.post_draws == 1); // exposure and tone mapping alone
+    GIANT_CHECK(st.reflections && !st.screen_reflections && !st.glossy_reflections && st.post_draws == 1); // exposure and tone mapping alone
     frame.settings.screen_space_reflections = true;
     frame.settings.debug_view = DebugView::lighting;
     st = s.draw(frame);
@@ -1868,6 +1874,111 @@ GIANT_TEST("render: d3d12 reflects a block in a mirror floor, from the voxels an
         };
         std::printf("mirror floor to the side: %d %d %d\n", side(both, 0), side(both, 1), side(both, 2));
         GIANT_CHECK(std::abs(side(both, 1) - side(both, 0)) <= 4);
+    }
+    GIANT_CHECK(!device->device_lost());
+    GIANT_CHECK(device->validation_errors() == 0);
+    device->destroy(target);
+}
+
+GIANT_TEST("render: d3d12 a rougher floor's screen reflection is blurred, a block's edge spread over more pixels") {
+    rhi::DeviceDesc desc;
+    desc.backend = rhi::Backend::d3d12;
+    desc.software_adapter = true;
+    desc.debug_layer = true;
+    auto device = rhi::create_device(desc);
+    if (device == nullptr) return; // not on Windows
+    RendererDesc rd;
+    rd.voxel_clipmap.levels = 6;
+    rd.voxel_clipmap.bricks_per_axis = 16;
+    rd.voxel_bricks = 4096;
+    auto renderer = Renderer::create(*device, rd);
+    GIANT_CHECK(renderer != nullptr);
+    if (renderer == nullptr) return;
+    constexpr u32 k_w = 192, k_h = 128;
+    rhi::TextureDesc target_desc;
+    target_desc.width = k_w;
+    target_desc.height = k_h;
+    target_desc.format = rhi::Format::rgba8_srgb;
+    target_desc.usage = rhi::TextureUsage::render_target;
+    const rhi::TextureHandle target = device->create_texture(target_desc);
+    // The mirror floor test's scene, the floor a brushed metal (roughness
+    // 0.3: its highlight's cone is 0.18 as wide as it is long), no voxel
+    // reflections. Row 88 of the centre column (2.9 m ahead) reflects the
+    // green block some 3.4 m on; the block's side edges are 1 m either side.
+    const DVec3 origin{25'000.0, 40.0, -60'000.0};
+    std::vector<Instance> instances(2);
+    instances[0].mesh = renderer->builtin(BuiltinMesh::plane);
+    instances[0].position = origin;
+    instances[0].scale = {20.0f, 1.0f, 20.0f};
+    instances[0].material = 0;
+    instances[1].mesh = renderer->builtin(BuiltinMesh::cube);
+    instances[1].position = origin + DVec3{0.0, 1.0, -6.0};
+    instances[1].scale = {2.0f, 2.0f, 2.0f};
+    instances[1].material = 1;
+    std::vector<Material> materials(2);
+    materials[0].base_color = {0.9f, 0.9f, 0.9f};
+    materials[0].roughness = 0.3f;
+    materials[0].metallic = 1.0f;
+    materials[1].base_color = {0.05f, 0.8f, 0.05f};
+    materials[1].roughness = 0.9f;
+    FrameInput frame;
+    frame.settings.auto_exposure = false;
+    frame.settings.bloom = false;
+    frame.settings.antialiasing = false;
+    frame.settings.multisampling = false;
+    frame.settings.gi = false; // the screen's reflections alone
+    frame.view.position = origin + DVec3{0.0, 1.5, 0.0};
+    frame.view.orientation = quat_from_axis_angle({1.0f, 0.0f, 0.0f}, -k_pi / 12.0f);
+    frame.instances = instances;
+    frame.materials = materials;
+    frame.lighting.sun_direction = normalize_or_zero(Vec3{0.0f, 0.7f, 0.7f});
+    frame.lighting.sun_light = {3.0f, 3.0f, 3.0f};
+    frame.lighting.sky_light = {0.4f, 0.4f, 0.4f};
+    frame.lighting.ground_light = {0.4f, 0.4f, 0.4f};
+    const auto draw = [&](bool glossy) {
+        frame.settings.glossy_reflections = glossy;
+        for (int i = 0; i < 4; ++i) {
+            rhi::CommandList* cmd = device->begin_frame(nullptr);
+            GIANT_CHECK(cmd != nullptr);
+            if (cmd != nullptr) {
+                renderer->render(*cmd, target, frame);
+                device->end_frame();
+            }
+        }
+        device->wait_idle();
+        return device->read_texture(target);
+    };
+    const std::vector<u8> sharp = draw(false);
+    GIANT_CHECK(renderer->last_stats().screen_reflections && !renderer->last_stats().glossy_reflections);
+    const std::vector<u8> blurred = draw(true);
+    GIANT_CHECK(renderer->last_stats().glossy_reflections);
+    const usize size = usize{k_w} * k_h * 4;
+    GIANT_CHECK(sharp.size() == size && blurred.size() == size);
+    if (sharp.size() == size && blurred.size() == size) {
+        constexpr u32 k_row = 88;
+        // How green over red each pixel of the row is, and over how many pixels the reflection's
+        // right edge goes from most of the block's green to little of it.
+        const auto green = [](const std::vector<u8>& p, u32 x) {
+            const usize i = (usize{k_row} * k_w + x) * 4;
+            return int{p[i + 1]} - int{p[i]};
+        };
+        const auto edge = [&](const std::vector<u8>& p) {
+            const int full = green(p, k_w / 2);
+            u32 across = 0;
+            for (u32 x = k_w / 2; x < k_w; ++x) {
+                const int g = green(p, x);
+                if (g * 5 < full * 4 && g * 5 > full) ++across;
+            }
+            return across;
+        };
+        std::printf("    brushed floor, row %u: green over red at the centre: sharp %d, blurred %d; the block's edge across "
+                    "%u pixels sharp, %u blurred\n",
+                    k_row, green(sharp, k_w / 2), green(blurred, k_w / 2), edge(sharp), edge(blurred));
+        GIANT_CHECK(green(sharp, k_w / 2) > 10 && green(blurred, k_w / 2) > 10); // both reflect the block
+        GIANT_CHECK(edge(sharp) <= 2);
+        GIANT_CHECK(edge(blurred) >= edge(sharp) + 2);
+        // Far to the side neither reflects it.
+        GIANT_CHECK(std::abs(green(blurred, k_w - 8)) <= 4 && std::abs(green(sharp, k_w - 8)) <= 4);
     }
     GIANT_CHECK(!device->device_lost());
     GIANT_CHECK(device->validation_errors() == 0);

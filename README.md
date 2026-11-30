@@ -118,7 +118,9 @@ Milestone **N2, voxel world and GI** (done in code; gate: a 20 km view that stay
   polished floors) reflect what is around them: sharply, from the image
   itself, where what they reflect is on screen, and from the lit voxel
   world everywhere else (blurrier the rougher the surface), with the sky
-  past it. Every frame works them out afresh, so nothing smears or lags. "Reflections" and
+  past it. Brushed metal, worn floors and wet stone get blurry
+  reflections from the image too, as wide as their roughness asks
+  ("Blurry reflections on rougher surfaces"; `glossy_reflections`). Every frame works them out afresh, so nothing smears or lags. "Reflections" and
   "Screen-space reflections" in the Engine panel (or `set_render_settings`
   `reflections`, `screen_space_reflections`) turn them off;
   `last_frame.reflections` shows which were traced.
