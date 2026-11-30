@@ -69,6 +69,8 @@ Json item_schema() {
               {"flutter", number(0, 4, "How its tips shake in the wind (set_entity's flutter). Default 0.")},
               {"two_sided", {{"type", "boolean"}, {"description", "Drawn from both sides (set_entity's two_sided)."}}},
               {"translucency", number(0, 1, "Sun shining through it (set_entity's translucency). Default 0.")},
+              {"glass", {{"type", "boolean"}, {"description", "Glass: seen through (set_entity's glass). Default false."}}},
+              {"refraction", number(0, 1, "Glass: how far it bends what is behind it. Default 0.05.")},
               {"alpha_cutoff", number(0, 1, "Cut away where the base colour map's alpha is under it "
                                             "(set_entity's alpha_cutoff). Default 0.")},
               {"canopy", number(0, 1, "Crown light bent outward (set_entity's canopy). Default 0.")},
@@ -153,6 +155,8 @@ std::string apply_layer(const Json& args, ScatterLayer& l, EditorState& state) {
             i.material.flutter = j.value("flutter", i.material.flutter);
             i.material.two_sided = j.value("two_sided", i.material.two_sided);
             i.material.translucency = j.value("translucency", i.material.translucency);
+            i.material.glass = j.value("glass", i.material.glass);
+            i.material.refraction = j.value("refraction", i.material.refraction);
             i.material.alpha_cutoff = j.value("alpha_cutoff", i.material.alpha_cutoff);
             i.material.canopy = j.value("canopy", i.material.canopy);
             if (j.contains("maps")) {
@@ -229,6 +233,10 @@ Json layer_json(const ScatterLayer& l) {
         if (i.material.flutter != 0.0f) j["flutter"] = i.material.flutter;
         if (i.material.two_sided) j["two_sided"] = true;
         if (i.material.translucency != 0.0f) j["translucency"] = i.material.translucency;
+        if (i.material.glass) {
+            j["glass"] = true;
+            j["refraction"] = i.material.refraction;
+        }
         if (i.material.alpha_cutoff != 0.0f) j["alpha_cutoff"] = i.material.alpha_cutoff;
         if (i.material.canopy != 0.0f) j["canopy"] = i.material.canopy;
         if (!i.material.maps.empty() || i.material.maps.normal_green_down) j["maps"] = maps_json(i.material.maps);

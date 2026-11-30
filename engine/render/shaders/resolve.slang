@@ -61,6 +61,8 @@ struct ResolvePush {
     uint specular_aa;  // 1: widen highlights where normals change quickly
     uint extras;       // read descriptor of the Extras below (push constants hold 128 bytes)
     uint extras_offset;
+    uint behind;       // ps_glass: read descriptors of the light behind the glass and the scene's depth
+    uint depth;
 };
 ConstantBuffer<ResolvePush> push : register(b0);
 
@@ -70,6 +72,7 @@ static const uint k_material_two_sided = 2u;
 static const uint k_material_skin = 8u;      // gpu::k_material_skin (its look + 1 in bits 8 to 15)
 static const uint k_material_eye = 16u;      // gpu::k_material_eye (its look + 1 in the same bits)
 static const uint k_material_hair_cards = 32u; // gpu::k_material_hair_cards (its look + 1 in the same bits)
+static const uint k_material_glass = 64u;     // gpu::k_material_glass (how far it bends what is behind it in translucency's place)
 static const uint k_material_look_shift = 8u;
 static const uint k_no_texture = 0xFFFFFFFFu; // rhi::k_no_descriptor
 
@@ -1135,7 +1138,15 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
     eye_colors(eye, base, rough, metal);
     variance += eye.variance;
     const uint material_flags = materials.Load(material_at + 48);
-    const float translucency = asfloat(materials.Load(material_at + 52));
+    // Glass (ps_glass shades it): its highlights and reflections alone; its
+    // colour tints what shows through it there.
+    const bool glass = (material_flags & k_material_glass) != 0u;
+    if (glass) {
+        base = float3(0.0, 0.0, 0.0);
+        metal = 0.0;
+        emissive = float3(0.0, 0.0, 0.0);
+    }
+    const float translucency = glass ? 0.0 : asfloat(materials.Load(material_at + 52));
     const bool from_behind = (material_flags & k_material_two_sided) != 0u && dot(s.face_n, from_eye) > 0.0;
     if (from_behind) {
         // Two-sided, seen from behind: lit as the side facing the viewer.
@@ -1590,4 +1601,94 @@ DirectSpread ps_direct_spread(float4 position : SV_Position) {
     o.radiance = s.radiance;
     o.subsurface = s.subsurface;
     return o;
+}
+
+// Glass (Material::glass) over the light: where the glass's own visibility
+// buffer has some in front of the solid world, what lies behind shows
+// through it, bent by its normals (looked up to the side on the screen),
+// blurred by its roughness and tinted by its colour, less at a glancing
+// angle (Fresnel), under the glass's own highlights and reflections
+// (shade_surface, with no colour of its own). Elsewhere the light as it
+// is. The fog before the glass is in what lies behind already: it is taken
+// out before the tint and comes back with the glass's own light.
+static const float k_glass_bend = 0.25;  // metres to the side at refraction 1, for a normal square to the view
+static const float k_glass_blur = 40.0;  // pixels (at 1080 lines) a wholly rough glass spreads what is behind it
+static const uint k_glass_taps = 9u;
+
+[shader("pixel")]
+float4 ps_glass(float4 position : SV_Position) : SV_Target {
+    const int2 pixel = int2(position.xy);
+    Texture2D<float4> light = read_texture(push.behind);
+    const float4 behind = light.Load(int3(pixel, 0));
+    const uint2 vis = read_texture_uint2(push.vis).Load(int3(pixel, 0));
+    if (vis.x == 0u) {
+        return behind;
+    }
+    const Frame f = load_frame(push.frame, push.frame_offset);
+    const Extras extras = load_extras(push.extras, push.extras_offset);
+    Hit s = surface_at(f, position, vis);
+    const float3 from_eye = s.world - eye_of(f);
+    const float distance = length(from_eye);
+    const float glass_z = depth_ahead(f, s.world);
+    Texture2D<float> scene = read_texture_float(push.depth);
+    const float d = scene.Load(int3(pixel, 0));
+    // Behind something solid, or where the far field stands in for the meshes: none.
+    if ((d > 0.0 && f.near_plane / d <= glass_z) || ((extras.far_on & 1u) != 0u && distance > extras.far_start)) {
+        return behind;
+    }
+    s.shading_n = bent_normal(s);
+    ByteAddressBuffer materials = read_buffer(push.materials);
+    const uint material_at = push.material_offset + min(s.material, push.material_count) * k_material_bytes;
+    const float4 base_roughness = load4(materials, material_at);
+    float3 tint = base_roughness.rgb;
+    float rough = base_roughness.a;
+    float metal = 0.0;
+    float occlusion = 1.0;
+    apply_textures(s, tint, rough, metal, occlusion);
+    const float refraction = saturate(asfloat(materials.Load(material_at + 52)));
+    const float3 v = from_eye / max(distance, 1e-6);
+    float3 n = s.shading_n;
+    if (dot(n, v) > 0.0) {
+        n = -n; // seen from behind
+    }
+    const float n_dot_v = saturate(-dot(n, v));
+    const float fresnel = 0.04 + 0.96 * pow(1.0 - n_dot_v, 5.0);
+    // What is behind: looked up to the side the glass bends the view (against its normal's lean), over a
+    // disc as wide as it is rough; a pixel showing something before the glass is left out.
+    const float per_metre = 0.5 * f.p11 * f.height / max(glass_z, 0.1); // pixels a metre spans there
+    const float2 lean = float2(dot(f.view_rows[0].xyz, n), dot(f.view_rows[1].xyz, n));
+    const float2 shift = float2(-lean.x, lean.y) * (refraction * k_glass_bend * per_metre);
+    const float radius = rough * rough * k_glass_blur * (f.height / 1080.0);
+    const uint taps = radius > 0.5 ? k_glass_taps : 1u;
+    const float2 last = float2(f.width, f.height) - 1.0;
+    float3 sum = float3(0.0, 0.0, 0.0);
+    float weight = 0.0;
+    [loop] for (uint i = 0u; i < taps; ++i) {
+        // (The middle, then a spiral out.)
+        const float turn = float(i) * 2.3999632;
+        const float2 off = float2(cos(turn), sin(turn)) * (sqrt(float(i) / float(k_glass_taps - 1u)) * radius);
+        const int2 at = int2(clamp(position.xy + shift + off, float2(0.0, 0.0), last));
+        const float tap = scene.Load(int3(at, 0));
+        if (tap > 0.0 && f.near_plane / tap < glass_z) {
+            continue;
+        }
+        const float4 c = light.Load(int3(at, 0));
+        // (A flat background, shown as it is: taken back to light.)
+        sum += c.a > 0.5 ? c.rgb : c.rgb / max(f.exposure, 1e-6);
+        weight += 1.0;
+    }
+    float3 through = behind.a > 0.5 ? behind.rgb : behind.rgb / max(f.exposure, 1e-6);
+    if (weight > 0.0) {
+        through = sum / weight;
+    }
+    // The air before the glass, which what is behind already carries.
+    float3 air = float3(0.0, 0.0, 0.0);
+    if (extras.sky_on != 0u) {
+        const Sky sky = load_sky(extras.sky_params, extras.sky_params_offset);
+        float unused;
+        air = under_sky(sky, air, v, distance, uint2(pixel), unused);
+    }
+    const Shaded own = shade_surface(f, extras, position, vis, s, 0.0, false, true, false);
+    const float3 shown = own.radiance.rgb + max(through - air, float3(0.0, 0.0, 0.0)) * tint * (1.0 - fresnel);
+    return float4(min(shown, float3(60000.0, 60000.0, 60000.0)), 1.0);
 }

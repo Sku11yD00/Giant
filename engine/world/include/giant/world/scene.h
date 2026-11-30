@@ -315,6 +315,12 @@ struct Material {
     // tinted by the base colour) to the side away from it.
     bool two_sided = false;
     float translucency = 0.0f;
+    // Glass (windows, bottles, visors, ice): seen through, tinted by the
+    // base colour (white: clear), blurred by its roughness, bending what is
+    // behind it by `refraction` (0 to 1: a pane 0.05, a bottle 0.5). It
+    // casts no shadow. Not the ground, skin, an eye, hair or a cut-out.
+    bool glass = false;
+    float refraction = 0.05f;
     // Cut-outs (leaves on cards, grass blades, fences): where the base
     // colour map's alpha is under this (0 to 1), nothing is there. 0: solid.
     float alpha_cutoff = 0.0f;

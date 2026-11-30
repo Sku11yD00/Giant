@@ -241,6 +241,12 @@ GIANT_TEST("weather: the wind near the ground follows it, gusting harder in a st
     GIANT_CHECK(f.run("get_entity", {{"id", id}}).value["two_sided"] == true);
     GIANT_CHECK(!f.run("set_entity", {{"id", id}, {"translucency", 1.5}}).ok);
     GIANT_CHECK(f.run("undo").ok && !f.state.scene.find(id)->material.two_sided);
+    // Glass: on the entity, drawn as glass with how far it bends; checked.
+    const auto glazed = f.run("set_entity", {{"id", id}, {"glass", true}, {"refraction", 0.5}});
+    GIANT_CHECK(glazed.ok && glazed.value["glass"] == true && glazed.value["refraction"].get<float>() == 0.5f);
+    GIANT_CHECK(f.state.scene.find(id)->material.glass && f.state.scene.find(id)->material.refraction == 0.5f);
+    GIANT_CHECK(!f.run("set_entity", {{"id", id}, {"refraction", 1.5}}).ok);
+    GIANT_CHECK(f.run("set_entity", {{"id", id}, {"glass", false}}).ok && !f.state.scene.find(id)->material.glass);
     // Cut-outs: an alpha cutoff, by command, undoable.
     GIANT_CHECK(f.run("set_entity", {{"id", id}, {"alpha_cutoff", 0.5}}).ok);
     GIANT_CHECK(f.state.scene.find(id)->material.alpha_cutoff == 0.5f);

@@ -124,9 +124,15 @@ u32 material_index(const world::Material& m, SceneFrame& out, bool textured = fa
                                  h.strands, h.variation,    h.depth_shade, h.along_u ? 1.0f : 0.0f, h.flip ? 1.0f : 0.0f};
         std::memcpy(&key.bits[42], cards, sizeof(cards));
     }
+    // Glass (the look's own; never the ground's).
+    const bool glass = m.glass && !terrain;
+    key.bits[14] |= glass ? 2u : 0u;
+    if (glass) std::memcpy(&key.bits[16], &m.refraction, 4); // (in translucency's place: glass has none)
     const auto [it, added] = out.lookup.try_emplace(key, static_cast<u32>(out.materials.size()));
     if (added) {
         render::Material r;
+        r.glass = glass;
+        r.refraction = m.refraction;
         r.base_color = m.base_color;
         r.roughness = m.roughness;
         r.metallic = m.metallic;
@@ -1231,6 +1237,7 @@ bool same_kit(const world::Kit& a, const world::Kit& b) {
             p.material.metallic != q.material.metallic || !same3(p.material.emissive, q.material.emissive) ||
             p.material.sway != q.material.sway || p.material.flutter != q.material.flutter ||
             p.material.two_sided != q.material.two_sided || p.material.translucency != q.material.translucency ||
+            p.material.glass != q.material.glass || p.material.refraction != q.material.refraction ||
             p.material.alpha_cutoff != q.material.alpha_cutoff || p.material.canopy != q.material.canopy ||
             !(p.material.maps == q.material.maps) || !(p.material.skin == q.material.skin) ||
             !(p.material.eye == q.material.eye) ||

@@ -49,6 +49,7 @@ giant_shaders(render
     shaders/resolve.slang:vs_main:vertex:resolve_vs
     shaders/resolve.slang:ps_main:pixel:resolve_ps
     shaders/resolve.slang:ps_direct:pixel:resolve_direct_ps
+    shaders/resolve.slang:ps_glass:pixel:resolve_glass_ps
     shaders/resolve.slang:ps_spread:pixel:resolve_spread_ps
     shaders/resolve.slang:ps_direct_spread:pixel:resolve_direct_spread_ps
     shaders/reflect.slang:vs_main:vertex:reflect_vs

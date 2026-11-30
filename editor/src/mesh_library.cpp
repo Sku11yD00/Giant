@@ -88,11 +88,39 @@ bool clear_shell(const geometry::ImportedMaterial& m) {
     return m.blended && m.alpha < 0.4f;
 }
 
+// A clear shell named as glass (one of its name's words, parted as hair's
+// are, is one of these: "Window_Glass", "carWindshield", "Bottle"; not
+// "eyeglasses" frames, a cornea or "Glassdoor"): drawn as see-through glass.
+bool named_as_glass(std::string_view name) {
+    const auto letter = [](char c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'); };
+    const auto capital = [](char c) { return c >= 'A' && c <= 'Z'; };
+    std::string word;
+    const auto glass = [&] {
+        for (const char* one : {"glass", "glasses", "window", "windows", "windshield", "windscreen", "visor", "bottle",
+                                "bottles", "pane", "panes", "lens", "lenses", "crystal", "jar", "glazing"}) {
+            if (word == one) return true;
+        }
+        return false;
+    };
+    for (usize i = 0; i < name.size(); ++i) {
+        const char c = name[i];
+        if (!letter(c) || (capital(c) && i > 0 && letter(name[i - 1]) && !capital(name[i - 1]))) {
+            if (glass()) return true;
+            word.clear();
+        }
+        if (letter(c)) word.push_back(capital(c) ? static_cast<char>(c - 'A' + 'a') : c);
+    }
+    return glass();
+}
+
 // `part`: one part of a mesh drawn in parts after the first, which keeps
 // what the file says of its surface: a cut-out or blended material with a
 // base colour map is cut out by the map's alpha (at the file's cutoff or,
 // blended, at 0.4; from both sides if the file says so), and one named as
 // hair is hair cards (lit as hair, from both sides). `cut_out`: it is.
+// `shell`: a clear shell that is not drawn. One named as glass (any part,
+// or the file's only look) is see-through glass instead, tinted by the
+// file's colour as far as its alpha says (a clearer one tints less).
 world::Material file_material(const geometry::ImportedMaterial& m, const std::string& mesh_path, bool maps,
                               std::vector<std::string>& warnings, bool part = false, bool* cut_out = nullptr,
                               bool shell = false) {
@@ -118,6 +146,17 @@ world::Material file_material(const geometry::ImportedMaterial& m, const std::st
         out.emissive = {};
         warnings.push_back("\"" + m.name + "\"'s emissive map is not drawn, so it gives off no light: give the "
                            "entity or its part an emissive for an even glow");
+    }
+    if (clear_shell(m) && named_as_glass(m.name)) {
+        const float tint = std::clamp(m.alpha * 2.5f, 0.0f, 1.0f);
+        out.glass = true;
+        out.two_sided = true;
+        out.metallic = 0.0f;
+        out.emissive = {};
+        out.base_color = {1.0f + (m.base_color.x - 1.0f) * tint, 1.0f + (m.base_color.y - 1.0f) * tint,
+                          1.0f + (m.base_color.z - 1.0f) * tint};
+        out.maps.base_color.clear(); // (its alpha is the file's clearness, not a tint)
+        return out;
     }
     if (m.cut_out) {
         const bool hair = named_as_hair(m.name) && !out.maps.base_color.empty();
@@ -351,7 +390,7 @@ MeshLibrary::Loaded MeshLibrary::import(const std::string& path, Mesh* replace) 
                 geometry::ImportedMaterial m = imported.materials[sources[p].material];
                 m.name = part.name;
                 const bool later = p > 0 && imported.has_uvs;
-                part.hidden = p > 0 && clear_shell(m);
+                part.hidden = p > 0 && clear_shell(m) && !named_as_glass(m.name);
                 part.material = file_material(m, path, true, mesh->warnings, later, &part.cut_out, part.hidden);
             }
         }

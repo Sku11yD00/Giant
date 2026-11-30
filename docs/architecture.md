@@ -1534,6 +1534,38 @@ cut into tiles, one per world cell, kept in `Scene::terrain`:
   the sun's angle at the camera everywhere along a ray (as single
   scattering always has), so very long horizon rays shift the twilight
   glow slightly.
+- **Glass (`Material::glass`; resolve.slang's `ps_glass`; `glass`):
+  see-through surfaces.** The visibility buffer holds one surface a
+  pixel, so glass is kept out of it: glass materials are a kind of their
+  own (`k_material_kind_glass`), left out of the solid world's passes,
+  the sun's and the lamps' shadows (glass casts none), the voxel world
+  (it blocks no bounce light and the far field does not show it) and
+  mirrors' and water's images. After the solid world is drawn, the
+  frame's glass clusters (culled as any, against the same occluders)
+  are drawn into a visibility buffer and depth of their own: the
+  nearest glass in each pixel. After shading, the sky, water and screen
+  reflections, and before particles, one full-screen pass ("glass" in
+  the GPU's timings; only in frames with glass in view) reads it: where
+  glass is nearer than the solid world, the surface is rebuilt from its
+  triangle as shading does and shown as its own light (highlights of the
+  sun and lamps with their shadows, the sky's and voxel world's
+  reflection by its Fresnel term: 4% face on, all of it at a glance)
+  over what is behind, times its colour (and colour map: stained
+  glass) and what the Fresnel term lets through. What is behind is the
+  lit frame itself, looked up to the side the glass bends the view
+  (`refraction`: by the normal's lean across the view, up to 25 cm at
+  1) and, for rough glass, over nine taps in a spiral as wide as
+  roughness squared times 40 pixels at 1080 (frosted glass); a tap
+  showing something before the glass is left out, so nothing in front
+  bleeds in. The fog and haze before the glass, which the lit frame
+  already carries, is taken off before the tint and the glass's own is
+  put on by its shading. All in one frame from that frame alone: nothing
+  is blended over frames. Limits: the nearest glass in a pixel only (a
+  bottle shows its front, not its back; a window behind a window does
+  not show); no shadow, tinted or not; no decals, ambient occlusion or
+  contact shadows on it; one sample a pixel, so with multisampling a
+  pane's edge is as hard as with it off; not in mirrors' or water's
+  images. With `glass` off, or in a debug view, glass is drawn solid.
 - **The light in the air (`shaders/fog_light.slang`; `air_light`): light
   shafts, and lamps lit in fog.** One compute pass before shading ("air
   light" in the GPU's timings), in froxels over the view: 160 x 90 rays
@@ -7190,6 +7222,14 @@ over the target frame time). Where it stands:
   half size, within `planar_water_far`). No gate times it yet. To be timed on the reference GPU and the
   mainstream card with a full-screen mirror before a default below 1 for
   `planar_reflection_scale` is ruled out.
+- Not measured yet: glass ("glass" in the GPU's timings). Free in
+  frames with no glass in view. With glass, one more pass of the glass
+  clusters' visibility, and one full-screen pass that shades each glass
+  pixel once more (as a surface is: sun shadow, lamps, reflection) with
+  one to nine lookups of the frame behind; other pixels are a copy. A
+  window filling the screen is the worst case: about the cost of
+  shading the frame's surfaces again. To be timed on the reference GPU
+  and the mainstream card.
 - Not measured yet: the light in the air ("air light" in the GPU's
   timings): up to 921,600 froxels a frame (fewer: a ray stops at what
   its froxel shows), each a shadow lookup of four taps

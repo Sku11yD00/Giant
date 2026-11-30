@@ -57,6 +57,7 @@ struct HairPush;
 struct ResolvePush;
 struct ResolveExtras;
 struct SkyParams;
+struct ResolvePush;
 }
 class GeometryStreamer; // src/streaming.h
 class VoxelScene;       // src/voxel_scene.h
@@ -277,6 +278,19 @@ struct Material {
     // Hair on cards: an index into FrameInput::hair_card_looks
     // (k_no_hair_card_look, or past them: not; skin and eyes come first).
     u32 hair_card_look = k_no_hair_card_look;
+    // Glass (windows, bottles, visors, ice): seen through. What lies behind
+    // shows through it tinted by base_color (white: clear) and bent by its
+    // normals (refraction, 0 to 1: how far, a pane 0.05, a bottle 0.5), and
+    // blurred by its roughness (frosted glass); the glass itself shows the
+    // sun's and the lamps' highlights and its reflections, more at a
+    // glancing angle. Drawn after everything solid, from both sides; the
+    // nearest glass in a pixel only (glass behind glass does not show).
+    // It casts no shadow and is not in the voxel world (it blocks no bounce
+    // light and the far field does not show it). Not terrain, skin, an eye,
+    // hair or a cut-out, whatever else is set. RenderSettings::glass off:
+    // drawn solid.
+    bool glass = false;
+    float refraction = 0.05f;
 };
 
 // One of the ground's layers (FrameInput::terrain_layers), for materials
@@ -745,6 +759,8 @@ struct RenderSettings {
     bool character_occlusion = true;
     // Local lights (FrameInput::lights; lit views).
     bool local_lights = true;
+    // Glass (Material::glass; the lit view): seen through. Off: drawn solid.
+    bool glass = true;
     // Water (FrameInput::water_vertices; lit views).
     bool water = true;
     // Particles drawn (FrameInput::particle_bursts; the lit view). Off,
@@ -1204,6 +1220,7 @@ struct RenderStats {
     u32 local_shadow_small = 0;   // of the lights shaded with shadows, those on small tiles
     u32 local_shadow_no_room = 0; // lights that cast but found no tiles this frame (the furthest)
     u32 gi_lamps = 0;             // lamps lighting the voxel bricks lit this frame (global illumination)
+    bool glass = false;           // glass drawn this frame (Material::glass in view or not: the GPU culls it)
     u32 water_triangles = 0;      // water triangles drawn (in view or not: the GPU clips them)
     bool water_overflow = false;  // past k_max_water_vertices or _triangles: some left out
     u32 water_dropped = 0;        // triangles left out for bad indices or numbers
@@ -1640,6 +1657,12 @@ private:
                                  rhi::TextureHandle light);
     rhi::TextureHandle draw_water(rhi::CommandList& cmd, const FrameData& data, const FrameInput& frame,
                                   rhi::TextureHandle light);
+    // Glass over `light` (resolve.slang's ps_glass, from the glass's own visibility buffer): the light to draw over next.
+    rhi::TextureHandle draw_glass(rhi::CommandList& cmd, const FrameData& data, const FrameInput& frame,
+                                  rhi::TextureHandle light);
+    // One kind of material's clusters into the bound targets (draw_kinds; the glass's pass).
+    void draw_kind(rhi::CommandList& cmd, const FrameData& data, rhi::PipelineHandle pipeline, u32 kinds,
+                   const rhi::TransientMemory& frame, const CullBuffers* culled);
     // Particles over `light` (src/particles.h, shaders/particles.slang): the light to expose next.
     rhi::TextureHandle draw_particles(rhi::CommandList& cmd, const FrameData& data, const FrameInput& frame, rhi::TextureHandle light);
     // Auto exposure from the newest histogram the GPU is done with, eased;
@@ -1797,6 +1820,14 @@ private:
     rhi::TextureHandle m_fallback; // rgba16_float
     rhi::TextureHandle m_scene;    // rgba16_float: the light with screen reflections, before exposure
     rhi::TextureHandle m_water_light; // rgba16_float: and with water (made when first drawn)
+    // Glass (Material::glass): its own visibility buffer and depth (the nearest glass in each pixel, drawn
+    // after the solid world's, which it is not in), and the light with it over (made when first drawn).
+    rhi::TextureHandle m_glass_vis;
+    rhi::TextureHandle m_glass_depth;
+    rhi::TextureHandle m_glass_light;
+    rhi::PipelineHandle m_glass;
+    std::unique_ptr<gpu::ResolvePush> m_glass_push; // shading's, this frame's
+    bool m_glass_drawn = false;                     // this frame's glass is in m_glass_vis
     std::unique_ptr<Grooms> m_grooms;      // hair: the grooms added (src/hair.h)
     u32 m_groom_slots_made = 0;            // slots that ever held a groom
     std::unique_ptr<HairPlan> m_hair_plan; // this frame's plan (its memory kept)

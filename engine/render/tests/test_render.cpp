@@ -6157,3 +6157,220 @@ GIANT_TEST("render: d3d12 light shafts: fog in a wall's shadow is darker; a lamp
     GIANT_CHECK(!device->device_lost() && device->validation_errors() == 0);
     device->destroy(target);
 }
+
+GIANT_TEST("render: glass is drawn in a pass of its own after shading, only with glass in the frame and the setting on") {
+    NullScene s;
+    if (s.renderer == nullptr) return;
+    std::vector<Instance> instances(2);
+    instances[0].mesh = s.renderer->builtin(BuiltinMesh::plane);
+    instances[0].scale = {100.0f, 1.0f, 100.0f};
+    instances[1].mesh = s.renderer->builtin(BuiltinMesh::cube);
+    instances[1].position = {0.0, 1.0, -5.0};
+    instances[1].material = 1;
+    std::vector<Material> materials(2);
+    FrameInput frame;
+    frame.instances = instances;
+    frame.materials = materials;
+    frame.view.position = {0.0, 1.0, 0.0};
+    const auto timed = [&s](const char* name) {
+        const auto timings = s.device->gpu_timings();
+        return std::any_of(timings.begin(), timings.end(), [name](const rhi::GpuTiming& t) { return t.name == name; });
+    };
+    const auto before = [&s](const char* a, const char* b) {
+        usize at_a = 0, at_b = 0, i = 0;
+        for (const rhi::GpuTiming& t : s.device->gpu_timings()) {
+            ++i;
+            if (t.name == a) at_a = i;
+            if (t.name == b) at_b = i;
+        }
+        return at_a != 0 && at_b != 0 && at_a < at_b;
+    };
+    // No glass: no pass.
+    RenderStats st = s.settle(frame);
+    const u32 solid_draws = st.draws;
+    GIANT_CHECK(!st.glass && !timed("glass"));
+    // Glass: its visibility drawn apart and the pass over the shaded frame.
+    materials[1].glass = true;
+    frame.materials = materials;
+    st = s.settle(frame);
+    GIANT_CHECK(st.glass && before("shading", "glass") && before("glass", "post"));
+    GIANT_CHECK(st.draws > solid_draws);
+    // The setting off, or a debug view: drawn solid, as before.
+    frame.settings.glass = false;
+    st = s.settle(frame);
+    GIANT_CHECK(!st.glass && !timed("glass") && st.draws == solid_draws);
+    frame.settings.glass = true;
+    frame.settings.debug_view = DebugView::clusters;
+    st = s.settle(frame);
+    GIANT_CHECK(!st.glass && !timed("glass"));
+    frame.settings.debug_view = DebugView::lit;
+    st = s.settle(frame);
+    GIANT_CHECK(st.glass && timed("glass"));
+    // Hair, a cut-out or two sides set as well: still glass.
+    materials[1].two_sided = true;
+    materials[1].alpha_cutoff = 0.5f;
+    frame.materials = materials;
+    st = s.settle(frame);
+    GIANT_CHECK(st.glass && timed("glass"));
+    // Without multisampling too.
+    frame.settings.antialiasing = false;
+    st = s.settle(frame);
+    GIANT_CHECK(st.glass && timed("glass"));
+    GIANT_CHECK(!s.device->device_lost());
+}
+
+GIANT_TEST("render: d3d12 glass: what is behind shows through it, tinted and frosted; glass behind a wall does not show") {
+    rhi::DeviceDesc desc;
+    desc.backend = rhi::Backend::d3d12;
+    desc.software_adapter = true;
+    desc.debug_layer = true;
+    auto device = rhi::create_device(desc);
+    if (device == nullptr) return; // not on Windows
+    auto renderer = Renderer::create(*device);
+    GIANT_CHECK(renderer != nullptr);
+    if (renderer == nullptr) return;
+    constexpr u32 k_w = 64, k_h = 64;
+    rhi::TextureDesc target_desc;
+    target_desc.width = k_w;
+    target_desc.height = k_h;
+    target_desc.format = rhi::Format::rgba8_srgb;
+    target_desc.usage = rhi::TextureUsage::render_target;
+    const rhi::TextureHandle target = device->create_texture(target_desc);
+
+    FrameInput frame;
+    frame.settings.auto_exposure = false;
+    frame.settings.bloom = false;
+    frame.settings.gi = false;
+    frame.settings.voxel_world = false;
+    frame.settings.physical_sky = false;
+    frame.settings.reflections = false;
+    frame.settings.screen_space_reflections = false;
+    frame.settings.ambient_occlusion = false;
+    frame.settings.contact_shadows = false;
+    frame.settings.antialiasing = false;
+    frame.lighting.background = {0.0f, 0.0f, 1.0f}; // blue where nothing is drawn
+    frame.lighting.sun_light = {3.0f, 3.0f, 3.0f};
+    frame.lighting.sky_light = {0.1f, 0.1f, 0.1f};
+    frame.lighting.ground_light = {0.1f, 0.1f, 0.1f};
+    // (From the side: its mirror image in the pane is off the view.)
+    frame.lighting.sun_direction = normalize_or_zero(Vec3{0.6f, 0.5f, 0.6f});
+    frame.view.position = DVec3{0.0, 0.0, 0.0};
+    std::vector<Instance> instances;
+    std::vector<Material> materials;
+    bool glass_seen = false;
+    const auto draw = [&] {
+        frame.instances = instances;
+        frame.materials = materials;
+        int quiet = 0;
+        for (int i = 0; i < 64 && (i < 8 || quiet < 4); ++i) {
+            rhi::CommandList* cmd = device->begin_frame(nullptr);
+            GIANT_CHECK(cmd != nullptr);
+            if (cmd != nullptr) {
+                renderer->render(*cmd, target, frame);
+                device->end_frame();
+            }
+            const RenderStats& st = renderer->last_stats();
+            quiet = st.streamed_in == 0 && st.waiting == 0 && st.shadow_waiting == 0 ? quiet + 1 : 0;
+        }
+        glass_seen = renderer->last_stats().glass;
+        device->wait_idle();
+        return device->read_texture(target);
+    };
+    const auto pixel = [](const std::vector<u8>& image, u32 x, u32 y) {
+        const usize i = (static_cast<usize>(y) * k_w + x) * 4;
+        return std::array<int, 3>{image[i], image[i + 1], image[i + 2]};
+    };
+    const auto is_blue = [](const std::array<int, 3>& p) { return p[2] > p[0] + 100; };
+    const auto is_white = [](const std::array<int, 3>& p) { return p[0] > 100 && std::abs(p[0] - p[2]) < 30; };
+    const Quat upright{0.70710678f, 0.0f, 0.0f, 0.70710678f}; // a plane facing the camera
+    const u32 cx = k_w / 2, cy = k_h / 2;
+
+    // A clear 2 m pane before the blue background: the background shows
+    // through it; with the setting off it is a white card.
+    instances.assign(1, Instance{});
+    instances[0].mesh = renderer->builtin(BuiltinMesh::plane);
+    instances[0].rotation = upright;
+    instances[0].scale = {2.0f, 2.0f, 2.0f};
+    instances[0].position = DVec3{0.0, 0.0, -2.0};
+    materials.assign(1, Material{});
+    materials[0].base_color = {1.0f, 1.0f, 1.0f};
+    materials[0].roughness = 0.05f;
+    materials[0].glass = true;
+    const auto clear = pixel(draw(), cx - 6, cy);
+    GIANT_CHECK(glass_seen);
+    frame.settings.glass = false;
+    const auto card = pixel(draw(), cx - 6, cy);
+    GIANT_CHECK(!glass_seen);
+    frame.settings.glass = true;
+    std::printf("    pane before the background: glass %d %d %d, solid %d %d %d\n", clear[0], clear[1], clear[2], card[0],
+                card[1], card[2]);
+    GIANT_CHECK(is_blue(clear) && is_white(card));
+
+    // A lit white wall 4 m off behind the pane: white through clear glass
+    // (a little is lost to the pane's own reflection), red through red.
+    instances.assign(2, instances[0]);
+    instances[1].scale = {12.0f, 12.0f, 12.0f};
+    instances[1].position = DVec3{0.0, 0.0, -4.0};
+    instances[1].material = 1;
+    materials.assign(2, materials[0]);
+    materials[1] = Material{};
+    materials[1].base_color = {1.0f, 1.0f, 1.0f};
+    materials[1].roughness = 0.9f;
+    const auto through_clear = pixel(draw(), cx - 6, cy);
+    materials[0].base_color = {1.0f, 0.1f, 0.1f};
+    const auto through_red = pixel(draw(), cx - 6, cy);
+    instances[0].position = DVec3{0.0, 0.0, -6.0}; // the pane behind the wall
+    const auto hidden = pixel(draw(), cx - 6, cy);
+    instances.erase(instances.begin());
+    instances[0].material = 0;
+    materials.erase(materials.begin());
+    const auto bare = pixel(draw(), cx - 6, cy);
+    GIANT_CHECK(!glass_seen);
+    std::printf("    wall: bare %d %d %d, through clear %d %d %d, through red %d %d %d, pane behind it %d %d %d\n", bare[0],
+                bare[1], bare[2], through_clear[0], through_clear[1], through_clear[2], through_red[0], through_red[1],
+                through_red[2], hidden[0], hidden[1], hidden[2]);
+    GIANT_CHECK(is_white(bare) && is_white(through_clear) && std::abs(through_clear[0] - bare[0]) <= 24);
+    GIANT_CHECK(through_red[0] > 100 && through_red[1] < through_red[0] - 60 && through_red[2] < through_red[0] - 60);
+    GIANT_CHECK(std::abs(hidden[0] - bare[0]) <= 2 && std::abs(hidden[1] - bare[1]) <= 2 && std::abs(hidden[2] - bare[2]) <= 2);
+
+    // A dark wall with a glowing slab over its left half, behind the
+    // pane: sharp through smooth glass, spread over the slab's edge through
+    // frosted (rough) glass.
+    instances.assign(3, Instance{});
+    instances[0].mesh = renderer->builtin(BuiltinMesh::plane);
+    instances[0].rotation = upright;
+    instances[0].scale = {2.0f, 2.0f, 2.0f};
+    instances[0].position = DVec3{0.0, 0.0, -2.0};
+    instances[1] = instances[0];
+    instances[1].scale = {12.0f, 12.0f, 12.0f};
+    instances[1].position = DVec3{0.0, 0.0, -4.0};
+    instances[1].material = 1;
+    instances[2].mesh = renderer->builtin(BuiltinMesh::cube);
+    instances[2].scale = {4.0f, 8.0f, 0.1f};
+    instances[2].position = DVec3{-2.0, 0.0, -3.9};
+    instances[2].material = 2;
+    materials.assign(3, Material{});
+    materials[0].base_color = {1.0f, 1.0f, 1.0f};
+    materials[0].roughness = 0.05f;
+    materials[0].glass = true;
+    materials[1].base_color = {0.02f, 0.02f, 0.02f};
+    materials[2].base_color = {0.0f, 0.0f, 0.0f};
+    materials[2].emissive = {1.0f, 1.0f, 1.0f};
+    frame.lighting.sun_light = {0.0f, 0.0f, 0.0f};
+    frame.lighting.sky_light = {0.0f, 0.0f, 0.0f};
+    frame.lighting.ground_light = {0.0f, 0.0f, 0.0f};
+    // The light that crosses to the dark side of the slab's edge: the four pixels right of it.
+    const auto spill = [&] {
+        const auto image = draw();
+        int sum = 0;
+        for (u32 x = cx; x < cx + 4; ++x) sum += pixel(image, x, cy)[0];
+        return sum;
+    };
+    const int sharp = spill();
+    materials[0].roughness = 1.0f;
+    const int frosted = spill();
+    std::printf("    past the slab's edge: smooth glass %d, frosted %d\n", sharp, frosted);
+    GIANT_CHECK(frosted > sharp + 20);
+    GIANT_CHECK(!device->device_lost() && device->validation_errors() == 0);
+    device->destroy(target);
+}

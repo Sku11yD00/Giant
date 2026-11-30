@@ -234,6 +234,9 @@ GIANT_TEST("editor: render settings are view state") {
     const auto air_before = f.run("get_render_settings");
     GIANT_CHECK(air_before.value["air_light"] == true && air_before.value["air_light_distance"] == 300.0 &&
                 air_before.value["last_frame"].contains("air_light"));
+    GIANT_CHECK(air_before.value["glass"] == true && air_before.value["last_frame"].contains("glass"));
+    GIANT_CHECK(f.run("set_render_settings", {{"glass", false}}).value["glass"] == false && !f.state.render_settings.glass);
+    GIANT_CHECK(f.run("set_render_settings", {{"glass", true}}).ok && f.state.render_settings.glass);
     const auto air = f.run("set_render_settings", {{"air_light", false}, {"air_light_distance", 120}, {"air_dust", 0.001}});
     GIANT_CHECK(air.ok && air.value["air_light"] == false && air.value["air_light_distance"] == 120.0);
     GIANT_CHECK(!f.state.render_settings.air_light && f.state.render_settings.air_light_distance == 120.0f &&

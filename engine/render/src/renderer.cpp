@@ -76,7 +76,7 @@ u32 groups_of(u32 items, u32 per_group) { return (items + per_group - 1) / per_g
 // colour space, else rhi::k_no_descriptor.
 template <class Descriptor>
 gpu::Material to_gpu(const Material& m, Descriptor&& descriptor, usize skin_looks, usize eye_looks,
-                     usize hair_card_looks) {
+                     usize hair_card_looks, bool glass_on = false) {
     gpu::Material out{};
     set4(out.base_roughness, m.base_color, m.roughness);
     set4(out.emissive_metallic, m.emissive, m.metallic);
@@ -98,6 +98,14 @@ gpu::Material to_gpu(const Material& m, Descriptor&& descriptor, usize skin_look
         out.alpha_cutoff = cutoff;
     }
     out.canopy = std::isfinite(m.canopy) ? std::clamp(m.canopy, 0.0f, 1.0f) : 0.0f;
+    if (m.glass && glass_on && !m.terrain) {
+        // Glass: from both sides, never cut out, and nothing else; how far it bends what is behind it in translucency's place.
+        out.flags = gpu::k_material_glass | gpu::k_material_two_sided;
+        out.alpha_cutoff = 0.0f;
+        out.canopy = 0.0f;
+        out.translucency = std::isfinite(m.refraction) ? std::clamp(m.refraction, 0.0f, 1.0f) : 0.0f;
+        return out;
+    }
     if (m.eye_look < std::min<usize>(eye_looks, k_max_eye_looks) && !m.terrain) {
         out.flags |= gpu::k_material_eye | ((m.eye_look + 1) << gpu::k_material_look_shift);
     } else if (m.skin_look < std::min<usize>(skin_looks, k_max_skin_looks) && !m.terrain) {
@@ -341,6 +349,8 @@ Renderer::~Renderer() {
     }
     for (const rhi::TextureHandle t : m_subsurface) m_device.destroy(t);
     m_device.destroy(m_water_light);
+    for (const rhi::TextureHandle t : {m_glass_vis, m_glass_depth, m_glass_light}) m_device.destroy(t);
+    m_device.destroy(m_glass);
     for (u32 i = 0; m_grooms != nullptr && i < m_groom_slots_made; ++i) m_device.destroy(m_grooms->slot(i).buffer);
     for (const rhi::TextureHandle t :
          {m_hair_depth, m_hair_accum, m_hair_reveal, m_hair_light, m_hair_shadow_depth, m_hair_shadow_opacity}) {
@@ -645,6 +655,11 @@ bool Renderer::init() {
     resolve.color_count = 1;
     resolve.name = "shade visibility (no screen reflections)";
     m_resolve_direct = m_device.create_pipeline(resolve);
+    // Glass over the light (ps_glass): the same vertex shader and push constants.
+    resolve.pixel = shaders::resolve_glass_ps();
+    resolve.name = "glass";
+    m_glass = m_device.create_pipeline(resolve);
+    resolve.pixel = shaders::resolve_direct_ps();
     // With skin's light set aside for subsurface.slang (a target more).
     resolve.pixel = shaders::resolve_direct_spread_ps();
     resolve.color_formats[1] = rhi::Format::rgba16_float;
@@ -1861,6 +1876,10 @@ bool Renderer::ensure_targets(u32 width, u32 height, bool super) {
     m_particles_ready = false;
     m_device.destroy(m_water_light); // the frame's size: made again when water is drawn
     m_water_light = {};
+    for (rhi::TextureHandle* t : {&m_glass_vis, &m_glass_depth, &m_glass_light}) { // and when glass is
+        m_device.destroy(*t);
+        *t = {};
+    }
     for (rhi::TextureHandle* t : {&m_hair_depth, &m_hair_accum, &m_hair_reveal, &m_hair_light}) {
         m_device.destroy(*t); // the frame's size: made again when hair is drawn
         *t = {};
@@ -2435,6 +2454,35 @@ void Renderer::raster(rhi::CommandList& cmd, const FrameData& data, u32 pass, bo
         draw_kinds(cmd, data, pipelines, data.frame, gpu ? &m_cull : nullptr);
     }
     cmd.end_render_pass();
+    // Glass: the same clusters' glass into its own visibility buffer and depth (the nearest glass in
+    // each pixel; one sample a pixel), for draw_glass. It is not in the solid world's.
+    if (pass == 0) m_glass_drawn = false;
+    if ((data.kinds & (1u << gpu::k_material_kind_glass)) != 0u && (gpu || data.entry_count > 0)) {
+        if (!m_glass_vis.valid() || !m_glass_depth.valid()) {
+            rhi::TextureDesc target;
+            target.width = m_width;
+            target.height = m_height;
+            target.format = rhi::Format::depth32_float;
+            target.usage = rhi::TextureUsage::depth_target | rhi::TextureUsage::sampled;
+            target.name = "glass depth";
+            if (!m_glass_depth.valid()) m_glass_depth = m_device.create_texture(target);
+            target.format = rhi::Format::rg32_uint;
+            target.usage = rhi::TextureUsage::render_target | rhi::TextureUsage::sampled;
+            target.name = "glass visibility buffer";
+            if (!m_glass_vis.valid()) m_glass_vis = m_device.create_texture(target);
+        }
+        if (m_glass_vis.valid() && m_glass_depth.valid()) { // (else out of memory: no glass this frame)
+            rhi::RenderPassDesc glass;
+            const rhi::LoadOp glass_load = m_glass_drawn ? rhi::LoadOp::load : rhi::LoadOp::clear;
+            glass.colors[0] = {m_glass_vis, glass_load, {0.0f, 0.0f, 0.0f, 0.0f}};
+            glass.depth = {m_glass_depth, glass_load, 0.0f};
+            cmd.begin_render_pass(glass);
+            draw_kind(cmd, data, (data.use_mesh_shaders ? m_raster_mesh : m_raster_vertex)[1],
+                      1u << gpu::k_material_kind_glass, data.frame, gpu ? &m_cull : nullptr);
+            cmd.end_render_pass();
+            m_glass_drawn = true;
+        }
+    }
     cmd.end_timing();
 }
 
@@ -2443,46 +2491,51 @@ void Renderer::draw_kinds(rhi::CommandList& cmd, const FrameData& data,
                           const CullBuffers* culled) {
     // A draw for each kind of material in the frame (opaque one-sided
     // first; each draw skips the other kinds' clusters). With one kind only,
-    // the draw takes every cluster.
+    // the draw takes every cluster. (Glass, a kind past these, is in none.)
     const bool one_kind = (data.kinds & (data.kinds - 1u)) == 0u;
     for (u32 kind = 0; kind < gpu::k_material_kinds; ++kind) {
         if ((data.kinds & (1u << kind)) == 0u) continue;
-        cmd.set_pipeline(pipelines[kind]);
-        gpu::RasterPush push{};
-        push.kinds = one_kind ? 0u : 1u << kind;
-        push.materials = data.materials.descriptor;
-        push.material_offset = data.materials.offset;
-        push.material_count = data.material_count;
-        push.frame = frame.descriptor;
-        push.frame_offset = frame.offset;
-        push.instances = data.instances.descriptor;
-        push.instance_offset = data.instances.offset;
-        push.meshes = data.meshes.descriptor;
-        push.mesh_offset = data.meshes.offset;
-        if (culled != nullptr) {
-            push.visible = m_device.read_descriptor(culled->visible);
-            push.visible_offset = 0;
-            push.range = m_device.read_descriptor(culled->counters);
-            push.range_offset = gpu::k_slot_range * 4;
-        } else {
-            push.visible = data.entries.descriptor;
-            push.visible_offset = data.entries.offset;
-            push.range = data.range.descriptor;
-            push.range_offset = data.range.offset;
-        }
-        cmd.push(push);
-        if (culled != nullptr && data.use_mesh_shaders) {
-            cmd.dispatch_mesh_indirect(culled->args, gpu::k_args_raster);
-        } else if (culled != nullptr) {
-            cmd.draw_indirect(culled->args, gpu::k_args_raster + 16);
-        } else if (data.use_mesh_shaders) {
-            const u32 n = data.entry_count;
-            cmd.dispatch_mesh(std::min(n, k_max_mesh_groups), groups_of(n, k_max_mesh_groups));
-        } else {
-            cmd.draw(k_vertices_per_cluster, data.entry_count);
-        }
-        ++m_stats.draws;
+        draw_kind(cmd, data, pipelines[kind], one_kind ? 0u : 1u << kind, frame, culled);
     }
+}
+
+void Renderer::draw_kind(rhi::CommandList& cmd, const FrameData& data, rhi::PipelineHandle pipeline, u32 kinds,
+                         const rhi::TransientMemory& frame, const CullBuffers* culled) {
+    cmd.set_pipeline(pipeline);
+    gpu::RasterPush push{};
+    push.kinds = kinds;
+    push.materials = data.materials.descriptor;
+    push.material_offset = data.materials.offset;
+    push.material_count = data.material_count;
+    push.frame = frame.descriptor;
+    push.frame_offset = frame.offset;
+    push.instances = data.instances.descriptor;
+    push.instance_offset = data.instances.offset;
+    push.meshes = data.meshes.descriptor;
+    push.mesh_offset = data.meshes.offset;
+    if (culled != nullptr) {
+        push.visible = m_device.read_descriptor(culled->visible);
+        push.visible_offset = 0;
+        push.range = m_device.read_descriptor(culled->counters);
+        push.range_offset = gpu::k_slot_range * 4;
+    } else {
+        push.visible = data.entries.descriptor;
+        push.visible_offset = data.entries.offset;
+        push.range = data.range.descriptor;
+        push.range_offset = data.range.offset;
+    }
+    cmd.push(push);
+    if (culled != nullptr && data.use_mesh_shaders) {
+        cmd.dispatch_mesh_indirect(culled->args, gpu::k_args_raster);
+    } else if (culled != nullptr) {
+        cmd.draw_indirect(culled->args, gpu::k_args_raster + 16);
+    } else if (data.use_mesh_shaders) {
+        const u32 n = data.entry_count;
+        cmd.dispatch_mesh(std::min(n, k_max_mesh_groups), groups_of(n, k_max_mesh_groups));
+    } else {
+        cmd.draw(k_vertices_per_cluster, data.entry_count);
+    }
+    ++m_stats.draws;
 }
 
 void Renderer::build_hzb(rhi::CommandList& cmd) {
@@ -2930,7 +2983,8 @@ void Renderer::draw_local_shadows(rhi::CommandList& cmd, FrameData& data, const 
             const bool cut = draw == 1;
             cmd.set_pipeline(mesh ? (cut ? m_shadow_mesh_cut : m_shadow_mesh)
                                   : (cut ? m_shadow_vertex_cut : m_shadow_vertex));
-            r.kinds = !cuts ? 0u : cut ? k_cut_kinds : ~k_cut_kinds & 0b1111u;
+            // (Never glass, a kind past these: it casts no shadow.)
+            r.kinds = !cuts && data.kinds < 16u ? 0u : cut ? k_cut_kinds : ~k_cut_kinds & 0b1111u;
             cmd.push(r);
             if (mesh) {
                 cmd.dispatch_mesh_indirect(c.args, gpu::k_args_raster);
@@ -3253,7 +3307,8 @@ void Renderer::draw_shadows(rhi::CommandList& cmd, FrameData& data, const FrameI
             const bool cut = draw == 1;
             cmd.set_pipeline(mesh ? (cut ? m_shadow_mesh_cut : m_shadow_mesh)
                                   : (cut ? m_shadow_vertex_cut : m_shadow_vertex));
-            r.kinds = !cuts ? 0u : cut ? k_cut_kinds : ~k_cut_kinds & 0b1111u;
+            // (Never glass, a kind past these: it casts no shadow.)
+            r.kinds = !cuts && data.kinds < 16u ? 0u : cut ? k_cut_kinds : ~k_cut_kinds & 0b1111u;
             cmd.push(r);
             if (mesh) {
                 cmd.dispatch_mesh_indirect(c.args, gpu::k_args_raster);
@@ -3695,6 +3750,10 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
         if (in.always_mesh || in.moves || !(radius <= far_radius) || skinned(in.mesh)) {
             return false;
         }
+        // (Glass is not in the voxel world: nothing would show in its place.)
+        if (in.material < frame.materials.size() && frame.materials[in.material].glass) {
+            return false;
+        }
         const Vec3 c = rotate(in.rotation, Vec3{bounds.center.x * in.scale.x, bounds.center.y * in.scale.y,
                                                 bounds.center.z * in.scale.z});
         const DVec3 center = in.position + DVec3{c.x, c.y, c.z};
@@ -3900,7 +3959,8 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     for (usize i = 0; i < material_limit; ++i) {
         const Material& m = frame.materials[i];
         m_gpu_materials.push_back(to_gpu(m, texture_descriptor, frame.skin_looks.size(), frame.eye_looks.size(),
-                                         frame.hair_card_looks.size()));
+                                         frame.hair_card_looks.size(),
+                                         frame.settings.glass && frame.settings.debug_view == DebugView::lit));
         const std::array<TextureId, 4> ids{m.base_color_texture, m.normal_texture, m.roughness_metal_texture,
                                            m.occlusion_texture};
         // Skin's detail normals, tiled: finer by the tiling's levels.
@@ -4849,6 +4909,8 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     if (extras_memory.data == nullptr) {
         return; // out of memory: the device is lost
     }
+    if (m_glass_push == nullptr) m_glass_push = std::make_unique<gpu::ResolvePush>();
+    *m_glass_push = push; // (draw_glass shades the glass's surfaces with the same)
     // The light in the air (fog_light.slang), which shading's fog reads: from the sun's
     // shadows and the lamps, as shading has them.
     if (sky && m_air_light_on) {
@@ -4934,6 +4996,8 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     }
     // Water in the lit view only (the light alone shows the scene's light, not the water's own colour).
     if (frame.settings.debug_view == DebugView::lit && frame.settings.water) exposed = draw_water(cmd, data, frame, exposed);
+    // Glass over the solid world, hair and water (the lit view only); particles then go over it.
+    if (m_glass_drawn) exposed = draw_glass(cmd, data, frame, exposed);
     // Particles over it all (the lit view only, like water).
     if (frame.settings.debug_view == DebugView::lit && frame.settings.particles) {
         exposed = draw_particles(cmd, data, frame, exposed);
@@ -4961,6 +5025,47 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     }
     finish_stats(data);
     mark(CpuSection::shading);
+}
+
+rhi::TextureHandle Renderer::draw_glass(rhi::CommandList& cmd, const FrameData& data, const FrameInput& frame,
+                                        rhi::TextureHandle light) {
+    if (frame.settings.debug_view != DebugView::lit || m_glass_push == nullptr || m_shading_extras.data == nullptr) {
+        return light;
+    }
+    if (!m_glass_light.valid()) {
+        rhi::TextureDesc desc;
+        desc.width = m_width;
+        desc.height = m_height;
+        desc.format = rhi::Format::rgba16_float;
+        desc.usage = rhi::TextureUsage::render_target | rhi::TextureUsage::sampled;
+        desc.name = "light with glass";
+        m_glass_light = m_device.create_texture(desc);
+        if (!m_glass_light.valid()) return light; // out of memory: no glass this frame
+    }
+    cmd.begin_timing("glass");
+    cmd.barrier(light, rhi::ResourceState::shader_read);
+    cmd.barrier(m_depth, rhi::ResourceState::shader_read);
+    cmd.barrier(m_glass_vis, rhi::ResourceState::shader_read);
+    // One draw over the screen: the light as it is, and where glass is nearest, the glass over it.
+    gpu::ResolvePush push = *m_glass_push;
+    push.vis = m_device.read_descriptor(m_glass_vis);
+    push.behind = m_device.read_descriptor(light);
+    push.depth = m_device.read_descriptor(m_depth);
+    push.tile_columns = 0; // no decals on glass
+    // (Its surfaces are lit as shading's were, by this frame's extras, but with no screen images of
+    // them: ambient occlusion, contact shadows and the rest are the solid world's.)
+    rhi::RenderPassDesc pass;
+    pass.colors[0] = {m_glass_light, rhi::LoadOp::discard, {0.0f, 0.0f, 0.0f, 0.0f}}; // every pixel is written
+    cmd.begin_render_pass(pass);
+    cmd.set_pipeline(m_glass);
+    cmd.push(push);
+    cmd.draw(3);
+    m_stats.post_draws += 1;
+    cmd.end_render_pass();
+    cmd.end_timing();
+    m_stats.glass = true;
+    static_cast<void>(data);
+    return m_glass_light;
 }
 
 rhi::TextureHandle Renderer::draw_water(rhi::CommandList& cmd, const FrameData& data, const FrameInput& frame,
