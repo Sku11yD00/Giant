@@ -63,6 +63,10 @@ CcShader shader_of(std::string_view name) {
 CcMaterial read_material(const Json& m) {
     CcMaterial out;
     if (const Json* two = member(m, "Two Side"); two != nullptr && two->is_boolean()) out.two_sided = two->get<bool>();
+    if (const Json* node = member(m, "Node Type"); node != nullptr && node->is_string()) {
+        const std::string type = node->get<std::string>();
+        out.hair_node = type == "Hair" || type == "Eyelash" || type == "Brow" || type == "Beard";
+    }
     if (const Json* textures = member(m, "Textures")) {
         out.base_color = inside(member(*textures, "Base Color"));
         out.normal = inside(member(*textures, "Normal"));
@@ -242,9 +246,11 @@ CcPart apply_cc_material(const CcMaterial& cc, std::string_view name, const std:
     }
     const bool cut = !maps.opacity.empty() || (material.alpha_cutoff > 0.0f && !maps.base_color.empty());
     // (Their opacity is painted to be blended: a low cutoff keeps the thin strokes.)
-    const auto cut_out = [&](float cutoff) {
+    // (Hair's own cutoff whatever the import gave: an FBX has none, only the usual one for
+    // what its file blends, which eats thin strands.)
+    const auto cut_out = [&](float cutoff, bool hair) {
         part.cut_out = true;
-        if (material.alpha_cutoff <= 0.0f) material.alpha_cutoff = cutoff;
+        if (hair || material.alpha_cutoff <= 0.0f) material.alpha_cutoff = cutoff;
     };
     const auto solid = [&] {
         part.solid = true;
@@ -315,7 +321,7 @@ CcPart apply_cc_material(const CcMaterial& cc, std::string_view name, const std:
     }
     case CcShader::hair:
         if (!maps.base_color.empty()) {
-            cut_out(0.3f);
+            cut_out(0.3f, true);
             material.hair_cards = world::HairCardLook{};
             material.two_sided = true;
             material.metallic = 0.0f;
@@ -323,7 +329,7 @@ CcPart apply_cc_material(const CcMaterial& cc, std::string_view name, const std:
         break;
     case CcShader::plain:
         if (cut) {
-            cut_out(hair_named ? 0.2f : 0.4f);
+            cut_out(hair_named ? 0.2f : 0.4f, hair_named);
             material.two_sided = material.two_sided || cc.two_sided;
             if (hair_named) {
                 material.hair_cards = world::HairCardLook{};

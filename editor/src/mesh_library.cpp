@@ -464,7 +464,8 @@ MeshLibrary::Loaded MeshLibrary::import(const std::string& path, Mesh* replace) 
                 Part& part = mesh->parts[p];
                 if (material == nullptr || !part.material) continue;
                 const std::string& name = imported.materials[sources[p].material].name;
-                const CcPart made = apply_cc_material(*material, name, folder, false, named_as_hair(name), *part.material, mesh->warnings);
+                const bool hair = material->hair_node || named_as_hair(name);
+                const CcPart made = apply_cc_material(*material, name, folder, false, hair, *part.material, mesh->warnings);
                 // (The first part is the entity's own look: never hidden, never cut out. A clear
                 // shell the JSON says nothing more of stays one.)
                 const bool was_hidden = part.hidden;
@@ -479,7 +480,25 @@ MeshLibrary::Loaded MeshLibrary::import(const std::string& path, Mesh* replace) 
                     // (Said of it as a clear shell before the JSON was read: drawn after all.)
                     std::erase_if(mesh->warnings, [&](const std::string& w) { return w.starts_with("\"" + part.name + "\" is a clear shell"); });
                 }
+                if (made.solid || made.hidden || (made.cut_out && part.material->hair_cards)) {
+                    // (Said of it before the JSON was read; the JSON's look is what it is drawn as.)
+                    std::erase_if(mesh->warnings,
+                                  [&](const std::string& w) { return w.starts_with("\"" + part.name + "\" is blended in its file"); });
+                }
                 ++taken;
+            }
+            // An export copied without its textures folder names very many images that are not
+            // there: the first few told, the rest counted.
+            {
+                usize missing = 0;
+                std::erase_if(mesh->warnings, [&](const std::string& w) {
+                    return w.find("the character's JSON names for") != std::string::npos && ++missing > 3;
+                });
+                if (missing > 3) {
+                    mesh->warnings.push_back("and " + std::to_string(missing - 3) +
+                                             " more images the character's JSON names are missing: copy the whole "
+                                             "export, its textures folder too");
+                }
             }
             if (taken == 0) {
                 mesh->warnings.push_back("the JSON beside it names none of its materials: read as a plain FBX");

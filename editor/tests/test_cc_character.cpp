@@ -63,6 +63,7 @@ const char* k_json = R"({
             "Hair_Transparency": {"Two Side": true,
               "Textures": {"Base Color": {"Texture Path": "textures/hair.png"}, "Opacity": {"Texture Path": "textures/hair_Opacity.png"}},
               "Custom Shader": {"Shader Name": "RLHair"}},
+            "Scalp_Base": {"Material Type": "Tra", "Node Type": "Hair"},
             "Std_Eyelash": {"Material Type": "Tra",
               "Textures": {"Base Color": {"Texture Path": "textures/lash.png"}, "Opacity": {"Texture Path": "textures/lash_Opacity.png"}}},
             "Shirt": {"Material Type": "Pbr",
@@ -102,7 +103,7 @@ GIANT_TEST("character creator: the export's JSON is read by material: its maps, 
     const std::optional<CcCharacter> cc = read_cc_character(k_json, error);
     GIANT_CHECK(cc.has_value() && error.empty());
     if (!cc) return;
-    GIANT_CHECK(cc->generation == "G3Plus" && cc->materials.size() == 11);
+    GIANT_CHECK(cc->generation == "G3Plus" && cc->materials.size() == 12);
     const auto body = cc->materials.find("Std_Skin_Body");
     GIANT_CHECK(body != cc->materials.end());
     if (body == cc->materials.end()) return;
@@ -122,6 +123,8 @@ GIANT_TEST("character creator: the export's JSON is read by material: its maps, 
     GIANT_CHECK(shader("Std_Upper_Teeth") == CcShader::teeth && shader("Std_Tongue") == CcShader::tongue);
     GIANT_CHECK(shader("Hair_Transparency") == CcShader::hair && shader("Std_Eyelash") == CcShader::plain);
     GIANT_CHECK(cc->materials.find("Hair_Transparency")->second.two_sided);
+    // ("Node Type" marks a hairstyle's scalp and base layers, which no shader or name does.)
+    GIANT_CHECK(cc->find("Scalp_Base") != nullptr && cc->find("Scalp_Base")->hair_node && !cc->find("Shirt")->hair_node);
     // Paths that leave the folder, name a drive or are no text: left out.
     const CcMaterial& shirt = cc->materials.find("Shirt")->second;
     GIANT_CHECK(shirt.base_color.empty() && shirt.normal.empty() && shirt.roughness.empty() && shirt.occlusion.empty());

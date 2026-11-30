@@ -16,7 +16,7 @@
 // from the moved surface, as files' own are not to be trusted), and each
 // animation stack as a clip of the joints and blend shape weights it moves,
 // sampled 30 times a second.
-// As for glTF, a character keeps k_max_morph_targets morph targets (256,
+// As for glTF, a character keeps k_max_morph_targets morph targets (512,
 // after merging by name): shapes past them are skipped, warned of, and so
 // are their weights' curves.
 //

@@ -43,6 +43,7 @@ struct CcMaterial {
     std::map<std::string, double, std::less<>> numbers;
     std::optional<double> scatter_radius; // "Subsurface Scatter"."Radius", centimetres
     bool two_sided = false;
+    bool hair_node = false; // "Node Type" says hair, a lash, a brow or a beard (their scalp and base layers too)
     double number(std::string_view name, double otherwise) const;
 };
 
@@ -70,7 +71,7 @@ std::optional<CcCharacter> read_cc_character_beside(const std::filesystem::path&
 // where it has none). `folder`: the FBX's, as the mesh's path names it (""
 // or "people/hero"); an image is taken only if it is a file there.
 // `cornea_drawn`: for an eyeball, its cornea is drawn as the eye (corneas
-// are applied first). `hair_named`: the material's name says hair, lashes
+// are applied first). `hair_named`: the material's name or node type says hair, lashes
 // or brows. `hidden`: the part is not to be drawn at all (the lids' shade
 // and the tear line, which the eye's look gives; the eyeball under a cornea
 // drawn as the eye; a cornea with no colour map over an eyeball that is).

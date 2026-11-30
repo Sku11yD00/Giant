@@ -2393,7 +2393,7 @@ read yet, and warned of: a map that is not a file in the FBX's folder
 (images kept inside the FBX too), a Phong material's shininess map (it
 runs the other way from roughness), in-between blend shapes, a second uv
 set.
-Cameras and lights are not read, without a word. A character keeps 256
+Cameras and lights are not read, without a word. A character keeps 512
 morph targets, as from glTF: weight curves of shapes past them are
 dropped, counted in one warning. Blend shapes of a file with no skin are
 skipped, as glTF's are. Cost: a load-time step only (nothing at run time).
@@ -2433,9 +2433,11 @@ parts):
 - teeth (`RLTeethGum`): non-metal, dimmed by the JSON's "Teeth
   Brightness" as its shader dims them, as rough as its "Front Roughness";
   the tongue (`RLTongue`): flesh, a skin look with less scatter;
-- hair (`RLHair`), and lashes and brows by their names: hair on cards,
-  cut out by the opacity image at a low cutoff (0.3, lashes and brows
-  0.2: they are painted to be blended, and nothing is), from both sides.
+- hair (`RLHair`), and lashes, brows and a hairstyle's scalp and base
+  layers by their names or the JSON's "Node Type" (Hair, Eyelash, Brow,
+  Beard): hair on cards, cut out by the opacity image at a low cutoff
+  (0.3, the plain layers 0.2: they are painted to be blended, and
+  nothing is), from both sides.
 The character's own look, its first part, is its skin with the most
 triangles, never hair, so an entity given the file is skin where the
 file's is (`take_file_look`). An entity's own `parts` still override any
@@ -2446,16 +2448,24 @@ images it names along.
 
 What it is built on: the JSON's key names and shader names as the public
 Blender importer for these exports reads them (read for the format's
-facts; none of its code is here), not yet a real Character Creator 5
-export, so names that changed in version 5 would be passed over until one
-is tried; whether its normal maps are green-up (taken so) and the
-radius's unit are not checked against one either. Not read yet: each
+facts; none of its code is here), and one real Character Creator 5
+export run through the import (26 materials: 20 parts, 99 joints, 489
+blend shapes, about 2 s), without its `textures` folder, so the maps
+kept there (roughness, occlusion, the skin's fine normal) and how it
+looks drawn are not yet checked; whether its normal maps are green-up
+(taken so) and the radius's unit are not checked either. An export
+copied without that folder says so once: the first three missing images
+are named and the rest counted. A face of this kind has near 500 blend
+shapes, so a mesh keeps up to 512 morph targets
+(`geometry::k_max_morph_targets`, 256 before; the skinning pass reads a
+vertex's moves only, so the cost is by what moves a vertex, not by the
+count). Not read yet: each
 map's "Strength", the materials' "Diffuse Color", the sclera's own image
 and brightness, the masks that vary roughness and scatter over the face,
 the cavity and specular masks, the teeth and tongue's gradient occlusion
 and masks, hair's root, ID and flow maps (the hair look's own strands
-stand in), the dye and tint numbers, "Node Type" (hair is told by its
-shader or its name), and the expression wrinkle maps (their own piece).
+stand in), the dye and tint numbers, and the expression wrinkle maps (their own
+piece).
 Two meshes of one character that share a material's name draw alike (the
 JSON is read by material name).
 
