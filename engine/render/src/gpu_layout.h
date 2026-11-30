@@ -713,8 +713,24 @@ struct SkyParams {
     float moon_lit;
     float moon_sun[3];
     float pad1;
+    u32 fog_light;       // read descriptor: the light in the air (fog_light.slang; fog_light_far 0: none)
+    float fog_light_far; // metres its last slice ends
+    float pad2[2];
 };
-static_assert(sizeof(SkyParams) == 336);
+static_assert(sizeof(SkyParams) == 352);
+
+// fog_light.slang's FogLightPush.
+struct FogLightPush {
+    u32 frame;
+    u32 frame_offset;
+    u32 extras;
+    u32 extras_offset;
+    u32 target; // write descriptor
+    float dust; // what the dust in the air scatters, per metre
+    u32 sun_on;
+    u32 pad;
+};
+static_assert(sizeof(FogLightPush) == 32);
 
 // sky.slang's SkyPush (all its passes).
 struct SkyPush {

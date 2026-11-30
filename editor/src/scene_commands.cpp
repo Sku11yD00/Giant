@@ -894,6 +894,9 @@ Json render_settings_json(const EditorState& state) {
             {"particles", state.render_settings.particles},
             {"physical_sky", state.render_settings.physical_sky},
             {"aerial_distance", state.render_settings.aerial_distance},
+            {"air_light", state.render_settings.air_light},
+            {"air_light_distance", state.render_settings.air_light_distance},
+            {"air_dust", state.render_settings.air_dust},
             {"auto_exposure", state.render_settings.auto_exposure},
             {"exposure_compensation", state.render_settings.exposure_compensation},
             {"exposure_min", state.render_settings.exposure_min},
@@ -928,6 +931,7 @@ Json render_settings_json(const EditorState& state) {
               {"planar_reflection", s.planar_reflection},
               {"planar_reflector", s.planar_reflector},
               {"planar_water", s.planar_water},
+              {"air_light", s.air_light},
               {"particles",
                {{"alive", s.particles}, {"born", s.particles_born}, {"dropped", s.particles_dropped},
                 {"cut", s.particles_cut}, {"drawn", s.particles_drawn}}},
@@ -2319,6 +2323,12 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
          "after sunset), the clear air between the camera and what it sees (far land fades blue, out to "
          "aerial_distance metres, default 32000) and the ambient light taken from the sky itself all round "
          "instead of the flat sky and ground colours (default on). "
+         "air_light: light shafts, and lamps lit in fog (default on; with a weather set; lit views): the fog within "
+         "air_light_distance metres (default 300) is darker where the sun's shadows fall through it, lamps light "
+         "the fog and dust round them with their shadows, and air_dust (what the dust in the air scatters per "
+         "metre, default 0.0001; 0: none) shows shafts and lamps' glow on a clear day too; in froxels over the "
+         "view every frame, nothing blended over frames (last_frame.air_light says it was worked out; the GPU "
+         "timing is \"air light\"). "
          "auto_exposure: the image's brightness follows the scene's as eyes adapt (default on; lit views): "
          "measured every frame (read back a frame or two later), its middle brought to middle grey, raised "
          "by exposure_compensation stops (default 0), kept within exposure_min to exposure_max stops "
@@ -2385,6 +2395,9 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
                 {"particles", {{"type", "boolean"}}},
                 {"physical_sky", {{"type", "boolean"}}},
                 {"aerial_distance", number(1000, 100000, "Metres the air over the view is worked out to. Default 32000.")},
+                {"air_light", {{"type", "boolean"}}},
+                {"air_light_distance", number(50, 2000, "Metres from the camera light shafts and lamps in fog are worked out to. Default 300.")},
+                {"air_dust", number(0, 0.01, "What the dust in the air scatters, per metre. Default 0.0001; 0: none.")},
                 {"auto_exposure", {{"type", "boolean"}}},
                 {"exposure_compensation", number(-10, 10, "Stops brighter than middle grey. Default 0.")},
                 {"exposure_min", number(-20, 20, "Stops: the least auto exposure goes to. Default -16.")},
@@ -2482,6 +2495,9 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
              r.particles = args.value("particles", r.particles);
              r.physical_sky = args.value("physical_sky", r.physical_sky);
              r.aerial_distance = args.value("aerial_distance", r.aerial_distance);
+             r.air_light = args.value("air_light", r.air_light);
+             r.air_light_distance = args.value("air_light_distance", r.air_light_distance);
+             r.air_dust = args.value("air_dust", r.air_dust);
              r.auto_exposure = args.value("auto_exposure", r.auto_exposure);
              r.exposure_compensation = args.value("exposure_compensation", r.exposure_compensation);
              r.exposure_min = args.value("exposure_min", r.exposure_min);

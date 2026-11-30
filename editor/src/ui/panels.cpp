@@ -2035,6 +2035,30 @@ void EditorPanels::draw_engine(const FrameInfo& frame) {
                 }
             }
         }
+        bool air_light = r.air_light;
+        if (ImGui::Checkbox("Light shafts and lamps in fog", &air_light)) {
+            run("set_render_settings", {{"air_light", air_light}});
+        }
+        if (ImGui::IsItemHovered()) {
+            ImGui::SetTooltip("The sun cuts shafts through fog and dust where shadows fall,\n"
+                              "and lamps light the fog round them. Needs a weather.");
+        }
+        if (r.air_light) {
+            float air_distance = r.air_light_distance;
+            if (ImGui::SliderFloat("Shafts reach", &air_distance, 50.0f, 2000.0f, "%.0f m")) {
+                run("set_render_settings", {{"air_light_distance", std::clamp(air_distance, 50.0f, 2000.0f)}});
+            }
+            if (ImGui::IsItemHovered()) {
+                ImGui::SetTooltip("How far from the camera shafts and lamps in fog are worked out.\nShorter: finer near the camera.");
+            }
+            float dust = r.air_dust * 10000.0f;
+            if (ImGui::SliderFloat("Dust in the air", &dust, 0.0f, 100.0f, "%.1f")) {
+                run("set_render_settings", {{"air_dust", std::clamp(dust, 0.0f, 100.0f) / 10000.0f}});
+            }
+            if (ImGui::IsItemHovered()) {
+                ImGui::SetTooltip("Dust shows shafts and the lamps' glow on a clear day too. 0: only fog does.");
+            }
+        }
         bool characters = r.character_occlusion;
         if (ImGui::Checkbox("Characters shade the light round them", &characters)) {
             run("set_render_settings", {{"character_occlusion", characters}});

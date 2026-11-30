@@ -349,6 +349,57 @@ float shadow_soften(Shadows s, ByteAddressBuffer levels, ByteAddressBuffer table
     return result;
 }
 
+// How much of the sun reaches a camera-relative point in the air, `size`
+// metres across (a froxel of fog_light.slang): the finest drawn level no
+// finer than it (nor than k_shadow_air_texel: the air's shadows are soft,
+// and it asks for no fine pages), four taps. Its page is asked for.
+static const float k_shadow_air_texel = 0.12; // metres
+
+float sun_in_air(Shadows s, float3 world, float size) {
+    if (s.level_count == 0u) {
+        return 1.0;
+    }
+    ByteAddressBuffer levels = read_buffer(s.levels);
+    ByteAddressBuffer table = read_buffer(s.table);
+    ByteAddressBuffer atlas = read_buffer(s.atlas);
+    const uint count = min(s.level_count, k_shadow_max_levels);
+    const uint first = min(uint(log2(max(max(size, k_shadow_air_texel) / s.texel, 1.0))), count - 1);
+    const ShadowView current = shadow_view(s, count, false);
+    float lit = 1.0;
+    bool found = false;
+    // (One way out, the loop from 0: as sun_visibility.)
+    for (uint level = 0; level < count; ++level) {
+        if (found || level < first) {
+            continue;
+        }
+        const ShadowAt a = shadow_at(s, levels, table, current, level, world, float3(0.0, 0.0, 0.0), 0.0, 1e-6, 0.0);
+        if (!a.inside) {
+            continue;
+        }
+        shadow_request(s, level, a.slot);
+        if (!a.drawn) {
+            continue;
+        }
+        found = true;
+        const float2 start = a.uv - 0.5;
+        const int2 base = int2(floor(start));
+        const float2 f = start - floor(start);
+        float sum = 0.0;
+        float weight = 0.0;
+        [unroll] for (int j = 0; j < 2; ++j) {
+            [unroll] for (int i = 0; i < 2; ++i) {
+                const float w = (i == 0 ? 1.0 - f.x : f.x) * (j == 0 ? 1.0 - f.y : f.y);
+                float valid;
+                const float v = shadow_tap(table, atlas, a.level_at, a.lv, base + int2(i, j), a.depth, 0.0, valid);
+                sum += v * w * valid;
+                weight += w * valid;
+            }
+        }
+        lit = weight > 0.0 ? sum / weight : 1.0;
+    }
+    return lit;
+}
+
 // How much of the sun reaches a camera-relative point with normal `n`
 // (unit) and sun direction `l`, whose pixel covers `pixel_size` metres.
 // `soften`: its shadows' edges widen with distance (shadow_soften); not for

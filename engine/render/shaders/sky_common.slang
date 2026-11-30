@@ -101,8 +101,18 @@ struct Sky {
     float3 celestial_z;
     float moon_lit;       // the share of the moon's disc lit (its light carries it already)
     float3 moon_sun;      // towards the sun, lighting the moon's disc
+    uint fog_light;       // the light in the air (fog_light.slang; fog_light_far 0: none)
+    float fog_light_far;  // metres its last slice ends
 };
-static const uint k_sky_params_bytes = 336;
+static const uint k_sky_params_bytes = 352;
+// Light in the air (fog_light.slang): froxels across, up and deep, the
+// slices side by side (gpu: renderer.cpp's of the same names).
+static const uint k_fog_light_width = 160;
+static const uint k_fog_light_height = 90;
+static const uint k_fog_light_slices = 64;
+// The share of the fog's light left where the sun does not reach it (the
+// sky's part of it).
+static const float k_fog_shade = 0.35;
 static const uint k_cover_size = 256;       // texels a side (gpu: renderer.cpp k_cover_size)
 static const float k_weather_wrap = 4096.0; // metres: ground patterns repeat this far
 
@@ -188,6 +198,9 @@ Sky load_sky(uint descriptor, uint offset) {
     s.celestial_z = r19.xyz;
     s.moon_lit = r19.w;
     s.moon_sun = r20.xyz;
+    const float4 r21 = load4(b, offset + 336);
+    s.fog_light = asuint(r21.x);
+    s.fog_light_far = r21.y;
     return s;
 }
 
@@ -554,6 +567,44 @@ float fog_transmittance(Sky s, float3 dir, float distance) {
         depth = s.fog_density * distance * e0 * (1.0 - 0.5 * k);
     }
     return isfinite(depth) ? exp(-max(depth, 0.0)) : 0.0;
+}
+
+// The fog's density (per metre) at a camera-relative height.
+float fog_density_at(Sky s, float y) {
+    if (s.fog_density <= 0.0) {
+        return 0.0;
+    }
+    return s.fog_density * exp(clamp(-s.fog_falloff * max(s.cam_alt + y, -1000.0), -80.0, 80.0));
+}
+
+// One slice of the light in the air at `uv` on the screen (kept half a
+// froxel inside the slice, so none bleeds into the next).
+float4 fog_light_slice(Sky s, float2 uv, uint k) {
+    const float2 size = float2(k_fog_light_width, k_fog_light_height);
+    const float2 inside = clamp(uv * size, float2(0.5, 0.5), size - 0.5);
+    const float2 at = float2((float(k) * size.x + inside.x) / (size.x * float(k_fog_light_slices)), inside.y / size.y);
+    return read_texture(s.fog_light).SampleLevel(get_sampler(k_sampler_linear_clamp), at, 0.0);
+}
+
+// The light in the air between the camera and what a full-resolution pixel
+// shows `distance` metres away (fog_light.slang): rgb, the lamps' and the
+// sun's light added on the way; a, the share of the fog on the way that the
+// sun reaches (1 without it). Past the last slice, the last's.
+float4 fog_light_at(Sky s, uint2 pixel, float distance) {
+    if (!(s.fog_light_far > 0.0) || !(distance > 0.0)) {
+        return float4(0.0, 0.0, 0.0, 1.0);
+    }
+    const float n = float(k_fog_light_slices);
+    const float2 uv = saturate((float2(pixel) + 0.5) / max(s.full_size, float2(1.0, 1.0)));
+    const float k = clamp(sqrt(min(distance / s.fog_light_far, 1.0)) * n - 1.0, -1.0, n - 1.0);
+    const float k0 = floor(k);
+    const float4 b = fog_light_slice(s, uv, uint(min(k0 + 1.0, n - 1.0)));
+    // (Nearer than the first slice: from no light at the camera.)
+    float4 a = float4(0.0, 0.0, 0.0, b.a);
+    if (k0 >= 0.0) {
+        a = fog_light_slice(s, uv, uint(k0));
+    }
+    return lerp(a, b, k - k0);
 }
 
 // The colour fog fades towards, looking along `dir`: the horizon's.

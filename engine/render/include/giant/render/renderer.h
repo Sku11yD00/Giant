@@ -781,6 +781,19 @@ struct RenderSettings {
     // sky_light and ground_light. All every frame, without history.
     bool physical_sky = true;
     float aerial_distance = 32000.0f; // 1000 to 100000
+    // Light in the air (with FrameInput::sky on; lit views): light shafts,
+    // and lamps lit in fog. The fog within air_light_distance metres of the
+    // camera is darker where the sun's shadows fall through it, so the sun
+    // cuts shafts between trees and through windows; lamps light the fog
+    // and the dust round them, with their shadows; and the dust in the air
+    // (air_dust, what it scatters per metre; 0: none) shows the sun's
+    // shafts and the lamps' glow on a clear day too. Worked out in froxels
+    // over the view (160 x 90 x 64) every frame from that frame alone:
+    // nothing is blended over frames, so nothing smears. Open ground in fog
+    // looks as without it.
+    bool air_light = true;
+    float air_light_distance = 300.0f; // 50 to 2000
+    float air_dust = 0.0001f;          // 0 to 0.01
     // Exposure (lit views): how bright the light is made before tone
     // mapping, Lighting::exposure times, with auto_exposure, the eye's own:
     // the scene's brightness is measured every frame (a histogram of the
@@ -1149,6 +1162,7 @@ struct RenderStats {
     bool planar_reflection = false;  // a reflector's mirrored view drawn
     u32 planar_reflector = 0;        // which of FrameInput::reflectors (when drawn; past them: a sea, of those the camera is over, in FrameInput::seas' order)
     bool planar_water = false;       // the view drawn is water's surface's
+    bool air_light = false;          // the light in the air (light shafts, lamps in fog) worked out
     bool ambient_occlusion = false;  // GTAO on
     bool contact_shadows = false;    // the sun's contact shadows marched
     bool subsurface_scattering = false; // skin's light spread this frame
@@ -1917,6 +1931,9 @@ private:
     rhi::TextureHandle m_sky_multi;    // rgba16_float, light scattered many times (32 square)
     rhi::TextureHandle m_sky_aerial;   // rgba16_float, the air over the view's light (32 slices of 32 square, side by side)
     rhi::TextureHandle m_sky_aerial_through; // rgba16_float, and what comes through it, by colour
+    rhi::PipelineHandle m_air_light_pass;
+    rhi::TextureHandle m_air_light; // rgba16_float, the light in the air (fog_light.slang: 64 slices of 160 x 90, side by side)
+    bool m_air_light_on = false;    // this frame's sky reads it: filled before shading
     rhi::TextureHandle m_sky_ambient;  // rgba16_float, 9 by 1: the sky's light from all round (spherical harmonics)
     rhi::TextureHandle m_cloud_map;    // rgba8_unorm, the clouds' pattern (made once)
     rhi::TextureHandle m_cloud_shadow; // rgba16_float, sunlight through the clouds over the ground

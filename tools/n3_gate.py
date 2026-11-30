@@ -71,7 +71,7 @@ STORM_SECONDS = 20.0     # how long the storm takes to blend in
 # particles", docs/architecture.md).
 WEATHER_BUDGET_MS = 1.5
 WEATHER_OFF = {"clouds": False, "cloud_shadows": False, "precipitation": False, "wet_surfaces": False,
-               "weather_cover": False}
+               "weather_cover": False, "air_light": False}
 WEATHER_ON = {k: True for k in WEATHER_OFF}
 
 
@@ -259,7 +259,9 @@ def weather_cost(editor, at, rounds=3):
             return None, caught_up, toggled
         # Wet ground's extra screen reflections are timed apart from shading.
         extra_reflections = on.get("screen reflections", 0.0) - off.get("screen reflections", 0.0)
-        costs.append(on["sky"] + on.get("clouds", 0.0) + on["shading"] - off["shading"] + extra_reflections)
+        # The light in the air (light shafts, lamps in fog) is timed apart too.
+        costs.append(on["sky"] + on.get("clouds", 0.0) + on.get("air light", 0.0) + on["shading"] - off["shading"] +
+                     extra_reflections)
     return sorted(costs)[len(costs) // 2], caught_up, toggled
 
 
