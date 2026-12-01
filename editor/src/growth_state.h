@@ -1,0 +1,95 @@
+// The editor's growing things: entities drawn larger (or smaller) than the
+// scene has them, their size changed smoothly over seconds while the
+// physics simulates (`grow`): a character growing on screen. An entity's
+// size is how many times the scene's scale it is drawn at, about its
+// origin (a character's feet); a spurt takes it from the size it has to
+// another over its seconds, by the same share each moment (so it looks as
+// fast at 100 m as at 2 m), eased in and out unless `linear`.
+//
+// Nothing is made again as it grows: the entity is moved in place at its
+// new scale (poses(), before every other pose the scene frame knows: the
+// physics', a ragdoll's, a walker's, a swing's, with its size put on top),
+// its skin spreads light by the size it is drawn at
+// (render::Material::skin_sized), its hair is resized as it hangs, its hit
+// shapes and the capsules that shade the world round it are sized with it
+// (hit_targets.h), and its cell stays loaded from as far as it is now seen
+// (WorldStreaming::set_seen_more). A ragdoll keeps the size the scene has
+// (its bones' bodies are that size), and so does any body of the entity's
+// own: growing is for characters with no body, or one standing still.
+//
+// View state: the scene keeps the size it was given, nothing is undone;
+// game saves keep it (GameSaves). Stopping the simulation, or another
+// scene, puts everything back to the scene's size.
+#pragma once
+
+#include "giant/world/cell.h"
+#include "giant/world/scene.h"
+
+#include <initializer_list>
+#include <map>
+#include <string>
+#include <unordered_map>
+#include <vector>
+
+namespace giant::editor {
+
+class GrowthState {
+public:
+    using DrawnPoses = std::unordered_map<world::EntityId, world::Transform>;
+
+    static constexpr usize k_max_growing = 256;
+    static constexpr float k_least_size = 0.01f;
+    static constexpr float k_most_size = 1000.0f;
+    static constexpr double k_most_seconds = 3600.0;
+
+    struct Growth {
+        float size = 1.0f;    // times the scene's scale, now
+        float from = 1.0f;    // a spurt: from, to, over `seconds`, `elapsed` of them gone
+        float to = 1.0f;
+        double seconds = 0.0; // (0: no spurt under way)
+        double elapsed = 0.0;
+        bool linear = false;
+        bool growing() const { return seconds > 0.0 && elapsed < seconds; }
+    };
+
+    // The size a spurt has `elapsed` of `seconds` in (pure; a spurt of no length is at its end).
+    static float size_at(float from, float to, double elapsed, double seconds, bool linear);
+
+    // Grows `id` to `to` times the scene's scale over `seconds` (0: at once) from the size it
+    // has now. Empty: done; else why not (no such entity, a cloth, too many growing, a size or a
+    // time out of range). The caller sees that the physics simulates.
+    std::string grow(const world::Scene& scene, world::EntityId id, float to, double seconds, bool linear = false);
+    // Its spurt ends at the size it has now. False: none under way.
+    bool stop(world::EntityId id);
+    // As a game save had it (whether or not its entity is in yet).
+    void restore(const world::Scene& scene, world::EntityId id, const Growth& g);
+    // Everything back to the scene's size.
+    void clear();
+
+    // Each frame: time moves on (`seconds` of the game's) while `simulating`; stopped, or
+    // another scene, everything is back to the scene's size.
+    void update(const world::Scene& scene, bool simulating, double seconds);
+    // Before the scene frame is built: where each is drawn, its size on top of where `under`
+    // (the first that has it, else the scene) puts it; one `fallen` (a ragdoll's) has is left
+    // to it.
+    void place(const world::Scene& scene, std::initializer_list<const DrawnPoses*> under, const DrawnPoses* fallen);
+
+    const DrawnPoses& poses() const { return m_poses; }
+    // Drawn elsewhere, or at another size, since the last call (moved in place).
+    std::vector<world::EntityId> take_moved();
+    // Times the scene's scale (1: not grown).
+    float size(world::EntityId id) const;
+    const Growth* find(world::EntityId id) const;
+    const std::map<world::EntityId, Growth>& growing() const { return m_growing; }
+    // Changes whenever any size does.
+    u64 serial() const { return m_serial; }
+
+private:
+    std::map<world::EntityId, Growth> m_growing;
+    DrawnPoses m_poses;
+    std::vector<world::EntityId> m_moved;
+    u64 m_scene = 0;
+    u64 m_serial = 0;
+};
+
+} // namespace giant::editor

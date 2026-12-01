@@ -1,5 +1,7 @@
 #include "hit_targets.h"
 
+#include "growth_state.h"
+
 #include "pose_math.h"
 
 #include <algorithm>
@@ -48,7 +50,8 @@ void HitTargets::forget(world::EntityId id) {
     if (m_fed.erase(id) != 0) m_shapes.remove(id);
 }
 
-void HitTargets::update(const world::Scene& scene, const MeshLibrary& meshes, const AnimationState& animation) {
+void HitTargets::update(const world::Scene& scene, const MeshLibrary& meshes, const AnimationState& animation,
+                        const GrowthState* growth) {
     if (scene.identity() != m_scene) {
         m_scene = scene.identity();
         m_shapes.clear();
@@ -56,9 +59,11 @@ void HitTargets::update(const world::Scene& scene, const MeshLibrary& meshes, co
         m_seen = ~u64{0};
     }
     // Nothing skinned changed (no pose, edit or file): nothing to do.
-    if (animation.serial() == m_seen && m_zone_edits == m_seen_zones) return;
+    const u64 grown = growth != nullptr ? growth->serial() : 0;
+    if (animation.serial() == m_seen && m_zone_edits == m_seen_zones && grown == m_seen_growth) return;
     m_seen = animation.serial();
     m_seen_zones = m_zone_edits;
+    m_seen_growth = grown;
     const auto& skinned = animation.skinned();
     // Gone (or no longer skinned, visible): their shapes go.
     std::vector<world::EntityId> gone;
@@ -88,21 +93,26 @@ void HitTargets::update(const world::Scene& scene, const MeshLibrary& meshes, co
                            a->model.size() == mesh->skinned->skeleton.size();
         const u64 pose = posed ? a->pose_serial : 0;
         Fed& fed = m_fed[id];
-        if (fed.serial == serial && fed.pose == pose && fed.skinned == mesh->skinned && fed.zones == m_zone_edits) continue;
-        fed = {serial, pose, mesh->skinned, e->mesh, m_zone_edits};
+        const float size = growth != nullptr ? growth->size(id) : 1.0f;
+        if (fed.serial == serial && fed.pose == pose && fed.skinned == mesh->skinned && fed.zones == m_zone_edits &&
+            fed.size == size) {
+            continue;
+        }
+        fed = {serial, pose, mesh->skinned, e->mesh, m_zone_edits, size};
         const MeshLibrary::Skinned& s = *mesh->skinned;
         const std::vector<Mat4>& model = posed ? a->model : s.rest_model;
         const sim::HitZoneMap& map = zones(e->mesh);
-        const float scale = std::max({std::fabs(e->transform.scale.x), std::fabs(e->transform.scale.y),
-                                      std::fabs(e->transform.scale.z)});
+        world::Transform at = e->transform;
+        at.scale = at.scale * size;
+        const float scale = std::max({std::fabs(at.scale.x), std::fabs(at.scale.y), std::fabs(at.scale.z)});
         sim::HitCharacter c;
         c.capsules.reserve(s.capsules.size());
         for (const anim::BoneCapsule& b : s.capsules) {
             if (b.joint >= model.size()) continue;
             const Mat4& m = model[b.joint];
             sim::HitCapsule h;
-            h.a = place(e->transform, apply(m, b.a));
-            h.b = place(e->transform, apply(m, b.b));
+            h.a = place(at, apply(m, b.a));
+            h.b = place(at, apply(m, b.b));
             h.radius = b.radius * stretch(m) * scale;
             h.bone = b.joint;
             h.zone = b.joint < s.skeleton.names.size() ? map.zone_of(s.skeleton.names[b.joint]) : sim::k_no_zone;
@@ -118,7 +128,7 @@ void HitTargets::update(const world::Scene& scene, const MeshLibrary& meshes, co
 void character_occluders(const world::Scene& scene, const MeshLibrary& meshes, const AnimationState& animation,
                          TextureLibrary* textures, const DrawnPoses* moving, const DrawnPoses* walking,
                          const DrawnPoses* swinging, const DVec3& camera, std::vector<render::Occluder>& out,
-                         const DrawnPoses* fallen) {
+                         const DrawnPoses* fallen, const DrawnPoses* grown) {
     out.clear();
     constexpr double k_reach_from_origin = 5.0; // metres at scale 1: a body's capsules from its origin, at most
     for (const auto& [id, serial] : animation.skinned()) {
@@ -126,7 +136,7 @@ void character_occluders(const world::Scene& scene, const MeshLibrary& meshes, c
         if (e == nullptr || !e->visible) continue;
         // Where it is drawn (as the scene frame's drawn_at), and near enough.
         const world::Transform* drawn = &e->transform;
-        for (const DrawnPoses* poses : {moving, fallen, walking, swinging}) {
+        for (const DrawnPoses* poses : {grown, moving, fallen, walking, swinging}) {
             if (poses == nullptr) continue;
             if (const auto it = poses->find(id); it != poses->end()) {
                 drawn = &it->second;

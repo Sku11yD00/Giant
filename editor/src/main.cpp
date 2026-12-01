@@ -50,6 +50,7 @@
 #include "ragdoll_state.h"
 #include "walker_state.h"
 #include "audio_state.h"
+#include "growth_state.h"
 #include "hit_targets.h"
 #include "physics_state.h"
 #include "play_state.h"
@@ -590,6 +591,8 @@ int run(const Options& options) {
     state.nav = &nav;
     editor::WalkerState walkers(physics, nav); // after both: its characters and searches go first
     state.walkers = &walkers;
+    editor::GrowthState growth;
+    state.growth = &growth;
     editor::PeopleTravel travel; // where the people are while the world runs, and their trips
     state.travel = &travel;
     editor::PeopleRoutines routines; // who is sent where as the day goes on
@@ -615,6 +618,7 @@ int run(const Options& options) {
     state.ragdolls = &ragdolls;
     people.ragdolls = &ragdolls;
     editor::connect_ragdolls(state);
+    editor::connect_growth(state);
     editor::AudioState audio; // the speakers when shown (hidden runs: tests, gates, stay silent)
     editor::WaterHearing water_hearing; // the water heard round the camera, a few ways a frame
     if (!options.hidden) audio.open_device();
@@ -860,12 +864,17 @@ int run(const Options& options) {
         moved.insert(moved.end(), walked_ids.begin(), walked_ids.end());
         const std::vector<world::EntityId> fallen_ids = ragdolls.take_moved();
         moved.insert(moved.end(), fallen_ids.begin(), fallen_ids.end());
+        // Those grown: where the others put them, at their size.
+        growth.place(state.scene, {&physics.poses(), &walkers.poses(), &swing.poses()}, &ragdolls.poses());
+        const std::vector<world::EntityId> grown_ids = growth.take_moved();
+        moved.insert(moved.end(), grown_ids.begin(), grown_ids.end());
         const std::vector<world::CellCoord> tree_redraw = physics.take_tree_redraw();
         textures.update(); // cooked since last frame: uploaded, a budget's worth
         editor::scene_frame(state.scene, *renderer, meshes, scene_frame, &terrain_meshes, &far_ground, &scatter,
                             &physics.poses(), redraw, &physics.piece_poses(), &physics.fallen_trees(), tree_redraw,
                             &animation.copies(), &cloth.meshes(), moved, &swing.poses(), &walkers.poses(),
-                            &physics.moving(), &ragdolls.poses(), &animation.part_copies(), &figures.draws());
+                            &physics.moving(), &ragdolls.poses(), &animation.part_copies(), &figures.draws(),
+                            &growth.poses());
         mark(editor::FramePhase::scene);
         render::FrameInput input;
         input.view = editor::to_view(state.camera);
@@ -956,12 +965,13 @@ int run(const Options& options) {
         occluder_frame.clear();
         if (input.settings.character_occlusion || (input.settings.gi && input.settings.gi_characters)) {
             editor::character_occluders(state.scene, meshes, animation, &textures, &physics.poses(), &walkers.poses(),
-                                        &swing.poses(), state.camera.position, occluder_frame, &ragdolls.poses());
+                                        &swing.poses(), state.camera.position, occluder_frame, &ragdolls.poses(),
+                                        &growth.poses());
         }
         input.occluders = occluder_frame;
         input.wind = weather.wind();
         input.particle_styles = effects.styles();
-        hair.place(&animation, &physics.poses(), &walkers.poses(), &swing.poses(), &ragdolls.poses()); // where each is drawn this frame
+        hair.place(&animation, &physics.poses(), &walkers.poses(), &swing.poses(), &ragdolls.poses(), &growth.poses()); // where each is drawn this frame
         input.hair = hair.draws();
         if (!in_screenshot) { // (a screenshot's frame gives no births again, and stands still)
             input.particle_bursts = effects.take();
@@ -1202,7 +1212,8 @@ int run(const Options& options) {
             }
         }
         animation.update(state.scene, meshes, scene_frame.take_for_animation(), game_delta);
-        hit_targets.update(state.scene, meshes, animation); // bullets meet this pose next frame
+        growth.update(state.scene, physics.simulating(), game_delta); // drawn at its new size next frame
+        hit_targets.update(state.scene, meshes, animation, &growth); // bullets meet this pose next frame
         mark(editor::FramePhase::animation);
         cloth.update(weather.wind(), state.camera.position, game_delta); // drawn as it moved next frame
         hair.update(weather.wind(), state.camera.position, game_delta);  // likewise

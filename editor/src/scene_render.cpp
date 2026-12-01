@@ -644,16 +644,21 @@ void emit_ground(const world::Scene& scene, const TerrainMeshes* terrain, const 
 
 // Whether an entity's instances are kept out of the voxel world as moving
 // (render::Instance::moves): swinging, walking, a ragdoll, or its body
-// moving (a floating crate drifting). Its kit's loose pieces: also each moving one.
+// moving (a floating crate drifting), or grown. Its kit's loose pieces: also each moving one.
 bool entity_moves(const SceneFrame& out, const world::Entity& e) {
     return (e.swing.on && sim::can_swing(e.shape)) || (out.walkers != nullptr && out.walkers->contains(e.id)) ||
            (out.ragdolls != nullptr && out.ragdolls->contains(e.id)) ||
-           (out.moving != nullptr && out.moving->contains(e.id));
+           (out.moving != nullptr && out.moving->contains(e.id)) || (out.grown != nullptr && out.grown->contains(e.id));
 }
 
-// Where an entity is drawn: the physics' pose, else its ragdoll's, else
+// Where an entity is drawn: grown, where GrowthState has it (one of those below with its
+// size on top); else the physics' pose, else its ragdoll's, else
 // its walker's, else its swing's, else where the scene has it.
 const world::Transform& drawn_at(const SceneFrame& out, const world::Entity& e) {
+    if (out.grown != nullptr) {
+        const auto p = out.grown->find(e.id);
+        if (p != out.grown->end()) return p->second;
+    }
     if (out.poses != nullptr) {
         const auto p = out.poses->find(e.id);
         if (p != out.poses->end()) return p->second;
@@ -1397,7 +1402,8 @@ void scene_frame(world::Scene& scene, const render::Renderer& renderer, const Me
                  const std::unordered_set<world::EntityId>* moving,
                  const std::unordered_map<world::EntityId, world::Transform>* ragdolls,
                  const std::unordered_map<world::EntityId, std::vector<render::MeshId>>* skinned_parts,
-                 const FigureDraws* figures) {
+                 const FigureDraws* figures,
+                 const std::unordered_map<world::EntityId, world::Transform>* grown) {
     out.cells_rebuilt = 0;
     out.maps_seen.clear(); // the scene may have changed since: its materials' addresses with it
     out.skin_seen.clear();
@@ -1405,6 +1411,7 @@ void scene_frame(world::Scene& scene, const render::Renderer& renderer, const Me
     out.swings = swings;
     out.walkers = walkers;
     out.ragdolls = ragdolls;
+    out.grown = grown;
     out.skinned = skinned;
     out.skinned_parts = skinned_parts;
     out.cloth = cloth;
@@ -1646,6 +1653,7 @@ void scene_frame(world::Scene& scene, const render::Renderer& renderer, const Me
     out.swings = nullptr;
     out.walkers = nullptr;
     out.ragdolls = nullptr;
+    out.grown = nullptr;
     out.piece_poses = nullptr;
     out.moving = nullptr;
     out.skinned = nullptr;
