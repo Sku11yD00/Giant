@@ -146,6 +146,13 @@ if(GIANT_BUILD_TESTS)
   # commit), and twice ran past 600 s with every test passing and the
   # slowest at 19 s: the limit is for a hang, so it is well clear of that.
   set_tests_properties(render PROPERTIES TIMEOUT 1500)
+  # The main thread's stack: 8 MB, as the editor has (editor/CMakeLists.txt), not Windows' 1 MB.
+  # The software adapter compiles a shader on the calling thread, recursing deep under
+  # Renderer::create: with 1 MB the first D3D12 test died there (a fault, no message) when the
+  # shading shader grew again (a giant's second, wider shadow search).
+  if(MSVC)
+    target_link_options(giant_render_tests PRIVATE /STACK:8388608)
+  endif()
 endif()
 if(GIANT_BUILD_TESTS AND GIANT_REQUIRE_VALIDATION)
   target_compile_definitions(giant_render_tests PRIVATE GIANT_REQUIRE_VALIDATION=1)
