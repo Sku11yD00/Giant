@@ -1,377 +1,328 @@
-# Game plan: OUTGROWN, the growth horror test game
+# Game plan: OUTGROWN, the giantess growth test game
 
-The first game on Giant (owner's choice, 2026-11-28). A single-player,
-first-person, grimdark horror pilgrimage whose real job is to prove out
-giantess growth: your wife, cursed by a succubus, grows live and on screen
-from human size to the size of a mountain, while you walk the trail that
-might save her. The big giantess survival game (thralls, base building)
-comes later and reuses everything this one proves.
+The first game on Giant. A single-player, first-person journey through a
+frozen, cursed land: you, a human cut off from your tribe, and a giantess
+with uncontrollable growth spurts, escaping south ahead of a creeping ice
+age. Its job is to prove out giantess growth and everything that comes
+with it (live growth, movement at her size, paired animations at every
+size, climbing and riding her). The big giantess survival game
+(thralls, base building) comes later and reuses everything this one proves.
 
-Feel reference (owner): runs like PILGRIM on Steam, travelling a
-pilgrimage trail through dangerous, cursed land. We take genre and
-mechanics only. Nothing is copied: no names, characters, places, wagon,
-time dial or look. OUTGROWN's own hook is that your companion on the
-trail is the giantess herself, and she is also the threat.
+Feel references (genre and mechanics only, nothing copied):
+- PILGRIM: a journey along a trail through dangerous land, short trips
+  off the road to scavenge, light against the dark.
+- ICO and The Last Guardian: a companion who is not a tool; the bond
+  between the two is what moves the game and the story forward.
+- The giantess survival game's design goal: "she should feel like
+  someone, not something."
 
-Status: story and structure are the owner's (2026-11-28, 2:45 PM CT,
-marked "Owner" below). Details marked "Draft" are proposals until he
-says otherwise. Design only; the engine thread builds.
+Status: setting and core of 2026-12-01 are the owner's (marked "Owner").
+Details marked "Draft" are proposals until he says otherwise. Design only;
+the engine thread builds.
 
-## Owner decisions (2026-11-28)
+History: the 2026-11-28 version (cursed wife, succubus by night, the
+priest's churches, the inverted spire) is replaced by this one. Kept from
+it: the trail loop, scavenging, hunger and a lust meter that makes spurts
+unpredictable, erotic growth spurts, carrying loot, riding and climbing
+on her, checkpoints and limited lives, the .glb from Blender.
 
-- **Title: OUTGROWN.**
-- **Pilgrimage trail** like PILGRIM's runs, single player.
-- **Prologue, two cutscenes.** One shows you and your wife at home and
-  how you are together. The second: a succubus mark appears above her
-  crotch, she begins to grow at once and her clothes rip off completely.
-  You go to the church; they send you on a pilgrimage to the inverted
-  spire in the forbidden lands, where nobody goes because of the
-  monsters and the cursed ground.
-- **Day: your wife** follows you along the trail, scared of growing too
-  big and hurting you or anyone. As the days pass her corruption gets
-  worse: more agitated, more aroused, uncontrollable growth spurts.
-- **Night: the succubus** takes control. She wants to grow big enough to
-  end the world, which breaks your wife's will and frees her body to the
-  succubus; then she can kill you, and her soul goes home to rule her
-  own realm. Until then your wife's will to keep you alive is too strong:
-  the succubus cannot kill you outright.
-- **Day and night cycle**, the day always gloomy and creepy (cursed land).
-  By day you scavenge relics and things to sell, and ways to reduce your
-  wife's size.
-- **At night** you avoid her, or satisfy her to slow her growth: climb on
-  her, massage her, do what she commands. She is mischievous; having fun
-  with you distracts her and wastes her time. Other times she complains
-  her body is too hot, ignores you and hunts the land for ways to grow.
-  You can use relics and other things to stop her growing, or sneak past
-  and push on, but then she grows much larger.
-- **Her size is useful.** Bigger, she carries bigger things to sell to the
-  trader along the way for more money. She can carry you, or you climb
-  on her and command her to walk the trail.
-- **The inverted spire finale.** Climb it from the bottom, hitting
-  switches in order from lowest to highest; each opens new ways. She
-  cannot enter; she reaches in to help you up certain parts. Her
-  corruption is so high that wife and succubus keep switching. You must
-  tell which one offers her hand: accept your wife's, decline the
-  succubus pretending to be her. Take the succubus's hand and she
-  crushes you: back to a checkpoint.
-- **Ending: she is saved and back to normal.**
-- **Animations: the owner makes them in Blender (or other software
-  brought into Blender) and exports them in her .glb.**
-- Earlier answers that still hold: checkpoints with limited lives; the
-  owner has her model (Blender, exported as .glb); a 500 m+ size in the
-  finale.
+## Owner decisions
+
+2026-12-01:
+- **Setting:** an unnamed, cursed, frozen land deep in an unknown fantasy
+  world, in an ice age. You are separated from your tribe.
+- **The journey:** a pilgrimage to escape the northern continent, with
+  the ice age creeping forward behind you.
+- **The ice moves with your progress, not a timer.** It advances only at
+  mileage checkpoints, which stops you going back, and it stops at
+  certain points so you can explore an area: scavenge for supplies and
+  hunt with your spear.
+- **The heart of the game is a human and a giantess** with uncontrollable
+  growth spurts. You start out not trusting each other: the tribes have
+  always been at war with the giantesses.
+- **Survive the valley together,** managing her hunger and her lust
+  (lust replaces the succubus: it is her own, and it rises as she grows),
+  much as in the earlier plan.
+- **The relationship develops** as you go further and hit story moments.
+  She falls in love with you, and fears outgrowing you or hurting you.
+  She must feel like a person, not an object. The relationship drives
+  progression and story, as in ICO and The Last Guardian, with many
+  paired animations at different sizes.
+- **The path** has procedural tribe settlements and ancient ruins, with
+  the same loop as before. **No churches:** ancient giant ruins instead,
+  which you use to manage her corruption.
+
+Earlier decisions that still hold (2026-11-28): title OUTGROWN; single
+player; story with checkpoints and limited lives; growth spurts feel good
+and come with moans (a growth fetish game); spurts predictable at first
+and wilder (same or far bigger, more often) as her lust/corruption rises;
+bigger she carries bigger things, carries you, or you climb her and
+command her to walk; her model comes from Blender as .glb, the owner
+makes the animations.
 
 ## Pillars
 
-1. **She is your companion and your doom.** Every system is about her:
-   help her, use her, survive her. The player should care about her.
-2. **Her size is the clock and the economy.** Bigger means she carries
-   more and moves you faster, and brings the end of the world closer.
-   Shrinking her costs money and time.
-3. **Every size plays differently.** At 4 m she walks beside you; at 30 m
-   you ride her shoulder; at 150 m you climb her like a mountain; at 500 m
-   she reaches into the spire.
-4. **Dread and temptation.** Gloom, sound, scale, the monsters of the
-   cursed land, and a succubus who plays with you rather than chases you.
-5. **Runs on a mainstream PC.** Designed and budgeted for an RTX 3060 class
-   card with 16 GB at native resolution, then checked on the owner's 5090.
-   No upscalers, no TAA (engine rules 2 and 9).
+1. **Two people, one journey.** Every system is about the two of you:
+   trust, need, fear, love. She is a person with her own moods, wants
+   and fears.
+2. **Her size is the clock and the tool.** Bigger she carries more, moves
+   you faster and keeps you safer from the cold and beasts; bigger she is
+   hungrier, harder to hide from the tribes and further from you.
+3. **The ice is behind you.** No timer: the ice front closes in only as
+   you pass markers, so pressure comes from the journey, not the clock.
+4. **Paired moments at every size.** Lifting you, warming you, carrying
+   you, you tending her: the same moment played at 3 m and at 100 m.
+5. **Runs on a mainstream PC.** Designed for an RTX 3060 class card with
+   16 GB at native resolution, then checked on the owner's 5090. No
+   upscalers, no TAA (engine rules 2 and 9).
 
-## Structure
+## The world
 
-**Prologue (Owner).** Cutscene at home; cutscene of the mark and the
-first growth; the church, where the priest names the inverted spire and
-the trail to it. Playable from the church door.
+- **The north is dying.** A glacier wall and its storm (Draft name: the
+  White) creep south. Behind it nothing lives.
+- **The valley** is the way south: tundra, frozen rivers and lakes,
+  pine forest, ice caves, a mountain pass, and at the end the sea, with
+  the southern continent beyond it (Owner).
+- **Tribes** of humans live scattered along the valley, all at war with
+  the giantesses for as long as anyone remembers. Settlements are
+  procedural (below). They will trade with you and hunt her.
+- **The giantesses** are almost gone in this part of the world. Ancient
+  giant ruins (stone halls, gates and stairs built for people a hundred
+  metres tall) say they were once a great people. Why they grow, and why
+  the tribes fear them, is the story's mystery (Draft).
+- **Ice age life** to hunt and to fear (Draft): reindeer, woolly
+  rhinoceros, mammoth, cave bears, dire wolves, and a few strange
+  beasts of the cursed land.
 
-**The trail (Draft).** A chain of legs through the forbidden lands. Each
-leg is one day and one night, ending at one of the priest's churches (a
-checkpoint, a place to rest, the trader nearby). Legs are hand built for the first playable;
-later games of OUTGROWN could generate some, as PILGRIM-style runs do.
+## Her
 
-| Leg | Land (Draft) | Her size by day / night peak |
-| --- | --- | --- |
-| Prologue | home, village, church | 2 m to 4 m |
-| 1 | the pilgrims' road out of the last town | 4 m / up to 10 m |
-| 2 | the drowned marsh | 10 m / up to 30 m |
-| 3 | the ash forest | 30 m / up to 80 m |
-| 4 | the bone hills | 80 m / up to 200 m |
-| Finale | the inverted spire | 500 m+ |
+- **Meeting (Draft).** Separated from your tribe in a storm, you are
+  caught by the White's edge. A young giantess, a little over 3 m and
+  alone, pulls you out, half curious, half afraid. Neither trusts the
+  other; both need the other to survive the walk south.
+- **She speaks a language you do not** at first (Draft; ties to the
+  survival game's ancient language). Words come slowly through the
+  journey: understanding her is part of the bond.
+- **Growth.** Uncontrollable spurts, on screen, erotic (Owner). Early
+  spurts are regular and announced (she goes quiet, flushes, breathes
+  hard); as her lust rises they come more often and can be far bigger
+  (Owner). She is ashamed and scared of them in front of you at first;
+  later she lets you see how they feel.
+- **Her fear** (Owner): outgrowing you, hurting you, being too big to be
+  near you. Story moments return to it as she grows.
+- **She falls in love with you** (Owner) as trust deepens: shown through
+  how she holds you, where she puts you (closer to her face, against her
+  chest for warmth), what she says once you understand her.
 
-Sizes are a baseline: how the nights go moves them a lot (below).
+### Three needs (meters shown on her, not on a HUD)
 
-**Landmarks along the road (Owner, 2026-11-28).** As you travel the
-trail, landmarks come into view beside the road:
+| Need | Rises with | Lowered by | If ignored |
+| --- | --- | --- | --- |
+| Hunger | time, size (steeply), spurts | food you hunt, beasts she hunts, tribe stores (trade or raid) | she leaves to hunt, stops listening, raids settlements |
+| Lust | time, size, spurts, closeness | you: paired intimate moments (massage, climbing on her, being held, what she asks of you); giant ruins | wilder spurts, more often, bigger |
+| Trust | everything you do for her (feeding, tending, standing between her and a tribe, keeping promises) | lies, leaving her, betraying her to a tribe | she will not carry you, follow commands or protect you |
 
-- **Abandoned villages and cities**, and the dungeons under them: where
-  you scavenge relics, valuables and the means to shrink her. Bigger
-  ruins hold bigger loot (and bigger dangers), so her size decides what
-  you can carry off.
-- **Churches the priest set up ahead of you.** Places to rest, for you
-  and for her even when she is huge, and where the relics and items you
-  found can reduce her size and her corruption. What they can do depends
-  on what you bring.
+Trust is the progression: it unlocks what you can do together (Draft,
+in order): follow, wait, carry this, lift me, carry me, let me climb
+you, walk the trail with me riding, fight beside me, sleep in her hands.
 
-Draft details: each church has consecrated ground around it (a ring of
-standing stones, wide enough for her to lie down at any size) so she can
-rest outside while you go in. Inside, the altar takes offerings: a relic
-for a rite that shrinks her, holy items that lower corruption, rarer ones
-that do both. Resting there passes the night safely once, as a
-checkpoint, and calms her spurts for a while. The priest himself is never
-there, only his signs (Draft: candles still warm, notes left for you),
-which keeps a small mystery about how he stays ahead of you. The
-trader travels between churches.
+### Her moods (Draft, data)
 
-**Doom (Draft).** If she reaches world-ending size (about 1,500 m, data)
-before the spire, the world ends: game over, back to the start of the
-leg. That is the succubus's win and the reason every night matters.
+Wary (early), curious, playful, hungry, restless (lust), afraid (after a
+spurt, near tribes), tender (high trust). Mood colours everything: how
+close she walks, what she says, how she reacts to commands.
 
-**Lives (Draft).** Death comes from the cursed land, not from her
-directly: monsters, falls, traps, being caught underfoot by accident,
-and the false hand at the spire. Three lives per leg; a death costs one
-and returns you to the last checkpoint (the priest's churches and shrines along a
-leg). Losing all three restarts the leg.
+## The journey (the loop)
 
-## Day: your wife
+The valley is split into **stretches**. Each stretch:
 
-- She follows you along the trail, keeps her distance, watches where she
-  steps. Command her: follow, wait, carry this, carry me, walk the trail
-  (you riding).
-- **Carrying.** At every size she can pick up loot too big for you:
-  a cart, a bell, a statue, at 80 m a whole ruined chapel. Bigger loot
-  sells for more to the trader.
-- **Riding and climbing.** She carries you in her hand or on her
-  shoulder; or you climb up on her yourself and command her to walk.
-  Riding covers ground fast; on foot you find more.
-- **Corruption** (a hidden meter, shown through her) rises each day and
-  with each night's growth. Higher corruption: she snaps at you, flirts
-  more, has spurts she cannot stop, and the night comes on harder.
-- **She is afraid.** Her lines and behaviour show it: she apologises, she
-  pulls back when she nearly steps on you, she cries after a spurt. She
-  should feel like someone, not something.
-- **Scavenging.** You search ruins for relics, valuables, and the means
-  to reduce her size (Draft: penitent's ash, binding chains, holy water,
-  a rare shrinking rite at some shrines). Sell to the trader, buy what
-  shrinks her or holds her back.
+1. **On the road.** Travel south together. She follows, carries you, or
+   you ride her. Events on the road: a beast, a frozen river to cross
+   (thin ice that will not hold her), a tribe hunting party, a storm,
+   a spurt.
+2. **A mileage marker.** Passing it moves the ice front up to it
+   (Owner). No going back past the front.
+3. **A stop.** The front halts (Owner) at a place to explore: a tribe
+   settlement, ancient ruins, a hunting ground, an ice cave. Scavenge,
+   hunt with your spear, trade, find what helps her. Leave when ready.
+4. **Night camp.** Make fire, eat, tend each other. Nights are where
+   lust peaks and most story moments happen (Draft).
 
-## Night: the succubus
+**The ice front (Owner + Draft).** A wall of ice and storm on the
+horizon behind you. It moves only when you pass a marker, sweeping up to
+it over a minute or two (a set piece: forest snapping, the storm
+rolling in). Being caught in it on the move means death by cold. At a
+stop it holds still until you pass the next marker. The player is never
+rushed by a hidden timer; pressure is in hunger, lust and the cold.
 
-The same body, a different person: her eyes and the mark glow, her
-voice changes, she moves like a predator at play. Her goal is to grow.
-She cannot kill you; she can use, tease, carry off, and outgrow you.
+**Cold (Draft).** You freeze; she does not. Warmth comes from fire, furs
+you scavenge or trade, and from her: carried against her body, sleeping
+in her hands. The colder the stretch, the more you need her.
 
-Her moods (Draft, data):
+## Stops: settlements and ruins
 
-- **Playful** (most nights early on). She wants to play with you: she
-  commands you to climb her, massage her, fetch things, stay in her hand.
-  Every minute she spends playing is a minute she is not growing. Obey
-  well and she stays distracted; refuse and she gets bored and goes to
-  grow.
-- **Hot.** She complains her body is burning, ignores you and hunts the
-  land for growth: cursed pools, corrupted shrines, the souls of the
-  cursed land's monsters (Draft). You can race her there and seal a
-  source with a relic, lure her away, or let it go.
-- **Cruel** (high corruption). She destroys the land as she grows, which
-  is closer to the end of the world.
+**Tribe settlements (Owner: procedural).** Built from kits and placed by
+rules along the valley: camps, hide tents, palisaded villages, a
+mammoth-bone hall. Each has a temperament (Draft): traders, wary,
+hostile, raiders. Tribes trade furs, food, tools, spear heads, and
+herbs that calm her. They attack her on sight: she must hide outside
+(small) or you must talk them down, sneak, or let her scare them off
+(large). At her largest, tribes flee from her path, which has a cost
+(lost trade, their stores left behind).
 
-Player choices at night:
+**Ancient giant ruins (Owner: replace the churches; manage her
+corruption).** Ruins of the giantesses' old world, built at their scale.
+Draft details:
+- A sealed hall she can lie in at any size; resting there calms her
+  spurts for a while and passes the night safely (a checkpoint).
+- Old shrines that lower her lust when you bring what they need (herbs,
+  amber, carved stones found in other ruins, tribe relics).
+- Rare rites that shrink her a stage, at a high price.
+- Murals and carvings that tell her people's story, which she reads to
+  you once you understand her language.
+- Giant-scale climbing: doors, stairs and shelves made for her, so you
+  climb what she walks.
 
-1. **Satisfy her** (slows growth, costs the night's progress on the
-   trail).
-2. **Stop her** with relics: seal growth sources, bind her for a while
-   (slows growth, costs relics you could sell).
-3. **Sneak on** while she is busy (makes trail progress, she grows much
-   more).
+**Hunting grounds and caves.** Hunt with your spear (small game, and
+with her help, big game); caves for shelter and scavenging.
 
-The draft balance aims for a mix being best: no single choice wins.
+## You
 
-## Growth and her outfit
+First person. Walk, sprint (stamina), crouch, climb and mantle, climb on
+her, ride her. **A spear** (Owner): thrust, and throw for hunting;
+pick it back up. Small inventory. Furs and fire for warmth. No HUD:
+cold shows as frost at the screen's edge and your breath, hunger as
+your hands shaking; her needs show on her.
 
-- Growth is continuous on screen (a spurt plays over 5 to 20 seconds
-  with sound and a world reaction).
-- **Spurts get less predictable with corruption (Owner, 2026-11-28).**
-  Early on spurts are regular: similar size, at a steady rhythm, with
-  warning signs (she goes quiet, flushes, the mark pulses), so the player
-  learns to plan around them. As corruption rises, each spurt rolls
-  wider: it can be the same as before or far bigger, and they come more
-  often, with less warning. Draft numbers (data): corruption 0 to 30%,
-  spurt +5 to 10% of her height every 6 to 8 minutes; 30 to 70%, +5 to
-  25% every 3 to 8 minutes; 70% and up, +5 to 60% every 1 to 8
-  minutes, sometimes two in a row. Slowing her (satisfying her, relics,
-  rest) narrows the roll again for a while.
-- **Growth feels good (Owner, 2026-11-28).** OUTGROWN is a growth fetish
-  game, so spurts are sensual: she moans and breathes through them, her
-  body reacts with pleasure, and the scene lingers on it. By day that
-  pleasure fights her fear (she is ashamed and scared of hurting you,
-  and still cannot help how it feels), which grows with corruption. By
-  night the succubus revels in it openly. Each spurt has its own voice
-  lines, body animation and sound, scaled to her size.
-- Drivers (data): corruption over the days, growth sources at night,
-  time left unchecked at night, uncontrolled spurts by day at high
-  corruption. Slowed by satisfying her, relics, rest at the priest's churches.
-  Reduced by shrinking means bought or found.
-- **Her clothes** rip off completely in the prologue (Owner). On the trail
-  she wears what you can find or make her (Draft: sheets, sailcloth, a
-  tent); each spurt strains and tears it, and bigger coverings are
-  something to scavenge. Rating: the game has nudity and sexual content;
-  the Steam page needs the mature content survey, and it will likely be
-  marked adult-only sexual content.
+**Lives and checkpoints** (earlier decision): three lives per stretch;
+death (cold, beasts, tribes, falls, crushed by accident) returns you to
+the last checkpoint (each marker and each ruin rest); all three lost
+restarts the stretch.
 
-## The inverted spire (finale)
+## Paired animations at every size (Owner)
 
-- A vast spire hanging point down over a chasm (Draft look), 600 m or
-  more, too narrow inside for her to enter.
-- You climb from the bottom up, hitting switches in order from lowest to
-  highest; each powers the spire's next level and opens new ways
-  (Owner).
-- Some gaps you can only cross with her help: her hand reaches in
-  through openings to lift you. Wife and succubus switch back and forth.
-  Accept your wife's hand; decline the succubus's. The wrong hand
-  crushes you: back to the last checkpoint (Owner).
-- **Telling them apart (Draft).** The prologue's first cutscene sets up
-  small true details of your wife, and the spire tests them: her
-  wedding ring on the right finger, the way she says your name, a habit
-  (two taps before she lifts you), the mark's glow seen through the
-  opening, her breathing. Early on the tells are clear; near the top
-  the succubus copies more of them.
-- **The top.** The last switch wakes the spire; its rite tears the
-  succubus out of her. **Ending (Owner): she is saved and back to her
-  normal size.**
+The core of how she feels like a person. Each is one paired animation
+that holds both of you together and plays at any of her sizes (the
+engine aligns the pair by her scale):
 
-## Monsters of the cursed land (Draft)
+- Early (low trust): she grabs you out of danger; you hand her food at
+  arm's length; she sniffs and studies you.
+- Carrying: lift into her palm, set on her shoulder, hold against her
+  chest, put down gently.
+- Care: you tend a wound on her hand or foot; she warms you in cupped
+  hands; she shelters you from a storm under her body.
+- Lust (non-explicit framing in the plan): massage, climbing on her
+  when she asks, being held close during a spurt.
+- Fear and love: she pulls back from you after a spurt; she lifts you to
+  her face; she sleeps curled around the camp; a kiss (late).
+- Hunting together: she pins a mammoth while you strike; she flushes
+  game toward you.
 
-PILGRIM-style danger on the trail: creatures that hunt by sound and
-dark, worse at night. No weapons in the first playable: light, relics,
-noise lures and hiding repel them, and your wife defends you by day
-(at 30 m she simply steps on them). Two kinds for the first playable:
-a pack hunter and a lurker in ruins.
+## The ending (Owner, 2026-12-01)
 
-## The player
+A linear story with one ending; there is no player choice.
 
-First person. Walk, sprint (stamina), crouch, climb and mantle (engine
-has climbing), climb on her body, lean. Lantern in one hand, an item in
-the other. Small inventory; money for the trader. No HUD: lantern oil
-shows in the lantern, her corruption shows on her, the map is a paper
-item you hold up.
+1. **The sea.** By the valley's end she has grown so huge that she
+   carries you across the ocean to the southern continent in a few
+   steps (Draft: kilometres tall, the sea only up to her knees; you ride
+   in her hand above the clouds).
+2. **Your tribe.** On the southern shore you find your tribe, terrified
+   of her.
+3. **The cleansing.** Their shaman raises an artifact that cleanses her
+   and shrinks her back to her original giantess size (Draft: the
+   3 m girl who pulled you from the storm).
+4. **The offer.** They are about to kill her. They offer you a choice:
+   let them kill her and rejoin your tribe, or be exiled with her,
+   because the scars of the old wars have not healed and they will never
+   trust a giantess.
+5. **Exile.** Your character always chooses exile with her. The two of
+   you walk away together. The end.
+
+Draft for the scene: the offer plays as a cutscene, the player is not
+given a button for it; the last shot is the two of you walking off at
+her original size, which the game has not shown since the start, so the
+paired animation of her lifting you is now small and close again.
 
 ## First playable scope
 
-- The prologue: two cutscenes (the owner animates them), the church.
-- Legs 1 to 3 (three days and nights), a priest's church at the end of each,
-  the trader, two abandoned villages and one dungeon per leg.
-- Leg 4 and the full spire finale. Finale climb: 6 switches.
-- Her: day and night personas, follow and commands, carrying loot,
-  riding and climbing on her, playful and hot moods, growth sources,
-  shrinking means, uncontrolled spurts, the hand test at the spire.
-- Two monster kinds, relics, lantern, trader, checkpoints and lives.
-- Main menu, settings, saves, packaged game folder, a game gate run on
-  the owner's PC (existing engine pieces).
-- Her model is the owner's; placeholder art elsewhere where needed.
+- Prologue (Draft): the storm, separation from your tribe, meeting her
+  (a cutscene plus a playable rescue).
+- Three stretches of the valley: three markers with the ice front,
+  three stops (one settlement, one giant ruin, one hunting ground) and
+  night camps, with procedural settlement and ruin placement.
+- Her: growth with lust-driven spurts, hunger, trust levels with their
+  unlocks, three moods, her language as a few learned words, a dozen
+  paired animations, carrying, riding, climbing.
+- You: spear (thrust and throw), cold and warmth, hunting two kinds of
+  game, one hostile tribe kind and one trading tribe kind, one predator.
+- Two story moments about her fear and the bond.
+- Main menu, settings, saves, packaged game folder, game gate run on the
+  owner's PC (existing engine pieces).
 
-Out of the first playable: procedural legs, more moods, more monsters,
-final voice work, VR.
+Out of the first playable: the full valley, the sea crossing and ending, more tribes and
+beasts, full language, VR.
 
 ## Performance budget
 
 - Target: RTX 3060 class, 16 GB, 1080p native, 60 fps, judged by the
   99th percentile frame time and hitches, not the average (rule 9). A
-  goal, not a known result: nothing has been measured on a 3060 class
-  card yet. The 5090 test bench at 1440p: 120 fps.
-- Gloomy days: overcast sky, fog, few hard shadows; nights: the lantern
-  and a few lamps as moving shadowed local lights.
-- She is one skinned character drawn from 0.3 m (her hand around you) to
-  2 km, and at 500 m she fills the view at the spire. Skinned LOD, her
-  shadow and light blocking at 200 to 500 m are the first risks to
-  measure. Climbing on her means close-up detail on a huge skinned body.
-- Growth, tearing, carrying and destruction must not hitch.
+  goal, not a known result. The 5090 test bench at 1440p: 120 fps.
+- Snow, overcast and blizzards: few hard shadows by day, fog and falling
+  snow; fires and torches at night as shadowed local lights.
+- She is drawn from 0.3 m (her hand around you) to kilometres away;
+  the ice front is a huge moving wall of geometry and storm. Both are
+  the first things to measure.
+- Growth, the ice front sweeping in, snapping forests and breaking ice
+  must not hitch.
 
 ## VR-friendly from the start (VR itself is later)
 
-- First person only; the camera is always the player's head. Carried or
-  riding: no forced camera turns or rolls, horizon level, comfort
-  options (vignette, fade).
-- Cutscenes are staged around the player's own view where possible (the
-  player is the husband), so they work on a headset.
-- No HUD; held lantern, items and map; her hand and the spire's hand test
-  map naturally to reaching out with a motion controller (the owner has
-  Index controllers).
+- First person only; the camera is always the player's head. Carried,
+  riding or in a paired animation: no forced camera turns or rolls,
+  horizon level, comfort options. Paired animations move your body, not
+  your view.
+- No HUD; needs shown on bodies, held items, a spear you hold and throw
+  (maps to motion controllers; the owner has Index controllers).
 - Camera shake is a setting, carried mostly by sound and the world.
 - Every rendering piece must work drawn once per eye.
 - Real-world sizes everywhere so scale reads.
 
-## Her animations (owner makes them)
-
-Each set works at every size (the engine slows playback and scales
-stride by size):
-
-- Day: idle, walk, careful walk near you, kneel, sit, pick up (small and
-  large things), carry, hold you in a hand, set you on her shoulder,
-  offer a hand, flinch back, cry, spurt (pleasure fighting fear, stronger with corruption).
-- Night: predatory walk, crouch and peer, playful idle, lie down (for
-  massage), command gestures, reach into openings, grab, toy with you,
-  "too hot" restlessness, feed at a growth source, spurt (pleasure),
-  destroy.
-- Spire: reach in, open hand offered (wife), the same faked (succubus),
-  crush.
-- Prologue cutscenes: hand-animated by the owner; facial shapes for
-  speech and expressions (shape keys come in with the .glb).
-
 ## Engine pieces it needs
 
-What exists is from `docs/architecture.md`. "New" pieces go to the engine
-thread, one PR each. Rough size: S under half a day, M about a day, L
-two days or more.
+The engine thread is building the giantess growth systems now (owner's
+order of 2026-12-01: every growth system first, then a sandbox with a
+first-person player and a small town, about Wed Dec 9). Those cover most
+of the giant work. What OUTGROWN adds on top:
 
-| Need | Engine has | New work | Size |
+| Need | From the growth systems now being built | New for OUTGROWN | Size |
 | --- | --- | --- | --- |
-| First-person player, climb, mantle | character controller, climbing and mantling (N4 part 2, part 9) | crouch, lean | S |
-| Lantern | moving shadowed spot and point lights (L2a) | a light held by the player, oil | S |
-| Gloomy days, nights | day/night clock, weather presets, height fog, clouds (L1) | a "cursed" weather that never clears | S |
-| Her model | skinned meshes with LOD, skin, eyes, strand hair, cloth (N5) | none; the owner has the model | none |
-| **Her animations** | glTF import with skin, clips and shape keys; motion database and matcher (C7) | her clips come in her .glb from Blender (no retargeting needed); tag clips for motion matching | S |
-| **Cutscenes** | animation player, audio, cameras | a timeline: camera path, character clips, shape keys, sounds, subtitles; plays in game, skippable | M |
-| **Live growth** | entity scale; hair and cloth follow entity scale | animate a character's scale smoothly at runtime with hit shapes, physics, hair, cloth, shadows and LOD following, no hitch; strand width, cloth step and LOD thresholds by size | L |
-| **Motion at scale** | motion matching (C7), ragdoll (C8) | playback slows with size, stride scales, foot locking (C7d), footstep events | M |
-| **Climbing on her** | climbing walls, moving walls' surface speed (N4 part 9) | climb a moving, growing skinned body: holds on her surface follow the pose; ride, hold on, fall off | L |
-| **Carried, riding, commanding** | carry a character by a body (N4 part 9) | sit in her hand or on her shoulder while she walks, comfort-safe camera; command her to walk the trail | M |
-| **Companion at her size** | navigation, follow (nav/follow.h), walkers | follows on the trail at any size, keeps clear of you, never steps on you; per-size routes (small uses paths, huge walks over things) | M |
-| **Reach, grab, offer a hand** | carry a character | arm reach (IK) to a point: into openings, down to you; a hand you can step on; grab and crush | M |
-| **She carries loot** | physics bodies, breakable buildings | pick up a prop or building piece and hold it in her hand as she walks | S |
-| Persona looks | materials as data | animate a material value (mark and eyes glow) and swap her voice set | S |
-| Footsteps hit the world | craters, footprints, kept damage, falling trees, breakable buildings (N4) | footstep events drive craters, shake and audio by size | S |
-| Senses | people hear and see (LW5), behaviours as data (LW6) | her senses from her own eye height by size; monsters hunting by sound and dark | S |
-| Monsters | people, walkers, perception, ragdolls | two creature kinds, chase and attack (game side behaviour data) | M (game) |
-| Wife, succubus, corruption, growth drivers, trader | behaviours as data, C# scripts, gameplay inventory, UI screens from data | game side: personas, moods, commands, growth sources, trade screen, money | M (game) |
-| Her voice, footsteps, horror mix | audio mixer, propagation, sounds | scale-aware footsteps, her voice near or far (moans and breathing during spurts, deeper and fuller as she grows), music and stingers, mix states | M |
-| Scripted beats, legs, lives | C# scripts, game saves | trigger volumes, a beat sequencer, legs as chapters, checkpoints and lives | S |
-| Inverted spire | static meshes, local lights | switches that open ways (game side), the spire as a huge interior | S (game) |
-| Menu, settings, saves, package, gate | game mode, settings, saves, `package_game`, loading screen, game gate (N7) | the game's world and data | none |
-| Huge character far away | skinned LOD | check her LOD at 200 m, 500 m and 2 km | S |
-| **Huge character in the light** | voxel world holds static things only | a coarse voxel pose for huge characters, so she blocks sky light, bounce light and voxel reflections | M to L |
-| **Her shadow** | virtual shadow pages, 64 pages per frame | huge skinned casters need their own shadow path | M |
-| Occlusion by her | bone capsules within 150 m, sized for people | range and sizes scale with her | S |
-| Interiors | voxel GI | check and fix light leaking through thin walls | S |
+| Live growth, movement at her size, footsteps, follow at any size, reach/offer a hand/carry, climbing on her, riding and commanding, light and shadow at her size, voice by size | being built (engine thread, through about Dec 9) | none | none |
+| Her model and animations | FBX and glTF import, Character Creator support (merged) | none | none |
+| **Paired animations at any size** | carry and offer a hand (today the engine moves the player between her hand and shoulder, not a synced clip) | a paired animation: two characters' clips played in step with alignment points at any size, hand-over between a clip and physics; your body moves, your view stays yours | 2 pieces |
+| **Spear** | ballistics and hits (W1a), ragdolls | held weapon, thrust (melee hit), throw and pick up | M |
+| **Hunting animals** | walkers, navigation, perception, ragdolls | animal behaviours: graze, flee, herd, charge; big game she can pin | M (game) |
+| **The ice front** | weather (snow, storm), destruction, falling trees | a moving glacier wall and storm that advances to a marker and stops; kills on contact; snaps forests it passes; costly on a mainstream card | 2 pieces |
+| **Snow and ice** | footprints and craters, water | deep snow that keeps trails (yours and hers), frozen lakes that crack and break under her weight; costly on a mainstream card | 2 pieces |
+| **Procedural settlements and ruins** | modular kits, scatter rules, breakable buildings | place settlements and ruin sites along the valley by rules from kits (seeded, saved) | M |
+| Tribes | people, routines, perception, alarms (LW) | tribe behaviours: trade, wary, hostile, hunt her (game side, data) | M (game) |
+| Trade | game UI screens from data, inventory | trade screen (game side) | S (game) |
+| Her needs, trust, moods, language | behaviours as data, C# scripts | game side, data | M (game) |
+| Cold, fire, warmth | local lights, effects (fire) | warmth from fires and her body (game side) | S (game) |
+| Cutscenes | animation, audio | a timeline: camera path, clips, shape keys, sound, subtitles; skippable | 1 to 2 pieces |
+| Beats, stretches, lives | C# scripts, saves | trigger volumes, beat sequencer, checkpoints | S |
 
-Engine work total: about 24 to 26 PRs. A piece takes about half a day end
-to end (two reviewers, about 80 minutes of PR checks, then a main build of
-about 2 h 45 min for the owner's download): two to three merged pieces a
-day, so roughly 10 to 13 days once it starts. The game side (her brain,
-legs, trader, spire, monsters) runs alongside, and her animations run on
-the owner's side. Earliest first playable: around Monday 2026-12-14,
-Chicago time, if a first set of her animations is in by midweek. An
-estimate; the engine thread sets its own ETAs per piece.
-
-Suggested build order (each a playable step):
-
-1. Her model and animations in, live growth, motion at scale (spawn her,
-   grow her by command, watch her walk at every size).
-2. Companion at her size, carried and riding, she carries loot.
-3. Climbing on her; reach, grab, offer a hand.
-4. Her shadow and voxel pose, footsteps hit the world (she must look
-   right at 30 to 500 m).
-5. Player crouch, lantern, monsters, senses, audio.
-6. Cutscenes, beats, legs, lives; the trader; the spire: first playable,
-   then the game gate.
+Engine side for OUTGROWN after the sandbox (engine thread's count,
+2026-12-01): about 10 to 12 pieces (paired animations 2, ice front 2,
+snow and ice 2, spear 1, procedural sites 1, cutscenes 1 to 2, beats and
+checkpoints 1, plus fixes the first playable finds), with game-side work
+alongside. Each merged piece needs a 3 to 4 hour download build, one at a
+time, so about one piece lands a day. From the sandbox (about Wed
+2026-12-09), a first playable is around **Tue 2026-12-22 to Thu
+2026-12-24**, Chicago time, if her first animations are ready. Fri Dec 18
+is possible only if the list is cut to about seven pieces (for example:
+a simpler ice front and snow, cutscenes later).
 
 ## Open questions for the owner
 
-None right now (all answered 2026-11-28). Drafts above stand until the owner changes them.
+None right now (all answered 2026-12-01). Drafts above stand until the
+owner changes them.
