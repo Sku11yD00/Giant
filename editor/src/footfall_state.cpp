@@ -49,7 +49,8 @@ void FootfallState::set_settings(const Settings& settings) {
 float FootfallState::shake(const Settings& settings, float size, double distance) {
     const float s = number(size, 0.01f, 1000.0f, 1.0f);
     if (!std::isfinite(distance) || !(settings.shake > 0.0f)) return 0.0f;
-    const double off = std::max(distance, 0.0) / (8.0 * static_cast<double>(s));
+    if (distance > 2000.0) return 0.0f;
+    const double off = std::max(distance, 0.0) / (4.0 * static_cast<double>(s));
     const double metres = static_cast<double>(settings.shake) * 0.003 * std::pow(static_cast<double>(s), 0.75) / (1.0 + 3.0 * off * off);
     return metres < 0.001 ? 0.0f : static_cast<float>(std::min(metres, 0.06));
 }

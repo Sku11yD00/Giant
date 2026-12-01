@@ -407,7 +407,7 @@ bool AudioState::footfall(const world::Scene& scene, const PhysicsState* physics
     const float loudness = footfall_loudness(impulse) * std::min(gain, 10.0f);
     if (m_footfalls_this_frame >= k_max_footfalls || !(loudness > 0.0f)) return false;
     const float big = std::isfinite(size) ? std::clamp(size, 0.01f, 1000.0f) : 1.0f;
-    const DVec3 from = at + DVec3{0.0, 0.25 * static_cast<double>(big), 0.0};
+    const DVec3 from = at + DVec3{0.0, std::min(0.25 * static_cast<double>(big), 25.0), 0.0};
     const DVec3 to = from - m_listener;
     const double far_off = std::sqrt(dot(to, to));
     if (!std::isfinite(far_off) || far_off > k_footfall_reach ||
@@ -423,18 +423,20 @@ bool AudioState::footfall(const world::Scene& scene, const PhysicsState* physics
     s.max_distance = 300.0;
     s.diffract = false;
     audio::Play p = audio::to_play(*step, trace_only(scene, physics, from, s), loudness);
-    // Near, the whole of it is held to k_footfall_most (its echoes keep their balance).
+    // Near, the whole of it is held to k_footfall_most (its echoes keep their balance), less for a
+    // `gain` under 1 (turned down, it is quieter near too).
+    const float most = k_footfall_most * std::min(gain, 1.0f);
     float loudest = 0.0f;
     for (const audio::Tap& t : p.taps) loudest = std::max(loudest, t.gain);
-    if (loudest > k_footfall_most) {
-        const float scale = k_footfall_most / loudest;
+    if (loudest > most) {
+        const float scale = most / loudest;
         for (audio::Tap& t : p.taps) t.gain *= scale;
         p.reverb_send *= scale;
     }
     p.rate = size_rate(big);
     m_last_footfall = loudness;
     m_last_footfall_rate = p.rate;
-    m_last_footfall_heard = std::min(loudest, k_footfall_most);
+    m_last_footfall_heard = std::min(loudest, most);
     m_mixer.play(std::move(p));
     return true;
 }

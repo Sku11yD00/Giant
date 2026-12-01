@@ -143,10 +143,10 @@ public:
     static float size_rate(float size);
     static float voice_rate(float size);
     // A foot put down (FootfallState: `impulse` its blow, N s) at `at` on the ground: the footfall
-    // sound at that rate, from a quarter of `size` metres over it (the ankle: a rise in the ground or
+    // sound at that rate, from a quarter of `size` metres over it, 25 m at most (the ankle: a rise in the ground or
     // its own print's rim does not stand in its way), as loud at 1 m as footfall_loudness (0.05 times
     // the impulse to the power 0.4: a person's hard step 0.2, at ten times 5, at a hundred 130, 200
-    // at most) times `gain`, but never over k_footfall_most at the listener (a step beside the
+    // at most) times `gain`, but never over k_footfall_most (times a `gain` under 1) at the listener (a step beside the
     // player is a blow, not a flat-topped mix), with a knock's echoes (16 rays within 300 m). At most
     // k_max_footfalls a frame; none from past k_footfall_reach metres, nor that would be heard
     // under k_unheard (its loudness over its distance). False: not played.

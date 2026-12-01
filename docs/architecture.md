@@ -3601,14 +3601,15 @@ ground giving at 250 to 900 Hz, grit; 0.35 s) is then at 30 Hz and over
 with its octave and the ground's noise above it, within what ordinary
 speakers play. Each footfall worked (`FootfallState::on_footfall`, taken
 by `connect_sounds`, called once the footfalls are there) plays it from a
-quarter of her size in metres over where the foot landed (the ankle, so a
+quarter of her size in metres (25 m at most) over where the foot landed (the ankle, so a
 rise in the ground or her own print's rim does not muffle it), as loud at
 1 m as 0.05 times the impulse of her weight landing to the power 0.4 (a
 person's hard step 0.2, 5 at ten times, 50 at fifty, 130 at a hundred,
 200 at most; the setting `force` does not change it) times the setting
-`sound`, never over the sound's own level at the listener (a step beside
-the player does not flat-top the mix; from there it falls off with
-distance as any sound), late by its distance (a giant a kilometre off is
+`sound`, never over the sound's own level at the listener (times a
+`sound` under 1; a step beside the player does not flat-top the mix, so
+within that range, 130 m of a hundred-times giant, every step is as
+loud and a `sound` over 1 only reaches further), late by its distance (a giant a kilometre off is
 seen to step three seconds before she is heard), duller with it, with a
 knock's echoes (16 rays within 300 m, about 33 casts: 132 in a frame at
 the most, with `per_frame` 4), none from past 5 km or too quiet for its
@@ -3616,12 +3617,13 @@ distance (loudness over distance under 0.002). While playing it shakes
 the view of a player standing on the ground (not one carried, riding
 her, climbing, swimming or in the air): the camera rides up and down
 3 mm for each time her size to the power 0.75 where the foot lands
-(1.7 cm at ten times), a quarter of that at eight of her sizes off, 6 cm
-at most, times `shake`, five times a second, coming in over 50 ms and
+(1.7 cm at ten times), a quarter of that at four of her sizes off, none
+past 2 km, 6 cm at most, times `shake`, five times a second, coming in at
+1.2 m/s (50 ms for all of it) and
 falling to a third each 0.35 s (under a millimetre within a second and a
 half); only its height moves, never where it looks, and it is the view's
-alone: the player's body is not moved. Stopping or starting play ends
-it. A headset wants it off (`shake` 0): it moves the view with no move
+alone: the player's body is not moved. Stopping or starting play, or
+travel, ends it. It comes with the footfall seen, before its sound. A headset wants it off (`shake` 0): it moves the view with no move
 of the head. `speak` plays a sound as an entity's voice: from 1.55 m
 over its origin for each time its height's scale and its growth, at its
 growth to the power -0.15 (0.71 at ten times, half from a hundred; or
@@ -3638,12 +3640,15 @@ by itself as she grows); the footfall is the same thud on any ground (no
 surface in it, no splash in water beyond the water's own); people-sized
 characters' steps make no sound (only what has grown puts feet down);
 the shake is the view's alone (no rumble in loose bodies, no controller,
-no command to give one), goes by distance through the air (a wall
+no command to give one, none without the audio: it is wired with the
+sounds), goes by distance through the air (a wall
 between does not count), is not kept by saves or settings files and is
 not felt in the editor's own camera; a view shaken under a low ceiling
 can pass it; a giant's own movement, breath and clothes are silent;
 `speak` takes a ragdoll's or a swinging entity's place from where the
-scene, its body or its walker has it.
+scene, its body or its walker has it, its mouth straight over that, and
+the voice stays where it was made while a line plays (it gives no handle
+to stop it by).
 
 Riding and orders (part 11; `RideState`, editor/src/ride_state.h; `ride`,
 `dismount`, `get_ride`; `OrderState`, editor/src/order_state.h; `order`,

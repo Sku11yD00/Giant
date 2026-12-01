@@ -79,7 +79,7 @@ void register_footfall_commands(ai::CommandRegistry& registry, EditorState& stat
          "never over the sound's own level at the listener, late by its distance over the speed of sound and "
          "echoed as any sound; none from past 5 km. While playing it shakes the view of a player standing "
          "on the ground, up and down (never where it looks): 3 mm for each time its size to the power 0.75 "
-         "where it lands, a quarter of that at eight of its sizes off, 6 cm at most, times `shake` (default "
+         "where it lands, a quarter of that at four of its sizes off, none past 2 km, 6 cm at most, times `shake` (default "
          "1; 0: none, as a headset wants it), 5 times a second, down to a third each 0.35 s (`shaking`: "
          "metres left of it). Nothing lands while the game is paused. `on` false: none. Only what is given "
          "changes. View state: not undoable, not saved. Returns get_footfalls.",

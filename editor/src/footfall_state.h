@@ -97,9 +97,9 @@ public:
     static Blow blow(const Settings& settings, float size);
     // How far (metres) a footfall of something `size` times a person shakes the view of a player
     // `distance` metres from it: 3 mm for each time its size to the power 0.75 where it lands (1.7 cm
-    // at ten times, 6 cm from fifty-five), a quarter of that at eight of its sizes off, times
+    // at ten times, 6 cm from fifty-five), a quarter of that at four of its sizes off, times
     // `settings.shake`; 6 cm at most (PlayState::k_most_shake), nothing under a millimetre (at ten
-    // times: past 180 m; at a hundred: past 3.5 km).
+    // times: past 90 m) or past 2 km.
     static float shake(const Settings& settings, float size, double distance);
 
     // A foot's height (metres above the ground, at the scene's size) followed: true when,

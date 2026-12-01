@@ -83,6 +83,7 @@ bool PlayState::travel(const world::Scene& scene, EditorCamera& camera, const DV
     if (!playing() || !std::isfinite(view.x) || !std::isfinite(view.y) || !std::isfinite(view.z)) return false;
     sim::PhysicsWorld& world = m_physics.world();
     m_start.reset(); // (a save's place not yet taken: this one instead)
+    m_shake = m_shake_coming = 0.0f;
     m_place_eye = place_eye(scene, view);
     const DVec3 at = spawn_at(m_place_eye);
     world.set_character_position(m_player, at); // (still, off any wall or carrier)
@@ -320,7 +321,7 @@ void PlayState::shake(float metres) {
     const std::optional<sim::CharacterState> s = player();
     if (!s || !s->on_ground || s->carrier != sim::k_no_body || s->climbing || s->swimming) return;
     if (m_shake <= 0.0f && m_shake_coming <= 0.0f) m_shake_time = 0.0;
-    m_shake_coming = std::min(m_shake_coming + metres, k_most_shake);
+    m_shake_coming = std::min(m_shake_coming + metres, std::max(k_most_shake - m_shake, 0.0f));
 }
 
 bool PlayState::carry_from(const DVec3& feet, world::EntityId entity) {

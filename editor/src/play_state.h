@@ -19,6 +19,7 @@
 
 #include "giant/platform/input.h"
 
+#include <algorithm>
 #include <array>
 #include <optional>
 #include <vector>
@@ -126,9 +127,9 @@ public:
     // adds to what is left of it, and all of it comes in over k_shake_in seconds (no jump). Only
     // its height moves, never where it looks (nothing turns the view but the player). Only while
     // the player stands on the ground (not carried, climbing, swimming or in the air: nothing
-    // under it shakes); stopping or starting play ends it.
+    // under it shakes); stopping or starting play, or travel, ends it.
     void shake(float metres);
-    float shaking() const { return m_shake + m_shake_coming; } // metres left of it
+    float shaking() const { return std::min(m_shake + m_shake_coming, k_most_shake); } // metres left of it
     static constexpr float k_most_shake = 0.06f, k_shake_hz = 5.0f, k_shake_seconds = 0.35f, k_shake_in = 0.05f;
 
     // Carried by `entity`'s body (a hand, a cart): held where it is against

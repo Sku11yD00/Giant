@@ -165,7 +165,7 @@ GIANT_TEST("audio mixer: played slower a sound is lower and longer by as much; a
     out = render(m, 1.9);
     GIANT_CHECK(m.stats().voices == 1);
 
-    // A footfall: 0.35 s, peak 1, most of it under 400 Hz but a tenth or more over (heard when slowed), quiet at both ends.
+    // A footfall: 0.35 s, peak 1, most of it under 400 Hz but not all (its slap and grit), quiet at both ends.
     const Sound step = synth_footfall();
     GIANT_CHECK(step.samples.size() == k_sample_rate * 7 / 20);
     float top = 0.0f, low = 0.0f;

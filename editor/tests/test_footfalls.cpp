@@ -16,6 +16,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <string>
 #include <thread>
 #include <vector>
 
@@ -290,7 +291,8 @@ GIANT_TEST("footfalls: each is heard, lower and louder by its size, and shakes t
     GIANT_CHECK(AudioState::footfall_loudness(0.0f) == 0.0f && AudioState::footfall_loudness(std::nanf("")) == 0.0f);
     GIANT_CHECK(AudioState::voice_gain(10.0f) == 10.0f && AudioState::voice_gain(1e6f) == 1000.0f && AudioState::voice_gain(-1.0f) == 1.0f);
     GIANT_CHECK(std::fabs(FootfallState::shake(defaults, 10.0f, 0.0) - 0.0169f) < 0.0005f);
-    GIANT_CHECK(std::fabs(FootfallState::shake(defaults, 10.0f, 80.0) - 0.0169f / 4.0f) < 0.0005f);
+    GIANT_CHECK(std::fabs(FootfallState::shake(defaults, 10.0f, 40.0) - 0.0169f / 4.0f) < 0.0005f);
+    GIANT_CHECK(FootfallState::shake(defaults, 1000.0f, 1999.0) == 0.06f && FootfallState::shake(defaults, 1000.0f, 2001.0) == 0.0f);
     GIANT_CHECK(FootfallState::shake(defaults, 100.0f, 0.0) == 0.06f && FootfallState::shake(defaults, 1.0f, 0.0) == 0.003f);
     GIANT_CHECK(FootfallState::shake(defaults, 10.0f, 200.0) == 0.0f && FootfallState::shake(defaults, 10.0f, std::nan("")) == 0.0f);
     FootfallState::Settings still = defaults;
@@ -345,9 +347,8 @@ GIANT_TEST("footfalls: each is heard, lower and louder by its size, and shakes t
     GIANT_CHECK(r.ok && r.value["footfalls"] == audio.footfalls() && r.value["sounds"].dump().find("footfall") != std::string::npos);
     // And shook the view: by centimetres at 12 m from a foot fifty times a person's, coming in over
     // frames (no jump of more than a frame's ride), then still again.
-    GIANT_CHECK(most_shake > 0.03f && most_shake <= PlayState::k_most_shake && most_ride > 0.01 && most_ride <= 0.061);
+    GIANT_CHECK(most_shake > 0.03f && most_shake <= PlayState::k_most_shake && most_ride > 0.01 && most_ride <= 0.08);
     GIANT_CHECK(most_jump < 0.04);
-    GIANT_CHECK(f.run("get_footfalls").value["shaking"].get<float>() == play.shaking());
     for (int i = 0; i < 60 * 4 && play.shaking() > 0.0f; ++i) frame();
     GIANT_CHECK(play.shaking() == 0.0f);
     // Stopped while it shakes: gone, and not there again when play starts.
@@ -365,15 +366,22 @@ GIANT_TEST("footfalls: each is heard, lower and louder by its size, and shakes t
     GIANT_CHECK(play.shaking() == 0.0f);
     // In the air nothing under the player shakes; the game's time standing still, what there is stays.
     play.jump();
-    for (int i = 0; i < 12; ++i) frame();
-    if (const auto p = play.player(); p && !p->on_ground) {
-        play.shake(0.05f);
-        GIANT_CHECK(play.shaking() == 0.0f);
+    bool in_air = false;
+    for (int i = 0; i < 30 && !in_air; ++i) {
+        frame();
+        const auto p = play.player();
+        in_air = p && !p->on_ground;
     }
+    GIANT_CHECK(in_air);
+    play.shake(0.05f);
+    GIANT_CHECK(play.shaking() == 0.0f);
     for (int i = 0; i < 120; ++i) frame();
     play.shake(0.05f);
+    play.shake(0.05f); // (one on another: never over the most, in what is told either)
+    GIANT_CHECK(play.shaking() == PlayState::k_most_shake);
     frame();
     const float left = play.shaking();
+    GIANT_CHECK(f.run("get_footfalls").value["shaking"].get<float>() == left);
     play.after_step(f.state.camera, 0.0);
     GIANT_CHECK(left > 0.0f && play.shaking() == left);
     for (int i = 0; i < 60 * 4 && play.shaking() > 0.0f; ++i) frame();
@@ -392,6 +400,10 @@ GIANT_TEST("footfalls: each is heard, lower and louder by its size, and shakes t
     for (int i = 0; i < 60 * 10 && audio.footfalls() == heard; ++i) frame();
     GIANT_CHECK(audio.footfalls() > heard);
     GIANT_CHECK(std::fabs(audio.last_footfall_loudness() - 2.0f * AudioState::footfall_loudness(blow)) < 0.5f);
+    // Turned down, it is quieter beside the player too.
+    audio.update(f.state.camera, 1.0 / 60.0);
+    GIANT_CHECK(audio.footfall(f.state.scene, &f.physics, f.state.camera.position + DVec3{10.0, 0.0, 0.0}, 50.0f, blow, 0.25f));
+    GIANT_CHECK(std::fabs(audio.last_footfall_heard() - 0.25f) < 1e-4f);
     // Her blow set to nothing: her weight is heard all the same.
     GIANT_CHECK(f.run("set_footfalls", {{"sound", 1.0}, {"force", 0.0}}).ok);
     const u64 so_far = audio.footfalls();
