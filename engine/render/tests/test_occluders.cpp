@@ -76,8 +76,16 @@ GIANT_TEST("occluders: those in view and near enough are kept, nearest first, ca
     // None: nothing.
     pick_occluders({}, DVec3{}, Mat4{}, frustum, out, scratch);
     GIANT_CHECK(out.empty());
-    // A giant's limb counts from as much farther as it is thicker than a person's, and ranks
-    // by how near it looks: one 5 m thick 200 m off comes before a person's 20 m off; one a
+    // Too many: chosen by how near they look, so a giant's limb 300 m off (5 m thick: as a
+    // person's 15 m off) is kept before the far half of a crowd that is nearer than it.
+    many.clear();
+    for (u32 i = 0; i < k_max_occluders + 100; ++i) {
+        many.push_back(capsule({0.0, 0.0, -10.0 - 0.1 * i}, {0.0, 1.0, -10.0 - 0.1 * i}, 0.1f));
+    }
+    many.push_back(capsule({0.0, 0.0, -300.0}, {0.0, 40.0, -300.0}, 5.0f));
+    pick_occluders(many, DVec3{}, Mat4{}, frustum, out, scratch);
+    GIANT_CHECK(out.size() == k_max_occluders && out.back().radius == 5.0f && out.front().a[2] == -10.0f);
+    // A giant's limb counts from as much farther as it is thicker than a person's: one a
     // kilometre off is kept, a person's 400 m off is not, nor a giant's past its own distance.
     const std::vector<Occluder> sized{capsule({0.0, 0.0, -20.0}, {0.0, 1.0, -20.0}, 0.2f),
                                       capsule({0.0, 0.0, -200.0}, {0.0, 40.0, -200.0}, 5.0f),
@@ -88,7 +96,8 @@ GIANT_TEST("occluders: those in view and near enough are kept, nearest first, ca
     pick_occluders(sized, DVec3{}, Mat4{}, frustum, out, scratch);
     GIANT_CHECK(out.size() == 4);
     if (out.size() == 4) {
-        GIANT_CHECK(out[0].a[2] == -200.0f && out[1].a[2] == -20.0f && out[2].a[2] == -1000.0f && out[3].a[2] == -160.0f);
+        // (Listed by distance itself: her reach 200 m off begins 180 m away.)
+        GIANT_CHECK(out[0].a[2] == -20.0f && out[1].a[2] == -160.0f && out[2].a[2] == -200.0f && out[3].a[2] == -1000.0f);
     }
     // Sheltering bodies: thick ones over the cover square, camera-relative; the thickest when too many.
     std::vector<gpu::GpuCoverBody> cover;

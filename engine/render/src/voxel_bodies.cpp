@@ -100,8 +100,8 @@ void VoxelBodies::track(std::span<const Occluder> occluders, const Vec3& sun) {
     const bool sun_up = std::isfinite(sun.x + sun.y + sun.z) && dot(sun, sun) > 0.25f;
     const DVec3 from_sun = sun_up ? DVec3{sun.x, sun.y, sun.z} * (-1.0 / static_cast<double>(length(sun))) : DVec3{};
     // Each body against where it was last noted (its anchor), in the order they come: the same while
-    // within a quarter metre of it, or its own radius if that is more (a giant's breath moves her
-    // chest a metre, and shows no more on the voxels she counts on than a person's does on theirs),
+    // within a quarter metre of it, or a quarter of its radius if that is more (a giant's breath
+    // moves her chest a metre, far less than the shade of a limb 30 m thick is soft),
     // and about as thick (one growing is noted again each quarter it gains), so one breathing where
     // it stands is no change. Bodies come in the
     // same order from frame to frame but for those that came or went, which are looked for a little
@@ -114,7 +114,7 @@ void VoxelBodies::track(std::span<const Occluder> occluders, const Vec3& sun) {
     };
     const auto within = [&](const Anchor& x, const Anchor& y, double least) {
         const double size = static_cast<double>(std::max(x.radius, y.radius));
-        const double by = std::max(least, size * (least / k_same));
+        const double by = std::max(least, size * 0.25 * (least / k_same));
         return static_cast<double>(std::fabs(x.radius - y.radius)) <= size * k_thick && apart(x, y) <= by * by;
     };
     const auto same = [&](const Anchor& x, const Anchor& y) { return within(x, y, k_same); };

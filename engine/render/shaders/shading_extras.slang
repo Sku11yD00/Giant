@@ -151,7 +151,6 @@ Extras load_extras(uint descriptor, uint offset) {
     const float4 pz = asfloat(b.Load4(at + 240));
     o.shadows.prev_on = px.w > 0.5 ? 1u : 0u;
     o.shadows.prev_x = px.xyz;
-    o.shadows.soft_reach = px.w;
     o.shadows.prev_y = py.xyz;
     o.shadows.grow = py.w;
     o.shadows.prev_z = pz.xyz;
@@ -191,6 +190,7 @@ Extras load_extras(uint descriptor, uint offset) {
     o.hair_card_looks = cards.x;
     o.hair_card_looks_offset = cards.y;
     o.hair_card_look_count = cards.z;
+    o.shadows.giant = asfloat(b.Load4(at + 480));
     const uint4 pl = b.Load4(at + 368);
     o.planar = pl.x;
     o.planar_on = pl.y;

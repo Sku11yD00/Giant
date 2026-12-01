@@ -738,7 +738,7 @@ float4 ps_main(WaterVaryings i) : SV_Target {
     float rain_fine = 0.0;
     float rain_here = 0.0;
     if (weather && push.rain > 0.0) {
-        rain_here = push.rain * open_sky(sky, p, float3(0.0, 1.0, 0.0));
+        rain_here = push.rain * open_sky_for(sky, p, float3(0.0, 1.0, 0.0), true);
         // (On running water they would ride its flow: faster than half a
         // metre a second, the rain only roughens it.)
         const float2 rings = rain_rings(at, rain_here, push.rain_clock, footprint, rain_fine) * saturate(1.0 - speed / 0.5);

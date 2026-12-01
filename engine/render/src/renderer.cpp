@@ -380,7 +380,7 @@ Renderer::~Renderer() {
                                       m_histogram_readback[2]}) {
         m_device.destroy(b);
     }
-    for (const rhi::TextureHandle t : {m_sky_view, m_cloud_map, m_cloud_shadow, m_clouds_a, m_clouds_b, m_cover, m_sky_multi,
+    for (const rhi::TextureHandle t : {m_sky_view, m_cloud_map, m_cloud_shadow, m_clouds_a, m_clouds_b, m_cover, m_cover_falling, m_sky_multi,
                                        m_sky_aerial, m_sky_aerial_through, m_sky_ambient, m_air_light}) {
         m_device.destroy(t);
     }
@@ -2334,7 +2334,10 @@ void Renderer::track_skin_shadows(const FrameInput& frame) {
         ++box.instances;
         box.instance = i;
         box.radius = r;
-        if (std::isfinite(r)) m_skin_largest = std::max(m_skin_largest, r);
+        if (std::isfinite(r) && r > m_skin_largest) {
+            m_skin_largest = r;
+            m_skin_largest_at = centre;
+        }
         box.position = in.position;
         box.rotation = in.rotation;
         box.scale = in.scale;
@@ -4976,6 +4979,7 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     extras.sky_params = sky ? sky_params.descriptor : data.frame.descriptor;
     extras.sky_params_offset = sky ? sky_params.offset : 0u;
     extras.sky_on = sky ? 1u : 0u;
+    m_soft_reach = 0.0f;
     if (shadows) {
         extras.shadow_atlas = m_device.read_descriptor(m_shadow_atlas);
         extras.shadow_table = data.shadow_table.descriptor;
@@ -5005,10 +5009,17 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
             axis(extras.shadow_prev_z, p.z, m_shadows->previous_depth_offset(frame.view.position));
         }
         extras.shadow_prev_y[3] = grow_of(frame.settings); // (what casters were grown by: soft edges take it back)
-        // (prev_x.w: the widest soft edge. A giant's shadow falls from hundreds of metres, where
-        // the sun's width makes its edge metres wide: as wide as the edge her whole height casts.)
+        // A giant's shadow falls from hundreds of metres, where the sun's width makes its edge
+        // metres wide: as wide as the edge her whole height casts, for what lies under her ball
+        // across the light.
         m_soft_reach = shadow_soft_reach(m_skin_largest, std::isfinite(softness) ? softness : 1.0f);
-        extras.shadow_prev_x[3] = m_soft_reach;
+        if (m_soft_reach > k_shadow_soft_least) {
+            const DVec3 middle = m_skin_largest_at - frame.view.position;
+            extras.shadow_giant[0] = static_cast<float>(dot(middle, b.x));
+            extras.shadow_giant[1] = static_cast<float>(dot(middle, b.y));
+            extras.shadow_giant[2] = static_cast<float>(m_skin_largest) + m_soft_reach;
+            extras.shadow_giant[3] = m_soft_reach;
+        }
     }
     // Dust in the air (lit views): the first puffs given, camera-relative.
     extras.dust_puffs = data.frame.descriptor;
@@ -6474,6 +6485,7 @@ bool Renderer::ensure_sky_targets() {
     make(m_cloud_map, k_cloud_map_size, k_cloud_map_size, rhi::Format::rgba8_unorm, "cloud pattern");
     make(m_cloud_shadow, k_cloud_shadow_size, k_cloud_shadow_size, rhi::Format::rgba16_float, "cloud shadows");
     make(m_cover, k_cover_size, k_cover_size, rhi::Format::r32_float, "weather: cover from above");
+    make(m_cover_falling, k_cover_size, k_cover_size, rhi::Format::r32_float, "weather: cover from above, with big bodies");
     const u32 hw = std::max((m_width + 1) / 2, 1u);
     const u32 hh = std::max((m_height + 1) / 2, 1u);
     make(m_clouds_a, hw, hh, rhi::Format::rgba16_float, "clouds: light");
@@ -6491,7 +6503,7 @@ bool Renderer::ensure_sky_targets() {
         m_sky_multi_haze = -1.0f;
     }
     make(m_sky_ambient, 9, 1, rhi::Format::rgba16_float, "sky: its light from all round");
-    if (!m_sky_view.valid() || !m_cloud_map.valid() || !m_cloud_shadow.valid() || !m_cover.valid() || !m_clouds_a.valid() ||
+    if (!m_sky_view.valid() || !m_cloud_map.valid() || !m_cloud_shadow.valid() || !m_cover.valid() || !m_cover_falling.valid() || !m_clouds_a.valid() ||
         !m_clouds_b.valid() || !m_sky_multi.valid() || !m_sky_aerial.valid() || !m_sky_aerial_through.valid() ||
         !m_sky_ambient.valid() || !m_air_light.valid()) {
         m_sky_failed = true;
@@ -6624,17 +6636,14 @@ bool Renderer::draw_sky(rhi::CommandList& cmd, const FrameData& data, const Fram
     const bool falling = settings.precipitation && (p.rain > 0.0f || p.snow > 0.0f);
     const bool surfaces = settings.wet_surfaces && (p.wetness > 0.0f || p.snow_cover > 0.0f);
     const bool voxels = m_voxels != nullptr && data.voxel_levels.data != nullptr && m_voxels->levels() > 0;
-    const bool cover = settings.weather_cover && (falling || surfaces) && voxels;
-    p.weather_flags = (falling ? 1u : 0u) | (surfaces ? 2u : 0u) | (cover ? 4u : 0u);
-    // The cover map: a square on the camera snapped to its metre texels.
+    // The cover map: a square on the camera snapped to its metre texels. Made from the voxel
+    // world, and from big bodies over it (a giant: not in the voxel world), which shelter too.
     const double cover_texel = k_cover_metres / k_cover_size;
     p.cover_origin[0] = static_cast<float>(std::floor((cam.x - k_cover_metres * 0.5) / cover_texel) * cover_texel - cam.x);
     p.cover_origin[1] = static_cast<float>(std::floor((cam.z - k_cover_metres * 0.5) / cover_texel) * cover_texel - cam.z);
     p.cover_size = static_cast<float>(k_cover_metres);
-    p.cover = m_device.read_descriptor(m_cover);
-    // Big bodies over it (a giant: not in the voxel world) shelter too.
     rhi::TransientMemory cover_bodies{};
-    if (cover) {
+    if (settings.weather_cover && (falling || surfaces)) {
         pick_cover_bodies(frame.occluders, cam, p.cover_origin, p.cover_size, m_cover_bodies);
         if (!m_cover_bodies.empty()) {
             cover_bodies = cmd.upload(bytes_of(m_cover_bodies));
@@ -6642,6 +6651,10 @@ bool Renderer::draw_sky(rhi::CommandList& cmd, const FrameData& data, const Fram
         }
     }
     m_stats.weather_cover_bodies = p.cover_bodies;
+    const bool cover = settings.weather_cover && (falling || surfaces) && (voxels || p.cover_bodies != 0);
+    p.weather_flags = (falling ? 1u : 0u) | (surfaces ? 2u : 0u) | (cover ? 4u : 0u);
+    p.cover = m_device.read_descriptor(m_cover);
+    p.cover_falling = m_device.read_descriptor(p.cover_bodies != 0 ? m_cover_falling : m_cover);
     p.voxel_pool = data.frame.descriptor; // read, never used, without the voxel world
     p.voxel_table = data.frame.descriptor;
     p.voxel_levels = data.frame.descriptor;
@@ -6737,11 +6750,14 @@ bool Renderer::draw_sky(rhi::CommandList& cmd, const FrameData& data, const Fram
     }
     if (cover) {
         cmd.barrier(m_cover, rhi::ResourceState::shader_write);
+        if (p.cover_bodies != 0) cmd.barrier(m_cover_falling, rhi::ResourceState::shader_write);
         cmd.set_pipeline(m_cover_pass);
         push.target = m_device.write_descriptor(m_cover);
+        push.target_b = m_device.write_descriptor(m_cover_falling); // (written only with bodies)
         cmd.push(push);
         cmd.dispatch(groups(k_cover_size), groups(k_cover_size));
         cmd.barrier(m_cover, rhi::ResourceState::shader_read);
+        if (p.cover_bodies != 0) cmd.barrier(m_cover_falling, rhi::ResourceState::shader_read);
     }
     cmd.end_timing();
     if (clouds) {

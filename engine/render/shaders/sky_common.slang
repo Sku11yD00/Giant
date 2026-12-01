@@ -103,7 +103,8 @@ struct Sky {
     float3 moon_sun;      // towards the sun, lighting the moon's disc
     uint fog_light;       // the light in the air (fog_light.slang; fog_light_far 0: none)
     float fog_light_far;  // metres its last slice ends
-    uint cover_bodies;    // big bodies' capsules stamped into the cover map (the cover pass's push has the list)
+    uint cover_bodies;    // big bodies' capsules over the cover map (the cover pass's push has the list)
+    uint cover_falling;   // the cover map with them in it: what falls stops at them too (r32; with none, the cover map)
 };
 static const uint k_sky_params_bytes = 352;
 // Light in the air (fog_light.slang): froxels across, up and deep, the
@@ -203,6 +204,7 @@ Sky load_sky(uint descriptor, uint offset) {
     s.fog_light = asuint(r21.x);
     s.fog_light_far = r21.y;
     s.cover_bodies = asuint(r21.z);
+    s.cover_falling = asuint(r21.w);
     return s;
 }
 
@@ -776,8 +778,12 @@ float weather_noise(float2 at, float cell, uint seed) {
 // How open to the sky a camera-relative point on a surface with normal `n`
 // is (1: rain and snow reach it; 0: something above shelters it), from the
 // cover map. A wall is judged from the open air just in front of it.
-// Without the map (or past it): open.
-float open_sky(Sky s, float3 p, float3 n) {
+// Without the map (or past it): open. `falling`: for what falls now (rain's
+// streaks, its rings on water), which big bodies (a giant overhead) stop
+// too; what lies on surfaces (wet, snow) goes by roofs alone, so the ground
+// does not dry under her as she walks over it, nor her own skin under her
+// own bones.
+float open_sky_for(Sky s, float3 p, float3 n, bool falling) {
     if ((s.weather_flags & 4u) == 0u) {
         return 1.0;
     }
@@ -788,9 +794,18 @@ float open_sky(Sky s, float3 p, float3 n) {
     }
     // The nearest texel: heights do not blend across a roof's edge.
     const int2 t = clamp(int2(uv * float(k_cover_size)), int2(0, 0), int2(int(k_cover_size) - 1, int(k_cover_size) - 1));
-    const float h = read_texture_float(s.cover).Load(int3(t, 0));
+    float h;
+    if (falling) {
+        h = read_texture_float(s.cover_falling).Load(int3(t, 0));
+    } else {
+        h = read_texture_float(s.cover).Load(int3(t, 0));
+    }
     // At (or above) what is on top (the map is a voxel low already): open.
     return saturate((p.y + max(n.y, 0.0) * 0.25 - h + 0.25) / 0.5);
+}
+
+float open_sky(Sky s, float3 p, float3 n) {
+    return open_sky_for(s, p, n, false);
 }
 
 // A surface `wet` (0 to 1): water fills the pores (rough, non-metal
@@ -877,7 +892,7 @@ float3 apply_falling(Sky s, float3 color, float3 dir, float distance) {
             continue;
         }
         const float3 p = dir * t;
-        if (open_sky(s, p, float3(0.0, 1.0, 0.0)) <= 0.5) {
+        if (open_sky_for(s, p, float3(0.0, 1.0, 0.0), true) <= 0.5) {
             continue;
         }
         const float px = radius * s.pixel_angle; // metres a pixel spans at this radius
