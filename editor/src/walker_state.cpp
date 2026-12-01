@@ -221,7 +221,9 @@ std::string WalkerState::walk_to(const world::Scene& scene, world::EntityId id, 
 std::string WalkerState::head_for(const world::Scene& scene, world::EntityId id, const DVec3& to, float speed) {
     const auto it = m_walkers.find(id);
     const bool ours = it != m_walkers.end() && scene.identity() == m_scene && m_physics.runs() == m_run;
-    if (!ours || it->second.phase != Phase::walking) return walk_to(scene, id, to, speed);
+    if (!ours || (it->second.phase != Phase::walking && it->second.phase != Phase::searching)) {
+        return walk_to(scene, id, to, speed);
+    }
     if (!(std::fabs(to.x) <= nav::k_max_nav_coordinate) || !(std::fabs(to.z) <= nav::k_max_nav_coordinate) ||
         !std::isfinite(to.y)) {
         return "not a place";
@@ -231,6 +233,15 @@ std::string WalkerState::head_for(const world::Scene& scene, world::EntityId id,
     w.settings.speed = speed;
     if (w.next_search != 0) m_nav.cancel(w.next_search);
     w.next_search = 0;
+    if (w.phase == Phase::searching) {
+        // Still looking for its way (its first, or stuck and looking again): for the way there instead, the times
+        // it has looked kept (one held up still fails in the end).
+        if (w.search != 0) m_nav.cancel(w.search);
+        w.search = 0;
+        w.target = to;
+        seek(w);
+        return {};
+    }
     if (w.striding) {
         // (What it had walked of its way since it was last looked at is kept: held up, it is still stuck.)
         const double walked = w.left_from - w.follow.remaining(w.feet);
@@ -502,8 +513,11 @@ void WalkerState::before_step(const world::Scene& scene, double seconds) {
                 // (It strides now: straight there.)
                 w.target = w.next_target;
                 seek(w);
-            } else if (found && w.phase != Phase::searching) {
-                // (Arrived meanwhile where it was going before: it walks on.)
+            } else if (found) {
+                // (Arrived meanwhile where it was going before: it walks on. Stuck meanwhile and looking for the
+                // old way again: this one instead.)
+                if (w.search != 0) m_nav.cancel(w.search);
+                w.search = 0;
                 const bool walking = w.phase == Phase::walking;
                 const double walked = walking ? w.left_from - w.follow.remaining(w.feet) : 0.0;
                 std::vector<DVec3> path = s->path();

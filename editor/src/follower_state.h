@@ -68,6 +68,8 @@ public:
         DVec3 lead_at{};       // where its leader stood then
         bool sent = false;     // sent since it last could not walk
         u32 missed = 0;        // its walker's ways not found, as last seen
+        bool backing = false;  // walking away from a leader too close
+        double since_made = 1.0e9; // seconds since a walker was last made for it (or could not be)
         float sent_speed = 0.0f;
         bool running = false;
         bool direct = false;   // the way beside its leader was not found: sent to where its leader stands

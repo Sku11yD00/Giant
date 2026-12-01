@@ -3403,14 +3403,17 @@ follows (she is sent to 0.85 of that, on her own side of her leader, and
 stops at once, with no way looked for: `WalkerState::halt`, when her
 leader comes inside it); it walks again when its leader is 1.35 times
 that away, runs past `run_from` times it (with a fifth of slack back),
-backs off when its leader is inside 0.6 of it (`back_off`: one that grew
-where it stood, a leader that walked up to it), and standing turns to
+backs off when its leader is inside 0.6 of it, until it is 0.8 away
+(`back_off`: one that grew where it stood, a leader that walked up to
+it), and standing turns to
 face its leader at 2.5 rad/s times its tempo (`WalkerState::face`). One
 that arrives short (others stand in its way) stays as near as it got
 until its leader has moved; one that lost its way looks again every 2 s,
 the other way round (to where its leader stands, or beside it). One that
-is a ragdoll, or that a loading game still has to put back where it was
-(`GameSaves::holds`), waits. Cost: a distance and a few compares a frame
+is a ragdoll, is hidden, has a body, has no ground under it yet, or
+that a loading game still has to put back where it was
+(`GameSaves::holds`), waits (one with no walker is given one, standing,
+tried once a second where that fails). Cost: a distance and a few compares a frame
 for each (64 at most), no allocation while nothing changes; a way is
 asked for only when its leader has moved a fifth of what is left to walk
 (0.5 m at least), at most every half second each, never while one of its
@@ -3427,7 +3430,8 @@ and one riding it is not known to be: riding is a later piece); it does
 not go round what stops a striding giant, is not brought along when the
 player travels fast (it walks the whole way), and is not kept from
 standing between the player and a door; the budget is fixed, not a
-setting.
+setting; when all 64 places are taken, one whose entity is not in (gone,
+or only not streamed in yet) makes room for a new one.
 Left for later pieces: a striding giant has no body (nothing is pushed by
 her, the player and the camera are not kept out of her: her limbs get
 bodies with climbing on her), and one growing while she only stands (no

@@ -297,6 +297,18 @@ GIANT_TEST("followers: one that cannot walk now waits; a way not found is lost a
     held = false;
     f.steps(12.0);
     GIANT_CHECK(f.followers.find(a)->state == FollowerState::State::beside && f.apart(a, f.player.feet) < 2.2);
+    // Hidden: its walker is let go, and none is made for it while it is (nothing asked, nothing made each frame).
+    GIANT_CHECK(f.run("set_entity", {{"id", a}, {"visible", false}}).ok);
+    f.steps(0.5);
+    const u64 asked = f.followers.plans();
+    const usize characters = f.physics.world().characters();
+    f.player.feet = {70.0, 0.0, 64.0};
+    f.steps(2.0);
+    GIANT_CHECK(f.followers.find(a)->state == FollowerState::State::waiting && f.followers.find(a)->why == "it is hidden");
+    GIANT_CHECK(f.walkers.find(a) == nullptr && f.followers.plans() == asked && f.physics.world().characters() == characters);
+    GIANT_CHECK(f.run("set_entity", {{"id", a}, {"visible", true}}).ok);
+    f.steps(20.0);
+    GIANT_CHECK(f.followers.find(a)->state == FollowerState::State::beside && f.apart(a, f.player.feet) < 2.2);
     // The player where no way leads (far off the floor): the way is not found; it is lost, and asks again only
     // every couple of seconds.
     f.player.feet = {400.0, 0.0, 64.0};
@@ -304,7 +316,7 @@ GIANT_TEST("followers: one that cannot walk now waits; a way not found is lost a
     f.steps(10.0);
     const FollowerState::Follower* fo = f.followers.find(a);
     GIANT_CHECK(fo->state == FollowerState::State::lost || fo->state == FollowerState::State::walking);
-    GIANT_CHECK(f.followers.plans() > before && f.followers.plans() <= before + 8);
+    GIANT_CHECK(f.followers.plans() > before && f.followers.plans() <= before + 7); // (every 2 s, and the first)
     // Back where a way leads: it follows again.
     f.player.feet = {60.0, 0.0, 80.0};
     f.steps(25.0);

@@ -973,7 +973,7 @@ std::string GameSaves::begin_load(EditorState& state, const std::string& slot, b
                         e["entity"].get<u64>() > world::k_max_any_entity_id || !e.contains("leader") ||
                         !e["leader"].is_number_unsigned() || e["leader"].get<u64>() > world::k_max_any_entity_id ||
                         e["leader"].get<u64>() == e["entity"].get<u64>() || !e.contains("distance") ||
-                        !finite_in(e["distance"], 0.249, 100.0, distance) || !e.contains("speed") ||
+                        !finite_in(e["distance"], 0.0, 100.0, distance) || !e.contains("speed") ||
                         !finite_in(e["speed"], 0.1, 20.0, speed) || !e.contains("run_speed") ||
                         !finite_in(e["run_speed"], 0.1, 20.0, run_speed) || !e.contains("run_from") ||
                         !finite_in(e["run_from"], 1.0, 100.0, run_from) || !e.value("back_off", Json(true)).is_boolean())
@@ -987,6 +987,7 @@ std::string GameSaves::begin_load(EditorState& state, const std::string& slot, b
                     f.settings.run_speed = static_cast<float>(run_speed);
                     f.settings.run_from = static_cast<float>(run_from);
                     f.settings.back_off = e.value("back_off", true);
+                    f.settings = FollowerState::within(f.settings);
                     p->sections.followers.push_back(f);
                 }
             } // (another engine's sections: left)
