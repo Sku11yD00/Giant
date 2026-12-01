@@ -40,11 +40,12 @@ constexpr u32 k_loading_entities_per_frame = 1u << 16;
 // ...and StreamingSettings::reads_in_flight.
 constexpr u32 k_loading_reads_in_flight = 1024;
 
-// A character is seen from this many times its height (about 9 pixels tall on a 1080p
-// screen): 180 m for a person, far inside any load radius; 20 km for one 200 m tall.
+// A character is seen from this many times its size (the sphere round its rest pose, at
+// the entity's largest scale; about 9 pixels tall on a 1080p screen, 12 at 1440p): some
+// 200 m for a person, far inside any load radius; 20 km for one 200 m tall.
 constexpr float k_seen_heights = 100.0f;
 // For WorldStreaming::seen_from: how far a character (an entity drawing a skinned file) is
-// seen from, by its file's size and its scale; 0 for anything else, nothing while its file
+// seen from, by its file's size as drawn (MeshLibrary::Skinned::rest_radius) and its scale; 0 for anything else, nothing while its file
 // is not imported.
 std::optional<float> character_seen_from(const MeshLibrary& meshes, const world::Entity& entity);
 
@@ -196,7 +197,8 @@ public:
     // cannot be told now (its mesh is not imported). Asked for each entity of a cell as save
     // writes it; the cell's farthest, when over k_seen_far_least, goes in world.json
     // (WorldIndex::seen_far) and the cell then loads, and stays loaded, while the camera is
-    // that near it, whatever the load radius. Not set: no cell is.
+    // that near it, whatever the load radius. Not set: saving changes nothing of what the
+    // world's files already say (a new world then has none).
     std::function<std::optional<float>(const world::Entity&)> seen_from;
     // How far the cell's file is seen from (0: it goes by the load radius alone).
     float seen_far(world::CellCoord cell) const;

@@ -1458,6 +1458,11 @@ GIANT_TEST("world streaming: a cell holding a giant loads, and stays, as far as 
     w.scene.modify(giant)->name = "unknown";
     GIANT_CHECK(w.streaming.save(w.scene, {}).error.empty());
     GIANT_CHECK(w.streaming.seen_far({78, 0}) == 6000.0f);
+    // Saved by something with no seen_from (a tool): what the files hold stays too.
+    w.streaming.seen_from = nullptr;
+    w.scene.modify(giant)->name = "giant";
+    GIANT_CHECK(w.streaming.save(w.scene, {}).error.empty() && w.streaming.seen_far({78, 0}) == 6000.0f);
+    w.streaming.seen_from = seen_by_name;
     // Bigger than the most there is: capped.
     w.scene.modify(giant)->name = "titan";
     GIANT_CHECK(w.streaming.save(w.scene, {}).error.empty());
@@ -1477,7 +1482,6 @@ GIANT_TEST("world streaming: a cell holding a giant loads, and stays, as far as 
     w.settle(10.0, 10.0);
     GIANT_CHECK(w.named("small") == 0);
     // Deleted with her cell's file: forgotten.
-    w.scene.modify(giant)->name = "giant"; // (not in the scene: nothing changes)
     w.reopen();
     w.settle(5100.0, 10.0);
     w.scene.modify(giant)->name = "giant";

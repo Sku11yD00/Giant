@@ -515,6 +515,10 @@ MeshLibrary::Loaded MeshLibrary::import(const std::string& path, Mesh* replace) 
         }
         skinned->rest_model.resize(skinned->skeleton.size());
         anim::model_matrices(skinned->skeleton, skinned->skeleton.rest, skinned->rest_model);
+        std::vector<Mat4> rest_skin(skinned->skeleton.size());
+        anim::skin_matrices(skinned->skeleton, skinned->rest_model, rest_skin);
+        const float radius = anim::pose_bounds(skinned->rest_model, rest_skin, skinned->joint_radius).radius;
+        skinned->rest_radius = std::isfinite(radius) && radius > 0.0f ? radius : 0.0f;
     }
     auto mesh = std::make_unique<Mesh>();
     mesh->skinned = std::move(skinned);

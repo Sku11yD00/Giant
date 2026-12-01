@@ -1033,7 +1033,7 @@ struct WorldIndex {
     std::vector<CellCoord> far_owed;
     std::vector<CellCoord> far_owed_2;
     // Cells whose file holds something seen from farther off than cells are loaded from (a
-    // giant: it has no far stand-in as still things have), and from how many metres (over 0,
+    // giant), and from how many metres (over 0,
     // at most k_max_seen_far): such a cell is loaded while the camera is that near. Each a
     // cell of `cells`, once.
     struct SeenFar {

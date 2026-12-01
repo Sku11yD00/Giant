@@ -3478,8 +3478,9 @@ std::optional<LoadError> load_world_index(std::string_view text, WorldIndex& out
             const Json& entry = (*seen_far)[i];
             const bool shaped = entry.is_array() && entry.size() == 3 && entry[2].is_number();
             const auto c = shaped ? read_cell(Json::array({entry[0], entry[1]})) : std::nullopt;
-            const double metres = shaped ? entry[2].get<double>() : 0.0;
-            if (!c || !(metres > 0.0) || !(metres <= static_cast<double>(k_max_seen_far))) {
+            // (As the float kept: one too small to be one would be written back as 0.)
+            const float metres = shaped ? static_cast<float>(entry[2].get<double>()) : 0.0f;
+            if (!c || !(metres > 0.0f) || !(metres <= k_max_seen_far)) {
                 root.fail(key, "must be [x, z, metres]: a cell and over 0 to " + std::to_string(static_cast<int>(k_max_seen_far)) + " metres");
             } else if (const auto at = listed.find(*c); at == listed.end()) {
                 root.fail(key, "is not in the world's cells");
@@ -3487,7 +3488,7 @@ std::optional<LoadError> load_world_index(std::string_view text, WorldIndex& out
                 root.fail(key, "is listed twice");
             } else {
                 at->second = true;
-                world.seen_far.push_back({*c, static_cast<float>(metres)});
+                world.seen_far.push_back({*c, metres});
             }
         }
     }

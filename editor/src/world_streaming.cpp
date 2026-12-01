@@ -136,7 +136,7 @@ std::optional<float> character_seen_from(const MeshLibrary& meshes, const world:
     if (!mesh->skinned) return 0.0f;
     const Vec3& s = entity.transform.scale;
     const float scale = std::max({std::abs(s.x), std::abs(s.y), std::abs(s.z)});
-    const float metres = 2.0f * mesh->skinned->clusters.mesh.bounds.radius * scale * k_seen_heights;
+    const float metres = 2.0f * mesh->skinned->rest_radius * scale * k_seen_heights;
     return metres > 0.0f ? std::min(metres, world::k_max_seen_far) : 0.0f; // (not a number: 0)
 }
 
@@ -325,7 +325,7 @@ float WorldStreaming::seen_far(CellCoord cell) const {
 }
 
 float WorldStreaming::seen_of(const std::vector<Entity>& list, float was) const {
-    if (!seen_from) return 0.0f;
+    if (!seen_from) return was; // none to ask: what the files hold stays
     float seen = 0.0f;
     for (const Entity& e : list) {
         const std::optional<float> metres = seen_from(e);

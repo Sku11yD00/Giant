@@ -39,6 +39,9 @@ public:
         std::vector<anim::BoneCapsule> capsules; // hit shapes round the bones (joint space)
         float thickest_capsule = 0.0f;           // the widest of their radii
         std::vector<Mat4> rest_model;            // each joint's model matrix in the rest pose
+        // The radius of a sphere round the character as drawn in its rest pose (model space,
+        // by anim::pose_bounds; `clusters` is bind space, which a scaled armature makes another size).
+        float rest_radius = 0.0f;
         geometry::SkinnedClusterMesh clusters; // bind space, base level
         // The same by part (Mesh::parts, one each in that order; none when
         // the file is drawn whole): what is copied to the renderer for an

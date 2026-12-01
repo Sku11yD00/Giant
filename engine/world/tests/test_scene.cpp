@@ -970,6 +970,9 @@ GIANT_TEST("world index: the cells seen from afar read back, and bad ones are re
     GIANT_CHECK(contains(with("[[0, 0, 0]]"), "seen_far[0]"));
     GIANT_CHECK(contains(with("[[0, 0, -5]]"), "seen_far[0]"));
     GIANT_CHECK(contains(with("[[0, 0, 65537]]"), "seen_far[0]"));
+    GIANT_CHECK(with("[[0, 0, 65536]]").empty());
+    GIANT_CHECK(contains(with("[[0, 0, 1e-60]]"), "seen_far[0]")); // 0 as kept
+    GIANT_CHECK(contains(with("[[0, 0, 1e60]]"), "seen_far[0]"));
     GIANT_CHECK(contains(with("[[0, 0, \"far\"]]"), "seen_far[0]"));
     GIANT_CHECK(contains(with("[[0.5, 0, 2000]]"), "seen_far[0]"));
     GIANT_CHECK(contains(with("[[9, 9, 2000]]"), "not in the world's cells"));
