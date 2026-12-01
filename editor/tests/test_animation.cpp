@@ -711,7 +711,6 @@ GIANT_TEST("hit zones: a skinned arm's bones have capsules, named by zone, posed
     {
         GrowthState growth;
         f.state.growth = &growth;
-        GIANT_CHECK(f.run("stop_animation", {{"id", arm}}).ok || true);
         GIANT_CHECK(growth.grow(f.state.scene, arm, 10.0f, 0.0).empty());
         r = f.run("get_hit_zones", {{"id", arm}});
         GIANT_CHECK(r.ok && r.value["capsules"].size() == 2);

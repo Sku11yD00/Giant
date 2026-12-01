@@ -152,7 +152,7 @@ public:
         usize bodies_applied = 0;      // a load's put back so far
         usize bodies_skipped = 0;      // a load's not put back: moved in the world since, not dynamic, or the simulation stopped
         usize walkers = 0;             // the last save's or load's walkers
-        usize grown = 0;               // the last save's or load's grown entities (GrowthState)
+        usize grown = 0;               // the last save's grown entities (GrowthState), or those a load put back
         usize walkers_applied = 0;     // a load's walking again so far
         usize walkers_skipped = 0;     // a load's not: moved in the world since, given a body, hidden, sent walking
                                        // since, refused, or the simulation stopped

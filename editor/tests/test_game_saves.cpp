@@ -786,7 +786,7 @@ GIANT_TEST("game saves: what had grown is the size it was, part way through its 
         GIANT_CHECK(streaming.create(folder, scene, state.scene_generation, {}).error.empty());
         const auto frame = [&] { // as the editor's frame has them
             physics.update(scene, scene.take_changes(), 1.0 / 60.0);
-            growth.update(scene, physics.simulating(), 1.0 / 60.0);
+            growth.update(scene, physics.simulating(), physics.runs(), 1.0 / 60.0);
             saves.update(state, 1.0 / 60.0);
         };
         frame();

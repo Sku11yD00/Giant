@@ -34,6 +34,7 @@ std::string GrowthState::grow(const world::Scene& scene, world::EntityId id, flo
     const world::Entity* e = scene.find(id);
     if (e == nullptr) return "no such entity";
     if (e->shape == world::Shape::cloth) return "a cloth has no size to grow (its mesh is its own)";
+    if (e->mirror.on) return "a mirror does not grow (turn its mirror off first)";
     if (!std::isfinite(to) || to < k_least_size || to > k_most_size) return "size out of range";
     if (!std::isfinite(seconds) || seconds < 0.0 || seconds > k_most_seconds) return "seconds out of range";
     if (scene.identity() != m_scene) {
@@ -41,6 +42,10 @@ std::string GrowthState::grow(const world::Scene& scene, world::EntityId id, flo
         m_scene = scene.identity();
     }
     auto it = m_growing.find(id);
+    if (to == 1.0f && !(seconds > 0.0)) { // (the scene's size at once: no longer of ours)
+        reset(id);
+        return {};
+    }
     if (it == m_growing.end()) {
         if (m_growing.size() >= k_max_growing) return "too many growing";
         it = m_growing.emplace(id, Growth{}).first;
@@ -67,12 +72,16 @@ bool GrowthState::stop(world::EntityId id) {
     return true;
 }
 
-void GrowthState::restore(const world::Scene& scene, world::EntityId id, const Growth& saved) {
-    if (scene.identity() != m_scene) {
-        clear();
-        m_scene = scene.identity();
-    }
-    if (m_growing.size() >= k_max_growing && !m_growing.contains(id)) return;
+bool GrowthState::reset(world::EntityId id) {
+    m_seen.erase(id);
+    if (m_growing.erase(id) == 0) return false;
+    ++m_serial; // (place() lets its pose go)
+    return true;
+}
+
+bool GrowthState::restore(const world::Scene& scene, u64 run, world::EntityId id, const Growth& saved, const Seen* seen) {
+    follow(scene, true, run);
+    if (m_growing.size() >= k_max_growing && !m_growing.contains(id)) return false;
     Growth g;
     g.size = in_range(saved.size);
     g.from = in_range(saved.from);
@@ -81,25 +90,32 @@ void GrowthState::restore(const world::Scene& scene, world::EntityId id, const G
     g.elapsed = std::isfinite(saved.elapsed) ? std::clamp(saved.elapsed, 0.0, g.seconds) : g.seconds;
     g.linear = saved.linear;
     m_growing[id] = g;
+    m_seen.erase(id);
+    if (seen != nullptr && std::isfinite(seen->metres) && seen->metres > 0.0f) m_seen[id] = *seen;
     ++m_serial;
+    return true;
 }
 
 void GrowthState::clear() {
+    m_seen.clear();
     if (m_growing.empty()) return;
     m_growing.clear();
     ++m_serial; // (place() lets their poses go)
 }
 
-void GrowthState::update(const world::Scene& scene, bool simulating, double seconds) {
-    if (!simulating || scene.identity() != m_scene) {
-        clear();
-        m_scene = scene.identity();
-        return;
-    }
-    if (!(seconds > 0.0) || !std::isfinite(seconds)) return;
+void GrowthState::follow(const world::Scene& scene, bool simulating, u64 run) {
+    if (simulating && scene.identity() == m_scene && run == m_run) return;
+    clear();
+    m_scene = scene.identity();
+    m_run = run;
+}
+
+void GrowthState::update(const world::Scene& scene, bool simulating, u64 run, double seconds) {
+    follow(scene, simulating, run);
+    const bool passes = seconds > 0.0 && std::isfinite(seconds);
     for (auto it = m_growing.begin(); it != m_growing.end();) {
         Growth& g = it->second;
-        if (g.growing()) {
+        if (passes && g.growing()) {
             g.elapsed = std::min(g.elapsed + seconds, g.seconds);
             const float size = size_at(g.from, g.to, g.elapsed, g.seconds, g.linear);
             if (size != g.size) {
@@ -120,9 +136,11 @@ void GrowthState::place(const world::Scene& scene, std::initializer_list<const D
     // Let go of since: drawn where the others have them again.
     for (auto it = m_poses.begin(); it != m_poses.end();) {
         const world::EntityId id = it->first;
-        const bool held = m_growing.contains(id) && scene.find(id) != nullptr && (fallen == nullptr || !fallen->contains(id));
+        const world::Entity* e = m_growing.contains(id) ? scene.find(id) : nullptr;
+        const bool held = e != nullptr && e->shape != world::Shape::cloth && (fallen == nullptr || !fallen->contains(id));
         if (!held) {
             m_moved.push_back(id);
+            m_changing.erase(id);
             it = m_poses.erase(it);
         } else {
             ++it;
@@ -130,7 +148,8 @@ void GrowthState::place(const world::Scene& scene, std::initializer_list<const D
     }
     for (const auto& [id, g] : m_growing) {
         const world::Entity* e = scene.find(id);
-        if (e == nullptr || (fallen != nullptr && fallen->contains(id))) continue; // (not in yet, or a ragdoll's)
+        // (Not in yet, a ragdoll's, or a cloth now: a save's id given to another since.)
+        if (e == nullptr || e->shape == world::Shape::cloth || (fallen != nullptr && fallen->contains(id))) continue;
         const world::Transform* base = &e->transform;
         for (const DrawnPoses* poses : under) {
             if (poses == nullptr) continue;
@@ -142,7 +161,10 @@ void GrowthState::place(const world::Scene& scene, std::initializer_list<const D
         world::Transform t = *base;
         t.scale = t.scale * g.size;
         const auto [it, added] = m_poses.try_emplace(id, t);
-        if (added || !same(it->second, t)) {
+        // (Standing at a size again, or growing again: moved once more, into or out of the still world.)
+        const bool changes = g.growing();
+        const bool turned = changes ? m_changing.insert(id).second : m_changing.erase(id) != 0;
+        if (added || turned || !same(it->second, t)) {
             it->second = t;
             m_moved.push_back(id);
         }
@@ -159,14 +181,15 @@ const std::unordered_map<world::CellCoord, float, world::CellCoordHash>& GrowthS
         if (const world::Entity* e = scene.find(id); e != nullptr) {
             // (Where the scene has it: the cell it is kept in.)
             if (const std::optional<float> metres = seen_from(*e)) {
-                const float grown = *metres * g.size;
-                m_seen[id] = {world::cell_of(e->transform.position), std::isfinite(grown) ? std::min(grown, most) : 0.0f};
+                float grown = *metres * g.size;
+                grown = std::isfinite(grown) && grown > 0.0f ? std::ceil(grown / k_seen_step) * k_seen_step : 0.0f;
+                m_seen[id] = {world::cell_of(e->transform.position), std::min(grown, most)};
             }
         }
         const auto seen = m_seen.find(id);
         if (seen == m_seen.end() || !(seen->second.metres > least)) continue;
         float& metres = m_seen_more[seen->second.cell];
-        metres = std::max(metres, seen->second.metres);
+        metres = std::max(metres, std::min(seen->second.metres, most));
     }
     return m_seen_more;
 }
@@ -175,6 +198,11 @@ std::vector<world::EntityId> GrowthState::take_moved() {
     std::vector<world::EntityId> out;
     out.swap(m_moved);
     return out;
+}
+
+const GrowthState::Seen* GrowthState::seen_of(world::EntityId id) const {
+    const auto it = m_seen.find(id);
+    return it != m_seen.end() ? &it->second : nullptr;
 }
 
 float GrowthState::size(world::EntityId id) const {

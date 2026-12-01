@@ -48,7 +48,7 @@ void connect_growth(EditorState& state) {
     // With each fixed step run by hand (step_physics), after what was connected before.
     state.physics->before_fixed_step = [&state, before = std::move(state.physics->before_fixed_step)](double seconds) {
         if (before) before(seconds);
-        state.growth->update(state.scene, state.physics->simulating(), seconds);
+        state.growth->update(state.scene, state.physics->simulating(), state.physics->runs(), seconds);
     };
 }
 
@@ -60,10 +60,12 @@ void register_growth_commands(ai::CommandRegistry& registry, EditorState& state)
          "or `by` times the size it has now (one of the two), about its origin (a character's feet). It "
          "grows by the same share each moment, eased in and out unless `linear`. Nothing is made again as "
          "it grows: it is moved in place, its skin, hair, hit shapes, shadows and the shade it casts on the "
-         "world follow, and its cell stays loaded from as far as it is seen. Its own body, if it has one, "
-         "and a ragdoll's stay the scene's size. Growing one already growing goes on from the size it has. "
-         "View state, not undoable: the scene keeps the scale it was given; game saves keep the size; "
-         "stopping the simulation puts everything back. Returns it as get_growth's `growing` lists it.",
+         "world follow (a character's hair too), and a character's cell stays loaded from as far as it is "
+         "seen. Its own body, a walker's character and a ragdoll stay the scene's size, and the camera is "
+         "not pushed out of it. A cloth and a mirror are refused; at most 256 at once. Growing one already "
+         "growing goes on from the size it has. View state, not undoable: the scene keeps the scale it was "
+         "given; game saves keep the size; stopping the simulation puts everything back. Returns it as "
+         "get_growth's `growing` lists it.",
          Json{{"type", "object"},
               {"additionalProperties", false},
               {"required", Json::array({"id"})},
@@ -79,8 +81,8 @@ void register_growth_commands(ai::CommandRegistry& registry, EditorState& state)
              if (!state.physics->simulating()) return CommandResult::failure("not simulating (simulate on first)");
              if (args.contains("size") == args.contains("by")) return CommandResult::failure("give one of size or by");
              const world::EntityId id = args["id"].get<world::EntityId>();
-             // (Another scene since: what grew in the last is gone before its sizes are read.)
-             state.growth->update(state.scene, true, 0.0);
+             // (Another scene or run of the simulation since: what grew in the last is gone before its sizes are read.)
+             state.growth->follow(state.scene, true, state.physics->runs());
              const float to = args.contains("size") ? args["size"].get<float>()
                                                     : state.growth->size(id) * args["by"].get<float>();
              if (!std::isfinite(to) || to < GrowthState::k_least_size || to > GrowthState::k_most_size) {
@@ -90,12 +92,14 @@ void register_growth_commands(ai::CommandRegistry& registry, EditorState& state)
              const bool linear = args.contains("linear") && args["linear"].get<bool>();
              const std::string error = state.growth->grow(state.scene, id, to, seconds, linear);
              if (!error.empty()) return CommandResult::failure(error);
-             return CommandResult::success(growth_json(state.scene, id, *state.growth->find(id)));
+             const GrowthState::Growth* g = state.growth->find(id); // (none: the scene's size at once)
+             return CommandResult::success(growth_json(state.scene, id, g != nullptr ? *g : GrowthState::Growth{}));
          }});
     add(registry,
         {"stop_growth",
          "Ends a growing entity's spurt at the size it has now; with `reset`, puts it back to the scene's "
-         "size at once. Without `id`: every one. View state.",
+         "size at once (one whose entity is gone too). Without `id`: every one. Returns `stopped` (their "
+         "ids) and `reset`. View state.",
          Json{{"type", "object"},
               {"additionalProperties", false},
               {"properties", {{"id", id_schema()}, {"reset", {{"type", "boolean"}}}}}},
@@ -114,7 +118,7 @@ void register_growth_commands(ai::CommandRegistry& registry, EditorState& state)
              Json stopped = Json::array();
              for (const world::EntityId id : ids) {
                  if (reset) {
-                     if (state.growth->grow(state.scene, id, 1.0f, 0.0).empty()) stopped.push_back(id);
+                     if (state.growth->reset(id)) stopped.push_back(id);
                  } else if (state.growth->stop(id)) {
                      stopped.push_back(id);
                  }
@@ -123,10 +127,10 @@ void register_growth_commands(ai::CommandRegistry& registry, EditorState& state)
          }});
     add(registry,
         {"get_growth",
-         "What has grown: `growing`, each entity drawn at another size than the scene's, with its `size` "
-         "(times the scene's scale), the `scale` it is drawn at, whether a spurt is under way (`growing`) "
-         "and the spurt (`from`, `to`, `seconds`, `elapsed`, `linear`). With `id`, that one alone (size 1 "
-         "for one that has not grown).",
+         "What has grown: `growing`, each entity given a size of its own (one whose entity is gone for now "
+         "too), with its `size` (times the scene's scale), the `scale` it is drawn at (while its entity is "
+         "in), whether a spurt is under way (`growing`) and the spurt (`from`, `to`, `seconds`, `elapsed`, "
+         "`linear`). With `id`, that one alone (size 1 for one that has not grown).",
          Json{{"type", "object"}, {"additionalProperties", false}, {"properties", {{"id", id_schema()}}}},
          true,
          [&state](const Json& args, CommandContext&) {

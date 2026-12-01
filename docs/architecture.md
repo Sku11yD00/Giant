@@ -3255,29 +3255,51 @@ whole of it, worked out from the spurt's start each time, so nothing
 drifts. It runs on the game's time while the physics simulates (and with
 `step_physics`'s fixed steps: `connect_growth`). View state: the scene
 keeps the scale it was given and nothing is undone; game saves keep each
-one's size and spurt (the `growth` section, put back at once on
-loading); stopping the simulation, or another scene, puts everything
-back. At most 256 at once, sizes 0.01 to 1000.
-Nothing is made again as it grows, and no frame costs more than one in
-which it only moved: `GrowthState::place` gives each a pose (where the
-physics, a walker or a swing puts it, else the scene, with its size on
-top) that the scene frame takes before every other (`drawn_at`), and its
-instances are moved in place (`rebuild_moved`: no cell rebuilt, no
-material, look or mesh made); the same poses place its hair (resized as
-it hangs), the capsules that shade the world round it
-(`character_occluders`) and how often it is posed (`AnimationState::grown`:
-by its size on screen as drawn); `HitTargets` makes its hit capsules
-again at its size when that changes (`GrowthState::serial`). Its shadow
-pages are dirtied whole while its size changes (the instance changed:
-shadows part 3 tracks joints only while it stands). Its cell stays
-loaded, and loads again, from as far as it is now seen
-(`GrowthState::seen_more` to `WorldStreaming::set_seen_more`: what
-`seen_from` says of its scene size times its size, never written to the
-world's files). Left for later pieces: a body of the entity's own and a
-walker's character stay the scene's size (movement at her size), a
-ragdoll keeps the scene's size and is drawn so, cloth pinned to it does
-not follow, and one whose cell was streamed out before a save was loaded
-is only seen from afar once its cell has been in. A
+one's size and spurt (the `growth` section, with the cell it is kept in
+and how far it is seen from; put back at once on loading); stopping the
+simulation (even to start it again at once: `PhysicsState::runs`), or
+another scene, puts everything back. At most 256 at once, sizes 0.01 to
+1000; a cloth and a mirror are refused (a mirror that moves has its cell
+built again each frame). One whose entity has gone (deleted, streamed
+out, a person's entity given back: people get a new id each time, so a
+person's growth does not come back with them) keeps its place among the
+256 until its entity is back or `stop_growth` with `reset`.
+Nothing is made again as it grows: `GrowthState::place` gives each a
+pose (where the physics, a walker or a swing puts it, else the scene,
+with its size on top) that the scene frame takes before every other
+(`drawn_at`), and its instances are moved in place (`rebuild_moved`: no
+cell rebuilt, no material, look or mesh made), marked as moving only
+while a spurt is under way (`GrowthState::changing`: the voxel world
+ignores a moving instance's size, `VoxelScene::differs`, so one growing
+writes nothing there; standing at a size it is held again as anything
+of that size is). The same poses place a character's hair (resized as
+it hangs; hair on a plain shape stays the scene's size), the capsules
+that shade the world round it (`character_occluders`) and how often it
+is posed (`AnimationState::grown`: by its size on screen as drawn);
+`HitTargets` makes its hit capsules again at its size when that changes
+(`GrowthState::serial`). What a spurt does cost each frame: its shadow
+pages are dirtied whole (the instance changed: shadows part 3 tracks
+joints only while it stands), drawn again within the pages' budget of a
+frame (64), so at hundreds of metres its shadow's edge follows in steps
+of up to a quarter of a second and the frame pays that budget for as
+long as it grows; lamps' tiles under it likewise. Not measured on a
+GPU. A character's cell stays loaded, and loads again, from as far as
+it is now seen (`GrowthState::seen_more` to
+`WorldStreaming::set_seen_more`: what `seen_from` says of its scene size
+times its size, up to the next 256 m so the wanted cells are worked out
+again only now and then, and only when a cell not loaded is named; over
+1024 m; never written to the world's files); anything that is no
+character goes by the load radius as before.
+Left for later pieces, all still the scene's size or unaware of hers: a
+body of the entity's own and a walker's character, speed and stride
+(movement at her size), so the camera and the player are not pushed out
+of her as she grows and navigation still paths through her feet; her
+clips play at a person's tempo; a ragdoll (a shot that drops her makes a
+ragdoll of the scene's size); cloth; footprints and dents; sounds;
+people do not react; a swing's pivot and a lamp's range on a grown
+entity; a walking plain shape (its origin is its middle) sinks as it
+grows; the editor's own answers about an entity (`get_entity`, picking)
+give the scene's. A
 shape's hair is grown at its entity's size, as before.
 
 On a character (a mesh entity whose file has a skeleton) hair grows from

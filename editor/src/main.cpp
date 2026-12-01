@@ -875,7 +875,7 @@ int run(const Options& options) {
                             &physics.poses(), redraw, &physics.piece_poses(), &physics.fallen_trees(), tree_redraw,
                             &animation.copies(), &cloth.meshes(), moved, &swing.poses(), &walkers.poses(),
                             &physics.moving(), &ragdolls.poses(), &animation.part_copies(), &figures.draws(),
-                            &growth.poses());
+                            &growth.poses(), &growth.changing());
         mark(editor::FramePhase::scene);
         render::FrameInput input;
         input.view = editor::to_view(state.camera);
@@ -1213,7 +1213,7 @@ int run(const Options& options) {
             }
         }
         animation.update(state.scene, meshes, scene_frame.take_for_animation(), game_delta);
-        growth.update(state.scene, physics.simulating(), game_delta); // drawn at its new size next frame
+        growth.update(state.scene, physics.simulating(), physics.runs(), game_delta); // drawn at its new size next frame
         hit_targets.update(state.scene, meshes, animation, &growth); // bullets meet this pose next frame
         mark(editor::FramePhase::animation);
         cloth.update(weather.wind(), state.camera.position, game_delta); // drawn as it moved next frame

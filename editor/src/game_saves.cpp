@@ -189,7 +189,12 @@ struct GameSaves::Sections {
     std::vector<SavedWalker> walkers;
     std::vector<SavedRagdoll> ragdolls;
     std::vector<SavedPerson> people;
-    std::vector<std::pair<world::EntityId, GrowthState::Growth>> growth;
+    struct Grown {
+        world::EntityId entity = 0;
+        GrowthState::Growth growth;
+        std::optional<GrowthState::Seen> seen;
+    };
+    std::vector<Grown> growth;
 };
 
 struct GameSaves::Pending {
@@ -405,13 +410,19 @@ std::string GameSaves::save_to(EditorState& state, const std::string& slot, bool
         Json growing = Json::array();
         if (state.physics != nullptr && state.physics->simulating() && state.growth != nullptr) {
             for (const auto& [id, g] : state.growth->growing()) {
-                growing.push_back({{"entity", id},
-                                   {"size", g.size},
-                                   {"from", g.from},
-                                   {"to", g.to},
-                                   {"seconds", g.seconds},
-                                   {"elapsed", g.elapsed},
-                                   {"linear", g.linear}});
+                Json one = {{"entity", id},
+                            {"size", g.size},
+                            {"from", g.from},
+                            {"to", g.to},
+                            {"seconds", g.seconds},
+                            {"elapsed", g.elapsed},
+                            {"linear", g.linear}};
+                // (Where it is kept and from how far it is seen: so its cell comes in from afar after loading.)
+                if (const GrowthState::Seen* seen = state.growth->seen_of(id); seen != nullptr && seen->metres > 0.0f) {
+                    one["cell"] = Json::array({seen->cell.x, seen->cell.z});
+                    one["seen"] = seen->metres;
+                }
+                growing.push_back(std::move(one));
             }
         }
         grown = growing.size();
@@ -890,7 +901,7 @@ std::string GameSaves::begin_load(EditorState& state, const std::string& slot, b
                     double to = 1.0;
                     const double least = static_cast<double>(GrowthState::k_least_size) * 0.999;
                     const double most = static_cast<double>(GrowthState::k_most_size) * 1.001;
-                    if (!e.is_object() || !only_keys(e, {"entity", "size", "from", "to", "seconds", "elapsed", "linear"}) ||
+                    if (!e.is_object() || !only_keys(e, {"entity", "size", "from", "to", "seconds", "elapsed", "linear", "cell", "seen"}) ||
                         !e.contains("entity") || !e["entity"].is_number_unsigned() || e["entity"].get<u64>() == 0 ||
                         e["entity"].get<u64>() > world::k_max_any_entity_id || !e.contains("size") ||
                         !finite_in(e["size"], least, most, size) || !e.contains("from") || !finite_in(e["from"], least, most, from) ||
@@ -904,7 +915,19 @@ std::string GameSaves::begin_load(EditorState& state, const std::string& slot, b
                     g.from = static_cast<float>(from);
                     g.to = static_cast<float>(to);
                     g.linear = e.value("linear", false);
-                    p->sections.growth.emplace_back(e["entity"].get<u64>(), g);
+                    Sections::Grown grown{e["entity"].get<u64>(), g, std::nullopt};
+                    if (e.contains("cell") || e.contains("seen")) {
+                        double metres = 0.0;
+                        const Json cell = e.value("cell", Json());
+                        if (!cell.is_array() || cell.size() != 2 || !cell[0].is_number_integer() || !cell[1].is_number_integer() ||
+                            cell[0].get<i64>() < INT32_MIN || cell[0].get<i64>() > INT32_MAX || cell[1].get<i64>() < INT32_MIN ||
+                            cell[1].get<i64>() > INT32_MAX || !e.contains("seen") ||
+                            !finite_in(e["seen"], 0.0, static_cast<double>(world::k_max_seen_far), metres))
+                            return fail(file + ": a bad growth");
+                        grown.seen = GrowthState::Seen{{static_cast<i32>(cell[0].get<i64>()), static_cast<i32>(cell[1].get<i64>())},
+                                                       static_cast<float>(metres)};
+                    }
+                    p->sections.growth.push_back(grown);
                 }
             } // (another engine's sections: left)
         }
@@ -1083,7 +1106,6 @@ void GameSaves::take(EditorState& state) {
     m_status.bodies_applied = 0;
     m_status.bodies_skipped = 0;
     m_status.walkers = m_sections->walkers.size();
-    m_status.grown = m_sections->growth.size();
     m_status.walkers_applied = 0;
     m_status.walkers_skipped = 0;
     m_status.ragdolls = m_sections->ragdolls.size();
@@ -1149,8 +1171,13 @@ void GameSaves::finish_load(EditorState& state) {
     if (state.routines != nullptr) state.routines->hold = !m_people_waiting.empty();
     if (state.people != nullptr) state.people->hold = !m_people_waiting.empty();
     // What had grown, at the size it had (its entity in or not: it is drawn so once it is).
+    m_status.grown = 0;
     if (state.physics != nullptr && state.growth != nullptr && state.physics->simulating()) {
-        for (const auto& [id, g] : s.growth) state.growth->restore(state.scene, id, g);
+        for (const Sections::Grown& g : s.growth) {
+            if (state.growth->restore(state.scene, state.physics->runs(), g.entity, g.growth, g.seen ? &*g.seen : nullptr)) {
+                ++m_status.grown;
+            }
+        }
     }
     if (state.physics != nullptr && state.walkers != nullptr && state.physics->simulating()) {
         for (const SavedWalker& w : s.walkers) m_walkers_waiting[w.entity] = w;

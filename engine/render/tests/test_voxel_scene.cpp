@@ -511,10 +511,19 @@ GIANT_TEST("voxel scene: an instance that moves is never held, so moving it cost
         GIANT_CHECK(b.voxels->stats().pending == 0);
     }
     GIANT_CHECK(b.voxels->stats().bricks == bricks);
-    // Still again, it is held.
+    // Nor does growing it (live growth): the scene is not written at all.
+    const u64 writes = b.voxels->writes();
+    for (int i = 0; i < 30; ++i) {
+        const float size = 1.0f + 0.05f * static_cast<float>(i + 1);
+        b.instances[0].scale = {size, size, size};
+        b.step(0.0f);
+        GIANT_CHECK(b.voxels->stats().pending == 0);
+    }
+    GIANT_CHECK(b.voxels->stats().bricks == bricks && b.voxels->writes() == writes);
+    // Still again, it is held, at the size it has now.
     b.instances[0].moves = false;
     for (int i = 0; i < 20 && (i == 0 || b.voxels->stats().pending > 0); ++i) b.step();
-    GIANT_CHECK(b.voxel_at({b.instances[0].position.x + 0.5, 1.0, 0.2}, packed));
+    GIANT_CHECK(b.voxel_at({b.instances[0].position.x + 1.25, 1.0, 0.2}, packed)); // (its face, 2.5 times as far out)
 }
 
 GIANT_TEST("voxel scene: many changes at once rebuild everything, and it settles") {

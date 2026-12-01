@@ -332,8 +332,21 @@ float WorldStreaming::seen_at(CellCoord cell) const {
 
 void WorldStreaming::set_seen_more(const std::unordered_map<CellCoord, float, world::CellCoordHash>& cells) {
     if (cells == m_seen_more) return;
+    // What is wanted is worked out again only when that could change it: a cell that is not in
+    // is named, or named with another distance, or no longer named (one loaded is not wanted
+    // whatever it says; unloading reads it each time).
+    const auto on_disk = [this](CellCoord c) {
+        const auto it = m_cells.find(c);
+        return it != m_cells.end() && it->second.state == State::on_disk;
+    };
+    for (const auto& [c, metres] : cells) {
+        const auto was = m_seen_more.find(c);
+        if ((was == m_seen_more.end() || was->second != metres) && on_disk(c)) m_wanted_stale = true;
+    }
+    for (const auto& [c, metres] : m_seen_more) {
+        if (!cells.contains(c) && on_disk(c)) m_wanted_stale = true;
+    }
     m_seen_more = cells;
-    m_wanted_stale = true; // (what is wanted is worked out again)
 }
 
 float WorldStreaming::seen_of(const std::vector<Entity>& list, float was) const {

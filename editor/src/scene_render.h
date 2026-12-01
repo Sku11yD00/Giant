@@ -143,6 +143,7 @@ struct SceneFrame {
     const std::unordered_map<world::EntityId, world::Transform>* walkers = nullptr;
     const std::unordered_map<world::EntityId, world::Transform>* ragdolls = nullptr;
     const std::unordered_map<world::EntityId, world::Transform>* grown = nullptr; // (GrowthState: first of all)
+    const std::unordered_set<world::EntityId>* growing = nullptr; // (those of them whose size is changing)
 
     // What an entity drew in its cell (instances from `first`, decals from
     // `decal_first`, within the cell's), so moving it can be done in place.
@@ -359,7 +360,8 @@ void scene_frame(world::Scene& scene, const render::Renderer& renderer, const Me
                  const std::unordered_map<world::EntityId, world::Transform>* ragdolls = nullptr,
                  const std::unordered_map<world::EntityId, std::vector<render::MeshId>>* skinned_parts = nullptr,
                  const FigureDraws* figures = nullptr,
-                 const std::unordered_map<world::EntityId, world::Transform>* grown = nullptr);
+                 const std::unordered_map<world::EntityId, world::Transform>* grown = nullptr,
+                 const std::unordered_set<world::EntityId>* growing = nullptr);
 
 // A kit piece placed by a kit entity: the piece's transform inside the
 // entity's (exact for uniform scales; a non-uniform entity scale stretches

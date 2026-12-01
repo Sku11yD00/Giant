@@ -644,11 +644,11 @@ void emit_ground(const world::Scene& scene, const TerrainMeshes* terrain, const 
 
 // Whether an entity's instances are kept out of the voxel world as moving
 // (render::Instance::moves): swinging, walking, a ragdoll, or its body
-// moving (a floating crate drifting), or grown. Its kit's loose pieces: also each moving one.
+// moving (a floating crate drifting), or its size changing (GrowthState::changing). Its kit's loose pieces: also each moving one.
 bool entity_moves(const SceneFrame& out, const world::Entity& e) {
     return (e.swing.on && sim::can_swing(e.shape)) || (out.walkers != nullptr && out.walkers->contains(e.id)) ||
            (out.ragdolls != nullptr && out.ragdolls->contains(e.id)) ||
-           (out.moving != nullptr && out.moving->contains(e.id)) || (out.grown != nullptr && out.grown->contains(e.id));
+           (out.moving != nullptr && out.moving->contains(e.id)) || (out.growing != nullptr && out.growing->contains(e.id));
 }
 
 // Where an entity is drawn: grown, where GrowthState has it (one of those below with its
@@ -1403,7 +1403,8 @@ void scene_frame(world::Scene& scene, const render::Renderer& renderer, const Me
                  const std::unordered_map<world::EntityId, world::Transform>* ragdolls,
                  const std::unordered_map<world::EntityId, std::vector<render::MeshId>>* skinned_parts,
                  const FigureDraws* figures,
-                 const std::unordered_map<world::EntityId, world::Transform>* grown) {
+                 const std::unordered_map<world::EntityId, world::Transform>* grown,
+                 const std::unordered_set<world::EntityId>* growing) {
     out.cells_rebuilt = 0;
     out.maps_seen.clear(); // the scene may have changed since: its materials' addresses with it
     out.skin_seen.clear();
@@ -1412,6 +1413,7 @@ void scene_frame(world::Scene& scene, const render::Renderer& renderer, const Me
     out.walkers = walkers;
     out.ragdolls = ragdolls;
     out.grown = grown;
+    out.growing = growing;
     out.skinned = skinned;
     out.skinned_parts = skinned_parts;
     out.cloth = cloth;
@@ -1654,6 +1656,7 @@ void scene_frame(world::Scene& scene, const render::Renderer& renderer, const Me
     out.walkers = nullptr;
     out.ragdolls = nullptr;
     out.grown = nullptr;
+    out.growing = nullptr;
     out.piece_poses = nullptr;
     out.moving = nullptr;
     out.skinned = nullptr;
