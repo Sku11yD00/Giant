@@ -238,10 +238,10 @@ A linear story with one ending; there is no player choice.
 5. **Exile.** Your character always chooses exile with her. The two of
    you walk away together. The end.
 
-Draft for the scene: the offer plays as a cutscene, the player is not
-given a button for it; the last shot is the two of you walking off at
-her original size, which the game has not shown since the start, so the
-paired animation of her lifting you is now small and close again.
+The final scene (Owner, 2026-12-01): the offer plays as a cutscene, with
+no button for the player. Back at her original size, which the game has
+not shown since the start, she picks you up, small and close again as in
+the first meeting, and walks off into the distance carrying you. The end.
 
 ## First playable scope
 
