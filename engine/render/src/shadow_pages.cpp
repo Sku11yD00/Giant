@@ -405,7 +405,7 @@ void ShadowPages::mark_dirty(Page& p) {
 }
 
 template <typename Visit>
-bool ShadowPages::for_pages_under(const DVec3& min, const DVec3& max, u32 levels, Visit&& visit) {
+bool ShadowPages::for_pages_under(const DVec3& min, const DVec3& max, u32 levels, Visit&& visit, u32 first) {
     // The box's footprint across the light.
     double lx0 = std::numeric_limits<double>::infinity(), ly0 = lx0;
     double lx1 = -lx0, ly1 = -lx0;
@@ -420,7 +420,7 @@ bool ShadowPages::for_pages_under(const DVec3& min, const DVec3& max, u32 levels
     if (!std::isfinite(lx0) || !std::isfinite(ly0) || !std::isfinite(lx1) || !std::isfinite(ly1)) {
         return false;
     }
-    for (u32 level = 0; level < std::min(levels, m_desc.levels); ++level) {
+    for (u32 level = first; level < std::min(levels, m_desc.levels); ++level) {
         const double size = page_size(level);
         // Casters are drawn grown by texels of the level (RenderSettings::
         // grow_pixels, 2 at most, times the longest way a vertex grows, 2):
@@ -449,6 +449,16 @@ void ShadowPages::invalidate(const DVec3& min, const DVec3& max) {
         return; // empty (or NaN)
     }
     if (!for_pages_under(min, max, m_desc.levels, [this](Page& p) { mark_dirty(p); })) {
+        invalidate_all();
+    }
+}
+
+void ShadowPages::invalidate(const DVec3& min, const DVec3& max, u32 first, u32 count) {
+    if (!m_placed || count == 0 || first >= m_desc.levels || !(min.x <= max.x && min.y <= max.y && min.z <= max.z)) {
+        return;
+    }
+    const u32 end = count >= m_desc.levels - first ? m_desc.levels : first + count;
+    if (!for_pages_under(min, max, end, [this](Page& p) { mark_dirty(p); }, first)) {
         invalidate_all();
     }
 }

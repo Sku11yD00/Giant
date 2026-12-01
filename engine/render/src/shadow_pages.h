@@ -135,6 +135,9 @@ public:
     // Something casting shadows changed inside this world box: the pages
     // under it (on every level) are drawn again.
     void invalidate(const DVec3& min, const DVec3& max);
+    // The same on `count` levels from `first` only (for what is known to have moved
+    // less than shows on the others).
+    void invalidate(const DVec3& min, const DVec3& max, u32 first, u32 count);
     void invalidate_all();
     // Something in this world box sways in the wind this frame, by up to
     // `reach` metres: its pages on the levels fine enough to show that (a
@@ -258,9 +261,9 @@ private:
     void free_page(Page& p);
     void mark_dirty(Page& p);
     // Calls visit(level, page) for each resident page under a world box, on
-    // levels [0, levels); false when the box is not finite.
+    // levels [first, levels); false when the box is not finite.
     template <typename Visit>
-    bool for_pages_under(const DVec3& min, const DVec3& max, u32 levels, Visit&& visit);
+    bool for_pages_under(const DVec3& min, const DVec3& max, u32 levels, Visit&& visit, u32 first = 0);
     // Dirty pages not asked for within this many frames wait to be asked again.
     static constexpr u64 k_recent_frames = 30;
     bool in_window(u32 level, i32 x, i32 y) const;

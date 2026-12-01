@@ -7216,6 +7216,44 @@ the view, so every mesh casts at the detail its shadow texels need.
   the band that is still drawn (one that moves, or that the voxel world
   does not hold yet) shades both ways. The march is part of the shading
   pass ("resolve"), with no timing of its own.
+- A character whose pose changed dirties the pages (and lamps' tiles)
+  under the box round all of it. A big one (its instance's ball 4 m or
+  more in radius, `k_skin_ball_radius`: over about 8 m tall; drawn once
+  in the frame; no more than 512 joints, so not a large cloth) is
+  followed joint by joint instead, so a giant who turns her head does
+  not have the pages under hundreds of metres of her drawn again. Each
+  joint has a ball round the vertices it weighs on (`skin_ball`: posed,
+  placed, its radius times the most the joint and the instance stretch a
+  length, wider by what the face shapes, morph targets, on its vertices
+  add at their weights). A joint counts as moved by the furthest anything
+  in its ball may have gone since its pages were last dirtied: its
+  centre's move, what a turn or a change of size in place does to a
+  point of its sphere, and what shapes on it changed (their changes add
+  up against it). One that moved gives two boxes, round where it and the
+  joints sharing triangles with it were and where they are
+  (`joints_beside`, `moved_balls`: a blended vertex lies between where
+  its joints alone would put it, a triangle between its vertices).
+  The sun's levels are followed in four tiers of three (the last takes
+  the rest), each with its own kept balls: a tier's pages are dirtied
+  once a joint is half a texel of the tier's finest level from where
+  that tier last saw it (3.9 mm for levels 0 to 2, 31 mm for 3 to 5,
+  0.25 m for 6 to 8, 2 m beyond; a page is so never more than a texel
+  of its tier's finest level behind her). So the pages by her foot follow every
+  move, and the coarse ones she is seen in from a kilometre off are not
+  drawn again for a breath (`ShadowPages::invalidate` on some levels).
+  Lamps' tiles go by the first tier (over 32 boxes: by one round them).
+  Over 256 boxes from a tier in a frame they become one. A frame her
+  instance is moved, turned or sized, every joint moved and all of her
+  is dirtied on every level (the pages' own tracking of instances does
+  that too): what is saved is saved while she stands and moves her
+  body, not while her instance walks. Shown at another level of detail,
+  drawn twice, or posed while the pool could not take the pose: the one
+  box as before, a texel of the coarsest tier wider.
+  `last_frame.shadows.giants` and `giant_joints_moved` count them. CPU:
+  one ball a joint and four compares each frame she is posed (some
+  0.1 ms for 300 joints); no GPU work added. At load: which joints
+  share triangles is found on the thread that adds the mesh, over every
+  triangle of every level (see the frame budget's known gaps).
 - Not yet: finer geometry streaming in does not redraw the pages it falls
   on; a shadow culling list that overflows leaves holes in its pages
   until they are next drawn. (Lamps' shadows: "Local lights".)
@@ -7672,7 +7710,11 @@ over the target frame time). Where it stands:
   light, AO and contact shadows looked up there), and holds the sum under
   4 ms at three stops, printing each part. The N3 gate's weather cost
   adds the screen reflections wet ground brings.
-- Known gaps: the 32 MiB per frame streaming budget is set by hand, not yet
+- Known gaps: adding a skinned mesh of up to 512 joints finds which joints
+  share triangles on the caller's thread, over every triangle of every
+  level (some tens of milliseconds for a character of millions of
+  triangles): at load, a hitch if a character is first added mid-game
+  (to move to where its clusters are built). The 32 MiB per frame streaming budget is set by hand, not yet
   tuned from those GPU timings; what callers create in one frame is not
   budgeted by the device, so a big batch of meshes added mid-frame uploads
   all their metadata (clusters, groups, LOD tree) in that frame (the
