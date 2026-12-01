@@ -17,8 +17,8 @@ struct SkyPush {
     uint frame_offset;
     uint target; // write descriptor of what the pass fills
     uint target_b; // the clouds' second target
-    uint pad0;
-    uint pad1;
+    uint bodies;   // read descriptor and offset of the big bodies over the cover map (Sky::cover_bodies)
+    uint bodies_offset;
 };
 ConstantBuffer<SkyPush> push : register(b0);
 
@@ -527,6 +527,32 @@ void cs_weather_cover(uint3 id : SV_DispatchThreadID) {
         }
         if (found) {
             height = hit.y - hit_voxel; // the voxel it met, whichever level
+        }
+    }
+    // Big bodies (a giant's capsules: she is not in the voxel world) shelter what is under
+    // them too: under a capsule's axis, within its radius of it across the ground. From the
+    // axis down, not from its top, so her own skin over the axis is rained on and what
+    // faces down, and the ground under her, is not. (The axis's height where it passes
+    // nearest the column, and at its ends: an upright limb's upper end.)
+    {
+        const float texel = s.cover_size / float(k_cover_size);
+        const float2 q = s.cover_origin + (float2(id.xy) + 0.5) * texel;
+        ByteAddressBuffer bodies = read_buffer(push.bodies);
+        const uint count = min(s.cover_bodies, k_cover_bodies);
+        for (uint i = 0; i < count; ++i) {
+            const float4 a = asfloat(bodies.Load4(push.bodies_offset + i * 32));
+            const float3 b = asfloat(bodies.Load3(push.bodies_offset + i * 32 + 16));
+            const float2 along = b.xz - a.xz;
+            const float nearest = saturate(dot(q - a.xz, along) / max(dot(along, along), 1e-6));
+            const float reach = a.w * a.w;
+            [unroll] for (uint k = 0; k < 3; ++k) {
+                const float t = k == 0u ? nearest : k == 1u ? 0.0 : 1.0;
+                const float3 c = lerp(a.xyz, b, t);
+                const float2 off = q - c.xz;
+                if (dot(off, off) < reach) {
+                    height = max(height, c.y);
+                }
+            }
         }
     }
     write_texture_float(push.target)[id.xy] = height;

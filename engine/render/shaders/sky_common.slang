@@ -103,6 +103,7 @@ struct Sky {
     float3 moon_sun;      // towards the sun, lighting the moon's disc
     uint fog_light;       // the light in the air (fog_light.slang; fog_light_far 0: none)
     float fog_light_far;  // metres its last slice ends
+    uint cover_bodies;    // big bodies' capsules stamped into the cover map (the cover pass's push has the list)
 };
 static const uint k_sky_params_bytes = 352;
 // Light in the air (fog_light.slang): froxels across, up and deep, the
@@ -112,6 +113,7 @@ static const uint k_fog_light_height = 90;
 static const uint k_fog_light_slices = 64;
 // The most of the fog's light the sun's shadow takes away (fog_sun_share).
 static const float k_fog_sun_most = 0.75;
+static const uint k_cover_bodies = 64;      // big bodies over the cover map at most (gpu: renderer.h k_cover_bodies)
 static const uint k_cover_size = 256;       // texels a side (gpu: renderer.cpp k_cover_size)
 static const float k_weather_wrap = 4096.0; // metres: ground patterns repeat this far
 
@@ -200,6 +202,7 @@ Sky load_sky(uint descriptor, uint offset) {
     const float4 r21 = load4(b, offset + 336);
     s.fog_light = asuint(r21.x);
     s.fog_light_far = r21.y;
+    s.cover_bodies = asuint(r21.z);
     return s;
 }
 

@@ -24,7 +24,8 @@
 // The voxel light follows what moves only as its bricks are lit again, so
 // where bodies changed is tracked (track(), before VoxelLight::plan):
 // each body is held against where it was last noted, and one that moved
-// more than a quarter metre from there, came or went gives a box (what it
+// more than a quarter metre from there (or its own radius, for one thicker
+// than that: a giant), grew or shrank by a quarter, came or went gives a box (what it
 // reaches and the nearer part of its shadow, where it was and is; one box
 // a 32 m cell) whose bricks are lit again ahead of the round for a second
 // and a half. Bodies standing still, breathing, give none.

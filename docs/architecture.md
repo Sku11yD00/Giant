@@ -1720,7 +1720,13 @@ cut into tiles, one per world cell, kept in `Scene::terrain`:
   column (from 800 m above, or the coarsest window's top, to the finest
   window holding it, then down that window) and stores the height of what
   is on top, less the size of the voxel it hit (the march reports it,
-  whichever level or stand-in brick it was found on).
+  whichever level or stand-in brick it was found on). Big bodies shelter
+  too (a giant is not in the voxel world): occluders a metre thick or
+  more over the square (`pick_cover_bodies`, the thickest 64) are stamped
+  in by the same pass, each sheltering what lies under its axis within
+  its radius across the ground, from the axis down, so her own skin
+  above the axis is rained on and the ground under her is dry
+  (`last_frame.sky.cover_bodies`).
   `weather_surface` (sky_common.slang) then wets surfaces open to the sky
   (darker by porosity, rougher surfaces most; glossier; puddles from a
   noise that repeats every 4096 m in the hollows of flat ground) and lays
@@ -3221,7 +3227,7 @@ from 30 m times the scale, ranked among the 16 that move, the 256 drawn
 and the 16 that cast hair shadows by how near it looks (distance over
 scale). Known limits at giant size: hair shadow tiles stay 128 texels
 across the hair, soft seen from her shoulder; the sun's shadow on hair is
-asked for at 1 cm; contact shadows (0.3 m) and soft shadow reach (0.5 m)
+asked for at 1 cm; contact shadows (0.3 m)
 stay a real world's; a skin look is made at each step of her size as she
 grows and freed only when the table is made again (live growth's piece). A character
 changing scale grows nothing again: the hair is resized as it hangs. A
@@ -7100,7 +7106,14 @@ the view, so every mesh casts at the detail its shadow texels need.
   wide as the sun looks from the ground (0.53 degrees: 9.3 mm a metre)
   times the distance to what casts it, at most 0.5 m
   (`k_shadow_soft_reach`): a post's shadow is sharp at its foot and soft
-  at its top's. Nothing is blended over frames and nothing is noisy
+  at its top's. With a character in the frame tall enough to cast a
+  wider edge (the ball round her instance, twice its radius times the
+  sun's width: from about 54 m tall), the most is that instead, up to
+  4 m (`shadow_soft_reach`, `last_frame.shadows.soft_reach`): a woman
+  300 m tall casts an edge some 2.8 m wide from her shoulders, sharp at
+  her feet. The search level and the widest filter rise with it (level 8
+  and 7 at 4 m), so more of the view reads the four search taps while
+  she is in it; without one, nothing changes. Nothing is blended over frames and nothing is noisy
   (rule 2): the clipmap's coarser levels are the wider filters.
   `shadow_soften` reads how far the casters are on one coarse level
   (level 5: 2 x 2 texels of 0.26 m, bilinear, which sees what is about
@@ -7331,8 +7344,11 @@ as standing still.
   which would keep it rebuilding); their bodies shade the light round them
   instead (characters plan C2a, `src/occluders.h`,
   `shaders/occluders.slang`): `FrameInput::occluders` are capsules (a
-  segment and a radius, with a colour), of which the nearest 1024 in view
-  within 150 m are used. A compute pass after contact shadows (timed
+  segment and a radius, with a colour), of which 1024 in view are used:
+  those within 150 m, a limb thicker than a quarter metre from as much
+  farther as it is thicker (a giant's shade on the ground shows from
+  kilometres), the ones that look nearest first (distance over that
+  size, so a crowd at her feet does not take her places). A compute pass after contact shadows (timed
   "character occlusion", only with some in view; the capsules go up in
   view space) lists per 8 x 8 pixel tile those whose reach (a sphere round
   the capsule and 4 radii round it) touches the tile's box of points, in
@@ -7395,8 +7411,9 @@ as standing still.
 
   Bricks with no capsule near cost nothing more. So that the light
   follows what moves, each body is held each frame against where it was
-  last noted: one that moved more than a quarter metre from there, came
-  or went gives a box round what it reaches and the nearer part of its
+  last noted: one that moved more than a quarter metre from there (or
+  its own radius, if thicker: a giant's breath is no change either),
+  grew or shrank by a quarter, came or went gives a box round what it reaches and the nearer part of its
   shadow (8 m down-sun and 6 times its size; the far end of a long
   evening shadow is the round's), one box a 32 m cell, kept for 90
   frames after the last change (32 boxes at most; past that the oldest

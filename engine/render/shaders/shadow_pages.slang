@@ -47,6 +47,7 @@ struct Shadows {
     float prev_depth_offset;
     float soft; // the sun's width as seen from the ground (the tangent of its angle); 0: hard edges
     float grow; // how far casters were grown when drawn, texels of each level (RenderSettings::grow_pixels)
+    float soft_reach; // the widest soft edge, metres (k_shadow_soft_reach, more with a giant in the frame)
 };
 
 struct ShadowLevel {
@@ -236,12 +237,19 @@ ShadowAt shadow_at(Shadows s, ByteAddressBuffer levels, ByteAddressBuffer table,
 // point's own does); up to 48 more in the edge itself. None where the
 // point's own level is as coarse as the search's (far away), on what faces
 // away from the sun, or with softness 0.
-static const float k_shadow_soft_reach = 0.5; // the widest edge, metres
+static const float k_shadow_soft_reach = 0.5; // the widest edge, metres, with nothing taller than a tower to cast one
+static const float k_shadow_soft_most = 4.0;  // and at most (gpu: renderer.h k_shadow_soft_most)
+
+// The widest edge this frame: wider with a giant in it, whose shadow's edge from 300 m up is
+// metres wide (Shadows::soft_reach, from the CPU; anything unsound: the least).
+float shadow_soft_reach(Shadows s) {
+    return s.soft_reach >= k_shadow_soft_reach ? min(s.soft_reach, k_shadow_soft_most) : k_shadow_soft_reach;
+}
 
 // The level casters' distances are read on.
 uint shadow_search_level(Shadows s, uint count) {
     // (A hair under, so a texel of exactly a power of two picks the same level on every GPU.)
-    return min(uint(max(ceil(log2(k_shadow_soft_reach * 0.5 / s.texel) - 0.01), 0.0)), count - 1);
+    return min(uint(max(ceil(log2(shadow_soft_reach(s) * 0.5 / s.texel) - 0.01), 0.0)), count - 1);
 }
 
 // `hard`: the point's own level's filter (`own`); `search`: its lookup on
@@ -284,7 +292,7 @@ float shadow_soften(Shadows s, ByteAddressBuffer levels, ByteAddressBuffer table
     // as dark as a wall's. No wider than the level under the search's,
     // whose filter reaches no further than the search sees.
     const float grown = clamp(s.grow, 0.0, 1.0) * 2.0 / 3.0;
-    const float width = weight > 0.0 ? min(gap / weight * s.soft, k_shadow_soft_reach) * saturate(weight * 4.0) : 0.0;
+    const float width = weight > 0.0 ? min(gap / weight * s.soft, shadow_soft_reach(s)) * saturate(weight * 4.0) : 0.0;
     const float wide = log2(max(width / ((3.0 - 3.0 * grown) * s.texel), 1e-6));
     if (wide > float(own.level)) {
         const uint lower = min(uint(wide), search.level - 1);

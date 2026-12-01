@@ -989,7 +989,8 @@ Json render_settings_json(const EditorState& state) {
               {"shadows",
                {{"on", s.shadows}, {"pages", s.shadow_pages}, {"capacity", s.shadow_capacity},
                 {"drawn", s.shadow_drawn}, {"swayed", s.shadow_swayed}, {"waiting", s.shadow_waiting}, {"behind", s.shadow_behind}, {"missing", s.shadow_missing},
-                {"draws", s.shadow_draws}, {"giants", s.shadow_skin_tracked}, {"giant_joints_moved", s.shadow_skin_moved}}},
+                {"draws", s.shadow_draws}, {"giants", s.shadow_skin_tracked}, {"giant_joints_moved", s.shadow_skin_moved},
+                {"soft_reach", s.shadow_soft_reach}}},
               {"gi",
                {{"on", s.gi}, {"lit", s.gi_lit}, {"cleared", s.gi_cleared}, {"waiting", s.gi_waiting},
                 {"lamps", s.gi_lamps},
@@ -1015,7 +1016,7 @@ Json render_settings_json(const EditorState& state) {
                 {"cloud_shadows", s.cloud_shadows},
                 {"falling", s.falling},
                 {"wet_surfaces", s.wet_surfaces},
-                {"weather_cover", s.weather_cover}}}}}};
+                {"weather_cover", s.weather_cover}, {"cover_bodies", s.weather_cover_bodies}}}}}};
 }
 
 Json camera_json(const EditorCamera& c) {

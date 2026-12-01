@@ -223,4 +223,30 @@ GIANT_TEST("voxel bodies: where bodies changed is kept as boxes for a while; bod
     list.resize(1);
     bodies.track(list, sun);
     GIANT_CHECK(bodies.changes().size() == 1);
+    // A giant's limb (15 m thick): what is the same place for it is as much larger. Her breath
+    // (a metre) and a sway of 10 m are none; a step of 20 m is; grown a tenth is none, grown
+    // on past a quarter is.
+    bodies.forget();
+    const DVec3 far_off{4000.0, 100.0, 0.0};
+    list.assign(1, capsule(far_off, far_off + DVec3{0.0, 80.0, 0.0}, 15.0f));
+    for (u32 i = 0; i <= k_voxel_body_change_frames + 1; ++i) bodies.track(list, sun);
+    GIANT_CHECK(bodies.changes().empty());
+    for (u32 i = 0; i < 6; ++i) {
+        list[0].a.x = far_off.x + (i % 2 == 0 ? 1.0 : 10.0);
+        list[0].b.y = far_off.y + 80.0 + static_cast<double>(i % 3);
+        bodies.track(list, sun);
+        GIANT_CHECK(bodies.changes().empty());
+    }
+    list[0].radius = 16.5f;
+    bodies.track(list, sun);
+    GIANT_CHECK(bodies.changes().empty());
+    list[0].radius = 21.0f;
+    bodies.track(list, sun);
+    GIANT_CHECK(bodies.changes().size() == 1);
+    for (u32 i = 0; i <= k_voxel_body_change_frames + 1; ++i) bodies.track(list, sun);
+    GIANT_CHECK(bodies.changes().empty());
+    list[0].a.x += 25.0;
+    list[0].b.x += 25.0;
+    bodies.track(list, sun);
+    GIANT_CHECK(bodies.changes().size() >= 1);
 }

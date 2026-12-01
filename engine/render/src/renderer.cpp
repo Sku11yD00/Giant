@@ -2307,6 +2307,7 @@ void Renderer::track_skin_shadows(const FrameInput& frame) {
     m_local_changed.clear(); // (filled here, then with the sun pages' boxes)
     m_skin_tracked = 0;
     m_skin_moved = 0;
+    m_skin_largest = 0.0;
     if (!m_shadows_on || m_skinned.empty()) {
         for (const MeshId id : m_skinned) {
             m_meshes[id].skin->shadow_known = false; // casters may change meanwhile (invalidate_all on return)
@@ -2333,6 +2334,7 @@ void Renderer::track_skin_shadows(const FrameInput& frame) {
         ++box.instances;
         box.instance = i;
         box.radius = r;
+        if (std::isfinite(r)) m_skin_largest = std::max(m_skin_largest, r);
         box.position = in.position;
         box.rotation = in.rotation;
         box.scale = in.scale;
@@ -5003,6 +5005,10 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
             axis(extras.shadow_prev_z, p.z, m_shadows->previous_depth_offset(frame.view.position));
         }
         extras.shadow_prev_y[3] = grow_of(frame.settings); // (what casters were grown by: soft edges take it back)
+        // (prev_x.w: the widest soft edge. A giant's shadow falls from hundreds of metres, where
+        // the sun's width makes its edge metres wide: as wide as the edge her whole height casts.)
+        m_soft_reach = shadow_soft_reach(m_skin_largest, std::isfinite(softness) ? softness : 1.0f);
+        extras.shadow_prev_x[3] = m_soft_reach;
     }
     // Dust in the air (lit views): the first puffs given, camera-relative.
     extras.dust_puffs = data.frame.descriptor;
@@ -6223,6 +6229,7 @@ void Renderer::copy_streaming_stats() {
     m_stats.shadow_swayed = m_shadows_on ? sh.swayed : 0u;
     m_stats.shadow_skin_tracked = m_shadows_on ? m_skin_tracked : 0u;
     m_stats.shadow_skin_moved = m_shadows_on ? m_skin_moved : 0u;
+    m_stats.shadow_soft_reach = m_shadows_on ? m_soft_reach : 0.0f;
     m_stats.shadow_waiting = m_shadows_on ? sh.waiting : 0u;
     m_stats.shadow_behind = m_shadows_on ? sh.behind : 0u;
     m_stats.shadow_missing = m_shadows_on ? sh.missing : 0u;
@@ -6625,6 +6632,16 @@ bool Renderer::draw_sky(rhi::CommandList& cmd, const FrameData& data, const Fram
     p.cover_origin[1] = static_cast<float>(std::floor((cam.z - k_cover_metres * 0.5) / cover_texel) * cover_texel - cam.z);
     p.cover_size = static_cast<float>(k_cover_metres);
     p.cover = m_device.read_descriptor(m_cover);
+    // Big bodies over it (a giant: not in the voxel world) shelter too.
+    rhi::TransientMemory cover_bodies{};
+    if (cover) {
+        pick_cover_bodies(frame.occluders, cam, p.cover_origin, p.cover_size, m_cover_bodies);
+        if (!m_cover_bodies.empty()) {
+            cover_bodies = cmd.upload(bytes_of(m_cover_bodies));
+            if (cover_bodies.data != nullptr) p.cover_bodies = static_cast<u32>(m_cover_bodies.size());
+        }
+    }
+    m_stats.weather_cover_bodies = p.cover_bodies;
     p.voxel_pool = data.frame.descriptor; // read, never used, without the voxel world
     p.voxel_table = data.frame.descriptor;
     p.voxel_levels = data.frame.descriptor;
@@ -6658,6 +6675,8 @@ bool Renderer::draw_sky(rhi::CommandList& cmd, const FrameData& data, const Fram
     push.params_offset = params.offset;
     push.frame = data.frame.descriptor;
     push.frame_offset = data.frame.offset;
+    push.bodies = cover_bodies.data != nullptr ? cover_bodies.descriptor : data.frame.descriptor;
+    push.bodies_offset = cover_bodies.data != nullptr ? cover_bodies.offset : 0u;
     const auto groups = [](u32 n) { return (n + 7) / 8; };
     cmd.begin_timing("sky");
     if (!m_cloud_map_made) {
