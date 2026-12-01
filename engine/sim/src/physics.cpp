@@ -2065,7 +2065,8 @@ bool PhysicsWorld::reshape_character(CharacterId id, const CharacterDesc& as) {
     c.room = nullptr; // (clear_at's shape: made again at its new size)
     // (Made again while calm still, as one growing is: no faster than before the first, or each
     // push out would be the next one's own speed.)
-    const float moving = std::hypot(c.velocity.x, c.velocity.z);
+    const JPH::Vec3 carried = c.body->GetGroundVelocity(); // (over what it stands on, as the clamp is)
+    const float moving = std::hypot(c.velocity.x - carried.GetX(), c.velocity.z - carried.GetZ());
     c.calm_speed = c.calm > 0.0f ? std::min(c.calm_speed, moving) : moving;
     c.calm = 0.5f;
     c.climbing = false;

@@ -3318,7 +3318,8 @@ stops), five down round its feet (the highest no higher than its step is
 stood on, followed at four steps' height a second, so a house under a
 hundred-metre giant's knee is climbed onto, not popped onto; lower: it
 falls; nothing under it for a kilometre down: the world there is not in,
-and it waits where it is, then fails as stuck). One standing looks at the ground
+and it waits where it is, one walking then failing as stuck; ground that
+comes in above its knee meanwhile is not seen). One standing looks at the ground
 again only every thirty steps. Its way is then straight to where it is
 going (the map is a person's; looked for again whenever it starts or
 stops striding), it steps over walkers and the player under a third its
@@ -3327,9 +3328,10 @@ the grid (a short list beside the squares). Cost: for walkers at the
 scene's size one call each a frame and a copy of their settings; for
 every animated entity one call a frame while anything is grown (all that
 is grown plays slower, walking or not); a giant striding, eight to eleven
-rays a fixed step (five every thirty standing); one growing as a
-character, one character made a fiftieth of growth, eight a step at most
-(`fits_per_step`). Game saves keep a striding walker (`standing`). A
+rays a fixed step (five every thirty once it stands at rest; falling, or
+waiting for the world, up to thirteen more down); one growing as a
+character, one character made a fiftieth of growth, eight a step at most,
+those furthest from their size first (`fits_per_step`). Game saves keep a striding walker (`standing`). A
 plain shape walking stands on its feet at its size (one grown where it
 stood is drawn about its middle, half sunk, and starts walking from its
 drawn bottom).

@@ -363,7 +363,7 @@ void WalkerState::before_step(const world::Scene& scene, double seconds) {
     // Gone (removed, given a body, hidden): let go. A character lost (the
     // physics made again): made again where it was.
     std::vector<world::EntityId> gone;
-    u32 fits = 0;
+    m_refit.clear();
     for (auto& [id, w] : m_walkers) {
         const world::Entity* e = scene.find(id);
         if (e == nullptr || e->body != world::BodyKind::none || !e->visible) {
@@ -375,12 +375,22 @@ void WalkerState::before_step(const world::Scene& scene, double seconds) {
         w.size = size_of ? size_number(size_of(id)) : 1.0f;
         const bool wide = w.radius() > k_stride_radius;
         const bool lost = !w.striding && !world.contains_character(w.character);
-        const bool grew = !wide && std::fabs(w.size - w.made_size) > k_refit * std::min(w.size, w.made_size);
-        // (Many grown at once: a few a step, the rest a little behind their size meanwhile.)
-        if (lost || wide != w.striding || (grew && fits < fits_per_step)) {
-            if (grew) ++fits;
+        const float off = std::fabs(w.size - w.made_size) / std::min(w.size, w.made_size);
+        if (lost || wide != w.striding) {
             if (!fit(w)) gone.push_back(id);
+        } else if (!wide && off > k_refit) {
+            m_refit.push_back({id, off});
         }
+    }
+    // (Many grown at once: a few a step, those furthest from their size first; the rest are a
+    // little behind theirs meanwhile.)
+    if (m_refit.size() > fits_per_step) {
+        std::nth_element(m_refit.begin(), m_refit.begin() + static_cast<std::ptrdiff_t>(fits_per_step), m_refit.end(),
+                         [](const Refit& a, const Refit& b) { return a.off != b.off ? a.off > b.off : a.id < b.id; });
+        m_refit.resize(fits_per_step);
+    }
+    for (const Refit& r : m_refit) {
+        if (!fit(m_walkers.at(r.id))) gone.push_back(r.id);
     }
     for (const world::EntityId id : gone) drop(id);
     // Where each stands now, by square, for the others to keep clear of
@@ -428,6 +438,17 @@ void WalkerState::before_step(const world::Scene& scene, double seconds) {
             m_near.clear();
             const world::CellCoord c = square_of(w.feet);
             constexpr usize k_most = 4 * nav::PathFollower::k_max_neighbours;
+            // (The wide ones first: a crowd round it does not hide a giant beside it.)
+            const nav::FollowSettings as = sized(w);
+            for (const Big& big : m_big) {
+                if (m_near.size() >= k_most) break;
+                const nav::Neighbour& o = big.as;
+                if (big.id == id) continue;
+                if (w.striding && o.radius < k_step_over * w.radius()) continue;
+                const double reach = static_cast<double>(o.radius + as.radius + as.avoid) + k_grid;
+                const double dx = o.position.x - w.feet.x, dz = o.position.z - w.feet.z;
+                if (dx * dx + dz * dz < reach * reach) m_near.push_back(o);
+            }
             for (int ring = 0; ring < 10 && m_near.size() < k_most; ++ring) {
                 const i32 dx = ring == 0 ? 0 : (ring - 1) % 3 - 1, dz = ring == 0 ? 0 : (ring - 1) / 3 - 1;
                 if (ring > 0 && dx == 0 && dz == 0) continue;
@@ -440,16 +461,6 @@ void WalkerState::before_step(const world::Scene& scene, double seconds) {
                     if (w.striding && o.radius() < k_step_over * w.radius()) continue; // stepped over
                     m_near.push_back({o.feet, o.velocity, o.radius()});
                 }
-            }
-            const nav::FollowSettings as = sized(w);
-            for (const Big& big : m_big) {
-                if (m_near.size() >= k_most) break;
-                const nav::Neighbour& o = big.as;
-                if (big.id == id) continue;
-                if (w.striding && o.radius < k_step_over * w.radius()) continue;
-                const double reach = static_cast<double>(o.radius + as.radius + as.avoid) + k_grid;
-                const double dx = o.position.x - w.feet.x, dz = o.position.z - w.feet.z;
-                if (dx * dx + dz * dz < reach * reach) m_near.push_back(o);
             }
             for (const nav::Neighbour& o : others) {
                 if (!w.striding || o.radius >= k_step_over * w.radius()) m_near.push_back(o);
@@ -572,7 +583,7 @@ void WalkerState::stride(Walker& w, u32 steps) {
         if (ground && *ground >= to.y - knee && w.fall <= 0.0f) {
             // On it (up a step, down a slope): followed at the rate it climbs.
             to.y = *ground > to.y ? std::min(*ground, to.y + rise) : std::max(*ground, to.y - rise);
-            w.grounded = true;
+            w.grounded = to.y == *ground; // (still coming up or down to it: not at rest yet)
         } else {
             w.grounded = false;
             w.fall = std::min(w.fall + k_gravity * dt, 100.0f);

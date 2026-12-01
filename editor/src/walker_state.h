@@ -104,7 +104,7 @@ public:
     // How it moves as its clips have it (AnimationState::goal_of's velocity): at the scene's
     // size, at their own tempo.
     static Vec3 clip_velocity(const Walker& w);
-    // Characters made again for their size in one step at most (the rest the next: none waits long).
+    // Characters made again for their size in one step at most (those furthest from their size first).
     u32 fits_per_step = 8;
     // Where its feet are and how it moves now (its character's, or its stride's).
     struct Standing {
@@ -199,6 +199,11 @@ private:
         nav::Neighbour as;
     };
     std::vector<Big> m_big; // scratch: those wider than a square of the grid
+    struct Refit {
+        world::EntityId id = 0;
+        float off = 0.0f; // how far its size is from its character's (a share)
+    };
+    std::vector<Refit> m_refit; // scratch: those whose characters are to be made again
     std::unordered_map<world::EntityId, Walker> m_walkers;
     std::unordered_map<world::EntityId, world::Transform> m_poses;
     std::vector<world::EntityId> m_moved;
