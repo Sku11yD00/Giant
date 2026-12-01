@@ -7216,6 +7216,25 @@ the view, so every mesh casts at the detail its shadow texels need.
   the band that is still drawn (one that moves, or that the voxel world
   does not hold yet) shades both ways. The march is part of the shading
   pass ("resolve"), with no timing of its own.
+- A character whose pose changed dirties the pages (and lamps' tiles)
+  under the box round all of it. A big one (its instance's ball 4 m or
+  more, `k_skin_ball_radius`, drawn once in the frame) is followed joint
+  by joint instead, so a giant who turns her head does not have the
+  pages under hundreds of metres of her drawn again: each joint has a
+  ball round the vertices it weighs on (`skin_ball`: posed, placed, its
+  radius times the most the joint's matrix stretches), and one that
+  moved more than 0.3% of her ball's radius from where it was when its
+  pages were last dirtied (`k_skin_ball_slack`: 2.4 mm at a person's
+  scale; drift adds up against the kept place) gives two boxes, round
+  where it and the joints sharing triangles with it were and where they
+  are (`joints_beside`, `moved_balls`: a blended vertex lies between
+  where its joints alone would put it, a triangle between its vertices).
+  A face shape (morph target) whose weight changed as much dirties round
+  what it moves. Over 32 boxes in a frame (she walks) they become one.
+  Moved whole, shown at another level of detail, drawn twice, or with
+  over 4096 joints: the one box as before. `last_frame.shadows.giants`
+  and `giant_joints_moved` count them. CPU: one ball a joint each frame
+  she is posed; no GPU work added.
 - Not yet: finer geometry streaming in does not redraw the pages it falls
   on; a shadow culling list that overflows leaves holes in its pages
   until they are next drawn. (Lamps' shadows: "Local lights".)

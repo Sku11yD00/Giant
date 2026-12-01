@@ -1205,6 +1205,10 @@ struct RenderStats {
     u32 shadow_pages = 0;     // pages with room in the pool
     u32 shadow_capacity = 0;  // the pool, pages
     u32 shadow_drawn = 0;     // pages drawn this frame
+    // Big skinned casters (giants) whose shadows were tracked joint by joint this frame, and
+    // the joints and morph targets of them that moved enough to dirty the pages under them.
+    u32 shadow_skin_tracked = 0;
+    u32 shadow_skin_moved = 0;
     u32 shadow_swayed = 0;    // of them, drawn again for what sways on them (RenderSettings::wind_shadow_pages_per_frame)
     u32 shadow_waiting = 0;   // pages asked for or changed, not drawn yet
     u32 shadow_behind = 0;    // of them, never drawn or changed over 30 frames ago (ShadowStats::behind)
@@ -1339,6 +1343,24 @@ using CpuSectionMs = std::array<float, static_cast<usize>(CpuSection::count)>;
 
 // A mesh ready to be added (Renderer::prepare_mesh).
 struct PreparedMesh;
+
+// A ball in the world round what one joint (or one morph target) of a posed
+// skinned mesh's instance moves (radius < 0: none): what a big character's
+// shadows are tracked by, so a giant moving an arm draws again the pages
+// under the arm, not under all of her (src/skin_lod.h).
+struct SkinBall {
+    DVec3 centre{};
+    double radius = -1.0;
+};
+// A skinned mesh whose ball in the world is at least this many metres in radius (a
+// character over about 8 m tall), drawn once in a frame, has its shadows tracked joint by
+// joint; smaller ones (a crowd) by one box each, as cheap as it was.
+inline constexpr double k_skin_ball_radius = 4.0;
+// A joint's ball counts as moved once it is this share of the whole character's radius from
+// where its pages were last dirtied (2.4 mm on a person's scale: under a shadow texel there).
+inline constexpr double k_skin_ball_slack = 0.003;
+// More boxes than this in a frame (two a joint that moved; she walks): one round them all instead.
+inline constexpr u32 k_skin_ball_boxes = 32;
 
 class Renderer {
     struct ConstructKey {
@@ -1529,6 +1551,15 @@ private:
         std::vector<geometry::LodBounds> depth_lod;
         // Per morph target: the most it moves a bind vertex at weight 1.
         std::vector<float> morph_max;
+        // Per morph target, 4 floats: the bind-space sphere round the vertices it moves
+        // (radius < 0: none), and the joint that weighs most on them (a face's target rides
+        // the head): where its shadow changes when its weight does (track_skin_shadows).
+        std::vector<float> morph_spheres;
+        std::vector<u32> morph_joint;
+        // Which joints share vertices (skin_lod.h joints_beside): joint j's neighbours are
+        // beside[beside_first[j]] to beside[beside_first[j + 1]].
+        std::vector<u32> beside_first;
+        std::vector<u32> beside;
     };
     // A skinned mesh's pose and its source on the GPU.
     struct Skin {
@@ -1553,6 +1584,11 @@ private:
         DVec3 shadow_max{};
         u64 shadow_version = 0;
         u32 shadow_shown = 0;  // and with which groups shown (finer ones loaded or shown redraw it)
+        // A big one (k_skin_ball_radius) drawn once: where each joint's ball was when the pages
+        // under it were last dirtied, and each morph target's weight then, so a pose dirties
+        // only under what moved (empty: tracked whole, by the box above).
+        std::vector<SkinBall> shadow_balls;
+        std::vector<float> shadow_morphs;
     };
     // Buffers copies of a skinned mesh share with it (add_skinned_copy):
     // destroyed with the last mesh holding them.
@@ -1769,7 +1805,15 @@ private:
         DVec3 min{};
         DVec3 max{};
         bool any = false;
+        u32 instances = 0; // drawn of it
+        u32 instance = 0;  // the last of them (FrameInput::instances)
+        double radius = 0.0; // its ball's, in the world
     };
+    u32 m_skin_tracked = 0; // this frame: big skinned casters tracked joint by joint, and what of them moved
+    u32 m_skin_moved = 0;
+    std::vector<SkinBall> m_skin_balls;                     // scratch: a big skinned mesh's joints, placed
+    std::vector<SkinBall> m_skin_before;                    // scratch (moved_balls)
+    std::vector<std::pair<DVec3, DVec3>> m_skin_dirty;      // scratch: the boxes under what moved
     std::vector<SkinBox> m_skin_boxes; // scratch, by MeshId: around a skinned mesh's instances drawn
     std::vector<u32> m_skin_aims;      // scratch, by MeshId: the finest depth the camera may draw (~0: none in view)
     rhi::PipelineHandle m_cull_reset;

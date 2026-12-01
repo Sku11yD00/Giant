@@ -1362,11 +1362,44 @@ MeshId Renderer::add(geometry::ClusterMesh data, const std::vector<geometry::Ski
             }
         }
         shape->depth_lod = depth_bounds(data);
+        {
+            std::vector<u16> vertex_joints(data.vertices.size() * 4);
+            std::vector<u8> vertex_weights(data.vertices.size() * 4);
+            for (usize v = 0; v < data.vertices.size(); ++v) {
+                for (usize k = 0; k < 4; ++k) {
+                    vertex_joints[v * 4 + k] = static_cast<u16>((*weights)[v].joints[k]);
+                    vertex_weights[v * 4 + k] = static_cast<u8>((*weights)[v].weights[k]);
+                }
+            }
+            joints_beside(vertex_joints, vertex_weights, data.indices, joints, shape->beside_first, shape->beside);
+        }
         if (morphs != nullptr) {
             for (const geometry::MorphTarget& t : *morphs) {
                 float most = 0.0f;
                 for (const geometry::MorphDelta& d : t.deltas) most = std::max(most, length(d.position));
                 shape->morph_max.push_back(most);
+                // Where it moves things (a box, then the farthest from its centre), and the
+                // joint that weighs most on them.
+                Vec3 low{1e30f, 1e30f, 1e30f}, high{-1e30f, -1e30f, -1e30f};
+                std::vector<u32> weight(joints, 0u);
+                for (const geometry::MorphDelta& d : t.deltas) {
+                    if (d.vertex >= data.vertices.size()) continue;
+                    const Vec3 p = data.vertices[d.vertex].position;
+                    low = Vec3{std::min(low.x, p.x), std::min(low.y, p.y), std::min(low.z, p.z)};
+                    high = Vec3{std::max(high.x, p.x), std::max(high.y, p.y), std::max(high.z, p.z)};
+                    for (usize k = 0; k < 4; ++k) {
+                        const u32 j = (*weights)[d.vertex].joints[k];
+                        if ((*weights)[d.vertex].weights[k] != 0 && j < joints) weight[j] += (*weights)[d.vertex].weights[k];
+                    }
+                }
+                const bool any = low.x <= high.x;
+                const Vec3 c = any ? (low + high) * 0.5f : Vec3{};
+                float radius = any ? 0.0f : -1.0f;
+                for (const geometry::MorphDelta& d : t.deltas) {
+                    if (d.vertex < data.vertices.size()) radius = std::max(radius, length(data.vertices[d.vertex].position - c));
+                }
+                shape->morph_spheres.insert(shape->morph_spheres.end(), {c.x, c.y, c.z, radius});
+                shape->morph_joint.push_back(static_cast<u32>(std::max_element(weight.begin(), weight.end()) - weight.begin()));
             }
         }
         // Until posed: the identity (the bind pose), the base shape.
@@ -2268,6 +2301,8 @@ void Renderer::pose_skins(rhi::CommandList& cmd) {
 
 void Renderer::track_skin_shadows(const FrameInput& frame) {
     m_local_changed.clear(); // (filled here, then with the sun pages' boxes)
+    m_skin_tracked = 0;
+    m_skin_moved = 0;
     if (!m_shadows_on || m_skinned.empty()) {
         for (const MeshId id : m_skinned) {
             m_meshes[id].skin->shadow_known = false; // casters may change meanwhile (invalidate_all on return)
@@ -2291,6 +2326,9 @@ void Renderer::track_skin_shadows(const FrameInput& frame) {
         const DVec3 centre = in.position + DVec3{c.x, c.y, c.z};
         const DVec3 lo = centre - DVec3{r, r, r}, hi = centre + DVec3{r, r, r};
         SkinBox& box = m_skin_boxes[in.mesh];
+        ++box.instances;
+        box.instance = i;
+        box.radius = r;
         box.min = box.any ? DVec3{std::min(box.min.x, lo.x), std::min(box.min.y, lo.y), std::min(box.min.z, lo.z)} : lo;
         box.max = box.any ? DVec3{std::max(box.max.x, hi.x), std::max(box.max.y, hi.y), std::max(box.max.z, hi.z)} : hi;
         box.any = true;
@@ -2304,15 +2342,93 @@ void Renderer::track_skin_shadows(const FrameInput& frame) {
                                         skin.shadow_min == box.min &&
                                         skin.shadow_max == box.max));
         if (same) {
+            if (!skin.shadow_balls.empty()) ++m_skin_tracked;
             continue;
         }
-        if (skin.shadow_known) {
-            m_shadows->invalidate(skin.shadow_min, skin.shadow_max);
-            m_local_changed.emplace_back(skin.shadow_min, skin.shadow_max);
+        // A big one (a giant), drawn once: joint by joint. Its balls now, as its pose in the
+        // pool places them (posed bounds and matrices are one pose: both set by set_pose, and
+        // the pool takes the latest; a frame the pool is behind dirties a frame early, no more).
+        const bool big = box.any && box.instances == 1 && box.radius >= k_skin_ball_radius &&
+                         skin.shape->joint_spheres.size() == usize{skin.joints} * 4 &&
+                         skin.shape->beside_first.size() == usize{skin.joints} + 1;
+        if (big) {
+            const Instance& in = frame.instances[box.instance];
+            skin_balls(skin.matrices, skin.shape->joint_spheres, in.position, in.rotation, in.scale, m_skin_balls);
         }
-        if (box.any) {
-            m_shadows->invalidate(box.min, box.max);
-            m_local_changed.emplace_back(box.min, box.max);
+        const bool by_joint = big && skin.shadow_known && skin.shadow_shown == skin.posed_shown &&
+                              skin.shadow_balls.size() == m_skin_balls.size() && !skin.shadow_balls.empty() &&
+                              skin.shadow_morphs.size() == skin.morph_weights.size();
+        if (by_joint) {
+            const Instance& in = frame.instances[box.instance];
+            const double slack = box.radius * k_skin_ball_slack;
+            m_skin_dirty.clear();
+            const SkinShape& shape = *skin.shape;
+            u32 moved = moved_balls(skin.shadow_balls, m_skin_balls, slack, shape.beside_first, shape.beside, m_skin_before,
+                                    m_skin_dirty);
+            // Morph targets whose weight changed enough to show: round what they move, where
+            // their joint and its neighbours have it.
+            const float largest = std::max({std::fabs(in.scale.x), std::fabs(in.scale.y), std::fabs(in.scale.z)});
+            for (usize t = 0; t < skin.morph_weights.size() && t < shape.morph_max.size() && t < shape.morph_joint.size(); ++t) {
+                const float change = std::fabs(skin.morph_weights[t] - skin.shadow_morphs[t]) * shape.morph_max[t];
+                const u32 joint = shape.morph_joint[t];
+                if (change == 0.0f || joint >= skin.joints) continue;
+                const float most = std::max(std::fabs(skin.morph_weights[t]), std::fabs(skin.shadow_morphs[t])) * shape.morph_max[t];
+                // (As far as the weight moved things, at her size: over the slack, it shows.)
+                const double shown = static_cast<double>(change) * static_cast<double>(largest);
+                if (shown <= slack) continue;
+                DVec3 lo{1e300, 1e300, 1e300}, hi{-1e300, -1e300, -1e300};
+                const auto take = [&](u32 j) {
+                    if (j >= skin.joints) return;
+                    const SkinBall ball = skin_ball(skin.matrices.data() + usize{j} * 12, shape.morph_spheres.data() + t * 4,
+                                                    in.position, in.rotation, in.scale, most);
+                    if (!(ball.radius >= 0.0)) return;
+                    lo = DVec3{std::min(lo.x, ball.centre.x - ball.radius), std::min(lo.y, ball.centre.y - ball.radius),
+                               std::min(lo.z, ball.centre.z - ball.radius)};
+                    hi = DVec3{std::max(hi.x, ball.centre.x + ball.radius), std::max(hi.y, ball.centre.y + ball.radius),
+                               std::max(hi.z, ball.centre.z + ball.radius)};
+                };
+                take(joint);
+                if (usize{joint} + 1 < shape.beside_first.size()) {
+                    for (u32 k = shape.beside_first[joint]; k < shape.beside_first[joint + 1] && k < shape.beside.size(); ++k) {
+                        take(shape.beside[k]);
+                    }
+                }
+                if (lo.x <= hi.x) m_skin_dirty.emplace_back(lo, hi);
+                skin.shadow_morphs[t] = skin.morph_weights[t];
+                ++moved;
+            }
+            if (m_skin_dirty.size() > usize{k_skin_ball_boxes}) {
+                // Most of her moved (she walks): one box round it all.
+                std::pair<DVec3, DVec3> all = m_skin_dirty.front();
+                for (const auto& [lo, hi] : m_skin_dirty) {
+                    all.first = DVec3{std::min(all.first.x, lo.x), std::min(all.first.y, lo.y), std::min(all.first.z, lo.z)};
+                    all.second = DVec3{std::max(all.second.x, hi.x), std::max(all.second.y, hi.y), std::max(all.second.z, hi.z)};
+                }
+                m_skin_dirty.assign(1, all);
+            }
+            for (const auto& [lo, hi] : m_skin_dirty) {
+                m_shadows->invalidate(lo, hi);
+                m_local_changed.emplace_back(lo, hi);
+            }
+            ++m_skin_tracked;
+            m_skin_moved += moved;
+        } else {
+            if (skin.shadow_known) {
+                m_shadows->invalidate(skin.shadow_min, skin.shadow_max);
+                m_local_changed.emplace_back(skin.shadow_min, skin.shadow_max);
+            }
+            if (box.any) {
+                m_shadows->invalidate(box.min, box.max);
+                m_local_changed.emplace_back(box.min, box.max);
+            }
+            // From here on joint by joint, if it is one for that.
+            if (big) {
+                skin.shadow_balls = m_skin_balls;
+                skin.shadow_morphs = skin.morph_weights;
+            } else {
+                skin.shadow_balls.clear();
+                skin.shadow_morphs.clear();
+            }
         }
         skin.shadow_known = box.any;
         skin.shadow_min = box.min;
@@ -6091,6 +6207,8 @@ void Renderer::copy_streaming_stats() {
     m_stats.shadow_capacity = sh.capacity;
     m_stats.shadow_drawn = m_shadows_on ? sh.drawn : 0u;
     m_stats.shadow_swayed = m_shadows_on ? sh.swayed : 0u;
+    m_stats.shadow_skin_tracked = m_shadows_on ? m_skin_tracked : 0u;
+    m_stats.shadow_skin_moved = m_shadows_on ? m_skin_moved : 0u;
     m_stats.shadow_waiting = m_shadows_on ? sh.waiting : 0u;
     m_stats.shadow_behind = m_shadows_on ? sh.behind : 0u;
     m_stats.shadow_missing = m_shadows_on ? sh.missing : 0u;

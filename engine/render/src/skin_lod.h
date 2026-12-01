@@ -5,7 +5,11 @@
 #include "giant/core/types.h"
 #include "giant/geometry/clusters.h"
 
+#include "giant/core/math.h"
+#include "giant/render/renderer.h"
+
 #include <span>
+#include <utility>
 #include <vector>
 
 namespace giant::render {
@@ -31,6 +35,41 @@ float pose_reach(std::span<const float> matrices, std::span<const float> joint_s
 // morphs; a huge finite number when a number is not finite.
 float morph_reach(std::span<const float> matrices, std::span<const float> joint_spheres,
                   std::span<const float> weights, std::span<const float> morph_max);
+
+// Sphere `sphere` (4 floats, the mesh's bind space; radius < 0: none) as
+// joint matrix `matrix` (12 floats) poses it and an instance at `position`,
+// turned by `rotation` and sized by `scale` places it: its centre posed and
+// placed, its radius times the most the matrix stretches a length (so shear and
+// uneven scales are covered) and the largest scale, plus `more` bind-space units
+// stretched the same way. None when a number is not finite.
+SkinBall skin_ball(const float* matrix, const float* sphere, const DVec3& position, const Quat& rotation,
+                   const Vec3& scale, float more = 0.0f);
+
+// Every joint's ball (`out` sized to the joints), as skin_ball.
+void skin_balls(std::span<const float> matrices, std::span<const float> joint_spheres, const DVec3& position,
+                const Quat& rotation, const Vec3& scale, std::vector<SkinBall>& out);
+
+// Which joints share triangles: per joint, the others weighing on any vertex of a triangle
+// it weighs on (`joints` of them at 4 a vertex, with their `weights`, 0: not used; `indices`
+// in threes, every level's), as lists one after another: joint j's are beside[first[j]] to
+// beside[first[j + 1]]. A vertex blended between joints lies between where each alone would
+// put it, and a triangle between its vertices, so what a joint's move changes lies within
+// the boxes round its ball and its neighbours' (moved_balls). Over k_beside_joints joints:
+// none made (`first` empty: such a mesh is not tracked joint by joint).
+inline constexpr u32 k_beside_joints = 4096;
+void joints_beside(std::span<const u16> joints, std::span<const u8> weights, std::span<const u32> indices, u32 joint_count,
+                   std::vector<u32>& first, std::vector<u32>& beside);
+
+// Which balls moved: each of `now` whose centre is more than `slack` from
+// the one `kept` (or whose radius differs by more, or that came or went)
+// gives two boxes, appended to `dirty`: one round where it and its
+// neighbours (joints_beside; none given: itself alone) were, one round
+// where they are; and `kept` takes it. The others stay as kept, so slow
+// drift adds up and is seen once it passes the slack. Returns how many
+// moved. `kept` of another size is replaced whole (every ball there counts
+// as moved, one box round them all). `before` is scratch.
+u32 moved_balls(std::vector<SkinBall>& kept, std::span<const SkinBall> now, double slack, std::span<const u32> first,
+                std::span<const u32> beside, std::vector<SkinBall>& before, std::vector<std::pair<DVec3, DVec3>>& dirty);
 
 // Per depth: a sphere around every non-terminal group's simplified sphere
 // of that depth, with their largest error (error < 0: the depth has none).
