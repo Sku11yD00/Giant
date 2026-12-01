@@ -36,7 +36,9 @@ void register_hair_commands(ai::CommandRegistry& registry, EditorState& state) {
          "none: its file is not loaded or has no skeleton, no such joint, or a groom file that cannot be read, which is "
          "not tried again until the setting changes; empty otherwise), a character's `joint` and the "
          "`capsules` of its body the hair is pushed aside by, where it is drawn (`position`, `rotation` x y z "
-         "w: its entity's, as the physics, a walker or a swing moves it, or its joint's as animated), its "
+         "w: its entity's, as the physics, a walker or a swing moves it, or its joint's as animated), its `scale` "
+         "(a character's hair is grown for it at scale 1 and drawn, and moved, at its entity's scale: width, length, "
+         "curl and how far off it still moves all follow; 1 for anything else), its "
          "strands and guides, its longest strand (metres), its bounds, and with `points` true where its "
          "guides' points are (16 a guide, root first, in the entity's or joint's space without its scale: as "
          "simulated, or as grown). `wait` true waits for "
@@ -75,6 +77,7 @@ void register_hair_commands(ai::CommandRegistry& registry, EditorState& state) {
                              {"joint", v.joint},
                              {"position", {v.position.x, v.position.y, v.position.z}},
                              {"rotation", {v.rotation.x, v.rotation.y, v.rotation.z, v.rotation.w}},
+                             {"scale", v.scale},
                              {"capsules", v.capsules},
                              {"simulated", v.simulated},
                              {"strands", v.strands},

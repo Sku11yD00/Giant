@@ -226,6 +226,51 @@ GIANT_TEST("animation: a character is seen from a hundred times its height, by i
     }
 }
 
+GIANT_TEST("animation: a giant's skin spreads light as far across her as a person's does") {
+    // In steps, so a crowd of many heights shares a few looks.
+    GIANT_CHECK(skin_size({1.0f, 1.0f, 1.0f}) == 1.0f && skin_size({0.95f, 1.05f, 1.0f}) == 1.0f);
+    GIANT_CHECK(skin_size({1.08f, 1.0f, 1.0f}) == 1.0f && skin_size({-0.93f, 0.5f, 0.5f}) == 1.0f);
+    GIANT_CHECK(near(skin_size({2.0f, 2.0f, 2.0f}), 2.0) && near(skin_size({1.0f, -64.0f, 1.0f}), 64.0));
+    GIANT_CHECK(near(skin_size({100.0f, 100.0f, 100.0f}) / 100.0, 1.0, 0.1) && near(skin_size({103.0f, 100.0f, 100.0f}), skin_size({100.0f, 100.0f, 100.0f})));
+    GIANT_CHECK(skin_size({1.0e9f, 1.0f, 1.0f}) <= 1025.0f && skin_size({0.0f, 0.0f, 0.0f}) == 1.0f);
+    GIANT_CHECK(skin_size({std::numeric_limits<float>::quiet_NaN(), 1.0f, 1.0f}) == 1.0f);
+
+    Fixture f(true);
+    if (f.renderer == nullptr) return;
+    GIANT_CHECK(f.run("list_animations", {{"path", f.arm}}).ok);
+    const MeshLibrary::Mesh* mesh = f.meshes->find(f.arm);
+    GIANT_CHECK(mesh != nullptr);
+    if (mesh == nullptr) return;
+    world::Entity e;
+    e.shape = world::Shape::mesh;
+    e.mesh = mesh->path;
+    world::SkinLook skin;
+    skin.scatter = 0.01f;
+    e.material.skin = skin;
+    f.state.scene.add(e); // a person
+    e.transform.position = {3.0, 0.0, 0.0};
+    e.transform.scale = {1.05f, 1.05f, 1.05f};
+    f.state.scene.add(e); // a tall one: the same look
+    e.transform.position = {500.0, 0.0, 0.0};
+    e.transform.scale = {64.0f, 64.0f, 64.0f};
+    f.state.scene.add(e); // a giant
+    world::Entity ball;
+    ball.shape = world::Shape::sphere;
+    ball.material.skin = skin;
+    ball.transform.position = {0.0, 0.0, 900.0};
+    ball.transform.scale = {64.0f, 64.0f, 64.0f};
+    f.state.scene.add(ball); // a shape's skin is as given, whatever its size
+    scene_frame(f.state.scene, *f.renderer, *f.meshes, f.frame);
+    GIANT_CHECK(f.frame.skin_looks.size() == 2);
+    usize persons = 0;
+    usize giants = 0;
+    for (const render::SkinLook& look : f.frame.skin_looks) {
+        persons += look.scatter == 0.01f ? usize{1} : usize{0};
+        giants += near(look.scatter, 0.64, 1e-4) ? usize{1} : usize{0};
+    }
+    GIANT_CHECK(persons == 1 && giants == 1);
+}
+
 GIANT_TEST("animation: a skinned file lists its clips and joints; others have none") {
     Fixture f;
     const auto listed = f.run("list_animations", {{"path", f.arm}});

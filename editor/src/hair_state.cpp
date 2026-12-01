@@ -360,6 +360,10 @@ struct HairState::Worn {
     std::string problem;        // why it grows none (a mesh entity)
     DVec3 position{};           // where it is drawn (place)
     Quat rotation{};
+    // How many times its grown size it is drawn and moves at: a character's hair is grown
+    // for the character at scale 1 and follows its entity's scale (width, length, range and
+    // all), so a giant's is a person's seen bigger and growing grows nothing again.
+    float size = 1.0f;
     bool placed = false;        // by place(): from then on only place() says where it is
     std::vector<u32> felt;      // the character's capsules nearest the joint (indices)
     std::vector<sim::HairCapsule> capsules; // those, as posed, about `position`
@@ -540,10 +544,15 @@ void place_one(HairState::Worn& worn, const world::Transform& t, const MeshLibra
         capsule = {};
         capsule.radius = std::numeric_limits<float>::quiet_NaN(); // (not felt, unless placed below)
     }
+    worn.size = 1.0f;
     if (shown == nullptr || model == nullptr || joint >= model->size()) {
         worn.position = t.position;
         worn.rotation = t.rotation;
         return;
+    }
+    {
+        const float size = largest(t.scale);
+        worn.size = std::isfinite(size) ? std::clamp(size, 1.0e-3f, 1.0e3f) : 1.0f; // (as sim::HairFrame::scale takes)
     }
     // The groom keeps model space's directions about the joint at rest:
     // it turns as the joint has turned since.
@@ -728,6 +737,8 @@ void HairState::resolve(Worn& worn) {
     worn.wanted.units = files ? worn.hair.file_scale : 1.0f;
     worn.wanted.axes = files ? worn.hair.file_axes : world::HairAxes::y_up;
     worn.wanted.character = worn.character.get();
+    // (A character's is grown at scale 1, whatever its entity's: Worn::size.)
+    worn.wanted.scale = worn.character != nullptr ? Vec3{1.0f, 1.0f, 1.0f} : worn.transform.scale;
     worn.wanted.joint = worn.character != nullptr ? worn.joint : 0;
     // Until a frame places it (place), it is at its entity, a character's at its joint at rest.
     if (!worn.placed) {
@@ -887,8 +898,10 @@ void HairState::update(const WindState& wind, const DVec3& camera, double second
         if (worn.hair.moves && !worn.coat.rest.empty()) {
             const DVec3 away = worn.position - camera;
             const double distance = std::sqrt(away.x * away.x + away.y * away.y + away.z * away.z);
-            // One already moving keeps its place until another is clearly nearer.
-            if (distance <= (moving ? k_keep_simulating_within : k_simulate_within)) {
+            // One already moving keeps its place until another is clearly nearer. (A giant's
+            // moves from as much farther as she is bigger: it is seen from there.)
+            const double within = (moving ? k_keep_simulating_within : k_simulate_within) * std::max(1.0, double{worn.size});
+            if (distance <= within) {
                 m_near.emplace_back(moving ? distance * 0.9 : distance, &worn);
             }
         }
@@ -917,6 +930,7 @@ void HairState::update(const WindState& wind, const DVec3& camera, double second
         worn->frame = {};
         worn->frame.position = worn->position;
         worn->frame.rotation = worn->rotation;
+        worn->frame.scale = worn->size;
         worn->frame.wind = wind_at(wind, worn->position);
         worn->frame.capsules = worn->capsules; // (a character's body; none otherwise)
         worn->simulated = true;
@@ -953,6 +967,7 @@ void HairState::list_draws() {
         draw.groom = worn.coat.groom;
         draw.position = worn.position;
         draw.rotation = worn.rotation;
+        draw.scale = worn.size;
         draw.look = hair_look(worn.hair);
         if (worn.simulated && worn.sim != nullptr) draw.guides = worn.sim->points();
         m_draws.push_back(draw);
@@ -997,6 +1012,7 @@ bool HairState::view(world::EntityId id, View& out) const {
     }
     out.position = worn.position;
     out.rotation = worn.rotation;
+    out.scale = worn.size;
     out.capsules = static_cast<u32>(worn.capsules.size());
     out.strands = coat.strands;
     out.guides = static_cast<u32>(coat.rest.size() / geometry::k_strand_points);

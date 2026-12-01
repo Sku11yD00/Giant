@@ -645,11 +645,11 @@ GIANT_TEST("hair: capsules are felt far from the groom's origin, turned and size
         for (const Vec3& p : hair.points()) {
             const Vec3 axis{bar_a.x, bar_a.y, std::clamp(p.z, bar_a.z, bar_b.z)};
             nearest = std::min(nearest, length(p - axis));
-            lay = lay || length(p - axis) < bar_radius + 0.0025f + 5e-4f;
+            lay = lay || length(p - axis) < bar_radius + 0.005f + 5e-4f;
         }
     }
     GIANT_CHECK(lay);
-    GIANT_CHECK(nearest > bar_radius + 0.0025f - 1e-4f); // the thickness is 5 mm in the world: half that here
+    GIANT_CHECK(nearest > bar_radius + 0.005f - 1e-4f); // the thickness is 5 mm at scale 1: the same here, 10 mm in the world
     GIANT_CHECK(hair.stats().resets == 0);
 
     // The sixteenth capsule is felt, a seventeenth is not.
@@ -868,4 +868,38 @@ GIANT_TEST("hair: uneven pieces come to rest, and a fast bar or a far one is sti
         GIANT_CHECK(swung > 0.01f && stretched < 0.1f);
         GIANT_CHECK(hair.stats().resets == 0);
     }
+}
+
+GIANT_TEST("hair: a giant's hangs as a person's does: gravity and what counts as a jump go by its size") {
+    // Sideways hair sagging under its weight: a hundred times the size it sags a hundred times
+    // as far, the same in its own space.
+    const std::vector<Vec3> rest = guides(4, {1.0f, 0.0f, 0.0f});
+    HairSim small(rest, loose());
+    HairSim big(rest, loose());
+    HairFrame person;
+    person.position = {5000.0, 100.0, -3000.0};
+    HairFrame giant = person;
+    giant.scale = 100.0f;
+    run(small, person, 10.0f);
+    run(big, giant, 10.0f);
+    GIANT_CHECK(tip(small).y < -0.02f); // it did sag
+    float apart = 0.0f;
+    for (usize i = 0; i < small.points().size(); ++i) apart = std::max(apart, length(small.points()[i] - big.points()[i]));
+    GIANT_CHECK(apart < 0.02f * std::abs(tip(small).y) + 2e-3f);
+    GIANT_CHECK(stretch(big) < 0.03f && big.stats().resets == 0);
+    // Her head 40 m on in a frame is a fast swing, not a jump; a person's is.
+    giant.position.x += 40.0;
+    big.step(1.0 / 60.0, giant);
+    GIANT_CHECK(big.stats().resets == 0);
+    person.position.x += 40.0;
+    small.step(1.0 / 60.0, person);
+    GIANT_CHECK(small.stats().resets == 1);
+    // Smaller than a person, a jump is still a person's (never under scale 1's).
+    HairSim tiny(rest, loose());
+    HairFrame doll = person;
+    doll.scale = 0.1f;
+    run(tiny, doll, 1.0f);
+    doll.position.x += 4.0;
+    tiny.step(1.0 / 60.0, doll);
+    GIANT_CHECK(tiny.stats().resets == 0);
 }

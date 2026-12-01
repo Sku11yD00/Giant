@@ -154,10 +154,11 @@ public:
         std::string joint;   // a character's: the joint it rides
         DVec3 position{};    // where it is drawn (as last placed; never placed: at its entity, a character's joint at rest)
         Quat rotation{};
+        float scale = 1.0f;  // how many times its grown size it is drawn at (a character's entity's scale; 1 otherwise)
         u32 capsules = 0;    // of its body, felt
         u32 strands = 0;
         u32 guides = 0;
-        float longest = 0.0f;
+        float longest = 0.0f; // (this and the bounds as grown: times `scale` as drawn)
         Vec3 bounds_min{};
         Vec3 bounds_max{};
         std::span<const Vec3> guide_points; // as simulated (or at rest), the groom's space

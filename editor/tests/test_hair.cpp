@@ -793,3 +793,80 @@ GIANT_TEST("hair: groom files that cannot be read take no room, are tried again 
     got = run("get_hair", {{"wait", true}, {"id", other}}).value;
     GIANT_CHECK(got["hair"]["problem"] == "" && got["hair"]["strands"] == 2);
 }
+
+GIANT_TEST("hair: a giant's is a person's drawn and moved at her size: nothing grows again as she grows") {
+    const std::string arm = hair_file("arm.glb", geometry::testing::skinned_arm());
+    MeshLibrary meshes(nullptr);
+    AnimationState animation(nullptr);
+    HairState hair(nullptr, &meshes);
+    ai::CommandRegistry commands;
+    EditorState state;
+    state.meshes = &meshes;
+    state.animation = &animation;
+    state.hair = &hair;
+    register_scene_commands(commands, state);
+    register_animation_commands(commands, state);
+    register_hair_commands(commands, state);
+    ai::ExecuteOptions options;
+    const auto run = [&](const char* name, const Json& args) { return commands.execute(name, args, options); };
+    const Json worn = {{"on", true}, {"joint", "elbow"}, {"strands", 300}, {"guides", 8}, {"length", 0.2}, {"moves", true}};
+    const auto person_made = run("create_entity", {{"shape", "mesh"}, {"mesh", arm}, {"position", {10.0, 0.0, 0.0}}, {"hair", worn}});
+    const auto giant_made = run("create_entity", {{"shape", "mesh"},
+                                                  {"mesh", arm},
+                                                  {"position", {1000.0, 0.0, 0.0}},
+                                                  {"scale", {50.0, 50.0, 50.0}},
+                                                  {"hair", worn}});
+    GIANT_CHECK(person_made.ok && giant_made.ok);
+    if (!person_made.ok || !giant_made.ok) return;
+    const world::EntityId person = person_made.value["id"].get<world::EntityId>();
+    const world::EntityId giant = giant_made.value["id"].get<world::EntityId>();
+    Json got = run("get_hair", {{"wait", true}}).value;
+    GIANT_CHECK(got["grown"] == 2);
+    hair.place(&animation, nullptr, nullptr, nullptr);
+    HairState::View small;
+    HairState::View big;
+    GIANT_CHECK(hair.view(person, small) && hair.view(giant, big));
+    // The same groom (grown for the character at scale 1), hers shown fifty times the size at her joint.
+    GIANT_CHECK(small.scale == 1.0f && big.scale == 50.0f);
+    GIANT_CHECK_NEAR(big.longest, small.longest, 1e-5);
+    GIANT_CHECK_NEAR(big.bounds_min.y, small.bounds_min.y, 1e-5);
+    GIANT_CHECK_NEAR(big.bounds_max.y, small.bounds_max.y, 1e-5);
+    GIANT_CHECK_NEAR(big.position.y, 50.0, 1e-2);
+    got = run("get_hair", {{"id", giant}}).value;
+    GIANT_CHECK_NEAR(got["hair"]["scale"].get<double>(), 50.0, 1e-4);
+    usize drawn_big = 0;
+    usize drawn_small = 0;
+    for (const render::HairDraw& draw : hair.draws()) {
+        drawn_big += draw.scale == 50.0f ? usize{1} : usize{0};
+        drawn_small += draw.scale == 1.0f ? usize{1} : usize{0};
+    }
+    GIANT_CHECK(hair.draws().empty() || (drawn_big == 1 && drawn_small == 1)); // (none are listed without a renderer)
+    // 400 m off, hers still moves (thirty metres times her size); a person's 31 m off does not.
+    WindState still;
+    for (int i = 0; i < 5; ++i) hair.update(still, DVec3{1000.0, 50.0, 400.0}, 1.0 / 60.0);
+    GIANT_CHECK(hair.view(giant, big) && big.simulated);
+    GIANT_CHECK(hair.view(person, small) && !small.simulated);
+    for (int i = 0; i < 5; ++i) hair.update(still, DVec3{10.0, 1.0, 31.0}, 1.0 / 60.0);
+    GIANT_CHECK(hair.view(person, small) && !small.simulated);
+    GIANT_CHECK(hair.view(giant, big) && big.simulated); // 990 m: within 1500
+    for (int i = 0; i < 5; ++i) hair.update(still, DVec3{10.0, 1.0, 20.0}, 1.0 / 60.0);
+    GIANT_CHECK(hair.view(person, small) && small.simulated);
+    GIANT_CHECK(hair.stats().resets == 0);
+    // She grows: the same groom at the new size, nothing grown again, the hair not put back at rest.
+    GIANT_CHECK(run("set_entity", {{"id", giant}, {"scale", {60.0, 60.0, 60.0}}}).ok);
+    hair.follow(state.scene, state.scene.untaken_changes());
+    hair.place(&animation, nullptr, nullptr, nullptr);
+    GIANT_CHECK(hair.stats().growing == 0);
+    for (int i = 0; i < 5; ++i) hair.update(still, DVec3{10.0, 1.0, 20.0}, 1.0 / 60.0);
+    GIANT_CHECK(hair.view(giant, big) && big.scale == 60.0f && big.simulated && hair.stats().growing == 0);
+    GIANT_CHECK_NEAR(big.position.y, 60.0, 1e-2);
+    GIANT_CHECK(hair.stats().resets == 0);
+    for (const Vec3& p : big.guide_points) GIANT_CHECK(std::isfinite(p.x) && std::isfinite(p.y) && std::isfinite(p.z));
+    // A shape's hair is grown at its entity's size, as it was: drawn at scale 1.
+    const auto ball = run("create_entity", {{"shape", "sphere"}, {"scale", {3.0, 3.0, 3.0}}, {"hair", {{"on", true}, {"strands", 100}}}});
+    GIANT_CHECK(ball.ok);
+    if (!ball.ok) return;
+    GIANT_CHECK(run("get_hair", {{"wait", true}}).ok);
+    HairState::View fur;
+    GIANT_CHECK(hair.view(ball.value["id"].get<world::EntityId>(), fur) && fur.scale == 1.0f);
+}

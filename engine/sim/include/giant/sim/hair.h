@@ -46,9 +46,9 @@ struct HairSettings {
     float root_stiffness = 8.0f;
     float tip_stiffness = 1.0f;
     float damping = 2.0f;        // 1/s, 0..60: how fast a point's speed dies away
-    float gravity = 9.81f;       // m/s²
+    float gravity = 9.81f;       // m/s² (at HairFrame::scale 1; times the scale, so hair of any size hangs alike)
     float wind_response = 0.5f;  // 1/m: how hard moving air drags a strand along (0: not at all)
-    float thickness = 0.005f;    // metres the hair stands off a capsule
+    float thickness = 0.005f;    // metres the hair stands off a capsule (at HairFrame::scale 1: it grows with it)
     float friction = 0.5f;       // 0..1: how a capsule holds hair lying on it from sliding
     // 1/240..1/30. Part of the look: finer steps sag a little less and
     // swing longer, so tune a style at the step it will run at.
@@ -69,7 +69,8 @@ struct HairFrame {
     DVec3 position{};  // of the groom's origin, in the world
     Quat rotation{};   // the groom's space to the world's directions
     // Uniform, 0.001..1000 (no number: 1). A new scale resizes the hair
-    // as it hangs.
+    // as it hangs. The stand-off, and how far a move counts as a jump (never
+    // under scale 1's), go by it.
     float scale = 1.0f;
     Vec3 wind{};       // m/s, at the hair (wind_at), world
     // The first k_max_hair_capsules are felt, each known by its place in

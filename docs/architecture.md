@@ -2890,6 +2890,12 @@ scatter items (`skin_schema` in `editor/src/material_maps.h`),
 `set_render_settings`' `subsurface_scattering` and
 `last_frame.subsurface_scattering`; the panel has its toggle. The MCP
 smoke turns it off outside `gi_gate` with the other full-size passes.
+Skin on a mesh entity spreads light over its look's scatter times the
+entity's scale (`skin_size`, in steps of 2^(1/4), 1 from 0.92 to 1.09, so
+a crowd of many heights still shares a few looks): a giant's skin is a
+person's seen bigger, the spread as far across her and light through her
+ears as red (the renderer takes scatter to 100 m; the pass's reach stays
+at most 64 pixels, so it costs no more). Shapes keep the look's own.
 
 Playing them (editor). `MeshLibrary` keeps a skinned file's skeleton,
 clips and bind-space clusters beside its rest-pose mesh, which every
@@ -3200,6 +3206,16 @@ the renderer's shared hair buffers, once). The rest hang as grown. Entities wear
 first, up to 256 and 2,000,000 strands in all; the rest are left out.
 Closing the editor does not grow what was still waiting. `get_hair` reads
 it. View state: not saved, not undoable.
+
+Hair at any size. A character's hair is grown for the character at scale 1
+and drawn (`HairDraw::scale`) and moved (`sim::HairFrame::scale`) at its
+entity's largest scale: strand width, length, curl, the body's capsules
+and the stand-off off them all follow, gravity goes by the scale (so hair
+sags the same share of its length at any size), a move counts as a jump
+only past scale times a person's, and it moves from 30 m times the scale
+(a giant's is seen from there; still the nearest 16). A character
+changing scale grows nothing again: the hair is resized as it hangs. A
+shape's hair is grown at its entity's size, as before.
 
 On a character (a mesh entity whose file has a skeleton) hair grows from
 the skin: `hair.joint` names a joint (none named: the first with "head" in

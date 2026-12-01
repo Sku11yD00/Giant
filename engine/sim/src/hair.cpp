@@ -143,7 +143,7 @@ void HairSim::weigh_give() {
     // against its piece's length.
     const float dt = m_settings.step_seconds;
     for (usize i = 0; i < m_give.size(); ++i) {
-        const float fallen = m_settings.gravity * dt * dt / std::max(m_lengths[i] * m_scale, 1e-9f);
+        const float fallen = m_settings.gravity * dt * dt / std::max(m_lengths[i], 1e-9f); // (gravity goes by the size too)
         m_give[i] = std::clamp(1.0f - k_give_back * std::cbrt(fallen), 0.0f, 1.0f);
     }
 }
@@ -186,7 +186,8 @@ void HairSim::step(double seconds, const HairFrame& given) {
     const float passed = static_cast<float>(std::min(seconds, 1.0));
     const DVec3 jump = frame.position - m_last_position;
     const double far = std::sqrt(jump.x * jump.x + jump.y * jump.y + jump.z * jump.z);
-    if (!(far <= static_cast<double>(k_jump + k_jump_speed * passed))) {
+    // (For hair a size bigger, that much further and faster: a giant's head swings fast.)
+    if (!(far <= static_cast<double>((k_jump + k_jump_speed * passed) * std::max(1.0f, frame.scale)))) {
         place_at_rest(frame, capsules);
         ++m_stats.resets;
         return;
@@ -246,7 +247,7 @@ void HairSim::step(double seconds, const HairFrame& given) {
         // Which of them each guide could reach at all, by its length.
         for (u32 g = 0; g < m_guides; ++g) {
             const Vec3 root = rotate(rotation, m_rest[static_cast<usize>(g) * k_hair_points]) * frame.scale;
-            const float reach = m_reach[g] * frame.scale * 1.25f + m_settings.thickness + 1e-3f;
+            const float reach = m_reach[g] * frame.scale * 1.25f + (m_settings.thickness + 1e-3f) * frame.scale;
             u32 near = 0;
             for (u32 c = 0; c < capsules; ++c) {
                 const HairCapsule& at = m_capsules[c];
@@ -270,11 +271,13 @@ void HairSim::step(double seconds, const HairFrame& given) {
 }
 
 bool HairSim::advance(float dt, const HairFrame& frame) {
-    const Vec3 fall{0.0f, -m_settings.gravity * dt * dt, 0.0f};
+    // (Gravity by the hair's size: bigger hair sags as much of its length as it would small,
+    // so a giant's hangs as a person's does.)
+    const Vec3 fall{0.0f, -m_settings.gravity * frame.scale * dt * dt, 0.0f};
     const float keep = std::exp(-m_settings.damping * dt);
     const float drag = m_settings.wind_response * dt;
     const float inverse_dt = 1.0f / dt;
-    const float stand_off = m_settings.thickness;
+    const float stand_off = m_settings.thickness * frame.scale;
     const float grip = m_settings.friction;
     // The pull back to the style is a spring of the stiffness's frequency,
     // taken implicitly (steady whatever the step): the share of the way
