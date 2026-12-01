@@ -11,6 +11,7 @@
 // its rest pose, as any other (what entities not animated draw).
 #pragma once
 
+#include "face_wrinkles.h"
 #include "giant/anim/player.h"
 #include "giant/core/types.h"
 #include "giant/geometry/clusters.h"
@@ -43,6 +44,8 @@ public:
         // the file is drawn whole): what is copied to the renderer for an
         // animated entity then, each with every morph target of `clusters`.
         std::vector<geometry::SkinnedClusterMesh> parts;
+        // Its face's expression wrinkles (a Character Creator head with its wrinkle maps); null: none.
+        std::shared_ptr<const FaceWrinkles> wrinkles;
         // The clip of that name, or anim::k_no_clip.
         u32 find_clip(std::string_view name) const;
     };
@@ -79,6 +82,7 @@ public:
         }
     };
     static constexpr usize k_max_parts = 32; // a file with more materials is drawn whole, with one look
+    static constexpr usize k_max_wrinkle_triangles = 400000; // a head with more comes in without expression wrinkles
     // A part of at least this many triangles with a quarter of its corners
     // where it meets other parts (kept at every level of detail) is warned of.
     static constexpr u64 k_seam_warning_triangles = 4096;

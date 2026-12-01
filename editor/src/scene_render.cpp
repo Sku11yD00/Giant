@@ -78,8 +78,49 @@ void set_textures(render::Material& r, const std::array<u32, 4>& refs, const Tex
 // canopy): a mesh part's look on an entity (every part bends as the entity
 // does; a part's file look says nothing of its surface, so the entity's,
 // but for a part that came in as hair cards, which has its own).
+constexpr u32 k_no_face = ~0u;
+
+// The slot of an entity's face (k_no_face when they are all taken), its maps asked for.
+u32 face_slot(SceneFrame& out, world::EntityId entity, const std::shared_ptr<const FaceWrinkles>& wrinkles) {
+    u32 free_slot = k_no_face;
+    for (usize i = 0; i < out.faces.size(); ++i) {
+        if (out.faces[i].entity == entity && out.faces[i].wrinkles == wrinkles) return static_cast<u32>(i);
+        // (The entity's mesh changed: its slot goes on to the new one's, as nothing drawn
+        // names the old any more.)
+        if (out.faces[i].entity == entity) {
+            free_slot = static_cast<u32>(i);
+            break;
+        }
+        if (out.faces[i].entity == 0 && free_slot == k_no_face) free_slot = static_cast<u32>(i);
+    }
+    if (free_slot == k_no_face) {
+        if (out.faces.size() >= render::k_max_skin_wrinkles) return k_no_face;
+        free_slot = static_cast<u32>(out.faces.size());
+        out.faces.emplace_back();
+    }
+    SceneFrame::Face& face = out.faces[free_slot];
+    face = {};
+    face.entity = entity;
+    face.wrinkles = wrinkles;
+    face.maps.fill(TextureLibrary::k_no_ref);
+    if (out.textures != nullptr) {
+        for (u32 set = 0; set < render::k_wrinkle_sets; ++set) {
+            face.maps[set] = out.textures->request(
+                TextureLibrary::Key(wrinkles->normal[set], TextureLibrary::Slot::normal, wrinkles->normal_green_down));
+            TextureLibrary::Key rough(wrinkles->roughness[set], TextureLibrary::Slot::roughness_metal);
+            rough.grey = 1;
+            rough.normal = wrinkles->normal[set]; // (rougher far off by its own creases, as a material's is by its normal map)
+            face.maps[3 + set] = out.textures->request(rough);
+            face.maps[6 + set] = out.textures->request(
+                TextureLibrary::Key(wrinkles->base_color[set], TextureLibrary::Slot::base_color));
+        }
+    }
+    return free_slot;
+}
+
 u32 material_index(const world::Material& m, SceneFrame& out, bool textured = false, bool terrain = false,
-                   const world::Material* wind = nullptr, const world::Material* surface = nullptr) {
+                   const world::Material* wind = nullptr, const world::Material* surface = nullptr,
+                   u32 face = k_no_face) {
     const world::Material& bends = wind != nullptr ? *wind : m;
     const world::Material& w = surface != nullptr ? *surface : m;
     SceneFrame::MaterialKey key{};
@@ -103,7 +144,7 @@ u32 material_index(const world::Material& m, SceneFrame& out, bool textured = fa
             if (added) seen->second = out.textures->request(s);
             detail = seen->second;
         }
-        key.bits[19] = 1u;
+        key.bits[19] = 1u | (textured && face != k_no_face ? (face + 1u) << 8 : 0u); // (a face's skin is its own look)
         const float skin[7] = {s.scatter, s.strength, s.lobe_roughness[0], s.lobe_roughness[1],
                                s.lobe_mix,  s.transmission, s.detail_tiling};
         std::memcpy(&key.bits[20], skin, sizeof(skin));
@@ -149,7 +190,7 @@ u32 material_index(const world::Material& m, SceneFrame& out, bool textured = fa
         u32 look_index = render::k_no_skin_look;
         if (key.bits[19] != 0u) {
             for (usize l = 0; l < out.skin_looks.size(); ++l) {
-                if (std::memcmp(&out.skin_key[l * 8], &key.bits[20], 8 * sizeof(u32)) == 0) {
+                if (std::memcmp(&out.skin_key[l * 9], &key.bits[19], 9 * sizeof(u32)) == 0) {
                     look_index = static_cast<u32>(l);
                     break;
                 }
@@ -162,7 +203,7 @@ u32 material_index(const world::Material& m, SceneFrame& out, bool textured = fa
             r.skin_look = look_index;
         } else if (key.bits[19] != 0u && out.skin_looks.size() < render::k_max_skin_looks) {
             const world::SkinLook& s = *m.skin;
-            out.skin_key.insert(out.skin_key.end(), &key.bits[20], &key.bits[28]);
+            out.skin_key.insert(out.skin_key.end(), &key.bits[19], &key.bits[28]);
             render::SkinLook look;
             look.scatter = s.scatter;
             look.strength = s.strength;
@@ -172,6 +213,7 @@ u32 material_index(const world::Material& m, SceneFrame& out, bool textured = fa
             look.transmission = s.transmission;
             look.detail_tiling = s.detail_tiling;
             look.detail_normal = out.textures != nullptr ? out.textures->id(detail) : render::k_no_texture;
+            look.wrinkles = (key.bits[19] >> 8) != 0u ? (key.bits[19] >> 8) - 1u : render::k_no_skin_wrinkles;
             r.skin_look = static_cast<u32>(out.skin_looks.size());
             out.skin_looks.push_back(look);
             out.skin_detail.push_back(detail);
@@ -356,7 +398,7 @@ void emit(world::Shape shape, const std::string& mesh_path, const world::Transfo
           const world::DecalSettings& d, const render::Renderer& renderer, const MeshLibrary& meshes,
           SceneFrame& out, SceneFrame::Cell& cell, render::MeshId own = render::k_no_mesh, bool moves = false,
           const std::vector<render::MeshId>* own_parts = nullptr,
-          const std::vector<world::PartLook>* looks = nullptr) {
+          const std::vector<world::PartLook>* looks = nullptr, world::EntityId entity = 0) {
     if (shape == world::Shape::decal) {
         render::Decal decal;
         decal.position = t.position;
@@ -403,10 +445,18 @@ void emit(world::Shape shape, const std::string& mesh_path, const world::Transfo
         const usize parts = file->parts.size();
         const bool posed = own != render::k_no_mesh && own_parts != nullptr && own_parts->size() + 1 == parts;
         static const world::Material plain;
+        // An animated face: the part its wrinkles are on takes the entity's slot for them.
+        const FaceWrinkles* wrinkles = posed && entity != 0 && file->skinned != nullptr ? file->skinned->wrinkles.get() : nullptr;
         for (usize p = 0; p < parts; ++p) {
             const MeshLibrary::Part& part = file->parts[p];
             i.mesh = !posed ? part.id : p == 0 ? own : (*own_parts)[p - 1];
             if (i.mesh == render::k_no_mesh) continue;
+            // (Its slot taken only for a look that will name it: skin, on a mesh with uvs.)
+            const auto face_of = [&](const world::Material& used) {
+                return wrinkles != nullptr && part.name == wrinkles->part && file->has_uvs && used.skin.has_value()
+                           ? face_slot(out, entity, file->skinned->wrinkles)
+                           : k_no_face;
+            };
             // The others keep what files do not say (how it sways, its sides and cut-out) from
             // the entity, so the whole thing moves as one.
             // A part the entity names (`looks`) takes that look whole, but for how it bends.
@@ -417,17 +467,17 @@ void emit(world::Shape shape, const std::string& mesh_path, const world::Transfo
                 }
             }
             if (p == 0) {
-                i.material = material_index(m, out, file->has_uvs);
+                i.material = material_index(m, out, file->has_uvs, false, nullptr, nullptr, face_of(m));
             } else if (own_look != nullptr) {
-                i.material = material_index(*own_look, out, file->has_uvs, false, &m);
+                i.material = material_index(*own_look, out, file->has_uvs, false, &m, nullptr, face_of(*own_look));
             } else if (part.hidden) {
                 continue; // a clear shell: nothing is blended
             } else {
                 // (The entity's surface, but for what the file cuts out: Part::surface_on.)
                 world::Material surface;
                 const bool entitys = part.surface_on(m, surface);
-                i.material = material_index(part.material ? *part.material : plain, out, file->has_uvs, false, &m,
-                                            entitys ? &surface : nullptr);
+                const world::Material& used = part.material ? *part.material : plain;
+                i.material = material_index(used, out, file->has_uvs, false, &m, entitys ? &surface : nullptr, face_of(used));
             }
             cell.instances.push_back(i);
         }
@@ -671,7 +721,7 @@ bool rebuild(const world::Scene& scene, const render::Renderer& renderer, const 
                 if (c != out.cloth->end()) own = c->second;
             }
             emit(e->shape, e->mesh, at, e->material, e->decal, renderer, meshes, out, cell, own, moves, own_parts,
-                 e->parts.empty() ? nullptr : &e->parts);
+                 e->parts.empty() ? nullptr : &e->parts, id);
             emit_lamp(e->lamp, at, cell, lamp_shadow_id(e->lamp, id, 0), e->shape != world::Shape::cloth);
             if (mirror_shape(e->shape)) emit_mirror(e->mirror, at, cell);
             slot();
@@ -969,6 +1019,8 @@ void start_over(const world::Scene& scene, const TerrainMeshes* terrain, const F
     out.skin_detail.clear();
     out.skin_key.clear();
     out.skin_refused = false;
+    out.faces.clear();
+    out.skin_wrinkles.clear();
     out.eye_looks.clear();
     out.eye_key.clear();
     out.eye_refused = false;
@@ -1274,6 +1326,31 @@ std::vector<std::string> changed_kits(const std::vector<world::Kit>& before, con
 
 } // namespace
 
+void pose_faces(SceneFrame& out, const world::Scene& scene,
+                const std::function<FacePose(world::EntityId, const FaceWrinkles&)>& pose_of) {
+    out.skin_wrinkles.assign(out.faces.size(), render::SkinWrinkles{});
+    for (usize i = 0; i < out.faces.size(); ++i) {
+        SceneFrame::Face& face = out.faces[i];
+        if (face.entity == 0 || face.wrinkles == nullptr) continue;
+        // (Gone, or drawn from its file's mesh again: nothing drawn names its slot any more.)
+        const FacePose pose = scene.find(face.entity) != nullptr ? pose_of(face.entity, *face.wrinkles) : FacePose{};
+        if (pose.weights == nullptr) {
+            face = {};
+            continue;
+        }
+        wrinkle_grid(*face.wrinkles, *pose.weights, face.shown, face.grid, pose.scale);
+        render::SkinWrinkles& r = out.skin_wrinkles[i];
+        if (out.textures != nullptr) {
+            for (u32 set = 0; set < render::k_wrinkle_sets; ++set) {
+                r.normal[set] = out.textures->id(face.maps[set]);
+                r.roughness[set] = out.textures->id(face.maps[3 + set]);
+                r.base_color[set] = out.textures->id(face.maps[6 + set]);
+            }
+        }
+        r.weights = face.grid;
+    }
+}
+
 usize SceneFrame::MaterialHash::operator()(const MaterialKey& k) const {
     u64 h = 1469598103934665603ull;
     for (const u32 b : k.bits) {
@@ -1578,6 +1655,12 @@ void scene_frame(world::Scene& scene, const render::Renderer& renderer, const Me
             const u32 look = out.material_kind[i].skin_look;
             if (look < out.skin_detail.size() && out.skin_detail[look] != TextureLibrary::k_no_ref) {
                 used.push_back(out.skin_detail[look]);
+            }
+        }
+        for (const SceneFrame::Face& face : out.faces) {
+            if (face.entity == 0) continue;
+            for (const u32 ref : face.maps) {
+                if (ref != TextureLibrary::k_no_ref) used.push_back(ref);
             }
         }
         for (const std::array<u32, 4>& refs : out.terrain_layer_textures) {

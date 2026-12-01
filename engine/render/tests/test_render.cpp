@@ -4634,6 +4634,68 @@ GIANT_TEST("render: d3d12 materials sample colour, normal and occlusion textures
     GIANT_CHECK(skin_toward * 100 > skin_flat * 105);
     GIANT_CHECK(skin_away * 2 < skin_flat);
     GIANT_CHECK(std::abs(skin_srgb - skin_flat) <= 2);
+    looks[0].detail_normal = k_no_texture;
+
+    // A face's expression wrinkles: a set's normal map bends the skin by the set's weight in
+    // the grid over the uvs (none at 0, half way at 128), and its colour map shows where the
+    // grid says: the grid's columns run along u as the maps' texels do.
+    {
+        const TextureId crease = renderer->add_texture(material_desc(4, 4, rhi::Format::bc5_unorm), bc5(217, 128));
+        GIANT_CHECK(crease != k_no_texture);
+        std::vector<u32> grid(usize{k_wrinkle_grid} * k_wrinkle_grid, 0u);
+        std::vector<SkinWrinkles> faces(1);
+        faces[0].normal[0] = crease;
+        faces[0].base_color[1] = colour;
+        faces[0].weights = grid;
+        frame.skin_wrinkles = faces;
+        looks[0].wrinkles = 0;
+        const int at_rest = centre(skin, sun_right, 3.0f, 0.02f);
+        // (At rest no set shows: its maps are not asked for.)
+        GIANT_CHECK(renderer->texture_residency(crease)->wanted_mip == TextureResidency::k_not_seen);
+        std::fill(grid.begin(), grid.end(), 255u);
+        const int creased = centre(skin, sun_right, 3.0f, 0.02f);
+        GIANT_CHECK(renderer->texture_residency(crease)->wanted_mip == 0);
+        std::fill(grid.begin(), grid.end(), 128u);
+        const int half_creased = centre(skin, sun_right, 3.0f, 0.02f);
+        std::printf("    wrinkles: at rest %d (plain skin %d), creased %d, half %d\n", at_rest, skin_flat, creased,
+                    half_creased);
+        GIANT_CHECK(std::abs(at_rest - skin_flat) <= 2);
+        GIANT_CHECK(creased * 100 > at_rest * 105);
+        GIANT_CHECK(half_creased > at_rest + 1 && half_creased < creased - 1);
+        // The second set's colour over the left half of the uvs only (red there in the map).
+        for (u32 y = 0; y < k_wrinkle_grid; ++y) {
+            for (u32 x = 0; x < k_wrinkle_grid; ++x) grid[usize{y} * k_wrinkle_grid + x] = x < k_wrinkle_grid / 2 ? 255u << 8 : 0u;
+        }
+        const auto flushed = draw(skin, 2.0, head_on, 3.0f, 0.02f);
+        const auto flushed_left = pixel(flushed, k_w / 2 - quarter, k_h / 2);
+        const auto flushed_right = pixel(flushed, k_w / 2 + quarter, k_h / 2);
+        std::printf("    wrinkles' colour: left %d %d %d, right %d %d %d\n", flushed_left[0], flushed_left[1],
+                    flushed_left[2], flushed_right[0], flushed_right[1], flushed_right[2]);
+        GIANT_CHECK(flushed_left[0] > flushed_left[1] * 2 && flushed_left[0] > flushed_left[2] * 2);
+        GIANT_CHECK(std::abs(flushed_right[0] - flushed_right[2]) <= 12);
+        // The third set's (the top byte of the three) over the low-v half only: rows run along v.
+        faces[0].base_color[1] = k_no_texture;
+        faces[0].base_color[2] = colour;
+        for (u32 y = 0; y < k_wrinkle_grid; ++y) {
+            for (u32 x = 0; x < k_wrinkle_grid; ++x) grid[usize{y} * k_wrinkle_grid + x] = y < k_wrinkle_grid / 2 ? 255u << 16 : 0u;
+        }
+        const auto rows = draw(skin, 2.0, head_on, 3.0f, 0.02f);
+        const auto rows_up = pixel(rows, k_w / 2 - quarter, k_h / 2 - quarter);
+        const auto rows_down = pixel(rows, k_w / 2 - quarter, k_h / 2 + quarter);
+        std::printf("    wrinkles' rows: up %d %d %d, down %d %d %d\n", rows_up[0], rows_up[1], rows_up[2], rows_down[0],
+                    rows_down[1], rows_down[2]);
+        const bool up_red = rows_up[0] > rows_up[1] * 2 && rows_up[0] > rows_up[2] * 2;
+        const bool down_red = rows_down[0] > rows_down[1] * 2 && rows_down[0] > rows_down[2] * 2;
+        GIANT_CHECK(up_red != down_red);
+        GIANT_CHECK(std::abs(up_red ? rows_down[0] - rows_down[2] : rows_up[0] - rows_up[2]) <= 12);
+        // A grid of another size, or a face past the list: no wrinkles, and nothing read out of range.
+        faces[0].weights = std::span<const u32>(grid).first(16);
+        GIANT_CHECK(std::abs(centre(skin, sun_right, 3.0f, 0.02f) - skin_flat) <= 2);
+        looks[0].wrinkles = 7;
+        GIANT_CHECK(std::abs(centre(skin, sun_right, 3.0f, 0.02f) - skin_flat) <= 2);
+        looks[0].wrinkles = k_no_skin_wrinkles;
+        frame.skin_wrinkles = {};
+    }
     frame.skin_looks = {};
 
     // Occlusion dims the ambient light, never the sun's.

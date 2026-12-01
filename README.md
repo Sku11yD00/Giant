@@ -154,11 +154,18 @@ Milestone **N2, voxel world and GI** (done in code; gate: a 20 km view that stay
   blend shapes with their animation, and the colour and normal maps beside
   the file. For characters from Reallusion Character Creator, Mixamo,
   Maya, 3ds Max and Blender (`import_mesh`, or `mesh` on an entity).
-- Character Creator characters (built; tried on one real export,
-  without its textures folder): an FBX exported from Reallusion Character Creator with its JSON
+- Character Creator characters (built; tried on one real export with
+  its textures): an FBX exported from Reallusion Character Creator with its JSON
   beside it comes in with skin, eyes, teeth, tongue, hair and lashes set
   to the engine's own looks, and the roughness, metalness, occlusion and
   opacity images the JSON names (`editor/src/cc_character.h`).
+- Expression wrinkles (built; tried on one real export, not yet seen
+  drawn on a GPU here): a Character Creator face's three sets of wrinkle
+  maps come in with it, and its skin creases where its blend shapes
+  squeeze it: brows raised, a squint, a smile. Nothing to set up; it
+  follows whatever moves the face (clips, `set_morphs`). Where each
+  crease shows is worked out from the mesh, as the export does not
+  carry Reallusion's own region masks (`editor/src/face_wrinkles.h`).
 - See-through glass (done): windows, bottles, visors and ice are seen
   through, tinted by their colour, bending what is behind them, frosted
   when rough, with highlights and reflections of their own. Drawn in one

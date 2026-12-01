@@ -216,6 +216,10 @@ Json mesh_json(const MeshLibrary::Mesh& m) {
               {"materials", m.file_materials},
               {"warnings", m.warnings}};
     if (!m.character_creator.empty()) j["character_creator"] = m.character_creator;
+    if (m.skinned != nullptr && m.skinned->wrinkles != nullptr) {
+        // A face's expression wrinkles: the part they are on, and how many rules (crease families) came in.
+        j["wrinkles"] = {{"part", m.skinned->wrinkles->part}, {"rules", m.skinned->wrinkles->rules.size()}};
+    }
     if (!m.parts.empty()) {
         Json parts = Json::array();
         for (const MeshLibrary::Part& part : m.parts) {

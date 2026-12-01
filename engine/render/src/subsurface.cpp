@@ -59,6 +59,7 @@ gpu::SkinLook to_gpu(const SkinLook& look, u32 detail) {
     out.transmission = finite_in(look.transmission, 0.0f, 1.0f, 1.0f);
     out.detail_normal = detail;
     out.detail_tiling = finite_in(look.detail_tiling, 1.0f, 256.0f, 16.0f);
+    out.wrinkles = 0xFFFFFFFFu; // (the renderer places them)
     return out;
 }
 

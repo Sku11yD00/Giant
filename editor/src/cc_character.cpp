@@ -91,6 +91,52 @@ CcMaterial read_material(const Json& m) {
             }
         }
     }
+    if (const Json* wrinkle = member(m, "Wrinkle")) {
+        CcWrinkles w;
+        bool mapped = false;
+        if (const Json* textures = member(*wrinkle, "Textures")) {
+            for (u32 set = 0; set < 3; ++set) {
+                const std::string n = std::to_string(set + 1);
+                w.normal[set] = inside(member(*textures, ("Normal_" + n).c_str()));
+                w.roughness[set] = inside(member(*textures, ("Roughness_" + n).c_str()));
+                w.base_color[set] = inside(member(*textures, ("Diffuse_" + n).c_str()));
+                mapped = mapped || !w.normal[set].empty() || !w.roughness[set].empty() || !w.base_color[set].empty();
+            }
+        }
+        double overall = 1.0;
+        if (const Json* all = member(*wrinkle, "WrinkleOverallWeight"); all != nullptr && all->is_number()) {
+            overall = all->get<double>();
+        }
+        const Json* weights = member(*wrinkle, "WrinkleRuleWeights");
+        if (const Json* rules = member(*wrinkle, "WrinkleRules"); rules != nullptr && rules->is_array() && std::isfinite(overall)) {
+            for (usize r = 0; r < rules->size() && w.rules.size() < 96; ++r) {
+                const Json& named = (*rules)[r];
+                if (!named.is_string()) continue;
+                CcWrinkles::Rule rule;
+                rule.name = named.get<std::string>();
+                if (rule.name.size() > 128) continue;
+                // "head_wm1_normal_head_wm13_lips_DL": the first "wm" says the set, what follows the last the crease.
+                const usize first = rule.name.find("_wm");
+                const usize last = rule.name.rfind("_wm");
+                if (first == std::string::npos || first + 4 >= rule.name.size()) continue;
+                const char digit = rule.name[first + 3];
+                if (digit < '1' || digit > '3' || rule.name[first + 4] != '_') continue; // ("wm13": no one set)
+                rule.set = static_cast<u8>(digit - '1');
+                usize at = last + 3;
+                while (at < rule.name.size() && rule.name[at] >= '0' && rule.name[at] <= '9') ++at;
+                if (at >= rule.name.size() || rule.name[at] != '_') continue;
+                rule.crease = rule.name.substr(at + 1);
+                double weight = 1.0;
+                if (weights != nullptr && weights->is_array() && r < weights->size() && (*weights)[r].is_number()) {
+                    weight = (*weights)[r].get<double>();
+                }
+                if (!std::isfinite(weight)) continue;
+                rule.weight = static_cast<float>(std::clamp(weight * overall, 0.0, 1.0));
+                w.rules.push_back(std::move(rule));
+            }
+        }
+        if (mapped && !w.rules.empty()) out.wrinkles = std::move(w);
+    }
     if (const Json* scatter = member(m, "Subsurface Scatter")) {
         if (const Json* radius = member(*scatter, "Radius"); radius != nullptr && radius->is_number()) {
             const double value = radius->get<double>();
@@ -101,6 +147,56 @@ CcMaterial read_material(const Json& m) {
 }
 
 } // namespace
+
+std::vector<std::string> cc_crease_shapes(std::string_view crease) {
+    // A crease's side is its last word: L or R, or a lip's quarter (DL, DR, UL, UR).
+    std::string stem(crease);
+    std::string side;
+    if (const usize under = stem.rfind('_'); under != std::string::npos) {
+        const std::string tail = stem.substr(under + 1);
+        if (tail == "L" || tail == "R" || tail == "DL" || tail == "DR" || tail == "UL" || tail == "UR") {
+            side = tail;
+            stem.erase(under);
+        }
+    }
+    // The shapes of Character Creator's extended face by the crease they fold, `*` the side.
+    struct Entry {
+        std::string_view stem;
+        bool sided;
+        std::string_view shapes[2];
+    };
+    static const Entry k_table[] = {
+        {"blink", true, {"Eye_Blink_*", ""}},
+        {"squintInner", true, {"Eye_Squint_Inner_*", ""}},
+        {"browRaiseInner", true, {"Brow_Raise_In_*", ""}},
+        {"browRaiseOuter", true, {"Brow_Raise_Outer_*", ""}},
+        {"browsDown", true, {"Brow_Down_*", ""}},
+        {"browsLateral", true, {"Brow_Lateral_*", ""}},
+        {"noseWrinkler", true, {"Nose_Wrinkle_*", "Nose_Wrinkle_Upper_*"}},
+        {"noseCrease", true, {"Nose_Nasolabial_Deepen_*", ""}},
+        {"cheekRaiseInner", true, {"Eye_Cheek_Raise_*", ""}},
+        {"cheekRaiseOuter", true, {"Eye_Cheek_Raise_*", ""}},
+        {"cheekRaiseUpper", true, {"Eye_Cheek_Raise_*", ""}},
+        {"smile", true, {"Mouth_Corner_Up_*", "Mouth_Corner_Pull_*"}},
+        {"mouthStretch", true, {"Mouth_Stretch_*", ""}},
+        {"neckStretch", true, {"Neck_Stretch_*", ""}},
+        {"chinRaise", true, {"Jaw_Chin_Raise_D*", "Jaw_Chin_Raise_U*"}},
+        {"purse", true, {"Mouth_Lips_Purse_*", ""}},
+        {"lips", true, {"Mouth_Lips_Tighten_*", "Mouth_Mouth_Press_*"}},
+        {"jawOpen", false, {"Jaw_Open", ""}},
+    };
+    std::vector<std::string> out;
+    for (const Entry& e : k_table) {
+        if (e.stem != stem || e.sided == side.empty()) continue;
+        for (const std::string_view shape : e.shapes) {
+            if (shape.empty()) continue;
+            std::string name(shape);
+            if (const usize star = name.find('*'); star != std::string::npos) name.replace(star, 1, side);
+            out.push_back(std::move(name));
+        }
+    }
+    return out;
+}
 
 double CcMaterial::number(std::string_view name, double otherwise) const {
     const auto at = numbers.find(name);
@@ -177,6 +273,13 @@ std::vector<std::string> cc_image_names(const CcCharacter& character) {
     for (const auto& [name, m] : character.materials) {
         for (const std::string* image : {&m.base_color, &m.normal, &m.roughness, &m.metallic, &m.occlusion, &m.opacity, &m.micro_normal}) {
             if (!image->empty() && std::find(names.begin(), names.end(), *image) == names.end()) names.push_back(*image);
+        }
+        if (m.wrinkles) {
+            for (u32 set = 0; set < 3; ++set) {
+                for (const std::string* image : {&m.wrinkles->normal[set], &m.wrinkles->roughness[set], &m.wrinkles->base_color[set]}) {
+                    if (!image->empty() && std::find(names.begin(), names.end(), *image) == names.end()) names.push_back(*image);
+                }
+            }
         }
     }
     return names;

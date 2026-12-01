@@ -784,7 +784,7 @@ Shaded lit_output(float3 color) {
     return o;
 }
 
-static const uint k_skin_look_bytes = 32; // gpu::SkinLook
+static const uint k_skin_look_bytes = 48; // gpu::SkinLook
 static const float k_skin_reach_mm = 8.1664; // src/subsurface.h's skin_profile_reach_mm: the look's scatter
 
 // Skin's look for a material's flags (the CPU keeps the index in range of
@@ -819,6 +819,88 @@ float3 skin_detail(Extras e, Hit s, float3 n) {
     const float3 t = safe_normalize(s.tangent.xyz - n * dot(n, s.tangent.xyz), float3(1.0, 0.0, 0.0));
     const float3 b = cross(n, t) * s.tangent.w;
     return safe_normalize(t * xy.x + b * xy.y + n * z, n);
+}
+
+// A face's expression wrinkles (gpu::SkinWrinkles and its grid, after the
+// looks in their buffer): where they are for a material's flags
+// (0xFFFFFFFF: none), and how much of each of the three sets shows at `uv`
+// (the grid's texels, smoothed between).
+static const uint k_wrinkle_grid = 64; // render::k_wrinkle_grid
+static const uint k_wrinkle_head = 48; // gpu::SkinWrinkles, before its grid
+uint skin_wrinkles_at(Extras e, uint flags) {
+    const uint at = skin_look_at(e, flags);
+    if (at == 0xFFFFFFFFu) {
+        return 0xFFFFFFFFu;
+    }
+    const uint w = read_buffer(e.skin_looks).Load(at + 32);
+    return w == 0xFFFFFFFFu ? w : e.skin_looks_offset + w;
+}
+float3 wrinkle_texel(ByteAddressBuffer b, uint at, uint2 i) {
+    const uint v = b.Load(at + k_wrinkle_head + (i.y * k_wrinkle_grid + i.x) * 4u);
+    return float3(float(v & 255u), float((v >> 8) & 255u), float((v >> 16) & 255u)) / 255.0;
+}
+float3 wrinkle_weights(Extras e, uint at, float2 uv) {
+    ByteAddressBuffer b = read_buffer(e.skin_looks);
+    const float last = float(k_wrinkle_grid) - 1.0;
+    const float2 p = clamp(uv * float(k_wrinkle_grid) - 0.5, float2(0.0, 0.0), float2(last, last));
+    const uint2 i = uint2(p);
+    const uint2 j = min(i + 1u, uint2(k_wrinkle_grid - 1u, k_wrinkle_grid - 1u));
+    const float2 t = p - float2(i);
+    return lerp(lerp(wrinkle_texel(b, at, i), wrinkle_texel(b, at, uint2(j.x, i.y)), t.x),
+                lerp(wrinkle_texel(b, at, uint2(i.x, j.y)), wrinkle_texel(b, at, j), t.x), t.y);
+}
+
+// The shading normal `n` (the material's own map's) turned toward each
+// wrinkle set's normal map by how much of the set shows here: the set's
+// map is the whole face's, in the surface's own tangent frame.
+float3 skin_wrinkle_normal(Extras e, Hit s, float3 n) {
+    const uint at = skin_wrinkles_at(e, s.flags);
+    if (at == 0xFFFFFFFFu) {
+        return n;
+    }
+    const float3 w = wrinkle_weights(e, at, s.uv);
+    if (max(w.x, max(w.y, w.z)) < 0.002) {
+        return n;
+    }
+    const uint3 maps = read_buffer(e.skin_looks).Load3(at);
+    const float3 t = safe_normalize(s.tangent.xyz - s.n * dot(s.n, s.tangent.xyz), float3(1.0, 0.0, 0.0));
+    const float3 b = cross(s.n, t) * s.tangent.w;
+    for (uint set = 0u; set < 3u; ++set) {
+        if (w[set] < 0.002 || maps[set] == k_no_texture) {
+            continue;
+        }
+        const float2 xy = material_sample(maps[set], s).rg * 2.0 - 1.0;
+        const float z = sqrt(saturate(1.0 - dot(xy, xy)));
+        n = safe_normalize(lerp(n, t * xy.x + b * xy.y + s.n * z, w[set]), n);
+    }
+    return n;
+}
+
+// The skin's colour and roughness toward each wrinkle set's maps the same
+// way (`plain`: the material's own values, which its maps multiply).
+void skin_wrinkle_colors(Extras e, Hit s, float4 plain, inout float3 base, inout float rough) {
+    const uint at = skin_wrinkles_at(e, s.flags);
+    if (at == 0xFFFFFFFFu) {
+        return;
+    }
+    const float3 w = wrinkle_weights(e, at, s.uv);
+    if (max(w.x, max(w.y, w.z)) < 0.002) {
+        return;
+    }
+    ByteAddressBuffer b = read_buffer(e.skin_looks);
+    const uint3 roughs = b.Load3(at + 12);
+    const uint3 colors = b.Load3(at + 24);
+    for (uint set = 0u; set < 3u; ++set) {
+        if (w[set] < 0.002) {
+            continue;
+        }
+        if (colors[set] != k_no_texture) {
+            base = lerp(base, plain.rgb * material_sample(colors[set], s).rgb, w[set]); // an sRGB view: linear here
+        }
+        if (roughs[set] != k_no_texture) {
+            rough = lerp(rough, plain.a * material_sample(roughs[set], s).r, w[set]);
+        }
+    }
 }
 
 // How much of each channel passes through `mm` millimetres of skin
@@ -1137,6 +1219,7 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
     const float3 from_eye = world - eye_of(f); // (the view's own eye: the origin but in a mirror's view)
     const Eye eye = eye_surface(extras, textured, safe_normalize(-from_eye, n), n);
     apply_textures(textured, base, rough, metal, occlusion);
+    skin_wrinkle_colors(extras, textured, base_roughness, base, rough);
     eye_colors(eye, base, rough, metal);
     variance += eye.variance;
     const uint material_flags = materials.Load(material_at + 48);
@@ -1459,7 +1542,7 @@ Shaded shade_pixel(float4 position, bool spread) {
     Hit s = no_hit();
     if (vis.x != 0u) {
         s = surface_at(f, position, vis);
-        s.shading_n = skin_detail(extras, s, bent_normal(s));
+        s.shading_n = skin_detail(extras, s, skin_wrinkle_normal(extras, s, bent_normal(s)));
     }
     // Every pixel of the quad reaches this, drawn or not. The shading
     // normal's change: a normal map's bumps widen the highlight too.
@@ -1514,7 +1597,7 @@ Shaded shade_pixel(float4 position, bool spread) {
             beside = false;
             if (v.x != 0u) {
                 h = surface_at(f, through, v);
-                h.shading_n = skin_detail(extras, h, bent_normal(h));
+                h.shading_n = skin_detail(extras, h, skin_wrinkle_normal(extras, h, bent_normal(h)));
                 beside = vis.x != 0u && abs(length(h.world) - own_far) <= max(0.25, 0.01 * own_far);
             }
             // (The own surface's change of normal stands in on the same instance.)

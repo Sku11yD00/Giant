@@ -2450,10 +2450,10 @@ What it is built on: the JSON's key names and shader names as the public
 Blender importer for these exports reads them (read for the format's
 facts; none of its code is here), and one real Character Creator 5
 export run through the import (26 materials: 20 parts, 99 joints, 489
-blend shapes, about 2 s), without its `textures` folder, so the maps
-kept there (roughness, occlusion, the skin's fine normal) and how it
-looks drawn are not yet checked; whether its normal maps are green-up
-(taken so) and the radius's unit are not checked either. An export
+blend shapes, about 3.5 s) with its `textures` folder: every image the
+JSON names is found. How it looks drawn is not yet checked here (no GPU);
+whether its normal maps are green-up (taken so) and the radius's unit
+are not checked either. An export
 copied without that folder says so once: the first three missing images
 are named and the rest counted. A face of this kind has near 500 blend
 shapes, so a mesh keeps up to 512 morph targets
@@ -2464,10 +2464,103 @@ map's "Strength", the materials' "Diffuse Color", the sclera's own image
 and brightness, the masks that vary roughness and scatter over the face,
 the cavity and specular masks, the teeth and tongue's gradient occlusion
 and masks, hair's root, ID and flow maps (the hair look's own strands
-stand in), the dye and tint numbers, and the expression wrinkle maps (their own
-piece).
+stand in), the dye and tint numbers. The expression wrinkle maps are
+"Expression wrinkles" below.
 Two meshes of one character that share a material's name draw alike (the
 JSON is read by material name).
+
+**Expression wrinkles** (`editor/src/face_wrinkles.h`,
+`render::SkinWrinkles`). A Character Creator head's JSON has a "Wrinkle"
+block: three sets of whole-face maps (a normal, a roughness and a colour
+map each: `Normal_1`..`3`, `Roughness_1`..`3`, `Diffuse_1`..`3`; the flow
+maps are not used), and a list of rules such as
+`head_wm1_normal_head_wm1_browRaiseInner_L`, each with a weight. A rule is
+one crease family: the first `wm` number is the set its creases are
+painted in, the tail the crease. Three things are needed to draw them,
+and the export gives one and a half:
+
+- *Which blend shapes bring a rule on.* Not in the export. A table of our
+  own (`cc_crease_shapes`) names them by Character Creator's extended
+  face profile: `browRaiseInner_L` is `Brow_Raise_In_L`, `smile_R` is
+  `Mouth_Corner_Up_R` and `Mouth_Corner_Pull_R`, and so on for the 18
+  creases a CC5 export lists. A rule whose shapes the file does not have
+  is left out with a warning (a character exported with another face
+  profile shows fewer creases, or none).
+- *Where on the face a rule shows.* Reallusion's region masks are not in
+  the export either, so a region is made from the mesh at import
+  (`strain_region`): skin creases where it is squeezed or stretched, so
+  for each vertex of the head the most any of its edges changes length
+  under the rule's shapes at full weight, scaled so the most strained
+  twentieth is full, taken by its root (creases reach past the tightest
+  spot: a raised brow lines the forehead above it), put on a 64 by 64
+  grid over the head's uvs and smoothed a texel. This is our stand-in,
+  not Reallusion's mask: a region can sit a little off where an artist
+  would paint it, and two rules of one set whose regions overlap can
+  show a little of each other's creases (the open jaw strains most of
+  the lower face). The grid knows nothing of uv islands either: a region
+  at an island's rim reaches a texel onto its neighbour. Rules of one set
+  that the same shapes bring on (the three cheek raises) are one rule,
+  the strongest: summed they would fill the set at a third of the
+  shape's travel. A head of over 400,000 triangles comes in without
+  wrinkles (a region is a pass over the head a shape).
+- *How much it shows now* (`wrinkle_grid`). Each frame a rule's value is
+  the largest weight of its shapes in the entity's pose (0 to 1) times
+  the rule's weight times the block's overall weight; a set's weight in
+  a texel is the sum of its rules' values times their regions, 255 at
+  most. The export's "ease strength" curve is not applied (the value is
+  linear in the shape's weight).
+
+The renderer knows nothing of rules: `FrameInput::skin_wrinkles` is, per
+face, nine textures and the grid (one `u32` a texel, a set a byte), and
+a skin look names its face (`SkinLook::wrinkles`). The grids ride in the
+skin looks' buffer the frame already uploads (16 KB a face, at most
+`k_max_skin_wrinkles` = 64 faces; later ones show none). A face whose
+whole grid is 0 (at rest, or small on screen) is not sent and its skin
+is shaded exactly as skin without: no cost at all. On a creased face a
+skin pixel reads the grid's four texels round its uv, twice (once for
+the normal, once for colour and roughness); where every set is under
+half a 255th that is all it costs.
+Elsewhere the shading normal turns toward each showing set's normal map,
+and the colour and roughness toward its maps, by the set's weight: one
+to three more texture reads a showing set (through the materials' own
+sampler: up to nine on a face with every set showing in one place,
+which a real face does not do, as a set is a few expressions). Nothing
+is kept between
+frames, so nothing smears, and each eye of a headset reads the same
+grid. A set whose weight is 0 over the whole grid is not asked of the
+texture streamer that frame: a face's nine maps are cooked and their
+coarse levels loaded when it takes its slot, and their fine levels
+stream in when a set first shows and go again some two seconds after
+it stops, so an expression after a pause sharpens over its first
+frames (no hitch: the coarse levels are always there). A showing set
+is asked for at its sharpest whatever the face's size; by the size on
+screen, as a material's own maps are, is left open.
+
+In the editor each entity drawn animated whose mesh has wrinkles takes a
+face slot when its cell is built (`SceneFrame::faces`); the head part's
+skin look carries the slot, so two characters of one file crease apart.
+The slot is given up when the entity stops being drawn animated or
+leaves the scene. There are 64: with more such characters animated at
+once the first 64 built have faces, wherever they stand, and another
+gets one when its cell is next made after a slot is free.
+`pose_faces` fills the grids once a frame from the animation's morph
+weights, and only writes a grid again when a rule's value (in 255ths)
+changed: a face holding still costs a compare of its rules, and one
+that moves sums only the showing rules, each over the box round its
+region (a few hundred texels). A face small on screen fades out
+(`face_wrinkle_scale`: all of it from a pose sphere of 140 pixels, none
+under 100, where creases are under a pixel): its grid is then 0, which
+costs the compare here and nothing in the renderer. What a far
+character still holds is its slot and its nine maps' coarse levels. An entity
+that is not animated (drawn from the file's shared mesh) has no face. A
+mesh drawn whole (one material, or more than 32) has none either.
+
+Tried on one real CC5 export: all 43 of its rules come in, as 39 (the
+cheek raises merged; 19, 12 and 8 a set) and their regions sit where the names say (brows, lids, nose,
+mouth corners, chin, neck). Not yet seen drawn on a GPU with a real
+face (the D3D12 test draws a flat patch); how close the creases sit to
+Character Creator's own viewport is for the first look in the editor to
+say.
 
 Cost. At import, one small JSON read. At run time the looks are the
 engine's existing skin, eye and hair passes and the separate images cook

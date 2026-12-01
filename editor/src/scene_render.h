@@ -11,6 +11,7 @@
 #include "giant/world/scene.h"
 
 #include <array>
+#include <functional>
 #include <map>
 #include <optional>
 #include <span>
@@ -71,7 +72,19 @@ struct SceneFrame {
     // (TextureLibrary ref, k_no_ref for none).
     std::vector<render::SkinLook> skin_looks;
     std::vector<u32> skin_detail;
-    std::vector<u32> skin_key; // each look's eight key words (MaterialKey bits 20 to 27)
+    std::vector<u32> skin_key; // each look's nine key words (MaterialKey bits 19 to 27)
+    // Faces with expression wrinkles (FaceWrinkles): an animated entity whose mesh has them
+    // takes a slot (at most render::k_max_skin_wrinkles; later ones show none), its head's
+    // skin look names it, and pose_faces fills its grid from the entity's pose each frame.
+    struct Face {
+        world::EntityId entity = 0; // 0: a free slot
+        std::shared_ptr<const FaceWrinkles> wrinkles;
+        std::array<u32, 9> maps{}; // TextureLibrary refs: the sets' normal, roughness and colour maps
+        std::vector<float> shown;  // each rule's value in the grid
+        std::vector<u32> grid;
+    };
+    std::vector<Face> faces;
+    std::vector<render::SkinWrinkles> skin_wrinkles; // the renderer's, one a face (pose_faces)
     // Eye materials' looks (render::Material::eye_look), shared and capped
     // the same way.
     std::vector<render::EyeLook> eye_looks;
@@ -307,6 +320,26 @@ struct SceneFrame {
 // marked moving for as long as it is one. With `figures`, those are drawn
 // too (render::Instance::moves: they come, go and are put elsewhere), in cells of their
 // own; without, none are.
+// Each face's wrinkles for this frame. `pose_of` says how an entity's face is now: its
+// morph weights and how much of its creases to show (face_wrinkle_scale of its size on
+// screen), or no weights when it is no longer drawn posed with the mesh those wrinkles are
+// of (its cell was made again without the face, so its slot is given up, as is that of an
+// entity that left `scene`). Once a frame, after the animation's step and the scene
+// frame, before the renderer takes it: SceneFrame::skin_wrinkles is what it reads.
+struct FacePose {
+    const std::vector<float>* weights = nullptr;
+    float scale = 1.0f;
+};
+// How much of a face's creases show by its animated entity's size on screen (its pose
+// sphere's radius in pixels): none under 100 (they are under a pixel, and a crowd's faces
+// are not worked out), all from 140, eased between so nothing pops.
+inline float face_wrinkle_scale(float pixels) {
+    const float t = (pixels - 100.0f) / 40.0f;
+    return t > 0.0f ? (t < 1.0f ? t * t * (3.0f - 2.0f * t) : 1.0f) : 0.0f; // (NaN: 0)
+}
+void pose_faces(SceneFrame& out, const world::Scene& scene,
+                const std::function<FacePose(world::EntityId, const FaceWrinkles&)>& pose_of);
+
 void scene_frame(world::Scene& scene, const render::Renderer& renderer, const MeshLibrary& meshes,
                  SceneFrame& out, TerrainMeshes* terrain = nullptr, FarGround* far = nullptr,
                  ScatterPlacer* scatter = nullptr,

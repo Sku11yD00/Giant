@@ -9,6 +9,7 @@
 #include "../src/scene_render.h"
 
 #include "giant_test.h"
+#include "cc_face_test_files.h"
 #include "fbx_test_files.h"
 #include "gltf_test_files.h"
 
@@ -19,6 +20,7 @@
 #include "giant/world/scene.h"
 
 #include <cmath>
+#include <limits>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
@@ -1744,4 +1746,130 @@ GIANT_TEST("mesh parts: an entity gives a part a look of its own, by name; the r
     GIANT_CHECK(drawn_whole == 1);
     GIANT_CHECK(f.run("set_entity", {{"id", arm}, {"mesh", f.arm}}).ok);
     GIANT_CHECK(second().base_color == Vec3(0.0f, 0.0f, 1.0f));
+}
+
+GIANT_TEST("expression wrinkles: an animated Character Creator face takes a slot, and creases as its shapes move it") {
+    Fixture f(true);
+    if (f.renderer == nullptr) return;
+    const std::filesystem::path dir = std::filesystem::temp_directory_path() / "giant_face_editor";
+    std::error_code ec;
+    std::filesystem::remove_all(dir, ec);
+    std::filesystem::create_directories(dir / "textures");
+    { std::ofstream(dir / "Hero.fbx", std::ios::binary) << testing::face_fbx(); }
+    { std::ofstream(dir / "Hero.json", std::ios::binary) << testing::k_face_json; }
+    for (const char* file : {"wr_c1.png", "wr_n1.png", "wr_r1.png"}) std::ofstream(dir / "textures" / file, std::ios::binary) << "png";
+    f.arm = (dir / "Hero.fbx").generic_string();
+    const world::EntityId hero = f.add_arm();
+    const MeshLibrary::Mesh* mesh = f.meshes->find(f.arm);
+    GIANT_CHECK(mesh != nullptr && mesh->skinned != nullptr && mesh->skinned->wrinkles != nullptr);
+    if (mesh == nullptr || mesh->skinned == nullptr || mesh->skinned->wrinkles == nullptr) return;
+    // (As main, but for the size on screen, which is `scale` here.)
+    float scale = 1.0f;
+    const auto pose = [&] {
+        pose_faces(f.frame, f.state.scene, [&](world::EntityId id, const FaceWrinkles& face) {
+            FacePose out;
+            const AnimationState::Animated* a = f.animation->find(id);
+            if (a != nullptr && a->drawn && a->skinned != nullptr && a->skinned->wrinkles.get() == &face) {
+                out.weights = &a->morphs;
+                out.scale = scale;
+            }
+            return out;
+        });
+    };
+    // Standing still (its file's own mesh drawn): no face, and no skin look that names one.
+    f.frame_step(0.0);
+    pose();
+    GIANT_CHECK(f.frame.faces.empty() && f.frame.skin_wrinkles.empty());
+    for (const render::SkinLook& look : f.frame.skin_looks) GIANT_CHECK(look.wrinkles == render::k_no_skin_wrinkles);
+
+    // Animated: the head's look names the face's slot, the body's none.
+    GIANT_CHECK(f.run("set_animation", {{"id", hero}, {"clip", "Wave"}}).ok);
+    for (int i = 0; i < 8 && !f.get(hero)["drawn"].get<bool>(); ++i) f.frame_step(1.0 / 60.0);
+    f.frame_step(1.0 / 60.0);
+    GIANT_CHECK(f.get(hero)["drawn"].get<bool>() && f.frame.faces.size() == 1);
+    if (f.frame.faces.size() != 1) return;
+    GIANT_CHECK(f.frame.faces[0].entity == hero && f.frame.faces[0].wrinkles == mesh->skinned->wrinkles);
+    u32 with = 0, without = 0;
+    for (const render::Instance& i : f.frame.instances) {
+        if (i.mesh == render::k_no_mesh) continue;
+        const u32 look = f.frame.materials[i.material].skin_look;
+        GIANT_CHECK(look < f.frame.skin_looks.size());
+        if (look >= f.frame.skin_looks.size()) continue;
+        (f.frame.skin_looks[look].wrinkles == 0 ? with : without) += 1;
+        GIANT_CHECK(f.frame.skin_looks[look].wrinkles == 0 || f.frame.skin_looks[look].wrinkles == render::k_no_skin_wrinkles);
+    }
+    GIANT_CHECK(with == 1 && without == 1);
+
+    // At rest its grid is empty; with the brow raised, set 1's weights are there, by the rule's weight (a quarter).
+    const auto most = [&](u32 shift) {
+        u32 out = 0;
+        if (f.frame.skin_wrinkles.empty()) return out;
+        for (const u32 texel : f.frame.skin_wrinkles[0].weights) out = std::max(out, (texel >> shift) & 0xFFu);
+        return out;
+    };
+    pose();
+    GIANT_CHECK(f.frame.skin_wrinkles.size() == 1 && f.frame.skin_wrinkles[0].weights.size() == usize{render::k_wrinkle_grid} * render::k_wrinkle_grid);
+    GIANT_CHECK(most(0) == 0 && most(8) == 0 && most(16) == 0);
+    GIANT_CHECK(f.run("set_morphs", {{"id", hero}, {"weights", {{"Brow_Raise_In_L", 1.0}}}}).ok);
+    f.frame_step(1.0 / 60.0);
+    pose();
+    GIANT_CHECK(most(0) > 32 && most(0) <= 64 && most(8) == 0 && most(16) == 0 && most(24) == 0);
+    GIANT_CHECK(f.run("set_morphs", {{"id", hero}, {"weights", {{"Brow_Raise_In_L", 0.5}}}}).ok);
+    f.frame_step(1.0 / 60.0);
+    const u32 full = most(0);
+    pose();
+    GIANT_CHECK(most(0) > 16 && most(0) < full);
+    // Small on screen its creases fade out (and its slot stays its own); none under 100 pixels, all from 140.
+    const u32 half = most(0);
+    scale = 0.5f;
+    pose();
+    GIANT_CHECK(most(0) > 4 && most(0) < half && f.frame.faces[0].entity == hero);
+    scale = 0.0f;
+    pose();
+    GIANT_CHECK(most(0) == 0 && f.frame.faces[0].entity == hero);
+    scale = 1.0f;
+    GIANT_CHECK(face_wrinkle_scale(0.0f) == 0.0f && face_wrinkle_scale(100.0f) == 0.0f && face_wrinkle_scale(140.0f) == 1.0f &&
+                face_wrinkle_scale(4000.0f) == 1.0f && face_wrinkle_scale(120.0f) == 0.5f &&
+                face_wrinkle_scale(std::numeric_limits<float>::quiet_NaN()) == 0.0f);
+
+    // A second of them has a slot of its own; gone, the first's is free again for the next.
+    const world::EntityId other = f.add_arm(3.0);
+    GIANT_CHECK(f.run("set_animation", {{"id", other}, {"clip", "Wave"}}).ok);
+    for (int i = 0; i < 8 && !f.get(other)["drawn"].get<bool>(); ++i) f.frame_step(1.0 / 60.0);
+    f.frame_step(1.0 / 60.0);
+    pose();
+    GIANT_CHECK(f.frame.faces.size() == 2 && f.frame.faces[1].entity == other && f.frame.skin_wrinkles.size() == 2);
+    if (f.frame.skin_wrinkles.size() != 2) return;
+    GIANT_CHECK(most(0) > 16 && f.frame.skin_wrinkles[1].weights.size() == f.frame.skin_wrinkles[0].weights.size());
+    GIANT_CHECK(std::all_of(f.frame.skin_wrinkles[1].weights.begin(), f.frame.skin_wrinkles[1].weights.end(), [](u32 v) { return v == 0; }));
+    GIANT_CHECK(f.run("delete_entities", {{"ids", {hero}}}).ok);
+    f.frame_step(1.0 / 60.0);
+    pose();
+    GIANT_CHECK(f.frame.faces.size() == 2 && f.frame.faces[0].entity == 0 && f.frame.skin_wrinkles[0].weights.empty() &&
+                f.frame.faces[1].entity == other);
+    const world::EntityId third = f.add_arm(6.0);
+    GIANT_CHECK(f.run("set_animation", {{"id", third}, {"clip", "Wave"}}).ok);
+    for (int i = 0; i < 8 && !f.get(third)["drawn"].get<bool>(); ++i) f.frame_step(1.0 / 60.0);
+    f.frame_step(1.0 / 60.0);
+    pose();
+    GIANT_CHECK(f.frame.faces.size() == 2 && f.frame.faces[0].entity == third && f.frame.faces[1].entity == other);
+
+    // One that stops being animated is drawn from the file's mesh again, plain: its slot is given
+    // up, and no look drawn names it.
+    GIANT_CHECK(f.run("set_animation", {{"id", other}, {"clip", ""}}).ok);
+    f.frame_step(1.0 / 60.0);
+    pose();
+    GIANT_CHECK(f.animation->find(other) == nullptr && f.frame.faces.size() == 2 && f.frame.faces[1].entity == 0 &&
+                f.frame.faces[0].entity == third);
+    u32 named = 0;
+    for (const render::Instance& i : f.frame.instances) {
+        if (i.mesh == render::k_no_mesh) continue;
+        const u32 look = f.frame.materials[i.material].skin_look;
+        if (look < f.frame.skin_looks.size() && f.frame.skin_looks[look].wrinkles != render::k_no_skin_wrinkles) {
+            ++named;
+            GIANT_CHECK(f.frame.skin_looks[look].wrinkles == 0);
+        }
+    }
+    GIANT_CHECK(named == 1);
+    std::filesystem::remove_all(dir, ec);
 }

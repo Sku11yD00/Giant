@@ -2,6 +2,7 @@
 
 #include "../src/material_maps.h"
 #include "../src/mesh_library.h"
+#include "cc_face_test_files.h"
 #include "fbx_test_files.h"
 #include "giant_test.h"
 
@@ -14,6 +15,8 @@
 
 using namespace giant;
 using namespace giant::editor;
+using giant::editor::testing::face_fbx;
+using giant::editor::testing::k_face_json;
 
 namespace {
 
@@ -386,4 +389,105 @@ GIANT_TEST("character creator: a character's parts: skin first, the eye's shells
         eyeball_eye = eyeball_eye || (p.name == "Std_Eye_L" && p.material && p.material->eye.has_value() && !p.material->eye->painted);
     }
     GIANT_CHECK(!has_cornea && eyeball_eye && again.mesh->parts.size() == 8);
+}
+
+GIANT_TEST("character creator: a head's wrinkle block: three sets of maps, and rules that name their set and crease") {
+    std::string error;
+    const std::optional<CcCharacter> cc = read_cc_character(k_face_json, error);
+    GIANT_CHECK(cc.has_value());
+    if (!cc) return;
+    const CcMaterial* body = cc->find("Std_Skin_Body");
+    const CcMaterial* head = cc->find("Std_Skin_Head");
+    GIANT_CHECK(body != nullptr && !body->wrinkles && head != nullptr && head->wrinkles.has_value());
+    if (head == nullptr || !head->wrinkles) return;
+    const CcWrinkles& w = *head->wrinkles;
+    GIANT_CHECK(w.base_color[0] == "textures/wr_c1.png" && w.normal[0] == "textures/wr_n1.png" && w.roughness[0] == "textures/wr_r1.png");
+    // (Paths out of the export's folder and what is no path are not followed.)
+    GIANT_CHECK(w.normal[1] == "textures/wr_n2.png" && w.roughness[1].empty() && w.normal[2].empty() && w.roughness[2].empty());
+    // A rule's first "wm" is its set, what follows its last the crease; its weight times the
+    // whole's, 0 to 1 (1 where none is given). Names that say neither are left out.
+    GIANT_CHECK(w.rules.size() == 5);
+    if (w.rules.size() != 5) return;
+    GIANT_CHECK(w.rules[0].set == 0 && w.rules[0].crease == "browRaiseInner_L" && w.rules[0].weight == 0.25f);
+    GIANT_CHECK(w.rules[1].set == 1 && w.rules[1].crease == "browsDown_R" && w.rules[1].weight == 0.5f);
+    GIANT_CHECK(w.rules[2].set == 2 && w.rules[2].crease == "lips_DL" && w.rules[2].weight == 1.0f);
+    GIANT_CHECK(w.rules[3].set == 0 && w.rules[3].crease == "lips_DL" && w.rules[3].weight == 0.5f);
+    GIANT_CHECK(w.rules[4].set == 1 && w.rules[4].crease == "jawOpen" && w.rules[4].weight == 0.5f);
+
+    // The blend shapes that bring a crease on, by the extended face's names; none for what is not known.
+    using Names = std::vector<std::string>;
+    GIANT_CHECK(cc_crease_shapes("browRaiseInner_L") == Names{"Brow_Raise_In_L"} && cc_crease_shapes("blink_R") == Names{"Eye_Blink_R"});
+    GIANT_CHECK((cc_crease_shapes("smile_R") == Names{"Mouth_Corner_Up_R", "Mouth_Corner_Pull_R"}));
+    GIANT_CHECK((cc_crease_shapes("chinRaise_L") == Names{"Jaw_Chin_Raise_DL", "Jaw_Chin_Raise_UL"}));
+    GIANT_CHECK(cc_crease_shapes("purse_UR") == Names{"Mouth_Lips_Purse_UR"} && cc_crease_shapes("jawOpen") == Names{"Jaw_Open"});
+    GIANT_CHECK(cc_crease_shapes("jawOpen_L").empty() && cc_crease_shapes("smile").empty() && cc_crease_shapes("").empty() &&
+                cc_crease_shapes("frown_L").empty() && cc_crease_shapes("_L").empty());
+
+    // A game's files take the wrinkle maps along.
+    const std::vector<std::string> images = cc_image_names(*cc);
+    for (const char* image : {"textures/wr_c1.png", "textures/wr_n1.png", "textures/wr_r1.png", "textures/wr_n2.png"}) {
+        GIANT_CHECK(std::find(images.begin(), images.end(), image) != images.end());
+    }
+    GIANT_CHECK(std::find(images.begin(), images.end(), "textures/wr_f1.png") == images.end()); // (flow maps are not used)
+
+    // No maps at all, or no rule that can be read: no wrinkles.
+    std::string text = k_face_json;
+    const auto cut = [&](const char* from, const char* to) {
+        const usize a = text.find(from);
+        const usize b = text.find(to, a);
+        if (a != std::string::npos && b != std::string::npos) text.erase(a, b - a);
+    };
+    cut("\"WrinkleRules\"", "\"WrinkleEaseStrength\"");
+    auto none = read_cc_character(text, error);
+    GIANT_CHECK(none.has_value() && none->find("Std_Skin_Head") != nullptr && !none->find("Std_Skin_Head")->wrinkles);
+    text = k_face_json;
+    cut("\"Diffuse_1\"", "\"Roughness_3\"");
+    none = read_cc_character(text, error);
+    GIANT_CHECK(none.has_value() && none->find("Std_Skin_Head") != nullptr && !none->find("Std_Skin_Head")->wrinkles);
+}
+
+GIANT_TEST("character creator: a face's wrinkles come in with the mesh: each rule its shapes and the region they strain") {
+    const Folder folder("giant_cc_face");
+    { std::ofstream(folder.dir / "Hero.fbx", std::ios::binary) << face_fbx(); }
+    { std::ofstream(folder.dir / "Hero.json", std::ios::binary) << k_face_json; }
+    for (const char* file : {"wr_c1.png", "wr_n1.png", "wr_r1.png"}) folder.put(file);
+    MeshLibrary meshes{nullptr};
+    const std::string path = (folder.dir / "Hero.fbx").generic_string();
+    const MeshLibrary::Loaded loaded = meshes.load(path);
+    GIANT_CHECK(loaded.mesh != nullptr && loaded.mesh->skinned != nullptr);
+    if (loaded.mesh == nullptr || loaded.mesh->skinned == nullptr) {
+        std::fprintf(stderr, "    %s\n", loaded.error.c_str());
+        return;
+    }
+    const MeshLibrary::Mesh& mesh = *loaded.mesh;
+    GIANT_CHECK(mesh.parts.size() == 2 && mesh.skinned->wrinkles != nullptr);
+    if (mesh.skinned->wrinkles == nullptr) {
+        for (const std::string& w : mesh.warnings) std::fprintf(stderr, "    %s\n", w.c_str());
+        return;
+    }
+    const FaceWrinkles& face = *mesh.skinned->wrinkles;
+    // Its maps: those in the folder (set 2's normal map is not there).
+    GIANT_CHECK(face.part == "Std_Skin_Head" && face.normal[0] == folder.at("wr_n1.png") && face.roughness[0] == folder.at("wr_r1.png") &&
+                face.base_color[0] == folder.at("wr_c1.png") && face.normal[1].empty() && face.normal[2].empty());
+    // Of its rules the one whose shape the file has, and strains the head: where that shape's vertex is on the uvs.
+    GIANT_CHECK(face.rules.size() == 1 && warned(mesh.warnings, "4 of the face's 5 wrinkle rules were left out"));
+    if (face.rules.size() != 1) return;
+    const FaceWrinkles::Rule& rule = face.rules[0];
+    const auto& morphs = mesh.skinned->clusters.morphs;
+    GIANT_CHECK(rule.name == "head_wm1_normal_head_wm1_browRaiseInner_L" && rule.set == 0 && rule.weight == 0.25f &&
+                rule.shapes.size() == 1 && rule.shapes[0] < morphs.size() && morphs[rule.shapes[0]].name == "Brow_Raise_In_L");
+    const usize n = FaceWrinkles::k_grid;
+    GIANT_CHECK(rule.region.size() == n * n);
+    if (rule.region.size() != n * n) return;
+    usize on_head = 0, on_body = 0;
+    for (usize y = 0; y < n; ++y) {
+        for (usize x = 0; x < n; ++x) (x >= n / 2 ? on_head : on_body) += rule.region[y * n + x] > 64 ? usize{1} : usize{0};
+    }
+    GIANT_CHECK(on_head > 16 && on_body == 0); // (the head's half of the uvs)
+
+    // Without the maps: said, and no wrinkles.
+    for (const char* file : {"wr_c1.png", "wr_n1.png", "wr_r1.png"}) std::filesystem::remove(folder.dir / "textures" / file);
+    const MeshLibrary::Loaded bare = meshes.reload(path);
+    GIANT_CHECK(bare.mesh != nullptr && bare.mesh->skinned != nullptr && bare.mesh->skinned->wrinkles == nullptr &&
+                warned(bare.mesh->warnings, "wrinkle maps are missing"));
 }
