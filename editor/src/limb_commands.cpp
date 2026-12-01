@@ -40,8 +40,8 @@ Json limbs_json(const LimbState& limbs) {
 void register_limb_commands(ai::CommandRegistry& registry, EditorState& state) {
     add(registry,
         {"set_limbs",
-         "A giant's limbs as bodies: while simulating, each visible skinned entity with `body` none whose "
-         "thickest bone capsule is `from_radius` metres or more as drawn (default 0.5: about three times a "
+         "A giant's limbs as bodies: while simulating, each visible skinned entity with `body` none (not the "
+         "default `fixed`) whose thickest bone capsule is `from_radius` metres or more as drawn (default 0.5: about three times a "
          "person's size and up) gets a kinematic capsule for each of its bone capsules `least_radius` thick "
          "or more (default 0.1), moved with its pose each frame: the player walks into her, climbs her, "
          "stands on her and is carried, things are pushed, rays and bullets meet her (the hit's entity is "
