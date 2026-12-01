@@ -9,6 +9,7 @@
 #include "../src/mesh_library.h"
 #include "../src/physics_state.h"
 #include "../src/play_state.h"
+#include "../src/pose_math.h"
 
 #include "giant_test.h"
 #include "gltf_test_files.h"
@@ -132,7 +133,7 @@ GIANT_TEST("limbs: a giant with no body of its own gets a body for each bone thi
     f.frames(0.2);
     const LimbState::Stats st = f.limbs.stats();
     GIANT_CHECK(st.giants == 1 && st.bodies >= 12 && st.bodies == f.limbs.bodies_of(id) && st.waiting == 0 && st.left_out == 0);
-    GIANT_CHECK(f.limbs.bodies_of(bodied) == 0); // (it has a body of its own)
+    GIANT_CHECK(f.limbs.bodies_of(bodied) == 0); // (its `body` is not none: left to whatever body that gives it)
     // A ray from above meets her head, hers by its user value and by owner().
     const auto head = f.under(0.0, 0.0, 100.0);
     GIANT_CHECK(head && head->point.y > 38.0 && head->point.y < 48.0);
@@ -141,9 +142,10 @@ GIANT_TEST("limbs: a giant with no body of its own gets a body for each bone thi
     ai::CommandResult shot = f.run("raycast", {{"origin", {0.0, 100.0, 0.0}}, {"direction", {0.0, -1.0, 0.0}}});
     GIANT_CHECK(shot.ok && shot.value["entity"] == id);
     GIANT_CHECK(head && f.physics.entity_of(head->body) == id && f.physics.surface_of(*head) == world::Surface::flesh);
-    // A crate beside where she will be put is not struck as she is put there (no sweep across).
-    const world::EntityId crate = f.run("create_entity", {{"shape", "cube"}, {"position", {15.0, 0.5, 20.0}}, {"body", "dynamic"}}).value["id"];
+    // A crate between where she stands and where she will be put is not struck as she is put there (no sweep across).
+    const world::EntityId crate = f.run("create_entity", {{"shape", "cube"}, {"position", {15.0, 0.5, 0.0}}, {"body", "dynamic"}}).value["id"];
     f.frames(0.5);
+    f.frame(0.001); // (a frame too short for a step: her limbs' moves wait, and must not be made after she is put elsewhere)
     // Moved: her bodies are where she is a frame later.
     GIANT_CHECK(f.run("set_entity", {{"id", id}, {"position", {30.0, 0.0, 0.0}}}).ok);
     f.frames(0.1);
@@ -154,7 +156,7 @@ GIANT_TEST("limbs: a giant with no body of its own gets a body for each bone thi
     {
         const auto at = f.physics.poses().find(crate);
         GIANT_CHECK(at != f.physics.poses().end() && std::fabs(at->second.position.x - 15.0) < 0.05 &&
-                    std::fabs(at->second.position.z - 20.0) < 0.05);
+                    std::fabs(at->second.position.z) < 0.05);
     }
     // The command reports and turns them off and on.
     ai::CommandResult r = f.run("get_limbs", {{"id", id}});
@@ -284,6 +286,8 @@ GIANT_TEST("limbs: the player is kept out of her leg, climbs it, stands on her a
     p = f.player();
     // (Past her knee, 12.5 m up, onto her thigh: no groove between the two to fall into.)
     GIANT_CHECK(p.climbing && f.limbs.owner(p.wall) == id && p.position.y > 13.0);
+    const ai::CommandResult who = f.run("get_player");
+    GIANT_CHECK(who.ok && who.value["wall"] == id);
 }
 
 GIANT_TEST("limbs: the player standing on her or climbing her stays on as she grows") {
@@ -316,7 +320,7 @@ GIANT_TEST("limbs: the player standing on her or climbing her stays on as she gr
     GIANT_CHECK(p.climbing && f.limbs.owner(p.wall) == id && p.position.y > low + 5.0);
 }
 
-GIANT_TEST("limbs: a crowd of people costs no bodies and is not looked at again; a hanging limb that sways is not spun") {
+GIANT_TEST("limbs: a crowd of people costs no bodies; one climbed on while she plays a clip holds the climber; fallen, her limbs go") {
     Fixture f;
     for (int i = 0; i < 40; ++i) f.figure(3.0 * i, 20.0);
     f.simulate();
@@ -351,4 +355,45 @@ GIANT_TEST("limbs: a crowd of people costs no bodies and is not looked at again;
     GIANT_CHECK(f.animation.hold_pose(f.state.scene, f.meshes, id).empty());
     f.frame();
     GIANT_CHECK(f.limbs.stats().bodies == 0 && f.limbs.bodies_of(id) == 0);
+}
+
+GIANT_TEST("limbs: a limb turning slowly is followed all the way round, and a pose that snaps is met at once") {
+    Fixture f;
+    const world::EntityId id = f.figure();
+    GIANT_CHECK(f.run("set_animation", {{"id", id}, {"clip", "idle"}}).ok);
+    f.simulate();
+    GIANT_CHECK(f.growth.grow(f.state.scene, id, 25.0f, 0.0).empty());
+    f.frames(0.3);
+    // A point nine tenths of the way along her left upper arm, as the pose shown has it, and what
+    // a ray from above meets there: her, within the arm's thickness of the bone.
+    const auto on_arm = [&]() {
+        const AnimationState::Animated* a = f.animation.find(id);
+        const world::Entity* e = f.state.scene.find(id);
+        GIANT_CHECK(a != nullptr && e != nullptr && a->posed);
+        if (a == nullptr || e == nullptr) return false;
+        world::Transform root = e->transform;
+        root.scale = root.scale * 25.0f;
+        const auto& names = a->skinned->skeleton.names;
+        DVec3 shoulder{}, elbow{};
+        for (usize j = 0; j < names.size(); ++j) {
+            const Vec3 at{a->model[j].at(0, 3), a->model[j].at(1, 3), a->model[j].at(2, 3)};
+            if (names[j] == "LeftArm") shoulder = pose::place(root, at);
+            if (names[j] == "LeftForeArm") elbow = pose::place(root, at);
+        }
+        const DVec3 q = shoulder + (elbow - shoulder) * 0.9;
+        const auto hit = f.under(q.x, q.z, q.y + 30.0);
+        return hit && f.limbs.owner(hit->body) == id && std::fabs(hit->point.y - q.y) < 2.5;
+    };
+    GIANT_CHECK(on_arm());
+    // Turned a degree and a half a second, a fortieth of a degree a frame, through sixty degrees.
+    for (int i = 1; i <= 2400; ++i) {
+        GIANT_CHECK(f.run("set_entity", {{"id", id}, {"rotation", {{"yaw", 0.025 * i}}}}).ok);
+        f.frame();
+    }
+    f.frames(0.1);
+    GIANT_CHECK(on_arm());
+    // Her arm raised sixty degrees at once (another clip): its bodies are there a frame or two later.
+    GIANT_CHECK(f.run("set_animation", {{"id", id}, {"clip", "raise"}}).ok);
+    f.frames(0.2);
+    GIANT_CHECK(on_arm());
 }

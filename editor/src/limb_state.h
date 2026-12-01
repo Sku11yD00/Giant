@@ -17,13 +17,13 @@
 // A body's shape cannot change, so one is made again when its giant has
 // grown or shrunk by k_limb_change of the size it was made at; at most
 // k_limbs_a_frame are made a frame (the rest keep what they have a frame
-// longer: no hitch when she grows; bodies she has none of yet come before
-// ones to be made again), and `most` in all, the giants nearest `focus`
+// longer: no hitch when she grows; a third of them are kept for bodies she
+// has none of yet), and `most` in all, the giants nearest `focus`
 // (the player, or the camera) first; one further from it than `within`
 // metres and 20 of her thickest radii has none (nobody is there to meet
 // them, and a far giant is posed only a few times a second). A limb sent
-// further in a frame than it could have moved (she was put elsewhere, her
-// pose snapped) is put there at once, with no speed, not swept through what
+// much further in a frame than it moved in the last (she was put elsewhere,
+// her pose snapped) is put there at once, with no speed, not swept through what
 // lies between. While a giant's palm is solid (HandState) that hand and its
 // fingers get none: the palm stands for them. Each body is named as hers to
 // the physics state (PhysicsState::set_stand_in): rays, the player's ground
@@ -99,15 +99,14 @@ private:
     struct Limb {
         sim::BodyId body = sim::k_no_body;
         float made_scale = 0.0f; // the giant's scale as its shape was made
-        Vec3 way{0.0f, 1.0f, 0.0f}; // as last sent: along the bone, and the turn that lays +y there
-        Quat turn{};                // (kept from frame to frame: turned on by the least turn, never spun)
-        DVec3 at{};
+        Quat turn{};             // as last sent: lays +y along the bone (turned on from frame to frame by the least turn, never spun)
+        DVec3 at{};              // and its middle
+        double moved = 0.0;      // how far it was sent the frame before, metres
         Vec3 a{};                // its ends in its joint's space: the bone capsule's, drawn out to the joints
         Vec3 b{};
     };
     struct Giant {
         std::shared_ptr<const MeshLibrary::Skinned> skinned;
-        float thickest = 0.0f;   // of its capsules, model units (at rest)
         std::vector<Limb> limbs; // by capsule
         bool seen = false;
         DVec3 drawn{};           // where she is drawn (this frame)

@@ -22,14 +22,16 @@ bool finite(const DVec3& p) { return std::isfinite(p.x) && std::isfinite(p.y) &&
 
 // The least turn that takes unit `from` to unit `to`.
 Quat least_turn(const Vec3& from, const Vec3& to) {
-    const float c = std::clamp(dot(from, to), -1.0f, 1.0f);
-    if (c > 0.999999f) return {};
     Vec3 axis = cross(from, to);
-    if (c < -0.9999f || !(length(axis) > 1e-6f)) {
+    const float sine = length(axis);
+    const float cosine = dot(from, to);
+    if (!(sine > 1e-12f)) {
+        if (cosine >= 0.0f) return {};
         // (Straight back: about any axis across it.)
         axis = cross(from, std::fabs(from.x) < 0.9f ? Vec3{1.0f, 0.0f, 0.0f} : Vec3{0.0f, 0.0f, 1.0f});
+        return quat_from_axis_angle(normalize_or_zero(axis), 3.14159265f);
     }
-    return quat_from_axis_angle(normalize_or_zero(axis), std::acos(c));
+    return quat_from_axis_angle(axis * (1.0f / sine), std::atan2(sine, cosine));
 }
 
 // The turn that lays +y along `d` (a unit vector).
@@ -104,10 +106,13 @@ void LimbState::update(const Around& around) {
         m_scene = around.scene.identity();
         if (!m_giants.empty()) clear(physics);
         m_clears = world.clears();
-        if (!m_settings.on || !physics.simulating()) return;
+        if (!m_settings.on || !physics.simulating()) {
+            m_stats.too_far = 0;
+            return;
+        }
     }
     // With no giants, and nothing skinned, grown or set since that was found: none now either.
-    const u64 animated = around.animation.serial();
+    const u64 animated = around.animation.followed();
     const u64 grown = around.growth != nullptr ? around.growth->serial() : 0;
     if (m_giants.empty() && m_stats.too_far == 0 && m_seen_settings && animated == m_seen_animation && grown == m_seen_growth) return;
     m_seen_animation = animated;
@@ -163,7 +168,6 @@ void LimbState::update(const Around& around) {
         if (her->skinned != skinned) {
             drop(physics, *her);
             her->skinned = skinned;
-            her->thickest = thick.radius;
             const MeshLibrary::Skinned& sk = *skinned;
             const anim::ReachJoints reach_joints = anim::find_reach_joints(sk.skeleton);
             her->limbs.assign(sk.capsules.size(), {});
@@ -280,16 +284,20 @@ void LimbState::update(const Around& around) {
             // Sent where the bone is: turned on from how it lay by the least turn (a bone hanging
             // straight down is not spun about itself), and put there at once, standing, when that is
             // further than a limb moves in a frame (she was put elsewhere, her pose snapped).
+            // (From where its own +y lies now, so nothing is lost or gathers from frame to frame. Far:
+            // 4 m or its width more than three times what it moved the frame before, whatever the
+            // frame rate: a fast limb keeps its speed, and pushes.)
             const auto send = [&]() {
-                limb.turn = normalize(least_turn(limb.way, way) * limb.turn);
-                limb.way = way;
-                const DVec3 moved = middle - limb.at;
-                const double jump = std::max(4.0, 2.0 * static_cast<double>(radius));
-                if (dot(moved, moved) > jump * jump) {
+                limb.turn = normalize(least_turn(rotate(limb.turn, Vec3{0.0f, 1.0f, 0.0f}), way) * limb.turn);
+                const DVec3 step = middle - limb.at;
+                const double moved = std::sqrt(dot(step, step));
+                if (moved > std::max(4.0, 2.0 * static_cast<double>(radius)) + 3.0 * limb.moved) {
                     world.set_transform(limb.body, middle, limb.turn);
                     world.set_velocity(limb.body, {}, {});
+                    limb.moved = 0.0;
                 } else {
                     world.move_kinematic(limb.body, middle, limb.turn);
+                    limb.moved = moved;
                 }
                 limb.at = middle;
             };
@@ -315,33 +323,38 @@ void LimbState::update(const Around& around) {
             sim::BodyDesc desc;
             desc.parts.push_back({sim::CapsuleShape{half, radius}, {}, {}});
             desc.motion = sim::Motion::kinematic;
-            desc.position = middle;
             desc.friction = 0.9f;
             desc.user = id;
-            if (have) {
-                // Made again at its new size: as it was turned and moving (what stands on it goes on with it).
-                limb.turn = normalize(least_turn(limb.way, way) * limb.turn);
-                if (const auto was = world.state(limb.body)) {
-                    desc.linear_velocity = was->linear_velocity;
-                    desc.angular_velocity = was->angular_velocity;
-                }
-                forget(physics, limb, true);
-                ++again_now;
-            } else {
+            // Made again at its new size where the old one is, then sent on like any other (what
+            // stands on it goes on with it); a first one where its bone is.
+            if (!have) {
                 limb.turn = along_y(way);
+                limb.at = middle;
+                limb.moved = 0.0;
             }
-            limb.way = way;
-            limb.at = middle;
+            desc.position = limb.at;
             desc.rotation = limb.turn;
-            limb.body = world.add(desc);
-            if (limb.body == sim::k_no_body) {
+            const sim::BodyId made = world.add(desc);
+            if (made == sim::k_no_body) {
                 full = true;
-                ++m_stats.left_out;
+                if (have) {
+                    send(); // (it keeps the one it has)
+                    ++has;
+                    ++m_stats.waiting;
+                } else {
+                    ++m_stats.left_out;
+                }
                 continue;
             }
+            if (have) {
+                forget(physics, limb, true);
+                ++again_now;
+            }
+            limb.body = made;
             limb.made_scale = scale;
             m_owner[limb.body] = id;
             physics.set_stand_in(limb.body, id);
+            if (have) send();
             ++made_now;
             ++m_stats.made;
             ++has;

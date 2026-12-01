@@ -309,6 +309,8 @@ public:
     const std::unordered_map<world::EntityId, u64>& skinned() const { return m_skinned; }
     // Moves on whenever skinned() or a pose_serial does (nothing changed: the same).
     u64 serial() const { return m_serial; }
+    // Moves on only when skinned() changes or a pose is held or let go (not with each pose).
+    u64 followed() const { return m_followed; }
     // Whether copies are drawn (a renderer): an animated entity shows its
     // pose once `drawn`, the file's rest pose until then.
     bool draws() const { return m_renderer != nullptr; }
@@ -404,6 +406,7 @@ private:
     std::unordered_map<world::EntityId, Refusal> m_refused;
     std::unordered_map<world::EntityId, u64> m_skinned;
     u64 m_serial = 0;              // skinned() and pose_serial
+    u64 m_followed = 0;            // skinned() and held poses (followed())
     u64 m_scene = 0;               // identity as last followed
     u64 m_meshes_version = ~u64{0};
     bool m_paused = false;

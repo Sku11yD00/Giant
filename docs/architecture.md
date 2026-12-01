@@ -3527,24 +3527,29 @@ and flesh; what listens and what looks lets her limbs through (her voice
 and her footfalls start inside them, and one grown looks out from among
 its own). A body is turned on from how it lay by the least turn that lays
 it along its bone (a shin hanging straight down is not spun about itself,
-which threw a climber aside), and one sent further in a frame than twice
-its radius (4 m at least: she was put elsewhere, her pose snapped) is put
-there at once, standing, not swept through what lies between. A body's
-shape cannot change, so one is made again, as it was moving, when she has
+which threw a climber aside), and one sent twice its radius (4 m at
+least) and three times what it moved the frame before further (she was put
+elsewhere, her pose snapped) is put there at once, standing, not swept
+through what lies between (`set_transform` takes back a move it was sent
+on and had not begun). A body's shape cannot change, so one is made again,
+where the old one is and then sent on like any other, when she has
 grown or shrunk by a twentieth of the size it was made at, at most 24 a
 frame, 16 of them made again (the rest keep following as they are a frame
-longer: no hitch as she grows, and bodies she has none of yet are not kept
-waiting by ones only a little thin), and `most` in all (512, at most
+longer: no hitch as she grows, and a third of the frame's makes are kept
+for bodies she has none of yet), and `most` in all (512, at most
 1024), the giants nearest the player (the camera when nobody plays) first
 (`left_out` counts what got none); one further from there than `within`
 metres (150) and 20 of her thickest radii has none (`too_far`: nobody is
 there to meet them, and a far giant is posed only a few times a second).
 While a giant's palm is solid that hand and its fingers get none (the palm
 stands for them), and no forearm's end is drawn out to a hand's joint; a
-ragdoll's bones have their own. Cost: nothing on the GPU. With no giant
-the update returns at once until something skinned, grown or set changes
-(a town of people is then walked once: a few lookups each, the file's
-thickest capsule kept by file). A giant's bodies are a few dozen kinematic
+ragdoll's bones have their own. Only an entity whose `body` is none gets
+them (walkers and followers need that anyway): a mesh entity left at the
+default `fixed` has no body at all and gets no limbs. Cost: nothing on the
+GPU. With no giant the update returns at once until who is skinned, a held
+pose, a size or a setting changes (`AnimationState::followed`, not every
+pose: a town of people playing clips is walked once, a few lookups each,
+the file's thickest capsule kept by file). A giant's bodies are a few dozen kinematic
 capsules sent a frame (a hash lookup each in `move_kinematic`), awake
 every step while she moves: each is tested in the physics' broad phase
 against what lies in its box, which for a thigh 40 m long over a dense
@@ -3572,7 +3577,10 @@ two giants' limbs pass through each other; she is partly solid for the few
 frames her bodies take to be made; a bone a clip stretches keeps the
 length it was made at; sight and sound are not stopped by any giant's
 limbs, hers or another's; bodies are made one by one, not in one batch,
-and made again rather than reshaped.
+and made again rather than reshaped; a body does not turn about its own
+bone (a shin's twist, a head's or a chest's turn as she turns on the spot:
+who stands on her head is not turned with her); a giant swung by the wind
+(`swing`) has her limbs where she would hang still.
 Left for later pieces: one growing while she only stands (no
 walker) has no walker of her size; a giant between a person's width and
 striding paths by a person's map (she can be sent where she does not fit,

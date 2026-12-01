@@ -227,10 +227,17 @@ public:
     // hers by entity_of and to bullets (surface flesh), and let through by what listens and looks
     // (sound and sight are not stopped by her own body round where they start). Whoever names one
     // takes the name back before or as the body goes.
-    void set_stand_in(sim::BodyId body, world::EntityId entity) { m_stand_ins[body] = entity; }
+    // (Names given in a world since cleared are void: its ids are others' now.)
+    void set_stand_in(sim::BodyId body, world::EntityId entity) {
+        if (m_stand_in_clears != m_physics.clears()) {
+            m_stand_ins.clear();
+            m_stand_in_clears = m_physics.clears();
+        }
+        m_stand_ins[body] = entity;
+    }
     void clear_stand_in(sim::BodyId body) { m_stand_ins.erase(body); }
     world::EntityId stand_in(sim::BodyId body) const {
-        if (m_stand_ins.empty()) return 0;
+        if (m_stand_ins.empty() || m_stand_in_clears != m_physics.clears()) return 0;
         const auto it = m_stand_ins.find(body);
         return it != m_stand_ins.end() ? it->second : 0;
     }
@@ -279,6 +286,7 @@ private:
     u32 m_as_saved = 0; // GroundAsSaved alive
     sim::PhysicsWorld m_physics;
     std::unordered_map<sim::BodyId, world::EntityId> m_stand_ins; // (set_stand_in)
+    u64 m_stand_in_clears = 0;
     u64 m_runs = 0;
     sim::ScenePhysics m_bodies;
     sim::Forest m_forest; // after the world: its trunks go first

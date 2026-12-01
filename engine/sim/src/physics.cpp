@@ -1919,6 +1919,11 @@ u64 PhysicsWorld::user(BodyId id) const {
 void PhysicsWorld::set_transform(BodyId id, const DVec3& position, const Quat& rotation) {
     if (!contains(id) || !finite(position) || !finite(rotation) || m_impl->is_character_body(from_id(id))) return;
     if (m_impl->ragdoll_bones.contains(id)) return; // (a bone alone would tear its joints: move_ragdoll)
+    // (Put here now: a move it was sent on and has not begun is off.)
+    if (const auto sent = m_impl->kinematic_sent.find(id); sent != m_impl->kinematic_sent.end()) {
+        m_impl->kinematic_moves[sent->second].body = JPH::BodyID();
+        m_impl->kinematic_sent.erase(sent);
+    }
     m_impl->wake_around(from_id(id)); // a fixed body: what rested on it where it was
     m_impl->bodies_interface().SetPositionAndRotation(from_id(id), to_jolt(position), to_jolt(rotation),
                                                       JPH::EActivation::Activate);
@@ -1982,7 +1987,7 @@ u32 PhysicsWorld::step(double seconds) {
         }
         m_impl->kinematic_arrived.clear();
         for (const Impl::KinematicMove& m : m_impl->kinematic_moves) {
-            if (!kinematic(m.body)) continue;
+            if (m.body.IsInvalid() || !kinematic(m.body)) continue;
             bodies.MoveKinematic(m.body, to_jolt(m.position), to_jolt(m.rotation), static_cast<float>(steps * k_step_seconds));
             m_impl->kinematic_arrived.push_back(m.body);
         }

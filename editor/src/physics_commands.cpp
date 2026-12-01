@@ -241,7 +241,7 @@ Json player_json(const EditorState& state) {
     Json out{{"playing", play.playing()}};
     const std::optional<sim::CharacterState> s = play.player();
     if (!s) return out;
-    const world::EntityId ground = state.physics->bodies().entity_of(s->ground);
+    const world::EntityId ground = state.physics->entity_of(s->ground);
     out["position"] = vec(s->position);
     out["eye"] = vec(state.camera.position);
     out["velocity"] = vec(s->velocity);
@@ -254,7 +254,7 @@ Json player_json(const EditorState& state) {
     out["climbing"] = s->climbing;
     out["mantling"] = s->mantling;
     // The wall climbed: an entity's id, 0 for something else (the ground, a tree), null for none.
-    out["wall"] = s->climbing && s->wall != sim::k_no_body ? Json(state.physics->bodies().entity_of(s->wall))
+    out["wall"] = s->climbing && s->wall != sim::k_no_body ? Json(state.physics->entity_of(s->wall))
                                                             : Json(nullptr);
     const std::optional<world::EntityId> carrier = play.carried_by();
     out["carried_by"] = carrier ? Json(*carrier) : (s->carrier != sim::k_no_body ? Json(0) : Json(nullptr));
