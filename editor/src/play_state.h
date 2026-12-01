@@ -121,12 +121,15 @@ public:
     // up eased (`seconds` since the last call), not snapped.
     void after_step(EditorCamera& camera, double seconds);
     // The ground shaken under the player (a giant's footfall near): the camera rides up and down
-    // `metres` at most (k_most_shake), k_shake_hz times a second, dying in k_shake_seconds; a
-    // shake while one goes on adds to what is left of it. Only its height moves, never where it
-    // looks (nothing turns the view but the player). Not while not playing.
+    // `metres` at most (k_most_shake), k_shake_hz times a second, falling to a third each
+    // k_shake_seconds (under a millimetre within a second and a half); a shake while one goes on
+    // adds to what is left of it, and all of it comes in over k_shake_in seconds (no jump). Only
+    // its height moves, never where it looks (nothing turns the view but the player). Only while
+    // the player stands on the ground (not carried, climbing, swimming or in the air: nothing
+    // under it shakes); stopping or starting play ends it.
     void shake(float metres);
-    float shaking() const { return m_shake; } // metres left of it
-    static constexpr float k_most_shake = 0.25f, k_shake_hz = 9.0f, k_shake_seconds = 0.35f;
+    float shaking() const { return m_shake + m_shake_coming; } // metres left of it
+    static constexpr float k_most_shake = 0.06f, k_shake_hz = 5.0f, k_shake_seconds = 0.35f, k_shake_in = 0.05f;
 
     // Carried by `entity`'s body (a hand, a cart): held where it is against
     // it, going wherever it goes, its input left aside, until released (or
@@ -191,6 +194,7 @@ private:
     bool m_up_from_keys = false; // Space and C give `up` (pressed since set_input)
     double m_eye = 0.0; // the camera's height shown (eased up steps)
     float m_shake = 0.0f;       // metres the camera rides by now
+    float m_shake_coming = 0.0f; // metres still to come in
     double m_shake_time = 0.0;  // seconds since it began
     bool m_waiting = false;
     bool m_placing = false;   // started, waiting for the bodies before standing

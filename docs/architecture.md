@@ -3586,46 +3586,64 @@ and made again rather than reshaped; a body does not turn about its own
 bone (a shin's twist, a head's or a chest's turn as she turns on the spot:
 who stands on her head is not turned with her); a giant swung by the wind
 (`swing`) has her limbs where she would hang still.
-Sounds by size (part 13; `AudioState::footfall`, `speak`, `size_rate`;
-`FootfallState::shake`, `PlayState::shake`; `speak`, `set_footfalls`'s
-`sound` and `shake`, `play_sound`'s `rate`). The mixer plays a sound at a
-rate (`audio::Play::rate`, 0.125 to 4): each tap reads between the sound's
-samples as it goes, so slower is lower and longer by as much and no copy
-of the sound is made (a rate of 1 reads the samples as before, the same
-numbers). Something `size` times a person sounds at `size` to the power
--0.3: half the rate at ten times, held at 0.3 from fifty-five times, where
-the thud of a footfall (`audio::synth_footfall`: a tone falling from
-110 Hz, the sole's slap, grit; 0.35 s) is at 14 to 33 Hz with its slap and
-grit over it, more felt than heard on small speakers. Each footfall worked
-(`FootfallState::on_footfall`, taken by `connect_sounds`) plays it from
-where the foot landed, as loud at 1 m as 0.05 times its blow's impulse to
-the power 0.4 (a person's hard step 0.2, 5 at ten times, 50 at fifty, 130
-at a hundred; 400 at most) times the setting `sound`, heard as any sound
-is: late by its distance (a giant a kilometre off is seen to step three
-seconds before she is heard), duller with it, with a knock's echoes (16
-rays within 300 m, about 33 casts), 4 a frame at most and none too quiet
-to hear (loudness over distance under 0.002). While playing it shakes the
-player's view: the camera rides up and down 8 mm for each time her size
-to the power 0.75 where the foot lands (4.5 cm at ten times), a quarter of
-that at eight of her sizes off, 25 cm at most, times `shake`, nine times a
-second, dying in 0.35 s; only its height moves, never where it looks
-(nothing turns the view but the player, which a headset would need too),
-and it is not the physics': the player's body is not moved. `speak` plays
-a sound as an entity's voice: from 1.55 m over its feet for each time its
-size (the scene's scale times its growth), at that rate, louder by its
-size (1000 at most). Cost: a footfall is one play (a voice of the mixer's
-64, at most 16 taps) and its casts; the rate costs one multiply and a
-blend a sample of the voices not played as made. Not measured on a
-mainstream machine. Left open: a sound is slowed whole, so a voice's pace
-slows with its pitch (no formants kept: a recorded line needs to be spoken
-fast, or made for her size); the game picks what is said and when (nothing
-moans or speaks by itself as she grows); the footfall is the same thud on
-any ground (no surface in it, no splash in water beyond the water's own);
-people-sized characters' steps make no sound (only what has grown puts
-feet down); the shake is the view's alone (no rumble in loose bodies, no
-controller), is by distance through the air (a wall between does not
-count) and is not felt in the editor's own camera; a giant's own
-movement, breath and clothes are silent.
+Sounds by size (part 13; `AudioState::footfall`, `speak`, `size_rate`,
+`voice_rate`; `FootfallState::shake`, `PlayState::shake`; `speak`,
+`set_footfalls`'s `sound` and `shake`, `play_sound`'s `rate`). The mixer
+plays a sound at a rate (`audio::Play::rate`, 0.125 to 4): each tap reads
+between the sound's samples as it goes (an index, two reads and a blend a
+sample), so slower is lower and longer by as much and no copy of the
+sound is made; a rate of 1 reads the samples as before, the same numbers.
+Faster than made nothing filters what is skipped (it can alias). A grown
+character's footfall is played at her size to the power -0.2 (0.63 at ten
+times, held at 0.4 from a hundred): the thud (`audio::synth_footfall`: a
+tone falling from 170 Hz to 75 Hz with its octave, the sole's slap, the
+ground giving at 250 to 900 Hz, grit; 0.35 s) is then at 30 Hz and over
+with its octave and the ground's noise above it, within what ordinary
+speakers play. Each footfall worked (`FootfallState::on_footfall`, taken
+by `connect_sounds`, called once the footfalls are there) plays it from a
+quarter of her size in metres over where the foot landed (the ankle, so a
+rise in the ground or her own print's rim does not muffle it), as loud at
+1 m as 0.05 times the impulse of her weight landing to the power 0.4 (a
+person's hard step 0.2, 5 at ten times, 50 at fifty, 130 at a hundred,
+200 at most; the setting `force` does not change it) times the setting
+`sound`, never over the sound's own level at the listener (a step beside
+the player does not flat-top the mix; from there it falls off with
+distance as any sound), late by its distance (a giant a kilometre off is
+seen to step three seconds before she is heard), duller with it, with a
+knock's echoes (16 rays within 300 m, about 33 casts: 132 in a frame at
+the most, with `per_frame` 4), none from past 5 km or too quiet for its
+distance (loudness over distance under 0.002). While playing it shakes
+the view of a player standing on the ground (not one carried, riding
+her, climbing, swimming or in the air): the camera rides up and down
+3 mm for each time her size to the power 0.75 where the foot lands
+(1.7 cm at ten times), a quarter of that at eight of her sizes off, 6 cm
+at most, times `shake`, five times a second, coming in over 50 ms and
+falling to a third each 0.35 s (under a millimetre within a second and a
+half); only its height moves, never where it looks, and it is the view's
+alone: the player's body is not moved. Stopping or starting play ends
+it. A headset wants it off (`shake` 0): it moves the view with no move
+of the head. `speak` plays a sound as an entity's voice: from 1.55 m
+over its origin for each time its height's scale and its growth, at its
+growth to the power -0.15 (0.71 at ten times, half from a hundred; or
+the `rate` given), louder by its growth (1000 at most). Size here is how
+much it has grown, as for footfalls: one only placed large in the scene
+sounds as a person. Cost: a footfall is one play (a voice of the mixer's
+64, at most 16 taps), its casts and a dozen small allocations on the game
+thread. Not measured on a mainstream machine: neither the casts of four
+footfalls in a frame nor the audio thread with every voice slowed. Left
+open: a sound is slowed whole, so a voice's pace slows with its pitch (no
+formants kept: a recorded line is best made for her size and played with
+`rate`); the game picks what is said and when (nothing moans or speaks
+by itself as she grows); the footfall is the same thud on any ground (no
+surface in it, no splash in water beyond the water's own); people-sized
+characters' steps make no sound (only what has grown puts feet down);
+the shake is the view's alone (no rumble in loose bodies, no controller,
+no command to give one), goes by distance through the air (a wall
+between does not count), is not kept by saves or settings files and is
+not felt in the editor's own camera; a view shaken under a low ceiling
+can pass it; a giant's own movement, breath and clothes are silent;
+`speak` takes a ragdoll's or a swinging entity's place from where the
+scene, its body or its walker has it.
 
 Riding and orders (part 11; `RideState`, editor/src/ride_state.h; `ride`,
 `dismount`, `get_ride`; `OrderState`, editor/src/order_state.h; `order`,

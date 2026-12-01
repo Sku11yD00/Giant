@@ -132,22 +132,29 @@ Sound synth_footfall(u32 seed) {
     const usize n = k_sample_rate * 7 / 20; // 0.35 s
     s.samples.resize(n);
     Noise noise(seed);
-    float slap = 0.0f, grit = 0.0f, grit_low = 0.0f;
-    const float a_slap = pole(1800.0f), a_grit = pole(5000.0f), a_grit_low = pole(700.0f);
+    float slap = 0.0f, grit = 0.0f, grit_low = 0.0f, crunch = 0.0f, crunch_low = 0.0f;
+    const float a_slap = pole(2500.0f), a_grit = pole(6000.0f), a_grit_low = pole(1200.0f);
+    const float a_crunch = pole(900.0f), a_crunch_low = pole(250.0f);
     float phase = 0.0f;
     for (usize i = 0; i < n; ++i) {
         const float t = static_cast<float>(i) / static_cast<float>(k_sample_rate);
-        // The weight landing: a tone falling from 110 Hz to 45 Hz, in over 4 ms, dying in a tenth of a second.
-        const float hz = 45.0f + 65.0f * std::exp(-t / 0.03f);
+        // The weight landing: a tone falling from 170 Hz to 75 Hz with its octave over it (so that
+        // slowed to 0.4, a giant's, it is still at 30 to 140 Hz: heard, not only felt), in over
+        // 4 ms, dying in a tenth of a second.
+        const float hz = 75.0f + 95.0f * std::exp(-t / 0.03f);
         phase += 2.0f * k_pi * hz / static_cast<float>(k_sample_rate);
-        const float thud = std::sin(phase) * std::min(t / 0.004f, 1.0f) * std::exp(-t / 0.09f);
-        // The sole's slap (dull noise, gone in 20 ms) and the grit settling after (thin noise, a quarter second).
+        const float thud = (std::sin(phase) + 0.6f * std::sin(2.0f * phase)) * std::min(t / 0.004f, 1.0f) * std::exp(-t / 0.09f);
+        // The sole's slap (dull noise, gone in 20 ms), the ground giving under it (a band of noise at
+        // 250 to 900 Hz, a tenth of a second) and the grit settling after (thin noise, a quarter second).
         const float x = noise.next();
         slap += a_slap * (x - slap);
+        crunch += a_crunch * (x - crunch);
+        crunch_low += a_crunch_low * (x - crunch_low);
         grit += a_grit * (x - grit);
         grit_low += a_grit_low * (x - grit_low);
         const float fade = std::min({t / 0.001f, (0.35f - t) / 0.02f, 1.0f}); // (from nothing, to nothing at its end)
-        s.samples[i] = (thud + slap * 0.9f * std::exp(-t / 0.012f) + (grit - grit_low) * 0.25f * std::exp(-t / 0.07f)) * fade;
+        s.samples[i] = (thud * 0.8f + slap * 0.9f * std::exp(-t / 0.012f) + (crunch - crunch_low) * 1.6f * std::exp(-t / 0.06f) +
+                        (grit - grit_low) * 0.3f * std::exp(-t / 0.07f)) * fade;
     }
     normalize(s, 1.0f);
     return s;

@@ -383,12 +383,17 @@ audio::Heard AudioState::play(const world::Scene& scene, const PhysicsState* phy
 
 float AudioState::size_rate(float size) {
     if (!std::isfinite(size) || size <= 0.0f) return 1.0f;
-    return std::clamp(std::pow(size, -0.3f), k_least_size_rate, audio::k_max_rate);
+    return std::clamp(std::pow(size, -0.2f), k_least_size_rate, audio::k_max_rate);
+}
+
+float AudioState::voice_rate(float size) {
+    if (!std::isfinite(size) || size <= 0.0f) return 1.0f;
+    return std::clamp(std::pow(size, -0.15f), k_least_voice_rate, 2.0f);
 }
 
 float AudioState::footfall_loudness(float impulse) {
     if (!std::isfinite(impulse) || impulse <= 0.0f) return 0.0f;
-    return std::clamp(0.05f * std::pow(impulse, 0.4f), 0.05f, 400.0f);
+    return std::clamp(0.05f * std::pow(impulse, 0.4f), 0.05f, 200.0f);
 }
 
 float AudioState::voice_gain(float size) {
@@ -396,12 +401,19 @@ float AudioState::voice_gain(float size) {
     return std::clamp(size, 0.01f, 1000.0f);
 }
 
-bool AudioState::footfall(const world::Scene& scene, const PhysicsState* physics, const DVec3& at, float size, float impulse) {
-    const float loudness = footfall_loudness(impulse);
-    if (m_footfalls_this_frame >= k_max_footfalls || loudness <= 0.0f) return false;
-    const DVec3 to = at - m_listener;
+bool AudioState::footfall(const world::Scene& scene, const PhysicsState* physics, const DVec3& at, float size, float impulse,
+                          float gain) {
+    if (!std::isfinite(gain) || gain <= 0.0f) return false;
+    const float loudness = footfall_loudness(impulse) * std::min(gain, 10.0f);
+    if (m_footfalls_this_frame >= k_max_footfalls || !(loudness > 0.0f)) return false;
+    const float big = std::isfinite(size) ? std::clamp(size, 0.01f, 1000.0f) : 1.0f;
+    const DVec3 from = at + DVec3{0.0, 0.25 * static_cast<double>(big), 0.0};
+    const DVec3 to = from - m_listener;
     const double far_off = std::sqrt(dot(to, to));
-    if (!std::isfinite(far_off) || static_cast<double>(loudness) < static_cast<double>(k_unheard) * std::max(far_off, 1.0)) return false;
+    if (!std::isfinite(far_off) || far_off > k_footfall_reach ||
+        static_cast<double>(loudness) < static_cast<double>(k_unheard) * std::max(far_off, 1.0)) {
+        return false;
+    }
     const std::optional<audio::SoundId> step = find("footfall");
     if (!step) return false;
     ++m_footfalls_this_frame;
@@ -410,17 +422,26 @@ bool AudioState::footfall(const world::Scene& scene, const PhysicsState* physics
     s.rays = 16; // as a knock: few echoes, near, no bending
     s.max_distance = 300.0;
     s.diffract = false;
-    audio::Play p = audio::to_play(*step, trace_only(scene, physics, at, s), loudness);
-    p.rate = size_rate(size);
+    audio::Play p = audio::to_play(*step, trace_only(scene, physics, from, s), loudness);
+    // Near, the whole of it is held to k_footfall_most (its echoes keep their balance).
+    float loudest = 0.0f;
+    for (const audio::Tap& t : p.taps) loudest = std::max(loudest, t.gain);
+    if (loudest > k_footfall_most) {
+        const float scale = k_footfall_most / loudest;
+        for (audio::Tap& t : p.taps) t.gain *= scale;
+        p.reverb_send *= scale;
+    }
+    p.rate = size_rate(big);
     m_last_footfall = loudness;
     m_last_footfall_rate = p.rate;
+    m_last_footfall_heard = std::min(loudest, k_footfall_most);
     m_mixer.play(std::move(p));
     return true;
 }
 
 audio::Heard AudioState::speak(const world::Scene& scene, const PhysicsState* physics, audio::SoundId sound,
-                               const DVec3& at, float size, float loudness, const audio::EchoSettings& settings) {
-    return play(scene, physics, sound, at, loudness * voice_gain(size), settings, size_rate(size));
+                               const DVec3& at, float size, float loudness, const audio::EchoSettings& settings, float rate) {
+    return play(scene, physics, sound, at, loudness * voice_gain(size), settings, rate > 0.0f ? rate : voice_rate(size));
 }
 
 void AudioState::set_weather(const world::Weather* shown, const world::Ground& ground) {

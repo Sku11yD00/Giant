@@ -53,6 +53,7 @@ bool PlayState::start(world::Scene& scene, EditorCamera& camera, u64 scene_gener
     desc.position = at != nullptr ? at->feet : spawn_at(m_place_eye);
     m_player = m_physics.world().add_character(desc);
     if (m_player == sim::k_no_character) return false;
+    m_shake = m_shake_coming = 0.0f;
     m_generation = scene_generation;
     m_saved_camera = at != nullptr ? at->returns_to : camera;
     m_was_simulating = at != nullptr ? at->was_simulating : m_physics.simulating();
@@ -131,6 +132,7 @@ void PlayState::stop(EditorCamera& camera) {
     if (!playing()) return;
     m_physics.world().remove_character(m_player);
     m_player = sim::k_no_character;
+    m_shake = m_shake_coming = 0.0f;
     m_physics.set_simulating(m_was_simulating);
     camera = m_saved_camera;
 }
@@ -299,11 +301,14 @@ void PlayState::after_step(EditorCamera& camera, double seconds) {
         m_eye = eye;
     }
     camera.position = {at.x, m_eye, at.z};
-    if (m_shake > 0.0f) {
+    if (m_shake > 0.0f || m_shake_coming > 0.0f) {
         const double dt = std::isfinite(seconds) ? std::max(seconds, 0.0) : 0.0;
         m_shake_time += dt;
         m_shake *= static_cast<float>(std::exp(-dt / static_cast<double>(k_shake_seconds)));
-        if (m_shake < 1e-4f) m_shake = 0.0f;
+        const float in = std::min(m_shake_coming, k_most_shake * static_cast<float>(dt) / k_shake_in);
+        m_shake = std::min(m_shake + in, k_most_shake);
+        m_shake_coming -= in;
+        if (m_shake < 1e-4f && m_shake_coming <= 0.0f) m_shake = 0.0f;
         camera.position.y += static_cast<double>(m_shake) * std::sin(6.283185307179586 * static_cast<double>(k_shake_hz) * m_shake_time);
     }
     camera.yaw_degrees = m_yaw;
@@ -311,9 +316,11 @@ void PlayState::after_step(EditorCamera& camera, double seconds) {
 }
 
 void PlayState::shake(float metres) {
-    if (!playing() || !std::isfinite(metres) || metres <= 0.0f) return;
-    if (m_shake <= 0.0f) m_shake_time = 0.0;
-    m_shake = std::min(m_shake + metres, k_most_shake);
+    if (!playing() || m_placing || !std::isfinite(metres) || metres <= 0.0f) return;
+    const std::optional<sim::CharacterState> s = player();
+    if (!s || !s->on_ground || s->carrier != sim::k_no_body || s->climbing || s->swimming) return;
+    if (m_shake <= 0.0f && m_shake_coming <= 0.0f) m_shake_time = 0.0;
+    m_shake_coming = std::min(m_shake_coming + metres, k_most_shake);
 }
 
 bool PlayState::carry_from(const DVec3& feet, world::EntityId entity) {

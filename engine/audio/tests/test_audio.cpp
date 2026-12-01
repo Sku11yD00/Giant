@@ -165,19 +165,19 @@ GIANT_TEST("audio mixer: played slower a sound is lower and longer by as much; a
     out = render(m, 1.9);
     GIANT_CHECK(m.stats().voices == 1);
 
-    // A footfall: 0.35 s, peak 1, most of it under 200 Hz, quiet at both ends.
+    // A footfall: 0.35 s, peak 1, most of it under 400 Hz but a tenth or more over (heard when slowed), quiet at both ends.
     const Sound step = synth_footfall();
     GIANT_CHECK(step.samples.size() == k_sample_rate * 7 / 20);
     float top = 0.0f, low = 0.0f;
     double all = 0.0, lows = 0.0;
-    const float a = 1.0f - std::exp(-2.0f * 3.14159265f * 200.0f / static_cast<float>(k_sample_rate));
+    const float a = 1.0f - std::exp(-2.0f * 3.14159265f * 400.0f / static_cast<float>(k_sample_rate));
     for (const float x : step.samples) {
         top = std::max(top, std::fabs(x));
         low += a * (x - low);
         all += static_cast<double>(x) * x;
         lows += static_cast<double>(low) * low;
     }
-    GIANT_CHECK(std::fabs(top - 1.0f) < 1e-3f && lows > 0.5 * all);
+    GIANT_CHECK(std::fabs(top - 1.0f) < 1e-3f && lows > 0.5 * all && lows < 0.95 * all);
     GIANT_CHECK(std::fabs(step.samples.front()) < 0.05f && std::fabs(step.samples.back()) < 0.01f);
 }
 

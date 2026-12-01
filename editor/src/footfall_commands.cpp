@@ -2,6 +2,7 @@
 // (footfall_state.h). View state, not undoable.
 #include "editor_commands.h"
 #include "footfall_state.h"
+#include "play_state.h"
 
 #include "giant/core/assert.h"
 
@@ -20,7 +21,7 @@ void add(ai::CommandRegistry& registry, ai::CommandDesc desc) {
     GIANT_ASSERT(added, "footfall command could not be registered");
 }
 
-Json footfalls_json(const FootfallState& f) {
+Json footfalls_json(const FootfallState& f, const PlayState* play) {
     const FootfallState::Settings& s = f.settings();
     Json recent = Json::array();
     for (const FootfallState::Footfall& fall : f.recent()) {
@@ -44,6 +45,7 @@ Json footfalls_json(const FootfallState& f) {
             {"most_tiles", s.most_tiles},
             {"sound", s.sound},
             {"shake", s.shake},
+            {"shaking", play != nullptr ? play->shaking() : 0.0f},
             {"count", f.count()},
             {"worked", f.worked()},
             {"printed", f.printed()},
@@ -71,13 +73,15 @@ void register_footfall_commands(ai::CommandRegistry& registry, EditorState& stat
          "`print_seconds` (default 0.5), not where one of the last 64 is (a stamp in place does not dig), "
          "and not once `most_tiles` terrain tiles are dented (default 256; 0: no prints); without a print "
          "the blow still lands. Each footfall worked is heard (get_audio's `footfalls`): a thud from where it "
-         "landed, slower and lower by its size to the power -0.3 (an octave down at ten times; 0.3 at most), "
-         "as loud as its blow (0.05 times its impulse to the power 0.4 at 1 m: 5 at ten times, 130 at a "
-         "hundred), times `sound` (default 1; 0: silent), late by its distance over the speed of sound and "
-         "echoed as any sound; 4 a frame at most. While playing it shakes the player's view up and down (never "
-         "where it looks): 8 mm for each time its size to the power 0.75 where it lands, a quarter of that at "
-         "eight of its sizes off, 25 cm at most, times `shake` (default 1; 0: none), 9 times a second, gone "
-         "in a second. Nothing lands while the game is paused. `on` false: none. Only what is given "
+         "landed, slower and lower by its size to the power -0.2 (0.63 of the rate at ten times; 0.4 at "
+         "most, from a hundred), as loud as its weight landing (0.05 times that impulse to the power 0.4 at "
+         "1 m: 5 at ten times, 130 at a hundred, whatever `force` is), times `sound` (default 1; 0: silent), "
+         "never over the sound's own level at the listener, late by its distance over the speed of sound and "
+         "echoed as any sound; none from past 5 km. While playing it shakes the view of a player standing "
+         "on the ground, up and down (never where it looks): 3 mm for each time its size to the power 0.75 "
+         "where it lands, a quarter of that at eight of its sizes off, 6 cm at most, times `shake` (default "
+         "1; 0: none, as a headset wants it), 5 times a second, down to a third each 0.35 s (`shaking`: "
+         "metres left of it). Nothing lands while the game is paused. `on` false: none. Only what is given "
          "changes. View state: not undoable, not saved. Returns get_footfalls.",
          Json{{"type", "object"},
               {"additionalProperties", false},
@@ -105,12 +109,12 @@ void register_footfall_commands(ai::CommandRegistry& registry, EditorState& stat
              if (args.contains("sound")) s.sound = args["sound"].get<float>();
              if (args.contains("shake")) s.shake = args["shake"].get<float>();
              state.footfalls->set_settings(s);
-             return CommandResult::success(footfalls_json(*state.footfalls));
+             return CommandResult::success(footfalls_json(*state.footfalls, state.play));
          }});
     add(registry,
         {"get_footfalls",
          "The footfalls of what has grown (set_footfalls): the settings (`on`, `least_size`, `depth`, `force`, "
-         "`per_frame`, `print_seconds`, `most_tiles`, `sound`, `shake`), how many feet were put down (`count`), `worked`, "
+         "`per_frame`, `print_seconds`, `most_tiles`, `sound`, `shake`), `shaking` (metres the player's view still rides by), how many feet were put down (`count`), `worked`, "
          "`printed` (footprints pressed), `waiting` their turn and `dropped`, "
          "and the last 16 worked (`recent`, oldest first): `id`, `at`, `yaw` (degrees, the way the foot "
          "points), `size`, `foot` (left or right), `serial`, and what it did: `printed`, `tiles` dented, kit pieces "
@@ -119,7 +123,7 @@ void register_footfall_commands(ai::CommandRegistry& registry, EditorState& stat
          true,
          [&state](const Json&, CommandContext&) {
              if (state.footfalls == nullptr) return CommandResult::failure("footfalls are not available");
-             return CommandResult::success(footfalls_json(*state.footfalls));
+             return CommandResult::success(footfalls_json(*state.footfalls, state.play));
          }});
 }
 
