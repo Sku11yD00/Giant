@@ -466,21 +466,25 @@ GIANT_TEST("skin: a giant's shadows are tracked joint by joint: a pose dirties u
     // Ten times the size: the root ball 10 m wide at the origin, the hand's at (0, 30, 0).
     std::vector<Instance> instances(1);
     instances[0].mesh = id;
-    instances[0].position = {0.0, 0.0, -40.0};
+    instances[0].position = {0.0, 0.0, -100.0};
     instances[0].scale = {10.0f, 10.0f, 10.0f};
-    // A lamp by the root ball, far from the hand's wherever it goes.
+    // A lamp by the root ball, far from the hand's wherever it goes; one behind where the hand
+    // is, and one behind where it will be.
     std::vector<LocalLight> lights(1);
-    lights[0].position = {0.0, 8.0, -40.0};
+    lights[0].position = {0.0, 8.0, -100.0};
     lights[0].range = 8.0f;
     lights[0].shadow_id = 3;
     FrameInput frame;
     frame.instances = instances;
     frame.lights = lights;
-    RenderStats st = s.draw(frame);
-    for (int i = 0; i < 8 && !r.mesh_ready(id); ++i) st = s.draw(frame);
-    s.draw(frame);
-    st = s.draw(frame);
-    GIANT_CHECK(st.local_shadows == 1 && st.local_shadow_drawn == 0); // settled
+    const auto settle = [&] {
+        RenderStats st = s.draw(frame);
+        for (int i = 0; i < 8 && !r.mesh_ready(id); ++i) st = s.draw(frame);
+        for (int i = 0; i < 4; ++i) st = s.draw(frame);
+        return st;
+    };
+    RenderStats st = settle();
+    GIANT_CHECK(st.local_shadows == 1 && st.local_shadow_drawn == 0);
     GIANT_CHECK(st.shadow_skin_tracked == 1 && st.shadow_skin_moved == 0);
     // The hand swung round: one joint moved, and the lamp by the root ball draws nothing again.
     GIANT_CHECK(r.set_pose(id, bent(), k_bent_bounds));
@@ -493,17 +497,52 @@ GIANT_TEST("skin: a giant's shadows are tracked joint by joint: a pose dirties u
         GIANT_CHECK(st.shadow_skin_tracked == 1);
     }
     GIANT_CHECK(moved == 1 && lamp == 0);
-    // A move under the slack (a breath) dirties nothing; drifting on, it does once it adds up.
+    // Swung back with a lamp behind where it comes to: that lamp's shadow is drawn again; and
+    // away again with one where it goes: both are (where it was, and where it is).
+    lights[0].position = {0.0, 30.0, -108.0};
+    frame.lights = lights;
+    settle();
+    GIANT_CHECK(r.set_pose(id, two_balls_bind(), two_balls().mesh.bounds));
+    lamp = 0;
+    for (int i = 0; i < 4; ++i) lamp += s.draw(frame).local_shadow_drawn;
+    GIANT_CHECK(lamp == 6);
+    lights.push_back(lights[0]);
+    lights[1].position = {30.0, 0.0, -108.0};
+    lights[1].shadow_id = 4;
+    frame.lights = lights;
+    settle();
+    GIANT_CHECK(r.set_pose(id, bent(), k_bent_bounds));
+    lamp = 0;
+    for (int i = 0; i < 4; ++i) lamp += s.draw(frame).local_shadow_drawn;
+    GIANT_CHECK(lamp == 12);
+    lights.resize(1);
+    lights[0].position = {0.0, 8.0, -100.0};
+    frame.lights = lights;
+    settle();
+    // The root ball turned where it stands (its middle and size as they were): it moved, and
+    // the lamp by it draws again.
     std::array<Mat4, 2> pose = bent();
+    pose[0] = mat4_from_transform({}, quat_from_axis_angle({0.0f, 1.0f, 0.0f}, 0.5f), {1.0f, 1.0f, 1.0f});
+    GIANT_CHECK(r.set_pose(id, pose, k_bent_bounds));
+    moved = 0;
+    lamp = 0;
+    for (int i = 0; i < 4; ++i) {
+        st = s.draw(frame);
+        moved += st.shadow_skin_moved;
+        lamp += st.local_shadow_drawn;
+    }
+    GIANT_CHECK(moved == 1 && lamp == 6);
+    // A move under half a texel of the finest pages (3.9 mm) dirtied nothing; drifting on, it
+    // does each time it adds up: a millimetre a step, at the fourth and the eighth.
     moved = 0;
     u32 first_at = 0;
     for (u32 step = 1; step <= 8; ++step) {
-        pose[1] = mat4_from_transform({0.0f, 0.0f, 0.002f * static_cast<float>(step)}, {}, {1.0f, 1.0f, 1.0f}) * bent()[1];
+        pose[1] = mat4_from_transform({0.0f, 0.0f, 0.0001f * static_cast<float>(step)}, {}, {1.0f, 1.0f, 1.0f}) * bent()[1];
         GIANT_CHECK(r.set_pose(id, pose, k_bent_bounds));
         for (int i = 0; i < 3; ++i) moved += s.draw(frame).shadow_skin_moved;
         if (moved != 0 && first_at == 0) first_at = step;
     }
-    GIANT_CHECK(moved >= 1 && moved <= 2 && first_at >= 3); // 2 cm a step against a slack of some 7 cm
+    GIANT_CHECK(moved == 2 && first_at == 4);
     // The root ball moved (by the lamp): the lamp's shadow is drawn again.
     pose[0] = mat4_from_transform({0.5f, 0.0f, 0.0f}, {}, {1.0f, 1.0f, 1.0f});
     GIANT_CHECK(r.set_pose(id, pose, k_bent_bounds));
@@ -531,7 +570,82 @@ GIANT_TEST("skin: a giant's shadows are tracked joint by joint: a pose dirties u
     GIANT_CHECK(st.shadow_skin_tracked == 0);
 }
 
-GIANT_TEST("skin: joint balls, which joints share vertices, and which balls moved") {
+GIANT_TEST("skin: a giant's face shapes dirty under the joints they move, and add up like moves") {
+    NullScene s;
+    if (s.renderer == nullptr) return;
+    Renderer& r = *s.renderer;
+    const MeshId id = r.add_skinned_mesh(morphed_balls(), 2);
+    std::vector<Instance> instances(1);
+    instances[0].mesh = id;
+    instances[0].position = {0.0, 0.0, -100.0};
+    instances[0].scale = {10.0f, 10.0f, 10.0f};
+    // A lamp by the root ball, one behind the hand's.
+    std::vector<LocalLight> lights(2);
+    lights[0].position = {0.0, 8.0, -100.0};
+    lights[0].range = 8.0f;
+    lights[0].shadow_id = 3;
+    lights[1] = lights[0];
+    lights[1].position = {0.0, 30.0, -108.0};
+    lights[1].shadow_id = 4;
+    FrameInput frame;
+    frame.instances = instances;
+    frame.lights = lights;
+    const geometry::Sphere wide{{0.0f, 1.5f, 0.0f}, 8.0f};
+    std::array<float, 3> weights = {0.0f, 0.5f, 0.0f};
+    GIANT_CHECK(r.set_pose(id, two_balls_bind(), wide, weights));
+    RenderStats st = s.draw(frame);
+    for (int i = 0; i < 8 && !r.mesh_ready(id); ++i) st = s.draw(frame);
+    for (int i = 0; i < 4; ++i) st = s.draw(frame);
+    GIANT_CHECK(st.local_shadows == 2 && st.local_shadow_drawn == 0 && st.shadow_skin_tracked == 1);
+    const auto pose = [&](u32& moved, u32& lamp) {
+        GIANT_CHECK(r.set_pose(id, two_balls_bind(), wide, weights));
+        moved = 0;
+        lamp = 0;
+        for (int i = 0; i < 4; ++i) {
+            st = s.draw(frame);
+            moved += st.shadow_skin_moved;
+            lamp += st.local_shadow_drawn;
+        }
+    };
+    u32 moved = 0;
+    u32 lamp = 0;
+    // "reach" moves the hand ball's vertices (joint 1) only: 4 m at her size. The lamp behind
+    // the hand draws again, the one by the root ball does not.
+    weights[0] = 0.1f;
+    pose(moved, lamp);
+    GIANT_CHECK(moved == 1 && lamp == 6);
+    // "grow" swells the root ball (joint 0): the lamp by it.
+    weights[2] = 0.01f;
+    pose(moved, lamp);
+    GIANT_CHECK(moved == 1 && lamp == 6);
+    // A change too small to show (0.4 mm) dirties nothing, until such changes add up.
+    weights[0] += 0.00001f;
+    pose(moved, lamp);
+    GIANT_CHECK(moved == 0 && lamp == 0);
+    u32 sum = 0;
+    for (int i = 0; i < 20; ++i) {
+        weights[0] += 0.00001f;
+        pose(moved, lamp);
+        sum += moved;
+    }
+    GIANT_CHECK(sum >= 2 && sum <= 6); // (some 0.85 mm a step, with what the ball widens: every fifth or so)
+    // A weight held while its joint moves: the ball is as wide as the shape makes it, so
+    // the lamp the swollen root ball reaches is drawn again (the ball alone would not reach it).
+    weights[2] = 1.0f;
+    pose(moved, lamp);
+    lights.resize(1);
+    lights[0].position = {30.0, 0.0, -100.0}; // 30 m off: the ball is 5 m, swollen 25 m
+    frame.lights = lights;
+    for (int i = 0; i < 4; ++i) s.draw(frame);
+    std::array<Mat4, 2> at = two_balls_bind();
+    at[0] = mat4_from_transform({0.0f, 0.0f, 0.5f}, {}, {1.0f, 1.0f, 1.0f});
+    GIANT_CHECK(r.set_pose(id, at, wide, weights));
+    lamp = 0;
+    for (int i = 0; i < 4; ++i) lamp += s.draw(frame).local_shadow_drawn;
+    GIANT_CHECK(lamp == 6);
+}
+
+GIANT_TEST("skin: joint balls, which joints share triangles, and which balls moved") {
     // A joint's sphere at (0, 3, 0), radius 0.5, posed and placed.
     const float sphere[4] = {0.0f, 3.0f, 0.0f, 0.5f};
     const float none[4] = {0.0f, 0.0f, 0.0f, -1.0f};
@@ -574,8 +688,12 @@ GIANT_TEST("skin: joint balls, which joints share vertices, and which balls move
     std::vector<float> two = rows(Mat4{});
     two.insert(two.end(), two.begin(), two.begin() + 12);
     const std::vector<float> spheres = {0.0f, 3.0f, 0.0f, 0.5f, 0.0f, 0.0f, 0.0f, -1.0f};
-    skin_balls(two, spheres, {}, {}, {1.0f, 1.0f, 1.0f}, balls);
+    skin_balls(two, spheres, {}, {}, {}, {1.0f, 1.0f, 1.0f}, balls);
     GIANT_CHECK(balls.size() == 2 && balls[0].radius > 0.0 && balls[1].radius < 0.0);
+    // What morph targets add, per joint.
+    const std::vector<float> more = {0.25f, 9.0f};
+    skin_balls(two, spheres, more, {}, {}, {2.0f, 2.0f, 2.0f}, balls);
+    GIANT_CHECK(balls[0].radius >= 1.5 && balls[0].radius < 1.5 * 1.001 && balls[0].reach == 0.75 && balls[1].radius < 0.0);
 
     // Vertices: one on joints 0 and 1, one on 1 and 2 (and 7 at weight 0: not counted), one on 3 alone.
     const std::vector<u16> joints = {0, 1, 0, 0, 1, 2, 7, 0, 3, 0, 0, 0};
@@ -592,57 +710,109 @@ GIANT_TEST("skin: joint balls, which joints share vertices, and which balls move
     const std::vector<u32> joined = {0, 2, 2, 9, 9, 9};
     joints_beside(joints, weights, joined, 4, first3, beside3);
     GIANT_CHECK(first3 == (std::vector<u32>{0, 2, 4, 4, 6}) && beside3 == (std::vector<u32>{1, 3, 0, 3, 0, 1}));
-    // Too many joints for the table: none (not tracked joint by joint).
-    joints_beside(joints, weights, joined, k_beside_joints + 1, first3, beside3);
+    // Too many joints for the table: none.
+    joints_beside(joints, weights, joined, k_max_beside_joints + 1, first3, beside3);
     GIANT_CHECK(first3.empty() && beside3.empty());
 
     // Four balls in a row, 10 m apart.
+    const auto about = [](double a, double b) { return std::fabs(a - b) < 1e-9; };
+    const auto ball_at = [](double x) {
+        SkinBall b;
+        b.centre = {x, 0.0, 0.0};
+        b.radius = 1.0;
+        b.reach = 1.0;
+        b.stretch = 1.0;
+        b.turn[0] = b.turn[4] = b.turn[8] = 1.0;
+        return b;
+    };
     std::vector<SkinBall> kept;
     std::vector<SkinBall> now(4);
-    for (usize i = 0; i < 4; ++i) now[i] = {{10.0 * static_cast<double>(i), 0.0, 0.0}, 1.0};
+    for (usize i = 0; i < 4; ++i) now[i] = ball_at(10.0 * static_cast<double>(i));
     std::vector<SkinBall> scratch;
     std::vector<std::pair<DVec3, DVec3>> dirty;
-    // None kept yet: all of them, one box round them all.
-    GIANT_CHECK(moved_balls(kept, now, 0.1, first, beside, scratch, dirty) == 4 && dirty.size() == 1 && kept.size() == 4);
-    GIANT_CHECK(dirty[0].first.x == -1.0 && dirty[0].second.x == 31.0);
+    const auto moved = [&](double slack = 0.1, std::span<const double> step = {}, u32 most = 64) {
+        return moved_balls(kept, now, slack, step, first, beside, most, scratch, dirty);
+    };
+    // None kept yet: all of them, one box round them all (a slack larger: what was drawn may lie that far out).
+    GIANT_CHECK(moved() == 4 && dirty.size() == 1 && kept.size() == 4);
+    GIANT_CHECK(about(dirty[0].first.x, -1.1) && about(dirty[0].second.x, 31.1));
     dirty.clear();
-    GIANT_CHECK(moved_balls(kept, now, 0.1, first, beside, scratch, dirty) == 0 && dirty.empty());
+    GIANT_CHECK(moved() == 0 && dirty.empty());
     // Under the slack: nothing, and what is kept stays, so drifting on adds up.
     now[3].centre.y = 0.06;
-    GIANT_CHECK(moved_balls(kept, now, 0.1, first, beside, scratch, dirty) == 0 && kept[3].centre.y == 0.0);
+    GIANT_CHECK(moved() == 0 && kept[3].centre.y == 0.0);
     now[3].centre.y = 0.12;
-    GIANT_CHECK(moved_balls(kept, now, 0.1, first, beside, scratch, dirty) == 1 && dirty.size() == 2 && kept[3].centre.y == 0.12);
+    GIANT_CHECK(moved() == 1 && dirty.size() == 2 && kept[3].centre.y == 0.12);
     // Where it was, and where it is.
-    GIANT_CHECK(dirty[0].first.x == 29.0 && dirty[0].second.x == 31.0 && dirty[0].first.y == -1.0 && dirty[0].second.y == 1.0);
-    GIANT_CHECK(dirty[1].first.x == 29.0 && dirty[1].second.x == 31.0 && dirty[1].first.y == -0.88 && dirty[1].second.y == 1.12);
+    GIANT_CHECK(about(dirty[0].first.x, 28.9) && about(dirty[0].second.x, 31.1) && about(dirty[0].first.y, -1.1) && about(dirty[0].second.y, 1.1));
+    GIANT_CHECK(about(dirty[1].first.x, 28.9) && about(dirty[1].second.x, 31.1) && about(dirty[1].first.y, -0.98) && about(dirty[1].second.y, 1.22));
     dirty.clear();
-    // Joint 1 moved: its box takes in its neighbours 0 and 2 (a vertex blended between them lies between).
+    // Joint 1 moved: its boxes take in its neighbours 0 and 2 (a vertex blended between them lies between).
     now[1].centre.y = 5.0;
-    GIANT_CHECK(moved_balls(kept, now, 0.1, first, beside, scratch, dirty) == 1 && dirty.size() == 2);
-    GIANT_CHECK(dirty[0].first.x == -1.0 && dirty[0].second.x == 21.0 && dirty[0].first.y == -1.0 && dirty[0].second.y == 1.0);
-    GIANT_CHECK(dirty[1].first.x == -1.0 && dirty[1].second.x == 21.0 && dirty[1].first.y == -1.0 && dirty[1].second.y == 6.0);
+    GIANT_CHECK(moved() == 1 && dirty.size() == 2);
+    GIANT_CHECK(about(dirty[0].first.x, -1.1) && about(dirty[0].second.x, 21.1) && about(dirty[0].first.y, -1.1) && about(dirty[0].second.y, 1.1));
+    GIANT_CHECK(about(dirty[1].first.x, -1.1) && about(dirty[1].second.x, 21.1) && about(dirty[1].first.y, -1.1) && about(dirty[1].second.y, 6.1));
     dirty.clear();
     // Two neighbours moved at once: each one's boxes hold where the other was, and is.
     now[0].centre.z = 4.0;
     now[1].centre.z = 4.0;
-    GIANT_CHECK(moved_balls(kept, now, 0.1, first, beside, scratch, dirty) == 2 && dirty.size() == 4);
-    GIANT_CHECK(dirty[0].first.z == -1.0 && dirty[0].second.z == 1.0 && dirty[0].second.x == 11.0 && dirty[0].second.y == 6.0);
-    GIANT_CHECK(dirty[1].first.z == 3.0 && dirty[1].second.z == 5.0 && dirty[1].second.x == 11.0);
+    GIANT_CHECK(moved() == 2 && dirty.size() == 4);
+    GIANT_CHECK(about(dirty[0].first.z, -1.1) && about(dirty[0].second.z, 1.1) && about(dirty[0].second.x, 11.1) && about(dirty[0].second.y, 6.1));
+    GIANT_CHECK(about(dirty[1].first.z, 2.9) && about(dirty[1].second.z, 5.1) && about(dirty[1].second.x, 11.1));
+    dirty.clear();
+    // Turned in place (its centre and radius as they were): a point of its sphere went as far
+    // as the turn takes it. A turn of 0.05 about z moves a point 1 m out some 5 cm: under the
+    // slack; of 0.2, some 20 cm: moved.
+    const auto turned = [&](double angle) {
+        SkinBall b = ball_at(30.0);
+        b.centre = kept[3].centre;
+        b.turn[0] = b.turn[4] = std::cos(angle);
+        b.turn[1] = -std::sin(angle);
+        b.turn[3] = std::sin(angle);
+        return b;
+    };
+    now[3] = turned(0.05);
+    GIANT_CHECK(moved() == 0);
+    now[3] = turned(0.2);
+    GIANT_CHECK(moved() == 1 && dirty.size() == 2 && kept[3].turn[3] == std::sin(0.2));
+    GIANT_CHECK(moved() == 0);
+    // Mirrored in place: moved too.
+    now[3].turn[8] = -1.0;
+    GIANT_CHECK(moved() == 1);
+    dirty.clear();
+    // What morph targets moved since adds up against the slack, per joint, and is forgotten once taken.
+    const std::vector<double> step = {0.0, 0.0, 0.04, 0.0};
+    GIANT_CHECK(moved(0.1, step) == 0 && moved(0.1, step) == 0 && about(kept[2].drift, 0.08));
+    GIANT_CHECK(moved(0.1, step) == 1 && dirty.size() == 2 && kept[2].drift == 0.0);
+    // (Times how the joint stretches: twice the size, half the drift is enough.)
+    now[2].stretch = 2.0;
+    kept[2].stretch = 2.0;
+    GIANT_CHECK(moved(0.1, step) == 0 && moved(0.1, step) == 1);
+    now[2].stretch = 1.0;
+    GIANT_CHECK(moved() == 0);
     dirty.clear();
     // Grown without moving, gone, and come back.
     now[2].radius = 1.5;
-    GIANT_CHECK(moved_balls(kept, now, 0.1, first, beside, scratch, dirty) == 1);
+    GIANT_CHECK(moved() == 1);
     now[2].radius = -1.0;
-    GIANT_CHECK(moved_balls(kept, now, 0.1, first, beside, scratch, dirty) == 1 && kept[2].radius < 0.0);
-    GIANT_CHECK(moved_balls(kept, now, 0.1, first, beside, scratch, dirty) == 0);
+    GIANT_CHECK(moved() == 1 && kept[2].radius < 0.0);
+    GIANT_CHECK(moved() == 0);
     now[2].radius = 1.0;
-    GIANT_CHECK(moved_balls(kept, now, 0.1, first, beside, scratch, dirty) == 1);
-    // A slack that is no number: everything counts as moved (never silently nothing).
-    GIANT_CHECK(moved_balls(kept, now, std::numeric_limits<double>::quiet_NaN(), first, beside, scratch, dirty) == 4);
+    GIANT_CHECK(moved() == 1);
+    // A slack that is no number: everything counts as moved (never silently nothing), the boxes not grown.
+    dirty.clear();
+    GIANT_CHECK(moved(std::numeric_limits<double>::quiet_NaN()) == 4 && dirty.size() == 8);
+    GIANT_CHECK(std::isfinite(dirty[0].first.x) && std::isfinite(dirty[7].second.z));
+    // More boxes than may be: one round them all, whatever comes after.
+    dirty.assign(1, {DVec3{500.0, 500.0, 500.0}, DVec3{501.0, 501.0, 501.0}}); // (another's, left alone)
+    for (usize i = 0; i < 4; ++i) now[i].centre.y += 50.0;
+    GIANT_CHECK(moved(0.1, {}, 3) == 4 && dirty.size() == 2 && dirty[0].first.x == 500.0);
+    GIANT_CHECK(about(dirty[1].first.x, -1.1) && about(dirty[1].second.x, 31.1) && about(dirty[1].first.y, -1.1) &&
+                dirty[1].second.y > 55.0 && about(dirty[1].second.z, 5.1));
     // No neighbours given: each alone.
     dirty.clear();
-    now[1].centre.y = 9.0;
-    GIANT_CHECK(moved_balls(kept, now, 0.1, {}, {}, scratch, dirty) == 1 && dirty[0].first.x == 9.0 && dirty[0].second.x == 11.0);
+    now[1].centre.y += 9.0;
+    GIANT_CHECK(moved_balls(kept, now, 0.1, {}, {}, {}, 64, scratch, dirty) == 1 && about(dirty[0].first.x, 8.9) && about(dirty[0].second.x, 11.1));
 }
 
 GIANT_TEST("skin: how far a pose moves a vertex is bounded from the joints") {

@@ -1205,11 +1205,11 @@ struct RenderStats {
     u32 shadow_pages = 0;     // pages with room in the pool
     u32 shadow_capacity = 0;  // the pool, pages
     u32 shadow_drawn = 0;     // pages drawn this frame
+    u32 shadow_swayed = 0;    // of them, drawn again for what sways on them (RenderSettings::wind_shadow_pages_per_frame)
     // Big skinned casters (giants) whose shadows were tracked joint by joint this frame, and
-    // the joints and morph targets of them that moved enough to dirty the pages under them.
+    // the joints of them that moved enough to dirty the finest pages under them.
     u32 shadow_skin_tracked = 0;
     u32 shadow_skin_moved = 0;
-    u32 shadow_swayed = 0;    // of them, drawn again for what sways on them (RenderSettings::wind_shadow_pages_per_frame)
     u32 shadow_waiting = 0;   // pages asked for or changed, not drawn yet
     u32 shadow_behind = 0;    // of them, never drawn or changed over 30 frames ago (ShadowStats::behind)
     u32 shadow_missing = 0;   // pages asked for that found no room
@@ -1344,23 +1344,34 @@ using CpuSectionMs = std::array<float, static_cast<usize>(CpuSection::count)>;
 // A mesh ready to be added (Renderer::prepare_mesh).
 struct PreparedMesh;
 
-// A ball in the world round what one joint (or one morph target) of a posed
-// skinned mesh's instance moves (radius < 0: none): what a big character's
-// shadows are tracked by, so a giant moving an arm draws again the pages
-// under the arm, not under all of her (src/skin_lod.h).
+// A ball in the world round what one joint of a posed skinned mesh's instance
+// moves (radius < 0: none): what a big character's shadows are tracked by,
+// so a giant moving an arm draws again the pages under the arm, not under
+// all of her (src/skin_lod.h).
 struct SkinBall {
     DVec3 centre{};
     double radius = -1.0;
+    double reach = 0.0;   // its sphere's radius in bind space, with what morph targets add
+    double stretch = 0.0; // the most `turn` stretches a length (radius = reach * stretch)
+    double turn[9] = {};  // the joint's 3x3 as the instance sizes and turns it, row by row
+    double drift = 0.0;   // kept ones: what morph targets moved since it was taken, bind space
 };
 // A skinned mesh whose ball in the world is at least this many metres in radius (a
-// character over about 8 m tall), drawn once in a frame, has its shadows tracked joint by
-// joint; smaller ones (a crowd) by one box each, as cheap as it was.
+// character over about 8 m tall), drawn once in a frame, with no more joints than
+// k_skin_ball_joints, has its shadows tracked joint by joint; smaller ones (a crowd) and
+// cloth of many points by one box each, as cheap as it was.
 inline constexpr double k_skin_ball_radius = 4.0;
-// A joint's ball counts as moved once it is this share of the whole character's radius from
-// where its pages were last dirtied (2.4 mm on a person's scale: under a shadow texel there).
-inline constexpr double k_skin_ball_slack = 0.003;
-// More boxes than this in a frame (two a joint that moved; she walks): one round them all instead.
-inline constexpr u32 k_skin_ball_boxes = 32;
+inline constexpr u32 k_skin_ball_joints = 512;
+// The sun's shadow levels are followed in tiers of this many levels (the last tier takes the
+// rest), each with its own kept balls: a joint dirties a tier's pages once it is half a texel
+// of the tier's finest level from where that tier last saw it. So the pages by her foot
+// (millimetres a texel) follow every move, and the coarse ones seen from a kilometre off
+// are not drawn again for a move a tenth of their texel. Lamps' tiles go by the first tier.
+inline constexpr u32 k_skin_ball_tiers = 4;
+inline constexpr u32 k_skin_ball_tier_levels = 3;
+inline constexpr double k_skin_ball_slack_texels = 0.5;
+// More boxes than this from one tier in a frame (two a joint that moved): one round them all.
+inline constexpr u32 k_skin_ball_boxes = 256;
 
 class Renderer {
     struct ConstructKey {
@@ -1551,12 +1562,13 @@ private:
         std::vector<geometry::LodBounds> depth_lod;
         // Per morph target: the most it moves a bind vertex at weight 1.
         std::vector<float> morph_max;
-        // Per morph target, 4 floats: the bind-space sphere round the vertices it moves
-        // (radius < 0: none), and the joint that weighs most on them (a face's target rides
-        // the head): where its shadow changes when its weight does (track_skin_shadows).
-        std::vector<float> morph_spheres;
-        std::vector<u32> morph_joint;
-        // Which joints share vertices (skin_lod.h joints_beside): joint j's neighbours are
+        // Per morph target: the joints weighing on the vertices it moves, as lists one after
+        // another (target t's are morph_joints[morph_joints_first[t]] to [.. t + 1]): whose
+        // balls its weight widens, and moves when it changes (track_skin_shadows). Made, as
+        // `beside` is, only for meshes of no more than k_skin_ball_joints joints.
+        std::vector<u32> morph_joints_first;
+        std::vector<u32> morph_joints;
+        // Which joints share triangles (skin_lod.h joints_beside): joint j's neighbours are
         // beside[beside_first[j]] to beside[beside_first[j + 1]].
         std::vector<u32> beside_first;
         std::vector<u32> beside;
@@ -1584,10 +1596,11 @@ private:
         DVec3 shadow_max{};
         u64 shadow_version = 0;
         u32 shadow_shown = 0;  // and with which groups shown (finer ones loaded or shown redraw it)
-        // A big one (k_skin_ball_radius) drawn once: where each joint's ball was when the pages
-        // under it were last dirtied, and each morph target's weight then, so a pose dirties
-        // only under what moved (empty: tracked whole, by the box above).
-        std::vector<SkinBall> shadow_balls;
+        // A big one (k_skin_ball_radius) drawn once: per tier of shadow levels, where each
+        // joint's ball was when that tier's pages under it were last dirtied, so a pose
+        // dirties only under what moved (empty: tracked whole, by the box above); and the
+        // morph weights when last looked at (what changed since is each kept ball's drift).
+        std::array<std::vector<SkinBall>, k_skin_ball_tiers> shadow_balls;
         std::vector<float> shadow_morphs;
     };
     // Buffers copies of a skinned mesh share with it (add_skinned_copy):
@@ -1813,6 +1826,8 @@ private:
     u32 m_skin_moved = 0;
     std::vector<SkinBall> m_skin_balls;                     // scratch: a big skinned mesh's joints, placed
     std::vector<SkinBall> m_skin_before;                    // scratch (moved_balls)
+    std::vector<float> m_skin_more;                         // scratch: per joint, what morph targets add to its sphere
+    std::vector<double> m_skin_step;                        // scratch: per joint, what morph targets moved since last frame
     std::vector<std::pair<DVec3, DVec3>> m_skin_dirty;      // scratch: the boxes under what moved
     std::vector<SkinBox> m_skin_boxes; // scratch, by MeshId: around a skinned mesh's instances drawn
     std::vector<u32> m_skin_aims;      // scratch, by MeshId: the finest depth the camera may draw (~0: none in view)

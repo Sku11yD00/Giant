@@ -188,6 +188,26 @@ GIANT_TEST("shadow pages: a change dirties the pages under it, on every level") 
     s.invalidate(DVec3{1.0, 1.0, 1.0}, DVec3{0.0, 0.0, 0.0});
     s.invalidate(DVec3{std::nan(""), 0.0, 0.0}, DVec3{1.0, 1.0, 1.0});
     GIANT_CHECK(s.plan(16).empty());
+    // On some levels only: levels 0 to 2 leave the level 6 page be, 6 on leave level 0's;
+    // none, or past the last, nothing; a count past the end is the rest.
+    const DVec3 tall{0.1, 50.0, 0.1};
+    s.begin_frame(camera, k_up_sun);
+    s.invalidate(a - tall, a + tall, 0, 3);
+    s.invalidate(a - tall, a + tall, 3, 0);
+    s.invalidate(a - tall, a + tall, s.levels(), 4);
+    s.request(r.bits);
+    std::vector<ShadowPages::Draw> some = s.plan(16);
+    GIANT_CHECK(some.size() == 1 && some[0].level == 0);
+    s.begin_frame(camera, k_up_sun);
+    s.invalidate(a - tall, a + tall, 6, 1000);
+    s.request(r.bits);
+    some = s.plan(16);
+    GIANT_CHECK(some.size() == 1 && some[0].level == 6);
+    s.begin_frame(camera, k_up_sun);
+    s.invalidate(a - tall, a + tall, 1, 5); // levels 1 to 5: neither
+    s.invalidate(DVec3{std::nan(""), 0.0, 0.0}, DVec3{1.0, 1.0, 1.0}, 0, 3);
+    s.request(r.bits);
+    GIANT_CHECK(s.plan(16).empty());
 }
 
 GIANT_TEST("shadow pages: pages under swaying things are drawn again in turn, on levels fine enough") {
