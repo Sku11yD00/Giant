@@ -3239,9 +3239,12 @@ them (8 in the voxel light), so the ground far under her body between her
 legs gets little of it; she is not in the voxel world, so not in its
 reflections nor the far field's shadows; water's mirror image stops at
 `planar_water_far` and the light shafts at `air_light_distance`, short of
-most of her; the voxel light's boxes of change are one a 32 m cell, 32 at
-most, and lit again in the order they came, so her stride takes their
-places for seconds (the piece on her blocking sky and bounce light). A character
+most of her; in the voxel light her boxes of change (part 12: a few, in
+cells that grow with her limbs) hold more fine bricks than their share of
+the budget lights, so near her the shade past 4 radii, the bounce off her
+and the ground her shadow darkens follow at the round's pace (two seconds
+with a full pool) while the coarse bricks a far view shades with follow
+in a few frames. A character
 changing scale grows nothing again: the hair is resized as it hangs.
 
 Live growth (giant-scale characters, part 5; editor/src/growth_state.h,
@@ -7884,13 +7887,20 @@ as standing still.
   a quarter of its radius, if more: a giant's breath is no change either),
   grew or shrank by a quarter, came or went gives a box round what it reaches and the nearer part of its
   shadow (8 m down-sun and 6 times its size; the far end of a long
-  evening shadow is the round's), one box a 32 m cell, kept for 90
+  evening shadow is the round's), one box a cell, kept for 90
   frames after the last change (32 boxes at most; past that the oldest
-  makes way). The light's planner looks through 4,096 pool indices a
+  makes way, a smaller body's before a larger one's). A cell is 32 m
+  for a person and doubles until four of the body's lengths fit (128 m
+  for a limb 50 m long), so a giant's limbs share a few boxes and her
+  stride leaves the crowd's theirs (giant-scale characters, part 12).
+  The light's planner looks through 4,096 pool indices a
   frame for bricks in a box (with voxels the bodies count on) not lit
   in the last 8 frames, and lights them after the new bricks and before
   the round, with up to a quarter of the budget (none of a budget under
-  four; the round keeps at least half its share). A walking character's
+  four; the round keeps at least half its share), those with voxels from
+  half the body's radius before the finer ones: a giant's box holds more
+  bricks than that share lights, and the coarse ones are few and all she
+  is shaded with from a few hundred metres. A walking character's
   shade and tint so follow within a handful of frames near it where the
   budget allows; a crowd spread over many bricks, or a giant whose
   boxes hold more bricks than that share lights, follows more slowly,

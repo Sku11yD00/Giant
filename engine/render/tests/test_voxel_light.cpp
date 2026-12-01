@@ -306,6 +306,52 @@ GIANT_TEST("gi light: bricks where bodies changed are lit again ahead of the rou
     GIANT_CHECK(light.stats().again == 0);
 }
 
+GIANT_TEST("gi light: of a box's bricks the coarse ones are lit again first") {
+    Bench b;
+    GIANT_CHECK(b.voxels->init());
+    Instance ground;
+    ground.mesh = 0;
+    ground.position = {0.0, -0.05, 0.0};
+    ground.scale = {1000.0f, 0.1f, 1000.0f};
+    b.instances = {ground};
+    b.step();
+    const std::set<u32> owned = b.owned();
+    VoxelLight light(b.voxels->capacity());
+    constexpr u32 k_budget = 8;
+    for (int frame = 0; frame < 1000 && (frame == 0 || light.stats().waiting > 0); ++frame) {
+        light.plan(*b.voxels, k_budget);
+        b.step();
+    }
+    // A giant's box: all of both levels (0.25 m and 0.5 m voxels), the coarser first.
+    VoxelBodyChange change;
+    change.lo = {-1000.0, -1000.0, -1000.0};
+    change.hi = {1000.0, 1000.0, 1000.0};
+    change.voxel = 4.0;
+    change.first = 0.5;
+    std::set<u32> coarse;
+    for (const u32 i : owned) {
+        u32 level = 0;
+        voxel::BrickCoord brick;
+        if (b.voxels->pool_brick(i, level, brick) && level == 1) coarse.insert(i);
+    }
+    GIANT_CHECK(coarse.size() >= 32 && owned.size() - coarse.size() >= 32);
+    // For longer than it takes their share to go once through the coarse ones (which then are rested and
+    // looked for again): every brick lit for the box (the frame's first jobs: nothing is new) is coarse.
+    const u32 frames = static_cast<u32>(coarse.size()) / (k_budget / 4) + 40;
+    u32 again = 0, fine_again = 0;
+    for (u32 frame = 0; frame < frames; ++frame) {
+        b.step();
+        light.plan(*b.voxels, k_budget, std::span<const VoxelBodyChange>(&change, 1));
+        const std::vector<u32> now = indices_of(light.jobs());
+        GIANT_CHECK(light.stats().again <= k_budget / 4 && now.size() == k_budget);
+        for (u32 k = 0; k < light.stats().again && k < now.size(); ++k) {
+            ++again;
+            fine_again += coarse.count(now[k]) == 0 ? 1u : 0u;
+        }
+    }
+    GIANT_CHECK(again >= (frames - 1) * (k_budget / 4) && fine_again == 0);
+}
+
 GIANT_TEST("gi light: the renderer lights voxels in the lit views and the voxel view only") {
     rhi::DeviceDesc desc;
     desc.backend = rhi::Backend::null;

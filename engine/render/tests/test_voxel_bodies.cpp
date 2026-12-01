@@ -250,3 +250,47 @@ GIANT_TEST("voxel bodies: where bodies changed is kept as boxes for a while; bod
     bodies.track(list, sun);
     GIANT_CHECK(bodies.changes().size() >= 1);
 }
+
+GIANT_TEST("voxel bodies: a giant's limbs share a few boxes, and a crowd on the move does not take them") {
+    const Vec3 sun = normalize_or_zero(Vec3{1.0f, 1.0f, 0.0f});
+    // Her: thirty limbs 10 m thick and 50 m long (with their ends) over a body 100 m tall and 40 m wide.
+    std::vector<Occluder> her;
+    for (int i = 0; i < 30; ++i) {
+        const DVec3 at{1000.0 + (i % 5) * 10.0, 5.0 + (i / 5) * 12.0, 1000.0 + (i % 3) * 8.0};
+        her.push_back(capsule(at, at + DVec3{0.0, 40.0, 0.0}, 5.0f));
+    }
+    std::vector<Occluder> crowd;
+    for (int i = 0; i < 200; ++i) crowd.push_back(capsule({i * 50.0, 1.0, 0.0}, {i * 50.0, 1.5, 0.0}, 0.2f));
+    const auto hers = [](const VoxelBodies& bodies) {
+        u32 n = 0;
+        for (const VoxelBodyChange& c : bodies.changes()) n += c.size > 0 ? 1u : 0u;
+        return n;
+    };
+    for (const bool her_first : {true, false}) {
+        VoxelBodies bodies;
+        std::vector<Occluder> list = her_first ? her : crowd;
+        list.insert(list.end(), her_first ? crowd.begin() : her.begin(), her_first ? crowd.end() : her.end());
+        bodies.track(list, sun);
+        // Every place is taken, a few of them hers: cells of 128 m (four of a limb's 50 m fit), whichever came first.
+        GIANT_CHECK(bodies.changes().size() == k_voxel_body_changes);
+        const u32 boxes = hers(bodies);
+        GIANT_CHECK(boxes >= 1 && boxes <= 8);
+        for (const VoxelBodyChange& c : bodies.changes()) {
+            if (c.size == 0) {
+                GIANT_CHECK(c.hi.x - c.lo.x < 40.0);
+                continue;
+            }
+            GIANT_CHECK(c.size == 2 && std::fabs(c.voxel - 20.0) < 1e-6 && std::fabs(c.first - 2.5) < 1e-6);
+            GIANT_CHECK(c.hi.y - c.lo.y >= 80.0); // (what its limbs reach, together)
+        }
+        // A stride (30 m), the crowd walking on: still hers, as few.
+        for (Occluder& o : list) {
+            const double by = o.radius > 1.0f ? 30.0 : 1.0;
+            o.a.x += by;
+            o.b.x += by;
+        }
+        bodies.track(list, sun);
+        GIANT_CHECK(bodies.changes().size() == k_voxel_body_changes);
+        GIANT_CHECK(hers(bodies) >= boxes && hers(bodies) <= 8);
+    }
+}

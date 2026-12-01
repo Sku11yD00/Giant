@@ -55,7 +55,14 @@ void VoxelBodies::changed(const Anchor& at, const DVec3& from_sun) {
     const double half = length(at.b - at.a) * 0.5;
     const DVec3 mid = (at.a + at.b) * 0.5;
     VoxelBodyChange change;
-    const auto c = [](double v) { return static_cast<i64>(std::floor(v / k_voxel_body_track_cell)); };
+    // Its cell: a person's is 32 m; a giant's limb takes one four of its lengths fit in, so her body
+    // is a few boxes, not one a limb.
+    double cell = k_voxel_body_track_cell;
+    while (change.size < k_voxel_body_track_sizes && cell < 4.0 * (half + radius)) {
+        cell *= 2.0;
+        ++change.size;
+    }
+    const auto c = [cell](double v) { return static_cast<i64>(std::floor(v / cell)); };
     change.cell = key(c(mid.x), c(mid.y), c(mid.z));
     // What it reaches, and the ground the nearer part of its shadow falls on.
     const double reach = radius * static_cast<double>(k_voxel_body_reach);
@@ -70,14 +77,16 @@ void VoxelBodies::changed(const Anchor& at, const DVec3& from_sun) {
                           std::max(change.hi.z, shadow.z + radius)};
     }
     change.voxel = radius / static_cast<double>(k_voxel_body_least);
+    change.first = change.voxel * k_voxel_body_first;
     change.until = m_track + k_voxel_body_change_frames;
     // Its cell's box from before grows; else a new one, or (full) in place of the one soonest gone
     // (whose bricks are the round's again).
     for (VoxelBodyChange& into : m_changes) {
-        if (into.cell != change.cell) continue;
+        if (into.cell != change.cell || into.size != change.size) continue;
         into.lo = DVec3{std::min(into.lo.x, change.lo.x), std::min(into.lo.y, change.lo.y), std::min(into.lo.z, change.lo.z)};
         into.hi = DVec3{std::max(into.hi.x, change.hi.x), std::max(into.hi.y, change.hi.y), std::max(into.hi.z, change.hi.z)};
         into.voxel = std::max(into.voxel, change.voxel);
+        into.first = std::max(into.first, change.first);
         into.until = change.until;
         return;
     }
@@ -85,9 +94,12 @@ void VoxelBodies::changed(const Anchor& at, const DVec3& from_sun) {
         m_changes.push_back(change);
         return;
     }
-    VoxelBodyChange& oldest = *std::min_element(
-        m_changes.begin(), m_changes.end(), [](const VoxelBodyChange& x, const VoxelBodyChange& y) { return x.until < y.until; });
-    if (oldest.until < change.until) oldest = change; // (all this frame's: the rest is the round's)
+    // (Among those as old, a smaller body's first: a crowd on the move does not take a giant's.)
+    VoxelBodyChange& oldest = *std::min_element(m_changes.begin(), m_changes.end(), [](const VoxelBodyChange& x, const VoxelBodyChange& y) {
+        return x.until != y.until ? x.until < y.until : x.size < y.size;
+    });
+    // (All this frame's and none smaller: the rest is the round's.)
+    if (oldest.until < change.until || oldest.size < change.size) oldest = change;
 }
 
 void VoxelBodies::track(std::span<const Occluder> occluders, const Vec3& sun) {

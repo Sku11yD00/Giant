@@ -119,24 +119,28 @@ void VoxelLight::plan(const VoxelScene& scene, u32 budget, std::span<const Voxel
             for (const VoxelBodyChange& c : changes) {
                 if (size / 8.0 <= c.voxel && lo.x <= c.hi.x && lo.y <= c.hi.y && lo.z <= c.hi.z && lo.x + size >= c.lo.x &&
                     lo.y + size >= c.lo.y && lo.z + size >= c.lo.z) {
+                    // (A brick coarse for its box before the finer ones: few, and all a far view shades with.)
                     m_queued[i] = 2;
-                    m_soon.push_back(i);
+                    (size / 8.0 >= c.first ? m_soon_first : m_soon).push_back(i);
                     break;
                 }
             }
         }
-    } else if (!m_soon.empty()) {
-        for (const u32 i : m_soon) {
-            if (m_queued[i] == 2) m_queued[i] = 0;
+    } else if (!m_soon.empty() || !m_soon_first.empty()) {
+        for (std::deque<u32>* soon : {&m_soon_first, &m_soon}) {
+            for (const u32 i : *soon) {
+                if (m_queued[i] == 2) m_queued[i] = 0;
+            }
+            soon->clear(); // nothing changing any more: the round's
         }
-        m_soon.clear(); // nothing changing any more: the round's
     }
     // Those next: up to a quarter of the budget, the round left half of its own at least.
     {
         const usize upto = std::min<usize>(m_jobs.size() + share, limit - std::min(limit, std::max(1u, reserve / 2)));
-        while (m_jobs.size() < upto && !m_soon.empty()) {
-            const u32 i = m_soon.front();
-            m_soon.pop_front();
+        while (m_jobs.size() < upto && (!m_soon_first.empty() || !m_soon.empty())) {
+            std::deque<u32>& soon = m_soon_first.empty() ? m_soon : m_soon_first;
+            const u32 i = soon.front();
+            soon.pop_front();
             if (m_queued[i] != 2) continue; // new or rebuilt since: lit as that
             m_queued[i] = 0;
             if (!rested(i)) continue; // the round came by
