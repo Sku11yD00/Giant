@@ -5,6 +5,7 @@
 // the player on its shoulder).
 //
 //   stay      stands where it is (one that follows waits) until told else
+//             (who rides it may still walk it by their keys)
 //   come      walks to within its hand's reach of the player, faces them, stays
 //   go        walks to a place, stays there (with the player aboard or not)
 //   pick_up   comes, lays its hand by the player, takes them, holds them

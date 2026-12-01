@@ -96,7 +96,8 @@ public:
     // too small, the player is not on it, they ride another).
     std::string ride(const Around& around, world::EntityId id, std::optional<usize> side, bool steer);
     // Who rides gets off: `to_hand`, her hand comes by her shoulder and takes them (then it holds
-    // them: put_down); else they are let go where they stand. Empty: done or under way.
+    // them: put_down); else they are let go where they stand (not while her hand has them or
+    // is taking them). Empty: done or under way.
     std::string dismount(const Around& around, bool to_hand);
     // Whether the player's keys walk her. False: nobody rides.
     bool set_steer(bool steer);
@@ -113,7 +114,8 @@ public:
         usize side = 1;
         bool steer = true;
     };
-    // The ride as a save keeps it (one getting on is saved as on; one getting off as not).
+    // The ride as a save keeps it (one being lifted across is saved as on; one whose hand still
+    // brings them is that hand's to keep; one getting off is not kept).
     std::optional<Saved> saved() const;
     // False: it cannot be (not simulating, a bad one). One whose character is not in or not
     // posed yet is waited for (k_restore_seconds, by the clock).

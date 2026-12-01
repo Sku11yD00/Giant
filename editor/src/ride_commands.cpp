@@ -137,7 +137,7 @@ void register_ride_commands(ai::CommandRegistry& registry, EditorState& state) {
          "Who rides (ride) gets off. `to` \"hand\" (the default): its hand comes by its shoulder and takes "
          "them, then holds them before its chest as pick_up leaves them (put_down lays them on the ground; "
          "the order `put_down` does both); `to` \"shoulder\": they are let go where they stand, free to walk "
-         "and climb down its limbs. View state.",
+         "and climb down its limbs (refused while its hand has them or is taking them). View state.",
          Json{{"type", "object"},
               {"additionalProperties", false},
               {"properties", {{"to", {{"type", "string"}, {"enum", Json::array({"hand", "shoulder"})}}}}}},
@@ -181,8 +181,8 @@ void register_ride_commands(ai::CommandRegistry& registry, EditorState& state) {
          "defaults), \"none\" (its order is dropped). How near it comes is its own reach at the size it "
          "has, nearer each time its hand falls short; a player who walks off while it reaches is come to "
          "again; one that cannot be done fails with `why` (8 tries, about a minute not walking, or stopped "
-         "short three times over) and what it was doing is stopped; refused while another character has "
-         "the player. `speed`: m/s at the "
+         "short three times over; its hand's moves add 12 s by the root of its size) and what it was doing "
+         "is stopped; pick_up and ride are refused while another character has the player. `speed`: m/s at the "
          "scene's size it walks at (default 1.4; a grown one is faster by the root of its size). At most 16 "
          "orders at once. A new order takes the place of the one it had. View state, not undoable, not "
          "saved. Returns the order as get_orders lists it.",

@@ -230,6 +230,11 @@ std::string RideState::dismount(const Around& around, bool to_hand) {
     Ride& r = *m_ride;
     const HandState::Around& a = around.hands_around;
     if (!to_hand) {
+        // (In her hand, or being taken into it: the hand has them, not the shoulder.)
+        const HandState::Hand* hand = around.hands.find(r.entity);
+        if (r.stage == Stage::handing || (hand != nullptr && (hand->taking || hand->carrying))) {
+            return "its hand has the player (put_down lets them down)";
+        }
         end(around, true);
         return {};
     }
@@ -356,6 +361,8 @@ void RideState::update(const Around& around, double seconds) {
             r.seat_half = half;
         } else if (!made) {
             r.seat = sim::k_no_body;
+        } else {
+            world.move_kinematic(r.seat, middle, turn); // (none could be made at its new size: the old one follows on)
         }
     } else {
         world.move_kinematic(r.seat, middle, turn);
@@ -404,6 +411,7 @@ void RideState::update(const Around& around, double seconds) {
                 // On it already (the seat was made under where they stood on her shoulder, and stood them on it).
                 r.stage = Stage::riding;
                 if (hand != nullptr && !hand->carrying && !hand->taking) static_cast<void>(around.hands.withdraw(a, r.entity));
+            r.raised_hand = false;
                 break;
             }
             end(around, false); // (they went elsewhere, or something else took them)
@@ -418,7 +426,9 @@ void RideState::update(const Around& around, double seconds) {
             const double over = std::hypot(r.seat_at.x - r.lift_from.x, r.seat_at.z - r.lift_from.z);
             const double rise = std::fabs(r.seat_at.y - r.lift_from.y);
             const double way = over + rise;
-            r.lift_split = way > 1e-6 ? std::clamp(static_cast<float>(rise / way), 0.1f, 0.9f) : 0.5f;
+            // (The first leg's share of the time: the rise going up, the way across going down.)
+            const double first_way = r.seat_at.y >= r.lift_from.y ? rise : over;
+            r.lift_split = way > 1e-6 ? std::clamp(static_cast<float>(first_way / way), 0.1f, 0.9f) : 0.5f;
             // (Each leg eased at both ends is at its fastest one and a half times its mean speed:
             // the whole takes what keeps the faster leg at k_lift_speed there, however far it is.)
             const double first_leg = (r.seat_at.y >= r.lift_from.y ? rise : over) / static_cast<double>(r.lift_split);
@@ -444,6 +454,7 @@ void RideState::update(const Around& around, double seconds) {
             r.stage = Stage::riding;
             // (Her hand, if it brought them, goes back.)
             if (hand != nullptr && !hand->carrying && !hand->taking) static_cast<void>(around.hands.withdraw(a, r.entity));
+            r.raised_hand = false;
         }
         break;
     }

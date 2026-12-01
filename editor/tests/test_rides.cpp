@@ -491,9 +491,20 @@ GIANT_TEST("orders: gone, stopped or dropped mid-way; what was being done for on
     f.frames(2.0);
     GIANT_CHECK(apart(f.feet(id), stopped) < 0.5);
     // A new order that cannot begin leaves the one she had.
+    // (One with a body of its own cannot be walked: `go` fails as it begins.)
+    const ai::CommandResult made = f.run("create_entity", {{"shape", "cube"}, {"position", {-80.0, 1.0, -80.0}}});
+    const world::EntityId block = made.ok ? made.value["id"].get<world::EntityId>() : 0;
+    GIANT_CHECK(f.run("order", {{"id", block}, {"order", "stay"}}).ok);
+    GIANT_CHECK(!f.run("order", {{"id", block}, {"order", "go"}, {"to", {0.0, 0.0, 0.0}}}).ok);
+    GIANT_CHECK(f.orders.find(block) != nullptr && f.orders.find(block)->kind == OrderState::Kind::stay);
+    GIANT_CHECK(f.run("order", {{"id", block}, {"order", "none"}}).ok);
+    // A new order stops what the old one was doing: told to stay as she comes, she stops.
+    GIANT_CHECK(f.run("order", {{"id", id}, {"order", "come"}}).ok);
+    f.frames(1.0);
     GIANT_CHECK(f.run("order", {{"id", id}, {"order", "stay"}}).ok);
-    GIANT_CHECK(!f.run("order", {{"id", id}, {"order", "put_down"}}).ok);
-    GIANT_CHECK(f.orders.find(id) != nullptr && f.orders.find(id)->kind == OrderState::Kind::stay);
+    const DVec3 stayed = f.feet(id);
+    f.frames(2.0);
+    GIANT_CHECK(apart(f.feet(id), stayed) < 0.5);
     // Her hand down for them when the order is dropped: taken back.
     GIANT_CHECK(f.run("order", {{"id", id}, {"order", "pick_up"}}).ok);
     GIANT_CHECK(f.until(120.0, [&] { return f.order_state(id) == "reaching"; }));

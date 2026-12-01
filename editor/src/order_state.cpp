@@ -126,6 +126,10 @@ std::string OrderState::give(const Around& around, world::EntityId id, const Giv
     // (What it had is dropped only once the new one has begun: one that cannot begin leaves it.)
     std::optional<Order> had;
     if (const Order* was = find(id)) had = *was;
+    // (What it was doing for the old one is stopped, unless the new one goes on with it: a hand
+    // on its way to take them serves an order to ride as well.)
+    const bool takes = what.kind == Kind::pick_up || what.kind == Kind::ride;
+    if (had && !ended(*had) && !(takes && (had->kind == Kind::pick_up || had->kind == Kind::ride))) unwind(around, *had);
     cancel(id);
     if (m_orders.size() >= k_max_orders) {
         // (Ended ones make room, the oldest first.)
@@ -139,9 +143,11 @@ std::string OrderState::give(const Around& around, world::EntityId id, const Giv
     Order o;
     o.entity = id;
     o.kind = what.kind;
-    o.to = what.to;
-    o.side = what.side;
-    o.steer = what.steer;
+    if (what.kind == Kind::go || what.kind == Kind::put_down) o.to = what.to; // (the others have no use for one)
+    if (what.kind == Kind::ride) {
+        o.side = what.side;
+        o.steer = what.steer;
+    }
     o.speed = std::clamp(std::isfinite(what.speed) ? what.speed : 1.4f, 0.1f, 20.0f);
     o.state = what.kind == Kind::stay ? State::staying : State::walking;
     if (what.kind == Kind::stay) {
@@ -242,7 +248,7 @@ void OrderState::unwind(const Around& around, const Order& o) {
             static_cast<void>(walkers->halt(o.entity));
         }
     }
-    if ((o.kind == Kind::pick_up || o.kind == Kind::ride) && o.step == 1) {
+    if ((o.kind == Kind::pick_up || o.kind == Kind::ride) && o.step < 3) {
         const HandState::Hand* hand = around.rides_around.hands.find(o.entity);
         if (hand != nullptr && !hand->carrying && !hand->taking) static_cast<void>(around.rides_around.hands.withdraw(a, o.entity));
     }
@@ -335,7 +341,10 @@ void OrderState::work(const Around& around, Order& o) {
             }
             break;
         }
-        if (o.kind == Kind::ride && o.step == 0 && o.age == 0.0 && rides.ride(around.rides_around, id, o.side, o.steer).empty()) {
+        // (Stood on it, now or since: lifted from there, no hand laid down at its own body.)
+        if (o.kind == Kind::ride && o.step == 0 && player->on_ground && player->carrier == sim::k_no_body &&
+            player->ground != sim::k_no_body && a.physics.entity_of(player->ground) == id &&
+            rides.ride(around.rides_around, id, o.side, o.steer).empty()) {
             // (They stood on it already: lifted from there.)
             o.step = 3;
             o.state = State::mounting;

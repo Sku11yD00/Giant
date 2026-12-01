@@ -3626,8 +3626,9 @@ who walks off while it reaches is come to again; eight tries, a minute and
 twelve seconds by the root of its size not walking (its hand's moves take
 that much longer), or three stops short of where it was sent with the
 player standing still and out of reach, and the order fails with why.
-What it was doing for a failed or dropped order is stopped (it walks no
-further, a hand down for nobody is taken back). An order to pick up or
+What it was doing for a failed, dropped or replaced order is stopped (it
+walks no further, a hand down for nobody is taken back; a hand on its way
+to take them is kept when the new order is to pick up or ride). An order to pick up or
 carry while another giant has the player is refused, and a new order that
 cannot begin leaves the one it had. `follow` drops the order and has it follow as before;
 `none` drops it. This closes what part 9 left open (she comes near enough
@@ -3642,8 +3643,12 @@ asks for a way every 0.3 s while a key is held; each order (16 at most)
 is a distance a frame and a way asked for when the player has moved a
 sixth of her reach, half a second apart at least; her reach is worked out
 once an order from her file (its joints looked through by name, 24 small
-solves). Nothing while paused, nothing
-view-dependent. Game saves keep who is ridden, on which shoulder and
+solves; and once more as the order is given, to refuse one with no arm).
+Steering casts one ray down every 0.3 s, and each follower asks once a
+frame whether the player stands on her. While paused no order, lift or
+steering moves on (the seat is still looked up and sent where it is).
+Nothing is drawn by it and nothing depends on the view; steering reads
+where the player looks, as their own walking does. Game saves keep who is ridden, on which shoulder and
 whether steered (`ride`, in the `hands` section; one whose hand still
 brings them is kept as that hand holding them; one whose character is
 not in yet is waited for 20 s by the clock, the player falling until
@@ -3656,7 +3661,12 @@ there (a lift that long passes through her own limbs, which may push them
 off it: it is then given up, and they stand where they are); a save made
 while they are lifted across may bring back her empty hand lifted;
 steering asks for a new way every 0.3 s, which a slow search over the
-map (a giant too narrow to stride) may not answer in time: untested; one seat a shoulder, none on her head or in a pocket; steering is
+map (a giant too narrow to stride) may not answer in time: untested; the
+seat trails the drawn shoulder by a step; let go of, a steered giant
+stops at once (no slowing stride); a shoulder too narrow for the order
+`ride` is found only once she has picked them up; her hand taking them off
+her shoulder moves them at up to its own cap (3 s a take), faster than
+8 m/s on a hundred-metre giant; one seat a shoulder, none on her head or in a pocket; steering is
 toward where the player looks, not a rein: she takes the map's way round
 things, or strides straight; a hidden giant's walker lets her go, so one
 hidden while ridden is back where the scene has her; `go` stops where
