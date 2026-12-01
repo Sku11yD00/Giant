@@ -22,6 +22,8 @@
 #include <cmath>
 #include <limits>
 #include <cstdio>
+#include "../src/world_streaming.h"
+
 #include <filesystem>
 #include <fstream>
 #include <utility>
@@ -174,6 +176,35 @@ GIANT_TEST("animation: an FBX character imports as a glTF one does: its skeleton
     const MeshLibrary::Mesh* mesh = f.meshes->find(fbx);
     GIANT_CHECK(mesh != nullptr && mesh->skinned != nullptr && mesh->skinned->find_clip("Grin") == 1);
     std::filesystem::remove_all(dir, ec);
+}
+
+GIANT_TEST("animation: a character is seen from a hundred times its height, by its scale") {
+    Fixture f;
+    world::Entity e;
+    GIANT_CHECK(character_seen_from(*f.meshes, e) == 0.0f); // a cube
+    e.shape = world::Shape::mesh;
+    e.mesh = MeshLibrary::normalize(f.arm);
+    GIANT_CHECK(!character_seen_from(*f.meshes, e).has_value()); // not imported: cannot be told
+    GIANT_CHECK(f.run("list_animations", {{"path", f.arm}}).ok);
+    const MeshLibrary::Mesh* mesh = f.meshes->find(f.arm);
+    GIANT_CHECK(mesh != nullptr && mesh->skinned != nullptr);
+    if (mesh == nullptr || mesh->skinned == nullptr) return;
+    e.mesh = mesh->path;
+    const float height = 2.0f * mesh->skinned->clusters.mesh.bounds.radius;
+    GIANT_CHECK(height > 0.5f && near(*character_seen_from(*f.meshes, e) / (height * k_seen_heights), 1.0));
+    e.transform.scale = {100.0f, -250.0f, 100.0f};
+    GIANT_CHECK(near(*character_seen_from(*f.meshes, e) / (height * 250.0f * k_seen_heights), 1.0));
+    e.transform.scale = {1.0e5f, 1.0e5f, 1.0e5f};
+    GIANT_CHECK(*character_seen_from(*f.meshes, e) == world::k_max_seen_far);
+    // A file that is not skinned is not a character.
+    const std::string plain = ball_file();
+    GIANT_CHECK(f.run("list_animations", {{"path", plain}}).ok);
+    const MeshLibrary::Mesh* ball = f.meshes->find(plain);
+    GIANT_CHECK(ball != nullptr);
+    if (ball != nullptr) {
+        e.mesh = ball->path;
+        GIANT_CHECK(*character_seen_from(*f.meshes, e) == 0.0f);
+    }
 }
 
 GIANT_TEST("animation: a skinned file lists its clips and joints; others have none") {

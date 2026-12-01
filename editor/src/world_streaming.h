@@ -20,6 +20,7 @@
 #include <algorithm>
 #include <array>
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -31,10 +32,21 @@
 namespace giant::editor {
 
 constexpr double k_max_load_radius = 8192.0;
+// A cell is kept as seen from afar (WorldStreaming::seen_from) only past this many metres:
+// under it, the load radius is what a world is made to be seen at.
+constexpr float k_seen_far_least = 1024.0f;
 // StreamingSettings::entities_per_frame at least, behind a game's loading screen.
 constexpr u32 k_loading_entities_per_frame = 1u << 16;
 // ...and StreamingSettings::reads_in_flight.
 constexpr u32 k_loading_reads_in_flight = 1024;
+
+// A character is seen from this many times its height (about 9 pixels tall on a 1080p
+// screen): 180 m for a person, far inside any load radius; 20 km for one 200 m tall.
+constexpr float k_seen_heights = 100.0f;
+// For WorldStreaming::seen_from: how far a character (an entity drawing a skinned file) is
+// seen from, by its file's size and its scale; 0 for anything else, nothing while its file
+// is not imported.
+std::optional<float> character_seen_from(const MeshLibrary& meshes, const world::Entity& entity);
 
 struct StreamingSettings {
     // Cells with any part this near the camera (on the ground, x and z) load.
@@ -68,6 +80,7 @@ struct StreamingStats {
     u32 ground = 0;            // cells whose file holds a terrain tile
     u64 tiles_loaded = 0;      // terrain tiles, ever, since open
     u64 tiles_unloaded = 0;
+    u32 seen_far = 0; // cells whose file holds something seen from past the load radius
 };
 
 class WorldStreaming {
@@ -178,6 +191,16 @@ public:
     StreamingStats stats() const;
     StreamingSettings settings;
 
+    // Things seen from farther than cells load (a character hundreds of metres tall): how far,
+    // in metres, `entity` is seen from (0: no farther than anything else), or nothing when it
+    // cannot be told now (its mesh is not imported). Asked for each entity of a cell as save
+    // writes it; the cell's farthest, when over k_seen_far_least, goes in world.json
+    // (WorldIndex::seen_far) and the cell then loads, and stays loaded, while the camera is
+    // that near it, whatever the load radius. Not set: no cell is.
+    std::function<std::optional<float>(const world::Entity&)> seen_from;
+    // How far the cell's file is seen from (0: it goes by the load radius alone).
+    float seen_far(world::CellCoord cell) const;
+
 private:
     u64 m_updates = 0;
     enum class State { on_disk, reading, ready, loaded, failed };
@@ -235,6 +258,9 @@ private:
     void start_reads(const DVec3& camera);
     void set_state(world::CellCoord coord, Cell& cell, State state); // keeps the counts
     void forget(world::CellCoord coord);                            // no file any more
+    // How far `list` (a cell's entities) is seen from, by seen_from: an entity it cannot tell
+    // of keeps what the cell had (`was`).
+    float seen_of(const std::vector<world::Entity>& list, float was) const;
     Saved write(const world::Scene& scene, std::vector<std::string> meshes);
     // Writes the far ground chunks over the cells whose tile changed (m_far_owed; after
     // their files are written: m_ground is the files'). False on an error (in saved).
@@ -275,6 +301,8 @@ private:
     Own own(const world::Scene& scene, std::vector<std::string>* not_kept = nullptr) const;
     std::unordered_map<world::CellCoord, Cell, world::CellCoordHash> m_cells; // cells with a file
     std::unordered_set<world::CellCoord, world::CellCoordHash> m_ground;     // whose file holds a tile
+    // Cells whose file holds something seen from farther than k_seen_far_least, and how far.
+    std::unordered_map<world::CellCoord, float, world::CellCoordHash> m_seen_far;
     std::array<std::unordered_set<world::CellCoord, world::CellCoordHash>, 2> m_far; // chunk files, levels 1 and 2
     // Cells written whose level-1 chunk is not yet, and level-1 chunks written
     // whose level-2 chunk is not yet (a save cut short owes them to the next).

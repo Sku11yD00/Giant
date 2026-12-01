@@ -545,6 +545,8 @@ int run(const Options& options) {
     editor::TextureLibrary textures(renderer.get(), "giant_cache/textures"); // after the renderer: released first
     state.textures = &textures;
     editor::WorldStreaming world_streaming;
+    // A giant's cell loads, and stays, as far as she is seen from.
+    world_streaming.seen_from = [&meshes](const world::Entity& e) { return editor::character_seen_from(meshes, e); };
     state.world = &world_streaming;
     editor::TerrainMeshes terrain_meshes(renderer.get()); // after the renderer: released first
     state.terrain_meshes = &terrain_meshes;

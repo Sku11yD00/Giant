@@ -3354,6 +3354,13 @@ std::string save_world_index(const WorldIndex& world) {
         if (!world.far_owed.empty()) out["terrain"]["far_owed"] = sorted_list(world.far_owed);
         if (!world.far_owed_2.empty()) out["terrain"]["far_owed_2"] = sorted_list(world.far_owed_2);
     }
+    if (!world.seen_far.empty()) {
+        std::vector<WorldIndex::SeenFar> seen = world.seen_far;
+        std::sort(seen.begin(), seen.end(), [&](const WorldIndex::SeenFar& a, const WorldIndex::SeenFar& b) { return by_zx(a.cell, b.cell); });
+        Json array = Json::array();
+        for (const WorldIndex::SeenFar& s : seen) array.push_back({s.cell.x, s.cell.z, s.metres});
+        out["seen_far"] = std::move(array);
+    }
     return out.dump(2) + "\n";
 }
 
@@ -3461,6 +3468,28 @@ std::optional<LoadError> load_world_index(std::string_view text, WorldIndex& out
             }
         }
         tr.finish();
+    }
+    if (const Json* seen_far = root.get("seen_far", false); seen_far != nullptr && root.ok()) {
+        if (!seen_far->is_array()) root.fail("seen_far", "must be an array of [x, z, metres]");
+        std::unordered_map<CellCoord, bool, CellCoordHash> listed;
+        for (const CellCoord c : world.cells) listed.emplace(c, false);
+        for (usize i = 0; root.ok() && i < seen_far->size(); ++i) {
+            const std::string key = "seen_far[" + std::to_string(i) + "]";
+            const Json& entry = (*seen_far)[i];
+            const bool shaped = entry.is_array() && entry.size() == 3 && entry[2].is_number();
+            const auto c = shaped ? read_cell(Json::array({entry[0], entry[1]})) : std::nullopt;
+            const double metres = shaped ? entry[2].get<double>() : 0.0;
+            if (!c || !(metres > 0.0) || !(metres <= static_cast<double>(k_max_seen_far))) {
+                root.fail(key, "must be [x, z, metres]: a cell and over 0 to " + std::to_string(static_cast<int>(k_max_seen_far)) + " metres");
+            } else if (const auto at = listed.find(*c); at == listed.end()) {
+                root.fail(key, "is not in the world's cells");
+            } else if (at->second) {
+                root.fail(key, "is listed twice");
+            } else {
+                at->second = true;
+                world.seen_far.push_back({*c, static_cast<float>(metres)});
+            }
+        }
     }
     root.finish();
     if (!error.empty()) {

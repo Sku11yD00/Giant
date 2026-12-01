@@ -940,6 +940,42 @@ GIANT_TEST("world index: the far ground a save still owes reads back") {
     GIANT_CHECK(load_world_index(text, back).has_value());
 }
 
+GIANT_TEST("world index: the cells seen from afar read back, and bad ones are refused") {
+    WorldIndex index;
+    index.cells = {{0, 0}, {78, -3}, {5, 5}};
+    GIANT_CHECK(save_world_index(index).find("seen_far") == std::string::npos); // none: not written
+    index.seen_far = {{{78, -3}, 20000.0f}, {{0, 0}, 1500.5f}};
+    const std::string text = save_world_index(index);
+    WorldIndex back;
+    GIANT_CHECK(!load_world_index(text, back).has_value());
+    GIANT_CHECK(back.seen_far.size() == 2 && (back.seen_far[0] == WorldIndex::SeenFar{{78, -3}, 20000.0f}) &&
+                (back.seen_far[1] == WorldIndex::SeenFar{{0, 0}, 1500.5f})); // by z, then x
+    GIANT_CHECK(save_world_index(back) == text);
+    const auto with = [&](const std::string& list) {
+        std::string t = save_world_index(index);
+        const usize at = t.find("\"seen_far\"");
+        usize end = t.find('[', at); // the list's closing bracket
+        for (int depth = 1; depth > 0;) {
+            ++end;
+            depth += t[end] == '[' ? 1 : (t[end] == ']' ? -1 : 0);
+        }
+        t.replace(at, end + 1 - at, "\"seen_far\": " + list);
+        WorldIndex w;
+        const auto error = load_world_index(t, w);
+        return error ? error->message : std::string{};
+    };
+    GIANT_CHECK(with("[[0, 0, 2000]]").empty());
+    GIANT_CHECK(contains(with("3"), "seen_far"));
+    GIANT_CHECK(contains(with("[[0, 0]]"), "seen_far[0]"));
+    GIANT_CHECK(contains(with("[[0, 0, 0]]"), "seen_far[0]"));
+    GIANT_CHECK(contains(with("[[0, 0, -5]]"), "seen_far[0]"));
+    GIANT_CHECK(contains(with("[[0, 0, 65537]]"), "seen_far[0]"));
+    GIANT_CHECK(contains(with("[[0, 0, \"far\"]]"), "seen_far[0]"));
+    GIANT_CHECK(contains(with("[[0.5, 0, 2000]]"), "seen_far[0]"));
+    GIANT_CHECK(contains(with("[[9, 9, 2000]]"), "not in the world's cells"));
+    GIANT_CHECK(contains(with("[[0, 0, 2000], [0, 0, 3000]]"), "listed twice"));
+}
+
 namespace {
 CellDamage some_damage() {
     CellDamage d;

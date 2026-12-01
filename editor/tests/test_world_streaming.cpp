@@ -1406,3 +1406,106 @@ GIANT_TEST("world streaming: a tile in the scene before its cell is read is clea
     w.settle(2620.0, 10.0);
     GIANT_CHECK(w.scene.terrain.paint({41, 0}) && *w.scene.terrain.paint({41, 0}) == other);
 }
+
+namespace {
+// Seen from afar by name: "giant" from 6 km, "titan" from past the cap, "unknown" cannot be told.
+std::optional<float> seen_by_name(const world::Entity& e) {
+    if (e.name == "giant") return 6000.0f;
+    if (e.name == "titan") return 1.0e9f;
+    if (e.name == "unknown") return std::nullopt;
+    if (e.name == "tall") return 900.0f; // under k_seen_far_least: the load radius is enough
+    return 0.0f;
+}
+bool index_mentions(const std::filesystem::path& folder, const char* what) {
+    std::ifstream in(folder / "world.json");
+    const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    return text.find(what) != std::string::npos;
+}
+} // namespace
+
+GIANT_TEST("world streaming: a cell holding a giant loads, and stays, as far as she is seen from") {
+    World w;
+    if (w.renderer == nullptr) return;
+    w.streaming.seen_from = seen_by_name;
+    w.add(10.0, 10.0, "near");
+    w.add(2570.0, 10.0, "far");        // cell (40, 0)
+    w.add(2580.0, 10.0, "tall");
+    const world::EntityId giant = w.add(5000.0, 10.0, "giant"); // cell (78, 0): from x 4992
+    w.add(5010.0, 20.0, "beside her");
+    GIANT_CHECK(w.streaming.create(w.folder, w.scene, w.generation, {}).error.empty());
+    GIANT_CHECK(w.streaming.seen_far({78, 0}) == 6000.0f && w.streaming.seen_far({40, 0}) == 0.0f);
+    GIANT_CHECK(w.streaming.index().seen_far.size() == 1 && index_mentions(w.folder, "seen_far"));
+    GIANT_CHECK(w.streaming.stats().seen_far == 1);
+
+    // 4982 m from her cell with a 200 m load radius: she is in the scene, the far cell is not.
+    w.reopen();
+    GIANT_CHECK(w.streaming.seen_far({78, 0}) == 6000.0f);
+    w.settle(10.0, 10.0);
+    GIANT_CHECK(w.named("near") == 1 && w.named("giant") == 1 && w.named("beside her") == 1 && w.named("far") == 0);
+    GIANT_CHECK(w.scene.find(giant) != nullptr && w.streaming.unsaved_cells(w.scene) == 0);
+    // Past what she is seen from and the margin (6000 + 64): gone, clean. Back inside: in again.
+    w.settle(-1100.0, 10.0);
+    GIANT_CHECK(w.named("giant") == 0 && w.scene.size() == 0);
+    w.settle(-1050.0, 10.0); // inside the margin, outside what she is seen from: not read
+    GIANT_CHECK(w.named("giant") == 0);
+    w.settle(-1000.0, 10.0);
+    GIANT_CHECK(w.named("giant") == 1 && w.named("near") == 0);
+    w.settle(-1050.0, 10.0); // and inside the margin she stays
+    GIANT_CHECK(w.named("giant") == 1);
+
+    // One that cannot be told of now (its mesh not imported) keeps what the cell had.
+    w.settle(10.0, 10.0);
+    w.scene.modify(giant)->name = "unknown";
+    GIANT_CHECK(w.streaming.save(w.scene, {}).error.empty());
+    GIANT_CHECK(w.streaming.seen_far({78, 0}) == 6000.0f);
+    // Bigger than the most there is: capped.
+    w.scene.modify(giant)->name = "titan";
+    GIANT_CHECK(w.streaming.save(w.scene, {}).error.empty());
+    GIANT_CHECK(w.streaming.seen_far({78, 0}) == world::k_max_seen_far);
+    // Moved to another cell: that one is seen from afar now, hers no longer.
+    w.scene.modify(giant)->name = "giant";
+    w.scene.modify(giant)->transform.position.x = 5100.0; // cell (79, 0)
+    GIANT_CHECK(w.streaming.save(w.scene, {}).error.empty());
+    GIANT_CHECK(w.streaming.seen_far({78, 0}) == 0.0f && w.streaming.seen_far({79, 0}) == 6000.0f);
+    w.reopen();
+    w.settle(10.0, 10.0);
+    GIANT_CHECK(w.named("giant") == 1 && w.named("beside her") == 0);
+    // No giant any more: her cell goes by the load radius like any other, and the index says nothing.
+    w.scene.modify(giant)->name = "small";
+    GIANT_CHECK(w.streaming.save(w.scene, {}).error.empty());
+    GIANT_CHECK(w.streaming.index().seen_far.empty() && !index_mentions(w.folder, "seen_far"));
+    w.settle(10.0, 10.0);
+    GIANT_CHECK(w.named("small") == 0);
+    // Deleted with her cell's file: forgotten.
+    w.scene.modify(giant)->name = "giant"; // (not in the scene: nothing changes)
+    w.reopen();
+    w.settle(5100.0, 10.0);
+    w.scene.modify(giant)->name = "giant";
+    GIANT_CHECK(w.streaming.save(w.scene, {}).error.empty() && w.streaming.seen_far({79, 0}) == 6000.0f);
+    w.scene.remove(giant);
+    GIANT_CHECK(w.streaming.save(w.scene, {}).error.empty() && w.streaming.seen_far({79, 0}) == 0.0f);
+}
+
+GIANT_TEST("world streaming: a giant's cell is found in a world of many cells, and without seen_from none is") {
+    World w;
+    if (w.renderer == nullptr) return;
+    w.streaming.seen_from = seen_by_name;
+    for (int i = 0; i < 200; ++i) w.add(20000.0 + 64.0 * i, 10.0, "crowd"); // more cells than the square round the camera
+    w.add(10.0, 10.0, "near");
+    w.add(10.0, 5000.0, "giant");
+    GIANT_CHECK(w.streaming.create(w.folder, w.scene, w.generation, {}).error.empty());
+    w.reopen();
+    w.settle(10.0, 10.0);
+    GIANT_CHECK(w.named("near") == 1 && w.named("giant") == 1 && w.named("crowd") == 0);
+    GIANT_CHECK(w.streaming.stats().loaded == 2);
+
+    // Saved with no seen_from, nothing is seen from afar.
+    World plain;
+    plain.add(10.0, 10.0, "near");
+    plain.add(10.0, 5000.0, "giant");
+    GIANT_CHECK(plain.streaming.create(plain.folder, plain.scene, plain.generation, {}).error.empty());
+    GIANT_CHECK(plain.streaming.index().seen_far.empty());
+    plain.reopen();
+    plain.settle(10.0, 10.0);
+    GIANT_CHECK(plain.named("giant") == 0);
+}

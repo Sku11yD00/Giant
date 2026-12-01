@@ -2074,6 +2074,7 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
                   {"ground", s.ground},
                   {"tiles_loaded", s.tiles_loaded},
                   {"tiles_unloaded", s.tiles_unloaded},
+                  {"seen_far", s.seen_far},
                   {"far_ground", state.far_ground != nullptr ? far_ground_json(*state.far_ground) : Json(nullptr)},
                   {"streaming", streaming_json(*state.world, state.far_ground)}});
          }});

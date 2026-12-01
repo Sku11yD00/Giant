@@ -1032,7 +1032,18 @@ struct WorldIndex {
     // level-1 chunks whose level-2 chunk is not. Empty after a full save.
     std::vector<CellCoord> far_owed;
     std::vector<CellCoord> far_owed_2;
+    // Cells whose file holds something seen from farther off than cells are loaded from (a
+    // giant: it has no far stand-in as still things have), and from how many metres (over 0,
+    // at most k_max_seen_far): such a cell is loaded while the camera is that near. Each a
+    // cell of `cells`, once.
+    struct SeenFar {
+        CellCoord cell;
+        float metres = 0.0f;
+        bool operator==(const SeenFar&) const = default;
+    };
+    std::vector<SeenFar> seen_far;
 };
+inline constexpr float k_max_seen_far = 65536.0f;
 
 // "<x>_<z>.cell.json", in the world's cells folder.
 std::string cell_file_name(CellCoord cell);
