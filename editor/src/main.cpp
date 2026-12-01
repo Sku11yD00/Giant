@@ -594,6 +594,11 @@ int run(const Options& options) {
     editor::GrowthState growth;
     state.growth = &growth;
     animation.grown = &growth.poses();
+    // One grown walks at its size, and moves as slowly as its size asks.
+    walkers.size_of = [&growth](world::EntityId id) { return growth.size(id); };
+    animation.tempo_of = [&growth](world::EntityId id) {
+        return growth.growing().empty() ? 1.0f : editor::WalkerState::tempo(growth.size(id));
+    };
     editor::PeopleTravel travel; // where the people are while the world runs, and their trips
     state.travel = &travel;
     editor::PeopleRoutines routines; // who is sent where as the day goes on
@@ -1209,7 +1214,10 @@ int run(const Options& options) {
         // Matched characters walk as their walkers are steered (the rest stand).
         for (const auto& [id, walker] : walkers.walkers()) {
             if (walker.phase == editor::WalkerState::Phase::walking) {
-                animation.set_goal(id, editor::AnimationState::goal_of(walker.velocity, walker.yaw));
+                // (As its clips have it: at the scene's size, at their own tempo.)
+                const float pace = editor::WalkerState::pace(walker.size);
+                animation.set_goal(id, editor::AnimationState::goal_of(
+                                           {walker.velocity.x / pace, 0.0f, walker.velocity.z / pace}, walker.yaw));
             }
         }
         animation.update(state.scene, meshes, scene_frame.take_for_animation(), game_delta);

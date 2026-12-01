@@ -58,6 +58,7 @@
 #include <atomic>
 #include <map>
 #include <memory>
+#include <functional>
 #include <optional>
 #include <set>
 #include <span>
@@ -87,6 +88,9 @@ public:
     void set_view(const render::View& view, u32 height_pixels);
     // Where those grown are drawn (GrowthState::poses; null: none): their sizes on screen go by it.
     const std::unordered_map<world::EntityId, world::Transform>* grown = nullptr;
+    // How many times as fast as the game's time each one's clips and matching play (one grown
+    // moves slower: WalkerState::tempo); not set: all at 1. Asked once a frame for each.
+    std::function<float(world::EntityId)> tempo_of;
 
     // Without a renderer (tests) poses are worked out but drawn by nothing.
     explicit AnimationState(render::Renderer* renderer);

@@ -621,3 +621,46 @@ GIANT_TEST("character: put back walking up a step with its measured speed, it wa
     physics.set_character_velocity(c, {1e20f, 0.0f, 0.0f});
     GIANT_CHECK(state(physics, c).velocity.x > 10.0f);
 }
+
+GIANT_TEST("character: made again at another size where it stands, moving as it was, pushed out of what it now reaches") {
+    JobSystem jobs(2);
+    PhysicsWorld physics(jobs);
+    physics.add(ground());
+    CharacterDesc desc;
+    desc.position = {0.0, 0.0, 0.0};
+    desc.user = 7;
+    const CharacterId c = physics.add_character(desc);
+    physics.set_character_input(c, {{2.0f, 0.0f, 0.0f}});
+    run(physics, 0.5);
+    const CharacterState before = state(physics, c);
+    GIANT_CHECK(before.on_ground && before.velocity.x > 1.5f);
+    const BodyId old_body = physics.character_body(c);
+    CharacterDesc big = desc;
+    big.height = 5.4f;
+    big.radius = 0.9f;
+    big.step_height = 1.2f;
+    big.position = {100.0, 50.0, 0.0}; // (left out)
+    big.user = 9;                      // (left out)
+    GIANT_CHECK(physics.reshape_character(c, big));
+    const CharacterState after = state(physics, c);
+    GIANT_CHECK(std::fabs(after.position.x - before.position.x) < 1e-6 && std::fabs(after.position.y - before.position.y) < 1e-6);
+    const CharacterDesc now = *physics.character_desc(c);
+    GIANT_CHECK(now.height == 5.4f && now.radius == 0.9f && now.step_height == 1.2f && now.user == 7);
+    GIANT_CHECK(physics.character_body(c) != old_body && !physics.is_character_body(old_body) &&
+                physics.is_character_body(physics.character_body(c)));
+    GIANT_CHECK(physics.user(physics.character_body(c)) == 7);
+    GIANT_CHECK(physics.characters() == 1);
+    // It walks on, on the ground.
+    run(physics, 0.5);
+    const CharacterState later = state(physics, c);
+    GIANT_CHECK(later.on_ground && later.position.x > after.position.x + 0.7 && std::fabs(later.position.y) < 0.05);
+    // A ray meets it at its new height.
+    const auto hit = physics.raycast({later.position.x - 5.0, 4.5, 0.0}, {1.0f, 0.0f, 0.0f}, 10.0);
+    GIANT_CHECK(hit && hit->user == 7);
+    // Not a description, or not a character: as it was.
+    CharacterDesc bad = big;
+    bad.step_height = 5.0f;
+    GIANT_CHECK(!physics.reshape_character(c, bad));
+    GIANT_CHECK(!physics.reshape_character(c + 100, big));
+    GIANT_CHECK(physics.character_desc(c)->height == 5.4f);
+}

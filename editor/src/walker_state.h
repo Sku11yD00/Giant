@@ -17,6 +17,21 @@
 // entity (its character's body carries it). Stopping the simulation (or another
 // scene) lets every walker go.
 //
+// One grown (GrowthState, through `size_of`) walks at its size: its
+// character as wide and tall and stepping as high as it now is (made again
+// as it grows, a fiftieth at a time), its speed by the square root of its
+// size (pace(): a stride as many times longer, taken as many times the
+// root slower, as anything that large and heavy walks; its clips are played
+// that much slower: tempo()), keeping as far from others, and they from
+// it, as its size asks; it steps over those under a third its width.
+// Past k_stride_radius wide it strides: no character (one that wide
+// sweeps every triangle under it), its feet follow the fixed world by a
+// few rays a fixed step: up what is no higher than its step (a house under
+// a hundred-metre giant's knee is stood on), stopped by what is higher
+// (sliding along it), falling where there is nothing; its way is straight
+// to where it is going (the map is a person's). Then nothing is pushed by
+// it and the player is not kept out of it: it has no body.
+//
 // View state: not undone; game saves keep the walkers (GameSaves: where
 // each stands and is going, made again with `resume`), but not those of
 // people's entities (people_state.h: theirs walk their trips).
@@ -27,6 +42,7 @@
 
 #include "giant/nav/follow.h"
 
+#include <functional>
 #include <optional>
 #include <string>
 #include <unordered_map>
@@ -64,9 +80,34 @@ public:
         double left_from = 0.0;   // metres of its path it had left then
         double expected = 0.0;    // metres it was steered to walk meanwhile
         double near_end_for = 0.0; // simulated seconds within 3 m of the end
-        float height = 1.8f;      // its character's
+        float height = 1.8f;      // its character's, at the scene's size (as settings.radius and speed are)
         u32 searches = 0; // the way looked for (1 + times stuck)
+        float size = 1.0f;      // times the scene's scale it walks at (size_of)
+        float made_size = 1.0f; // its character's
+        bool striding = false;  // too wide for a character: its feet follow the ground by rays
+        DVec3 previous{};       // striding: its feet before the last fixed step
+        float fall = 0.0f;      // striding: metres a second down
+        float radius() const { return settings.radius * size; }
     };
+
+    // How many times the scene's scale each walks at (GrowthState::size); not set: all at 1.
+    std::function<float(world::EntityId)> size_of;
+    // Times its speed at the scene's size one `size` times as large walks, and times as fast
+    // its clips play (the two multiply to its stride: `size` times as long).
+    static float pace(float size);
+    static float tempo(float size);
+    // Wider than this (metres, its radius at its size) one strides.
+    static constexpr float k_stride_radius = 1.5f;
+    // What it steers by at its size (speed, radius and the distances of `settings`).
+    static nav::FollowSettings sized(const Walker& w);
+    // Where its feet are and how it moves now (its character's, or its stride's).
+    struct Standing {
+        DVec3 feet{};
+        Vec3 velocity{};
+    };
+    std::optional<Standing> standing(world::EntityId id) const;
+    // Whether `id` would stride at the size it has now (walking or not): its way is not the map's.
+    bool strides(const world::Scene& scene, world::EntityId id) const;
 
     static constexpr usize k_max_walkers = 512;
     static constexpr u32 k_max_searches = 4;
@@ -133,12 +174,21 @@ private:
     std::string start(const world::Scene& scene, world::EntityId id, const DVec3& to, float speed,
                       const std::vector<DVec3>* path, const Resume* from);
     bool make_character(Walker& w);
+    float radius_of(const world::Entity& e) const; // at the scene's size
+    sim::CharacterDesc describe(const Walker& w) const;
+    // Its character (or none: striding) as its size now asks. False: the physics refused.
+    bool fit(Walker& w);
+    // Looks for the way from its feet (striding: straight there).
+    void seek(Walker& w);
+    void stride(Walker& w, u32 steps);
 
     PhysicsState& m_physics;
     NavState& m_nav;
     u64 m_scene = 0;
     u64 m_run = 0;   // the physics' run they were made in
     u64 m_steps = 0; // the physics' fixed steps, as last seen
+    u64 m_stride_steps = 0; // and as last stridden
+    std::vector<world::EntityId> m_big; // scratch: those wider than a square of the grid
     std::unordered_map<world::EntityId, Walker> m_walkers;
     std::unordered_map<world::EntityId, world::Transform> m_poses;
     std::vector<world::EntityId> m_moved;

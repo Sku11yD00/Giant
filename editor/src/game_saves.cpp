@@ -386,12 +386,12 @@ std::string GameSaves::save_to(EditorState& state, const std::string& slot, bool
             for (const world::EntityId id : ids) {
                 const WalkerState::Walker& w = state.walkers->walkers().at(id);
                 const world::Entity* e = state.scene.find(id);
-                const std::optional<sim::CharacterState> c = state.physics->world().character_state(w.character);
+                const std::optional<WalkerState::Standing> c = state.walkers->standing(id);
                 if (e == nullptr || !c) continue; // (gone: let go, or its character made again, on the next step)
                 if (e->person != 0) continue; // (a person's entity walking its trip: neither is the save's)
                 SavedWalker saved;
                 saved.entity = id;
-                saved.resume = {c->position, w.yaw, c->velocity, w.target, w.settings.speed, w.phase, w.reason};
+                saved.resume = {c->feet, w.yaw, c->velocity, w.target, w.settings.speed, w.phase, w.reason};
                 saved.of_position = e->transform.position;
                 saved.of_rotation = e->transform.rotation;
                 add(saved);

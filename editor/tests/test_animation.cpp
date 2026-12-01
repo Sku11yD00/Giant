@@ -1443,6 +1443,34 @@ GIANT_TEST("animation: a matched character is no obstacle to walk round, as one 
     GIANT_CHECK(out.empty());
 }
 
+GIANT_TEST("animation: one's own tempo moves its clip on slower or faster than the game's time") {
+    Fixture f;
+    const world::EntityId slow = f.add_arm();
+    const world::EntityId plain = f.add_arm();
+    GIANT_CHECK(f.run("set_animation", {{"id", slow}, {"clip", "bend"}}).ok);
+    GIANT_CHECK(f.run("set_animation", {{"id", plain}, {"clip", "bend"}}).ok);
+    f.frame_step(0.0);
+    const AnimationState::Animated* a = f.animation->find(slow);
+    const AnimationState::Animated* b = f.animation->find(plain);
+    GIANT_CHECK(a != nullptr && b != nullptr);
+    if (a == nullptr || b == nullptr) return;
+    u32 asked = 0;
+    f.animation->tempo_of = [&](world::EntityId id) {
+        ++asked;
+        return id == slow ? 0.25f : 1.0f;
+    };
+    const float a0 = a->player.main().time, b0 = b->player.main().time;
+    f.frame_step(0.2);
+    GIANT_CHECK(std::fabs((b->player.main().time - b0) - 0.2f) < 1e-4f);
+    GIANT_CHECK(std::fabs((a->player.main().time - a0) - 0.05f) < 1e-4f);
+    GIANT_CHECK(asked == 2); // once a frame each
+    // Not a number: the game's time.
+    f.animation->tempo_of = [](world::EntityId) { return std::nanf(""); };
+    const float a1 = a->player.main().time;
+    f.frame_step(0.1);
+    GIANT_CHECK(std::fabs((a->player.main().time - a1) - 0.1f) < 1e-4f);
+}
+
 GIANT_TEST("animation: a pose held from outside shows instead of the clips', until released") {
     Fixture f;
     const world::EntityId arm = f.add_arm();

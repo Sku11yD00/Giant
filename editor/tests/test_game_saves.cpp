@@ -750,6 +750,88 @@ GIANT_TEST("game saves: walkers walk on from where the save had them; one arrive
     std::filesystem::remove_all(folder, error);
 }
 
+GIANT_TEST("game saves: a giant striding walks on at its size from where the save had it") {
+    const std::filesystem::path folder = fresh_folder();
+    {
+        PhysicsState physics;
+        NavState nav{nullptr, nullptr, nullptr};
+        WalkerState walkers{physics, nav};
+        GrowthState growth;
+        WorldStreaming streaming;
+        GameSaves saves;
+        EditorState state;
+        state.physics = &physics;
+        state.nav = &nav;
+        state.walkers = &walkers;
+        state.growth = &growth;
+        state.world = &streaming;
+        state.saves = &saves;
+        walkers.size_of = [&growth](world::EntityId id) { return growth.size(id); };
+        ai::CommandRegistry commands;
+        register_scene_commands(commands, state);
+        register_physics_commands(commands, state);
+        register_nav_commands(commands, state);
+        register_walker_commands(commands, state);
+        register_growth_commands(commands, state);
+        register_save_commands(commands, state);
+        connect_walkers(state);
+        connect_growth(state);
+        const auto run = [&](const char* name, const Json& args = Json::object()) {
+            return commands.execute(name, args, {});
+        };
+        world::Scene& scene = state.scene;
+        world::Entity floor;
+        floor.shape = world::Shape::plane;
+        floor.transform.position = {64.0, 0.0, 64.0};
+        floor.transform.scale = {120.0f, 1.0f, 120.0f};
+        scene.add(floor);
+        world::Entity e;
+        e.shape = world::Shape::cube;
+        e.body = world::BodyKind::none;
+        e.transform.position = {20.0, 0.9, 64.0};
+        e.transform.scale = {0.5f, 1.8f, 0.5f};
+        const world::EntityId a = scene.add(e);
+        GIANT_CHECK(streaming.create(folder, scene, state.scene_generation, {}).error.empty());
+        const auto frame = [&] { // as the editor's frame has them
+            walkers.before_step(scene, 1.0 / 60.0);
+            physics.update(scene, scene.take_changes(), 1.0 / 60.0);
+            walkers.after_step();
+            growth.update(scene, physics.simulating(), physics.runs(), 1.0 / 60.0);
+            nav.update(scene);
+            saves.update(state, 1.0 / 60.0);
+        };
+        frame();
+        GIANT_CHECK(run("simulate", {{"on", true}}).ok);
+        GIANT_CHECK(run("grow", {{"id", a}, {"size", 16.0}, {"seconds", 0.0}}).ok);
+        GIANT_CHECK(run("walk_to", {{"id", a}, {"to", {100.0, 0.0, 64.0}}}).ok);
+        for (int i = 0; i < 180; ++i) frame(); // 3 s at 5.6 m/s
+        const WalkerState::Walker* w = walkers.find(a);
+        GIANT_CHECK(w != nullptr && w->striding && w->phase == WalkerState::Phase::walking);
+        const DVec3 at = *walkers.feet_of(scene, a);
+        GIANT_CHECK(at.x > 30.0 && at.x < 40.0);
+        ai::CommandResult r = run("save_game", {{"slot", "giant"}, {"wait", true}});
+        GIANT_CHECK(r.ok && r.value["walkers"] == 1 && r.value["grown"] == 1);
+        GIANT_CHECK(run("simulate", {{"on", false}}).ok);
+        frame();
+        GIANT_CHECK(walkers.size() == 0 && growth.size(a) == 1.0f);
+        r = run("load_game", {{"slot", "giant"}, {"wait", true}});
+        GIANT_CHECK(r.ok && physics.simulating() && growth.size(a) == 16.0f);
+        for (int i = 0; i < 4 && saves.walkers_waiting() > 0; ++i) frame();
+        GIANT_CHECK(saves.walkers_waiting() == 0 && saves.status().walkers_applied == 1);
+        w = walkers.find(a);
+        GIANT_CHECK(w != nullptr && w->striding && w->size == 16.0f && physics.world().characters() == 0);
+        if (w != nullptr) {
+            const DVec3 now = *walkers.feet_of(scene, a);
+            GIANT_CHECK(std::fabs(now.x - at.x) < 0.6 && std::fabs(now.z - at.z) < 0.01);
+            for (int i = 0; i < 2400 && walkers.find(a)->phase != WalkerState::Phase::arrived; ++i) frame();
+            GIANT_CHECK(walkers.find(a)->phase == WalkerState::Phase::arrived);
+            GIANT_CHECK(std::fabs(walkers.feet_of(scene, a)->x - 100.0) < 5.0);
+        }
+    }
+    std::error_code error;
+    std::filesystem::remove_all(folder, error);
+}
+
 GIANT_TEST("game saves: what had grown is the size it was, part way through its spurt, and grows on") {
     const std::filesystem::path folder = fresh_folder();
     {

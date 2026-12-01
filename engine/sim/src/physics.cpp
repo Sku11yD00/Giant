@@ -2030,6 +2030,28 @@ void PhysicsWorld::remove_character(CharacterId id) {
     m_impl->characters.erase(it);
 }
 
+bool PhysicsWorld::reshape_character(CharacterId id, const CharacterDesc& as) {
+    const auto it = m_impl->characters.find(id);
+    if (it == m_impl->characters.end()) return false;
+    Impl::Character& c = it->second;
+    CharacterDesc desc = as;
+    desc.position = from_jolt_r(c.body->GetPosition());
+    desc.user = c.desc.user;
+    if (!valid_character(desc)) return false;
+    JPH::Ref<JPH::CharacterVirtual> made =
+        m_impl->make_character(desc, desc.position, from_jolt(c.body->GetLinearVelocity()));
+    if (made == nullptr || made->GetInnerBodyID().IsInvalid()) return false; // full
+    m_impl->character_bodies.erase(c.body->GetInnerBodyID().GetIndexAndSequenceNumber());
+    c.body = made;
+    c.desc = desc;
+    c.room = nullptr; // (clear_at's shape: made again at its new size)
+    c.climbing = false;
+    c.mantling = false;
+    m_impl->index_character(c);
+    m_impl->refresh(*c.body);
+    return true;
+}
+
 bool PhysicsWorld::contains_character(CharacterId id) const { return m_impl->characters.count(id) != 0; }
 
 void PhysicsWorld::set_character_input(CharacterId id, const CharacterInput& input) {
