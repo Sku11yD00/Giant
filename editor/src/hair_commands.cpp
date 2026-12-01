@@ -27,7 +27,7 @@ void register_hair_commands(ai::CommandRegistry& registry, EditorState& state) {
          "still growing (a groom grows on a worker after it is put on or "
          "changed: a few frames, about a second for 200000 strands; changed hair shows its old groom until "
          "the new one is grown and sent to the GPU, and hair changed every frame keeps the old one until the "
-         "changes stop), how many moved in the last update (the nearest within 30 m of the camera with "
+         "changes stop), how many moved in the last update (the nearest within 30 m of the camera, times its `scale` for a giant's, by how near they look, with "
          "`moves` on, up to 16 of them and 4096 guides in all; the rest hang as grown), how many the "
          "renderer is given, strands in all, entities left out (more than 256 wear hair, or more than "
          "2000000 strands in all: lowest ids first), simulations put back at rest after going wrong. With "
@@ -36,8 +36,10 @@ void register_hair_commands(ai::CommandRegistry& registry, EditorState& state) {
          "none: its file is not loaded or has no skeleton, no such joint, or a groom file that cannot be read, which is "
          "not tried again until the setting changes; empty otherwise), a character's `joint` and the "
          "`capsules` of its body the hair is pushed aside by, where it is drawn (`position`, `rotation` x y z "
-         "w: its entity's, as the physics, a walker or a swing moves it, or its joint's as animated), its "
-         "strands and guides, its longest strand (metres), its bounds, and with `points` true where its "
+         "w: its entity's, as the physics, a walker or a swing moves it, or its joint's as animated), its `scale` "
+         "(a character's hair is grown for it at scale 1 and drawn, and moved, at its entity's scale: width, length, "
+         "curl and how far off it still moves all follow; 1 for anything else), its "
+         "strands and guides, its longest strand (metres) and its bounds (both as grown: times `scale` as drawn), and with `points` true where its "
          "guides' points are (16 a guide, root first, in the entity's or joint's space without its scale: as "
          "simulated, or as grown). `wait` true waits for "
          "every groom being grown first and shows it at once; the renderer still needs a few frames to draw "
@@ -75,6 +77,7 @@ void register_hair_commands(ai::CommandRegistry& registry, EditorState& state) {
                              {"joint", v.joint},
                              {"position", {v.position.x, v.position.y, v.position.z}},
                              {"rotation", {v.rotation.x, v.rotation.y, v.rotation.z, v.rotation.w}},
+                             {"scale", v.scale},
                              {"capsules", v.capsules},
                              {"simulated", v.simulated},
                              {"strands", v.strands},

@@ -26,7 +26,8 @@
 // Bounds (rule 9): entities wear hair lowest ids first, up to k_max_hair of
 // them and k_max_strands strands in all; the rest are left out (nothing
 // grown or kept for them). The nearest with `moves` on are simulated:
-// within k_simulate_within metres, at most k_max_simulated of them and
+// within k_simulate_within metres (times its scale for a character's: a giant's is seen from
+// that much farther, and is ranked as near as it looks, its distance over its scale), at most k_max_simulated of them and
 // k_max_simulated_guides guides in all, stepped side by side on two
 // workers; the rest hang as grown. One that was moving keeps its place
 // until another is clearly nearer (no trading places every frame at the
@@ -154,10 +155,11 @@ public:
         std::string joint;   // a character's: the joint it rides
         DVec3 position{};    // where it is drawn (as last placed; never placed: at its entity, a character's joint at rest)
         Quat rotation{};
+        float scale = 1.0f;  // how many times its grown size it is drawn at (a character's entity's scale; 1 otherwise)
         u32 capsules = 0;    // of its body, felt
         u32 strands = 0;
         u32 guides = 0;
-        float longest = 0.0f;
+        float longest = 0.0f; // (this and the bounds as grown: times `scale` as drawn)
         Vec3 bounds_min{};
         Vec3 bounds_max{};
         std::span<const Vec3> guide_points; // as simulated (or at rest), the groom's space

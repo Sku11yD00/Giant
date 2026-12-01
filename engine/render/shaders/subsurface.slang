@@ -68,8 +68,10 @@ void cs_spread(uint3 id : SV_DispatchThreadID) {
             const float dq = depth.Load(int3(q, 0));
             const float zq = dq > 0.0 ? f.near_plane / dq : 1.0e6;
             if (there.a > 0.0) {
-                // Further in depth than the scatter: the middle's instead.
-                c = lerp(there.rgb, middle.rgb, saturate(abs(zq - z) / middle.a));
+                // Further in depth than the scatter: the middle's instead. (The lesser of the
+                // two's: a person standing before a giant's skin, whose light spreads metres,
+                // does not bleed onto it.)
+                c = lerp(there.rgb, middle.rgb, saturate(abs(zq - z) / min(middle.a, there.a)));
             }
         }
         sum += c * tap.rgb;

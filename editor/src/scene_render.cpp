@@ -118,9 +118,15 @@ u32 face_slot(SceneFrame& out, world::EntityId entity, const std::shared_ptr<con
     return free_slot;
 }
 
+// A look's scatter on something `skin_scale` times its size, within what the renderer takes
+// (so looks it would draw alike are one).
+float skin_scatter(const world::SkinLook& s, float skin_scale) { return std::clamp(s.scatter * skin_scale, 0.0005f, 100.0f); }
+
+// (`skin_scale`: skin_size of what wears it; 1 for anything but a mesh: shapes, and
+// scattered things whatever their size, keep the look's own.)
 u32 material_index(const world::Material& m, SceneFrame& out, bool textured = false, bool terrain = false,
                    const world::Material* wind = nullptr, const world::Material* surface = nullptr,
-                   u32 face = k_no_face) {
+                   u32 face = k_no_face, float skin_scale = 1.0f) {
     const world::Material& bends = wind != nullptr ? *wind : m;
     const world::Material& w = surface != nullptr ? *surface : m;
     SceneFrame::MaterialKey key{};
@@ -145,7 +151,7 @@ u32 material_index(const world::Material& m, SceneFrame& out, bool textured = fa
             detail = seen->second;
         }
         key.bits[19] = 1u | (textured && face != k_no_face ? (face + 1u) << 8 : 0u); // (a face's skin is its own look)
-        const float skin[7] = {s.scatter, s.strength, s.lobe_roughness[0], s.lobe_roughness[1],
+        const float skin[7] = {skin_scatter(s, skin_scale), s.strength, s.lobe_roughness[0], s.lobe_roughness[1],
                                s.lobe_mix,  s.transmission, s.detail_tiling};
         std::memcpy(&key.bits[20], skin, sizeof(skin));
         key.bits[27] = detail;
@@ -205,7 +211,7 @@ u32 material_index(const world::Material& m, SceneFrame& out, bool textured = fa
             const world::SkinLook& s = *m.skin;
             out.skin_key.insert(out.skin_key.end(), &key.bits[19], &key.bits[28]);
             render::SkinLook look;
-            look.scatter = s.scatter;
+            look.scatter = skin_scatter(s, skin_scale);
             look.strength = s.strength;
             look.lobe_roughness[0] = s.lobe_roughness[0];
             look.lobe_roughness[1] = s.lobe_roughness[1];
@@ -436,6 +442,7 @@ void emit(world::Shape shape, const std::string& mesh_path, const world::Transfo
         mesh = renderer.builtin(builtin(shape));
     }
     if (shape != world::Shape::cloth) i.scale = t.scale;
+    const float skin_scale = shape == world::Shape::mesh ? skin_size(t.scale) : 1.0f;
     i.position = t.position;
     i.rotation = t.rotation;
     i.moves = moves;
@@ -467,9 +474,9 @@ void emit(world::Shape shape, const std::string& mesh_path, const world::Transfo
                 }
             }
             if (p == 0) {
-                i.material = material_index(m, out, file->has_uvs, false, nullptr, nullptr, face_of(m));
+                i.material = material_index(m, out, file->has_uvs, false, nullptr, nullptr, face_of(m), skin_scale);
             } else if (own_look != nullptr) {
-                i.material = material_index(*own_look, out, file->has_uvs, false, &m, nullptr, face_of(*own_look));
+                i.material = material_index(*own_look, out, file->has_uvs, false, &m, nullptr, face_of(*own_look), skin_scale);
             } else if (part.hidden) {
                 continue; // a clear shell: nothing is blended
             } else {
@@ -477,14 +484,15 @@ void emit(world::Shape shape, const std::string& mesh_path, const world::Transfo
                 world::Material surface;
                 const bool entitys = part.surface_on(m, surface);
                 const world::Material& used = part.material ? *part.material : plain;
-                i.material = material_index(used, out, file->has_uvs, false, &m, entitys ? &surface : nullptr, face_of(used));
+                i.material = material_index(used, out, file->has_uvs, false, &m, entitys ? &surface : nullptr, face_of(used),
+                                            skin_scale);
             }
             cell.instances.push_back(i);
         }
         return;
     }
     i.mesh = mesh;
-    i.material = material_index(m, out, has_uvs(shape, file));
+    i.material = material_index(m, out, has_uvs(shape, file), false, nullptr, nullptr, k_no_face, skin_scale);
     cell.instances.push_back(i);
 }
 
@@ -1204,7 +1212,8 @@ bool follow_figures(const FigureDraws* draws, const render::Renderer& renderer, 
         const auto [it, added] = out.figure_tints.try_emplace(f.material, 0u);
         if (added) {
             render::Instance counted = k_hole;
-            counted.material = it->second = material_index(*f.material, out, textured);
+            counted.material = it->second =
+                material_index(*f.material, out, textured, false, nullptr, nullptr, k_no_face, skin_size(f.at.scale));
             out.figure_made.instances.push_back(counted);
         }
         return it->second;

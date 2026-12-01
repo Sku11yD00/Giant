@@ -51,7 +51,7 @@ std::array<float, 3> skin_transmittance(float mm) {
 
 gpu::SkinLook to_gpu(const SkinLook& look, u32 detail) {
     gpu::SkinLook out{};
-    out.scatter = finite_in(look.scatter, 0.0005f, 0.1f, 0.012f);
+    out.scatter = finite_in(look.scatter, 0.0005f, 100.0f, 0.012f);
     out.strength = finite_in(look.strength, 0.0f, 1.0f, 1.0f);
     out.lobe_roughness[0] = finite_in(look.lobe_roughness[0], 0.1f, 4.0f, 0.75f);
     out.lobe_roughness[1] = finite_in(look.lobe_roughness[1], 0.1f, 4.0f, 1.3f);

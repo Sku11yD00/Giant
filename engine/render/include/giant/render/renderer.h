@@ -196,7 +196,7 @@ inline constexpr u32 k_max_skin_looks = 255;
 // `detail_tiling`, bending the shading normal on top of the material's own
 // normal map (an unknown, removed or sRGB texture: none).
 struct SkinLook {
-    float scatter = 0.012f;   // metres (0.0005 to 0.1)
+    float scatter = 0.012f;   // metres (0.0005 to 100: a person's is 0.1 at most, a giant's that times her size)
     float strength = 1.0f;    // 0 to 1
     float lobe_roughness[2] = {0.75f, 1.3f}; // times the material's (0.1 to 4)
     float lobe_mix = 0.15f;   // 0 to 1
