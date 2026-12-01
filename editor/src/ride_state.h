@@ -38,9 +38,8 @@ namespace giant::editor {
 
 class RideState {
 public:
-    static constexpr float k_lift_speed = 8.0f;       // metres a second the player is lifted across at most, and
-    static constexpr float k_least_lift_seconds = 0.5f; // so long at least,
-    static constexpr float k_most_lift_seconds = 6.0f;  // so long at most
+    static constexpr float k_lift_speed = 8.0f;       // metres a second the player is lifted across at its fastest
+    static constexpr float k_least_lift_seconds = 0.5f; // (a short lift takes so long at least)
     static constexpr float k_seat_change = 0.05f;     // of its size: a seat grown or shrunk by more is made again
     static constexpr float k_room = 1.1f;             // times the player's radius a seat's half width is at least
     static constexpr double k_restore_seconds = 20.0; // a save's ride whose character is not in is waited for so long
@@ -83,6 +82,7 @@ public:
         DVec3 lift_last{};
         double stuck = 0.0;   // seconds the lift has waited at its end for a seat to stand on
         bool asked_hand = false; // leaving: her hand was told to take them
+        bool raised_hand = false; // her hand is lifted for the ride (taken back if the ride ends with it empty)
         bool restoring = false;  // a save's: put on the seat once it is made
         double steer_wait = 0.0;
     };
@@ -91,7 +91,7 @@ public:
     std::function<bool(world::EntityId)> ordered;
 
     // The player set on `id`'s shoulder (`side`: 0 left, 1 right; none: the side of the hand that
-    // holds them, else its right): from its hand, or from where they stand on it. Empty: done or
+    // holds them, else the one nearer where they stand on it): from its hand, or from where they stand on it. Empty: done or
     // under way; else why not (not simulating, nobody plays, no such entity, no shoulders found,
     // too small, the player is not on it, they ride another).
     std::string ride(const Around& around, world::EntityId id, std::optional<usize> side, bool steer);
@@ -125,9 +125,9 @@ public:
     bool rides(world::EntityId id) const { return m_ride && m_ride->entity == id; }
 
 private:
-    std::string prepare(const Around& around, Ride& ride) const;
+    std::string prepare(const Around& around, Ride& to) const;
     void end(const Around& around, bool release);
-    void begin_lift(Ride& ride, const DVec3& from);
+    void begin_lift(Ride& r, const DVec3& from);
 
     std::optional<Ride> m_ride;
     u64 m_scene = 0;

@@ -107,7 +107,7 @@ void register_ride_commands(ai::CommandRegistry& registry, EditorState& state) {
          "from its hand (pick_up first: the hand that holds them is brought by its shoulder, then they are "
          "lifted across), or from wherever they stand on it (a limb climbed: set_limbs). They stand level on "
          "a seat over the shoulder (`shoulder`: left or right; left out: the side of the hand that holds "
-         "them, else right) and are carried as it walks, turns and grows; a shoulder too narrow seats nobody "
+         "them, else the one nearer where they stand) and are carried as it walks, turns and grows; a shoulder too narrow seats nobody "
          "(about three times a person's size and up). While riding the player's own keys walk it (`steer`, "
          "default true): forward is where the player looks, sprint runs, let go of it stops; an order that "
          "walks it (order) has it first. One rides at once. The order `ride` does all of it from the ground "
@@ -180,7 +180,9 @@ void register_ride_commands(ai::CommandRegistry& registry, EditorState& state) {
          "(its order is dropped and it follows the player: follow, as it followed before or by the "
          "defaults), \"none\" (its order is dropped). How near it comes is its own reach at the size it "
          "has, nearer each time its hand falls short; a player who walks off while it reaches is come to "
-         "again; one that cannot be done fails with `why` (8 tries, or a minute). `speed`: m/s at the "
+         "again; one that cannot be done fails with `why` (8 tries, about a minute not walking, or stopped "
+         "short three times over) and what it was doing is stopped; refused while another character has "
+         "the player. `speed`: m/s at the "
          "scene's size it walks at (default 1.4; a grown one is faster by the root of its size). At most 16 "
          "orders at once. A new order takes the place of the one it had. View state, not undoable, not "
          "saved. Returns the order as get_orders lists it.",
@@ -206,7 +208,7 @@ void register_ride_commands(ai::CommandRegistry& registry, EditorState& state) {
              const std::string name = args["order"].get<std::string>();
              state.orders->current(around);
              if (name == "none" || name == "follow") {
-                 const bool had = state.orders->cancel(id);
+                 const bool had = state.orders->drop(around, id);
                  if (name == "none") {
                      if (!had) return CommandResult::failure("entity " + std::to_string(id) + " has no order");
                      return CommandResult::success(Json{{"id", id}, {"order", "none"}});
@@ -243,7 +245,8 @@ void register_ride_commands(ai::CommandRegistry& registry, EditorState& state) {
         {"get_orders",
          "The orders given (order): each character's `id`, its `order`, its `state` (walking; reaching: "
          "its hand is down for the player or lifting them; mounting: they are being set on its shoulder; "
-         "lowering; staying; done; failed, with `why`), `speed`, `to` when it has one, and for one that "
+         "lowering; staying; done; failed, with `why`), `speed`, `to` when it has one, for `ride` its "
+         "`shoulder` and `steer`, and for one that "
          "comes to the player how far `apart` they are, how near it comes (`within`, metres) and its "
          "`tries`; and `max`.",
          Json{{"type", "object"}, {"additionalProperties", false}},

@@ -19,6 +19,7 @@
 #include "giant_test.h"
 #include "gltf_test_files.h"
 
+#include <algorithm>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
@@ -196,7 +197,20 @@ GIANT_TEST("rides: from her hand the player is set on her shoulder, carried as s
     const double held_at = f.player().position.y;
     ai::CommandResult r = f.run("ride", {{"id", id}});
     GIANT_CHECK(r.ok && r.value["riding"] == true && r.value["stage"] == "handing" && r.value["shoulder"] == "left");
-    GIANT_CHECK(f.until(30.0, [&] { return f.rides.riding() != nullptr && f.rides.riding()->stage == RideState::Stage::riding; }));
+    // Lifted across no faster than 8 m/s.
+    double fastest = 0.0;
+    bool lifted = false;
+    for (int i = 0; i < 1800 && f.rides.riding() != nullptr && f.rides.riding()->stage != RideState::Stage::riding; ++i) {
+        const bool mounting = f.rides.riding()->stage == RideState::Stage::mounting;
+        const DVec3 was = f.player().position;
+        f.frame();
+        if (mounting && f.rides.riding() != nullptr && f.rides.riding()->stage == RideState::Stage::mounting) {
+            fastest = std::max(fastest, apart(f.player().position, was) / k_frame);
+            lifted = true;
+        }
+    }
+    GIANT_CHECK(lifted && fastest > 0.5 && fastest < 1.1 * static_cast<double>(RideState::k_lift_speed));
+    GIANT_CHECK(f.rides.riding() != nullptr && f.rides.riding()->stage == RideState::Stage::riding);
     const RideState::Ride* ride = f.rides.riding();
     GIANT_CHECK(ride != nullptr);
     if (ride == nullptr) return;
@@ -399,4 +413,113 @@ GIANT_TEST("orders: one told to stay does not follow; told to follow she does; a
     GIANT_CHECK(f.order_state(id) == "done" && f.orders.find(id)->tries >= 1);
     const HandState::Hand* hand = f.hands.find(id);
     GIANT_CHECK(hand != nullptr && hand->carrying);
+}
+
+GIANT_TEST("rides: the nearer shoulder; one at once; an order walks her before the rider's keys; her hand goes back when a mount is given up") {
+    Fixture f;
+    const world::EntityId id = f.figure();
+    const world::EntityId other = f.figure(150.0, 0.0);
+    f.simulate();
+    GIANT_CHECK(f.growth.grow(f.state.scene, id, 20.0f, 0.0).empty() && f.growth.grow(f.state.scene, other, 20.0f, 0.0).empty());
+    f.frames(1.0);
+    f.start_play({0.0, 2.0, 30.0});
+    const AnimationState::Animated* a = f.animation.find(id);
+    GIANT_CHECK(a != nullptr);
+    if (a == nullptr) return;
+    const anim::ReachJoints joints = anim::find_reach_joints(a->skinned->skeleton);
+    // Stood on her right shoulder, no side asked for: that one.
+    const Mat4& m = a->model[joints.upper_arm[1]];
+    GIANT_CHECK(f.play.put_at({static_cast<double>(m.at(0, 3)) * 20.0, static_cast<double>(m.at(1, 3)) * 20.0 + 3.0,
+                               static_cast<double>(m.at(2, 3)) * 20.0}));
+    f.frames(0.1);
+    GIANT_CHECK(f.until(5.0, [&] { return f.player().on_ground; }));
+    ai::CommandResult r = f.run("ride", {{"id", id}});
+    GIANT_CHECK(r.ok && r.value["shoulder"] == "right");
+    GIANT_CHECK(f.until(10.0, [&] { return f.rides.riding() != nullptr && f.rides.riding()->stage == RideState::Stage::riding; }));
+    // Another giant, while they ride this one: refused, by command and by order.
+    GIANT_CHECK(has(text_of(f.run("ride", {{"id", other}})), "rides entity"));
+    GIANT_CHECK(has(text_of(f.run("order", {{"id", other}, {"order", "pick_up"}})), "rides entity"));
+    GIANT_CHECK(has(text_of(f.run("order", {{"id", other}, {"order", "ride"}})), "rides entity"));
+    GIANT_CHECK(f.orders.orders().empty());
+    // Their keys held toward -x, she is told to go to +x: the order has her, and is not stopped for the keys.
+    f.play.look(90.0f, 0.0f);
+    PlayerInput keys;
+    keys.forward = 1.0f;
+    keys.sprint = true;
+    f.play.set_input(keys);
+    f.frames(1.0);
+    GIANT_CHECK(f.rides.riding()->steered && f.feet(id).x < -1.0);
+    GIANT_CHECK(f.run("order", {{"id", id}, {"order", "go"}, {"to", {60.0, 0.0, 0.0}}}).ok);
+    f.frames(0.5);
+    GIANT_CHECK(f.order_state(id) == "walking" && !f.rides.riding()->steered);
+    GIANT_CHECK(f.until(90.0, [&] { return f.order_state(id) != "walking"; }));
+    GIANT_CHECK(f.order_state(id) == "staying" && f.feet(id).x > 45.0);
+    // Arrived, the order only has her stay: the keys walk her again.
+    f.frames(2.0);
+    GIANT_CHECK(f.rides.riding() != nullptr && f.rides.riding()->steered && f.feet(id).x < 45.0);
+    f.play.set_input({});
+    f.frames(0.5);
+    // Off into her hand: it holds them before her chest, not by her shoulder.
+    GIANT_CHECK(f.run("order", {{"id", id}, {"order", "none"}}).ok);
+    GIANT_CHECK(f.run("dismount").ok);
+    GIANT_CHECK(f.until(60.0, [&] { return f.rides.riding() == nullptr; }));
+    GIANT_CHECK(f.until(30.0, [&] { return f.hands.find(id) != nullptr && f.hands.find(id)->stage == HandState::Stage::holding; }));
+    const HandState::Hand* hand = f.hands.find(id);
+    GIANT_CHECK(hand != nullptr && hand->carrying && !hand->high);
+    // Set on her shoulder again, and gone elsewhere while her hand brings them: the ride is given up, her hand taken back.
+    GIANT_CHECK(f.run("ride", {{"id", id}}).ok && f.rides.riding() != nullptr && f.rides.riding()->stage == RideState::Stage::handing);
+    f.frames(0.5);
+    GIANT_CHECK(f.play.put_at({-100.0, 0.0, -100.0}));
+    f.frames(0.5);
+    GIANT_CHECK(f.rides.riding() == nullptr && f.play.carrier() == sim::k_no_body);
+    GIANT_CHECK(f.until(30.0, [&] { return f.hands.find(id) == nullptr; }));
+}
+
+GIANT_TEST("orders: gone, stopped or dropped mid-way; what was being done for one is stopped; her entity removed") {
+    Fixture f;
+    const world::EntityId id = f.figure();
+    f.simulate();
+    GIANT_CHECK(f.growth.grow(f.state.scene, id, 20.0f, 0.0).empty());
+    f.frames(0.5);
+    f.start_play({0.0, 2.0, 120.0});
+    // Dropped while she walks to them: she stops where she is.
+    GIANT_CHECK(f.run("order", {{"id", id}, {"order", "come"}}).ok);
+    f.frames(2.0);
+    GIANT_CHECK(f.feet(id).z > 3.0);
+    GIANT_CHECK(f.run("order", {{"id", id}, {"order", "none"}}).ok);
+    const DVec3 stopped = f.feet(id);
+    f.frames(2.0);
+    GIANT_CHECK(apart(f.feet(id), stopped) < 0.5);
+    // A new order that cannot begin leaves the one she had.
+    GIANT_CHECK(f.run("order", {{"id", id}, {"order", "stay"}}).ok);
+    GIANT_CHECK(!f.run("order", {{"id", id}, {"order", "put_down"}}).ok);
+    GIANT_CHECK(f.orders.find(id) != nullptr && f.orders.find(id)->kind == OrderState::Kind::stay);
+    // Her hand down for them when the order is dropped: taken back.
+    GIANT_CHECK(f.run("order", {{"id", id}, {"order", "pick_up"}}).ok);
+    GIANT_CHECK(f.until(120.0, [&] { return f.order_state(id) == "reaching"; }));
+    GIANT_CHECK(f.hands.find(id) != nullptr);
+    GIANT_CHECK(f.run("order", {{"id", id}, {"order", "none"}}).ok);
+    GIANT_CHECK(f.until(30.0, [&] { return f.hands.find(id) == nullptr; }));
+    GIANT_CHECK(f.play.carrier() == sim::k_no_body);
+    // Play stopped while she comes: the order fails, and she stops.
+    GIANT_CHECK(f.play.put_at({0.0, 0.0, 300.0}));
+    f.frames(0.2);
+    GIANT_CHECK(f.run("order", {{"id", id}, {"order", "pick_up"}}).ok);
+    f.frames(1.0);
+    GIANT_CHECK(f.order_state(id) == "walking");
+    GIANT_CHECK(f.run("play", {{"on", false}}).ok);
+    f.frames(0.2);
+    GIANT_CHECK(f.order_state(id) == "failed" && has(f.orders.find(id)->why, "nobody plays"));
+    const DVec3 halted = f.feet(id);
+    f.frames(1.0);
+    GIANT_CHECK(apart(f.feet(id), halted) < 0.5);
+    // Ridden, then her entity removed: the ride and her order go, the player is let go.
+    f.start_play({f.feet(id).x, 2.0, f.feet(id).z + 8.0});
+    GIANT_CHECK(f.run("order", {{"id", id}, {"order", "ride"}}).ok);
+    GIANT_CHECK(f.until(240.0, [&] { return f.order_state(id) == "done" || f.order_state(id) == "failed"; }));
+    GIANT_CHECK(f.order_state(id) == "done" && f.rides.riding() != nullptr);
+    GIANT_CHECK(f.run("order", {{"id", id}, {"order", "stay"}}).ok);
+    GIANT_CHECK(f.run("delete_entities", {{"ids", {id}}}).ok);
+    f.frames(0.2);
+    GIANT_CHECK(f.rides.riding() == nullptr && f.play.carrier() == sim::k_no_body && f.orders.orders().empty());
 }

@@ -15,7 +15,9 @@
 // How near it comes is its own reach at the size it has now
 // (HandState::reach_of), nearer each time its hand falls short; a player
 // who walks off while it reaches is come to again; one that cannot be done
-// (k_tries times short, k_give_up_seconds without an end) fails, with why.
+// (k_tries times short, k_give_up_seconds and its hand's own time not
+// walking without an end, stopped short three times over) fails, with why,
+// and what it was doing for it is stopped.
 //
 // Bounded: k_max_orders at once (ended ones make room); each costs a
 // distance a frame, a way asked for when the player has moved a sixth of
@@ -40,7 +42,7 @@ class OrderState {
 public:
     static constexpr usize k_max_orders = 16;
     static constexpr u32 k_tries = 8;
-    static constexpr double k_give_up_seconds = 60.0; // an order with a hand in it not ended so long fails
+    static constexpr double k_give_up_seconds = 60.0; // an order with a hand in it fails after so long not walking (and 12 s by the root of its size)
     static constexpr double k_again_seconds = 0.5;    // the least between two ways asked for, or two tries
 
     struct Around {
@@ -74,6 +76,10 @@ public:
         bool sent = false;
         DVec3 sent_for{};        // where the player stood as it was last sent
         float nearer = 0.6f;     // of its reach: how near it comes
+        bool reach_known = false;
+        double reach_unit = 0.0; // metres its hand reaches for each time the scale it is drawn at (0: no arm)
+        u32 stalls = 0;          // times it stopped short of where it was sent, the player where they were
+        double busy_for = 0.0;   // seconds not walking (what the give-up counts)
     };
 
     struct Give {
@@ -85,7 +91,10 @@ public:
     };
     // Empty: given (what it had before is dropped); else why not.
     std::string give(const Around& around, world::EntityId id, const Give& what);
-    // False: it had none.
+    // Its order dropped, and what it was doing for it stopped (it walks no further, a hand down
+    // for nobody is taken back). False: it had none.
+    bool drop(const Around& around, world::EntityId id);
+    // Its order forgotten, nothing stopped. False: it had none.
     bool cancel(world::EntityId id);
     void clear() { m_orders.clear(); }
     // Each frame before the followers and the walkers are stepped. `seconds`: the game's.
@@ -103,6 +112,7 @@ private:
     // Walks it to within its reach of the player. True: there (stopped, facing them).
     bool approach(const Around& around, Order& order, const DVec3& player);
     void work(const Around& around, Order& order);
+    void unwind(const Around& around, const Order& order);
 
     std::vector<Order> m_orders;
     u64 m_scene = 0;

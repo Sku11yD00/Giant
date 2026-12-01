@@ -9,6 +9,7 @@
 #include "ragdoll_state.h"
 #include "follower_state.h"
 #include "hand_state.h"
+#include "order_state.h"
 #include "ride_state.h"
 #include "growth_state.h"
 #include "walker_state.h"
@@ -1222,6 +1223,7 @@ void GameSaves::take(EditorState& state) {
     if (state.followers != nullptr) state.followers->clear();
     if (const auto around = hands_around(state)) state.hands->clear(*around); // (reaching in it)
     if (const auto around = rides_around(state)) state.rides->clear(*around); // (ridden in it)
+    if (state.orders != nullptr) state.orders->clear(); // (told in it)
     if (state.ragdolls != nullptr && state.meshes != nullptr) state.ragdolls->clear(state.scene, *state.meshes); // (lying in it)
     forget_base(); // (another game now: the other base is not of it)
     m_applying = std::move(p->loaded);

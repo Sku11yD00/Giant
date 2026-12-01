@@ -66,41 +66,41 @@ const char* RideState::to_string(Stage stage) {
     return "riding";
 }
 
-std::string RideState::prepare(const Around& around, Ride& ride) const {
+std::string RideState::prepare(const Around& around, Ride& to) const {
     const HandState::Around& a = around.hands_around;
-    const std::string name = "entity " + std::to_string(ride.entity);
-    const auto file = AnimationState::skinned_of(a.scene, a.meshes, ride.entity);
+    const std::string name = "entity " + std::to_string(to.entity);
+    const auto file = AnimationState::skinned_of(a.scene, a.meshes, to.entity);
     if (file == nullptr) return name + " does not draw a skinned mesh (or is hidden, or its file is not read yet)";
     const anim::Skeleton& skeleton = file->skeleton;
     if (skeleton.size() == 0 || !anim::validate(skeleton).empty()) return name + "'s skeleton cannot be posed";
-    ride.file = file;
-    ride.joints = anim::find_reach_joints(skeleton);
-    if (ride.joints.upper_arm[0] == anim::k_no_reach_joint || ride.joints.upper_arm[1] == anim::k_no_reach_joint ||
-        ride.joints.forearm[ride.side] == anim::k_no_reach_joint) {
+    to.file = file;
+    to.joints = anim::find_reach_joints(skeleton);
+    if (to.joints.upper_arm[0] == anim::k_no_reach_joint || to.joints.upper_arm[1] == anim::k_no_reach_joint ||
+        to.joints.forearm[to.side] == anim::k_no_reach_joint) {
         return name + " has no shoulders to ride on (its file's joints are not named as Mixamo's, Unreal's or Character "
                       "Creator's are)";
     }
-    ride.rest.resize(skeleton.size());
-    anim::model_matrices(skeleton, skeleton.rest, ride.rest);
-    ride.upper_arm = length(place_of(ride.rest[ride.joints.forearm[ride.side]]) - place_of(ride.rest[ride.joints.upper_arm[ride.side]]));
-    if (!(ride.upper_arm > 1e-5f)) return name + " has no shoulders to ride on";
+    to.rest.resize(skeleton.size());
+    anim::model_matrices(skeleton, skeleton.rest, to.rest);
+    to.upper_arm = length(place_of(to.rest[to.joints.forearm[to.side]]) - place_of(to.rest[to.joints.upper_arm[to.side]]));
+    if (!(to.upper_arm > 1e-5f)) return name + " has no shoulders to ride on";
     // The seat clear of the flesh of her shoulder: over the top of the bone capsules there (her
     // upper arm's and what it hangs from), as they stand at rest.
-    const u32 arm = ride.joints.upper_arm[ride.side];
+    const u32 arm = to.joints.upper_arm[to.side];
     const i32 parent = skeleton.parents[arm];
     const u32 collar = parent >= 0 ? static_cast<u32>(parent) : arm;
-    const float joint_y = place_of(ride.rest[arm]).y;
-    float top = joint_y + 0.3f * ride.upper_arm;
+    const float joint_y = place_of(to.rest[arm]).y;
+    float top = joint_y + 0.3f * to.upper_arm;
     for (const anim::BoneCapsule& c : file->capsules) {
-        if ((c.joint != arm && c.joint != collar) || c.joint >= ride.rest.size()) continue;
+        if ((c.joint != arm && c.joint != collar) || c.joint >= to.rest.size()) continue;
         // (Its end at the shoulder: the nearer of the two to the joint.)
-        const Vec3 ea = pose::apply(ride.rest[c.joint], c.a), eb = pose::apply(ride.rest[c.joint], c.b);
-        const Vec3 at = place_of(ride.rest[arm]);
-        const Vec3 end = length_squared(ea - at) < length_squared(eb - at) ? ea : eb;
-        top = std::max(top, end.y + c.radius * pose::stretch(ride.rest[c.joint]));
+        const Vec3 ea = pose::apply(to.rest[c.joint], c.a), eb = pose::apply(to.rest[c.joint], c.b);
+        const Vec3 at = place_of(to.rest[arm]);
+        const Vec3 tip = length_squared(ea - at) < length_squared(eb - at) ? ea : eb;
+        top = std::max(top, tip.y + c.radius * pose::stretch(to.rest[c.joint]));
     }
-    const float wide = 0.45f * ride.upper_arm;
-    ride.rise = std::min(top - joint_y, 1.5f * ride.upper_arm) + 0.15f * wide;
+    const float wide = 0.45f * to.upper_arm;
+    to.rise = std::min(top - joint_y, 1.5f * to.upper_arm) + 0.15f * wide;
     return {};
 }
 
@@ -109,6 +109,14 @@ void RideState::end(const Around& around, bool release) {
     const HandState::Around& a = around.hands_around;
     Ride& r = *m_ride;
     if (r.steered && around.walkers != nullptr) static_cast<void>(around.walkers->halt(r.entity));
+    // (A hand lifted for the ride, left empty: taken back, not left out for good.)
+    if (r.raised_hand && a.physics.simulating() && a.scene.identity() == m_scene && a.physics.runs() == m_run) {
+        const HandState::Hand* hand = around.hands.find(r.entity);
+        if (hand != nullptr && !hand->carrying && !hand->taking &&
+            (hand->stage == HandState::Stage::lifting || hand->stage == HandState::Stage::holding)) {
+            static_cast<void>(around.hands.withdraw(a, r.entity));
+        }
+    }
     if (r.seat != sim::k_no_body) {
         if (release && a.play != nullptr && a.play->carrier() == r.seat) a.play->release();
         if (a.physics.world().clears() == m_clears && a.physics.world().contains(r.seat)) {
@@ -208,6 +216,7 @@ std::string RideState::ride(const Around& around, world::EntityId id, std::optio
         // Her hand brings them by her shoulder first.
         if (const std::string why = around.hands.hold(a, id, true, std::nullopt, 0.0f); !why.empty()) return why;
         r.stage = Stage::handing;
+        r.raised_hand = true;
     } else {
         begin_lift(r, p->position);
     }
@@ -227,6 +236,7 @@ std::string RideState::dismount(const Around& around, bool to_hand) {
     if (r.stage == Stage::leaving) return {};
     if (r.stage != Stage::riding) return "the player is still getting on (dismount once they ride)";
     if (const std::string why = around.hands.hold(a, r.entity, true, std::nullopt, 0.0f); !why.empty()) return why;
+    r.raised_hand = true;
     if (r.steered && around.walkers != nullptr) static_cast<void>(around.walkers->halt(r.entity));
     r.steered = false;
     r.stage = Stage::leaving;
@@ -242,7 +252,8 @@ bool RideState::set_steer(bool steer) {
 }
 
 std::optional<RideState::Saved> RideState::saved() const {
-    if (!m_ride || m_ride->stage == Stage::leaving) return std::nullopt;
+    // (One whose hand still brings them is in that hand: the hands keep it. One being lifted across is on.)
+    if (!m_ride || m_ride->stage == Stage::leaving || m_ride->stage == Stage::handing) return std::nullopt;
     return Saved{m_ride->entity, m_ride->side, m_ride->steer};
 }
 
@@ -314,14 +325,14 @@ void RideState::update(const Around& around, double seconds) {
         // (Made again as she grows: a body's shape does not change. Who rides it rides the new one,
         // where they stood on it by its new size.)
         const bool rode = made && here && player->carrier == r.seat;
-        std::optional<DVec3> rides;
+        std::optional<DVec3> stood;
         if (rode && r.seat_half.x > 0.0f) {
             if (const auto was = world.state(r.seat)) {
                 const DVec3 d = player->position - was->position;
                 const Vec3 local = rotate(conjugate(was->rotation),
                                           Vec3{static_cast<float>(d.x), static_cast<float>(d.y), static_cast<float>(d.z)});
                 const float by = half.x / r.seat_half.x;
-                rides = plus(middle, rotate(turn, local * by));
+                stood = plus(middle, rotate(turn, local * by));
             }
         }
         sim::BodyDesc desc;
@@ -334,7 +345,7 @@ void RideState::update(const Around& around, double seconds) {
         if (seat != sim::k_no_body) {
             a.physics.set_stand_in(seat, r.entity);
             if (rode && play != nullptr) {
-                if (rides) play->put_at(*rides);
+                if (stood) play->put_at(*stood);
                 static_cast<void>(play->carry_on(seat));
             }
             if (made) {
@@ -407,8 +418,12 @@ void RideState::update(const Around& around, double seconds) {
             const double over = std::hypot(r.seat_at.x - r.lift_from.x, r.seat_at.z - r.lift_from.z);
             const double rise = std::fabs(r.seat_at.y - r.lift_from.y);
             const double way = over + rise;
-            r.lift_split = way > 1e-6 ? std::clamp(static_cast<float>(rise / way), 0.25f, 0.75f) : 0.5f;
-            r.lift_seconds = std::clamp(static_cast<float>(way) / k_lift_speed, k_least_lift_seconds, k_most_lift_seconds);
+            r.lift_split = way > 1e-6 ? std::clamp(static_cast<float>(rise / way), 0.1f, 0.9f) : 0.5f;
+            // (Each leg eased at both ends is at its fastest one and a half times its mean speed:
+            // the whole takes what keeps the faster leg at k_lift_speed there, however far it is.)
+            const double first_leg = (r.seat_at.y >= r.lift_from.y ? rise : over) / static_cast<double>(r.lift_split);
+            const double second_leg = (r.seat_at.y >= r.lift_from.y ? over : rise) / static_cast<double>(1.0f - r.lift_split);
+            r.lift_seconds = std::max(static_cast<float>(1.5 * std::max(first_leg, second_leg)) / k_lift_speed, k_least_lift_seconds);
         }
         r.lifted = std::min(r.lifted + static_cast<float>(seconds) / r.lift_seconds, 1.0f);
         if (r.lifted >= 1.0f && !r.seat_made) r.stuck += seconds;
@@ -442,18 +457,31 @@ void RideState::update(const Around& around, double seconds) {
             return;
         }
         break;
-    case Stage::leaving:
+    case Stage::leaving: {
         if (hand != nullptr && hand->carrying) {
-            end(around, false); // (her hand has them)
+            // Her hand has them: held before her chest, as pick_up leaves them.
+            static_cast<void>(around.hands.hold(a, r.entity, false, std::nullopt, 0.0f));
+            r.raised_hand = false;
+            end(around, false);
             return;
         }
-        if (hand == nullptr) {
-            // Her hand went (it could not be lifted): they ride on.
+        const DVec3 off = player->position - r.seat_at;
+        const double reach = static_cast<double>(r.seat_wide);
+        const bool on_seat = play->carrier() == r.seat || (dot(off, off) < reach * reach && !play->travelling());
+        if (!r.asked_hand && !on_seat) {
+            end(around, false); // (they went elsewhere meanwhile: nobody to take)
+            return;
+        }
+        const bool lifted = hand != nullptr && hand->high &&
+                            (hand->stage == HandState::Stage::lifting || hand->stage == HandState::Stage::holding);
+        if (!r.asked_hand && !lifted) {
+            // Her hand went, or was sent elsewhere (it could not be lifted, it was offered again): they ride on.
             r.stage = Stage::riding;
-            r.why = "its hand could not come for the player";
-            if (player->carrier != r.seat) static_cast<void>(play->carry_on(r.seat));
+            r.raised_hand = false;
+            r.why = "its hand did not come for the player";
+            if (play->carrier() != r.seat) static_cast<void>(play->carry_on(r.seat));
         } else if (!r.asked_hand) {
-            if (hand->stage == HandState::Stage::holding && hand->high) {
+            if (hand->stage == HandState::Stage::holding) {
                 play->release();
                 r.why = around.hands.take_from_her(a, r.entity);
                 r.asked_hand = r.why.empty();
@@ -462,22 +490,34 @@ void RideState::update(const Around& around, double seconds) {
                     static_cast<void>(play->carry_on(r.seat));
                 }
             }
-        } else if (!hand->taking && !hand->take_next) {
-            // It did not take them (too small a hand): they ride on.
+        } else if (hand == nullptr || (!hand->taking && !hand->take_next)) {
+            // It did not take them (too small a hand, or they went elsewhere as it did).
+            const std::string why = hand != nullptr ? hand->why : std::string("its hand let go");
+            if (!on_seat && dot(off, off) > 4.0 * reach * reach) {
+                end(around, false); // (gone: the hand goes back)
+                return;
+            }
             r.stage = Stage::riding;
-            r.why = hand->why;
+            r.asked_hand = false;
+            r.why = why;
             static_cast<void>(play->put_at(r.seat_at));
             static_cast<void>(play->carry_on(r.seat));
-            static_cast<void>(around.hands.withdraw(a, r.entity));
+            if (hand != nullptr) static_cast<void>(around.hands.withdraw(a, r.entity));
+            r.raised_hand = false;
         }
         break;
+    }
     }
     // Steered by who rides: walked on toward where they look, again and again; let go of, she stops.
     if (r.stage == Stage::riding && around.walkers != nullptr && seconds > 0.0) {
         const PlayerInput& in = play->input();
         const float push = std::hypot(in.forward, in.right);
-        const bool walks = r.steer && push > 0.2f && !(ordered && ordered(r.entity));
-        if (walks) {
+        const bool taken = ordered && ordered(r.entity);
+        const bool walks = r.steer && push > 0.2f && !taken;
+        if (taken) {
+            r.steered = false; // (an order walks her now: it is not stopped for the keys let go)
+            r.steer_wait = 0.0;
+        } else if (walks) {
             r.steer_wait -= seconds;
             if (r.steer_wait <= 0.0) {
                 r.steer_wait = k_steer_seconds;
