@@ -27,12 +27,13 @@
 // more than a quarter metre from there (or a quarter of its radius, for one
 // thicker than a metre: a giant), grew or shrank by a quarter, came or went gives a box (what it
 // reaches and the nearer part of its shadow, where it was and is; one box
-// a cell: 32 m for a person, twice that until four of the body's lengths
-// fit, so a giant's limbs share a few boxes and her stride does not take
-// the places of everyone else's) whose bricks are lit again ahead of the
-// round for a second and a half, those with voxels from half her radius
-// first (VoxelBodyChange::first: few, and what she is shaded with from
-// afar). Bodies standing still, breathing, give none.
+// a cell: 32 m for a person, twice that until twice the body's length
+// fits, so a giant's limbs share a few boxes and her stride does not take
+// the places of everyone else's; a smaller body's box makes way before a
+// larger one's) whose bricks are lit again ahead of the round for a second
+// and a half, those with voxels from half her radius with a part of that
+// share to themselves (VoxelBodyChange::first: few, and what she is
+// shaded with from afar). Bodies standing still, breathing, give none.
 #pragma once
 
 #include "giant/core/math.h"
@@ -56,8 +57,8 @@ inline constexpr double k_voxel_body_shadow = 64.0;     // metres a small capsul
 inline constexpr float k_voxel_body_max_radius = 1000.0f;
 inline constexpr float k_voxel_body_max_half = 10000.0f; // metres: half a capsule's length at most
 inline constexpr double k_voxel_body_track_cell = 32.0; // metres: changes are kept as one box a cell this size...
-inline constexpr u32 k_voxel_body_track_sizes = 10;     // ...doubled this often at most, until four of the body's lengths fit
-inline constexpr double k_voxel_body_first = 0.125;     // of a box's `voxel`: bricks with voxels from here are lit before its finer ones
+inline constexpr u32 k_voxel_body_track_sizes = 10;     // ...doubled this often at most, until twice the body's length (with its ends) fits
+inline constexpr double k_voxel_body_first = 0.125;     // of a box's `voxel`: bricks with voxels from here have a share of their own (VoxelLight)
 inline constexpr double k_voxel_body_shadow_box = 8.0;  // metres down-sun of a body its box reaches (and 6 times its size)
 inline constexpr u32 k_voxel_body_changes = 32;         // boxes of change kept at most
 inline constexpr u32 k_voxel_body_change_frames = 90;   // frames a box stays after its last change
@@ -67,7 +68,7 @@ inline constexpr u32 k_voxel_body_change_frames = 90;   // frames a box stays af
 struct VoxelBodyChange {
     DVec3 lo, hi;
     double voxel = 0.0;
-    double first = 0.0; // bricks with voxels of this or more go before the finer ones
+    double first = 0.0; // bricks with voxels of this or more are coarse for it (a share of their own)
     u64 cell = 0;
     u32 size = 0;  // its cell is k_voxel_body_track_cell doubled this often
     u32 until = 0; // the track() count it lasts to

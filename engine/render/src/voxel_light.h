@@ -20,10 +20,11 @@
 //   and light follow them: a slice of the pool is looked through each
 //   frame for bricks in the boxes not lit for a few frames; they take up
 //   to a quarter of the budget, after the new bricks, and leave the round
-//   at least half of what is kept for it. Of a box's bricks those coarse
-//   for its bodies (VoxelBodyChange::first) go before the finer ones: a
-//   giant's box holds more bricks than the share lights, and the coarse
-//   ones are few and all she is shaded with from afar.
+//   at least half of what is kept for it. Bricks coarse for a box they
+//   are in (VoxelBodyChange::first) have a quarter of that to themselves
+//   and the finer ones the rest (either takes what the other leaves): a
+//   giant's box holds more fine bricks than the share lights, and the
+//   coarse ones are few and all she is shaded with from afar.
 // Nothing is lit when global illumination is off; turned on again, the
 // bricks put in the pool meanwhile are cleared and lit first (the voxel
 // world numbers its placements), the rest keep their light until the round
@@ -85,7 +86,7 @@ private:
     std::vector<u32> m_clears;
     std::vector<gpu::LightJob> m_jobs;
     std::deque<u32> m_urgent;  // pool indices to light before the round
-    std::deque<u32> m_soon_first; // pool indices to light after those, before the round (bodies changed there): the coarse ones of a box
+    std::deque<u32> m_soon_first; // pool indices to light after those, before the round (bodies changed there): the bricks coarse for a box they are in
     std::deque<u32> m_soon;       // ...then its finer ones
     std::vector<u8> m_queued;  // per pool index: 1 in m_urgent, 2 in m_soon or m_soon_first
     u32 m_scan = 0;            // the next pool index looked at for m_soon

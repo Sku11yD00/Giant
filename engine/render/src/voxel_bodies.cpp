@@ -55,8 +55,8 @@ void VoxelBodies::changed(const Anchor& at, const DVec3& from_sun) {
     const double half = length(at.b - at.a) * 0.5;
     const DVec3 mid = (at.a + at.b) * 0.5;
     VoxelBodyChange change;
-    // Its cell: a person's is 32 m; a giant's limb takes one four of its lengths fit in, so her body
-    // is a few boxes, not one a limb.
+    // Its cell: a person's is 32 m; a giant's limb takes one twice its length (with its ends) fits
+    // in, so her body is a few boxes, not one a limb.
     double cell = k_voxel_body_track_cell;
     while (change.size < k_voxel_body_track_sizes && cell < 4.0 * (half + radius)) {
         cell *= 2.0;
@@ -94,12 +94,13 @@ void VoxelBodies::changed(const Anchor& at, const DVec3& from_sun) {
         m_changes.push_back(change);
         return;
     }
-    // (Among those as old, a smaller body's first: a crowd on the move does not take a giant's.)
-    VoxelBodyChange& oldest = *std::min_element(m_changes.begin(), m_changes.end(), [](const VoxelBodyChange& x, const VoxelBodyChange& y) {
-        return x.until != y.until ? x.until < y.until : x.size < y.size;
+    // (A smaller body's before a larger one's, whatever their age: a crowd on the move does not take a
+    // giant's, which last a second and a half at most; among those of a size, the oldest.)
+    VoxelBodyChange& least = *std::min_element(m_changes.begin(), m_changes.end(), [](const VoxelBodyChange& x, const VoxelBodyChange& y) {
+        return x.size != y.size ? x.size < y.size : x.until < y.until;
     });
-    // (All this frame's and none smaller: the rest is the round's.)
-    if (oldest.until < change.until || oldest.size < change.size) oldest = change;
+    // (None smaller and all this frame's: the rest is the round's.)
+    if (least.size < change.size || (least.size == change.size && least.until < change.until)) least = change;
 }
 
 void VoxelBodies::track(std::span<const Occluder> occluders, const Vec3& sun) {

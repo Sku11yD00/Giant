@@ -306,7 +306,7 @@ GIANT_TEST("gi light: bricks where bodies changed are lit again ahead of the rou
     GIANT_CHECK(light.stats().again == 0);
 }
 
-GIANT_TEST("gi light: of a box's bricks the coarse ones are lit again first") {
+GIANT_TEST("gi light: a box's coarse bricks have a part of the share, its finer ones the rest") {
     Bench b;
     GIANT_CHECK(b.voxels->init());
     Instance ground;
@@ -316,18 +316,7 @@ GIANT_TEST("gi light: of a box's bricks the coarse ones are lit again first") {
     b.instances = {ground};
     b.step();
     const std::set<u32> owned = b.owned();
-    VoxelLight light(b.voxels->capacity());
-    constexpr u32 k_budget = 8;
-    for (int frame = 0; frame < 1000 && (frame == 0 || light.stats().waiting > 0); ++frame) {
-        light.plan(*b.voxels, k_budget);
-        b.step();
-    }
-    // A giant's box: all of both levels (0.25 m and 0.5 m voxels), the coarser first.
-    VoxelBodyChange change;
-    change.lo = {-1000.0, -1000.0, -1000.0};
-    change.hi = {1000.0, 1000.0, 1000.0};
-    change.voxel = 4.0;
-    change.first = 0.5;
+    constexpr u32 k_budget = 8; // (their share: two a frame)
     std::set<u32> coarse;
     for (const u32 i : owned) {
         u32 level = 0;
@@ -335,21 +324,75 @@ GIANT_TEST("gi light: of a box's bricks the coarse ones are lit again first") {
         if (b.voxels->pool_brick(i, level, brick) && level == 1) coarse.insert(i);
     }
     GIANT_CHECK(coarse.size() >= 32 && owned.size() - coarse.size() >= 32);
-    // For longer than it takes their share to go once through the coarse ones (which then are rested and
-    // looked for again): every brick lit for the box (the frame's first jobs: nothing is new) is coarse.
-    const u32 frames = static_cast<u32>(coarse.size()) / (k_budget / 4) + 40;
-    u32 again = 0, fine_again = 0;
-    for (u32 frame = 0; frame < frames; ++frame) {
-        b.step();
-        light.plan(*b.voxels, k_budget, std::span<const VoxelBodyChange>(&change, 1));
-        const std::vector<u32> now = indices_of(light.jobs());
-        GIANT_CHECK(light.stats().again <= k_budget / 4 && now.size() == k_budget);
-        for (u32 k = 0; k < light.stats().again && k < now.size(); ++k) {
-            ++again;
-            fine_again += coarse.count(now[k]) == 0 ? 1u : 0u;
+    // A giant's box: all of both levels (0.25 m and 0.5 m voxels), the coarser one coarse for it.
+    VoxelBodyChange hers;
+    hers.lo = {-1000.0, -1000.0, -1000.0};
+    hers.hi = {1000.0, 1000.0, 1000.0};
+    hers.voxel = 4.0;
+    hers.first = 0.5;
+    // A person's box in hers: a few fine bricks, coarse for it.
+    VoxelBodyChange theirs;
+    theirs.lo = {-1.0, -1.0, -1.0};
+    theirs.hi = {1.0, 1.0, 1.0};
+    theirs.voxel = 0.3;
+    theirs.first = 0.0375;
+    const auto lit_for_boxes = [&](std::span<const VoxelBodyChange> boxes, u32 frames, u32& coarse_again, u32& fine_again, u32& both) {
+        VoxelLight light(b.voxels->capacity());
+        for (int frame = 0; frame < 1000 && (frame == 0 || light.stats().waiting > 0); ++frame) {
+            light.plan(*b.voxels, k_budget);
+            b.step();
         }
+        std::vector<u32> again(b.voxels->capacity(), 0);
+        coarse_again = fine_again = both = 0;
+        for (u32 frame = 0; frame < frames; ++frame) {
+            b.step();
+            light.plan(*b.voxels, k_budget, boxes);
+            const std::vector<u32> now = indices_of(light.jobs());
+            GIANT_CHECK(light.stats().again <= k_budget / 4 && now.size() == k_budget);
+            // (The frame's first jobs are the boxes': nothing is new.)
+            u32 c = 0, f = 0;
+            for (u32 k = 0; k < light.stats().again && k < now.size(); ++k) {
+                (coarse.count(now[k]) != 0 ? c : f) += 1;
+                ++again[now[k]];
+            }
+            coarse_again += c;
+            fine_again += f;
+            both += c == 1 && f == 1 ? 1u : 0u;
+        }
+        // No box any more: both queues are the round's, and nothing of them is lit after.
+        light.plan(*b.voxels, k_budget);
+        light.plan(*b.voxels, k_budget);
+        GIANT_CHECK(light.stats().again == 0);
+        return again;
+    };
+    // Hers alone, for longer than the coarse ones take to come round again: a frame's two are one of each
+    // (in the pool's order they would come in runs of a level), so neither kind waits for the other.
+    u32 coarse_again = 0, fine_again = 0, both = 0;
+    constexpr u32 k_frames = 60;
+    (void)lit_for_boxes(std::span<const VoxelBodyChange>(&hers, 1), k_frames, coarse_again, fine_again, both);
+    GIANT_CHECK(both >= k_frames - 4 && coarse_again >= k_frames - 4 && fine_again >= k_frames - 4);
+    // With the person's box, before hers or after: its bricks are coarse for a box they are in either
+    // way (lit alike, and again and again while the boxes last), not her fine ones in one order.
+    std::set<u32> near_them;
+    for (const u32 i : owned) {
+        u32 level = 0;
+        voxel::BrickCoord brick;
+        if (!b.voxels->pool_brick(i, level, brick) || level != 0) continue;
+        const DVec3 lo = b.voxels->clipmap().brick_min(0, brick);
+        if (lo.x <= 1.0 && lo.x + 2.0 >= -1.0 && lo.y <= 1.0 && lo.y + 2.0 >= -1.0 && lo.z <= 1.0 && lo.z + 2.0 >= -1.0) near_them.insert(i);
     }
-    GIANT_CHECK(again >= (frames - 1) * (k_budget / 4) && fine_again == 0);
+    GIANT_CHECK(near_them.size() >= 4 && near_them.size() <= 16);
+    std::vector<u32> either[2];
+    for (const bool hers_first : {true, false}) {
+        const VoxelBodyChange boxes[2] = {hers_first ? hers : theirs, hers_first ? theirs : hers};
+        either[hers_first ? 0 : 1] =
+            lit_for_boxes(boxes, 4 * static_cast<u32>(coarse.size() + near_them.size()), coarse_again, fine_again, both);
+        u32 sum = 0;
+        for (const u32 i : near_them) sum += either[hers_first ? 0 : 1][i];
+        GIANT_CHECK(sum >= 2 * near_them.size());
+        GIANT_CHECK(fine_again > sum); // (and her fine ones theirs)
+    }
+    GIANT_CHECK(either[0] == either[1]);
 }
 
 GIANT_TEST("gi light: the renderer lights voxels in the lit views and the voxel view only") {

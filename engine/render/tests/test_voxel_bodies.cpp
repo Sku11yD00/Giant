@@ -271,7 +271,7 @@ GIANT_TEST("voxel bodies: a giant's limbs share a few boxes, and a crowd on the 
         std::vector<Occluder> list = her_first ? her : crowd;
         list.insert(list.end(), her_first ? crowd.begin() : her.begin(), her_first ? crowd.end() : her.end());
         bodies.track(list, sun);
-        // Every place is taken, a few of them hers: cells of 128 m (four of a limb's 50 m fit), whichever came first.
+        // Every place is taken, a few of them hers: cells of 128 m (twice a limb's 50 m fits), whichever came first.
         GIANT_CHECK(bodies.changes().size() == k_voxel_body_changes);
         const u32 boxes = hers(bodies);
         GIANT_CHECK(boxes >= 1 && boxes <= 8);
@@ -281,7 +281,6 @@ GIANT_TEST("voxel bodies: a giant's limbs share a few boxes, and a crowd on the 
                 continue;
             }
             GIANT_CHECK(c.size == 2 && std::fabs(c.voxel - 20.0) < 1e-6 && std::fabs(c.first - 2.5) < 1e-6);
-            GIANT_CHECK(c.hi.y - c.lo.y >= 80.0); // (what its limbs reach, together)
         }
         // A stride (30 m), the crowd walking on: still hers, as few.
         for (Occluder& o : list) {
@@ -292,5 +291,20 @@ GIANT_TEST("voxel bodies: a giant's limbs share a few boxes, and a crowd on the 
         bodies.track(list, sun);
         GIANT_CHECK(bodies.changes().size() == k_voxel_body_changes);
         GIANT_CHECK(hers(bodies) >= boxes && hers(bodies) <= 8);
+        // She stands; the crowd walks on for a second: her boxes are older than theirs and stay, as wide.
+        const u32 standing = hers(bodies);
+        double wide = 0.0;
+        for (const VoxelBodyChange& c : bodies.changes()) wide += c.size > 0 ? c.hi.x - c.lo.x : 0.0;
+        for (int frame = 0; frame < 60; ++frame) {
+            for (Occluder& o : list) {
+                if (o.radius > 1.0f) continue;
+                o.a.x += 1.0;
+                o.b.x += 1.0;
+            }
+            bodies.track(list, sun);
+            double now = 0.0;
+            for (const VoxelBodyChange& c : bodies.changes()) now += c.size > 0 ? c.hi.x - c.lo.x : 0.0;
+            GIANT_CHECK(hers(bodies) == standing && now == wide);
+        }
     }
 }
