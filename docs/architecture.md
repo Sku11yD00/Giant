@@ -3381,8 +3381,7 @@ every half second times the root of its size (1.6 s at ten times, 5 s at
 a hundred). Not measured on a mainstream machine, and no gate measures a
 footfall yet: what a dented tile's rebuild costs there is the unknown.
 Left open: a footfall does not hurt or push the player or loose bodies
-under it, does not shake the camera or sound (voice and footsteps by
-size), presses nothing into a floor that is no terrain, the print is the
+under it (it is heard and shakes the view: part 13, below), presses nothing into a floor that is no terrain, the print is the
 same whatever the ground is made of and is flat however the foot is
 tilted; a foot's print is at its ankle joint, not its sole's middle;
 dented tiles stay dented for the run and are kept whole by game saves;
@@ -3587,6 +3586,47 @@ and made again rather than reshaped; a body does not turn about its own
 bone (a shin's twist, a head's or a chest's turn as she turns on the spot:
 who stands on her head is not turned with her); a giant swung by the wind
 (`swing`) has her limbs where she would hang still.
+Sounds by size (part 13; `AudioState::footfall`, `speak`, `size_rate`;
+`FootfallState::shake`, `PlayState::shake`; `speak`, `set_footfalls`'s
+`sound` and `shake`, `play_sound`'s `rate`). The mixer plays a sound at a
+rate (`audio::Play::rate`, 0.125 to 4): each tap reads between the sound's
+samples as it goes, so slower is lower and longer by as much and no copy
+of the sound is made (a rate of 1 reads the samples as before, the same
+numbers). Something `size` times a person sounds at `size` to the power
+-0.3: half the rate at ten times, held at 0.3 from fifty-five times, where
+the thud of a footfall (`audio::synth_footfall`: a tone falling from
+110 Hz, the sole's slap, grit; 0.35 s) is at 14 to 33 Hz with its slap and
+grit over it, more felt than heard on small speakers. Each footfall worked
+(`FootfallState::on_footfall`, taken by `connect_sounds`) plays it from
+where the foot landed, as loud at 1 m as 0.05 times its blow's impulse to
+the power 0.4 (a person's hard step 0.2, 5 at ten times, 50 at fifty, 130
+at a hundred; 400 at most) times the setting `sound`, heard as any sound
+is: late by its distance (a giant a kilometre off is seen to step three
+seconds before she is heard), duller with it, with a knock's echoes (16
+rays within 300 m, about 33 casts), 4 a frame at most and none too quiet
+to hear (loudness over distance under 0.002). While playing it shakes the
+player's view: the camera rides up and down 8 mm for each time her size
+to the power 0.75 where the foot lands (4.5 cm at ten times), a quarter of
+that at eight of her sizes off, 25 cm at most, times `shake`, nine times a
+second, dying in 0.35 s; only its height moves, never where it looks
+(nothing turns the view but the player, which a headset would need too),
+and it is not the physics': the player's body is not moved. `speak` plays
+a sound as an entity's voice: from 1.55 m over its feet for each time its
+size (the scene's scale times its growth), at that rate, louder by its
+size (1000 at most). Cost: a footfall is one play (a voice of the mixer's
+64, at most 16 taps) and its casts; the rate costs one multiply and a
+blend a sample of the voices not played as made. Not measured on a
+mainstream machine. Left open: a sound is slowed whole, so a voice's pace
+slows with its pitch (no formants kept: a recorded line needs to be spoken
+fast, or made for her size); the game picks what is said and when (nothing
+moans or speaks by itself as she grows); the footfall is the same thud on
+any ground (no surface in it, no splash in water beyond the water's own);
+people-sized characters' steps make no sound (only what has grown puts
+feet down); the shake is the view's alone (no rumble in loose bodies, no
+controller), is by distance through the air (a wall between does not
+count) and is not felt in the editor's own camera; a giant's own
+movement, breath and clothes are silent.
+
 Riding and orders (part 11; `RideState`, editor/src/ride_state.h; `ride`,
 `dismount`, `get_ride`; `OrderState`, editor/src/order_state.h; `order`,
 `get_orders`). Riding: the player is set on her shoulder and carried

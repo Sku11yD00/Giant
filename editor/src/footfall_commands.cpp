@@ -42,6 +42,8 @@ Json footfalls_json(const FootfallState& f) {
             {"per_frame", s.per_frame},
             {"print_seconds", s.print_seconds},
             {"most_tiles", s.most_tiles},
+            {"sound", s.sound},
+            {"shake", s.shake},
             {"count", f.count()},
             {"worked", f.worked()},
             {"printed", f.printed()},
@@ -68,7 +70,14 @@ void register_footfall_commands(ai::CommandRegistry& registry, EditorState& stat
          "A print is pressed only by a foot two of the terrain's spacings wide, at most one each "
          "`print_seconds` (default 0.5), not where one of the last 64 is (a stamp in place does not dig), "
          "and not once `most_tiles` terrain tiles are dented (default 256; 0: no prints); without a print "
-         "the blow still lands. Nothing lands while the game is paused. `on` false: none. Only what is given "
+         "the blow still lands. Each footfall worked is heard (get_audio's `footfalls`): a thud from where it "
+         "landed, slower and lower by its size to the power -0.3 (an octave down at ten times; 0.3 at most), "
+         "as loud as its blow (0.05 times its impulse to the power 0.4 at 1 m: 5 at ten times, 130 at a "
+         "hundred), times `sound` (default 1; 0: silent), late by its distance over the speed of sound and "
+         "echoed as any sound; 4 a frame at most. While playing it shakes the player's view up and down (never "
+         "where it looks): 8 mm for each time its size to the power 0.75 where it lands, a quarter of that at "
+         "eight of its sizes off, 25 cm at most, times `shake` (default 1; 0: none), 9 times a second, gone "
+         "in a second. Nothing lands while the game is paused. `on` false: none. Only what is given "
          "changes. View state: not undoable, not saved. Returns get_footfalls.",
          Json{{"type", "object"},
               {"additionalProperties", false},
@@ -79,7 +88,9 @@ void register_footfall_commands(ai::CommandRegistry& registry, EditorState& stat
                 {"force", {{"type", "number"}, {"minimum", 0}, {"maximum", 100}}},
                 {"per_frame", {{"type", "integer"}, {"minimum", 1}, {"maximum", 4}}},
                 {"print_seconds", {{"type", "number"}, {"minimum", 0}, {"maximum", 60}}},
-                {"most_tiles", {{"type", "integer"}, {"minimum", 0}, {"maximum", 4096}}}}}},
+                {"most_tiles", {{"type", "integer"}, {"minimum", 0}, {"maximum", 4096}}},
+                {"sound", {{"type", "number"}, {"minimum", 0}, {"maximum", 10}, {"description", "Times as loud."}}},
+                {"shake", {{"type", "number"}, {"minimum", 0}, {"maximum", 4}, {"description", "Times the view's shake."}}}}}},
          false,
          [&state](const Json& args, CommandContext&) {
              if (state.footfalls == nullptr) return CommandResult::failure("footfalls are not available");
@@ -91,13 +102,15 @@ void register_footfall_commands(ai::CommandRegistry& registry, EditorState& stat
              if (args.contains("per_frame")) s.per_frame = args["per_frame"].get<u32>();
              if (args.contains("print_seconds")) s.print_seconds = args["print_seconds"].get<float>();
              if (args.contains("most_tiles")) s.most_tiles = args["most_tiles"].get<u32>();
+             if (args.contains("sound")) s.sound = args["sound"].get<float>();
+             if (args.contains("shake")) s.shake = args["shake"].get<float>();
              state.footfalls->set_settings(s);
              return CommandResult::success(footfalls_json(*state.footfalls));
          }});
     add(registry,
         {"get_footfalls",
          "The footfalls of what has grown (set_footfalls): the settings (`on`, `least_size`, `depth`, `force`, "
-         "`per_frame`, `print_seconds`, `most_tiles`), how many feet were put down (`count`), `worked`, "
+         "`per_frame`, `print_seconds`, `most_tiles`, `sound`, `shake`), how many feet were put down (`count`), `worked`, "
          "`printed` (footprints pressed), `waiting` their turn and `dropped`, "
          "and the last 16 worked (`recent`, oldest first): `id`, `at`, `yaw` (degrees, the way the foot "
          "points), `size`, `foot` (left or right), `serial`, and what it did: `printed`, `tiles` dented, kit pieces "

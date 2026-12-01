@@ -277,6 +277,7 @@ AudioState::AudioState() {
     m_names["impact"] = m_mixer.add_sound(audio::synth_impact());
     m_names["click"] = m_mixer.add_sound(audio::synth_click());
     m_names["tone"] = m_mixer.add_sound(audio::synth_tone(440.0f, 1.0f));
+    m_names["footfall"] = m_mixer.add_sound(audio::synth_footfall());
     // The water's, played round and round (set_water).
     m_names["lapping"] = m_mixer.add_sound(audio::synth_lapping());
     m_names["sea"] = m_mixer.add_sound(audio::synth_lapping(11));
@@ -329,7 +330,7 @@ void AudioState::update(const EditorCamera& camera, double seconds) {
     m_right = {std::cos(yaw), 0.0f, -std::sin(yaw)}; // yaw 0 looks down -Z: right is +X
     m_up = {0.0f, 1.0f, 0.0f};
     m_mixer.set_listener(m_right, m_up);
-    if (seconds > 0.0) m_impacts_this_frame = m_shots_this_frame = m_splashes_this_frame = 0; // a frame on (commands pass 0)
+    if (seconds > 0.0) m_impacts_this_frame = m_shots_this_frame = m_splashes_this_frame = m_footfalls_this_frame = 0; // a frame on (commands pass 0)
     if (m_output != nullptr) return;
     // No speakers: the mix moves on with the frames (and is dropped).
     const double s = std::isfinite(seconds) ? std::clamp(seconds, 0.0, 0.25) : 0.0;
@@ -370,12 +371,56 @@ audio::RayCast AudioState::ray_cast(const world::Scene& scene, const PhysicsStat
 }
 
 audio::Heard AudioState::play(const world::Scene& scene, const PhysicsState* physics, audio::SoundId sound,
-                              const DVec3& at, float loudness, const audio::EchoSettings& settings) {
+                              const DVec3& at, float loudness, const audio::EchoSettings& settings, float rate) {
     const audio::Heard heard = trace_only(scene, physics, at, settings);
-    m_mixer.play(audio::to_play(sound, heard, loudness));
+    audio::Play p = audio::to_play(sound, heard, loudness);
+    p.rate = rate;
+    m_mixer.play(std::move(p));
     ++m_played;
     m_last = heard;
     return heard;
+}
+
+float AudioState::size_rate(float size) {
+    if (!std::isfinite(size) || size <= 0.0f) return 1.0f;
+    return std::clamp(std::pow(size, -0.3f), k_least_size_rate, audio::k_max_rate);
+}
+
+float AudioState::footfall_loudness(float impulse) {
+    if (!std::isfinite(impulse) || impulse <= 0.0f) return 0.0f;
+    return std::clamp(0.05f * std::pow(impulse, 0.4f), 0.05f, 400.0f);
+}
+
+float AudioState::voice_gain(float size) {
+    if (!std::isfinite(size) || size <= 0.0f) return 1.0f;
+    return std::clamp(size, 0.01f, 1000.0f);
+}
+
+bool AudioState::footfall(const world::Scene& scene, const PhysicsState* physics, const DVec3& at, float size, float impulse) {
+    const float loudness = footfall_loudness(impulse);
+    if (m_footfalls_this_frame >= k_max_footfalls || loudness <= 0.0f) return false;
+    const DVec3 to = at - m_listener;
+    const double far_off = std::sqrt(dot(to, to));
+    if (!std::isfinite(far_off) || static_cast<double>(loudness) < static_cast<double>(k_unheard) * std::max(far_off, 1.0)) return false;
+    const std::optional<audio::SoundId> step = find("footfall");
+    if (!step) return false;
+    ++m_footfalls_this_frame;
+    ++m_footfalls;
+    audio::EchoSettings s;
+    s.rays = 16; // as a knock: few echoes, near, no bending
+    s.max_distance = 300.0;
+    s.diffract = false;
+    audio::Play p = audio::to_play(*step, trace_only(scene, physics, at, s), loudness);
+    p.rate = size_rate(size);
+    m_last_footfall = loudness;
+    m_last_footfall_rate = p.rate;
+    m_mixer.play(std::move(p));
+    return true;
+}
+
+audio::Heard AudioState::speak(const world::Scene& scene, const PhysicsState* physics, audio::SoundId sound,
+                               const DVec3& at, float size, float loudness, const audio::EchoSettings& settings) {
+    return play(scene, physics, sound, at, loudness * voice_gain(size), settings, size_rate(size));
 }
 
 void AudioState::set_weather(const world::Weather* shown, const world::Ground& ground) {
@@ -546,7 +591,7 @@ audio::Heard AudioState::trace_only(const world::Scene& scene, const PhysicsStat
 
 AudioState::Recording AudioState::record(const world::Scene& scene, const PhysicsState* physics, audio::SoundId sound,
                                          const DVec3& at, float loudness, const audio::EchoSettings& settings,
-                                         double seconds) {
+                                         double seconds, float rate) {
     Recording out;
     out.heard = trace_only(scene, physics, at, settings);
     const audio::Sound* source = m_mixer.sound(sound);
@@ -554,7 +599,9 @@ AudioState::Recording AudioState::record(const world::Scene& scene, const Physic
     audio::Mixer alone;
     alone.set_listener(m_right, m_up);
     const audio::SoundId id = alone.add_sound(*source);
-    alone.play(audio::to_play(id, out.heard, loudness));
+    audio::Play p = audio::to_play(id, out.heard, loudness);
+    p.rate = rate;
+    alone.play(std::move(p));
     const double s = std::isfinite(seconds) ? std::clamp(seconds, 0.0, 60.0) : 0.0;
     out.frames.assign(static_cast<usize>(s * audio::k_sample_rate) * 2, 0.0f);
     const usize frames = out.frames.size() / 2;

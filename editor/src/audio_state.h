@@ -84,7 +84,7 @@ private:
 
 class AudioState {
 public:
-    AudioState(); // the made sounds added: gunshot, crack, impact, click, tone; lapping, sea, river, underwater
+    AudioState(); // the made sounds added: gunshot, crack, impact, click, tone, footfall; lapping, sea, river, underwater
     ~AudioState();
     AudioState(const AudioState&) = delete;
     AudioState& operator=(const AudioState&) = delete;
@@ -129,9 +129,34 @@ public:
     audio::RayCast ray_cast(const world::Scene& scene, const PhysicsState* physics) const;
     double physics_reach = 1000.0;
 
-    // `sound` made at `at`, `loudness` its level at 1 m, heard at the listener now.
+    // `sound` made at `at`, `loudness` its level at 1 m, heard at the listener now; `rate`: how fast it
+    // is played (audio::Play::rate: slower is lower and longer).
     audio::Heard play(const world::Scene& scene, const PhysicsState* physics, audio::SoundId sound, const DVec3& at,
-                      float loudness, const audio::EchoSettings& settings);
+                      float loudness, const audio::EchoSettings& settings, float rate = 1.0f);
+
+    // Sounds by size (giant-scale characters, part 13). Something `size` times a person sounds lower
+    // and slower: its sounds are played at size_rate (size to the power -0.3: 0.5 at ten times, held at
+    // k_least_size_rate from fifty-five times, where a footfall's thud is at the edge of what is heard).
+    static constexpr float k_least_size_rate = 0.3f;
+    static float size_rate(float size);
+    // A foot put down (FootfallState: `impulse` its blow, N s): the footfall sound at that rate,
+    // as loud as footfall_loudness (0.05 times the impulse to the power 0.4: a person's hard step
+    // 0.2, at ten times 5, at a hundred 130, 400 at most), with a knock's echoes (16 rays within
+    // 300 m). At most k_max_footfalls a frame; none that would be heard under k_unheard (its
+    // loudness over its distance). False: not played.
+    bool footfall(const world::Scene& scene, const PhysicsState* physics, const DVec3& at, float size, float impulse);
+    static float footfall_loudness(float impulse);
+    static constexpr u32 k_max_footfalls = 4;
+    static constexpr float k_unheard = 0.002f;
+    u64 footfalls() const { return m_footfalls; }
+    float last_footfall_loudness() const { return m_last_footfall; }
+    float last_footfall_rate() const { return m_last_footfall_rate; }
+    // A voice: `sound` from `at` (a mouth) of something `size` times a person: played at size_rate,
+    // `loudness` (a person's, at 1 m) times voice_gain (its size, 1000 at most: a mouth that much
+    // wider moves that much more air), echoes as play's.
+    audio::Heard speak(const world::Scene& scene, const PhysicsState* physics, audio::SoundId sound, const DVec3& at,
+                       float size, float loudness, const audio::EchoSettings& settings);
+    static float voice_gain(float size);
     u64 played() const { return m_played; }
     const std::optional<audio::Heard>& last() const { return m_last; }
 
@@ -196,7 +221,7 @@ public:
         double first_heard = -1.0; // seconds: the first sample over 1e-4 (-1: none)
     };
     Recording record(const world::Scene& scene, const PhysicsState* physics, audio::SoundId sound, const DVec3& at,
-                     float loudness, const audio::EchoSettings& settings, double seconds);
+                     float loudness, const audio::EchoSettings& settings, double seconds, float rate = 1.0f);
 
 private:
     audio::Heard trace_only(const world::Scene& scene, const PhysicsState* physics, const DVec3& at,
@@ -208,8 +233,9 @@ private:
     DVec3 m_listener{};
     Vec3 m_right{1, 0, 0}, m_up{0, 1, 0};
     u64 m_played = 0;
-    u64 m_shots = 0, m_impacts = 0, m_splashes = 0;
-    u32 m_impacts_this_frame = 0, m_shots_this_frame = 0, m_splashes_this_frame = 0;
+    u64 m_shots = 0, m_impacts = 0, m_splashes = 0, m_footfalls = 0;
+    u32 m_impacts_this_frame = 0, m_shots_this_frame = 0, m_splashes_this_frame = 0, m_footfalls_this_frame = 0;
+    float m_last_footfall = 0.0f, m_last_footfall_rate = 1.0f;
     float m_last_splash = 0.0f;
     bool m_last_splash_small = false;
     struct SplashOrder {

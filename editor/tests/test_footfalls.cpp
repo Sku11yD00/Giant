@@ -1,6 +1,8 @@
 // Footfalls: each foot something grown puts down presses a footprint into
 // the terrain and strikes what stands there, a few a frame.
+#include "../src/audio_state.h"
 #include "../src/editor_commands.h"
+#include "../src/play_state.h"
 #include "../src/footfall_state.h"
 #include "../src/growth_state.h"
 #include "../src/nav_state.h"
@@ -270,4 +272,104 @@ GIANT_TEST("footfalls: no print by a foot too narrow to show, too soon, or once 
     for (int i = 0; i < 60 * 9 && f.footfalls.count() < before + 3; ++i) f.frame();
     GIANT_CHECK(f.footfalls.count() == before + 3 && f.footfalls.printed() == 1 && f.physics.ground().tiles() == tiles);
     GIANT_CHECK(!f.footfalls.recent().back().printed);
+}
+
+GIANT_TEST("footfalls: each is heard, lower and louder by its size, and shakes the player's view; her voice by her size") {
+    // By size: how slowed, how loud, how far the view rides.
+    GIANT_CHECK(AudioState::size_rate(1.0f) == 1.0f && std::fabs(AudioState::size_rate(10.0f) - 0.501f) < 0.001f);
+    GIANT_CHECK(AudioState::size_rate(100.0f) == 0.3f && AudioState::size_rate(0.0f) == 1.0f && AudioState::size_rate(std::nanf("")) == 1.0f);
+    GIANT_CHECK(AudioState::size_rate(0.5f) > 1.2f && AudioState::size_rate(1e-6f) == audio::k_max_rate);
+    const FootfallState::Settings defaults;
+    const float person = FootfallState::blow(defaults, 1.0f).impulse, ten = FootfallState::blow(defaults, 10.0f).impulse;
+    GIANT_CHECK(std::fabs(AudioState::footfall_loudness(person) - 0.207f) < 0.01f);
+    GIANT_CHECK(AudioState::footfall_loudness(ten) > 4.5f && AudioState::footfall_loudness(ten) < 6.0f);
+    GIANT_CHECK(std::fabs(AudioState::footfall_loudness(1e9f) - 199.05f) < 0.1f && AudioState::footfall_loudness(1e12f) == 400.0f);
+    GIANT_CHECK(AudioState::footfall_loudness(0.0f) == 0.0f && AudioState::footfall_loudness(std::nanf("")) == 0.0f);
+    GIANT_CHECK(AudioState::voice_gain(10.0f) == 10.0f && AudioState::voice_gain(1e6f) == 1000.0f && AudioState::voice_gain(-1.0f) == 1.0f);
+    GIANT_CHECK(std::fabs(FootfallState::shake(defaults, 10.0f, 0.0) - 0.045f) < 0.001f);
+    GIANT_CHECK(std::fabs(FootfallState::shake(defaults, 10.0f, 80.0) - 0.045f / 4.0f) < 0.001f);
+    GIANT_CHECK(FootfallState::shake(defaults, 100.0f, 0.0) == 0.25f && FootfallState::shake(defaults, 1.0f, 0.0) == 0.008f);
+    GIANT_CHECK(FootfallState::shake(defaults, 10.0f, 2000.0) == 0.0f && FootfallState::shake(defaults, 10.0f, std::nan("")) == 0.0f);
+    FootfallState::Settings still = defaults;
+    still.shake = 0.0f;
+    GIANT_CHECK(FootfallState::shake(still, 100.0f, 0.0) == 0.0f);
+
+    Fixture f;
+    AudioState audio;
+    PlayState play{f.physics};
+    f.state.audio = &audio;
+    f.state.play = &play;
+    register_audio_commands(f.commands, f.state);
+    connect_sounds(f.state);
+    connect_sounds(f.state); // (once only)
+    GIANT_CHECK(f.run("simulate", {{"on", true}}).ok);
+    const world::EntityId g = f.giant(20.0, 64.0, 50.0f);
+    // The player stands 12 m off her way.
+    f.state.camera.position = {60.0, 3.65, 76.0};
+    GIANT_CHECK(play.start(f.state.scene, f.state.camera, f.state.scene_generation));
+    float most_shake = 0.0f;
+    double most_ride = 0.0;
+    const auto frame = [&] {
+        const bool playing = play.before_step(f.state.scene, f.state.camera, f.state.scene_generation, 1.0 / 60.0);
+        audio.update(f.state.camera, 1.0 / 60.0);
+        f.frame();
+        if (!playing) return;
+        const float pitch = f.state.camera.pitch_degrees, yaw = f.state.camera.yaw_degrees;
+        play.after_step(f.state.camera, 1.0 / 60.0);
+        GIANT_CHECK(f.state.camera.pitch_degrees == pitch && f.state.camera.yaw_degrees == yaw); // (where it looks: never)
+        most_shake = std::max(most_shake, play.shaking());
+        if (const auto p = play.player(); p && p->on_ground) {
+            most_ride = std::max(most_ride, std::fabs(f.state.camera.position.y - (p->position.y + 1.65)));
+        }
+    };
+    for (int i = 0; i < 240 && play.waiting_for_ground(); ++i) frame();
+    for (int i = 0; i < 60; ++i) frame();
+    GIANT_CHECK(play.playing() && !play.waiting_for_ground() && play.shaking() == 0.0f && audio.footfalls() == 0);
+    most_ride = 0.0;
+    GIANT_CHECK(f.run("walk_to", {{"id", g}, {"to", {110.0, 2.0, 64.0}}}).ok);
+    for (int i = 0; i < 60 * 12; ++i) frame();
+    // Each footfall worked was heard: the thud at her size's rate, as loud as her blow.
+    GIANT_CHECK(f.footfalls.worked() >= 2 && audio.footfalls() == f.footfalls.worked());
+    GIANT_CHECK(audio.last_footfall_rate() == AudioState::size_rate(50.0f) && std::fabs(audio.last_footfall_rate() - 0.309f) < 0.001f);
+    const float blow = FootfallState::blow(f.footfalls.settings(), 50.0f).impulse;
+    GIANT_CHECK(audio.last_footfall_loudness() == AudioState::footfall_loudness(blow) && audio.last_footfall_loudness() > 40.0f);
+    ai::CommandResult r = f.run("get_audio");
+    GIANT_CHECK(r.ok && r.value["footfalls"] == audio.footfalls() && r.value["sounds"].dump().find("footfall") != std::string::npos);
+    // And shook the view: by centimetres at 12 m from a foot fifty times a person's, then still again.
+    GIANT_CHECK(most_shake > 0.05f && most_shake <= PlayState::k_most_shake && most_ride > 0.02 && most_ride <= 0.26);
+    for (int i = 0; i < 60 * 4 && play.shaking() > 0.0f; ++i) frame();
+    GIANT_CHECK(play.shaking() == 0.0f);
+    // Silent and still when set so; the blow still lands.
+    r = f.run("set_footfalls", {{"sound", 0.0}, {"shake", 0.0}});
+    GIANT_CHECK(r.ok && r.value["sound"] == 0.0 && r.value["shake"] == 0.0);
+    const u64 heard = audio.footfalls(), worked = f.footfalls.worked();
+    most_shake = 0.0f;
+    GIANT_CHECK(f.run("walk_to", {{"id", g}, {"to", {25.0, 2.0, 64.0}}}).ok);
+    for (int i = 0; i < 60 * 10; ++i) frame();
+    GIANT_CHECK(f.footfalls.worked() > worked && audio.footfalls() == heard && most_shake == 0.0f);
+    GIANT_CHECK(!f.run("set_footfalls", {{"sound", 11.0}}).ok && !f.run("set_footfalls", {{"shake", -1.0}}).ok);
+    // Twice as loud a setting: 5.7 times the impulse's worth (to the power 0.4: twice).
+    GIANT_CHECK(f.run("set_footfalls", {{"sound", 2.0}, {"shake", 1.0}}).ok);
+    GIANT_CHECK(f.run("walk_to", {{"id", g}, {"to", {110.0, 2.0, 64.0}}}).ok);
+    for (int i = 0; i < 60 * 10 && audio.footfalls() == heard; ++i) frame();
+    GIANT_CHECK(audio.footfalls() > heard);
+    GIANT_CHECK(std::fabs(audio.last_footfall_loudness() - std::min(2.0f * AudioState::footfall_loudness(blow), 400.0f)) < 0.5f);
+
+    // Her voice: from over her feet, slowed and louder by her size (the stand-in is 1.8 tall: 90 times).
+    r = f.run("speak", {{"id", g}, {"sound", "tone"}, {"loudness", 0.5}});
+    GIANT_CHECK(r.ok && std::fabs(r.value["size"].get<double>() - 90.0) < 0.01 && r.value["rate"] == 0.3f);
+    GIANT_CHECK(std::fabs(r.value["loudness"].get<double>() - 45.0) < 0.01 && r.value["taps"].size() >= 1);
+    GIANT_CHECK(r.value["at"][1].get<double>() > 100.0 && audio.last().has_value());
+    // One not grown speaks as it is; no such entity or sound: refused.
+    const ai::CommandResult made = f.run("create_entity", {{"shape", "cube"}, {"position", {30.0, 2.5, 30.0}}, {"body", "none"}});
+    GIANT_CHECK(made.ok);
+    r = f.run("speak", {{"id", made.value["id"]}});
+    GIANT_CHECK(r.ok && r.value["rate"] == 1.0 && r.value["size"] == 1.0 && r.value["loudness"] == 1.0);
+    GIANT_CHECK(std::fabs(r.value["at"][1].get<double>() - 4.05) < 1e-6);
+    GIANT_CHECK(!f.run("speak", {{"id", 999999}}).ok && !f.run("speak", {{"id", g}, {"sound", "no_such"}}).ok);
+    GIANT_CHECK(!f.run("speak", Json::object()).ok && !f.run("speak", {{"id", g}, {"at", {0.0, 0.0, 0.0}}}).ok);
+    // play_sound's rate.
+    GIANT_CHECK(f.run("play_sound", {{"sound", "footfall"}, {"at", {30.0, 3.0, 30.0}}, {"rate", 0.5}}).ok);
+    GIANT_CHECK(!f.run("play_sound", {{"at", {30.0, 3.0, 30.0}}, {"rate", 0.01}}).ok);
+    play.stop(f.state.camera);
 }

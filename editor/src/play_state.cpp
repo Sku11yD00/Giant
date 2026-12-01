@@ -299,8 +299,21 @@ void PlayState::after_step(EditorCamera& camera, double seconds) {
         m_eye = eye;
     }
     camera.position = {at.x, m_eye, at.z};
+    if (m_shake > 0.0f) {
+        const double dt = std::isfinite(seconds) ? std::max(seconds, 0.0) : 0.0;
+        m_shake_time += dt;
+        m_shake *= static_cast<float>(std::exp(-dt / static_cast<double>(k_shake_seconds)));
+        if (m_shake < 1e-4f) m_shake = 0.0f;
+        camera.position.y += static_cast<double>(m_shake) * std::sin(6.283185307179586 * static_cast<double>(k_shake_hz) * m_shake_time);
+    }
     camera.yaw_degrees = m_yaw;
     camera.pitch_degrees = m_pitch;
+}
+
+void PlayState::shake(float metres) {
+    if (!playing() || !std::isfinite(metres) || metres <= 0.0f) return;
+    if (m_shake <= 0.0f) m_shake_time = 0.0;
+    m_shake = std::min(m_shake + metres, k_most_shake);
 }
 
 bool PlayState::carry_from(const DVec3& feet, world::EntityId entity) {
