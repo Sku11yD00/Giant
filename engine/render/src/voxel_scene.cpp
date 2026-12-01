@@ -529,8 +529,9 @@ bool VoxelScene::material_changes(std::span<const Material> materials) {
 bool VoxelScene::differs(const Instance& in, std::span<const Material> materials, const Copy& copy) const {
     const Instance& c = copy.instance;
     if (in.moves && c.moves) {
-        // Not held either way: where it is does not matter.
-        return !(in.scale == c.scale && in.mesh == c.mesh && in.material == c.material &&
+        // Not held either way: where it is, and how large, does not matter (one growing writes
+        // nothing; its copy's scale is looked at again when it is still).
+        return !(in.mesh == c.mesh && in.material == c.material &&
                  in.always_mesh == c.always_mesh && color_of(in, materials) == copy.color &&
                  coverage_of(in, materials) == copy.coverage && canopy_of(in, materials) == copy.canopy);
     }

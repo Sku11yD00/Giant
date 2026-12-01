@@ -177,7 +177,12 @@ void AnimationState::lod(const world::Scene& scene) {
             a->pixels = 0.0f;
             continue;
         }
-        const world::Transform& t = e->transform;
+        // (At the size it is drawn: one grown is posed as often as its size on screen asks.)
+        const world::Transform* at = &e->transform;
+        if (grown != nullptr) {
+            if (const auto big = grown->find(id); big != grown->end()) at = &big->second;
+        }
+        const world::Transform& t = *at;
         const float s = std::max({std::fabs(t.scale.x), std::fabs(t.scale.y), std::fabs(t.scale.z)});
         const Vec3 c = rotate(t.rotation, Vec3{a->bounds.center.x * t.scale.x, a->bounds.center.y * t.scale.y,
                                                a->bounds.center.z * t.scale.z});

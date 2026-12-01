@@ -1513,3 +1513,35 @@ GIANT_TEST("world streaming: a giant's cell is found in a world of many cells, a
     plain.settle(10.0, 10.0);
     GIANT_CHECK(plain.named("giant") == 0);
 }
+
+GIANT_TEST("world streaming: a cell holding something grown since loads, and stays, as far as it is now seen; never written") {
+    World w;
+    if (w.renderer == nullptr) return;
+    for (int i = 0; i < 200; ++i) w.add(20000.0 + 64.0 * i, 10.0, "crowd"); // more cells than the square round the camera
+    w.add(10.0, 10.0, "near");
+    w.add(5000.0, 10.0, "grown"); // cell (78, 0): from x 4992
+    GIANT_CHECK(w.streaming.create(w.folder, w.scene, w.generation, {}).error.empty());
+    w.reopen();
+    w.settle(10.0, 10.0);
+    GIANT_CHECK(w.named("near") == 1 && w.named("grown") == 0);
+    // Play says it is seen from 6 km now (GrowthState::seen_more): in, as one the files say so of.
+    std::unordered_map<world::CellCoord, float, world::CellCoordHash> more;
+    more[{78, 0}] = 6000.0f;
+    w.streaming.set_seen_more(more);
+    w.settle(10.0, 10.0);
+    GIANT_CHECK(w.named("near") == 1 && w.named("grown") == 1 && w.named("crowd") == 0);
+    w.settle(-1100.0, 10.0); // past it and the margin: gone
+    GIANT_CHECK(w.named("grown") == 0);
+    w.settle(-1000.0, 10.0);
+    GIANT_CHECK(w.named("grown") == 1);
+    // Its own size again: only by the load radius.
+    w.streaming.set_seen_more({});
+    w.settle(-1000.0, 10.0);
+    GIANT_CHECK(w.named("grown") == 0);
+    w.streaming.set_seen_more(more);
+    w.settle(10.0, 10.0);
+    GIANT_CHECK(w.named("grown") == 1);
+    // View state: saving writes none of it.
+    GIANT_CHECK(w.streaming.save(w.scene, {}).error.empty());
+    GIANT_CHECK(w.streaming.index().seen_far.empty() && !index_mentions(w.folder, "seen_far") && w.streaming.seen_far({78, 0}) == 0.0f);
+}

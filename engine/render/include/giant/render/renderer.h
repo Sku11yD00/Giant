@@ -300,6 +300,12 @@ struct Material {
     // them: not skin). Light under skin spreads out before it leaves
     // (subsurface scattering) and its highlight has two lobes.
     u32 skin_look = k_no_skin_look;
+    // Skin on something drawn at any size (a character: a giant's skin is a person's seen
+    // bigger): its light spreads over the look's scatter times the instance's largest scale,
+    // as far across her as across a person (left as given it would be lost in a pixel and
+    // she would look made of plaster). So one look serves every size, and one growing
+    // changes nothing in the tables.
+    bool skin_sized = false;
     // An eye: an index into FrameInput::eye_looks (k_no_eye_look, or past
     // them: not an eye; an eye is not skin, whatever skin_look says).
     u32 eye_look = k_no_eye_look;

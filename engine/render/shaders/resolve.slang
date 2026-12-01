@@ -72,6 +72,7 @@ static const uint k_material_two_sided = 2u;
 static const uint k_material_skin = 8u;      // gpu::k_material_skin (its look + 1 in bits 8 to 15)
 static const uint k_material_eye = 16u;      // gpu::k_material_eye (its look + 1 in the same bits)
 static const uint k_material_hair_cards = 32u; // gpu::k_material_hair_cards (its look + 1 in the same bits)
+static const uint k_material_skin_sized = 128u; // gpu::k_material_skin_sized (its scatter times the instance's largest scale)
 static const uint k_material_glass = 64u;     // gpu::k_material_glass (how far it bends what is behind it in translucency's place)
 static const uint k_material_look_shift = 8u;
 static const uint k_no_texture = 0xFFFFFFFFu; // rhi::k_no_descriptor
@@ -164,6 +165,7 @@ struct Hit {
     uint level;
     float3 center; // the instance's bounding sphere, camera-relative
     float radius;
+    float scale; // the instance's largest scale
     bool always_mesh; // never a far-field stand-in (terrain tiles)
 };
 
@@ -185,6 +187,7 @@ Hit no_hit() {
     h.level = 0;
     h.center = float3(0.0, 0.0, 0.0);
     h.radius = 0.0;
+    h.scale = 1.0;
     h.always_mesh = false;
     return h;
 }
@@ -272,6 +275,7 @@ Hit surface_at(Frame f, float4 position, uint2 vis) {
     h.level = cluster.level;
     h.center = to_world(inst, mesh.bounds.xyz);
     h.radius = mesh.bounds.w * inst.max_scale;
+    h.scale = inst.max_scale;
     h.always_mesh = inst.always_mesh;
     return h;
 }
@@ -1252,9 +1256,12 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
         lobes.on = true;
         lobes.scale = a.zw;
         lobes.mix = b.x;
-        scatter = a.x;
+        // (A character's: over as much of her as of a person, whatever her size; within what
+        // the look itself may be, src/subsurface.cpp's to_gpu.)
+        const bool sized = (material_flags & k_material_skin_sized) != 0u && s.scale > 0.0;
+        scatter = sized ? clamp(a.x * s.scale, 0.0005, 100.0) : a.x;
         scatter_strength = spread ? saturate(a.y) : 0.0;
-        skin_through = float2(b.y, k_skin_reach_mm / max(a.x, 1e-4));
+        skin_through = float2(b.y, k_skin_reach_mm / max(scatter, 1e-4));
     }
     hair_cards(extras, s, n, occlusion, lobes, base, metal);
     const float canopy = asfloat(materials.Load(material_at + 60));

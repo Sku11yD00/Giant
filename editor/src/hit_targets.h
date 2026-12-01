@@ -25,9 +25,13 @@
 
 namespace giant::editor {
 
+class GrowthState;
+
 class HitTargets {
 public:
-    void update(const world::Scene& scene, const MeshLibrary& meshes, const AnimationState& animation);
+    // `growth`: those grown (GrowthState) are met at the size they are drawn.
+    void update(const world::Scene& scene, const MeshLibrary& meshes, const AnimationState& animation,
+                const GrowthState* growth = nullptr);
 
     const sim::HitShapes& shapes() const { return m_shapes; }
     // The zone map a file's characters use (normalized path; none set: the default).
@@ -48,6 +52,7 @@ private:
         std::shared_ptr<const MeshLibrary::Skinned> skinned;
         std::string mesh;
         u64 zones = 0; // m_zone_edits as made
+        float size = 1.0f; // GrowthState's, as made
     };
     sim::HitShapes m_shapes;
     std::unordered_map<world::EntityId, Fed> m_fed;
@@ -57,6 +62,7 @@ private:
     u64 m_scene = 0;
     u64 m_seen = ~u64{0};   // the animation's serial as last followed
     u64 m_seen_zones = ~u64{0};
+    u64 m_seen_growth = ~u64{0};
     u64 m_updates = 0;
 };
 
@@ -64,7 +70,7 @@ private:
 // render::Occluder): every visible skinned entity's bone capsules, posed as
 // drawn (as hit shapes are: its animation's pose once its copy shows, else
 // the rest pose), whatever its body (walkers have none), placed where it is
-// drawn (as the scene frame: `moving` the physics' poses, then `walking`
+// drawn (as the scene frame: `grown` GrowthState's first of all, `moving` the physics' poses, then `walking`
 // the walkers' (before them `fallen`, the ragdolls'), then `swinging` the swings', else its transform; each may
 // be null), for those within render::k_occluder_distance of `camera` (times its thickest capsule over 0.25 m, for a giant; 5 m x
 // its scale allowed for its reach from its origin), in the colour it is
@@ -75,6 +81,6 @@ using DrawnPoses = std::unordered_map<world::EntityId, world::Transform>;
 void character_occluders(const world::Scene& scene, const MeshLibrary& meshes, const AnimationState& animation,
                          TextureLibrary* textures, const DrawnPoses* moving, const DrawnPoses* walking,
                          const DrawnPoses* swinging, const DVec3& camera, std::vector<render::Occluder>& out,
-                         const DrawnPoses* fallen = nullptr);
+                         const DrawnPoses* fallen = nullptr, const DrawnPoses* grown = nullptr);
 
 } // namespace giant::editor

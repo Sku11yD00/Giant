@@ -2,6 +2,7 @@
 // commands, the limit on how many animate, and their own posed copies drawn.
 #include "../src/animation_state.h"
 #include "../src/editor_commands.h"
+#include "../src/growth_state.h"
 #include "../src/hit_targets.h"
 #include "../src/physics_state.h"
 #include "../src/mesh_library.h"
@@ -227,14 +228,7 @@ GIANT_TEST("animation: a character is seen from a hundred times its height, by i
 }
 
 GIANT_TEST("animation: a giant's skin spreads light as far across her as a person's does") {
-    // In steps, so a crowd of many heights shares a few looks.
-    GIANT_CHECK(skin_size({1.0f, 1.0f, 1.0f}) == 1.0f && skin_size({0.95f, 1.05f, 1.0f}) == 1.0f);
-    GIANT_CHECK(skin_size({1.08f, 1.0f, 1.0f}) == 1.0f && skin_size({-0.93f, 0.5f, 0.5f}) == 1.0f);
-    GIANT_CHECK(near(skin_size({2.0f, 2.0f, 2.0f}), 2.0) && near(skin_size({1.0f, -64.0f, 1.0f}), 64.0));
-    GIANT_CHECK(near(skin_size({100.0f, 100.0f, 100.0f}) / 100.0, 1.0, 0.1) && near(skin_size({103.0f, 100.0f, 100.0f}), skin_size({100.0f, 100.0f, 100.0f})));
-    GIANT_CHECK(skin_size({1.0e9f, 1.0f, 1.0f}) <= 1025.0f && skin_size({0.0f, 0.0f, 0.0f}) == 1.0f);
-    GIANT_CHECK(skin_size({std::numeric_limits<float>::quiet_NaN(), 1.0f, 1.0f}) == 1.0f);
-
+    // By the size each is drawn at (render::Material::skin_sized): one look serves every size.
     Fixture f(true);
     if (f.renderer == nullptr) return;
     GIANT_CHECK(f.run("list_animations", {{"path", f.arm}}).ok);
@@ -250,7 +244,7 @@ GIANT_TEST("animation: a giant's skin spreads light as far across her as a perso
     f.state.scene.add(e); // a person
     e.transform.position = {3.0, 0.0, 0.0};
     e.transform.scale = {1.05f, 1.05f, 1.05f};
-    f.state.scene.add(e); // a tall one: the same look
+    f.state.scene.add(e); // a tall one
     e.transform.position = {500.0, 0.0, 0.0};
     e.transform.scale = {64.0f, 64.0f, 64.0f};
     f.state.scene.add(e); // a giant
@@ -259,16 +253,16 @@ GIANT_TEST("animation: a giant's skin spreads light as far across her as a perso
     ball.material.skin = skin;
     ball.transform.position = {0.0, 0.0, 900.0};
     ball.transform.scale = {16.0f, 16.0f, 16.0f};
-    f.state.scene.add(ball); // a shape's skin is as given, whatever its size (the person's look)
+    f.state.scene.add(ball); // a shape's skin is as given, whatever its size
     scene_frame(f.state.scene, *f.renderer, *f.meshes, f.frame);
-    GIANT_CHECK(f.frame.skin_looks.size() == 2);
-    usize persons = 0;
-    usize giants = 0;
-    for (const render::SkinLook& look : f.frame.skin_looks) {
-        persons += look.scatter == 0.01f ? usize{1} : usize{0};
-        giants += near(look.scatter, 0.64, 1e-4) ? usize{1} : usize{0};
+    GIANT_CHECK(f.frame.skin_looks.size() == 1 && f.frame.skin_looks[0].scatter == 0.01f);
+    usize sized = 0;
+    usize plain = 0;
+    for (usize i = 0; i < f.frame.materials.size(); ++i) {
+        if (f.frame.users[i] == 0 || f.frame.materials[i].skin_look != 0) continue;
+        (f.frame.materials[i].skin_sized ? sized : plain) += 1;
     }
-    GIANT_CHECK(persons == 1 && giants == 1);
+    GIANT_CHECK(sized == 1 && plain == 1); // the three characters share one; the ball's is as given
 }
 
 GIANT_TEST("animation: a skinned file lists its clips and joints; others have none") {
@@ -713,6 +707,39 @@ GIANT_TEST("hit zones: a skinned arm's bones have capsules, named by zone, posed
     }
     r = f.run("fire", {{"origin", {3, 5, 0}}, {"direction", {0, -1, 0}}, {"resolve", true}});
     GIANT_CHECK(r.ok && !r.value["hits"].empty() && r.value["hits"][0]["bone"] == "shoulder");
+    // Grown (GrowthState): met at the size it is drawn, about its origin; back at the scene's when let go.
+    {
+        GrowthState growth;
+        f.state.growth = &growth;
+        GIANT_CHECK(growth.grow(f.state.scene, arm, 10.0f, 0.0).empty());
+        r = f.run("get_hit_zones", {{"id", arm}});
+        GIANT_CHECK(r.ok && r.value["capsules"].size() == 2);
+        if (r.ok && r.value["capsules"].size() == 2) {
+            const Json& c = r.value["capsules"];
+            GIANT_CHECK(near(c[0]["radius"].get<double>(), 1.0, 0.01) && near(c[0]["a"][0].get<double>(), 3.0, 0.01));
+            double top = 0.0;
+            for (const Json& capsule : c) top = std::max({top, capsule["a"][1].get<double>(), capsule["b"][1].get<double>()});
+            GIANT_CHECK(top > 9.0);
+        }
+        r = f.run("fire", {{"origin", {-20, 6.0, 0}}, {"direction", {1, 0, 0}}, {"resolve", true}});
+        GIANT_CHECK(r.ok && !r.value["hits"].empty() && r.value["hits"][0]["entity"] == arm);
+        // And the capsules that shade the world round it, where GrowthState draws it.
+        growth.place(f.state.scene, {}, nullptr);
+        std::vector<render::Occluder> shade;
+        character_occluders(f.state.scene, *f.meshes, *f.animation, nullptr, nullptr, nullptr, nullptr, DVec3{3.0, 1.0, 5.0},
+                            shade, nullptr, &growth.poses());
+        float widest = 0.0f;
+        for (const render::Occluder& o : shade) widest = std::max(widest, o.radius);
+        std::vector<render::Occluder> plain;
+        character_occluders(f.state.scene, *f.meshes, *f.animation, nullptr, nullptr, nullptr, nullptr, DVec3{3.0, 1.0, 5.0}, plain);
+        float own = 0.0f;
+        for (const render::Occluder& o : plain) own = std::max(own, o.radius);
+        GIANT_CHECK(shade.size() == plain.size() && own > 0.0f && near(widest, 10.0 * static_cast<double>(own), 0.01));
+        growth.clear();
+        r = f.run("get_hit_zones", {{"id", arm}});
+        GIANT_CHECK(r.ok && near(r.value["capsules"][0]["radius"].get<double>(), 0.1, 0.01));
+        f.state.growth = nullptr;
+    }
     // Decor (no body): not hit.
     GIANT_CHECK(f.run("set_entity", {{"id", arm}, {"body", "none"}}).ok);
     GIANT_CHECK(!f.run("get_hit_zones", {{"id", arm}}).ok);

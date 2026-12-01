@@ -202,6 +202,11 @@ public:
     std::function<std::optional<float>(const world::Entity&)> seen_from;
     // How far the cell's file is seen from (0: it goes by the load radius alone).
     float seen_far(world::CellCoord cell) const;
+    // Play's own, on top of the files': cells holding something that has grown since
+    // (GrowthState::seen_more), and from how far each is now seen. Such a cell loads, and stays
+    // loaded, while the camera is that near, as one the files say so of. View state: never
+    // written. Replaces what was set before.
+    void set_seen_more(const std::unordered_map<world::CellCoord, float, world::CellCoordHash>& cells);
 
 private:
     u64 m_updates = 0;
@@ -305,6 +310,9 @@ private:
     std::unordered_set<world::CellCoord, world::CellCoordHash> m_ground;     // whose file holds a tile
     // Cells whose file holds something seen from farther than k_seen_far_least, and how far.
     std::unordered_map<world::CellCoord, float, world::CellCoordHash> m_seen_far;
+    std::unordered_map<world::CellCoord, float, world::CellCoordHash> m_seen_more; // set_seen_more's
+    // The farther of the two for a cell (0: neither).
+    float seen_at(world::CellCoord cell) const;
     std::array<std::unordered_set<world::CellCoord, world::CellCoordHash>, 2> m_far; // chunk files, levels 1 and 2
     // Cells written whose level-1 chunk is not yet, and level-1 chunks written
     // whose level-2 chunk is not yet (a save cut short owes them to the next).

@@ -126,7 +126,7 @@ public:
     // frame just drawn, so hair answers its head a frame late (its roots
     // stay on).
     void place(const AnimationState* animation, const DrawnPoses* moving, const DrawnPoses* walking,
-               const DrawnPoses* swinging, const DrawnPoses* fallen = nullptr);
+               const DrawnPoses* swinging, const DrawnPoses* fallen = nullptr, const DrawnPoses* grown = nullptr);
     // Each frame: grooms grown since are taken, the nearest move under
     // `wind`, and the frame's draws are listed.
     void update(const WindState& wind, const DVec3& camera, double seconds);

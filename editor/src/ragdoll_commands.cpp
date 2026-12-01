@@ -77,7 +77,7 @@ void follow_hits(EditorState& state) {
     if (state.hits == nullptr || state.animation == nullptr) return;
     // (The animation first: one let go is posed by its clips again before its capsules are made.)
     state.animation->follow_now(state.scene, *state.meshes, state.scene.untaken_changes());
-    state.hits->update(state.scene, *state.meshes, *state.animation);
+    state.hits->update(state.scene, *state.meshes, *state.animation, state.growth);
 }
 
 Json settings_json(const RagdollState::Settings& s) {

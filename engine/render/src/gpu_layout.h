@@ -93,6 +93,7 @@ inline constexpr u32 k_material_skin = 8;        // Material::flags: skin (its l
 inline constexpr u32 k_material_eye = 16;        // Material::flags: an eye (its look index + 1 in the same bits; never with skin)
 inline constexpr u32 k_material_hair_cards = 32; // Material::flags: hair on cards (its look index + 1 in the same bits; never with skin or an eye)
 inline constexpr u32 k_material_glass = 64;      // Material::flags: glass (never terrain, skin, an eye, hair or a cut-out; its refraction in translucency)
+inline constexpr u32 k_material_skin_sized = 128; // Material::flags: skin whose scatter is times its instance's largest scale
 inline constexpr u32 k_material_look_shift = 8;
 // A material's kind, as the visibility raster draws it in its own pass
 // (RasterPush::kinds): opaque one-sided 0, opaque two-sided 1, cut-out

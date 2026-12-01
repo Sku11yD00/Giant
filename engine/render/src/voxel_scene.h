@@ -180,6 +180,8 @@ public:
     rhi::BufferHandle pool() const { return m_pool; }
     rhi::BufferHandle table() const { return m_table; }
     const VoxelStats& stats() const { return m_stats; }
+    // Times the scene was written (the main thread's own count: tests).
+    u64 writes() const { return m_writes; }
     // Bricks emptied without a build because no instance over them has a triangle near, ever
     // (tests), and that check switched off (tests: every such brick is built, and comes out empty).
     u64 ruled_out() const { return m_ruled_out; }

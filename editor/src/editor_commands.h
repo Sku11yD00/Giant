@@ -66,6 +66,7 @@ class EffectsState;
 class WeatherEffects;
 class NavState;
 class WalkerState;
+class GrowthState;
 class PeopleState;
 class PeopleFigures;
 class PeopleRoutines;
@@ -301,6 +302,8 @@ struct EditorState {
     NavState* nav = nullptr;
     // Entities sent walking (walk_to); set by main (and tests). Null: none walk.
     WalkerState* walkers = nullptr;
+    // Entities grown on screen (grow); set by main (and tests). Null: none grow.
+    GrowthState* growth = nullptr;
     // The people near the camera, given entities (people_state.h); set by
     // main (and tests). Null: people stay records.
     PeopleState* people = nullptr;
@@ -445,6 +448,7 @@ void register_swing_commands(ai::CommandRegistry& registry, EditorState& state);
 void register_nav_commands(ai::CommandRegistry& registry, EditorState& state);
 // The walker commands (walker_commands.cpp).
 void register_walker_commands(ai::CommandRegistry& registry, EditorState& state);
+void register_growth_commands(ai::CommandRegistry& registry, EditorState& state);
 // The sound commands (audio_commands.cpp).
 void register_audio_commands(ai::CommandRegistry& registry, EditorState& state);
 // save_game, load_game, list_saves, delete_save, get_save, close_game (game_saves.h).
@@ -455,6 +459,8 @@ void register_package_commands(ai::CommandRegistry& registry, EditorState& state
 // The walkers steered and posed around step_physics's fixed steps
 // (state.physics's before_fixed_step and after_fixed_step). Once both are set.
 void connect_walkers(EditorState& state);
+// Those growing grown on with step_physics's fixed steps (after connect_walkers and connect_ragdolls).
+void connect_growth(EditorState& state);
 // ragdoll_entity, stop_ragdoll, get_ragdoll: characters gone limp (ragdoll_state.h).
 void register_ragdoll_commands(ai::CommandRegistry& registry, EditorState& state);
 // chat_send, get_chat, stop_chat, clear_chat: the chat with Claude (chat.h).

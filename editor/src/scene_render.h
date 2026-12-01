@@ -23,19 +23,6 @@
 
 namespace giant::editor {
 
-// How many times its look's scatter a mesh's skin spreads light over, by its entity's scale:
-// a giant's skin is a person's seen bigger, so its light spreads as far across her as it would
-// across a person (left as given, it would be lost in a pixel and she would look made of
-// plaster). In steps of 2^(1/4) (about a fifth more each), 1 from about 0.92 to 1.09: a crowd of many
-// heights shares a few looks (render::k_max_skin_looks), and one growing changes look only
-// now and then.
-inline float skin_size(const Vec3& scale) {
-    const float size = std::max({std::fabs(scale.x), std::fabs(scale.y), std::fabs(scale.z)});
-    if (!std::isfinite(size) || size <= 0.0f) return 1.0f;
-    const float step = std::round(4.0f * std::log2(std::clamp(size, 1.0e-3f, 1.0e3f)));
-    return std::exp2(step / 4.0f);
-}
-
 class FarGround;
 class ScatterPlacer;
 class TextureLibrary;
@@ -155,6 +142,8 @@ struct SceneFrame {
     const std::unordered_map<world::EntityId, world::Transform>* swings = nullptr;
     const std::unordered_map<world::EntityId, world::Transform>* walkers = nullptr;
     const std::unordered_map<world::EntityId, world::Transform>* ragdolls = nullptr;
+    const std::unordered_map<world::EntityId, world::Transform>* grown = nullptr; // (GrowthState: first of all)
+    const std::unordered_set<world::EntityId>* growing = nullptr; // (those of them whose size is changing)
 
     // What an entity drew in its cell (instances from `first`, decals from
     // `decal_first`, within the cell's), so moving it can be done in place.
@@ -370,7 +359,9 @@ void scene_frame(world::Scene& scene, const render::Renderer& renderer, const Me
                  const std::unordered_set<world::EntityId>* moving = nullptr,
                  const std::unordered_map<world::EntityId, world::Transform>* ragdolls = nullptr,
                  const std::unordered_map<world::EntityId, std::vector<render::MeshId>>* skinned_parts = nullptr,
-                 const FigureDraws* figures = nullptr);
+                 const FigureDraws* figures = nullptr,
+                 const std::unordered_map<world::EntityId, world::Transform>* grown = nullptr,
+                 const std::unordered_set<world::EntityId>* growing = nullptr);
 
 // A kit piece placed by a kit entity: the piece's transform inside the
 // entity's (exact for uniform scales; a non-uniform entity scale stretches

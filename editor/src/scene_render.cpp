@@ -118,15 +118,15 @@ u32 face_slot(SceneFrame& out, world::EntityId entity, const std::shared_ptr<con
     return free_slot;
 }
 
-// A look's scatter on something `skin_scale` times its size, within what the renderer takes
-// (so looks it would draw alike are one).
-float skin_scatter(const world::SkinLook& s, float skin_scale) { return std::clamp(s.scatter * skin_scale, 0.0005f, 100.0f); }
+// A look's scatter within what the renderer takes (so looks it would draw alike are one).
+float skin_scatter(const world::SkinLook& s) { return std::clamp(s.scatter, 0.0005f, 100.0f); }
 
-// (`skin_scale`: skin_size of what wears it; 1 for anything but a mesh: shapes, and
-// scattered things whatever their size, keep the look's own.)
+// (`skin_sized`: its skin spreads light over the look's scatter times the size it is drawn at
+// (render::Material::skin_sized): a mesh's; shapes, and scattered things whatever their size,
+// keep the look's own.)
 u32 material_index(const world::Material& m, SceneFrame& out, bool textured = false, bool terrain = false,
                    const world::Material* wind = nullptr, const world::Material* surface = nullptr,
-                   u32 face = k_no_face, float skin_scale = 1.0f) {
+                   u32 face = k_no_face, bool skin_sized = false) {
     const world::Material& bends = wind != nullptr ? *wind : m;
     const world::Material& w = surface != nullptr ? *surface : m;
     SceneFrame::MaterialKey key{};
@@ -151,10 +151,11 @@ u32 material_index(const world::Material& m, SceneFrame& out, bool textured = fa
             detail = seen->second;
         }
         key.bits[19] = 1u | (textured && face != k_no_face ? (face + 1u) << 8 : 0u); // (a face's skin is its own look)
-        const float skin[7] = {skin_scatter(s, skin_scale), s.strength, s.lobe_roughness[0], s.lobe_roughness[1],
+        const float skin[7] = {skin_scatter(s), s.strength, s.lobe_roughness[0], s.lobe_roughness[1],
                                s.lobe_mix,  s.transmission, s.detail_tiling};
         std::memcpy(&key.bits[20], skin, sizeof(skin));
         key.bits[27] = detail;
+        key.bits[14] |= skin_sized ? 4u : 0u;
     }
     if (m.eye && !terrain) {
         const world::EyeLook& e = *m.eye;
@@ -187,6 +188,7 @@ u32 material_index(const world::Material& m, SceneFrame& out, bool textured = fa
         r.sway = bends.sway;
         r.flutter = bends.flutter;
         r.terrain = terrain;
+        r.skin_sized = (key.bits[14] & 4u) != 0u;
         r.two_sided = w.two_sided;
         r.translucency = w.translucency;
         r.alpha_cutoff = w.alpha_cutoff;
@@ -211,7 +213,7 @@ u32 material_index(const world::Material& m, SceneFrame& out, bool textured = fa
             const world::SkinLook& s = *m.skin;
             out.skin_key.insert(out.skin_key.end(), &key.bits[19], &key.bits[28]);
             render::SkinLook look;
-            look.scatter = skin_scatter(s, skin_scale);
+            look.scatter = skin_scatter(s);
             look.strength = s.strength;
             look.lobe_roughness[0] = s.lobe_roughness[0];
             look.lobe_roughness[1] = s.lobe_roughness[1];
@@ -442,7 +444,7 @@ void emit(world::Shape shape, const std::string& mesh_path, const world::Transfo
         mesh = renderer.builtin(builtin(shape));
     }
     if (shape != world::Shape::cloth) i.scale = t.scale;
-    const float skin_scale = shape == world::Shape::mesh ? skin_size(t.scale) : 1.0f;
+    const bool skin_sized = shape == world::Shape::mesh; // (its skin's spread follows its size)
     i.position = t.position;
     i.rotation = t.rotation;
     i.moves = moves;
@@ -474,9 +476,9 @@ void emit(world::Shape shape, const std::string& mesh_path, const world::Transfo
                 }
             }
             if (p == 0) {
-                i.material = material_index(m, out, file->has_uvs, false, nullptr, nullptr, face_of(m), skin_scale);
+                i.material = material_index(m, out, file->has_uvs, false, nullptr, nullptr, face_of(m), skin_sized);
             } else if (own_look != nullptr) {
-                i.material = material_index(*own_look, out, file->has_uvs, false, &m, nullptr, face_of(*own_look), skin_scale);
+                i.material = material_index(*own_look, out, file->has_uvs, false, &m, nullptr, face_of(*own_look), skin_sized);
             } else if (part.hidden) {
                 continue; // a clear shell: nothing is blended
             } else {
@@ -485,14 +487,14 @@ void emit(world::Shape shape, const std::string& mesh_path, const world::Transfo
                 const bool entitys = part.surface_on(m, surface);
                 const world::Material& used = part.material ? *part.material : plain;
                 i.material = material_index(used, out, file->has_uvs, false, &m, entitys ? &surface : nullptr, face_of(used),
-                                            skin_scale);
+                                            skin_sized);
             }
             cell.instances.push_back(i);
         }
         return;
     }
     i.mesh = mesh;
-    i.material = material_index(m, out, has_uvs(shape, file), false, nullptr, nullptr, k_no_face, skin_scale);
+    i.material = material_index(m, out, has_uvs(shape, file), false, nullptr, nullptr, k_no_face, skin_sized);
     cell.instances.push_back(i);
 }
 
@@ -642,16 +644,21 @@ void emit_ground(const world::Scene& scene, const TerrainMeshes* terrain, const 
 
 // Whether an entity's instances are kept out of the voxel world as moving
 // (render::Instance::moves): swinging, walking, a ragdoll, or its body
-// moving (a floating crate drifting). Its kit's loose pieces: also each moving one.
+// moving (a floating crate drifting), or its size changing (GrowthState::changing). Its kit's loose pieces: also each moving one.
 bool entity_moves(const SceneFrame& out, const world::Entity& e) {
     return (e.swing.on && sim::can_swing(e.shape)) || (out.walkers != nullptr && out.walkers->contains(e.id)) ||
            (out.ragdolls != nullptr && out.ragdolls->contains(e.id)) ||
-           (out.moving != nullptr && out.moving->contains(e.id));
+           (out.moving != nullptr && out.moving->contains(e.id)) || (out.growing != nullptr && out.growing->contains(e.id));
 }
 
-// Where an entity is drawn: the physics' pose, else its ragdoll's, else
+// Where an entity is drawn: grown, where GrowthState has it (one of those below with its
+// size on top); else the physics' pose, else its ragdoll's, else
 // its walker's, else its swing's, else where the scene has it.
 const world::Transform& drawn_at(const SceneFrame& out, const world::Entity& e) {
+    if (out.grown != nullptr) {
+        const auto p = out.grown->find(e.id);
+        if (p != out.grown->end()) return p->second;
+    }
     if (out.poses != nullptr) {
         const auto p = out.poses->find(e.id);
         if (p != out.poses->end()) return p->second;
@@ -1213,7 +1220,7 @@ bool follow_figures(const FigureDraws* draws, const render::Renderer& renderer, 
         if (added) {
             render::Instance counted = k_hole;
             counted.material = it->second =
-                material_index(*f.material, out, textured, false, nullptr, nullptr, k_no_face, skin_size(f.at.scale));
+                material_index(*f.material, out, textured, false, nullptr, nullptr, k_no_face, true);
             out.figure_made.instances.push_back(counted);
         }
         return it->second;
@@ -1395,7 +1402,9 @@ void scene_frame(world::Scene& scene, const render::Renderer& renderer, const Me
                  const std::unordered_set<world::EntityId>* moving,
                  const std::unordered_map<world::EntityId, world::Transform>* ragdolls,
                  const std::unordered_map<world::EntityId, std::vector<render::MeshId>>* skinned_parts,
-                 const FigureDraws* figures) {
+                 const FigureDraws* figures,
+                 const std::unordered_map<world::EntityId, world::Transform>* grown,
+                 const std::unordered_set<world::EntityId>* growing) {
     out.cells_rebuilt = 0;
     out.maps_seen.clear(); // the scene may have changed since: its materials' addresses with it
     out.skin_seen.clear();
@@ -1403,6 +1412,8 @@ void scene_frame(world::Scene& scene, const render::Renderer& renderer, const Me
     out.swings = swings;
     out.walkers = walkers;
     out.ragdolls = ragdolls;
+    out.grown = grown;
+    out.growing = growing;
     out.skinned = skinned;
     out.skinned_parts = skinned_parts;
     out.cloth = cloth;
@@ -1644,6 +1655,8 @@ void scene_frame(world::Scene& scene, const render::Renderer& renderer, const Me
     out.swings = nullptr;
     out.walkers = nullptr;
     out.ragdolls = nullptr;
+    out.grown = nullptr;
+    out.growing = nullptr;
     out.piece_poses = nullptr;
     out.moving = nullptr;
     out.skinned = nullptr;

@@ -176,7 +176,7 @@ Json shot_hit_json(const PhysicsState::ShotHit& s) {
 void catch_up_hits(EditorState& state) {
     if (state.hits == nullptr || state.animation == nullptr || state.meshes == nullptr) return;
     state.animation->follow_now(state.scene, *state.meshes, state.scene.untaken_changes());
-    state.hits->update(state.scene, *state.meshes, *state.animation);
+    state.hits->update(state.scene, *state.meshes, *state.animation, state.growth);
 }
 
 Json zone_map_json(const sim::HitZoneMap& map) {
