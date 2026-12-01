@@ -102,6 +102,8 @@ public:
     // The dust in the air (drawn by the renderer), moved by `wind` (m/s:
     // the weather's, set each frame) while simulating; stopping clears it.
     const sim::Dust& dust() const { return m_dust; }
+    // Dust thrown up off the ground at `at`, `across` metres wide (a footfall); only while simulating.
+    void puff(const DVec3& at, float across);
     // Its emits since the last call forgotten (after the effects have followed them).
     void clear_dust_events() { m_dust.clear_events(); }
     Vec3 wind{};

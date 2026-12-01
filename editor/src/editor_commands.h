@@ -66,6 +66,7 @@ class EffectsState;
 class WeatherEffects;
 class NavState;
 class WalkerState;
+class FootfallState;
 class GrowthState;
 class PeopleState;
 class PeopleFigures;
@@ -304,6 +305,8 @@ struct EditorState {
     WalkerState* walkers = nullptr;
     // Entities grown on screen (grow); set by main (and tests). Null: none grow.
     GrowthState* growth = nullptr;
+    // What the steps of those grown do (footfall_state.h); set by main (and tests).
+    FootfallState* footfalls = nullptr;
     // The people near the camera, given entities (people_state.h); set by
     // main (and tests). Null: people stay records.
     PeopleState* people = nullptr;
@@ -449,6 +452,8 @@ void register_nav_commands(ai::CommandRegistry& registry, EditorState& state);
 // The walker commands (walker_commands.cpp).
 void register_walker_commands(ai::CommandRegistry& registry, EditorState& state);
 void register_growth_commands(ai::CommandRegistry& registry, EditorState& state);
+// The footfall commands (footfall_commands.cpp).
+void register_footfall_commands(ai::CommandRegistry& registry, EditorState& state);
 // The sound commands (audio_commands.cpp).
 void register_audio_commands(ai::CommandRegistry& registry, EditorState& state);
 // save_game, load_game, list_saves, delete_save, get_save, close_game (game_saves.h).

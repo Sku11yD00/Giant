@@ -340,6 +340,16 @@ usize PhysicsState::dent(world::Scene& scene, const world::Dent& dent, const DVe
     return changed.size();
 }
 
+void PhysicsState::puff(const DVec3& at, float across) {
+    if (!m_on || !std::isfinite(across) || !(across > 0.0f) || !std::isfinite(at.x) || !std::isfinite(at.y) ||
+        !std::isfinite(at.z)) {
+        return;
+    }
+    const float r = std::clamp(0.5f * across, 0.5f, 60.0f);
+    m_dust.emit({at.x, at.y + 0.4 * static_cast<double>(r), at.z}, r, 1.2f / r, sim::k_dust_earth, sim::DustSource::ground,
+                0.4f * r);
+}
+
 bool PhysicsState::press_game_ground(world::Scene& scene, world::CellCoord cell, world::Terrain::Heights heights) {
     notice_scene(scene);
     restore_ground(scene);
