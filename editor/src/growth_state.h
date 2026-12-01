@@ -25,8 +25,10 @@
 #include "giant/world/cell.h"
 #include "giant/world/scene.h"
 
+#include <functional>
 #include <initializer_list>
 #include <map>
+#include <optional>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -84,12 +86,28 @@ public:
     // Changes whenever any size does.
     u64 serial() const { return m_serial; }
 
+    // The cells holding something grown, and from how far each is now seen: `seen_from`
+    // (WorldStreaming::seen_from: how far the scene's own size is seen from; nothing when it
+    // cannot tell) times its size, for those over `least` metres, `most` at most. One whose
+    // entity is not in (its cell streamed out) keeps what it had, so its cell comes back when
+    // the camera does. For WorldStreaming::set_seen_more.
+    using SeenFrom = std::function<std::optional<float>(const world::Entity&)>;
+    const std::unordered_map<world::CellCoord, float, world::CellCoordHash>& seen_more(const world::Scene& scene,
+                                                                                       const SeenFrom& seen_from,
+                                                                                       float least, float most);
+
 private:
     std::map<world::EntityId, Growth> m_growing;
     DrawnPoses m_poses;
     std::vector<world::EntityId> m_moved;
     u64 m_scene = 0;
     u64 m_serial = 0;
+    struct Seen {
+        world::CellCoord cell{};
+        float metres = 0.0f;
+    };
+    std::map<world::EntityId, Seen> m_seen; // each grown one's, as last told
+    std::unordered_map<world::CellCoord, float, world::CellCoordHash> m_seen_more;
 };
 
 } // namespace giant::editor

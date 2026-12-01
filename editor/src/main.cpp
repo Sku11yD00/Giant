@@ -1296,6 +1296,9 @@ int run(const Options& options) {
                 world_streaming.settings.reads_in_flight = std::max(at_once, editor::k_loading_reads_in_flight);
                 world_streaming.settings.more_readers = std::max(readers, editor::MoreWorkers::for_loading());
             }
+            // (What has grown is seen from as far as its size now takes it.)
+            world_streaming.set_seen_more(
+                growth.seen_more(state.scene, world_streaming.seen_from, editor::k_seen_far_least, world::k_max_seen_far));
             world_streaming.update(state.scene, state.scene_generation, state.camera.position, scene_frame);
             world_streaming.settings.entities_per_frame = a_frame;
             world_streaming.settings.reads_in_flight = at_once;

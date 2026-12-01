@@ -10,7 +10,8 @@
 // a change to the scene's clock), and the bodies
 // (whether simulating, and where the moved dynamic entities are), and the
 // walkers (where each stood, faced and moved, where it was going and how
-// far it had got), and the ragdolls (where each bone of each lies and how
+// far it had got), and what has grown (each one's size and how far its
+// spurt had got: GrowthState; put back at once), and the ragdolls (where each bone of each lies and how
 // it moves, how long it has lain still), and the people (where each that
 // travelled is, where each on a trip was going and how fast, and what each
 // had last acted on of its routine: only while simulating). Loading stops play
@@ -151,6 +152,7 @@ public:
         usize bodies_applied = 0;      // a load's put back so far
         usize bodies_skipped = 0;      // a load's not put back: moved in the world since, not dynamic, or the simulation stopped
         usize walkers = 0;             // the last save's or load's walkers
+        usize grown = 0;               // the last save's or load's grown entities (GrowthState)
         usize walkers_applied = 0;     // a load's walking again so far
         usize walkers_skipped = 0;     // a load's not: moved in the world since, given a body, hidden, sent walking
                                        // since, refused, or the simulation stopped

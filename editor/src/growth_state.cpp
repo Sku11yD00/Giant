@@ -149,6 +149,28 @@ void GrowthState::place(const world::Scene& scene, std::initializer_list<const D
     }
 }
 
+const std::unordered_map<world::CellCoord, float, world::CellCoordHash>& GrowthState::seen_more(const world::Scene& scene,
+                                                                                                const SeenFrom& seen_from,
+                                                                                                float least, float most) {
+    m_seen_more.clear();
+    std::erase_if(m_seen, [&](const auto& s) { return !m_growing.contains(s.first); });
+    if (m_growing.empty() || !seen_from) return m_seen_more;
+    for (const auto& [id, g] : m_growing) {
+        if (const world::Entity* e = scene.find(id); e != nullptr) {
+            // (Where the scene has it: the cell it is kept in.)
+            if (const std::optional<float> metres = seen_from(*e)) {
+                const float grown = *metres * g.size;
+                m_seen[id] = {world::cell_of(e->transform.position), std::isfinite(grown) ? std::min(grown, most) : 0.0f};
+            }
+        }
+        const auto seen = m_seen.find(id);
+        if (seen == m_seen.end() || !(seen->second.metres > least)) continue;
+        float& metres = m_seen_more[seen->second.cell];
+        metres = std::max(metres, seen->second.metres);
+    }
+    return m_seen_more;
+}
+
 std::vector<world::EntityId> GrowthState::take_moved() {
     std::vector<world::EntityId> out;
     out.swap(m_moved);

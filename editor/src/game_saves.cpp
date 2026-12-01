@@ -7,6 +7,7 @@
 #include "physics_state.h"
 #include "play_state.h"
 #include "ragdoll_state.h"
+#include "growth_state.h"
 #include "walker_state.h"
 #include "clock_state.h"
 #include "weather_state.h"
@@ -188,6 +189,7 @@ struct GameSaves::Sections {
     std::vector<SavedWalker> walkers;
     std::vector<SavedRagdoll> ragdolls;
     std::vector<SavedPerson> people;
+    std::vector<std::pair<world::EntityId, GrowthState::Growth>> growth;
 };
 
 struct GameSaves::Pending {
@@ -397,6 +399,24 @@ std::string GameSaves::save_to(EditorState& state, const std::string& slot, bool
         walking = walkers.size();
         sections["walkers"] = Json{{"walkers", std::move(walkers)}}.dump(1) + "\n";
     }
+    // What has grown (only while simulating: it goes back when that stops), each one's size and spurt.
+    usize grown = 0;
+    {
+        Json growing = Json::array();
+        if (state.physics != nullptr && state.physics->simulating() && state.growth != nullptr) {
+            for (const auto& [id, g] : state.growth->growing()) {
+                growing.push_back({{"entity", id},
+                                   {"size", g.size},
+                                   {"from", g.from},
+                                   {"to", g.to},
+                                   {"seconds", g.seconds},
+                                   {"elapsed", g.elapsed},
+                                   {"linear", g.linear}});
+            }
+        }
+        grown = growing.size();
+        sections["growth"] = Json{{"growing", std::move(growing)}}.dump(1) + "\n";
+    }
     // The ragdolls (only while simulating: they lie in it), those of a load not lying again yet too.
     usize lying = 0;
     {
@@ -566,6 +586,7 @@ std::string GameSaves::save_to(EditorState& state, const std::string& slot, bool
     }
     m_status.bodies = posed;
     m_status.walkers = walking;
+    m_status.grown = grown;
     m_status.ragdolls = lying;
     m_status.people = peopled;
     m_status.gather_ms =
@@ -857,6 +878,34 @@ std::string GameSaves::begin_load(EditorState& state, const std::string& slot, b
                     }
                     p->sections.people.push_back(std::move(s));
                 }
+            } else if (name == "growth") {
+                if (!only_keys(j, {"growing"}) || !j.value("growing", Json::array()).is_array() ||
+                    j.value("growing", Json::array()).size() > GrowthState::k_max_growing)
+                    return fail(file + ": bad growth");
+                std::set<world::EntityId> ids;
+                for (const Json& e : j.value("growing", Json::array())) {
+                    GrowthState::Growth g;
+                    double size = 1.0;
+                    double from = 1.0;
+                    double to = 1.0;
+                    const double least = static_cast<double>(GrowthState::k_least_size) * 0.999;
+                    const double most = static_cast<double>(GrowthState::k_most_size) * 1.001;
+                    if (!e.is_object() || !only_keys(e, {"entity", "size", "from", "to", "seconds", "elapsed", "linear"}) ||
+                        !e.contains("entity") || !e["entity"].is_number_unsigned() || e["entity"].get<u64>() == 0 ||
+                        e["entity"].get<u64>() > world::k_max_any_entity_id || !e.contains("size") ||
+                        !finite_in(e["size"], least, most, size) || !e.contains("from") || !finite_in(e["from"], least, most, from) ||
+                        !e.contains("to") || !finite_in(e["to"], least, most, to) || !e.contains("seconds") ||
+                        !finite_in(e["seconds"], 0.0, GrowthState::k_most_seconds, g.seconds) || !e.contains("elapsed") ||
+                        !finite_in(e["elapsed"], 0.0, GrowthState::k_most_seconds, g.elapsed) ||
+                        !e.value("linear", Json(false)).is_boolean())
+                        return fail(file + ": a bad growth");
+                    if (!ids.insert(e["entity"].get<u64>()).second) return fail(file + ": one growing twice");
+                    g.size = static_cast<float>(size);
+                    g.from = static_cast<float>(from);
+                    g.to = static_cast<float>(to);
+                    g.linear = e.value("linear", false);
+                    p->sections.growth.emplace_back(e["entity"].get<u64>(), g);
+                }
             } // (another engine's sections: left)
         }
         auto cells = std::make_shared<std::map<save::CellKey, GameCell>>();
@@ -1010,6 +1059,7 @@ void GameSaves::take(EditorState& state) {
     forget_ragdolls();
     forget_people();
     if (state.walkers != nullptr) state.walkers->clear(); // (walking in the game being left)
+    if (state.growth != nullptr) state.growth->clear();   // (grown in it)
     if (state.ragdolls != nullptr && state.meshes != nullptr) state.ragdolls->clear(state.scene, *state.meshes); // (lying in it)
     forget_base(); // (another game now: the other base is not of it)
     m_applying = std::move(p->loaded);
@@ -1033,6 +1083,7 @@ void GameSaves::take(EditorState& state) {
     m_status.bodies_applied = 0;
     m_status.bodies_skipped = 0;
     m_status.walkers = m_sections->walkers.size();
+    m_status.grown = m_sections->growth.size();
     m_status.walkers_applied = 0;
     m_status.walkers_skipped = 0;
     m_status.ragdolls = m_sections->ragdolls.size();
@@ -1097,6 +1148,10 @@ void GameSaves::finish_load(EditorState& state) {
     }
     if (state.routines != nullptr) state.routines->hold = !m_people_waiting.empty();
     if (state.people != nullptr) state.people->hold = !m_people_waiting.empty();
+    // What had grown, at the size it had (its entity in or not: it is drawn so once it is).
+    if (state.physics != nullptr && state.growth != nullptr && state.physics->simulating()) {
+        for (const auto& [id, g] : s.growth) state.growth->restore(state.scene, id, g);
+    }
     if (state.physics != nullptr && state.walkers != nullptr && state.physics->simulating()) {
         for (const SavedWalker& w : s.walkers) m_walkers_waiting[w.entity] = w;
         m_walkers_run = state.physics->runs();

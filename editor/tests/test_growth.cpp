@@ -186,6 +186,31 @@ GIANT_TEST("growth: no more than its share grow, a cloth never, and an entity go
     saved.seconds = -1.0;
     f.growth.restore(f.state.scene, b, saved);
     GIANT_CHECK(f.growth.size(b) == 1.0f && !f.growth.find(b)->growing());
+    // Seen from as far as its size takes it, in the cell the scene keeps it in; one whose cell
+    // streamed out keeps what it had; one let go has none.
+    {
+        const GrowthState::SeenFrom by_height = [](const world::Entity& e) -> std::optional<float> {
+            return e.name == "unknown" ? std::nullopt : std::optional<float>(100.0f * e.transform.scale.y);
+        };
+        GIANT_CHECK(f.growth.grow(f.state.scene, a, 3.0f, 0.0).empty()); // 180 * 3 = 540 m: under the least
+        GIANT_CHECK(f.growth.seen_more(f.state.scene, by_height, 1024.0f, 65536.0f).empty());
+        GIANT_CHECK(f.growth.grow(f.state.scene, a, 10.0f, 0.0).empty());
+        const world::CellCoord cell = world::cell_of(f.state.scene.find(a)->transform.position);
+        GIANT_CHECK(f.growth.seen_more(f.state.scene, by_height, 1024.0f, 65536.0f).size() == 1);
+        GIANT_CHECK(near(f.growth.seen_more(f.state.scene, by_height, 1024.0f, 65536.0f).at(cell), 1800.0));
+        GIANT_CHECK(f.growth.seen_more(f.state.scene, by_height, 1024.0f, 1500.0f).at(cell) == 1500.0f);
+        GIANT_CHECK(f.growth.seen_more(f.state.scene, nullptr, 1024.0f, 65536.0f).empty());
+        GIANT_CHECK(f.growth.seen_more(f.state.scene, by_height, 1024.0f, 65536.0f).size() == 1);
+        GIANT_CHECK(f.run("delete_entities", {{"ids", {a}}}).ok); // (as streamed out)
+        GIANT_CHECK(near(f.growth.seen_more(f.state.scene, by_height, 1024.0f, 65536.0f).at(cell), 1800.0));
+        GIANT_CHECK(f.run("undo").ok);
+        GIANT_CHECK(f.run("set_entity", {{"id", a}, {"name", "unknown"}}).ok); // cannot be told now: as it was
+        GIANT_CHECK(near(f.growth.seen_more(f.state.scene, by_height, 1024.0f, 65536.0f).at(cell), 1800.0));
+        GIANT_CHECK(f.growth.grow(f.state.scene, a, 1.0f, 0.0).empty());
+        GIANT_CHECK(f.run("step_physics", {{"seconds", 0.1}}).ok && f.growth.find(a) == nullptr);
+        GIANT_CHECK(f.growth.seen_more(f.state.scene, by_height, 1024.0f, 65536.0f).empty());
+        GIANT_CHECK(f.growth.grow(f.state.scene, a, 3.0f, 0.0).empty());
+    }
     // Full.
     std::vector<world::EntityId> many;
     for (usize i = f.growth.growing().size(); i < GrowthState::k_max_growing; ++i) {

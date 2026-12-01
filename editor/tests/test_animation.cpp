@@ -2,6 +2,7 @@
 // commands, the limit on how many animate, and their own posed copies drawn.
 #include "../src/animation_state.h"
 #include "../src/editor_commands.h"
+#include "../src/growth_state.h"
 #include "../src/hit_targets.h"
 #include "../src/physics_state.h"
 #include "../src/mesh_library.h"
@@ -706,6 +707,40 @@ GIANT_TEST("hit zones: a skinned arm's bones have capsules, named by zone, posed
     }
     r = f.run("fire", {{"origin", {3, 5, 0}}, {"direction", {0, -1, 0}}, {"resolve", true}});
     GIANT_CHECK(r.ok && !r.value["hits"].empty() && r.value["hits"][0]["bone"] == "shoulder");
+    // Grown (GrowthState): met at the size it is drawn, about its origin; back at the scene's when let go.
+    {
+        GrowthState growth;
+        f.state.growth = &growth;
+        GIANT_CHECK(f.run("stop_animation", {{"id", arm}}).ok || true);
+        GIANT_CHECK(growth.grow(f.state.scene, arm, 10.0f, 0.0).empty());
+        r = f.run("get_hit_zones", {{"id", arm}});
+        GIANT_CHECK(r.ok && r.value["capsules"].size() == 2);
+        if (r.ok && r.value["capsules"].size() == 2) {
+            const Json& c = r.value["capsules"];
+            GIANT_CHECK(near(c[0]["radius"].get<double>(), 1.0, 0.01) && near(c[0]["a"][0].get<double>(), 3.0, 0.01));
+            double top = 0.0;
+            for (const Json& capsule : c) top = std::max({top, capsule["a"][1].get<double>(), capsule["b"][1].get<double>()});
+            GIANT_CHECK(top > 9.0);
+        }
+        r = f.run("fire", {{"origin", {-20, 6.0, 0}}, {"direction", {1, 0, 0}}, {"resolve", true}});
+        GIANT_CHECK(r.ok && !r.value["hits"].empty() && r.value["hits"][0]["entity"] == arm);
+        // And the capsules that shade the world round it, where GrowthState draws it.
+        growth.place(f.state.scene, {}, nullptr);
+        std::vector<render::Occluder> shade;
+        character_occluders(f.state.scene, *f.meshes, *f.animation, nullptr, nullptr, nullptr, nullptr, DVec3{3.0, 1.0, 5.0},
+                            shade, nullptr, &growth.poses());
+        float widest = 0.0f;
+        for (const render::Occluder& o : shade) widest = std::max(widest, o.radius);
+        std::vector<render::Occluder> plain;
+        character_occluders(f.state.scene, *f.meshes, *f.animation, nullptr, nullptr, nullptr, nullptr, DVec3{3.0, 1.0, 5.0}, plain);
+        float own = 0.0f;
+        for (const render::Occluder& o : plain) own = std::max(own, o.radius);
+        GIANT_CHECK(shade.size() == plain.size() && own > 0.0f && near(widest, 10.0 * static_cast<double>(own), 0.01));
+        growth.clear();
+        r = f.run("get_hit_zones", {{"id", arm}});
+        GIANT_CHECK(r.ok && near(r.value["capsules"][0]["radius"].get<double>(), 0.1, 0.01));
+        f.state.growth = nullptr;
+    }
     // Decor (no body): not hit.
     GIANT_CHECK(f.run("set_entity", {{"id", arm}, {"body", "none"}}).ok);
     GIANT_CHECK(!f.run("get_hit_zones", {{"id", arm}}).ok);

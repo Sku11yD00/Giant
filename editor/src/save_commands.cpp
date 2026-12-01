@@ -57,6 +57,7 @@ Json status_json(const EditorState& state) {
                 {"bodies_skipped", s.bodies_skipped},
                 {"bodies_waiting", g.bodies_waiting()},
                 {"walkers", s.walkers},
+                {"grown", s.grown},
                 {"walkers_applied", s.walkers_applied},
                 {"walkers_skipped", s.walkers_skipped},
                 {"walkers_waiting", g.walkers_waiting()},
@@ -98,7 +99,7 @@ void register_save_commands(ai::CommandRegistry& registry, EditorState& state) {
     add(registry,
         {"save_game",
          "Saves the game to `slot` beside the open world (<world>/saves/<slot>/), never into the world's own "
-         "files: the player (feet, speed, climbing, carried by), whether simulating and where the dynamic bodies it moved are, the walkers (where each stands, faces and moves, where it is going, how far it got), the ragdolls (where each bone lies and how it moves, how long it has lain still), the people while simulating (where each that travelled is, where each on a trip was going, what each had done of its routine); by cell, the damage shown (broken buildings' pieces where they lie, felled trees; what "
+         "files: the player (feet, speed, climbing, carried by), whether simulating and where the dynamic bodies it moved are, the walkers (where each stands, faces and moves, where it is going, how far it got), what has grown (each one's size and spurt), the ragdolls (where each bone lies and how it moves, how long it has lain still), the people while simulating (where each that travelled is, where each on a trip was going, what each had done of its routine); by cell, the damage shown (broken buildings' pieces where they lie, felled trees; what "
          "simulating broke and a loaded save's) and the ground dented (craters, footprints: each tile whole), and the camera, whether playing, and the weather it is "
          "going to with the ground (wet, snow). A save to the slot last saved or loaded writes only the cells "
          "changed since. Written on a job (a crash never loses the last save): `wait` (default false) "
@@ -209,7 +210,7 @@ void register_save_commands(ai::CommandRegistry& registry, EditorState& state) {
          "with ground), `skipped` (ground not pressed: another sample count), `ground_waiting` (for its tile), "
          "`game_tiles` (pressed in now), `bodies` (moved bodies of the last save or load), `bodies_applied`, "
          "`bodies_skipped` (gone, moved in the world since, or the simulation stopped), `bodies_waiting` (for "
-         "their body), `walkers` (the last save's or load's), `walkers_applied` (walking again), `walkers_skipped` "
+         "their body), `grown` (the last save's or load's entities grown with grow, put back at their size at once), `walkers` (the last save's or load's), `walkers_applied` (walking again), `walkers_skipped` "
          "(moved in the world since, given a body, sent walking since, or the simulation stopped), "
          "`walkers_waiting` (for their entity or the ground under them), `ragdolls` (the last save's or load's), `ragdolls_applied` (lying again), `ragdolls_skipped` (moved or scaled in the world since, hidden, walking or limp since, other bones now, its file never read, or the simulation stopped), `ragdolls_waiting`, `people` (the last save's or load's: those moved, on a trip or following a routine), `people_applied` (put back), `people_skipped` (gone from the world since, or the simulation stopped), `people_waiting`, `autosave_seconds`, `autosaves`, `autosave_error`, `gather_ms` (the last save's cost on "
          "the frame), "

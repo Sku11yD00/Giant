@@ -324,6 +324,18 @@ float WorldStreaming::seen_far(CellCoord cell) const {
     return it != m_seen_far.end() ? it->second : 0.0f;
 }
 
+float WorldStreaming::seen_at(CellCoord cell) const {
+    float seen = seen_far(cell);
+    if (const auto it = m_seen_more.find(cell); it != m_seen_more.end() && it->second > seen) seen = it->second;
+    return seen;
+}
+
+void WorldStreaming::set_seen_more(const std::unordered_map<CellCoord, float, world::CellCoordHash>& cells) {
+    if (cells == m_seen_more) return;
+    m_seen_more = cells;
+    m_wanted_stale = true; // (what is wanted is worked out again)
+}
+
 float WorldStreaming::seen_of(const std::vector<Entity>& list, float was) const {
     if (!seen_from) return was; // none to ask: what the files hold stays
     float seen = 0.0f;
@@ -563,8 +575,8 @@ bool WorldStreaming::unload(world::Scene& scene, const DVec3& camera, const Scen
         const bool ground = m_cells[coord].saved_tile || scene.terrain.find(coord) != nullptr;
         if (load_distance(camera, coord, ground) <= limit) continue;
         // One holding something seen from farther stays while the camera is that near.
-        const auto seen = m_seen_far.find(coord);
-        if (seen != m_seen_far.end() && ground_distance(camera, coord) <= double{seen->second} + settings.unload_margin) {
+        const float seen = seen_at(coord);
+        if (seen > 0.0f && ground_distance(camera, coord) <= double{seen} + settings.unload_margin) {
             continue;
         }
         far.push_back(coord);
@@ -659,10 +671,10 @@ void WorldStreaming::start_reads(const DVec3& camera) {
                 const double d = load_distance(camera, c, m_ground.contains(c));
                 if (d <= r) {
                     near.push_back({d, c});
-                } else if (const auto seen = m_seen_far.find(c); seen != m_seen_far.end()) {
+                } else if (const float seen = seen_at(c); seen > 0.0f) {
                     // Something in it is seen from here (a giant): it loads past the radius.
                     const double flat = ground_distance(camera, c);
-                    if (flat <= double{seen->second}) near.push_back({flat, c});
+                    if (flat <= double{seen}) near.push_back({flat, c});
                 }
             }
         };
@@ -679,9 +691,13 @@ void WorldStreaming::start_reads(const DVec3& camera) {
                 }
             }
             // And those seen from afar that the square did not reach.
-            for (const auto& [c, metres] : m_seen_far) {
-                if (std::abs(i64{c.x} - at.x) <= reach && std::abs(i64{c.z} - at.z) <= reach) continue;
-                if (const auto it = m_cells.find(c); it != m_cells.end()) consider(c, it->second);
+            for (const auto* seen : {&m_seen_far, &m_seen_more}) {
+                for (const auto& [c, metres] : *seen) {
+                    if (std::abs(i64{c.x} - at.x) <= reach && std::abs(i64{c.z} - at.z) <= reach) continue;
+                    // (In both: once.)
+                    if (seen == &m_seen_more && m_seen_far.contains(c)) continue;
+                    if (const auto it = m_cells.find(c); it != m_cells.end()) consider(c, it->second);
+                }
             }
         }
         // Farthest first: the nearest is at the back, read first.

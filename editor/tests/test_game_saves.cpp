@@ -6,6 +6,7 @@
 #include "../src/clock_state.h"
 #include "../src/editor_commands.h"
 #include "../src/game_saves.h"
+#include "../src/growth_state.h"
 #include "../src/hit_targets.h"
 #include "../src/mesh_library.h"
 #include "../src/nav_state.h"
@@ -155,7 +156,7 @@ GIANT_TEST("game saves: what simulating broke is saved beside the world and show
         r = run("save_game", {{"slot", "one"}, {"wait", true}});
         GIANT_CHECK(r.ok && r.value["saves"] == 1 && r.value["error"] == "" && r.value["base_slot"] == "one");
         const u64 cells = r.value["cells"].get<u64>();
-        GIANT_CHECK(cells >= 2 && r.value["written"] == cells + 6); // the cells and the sections (camera, weather, bodies, walkers, ragdolls, people)
+        GIANT_CHECK(cells >= 2 && r.value["written"] == cells + 7); // the cells and the sections (camera, weather, bodies, walkers, growth, ragdolls, people)
         // The world itself is untouched.
         GIANT_CHECK(scene.damage().size() == 1 && scene.game_damage().empty() && world_files(folder) == files);
         GIANT_CHECK(std::filesystem::exists(folder / "saves" / "one" / "save.json"));
@@ -181,7 +182,7 @@ GIANT_TEST("game saves: what simulating broke is saved beside the world and show
         GIANT_CHECK(!run("keep_damage").ok); // the game's is not the world's
         // Saved again, nothing changed: only the sections are written.
         r = run("save_game", {{"slot", "one"}, {"wait", true}});
-        GIANT_CHECK(r.ok && r.value["written"] == 6 && r.value["cells"] == cells);
+        GIANT_CHECK(r.ok && r.value["written"] == 7 && r.value["cells"] == cells);
         GIANT_CHECK(world_files(folder) == files);
         GIANT_CHECK(scene.game_damage_in({3, 0}) == nullptr); // the world's alone there: not the save's
         // The scene's weather changed: it shows again.
@@ -192,11 +193,11 @@ GIANT_TEST("game saves: what simulating broke is saved beside the world and show
         GIANT_CHECK(run("delete_save", {{"slot", "one"}, {"wait", true}}).ok);
         GIANT_CHECK(run("get_save").value["base_slot"] == "");
         r = run("save_game", {{"slot", "one"}, {"wait", true}});
-        GIANT_CHECK(r.ok && r.value["written"] == cells + 6);
+        GIANT_CHECK(r.ok && r.value["written"] == cells + 7);
 
         // Another slot (whole), then made to look of another world: refused unless forced.
         r = run("save_game", {{"slot", "two"}, {"wait", true}});
-        GIANT_CHECK(r.ok && r.value["written"] == cells + 6);
+        GIANT_CHECK(r.ok && r.value["written"] == cells + 7);
         const std::filesystem::path manifest = folder / "saves" / "two" / "save.json";
         std::string text = read_all(manifest);
         const usize at = text.find("\"hash\": \"");
@@ -407,7 +408,7 @@ GIANT_TEST("game saves: the ground dented is saved and pressed in again, never i
         GIANT_CHECK(physics.dent(scene, crater, {20.0, 1.0, 20.0}) == 1);
         GIANT_CHECK(*scene.terrain.find({0, 0}) != dented0);
         r = run("save_game", {{"slot", "dug"}, {"wait", true}});
-        GIANT_CHECK(r.ok && r.value["tiles"] == 2 && r.value["written"] == 7); // tile 0's cell, camera, weather, bodies, walkers, ragdolls, people
+        GIANT_CHECK(r.ok && r.value["tiles"] == 2 && r.value["written"] == 8); // tile 0's cell, camera, weather, bodies, walkers, growth, ragdolls, people
         GIANT_CHECK(run("simulate", {{"on", false}}).ok);
         frame();
         GIANT_CHECK(*scene.terrain.find({0, 0}) == dented0);
@@ -744,6 +745,84 @@ GIANT_TEST("game saves: walkers walk on from where the save had them; one arrive
                 std::ofstream(e.path(), std::ios::binary) << "{\"walkers\": [{\"entity\": 1}]}";
         }
         GIANT_CHECK(!run("load_game", {{"slot", "walk"}, {"wait", true}}).ok);
+    }
+    std::error_code error;
+    std::filesystem::remove_all(folder, error);
+}
+
+GIANT_TEST("game saves: what had grown is the size it was, part way through its spurt, and grows on") {
+    const std::filesystem::path folder = fresh_folder();
+    {
+        PhysicsState physics;
+        GrowthState growth;
+        WorldStreaming streaming;
+        GameSaves saves;
+        EditorState state;
+        state.physics = &physics;
+        state.growth = &growth;
+        state.world = &streaming;
+        state.saves = &saves;
+        ai::CommandRegistry commands;
+        register_scene_commands(commands, state);
+        register_physics_commands(commands, state);
+        register_growth_commands(commands, state);
+        register_save_commands(commands, state);
+        connect_growth(state);
+        const auto run = [&](const char* name, const Json& args = Json::object()) {
+            return commands.execute(name, args, {});
+        };
+        world::Scene& scene = state.scene;
+        const auto person = [&](double x, double z) {
+            world::Entity e;
+            e.shape = world::Shape::cube;
+            e.body = world::BodyKind::none;
+            e.transform.position = {x, 0.9, z};
+            e.transform.scale = {0.5f, 1.8f, 0.5f};
+            return scene.add(e);
+        };
+        const world::EntityId a = person(16.0, 30.0); // part way through a spurt
+        const world::EntityId b = person(16.0, 36.0); // grown and done
+        const world::EntityId c = person(16.0, 40.0); // never grown
+        GIANT_CHECK(streaming.create(folder, scene, state.scene_generation, {}).error.empty());
+        const auto frame = [&] { // as the editor's frame has them
+            physics.update(scene, scene.take_changes(), 1.0 / 60.0);
+            growth.update(scene, physics.simulating(), 1.0 / 60.0);
+            saves.update(state, 1.0 / 60.0);
+        };
+        frame();
+        GIANT_CHECK(run("simulate", {{"on", true}}).ok);
+        GIANT_CHECK(run("grow", {{"id", a}, {"size", 16.0}, {"seconds", 4.0}, {"linear", true}}).ok);
+        GIANT_CHECK(run("grow", {{"id", b}, {"size", 3.0}, {"seconds", 0.0}}).ok);
+        for (int i = 0; i < 120; ++i) frame(); // 2 s: half way, 4 times
+        const float a_size = growth.size(a);
+        GIANT_CHECK(a_size > 3.9f && a_size < 4.1f && growth.size(b) == 3.0f);
+        ai::CommandResult r = run("save_game", {{"slot", "grown"}, {"wait", true}});
+        GIANT_CHECK(r.ok && r.value["grown"] == 2);
+        // Stopped (everything its own size again), then loaded.
+        GIANT_CHECK(run("simulate", {{"on", false}}).ok);
+        frame();
+        GIANT_CHECK(growth.growing().empty());
+        r = run("load_game", {{"slot", "grown"}, {"wait", true}});
+        GIANT_CHECK(r.ok && physics.simulating());
+        GIANT_CHECK(growth.size(a) == a_size && growth.size(b) == 3.0f && growth.size(c) == 1.0f);
+        GIANT_CHECK(growth.find(a) != nullptr && growth.find(a)->growing() && !growth.find(b)->growing());
+        for (int i = 0; i < 150; ++i) frame(); // the rest of its spurt
+        GIANT_CHECK(growth.size(a) == 16.0f && !growth.find(a)->growing());
+        // Loaded over a game in which others had grown: only the save's.
+        GIANT_CHECK(run("grow", {{"id", c}, {"size", 2.0}, {"seconds", 0.0}}).ok);
+        r = run("load_game", {{"slot", "grown"}, {"wait", true}});
+        GIANT_CHECK(r.ok && growth.size(c) == 1.0f && growth.size(a) == a_size);
+        // Saved while not simulating: nothing grown is kept.
+        GIANT_CHECK(run("simulate", {{"on", false}}).ok);
+        frame();
+        r = run("save_game", {{"slot", "still"}, {"wait", true}});
+        GIANT_CHECK(r.ok && r.value["grown"] == 0);
+        // A bad growth section is refused whole.
+        for (const auto& e : std::filesystem::directory_iterator(folder / "saves" / "grown" / "sections")) {
+            if (e.path().filename().string().rfind("growth.", 0) == 0)
+                std::ofstream(e.path(), std::ios::binary) << "{\"growing\": [{\"entity\": 1, \"size\": 1e9}]}";
+        }
+        GIANT_CHECK(!run("load_game", {{"slot", "grown"}, {"wait", true}}).ok);
     }
     std::error_code error;
     std::filesystem::remove_all(folder, error);
