@@ -1,0 +1,110 @@
+// A giant's limbs as bodies (giant-scale characters, part 10): while
+// simulating, each visible skinned entity big enough to stand on (its
+// thickest bone capsule `from_radius` metres or more as drawn; a person's
+// is a fifth of a metre) and with no body of its own (`body` none: a
+// walker, a follower, one of the people) gets a kinematic capsule for each
+// of its bone capsules (MeshLibrary::Skinned::capsules, the ones bullets
+// meet on a character) at least `least_radius` thick, moved each frame to
+// where its pose has the bone, its ends drawn out to the joint it turns
+// about and to the next bone's (a fitted capsule stops a radius short of
+// each, which would leave a groove at every knee and ankle to fall into
+// and an overhang above it). The player then walks into her foot, climbs
+// her leg (the characters' climbing takes hold of any body that is not
+// dynamic, and follows one that moves), stands on her shoulder and is
+// carried by it as she walks, and is pushed by a limb that swings into
+// them; crates are kicked; rays and bullets meet her.
+//
+// A body's shape cannot change, so one is made again when its giant has
+// grown or shrunk by k_limb_change of the size it was made at; at most
+// k_limbs_a_frame are made a frame (the rest keep what they have a frame
+// longer: no hitch when she grows), and `most` in all, the giants nearest
+// `focus` (the player, or the camera) first. The hand a giant has out
+// (HandState) and its fingers get none: its palm stands for them.
+//
+// View state: nothing here is saved (the bodies follow from the scene, the
+// poses and the sizes).
+#pragma once
+
+#include "animation_state.h"
+#include "mesh_library.h"
+#include "physics_state.h"
+
+#include "giant/world/scene.h"
+
+#include <memory>
+#include <unordered_map>
+#include <vector>
+
+namespace giant::editor {
+
+class GrowthState;
+class HandState;
+class WalkerState;
+
+inline constexpr float k_limb_change = 0.05f;
+inline constexpr u32 k_limbs_a_frame = 24;
+
+class LimbState {
+public:
+    struct Settings {
+        bool on = true;
+        float from_radius = 0.5f;   // metres: a giant from this thick (its thickest capsule, as drawn)
+        float least_radius = 0.1f;  // metres: thinner capsules of hers get no body
+        u32 most = 512;             // bodies in all
+        bool operator==(const Settings&) const = default;
+    };
+    struct Around {
+        const world::Scene& scene;
+        PhysicsState& physics;
+        const AnimationState& animation;
+        const MeshLibrary& meshes;
+        const GrowthState* growth = nullptr;
+        const WalkerState* walkers = nullptr;
+        const HandState* hands = nullptr;
+        DVec3 focus{}; // the nearest giants to here come first when there are too many
+    };
+    struct Stats {
+        u32 giants = 0;   // with limb bodies now
+        u32 bodies = 0;   // limb bodies now
+        u32 left_out = 0; // capsules thick enough that got none (`most` reached)
+        u32 waiting = 0;  // to be made or made again in a later frame
+        u64 made = 0;     // bodies made, ever
+    };
+
+    const Settings& settings() const { return m_settings; }
+    // Cleaned: radii to 0.01 m at least, `most` to 4096.
+    void set_settings(const Settings& settings);
+    // After the animation's update (the poses of this frame): bodies made, moved and removed.
+    void update(const Around& around);
+    // Every body removed.
+    void clear(PhysicsState& physics);
+    const Stats& stats() const { return m_stats; }
+    // The giant a body is a limb of (0: none of them).
+    world::EntityId owner(sim::BodyId body) const;
+    // How many bodies an entity has now.
+    u32 bodies_of(world::EntityId id) const;
+
+private:
+    struct Limb {
+        sim::BodyId body = sim::k_no_body;
+        float made_scale = 0.0f; // the giant's scale as its shape was made
+        Vec3 a{};                // its ends in its joint's space: the bone capsule's, drawn out to the joints
+        Vec3 b{};
+    };
+    struct Giant {
+        std::shared_ptr<const MeshLibrary::Skinned> skinned;
+        float thickest = 0.0f;   // of its capsules, model units (at rest)
+        std::vector<Limb> limbs; // by capsule
+        bool seen = false;
+    };
+    void drop(sim::PhysicsWorld& world, Giant& giant);
+
+    Settings m_settings;
+    std::unordered_map<world::EntityId, Giant> m_giants;
+    std::unordered_map<u32, world::EntityId> m_owner; // by body id
+    std::vector<std::pair<double, world::EntityId>> m_order; // scratch
+    Stats m_stats;
+    u64 m_scene = 0;
+};
+
+} // namespace giant::editor

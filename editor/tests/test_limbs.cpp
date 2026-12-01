@@ -1,0 +1,260 @@
+// A giant's limbs as bodies: made for one big enough, moved with her,
+// made again as she grows, gone when she is small, hidden or fallen; the
+// player is kept out of her, stands on her and is carried, climbs her.
+#include "../src/animation_state.h"
+#include "../src/editor_commands.h"
+#include "../src/growth_state.h"
+#include "../src/hand_state.h"
+#include "../src/limb_state.h"
+#include "../src/mesh_library.h"
+#include "../src/physics_state.h"
+#include "../src/play_state.h"
+
+#include "giant_test.h"
+#include "gltf_test_files.h"
+
+#include <cmath>
+#include <filesystem>
+#include <fstream>
+#include <string>
+
+using namespace giant;
+using namespace giant::editor;
+using ai::Json;
+
+namespace {
+
+std::string figure_file() {
+    const std::filesystem::path dir = std::filesystem::temp_directory_path() / "giant_limb_tests";
+    std::filesystem::create_directories(dir);
+    const std::filesystem::path path = dir / "reacher.glb";
+    const std::vector<u8> bytes = geometry::testing::skinned_reacher();
+    std::ofstream(path, std::ios::binary).write(reinterpret_cast<const char*>(bytes.data()),
+                                                static_cast<std::streamsize>(bytes.size()));
+    return path.generic_string();
+}
+
+constexpr double k_frame = 1.0 / 60.0;
+
+struct Fixture {
+    ai::CommandRegistry commands;
+    MeshLibrary meshes{nullptr};
+    AnimationState animation{nullptr};
+    PhysicsState physics;
+    PlayState play{physics};
+    GrowthState growth;
+    HandState hands;
+    LimbState limbs;
+    EditorState state;
+    std::string file = figure_file();
+    Fixture() {
+        state.meshes = &meshes;
+        state.animation = &animation;
+        state.physics = &physics;
+        state.play = &play;
+        state.growth = &growth;
+        state.hands = &hands;
+        state.limbs = &limbs;
+        register_scene_commands(commands, state);
+        register_physics_commands(commands, state);
+        register_animation_commands(commands, state);
+        register_hand_commands(commands, state);
+        register_limb_commands(commands, state);
+        GIANT_CHECK(run("create_entity", {{"shape", "plane"}, {"scale", {400, 1, 400}}}).ok);
+    }
+    ai::CommandResult run(const char* name, const Json& args = Json::object()) { return commands.execute(name, args, {}); }
+    // A figure with no body of its own (as a walker's or a follower's entity).
+    world::EntityId figure(double x = 0.0, double z = 0.0) {
+        const ai::CommandResult r =
+            run("create_entity", {{"shape", "mesh"}, {"mesh", file}, {"position", {x, 0.0, z}}, {"body", "none"}});
+        GIANT_CHECK(r.ok);
+        return r.ok ? r.value["id"].get<world::EntityId>() : 0;
+    }
+    HandState::Around around() { return {state.scene, physics, animation, meshes, &growth, nullptr, &play}; }
+    void frame(double seconds = k_frame) {
+        const world::SceneChanges changes = state.scene.take_changes();
+        const bool playing = play.before_step(state.scene, state.camera, state.scene_generation, seconds);
+        physics.update(state.scene, changes, seconds);
+        if (playing) play.after_step(state.camera, seconds);
+        growth.place(state.scene, {&physics.poses()}, nullptr);
+        hands.update(around(), seconds);
+        animation.update(state.scene, meshes, changes, seconds);
+        hands.follow(around(), seconds);
+        const auto played = play.player();
+        limbs.update({state.scene, physics, animation, meshes, &growth, nullptr, &hands,
+                      played ? played->position : state.camera.position});
+        growth.update(state.scene, physics.simulating(), physics.runs(), seconds);
+    }
+    void frames(double seconds) {
+        for (int i = 0; i < static_cast<int>(seconds / k_frame + 0.5); ++i) frame();
+    }
+    void simulate() {
+        GIANT_CHECK(run("simulate", {{"on", true}}).ok);
+        growth.follow(state.scene, true, physics.runs());
+        frame();
+    }
+    void start_play(const DVec3& eye) {
+        state.camera.position = eye;
+        GIANT_CHECK(run("play", {{"on", true}}).ok);
+        for (int i = 0; i < 240 && play.waiting_for_ground(); ++i) frame();
+        frames(0.5);
+        GIANT_CHECK(play.playing() && !play.waiting_for_ground());
+    }
+    sim::CharacterState player() {
+        const auto p = play.player();
+        GIANT_CHECK(p.has_value());
+        return p ? *p : sim::CharacterState{};
+    }
+    // What a ray straight down at (x, z) from `from` up meets first.
+    std::optional<sim::RayHit> under(double x, double z, double from) {
+        return physics.world().raycast({x, from, z}, {0.0f, -1.0f, 0.0f}, from + 10.0);
+    }
+};
+
+} // namespace
+
+GIANT_TEST("limbs: a giant with no body of its own gets a body for each bone thick enough, a person none; off, hidden or small they go") {
+    Fixture f;
+    const world::EntityId id = f.figure();
+    const world::EntityId bodied = f.run("create_entity", {{"shape", "mesh"}, {"mesh", f.file}, {"position", {80.0, 0.0, 0.0}}}).value["id"];
+    f.simulate();
+    f.frames(0.2);
+    // A person: none.
+    GIANT_CHECK(f.limbs.stats().bodies == 0 && f.limbs.bodies_of(id) == 0);
+    GIANT_CHECK(!f.under(0.0, 0.0, 100.0) || f.physics.world().user(f.under(0.0, 0.0, 100.0)->body) != id);
+    // Grown 25 times: made over a few frames (24 a frame at most), every capsule 0.1 m thick or more.
+    GIANT_CHECK(f.growth.grow(f.state.scene, id, 25.0f, 0.0).empty());
+    GIANT_CHECK(f.growth.grow(f.state.scene, bodied, 25.0f, 0.0).empty());
+    f.frame();
+    f.frame();
+    const u32 first = f.limbs.stats().bodies;
+    GIANT_CHECK(first > 0 && first <= 2 * k_limbs_a_frame);
+    f.frames(0.2);
+    const LimbState::Stats st = f.limbs.stats();
+    GIANT_CHECK(st.giants == 1 && st.bodies >= 12 && st.bodies == f.limbs.bodies_of(id) && st.waiting == 0 && st.left_out == 0);
+    GIANT_CHECK(f.limbs.bodies_of(bodied) == 0); // (it has a body of its own)
+    // A ray from above meets her head, hers by its user value and by owner().
+    const auto head = f.under(0.0, 0.0, 100.0);
+    GIANT_CHECK(head && head->point.y > 38.0 && head->point.y < 48.0);
+    GIANT_CHECK(head && f.physics.world().user(head->body) == id && f.limbs.owner(head->body) == id);
+    // Moved: her bodies are where she is a frame later.
+    GIANT_CHECK(f.run("set_entity", {{"id", id}, {"position", {30.0, 0.0, 0.0}}}).ok);
+    f.frames(0.1);
+    const auto moved = f.under(30.0, 0.0, 100.0);
+    GIANT_CHECK(moved && moved->point.y > 38.0 && f.limbs.owner(moved->body) == id);
+    const auto left = f.under(0.0, 0.0, 100.0);
+    GIANT_CHECK(left && left->point.y < 1.0);
+    // The command reports and turns them off and on.
+    ai::CommandResult r = f.run("get_limbs", {{"id", id}});
+    GIANT_CHECK(r.ok && r.value["bodies"] == st.bodies && r.value["entity"]["bodies"] == st.bodies && r.value["on"] == true);
+    r = f.run("set_limbs", {{"on", false}});
+    GIANT_CHECK(r.ok && r.value["on"] == false);
+    f.frame();
+    GIANT_CHECK(f.limbs.stats().bodies == 0 && f.under(30.0, 0.0, 100.0)->point.y < 1.0);
+    GIANT_CHECK(f.run("set_limbs", {{"on", true}, {"most", 5}}).ok);
+    f.frames(0.2);
+    GIANT_CHECK(f.limbs.stats().bodies == 5 && f.limbs.stats().left_out == st.bodies - 5);
+    GIANT_CHECK(f.run("set_limbs", {{"most", 512}, {"least_radius", 2.0}}).ok);
+    f.frames(0.2);
+    GIANT_CHECK(f.limbs.stats().bodies > 0 && f.limbs.stats().bodies < st.bodies); // (only the thick ones)
+    GIANT_CHECK(f.run("set_limbs", {{"least_radius", 0.1}}).ok);
+    f.frames(0.2);
+    GIANT_CHECK(f.limbs.stats().bodies == st.bodies);
+    // Hidden: gone. Shown and shrunk to a person: none again.
+    GIANT_CHECK(f.run("set_entity", {{"id", id}, {"visible", false}}).ok);
+    f.frames(0.1);
+    GIANT_CHECK(f.limbs.stats().bodies == 0);
+    GIANT_CHECK(f.run("set_entity", {{"id", id}, {"visible", true}}).ok);
+    f.frames(0.2);
+    GIANT_CHECK(f.limbs.stats().bodies == st.bodies);
+    GIANT_CHECK(f.growth.grow(f.state.scene, id, 1.0f, 0.0).empty());
+    f.frames(0.2);
+    GIANT_CHECK(f.limbs.stats().bodies == 0 && f.limbs.stats().giants == 0);
+    // Simulation stopped: nothing of hers is left behind.
+    GIANT_CHECK(f.growth.grow(f.state.scene, id, 25.0f, 0.0).empty());
+    f.frames(0.2);
+    GIANT_CHECK(f.limbs.stats().bodies == st.bodies);
+    GIANT_CHECK(f.run("simulate", {{"on", false}}).ok);
+    f.frame();
+    GIANT_CHECK(f.limbs.stats().bodies == 0 && f.limbs.bodies_of(id) == 0);
+}
+
+GIANT_TEST("limbs: bodies are made again as she grows, a few a frame, and the hand she has out has none") {
+    Fixture f;
+    const world::EntityId id = f.figure();
+    GIANT_CHECK(f.run("set_animation", {{"id", id}, {"clip", "idle"}}).ok);
+    f.simulate();
+    GIANT_CHECK(f.growth.grow(f.state.scene, id, 20.0f, 0.0).empty());
+    f.frames(0.3);
+    const u32 all = f.limbs.stats().bodies;
+    const u64 made = f.limbs.stats().made;
+    GIANT_CHECK(all >= 12 && made == all);
+    // Growing a little: not made again (under a twentieth).
+    GIANT_CHECK(f.growth.grow(f.state.scene, id, 20.5f, 0.0).empty());
+    f.frames(0.2);
+    GIANT_CHECK(f.limbs.stats().made == made && f.limbs.stats().bodies == all);
+    const double before = f.under(0.0, 0.0, 200.0)->point.y;
+    // Growing to twice that over two seconds: made again as she goes, never more than 24 a frame, never fewer bodies.
+    GIANT_CHECK(f.growth.grow(f.state.scene, id, 40.0f, 2.0).empty());
+    u64 last = made;
+    for (int i = 0; i < 180; ++i) {
+        f.frame();
+        const LimbState::Stats st = f.limbs.stats();
+        GIANT_CHECK(st.made - last <= k_limbs_a_frame && st.bodies == all);
+        last = st.made;
+    }
+    GIANT_CHECK(last > made && f.limbs.stats().waiting == 0);
+    const double after = f.under(0.0, 0.0, 200.0)->point.y;
+    GIANT_CHECK(after > before * 1.8 && after < before * 2.2);
+    // A hand out: that hand and its fingers have no bodies (its palm stands for them).
+    GIANT_CHECK(f.run("offer_hand", {{"id", id}, {"to", {-8.0, 0.0, 18.0}}, {"seconds", 0.3}}).ok);
+    f.frames(0.6);
+    GIANT_CHECK(f.limbs.stats().bodies == all - 3);
+    GIANT_CHECK(f.run("withdraw_hand", {{"id", id}}).ok);
+    f.frames(1.0);
+    GIANT_CHECK(f.limbs.stats().bodies == all);
+}
+
+GIANT_TEST("limbs: the player is kept out of her leg, climbs it, stands on her arm and is carried as she moves") {
+    Fixture f;
+    const world::EntityId id = f.figure();
+    f.simulate();
+    GIANT_CHECK(f.growth.grow(f.state.scene, id, 25.0f, 0.0).empty());
+    f.frames(0.3);
+    // Dropped onto her left arm (held out level, 36 m up): they stand on it, and it is hers.
+    f.start_play({60.0, 1.7, 0.0});
+    GIANT_CHECK(f.play.put_at({12.0, 37.5, 0.0}));
+    f.frames(1.0);
+    sim::CharacterState p = f.player();
+    GIANT_CHECK(p.on_ground && p.position.y > 36.0 && p.position.y < 39.0 && f.limbs.owner(p.ground) == id);
+    // She is moved a metre and a half a second: they go with her.
+    for (int i = 1; i <= 120; ++i) {
+        GIANT_CHECK(f.run("set_entity", {{"id", id}, {"position", {0.025 * i, 0.0, 0.0}}}).ok);
+        f.frame();
+    }
+    f.frames(0.2);
+    p = f.player();
+    GIANT_CHECK(p.on_ground && f.limbs.owner(p.ground) == id && std::fabs(p.position.x - 15.0) < 0.5 && p.position.y > 36.0);
+    GIANT_CHECK(f.run("play", {{"on", false}}).ok);
+    GIANT_CHECK(f.run("set_entity", {{"id", id}, {"position", {0.0, 0.0, 0.0}}}).ok);
+    f.frames(0.2);
+    // On the ground before her right leg (at x = -2.5), walking at it without climbing: stopped at its side.
+    f.start_play({-2.5, 1.7, 12.0});
+    PlayerInput walk;
+    walk.forward = 1.0f;
+    walk.climb = false;
+    f.play.look(0.0f, 0.0f);
+    f.play.set_input(walk);
+    f.frames(4.0);
+    p = f.player();
+    GIANT_CHECK(p.position.z > 1.0 && p.position.z < 6.0 && p.position.y < 0.5);
+    // From behind her, climbing: up her leg from the ankle.
+    GIANT_CHECK(f.play.put_at({-2.5, 0.0, -12.0}));
+    f.play.look(180.0f, 0.0f);
+    walk.climb = true;
+    f.play.set_input(walk);
+    f.frames(10.0);
+    p = f.player();
+    // (Past her knee, 12.5 m up, onto her thigh: no groove between the two to fall into.)
+    GIANT_CHECK(p.climbing && f.limbs.owner(p.wall) == id && p.position.y > 13.0);
+}
