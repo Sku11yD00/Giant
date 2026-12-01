@@ -260,7 +260,7 @@ the first meeting, and walks off into the distance carrying you. The end.
   owner's PC (existing engine pieces).
 
 Out of the first playable: the full valley, the sea crossing and ending, more tribes and
-beasts, full language, VR.
+beasts, full language.
 
 ## Performance budget
 
@@ -275,16 +275,18 @@ beasts, full language, VR.
 - Growth, the ice front sweeping in, snapping forests and breaking ice
   must not hitch.
 
-## VR-friendly from the start (VR itself is later)
+## Camera and comfort
+
+VR is not planned (owner, 2026-12-01); the engine only stays scalable
+so it could be added if ever wanted. These choices stand on their own
+merits for a first-person game about scale:
 
 - First person only; the camera is always the player's head. Carried,
   riding or in a paired animation: no forced camera turns or rolls,
   horizon level, comfort options. Paired animations move your body, not
   your view.
-- No HUD; needs shown on bodies, held items, a spear you hold and throw
-  (maps to motion controllers; the owner has Index controllers).
+- No HUD; needs shown on bodies, held items, a spear you hold and throw.
 - Camera shake is a setting, carried mostly by sound and the world.
-- Every rendering piece must work drawn once per eye.
 - Real-world sizes everywhere so scale reads.
 
 ## Engine pieces it needs
