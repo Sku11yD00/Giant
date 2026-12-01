@@ -430,7 +430,8 @@ public:
     // The character made again where it stands as `as` describes it (its
     // height, radius, step and the rest; `as`'s position and user are left
     // out), moving as it was: one that grows. What it now reaches into
-    // pushes it out over the next steps; one climbing lets go. False: not a
+    // pushes it out over the next steps (not taken for speed of its own
+    // for half a second: it does not slide on); one climbing lets go. False: not a
     // character, not a description, or the world is full (it stays as it was).
     bool reshape_character(CharacterId id, const CharacterDesc& as);
     bool contains_character(CharacterId id) const;

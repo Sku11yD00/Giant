@@ -664,3 +664,26 @@ GIANT_TEST("character: made again at another size where it stands, moving as it 
     GIANT_CHECK(!physics.reshape_character(c + 100, big));
     GIANT_CHECK(physics.character_desc(c)->height == 5.4f);
 }
+
+GIANT_TEST("character: one grown over another standing by it has them pushed apart") {
+    JobSystem jobs(2);
+    PhysicsWorld physics(jobs);
+    physics.add(ground());
+    CharacterDesc desc;
+    desc.position = {0.0, 0.0, 0.0};
+    const CharacterId grown = physics.add_character(desc);
+    desc.position = {1.0, 0.0, 0.0};
+    const CharacterId by = physics.add_character(desc);
+    run(physics, 0.3);
+    CharacterDesc big;
+    big.height = 5.4f;
+    big.radius = 1.2f;
+    big.step_height = 1.2f;
+    big.mass = 2000.0f;
+    GIANT_CHECK(physics.reshape_character(grown, big));
+    run(physics, 1.0);
+    const CharacterState a = state(physics, grown), b = state(physics, by);
+    GIANT_CHECK(b.position.x - a.position.x > 1.45); // their radii, a little under
+    GIANT_CHECK(b.position.x - a.position.x < 1.8);  // and no further: being pushed out is no speed of its own
+    GIANT_CHECK(a.on_ground && b.on_ground && std::fabs(a.position.y) < 0.05 && std::fabs(b.position.y) < 0.05);
+}

@@ -3292,16 +3292,49 @@ times its size, up to the next 256 m so the wanted cells are worked out
 again only now and then, and only when a cell not loaded is named; over
 1024 m; never written to the world's files); anything that is no
 character goes by the load radius as before.
-Left for later pieces, all still the scene's size or unaware of hers: a
-body of the entity's own and a walker's character, speed and stride
-(movement at her size), so the camera and the player are not pushed out
-of her as she grows and navigation still paths through her feet; her
-clips play at a person's tempo; a ragdoll (a shot that drops her makes a
-ragdoll of the scene's size); cloth; footprints and dents; sounds;
-people do not react; a swing's pivot and a lamp's range on a grown
-entity; a walking plain shape (its origin is its middle) sinks as it
-grows; the editor's own answers about an entity (`get_entity`, picking)
-give the scene's. A
+Movement at her size (part 6; `WalkerState`, editor/src/walker_state.h):
+a walker asks its size each step (`size_of`, `GrowthState::size`) and
+walks at it. Its speed is its speed at the scene's size times the square
+root of its size (`pace`), and its clips and matching play that much
+slower (`tempo`, through `AnimationState::tempo_of`; the goal the matcher
+is given is the velocity over `pace`, so it picks the clip it would at
+the scene's size): the two multiply to a stride its size times as long,
+which is how anything that large and heavy walks, and its feet do not
+slide. Everything it steers by is its size times as large (`sized`). Up
+to 1.5 m round (`k_stride_radius`, about four times a person) it is a
+physics character as wide, tall and high-stepping as it is, as heavy as
+its volume (`describe`), made again where it stands whenever its size is
+a fiftieth from its character's (`sim::PhysicsWorld::reshape_character`:
+a new Jolt character at the same place and speed; grown into a wall or
+over the player it is the one pushed out over the next steps, and for
+half a second that push is not taken for speed of its own, so it does not
+slide off). Wider, it
+strides: a character that wide would sweep every triangle under it each
+step, so it has none, and after each fixed step (`stride`) its feet are
+moved by eight rays against the fixed world: three ahead at its step's
+height across its width (something higher than its step: it slides along
+it, or stops), five down round its feet (the highest no higher than its
+step is stood on, followed at four steps' height a second, so a house
+under a hundred-metre giant's knee is climbed onto, not popped onto;
+nothing there: it falls). Its way is then straight to where it is going
+(the map is a person's), it steps over walkers under a third its width,
+and walkers of any size steer round those wider than a square of the
+grid (found in a short list, not the squares). Cost: nothing for walkers
+at the scene's size but one call a step; a giant striding, eight rays a
+fixed step; one growing as a character, one character made a fiftieth of
+growth. Game saves keep a striding walker (`standing`). A plain shape
+walking stands on its feet at its size.
+Left for later pieces: a striding giant has no body (nothing is pushed by
+her, the player and the camera are not kept out of her: her limbs get
+bodies with climbing on her), and one growing while she only stands (no
+walker) has none of her size either; a giant between a person's width and
+striding paths by a person's map (she can be sent where she does not fit,
+and fails as stuck); striding takes no account of water or of slopes too
+steep, and stops rather than steps round what is in its way; a ragdoll (a
+shot that drops her makes a ragdoll of the scene's size); cloth;
+footprints and dents; sounds; people do not react; a swing's pivot and a
+lamp's range on a grown entity; the editor's own answers about an entity
+(`get_entity`, picking) give the scene's. A
 shape's hair is grown at its entity's size, as before.
 
 On a character (a mesh entity whose file has a skeleton) hair grows from

@@ -568,6 +568,11 @@ struct PhysicsWorld::Impl {
         float water_depth = 0.0f;
         bool was_wet = false; // (in water the step before: going in again is a splash)
         float surface_fall = 0.0f; // how fast the surface over its feet fell in its last step (m/s; a sea's swell)
+        // Made again at another size (reshape_character): for this long (s) being pushed out of
+        // what it now reaches into is not taken for speed of its own (no faster over the ground
+        // than `calm_speed`, or than it asks to go).
+        float calm = 0.0f;
+        float calm_speed = 0.0f;
     };
     std::map<CharacterId, Character> characters; // in id order: the same steps every run
 
@@ -1321,9 +1326,19 @@ struct PhysicsWorld::Impl {
         const JPH::Vec3 gravity = system.GetGravity();
         cv.UpdateGroundVelocity(); // what it stands on may have changed speed
         // How it really moved: a wall, a ceiling or a slope stopped what it asked for.
-        const JPH::Vec3 v = to_jolt(c.velocity);
+        JPH::Vec3 v = to_jolt(c.velocity);
         const JPH::Vec3 ground = cv.GetGroundVelocity();
         JPH::Vec3 want(c.input.velocity.x, 0.0f, c.input.velocity.z);
+        if (c.calm > 0.0f) {
+            c.calm -= dt;
+            const JPH::Vec3 over_ground(v.GetX() - ground.GetX(), 0.0f, v.GetZ() - ground.GetZ());
+            const float most = std::max(c.calm_speed, want.Length());
+            const float fast = over_ground.Length();
+            if (fast > most) {
+                const JPH::Vec3 kept = over_ground * (most / fast);
+                v = JPH::Vec3(ground.GetX() + kept.GetX(), v.GetY(), ground.GetZ() + kept.GetZ());
+            }
+        }
         if (c.water_depth > k_wade_from) { // wading: the deeper, the slower
             const float wading = std::min((c.water_depth - k_wade_from) / std::max(deep - k_wade_from, 0.01f), 1.0f);
             want *= 1.0f - (1.0f - k_wade_slowest) * wading;
@@ -2045,6 +2060,8 @@ bool PhysicsWorld::reshape_character(CharacterId id, const CharacterDesc& as) {
     c.body = made;
     c.desc = desc;
     c.room = nullptr; // (clear_at's shape: made again at its new size)
+    c.calm = 0.5f;
+    c.calm_speed = std::hypot(c.velocity.x, c.velocity.z);
     c.climbing = false;
     c.mantling = false;
     m_impl->index_character(c);
