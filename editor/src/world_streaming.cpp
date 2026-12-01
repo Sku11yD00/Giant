@@ -129,6 +129,17 @@ bool WorldStreaming::ground_on_disk(CellCoord cell) const {
     return it != m_cells.end() && it->second.state != State::loaded;
 }
 
+std::optional<float> character_seen_from(const MeshLibrary& meshes, const world::Entity& entity) {
+    if (entity.shape != world::Shape::mesh || entity.mesh.empty()) return 0.0f;
+    const MeshLibrary::Mesh* mesh = meshes.find_normalized(entity.mesh);
+    if (mesh == nullptr) return std::nullopt;
+    if (!mesh->skinned) return 0.0f;
+    const Vec3& s = entity.transform.scale;
+    const float scale = std::max({std::abs(s.x), std::abs(s.y), std::abs(s.z)});
+    const float metres = 2.0f * mesh->skinned->rest_radius * scale * k_seen_heights;
+    return metres > 0.0f ? std::min(metres, world::k_max_seen_far) : 0.0f; // (not a number: 0)
+}
+
 WorldStreaming::WorldStreaming() = default;
 
 WorldStreaming::~WorldStreaming() { wait_reads(); }
@@ -249,6 +260,7 @@ std::optional<std::string> WorldStreaming::open(const std::filesystem::path& fol
         m_cells[c] = Cell{};
     }
     m_ground.insert(m_index.terrain_cells.begin(), m_index.terrain_cells.end());
+    for (const world::WorldIndex::SeenFar& seen : m_index.seen_far) m_seen_far[seen.cell] = seen.metres;
     for (u32 level = 1; level <= world::k_far_levels; ++level) {
         m_far[level - 1] = list_far_chunks(folder / "ground" / std::to_string(level));
     }
@@ -272,6 +284,7 @@ void WorldStreaming::close() {
     m_mods = {};
     m_cells.clear();
     m_ground.clear();
+    m_seen_far.clear();
     for (auto& level : m_far) level.clear();
     m_far_owed.clear();
     m_far_owed2.clear();
@@ -302,7 +315,24 @@ void WorldStreaming::forget(CellCoord coord) {
         m_cells.erase(it);
     }
     m_ground.erase(coord);
+    m_seen_far.erase(coord);
     std::erase_if(m_ready, [&](const Read& r) { return r.cell == coord; });
+}
+
+float WorldStreaming::seen_far(CellCoord cell) const {
+    const auto it = m_seen_far.find(cell);
+    return it != m_seen_far.end() ? it->second : 0.0f;
+}
+
+float WorldStreaming::seen_of(const std::vector<Entity>& list, float was) const {
+    if (!seen_from) return was; // none to ask: what the files hold stays
+    float seen = 0.0f;
+    for (const Entity& e : list) {
+        const std::optional<float> metres = seen_from(e);
+        const float m = metres ? *metres : was;
+        if (m > seen) seen = m; // (not a number: never over)
+    }
+    return seen > k_seen_far_least ? std::min(seen, world::k_max_seen_far) : 0.0f;
 }
 
 bool WorldStreaming::follows(const world::Scene& scene) {
@@ -531,7 +561,13 @@ bool WorldStreaming::unload(world::Scene& scene, const DVec3& camera, const Scen
     std::vector<CellCoord> far;
     for (const CellCoord coord : m_loaded) {
         const bool ground = m_cells[coord].saved_tile || scene.terrain.find(coord) != nullptr;
-        if (load_distance(camera, coord, ground) > limit) far.push_back(coord);
+        if (load_distance(camera, coord, ground) <= limit) continue;
+        // One holding something seen from farther stays while the camera is that near.
+        const auto seen = m_seen_far.find(coord);
+        if (seen != m_seen_far.end() && ground_distance(camera, coord) <= double{seen->second} + settings.unload_margin) {
+            continue;
+        }
+        far.push_back(coord);
     }
     // Level-1 chunks with an unsaved tile keep all their tiles: the chunk's
     // file is older than the edit, so it must keep drawing them in full.
@@ -621,7 +657,13 @@ void WorldStreaming::start_reads(const DVec3& camera) {
         const auto consider = [&](CellCoord c, const Cell& cell) {
             if (cell.state == State::on_disk) {
                 const double d = load_distance(camera, c, m_ground.contains(c));
-                if (d <= r) near.push_back({d, c});
+                if (d <= r) {
+                    near.push_back({d, c});
+                } else if (const auto seen = m_seen_far.find(c); seen != m_seen_far.end()) {
+                    // Something in it is seen from here (a giant): it loads past the radius.
+                    const double flat = ground_distance(camera, c);
+                    if (flat <= double{seen->second}) near.push_back({flat, c});
+                }
             }
         };
         // Cells with ground go by their chunk: up to a chunk side farther.
@@ -635,6 +677,11 @@ void WorldStreaming::start_reads(const DVec3& camera) {
                     const CellCoord c{static_cast<i32>(x), static_cast<i32>(z)};
                     if (const auto it = m_cells.find(c); it != m_cells.end()) consider(c, it->second);
                 }
+            }
+            // And those seen from afar that the square did not reach.
+            for (const auto& [c, metres] : m_seen_far) {
+                if (std::abs(i64{c.x} - at.x) <= reach && std::abs(i64{c.z} - at.z) <= reach) continue;
+                if (const auto it = m_cells.find(c); it != m_cells.end()) consider(c, it->second);
             }
         }
         // Farthest first: the nearest is at the back, read first.
@@ -897,6 +944,18 @@ WorldStreaming::Saved WorldStreaming::write(const world::Scene& scene, std::vect
     }
     m_index.far_owed.assign(may_owe.begin(), may_owe.end());
     m_index.far_owed_2.assign(m_far_owed2.begin(), m_far_owed2.end());
+    // What is seen from afar, at least as far as any cell about to be written may be (put
+    // says exactly): a save cut short never leaves a giant in a file the index does not know.
+    {
+        std::unordered_map<CellCoord, float, world::CellCoordHash> may_see = m_seen_far;
+        for (const auto& [coord, list] : members) {
+            const float was = seen_far(coord);
+            const float seen = std::max(was, seen_of(list, was));
+            if (seen > 0.0f) may_see[coord] = seen;
+        }
+        m_index.seen_far.clear();
+        for (const auto& [coord, metres] : may_see) m_index.seen_far.push_back({coord, metres});
+    }
     if (!write_text(m_folder / "world.json", world::save_world_index(m_index))) {
         return {"could not write " + path_to_utf8(m_folder / "world.json")};
     }
@@ -997,6 +1056,11 @@ WorldStreaming::Saved WorldStreaming::write(const world::Scene& scene, std::vect
             ++saved.cells_written;
         }
         for (const Entity& e : list) m_origin[e.id] = coord;
+        if (const float seen = seen_of(list, seen_far(coord)); seen > 0.0f) {
+            m_seen_far[coord] = seen;
+        } else {
+            m_seen_far.erase(coord);
+        }
         if (heights != nullptr) {
             m_ground.insert(coord);
         } else {
@@ -1068,6 +1132,8 @@ WorldStreaming::Saved WorldStreaming::write(const world::Scene& scene, std::vect
     m_index.terrain_samples = samples;
     m_index.far_owed.assign(m_far_owed.begin(), m_far_owed.end()); // empty, unless chunks failed
     m_index.far_owed_2.assign(m_far_owed2.begin(), m_far_owed2.end());
+    m_index.seen_far.clear();
+    for (const auto& [coord, metres] : m_seen_far) m_index.seen_far.push_back({coord, metres});
     for (std::string& m : meshes) {
         m_index.meshes.push_back(std::move(m));
     }
@@ -1279,6 +1345,7 @@ StreamingStats WorldStreaming::stats() const {
     s.waiting = m_count[static_cast<usize>(State::ready)];
     s.failed = m_count[static_cast<usize>(State::failed)];
     s.ground = static_cast<u32>(m_ground.size());
+    s.seen_far = static_cast<u32>(m_seen_far.size());
     return s;
 }
 

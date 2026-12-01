@@ -135,6 +135,9 @@ struct SkinOptions {
     // The arm drawn with material "sleeve" (base colour (0.2, 0.4, 0.6), roughness 0.5, non-metal) and
     // the sword with "steel" ((0.8, 0.8, 0.8), roughness 0.25, metal).
     bool materials = false;
+    // The shoulder joint scaled to a hundredth (an armature in centimetres): drawn, the arm
+    // is a hundredth the size its bind-space vertices say.
+    bool small_root = false;
 };
 
 inline std::vector<u8> skinned_arm(const SkinOptions& o = {}) {
@@ -283,7 +286,8 @@ inline std::vector<u8> skinned_arm(const SkinOptions& o = {}) {
     }
     std::string json = R"({"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0,2)" +
                        std::string(o.second_skin || o.two_nodes ? ",4" : "") + R"(]}],"nodes":[)" +
-                       R"({"name":"shoulder","children":[1]},)" +
+                       (o.small_root ? R"({"name":"shoulder","scale":[0.01,0.01,0.01],"children":[1]},)"
+                                     : R"({"name":"shoulder","children":[1]},)") +
                        R"({"name":"elbow","translation":[0,1,0],"children":[3]},)" +
                        R"({"name":"body","mesh":0,"skin":0,"translation":[5,0,0]},)" +
                        R"({"name":"sword","mesh":1,"translation":[0,0.5,0]})" +

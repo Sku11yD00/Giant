@@ -1125,7 +1125,27 @@ cell's work, not the world's:
   `load_radius + unload_margin` are let go, but only when what the scene
   holds of the cell is, entity for entity, what its file held (kept in
   memory while loaded): a cell with unsaved edits stays loaded until
-  `save_world`. An
+  `save_world`. A cell holding a giant goes by her size as well: as save
+  writes a cell it asks how far each entity is seen from
+  (`WorldStreaming::seen_from`; the editor answers for characters, the
+  entities of a skinned file: `k_seen_heights` = 100 times the size of
+  the file's rest pose as drawn, a sphere's width, at the entity's largest
+  scale: about 9 pixels tall at 1080p), and a cell
+  whose farthest is over `k_seen_far_least` (1024 m, so a character over
+  about 10 m) is listed in world.json (`seen_far`: `[x, z, metres]`, at
+  most 65536). Such a cell loads while the camera is within that many
+  metres of it and unloads past that plus the margin, whatever the load
+  radius; it costs one map lookup per far cell considered and nothing for
+  worlds with none. An entity whose file is not imported when the cell is
+  saved keeps what the cell had, and so does every cell when nothing
+  answers (a tool saving a world). A world saved before this, or a file
+  imported again at another size, gets its entries the next time the
+  giant's cell is loaded and the world saved. Known limits: only
+  characters are answered for (a still tower that tall is gone past the
+  load radius, as before); only her own cell comes, so past the far
+  ground (`far_radius_2`) she stands on one tile; and she appears at that
+  distance without a fade. A giant a game moves or grows needs no
+  entry: her cell differs from its file, so it stays loaded. An
   entity moved (or put back by an undo) into a cell still on disk makes
   that cell load at once, and an entity id already in the scene is
   skipped when its cell loads (the scene's copy is newer). Saving writes

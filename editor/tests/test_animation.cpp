@@ -7,6 +7,7 @@
 #include "../src/mesh_library.h"
 #include "../src/nav_state.h"
 #include "../src/scene_render.h"
+#include "../src/world_streaming.h"
 
 #include "giant_test.h"
 #include "cc_face_test_files.h"
@@ -174,6 +175,55 @@ GIANT_TEST("animation: an FBX character imports as a glTF one does: its skeleton
     const MeshLibrary::Mesh* mesh = f.meshes->find(fbx);
     GIANT_CHECK(mesh != nullptr && mesh->skinned != nullptr && mesh->skinned->find_clip("Grin") == 1);
     std::filesystem::remove_all(dir, ec);
+}
+
+GIANT_TEST("animation: a character is seen from a hundred times its height, by its scale") {
+    Fixture f;
+    world::Entity e;
+    GIANT_CHECK(character_seen_from(*f.meshes, e) == 0.0f); // a cube
+    e.shape = world::Shape::mesh;
+    e.mesh = MeshLibrary::normalize(f.arm);
+    GIANT_CHECK(!character_seen_from(*f.meshes, e).has_value()); // not imported: cannot be told
+    GIANT_CHECK(f.run("list_animations", {{"path", f.arm}}).ok);
+    const MeshLibrary::Mesh* mesh = f.meshes->find(f.arm);
+    GIANT_CHECK(mesh != nullptr && mesh->skinned != nullptr);
+    if (mesh == nullptr || mesh->skinned == nullptr) return;
+    e.mesh = mesh->path;
+    const float height = 2.0f * mesh->skinned->rest_radius;
+    GIANT_CHECK(height > 0.5f && height < 10.0f && near(*character_seen_from(*f.meshes, e) / (height * k_seen_heights), 1.0));
+    e.transform.scale = {10.0f, -25.0f, 10.0f};
+    GIANT_CHECK(near(*character_seen_from(*f.meshes, e) / (height * 25.0f * k_seen_heights), 1.0));
+    e.transform.scale = {1.0e5f, 1.0e5f, 1.0e5f};
+    GIANT_CHECK(*character_seen_from(*f.meshes, e) == world::k_max_seen_far);
+    // Her size is as drawn, not as her vertices are kept: an armature scaled to a hundredth
+    // (a file in centimetres) is a hundredth the size.
+    {
+        geometry::testing::SkinOptions o;
+        o.small_root = true;
+        const std::filesystem::path path = std::filesystem::temp_directory_path() / "giant_animation_tests" / "small_arm.glb";
+        const std::vector<u8> bytes = geometry::testing::skinned_arm(o);
+        std::ofstream(path, std::ios::binary).write(reinterpret_cast<const char*>(bytes.data()),
+                                                    static_cast<std::streamsize>(bytes.size()));
+        GIANT_CHECK(f.run("list_animations", {{"path", path.generic_string()}}).ok);
+        const MeshLibrary::Mesh* small = f.meshes->find(path.generic_string());
+        GIANT_CHECK(small != nullptr && small->skinned != nullptr);
+        if (small != nullptr && small->skinned != nullptr) {
+            GIANT_CHECK(near(small->skinned->clusters.mesh.bounds.radius / mesh->skinned->clusters.mesh.bounds.radius, 1.0));
+            GIANT_CHECK(near(small->skinned->rest_radius / mesh->skinned->rest_radius, 0.01, 1e-4));
+            e.mesh = small->path;
+            e.transform.scale = {1.0f, 1.0f, 1.0f};
+            GIANT_CHECK(near(*character_seen_from(*f.meshes, e) / (height * k_seen_heights), 0.01, 1e-4));
+        }
+    }
+    // A file that is not skinned is not a character.
+    const std::string plain = ball_file();
+    GIANT_CHECK(f.run("list_animations", {{"path", plain}}).ok);
+    const MeshLibrary::Mesh* ball = f.meshes->find(plain);
+    GIANT_CHECK(ball != nullptr);
+    if (ball != nullptr) {
+        e.mesh = ball->path;
+        GIANT_CHECK(*character_seen_from(*f.meshes, e) == 0.0f);
+    }
 }
 
 GIANT_TEST("animation: a skinned file lists its clips and joints; others have none") {
