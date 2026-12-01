@@ -5000,7 +5000,7 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
         // (y.w: the sun's width as seen from the ground, the tangent of its
         // angle (0.533 degrees), times the softness asked for; 0: hard edges.)
         const float softness = frame.settings.shadow_softness;
-        axis(extras.shadow_y, b.y, 0.0093 * (std::isfinite(softness) ? std::clamp(softness, 0.0f, 4.0f) : 1.0f));
+        axis(extras.shadow_y, b.y, k_sun_width * (std::isfinite(softness) ? std::clamp(softness, 0.0f, 4.0f) : 1.0f));
         axis(extras.shadow_z, b.z, m_shadows->depth_offset(frame.view.position));
         if (m_shadows->has_previous()) {
             const ShadowPages::Basis& p = m_shadows->previous_basis();
@@ -5012,7 +5012,8 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
         // A giant's shadow falls from hundreds of metres, where the sun's width makes its edge
         // metres wide: as wide as the edge her whole height casts, for what lies under her ball
         // across the light.
-        m_soft_reach = shadow_soft_reach(m_skin_largest, std::isfinite(softness) ? softness : 1.0f);
+        // (The largest one only; her height's edge with the sun overhead. 0 with hard edges.)
+        m_soft_reach = softness <= 0.0f ? 0.0f : shadow_soft_reach(m_skin_largest, std::isfinite(softness) ? softness : 1.0f);
         if (m_soft_reach > k_shadow_soft_least) {
             const DVec3 middle = m_skin_largest_at - frame.view.position;
             extras.shadow_giant[0] = static_cast<float>(dot(middle, b.x));
@@ -6643,14 +6644,13 @@ bool Renderer::draw_sky(rhi::CommandList& cmd, const FrameData& data, const Fram
     p.cover_origin[1] = static_cast<float>(std::floor((cam.z - k_cover_metres * 0.5) / cover_texel) * cover_texel - cam.z);
     p.cover_size = static_cast<float>(k_cover_metres);
     rhi::TransientMemory cover_bodies{};
-    if (settings.weather_cover && (falling || surfaces)) {
+    if (settings.weather_cover && falling) { // (only what falls reads the bodies' map)
         pick_cover_bodies(frame.occluders, cam, p.cover_origin, p.cover_size, m_cover_bodies);
         if (!m_cover_bodies.empty()) {
             cover_bodies = cmd.upload(bytes_of(m_cover_bodies));
             if (cover_bodies.data != nullptr) p.cover_bodies = static_cast<u32>(m_cover_bodies.size());
         }
     }
-    m_stats.weather_cover_bodies = p.cover_bodies;
     const bool cover = settings.weather_cover && (falling || surfaces) && (voxels || p.cover_bodies != 0);
     p.weather_flags = (falling ? 1u : 0u) | (surfaces ? 2u : 0u) | (cover ? 4u : 0u);
     p.cover = m_device.read_descriptor(m_cover);
@@ -6781,6 +6781,7 @@ bool Renderer::draw_sky(rhi::CommandList& cmd, const FrameData& data, const Fram
     m_stats.falling = falling;
     m_stats.wet_surfaces = surfaces;
     m_stats.weather_cover = cover;
+    m_stats.weather_cover_bodies = cover ? p.cover_bodies : 0u;
     return true;
 }
 

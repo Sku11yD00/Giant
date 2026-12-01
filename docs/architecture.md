@@ -7122,14 +7122,18 @@ the view, so every mesh casts at the detail its shadow texels need.
   it, twice its radius times the sun's width: from about 54 m tall),
   points inside that ball's circle across the light search a second
   time, on a coarser level (`shadow_giant_level`: the one whose texel is
-  her edge's width), which sees only what casts from far above them, and
+  her edge's width or up to twice it), which sees only what casts from far above them, and
   take filters up to that wide, 4 m at most (`shadow_soft_reach`,
   `ResolveExtras::shadow_giant`, `last_frame.shadows.soft_reach`): a
   woman 300 m tall casts an edge some 2.8 m wide from her shoulders,
   sharp at her feet. Where the second search finds no edge wider than
-  the first can show, the first's answer stands, so a tree's shadow
-  under her keeps its own edge, and what is not under her is shaded
-  exactly as without her. Cost: 4 more taps under her, and the wide
+  the first can show, the first's answer stands, and the wide answer
+  comes in over the next half metre of width; what casts from nearer
+  than the first search reaches keeps its darkness in it, though within
+  a coarse texel or two of her outline a tree's own soft edge gives way
+  to hers. What is not under her is shaded exactly as without her. Only
+  the largest giant of a frame has it, and the width is her height's
+  with the sun overhead (narrower than true with the sun low). Cost: 4 more taps under her, and the wide
   filters' in her edge; not measured on a GPU. Nothing is blended over frames and nothing is noisy
   (rule 2): the clipmap's coarser levels are the wider filters.
   `shadow_soften` reads how far the casters are on one coarse level

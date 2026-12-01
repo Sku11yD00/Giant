@@ -88,8 +88,9 @@ void pick_occluders(std::span<const Occluder> occluders, const DVec3& camera, co
         std::nth_element(scratch.begin(), scratch.begin() + k_max_occluders, scratch.end());
         scratch.resize(k_max_occluders);
     }
-    // Listed nearest first by distance itself (a tile keeps the first 64 that touch it: the
-    // people standing in it before a giant's limbs far behind them).
+    // Listed nearest first by distance itself, to each one's reach (a tile keeps the first 64
+    // that touch it: the people standing in it before a giant's limbs far behind them; limbs
+    // of hers whose reach holds the camera come first, as a person's own would).
     for (auto& [looks, i] : scratch) {
         const Occluder& o = occluders[i];
         const Vec3 a = to_camera_relative(o.a, camera);

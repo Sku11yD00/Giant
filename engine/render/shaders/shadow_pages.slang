@@ -244,9 +244,13 @@ static const float k_shadow_soft_reach = 0.5; // the widest edge, metres
 // wide. Points under her (Shadows::giant: across the light, inside her ball's circle) search a
 // second time, on a coarser level, which sees only what casts from far above them (her), and
 // take a filter as wide as that edge, up to k_shadow_soft_most; where that search finds no
-// edge wider than the first could show, the first's answer stands. So nothing changes for
-// what is not under her, nor for a tree's shadow under her but out of her edge. Cost: the
-// second search's 4 taps under her, and the wide filters' taps in her edge.
+// edge wider than the first could show, the first's answer stands, and the wide answer comes
+// in over the next k_shadow_soft_reach of width (no line where one takes over). What casts
+// from nearer than the first search's reach keeps its darkness in the wide answer (`sharp`),
+// but within a coarse texel or two of her outline its own soft edge gives way to hers. Nothing
+// changes for what is not under her. Only the largest giant of a frame has it; the edge is
+// her height's with the sun overhead (narrower than true with the sun low). Cost: the second
+// search's 4 taps under her, and the wide filters' taps in her edge.
 static const float k_shadow_soft_most = 4.0; // metres (gpu: renderer.h k_shadow_soft_most)
 
 // The level casters' distances are read on.
@@ -262,17 +266,16 @@ uint shadow_giant_level(Shadows s, uint count, float reach) {
 
 // The widest edge a point under a giant may take (0: not under one).
 float shadow_giant_reach(Shadows s, float3 world) {
-    if (!(s.giant.w > k_shadow_soft_reach)) {
-        return 0.0;
-    }
     const float2 off = float2(dot(world, s.x), dot(world, s.y)) - s.giant.xy;
-    return dot(off, off) < s.giant.z * s.giant.z ? min(s.giant.w, k_shadow_soft_most) : 0.0;
+    const bool under = s.giant.w > k_shadow_soft_reach && dot(off, off) < s.giant.z * s.giant.z;
+    return under ? min(s.giant.w, k_shadow_soft_most) : 0.0;
 }
 
 // `hard`: the point's own level's filter (`own`); `search`: its lookup on
 // the search level of the same view (coarser than its own). `most`: the
 // widest edge; `least`: an edge no wider than this leaves `hard` as it is
-// (0: none such; a giant's second search, whose `hard` is the first's answer). `ask`: pages of
+// (below 0: none such; above: a giant's second search, whose `hard` is the first's answer, and
+// the soft answer comes in over the next `least` of width). `ask`: pages of
 // the wider filters are asked for (the current view only). Returns the
 // softened light. (One way out and one filter in a loop: this is inlined
 // wherever the sun is looked up.)
@@ -350,7 +353,9 @@ float shadow_soften(Shadows s, ByteAddressBuffer levels, ByteAddressBuffer table
                 // (As far as the wider filters' margin at least: what is
                 // nearer than that they do not see.)
                 const ShadowLevel top = load_shadow_level(levels, s.levels_offset, view.first + upper);
-                reach = max(own.lv.texel_size / s.soft, top.texel_size * (1.0 + 3.0 * tangent)) * s.depth_scale;
+                // (And, in a giant's second search, as far as the first search's widest edge
+                // is cast from: what the first softened stays as dark here.)
+                reach = max(max(own.lv.texel_size, least) / s.soft, top.texel_size * (1.0 + 3.0 * tangent)) * s.depth_scale;
             }
             if (!a.drawn) {
                 continue; // (not drawn yet: the finer answer stands)
@@ -371,6 +376,9 @@ float shadow_soften(Shadows s, ByteAddressBuffer levels, ByteAddressBuffer table
         }
         if (!settled) {
             result = min(sharp, lerp(soft, wider, lower == upper ? 1.0 : between));
+            if (least > 0.0) {
+                result = lerp(hard, result, saturate((width - least) / least));
+            }
         }
     }
     return result;
@@ -515,13 +523,12 @@ float sun_visibility(Shadows s, float3 world, float3 n, float3 l, float pixel_si
                 far_at = shadow_at(s, levels, table, before, search, world, n, tangent, push, 3.0);
             }
             if (far_at.inside && far_at.drawn) {
+                ShadowView use = current;
                 if (previous) {
-                    lit = shadow_soften(s, levels, table, atlas, before, own, far_at, world, n, tangent, lit, false,
-                                        k_shadow_soft_reach, -1.0);
-                } else {
-                    lit = shadow_soften(s, levels, table, atlas, current, own, far_at, world, n, tangent, lit, true,
-                                        k_shadow_soft_reach, -1.0);
+                    use = before;
                 }
+                lit = shadow_soften(s, levels, table, atlas, use, own, far_at, world, n, tangent, lit, !previous,
+                                    k_shadow_soft_reach, -1.0);
             }
         }
         // Under a giant: her edge, from far above (see k_shadow_soft_most).
@@ -537,13 +544,12 @@ float sun_visibility(Shadows s, float3 world, float3 n, float3 l, float pixel_si
                 far_at = shadow_at(s, levels, table, before, high, world, n, tangent, push, 3.0);
             }
             if (far_at.inside && far_at.drawn) {
+                ShadowView use = current;
                 if (previous) {
-                    lit = shadow_soften(s, levels, table, atlas, before, own, far_at, world, n, tangent, lit, false, giant,
-                                        k_shadow_soft_reach);
-                } else {
-                    lit = shadow_soften(s, levels, table, atlas, current, own, far_at, world, n, tangent, lit, true, giant,
-                                        k_shadow_soft_reach);
+                    use = before;
                 }
+                lit = shadow_soften(s, levels, table, atlas, use, own, far_at, world, n, tangent, lit, !previous, giant,
+                                    k_shadow_soft_reach);
             }
         }
     }
