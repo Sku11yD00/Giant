@@ -2005,7 +2005,7 @@ the camera and simulating back as they were.
 ### Climbing and being carried (N4 part 9)
 
 A character told it may climb (`CharacterInput::climb`, on for the player)
-takes hold of what it walks into when a ray from its chest finds a surface
+takes hold of what it walks into when a ray from its chest (or, that finding nothing, from its head: an overhang stops it head first) finds a surface
 too steep to walk, facing it, within a third of a metre, and not a dynamic
 body (a crate is pushed, not climbed). On the wall its step is its own,
 before the walking step: its input turns into the wall's frame (into the
@@ -3504,10 +3504,45 @@ may meet it); only the player is picked up (not
 people, bodies or ragdolls), one hand each; a rig without index and
 little finger joints gets a level slab where its wrist is; kneeling
 (lower and steadier than a deep bow) wants clips.
-Left for later pieces: a striding giant has no body (nothing is pushed by
-her, the player and the camera are not kept out of her: her limbs get
-bodies with climbing on her), and one growing while she only stands (no
-walker) has none of her size either; a giant between a person's width and
+Limbs (part 10; `LimbState`, editor/src/limb_state.h; `set_limbs`,
+`get_limbs`): while simulating, every visible skinned entity with no body
+of its own (`body` none: a walker's, a follower's, the people's) whose
+thickest bone capsule is `from_radius` metres or more as drawn (0.5: from
+about three times a person's size) has a kinematic capsule for each of its
+bone capsules (the ones fitted at import, which bullets meet on a
+character) at least `least_radius` thick (0.1 m), sent each frame, after
+the animation, to where the pose has the bone (`move_kinematic`: one speed
+over the frame's steps, so what stands on it is carried evenly). Their ends
+are drawn out to the joint the bone turns about and to the next bone's
+joint, where the fitted ends stop within a radius and a half of them: a
+fitted capsule stops a radius short of each, which left a groove at every
+knee and ankle and an overhang above it. With that the player is kept out
+of her, climbs her from the ankle up (the characters' climbing takes hold
+of any body that is not dynamic and follows one that moves; it now also
+takes hold of what stops it head first, the underside of a limb), stands
+on her arm or shoulder and is carried as she walks, and stays on as she
+grows; crates are pushed by her feet; rays and bullets meet her (the
+body's user value is her entity). A body's shape cannot change, so one is
+made again when she has grown or shrunk by a twentieth of the size it was
+made at, at most 24 a frame (the rest keep following as they are a frame
+longer: no hitch as she grows), and `most` in all (512), the giants
+nearest the player first (`left_out` counts what got none). The hand a
+giant has out and its fingers get none (the palm stands for them); a
+ragdoll's bones have their own. Cost: nothing on the GPU; a giant's bodies
+are a few dozen kinematic capsules moved a frame (microseconds), none for
+anyone of a person's size; nothing while not simulating. Nothing
+view-dependent (a headset changes nothing). View state: not saved (they
+follow from the scene, the poses and the sizes).
+Left open: the bodies are capsules, not her skin (a hand's width off at
+her waist, round where she is flat), and trail the drawn pose by a step;
+a giant with a body of its own (`fixed`, `dynamic`) keeps that and gets no
+limbs; a limb swung fast through the player pushes them out by the
+physics' own recovery (no blow, no damage); the camera is not kept out of
+her; nothing grips: the player holds on only by climbing input, and slides
+off a shoulder that tips; walkers and people are not bodies, so her limbs
+pass through them (footfalls are what her steps do).
+Left for later pieces: one growing while she only stands (no
+walker) has no walker of her size; a giant between a person's width and
 striding paths by a person's map (she can be sent where she does not fit,
 and fails as stuck); striding takes no account of water, of slopes too
 steep, of bodies that move or of walkers that are characters, walks

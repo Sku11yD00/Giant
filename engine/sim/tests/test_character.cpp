@@ -499,6 +499,28 @@ GIANT_TEST("character: carried by a moving body (a hand), released falls; the bo
     GIANT_CHECK(s.on_ground && std::fabs(s.position.y) < 0.05);
 }
 
+GIANT_TEST("character: takes hold of what leans out over it and stops it head first") {
+    JobSystem jobs(2);
+    PhysicsWorld physics(jobs);
+    physics.add(ground());
+    // A ball 8 m across resting low (its middle 2.5 m up): its underside leans out over one who walks at it.
+    BodyDesc ball;
+    ball.parts.push_back({SphereShape{4.0f}, {}, {}});
+    ball.position = {0.0, 2.5, 0.0};
+    physics.add(ball);
+    CharacterDesc desc;
+    desc.position = {0.0, 0.0, -8.0};
+    const CharacterId climber = physics.add_character(desc);
+    run(physics, 0.3);
+    CharacterInput in;
+    in.velocity = {0.0f, 0.0f, 2.0f};
+    in.climb = true;
+    physics.set_character_input(climber, in);
+    run(physics, 5.0);
+    const CharacterState s = state(physics, climber);
+    GIANT_CHECK(s.climbing && s.position.y > 1.5);
+}
+
 GIANT_TEST("character: a kinematic body sent somewhere is there after the frame's steps and stands, however many they are") {
     JobSystem jobs(2);
     PhysicsWorld physics(jobs);

@@ -258,3 +258,33 @@ GIANT_TEST("limbs: the player is kept out of her leg, climbs it, stands on her a
     // (Past her knee, 12.5 m up, onto her thigh: no groove between the two to fall into.)
     GIANT_CHECK(p.climbing && f.limbs.owner(p.wall) == id && p.position.y > 13.0);
 }
+
+GIANT_TEST("limbs: the player standing on her or climbing her stays on as she grows") {
+    Fixture f;
+    const world::EntityId id = f.figure();
+    f.simulate();
+    GIANT_CHECK(f.growth.grow(f.state.scene, id, 25.0f, 0.0).empty());
+    f.frames(0.3);
+    f.start_play({60.0, 1.7, 0.0});
+    // Standing on her arm, 12 m out from her middle; she grows to twice her size in four seconds.
+    GIANT_CHECK(f.play.put_at({12.0, 37.5, 0.0}));
+    f.frames(1.0);
+    GIANT_CHECK(f.growth.grow(f.state.scene, id, 50.0f, 4.0).empty());
+    f.frames(5.0);
+    sim::CharacterState p = f.player();
+    GIANT_CHECK(p.on_ground && f.limbs.owner(p.ground) == id && p.position.y > 70.0);
+    // Climbing her calf from behind as she grows back.
+    GIANT_CHECK(f.play.put_at({-5.0, 0.0, -20.0}));
+    PlayerInput walk;
+    walk.forward = 1.0f;
+    f.play.look(180.0f, 0.0f);
+    f.play.set_input(walk);
+    f.frames(6.0);
+    p = f.player();
+    GIANT_CHECK(p.climbing && f.limbs.owner(p.wall) == id);
+    const double low = p.position.y;
+    GIANT_CHECK(f.growth.grow(f.state.scene, id, 80.0f, 4.0).empty());
+    f.frames(5.0);
+    p = f.player();
+    GIANT_CHECK(p.climbing && f.limbs.owner(p.wall) == id && p.position.y > low + 5.0);
+}

@@ -1188,7 +1188,10 @@ struct PhysicsWorld::Impl {
             // (A jump asked for is a jump, not a push off a wall just met.)
             if (!c.input.climb || c.climb_wait > 0.0f || c.jump_wait > 0.0f || want.LengthSq() < 0.25f) return false;
             const JPH::Vec3 dir = want.Normalized();
-            const std::optional<Hit> wall = look(chest, dir, r + 0.35f);
+            // (Or its head, where what it walks into leans out over it and stops it there first:
+            // the underside of a giant's limb.)
+            std::optional<Hit> wall = look(chest, dir, r + 0.35f);
+            if (!wall) wall = look(feet + up * std::max(h - r, 0.5f * h), dir, r + 0.35f);
             if (!wall || wall->dynamic) return false; // (a crate walked into is pushed)
             JPH::Vec3 flat(wall->normal.x, 0.0f, wall->normal.z);
             if (std::fabs(wall->normal.y) >= steep || flat.LengthSq() < 1e-4f) return false;
