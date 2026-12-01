@@ -157,11 +157,12 @@ void VoxelLight::plan(const VoxelScene& scene, u32 budget, std::span<const Voxel
                 m_stats.again += static_cast<u32>(m_jobs.size() - before);
             }
         };
-        // The coarse ones a quarter of it (one at least: they are few, and looked for again every few
-        // frames while a box lasts, so more would leave the finer ones, what is seen near her, nothing),
-        // the finer ones the rest, and either what the other leaves.
+        // The coarse ones a quarter of it (they are few, and looked for again every few frames while a
+        // box lasts, so more would leave the finer ones, what is seen near her, nothing): one at
+        // least, and of room for one every other frame. The finer ones the rest, and either what the
+        // other leaves.
         const usize room = upto > m_jobs.size() ? upto - m_jobs.size() : 0;
-        take(m_soon_first, std::max<usize>(room / 4, 1));
+        take(m_soon_first, room >= 2 ? std::max<usize>(room / 4, 1) : (m_frame & 1u));
         take(m_soon, room);
         take(m_soon_first, room);
     }

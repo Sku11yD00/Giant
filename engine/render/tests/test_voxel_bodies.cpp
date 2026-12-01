@@ -307,4 +307,21 @@ GIANT_TEST("voxel bodies: a giant's limbs share a few boxes, and a crowd on the 
             GIANT_CHECK(hers(bodies) == standing && now == wide);
         }
     }
+    // A herd of giants in every place: people still get half of them (the oldest of the giants' make way),
+    // but not those of the frame itself.
+    VoxelBodies bodies;
+    std::vector<Occluder> herd;
+    for (int i = 0; i < 40; ++i) herd.push_back(capsule({i * 1000.0, 5.0, 5000.0}, {i * 1000.0, 45.0, 5000.0}, 5.0f));
+    bodies.track(herd, sun);
+    GIANT_CHECK(hers(bodies) == k_voxel_body_changes);
+    std::vector<Occluder> all = herd;
+    all.insert(all.end(), crowd.begin(), crowd.end());
+    bodies.track(all, sun); // (the herd stands: its boxes are a frame old)
+    GIANT_CHECK(bodies.changes().size() == k_voxel_body_changes && hers(bodies) == k_voxel_body_changes / 2);
+    for (Occluder& o : all) {
+        o.a.x += 30.0;
+        o.b.x += 30.0;
+    }
+    bodies.track(all, sun); // (all move: the giants take the people's, and each other's from before)
+    GIANT_CHECK(hers(bodies) == k_voxel_body_changes);
 }

@@ -3244,8 +3244,9 @@ cells that grow with her limbs) hold more fine bricks than their share of
 the budget lights, so near her the shade past 4 radii, the bounce off her
 and the ground her shadow darkens follow at the round's pace (a full pool
 of 32,768 bricks at 256 a frame: two to three seconds at 60 frames a
-second) while the coarse bricks a far view shades with (from 32 of her
-limb's radii off) are lit again every dozen frames or so. A character
+second) while the coarse bricks a far view shades with (from 32 to 64 of
+her limb's radii off) are lit again ahead of it, 16 a frame of the
+default budget. A character
 changing scale grows nothing again: the hair is resized as it hangs.
 
 Live growth (giant-scale characters, part 5; editor/src/growth_state.h,
@@ -7890,7 +7891,11 @@ as standing still.
   shadow (8 m down-sun and 6 times its size; the far end of a long
   evening shadow is the round's), one box a cell, kept for 90
   frames after the last change (32 boxes at most; past that the oldest
-  makes way, a smaller body's before a larger one's). A cell is 32 m
+  makes way: the smallest body's if smaller than the new one's, else
+  the oldest of its own size, else, while larger bodies hold more than
+  half the places, the oldest of theirs; boxes of the frame itself are
+  not taken by their like, so a change may be left to the round). A
+  cell is 32 m
   for a person and doubles until twice the body's length fits (128 m
   for a limb 50 m long with its ends), so a giant's limbs of a size
   share a few boxes and not one each (giant-scale characters, part 12).
@@ -7903,9 +7908,12 @@ as standing still.
   all of a person's) have a quarter of that to themselves and the finer
   ones the rest, either taking what the other leaves: a giant's box
   holds more fine bricks than the share lights, and the coarse ones are
-  few and all she is shaded with from 32 radii off and more (256 m for
-  a limb 10 m thick). Nearer than that her changes are the finer
-  bricks', three quarters of what they had. A limb over 512 m in radius
+  few and all she is shaded with from 32 to 64 radii off and more (by
+  the level: 256 m for a limb 10 m thick). Nearer than that her changes
+  are the finer bricks', three quarters of what they had; people's
+  bricks in her box share the coarse quarter. Of a share of one brick
+  the two take turns. The two queues are deques that allocate as boxes
+  fill them (an older gap, now two of them). A limb over 512 m in radius
   has no level coarse for it. Not measured on a GPU: the split is by
   count. A walking character's
   shade and tint so follow within a handful of frames near it where the

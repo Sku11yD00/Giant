@@ -79,8 +79,8 @@ void VoxelBodies::changed(const Anchor& at, const DVec3& from_sun) {
     change.voxel = radius / static_cast<double>(k_voxel_body_least);
     change.first = change.voxel * k_voxel_body_first;
     change.until = m_track + k_voxel_body_change_frames;
-    // Its cell's box from before grows; else a new one, or (full) in place of the one soonest gone
-    // (whose bricks are the round's again).
+    // Its cell's box from before grows; else a new one, or (full) in place of another (below),
+    // whose bricks are the round's again.
     for (VoxelBodyChange& into : m_changes) {
         if (into.cell != change.cell || into.size != change.size) continue;
         into.lo = DVec3{std::min(into.lo.x, change.lo.x), std::min(into.lo.y, change.lo.y), std::min(into.lo.z, change.lo.z)};
@@ -94,13 +94,27 @@ void VoxelBodies::changed(const Anchor& at, const DVec3& from_sun) {
         m_changes.push_back(change);
         return;
     }
-    // (A smaller body's before a larger one's, whatever their age: a crowd on the move does not take a
-    // giant's, which last a second and a half at most; among those of a size, the oldest.)
-    VoxelBodyChange& least = *std::min_element(m_changes.begin(), m_changes.end(), [](const VoxelBodyChange& x, const VoxelBodyChange& y) {
-        return x.size != y.size ? x.size < y.size : x.until < y.until;
-    });
-    // (None smaller and all this frame's: the rest is the round's.)
-    if (least.size < change.size || (least.size == change.size && least.until < change.until)) least = change;
+    // In place of the smallest body's box, if smaller than this one's (the oldest of them); else of
+    // the oldest of its own size from an earlier frame; else, while larger bodies hold more than half
+    // the places, of the oldest of theirs from an earlier frame (a crowd on the move does not take a
+    // giant's few boxes in the frames between her steps; a herd of giants does not keep everyone
+    // else out). None of those: this one is the round's.
+    VoxelBodyChange* smaller = nullptr;
+    VoxelBodyChange* same = nullptr;
+    VoxelBodyChange* larger = nullptr;
+    u32 larger_ones = 0;
+    for (VoxelBodyChange& held : m_changes) {
+        if (held.size < change.size) {
+            if (!smaller || held.size < smaller->size || (held.size == smaller->size && held.until < smaller->until)) smaller = &held;
+        } else if (held.size == change.size) {
+            if (held.until < change.until && (!same || held.until < same->until)) same = &held;
+        } else {
+            ++larger_ones;
+            if (held.until < change.until && (!larger || held.until < larger->until)) larger = &held;
+        }
+    }
+    if (larger_ones <= k_voxel_body_changes / 2) larger = nullptr;
+    if (VoxelBodyChange* out = smaller ? smaller : same ? same : larger) *out = change;
 }
 
 void VoxelBodies::track(std::span<const Occluder> occluders, const Vec3& sun) {

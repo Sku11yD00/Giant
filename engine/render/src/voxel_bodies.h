@@ -28,10 +28,10 @@
 // thicker than a metre: a giant), grew or shrank by a quarter, came or went gives a box (what it
 // reaches and the nearer part of its shadow, where it was and is; one box
 // a cell: 32 m for a person, twice that until twice the body's length
-// fits, so a giant's limbs share a few boxes and her stride does not take
-// the places of everyone else's; a smaller body's box makes way before a
-// larger one's) whose bricks are lit again ahead of the round for a second
-// and a half, those with voxels from half her radius with a part of that
+// fits, so a giant's limbs of a size share a few boxes; with every place
+// taken a smaller body's box makes way before a larger one's, and larger
+// ones keep half the places against smaller bodies) whose bricks are lit
+// again ahead of the round for 90 frames, those with voxels from half her radius with a part of that
 // share to themselves (VoxelBodyChange::first: few, and what she is
 // shaded with from afar). Bodies standing still, breathing, give none.
 #pragma once

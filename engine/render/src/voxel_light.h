@@ -87,7 +87,7 @@ private:
     std::vector<gpu::LightJob> m_jobs;
     std::deque<u32> m_urgent;  // pool indices to light before the round
     std::deque<u32> m_soon_first; // pool indices to light after those, before the round (bodies changed there): the bricks coarse for a box they are in
-    std::deque<u32> m_soon;       // ...then its finer ones
+    std::deque<u32> m_soon;       // ...and the finer ones of a box
     std::vector<u8> m_queued;  // per pool index: 1 in m_urgent, 2 in m_soon or m_soon_first
     u32 m_scan = 0;            // the next pool index looked at for m_soon
     std::vector<u32> m_stamp;  // per pool index: the plan() that last lit it
