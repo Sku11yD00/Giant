@@ -344,9 +344,10 @@ audio::RayCast AudioState::ray_cast(const world::Scene& scene, const PhysicsStat
         audio::RayHit best;
         if (physics != nullptr) {
             // Characters are let through: the listener stands in the player's capsule, a shot is made in it.
+            // (And a giant's limbs: her voice and her footfalls start inside them.)
             const sim::PhysicsWorld& w = physics->world();
             sim::PhysicsWorld::RayFilter filter;
-            filter.accept = [&w](sim::BodyId id, u64) { return !w.is_character_body(id); };
+            filter.accept = [&w, physics](sim::BodyId id, u64) { return !w.is_character_body(id) && physics->stand_in(id) == 0; };
             const auto hit = w.raycast(from, dir, std::min(max_distance, reach), filter);
             if (hit) {
                 best.hit = true;

@@ -137,6 +137,13 @@ GIANT_TEST("limbs: a giant with no body of its own gets a body for each bone thi
     const auto head = f.under(0.0, 0.0, 100.0);
     GIANT_CHECK(head && head->point.y > 38.0 && head->point.y < 48.0);
     GIANT_CHECK(head && f.physics.world().user(head->body) == id && f.limbs.owner(head->body) == id);
+    // The raycast command names her, and a bullet would meet flesh.
+    ai::CommandResult shot = f.run("raycast", {{"origin", {0.0, 100.0, 0.0}}, {"direction", {0.0, -1.0, 0.0}}});
+    GIANT_CHECK(shot.ok && shot.value["entity"] == id);
+    GIANT_CHECK(head && f.physics.entity_of(head->body) == id && f.physics.surface_of(*head) == world::Surface::flesh);
+    // A crate beside where she will be put is not struck as she is put there (no sweep across).
+    const world::EntityId crate = f.run("create_entity", {{"shape", "cube"}, {"position", {15.0, 0.5, 20.0}}, {"body", "dynamic"}}).value["id"];
+    f.frames(0.5);
     // Moved: her bodies are where she is a frame later.
     GIANT_CHECK(f.run("set_entity", {{"id", id}, {"position", {30.0, 0.0, 0.0}}}).ok);
     f.frames(0.1);
@@ -144,6 +151,11 @@ GIANT_TEST("limbs: a giant with no body of its own gets a body for each bone thi
     GIANT_CHECK(moved && moved->point.y > 38.0 && f.limbs.owner(moved->body) == id);
     const auto left = f.under(0.0, 0.0, 100.0);
     GIANT_CHECK(left && left->point.y < 1.0);
+    {
+        const auto at = f.physics.poses().find(crate);
+        GIANT_CHECK(at != f.physics.poses().end() && std::fabs(at->second.position.x - 15.0) < 0.05 &&
+                    std::fabs(at->second.position.z - 20.0) < 0.05);
+    }
     // The command reports and turns them off and on.
     ai::CommandResult r = f.run("get_limbs", {{"id", id}});
     GIANT_CHECK(r.ok && r.value["bodies"] == st.bodies && r.value["entity"]["bodies"] == st.bodies && r.value["on"] == true);
@@ -151,10 +163,22 @@ GIANT_TEST("limbs: a giant with no body of its own gets a body for each bone thi
     GIANT_CHECK(r.ok && r.value["on"] == false);
     f.frame();
     GIANT_CHECK(f.limbs.stats().bodies == 0 && f.under(30.0, 0.0, 100.0)->point.y < 1.0);
-    GIANT_CHECK(f.run("set_limbs", {{"on", true}, {"most", 5}}).ok);
+    GIANT_CHECK(f.run("set_limbs", {{"on", true}}).ok);
     f.frames(0.2);
-    GIANT_CHECK(f.limbs.stats().bodies == 5 && f.limbs.stats().left_out == st.bodies - 5);
-    GIANT_CHECK(f.run("set_limbs", {{"most", 512}, {"least_radius", 2.0}}).ok);
+    GIANT_CHECK(f.limbs.stats().bodies == st.bodies);
+    // `most` lowered while they are there: the rest go.
+    GIANT_CHECK(f.run("set_limbs", {{"most", 5}}).ok);
+    f.frame();
+    GIANT_CHECK(f.limbs.stats().bodies == 5 && f.limbs.stats().left_out == st.bodies - 5 && f.physics.world().size() == 1 + 1 + 5);
+    // The focus far from her (nobody plays: the camera): none; near again: all.
+    GIANT_CHECK(f.run("set_limbs", {{"most", 512}, {"within", 50.0}}).ok);
+    f.state.camera.position = {30.0, 10.0, 400.0};
+    f.frame();
+    GIANT_CHECK(f.limbs.stats().bodies == 0 && f.limbs.stats().too_far == 1);
+    f.state.camera.position = {30.0, 10.0, 60.0};
+    f.frames(0.2);
+    GIANT_CHECK(f.limbs.stats().bodies == st.bodies && f.limbs.stats().too_far == 0);
+    GIANT_CHECK(f.run("set_limbs", {{"within", 150.0}, {"least_radius", 2.0}}).ok);
     f.frames(0.2);
     GIANT_CHECK(f.limbs.stats().bodies > 0 && f.limbs.stats().bodies < st.bodies); // (only the thick ones)
     GIANT_CHECK(f.run("set_limbs", {{"least_radius", 0.1}}).ok);
@@ -206,10 +230,13 @@ GIANT_TEST("limbs: bodies are made again as she grows, a few a frame, and the ha
     GIANT_CHECK(last > made && f.limbs.stats().waiting == 0);
     const double after = f.under(0.0, 0.0, 200.0)->point.y;
     GIANT_CHECK(after > before * 1.8 && after < before * 2.2);
-    // A hand out: that hand and its fingers have no bodies (its palm stands for them).
-    GIANT_CHECK(f.run("offer_hand", {{"id", id}, {"to", {-8.0, 0.0, 18.0}}, {"seconds", 0.3}}).ok);
-    f.frames(0.6);
-    GIANT_CHECK(f.limbs.stats().bodies == all - 3);
+    // A hand out: once its palm is solid that hand and its fingers have no bodies (the palm stands
+    // for them); while it is still on its way down they have.
+    GIANT_CHECK(f.run("offer_hand", {{"id", id}, {"to", {-8.0, 0.0, 18.0}}, {"seconds", 1.0}}).ok);
+    f.frames(0.5);
+    GIANT_CHECK(f.hands.find(id) != nullptr && !f.hands.find(id)->palm_made && f.limbs.stats().bodies == all);
+    f.frames(1.0);
+    GIANT_CHECK(f.hands.find(id)->palm_made && f.limbs.stats().bodies == all - 3);
     GIANT_CHECK(f.run("withdraw_hand", {{"id", id}}).ok);
     f.frames(1.0);
     GIANT_CHECK(f.limbs.stats().bodies == all);
@@ -287,4 +314,41 @@ GIANT_TEST("limbs: the player standing on her or climbing her stays on as she gr
     f.frames(5.0);
     p = f.player();
     GIANT_CHECK(p.climbing && f.limbs.owner(p.wall) == id && p.position.y > low + 5.0);
+}
+
+GIANT_TEST("limbs: a crowd of people costs no bodies and is not looked at again; a hanging limb that sways is not spun") {
+    Fixture f;
+    for (int i = 0; i < 40; ++i) f.figure(3.0 * i, 20.0);
+    f.simulate();
+    f.frames(0.2);
+    GIANT_CHECK(f.limbs.stats().giants == 0 && f.limbs.stats().bodies == 0 && f.physics.world().size() == 1);
+    // One of them grown, and climbed on as she plays a clip (her whole body rises and sinks with it).
+    const world::EntityId id = f.figure(0.0, 0.0);
+    GIANT_CHECK(f.run("set_animation", {{"id", id}, {"clip", "idle"}}).ok);
+    f.frames(0.1);
+    GIANT_CHECK(f.growth.grow(f.state.scene, id, 25.0f, 0.0).empty());
+    f.frames(0.3);
+    GIANT_CHECK(f.limbs.stats().giants == 1);
+    f.start_play({60.0, 1.7, 0.0});
+    GIANT_CHECK(f.play.put_at({-2.5, 0.0, -12.0}));
+    PlayerInput walk;
+    walk.forward = 1.0f;
+    f.play.look(180.0f, 0.0f);
+    f.play.set_input(walk);
+    f.frames(4.0);
+    GIANT_CHECK(f.player().climbing);
+    // Holding still on her shin: no faster than her clip moves it, never thrown aside.
+    f.play.set_input({});
+    double fastest = 0.0;
+    for (int i = 0; i < 240; ++i) {
+        f.frame();
+        const sim::CharacterState p = f.player();
+        fastest = std::max(fastest, static_cast<double>(length(p.velocity)));
+        GIANT_CHECK(std::fabs(p.position.x + 2.5) < 1.0);
+    }
+    GIANT_CHECK(f.player().climbing && fastest < 20.0);
+    // She falls (a pose held from outside, as a ragdoll's is): her limbs are her bones' business now.
+    GIANT_CHECK(f.animation.hold_pose(f.state.scene, f.meshes, id).empty());
+    f.frame();
+    GIANT_CHECK(f.limbs.stats().bodies == 0 && f.limbs.bodies_of(id) == 0);
 }

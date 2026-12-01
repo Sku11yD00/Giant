@@ -17,9 +17,17 @@
 // A body's shape cannot change, so one is made again when its giant has
 // grown or shrunk by k_limb_change of the size it was made at; at most
 // k_limbs_a_frame are made a frame (the rest keep what they have a frame
-// longer: no hitch when she grows), and `most` in all, the giants nearest
-// `focus` (the player, or the camera) first. The hand a giant has out
-// (HandState) and its fingers get none: its palm stands for them.
+// longer: no hitch when she grows; bodies she has none of yet come before
+// ones to be made again), and `most` in all, the giants nearest `focus`
+// (the player, or the camera) first; one further from it than `within`
+// metres and 20 of her thickest radii has none (nobody is there to meet
+// them, and a far giant is posed only a few times a second). A limb sent
+// further in a frame than it could have moved (she was put elsewhere, her
+// pose snapped) is put there at once, with no speed, not swept through what
+// lies between. While a giant's palm is solid (HandState) that hand and its
+// fingers get none: the palm stands for them. Each body is named as hers to
+// the physics state (PhysicsState::set_stand_in): rays, the player's ground
+// and bullets say her entity, and flesh.
 //
 // View state: nothing here is saved (the bodies follow from the scene, the
 // poses and the sizes).
@@ -43,6 +51,7 @@ class WalkerState;
 
 inline constexpr float k_limb_change = 0.05f;
 inline constexpr u32 k_limbs_a_frame = 24;
+inline constexpr u32 k_limbs_again_a_frame = 16; // of them, made again at a new size at most
 
 class LimbState {
 public:
@@ -51,6 +60,7 @@ public:
         float from_radius = 0.5f;   // metres: a giant from this thick (its thickest capsule, as drawn)
         float least_radius = 0.1f;  // metres: thinner capsules of hers get no body
         u32 most = 512;             // bodies in all
+        float within = 150.0f;      // metres from the focus (and 20 of her thickest radii) a giant has them
         bool operator==(const Settings&) const = default;
     };
     struct Around {
@@ -66,13 +76,14 @@ public:
     struct Stats {
         u32 giants = 0;   // with limb bodies now
         u32 bodies = 0;   // limb bodies now
-        u32 left_out = 0; // capsules thick enough that got none (`most` reached)
+        u32 left_out = 0; // capsules thick enough that got none (`most` reached, or the physics full)
+        u32 too_far = 0;  // giants with none for being far from the focus
         u32 waiting = 0;  // to be made or made again in a later frame
         u64 made = 0;     // bodies made, ever
     };
 
     const Settings& settings() const { return m_settings; }
-    // Cleaned: radii to 0.01 m at least, `most` to 4096.
+    // Cleaned: radii to 0.01 m at least, `most` to 1024, `within` to 0 at least.
     void set_settings(const Settings& settings);
     // After the animation's update (the poses of this frame): bodies made, moved and removed.
     void update(const Around& around);
@@ -88,6 +99,9 @@ private:
     struct Limb {
         sim::BodyId body = sim::k_no_body;
         float made_scale = 0.0f; // the giant's scale as its shape was made
+        Vec3 way{0.0f, 1.0f, 0.0f}; // as last sent: along the bone, and the turn that lays +y there
+        Quat turn{};                // (kept from frame to frame: turned on by the least turn, never spun)
+        DVec3 at{};
         Vec3 a{};                // its ends in its joint's space: the bone capsule's, drawn out to the joints
         Vec3 b{};
     };
@@ -96,12 +110,24 @@ private:
         float thickest = 0.0f;   // of its capsules, model units (at rest)
         std::vector<Limb> limbs; // by capsule
         bool seen = false;
+        DVec3 drawn{};           // where she is drawn (this frame)
     };
-    void drop(sim::PhysicsWorld& world, Giant& giant);
+    void drop(PhysicsState& physics, Giant& her);
+    void forget(PhysicsState& physics, Limb& limb, bool remove);
 
     Settings m_settings;
     std::unordered_map<world::EntityId, Giant> m_giants;
     std::unordered_map<u32, world::EntityId> m_owner; // by body id
+    // A file's thickest capsule at rest, model units (worked out once a file).
+    struct Thickest {
+        std::weak_ptr<const MeshLibrary::Skinned> of;
+        float radius = 0.0f;
+    };
+    std::unordered_map<const MeshLibrary::Skinned*, Thickest> m_thickest;
+    u64 m_clears = 0;           // the physics world's, as the bodies were made
+    u64 m_seen_animation = ~u64{0}; // with no giants: nothing is looked at until one of these moves on
+    u64 m_seen_growth = ~u64{0};
+    bool m_seen_settings = false;
     std::vector<std::pair<double, world::EntityId>> m_order; // scratch
     Stats m_stats;
     u64 m_scene = 0;

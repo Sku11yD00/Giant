@@ -223,9 +223,22 @@ public:
     u64 water_entries() const { return m_water_entries; }
     float blow_per_joule = 0.1f; // N s of wear each joule a bullet leaves in a kit piece
 
+    // Bodies others make that stand for an entity's flesh (a giant's limbs, LimbState): named as
+    // hers by entity_of and to bullets (surface flesh), and let through by what listens and looks
+    // (sound and sight are not stopped by her own body round where they start). Whoever names one
+    // takes the name back before or as the body goes.
+    void set_stand_in(sim::BodyId body, world::EntityId entity) { m_stand_ins[body] = entity; }
+    void clear_stand_in(sim::BodyId body) { m_stand_ins.erase(body); }
+    world::EntityId stand_in(sim::BodyId body) const {
+        if (m_stand_ins.empty()) return 0;
+        const auto it = m_stand_ins.find(body);
+        return it != m_stand_ins.end() ? it->second : 0;
+    }
+
     // The scene's entity a body is of (0: none, the ground, the player): its
-    // own body's, a walker's character's, a ragdoll's bone's.
+    // own body's, a walker's character's, a ragdoll's bone's, or the one it stands in for.
     world::EntityId entity_of(sim::BodyId body) const {
+        if (const world::EntityId stands_for = stand_in(body); stands_for != 0) return stands_for;
         if (m_physics.is_character_body(body) || m_physics.ragdoll_bone(body)) {
             return static_cast<world::EntityId>(m_physics.user(body));
         }
@@ -265,6 +278,7 @@ private:
     bool m_restore_ground = false;
     u32 m_as_saved = 0; // GroundAsSaved alive
     sim::PhysicsWorld m_physics;
+    std::unordered_map<sim::BodyId, world::EntityId> m_stand_ins; // (set_stand_in)
     u64 m_runs = 0;
     sim::ScenePhysics m_bodies;
     sim::Forest m_forest; // after the world: its trunks go first

@@ -503,10 +503,11 @@ GIANT_TEST("character: takes hold of what leans out over it and stops it head fi
     JobSystem jobs(2);
     PhysicsWorld physics(jobs);
     physics.add(ground());
-    // A ball 8 m across resting low (its middle 2.5 m up): its underside leans out over one who walks at it.
+    // A ball 7 m across, its middle 3.1 m up: its underside leans out over one who walks at it, who is
+    // stopped head first 0.72 m short of it at chest height (further than the chest reaches to take hold).
     BodyDesc ball;
-    ball.parts.push_back({SphereShape{4.0f}, {}, {}});
-    ball.position = {0.0, 2.5, 0.0};
+    ball.parts.push_back({SphereShape{3.5f}, {}, {}});
+    ball.position = {0.0, 3.1, 0.0};
     physics.add(ball);
     CharacterDesc desc;
     desc.position = {0.0, 0.0, -8.0};
@@ -516,9 +517,9 @@ GIANT_TEST("character: takes hold of what leans out over it and stops it head fi
     in.velocity = {0.0f, 0.0f, 2.0f};
     in.climb = true;
     physics.set_character_input(climber, in);
-    run(physics, 5.0);
+    run(physics, 3.5);
     const CharacterState s = state(physics, climber);
-    GIANT_CHECK(s.climbing && s.position.y > 1.5);
+    GIANT_CHECK(s.climbing && s.position.y > 1.0); // (up and out round its underside)
 }
 
 GIANT_TEST("character: a kinematic body sent somewhere is there after the frame's steps and stands, however many they are") {

@@ -532,7 +532,11 @@ std::string HandState::put_down(const Around& around, world::EntityId id, const 
         sim::PhysicsWorld::RayFilter filter;
         const sim::PhysicsWorld& world = around.physics.world();
         const sim::BodyId palm = h.palm;
-        filter.accept = [palm, &world](sim::BodyId body, u64) { return body != palm && !world.is_character_body(body); };
+        const PhysicsState* physics = &around.physics;
+        // (Not its palm, a character, or a giant's limb: its own knee is not ground to put them on.)
+        filter.accept = [palm, &world, physics](sim::BodyId body, u64) {
+            return body != palm && !world.is_character_body(body) && physics->stand_in(body) == 0;
+        };
         const DVec3 from{probe.to.x, probe.to.y + up, probe.to.z};
         if (const auto hit = world.raycast(from, {0.0f, -1.0f, 0.0f}, 2.0 * up, filter)) probe.to.y = hit->point.y;
         left = anim::reach_left(*h.skeleton, h.joints, h.rest, ground_goal(probe, root));

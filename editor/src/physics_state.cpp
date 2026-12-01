@@ -31,6 +31,11 @@ PhysicsState::PhysicsState()
 
 sim::Ballistics::Target PhysicsState::target_of(const sim::RayHit& hit) const {
     sim::Ballistics::Target out;
+    if (const world::EntityId stands_for = stand_in(hit.body); stands_for != 0) {
+        out.owner = stands_for; // a giant's limb
+        out.surface = world::Surface::flesh;
+        return out;
+    }
     const sim::ScenePhysics::Owner owner = m_bodies.owner_of(hit.body, hit.part);
     if (owner.entity != 0) {
         out.owner = owner.entity;
