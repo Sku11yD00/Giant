@@ -170,6 +170,10 @@ public:
         double gather_ms = 0.0;        // the last save's gathering on the frame
     };
     const Status& status() const { return m_status; }
+    // True while a load still holds `entity`'s walker or ragdoll to put back (it is not to be sent walking meanwhile).
+    bool holds(world::EntityId entity) const {
+        return m_walkers_waiting.count(entity) != 0 || m_ragdolls_waiting.count(entity) != 0;
+    }
 
 private:
     struct Pending;

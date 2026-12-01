@@ -67,6 +67,7 @@ public:
         NavState::SearchId next_search = 0; // head_for: the way to `next_target`, looked for as it walks on
         DVec3 next_target{};
         u32 missed = 0; // head_for: ways not found (it kept the one it had)
+        bool seeking() const { return phase == Phase::searching || next_search != 0; } // a way is being looked for
         nav::PathFollower follow;
         nav::FollowSettings settings;
         DVec3 target{};
@@ -135,9 +136,12 @@ public:
                         const Vec3* moving = nullptr);
     // Sends one walking somewhere else without stopping it (what follows something that moves):
     // one walking keeps to the way it has until the new one is found (striding: straight there
-    // at once), and keeps it if none is; one not walking is sent as walk_to sends it. Empty:
-    // done; else why not.
+    // at once), and keeps it if none is (`missed` counts those); one still looking for its way,
+    // or not walking, is sent as walk_to sends it. How far it has got is kept, so one held up
+    // is still found stuck. Empty: done; else why not.
     std::string head_for(const world::Scene& scene, world::EntityId id, const DVec3& to, float speed);
+    // Stops one where it is, at once and with no way looked for (arrived there). False: no walker.
+    bool halt(world::EntityId id);
     // Turns one standing (arrived or failed) to face `yaw` (radians about +y). False: not
     // standing, or no walker.
     bool face(world::EntityId id, float yaw);

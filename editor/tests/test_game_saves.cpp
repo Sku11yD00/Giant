@@ -969,6 +969,7 @@ GIANT_TEST("game saves: who followed whom follows again after loading") {
         how.speed = 2.0f;
         how.run_speed = 6.0f;
         how.run_from = 4.0f;
+        how.back_off = false;
         GIANT_CHECK(followers.follow(scene, physics, a, 0, how).empty() && followers.follow(scene, physics, b, a, {}).empty());
         ai::CommandResult r = run("save_game", {{"slot", "led"}, {"wait", true}});
         GIANT_CHECK(r.ok && r.value["followers"] == 2);
@@ -982,7 +983,7 @@ GIANT_TEST("game saves: who followed whom follows again after loading") {
         const FollowerState::Follower* fa = followers.find(a);
         const FollowerState::Follower* fb = followers.find(b);
         GIANT_CHECK(fa != nullptr && fa->leader == 0 && fa->settings.distance == 2.5f && fa->settings.speed == 2.0f &&
-                    fa->settings.run_speed == 6.0f && fa->settings.run_from == 4.0f);
+                    fa->settings.run_speed == 6.0f && fa->settings.run_from == 4.0f && !fa->settings.back_off);
         GIANT_CHECK(fb != nullptr && fb->leader == a && fb->settings.distance == 1.0f);
         // Loaded over a game in which another followed: only the save's.
         GIANT_CHECK(followers.follow(scene, physics, c, 0, {}).empty());

@@ -2,6 +2,7 @@
 // at whatever size they are (follower_state.h). View state, not undoable.
 #include "editor_commands.h"
 #include "follower_state.h"
+#include "game_saves.h"
 #include "physics_state.h"
 #include "play_state.h"
 #include "ragdoll_state.h"
@@ -33,6 +34,7 @@ Json follower_json(const FollowerState::Follower& f) {
                 {"speed", f.settings.speed},
                 {"run_speed", f.settings.run_speed},
                 {"run_from", f.settings.run_from},
+                {"back_off", f.settings.back_off},
                 {"state", FollowerState::to_string(f.state)},
                 {"running", f.running},
                 {"apart", f.apart},
@@ -48,8 +50,8 @@ Json followers_json(const FollowerState& followers) {
     return {{"followers", std::move(list)},
             {"max", FollowerState::k_max_followers},
             {"plans", followers.plans()},
-            {"plans_per_frame", followers.plans_per_frame},
-            {"replan_seconds", followers.replan_seconds}};
+            {"plans_per_second", FollowerState::k_plans_per_second},
+            {"replan_seconds", FollowerState::k_replan_seconds}};
 }
 
 // Who the player is now (none: nobody plays).
@@ -66,7 +68,9 @@ bool player_of(const EditorState& state, FollowerState::Leader& out) {
 
 void connect_followers(EditorState& state) {
     if (state.physics == nullptr || state.walkers == nullptr || state.followers == nullptr) return;
+    // (A ragdoll, or one a loading game has still to put back where it was, is not sent walking.)
     state.followers->busy = [&state](world::EntityId id) {
+        if (state.saves != nullptr && state.saves->holds(id)) return true;
         return state.ragdolls != nullptr && state.ragdolls->current(state.scene) && state.ragdolls->find(id) != nullptr;
     };
     // With each fixed step run by hand (step_physics), before the walkers are steered.
@@ -89,9 +93,12 @@ void register_follower_commands(ai::CommandRegistry& registry, EditorState& stat
          "giant keeps a hundred times a person's distance, and does not put her feet down on who she "
          "follows), walks at `speed` (m/s at the scene's size, default 1.4) once its leader is a third "
          "further than that, runs at `run_speed` (default 4) when further than `run_from` times it (default "
-         "3), and standing turns to face its leader. While nobody plays, its leader is not in, or it is a "
-         "ragdoll, it waits. Telling one that follows again changes who or how. At most 64 follow; each "
-         "looks for its way again at most every half second, two ways a frame over all. View state, not "
+         "3), backs off when its leader is inside 0.6 of where it stands off (unless `back_off` is false: "
+         "one that grew where it stood, a leader that walked up to it), and standing turns to face its "
+         "leader. Others in its way: it stays as near as it gets until its leader moves. While nobody "
+         "plays, its leader is not in, or it is a ragdoll, it waits. Telling one that follows again changes "
+         "who or how. At most 64 follow; each asks for its way again at most every half second, 16 ways a "
+         "second over all. View state, not "
          "undoable: game saves keep who follows whom; stopping the simulation lets all go. Returns the "
          "follower as get_followers lists it.",
          Json{{"type", "object"},
@@ -100,7 +107,8 @@ void register_follower_commands(ai::CommandRegistry& registry, EditorState& stat
               {"properties",
                {{"id", id_schema()},
                 {"leader", {{"oneOf", Json::array({id_schema(), Json{{"type", "string"}, {"enum", Json::array({"player"})}}})}}},
-                {"distance", {{"type", "number"}, {"minimum", 0}, {"maximum", 100}}},
+                {"distance", {{"type", "number"}, {"minimum", 0.25}, {"maximum", 100}}},
+                {"back_off", {{"type", "boolean"}}},
                 {"speed", {{"type", "number"}, {"minimum", 0.1}, {"maximum", 20}}},
                 {"run_speed", {{"type", "number"}, {"minimum", 0.1}, {"maximum", 20}}},
                 {"run_from", {{"type", "number"}, {"minimum", 1}, {"maximum", 100}}}}}},
@@ -122,6 +130,7 @@ void register_follower_commands(ai::CommandRegistry& registry, EditorState& stat
              if (args.contains("speed")) s.speed = args["speed"].get<float>();
              if (args.contains("run_speed")) s.run_speed = args["run_speed"].get<float>();
              if (args.contains("run_from")) s.run_from = args["run_from"].get<float>();
+             if (args.contains("back_off")) s.back_off = args["back_off"].get<bool>();
              const std::string why = state.followers->follow(state.scene, *state.physics, id, leader, s);
              if (!why.empty()) return CommandResult::failure(why);
              return CommandResult::success(follower_json(*state.followers->find(id)));
@@ -143,7 +152,7 @@ void register_follower_commands(ai::CommandRegistry& registry, EditorState& stat
              if (state.walkers != nullptr && state.walkers->current(state.scene)) {
                  const WalkerState::Walker* w = state.walkers->find(id);
                  if (w != nullptr && (w->phase == WalkerState::Phase::walking || w->phase == WalkerState::Phase::searching)) {
-                     static_cast<void>(state.walkers->walk_to(state.scene, id, w->feet, w->settings.speed));
+                     static_cast<void>(state.walkers->halt(id));
                  }
              }
              return CommandResult::success(Json{{"stopped", id}});
@@ -151,10 +160,10 @@ void register_follower_commands(ai::CommandRegistry& registry, EditorState& stat
     add(registry,
         {"get_followers",
          "The followers (follow): each `id`, its `leader` (an id, or \"player\"), `distance`, `speed`, "
-         "`run_speed`, `run_from`, its `state` (waiting, with `why`; beside its leader, or as near as it gets with others in its "
+         "`run_speed`, `run_from`, `back_off`, its `state` (waiting, with `why`; beside its leader, or as near as it gets with others in its "
          "way; walking to it; lost, with `why`: it looks again after 2 s), `running`, how far `apart` they are over the ground and "
          "where it `stands_off` (metres), and the ways it has asked for (`plans`); and `max`, `plans` over "
-         "all, `plans_per_frame`, `replan_seconds`.",
+         "all, `plans_per_second`, `replan_seconds`.",
          Json{{"type", "object"}, {"additionalProperties", false}},
          true,
          [&state](const Json&, CommandContext&) {

@@ -16,6 +16,7 @@ constexpr double k_goal = 0.85;       // it is sent this share of where it stand
 constexpr double k_moved_share = 0.2; // its leader moved this share of what is left to walk: the way looked for again
 constexpr double k_moved_least = 0.5; // metres, at least
 constexpr double k_retry = 2.0;       // seconds before one that lost its way looks again
+constexpr double k_close = 0.6;       // its leader nearer than this share of where it stands off: it backs off
 constexpr float k_turn = 2.5f;        // radians a second a person turns to face its leader (a giant by its tempo slower)
 constexpr float k_pi = 3.14159265f;
 
@@ -28,10 +29,11 @@ float number(float v, float low, float high, float otherwise) {
 FollowerState::Settings FollowerState::within(const Settings& settings) {
     const Settings d;
     Settings s;
-    s.distance = number(settings.distance, 0.0f, 100.0f, d.distance);
+    s.distance = number(settings.distance, 0.25f, 100.0f, d.distance);
     s.speed = number(settings.speed, 0.1f, 20.0f, d.speed);
     s.run_speed = std::max(number(settings.run_speed, 0.1f, 20.0f, d.run_speed), s.speed);
     s.run_from = number(settings.run_from, 1.0f, 100.0f, d.run_from);
+    s.back_off = settings.back_off;
     return s;
 }
 
@@ -80,7 +82,13 @@ bool FollowerState::restore(const world::Scene& scene, const PhysicsState& physi
         f.sent = false;
         return true;
     }
-    if (m_followers.size() >= k_max_followers) return false;
+    if (m_followers.size() >= k_max_followers) {
+        // (One whose entity is gone makes room.)
+        const auto gone = std::find_if(m_followers.begin(), m_followers.end(),
+                                       [&scene](const Follower& o) { return scene.find(o.entity) == nullptr; });
+        if (gone == m_followers.end() || scene.find(id) == nullptr) return false;
+        m_followers.erase(gone);
+    }
     Follower f;
     f.entity = id;
     f.leader = leader;
@@ -99,6 +107,7 @@ bool FollowerState::stop(world::EntityId id) {
 void FollowerState::clear() {
     m_followers.clear();
     m_first = 0;
+    m_tokens = k_plans_at_once;
 }
 
 const FollowerState::Follower* FollowerState::find(world::EntityId id) const {
@@ -112,18 +121,33 @@ void FollowerState::update(const world::Scene& scene, const PhysicsState& physic
                            const Leader* player, double seconds) {
     current(scene, physics);
     if (m_followers.empty() || !physics.simulating() || !(seconds > 0.0)) return;
-    const u32 most = std::clamp<u32>(plans_per_frame, 1, 16);
-    const double replan = static_cast<double>(number(replan_seconds, 0.1f, 10.0f, 0.5f));
-    u32 planned = 0;
+    // Ways that may be asked for: so many a second of the game's time, whatever the frame rate.
+    m_tokens = std::min(m_tokens + seconds * k_plans_per_second, k_plans_at_once);
+    const bool ours = walkers.current(scene);
     const usize count = m_followers.size();
-    usize next_first = m_first % count;
+    bool refused = false;
+    usize next_first = (m_first + 1) % count;
     for (usize k = 0; k < count; ++k) {
         const usize index = (m_first + k) % count;
         Follower& f = m_followers[index];
         f.since_plan = std::min(f.since_plan + seconds, 1.0e9);
         const auto wait = [&f](const char* why) {
             f.state = State::waiting;
-            f.why = why;
+            f.sent = false;
+            f.running = false;
+            if (f.why != why) f.why = why;
+        };
+        // A way may be asked for (else its turn comes first in the next frame).
+        const auto may_plan = [&] {
+            if (m_tokens >= 1.0) {
+                m_tokens -= 1.0;
+                ++m_plans;
+                ++f.plans;
+                return true;
+            }
+            if (!refused) next_first = index;
+            refused = true;
+            return false;
         };
         if (scene.find(f.entity) == nullptr) {
             wait("its entity is not in");
@@ -140,107 +164,108 @@ void FollowerState::update(const world::Scene& scene, const PhysicsState& physic
             lead = player->feet;
             lead_radius = player->radius;
         } else {
-            const std::optional<DVec3> at = walkers.feet_of(scene, f.leader);
+            const WalkerState::Walker* lw = ours ? walkers.find(f.leader) : nullptr;
+            const world::Entity* le = scene.find(f.leader);
+            if (le == nullptr) {
+                wait("its leader is not in");
+                continue;
+            }
+            const std::optional<DVec3> at = lw != nullptr ? std::optional<DVec3>(lw->feet) : walkers.feet_of(scene, f.leader);
             if (!at) {
                 wait("its leader is not in");
                 continue;
             }
             lead = *at;
-            lead_radius = walkers.radius(scene, f.leader);
+            lead_radius = lw != nullptr ? lw->radius() : walkers.radius(scene, f.leader);
         }
         if (busy && busy(f.entity)) {
             wait("it cannot walk now");
             continue;
         }
-        const WalkerState::Walker* w = walkers.current(scene) ? walkers.find(f.entity) : nullptr;
-        const std::optional<DVec3> own = w != nullptr ? std::optional<DVec3>(w->feet) : walkers.feet_of(scene, f.entity);
-        if (!own) {
-            wait("its entity is not in");
-            continue;
+        const WalkerState::Walker* w = ours ? walkers.find(f.entity) : nullptr;
+        if (w == nullptr) {
+            // No walker yet (or it was let go): made standing where it is, so that it is a
+            // character there and can turn (no way is looked for).
+            const std::optional<DVec3> at = walkers.feet_of(scene, f.entity);
+            if (!at || !walkers.walk_to(scene, f.entity, *at, f.settings.speed).empty() || !walkers.halt(f.entity)) {
+                wait("it cannot walk");
+                continue;
+            }
+            w = walkers.find(f.entity);
+            f.sent = false;
+            f.missed = w->missed;
         }
-        const DVec3 feet = *own;
-        const float radius = walkers.radius(scene, f.entity);
-        const float size = w != nullptr ? w->size : (walkers.size_of ? walkers.size_of(f.entity) : 1.0f);
-        const double stand = static_cast<double>(radius + lead_radius + f.settings.distance * (std::isfinite(size) ? size : 1.0f));
-        const double dx = feet.x - lead.x, dz = feet.z - lead.z;
-        const double apart = std::hypot(dx, dz);
+        const DVec3 feet = w->feet;
+        const double stand = static_cast<double>(w->radius() + lead_radius + f.settings.distance * w->size);
+        double dx = feet.x - lead.x, dz = feet.z - lead.z;
+        double apart = std::hypot(dx, dz);
         f.apart = apart;
         f.stand = stand;
-        const bool walking = w != nullptr && (w->phase == WalkerState::Phase::walking || w->phase == WalkerState::Phase::searching);
-        if (f.state == State::walking && w != nullptr && w->phase == WalkerState::Phase::failed) {
+        if (!(apart > 1e-3)) { // (on the very spot: away along the way it faces, backwards)
+            dx = -static_cast<double>(std::sin(w->yaw));
+            dz = -static_cast<double>(std::cos(w->yaw));
+            apart = 1.0;
+        }
+        const bool walking = w->phase == WalkerState::Phase::walking || w->phase == WalkerState::Phase::searching;
+        // Its way was lost (its walker failed, or the way it was last sent was not found): the
+        // other way of being sent, after a while.
+        if (f.state == State::walking && (w->phase == WalkerState::Phase::failed || w->missed != f.missed)) {
             f.state = State::lost;
-            f.why = w->reason;
-            f.direct = !f.direct; // (the other way of being sent, next time)
+            if (f.why != w->reason) f.why = w->reason;
+            if (f.why.empty()) f.why = "no way found";
+            f.direct = !f.direct;
             f.since_plan = 0.0;
         }
-        if (apart <= stand * (walking ? 1.0 : 1.0 + k_slack)) {
+        f.missed = w->missed;
+        const bool too_close = f.settings.back_off && f.apart < stand * k_close;
+        if (!too_close && f.apart <= stand * (walking ? 1.0 : 1.0 + k_slack)) {
             // Near enough. Still walking (its leader came to meet it): it stops where it is.
-            if (walking && w->phase == WalkerState::Phase::walking && f.state == State::walking) {
-                if (planned >= most) {
-                    next_first = planned == most ? index : next_first;
-                    ++planned;
-                    continue;
-                }
-                ++planned;
-                ++m_plans;
-                ++f.plans;
-                static_cast<void>(walkers.walk_to(scene, f.entity, feet, f.settings.speed));
-                f.goal = feet;
-                f.since_plan = 0.0;
-            }
-            if (f.state != State::lost || !walking) {
-                f.state = State::beside;
-                f.why.clear();
-            }
+            if (walking) static_cast<void>(walkers.halt(f.entity));
+            f.state = State::beside;
+            f.why.clear();
             f.running = false;
+            f.sent = false;
             // Standing, it turns to face its leader.
-            if (w != nullptr && !walking && apart > 0.05) {
-                const float want = static_cast<float>(std::atan2(-dx, -dz));
-                float turn = want - w->yaw;
-                while (turn > k_pi) turn -= 2.0f * k_pi;
-                while (turn < -k_pi) turn += 2.0f * k_pi;
-                const float step = k_turn * WalkerState::tempo(size) * static_cast<float>(seconds);
-                if (std::fabs(turn) > 1e-3f) static_cast<void>(walkers.face(f.entity, w->yaw + std::clamp(turn, -step, step)));
+            const float want = static_cast<float>(std::atan2(-dx, -dz));
+            float turn = want - w->yaw;
+            while (turn > k_pi) turn -= 2.0f * k_pi;
+            while (turn < -k_pi) turn += 2.0f * k_pi;
+            const float step = k_turn * WalkerState::tempo(w->size) * static_cast<float>(seconds);
+            if (std::fabs(turn) > 1e-3f && f.apart > 0.05) {
+                static_cast<void>(walkers.face(f.entity, w->yaw + std::clamp(turn, -step, step)));
             }
             continue;
         }
-        // Too far: sent beside its leader, on its own side of it (or, that way not found, to where its leader stands:
-        // it stops when near enough).
-        const double share = f.direct ? 0.0 : stand * k_goal / std::max(apart, 1e-6);
+        // Too far (or too close): sent beside its leader, on its own side of it (or, that way not found, to where
+        // its leader stands: it stops when near enough).
+        const double share = f.direct && !too_close ? 0.0 : stand * k_goal / apart;
         const DVec3 goal{lead.x + dx * share, lead.y, lead.z + dz * share};
         const double run_at = static_cast<double>(f.settings.run_from) * stand;
-        f.running = f.running ? apart > 0.8 * run_at : apart > run_at;
+        f.running = f.running ? f.apart > 0.8 * run_at : f.apart > run_at;
         const float speed = f.running ? f.settings.run_speed : f.settings.speed;
-        bool again = false;
         const double lead_moved = std::hypot(lead.x - f.lead_at.x, lead.z - f.lead_at.z);
-        if (!walking) {
+        bool again = false;
+        if (w->seeking() && f.sent && f.since_plan < k_seek_seconds) {
+            // (A way of its is being looked for: left to be found.)
+        } else if (!walking) {
             // Not walking and not there: sent when its leader has moved since it last was (it got as near as it
             // could: others stand in its way), or, its way lost, every so often.
             if (f.state == State::lost) {
                 again = f.since_plan >= k_retry;
             } else {
-                again = !f.sent || lead_moved > std::max(k_moved_least, k_slack * stand);
+                again = !f.sent || too_close || lead_moved > std::max(k_moved_least, k_slack * stand);
                 if (!again) {
                     f.state = State::beside;
-                    f.why = "as near as it gets";
+                    if (f.why.empty()) f.why = "as near as it gets";
                     f.running = false;
                 }
             }
-        } else if (f.since_plan >= replan) {
+        } else if (f.since_plan >= k_replan_seconds) {
             const double left = std::hypot(goal.x - feet.x, goal.z - feet.z);
             const double moved = std::hypot(goal.x - f.goal.x, goal.z - f.goal.z);
             again = f.state != State::walking || moved > std::max(k_moved_least, k_moved_share * left) || speed != f.sent_speed;
         }
-        if (!again) continue;
-        if (planned >= most) {
-            // (No more ways this frame: its turn comes first in the next.)
-            next_first = planned == most ? index : next_first;
-            ++planned;
-            continue;
-        }
-        ++planned;
-        ++m_plans;
-        ++f.plans;
+        if (!again || !may_plan()) continue;
         const std::string why = walkers.head_for(scene, f.entity, goal, speed);
         f.goal = goal;
         f.lead_at = lead;
@@ -255,7 +280,7 @@ void FollowerState::update(const world::Scene& scene, const PhysicsState& physic
             f.why = why;
         }
     }
-    m_first = planned > most ? next_first : (m_first + 1) % count;
+    m_first = next_first;
 }
 
 } // namespace giant::editor

@@ -93,7 +93,9 @@ GIANT_TEST("followers: settings within range; who can follow whom") {
     bad.run_speed = 0.5f;
     bad.run_from = 0.0f;
     const FollowerState::Settings s = FollowerState::within(bad);
-    GIANT_CHECK(s.distance == 1.0f && s.speed == 20.0f && s.run_speed == 20.0f && s.run_from == 1.0f);
+    GIANT_CHECK(s.distance == 1.0f && s.speed == 20.0f && s.run_speed == 20.0f && s.run_from == 1.0f && s.back_off);
+    bad.distance = 0.0f; // (never none: it would stand on who it follows)
+    GIANT_CHECK(FollowerState::within(bad).distance == 0.25f);
     Fixture f;
     f.floor();
     const world::EntityId a = f.person(30.0, 64.0);
@@ -102,13 +104,15 @@ GIANT_TEST("followers: settings within range; who can follow whom") {
     GIANT_CHECK(f.run("simulate", {{"on", true}}).ok);
     GIANT_CHECK(!f.run("follow", {{"id", 999}}).ok && !f.run("follow", {{"id", fixed}}).ok); // none; has a body
     GIANT_CHECK(!f.run("follow", {{"id", a}, {"leader", a}}).ok && !f.run("follow", {{"id", a}, {"leader", 999}}).ok);
-    GIANT_CHECK(!f.run("follow", {{"id", a}, {"distance", -1.0}}).ok && !f.run("follow", {{"id", a}, {"leader", "someone"}}).ok);
+    GIANT_CHECK(!f.run("follow", {{"id", a}, {"distance", -1.0}}).ok && !f.run("follow", {{"id", a}, {"leader", "someone"}}).ok &&
+                !f.run("follow", {{"id", a}, {"distance", 0.0}}).ok);
     ai::CommandResult r = f.run("follow", {{"id", a}, {"distance", 2.0}, {"run_from", 5.0}});
     GIANT_CHECK(r.ok && r.value["leader"] == "player" && r.value["distance"] == 2.0f && r.value["run_from"] == 5.0f &&
                 r.value["speed"] == 1.4f && r.value["state"] == "waiting");
     // Told again: only what is given changes.
-    r = f.run("follow", {{"id", a}, {"leader", fixed}, {"speed", 2.0}});
-    GIANT_CHECK(r.ok && r.value["leader"] == fixed && r.value["distance"] == 2.0f && r.value["speed"] == 2.0f);
+    r = f.run("follow", {{"id", a}, {"leader", fixed}, {"speed", 2.0}, {"back_off", false}});
+    GIANT_CHECK(r.ok && r.value["leader"] == fixed && r.value["distance"] == 2.0f && r.value["speed"] == 2.0f &&
+                r.value["back_off"] == false);
     r = f.run("get_followers");
     GIANT_CHECK(r.ok && r.value["followers"].size() == 1 && r.value["max"] == 64);
     GIANT_CHECK(!f.run("stop_following", {{"id", fixed}}).ok && f.run("stop_following", {{"id", a}}).ok);
@@ -170,7 +174,7 @@ GIANT_TEST("followers: a person follows the player, stands off, faces them, walk
 
 GIANT_TEST("followers: a giant keeps her distance by her size, strides after the player, and follows another entity") {
     Fixture f;
-    f.floor();
+    f.create({{"shape", "plane"}, {"position", {64.0, 0.0, 64.0}}, {"scale", {900.0, 1.0, 900.0}}}); // room to back off in
     const world::EntityId g = f.person(20.0, 20.0, 40.0f); // 20 m across, striding
     GIANT_CHECK(f.run("simulate", {{"on", true}}).ok);
     GIANT_CHECK(f.run("follow", {{"id", g}}).ok);
@@ -185,20 +189,37 @@ GIANT_TEST("followers: a giant keeps her distance by her size, strides after the
     GIANT_CHECK(fo->state == FollowerState::State::beside);
     const double d = f.apart(g, f.player.feet);
     GIANT_CHECK(d > 30.0 && d < 50.3 * 1.36);
-    // The player runs under her (towards where she stands): she does not walk onto them.
-    const DVec3 stood = f.feet(g);
+    // The player runs to her feet: she does not stay standing over them, she backs off.
+    DVec3 stood = f.feet(g);
     for (int i = 0; i < 40; ++i) {
-        f.player.feet.x += (stood.x - f.player.feet.x) * 0.1;
-        f.player.feet.z += (stood.z - f.player.feet.z) * 0.1;
+        f.player.feet.x += (stood.x - f.player.feet.x) * 0.2;
+        f.player.feet.z += (stood.z - f.player.feet.z) * 0.2;
         f.steps(0.1);
     }
+    f.steps(15.0);
+    GIANT_CHECK(f.apart(g, f.player.feet) > 0.55 * 50.3 && fo->state == FollowerState::State::beside);
+    // Told not to back off, she stands where she is as the player walks up to her.
+    GIANT_CHECK(f.run("follow", {{"id", g}, {"back_off", false}}).ok);
+    stood = f.feet(g);
+    f.player.feet = {stood.x + 8.0, 0.0, stood.z};
+    f.steps(5.0);
     GIANT_CHECK(f.apart(g, stood) < 0.5);
+    GIANT_CHECK(f.run("follow", {{"id", g}, {"back_off", true}}).ok);
+    f.steps(15.0);
+    // Grown to twice the size where she stands beside them: where she stands off is twice as far, and she backs off to it.
+    f.sizes[g] = 80.0f;
+    f.steps(25.0);
+    GIANT_CHECK(std::fabs(fo->stand - 100.3) < 0.01 && f.apart(g, f.player.feet) > 0.55 * 100.3);
+    GIANT_CHECK(f.apart(g, f.player.feet) < 100.3 * 1.36 && fo->state == FollowerState::State::beside);
     // Shrunk to a person's size where she stands: she follows as a person does, close by.
+    GIANT_CHECK(f.run("follow", {{"id", g}, {"back_off", false}}).ok);
     f.sizes.erase(g);
-    f.player.feet = {stood.x + 12.0, 0.0, stood.z};
-    f.steps(12.0);
+    stood = f.feet(g);
+    f.player.feet = {stood.x + (stood.x < 64.0 ? 12.0 : -12.0), 0.0, stood.z};
+    f.steps(15.0);
     GIANT_CHECK(fo->state == FollowerState::State::beside && f.apart(g, f.player.feet) < 2.2 && !f.walkers.find(g)->striding);
     // Another follows her, and she the player: a line.
+    stood = f.feet(g);
     const world::EntityId b = f.person(stood.x, stood.z - 15.0);
     GIANT_CHECK(f.run("follow", {{"id", b}, {"leader", g}}).ok);
     f.steps(15.0);
@@ -218,15 +239,16 @@ GIANT_TEST("followers: ways are asked for within the frame's budget, each in tur
     for (const world::EntityId id : ids) GIANT_CHECK(f.run("follow", {{"id", id}}).ok);
     f.playing = true;
     f.player.feet = {64.0, 0.0, 100.0};
-    // One update: two ways asked for, no more.
+    // One frame: two ways asked for, no more.
     f.followers.update(f.state.scene, f.physics, f.walkers, &f.player, 1.0 / 60.0);
     GIANT_CHECK(f.followers.plans() == 2);
-    f.followers.update(f.state.scene, f.physics, f.walkers, &f.player, 1.0 / 60.0);
-    GIANT_CHECK(f.followers.plans() == 4);
-    // Each has had its turn after six.
-    for (int i = 0; i < 4; ++i) f.followers.update(f.state.scene, f.physics, f.walkers, &f.player, 1.0 / 60.0);
+    // A second of frames, at 60 a second or 240: 16 ways a second, by the game's time and not by the frame.
+    for (int i = 0; i < 30; ++i) f.followers.update(f.state.scene, f.physics, f.walkers, &f.player, 1.0 / 60.0);
+    GIANT_CHECK(f.followers.plans() >= 2 + 7 && f.followers.plans() <= 2 + 9);
+    for (int i = 0; i < 120; ++i) f.followers.update(f.state.scene, f.physics, f.walkers, &f.player, 1.0 / 240.0);
+    // Each has had its turn (twelve asked once: none twice while its way is looked for).
     usize sent = 0;
-    for (const FollowerState::Follower& fo : f.followers.followers()) sent += fo.plans >= 1 ? 1 : 0;
+    for (const FollowerState::Follower& fo : f.followers.followers()) sent += fo.plans == 1 ? 1 : 0;
     GIANT_CHECK(sent == 12 && f.followers.plans() == 12);
     // Time standing still: nothing asked.
     f.player.feet = {20.0, 0.0, 100.0};
@@ -247,4 +269,44 @@ GIANT_TEST("followers: ways are asked for within the frame's budget, each in tur
     for (world::EntityId id = 1; id <= 64; ++id) GIANT_CHECK(many.restore(f.state.scene, f.physics, 1000 + id, 0, {}));
     GIANT_CHECK(!many.restore(f.state.scene, f.physics, 5000, 0, {}) && many.restore(f.state.scene, f.physics, 1001, 7, {}));
     GIANT_CHECK(many.followers().size() == 64 && many.find(1001)->leader == 7);
+    // Full of those whose entities are gone: one that is in takes the place of one.
+    GIANT_CHECK(many.follow(f.state.scene, f.physics, ids[0], 0, {}).empty() && many.followers().size() == 64 &&
+                many.find(ids[0]) != nullptr);
+}
+
+GIANT_TEST("followers: one that cannot walk now waits; a way not found is lost and looked for again, not every frame") {
+    Fixture f;
+    f.floor();
+    const world::EntityId a = f.person(30.0, 64.0);
+    GIANT_CHECK(f.run("simulate", {{"on", true}}).ok);
+    GIANT_CHECK(f.run("follow", {{"id", a}}).ok);
+    f.playing = true;
+    f.player.feet = {50.0, 0.0, 64.0};
+    // Held (a ragdoll, or a loading game still has it to put back): it waits, no walker is made, nothing is asked.
+    bool held = true;
+    f.followers.busy = [&held](world::EntityId) { return held; };
+    f.steps(1.0);
+    GIANT_CHECK(f.followers.find(a)->state == FollowerState::State::waiting && f.walkers.find(a) == nullptr && f.followers.plans() == 0);
+    held = false;
+    f.steps(3.0);
+    GIANT_CHECK(f.followers.find(a)->state == FollowerState::State::walking && f.feet(a).x > 32.0);
+    // Held again as it walks, then not: sent again though its leader has not moved.
+    held = true;
+    f.steps(0.5);
+    GIANT_CHECK(f.walkers.halt(a)); // (as a ragdoll's start stops its walker)
+    held = false;
+    f.steps(12.0);
+    GIANT_CHECK(f.followers.find(a)->state == FollowerState::State::beside && f.apart(a, f.player.feet) < 2.2);
+    // The player where no way leads (far off the floor): the way is not found; it is lost, and asks again only
+    // every couple of seconds.
+    f.player.feet = {400.0, 0.0, 64.0};
+    const u64 before = f.followers.plans();
+    f.steps(10.0);
+    const FollowerState::Follower* fo = f.followers.find(a);
+    GIANT_CHECK(fo->state == FollowerState::State::lost || fo->state == FollowerState::State::walking);
+    GIANT_CHECK(f.followers.plans() > before && f.followers.plans() <= before + 8);
+    // Back where a way leads: it follows again.
+    f.player.feet = {60.0, 0.0, 80.0};
+    f.steps(25.0);
+    GIANT_CHECK(fo->state == FollowerState::State::beside && f.apart(a, f.player.feet) < 2.2);
 }

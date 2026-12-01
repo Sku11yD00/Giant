@@ -450,7 +450,8 @@ std::string GameSaves::save_to(EditorState& state, const std::string& slot, bool
                                 {"distance", f.settings.distance},
                                 {"speed", f.settings.speed},
                                 {"run_speed", f.settings.run_speed},
-                                {"run_from", f.settings.run_from}});
+                                {"run_from", f.settings.run_from},
+                                {"back_off", f.settings.back_off}});
             }
         }
         following = list.size();
@@ -967,15 +968,15 @@ std::string GameSaves::begin_load(EditorState& state, const std::string& slot, b
                 std::set<world::EntityId> ids;
                 for (const Json& e : j.value("followers", Json::array())) {
                     double distance = 0.0, speed = 0.0, run_speed = 0.0, run_from = 0.0;
-                    if (!e.is_object() || !only_keys(e, {"entity", "leader", "distance", "speed", "run_speed", "run_from"}) ||
+                    if (!e.is_object() || !only_keys(e, {"entity", "leader", "distance", "speed", "run_speed", "run_from", "back_off"}) ||
                         !e.contains("entity") || !e["entity"].is_number_unsigned() || e["entity"].get<u64>() == 0 ||
                         e["entity"].get<u64>() > world::k_max_any_entity_id || !e.contains("leader") ||
                         !e["leader"].is_number_unsigned() || e["leader"].get<u64>() > world::k_max_any_entity_id ||
                         e["leader"].get<u64>() == e["entity"].get<u64>() || !e.contains("distance") ||
-                        !finite_in(e["distance"], 0.0, 100.0, distance) || !e.contains("speed") ||
+                        !finite_in(e["distance"], 0.249, 100.0, distance) || !e.contains("speed") ||
                         !finite_in(e["speed"], 0.1, 20.0, speed) || !e.contains("run_speed") ||
                         !finite_in(e["run_speed"], 0.1, 20.0, run_speed) || !e.contains("run_from") ||
-                        !finite_in(e["run_from"], 1.0, 100.0, run_from))
+                        !finite_in(e["run_from"], 1.0, 100.0, run_from) || !e.value("back_off", Json(true)).is_boolean())
                         return fail(file + ": a bad follower");
                     if (!ids.insert(e["entity"].get<u64>()).second) return fail(file + ": one following twice");
                     Sections::Following f;
@@ -985,6 +986,7 @@ std::string GameSaves::begin_load(EditorState& state, const std::string& slot, b
                     f.settings.speed = static_cast<float>(speed);
                     f.settings.run_speed = static_cast<float>(run_speed);
                     f.settings.run_from = static_cast<float>(run_from);
+                    f.settings.back_off = e.value("back_off", true);
                     p->sections.followers.push_back(f);
                 }
             } // (another engine's sections: left)
