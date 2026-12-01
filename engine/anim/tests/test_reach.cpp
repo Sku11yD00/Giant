@@ -6,6 +6,8 @@
 #include "giant_test.h"
 
 #include <cmath>
+#include <initializer_list>
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -24,7 +26,8 @@ enum class Names { mixamo, unreal, creator };
 
 // A person in a T pose, facing +z, its left toward +x, palms down: hips a
 // metre up, a chest, arms of 0.28 and 0.26, legs of 0.45 and 0.45.
-Skeleton person(Names names = Names::mixamo, bool fingers = true) {
+// `hung`: its arms hang at its sides instead, palms toward its body.
+Skeleton person(Names names = Names::mixamo, bool fingers = true, bool hung = false) {
     Skeleton s;
     const auto add = [&](const std::string& name, i32 parent, const Vec3& at) {
         s.names.push_back(name);
@@ -36,7 +39,17 @@ Skeleton person(Names names = Names::mixamo, bool fingers = true) {
     const auto named = [&](const char* mixamo, const char* unreal, const char* creator) {
         return std::string(names == Names::mixamo ? mixamo : names == Names::unreal ? unreal : creator);
     };
-    const i32 hips = add(named("mixamorig:Hips", "pelvis", "CC_Base_Hip"), -1, {0.0f, 1.0f, 0.0f});
+    const i32 hips = add(named("mixamorig_Hips", "pelvis", "CC_Base_Hip"), -1, {0.0f, 1.0f, 0.0f});
+    if (names == Names::unreal) {
+        // Unreal's helpers, before the joints they are named after.
+        for (const char* helper : {"ik_hand_root", "ik_hand_l", "ik_hand_r", "ik_foot_l", "ik_foot_r", "upperarm_twist_01_l"}) {
+            add(helper, hips, {0.0f, 0.0f, 0.0f});
+        }
+    }
+    // A T pose's offsets turned down about z for arms that hang (x toward -y on its left, +y... down on both).
+    const auto arm = [hung](float x, float y, float z, float side) {
+        return hung ? Vec3{-y * side, -std::fabs(x), z} : Vec3{x, y, z};
+    };
     const i32 chest = add(named("mixamorig:Spine2", "spine_03", "CC_Base_Spine02"), hips, {0.0f, 0.45f, 0.0f});
     for (int side = 0; side < 2; ++side) {
         const float x = side == 0 ? 1.0f : -1.0f;
@@ -46,17 +59,17 @@ Skeleton person(Names names = Names::mixamo, bool fingers = true) {
                               chest, {0.2f * x, 0.05f, 0.0f});
         const i32 fore = add(named(l ? "mixamorig:LeftForeArm" : "mixamorig:RightForeArm", l ? "lowerarm_l" : "lowerarm_r",
                                    l ? "CC_Base_L_Forearm" : "CC_Base_R_Forearm"),
-                             upper, {0.28f * x, 0.0f, 0.0f});
+                             upper, arm(0.28f * x, 0.0f, 0.0f, x));
         const i32 hand = add(named(l ? "mixamorig:LeftHand" : "mixamorig:RightHand", l ? "hand_l" : "hand_r",
                                    l ? "CC_Base_L_Hand" : "CC_Base_R_Hand"),
-                             fore, {0.26f * x, 0.0f, 0.0f});
+                             fore, arm(0.26f * x, 0.0f, 0.0f, x));
         if (fingers) {
             add(named(l ? "mixamorig:LeftHandIndex1" : "mixamorig:RightHandIndex1", l ? "index_01_l" : "index_01_r",
                       l ? "CC_Base_L_Index1" : "CC_Base_R_Index1"),
-                hand, {0.09f * x, 0.0f, 0.02f});
+                hand, arm(0.09f * x, 0.0f, 0.02f, x));
             add(named(l ? "mixamorig:LeftHandPinky1" : "mixamorig:RightHandPinky1", l ? "pinky_01_l" : "pinky_01_r",
                       l ? "CC_Base_L_Pinky1" : "CC_Base_R_Pinky1"),
-                hand, {0.08f * x, 0.0f, -0.03f});
+                hand, arm(0.08f * x, 0.0f, -0.03f, x));
         }
         const i32 thigh = add(named(l ? "mixamorig:LeftUpLeg" : "mixamorig:RightUpLeg", l ? "thigh_l" : "thigh_r",
                                     l ? "CC_Base_L_Thigh" : "CC_Base_R_Thigh"),
@@ -106,6 +119,24 @@ GIANT_TEST("reach: the joints are found by Mixamo's, Unreal's and Character Crea
         std::vector<Mat4> model(s.size());
         model_matrices(s, s.rest, model);
         for (usize side = 0; side < 2; ++side) GIANT_CHECK(palm_of(j, side, model).faces.y < -0.9f);
+    }
+    // Arms that hang at rest: their palms face its body, and the same way round is told.
+    {
+        const Skeleton hung = person(Names::mixamo, true, true);
+        const Skeleton tee = person();
+        const ReachJoints j = find_reach_joints(hung);
+        const ReachJoints t = find_reach_joints(tee);
+        GIANT_CHECK(j.arm(0) && j.arm(1) && j.palm(0) && j.palm(1));
+        GIANT_CHECK(j.palm_sign[0] == t.palm_sign[0] && j.palm_sign[1] == t.palm_sign[1]);
+        std::vector<Mat4> model(hung.size());
+        model_matrices(hung, hung.rest, model);
+        GIANT_CHECK(palm_of(j, 0, model).faces.x < -0.9f && palm_of(j, 1, model).faces.x > 0.9f);
+        // And it offers its palm, not the back of its hand.
+        ReachGoal goal = plan_reach(hung, j, model, 1, {-0.25f, 0.02f, 0.45f}, {0.0f, 0.0f, 1.0f});
+        goal.weight = 1.0f;
+        std::vector<JointTransform> local = hung.rest;
+        apply_reach(hung, j, goal, local, model);
+        GIANT_CHECK(palm_of(j, 1, model).faces.y > 0.98f && close_to(place(model[j.hand[1]]), {-0.25f, 0.02f, 0.45f}, 4e-3f));
     }
     // A rig with no such joints, or no fingers, says so.
     Skeleton plain;
@@ -273,11 +304,21 @@ GIANT_TEST("reach: far out of reach is reached toward, a rig without the joints 
     apply_reach(s, armless, goal, local, model);
     GIANT_CHECK(local == s.rest);
     GIANT_CHECK(plan_reach(s, armless, rest, 1, {0.0f, 0.0f, 0.5f}, {0.0f, 0.0f, 1.0f}).lean == 0.0f);
+    // A goal that is no place is not "reached"; joints out of the skeleton are left alone.
+    ReachGoal nowhere = goal;
+    nowhere.hand = {std::numeric_limits<float>::infinity(), 0.0f, 0.0f};
+    GIANT_CHECK(reach_left(s, j, rest, nowhere) > 1.0e20f);
+    GIANT_CHECK(reach_left(s, j, rest, goal) > 1.0f); // (nine metres off)
+    ReachJoints wild = j;
+    wild.forearm[1] = 4000;
+    local = s.rest;
+    apply_reach(s, wild, goal, local, model);
+    GIANT_CHECK(local == s.rest);
     // No legs: it leans and reaches without a crouch.
     ReachJoints legless = j;
     legless.foot[0] = k_no_reach_joint;
     ReachGoal standing = plan_reach(s, legless, rest, 1, {-0.25f, 0.6f, 0.4f}, {0.0f, 0.0f, 1.0f});
-    GIANT_CHECK(standing.drop == 0.0f);
+    GIANT_CHECK(standing.drop == 0.0f && standing.back == 0.0f);
     standing.weight = 1.0f;
     local = s.rest;
     apply_reach(s, legless, standing, local, model);

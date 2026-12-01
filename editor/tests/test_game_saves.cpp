@@ -1117,6 +1117,34 @@ GIANT_TEST("game saves: a hand offered, and one holding the player, reach and ho
         GIANT_CHECK(hb != nullptr && hb->to.x == 40.0 && hb->to.z == 27.0);
         const DVec3 rides = play.player()->position;
         GIANT_CHECK(std::fabs(rides.y - rode.y) < 0.5 && std::hypot(rides.x - rode.x, rides.z - rode.z) < 2.0);
+        // Saved while it is putting them down (its hand on its way to the ground, they on it still): loaded,
+        // its hand lies there and they stand on it, free; and it is taken back as it was going to be.
+        GIANT_CHECK(run("withdraw_hand", {{"id", b}}).ok);
+        r = run("put_down", {{"id", a}});
+        GIANT_CHECK(r.ok && r.value["stage"] == "lowering");
+        frames(6);
+        GIANT_CHECK(hands.find(a)->stage == HandState::Stage::lowering && hands.find(a)->carrying);
+        r = run("save_game", {{"slot", "lowering"}, {"wait", true}});
+        GIANT_CHECK(r.ok && r.value["hands"] == 1); // (the one being taken back is not kept)
+        GIANT_CHECK(run("play", {{"on", false}}).ok && run("simulate", {{"on", false}}).ok);
+        frame();
+        r = run("load_game", {{"slot", "lowering"}, {"wait", true}});
+        GIANT_CHECK(r.ok && saves.status().hands == 1);
+        for (int i = 0; i < 240 && (!play.playing() || play.waiting_for_ground() || hands.find(a) == nullptr || !hands.find(a)->palm_made); ++i) {
+            frame();
+        }
+        frames(20);
+        ha = hands.find(a);
+        GIANT_CHECK(ha != nullptr && ha->stage == HandState::Stage::offered && !ha->carrying && hands.find(b) == nullptr);
+        GIANT_CHECK(play.carrier() == sim::k_no_body);
+        const auto freed = play.player();
+        GIANT_CHECK(freed && ha != nullptr && freed->ground == ha->palm && freed->position.y < 2.0);
+        // (They do not step off: after four seconds it takes its hand back all the same.)
+        frames(300);
+        GIANT_CHECK(hands.hands().empty());
+        // A save made before a loaded hand's character is in keeps that hand.
+        GIANT_CHECK(run("load_game", {{"slot", "held"}, {"wait", true}}).ok);
+        GIANT_CHECK(hands.saved().size() == 2);
         // Saved while not simulating: none kept.
         GIANT_CHECK(run("play", {{"on", false}}).ok && run("simulate", {{"on", false}}).ok);
         frame();

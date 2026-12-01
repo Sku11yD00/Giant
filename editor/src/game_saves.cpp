@@ -459,20 +459,21 @@ std::string GameSaves::save_to(EditorState& state, const std::string& slot, bool
         following = list.size();
         sections["followers"] = Json{{"followers", std::move(list)}}.dump(1) + "\n";
     }
-    // Who offers a hand or holds the player on one (only while simulating; one being taken back is not kept).
+    // Who offers a hand or holds the player on one (only while simulating; one being taken back is not
+    // kept; those of a load still waited for are).
     usize reaching = 0;
     {
         Json list = Json::array();
         const auto around = hands_around(state);
         if (around && state.physics->simulating()) {
             state.hands->current(*around);
-            for (const auto& [id, h] : state.hands->hands()) {
-                if (h.stage == HandState::Stage::withdrawing) continue;
-                const bool held = h.stage == HandState::Stage::lifting || h.stage == HandState::Stage::holding;
-                list.push_back({{"entity", id},
+            for (const HandState::Saved& h : state.hands->saved()) {
+                list.push_back({{"entity", h.entity},
                                 {"hand", h.side == 0 ? "left" : "right"},
-                                {"held", held},
-                                {"carrying", h.carrying || h.taking},
+                                {"held", h.held},
+                                {"carrying", h.carrying},
+                                {"take", h.take},
+                                {"withdraw", h.withdraw},
                                 {"to", vec_json(h.to)},
                                 {"seconds", h.seconds}});
             }
@@ -1022,11 +1023,12 @@ std::string GameSaves::begin_load(EditorState& state, const std::string& slot, b
                 for (const Json& e : j.value("hands", Json::array())) {
                     double seconds = 0.0;
                     HandState::Saved h;
-                    if (!e.is_object() || !only_keys(e, {"entity", "hand", "held", "carrying", "to", "seconds"}) ||
+                    if (!e.is_object() || !only_keys(e, {"entity", "hand", "held", "carrying", "take", "withdraw", "to", "seconds"}) ||
                         !e.contains("entity") || !e["entity"].is_number_unsigned() || e["entity"].get<u64>() == 0 ||
                         e["entity"].get<u64>() > world::k_max_any_entity_id || !e.contains("hand") ||
                         (e["hand"] != "left" && e["hand"] != "right") || !e.value("held", Json(false)).is_boolean() ||
-                        !e.value("carrying", Json(false)).is_boolean() || !e.contains("to") || !read_vec(e["to"], h.to) ||
+                        !e.value("carrying", Json(false)).is_boolean() || !e.value("take", Json(false)).is_boolean() ||
+                        !e.value("withdraw", Json(false)).is_boolean() || !e.contains("to") || !read_vec(e["to"], h.to) ||
                         !e.contains("seconds") ||
                         !finite_in(e["seconds"], static_cast<double>(HandState::k_least_seconds),
                                    static_cast<double>(HandState::k_most_seconds), seconds))
@@ -1036,6 +1038,8 @@ std::string GameSaves::begin_load(EditorState& state, const std::string& slot, b
                     h.side = e["hand"] == "left" ? 0 : 1;
                     h.held = e.value("held", false);
                     h.carrying = e.value("carrying", false);
+                    h.take = e.value("take", false);
+                    h.withdraw = e.value("withdraw", false);
                     h.seconds = static_cast<float>(seconds);
                     p->sections.hands.push_back(h);
                 }

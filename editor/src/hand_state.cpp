@@ -10,13 +10,14 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <utility>
 
 namespace giant::editor {
 
 namespace {
 
 constexpr float k_short = 0.05f;        // of its arm: a hand further from its goal than this does not reach it
-constexpr float k_palm_change = 0.02f;  // of its size: a palm grown or shrunk by more is made again
+constexpr float k_palm_change = 0.05f;  // of its size: a palm grown or shrunk by more is made again
 constexpr float k_room = 2.2f;          // times the player's radius a palm is long and wide at least, to carry them
 
 Vec3 place_of(const Mat4& m) { return {m.at(0, 3), m.at(1, 3), m.at(2, 3)}; }
@@ -245,7 +246,7 @@ std::string HandState::offer(const Around& around, world::EntityId id, DVec3 to,
     current(around);
     const std::string name = "entity " + std::to_string(id);
     if (!around.physics.simulating()) return "not simulating (simulate on first): a hand is moved with the physics";
-    if (!finite(to)) return "`to` is no place";
+    if (!finite(to) || std::fabs(to.x) > 1e8 || std::fabs(to.y) > 1e8 || std::fabs(to.z) > 1e8) return "`to` is no place";
     if (side && *side > 1) return "`hand` is left or right";
     if (around.scene.find(id) == nullptr) return "no " + name;
     if (around.animation.holds_pose(id)) return name + " is held in a pose (a ragdoll): it cannot reach";
@@ -268,13 +269,17 @@ std::string HandState::offer(const Around& around, world::EntityId id, DVec3 to,
     if (!root_of(around, id, root, h.size)) return name + " is of no size";
     // The hand on the side it is asked on (or the nearer one it has).
     usize s = side ? *side : (to_model(root, to).x >= 0.0f ? 0u : 1u);
+    if (!side && existing != m_hands.end()) s = existing->second.side; // (the hand it reaches with)
     if (!side && !h.joints.arm(s)) s = 1 - s;
     if (!h.joints.arm(s)) return name + " has no such arm to reach with";
     if (existing != m_hands.end() && existing->second.side != s) {
         return name + " already reaches with its other hand (withdraw_hand first)";
     }
     h.side = s;
-    measure(h);
+    if (existing == m_hands.end()) {
+        measure(h);
+        h.reach_model = reach_of(h);
+    }
     const float scale = std::fabs(root.scale.y);
     if (tips) {
         // Its wrist short of there by its hand's length, and a little.
@@ -292,14 +297,13 @@ std::string HandState::offer(const Around& around, world::EntityId id, DVec3 to,
     } else if (existing == m_hands.end()) {
         h.seconds = std::clamp(1.2f * std::sqrt(std::max(h.size, 1.0f)), k_least_seconds, k_most_seconds);
     }
-    h.reach_model = reach_of(h);
     h.reach = h.reach_model * scale;
     const anim::ReachGoal goal = ground_goal(h, root);
     const float left = anim::reach_left(*h.skeleton, h.joints, h.rest, goal);
     if (left > k_short * h.arm) {
         return "out of reach: its hand would stay " + metres(static_cast<double>(left * scale)) +
                " m short (at this size it lays a hand about " + metres(static_cast<double>(h.reach)) +
-               " m from its feet at most: walk it nearer first)";
+               " m from its feet at most: walk it nearer first; one that follows comes that near with `distance` 0.3)";
     }
     if (existing == m_hands.end()) {
         h.shown = goal;
@@ -308,6 +312,7 @@ std::string HandState::offer(const Around& around, world::EntityId id, DVec3 to,
     h.take_next = false;
     h.withdraw_next = false;
     h.recarry = false;
+    h.restand = false;
     h.why.clear();
     begin(h, Stage::reaching);
     const std::string error = around.animation.set_reach(around.scene, around.meshes, id, h.joints, h.shown);
@@ -323,6 +328,42 @@ void HandState::clear(const Around& around) {
     m_waiting.clear();
 }
 
+std::string HandState::offer_to_player(const Around& around, world::EntityId id, std::optional<usize> side, float seconds) {
+    if (around.play == nullptr || !around.play->playing()) return "nobody plays (play first, or give `to` a point)";
+    const auto p = around.play->player();
+    if (!p || around.play->waiting_for_ground()) return "the player is not put down yet";
+    DVec3 to = p->position;
+    if (!p->on_ground || p->carrier != sim::k_no_body) {
+        // In the air, or on something that carries them: the ground under them (what stands for good).
+        sim::PhysicsWorld::RayFilter filter;
+        filter.fixed_only = true;
+        const DVec3 from{to.x, to.y + 0.5, to.z};
+        const auto hit = around.physics.world().raycast(from, {0.0f, -1.0f, 0.0f}, 2000.0, filter);
+        if (!hit) return "there is no ground under the player";
+        to = hit->point;
+    }
+    return offer(around, id, to, true, around.play->settings().body.radius + 0.15f, side, seconds);
+}
+
+std::vector<HandState::Saved> HandState::saved() const {
+    std::vector<Saved> out;
+    for (const auto& [id, h] : m_hands) {
+        if (h.stage == Stage::withdrawing) continue;
+        Saved s;
+        s.entity = id;
+        s.side = h.side;
+        s.held = h.stage == Stage::lifting || h.stage == Stage::holding;
+        s.carrying = h.carrying || h.recarry || h.restand;
+        s.take = h.taking || h.take_next;
+        s.withdraw = h.withdraw_next;
+        s.to = h.to;
+        s.seconds = h.seconds;
+        out.push_back(s);
+    }
+    for (const Waiting& w : m_waiting) out.push_back(w.saved);
+    return out;
+}
+
 bool HandState::restore(const Around& around, const Saved& saved) {
     current(around);
     if (!around.physics.simulating() || saved.entity == 0 || saved.side > 1 || !finite(saved.to) ||
@@ -333,19 +374,21 @@ bool HandState::restore(const Around& around, const Saved& saved) {
         if (w.saved.entity == saved.entity) return false;
     }
     // (Its character not in yet, or its file not read: once it is.)
-    if (!restore_now(around, saved)) m_waiting.push_back({saved, 0});
+    const Restored now = restore_now(around, saved);
+    if (now == Restored::never) return false;
+    if (now == Restored::later) m_waiting.push_back({saved, 0.0, 0.0});
     return true;
 }
 
-bool HandState::restore_now(const Around& around, const Saved& saved) {
-    if (around.scene.find(saved.entity) == nullptr || m_hands.contains(saved.entity) || m_hands.size() >= k_max_hands) {
-        return false;
-    }
+HandState::Restored HandState::restore_now(const Around& around, const Saved& saved) {
+    if (m_hands.contains(saved.entity)) return Restored::never;
+    if (around.scene.find(saved.entity) == nullptr || m_hands.size() >= k_max_hands) return Restored::later;
+    if (AnimationState::skinned_of(around.scene, around.meshes, saved.entity) == nullptr) return Restored::later;
     Hand h;
     h.entity = saved.entity;
-    if (!prepare(around, h).empty() || !h.joints.arm(saved.side)) return false;
+    if (!prepare(around, h).empty() || !h.joints.arm(saved.side)) return Restored::never; // (it has no such arm)
     world::Transform root;
-    if (!root_of(around, saved.entity, root, h.size)) return false;
+    if (!root_of(around, saved.entity, root, h.size)) return Restored::never;
     h.side = saved.side;
     measure(h);
     h.to = saved.to;
@@ -356,10 +399,14 @@ bool HandState::restore_now(const Around& around, const Saved& saved) {
     h.shown = saved.held ? hold_goal(h) : ground_goal(h, root);
     h.from = h.shown;
     h.moved = 1.0f;
-    h.recarry = saved.carrying;
-    if (!around.animation.set_reach(around.scene, around.meshes, saved.entity, h.joints, h.shown).empty()) return false;
+    h.recarry = saved.carrying && saved.held;
+    h.restand = saved.carrying && !saved.held;
+    h.take_next = saved.take && !saved.carrying && !saved.held;
+    h.withdraw_next = saved.withdraw && !saved.held;
+    // (Refused for now: every place to animate taken.)
+    if (!around.animation.set_reach(around.scene, around.meshes, saved.entity, h.joints, h.shown).empty()) return Restored::later;
     m_hands[saved.entity] = std::move(h);
-    return true;
+    return Restored::done;
 }
 
 void HandState::take(const Around& around, Hand& h) {
@@ -374,8 +421,12 @@ void HandState::take(const Around& around, Hand& h) {
         h.why = "the player is not put down yet";
         return;
     }
-    if (!h.palm_made || h.palm == sim::k_no_body) {
-        h.take_next = true; // (its palm is made with the next pose)
+    if (!h.palm_known) {
+        h.take_next = true; // (its palm is known with the next pose)
+        return;
+    }
+    if (const sim::BodyId by = p->carrier; by != sim::k_no_body && by != h.palm) {
+        h.why = "the player is carried by something else (let go there first)";
         return;
     }
     const float r = around.play->settings().body.radius;
@@ -386,7 +437,7 @@ void HandState::take(const Around& around, Hand& h) {
                 " m: about " + metres(static_cast<double>(grow * h.size)) + " times the scene's size)";
         return;
     }
-    if (p->ground == h.palm) {
+    if (h.palm != sim::k_no_body && p->ground == h.palm) {
         // Stood on it already.
         if (around.play->carry_on(h.palm)) {
             h.carrying = true;
@@ -408,6 +459,9 @@ void HandState::take(const Around& around, Hand& h) {
     h.taking = true;
     h.taken = 0.0f;
     h.take_from = p->position;
+    // (No faster than k_take_speed: a giant's palm may be a dozen metres off.)
+    const double way = std::sqrt(apart * apart + above * above);
+    h.take_seconds = std::clamp(static_cast<float>(way) / k_take_speed, k_take_seconds, k_most_take_seconds);
 }
 
 std::string HandState::pick_up(const Around& around, world::EntityId id) {
@@ -417,10 +471,7 @@ std::string HandState::pick_up(const Around& around, world::EntityId id) {
     if (it == m_hands.end() || it->second.stage == Stage::withdrawing) {
         // No hand down yet: laid by the player first, then they are taken.
         if (around.play == nullptr || !around.play->playing()) return "nobody plays (play first)";
-        const auto p = around.play->player();
-        if (!p) return "nobody plays (play first)";
-        const std::string why = offer(around, id, p->position, true, around.play->settings().body.radius + 0.15f,
-                                      std::nullopt, 0.0f);
+        const std::string why = offer_to_player(around, id, std::nullopt, 0.0f);
         if (!why.empty()) return why;
         m_hands.find(id)->second.take_next = true;
         return {};
@@ -502,8 +553,18 @@ std::string HandState::withdraw(const Around& around, world::EntityId id) {
 
 void HandState::update(const Around& around, double seconds) {
     current(around);
-    std::erase_if(m_waiting, [&](Waiting& w) { return restore_now(around, w.saved) || ++w.tries >= k_restore_tries; });
-    if (!(seconds > 0.0)) return;
+    // A load's hands whose characters were not in: tried again, by the clock.
+    const auto now = std::chrono::steady_clock::now();
+    const double passed = m_waiting.empty() || m_clock == std::chrono::steady_clock::time_point{}
+                              ? 0.0
+                              : std::min(std::chrono::duration<double>(now - m_clock).count(), 0.25);
+    m_clock = now;
+    std::erase_if(m_waiting, [&](Waiting& w) {
+        w.waited += passed;
+        if (w.waited < w.next) return false;
+        w.next = w.waited + 0.25;
+        return restore_now(around, w.saved) != Restored::later || w.waited >= k_restore_seconds;
+    });
     for (auto it = m_hands.begin(); it != m_hands.end();) {
         Hand& h = it->second;
         world::Transform root;
@@ -512,6 +573,10 @@ void HandState::update(const Around& around, double seconds) {
             // Hidden, gone, drawing another file, or fallen: let go where it is.
             let_go(around, h, true);
             it = m_hands.erase(it);
+            continue;
+        }
+        if (!(seconds > 0.0)) { // (the game's time stands still: nothing moves)
+            ++it;
             continue;
         }
         const float step = static_cast<float>(seconds) / h.seconds;
@@ -581,6 +646,8 @@ void HandState::follow(const Around& around, double seconds) {
             if (h.palm != sim::k_no_body && world.contains(h.palm)) world.remove(h.palm);
             h.palm = sim::k_no_body;
             h.palm_made = false;
+            h.palm_known = false;
+            h.in_the_way = false;
             h.carrying = false;
             h.taking = false;
             continue;
@@ -614,17 +681,37 @@ void HandState::follow(const Around& around, double seconds) {
                                               static_cast<double>(z.z * half.z)};
         if (!finite(middle)) continue;
         const Quat turn = turn_of(x, y, z);
+        h.palm_known = true;
+        h.palm_at = middle + DVec3{static_cast<double>(y.x * half.y), static_cast<double>(y.y * half.y),
+                                   static_cast<double>(y.z * half.y)};
+        h.palm_long = 2.0f * half.z;
+        h.palm_wide = 2.0f * half.x;
+        PlayState* play = around.play != nullptr && around.play->playing() ? around.play : nullptr;
+        std::optional<sim::CharacterState> player;
+        if (play != nullptr) player = play->player();
+        const bool here = player.has_value();
+        const DVec3 feet = here ? player->position : DVec3{};
+        const sim::BodyId rides_on = here ? player->carrier : sim::k_no_body;
         const bool made = h.palm != sim::k_no_body && world.contains(h.palm);
         const bool resized = std::fabs(half.z - h.palm_half.z) > k_palm_change * half.z;
-        if (!made || resized) {
-            // (Made again as it grows: a body's shape does not change. Whoever rides it rides the new one.)
-            // (Where they stand on it kept, by its new size: its top rises under them as it grows.)
+        // Not made solid over the player (laid where they stand, or they walked under it as it came
+        // down): once they are clear of it, or lifted onto it.
+        h.in_the_way = false;
+        if (!made && !h.carrying && !h.recarry && !h.restand && here) {
+            const DVec3 d = feet - middle;
+            const Vec3 local = rotate(conjugate(turn), Vec3{static_cast<float>(d.x), static_cast<float>(d.y), static_cast<float>(d.z)});
+            const float r = play->settings().body.radius;
+            h.in_the_way = std::fabs(local.x) < half.x + r && std::fabs(local.z) < half.z + r &&
+                           local.y > -half.y - play->settings().body.height && local.y < half.y - 0.05f;
+        }
+        if ((!made && !h.in_the_way) || (made && resized)) {
+            // (Made again as it grows: a body's shape does not change. Whoever rides it rides the new one,
+            // where they stood on it by its new size: its top rises under them.)
             std::optional<DVec3> rides;
-            if (made && h.carrying && around.play != nullptr && around.play->carrier() == h.palm) {
+            if (made && h.carrying && here && rides_on == h.palm) {
                 const auto was = world.state(h.palm);
-                const auto p = around.play->player();
-                if (was && p && h.palm_half.x > 0.0f && h.palm_half.y > 0.0f && h.palm_half.z > 0.0f) {
-                    const DVec3 d = p->position - was->position;
+                if (was && h.palm_half.x > 0.0f && h.palm_half.y > 0.0f && h.palm_half.z > 0.0f) {
+                    const DVec3 d = feet - was->position;
                     const Vec3 local = rotate(conjugate(was->rotation),
                                               Vec3{static_cast<float>(d.x), static_cast<float>(d.y), static_cast<float>(d.z)});
                     const Vec3 now = rotate(turn, Vec3{local.x * half.x / h.palm_half.x, local.y * half.y / h.palm_half.y,
@@ -641,53 +728,55 @@ void HandState::follow(const Around& around, double seconds) {
             desc.friction = 0.9f;
             h.palm = world.add(desc);
             h.palm_half = half;
-            if (h.palm == sim::k_no_body) {
-                h.palm_made = false;
-                h.carrying = false;
-                h.taking = false;
-                continue;
-            }
             if (h.carrying) {
-                if (rides && around.play != nullptr) around.play->put_at(*rides);
-                if (around.play == nullptr || !around.play->carry_on(h.palm)) h.carrying = false;
+                if (rides && play != nullptr) play->put_at(*rides);
+                if (play == nullptr || h.palm == sim::k_no_body || !play->carry_on(h.palm)) h.carrying = false;
             }
-        } else {
+        } else if (made) {
             world.move_kinematic(h.palm, middle, turn);
+        } else {
+            h.palm = sim::k_no_body;
         }
-        h.palm_made = true;
-        h.palm_up = y;
-        h.palm_at = middle + DVec3{static_cast<double>(y.x * half.y), static_cast<double>(y.y * half.y),
-                                   static_cast<double>(y.z * half.y)};
-        h.palm_long = 2.0f * half.z;
-        h.palm_wide = 2.0f * half.x;
+        h.palm_made = h.palm != sim::k_no_body;
         if (h.stage == Stage::offered) {
             const DVec3 wanted{h.to.x, h.to.y + static_cast<double>(half.y), h.to.z};
             const DVec3 off = at_wrist - wanted;
             h.short_by = static_cast<float>(std::sqrt(off.x * off.x + off.y * off.y + off.z * off.z));
         }
-        // Let go of by something else (play stopped, the player travelled): it holds nobody.
-        if (h.carrying && (around.play == nullptr || around.play->carrier() != h.palm)) h.carrying = false;
-        if (h.recarry) {
-            // A save's: on its palm again, as it was.
-            if (around.play != nullptr && around.play->playing() && !around.play->waiting_for_ground()) {
-                h.recarry = false;
-                if (around.play->put_at(h.palm_at) && around.play->carry_on(h.palm)) h.carrying = true;
+        // Let go of by something else (play stopped, the player travelled, another took them): it holds nobody.
+        if (h.carrying && (play == nullptr || play->carrier() != h.palm)) h.carrying = false;
+        if (h.carrying && (h.palm_wide < k_room * play->settings().body.radius || h.palm_long < k_room * play->settings().body.radius)) {
+            // Shrunk under them: too small to hold them now.
+            play->release();
+            h.carrying = false;
+            h.why = "its hand grew too small to hold the player";
+        }
+        if (h.recarry || h.restand) {
+            // A save's: on its palm again, as they were (riding it, or stood on it free).
+            if (play == nullptr) {
+                h.recarry = h.restand = false; // (nobody to put there)
+            } else if (h.palm_made && !play->waiting_for_ground()) {
+                if (play->put_at(h.palm_at) && h.recarry && play->carry_on(h.palm)) h.carrying = true;
+                h.recarry = h.restand = false;
             }
         }
         if (h.stage == Stage::offered && h.take_next && !h.taking && !h.carrying) take(around, h);
         if (h.taking) {
-            if (around.play == nullptr || !around.play->playing()) {
+            if (play == nullptr || play->travelling()) {
                 h.taking = false;
-                h.why = "nobody plays (play first)";
+                h.why = play == nullptr ? "nobody plays (play first)" : "the player went elsewhere";
             } else if (seconds > 0.0) {
-                // Lifted onto the palm, eased at both ends.
-                h.taken = std::min(h.taken + static_cast<float>(seconds) / k_take_seconds, 1.0f);
-                const double t = static_cast<double>(smooth(h.taken));
-                const DVec3 feet = h.take_from + (h.palm_at - h.take_from) * t;
-                around.play->put_at(feet);
-                if (h.taken >= 1.0f) {
+                // Lifted onto the palm: up first, then over (never through its side), eased at both ends.
+                h.taken = std::min(h.taken + static_cast<float>(seconds) / h.take_seconds, 1.0f);
+                const double over = static_cast<double>(smooth(h.taken));
+                const double rise = static_cast<double>(smooth(std::min(2.0f * h.taken, 1.0f)));
+                play->put_at({h.take_from.x + (h.palm_at.x - h.take_from.x) * over,
+                              h.take_from.y + (h.palm_at.y - h.take_from.y) * rise,
+                              h.take_from.z + (h.palm_at.z - h.take_from.z) * over});
+                // (Its palm, not solid while they stood in its way, is made under them with the next pose.)
+                if (h.taken >= 1.0f && h.palm_made) {
                     h.taking = false;
-                    if (around.play->carry_on(h.palm)) {
+                    if (play->carry_on(h.palm)) {
                         h.carrying = true;
                         begin(h, Stage::lifting);
                     } else {

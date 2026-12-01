@@ -129,9 +129,9 @@ ReachJoints find_reach_joints(const Skeleton& skeleton) {
     for (usize i = 0; i < n; ++i) {
         const std::string name = plain(skeleton.names[i]);
         const u32 j = static_cast<u32>(i);
-        if (name == "hips" || name == "pelvis" || name == "hip" || ends_with_any(name, {"basehip", "basepelvis"})) {
-            take(joints.hips, j);
-        }
+        // (Not the helpers that end in the same names: Unreal's "ik_hand_l", "upperarm_twist_01_l".)
+        if (name.rfind("ik", 0) == 0 || name.find("twist") != std::string::npos) continue;
+        if (name == "hip" || ends_with_any(name, {"hips", "pelvis", "basehip"})) take(joints.hips, j);
         if (ends_with_any(name, {"leftarm", "upperarml", "lupperarm", "leftupperarm"})) take(joints.upper_arm[0], j);
         if (ends_with_any(name, {"rightarm", "upperarmr", "rupperarm", "rightupperarm"})) take(joints.upper_arm[1], j);
         if (ends_with_any(name, {"leftforearm", "lowerarml", "lforearm", "leftlowerarm"})) take(joints.forearm[0], j);
@@ -144,12 +144,8 @@ ReachJoints find_reach_joints(const Skeleton& skeleton) {
         if (ends_with_any(name, {"righthandpinky1", "pinky01r", "rpinky1", "rightpinky1"})) take(joints.pinky[1], j);
         if (ends_with_any(name, {"leftupleg", "thighl", "lthigh", "leftthigh"})) take(joints.thigh[0], j);
         if (ends_with_any(name, {"rightupleg", "thighr", "rthigh", "rightthigh"})) take(joints.thigh[1], j);
-        if (name == "leftleg" || ends_with_any(name, {"calfl", "lcalf", "leftcalf", "leftlowerleg"})) {
-            take(joints.calf[0], j);
-        }
-        if (name == "rightleg" || ends_with_any(name, {"calfr", "rcalf", "rightcalf", "rightlowerleg"})) {
-            take(joints.calf[1], j);
-        }
+        if (ends_with_any(name, {"leftleg", "calfl", "lcalf", "leftcalf", "leftlowerleg"})) take(joints.calf[0], j);
+        if (ends_with_any(name, {"rightleg", "calfr", "rcalf", "rightcalf", "rightlowerleg"})) take(joints.calf[1], j);
         if (ends_with_any(name, {"leftfoot", "footl", "lfoot"})) take(joints.foot[0], j);
         if (ends_with_any(name, {"rightfoot", "footr", "rfoot"})) take(joints.foot[1], j);
     }
@@ -166,6 +162,15 @@ ReachJoints find_reach_joints(const Skeleton& skeleton) {
                          below(skeleton, joints.calf[s], joints.thigh[s]) && below(skeleton, joints.foot[s], joints.calf[s]);
         if (!leg) joints.thigh[s] = joints.calf[s] = joints.foot[s] = k_no_reach_joint;
     }
+    // And only those hanging from the hips.
+    for (usize s = 0; s < 2; ++s) {
+        if (in(joints.hips, n) && in(joints.upper_arm[s], n) && !below(skeleton, joints.upper_arm[s], joints.hips)) {
+            joints.upper_arm[s] = joints.forearm[s] = joints.hand[s] = joints.index[s] = joints.pinky[s] = k_no_reach_joint;
+        }
+        if (in(joints.hips, n) && in(joints.thigh[s], n) && !below(skeleton, joints.thigh[s], joints.hips)) {
+            joints.thigh[s] = joints.calf[s] = joints.foot[s] = k_no_reach_joint;
+        }
+    }
     // Which way round a hand's joints give its palm: at rest it faces down, or toward the body.
     if (validate(skeleton).empty() && n == skeleton.size() && n > 0) {
         std::vector<Mat4> rest(n);
@@ -177,8 +182,8 @@ ReachJoints find_reach_joints(const Skeleton& skeleton) {
             const Vec3 pinky = place_of(rest[joints.pinky[s]]);
             const Vec3 normal = cross((index + pinky) * 0.5f - hand, pinky - index);
             // (Down in a T or A pose; toward the body, across it, with the arms hung.)
-            const float inward = s == 0 ? -1.0f : 1.0f; // (its left side is toward +x)
-            const float faces = std::fabs(normal.y) >= std::fabs(normal.x) ? -normal.y : normal.x * inward * -1.0f;
+            const float inward = s == 0 ? -1.0f : 1.0f; // (its left side is toward +x: its left palm faces -x)
+            const float faces = std::fabs(normal.y) >= std::fabs(normal.x) ? -normal.y : normal.x * inward;
             joints.palm_sign[s] = faces >= 0.0f ? 1.0f : -1.0f;
         }
     }
@@ -250,7 +255,7 @@ ReachGoal plan_reach(const Skeleton& skeleton, const ReachJoints& joints, std::s
         const float c = std::cos(lean), s = std::sin(lean);
         // (Tipped about x through the hips: y toward z. Its hips go back a third of how far its shoulders go forward.)
         const Vec3 tipped{up.x, up.y * c - up.z * s, up.y * s + up.z * c};
-        const float back = (tipped.z - up.z) / 3.0f;
+        const float back = joints.legs() ? (tipped.z - up.z) / 3.0f : 0.0f; // (with no legs to follow, its hips stay)
         const Vec3 at{hips.x + tipped.x, hips.y + tipped.y, hips.z + tipped.z - back};
         const float flat = std::hypot(hand.x - at.x, hand.z - at.z);
         float drop = 0.0f;
@@ -288,7 +293,7 @@ float reach_left(const Skeleton& skeleton, const ReachJoints& joints, std::span<
     const float c = std::cos(goal.lean), s = std::sin(goal.lean);
     const Vec3 at{hips.x + up.x, hips.y + up.y * c - up.z * s - goal.drop, hips.z + up.y * s + up.z * c - goal.back};
     const float left = length(goal.hand - at) - 0.999f * arm;
-    return std::isfinite(left) ? std::max(left, 0.0f) : 0.0f;
+    return std::isfinite(left) ? std::max(left, 0.0f) : 1.0e30f; // (a goal that is no place is not reached)
 }
 
 void apply_reach(const Skeleton& skeleton, const ReachJoints& joints, const ReachGoal& goal,
@@ -298,10 +303,11 @@ void apply_reach(const Skeleton& skeleton, const ReachJoints& joints, const Reac
     const usize side = goal.side;
     const float w = std::isfinite(goal.weight) ? std::clamp(goal.weight, 0.0f, 1.0f) : 0.0f;
     if (!(w > 0.0f) || local.size() != n || model.size() != n || !joints.arm(side) || !in(joints.hips, n) ||
-        !in(joints.hand[side], n)) {
+        !in(joints.upper_arm[side], n) || !in(joints.forearm[side], n) || !in(joints.hand[side], n)) {
         return;
     }
-    const bool legs = joints.legs() && in(joints.foot[0], n) && in(joints.foot[1], n);
+    bool legs = joints.legs();
+    for (usize s = 0; s < 2 && legs; ++s) legs = in(joints.thigh[s], n) && in(joints.calf[s], n) && in(joints.foot[s], n);
     Vec3 feet[2]{};
     Quat feet_turned[2]{};
     if (legs) {

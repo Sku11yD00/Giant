@@ -532,6 +532,11 @@ struct PhysicsWorld::Impl {
     std::unordered_map<RagdollId, Ragdoll> ragdolls;
     RagdollId next_ragdoll = 1;
     std::unordered_map<BodyId, RagdollBoneOf> ragdoll_bones; // by bone body
+    // Kinematic bodies sent somewhere (move_kinematic) for the next step, and those the last step
+    // got there: stopped before another step runs, unless sent again (a frame of two steps would
+    // carry one as far again; until then it keeps its speed, for what it carries and lets go).
+    std::vector<JPH::BodyID> kinematic_moves;
+    std::vector<JPH::BodyID> kinematic_arrived;
     void wake(const Ragdoll& r) {
         system.GetBodyInterface().ActivateBodies(r.jolt_ids.data(), static_cast<int>(r.jolt_ids.size()));
     }
@@ -1915,6 +1920,10 @@ void PhysicsWorld::move_kinematic(BodyId id, const DVec3& position, const Quat& 
     if (m_impl->ragdoll_bones.contains(id)) return;
     m_impl->bodies_interface().MoveKinematic(from_id(id), to_jolt(position), to_jolt(rotation),
                                              static_cast<float>(k_step_seconds));
+    std::erase(m_impl->kinematic_arrived, from_id(id));
+    if (std::find(m_impl->kinematic_moves.begin(), m_impl->kinematic_moves.end(), from_id(id)) == m_impl->kinematic_moves.end()) {
+        m_impl->kinematic_moves.push_back(from_id(id));
+    }
 }
 
 u32 PhysicsWorld::step(double seconds) {
@@ -1988,9 +1997,19 @@ u32 PhysicsWorld::step(double seconds) {
                 c.jump_wait = std::max(0.0f, c.jump_wait - static_cast<float>(k_step_seconds));
             }
         }
+        // Those the last step got where they were sent stand now.
+        for (const JPH::BodyID arrived : m_impl->kinematic_arrived) {
+            JPH::BodyInterface& bodies = m_impl->bodies_interface();
+            if (bodies.IsAdded(arrived) && bodies.GetMotionType(arrived) == JPH::EMotionType::Kinematic) {
+                bodies.SetLinearAndAngularVelocity(arrived, JPH::Vec3::sZero(), JPH::Vec3::sZero());
+            }
+        }
+        m_impl->kinematic_arrived.clear();
         const JPH::EPhysicsUpdateError error =
             m_impl->system.Update(static_cast<float>(k_step_seconds), 1, &m_impl->temp, &m_impl->jobs);
         m_impl->jobs.drain();
+        m_impl->kinematic_arrived.swap(m_impl->kinematic_moves);
+        m_impl->kinematic_moves.clear();
         for (auto& [id, c] : m_impl->characters) {
             if (!c.carrier.IsInvalid()) {
                 m_impl->carry(c);

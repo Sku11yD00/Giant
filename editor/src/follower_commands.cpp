@@ -3,6 +3,7 @@
 #include "editor_commands.h"
 #include "follower_state.h"
 #include "game_saves.h"
+#include "hand_state.h"
 #include "physics_state.h"
 #include "play_state.h"
 #include "ragdoll_state.h"
@@ -68,9 +69,11 @@ bool player_of(const EditorState& state, FollowerState::Leader& out) {
 
 void connect_followers(EditorState& state) {
     if (state.physics == nullptr || state.walkers == nullptr || state.followers == nullptr) return;
-    // (A ragdoll, or one a loading game has still to put back where it was, is not sent walking.)
+    // (A ragdoll, one a loading game has still to put back where it was, or one reaching is not sent walking.)
     state.followers->busy = [&state](world::EntityId id) {
         if (state.saves != nullptr && state.saves->holds(id)) return true;
+        // (One with a hand down, or holding its leader before its chest, does not walk off or back away.)
+        if (state.hands != nullptr && state.hands->find(id) != nullptr) return true;
         return state.ragdolls != nullptr && state.ragdolls->current(state.scene) && state.ragdolls->find(id) != nullptr;
     };
     // With each fixed step run by hand (step_physics), before the walkers are steered.

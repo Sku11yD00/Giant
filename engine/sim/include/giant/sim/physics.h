@@ -396,7 +396,7 @@ public:
     // characters') are left alone.
     void add_impulse(BodyId id, const Vec3& impulse, const DVec3& point);
     // A kinematic body reaches this place by the end of the next fixed
-    // step, pushing what is in the way.
+    // step, pushing what is in the way, and stands there (until sent again).
     void move_kinematic(BodyId id, const DVec3& position, const Quat& rotation);
 
     // Moves time on by `seconds` (see the top of this file); returns the

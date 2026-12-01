@@ -12,7 +12,7 @@
 // the model's space, at the scene's size (a giant's is hers divided by her
 // size), facing +z, y up.
 //
-// A solve touches eleven joints' local rotations and one translation and
+// A solve touches ten joints' local rotations and one translation and
 // runs model_matrices up to six times: tens of microseconds for a character,
 // nothing allocated.
 #pragma once
@@ -51,7 +51,8 @@ struct ReachJoints {
 // "upperarm_l", "lowerarm_l", "hand_l", "thigh_l", "calf_l"; Character
 // Creator's "CC_Base_L_Upperarm", "CC_Base_L_Forearm", "CC_Base_L_Hand",
 // "CC_Base_L_Thigh", "CC_Base_L_Calf"; case, punctuation and any prefix
-// ignored). k_no_reach_joint for one not found.
+// ignored; never a helper joint: one whose name begins "ik" or has "twist"
+// in it). k_no_reach_joint for one not found.
 ReachJoints find_reach_joints(const Skeleton& skeleton);
 
 // What a reach asks of a pose.

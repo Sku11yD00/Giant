@@ -1,7 +1,7 @@
 // The editor's hands: a character reaching down, offering a hand palm up
 // on the ground, picking the player up and carrying them before its chest,
 // and putting them down again, at whatever size it is (a person's hand
-// holds nobody: one grown to seven times a person or so does).
+// holds nobody: one grown to eight times a person or so does).
 //
 // The reach is no clip: each frame the hand's goal (on the ground where it
 // was offered, or before the chest) is put into the character's own space
@@ -15,16 +15,20 @@
 //
 // The palm is a body of its own while the hand lies offered or holds (a
 // kinematic slab as long and wide as the hand, moved to where the pose has
-// it each frame, a frame behind what is drawn): the player can walk or
-// climb onto it, and is carried on it as anything carries the player
+// it each frame, a step behind what is drawn; not made while the player
+// stands where it would lie): the player can walk or climb onto it, and is
+// carried on it as anything carries the player
 // (PhysicsWorld::carry_character). Picked up from beside the hand, the
-// player is lifted onto the palm over k_take_seconds first.
+// player is lifted onto the palm first: up, then over, at k_take_speed at
+// most.
 //
 // Stages: reaching (down to the ground), offered (lying there), lifting,
 // holding, lowering, withdrawing (back to what its clips give; then gone).
 // At most k_max_hands reach at once, one hand each. A hand is let go at
 // once (the player released where they are) when its character is hidden,
 // goes, draws another file or falls as a ragdoll.
+//
+// One reaching is not sent walking by `follow` (FollowerState's `busy`).
 //
 // View state: not undone; game saves keep who offers or holds what
 // (GameSaves). Stopping the simulation, or another scene, lets all go.
@@ -34,6 +38,7 @@
 #include "giant/sim/physics.h"
 #include "giant/world/scene.h"
 
+#include <chrono>
 #include <map>
 #include <memory>
 #include <optional>
@@ -53,7 +58,10 @@ struct EditorState;
 class HandState {
 public:
     static constexpr usize k_max_hands = 16;
-    static constexpr float k_take_seconds = 0.5f; // the player lifted onto the palm
+    static constexpr float k_take_seconds = 0.5f; // the player lifted onto the palm, at least
+    static constexpr float k_take_speed = 8.0f;   // metres a second at most (a longer lift takes longer), and
+    static constexpr float k_most_take_seconds = 3.0f; // so long at most
+    static constexpr double k_restore_seconds = 20.0; // a save's hand whose character is not in is waited for so long
     static constexpr double k_let_go_seconds = 4.0; // a hand that put someone down waits so long for them to step off
     static constexpr float k_least_seconds = 0.1f;
     static constexpr float k_most_seconds = 60.0f;
@@ -85,8 +93,10 @@ public:
         float size = 1.0f;     // times the scene's scale, as last seen
         float reach = 0.0f;    // metres from its feet, over the ground, its hand can be laid
         float short_by = 0.0f; // metres its wrist is from where it should be (out of reach: more than a little)
-        bool palm_made = false;
-        DVec3 palm_at{};       // the palm's middle, where the player stands (world), once made
+        bool palm_known = false; // where its palm is, from a pose (palm_at, palm_long, palm_wide)
+        bool palm_made = false;  // solid
+        bool in_the_way = false; // the player stands where it lies: not solid until they are clear (or lifted)
+        DVec3 palm_at{};       // the palm's middle, where the player stands (world)
         float palm_long = 0.0f; // metres
         float palm_wide = 0.0f;
         std::string why;       // why it did not take the player, when it did not
@@ -106,21 +116,26 @@ public:
         float moved = 1.0f;         // 0 to 1 of the move
         sim::BodyId palm = sim::k_no_body;
         Vec3 palm_half{};           // as the body was made
-        Vec3 palm_up{0.0f, 1.0f, 0.0f};
         float taken = 0.0f;         // 0 to 1 of the lift onto the palm
+        float take_seconds = k_take_seconds;
         DVec3 take_from{};
         double offered_for = 0.0;
         bool recarry = false;       // a save's: carried again once its palm is made
+        bool restand = false;       // a save's: stood on its palm again, free (it was being put down)
     };
 
     // `id` reaches down and lays a hand palm up with its wrist on `to` (the ground there), its
     // fingers pointing away from itself; `tips`: `to` is where its fingertips end, short by
-    // `margin` metres (someone standing there). `side`: 0 left, 1 right; none: the nearer.
-    // `seconds`: each move's (0 or less: by its size). Empty: done; else why not (not simulating,
-    // no such entity, no arm to reach with, out of reach, too many hands, it holds someone).
-    // One already reaching with that hand reaches for the new place.
+    // `margin` metres (someone standing there). `side`: 0 left, 1 right; none: the nearer (the
+    // one it already reaches with, if it does). `seconds`: each move's (0 or less: by its size,
+    // or as it had). Empty: done; else why not (not simulating, no such entity, no arm to reach
+    // with, out of reach, too many hands, it holds someone). One already reaching reaches for
+    // the new place with the same hand.
     std::string offer(const Around& around, world::EntityId id, DVec3 to, bool tips, float margin,
                       std::optional<usize> side, float seconds);
+    // As offer, its fingertips just short of the ground under the player (wherever they are:
+    // in the air, on something that moves).
+    std::string offer_to_player(const Around& around, world::EntityId id, std::optional<usize> side, float seconds);
     // The offered hand takes the player (standing on it, or beside it: lifted on) and lifts
     // them before its chest. One still reaching does so once it lies offered. Empty: done or
     // under way; else why not.
@@ -140,16 +155,24 @@ public:
     // The simulation and scene as they are now: stopped, run again or another scene, all are let go.
     void current(const Around& around);
 
-    // As a game save had it (GameSaves): lying offered, or holding (`held`), the player on it
-    // (`carrying`). False: it cannot (as offer).
+    // As a game save keeps one (GameSaves): lying offered (one reaching or lowering is saved
+    // as there already), or lifted (`held`); the player on it (`carrying`: held, they ride it
+    // again; not held, it was putting them down: they stand on it, free); about to take the
+    // player (`take`) or to be taken back (`withdraw`). One being taken back is not kept.
     struct Saved {
         world::EntityId entity = 0;
         usize side = 1;
         bool held = false;
         bool carrying = false;
+        bool take = false;
+        bool withdraw = false;
         DVec3 to{};
         float seconds = 1.5f;
     };
+    // Every hand as a save keeps it, those of a load still waited for too.
+    std::vector<Saved> saved() const;
+    // False: it cannot be (not simulating, a bad one, too many, one of that entity already).
+    // One whose character is not in or not read yet is waited for (k_restore_seconds).
     bool restore(const Around& around, const Saved& saved);
     // Every hand let go at once (another game loaded).
     void clear(const Around& around);
@@ -168,14 +191,17 @@ private:
     u64 m_scene = 0;
     u64 m_run = 0;
     u64 m_clears = 0;
-    // A save's, whose character was not in or not read yet: tried again each update, k_restore_tries at most.
+    // A save's, whose character was not in or not read yet: tried again four times a second
+    // (by the clock: a load may stand the game's time still), for k_restore_seconds.
     struct Waiting {
         Saved saved;
-        u32 tries = 0;
+        double waited = 0.0;
+        double next = 0.0;
     };
     std::vector<Waiting> m_waiting;
-    static constexpr u32 k_restore_tries = 1200;
-    bool restore_now(const Around& around, const Saved& saved);
+    std::chrono::steady_clock::time_point m_clock{};
+    enum class Restored : u8 { done, later, never };
+    Restored restore_now(const Around& around, const Saved& saved);
 };
 
 // What the hands work with, from the editor's state (none: hands are not available).

@@ -12,6 +12,7 @@
 #include "giant_test.h"
 #include "gltf_test_files.h"
 
+#include <algorithm>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
@@ -183,16 +184,29 @@ GIANT_TEST("hands: a hand is laid palm up on the ground where asked, its feet wh
     r = f.run("offer_hand", {{"id", id}, {"to", {-0.2, 0.0, 0.6}}});
     GIANT_CHECK(r.ok && r.value["stage"] == "reaching" && r.value["seconds"].get<double>() == 0.5);
     f.frames(0.7);
-    const DVec3 moved = f.joint(id, "RightHand");
+    DVec3 moved = f.joint(id, "RightHand");
     GIANT_CHECK(std::fabs(moved.x + 0.2) < 0.01 && std::fabs(moved.z - 0.6) < 0.01);
-    // The game's time standing still: nothing moves.
+    // A place on its other side, no hand named: the hand it reaches with crosses over.
+    r = f.run("offer_hand", {{"id", id}, {"to", {0.05, 0.0, 0.5}}});
+    GIANT_CHECK(r.ok && r.value["hand"] == "right");
+    f.frames(0.7);
+    moved = f.joint(id, "RightHand");
+    GIANT_CHECK(std::fabs(moved.x - 0.05) < 0.01 && std::fabs(moved.z - 0.5) < 0.01);
+    // A place that is none (past what the schema's own check would take, were it made): refused.
+    GIANT_CHECK(text_of(f.run("offer_hand", {{"id", id}, {"to", {1e300, 0.0, 0.0}}})).find("no place") != std::string::npos);
+    const DVec3 lies = f.hands.find(id)->palm_at;
+    GIANT_CHECK(f.hands.find(id)->palm_made && std::fabs(f.under(lies.x, lies.z, 1.0) - lies.y) < 0.005);
+    // The game's time standing still: nothing moves (its hand as far back as it was, however many frames).
     r = f.run("withdraw_hand", {{"id", id}});
     GIANT_CHECK(r.ok && r.value["stage"] == "withdrawing");
+    f.frames(0.1);
+    const DVec3 part_way = f.joint(id, "RightHand");
+    GIANT_CHECK(part_way.y > moved.y + 0.01);
     for (int i = 0; i < 60; ++i) f.frame(0.0);
     GIANT_CHECK(f.hands.find(id) != nullptr && f.hands.find(id)->stage == HandState::Stage::withdrawing);
-    // Taken back: its palm solid no more at once, then the pose its clips give, and no hand.
-    f.frame();
-    GIANT_CHECK(std::fabs(f.under(palm.x, palm.z, 1.0)) < 0.005 || f.under(moved.x, moved.z + 0.05, 1.0) < 0.005);
+    GIANT_CHECK(apart(f.joint(id, "RightHand"), part_way) < 1e-6);
+    // Taken back: its palm solid no more at once (only the floor where it lay), then the pose its clips give, and no hand.
+    GIANT_CHECK(std::fabs(f.under(lies.x, lies.z, 1.0)) < 0.005);
     f.frames(0.7);
     GIANT_CHECK(f.hands.hands().empty() && !f.animation.reaches(id));
     GIANT_CHECK(f.run("get_hands").value["hands"].empty());
@@ -211,6 +225,15 @@ GIANT_TEST("hands: a hand is laid palm up on the ground where asked, its feet wh
     GIANT_CHECK(f.run("withdraw_hand", {{"id", still}}).ok);
     f.frames(0.4);
     GIANT_CHECK(f.hands.hands().empty() && f.animation.find(still) == nullptr);
+    // Hidden while the game's time stands still: let go all the same.
+    GIANT_CHECK(f.run("offer_hand", {{"id", still}, {"to", {10.3, 0.0, 0.5}}, {"seconds", 0.2}}).ok);
+    f.frames(0.4);
+    GIANT_CHECK(f.hands.find(still) != nullptr && f.hands.find(still)->palm_made);
+    const sim::BodyId gone = f.hands.find(still)->palm;
+    GIANT_CHECK(f.run("set_entity", {{"id", still}, {"visible", false}}).ok);
+    f.frame(0.0);
+    f.frame(0.0);
+    GIANT_CHECK(f.hands.hands().empty() && !f.physics.world().contains(gone));
     // Stopping the simulation lets every hand go.
     GIANT_CHECK(f.run("offer_hand", {{"id", id}, {"to", {-0.3, 0.0, 0.5}}, {"seconds", 0.2}}).ok);
     f.frames(0.4);
@@ -361,4 +384,81 @@ GIANT_TEST("hands: the player stood on an offered palm is taken at once; a hidde
     f.frames(0.1);
     GIANT_CHECK(f.hands.find(id) != nullptr && !f.hands.find(id)->carrying);
     GIANT_CHECK(f.run("withdraw_hand", {{"id", id}}).ok);
+}
+
+GIANT_TEST("hands: a giant turned and standing elsewhere lays its hand where asked; frames of two steps carry no further") {
+    Fixture f;
+    const world::EntityId id = f.reacher(50.0, -20.0);
+    // Facing +x (a quarter turn about +y).
+    GIANT_CHECK(f.run("set_entity", {{"id", id}, {"rotation", {{"yaw", 90.0}}}}).ok);
+    f.simulate();
+    GIANT_CHECK(f.growth.grow(f.state.scene, id, 20.0f, 0.0).empty());
+    f.frames(0.1);
+    // Before it (+x of it), a little to its right (-z... its right is toward -z's other side: +z).
+    ai::CommandResult r = f.run("offer_hand", {{"id", id}, {"to", {62.0, 0.0, -16.0}}, {"seconds", 0.3}});
+    GIANT_CHECK(r.ok && r.value["hand"] == "right");
+    f.frames(0.6);
+    const HandState::Hand* h = f.hands.find(id);
+    GIANT_CHECK(h != nullptr && h->stage == HandState::Stage::offered && h->palm_made && h->short_by < 0.2f);
+    // Its palm lies beyond its wrist, away from it, level, and is solid there.
+    GIANT_CHECK(h->palm_at.x > 62.5 && std::fabs(h->palm_at.z + 16.0) < 2.5 && h->palm_at.y > 0.2 && h->palm_at.y < 1.0);
+    f.frames(0.1);
+    GIANT_CHECK(std::fabs(f.under(h->palm_at.x, h->palm_at.z, 5.0) - h->palm_at.y) < 0.02);
+    // The player put on it and lifted; then the giant slides along at 12 m/s under frames of two fixed steps
+    // (a game at 30 frames a second): they ride its palm, never carried on past it.
+    f.start_play({h->palm_at.x, h->palm_at.y + 1.8, h->palm_at.z});
+    GIANT_CHECK(f.run("pick_up", {{"id", id}}).ok);
+    f.frames(0.6);
+    h = f.hands.find(id);
+    GIANT_CHECK(h->carrying && h->stage == HandState::Stage::holding);
+    double worst = 0.0;
+    for (int i = 0; i < 45; ++i) {
+        GIANT_CHECK(f.run("set_entity", {{"id", id}, {"position", {50.0, 0.0, -20.0 - 0.4 * (i + 1)}}}).ok);
+        const DVec3 was = f.hands.find(id)->palm_at;
+        f.frame(1.0 / 30.0);
+        // (The player is where the palm was sent the frame before: on it, a frame behind.)
+        if (i > 1) worst = std::max(worst, apart(f.player(), was));
+    }
+    GIANT_CHECK(worst < 0.05);
+    GIANT_CHECK(f.hands.find(id)->carrying);
+}
+
+GIANT_TEST("hands: a palm is not made solid over the player; another giant cannot take who one holds; a hand shrunk lets go") {
+    Fixture f;
+    const world::EntityId id = f.reacher();
+    const world::EntityId other = f.reacher(0.0, 24.0);
+    GIANT_CHECK(f.run("set_entity", {{"id", other}, {"rotation", {{"yaw", 180.0}}}}).ok); // (facing the first)
+    f.simulate();
+    GIANT_CHECK(f.growth.grow(f.state.scene, id, 20.0f, 0.0).empty() && f.growth.grow(f.state.scene, other, 20.0f, 0.0).empty());
+    f.frames(0.1);
+    f.start_play({-4.0, 1.7, 12.0});
+    const DVec3 stood = f.player();
+    // A hand laid right where they stand: it lies there, not solid, and they are not pushed about.
+    ai::CommandResult r = f.run("offer_hand", {{"id", id}, {"to", {stood.x, 0.0, stood.z - 1.5}}, {"seconds", 0.3}});
+    GIANT_CHECK(r.ok);
+    f.frames(0.6);
+    r = f.run("get_hands");
+    GIANT_CHECK(r.ok && r.value["hands"][0]["stage"] == "offered" && r.value["hands"][0].value("in_the_way", false));
+    GIANT_CHECK(r.value["hands"][0]["palm"]["solid"] == false && f.hands.find(id)->palm == sim::k_no_body);
+    GIANT_CHECK(apart(f.player(), stood) < 0.05);
+    // Picked up from there: lifted onto it, its palm made under them, and held.
+    r = f.run("pick_up", {{"id", id}});
+    GIANT_CHECK(r.ok && r.value["taking"] == true);
+    f.frames(1.5);
+    const HandState::Hand* h = f.hands.find(id);
+    GIANT_CHECK(h->carrying && h->palm_made && h->stage == HandState::Stage::holding && f.play.carrier() == h->palm);
+    // The other giant reaches for them (the ground under them) and may not take them.
+    r = f.run("offer_hand", {{"id", other}, {"seconds", 0.3}});
+    GIANT_CHECK(r.ok && std::fabs(r.value["to"][1].get<double>()) < 0.01);
+    f.frames(0.6);
+    GIANT_CHECK(text_of(f.run("pick_up", {{"id", other}})).find("carried by something else") != std::string::npos);
+    GIANT_CHECK(f.hands.find(id)->carrying && f.play.carrier() == f.hands.find(id)->palm);
+    // It shrinks to a person's size with them in its hand: let go when its palm is too small for them.
+    GIANT_CHECK(f.growth.grow(f.state.scene, id, 1.0f, 1.0).empty());
+    f.frames(1.5);
+    h = f.hands.find(id);
+    GIANT_CHECK(h != nullptr && !h->carrying && f.play.carrier() == sim::k_no_body);
+    GIANT_CHECK(h->why.find("too small") != std::string::npos);
+    f.frames(3.0);
+    GIANT_CHECK(std::fabs(f.player().y) < 0.5);
 }
