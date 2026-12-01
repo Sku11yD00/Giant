@@ -535,7 +535,15 @@ struct PhysicsWorld::Impl {
     // Kinematic bodies sent somewhere (move_kinematic) for the next step, and those the last step
     // got there: stopped before another step runs, unless sent again (a frame of two steps would
     // carry one as far again; until then it keeps its speed, for what it carries and lets go).
-    std::vector<JPH::BodyID> kinematic_moves;
+    // Kinematic bodies sent somewhere (move_kinematic), to be moved there over the steps of the
+    // next call that runs any; and those that call got there, which stand from the call after
+    // unless sent again.
+    struct KinematicMove {
+        JPH::BodyID body;
+        JPH::RVec3 position;
+        JPH::Quat rotation;
+    };
+    std::vector<KinematicMove> kinematic_moves;
     std::vector<JPH::BodyID> kinematic_arrived;
     void wake(const Ragdoll& r) {
         system.GetBodyInterface().ActivateBodies(r.jolt_ids.data(), static_cast<int>(r.jolt_ids.size()));
@@ -1918,11 +1926,15 @@ void PhysicsWorld::add_impulse(BodyId id, const Vec3& impulse, const DVec3& poin
 void PhysicsWorld::move_kinematic(BodyId id, const DVec3& position, const Quat& rotation) {
     if (!contains(id) || !finite(position) || !finite(rotation) || m_impl->is_character_body(from_id(id))) return;
     if (m_impl->ragdoll_bones.contains(id)) return;
-    m_impl->bodies_interface().MoveKinematic(from_id(id), to_jolt(position), to_jolt(rotation),
-                                             static_cast<float>(k_step_seconds));
-    std::erase(m_impl->kinematic_arrived, from_id(id));
-    if (std::find(m_impl->kinematic_moves.begin(), m_impl->kinematic_moves.end(), from_id(id)) == m_impl->kinematic_moves.end()) {
-        m_impl->kinematic_moves.push_back(from_id(id));
+    if (m_impl->bodies_interface().GetMotionType(from_id(id)) != JPH::EMotionType::Kinematic) return;
+    // (Moved by step(), at one speed over all the steps of its call: see there.)
+    const Impl::KinematicMove move{from_id(id), to_jolt(position), to_jolt(rotation)};
+    const auto sent = std::find_if(m_impl->kinematic_moves.begin(), m_impl->kinematic_moves.end(),
+                                   [&](const Impl::KinematicMove& m) { return m.body == move.body; });
+    if (sent != m_impl->kinematic_moves.end()) {
+        *sent = move;
+    } else {
+        m_impl->kinematic_moves.push_back(move);
     }
 }
 
@@ -1937,6 +1949,33 @@ u32 PhysicsWorld::step(double seconds) {
         return 0;
     }
     m_impl->carried += seconds;
+    // Kinematic bodies sent somewhere go there at one speed over all of this call's steps (a
+    // frame of two steps moves them half the way in each: what stands on one is carried evenly,
+    // and a body sent every frame is where it was sent at each frame's end, however many steps
+    // the frame ran). Those the last call got there and nobody sent again stand, before the
+    // characters step.
+    u32 steps = 0;
+    for (double left = m_impl->carried; left >= k_step_seconds && steps < m_impl->settings.max_steps_per_call; left -= k_step_seconds) {
+        ++steps;
+    }
+    if (steps > 0) {
+        JPH::BodyInterface& bodies = m_impl->bodies_interface();
+        const auto kinematic = [&](JPH::BodyID body) {
+            return bodies.IsAdded(body) && bodies.GetMotionType(body) == JPH::EMotionType::Kinematic;
+        };
+        for (const JPH::BodyID arrived : m_impl->kinematic_arrived) {
+            const bool again = std::any_of(m_impl->kinematic_moves.begin(), m_impl->kinematic_moves.end(),
+                                           [&](const Impl::KinematicMove& m) { return m.body == arrived; });
+            if (!again && kinematic(arrived)) bodies.SetLinearAndAngularVelocity(arrived, JPH::Vec3::sZero(), JPH::Vec3::sZero());
+        }
+        m_impl->kinematic_arrived.clear();
+        for (const Impl::KinematicMove& m : m_impl->kinematic_moves) {
+            if (!kinematic(m.body)) continue;
+            bodies.MoveKinematic(m.body, m.position, m.rotation, static_cast<float>(steps * k_step_seconds));
+            m_impl->kinematic_arrived.push_back(m.body);
+        }
+        m_impl->kinematic_moves.clear();
+    }
     u32 run = 0;
     while (m_impl->carried >= k_step_seconds) {
         if (run == m_impl->settings.max_steps_per_call) {
@@ -1997,19 +2036,9 @@ u32 PhysicsWorld::step(double seconds) {
                 c.jump_wait = std::max(0.0f, c.jump_wait - static_cast<float>(k_step_seconds));
             }
         }
-        // Those the last step got where they were sent stand now.
-        for (const JPH::BodyID arrived : m_impl->kinematic_arrived) {
-            JPH::BodyInterface& bodies = m_impl->bodies_interface();
-            if (bodies.IsAdded(arrived) && bodies.GetMotionType(arrived) == JPH::EMotionType::Kinematic) {
-                bodies.SetLinearAndAngularVelocity(arrived, JPH::Vec3::sZero(), JPH::Vec3::sZero());
-            }
-        }
-        m_impl->kinematic_arrived.clear();
         const JPH::EPhysicsUpdateError error =
             m_impl->system.Update(static_cast<float>(k_step_seconds), 1, &m_impl->temp, &m_impl->jobs);
         m_impl->jobs.drain();
-        m_impl->kinematic_arrived.swap(m_impl->kinematic_moves);
-        m_impl->kinematic_moves.clear();
         for (auto& [id, c] : m_impl->characters) {
             if (!c.carrier.IsInvalid()) {
                 m_impl->carry(c);

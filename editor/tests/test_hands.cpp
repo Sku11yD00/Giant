@@ -386,6 +386,30 @@ GIANT_TEST("hands: the player stood on an offered palm is taken at once; a hidde
     GIANT_CHECK(f.run("withdraw_hand", {{"id", id}}).ok);
 }
 
+GIANT_TEST("hands: a player who goes elsewhere while being lifted onto a palm is let go there") {
+    Fixture f;
+    const world::EntityId id = f.reacher();
+    f.simulate();
+    GIANT_CHECK(f.growth.grow(f.state.scene, id, 25.0f, 0.0).empty());
+    f.frames(0.1);
+    GIANT_CHECK(f.run("offer_hand", {{"id", id}, {"to", {-5.0, 0.0, 12.0}}, {"seconds", 0.3}}).ok);
+    f.frames(0.6);
+    const HandState::Hand* h = f.hands.find(id);
+    GIANT_CHECK(h != nullptr && h->palm_made);
+    // Beside its palm, on the ground: the lift takes half a second at least.
+    f.start_play({h->palm_at.x + 0.5 * static_cast<double>(h->palm_wide) + 0.8, 0.0, h->palm_at.z});
+    GIANT_CHECK(f.run("pick_up", {{"id", id}}).ok);
+    f.frame();
+    f.frame();
+    h = f.hands.find(id);
+    GIANT_CHECK(h != nullptr && h->taking);
+    GIANT_CHECK(f.play.put_at({40.0, 0.0, -30.0}));
+    f.frames(1.0);
+    h = f.hands.find(id);
+    GIANT_CHECK(h != nullptr && !h->taking && !h->carrying && h->why.find("elsewhere") != std::string::npos);
+    GIANT_CHECK(f.play.carrier() == sim::k_no_body && std::fabs(f.player().x - 40.0) < 0.5 && std::fabs(f.player().z + 30.0) < 0.5);
+}
+
 GIANT_TEST("hands: a giant turned and standing elsewhere lays its hand where asked; frames of two steps carry no further") {
     Fixture f;
     const world::EntityId id = f.reacher(50.0, -20.0);

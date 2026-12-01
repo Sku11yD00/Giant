@@ -119,6 +119,9 @@ public:
         float taken = 0.0f;         // 0 to 1 of the lift onto the palm
         float take_seconds = k_take_seconds;
         DVec3 take_from{};
+        float take_split = 0.5f;    // the part of the lift that is its rise (the rest goes across)
+        DVec3 take_last{};          // where the lift last put the player (one found elsewhere went by other means)
+        double take_stuck = 0.0;    // seconds the lift has waited at its end for a palm to stand on
         double offered_for = 0.0;
         bool recarry = false;       // a save's: carried again once its palm is made
         bool restand = false;       // a save's: stood on its palm again, free (it was being put down)
@@ -133,8 +136,8 @@ public:
     // the new place with the same hand.
     std::string offer(const Around& around, world::EntityId id, DVec3 to, bool tips, float margin,
                       std::optional<usize> side, float seconds);
-    // As offer, its fingertips just short of the ground under the player (wherever they are:
-    // in the air, on something that moves).
+    // As offer, its fingertips just short of where the player stands (on the ground or on a
+    // thing: at their feet), or of the ground under one in the air or carried.
     std::string offer_to_player(const Around& around, world::EntityId id, std::optional<usize> side, float seconds);
     // The offered hand takes the player (standing on it, or beside it: lifted on) and lifts
     // them before its chest. One still reaching does so once it lies offered. Empty: done or
@@ -173,7 +176,7 @@ public:
     std::vector<Saved> saved() const;
     // False: it cannot be (not simulating, a bad one, too many, one of that entity already).
     // One whose character is not in or not read yet is waited for (k_restore_seconds).
-    bool restore(const Around& around, const Saved& saved);
+    bool restore(const Around& around, const Saved& from);
     // Every hand let go at once (another game loaded).
     void clear(const Around& around);
 
@@ -201,7 +204,7 @@ private:
     std::vector<Waiting> m_waiting;
     std::chrono::steady_clock::time_point m_clock{};
     enum class Restored : u8 { done, later, never };
-    Restored restore_now(const Around& around, const Saved& saved);
+    Restored restore_now(const Around& around, const Saved& from);
 };
 
 // What the hands work with, from the editor's state (none: hands are not available).

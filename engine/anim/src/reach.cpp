@@ -11,6 +11,19 @@ namespace giant::anim {
 
 namespace {
 
+// A helper joint for other tools' reaching (Unreal's "ik_hand_l", "ik_foot_root"): "ik" and
+// punctuation, at the name's start or after other punctuation.
+bool ik_helper(const std::string& name) {
+    for (usize i = 0; i + 2 < name.size(); ++i) {
+        const auto letter = [&](usize k) { return std::isalnum(static_cast<unsigned char>(name[k])) != 0; };
+        if ((i == 0 || !letter(i - 1)) && std::tolower(static_cast<unsigned char>(name[i])) == 'i' &&
+            std::tolower(static_cast<unsigned char>(name[i + 1])) == 'k' && !letter(i + 2)) {
+            return true;
+        }
+    }
+    return false;
+}
+
 std::string plain(const std::string& name) {
     const usize cut = name.find_last_of(":|");
     std::string out;
@@ -130,7 +143,7 @@ ReachJoints find_reach_joints(const Skeleton& skeleton) {
         const std::string name = plain(skeleton.names[i]);
         const u32 j = static_cast<u32>(i);
         // (Not the helpers that end in the same names: Unreal's "ik_hand_l", "upperarm_twist_01_l".)
-        if (name.rfind("ik", 0) == 0 || name.find("twist") != std::string::npos) continue;
+        if (ik_helper(skeleton.names[i]) || name.find("twist") != std::string::npos) continue;
         if (name == "hip" || ends_with_any(name, {"hips", "pelvis", "basehip"})) take(joints.hips, j);
         if (ends_with_any(name, {"leftarm", "upperarml", "lupperarm", "leftupperarm"})) take(joints.upper_arm[0], j);
         if (ends_with_any(name, {"rightarm", "upperarmr", "rupperarm", "rightupperarm"})) take(joints.upper_arm[1], j);
@@ -183,7 +196,10 @@ ReachJoints find_reach_joints(const Skeleton& skeleton) {
             const Vec3 normal = cross((index + pinky) * 0.5f - hand, pinky - index);
             // (Down in a T or A pose; toward the body, across it, with the arms hung.)
             const float inward = s == 0 ? -1.0f : 1.0f; // (its left side is toward +x: its left palm faces -x)
-            const float faces = std::fabs(normal.y) >= std::fabs(normal.x) ? -normal.y : normal.x * inward;
+            // (Hung with the palms turned back, as some rigs rest: neither says, and those face back.)
+            const float most = std::max(std::fabs(normal.x), std::fabs(normal.y));
+            const float faces = std::fabs(normal.z) > most ? -normal.z
+                                : std::fabs(normal.y) >= std::fabs(normal.x) ? -normal.y : normal.x * inward;
             joints.palm_sign[s] = faces >= 0.0f ? 1.0f : -1.0f;
         }
     }
