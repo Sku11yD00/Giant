@@ -273,25 +273,29 @@ of the giant work. What OUTGROWN adds on top:
 | --- | --- | --- | --- |
 | Live growth, movement at her size, footsteps, follow at any size, reach/offer a hand/carry, climbing on her, riding and commanding, light and shadow at her size, voice by size | being built (engine thread, through about Dec 9) | none | none |
 | Her model and animations | FBX and glTF import, Character Creator support (merged) | none | none |
-| **Paired animations at any size** | carry and offer a hand | a paired animation: two characters' clips played in sync with alignment points, scaled to her size; your body moves, your view stays yours | M to L |
+| **Paired animations at any size** | carry and offer a hand (today the engine moves the player between her hand and shoulder, not a synced clip) | a paired animation: two characters' clips played in step with alignment points at any size, hand-over between a clip and physics; your body moves, your view stays yours | 2 pieces |
 | **Spear** | ballistics and hits (W1a), ragdolls | held weapon, thrust (melee hit), throw and pick up | M |
 | **Hunting animals** | walkers, navigation, perception, ragdolls | animal behaviours: graze, flee, herd, charge; big game she can pin | M (game) |
-| **The ice front** | weather (snow, storm), destruction, falling trees | a moving glacier wall and storm that advances to a marker and stops; kills on contact; snaps forests it passes | M |
-| **Snow and ice** | footprints and craters, water | deep snow that keeps trails (yours and hers), frozen lakes that crack and break under her weight | M |
+| **The ice front** | weather (snow, storm), destruction, falling trees | a moving glacier wall and storm that advances to a marker and stops; kills on contact; snaps forests it passes; costly on a mainstream card | 2 pieces |
+| **Snow and ice** | footprints and craters, water | deep snow that keeps trails (yours and hers), frozen lakes that crack and break under her weight; costly on a mainstream card | 2 pieces |
 | **Procedural settlements and ruins** | modular kits, scatter rules, breakable buildings | place settlements and ruin sites along the valley by rules from kits (seeded, saved) | M |
 | Tribes | people, routines, perception, alarms (LW) | tribe behaviours: trade, wary, hostile, hunt her (game side, data) | M (game) |
 | Trade | game UI screens from data, inventory | trade screen (game side) | S (game) |
 | Her needs, trust, moods, language | behaviours as data, C# scripts | game side, data | M (game) |
 | Cold, fire, warmth | local lights, effects (fire) | warmth from fires and her body (game side) | S (game) |
-| Cutscenes | animation, audio | a timeline: camera path, clips, shape keys, sound, subtitles; skippable | M |
+| Cutscenes | animation, audio | a timeline: camera path, clips, shape keys, sound, subtitles; skippable | 1 to 2 pieces |
 | Beats, stretches, lives | C# scripts, saves | trigger volumes, beat sequencer, checkpoints | S |
 
-Engine side for OUTGROWN after the sandbox: about 8 to 10 pieces
-(paired animations, spear, ice front, snow and ice, procedural sites,
-cutscenes, beats, and fixes the first playable finds), plus game-side
-work alongside. At two to three merged pieces a day, a rough first
-playable is around **Fri 2026-12-18**, Chicago time, if her first
-animations are ready. An estimate; the engine thread sets its own ETAs.
+Engine side for OUTGROWN after the sandbox (engine thread's count,
+2026-12-01): about 10 to 12 pieces (paired animations 2, ice front 2,
+snow and ice 2, spear 1, procedural sites 1, cutscenes 1 to 2, beats and
+checkpoints 1, plus fixes the first playable finds), with game-side work
+alongside. Each merged piece needs a 3 to 4 hour download build, one at a
+time, so about one piece lands a day. From the sandbox (about Wed
+2026-12-09), a first playable is around **Tue 2026-12-22 to Thu
+2026-12-24**, Chicago time, if her first animations are ready. Fri Dec 18
+is possible only if the list is cut to about seven pieces (for example:
+a simpler ice front and snow, cutscenes later).
 
 ## Open questions for the owner
 
