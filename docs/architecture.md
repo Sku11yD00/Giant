@@ -3256,11 +3256,13 @@ drifts. It runs on the game's time while the physics simulates (and with
 `step_physics`'s fixed steps: `connect_growth`). View state: the scene
 keeps the scale it was given and nothing is undone; game saves keep each
 one's size and spurt (the `growth` section, with the cell it is kept in
-and how far it is seen from; put back at once on loading); stopping the
+and how far it is seen from, once a frame has told the streaming of it;
+put back at once on loading); stopping the
 simulation (even to start it again at once: `PhysicsState::runs`), or
 another scene, puts everything back. At most 256 at once, sizes 0.01 to
 1000; a cloth and a mirror are refused (a mirror that moves has its cell
-built again each frame). One whose entity has gone (deleted, streamed
+built again each frame; one made a cloth or a mirror while grown is
+drawn as the scene has it). One whose entity has gone (deleted, streamed
 out, a person's entity given back: people get a new id each time, so a
 person's growth does not come back with them) keeps its place among the
 256 until its entity is back or `stop_growth` with `reset`.

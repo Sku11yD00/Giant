@@ -42,6 +42,8 @@ std::string GrowthState::grow(const world::Scene& scene, world::EntityId id, flo
         m_scene = scene.identity();
     }
     auto it = m_growing.find(id);
+    // (To the size it has: no spurt, whatever the seconds.)
+    if (to == (it != m_growing.end() ? it->second.size : 1.0f)) seconds = 0.0;
     if (to == 1.0f && !(seconds > 0.0)) { // (the scene's size at once: no longer of ours)
         reset(id);
         return {};
@@ -137,7 +139,7 @@ void GrowthState::place(const world::Scene& scene, std::initializer_list<const D
     for (auto it = m_poses.begin(); it != m_poses.end();) {
         const world::EntityId id = it->first;
         const world::Entity* e = m_growing.contains(id) ? scene.find(id) : nullptr;
-        const bool held = e != nullptr && e->shape != world::Shape::cloth && (fallen == nullptr || !fallen->contains(id));
+        const bool held = e != nullptr && e->shape != world::Shape::cloth && !e->mirror.on && (fallen == nullptr || !fallen->contains(id));
         if (!held) {
             m_moved.push_back(id);
             m_changing.erase(id);
@@ -148,8 +150,8 @@ void GrowthState::place(const world::Scene& scene, std::initializer_list<const D
     }
     for (const auto& [id, g] : m_growing) {
         const world::Entity* e = scene.find(id);
-        // (Not in yet, a ragdoll's, or a cloth now: a save's id given to another since.)
-        if (e == nullptr || e->shape == world::Shape::cloth || (fallen != nullptr && fallen->contains(id))) continue;
+        // (Not in yet, a ragdoll's, or a cloth or a mirror now: made one since, or a save's id given to another.)
+        if (e == nullptr || e->shape == world::Shape::cloth || e->mirror.on || (fallen != nullptr && fallen->contains(id))) continue;
         const world::Transform* base = &e->transform;
         for (const DrawnPoses* poses : under) {
             if (poses == nullptr) continue;

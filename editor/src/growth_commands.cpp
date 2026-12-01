@@ -41,6 +41,13 @@ Json growth_json(const world::Scene& scene, world::EntityId id, const GrowthStat
     return out;
 }
 
+// (Stopped, started again or another scene since the last frame: what grew before is gone
+// before it is read.)
+void follow(EditorState& state) {
+    state.growth->follow(state.scene, state.physics != nullptr && state.physics->simulating(),
+                         state.physics != nullptr ? state.physics->runs() : 0);
+}
+
 } // namespace
 
 void connect_growth(EditorState& state) {
@@ -59,7 +66,7 @@ void register_growth_commands(ai::CommandRegistry& registry, EditorState& state)
          "(default 8; 0: at once) it goes from the size it has to `size` times the scale the scene gives it, "
          "or `by` times the size it has now (one of the two), about its origin (a character's feet). It "
          "grows by the same share each moment, eased in and out unless `linear`. Nothing is made again as "
-         "it grows: it is moved in place, its skin, hair, hit shapes, shadows and the shade it casts on the "
+         "it grows: it is moved in place, its skin, hit shapes, shadows and the shade it casts on the "
          "world follow (a character's hair too), and a character's cell stays loaded from as far as it is "
          "seen. Its own body, a walker's character and a ragdoll stay the scene's size, and the camera is "
          "not pushed out of it. A cloth and a mirror are refused; at most 256 at once. Growing one already "
@@ -106,6 +113,7 @@ void register_growth_commands(ai::CommandRegistry& registry, EditorState& state)
          false,
          [&state](const Json& args, CommandContext&) {
              if (state.growth == nullptr) return CommandResult::failure("growing is not available");
+             follow(state);
              const bool reset = args.contains("reset") && args["reset"].get<bool>();
              std::vector<world::EntityId> ids;
              if (args.contains("id")) {
@@ -135,11 +143,12 @@ void register_growth_commands(ai::CommandRegistry& registry, EditorState& state)
          true,
          [&state](const Json& args, CommandContext&) {
              if (state.growth == nullptr) return CommandResult::failure("growing is not available");
+             follow(state);
              Json list = Json::array();
              if (args.contains("id")) {
                  const world::EntityId id = args["id"].get<world::EntityId>();
-                 if (state.scene.find(id) == nullptr) return CommandResult::failure("no such entity");
                  const GrowthState::Growth* g = state.growth->find(id);
+                 if (g == nullptr && state.scene.find(id) == nullptr) return CommandResult::failure("no such entity");
                  list.push_back(growth_json(state.scene, id, g != nullptr ? *g : GrowthState::Growth{}));
              } else {
                  for (const auto& [id, g] : state.growth->growing()) list.push_back(growth_json(state.scene, id, g));

@@ -784,9 +784,11 @@ GIANT_TEST("game saves: what had grown is the size it was, part way through its 
         const world::EntityId b = person(16.0, 36.0); // grown and done
         const world::EntityId c = person(16.0, 40.0); // never grown
         GIANT_CHECK(streaming.create(folder, scene, state.scene_generation, {}).error.empty());
+        const GrowthState::SeenFrom seen_from = [](const world::Entity& e) { return std::optional<float>(1000.0f * e.transform.scale.y); };
         const auto frame = [&] { // as the editor's frame has them
             physics.update(scene, scene.take_changes(), 1.0 / 60.0);
             growth.update(scene, physics.simulating(), physics.runs(), 1.0 / 60.0);
+            (void)growth.seen_more(scene, seen_from, 1024.0f, 65536.0f); // (as main tells the streaming)
             saves.update(state, 1.0 / 60.0);
         };
         frame();
@@ -803,8 +805,12 @@ GIANT_TEST("game saves: what had grown is the size it was, part way through its 
         frame();
         GIANT_CHECK(growth.growing().empty());
         r = run("load_game", {{"slot", "grown"}, {"wait", true}});
-        GIANT_CHECK(r.ok && physics.simulating());
+        GIANT_CHECK(r.ok && physics.simulating() && saves.status().grown == 2);
         GIANT_CHECK(growth.size(a) == a_size && growth.size(b) == 3.0f && growth.size(c) == 1.0f);
+        // With where each is kept and from how far it was seen (1800 m at its own size, 4 and 3 times that).
+        GIANT_CHECK(growth.seen_of(a) != nullptr && growth.seen_of(a)->cell == world::cell_of(scene.find(a)->transform.position) &&
+                    growth.seen_of(a)->metres >= 7200.0f && growth.seen_of(a)->metres < 7200.0f + 300.0f);
+        GIANT_CHECK(growth.seen_of(b) != nullptr && growth.seen_of(b)->metres == 5632.0f && growth.seen_of(c) == nullptr);
         GIANT_CHECK(growth.find(a) != nullptr && growth.find(a)->growing() && !growth.find(b)->growing());
         for (int i = 0; i < 150; ++i) frame(); // the rest of its spurt
         GIANT_CHECK(growth.size(a) == 16.0f && !growth.find(a)->growing());
@@ -823,6 +829,15 @@ GIANT_TEST("game saves: what had grown is the size it was, part way through its 
                 std::ofstream(e.path(), std::ios::binary) << "{\"growing\": [{\"entity\": 1, \"size\": 1e9}]}";
         }
         GIANT_CHECK(!run("load_game", {{"slot", "grown"}, {"wait", true}}).ok);
+        // (A cell without how far, and a cell that is no cell.)
+        for (const char* bad : {"{\"growing\": [{\"entity\": 1, \"size\": 2, \"from\": 1, \"to\": 2, \"seconds\": 0, \"elapsed\": 0, \"cell\": [1, 2]}]}",
+                                "{\"growing\": [{\"entity\": 1, \"size\": 2, \"from\": 1, \"to\": 2, \"seconds\": 0, \"elapsed\": 0, \"cell\": [1.5, 2], \"seen\": 2048}]}",
+                                "{\"growing\": [{\"entity\": 1, \"size\": 2, \"from\": 1, \"to\": 2, \"seconds\": 0, \"elapsed\": 0, \"cell\": [1, 18446744073709551615], \"seen\": 2048}]}"}) {
+            for (const auto& e : std::filesystem::directory_iterator(folder / "saves" / "grown" / "sections")) {
+                if (e.path().filename().string().rfind("growth.", 0) == 0) std::ofstream(e.path(), std::ios::binary) << bad;
+            }
+            GIANT_CHECK(!run("load_game", {{"slot", "grown"}, {"wait", true}}).ok);
+        }
     }
     std::error_code error;
     std::filesystem::remove_all(folder, error);

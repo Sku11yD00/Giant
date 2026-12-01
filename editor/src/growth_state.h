@@ -71,7 +71,7 @@ public:
     };
 
     // Grows `id` to `to` times the scene's scale over `seconds` (0: at once) from the size it
-    // has now. Empty: done; else why not (no such entity, a cloth, a mirror, too many growing,
+    // has now (to the scene's own at once: it is let go of, as reset; to the size it has: no spurt). Empty: done; else why not (no such entity, a cloth, a mirror, too many growing,
     // a size or a time out of range). The caller sees that the physics simulates (follow()).
     std::string grow(const world::Scene& scene, world::EntityId id, float to, double seconds, bool linear = false);
     // Its spurt ends at the size it has now. False: none under way.
@@ -92,7 +92,7 @@ public:
     void update(const world::Scene& scene, bool simulating, u64 run, double seconds);
     // Before the scene frame is built: where each is drawn, its size on top of where `under`
     // (the first that has it, else the scene) puts it; one `fallen` (a ragdoll's) has is left
-    // to it.
+    // to it, and one made a cloth or a mirror since is drawn as the scene has it.
     void place(const world::Scene& scene, std::initializer_list<const DrawnPoses*> under, const DrawnPoses* fallen);
 
     const DrawnPoses& poses() const { return m_poses; }

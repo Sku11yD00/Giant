@@ -18,6 +18,7 @@
 #include "giant/world/scene.h"
 
 #include <algorithm>
+#include <cstdint>
 #include <chrono>
 #include <cmath>
 #include <ctime>
@@ -409,6 +410,8 @@ std::string GameSaves::save_to(EditorState& state, const std::string& slot, bool
     {
         Json growing = Json::array();
         if (state.physics != nullptr && state.physics->simulating() && state.growth != nullptr) {
+            // (Stopped and started again since the last frame: what grew before is not this game's.)
+            state.growth->follow(state.scene, true, state.physics->runs());
             for (const auto& [id, g] : state.growth->growing()) {
                 Json one = {{"entity", id},
                             {"size", g.size},
@@ -920,6 +923,8 @@ std::string GameSaves::begin_load(EditorState& state, const std::string& slot, b
                         double metres = 0.0;
                         const Json cell = e.value("cell", Json());
                         if (!cell.is_array() || cell.size() != 2 || !cell[0].is_number_integer() || !cell[1].is_number_integer() ||
+                            (cell[0].is_number_unsigned() && cell[0].get<u64>() > u64{INT32_MAX}) ||
+                            (cell[1].is_number_unsigned() && cell[1].get<u64>() > u64{INT32_MAX}) ||
                             cell[0].get<i64>() < INT32_MIN || cell[0].get<i64>() > INT32_MAX || cell[1].get<i64>() < INT32_MIN ||
                             cell[1].get<i64>() > INT32_MAX || !e.contains("seen") ||
                             !finite_in(e["seen"], 0.0, static_cast<double>(world::k_max_seen_far), metres))
@@ -1106,6 +1111,7 @@ void GameSaves::take(EditorState& state) {
     m_status.bodies_applied = 0;
     m_status.bodies_skipped = 0;
     m_status.walkers = m_sections->walkers.size();
+    m_status.grown = 0;
     m_status.walkers_applied = 0;
     m_status.walkers_skipped = 0;
     m_status.ragdolls = m_sections->ragdolls.size();

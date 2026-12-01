@@ -141,7 +141,7 @@ GIANT_TEST("growth: grow draws an entity at its size while simulating, and stopp
     GIANT_CHECK(f.run("grow", {{"id", b}, {"size", 0.5}, {"seconds", 0.0}}).ok && f.growth.size(b) == 0.5f);
     GIANT_CHECK(f.run("stop_growth", {{"reset", true}}).value["stopped"].size() == 2 && f.growth.growing().empty());
     GIANT_CHECK(f.run("grow", {{"id", b}, {"size", 2.0}, {"seconds", 0.0}}).ok && f.growth.growing().size() == 1);
-    const auto own = f.run("grow", {{"id", b}, {"size", 1.0}, {"seconds", 0.0}}); // its own size at once: the same
+    const auto own = f.run("grow", {{"id", b}, {"size", 1.0}, {"seconds", 0.0}}); // its own size at once: let go of
     GIANT_CHECK(own.ok && own.value["size"] == 1.0f && f.growth.growing().empty() && f.run("get_growth").value["growing"].empty());
     // A mirror is refused.
     GIANT_CHECK(f.run("set_entity", {{"id", b}, {"mirror", {{"on", true}}}}).ok && !f.run("grow", {{"id", b}, {"size", 2.0}}).ok);
@@ -233,8 +233,11 @@ GIANT_TEST("growth: no more than its share grow, a cloth never, and an entity go
         GIANT_CHECK(f.run("undo").ok);
         GIANT_CHECK(f.run("set_entity", {{"id", a}, {"name", "unknown"}}).ok); // cannot be told now: as it was
         GIANT_CHECK(f.growth.seen_more(f.state.scene, by_height, 1024.0f, 65536.0f).at(cell) == 2048.0f);
-        GIANT_CHECK(f.growth.grow(f.state.scene, a, 1.0f, 0.0).empty());
+        // Back to its own size over a time: let go of by the step that brings it there.
+        GIANT_CHECK(f.growth.grow(f.state.scene, a, 1.0f, 0.05).empty() && f.growth.find(a) != nullptr);
         GIANT_CHECK(f.run("step_physics", {{"seconds", 0.1}}).ok && f.growth.find(a) == nullptr);
+        // (To the size it has, over a time: nothing to do.)
+        GIANT_CHECK(f.growth.grow(f.state.scene, a, 1.0f, 30.0).empty() && f.growth.find(a) == nullptr);
         GIANT_CHECK(f.growth.seen_more(f.state.scene, by_height, 1024.0f, 65536.0f).empty());
         // As a save had one whose cell is not in: seen from afar at once.
         GrowthState::Growth big;
@@ -246,7 +249,6 @@ GIANT_TEST("growth: no more than its share grow, a cloth never, and an entity go
         GIANT_CHECK(f.growth.grow(f.state.scene, a, 3.0f, 0.0).empty());
     }
     // Full.
-    std::vector<world::EntityId> many;
     for (usize i = f.growth.growing().size(); i < GrowthState::k_max_growing; ++i) {
         const world::EntityId id = f.person(static_cast<double>(i) * 2.0, 10.0);
         GIANT_CHECK(f.growth.grow(f.state.scene, id, 2.0f, 5.0).empty());
@@ -290,7 +292,7 @@ GIANT_TEST("growth: one growing is moved in place at its size (no cell built aga
     GIANT_CHECK(frame.cells_rebuilt >= 1 && instance(a).scale.y == 1.8f && !instance(a).moves && !in_place());
     const usize materials = frame.materials.size();
     GIANT_CHECK(f.run("simulate", {{"on", true}}).ok);
-    GIANT_CHECK(f.run("grow", {{"id", a}, {"size", 100.0}, {"seconds", 2.0}}).ok);
+    GIANT_CHECK(f.run("grow", {{"id", a}, {"size", 100.0}, {"seconds", 1.99}}).ok);
     float last = 1.8f;
     for (int i = 0; i < 8; ++i) {
         GIANT_CHECK(f.run("step_physics", {{"seconds", 0.25}}).ok);
@@ -298,16 +300,31 @@ GIANT_TEST("growth: one growing is moved in place at its size (no cell built aga
         // In place: no cell built again, no material made, the one beside it as it was.
         GIANT_CHECK(in_place() && frame.materials.size() == materials);
         // (Out of the still world only while its size changes: standing at its size it is of it again.)
-        GIANT_CHECK(instance(a).scale.y > last && (instance(a).moves || i == 7) && instance(b).scale.y == 1.8f && !instance(b).moves);
+        GIANT_CHECK(instance(a).scale.y > last && instance(a).moves == (i < 7) && instance(b).scale.y == 1.8f && !instance(b).moves);
         last = instance(a).scale.y;
     }
     GIANT_CHECK(near(instance(a).scale.y, 180.0) && near(instance(a).scale.x, 50.0) &&
                 instance(a).position == f.state.scene.find(a)->transform.position);
     // Standing at its size: of the still world again, and nothing more to move.
-    GIANT_CHECK(f.run("step_physics", {{"seconds", 0.1}}).ok);
+    const u64 version = frame.grid.at(frame.where.at(a)).version;
     draw();
-    GIANT_CHECK(!instance(a).moves && in_place());
+    GIANT_CHECK(frame.grid.at(frame.where.at(a)).version == version && !instance(a).moves);
+    // A spurt stopped part way: of the still world from then on; one made a mirror meanwhile is drawn as the scene has it.
+    GIANT_CHECK(f.run("grow", {{"id", b}, {"size", 4.0}, {"seconds", 10.0}}).ok && f.run("step_physics", {{"seconds", 1.0}}).ok);
     draw();
+    GIANT_CHECK(instance(b).moves && f.growth.changing().contains(b) && instance(b).scale.y > 1.8f);
+    GIANT_CHECK(f.run("stop_growth", {{"id", b}}).ok);
+    draw();
+    GIANT_CHECK(!instance(b).moves && f.growth.changing().empty() && instance(b).scale.y > 1.8f);
+    GIANT_CHECK(f.run("grow", {{"id", b}, {"size", 8.0}, {"seconds", 10.0}}).ok && f.run("step_physics", {{"seconds", 1.0}}).ok);
+    draw();
+    GIANT_CHECK(instance(b).moves);
+    GIANT_CHECK(f.run("set_entity", {{"id", b}, {"mirror", {{"on", true}}}}).ok);
+    draw();
+    GIANT_CHECK(!f.growth.poses().contains(b) && f.growth.changing().empty() && instance(b).scale.y == 1.8f);
+    GIANT_CHECK(f.run("set_entity", {{"id", b}, {"mirror", {{"on", false}}}}).ok && f.run("stop_growth", {{"id", b}, {"reset", true}}).ok);
+    draw();
+    draw(); // (nothing more to move)
     GIANT_CHECK(frame.cells_rebuilt == 0 && near(instance(a).scale.y, 180.0));
     // Let go: its own size again, in place, and of the still world once more.
     GIANT_CHECK(f.run("stop_growth", {{"id", a}, {"reset", true}}).ok);
