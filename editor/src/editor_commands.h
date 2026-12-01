@@ -67,6 +67,7 @@ class WeatherEffects;
 class NavState;
 class WalkerState;
 class FollowerState;
+class HandState;
 class FootfallState;
 class GrowthState;
 class PeopleState;
@@ -310,6 +311,9 @@ struct EditorState {
     FootfallState* footfalls = nullptr;
     // Entities that follow the player or another (follow); set by main (and tests). Null: none follow.
     FollowerState* followers = nullptr;
+    // Characters reaching down, offering a hand, carrying the player (hand_state.h); set by main
+    // (and tests). Null: none reach.
+    HandState* hands = nullptr;
     // The people near the camera, given entities (people_state.h); set by
     // main (and tests). Null: people stay records.
     PeopleState* people = nullptr;
@@ -474,6 +478,8 @@ void register_follower_commands(ai::CommandRegistry& registry, EditorState& stat
 // The followers sent after their leaders before the walkers are steered, with step_physics's
 // fixed steps too (after connect_walkers, connect_ragdolls and connect_growth).
 void connect_followers(EditorState& state);
+// offer_hand, pick_up, put_down, withdraw_hand, get_hands (hand_commands.cpp).
+void register_hand_commands(ai::CommandRegistry& registry, EditorState& state);
 // ragdoll_entity, stop_ragdoll, get_ragdoll: characters gone limp (ragdoll_state.h).
 void register_ragdoll_commands(ai::CommandRegistry& registry, EditorState& state);
 // chat_send, get_chat, stop_chat, clear_chat: the chat with Claude (chat.h).

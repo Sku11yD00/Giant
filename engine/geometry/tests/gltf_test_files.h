@@ -445,7 +445,7 @@ inline constexpr PersonJoint k_person[] = {
 };
 inline constexpr usize k_person_joints = sizeof(k_person) / sizeof(k_person[0]);
 
-inline std::vector<u8> skinned_person() {
+inline std::vector<u8> skinned_figure(const PersonJoint* figure, usize figure_joints) {
     std::vector<u8> bin;
     std::vector<std::string> views;
     std::vector<std::string> accessors;
@@ -462,8 +462,8 @@ inline std::vector<u8> skinned_person() {
     std::vector<u16> joints;
     std::vector<u32> indices;
     float lo[3] = {1e9f, 1e9f, 1e9f}, hi[3] = {-1e9f, -1e9f, -1e9f};
-    for (usize j = 0; j < k_person_joints; ++j) {
-        const PersonJoint& p = k_person[j];
+    for (usize j = 0; j < figure_joints; ++j) {
+        const PersonJoint& p = figure[j];
         // The box: `thick` across the two axes it does not run along.
         int along = 0;
         for (int a = 1; a < 3; ++a) {
@@ -506,7 +506,7 @@ inline std::vector<u8> skinned_person() {
     const usize jnt = add(joints, R"("componentType":5123,"count":)" + n(count) + R"(,"type":"VEC4")");
     const usize wgt = add(weights, R"("componentType":5126,"count":)" + n(count) + R"(,"type":"VEC4")");
     const usize idx = add(indices, R"("componentType":5125,"count":)" + n(indices.size()) + R"(,"type":"SCALAR")");
-    const usize inv = add(inverse, R"("componentType":5126,"count":)" + n(k_person_joints) + R"(,"type":"MAT4")");
+    const usize inv = add(inverse, R"("componentType":5126,"count":)" + n(figure_joints) + R"(,"type":"MAT4")");
     const usize times = add(std::vector<float>{0.0f, 1.0f}, R"("componentType":5126,"count":2,"type":"SCALAR","min":[0],"max":[1])");
     const usize stand = add(std::vector<float>{0, 1, 0, 0, 1, 0}, R"("componentType":5126,"count":2,"type":"VEC3")");
     // (60 degrees about +z: the left arm, out along +x, goes up.)
@@ -514,19 +514,19 @@ inline std::vector<u8> skinned_person() {
                          R"("componentType":5126,"count":2,"type":"VEC4")");
     std::string nodes;
     std::string skin_joints;
-    for (usize j = 0; j < k_person_joints; ++j) {
-        const PersonJoint& p = k_person[j];
+    for (usize j = 0; j < figure_joints; ++j) {
+        const PersonJoint& p = figure[j];
         float local[3];
-        for (int a = 0; a < 3; ++a) local[a] = p.at[a] - (p.parent >= 0 ? k_person[p.parent].at[a] : 0.0f);
+        for (int a = 0; a < 3; ++a) local[a] = p.at[a] - (p.parent >= 0 ? figure[p.parent].at[a] : 0.0f);
         std::string children;
-        for (usize c = 0; c < k_person_joints; ++c) {
-            if (k_person[c].parent == static_cast<int>(j)) children += (children.empty() ? "" : ",") + n(c);
+        for (usize c = 0; c < figure_joints; ++c) {
+            if (figure[c].parent == static_cast<int>(j)) children += (children.empty() ? "" : ",") + n(c);
         }
         nodes += std::string(R"({"name":")") + p.name + R"(","translation":)" + list(local) +
                  (children.empty() ? "" : R"(,"children":[)" + children + "]") + "},";
         skin_joints += (j ? "," : "") + n(j);
     }
-    std::string json = std::string(R"({"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0,)") + n(k_person_joints) +
+    std::string json = std::string(R"({"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0,)") + n(figure_joints) +
                        R"(]}],"nodes":[)" + nodes + R"({"name":"body","mesh":0,"skin":0}],)" +
                        R"("meshes":[{"primitives":[{"attributes":{"POSITION":)" + n(pos) + R"(,"NORMAL":)" + n(nrm) +
                        R"(,"JOINTS_0":)" + n(jnt) + R"(,"WEIGHTS_0":)" + n(wgt) + R"(},"indices":)" + n(idx) + "}]}]," +
@@ -542,5 +542,33 @@ inline std::vector<u8> skinned_person() {
     json += "]}";
     return make_glb(json, bin);
 }
+
+inline std::vector<u8> skinned_person() { return skinned_figure(k_person, k_person_joints); }
+
+// The person with hands, two fingers' first joints each ("LeftHandIndex1",
+// "LeftHandPinky1": its palms face down) and feet: what reaches (anim/reach.h).
+// Arms of 0.28 and 0.26 m, hands 9 cm to the knuckles. The same clips.
+inline constexpr PersonJoint k_reacher[] = {
+    {"Hips", -1, {0.0f, 1.0f, 0.0f}, {0.0f, 1.15f, 0.0f}, 0.12f},
+    {"Spine", 0, {0.0f, 1.2f, 0.0f}, {0.0f, 1.45f, 0.0f}, 0.11f},
+    {"Head", 1, {0.0f, 1.5f, 0.0f}, {0.0f, 1.7f, 0.0f}, 0.09f},
+    {"LeftArm", 1, {0.2f, 1.45f, 0.0f}, {0.48f, 1.45f, 0.0f}, 0.04f},
+    {"LeftForeArm", 3, {0.48f, 1.45f, 0.0f}, {0.74f, 1.45f, 0.0f}, 0.035f},
+    {"LeftHand", 4, {0.74f, 1.45f, 0.0f}, {0.83f, 1.45f, 0.0f}, 0.02f},
+    {"LeftHandIndex1", 5, {0.83f, 1.45f, 0.02f}, {0.9f, 1.45f, 0.02f}, 0.008f},
+    {"LeftHandPinky1", 5, {0.83f, 1.45f, -0.03f}, {0.88f, 1.45f, -0.03f}, 0.008f},
+    {"RightArm", 1, {-0.2f, 1.45f, 0.0f}, {-0.48f, 1.45f, 0.0f}, 0.04f},
+    {"RightForeArm", 8, {-0.48f, 1.45f, 0.0f}, {-0.74f, 1.45f, 0.0f}, 0.035f},
+    {"RightHand", 9, {-0.74f, 1.45f, 0.0f}, {-0.83f, 1.45f, 0.0f}, 0.02f},
+    {"RightHandIndex1", 10, {-0.83f, 1.45f, 0.02f}, {-0.9f, 1.45f, 0.02f}, 0.008f},
+    {"RightHandPinky1", 10, {-0.83f, 1.45f, -0.03f}, {-0.88f, 1.45f, -0.03f}, 0.008f},
+    {"LeftUpLeg", 0, {0.1f, 0.95f, 0.0f}, {0.1f, 0.5f, 0.0f}, 0.07f},
+    {"LeftLeg", 13, {0.1f, 0.5f, 0.0f}, {0.1f, 0.05f, 0.0f}, 0.055f},
+    {"LeftFoot", 14, {0.1f, 0.05f, 0.0f}, {0.1f, 0.05f, 0.15f}, 0.04f},
+    {"RightUpLeg", 0, {-0.1f, 0.95f, 0.0f}, {-0.1f, 0.5f, 0.0f}, 0.07f},
+    {"RightLeg", 16, {-0.1f, 0.5f, 0.0f}, {-0.1f, 0.05f, 0.0f}, 0.055f},
+    {"RightFoot", 17, {-0.1f, 0.05f, 0.0f}, {-0.1f, 0.05f, 0.15f}, 0.04f},
+};
+inline std::vector<u8> skinned_reacher() { return skinned_figure(k_reacher, sizeof(k_reacher) / sizeof(k_reacher[0])); }
 
 } // namespace giant::geometry::testing

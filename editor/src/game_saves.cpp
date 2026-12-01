@@ -8,6 +8,7 @@
 #include "play_state.h"
 #include "ragdoll_state.h"
 #include "follower_state.h"
+#include "hand_state.h"
 #include "growth_state.h"
 #include "walker_state.h"
 #include "clock_state.h"
@@ -203,6 +204,7 @@ struct GameSaves::Sections {
         FollowerState::Settings settings;
     };
     std::vector<Following> followers;
+    std::vector<HandState::Saved> hands;
 };
 
 struct GameSaves::Pending {
@@ -457,6 +459,27 @@ std::string GameSaves::save_to(EditorState& state, const std::string& slot, bool
         following = list.size();
         sections["followers"] = Json{{"followers", std::move(list)}}.dump(1) + "\n";
     }
+    // Who offers a hand or holds the player on one (only while simulating; one being taken back is not kept).
+    usize reaching = 0;
+    {
+        Json list = Json::array();
+        const auto around = hands_around(state);
+        if (around && state.physics->simulating()) {
+            state.hands->current(*around);
+            for (const auto& [id, h] : state.hands->hands()) {
+                if (h.stage == HandState::Stage::withdrawing) continue;
+                const bool held = h.stage == HandState::Stage::lifting || h.stage == HandState::Stage::holding;
+                list.push_back({{"entity", id},
+                                {"hand", h.side == 0 ? "left" : "right"},
+                                {"held", held},
+                                {"carrying", h.carrying || h.taking},
+                                {"to", vec_json(h.to)},
+                                {"seconds", h.seconds}});
+            }
+        }
+        reaching = list.size();
+        sections["hands"] = Json{{"hands", std::move(list)}}.dump(1) + "\n";
+    }
     // The ragdolls (only while simulating: they lie in it), those of a load not lying again yet too.
     usize lying = 0;
     {
@@ -628,6 +651,7 @@ std::string GameSaves::save_to(EditorState& state, const std::string& slot, bool
     m_status.walkers = walking;
     m_status.grown = grown;
     m_status.followers = following;
+    m_status.hands = reaching;
     m_status.ragdolls = lying;
     m_status.people = peopled;
     m_status.gather_ms =
@@ -990,6 +1014,31 @@ std::string GameSaves::begin_load(EditorState& state, const std::string& slot, b
                     f.settings = FollowerState::within(f.settings);
                     p->sections.followers.push_back(f);
                 }
+            } else if (name == "hands") {
+                if (!only_keys(j, {"hands"}) || !j.value("hands", Json::array()).is_array() ||
+                    j.value("hands", Json::array()).size() > HandState::k_max_hands)
+                    return fail(file + ": bad hands");
+                std::set<world::EntityId> ids;
+                for (const Json& e : j.value("hands", Json::array())) {
+                    double seconds = 0.0;
+                    HandState::Saved h;
+                    if (!e.is_object() || !only_keys(e, {"entity", "hand", "held", "carrying", "to", "seconds"}) ||
+                        !e.contains("entity") || !e["entity"].is_number_unsigned() || e["entity"].get<u64>() == 0 ||
+                        e["entity"].get<u64>() > world::k_max_any_entity_id || !e.contains("hand") ||
+                        (e["hand"] != "left" && e["hand"] != "right") || !e.value("held", Json(false)).is_boolean() ||
+                        !e.value("carrying", Json(false)).is_boolean() || !e.contains("to") || !read_vec(e["to"], h.to) ||
+                        !e.contains("seconds") ||
+                        !finite_in(e["seconds"], static_cast<double>(HandState::k_least_seconds),
+                                   static_cast<double>(HandState::k_most_seconds), seconds))
+                        return fail(file + ": a bad hand");
+                    if (!ids.insert(e["entity"].get<u64>()).second) return fail(file + ": one reaching twice");
+                    h.entity = e["entity"].get<u64>();
+                    h.side = e["hand"] == "left" ? 0 : 1;
+                    h.held = e.value("held", false);
+                    h.carrying = e.value("carrying", false);
+                    h.seconds = static_cast<float>(seconds);
+                    p->sections.hands.push_back(h);
+                }
             } // (another engine's sections: left)
         }
         auto cells = std::make_shared<std::map<save::CellKey, GameCell>>();
@@ -1145,6 +1194,7 @@ void GameSaves::take(EditorState& state) {
     if (state.walkers != nullptr) state.walkers->clear(); // (walking in the game being left)
     if (state.growth != nullptr) state.growth->clear();   // (grown in it)
     if (state.followers != nullptr) state.followers->clear();
+    if (const auto around = hands_around(state)) state.hands->clear(*around); // (reaching in it)
     if (state.ragdolls != nullptr && state.meshes != nullptr) state.ragdolls->clear(state.scene, *state.meshes); // (lying in it)
     forget_base(); // (another game now: the other base is not of it)
     m_applying = std::move(p->loaded);
@@ -1170,6 +1220,7 @@ void GameSaves::take(EditorState& state) {
     m_status.walkers = m_sections->walkers.size();
     m_status.grown = 0;
     m_status.followers = 0;
+    m_status.hands = 0;
     m_status.walkers_applied = 0;
     m_status.walkers_skipped = 0;
     m_status.ragdolls = m_sections->ragdolls.size();
@@ -1248,6 +1299,14 @@ void GameSaves::finish_load(EditorState& state) {
     if (state.physics != nullptr && state.followers != nullptr && state.physics->simulating()) {
         for (const Sections::Following& f : s.followers) {
             if (state.followers->restore(state.scene, *state.physics, f.entity, f.leader, f.settings)) ++m_status.followers;
+        }
+    }
+    // Who offered a hand or held the player (their character in or not: each reaches again once it is,
+    // and the player rides its palm again once that is made).
+    m_status.hands = 0;
+    if (const auto around = hands_around(state); around && state.physics->simulating()) {
+        for (const HandState::Saved& h : s.hands) {
+            if (state.hands->restore(*around, h)) ++m_status.hands;
         }
     }
     if (state.physics != nullptr && state.walkers != nullptr && state.physics->simulating()) {

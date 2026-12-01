@@ -52,6 +52,7 @@
 #include "audio_state.h"
 #include "growth_state.h"
 #include "follower_state.h"
+#include "hand_state.h"
 #include "footfall_state.h"
 #include "hit_targets.h"
 #include "physics_state.h"
@@ -599,6 +600,8 @@ int run(const Options& options) {
     state.footfalls = &footfalls;
     editor::FollowerState followers;
     state.followers = &followers;
+    editor::HandState hands;
+    state.hands = &hands;
     animation.grown = &growth.poses();
     // One grown walks at its size, and moves as slowly as its size asks.
     walkers.size_of = [&growth](world::EntityId id) { return growth.size(id); };
@@ -1232,7 +1235,11 @@ int run(const Options& options) {
                 animation.set_goal(id, editor::AnimationState::goal_of(editor::WalkerState::clip_velocity(walker), walker.yaw));
             }
         }
+        // Those reaching: each hand's goal for the pose to come, then its palm where that pose has it.
+        const editor::HandState::Around hands_around{state.scene, physics, animation, meshes, &growth, &walkers, &play};
+        hands.update(hands_around, game_delta);
         animation.update(state.scene, meshes, scene_frame.take_for_animation(), game_delta);
+        hands.follow(hands_around, game_delta);
         growth.update(state.scene, physics.simulating(), physics.runs(), game_delta); // drawn at its new size next frame
         footfalls.update(state.scene, physics, growth, &walkers, &animation, game_delta); // what its steps do to the world
         hit_targets.update(state.scene, meshes, animation, &growth); // bullets meet this pose next frame

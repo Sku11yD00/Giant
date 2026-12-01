@@ -50,6 +50,7 @@
 
 #include "giant/anim/matcher.h"
 #include "giant/anim/player.h"
+#include "giant/anim/reach.h"
 #include "giant/core/jobs.h"
 #include "giant/render/renderer.h"
 #include "giant/world/scene.h"
@@ -169,6 +170,22 @@ public:
                       std::span<const Mat4> from = {}, float fade = 0.0f);
     bool holds_pose(world::EntityId id) const { return m_held.contains(id); }
 
+    // A reach laid over what the entity's clips or its matcher give (anim/reach.h: a hand
+    // offered, someone held before its chest): `set_reach` makes it animated now if it can be
+    // (as play; an error otherwise, or for joints that are not its skeleton's) and bends each
+    // pose worked out from then on toward the goal, posed again the next update whenever the
+    // goal is another (every frame while it moves, whatever its size on screen); `clear_reach`
+    // ends it (a cut: whoever reaches brings its weight to none first), its place let go when it
+    // has nothing to play. A pose held from outside shows instead while it is held. View state:
+    // until cleared, the entity hidden or drawing another file, or a new scene (reaches() tells).
+    std::string set_reach(const world::Scene& scene, const MeshLibrary& meshes, world::EntityId id,
+                          const anim::ReachJoints& joints, const anim::ReachGoal& goal);
+    void clear_reach(const world::Scene& scene, const MeshLibrary& meshes, world::EntityId id);
+    bool reaches(world::EntityId id) const { return m_reaching.contains(id); }
+    // The skinned file the entity draws now (null: none, hidden, or not read yet).
+    static std::shared_ptr<const MeshLibrary::Skinned> skinned_of(const world::Scene& scene, const MeshLibrary& meshes,
+                                                                  world::EntityId id);
+
     // How a matched entity is being moved, in its own space: metres a
     // second across (+x) and along (+z) its facing, and how far it will
     // have turned (radians about +y, +z toward +x) over the next second.
@@ -264,6 +281,10 @@ public:
         bool held_pose = false;
         std::vector<Mat4> given;
         std::optional<DVec3> drawn_at; // where its origin is drawn while held, when told
+        // A reach over its pose (set_reach).
+        bool reaching = false;
+        anim::ReachJoints reach_joints;
+        anim::ReachGoal reach;
         // Let go with a fade (release_pose): the pose it fades from, joint
         // by joint in its parent's space, and the seconds left of how many.
         std::vector<anim::JointTransform> rise_from;
@@ -357,6 +378,7 @@ private:
     std::set<world::EntityId> m_wanted;   // would animate (lowest ids get to)
     std::set<world::EntityId> m_commanded; // playing by command (kept wanted)
     std::set<world::EntityId> m_held;      // posed from outside (kept wanted)
+    std::set<world::EntityId> m_reaching;  // reaching (kept wanted)
     std::map<world::EntityId, std::unique_ptr<Animated>> m_animated;
     std::unordered_map<world::EntityId, render::MeshId> m_copies;
     // Per skinned file (as copied), its live copies in the renderer: without

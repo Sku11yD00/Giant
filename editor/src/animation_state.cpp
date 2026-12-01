@@ -123,7 +123,7 @@ void AnimationState::match() {
             }
         }
         if (ready && !m->problem.empty() && !m_commanded.contains(id) && !m_held.contains(id) &&
-            (a->saved.clip.empty() || a->skinned->find_clip(a->saved.clip) == anim::k_no_clip)) {
+            !m_reaching.contains(id) && (a->saved.clip.empty() || a->skinned->find_clip(a->saved.clip) == anim::k_no_clip)) {
             m_unmatched.push_back(id); // nothing to play after all: its place goes to another
             continue;
         }
@@ -253,7 +253,7 @@ const MeshLibrary::Mesh* AnimationState::skinned_mesh(const world::Entity& e, co
 bool AnimationState::wants(const world::Entity& e, const MeshLibrary& meshes) const {
     const MeshLibrary::Mesh* mesh = skinned_mesh(e, meshes);
     if (mesh == nullptr) return false;
-    if (m_commanded.contains(e.id) || m_held.contains(e.id)) return true;
+    if (m_commanded.contains(e.id) || m_held.contains(e.id) || m_reaching.contains(e.id)) return true;
     // Matched: unless its file is known not to be (then by its clip, as any other).
     if (!e.animation.matched.empty()) {
         const auto motion = m_motions.find({mesh->skinned.get(), e.animation.matched});
@@ -401,6 +401,7 @@ void AnimationState::stop(world::EntityId id) {
     }
     release_motion(*it->second);
     m_held.erase(id); // (a pose held on it goes with it)
+    m_reaching.erase(id);
     drop_copies(*it->second);
     m_animated.erase(it);
 }
@@ -622,6 +623,51 @@ void AnimationState::release_pose(const world::Scene& scene, const MeshLibrary& 
     if (scene.identity() == m_scene && meshes.version() == m_meshes_version) follow(scene, meshes, id, false);
 }
 
+std::shared_ptr<const MeshLibrary::Skinned> AnimationState::skinned_of(const world::Scene& scene, const MeshLibrary& meshes,
+                                                                       world::EntityId id) {
+    const world::Entity* e = scene.find(id);
+    const MeshLibrary::Mesh* mesh = e != nullptr ? skinned_mesh(*e, meshes) : nullptr;
+    return mesh != nullptr ? mesh->skinned : nullptr;
+}
+
+std::string AnimationState::set_reach(const world::Scene& scene, const MeshLibrary& meshes, world::EntityId id,
+                                      const anim::ReachJoints& joints, const anim::ReachGoal& goal) {
+    const world::Entity* e = scene.find(id);
+    if (e == nullptr) return "no entity " + std::to_string(id);
+    if (skinned_mesh(*e, meshes) == nullptr) {
+        return "entity " + std::to_string(id) + " does not draw a skinned mesh (or is hidden)";
+    }
+    std::string error;
+    Animated* a = animate_now(scene, meshes, id, error);
+    if (a == nullptr) return error;
+    const usize n = a->skinned->skeleton.size();
+    const auto sound = [n](u32 j) { return j == anim::k_no_reach_joint || j < n; };
+    bool fits = goal.side < 2 && joints.arm(goal.side) && sound(joints.hips);
+    for (usize s = 0; s < 2 && fits; ++s) {
+        fits = sound(joints.upper_arm[s]) && sound(joints.forearm[s]) && sound(joints.hand[s]) && sound(joints.index[s]) &&
+               sound(joints.pinky[s]) && sound(joints.thigh[s]) && sound(joints.calf[s]) && sound(joints.foot[s]);
+    }
+    if (!fits) return "entity " + std::to_string(id) + " has no such arm to reach with";
+    if (a->reaching && a->reach == goal) return {};
+    m_reaching.insert(id);
+    m_wanted.insert(id);
+    a->reaching = true;
+    a->reach_joints = joints;
+    a->reach = goal;
+    a->dirty = true; // posed by the next update
+    return {};
+}
+
+void AnimationState::clear_reach(const world::Scene& scene, const MeshLibrary& meshes, world::EntityId id) {
+    if (m_reaching.erase(id) == 0) return;
+    const auto it = m_animated.find(id);
+    if (it == m_animated.end()) return;
+    it->second->reaching = false;
+    it->second->dirty = true;
+    // Nothing of its own to play: its place goes (a new scene or meshes: the next update sees to all).
+    if (scene.identity() == m_scene && meshes.version() == m_meshes_version) follow(scene, meshes, id, false);
+}
+
 void AnimationState::fill(const world::Scene& scene, const MeshLibrary& meshes) {
     if (m_animated.size() >= max_animated || m_wanted.size() <= m_animated.size()) return;
     u32 made = 0;
@@ -786,7 +832,13 @@ void AnimationState::pose(Timed timed) {
                     const float t = 1.0f - a.rise_left / a.rise_seconds;
                     anim::blend(a.rise_from, a.local, t * t * (3.0f - 2.0f * t), a.local); // eased at both ends
                 }
-                if (!a.held_pose) anim::model_matrices(s.skeleton, a.local, a.model);
+                if (!a.held_pose) {
+                    if (a.reaching) {
+                        anim::apply_reach(s.skeleton, a.reach_joints, a.reach, a.local, a.model);
+                    } else {
+                        anim::model_matrices(s.skeleton, a.local, a.model);
+                    }
+                }
                 anim::skin_matrices(s.skeleton, a.model, a.skin);
                 const anim::Bounds b = anim::pose_bounds(a.model, a.skin, s.joint_radius);
                 a.bounds = {b.center, b.radius};
@@ -854,6 +906,7 @@ void AnimationState::run(const world::Scene& scene, const MeshLibrary& meshes, c
         m_meshes_version = meshes.version();
         m_commanded.clear();
         m_held.clear();
+        m_reaching.clear();
         std::vector<world::EntityId> ids;
         for (const auto& [id, a] : m_animated) ids.push_back(id);
         for (const world::EntityId id : ids) stop(id);

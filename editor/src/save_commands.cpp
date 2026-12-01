@@ -59,6 +59,7 @@ Json status_json(const EditorState& state) {
                 {"walkers", s.walkers},
                 {"grown", s.grown},
                 {"followers", s.followers},
+                {"hands", s.hands},
                 {"walkers_applied", s.walkers_applied},
                 {"walkers_skipped", s.walkers_skipped},
                 {"walkers_waiting", g.walkers_waiting()},
@@ -211,7 +212,7 @@ void register_save_commands(ai::CommandRegistry& registry, EditorState& state) {
          "with ground), `skipped` (ground not pressed: another sample count), `ground_waiting` (for its tile), "
          "`game_tiles` (pressed in now), `bodies` (moved bodies of the last save or load), `bodies_applied`, "
          "`bodies_skipped` (gone, moved in the world since, or the simulation stopped), `bodies_waiting` (for "
-         "their body), `grown` (the last save's or load's entities grown with grow, put back at their size at once), `followers` (those told to follow, following again), `walkers` (the last save's or load's), `walkers_applied` (walking again), `walkers_skipped` "
+         "their body), `grown` (the last save's or load's entities grown with grow, put back at their size at once), `followers` (those told to follow, following again), `hands` (those offered or holding the player, reaching again), `walkers` (the last save's or load's), `walkers_applied` (walking again), `walkers_skipped` "
          "(moved in the world since, given a body, sent walking since, or the simulation stopped), "
          "`walkers_waiting` (for their entity or the ground under them), `ragdolls` (the last save's or load's), `ragdolls_applied` (lying again), `ragdolls_skipped` (moved or scaled in the world since, hidden, walking or limp since, other bones now, its file never read, or the simulation stopped), `ragdolls_waiting`, `people` (the last save's or load's: those moved, on a trip or following a routine), `people_applied` (put back), `people_skipped` (gone from the world since, or the simulation stopped), `people_waiting`, `autosave_seconds`, `autosaves`, `autosave_error`, `gather_ms` (the last save's cost on "
          "the frame), "
