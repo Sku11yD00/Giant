@@ -218,6 +218,48 @@ std::string WalkerState::walk_to(const world::Scene& scene, world::EntityId id, 
     return why;
 }
 
+std::string WalkerState::head_for(const world::Scene& scene, world::EntityId id, const DVec3& to, float speed) {
+    const auto it = m_walkers.find(id);
+    const bool ours = it != m_walkers.end() && scene.identity() == m_scene && m_physics.runs() == m_run;
+    if (!ours || it->second.phase != Phase::walking) return walk_to(scene, id, to, speed);
+    if (!(std::fabs(to.x) <= nav::k_max_nav_coordinate) || !(std::fabs(to.z) <= nav::k_max_nav_coordinate) ||
+        !std::isfinite(to.y)) {
+        return "not a place";
+    }
+    if (!(speed > 0.0f) || !(speed <= 20.0f)) return "speed must be over 0 and at most 20 m/s";
+    Walker& w = it->second;
+    w.settings.speed = speed;
+    if (w.next_search != 0) m_nav.cancel(w.next_search);
+    w.next_search = 0;
+    if (w.striding) {
+        w.target = to;
+        w.follow.set_path({w.feet, w.target});
+        w.left_from = w.follow.remaining(w.feet);
+        w.stuck_for = 0.0;
+        w.expected = 0.0;
+        w.near_end_for = 0.0;
+        return {};
+    }
+    w.next_target = to;
+    w.next_search = m_nav.find_path(w.feet, to);
+    return {};
+}
+
+bool WalkerState::face(world::EntityId id, float yaw) {
+    const auto it = m_walkers.find(id);
+    if (it == m_walkers.end() || !std::isfinite(yaw)) return false;
+    if (it->second.phase != Phase::arrived && it->second.phase != Phase::failed) return false;
+    it->second.yaw = yaw;
+    return true;
+}
+
+float WalkerState::radius(const world::Scene& scene, world::EntityId id) const {
+    if (const Walker* w = find(id)) return w->radius();
+    const world::Entity* e = scene.find(id);
+    if (e == nullptr) return 0.0f;
+    return radius_of(*e) * (size_of ? size_number(size_of(id)) : 1.0f);
+}
+
 std::string WalkerState::resume(const world::Scene& scene, world::EntityId id, const Resume& r) {
     if (!(std::fabs(r.feet.x) <= nav::k_max_nav_coordinate) || !(std::fabs(r.feet.z) <= nav::k_max_nav_coordinate) ||
         !(std::fabs(r.feet.y) <= 1e8) || !std::isfinite(r.yaw) || !std::isfinite(r.velocity.x) ||
@@ -278,6 +320,8 @@ std::string WalkerState::start(const world::Scene& scene, world::EntityId id, co
     }
     Walker& w = it->second;
     if (w.search != 0) m_nav.cancel(w.search);
+    if (w.next_search != 0) m_nav.cancel(w.next_search);
+    w.next_search = 0;
     if (!w.striding) {
         if (const auto s = m_physics.world().character_state(w.character)) w.feet = s->position;
     }
@@ -324,6 +368,7 @@ void WalkerState::drop(world::EntityId id) {
         m_physics.world().remove_character(it->second.character);
     }
     if (it->second.search != 0) m_nav.cancel(it->second.search);
+    if (it->second.next_search != 0) m_nav.cancel(it->second.next_search);
     m_walkers.erase(it);
     if (m_poses.erase(id) != 0) m_redraw.push_back(id);
 }
@@ -431,6 +476,27 @@ void WalkerState::before_step(const world::Scene& scene, double seconds) {
                 m_nav.cancel(w.search);
                 w.search = 0;
             }
+        }
+        // Headed somewhere else as it walks (head_for): the new way taken once found, from where
+        // it now is; none found: it keeps the one it has.
+        if (w.next_search != 0 && (m_nav.settled(w.next_search) || m_nav.search(w.next_search) == nullptr)) {
+            const nav::PathSearch* s = m_nav.search(w.next_search);
+            if (s != nullptr && s->state() == nav::SearchState::found && w.phase == Phase::walking && !w.striding) {
+                std::vector<DVec3> path = s->path();
+                if (!path.empty()) path.front() = w.feet;
+                w.follow.set_path(std::move(path));
+                w.target = w.next_target;
+                w.stuck_for = 0.0;
+                w.expected = 0.0;
+                w.near_end_for = 0.0;
+                w.left_from = w.follow.remaining(w.feet);
+                w.stuck_from = w.feet;
+                w.searches = 1;
+            } else if (s == nullptr || s->state() == nav::SearchState::failed) {
+                ++w.missed;
+            }
+            if (s != nullptr) m_nav.cancel(w.next_search);
+            w.next_search = 0;
         }
         if (w.phase == Phase::walking) {
             // Others near: its own square first, then those around (the

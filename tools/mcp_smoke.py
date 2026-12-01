@@ -1356,7 +1356,7 @@ def main() -> int:
 
         names = {t["name"] for t in call("tools/list")["tools"]}
         for expected in ("get_engine_info", "set_clear_color", "undo", "get_log", "quit_editor", "get_animation",
-                         "get_swing", "find_path", "get_nav", "walk_to", "get_walker", "grow", "stop_growth", "get_growth", "set_footfalls", "get_footfalls", "play_sound",
+                         "get_swing", "find_path", "get_nav", "walk_to", "get_walker", "grow", "stop_growth", "get_growth", "set_footfalls", "follow", "stop_following", "get_followers", "get_footfalls", "play_sound",
                          "record_audio", "get_audio", "save_game", "load_game", "list_saves", "get_save",
                          "set_autosave", "travel_player", "set_player_start", "get_player_start", "get_game_ui", "set_game_ui", "show_toast", "ui_load_screen",
                          "ui_remove_screen", "ui_set_values", "ui_click", "ui_key", "get_ui_events",

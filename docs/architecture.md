@@ -3387,6 +3387,34 @@ people hears her own footfall as a blow.
 A striding giant with nothing under her waits; while ground there is on
 its way (`ScenePhysics::ground_waiting`) that is not being stuck (it was:
 a giant sent as a terrain came in failed as stuck).
+Following (part 8; `FollowerState`, editor/src/follower_state.h; `follow`,
+`stop_following`, `get_followers`): an entity told to follow the player,
+or another entity, is a walker sent again and again to where its leader
+now is. `WalkerState::head_for` does that without stopping it: one
+walking keeps to the way it has while the next is looked for (on the
+map's workers, as any search), takes it from where it then is, and keeps
+the old one if none is found; one striding is turned straight there. A
+follower stands off from its leader by its own radius, its leader's, and
+`distance` metres times its size, so the gap grows with her and a
+hundred-metre giant never puts her feet down on who she follows (she is
+sent to 0.85 of that, on her own side of her leader, and stops at once
+if her leader comes inside it); it walks again when its leader is 1.35
+times that away, runs past `run_from` times it (with a fifth of slack
+back), and standing turns to face its leader at 2.5 rad/s times its
+tempo (`WalkerState::face`). One that arrives short (others stand in its
+way) stays as near as it got until its leader has moved; one that lost
+its way looks again every 2 s, the other way round (to where its leader
+stands, or beside it). Cost: a distance and a few compares a frame for
+each (64 at most); a way is asked for only when its leader has moved a
+fifth of what is left to walk (0.5 m at least), at most every half second
+each and two a frame over all, in turn. A striding giant's way costs
+nothing to ask for; a person's is a map search on the workers. Nothing
+view-dependent; nothing while time stands still. Game saves keep who
+follows whom (a `followers` section) and each follows again once it and
+its leader are in. Left open: a follower does not step back from a
+leader who walks into it, does not go round what stops a striding giant,
+is not brought along when the player travels fast (it walks the whole
+way), and is not kept from standing between the player and a door.
 Left for later pieces: a striding giant has no body (nothing is pushed by
 her, the player and the camera are not kept out of her: her limbs get
 bodies with climbing on her), and one growing while she only stands (no

@@ -64,6 +64,9 @@ public:
         world::EntityId entity = 0;
         sim::CharacterId character = sim::k_no_character;
         NavState::SearchId search = 0; // while searching
+        NavState::SearchId next_search = 0; // head_for: the way to `next_target`, looked for as it walks on
+        DVec3 next_target{};
+        u32 missed = 0; // head_for: ways not found (it kept the one it had)
         nav::PathFollower follow;
         nav::FollowSettings settings;
         DVec3 target{};
@@ -130,6 +133,16 @@ public:
     std::string walk_to(const world::Scene& scene, world::EntityId id, const DVec3& to, float speed,
                         const std::vector<DVec3>* path = nullptr, float pack = nav::FollowSettings{}.pack,
                         const Vec3* moving = nullptr);
+    // Sends one walking somewhere else without stopping it (what follows something that moves):
+    // one walking keeps to the way it has until the new one is found (striding: straight there
+    // at once), and keeps it if none is; one not walking is sent as walk_to sends it. Empty:
+    // done; else why not.
+    std::string head_for(const world::Scene& scene, world::EntityId id, const DVec3& to, float speed);
+    // Turns one standing (arrived or failed) to face `yaw` (radians about +y). False: not
+    // standing, or no walker.
+    bool face(world::EntityId id, float yaw);
+    // Its radius at the size it has now (walking or not; 0: no entity).
+    float radius(const world::Scene& scene, world::EntityId id) const;
     // A walker as a game save had it: where its feet were, which way it
     // faced, how it moved, where it was going and how far it had got.
     struct Resume {

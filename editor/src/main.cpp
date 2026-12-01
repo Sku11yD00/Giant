@@ -51,6 +51,7 @@
 #include "walker_state.h"
 #include "audio_state.h"
 #include "growth_state.h"
+#include "follower_state.h"
 #include "footfall_state.h"
 #include "hit_targets.h"
 #include "physics_state.h"
@@ -596,6 +597,8 @@ int run(const Options& options) {
     state.growth = &growth;
     editor::FootfallState footfalls;
     state.footfalls = &footfalls;
+    editor::FollowerState followers;
+    state.followers = &followers;
     animation.grown = &growth.poses();
     // One grown walks at its size, and moves as slowly as its size asks.
     walkers.size_of = [&growth](world::EntityId id) { return growth.size(id); };
@@ -628,6 +631,7 @@ int run(const Options& options) {
     people.ragdolls = &ragdolls;
     editor::connect_ragdolls(state);
     editor::connect_growth(state);
+    editor::connect_followers(state); // after the walkers', the ragdolls' and the growth's
     editor::AudioState audio; // the speakers when shown (hidden runs: tests, gates, stay silent)
     editor::WaterHearing water_hearing; // the water heard round the camera, a few ways a frame
     if (!options.hidden) audio.open_device();
@@ -1197,6 +1201,13 @@ int run(const Options& options) {
             if (const auto p = play.player()) {
                 walkers.others.push_back({p->position, p->velocity, play.settings().body.radius});
             }
+        }
+        {
+            // Those that follow, sent after their leaders (the player, while one plays).
+            editor::FollowerState::Leader player;
+            const auto p = play.playing() ? play.player() : std::nullopt;
+            if (p) player = {p->position, play.settings().body.radius};
+            followers.update(state.scene, physics, walkers, p ? &player : nullptr, game_delta);
         }
         walkers.before_step(state.scene, game_delta); // steered towards their paths' corners
         ragdolls.before_step(state.scene, meshes, game_delta); // those gone let go, those struck down made, those rested risen
