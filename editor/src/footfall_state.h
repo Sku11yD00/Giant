@@ -4,19 +4,27 @@
 // presses a footprint into the terrain (PhysicsState::dent: as long and
 // wide as its foot, as deep as its size asks), strikes what stands there
 // (PhysicsState::impact: breakable kits' pieces come loose, trees snap,
-// swinging things and cloth are pushed, and the people hear it, as any
-// blow), and throws up dust.
+// swinging things and cloth are pushed, characters under it are dropped as
+// by any blow, never the one whose step it is, and the people hear it), and
+// throws up dust.
 //
 // A foot is put down when the character's foot joint (LeftFoot, RightFoot:
-// anim::find_motion_joints) comes down again after being lifted, as its
-// pose has it, whatever moves it (a walker's matched clips, a clip played
-// in place: a stamp); something with no such joints that walks (a plain
-// shape) puts one down every stride's half it walks, left and right in
-// turn. One held in a pose from outside (a ragdoll) puts none down.
+// anim::find_motion_joints) comes down and stops after being lifted, as
+// its pose has it, whatever moves it (a walker's matched clips, a clip
+// played in place: a stamp); something with no such joints that walks (a
+// plain shape) puts one down every stride's half it walks, left and right
+// in turn. One held in a pose from outside (a ragdoll) puts none down, and
+// nothing is put down or worked while the game's time stands still.
 //
-// What a footfall does is bounded: `per_frame` are worked a frame (one),
-// the rest wait their turn (k_max_waiting; more are dropped, the oldest
-// first, and counted), so a crowd of giants cannot make a frame long.
+// What a footfall does is bounded, so a crowd of giants cannot make a
+// frame long: `per_frame` are worked a frame (one), the rest wait their
+// turn (k_max_waiting; more are dropped, the oldest first, and counted).
+// A print is pressed at most once each `print_seconds`, never where one of
+// the last k_prints already is (a stamp in place does not dig), never by a
+// foot narrower than the terrain's spacing (it would not show), and never
+// once `most_tiles` tiles are dented; a footfall with no print still
+// strikes. A blow reaches k_most_reach metres at most and lays down
+// k_blow_points points of scatter at most.
 //
 // View state: not undone, not saved (the dents are the ground's, which
 // game saves keep); stopping the simulation, or another scene, forgets
@@ -27,8 +35,8 @@
 
 #include <deque>
 #include <functional>
+#include <memory>
 #include <unordered_map>
-#include <vector>
 
 namespace giant::editor {
 
@@ -44,7 +52,9 @@ public:
         float least_size = 3.0f; // times the scene's scale: smaller puts nothing down (1 to 1000)
         float depth = 0.012f;    // metres a footprint is deep for each time its size (0: none; to 1)
         float force = 1.0f;      // times the blow its weight gives (0: none; to 100)
-        u32 per_frame = 1;       // footfalls worked a frame (1 to 16)
+        u32 per_frame = 1;       // footfalls worked a frame (1 to 4)
+        float print_seconds = 0.5f; // the least between two prints pressed (0 to 60)
+        u32 most_tiles = 256;    // no print once so many terrain tiles are dented (0: never one; to 4096)
     };
     const Settings& settings() const { return m_settings; }
     // Numbers that are none, or out of range, are put within it.
@@ -52,6 +62,9 @@ public:
 
     static constexpr usize k_max_waiting = 32;
     static constexpr usize k_recent = 16;
+    static constexpr usize k_prints = 64;
+    static constexpr float k_most_reach = 60.0f;
+    static constexpr u32 k_blow_points = 8192;
 
     struct Footfall {
         world::EntityId entity = 0;
@@ -61,6 +74,7 @@ public:
         bool left = false;
         u64 serial = 0; // 1, 2, ...: in the order they came down
         // Once worked:
+        bool printed = false; // a footprint pressed
         usize tiles = 0;    // terrain tiles dented
         usize loosened = 0; // kit pieces
         usize felled = 0;   // trees
@@ -79,10 +93,12 @@ public:
     };
     static Blow blow(const Settings& settings, float size);
 
-    // A foot's height (metres above the ground, at the scene's size) followed: true when it
-    // comes down again after being lifted.
+    // A foot's height (metres above the ground, at the scene's size) followed: true when,
+    // lifted over where it last stood, it has come down from the top of that lift and stopped.
     struct Foot {
-        float lowest = 0.0f;
+        float low = 0.0f;  // where it stands, or last stood
+        float peak = 0.0f; // the highest of this lift
+        float last = 0.0f;
         bool seen = false;
         bool up = false;
     };
@@ -90,9 +106,9 @@ public:
 
     // Each frame after the walkers and the growth have moved on: feet put down are found and
     // queued, and `per_frame` of those waiting are worked. `walkers` and `animation` may be
-    // null.
+    // null. `seconds`: the game's time this frame (none: nothing is put down or worked).
     void update(world::Scene& scene, PhysicsState& physics, const GrowthState& growth, const WalkerState* walkers,
-                const AnimationState* animation);
+                const AnimationState* animation, double seconds);
     void clear();
 
     // Told of each footfall as it is worked (what else it sets off: sounds, a shake).
@@ -102,6 +118,7 @@ public:
     u64 count() const { return m_serial; }   // put down, ever
     u64 worked() const { return m_worked; }  // dented and struck
     u64 dropped() const { return m_dropped; } // too many waiting
+    u64 printed() const { return m_printed; } // footprints pressed
     // The last k_recent worked, oldest first.
     const std::deque<Footfall>& recent() const { return m_recent; }
 
@@ -114,8 +131,9 @@ private:
         bool placed = false;
         bool next_left = false;
         bool seen = false; // this update
-        // Its file's foot joints, looked up once for the file it draws.
-        const void* file = nullptr;
+        // Its file's foot joints, looked up once for the file it draws (kept, so another at its
+        // address is never taken for it).
+        std::shared_ptr<const void> file;
         u32 left_joint = 0;
         u32 right_joint = 0;
         bool joints = false;
@@ -127,11 +145,18 @@ private:
     std::unordered_map<world::EntityId, Tracked> m_tracked;
     std::deque<Footfall> m_waiting;
     std::deque<Footfall> m_recent;
+    struct Print {
+        DVec3 at{};
+        double half_width = 0.0;
+    };
+    std::deque<Print> m_prints;
+    double m_since_print = 1.0e9;
     u64 m_scene = 0;
     u64 m_run = 0;
     u64 m_serial = 0;
     u64 m_worked = 0;
     u64 m_dropped = 0;
+    u64 m_printed = 0;
 };
 
 } // namespace giant::editor

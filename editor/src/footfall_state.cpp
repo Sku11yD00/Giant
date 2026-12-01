@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <initializer_list>
 
 namespace giant::editor {
 
@@ -20,8 +21,9 @@ constexpr float k_foot_stretch = 2.6f;
 constexpr float k_person_mass = 70.0f;   // kilograms
 constexpr float k_step_speed = 1.0f;     // metres a second a person's foot lands at
 constexpr float k_stride_half = 0.7f;    // metres a person walks between feet put down
-constexpr float k_lifted = 0.06f;        // metres over its lowest a foot is lifted
-constexpr float k_down = 0.025f;         // and down again
+constexpr float k_lifted = 0.06f;        // metres over where it stood a foot is lifted, and under its top it is down
+constexpr float k_still = 0.004f;        // metres a frame: coming down slower, it has stopped
+constexpr double k_cadence_jump = 4.0;   // stride's halves in one frame: moved, not walked
 constexpr float k_least_depth = 0.02f;   // metres: a shallower print is none
 constexpr float k_dust_from = 5.0f;      // times the scene's scale: smaller throws none up
 
@@ -37,7 +39,9 @@ void FootfallState::set_settings(const Settings& settings) {
     m_settings.least_size = number(settings.least_size, 1.0f, 1000.0f, d.least_size);
     m_settings.depth = number(settings.depth, 0.0f, 1.0f, d.depth);
     m_settings.force = number(settings.force, 0.0f, 100.0f, d.force);
-    m_settings.per_frame = std::clamp<u32>(settings.per_frame, 1, 16);
+    m_settings.per_frame = std::clamp<u32>(settings.per_frame, 1, 4);
+    m_settings.print_seconds = number(settings.print_seconds, 0.0f, 60.0f, d.print_seconds);
+    m_settings.most_tiles = std::min<u32>(settings.most_tiles, 4096);
 }
 
 FootfallState::Blow FootfallState::blow(const Settings& settings, float size) {
@@ -50,7 +54,7 @@ FootfallState::Blow FootfallState::blow(const Settings& settings, float size) {
     // Its weight over its sole grows with its size: so does how far it sinks.
     b.depth = std::min(settings.depth * s, 100.0f);
     if (b.depth < k_least_depth) b.depth = 0.0f;
-    b.reach = std::min(0.3f * s, 1000.0f);
+    b.reach = std::min(0.3f * s, k_most_reach);
     // Half its weight, landing at the speed something that size steps (the root of it faster).
     b.impulse = std::min(settings.force * 0.5f * k_person_mass * s * s * s * k_step_speed * std::sqrt(s), 1.0e9f);
     b.dust = s >= k_dust_from ? 0.3f * s : 0.0f;
@@ -61,17 +65,27 @@ bool FootfallState::put_down(Foot& foot, float height) {
     if (!std::isfinite(height)) return false;
     if (!foot.seen) {
         foot.seen = true;
-        foot.lowest = height;
+        foot.low = foot.peak = foot.last = height;
         foot.up = false;
         return false;
     }
-    foot.lowest = std::min(foot.lowest, height);
+    const float last = foot.last;
+    foot.last = height;
     if (!foot.up) {
-        if (height > foot.lowest + k_lifted) foot.up = true;
+        // Standing: where it stands is the lowest it has been since it was put down.
+        foot.low = std::min(foot.low, height);
+        if (height > foot.low + k_lifted) {
+            foot.up = true;
+            foot.peak = height;
+        }
         return false;
     }
-    if (height < foot.lowest + k_down) {
+    foot.peak = std::max(foot.peak, height);
+    // Down from the top of its lift, and no longer coming down: wherever that is (a step up
+    // onto something, a clip that ends higher than it began).
+    if (height < foot.peak - k_lifted && height >= last - k_still) {
         foot.up = false;
+        foot.low = height;
         return true;
     }
     return false;
@@ -80,6 +94,8 @@ bool FootfallState::put_down(Foot& foot, float height) {
 void FootfallState::clear() {
     m_tracked.clear();
     m_waiting.clear();
+    m_prints.clear();
+    m_since_print = 1.0e9;
 }
 
 void FootfallState::put(world::EntityId id, const DVec3& at, float yaw, float size, bool left) {
@@ -99,7 +115,16 @@ void FootfallState::put(world::EntityId id, const DVec3& at, float yaw, float si
 
 void FootfallState::work(world::Scene& scene, PhysicsState& physics, Footfall fall) {
     const Blow b = blow(m_settings, fall.size);
-    if (b.depth > 0.0f) {
+    // A print: one that shows (as wide as the terrain's spacing at least), not too soon after
+    // the last, not where one already is, and not once enough of the ground is dented.
+    bool print = b.depth > 0.0f && b.half_width >= scene.terrain.spacing() &&
+                 m_since_print >= static_cast<double>(m_settings.print_seconds) &&
+                 physics.ground().tiles() < static_cast<usize>(m_settings.most_tiles);
+    for (usize i = 0; print && i < m_prints.size(); ++i) {
+        const Print& p = m_prints[i];
+        print = std::hypot(p.at.x - fall.at.x, p.at.z - fall.at.z) >= std::max(p.half_width, b.half_width);
+    }
+    if (print) {
         world::Dent dent;
         dent.radius = b.half_width;
         dent.depth = b.depth;
@@ -107,9 +132,18 @@ void FootfallState::work(world::Scene& scene, PhysicsState& physics, Footfall fa
         dent.stretch = b.stretch;
         dent.yaw = 1.5707963f - fall.yaw; // (a dent's is from +x toward +z)
         fall.tiles = physics.dent(scene, dent, fall.at);
+        fall.printed = true;
+        ++m_printed;
+        m_since_print = 0.0;
+        if (m_prints.size() >= k_prints) m_prints.pop_front();
+        Print made;
+        made.at = fall.at;
+        made.half_width = b.half_width;
+        m_prints.push_back(made);
     }
     if (b.impulse > 0.0f && b.reach > 0.0f) {
-        const PhysicsState::Impact hit = physics.impact(fall.at, b.reach, b.impulse);
+        // (Its own blow: whoever stepped is not dropped by it.)
+        const PhysicsState::Impact hit = physics.impact(fall.at, b.reach, b.impulse, fall.entity, k_blow_points);
         fall.loosened = hit.loosened;
         fall.felled = hit.felled;
     }
@@ -121,7 +155,7 @@ void FootfallState::work(world::Scene& scene, PhysicsState& physics, Footfall fa
 }
 
 void FootfallState::update(world::Scene& scene, PhysicsState& physics, const GrowthState& growth,
-                           const WalkerState* walkers, const AnimationState* animation) {
+                           const WalkerState* walkers, const AnimationState* animation, double seconds) {
     const bool simulating = physics.simulating();
     if (!simulating || scene.identity() != m_scene || physics.runs() != m_run) {
         clear();
@@ -133,6 +167,8 @@ void FootfallState::update(world::Scene& scene, PhysicsState& physics, const Gro
         clear();
         return;
     }
+    if (!(seconds > 0.0)) return; // (the game's time stands still: nothing lands)
+    m_since_print += seconds;
     for (auto& [id, t] : m_tracked) t.seen = false;
     for (const auto& [id, g] : growth.growing()) {
         if (!(g.size >= m_settings.least_size)) continue;
@@ -146,17 +182,22 @@ void FootfallState::update(world::Scene& scene, PhysicsState& physics, const Gro
         // The way it faces: its +z turned about y.
         const Vec3 facing = rotate(at.rotation, Vec3{0.0f, 0.0f, 1.0f});
         const float yaw = std::atan2(facing.x, facing.z);
-        if (a != nullptr && a->skinned != nullptr && a->posed && !a->held_pose) {
-            if (t.file != a->skinned.get()) {
+        // One with foot joints puts its feet down as they are posed, and only so (never by how
+        // far it has walked as well, whatever holds its pose meanwhile).
+        bool by_joints = false;
+        if (a != nullptr && a->skinned != nullptr) {
+            if (t.file != a->skinned) {
                 const anim::MotionJoints joints = anim::find_motion_joints(a->skinned->skeleton);
-                t.file = a->skinned.get();
+                t.file = a->skinned;
                 t.joints = joints.left_foot != anim::k_no_joint && joints.right_foot != anim::k_no_joint;
                 t.left_joint = joints.left_foot;
                 t.right_joint = joints.right_foot;
                 t.left = {};
                 t.right = {};
             }
-            if (t.joints && t.left_joint < a->model.size() && t.right_joint < a->model.size()) {
+            by_joints = t.joints;
+            if (by_joints && a->posed && !a->held_pose && t.left_joint < a->model.size() &&
+                t.right_joint < a->model.size()) {
                 // Each foot's height at the scene's size (the size it has taken out), and where it is in the world.
                 const float tall = std::fabs(at.scale.y) / g.size;
                 for (const bool left : {true, false}) {
@@ -167,10 +208,15 @@ void FootfallState::update(world::Scene& scene, PhysicsState& physics, const Gro
                     put(id, at.position + DVec3{static_cast<double>(out.x), 0.0, static_cast<double>(out.z)}, yaw, g.size,
                         left);
                 }
-                continue;
+            } else {
+                t.left = {};
+                t.right = {};
             }
         }
-        if (walker == nullptr) continue;
+        if (by_joints || walker == nullptr) {
+            t.placed = false;
+            continue;
+        }
         // No foot joints: one put down every stride's half it walks, left and right in turn, to
         // either side of its middle.
         const DVec3 feet = walker->feet;
@@ -180,12 +226,18 @@ void FootfallState::update(world::Scene& scene, PhysicsState& physics, const Gro
             t.walked = 0.0;
             continue;
         }
-        t.walked += std::hypot(feet.x - t.last.x, feet.z - t.last.z);
+        const double moved = std::hypot(feet.x - t.last.x, feet.z - t.last.z);
         t.last = feet;
         const double half = static_cast<double>(k_stride_half * g.size);
+        if (moved > k_cadence_jump * half) { // (put somewhere else: no step)
+            t.walked = 0.0;
+            continue;
+        }
+        t.walked += moved;
         if (t.walked < half) continue;
-        t.walked = std::min(t.walked - half, half); // (a jump of many strides is one footfall)
-        const float aside = (t.next_left ? -1.0f : 1.0f) * 0.5f * walker->radius();
+        t.walked = std::fmod(t.walked, half);
+        // (Yaw is from +z toward +x: its left is toward +x when it faces +z.)
+        const float aside = (t.next_left ? 1.0f : -1.0f) * 0.5f * walker->radius();
         const float walk_yaw = walker->yaw;
         const DVec3 foot = feet + DVec3{static_cast<double>(std::cos(walk_yaw) * aside), 0.0,
                                         static_cast<double>(-std::sin(walk_yaw) * aside)};

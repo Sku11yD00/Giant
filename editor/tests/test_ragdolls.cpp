@@ -659,6 +659,24 @@ GIANT_TEST("ragdolls: a blast drops those standing in its reach, a few a step, a
     GIANT_CHECK(v.x > 3.0f && length(v) < 14.0f);
 }
 
+GIANT_TEST("ragdolls: a blow that is one's own (a footfall's) drops those about it, never the one whose it is") {
+    Fixture f;
+    f.floor();
+    const world::EntityId own = f.person(1.0, 0.0, 0.0);
+    const world::EntityId other = f.person(-1.0, 0.0, 0.0);
+    GIANT_CHECK(f.run("simulate", {{"on", true}}).ok);
+    f.frames(0.2);
+    const PhysicsState::Impact hit = f.physics.impact({0.0, 1.0, 0.0}, 6.0f, 600.0f, own);
+    static_cast<void>(hit);
+    GIANT_CHECK(f.ragdolls.waiting() == 1);
+    f.frames(0.1);
+    GIANT_CHECK(f.ragdolls.find(other) != nullptr && f.ragdolls.find(own) == nullptr && f.ragdolls.size() == 1);
+    // Anyone's blow: both.
+    static_cast<void>(f.physics.impact({0.0, 1.0, 0.0}, 6.0f, 600.0f));
+    f.frames(0.1);
+    GIANT_CHECK(f.ragdolls.find(own) != nullptr && f.ragdolls.size() == 2);
+}
+
 GIANT_TEST("ragdolls: a shot and a blast on one both push it; walkers are shot down and blown down; asked at once in a new run, made") {
     Fixture f;
     f.floor();

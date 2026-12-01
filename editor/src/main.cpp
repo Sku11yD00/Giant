@@ -1223,7 +1223,7 @@ int run(const Options& options) {
         }
         animation.update(state.scene, meshes, scene_frame.take_for_animation(), game_delta);
         growth.update(state.scene, physics.simulating(), physics.runs(), game_delta); // drawn at its new size next frame
-        footfalls.update(state.scene, physics, growth, &walkers, &animation); // what its steps do to the world
+        footfalls.update(state.scene, physics, growth, &walkers, &animation, game_delta); // what its steps do to the world
         hit_targets.update(state.scene, meshes, animation, &growth); // bullets meet this pose next frame
         mark(editor::FramePhase::animation);
         cloth.update(weather.wind(), state.camera.position, game_delta); // drawn as it moved next frame

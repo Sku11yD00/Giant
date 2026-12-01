@@ -1442,12 +1442,15 @@ GIANT_TEST("animation: a grown character's foot is put down as its clips have it
     physics.set_simulating(true);
     growth.follow(f.state.scene, true, physics.runs());
     GIANT_CHECK(growth.grow(f.state.scene, id, 20.0f, 0.0).empty());
+    // Flat ground under it (1 m between its heights: a foot 2 m wide shows).
+    f.state.scene.terrain.set_samples(64);
+    for (i32 z = -1; z <= 0; ++z) f.state.scene.terrain.set({0, z}, world::Terrain::Heights(64 * 64, 0.0f));
     const auto frames = [&](double seconds) {
         for (int i = 0; i < static_cast<int>(seconds * 30.0 + 0.5); ++i) {
             f.frame_step(1.0 / 30.0);
             growth.place(f.state.scene, {}, nullptr);
             growth.update(f.state.scene, true, physics.runs(), 1.0 / 30.0);
-            footfalls.update(f.state.scene, physics, growth, nullptr, f.animation.get());
+            footfalls.update(f.state.scene, physics, growth, nullptr, f.animation.get(), 1.0 / 30.0);
         }
     };
     // Standing: none.
@@ -1466,14 +1469,39 @@ GIANT_TEST("animation: a grown character's foot is put down as its clips have it
         GIANT_CHECK(fall.entity == id && fall.left && fall.size == 20.0f && fall.serial == 1);
         GIANT_CHECK(std::fabs(fall.at.x - 42.0) < 0.05 && std::fabs(fall.at.z) < 0.05 && std::fabs(fall.at.y) < 1e-6);
         GIANT_CHECK(std::fabs(fall.yaw) < 1e-4f); // facing +z
+        GIANT_CHECK(fall.printed && fall.tiles >= 1); // a foot 2 m wide, 0.24 m deep
     }
+    const world::Terrain& terrain = f.state.scene.terrain;
+    const double pressed = terrain.height_at(42.0, 1.0).value();
+    GIANT_CHECK(pressed < -0.15 && pressed > -0.3 && footfalls.printed() == 1);
+    // Stamped again where it stands: another footfall and blow, the print no deeper (a stamp does not dig).
+    const usize dented = physics.ground().tiles();
+    GIANT_CHECK(f.run("set_animation", {{"id", id}, {"clip", "wave"}, {"loop", false}}).ok);
+    frames(2.0);
+    GIANT_CHECK(f.run("set_animation", {{"id", id}, {"clip", "idle"}}).ok);
+    frames(1.0);
+    GIANT_CHECK(footfalls.count() == 2 && footfalls.worked() == 2 && footfalls.printed() == 1);
+    GIANT_CHECK(terrain.height_at(42.0, 1.0).value() == pressed && physics.ground().tiles() == dented);
+    // The game's time standing still: its foot comes down and nothing lands.
+    GIANT_CHECK(f.run("set_animation", {{"id", id}, {"clip", "wave"}, {"loop", false}}).ok);
+    frames(2.0);
+    GIANT_CHECK(f.run("set_animation", {{"id", id}, {"clip", "idle"}}).ok);
+    for (int i = 0; i < 30; ++i) {
+        f.frame_step(1.0 / 30.0);
+        growth.place(f.state.scene, {}, nullptr);
+        growth.update(f.state.scene, true, physics.runs(), 1.0 / 30.0);
+        footfalls.update(f.state.scene, physics, growth, nullptr, f.animation.get(), 0.0);
+    }
+    GIANT_CHECK(footfalls.count() == 2);
+    frames(0.5); // (time moves on: it is seen to have landed)
+    GIANT_CHECK(footfalls.count() == 3 && footfalls.printed() == 1);
     // Held in a pose from outside (a ragdoll's): none, whatever its clips do underneath.
     GIANT_CHECK(f.animation->hold_pose(f.state.scene, *f.meshes, id).empty());
     GIANT_CHECK(f.run("set_animation", {{"id", id}, {"clip", "wave"}, {"loop", false}}).ok);
     frames(1.5);
     GIANT_CHECK(f.run("set_animation", {{"id", id}, {"clip", "idle"}}).ok);
     frames(1.0);
-    GIANT_CHECK(footfalls.count() == 1);
+    GIANT_CHECK(footfalls.count() == 3);
     // Under the size that counts: none.
     f.animation->release_pose(f.state.scene, *f.meshes, id);
     GIANT_CHECK(growth.grow(f.state.scene, id, 2.0f, 0.0).empty());
@@ -1482,7 +1510,7 @@ GIANT_TEST("animation: a grown character's foot is put down as its clips have it
     frames(1.5);
     GIANT_CHECK(f.run("set_animation", {{"id", id}, {"clip", "idle"}}).ok);
     frames(1.0);
-    GIANT_CHECK(footfalls.count() == 1);
+    GIANT_CHECK(footfalls.count() == 3);
 }
 
 GIANT_TEST("animation: a matched character is no obstacle to walk round, as one playing a clip is none") {

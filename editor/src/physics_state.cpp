@@ -540,8 +540,10 @@ void PhysicsState::update(world::Scene& scene, const world::SceneChanges& change
     m_dust.step(static_cast<float>(seconds), wind);
 }
 
-PhysicsState::Impact PhysicsState::impact(const DVec3& point, float radius, float impulse) {
+PhysicsState::Impact PhysicsState::impact(const DVec3& point, float radius, float impulse, world::EntityId from,
+                                          u32 points) {
     Impact out;
+    const u64 most_points = points != 0 ? points : points_per_impact;
     // The scatter cells the blow reaches, nearest first, given to the
     // forest if it has not their trees (far ones: laid down, not toppled).
     if (m_scatter != nullptr && std::isfinite(radius) && radius > 0.0f && std::isfinite(point.x) &&
@@ -568,14 +570,16 @@ PhysicsState::Impact PhysicsState::impact(const DVec3& point, float radius, floa
         u64 looked = 0;
         for (const auto& [d, c] : cells) {
             const ScatterPlacer::Cell& placed = *m_scatter->find(c);
-            if (looked > 0 && looked + placed.points.size() > points_per_impact) break;
+            if (looked > 0 && looked + placed.points.size() > most_points) break;
             give(c, placed);
             looked += placed.points.size();
         }
     }
     out.loosened = m_bodies.impact(point, radius, impulse);
     out.felled = m_forest.impact(point, radius, impulse);
+    m_blow_from = from;
     if (on_impact) on_impact(point, radius, impulse);
+    m_blow_from = 0;
     return out;
 }
 

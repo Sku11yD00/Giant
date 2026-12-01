@@ -88,6 +88,7 @@ public:
         DVec3 previous{};       // striding: its feet before the last fixed step
         float fall = 0.0f;      // striding: metres a second down
         bool grounded = false;  // striding: stood on the ground after its last step
+        bool waiting = false; // striding: nothing under it at its last step (it waits; not stuck while ground there is on its way)
         float radius() const { return settings.radius * size; }
     };
 

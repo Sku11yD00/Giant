@@ -477,8 +477,15 @@ void WalkerState::before_step(const world::Scene& scene, double seconds) {
                 // (By how much less of its path is left, not how far it is from
                 // where it was: a way that turns back on itself is walked, not
                 // stuck, and one shuffling on the spot is.)
-                w.stuck_for += simulated;
-                w.expected += static_cast<double>(std::hypot(velocity.x, velocity.z)) * simulated;
+                // (Waiting for ground that is on its way is not being stuck; past the world's edge is.)
+                if (w.striding && w.waiting && m_physics.bodies().ground_waiting(scene.terrain, w.feet)) {
+                    w.stuck_for = 0.0;
+                    w.expected = 0.0;
+                    w.left_from = w.follow.remaining(w.feet);
+                } else {
+                    w.stuck_for += simulated;
+                    w.expected += static_cast<double>(std::hypot(velocity.x, velocity.z)) * simulated;
+                }
                 if (w.stuck_for >= k_stuck_seconds) {
                     const double left = w.follow.remaining(w.feet);
                     const double moved = w.left_from - left;
@@ -577,9 +584,11 @@ void WalkerState::stride(Walker& w, u32 steps) {
                 // waits where it is rather than fall out of it.
                 w.fall = 0.0f;
                 w.grounded = false;
+                w.waiting = true;
                 continue;
             }
         }
+        w.waiting = false;
         if (ground && *ground >= to.y - knee && w.fall <= 0.0f) {
             // On it (up a step, down a slope): followed at the rate it climbs.
             to.y = *ground > to.y ? std::min(*ground, to.y + rise) : std::max(*ground, to.y - rise);

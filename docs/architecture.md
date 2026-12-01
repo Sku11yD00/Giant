@@ -3340,28 +3340,47 @@ foot a character three times the scene's scale or more puts down presses
 a footprint into the terrain (`PhysicsState::dent`: a person's foot times
 its size, 12 mm deep for each time its size, since its weight over its
 sole grows with it), strikes what stands there (`PhysicsState::impact`
-within 0.3 m for each time its size, with half its weight landing at the
-speed something that size steps: 35 N s times its size to the power
-three and a half, so kit pieces come loose, trees snap, swings and cloth
-are pushed and the people hear a blow, all by the paths a blow already
-takes) and from five times throws up dust (`PhysicsState::puff`). A foot
-is put down when its joint (`anim::find_motion_joints`, looked up once a
-file) comes down within 2.5 cm of its lowest after being lifted 6 cm
-over it, at the scene's size, as its pose has it, so a stamp played in
-place counts and a pose held from outside (a ragdoll) does not; a walker
-with no such joints puts one down every 0.7 m for each time its size,
-left and right in turn. Cost: two joint reads a frame for each grown
-character; a footfall itself is a dent (its tiles' meshes, bodies and
-scatter follow as for `dent_ground`) and a blow (scatter cells in reach
-handed to the forest, at most `points_per_impact` points), so one is
-worked a frame (`per_frame`), up to 32 wait and more are dropped and
-counted. A hundred-metre giant puts a foot down about every five seconds,
-a ten-metre one twice a second. Not measured on a mainstream machine.
-Left open: a footfall does not hurt or push the player, people or bodies
-under it (the blow reaches kits and trees only), does not shake the
-camera or sound (voice and footsteps by size), presses nothing into a
-floor that is no terrain, and the print is the same whatever the ground
-is made of; a foot's print is at its ankle joint, not its sole's middle.
+within 0.3 m for each time its size, 60 m at most, with half its weight
+landing at the speed something that size steps: 35 N s times its size to
+the power three and a half, no more than 1e9, which is reached at about
+135 times; so kit pieces come loose, trees snap, swings and cloth are
+pushed, characters under it are dropped as ragdolls and the people hear a
+blow, all by the paths a blow already takes) and from five times throws
+up dust (`PhysicsState::puff`). The blow is her own: `impact` is given
+the entity whose step it is (`blow_from()` while `on_impact` is told) and
+`RagdollState::blast` spares it, so a giant is never dropped by her own
+footfall. A foot is put down when its joint (`anim::find_motion_joints`,
+looked up once a file, the file kept) has been lifted 6 cm over where it
+stood, has come 6 cm down from the top of that lift and has stopped
+coming down (under 4 mm a frame), at the scene's size, as its pose has
+it: so a stamp played in place counts, a foot set down higher than it
+stood counts, and a pose held from outside (a ragdoll) does not. One with
+foot joints puts its feet down only so; a walker with no such joints (a
+plain shape) puts one down every 0.7 m for each time its size, left and
+right in turn (moved more than four of those in a frame: put somewhere
+else, no step). Nothing is put down or worked while the game's time
+stands still. Cost: two joint reads a frame for each grown character; a
+footfall itself is a blow (scatter cells in reach handed to the forest,
+at most 8192 points) and, when it prints, a dent (its tiles' meshes,
+bodies and scatter follow as for `dent_ground`), so one is worked a frame
+(`per_frame`, four at most), up to 32 wait and more are dropped and
+counted, and prints are held down further: only a foot at least as wide
+as the terrain's spacing prints (a narrower one would not show), at most
+one each `print_seconds` (half a second), never where one of the last 64
+prints is (a stamp in place does not dig), and none once `most_tiles`
+terrain tiles are dented (256). A walking giant puts a foot down about
+every 0.6 s times the root of its size (2 s at ten times, 6 s at a
+hundred). Not measured on a mainstream machine, and no gate measures a
+footfall yet: what a dented tile's rebuild costs there is the unknown.
+Left open: a footfall does not hurt or push the player or loose bodies
+under it, does not shake the camera or sound (voice and footsteps by
+size), presses nothing into a floor that is no terrain, the print is the
+same whatever the ground is made of and is flat however the foot is
+tilted; a foot's print is at its ankle joint, not its sole's middle;
+dented tiles stay dented for the run and are kept whole by game saves.
+A striding giant with nothing under her waits; while ground there is on
+its way (`ScenePhysics::ground_waiting`) that is not being stuck (it was:
+a giant sent as a terrain came in failed as stuck).
 Left for later pieces: a striding giant has no body (nothing is pushed by
 her, the player and the camera are not kept out of her: her limbs get
 bodies with climbing on her), and one growing while she only stands (no
