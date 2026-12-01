@@ -3,15 +3,19 @@
 // moment; stopping the simulation puts them back.
 #include "../src/editor_commands.h"
 #include "../src/growth_state.h"
+#include "../src/mesh_library.h"
 #include "../src/physics_state.h"
+#include "../src/scene_render.h"
 
 #include "giant_test.h"
 
+#include "giant/rhi/rhi.h"
 #include "giant/world/scene.h"
 
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <memory>
 #include <vector>
 
 using namespace giant;
@@ -220,4 +224,60 @@ GIANT_TEST("growth: no more than its share grow, a cloth never, and an entity go
     const world::EntityId over = f.person(0.0, 20.0);
     GIANT_CHECK(!f.run("grow", {{"id", over}, {"size", 2.0}}).ok);
     GIANT_CHECK(f.run("grow", {{"id", a}, {"size", 2.0}}).ok); // one of them already: sent on
+}
+
+GIANT_TEST("growth: one growing is moved in place at its size (no cell built again), and back when let go") {
+    rhi::DeviceDesc desc;
+    desc.backend = rhi::Backend::null;
+    const std::unique_ptr<rhi::Device> device = rhi::create_device(desc);
+    const std::unique_ptr<render::Renderer> renderer = render::Renderer::create(*device);
+    if (renderer == nullptr) return;
+    MeshLibrary meshes(renderer.get());
+    SceneFrame frame;
+    Fixture f;
+    const world::EntityId a = f.person(2.0, 2.0);
+    const world::EntityId b = f.person(5.0, 2.0); // in the same cell
+    const auto draw = [&] {
+        f.growth.place(f.state.scene, {}, nullptr);
+        const std::vector<world::EntityId> moved = f.growth.take_moved();
+        scene_frame(f.state.scene, *renderer, meshes, frame, nullptr, nullptr, nullptr, nullptr, {}, nullptr, nullptr, {}, nullptr,
+                    nullptr, moved, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, &f.growth.poses());
+        frame.take_for_animation();
+        (void)frame.take_for_followers();
+    };
+    const auto instance = [&](world::EntityId id) -> const render::Instance& {
+        const SceneFrame::Cell& cell = frame.grid.at(frame.where.at(id));
+        const auto slot = std::lower_bound(cell.slots.begin(), cell.slots.end(), id,
+                                           [](const SceneFrame::Slot& s, world::EntityId v) { return s.id < v; });
+        return frame.instances[cell.first + slot->first];
+    };
+    // (A cell moved in place keeps the version it had before; one built again has none.)
+    const auto in_place = [&] {
+        const SceneFrame::Cell& cell = frame.grid.at(frame.where.at(a));
+        return cell.prev_version != 0 && cell.changed_count == 1;
+    };
+    draw();
+    GIANT_CHECK(frame.cells_rebuilt >= 1 && instance(a).scale.y == 1.8f && !instance(a).moves && !in_place());
+    const usize materials = frame.materials.size();
+    GIANT_CHECK(f.run("simulate", {{"on", true}}).ok);
+    GIANT_CHECK(f.run("grow", {{"id", a}, {"size", 100.0}, {"seconds", 2.0}}).ok);
+    float last = 1.8f;
+    for (int i = 0; i < 8; ++i) {
+        GIANT_CHECK(f.run("step_physics", {{"seconds", 0.25}}).ok);
+        draw();
+        // In place: no cell built again, no material made, the one beside it as it was.
+        GIANT_CHECK(in_place() && frame.materials.size() == materials);
+        GIANT_CHECK(instance(a).scale.y > last && instance(a).moves && instance(b).scale.y == 1.8f && !instance(b).moves);
+        last = instance(a).scale.y;
+    }
+    GIANT_CHECK(near(instance(a).scale.y, 180.0) && near(instance(a).scale.x, 50.0) &&
+                instance(a).position == f.state.scene.find(a)->transform.position);
+    // Standing at its size: nothing more to move.
+    draw();
+    GIANT_CHECK(frame.cells_rebuilt == 0 && near(instance(a).scale.y, 180.0));
+    // Let go: its own size again, in place, and of the still world once more.
+    GIANT_CHECK(f.run("stop_growth", {{"id", a}, {"reset", true}}).ok);
+    GIANT_CHECK(f.run("step_physics", {{"seconds", 0.1}}).ok);
+    draw();
+    GIANT_CHECK(in_place() && instance(a).scale.y == 1.8f && !instance(a).moves);
 }

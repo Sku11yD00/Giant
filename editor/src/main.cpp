@@ -593,6 +593,7 @@ int run(const Options& options) {
     state.walkers = &walkers;
     editor::GrowthState growth;
     state.growth = &growth;
+    animation.grown = &growth.poses();
     editor::PeopleTravel travel; // where the people are while the world runs, and their trips
     state.travel = &travel;
     editor::PeopleRoutines routines; // who is sent where as the day goes on

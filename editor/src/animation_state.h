@@ -85,6 +85,8 @@ public:
     // The view whose screen sizes decide (each frame, before update). Never
     // set (tests): every character is posed every frame.
     void set_view(const render::View& view, u32 height_pixels);
+    // Where those grown are drawn (GrowthState::poses; null: none): their sizes on screen go by it.
+    const std::unordered_map<world::EntityId, world::Transform>* grown = nullptr;
 
     // Without a renderer (tests) poses are worked out but drawn by nothing.
     explicit AnimationState(render::Renderer* renderer);

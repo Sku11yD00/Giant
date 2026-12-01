@@ -2901,8 +2901,10 @@ scatter items (`skin_schema` in `editor/src/material_maps.h`),
 `last_frame.subsurface_scattering`; the panel has its toggle. The MCP
 smoke turns it off outside `gi_gate` with the other full-size passes.
 Skin on a mesh entity spreads light over its look's scatter times the
-entity's scale (`skin_size`, in steps of 2^(1/4), 1 from 0.92 to 1.09, so
-a crowd of many heights still shares a few looks): a giant's skin is a
+largest scale its instance is drawn at (`render::Material::skin_sized`,
+`gpu::k_material_skin_sized`: `resolve.slang` multiplies the look's
+scatter by `Instance::max_scale`, so one look serves every size and one
+growing changes nothing in the material or look tables): a giant's skin is a
 person's seen bigger, the spread as far across her and light through her
 ears as red (the renderer takes scatter to 100 m; the pass's reach stays
 at most 64 pixels, so it costs no more; a tap is weighed by the lesser
@@ -3239,9 +3241,43 @@ reflections nor the far field's shadows; water's mirror image stops at
 `planar_water_far` and the light shafts at `air_light_distance`, short of
 most of her; the voxel light's boxes of change are one a 32 m cell, 32 at
 most, and lit again in the order they came, so her stride takes their
-places for seconds (the piece on her blocking sky and bounce light); a skin look is made at each step of her size as she
-grows and freed only when the table is made again (live growth's piece). A character
-changing scale grows nothing again: the hair is resized as it hangs. A
+places for seconds (the piece on her blocking sky and bounce light). A character
+changing scale grows nothing again: the hair is resized as it hangs.
+
+Live growth (giant-scale characters, part 5; editor/src/growth_state.h,
+MCP `grow`, `stop_growth`, `get_growth`). `GrowthState` holds, for each
+entity that has grown, its size: how many times the scene's scale it is
+drawn at, about its origin (a character's feet). A spurt takes it from
+the size it has to another over its seconds by the same share each
+moment (evenly in the size's logarithm, so it looks as fast at 100 m as
+at 2 m), eased in and out unless `linear`; `GrowthState::size_at` is the
+whole of it, worked out from the spurt's start each time, so nothing
+drifts. It runs on the game's time while the physics simulates (and with
+`step_physics`'s fixed steps: `connect_growth`). View state: the scene
+keeps the scale it was given and nothing is undone; game saves keep each
+one's size and spurt (the `growth` section, put back at once on
+loading); stopping the simulation, or another scene, puts everything
+back. At most 256 at once, sizes 0.01 to 1000.
+Nothing is made again as it grows, and no frame costs more than one in
+which it only moved: `GrowthState::place` gives each a pose (where the
+physics, a walker or a swing puts it, else the scene, with its size on
+top) that the scene frame takes before every other (`drawn_at`), and its
+instances are moved in place (`rebuild_moved`: no cell rebuilt, no
+material, look or mesh made); the same poses place its hair (resized as
+it hangs), the capsules that shade the world round it
+(`character_occluders`) and how often it is posed (`AnimationState::grown`:
+by its size on screen as drawn); `HitTargets` makes its hit capsules
+again at its size when that changes (`GrowthState::serial`). Its shadow
+pages are dirtied whole while its size changes (the instance changed:
+shadows part 3 tracks joints only while it stands). Its cell stays
+loaded, and loads again, from as far as it is now seen
+(`GrowthState::seen_more` to `WorldStreaming::set_seen_more`: what
+`seen_from` says of its scene size times its size, never written to the
+world's files). Left for later pieces: a body of the entity's own and a
+walker's character stay the scene's size (movement at her size), a
+ragdoll keeps the scene's size and is drawn so, cloth pinned to it does
+not follow, and one whose cell was streamed out before a save was loaded
+is only seen from afar once its cell has been in. A
 shape's hair is grown at its entity's size, as before.
 
 On a character (a mesh entity whose file has a skeleton) hair grows from
