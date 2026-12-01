@@ -19,6 +19,40 @@ u32 pack_albedo(const Vec3& c) {
 
 } // namespace
 
+void pick_cover_bodies(std::span<const Occluder> occluders, const DVec3& camera, const float origin[2], float size,
+                       std::vector<gpu::GpuCoverBody>& out) {
+    out.clear();
+    for (const Occluder& o : occluders) {
+        if (!finite(o.a) || !finite(o.b) || !std::isfinite(o.radius) || !(o.radius >= k_cover_body_radius)) continue;
+        const float radius = std::min(o.radius, 1000.0f);
+        const Vec3 a = to_camera_relative(o.a, camera);
+        const Vec3 b = to_camera_relative(o.b, camera);
+        if (!std::isfinite(length(b - a)) || length(b - a) > 20000.0f) continue;
+        if (std::max(a.x, b.x) + radius < origin[0] || std::min(a.x, b.x) - radius > origin[0] + size ||
+            std::max(a.z, b.z) + radius < origin[1] || std::min(a.z, b.z) - radius > origin[1] + size) {
+            continue;
+        }
+        gpu::GpuCoverBody g{};
+        g.a[0] = a.x;
+        g.a[1] = a.y;
+        g.a[2] = a.z;
+        g.radius = radius;
+        g.b[0] = b.x;
+        g.b[1] = b.y;
+        g.b[2] = b.z;
+        g.pad = static_cast<float>(out.size()); // (the order it came in, for the cut below)
+        out.push_back(g);
+    }
+    if (out.size() > k_cover_bodies) {
+        // The thickest: they shelter the most (in the order they came among equals, so the same
+        // ones from frame to frame).
+        std::sort(out.begin(), out.end(), [](const gpu::GpuCoverBody& x, const gpu::GpuCoverBody& y) {
+            return x.radius != y.radius ? x.radius > y.radius : x.pad < y.pad;
+        });
+        out.resize(k_cover_bodies);
+    }
+}
+
 void pick_occluders(std::span<const Occluder> occluders, const DVec3& camera, const Mat4& view,
                     const geometry::Frustum& frustum, std::vector<gpu::GpuOccluder>& out,
                     std::vector<std::pair<float, u32>>& scratch) {
@@ -42,16 +76,30 @@ void pick_occluders(std::span<const Occluder> occluders, const DVec3& camera, co
         // The nearest point of its reach to the camera.
         const float t = std::clamp(-dot(a, b - a) / std::max(dot(b - a, b - a), 1e-12f), 0.0f, 1.0f);
         const float distance = std::max(length(a + (b - a) * t) - radius * k_occluder_reach, 0.0f);
-        if (!(distance <= k_occluder_distance)) continue;
+        // As far as a person's limb counts, times how much thicker it is (a giant's shade on the
+        // ground is as wide in the image from a kilometre as a person's from ten metres); and
+        // chosen by how near it looks, so a crowd at her feet does not take her places.
+        const float size = std::max(radius / k_occluder_limb, 1.0f);
+        if (!(distance <= k_occluder_distance * size)) continue;
         if (!geometry::sphere_in_frustum(frustum, mid, reach)) continue;
-        scratch.emplace_back(distance, static_cast<u32>(i));
+        scratch.emplace_back(distance / size, static_cast<u32>(i));
     }
     if (scratch.size() > k_max_occluders) {
         std::nth_element(scratch.begin(), scratch.begin() + k_max_occluders, scratch.end());
         scratch.resize(k_max_occluders);
     }
+    // Listed nearest first by distance itself, to each one's reach (a tile keeps the first 64
+    // that touch it: the people standing in it before a giant's limbs far behind them; limbs
+    // of hers whose reach holds the camera come first, as a person's own would).
+    for (auto& [looks, i] : scratch) {
+        const Occluder& o = occluders[i];
+        const Vec3 a = to_camera_relative(o.a, camera);
+        const Vec3 b = to_camera_relative(o.b, camera);
+        const float t = std::clamp(-dot(a, b - a) / std::max(dot(b - a, b - a), 1e-12f), 0.0f, 1.0f);
+        looks = std::max(length(a + (b - a) * t) - std::min(o.radius, 1000.0f) * k_occluder_reach, 0.0f);
+    }
     std::sort(scratch.begin(), scratch.end());
-    for (const auto& [distance, i] : scratch) {
+    for (const auto& [looks, i] : scratch) {
         const Occluder& o = occluders[i];
         const Vec3 a = to_view(to_camera_relative(o.a, camera));
         const Vec3 b = to_view(to_camera_relative(o.b, camera));

@@ -190,6 +190,7 @@ Extras load_extras(uint descriptor, uint offset) {
     o.hair_card_looks = cards.x;
     o.hair_card_looks_offset = cards.y;
     o.hair_card_look_count = cards.z;
+    o.shadows.giant = asfloat(b.Load4(at + 480));
     const uint4 pl = b.Load4(at + 368);
     o.planar = pl.x;
     o.planar_on = pl.y;

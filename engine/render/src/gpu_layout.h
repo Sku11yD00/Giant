@@ -576,8 +576,13 @@ struct ResolveExtras {
     u32 water_seen_on;
     float planar_reach;     // water: metres from the plane within which it shows the image (none from twice that)
     float planar_far;       // how far from the mirrored eye the view drew (0: no limit)
+    // A giant's shadow (the frame's largest skinned instance, tall enough to cast an edge wider
+    // than the rest get): its ball's middle across the light (camera-relative, on the sun
+    // shadows' x and y axes), the ball's radius with the edge's width, metres, and that width
+    // (0: none). Points under it look for her high above them, for an edge that wide.
+    float shadow_giant[4];
 };
-static_assert(sizeof(ResolveExtras) == 480);
+static_assert(sizeof(ResolveExtras) == 496);
 
 // A hair card look (render::HairCardLook, cleaned): resolve.slang's
 // hair_cards.
@@ -738,9 +743,19 @@ struct SkyParams {
     float pad1;
     u32 fog_light;       // read descriptor: the light in the air (fog_light.slang; fog_light_far 0: none)
     float fog_light_far; // metres its last slice ends
-    float pad2[2];
+    u32 cover_bodies;    // big bodies' capsules over the cover map (GpuCoverBody, at SkyPush::bodies; the cover pass only)
+    u32 cover_falling;   // read descriptor: the cover map with them in it, for what falls (r32; with none, the cover map)
 };
 static_assert(sizeof(SkyParams) == 352);
+
+// A big body's capsule over the cover map (sky.slang's cover pass): camera-relative.
+struct GpuCoverBody {
+    float a[3];
+    float radius;
+    float b[3];
+    float pad;
+};
+static_assert(sizeof(GpuCoverBody) == 32);
 
 // fog_light.slang's FogLightPush.
 struct FogLightPush {
@@ -763,7 +778,8 @@ struct SkyPush {
     u32 frame_offset;
     u32 target;   // write descriptor
     u32 target_b; // the clouds' second target
-    u32 pad[2];
+    u32 bodies;   // read descriptor and offset of the GpuCoverBody list (SkyParams::cover_bodies of them)
+    u32 bodies_offset;
 };
 static_assert(sizeof(SkyPush) == 32);
 

@@ -50,6 +50,10 @@ using Microsoft::WRL::ComPtr;
 constexpr u32 k_frames = Device::k_frames_in_flight;
 constexpr u32 k_max_back_buffers = 3;
 constexpr DWORD k_gpu_wait_timeout_ms = 10'000;
+// The software adapter is no GPU that hangs: it compiles a shader the first time a frame uses
+// it, on the CPU, and a frame that brings in the shading shader has taken over ten seconds on
+// a CI runner. It gets two minutes before it is called lost.
+constexpr DWORD k_software_wait_timeout_ms = 120'000;
 constexpr u32 k_max_shader_descriptors = 1u << 16;
 constexpr u32 k_max_rtvs = 1024;
 constexpr u32 k_max_dsvs = 256;
@@ -600,6 +604,7 @@ private:
     }};
     DeviceCounts m_counts;  // running totals (counts())
     float m_wait_ms = 0.0f; // the last begin_frame's (FrameStats)
+    DWORD m_gpu_wait_timeout_ms = k_gpu_wait_timeout_ms; // how long the GPU may take over a frame before it is called lost
     float m_release_ms = 0.0f;
     Pool<DxBuffer, BufferTag> m_buffers;
     Pool<DxTexture, TextureTag> m_textures;
@@ -723,6 +728,7 @@ bool D3D12Device::init(const DeviceDesc& desc) {
     if (!pick_adapter(desc.software_adapter, adapter)) {
         return false;
     }
+    if (desc.software_adapter) m_gpu_wait_timeout_ms = k_software_wait_timeout_ms;
     if (!check(D3D12CreateDevice(adapter.Get(), D3D_FEATURE_LEVEL_12_0, IID_PPV_ARGS(&m_device)),
                "D3D12CreateDevice")) {
         return false;
@@ -1001,7 +1007,7 @@ D3D12Device::~D3D12Device() {
             m_device->GetDeviceRemovedReason() == S_OK && last > 0 &&
             m_fence->GetCompletedValue() < last &&
             SUCCEEDED(m_fence->SetEventOnCompletion(last, m_fence_event))) {
-            WaitForSingleObject(m_fence_event, k_gpu_wait_timeout_ms);
+            WaitForSingleObject(m_fence_event, m_gpu_wait_timeout_ms);
         }
     }
     // Everything is idle: release in any order.
@@ -1083,7 +1089,7 @@ void D3D12Device::wait_for(u64 value) {
     }
     // A healthy GPU finishes a frame in milliseconds. A hung one is treated
     // as lost so the editor can close instead of freezing.
-    if (WaitForSingleObject(m_fence_event, k_gpu_wait_timeout_ms) != WAIT_OBJECT_0) {
+    if (WaitForSingleObject(m_fence_event, m_gpu_wait_timeout_ms) != WAIT_OBJECT_0) {
         log_error("rhi", "d3d12: the GPU did not finish its work in time; treating it as lost");
         m_lost = true;
     }

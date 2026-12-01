@@ -17,8 +17,8 @@ struct SkyPush {
     uint frame_offset;
     uint target; // write descriptor of what the pass fills
     uint target_b; // the clouds' second target
-    uint pad0;
-    uint pad1;
+    uint bodies;   // read descriptor and offset of the big bodies over the cover map (Sky::cover_bodies)
+    uint bodies_offset;
 };
 ConstantBuffer<SkyPush> push : register(b0);
 
@@ -530,4 +530,42 @@ void cs_weather_cover(uint3 id : SV_DispatchThreadID) {
         }
     }
     write_texture_float(push.target)[id.xy] = height;
+    // Big bodies (a giant's capsules: she is not in the voxel world) stop what falls too,
+    // in a map of its own (`target_b`: surfaces stay as wet and snowy under her as beside
+    // her): under a capsule's axis, within its radius of it across the ground. (The axis's
+    // height where it passes over the column: the higher end of that stretch.)
+    if (s.cover_bodies != 0u) {
+        const float texel = s.cover_size / float(k_cover_size);
+        const float2 q = s.cover_origin + (float2(id.xy) + 0.5) * texel;
+        ByteAddressBuffer bodies = read_buffer(push.bodies);
+        const uint count = min(s.cover_bodies, k_cover_bodies);
+        for (uint i = 0; i < count; ++i) {
+            const float4 a = asfloat(bodies.Load4(push.bodies_offset + i * 32));
+            const float3 b = asfloat(bodies.Load3(push.bodies_offset + i * 32 + 16));
+            // The stretch of the axis within the radius of this column across the ground
+            // (|from + along t| < r: a quadratic in t), and its higher end.
+            const float2 along = b.xz - a.xz;
+            const float2 from = a.xz - q;
+            const float aa = dot(along, along);
+            const float cc = dot(from, from) - a.w * a.w;
+            float t0 = 0.0;
+            float t1 = 1.0;
+            bool over = cc < 0.0; // (an upright limb: all of it, or none)
+            if (aa > 1e-6) {
+                const float bb = dot(from, along);
+                const float disc = bb * bb - aa * cc;
+                over = disc > 0.0;
+                if (over) {
+                    const float root = sqrt(disc);
+                    t0 = max((-bb - root) / aa, 0.0);
+                    t1 = min((-bb + root) / aa, 1.0);
+                    over = t0 <= t1;
+                }
+            }
+            if (over) {
+                height = max(height, max(lerp(a.y, b.y, t0), lerp(a.y, b.y, t1)));
+            }
+        }
+        write_texture_float(push.target_b)[id.xy] = height;
+    }
 }

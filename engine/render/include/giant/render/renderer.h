@@ -49,6 +49,7 @@ struct MeshEntry; // src/gpu_layout.h
 struct Material;
 struct MaterialWind;
 struct GpuOccluder;
+struct GpuCoverBody;
 struct VoxelLevel;
 struct ShadowLevel;
 struct FrameConstants;
@@ -502,10 +503,19 @@ struct Occluder {
     float radius = 0.1f; // metres (at most 1000)
     Vec3 albedo{0.5f, 0.5f, 0.5f};
 };
-// Occluders one frame uses at most (the nearest of those in view), and how
-// far from the camera they count.
+// Occluders one frame uses at most (of those in view, the ones that look
+// nearest: distance over size), and how far from the camera they count: a
+// person's limb (k_occluder_limb thick or less) this far, a thicker one as
+// much farther as it is thicker.
 inline constexpr u32 k_max_occluders = 1024;
 inline constexpr float k_occluder_distance = 150.0f;
+inline constexpr float k_occluder_limb = 0.25f;
+// Occluders this thick or more (a giant's limbs) stop falling rain and snow, as roofs do
+// (RenderSettings::weather_cover): the thickest k_cover_bodies of those over the square
+// round the camera that the weather's cover is known in. (What lies on surfaces, wet and
+// snow, goes by roofs alone: the ground does not dry as she walks over it.)
+inline constexpr float k_cover_body_radius = 1.0f;
+inline constexpr u32 k_cover_bodies = 64;
 
 // Particles (effects plan FX1): born in bursts, each moving by a closed
 // form from where and how it was born (no simulation state: the same age
@@ -1210,6 +1220,7 @@ struct RenderStats {
     // the joints of them that moved enough to dirty the finest pages under them.
     u32 shadow_skin_tracked = 0;
     u32 shadow_skin_moved = 0;
+    float shadow_soft_reach = 0.0f; // the widest soft edge this frame, metres (k_shadow_soft_least; more under a giant)
     u32 shadow_waiting = 0;   // pages asked for or changed, not drawn yet
     u32 shadow_behind = 0;    // of them, never drawn or changed over 30 frames ago (ShadowStats::behind)
     u32 shadow_missing = 0;   // pages asked for that found no room
@@ -1245,6 +1256,7 @@ struct RenderStats {
     bool falling = false;       // rain or snow drawn falling
     bool wet_surfaces = false;  // wet or snowy surfaces
     bool weather_cover = false; // the cover map made (sheltered places stay dry)
+    u32 weather_cover_bodies = 0; // big bodies' capsules sheltering in it (k_cover_body_radius)
     u32 dust_puffs = 0;         // dust puffs drawn
     u32 particles = 0;          // alive (the ring's span from the oldest alive to the newest)
     u32 particles_born = 0;     // born this frame
@@ -1362,6 +1374,24 @@ struct SkinBall {
 // cloth of many points by one box each, as cheap as it was.
 inline constexpr double k_skin_ball_radius = 4.0;
 inline constexpr u32 k_skin_ball_joints = 512;
+// The sun's soft shadow edges are no wider than k_shadow_soft_least metres, which is all
+// that towers and trees need and keeps the search for casters near. Under the frame's
+// largest skinned instance, if it is tall enough to cast a wider one (the ball round it,
+// twice its radius times the sun's width), edges cast from far above are as wide as that,
+// up to k_shadow_soft_most (shadow_pages.slang has the same two): a giant's shadow is
+// sharp at her feet and metres soft from her shoulders. Elsewhere nothing changes.
+inline constexpr float k_shadow_soft_least = 0.5f;
+inline constexpr float k_shadow_soft_most = 4.0f;
+inline constexpr float k_sun_width = 0.0093f; // the tangent of the angle the sun spans
+// The widest edge for a frame whose largest skinned instance's ball has `radius` metres, at
+// RenderSettings::shadow_softness `softness`.
+constexpr float shadow_soft_reach(double radius, float softness) {
+    const double wide = 2.0 * radius * static_cast<double>(k_sun_width) *
+                        static_cast<double>(softness < 0.0f ? 0.0f : softness > 4.0f ? 4.0f : softness);
+    return wide > static_cast<double>(k_shadow_soft_least)
+               ? (wide < static_cast<double>(k_shadow_soft_most) ? static_cast<float>(wide) : k_shadow_soft_most)
+               : k_shadow_soft_least;
+}
 // The sun's shadow levels are followed in tiers of this many levels (the last tier takes the
 // rest), each with its own kept balls: a joint dirties a tier's pages once it is half a texel
 // of the tier's finest level from where that tier last saw it (so a page is never more than
@@ -1833,6 +1863,9 @@ private:
         Quat rotation{};
         Vec3 scale{};
     };
+    float m_soft_reach = 0.0f;   // this frame: the widest soft shadow edge handed to shading, metres
+    double m_skin_largest = 0.0; // this frame: the largest ball of a skinned mesh's instance, metres (0: none), and its middle
+    DVec3 m_skin_largest_at{};
     u32 m_skin_tracked = 0; // this frame: big skinned casters tracked joint by joint, and what of them moved
     u32 m_skin_moved = 0;
     std::vector<SkinBall> m_skin_balls;                     // scratch: a big skinned mesh's joints, placed
@@ -1895,6 +1928,7 @@ private:
     u32 m_subsurface_idle = 0;
     std::array<float, 4 * 17> m_subsurface_kernel{}; // SubsurfaceTap each (src/subsurface.h)
     std::vector<gpu::GpuOccluder> m_gpu_occluders;          // this frame's (scratch)
+    std::vector<gpu::GpuCoverBody> m_cover_bodies;          // this frame's big bodies over the cover map (scratch)
     std::vector<std::pair<float, u32>> m_occluder_order;    // (scratch)
     rhi::PipelineHandle m_terrain_pass;   // terrain layers (terrain.slang's cs_terrain)
     rhi::TextureHandle m_terrain_surface; // their colour and roughness, full size
@@ -2089,6 +2123,7 @@ private:
     rhi::TextureHandle m_cloud_map;    // rgba8_unorm, the clouds' pattern (made once)
     rhi::TextureHandle m_cloud_shadow; // rgba16_float, sunlight through the clouds over the ground
     rhi::TextureHandle m_cover;        // r32_float, camera-relative height of what is on top (rain and snow)
+    rhi::TextureHandle m_cover_falling; // the same with big bodies in it (what falls stops at a giant overhead too)
     rhi::TextureHandle m_clouds_a;     // rgba16_float, half resolution: the clouds' light and transmittance
     rhi::TextureHandle m_clouds_b;     // rgba16_float, half resolution: their distance and the scene's
     bool m_cloud_map_made = false;

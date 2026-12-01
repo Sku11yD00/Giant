@@ -573,11 +573,23 @@ GIANT_TEST("skin: a giant's shadows are tracked joint by joint: a pose dirties u
     lamp = 0;
     for (int i = 0; i < 4; ++i) lamp += s.draw(frame).local_shadow_drawn;
     GIANT_CHECK(lamp == 6);
+    // The widest soft edge of the sun's shadows: the least for her at this size (a ball of
+    // some 20 m), as for a person.
+    GIANT_CHECK(s.renderer->last_stats().shadow_soft_reach == k_shadow_soft_least);
+    static_assert(shadow_soft_reach(0.0, 1.0f) == k_shadow_soft_least && shadow_soft_reach(20.0, 1.0f) == k_shadow_soft_least);
+    static_assert(shadow_soft_reach(100.0, 1.0f) > 1.85f && shadow_soft_reach(100.0, 1.0f) < 1.87f); // 200 m of her, by the sun's width
+    static_assert(shadow_soft_reach(100.0, 0.0f) == k_shadow_soft_least && shadow_soft_reach(100.0, 0.5f) < 0.94f);
+    static_assert(shadow_soft_reach(1000.0, 1.0f) == k_shadow_soft_most && shadow_soft_reach(100.0, 9.0f) == k_shadow_soft_most);
     // She moved whole: every joint did.
     instances[0].position.x += 5.0;
     frame.instances = instances;
     st = s.draw(frame);
     GIANT_CHECK(st.shadow_skin_tracked == 1 && st.shadow_skin_moved == 2);
+    // Grown tenfold again (a ball of some 200 m): her shadow's edge may be metres wide.
+    instances[0].scale = {100.0f, 100.0f, 100.0f};
+    frame.instances = instances;
+    st = s.draw(frame);
+    GIANT_CHECK(st.shadow_soft_reach > 2.0f && st.shadow_soft_reach <= k_shadow_soft_most);
     // A person's size: tracked by its one box, as it was.
     instances[0].scale = {1.0f, 1.0f, 1.0f};
     frame.instances = instances;

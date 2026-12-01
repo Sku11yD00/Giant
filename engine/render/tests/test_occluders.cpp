@@ -76,6 +76,57 @@ GIANT_TEST("occluders: those in view and near enough are kept, nearest first, ca
     // None: nothing.
     pick_occluders({}, DVec3{}, Mat4{}, frustum, out, scratch);
     GIANT_CHECK(out.empty());
+    // Too many: chosen by how near they look, so a giant's limb 300 m off (5 m thick: as a
+    // person's 15 m off) is kept before the far half of a crowd that is nearer than it.
+    many.clear();
+    for (u32 i = 0; i < k_max_occluders + 100; ++i) {
+        many.push_back(capsule({0.0, 0.0, -10.0 - 0.1 * i}, {0.0, 1.0, -10.0 - 0.1 * i}, 0.1f));
+    }
+    many.push_back(capsule({0.0, 0.0, -300.0}, {0.0, 40.0, -300.0}, 5.0f));
+    pick_occluders(many, DVec3{}, Mat4{}, frustum, out, scratch);
+    GIANT_CHECK(out.size() == k_max_occluders && out.back().radius == 5.0f && out.front().a[2] == -10.0f);
+    // A giant's limb counts from as much farther as it is thicker than a person's: one a
+    // kilometre off is kept, a person's 400 m off is not, nor a giant's past its own distance.
+    const std::vector<Occluder> sized{capsule({0.0, 0.0, -20.0}, {0.0, 1.0, -20.0}, 0.2f),
+                                      capsule({0.0, 0.0, -200.0}, {0.0, 40.0, -200.0}, 5.0f),
+                                      capsule({0.0, 0.0, -1000.0}, {0.0, 40.0, -1000.0}, 5.0f),
+                                      capsule({0.0, 0.0, -400.0}, {0.0, 1.0, -400.0}, 0.2f),
+                                      capsule({0.0, 0.0, -3100.0}, {0.0, 40.0, -3100.0}, 5.0f),
+                                      capsule({0.0, 0.0, -160.0}, {0.0, 1.0, -160.0}, 0.3f)}; // a little thicker: a little farther
+    pick_occluders(sized, DVec3{}, Mat4{}, frustum, out, scratch);
+    GIANT_CHECK(out.size() == 4);
+    if (out.size() == 4) {
+        // (Listed by distance itself: her reach 200 m off begins 180 m away.)
+        GIANT_CHECK(out[0].a[2] == -20.0f && out[1].a[2] == -160.0f && out[2].a[2] == -200.0f && out[3].a[2] == -1000.0f);
+    }
+    // Sheltering bodies: thick ones over the cover square, camera-relative; the thickest when too many.
+    std::vector<gpu::GpuCoverBody> cover;
+    const float corner[2] = {-128.0f, -128.0f};
+    const DVec3 at{5000.0, 10.0, -3000.0};
+    std::vector<Occluder> bodies{capsule(at + DVec3{0.0, 50.0, 0.0}, at + DVec3{10.0, 90.0, 0.0}, 6.0f),     // over it
+                                 capsule(at + DVec3{0.0, 2.0, 0.0}, at + DVec3{0.0, 3.0, 0.0}, 0.2f),         // a person's: no
+                                 capsule(at + DVec3{140.0, 50.0, 0.0}, at + DVec3{150.0, 90.0, 0.0}, 6.0f),   // beside the square
+                                 capsule(at + DVec3{132.0, 50.0, 0.0}, at + DVec3{150.0, 90.0, 0.0}, 6.0f),   // its edge reaches in
+                                 capsule(at + DVec3{0.0, NAN, 0.0}, at + DVec3{0.0, 3.0, 0.0}, 6.0f),
+                                 capsule(at, at + DVec3{0.0, 1.0, 0.0}, k_cover_body_radius)};
+    pick_cover_bodies(bodies, at, corner, 256.0f, cover);
+    GIANT_CHECK(cover.size() == 3);
+    if (cover.size() == 3) {
+        GIANT_CHECK(cover[0].a[0] == 0.0f && cover[0].a[1] == 50.0f && cover[0].b[0] == 10.0f && cover[0].b[1] == 90.0f &&
+                    cover[0].radius == 6.0f);
+        GIANT_CHECK(cover[1].a[0] == 132.0f && cover[2].radius == k_cover_body_radius);
+    }
+    bodies.clear();
+    for (u32 i = 0; i < k_cover_bodies + 10; ++i) {
+        bodies.push_back(capsule({0.0, 50.0, 0.0}, {0.0, 60.0, 0.0}, i < 10 ? 1.5f : 3.0f + 0.01f * static_cast<float>(i)));
+    }
+    pick_cover_bodies(bodies, DVec3{}, corner, 256.0f, cover);
+    GIANT_CHECK(cover.size() == k_cover_bodies);
+    float thinnest = 1e9f;
+    for (const gpu::GpuCoverBody& g : cover) thinnest = std::min(thinnest, g.radius);
+    GIANT_CHECK(thinnest > 3.0f && cover[0].radius > cover[1].radius);
+    pick_cover_bodies({}, DVec3{}, corner, 256.0f, cover);
+    GIANT_CHECK(cover.empty());
     // Turned to look down +X: one 5 m along +X is in view, 5 m ahead in view space.
     View turned;
     turned.orientation = quat_from_axis_angle({0.0f, 1.0f, 0.0f}, -1.5707963f);

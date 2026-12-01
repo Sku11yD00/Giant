@@ -100,16 +100,24 @@ void VoxelBodies::track(std::span<const Occluder> occluders, const Vec3& sun) {
     const bool sun_up = std::isfinite(sun.x + sun.y + sun.z) && dot(sun, sun) > 0.25f;
     const DVec3 from_sun = sun_up ? DVec3{sun.x, sun.y, sun.z} * (-1.0 / static_cast<double>(length(sun))) : DVec3{};
     // Each body against where it was last noted (its anchor), in the order they come: the same while
-    // within a quarter metre of it, so one breathing where it stands is no change. Bodies come in the
+    // within a quarter metre of it, or a quarter of its radius if that is more (a giant's breath
+    // moves her chest a metre, far less than the shade of a limb 30 m thick is soft),
+    // and about as thick (one growing is noted again each quarter it gains), so one breathing where
+    // it stands is no change. Bodies come in the
     // same order from frame to frame but for those that came or went, which are looked for a little
     // way on in either list.
-    constexpr double k_same = 0.25 * 0.25, k_moved = 2.0 * 2.0;
+    constexpr double k_same = 0.25, k_moved = 2.0, k_thick = 0.25;
     constexpr usize k_ahead = 64;
     const auto apart = [](const Anchor& x, const Anchor& y) {
         const DVec3 da = x.a - y.a, db = x.b - y.b;
         return std::max(dot(da, da), dot(db, db));
     };
-    const auto same = [&](const Anchor& x, const Anchor& y) { return x.radius == y.radius && apart(x, y) <= k_same; };
+    const auto within = [&](const Anchor& x, const Anchor& y, double least) {
+        const double size = static_cast<double>(std::max(x.radius, y.radius));
+        const double by = std::max(least, size * 0.25 * (least / k_same));
+        return static_cast<double>(std::fabs(x.radius - y.radius)) <= size * k_thick && apart(x, y) <= by * by;
+    };
+    const auto same = [&](const Anchor& x, const Anchor& y) { return within(x, y, k_same); };
     m_anchors_next.clear();
     usize j = 0;
     for (usize i = 0; i < occluders.size(); ++i) {
@@ -122,7 +130,7 @@ void VoxelBodies::track(std::span<const Occluder> occluders, const Vec3& sun) {
             m_anchors_next.push_back(m_anchors[j++]);
             continue;
         }
-        if (j < m && !(now.radius == m_anchors[j].radius && apart(now, m_anchors[j]) <= k_moved)) {
+        if (j < m && !within(now, m_anchors[j], k_moved)) {
             // Not this one moved: bodies went (its anchor is further on), or it is new (the anchor's is).
             usize k = j + 1;
             while (k < m && k <= j + k_ahead && !same(now, m_anchors[k])) ++k;

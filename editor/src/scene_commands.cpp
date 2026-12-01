@@ -989,7 +989,8 @@ Json render_settings_json(const EditorState& state) {
               {"shadows",
                {{"on", s.shadows}, {"pages", s.shadow_pages}, {"capacity", s.shadow_capacity},
                 {"drawn", s.shadow_drawn}, {"swayed", s.shadow_swayed}, {"waiting", s.shadow_waiting}, {"behind", s.shadow_behind}, {"missing", s.shadow_missing},
-                {"draws", s.shadow_draws}, {"giants", s.shadow_skin_tracked}, {"giant_joints_moved", s.shadow_skin_moved}}},
+                {"draws", s.shadow_draws}, {"giants", s.shadow_skin_tracked}, {"giant_joints_moved", s.shadow_skin_moved},
+                {"soft_reach", s.shadow_soft_reach}}},
               {"gi",
                {{"on", s.gi}, {"lit", s.gi_lit}, {"cleared", s.gi_cleared}, {"waiting", s.gi_waiting},
                 {"lamps", s.gi_lamps},
@@ -1015,7 +1016,7 @@ Json render_settings_json(const EditorState& state) {
                 {"cloud_shadows", s.cloud_shadows},
                 {"falling", s.falling},
                 {"wet_surfaces", s.wet_surfaces},
-                {"weather_cover", s.weather_cover}}}}}};
+                {"weather_cover", s.weather_cover}, {"cover_bodies", s.weather_cover_bodies}}}}}};
 }
 
 Json camera_json(const EditorCamera& c) {
@@ -2340,7 +2341,10 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
          "took). "
          "character_occlusion: characters' bodies (their hit capsules) shut the sky's and bounced light out "
          "round them, a person darkening the ground about their feet, and give some back in their own colour "
-         "(default on; lit views; last_frame.occluders: capsules used, the nearest 1024 in view within 150 m). "
+         "(default on; lit views; last_frame.occluders: capsules used, 1024 in view at most, within 150 m, a giant's "
+         "thicker limbs from as much farther as they are thicker; last_frame.shadows.soft_reach: the widest soft "
+         "shadow edge, 0.5 m, up to 4 m under a giant; last_frame.sky.cover_bodies: big bodies stopping the rain "
+         "that falls under them). "
          "water: the scene's lakes, rivers and sea drawn (waves from the wind, the bed seen through shallow "
          "water, reflections, foam at the shore; default on; the lit view; last_frame.water: triangles drawn, "
          "dropped bad ones, overflow past the caps, broken_lakes: lakes not drawn as their shore crosses itself, "
