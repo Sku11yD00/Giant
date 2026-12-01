@@ -6,6 +6,7 @@
 #include "giant/render/renderer.h"
 
 #include "giant_test.h"
+#include "shadow_pages.h"
 #include "skin_lod.h"
 
 #include <array>
@@ -70,6 +71,29 @@ geometry::SkinnedClusterMesh morphed_balls(bool levels = false) {
     }
     m.morphs = {reach, geometry::MorphTarget{"still", 0.5f, {}}, grow};
     return geometry::build_skinned_clusters(m, levels);
+}
+
+// Three balls, a joint each: the root's at the origin, the hand's at (0, 3, 0), a third at
+// (0, -3, 0); and one thin triangle from the root ball to the hand ball, so joints 0 and 1
+// share a triangle (no vertex), and joint 2 none with either.
+geometry::SkinnedClusterMesh linked_balls() {
+    geometry::SkinnedTriangleMesh m;
+    std::array<u32, 3> base{};
+    for (u16 joint = 0; joint < 3; ++joint) {
+        const geometry::TriangleMesh ball = geometry::make_sphere(32, 16);
+        base[joint] = static_cast<u32>(m.mesh.vertices.size());
+        for (geometry::Vertex v : ball.vertices) {
+            v.position.y += joint == 1 ? 3.0f : joint == 2 ? -3.0f : 0.0f;
+            m.mesh.vertices.push_back(v);
+            geometry::SkinWeights w;
+            w.joints = {joint, 0, 0, 0};
+            w.weights = {255, 0, 0, 0};
+            m.weights.push_back(w);
+        }
+        for (const u32 i : ball.indices) m.mesh.indices.push_back(base[joint] + i);
+    }
+    m.mesh.indices.insert(m.mesh.indices.end(), {base[0], base[1], base[1] + 1});
+    return geometry::build_skinned_clusters(m, false);
 }
 
 // Joint 1 turned -90 degrees about z round the origin: the hand goes from
@@ -568,6 +592,91 @@ GIANT_TEST("skin: a giant's shadows are tracked joint by joint: a pose dirties u
     s.draw(frame);
     st = s.draw(frame);
     GIANT_CHECK(st.shadow_skin_tracked == 0);
+}
+
+GIANT_TEST("skin: a giant's joint dirties round the joints it shares triangles with, and each tier of shadow levels in its turn") {
+    NullScene s;
+    if (s.renderer == nullptr) return;
+    Renderer& r = *s.renderer;
+    const MeshId id = r.add_skinned_mesh(linked_balls(), 3);
+    GIANT_CHECK(id != k_no_mesh);
+    if (id == k_no_mesh) return;
+    std::vector<Instance> instances(1);
+    instances[0].mesh = id;
+    instances[0].position = {0.0, 0.0, -100.0};
+    instances[0].scale = {10.0f, 10.0f, 10.0f};
+    // A lamp beside the root ball, out of reach of the others'.
+    std::vector<LocalLight> lights(1);
+    lights[0].position = {10.0, 0.0, -100.0};
+    lights[0].range = 6.0f;
+    lights[0].shadow_id = 3;
+    FrameInput frame;
+    frame.instances = instances;
+    frame.lights = lights;
+    frame.lighting.sun_direction = {0.0f, 1.0f, 0.0f};
+    const geometry::Sphere wide{{0.0f, 0.0f, 0.0f}, 6.0f};
+    std::array<Mat4, 3> pose{};
+    GIANT_CHECK(r.set_pose(id, pose, wide));
+    RenderStats st = s.draw(frame);
+    for (int i = 0; i < 8 && !r.mesh_ready(id); ++i) st = s.draw(frame);
+    for (int i = 0; i < 4; ++i) st = s.draw(frame);
+    GIANT_CHECK(st.local_shadows == 1 && st.local_shadow_drawn == 0 && st.shadow_skin_tracked == 1);
+    const auto posed = [&](u32& moved, u32& lamp, u32& pages) {
+        GIANT_CHECK(r.set_pose(id, pose, wide));
+        moved = lamp = pages = 0;
+        for (int i = 0; i < 4; ++i) {
+            st = s.draw(frame);
+            moved += st.shadow_skin_moved;
+            lamp += st.local_shadow_drawn;
+            pages += st.shadow_drawn;
+        }
+    };
+    u32 moved = 0, lamp = 0, pages = 0;
+    // The third ball moves: it shares no triangle with the root ball, whose lamp draws nothing.
+    pose[2] = mat4_from_transform({0.0f, 0.0f, 0.3f}, {}, {1.0f, 1.0f, 1.0f});
+    posed(moved, lamp, pages);
+    GIANT_CHECK(moved == 1 && lamp == 0);
+    // The hand ball moves: the triangle to the root ball changed, all along it, so the lamp
+    // beside the root ball draws again.
+    pose[1] = mat4_from_transform({0.0f, 0.0f, 0.3f}, {}, {1.0f, 1.0f, 1.0f});
+    posed(moved, lamp, pages);
+    GIANT_CHECK(moved == 1 && lamp == 6);
+    // Shadow pages under the third ball, on a finer level (4: the finest reaching 100 m from the
+    // camera) and on coarse ones.
+    ShadowPages& sun = r.shadow_pages();
+    const DVec3 under = instances[0].position + DVec3{0.0, -30.0, 3.0};
+    const auto ask = [&](u32 level) {
+        std::vector<u32> bits(sun.levels() * 8, 0u);
+        const DVec3 l = sun.to_light(under);
+        const double size = sun.page_size(level);
+        const u32 slot = sun.slot_of(i32(std::floor(l.x / size)), i32(std::floor(l.y / size)));
+        bits[level * 8 + slot / 32] |= 1u << (slot % 32);
+        sun.request(bits);
+    };
+    ask(4);
+    ask(7);
+    ask(10);
+    pages = 0;
+    for (int i = 0; i < 4; ++i) pages += s.draw(frame).shadow_drawn;
+    GIANT_CHECK(pages == 3 && s.renderer->last_stats().shadow_waiting == 0);
+    // It moves 5 cm: over half a texel of level 3 (31 mm), under half of level 6 (0.25 m), so
+    // level 4's page only.
+    pose[2] = mat4_from_transform({0.0f, 0.0f, 0.305f}, {}, {1.0f, 1.0f, 1.0f});
+    posed(moved, lamp, pages);
+    GIANT_CHECK(moved == 1 && pages == 1);
+    // On to 60 cm from where levels 6 to 8 last saw it: level 7's page too, level 10's not (2 m).
+    pose[2] = mat4_from_transform({0.0f, 0.0f, 0.36f}, {}, {1.0f, 1.0f, 1.0f});
+    posed(moved, lamp, pages);
+    GIANT_CHECK(moved == 1 && pages == 2);
+    // And 3 m on: all three.
+    pose[2] = mat4_from_transform({0.0f, 0.0f, 0.66f}, {}, {1.0f, 1.0f, 1.0f});
+    posed(moved, lamp, pages);
+    GIANT_CHECK(moved == 1 && pages == 3);
+    // Turned where she stands (about her middle: the box round her is the same): every joint moved.
+    instances[0].rotation = quat_from_axis_angle({0.0f, 1.0f, 0.0f}, 0.4f);
+    frame.instances = instances;
+    st = s.draw(frame);
+    GIANT_CHECK(st.shadow_skin_tracked == 1 && st.shadow_skin_moved == 3);
 }
 
 GIANT_TEST("skin: a giant's face shapes dirty under the joints they move, and add up like moves") {

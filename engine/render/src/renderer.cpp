@@ -1487,7 +1487,8 @@ void Renderer::remove_mesh(MeshId id) {
         // Its shadow where the pose had it (shadow tracking sees only the
         // bind sphere go). With shadows off, all is redrawn when they return.
         if (skin->shadow_known && m_shadows_on) {
-            m_shadows->invalidate(skin->shadow_min, skin->shadow_max);
+            const DVec3 past{skin->shadow_past, skin->shadow_past, skin->shadow_past};
+            m_shadows->invalidate(skin->shadow_min - past, skin->shadow_max + past);
         }
     }
     destroy(m_meshes[id]); // the slot stays, empty, until a new mesh takes it
@@ -2332,6 +2333,9 @@ void Renderer::track_skin_shadows(const FrameInput& frame) {
         ++box.instances;
         box.instance = i;
         box.radius = r;
+        box.position = in.position;
+        box.rotation = in.rotation;
+        box.scale = in.scale;
         box.min = box.any ? DVec3{std::min(box.min.x, lo.x), std::min(box.min.y, lo.y), std::min(box.min.z, lo.z)} : lo;
         box.max = box.any ? DVec3{std::max(box.max.x, hi.x), std::max(box.max.y, hi.y), std::max(box.max.z, hi.z)} : hi;
         box.any = true;
@@ -2342,10 +2346,14 @@ void Renderer::track_skin_shadows(const FrameInput& frame) {
         // The pose drawn is the one in the pool.
         const bool same = skin.shadow_known == box.any &&
                           (!box.any || (skin.shadow_version == skin.posed && skin.shadow_shown == skin.posed_shown &&
-                                        skin.shadow_min == box.min &&
-                                        skin.shadow_max == box.max));
+                                        skin.shadow_min == box.min && skin.shadow_max == box.max &&
+                                        // (One drawn: placed as it was too. Turned about its middle, its box is the same.)
+                                        (box.instances != 1 ||
+                                         (skin.shadow_position == box.position && skin.shadow_scale == box.scale &&
+                                          skin.shadow_rotation.x == box.rotation.x && skin.shadow_rotation.y == box.rotation.y &&
+                                          skin.shadow_rotation.z == box.rotation.z && skin.shadow_rotation.w == box.rotation.w))));
         if (same) {
-            if (!skin.shadow_balls[0].empty()) ++m_skin_tracked;
+            if (box.any && !skin.shadow_balls[0].empty()) ++m_skin_tracked;
             continue;
         }
         // A big one (a giant), drawn once, its pose in the pool the one set (a frame the pool
@@ -2386,19 +2394,35 @@ void Renderer::track_skin_shadows(const FrameInput& frame) {
                 m_skin_dirty.clear();
                 const u32 moved = moved_balls(skin.shadow_balls[tier], m_skin_balls, slack, m_skin_step, shape.beside_first,
                                               shape.beside, k_skin_ball_boxes, m_skin_before, m_skin_dirty);
+                std::pair<DVec3, DVec3> all{DVec3{1e300, 1e300, 1e300}, DVec3{-1e300, -1e300, -1e300}};
                 for (const auto& [lo, hi] : m_skin_dirty) {
                     m_shadows->invalidate(lo, hi, first, count);
-                    if (tier == 0) m_local_changed.emplace_back(lo, hi); // lamps' tiles: as the finest pages
+                    all.first = DVec3{std::min(all.first.x, lo.x), std::min(all.first.y, lo.y), std::min(all.first.z, lo.z)};
+                    all.second = DVec3{std::max(all.second.x, hi.x), std::max(all.second.y, hi.y), std::max(all.second.z, hi.z)};
                 }
-                if (tier == 0) m_skin_moved += moved;
+                if (tier == 0) {
+                    // Lamps' tiles: as the finest pages; each lamp is tried against each box, so
+                    // past a few (most of her moves) one round them all.
+                    if (m_skin_dirty.size() > usize{k_skin_ball_lamp_boxes}) {
+                        m_local_changed.push_back(all);
+                    } else {
+                        m_local_changed.insert(m_local_changed.end(), m_skin_dirty.begin(), m_skin_dirty.end());
+                    }
+                    m_skin_moved += moved;
+                }
+                // A page of this tier may hold her up to a slack from the balls kept, and those a
+                // slack from where she is: what to dirty past her box when she is next taken whole.
+                skin.shadow_past = 2.0 * slack;
             }
             skin.shadow_morphs = skin.morph_weights;
             ++m_skin_tracked;
         } else {
             if (skin.shadow_known) {
-                m_shadows->invalidate(skin.shadow_min, skin.shadow_max);
-                m_local_changed.emplace_back(skin.shadow_min, skin.shadow_max);
+                const DVec3 past{skin.shadow_past, skin.shadow_past, skin.shadow_past};
+                m_shadows->invalidate(skin.shadow_min - past, skin.shadow_max + past);
+                m_local_changed.emplace_back(skin.shadow_min - past, skin.shadow_max + past);
             }
+            skin.shadow_past = 0.0;
             if (box.any) {
                 m_shadows->invalidate(box.min, box.max);
                 m_local_changed.emplace_back(box.min, box.max);
@@ -2418,6 +2442,9 @@ void Renderer::track_skin_shadows(const FrameInput& frame) {
             }
         }
         skin.shadow_known = box.any;
+        skin.shadow_position = box.position;
+        skin.shadow_rotation = box.rotation;
+        skin.shadow_scale = box.scale;
         skin.shadow_min = box.min;
         skin.shadow_max = box.max;
         skin.shadow_version = skin.posed;

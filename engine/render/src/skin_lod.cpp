@@ -1,5 +1,6 @@
 #include "skin_lod.h"
 
+#include <limits>
 #include <algorithm>
 #include <cmath>
 
@@ -86,7 +87,8 @@ double most_stretch(const double* m) {
         const double phi = std::acos(std::clamp(det * 0.5, -1.0, 1.0)) / 3.0;
         most = q + 2.0 * p * std::cos(phi);
     }
-    return std::sqrt(std::max(most, 0.0)) * 1.0001; // (no number stays none: the ball is refused)
+    if (!std::isfinite(p2)) return std::numeric_limits<double>::quiet_NaN(); // (no number in: none out)
+    return std::sqrt(std::max(most, 0.0)) * 1.0001;
 }
 
 } // namespace

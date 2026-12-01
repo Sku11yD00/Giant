@@ -7237,13 +7237,18 @@ the view, so every mesh casts at the detail its shadow texels need.
   the rest), each with its own kept balls: a tier's pages are dirtied
   once a joint is half a texel of the tier's finest level from where
   that tier last saw it (3.9 mm for levels 0 to 2, 31 mm for 3 to 5,
-  0.25 m for 6 to 8, 2 m beyond). So the pages by her foot follow every
+  0.25 m for 6 to 8, 2 m beyond; a page is so never more than a texel
+  of its tier's finest level behind her). So the pages by her foot follow every
   move, and the coarse ones she is seen in from a kilometre off are not
   drawn again for a breath (`ShadowPages::invalidate` on some levels).
-  Lamps' tiles go by the first tier. Over 256 boxes from a tier in a
-  frame they become one. A frame her place, size or shown detail
-  changed, every joint moved and it is all dirtied; drawn twice, or
-  posed while the pool could not take the pose: the one box as before.
+  Lamps' tiles go by the first tier (over 32 boxes: by one round them).
+  Over 256 boxes from a tier in a frame they become one. A frame her
+  instance is moved, turned or sized, every joint moved and all of her
+  is dirtied on every level (the pages' own tracking of instances does
+  that too): what is saved is saved while she stands and moves her
+  body, not while her instance walks. Shown at another level of detail,
+  drawn twice, or posed while the pool could not take the pose: the one
+  box as before, a texel of the coarsest tier wider.
   `last_frame.shadows.giants` and `giant_joints_moved` count them. CPU:
   one ball a joint and four compares each frame she is posed (some
   0.1 ms for 300 joints); no GPU work added. At load: which joints
