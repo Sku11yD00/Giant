@@ -16,6 +16,12 @@ constexpr float k_step_over = 0.3f;     // others under this share of its width 
 constexpr float k_rise = 4.0f;          // striding: its step's height climbed (or let down) this many times a second
 constexpr float k_gravity = 9.81f;
 constexpr u32 k_most_strides = 8;       // fixed steps stridden in one frame (a long one drops the rest)
+// Striding with nothing under it within its reach: the ground is looked for further down under
+// its middle, a stretch at a time (short rays keep their hits exact); none: the world there is
+// not in yet.
+constexpr double k_far_stretch = 128.0;
+constexpr int k_far_stretches = 8;
+constexpr u64 k_stand_check = 30;       // striding, standing: the ground under it looked at again every so many fixed steps
 
 float size_number(float v) { return std::isfinite(v) ? std::clamp(v, 0.01f, 1000.0f) : 1.0f; }
 
@@ -72,6 +78,11 @@ nav::FollowSettings WalkerState::sized(const Walker& w) {
     return s;
 }
 
+Vec3 WalkerState::clip_velocity(const Walker& w) {
+    const float by = pace(w.size);
+    return {w.velocity.x / by, 0.0f, w.velocity.z / by};
+}
+
 sim::CharacterDesc WalkerState::describe(const Walker& w) const {
     const sim::CharacterDesc person;
     sim::CharacterDesc desc;
@@ -98,8 +109,19 @@ bool WalkerState::make_character(Walker& w) {
 
 bool WalkerState::fit(Walker& w) {
     sim::PhysicsWorld& world = m_physics.world();
-    const bool stride = w.radius() > k_stride_radius;
-    if (stride) {
+    const bool wide = w.radius() > k_stride_radius;
+    // Its way is another's now (straight, or the map's): looked for again from where it is.
+    const auto again = [&] {
+        if (w.phase != Phase::searching && w.phase != Phase::walking) return;
+        if (w.search != 0) m_nav.cancel(w.search);
+        w.search = 0;
+        w.follow.clear();
+        w.stuck_for = 0.0;
+        w.expected = 0.0;
+        w.stuck_from = w.feet;
+        seek(w);
+    };
+    if (wide) {
         if (!w.striding) {
             // Its character let go: its feet stride on from where they are.
             Vec3 moving{};
@@ -112,6 +134,8 @@ bool WalkerState::fit(Walker& w) {
             w.striding = true;
             w.previous = w.feet;
             w.fall = std::max(-moving.y, 0.0f);
+            w.grounded = false;
+            again();
         }
         w.made_size = w.size;
         return true;
@@ -121,6 +145,7 @@ bool WalkerState::fit(Walker& w) {
         if (!make_character(w)) return false;
         world.set_character_velocity(w.character, {w.velocity.x, -w.fall, w.velocity.z});
         w.fall = 0.0f;
+        again();
         return true;
     }
     if (!world.contains_character(w.character)) return make_character(w);
@@ -169,7 +194,9 @@ std::optional<DVec3> WalkerState::feet_of(const world::Scene& scene, world::Enti
     }
     const world::Entity* e = scene.find(id);
     if (e == nullptr) return std::nullopt;
-    return e->transform.position - DVec3{0.0, lift_of(*e), 0.0};
+    // (Its origin is as far above its feet as its size puts it: stands().)
+    const double size = static_cast<double>(size_of ? size_number(size_of(id)) : 1.0f);
+    return e->transform.position - DVec3{0.0, lift_of(*e) * size, 0.0};
 }
 
 std::string WalkerState::walk_to(const world::Scene& scene, world::EntityId id, const DVec3& to, float speed,
@@ -228,7 +255,9 @@ std::string WalkerState::start(const world::Scene& scene, world::EntityId id, co
         w.lift = lift_of(*e);
         w.rotation = e->transform.rotation;
         w.scale = e->transform.scale;
-        w.feet = from != nullptr ? from->feet : e->transform.position - DVec3{0.0, w.lift, 0.0};
+        w.size = size_of ? size_number(size_of(id)) : 1.0f;
+        w.feet = from != nullptr ? from->feet
+                                 : e->transform.position - DVec3{0.0, w.lift * static_cast<double>(w.size), 0.0};
         // As wide as it is (within what the map keeps clear), as tall as a cube or sphere is.
         const nav::NavSettings& map = m_nav.settings();
         w.settings.radius = radius_of(*e);
@@ -236,7 +265,6 @@ std::string WalkerState::start(const world::Scene& scene, world::EntityId id, co
             w.height = std::clamp(std::fabs(e->transform.scale.y), 2.0f * w.settings.radius + 0.1f,
                                   std::max(2.0f * w.settings.radius + 0.1f, map.clearance));
         }
-        w.size = size_of ? size_number(size_of(id)) : 1.0f;
         w.made_size = w.size;
         w.striding = w.radius() > k_stride_radius;
         w.previous = w.feet;
@@ -335,6 +363,7 @@ void WalkerState::before_step(const world::Scene& scene, double seconds) {
     // Gone (removed, given a body, hidden): let go. A character lost (the
     // physics made again): made again where it was.
     std::vector<world::EntityId> gone;
+    u32 fits = 0;
     for (auto& [id, w] : m_walkers) {
         const world::Entity* e = scene.find(id);
         if (e == nullptr || e->body != world::BodyKind::none || !e->visible) {
@@ -344,10 +373,12 @@ void WalkerState::before_step(const world::Scene& scene, double seconds) {
         w.scale = e->transform.scale; // (a scale changed meanwhile drawn too)
         // At the size it now is: its character made again a fiftieth at a time, or none (striding).
         w.size = size_of ? size_number(size_of(id)) : 1.0f;
-        const bool stride = w.radius() > k_stride_radius;
+        const bool wide = w.radius() > k_stride_radius;
         const bool lost = !w.striding && !world.contains_character(w.character);
-        if (lost || stride != w.striding ||
-            (!stride && std::fabs(w.size - w.made_size) > k_refit * std::min(w.size, w.made_size))) {
+        const bool grew = !wide && std::fabs(w.size - w.made_size) > k_refit * std::min(w.size, w.made_size);
+        // (Many grown at once: a few a step, the rest a little behind their size meanwhile.)
+        if (lost || wide != w.striding || (grew && fits < fits_per_step)) {
+            if (grew) ++fits;
             if (!fit(w)) gone.push_back(id);
         }
     }
@@ -363,7 +394,7 @@ void WalkerState::before_step(const world::Scene& scene, double seconds) {
         }
         // (One wider than a square is found by all, not by the squares round them.)
         if (w.radius() > 0.5f * static_cast<float>(k_grid)) {
-            m_big.push_back(id);
+            m_big.push_back({id, {w.feet, w.velocity, w.radius()}});
         } else {
             m_grid[square_of(w.feet)].push_back(id);
         }
@@ -411,13 +442,14 @@ void WalkerState::before_step(const world::Scene& scene, double seconds) {
                 }
             }
             const nav::FollowSettings as = sized(w);
-            for (const world::EntityId other : m_big) {
-                if (other == id) continue;
-                const Walker& o = m_walkers.at(other);
-                if (w.striding && o.radius() < k_step_over * w.radius()) continue;
-                const double reach = static_cast<double>(o.radius() + as.radius + as.avoid) + k_grid;
-                const double dx = o.feet.x - w.feet.x, dz = o.feet.z - w.feet.z;
-                if (dx * dx + dz * dz < reach * reach) m_near.push_back({o.feet, o.velocity, o.radius()});
+            for (const Big& big : m_big) {
+                if (m_near.size() >= k_most) break;
+                const nav::Neighbour& o = big.as;
+                if (big.id == id) continue;
+                if (w.striding && o.radius < k_step_over * w.radius()) continue;
+                const double reach = static_cast<double>(o.radius + as.radius + as.avoid) + k_grid;
+                const double dx = o.position.x - w.feet.x, dz = o.position.z - w.feet.z;
+                if (dx * dx + dz * dz < reach * reach) m_near.push_back(o);
             }
             for (const nav::Neighbour& o : others) {
                 if (!w.striding || o.radius >= k_step_over * w.radius()) m_near.push_back(o);
@@ -477,9 +509,12 @@ void WalkerState::stride(Walker& w, u32 steps) {
     const float r = w.radius();
     const float step = std::min(m_nav.settings().step_height * w.size, 0.5f * w.height * w.size);
     const double knee = static_cast<double>(step);
+    const u64 now = world.stats().steps;
     for (u32 i = 0; i < steps; ++i) {
         w.previous = w.feet;
         Vec3 v{w.velocity.x, 0.0f, w.velocity.z};
+        // Standing on the ground: nothing to look for but, now and then, whether it is still there.
+        if (w.grounded && v.x == 0.0f && v.z == 0.0f && (now + i + w.entity) % k_stand_check != 0) continue;
         // Something fixed higher than its step in its way (looked for at that height, across its
         // width): it slides along it, or stops.
         for (int tries = 0; tries < 2; ++tries) {
@@ -519,14 +554,32 @@ void WalkerState::stride(Walker& w, u32 steps) {
             if (hit && hit->distance > 1e-4 && (!ground || hit->point.y > *ground)) ground = hit->point.y;
         }
         const double rise = static_cast<double>(k_rise * step * dt);
+        bool below = false; // ground further down than its reach: it falls to it
+        if (!ground) {
+            DVec3 from = to + DVec3{0.0, knee - reach + 0.01, 0.0};
+            for (int far_stretch = 0; far_stretch < k_far_stretches && !below; ++far_stretch) {
+                below = world.raycast(from, {0.0f, -1.0f, 0.0f}, k_far_stretch, fixed).has_value();
+                from.y -= k_far_stretch - 0.01;
+            }
+            if (!below) {
+                // Nothing under it: the world there is not in yet (or there is none). It
+                // waits where it is rather than fall out of it.
+                w.fall = 0.0f;
+                w.grounded = false;
+                continue;
+            }
+        }
         if (ground && *ground >= to.y - knee && w.fall <= 0.0f) {
             // On it (up a step, down a slope): followed at the rate it climbs.
             to.y = *ground > to.y ? std::min(*ground, to.y + rise) : std::max(*ground, to.y - rise);
+            w.grounded = true;
         } else {
+            w.grounded = false;
             w.fall = std::min(w.fall + k_gravity * dt, 100.0f);
             to.y -= static_cast<double>(w.fall * dt);
             if (ground && to.y <= *ground) {
-                to.y = *ground;
+                // Landed (on what came up under it meanwhile: up to it at the rate it climbs).
+                to.y = std::min(*ground, w.feet.y + rise);
                 w.fall = 0.0f;
             }
         }

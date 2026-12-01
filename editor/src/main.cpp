@@ -1215,9 +1215,7 @@ int run(const Options& options) {
         for (const auto& [id, walker] : walkers.walkers()) {
             if (walker.phase == editor::WalkerState::Phase::walking) {
                 // (As its clips have it: at the scene's size, at their own tempo.)
-                const float pace = editor::WalkerState::pace(walker.size);
-                animation.set_goal(id, editor::AnimationState::goal_of(
-                                           {walker.velocity.x / pace, 0.0f, walker.velocity.z / pace}, walker.yaw));
+                animation.set_goal(id, editor::AnimationState::goal_of(editor::WalkerState::clip_velocity(walker), walker.yaw));
             }
         }
         animation.update(state.scene, meshes, scene_frame.take_for_animation(), game_delta);

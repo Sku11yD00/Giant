@@ -3311,26 +3311,41 @@ half a second that push is not taken for speed of its own, so it does not
 slide off). Wider, it
 strides: a character that wide would sweep every triangle under it each
 step, so it has none, and after each fixed step (`stride`) its feet are
-moved by eight rays against the fixed world: three ahead at its step's
-height across its width (something higher than its step: it slides along
-it, or stops), five down round its feet (the highest no higher than its
-step is stood on, followed at four steps' height a second, so a house
-under a hundred-metre giant's knee is climbed onto, not popped onto;
-nothing there: it falls). Its way is then straight to where it is going
-(the map is a person's), it steps over walkers under a third its width,
-and walkers of any size steer round those wider than a square of the
-grid (found in a short list, not the squares). Cost: nothing for walkers
-at the scene's size but one call a step; a giant striding, eight rays a
-fixed step; one growing as a character, one character made a fiftieth of
-growth. Game saves keep a striding walker (`standing`). A plain shape
-walking stands on its feet at its size.
+moved by rays against the fixed world only (the fixed tree: nothing that
+moves is looked at): three ahead at its step's height across its width
+(something higher than its step: it slides along it, three more, or
+stops), five down round its feet (the highest no higher than its step is
+stood on, followed at four steps' height a second, so a house under a
+hundred-metre giant's knee is climbed onto, not popped onto; lower: it
+falls; nothing under it for a kilometre down: the world there is not in,
+and it waits where it is, then fails as stuck). One standing looks at the ground
+again only every thirty steps. Its way is then straight to where it is
+going (the map is a person's; looked for again whenever it starts or
+stops striding), it steps over walkers and the player under a third its
+width, and walkers of any size steer round those wider than a square of
+the grid (a short list beside the squares). Cost: for walkers at the
+scene's size one call each a frame and a copy of their settings; for
+every animated entity one call a frame while anything is grown (all that
+is grown plays slower, walking or not); a giant striding, eight to eleven
+rays a fixed step (five every thirty standing); one growing as a
+character, one character made a fiftieth of growth, eight a step at most
+(`fits_per_step`). Game saves keep a striding walker (`standing`). A
+plain shape walking stands on its feet at its size (one grown where it
+stood is drawn about its middle, half sunk, and starts walking from its
+drawn bottom).
 Left for later pieces: a striding giant has no body (nothing is pushed by
 her, the player and the camera are not kept out of her: her limbs get
 bodies with climbing on her), and one growing while she only stands (no
 walker) has none of her size either; a giant between a person's width and
 striding paths by a person's map (she can be sent where she does not fit,
-and fails as stuck); striding takes no account of water or of slopes too
-steep, and stops rather than steps round what is in its way; a ragdoll (a
+and fails as stuck); striding takes no account of water, of slopes too
+steep, of bodies that move or of walkers that are characters, walks
+through fixed things narrower than the gaps between its rays (0.7 of its
+radius) or wholly above its knee (a bridge), and stops rather than steps
+round what is in its way; there is no slack at the width where striding
+begins (one hovering there changes back and forth); no walker goes faster
+than 100 m/s; while a character grows, and for half a second after, it is
+not thrown faster over the ground than it was going (a blast then); a ragdoll (a
 shot that drops her makes a ragdoll of the scene's size); cloth;
 footprints and dents; sounds; people do not react; a swing's pivot and a
 lamp's range on a grown entity; the editor's own answers about an entity

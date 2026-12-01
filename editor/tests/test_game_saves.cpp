@@ -788,7 +788,7 @@ GIANT_TEST("game saves: a giant striding walks on at its size from where the sav
         world::Entity e;
         e.shape = world::Shape::cube;
         e.body = world::BodyKind::none;
-        e.transform.position = {20.0, 0.9, 64.0};
+        e.transform.position = {20.0, 0.9 * 16.0, 64.0}; // (its middle, standing on the floor at 16 times its size)
         e.transform.scale = {0.5f, 1.8f, 0.5f};
         const world::EntityId a = scene.add(e);
         GIANT_CHECK(streaming.create(folder, scene, state.scene_generation, {}).error.empty());

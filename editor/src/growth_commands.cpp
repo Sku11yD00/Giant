@@ -68,8 +68,8 @@ void register_growth_commands(ai::CommandRegistry& registry, EditorState& state)
          "grows by the same share each moment, eased in and out unless `linear`. Nothing is made again as "
          "it grows: it is moved in place, its skin, hit shapes, shadows and the shade it casts on the "
          "world follow (a character's hair too), and a character's cell stays loaded from as far as it is "
-         "seen. Its own body, a walker's character and a ragdoll stay the scene's size, and the camera is "
-         "not pushed out of it. A cloth and a mirror are refused; at most 256 at once. Growing one already "
+         "seen. One walking (walk_to) walks at its size. Its own body and a ragdoll stay the scene's size, "
+         "and the camera is not pushed out of it. A cloth and a mirror are refused; at most 256 at once. Growing one already "
          "growing goes on from the size it has. View state, not undoable: the scene keeps the scale it was "
          "given; game saves keep the size; stopping the simulation puts everything back. Returns it as "
          "get_growth's `growing` lists it.",

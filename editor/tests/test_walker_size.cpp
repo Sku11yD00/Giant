@@ -53,8 +53,11 @@ struct Fixture {
         GIANT_CHECK(r.ok);
         return r.ok ? r.value["id"].get<world::EntityId>() : 0;
     }
-    world::EntityId person(double x, double z) {
-        return create({{"shape", "cube"}, {"position", {x, 0.9, z}}, {"scale", {0.5, 1.8, 0.5}}, {"body", "none"}});
+    // A person-sized box standing on the floor at `size` times its scale (its middle as far up as that puts it).
+    world::EntityId person(double x, double z, float size = 1.0f) {
+        const world::EntityId id = create({{"shape", "cube"}, {"position", {x, 0.9 * static_cast<double>(size), z}}, {"scale", {0.5, 1.8, 0.5}}, {"body", "none"}});
+        if (size != 1.0f) sizes[id] = size;
+        return id;
     }
     Json walker(world::EntityId id) { return run("get_walker", {{"id", id}}).value["walker"]; }
     void floor() { create({{"shape", "plane"}, {"position", {64.0, 0.0, 64.0}}, {"scale", {120.0, 1.0, 120.0}}}); }
@@ -82,6 +85,10 @@ GIANT_TEST("walker size: pace and tempo multiply to the stride; what it steers b
     GIANT_CHECK(std::fabs(big.speed - 5.6f) < 1e-4f && std::fabs(big.radius - 4.8f) < 1e-4f);
     GIANT_CHECK(std::fabs(big.arrive - 16.0f * w.settings.arrive) < 1e-4f && std::fabs(big.avoid - 16.0f * w.settings.avoid) < 1e-3f);
     GIANT_CHECK(std::fabs(w.radius() - 4.8f) < 1e-4f);
+    // As its clips have it: a quarter the speed, for one sixteen times the size.
+    w.velocity = {5.6f, 0.0f, -2.8f};
+    const Vec3 clip = WalkerState::clip_velocity(w);
+    GIANT_CHECK(std::fabs(clip.x - 1.4f) < 1e-4f && std::fabs(clip.z + 0.7f) < 1e-4f && clip.y == 0.0f);
     // Never past the physics' fastest.
     w.settings.speed = 20.0f;
     w.size = 1000.0f;
@@ -91,8 +98,7 @@ GIANT_TEST("walker size: pace and tempo multiply to the stride; what it steers b
 GIANT_TEST("walker size: one grown walks as a character of its size, faster by the root of it, made again as it grows") {
     Fixture f;
     f.floor();
-    const world::EntityId p = f.person(30.0, 64.0);
-    f.sizes[p] = 4.0f;
+    const world::EntityId p = f.person(30.0, 64.0, 4.0f);
     GIANT_CHECK(f.run("simulate", {{"on", true}}).ok);
     GIANT_CHECK(f.run("walk_to", {{"id", p}, {"to", {90.0, 0.0, 64.0}}}).ok);
     const WalkerState::Walker* w = f.walkers.find(p);
@@ -142,9 +148,8 @@ GIANT_TEST("walker size: one grown walks as a character of its size, faster by t
 GIANT_TEST("walker size: a striding giant steps over people, and they keep clear of it") {
     Fixture f;
     f.floor();
-    const world::EntityId giant = f.person(30.0, 64.0);
+    const world::EntityId giant = f.person(30.0, 64.0, 16.0f);
     const world::EntityId small = f.person(60.0, 64.0);
-    f.sizes[giant] = 16.0f; // 4 m round
     GIANT_CHECK(f.run("simulate", {{"on", true}}).ok);
     // The person stands in its way (arrived where it is); the giant walks straight over where it stands.
     GIANT_CHECK(f.run("walk_to", {{"id", small}, {"to", {60.0, 0.0, 64.0}}}).ok);
@@ -175,8 +180,7 @@ GIANT_TEST("walker size: past a width it strides, straight there over what is un
     // A house under its knee across its way, and beyond it a wall over it.
     f.create({{"shape", "cube"}, {"position", {50.0, 1.5, 64.0}}, {"scale", {8.0, 3.0, 30.0}}});
     f.create({{"shape", "cube"}, {"position", {100.0, 20.0, 64.0}}, {"scale", {4.0, 40.0, 60.0}}});
-    const world::EntityId p = f.person(20.0, 64.0);
-    f.sizes[p] = 16.0f; // 4 m round, 28.8 m tall, a 6.4 m step
+    const world::EntityId p = f.person(20.0, 64.0, 16.0f);
     GIANT_CHECK(f.run("simulate", {{"on", true}}).ok);
     ai::CommandResult r = f.run("walk_to", {{"id", p}, {"to", {80.0, 0.0, 64.0}}});
     GIANT_CHECK(r.ok);
@@ -234,7 +238,7 @@ GIANT_TEST("walker size: one striding off an edge falls and lands; along a wall 
     f.floor();
     // A terrace 20 m up it starts on, ending at x = 40.
     f.create({{"shape", "cube"}, {"position", {20.0, 10.0, 64.0}}, {"scale", {40.0, 20.0, 40.0}}});
-    const world::EntityId p = f.create({{"shape", "cube"}, {"position", {30.0, 20.9, 64.0}}, {"scale", {0.5, 1.8, 0.5}}, {"body", "none"}});
+    const world::EntityId p = f.create({{"shape", "cube"}, {"position", {30.0, 29.0, 64.0}}, {"scale", {0.5, 1.8, 0.5}}, {"body", "none"}});
     f.sizes[p] = 10.0f; // 2.5 m round, a 4 m step
     GIANT_CHECK(f.run("simulate", {{"on", true}}).ok);
     GIANT_CHECK(f.run("walk_to", {{"id", p}, {"to", {70.0, 0.0, 64.0}}}).ok);
@@ -254,11 +258,73 @@ GIANT_TEST("walker size: one striding off an edge falls and lands; along a wall 
     Fixture g;
     g.floor();
     g.create({{"shape", "cube"}, {"position", {60.0, 20.0, 64.0}}, {"scale", {2.0, 40.0, 40.0}}, {"rotation", {{"pitch", 0.0}, {"yaw", 45.0}, {"roll", 0.0}}}});
-    const world::EntityId q = g.person(30.0, 64.0);
-    g.sizes[q] = 10.0f;
+    const world::EntityId q = g.person(30.0, 64.0, 10.0f);
     GIANT_CHECK(g.run("simulate", {{"on", true}}).ok);
     GIANT_CHECK(g.run("walk_to", {{"id", q}, {"to", {110.0, 0.0, 64.0}}}).ok);
     for (int k = 0; k < 100; ++k) GIANT_CHECK(g.run("step_physics", {{"seconds", 0.1}}).ok);
     j = g.walker(q);
     GIANT_CHECK(std::fabs(j["feet"][2].get<double>() - 64.0) > 3.0); // slid sideways along it
+}
+
+GIANT_TEST("walker size: growing past the width mid-walk it goes straight on; shrunk again it looks for the map's way") {
+    Fixture f;
+    f.floor();
+    f.create({{"shape", "cube"}, {"position", {64.0, 1.5, 64.0}}, {"scale", {0.5, 3.0, 24.0}}}); // a wall across its way
+    const world::EntityId p = f.person(50.0, 64.0);
+    GIANT_CHECK(f.run("simulate", {{"on", true}}).ok);
+    ai::CommandResult r = f.run("walk_to", {{"id", p}, {"to", {80.0, 0.0, 64.0}}});
+    GIANT_CHECK(r.ok && r.value["path"].size() >= 3); // round the wall
+    GIANT_CHECK(f.run("step_physics", {{"seconds", 2.0}}).ok);
+    const WalkerState::Walker* w = f.walkers.find(p);
+    GIANT_CHECK(w != nullptr && !w->striding && std::fabs(w->feet.z - 64.0) > 0.5); // on its way round
+    // Grown: striding, straight there from where it is (over the wall, under its knee now).
+    f.sizes[p] = 16.0f;
+    GIANT_CHECK(f.run("step_physics", {{"seconds", 0.05}}).ok);
+    Json j = f.walker(p);
+    GIANT_CHECK(w->striding && j["phase"] == "walking" && j["path"].size() == 2);
+    GIANT_CHECK(std::fabs(j["path"][1][0].get<double>() - 80.0) < 1e-6);
+    // Shrunk part way: a character again, its way the map's from there.
+    GIANT_CHECK(f.run("step_physics", {{"seconds", 1.0}}).ok);
+    f.sizes[p] = 1.0f;
+    GIANT_CHECK(f.run("step_physics", {{"seconds", 0.05}}).ok);
+    GIANT_CHECK(!w->striding && f.physics.world().characters() == 1);
+    GIANT_CHECK(f.walker(p)["phase"] == "searching");
+    for (int k = 0; k < 40 && f.walker(p)["phase"] == "searching"; ++k) {
+        f.nav.update(f.state.scene); // (the search goes on with the frames)
+        GIANT_CHECK(f.run("step_physics", {{"seconds", 0.05}}).ok);
+    }
+    for (int k = 0; k < 200 && f.walker(p)["phase"] == "walking"; ++k) GIANT_CHECK(f.run("step_physics", {{"seconds", 0.25}}).ok);
+    j = f.walker(p);
+    GIANT_CHECK(j["phase"] == "arrived" && std::hypot(j["feet"][0].get<double>() - 80.0, j["feet"][2].get<double>() - 64.0) < 0.8);
+}
+
+GIANT_TEST("walker size: a plain shape let go and sent again at its size starts on its feet; one standing stays put; past the world's edge it waits") {
+    Fixture f;
+    f.floor(); // from 4 to 124 each way
+    const world::EntityId p = f.person(30.0, 64.0, 4.0f);
+    GIANT_CHECK(f.run("simulate", {{"on", true}}).ok);
+    // Where it would be drawn standing (its middle 3.6 m up): its feet are on the floor.
+    f.state.scene.modify(p)->transform.position.y = 3.6;
+    GIANT_CHECK(std::fabs(f.walkers.feet_of(f.state.scene, p)->y) < 1e-6);
+    GIANT_CHECK(f.run("walk_to", {{"id", p}, {"to", {40.0, 0.0, 64.0}}}).ok);
+    GIANT_CHECK(std::fabs(f.walkers.find(p)->feet.y) < 1e-6);
+    GIANT_CHECK(f.run("step_physics", {{"seconds", 0.5}}).ok);
+    GIANT_CHECK(std::fabs(f.walker(p)["feet"][1].get<double>()) < 0.05); // not dropped from the air
+    // A giant arrived stands where it is, step after step.
+    const world::EntityId g = f.person(60.0, 30.0, 16.0f);
+    GIANT_CHECK(f.run("walk_to", {{"id", g}, {"to", {80.0, 0.0, 30.0}}}).ok);
+    for (int k = 0; k < 200 && f.walker(g)["phase"] == "walking"; ++k) GIANT_CHECK(f.run("step_physics", {{"seconds", 0.1}}).ok);
+    GIANT_CHECK(f.walker(g)["phase"] == "arrived" && f.walkers.find(g)->grounded);
+    const DVec3 stood = f.walkers.find(g)->feet;
+    GIANT_CHECK(f.run("step_physics", {{"seconds", 2.0}}).ok);
+    const DVec3 still = f.walkers.find(g)->feet;
+    GIANT_CHECK(stood.x == still.x && stood.y == still.y && stood.z == still.z);
+    const auto pose = f.walkers.poses().find(g);
+    GIANT_CHECK(pose != f.walkers.poses().end() && std::fabs(pose->second.position.x - still.x) < 1e-6);
+    // Sent past the floor's edge: it does not fall out of the world; it waits at the edge and fails.
+    GIANT_CHECK(f.run("walk_to", {{"id", g}, {"to", {160.0, 0.0, 30.0}}}).ok);
+    for (int k = 0; k < 400 && f.walker(g)["phase"] == "walking"; ++k) GIANT_CHECK(f.run("step_physics", {{"seconds", 0.1}}).ok);
+    const Json j = f.walker(g);
+    GIANT_CHECK(j["phase"] == "failed" && j["reason"] == "stuck");
+    GIANT_CHECK(std::fabs(j["feet"][1].get<double>()) < 0.01 && j["feet"][0].get<double>() > 115.0 && j["feet"][0].get<double>() < 130.0);
 }

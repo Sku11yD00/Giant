@@ -87,6 +87,7 @@ public:
         bool striding = false;  // too wide for a character: its feet follow the ground by rays
         DVec3 previous{};       // striding: its feet before the last fixed step
         float fall = 0.0f;      // striding: metres a second down
+        bool grounded = false;  // striding: stood on the ground after its last step
         float radius() const { return settings.radius * size; }
     };
 
@@ -100,6 +101,11 @@ public:
     static constexpr float k_stride_radius = 1.5f;
     // What it steers by at its size (speed, radius and the distances of `settings`).
     static nav::FollowSettings sized(const Walker& w);
+    // How it moves as its clips have it (AnimationState::goal_of's velocity): at the scene's
+    // size, at their own tempo.
+    static Vec3 clip_velocity(const Walker& w);
+    // Characters made again for their size in one step at most (the rest the next: none waits long).
+    u32 fits_per_step = 8;
     // Where its feet are and how it moves now (its character's, or its stride's).
     struct Standing {
         DVec3 feet{};
@@ -188,7 +194,11 @@ private:
     u64 m_run = 0;   // the physics' run they were made in
     u64 m_steps = 0; // the physics' fixed steps, as last seen
     u64 m_stride_steps = 0; // and as last stridden
-    std::vector<world::EntityId> m_big; // scratch: those wider than a square of the grid
+    struct Big {
+        world::EntityId id = 0;
+        nav::Neighbour as;
+    };
+    std::vector<Big> m_big; // scratch: those wider than a square of the grid
     std::unordered_map<world::EntityId, Walker> m_walkers;
     std::unordered_map<world::EntityId, world::Transform> m_poses;
     std::vector<world::EntityId> m_moved;

@@ -1285,6 +1285,8 @@ struct PhysicsWorld::Impl {
     // One fixed step of a character: its velocity from its input, then
     // moved (sliding along what it meets, up steps, down onto the floor).
     void step_character(Character& c, float dt) {
+        const bool calm = c.calm > 0.0f;
+        c.calm = std::max(c.calm - dt, 0.0f); // (however it moves this step)
         // The water over its feet: deep enough, it swims (until a little
         // shallower: no flicker at the edge of a shelf).
         const JPH::RVec3 feet = c.body->GetPosition();
@@ -1329,8 +1331,7 @@ struct PhysicsWorld::Impl {
         JPH::Vec3 v = to_jolt(c.velocity);
         const JPH::Vec3 ground = cv.GetGroundVelocity();
         JPH::Vec3 want(c.input.velocity.x, 0.0f, c.input.velocity.z);
-        if (c.calm > 0.0f) {
-            c.calm -= dt;
+        if (calm) {
             const JPH::Vec3 over_ground(v.GetX() - ground.GetX(), 0.0f, v.GetZ() - ground.GetZ());
             const float most = std::max(c.calm_speed, want.Length());
             const float fast = over_ground.Length();
@@ -2056,12 +2057,17 @@ bool PhysicsWorld::reshape_character(CharacterId id, const CharacterDesc& as) {
     JPH::Ref<JPH::CharacterVirtual> made =
         m_impl->make_character(desc, desc.position, from_jolt(c.body->GetLinearVelocity()));
     if (made == nullptr || made->GetInnerBodyID().IsInvalid()) return false; // full
+    // (What rested on it or leant against it wakes: it may be smaller now.)
+    m_impl->wake_in(c.body->GetShape()->GetWorldSpaceBounds(c.body->GetCenterOfMassTransform(), JPH::Vec3::sOne()));
     m_impl->character_bodies.erase(c.body->GetInnerBodyID().GetIndexAndSequenceNumber());
     c.body = made;
     c.desc = desc;
     c.room = nullptr; // (clear_at's shape: made again at its new size)
+    // (Made again while calm still, as one growing is: no faster than before the first, or each
+    // push out would be the next one's own speed.)
+    const float moving = std::hypot(c.velocity.x, c.velocity.z);
+    c.calm_speed = c.calm > 0.0f ? std::min(c.calm_speed, moving) : moving;
     c.calm = 0.5f;
-    c.calm_speed = std::hypot(c.velocity.x, c.velocity.z);
     c.climbing = false;
     c.mantling = false;
     m_impl->index_character(c);
@@ -2309,6 +2315,10 @@ std::optional<RayHit> PhysicsWorld::raycast(const DVec3& origin, const Vec3& dir
                                                      part_filter);
         if (!closest.HadHit()) return std::nullopt;
         result = closest.mHit;
+    } else if (filter.fixed_only) {
+        // (Only the fixed tree is walked: nothing that moves is looked at or locked.)
+        const JPH::SpecifiedBroadPhaseLayerFilter broad{JPH::BroadPhaseLayer(layers::fixed)};
+        if (!m_impl->system.GetNarrowPhaseQuery().CastRay(ray, result, broad, {}, body_filter)) return std::nullopt;
     } else if (!m_impl->system.GetNarrowPhaseQuery().CastRay(ray, result, {}, {}, body_filter)) {
         return std::nullopt;
     }

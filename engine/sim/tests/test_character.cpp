@@ -687,3 +687,27 @@ GIANT_TEST("character: one grown over another standing by it has them pushed apa
     GIANT_CHECK(b.position.x - a.position.x < 1.8);  // and no further: being pushed out is no speed of its own
     GIANT_CHECK(a.on_ground && b.on_ground && std::fabs(a.position.y) < 0.05 && std::fabs(b.position.y) < 0.05);
 }
+
+GIANT_TEST("character: growing a little at a time beside a wall it is pushed off it, and does not slide on") {
+    JobSystem jobs(2);
+    PhysicsWorld physics(jobs);
+    physics.add(ground());
+    physics.add(box({2.0, 5.0, 0.0}, {0.5f, 5.0f, 10.0f})); // its face at x = 1.5
+    CharacterDesc desc;
+    desc.position = {1.0, 0.0, 0.0};
+    const CharacterId c = physics.add_character(desc);
+    run(physics, 0.3);
+    CharacterDesc now = desc;
+    for (int i = 0; i < 60; ++i) { // to 3.3 times its size over two seconds
+        now.radius *= 1.02f;
+        now.height *= 1.02f;
+        GIANT_CHECK(physics.reshape_character(c, now));
+        run(physics, 2.0 / 60.0);
+    }
+    run(physics, 1.0);
+    const CharacterState s = state(physics, c);
+    // Off the wall by its radius, and no more than a little further.
+    GIANT_CHECK(s.position.x < 1.5 - static_cast<double>(now.radius) + 0.05);
+    GIANT_CHECK(s.position.x > 1.5 - static_cast<double>(now.radius) - 0.3);
+    GIANT_CHECK(s.on_ground && std::fabs(s.velocity.x) < 0.05f);
+}
