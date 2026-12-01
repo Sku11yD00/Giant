@@ -3369,8 +3369,8 @@ as the terrain's spacing prints (a narrower one would not show), at most
 one each `print_seconds` (half a second), never where one of the last 64
 prints is (a stamp in place does not dig), and none once `most_tiles`
 terrain tiles are dented (256). A walking giant puts a foot down about
-every 0.6 s times the root of its size (2 s at ten times, 6 s at a
-hundred). Not measured on a mainstream machine, and no gate measures a
+every half second times the root of its size (1.6 s at ten times, 5 s at
+a hundred). Not measured on a mainstream machine, and no gate measures a
 footfall yet: what a dented tile's rebuild costs there is the unknown.
 Left open: a footfall does not hurt or push the player or loose bodies
 under it, does not shake the camera or sound (voice and footsteps by
