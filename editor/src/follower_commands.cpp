@@ -4,6 +4,7 @@
 #include "follower_state.h"
 #include "game_saves.h"
 #include "hand_state.h"
+#include "order_state.h"
 #include "physics_state.h"
 #include "play_state.h"
 #include "ragdoll_state.h"
@@ -74,6 +75,9 @@ void connect_followers(EditorState& state) {
         if (state.saves != nullptr && state.saves->holds(id)) return true;
         // (One with a hand down, or holding its leader before its chest, does not walk off or back away.)
         if (state.hands != nullptr && state.hands->find(id) != nullptr) return true;
+        // (Nor one told what to do, or ridden: who rides it steers it.)
+        if (state.orders != nullptr && state.orders->busy(id)) return true;
+        if (state.rides != nullptr && state.rides->rides(id)) return true;
         return state.ragdolls != nullptr && state.ragdolls->current(state.scene) && state.ragdolls->find(id) != nullptr;
     };
     // With each fixed step run by hand (step_physics), before the walkers are steered.

@@ -54,6 +54,8 @@
 #include "follower_state.h"
 #include "hand_state.h"
 #include "limb_state.h"
+#include "order_state.h"
+#include "ride_state.h"
 #include "footfall_state.h"
 #include "hit_targets.h"
 #include "physics_state.h"
@@ -605,6 +607,11 @@ int run(const Options& options) {
     state.hands = &hands;
     editor::LimbState limbs;
     state.limbs = &limbs;
+    editor::RideState rides;
+    state.rides = &rides;
+    editor::OrderState orders;
+    state.orders = &orders;
+    editor::connect_orders(state);
     animation.grown = &growth.poses();
     // One grown walks at its size, and moves as slowly as its size asks.
     walkers.size_of = [&growth](world::EntityId id) { return growth.size(id); };
@@ -1208,6 +1215,10 @@ int run(const Options& options) {
                 walkers.others.push_back({p->position, p->velocity, play.settings().body.radius});
             }
         }
+        // Those told what to do: each order's next step (it walks, reaches, takes, sets down).
+        const editor::HandState::Around hands_around{state.scene, physics, animation, meshes, &growth, &walkers, &play};
+        const editor::RideState::Around rides_around{hands_around, hands, &walkers};
+        orders.update({rides_around, rides}, game_delta);
         {
             // Those that follow, sent after their leaders (the player, while one plays).
             editor::FollowerState::Leader player;
@@ -1239,10 +1250,10 @@ int run(const Options& options) {
             }
         }
         // Those reaching: each hand's goal for the pose to come, then its palm where that pose has it.
-        const editor::HandState::Around hands_around{state.scene, physics, animation, meshes, &growth, &walkers, &play};
         hands.update(hands_around, game_delta);
         animation.update(state.scene, meshes, scene_frame.take_for_animation(), game_delta);
         hands.follow(hands_around, game_delta);
+        rides.update(rides_around, game_delta); // who rides: the seat where this pose has her shoulder
         // A giant's limbs, bodies where this pose has them (climbed, stood on, pushing).
         {
             const auto played = play.player();

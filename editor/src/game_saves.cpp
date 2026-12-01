@@ -9,6 +9,7 @@
 #include "ragdoll_state.h"
 #include "follower_state.h"
 #include "hand_state.h"
+#include "ride_state.h"
 #include "growth_state.h"
 #include "walker_state.h"
 #include "clock_state.h"
@@ -205,6 +206,7 @@ struct GameSaves::Sections {
     };
     std::vector<Following> followers;
     std::vector<HandState::Saved> hands;
+    std::optional<RideState::Saved> ride;
 };
 
 struct GameSaves::Pending {
@@ -462,6 +464,7 @@ std::string GameSaves::save_to(EditorState& state, const std::string& slot, bool
     // Who offers a hand or holds the player on one (only while simulating; one being taken back is not
     // kept; those of a load still waited for are).
     usize reaching = 0;
+    bool riding = false;
     {
         Json list = Json::array();
         const auto around = hands_around(state);
@@ -479,7 +482,16 @@ std::string GameSaves::save_to(EditorState& state, const std::string& slot, bool
             }
         }
         reaching = list.size();
-        sections["hands"] = Json{{"hands", std::move(list)}}.dump(1) + "\n";
+        Json hands_section = Json{{"hands", std::move(list)}};
+        // Who the player rides (with the hands: a shoulder is where a hand sets them).
+        if (const auto rides = rides_around(state); rides && state.physics->simulating()) {
+            state.rides->current(*rides);
+            if (const auto r = state.rides->saved()) {
+                hands_section["ride"] = {{"entity", r->entity}, {"shoulder", r->side == 0 ? "left" : "right"}, {"steer", r->steer}};
+                riding = true;
+            }
+        }
+        sections["hands"] = hands_section.dump(1) + "\n";
     }
     // The ragdolls (only while simulating: they lie in it), those of a load not lying again yet too.
     usize lying = 0;
@@ -653,6 +665,7 @@ std::string GameSaves::save_to(EditorState& state, const std::string& slot, bool
     m_status.grown = grown;
     m_status.followers = following;
     m_status.hands = reaching;
+    m_status.riding = riding;
     m_status.ragdolls = lying;
     m_status.people = peopled;
     m_status.gather_ms =
@@ -1016,7 +1029,7 @@ std::string GameSaves::begin_load(EditorState& state, const std::string& slot, b
                     p->sections.followers.push_back(f);
                 }
             } else if (name == "hands") {
-                if (!only_keys(j, {"hands"}) || !j.value("hands", Json::array()).is_array() ||
+                if (!only_keys(j, {"hands", "ride"}) || !j.value("hands", Json::array()).is_array() ||
                     j.value("hands", Json::array()).size() > HandState::k_max_hands)
                     return fail(file + ": bad hands");
                 std::set<world::EntityId> ids;
@@ -1042,6 +1055,15 @@ std::string GameSaves::begin_load(EditorState& state, const std::string& slot, b
                     h.withdraw = e.value("withdraw", false);
                     h.seconds = static_cast<float>(seconds);
                     p->sections.hands.push_back(h);
+                }
+                if (j.contains("ride")) {
+                    const Json& e = j["ride"];
+                    if (!e.is_object() || !only_keys(e, {"entity", "shoulder", "steer"}) || !e.contains("entity") ||
+                        !e["entity"].is_number_unsigned() || e["entity"].get<u64>() == 0 ||
+                        e["entity"].get<u64>() > world::k_max_any_entity_id || !e.contains("shoulder") ||
+                        (e["shoulder"] != "left" && e["shoulder"] != "right") || !e.value("steer", Json(true)).is_boolean())
+                        return fail(file + ": a bad ride");
+                    p->sections.ride = RideState::Saved{e["entity"].get<u64>(), e["shoulder"] == "left" ? 0u : 1u, e.value("steer", true)};
                 }
             } // (another engine's sections: left)
         }
@@ -1199,6 +1221,7 @@ void GameSaves::take(EditorState& state) {
     if (state.growth != nullptr) state.growth->clear();   // (grown in it)
     if (state.followers != nullptr) state.followers->clear();
     if (const auto around = hands_around(state)) state.hands->clear(*around); // (reaching in it)
+    if (const auto around = rides_around(state)) state.rides->clear(*around); // (ridden in it)
     if (state.ragdolls != nullptr && state.meshes != nullptr) state.ragdolls->clear(state.scene, *state.meshes); // (lying in it)
     forget_base(); // (another game now: the other base is not of it)
     m_applying = std::move(p->loaded);
@@ -1225,6 +1248,7 @@ void GameSaves::take(EditorState& state) {
     m_status.grown = 0;
     m_status.followers = 0;
     m_status.hands = 0;
+    m_status.riding = false;
     m_status.walkers_applied = 0;
     m_status.walkers_skipped = 0;
     m_status.ragdolls = m_sections->ragdolls.size();
@@ -1312,6 +1336,11 @@ void GameSaves::finish_load(EditorState& state) {
         for (const HandState::Saved& h : s.hands) {
             if (state.hands->restore(*around, h)) ++m_status.hands;
         }
+    }
+    // Who the player rode: on her shoulder again once she is in and posed.
+    m_status.riding = false;
+    if (const auto around = rides_around(state); around && s.ride && state.physics->simulating()) {
+        m_status.riding = state.rides->restore(*around, *s.ride);
     }
     if (state.physics != nullptr && state.walkers != nullptr && state.physics->simulating()) {
         for (const SavedWalker& w : s.walkers) m_walkers_waiting[w.entity] = w;

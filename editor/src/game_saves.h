@@ -155,6 +155,7 @@ public:
         usize grown = 0;               // the last save's grown entities (GrowthState), or those a load put back
         usize followers = 0;           // the last save's followers (FollowerState), or those a load put back
         usize hands = 0;               // the last save's hands offered or holding (HandState), or those a load put back
+        bool riding = false;           // the last save kept who the player rides (RideState), or a load put it back
         usize walkers_applied = 0;     // a load's walking again so far
         usize walkers_skipped = 0;     // a load's not: moved in the world since, given a body, hidden, sent walking
                                        // since, refused, or the simulation stopped

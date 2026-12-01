@@ -140,12 +140,13 @@ anim::ReachGoal hold_goal(const HandState::Hand& h) {
     anim::ReachGoal g;
     g.side = h.side;
     g.weight = 1.0f;
-    g.hand = {0.5f * shoulder.x, shoulder.y - 0.35f * h.arm, shoulder.z + 0.55f * h.arm};
+    g.hand = h.high ? Vec3{0.8f * shoulder.x, shoulder.y + 0.05f * h.arm, shoulder.z + 0.5f * h.arm}
+                    : Vec3{0.5f * shoulder.x, shoulder.y - 0.35f * h.arm, shoulder.z + 0.55f * h.arm};
     return g;
 }
 
 // How far over level ground before it (model units, from its feet) its hand can be laid.
-float reach_of(const HandState::Hand& h) {
+float reach_over_ground(const HandState::Hand& h) {
     const Vec3 shoulder = place_of(h.rest[h.joints.upper_arm[h.side]]);
     const float most = 2.0f * h.arm + shoulder.y;
     float reach = 0.0f;
@@ -281,7 +282,7 @@ std::string HandState::offer(const Around& around, world::EntityId id, DVec3 to,
     h.side = s;
     if (existing == m_hands.end()) {
         measure(h);
-        h.reach_model = reach_of(h);
+        h.reach_model = reach_over_ground(h);
     }
     const float scale = std::fabs(root.scale.y);
     if (tips) {
@@ -313,6 +314,8 @@ std::string HandState::offer(const Around& around, world::EntityId id, DVec3 to,
         h.shown.weight = 0.0f;
     }
     h.take_next = false;
+    h.take_any = false;
+    h.high = false;
     h.withdraw_next = false;
     h.recarry = false;
     h.restand = false;
@@ -398,7 +401,7 @@ HandState::Restored HandState::restore_now(const Around& around, const Saved& fr
     measure(h);
     h.to = from.to;
     h.seconds = std::isfinite(from.seconds) ? std::clamp(from.seconds, k_least_seconds, k_most_seconds) : 1.5f;
-    h.reach_model = reach_of(h);
+    h.reach_model = reach_over_ground(h);
     h.reach = h.reach_model * std::fabs(root.scale.y);
     h.stage = from.held ? Stage::holding : Stage::offered;
     h.shown = from.held ? hold_goal(h) : ground_goal(h, root);
@@ -415,7 +418,9 @@ HandState::Restored HandState::restore_now(const Around& around, const Saved& fr
 }
 
 void HandState::take(const Around& around, Hand& h) {
+    const bool any = h.take_any;
     h.take_next = false;
+    h.take_any = false;
     h.why.clear();
     if (around.play == nullptr || !around.play->playing()) {
         h.why = "nobody plays (play first)";
@@ -456,7 +461,7 @@ void HandState::take(const Around& around, Hand& h) {
     const double within = 0.5 * std::hypot(static_cast<double>(h.palm_long), static_cast<double>(h.palm_wide)) +
                           static_cast<double>(r) + std::max(1.0, 0.25 * static_cast<double>(h.palm_long));
     const double above = std::fabs(p->position.y - h.palm_at.y);
-    if (apart > within || above > within) {
+    if (!any && (apart > within || above > within)) {
         h.why = "the player is " + metres(std::max(apart, above)) + " m from its palm (it takes them from within " +
                 metres(within) + " m: offer_hand to \"player\" lays it by them)";
         return;
@@ -545,9 +550,93 @@ std::string HandState::put_down(const Around& around, world::EntityId id, const 
     h.to = probe.to;
     h.withdraw_next = withdraw_after;
     h.take_next = false;
+    h.take_any = false;
+    h.high = false;
     h.why.clear();
     begin(h, Stage::lowering);
     return {};
+}
+
+std::string HandState::hold(const Around& around, world::EntityId id, bool high, std::optional<usize> side, float seconds) {
+    current(around);
+    const std::string name = "entity " + std::to_string(id);
+    if (!around.physics.simulating()) return "not simulating (simulate on first): a hand is moved with the physics";
+    if (side && *side > 1) return "`hand` is left or right";
+    if (const auto it = m_hands.find(id); it != m_hands.end()) {
+        Hand& h = it->second;
+        if (h.taking) return name + " is taking the player up";
+        if (side && h.side != *side) return name + " already reaches with its other hand (withdraw_hand first)";
+        if (seconds > 0.0f) h.seconds = std::clamp(seconds, k_least_seconds, k_most_seconds);
+        if (h.high == high && (h.stage == Stage::lifting || h.stage == Stage::holding)) return {};
+        h.high = high;
+        h.take_next = false;
+        h.take_any = false;
+        h.withdraw_next = false;
+        h.why.clear();
+        begin(h, Stage::lifting);
+        return {};
+    }
+    if (around.scene.find(id) == nullptr) return "no " + name;
+    if (around.animation.holds_pose(id)) return name + " is held in a pose (a ragdoll): it cannot reach";
+    std::erase_if(m_waiting, [&](const Waiting& w) { return w.saved.entity == id; });
+    if (m_hands.size() + m_waiting.size() >= k_max_hands) return "too many hands reach (" + std::to_string(k_max_hands) + ")";
+    Hand h;
+    h.entity = id;
+    if (const std::string why = prepare(around, h); !why.empty()) return why;
+    world::Transform root;
+    if (!root_of(around, id, root, h.size)) return name + " is of no size";
+    usize s = side ? *side : 1u;
+    if (!side && !h.joints.arm(s)) s = 1 - s;
+    if (!h.joints.arm(s)) return name + " has no such arm to reach with";
+    h.side = s;
+    measure(h);
+    h.reach_model = reach_over_ground(h);
+    h.reach = h.reach_model * std::fabs(root.scale.y);
+    h.seconds = seconds > 0.0f ? std::clamp(seconds, k_least_seconds, k_most_seconds)
+                               : std::clamp(1.2f * std::sqrt(std::max(h.size, 1.0f)), k_least_seconds, k_most_seconds);
+    h.high = high;
+    // (Where put_down lays it when not told: the ground before it.)
+    h.to = to_world(root, {place_of(h.rest[h.joints.upper_arm[s]]).x, 0.0f, 0.6f * h.reach_model});
+    h.shown = hold_goal(h);
+    h.shown.weight = 0.0f;
+    begin(h, Stage::lifting);
+    const std::string error = around.animation.set_reach(around.scene, around.meshes, id, h.joints, h.shown);
+    if (!error.empty()) return error;
+    m_hands[id] = std::move(h);
+    return {};
+}
+
+std::string HandState::take_from_her(const Around& around, world::EntityId id) {
+    current(around);
+    const std::string name = "entity " + std::to_string(id);
+    const auto it = m_hands.find(id);
+    if (it == m_hands.end()) return name + " has no hand lifted";
+    Hand& h = it->second;
+    if (h.carrying || h.taking) return {};
+    if (h.stage != Stage::lifting && h.stage != Stage::holding) return name + "'s hand is not lifted";
+    h.take_next = true;
+    h.take_any = true;
+    h.why.clear();
+    return {};
+}
+
+bool HandState::stands(const Around& around, world::EntityId id, world::Transform& root, float& size) {
+    return root_of(around, id, root, size);
+}
+
+std::optional<float> HandState::reach_of(const Around& around, world::EntityId id) const {
+    world::Transform root;
+    float size = 1.0f;
+    if (!root_of(around, id, root, size)) return std::nullopt;
+    const float scale = std::fabs(root.scale.y);
+    if (const auto it = m_hands.find(id); it != m_hands.end()) return it->second.reach_model * scale;
+    Hand h;
+    h.entity = id;
+    if (!prepare(around, h).empty()) return std::nullopt;
+    h.side = h.joints.arm(1) ? 1u : 0u;
+    if (!h.joints.arm(h.side)) return std::nullopt;
+    measure(h);
+    return reach_over_ground(h) * scale;
 }
 
 std::string HandState::withdraw(const Around& around, world::EntityId id) {
@@ -559,6 +648,7 @@ std::string HandState::withdraw(const Around& around, world::EntityId id) {
     if (h.carrying || h.taking) return name + " holds the player (put_down first)";
     if (h.stage == Stage::withdrawing) return {};
     h.take_next = false;
+    h.take_any = false;
     h.withdraw_next = false;
     begin(h, Stage::withdrawing);
     return {};
@@ -775,7 +865,10 @@ void HandState::follow(const Around& around, double seconds) {
                 h.recarry = h.restand = false;
             }
         }
-        if (h.stage == Stage::offered && h.take_next && !h.taking && !h.carrying) take(around, h);
+        if ((h.stage == Stage::offered || (h.take_any && h.stage == Stage::holding)) && h.take_next && !h.taking &&
+            !h.carrying) {
+            take(around, h);
+        }
         if (h.taking) {
             // (Found away from where the lift last put them: they travelled, or were put elsewhere.)
             const DVec3 strayed = feet - h.take_last;
