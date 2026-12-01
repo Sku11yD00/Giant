@@ -22,7 +22,7 @@ constexpr float k_person_mass = 70.0f;   // kilograms
 constexpr float k_step_speed = 1.0f;     // metres a second a person's foot lands at
 constexpr float k_stride_half = 0.7f;    // metres a person walks between feet put down
 constexpr float k_lifted = 0.06f;        // metres over where it stood a foot is lifted, and under its top it is down
-constexpr float k_still = 0.004f;        // metres a frame: coming down slower, it has stopped
+constexpr float k_still = 0.12f;         // metres a second of its clips' time: coming down slower, it has stopped
 constexpr double k_cadence_jump = 4.0;   // stride's halves in one frame: moved, not walked
 constexpr float k_least_depth = 0.02f;   // metres: a shallower print is none
 constexpr float k_dust_from = 5.0f;      // times the scene's scale: smaller throws none up
@@ -61,16 +61,24 @@ FootfallState::Blow FootfallState::blow(const Settings& settings, float size) {
     return b;
 }
 
-bool FootfallState::put_down(Foot& foot, float height) {
-    if (!std::isfinite(height)) return false;
+bool FootfallState::put_down(Foot& foot, float height, float seconds, float tempo) {
+    if (!std::isfinite(height) || !(seconds > 0.0f)) return false;
+    if (!(tempo > 0.0f)) tempo = 1.0f;
     if (!foot.seen) {
         foot.seen = true;
         foot.low = foot.peak = foot.last = height;
+        foot.held = 0.0f;
         foot.up = false;
         return false;
     }
     const float last = foot.last;
-    foot.last = height;
+    foot.held = std::min(foot.held + seconds, 10.0f);
+    const float since = foot.held;
+    const bool same = height == last;
+    if (!same) {
+        foot.last = height;
+        foot.held = 0.0f;
+    }
     if (!foot.up) {
         // Standing: where it stands is the lowest it has been since it was put down.
         foot.low = std::min(foot.low, height);
@@ -81,9 +89,11 @@ bool FootfallState::put_down(Foot& foot, float height) {
         return false;
     }
     foot.peak = std::max(foot.peak, height);
-    // Down from the top of its lift, and no longer coming down: wherever that is (a step up
-    // onto something, a clip that ends higher than it began).
-    if (height < foot.peak - k_lifted && height >= last - k_still) {
+    // Down from the top of its lift, and no longer coming down (slower than k_still in its
+    // clips' time, or unchanged longer than any pose is kept): wherever that is (a step up onto
+    // something, a clip that ends higher than it began).
+    const bool stopped = same ? since >= k_held : (last - height) < k_still * since * tempo;
+    if (height < foot.peak - k_lifted && stopped) {
         foot.up = false;
         foot.low = height;
         return true;
@@ -115,7 +125,7 @@ void FootfallState::put(world::EntityId id, const DVec3& at, float yaw, float si
 
 void FootfallState::work(world::Scene& scene, PhysicsState& physics, Footfall fall) {
     const Blow b = blow(m_settings, fall.size);
-    // A print: one that shows (as wide as the terrain's spacing at least), not too soon after
+    // A print: one that shows (two of the terrain's spacings wide at least), not too soon after
     // the last, not where one already is, and not once enough of the ground is dented.
     bool print = b.depth > 0.0f && b.half_width >= scene.terrain.spacing() &&
                  m_since_print >= static_cast<double>(m_settings.print_seconds) &&
@@ -184,7 +194,11 @@ void FootfallState::update(world::Scene& scene, PhysicsState& physics, const Gro
         const float yaw = std::atan2(facing.x, facing.z);
         // One with foot joints puts its feet down as they are posed, and only so (never by how
         // far it has walked as well, whatever holds its pose meanwhile).
-        bool by_joints = false;
+        bool by_joints = t.joints; // (as last known, while it is not animated: loading, too many)
+        if (a != nullptr && a->skinned == nullptr) {
+            t.file = nullptr;
+            t.joints = by_joints = false;
+        }
         if (a != nullptr && a->skinned != nullptr) {
             if (t.file != a->skinned) {
                 const anim::MotionJoints joints = anim::find_motion_joints(a->skinned->skeleton);
@@ -200,10 +214,11 @@ void FootfallState::update(world::Scene& scene, PhysicsState& physics, const Gro
                 t.right_joint < a->model.size()) {
                 // Each foot's height at the scene's size (the size it has taken out), and where it is in the world.
                 const float tall = std::fabs(at.scale.y) / g.size;
+                const float tempo = animation->tempo_of ? animation->tempo_of(id) : 1.0f;
                 for (const bool left : {true, false}) {
                     const Mat4& m = a->model[left ? t.left_joint : t.right_joint];
                     const Vec3 p{m.at(0, 3), m.at(1, 3), m.at(2, 3)};
-                    if (!put_down(left ? t.left : t.right, p.y * tall)) continue;
+                    if (!put_down(left ? t.left : t.right, p.y * tall, static_cast<float>(seconds), tempo)) continue;
                     const Vec3 out = rotate(at.rotation, Vec3{p.x * at.scale.x, 0.0f, p.z * at.scale.z});
                     put(id, at.position + DVec3{static_cast<double>(out.x), 0.0, static_cast<double>(out.z)}, yaw, g.size,
                         left);

@@ -9,8 +9,9 @@
 // throws up dust.
 //
 // A foot is put down when the character's foot joint (LeftFoot, RightFoot:
-// anim::find_motion_joints) comes down and stops after being lifted, as
-// its pose has it, whatever moves it (a walker's matched clips, a clip
+// anim::find_motion_joints) comes down and slows to a stop after being
+// lifted (by its clips' own time, so a giant's slow step is not taken for
+// one that has stopped), as its pose has it, whatever moves it (a walker's matched clips, a clip
 // played in place: a stamp); something with no such joints that walks (a
 // plain shape) puts one down every stride's half it walks, left and right
 // in turn. One held in a pose from outside (a ragdoll) puts none down, and
@@ -21,7 +22,7 @@
 // turn (k_max_waiting; more are dropped, the oldest first, and counted).
 // A print is pressed at most once each `print_seconds`, never where one of
 // the last k_prints already is (a stamp in place does not dig), never by a
-// foot narrower than the terrain's spacing (it would not show), and never
+// foot narrower than two of the terrain's spacings (it would not show), and never
 // once `most_tiles` tiles are dented; a footfall with no print still
 // strikes. A blow reaches k_most_reach metres at most and lays down
 // k_blow_points points of scatter at most.
@@ -94,15 +95,21 @@ public:
     static Blow blow(const Settings& settings, float size);
 
     // A foot's height (metres above the ground, at the scene's size) followed: true when,
-    // lifted over where it last stood, it has come down from the top of that lift and stopped.
+    // lifted over where it last stood, it has come down from the top of that lift and slowed
+    // to a stop. `seconds`: since it was last followed; `tempo`: how fast its clips play (a
+    // giant's play slower), so the speed it comes down at is measured in their own time. A
+    // height that has not changed is a pose not made again (one small on screen is posed a few
+    // times a second): it has stopped only once it has stayed so for k_held seconds.
     struct Foot {
         float low = 0.0f;  // where it stands, or last stood
         float peak = 0.0f; // the highest of this lift
         float last = 0.0f;
+        float held = 0.0f; // seconds at `last`
         bool seen = false;
         bool up = false;
     };
-    static bool put_down(Foot& foot, float height);
+    static constexpr float k_held = 0.3f;
+    static bool put_down(Foot& foot, float height, float seconds, float tempo = 1.0f);
 
     // Each frame after the walkers and the growth have moved on: feet put down are found and
     // queued, and `per_frame` of those waiting are worked. `walkers` and `animation` may be

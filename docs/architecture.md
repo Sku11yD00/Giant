@@ -3351,9 +3351,12 @@ the entity whose step it is (`blow_from()` while `on_impact` is told) and
 `RagdollState::blast` spares it, so a giant is never dropped by her own
 footfall. A foot is put down when its joint (`anim::find_motion_joints`,
 looked up once a file, the file kept) has been lifted 6 cm over where it
-stood, has come 6 cm down from the top of that lift and has stopped
-coming down (under 4 mm a frame), at the scene's size, as its pose has
-it: so a stamp played in place counts, a foot set down higher than it
+stood, has come 6 cm down from the top of that lift and has slowed to a
+stop (under 0.12 m/s in its clips' own time, so a giant's slow step is
+not taken for a foot that stopped in the air; a pose not made again, as
+for one small on screen, counts as stopped only after 0.3 s, so when a
+foot lands does not hang on the camera by more than a pose's interval),
+at the scene's size, as its pose has it: so a stamp played in place counts, a foot set down higher than it
 stood counts, and a pose held from outside (a ragdoll) does not. One with
 foot joints puts its feet down only so; a walker with no such joints (a
 plain shape) puts one down every 0.7 m for each time its size, left and
@@ -3364,8 +3367,8 @@ footfall itself is a blow (scatter cells in reach handed to the forest,
 at most 8192 points) and, when it prints, a dent (its tiles' meshes,
 bodies and scatter follow as for `dent_ground`), so one is worked a frame
 (`per_frame`, four at most), up to 32 wait and more are dropped and
-counted, and prints are held down further: only a foot at least as wide
-as the terrain's spacing prints (a narrower one would not show), at most
+counted, and prints are held down further: only a foot at least two of
+the terrain's spacings wide prints (a narrower one would not show), at most
 one each `print_seconds` (half a second), never where one of the last 64
 prints is (a stamp in place does not dig), and none once `most_tiles`
 terrain tiles are dented (256). A walking giant puts a foot down about
@@ -3377,7 +3380,10 @@ under it, does not shake the camera or sound (voice and footsteps by
 size), presses nothing into a floor that is no terrain, the print is the
 same whatever the ground is made of and is flat however the foot is
 tilted; a foot's print is at its ankle joint, not its sole's middle;
-dented tiles stay dented for the run and are kept whole by game saves.
+dented tiles stay dented for the run and are kept whole by game saves;
+the print limits are the run's, not each giant's (once 256 tiles are
+dented, by craters too, no more prints); a giant who is one of the
+people hears her own footfall as a blow.
 A striding giant with nothing under her waits; while ground there is on
 its way (`ScenePhysics::ground_waiting`) that is not being stuck (it was:
 a giant sent as a terrain came in failed as stuck).

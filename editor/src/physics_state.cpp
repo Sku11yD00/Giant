@@ -577,9 +577,10 @@ PhysicsState::Impact PhysicsState::impact(const DVec3& point, float radius, floa
     }
     out.loosened = m_bodies.impact(point, radius, impulse);
     out.felled = m_forest.impact(point, radius, impulse);
+    const world::EntityId outer = m_blow_from;
     m_blow_from = from;
     if (on_impact) on_impact(point, radius, impulse);
-    m_blow_from = 0;
+    m_blow_from = outer;
     return out;
 }
 

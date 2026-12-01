@@ -102,22 +102,42 @@ GIANT_TEST("footfalls: a foot's print and blow by its size; a foot is put down w
     GIANT_CHECK(FootfallState::blow(off, 100.0f).depth == 0.0f && FootfallState::blow(off, 100.0f).impulse == 0.0f);
 
     FootfallState::Foot foot;
-    GIANT_CHECK(!FootfallState::put_down(foot, 0.08f)); // first seen: standing
-    GIANT_CHECK(!FootfallState::put_down(foot, 0.10f)); // shifted, not lifted
-    GIANT_CHECK(!FootfallState::put_down(foot, 0.09f));
-    GIANT_CHECK(!FootfallState::put_down(foot, 0.20f)); // lifted
-    GIANT_CHECK(!FootfallState::put_down(foot, 0.15f)); // coming down
-    GIANT_CHECK(!FootfallState::put_down(foot, 0.09f)); // still coming down
-    GIANT_CHECK(FootfallState::put_down(foot, 0.09f));  // stopped: down
-    GIANT_CHECK(!FootfallState::put_down(foot, 0.08f)); // once
-    GIANT_CHECK(!FootfallState::put_down(foot, std::nanf("")));
+    const float dt = 1.0f / 60.0f;
+    const auto put = [&](float h) { return FootfallState::put_down(foot, h, dt); };
+    GIANT_CHECK(!put(0.08f)); // first seen: standing
+    GIANT_CHECK(!put(0.10f)); // shifted, not lifted
+    GIANT_CHECK(!put(0.09f));
+    GIANT_CHECK(!put(0.20f)); // lifted
+    GIANT_CHECK(!put(0.15f)); // coming down (3 m/s)
+    GIANT_CHECK(!put(0.09f)); // still coming down
+    GIANT_CHECK(put(0.089f)); // slowed to a stop: down
+    GIANT_CHECK(!put(0.088f)); // once
+    GIANT_CHECK(!put(std::nanf("")));
     // And again, onto something higher than it stood on (a step up): where it stops counts, not how low it once was.
-    GIANT_CHECK(!FootfallState::put_down(foot, 0.5f) && !FootfallState::put_down(foot, 0.3f) && FootfallState::put_down(foot, 0.3f));
+    GIANT_CHECK(!put(0.5f) && !put(0.3f) && put(0.2995f));
     // Standing there, shifting: none. Lifted a little over where it stands now and set down: one.
-    GIANT_CHECK(!FootfallState::put_down(foot, 0.33f) && !FootfallState::put_down(foot, 0.30f));
-    GIANT_CHECK(!FootfallState::put_down(foot, 0.40f) && !FootfallState::put_down(foot, 0.31f) && FootfallState::put_down(foot, 0.31f));
+    GIANT_CHECK(!put(0.33f) && !put(0.30f));
+    GIANT_CHECK(!put(0.40f) && !put(0.31f) && put(0.3095f));
     // Lifted and held up: none while it is up, however long.
-    for (int i = 0; i < 100; ++i) GIANT_CHECK(!FootfallState::put_down(foot, 0.6f));
+    for (int i = 0; i < 100; ++i) GIANT_CHECK(!put(0.6f));
+    // A giant's step, played ten times slower (a hundred times the size): 1 mm a frame is still coming down
+    // (0.6 m/s in its clips' time), a tenth of that has stopped.
+    FootfallState::Foot slow;
+    GIANT_CHECK(!FootfallState::put_down(slow, 0.0f, dt, 0.1f) && !FootfallState::put_down(slow, 0.5f, dt, 0.1f));
+    float h = 0.5f;
+    for (int i = 0; i < 400; ++i) GIANT_CHECK(!FootfallState::put_down(slow, h -= 0.001f, dt, 0.1f));
+    GIANT_CHECK(FootfallState::put_down(slow, h - 0.0001f, dt, 0.1f));
+    // A pose not made again (the same height, frame after frame, on its way down) is not a foot stopped, until it
+    // has stayed so longer than any pose is kept.
+    FootfallState::Foot rare;
+    GIANT_CHECK(!FootfallState::put_down(rare, 0.0f, dt) && !FootfallState::put_down(rare, 0.5f, dt));
+    for (int pose = 0; pose < 3; ++pose) {
+        for (int i = 0; i < 15; ++i) GIANT_CHECK(!FootfallState::put_down(rare, 0.4f - 0.15f * static_cast<float>(pose), dt)); // posed 4 times a second
+    }
+    GIANT_CHECK(!FootfallState::put_down(rare, 0.0f, dt)); // (0.1 m in a quarter second: coming down)
+    int landed = 0;
+    for (int i = 0; i < 30; ++i) landed += FootfallState::put_down(rare, 0.0f, dt) ? 1 : 0;
+    GIANT_CHECK(landed == 1);
     // A blow reaches 60 m at most.
     GIANT_CHECK(most.reach == FootfallState::k_most_reach);
 }
