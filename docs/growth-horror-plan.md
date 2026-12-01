@@ -81,8 +81,8 @@ makes the animations.
 - **The north is dying.** A glacier wall and its storm (Draft name: the
   White) creep south. Behind it nothing lives.
 - **The valley** is the way south: tundra, frozen rivers and lakes,
-  pine forest, ice caves, a mountain pass, and at the end the warmer
-  land beyond (what waits there is the owner's call, see questions).
+  pine forest, ice caves, a mountain pass, and at the end the sea, with
+  the southern continent beyond it (Owner).
 - **Tribes** of humans live scattered along the valley, all at war with
   the giantesses for as long as anyone remembers. Settlements are
   procedural (below). They will trade with you and hunt her.
@@ -218,6 +218,31 @@ engine aligns the pair by her scale):
 - Hunting together: she pins a mammoth while you strike; she flushes
   game toward you.
 
+## The ending (Owner, 2026-12-01)
+
+A linear story with one ending; there is no player choice.
+
+1. **The sea.** By the valley's end she has grown so huge that she
+   carries you across the ocean to the southern continent in a few
+   steps (Draft: kilometres tall, the sea only up to her knees; you ride
+   in her hand above the clouds).
+2. **Your tribe.** On the southern shore you find your tribe, terrified
+   of her.
+3. **The cleansing.** Their shaman raises an artifact that cleanses her
+   and shrinks her back to her original giantess size (Draft: the
+   3 m girl who pulled you from the storm).
+4. **The offer.** They are about to kill her. They offer you a choice:
+   let them kill her and rejoin your tribe, or be exiled with her,
+   because the scars of the old wars have not healed and they will never
+   trust a giantess.
+5. **Exile.** Your character always chooses exile with her. The two of
+   you walk away together. The end.
+
+Draft for the scene: the offer plays as a cutscene, the player is not
+given a button for it; the last shot is the two of you walking off at
+her original size, which the game has not shown since the start, so the
+paired animation of her lifting you is now small and close again.
+
 ## First playable scope
 
 - Prologue (Draft): the storm, separation from your tribe, meeting her
@@ -234,7 +259,7 @@ engine aligns the pair by her scale):
 - Main menu, settings, saves, packaged game folder, game gate run on the
   owner's PC (existing engine pieces).
 
-Out of the first playable: the full valley, the ending, more tribes and
+Out of the first playable: the full valley, the sea crossing and ending, more tribes and
 beasts, full language, VR.
 
 ## Performance budget
@@ -299,8 +324,5 @@ a simpler ice front and snow, cutscenes later).
 
 ## Open questions for the owner
 
-1. **The end of the journey:** what waits south of the valley (a warm
-   land, the sea, her people, your tribe), and does she stay a giantess
-   at the end?
-2. **Your tribe:** do you find them again on the way, and if so, do they
-   try to kill her? (Draft: yes, near the end, and you must choose.)
+None right now (all answered 2026-12-01). Drafts above stand until the
+owner changes them.
