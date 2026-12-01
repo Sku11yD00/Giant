@@ -110,7 +110,8 @@ gpu::Material to_gpu(const Material& m, Descriptor&& descriptor, usize skin_look
     if (m.eye_look < std::min<usize>(eye_looks, k_max_eye_looks) && !m.terrain) {
         out.flags |= gpu::k_material_eye | ((m.eye_look + 1) << gpu::k_material_look_shift);
     } else if (m.skin_look < std::min<usize>(skin_looks, k_max_skin_looks) && !m.terrain) {
-        out.flags |= gpu::k_material_skin | ((m.skin_look + 1) << gpu::k_material_look_shift);
+        out.flags |= gpu::k_material_skin | ((m.skin_look + 1) << gpu::k_material_look_shift) |
+                     (m.skin_sized ? gpu::k_material_skin_sized : 0u);
     } else if (m.hair_card_look < std::min<usize>(hair_card_looks, k_max_hair_card_looks) && !m.terrain) {
         out.flags |= gpu::k_material_hair_cards | ((m.hair_card_look + 1) << gpu::k_material_look_shift);
     }

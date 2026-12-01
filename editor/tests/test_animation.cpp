@@ -227,14 +227,7 @@ GIANT_TEST("animation: a character is seen from a hundred times its height, by i
 }
 
 GIANT_TEST("animation: a giant's skin spreads light as far across her as a person's does") {
-    // In steps, so a crowd of many heights shares a few looks.
-    GIANT_CHECK(skin_size({1.0f, 1.0f, 1.0f}) == 1.0f && skin_size({0.95f, 1.05f, 1.0f}) == 1.0f);
-    GIANT_CHECK(skin_size({1.08f, 1.0f, 1.0f}) == 1.0f && skin_size({-0.93f, 0.5f, 0.5f}) == 1.0f);
-    GIANT_CHECK(near(skin_size({2.0f, 2.0f, 2.0f}), 2.0) && near(skin_size({1.0f, -64.0f, 1.0f}), 64.0));
-    GIANT_CHECK(near(skin_size({100.0f, 100.0f, 100.0f}) / 100.0, 1.0, 0.1) && near(skin_size({103.0f, 100.0f, 100.0f}), skin_size({100.0f, 100.0f, 100.0f})));
-    GIANT_CHECK(skin_size({1.0e9f, 1.0f, 1.0f}) <= 1025.0f && skin_size({0.0f, 0.0f, 0.0f}) == 1.0f);
-    GIANT_CHECK(skin_size({std::numeric_limits<float>::quiet_NaN(), 1.0f, 1.0f}) == 1.0f);
-
+    // By the size each is drawn at (render::Material::skin_sized): one look serves every size.
     Fixture f(true);
     if (f.renderer == nullptr) return;
     GIANT_CHECK(f.run("list_animations", {{"path", f.arm}}).ok);
@@ -250,7 +243,7 @@ GIANT_TEST("animation: a giant's skin spreads light as far across her as a perso
     f.state.scene.add(e); // a person
     e.transform.position = {3.0, 0.0, 0.0};
     e.transform.scale = {1.05f, 1.05f, 1.05f};
-    f.state.scene.add(e); // a tall one: the same look
+    f.state.scene.add(e); // a tall one
     e.transform.position = {500.0, 0.0, 0.0};
     e.transform.scale = {64.0f, 64.0f, 64.0f};
     f.state.scene.add(e); // a giant
@@ -259,16 +252,16 @@ GIANT_TEST("animation: a giant's skin spreads light as far across her as a perso
     ball.material.skin = skin;
     ball.transform.position = {0.0, 0.0, 900.0};
     ball.transform.scale = {16.0f, 16.0f, 16.0f};
-    f.state.scene.add(ball); // a shape's skin is as given, whatever its size (the person's look)
+    f.state.scene.add(ball); // a shape's skin is as given, whatever its size
     scene_frame(f.state.scene, *f.renderer, *f.meshes, f.frame);
-    GIANT_CHECK(f.frame.skin_looks.size() == 2);
-    usize persons = 0;
-    usize giants = 0;
-    for (const render::SkinLook& look : f.frame.skin_looks) {
-        persons += look.scatter == 0.01f ? usize{1} : usize{0};
-        giants += near(look.scatter, 0.64, 1e-4) ? usize{1} : usize{0};
+    GIANT_CHECK(f.frame.skin_looks.size() == 1 && f.frame.skin_looks[0].scatter == 0.01f);
+    usize sized = 0;
+    usize plain = 0;
+    for (usize i = 0; i < f.frame.materials.size(); ++i) {
+        if (f.frame.users[i] == 0 || f.frame.materials[i].skin_look != 0) continue;
+        (f.frame.materials[i].skin_sized ? sized : plain) += 1;
     }
-    GIANT_CHECK(persons == 1 && giants == 1);
+    GIANT_CHECK(sized == 1 && plain == 1); // the three characters share one; the ball's is as given
 }
 
 GIANT_TEST("animation: a skinned file lists its clips and joints; others have none") {
