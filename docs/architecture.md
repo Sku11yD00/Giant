@@ -2895,7 +2895,10 @@ entity's scale (`skin_size`, in steps of 2^(1/4), 1 from 0.92 to 1.09, so
 a crowd of many heights still shares a few looks): a giant's skin is a
 person's seen bigger, the spread as far across her and light through her
 ears as red (the renderer takes scatter to 100 m; the pass's reach stays
-at most 64 pixels, so it costs no more). Shapes keep the look's own.
+at most 64 pixels, so it costs no more; a tap is weighed by the lesser
+of the two skins' scatter, so a person before her does not bleed onto
+her). Shapes, and scattered things whatever their size, keep the look's
+own; people's figures go by their look's height as their entities do.
 
 Playing them (editor). `MeshLibrary` keeps a skinned file's skeleton,
 clips and bind-space clusters beside its rest-pose mesh, which every
@@ -3212,8 +3215,15 @@ and drawn (`HairDraw::scale`) and moved (`sim::HairFrame::scale`) at its
 entity's largest scale: strand width, length, curl, the body's capsules
 and the stand-off off them all follow, gravity goes by the scale (so hair
 sags the same share of its length at any size), a move counts as a jump
-only past scale times a person's, and it moves from 30 m times the scale
-(a giant's is seen from there; still the nearest 16). A character
+only past scale times a person's, air drags it per metre over the scale
+(so it swings as a person's does, and a wind moves it less), and it moves
+from 30 m times the scale, ranked among the 16 that move, the 256 drawn
+and the 16 that cast hair shadows by how near it looks (distance over
+scale). Known limits at giant size: hair shadow tiles stay 128 texels
+across the hair, soft seen from her shoulder; the sun's shadow on hair is
+asked for at 1 cm; contact shadows (0.3 m) and soft shadow reach (0.5 m)
+stay a real world's; a skin look is made at each step of her size as she
+grows and freed only when the table is made again (live growth's piece). A character
 changing scale grows nothing again: the hair is resized as it hangs. A
 shape's hair is grown at its entity's size, as before.
 

@@ -258,8 +258,8 @@ GIANT_TEST("animation: a giant's skin spreads light as far across her as a perso
     ball.shape = world::Shape::sphere;
     ball.material.skin = skin;
     ball.transform.position = {0.0, 0.0, 900.0};
-    ball.transform.scale = {64.0f, 64.0f, 64.0f};
-    f.state.scene.add(ball); // a shape's skin is as given, whatever its size
+    ball.transform.scale = {16.0f, 16.0f, 16.0f};
+    f.state.scene.add(ball); // a shape's skin is as given, whatever its size (the person's look)
     scene_frame(f.state.scene, *f.renderer, *f.meshes, f.frame);
     GIANT_CHECK(f.frame.skin_looks.size() == 2);
     usize persons = 0;

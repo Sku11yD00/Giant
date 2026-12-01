@@ -202,7 +202,6 @@ void HairSim::step(double seconds, const HairFrame& given) {
         }
         for (float& bound : m_bound) bound *= grown;
         m_scale = frame.scale;
-        weigh_give();
         ++m_version; // points() is the same but stands for another size
     }
 
@@ -275,7 +274,9 @@ bool HairSim::advance(float dt, const HairFrame& frame) {
     // so a giant's hangs as a person's does.)
     const Vec3 fall{0.0f, -m_settings.gravity * frame.scale * dt * dt, 0.0f};
     const float keep = std::exp(-m_settings.damping * dt);
-    const float drag = m_settings.wind_response * dt;
+    // (Per metre at scale 1: a giant's hair passes the air its size times as fast for the same
+    // swing, and is dragged as a person's is.)
+    const float drag = m_settings.wind_response * dt / frame.scale;
     const float inverse_dt = 1.0f / dt;
     const float stand_off = m_settings.thickness * frame.scale;
     const float grip = m_settings.friction;

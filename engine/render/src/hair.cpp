@@ -105,7 +105,7 @@ HairLod hair_lod(u32 strands, float width, float longest, float pixels_per_metre
     const u32 all = most == 0 ? strands : std::min(strands, most);
     const float ppm = safe(pixels_per_metre, 0.0f, 1.0e9f, 0.0f);
     // As many as make each drawn strand 1 / detail of a pixel wide.
-    const float share = std::clamp(safe(width, 0.0f, 1.0f, 0.0f) * ppm * safe(detail, 0.5f, 16.0f, 3.0f), 0.0f, 1.0f);
+    const float share = std::clamp(safe(width, 0.0f, 16.0f, 0.0f) * ppm * safe(detail, 0.5f, 16.0f, 3.0f), 0.0f, 1.0f);
     const u32 wanted = static_cast<u32>(std::ceil(static_cast<double>(strands) * static_cast<double>(share)));
     lod.strands = std::clamp(wanted, std::min(all, k_hair_least_strands), all);
     lod.widen = static_cast<float>(strands) / static_cast<float>(lod.strands);
@@ -210,7 +210,9 @@ void plan_hair(const Grooms& grooms, std::span<const HairDraw> draws, const Hair
         HairPlanned planned;
         planned.draw = static_cast<u32>(i);
         planned.slot = draw.groom & k_groom_slot_mask;
-        planned.distance = static_cast<double>(away);
+        // (How near it looks: a giant's hair, drawn at her scale, is as near as a person's
+        // that many times nearer, so it keeps its place among the drawn and the shadowed.)
+        planned.distance = static_cast<double>(away / std::max(1.0f, draw.scale));
         const float width = safe(draw.look.width, 1e-5f, 0.01f, HairLook{}.width) * draw.scale;
         planned.lod = hair_lod(g.strands, width, g.longest * draw.scale, ppm, view.detail, draw.strands);
         // (A groom cut to what the renderer keeps: each kept strand stands for several.)

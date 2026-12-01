@@ -870,27 +870,44 @@ GIANT_TEST("hair: uneven pieces come to rest, and a fast bar or a far one is sti
     }
 }
 
-GIANT_TEST("hair: a giant's hangs as a person's does: gravity and what counts as a jump go by its size") {
-    // Sideways hair sagging under its weight: a hundred times the size it sags a hundred times
-    // as far, the same in its own space.
+GIANT_TEST("hair: a giant's hangs and swings as a person's does: gravity, drag and what counts as a jump go by its size") {
+    // Sideways hair held to its style by a spring, sagging under its weight: a hundred times
+    // the size it sags a hundred times as far (the same in its own space), and falls there
+    // the same way (compared part way down, and at rest).
     const std::vector<Vec3> rest = guides(4, {1.0f, 0.0f, 0.0f});
-    HairSim small(rest, loose());
-    HairSim big(rest, loose());
+    HairSettings held;
+    held.root_stiffness = 2.0f;
+    held.tip_stiffness = 1.0f;
+    HairSim small(rest, held);
+    HairSim big(rest, held);
     HairFrame person;
     person.position = {5000.0, 100.0, -3000.0};
     HairFrame giant = person;
     giant.scale = 100.0f;
+    const auto apart = [&] {
+        float worst = 0.0f;
+        for (usize i = 0; i < small.points().size(); ++i) worst = std::max(worst, length(small.points()[i] - big.points()[i]));
+        return worst;
+    };
+    small.step(0.0, person); // placed
+    big.step(0.0, giant);
+    for (int i = 0; i < 18; ++i) { // 0.3 s: falling
+        small.step(1.0 / 60.0, person);
+        big.step(1.0 / 60.0, giant);
+    }
+    const float falling = -tip(small).y;
+    GIANT_CHECK(falling > 0.01f && apart() < 0.03f * falling + 1e-3f);
     run(small, person, 10.0f);
     run(big, giant, 10.0f);
-    GIANT_CHECK(tip(small).y < -0.02f); // it did sag
-    float apart = 0.0f;
-    for (usize i = 0; i < small.points().size(); ++i) apart = std::max(apart, length(small.points()[i] - big.points()[i]));
-    GIANT_CHECK(apart < 0.02f * std::abs(tip(small).y) + 2e-3f);
+    const float sag = -tip(small).y;
+    GIANT_CHECK(sag > 0.02f && sag < 0.9f * length(rest[k_hair_points - 1] - rest[0])); // held up part way: the spring against its weight
+    GIANT_CHECK(apart() < 0.03f * sag + 1e-3f);
     GIANT_CHECK(stretch(big) < 0.03f && big.stats().resets == 0);
     // Her head 40 m on in a frame is a fast swing, not a jump; a person's is.
     giant.position.x += 40.0;
     big.step(1.0 / 60.0, giant);
-    GIANT_CHECK(big.stats().resets == 0);
+    GIANT_CHECK(big.stats().resets == 0 && stretch(big) < 0.05f);
+    for (const Vec3& p : big.points()) GIANT_CHECK(std::isfinite(p.x) && std::isfinite(p.y) && std::isfinite(p.z));
     person.position.x += 40.0;
     small.step(1.0 / 60.0, person);
     GIANT_CHECK(small.stats().resets == 1);

@@ -47,7 +47,7 @@ struct HairSettings {
     float tip_stiffness = 1.0f;
     float damping = 2.0f;        // 1/s, 0..60: how fast a point's speed dies away
     float gravity = 9.81f;       // m/s² (at HairFrame::scale 1; times the scale, so hair of any size hangs alike)
-    float wind_response = 0.5f;  // 1/m: how hard moving air drags a strand along (0: not at all)
+    float wind_response = 0.5f;  // 1/m: how hard moving air drags a strand along (0: not at all); over HairFrame::scale, so hair of any size swings alike (and a wind moves a giant's less)
     float thickness = 0.005f;    // metres the hair stands off a capsule (at HairFrame::scale 1: it grows with it)
     float friction = 0.5f;       // 0..1: how a capsule holds hair lying on it from sliding
     // 1/240..1/30. Part of the look: finer steps sag a little less and

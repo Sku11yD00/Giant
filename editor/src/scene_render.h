@@ -26,7 +26,7 @@ namespace giant::editor {
 // How many times its look's scatter a mesh's skin spreads light over, by its entity's scale:
 // a giant's skin is a person's seen bigger, so its light spreads as far across her as it would
 // across a person (left as given, it would be lost in a pixel and she would look made of
-// plaster). In steps of a fifth (2^(1/4)), 1 from about 0.92 to 1.09: a crowd of many
+// plaster). In steps of 2^(1/4) (about a fifth more each), 1 from about 0.92 to 1.09: a crowd of many
 // heights shares a few looks (render::k_max_skin_looks), and one growing changes look only
 // now and then.
 inline float skin_size(const Vec3& scale) {
@@ -35,7 +35,6 @@ inline float skin_size(const Vec3& scale) {
     const float step = std::round(4.0f * std::log2(std::clamp(size, 1.0e-3f, 1.0e3f)));
     return std::exp2(step / 4.0f);
 }
-
 
 class FarGround;
 class ScatterPlacer;

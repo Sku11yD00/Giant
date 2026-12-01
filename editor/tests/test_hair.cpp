@@ -868,5 +868,15 @@ GIANT_TEST("hair: a giant's is a person's drawn and moved at her size: nothing g
     if (!ball.ok) return;
     GIANT_CHECK(run("get_hair", {{"wait", true}}).ok);
     HairState::View fur;
-    GIANT_CHECK(hair.view(ball.value["id"].get<world::EntityId>(), fur) && fur.scale == 1.0f);
+    const world::EntityId ball_id = ball.value["id"].get<world::EntityId>();
+    GIANT_CHECK(hair.view(ball_id, fur) && fur.scale == 1.0f);
+    hair.place(&animation, nullptr, nullptr, nullptr);
+    // Made a character, its new groom is the character's at scale 1 shown at its entity's size
+    // from the moment it is shown (before anything places it again); and back.
+    GIANT_CHECK(run("set_entity", {{"id", ball_id}, {"shape", "mesh"}, {"mesh", arm}, {"hair", {{"joint", "elbow"}}}}).ok);
+    GIANT_CHECK(run("get_hair", {{"wait", true}}).ok);
+    GIANT_CHECK(hair.view(ball_id, fur) && fur.grown && fur.scale == 3.0f);
+    GIANT_CHECK(run("set_entity", {{"id", ball_id}, {"shape", "sphere"}}).ok);
+    GIANT_CHECK(run("get_hair", {{"wait", true}}).ok);
+    GIANT_CHECK(hair.view(ball_id, fur) && fur.grown && fur.scale == 1.0f);
 }

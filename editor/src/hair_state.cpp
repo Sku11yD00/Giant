@@ -532,6 +532,14 @@ void HairState::swap(Worn& worn, bool now) {
     worn.coat = std::move(worn.next);
     worn.next = {};
     worn.has_next = false;
+    // (Until place() next says: a shape's groom is its entity's size already, a character's
+    // the character at scale 1.)
+    if (worn.coat.character == nullptr) {
+        worn.size = 1.0f;
+    } else {
+        const float size = largest(worn.transform.scale);
+        worn.size = std::isfinite(size) ? std::clamp(size, 1.0e-3f, 1.0e3f) : 1.0f;
+    }
 }
 
 namespace {
@@ -902,7 +910,9 @@ void HairState::update(const WindState& wind, const DVec3& camera, double second
             // moves from as much farther as she is bigger: it is seen from there.)
             const double within = (moving ? k_keep_simulating_within : k_simulate_within) * std::max(1.0, double{worn.size});
             if (distance <= within) {
-                m_near.emplace_back(moving ? distance * 0.9 : distance, &worn);
+                // (Ranked by how near it looks: a giant's head 200 m off is as near as a person's 2 m off.)
+                const double looks = distance / std::max(1.0, double{worn.size});
+                m_near.emplace_back(moving ? looks * 0.9 : looks, &worn);
             }
         }
     }
