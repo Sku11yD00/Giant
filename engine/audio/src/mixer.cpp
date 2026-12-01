@@ -44,6 +44,7 @@ struct Mixer::Pending {
     float reverb_send = 0.0f;
     float reverb_seconds = 1.0f;
     float loudness = 0.0f; // the loudest tap's gain
+    float rate = 1.0f;
 };
 
 struct Mixer::Shared {
@@ -92,9 +93,19 @@ struct Mixer::Voice {
     u64 started = 0; // the clock when it was started
     u64 end = 0;     // the frame after its last tap's last sample
     u64 fade_end = 0; // fading out (cut short for another): silent from here
+    float rate = 1.0f; // samples of the sound a frame
+    u64 len = 0;       // frames it lasts at that rate
+    // The sound at frame `i` of a tap (under len): between its samples when it is not played as made.
+    float at(const std::vector<float>& samples, u64 i) const {
+        if (rate == 1.0f) return samples[i];
+        const double x = static_cast<double>(i) * static_cast<double>(rate);
+        const usize k = static_cast<usize>(x);
+        if (k + 1 >= samples.size()) return k < samples.size() ? samples[k] : 0.0f;
+        const float f = static_cast<float>(x - static_cast<double>(k));
+        return samples[k] + (samples[k + 1] - samples[k]) * f;
+    }
     // How loud what it has still to play is: its loudest tap not over, and the tail it still feeds.
     float remaining(u64 clock) const {
-        const u64 len = sound->samples.size();
         float r = 0.0f;
         for (u32 k = 0; k < count; ++k)
             if (taps[k].start + len > clock) r = std::max(r, taps[k].gain);
@@ -246,6 +257,7 @@ void Mixer::play(Play play) {
     p.reverb_seconds = std::isfinite(play.reverb_seconds) ? std::clamp(play.reverb_seconds, k_min_reverb, k_max_reverb)
                                                           : 1.0f;
     p.loudness = std::max(p.loudness, p.reverb_send); // as Voice::remaining weighs it
+    p.rate = std::isfinite(play.rate) ? std::clamp(play.rate, k_min_rate, k_max_rate) : 1.0f;
     if (p.count == 0 && p.reverb_send <= 0.0f) return;
     std::lock_guard<std::mutex> lock(m_shared->mutex);
     if (m_shared->pending_count == k_max_pending) {
@@ -388,7 +400,10 @@ void Mixer::start(const Pending& p) {
     v.reverb_send = p.reverb_send;
     v.started = m_clock;
     v.fade_end = 0;
-    const u64 length_frames = v.sound->samples.size();
+    v.rate = p.rate;
+    v.len = v.rate == 1.0f ? v.sound->samples.size()
+                           : static_cast<u64>(std::ceil(static_cast<double>(v.sound->samples.size()) / static_cast<double>(v.rate)));
+    const u64 length_frames = v.len;
     v.end = m_clock;
     double first = p.count > 0 ? k_max_delay : 0.0;
     for (u32 k = 0; k < p.count; ++k) {
@@ -411,14 +426,14 @@ void Mixer::start(const Pending& p) {
 
 void Mixer::mix(Voice& v, u64 from, u64 to, u64 render_from, u32 render_frames, float* chunk) {
     const std::vector<float>& samples = v.sound->samples;
-    const u64 len = samples.size();
+    const u64 len = v.len;
     const float span = static_cast<float>(std::max<u32>(render_frames, 1));
     for (u32 k = 0; k < v.count; ++k) {
         Voice::TapState& t = v.taps[k];
         if (t.start >= to || t.start + len <= from) continue;
         const u64 a = std::max(from, t.start), b = std::min({to, t.start + len, v.fade_end ? v.fade_end : to});
         for (u64 c = a; c < b; ++c) {
-            t.z += t.a * (samples[c - t.start] - t.z);
+            t.z += t.a * (v.at(samples, c - t.start) - t.z);
             // The pan ramped across the render from where it was (turning is heard smooth).
             const float f = static_cast<float>(c - render_from + 1) / span;
             float l = t.was_left + (t.left - t.was_left) * f, r = t.was_right + (t.right - t.was_right) * f;
@@ -437,7 +452,7 @@ void Mixer::mix(Voice& v, u64 from, u64 to, u64 render_from, u32 render_frames, 
                   b = std::min({to, v.reverb_start + len, v.fade_end ? v.fade_end : to});
         for (u64 c = a; c < b; ++c) {
             const float g = v.fade_end != 0 ? static_cast<float>(v.fade_end - c) / static_cast<float>(k_fade_frames) : 1.0f;
-            m_send[c - from] += samples[c - v.reverb_start] * v.reverb_send * g;
+            m_send[c - from] += v.at(samples, c - v.reverb_start) * v.reverb_send * g;
         }
     }
     if (v.end <= to) v.active = false;
