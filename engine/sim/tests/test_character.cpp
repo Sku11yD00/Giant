@@ -499,6 +499,48 @@ GIANT_TEST("character: carried by a moving body (a hand), released falls; the bo
     GIANT_CHECK(s.on_ground && std::fabs(s.position.y) < 0.05);
 }
 
+GIANT_TEST("character: a kinematic body sent somewhere is there after the frame's steps and stands, however many they are") {
+    JobSystem jobs(2);
+    PhysicsWorld physics(jobs);
+    physics.add(ground());
+    const BodyId hand = physics.add(box({0.0, 5.0, 0.0}, {0.6f, 0.1f, 0.6f}, Motion::kinematic));
+    // A frame of three steps: it goes there over the three, no further.
+    physics.move_kinematic(hand, {0.5, 5.0, 0.0}, {});
+    GIANT_CHECK(physics.step(3.0 / 60.0) == 3);
+    GIANT_CHECK(std::fabs(physics.state(hand)->position.x - 0.5) < 1e-3);
+    // Not sent again: it stays, frame after frame.
+    physics.step(2.0 / 60.0);
+    GIANT_CHECK(std::fabs(physics.state(hand)->position.x - 0.5) < 1e-3);
+    // Sent on every frame of two steps (a game at 30 frames a second): where it was sent each time.
+    for (int i = 1; i <= 30; ++i) {
+        physics.move_kinematic(hand, {0.5 + 0.2 * i, 5.0, 0.0}, {});
+        physics.step(2.0 / 60.0);
+        GIANT_CHECK(std::fabs(physics.state(hand)->position.x - (0.5 + 0.2 * i)) < 1e-3);
+    }
+    // One standing on it, free, stays over the same spot of it (it moves at one speed over a
+    // frame's steps).
+    const BodyId raft = physics.add(box({20.0, 0.25, 0.0}, {1.5f, 0.25f, 1.5f}, Motion::kinematic));
+    CharacterDesc on;
+    on.position = {20.0, 0.6, 0.0};
+    const CharacterId rider = physics.add_character(on);
+    for (int i = 0; i < 20; ++i) physics.step(1.0 / 60.0);
+    GIANT_CHECK(physics.character_state(rider)->on_ground && physics.character_state(rider)->ground == raft);
+    for (int i = 1; i <= 30; ++i) {
+        physics.move_kinematic(raft, {20.0 + 0.05 * i, 0.25, 0.0}, {});
+        physics.step(2.0 / 60.0);
+    }
+    GIANT_CHECK(std::fabs(physics.character_state(rider)->position.x - 21.5) < 0.1);
+    // Sent twice before a step, and removed before one: nothing goes wrong.
+    physics.move_kinematic(hand, {0.0, 5.0, 0.0}, {});
+    physics.move_kinematic(hand, {1.0, 5.0, 0.0}, {});
+    physics.step(1.0 / 60.0);
+    GIANT_CHECK(std::fabs(physics.state(hand)->position.x - 1.0) < 1e-3);
+    physics.move_kinematic(hand, {2.0, 5.0, 0.0}, {});
+    physics.remove(hand);
+    physics.step(2.0 / 60.0);
+    GIANT_CHECK(!physics.contains(hand));
+}
+
 GIANT_TEST("character: a jump into a wall is a jump; no room over a ledge, no pulling up; a moving ledge is followed") {
     JobSystem jobs(2);
     PhysicsWorld physics(jobs);

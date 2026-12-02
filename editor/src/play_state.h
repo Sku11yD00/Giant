@@ -130,6 +130,14 @@ public:
     void release();
     // What carries the player: an entity's id, or nothing.
     std::optional<world::EntityId> carried_by() const;
+    // Carried by a body that is no entity's (a giant's palm: HandState), as carry; and the
+    // body carrying it, whoever's (k_no_body: none).
+    bool carry_on(sim::BodyId body);
+    sim::BodyId carrier() const;
+    // Its feet put there now, standing still, let go of by what carried it (what lifts it onto
+    // a palm, before that carries it). False when not playing or still being put down, or for a
+    // place that is none.
+    bool put_at(const DVec3& feet);
 
     std::optional<sim::CharacterState> player() const;
     sim::BodyId player_body() const;

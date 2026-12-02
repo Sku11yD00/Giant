@@ -316,6 +316,22 @@ bool PlayState::carry(world::EntityId entity) {
     return body != sim::k_no_body && m_physics.world().carry_character(m_player, body);
 }
 
+bool PlayState::carry_on(sim::BodyId body) {
+    if (!playing() || m_placing || body == sim::k_no_body) return false;
+    return m_physics.world().carry_character(m_player, body);
+}
+
+sim::BodyId PlayState::carrier() const {
+    const std::optional<sim::CharacterState> s = player();
+    return s ? s->carrier : sim::k_no_body;
+}
+
+bool PlayState::put_at(const DVec3& feet) {
+    if (!playing() || m_placing || !std::isfinite(feet.x) || !std::isfinite(feet.y) || !std::isfinite(feet.z)) return false;
+    m_physics.world().set_character_position(m_player, feet);
+    return true;
+}
+
 void PlayState::release() {
     if (playing()) m_physics.world().release_character(m_player);
 }

@@ -3432,6 +3432,78 @@ player travels fast (it walks the whole way), and is not kept from
 standing between the player and a door; the budget is fixed, not a
 setting; when all 64 places are taken, one whose entity is not in (gone,
 or only not streamed in yet) makes room for a new one.
+Hands (part 9; `anim::reach`, engine/anim/include/giant/anim/reach.h;
+`HandState`, editor/src/hand_state.h; `offer_hand`, `pick_up`,
+`put_down`, `withdraw_hand`, `get_hands`): a character reaches down, lays
+a hand palm up on the ground, picks the player up and carries them before
+its chest, with no clip of any of it. The reach is worked out from the
+skeleton alone, over whatever its clips or its matcher give: the joints
+are found by the usual rigs' names (`find_reach_joints`: Mixamo, Unreal,
+Character Creator), `plan_reach` chooses how far the hips come down and
+the trunk tips so the hand can lie at its goal (the bow first, to 1.4
+rad, then the crouch, to 0.72 of the legs), and `apply_reach` moves the
+hips, bends each leg so its foot stays where it stood (two-bone solves
+with a pole: knees forward, the hips let down further if the legs would
+not reach), bends the arm (its elbow out and back), and turns the hand
+palm up with its fingers the way asked, from its index and little
+fingers' first joints (which way round they give the palm is told from
+the rest pose). `AnimationState::set_reach` lays a goal over one
+animated entity (one with nothing to play is animated for it, as a held
+pose's is), applied on the pose workers after its clips; a goal that
+changed is posed the next update whatever its size on screen. `HandState`
+gives that goal each frame, before the animation's update: the place the
+hand was offered, put into the character's own space as it stands and is
+drawn now (a body's or a walker's pose, its size on top), so one that
+walks, turns or grows keeps its hand there as far as its arm lets it;
+moves between goals (the ground, before the chest, none) are eased over
+`seconds` (1.2 times the root of its size unless told). After the
+update the palm, a kinematic slab as long and wide as the hand as that
+pose has it (made while the hand lies offered, lifts, holds and lowers,
+never over the player: one laid where they stand is not solid until
+they are clear of it or lifted onto it; made again when its size has
+changed by 5%, whoever rides it put at the same place on the new one),
+is moved there (`move_kinematic`: a fixed step behind what is drawn; the
+physics now stops a body so sent once the step has got it there, so a
+frame of two steps does not carry it as far again), and the player is
+carried on it as anything carries the player
+(`PhysicsWorld::carry_character`, `PlayState::carry_on`): taken at once
+when they stand on it, else lifted onto it from within about its length,
+up first and then over, at 8 m/s at most (half a second to three). Only
+a palm 2.2 times the player's radius long and wide carries (about eight
+times a person); a smaller hand stays offered and says why, one that
+shrinks under them lets them go, and one carried by something else is
+not taken. A hand is let go at once (the player released where they
+are) when its character is hidden, goes, draws another file or is a
+ragdoll, the game's time standing still or not; the hand holds nobody
+once play stops or the player travels. One reaching is not sent walking
+by `follow` meanwhile (it would back away from who it holds). Cost: for
+each hand (16 at most) one plan (13 trials of a few sines) and one goal
+a frame, and on a pose worker a reach of ten joints with up to six
+passes over the skeleton's matrices; one body moved (made again some
+twenty times a second only while she grows fast); no allocation while
+nothing changes, and a hand that stands still asks for no new pose;
+nothing view-dependent, so a headset's two eyes see one hand; no hand
+moves while time stands still. Game saves keep each hand offered or
+lifted, whether the player rode it, and whether it was about to take
+them or to be taken back (a `hands` section; one put down half way is
+saved as down, the player standing on it free; one whose character is
+not in or not read yet is tried again four times a second for 20 s by
+the clock, and a save made meanwhile keeps it), and the player rides the
+palm again once it is made (until then they fall from where they were).
+Left open: the palm is one slab (no fingers closing round who it holds,
+no thumb, and the rest of the arm has no body: limbs get bodies with
+climbing on her); it trails the drawn hand by a step while she walks; a
+hand laid where a wall or a slope is goes through it (only its goal's
+height is given, nothing is felt on the way); she does not walk nearer
+by herself when asked to reach too far (the error says how far she
+reaches: a follower comes near enough only with `distance` about 0.3,
+not the default 1; bringing her is for the commanding piece), nor look
+at who she holds; an empty hand put down comes down solid on whoever is
+under it; nothing else knows her palm for hers (a walker's ground ray
+may meet it); only the player is picked up (not
+people, bodies or ragdolls), one hand each; a rig without index and
+little finger joints gets a level slab where its wrist is; kneeling
+(lower and steadier than a deep bow) wants clips.
 Left for later pieces: a striding giant has no body (nothing is pushed by
 her, the player and the camera are not kept out of her: her limbs get
 bodies with climbing on her), and one growing while she only stands (no

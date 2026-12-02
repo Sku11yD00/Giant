@@ -4,6 +4,7 @@ giant_module(anim
     src/player.cpp
     src/motion.cpp
     src/matcher.cpp
+    src/reach.cpp
   DEPENDS core
 )
 
@@ -12,4 +13,5 @@ giant_module_tests(anim
     tests/test_anim.cpp
     tests/test_motion.cpp
     tests/test_matcher.cpp
+    tests/test_reach.cpp
 )

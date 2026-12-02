@@ -89,6 +89,7 @@ void register_editor_commands(ai::CommandRegistry& registry, EditorState& state)
     register_growth_commands(registry, state);
     register_footfall_commands(registry, state);
     register_follower_commands(registry, state);
+    register_hand_commands(registry, state);
     register_ragdoll_commands(registry, state);
     register_audio_commands(registry, state);
     register_save_commands(registry, state);

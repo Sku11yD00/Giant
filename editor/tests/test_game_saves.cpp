@@ -6,6 +6,7 @@
 #include "../src/clock_state.h"
 #include "../src/editor_commands.h"
 #include "../src/game_saves.h"
+#include "../src/hand_state.h"
 #include "../src/follower_state.h"
 #include "../src/growth_state.h"
 #include "../src/hit_targets.h"
@@ -157,7 +158,7 @@ GIANT_TEST("game saves: what simulating broke is saved beside the world and show
         r = run("save_game", {{"slot", "one"}, {"wait", true}});
         GIANT_CHECK(r.ok && r.value["saves"] == 1 && r.value["error"] == "" && r.value["base_slot"] == "one");
         const u64 cells = r.value["cells"].get<u64>();
-        GIANT_CHECK(cells >= 2 && r.value["written"] == cells + 8); // the cells and the sections (camera, weather, bodies, walkers, growth, followers, ragdolls, people)
+        GIANT_CHECK(cells >= 2 && r.value["written"] == cells + 9); // the cells and the sections (camera, weather, bodies, walkers, growth, followers, hands, ragdolls, people)
         // The world itself is untouched.
         GIANT_CHECK(scene.damage().size() == 1 && scene.game_damage().empty() && world_files(folder) == files);
         GIANT_CHECK(std::filesystem::exists(folder / "saves" / "one" / "save.json"));
@@ -183,7 +184,7 @@ GIANT_TEST("game saves: what simulating broke is saved beside the world and show
         GIANT_CHECK(!run("keep_damage").ok); // the game's is not the world's
         // Saved again, nothing changed: only the sections are written.
         r = run("save_game", {{"slot", "one"}, {"wait", true}});
-        GIANT_CHECK(r.ok && r.value["written"] == 8 && r.value["cells"] == cells);
+        GIANT_CHECK(r.ok && r.value["written"] == 9 && r.value["cells"] == cells);
         GIANT_CHECK(world_files(folder) == files);
         GIANT_CHECK(scene.game_damage_in({3, 0}) == nullptr); // the world's alone there: not the save's
         // The scene's weather changed: it shows again.
@@ -194,11 +195,11 @@ GIANT_TEST("game saves: what simulating broke is saved beside the world and show
         GIANT_CHECK(run("delete_save", {{"slot", "one"}, {"wait", true}}).ok);
         GIANT_CHECK(run("get_save").value["base_slot"] == "");
         r = run("save_game", {{"slot", "one"}, {"wait", true}});
-        GIANT_CHECK(r.ok && r.value["written"] == cells + 8);
+        GIANT_CHECK(r.ok && r.value["written"] == cells + 9);
 
         // Another slot (whole), then made to look of another world: refused unless forced.
         r = run("save_game", {{"slot", "two"}, {"wait", true}});
-        GIANT_CHECK(r.ok && r.value["written"] == cells + 8);
+        GIANT_CHECK(r.ok && r.value["written"] == cells + 9);
         const std::filesystem::path manifest = folder / "saves" / "two" / "save.json";
         std::string text = read_all(manifest);
         const usize at = text.find("\"hash\": \"");
@@ -409,7 +410,7 @@ GIANT_TEST("game saves: the ground dented is saved and pressed in again, never i
         GIANT_CHECK(physics.dent(scene, crater, {20.0, 1.0, 20.0}) == 1);
         GIANT_CHECK(*scene.terrain.find({0, 0}) != dented0);
         r = run("save_game", {{"slot", "dug"}, {"wait", true}});
-        GIANT_CHECK(r.ok && r.value["tiles"] == 2 && r.value["written"] == 9); // tile 0's cell, camera, weather, bodies, walkers, growth, followers, ragdolls, people
+        GIANT_CHECK(r.ok && r.value["tiles"] == 2 && r.value["written"] == 10); // tile 0's cell, camera, weather, bodies, walkers, growth, followers, hands, ragdolls, people
         GIANT_CHECK(run("simulate", {{"on", false}}).ok);
         frame();
         GIANT_CHECK(*scene.terrain.find({0, 0}) == dented0);
@@ -1004,6 +1005,161 @@ GIANT_TEST("game saves: who followed whom follows again after loading") {
                 if (e.path().filename().string().rfind("followers.", 0) == 0) std::ofstream(e.path(), std::ios::binary) << bad;
             }
             GIANT_CHECK(!run("load_game", {{"slot", "led"}, {"wait", true}}).ok);
+        }
+    }
+    std::error_code error;
+    std::filesystem::remove_all(folder, error);
+}
+
+GIANT_TEST("game saves: a hand offered, and one holding the player, reach and hold again after loading") {
+    const std::filesystem::path folder = fresh_folder();
+    {
+        const std::filesystem::path dir = std::filesystem::temp_directory_path() / "giant_save_hand_tests";
+        std::filesystem::create_directories(dir);
+        const std::string file = (dir / "reacher.glb").generic_string();
+        {
+            const std::vector<u8> bytes = geometry::testing::skinned_reacher();
+            std::ofstream(file, std::ios::binary).write(reinterpret_cast<const char*>(bytes.data()),
+                                                        static_cast<std::streamsize>(bytes.size()));
+        }
+        PhysicsState physics;
+        PlayState play{physics};
+        MeshLibrary meshes{nullptr};
+        AnimationState animation{nullptr};
+        GrowthState growth;
+        HandState hands;
+        WorldStreaming streaming;
+        GameSaves saves;
+        EditorState state;
+        state.physics = &physics;
+        state.play = &play;
+        state.meshes = &meshes;
+        state.animation = &animation;
+        state.growth = &growth;
+        state.hands = &hands;
+        state.world = &streaming;
+        state.saves = &saves;
+        ai::CommandRegistry commands;
+        register_scene_commands(commands, state);
+        register_physics_commands(commands, state);
+        register_animation_commands(commands, state);
+        register_hand_commands(commands, state);
+        register_save_commands(commands, state);
+        const auto run = [&](const char* name, const Json& args = Json::object()) {
+            return commands.execute(name, args, {});
+        };
+        world::Scene& scene = state.scene;
+        world::Entity floor;
+        floor.shape = world::Shape::plane;
+        floor.transform.position = {32.0, 0.0, 32.0};
+        floor.transform.scale = {64.0f, 1.0f, 64.0f};
+        scene.add(floor);
+        const auto giant = [&](double x, double z) {
+            const ai::CommandResult made = run("create_entity", {{"shape", "mesh"}, {"mesh", file}, {"position", {x, 0.0, z}}});
+            GIANT_CHECK(made.ok);
+            const world::EntityId id = made.ok ? made.value["id"].get<world::EntityId>() : 0;
+            GIANT_CHECK(run("set_animation", {{"id", id}, {"clip", "idle"}}).ok);
+            return id;
+        };
+        const world::EntityId a = giant(20.0, 16.0);
+        const world::EntityId b = giant(44.0, 16.0);
+        GIANT_CHECK(streaming.create(folder, scene, state.scene_generation, {}).error.empty());
+        const auto frame = [&] {
+            const double dt = 1.0 / 60.0;
+            const world::SceneChanges changes = scene.take_changes();
+            const bool playing = play.before_step(scene, state.camera, state.scene_generation, dt);
+            physics.update(scene, changes, dt);
+            if (playing) play.after_step(state.camera, dt);
+            growth.place(scene, {&physics.poses()}, nullptr);
+            const HandState::Around around{scene, physics, animation, meshes, &growth, nullptr, &play};
+            hands.update(around, dt);
+            animation.update(scene, meshes, changes, dt);
+            hands.follow(around, dt);
+            growth.update(scene, physics.simulating(), physics.runs(), dt);
+            saves.update(state, dt);
+        };
+        const auto frames = [&](int count) {
+            for (int i = 0; i < count; ++i) frame();
+        };
+        frame();
+        GIANT_CHECK(run("simulate", {{"on", true}}).ok);
+        growth.follow(scene, true, physics.runs());
+        GIANT_CHECK(growth.grow(scene, a, 20.0f, 0.0).empty() && growth.grow(scene, b, 20.0f, 0.0).empty());
+        state.camera.position = {16.0, 1.7, 28.0};
+        GIANT_CHECK(run("play", {{"on", true}}).ok);
+        for (int i = 0; i < 120 && play.waiting_for_ground(); ++i) frame();
+        frames(30);
+        // One holds the player before its chest; the other's hand lies offered.
+        GIANT_CHECK(run("offer_hand", {{"id", a}, {"seconds", 0.3}}).ok && run("pick_up", {{"id", a}}).ok);
+        GIANT_CHECK(run("offer_hand", {{"id", b}, {"to", {40.0, 0.0, 27.0}}, {"hand", "right"}, {"seconds", 0.3}}).ok);
+        frames(120);
+        GIANT_CHECK(hands.find(a) != nullptr && hands.find(a)->stage == HandState::Stage::holding && hands.find(a)->carrying);
+        GIANT_CHECK(hands.find(b) != nullptr && hands.find(b)->stage == HandState::Stage::offered);
+        const DVec3 rode = play.player()->position;
+        GIANT_CHECK(rode.y > 20.0);
+        ai::CommandResult r = run("save_game", {{"slot", "held"}, {"wait", true}});
+        GIANT_CHECK(r.ok && r.value["hands"] == 2);
+        // Stopped: every hand let go. Loaded: both again, the player on the first one's palm where they rode.
+        GIANT_CHECK(run("play", {{"on", false}}).ok && run("simulate", {{"on", false}}).ok);
+        frame();
+        GIANT_CHECK(hands.hands().empty() && !animation.reaches(a));
+        r = run("load_game", {{"slot", "held"}, {"wait", true}});
+        GIANT_CHECK(r.ok && physics.simulating() && saves.status().hands == 2);
+        for (int i = 0; i < 240 && (!play.playing() || play.waiting_for_ground() || hands.find(a) == nullptr || !hands.find(a)->carrying); ++i) {
+            frame();
+        }
+        frames(30);
+        const HandState::Hand* ha = hands.find(a);
+        const HandState::Hand* hb = hands.find(b);
+        GIANT_CHECK(ha != nullptr && ha->stage == HandState::Stage::holding && ha->carrying && ha->side == 1);
+        GIANT_CHECK(ha != nullptr && play.carrier() == ha->palm && ha->palm != sim::k_no_body);
+        GIANT_CHECK(hb != nullptr && hb->stage == HandState::Stage::offered && !hb->carrying && hb->side == 1 && hb->seconds == 0.3f);
+        GIANT_CHECK(hb != nullptr && hb->to.x == 40.0 && hb->to.z == 27.0);
+        const DVec3 rides = play.player()->position;
+        GIANT_CHECK(std::fabs(rides.y - rode.y) < 0.5 && std::hypot(rides.x - rode.x, rides.z - rode.z) < 2.0);
+        // Saved while it is putting them down (its hand on its way to the ground, they on it still): loaded,
+        // its hand lies there and they stand on it, free; and it is taken back as it was going to be.
+        GIANT_CHECK(run("withdraw_hand", {{"id", b}}).ok);
+        r = run("put_down", {{"id", a}});
+        GIANT_CHECK(r.ok && r.value["stage"] == "lowering");
+        frames(6);
+        GIANT_CHECK(hands.find(a)->stage == HandState::Stage::lowering && hands.find(a)->carrying);
+        r = run("save_game", {{"slot", "lowering"}, {"wait", true}});
+        GIANT_CHECK(r.ok && r.value["hands"] == 1); // (the one being taken back is not kept)
+        GIANT_CHECK(run("play", {{"on", false}}).ok && run("simulate", {{"on", false}}).ok);
+        frame();
+        r = run("load_game", {{"slot", "lowering"}, {"wait", true}});
+        GIANT_CHECK(r.ok && saves.status().hands == 1);
+        for (int i = 0; i < 240 && (!play.playing() || play.waiting_for_ground() || hands.find(a) == nullptr || !hands.find(a)->palm_made); ++i) {
+            frame();
+        }
+        frames(20);
+        ha = hands.find(a);
+        GIANT_CHECK(ha != nullptr && ha->stage == HandState::Stage::offered && !ha->carrying && hands.find(b) == nullptr);
+        GIANT_CHECK(play.carrier() == sim::k_no_body);
+        const auto freed = play.player();
+        GIANT_CHECK(freed && ha != nullptr && freed->ground == ha->palm && freed->position.y < 2.0);
+        // (They do not step off: after four seconds it takes its hand back all the same.)
+        frames(300);
+        GIANT_CHECK(hands.hands().empty());
+        // A save made before a loaded hand's character is in keeps that hand.
+        GIANT_CHECK(run("load_game", {{"slot", "held"}, {"wait", true}}).ok);
+        GIANT_CHECK(hands.saved().size() == 2);
+        // Saved while not simulating: none kept.
+        GIANT_CHECK(run("play", {{"on", false}}).ok && run("simulate", {{"on", false}}).ok);
+        frame();
+        r = run("save_game", {{"slot", "still"}, {"wait", true}});
+        GIANT_CHECK(r.ok && r.value["hands"] == 0);
+        // Bad sections are refused whole: no such hand, a time out of range, one reaching twice, no place.
+        for (const char* bad : {"{\"hands\": [{\"entity\": 1, \"hand\": \"third\", \"to\": [0, 0, 0], \"seconds\": 1}]}",
+                                "{\"hands\": [{\"entity\": 1, \"hand\": \"left\", \"to\": [0, 0, 0], \"seconds\": 500}]}",
+                                "{\"hands\": [{\"entity\": 1, \"hand\": \"left\", \"to\": [0, 0, 0], \"seconds\": 1}, "
+                                "{\"entity\": 1, \"hand\": \"right\", \"to\": [0, 0, 0], \"seconds\": 1}]}",
+                                "{\"hands\": [{\"entity\": 1, \"hand\": \"left\", \"seconds\": 1}]}"}) {
+            for (const auto& e : std::filesystem::directory_iterator(folder / "saves" / "held" / "sections")) {
+                if (e.path().filename().string().rfind("hands.", 0) == 0) std::ofstream(e.path(), std::ios::binary) << bad;
+            }
+            GIANT_CHECK(!run("load_game", {{"slot", "held"}, {"wait", true}}).ok);
         }
     }
     std::error_code error;
