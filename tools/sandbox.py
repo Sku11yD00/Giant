@@ -29,15 +29,16 @@ sandbox part 1; named as on a US keyboard):
     Esc        the pause menu (its Quit to editor ends play: her size and
                everything knocked down go back to how they began)
 
-What to try, in order: press 2 and walk round her (her steps now thud,
-shake your view and strike what stands by them); press F and lead her
-down the street; press X, then 3: walk into her foot and keep W held to
+What to try, in order: press 2, then F, and lead her round the square
+(her steps now thud, shake your view and knock down a stall she treads
+by); press X, then 3: walk into her foot and keep W held to
 climb her; press E to be picked up, Q to ride her shoulder and walk her
 with your own keys, V to see yourself from behind; press 4, steer her into
-the stalls and houses (they break) and the forest (the trees snap), and
+the houses (their walls come down) and the forest (the trees snap), and
 look at the prints her feet leave (from size 20); press 5 and look how far
 her shadow and the light she blocks reach; T at each size. The clock
-runs: an hour a minute, so evening comes and the lanterns show.
+runs (an hour every three minutes): dusk comes after about ten minutes
+and the lanterns show.
 
 Below those sizes a key that cannot act yet says why in the line under
 her size.
@@ -83,7 +84,9 @@ POND = (52.0, 30.0, 16.0)  # x, z, radius
 SIZES = (1, 3, 10, 30, 100)
 GROW_BY = 1.5
 ALWAYS_OK = ("1", "2", "3", "4", "5", "n", "x", "r", "f", "t", "v", "page_up", "page_down", "l", "k")
-PICK_UP_FROM = 10        # the size her palm holds a person from (about 8) and her shoulder seats one (about 5)
+PICK_UP_FROM = 10        # the size on a key from which her palm holds a person (it does from HOLDS_FROM)
+HOLDS_FROM = 8.1         # the stand-in's palm is longer and wider than a person from here
+NOTE_SECONDS = 8.0       # how long a note stays under her size
 
 
 def houses():
@@ -181,29 +184,45 @@ def hud_screen(plan):
     return {"type": "panel", "stretch": [True, True], "children": [
         {"type": "panel", "anchor": [0, 0], "offset": [12, 12], "layout": "column", "gap": 3, "padding": 8,
          "background": "#00000080", "children": head + [
+             {"type": "text", "text": "K shows the keys", "font_size": 14, "color": "#c8c8c8", "outline": 1,
+              "visible": "!keys_shown"},
              {"type": "panel", "layout": "column", "gap": 2, "visible": "keys_shown", "children": lines}]}]}
 
 
 def note_for(size, last, orders, hands):
     """What to tell the player under her size: why the key just pressed did nothing, or why an order failed."""
-    for order in orders:
-        if order.get("state") == "failed":
-            return f"She could not {order['order'].replace('_', ' ')}: {order.get('why', 'no reason given')}"
-    for hand in hands:
-        if hand.get("why"):
-            return f"Her hand: {hand['why']}"
     if last and last.get("ok") is False:
         command = last.get("command", "")
-        if command == "offer_hand":
-            return "Her hand does not reach you from there: R brings her near first"
-        if command == "dismount":
-            return "You are not on her shoulder"
         if command in ("stop_growth", "withdraw_hand"):
             return ""
-        return f"The {last.get('key', '?').upper()} key could not act just now"
-    if size < PICK_UP_FROM and any(o.get("order") in ("pick_up", "ride") for o in orders):
-        return f"She is too small to hold you yet: size {PICK_UP_FROM} and up (key 3)"
+        if command == "dismount":
+            return "You are not on her shoulder"
+        key = str(last.get("key", "?")).upper()
+        why = str(last.get("error", "it could not act just now"))
+        return f"{key}: {why}"[:160]
+    for order in orders:
+        if order.get("state") == "failed":
+            return f"She could not {order['order'].replace('_', ' ')}: {order.get('why', 'no reason given')}"[:160]
+        if order.get("order") in ("pick_up", "ride") and order.get("state") != "done" and size < HOLDS_FROM:
+            return f"She is too small to hold you yet: size {PICK_UP_FROM} and up (key 3)"
+    for hand in hands:
+        if hand.get("why"):
+            return f"Her hand: {hand['why']}"[:160]
     return ""
+
+
+class Notes:
+    """A note is shown when it first comes up or a key is pressed, for NOTE_SECONDS: one that stays true
+    (an order that failed stays listed) does not stay on screen."""
+
+    def __init__(self):
+        self.presses, self.was, self.shown, self.since = -1, "", "", 0.0
+
+    def take(self, presses, note, now):
+        if presses != self.presses or note != self.was:
+            self.shown, self.since = note, now
+        self.presses, self.was = presses, note
+        return self.shown if now - self.since < NOTE_SECONDS else ""
 
 
 def parse(argv):
@@ -254,7 +273,10 @@ def build_town(tool):
 
     # (Breakable: from about ten times a person's size her step beside one brings it down.)
     tool("create_kit", {"name": "house", "breakable": True, "strength": 30000, "pieces": [
-        {"name": "walls", "shape": "cube", "position": [0, 1.5, 0], "scale": [4, 3, 5], "base_color": [0.8, 0.75, 0.6]},
+        # (Four walls, not a block: each comes loose as a slab and the roof falls in.)
+        *[{"name": f"wall {i}", "shape": "cube", "position": [x, 1.5, z], "scale": [w, 3, d],
+           "base_color": [0.8, 0.75, 0.6]}
+          for i, (x, z, w, d) in enumerate(((0, 2.35, 4, 0.3), (0, -2.35, 4, 0.3), (-1.85, 0, 0.3, 4.4), (1.85, 0, 0.3, 4.4)))],
         {"name": "roof", "shape": "cube", "position": [0, 3.3, 0], "scale": [4.4, 0.6, 5.4],
          "base_color": [0.5, 0.15, 0.1]},
         {"name": "door", "shape": "cube", "position": [0, 1, 2.51], "scale": [1, 2, 0.05],
@@ -312,8 +334,8 @@ def build_town(tool):
             "spacing": 11, "density": 0.6, "clump_size": 70, "clumping": 0.5, "slope_max": 35, "seed": 7 + i,
             "area": {"from": [x0, z0], "to": [x1, z1]}})
     assert reach > FOREST_FROM
-    # The clock runs in play: an hour a minute from mid afternoon, so evening comes and the lanterns show.
-    tool("set_time", {"on": True, "hours": 15.5, "day": 172, "latitude": 45, "speed": 60})
+    # The clock runs in play: an hour every three minutes from late afternoon, so dusk comes in about ten.
+    tool("set_time", {"on": True, "hours": 17.0, "day": 172, "latitude": 45, "speed": 20})
     tool("set_weather", {"preset": "fair"})
     return town_h
 
@@ -374,16 +396,19 @@ def her_height(tool, her):
 def stay(editor, her):
     """Keeps her size, and why a key did nothing, on screen while the owner plays; ends when the editor closes
     (`Editor.call` then raises). A command refused (her entity gone with another scene, say) is not the end."""
+    notes = Notes()
     while True:
         time.sleep(0.25)
         try:
             if not editor.tool("get_player")["playing"]:
                 continue
             size, tall = her_height(editor.tool, her)
-            note = note_for(size, editor.tool("get_key_binds").get("last"),
+            keys = editor.tool("get_key_binds")
+            note = note_for(size, keys.get("last"),
                             [o for o in editor.tool("get_orders")["orders"] if o["id"] == her],
                             [h for h in editor.tool("get_hands")["hands"] if h["id"] == her])
-            editor.tool("ui_set_values", {"values": {"her_size": size, "her_height": tall, "note": note}})
+            editor.tool("ui_set_values", {"values": {"her_size": size, "her_height": tall,
+                                                     "note": notes.take(keys["presses"], note, time.monotonic())}})
         except RuntimeError as problem:
             if "closed the connection" in str(problem):
                 raise
@@ -452,16 +477,24 @@ def check(editor, her, body, plan, town_h):
     expect(sum(1 for w in shown if w.get("shown")) >= len([1 for _, _, _, says in plan if says]) + 2,
            f"the keys are listed on screen: {len(shown)} widgets")
 
+    def listed():
+        return sum(1 for w in tool("get_ui_screen", {"name": "sandbox"})["widgets"] if w.get("shown"))
+
     for key in ALWAYS_OK:
         last = press(key)
         expect(last.get("ok") is True, f"key {key} failed: {last}")
+    with_keys = listed()
+    press("l")
+    expect(listed() < with_keys - 5, f"L hides the list of keys: {listed()} of {with_keys} widgets shown")
+    press("k")
+    expect(listed() == with_keys, "K shows it again")
     # After those: third person with the figure; F (after X and R left her an order) has her following again.
     view = tool("get_player")
     expect(view["view"] == "third" and view["figure"] == body, f"V went to third person with the figure: {view}")
     expect(abs(view["view_distance"] - 4.0 * 1.5 * 0.67) < 0.05, f"Page Up and Down moved the camera: {view}")
     press("v")
     expect(tool("get_player")["view"] == "first", "V came back to first person")
-    expect(order_state() in ("none", "done") and follows() and follows()[0] != "waiting",
+    expect(order_state() in ("none", "done") and follows() and follows()[0] not in ("waiting", "lost"),
            f"F has her following, no order holding her: {tool('get_orders')} {tool('get_followers')}")
     # G and H: half again over six seconds, and back.
     tool("grow", {"id": her, "size": 2, "seconds": 0})
@@ -512,8 +545,10 @@ def check(editor, her, body, plan, town_h):
 
     carried()
     # Sent off across the square at that size, her steps strike the world.
+    trodden = tool("get_footfalls")["count"]
     tool("order", {"id": her, "order": "go", "to": [HER_START[0], town_h, HER_START[1] + 60.0]})
-    expect(until(lambda: tool("get_footfalls")["count"] >= 2), f"her steps strike the world as she walks: {tool('get_footfalls')}")
+    expect(until(lambda: tool("get_footfalls")["count"] >= trodden + 2),
+           f"her steps strike the world as she walks: {trodden} before, {tool('get_footfalls')}")
     spoken = tool("speak", {"id": her})
     expect(press("t").get("ok") is True and spoken["size"] > 11 and spoken["rate"] < 0.75,
            f"T: she speaks lower at her size: {spoken}")
@@ -538,8 +573,11 @@ def main():
                 return 1 if failures else 0
             print("sandbox: the town is ready. Play in the editor's window; close it to end.")
             stay(editor, her)
-    except (RuntimeError, OSError, ValueError) as problem:
-        if wanted["check"] or "closed the connection" not in str(problem) and not isinstance(problem, OSError):
+    except (RuntimeError, BrokenPipeError, ConnectionError, ValueError) as problem:
+        # The window closed (by the owner, while playing or while the town was still being built): the
+        # connection ends, a write to it fails or its last line comes half written. Anything else is a fault.
+        closed = isinstance(problem, (OSError, ValueError)) or "closed the connection" in str(problem)
+        if wanted["check"] or not closed:
             raise
         print("sandbox: the editor closed.")
         return 0

@@ -7,7 +7,7 @@ import tempfile
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from sandbox import (ALWAYS_OK, FOREST_FROM, GROW_BY, HALF, HER_START, HOUSES_A_SIDE, HOUSE_SPACING,  # noqa: E402
                      PICK_UP_FROM, PLAYER_START, POND, SIZES, SQUARE, STREET_HALF, TOWN_RADIUS, crates,
-                     forest_areas, houses, hud_screen, key_plan, lanterns, note_for, parse, rest_clip, stalls,
+                     forest_areas, houses, hud_screen, key_plan, lanterns, note_for, Notes, NOTE_SECONDS, parse, rest_clip, stalls,
                      townsfolk, trees)
 
 # What a key may not be (the player's own) and what a key may run (as key_binds.cpp has them).
@@ -83,9 +83,10 @@ def main():
     screen = hud_screen(plan)
     lines = screen["children"][0]["children"]
     said = [says for _, _, _, says in plan if says]
-    head, listed = lines[:2], lines[2]
+    head, hint, listed = lines[:2], lines[2], lines[3]
     check("{her_size:1}" in head[0]["text"] and "{her_height:1}" in head[0]["text"], "her size is filled in")
     check(head[1]["text"] == "{note}" and head[1]["visible"] == "note", "the note shows only when there is one")
+    check(hint["visible"] == "!keys_shown" and "K " in hint["text"], "hidden, the list says how to bring it back")
     check(listed["visible"] == "keys_shown" and len(listed["children"]) == len(said) + 1,
           "each key's line and the player's own keys, shown and hidden by a value")
     check(all(line["type"] == "text" and "{" not in line["text"] and len(line["text"]) <= 64
@@ -95,17 +96,27 @@ def main():
     check(str(PICK_UP_FROM) in "".join(said) and PICK_UP_FROM in SIZES, "the size she picks up from is said and on a key")
 
     # The note under her size: why a key did nothing.
+    coming = [{"order": "pick_up", "state": "coming"}]
     check(note_for(12, {"key": "g", "command": "grow", "ok": True}, [], []) == "", "nothing to say when all is well")
-    check("R brings her" in note_for(12, {"key": "o", "command": "offer_hand", "ok": False}, [], []), "the hand out of reach")
+    check(note_for(12, {"key": "o", "command": "offer_hand", "ok": False, "error": "out of reach: it reaches 7.7 m"}, [], [])
+          == "O: out of reach: it reaches 7.7 m", "a key refused says the command's own reason")
+    check(note_for(12, {"key": "t", "command": "speak", "ok": False}, [], []).startswith("T: "), "or names the key at least")
     check(note_for(1, {"key": "n", "command": "stop_growth", "ok": False}, [], []) == "", "N with nothing growing says nothing")
-    check("too small" in note_for(2, {"key": "e", "command": "order", "ok": True}, [{"order": "pick_up", "state": "coming"}], []),
-          "too small to pick up")
-    check(note_for(12, {"key": "e", "command": "order", "ok": True}, [{"order": "pick_up", "state": "coming"}], []) == "",
-          "large enough: nothing to say")
+    check("not on her shoulder" in note_for(12, {"key": "j", "command": "dismount", "ok": False}, [], []), "J with no ride")
+    check("too small" in note_for(2, {"key": "e", "command": "order", "ok": True}, coming, []), "too small to pick up")
+    check(note_for(9, {"key": "e", "command": "order", "ok": True}, coming, []) == "", "not said once her palm holds a person")
+    check(note_for(2, None, [{"order": "pick_up", "state": "done"}], []) == "", "nor of an order that is done")
     check(note_for(12, None, [{"order": "ride", "state": "failed", "why": "no way there"}], []) == "She could not ride: no way there",
           "an order that failed says why")
     check(note_for(12, None, [], [{"why": "the palm is too small"}]) == "Her hand: the palm is too small", "a hand that cannot")
-    check("T key" in note_for(12, {"key": "t", "command": "speak", "ok": False}, [], []), "any other key that failed is named")
+    check(len(note_for(12, {"key": "e", "command": "order", "ok": False, "error": "x" * 900}, [], [])) <= 160, "never a long one")
+    # A note shows when it comes up or a key is pressed, and goes after a while though it stays true.
+    notes = Notes()
+    check(notes.take(0, "", 0.0) == "" and notes.take(1, "failed", 1.0) == "failed", "a note comes up with a press")
+    check(notes.take(1, "failed", 1.0 + NOTE_SECONDS - 0.1) == "failed" and notes.take(1, "failed", 1.0 + NOTE_SECONDS) == "",
+          "and goes after its time")
+    check(notes.take(2, "failed", 20.0) == "failed", "the next press shows it again")
+    check(notes.take(2, "other", 21.0) == "other" and notes.take(2, "", 22.0) == "", "one that changes shows at once")
 
     # The clip a character stands in.
     check(rest_clip(["walk", "Idle_01", "run"]) == "Idle_01" and rest_clip(["walk", "run"]) == "walk"
