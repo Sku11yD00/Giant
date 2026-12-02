@@ -7,6 +7,7 @@
 #include "../src/editor_commands.h"
 #include "../src/game_saves.h"
 #include "../src/hand_state.h"
+#include "../src/ride_state.h"
 #include "../src/follower_state.h"
 #include "../src/growth_state.h"
 #include "../src/hit_targets.h"
@@ -1028,6 +1029,7 @@ GIANT_TEST("game saves: a hand offered, and one holding the player, reach and ho
         AnimationState animation{nullptr};
         GrowthState growth;
         HandState hands;
+        RideState ride_state;
         WorldStreaming streaming;
         GameSaves saves;
         EditorState state;
@@ -1037,6 +1039,7 @@ GIANT_TEST("game saves: a hand offered, and one holding the player, reach and ho
         state.animation = &animation;
         state.growth = &growth;
         state.hands = &hands;
+        state.rides = &ride_state;
         state.world = &streaming;
         state.saves = &saves;
         ai::CommandRegistry commands;
@@ -1044,6 +1047,7 @@ GIANT_TEST("game saves: a hand offered, and one holding the player, reach and ho
         register_physics_commands(commands, state);
         register_animation_commands(commands, state);
         register_hand_commands(commands, state);
+        register_ride_commands(commands, state);
         register_save_commands(commands, state);
         const auto run = [&](const char* name, const Json& args = Json::object()) {
             return commands.execute(name, args, {});
@@ -1075,6 +1079,7 @@ GIANT_TEST("game saves: a hand offered, and one holding the player, reach and ho
             hands.update(around, dt);
             animation.update(scene, meshes, changes, dt);
             hands.follow(around, dt);
+            ride_state.update({around, hands, nullptr}, dt);
             growth.update(scene, physics.simulating(), physics.runs(), dt);
             saves.update(state, dt);
         };
@@ -1117,6 +1122,39 @@ GIANT_TEST("game saves: a hand offered, and one holding the player, reach and ho
         GIANT_CHECK(hb != nullptr && hb->to.x == 40.0 && hb->to.z == 27.0);
         const DVec3 rides = play.player()->position;
         GIANT_CHECK(std::fabs(rides.y - rode.y) < 0.5 && std::hypot(rides.x - rode.x, rides.z - rode.z) < 2.0);
+        // Set on her shoulder and saved: loaded, they ride it again, on the same shoulder, steered or not as they were.
+        GIANT_CHECK(run("ride", {{"id", a}, {"steer", false}}).ok);
+        for (int i = 0; i < 1200 && (state.rides->riding() == nullptr || state.rides->riding()->stage != RideState::Stage::riding); ++i) {
+            frame();
+        }
+        frames(60);
+        GIANT_CHECK(state.rides->riding() != nullptr && state.rides->riding()->stage == RideState::Stage::riding);
+        const DVec3 sat = play.player()->position;
+        GIANT_CHECK(sat.y > rode.y + 1.0);
+        r = run("save_game", {{"slot", "ridden"}, {"wait", true}});
+        GIANT_CHECK(r.ok && r.value["riding"] == true);
+        GIANT_CHECK(run("play", {{"on", false}}).ok && run("simulate", {{"on", false}}).ok);
+        frame();
+        GIANT_CHECK(state.rides->riding() == nullptr);
+        r = run("load_game", {{"slot", "ridden"}, {"wait", true}});
+        GIANT_CHECK(r.ok && saves.status().riding);
+        for (int i = 0; i < 480 && (!play.playing() || play.waiting_for_ground() || state.rides->riding() == nullptr ||
+                                    state.rides->riding()->restoring); ++i) {
+            frame();
+        }
+        frames(30);
+        const RideState::Ride* ridden = state.rides->riding();
+        GIANT_CHECK(ridden != nullptr && ridden->entity == a && ridden->side == 1 && !ridden->steer &&
+                    ridden->stage == RideState::Stage::riding && play.carrier() == ridden->seat);
+        GIANT_CHECK(std::fabs(play.player()->position.y - sat.y) < 0.5 &&
+                    std::hypot(play.player()->position.x - sat.x, play.player()->position.z - sat.z) < 3.0);
+        // Off into her hand again (what follows puts them down from it).
+        GIANT_CHECK(run("dismount").ok);
+        for (int i = 0; i < 2400 && (state.rides->riding() != nullptr || hands.find(a) == nullptr || !hands.find(a)->carrying ||
+                                     hands.find(a)->stage != HandState::Stage::holding); ++i) {
+            frame();
+        }
+        GIANT_CHECK(state.rides->riding() == nullptr && hands.find(a) != nullptr && hands.find(a)->carrying);
         // Saved while it is putting them down (its hand on its way to the ground, they on it still): loaded,
         // its hand lies there and they stand on it, free; and it is taken back as it was going to be.
         GIANT_CHECK(run("withdraw_hand", {{"id", b}}).ok);
@@ -1139,8 +1177,9 @@ GIANT_TEST("game saves: a hand offered, and one holding the player, reach and ho
         GIANT_CHECK(play.carrier() == sim::k_no_body);
         const auto freed = play.player();
         GIANT_CHECK(freed && ha != nullptr && freed->ground == ha->palm && freed->position.y < 2.0);
-        // (They do not step off: after four seconds it takes its hand back all the same.)
-        frames(300);
+        // (They do not step off: after four seconds it takes its hand back all the same; the hand that
+        // came for them on her shoulder moves at her size's pace, five seconds a move.)
+        frames(700);
         GIANT_CHECK(hands.hands().empty());
         // A save made before a loaded hand's character is in keeps that hand.
         GIANT_CHECK(run("load_game", {{"slot", "held"}, {"wait", true}}).ok);

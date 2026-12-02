@@ -90,6 +90,8 @@ public:
         bool taking = false;   // the player being lifted onto it
         bool take_next = false;     // once offered: picks the player up
         bool withdraw_next = false; // once put down and stepped off (or k_let_go_seconds): withdraws
+        bool high = false;     // lifted, it is held by its shoulder, not before its chest (hold)
+        bool take_any = false; // take_next: lifted, it takes the player from wherever they are (take_from_her)
         float size = 1.0f;     // times the scene's scale, as last seen
         float reach = 0.0f;    // metres from its feet, over the ground, its hand can be laid
         float short_by = 0.0f; // metres its wrist is from where it should be (out of reach: more than a little)
@@ -147,6 +149,19 @@ public:
     // there, else the ground before it) and lets the player go there; `withdraw`: and is
     // taken back once they have stepped off.
     std::string put_down(const Around& around, world::EntityId id, const DVec3* at, bool withdraw);
+    // Its hand lifted before its chest, or by its shoulder (`high`: beside who rides there,
+    // RideState), holding or empty: one lifted is moved there, one with no hand out raises one,
+    // empty (`side`: which; none: its right, or the one it has). Empty: done; else why not.
+    std::string hold(const Around& around, world::EntityId id, bool high, std::optional<usize> side, float seconds);
+    // Its lifted, empty hand takes the player from wherever they stand (on its shoulder): lifted
+    // onto the palm, once the hand is where it is held. Empty: done or under way; else why not.
+    std::string take_from_her(const Around& around, world::EntityId id);
+    // Where `id` stands and is drawn now (a body's or a walker's pose, its size on top). False:
+    // not in, or of no size.
+    static bool stands(const Around& around, world::EntityId id, world::Transform& root, float& size);
+    // How far from its feet, over level ground, `id` lays a hand at the size it has now, metres
+    // (a hand of its own out: that one's). None: it has no arm to reach with.
+    std::optional<float> reach_of(const Around& around, world::EntityId id) const;
     // The hand taken back (one holding someone: put_down first).
     std::string withdraw(const Around& around, world::EntityId id);
 

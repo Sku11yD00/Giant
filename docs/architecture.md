@@ -3488,7 +3488,8 @@ lifted, whether the player rode it, and whether it was about to take
 them or to be taken back (a `hands` section; one put down half way is
 saved as down, the player standing on it free; one whose character is
 not in or not read yet is tried again four times a second for 20 s by
-the clock, and a save made meanwhile keeps it), and the player rides the
+the clock, and a save made meanwhile keeps it; who is ridden is kept there too, see
+Riding below), and the player rides the
 palm again once it is made (until then they fall from where they were).
 Left open: the palm is one slab (no fingers closing round who it holds,
 no thumb; the rest of her arm is bodies of its own, see Limbs below); it trails the drawn hand by a step while she walks; a
@@ -3581,6 +3582,98 @@ and made again rather than reshaped; a body does not turn about its own
 bone (a shin's twist, a head's or a chest's turn as she turns on the spot:
 who stands on her head is not turned with her); a giant swung by the wind
 (`swing`) has her limbs where she would hang still.
+Riding and orders (part 11; `RideState`, editor/src/ride_state.h; `ride`,
+`dismount`, `get_ride`; `OrderState`, editor/src/order_state.h; `order`,
+`get_orders`). Riding: the player is set on her shoulder and carried
+there. The seat is one more kinematic body, a level slab over the shoulder
+joint (a little in toward her neck, its middle over the top of the bone
+capsules there as the file has them at rest, 0.9 of her upper arm's length
+across), sent each frame after the animation to where the pose has the
+joint and turned only as she turns on her feet, so who rides stands level
+whatever her arm does; the player is carried on it as a palm carries them
+(`PlayState::carry_on`) and it is named as hers like a limb. A shoulder
+narrower than 2.2 of the player's radius seats nobody (about three times a
+person and up), and one that shrinks under them lets go. Getting on is
+from her hand (the hand holding them is brought by her shoulder first:
+`HandState::hold` with `high`, then they are lifted across, up then over,
+each leg eased and 8 m/s at its fastest however far it is) or from
+wherever they stand on her (the nearer shoulder; a seat made under where
+they stand takes them at once). Getting off: her
+hand is raised by the shoulder empty and takes them from it
+(`HandState::take_from_her`: a lifted hand taking from any distance), then
+holds them before her chest as `pick_up` leaves them; or they are let go
+where they stand, on her shoulder's limb. A hand lifted for a ride that
+ends with it empty (the rider gone elsewhere, let go on her shoulder) is
+taken back. The seat is made again as she grows (the rider put
+where they stood on it by its new size) like a palm. A character with no
+clip playing is not posed by the animation at all: the seat then stands
+where the file's rest pose has the joint. Steering: while riding, the
+player's own move keys walk her (`steer`): every 0.3 s she is sent on
+(`WalkerState::head_for`) to the ground 6 m, or eight of her radii, ahead
+along where the player looks and pushes, at a walk or (sprint) a run; let
+go of, she is halted. Orders: a character is told `stay`, `come`, `go`,
+`pick_up`, `ride` or `put_down` and works it through over the frames it
+takes with what is there: it walks (`head_for`) toward 0.6 of its own
+hand's reach from the player at the size it has (there within 0.69 of it;
+never nearer than its own radius, theirs and half a metre; aimed short by
+0.3 m a size, since a walker stops a quarter of a metre a size short of
+where it is sent; its reach is worked out once an order,
+`HandState::reach_of`, and kept as metres a scale), turns to face them, lays its hand by them and takes them (`pick_up`), sets
+them on its shoulder (`ride`), or takes them off it into its hand and lays
+the hand down (`put_down`, with `withdraw`). A hand that falls short has it
+come 0.08 of its reach nearer (0.2 at the least) and try again; a player
+who walks off while it reaches is come to again; eight tries, a minute and
+twelve seconds by the root of its size not walking (its hand's moves take
+that much longer), or three stops short of where it was sent with the
+player standing still and out of reach, and the order fails with why.
+What it was doing for a failed, dropped or replaced order is stopped (it
+walks no further, a hand down for nobody is taken back; a hand on its way
+to take them is kept when the new order is to pick up or ride). An order to pick up or
+carry while another giant has the player is refused, and a new order that
+cannot begin leaves the one it had. `follow` drops the order and has it follow as before;
+`none` drops it. This closes what part 9 left open (she comes near enough
+to reach by herself). A follower with an order not ended, or ridden, is
+not sent walking by `follow` (`FollowerState::busy`: ridden, or with the
+player standing anywhere on her, her leader is on her and she would back
+away from them for ever), and an order that walks her has her before the
+rider's keys (one that has ended, or only has her stay, does not: the keys
+walk her on). Cost: nothing on the GPU.
+The ride is one body moved a frame and one lookup of her file; steering
+asks for a way every 0.3 s while a key is held; each order (16 at most)
+is a distance a frame and a way asked for when the player has moved a
+sixth of her reach, half a second apart at least; her reach is worked out
+once an order from her file (its joints looked through by name, 24 small
+solves; and once more as the order is given, to refuse one with no arm).
+Steering casts one ray down every 0.3 s, and each follower asks once a
+frame whether the player stands on her. While paused no order, lift or
+steering moves on (the seat is still looked up and sent where it is).
+Nothing is drawn by it and nothing depends on the view; steering reads
+where the player looks, as their own walking does. Game saves keep who is ridden, on which shoulder and
+whether steered (`ride`, in the `hands` section; one whose hand still
+brings them is kept as that hand holding them; one whose character is
+not in yet is waited for 20 s by the clock, the player falling until
+then, as with a hand); orders are not saved, and a loaded game has none. Left open: the seat follows
+the joint as posed, so a rider on a hundred-metre giant bobs metres with
+her stride (a headset wants that eased); the rider's view is not turned
+as she turns; who rides is lifted across by the engine, not handed over
+by closing fingers, and from her foot to her shoulder if they stand
+there (a lift that long passes through her own limbs, which may push them
+off it: it is then given up, and they stand where they are); a save made
+while they are lifted across may bring back her empty hand lifted;
+steering asks for a new way every 0.3 s, which a slow search over the
+map (a giant too narrow to stride) may not answer in time: untested; the
+seat trails the drawn shoulder by a step; let go of, a steered giant
+stops at once (no slowing stride); a shoulder too narrow for the order
+`ride` is found only once she has picked them up; her hand taking them off
+her shoulder moves them at up to its own cap (3 s a take), faster than
+8 m/s on a hundred-metre giant; one seat a shoulder, none on her head or in a pocket; steering is
+toward where the player looks, not a rein: she takes the map's way round
+things, or strides straight; a hidden giant's walker lets her go, so one
+hidden while ridden is back where the scene has her; `go` stops where
+her walker stops (a quarter of a metre a size short); orders are given by
+command (a game binds them to keys, a wheel or a whistle), nothing is
+said or heard, and she does not refuse; only the player is picked up,
+ridden and put down.
 Left for later pieces: one growing while she only stands (no
 walker) has no walker of her size; a giant between a person's width and
 striding paths by a person's map (she can be sent where she does not fit,
