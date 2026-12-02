@@ -537,6 +537,9 @@ Open-world systems:
 - N7 part 5: the game gate (`tools/game_gate.py`): the valley packaged
   as a game, that game begun behind its loading screen, run through,
   saved and taken up again, timed from the first frame of play.
+- First and third person: `set_player_view` stands the camera behind
+  the player (kept out of the ground and walls) and draws an entity as
+  the player's body, to see how small one is beside her; a key toggles it.
 - Keys that run commands while playing: `bind_key` makes a key grow
   her, call her, ride or speak (saved in the world's text, so a packaged
   game has them); a key runs only what a game does as it is played.

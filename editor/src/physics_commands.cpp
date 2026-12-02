@@ -10,6 +10,7 @@
 #include "mesh_library.h"
 #include "people_senses.h"
 #include "play_state.h"
+#include "walker_state.h"
 #include "world_streaming.h"
 
 #include "giant/core/assert.h"
@@ -238,12 +239,17 @@ Json player_start_json(const EditorState& state) {
 
 Json player_json(const EditorState& state) {
     const PlayState& play = *state.play;
-    Json out{{"playing", play.playing()}};
+    Json out{{"playing", play.playing()},
+             {"view", play.view() == PlayState::View::third ? "third" : "first"},
+             {"view_distance", play.view_distance()},
+             {"figure", play.figure()}};
     const std::optional<sim::CharacterState> s = play.player();
     if (!s) return out;
     const world::EntityId ground = state.physics->entity_of(s->ground);
     out["position"] = vec(s->position);
-    out["eye"] = vec(state.camera.position);
+    out["eye"] = vec(play.eye());
+    out["camera"] = vec(state.camera.position);
+    out["view_back"] = play.view_back();
     out["velocity"] = vec(s->velocity);
     out["on_ground"] = s->on_ground;
     out["sliding"] = s->on_steep;
@@ -959,6 +965,57 @@ void register_physics_commands(ai::CommandRegistry& registry, EditorState& state
                  return CommandResult::failure("the player could not be put there");
              }
              if (state.menus != nullptr) state.menus->player_travelled();
+             return CommandResult::success(player_json(state));
+         }});
+
+    add(registry,
+        {"set_player_view",
+         "How the player's view is while playing: `view` \"first\" (through its eyes), \"third\" (from "
+         "`distance` metres behind and above them along where it looks, 1 to 100, 4 unless set: what shows "
+         "how small the player is beside what has grown) or \"toggle\" (the other one: for a key, "
+         "bind_key). The camera glides between them, and in third it comes nearer where the ground or a wall "
+         "is in the way, never through it. The player walks and looks the same in both. `figure` is the "
+         "entity drawn as the player's body (0: none; a mesh with body \"none\", its feet at its origin and "
+         "its front its +z): it stands where the player does, facing where it looks, while the camera is "
+         "back far enough to see it, and is out of sight otherwise (its clips are its own: set_animation). "
+         "Set before or while playing and kept through play stopped and begun; not saved (a game sets it, "
+         "by a key or a script). View state, not undoable. Returns get_player's report (`view`, "
+         "`view_distance`, `figure`, and while playing `eye`, `camera` and `view_back`: metres the camera is "
+         "behind the eyes now).",
+         Json{{"type", "object"},
+              {"additionalProperties", false},
+              {"properties",
+               {{"view", {{"type", "string"}, {"enum", {"first", "third", "toggle"}}}},
+                {"distance", {{"type", "number"}, {"minimum", 1}, {"maximum", 100}}},
+                {"figure", {{"type", "integer"}, {"minimum", 0}, {"maximum", 9007199254740991.0}}}}}},
+         false,
+         [&state](const Json& args, CommandContext&) {
+             if (state.play == nullptr) return CommandResult::failure("play is not available here");
+             PlayState& play = *state.play;
+             if (args.contains("figure")) {
+                 const world::EntityId id = args["figure"].get<world::EntityId>();
+                 if (id != 0) {
+                     const world::Entity* e = state.scene.find(id);
+                     if (e == nullptr) return CommandResult::failure("no entity " + std::to_string(id));
+                     if (e->shape == world::Shape::decal || e->shape == world::Shape::cloth) {
+                         return CommandResult::failure("a decal or cloth cannot be the player's figure");
+                     }
+                     if (e->body != world::BodyKind::none) {
+                         return CommandResult::failure("entity " + std::to_string(id) +
+                                                       " has a body (set body \"none\" first: it would stand in the player's way)");
+                     }
+                     if (state.walkers != nullptr && state.walkers->find(id) != nullptr) {
+                         return CommandResult::failure("entity " + std::to_string(id) + " walks (stop_walker first)");
+                     }
+                 }
+                 play.set_figure(id);
+             }
+             if (args.contains("distance")) play.set_view_distance(args["distance"].get<float>());
+             if (args.contains("view")) {
+                 const std::string view = args["view"].get<std::string>();
+                 const bool third = view == "toggle" ? play.view() != PlayState::View::third : view == "third";
+                 play.set_view(third ? PlayState::View::third : PlayState::View::first);
+             }
              return CommandResult::success(player_json(state));
          }});
 

@@ -1254,6 +1254,7 @@ int run(const Options& options) {
         walkers.after_step(); // drawn where they walked
         ragdolls.after_step(); // posed by their bones (handed to the animation below)
         if (playing) play.after_step(state.camera, game_delta); // the camera at its eyes
+        play.place_figure(state.scene, walkers); // the player's body, where it stands (third person)
         mark(editor::FramePhase::physics);
         animation.set_view(editor::to_view(state.camera), window->pixel_height()); // animation LOD by screen size
         // Matched characters walk as their walkers are steered (the rest stand).

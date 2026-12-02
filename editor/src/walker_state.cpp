@@ -306,6 +306,7 @@ std::string WalkerState::start(const world::Scene& scene, world::EntityId id, co
     if (e->body != world::BodyKind::none) {
         return "entity " + std::to_string(id) + " has a body (set body \"none\" first: it walks as a character)";
     }
+    (void)let_go(id); // (held till now: it walks)
     if (!(std::fabs(to.x) <= nav::k_max_nav_coordinate) || !(std::fabs(to.z) <= nav::k_max_nav_coordinate) ||
         !std::isfinite(to.y)) {
         return "not a place";
@@ -411,6 +412,7 @@ void WalkerState::clear() {
     ids.reserve(m_walkers.size());
     for (const auto& [id, w] : m_walkers) ids.push_back(id);
     for (const world::EntityId id : ids) drop(id);
+    while (!m_held.empty()) (void)let_go(m_held.back());
 }
 
 const WalkerState::Walker* WalkerState::find(world::EntityId id) const {
@@ -419,7 +421,7 @@ const WalkerState::Walker* WalkerState::find(world::EntityId id) const {
 }
 
 void WalkerState::before_step(const world::Scene& scene, double seconds) {
-    if (m_walkers.empty()) return;
+    if (m_walkers.empty() && m_held.empty()) return;
     if (!m_physics.simulating() || scene.identity() != m_scene || m_physics.runs() != m_run) {
         clear();
         m_scene = scene.identity();
@@ -743,22 +745,54 @@ void WalkerState::after_step() {
         world::Transform t;
         t.position = at + DVec3{0.0, w.lift * static_cast<double>(w.size), 0.0};
         t.rotation = normalize(quat_from_axis_angle({0.0f, 1.0f, 0.0f}, w.yaw) * w.rotation);
-        const auto old = m_poses.find(id);
         t.scale = w.scale;
-        if (old != m_poses.end() && old->second.position == t.position && old->second.scale == t.scale &&
-            old->second.rotation.x == t.rotation.x &&
-            old->second.rotation.y == t.rotation.y && old->second.rotation.z == t.rotation.z &&
-            old->second.rotation.w == t.rotation.w) {
-            continue;
-        }
-        const bool first = old == m_poses.end();
-        m_poses[id] = t;
-        if (first) {
-            m_redraw.push_back(id); // its cell built again: drawn as moving from now
-        } else {
-            m_moved.push_back(id);
-        }
+        pose(id, t);
     }
+}
+
+void WalkerState::pose(world::EntityId id, const world::Transform& t) {
+    const auto old = m_poses.find(id);
+    if (old != m_poses.end() && old->second.position == t.position && old->second.scale == t.scale &&
+        old->second.rotation.x == t.rotation.x &&
+        old->second.rotation.y == t.rotation.y && old->second.rotation.z == t.rotation.z &&
+        old->second.rotation.w == t.rotation.w) {
+        return;
+    }
+    const bool first = old == m_poses.end();
+    m_poses[id] = t;
+    if (first) {
+        m_redraw.push_back(id); // its cell built again: drawn as moving from now
+    } else {
+        m_moved.push_back(id);
+    }
+}
+
+bool WalkerState::hold(const world::Scene& scene, world::EntityId id, const DVec3& feet, float yaw) {
+    const world::Entity* e = scene.find(id);
+    if (e == nullptr || m_walkers.contains(id) || !std::isfinite(yaw)) return false;
+    if (scene.identity() != m_scene || m_physics.runs() != m_run) {
+        clear();
+        m_scene = scene.identity();
+        m_run = m_physics.runs();
+    }
+    if (!holds(id)) m_held.push_back(id);
+    // Facing as placed, its turn about y taken out and `yaw` put in (as a walker's).
+    const Vec3 f = rotate(e->transform.rotation, Vec3{0.0f, 0.0f, 1.0f});
+    const Quat upright = normalize(quat_from_axis_angle({0.0f, 1.0f, 0.0f}, -std::atan2(f.x, f.z)) * e->transform.rotation);
+    world::Transform t;
+    t.position = feet + DVec3{0.0, lift_of(*e), 0.0};
+    t.rotation = normalize(quat_from_axis_angle({0.0f, 1.0f, 0.0f}, yaw) * upright);
+    t.scale = e->transform.scale;
+    pose(id, t);
+    return true;
+}
+
+bool WalkerState::let_go(world::EntityId id) {
+    const auto it = std::find(m_held.begin(), m_held.end(), id);
+    if (it == m_held.end()) return false;
+    m_held.erase(it);
+    if (!m_walkers.contains(id) && m_poses.erase(id) != 0) m_redraw.push_back(id);
+    return true;
 }
 
 std::vector<world::EntityId> WalkerState::take_moved() {

@@ -42,6 +42,7 @@
 
 #include "giant/nav/follow.h"
 
+#include <algorithm>
 #include <functional>
 #include <optional>
 #include <string>
@@ -183,6 +184,17 @@ public:
     // After it steps: where each is drawn (between the last two steps).
     void after_step();
 
+    // An entity that does not walk, drawn where its owner says with the
+    // walkers' poses (the player's figure: PlayState::figure_pose): its feet
+    // at `feet` (its origin as far over them as a walker's), facing `yaw`
+    // (radians about +y, as a walker's), at the scene's scale. Call each
+    // frame it is to be drawn so; let_go() has it drawn where the scene has
+    // it again. False: no such entity, or it walks. Held ones are let go
+    // with the walkers (the simulation stopped, another scene).
+    bool hold(const world::Scene& scene, world::EntityId id, const DVec3& feet, float yaw);
+    bool let_go(world::EntityId id);
+    bool holds(world::EntityId id) const { return std::find(m_held.begin(), m_held.end(), id) != m_held.end(); }
+
     const std::unordered_map<world::EntityId, world::Transform>& poses() const { return m_poses; }
     // Moved since the last call (moved in place); posed or let go since
     // (their cells built again: drawn as moving, or not).
@@ -226,6 +238,9 @@ private:
     std::unordered_map<world::EntityId, world::Transform> m_poses;
     std::vector<world::EntityId> m_moved;
     std::vector<world::EntityId> m_redraw;
+    std::vector<world::EntityId> m_held; // posed by hold(), not walkers
+    // `id` drawn at `t` from now (as moving from its first pose).
+    void pose(world::EntityId id, const world::Transform& t);
     std::vector<nav::Neighbour> m_near; // scratch
     std::unordered_map<world::CellCoord, std::vector<world::EntityId>, world::CellCoordHash> m_grid; // scratch: by 2 m square
 };
