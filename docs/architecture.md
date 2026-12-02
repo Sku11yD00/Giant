@@ -2005,7 +2005,7 @@ the camera and simulating back as they were.
 ### Climbing and being carried (N4 part 9)
 
 A character told it may climb (`CharacterInput::climb`, on for the player)
-takes hold of what it walks into when a ray from its chest finds a surface
+takes hold of what it walks into when a ray from its chest (or, that finding nothing, from its head: an overhang stops it head first; up is then along the surface, out and up round a limb's underside) finds a surface
 too steep to walk, facing it, within a third of a metre, and not a dynamic
 body (a crate is pushed, not climbed). On the wall its step is its own,
 before the walking step: its input turns into the wall's frame (into the
@@ -3491,8 +3491,7 @@ not in or not read yet is tried again four times a second for 20 s by
 the clock, and a save made meanwhile keeps it), and the player rides the
 palm again once it is made (until then they fall from where they were).
 Left open: the palm is one slab (no fingers closing round who it holds,
-no thumb, and the rest of the arm has no body: limbs get bodies with
-climbing on her); it trails the drawn hand by a step while she walks; a
+no thumb; the rest of her arm is bodies of its own, see Limbs below); it trails the drawn hand by a step while she walks; a
 hand laid where a wall or a slope is goes through it (only its goal's
 height is given, nothing is felt on the way); she does not walk nearer
 by herself when asked to reach too far (the error says how far she
@@ -3504,10 +3503,86 @@ may meet it); only the player is picked up (not
 people, bodies or ragdolls), one hand each; a rig without index and
 little finger joints gets a level slab where its wrist is; kneeling
 (lower and steadier than a deep bow) wants clips.
-Left for later pieces: a striding giant has no body (nothing is pushed by
-her, the player and the camera are not kept out of her: her limbs get
-bodies with climbing on her), and one growing while she only stands (no
-walker) has none of her size either; a giant between a person's width and
+Limbs (part 10; `LimbState`, editor/src/limb_state.h; `set_limbs`,
+`get_limbs`): while simulating, every visible skinned entity with no body
+of its own (`body` none: a walker's, a follower's, the people's) whose
+thickest bone capsule is `from_radius` metres or more as drawn (0.5: from
+about three times a person's size) has a kinematic capsule for each of its
+bone capsules (the ones fitted at import, which bullets meet on a
+character) at least `least_radius` thick (0.1 m), sent each frame, after
+the animation, to where the pose has the bone (`move_kinematic`: one speed
+over the frame's steps, so what stands on it is carried evenly). Their ends
+are drawn out to the joint the bone turns about and to the next bone's
+joint, where the fitted ends stop within a radius and a half of them: a
+fitted capsule stops a radius short of each, which left a groove at every
+knee and ankle and an overhang above it. With that the player is kept out
+of her, climbs her from the ankle up (the characters' climbing takes hold
+of any body that is not dynamic and follows one that moves; it now also
+takes hold of what stops it head first, the underside of a limb), stands
+on her arm or shoulder and is carried as she walks, and stays on as she
+grows; things that can move are pushed by her feet. Each body is named as
+hers to the physics state (`PhysicsState::set_stand_in`): the `raycast`
+command, the player's `standing_on` and `wall`, and bullets say her entity,
+and flesh; what listens and what looks lets her limbs through (her voice
+and her footfalls start inside them, and one grown looks out from among
+its own). A body is turned on from how it lay by the least turn that lays
+it along its bone (a shin hanging straight down is not spun about itself,
+which threw a climber aside), and one sent twice its radius (4 m at
+least) and three times what it moved the frame before further (she was put
+elsewhere, her pose snapped) is put there at once, standing, not swept
+through what lies between (`set_transform` takes back a move it was sent
+on and had not begun). A body's shape cannot change, so one is made again,
+where the old one is and then sent on like any other, when she has
+grown or shrunk by a twentieth of the size it was made at, at most 24 a
+frame, 16 of them made again (the rest keep following as they are a frame
+longer: no hitch as she grows, and a third of the frame's makes are kept
+for bodies she has none of yet), and `most` in all (512, at most
+1024), the giants nearest the player (the camera when nobody plays) first
+(`left_out` counts what got none); one further from there than `within`
+metres (150) and 20 of her thickest radii has none (`too_far`: nobody is
+there to meet them, and a far giant is posed only a few times a second).
+While a giant's palm is solid that hand and its fingers get none (the palm
+stands for them), and no forearm's end is drawn out to a hand's joint; a
+ragdoll's bones have their own. Only an entity whose `body` is none gets
+them (walkers and followers need that anyway): a mesh entity left at the
+default `fixed` has no body at all and gets no limbs. Cost: nothing on the
+GPU. With no giant the update returns at once until who is skinned, a held
+pose, a size or a setting changes (`AnimationState::followed`, not every
+pose: a town of people playing clips is walked once, a few lookups each,
+the file's thickest capsule kept by file). A giant's bodies are a few dozen kinematic
+capsules sent a frame (a hash lookup each in `move_kinematic`), awake
+every step while she moves: each is tested in the physics' broad phase
+against what lies in its box, which for a thigh 40 m long over a dense
+town is many fixed bodies turned away one by one. That part is not
+measured (no such town in a test yet; a layer of their own that is not
+tested against fixed bodies is the answer if it shows). Nothing while not
+simulating. Nothing view-dependent (a headset changes nothing). View
+state: not saved (they follow from the scene, the poses and the sizes).
+Left open: the bodies are capsules, not her skin (a hand's width off at
+her waist, round where she is flat), and trail the drawn pose by a step;
+a giant with a body of its own (`fixed`, `dynamic`) keeps that and gets no
+limbs; a limb swung fast through the player pushes them out by the
+physics' own recovery (no blow, no damage); the camera is not kept out of
+her; nothing grips: the player holds on only by climbing input, and slides
+off a shoulder that tips; walkers and people are not bodies, so her limbs
+pass through them (footfalls are what her steps do); her limbs pass
+through buildings, trees and the ground (kinematic bodies meet no fixed
+ones), so one riding her is scraped off or pressed into what she walks
+through, and the player or a crate caught between her foot and the ground
+is pressed into it (a kinematic body cannot be stopped); a limb made, or
+made again a twentieth bigger, where the player stands pushes them out by
+the physics' recovery; a limb's tip moving faster than the characters' cap
+(100 m/s: a fast clip on a hundred-metre giant) leaves a climber behind;
+two giants' limbs pass through each other; she is partly solid for the few
+frames her bodies take to be made; a bone a clip stretches keeps the
+length it was made at; sight and sound are not stopped by any giant's
+limbs, hers or another's; bodies are made one by one, not in one batch,
+and made again rather than reshaped; a body does not turn about its own
+bone (a shin's twist, a head's or a chest's turn as she turns on the spot:
+who stands on her head is not turned with her); a giant swung by the wind
+(`swing`) has her limbs where she would hang still.
+Left for later pieces: one growing while she only stands (no
+walker) has no walker of her size; a giant between a person's width and
 striding paths by a person's map (she can be sent where she does not fit,
 and fails as stuck); striding takes no account of water, of slopes too
 steep, of bodies that move or of walkers that are characters, walks

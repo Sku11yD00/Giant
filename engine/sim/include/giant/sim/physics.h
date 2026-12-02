@@ -398,7 +398,8 @@ public:
     // A kinematic body reaches this place by the end of the next step()
     // that runs a fixed step (at one speed over all that call's steps),
     // pushing what is in the way, and stands there (until sent again).
-    // Sent twice before then, it goes where it was last sent.
+    // Sent twice before then, it goes where it was last sent; put
+    // somewhere with set_transform meanwhile, it stays there.
     void move_kinematic(BodyId id, const DVec3& position, const Quat& rotation);
 
     // Moves time on by `seconds` (see the top of this file); returns the

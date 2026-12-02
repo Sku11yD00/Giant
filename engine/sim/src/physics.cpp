@@ -546,6 +546,7 @@ struct PhysicsWorld::Impl {
         Quat rotation;
     };
     std::vector<KinematicMove> kinematic_moves;
+    std::unordered_map<u32, u32> kinematic_sent; // a body's place in kinematic_moves (hundreds are sent a frame: a giant's limbs)
     std::vector<JPH::BodyID> kinematic_arrived;
     void wake(const Ragdoll& r) {
         system.GetBodyInterface().ActivateBodies(r.jolt_ids.data(), static_cast<int>(r.jolt_ids.size()));
@@ -1188,7 +1189,12 @@ struct PhysicsWorld::Impl {
             // (A jump asked for is a jump, not a push off a wall just met.)
             if (!c.input.climb || c.climb_wait > 0.0f || c.jump_wait > 0.0f || want.LengthSq() < 0.25f) return false;
             const JPH::Vec3 dir = want.Normalized();
-            const std::optional<Hit> wall = look(chest, dir, r + 0.35f);
+            // (Or its head, where what it walks into leans out over it and stops it there first:
+            // the underside of a giant's limb. It holds on by its chest all the same, below, which
+            // reaches a quarter metre further: an overhang whose face at chest height is further
+            // back than that is taken and let go at once, as before.)
+            std::optional<Hit> wall = look(chest, dir, r + 0.35f);
+            if (!wall) wall = look(feet + up * std::max(h - r, 0.5f * h), dir, r + 0.35f);
             if (!wall || wall->dynamic) return false; // (a crate walked into is pushed)
             JPH::Vec3 flat(wall->normal.x, 0.0f, wall->normal.z);
             if (std::fabs(wall->normal.y) >= steep || flat.LengthSq() < 1e-4f) return false;
@@ -1255,7 +1261,13 @@ struct PhysicsWorld::Impl {
         // Kept just off the wall, moving with it.
         const float gap = wall->distance - r;
         const JPH::Vec3 hold = -n * std::clamp((gap - 0.05f) * 10.0f, -1.0f, 3.0f);
-        JPH::Vec3 out = up * climb + across * side + hold + surface_velocity(wall->body, to_jolt(wall->point));
+        // Up along the surface where it leans (out and up under an overhang, in and up on a steep
+        // slope: straight up would press it into the one and lift it off the other).
+        JPH::Vec3 rise = up;
+        const JPH::Vec3 facing = to_jolt(wall->normal);
+        const JPH::Vec3 along = up - facing * up.Dot(facing);
+        if (along.LengthSq() > 0.09f) rise = along.Normalized();
+        JPH::Vec3 out = rise * climb + across * side + hold + surface_velocity(wall->body, to_jolt(wall->point));
         const float fast = out.Length();
         if (!(fast <= k_max_character_speed)) out = fast > 0.0f ? out * (k_max_character_speed / fast) : JPH::Vec3::sZero();
         cv.SetLinearVelocity(out);
@@ -1907,6 +1919,11 @@ u64 PhysicsWorld::user(BodyId id) const {
 void PhysicsWorld::set_transform(BodyId id, const DVec3& position, const Quat& rotation) {
     if (!contains(id) || !finite(position) || !finite(rotation) || m_impl->is_character_body(from_id(id))) return;
     if (m_impl->ragdoll_bones.contains(id)) return; // (a bone alone would tear its joints: move_ragdoll)
+    // (Put here now: a move it was sent on and has not begun is off.)
+    if (const auto sent = m_impl->kinematic_sent.find(id); sent != m_impl->kinematic_sent.end()) {
+        m_impl->kinematic_moves[sent->second].body = JPH::BodyID();
+        m_impl->kinematic_sent.erase(sent);
+    }
     m_impl->wake_around(from_id(id)); // a fixed body: what rested on it where it was
     m_impl->bodies_interface().SetPositionAndRotation(from_id(id), to_jolt(position), to_jolt(rotation),
                                                       JPH::EActivation::Activate);
@@ -1931,12 +1948,11 @@ void PhysicsWorld::move_kinematic(BodyId id, const DVec3& position, const Quat& 
     if (m_impl->bodies_interface().GetMotionType(from_id(id)) != JPH::EMotionType::Kinematic) return;
     // (Moved by step(), at one speed over all the steps of its call: see there.)
     const Impl::KinematicMove move{from_id(id), position, rotation};
-    const auto sent = std::find_if(m_impl->kinematic_moves.begin(), m_impl->kinematic_moves.end(),
-                                   [&](const Impl::KinematicMove& m) { return m.body == move.body; });
-    if (sent != m_impl->kinematic_moves.end()) {
-        *sent = move;
-    } else {
+    const auto [sent, first] = m_impl->kinematic_sent.try_emplace(id, static_cast<u32>(m_impl->kinematic_moves.size()));
+    if (first) {
         m_impl->kinematic_moves.push_back(move);
+    } else {
+        m_impl->kinematic_moves[sent->second] = move;
     }
 }
 
@@ -1966,17 +1982,17 @@ u32 PhysicsWorld::step(double seconds) {
             return bodies.IsAdded(body) && bodies.GetMotionType(body) == JPH::EMotionType::Kinematic;
         };
         for (const JPH::BodyID arrived : m_impl->kinematic_arrived) {
-            const bool again = std::any_of(m_impl->kinematic_moves.begin(), m_impl->kinematic_moves.end(),
-                                           [&](const Impl::KinematicMove& m) { return m.body == arrived; });
+            const bool again = m_impl->kinematic_sent.contains(to_id(arrived));
             if (!again && kinematic(arrived)) bodies.SetLinearAndAngularVelocity(arrived, JPH::Vec3::sZero(), JPH::Vec3::sZero());
         }
         m_impl->kinematic_arrived.clear();
         for (const Impl::KinematicMove& m : m_impl->kinematic_moves) {
-            if (!kinematic(m.body)) continue;
+            if (m.body.IsInvalid() || !kinematic(m.body)) continue;
             bodies.MoveKinematic(m.body, to_jolt(m.position), to_jolt(m.rotation), static_cast<float>(steps * k_step_seconds));
             m_impl->kinematic_arrived.push_back(m.body);
         }
         m_impl->kinematic_moves.clear();
+        m_impl->kinematic_sent.clear();
     }
     u32 run = 0;
     while (m_impl->carried >= k_step_seconds) {

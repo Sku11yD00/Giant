@@ -499,6 +499,34 @@ GIANT_TEST("character: carried by a moving body (a hand), released falls; the bo
     GIANT_CHECK(s.on_ground && std::fabs(s.position.y) < 0.05);
 }
 
+GIANT_TEST("character: takes hold of what leans out over it and stops it head first") {
+    JobSystem jobs(2);
+    PhysicsWorld physics(jobs);
+    physics.add(ground());
+    // A ball 7 m across, its middle 3 m up: its underside leans out over one who walks at it, who is
+    // stopped head first 0.69 m short of it at chest height (further than the chest's 0.65 m to take hold).
+    BodyDesc ball;
+    ball.parts.push_back({SphereShape{3.5f}, {}, {}});
+    ball.position = {0.0, 3.0, 0.0};
+    physics.add(ball);
+    CharacterDesc desc;
+    desc.position = {0.0, 0.0, -8.0};
+    const CharacterId climber = physics.add_character(desc);
+    run(physics, 0.3);
+    CharacterInput in;
+    in.velocity = {0.0f, 0.0f, 2.0f};
+    in.climb = true;
+    physics.set_character_input(climber, in);
+    // (Up and out round its underside: at some time it is climbing a metre and more up.)
+    bool climbed = false;
+    for (int i = 0; i < 300 && !climbed; ++i) {
+        physics.step(1.0 / 60.0);
+        const CharacterState s = state(physics, climber);
+        climbed = s.climbing && s.position.y > 1.0;
+    }
+    GIANT_CHECK(climbed);
+}
+
 GIANT_TEST("character: a kinematic body sent somewhere is there after the frame's steps and stands, however many they are") {
     JobSystem jobs(2);
     PhysicsWorld physics(jobs);
@@ -530,6 +558,13 @@ GIANT_TEST("character: a kinematic body sent somewhere is there after the frame'
         physics.step(2.0 / 60.0);
     }
     GIANT_CHECK(std::fabs(physics.character_state(rider)->position.x - 21.5) < 0.1);
+    // Sent, then put elsewhere before any step ran: it is where it was put, standing.
+    physics.move_kinematic(raft, {40.0, 0.25, 0.0}, {});
+    GIANT_CHECK(physics.step(0.001) == 0);
+    physics.set_transform(raft, {60.0, 0.25, 0.0}, {});
+    physics.set_velocity(raft, {}, {});
+    physics.step(1.0 / 60.0);
+    GIANT_CHECK(std::fabs(physics.state(raft)->position.x - 60.0) < 1e-3 && length(physics.state(raft)->linear_velocity) < 1e-3f);
     // Sent twice before a step, and removed before one: nothing goes wrong.
     physics.move_kinematic(hand, {0.0, 5.0, 0.0}, {});
     physics.move_kinematic(hand, {1.0, 5.0, 0.0}, {});

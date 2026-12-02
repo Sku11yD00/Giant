@@ -271,8 +271,10 @@ void AnimationState::follow(const world::Scene& scene, const MeshLibrary& meshes
     // Every entity drawing a skinned file, animated or not (its hit shapes).
     if (e != nullptr && skinned_mesh(*e, meshes) != nullptr) {
         m_skinned[id] = ++m_serial;
+        ++m_followed;
     } else if (m_skinned.erase(id) != 0) {
         ++m_serial;
+        ++m_followed;
     }
     if (const auto r = m_refused.find(id); r != m_refused.end()) {
         const MeshLibrary::Mesh* mesh = e != nullptr ? skinned_mesh(*e, meshes) : nullptr;
@@ -570,6 +572,7 @@ std::string AnimationState::hold_pose(const world::Scene& scene, const MeshLibra
     a->rise_left = 0.0f;
     a->given = a->model;
     a->pose_serial = ++m_serial; // (what follows poses sees it held)
+    ++m_followed;
     return {};
 }
 
@@ -619,6 +622,7 @@ void AnimationState::release_pose(const world::Scene& scene, const MeshLibrary& 
     it->second->drawn_at.reset();
     it->second->dirty = true;
     it->second->pose_serial = ++m_serial;
+    ++m_followed;
     // Nothing of its own to play: its place goes (a new scene or meshes: the next update sees to all).
     if (scene.identity() == m_scene && meshes.version() == m_meshes_version) follow(scene, meshes, id, false);
 }

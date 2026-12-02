@@ -1677,8 +1677,10 @@ void connect_senses(EditorState& state) {
         const Vec3 dir{static_cast<float>(unit.x), static_cast<float>(unit.y), static_cast<float>(unit.z)};
         if (state.physics != nullptr) {
             const sim::PhysicsWorld& w = state.physics->world();
+            // (Nor a giant's limbs: one grown looks out from among its own.)
+            const PhysicsState* physics = state.physics;
             sim::PhysicsWorld::RayFilter filter;
-            filter.accept = [&w](sim::BodyId id, u64) { return !w.is_character_body(id); };
+            filter.accept = [&w, physics](sim::BodyId id, u64) { return !w.is_character_body(id) && physics->stand_in(id) == 0; };
             if (w.raycast(from, dir, reach, filter)) return true;
         }
         return march_terrain(state.scene.terrain, from, dir, reach).has_value();
