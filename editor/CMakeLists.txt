@@ -166,6 +166,8 @@ if(GIANT_BUILD_TESTS)
     add_test(NAME living_gate_checks COMMAND Python3::Interpreter ${PROJECT_SOURCE_DIR}/tools/test_living_gate.py)
     # The game gate's own arithmetic: its checks of the package and of a loading (no editor).
     add_test(NAME game_gate_checks COMMAND Python3::Interpreter ${PROJECT_SOURCE_DIR}/tools/test_game_gate.py)
+    # The sample sandbox's own plan: the town, the keys and the screen (no editor).
+    add_test(NAME sandbox_checks COMMAND Python3::Interpreter ${PROJECT_SOURCE_DIR}/tools/test_sandbox.py)
     # The crowd gate's own arithmetic: the square's plan, its flight and its checks (no editor).
     add_test(NAME crowd_gate_checks COMMAND Python3::Interpreter ${PROJECT_SOURCE_DIR}/tools/test_crowd_gate.py)
     # The N2 gate's scene and flight, on the null device (the software
@@ -223,6 +225,11 @@ if(GIANT_BUILD_TESTS)
         list(APPEND game_gate_env "SDL_AUDIO_DRIVER=dummy")
       endif()
       set_tests_properties(editor_game_gate PROPERTIES TIMEOUT 2400 ENVIRONMENT "${game_gate_env}")
+      # The sample sandbox (sandbox part 3): its town built, played, and every key pressed.
+      add_test(NAME editor_sandbox
+        COMMAND Python3::Interpreter ${PROJECT_SOURCE_DIR}/tools/sandbox.py
+                $<TARGET_FILE:giant_editor> --check --hidden --backend null)
+      set_tests_properties(editor_sandbox PROPERTIES TIMEOUT 1800 ENVIRONMENT "${game_gate_env}")
     endif()
   else()
     message(WARNING "Python 3 not found: the editor_mcp test is skipped")
