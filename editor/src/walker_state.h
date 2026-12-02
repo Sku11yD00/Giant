@@ -189,7 +189,8 @@ public:
     // at `feet` (its origin as far over them as a walker's), facing `yaw`
     // (radians about +y, as a walker's), at the scene's scale. Call each
     // frame it is to be drawn so; let_go() has it drawn where the scene has
-    // it again. False: no such entity, or it walks. Held ones are let go
+    // it again. False: no such entity, it walks, it has a body, or it is a
+    // decal or cloth (as for walking). Held ones are let go
     // with the walkers (the simulation stopped, another scene).
     bool hold(const world::Scene& scene, world::EntityId id, const DVec3& feet, float yaw);
     bool let_go(world::EntityId id);

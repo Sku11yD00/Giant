@@ -770,6 +770,7 @@ void WalkerState::pose(world::EntityId id, const world::Transform& t) {
 bool WalkerState::hold(const world::Scene& scene, world::EntityId id, const DVec3& feet, float yaw) {
     const world::Entity* e = scene.find(id);
     if (e == nullptr || m_walkers.contains(id) || !std::isfinite(yaw)) return false;
+    if (e->body != world::BodyKind::none || e->shape == world::Shape::decal || e->shape == world::Shape::cloth) return false;
     if (scene.identity() != m_scene || m_physics.runs() != m_run) {
         clear();
         m_scene = scene.identity();
@@ -780,7 +781,8 @@ bool WalkerState::hold(const world::Scene& scene, world::EntityId id, const DVec
     const Vec3 f = rotate(e->transform.rotation, Vec3{0.0f, 0.0f, 1.0f});
     const Quat upright = normalize(quat_from_axis_angle({0.0f, 1.0f, 0.0f}, -std::atan2(f.x, f.z)) * e->transform.rotation);
     world::Transform t;
-    t.position = feet + DVec3{0.0, lift_of(*e), 0.0};
+    const float size = size_of ? size_number(size_of(id)) : 1.0f; // (grown: its middle as far up as it now is)
+    t.position = feet + DVec3{0.0, lift_of(*e) * static_cast<double>(size), 0.0};
     t.rotation = normalize(quat_from_axis_angle({0.0f, 1.0f, 0.0f}, yaw) * upright);
     t.scale = e->transform.scale;
     pose(id, t);

@@ -798,7 +798,7 @@ int run(const Options& options) {
         // and who sees the player (at the camera: its eyes while playing).
         // (A screenshot's frame does not look or listen again.)
         if (play.playing()) {
-            senses.player = state.camera.position;
+            senses.player = play.eyes(); // (not a third-person camera behind it)
         } else {
             senses.player.reset();
         }
@@ -1255,6 +1255,10 @@ int run(const Options& options) {
         ragdolls.after_step(); // posed by their bones (handed to the animation below)
         if (playing) play.after_step(state.camera, game_delta); // the camera at its eyes
         play.place_figure(state.scene, walkers); // the player's body, where it stands (third person)
+        // (And walking as the player does, if its clips are matched.)
+        if (const auto body = play.figure_pose(); body && (body->velocity.x != 0.0f || body->velocity.z != 0.0f)) {
+            animation.set_goal(body->entity, editor::AnimationState::goal_of(body->velocity, body->yaw));
+        }
         mark(editor::FramePhase::physics);
         animation.set_view(editor::to_view(state.camera), window->pixel_height()); // animation LOD by screen size
         // Matched characters walk as their walkers are steered (the rest stand).

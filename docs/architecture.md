@@ -7177,34 +7177,49 @@ and load, settings), which also route the real mouse and keys to screens.
   through its eyes or from behind them (`PlayState::View`,
   `set_player_view`: `first`, `third`, `toggle`). Nothing but where the
   camera stands differs: the player walks and looks by the same yaw and
-  pitch, and `PlayState::eye()` is the eyes whichever it is. In third
-  the camera stands `view_distance` metres (4; 1 to 100) back from the
-  eyes along where they look, so looking down raises it and turning
-  swings it round. One ray a frame from the eyes back along that line,
-  against the fixed world only (ground, walls: what moves, a giant's
-  hand say, would throw the camera about), keeps it `k_view_clear` (0.3
-  m) short of what is in the way: at once when something comes in the
-  way, gliding (`k_view_ease`) otherwise, as it glides between the two
-  views. In first person nothing of this runs (no ray). The player's
-  body is an entity the game names (`figure`: body "none"): each frame
+  pitch, and `PlayState::eyes()` is the eyes whichever it is (what the
+  people see, what a save and `set_player_start` take for where the
+  player is). In third the camera stands `view_distance` metres (4; 1
+  to 1000, `zoom` multiplies it) back from the eyes along where they
+  look and `k_view_rise` (0.5 m) up, so the body is under the middle of
+  the picture and looking down raises the camera; it is never lower
+  than `k_view_floor` (0.5 m) over the feet, so looking up brings it
+  down behind the player and not into the ground. One ray a frame from
+  the eyes to where it would stand, against the fixed world only
+  (ground, walls), and a second while something carries the player,
+  against that entity's bodies only (in a giant's hand or on her
+  shoulder the camera is not inside her), keep it `k_view_clear` (0.3 m)
+  short of what is in the way and that far off its surface: at once
+  when something comes in the way, gliding (`k_view_ease`) otherwise,
+  as it glides between the two views. Nothing else that moves stops it
+  (it would throw the camera about). In first person nothing of this
+  runs (no ray). The player's body is an entity the game names
+  (`figure`: body "none", of the scene it was named in): each frame
   `PlayState::place_figure` has the walkers draw it at the player's feet
   facing where it looks (`WalkerState::hold`: a pose among the walkers'
   own, so it is drawn, lit, shadowed and its hair placed as a walker's
-  is, moved in place, the scene's own place for it untouched), while the
-  camera is 0.6 m or more back; nearer (first person: its head would be
-  round the camera) it is held 10 km under the feet, out of sight, and
-  it is let go when it is no longer the figure or play stops. The view
+  is, moved in place, the scene's own place for it untouched), from the
+  camera being 0.6 m back until it is nearer than 0.4 m; nearer (first
+  person: its head would be round the camera) it is left 10 km under
+  where the player then stood, out of sight and not moved again, and it
+  is let go when it is no longer the figure or play stops. One whose
+  clips are matched walks and runs as the player does (main gives the
+  animation `figure_pose().velocity` as a walker's is given). The view
   is the game's, kept through play stopped and begun, not saved: a key
-  sets it (`bind_key` with `set_player_view`). Cost: first person, two
-  compares a frame; third, one ray and one pose. Nothing in it depends on
-  there being one flat view (a headset would not use it). Left open: the
-  figure's clips follow nothing (it does not walk or run by itself), no
-  shoulder offset or zoom by the wheel, the camera is not kept out of
-  what moves (it can be inside a giant standing behind the player),
-  people and sound still take the camera for the player (4 m off in
-  third), a figure with simulated hair or cloth is moved 10 km in a
-  frame as the view changes, and the player casts no shadow in first
-  person.
+  sets it (`bind_key` with `set_player_view`). Cost: first person, a
+  compare a frame (with a figure, one pose that does not change); third,
+  one ray (two while carried) and one pose. Nothing in it depends on
+  there being one flat view (a headset would not use it). Left open: no
+  shoulder offset; something thin and fixed crossing the line (a lamp
+  post) brings the camera in at once; the camera is not kept out of
+  what moves and does not carry the player (a giant standing behind);
+  sound still takes the camera for the listener; the figure is of its
+  scene cell (in a streamed world it goes when its cell does: keep it by
+  the start) and is not saved, so a game names it again by a key or a
+  script; a figure with simulated hair or cloth is moved 10 km in a
+  frame as the view changes; the player casts no shadow in first person
+  (that needs an instance drawn in shadows only); and at the player's 4
+  and 8 m/s a figure's feet may slide if its clips walk slower.
 - **Keys that run commands (sandbox part 1).** A scene or world may bind
   keys to commands (`world::KeyBind`, `Scene::key_binds`: a key by name,
   a command by name and its arguments as the text of a JSON object; by

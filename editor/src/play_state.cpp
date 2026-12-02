@@ -319,44 +319,84 @@ void PlayState::after_step(EditorCamera& camera, double seconds) {
     camera.pitch_degrees = m_pitch;
     m_eye_at = camera.position;
     m_feet_at = {at.x, m_eye - static_cast<double>(m_settings.eye_height), at.z};
-    // Third person: back from the eyes along where it looks.
-    float want = m_view == View::third ? m_view_distance : 0.0f;
+    m_speed_at = s->on_ground && s->carrier == sim::k_no_body && !s->climbing ? Vec3{s->velocity.x, 0.0f, s->velocity.z} : Vec3{};
+    // Third person: back from the eyes along where it looks, and a little up.
+    const float want = m_view == View::third ? m_view_distance : 0.0f;
     if (want <= 0.0f && m_view_back <= 0.0f) return; // (first person: nothing more)
     const Vec3 back = rotate(quat_from_euler({m_pitch, m_yaw, 0.0f}), {0.0f, 0.0f, 1.0f}); // (it looks down its -z)
-    // Not through the ground or a wall: only what is fixed stops it (what
-    // moves, a giant's hand say, would throw the camera about).
-    sim::PhysicsWorld::RayFilter filter;
-    filter.fixed_only = true;
+    // Where it would stand with nothing in the way, at the longer of the
+    // boom wanted and the boom it has: over the head's height (the body is
+    // not in the middle of what is looked at), and never under the knees
+    // (looking up, it comes down behind the player, not into the ground).
     const float reach = std::max(want, m_view_back);
-    float clear = reach;
-    if (const auto hit = m_physics.world().raycast(m_eye_at, back, static_cast<double>(reach + k_view_clear), filter)) {
-        clear = std::max(static_cast<float>(hit->distance) - k_view_clear, 0.0f);
+    DVec3 stand = to_world(back * reach, m_eye_at);
+    stand.y += static_cast<double>(k_view_rise);
+    stand.y = std::max(stand.y, m_feet_at.y + static_cast<double>(k_view_floor));
+    const DVec3 along = stand - m_eye_at;
+    const double span = length(along);
+    if (!(span > 1e-6)) return;
+    const Vec3 way{static_cast<float>(along.x / span), static_cast<float>(along.y / span), static_cast<float>(along.z / span)};
+    // Not through the ground or a wall: what is fixed stops it, and what
+    // carries the player (a giant's hand, her shoulder: the camera is not
+    // inside her). Nothing else that moves does (it would throw the camera about).
+    sim::PhysicsWorld::RayFilter fixed;
+    fixed.fixed_only = true;
+    std::optional<sim::RayHit> hit = m_physics.world().raycast(m_eye_at, way, span + static_cast<double>(k_view_clear), fixed);
+    if (s->carrier != sim::k_no_body) {
+        if (const world::EntityId carrier = m_physics.bodies().entity_of(s->carrier); carrier != 0) {
+            sim::PhysicsWorld::RayFilter hers;
+            hers.accept = [carrier](sim::BodyId, u64 user) { return user == carrier; };
+            const auto met = m_physics.world().raycast(m_eye_at, way, span + static_cast<double>(k_view_clear), hers);
+            if (met && (!hit || met->distance < hit->distance)) hit = met;
+        }
     }
-    want = std::min(want, clear);
+    // (As a share of the way to where it would stand, so what is wanted and what is clear compare.)
+    float clear = reach;
+    if (hit) clear = reach * static_cast<float>(std::clamp((hit->distance - static_cast<double>(k_view_clear)) / span, 0.0, 1.0));
+    const float to = std::min(want, clear);
     const double dt = std::isfinite(seconds) ? std::max(seconds, 0.0) : 0.0;
-    m_view_back += (want - m_view_back) * static_cast<float>(1.0 - std::exp(-static_cast<double>(k_view_ease) * dt));
-    if (std::fabs(want - m_view_back) < 0.005f) m_view_back = want;
+    m_view_back += (to - m_view_back) * static_cast<float>(1.0 - std::exp(-static_cast<double>(k_view_ease) * dt));
+    if (std::fabs(to - m_view_back) < 0.005f) m_view_back = to;
     m_view_back = std::min(m_view_back, clear); // (kept clear at once, glided otherwise)
-    camera.position = to_world(back * m_view_back, m_eye_at);
+    camera.position = m_eye_at + along * static_cast<double>(m_view_back / reach);
+    // Held off what stopped it, not only short of it along the line (else
+    // a boom that meets the ground at a shallow angle lies on it).
+    if (hit && clear > 0.0f) {
+        const float nearness = std::clamp((m_view_back - (clear - 0.5f)) / 0.5f, 0.0f, 1.0f);
+        camera.position = to_world(hit->normal * (k_view_clear * nearness), camera.position);
+    }
 }
 
 void PlayState::set_view_distance(float metres) {
     if (std::isfinite(metres)) m_view_distance = std::clamp(metres, k_min_view_distance, k_max_view_distance);
 }
 
+void PlayState::set_figure(world::EntityId entity, u64 scene_identity) {
+    m_figure = entity;
+    m_figure_scene = scene_identity;
+    m_figure_shown = false;
+}
+
 void PlayState::place_figure(const world::Scene& scene, WalkerState& walkers) {
-    const std::optional<FigurePose> p = figure_pose();
+    // (Another scene: its entity of that number is not the figure.)
+    if (m_figure != 0 && scene.identity() != m_figure_scene) m_figure = 0;
+    std::optional<FigurePose> p = figure_pose();
     if (m_figure_held != 0 && (!p || p->entity != m_figure_held)) {
         (void)walkers.let_go(m_figure_held);
         m_figure_held = 0;
+        m_figure_shown = false;
     }
     if (!p) return;
-    const DVec3 feet = p->shown ? p->feet : p->feet - DVec3{0.0, k_figure_away, 0.0};
-    if (walkers.hold(scene, p->entity, feet, p->yaw)) {
+    // Seen from k_figure_from back, and until the camera is nearer than k_figure_until (not on and off at the edge).
+    const bool shown = m_view_back >= (m_figure_shown ? k_figure_until : k_figure_from);
+    if (!shown && (m_figure_shown || m_figure_held == 0)) m_figure_away = p->feet - DVec3{0.0, k_figure_away, 0.0}; // (and left there)
+    m_figure_shown = shown;
+    if (walkers.hold(scene, p->entity, shown ? p->feet : m_figure_away, p->yaw)) {
         m_figure_held = p->entity;
     } else if (m_figure_held != 0) {
         (void)walkers.let_go(m_figure_held);
         m_figure_held = 0;
+        m_figure_shown = false;
     }
 }
 
@@ -366,7 +406,8 @@ std::optional<PlayState::FigurePose> PlayState::figure_pose() const {
     p.entity = m_figure;
     p.feet = m_feet_at;
     p.yaw = (m_yaw + 180.0f) * k_degrees_to_radians; // (yaw 0 looks down -z; a figure's front is its +z)
-    p.shown = m_view_back >= k_figure_from;
+    p.shown = m_figure_shown;
+    p.velocity = m_figure_shown ? m_speed_at : Vec3{};
     return p;
 }
 
