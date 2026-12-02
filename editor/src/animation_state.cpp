@@ -660,20 +660,26 @@ void AnimationState::advance(double seconds) {
             a->changed = true;
         }
         if (a->fresh) continue; // started this update: from its start
+        // (Its own time: one grown plays slower.)
+        double own = seconds;
+        if (tempo_of) {
+            const float tempo = tempo_of(id);
+            if (std::isfinite(tempo)) own *= static_cast<double>(std::clamp(tempo, 0.01f, 100.0f));
+        }
         if (a->held_pose) {
             // Its clip's time moves on underneath, but that changes nothing shown: no pose to work out.
-            if (!a->matching) a->player.advance(static_cast<float>(seconds), a->skinned->clips);
+            if (!a->matching) a->player.advance(static_cast<float>(own), a->skinned->clips);
             continue;
         }
         if (a->matching) {
-            a->match_seconds += seconds; // the matcher is moved on when it is posed
+            a->match_seconds += own; // the matcher is moved on when it is posed
             a->changed = true;
             continue;
         }
         const anim::ClipState main = a->player.main();
         const anim::ClipState other = a->player.other();
         const float weight = a->player.other_weight();
-        a->player.advance(static_cast<float>(seconds), a->skinned->clips);
+        a->player.advance(static_cast<float>(own), a->skinned->clips);
         const anim::ClipState& m = a->player.main();
         const anim::ClipState& o = a->player.other();
         if (m.clip != main.clip || m.time != main.time || o.clip != other.clip || o.time != other.time ||

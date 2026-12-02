@@ -621,3 +621,93 @@ GIANT_TEST("character: put back walking up a step with its measured speed, it wa
     physics.set_character_velocity(c, {1e20f, 0.0f, 0.0f});
     GIANT_CHECK(state(physics, c).velocity.x > 10.0f);
 }
+
+GIANT_TEST("character: made again at another size where it stands, moving as it was, pushed out of what it now reaches") {
+    JobSystem jobs(2);
+    PhysicsWorld physics(jobs);
+    physics.add(ground());
+    CharacterDesc desc;
+    desc.position = {0.0, 0.0, 0.0};
+    desc.user = 7;
+    const CharacterId c = physics.add_character(desc);
+    physics.set_character_input(c, {{2.0f, 0.0f, 0.0f}});
+    run(physics, 0.5);
+    const CharacterState before = state(physics, c);
+    GIANT_CHECK(before.on_ground && before.velocity.x > 1.5f);
+    const BodyId old_body = physics.character_body(c);
+    CharacterDesc big = desc;
+    big.height = 5.4f;
+    big.radius = 0.9f;
+    big.step_height = 1.2f;
+    big.position = {100.0, 50.0, 0.0}; // (left out)
+    big.user = 9;                      // (left out)
+    GIANT_CHECK(physics.reshape_character(c, big));
+    const CharacterState after = state(physics, c);
+    GIANT_CHECK(std::fabs(after.position.x - before.position.x) < 1e-6 && std::fabs(after.position.y - before.position.y) < 1e-6);
+    const CharacterDesc now = *physics.character_desc(c);
+    GIANT_CHECK(now.height == 5.4f && now.radius == 0.9f && now.step_height == 1.2f && now.user == 7);
+    GIANT_CHECK(physics.character_body(c) != old_body && !physics.is_character_body(old_body) &&
+                physics.is_character_body(physics.character_body(c)));
+    GIANT_CHECK(physics.user(physics.character_body(c)) == 7);
+    GIANT_CHECK(physics.characters() == 1);
+    // It walks on, on the ground.
+    run(physics, 0.5);
+    const CharacterState later = state(physics, c);
+    GIANT_CHECK(later.on_ground && later.position.x > after.position.x + 0.7 && std::fabs(later.position.y) < 0.05);
+    // A ray meets it at its new height.
+    const auto hit = physics.raycast({later.position.x - 5.0, 4.5, 0.0}, {1.0f, 0.0f, 0.0f}, 10.0);
+    GIANT_CHECK(hit && hit->user == 7);
+    // Not a description, or not a character: as it was.
+    CharacterDesc bad = big;
+    bad.step_height = 5.0f;
+    GIANT_CHECK(!physics.reshape_character(c, bad));
+    GIANT_CHECK(!physics.reshape_character(c + 100, big));
+    GIANT_CHECK(physics.character_desc(c)->height == 5.4f);
+}
+
+GIANT_TEST("character: one grown over another standing by it has them pushed apart") {
+    JobSystem jobs(2);
+    PhysicsWorld physics(jobs);
+    physics.add(ground());
+    CharacterDesc desc;
+    desc.position = {0.0, 0.0, 0.0};
+    const CharacterId grown = physics.add_character(desc);
+    desc.position = {1.0, 0.0, 0.0};
+    const CharacterId by = physics.add_character(desc);
+    run(physics, 0.3);
+    CharacterDesc big;
+    big.height = 5.4f;
+    big.radius = 1.2f;
+    big.step_height = 1.2f;
+    big.mass = 2000.0f;
+    GIANT_CHECK(physics.reshape_character(grown, big));
+    run(physics, 1.0);
+    const CharacterState a = state(physics, grown), b = state(physics, by);
+    GIANT_CHECK(b.position.x - a.position.x > 1.45); // their radii, a little under
+    GIANT_CHECK(b.position.x - a.position.x < 1.8);  // and no further: being pushed out is no speed of its own
+    GIANT_CHECK(a.on_ground && b.on_ground && std::fabs(a.position.y) < 0.05 && std::fabs(b.position.y) < 0.05);
+}
+
+GIANT_TEST("character: growing a little at a time beside a wall it is pushed off it, and does not slide on") {
+    JobSystem jobs(2);
+    PhysicsWorld physics(jobs);
+    physics.add(ground());
+    physics.add(box({2.0, 5.0, 0.0}, {0.5f, 5.0f, 10.0f})); // its face at x = 1.5
+    CharacterDesc desc;
+    desc.position = {1.0, 0.0, 0.0};
+    const CharacterId c = physics.add_character(desc);
+    run(physics, 0.3);
+    CharacterDesc now = desc;
+    for (int i = 0; i < 60; ++i) { // to 3.3 times its size over two seconds
+        now.radius *= 1.02f;
+        now.height *= 1.02f;
+        GIANT_CHECK(physics.reshape_character(c, now));
+        run(physics, 2.0 / 60.0);
+    }
+    run(physics, 1.0);
+    const CharacterState s = state(physics, c);
+    // Off the wall by its radius, and no more than a little further.
+    GIANT_CHECK(s.position.x < 1.5 - static_cast<double>(now.radius) + 0.05);
+    GIANT_CHECK(s.position.x > 1.5 - static_cast<double>(now.radius) - 0.3);
+    GIANT_CHECK(s.on_ground && std::fabs(s.velocity.x) < 0.05f);
+}

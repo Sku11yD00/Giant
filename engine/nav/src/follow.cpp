@@ -28,12 +28,13 @@ double PathFollower::remaining(const DVec3& at) const {
 
 Steering PathFollower::steer(const DVec3& at, std::span<const Neighbour> near, const FollowSettings& settings) {
     const FollowSettings d;
-    const float speed = clean(settings.speed, 0.0f, 20.0f, d.speed);
-    const float radius = clean(settings.radius, 0.05f, 5.0f, d.radius);
-    const float corner = clean(settings.corner, 0.05f, 10.0f, d.corner);
-    const float arrive = clean(settings.arrive, 0.01f, 10.0f, d.arrive);
-    const float slow = clean(settings.slow, 0.0f, 50.0f, d.slow);
-    const float avoid = clean(settings.avoid, 0.0f, 20.0f, d.avoid);
+    // (Up to a giant's: a thousand times a person's.)
+    const float speed = clean(settings.speed, 0.0f, 100.0f, d.speed);
+    const float radius = clean(settings.radius, 0.05f, 1000.0f, d.radius);
+    const float corner = clean(settings.corner, 0.05f, 1000.0f, d.corner);
+    const float arrive = clean(settings.arrive, 0.01f, 1000.0f, d.arrive);
+    const float slow = clean(settings.slow, 0.0f, 5000.0f, d.slow);
+    const float avoid = clean(settings.avoid, 0.0f, 2000.0f, d.avoid);
     const float pack = std::isfinite(settings.pack) ? std::max(settings.pack, 0.0f) : d.pack;
     Steering out;
     if (m_path.empty() || !std::isfinite(at.x) || !std::isfinite(at.z)) {
@@ -91,7 +92,7 @@ Steering PathFollower::steer(const DVec3& at, std::span<const Neighbour> near, c
     for (const Neighbour& n : near) {
         if (!std::isfinite(n.position.x) || !std::isfinite(n.position.z)) continue;
         const double dist = flat_distance(at, n.position);
-        const float reach = radius + clean(n.radius, 0.0f, 5.0f, d.radius) + avoid;
+        const float reach = radius + clean(n.radius, 0.0f, 1000.0f, d.radius) + avoid;
         if (dist > reach || dist < 1e-9) continue;
         if (count < k_max_neighbours) {
             nearest[count++] = {dist, &n};

@@ -427,6 +427,13 @@ public:
     // has bad numbers (a radius too big for the height) or the world is full.
     CharacterId add_character(const CharacterDesc& desc);
     void remove_character(CharacterId id);
+    // The character made again where it stands as `as` describes it (its
+    // height, radius, step and the rest; `as`'s position and user are left
+    // out), moving as it was: one that grows. What it now reaches into
+    // pushes it out over the next steps (not taken for speed of its own
+    // for half a second: it does not slide on); one climbing lets go. False: not a
+    // character, not a description, or the world is full (it stays as it was).
+    bool reshape_character(CharacterId id, const CharacterDesc& as);
     bool contains_character(CharacterId id) const;
     // Followed in each fixed step until changed.
     void set_character_input(CharacterId id, const CharacterInput& input);

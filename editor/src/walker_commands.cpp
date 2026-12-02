@@ -48,6 +48,12 @@ Json walker_json(world::EntityId id, const WalkerState::Walker& w) {
                 {"remaining", w.follow.remaining(w.feet)},
                 {"searches", w.searches}};
     if (w.phase == WalkerState::Phase::failed) out["reason"] = w.reason;
+    if (w.size != 1.0f) {
+        out["size"] = w.size;
+        out["pace"] = WalkerState::sized(w).speed; // m/s it walks at, at its size
+        out["radius"] = w.radius();
+        out["striding"] = w.striding;
+    }
     return out;
 }
 
@@ -69,7 +75,11 @@ void register_walker_commands(ai::CommandRegistry& registry, EditorState& state)
          "The entity must have body \"none\" (it walks as a character, not as its own body); a cube's or "
          "sphere's feet are its bottom, a mesh's or kit's its origin. Drawn where it walks; the scene keeps "
          "where it was put. Sending a walker again sends it on from where it is. A shot or raycast that meets "
-         "it names its entity. View state, not undoable. Returns the walker as get_walker's `walker` gives it.",
+         "it names its entity. One grown (grow) walks at its size: `speed` is its speed at the scene's size, "
+         "and it walks the square root of its size times as fast, its clips that much slower (so its stride "
+         "is its size times as long), as wide, tall and high-stepping as it now is. Wider than 3 m it strides: "
+         "straight to `to`, up what is no higher than its step and stopped by fixed things that are; then it "
+         "has no character (nothing is pushed by it, and a raycast meets its hit shapes only). View state, not undoable. Returns the walker as get_walker's `walker` gives it.",
          Json{{"type", "object"},
               {"additionalProperties", false},
               {"required", Json::array({"id", "to"})},
@@ -93,7 +103,7 @@ void register_walker_commands(ai::CommandRegistry& registry, EditorState& state)
              // The way now, if it is near enough to find at once.
              std::vector<DVec3> path;
              const std::optional<DVec3> feet = state.walkers->feet_of(state.scene, id);
-             if (feet && state.physics->simulating()) {
+             if (feet && state.physics->simulating() && !state.walkers->strides(state.scene, id)) {
                  bool stale = false;
                  const std::unique_ptr<nav::PathSearch> s = state.nav->find_path_now(state.scene, *feet, to, 64, nullptr, &stale);
                  if (s->state() == nav::SearchState::found && !stale) path = s->path(); // (stale: searched over frames)
@@ -124,7 +134,8 @@ void register_walker_commands(ai::CommandRegistry& registry, EditorState& state)
          "The walkers: how many, and how many are searching for the way, walking, arrived or failed. With "
          "`id`, that one: `phase`, `feet` (where it stands), `target`, `speed`, `velocity`, its `path` "
          "(corners), the `corner` it walks to, metres `remaining`, `searches` (1, more when it got stuck "
-         "and looked again) and, failed, the `reason`.",
+         "and looked again) and, failed, the `reason`; one grown also its `size`, its `pace` (m/s at that "
+         "size), its `radius` and whether it is `striding`.",
          Json{{"type", "object"}, {"additionalProperties", false}, {"properties", {{"id", id_schema()}}}},
          true,
          [&state](const Json& args, CommandContext&) {
