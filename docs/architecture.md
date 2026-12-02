@@ -3335,6 +3335,58 @@ those furthest from their size first (`fits_per_step`). Game saves keep a stridi
 plain shape walking stands on its feet at its size (one grown where it
 stood is drawn about its middle, half sunk, and starts walking from its
 drawn bottom).
+Footfalls (part 7; `FootfallState`, editor/src/footfall_state.h): each
+foot a character three times the scene's scale or more puts down presses
+a footprint into the terrain (`PhysicsState::dent`: a person's foot times
+its size, 12 mm deep for each time its size, since its weight over its
+sole grows with it), strikes what stands there (`PhysicsState::impact`
+within 0.3 m for each time its size, 60 m at most, with half its weight
+landing at the speed something that size steps: 35 N s times its size to
+the power three and a half, no more than 1e9, which is reached at about
+135 times; so kit pieces come loose, trees snap, swings and cloth are
+pushed, characters under it are dropped as ragdolls and the people hear a
+blow, all by the paths a blow already takes) and from five times throws
+up dust (`PhysicsState::puff`). The blow is her own: `impact` is given
+the entity whose step it is (`blow_from()` while `on_impact` is told) and
+`RagdollState::blast` spares it, so a giant is never dropped by her own
+footfall. A foot is put down when its joint (`anim::find_motion_joints`,
+looked up once a file, the file kept) has been lifted 6 cm over where it
+stood, has come 6 cm down from the top of that lift and has slowed to a
+stop (under 0.12 m/s in its clips' own time, so a giant's slow step is
+not taken for a foot that stopped in the air; a pose not made again, as
+for one small on screen, counts as stopped only after 0.3 s, so when a
+foot lands does not hang on the camera by more than a pose's interval),
+at the scene's size, as its pose has it: so a stamp played in place counts, a foot set down higher than it
+stood counts, and a pose held from outside (a ragdoll) does not. One with
+foot joints puts its feet down only so; a walker with no such joints (a
+plain shape) puts one down every 0.7 m for each time its size, left and
+right in turn (moved more than four of those in a frame: put somewhere
+else, no step). Nothing is put down or worked while the game's time
+stands still. Cost: two joint reads a frame for each grown character; a
+footfall itself is a blow (scatter cells in reach handed to the forest,
+at most 8192 points) and, when it prints, a dent (its tiles' meshes,
+bodies and scatter follow as for `dent_ground`), so one is worked a frame
+(`per_frame`, four at most), up to 32 wait and more are dropped and
+counted, and prints are held down further: only a foot at least two of
+the terrain's spacings wide prints (a narrower one would not show), at most
+one each `print_seconds` (half a second), never where one of the last 64
+prints is (a stamp in place does not dig), and none once `most_tiles`
+terrain tiles are dented (256). A walking giant puts a foot down about
+every half second times the root of its size (1.6 s at ten times, 5 s at
+a hundred). Not measured on a mainstream machine, and no gate measures a
+footfall yet: what a dented tile's rebuild costs there is the unknown.
+Left open: a footfall does not hurt or push the player or loose bodies
+under it, does not shake the camera or sound (voice and footsteps by
+size), presses nothing into a floor that is no terrain, the print is the
+same whatever the ground is made of and is flat however the foot is
+tilted; a foot's print is at its ankle joint, not its sole's middle;
+dented tiles stay dented for the run and are kept whole by game saves;
+the print limits are the run's, not each giant's (once 256 tiles are
+dented, by craters too, no more prints); a giant who is one of the
+people hears her own footfall as a blow.
+A striding giant with nothing under her waits; while ground there is on
+its way (`ScenePhysics::ground_waiting`) that is not being stuck (it was:
+a giant sent as a terrain came in failed as stuck).
 Left for later pieces: a striding giant has no body (nothing is pushed by
 her, the player and the camera are not kept out of her: her limbs get
 bodies with climbing on her), and one growing while she only stands (no

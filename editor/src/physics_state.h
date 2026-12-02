@@ -93,7 +93,11 @@ public:
         usize loosened = 0; // kit pieces
         usize felled = 0;   // trees
     };
-    Impact impact(const DVec3& point, float radius, float impulse);
+    // `from` (0: none): the entity whose own blow it is (its footfall), blow_from() while
+    // on_impact is told: it is not dropped by it. `points` (0: points_per_impact): the most
+    // scatter points given to the forest for this blow.
+    Impact impact(const DVec3& point, float radius, float impulse, world::EntityId from = 0, u32 points = 0);
+    world::EntityId blow_from() const { return m_blow_from; }
     u32 points_per_impact = 1u << 16;
     // Told of each blow (impact) and of the shots' hits as they are taken
     // (pushes, wear): what else they move (swinging things, cloth:
@@ -102,6 +106,8 @@ public:
     // The dust in the air (drawn by the renderer), moved by `wind` (m/s:
     // the weather's, set each frame) while simulating; stopping clears it.
     const sim::Dust& dust() const { return m_dust; }
+    // Dust thrown up off the ground at `at`, `across` metres wide (a footfall); only while simulating.
+    void puff(const DVec3& at, float across);
     // Its emits since the last call forgotten (after the effects have followed them).
     void clear_dust_events() { m_dust.clear_events(); }
     Vec3 wind{};
@@ -253,6 +259,7 @@ private:
 
     JobSystem m_jobs; // first: outlives the physics world
     sim::Dust m_dust; // before what emits into it
+    world::EntityId m_blow_from = 0;
     world::GroundDamage m_ground;
     world::GroundDamage m_game_ground; // under m_ground's dents
     bool m_restore_ground = false;

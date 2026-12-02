@@ -1,0 +1,273 @@
+// Footfalls: each foot something grown puts down presses a footprint into
+// the terrain and strikes what stands there, a few a frame.
+#include "../src/editor_commands.h"
+#include "../src/footfall_state.h"
+#include "../src/growth_state.h"
+#include "../src/nav_state.h"
+#include "../src/physics_state.h"
+#include "../src/walker_state.h"
+
+#include "giant_test.h"
+
+#include "giant/world/scene.h"
+
+#include <chrono>
+#include <cmath>
+#include <thread>
+#include <vector>
+
+using namespace giant;
+using namespace giant::editor;
+using ai::Json;
+
+namespace {
+
+struct Fixture {
+    PhysicsState physics;
+    NavState nav{nullptr, nullptr, nullptr};
+    WalkerState walkers{physics, nav};
+    GrowthState growth;
+    FootfallState footfalls;
+    ai::CommandRegistry commands;
+    EditorState state;
+    Fixture() {
+        state.physics = &physics;
+        state.nav = &nav;
+        state.walkers = &walkers;
+        state.growth = &growth;
+        state.footfalls = &footfalls;
+        walkers.size_of = [this](world::EntityId id) { return growth.size(id); };
+        register_scene_commands(commands, state);
+        register_physics_commands(commands, state);
+        register_nav_commands(commands, state);
+        register_walker_commands(commands, state);
+        register_growth_commands(commands, state);
+        register_footfall_commands(commands, state);
+        connect_walkers(state);
+        connect_growth(state);
+        // Flat ground at 2 m, four tiles of it.
+        state.scene.terrain.set_samples(64);
+        for (i32 z = 0; z <= 1; ++z) {
+            for (i32 x = 0; x <= 1; ++x) state.scene.terrain.set({x, z}, world::Terrain::Heights(64 * 64, 2.0f));
+        }
+    }
+    ai::CommandResult run(const char* name, const Json& args = Json::object()) { return commands.execute(name, args, {}); }
+    // The ground's bodies are made on workers: in before anything walks (so what is counted here is the same each run).
+    void ground() {
+        for (int i = 0; i < 5000 && (i < 2 || physics.bodies().ground_waiting(state.scene.terrain, {64.0, 2.0, 64.0})); ++i) {
+            frame();
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+    }
+    world::EntityId giant(double x, double z, float size) {
+        ground();
+        const ai::CommandResult r = run("create_entity", {{"shape", "cube"},
+                                                          {"position", {x, 2.0 + 0.9 * static_cast<double>(size), z}},
+                                                          {"scale", {0.5, 1.8, 0.5}},
+                                                          {"body", "none"}});
+        GIANT_CHECK(r.ok);
+        const world::EntityId id = r.ok ? r.value["id"].get<world::EntityId>() : 0;
+        GIANT_CHECK(run("grow", {{"id", id}, {"size", size}, {"seconds", 0.0}}).ok);
+        return id;
+    }
+    double footfall_seconds = 1.0 / 60.0; // (0: the game's time stands still)
+    // A frame as main has them.
+    void frame() {
+        walkers.before_step(state.scene, 1.0 / 60.0);
+        physics.update(state.scene, state.scene.take_changes(), 1.0 / 60.0);
+        walkers.after_step();
+        growth.place(state.scene, {&physics.poses(), &walkers.poses()}, nullptr);
+        growth.update(state.scene, physics.simulating(), physics.runs(), 1.0 / 60.0);
+        footfalls.update(state.scene, physics, growth, &walkers, nullptr, footfall_seconds);
+    }
+};
+
+} // namespace
+
+GIANT_TEST("footfalls: a foot's print and blow by its size; a foot is put down when it comes down after being lifted") {
+    const FootfallState::Settings s;
+    const FootfallState::Blow person = FootfallState::blow(s, 1.0f);
+    GIANT_CHECK(person.depth == 0.0f && person.dust == 0.0f); // (under 2 cm: none)
+    GIANT_CHECK(std::fabs(person.impulse - 35.0f) < 1e-3f && std::fabs(person.reach - 0.3f) < 1e-6f);
+    const FootfallState::Blow big = FootfallState::blow(s, 100.0f);
+    GIANT_CHECK(std::fabs(big.half_width - 5.0) < 1e-4 && big.stretch == 2.6f && std::fabs(big.depth - 1.2f) < 1e-5f);
+    GIANT_CHECK(std::fabs(big.reach - 30.0f) < 1e-4f && std::fabs(big.impulse - 3.5e8f) < 1e5f && std::fabs(big.dust - 30.0f) < 1e-4f);
+    // Within what a dent and a blow take, whatever the size; not a size: a person's.
+    const FootfallState::Blow most = FootfallState::blow(s, 1000.0f);
+    GIANT_CHECK(most.half_width * static_cast<double>(most.stretch) <= 200.0 + 1e-6 && most.impulse <= 1.0e9f && most.depth <= 100.0f);
+    GIANT_CHECK(FootfallState::blow(s, std::nanf("")).impulse == person.impulse);
+    FootfallState::Settings off = s;
+    off.depth = 0.0f;
+    off.force = 0.0f;
+    GIANT_CHECK(FootfallState::blow(off, 100.0f).depth == 0.0f && FootfallState::blow(off, 100.0f).impulse == 0.0f);
+
+    FootfallState::Foot foot;
+    const float dt = 1.0f / 60.0f;
+    const auto put = [&](float h) { return FootfallState::put_down(foot, h, dt); };
+    GIANT_CHECK(!put(0.08f)); // first seen: standing
+    GIANT_CHECK(!put(0.10f)); // shifted, not lifted
+    GIANT_CHECK(!put(0.09f));
+    GIANT_CHECK(!put(0.20f)); // lifted
+    GIANT_CHECK(!put(0.15f)); // coming down (3 m/s)
+    GIANT_CHECK(!put(0.09f)); // still coming down
+    GIANT_CHECK(put(0.089f)); // slowed to a stop: down
+    GIANT_CHECK(!put(0.088f)); // once
+    GIANT_CHECK(!put(std::nanf("")));
+    // And again, onto something higher than it stood on (a step up): where it stops counts, not how low it once was.
+    GIANT_CHECK(!put(0.5f) && !put(0.3f) && put(0.2995f));
+    // Standing there, shifting: none. Lifted a little over where it stands now and set down: one.
+    GIANT_CHECK(!put(0.33f) && !put(0.30f));
+    GIANT_CHECK(!put(0.40f) && !put(0.31f) && put(0.3095f));
+    // Lifted and held up: none while it is up, however long.
+    for (int i = 0; i < 100; ++i) GIANT_CHECK(!put(0.6f));
+    // A giant's step, played ten times slower (a hundred times the size): 1 mm a frame is still coming down
+    // (0.6 m/s in its clips' time), a tenth of that has stopped.
+    FootfallState::Foot slow;
+    GIANT_CHECK(!FootfallState::put_down(slow, 0.0f, dt, 0.1f) && !FootfallState::put_down(slow, 0.5f, dt, 0.1f));
+    float h = 0.5f;
+    for (int i = 0; i < 400; ++i) GIANT_CHECK(!FootfallState::put_down(slow, h -= 0.001f, dt, 0.1f));
+    GIANT_CHECK(FootfallState::put_down(slow, h - 0.0001f, dt, 0.1f));
+    // A pose not made again (the same height, frame after frame, on its way down) is not a foot stopped, until it
+    // has stayed so longer than any pose is kept.
+    FootfallState::Foot rare;
+    GIANT_CHECK(!FootfallState::put_down(rare, 0.0f, dt) && !FootfallState::put_down(rare, 0.5f, dt));
+    for (int pose = 0; pose < 3; ++pose) {
+        for (int i = 0; i < 15; ++i) GIANT_CHECK(!FootfallState::put_down(rare, 0.4f - 0.15f * static_cast<float>(pose), dt)); // posed 4 times a second
+    }
+    GIANT_CHECK(!FootfallState::put_down(rare, 0.0f, dt)); // (0.1 m in a quarter second: coming down)
+    int landed = 0;
+    for (int i = 0; i < 30; ++i) landed += FootfallState::put_down(rare, 0.0f, dt) ? 1 : 0;
+    GIANT_CHECK(landed == 1);
+    // A blow reaches 60 m at most.
+    GIANT_CHECK(most.reach == FootfallState::k_most_reach);
+}
+
+GIANT_TEST("footfalls: a giant walking presses a print each stride's half, left and right, one worked a frame") {
+    Fixture f;
+    GIANT_CHECK(f.run("simulate", {{"on", true}}).ok);
+    const world::EntityId g = f.giant(20.0, 64.0, 50.0f); // a 35 m stride's half, feet 5 m wide and 13 m long
+    const world::EntityId small = f.giant(20.0, 20.0, 2.0f); // under least_size
+    f.frame();
+    GIANT_CHECK(f.run("walk_to", {{"id", g}, {"to", {110.0, 2.0, 64.0}}}).ok);
+    GIANT_CHECK(f.run("walk_to", {{"id", small}, {"to", {60.0, 2.0, 20.0}}}).ok);
+    for (int i = 0; i < 60 * 12; ++i) f.frame(); // 12 s at 9.9 m/s
+    GIANT_CHECK(f.walkers.find(g) != nullptr && f.walkers.find(g)->striding);
+    const double x = f.walkers.find(g)->feet.x;
+    GIANT_CHECK(x > 90.0);
+    // One each 35 m walked, all the giant's.
+    GIANT_CHECK(f.footfalls.count() == static_cast<u64>((x - 20.0) / 35.0) && f.footfalls.count() >= 2);
+    GIANT_CHECK(f.footfalls.worked() == f.footfalls.count() && f.footfalls.waiting() == 0 && f.footfalls.dropped() == 0);
+    const std::deque<FootfallState::Footfall>& recent = f.footfalls.recent();
+    GIANT_CHECK(recent.size() == f.footfalls.count());
+    GIANT_CHECK(recent[0].entity == g && recent[0].serial == 1 && recent[1].serial == 2 && recent[0].left != recent[1].left);
+    GIANT_CHECK(recent[0].size == 50.0f && std::fabs(recent[0].yaw - 1.5707963f) < 0.01f); // walking along +x
+    // To either side of its way, by half its radius (12.5 m round).
+    GIANT_CHECK(std::fabs(std::fabs(recent[0].at.z - 64.0) - 6.25) < 0.01 && (recent[0].at.z - 64.0) * (recent[1].at.z - 64.0) < 0.0);
+    GIANT_CHECK((recent[0].at.z < 64.0) == recent[0].left); // facing +x, its left is toward -z
+    GIANT_CHECK(recent[0].tiles >= 1 && recent[0].printed && f.footfalls.printed() == f.footfalls.count());
+    // The ground there is pressed in (0.6 m at the middle), along its way and not far to the side.
+    const DVec3 at = recent[0].at;
+    const world::Terrain& terrain = f.state.scene.terrain;
+    GIANT_CHECK(std::fabs(terrain.height_at(at.x, at.z).value() - 1.4) < 0.1);
+    GIANT_CHECK(terrain.height_at(at.x + 4.0, at.z).value() < 1.8); // along the foot
+    GIANT_CHECK(terrain.height_at(at.x, at.z + 6.0).value() >= 2.0); // beside it: not pressed (the rim at most)
+    GIANT_CHECK(terrain.height_at(20.0, 20.0).value() == 2.0 && terrain.height_at(40.0, 20.0).value() == 2.0); // the small one's way
+    // Dust thrown up; the command tells the same.
+    GIANT_CHECK(f.run("get_physics").value["dust"]["puffs"].get<int>() >= 1);
+    const ai::CommandResult got = f.run("get_footfalls");
+    GIANT_CHECK(got.ok && got.value["count"] == f.footfalls.count() && got.value["recent"].size() == recent.size());
+    GIANT_CHECK(got.value["recent"][0]["id"] == g && got.value["recent"][0]["tiles"].get<int>() >= 1 &&
+                (got.value["recent"][0]["foot"] == "left" || got.value["recent"][0]["foot"] == "right"));
+    // Stopping the simulation: the ground is back (the dents are the simulation's), nothing waits.
+    GIANT_CHECK(f.run("simulate", {{"on", false}}).ok);
+    f.frame();
+    GIANT_CHECK(f.state.scene.terrain.height_at(at.x, at.z).value() == 2.0 && f.footfalls.waiting() == 0);
+}
+
+GIANT_TEST("footfalls: settings; off puts none down; each is told as it is worked; an entity gone puts none down") {
+    Fixture f;
+    ai::CommandResult r = f.run("set_footfalls", {{"least_size", 10.0}, {"depth", 0.5}, {"force", 2.0}, {"per_frame", 4},
+                                                   {"print_seconds", 2.0}, {"most_tiles", 8}});
+    GIANT_CHECK(r.ok && r.value["least_size"] == 10.0f && r.value["depth"] == 0.5f && r.value["force"] == 2.0f &&
+                r.value["per_frame"] == 4 && r.value["on"] == true && r.value["print_seconds"] == 2.0f &&
+                r.value["most_tiles"] == 8 && r.value["printed"] == 0);
+    GIANT_CHECK(!f.run("set_footfalls", {{"depth", 5.0}}).ok && !f.run("set_footfalls", {{"per_frame", 0}}).ok &&
+                !f.run("set_footfalls", {{"per_frame", 5}}).ok && !f.run("set_footfalls", {{"print_seconds", -1.0}}).ok);
+    // Numbers that are none are put within range.
+    FootfallState::Settings bad;
+    bad.least_size = std::nanf("");
+    bad.depth = -1.0f;
+    bad.per_frame = 100;
+    bad.print_seconds = std::nanf("");
+    bad.most_tiles = 1u << 30;
+    f.footfalls.set_settings(bad);
+    GIANT_CHECK(f.footfalls.settings().least_size == 3.0f && f.footfalls.settings().depth == 0.0f &&
+                f.footfalls.settings().per_frame == 4 && f.footfalls.settings().print_seconds == 0.5f &&
+                f.footfalls.settings().most_tiles == 4096);
+    f.footfalls.set_settings({});
+    // Off: a giant walks and puts nothing down.
+    GIANT_CHECK(f.run("set_footfalls", {{"on", false}}).ok);
+    GIANT_CHECK(f.run("simulate", {{"on", true}}).ok);
+    const world::EntityId g = f.giant(20.0, 64.0, 20.0f); // 14 m a stride's half, 6.3 m/s
+    f.frame();
+    GIANT_CHECK(f.run("walk_to", {{"id", g}, {"to", {110.0, 2.0, 64.0}}}).ok);
+    for (int i = 0; i < 300; ++i) f.frame();
+    GIANT_CHECK(f.footfalls.count() == 0 && f.state.scene.terrain.height_at(30.0, 64.0).value() == 2.0);
+    GIANT_CHECK(f.run("set_footfalls", {{"on", true}}).ok);
+    for (int i = 0; i < 300; ++i) f.frame();
+    GIANT_CHECK(f.footfalls.count() >= 1);
+    // Told of each as it is worked.
+    u64 told = 0;
+    f.footfalls.on_footfall = [&](const FootfallState::Footfall& fall) {
+        ++told;
+        GIANT_CHECK(fall.entity == g && fall.serial == f.footfalls.worked());
+    };
+    const u64 before = f.footfalls.worked();
+    for (int i = 0; i < 200; ++i) f.frame();
+    GIANT_CHECK(told == f.footfalls.worked() - before && told >= 1);
+    // Its entity gone: nothing more, nothing kept of it.
+    GIANT_CHECK(f.run("delete_entities", {{"ids", {g}}}).ok);
+    const u64 count = f.footfalls.count();
+    for (int i = 0; i < 60; ++i) f.frame();
+    GIANT_CHECK(f.footfalls.count() == count);
+}
+
+GIANT_TEST("footfalls: no print by a foot too narrow to show, too soon, or once enough is dented; the blow still lands, and is her own") {
+    Fixture f;
+    GIANT_CHECK(f.run("simulate", {{"on", true}}).ok);
+    // Ten times: a foot 1 m wide, half the terrain's spacing here short of showing (half its width 0.5 m, spacing 1 m).
+    const world::EntityId g = f.giant(20.0, 64.0, 10.0f); // 7 m a stride's half
+    f.frame();
+    // Whose blow it is, as each is told.
+    std::vector<world::EntityId> whose;
+    f.physics.on_impact = [&](const DVec3&, float, float) { whose.push_back(f.physics.blow_from()); };
+    GIANT_CHECK(f.run("walk_to", {{"id", g}, {"to", {110.0, 2.0, 64.0}}}).ok);
+    for (int i = 0; i < 60 * 6; ++i) f.frame();
+    GIANT_CHECK(f.footfalls.count() >= 2 && f.footfalls.worked() == f.footfalls.count() && f.footfalls.printed() == 0);
+    GIANT_CHECK(!f.footfalls.recent()[0].printed && f.footfalls.recent()[0].tiles == 0 && f.physics.ground().tiles() == 0);
+    GIANT_CHECK(whose.size() == f.footfalls.worked());
+    for (const world::EntityId id : whose) GIANT_CHECK(id == g);
+    GIANT_CHECK(f.physics.blow_from() == 0); // only while it is told
+    // The game's time standing still: nothing is put down, though it is moved.
+    const u64 count = f.footfalls.count();
+    f.footfall_seconds = 0.0;
+    for (int i = 0; i < 60 * 4; ++i) f.frame();
+    GIANT_CHECK(f.footfalls.count() == count);
+    f.footfall_seconds = 1.0 / 60.0;
+    GIANT_CHECK(f.run("delete_entities", {{"ids", {g}}}).ok);
+    // Thirty times, feet 3 m wide, a foot down each 21 m (2.7 s): with ten seconds asked between prints, one of two.
+    GIANT_CHECK(f.run("set_footfalls", {{"print_seconds", 10.0}}).ok);
+    const world::EntityId big = f.giant(8.0, 64.0, 30.0f);
+    f.frame();
+    GIANT_CHECK(f.run("walk_to", {{"id", big}, {"to", {125.0, 2.0, 64.0}}}).ok);
+    const u64 before = f.footfalls.count();
+    for (int i = 0; i < 60 * 9 && f.footfalls.count() < before + 2; ++i) f.frame();
+    GIANT_CHECK(f.footfalls.count() == before + 2 && f.footfalls.printed() == 1);
+    const usize tiles = f.physics.ground().tiles();
+    GIANT_CHECK(tiles >= 1);
+    // Enough dented already: no more prints, whatever the time between.
+    GIANT_CHECK(f.run("set_footfalls", {{"print_seconds", 0.0}, {"most_tiles", static_cast<int>(tiles)}}).ok);
+    for (int i = 0; i < 60 * 9 && f.footfalls.count() < before + 3; ++i) f.frame();
+    GIANT_CHECK(f.footfalls.count() == before + 3 && f.footfalls.printed() == 1 && f.physics.ground().tiles() == tiles);
+    GIANT_CHECK(!f.footfalls.recent().back().printed);
+}

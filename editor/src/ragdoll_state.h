@@ -177,7 +177,9 @@ public:
         usize thrown = 0;
         usize dropped = 0;
     };
-    Blasted blast(u64 scene, const sim::HitShapes& standing, const DVec3& point, float radius, float impulse);
+    // `spare` (0: none): one left standing whatever the blow (its own footfall's).
+    Blasted blast(u64 scene, const sim::HitShapes& standing, const DVec3& point, float radius, float impulse,
+                  world::EntityId spare = 0);
     // Asked to drop, not yet made.
     usize waiting() const { return m_waiting.size(); }
     u64 dropped() const { return m_dropped; } // made of a shot or a blast, ever

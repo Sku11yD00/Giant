@@ -630,7 +630,7 @@ bool RagdollState::knock(u64 scene, world::EntityId id, u32 joint, const Vec3& i
 }
 
 RagdollState::Blasted RagdollState::blast(u64 scene, const sim::HitShapes& standing, const DVec3& point, float radius,
-                                          float impulse) {
+                                          float impulse, world::EntityId spare) {
     Blasted out;
     if (!m_physics.simulating() || !std::isfinite(radius) || !(radius > 0.0f) || !std::isfinite(impulse) ||
         !(impulse > 0.0f) || !finite(point)) {
@@ -680,6 +680,7 @@ RagdollState::Blasted RagdollState::blast(u64 scene, const sim::HitShapes& stand
     };
     for (const auto& [id, serial] : m_animation.skinned()) {
         if (ours && m_ragdolls.contains(id)) continue;
+        if (id == spare) continue;
         if (const sim::HitCharacter* c = standing.find(id); c != nullptr && !c->capsules.empty()) {
             double nearest = static_cast<double>(radius);
             DVec3 centre{};

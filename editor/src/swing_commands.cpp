@@ -59,7 +59,8 @@ void connect_blows(EditorState& state) {
     state.physics->on_impact = [&state](const DVec3& point, float radius, float impulse) {
         // Characters: those lying thrown, those standing in reach dropped (as their capsules were last fed).
         if (state.ragdolls != nullptr && state.hits != nullptr) {
-            state.ragdolls->blast(state.scene.identity(), state.hits->shapes(), point, radius, impulse);
+            state.ragdolls->blast(state.scene.identity(), state.hits->shapes(), point, radius, impulse,
+                                  state.physics->blow_from());
         }
         if (state.swing != nullptr) {
             state.swing->follow(state.scene, state.scene.untaken_changes()); // one made just now too

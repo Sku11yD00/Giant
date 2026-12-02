@@ -328,3 +328,20 @@ GIANT_TEST("walker size: a plain shape let go and sent again at its size starts 
     GIANT_CHECK(j["phase"] == "failed" && j["reason"] == "stuck");
     GIANT_CHECK(std::fabs(j["feet"][1].get<double>()) < 0.01 && j["feet"][0].get<double>() > 115.0 && j["feet"][0].get<double>() < 130.0);
 }
+
+GIANT_TEST("walker size: a giant sent before the ground under it is in waits for it, and is not stuck") {
+    // (A terrain's bodies are made on workers, a tile at a time: sent at once, it may find nothing under it yet.)
+    for (int run = 0; run < 3; ++run) {
+        Fixture f;
+        f.state.scene.terrain.set_samples(64);
+        for (i32 z = 0; z <= 1; ++z) {
+            for (i32 x = 0; x <= 1; ++x) f.state.scene.terrain.set({x, z}, world::Terrain::Heights(64 * 64, 0.0f));
+        }
+        const world::EntityId g = f.person(20.0, 64.0, 20.0f);
+        GIANT_CHECK(f.run("simulate", {{"on", true}}).ok);
+        GIANT_CHECK(f.run("walk_to", {{"id", g}, {"to", {60.0, 0.0, 64.0}}}).ok);
+        for (int k = 0; k < 3000 && f.walker(g)["phase"] == "walking"; ++k) GIANT_CHECK(f.run("step_physics", {{"seconds", 0.1}}).ok);
+        const Json j = f.walker(g);
+        GIANT_CHECK(j["phase"] == "arrived" && j["feet"][0].get<double>() > 50.0 && std::fabs(j["feet"][1].get<double>()) < 0.05);
+    }
+}
