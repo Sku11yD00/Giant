@@ -1187,7 +1187,7 @@ GIANT_TEST("world streaming: the weather is saved in world.json and comes back o
 GIANT_TEST("world streaming: key binds are saved in world.json, come back on open, and count as unsaved") {
     Editor e;
     if (e.w.renderer == nullptr) return;
-    const std::vector<world::KeyBind> binds = {{"g", "grow", R"({"id":1,"to":20})"}, {"h", "get_camera", "{}"}};
+    const std::vector<world::KeyBind> binds = {{"g", "grow", R"({"id":1,"to":20})"}, {"h", "speak", "{}"}};
     e.state.scene.key_binds = binds;
     GIANT_CHECK(e.run("create_entities", {{"entities", {{{"position", {5, 0, 5}}}}}}));
     GIANT_CHECK(e.run("save_world", {{"folder", e.folder()}}));

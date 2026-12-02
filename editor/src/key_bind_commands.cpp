@@ -1,7 +1,8 @@
-// bind_key, unbind_key, get_key_binds: keys that run commands while playing
+// bind_key, unbind_key, press_key, get_key_binds: keys that run commands while playing
 // (key_binds.h; kept with the scene as world::KeyBind).
 #include "editor_commands.h"
 #include "key_binds.h"
+#include "play_state.h"
 
 #include "giant/core/assert.h"
 
@@ -29,7 +30,10 @@ Json binds_json(const EditorState& state) {
     Json binds = Json::array();
     for (const world::KeyBind& b : state.scene.key_binds) {
         Json args = Json::parse(b.args, nullptr, false);
-        binds.push_back({{"key", b.key}, {"command", b.command}, {"args", args.is_object() ? std::move(args) : Json::object()}});
+        Json one{{"key", b.key}, {"command", b.command}, {"args", args.is_object() ? std::move(args) : Json::object()}};
+        // (One a file had that bind_key would not have made: it does not run.)
+        if (std::string refusal = key_bind_refusal(b); !refusal.empty()) one["refused"] = std::move(refusal);
+        binds.push_back(std::move(one));
     }
     Json out{{"binds", std::move(binds)}, {"most", world::k_max_key_binds}};
     if (state.key_binds != nullptr) {
@@ -41,14 +45,6 @@ Json binds_json(const EditorState& state) {
         }
     }
     return out;
-}
-
-// The key a bind may take, or why not.
-std::string key_problem(const std::string& name) {
-    const std::optional<platform::Key> key = key_from_name(name);
-    if (!key) return "no key is named '" + name + "' (a letter, a digit, f1 to f12, tab, enter, left, right, up, down, ...)";
-    if (key_kept_from_binds(*key)) return "'" + name + "' is the player's own key (w a s d, space, c, shift, escape) or a modifier";
-    return {};
 }
 
 // Puts the scene's binds to `to`, undoably.
@@ -70,13 +66,21 @@ void register_key_bind_commands(ai::CommandRegistry& registry, EditorState& stat
          "`f12`, `tab`, `enter`, `backspace`, `insert`, `delete`, `home`, `end`, `page_up`, `page_down`, "
          "`left`, `right`, `up`, `down`, `comma`, `period`, `slash`, `semicolon`, `apostrophe`, `minus`, "
          "`equals`, `left_bracket`, `right_bracket`, `backslash`, `grave`. Not the player's own (w a s d, "
-         "space, c, shift, escape) and not a modifier. `command` is any command by name and `args` its "
-         "arguments (checked now against what the command takes; what they name, an entity say, is looked "
-         "for when the key is pressed). A key has one bind: binding it again replaces it. The command runs "
-         "once a press (not while held), not with ctrl, alt or super down, not while a menu is open or a text "
-         "field has the keys, and as a game's own logic does: nothing goes on the undo history. A press whose "
-         "command fails is logged and shown by get_key_binds `last`. At most 64 binds, args of at most 2048 "
-         "bytes. Saved with the scene or world. Undoable. Returns get_key_binds's report.",
+         "space, c, shift, escape) and not a modifier. `command` is one of what a game does as it is played: "
+         "grow, stop_growth, order, ride, dismount, follow, stop_following, offer_hand, pick_up, put_down, "
+         "withdraw_hand, speak, play_sound, stop_sounds, walk_to, stop_walker, play_animation, blend_animations, "
+         "set_morphs, set_footfalls, set_limbs, ragdoll_entity, get_up, stop_ragdoll, impact, fire, dent_ground, "
+         "spawn_effect, push_cloth, push_swing, make_noise, carry_player, show_toast, ui_set_values, ui_fade, "
+         "set_time, set_weather, clear_weather, save_game, load_game, open_menu (never one that writes files "
+         "where it is told, swaps the scene, ends the program or talks to Claude: a world's file is data from "
+         "anywhere, and a bind in one that bind_key would refuse does not run: get_key_binds `refused`). "
+         "`args` are its arguments (checked now against what the command takes; what they name, an entity "
+         "say, is looked for when the key is pressed). A key has one bind: binding it again replaces it. The "
+         "command runs once a press (not while held; shift may be down, ctrl, alt or super not), not while a "
+         "menu is open or a text field has the keys, in the frame of the press (what it costs is that "
+         "frame's), and as a game's own logic does: nothing goes on the undo history, and what it returns is "
+         "dropped. A press whose command fails is logged and shown by get_key_binds `last`. At most 64 binds, "
+         "args of at most 2048 bytes. Saved with the scene or world. Undoable. Returns get_key_binds's report.",
          Json{{"type", "object"},
               {"additionalProperties", false},
               {"required", {"key", "command"}},
@@ -91,27 +95,26 @@ void register_key_bind_commands(ai::CommandRegistry& registry, EditorState& stat
              bind.command = args["command"].get<std::string>();
              const Json bound_args = args.contains("args") ? args["args"] : Json::object();
              bind.args = bound_args.dump();
-             if (std::string problem = key_problem(bind.key); !problem.empty()) return CommandResult::failure(std::move(problem));
              const ai::CommandDesc* command = registry.find(bind.command);
              if (command == nullptr) return CommandResult::failure("there is no command '" + bind.command + "'");
-             for (const char* no : {"undo", "redo", "bind_key", "unbind_key"}) {
-                 if (bind.command == no) return CommandResult::failure(bind.command + " is not for a key");
-             }
+             if (std::string refusal = key_bind_refusal(bind); !refusal.empty()) return CommandResult::failure(std::move(refusal));
              if (std::string error = ai::validate_args(command->input_schema, bound_args); !error.empty()) {
                  return CommandResult::failure(bind.command + " does not take these args: " + error);
              }
              if (std::string problem = world::key_bind_problem(bind); !problem.empty()) return CommandResult::failure(std::move(problem));
              std::vector<world::KeyBind> to = state.scene.key_binds;
-             const auto at = std::lower_bound(to.begin(), to.end(), bind,
-                                              [](const world::KeyBind& a, const world::KeyBind& b) { return a.key < b.key; });
-             if (at != to.end() && at->key == bind.key) {
+             const auto by_key = [](const world::KeyBind& a, const world::KeyBind& b) { return a.key < b.key; };
+             const auto at = std::find_if(to.begin(), to.end(), [&](const world::KeyBind& b) { return b.key == bind.key; });
+             if (at != to.end()) {
+                 if (*at == bind) return CommandResult::success(binds_json(state)); // (as it is: nothing to undo)
                  *at = std::move(bind);
              } else {
                  if (to.size() >= world::k_max_key_binds) {
                      return CommandResult::failure("there are " + std::to_string(world::k_max_key_binds) + " binds already (the most): unbind one");
                  }
-                 to.insert(at, std::move(bind));
+                 to.push_back(std::move(bind));
              }
+             std::sort(to.begin(), to.end(), by_key);
              put(state, context, std::move(to));
              return CommandResult::success(binds_json(state));
          }});
@@ -139,9 +142,32 @@ void register_key_bind_commands(ai::CommandRegistry& registry, EditorState& stat
          }});
 
     add(registry,
+        {"press_key",
+         "Presses a bound `key` as the player would, while playing: its command runs with the next frame's "
+         "keys, held to what a real press is (not under a menu; dropped if play stops first), so read "
+         "get_key_binds `presses` and `last` a frame later. Fails when not playing, when the key is not "
+         "bound, or when 16 presses wait already. View state. Returns `waiting`, how many presses wait.",
+         Json{{"type", "object"},
+              {"additionalProperties", false},
+              {"required", {"key"}},
+              {"properties", {{"key", key_schema()}}}},
+         false,
+         [&state](const Json& args, CommandContext&) {
+             if (state.key_binds == nullptr) return CommandResult::failure("keys are not available here");
+             if (state.play == nullptr || !state.play->playing()) return CommandResult::failure("not playing (play first): a bound key runs its command only in play");
+             const std::string name = args["key"].get<std::string>();
+             const std::optional<platform::Key> key = key_from_name(name);
+             const auto bound = std::find_if(state.scene.key_binds.begin(), state.scene.key_binds.end(),
+                                             [&](const world::KeyBind& b) { return b.key == name; });
+             if (!key || bound == state.scene.key_binds.end()) return CommandResult::failure("'" + name + "' is not bound");
+             if (!state.key_binds->press(*key)) return CommandResult::failure("too many presses wait already");
+             return CommandResult::success({{"waiting", state.key_binds->waiting()}});
+         }});
+
+    add(registry,
         {"get_key_binds",
-         "The keys that run commands while playing (bind_key): `binds` (each `key`, `command`, `args`), by "
-         "key; `most` (how many there may be); `presses`, how many bound keys were pressed since the program "
+         "The keys that run commands while playing (bind_key): `binds` (each `key`, `command`, `args`, and "
+         "`refused` with why for one a file had that does not run), by key; `most` (how many there may be); `presses`, how many bound keys were pressed since the program "
          "began; and `last`, what the last one did (`key`, `command`, `ok`, and `error` when it failed).",
          Json{{"type", "object"}, {"additionalProperties", false}},
          true,

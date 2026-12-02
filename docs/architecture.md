@@ -1113,7 +1113,7 @@ cell's work, not the world's:
   place in the frame everywhere. Per frame that is a bit per instance
   instead of 64 bytes.
 - **Worlds stream by cell (N3 part 3, `editor/src/world_streaming.h`).** A
-  world is a folder: `world.json` (`world::WorldIndex`: lighting, kits, the player start,
+  world is a folder: `world.json` (`world::WorldIndex`: lighting, kits, the player start, key binds,
   the meshes its cells use, which cells have a file, the next id) and
   `cells/<x>_<z>.cell.json`, one per cell with entities or a terrain tile
   (`world::save_cell`: sorted by id, so an unchanged cell saves the same
@@ -7178,24 +7178,41 @@ and load, settings), which also route the real mouse and keys to screens.
   a command by name and its arguments as the text of a JSON object; by
   key, one a key, at most 64; in the text as
   `"key_binds": [{"key": "g", "command": "grow", "args": {...}}]`, only
-  when there are some, in a scene's file and a world's `world.json`).
-  `bind_key` sets one (the key must be one the editor knows and not the
-  player's own or a modifier, the command must exist and take the
-  arguments; undoable), `unbind_key` takes one or all away and
-  `get_key_binds` reads them. While playing with no menu open
-  (`KeyBinds::handle_input`, called by main beside
+  when there are some, in a scene's file and a world's `world.json`;
+  sorted by key as they are read). `bind_key` sets one (undoable),
+  `unbind_key` takes one or all away, `get_key_binds` reads them and
+  `press_key` presses one as the player would. While playing with no
+  menu open (`KeyBinds::handle_input`, called by main beside
   `PlayState::handle_input`), a bound key pressed runs its command
-  through the registry as a game's own logic does (off the undo
-  history): once a press, not as the system repeats a held key, not with
-  ctrl, alt or super down, not while a text field has the keys. A press
-  whose command fails is logged (once while it fails the same way) and
-  shown by `get_key_binds` `last`. The command is looked up when the key
-  is pressed, so a bind made in the editor works in a packaged game with
-  nothing more. It costs nothing a frame: only a key event looks at the
-  binds (64 names at most), and only a bound key parses its arguments (2
-  KB at most). Left open: a command while a key is held, mouse buttons
-  and gamepads, the player rebinding keys in a menu, and showing the
-  player what the keys are.
+  through the registry as a game's own logic does (off the undo history,
+  what it returns dropped): once a press, not as the system repeats a
+  held key, not with ctrl, alt or super down (shift may be), not while a
+  text field has the keys, and none after one whose command stopped play
+  or opened a menu. A key runs only what a game does as it is played
+  (`key_may_run`: grow, order, ride, speak, show_toast, save_game and
+  the like, a fixed list), on a key the editor knows that is not the
+  player's own or a modifier (`key_bind_refusal`). `bind_key` holds a
+  bind to that, and so does every press: a world's file is data from
+  anywhere, and what one binds that `bind_key` would refuse does not run
+  (`get_key_binds` shows it as `refused`). So no key writes a file where
+  it is told, swaps the scene, ends the program, spends the person's
+  key on the chat or changes the binds. A press whose command fails is
+  logged (once while it fails the same way) and shown by `get_key_binds`
+  `last`. The command is looked up when the key is pressed, so a bind
+  made in the editor works in a packaged game with nothing more (the
+  world's `world.json` is the game's). `press_key` puts a press by for
+  the next frame's keys (16 at most; dropped under a menu or when play
+  stops), which is how the smoke test proves the main loop's part.
+  With no key event it costs nothing a frame; a key event looks at the
+  binds (64 names at most), and a bound key parses its arguments (2 KB
+  at most) and runs its command in that frame, so what the command costs
+  is that frame's (the list has none that loads or writes but save_game
+  and load_game, which a game does on a key anyway). Left open: a
+  command while a key is held, one key going through several commands
+  in turn (a toggle is the command's own to offer), mouse buttons and
+  gamepads, the player rebinding keys in a menu, showing the player what
+  the keys are or that a press failed, and binds by an entity's name
+  (they hold ids).
 - **A world's player start.** A scene or world may name where a game
   played in it begins (`world::PlayerStart`, `Scene::player_start`: a
   position, where the player's eyes would be, and a yaw; in the text as

@@ -494,7 +494,7 @@ void register_limb_commands(ai::CommandRegistry& registry, EditorState& state);
 void register_ride_commands(ai::CommandRegistry& registry, EditorState& state);
 // Who rides does not steer one an order walks (after both are set).
 void connect_orders(EditorState& state);
-// bind_key, unbind_key, get_key_binds: keys that run commands while playing (key_binds.h).
+// bind_key, unbind_key, press_key, get_key_binds: keys that run commands while playing (key_binds.h).
 void register_key_bind_commands(ai::CommandRegistry& registry, EditorState& state);
 // ragdoll_entity, stop_ragdoll, get_ragdoll: characters gone limp (ragdoll_state.h).
 void register_ragdoll_commands(ai::CommandRegistry& registry, EditorState& state);

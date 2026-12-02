@@ -575,9 +575,9 @@ inline constexpr usize k_max_key_binds = 64;
 inline constexpr usize k_max_key_bind_args = 2048; // bytes of `args`
 // What is wrong with one (empty: nothing): a key of 1 to 16 lower-case
 // letters, digits and underscores; a command of 1 to 64 letters, digits and
-// underscores beginning with a letter; args of at most k_max_key_bind_args
-// bytes beginning with '{'. (Whether the key and command exist, and the
-// args are an object the command takes, is for who runs it.)
+// underscores beginning with a letter; args the text of a JSON object of at
+// most k_max_key_bind_args bytes. (Whether the key and command exist, the
+// command is one a key may run and takes the args, is for who runs it.)
 std::string key_bind_problem(const KeyBind& bind);
 
 // The weather (weather.h for presets, blending and the light it gives):
@@ -907,8 +907,8 @@ public:
     Clock clock;
     // Where a new game begins (none: wherever the view is; not tracked: compare).
     std::optional<PlayerStart> player_start;
-    // Keys that run commands while playing, by key, one a key, at most
-    // k_max_key_binds (not tracked: compare).
+    // Keys that run commands while playing, by key (sorted), one a key, at
+    // most k_max_key_binds (not tracked: compare).
     std::vector<KeyBind> key_binds;
     // Lakes, rivers and the sea (water.h), by name, in order (not tracked: compare).
     std::vector<Water> water;

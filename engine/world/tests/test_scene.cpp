@@ -1566,7 +1566,7 @@ GIANT_TEST("world: hair cards save and load with entities, scatter items and kit
 GIANT_TEST("world: key binds save and load with a scene and a world, only when there are some, and are checked") {
     Scene scene;
     GIANT_CHECK(!contains(save_scene(scene), "key_binds"));
-    scene.key_binds = {{"g", "grow", R"({"id":3,"to":20.5})"}, {"f1", "get_scene", "{}"}};
+    scene.key_binds = {{"f1", "get_scene", "{}"}, {"g", "grow", R"({"id":3,"to":20.5})"}};
     const std::string text = save_scene(scene);
     GIANT_CHECK(contains(text, "key_binds") && contains(text, "\"to\": 20.5"));
     Scene loaded;
@@ -1607,9 +1607,14 @@ GIANT_TEST("world: key binds save and load with a scene and a world, only when t
     const std::string long_args = R"({"format": "giant-scene", "version": 1, "key_binds": [{"key": "g", "command": "grow", "args": {"text": ")" +
                                   std::string(k_max_key_bind_args, 'x') + R"("}}]})";
     GIANT_CHECK(load_scene(long_args, refused).has_value());
+    // Whatever order a file has them in, they are kept by key.
+    Scene sorted;
+    GIANT_CHECK(!load_scene(R"({"format": "giant-scene", "version": 1, "key_binds": [{"key": "g", "command": "grow"}, {"key": "f1", "command": "speak"}]})", sorted).has_value());
+    GIANT_CHECK(sorted.key_binds.size() == 2 && sorted.key_binds[0].key == "f1" && sorted.key_binds[1].key == "g");
     // What is wrong with one.
     GIANT_CHECK(key_bind_problem({"g", "grow", "{}"}).empty() && key_bind_problem({"left_shift", "set_footfalls", R"({"sound":1})"}).empty());
     GIANT_CHECK(!key_bind_problem({"g", "grow", "[]"}).empty() && !key_bind_problem({"g", "", "{}"}).empty());
+    GIANT_CHECK(!key_bind_problem({"g", "grow", "{nonsense"}).empty() && !key_bind_problem({"g", "grow", ""}).empty());
     GIANT_CHECK(!key_bind_problem({"a_key_name_too_long", "grow", "{}"}).empty() && !key_bind_problem({"g", "_grow", "{}"}).empty());
 }
 

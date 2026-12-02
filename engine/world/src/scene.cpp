@@ -1308,7 +1308,7 @@ std::string key_bind_problem(const KeyBind& bind) {
         !std::all_of(bind.command.begin(), bind.command.end(), [&](char ch) { return word(ch) || letter(ch); })) {
         return "command must be a command's name";
     }
-    if (bind.args.empty() || bind.args.size() > k_max_key_bind_args || bind.args[0] != '{') {
+    if (bind.args.size() > k_max_key_bind_args || !Json::parse(bind.args, nullptr, false).is_object()) {
         return "args must be an object of at most " + std::to_string(k_max_key_bind_args) + " bytes";
     }
     return {};
@@ -1639,7 +1639,10 @@ void read_key_binds(Reader& root, std::vector<KeyBind>& out, std::string& error)
         }
         binds.push_back(std::move(b));
     }
-    if (error.empty()) out = std::move(binds);
+    if (!error.empty()) return;
+    // (By key, as the editor keeps them, whatever order a file by hand has.)
+    std::sort(binds.begin(), binds.end(), [](const KeyBind& a, const KeyBind& b) { return a.key < b.key; });
+    out = std::move(binds);
 }
 
 void read_clock(const Json& json, Clock& c, std::string& error) {

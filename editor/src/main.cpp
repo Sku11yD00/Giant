@@ -1161,11 +1161,18 @@ int run(const Options& options) {
         const bool menu_took = menus.update(input, pixels_per_point);
         // While a menu is open over play, the game stands still.
         float game_delta = static_cast<float>(menus.game_seconds(delta));
+        if (!play.playing()) key_binds.drop_waiting();
         if (play.playing()) {
             // The player's keys and mouse, not the editor camera's.
             if (!menu_took) play.handle_input(input, ui->wants_keyboard());
-            // Keys the world binds to commands (bind_key): not under a menu.
-            if (!menu_took && !menus.paused()) (void)key_binds.handle_input(input, state.scene, commands, ui->wants_keyboard());
+            // Keys the world binds to commands (bind_key): not under a menu,
+            // and none after one whose command stopped play or opened one.
+            const std::function<bool()> keys_may_run = [&] { return play.playing() && !menus.paused(); };
+            if (menu_took) {
+                key_binds.drop_waiting();
+            } else {
+                (void)key_binds.handle_input(input, state.scene, commands, ui->wants_keyboard(), keys_may_run);
+            }
         } else if (!state.game_mode) { // (a game has no editor camera, brush or panels: its menus only)
             viewport_camera.handle_input(input, ui->wants_mouse());
             terrain_brush.update(input, ui->wants_mouse(), static_cast<float>(window->point_width()),

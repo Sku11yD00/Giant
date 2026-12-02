@@ -2,7 +2,10 @@
 
 #include "giant/core/log.h"
 
+#include <algorithm>
 #include <array>
+#include <iterator>
+#include <utility>
 
 namespace giant::editor {
 
@@ -23,7 +26,12 @@ constexpr std::array<std::string_view, static_cast<usize>(Key::count)> k_names =
     "left_ctrl", "left_shift", "left_alt", "left_super", "right_ctrl", "right_shift", "right_alt", "right_super",
 };
 static_assert(k_names[static_cast<usize>(Key::right_super)] == "right_super" && k_names[static_cast<usize>(Key::z)] == "z" &&
-              k_names[static_cast<usize>(Key::n0)] == "0" && k_names[static_cast<usize>(Key::f12)] == "f12");
+              k_names[static_cast<usize>(Key::n0)] == "0" && k_names[static_cast<usize>(Key::f12)] == "f12" &&
+              k_names[static_cast<usize>(Key::tab)] == "tab" && k_names[static_cast<usize>(Key::del)] == "delete" &&
+              k_names[static_cast<usize>(Key::space)] == "space" && k_names[static_cast<usize>(Key::escape)] == "escape" &&
+              k_names[static_cast<usize>(Key::grave)] == "grave" && k_names[static_cast<usize>(Key::a)] == "a" &&
+              k_names[static_cast<usize>(Key::f1)] == "f1" && k_names[static_cast<usize>(Key::left_ctrl)] == "left_ctrl" &&
+              k_names[static_cast<usize>(Key::apostrophe)] == "apostrophe" && k_names[static_cast<usize>(Key::n9)] == "9");
 
 } // namespace
 
@@ -61,44 +69,85 @@ bool key_kept_from_binds(Key key) {
     }
 }
 
-u32 KeyBinds::handle_input(const std::vector<platform::InputEvent>& events, const world::Scene& scene,
-                           ai::CommandRegistry& commands, bool ui_has_keyboard) {
-    if (ui_has_keyboard || scene.key_binds.empty()) return 0;
-    constexpr u8 k_held = platform::modifier::ctrl | platform::modifier::alt | platform::modifier::super;
-    u32 ran = 0;
-    for (const platform::InputEvent& e : events) {
-        if (e.type != platform::InputEvent::Type::key || !e.down || e.repeat || (e.modifiers & k_held) != 0) continue;
-        const std::string_view name = key_name(e.key);
-        if (name.empty()) continue;
-        // (A copy: the command may change the binds.)
-        std::optional<world::KeyBind> bind;
-        for (const world::KeyBind& b : scene.key_binds) {
-            if (b.key == name) {
-                bind = b;
-                break;
-            }
-        }
-        if (!bind) continue;
-        Pressed pressed{bind->key, bind->command, false, {}};
-        const ai::Json args = ai::Json::parse(bind->args, nullptr, false);
-        if (!args.is_object()) {
-            pressed.error = "its args are not an object";
-        } else {
-            ai::ExecuteOptions options;
-            options.record_history = false;
-            const ai::CommandResult result = commands.execute(bind->command, args, options);
-            pressed.ok = result.ok;
-            pressed.error = result.error;
-        }
-        // (Said once, not at every press of a key that cannot do its thing.)
-        if (!pressed.ok && !(m_last && !m_last->ok && m_last->key == pressed.key && m_last->error == pressed.error)) {
-            log_warning("editor", "key " + pressed.key + " (" + pressed.command + "): " + pressed.error);
-        }
-        m_last = std::move(pressed);
-        ++m_presses;
-        ++ran;
+bool key_may_run(std::string_view command) {
+    static constexpr std::string_view k_commands[] = {
+        "grow", "stop_growth", "order", "ride", "dismount", "follow", "stop_following", "offer_hand", "pick_up",
+        "put_down", "withdraw_hand", "speak", "play_sound", "stop_sounds", "walk_to", "stop_walker", "play_animation",
+        "blend_animations", "set_morphs", "set_footfalls", "set_limbs", "ragdoll_entity", "get_up", "stop_ragdoll",
+        "impact", "fire", "dent_ground", "spawn_effect", "push_cloth", "push_swing", "make_noise", "carry_player",
+        "show_toast", "ui_set_values", "ui_fade", "set_time", "set_weather", "clear_weather", "save_game", "load_game",
+        "open_menu",
+    };
+    return std::find(std::begin(k_commands), std::end(k_commands), command) != std::end(k_commands);
+}
+
+std::string key_bind_refusal(const world::KeyBind& bind) {
+    const std::optional<Key> key = key_from_name(bind.key);
+    if (!key) return "no key is named '" + bind.key + "' (a letter, a digit, f1 to f12, tab, enter, left, right, up, down, ...)";
+    if (key_kept_from_binds(*key)) return "'" + bind.key + "' is the player's own key (w a s d, space, c, shift, escape) or a modifier";
+    if (!key_may_run(bind.command)) {
+        return bind.command + " is not for a key (a key runs what a game does as it is played: grow, order, ride, speak, show_toast, save_game, ...)";
     }
-    return ran;
+    return {};
+}
+
+void KeyBinds::answer(Key key, const world::Scene& scene, ai::CommandRegistry& commands, u32& answered) {
+    const std::string_view name = key_name(key);
+    if (name.empty()) return;
+    // (A copy: the command may change the scene.)
+    std::optional<world::KeyBind> bind;
+    for (const world::KeyBind& b : scene.key_binds) {
+        if (b.key == name) {
+            bind = b;
+            break;
+        }
+    }
+    if (!bind) return;
+    Pressed pressed{bind->key, bind->command, false, {}};
+    const ai::Json args = ai::Json::parse(bind->args, nullptr, false);
+    if (std::string refusal = key_bind_refusal(*bind); !refusal.empty()) {
+        pressed.error = std::move(refusal);
+    } else if (!args.is_object()) {
+        pressed.error = "its args are not an object";
+    } else {
+        ai::ExecuteOptions options;
+        options.record_history = false;
+        const ai::CommandResult result = commands.execute(bind->command, args, options);
+        pressed.ok = result.ok;
+        pressed.error = result.error;
+    }
+    // (Said once, not at every press of a key that cannot do its thing.)
+    if (!pressed.ok && !(m_last && !m_last->ok && m_last->key == pressed.key && m_last->error == pressed.error)) {
+        log_warning("editor", "key " + pressed.key + " (" + pressed.command + "): " + pressed.error);
+    }
+    m_last = std::move(pressed);
+    ++m_presses;
+    ++answered;
+}
+
+bool KeyBinds::press(Key key) {
+    if (m_waiting.size() >= k_most_waiting) return false;
+    if (m_waiting.capacity() == 0) m_waiting.reserve(k_most_waiting);
+    m_waiting.push_back(key);
+    return true;
+}
+
+u32 KeyBinds::handle_input(const std::vector<platform::InputEvent>& events, const world::Scene& scene,
+                           ai::CommandRegistry& commands, bool ui_has_keyboard, const std::function<bool()>& may_run) {
+    u32 answered = 0;
+    constexpr u8 k_held = platform::modifier::ctrl | platform::modifier::alt | platform::modifier::super;
+    const auto may = [&] { return !may_run || may_run(); };
+    if (!ui_has_keyboard && !scene.key_binds.empty()) {
+        for (const platform::InputEvent& e : events) {
+            if (e.type != platform::InputEvent::Type::key || !e.down || e.repeat || (e.modifiers & k_held) != 0) continue;
+            if (!may()) break;
+            answer(e.key, scene, commands, answered);
+        }
+    }
+    // What press_key put by (told, not typed: a text field with the keys does not hold it).
+    for (usize i = 0; i < m_waiting.size() && may(); ++i) answer(m_waiting[i], scene, commands, answered);
+    m_waiting.clear();
+    return answered;
 }
 
 } // namespace giant::editor
