@@ -7180,16 +7180,22 @@ and load, settings), which also route the real mouse and keys to screens.
   pitch, and `PlayState::eyes()` is the eyes whichever it is (what the
   people see, what a save and `set_player_start` take for where the
   player is). In third the camera stands `view_distance` metres (4; 1
-  to 1000, `zoom` multiplies it) back from the eyes along where they
-  look and `k_view_rise` (0.5 m) up, so the body is under the middle of
-  the picture and looking down raises the camera; it is never lower
+  to 300, `zoom` multiplies it: the trees' trunks and loose things are
+  bodies only within some 380 m of the camera, so no further) back from
+  the eyes along where they look and `k_view_rise` (0.5 m, less within a
+  metre so it comes home to the eyes) up, so the body is under the middle
+  of the picture and looking down raises the camera; it is never lower
   than `k_view_floor` (0.5 m) over the feet, so looking up brings it
   down behind the player and not into the ground. One ray a frame from
   the eyes to where it would stand, against the fixed world only
   (ground, walls), and a second while something carries the player,
-  against that entity's bodies only (in a giant's hand or on her
-  shoulder the camera is not inside her), keep it `k_view_clear` (0.3 m)
-  short of what is in the way and that far off its surface: at once
+  against the body it is on and that entity's other bodies (in a giant's
+  hand or on her shoulder the camera is not inside her: `carry_on` is
+  told whose a palm is, the seat is hers by `set_stand_in`; her walking
+  character, which stands round a rider, is let through), keep it
+  `k_view_clear` (0.3 m) off the face of what is in the way (further
+  short of it along a line that meets it at a shallow angle, 1.5 m at
+  most; what is further off than that is not in the way yet): at once
   when something comes in the way, gliding (`k_view_ease`) otherwise,
   as it glides between the two views. Nothing else that moves stops it
   (it would throw the camera about). In first person nothing of this

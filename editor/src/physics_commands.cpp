@@ -972,14 +972,14 @@ void register_physics_commands(ai::CommandRegistry& registry, EditorState& state
     add(registry,
         {"set_player_view",
          "How the player's view is while playing: `view` \"first\" (through its eyes), \"third\" (from "
-         "`distance` metres behind the eyes along where it looks and half a metre up, 1 to 1000, 4 unless "
+         "`distance` metres behind the eyes along where it looks and half a metre up, 1 to 300, 4 unless "
          "set: what shows how small the player is beside what has grown) or \"toggle\" (the other one: for "
          "a key, bind_key). `zoom` multiplies the distance it has (0.1 to 10: 1.5 on one key and 0.67 on "
          "another step back and in). The camera glides between the views; in third it stops short of the "
          "ground, walls and whatever carries the player (her hand, her shoulder), never through them, and "
          "is never lower than the player's knees. The player walks and looks the same in both. `figure` is "
          "the entity drawn as the player's body (0: none; body \"none\", a mesh's feet at its origin and its "
-         "front its +z): it stands where the player does, facing where it looks, while the camera is back "
+         "front its +z; not a decal, cloth or one that walks): it stands where the player does, facing where it looks, while the camera is back "
          "far enough to see it, and is out of sight otherwise; one with matched clips (set_animation) walks "
          "and runs as the player does. Set before or while playing and kept through play stopped and begun; "
          "another scene has no figure; not saved (a game sets it, by a key or a script). View state, not "
@@ -989,7 +989,7 @@ void register_physics_commands(ai::CommandRegistry& registry, EditorState& state
               {"additionalProperties", false},
               {"properties",
                {{"view", {{"type", "string"}, {"enum", {"first", "third", "toggle"}}}},
-                {"distance", {{"type", "number"}, {"minimum", 1}, {"maximum", 1000}}},
+                {"distance", {{"type", "number"}, {"minimum", 1}, {"maximum", 300}}},
                 {"zoom", {{"type", "number"}, {"minimum", 0.1}, {"maximum", 10}}},
                 {"figure", {{"type", "integer"}, {"minimum", 0}, {"maximum", 9007199254740991.0}}}}}},
          false,

@@ -139,8 +139,9 @@ public:
     enum class View : u8 { first, third };
     void set_view(View to) { m_view = to; }
     View view_now() const { return m_view; }
-    static constexpr float k_min_view_distance = 1.0f, k_max_view_distance = 1000.0f, k_view_ease = 10.0f;
-    static constexpr float k_view_clear = 0.3f; // metres the camera keeps from what stops it
+    static constexpr float k_min_view_distance = 1.0f, k_max_view_distance = 300.0f, k_view_ease = 10.0f;
+    static constexpr float k_view_clear = 0.3f; // metres the camera keeps from the face of what stops it
+    static constexpr float k_view_clear_most = 1.5f; // and at most this far short of it along its line (met at a shallow angle)
     static constexpr float k_view_rise = 0.5f, k_view_floor = 0.5f;
     void set_view_distance(float metres);
     float view_distance() const { return m_view_distance; }
@@ -198,7 +199,9 @@ public:
     std::optional<world::EntityId> carried_by() const;
     // Carried by a body that is no entity's (a giant's palm: HandState), as carry; and the
     // body carrying it, whoever's (k_no_body: none).
-    bool carry_on(sim::BodyId body);
+    // (`whose`: the entity the body is part of, when the physics does not know it: a giant's palm.
+    // The third-person camera is kept out of that entity's bodies.)
+    bool carry_on(sim::BodyId body, world::EntityId whose = 0);
     sim::BodyId carrier() const;
     // Its feet put there now, standing still, let go of by what carried it (what lifts it onto
     // a palm, before that carries it). False when not playing or still being put down, or for a
@@ -260,6 +263,8 @@ private:
     bool m_figure_shown = false;
     DVec3 m_figure_away{};             // where it is left while not seen
     Vec3 m_speed_at{};                 // how the player walks on the ground (level), as after_step last had it
+    sim::BodyId m_carried_on = sim::k_no_body; // carry_on's body
+    world::EntityId m_carried_whose = 0;       // and whose it is
     float m_shake = 0.0f;       // metres the camera rides by now
     float m_shake_coming = 0.0f; // metres still to come in
     double m_shake_time = 0.0;  // seconds since it began

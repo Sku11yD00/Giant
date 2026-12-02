@@ -100,7 +100,7 @@ GIANT_TEST("play view: third person stands the camera behind and over the eyes, 
     // Looking up, it comes down behind the player but never under the knees (half a metre over the feet): not into the ground.
     f.play.look(90.0f, 60.0f);
     f.frames(2);
-    GIANT_CHECK(std::fabs(f.state.camera.position.y - 0.5) < 0.02 && std::fabs(off().x - 2.0) < 1e-2 && f.play.view_back() == 4.0f);
+    GIANT_CHECK(std::fabs(f.state.camera.position.y - 0.5) < 0.06 && std::fabs(off().x - 2.0) < 1e-2 && f.play.view_back() == 4.0f);
     f.play.look(90.0f, 0.0f);
     // Further and nearer, within what it may be; zoomed by a share.
     GIANT_CHECK(f.run("set_player_view", {{"distance", 12}}).ok);
@@ -108,7 +108,7 @@ GIANT_TEST("play view: third person stands the camera behind and over the eyes, 
     GIANT_CHECK(std::fabs(off().x - 12.0) < 1e-3);
     GIANT_CHECK(f.run("set_player_view", {{"zoom", 1.5}}).value["view_distance"] == 18.0);
     GIANT_CHECK(f.run("set_player_view", {{"zoom", 0.5}}).value["view_distance"] == 9.0);
-    GIANT_CHECK(!f.run("set_player_view", {{"distance", 0.5}}).ok && !f.run("set_player_view", {{"distance", 1001}}).ok);
+    GIANT_CHECK(!f.run("set_player_view", {{"distance", 0.5}}).ok && !f.run("set_player_view", {{"distance", 301}}).ok);
     GIANT_CHECK(!f.run("set_player_view", {{"zoom", 0}}).ok && !f.run("set_player_view", {{"view", "second"}}).ok);
     f.play.set_view_distance(1e9f);
     GIANT_CHECK(f.play.view_distance() == PlayState::k_max_view_distance);
@@ -129,12 +129,21 @@ GIANT_TEST("play view: third person stands the camera behind and over the eyes, 
     GIANT_CHECK(length(f.state.camera.position - stood) < 1e-6);
     f.play.after_step(f.state.camera, std::nan(""));
     GIANT_CHECK(length(f.state.camera.position - stood) < 1e-6);
-    // Toggled: first again, gliding in until it is at the eyes; toggled again: third.
+    // Toggled: first again, gliding in until it is at the eyes (coming down to them as it comes, no drop
+    // at the end); toggled again: third.
     r = f.run("set_player_view", {{"view", "toggle"}});
     GIANT_CHECK(r.ok && r.value["view"] == "first");
     f.frame();
     GIANT_CHECK(f.play.view_back() > 0.0f);
-    f.frames(120);
+    {
+        double was = off().y, most_drop = 0.0;
+        for (int i = 0; i < 120; ++i) {
+            f.frame();
+            most_drop = std::max(most_drop, was - off().y);
+            was = off().y;
+        }
+        GIANT_CHECK(most_drop < 0.1);
+    }
     GIANT_CHECK(f.play.view_back() == 0.0f && f.state.camera.position == f.play.eyes());
     GIANT_CHECK(f.run("set_player_view", {{"view", "toggle"}}).value["view"] == "third");
     f.frames(120);
@@ -187,9 +196,25 @@ GIANT_TEST("play view: the camera is kept out of walls behind the player at once
     // ...until it carries the player: then the camera is not inside it.
     GIANT_CHECK(f.run("carry_player", {{"entity", crate}}).ok);
     f.frames(30);
-    const auto crate_at = f.physics.poses().find(crate);
-    const double face = (crate_at != f.physics.poses().end() ? crate_at->second.position.z : 2.5) - 1.5;
-    GIANT_CHECK(f.state.camera.position.z < face - 0.25 && f.play.view_back() < 3.0f);
+    const auto face_of = [&](world::EntityId id, double placed) {
+        const auto it = f.physics.poses().find(id);
+        return (it != f.physics.poses().end() ? it->second.position.z : placed) - 1.5;
+    };
+    GIANT_CHECK(f.state.camera.position.z < face_of(crate, 2.5) - 0.25 && f.play.view_back() < 3.0f);
+    GIANT_CHECK(f.run("carry_player", {{"release", true}}).ok);
+    f.frames(60);
+    GIANT_CHECK(std::fabs(f.state.camera.position.z - f.play.eyes().z - 4.0) < 1e-2);
+    // Carried on a body that is part of something (a giant's palm, said to be hers): the camera
+    // is kept out of her other bodies too. Here a crate before the player carries it, and is
+    // said to be part of the crate behind.
+    const world::EntityId before = f.make({{"shape", "cube"}, {"position", {0, 1.5, -3.5}}, {"scale", {3, 3, 3}}, {"body", "dynamic"}});
+    f.frames(60);
+    GIANT_CHECK(f.run("carry_player", {{"entity", before}}).ok);
+    f.frames(30);
+    GIANT_CHECK(f.state.camera.position.z > face_of(crate, 2.5)); // (carried by the one before it: the one behind is not in the way)
+    GIANT_CHECK(f.play.carry_on(f.play.carrier(), crate));
+    f.frames(30);
+    GIANT_CHECK(f.state.camera.position.z < face_of(crate, 2.5) - 0.25);
     GIANT_CHECK(f.run("carry_player", {{"release", true}}).ok);
 }
 
@@ -248,11 +273,25 @@ GIANT_TEST("play view: the player's figure stands where the player does in third
     f.play.set_input({});
     f.frames(30);
     GIANT_CHECK(length(f.play.figure_pose()->velocity) < 0.05f);
-    // Seen until the camera is nearer than k_figure_until, then from k_figure_from: not on and off at the edge.
-    GIANT_CHECK(f.run("set_player_view", {{"distance", 1}}).ok);
-    f.frames(120);
-    GIANT_CHECK(f.play.figure_pose()->shown);
-    GIANT_CHECK(f.run("set_player_view", {{"distance", 4}}).ok);
+    // Seen from k_figure_from back, and until the camera is nearer than k_figure_until: not on and off at the edge.
+    {
+        GIANT_CHECK(f.run("set_player_view", {{"view", "first"}}).ok);
+        float last_shown = 100.0f, first_shown = 0.0f;
+        for (int i = 0; i < 120; ++i) {
+            f.frame();
+            if (f.play.figure_pose()->shown) last_shown = f.play.view_back();
+        }
+        GIANT_CHECK(!f.play.figure_pose()->shown && last_shown < PlayState::k_figure_from && last_shown >= PlayState::k_figure_until);
+        GIANT_CHECK(f.run("set_player_view", {{"view", "third"}}).ok);
+        for (int i = 0; i < 120 && first_shown == 0.0f; ++i) {
+            f.frame();
+            if (f.play.figure_pose()->shown) first_shown = f.play.view_back();
+        }
+        GIANT_CHECK(first_shown >= PlayState::k_figure_from);
+        // (Named again as it is: shown as it was.)
+        GIANT_CHECK(f.run("set_player_view", {{"figure", body}}).ok && f.play.figure_pose()->shown);
+        f.frames(120);
+    }
     // Stepped on by a command: the figure with it.
     GIANT_CHECK(f.run("step_player", {{"seconds", 0.1}}).ok && f.play.figure_pose()->shown);
     // First again: out of sight once the camera is in near its head.

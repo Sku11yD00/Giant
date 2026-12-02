@@ -291,6 +291,7 @@ bool PlayState::before_step(const world::Scene& scene, EditorCamera& camera, u64
 void PlayState::after_step(EditorCamera& camera, double seconds) {
     const std::optional<sim::CharacterState> s = player();
     if (!s) return;
+    const double dt = std::isfinite(seconds) ? std::max(seconds, 0.0) : 0.0; // (a frame of no countable time: none)
     // Between the last two fixed steps, by how far time is into the next.
     const double t = m_physics.world().step_fraction();
     const DVec3 at = s->previous + (s->position - s->previous) * t;
@@ -300,13 +301,12 @@ void PlayState::after_step(EditorCamera& camera, double seconds) {
     const double rise = eye - m_eye;
     if (s->on_ground && s->carrier == sim::k_no_body && !s->climbing && rise > 0.0 &&
         rise <= static_cast<double>(m_settings.body.step_height) + 0.05) {
-        m_eye += rise * (1.0 - std::exp(-k_eye_ease * std::max(seconds, 0.0)));
+        m_eye += rise * (1.0 - std::exp(-k_eye_ease * dt));
     } else {
         m_eye = eye;
     }
     camera.position = {at.x, m_eye, at.z};
     if (m_shake > 0.0f || m_shake_coming > 0.0f) {
-        const double dt = std::isfinite(seconds) ? std::max(seconds, 0.0) : 0.0;
         m_shake_time += dt;
         m_shake *= static_cast<float>(std::exp(-dt / static_cast<double>(k_shake_seconds)));
         const float in = std::min(m_shake_coming, k_most_shake * static_cast<float>(dt) / k_shake_in);
@@ -326,12 +326,13 @@ void PlayState::after_step(EditorCamera& camera, double seconds) {
     const Vec3 back = rotate(quat_from_euler({m_pitch, m_yaw, 0.0f}), {0.0f, 0.0f, 1.0f}); // (it looks down its -z)
     // Where it would stand with nothing in the way, at the longer of the
     // boom wanted and the boom it has: over the head's height (the body is
-    // not in the middle of what is looked at), and never under the knees
-    // (looking up, it comes down behind the player, not into the ground).
+    // not in the middle of what is looked at; less so within a metre, so
+    // it comes home to the eyes), and never under the knees (looking up,
+    // it comes down behind the player, not into the ground).
     const float reach = std::max(want, m_view_back);
     DVec3 stand = to_world(back * reach, m_eye_at);
-    stand.y += static_cast<double>(k_view_rise);
-    stand.y = std::max(stand.y, m_feet_at.y + static_cast<double>(k_view_floor));
+    stand.y += static_cast<double>(k_view_rise * std::min(reach, 1.0f));
+    stand.y = std::max(stand.y, std::min(m_feet_at.y + static_cast<double>(k_view_floor), m_eye_at.y));
     const DVec3 along = stand - m_eye_at;
     const double span = length(along);
     if (!(span > 1e-6)) return;
@@ -339,32 +340,44 @@ void PlayState::after_step(EditorCamera& camera, double seconds) {
     // Not through the ground or a wall: what is fixed stops it, and what
     // carries the player (a giant's hand, her shoulder: the camera is not
     // inside her). Nothing else that moves does (it would throw the camera about).
+    const sim::PhysicsWorld& world = m_physics.world();
+    const double cast = span + static_cast<double>(k_view_clear_most);
     sim::PhysicsWorld::RayFilter fixed;
     fixed.fixed_only = true;
-    std::optional<sim::RayHit> hit = m_physics.world().raycast(m_eye_at, way, span + static_cast<double>(k_view_clear), fixed);
+    std::optional<sim::RayHit> hit = world.raycast(m_eye_at, way, cast, fixed);
     if (s->carrier != sim::k_no_body) {
-        if (const world::EntityId carrier = m_physics.bodies().entity_of(s->carrier); carrier != 0) {
-            sim::PhysicsWorld::RayFilter hers;
-            hers.accept = [carrier](sim::BodyId, u64 user) { return user == carrier; };
-            const auto met = m_physics.world().raycast(m_eye_at, way, span + static_cast<double>(k_view_clear), hers);
-            if (met && (!hit || met->distance < hit->distance)) hit = met;
-        }
+        const sim::BodyId on = s->carrier;
+        const world::EntityId whose = on == m_carried_on && m_carried_whose != 0 ? m_carried_whose : m_physics.entity_of(on);
+        sim::PhysicsWorld::RayFilter hers;
+        // (What it rides on, and her other bodies: not her walking character, which stands round a rider.
+        // One pointer held: nothing is allocated for it.)
+        const struct {
+            const sim::PhysicsWorld& world;
+            sim::BodyId on;
+            world::EntityId whose;
+        } carried{world, on, whose};
+        hers.accept = [&carried](sim::BodyId body, u64 user) {
+            return body == carried.on || (carried.whose != 0 && user == carried.whose && !carried.world.is_character_body(body));
+        };
+        const auto met = world.raycast(m_eye_at, way, cast, hers);
+        if (met && (!hit || met->distance < hit->distance)) hit = met;
     }
-    // (As a share of the way to where it would stand, so what is wanted and what is clear compare.)
+    // Short of what stopped it by what keeps it k_view_clear off its face
+    // (further along a line that meets it at a shallow angle; one met
+    // further off than that is not in the way yet: nothing jumps as it comes).
+    // As a share of the way to where it would stand, so what is wanted and what is clear compare.
     float clear = reach;
-    if (hit) clear = reach * static_cast<float>(std::clamp((hit->distance - static_cast<double>(k_view_clear)) / span, 0.0, 1.0));
+    if (hit) {
+        const float square = std::fabs(way.x * hit->normal.x + way.y * hit->normal.y + way.z * hit->normal.z);
+        const double keep = std::min(static_cast<double>(k_view_clear) / static_cast<double>(std::max(square, 1e-3f)),
+                                     static_cast<double>(k_view_clear_most));
+        clear = reach * static_cast<float>(std::clamp((hit->distance - keep) / span, 0.0, 1.0));
+    }
     const float to = std::min(want, clear);
-    const double dt = std::isfinite(seconds) ? std::max(seconds, 0.0) : 0.0;
     m_view_back += (to - m_view_back) * static_cast<float>(1.0 - std::exp(-static_cast<double>(k_view_ease) * dt));
     if (std::fabs(to - m_view_back) < 0.005f) m_view_back = to;
     m_view_back = std::min(m_view_back, clear); // (kept clear at once, glided otherwise)
     camera.position = m_eye_at + along * static_cast<double>(m_view_back / reach);
-    // Held off what stopped it, not only short of it along the line (else
-    // a boom that meets the ground at a shallow angle lies on it).
-    if (hit && clear > 0.0f) {
-        const float nearness = std::clamp((m_view_back - (clear - 0.5f)) / 0.5f, 0.0f, 1.0f);
-        camera.position = to_world(hit->normal * (k_view_clear * nearness), camera.position);
-    }
 }
 
 void PlayState::set_view_distance(float metres) {
@@ -372,6 +385,7 @@ void PlayState::set_view_distance(float metres) {
 }
 
 void PlayState::set_figure(world::EntityId entity, u64 scene_identity) {
+    if (entity == m_figure && scene_identity == m_figure_scene) return; // (as it is: shown or not as it was)
     m_figure = entity;
     m_figure_scene = scene_identity;
     m_figure_shown = false;
@@ -432,9 +446,12 @@ bool PlayState::carry(world::EntityId entity) {
     return body != sim::k_no_body && m_physics.world().carry_character(m_player, body);
 }
 
-bool PlayState::carry_on(sim::BodyId body) {
+bool PlayState::carry_on(sim::BodyId body, world::EntityId whose) {
     if (!playing() || m_placing || body == sim::k_no_body) return false;
-    return m_physics.world().carry_character(m_player, body);
+    if (!m_physics.world().carry_character(m_player, body)) return false;
+    m_carried_on = body;
+    m_carried_whose = whose;
+    return true;
 }
 
 sim::BodyId PlayState::carrier() const {

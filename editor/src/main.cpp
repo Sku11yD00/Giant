@@ -1195,7 +1195,7 @@ int run(const Options& options) {
         // room in the geometry pool, the voxel world's count when it is turned off).
         {
             const bool screen = menus.loading().on;
-            view_jump.see(state.camera.position, static_cast<double>(delta), screen || (state.game_mode && play.playing()));
+            view_jump.see(play.playing() ? play.eyes() : state.camera.position, static_cast<double>(delta), screen || (state.game_mode && play.playing()));
             if (view_jump.on()) {
                 const editor::TerrainMeshStats ground = terrain_meshes.stats();
                 u64 coming = u64{ground.building - ground.waiting} + scatter.stats().building;
