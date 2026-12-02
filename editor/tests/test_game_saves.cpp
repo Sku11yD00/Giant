@@ -6,6 +6,7 @@
 #include "../src/clock_state.h"
 #include "../src/editor_commands.h"
 #include "../src/game_saves.h"
+#include "../src/follower_state.h"
 #include "../src/growth_state.h"
 #include "../src/hit_targets.h"
 #include "../src/mesh_library.h"
@@ -156,7 +157,7 @@ GIANT_TEST("game saves: what simulating broke is saved beside the world and show
         r = run("save_game", {{"slot", "one"}, {"wait", true}});
         GIANT_CHECK(r.ok && r.value["saves"] == 1 && r.value["error"] == "" && r.value["base_slot"] == "one");
         const u64 cells = r.value["cells"].get<u64>();
-        GIANT_CHECK(cells >= 2 && r.value["written"] == cells + 7); // the cells and the sections (camera, weather, bodies, walkers, growth, ragdolls, people)
+        GIANT_CHECK(cells >= 2 && r.value["written"] == cells + 8); // the cells and the sections (camera, weather, bodies, walkers, growth, followers, ragdolls, people)
         // The world itself is untouched.
         GIANT_CHECK(scene.damage().size() == 1 && scene.game_damage().empty() && world_files(folder) == files);
         GIANT_CHECK(std::filesystem::exists(folder / "saves" / "one" / "save.json"));
@@ -182,7 +183,7 @@ GIANT_TEST("game saves: what simulating broke is saved beside the world and show
         GIANT_CHECK(!run("keep_damage").ok); // the game's is not the world's
         // Saved again, nothing changed: only the sections are written.
         r = run("save_game", {{"slot", "one"}, {"wait", true}});
-        GIANT_CHECK(r.ok && r.value["written"] == 7 && r.value["cells"] == cells);
+        GIANT_CHECK(r.ok && r.value["written"] == 8 && r.value["cells"] == cells);
         GIANT_CHECK(world_files(folder) == files);
         GIANT_CHECK(scene.game_damage_in({3, 0}) == nullptr); // the world's alone there: not the save's
         // The scene's weather changed: it shows again.
@@ -193,11 +194,11 @@ GIANT_TEST("game saves: what simulating broke is saved beside the world and show
         GIANT_CHECK(run("delete_save", {{"slot", "one"}, {"wait", true}}).ok);
         GIANT_CHECK(run("get_save").value["base_slot"] == "");
         r = run("save_game", {{"slot", "one"}, {"wait", true}});
-        GIANT_CHECK(r.ok && r.value["written"] == cells + 7);
+        GIANT_CHECK(r.ok && r.value["written"] == cells + 8);
 
         // Another slot (whole), then made to look of another world: refused unless forced.
         r = run("save_game", {{"slot", "two"}, {"wait", true}});
-        GIANT_CHECK(r.ok && r.value["written"] == cells + 7);
+        GIANT_CHECK(r.ok && r.value["written"] == cells + 8);
         const std::filesystem::path manifest = folder / "saves" / "two" / "save.json";
         std::string text = read_all(manifest);
         const usize at = text.find("\"hash\": \"");
@@ -408,7 +409,7 @@ GIANT_TEST("game saves: the ground dented is saved and pressed in again, never i
         GIANT_CHECK(physics.dent(scene, crater, {20.0, 1.0, 20.0}) == 1);
         GIANT_CHECK(*scene.terrain.find({0, 0}) != dented0);
         r = run("save_game", {{"slot", "dug"}, {"wait", true}});
-        GIANT_CHECK(r.ok && r.value["tiles"] == 2 && r.value["written"] == 8); // tile 0's cell, camera, weather, bodies, walkers, growth, ragdolls, people
+        GIANT_CHECK(r.ok && r.value["tiles"] == 2 && r.value["written"] == 9); // tile 0's cell, camera, weather, bodies, walkers, growth, followers, ragdolls, people
         GIANT_CHECK(run("simulate", {{"on", false}}).ok);
         frame();
         GIANT_CHECK(*scene.terrain.find({0, 0}) == dented0);
@@ -919,6 +920,90 @@ GIANT_TEST("game saves: what had grown is the size it was, part way through its 
                 if (e.path().filename().string().rfind("growth.", 0) == 0) std::ofstream(e.path(), std::ios::binary) << bad;
             }
             GIANT_CHECK(!run("load_game", {{"slot", "grown"}, {"wait", true}}).ok);
+        }
+    }
+    std::error_code error;
+    std::filesystem::remove_all(folder, error);
+}
+
+GIANT_TEST("game saves: who followed whom follows again after loading") {
+    const std::filesystem::path folder = fresh_folder();
+    {
+        PhysicsState physics;
+        FollowerState followers;
+        WorldStreaming streaming;
+        GameSaves saves;
+        EditorState state;
+        state.physics = &physics;
+        state.followers = &followers;
+        state.world = &streaming;
+        state.saves = &saves;
+        ai::CommandRegistry commands;
+        register_scene_commands(commands, state);
+        register_physics_commands(commands, state);
+        register_save_commands(commands, state);
+        const auto run = [&](const char* name, const Json& args = Json::object()) {
+            return commands.execute(name, args, {});
+        };
+        world::Scene& scene = state.scene;
+        const auto person = [&](double x, double z) {
+            world::Entity e;
+            e.shape = world::Shape::cube;
+            e.body = world::BodyKind::none;
+            e.transform.position = {x, 0.9, z};
+            e.transform.scale = {0.5f, 1.8f, 0.5f};
+            return scene.add(e);
+        };
+        const world::EntityId a = person(16.0, 30.0);
+        const world::EntityId b = person(16.0, 36.0);
+        const world::EntityId c = person(16.0, 40.0);
+        GIANT_CHECK(streaming.create(folder, scene, state.scene_generation, {}).error.empty());
+        const auto frame = [&] {
+            physics.update(scene, scene.take_changes(), 1.0 / 60.0);
+            saves.update(state, 1.0 / 60.0);
+        };
+        frame();
+        GIANT_CHECK(run("simulate", {{"on", true}}).ok);
+        FollowerState::Settings how;
+        how.distance = 2.5f;
+        how.speed = 2.0f;
+        how.run_speed = 6.0f;
+        how.run_from = 4.0f;
+        how.back_off = false;
+        GIANT_CHECK(followers.follow(scene, physics, a, 0, how).empty() && followers.follow(scene, physics, b, a, {}).empty());
+        ai::CommandResult r = run("save_game", {{"slot", "led"}, {"wait", true}});
+        GIANT_CHECK(r.ok && r.value["followers"] == 2);
+        // Stopped (all let go), then loaded: the same two, as they were told.
+        GIANT_CHECK(run("simulate", {{"on", false}}).ok);
+        frame();
+        followers.current(scene, physics);
+        GIANT_CHECK(followers.followers().empty());
+        r = run("load_game", {{"slot", "led"}, {"wait", true}});
+        GIANT_CHECK(r.ok && physics.simulating() && saves.status().followers == 2 && followers.followers().size() == 2);
+        const FollowerState::Follower* fa = followers.find(a);
+        const FollowerState::Follower* fb = followers.find(b);
+        GIANT_CHECK(fa != nullptr && fa->leader == 0 && fa->settings.distance == 2.5f && fa->settings.speed == 2.0f &&
+                    fa->settings.run_speed == 6.0f && fa->settings.run_from == 4.0f && !fa->settings.back_off);
+        GIANT_CHECK(fb != nullptr && fb->leader == a && fb->settings.distance == 1.0f);
+        // Loaded over a game in which another followed: only the save's.
+        GIANT_CHECK(followers.follow(scene, physics, c, 0, {}).empty());
+        r = run("load_game", {{"slot", "led"}, {"wait", true}});
+        GIANT_CHECK(r.ok && followers.followers().size() == 2 && followers.find(c) == nullptr);
+        // Saved while not simulating: none kept.
+        GIANT_CHECK(run("simulate", {{"on", false}}).ok);
+        frame();
+        r = run("save_game", {{"slot", "still"}, {"wait", true}});
+        GIANT_CHECK(r.ok && r.value["followers"] == 0);
+        // Bad sections are refused whole: a speed out of range, one following itself, one twice.
+        for (const char* bad : {"{\"followers\": [{\"entity\": 1, \"leader\": 0, \"distance\": 1, \"speed\": 500, \"run_speed\": 4, \"run_from\": 3}]}",
+                                "{\"followers\": [{\"entity\": 1, \"leader\": 1, \"distance\": 1, \"speed\": 1, \"run_speed\": 4, \"run_from\": 3}]}",
+                                "{\"followers\": [{\"entity\": 1, \"leader\": 0, \"distance\": 1, \"speed\": 1, \"run_speed\": 4, \"run_from\": 3}, "
+                                "{\"entity\": 1, \"leader\": 2, \"distance\": 1, \"speed\": 1, \"run_speed\": 4, \"run_from\": 3}]}",
+                                "{\"followers\": [{\"entity\": 1, \"leader\": 0}]}"}) {
+            for (const auto& e : std::filesystem::directory_iterator(folder / "saves" / "led" / "sections")) {
+                if (e.path().filename().string().rfind("followers.", 0) == 0) std::ofstream(e.path(), std::ios::binary) << bad;
+            }
+            GIANT_CHECK(!run("load_game", {{"slot", "led"}, {"wait", true}}).ok);
         }
     }
     std::error_code error;

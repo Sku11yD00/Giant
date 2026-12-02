@@ -7,6 +7,7 @@
 #include "physics_state.h"
 #include "play_state.h"
 #include "ragdoll_state.h"
+#include "follower_state.h"
 #include "growth_state.h"
 #include "walker_state.h"
 #include "clock_state.h"
@@ -196,6 +197,12 @@ struct GameSaves::Sections {
         std::optional<GrowthState::Seen> seen;
     };
     std::vector<Grown> growth;
+    struct Following {
+        world::EntityId entity = 0;
+        world::EntityId leader = 0; // 0: the player
+        FollowerState::Settings settings;
+    };
+    std::vector<Following> followers;
 };
 
 struct GameSaves::Pending {
@@ -431,6 +438,25 @@ std::string GameSaves::save_to(EditorState& state, const std::string& slot, bool
         grown = growing.size();
         sections["growth"] = Json{{"growing", std::move(growing)}}.dump(1) + "\n";
     }
+    // Who follows whom (only while simulating: they are let go when that stops).
+    usize following = 0;
+    {
+        Json list = Json::array();
+        if (state.physics != nullptr && state.physics->simulating() && state.followers != nullptr) {
+            state.followers->current(state.scene, *state.physics);
+            for (const FollowerState::Follower& f : state.followers->followers()) {
+                list.push_back({{"entity", f.entity},
+                                {"leader", f.leader},
+                                {"distance", f.settings.distance},
+                                {"speed", f.settings.speed},
+                                {"run_speed", f.settings.run_speed},
+                                {"run_from", f.settings.run_from},
+                                {"back_off", f.settings.back_off}});
+            }
+        }
+        following = list.size();
+        sections["followers"] = Json{{"followers", std::move(list)}}.dump(1) + "\n";
+    }
     // The ragdolls (only while simulating: they lie in it), those of a load not lying again yet too.
     usize lying = 0;
     {
@@ -601,6 +627,7 @@ std::string GameSaves::save_to(EditorState& state, const std::string& slot, bool
     m_status.bodies = posed;
     m_status.walkers = walking;
     m_status.grown = grown;
+    m_status.followers = following;
     m_status.ragdolls = lying;
     m_status.people = peopled;
     m_status.gather_ms =
@@ -934,6 +961,35 @@ std::string GameSaves::begin_load(EditorState& state, const std::string& slot, b
                     }
                     p->sections.growth.push_back(grown);
                 }
+            } else if (name == "followers") {
+                if (!only_keys(j, {"followers"}) || !j.value("followers", Json::array()).is_array() ||
+                    j.value("followers", Json::array()).size() > FollowerState::k_max_followers)
+                    return fail(file + ": bad followers");
+                std::set<world::EntityId> ids;
+                for (const Json& e : j.value("followers", Json::array())) {
+                    double distance = 0.0, speed = 0.0, run_speed = 0.0, run_from = 0.0;
+                    if (!e.is_object() || !only_keys(e, {"entity", "leader", "distance", "speed", "run_speed", "run_from", "back_off"}) ||
+                        !e.contains("entity") || !e["entity"].is_number_unsigned() || e["entity"].get<u64>() == 0 ||
+                        e["entity"].get<u64>() > world::k_max_any_entity_id || !e.contains("leader") ||
+                        !e["leader"].is_number_unsigned() || e["leader"].get<u64>() > world::k_max_any_entity_id ||
+                        e["leader"].get<u64>() == e["entity"].get<u64>() || !e.contains("distance") ||
+                        !finite_in(e["distance"], 0.0, 100.0, distance) || !e.contains("speed") ||
+                        !finite_in(e["speed"], 0.1, 20.0, speed) || !e.contains("run_speed") ||
+                        !finite_in(e["run_speed"], 0.1, 20.0, run_speed) || !e.contains("run_from") ||
+                        !finite_in(e["run_from"], 1.0, 100.0, run_from) || !e.value("back_off", Json(true)).is_boolean())
+                        return fail(file + ": a bad follower");
+                    if (!ids.insert(e["entity"].get<u64>()).second) return fail(file + ": one following twice");
+                    Sections::Following f;
+                    f.entity = e["entity"].get<u64>();
+                    f.leader = e["leader"].get<u64>();
+                    f.settings.distance = static_cast<float>(distance);
+                    f.settings.speed = static_cast<float>(speed);
+                    f.settings.run_speed = static_cast<float>(run_speed);
+                    f.settings.run_from = static_cast<float>(run_from);
+                    f.settings.back_off = e.value("back_off", true);
+                    f.settings = FollowerState::within(f.settings);
+                    p->sections.followers.push_back(f);
+                }
             } // (another engine's sections: left)
         }
         auto cells = std::make_shared<std::map<save::CellKey, GameCell>>();
@@ -1088,6 +1144,7 @@ void GameSaves::take(EditorState& state) {
     forget_people();
     if (state.walkers != nullptr) state.walkers->clear(); // (walking in the game being left)
     if (state.growth != nullptr) state.growth->clear();   // (grown in it)
+    if (state.followers != nullptr) state.followers->clear();
     if (state.ragdolls != nullptr && state.meshes != nullptr) state.ragdolls->clear(state.scene, *state.meshes); // (lying in it)
     forget_base(); // (another game now: the other base is not of it)
     m_applying = std::move(p->loaded);
@@ -1112,6 +1169,7 @@ void GameSaves::take(EditorState& state) {
     m_status.bodies_skipped = 0;
     m_status.walkers = m_sections->walkers.size();
     m_status.grown = 0;
+    m_status.followers = 0;
     m_status.walkers_applied = 0;
     m_status.walkers_skipped = 0;
     m_status.ragdolls = m_sections->ragdolls.size();
@@ -1183,6 +1241,13 @@ void GameSaves::finish_load(EditorState& state) {
             if (state.growth->restore(state.scene, state.physics->runs(), g.entity, g.growth, g.seen ? &*g.seen : nullptr)) {
                 ++m_status.grown;
             }
+        }
+    }
+    // Who followed whom (their entities in or not: each follows once it and its leader are).
+    m_status.followers = 0;
+    if (state.physics != nullptr && state.followers != nullptr && state.physics->simulating()) {
+        for (const Sections::Following& f : s.followers) {
+            if (state.followers->restore(state.scene, *state.physics, f.entity, f.leader, f.settings)) ++m_status.followers;
         }
     }
     if (state.physics != nullptr && state.walkers != nullptr && state.physics->simulating()) {

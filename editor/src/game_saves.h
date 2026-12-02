@@ -153,6 +153,7 @@ public:
         usize bodies_skipped = 0;      // a load's not put back: moved in the world since, not dynamic, or the simulation stopped
         usize walkers = 0;             // the last save's or load's walkers
         usize grown = 0;               // the last save's grown entities (GrowthState), or those a load put back
+        usize followers = 0;           // the last save's followers (FollowerState), or those a load put back
         usize walkers_applied = 0;     // a load's walking again so far
         usize walkers_skipped = 0;     // a load's not: moved in the world since, given a body, hidden, sent walking
                                        // since, refused, or the simulation stopped
@@ -169,6 +170,10 @@ public:
         double gather_ms = 0.0;        // the last save's gathering on the frame
     };
     const Status& status() const { return m_status; }
+    // True while a load still holds `entity`'s walker or ragdoll to put back (it is not to be sent walking meanwhile).
+    bool holds(world::EntityId entity) const {
+        return m_walkers_waiting.count(entity) != 0 || m_ragdolls_waiting.count(entity) != 0;
+    }
 
 private:
     struct Pending;

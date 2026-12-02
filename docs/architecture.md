@@ -3387,6 +3387,51 @@ people hears her own footfall as a blow.
 A striding giant with nothing under her waits; while ground there is on
 its way (`ScenePhysics::ground_waiting`) that is not being stuck (it was:
 a giant sent as a terrain came in failed as stuck).
+Following (part 8; `FollowerState`, editor/src/follower_state.h; `follow`,
+`stop_following`, `get_followers`): an entity told to follow the player,
+or another entity, is a walker sent again and again to where its leader
+now is. `WalkerState::head_for` does that without stopping it: one
+walking keeps to the way it has while the next is looked for (over the
+next frames, within the map's own budget, as any search), takes it from
+where it then is, and keeps the old one if none is found (`missed`
+counts those, and the follower sees it); one striding is turned straight
+there; how far it had got is kept, so one held up is still found stuck.
+A follower stands off from its leader by its own radius, its leader's,
+and `distance` metres (0.25 at least) times its size, so the gap grows
+with her and a hundred-metre giant never puts her feet down on who she
+follows (she is sent to 0.85 of that, on her own side of her leader, and
+stops at once, with no way looked for: `WalkerState::halt`, when her
+leader comes inside it); it walks again when its leader is 1.35 times
+that away, runs past `run_from` times it (with a fifth of slack back),
+backs off when its leader is inside 0.6 of it, until it is 0.8 away
+(`back_off`: one that grew where it stood, a leader that walked up to
+it), and standing turns to
+face its leader at 2.5 rad/s times its tempo (`WalkerState::face`). One
+that arrives short (others stand in its way) stays as near as it got
+until its leader has moved; one that lost its way looks again every 2 s,
+the other way round (to where its leader stands, or beside it). One that
+is a ragdoll, is hidden, has a body, has no ground under it yet, or
+that a loading game still has to put back where it was
+(`GameSaves::holds`), waits (one with no walker is given one, standing,
+tried once a second where that fails). Cost: a distance and a few compares a frame
+for each (64 at most), no allocation while nothing changes; a way is
+asked for only when its leader has moved a fifth of what is left to walk
+(0.5 m at least), at most every half second each, never while one of its
+is still being looked for (for 3 s), and 16 a second over all by the
+game's time, whatever the frame rate, in turn. A striding giant's way
+costs nothing to ask for; a person's is a map search. Nothing
+view-dependent; nothing while time stands still. Game saves keep who
+follows whom (a `followers` section) and each follows again once it and
+its leader are in. Left open: it does not match its leader's speed (it
+stops where it stands off and starts again a third further, so behind a
+walking player it stops and starts); it follows over the ground only (a
+leader in the air, climbing or carried is followed to under where it is,
+and one riding it is not known to be: riding is a later piece); it does
+not go round what stops a striding giant, is not brought along when the
+player travels fast (it walks the whole way), and is not kept from
+standing between the player and a door; the budget is fixed, not a
+setting; when all 64 places are taken, one whose entity is not in (gone,
+or only not streamed in yet) makes room for a new one.
 Left for later pieces: a striding giant has no body (nothing is pushed by
 her, the player and the camera are not kept out of her: her limbs get
 bodies with climbing on her), and one growing while she only stands (no
