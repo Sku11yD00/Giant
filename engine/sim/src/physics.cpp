@@ -538,10 +538,12 @@ struct PhysicsWorld::Impl {
     // Kinematic bodies sent somewhere (move_kinematic), to be moved there over the steps of the
     // next call that runs any; and those that call got there, which stand from the call after
     // unless sent again.
+    // (The engine's own vectors, made Jolt's when moved: Jolt's are aligned, and a struct padded
+    // for them is a warning MSVC stops at.)
     struct KinematicMove {
         JPH::BodyID body;
-        JPH::RVec3 position;
-        JPH::Quat rotation;
+        DVec3 position;
+        Quat rotation;
     };
     std::vector<KinematicMove> kinematic_moves;
     std::vector<JPH::BodyID> kinematic_arrived;
@@ -1928,7 +1930,7 @@ void PhysicsWorld::move_kinematic(BodyId id, const DVec3& position, const Quat& 
     if (m_impl->ragdoll_bones.contains(id)) return;
     if (m_impl->bodies_interface().GetMotionType(from_id(id)) != JPH::EMotionType::Kinematic) return;
     // (Moved by step(), at one speed over all the steps of its call: see there.)
-    const Impl::KinematicMove move{from_id(id), to_jolt(position), to_jolt(rotation)};
+    const Impl::KinematicMove move{from_id(id), position, rotation};
     const auto sent = std::find_if(m_impl->kinematic_moves.begin(), m_impl->kinematic_moves.end(),
                                    [&](const Impl::KinematicMove& m) { return m.body == move.body; });
     if (sent != m_impl->kinematic_moves.end()) {
@@ -1971,7 +1973,7 @@ u32 PhysicsWorld::step(double seconds) {
         m_impl->kinematic_arrived.clear();
         for (const Impl::KinematicMove& m : m_impl->kinematic_moves) {
             if (!kinematic(m.body)) continue;
-            bodies.MoveKinematic(m.body, m.position, m.rotation, static_cast<float>(steps * k_step_seconds));
+            bodies.MoveKinematic(m.body, to_jolt(m.position), to_jolt(m.rotation), static_cast<float>(steps * k_step_seconds));
             m_impl->kinematic_arrived.push_back(m.body);
         }
         m_impl->kinematic_moves.clear();
