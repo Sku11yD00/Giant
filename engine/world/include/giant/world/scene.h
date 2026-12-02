@@ -560,6 +560,26 @@ struct PlayerStart {
     bool operator==(const PlayerStart&) const = default;
 };
 
+// A key that runs a command while the world is played (the editor's
+// commands: grow, order, speak, ...): how a game gives its player something
+// to press. `key` is the key's name as the editor knows it ("g", "f1",
+// "1"); `command` a command's name; `args` its arguments as the text of a
+// JSON object ("{}" for none).
+struct KeyBind {
+    std::string key;
+    std::string command;
+    std::string args = "{}";
+    bool operator==(const KeyBind&) const = default;
+};
+inline constexpr usize k_max_key_binds = 64;
+inline constexpr usize k_max_key_bind_args = 2048; // bytes of `args`
+// What is wrong with one (empty: nothing): a key of 1 to 16 lower-case
+// letters, digits and underscores; a command of 1 to 64 letters, digits and
+// underscores beginning with a letter; args of at most k_max_key_bind_args
+// bytes beginning with '{'. (Whether the key and command exist, and the
+// args are an object the command takes, is for who runs it.)
+std::string key_bind_problem(const KeyBind& bind);
+
 // The weather (weather.h for presets, blending and the light it gives):
 // clouds, wind, fog and haze. A scene with none keeps the flat sky colours
 // of its Lighting; with one, the sky is an atmosphere the sun shines
@@ -887,6 +907,9 @@ public:
     Clock clock;
     // Where a new game begins (none: wherever the view is; not tracked: compare).
     std::optional<PlayerStart> player_start;
+    // Keys that run commands while playing, by key, one a key, at most
+    // k_max_key_binds (not tracked: compare).
+    std::vector<KeyBind> key_binds;
     // Lakes, rivers and the sea (water.h), by name, in order (not tracked: compare).
     std::vector<Water> water;
     // The people who live here (people.h), their looks and the places they
@@ -1007,6 +1030,7 @@ struct WorldIndex {
     std::optional<Weather> weather;
     Clock clock;
     std::optional<PlayerStart> player_start;
+    std::vector<KeyBind> key_binds;
     std::vector<Water> water;
     std::vector<Place> places;
     std::vector<PersonLook> person_looks;

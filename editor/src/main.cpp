@@ -54,6 +54,7 @@
 #include "follower_state.h"
 #include "hand_state.h"
 #include "limb_state.h"
+#include "key_binds.h"
 #include "order_state.h"
 #include "ride_state.h"
 #include "footfall_state.h"
@@ -612,6 +613,8 @@ int run(const Options& options) {
     editor::OrderState orders;
     state.orders = &orders;
     editor::connect_orders(state);
+    editor::KeyBinds key_binds;
+    state.key_binds = &key_binds;
     animation.grown = &growth.poses();
     // One grown walks at its size, and moves as slowly as its size asks.
     walkers.size_of = [&growth](world::EntityId id) { return growth.size(id); };
@@ -1161,6 +1164,8 @@ int run(const Options& options) {
         if (play.playing()) {
             // The player's keys and mouse, not the editor camera's.
             if (!menu_took) play.handle_input(input, ui->wants_keyboard());
+            // Keys the world binds to commands (bind_key): not under a menu.
+            if (!menu_took && !menus.paused()) (void)key_binds.handle_input(input, state.scene, commands, ui->wants_keyboard());
         } else if (!state.game_mode) { // (a game has no editor camera, brush or panels: its menus only)
             viewport_camera.handle_input(input, ui->wants_mouse());
             terrain_brush.update(input, ui->wants_mouse(), static_cast<float>(window->point_width()),

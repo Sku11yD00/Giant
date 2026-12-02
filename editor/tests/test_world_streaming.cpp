@@ -1184,6 +1184,25 @@ GIANT_TEST("world streaming: the weather is saved in world.json and comes back o
     GIANT_CHECK(!e.state.scene.weather.has_value());
 }
 
+GIANT_TEST("world streaming: key binds are saved in world.json, come back on open, and count as unsaved") {
+    Editor e;
+    if (e.w.renderer == nullptr) return;
+    const std::vector<world::KeyBind> binds = {{"g", "grow", R"({"id":1,"to":20})"}, {"h", "get_camera", "{}"}};
+    e.state.scene.key_binds = binds;
+    GIANT_CHECK(e.run("create_entities", {{"entities", {{{"position", {5, 0, 5}}}}}}));
+    GIANT_CHECK(e.run("save_world", {{"folder", e.folder()}}));
+    GIANT_CHECK(e.run("close_world") && e.run("new_scene"));
+    GIANT_CHECK(e.state.scene.key_binds.empty());
+    GIANT_CHECK(e.run("open_world", {{"folder", e.folder()}}));
+    GIANT_CHECK(e.state.scene.key_binds == binds);
+    // One taken away with the world open is an unsaved change: opening again is refused until saved or discarded.
+    e.state.scene.key_binds.pop_back();
+    GIANT_CHECK(!e.run("open_world", {{"folder", e.folder()}}));
+    GIANT_CHECK(e.run("save_world"));
+    GIANT_CHECK(e.run("close_world") && e.run("open_world", {{"folder", e.folder()}}));
+    GIANT_CHECK(e.state.scene.key_binds.size() == 1 && e.state.scene.key_binds[0] == binds[0]);
+}
+
 GIANT_TEST("world streaming: water is saved in world.json, comes back on open, and holds the settings unsaved") {
     Editor e;
     if (e.w.renderer == nullptr) return;

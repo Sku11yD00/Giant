@@ -253,7 +253,7 @@ Scene::Identity& Scene::Identity::operator=(const Identity&) {
 
 Scene::Scene(const Scene& other)
     : lighting(other.lighting), kits(other.kits), terrain(other.terrain), scatter(other.scatter),
-      weather(other.weather), clock(other.clock), player_start(other.player_start), water(other.water), places(other.places),
+      weather(other.weather), clock(other.clock), player_start(other.player_start), key_binds(other.key_binds), water(other.water), places(other.places),
       person_looks(other.person_looks), people(other.people), next_person_id(other.next_person_id),
       routines(other.routines), behaviours(other.behaviours), routes(other.routes),
       particle_looks(other.particle_looks), effects(other.effects), m_entities(other.m_entities),
@@ -264,7 +264,7 @@ Scene::Scene(const Scene& other)
 Scene::Scene(Scene&& other) noexcept
     : lighting(other.lighting), kits(std::move(other.kits)), terrain(std::move(other.terrain)),
       scatter(std::move(other.scatter)), weather(other.weather), clock(other.clock), player_start(other.player_start),
-      water(std::move(other.water)), places(std::move(other.places)), person_looks(std::move(other.person_looks)),
+      key_binds(std::move(other.key_binds)), water(std::move(other.water)), places(std::move(other.places)), person_looks(std::move(other.person_looks)),
       people(std::move(other.people)), next_person_id(other.next_person_id),
       routines(std::move(other.routines)), behaviours(std::move(other.behaviours)), routes(std::move(other.routes)),
       particle_looks(std::move(other.particle_looks)),
@@ -295,6 +295,7 @@ Scene& Scene::operator=(Scene&& other) noexcept {
         weather = other.weather;
         clock = other.clock;
         player_start = other.player_start;
+        key_binds = std::move(other.key_binds);
         water = std::move(other.water);
         places = std::move(other.places);
         person_looks = std::move(other.person_looks);
@@ -901,6 +902,18 @@ Json player_start_json(const PlayerStart& s) {
     return {{"position", dvec3_json(s.position)}, {"yaw", s.yaw_degrees}};
 }
 
+Json key_binds_json(const std::vector<KeyBind>& binds) {
+    Json list = Json::array();
+    for (const KeyBind& b : binds) {
+        Json one{{"key", b.key}, {"command", b.command}};
+        // (Text that is no object is kept out of the file: it would not load.)
+        Json args = Json::parse(b.args, nullptr, false);
+        if (args.is_object() && !args.empty()) one["args"] = std::move(args);
+        list.push_back(std::move(one));
+    }
+    return list;
+}
+
 Json clock_json(const Clock& c) {
     return {
         {"on", c.on},
@@ -1285,6 +1298,22 @@ Json damage_json(CellDamage damage) {
 
 } // namespace
 
+std::string key_bind_problem(const KeyBind& bind) {
+    const auto word = [](char ch) { return (ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9') || ch == '_'; };
+    if (bind.key.empty() || bind.key.size() > 16 || !std::all_of(bind.key.begin(), bind.key.end(), word)) {
+        return "key must be 1 to 16 lower-case letters, digits and underscores";
+    }
+    const auto letter = [](char ch) { return (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z'); };
+    if (bind.command.empty() || bind.command.size() > 64 || !letter(bind.command[0]) ||
+        !std::all_of(bind.command.begin(), bind.command.end(), [&](char ch) { return word(ch) || letter(ch); })) {
+        return "command must be a command's name";
+    }
+    if (bind.args.empty() || bind.args.size() > k_max_key_bind_args || bind.args[0] != '{') {
+        return "args must be an object of at most " + std::to_string(k_max_key_bind_args) + " bytes";
+    }
+    return {};
+}
+
 std::string save_scene(const Scene& scene) {
     Json out;
     out["format"] = k_format;
@@ -1305,6 +1334,9 @@ std::string save_scene(const Scene& scene) {
     }
     if (scene.player_start) {
         out["player_start"] = player_start_json(*scene.player_start);
+    }
+    if (!scene.key_binds.empty()) {
+        out["key_binds"] = key_binds_json(scene.key_binds);
     }
     if (!scene.water.empty()) {
         out["water"] = water_json(scene.water);
@@ -1571,6 +1603,43 @@ void read_player_start(const Json& json, std::optional<PlayerStart>& out, std::s
     r.number("yaw", s.yaw_degrees, -180, 180);
     r.finish();
     if (r.ok()) out = s;
+}
+
+void read_key_binds(Reader& root, std::vector<KeyBind>& out, std::string& error) {
+    const Json* list = root.get("key_binds", false);
+    if (list == nullptr || !root.ok()) return;
+    if (!list->is_array() || list->size() > k_max_key_binds) {
+        root.fail("key_binds", "must be an array of at most " + std::to_string(k_max_key_binds) + " binds");
+        return;
+    }
+    std::vector<KeyBind> binds;
+    for (usize i = 0; i < list->size() && error.empty(); ++i) {
+        Reader r((*list)[i], "key_binds[" + std::to_string(i) + "]", error);
+        KeyBind b;
+        r.string("key", b.key, true, 16);
+        r.string("command", b.command, true, 64);
+        if (const Json* args = r.get("args", false); args != nullptr && r.ok()) {
+            if (!args->is_object()) {
+                r.fail("args", "must be an object");
+            } else {
+                b.args = args->dump();
+            }
+        }
+        r.finish();
+        if (!r.ok()) return;
+        if (const std::string problem = key_bind_problem(b); !problem.empty()) {
+            r.fail("", problem);
+            return;
+        }
+        for (const KeyBind& other : binds) {
+            if (other.key == b.key) {
+                r.fail("key", "is bound twice");
+                return;
+            }
+        }
+        binds.push_back(std::move(b));
+    }
+    if (error.empty()) out = std::move(binds);
 }
 
 void read_clock(const Json& json, Clock& c, std::string& error) {
@@ -3171,6 +3240,7 @@ std::optional<LoadError> load_scene(std::string_view text, Scene& out) {
     if (const Json* start = root.get("player_start", false); start != nullptr && root.ok()) {
         read_player_start(*start, scene.player_start, error);
     }
+    read_key_binds(root, scene.key_binds, error);
     read_kits(root, scene.kits, error);
     read_scatter(root, scene.kits, scene.scatter, error);
     read_water(root, scene.water, error);
@@ -3307,6 +3377,9 @@ std::string save_world_index(const WorldIndex& world) {
     if (world.player_start) {
         out["player_start"] = player_start_json(*world.player_start);
     }
+    if (!world.key_binds.empty()) {
+        out["key_binds"] = key_binds_json(world.key_binds);
+    }
     if (!world.water.empty()) {
         out["water"] = water_json(world.water);
     }
@@ -3386,6 +3459,7 @@ std::optional<LoadError> load_world_index(std::string_view text, WorldIndex& out
     if (const Json* start = root.get("player_start", false); start != nullptr && root.ok()) {
         read_player_start(*start, world.player_start, error);
     }
+    read_key_binds(root, world.key_binds, error);
     read_kits(root, world.kits, error);
     read_scatter(root, world.kits, world.scatter, error);
     read_water(root, world.water, error);

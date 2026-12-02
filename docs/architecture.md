@@ -7173,6 +7173,29 @@ and load, settings), which also route the real mouse and keys to screens.
   (the ground there is not read yet): the loading screen is judged as
   the other two, the player is to stand on the ground there, and 600
   frames of play after it are printed.
+- **Keys that run commands (sandbox part 1).** A scene or world may bind
+  keys to commands (`world::KeyBind`, `Scene::key_binds`: a key by name,
+  a command by name and its arguments as the text of a JSON object; by
+  key, one a key, at most 64; in the text as
+  `"key_binds": [{"key": "g", "command": "grow", "args": {...}}]`, only
+  when there are some, in a scene's file and a world's `world.json`).
+  `bind_key` sets one (the key must be one the editor knows and not the
+  player's own or a modifier, the command must exist and take the
+  arguments; undoable), `unbind_key` takes one or all away and
+  `get_key_binds` reads them. While playing with no menu open
+  (`KeyBinds::handle_input`, called by main beside
+  `PlayState::handle_input`), a bound key pressed runs its command
+  through the registry as a game's own logic does (off the undo
+  history): once a press, not as the system repeats a held key, not with
+  ctrl, alt or super down, not while a text field has the keys. A press
+  whose command fails is logged (once while it fails the same way) and
+  shown by `get_key_binds` `last`. The command is looked up when the key
+  is pressed, so a bind made in the editor works in a packaged game with
+  nothing more. It costs nothing a frame: only a key event looks at the
+  binds (64 names at most), and only a bound key parses its arguments (2
+  KB at most). Left open: a command while a key is held, mouse buttons
+  and gamepads, the player rebinding keys in a menu, and showing the
+  player what the keys are.
 - **A world's player start.** A scene or world may name where a game
   played in it begins (`world::PlayerStart`, `Scene::player_start`: a
   position, where the player's eyes would be, and a yaw; in the text as
