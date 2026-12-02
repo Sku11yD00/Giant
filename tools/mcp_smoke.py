@@ -874,6 +874,9 @@ def player_gate(tool, call, check):
     call("ping")
     call("ping")
     keys = tool("get_key_binds")
+    known = {t["name"] for t in call("tools/list")["tools"]}
+    check(len(keys["commands"]) > 30 and all(name in known for name in keys["commands"]),
+          f"every command a key may run is a command, got {[n for n in keys['commands'] if n not in known]}")
     check(keys["presses"] == 1 and keys["last"] == {"key": "t", "command": "show_toast", "ok": True}
           and tool("get_game_ui")["toasts"] == 2, f"a bound key pressed runs its command in play, got {keys}")
     # (Under a menu a press is dropped.)

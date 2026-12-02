@@ -99,16 +99,24 @@ GIANT_TEST("key binds: every key has a name that finds it again, and the player'
     }
     for (const char* no : {"undo", "redo", "bind_key", "unbind_key", "press_key", "save_scene", "save_world", "new_scene", "load_scene",
                            "open_world", "package_game", "quit_editor", "chat_send", "enable_mod", "record_audio", "delete_save",
-                           "capture_screenshot", "import_mesh", "load_scripts", "get_key_binds", "", "grow "}) {
+                           "capture_screenshot", "import_mesh", "load_scripts", "get_key_binds", "set_time", "set_weather",
+                           "clear_weather", "set_entity", "", "grow "}) {
         GIANT_CHECK(!key_may_run(no));
     }
     GIANT_CHECK(!key_bind_refusal({"g", "save_scene", "{}"}).empty() && !key_bind_refusal({"f13", "grow", "{}"}).empty());
+    for (const std::string_view name : key_commands()) GIANT_CHECK(key_may_run(name));
+    // Nor with args that have a command do all its work at once, or that are no object.
+    GIANT_CHECK(key_bind_refusal({"g", "save_game", R"({"name":"quick"})"}).empty());
+    for (const char* args : {R"({"name":"quick","wait":true})", R"({"force":false})", R"({"resolve":true})", "[]", "{nonsense"}) {
+        GIANT_CHECK(!key_bind_refusal({"g", "save_game", args}).empty());
+    }
 }
 
 GIANT_TEST("key bind commands: a key is bound, replaced, read, unbound and undone, and what cannot be is refused") {
     Fixture f;
     ai::CommandResult r = f.run("get_key_binds");
     GIANT_CHECK(r.ok && r.value["binds"].empty() && r.value["most"] == 64 && r.value["presses"] == 0 && !r.value.contains("last"));
+    GIANT_CHECK(r.value["commands"].size() == key_commands().size() && r.value["commands"][0] == "grow");
     r = f.run("bind_key", {{"key", "g"}, {"command", "grow"}, {"args", {{"by", 2}}}});
     GIANT_CHECK(r.ok && r.value["binds"].size() == 1 && r.value["binds"][0]["key"] == "g" && r.value["binds"][0]["command"] == "grow" &&
                 r.value["binds"][0]["args"]["by"] == 2 && !r.value["binds"][0].contains("refused"));
@@ -142,6 +150,8 @@ GIANT_TEST("key bind commands: a key is bound, replaced, read, unbound and undon
     r = f.run("bind_key", {{"key", "h"}, {"command", "grow"}, {"args", {{"by", "much"}}}});
     GIANT_CHECK(!r.ok && r.error.find("grow does not take these args") != std::string::npos);
     GIANT_CHECK(!f.run("bind_key", {{"key", "h"}, {"command", "grow"}}).ok); // (`by` is needed)
+    r = f.run("bind_key", {{"key", "h"}, {"command", "speak"}, {"args", {{"wait", true}}}});
+    GIANT_CHECK(!r.ok && r.error.find("`wait` is not for a key") != std::string::npos);
     GIANT_CHECK(!f.run("bind_key", {{"key", "h"}}).ok && !f.run("bind_key", {{"command", "speak"}}).ok);
     GIANT_CHECK(f.state.scene.key_binds == before);
     // Unbound: one, one that is not bound, neither or both asked, all; undone.
@@ -235,8 +245,9 @@ GIANT_TEST("key binds: what a file binds that bind_key would refuse does not run
     // A scene's file is data from anywhere: the player's own key, a command no key may run, a key there is none of.
     const auto error = world::load_scene(R"({"format": "giant-scene", "version": 1, "key_binds": [
         {"key": "w", "command": "speak"}, {"key": "g", "command": "save_scene"}, {"key": "k0", "command": "speak"},
-        {"key": "h", "command": "speak"}]})", f.state.scene);
-    GIANT_CHECK(!error.has_value() && f.state.scene.key_binds.size() == 4);
+        {"key": "h", "command": "speak"}, {"key": "j", "command": "speak", "args": {"wait": true}}]})", f.state.scene);
+    GIANT_CHECK(!error.has_value() && f.state.scene.key_binds.size() == 5);
+    GIANT_CHECK(f.press({Fixture::key(Key::j)}) == 1 && f.spoken == 0 && !f.keys.last()->ok);
     GIANT_CHECK(f.press({Fixture::key(Key::w)}) == 1 && f.spoken == 0 && !f.keys.last()->ok);
     GIANT_CHECK(f.press({Fixture::key(Key::g)}) == 1 && f.saved == 0 && !f.keys.last()->ok &&
                 f.keys.last()->error.find("is not for a key") != std::string::npos);
@@ -247,7 +258,7 @@ GIANT_TEST("key binds: what a file binds that bind_key would refuse does not run
         GIANT_CHECK(b.contains("refused") == (b["key"] != "h"));
         if (b.contains("refused")) ++refused;
     }
-    GIANT_CHECK(refused == 3);
+    GIANT_CHECK(refused == 4);
 }
 
 GIANT_TEST("key bind commands: press_key presses a bound key as the player would, only in play") {

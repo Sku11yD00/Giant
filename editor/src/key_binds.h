@@ -10,6 +10,7 @@
 
 #include <functional>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -29,8 +30,10 @@ bool key_kept_from_binds(platform::Key key);
 // Claude or changes the binds. A world's file is data from anywhere: what it
 // binds is held to this when the key is pressed, not only when it is bound.
 bool key_may_run(std::string_view command);
+std::span<const std::string_view> key_commands(); // (all of them)
 // Why a bind would not run (empty: it would): no such key, a key kept from
-// binds, a command a key may not run.
+// binds, a command a key may not run, args that are no object or that
+// have the command do all its work at once (`wait`, `force`, `resolve`).
 std::string key_bind_refusal(const world::KeyBind& bind);
 
 class KeyBinds {

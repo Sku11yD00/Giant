@@ -35,7 +35,9 @@ Json binds_json(const EditorState& state) {
         if (std::string refusal = key_bind_refusal(b); !refusal.empty()) one["refused"] = std::move(refusal);
         binds.push_back(std::move(one));
     }
-    Json out{{"binds", std::move(binds)}, {"most", world::k_max_key_binds}};
+    Json may = Json::array();
+    for (const std::string_view name : key_commands()) may.push_back(std::string(name));
+    Json out{{"binds", std::move(binds)}, {"most", world::k_max_key_binds}, {"commands", std::move(may)}};
     if (state.key_binds != nullptr) {
         out["presses"] = state.key_binds->presses();
         if (const auto& last = state.key_binds->last()) {
@@ -71,10 +73,10 @@ void register_key_bind_commands(ai::CommandRegistry& registry, EditorState& stat
          "withdraw_hand, speak, play_sound, stop_sounds, walk_to, stop_walker, play_animation, blend_animations, "
          "set_morphs, set_footfalls, set_limbs, ragdoll_entity, get_up, stop_ragdoll, impact, fire, dent_ground, "
          "spawn_effect, push_cloth, push_swing, make_noise, carry_player, show_toast, ui_set_values, ui_fade, "
-         "set_time, set_weather, clear_weather, save_game, load_game, open_menu (never one that writes files "
-         "where it is told, swaps the scene, ends the program or talks to Claude: a world's file is data from "
+         "save_game, load_game, open_menu (get_key_binds `commands`; never one that writes files where it is "
+         "told, swaps or edits the scene, ends the program or talks to Claude: a world's file is data from "
          "anywhere, and a bind in one that bind_key would refuse does not run: get_key_binds `refused`). "
-         "`args` are its arguments (checked now against what the command takes; what they name, an entity "
+         "`args` are its arguments, without `wait`, `force` or `resolve` (checked now against what the command takes; what they name, an entity "
          "say, is looked for when the key is pressed). A key has one bind: binding it again replaces it. The "
          "command runs once a press (not while held; shift may be down, ctrl, alt or super not), not while a "
          "menu is open or a text field has the keys, in the frame of the press (what it costs is that "
@@ -167,7 +169,7 @@ void register_key_bind_commands(ai::CommandRegistry& registry, EditorState& stat
     add(registry,
         {"get_key_binds",
          "The keys that run commands while playing (bind_key): `binds` (each `key`, `command`, `args`, and "
-         "`refused` with why for one a file had that does not run), by key; `most` (how many there may be); `presses`, how many bound keys were pressed since the program "
+         "`refused` with why for one a file had that does not run), by key; `commands`, what a key may run; `most` (how many there may be); `presses`, how many bound keys were pressed since the program "
          "began; and `last`, what the last one did (`key`, `command`, `ok`, and `error` when it failed).",
          Json{{"type", "object"}, {"additionalProperties", false}},
          true,

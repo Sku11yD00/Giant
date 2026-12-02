@@ -69,26 +69,43 @@ bool key_kept_from_binds(Key key) {
     }
 }
 
-bool key_may_run(std::string_view command) {
-    static constexpr std::string_view k_commands[] = {
-        "grow", "stop_growth", "order", "ride", "dismount", "follow", "stop_following", "offer_hand", "pick_up",
-        "put_down", "withdraw_hand", "speak", "play_sound", "stop_sounds", "walk_to", "stop_walker", "play_animation",
-        "blend_animations", "set_morphs", "set_footfalls", "set_limbs", "ragdoll_entity", "get_up", "stop_ragdoll",
-        "impact", "fire", "dent_ground", "spawn_effect", "push_cloth", "push_swing", "make_noise", "carry_player",
-        "show_toast", "ui_set_values", "ui_fade", "set_time", "set_weather", "clear_weather", "save_game", "load_game",
-        "open_menu",
-    };
-    return std::find(std::begin(k_commands), std::end(k_commands), command) != std::end(k_commands);
-}
+namespace {
 
-std::string key_bind_refusal(const world::KeyBind& bind) {
+constexpr std::string_view k_key_commands[] = {
+    "grow", "stop_growth", "order", "ride", "dismount", "follow", "stop_following", "offer_hand", "pick_up",
+    "put_down", "withdraw_hand", "speak", "play_sound", "stop_sounds", "walk_to", "stop_walker", "play_animation",
+    "blend_animations", "set_morphs", "set_footfalls", "set_limbs", "ragdoll_entity", "get_up", "stop_ragdoll",
+    "impact", "fire", "dent_ground", "spawn_effect", "push_cloth", "push_swing", "make_noise", "carry_player",
+    "show_toast", "ui_set_values", "ui_fade", "save_game", "load_game", "open_menu",
+};
+
+// (With the args read already.)
+std::string refusal(const world::KeyBind& bind, const ai::Json& args) {
     const std::optional<Key> key = key_from_name(bind.key);
     if (!key) return "no key is named '" + bind.key + "' (a letter, a digit, f1 to f12, tab, enter, left, right, up, down, ...)";
     if (key_kept_from_binds(*key)) return "'" + bind.key + "' is the player's own key (w a s d, space, c, shift, escape) or a modifier";
     if (!key_may_run(bind.command)) {
         return bind.command + " is not for a key (a key runs what a game does as it is played: grow, order, ride, speak, show_toast, save_game, ...)";
     }
+    if (!args.is_object()) return "its args are not an object";
+    // What makes a command do all its work at once (a save waited for, a
+    // bullet flown to its end), or take another world's save.
+    for (const char* no : {"wait", "force", "resolve"}) {
+        if (args.contains(no)) return std::string("`") + no + "` is not for a key";
+    }
     return {};
+}
+
+} // namespace
+
+std::span<const std::string_view> key_commands() { return k_key_commands; }
+
+bool key_may_run(std::string_view command) {
+    return std::find(std::begin(k_key_commands), std::end(k_key_commands), command) != std::end(k_key_commands);
+}
+
+std::string key_bind_refusal(const world::KeyBind& bind) {
+    return refusal(bind, ai::Json::parse(bind.args, nullptr, false));
 }
 
 void KeyBinds::answer(Key key, const world::Scene& scene, ai::CommandRegistry& commands, u32& answered) {
@@ -105,10 +122,8 @@ void KeyBinds::answer(Key key, const world::Scene& scene, ai::CommandRegistry& c
     if (!bind) return;
     Pressed pressed{bind->key, bind->command, false, {}};
     const ai::Json args = ai::Json::parse(bind->args, nullptr, false);
-    if (std::string refusal = key_bind_refusal(*bind); !refusal.empty()) {
-        pressed.error = std::move(refusal);
-    } else if (!args.is_object()) {
-        pressed.error = "its args are not an object";
+    if (std::string why = refusal(*bind, args); !why.empty()) {
+        pressed.error = std::move(why);
     } else {
         ai::ExecuteOptions options;
         options.record_history = false;

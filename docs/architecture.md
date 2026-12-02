@@ -7206,13 +7206,20 @@ and load, settings), which also route the real mouse and keys to screens.
   With no key event it costs nothing a frame; a key event looks at the
   binds (64 names at most), and a bound key parses its arguments (2 KB
   at most) and runs its command in that frame, so what the command costs
-  is that frame's (the list has none that loads or writes but save_game
-  and load_game, which a game does on a key anyway). Left open: a
+  is that frame's (walk_to asks for a way, impact and dent_ground do
+  their work, open_menu reads the saves' names). The arguments that have
+  a command do all its work at once (`wait`, `force`, `resolve`: a save
+  waited for, another world's save taken, a bullet flown to its end) are
+  refused for a key, and the list has none that changes what the scene's
+  file holds (set_time and set_weather would, with no undo step, and are
+  left out). `get_key_binds` `commands` is the list, and the smoke test
+  holds every name in it to a command there is. Left open: a
   command while a key is held, one key going through several commands
   in turn (a toggle is the command's own to offer), mouse buttons and
   gamepads, the player rebinding keys in a menu, showing the player what
-  the keys are or that a press failed, and binds by an entity's name
-  (they hold ids).
+  the keys are or that a press failed, binds by an entity's name (they
+  hold ids), time and weather on a key, and sounds a key's `speak` names
+  being there in a fresh game (load_sound is not saved with a world).
 - **A world's player start.** A scene or world may name where a game
   played in it begins (`world::PlayerStart`, `Scene::player_start`: a
   position, where the player's eyes would be, and a yaw; in the text as

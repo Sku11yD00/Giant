@@ -98,6 +98,7 @@
 #include <cstdlib>
 #include <exception>
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -703,6 +704,8 @@ int run(const Options& options) {
     editor::GameUi game_ui(device.get()); // the game's own UI: its font made and uploaded now, once
     state.game_ui = &game_ui;
     editor::GameMenus menus(state); // the pause, saves and settings menus, on the game UI
+    // (Made once: asked before each bound key's command, see key_binds.handle_input below.)
+    const std::function<bool()> keys_may_run = [&play, &menus] { return play.playing() && !menus.paused(); };
     state.menus = &menus;
     if (!options.game.empty()) {
         menus.set_settings(kept);
@@ -1167,7 +1170,6 @@ int run(const Options& options) {
             if (!menu_took) play.handle_input(input, ui->wants_keyboard());
             // Keys the world binds to commands (bind_key): not under a menu,
             // and none after one whose command stopped play or opened one.
-            const std::function<bool()> keys_may_run = [&] { return play.playing() && !menus.paused(); };
             if (menu_took) {
                 key_binds.drop_waiting();
             } else {
