@@ -7229,42 +7229,66 @@ and load, settings), which also route the real mouse and keys to screens.
 - **The sample town (sandbox part 3).** `tools/sandbox.py` is a game
   written as any game on the engine would be: a script that speaks only
   commands (over MCP, as the gates do), nothing in the editor made for
-  it. It builds a square kilometre of rolling ground with a flattened
-  site, a street of twelve kit houses with a swinging lantern (a lamp)
-  and a cloth banner each, a square with four breakable stalls and
-  loose crates, a pond, some forty trees and ten townsfolk
-  (`create_people` of a look kept from the stand-in person), puts her
+  it. It builds two kilometres square of rolling ground (a sample a
+  metre, so her feet leave prints from twenty times a person's size)
+  with a flattened site, a street of twelve breakable kit houses with a
+  swinging lantern (a lamp) and a cloth banner each, a square with four
+  breakable stalls and loose crates, a pond, some forty trees by the
+  town and a scattered forest of trees that snap round it (four strips,
+  none nearer than 170 m), and ten townsfolk (`create_people` of a look
+  kept from the stand-in person); the clock runs an hour a minute from
+  mid afternoon, so evening comes and the lanterns show. She stands
   across the square from the player (`--character FILE`: any rigged
   file, read where it is; else `gate_person.py`'s stand-in, also the
   townsfolk's look and the player's figure, `--figure FILE` for
-  another), with her clips motion matched (standing in her idle, or her
+  another), her clips motion matched (standing in her idle, or her
   first clip, until they are read; a file with no clips stands in its
-  rest pose), binds the keys (`key_plan`: G H grow and shrink by half
-  again, 1 to 5 the sizes 1, 3, 10, 30 and 100, N stops a spurt, F X R
-  follow, stay, come, O the hand, E Z pick up and put down, Q J onto and
-  off her shoulder, T her voice, V first or third person, - = the
-  camera's distance), loads a screen that lists them over her size
-  (`hud_screen`, `ui_set_values` `her_size` and `her_height`), starts
-  play and turns on what a play does not keep (`set_limbs`,
-  `set_footfalls`). It then stays connected, reading her size four
-  times a second for the screen (two commands: nothing a frame), and
-  sets limbs and footfalls again when play is begun again; the editor
+  rest pose, and its steps then strike nothing: the script says so).
+  The keys (`key_plan`): G H grow and shrink by half again, 1 to 5 the
+  sizes 1, 3, 10, 30 and 100, N stops a spurt, F X R the orders follow,
+  stay and come (F is the order, not `follow`: only the order drops a
+  stay), O P her hand down and back, E Z pick up and put down, Q J onto
+  and off her shoulder, T her voice, V first or third person, Page Up
+  and Down the camera's distance, K L the list of keys shown and hidden.
+  A screen lists them under her size (`hud_screen`; values `her_size`,
+  `her_height`, `note`, `keys_shown`). Limbs as bodies and footfalls
+  are on by default and nothing is asked of them. The script then stays
+  connected: four times a second while playing it reads her size, the
+  last key's result, her order and her hand (four reads and one
+  `ui_set_values`, nothing a frame) and writes under her size why a key
+  did nothing (`note_for`: too small to hold the player, the hand out
+  of reach, an order's or a hand's `why`); a command refused there (her
+  entity gone with another scene) is passed over, and only the editor
   closing ends it. Nothing is packaged or saved: a size, a hand, a ride
   and the figure are a run's own, and the keys name her by an entity id
   that only this scene has. `--check` builds the same town on any
-  device, presses every key through `press_key` and checks what each
-  did (ctest `editor_sandbox`, null device, optimised builds); the plan
-  itself (nothing placed inside anything else, no key twice or the
-  player's own, only commands a key may run) is `tools/test_sandbox.py`
-  (ctest `sandbox_checks`). Cost: the town is some 120 entities and 16
-  lamps without shadows, far under what the gates measure; what a frame
-  costs is what the pieces it shows cost (her pose, her limbs' bodies
-  from 0.5 m thick, a footfall a frame at most). Left open: the stand-in
-  has no fingers, face or hair, so the hand reads as a mitt and nothing
-  of hair or skin shows without `--character`; the script must stay
-  open (a world file cannot yet say "her": keys hold an id, and limbs,
-  footfalls and the figure are not saved), so this is not yet a packaged
-  game; no sound of the town itself; the townsfolk stand (no routine).
+  device, presses every key through `press_key` and follows each
+  through (the view and its distance, G and H to the size, the note at
+  a size too small, then at twelve times: come, the hand down and back,
+  held before her chest, onto her shoulder, back into her hand, set
+  down, her steps counted as she walks off, her voice lower): ctest
+  `editor_sandbox` (null device, optimised builds, about a minute). The
+  plan itself (houses, trees, stalls, crates and people clear of one
+  another, the forest clear of the town, no key twice or the player's
+  own, only commands a key may run, the note for each case) is
+  `tools/test_sandbox.py` (ctest `sandbox_checks`). `--check` does not
+  run the loop that stays connected, and nothing checks what is drawn.
+  Cost: 1024 ground tiles, about a hundred entities, 12 lamps without
+  shadows and a forest of some twenty thousand scattered trees, all
+  kinds the N3 gate measures many times over; what a frame costs is
+  what the pieces it shows cost (her pose, her limbs' bodies from 0.5 m
+  thick, a footfall a frame at most). Not measured: this scene on a
+  mainstream card, and the dents, falling houses and felled trees of a
+  giant walked through the town at once. Nothing in it depends on one
+  flat view. Left open: the stand-in has no fingers, face or hair, so
+  the hand reads as a mitt and nothing of hair or skin shows without
+  `--character`; the script must stay open (a world file cannot yet say
+  "her": keys hold an id, and the figure is not saved), so this is not
+  yet a packaged game; her steps do not strike loose crates (her limbs
+  push them); she walks over houses still standing (onto what is no
+  higher than her step); the keys are a US keyboard's by name; the
+  townsfolk stand (no routine); no sound of the town itself; her voice
+  is a tone.
 - **Keys that run commands (sandbox part 1).** A scene or world may bind
   keys to commands (`world::KeyBind`, `Scene::key_binds`: a key by name,
   a command by name and its arguments as the text of a JSON object; by

@@ -540,7 +540,7 @@ Open-world systems:
 - The sample sandbox (`tools/sandbox.py`): a small town built by
   commands, a giantess in its square and every growth system on a key
   (grow, follow, come, the hand, pick up, ride, speak, first and third
-  person), played in the editor's window: `python sandbox.py
+  person; houses, stalls and trees that break under her), played in the editor's window: `python sandbox.py
   giant_editor.exe` (`--character FILE` for a character of your own).
 - First and third person: `set_player_view` stands the camera behind
   the player (kept out of the ground and walls) and draws an entity as

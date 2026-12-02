@@ -5,14 +5,15 @@ import sys
 import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from sandbox import (ALWAYS_OK, GROW_BY, HER_START, PLAYER_START, POND, SIZES, SQUARE, STREET_HALF,  # noqa: E402
-                     TOWN_RADIUS, crates, houses, hud_screen, key_plan, lanterns, parse, rest_clip, stalls,
+from sandbox import (ALWAYS_OK, FOREST_FROM, GROW_BY, HALF, HER_START, HOUSES_A_SIDE, HOUSE_SPACING,  # noqa: E402
+                     PICK_UP_FROM, PLAYER_START, POND, SIZES, SQUARE, STREET_HALF, TOWN_RADIUS, crates,
+                     forest_areas, houses, hud_screen, key_plan, lanterns, note_for, parse, rest_clip, stalls,
                      townsfolk, trees)
 
 # What a key may not be (the player's own) and what a key may run (as key_binds.cpp has them).
 PLAYERS_KEYS = {"w", "a", "s", "d", "c", "space", "escape", "shift"}
 KEY_COMMANDS = {"grow", "stop_growth", "order", "ride", "dismount", "follow", "stop_following", "offer_hand", "pick_up",
-                "put_down", "withdraw_hand", "speak", "set_player_view"}
+                "put_down", "withdraw_hand", "speak", "set_player_view", "ui_set_values"}
 
 
 def main():
@@ -50,6 +51,16 @@ def main():
           "no crate begins inside a stall")
     folk = townsfolk()
     check(len(folk) == 10 and all(abs(x) < STREET_HALF - 1.0 for x, _ in folk), "ten people in the street")
+    street_from = -(HOUSES_A_SIDE - 1) * HOUSE_SPACING + 30.0 - 8.0
+    check(all(street_from < z < SQUARE[1] - 12.0 for _, z in folk), "none past either end of it")
+    check(all(math.hypot(x - PLAYER_START[0], z - PLAYER_START[1]) > 2 for x, z in folk), "none where the player begins")
+    strips = forest_areas()
+    check(len(strips) == 4 and all(x0 < x1 and z0 < z1 and max(abs(v) for v in (x0, z0, x1, z1)) < HALF
+                                   for x0, z0, x1, z1 in strips), "the forest's strips are on the ground")
+    check(all(not (x0 < x < x1 and z0 < z < z1) for x0, z0, x1, z1 in strips
+              for x in (-FOREST_FROM + 1, 0.0, FOREST_FROM - 1) for z in (-FOREST_FROM + 1, 0.0, FOREST_FROM - 1)),
+          "and none of them over the town")
+    check(FOREST_FROM > TOWN_RADIUS + 50, "the forest begins past the flattened site's trees")
     check(math.hypot(HER_START[0] - PLAYER_START[0], HER_START[1] - PLAYER_START[1]) >= 20, "she begins a way off")
 
     # The keys: none the player's own, none twice, each a command a key may run, each grow a real change.
@@ -66,16 +77,35 @@ def main():
     check(all(0.01 <= size <= 1000 for size in SIZES), "sizes grow takes")
     check(set(ALWAYS_OK) <= set(keys), "the keys the check holds to are bound")
     orders = [args["order"] for _, command, args, _ in plan if command == "order"]
-    check(sorted(orders) == ["come", "pick_up", "put_down", "ride", "stay"], f"the orders on keys: {orders}")
+    check(sorted(orders) == ["come", "follow", "pick_up", "put_down", "ride", "stay"], f"the orders on keys: {orders}")
 
     # The screen: a line for her size, one for each thing said, and nothing the UI's format lacks.
     screen = hud_screen(plan)
     lines = screen["children"][0]["children"]
     said = [says for _, _, _, says in plan if says]
-    check(len(lines) == len(said) + 2, "her size, each key's line and the player's own keys")
-    check("{her_size:1}" in lines[0]["text"] and "{her_height:1}" in lines[0]["text"], "her size is filled in")
-    check(all(line["type"] == "text" and len(line["text"].encode()) < 4096 for line in lines), "all text, none too long")
-    check(all("{" not in line["text"] for line in lines[1:]), "no other line takes a value")
+    head, listed = lines[:2], lines[2]
+    check("{her_size:1}" in head[0]["text"] and "{her_height:1}" in head[0]["text"], "her size is filled in")
+    check(head[1]["text"] == "{note}" and head[1]["visible"] == "note", "the note shows only when there is one")
+    check(listed["visible"] == "keys_shown" and len(listed["children"]) == len(said) + 1,
+          "each key's line and the player's own keys, shown and hidden by a value")
+    check(all(line["type"] == "text" and "{" not in line["text"] and len(line["text"]) <= 64
+              for line in listed["children"]), "all text, short, none taking a value")
+    shows = {key: args["values"]["keys_shown"] for key, command, args, _ in plan if command == "ui_set_values"}
+    check(shows == {"k": True, "l": False}, "K shows the keys and L hides them")
+    check(str(PICK_UP_FROM) in "".join(said) and PICK_UP_FROM in SIZES, "the size she picks up from is said and on a key")
+
+    # The note under her size: why a key did nothing.
+    check(note_for(12, {"key": "g", "command": "grow", "ok": True}, [], []) == "", "nothing to say when all is well")
+    check("R brings her" in note_for(12, {"key": "o", "command": "offer_hand", "ok": False}, [], []), "the hand out of reach")
+    check(note_for(1, {"key": "n", "command": "stop_growth", "ok": False}, [], []) == "", "N with nothing growing says nothing")
+    check("too small" in note_for(2, {"key": "e", "command": "order", "ok": True}, [{"order": "pick_up", "state": "coming"}], []),
+          "too small to pick up")
+    check(note_for(12, {"key": "e", "command": "order", "ok": True}, [{"order": "pick_up", "state": "coming"}], []) == "",
+          "large enough: nothing to say")
+    check(note_for(12, None, [{"order": "ride", "state": "failed", "why": "no way there"}], []) == "She could not ride: no way there",
+          "an order that failed says why")
+    check(note_for(12, None, [], [{"why": "the palm is too small"}]) == "Her hand: the palm is too small", "a hand that cannot")
+    check("T key" in note_for(12, {"key": "t", "command": "speak", "ok": False}, [], []), "any other key that failed is named")
 
     # The clip a character stands in.
     check(rest_clip(["walk", "Idle_01", "run"]) == "Idle_01" and rest_clip(["walk", "run"]) == "walk"

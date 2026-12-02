@@ -8,33 +8,48 @@ growth system at work, on keys.
 The editor opens, builds the town by commands (as any game would: nothing
 here is special to the editor), puts her in the square, starts play and
 shows the keys on screen. Play it in the editor's window: the mouse looks,
-W A S D walk, Shift runs, Space jumps and climbs. The keys this adds
-(`bind_key`, sandbox part 1):
+W A S D walk, Shift runs, Space jumps. The keys this adds (`bind_key`,
+sandbox part 1; named as on a US keyboard):
 
     G / H      she grows by half again / shrinks back by as much
     1 to 5     her size: 1, 3, 10, 30 and 100 times a person's
     N          a growth spurt stops where it is
     F / X      she follows you / stays where she is
     R          she comes to you
-    O          she lays a hand on the ground by you (within her reach: R first)
-    E          she picks you up            Z   she puts you down
-    Q          she sets you on her shoulder: your keys then walk her
-    J          you get off her shoulder into her hand
-    T          she speaks (deeper and louder the larger she is)
+    O / P      she lays a hand on the ground by you (within her reach: R
+               first) / takes it back
+    E / Z      she picks you up (from size 10) / puts you down
+    Q / J      she sets you on her shoulder, where your keys walk her
+               (from size 10) / you get off it into her hand
+    T          she speaks: a tone stands for her voice, deeper and louder
+               the larger she is
     V          first person / third person (sandbox part 2)
-    - / =      third person: the camera further back / nearer
+    Page Up / Page Down   third person: the camera further back / nearer
+    K / L      the list of keys shown / hidden
+    Esc        the pause menu (its Quit to editor ends play: her size and
+               everything knocked down go back to how they began)
 
-What it shows as you play: growth live (her hair, skin, shadow and the
-light she blocks follow), walking at her size, footsteps that dent the
-ground, knock the stalls and crates about, thud and shake your view,
-following, the hand, being carried, climbing her (walk into her foot once
-she is large and hold Space), riding and steering her, her voice by size.
+What to try, in order: press 2 and walk round her (her steps now thud,
+shake your view and strike what stands by them); press F and lead her
+down the street; press X, then 3: walk into her foot and keep W held to
+climb her; press E to be picked up, Q to ride her shoulder and walk her
+with your own keys, V to see yourself from behind; press 4, steer her into
+the stalls and houses (they break) and the forest (the trees snap), and
+look at the prints her feet leave (from size 20); press 5 and look how far
+her shadow and the light she blocks reach; T at each size. The clock
+runs: an hour a minute, so evening comes and the lanterns show.
+
+Below those sizes a key that cannot act yet says why in the line under
+her size.
 
 `--character FILE`: your own character (.glb, .gltf or .fbx with a
 skeleton whose joints are named as Mixamo's, Unreal's or Character
 Creator's) as the giantess; it is read from where it is and never copied.
-Without it a plain stand-in person is made (gate_person.py). `--figure
-FILE`: the body drawn as yours in third person (default: the stand-in).
+Its hair, skin and face then follow her size too. It needs clips (an
+idle, a walk) for her steps to land: one with none glides and her steps
+do nothing. Without it a plain stand-in person is made (gate_person.py).
+`--figure FILE`: the body drawn as yours in third person (default: the
+stand-in).
 
 The script stays connected while you play (it keeps her size on screen):
 close the editor's window to end it. Nothing is saved: a size, a hand, a
@@ -54,8 +69,9 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from gate_common import Editor  # noqa: E402
 from gate_person import write_person  # noqa: E402
 
-HALF = 512.0             # the ground: 16 x 16 cells of 64 m round the origin
-SAMPLES = 32             # a tile's samples a side: 2 m apart
+HALF = 1024.0            # the ground: 32 x 32 cells of 64 m round the origin (room for her at 180 m tall)
+SAMPLES = 64             # a tile's samples a side: 1 m apart, so her feet leave prints from size 20
+FOREST_FROM = 170.0      # the forest begins this far from the middle, on every side
 TOWN_RADIUS = 90.0       # the flattened site round the origin
 STREET_HALF = 5.0        # the street runs down z, the houses' fronts this far either side
 HOUSES_A_SIDE = 6
@@ -66,7 +82,8 @@ PLAYER_START = (0.0, 36.0)
 POND = (52.0, 30.0, 16.0)  # x, z, radius
 SIZES = (1, 3, 10, 30, 100)
 GROW_BY = 1.5
-ALWAYS_OK = ("g", "h", "1", "2", "3", "4", "5", "n", "f", "x", "r", "t", "v", "minus", "equals")
+ALWAYS_OK = ("1", "2", "3", "4", "5", "n", "x", "r", "f", "t", "v", "page_up", "page_down", "l", "k")
+PICK_UP_FROM = 10        # the size her palm holds a person from (about 8) and her shoulder seats one (about 5)
 
 
 def houses():
@@ -112,9 +129,16 @@ def crates():
     return out
 
 
+def forest_areas():
+    """The forest's four strips round the town, none nearer the middle than FOREST_FROM: (x0, z0, x1, z1)."""
+    reach = HALF - 64
+    return [(-reach, FOREST_FROM, reach, reach), (-reach, -reach, reach, -FOREST_FROM),
+            (FOREST_FROM, -FOREST_FROM, reach, FOREST_FROM), (-reach, -FOREST_FROM, -FOREST_FROM, FOREST_FROM)]
+
+
 def townsfolk():
     """Where the town's people stand: (x, z)."""
-    return [(round(STREET_HALF * 0.6 * math.sin(i * 2.4), 2), round(-44.0 + i * 7.0, 2)) for i in range(10)]
+    return [(round(STREET_HALF * 0.6 * math.sin(i * 2.4), 2), round(-30.0 + i * 6.5, 2)) for i in range(10)]
 
 
 def key_plan(her):
@@ -126,33 +150,60 @@ def key_plan(her):
                      "1 to 5  her size: " + ", ".join(str(s) for s in SIZES) + " times" if i == 0 else None))
     plan += [
         ("n", "stop_growth", {"id": her}, "N  her growth stops"),
-        ("f", "follow", {"id": her}, "F / X  she follows / stays"),
+        ("f", "order", {"id": her, "order": "follow"}, "F / X  she follows / stays (X before climbing her: W held)"),
         ("x", "order", {"id": her, "order": "stay"}, None),
         ("r", "order", {"id": her, "order": "come"}, "R  she comes to you"),
-        ("o", "offer_hand", {"id": her}, "O  she offers her hand (once she is near: R first)"),
-        ("e", "order", {"id": her, "order": "pick_up"}, "E / Z  she picks you up / puts you down"),
+        ("o", "offer_hand", {"id": her}, "O / P  her hand down by you (R first) / back"),
+        ("p", "withdraw_hand", {"id": her}, None),
+        ("e", "order", {"id": her, "order": "pick_up"}, f"E / Z  picks you up (size {PICK_UP_FROM} up) / puts you down"),
         ("z", "order", {"id": her, "order": "put_down"}, None),
-        ("q", "order", {"id": her, "order": "ride"}, "Q / J  onto her shoulder / off it"),
+        ("q", "order", {"id": her, "order": "ride"}, f"Q / J  onto her shoulder (size {PICK_UP_FROM} up) / off it"),
         ("j", "dismount", {}, None),
         ("t", "speak", {"id": her}, "T  she speaks"),
         ("v", "set_player_view", {"view": "toggle"}, "V  first / third person"),
-        ("minus", "set_player_view", {"zoom": 1.5}, "- / =  camera further / nearer"),
-        ("equals", "set_player_view", {"zoom": 0.67}, None),
+        ("page_up", "set_player_view", {"zoom": 1.5}, "Page Up / Down  camera further / nearer"),
+        ("page_down", "set_player_view", {"zoom": 0.67}, None),
+        ("k", "ui_set_values", {"values": {"keys_shown": True}}, "K / L  this list shown / hidden"),
+        ("l", "ui_set_values", {"values": {"keys_shown": False}}, None),
     ]
     return plan
 
 
 def hud_screen(plan):
-    """The keys and her size, top left."""
-    lines = [{"type": "text", "text": "Her size: {her_size:1} x   ({her_height:1} m tall)", "font_size": 22,
-              "color": "#ffe9b0", "outline": 1}]
-    lines += [{"type": "text", "text": says, "font_size": 16, "color": "#ffffff", "outline": 1}
-              for _, _, _, says in plan if says]
-    lines.append({"type": "text", "text": "W A S D walk, Shift runs, Space jumps and climbs", "font_size": 16,
+    """Her size and what the last key could not do, then the keys (K and L show and hide them), top left."""
+    head = [{"type": "text", "text": "Her size: {her_size:1} x  (a 1.8 m person: {her_height:1} m)", "font_size": 20,
+             "color": "#ffe9b0", "outline": 1},
+            {"type": "text", "text": "{note}", "font_size": 15, "color": "#ffb0a0", "outline": 1, "visible": "note"}]
+    lines = [{"type": "text", "text": says, "font_size": 14, "color": "#ffffff", "outline": 1}
+             for _, _, _, says in plan if says]
+    lines.append({"type": "text", "text": "W A S D walk, Shift runs, Space jumps, Esc the menu", "font_size": 14,
                   "color": "#c8c8c8", "outline": 1})
     return {"type": "panel", "stretch": [True, True], "children": [
-        {"type": "panel", "anchor": [0, 0], "offset": [16, 16], "layout": "column", "gap": 4, "padding": 10,
-         "background": "#00000080", "children": lines}]}
+        {"type": "panel", "anchor": [0, 0], "offset": [12, 12], "layout": "column", "gap": 3, "padding": 8,
+         "background": "#00000080", "children": head + [
+             {"type": "panel", "layout": "column", "gap": 2, "visible": "keys_shown", "children": lines}]}]}
+
+
+def note_for(size, last, orders, hands):
+    """What to tell the player under her size: why the key just pressed did nothing, or why an order failed."""
+    for order in orders:
+        if order.get("state") == "failed":
+            return f"She could not {order['order'].replace('_', ' ')}: {order.get('why', 'no reason given')}"
+    for hand in hands:
+        if hand.get("why"):
+            return f"Her hand: {hand['why']}"
+    if last and last.get("ok") is False:
+        command = last.get("command", "")
+        if command == "offer_hand":
+            return "Her hand does not reach you from there: R brings her near first"
+        if command == "dismount":
+            return "You are not on her shoulder"
+        if command in ("stop_growth", "withdraw_hand"):
+            return ""
+        return f"The {last.get('key', '?').upper()} key could not act just now"
+    if size < PICK_UP_FROM and any(o.get("order") in ("pick_up", "ride") for o in orders):
+        return f"She is too small to hold you yet: size {PICK_UP_FROM} and up (key 3)"
+    return ""
 
 
 def parse(argv):
@@ -197,11 +248,12 @@ def build_town(tool):
     # The pond: its bed cut, then filled to just under the bank.
     tool("sculpt_terrain", {"op": "lower", "points": [[POND[0], POND[1]]], "radius": POND[2] + 4, "strength": 3,
                             "falloff": 0.7})
-    outline = [[round(POND[0] + POND[2] * math.cos(i * math.pi / 8), 2),
-                round(POND[1] + POND[2] * math.sin(i * math.pi / 8), 2)] for i in range(16)]
+    outline = [[round(POND[0] + (POND[2] + 3) * math.cos(i * math.pi / 8), 2),
+                round(POND[1] + (POND[2] + 3) * math.sin(i * math.pi / 8), 2)] for i in range(16)]
     tool("create_water", {"name": "Pond", "kind": "lake", "level": town_h - 0.35, "outline": outline, "waves": 0.3})
 
-    tool("create_kit", {"name": "house", "pieces": [
+    # (Breakable: from about ten times a person's size her step beside one brings it down.)
+    tool("create_kit", {"name": "house", "breakable": True, "strength": 30000, "pieces": [
         {"name": "walls", "shape": "cube", "position": [0, 1.5, 0], "scale": [4, 3, 5], "base_color": [0.8, 0.75, 0.6]},
         {"name": "roof", "shape": "cube", "position": [0, 3.3, 0], "scale": [4.4, 0.6, 5.4],
          "base_color": [0.5, 0.15, 0.1]},
@@ -216,7 +268,7 @@ def build_town(tool):
     ]})
     # A stall of posts, a counter and an awning: breakable, so a giant's step brings it down.
     post = [0.12, 2.2, 0.12]
-    tool("create_kit", {"name": "stall", "breakable": True, "strength": 600, "pieces": [
+    tool("create_kit", {"name": "stall", "breakable": True, "strength": 300, "pieces": [
         {"name": "counter", "shape": "cube", "position": [0, 0.5, 0], "scale": [2.6, 1.0, 1.2],
          "base_color": [0.45, 0.3, 0.16], "surface": "wood"},
         *[{"name": f"post {i}", "shape": "cube", "position": [1.2 * (1 if i % 2 else -1), 2.1, 0.5 * (1 if i < 2 else -1)],
@@ -244,7 +296,7 @@ def build_town(tool):
                "lamp": {"on": True, "intensity": 2.0, "range": 8.0, "color": [1.0, 0.7, 0.4], "source_radius": 0.08}}
               for i, (x, z) in enumerate(lanterns())]
     things += [{"name": f"Banner {i}", "shape": "cloth",
-                "position": [math.copysign(STREET_HALF - 0.6, x), town_h + 4.4, z + 3.0],
+                "position": [math.copysign(STREET_HALF - 0.15, x), town_h + 3.5, z + 1.4],
                 "rotation": {"yaw": 90 if x > 0 else -90}, "cloth": {"width": 1.0, "height": 2.0, "weight": 0.3},
                 "base_color": [0.55, 0.06, 0.05] if i % 3 else [0.1, 0.15, 0.5], "roughness": 0.85}
                for i, (x, z, _) in enumerate(houses())]
@@ -252,7 +304,16 @@ def build_town(tool):
                 "base_color": [0.5, 0.36, 0.2], "surface": "wood", "body": "dynamic", "mass": 30}
                for i, (x, y, z) in enumerate(crates())]
     tool("create_entities", {"entities": things})
-    tool("set_time", {"on": True, "hours": 16.5, "day": 172, "latitude": 45, "speed": 0})
+    # The forest round the town, on every side: trees that snap and topple when her step strikes them.
+    reach = HALF - 64
+    for i, (x0, z0, x1, z1) in enumerate(forest_areas()):
+        tool("add_scatter_layer", {"name": f"forest {i}", "items": [
+            {"kit": "tree", "scale": [0.8, 1.4], "tree": {"trunk_radius": 0.18, "height": 6.0, "strength": 2500}}],
+            "spacing": 11, "density": 0.6, "clump_size": 70, "clumping": 0.5, "slope_max": 35, "seed": 7 + i,
+            "area": {"from": [x0, z0], "to": [x1, z1]}})
+    assert reach > FOREST_FROM
+    # The clock runs in play: an hour a minute from mid afternoon, so evening comes and the lanterns show.
+    tool("set_time", {"on": True, "hours": 15.5, "day": 172, "latitude": 45, "speed": 60})
     tool("set_weather", {"preset": "fair"})
     return town_h
 
@@ -269,7 +330,8 @@ def place_characters(tool, town_h, character, figure, folder):
                                       "rotation": {"yaw": yaw}, "body": "none"})["id"]
         clip = rest_clip([c["name"] for c in tool("list_animations", {"id": made}).get("clips", [])])
         if clip is None:
-            notes.append(f"{name}: its file has no clips, so it stands in its rest pose and glides when it walks")
+            notes.append(f"{name}: its file has no clips, so it stands in its rest pose, glides when it walks "
+                         "and its steps strike nothing (give it an idle and a walk)")
             return made
         try:
             tool("set_animation", {"id": made, "clip": clip, "matched": ["*"]})
@@ -295,18 +357,11 @@ def begin_play(tool, town_h, her, body, plan):
     for key, command, args, _ in plan:
         tool("bind_key", {"key": key, "command": command, "args": args})
     tool("ui_load_screen", {"name": "sandbox", "screen": hud_screen(plan)})
-    tool("ui_set_values", {"values": {"her_size": 1.0, "her_height": 1.8}})
+    tool("ui_set_values", {"values": {"her_size": 1.0, "her_height": 1.8, "note": "", "keys_shown": True}})
     tool("set_camera", {"position": [PLAYER_START[0], town_h + 1.7, PLAYER_START[1]],
                         "look_at": [HER_START[0], town_h + 1.6, HER_START[1]]})
     tool("set_player_view", {"view": "first", "distance": 4, "figure": body})
     tool("play", {"on": True})
-    play_setup(tool)
-
-
-def play_setup(tool):
-    """What is not kept from one play to the next: her limbs as bodies, her steps on the world."""
-    tool("set_limbs", {"on": True})
-    tool("set_footfalls", {"on": True})
 
 
 def her_height(tool, her):
@@ -317,28 +372,33 @@ def her_height(tool, her):
 
 
 def stay(editor, her):
-    """Keeps her size on screen while the owner plays; ends when the window is closed."""
-    was_playing = True
+    """Keeps her size, and why a key did nothing, on screen while the owner plays; ends when the editor closes
+    (`Editor.call` then raises). A command refused (her entity gone with another scene, say) is not the end."""
     while True:
         time.sleep(0.25)
-        playing = editor.tool("get_player")["playing"]
-        if playing and not was_playing:
-            play_setup(editor.tool)
-        was_playing = playing
-        if not playing:
-            continue
-        size, tall = her_height(editor.tool, her)
-        editor.tool("ui_set_values", {"values": {"her_size": size, "her_height": tall}})
+        try:
+            if not editor.tool("get_player")["playing"]:
+                continue
+            size, tall = her_height(editor.tool, her)
+            note = note_for(size, editor.tool("get_key_binds").get("last"),
+                            [o for o in editor.tool("get_orders")["orders"] if o["id"] == her],
+                            [h for h in editor.tool("get_hands")["hands"] if h["id"] == her])
+            editor.tool("ui_set_values", {"values": {"her_size": size, "her_height": tall, "note": note}})
+        except RuntimeError as problem:
+            if "closed the connection" in str(problem):
+                raise
 
 
 def check(editor, her, body, plan, town_h):
-    """Presses every key and checks what each did. Returns the failures."""
+    """Presses every key and checks what each did. Returns the failures (each printed as it is found)."""
     tool = editor.tool
     failures = []
 
     def expect(ok, what):
         if not ok:
             failures.append(what)
+            print(f"sandbox: FAIL: {what}", file=sys.stderr, flush=True)
+        return ok
 
     def press(key, frames=6):
         before = tool("get_key_binds")["presses"]
@@ -346,36 +406,10 @@ def check(editor, her, body, plan, town_h):
         editor.hover(frames)
         binds = tool("get_key_binds")
         expect(binds["presses"] == before + 1, f"key {key} ran nothing: {binds.get('last')}")
-        return binds.get("last") or {}
+        last = binds.get("last") or {}
+        return last if last.get("key") == key else {}
 
-    binds = tool("get_key_binds")
-    expect(len(binds["binds"]) == len(plan) and not any(b.get("refused") for b in binds["binds"]),
-           f"every key is bound and none refused: {binds['binds']}")
-    waited = time.monotonic()
-    while tool("get_player").get("waiting_for_ground") and time.monotonic() - waited < 60:
-        editor.hover(10)
-    player = tool("get_player")
-    expect(player["playing"] and abs(player["position"][1] - town_h) < 1.0, f"the player stands in the square: {player}")
-    people = tool("get_people")
-    expect(people["total"] == len(townsfolk()), f"the townsfolk are in: {people['total']}")
-
-    for key in ALWAYS_OK:
-        last = press(key)
-        expect(last.get("key") == key and last.get("ok") is True, f"key {key} failed: {last}")
-    # After the run above: size 100 asked (5), stopped (n) part way; she follows, then stays; third person.
-    size, _ = her_height(tool, her)
-    expect(size > 1.0, f"she grew: size {size}")
-    expect(tool("get_player")["view"] == "third", "V went to third person")
-    expect(tool("get_player")["figure"] == body, "the player's figure is set")
-    press("v")
-    expect(tool("get_player")["view"] == "first", "V came back to first person")
-    # A fixed size at once, then the keys that need her large: the hand, the pick up, the ride.
-    tool("grow", {"id": her, "size": 12, "seconds": 0})
-    editor.hover(30)
-    expect(abs(her_height(tool, her)[0] - 12) < 1e-3, "she is 12 times a person's size")
-    limbs = tool("get_limbs")
-    expect(limbs.get("bodies", 0) > 0, f"her limbs are bodies at that size: {limbs}")
-    def until(done, frames=9000):
+    def until(done, frames=3000):
         """Frames go by until done() or `frames` have (hidden, a frame is some 30 ms): whether it was."""
         for _ in range(frames // 30):
             if done():
@@ -391,35 +425,98 @@ def check(editor, her, body, plan, town_h):
         hands = [h for h in tool("get_hands")["hands"] if h["id"] == her]
         return hands[0]["stage"] if hands else "none"
 
-    # O: her hand on the ground by the player. E: she takes them. Q: onto her shoulder. J: back into her hand.
-    # Z: set down, and the hand taken back once the player has stepped off (here they stand on it: it stays).
-    expect(press("r").get("ok") is True and until(lambda: order_state() in ("staying", "done", "failed"))
-           and order_state() != "failed", f"R: she comes within her hand's reach: {tool('get_orders')}")
-    expect(press("o").get("ok") is True and until(lambda: hand_stage() == "offered"),
-           f"O: her hand lies by the player: {tool('get_hands')}")
-    expect(press("e").get("ok") is True and until(lambda: order_state() in ("done", "failed"))
-           and order_state() == "done" and hand_stage() == "holding" and tool("get_player")["carried_by"] is not None,
-           f"E: she holds the player: {tool('get_orders')} {tool('get_hands')}")
-    lifted = tool("get_player")["position"][1] - town_h
-    expect(lifted > 5.0, f"the player is held before her chest, {lifted:.1f} m up")
-    expect(press("q").get("ok") is True and until(lambda: tool("get_ride").get("stage") == "riding"),
-           f"Q: the player rides her shoulder: {tool('get_ride')}")
-    expect(press("j").get("ok") is True and until(lambda: not tool("get_ride").get("riding") and hand_stage() == "holding"),
-           f"J: off her shoulder into her hand: {tool('get_ride')} {tool('get_hands')}")
-    expect(press("z").get("ok") is True and until(lambda: order_state() in ("done", "failed") or
-                                                   tool("get_player")["position"][1] - town_h < 1.5),
-           f"Z: she puts the player down: {tool('get_orders')}")
-    expect(until(lambda: tool("get_player")["position"][1] - town_h < 1.5),
-           f"the player is back by the ground: {tool('get_player')['position']}")
-    for key in ("x", "f"):
+    def follows():
+        return [f["state"] for f in tool("get_followers")["followers"] if f["id"] == her]
+
+    def up():
+        return tool("get_player").get("position", [0, 1e9, 0])[1] - town_h
+
+    def size():
+        return her_height(tool, her)[0]
+
+    def growing():
+        listed = tool("get_growth", {"id": her}).get("growing", [])
+        return bool(listed and listed[0]["growing"])
+
+    binds = tool("get_key_binds")
+    expect(len(binds["binds"]) == len(plan) and not any(b.get("refused") for b in binds["binds"]),
+           f"every key is bound and none refused: {binds['binds']}")
+    until(lambda: not tool("get_player").get("waiting_for_ground"), 1800)
+    player = tool("get_player")
+    if not expect(player["playing"] and "position" in player and abs(player["position"][1] - town_h) < 1.0,
+                  f"the player stands in the square: {player}"):
+        return failures
+    people = tool("get_people")
+    expect(people["total"] == len(townsfolk()), f"the townsfolk are in: {people['total']}")
+    shown = tool("get_ui_screen", {"name": "sandbox"})["widgets"]
+    expect(sum(1 for w in shown if w.get("shown")) >= len([1 for _, _, _, says in plan if says]) + 2,
+           f"the keys are listed on screen: {len(shown)} widgets")
+
+    for key in ALWAYS_OK:
         last = press(key)
         expect(last.get("ok") is True, f"key {key} failed: {last}")
-    followers = tool("get_followers")["followers"]
-    expect(any(f["id"] == her for f in followers), f"she follows the player: {followers}")
-    last = press("t")
-    expect(last.get("ok") is True, f"she speaks at her size: {last}")
-    footfalls = tool("get_footfalls")
-    expect(footfalls.get("on") is True and footfalls["count"] > 0, f"her steps struck the world as she came: {footfalls}")
+    # After those: third person with the figure; F (after X and R left her an order) has her following again.
+    view = tool("get_player")
+    expect(view["view"] == "third" and view["figure"] == body, f"V went to third person with the figure: {view}")
+    expect(abs(view["view_distance"] - 4.0 * 1.5 * 0.67) < 0.05, f"Page Up and Down moved the camera: {view}")
+    press("v")
+    expect(tool("get_player")["view"] == "first", "V came back to first person")
+    expect(order_state() in ("none", "done") and follows() and follows()[0] != "waiting",
+           f"F has her following, no order holding her: {tool('get_orders')} {tool('get_followers')}")
+    # G and H: half again over six seconds, and back.
+    tool("grow", {"id": her, "size": 2, "seconds": 0})
+    editor.hover(10)
+    expect(press("g").get("ok") is True and until(lambda: not growing()) and abs(size() - 2 * GROW_BY) < 1e-3,
+           f"G grew her by half again: {size()}")
+    expect(press("h").get("ok") is True and until(lambda: not growing()) and abs(size() - 2) < 1e-3,
+           f"H shrank her back: {size()}")
+    # Too small, E tells why on screen (what `stay` shows) and nothing takes the player.
+    press("e", frames=30)
+    note = note_for(size(), tool("get_key_binds").get("last"),
+                    [o for o in tool("get_orders")["orders"] if o["id"] == her], [])
+    expect(note != "" and up() < 1.5, f"E at size 2 says why not: {note!r}")
+    press("x")
+
+    # At a size that holds a person: R she comes; O her hand lies by the player, P takes it back; E she takes
+    # them; Q onto her shoulder; J back into her hand; Z set down. Each needs the one before.
+    tool("grow", {"id": her, "size": 12, "seconds": 0})
+    editor.hover(30)
+    expect(abs(size() - 12) < 1e-3, "she is 12 times a person's size")
+    limbs = tool("get_limbs")
+    expect(limbs.get("bodies", 0) > 0, f"her limbs are bodies at that size (to climb): {limbs}")
+
+    def carried():
+        if not expect(press("r").get("ok") is True and until(lambda: order_state() in ("staying", "done", "failed"))
+                      and order_state() != "failed", f"R: she comes within her hand's reach: {tool('get_orders')}"):
+            return
+        if not expect(press("o").get("ok") is True and until(lambda: hand_stage() == "offered"),
+                      f"O: her hand lies by the player: {tool('get_hands')}"):
+            return
+        if not expect(press("p").get("ok") is True and until(lambda: hand_stage() == "none"),
+                      f"P: she takes her hand back: {tool('get_hands')}"):
+            return
+        if not expect(press("e").get("ok") is True and until(lambda: order_state() in ("done", "failed"))
+                      and order_state() == "done" and hand_stage() == "holding"
+                      and tool("get_player")["carried_by"] is not None and up() > 5.0,
+                      f"E: she holds the player before her chest: {tool('get_orders')} {tool('get_hands')} {up():.1f} m up"):
+            return
+        if not expect(press("q").get("ok") is True and until(lambda: tool("get_ride").get("stage") == "riding"),
+                      f"Q: the player rides her shoulder: {tool('get_ride')}"):
+            return
+        if not expect(press("j").get("ok") is True
+                      and until(lambda: not tool("get_ride").get("riding") and hand_stage() == "holding"),
+                      f"J: off her shoulder into her hand: {tool('get_ride')} {tool('get_hands')}"):
+            return
+        expect(press("z").get("ok") is True and until(lambda: up() < 1.5 or order_state() == "failed")
+               and up() < 1.5, f"Z: she puts the player down: {tool('get_orders')} {up():.1f} m up")
+
+    carried()
+    # Sent off across the square at that size, her steps strike the world.
+    tool("order", {"id": her, "order": "go", "to": [HER_START[0], town_h, HER_START[1] + 60.0]})
+    expect(until(lambda: tool("get_footfalls")["count"] >= 2), f"her steps strike the world as she walks: {tool('get_footfalls')}")
+    spoken = tool("speak", {"id": her})
+    expect(press("t").get("ok") is True and spoken["size"] > 11 and spoken["rate"] < 0.75,
+           f"T: she speaks lower at her size: {spoken}")
     tool("play", {"on": False})
     return failures
 
@@ -437,16 +534,15 @@ def main():
                 print(f"sandbox: {note}")
             if wanted["check"]:
                 failures = check(editor, her, body, plan, town_h)
-                for failure in failures:
-                    print(f"sandbox: FAIL: {failure}", file=sys.stderr)
                 print("sandbox: " + ("FAILED" if failures else "all checks passed"))
                 return 1 if failures else 0
             print("sandbox: the town is ready. Play in the editor's window; close it to end.")
-            try:
-                stay(editor, her)
-            except (RuntimeError, BrokenPipeError, OSError):
-                print("sandbox: the editor closed.")
-            return 0
+            stay(editor, her)
+    except (RuntimeError, OSError, ValueError) as problem:
+        if wanted["check"] or "closed the connection" not in str(problem) and not isinstance(problem, OSError):
+            raise
+        print("sandbox: the editor closed.")
+        return 0
     finally:
         editor.timer.cancel()
         if editor.process.poll() is None:
