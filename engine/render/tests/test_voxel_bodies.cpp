@@ -250,3 +250,78 @@ GIANT_TEST("voxel bodies: where bodies changed is kept as boxes for a while; bod
     bodies.track(list, sun);
     GIANT_CHECK(bodies.changes().size() >= 1);
 }
+
+GIANT_TEST("voxel bodies: a giant's limbs share a few boxes, and a crowd on the move does not take them") {
+    const Vec3 sun = normalize_or_zero(Vec3{1.0f, 1.0f, 0.0f});
+    // Her: thirty limbs 10 m thick and 50 m long (with their ends) over a body 100 m tall and 40 m wide.
+    std::vector<Occluder> her;
+    for (int i = 0; i < 30; ++i) {
+        const DVec3 at{1000.0 + (i % 5) * 10.0, 5.0 + (i / 5) * 12.0, 1000.0 + (i % 3) * 8.0};
+        her.push_back(capsule(at, at + DVec3{0.0, 40.0, 0.0}, 5.0f));
+    }
+    std::vector<Occluder> crowd;
+    for (int i = 0; i < 200; ++i) crowd.push_back(capsule({i * 50.0, 1.0, 0.0}, {i * 50.0, 1.5, 0.0}, 0.2f));
+    const auto hers = [](const VoxelBodies& bodies) {
+        u32 n = 0;
+        for (const VoxelBodyChange& c : bodies.changes()) n += c.size > 0 ? 1u : 0u;
+        return n;
+    };
+    for (const bool her_first : {true, false}) {
+        VoxelBodies bodies;
+        std::vector<Occluder> list = her_first ? her : crowd;
+        list.insert(list.end(), her_first ? crowd.begin() : her.begin(), her_first ? crowd.end() : her.end());
+        bodies.track(list, sun);
+        // Every place is taken, a few of them hers: cells of 128 m (twice a limb's 50 m fits), whichever came first.
+        GIANT_CHECK(bodies.changes().size() == k_voxel_body_changes);
+        const u32 boxes = hers(bodies);
+        GIANT_CHECK(boxes >= 1 && boxes <= 8);
+        for (const VoxelBodyChange& c : bodies.changes()) {
+            if (c.size == 0) {
+                GIANT_CHECK(c.hi.x - c.lo.x < 40.0);
+                continue;
+            }
+            GIANT_CHECK(c.size == 2 && std::fabs(c.voxel - 20.0) < 1e-6 && std::fabs(c.first - 2.5) < 1e-6);
+        }
+        // A stride (30 m), the crowd walking on: still hers, as few.
+        for (Occluder& o : list) {
+            const double by = o.radius > 1.0f ? 30.0 : 1.0;
+            o.a.x += by;
+            o.b.x += by;
+        }
+        bodies.track(list, sun);
+        GIANT_CHECK(bodies.changes().size() == k_voxel_body_changes);
+        GIANT_CHECK(hers(bodies) >= boxes && hers(bodies) <= 8);
+        // She stands; the crowd walks on for a second: her boxes are older than theirs and stay, as wide.
+        const u32 standing = hers(bodies);
+        double wide = 0.0;
+        for (const VoxelBodyChange& c : bodies.changes()) wide += c.size > 0 ? c.hi.x - c.lo.x : 0.0;
+        for (int frame = 0; frame < 60; ++frame) {
+            for (Occluder& o : list) {
+                if (o.radius > 1.0f) continue;
+                o.a.x += 1.0;
+                o.b.x += 1.0;
+            }
+            bodies.track(list, sun);
+            double now = 0.0;
+            for (const VoxelBodyChange& c : bodies.changes()) now += c.size > 0 ? c.hi.x - c.lo.x : 0.0;
+            GIANT_CHECK(hers(bodies) == standing && now == wide);
+        }
+    }
+    // A herd of giants in every place: people still get half of them (the oldest of the giants' make way),
+    // but not those of the frame itself.
+    VoxelBodies bodies;
+    std::vector<Occluder> herd;
+    for (int i = 0; i < 40; ++i) herd.push_back(capsule({i * 1000.0, 5.0, 5000.0}, {i * 1000.0, 45.0, 5000.0}, 5.0f));
+    bodies.track(herd, sun);
+    GIANT_CHECK(hers(bodies) == k_voxel_body_changes);
+    std::vector<Occluder> all = herd;
+    all.insert(all.end(), crowd.begin(), crowd.end());
+    bodies.track(all, sun); // (the herd stands: its boxes are a frame old)
+    GIANT_CHECK(bodies.changes().size() == k_voxel_body_changes && hers(bodies) == k_voxel_body_changes / 2);
+    for (Occluder& o : all) {
+        o.a.x += 30.0;
+        o.b.x += 30.0;
+    }
+    bodies.track(all, sun); // (all move: the giants take the people's, and each other's from before)
+    GIANT_CHECK(hers(bodies) == k_voxel_body_changes);
+}

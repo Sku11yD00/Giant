@@ -116,34 +116,55 @@ void VoxelLight::plan(const VoxelScene& scene, u32 budget, std::span<const Voxel
             const double size = clipmap.brick_size(level);
             if (size / 8.0 > most) continue;
             const DVec3 lo = clipmap.brick_min(level, brick);
+            // In a box, and coarse for any box it is in (a person's bricks are, whatever giant's box they are in too).
+            bool in_box = false, coarse = false;
             for (const VoxelBodyChange& c : changes) {
                 if (size / 8.0 <= c.voxel && lo.x <= c.hi.x && lo.y <= c.hi.y && lo.z <= c.hi.z && lo.x + size >= c.lo.x &&
                     lo.y + size >= c.lo.y && lo.z + size >= c.lo.z) {
-                    m_queued[i] = 2;
-                    m_soon.push_back(i);
-                    break;
+                    in_box = true;
+                    if (size / 8.0 >= c.first) {
+                        coarse = true;
+                        break;
+                    }
                 }
             }
+            if (in_box) {
+                m_queued[i] = 2;
+                (coarse ? m_soon_first : m_soon).push_back(i);
+            }
         }
-    } else if (!m_soon.empty()) {
-        for (const u32 i : m_soon) {
-            if (m_queued[i] == 2) m_queued[i] = 0;
+    } else if (!m_soon.empty() || !m_soon_first.empty()) {
+        for (std::deque<u32>* soon : {&m_soon_first, &m_soon}) {
+            for (const u32 i : *soon) {
+                if (m_queued[i] == 2) m_queued[i] = 0;
+            }
+            soon->clear(); // nothing changing any more: the round's
         }
-        m_soon.clear(); // nothing changing any more: the round's
     }
     // Those next: up to a quarter of the budget, the round left half of its own at least.
     {
         const usize upto = std::min<usize>(m_jobs.size() + share, limit - std::min(limit, std::max(1u, reserve / 2)));
-        while (m_jobs.size() < upto && !m_soon.empty()) {
-            const u32 i = m_soon.front();
-            m_soon.pop_front();
-            if (m_queued[i] != 2) continue; // new or rebuilt since: lit as that
-            m_queued[i] = 0;
-            if (!rested(i)) continue; // the round came by
-            const usize before = m_jobs.size();
-            add(i);
-            m_stats.again += static_cast<u32>(m_jobs.size() - before);
-        }
+        const auto take = [&](std::deque<u32>& soon, usize most) {
+            for (usize taken = 0; m_jobs.size() < upto && taken < most && !soon.empty();) {
+                const u32 i = soon.front();
+                soon.pop_front();
+                if (m_queued[i] != 2) continue; // new or rebuilt since: lit as that
+                m_queued[i] = 0;
+                if (!rested(i)) continue; // the round came by
+                const usize before = m_jobs.size();
+                add(i);
+                taken += m_jobs.size() - before;
+                m_stats.again += static_cast<u32>(m_jobs.size() - before);
+            }
+        };
+        // The coarse ones a quarter of it (they are few, and looked for again every few frames while a
+        // box lasts, so more would leave the finer ones, what is seen near her, nothing): one at
+        // least, and of room for one every other frame. The finer ones the rest, and either what the
+        // other leaves.
+        const usize room = upto > m_jobs.size() ? upto - m_jobs.size() : 0;
+        take(m_soon_first, room >= 2 ? std::max<usize>(room / 4, 1) : (m_frame & 1u));
+        take(m_soon, room);
+        take(m_soon_first, room);
     }
     // The round: one look at each pool index at most per frame, stopping
     // once every brick in the pool has been looked at.
