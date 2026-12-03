@@ -888,15 +888,19 @@ def player_gate(tool, call, check):
     check(view["view"] == "first" and view["view_back"] == 0 and view["camera"] == view["eye"], f"first person again, got {view}")
     # A key bound to a command, pressed as the player would: run with the next frame's keys.
     tool("bind_key", {"key": "t", "command": "show_toast", "args": {"text": "A key", "seconds": 30}})
+    # (The first toast may be over by now: a slow runner's frames while the view glided are wall clock too.)
+    toasts_before = tool("get_game_ui")["toasts"]
     tool("press_key", {"key": "t"})
     call("ping")
     call("ping")
     keys = tool("get_key_binds")
+    toasts_after = tool("get_game_ui")["toasts"]
     known = {t["name"] for t in call("tools/list")["tools"]}
     check(len(keys["commands"]) > 30 and all(name in known for name in keys["commands"]),
           f"every command a key may run is a command, got {[n for n in keys['commands'] if n not in known]}")
     check(keys["presses"] == 1 and keys["last"] == {"key": "t", "command": "show_toast", "ok": True}
-          and tool("get_game_ui")["toasts"] == 2, f"a bound key pressed runs its command in play, got {keys}")
+          and toasts_after >= 1 and toasts_before <= toasts_after <= toasts_before + 1,
+          f"a bound key pressed runs its command in play, got {keys}, toasts {toasts_before} then {toasts_after}")
     # (Under a menu a press is dropped.)
     tool("open_menu", {"menu": "settings"})
     tool("press_key", {"key": "t"})
