@@ -26,6 +26,8 @@
 
 namespace giant::editor {
 
+class WalkerState;
+
 // What the player is told, held until told otherwise (the keys, or
 // set_player_input).
 struct PlayerInput {
@@ -121,6 +123,60 @@ public:
     // between the last two fixed steps (smooth at any frame rate), a step
     // up eased (`seconds` since the last call), not snapped.
     void after_step(EditorCamera& camera, double seconds);
+    // The view: through the player's eyes (first), or from behind them
+    // (third: what shows how small the player is beside what has grown).
+    // In third the camera stands `view_distance` metres back from the eyes
+    // along where the player looks and k_view_rise up (the player's body
+    // is under the middle of the picture, not on it), never lower than
+    // k_view_floor over the feet (looking up brings it down behind the
+    // player, not into the ground). Two things stop it short, by one ray
+    // each a frame: the fixed world (ground, walls), and what carries the
+    // player (in a giant's hand or on her shoulder the camera is not
+    // inside her); it keeps k_view_clear from them, at once when they come
+    // in the way, gliding (k_view_ease) otherwise, as between the two
+    // views. The player still walks and looks as in first: only where the
+    // camera stands differs. A game's setting, kept through stop and start.
+    enum class View : u8 { first, third };
+    void set_view(View to) { m_view = to; }
+    View view_now() const { return m_view; }
+    static constexpr float k_min_view_distance = 1.0f, k_max_view_distance = 300.0f, k_view_ease = 10.0f;
+    static constexpr float k_view_clear = 0.3f; // metres the camera keeps from the face of what stops it
+    static constexpr float k_view_clear_most = 1.5f; // and at most this far short of it along its line (met at a shallow angle)
+    static constexpr float k_view_rise = 0.5f, k_view_floor = 0.5f;
+    void set_view_distance(float metres);
+    float view_distance() const { return m_view_distance; }
+    // Metres of its boom the camera is out by now (0: at the eyes).
+    float view_back() const { return m_view_back; }
+    // The player's eyes now, wherever the camera stands (playing only).
+    DVec3 eyes() const { return m_eye_at; }
+    // The entity drawn as the player's body (0: none), of the scene with
+    // `scene_identity` (another scene has no figure): where the player
+    // stands, facing where it looks, while the camera stands back far
+    // enough to see it (from k_figure_from, until nearer than
+    // k_figure_until), else out of sight. It has no body of its own (it
+    // would stand in the player's way). place_figure() draws it so each frame.
+    void set_figure(world::EntityId entity, u64 scene_identity);
+    world::EntityId figure() const { return m_figure; }
+    static constexpr float k_figure_from = 0.6f, k_figure_until = 0.4f;
+    struct FigurePose {
+        world::EntityId entity = 0;
+        DVec3 feet{};
+        float yaw = 0.0f;   // radians about +y, its +z where the player looks
+        bool shown = false; // else out of sight
+        Vec3 velocity{};    // shown and walking on the ground: how (for its clips: AnimationState::goal_of); else none
+    };
+    // Where the figure is to be drawn now (none: not playing, or no figure).
+    std::optional<FigurePose> figure_pose() const;
+    // Each frame, after after_step and the walkers': the figure drawn where
+    // figure_pose() has it, with the walkers' poses (WalkerState::hold), or,
+    // when it is not to be seen (in first person its head would be round
+    // the camera), left k_figure_away metres under where the player stood
+    // then; one that is no longer the figure, or play stopped, is let go
+    // (drawn where the scene has it). One the walkers will not hold (it
+    // walks, it has a body, it is gone) is left.
+    void place_figure(const world::Scene& scene, WalkerState& walkers);
+    static constexpr double k_figure_away = 10000.0;
+
     // The ground shaken under the player (a giant's footfall near): the camera rides up and down
     // `metres` at most (k_most_shake), k_shake_hz times a second, falling to a third each
     // k_shake_seconds (under a millimetre within a second and a half); a shake while one goes on
@@ -143,7 +199,9 @@ public:
     std::optional<world::EntityId> carried_by() const;
     // Carried by a body that is no entity's (a giant's palm: HandState), as carry; and the
     // body carrying it, whoever's (k_no_body: none).
-    bool carry_on(sim::BodyId body);
+    // (`whose`: the entity the body is part of, when the physics does not know it: a giant's palm.
+    // The third-person camera is kept out of that entity's bodies.)
+    bool carry_on(sim::BodyId body, world::EntityId whose = 0);
     sim::BodyId carrier() const;
     // Its feet put there now, standing still, let go of by what carried it (what lifts it onto
     // a palm, before that carries it). False when not playing or still being put down, or for a
@@ -194,6 +252,19 @@ private:
     bool m_from_keys = false; // the keys, not set_input, give the input
     bool m_up_from_keys = false; // Space and C give `up` (pressed since set_input)
     double m_eye = 0.0; // the camera's height shown (eased up steps)
+    DVec3 m_eye_at{};   // the eyes, as after_step last had them
+    DVec3 m_feet_at{};  // and the feet (drawn between steps, a step up eased as the eyes)
+    View m_view = View::first;
+    float m_view_distance = 4.0f;
+    float m_view_back = 0.0f;
+    world::EntityId m_figure = 0;
+    u64 m_figure_scene = 0;            // the scene it is of
+    world::EntityId m_figure_held = 0; // the one place_figure has the walkers hold
+    bool m_figure_shown = false;
+    DVec3 m_figure_away{};             // where it is left while not seen
+    Vec3 m_speed_at{};                 // how the player walks on the ground (level), as after_step last had it
+    sim::BodyId m_carried_on = sim::k_no_body; // carry_on's body
+    world::EntityId m_carried_whose = 0;       // and whose it is
     float m_shake = 0.0f;       // metres the camera rides by now
     float m_shake_coming = 0.0f; // metres still to come in
     double m_shake_time = 0.0;  // seconds since it began

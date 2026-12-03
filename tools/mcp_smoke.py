@@ -868,17 +868,39 @@ def player_gate(tool, call, check):
     game_ui = tool("get_game_ui")
     check(game_ui["shown"] and game_ui["toasts"] == 1 and game_ui["font"]["glyphs"] > 300 and game_ui["vertices"] > 32
           and game_ui["error"] == "", f"the game UI shows over play, got {game_ui}")
+    # Third person: the camera glides back from the eyes, and first person brings it home.
+    view = tool("set_player_view", {"view": "third", "distance": 3})
+    check(view["view"] == "third" and view["view_distance"] == 3, f"the view is set, got {view}")
+    started = time.monotonic()
+    while time.monotonic() - started < 60:
+        call("ping")
+        view = tool("get_player")
+        if view["view_back"] > 2.9:
+            break
+    check(view["view_back"] > 2.9 and abs(view["camera"][1] - view["eye"][1]) < 3.1, f"the camera stands behind the eyes, got {view}")
+    tool("set_player_view", {"view": "toggle"})
+    started = time.monotonic()
+    while time.monotonic() - started < 60:
+        call("ping")
+        view = tool("get_player")
+        if view["view_back"] == 0:
+            break
+    check(view["view"] == "first" and view["view_back"] == 0 and view["camera"] == view["eye"], f"first person again, got {view}")
     # A key bound to a command, pressed as the player would: run with the next frame's keys.
     tool("bind_key", {"key": "t", "command": "show_toast", "args": {"text": "A key", "seconds": 30}})
+    # (The first toast may be over by now: a slow runner's frames while the view glided are wall clock too.)
+    toasts_before = tool("get_game_ui")["toasts"]
     tool("press_key", {"key": "t"})
     call("ping")
     call("ping")
     keys = tool("get_key_binds")
+    toasts_after = tool("get_game_ui")["toasts"]
     known = {t["name"] for t in call("tools/list")["tools"]}
     check(len(keys["commands"]) > 30 and all(name in known for name in keys["commands"]),
           f"every command a key may run is a command, got {[n for n in keys['commands'] if n not in known]}")
     check(keys["presses"] == 1 and keys["last"] == {"key": "t", "command": "show_toast", "ok": True}
-          and tool("get_game_ui")["toasts"] == 2, f"a bound key pressed runs its command in play, got {keys}")
+          and toasts_after >= 1 and toasts_before <= toasts_after <= toasts_before + 1,
+          f"a bound key pressed runs its command in play, got {keys}, toasts {toasts_before} then {toasts_after}")
     # (Under a menu a press is dropped.)
     tool("open_menu", {"menu": "settings"})
     tool("press_key", {"key": "t"})
@@ -1377,7 +1399,7 @@ def main() -> int:
         for expected in ("get_engine_info", "set_clear_color", "undo", "get_log", "quit_editor", "get_animation",
                          "get_swing", "find_path", "get_nav", "walk_to", "get_walker", "grow", "stop_growth", "get_growth", "set_footfalls", "follow", "stop_following", "get_followers", "offer_hand", "pick_up", "put_down", "withdraw_hand", "get_hands", "set_limbs", "get_limbs", "ride", "dismount", "get_ride", "order", "get_orders", "bind_key", "unbind_key", "press_key", "get_key_binds", "get_footfalls", "play_sound", "speak",
                          "record_audio", "get_audio", "save_game", "load_game", "list_saves", "get_save",
-                         "set_autosave", "travel_player", "set_player_start", "get_player_start", "get_game_ui", "set_game_ui", "show_toast", "ui_load_screen",
+                         "set_autosave", "travel_player", "set_player_view", "set_player_start", "get_player_start", "get_game_ui", "set_game_ui", "show_toast", "ui_load_screen",
                          "ui_remove_screen", "ui_set_values", "ui_click", "ui_key", "get_ui_events",
                          "get_ui_screen", "ui_set_marker", "ui_remove_marker", "get_ui_markers", "ui_fade", "get_menu", "open_menu",
                          "set_game_settings", "bake_pose", "get_baked_poses", "clear_baked_poses", "set_figure_settings"):

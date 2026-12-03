@@ -281,7 +281,11 @@ std::string GameSaves::save_to(EditorState& state, const std::string& slot, bool
     }
     const bool playing = state.play != nullptr && state.play->playing();
     std::map<std::string, std::string> sections;
-    sections["camera"] = camera_text(state.camera, playing);
+    // (The player's eyes while playing, wherever a third-person camera stands: a save with no
+    // player in it yet begins under them.)
+    EditorCamera eyes = state.camera;
+    if (playing) eyes.position = state.play->eyes();
+    sections["camera"] = camera_text(eyes, playing);
     // The weather it is going to (a blend under way saved as where it ends), and the ground now.
     const std::optional<world::Weather>& target = weather() != nullptr ? *weather() : state.scene.weather;
     sections["weather"] = weather_text(target, state.weather != nullptr ? state.weather->ground() : world::Ground{});

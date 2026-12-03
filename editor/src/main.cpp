@@ -798,7 +798,7 @@ int run(const Options& options) {
         // and who sees the player (at the camera: its eyes while playing).
         // (A screenshot's frame does not look or listen again.)
         if (play.playing()) {
-            senses.player = state.camera.position;
+            senses.player = play.eyes(); // (not a third-person camera behind it)
         } else {
             senses.player.reset();
         }
@@ -1195,7 +1195,7 @@ int run(const Options& options) {
         // room in the geometry pool, the voxel world's count when it is turned off).
         {
             const bool screen = menus.loading().on;
-            view_jump.see(state.camera.position, static_cast<double>(delta), screen || (state.game_mode && play.playing()));
+            view_jump.see(play.playing() ? play.eyes() : state.camera.position, static_cast<double>(delta), screen || (state.game_mode && play.playing()));
             if (view_jump.on()) {
                 const editor::TerrainMeshStats ground = terrain_meshes.stats();
                 u64 coming = u64{ground.building - ground.waiting} + scatter.stats().building;
@@ -1254,6 +1254,11 @@ int run(const Options& options) {
         walkers.after_step(); // drawn where they walked
         ragdolls.after_step(); // posed by their bones (handed to the animation below)
         if (playing) play.after_step(state.camera, game_delta); // the camera at its eyes
+        play.place_figure(state.scene, walkers); // the player's body, where it stands (third person)
+        // (And walking as the player does, if its clips are matched.)
+        if (const auto body = play.figure_pose(); body && (body->velocity.x != 0.0f || body->velocity.z != 0.0f)) {
+            animation.set_goal(body->entity, editor::AnimationState::goal_of(body->velocity, body->yaw));
+        }
         mark(editor::FramePhase::physics);
         animation.set_view(editor::to_view(state.camera), window->pixel_height()); // animation LOD by screen size
         // Matched characters walk as their walkers are steered (the rest stand).

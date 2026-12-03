@@ -664,7 +664,7 @@ void GameMenus::arrive() {
     // (So does one that travelled: held where it was put.)
     const bool travelled = playing && m_state.play->travelling();
     m_arriving.bodies = (!playing || travelled) && m_state.play != nullptr &&
-                        m_state.play->world_waits(m_state.scene, m_state.camera.position);
+                        m_state.play->world_waits(m_state.scene, playing ? m_state.play->eyes() : m_state.camera.position);
     bool bodies = false;
     if (counted == 0 && m_arriving.bodies) {
         m_arriving_bodies += frame;

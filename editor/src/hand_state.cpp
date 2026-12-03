@@ -449,7 +449,7 @@ void HandState::take(const Around& around, Hand& h) {
     }
     if (h.palm != sim::k_no_body && p->ground == h.palm) {
         // Stood on it already.
-        if (around.play->carry_on(h.palm)) {
+        if (around.play->carry_on(h.palm, h.entity)) {
             h.carrying = true;
             begin(h, Stage::lifting);
         } else {
@@ -835,7 +835,7 @@ void HandState::follow(const Around& around, double seconds) {
             h.palm_half = half;
             if (h.carrying) {
                 if (rides && play != nullptr) play->put_at(*rides);
-                if (play == nullptr || h.palm == sim::k_no_body || !play->carry_on(h.palm)) h.carrying = false;
+                if (play == nullptr || h.palm == sim::k_no_body || !play->carry_on(h.palm, h.entity)) h.carrying = false;
             }
         } else if (made) {
             world.move_kinematic(h.palm, middle, turn);
@@ -861,7 +861,7 @@ void HandState::follow(const Around& around, double seconds) {
             if (play == nullptr) {
                 h.recarry = h.restand = false; // (nobody to put there)
             } else if (h.palm_made && !play->waiting_for_ground()) {
-                if (play->put_at(h.palm_at) && h.recarry && play->carry_on(h.palm)) h.carrying = true;
+                if (play->put_at(h.palm_at) && h.recarry && play->carry_on(h.palm, h.entity)) h.carrying = true;
                 h.recarry = h.restand = false;
             }
         }
@@ -896,7 +896,7 @@ void HandState::follow(const Around& around, double seconds) {
                 // (Its palm, not solid while they stood in its way, is made under them with the next pose.)
                 if (h.taken >= 1.0f && h.palm_made) {
                     h.taking = false;
-                    if (play->carry_on(h.palm)) {
+                    if (play->carry_on(h.palm, h.entity)) {
                         h.carrying = true;
                         begin(h, Stage::lifting);
                     } else {

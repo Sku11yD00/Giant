@@ -10,6 +10,7 @@
 #include "mesh_library.h"
 #include "people_senses.h"
 #include "play_state.h"
+#include "walker_state.h"
 #include "world_streaming.h"
 
 #include "giant/core/assert.h"
@@ -238,12 +239,17 @@ Json player_start_json(const EditorState& state) {
 
 Json player_json(const EditorState& state) {
     const PlayState& play = *state.play;
-    Json out{{"playing", play.playing()}};
+    Json out{{"playing", play.playing()},
+             {"view", play.view_now() == PlayState::View::third ? "third" : "first"},
+             {"view_distance", play.view_distance()},
+             {"figure", play.figure()}};
     const std::optional<sim::CharacterState> s = play.player();
     if (!s) return out;
     const world::EntityId ground = state.physics->entity_of(s->ground);
     out["position"] = vec(s->position);
-    out["eye"] = vec(state.camera.position);
+    out["eye"] = vec(play.eyes());
+    out["camera"] = vec(state.camera.position);
+    out["view_back"] = play.view_back();
     out["velocity"] = vec(s->velocity);
     out["on_ground"] = s->on_ground;
     out["sliding"] = s->on_steep;
@@ -848,7 +854,8 @@ void register_physics_commands(ai::CommandRegistry& registry, EditorState& state
              std::optional<world::PlayerStart> to;
              if (!args.value("clear", false)) {
                  world::PlayerStart s;
-                 s.position = state.camera.position;
+                 // (The player's eyes while playing, wherever a third-person camera stands.)
+                 s.position = state.play != nullptr && state.play->playing() ? state.play->eyes() : state.camera.position;
                  if (args.contains("position")) {
                      const Json& p = args["position"];
                      s.position = {p[0].get<double>(), p[1].get<double>(), p[2].get<double>()};
@@ -963,6 +970,61 @@ void register_physics_commands(ai::CommandRegistry& registry, EditorState& state
          }});
 
     add(registry,
+        {"set_player_view",
+         "How the player's view is while playing: `view` \"first\" (through its eyes), \"third\" (from "
+         "`distance` metres behind the eyes along where it looks and half a metre up, 1 to 300, 4 unless "
+         "set: what shows how small the player is beside what has grown) or \"toggle\" (the other one: for "
+         "a key, bind_key). `zoom` multiplies the distance it has (0.1 to 10: 1.5 on one key and 0.67 on "
+         "another step back and in). The camera glides between the views; in third it stops short of the "
+         "ground, walls and whatever carries the player (her hand, her shoulder), never through them, and "
+         "is never lower than the player's knees. The player walks and looks the same in both. `figure` is "
+         "the entity drawn as the player's body (0: none; body \"none\", a mesh's feet at its origin and its "
+         "front its +z; not a decal, cloth or one that walks): it stands where the player does, facing where it looks, while the camera is back "
+         "far enough to see it, and is out of sight otherwise; one with matched clips (set_animation) walks "
+         "and runs as the player does. Set before or while playing and kept through play stopped and begun; "
+         "another scene has no figure; not saved (a game sets it, by a key or a script). View state, not "
+         "undoable. Returns get_player's report (`view`, `view_distance`, `figure`, and while playing `eye`, "
+         "`camera` and `view_back`: metres of its boom the camera is out by now).",
+         Json{{"type", "object"},
+              {"additionalProperties", false},
+              {"properties",
+               {{"view", {{"type", "string"}, {"enum", {"first", "third", "toggle"}}}},
+                {"distance", {{"type", "number"}, {"minimum", 1}, {"maximum", 300}}},
+                {"zoom", {{"type", "number"}, {"minimum", 0.1}, {"maximum", 10}}},
+                {"figure", {{"type", "integer"}, {"minimum", 0}, {"maximum", 9007199254740991.0}}}}}},
+         false,
+         [&state](const Json& args, CommandContext&) {
+             if (state.play == nullptr) return CommandResult::failure("play is not available here");
+             PlayState& play = *state.play;
+             if (args.contains("figure")) {
+                 const world::EntityId id = args["figure"].get<world::EntityId>();
+                 if (id != 0) {
+                     const world::Entity* e = state.scene.find(id);
+                     if (e == nullptr) return CommandResult::failure("no entity " + std::to_string(id));
+                     if (e->shape == world::Shape::decal || e->shape == world::Shape::cloth) {
+                         return CommandResult::failure("a decal or cloth cannot be the player's figure");
+                     }
+                     if (e->body != world::BodyKind::none) {
+                         return CommandResult::failure("entity " + std::to_string(id) +
+                                                       " has a body (set body \"none\" first: it would stand in the player's way)");
+                     }
+                     if (state.walkers != nullptr && state.walkers->find(id) != nullptr) {
+                         return CommandResult::failure("entity " + std::to_string(id) + " walks (stop_walker first)");
+                     }
+                 }
+                 play.set_figure(id, state.scene.identity());
+             }
+             if (args.contains("distance")) play.set_view_distance(args["distance"].get<float>());
+             if (args.contains("zoom")) play.set_view_distance(play.view_distance() * args["zoom"].get<float>());
+             if (args.contains("view")) {
+                 const std::string view = args["view"].get<std::string>();
+                 const bool third = view == "toggle" ? play.view_now() != PlayState::View::third : view == "third";
+                 play.set_view(third ? PlayState::View::third : PlayState::View::first);
+             }
+             return CommandResult::success(player_json(state));
+         }});
+
+    add(registry,
         {"step_player",
          "While playing, moves time on by `seconds` now, in fixed 1/60 s steps (at least one), with the "
          "player doing what it was told: for checking where it gets to. Returns get_player's report.",
@@ -987,6 +1049,7 @@ void register_physics_commands(ai::CommandRegistry& registry, EditorState& state
                  }
                  state.physics->run_steps(1);
                  state.play->after_step(state.camera, sim::PhysicsWorld::k_step_seconds);
+                 if (state.walkers != nullptr) state.play->place_figure(state.scene, *state.walkers);
              }
              Json out = player_json(state);
              out["stepped"] = stepped;
