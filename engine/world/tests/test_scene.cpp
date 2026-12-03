@@ -1563,6 +1563,61 @@ GIANT_TEST("world: hair cards save and load with entities, scatter items and kit
     GIANT_CHECK(one.find(2) && one.find(2)->material.eye && !one.find(2)->material.hair_cards);
 }
 
+GIANT_TEST("world: key binds save and load with a scene and a world, only when there are some, and are checked") {
+    Scene scene;
+    GIANT_CHECK(!contains(save_scene(scene), "key_binds"));
+    scene.key_binds = {{"f1", "get_scene", "{}"}, {"g", "grow", R"({"id":3,"to":20.5})"}};
+    const std::string text = save_scene(scene);
+    GIANT_CHECK(contains(text, "key_binds") && contains(text, "\"to\": 20.5"));
+    Scene loaded;
+    GIANT_CHECK(!load_scene(text, loaded).has_value() && loaded.key_binds == scene.key_binds);
+    GIANT_CHECK(save_scene(loaded) == text);
+    // A copy and a moved scene have them; a scene loaded without any has none.
+    const Scene copy = scene;
+    GIANT_CHECK(copy.key_binds == scene.key_binds);
+    Scene moved = std::move(loaded);
+    GIANT_CHECK(moved.key_binds == scene.key_binds);
+    Scene assigned;
+    assigned = std::move(moved);
+    GIANT_CHECK(assigned.key_binds == scene.key_binds);
+    GIANT_CHECK(!load_scene(save_scene(Scene{}), assigned).has_value() && assigned.key_binds.empty());
+    // The world's index, the same.
+    WorldIndex world;
+    GIANT_CHECK(!contains(save_world_index(world), "key_binds"));
+    world.key_binds = scene.key_binds;
+    WorldIndex back;
+    GIANT_CHECK(!load_world_index(save_world_index(world), back).has_value() && back.key_binds == world.key_binds);
+    // Checked: a key and a command by name, args an object, nothing else, no key twice.
+    for (const char* bad : {R"({})", R"([{}])", R"([{"key": "g"}])", R"([{"command": "grow"}])", R"([{"key": "G", "command": "grow"}])",
+                            R"([{"key": "", "command": "grow"}])", R"([{"key": "g", "command": "1grow"}])",
+                            R"([{"key": "g", "command": "grow now"}])", R"([{"key": "g", "command": "grow", "args": [1]}])",
+                            R"([{"key": "g", "command": "grow", "held": true}])",
+                            R"([{"key": "g", "command": "grow"}, {"key": "g", "command": "speak"}])"}) {
+        Scene refused;
+        refused.key_binds = {{"k", "kept", "{}"}};
+        const auto error =
+            load_scene(std::string(R"({"format": "giant-scene", "version": 1, "key_binds": )") + bad + "}", refused);
+        GIANT_CHECK(error.has_value() && contains(error->message, "key_binds"));
+    }
+    // (Too many, and args too long.)
+    std::string many = "[";
+    for (usize i = 0; i <= k_max_key_binds; ++i) many += std::string(i == 0 ? "" : ",") + R"({"key": "k)" + std::to_string(i) + R"(", "command": "grow"})";
+    Scene refused;
+    GIANT_CHECK(load_scene(R"({"format": "giant-scene", "version": 1, "key_binds": )" + many + "]}", refused).has_value());
+    const std::string long_args = R"({"format": "giant-scene", "version": 1, "key_binds": [{"key": "g", "command": "grow", "args": {"text": ")" +
+                                  std::string(k_max_key_bind_args, 'x') + R"("}}]})";
+    GIANT_CHECK(load_scene(long_args, refused).has_value());
+    // Whatever order a file has them in, they are kept by key.
+    Scene sorted;
+    GIANT_CHECK(!load_scene(R"({"format": "giant-scene", "version": 1, "key_binds": [{"key": "g", "command": "grow"}, {"key": "f1", "command": "speak"}]})", sorted).has_value());
+    GIANT_CHECK(sorted.key_binds.size() == 2 && sorted.key_binds[0].key == "f1" && sorted.key_binds[1].key == "g");
+    // What is wrong with one.
+    GIANT_CHECK(key_bind_problem({"g", "grow", "{}"}).empty() && key_bind_problem({"left_shift", "set_footfalls", R"({"sound":1})"}).empty());
+    GIANT_CHECK(!key_bind_problem({"g", "grow", "[]"}).empty() && !key_bind_problem({"g", "", "{}"}).empty());
+    GIANT_CHECK(!key_bind_problem({"g", "grow", "{nonsense"}).empty() && !key_bind_problem({"g", "grow", ""}).empty());
+    GIANT_CHECK(!key_bind_problem({"a_key_name_too_long", "grow", "{}"}).empty() && !key_bind_problem({"g", "_grow", "{}"}).empty());
+}
+
 GIANT_TEST("world: a player start saves and loads with a scene and a world, only when set, and is checked") {
     Scene scene;
     GIANT_CHECK(!contains(save_scene(scene), "player_start"));

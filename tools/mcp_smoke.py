@@ -868,6 +868,25 @@ def player_gate(tool, call, check):
     game_ui = tool("get_game_ui")
     check(game_ui["shown"] and game_ui["toasts"] == 1 and game_ui["font"]["glyphs"] > 300 and game_ui["vertices"] > 32
           and game_ui["error"] == "", f"the game UI shows over play, got {game_ui}")
+    # A key bound to a command, pressed as the player would: run with the next frame's keys.
+    tool("bind_key", {"key": "t", "command": "show_toast", "args": {"text": "A key", "seconds": 30}})
+    tool("press_key", {"key": "t"})
+    call("ping")
+    call("ping")
+    keys = tool("get_key_binds")
+    known = {t["name"] for t in call("tools/list")["tools"]}
+    check(len(keys["commands"]) > 30 and all(name in known for name in keys["commands"]),
+          f"every command a key may run is a command, got {[n for n in keys['commands'] if n not in known]}")
+    check(keys["presses"] == 1 and keys["last"] == {"key": "t", "command": "show_toast", "ok": True}
+          and tool("get_game_ui")["toasts"] == 2, f"a bound key pressed runs its command in play, got {keys}")
+    # (Under a menu a press is dropped.)
+    tool("open_menu", {"menu": "settings"})
+    tool("press_key", {"key": "t"})
+    call("ping")
+    call("ping")
+    check(tool("get_key_binds")["presses"] == 1, "a key pressed under a menu does nothing")
+    tool("open_menu", {"menu": "none"})
+    tool("unbind_key", {"all": True})
     screen = {"type": "panel", "stretch": [True, True], "children": [
         {"type": "text", "id": "ammo", "text": "Ammo {ammo}", "anchor": [1, 1], "offset": [-40, -40]},
         {"type": "button", "id": "go", "text": "Go", "size": [200, 50], "anchor": [0.5, 0.5]}]}
@@ -1356,7 +1375,7 @@ def main() -> int:
 
         names = {t["name"] for t in call("tools/list")["tools"]}
         for expected in ("get_engine_info", "set_clear_color", "undo", "get_log", "quit_editor", "get_animation",
-                         "get_swing", "find_path", "get_nav", "walk_to", "get_walker", "grow", "stop_growth", "get_growth", "set_footfalls", "follow", "stop_following", "get_followers", "offer_hand", "pick_up", "put_down", "withdraw_hand", "get_hands", "set_limbs", "get_limbs", "ride", "dismount", "get_ride", "order", "get_orders", "get_footfalls", "play_sound", "speak",
+                         "get_swing", "find_path", "get_nav", "walk_to", "get_walker", "grow", "stop_growth", "get_growth", "set_footfalls", "follow", "stop_following", "get_followers", "offer_hand", "pick_up", "put_down", "withdraw_hand", "get_hands", "set_limbs", "get_limbs", "ride", "dismount", "get_ride", "order", "get_orders", "bind_key", "unbind_key", "press_key", "get_key_binds", "get_footfalls", "play_sound", "speak",
                          "record_audio", "get_audio", "save_game", "load_game", "list_saves", "get_save",
                          "set_autosave", "travel_player", "set_player_start", "get_player_start", "get_game_ui", "set_game_ui", "show_toast", "ui_load_screen",
                          "ui_remove_screen", "ui_set_values", "ui_click", "ui_key", "get_ui_events",

@@ -54,6 +54,7 @@
 #include "follower_state.h"
 #include "hand_state.h"
 #include "limb_state.h"
+#include "key_binds.h"
 #include "order_state.h"
 #include "ride_state.h"
 #include "footfall_state.h"
@@ -97,6 +98,7 @@
 #include <cstdlib>
 #include <exception>
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -612,6 +614,8 @@ int run(const Options& options) {
     editor::OrderState orders;
     state.orders = &orders;
     editor::connect_orders(state);
+    editor::KeyBinds key_binds;
+    state.key_binds = &key_binds;
     animation.grown = &growth.poses();
     // One grown walks at its size, and moves as slowly as its size asks.
     walkers.size_of = [&growth](world::EntityId id) { return growth.size(id); };
@@ -700,6 +704,8 @@ int run(const Options& options) {
     editor::GameUi game_ui(device.get()); // the game's own UI: its font made and uploaded now, once
     state.game_ui = &game_ui;
     editor::GameMenus menus(state); // the pause, saves and settings menus, on the game UI
+    // (Made once: asked before each bound key's command, see key_binds.handle_input below.)
+    const std::function<bool()> keys_may_run = [&play, &menus] { return play.playing() && !menus.paused(); };
     state.menus = &menus;
     if (!options.game.empty()) {
         menus.set_settings(kept);
@@ -1158,9 +1164,17 @@ int run(const Options& options) {
         const bool menu_took = menus.update(input, pixels_per_point);
         // While a menu is open over play, the game stands still.
         float game_delta = static_cast<float>(menus.game_seconds(delta));
+        if (!play.playing()) key_binds.drop_waiting();
         if (play.playing()) {
             // The player's keys and mouse, not the editor camera's.
             if (!menu_took) play.handle_input(input, ui->wants_keyboard());
+            // Keys the world binds to commands (bind_key): not under a menu,
+            // and none after one whose command stopped play or opened one.
+            if (menu_took) {
+                key_binds.drop_waiting();
+            } else {
+                (void)key_binds.handle_input(input, state.scene, commands, ui->wants_keyboard(), keys_may_run);
+            }
         } else if (!state.game_mode) { // (a game has no editor camera, brush or panels: its menus only)
             viewport_camera.handle_input(input, ui->wants_mouse());
             terrain_brush.update(input, ui->wants_mouse(), static_cast<float>(window->point_width()),
