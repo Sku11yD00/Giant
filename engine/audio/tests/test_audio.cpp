@@ -116,6 +116,71 @@ GIANT_TEST("audio mixer: a tap plays late by its delay, from its side; the lowpa
     GIANT_CHECK(first_over(out, 0, 1e-6f) == -1);
 }
 
+GIANT_TEST("audio mixer: played slower a sound is lower and longer by as much; a footfall is a low thud") {
+    Mixer m;
+    const SoundId tone = m.add_sound(synth_tone(400.0f, 0.5f, 0.5f));
+    m.set_listener({1, 0, 0}, {0, 1, 0});
+    // Zero crossings (upward) and the last frame heard, on the right.
+    const auto heard = [](const std::vector<float>& out, long& last) {
+        u32 crossings = 0;
+        last = -1;
+        for (usize f = 1; f < out.size() / 2; ++f) {
+            if (out[(f - 1) * 2 + 1] <= 0.0f && out[f * 2 + 1] > 0.0f) ++crossings;
+            if (std::fabs(out[f * 2 + 1]) > 1e-3f) last = static_cast<long>(f);
+        }
+        return crossings;
+    };
+    long last = 0;
+    Play as_made{tone, {Tap{0.0, 0.5f, 20000.0f, {1, 0, 0}}}, 0.0f, 1.0f};
+    m.play(as_made);
+    const u32 made = heard(render(m, 3.0), last);
+    GIANT_CHECK(made >= 198 && made <= 202 && last > 23000 && last < 24001);
+    // At a quarter of the rate: 100 Hz for 2 s, as loud.
+    Play slow = as_made;
+    slow.rate = 0.25f;
+    m.play(slow);
+    std::vector<float> out = render(m, 3.0);
+    const u32 slowed = heard(out, last);
+    GIANT_CHECK(slowed >= 198 && slowed <= 202 && last > 4 * 23000 && last < 4 * 24001);
+    float peak = 0.0f;
+    for (usize f = 0; f < out.size() / 2; ++f) peak = std::max(peak, std::fabs(out[f * 2 + 1]));
+    GIANT_CHECK(peak > 0.2f && peak < 0.26f);
+    GIANT_CHECK(m.stats().voices == 0);
+    // Twice as fast: half as long. Rates out of range are held to it; one that is no number plays as made.
+    Play fast = as_made;
+    fast.rate = 2.0f;
+    m.play(fast);
+    GIANT_CHECK(heard(render(m, 1.0), last) >= 198 && last > 11500 && last < 12001);
+    fast.rate = 1000.0f;
+    m.play(fast);
+    (void)heard(render(m, 1.0), last);
+    GIANT_CHECK(last > 5700 && last < 6001); // (k_max_rate: 4)
+    fast.rate = std::nanf("");
+    m.play(fast);
+    (void)heard(render(m, 1.0), last);
+    GIANT_CHECK(last > 23000 && last < 24001);
+    // The tail is fed for as long as the slowed sound lasts.
+    slow.reverb_send = 0.5f;
+    m.play(slow);
+    out = render(m, 1.9);
+    GIANT_CHECK(m.stats().voices == 1);
+
+    // A footfall: 0.35 s, peak 1, most of it under 400 Hz but not all (its slap and grit), quiet at both ends.
+    const Sound step = synth_footfall();
+    GIANT_CHECK(step.samples.size() == k_sample_rate * 7 / 20);
+    float top = 0.0f, low = 0.0f;
+    double all = 0.0, lows = 0.0;
+    const float a = 1.0f - std::exp(-2.0f * 3.14159265f * 400.0f / static_cast<float>(k_sample_rate));
+    for (const float x : step.samples) {
+        top = std::max(top, std::fabs(x));
+        low += a * (x - low);
+        all += static_cast<double>(x) * x;
+        lows += static_cast<double>(low) * low;
+    }
+    GIANT_CHECK(std::fabs(top - 1.0f) < 1e-3f && lows > 0.5 * all && lows < 0.95 * all);
+    GIANT_CHECK(std::fabs(step.samples.front()) < 0.05f && std::fabs(step.samples.back()) < 0.01f);
+}
+
 GIANT_TEST("audio mixer: past k_max_voices the quietest go; the limiter keeps it under 1; stop_all") {
     Mixer m;
     const SoundId tone = m.add_sound(synth_tone(200.0f, 2.0f, 0.5f));

@@ -522,7 +522,9 @@ void connect_ragdolls(EditorState& state);
 // state.hits). Once the physics is set.
 void connect_blows(EditorState& state);
 // Bullets' hits heard where they strike (state.physics's on_hits, after what
-// connect_blows set; state.audio). Once both are set, after connect_blows.
+// connect_blows set; state.audio), and a grown foot put down heard and felt
+// (state.footfalls' on_footfall; state.play: set before this, or it is not
+// taken). Once those are set, after connect_blows.
 void connect_sounds(EditorState& state);
 // A shot fired from `origin` at `velocity` heard (state.audio): its report and
 // crack as play_sound's JSON reports them; null without audio. `range`: where

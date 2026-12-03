@@ -46,6 +46,13 @@ struct Bench {
                        [this](MeshId id) { return id == 0 ? std::shared_ptr<const geometry::ClusterMesh>(std::shared_ptr<void>(), &cube) : nullptr; }, 1000.0f);
         device->end_frame();
     }
+    // Frames until the voxel world has nothing left to build (bricks are prepared on worker
+    // threads and arrive over the frames: on a busy machine not all with the first).
+    void settle() {
+        step();
+        for (int frame = 0; frame < 2000 && voxels->stats().pending > 0; ++frame) step();
+        GIANT_CHECK(voxels->stats().pending == 0);
+    }
     std::set<u32> owned() const {
         std::set<u32> out;
         u32 level = 0;
@@ -314,7 +321,13 @@ GIANT_TEST("gi light: a box's coarse bricks have a part of the share, its finer 
     ground.position = {0.0, -0.05, 0.0};
     ground.scale = {1000.0f, 0.1f, 1000.0f};
     b.instances = {ground};
-    b.step();
+    // The pool's order as the main thread alone makes it, every brick there before they are counted:
+    // how often a brick is lit again for a box goes by where the round is when its turn comes
+    // (one the round just lit is left), so by the pool's order, which the workers' timing would
+    // otherwise decide (on a busy machine the person's bricks could come out lit for the box
+    // hardly at all, and the counts below fail).
+    b.voxels->set_preparing_on_workers(false);
+    b.settle();
     const std::set<u32> owned = b.owned();
     constexpr u32 k_budget = 8; // (their share: two a frame)
     std::set<u32> coarse;

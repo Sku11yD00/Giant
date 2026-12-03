@@ -56,6 +56,8 @@ public:
         u32 per_frame = 1;       // footfalls worked a frame (1 to 4)
         float print_seconds = 0.5f; // the least between two prints pressed (0 to 60)
         u32 most_tiles = 256;    // no print once so many terrain tiles are dented (0: never one; to 4096)
+        float sound = 1.0f;      // times as loud as its blow makes it (0: silent; to 10)
+        float shake = 1.0f;      // times the shake it gives the player's view (0: none; to 4)
     };
     const Settings& settings() const { return m_settings; }
     // Numbers that are none, or out of range, are put within it.
@@ -93,6 +95,12 @@ public:
         float dust = 0.0f; // metres across the dust thrown up (0: none)
     };
     static Blow blow(const Settings& settings, float size);
+    // How far (metres) a footfall of something `size` times a person shakes the view of a player
+    // `distance` metres from it: 3 mm for each time its size to the power 0.75 where it lands (1.7 cm
+    // at ten times, 6 cm from fifty-five), a quarter of that at four of its sizes off, times
+    // `settings.shake`; 6 cm at most (PlayState::k_most_shake), nothing under a millimetre (at ten
+    // times: past 90 m) or past 2 km.
+    static float shake(const Settings& settings, float size, double distance);
 
     // A foot's height (metres above the ground, at the scene's size) followed: true when,
     // lifted over where it last stood, it has come down from the top of that lift and slowed

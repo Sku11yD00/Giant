@@ -58,7 +58,11 @@ struct Play {
     std::vector<Tap> taps; // at most k_max_taps (the loudest kept)
     float reverb_send = 0.0f;    // of the direct sound's level, into the tail
     float reverb_seconds = 1.0f; // the tail's length (to -60 dB) where it was made
+    // How fast it is played (k_min_rate to k_max_rate; 1: as made): slower is lower and longer by
+    // as much (a giant's footfall, her voice), read between its samples as it goes: no copy is made.
+    float rate = 1.0f;
 };
+inline constexpr float k_min_rate = 0.125f, k_max_rate = 4.0f;
 
 // A sound played round and round where the listener is (water lapping, a
 // river), set each frame by the game: how loud (0 to 4), how dull (Hz),

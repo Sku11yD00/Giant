@@ -21,6 +21,11 @@ Sound synth_crack();
 Sound synth_click();
 // A bullet striking: a short knock of noise (about 40 ms).
 Sound synth_impact(u32 seed = 7);
+// A person's foot put down hard (0.35 s; peak 1): the thud of the weight landing (a tone falling
+// from 170 Hz to 75 Hz and its octave), the slap of the sole, the ground giving (noise at 250 to
+// 900 Hz) and the grit under it. Played slower for something larger (Play::rate): a giant's is
+// lower and longer by as much, and at 0.4 still within what ordinary speakers play.
+Sound synth_footfall(u32 seed = 23);
 // Something going into water (water plan W5e; peak 1): a splash (1.2 s:
 // the slap on the surface, the spray falling back, the low thump of the
 // hole closing and a run of bubbles) for anything big, a plop (0.25 s: a

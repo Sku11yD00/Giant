@@ -2,12 +2,17 @@
 // camera as the world shapes it (audio_state.h); recorded to a WAV file;
 // the mixer's state. View state, not undoable.
 #include "audio_state.h"
+#include "footfall_state.h"
+#include "growth_state.h"
+#include "play_state.h"
+#include "walker_state.h"
 #include "editor_commands.h"
 #include "physics_state.h"
 
 #include "giant/audio/sounds.h"
 #include "giant/core/assert.h"
 
+#include <algorithm>
 #include <cmath>
 #include <span>
 #include <functional>
@@ -60,6 +65,8 @@ Json play_properties() {
             {"at", point_schema("Where it is made, world metres [x, y, z].")},
             {"loudness", {{"type", "number"}, {"minimum", 0}, {"maximum", 10000},
                           {"description", "Its level at 1 m (1: the sound as made; a rifle about 100). Default 1."}}},
+            {"rate", {{"type", "number"}, {"minimum", 0.125}, {"maximum", 4},
+                      {"description", "How fast it is played (default 1: as made): at 0.5 an octave lower and twice as long."}}},
             {"rays", {{"type", "integer"}, {"minimum", 0}, {"maximum", 256},
                       {"description", "Echo rays cast from it (default 64; 0: the direct way only)."}}},
             {"max_distance", {{"type", "number"}, {"minimum", 1}, {"maximum", 20000},
@@ -70,6 +77,7 @@ struct PlayArgs {
     audio::SoundId sound = audio::k_no_sound;
     DVec3 at{};
     float loudness = 1.0f;
+    float rate = 1.0f;
     audio::EchoSettings settings;
 };
 
@@ -82,8 +90,9 @@ std::optional<PlayArgs> play_args(const Json& args, const AudioState& audio, std
         return std::nullopt;
     }
     p.sound = *id;
-    p.at = point_of(args["at"]);
+    if (args.contains("at")) p.at = point_of(args["at"]);
     p.loudness = args.value("loudness", 1.0f);
+    p.rate = args.value("rate", 1.0f);
     p.settings.rays = args.value("rays", 64u);
     p.settings.max_distance = args.value("max_distance", 3000.0);
     return p;
@@ -113,6 +122,28 @@ void connect_sounds(EditorState& state) {
         if (before_splash) before_splash(entries);
         if (state.audio != nullptr) state.audio->splashes_from(state.scene, state.physics, entries);
     };
+    // A grown foot put down is heard, and shakes the player's view (part 13).
+    if (state.footfalls != nullptr) {
+        std::function<void(const FootfallState::Footfall&)> before_fall = state.footfalls->on_footfall;
+        state.footfalls->on_footfall = [&state, before_fall](const FootfallState::Footfall& fall) {
+            if (before_fall) before_fall(fall);
+            if (state.footfalls == nullptr) return;
+            const FootfallState::Settings& s = state.footfalls->settings();
+            if (state.audio != nullptr && s.sound > 0.0f) {
+                // As loud as its weight landing, whatever `force` its blow is set to. (Heard where the
+                // listener was last put: a frame old at most.)
+                FootfallState::Settings weight = s;
+                weight.force = 1.0f;
+                (void)state.audio->footfall(state.scene, state.physics, fall.at, fall.size, FootfallState::blow(weight, fall.size).impulse, s.sound);
+            }
+            if (state.play != nullptr && state.play->playing()) {
+                // (Only a player standing on the ground is shaken: PlayState::shake.)
+                if (const std::optional<sim::CharacterState> player = state.play->player()) {
+                    state.play->shake(FootfallState::shake(s, fall.size, length(player->position - fall.at)));
+                }
+            }
+        };
+    }
 }
 
 Json hear_shot(EditorState& state, const DVec3& origin, const Vec3& velocity, float mass, std::optional<double> range) {
@@ -162,8 +193,70 @@ void register_audio_commands(ai::CommandRegistry& registry, EditorState& state) 
              state.audio->update(state.camera, 0.0); // heard where the camera is now
              if (state.physics != nullptr) state.physics->flush(state.scene);
              const audio::Heard heard =
-                 state.audio->play(state.scene, state.physics, p->sound, p->at, p->loudness, p->settings);
+                 state.audio->play(state.scene, state.physics, p->sound, p->at, p->loudness, p->settings, p->rate);
              Json out = heard_json(heard, p->at, state.audio->listener());
+             out["device"] = state.audio->device();
+             return CommandResult::success(std::move(out));
+         }});
+
+    Json speak_props = play_properties();
+    speak_props.erase("at");
+    speak_props["rate"]["description"] = "How fast it is played, in place of what its size gives (a line recorded for her size: 1).";
+    speak_props["id"] = {{"type", "integer"}, {"minimum", 1}, {"description", "Whose voice it is."}};
+    speak_props["sound"]["description"] = "The sound it makes (get_audio lists them; load_sound adds a recorded one). Default tone.";
+    speak_props["loudness"]["description"] = "A person's level at 1 m (default 1); its size is put on top.";
+    add(registry,
+        {"speak",
+         "An entity's voice at its size (giant-scale characters, part 13): `sound` is played from its mouth "
+         "(1.55 m over its origin, a character's feet, for each time the scene's height scale and how much "
+         "it has grown: grow) as something grown that much would sound: slower and lower by its size to the "
+         "power -0.15 (0.71 of the rate, half an octave down, at ten times; half at most, from a hundred "
+         "times: slower, a line is not understood; `rate` puts another in its place) and louder by its size "
+         "(1000 times at most), then heard as play_sound has it: late by its distance, echoed and muffled "
+         "by the world. Its size is how much it has grown (as its footfalls': one only placed large "
+         "sounds as a person). A sound is slowed whole (its pace with its pitch); nothing is said for it: "
+         "the game picks the sound. Not undoable, nothing is saved. Returns `at` (the mouth), `size`, "
+         "`rate`, `loudness` (at 1 m, as played) and how it is heard, as play_sound.",
+         Json{{"type", "object"},
+              {"additionalProperties", false},
+              {"required", Json::array({"id"})},
+              {"properties", speak_props}},
+         false,
+         [&state](const Json& args, CommandContext&) {
+             if (state.audio == nullptr) return CommandResult::failure("audio is not available");
+             Json with_sound = args;
+             if (!with_sound.contains("sound")) with_sound["sound"] = "tone";
+             std::string error;
+             const std::optional<PlayArgs> p = play_args(with_sound, *state.audio, &error);
+             if (!p) return CommandResult::failure(error);
+             const world::EntityId id = args["id"].get<world::EntityId>();
+             const world::Entity* e = state.scene.find(id);
+             if (e == nullptr) return CommandResult::failure("no entity " + std::to_string(id));
+             // Where it stands and is drawn (a body's or a walker's pose), and its size.
+             world::Transform root = e->transform;
+             if (state.physics != nullptr) {
+                 state.physics->flush(state.scene);
+                 if (const auto at = state.physics->poses().find(id); at != state.physics->poses().end()) root = at->second;
+             }
+             if (state.walkers != nullptr) {
+                 if (const auto at = state.walkers->poses().find(id); at != state.walkers->poses().end()) root = at->second;
+             }
+             float grown = state.growth != nullptr ? state.growth->size(id) : 1.0f;
+             if (!(grown > 0.0f) || !std::isfinite(grown)) grown = 1.0f;
+             const float size = grown;
+             const float tall = std::fabs(root.scale.y) * grown;
+             if (!(tall > 1e-4f) || !std::isfinite(tall)) return CommandResult::failure("entity " + std::to_string(id) + " has no size");
+             const Vec3 up = rotate(root.rotation, Vec3{0.0f, 1.55f * tall, 0.0f});
+             const DVec3 mouth = root.position + DVec3{up.x, up.y, up.z};
+             state.audio->update(state.camera, 0.0); // heard where the camera is now
+             const audio::Heard heard =
+                 state.audio->speak(state.scene, state.physics, p->sound, mouth, size, p->loudness, p->settings,
+                                    args.contains("rate") ? p->rate : 0.0f);
+             Json out = heard_json(heard, mouth, state.audio->listener());
+             out["at"] = dvec(mouth);
+             out["size"] = size;
+             out["rate"] = args.contains("rate") ? p->rate : AudioState::voice_rate(size);
+             out["loudness"] = p->loudness * AudioState::voice_gain(size);
              out["device"] = state.audio->device();
              return CommandResult::success(std::move(out));
          }});
@@ -192,7 +285,7 @@ void register_audio_commands(ai::CommandRegistry& registry, EditorState& state) 
              state.audio->update(state.camera, 0.0); // heard where the camera is now
              if (state.physics != nullptr) state.physics->flush(state.scene);
              const AudioState::Recording r = state.audio->record(state.scene, state.physics, p->sound, p->at,
-                                                                 p->loudness, p->settings, args.value("seconds", 4.0));
+                                                                 p->loudness, p->settings, args.value("seconds", 4.0), p->rate);
              const std::string path = args["path"].get<std::string>();
              if (!audio::save_wav(path, r.frames, 2)) return CommandResult::failure("could not write " + path);
              Json out = heard_json(r.heard, p->at, state.audio->listener());
@@ -235,7 +328,7 @@ void register_audio_commands(ai::CommandRegistry& registry, EditorState& state) 
         {"get_audio",
          "The sound: `device` (the speakers' driver; empty: none, the mix runs silent), the sounds by name, "
          "the listener (the camera), the mixer (`voices` playing, `taps` in them, `frames` rendered, "
-         "`dropped` plays, voices `stolen` (cut short for a play no quieter than what they had left), `peak` of the last render before the limiter, `reverb_seconds`), sounds `played`, `shots` heard (fire), bullet `impacts` heard, `splashes` heard (things gone into water) and the last one's `splash_loudness` and `splash_plop` (a small thing's plop, not a splash), the weather's `air` (1 dry; rain, snow and fog take the highs sooner) and `snow_cover` (deadening echoes off the ground), "
+         "`dropped` plays, voices `stolen` (cut short for a play no quieter than what they had left), `peak` of the last render before the limiter, `reverb_seconds`), sounds `played`, `shots` heard (fire), bullet `impacts` heard, `footfalls` heard (a grown foot put down: set_footfalls) and the last one's `footfall_loudness` (at 1 m), `footfall_rate` (how slowed for its size) and `footfall_heard` (its loudest tap as played, 1 at most), `splashes` heard (things gone into water) and the last one's `splash_loudness` and `splash_plop` (a small thing's plop, not a splash), the weather's `air` (1 dry; rain, snow and fog take the highs sooner) and `snow_cover` (deadening echoes off the ground), "
          "`ambience` (sounds played round and round heard now), `muffle` (Hz: the whole mix's lowpass; under water a few hundred), "
          "the `water` heard round the listener (`shore`, `sea` and `river` loudness about 0 to 1.5, `under` the surface, `depth` metres), "
          "and the last one's `heard` (as play_sound returns).",
@@ -258,6 +351,10 @@ void register_audio_commands(ai::CommandRegistry& registry, EditorState& state) 
                          {"shots", a.shots()},
                          {"impacts", a.impacts()},
                          {"splashes", a.splashes()},
+                         {"footfalls", a.footfalls()},
+                         {"footfall_loudness", a.last_footfall_loudness()},
+                         {"footfall_rate", a.last_footfall_rate()},
+                         {"footfall_heard", a.last_footfall_heard()},
                          {"splash_loudness", a.last_splash_loudness()},
                          {"splash_plop", a.last_splash_small()},
                          {"air", a.air()},
