@@ -796,6 +796,8 @@ struct RenderSettings {
     // with another: the shadow clipmap's coarser levels are the wider
     // filters (shadow_pages.slang): 4 more taps a sunward pixel, 20 inside
     // a far caster's shadow, up to 52 in its edge.
+    // (Apart from the 4 to 12 taps with which a sunward pixel follows
+    // the real sun between the steps the pages are drawn for: shadow_lean.)
     float shadow_softness = 1.0f;
     // Skin's light spread under its surface (lit views, materials with a
     // skin look): a separable pass over the skin pixels after shading.

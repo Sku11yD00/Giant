@@ -1404,7 +1404,7 @@ GIANT_TEST("render: d3d12 a shadow's edge is soft far from what casts it and sha
     device->destroy(target);
 }
 
-GIANT_TEST("render: d3d12 a shadow moves with the sun between the sun's steps, and does not jump at a step") {
+GIANT_TEST("render: d3d12 shadows move with the sun between the sun's steps, each as far as its caster, and do not jump at a step") {
     rhi::DeviceDesc desc;
     desc.backend = rhi::Backend::d3d12;
     desc.software_adapter = true;
@@ -1426,22 +1426,36 @@ GIANT_TEST("render: d3d12 a shadow moves with the sun between the sun's steps, a
     target_desc.usage = rhi::TextureUsage::render_target;
     const rhi::TextureHandle target = device->create_texture(target_desc);
 
-    // Ground; the camera 1 m up looking straight down (screen right is +X;
-    // about 1.8 cm of ground a pixel). A plate 30 m up whose shadow's edge
-    // runs along x = -0.3 m with the sun to the +X side (as the soft edges'
-    // test above), hard edges. The sun sinking towards +X by a fifth of a
-    // degree (under a step of a quarter) moves that edge 16 cm towards -X
-    // (30 m times the tangent's change: 9 pixels), though no page is drawn
-    // again; by three tenths in all (a step: the pages are drawn again)
-    // 25 cm (14 pixels), without the edge going back on the way.
+    // Ground; the camera 0.2 m up looking straight down (screen right is
+    // +X, screen down is +Z; 3.6 mm of ground a pixel, the middle pixel is
+    // x = 0), the sun to the +X side, hard edges. Three casters, their
+    // shadows' right edges on rows of their own:
+    // - a plate 7.9 m up (9.9 m along the light): edge at x = -0.04 m on
+    //   the middle row. The sun 0.24 degrees lower or higher (under its
+    //   step of a quarter) moves it 5.2 cm (14 pixels) to -X or +X with no
+    //   page drawn again; 0.3 degrees lower (a step: the pages are drawn
+    //   again) 6.5 cm (18 pixels), every frame's edge on the way between;
+    // - a block 1.2 m up (1.5 m along the light), under the plate's edge
+    //   in the coarse texels: edge at x = +0.02 m on the row z = +0.1 m.
+    //   It moves 0.8 cm (2 pixels), not the plate's 14;
+    // - a block 6 cm tall standing on the ground at x from 0.10 to 0.16 m:
+    //   its shadow from x = 0.055 m on the row z = -0.09 m. It stays, and
+    //   the open ground beside it at x = 0.035 m stays lit, though the
+    //   plate's shadow 5 cm away leans by more than that.
     const DVec3 origin{-40'000.0, 120.0, 70'000.0};
-    std::vector<Instance> instances(2);
+    std::vector<Instance> instances(4);
     instances[0].mesh = renderer->builtin(BuiltinMesh::plane);
     instances[0].position = origin;
     instances[0].scale = {40.0f, 1.0f, 40.0f};
     instances[1].mesh = renderer->builtin(BuiltinMesh::cube);
-    instances[1].position = origin + DVec3{18.125, 30.0, 0.0};
+    instances[1].position = origin + DVec3{1.885, 8.0, 0.0}; // (its edge x = 5.885, 7.9 m up: 5.885 - 7.9 * 0.75)
     instances[1].scale = {8.0f, 0.2f, 8.0f};
+    instances[2].mesh = renderer->builtin(BuiltinMesh::cube);
+    instances[2].position = origin + DVec3{0.62, 1.3, 0.2}; // (x to 0.92, 1.2 m up; z from 0.05 to 0.35)
+    instances[2].scale = {0.6f, 0.2f, 0.3f};
+    instances[3].mesh = renderer->builtin(BuiltinMesh::cube);
+    instances[3].position = origin + DVec3{0.13, 0.03, -0.09};
+    instances[3].scale = {0.06f, 0.06f, 0.06f};
     std::vector<Material> materials(1);
     materials[0].base_color = {0.7f, 0.7f, 0.7f};
     materials[0].roughness = 0.9f;
@@ -1453,7 +1467,7 @@ GIANT_TEST("render: d3d12 a shadow moves with the sun between the sun's steps, a
     frame.settings.ambient_occlusion = false; // (the sun's shadow alone)
     frame.settings.contact_shadows = false;
     frame.settings.shadow_softness = 0.0f;
-    frame.view.position = origin + DVec3{0.0, 1.0, 0.0};
+    frame.view.position = origin + DVec3{0.0, 0.2, 0.0};
     frame.view.orientation = quat_from_axis_angle({1.0f, 0.0f, 0.0f}, -k_pi * 0.5f);
     frame.instances = instances;
     frame.materials = materials;
@@ -1461,7 +1475,7 @@ GIANT_TEST("render: d3d12 a shadow moves with the sun between the sun's steps, a
     frame.lighting.sky_light = {0.1f, 0.1f, 0.1f};
     frame.lighting.ground_light = {0.1f, 0.1f, 0.1f};
     const double from_up = std::atan2(0.6, 0.8);
-    const auto sun_at = [&](double degrees) {
+    const auto sun_at = [&](double degrees) { // (lower, towards +X)
         const double a = from_up + degrees * 3.14159265358979323846 / 180.0;
         frame.lighting.sun_direction = Vec3{static_cast<float>(std::sin(a)), static_cast<float>(std::cos(a)), 0.0f};
     };
@@ -1480,11 +1494,12 @@ GIANT_TEST("render: d3d12 a shadow moves with the sun between the sun's steps, a
         device->wait_idle();
         return device->read_texture(target);
     };
-    const u32 row = k_h / 2;
+    const u32 plate_row = k_h / 2, block_row = k_h / 2 + 28, low_row = k_h / 2 - 25;
+    const u32 low_shade = k_w / 2 + 22, low_open = k_w / 2 + 10; // x = 0.08 m and 0.035 m
     const auto at = [](const std::vector<u8>& p, u32 x, u32 y) { return int{p[(static_cast<usize>(y) * k_w + x) * 4]}; };
-    // The first pixel of the row past the shadow's edge (k_w: none).
+    // The first pixel of a row past the shadow on its left (k_w: none).
     int dark = 0, lit = 0;
-    const auto edge = [&](const std::vector<u8>& p) {
+    const auto edge = [&](const std::vector<u8>& p, u32 row) {
         u32 x = 0;
         while (x < k_w && at(p, x, row) <= (dark + lit) / 2) ++x;
         return int(x);
@@ -1494,43 +1509,63 @@ GIANT_TEST("render: d3d12 a shadow moves with the sun between the sun's steps, a
     GIANT_CHECK(renderer->last_stats().shadows && renderer->last_stats().shadow_waiting == 0);
     GIANT_CHECK(still.size() == k_w * k_h * 4);
     if (still.size() == k_w * k_h * 4) {
-        dark = at(still, 2, row);
-        lit = at(still, k_w - 3, row);
+        dark = at(still, 2, plate_row);
+        lit = at(still, k_w - 3, plate_row);
         GIANT_CHECK(dark < lit / 2);
-        const int e0 = edge(still);
-        GIANT_CHECK(e0 > 24 && e0 < 40); // (x = -0.3 m: 17 pixels left of the middle)
-        draw(4);
+        const int plate0 = edge(still, plate_row), block0 = edge(still, block_row);
+        std::printf("sun between steps: the plate's edge at pixel %d, the block's at %d; by the low block %d in its shadow, %d beside\n",
+                    plate0, block0, at(still, low_shade, low_row), at(still, low_open, low_row));
+        GIANT_CHECK(plate0 > 31 && plate0 < 43);  // (x = -0.04 m: 11 pixels left of the middle)
+        GIANT_CHECK(block0 > 48 && block0 < 60);  // (x = +0.02 m: 5.5 right)
+        GIANT_CHECK(at(still, low_shade, low_row) < (dark + lit) / 2 && at(still, low_open, low_row) > (dark + lit) / 2);
+        draw(6);
         GIANT_CHECK(drawn == 0); // (all drawn: what follows moves no page)
-        sun_at(0.2);
-        const auto leant = draw(2);
-        GIANT_CHECK(drawn == 0); // (under a step: no page is drawn again)
-        const int e1 = leant.size() == still.size() ? edge(leant) : -1;
-        std::printf("sun between steps: the edge at pixel %d, a fifth of a degree on at %d\n", e0, e1);
-        GIANT_CHECK(e0 - e1 >= 6 && e0 - e1 <= 12);
-        // Still a clean edge: dark on its left, lit on its right.
-        if (leant.size() == still.size() && e1 > 4 && e1 + 4 < int(k_w)) {
-            GIANT_CHECK(std::abs(at(leant, u32(e1 - 3), row) - dark) <= 6 && std::abs(at(leant, u32(e1 + 3), row) - lit) <= 6);
+        int plate_low = plate0;
+        for (int turn = 0; turn < 2; ++turn) {
+            const double degrees = turn == 0 ? -0.24 : 0.24;
+            sun_at(degrees);
+            const auto leant = draw(10);
+            GIANT_CHECK(drawn == 0); // (under a step: no page is drawn again)
+            if (leant.size() != still.size()) {
+                continue;
+            }
+            const int towards = turn == 0 ? 1 : -1; // (a higher sun: shorter shadows, edges to +X)
+            const int plate = edge(leant, plate_row), block = edge(leant, block_row);
+            std::printf("sun between steps: %.2f degrees lower: the plate's edge at %d, the block's at %d; by the low block %d and %d\n",
+                        degrees, plate, block, at(leant, low_shade, low_row), at(leant, low_open, low_row));
+            GIANT_CHECK((plate - plate0) * towards >= 11 && (plate - plate0) * towards <= 18);
+            // (Its own 2 pixels, not the plate's 14. Outwards, beside the plate's edge, it may wait for the step.)
+            GIANT_CHECK((block - block0) * towards >= (turn == 0 ? 0 : 1) && (block - block0) * towards <= 4);
+            // Clean edges still: dark on the left, lit on the right.
+            if (plate > 6 && plate + 6 < int(k_w)) {
+                GIANT_CHECK(std::abs(at(leant, u32(plate - 5), plate_row) - dark) <= 8);
+                GIANT_CHECK(std::abs(at(leant, u32(plate + 5), plate_row) - lit) <= 8);
+            }
+            // The low block's shadow where it was, the ground beside it lit.
+            GIANT_CHECK(std::abs(at(leant, low_shade, low_row) - at(still, low_shade, low_row)) <= 8);
+            GIANT_CHECK(std::abs(at(leant, low_open, low_row) - at(still, low_open, low_row)) <= 8);
+            plate_low = plate;
         }
         // Over the step: every frame's edge lies between where it was and where it ends.
         sun_at(0.3);
-        int least = e1, most = e1;
+        int least = plate_low, most = plate_low;
         u32 redrawn = 0;
         for (int i = 0; i < 40; ++i) {
             const auto one = draw(1);
             redrawn += drawn;
             if (one.size() == still.size()) {
-                const int e = edge(one);
+                const int e = edge(one, plate_row);
                 least = std::min(least, e);
                 most = std::max(most, e);
             }
         }
         const auto ended = draw(1);
-        const int e2 = ended.size() == still.size() ? edge(ended) : -1;
-        std::printf("sun between steps: after the step at %d (between %d and %d on the way), %u pages drawn\n", e2, least,
-                    most, redrawn);
+        const int plate_end = ended.size() == still.size() ? edge(ended, plate_row) : -1;
+        std::printf("sun between steps: after the step the plate's edge at %d (between %d and %d on the way), %u pages drawn\n",
+                    plate_end, least, most, redrawn);
         GIANT_CHECK(redrawn > 0); // (a step: the pages were drawn again)
-        GIANT_CHECK(e0 - e2 >= 11 && e0 - e2 <= 17);
-        GIANT_CHECK(most <= e1 + 1 && least >= e2 - 1);
+        GIANT_CHECK(plate0 - plate_end >= 14 && plate0 - plate_end <= 22);
+        GIANT_CHECK(most <= plate_low + 1 && least >= plate_end - 1);
     }
     GIANT_CHECK(!device->device_lost());
     GIANT_CHECK(device->validation_errors() == 0);

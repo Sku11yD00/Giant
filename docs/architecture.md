@@ -7822,26 +7822,40 @@ the view, so every mesh casts at the detail its shadow texels need.
   leaves that one in place.
   The pages are drawn for the stepped sun, but shading looks them up for
   the real one (`shadow_lean`, shadow_pages.slang): a point is looked up
-  where the real sun's ray from it crosses what casts on it, h metres
-  along the light (the mean of what four texels about it hold on the level
-  above the soft edges' search, half a metre a texel; that page is asked
-  for), so h times the real sun's lean across the view's axes to the side.
-  The shadows move with the sun all the time and a new step's view shows
-  what the one before did. (Looked up as drawn, every edge stood still
-  for a step and then jumped a pixel or two at once, every 3 s under the
-  sandbox's clock: the owner still saw shadows flicker on 12-04 with the
-  views handed over whole.) The previous view leans from its own axes,
-  so it too shows the real sun's shadows while it stands in and fades.
-  Limits: casters at several heights near a point take their mean (a
-  centimetre or two off); a caster over about 50 m up leans further than
-  the lookup sees (a quarter of a metre), and the rest of its step still
-  jumps, in an edge the sun's width has made soft; a lean over
+  where the real sun's ray from it crosses what casts on it, with the
+  caster h metres along the light h times the real sun's lean across the
+  view's axes to the side, along the point's surface. The shadows move
+  with the sun all the time and a new step's view shows what the one
+  before did. (Looked up as drawn, every edge stood still for a step and
+  then jumped a pixel or two at once, every 3 s under the sandbox's
+  clock: the owner still saw shadows flicker on 12-04 with the views
+  handed over whole.) h is the mean of what four texels about the point
+  hold over its surface on the level above the soft edges' search (0.5 m
+  a texel; its page is asked for), which see a shadow coming from
+  further than it leans. A page holds only what is nearest the sun and
+  coarse texels the tallest thing about, so two looks on the point's own
+  level keep a tall caster's lean off a low one's shadow: what shades
+  the point itself, where under half as far, is the caster; and where
+  the leant lookup would land in the shadow of something under half as
+  far, the point stays where it is (open ground beside a stone's shadow
+  is not leant into it by a tower near).
+  Of the two views only the one asked first leans (the previous while it
+  shows whole and as the one faded from, else the current), from its own
+  axes. Limits: no further than `k_shadow_lean_reach` (8 cm across the
+  light: a caster over 18 m along the light at a full step; the rest of
+  its step still jumps, in an edge the sun's width has made soft); what
+  stands under 0.3 m along the light over the surface (1.1 m under a
+  grazing sun) is not leant (under 5 mm); within a coarse texel or two
+  of a tall caster's shadow, a low one's edge the sun moves outwards
+  waits for the step (under a centimetre); a lean over
   `k_shadow_lean_most` (0.57 degrees: the time of day set, an old view)
-  is not followed; the air's shadows (`sun_in_air`), skin's thickness
-  and what looks up no level finer than the lean's follow the stepped
-  sun (a 100 m tower's shadow lags by up to 0.4 m there). Cost: a table
-  read for each of the views, and 4 taps a view while the sun is off
-  its step.
+  is not followed, fading out before it; hair, particles (`soften`
+  off), the air's shadows (`sun_in_air`), skin's thickness and pixels as
+  coarse as half a metre follow the stepped sun (a 100 m tower's shadow
+  lags by up to 0.4 m there); an area newly in view leans once its
+  coarse page is drawn. Cost (not measured on a GPU): a level and a
+  table read a sunward pixel; while the sun is off its step 4 taps, and
+  8 more within a coarse texel or two of a shadow.
 - Soft edges by distance (contact hardening, shadows part 1;
   `RenderSettings::shadow_softness`, 1 by default: the real sun, 0: hard
   as before, up to 4; MCP `set_render_settings`). A shadow's edge is as
