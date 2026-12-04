@@ -7779,14 +7779,36 @@ the view, so every mesh casts at the detail its shadow texels need.
   world's origin, so the old pages do not fit the new grid, but they are
   kept as the previous view (its axes, windows, depths and table, after
   the current's in the same buffers: `ResolveExtras::shadow_prev_*`).
-  Shading that finds a level's page of the new view not drawn yet uses
-  the previous view's page on that level before a coarser one, so a
-  running clock's shadows hand over page by page with no gap or blur.
+  The previous view is shown whole while the new one is drawn behind it:
+  shading takes the previous view's page on a level first, the new
+  view's only where the previous has none, before a coarser level.
+  (Handed over page by page as each was drawn, which this did until the
+  owner's sandbox play of 12-04, a shadow the step had moved showed part
+  at its old place and part at its new for a few frames, cut along page
+  edges: with a running clock and a low sun, whose quarter degree moves
+  a 10 m house's shadow by over a metre, squares of shadow blinked in
+  open ground and shadows on trees and walls flickered every 3 s.)
   The pages used lately are asked for again in the new view at once
   (about the camera's page as before; into free room only), drawn coarse
-  levels first; the previous view's pages go back to the pool once none
-  of the new view's waits to be drawn for the first time and shading's
-  requests in it have come back (3 frames), up to the page budget a frame (coarse
+  levels first. Once none of the pages the new view began with (those
+  given room in its first `k_step_frames`, 6: asked again at the step or
+  by shading's first requests in it; a moving camera's later ones do not
+  hold it up) waits to be drawn for the first time,
+  shading fades from the previous view to the new one over
+  `ShadowPages::k_fade_frames` (8): both are looked up and mixed by
+  `ShadowPages::current_weight` (`shadow_prev_x.w` - 1), two views of the
+  world's shadows and no frame's image kept (rule 2), at twice the
+  lookups for those frames only; then the previous view's pages go back
+  to the pool. What moves in those frames (a walking person, a swaying
+  tree) keeps its old shadow in the previous view until the fade (about
+  a tenth of a second in all, which is why the fade is short). A step
+  during a fade starts from the view that was fading in. A new depth
+  anchor's view (the same sun) has no fade: the old one goes as soon as
+  the new one is whole. A previous view kept over a thinner one (below)
+  is older than a step and only stands in page by page (weight 1), or a
+  fast clock or a dragged time of day would hold the shadows at an old
+  sun for as long as the steps went on. They also go back up
+  to the page budget a frame (coarse
   levels first, as the new view draws them) when shading asks for pages
   and the pool is dry, or after 600 frames. A new view that drew less
   than the previous one holds (two steps close together, a fast clock)
