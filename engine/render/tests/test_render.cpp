@@ -120,11 +120,14 @@ struct NullScene {
     std::unique_ptr<rhi::Device> device;
     std::unique_ptr<Renderer> renderer;
     rhi::TextureHandle target;
-    NullScene() {
+    // `cover`: RendererDesc::shadow_cover (off for tests that count the sun's shadow pages).
+    explicit NullScene(bool cover = true) {
         rhi::DeviceDesc desc;
         desc.backend = rhi::Backend::null;
         device = rhi::create_device(desc);
-        renderer = Renderer::create(*device);
+        RendererDesc rd;
+        rd.shadow_cover = cover;
+        renderer = Renderer::create(*device, rd);
         rhi::TextureDesc t;
         t.width = 1920; // LOD depends on the pixel size
         t.height = 1080;
@@ -391,7 +394,7 @@ GIANT_TEST("render: meshes can be added and removed") {
 GIANT_TEST("render: GPU culling records valid work on the null device") {
     // The null device checks every barrier, pipeline and argument buffer
     // (an assert fails the test); it cannot run shaders, so counts are 0.
-    NullScene s;
+    NullScene s(false);
     if (s.renderer == nullptr) return;
     std::vector<Instance> instances(3);
     instances[0].mesh = s.renderer->builtin(BuiltinMesh::sphere);
@@ -732,7 +735,7 @@ GIANT_TEST("render: reflections trace voxel cones with gi, and the screen in a p
 GIANT_TEST("render: shadow pages asked for are drawn, a pass per level, and cached") {
     // The null device runs no shaders, so shading asks for nothing: the
     // test asks for pages itself, as the read-back requests would.
-    NullScene s;
+    NullScene s(false);
     if (s.renderer == nullptr) return;
     std::vector<Instance> instances(2);
     instances[0].mesh = s.renderer->builtin(BuiltinMesh::plane);
@@ -3447,7 +3450,7 @@ GIANT_TEST("render: d3d12 multisampled, a pixel that holds three surfaces shows 
 }
 
 GIANT_TEST("render: lamp shadows are drawn once, again when a caster near moves, a few faces a frame (null device)") {
-    NullScene s;
+    NullScene s(false);
     if (s.renderer == nullptr) return;
     std::vector<Instance> instances(2);
     instances[0].mesh = s.renderer->builtin(BuiltinMesh::plane);
@@ -6861,4 +6864,29 @@ GIANT_TEST("render: d3d12 a character's body shades the voxel world's light from
     GIANT_CHECK(at(with, 4.6, 1) > 40 && std::abs(at(with, 4.6, 1) - at(without, 4.6, 1)) <= 12);
     GIANT_CHECK(!device->device_lost() && device->validation_errors() == 0);
     device->destroy(target);
+}
+
+GIANT_TEST("render: the sun's cover pages are there and drawn from the first frame, with nothing asking") {
+    NullScene s;
+    if (s.renderer == nullptr) return;
+    std::vector<Instance> instances(1);
+    instances[0].mesh = s.renderer->builtin(BuiltinMesh::plane);
+    instances[0].scale = {40.0f, 1.0f, 40.0f};
+    FrameInput frame;
+    frame.instances = instances;
+    frame.view.position = {0.0, 2.0, 0.0};
+    frame.lighting.sun_direction = {0.3f, 0.9f, 0.2f};
+    frame.settings.antialiasing = false;
+    RenderStats st = s.draw(frame);
+    GIANT_CHECK(st.shadows && st.shadow_pages == 27 && st.shadow_drawn == 27 && st.shadow_waiting == 0);
+    GIANT_CHECK(st.shadow_draws == 3); // a pass for each of the three levels
+    st = s.draw(frame);
+    GIANT_CHECK(st.shadow_pages == 27 && st.shadow_drawn == 0 && st.shadow_draws == 0);
+    // Without: none (the null device's shading asks for nothing).
+    NullScene bare(false);
+    if (bare.renderer == nullptr) return;
+    frame.instances = instances;
+    instances[0].mesh = bare.renderer->builtin(BuiltinMesh::plane);
+    st = bare.draw(frame);
+    GIANT_CHECK(st.shadow_pages == 0 && st.shadow_drawn == 0);
 }

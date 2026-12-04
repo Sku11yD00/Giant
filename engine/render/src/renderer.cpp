@@ -508,6 +508,7 @@ bool Renderer::init() {
     m_voxel_body_lists = std::make_unique<VoxelBodies>();
     ShadowDesc shadow_desc;
     shadow_desc.pool_pages = m_desc.shadow_pages;
+    shadow_desc.cover = m_desc.shadow_cover;
     m_shadows = std::make_unique<ShadowPages>(shadow_desc);
     m_local_shadows = std::make_unique<LocalShadows>(std::min<u32>(m_desc.local_shadow_tiles, 4096u));
     m_shadow_readback_windows = std::make_unique<ShadowWindows[]>(3);

@@ -1150,3 +1150,146 @@ GIANT_TEST("shadow pages: dirty 30 frames is not behind, 31 is; pages the sway p
     (void)s.plan(1, 8);
     GIANT_CHECK(s.stats().waiting == 0 && s.stats().behind == 0);
 }
+
+// The cover pages (ShadowDesc::cover). Shading's requests come back two or
+// three frames after a pixel is first seen, and a sun step keeps only the
+// pages asked for lately: without cover, ground that comes into view just
+// after a step has no page on any level and reads lit (the near shadows
+// blinking off for a frame or two when the camera turns under a running
+// clock).
+GIANT_TEST("shadow pages: without cover, ground first seen after a sun step has no page on any level") {
+    ShadowPages s;
+    const DVec3 camera{100.0, 2.0, -40.0};
+    const DVec3 seen{103.0, 0.0, -40.0};   // on screen all along
+    const DVec3 behind{94.0, 0.0, -45.0};  // comes into view after the step
+    Vec3 sun{0.2f, 0.9f, 0.1f};
+    for (u32 frame = 0; frame < 4; ++frame) {
+        s.begin_frame(camera, sun);
+        Requests r(s);
+        r.ask(s, 0, seen);
+        r.ask(s, 1, seen);
+        s.request(r.bits);
+        s.plan(64, 0);
+    }
+    // The sun steps (more than a quarter of a degree).
+    sun = Vec3{0.2f, 0.9f, 0.11f};
+    s.begin_frame(camera, sun);
+    s.plan(64, 0);
+    bool any = false;
+    for (u32 level = 0; level < s.levels(); ++level) {
+        any = any || has(s.entry_at(level, behind), ShadowPages::k_drawn_bit) ||
+              has(s.previous_entry_at(level, behind), ShadowPages::k_drawn_bit);
+    }
+    GIANT_CHECK(!any);
+}
+
+GIANT_TEST("shadow pages: cover keeps coarse pages about the camera, drawn, unasked") {
+    ShadowDesc desc;
+    desc.cover = true;
+    ShadowPages s(desc);
+    const DVec3 camera{100.0, 2.0, -40.0};
+    const Vec3 sun{0.2f, 0.9f, 0.1f};
+    s.begin_frame(camera, sun);
+    GIANT_CHECK(s.stats().resident == 27);
+    GIANT_CHECK(s.plan(64, 0).size() == 27);
+    // Every point within 16 m of the camera across the light has a drawn page on the finest cover level,
+    // within 64 m on the next, within 256 m on the coarsest.
+    const double reach[3] = {16.0, 64.0, 256.0};
+    for (u32 k = 0; k < 3; ++k) {
+        const u32 level = ShadowPages::k_cover_levels[k];
+        for (const double dx : {-0.99, 0.0, 0.99}) {
+            for (const double dz : {-0.99, 0.0, 0.99}) {
+                const DVec3 light = s.to_light(camera) + DVec3{dx * reach[k], dz * reach[k], 0.0};
+                const ShadowPages::Basis& b = s.basis();
+                const DVec3 world = b.x * light.x + b.y * light.y + b.z * light.z;
+                GIANT_CHECK(has(s.entry_at(level, world), ShadowPages::k_drawn_bit));
+            }
+        }
+    }
+    // Nothing more to draw, and nothing more asked for, frame after frame.
+    for (u32 frame = 0; frame < 40; ++frame) {
+        s.begin_frame(camera, sun);
+        GIANT_CHECK(s.plan(64, 0).empty());
+    }
+    GIANT_CHECK(s.stats().resident == 27);
+    // They follow the camera: 40 m on, the pages about it are there (and those left behind stay until room is needed).
+    const DVec3 on = camera + DVec3{40.0, 0.0, 0.0};
+    s.begin_frame(on, sun);
+    s.plan(64, 0);
+    GIANT_CHECK(has(s.entry_at(ShadowPages::k_cover_levels[0], on + DVec3{10.0, 0.0, 10.0}), ShadowPages::k_drawn_bit));
+}
+
+GIANT_TEST("shadow pages: with cover, ground first seen after a sun step has a page at once, and through the step") {
+    ShadowDesc desc;
+    desc.cover = true;
+    ShadowPages s(desc);
+    const DVec3 camera{100.0, 2.0, -40.0};
+    const DVec3 seen{103.0, 0.0, -40.0};
+    const DVec3 behind{94.0, 0.0, -45.0};
+    Vec3 sun{0.2f, 0.9f, 0.1f};
+    // (Longer than pages stay "used lately" without being asked for: the cover pages still are.)
+    for (u32 frame = 0; frame < 50; ++frame) {
+        s.begin_frame(camera, sun);
+        Requests r(s);
+        r.ask(s, 0, seen);
+        r.ask(s, 1, seen);
+        s.request(r.bits);
+        s.plan(64, 0);
+    }
+    const u32 cover = ShadowPages::k_cover_levels[0];
+    GIANT_CHECK(has(s.entry_at(cover, behind), ShadowPages::k_drawn_bit));
+    sun = Vec3{0.2f, 0.9f, 0.11f};
+    s.begin_frame(camera, sun);
+    // The step's own frame, before anything of the new view is drawn: the previous view's cover page stands in.
+    GIANT_CHECK(has(s.previous_entry_at(cover, behind), ShadowPages::k_drawn_bit));
+    GIANT_CHECK(s.entry_at(cover, behind) != ShadowPages::k_no_page); // (asked for again at once)
+    s.plan(64, 0);
+    GIANT_CHECK(has(s.entry_at(cover, behind), ShadowPages::k_drawn_bit));
+    // A change under it (a walker) draws it again though nothing on screen asks for it.
+    for (u32 frame = 0; frame < 40; ++frame) {
+        s.begin_frame(camera, sun);
+        s.plan(64, 0);
+    }
+    s.invalidate(behind - DVec3{0.5, 0.0, 0.5}, behind + DVec3{0.5, 2.0, 0.5});
+    s.begin_frame(camera, sun);
+    bool again = false;
+    for (const ShadowPages::Draw& d : s.plan(64, 0)) {
+        again = again || d.level == cover;
+    }
+    GIANT_CHECK(again);
+}
+
+GIANT_TEST("shadow pages: cover pages are not given up when the pool is full, and take room as shading's do") {
+    ShadowDesc desc;
+    desc.cover = true;
+    desc.pool_pages = 32;
+    ShadowPages s(desc);
+    const DVec3 camera{0.5, 2.0, 0.5};
+    const Vec3 sun = k_up_sun;
+    s.begin_frame(camera, sun);
+    s.plan(64, 0);
+    GIANT_CHECK(s.stats().resident == 27);
+    // Shading asks for more pages than are left, frame after frame, in turn.
+    for (u32 frame = 0; frame < 20; ++frame) {
+        s.begin_frame(camera, sun);
+        Requests r(s);
+        for (u32 k = 0; k < 8; ++k) {
+            r.ask(s, 0, camera + DVec3{double((frame * 3 + k) % 14) - 6.5, 0.0, double(k) - 3.5});
+        }
+        s.request(r.bits);
+        s.plan(64, 0);
+        for (const u32 level : ShadowPages::k_cover_levels) {
+            GIANT_CHECK(has(s.entry_at(level, camera), ShadowPages::k_drawn_bit));
+            GIANT_CHECK(has(s.entry_at(level, camera + DVec3{s.page_size(level) * 0.9, 0.0, 0.0}), ShadowPages::k_drawn_bit));
+        }
+    }
+    // After a move with the pool full of pages shading uses, the new cover pages get room through request().
+    const DVec3 on = camera + DVec3{40.0, 0.0, 0.0};
+    for (u32 frame = 0; frame < 3; ++frame) {
+        s.begin_frame(on, sun);
+        Requests r(s);
+        s.request(r.bits);
+        s.plan(64, 0);
+    }
+    GIANT_CHECK(has(s.entry_at(ShadowPages::k_cover_levels[0], on + DVec3{12.0, 0.0, 12.0}), ShadowPages::k_drawn_bit));
+}

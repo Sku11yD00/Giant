@@ -7768,6 +7768,22 @@ the view, so every mesh casts at the detail its shadow texels need.
   up to 376 pages asked for finding no room). When the pool is full the
   page asked for longest ago makes room, never one asked for this time;
   pages that leave their window are freed.
+- But for 27 cover pages (`RendererDesc::shadow_cover`, `ShadowDesc::cover`):
+  the 3 x 3 pages about the camera on levels 4, 6 and 8 (12.5 cm, 50 cm and
+  2 m a texel: at least 16, 64 and 256 m every way) are kept, counted as in
+  use and drawn again when dirty whether anything on screen asks for them
+  or not. Requests come back two frames after a pixel is first seen, and a
+  step of the sun keeps only the pages asked for lately, so ground that
+  came into view just after a step (a turn of the head, at 4K where near
+  pixels use the finest levels' small pages) found no page on any level
+  and showed lit for the frames until its own arrived: on the owner's
+  5090, 12-04, the near shadows blinking off for a frame, in bursts a step
+  apart (read from his clip; scripted screenshots, which turn slowly, did
+  not show it). With cover it finds a coarse page, in both views of a
+  step. Cost: 27 pages of the pool, drawn at each step with the rest
+  (three more passes), and again when something moves over them (a
+  walker dirties up to three more pages a frame). Not measured on a GPU
+  yet.
 - A drawn page is cached until what casts onto it changes. Each frame the
   CPU compares the instances with its copy (position, rotation, scale,
   mesh, and whether it is drawn as a mesh this frame: one left to the far

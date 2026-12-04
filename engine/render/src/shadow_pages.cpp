@@ -184,7 +184,35 @@ void ShadowPages::begin_frame(const DVec3& camera, const Vec3& sun_direction) {
         allocate(m_reask_indices, false);
         m_reask.clear();
     }
+    m_cover.clear();
+    if (m_desc.cover) {
+        cover(light);
+    }
     m_stats.resident = m_desc.pool_pages - u32(m_free.size());
+}
+
+void ShadowPages::cover(const DVec3& light) {
+    for (const u32 level : k_cover_levels) {
+        if (level >= m_desc.levels) {
+            continue;
+        }
+        const double size = page_size(level);
+        const i32 cx = page_floor(light.x / size);
+        const i32 cy = page_floor(light.y / size);
+        for (i32 dy = -1; dy <= 1; ++dy) {
+            for (i32 dx = -1; dx <= 1; ++dx) {
+                if (!in_window(level, cx + dx, cy + dy)) {
+                    continue;
+                }
+                const u32 i = level * k_slots + slot_of(cx + dx, cy + dy);
+                if (m_pages[i].physical != k_no_page) {
+                    m_pages[i].used = m_frame; // kept over a sun step, drawn again when dirty, never given up
+                }
+                m_cover.push_back(i);
+            }
+        }
+    }
+    allocate(m_cover, false);
 }
 
 void ShadowPages::retire_view(const DVec3& camera, bool turned) {
@@ -373,6 +401,9 @@ void ShadowPages::request(std::span<const u32> bits, const Windows* asked_in) {
             m_asked.push_back(level * k_slots + slot);
         }
     }
+    // (The cover pages that found no free room this frame: asked for as
+    // shading's are. They are in the windows as they are now.)
+    m_asked.insert(m_asked.end(), m_cover.begin(), m_cover.end());
     // First every resident page asked for is marked in use, so none of
     // them is given up to make room for another.
     for (const u32 i : m_asked) {

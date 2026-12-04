@@ -1334,6 +1334,12 @@ struct RendererDesc {
     // town at noon uses about 700; with 1024 each step of a running clock
     // ran the pool dry and coarse pages showed for a moment).
     u32 shadow_pages = 2048;
+    // Of them, 27 are kept about the camera on three coarse levels whether
+    // anything on screen uses them or not (ShadowDesc::cover), so ground
+    // that comes into view (a turn of the head just after the sun stepped)
+    // has a coarse shadow until its own pages arrive, never none. Off:
+    // only what shading asks for (tests that count pages).
+    bool shadow_cover = true;
     // Local lights' shadow tiles of 256 x 256 depths (256 KiB each; the
     // default is 48 MiB): a spot light takes one, a point light six; one
     // far from the camera (6 of its ranges) a quarter of that. Made on the
