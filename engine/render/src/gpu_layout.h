@@ -510,8 +510,9 @@ struct ResolveExtras {
     // are read from is sample_vis below.
     u32 sample_groups;
     // The sun shadows' previous view (ShadowPages::has_previous), standing
-    // in where the new one's pages are not drawn yet: its axes, prev_x.w 1
-    // while there is one (0: none), prev_z.w its depth offset. Its table
+    // in while the new one is drawn and faded to: its axes, prev_x.w 1
+    // while there is one (0: none) plus how much of the current view shows
+    // (0 to 1: ShadowPages::current_weight), prev_z.w its depth offset. Its table
     // and levels follow the current view's (level_count * 256 entries and
     // level_count levels on).
     float shadow_prev_x[4];

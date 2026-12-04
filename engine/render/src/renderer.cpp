@@ -5005,7 +5005,8 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
         axis(extras.shadow_z, b.z, m_shadows->depth_offset(frame.view.position));
         if (m_shadows->has_previous()) {
             const ShadowPages::Basis& p = m_shadows->previous_basis();
-            axis(extras.shadow_prev_x, p.x, 1.0);
+            // (x.w: 1 with a previous view, plus how much of the current one shows: ShadowPages::current_weight.)
+            axis(extras.shadow_prev_x, p.x, 1.0 + double(m_shadows->current_weight()));
             axis(extras.shadow_prev_y, p.y, 0.0);
             axis(extras.shadow_prev_z, p.z, m_shadows->previous_depth_offset(frame.view.position));
         }

@@ -332,8 +332,8 @@ GIANT_TEST("shadow pages: a sun step keeps the old view standing in until the ne
     s.begin_frame(camera, moved);
     GIANT_CHECK(s.plan(4).size() == 2);
     GIANT_CHECK(s.has_previous());
-    // ...and is given back then.
-    for (u64 f = 0; f < ShadowPages::k_previous_min_frames; ++f) {
+    // ...then shading fades to the new view, and it is given back.
+    for (u64 f = 0; f < ShadowPages::k_previous_min_frames + ShadowPages::k_fade_frames; ++f) {
         s.begin_frame(camera, moved);
         s.plan(4);
     }
@@ -448,9 +448,72 @@ GIANT_TEST("shadow pages: a previous view kept over a thinner one still waits fo
     }
     s.plan(64);
     GIANT_CHECK(s.has_previous()); // (frame since + 3: its requests just back)
+    GIANT_CHECK(s.current_weight() == 0.0f);
+    // Then the fade, and it is given back.
+    for (u64 f = 0; f < ShadowPages::k_fade_frames; ++f) {
+        s.begin_frame(camera, suns[2]);
+        s.plan(64);
+        GIANT_CHECK(s.has_previous() && s.current_weight() > 0.0f && s.current_weight() < 1.0f);
+    }
     s.begin_frame(camera, suns[2]);
     s.plan(64);
     GIANT_CHECK(!s.has_previous());
+}
+
+GIANT_TEST("shadow pages: a sun step shows the old view whole until the new one is drawn, then fades over") {
+    // (Handed over page by page, a shadow the step moved showed part at its
+    // old place and part at its new for a few frames, cut along page edges:
+    // squares of shadow blinking in open ground at every step of the sun.)
+    ShadowPages s;
+    const DVec3 camera{0.0, 0.0, 0.0};
+    const Vec3 sun = normalize_or_zero(Vec3{0.3f, 0.5f, 0.1f});
+    s.begin_frame(camera, sun);
+    GIANT_CHECK(s.current_weight() == 1.0f); // (no previous view: the current alone)
+    Requests r(s);
+    for (u32 word = 0; word < 16; ++word) r.bits[word] = ~0u; // levels 0 and 1 whole: 512 pages
+    s.request(r.bits);
+    for (int f = 0; f < 10; ++f) {
+        s.begin_frame(camera, sun);
+        s.request(r.bits);
+        s.plan(64);
+    }
+    GIANT_CHECK(s.stats().waiting == 0 && s.current_weight() == 1.0f);
+    // A step: 512 pages to draw again, 64 a frame. While any waits, none of
+    // the new view shows where the old one has a page.
+    const Vec3 moved = normalize_or_zero(Vec3{0.305f, 0.5f, 0.1f});
+    s.begin_frame(camera, moved);
+    u32 building = 0;
+    for (;; ++building) {
+        GIANT_CHECK(s.has_previous() && s.current_weight() == 0.0f);
+        s.request(r.bits);
+        s.plan(64);
+        if (s.current_weight() > 0.0f || building > 100) break;
+        s.begin_frame(camera, moved);
+    }
+    GIANT_CHECK(building >= 7 && building <= 100); // (512 pages at 64 a frame)
+    GIANT_CHECK(s.stats().waiting == 0);
+    // The fade: the weight rises every frame, both views held, to 1 as the old one is given back.
+    float last = 0.0f;
+    for (u64 f = 0; f < ShadowPages::k_fade_frames; ++f) {
+        GIANT_CHECK(s.has_previous());
+        GIANT_CHECK(s.current_weight() > last && s.current_weight() < 1.0f);
+        last = s.current_weight();
+        s.begin_frame(camera, moved);
+        s.request(r.bits);
+        s.plan(64);
+    }
+    GIANT_CHECK(!s.has_previous() && s.current_weight() == 1.0f);
+    GIANT_CHECK(s.stats().resident == 512);
+    // A step during a fade starts over from the view that was fading in.
+    s.begin_frame(camera, sun);
+    for (int f = 0; f < 200 && s.current_weight() == 0.0f; ++f) {
+        s.request(r.bits);
+        s.plan(64);
+        s.begin_frame(camera, sun);
+    }
+    GIANT_CHECK(s.has_previous() && s.current_weight() > 0.0f);
+    s.begin_frame(camera, moved);
+    GIANT_CHECK(s.has_previous() && s.current_weight() == 0.0f);
 }
 
 GIANT_TEST("shadow pages: a full pool gives the page used longest ago") {

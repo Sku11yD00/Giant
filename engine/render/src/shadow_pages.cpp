@@ -213,6 +213,7 @@ void ShadowPages::retire_view(const DVec3& camera) {
         for (Page& p : m_pages) {
             free_page(p);
         }
+        m_prev.fading = 0; // (the newest view is to be drawn first)
         return;
     }
     m_prev.on = true;
@@ -221,6 +222,7 @@ void ShadowPages::retire_view(const DVec3& camera) {
     m_prev.window = m_window;
     m_prev.table.assign(m_pages.size(), k_no_page);
     m_prev.since = m_frame;
+    m_prev.fading = 0;
     m_prev.held = 0;
     m_prev.cursor = u32(m_pages.size());
     for (u32 i = 0; i < m_pages.size(); ++i) {
@@ -252,6 +254,17 @@ void ShadowPages::release_previous() {
     }
     m_prev.on = false;
     m_prev.held = 0;
+    m_prev.fading = 0;
+}
+
+float ShadowPages::current_weight() const {
+    if (!m_prev.on) {
+        return 1.0f;
+    }
+    if (m_prev.fading == 0) {
+        return 0.0f;
+    }
+    return std::min(1.0f, float(m_frame - m_prev.fading + 1) / float(k_fade_frames + 1));
 }
 
 bool ShadowPages::release_previous_page() {
@@ -267,11 +280,13 @@ bool ShadowPages::release_previous_page() {
             e = k_no_page;
             if (--m_prev.held == 0) {
                 m_prev.on = false;
+                m_prev.fading = 0;
             }
             return true;
         }
     }
     m_prev.on = false;
+    m_prev.fading = 0;
     return false;
 }
 
@@ -541,20 +556,24 @@ std::vector<ShadowPages::Draw> ShadowPages::plan(u32 budget, u32 sway_budget) {
         const Page& p = m_pages[m_waiting[k]];
         if (!p.drawn || p.dirty_since + k_behind_frames < m_frame) ++m_stats.behind;
     }
-    // The previous view is needed while any page of this one is still to
+    // The previous view is shown while any page of this one is still to
     // be drawn for the first time (those drawn this frame are read this
     // frame), and until shading's requests in the new view have come back
-    // (they find pages the ones asked again missed).
+    // (they find pages the ones asked again missed). Then shading fades
+    // from it to this one over k_fade_frames, and it is given back.
     m_budget = std::max<u32>(budget, 1u);
     if (m_prev.on && m_frame > m_view_since + k_previous_min_frames && m_stats.missing == 0) {
         bool first_waiting = false;
         for (size_t k = count; k < m_waiting.size() && !first_waiting; ++k) {
             first_waiting = !m_pages[m_waiting[k]].drawn;
         }
-        if (!first_waiting) {
-            release_previous();
-            m_stats.resident = m_desc.pool_pages - u32(m_free.size());
+        if (!first_waiting && m_prev.fading == 0) {
+            m_prev.fading = m_frame; // whole: shading fades over to it (current_weight)
         }
+    }
+    if (m_prev.on && m_prev.fading != 0 && m_frame >= m_prev.fading + k_fade_frames) {
+        release_previous();
+        m_stats.resident = m_desc.pool_pages - u32(m_free.size());
     }
     // Then pages under swaying things, drawn longest ago first (those
     // shading asks for: the rest wait until asked again).

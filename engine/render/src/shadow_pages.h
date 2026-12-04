@@ -17,12 +17,14 @@
 // direction (in steps of a quarter of a degree, as a clock moves it) or
 // depth anchor starts a new view: the pages drawn so far are kept as the
 // previous view (read-only, sampled with its own axes, windows and
-// depths) where the new view's pages are not drawn yet, so the shadows
-// hand over page by page with no gap; the same pages are asked for again
-// at once in the new view (in free room only), and the previous view's
-// pages are given back once none of the new view's is waiting to be drawn
-// for the first time, shading's requests in it have come back and found
-// room (or, to make room when the pool runs dry, plan's budget a frame,
+// depths) and shown whole while the new view is drawn behind it (the new
+// view's pages only where it has none), then shading fades from it to the
+// new one over k_fade_frames (never page by page: a shadow the sun moved
+// would be cut along page edges); the same pages are asked for again
+// at once in the new view (in free room only), and the fade starts once
+// none of the new view's is waiting to be drawn for the first time and
+// shading's requests in it have come back and found room; the previous
+// view's pages are given back when it ends (or, to make room when the pool runs dry, plan's budget a frame,
 // coarse levels first as the new view draws them; or after
 // k_previous_frames). Caster changes do not touch it (a stand-in may show
 // a moved caster's old shadow for the few frames it stands in). A view that
@@ -165,9 +167,17 @@ public:
     // without one).
     void write_table(std::span<u32> out) const;
     void write_levels(std::span<gpu::ShadowLevel> out, const DVec3& camera) const;
-    // The previous view, while one is kept (its pages stand in for the
-    // new view's not drawn yet).
+    // The previous view, while one is kept: shading shows it whole (the
+    // new view's pages only where it has none) until every page of the new
+    // view is drawn, then fades to the new one over k_fade_frames.
     bool has_previous() const { return m_prev.on; }
+    // How much of the current view shading shows: 1 with no previous view,
+    // 0 while the current one is being drawn behind the previous, rising to
+    // 1 over the fade. (Views never hand over page by page: a shadow that
+    // moved with the sun would show part at its old place and part at its
+    // new, cut along the pages' edges.)
+    float current_weight() const;
+    static constexpr u64 k_fade_frames = 16;
     const Basis& previous_basis() const { return m_prev.basis; }
     double previous_depth_offset(const DVec3& camera) const;
     // A previous view is given back after this many frames at most.
@@ -239,6 +249,7 @@ private:
         std::vector<Window> window;
         std::vector<u32> table; // per level and slot: k_no_page or the physical page with k_drawn_bit
         u64 since = 0;          // the frame it was kept
+        u64 fading = 0;         // the frame the view after it was whole (0: not yet): shading fades from then
         u32 held = 0;           // pages it still holds
         u32 cursor = 0;         // where giving pages back to make room goes on from (downwards: coarse first)
     };

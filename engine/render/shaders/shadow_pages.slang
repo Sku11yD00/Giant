@@ -13,10 +13,12 @@
 // nothing (lit). Layouts: ShadowLevel and ResolveExtras in src/gpu_layout.h.
 //
 // A new view (the sun turned a step, or a new anchor) keeps the one before
-// as the previous: where a level's page of the new view is not drawn yet,
-// the previous view's page on that level stands in (its own axes, windows,
-// table and depths, after the current's in the same buffers) before a
-// coarser level is tried.
+// as the previous (its own axes, windows, table and depths, after the
+// current's in the same buffers), and one of the two is the first asked on
+// each level: the previous while the new view is being drawn (the new
+// one's page on that level only where the previous has none, before a
+// coarser level is tried), then both in turn, mixed by current_weight as
+// the new view fades in, then the new one alone.
 #pragma once
 #include "common.slang"
 
@@ -41,6 +43,12 @@ struct Shadows {
     float depth_scale; // 1 / depth range
     float depth_offset; // depths are 0.5 - z * depth_scale + depth_offset (from the CPU's anchor)
     uint prev_on;       // 1: a previous view stands in
+    // How much of the current view shows (1 with no previous view): 0 while
+    // it is drawn behind the previous one, which shows whole until then (the
+    // current's pages only where it has none); then up to 1 over a few
+    // frames, both looked up and mixed. Never page by page: a shadow the
+    // sun's step moved would show cut along the pages' edges.
+    float current_weight;
     float3 prev_x;      // its axes
     float3 prev_y;
     float3 prev_z;
@@ -393,10 +401,7 @@ float shadow_soften(Shadows s, ByteAddressBuffer levels, ByteAddressBuffer table
 // the previous view's page on the same level stands in (as sun_visibility).
 static const float k_shadow_air_texel = 0.12; // metres
 
-float sun_in_air(Shadows s, float3 world, float size) {
-    if (s.level_count == 0u) {
-        return 1.0;
-    }
+float sun_in_air_from(Shadows s, float3 world, float size, bool old_first) {
     ByteAddressBuffer levels = read_buffer(s.levels);
     ByteAddressBuffer table = read_buffer(s.table);
     ByteAddressBuffer atlas = read_buffer(s.atlas);
@@ -414,19 +419,22 @@ float sun_in_air(Shadows s, float3 world, float size) {
             continue;
         }
         const ShadowAt a = shadow_at(s, levels, table, current, level, world, none, 0.0, 1e-6, 0.0);
-        if (!a.inside) {
-            continue;
+        if (a.inside) {
+            shadow_request(s, level, a.slot);
         }
-        shadow_request(s, level, a.slot);
-        if (a.drawn) {
+        ShadowAt b = a;
+        b.inside = false;
+        if (s.prev_on != 0u && (old_first || !(a.inside && a.drawn))) {
+            b = shadow_at(s, levels, table, before, level, world, none, 0.0, 1e-6, 0.0);
+        }
+        const bool have_a = a.inside && a.drawn;
+        const bool have_b = b.inside && b.drawn;
+        if (have_b && (old_first || !have_a)) {
+            own = b;
+            found = true;
+        } else if (have_a) {
             own = a;
             found = true;
-        } else if (s.prev_on != 0u) {
-            const ShadowAt b = shadow_at(s, levels, table, before, level, world, none, 0.0, 1e-6, 0.0);
-            if (b.inside && b.drawn) {
-                own = b;
-                found = true;
-            }
         }
     }
     float lit = 1.0;
@@ -451,14 +459,29 @@ float sun_in_air(Shadows s, float3 world, float size) {
     return lit;
 }
 
+float sun_in_air(Shadows s, float3 world, float size) {
+    if (s.level_count == 0u) {
+        return 1.0;
+    }
+    // (The previous view first until the current one is whole, then both mixed: Shadows::current_weight.)
+    const bool both = s.prev_on != 0u && s.current_weight > 0.0 && s.current_weight < 1.0;
+    float lit = 0.0;
+    [loop] for (uint turn = 0; turn < (both ? 2u : 1u); ++turn) {
+        const bool old_first = s.prev_on != 0u && s.current_weight < 1.0 && turn == 0u;
+        const float share = !both ? 1.0 : turn == 0u ? 1.0 - s.current_weight : s.current_weight;
+        lit += share * sun_in_air_from(s, world, size, old_first);
+    }
+    return lit;
+}
+
 // How much of the sun reaches a camera-relative point with normal `n`
 // (unit) and sun direction `l`, whose pixel covers `pixel_size` metres.
 // `soften`: its shadows' edges widen with distance (shadow_soften); not for
 // what is too fine or too many to show it (hair strands, particles).
-float sun_visibility(Shadows s, float3 world, float3 n, float3 l, float pixel_size, bool soften = true) {
-    if (s.level_count == 0u) {
-        return 1.0;
-    }
+// `old_first`: the previous view's page on a level is taken before the
+// current's (while the current view is being drawn, and as the one faded
+// from); else the current's first, the previous standing in.
+float sun_visibility_from(Shadows s, float3 world, float3 n, float3 l, float pixel_size, bool soften, bool old_first) {
     ByteAddressBuffer levels = read_buffer(s.levels);
     ByteAddressBuffer table = read_buffer(s.table);
     ByteAddressBuffer atlas = read_buffer(s.atlas);
@@ -482,11 +505,17 @@ float sun_visibility(Shadows s, float3 world, float3 n, float3 l, float pixel_si
             continue;
         }
         const ShadowAt a = shadow_at(s, levels, table, current, level, world, n, tangent, 0.0, 2.0);
-        if (!a.inside) {
-            continue;
+        if (a.inside) {
+            shadow_request(s, level, a.slot); // (always in the current view: it is the one being drawn)
         }
-        shadow_request(s, level, a.slot);
-        if (a.drawn) {
+        const bool have_a = a.inside && a.drawn;
+        ShadowAt b = a;
+        b.inside = false;
+        if (s.prev_on != 0u && (old_first || !have_a)) {
+            b = shadow_at(s, levels, table, before, level, world, n, tangent, 0.0, 2.0);
+        }
+        const bool have_b = b.inside && b.drawn;
+        if (have_a) {
             // The next level up is asked for too, so a fallback stays there for
             // when this page is drawn again (a new sun: coarse levels first).
             if (level + 1 < count) {
@@ -496,15 +525,14 @@ float sun_visibility(Shadows s, float3 world, float3 n, float3 l, float pixel_si
                     shadow_request(s, level + 1, shadow_slot(up, int2(floor(up_uv))));
                 }
             }
+        }
+        if (have_b && (old_first || !have_a)) {
+            own = b;
+            found = true;
+            previous = true;
+        } else if (have_a) {
             own = a;
             found = true;
-        } else if (s.prev_on != 0u) {
-            const ShadowAt b = shadow_at(s, levels, table, before, level, world, n, tangent, 0.0, 2.0);
-            if (b.inside && b.drawn) {
-                own = b;
-                found = true;
-                previous = true;
-            }
         }
     }
     float lit = 1.0;
@@ -552,6 +580,23 @@ float sun_visibility(Shadows s, float3 world, float3 n, float3 l, float pixel_si
                                     k_shadow_soft_reach);
             }
         }
+    }
+    return lit;
+}
+
+float sun_visibility(Shadows s, float3 world, float3 n, float3 l, float pixel_size, bool soften = true) {
+    if (s.level_count == 0u) {
+        return 1.0;
+    }
+    // The previous view first until the current one is whole, then both
+    // mixed as the current fades in (Shadows::current_weight); with no
+    // previous view, the current alone: one lookup but during a fade.
+    const bool both = s.prev_on != 0u && s.current_weight > 0.0 && s.current_weight < 1.0;
+    float lit = 0.0;
+    [loop] for (uint turn = 0; turn < (both ? 2u : 1u); ++turn) {
+        const bool old_first = s.prev_on != 0u && s.current_weight < 1.0 && turn == 0u;
+        const float share = !both ? 1.0 : turn == 0u ? 1.0 - s.current_weight : s.current_weight;
+        lit += share * sun_visibility_from(s, world, n, l, pixel_size, soften, old_first);
     }
     return lit;
 }
@@ -634,10 +679,19 @@ float sun_thickness(Shadows s, float3 world, float3 n, float pixel_size) {
         if (found || level < first) {
             continue;
         }
-        float t = sun_thickness_on(s, levels, table, atlas, level, s.x, s.y, s.z, s.depth_offset, world, n);
-        if (t == -2.0 && s.prev_on != 0u) {
-            t = sun_thickness_on(s, levels, table, atlas, count + level, s.prev_x, s.prev_y, s.prev_z,
-                                 s.prev_depth_offset, world, n);
+        // (The view that shows most first: the previous until the current is half faded in.)
+        const bool old_first = s.prev_on != 0u && s.current_weight < 0.5;
+        float t = -2.0;
+        [loop] for (uint turn = 0; turn < 2; ++turn) {
+            if (t != -2.0 || ((turn == 0u) == old_first && s.prev_on == 0u)) {
+                continue;
+            }
+            if ((turn == 0u) == old_first) {
+                t = sun_thickness_on(s, levels, table, atlas, count + level, s.prev_x, s.prev_y, s.prev_z,
+                                     s.prev_depth_offset, world, n);
+            } else {
+                t = sun_thickness_on(s, levels, table, atlas, level, s.x, s.y, s.z, s.depth_offset, world, n);
+            }
         }
         if (t != -2.0) {
             result = t;

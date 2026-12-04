@@ -150,6 +150,7 @@ Extras load_extras(uint descriptor, uint offset) {
     const float4 py = asfloat(b.Load4(at + 224));
     const float4 pz = asfloat(b.Load4(at + 240));
     o.shadows.prev_on = px.w > 0.5 ? 1u : 0u;
+    o.shadows.current_weight = px.w > 0.5 ? saturate(px.w - 1.0) : 1.0;
     o.shadows.prev_x = px.xyz;
     o.shadows.prev_y = py.xyz;
     o.shadows.grow = py.w;
