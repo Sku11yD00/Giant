@@ -622,6 +622,27 @@ GIANT_TEST("shadow pages: a sun step keeps only the pages used lately, so both v
     GIANT_CHECK(has(s.previous_entry_at(2, camera), ShadowPages::k_drawn_bit)); // (none given up for room)
 }
 
+GIANT_TEST("shadow pages: with no requests back for a while, a sun step keeps every drawn page") {
+    ShadowPages s;
+    const DVec3 camera{0.0, 0.0, 0.0};
+    const Vec3 sun = normalize_or_zero(Vec3{0.3f, 0.5f, 0.1f});
+    s.begin_frame(camera, sun);
+    Requests r(s);
+    for (u32 level = 0; level < 4; ++level) r.ask(s, level, camera);
+    s.request(r.bits);
+    s.plan(64);
+    // (The GPU's readbacks held up: frames go by with no requests at all.)
+    for (int f = 0; f < 40; ++f) {
+        s.begin_frame(camera, sun);
+        s.plan(64);
+    }
+    s.begin_frame(camera, normalize_or_zero(Vec3{0.305f, 0.5f, 0.1f}));
+    GIANT_CHECK(s.has_previous());
+    for (u32 level = 0; level < 4; ++level) {
+        GIANT_CHECK(has(s.previous_entry_at(level, camera), ShadowPages::k_drawn_bit));
+    }
+}
+
 GIANT_TEST("shadow pages: a step during a fade never goes back to the view before") {
     ShadowPages s;
     const DVec3 camera{0.0, 0.0, 0.0};

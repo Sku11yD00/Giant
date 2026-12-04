@@ -7899,9 +7899,9 @@ the view, so every mesh casts at the detail its shadow texels need.
   move all the time (cloth and swinging lanterns in a storm) dirty their
   pages again every frame, so pages always wait there; the stats count as
   `behind` only pages never drawn or dirty over 30 frames, which is what
-  the gates wait on (four quiet samples in a row). With the default pool
-  (2048 pages) and budget (64 a frame), pages drawn in turn are redrawn
-  within 16 frames, so `behind` is in effect pages never drawn, or drawn
+  the gates wait on (four quiet samples in a row). With the pages one view
+  uses (some 300 to 700 in a town, of the pool's 2048) and the budget (64
+  a frame), pages drawn in turn are redrawn within some 5 to 11 frames, so `behind` is in effect pages never drawn, or drawn
   pages starved by a stream of never-drawn ones (the pool thrashing). (The
   N3 gate's street, its banners and lanterns blowing in the storm, always
   had pages waiting on a real GPU, so it never counted as caught up.) Right after

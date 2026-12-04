@@ -15,7 +15,9 @@
 // what casts onto it changes: a caster added, moved, changed or removed
 // dirties the pages under where it was and where it is. A new sun
 // direction (in steps of a quarter of a degree, as a clock moves it) or
-// depth anchor starts a new view: the pages drawn so far are kept as the
+// depth anchor starts a new view: the pages drawn so far that were asked
+// for lately (k_recent_frames; the rest are freed, so both views of what
+// is on screen fit in the pool) are kept as the
 // previous view (read-only, sampled with its own axes, windows and
 // depths) and shown whole while the new view is drawn behind it (the new
 // view's pages only where it has none), then shading fades from it to the
