@@ -184,7 +184,6 @@ void ShadowPages::begin_frame(const DVec3& camera, const Vec3& sun_direction) {
         allocate(m_reask_indices, false);
         m_reask.clear();
     }
-    m_cover.clear();
     if (m_desc.cover) {
         cover(light);
     }
@@ -192,6 +191,7 @@ void ShadowPages::begin_frame(const DVec3& camera, const Vec3& sun_direction) {
 }
 
 void ShadowPages::cover(const DVec3& light) {
+    m_cover.clear();
     for (const u32 level : k_cover_levels) {
         if (level >= m_desc.levels) {
             continue;
@@ -201,18 +201,16 @@ void ShadowPages::cover(const DVec3& light) {
         const i32 cy = page_floor(light.y / size);
         for (i32 dy = -1; dy <= 1; ++dy) {
             for (i32 dx = -1; dx <= 1; ++dx) {
-                if (!in_window(level, cx + dx, cy + dy)) {
-                    continue;
+                if (in_window(level, cx + dx, cy + dy)) {
+                    m_cover.push_back(level * k_slots + slot_of(cx + dx, cy + dy));
                 }
-                const u32 i = level * k_slots + slot_of(cx + dx, cy + dy);
-                if (m_pages[i].physical != k_no_page) {
-                    m_pages[i].used = m_frame; // kept over a sun step, drawn again when dirty, never given up
-                }
-                m_cover.push_back(i);
             }
         }
     }
-    allocate(m_cover, false);
+    allocate(m_cover, false); // (free room only)
+    for (const u32 i : m_cover) {
+        m_pages[i].cover = m_frame; // (also of one without room: nothing reads it)
+    }
 }
 
 void ShadowPages::retire_view(const DVec3& camera, bool turned) {
@@ -229,7 +227,11 @@ void ShadowPages::retire_view(const DVec3& camera, bool turned) {
         drawn += p.physical != k_no_page && p.drawn && p.used + k_recent_frames >= m_frame ? 1u : 0u;
     }
     const bool any_recent = drawn > 0;
-    const auto kept = [&](const Page& p) { return p.drawn && (!any_recent || p.used + k_recent_frames >= m_frame); };
+    // (The cover pages go with the view whoever asked: they were marked last frame.)
+    const auto covers = [this](const Page& p) { return p.cover != ~u64{0} && p.cover + 1 >= m_frame; };
+    const auto kept = [&](const Page& p) {
+        return p.drawn && (!any_recent || p.used + k_recent_frames >= m_frame || covers(p));
+    };
     if (!any_recent) {
         for (const Page& p : m_pages) {
             drawn += p.physical != k_no_page && p.drawn ? 1u : 0u;
@@ -243,7 +245,7 @@ void ShadowPages::retire_view(const DVec3& camera, bool turned) {
     }
     for (u32 i = 0; i < m_pages.size(); ++i) {
         Page& p = m_pages[i];
-        if (p.physical != k_no_page && p.used + k_recent_frames >= m_frame) {
+        if (p.physical != k_no_page && (p.used + k_recent_frames >= m_frame || covers(p))) {
             const u32 level = i / k_slots;
             const double size = page_size(level);
             m_reask.push_back({level, p.x - page_floor(light.x / size), p.y - page_floor(light.y / size)});
@@ -401,9 +403,6 @@ void ShadowPages::request(std::span<const u32> bits, const Windows* asked_in) {
             m_asked.push_back(level * k_slots + slot);
         }
     }
-    // (The cover pages that found no free room this frame: asked for as
-    // shading's are. They are in the windows as they are now.)
-    m_asked.insert(m_asked.end(), m_cover.begin(), m_cover.end());
     // First every resident page asked for is marked in use, so none of
     // them is given up to make room for another.
     for (const u32 i : m_asked) {
@@ -439,7 +438,7 @@ void ShadowPages::allocate(std::span<const u32> indices, bool asked) {
             if (!listed) {
                 listed = true;
                 for (u32 j = 0; j < m_pages.size(); ++j) {
-                    if (m_pages[j].physical != k_no_page && m_pages[j].used < m_frame) {
+                    if (m_pages[j].physical != k_no_page && m_pages[j].used < m_frame && m_pages[j].cover != m_frame) {
                         m_victims.push_back(j);
                     }
                 }
@@ -561,7 +560,11 @@ std::vector<ShadowPages::Draw> ShadowPages::plan(u32 budget, u32 sway_budget) {
     m_waiting.clear();
     for (u32 i = 0; i < m_pages.size(); ++i) {
         const Page& p = m_pages[i];
-        if (p.physical != k_no_page && p.dirty && (!p.drawn || p.used + k_recent_frames >= m_frame)) {
+        // (A cover page nothing asks for: now and then, so what moves about the camera all the time
+        // does not draw three levels every frame for a stand-in.)
+        if (p.physical != k_no_page && p.dirty &&
+            (!p.drawn || p.used + k_recent_frames >= m_frame ||
+             (p.cover == m_frame && p.dirty_since + k_cover_frames <= m_frame))) {
             m_waiting.push_back(i);
         }
     }

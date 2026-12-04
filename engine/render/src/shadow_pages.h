@@ -68,8 +68,12 @@ struct ShadowDesc {
     // screen, and hears back two or three frames later; a sun step keeps
     // only what was asked for lately. So ground that comes into view just
     // after a step (a turn of the head) would find no page on any level and
-    // show lit until its own arrive: with these it finds a coarse one. The
-    // renderer turns it on.
+    // show lit until its own arrive: with these it finds a coarse one.
+    // They take free room only (never another page's), are not given up
+    // for another page, go with a view over a sun step, and while nothing
+    // on screen asks for them are drawn again for what moves over them
+    // only every k_cover_frames (a stand-in for a few frames may be that
+    // stale), and not for what sways. The renderer turns it on.
     bool cover = false;
 };
 
@@ -110,6 +114,8 @@ public:
     // ShadowDesc::cover: the levels (12.5 cm, 50 cm and 2 m a texel at the
     // default extent: at least 16, 64 and 256 m every way from the camera).
     static constexpr u32 k_cover_levels[3] = {4, 6, 8};
+    // A cover page nothing on screen asks for waits this long dirty before it is drawn again.
+    static constexpr u64 k_cover_frames = 30;
 
     explicit ShadowPages(const ShadowDesc& desc = {});
 
@@ -252,6 +258,7 @@ private:
         u64 drawn_at = 0;    // the frame it was last drawn
         u64 sways = ~u64{0}; // the frame something swaying was last on it
         u64 since = 0;       // the frame it was given room
+        u64 cover = ~u64{0}; // the frame it was last one of the cover pages (ShadowDesc::cover)
     };
     struct Window {
         i32 x = 0;
@@ -300,8 +307,7 @@ private:
     // `asked`: by shading (else asked again after a step: only free room).
     void allocate(std::span<const u32> indices, bool asked);
     // ShadowDesc::cover: the pages about the camera (light space) marked
-    // in use, and given room where the pool has some free (request() asks
-    // for the rest as shading's are asked for).
+    // as cover this frame, and given room where the pool has some free.
     void cover(const DVec3& light);
     const Page& page(u32 level, u32 slot) const { return m_pages[level * k_slots + slot]; }
     void free_page(Page& p);
@@ -360,7 +366,7 @@ private:
     };
     std::vector<Reask> m_reask; // pages to ask for again in a new view
     std::vector<u32> m_reask_indices; // scratch
-    std::vector<u32> m_cover; // this frame's cover pages (levels * slots)
+    std::vector<u32> m_cover; // scratch
     // Boxes to dirty this frame, gathered by 32 m square (thousands of
     // scatter placements arriving are a few invalidations, not thousands).
     std::unordered_map<u64, std::pair<DVec3, DVec3>> m_boxes;
