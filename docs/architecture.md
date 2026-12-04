@@ -8078,7 +8078,7 @@ as standing still.
   cosine weighted, 30 degree half angle) gather the light. A cone steps
   out through the clipmap, sampling the level whose voxels are about half
   its width (the coarser levels serve as its wider samples), each filled
-  voxel taking 85% of what is left. A sample on the lit voxel's own level
+  voxel taking 85% of what is left (times its weight in the sample). A sample on the lit voxel's own level
   is the voxel it falls in (its neighbours' samples sit in the grid as its
   own do, a voxel over); on a coarser level it is the 2 x 2 x 2 voxels
   around the point, weighted by distance (`voxels_around`), so the light

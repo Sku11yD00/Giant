@@ -176,19 +176,19 @@ bool voxel_at(VoxelWorld w, ByteAddressBuffer levels, ByteAddressBuffer pool, By
 // leaves out the cone's own surface (trace_cone). A level holds the point
 // when all eight are inside its window and the point's own brick is built
 // (bricks around it not built yet count as empty). False past the coarsest
-// window; `level` is the level used.
+// window; `size` is the voxel size of the level used.
 bool voxels_around(VoxelWorld w, RWByteAddressBuffer light, Frame f, ByteAddressBuffer levels, ByteAddressBuffer pool,
-                   ByteAddressBuffer table, float3 p, float3 dir, float4 ground, uint min_level, out uint level,
+                   ByteAddressBuffer table, float3 p, float3 dir, float4 ground, uint min_level, out float size,
                    out float4 met) {
     met = float4(0.0, 0.0, 0.0, 0.0);
-    level = min_level;
+    size = 0.0;
     const int n = int(w.bricks_per_axis);
     const uint slots = uint(n * n * n);
     const uint count = min(w.level_count, k_max_levels);
     const int edge = n * 8;
     for (uint i = min_level; i < count; ++i) {
         const Level l = load_level(levels, w.levels_offset, i);
-        const float size = l.brick_size / 8.0;
+        size = l.brick_size / 8.0;
         const float3 g = (p - l.origin) / size;
         const int3 base = int3(floor(g - 0.5));
         if (any(base < int3(0, 0, 0)) || any(base + 1 >= int3(edge, edge, edge))) {
@@ -200,7 +200,9 @@ bool voxels_around(VoxelWorld w, RWByteAddressBuffer light, Frame f, ByteAddress
         if (index == k_unbuilt) {
             continue;
         }
-        level = i;
+        if (index == k_no_brick && all((base >> 3) == own) && all(((base + 1) >> 3) == own)) {
+            return true; // all eight in one empty brick (most samples: open air)
+        }
         const float3 within = g - 0.5 - float3(base);
         for (uint c = 0; c < 8; ++c) {
             const int3 o = int3(int(c & 1u), int((c >> 1) & 1u), int(c >> 2));
@@ -265,32 +267,35 @@ float3 trace_cone(VoxelWorld w, RWByteAddressBuffer light, Frame f, float3 origi
         const float width = 2.0 * t * k_cone_tan;
         const float wanted = floor(log2(max(width * 0.5 / voxel0, 1.0)));
         const uint level = min(max(uint(wanted), min_level), count - 1u);
-        uint used;
-        bool filled;
-        uint index;
-        uint voxel;
-        float3 centre;
         if (sea_crossed(f, origin, dir, t)) {
             return color + (1.0 - a) * sea_seen(f, dir); // (the sea: all the rest)
         }
-        if (!voxel_at(w, levels, pool, table, origin + dir * t, level, used, filled, index, voxel, centre)) {
-            break; // past the coarsest window
+        float size;
+        bool soft = level > min_level;
+        uint used = level;
+        bool filled = false;
+        uint index = k_no_brick;
+        uint voxel = 0u;
+        float3 centre = origin;
+        if (!soft) {
+            if (!voxel_at(w, levels, pool, table, origin + dir * t, level, used, filled, index, voxel, centre)) {
+                break; // past the coarsest window
+            }
+            soft = used > min_level; // (its own level not built there yet)
         }
-        float size = load_level(levels, w.levels_offset, used).brick_size / 8.0;
-        if (used > min_level) {
+        if (soft) {
             // Coarser than the voxel being lit: its neighbours' samples fall
             // in the same coarse voxels, so the nearest one alone would step.
             float4 met;
-            uint held;
-            if (!voxels_around(w, light, f, levels, pool, table, origin + dir * t, dir, ground, used, held, met)) {
-                break;
+            if (!voxels_around(w, light, f, levels, pool, table, origin + dir * t, dir, ground, used, size, met)) {
+                break; // past the coarsest window
             }
-            size = load_level(levels, w.levels_offset, held).brick_size / 8.0;
             color += (1.0 - a) * k_cone_alpha * met.rgb;
             a += (1.0 - a) * k_cone_alpha * met.a;
         } else {
             // Its own level: each voxel's samples sit in the grid as its
             // neighbours' do, a voxel over.
+            size = load_level(levels, w.levels_offset, used).brick_size / 8.0;
             if (filled) {
                 filled = dot(ground.xyz, centre) - ground.w >= 0.5 * size;
             }
