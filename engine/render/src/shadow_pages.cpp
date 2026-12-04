@@ -111,7 +111,7 @@ void ShadowPages::begin_frame(const DVec3& camera, const Vec3& sun_direction) {
         // about the world's origin): a new view, the old one standing in
         // until its pages are drawn again.
         if (m_placed) {
-            retire_view(camera);
+            retire_view(camera, true);
             retired = true;
         }
         m_sun = sun_direction;
@@ -124,7 +124,7 @@ void ShadowPages::begin_frame(const DVec3& camera, const Vec3& sun_direction) {
     // camera has gone a quarter of the depth range from it.
     if (!m_anchor_placed || std::fabs(light.z - m_anchor) > double(m_desc.depth_range) * 0.25) {
         if (m_anchor_placed && !retired) {
-            retire_view(camera); // depths from the old anchor
+            retire_view(camera, false); // depths from the old anchor
             retired = true;
         }
         m_anchor = light.z;
@@ -187,7 +187,7 @@ void ShadowPages::begin_frame(const DVec3& camera, const Vec3& sun_direction) {
     m_stats.resident = m_desc.pool_pages - u32(m_free.size());
 }
 
-void ShadowPages::retire_view(const DVec3& camera) {
+void ShadowPages::retire_view(const DVec3& camera, bool turned) {
     const DVec3 light = to_light(camera);
     m_view_since = m_frame;
     m_reask.clear();
@@ -197,7 +197,9 @@ void ShadowPages::retire_view(const DVec3& camera) {
     for (const Page& p : m_pages) {
         drawn += p.physical != k_no_page && p.drawn ? 1u : 0u;
     }
-    const bool keep = m_prev.on && drawn < m_prev.held;
+    // (Not while shading fades to this view: it is whole and partly shown
+    // already, and going back to the one before it would show.)
+    const bool keep = m_prev.on && m_prev.fading == 0 && drawn < m_prev.held;
     if (!keep) {
         release_previous();
     }
@@ -214,6 +216,8 @@ void ShadowPages::retire_view(const DVec3& camera) {
             free_page(p);
         }
         m_prev.fading = 0; // (the newest view is to be drawn first)
+        m_prev.whole = false; // (older than a step now: it only stands in)
+        m_prev.turned = true;
         return;
     }
     m_prev.on = true;
@@ -223,6 +227,8 @@ void ShadowPages::retire_view(const DVec3& camera) {
     m_prev.table.assign(m_pages.size(), k_no_page);
     m_prev.since = m_frame;
     m_prev.fading = 0;
+    m_prev.whole = true;
+    m_prev.turned = turned;
     m_prev.held = 0;
     m_prev.cursor = u32(m_pages.size());
     for (u32 i = 0; i < m_pages.size(); ++i) {
@@ -259,6 +265,9 @@ void ShadowPages::release_previous() {
 
 float ShadowPages::current_weight() const {
     if (!m_prev.on) {
+        return 1.0f;
+    }
+    if (!m_prev.whole) {
         return 1.0f;
     }
     if (m_prev.fading == 0) {
@@ -408,6 +417,7 @@ void ShadowPages::allocate(std::span<const u32> indices, bool asked) {
         p.drawn = false;
         p.draw = false;
         p.used = m_frame;
+        p.since = m_frame;
         mark_dirty(p);
     }
 }
@@ -564,14 +574,19 @@ std::vector<ShadowPages::Draw> ShadowPages::plan(u32 budget, u32 sway_budget) {
     m_budget = std::max<u32>(budget, 1u);
     if (m_prev.on && m_frame > m_view_since + k_previous_min_frames && m_stats.missing == 0) {
         bool first_waiting = false;
+        // (Of the pages the view began with: a moving camera asks for new
+        // ones every frame, which would hold the fade off for good.)
         for (size_t k = count; k < m_waiting.size() && !first_waiting; ++k) {
-            first_waiting = !m_pages[m_waiting[k]].drawn;
+            const Page& p = m_pages[m_waiting[k]];
+            first_waiting = !p.drawn && p.since <= m_view_since + k_step_frames;
         }
         if (!first_waiting && m_prev.fading == 0) {
             m_prev.fading = m_frame; // whole: shading fades over to it (current_weight)
         }
     }
-    if (m_prev.on && m_prev.fading != 0 && m_frame >= m_prev.fading + k_fade_frames) {
+    // (No fade from a view of the same sun, a new depth anchor's: the
+    // same shadows, so twice the lookups would buy nothing.)
+    if (m_prev.on && m_prev.fading != 0 && (!m_prev.turned || m_frame >= m_prev.fading + k_fade_frames)) {
         release_previous();
         m_stats.resident = m_desc.pool_pages - u32(m_free.size());
     }

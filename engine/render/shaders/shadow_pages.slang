@@ -397,8 +397,9 @@ float shadow_soften(Shadows s, ByteAddressBuffer levels, ByteAddressBuffer table
 // finer than it (nor than k_shadow_air_texel: the air's shadows are soft,
 // and it asks for no fine pages), four taps, nothing counting that casts
 // from within half its size (the air against a wall or over the ground is
-// not in their shade). Its page is asked for; where it is not drawn yet,
-// the previous view's page on the same level stands in (as sun_visibility).
+// not in their shade). Its page is asked for; the previous view's page on
+// the same level is taken first or stands in, and the two are mixed in a
+// fade, as for sun_visibility (`old_first`).
 static const float k_shadow_air_texel = 0.12; // metres
 
 float sun_in_air_from(Shadows s, float3 world, float size, bool old_first) {
@@ -657,9 +658,10 @@ float sun_thickness_on(Shadows s, ByteAddressBuffer levels, ByteAddressBuffer ta
 // How far the sun's light goes through whatever is between the sun and a
 // camera-relative point with normal `n` (unit), in metres
 // (sun_thickness_on), on the finest level its pixel needs whose page is
-// drawn, the previous view's page on a level standing in where the
-// current's is not drawn yet (as for sun_visibility; no pages are asked
-// for here: sun_visibility asks for the same). -1: not known.
+// drawn, in the view that shows most (the previous one until the current
+// is half faded in: Shadows::current_weight), the other's page on a level
+// standing in where that one's is not drawn (no pages are asked for
+// here: sun_visibility asks for the same). -1: not known.
 float sun_thickness(Shadows s, float3 world, float3 n, float pixel_size) {
     if (s.level_count == 0u) {
         return -1.0;

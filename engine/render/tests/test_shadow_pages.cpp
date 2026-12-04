@@ -448,12 +448,12 @@ GIANT_TEST("shadow pages: a previous view kept over a thinner one still waits fo
     }
     s.plan(64);
     GIANT_CHECK(s.has_previous()); // (frame since + 3: its requests just back)
-    GIANT_CHECK(s.current_weight() == 0.0f);
-    // Then the fade, and it is given back.
+    GIANT_CHECK(s.current_weight() == 1.0f); // (older than a step: it only stands in)
+    // Then as long as a fade takes, and it is given back.
     for (u64 f = 0; f < ShadowPages::k_fade_frames; ++f) {
         s.begin_frame(camera, suns[2]);
         s.plan(64);
-        GIANT_CHECK(s.has_previous() && s.current_weight() > 0.0f && s.current_weight() < 1.0f);
+        GIANT_CHECK(s.has_previous() && s.current_weight() == 1.0f);
     }
     s.begin_frame(camera, suns[2]);
     s.plan(64);
@@ -514,6 +514,118 @@ GIANT_TEST("shadow pages: a sun step shows the old view whole until the new one 
     GIANT_CHECK(s.has_previous() && s.current_weight() > 0.0f);
     s.begin_frame(camera, moved);
     GIANT_CHECK(s.has_previous() && s.current_weight() == 0.0f);
+}
+
+GIANT_TEST("shadow pages: a camera asking for new pages all the time does not hold the fade off") {
+    ShadowDesc desc;
+    desc.pool_pages = 4096; // (room for both views and the new pages)
+    ShadowPages s(desc);
+    const DVec3 camera{0.0, 0.0, 0.0};
+    const Vec3 sun = normalize_or_zero(Vec3{0.3f, 0.5f, 0.1f});
+    s.begin_frame(camera, sun);
+    Requests r(s);
+    for (u32 word = 8; word < 24; ++word) r.bits[word] = ~0u; // levels 1 and 2 whole: 512 pages
+    s.request(r.bits);
+    for (int f = 0; f < 10; ++f) s.plan(64);
+    GIANT_CHECK(s.stats().waiting == 0);
+    const Vec3 moved = normalize_or_zero(Vec3{0.305f, 0.5f, 0.1f});
+    s.begin_frame(camera, moved);
+    // The view's own 512 pages take 8 frames at 64 a frame. From its 8th
+    // frame on shading asks for four more pages (of level 0) every frame,
+    // and one page a frame is drawn: a budget that does not catch up.
+    u32 next = 0;
+    u32 frames = 0;
+    for (; frames < 400 && s.has_previous(); ++frames) {
+        if (frames >= ShadowPages::k_step_frames + 1) {
+            for (int k = 0; k < 4 && next < ShadowPages::k_slots; ++k, ++next) {
+                r.bits[next / 32] |= 1u << (next % 32);
+            }
+        }
+        s.request(r.bits);
+        s.plan(frames < 8 ? 64 : 1);
+        s.begin_frame(camera, moved);
+    }
+    // (The view's own pages, then the fade: not until the late ones are drawn, nor the 600 frame limit.)
+    GIANT_CHECK(frames <= 10 + ShadowPages::k_fade_frames);
+    GIANT_CHECK(s.stats().resident > 512); // (pages were still arriving: they did not hold it)
+}
+
+GIANT_TEST("shadow pages: a previous view older than a step only stands in; a new depth anchor has no fade") {
+    ShadowPages s;
+    const DVec3 camera{0.0, 0.0, 0.0};
+    const Vec3 suns[] = {normalize_or_zero(Vec3{0.0f, 1.0f, 0.1f}), normalize_or_zero(Vec3{0.0f, 1.0f, 0.12f}),
+                         normalize_or_zero(Vec3{0.0f, 1.0f, 0.14f})};
+    s.begin_frame(camera, suns[0]);
+    Requests all(s);
+    for (u32 word = 0; word < 16; ++word) all.bits[word] = ~0u;
+    s.request(all.bits);
+    for (int f = 0; f < 10; ++f) s.plan(64);
+    // Two steps a frame apart (the time of day dragged): the first view
+    // is kept over the second, which drew nothing, and only stands in:
+    // the current view's pages show as they are drawn (weight 1), or the
+    // shadows would stay at the first sun for as long as the steps go on.
+    s.begin_frame(camera, suns[1]);
+    GIANT_CHECK(s.has_previous() && s.current_weight() == 0.0f);
+    s.plan(64);
+    s.begin_frame(camera, suns[2]);
+    GIANT_CHECK(s.has_previous() && s.current_weight() == 1.0f);
+    for (int f = 0; f < 40 && s.has_previous(); ++f) {
+        s.request(all.bits);
+        s.plan(64);
+        GIANT_CHECK(s.current_weight() == 1.0f);
+        s.begin_frame(camera, suns[2]);
+    }
+    GIANT_CHECK(!s.has_previous());
+    // A new depth anchor (the camera a long way along the light): the same
+    // sun, so the old view is given back as soon as the new one is whole.
+    const DVec3 far_off = camera + s.basis().z * (double(s.desc().depth_range) * 0.3);
+    for (int f = 0; f < 5; ++f) {
+        s.begin_frame(far_off, suns[2]);
+        s.request(all.bits);
+        s.plan(64);
+    }
+    s.begin_frame(far_off, suns[2]);
+    bool faded = false;
+    for (int f = 0; f < 40 && s.has_previous(); ++f) {
+        s.request(all.bits);
+        s.plan(64);
+        faded = faded || (s.has_previous() && s.current_weight() > 0.0f);
+        s.begin_frame(far_off, suns[2]);
+    }
+    GIANT_CHECK(!s.has_previous() && !faded);
+}
+
+GIANT_TEST("shadow pages: a step during a fade never goes back to the view before") {
+    ShadowPages s;
+    const DVec3 camera{0.0, 0.0, 0.0};
+    const Vec3 suns[] = {normalize_or_zero(Vec3{0.0f, 1.0f, 0.1f}), normalize_or_zero(Vec3{0.0f, 1.0f, 0.12f}),
+                         normalize_or_zero(Vec3{0.0f, 1.0f, 0.14f})};
+    s.begin_frame(camera, suns[0]);
+    Requests all(s);
+    for (u32 word = 0; word < 16; ++word) all.bits[word] = ~0u; // levels 0 and 1 whole
+    s.request(all.bits);
+    for (int f = 0; f < 10; ++f) s.plan(64);
+    // Only one page asked for from now on: the next view is thinner (it
+    // holds fewer drawn pages than the one before it).
+    Requests one(s);
+    one.ask(s, 0, camera);
+    for (int f = 0; f < 40; ++f) {
+        s.begin_frame(camera, suns[0]);
+        s.request(one.bits);
+        s.plan(64);
+    }
+    s.begin_frame(camera, suns[1]);
+    for (int f = 0; f < 50 && s.current_weight() == 0.0f; ++f) {
+        s.request(one.bits);
+        s.plan(64);
+        if (s.current_weight() == 0.0f) s.begin_frame(camera, suns[1]);
+    }
+    GIANT_CHECK(s.has_previous() && s.current_weight() > 0.0f && s.current_weight() < 1.0f);
+    // A step now: the previous view is the one that was fading in (its sun), not the first.
+    s.begin_frame(camera, suns[2]);
+    GIANT_CHECK(s.has_previous() && s.current_weight() == 0.0f);
+    const ShadowPages::Basis was = ShadowPages::basis_for(suns[1]);
+    GIANT_CHECK(length(s.previous_basis().z - was.z) < 1e-9);
 }
 
 GIANT_TEST("shadow pages: a full pool gives the page used longest ago") {
