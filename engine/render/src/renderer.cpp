@@ -508,6 +508,7 @@ bool Renderer::init() {
     m_voxel_body_lists = std::make_unique<VoxelBodies>();
     ShadowDesc shadow_desc;
     shadow_desc.pool_pages = m_desc.shadow_pages;
+    shadow_desc.cover = m_desc.shadow_cover;
     m_shadows = std::make_unique<ShadowPages>(shadow_desc);
     m_local_shadows = std::make_unique<LocalShadows>(std::min<u32>(m_desc.local_shadow_tiles, 4096u));
     m_shadow_readback_windows = std::make_unique<ShadowWindows[]>(3);
@@ -6241,6 +6242,8 @@ void Renderer::copy_streaming_stats() {
     m_stats.shadow_capacity = sh.capacity;
     m_stats.shadow_drawn = m_shadows_on ? sh.drawn : 0u;
     m_stats.shadow_swayed = m_shadows_on ? sh.swayed : 0u;
+    m_stats.shadow_previous = m_shadows_on && m_shadows->has_previous();
+    m_stats.shadow_current_weight = m_shadows_on ? m_shadows->current_weight() : 1.0f;
     m_stats.shadow_skin_tracked = m_shadows_on ? m_skin_tracked : 0u;
     m_stats.shadow_skin_moved = m_shadows_on ? m_skin_moved : 0u;
     m_stats.shadow_soft_reach = m_shadows_on ? m_soft_reach : 0.0f;

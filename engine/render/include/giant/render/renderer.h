@@ -796,6 +796,8 @@ struct RenderSettings {
     // with another: the shadow clipmap's coarser levels are the wider
     // filters (shadow_pages.slang): 4 more taps a sunward pixel, 20 inside
     // a far caster's shadow, up to 52 in its edge.
+    // (Apart from the 4 to 12 taps with which a sunward pixel follows
+    // the real sun between the steps the pages are drawn for: shadow_lean.)
     float shadow_softness = 1.0f;
     // Skin's light spread under its surface (lit views, materials with a
     // skin look): a separable pass over the skin pixels after shading.
@@ -1222,6 +1224,10 @@ struct RenderStats {
     u32 shadow_capacity = 0;  // the pool, pages
     u32 shadow_drawn = 0;     // pages drawn this frame
     u32 shadow_swayed = 0;    // of them, drawn again for what sways on them (RenderSettings::wind_shadow_pages_per_frame)
+    // A sun step under way: the view before it is still held (shown first until the new one is
+    // whole, then faded from), and how much of the new one shows (1 with no step under way).
+    bool shadow_previous = false;
+    float shadow_current_weight = 1.0f;
     // Big skinned casters (giants) whose shadows were tracked joint by joint this frame, and
     // the joints of them that moved enough to dirty the finest pages under them.
     u32 shadow_skin_tracked = 0;
@@ -1332,6 +1338,12 @@ struct RendererDesc {
     // town at noon uses about 700; with 1024 each step of a running clock
     // ran the pool dry and coarse pages showed for a moment).
     u32 shadow_pages = 2048;
+    // Of them, 27 are kept about the camera on three coarse levels whether
+    // anything on screen uses them or not (ShadowDesc::cover), so ground
+    // that comes into view (a turn of the head just after the sun stepped)
+    // has a coarse shadow until its own pages arrive, never none. Off:
+    // only what shading asks for (tests that count pages).
+    bool shadow_cover = true;
     // Local lights' shadow tiles of 256 x 256 depths (256 KiB each; the
     // default is 48 MiB): a spot light takes one, a point light six; one
     // far from the camera (6 of its ranges) a quarter of that. Made on the

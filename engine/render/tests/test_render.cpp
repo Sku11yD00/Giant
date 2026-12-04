@@ -120,11 +120,14 @@ struct NullScene {
     std::unique_ptr<rhi::Device> device;
     std::unique_ptr<Renderer> renderer;
     rhi::TextureHandle target;
-    NullScene() {
+    // `cover`: RendererDesc::shadow_cover (off for tests that count the sun's shadow pages).
+    explicit NullScene(bool cover = true) {
         rhi::DeviceDesc desc;
         desc.backend = rhi::Backend::null;
         device = rhi::create_device(desc);
-        renderer = Renderer::create(*device);
+        RendererDesc rd;
+        rd.shadow_cover = cover;
+        renderer = Renderer::create(*device, rd);
         rhi::TextureDesc t;
         t.width = 1920; // LOD depends on the pixel size
         t.height = 1080;
@@ -391,7 +394,7 @@ GIANT_TEST("render: meshes can be added and removed") {
 GIANT_TEST("render: GPU culling records valid work on the null device") {
     // The null device checks every barrier, pipeline and argument buffer
     // (an assert fails the test); it cannot run shaders, so counts are 0.
-    NullScene s;
+    NullScene s(false);
     if (s.renderer == nullptr) return;
     std::vector<Instance> instances(3);
     instances[0].mesh = s.renderer->builtin(BuiltinMesh::sphere);
@@ -732,7 +735,7 @@ GIANT_TEST("render: reflections trace voxel cones with gi, and the screen in a p
 GIANT_TEST("render: shadow pages asked for are drawn, a pass per level, and cached") {
     // The null device runs no shaders, so shading asks for nothing: the
     // test asks for pages itself, as the read-back requests would.
-    NullScene s;
+    NullScene s(false);
     if (s.renderer == nullptr) return;
     std::vector<Instance> instances(2);
     instances[0].mesh = s.renderer->builtin(BuiltinMesh::plane);
@@ -1398,6 +1401,175 @@ GIANT_TEST("render: d3d12 a shadow's edge is soft far from what casts it and sha
         bool same = true;
         for (u32 x = 0; x < k_w; ++x) same = same && std::abs(at(hazy, x, row) - at(soft, x, row)) <= 2;
         GIANT_CHECK(same);
+    }
+    GIANT_CHECK(!device->device_lost());
+    GIANT_CHECK(device->validation_errors() == 0);
+    device->destroy(target);
+}
+
+GIANT_TEST("render: d3d12 shadows move with the sun between the sun's steps, each as far as its caster, and do not jump at a step") {
+    rhi::DeviceDesc desc;
+    desc.backend = rhi::Backend::d3d12;
+    desc.software_adapter = true;
+    desc.debug_layer = true;
+    auto device = rhi::create_device(desc);
+    if (device == nullptr) {
+        return; // not on Windows
+    }
+    auto renderer = Renderer::create(*device);
+    GIANT_CHECK(renderer != nullptr);
+    if (renderer == nullptr) {
+        return;
+    }
+    constexpr u32 k_w = 96, k_h = 64;
+    rhi::TextureDesc target_desc;
+    target_desc.width = k_w;
+    target_desc.height = k_h;
+    target_desc.format = rhi::Format::rgba8_srgb;
+    target_desc.usage = rhi::TextureUsage::render_target;
+    const rhi::TextureHandle target = device->create_texture(target_desc);
+
+    // Ground; the camera 0.2 m up looking straight down (screen right is
+    // +X, screen down is +Z; 3.6 mm of ground a pixel, the middle pixel is
+    // x = 0), the sun to the +X side, hard edges. Three casters, their
+    // shadows' right edges on rows of their own:
+    // - a plate 7.9 m up (9.9 m along the light): edge at x = -0.04 m on
+    //   the middle row. The sun 0.24 degrees lower or higher (under its
+    //   step of a quarter) moves it 5.2 cm (14 pixels) to -X or +X with no
+    //   page drawn again; 0.3 degrees lower (a step: the pages are drawn
+    //   again) 6.5 cm (18 pixels), every frame's edge on the way between;
+    // - a block 1.2 m up (1.5 m along the light), under the plate's edge
+    //   in the coarse texels: edge at x = +0.02 m on the row z = +0.1 m.
+    //   It moves 0.8 cm (2 pixels), not the plate's 14;
+    // - a block 6 cm tall standing on the ground at x from 0.10 to 0.16 m:
+    //   its shadow from x = 0.055 m on the row z = -0.09 m. It stays, and
+    //   the open ground beside it at x = 0.035 m stays lit, though the
+    //   plate's shadow 5 cm away leans by more than that.
+    const DVec3 origin{-40'000.0, 120.0, 70'000.0};
+    std::vector<Instance> instances(4);
+    instances[0].mesh = renderer->builtin(BuiltinMesh::plane);
+    instances[0].position = origin;
+    instances[0].scale = {40.0f, 1.0f, 40.0f};
+    instances[1].mesh = renderer->builtin(BuiltinMesh::cube);
+    instances[1].position = origin + DVec3{1.885, 8.0, 0.0}; // (its edge x = 5.885, 7.9 m up: 5.885 - 7.9 * 0.75)
+    instances[1].scale = {8.0f, 0.2f, 8.0f};
+    instances[2].mesh = renderer->builtin(BuiltinMesh::cube);
+    instances[2].position = origin + DVec3{0.62, 1.3, 0.2}; // (x to 0.92, 1.2 m up; z from 0.05 to 0.35)
+    instances[2].scale = {0.6f, 0.2f, 0.3f};
+    instances[3].mesh = renderer->builtin(BuiltinMesh::cube);
+    instances[3].position = origin + DVec3{0.13, 0.03, -0.09};
+    instances[3].scale = {0.06f, 0.06f, 0.06f};
+    std::vector<Material> materials(1);
+    materials[0].base_color = {0.7f, 0.7f, 0.7f};
+    materials[0].roughness = 0.9f;
+    FrameInput frame;
+    frame.settings.auto_exposure = false;
+    frame.settings.bloom = false;
+    frame.settings.antialiasing = false;
+    frame.settings.gi = false;
+    frame.settings.ambient_occlusion = false; // (the sun's shadow alone)
+    frame.settings.contact_shadows = false;
+    frame.settings.shadow_softness = 0.0f;
+    frame.view.position = origin + DVec3{0.0, 0.2, 0.0};
+    frame.view.orientation = quat_from_axis_angle({1.0f, 0.0f, 0.0f}, -k_pi * 0.5f);
+    frame.instances = instances;
+    frame.materials = materials;
+    frame.lighting.sun_light = {3.0f, 3.0f, 3.0f};
+    frame.lighting.sky_light = {0.1f, 0.1f, 0.1f};
+    frame.lighting.ground_light = {0.1f, 0.1f, 0.1f};
+    const double from_up = std::atan2(0.6, 0.8);
+    const auto sun_at = [&](double degrees) { // (lower, towards +X)
+        const double a = from_up + degrees * 3.14159265358979323846 / 180.0;
+        frame.lighting.sun_direction = Vec3{static_cast<float>(std::sin(a)), static_cast<float>(std::cos(a)), 0.0f};
+    };
+    u32 drawn = 0; // pages drawn over the frames of a draw
+    const auto draw = [&](int frames) {
+        drawn = 0;
+        for (int i = 0; i < frames; ++i) {
+            rhi::CommandList* cmd = device->begin_frame(nullptr);
+            GIANT_CHECK(cmd != nullptr);
+            if (cmd != nullptr) {
+                renderer->render(*cmd, target, frame);
+                device->end_frame();
+            }
+            drawn += renderer->last_stats().shadow_drawn;
+        }
+        device->wait_idle();
+        return device->read_texture(target);
+    };
+    const u32 plate_row = k_h / 2, block_row = k_h / 2 + 28, low_row = k_h / 2 - 25;
+    const u32 low_shade = k_w / 2 + 22, low_open = k_w / 2 + 10; // x = 0.08 m and 0.035 m
+    const auto at = [](const std::vector<u8>& p, u32 x, u32 y) { return int{p[(static_cast<usize>(y) * k_w + x) * 4]}; };
+    // The first pixel of a row past the shadow on its left (k_w: none).
+    int dark = 0, lit = 0;
+    const auto edge = [&](const std::vector<u8>& p, u32 row) {
+        u32 x = 0;
+        while (x < k_w && at(p, x, row) <= (dark + lit) / 2) ++x;
+        return int(x);
+    };
+    sun_at(0.0);
+    const auto still = draw(40);
+    GIANT_CHECK(renderer->last_stats().shadows && renderer->last_stats().shadow_waiting == 0);
+    GIANT_CHECK(still.size() == k_w * k_h * 4);
+    if (still.size() == k_w * k_h * 4) {
+        dark = at(still, 2, plate_row);
+        lit = at(still, k_w - 3, plate_row);
+        GIANT_CHECK(dark < lit / 2);
+        const int plate0 = edge(still, plate_row), block0 = edge(still, block_row);
+        std::printf("sun between steps: the plate's edge at pixel %d, the block's at %d; by the low block %d in its shadow, %d beside\n",
+                    plate0, block0, at(still, low_shade, low_row), at(still, low_open, low_row));
+        GIANT_CHECK(plate0 > 31 && plate0 < 43);  // (x = -0.04 m: 11 pixels left of the middle)
+        GIANT_CHECK(block0 > 48 && block0 < 60);  // (x = +0.02 m: 5.5 right)
+        GIANT_CHECK(at(still, low_shade, low_row) < (dark + lit) / 2 && at(still, low_open, low_row) > (dark + lit) / 2);
+        draw(6);
+        GIANT_CHECK(drawn == 0); // (all drawn: what follows moves no page)
+        int plate_low = plate0;
+        for (int turn = 0; turn < 2; ++turn) {
+            const double degrees = turn == 0 ? -0.24 : 0.24;
+            sun_at(degrees);
+            const auto leant = draw(10);
+            GIANT_CHECK(drawn == 0); // (under a step: no page is drawn again)
+            if (leant.size() != still.size()) {
+                continue;
+            }
+            const int towards = turn == 0 ? 1 : -1; // (a higher sun: shorter shadows, edges to +X)
+            const int plate = edge(leant, plate_row), block = edge(leant, block_row);
+            std::printf("sun between steps: %.2f degrees lower: the plate's edge at %d, the block's at %d; by the low block %d and %d\n",
+                        degrees, plate, block, at(leant, low_shade, low_row), at(leant, low_open, low_row));
+            // (7.9 m along the light at 0.24 degrees: 3.3 cm, 9 pixels and the edge's rounding; 10 and 12 on the software adapter.)
+            GIANT_CHECK((plate - plate0) * towards >= 8 && (plate - plate0) * towards <= 18);
+            // (Its own 2 pixels, not the plate's 10. Outwards, beside the plate's edge, it may wait for the step.)
+            GIANT_CHECK((block - block0) * towards >= (turn == 0 ? 0 : 1) && (block - block0) * towards <= 4);
+            // Clean edges still: dark on the left, lit on the right.
+            if (plate > 6 && plate + 6 < int(k_w)) {
+                GIANT_CHECK(std::abs(at(leant, u32(plate - 5), plate_row) - dark) <= 8);
+                GIANT_CHECK(std::abs(at(leant, u32(plate + 5), plate_row) - lit) <= 8);
+            }
+            // The low block's shadow where it was, the ground beside it lit.
+            GIANT_CHECK(std::abs(at(leant, low_shade, low_row) - at(still, low_shade, low_row)) <= 8);
+            GIANT_CHECK(std::abs(at(leant, low_open, low_row) - at(still, low_open, low_row)) <= 8);
+            plate_low = plate;
+        }
+        // Over the step: every frame's edge lies between where it was and where it ends.
+        sun_at(0.3);
+        int least = plate_low, most = plate_low;
+        u32 redrawn = 0;
+        for (int i = 0; i < 40; ++i) {
+            const auto one = draw(1);
+            redrawn += drawn;
+            if (one.size() == still.size()) {
+                const int e = edge(one, plate_row);
+                least = std::min(least, e);
+                most = std::max(most, e);
+            }
+        }
+        const auto ended = draw(1);
+        const int plate_end = ended.size() == still.size() ? edge(ended, plate_row) : -1;
+        std::printf("sun between steps: after the step the plate's edge at %d (between %d and %d on the way), %u pages drawn\n",
+                    plate_end, least, most, redrawn);
+        GIANT_CHECK(redrawn > 0); // (a step: the pages were drawn again)
+        GIANT_CHECK(plate0 - plate_end >= 14 && plate0 - plate_end <= 22);
+        GIANT_CHECK(most <= plate_low + 1 && least >= plate_end - 1);
     }
     GIANT_CHECK(!device->device_lost());
     GIANT_CHECK(device->validation_errors() == 0);
@@ -3279,7 +3451,7 @@ GIANT_TEST("render: d3d12 multisampled, a pixel that holds three surfaces shows 
 }
 
 GIANT_TEST("render: lamp shadows are drawn once, again when a caster near moves, a few faces a frame (null device)") {
-    NullScene s;
+    NullScene s(false);
     if (s.renderer == nullptr) return;
     std::vector<Instance> instances(2);
     instances[0].mesh = s.renderer->builtin(BuiltinMesh::plane);
@@ -6693,4 +6865,39 @@ GIANT_TEST("render: d3d12 a character's body shades the voxel world's light from
     GIANT_CHECK(at(with, 4.6, 1) > 40 && std::abs(at(with, 4.6, 1) - at(without, 4.6, 1)) <= 12);
     GIANT_CHECK(!device->device_lost() && device->validation_errors() == 0);
     device->destroy(target);
+}
+
+GIANT_TEST("render: the sun's cover pages are there and drawn from the first frame, with nothing asking") {
+    NullScene s;
+    if (s.renderer == nullptr) return;
+    std::vector<Instance> instances(1);
+    instances[0].mesh = s.renderer->builtin(BuiltinMesh::plane);
+    instances[0].scale = {40.0f, 1.0f, 40.0f};
+    FrameInput frame;
+    frame.instances = instances;
+    frame.view.position = {0.0, 2.0, 0.0};
+    frame.lighting.sun_direction = {0.3f, 0.9f, 0.2f};
+    frame.settings.antialiasing = false;
+    RenderStats st = s.draw(frame);
+    GIANT_CHECK(st.shadows && st.shadow_pages == 27 && st.shadow_drawn == 27 && st.shadow_waiting == 0);
+    GIANT_CHECK(st.shadow_draws == 3); // a pass for each of the three levels
+    st = s.draw(frame);
+    GIANT_CHECK(st.shadow_pages == 27 && st.shadow_drawn == 0 && st.shadow_draws == 0);
+    GIANT_CHECK(!st.shadow_previous && st.shadow_current_weight == 1.0f);
+    // A sun step: the view before it is held, shown first, while the new one's pages are drawn.
+    frame.lighting.sun_direction = {0.3f, 0.9f, 0.22f};
+    st = s.draw(frame);
+    GIANT_CHECK(st.shadow_previous && st.shadow_current_weight < 1.0f && st.shadow_drawn == 27);
+    for (u32 i = 0; i < 20; ++i) {
+        st = s.draw(frame);
+    }
+    GIANT_CHECK(!st.shadow_previous && st.shadow_current_weight == 1.0f && st.shadow_pages == 27);
+    frame.lighting.sun_direction = {0.3f, 0.9f, 0.2f};
+    // Without: none (the null device's shading asks for nothing).
+    NullScene bare(false);
+    if (bare.renderer == nullptr) return;
+    frame.instances = instances;
+    instances[0].mesh = bare.renderer->builtin(BuiltinMesh::plane);
+    st = bare.draw(frame);
+    GIANT_CHECK(st.shadow_pages == 0 && st.shadow_drawn == 0);
 }

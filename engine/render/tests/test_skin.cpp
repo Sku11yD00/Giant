@@ -108,11 +108,14 @@ struct NullScene {
     std::unique_ptr<rhi::Device> device;
     std::unique_ptr<Renderer> renderer;
     rhi::TextureHandle target;
-    NullScene() {
+    // `cover`: RendererDesc::shadow_cover (off for tests that count the sun's shadow pages).
+    explicit NullScene(bool cover = true) {
         rhi::DeviceDesc desc;
         desc.backend = rhi::Backend::null;
         device = rhi::create_device(desc);
-        renderer = Renderer::create(*device);
+        RendererDesc rd;
+        rd.shadow_cover = cover;
+        renderer = Renderer::create(*device, rd);
         rhi::TextureDesc t;
         t.width = 320;
         t.height = 180;
@@ -607,7 +610,7 @@ GIANT_TEST("skin: a giant's shadows are tracked joint by joint: a pose dirties u
 }
 
 GIANT_TEST("skin: a giant's joint dirties round the joints it shares triangles with, and each tier of shadow levels in its turn") {
-    NullScene s;
+    NullScene s(false);
     if (s.renderer == nullptr) return;
     Renderer& r = *s.renderer;
     const MeshId id = r.add_skinned_mesh(linked_balls(), 3);

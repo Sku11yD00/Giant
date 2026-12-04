@@ -680,6 +680,9 @@ def terrain_gate(tool, call, check):
     tool("new_scene")
 
 
+COVER_PAGES = 27  # the sun's pages kept about the camera whatever shading asks for (RendererDesc::shadow_cover)
+
+
 def shadow_gate(tool, call, check):
     """N2 part 4: sun shadows from virtual shadow pages. The pages shading asks for are drawn
     a few frames later, cast where the sun says, and stay cached until something moves."""
@@ -701,7 +704,7 @@ def shadow_gate(tool, call, check):
                 call("ping")
             last = tool("get_render_settings")["last_frame"]
             shadows = last["shadows"]
-            still = not shadows["on"] or (shadows["pages"] > 0 and shadows["waiting"] == 0 and shadows["drawn"] == 0)
+            still = not shadows["on"] or (shadows["pages"] > COVER_PAGES and shadows["waiting"] == 0 and shadows["drawn"] == 0)
             quiet = quiet + 1 if still else 0
             if not real or quiet >= 3:
                 return last
@@ -722,7 +725,7 @@ def shadow_gate(tool, call, check):
     check(last["shadows"]["on"] and last["shadows"]["capacity"] == 2048,
           f"the shadow page pool is there, got {last['shadows']}")
     if real:
-        check(last["shadows"]["pages"] > 0 and last["shadows"]["missing"] == 0,
+        check(last["shadows"]["pages"] > COVER_PAGES and last["shadows"]["missing"] == 0,
               f"shading asked for pages and they were drawn, got {last['shadows']}")
         shaded = centre()
         tool("set_render_settings", {"shadows": False})

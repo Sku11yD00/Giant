@@ -7768,6 +7768,25 @@ the view, so every mesh casts at the detail its shadow texels need.
   up to 376 pages asked for finding no room). When the pool is full the
   page asked for longest ago makes room, never one asked for this time;
   pages that leave their window are freed.
+- But for 27 cover pages (`RendererDesc::shadow_cover`, `ShadowDesc::cover`):
+  the 3 x 3 pages about the camera on levels 4, 6 and 8 (12.5 cm, 50 cm and
+  2 m a texel: at least 16, 64 and 256 m every way) are kept whether
+  anything on screen asks for them or not. Requests come back two frames
+  after a pixel is first seen, and a step of the sun keeps only the pages
+  asked for lately, so ground that came into view just after a step (a
+  turn of the head, at 4K where near pixels use the finest levels' small
+  pages) found no page on any level and showed lit for the frames until
+  its own arrived: on the owner's 5090, 12-04, the near shadows blinking
+  off for a frame, in bursts a step apart (read from his clip; scripted
+  screenshots, which turn slowly, did not show it; the cause is inferred
+  from the code, not seen on a GPU). With cover it finds a coarse page, in
+  both views of a step. They take free room only, are never given up for
+  another page, and go with a view over a step. While nothing on screen
+  asks for one it is a stand-in: drawn again for what moves over it only
+  every 30 frames (`k_cover_frames`), and not for what sways. Cost: 27
+  pages of the pool; at a step, 27 more pages in three passes; under a
+  crowd about the camera, at most 27 pages every 30 frames; a camera at
+  90 m/s, about 22 new ones a second. Not measured on a GPU yet.
 - A drawn page is cached until what casts onto it changes. Each frame the
   CPU compares the instances with its copy (position, rotation, scale,
   mesh, and whether it is drawn as a mesh this frame: one left to the far
@@ -7820,9 +7839,42 @@ the view, so every mesh casts at the detail its shadow texels need.
   and the pool is dry, or after 600 frames. A new view that drew less
   than the previous one holds (two steps close together, a fast clock)
   leaves that one in place.
-  Shadows follow the
-  stepped sun, so they may lag the lighting's sun by up to a quarter of a
-  degree (a 100 m tower's shadow by about 0.4 m).
+  The pages are drawn for the stepped sun, but shading looks them up for
+  the real one (`shadow_lean`, shadow_pages.slang): a point is looked up
+  where the real sun's ray from it crosses what casts on it, with the
+  caster h metres along the light h times the real sun's lean across the
+  view's axes to the side, along the point's surface. The shadows move
+  with the sun all the time and a new step's view shows what the one
+  before did. (Looked up as drawn, every edge stood still for a step and
+  then jumped a pixel or two at once, every 3 s under the sandbox's
+  clock: the owner still saw shadows flicker on 12-04 with the views
+  handed over whole.) h is the mean of what four texels about the point
+  hold over its surface on the level above the soft edges' search (0.5 m
+  a texel; its page is asked for), which see a shadow coming from
+  further than it leans. A page holds only what is nearest the sun and
+  coarse texels the tallest thing about, so two looks on the point's own
+  level keep a tall caster's lean off a low one's shadow: what shades
+  the point itself, where under half as far, is the caster; and where
+  the leant lookup would land in the shadow of something under half as
+  far, the point stays where it is (open ground beside a stone's shadow
+  is not leant into it by a tower near).
+  Of the two views only the one asked first leans (the previous while it
+  shows whole and as the one faded from, else the current), from its own
+  axes. Limits: no further than `k_shadow_lean_reach` (8 cm across the
+  light: a caster over 18 m along the light at a full step; the rest of
+  its step still jumps, in an edge the sun's width has made soft); what
+  stands under 0.3 m along the light over the surface (1.1 m under a
+  grazing sun) is not leant (under 5 mm); within a coarse texel or two
+  of a tall caster's shadow, a low one's edge the sun moves outwards
+  waits for the step (under a centimetre); a lean over
+  `k_shadow_lean_most` (0.57 degrees: the time of day set, an old view)
+  is not followed, fading out before it; hair, particles (`soften`
+  off), the air's shadows (`sun_in_air`), skin's thickness and pixels as
+  coarse as half a metre follow the stepped sun (a 100 m tower's shadow
+  lags by up to 0.4 m there); an area newly in view leans once its
+  coarse page is drawn. Cost (not measured on a GPU): a level and a
+  table read a sunward pixel; while the sun is off its step 4 taps, and
+  8 more within a coarse texel or two of a shadow.
 - Soft edges by distance (contact hardening, shadows part 1;
   `RenderSettings::shadow_softness`, 1 by default: the real sun, 0: hard
   as before, up to 4; MCP `set_render_settings`). A shadow's edge is as

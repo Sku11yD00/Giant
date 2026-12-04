@@ -62,6 +62,19 @@ struct ShadowDesc {
     float extent = 16.0f;       // level 0's width, metres (level 11: about 33 km)
     u32 pool_pages = 1024;      // physical pages of 128 x 128 (64 MiB of depths; the renderer asks for 2048: RendererDesc::shadow_pages; at most 8192)
     float depth_range = 40000.0f; // metres along the sun, centred on the camera
+    // Pages kept about the camera whether shading asks for them or not
+    // (ShadowPages::k_cover_levels: the 3 x 3 pages about the camera's on
+    // three coarse levels, 27 pages). Shading asks only for what is on
+    // screen, and hears back two or three frames later; a sun step keeps
+    // only what was asked for lately. So ground that comes into view just
+    // after a step (a turn of the head) would find no page on any level and
+    // show lit until its own arrive: with these it finds a coarse one.
+    // They take free room only (never another page's), are not given up
+    // for another page, go with a view over a sun step, and while nothing
+    // on screen asks for them are drawn again for what moves over them
+    // only every k_cover_frames (a stand-in for a few frames may be that
+    // stale), and not for what sways. The renderer turns it on.
+    bool cover = false;
 };
 
 struct ShadowStats {
@@ -98,6 +111,11 @@ public:
     static constexpr u32 k_page_mask = 0xFFFFu;
     static constexpr u32 k_drawn_bit = 1u << 30; // has content (drawn at least once)
     static constexpr u32 k_draw_bit = 1u << 29;  // drawn this frame
+    // ShadowDesc::cover: the levels (12.5 cm, 50 cm and 2 m a texel at the
+    // default extent: at least 16, 64 and 256 m every way from the camera).
+    static constexpr u32 k_cover_levels[3] = {4, 6, 8};
+    // A cover page nothing on screen asks for waits this long dirty before it is drawn again.
+    static constexpr u64 k_cover_frames = 30;
 
     explicit ShadowPages(const ShadowDesc& desc = {});
 
@@ -240,6 +258,7 @@ private:
         u64 drawn_at = 0;    // the frame it was last drawn
         u64 sways = ~u64{0}; // the frame something swaying was last on it
         u64 since = 0;       // the frame it was given room
+        u64 cover = ~u64{0}; // the frame it was last one of the cover pages (ShadowDesc::cover)
     };
     struct Window {
         i32 x = 0;
@@ -287,6 +306,9 @@ private:
     // ago given up for it.
     // `asked`: by shading (else asked again after a step: only free room).
     void allocate(std::span<const u32> indices, bool asked);
+    // ShadowDesc::cover: the pages about the camera (light space) marked
+    // as cover this frame, and given room where the pool has some free.
+    void cover(const DVec3& light);
     const Page& page(u32 level, u32 slot) const { return m_pages[level * k_slots + slot]; }
     void free_page(Page& p);
     void mark_dirty(Page& p);
@@ -344,6 +366,7 @@ private:
     };
     std::vector<Reask> m_reask; // pages to ask for again in a new view
     std::vector<u32> m_reask_indices; // scratch
+    std::vector<u32> m_cover; // scratch
     // Boxes to dirty this frame, gathered by 32 m square (thousands of
     // scatter placements arriving are a few invalidations, not thousands).
     std::unordered_map<u64, std::pair<DVec3, DVec3>> m_boxes;
