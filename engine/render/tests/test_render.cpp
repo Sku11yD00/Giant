@@ -1795,6 +1795,125 @@ GIANT_TEST("render: d3d12 global illumination bounces colour and shuts out the s
     device->destroy(target);
 }
 
+GIANT_TEST("render: d3d12 bounce light on shaded ground changes smoothly, not in voxel-wide steps") {
+    rhi::DeviceDesc desc;
+    desc.backend = rhi::Backend::d3d12;
+    desc.software_adapter = true;
+    desc.debug_layer = true;
+    auto device = rhi::create_device(desc);
+    if (device == nullptr) {
+        return; // not on Windows
+    }
+    RendererDesc rd;
+    rd.voxel_clipmap.levels = 6;
+    rd.voxel_clipmap.bricks_per_axis = 16;
+    rd.voxel_bricks = 4096;
+    auto renderer = Renderer::create(*device, rd);
+    GIANT_CHECK(renderer != nullptr);
+    if (renderer == nullptr) {
+        return;
+    }
+    constexpr u32 k_w = 96, k_h = 64;
+    rhi::TextureDesc target_desc;
+    target_desc.width = k_w;
+    target_desc.height = k_h;
+    target_desc.format = rhi::Format::rgba8_srgb;
+    target_desc.usage = rhi::TextureUsage::render_target;
+    const rhi::TextureHandle target = device->create_texture(target_desc);
+
+    // A street: grey ground between two long white walls (their inner
+    // faces at x = -3.1 and x = 3.3), the sun low from -X. The 4 m wall on
+    // that side shades the ground out to x = 2.2; the 6 m wall across is
+    // lit and bounces the sun back onto the shaded ground. Each ground
+    // voxel gathers that light with cones whose samples, a few steps out,
+    // are in coarser voxels: taking the nearest one alone gave neighbours
+    // whose samples fell in different coarse voxels very different light (a
+    // third more or less from one 0.25 m voxel to the next), which showed
+    // as squares on a shaded road.
+    const DVec3 origin{-40'000.0, 120.0, 70'000.0};
+    std::vector<Instance> instances(3);
+    instances[0].mesh = renderer->builtin(BuiltinMesh::plane);
+    instances[0].position = origin;
+    instances[0].scale = {12.0f, 1.0f, 12.0f};
+    instances[0].material = 0;
+    instances[1].mesh = renderer->builtin(BuiltinMesh::cube);
+    instances[1].position = origin + DVec3{-3.3, 2.0, 0.0};
+    instances[1].scale = {0.4f, 4.0f, 11.0f};
+    instances[1].material = 1;
+    instances[2].mesh = renderer->builtin(BuiltinMesh::cube);
+    instances[2].position = origin + DVec3{3.5, 3.0, 0.0};
+    instances[2].scale = {0.4f, 6.0f, 11.0f};
+    instances[2].material = 1;
+    std::vector<Material> materials(2);
+    materials[0].base_color = {0.8f, 0.8f, 0.8f};
+    materials[0].roughness = 0.9f;
+    materials[1].base_color = {0.9f, 0.9f, 0.9f};
+    materials[1].roughness = 0.9f;
+    FrameInput frame;
+    frame.settings.auto_exposure = false;
+    frame.settings.bloom = false;
+    frame.settings.ambient_occlusion = false; // (the voxels' light alone)
+    frame.settings.contact_shadows = false;
+    frame.view.position = origin + DVec3{0.0, 6.0, 0.0};
+    frame.view.orientation = quat_from_axis_angle({1.0f, 0.0f, 0.0f}, -k_pi * 0.5f);
+    frame.instances = instances;
+    frame.materials = materials;
+    frame.lighting.sun_direction = normalize_or_zero(Vec3{-0.8f, 0.6f, 0.0f});
+    frame.lighting.sun_light = {6.0f, 6.0f, 6.0f};
+    frame.lighting.sky_light = {0.3f, 0.3f, 0.3f};
+    frame.lighting.ground_light = {0.3f, 0.3f, 0.3f};
+    frame.settings.antialiasing = false;
+    frame.settings.voxel_ms_per_frame = 1000.0f;
+    frame.settings.gi = true;
+    frame.settings.gi_bricks_per_frame = 4096;
+    // (Rounds enough for the light to settle: each lights every brick again.)
+    for (int i = 0; i < 16; ++i) {
+        rhi::CommandList* cmd = device->begin_frame(nullptr);
+        GIANT_CHECK(cmd != nullptr);
+        if (cmd != nullptr) {
+            renderer->render(*cmd, target, frame);
+            device->end_frame();
+        }
+    }
+    device->wait_idle();
+    const auto lit = device->read_texture(target);
+    const RenderStats st = renderer->last_stats();
+    GIANT_CHECK(st.gi && st.gi_lit > 0 && st.gi_waiting == 0 && st.voxel_pending == 0);
+    GIANT_CHECK(lit.size() == k_w * k_h * 4);
+    if (lit.size() == k_w * k_h * 4) {
+        // About 0.108 m a pixel on the ground, the centre x = 0: the shaded
+        // ground from x = -2 to x = 1.7, clear of the walls' feet and of
+        // the shadow's edge. Across the street, three pixels (a voxel and a
+        // bit) apart, the light differs by no more than an eighth.
+        const u32 first = k_w / 2 - 18;
+        const u32 last = k_w / 2 + 16;
+        int most = 0;
+        int least_level = 255;
+        int most_level = 0;
+        for (const u32 y : {k_h / 2 - 9, k_h / 2, k_h / 2 + 7}) {
+            std::printf("shaded street, row %u:", y);
+            for (u32 x = first; x <= last; ++x) {
+                const int here = int{lit[(static_cast<usize>(y) * k_w + x) * 4 + 1]};
+                std::printf(" %d", here);
+                least_level = std::min(least_level, here);
+                most_level = std::max(most_level, here);
+                if (x + 3 <= last) {
+                    const int there = int{lit[(static_cast<usize>(y) * k_w + x + 3) * 4 + 1]};
+                    most = std::max(most, std::abs(there - here));
+                }
+            }
+            std::printf("\n");
+        }
+        std::printf("shaded street: levels %d to %d, the largest step over three pixels %d\n", least_level,
+                    most_level, most);
+        GIANT_CHECK(least_level >= 24 && most_level <= 235); // lit by the bounce, and not burnt out
+        GIANT_CHECK(most * 8 <= least_level);
+    }
+    GIANT_CHECK(!device->device_lost());
+    GIANT_CHECK(device->validation_errors() == 0);
+    device->destroy(target);
+}
+
 GIANT_TEST("render: d3d12 a small thing left to the far field shades the ground drawn there; strength 0, not") {
     rhi::DeviceDesc desc;
     desc.backend = rhi::Backend::d3d12;
