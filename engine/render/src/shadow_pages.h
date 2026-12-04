@@ -58,7 +58,7 @@ struct ShadowLevel;
 struct ShadowDesc {
     u32 levels = 12;            // 1 to 16
     float extent = 16.0f;       // level 0's width, metres (level 11: about 33 km)
-    u32 pool_pages = 1024;      // physical pages of 128 x 128 (the default: 64 MiB of depths; at most 8192)
+    u32 pool_pages = 1024;      // physical pages of 128 x 128 (64 MiB of depths; the renderer asks for 2048: RendererDesc::shadow_pages; at most 8192)
     float depth_range = 40000.0f; // metres along the sun, centred on the camera
 };
 

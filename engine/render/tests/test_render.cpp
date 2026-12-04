@@ -745,7 +745,7 @@ GIANT_TEST("render: shadow pages asked for are drawn, a pass per level, and cach
     frame.lighting.sun_direction = {0.3f, 0.9f, 0.2f};
     frame.settings.antialiasing = false;
     RenderStats st = s.draw(frame);
-    GIANT_CHECK(st.shadows && st.shadow_capacity == 1024);
+    GIANT_CHECK(st.shadows && st.shadow_capacity == 2048);
     GIANT_CHECK(st.shadow_pages == 0 && st.shadow_draws == 0);
     ShadowPages& pages = s.renderer->shadow_pages();
     const auto ask = [&](u32 level, const DVec3& world) {

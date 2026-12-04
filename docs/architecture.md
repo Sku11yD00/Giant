@@ -7760,8 +7760,12 @@ the view, so every mesh casts at the detail its shadow texels need.
   read, below). The bits are
   read back two frames later, with the windows they were made in: a slot
   whose page has changed since is dropped. Each page asked for gets room
-  in the pool (1024 pages, a 64 MiB atlas of u32 depths,
-  `RendererDesc::shadow_pages`, at most 8192). When the pool is full the
+  in the pool (2048 pages, a 128 MiB atlas of u32 depths,
+  `RendererDesc::shadow_pages`, at most 8192: room for two views of what
+  is on screen, as a step of the sun needs; measured in the sandbox's
+  town on the owner's 5090, 12-04: about 320 pages in use with a low sun
+  and 700 at noon, and with 1024 every step at noon ran the pool dry,
+  up to 376 pages asked for finding no room). When the pool is full the
   page asked for longest ago makes room, never one asked for this time;
   pages that leave their window are freed.
 - A drawn page is cached until what casts onto it changes. Each frame the
@@ -7788,6 +7792,9 @@ the view, so every mesh casts at the detail its shadow texels need.
   edges: with a running clock and a low sun, whose quarter degree moves
   a 10 m house's shadow by over a metre, squares of shadow blinked in
   open ground and shadows on trees and walls flickered every 3 s.)
+  Only the pages shading asked for in the last 30 frames are kept in the
+  previous view (the rest are freed at the step: nothing on screen uses
+  them, and both views of what is have to fit in the pool).
   The pages used lately are asked for again in the new view at once
   (about the camera's page as before; into free room only), drawn coarse
   levels first. Once none of the pages the new view began with (those
@@ -7893,7 +7900,7 @@ the view, so every mesh casts at the detail its shadow texels need.
   pages again every frame, so pages always wait there; the stats count as
   `behind` only pages never drawn or dirty over 30 frames, which is what
   the gates wait on (four quiet samples in a row). With the default pool
-  (1024 pages) and budget (64 a frame), pages drawn in turn are redrawn
+  (2048 pages) and budget (64 a frame), pages drawn in turn are redrawn
   within 16 frames, so `behind` is in effect pages never drawn, or drawn
   pages starved by a stream of never-drawn ones (the pool thrashing). (The
   N3 gate's street, its banners and lanterns blowing in the storm, always

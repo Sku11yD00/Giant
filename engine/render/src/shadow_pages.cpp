@@ -195,7 +195,7 @@ void ShadowPages::retire_view(const DVec3& camera, bool turned) {
     // together, a fast clock): the previous stays, this one's pages go.
     u32 drawn = 0;
     for (const Page& p : m_pages) {
-        drawn += p.physical != k_no_page && p.drawn ? 1u : 0u;
+        drawn += p.physical != k_no_page && p.drawn && p.used + k_recent_frames >= m_frame ? 1u : 0u;
     }
     // (Not while shading fades to this view: it is whole and partly shown
     // already, and going back to the one before it would show.)
@@ -236,7 +236,10 @@ void ShadowPages::retire_view(const DVec3& camera, bool turned) {
         if (p.physical == k_no_page) {
             continue;
         }
-        if (p.drawn) {
+        // (Only pages shading asked for lately: the rest, which nothing
+        // on screen uses, would hold room the new view needs. Both views
+        // of what is on screen have to fit in the pool at once.)
+        if (p.drawn && p.used + k_recent_frames >= m_frame) {
             m_prev.table[i] = (p.physical & k_page_mask) | k_drawn_bit;
             ++m_prev.held;
             p = Page{}; // (its physical page is the previous view's now)

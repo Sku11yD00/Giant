@@ -427,36 +427,29 @@ GIANT_TEST("shadow pages: a previous view kept over a thinner one still waits fo
     for (u32 word = 0; word < 16; ++word) all.bits[word] = ~0u; // levels 0 and 1 whole
     s.request(all.bits);
     for (int f = 0; f < 10; ++f) s.plan(64);
-    // A while asking for one page only, then a step (the full view kept), the
-    // new view's one page drawn, and a second step: the full view stays...
-    Requests one(s);
-    one.ask(s, 0, camera);
-    for (int f = 0; f < 40; ++f) {
-        s.begin_frame(camera, suns[0]);
-        s.request(one.bits);
-        s.plan(64);
-    }
+    // A step (the full view kept), 64 of the new view's 512 pages drawn,
+    // and a second step: the full view stays...
     s.begin_frame(camera, suns[1]);
     s.plan(64);
     s.begin_frame(camera, suns[2]);
     GIANT_CHECK(s.has_previous());
     // ...for the newest view's first frames, though its pages are drawn.
     for (u64 f = 0; f < ShadowPages::k_previous_min_frames; ++f) {
-        s.plan(64);
+        s.plan(512);
         GIANT_CHECK(s.has_previous());
         s.begin_frame(camera, suns[2]);
     }
-    s.plan(64);
+    s.plan(512);
     GIANT_CHECK(s.has_previous()); // (frame since + 3: its requests just back)
     GIANT_CHECK(s.current_weight() == 1.0f); // (older than a step: it only stands in)
     // Then as long as a fade takes, and it is given back.
     for (u64 f = 0; f < ShadowPages::k_fade_frames; ++f) {
         s.begin_frame(camera, suns[2]);
-        s.plan(64);
+        s.plan(512);
         GIANT_CHECK(s.has_previous() && s.current_weight() == 1.0f);
     }
     s.begin_frame(camera, suns[2]);
-    s.plan(64);
+    s.plan(512);
     GIANT_CHECK(!s.has_previous());
 }
 
@@ -593,6 +586,40 @@ GIANT_TEST("shadow pages: a previous view older than a step only stands in; a ne
         s.begin_frame(far_off, suns[2]);
     }
     GIANT_CHECK(!s.has_previous() && !faded);
+}
+
+GIANT_TEST("shadow pages: a sun step keeps only the pages used lately, so both views fit") {
+    // (Measured in the sandbox's town: every page ever asked for was held
+    // as the previous view, the new view found no room, and pages asked
+    // for went missing at every step of the sun.)
+    ShadowPages s; // 1024 pages
+    const DVec3 camera{0.0, 0.0, 0.0};
+    const Vec3 sun = normalize_or_zero(Vec3{0.3f, 0.5f, 0.1f});
+    s.begin_frame(camera, sun);
+    Requests all(s);
+    for (u32 word = 0; word < 24; ++word) all.bits[word] = ~0u; // levels 0 to 2 whole: 768 pages
+    s.request(all.bits);
+    for (int f = 0; f < 14; ++f) s.plan(64);
+    GIANT_CHECK(s.stats().resident == 768 && s.stats().waiting == 0);
+    // The view turns away: for a while only level 2 is asked for (256 pages).
+    Requests some(s);
+    for (u32 word = 16; word < 24; ++word) some.bits[word] = ~0u;
+    for (u64 f = 0; f < 40; ++f) {
+        s.begin_frame(camera, sun);
+        s.request(some.bits);
+        s.plan(64);
+    }
+    GIANT_CHECK(s.stats().resident == 768); // (cached: nothing needed their room)
+    // A step: the previous view holds the 256 in use, the new view the same 256, the rest are free.
+    const Vec3 moved = normalize_or_zero(Vec3{0.305f, 0.5f, 0.1f});
+    s.begin_frame(camera, moved);
+    GIANT_CHECK(s.has_previous() && s.stats().resident == 512 && s.stats().missing == 0);
+    GIANT_CHECK(has(s.previous_entry_at(2, camera), ShadowPages::k_drawn_bit));
+    GIANT_CHECK(s.previous_entry_at(0, camera) == ShadowPages::k_no_page);
+    GIANT_CHECK(s.entry_at(2, camera) != ShadowPages::k_no_page);
+    s.request(some.bits);
+    GIANT_CHECK(s.stats().missing == 0);
+    GIANT_CHECK(has(s.previous_entry_at(2, camera), ShadowPages::k_drawn_bit)); // (none given up for room)
 }
 
 GIANT_TEST("shadow pages: a step during a fade never goes back to the view before") {

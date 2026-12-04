@@ -1326,8 +1326,12 @@ struct RendererDesc {
     voxel::ClipmapDesc voxel_clipmap{};
     u32 voxel_bricks = 32768;
     // Sun shadow pages of 128 x 128 depths (64 KiB each; the default is
-    // 64 MiB), made on the first frame with shadows.
-    u32 shadow_pages = 1024;
+    // 128 MiB), made on the first frame with shadows. Room for two views
+    // of what is on screen: when the sun steps, the pages in use are held
+    // as the previous view while as many are drawn for the new one (a
+    // town at noon uses about 700; with 1024 each step of a running clock
+    // ran the pool dry and coarse pages showed for a moment).
+    u32 shadow_pages = 2048;
     // Local lights' shadow tiles of 256 x 256 depths (256 KiB each; the
     // default is 48 MiB): a spot light takes one, a point light six; one
     // far from the camera (6 of its ranges) a quarter of that. Made on the
