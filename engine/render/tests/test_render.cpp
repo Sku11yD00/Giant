@@ -1536,8 +1536,9 @@ GIANT_TEST("render: d3d12 shadows move with the sun between the sun's steps, eac
             const int plate = edge(leant, plate_row), block = edge(leant, block_row);
             std::printf("sun between steps: %.2f degrees lower: the plate's edge at %d, the block's at %d; by the low block %d and %d\n",
                         degrees, plate, block, at(leant, low_shade, low_row), at(leant, low_open, low_row));
-            GIANT_CHECK((plate - plate0) * towards >= 11 && (plate - plate0) * towards <= 18);
-            // (Its own 2 pixels, not the plate's 14. Outwards, beside the plate's edge, it may wait for the step.)
+            // (7.9 m along the light at 0.24 degrees: 3.3 cm, 9 pixels and the edge's rounding; 10 and 12 on the software adapter.)
+            GIANT_CHECK((plate - plate0) * towards >= 8 && (plate - plate0) * towards <= 18);
+            // (Its own 2 pixels, not the plate's 10. Outwards, beside the plate's edge, it may wait for the step.)
             GIANT_CHECK((block - block0) * towards >= (turn == 0 ? 0 : 1) && (block - block0) * towards <= 4);
             // Clean edges still: dark on the left, lit on the right.
             if (plate > 6 && plate + 6 < int(k_w)) {
@@ -6882,6 +6883,16 @@ GIANT_TEST("render: the sun's cover pages are there and drawn from the first fra
     GIANT_CHECK(st.shadow_draws == 3); // a pass for each of the three levels
     st = s.draw(frame);
     GIANT_CHECK(st.shadow_pages == 27 && st.shadow_drawn == 0 && st.shadow_draws == 0);
+    GIANT_CHECK(!st.shadow_previous && st.shadow_current_weight == 1.0f);
+    // A sun step: the view before it is held, shown first, while the new one's pages are drawn.
+    frame.lighting.sun_direction = {0.3f, 0.9f, 0.22f};
+    st = s.draw(frame);
+    GIANT_CHECK(st.shadow_previous && st.shadow_current_weight < 1.0f && st.shadow_drawn == 27);
+    for (u32 i = 0; i < 20; ++i) {
+        st = s.draw(frame);
+    }
+    GIANT_CHECK(!st.shadow_previous && st.shadow_current_weight == 1.0f && st.shadow_pages == 27);
+    frame.lighting.sun_direction = {0.3f, 0.9f, 0.2f};
     // Without: none (the null device's shading asks for nothing).
     NullScene bare(false);
     if (bare.renderer == nullptr) return;

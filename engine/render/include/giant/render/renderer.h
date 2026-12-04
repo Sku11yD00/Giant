@@ -1224,6 +1224,10 @@ struct RenderStats {
     u32 shadow_capacity = 0;  // the pool, pages
     u32 shadow_drawn = 0;     // pages drawn this frame
     u32 shadow_swayed = 0;    // of them, drawn again for what sways on them (RenderSettings::wind_shadow_pages_per_frame)
+    // A sun step under way: the view before it is still held (shown first until the new one is
+    // whole, then faded from), and how much of the new one shows (1 with no step under way).
+    bool shadow_previous = false;
+    float shadow_current_weight = 1.0f;
     // Big skinned casters (giants) whose shadows were tracked joint by joint this frame, and
     // the joints of them that moved enough to dirty the finest pages under them.
     u32 shadow_skin_tracked = 0;
