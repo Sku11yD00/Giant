@@ -15,7 +15,9 @@
 // what casts onto it changes: a caster added, moved, changed or removed
 // dirties the pages under where it was and where it is. A new sun
 // direction (in steps of a quarter of a degree, as a clock moves it) or
-// depth anchor starts a new view: the pages drawn so far are kept as the
+// depth anchor starts a new view: the pages drawn so far that were asked
+// for lately (k_recent_frames; the rest are freed, so both views of what
+// is on screen fit in the pool) are kept as the
 // previous view (read-only, sampled with its own axes, windows and
 // depths) and shown whole while the new view is drawn behind it (the new
 // view's pages only where it has none), then shading fades from it to the
@@ -58,7 +60,7 @@ struct ShadowLevel;
 struct ShadowDesc {
     u32 levels = 12;            // 1 to 16
     float extent = 16.0f;       // level 0's width, metres (level 11: about 33 km)
-    u32 pool_pages = 1024;      // physical pages of 128 x 128 (the default: 64 MiB of depths; at most 8192)
+    u32 pool_pages = 1024;      // physical pages of 128 x 128 (64 MiB of depths; the renderer asks for 2048: RendererDesc::shadow_pages; at most 8192)
     float depth_range = 40000.0f; // metres along the sun, centred on the camera
 };
 

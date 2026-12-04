@@ -719,7 +719,7 @@ def shadow_gate(tool, call, check):
     settings = tool("get_render_settings")
     check(settings["shadows"] is True and settings["shadow_pages_per_frame"] == 64, "shadows are on by default")
     last = settle()
-    check(last["shadows"]["on"] and last["shadows"]["capacity"] == 1024,
+    check(last["shadows"]["on"] and last["shadows"]["capacity"] == 2048,
           f"the shadow page pool is there, got {last['shadows']}")
     if real:
         check(last["shadows"]["pages"] > 0 and last["shadows"]["missing"] == 0,
