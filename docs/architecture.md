@@ -7820,9 +7820,28 @@ the view, so every mesh casts at the detail its shadow texels need.
   and the pool is dry, or after 600 frames. A new view that drew less
   than the previous one holds (two steps close together, a fast clock)
   leaves that one in place.
-  Shadows follow the
-  stepped sun, so they may lag the lighting's sun by up to a quarter of a
-  degree (a 100 m tower's shadow by about 0.4 m).
+  The pages are drawn for the stepped sun, but shading looks them up for
+  the real one (`shadow_lean`, shadow_pages.slang): a point is looked up
+  where the real sun's ray from it crosses what casts on it, h metres
+  along the light (the mean of what four texels about it hold on the level
+  above the soft edges' search, half a metre a texel; that page is asked
+  for), so h times the real sun's lean across the view's axes to the side.
+  The shadows move with the sun all the time and a new step's view shows
+  what the one before did. (Looked up as drawn, every edge stood still
+  for a step and then jumped a pixel or two at once, every 3 s under the
+  sandbox's clock: the owner still saw shadows flicker on 12-04 with the
+  views handed over whole.) The previous view leans from its own axes,
+  so it too shows the real sun's shadows while it stands in and fades.
+  Limits: casters at several heights near a point take their mean (a
+  centimetre or two off); a caster over about 50 m up leans further than
+  the lookup sees (a quarter of a metre), and the rest of its step still
+  jumps, in an edge the sun's width has made soft; a lean over
+  `k_shadow_lean_most` (0.57 degrees: the time of day set, an old view)
+  is not followed; the air's shadows (`sun_in_air`), skin's thickness
+  and what looks up no level finer than the lean's follow the stepped
+  sun (a 100 m tower's shadow lags by up to 0.4 m there). Cost: a table
+  read for each of the views, and 4 taps a view while the sun is off
+  its step.
 - Soft edges by distance (contact hardening, shadows part 1;
   `RenderSettings::shadow_softness`, 1 by default: the real sun, 0: hard
   as before, up to 4; MCP `set_render_settings`). A shadow's edge is as

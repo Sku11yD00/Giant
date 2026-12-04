@@ -1404,6 +1404,139 @@ GIANT_TEST("render: d3d12 a shadow's edge is soft far from what casts it and sha
     device->destroy(target);
 }
 
+GIANT_TEST("render: d3d12 a shadow moves with the sun between the sun's steps, and does not jump at a step") {
+    rhi::DeviceDesc desc;
+    desc.backend = rhi::Backend::d3d12;
+    desc.software_adapter = true;
+    desc.debug_layer = true;
+    auto device = rhi::create_device(desc);
+    if (device == nullptr) {
+        return; // not on Windows
+    }
+    auto renderer = Renderer::create(*device);
+    GIANT_CHECK(renderer != nullptr);
+    if (renderer == nullptr) {
+        return;
+    }
+    constexpr u32 k_w = 96, k_h = 64;
+    rhi::TextureDesc target_desc;
+    target_desc.width = k_w;
+    target_desc.height = k_h;
+    target_desc.format = rhi::Format::rgba8_srgb;
+    target_desc.usage = rhi::TextureUsage::render_target;
+    const rhi::TextureHandle target = device->create_texture(target_desc);
+
+    // Ground; the camera 1 m up looking straight down (screen right is +X;
+    // about 1.8 cm of ground a pixel). A plate 30 m up whose shadow's edge
+    // runs along x = -0.3 m with the sun to the +X side (as the soft edges'
+    // test above), hard edges. The sun sinking towards +X by a fifth of a
+    // degree (under a step of a quarter) moves that edge 16 cm towards -X
+    // (30 m times the tangent's change: 9 pixels), though no page is drawn
+    // again; by three tenths in all (a step: the pages are drawn again)
+    // 25 cm (14 pixels), without the edge going back on the way.
+    const DVec3 origin{-40'000.0, 120.0, 70'000.0};
+    std::vector<Instance> instances(2);
+    instances[0].mesh = renderer->builtin(BuiltinMesh::plane);
+    instances[0].position = origin;
+    instances[0].scale = {40.0f, 1.0f, 40.0f};
+    instances[1].mesh = renderer->builtin(BuiltinMesh::cube);
+    instances[1].position = origin + DVec3{18.125, 30.0, 0.0};
+    instances[1].scale = {8.0f, 0.2f, 8.0f};
+    std::vector<Material> materials(1);
+    materials[0].base_color = {0.7f, 0.7f, 0.7f};
+    materials[0].roughness = 0.9f;
+    FrameInput frame;
+    frame.settings.auto_exposure = false;
+    frame.settings.bloom = false;
+    frame.settings.antialiasing = false;
+    frame.settings.gi = false;
+    frame.settings.ambient_occlusion = false; // (the sun's shadow alone)
+    frame.settings.contact_shadows = false;
+    frame.settings.shadow_softness = 0.0f;
+    frame.view.position = origin + DVec3{0.0, 1.0, 0.0};
+    frame.view.orientation = quat_from_axis_angle({1.0f, 0.0f, 0.0f}, -k_pi * 0.5f);
+    frame.instances = instances;
+    frame.materials = materials;
+    frame.lighting.sun_light = {3.0f, 3.0f, 3.0f};
+    frame.lighting.sky_light = {0.1f, 0.1f, 0.1f};
+    frame.lighting.ground_light = {0.1f, 0.1f, 0.1f};
+    const double from_up = std::atan2(0.6, 0.8);
+    const auto sun_at = [&](double degrees) {
+        const double a = from_up + degrees * 3.14159265358979323846 / 180.0;
+        frame.lighting.sun_direction = Vec3{static_cast<float>(std::sin(a)), static_cast<float>(std::cos(a)), 0.0f};
+    };
+    u32 drawn = 0; // pages drawn over the frames of a draw
+    const auto draw = [&](int frames) {
+        drawn = 0;
+        for (int i = 0; i < frames; ++i) {
+            rhi::CommandList* cmd = device->begin_frame(nullptr);
+            GIANT_CHECK(cmd != nullptr);
+            if (cmd != nullptr) {
+                renderer->render(*cmd, target, frame);
+                device->end_frame();
+            }
+            drawn += renderer->last_stats().shadow_drawn;
+        }
+        device->wait_idle();
+        return device->read_texture(target);
+    };
+    const u32 row = k_h / 2;
+    const auto at = [](const std::vector<u8>& p, u32 x, u32 y) { return int{p[(static_cast<usize>(y) * k_w + x) * 4]}; };
+    // The first pixel of the row past the shadow's edge (k_w: none).
+    int dark = 0, lit = 0;
+    const auto edge = [&](const std::vector<u8>& p) {
+        u32 x = 0;
+        while (x < k_w && at(p, x, row) <= (dark + lit) / 2) ++x;
+        return int(x);
+    };
+    sun_at(0.0);
+    const auto still = draw(40);
+    GIANT_CHECK(renderer->last_stats().shadows && renderer->last_stats().shadow_waiting == 0);
+    GIANT_CHECK(still.size() == k_w * k_h * 4);
+    if (still.size() == k_w * k_h * 4) {
+        dark = at(still, 2, row);
+        lit = at(still, k_w - 3, row);
+        GIANT_CHECK(dark < lit / 2);
+        const int e0 = edge(still);
+        GIANT_CHECK(e0 > 24 && e0 < 40); // (x = -0.3 m: 17 pixels left of the middle)
+        draw(4);
+        GIANT_CHECK(drawn == 0); // (all drawn: what follows moves no page)
+        sun_at(0.2);
+        const auto leant = draw(2);
+        GIANT_CHECK(drawn == 0); // (under a step: no page is drawn again)
+        const int e1 = leant.size() == still.size() ? edge(leant) : -1;
+        std::printf("sun between steps: the edge at pixel %d, a fifth of a degree on at %d\n", e0, e1);
+        GIANT_CHECK(e0 - e1 >= 6 && e0 - e1 <= 12);
+        // Still a clean edge: dark on its left, lit on its right.
+        if (leant.size() == still.size() && e1 > 4 && e1 + 4 < int(k_w)) {
+            GIANT_CHECK(std::abs(at(leant, u32(e1 - 3), row) - dark) <= 6 && std::abs(at(leant, u32(e1 + 3), row) - lit) <= 6);
+        }
+        // Over the step: every frame's edge lies between where it was and where it ends.
+        sun_at(0.3);
+        int least = e1, most = e1;
+        u32 redrawn = 0;
+        for (int i = 0; i < 40; ++i) {
+            const auto one = draw(1);
+            redrawn += drawn;
+            if (one.size() == still.size()) {
+                const int e = edge(one);
+                least = std::min(least, e);
+                most = std::max(most, e);
+            }
+        }
+        const auto ended = draw(1);
+        const int e2 = ended.size() == still.size() ? edge(ended) : -1;
+        std::printf("sun between steps: after the step at %d (between %d and %d on the way), %u pages drawn\n", e2, least,
+                    most, redrawn);
+        GIANT_CHECK(redrawn > 0); // (a step: the pages were drawn again)
+        GIANT_CHECK(e0 - e2 >= 11 && e0 - e2 <= 17);
+        GIANT_CHECK(most <= e1 + 1 && least >= e2 - 1);
+    }
+    GIANT_CHECK(!device->device_lost());
+    GIANT_CHECK(device->validation_errors() == 0);
+    device->destroy(target);
+}
+
 GIANT_TEST("render: d3d12 sways what the wind moves, as the CPU works it out, near the camera only") {
     rhi::DeviceDesc desc;
     desc.backend = rhi::Backend::d3d12;
