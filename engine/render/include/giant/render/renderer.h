@@ -1268,6 +1268,10 @@ struct RenderStats {
     u32 shadow_waiting = 0;   // pages asked for or changed, not drawn yet
     u32 shadow_behind = 0;    // of them, never drawn or changed over 30 frames ago (ShadowStats::behind)
     u32 shadow_missing = 0;   // pages asked for that found no room
+    u32 diag_cull_overflow = 0; // DIAGNOSTIC ONLY: levels whose sun page cull overflowed (bits), last read
+    u32 diag_cull_most = 0;     // DIAGNOSTIC ONLY: most clusters one level's cull kept
+    u32 diag_cull_levels = 0;   // DIAGNOSTIC ONLY: levels culled in that frame (bits)
+    u32 diag_cull_overflow_frames = 0; // DIAGNOSTIC ONLY: frames read back with an overflow, total
     u32 shadow_draws = 0;     // raster passes for them (one per level with pages to draw, two with cut-out materials)
     // Global illumination (this frame, on the CPU).
     bool gi = false;      // on this frame
@@ -2138,6 +2142,11 @@ private:
     u64 m_shadow_readback_frame[3] = {~u64{0}, ~u64{0}, ~u64{0}};
     std::unique_ptr<ShadowWindows[]> m_shadow_readback_windows; // the windows each slot's requests were made in
     u64 m_shadow_requests_taken = ~u64{0};
+    // DIAGNOSTIC ONLY (never merged): the sun page culls' counters.
+    u64 m_diag_cull_frame[3] = {~u64{0}, ~u64{0}, ~u64{0}};
+    u32 m_diag_cull_mask[3] = {0, 0, 0};
+    u64 m_diag_cull_taken = ~u64{0};
+    u32 m_diag_cull_overflow = 0, m_diag_cull_most = 0, m_diag_cull_levels = 0, m_diag_cull_overflow_frames = 0;
     bool m_shadows_on = false; // this frame
     bool m_shadows_were_on = false;
     bool m_shadow_buffers_logged = false;

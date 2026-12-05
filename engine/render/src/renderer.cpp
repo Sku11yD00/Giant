@@ -3337,6 +3337,34 @@ void Renderer::draw_shadows(rhi::CommandList& cmd, FrameData& data, const FrameI
     const double range = m_shadows->desc().depth_range;
     const DVec3 camera_light = m_shadows->to_light(frame.view.position);
     const double depth_offset = m_shadows->depth_offset(frame.view.position);
+    // DIAGNOSTIC ONLY: read back the sun pages' cull counters of a finished frame.
+    {
+        const u64 now = m_device.frames_completed();
+        for (u32 i = 0; i < 3; ++i) {
+            const u64 tag = m_diag_cull_frame[i];
+            if (tag != ~u64{0} && tag + rhi::Device::k_frames_in_flight <= now && tag != m_diag_cull_taken &&
+                m_shadow_cull.readback[i].valid()) {
+                const u8* bytes = m_device.mapped(m_shadow_cull.readback[i]);
+                if (bytes != nullptr) {
+                    u32 words[24];
+                    std::memcpy(words, bytes, sizeof(words));
+                    u32 over = 0, most = 0;
+                    for (u32 l = 0; l < 12; ++l) {
+                        if ((m_diag_cull_mask[i] & (1u << l)) == 0u) continue;
+                        most = std::max(most, words[l * 2]);
+                        if ((words[l * 2 + 1] & 3u) != 0u) over |= 1u << l;
+                    }
+                    m_diag_cull_overflow = over;
+                    m_diag_cull_most = most;
+                    m_diag_cull_levels = m_diag_cull_mask[i];
+                    if (over != 0u) ++m_diag_cull_overflow_frames;
+                    m_diag_cull_taken = tag;
+                }
+            }
+        }
+    }
+    const u32 diag_slot = static_cast<u32>(m_device.frames_completed() % 3);
+    u32 diag_mask = 0;
     for (u32 level = 0; level < m_shadows->levels() && data.instance_count > 0; ++level) {
         i32 x0 = std::numeric_limits<i32>::max(), y0 = x0;
         i32 x1 = std::numeric_limits<i32>::min(), y1 = x1;
@@ -3419,6 +3447,13 @@ void Renderer::draw_shadows(rhi::CommandList& cmd, FrameData& data, const FrameI
         CullBuffers& c = m_shadow_cull;
         const gpu::CullPush push = cull_push(c, data, frame_k, false);
         cull_first_pass(cmd, c, data, push);
+        // DIAGNOSTIC ONLY: this level's cull counters (visible, overflow), read back later.
+        if (c.readback[diag_slot].valid() && level < 12) {
+            cmd.barrier(c.counters, rhi::ResourceState::copy_source);
+            cmd.copy_buffer(c.readback[diag_slot], u64{level} * 8, c.counters, u64{gpu::k_slot_visible} * 4, 4);
+            cmd.copy_buffer(c.readback[diag_slot], u64{level} * 8 + 4, c.counters, u64{gpu::k_slot_overflow} * 4, 4);
+            diag_mask |= 1u << level;
+        }
         cmd.barrier(c.args, rhi::ResourceState::indirect_argument);
         cmd.barrier(c.counters, rhi::ResourceState::shader_read);
         cmd.barrier(c.visible, rhi::ResourceState::shader_read);
@@ -3471,6 +3506,8 @@ void Renderer::draw_shadows(rhi::CommandList& cmd, FrameData& data, const FrameI
         cmd.end_render_pass();
     }
     cmd.barrier(m_shadow_atlas, rhi::ResourceState::shader_read);
+    m_diag_cull_mask[diag_slot] = diag_mask; // DIAGNOSTIC ONLY
+    m_diag_cull_frame[diag_slot] = diag_mask != 0u ? m_device.frames_completed() : ~u64{0};
     cmd.end_timing();
 }
 
@@ -6252,6 +6289,10 @@ void Renderer::copy_streaming_stats() {
     m_stats.shadow_swayed = m_shadows_on ? sh.swayed : 0u;
     m_stats.shadow_previous = m_shadows_on && m_shadows->has_previous();
     m_stats.shadow_current_weight = m_shadows_on ? m_shadows->current_weight() : 1.0f;
+    m_stats.diag_cull_overflow = m_diag_cull_overflow; // DIAGNOSTIC ONLY
+    m_stats.diag_cull_most = m_diag_cull_most;
+    m_stats.diag_cull_levels = m_diag_cull_levels;
+    m_stats.diag_cull_overflow_frames = m_diag_cull_overflow_frames;
     m_stats.shadow_skin_tracked = m_shadows_on ? m_skin_tracked : 0u;
     m_stats.shadow_skin_moved = m_shadows_on ? m_skin_moved : 0u;
     m_stats.shadow_soft_reach = m_shadows_on ? m_soft_reach : 0.0f;
