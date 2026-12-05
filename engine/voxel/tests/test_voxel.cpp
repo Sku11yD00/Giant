@@ -555,6 +555,31 @@ GIANT_TEST("voxel: a block of small things fills voxels by its cover, as stand-i
                 b.add_block({0.0f, 0.0f, 0.0f}, {4.0f, nan, 4.0f}, green, 1.0f) == 0 &&
                 b.add_block({0.0f, 0.0f, 0.0f}, {4.0f, 4.0f, 4.0f}, green, nan) == 0 && b.empty());
     GIANT_CHECK(b.add_block({-6.0f, -6.0f, 12.0f}, {2.0f, 2.0f, 40.0f}, green, 1.0f) == 2 && b.build().count() == 2);
+    // A low wood in coarse voxels: rounded to the nearest voxel, not out. 20 m of trees on ground
+    // 2 m below a 64 m voxel's top: no voxel (not two 64 m cubes standing over the ground).
+    b.reset(64.0f, 7);
+    GIANT_CHECK(b.add_block({0.0f, 62.0f, 0.0f}, {64.0f, 82.0f, 64.0f}, green, 1.0f) == 2);
+    GIANT_CHECK(b.build().count() == 0);
+    // Over half a voxel high, wherever the ground lies: the voxel its middle is in (no stripes of
+    // none on a hillside). 40 m from 50 m: the middle, 70 m, in the second voxel.
+    b.reset(64.0f, 7);
+    b.add_block({0.0f, 50.0f, 0.0f}, {64.0f, 90.0f, 64.0f}, green, 1.0f);
+    brick = b.build();
+    GIANT_CHECK(brick.count() == 1 && brick.occupied(voxel_index(0, 1, 0)));
+    // Filling over half of one: that one only.
+    b.reset(64.0f, 7);
+    b.add_block({0.0f, 62.0f, 0.0f}, {64.0f, 100.0f, 64.0f}, green, 1.0f);
+    brick = b.build();
+    GIANT_CHECK(brick.count() == 1 && brick.occupied(voxel_index(0, 1, 0)));
+    // In 8 m voxels the same wood (2 m to 22 m) is 0 m to 24 m; from 2 m to 11 m, 0 m to 8 m.
+    b.reset(8.0f, 7);
+    b.add_block({0.0f, 2.0f, 0.0f}, {8.0f, 22.0f, 8.0f}, green, 1.0f);
+    brick = b.build();
+    GIANT_CHECK(brick.count() == 3 && brick.occupied(voxel_index(0, 2, 0)));
+    b.reset(8.0f, 7);
+    b.add_block({0.0f, 2.0f, 0.0f}, {8.0f, 11.0f, 8.0f}, green, 1.0f);
+    brick = b.build();
+    GIANT_CHECK(brick.count() == 1 && brick.occupied(voxel_index(0, 0, 0)));
     // Small blocks in one coarse voxel add up: four quarter-plan blocks, wholly covered, fill it.
     b.reset(16.0f, 7);
     for (int k = 0; k < 4; ++k) {
