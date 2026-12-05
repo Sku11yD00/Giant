@@ -410,6 +410,7 @@ struct DeviceCounts {
     u64 allocations = 0;
     u64 released = 0;
     u64 heaps = 0; // d3d12: shared heaps for small buffers made (0: none, all committed)
+    u64 frame_waits = 0; // d3d12: frames whose GPU work waited for the frame before (all but the first)
 };
 
 // GPU time of one CommandList::begin_timing scope.

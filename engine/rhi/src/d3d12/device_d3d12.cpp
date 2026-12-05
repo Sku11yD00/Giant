@@ -2375,6 +2375,17 @@ void D3D12Device::end_frame() {
         }
     }
     m_recording = false;
+    // The GPU starts this frame's work only once the frame before it is
+    // done. Submissions on one queue start in order but may overlap: the
+    // next frame's shadow pass cleared and redrew pages while the last
+    // frame's shading still read them (sun shadows blinking for a frame,
+    // on about half the launches). A wait on the queue, not the CPU: the
+    // CPU still records ahead, and the GPU loses only the drain between
+    // frames.
+    const u64 previous = m_frame_slots[(m_frame_index + 1) % k_frames].fence;
+    if (previous != 0 && !m_lost && check_gpu(m_queue->Wait(m_fence.Get(), previous), "Wait(the frame before)")) {
+        ++m_counts.frame_waits;
+    }
     ++m_frame_index;
     // The frame's uploads first, in a submission of their own: the buffers
     // they copied into decay back to COMMON when it ends, before the frame's
