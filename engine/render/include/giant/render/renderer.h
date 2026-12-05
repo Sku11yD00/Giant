@@ -2173,6 +2173,7 @@ private:
     u32 m_diag_stomp_d = 0, m_diag_stomp_checked = 0, m_diag_stomped = 0, m_diag_stomp_words = 0, m_diag_stomp_first = 0;
     u32 m_diag_stomp_was = 0, m_diag_stomp_now = 0, m_diag_stomp_desc = 0;
     u32 m_diag_hdr_magic = 0, m_diag_hdr_frame = 0, m_diag_hdr_desc = 0, m_diag_hdr_expect = 0;
+    u32 m_diag_hdr_odd = 0;
     u64 m_diag_table_size[4] = {};
     u32 m_diag_worst_ps = 0, m_diag_worst_rej = 0, m_diag_worst_slot0 = 0, m_diag_worst_zero = 0, m_diag_l8_ps = 0, m_diag_l8_slot0 = 0, m_diag_l8_rej = 0;
     u32 m_diag_lost = 0, m_diag_lost_level = 0, m_diag_gained = 0, m_diag_lost_max = 0, m_diag_lost_frames = 0, m_diag_compared_frames = 0;

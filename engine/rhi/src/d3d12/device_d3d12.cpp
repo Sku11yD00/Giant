@@ -500,6 +500,7 @@ public:
     std::vector<u8> read_buffer(BufferHandle buffer) override;
     void wait_idle() override;
     u64 frames_completed() const override { return m_frames; }
+    u64 diag_frame_index() const override { return m_frame_index; } // DIAGNOSTIC ONLY
     bool device_lost() const override { return m_lost; }
     u32 validation_errors() const override;
     bool validation_enabled() const override { return m_info_queue != nullptr; }
@@ -2340,8 +2341,21 @@ CommandList* D3D12Device::begin_frame(SwapChain* swap_chain) {
     Frame& frame = m_frame_slots[m_frame_index % k_frames];
     // This slot's allocator and transient memory may still be in use.
     const auto wait_start = std::chrono::steady_clock::now();
+    const u64 diag_before = m_fence->GetCompletedValue(); // DIAGNOSTIC ONLY
     wait_for(frame.fence);
     const auto waited = std::chrono::steady_clock::now();
+    {
+        // DIAGNOSTIC ONLY: the slot's fence, after the wait (frames 1000-1009, and any not reached).
+        const u64 done = m_fence->GetCompletedValue();
+        if ((m_frame_index >= 1000 && m_frame_index < 1010) || done < frame.fence) {
+            (done < frame.fence ? log_error : log_info)(
+                "rhi", "DIAG begin_frame " + std::to_string(m_frame_index) + " slot " +
+                           std::to_string(m_frame_index % k_frames) + " fence " + std::to_string(frame.fence) +
+                           " completed before " + std::to_string(diag_before) + " after " + std::to_string(done) +
+                           " next " + std::to_string(m_next_fence_value) + " other slot fence " +
+                           std::to_string(m_frame_slots[(m_frame_index + 1) % k_frames].fence));
+        }
+    }
     m_wait_ms = std::chrono::duration<float, std::milli>(waited - wait_start).count();
     if (m_lost) {
         return nullptr;

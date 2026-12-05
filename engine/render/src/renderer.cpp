@@ -3554,6 +3554,7 @@ void Renderer::draw_shadows(rhi::CommandList& cmd, FrameData& data, const FrameI
     }
     const u32 diag_slot = static_cast<u32>(m_device.frames_completed() % 3);
     u32 diag_mask = 0;
+    bool diag_hdr_checked = false; // DIAGNOSTIC ONLY
     for (u32 level = 0; level < m_shadows->levels() && data.instance_count > 0; ++level) {
         i32 x0 = std::numeric_limits<i32>::max(), y0 = x0;
         i32 x1 = std::numeric_limits<i32>::min(), y1 = x1;
@@ -3675,9 +3676,23 @@ void Renderer::draw_shadows(rhi::CommandList& cmd, FrameData& data, const FrameI
         r.diag_frame = m_diag_frame_counter;  // DIAGNOSTIC ONLY
         r.diag_tag_offset = m_diag_tag_offset; // DIAGNOSTIC ONLY
         r.diag_cpu_desc = data.shadow_table.descriptor; // DIAGNOSTIC ONLY
-        r.diag_hdr_expect = 0xEEEEEEEEu;                   // DIAGNOSTIC ONLY: the chunk header's frame
-        if (data.shadow_table.data != nullptr && data.shadow_table.offset >= 256u) {
-            std::memcpy(&r.diag_hdr_expect, data.shadow_table.data - data.shadow_table.offset + 4, 4);
+        r.diag_hdr_expect = static_cast<u32>(m_device.diag_frame_index()); // DIAGNOSTIC ONLY: the device's frame
+        if (!diag_hdr_checked && data.shadow_table.data != nullptr && data.shadow_table.offset >= 256u &&
+            frame.settings.shadow_debug != 13u) {
+            // DIAGNOSTIC ONLY: the header of the table's chunk, as the CPU sees it now.
+            u32 hdr[4];
+            std::memcpy(hdr, data.shadow_table.data - data.shadow_table.offset, sizeof(hdr));
+            diag_hdr_checked = true;
+            const u32 now = static_cast<u32>(m_device.diag_frame_index());
+            const bool odd = hdr[0] != 0xD1A9D1A9u || hdr[1] != now || hdr[2] != data.shadow_table.descriptor;
+            if (odd || (now >= 1000u && now < 1010u)) {
+                if (odd) ++m_diag_hdr_odd;
+                (odd ? log_error : log_info)(
+                    "render", "DIAG shadow table frame " + std::to_string(now) + " desc " +
+                                  std::to_string(data.shadow_table.descriptor) + " offset " +
+                                  std::to_string(data.shadow_table.offset) + " header " + std::to_string(hdr[0]) + " " +
+                                  std::to_string(hdr[1]) + " " + std::to_string(hdr[2]) + " " + std::to_string(hdr[3]));
+            }
         }
         r.shadow_page_x = wx;
         r.shadow_page_y = wy;
