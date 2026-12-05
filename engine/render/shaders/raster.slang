@@ -55,14 +55,15 @@ uint material_at(Instance inst) {
 
 // Whether this pass draws an instance's clusters (push.kinds).
 bool drawn_kind(Instance inst) {
-    if (push.kinds == 0u) {
+    const uint kinds_low = push.kinds & 0xFFu; // DIAGNOSTIC: level + 1 and the counters' page above
+    if (kinds_low == 0u) {
         return true;
     }
     const uint flags = read_buffer(push.materials).Load(material_at(inst) + 48);
     const uint kind = (flags & k_material_glass) != 0u
                           ? 4u
                           : ((flags & k_material_two_sided) != 0u ? 1u : 0u) + ((flags & k_material_cut_out) != 0u ? 2u : 0u);
-    return ((push.kinds >> kind) & 1u) != 0u;
+    return ((kinds_low >> kind) & 1u) != 0u;
 }
 
 // A cut-out material's base colour (read descriptor) and alpha cutoff.
@@ -410,6 +411,23 @@ void shadow_texel(float4 position) {
     const int2 page = int2(push.shadow_page_x, push.shadow_page_y) + int2(texel / k_shadow_page_texels);
     const uint slot = uint(shadow_wrap(page.x) + 16 * shadow_wrap(page.y));
     const uint entry = read_buffer(push.shadow_table).Load(push.shadow_table_offset + slot * 4);
+    // DIAGNOSTIC ONLY: per level, pixels shaded, rejected by the table, on slot 0, at depth 0 or below.
+    {
+        const uint level1 = (push.kinds >> 8) & 0xFu;
+        const bool rejected = entry == k_shadow_no_page || (entry & k_shadow_draw_bit) == 0u;
+        const uint n_all = WaveActiveCountBits(true);
+        const uint n_rej = WaveActiveCountBits(rejected);
+        const uint n_slot0 = WaveActiveCountBits(slot == 0u && !rejected);
+        const uint n_zero = WaveActiveCountBits(position.z <= 0.0);
+        if (level1 != 0u && WaveIsFirstLane()) {
+            const uint at = ((push.kinds >> 12) * (k_shadow_page_texels * k_shadow_page_texels) + (level1 - 1u) * 4u) * 4u;
+            uint ignored;
+            write_buffer(push.shadow_atlas).InterlockedAdd(at, n_all, ignored);
+            write_buffer(push.shadow_atlas).InterlockedAdd(at + 4u, n_rej, ignored);
+            write_buffer(push.shadow_atlas).InterlockedAdd(at + 8u, n_slot0, ignored);
+            write_buffer(push.shadow_atlas).InterlockedAdd(at + 12u, n_zero, ignored);
+        }
+    }
     if (entry == k_shadow_no_page || (entry & k_shadow_draw_bit) == 0u) {
         return;
     }
