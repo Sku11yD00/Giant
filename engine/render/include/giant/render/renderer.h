@@ -800,7 +800,7 @@ struct RenderSettings {
     // the real sun between the steps the pages are drawn for: shadow_lean.)
     float shadow_softness = 1.0f;
     u32 shadow_debug = 0; // DIAGNOSTIC ONLY (never merged): 1 to 7, see shadow_pages.slang
-    u32 diag_frame_start = 1; // DIAGNOSTIC ONLY: 0 marker (test 14), 1 nothing, 2 atlas barriers only, 3 upload only
+    u32 diag_frame_start = 1; // DIAGNOSTIC ONLY: 0 marker (test 14), 1 nothing, 2 atlas barriers only, 3 upload only, 5 serial frames
     // Skin's light spread under its surface (lit views, materials with a
     // skin look): a separable pass over the skin pixels after shading.
     // Off, skin takes its light where it lands (its two-lobe highlight

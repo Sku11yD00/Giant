@@ -501,6 +501,8 @@ public:
     void wait_idle() override;
     u64 frames_completed() const override { return m_frames; }
     u64 diag_frame_index() const override { return m_frame_index; } // DIAGNOSTIC ONLY
+    void diag_set_serial(bool on) override { m_diag_serial = on; } // DIAGNOSTIC ONLY
+    bool m_diag_serial = false; // DIAGNOSTIC ONLY
     bool device_lost() const override { return m_lost; }
     u32 validation_errors() const override;
     bool validation_enabled() const override { return m_info_queue != nullptr; }
@@ -2343,6 +2345,10 @@ CommandList* D3D12Device::begin_frame(SwapChain* swap_chain) {
     const auto wait_start = std::chrono::steady_clock::now();
     const u64 diag_before = m_fence->GetCompletedValue(); // DIAGNOSTIC ONLY
     wait_for(frame.fence);
+    if (m_diag_serial) {
+        // DIAGNOSTIC ONLY: the other slot's frame too (every frame before this one done on the GPU).
+        wait_for(m_frame_slots[(m_frame_index + 1) % k_frames].fence);
+    }
     const auto waited = std::chrono::steady_clock::now();
     {
         // DIAGNOSTIC ONLY: the slot's fence, after the wait (frames 1000-1009, and any not reached).
