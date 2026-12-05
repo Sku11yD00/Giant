@@ -504,15 +504,26 @@ float4 trace_reflection(VoxelWorld w, RWByteAddressBuffer light, Frame f, float3
         if (filled) {
             filled = dot(ground.xyz, centre) - ground.w >= 0.5 * size;
         }
+        float4 met = float4(0.0, 0.0, 0.0, 0.0);
         if (filled) {
             const uint packed = pool.Load(index * k_brick_bytes + 64 + voxel * 4);
             if ((w.stand_ins & k_no_water) == 0u || !water_voxel(packed)) {
                 const uint lw = light.Load((index * k_brick_voxels + voxel) * 4);
                 const float3 lamp = voxel_lamp(w, index * k_brick_voxels + voxel);
-                color += (1.0 - a) * k_cone_alpha * voxel_seen(f, packed, lw, lamp, dir);
-                a += (1.0 - a) * k_cone_alpha;
+                met = float4(voxel_seen(f, packed, lw, lamp, dir), 1.0);
             }
         }
+        if (g_smooth_cones && (w.stand_ins & k_no_water) == 0u) {
+            // The eight voxels round the sample, weighted by distance: the
+            // nearest alone mirrors each voxel as a square (a sunlit wall in
+            // a road as a staircase of warm blocks); neighbouring pixels'
+            // samples now blend across voxels as the bounce cones' do.
+            // (Not for the water pass: its own surface's voxels are left out
+            // as above, which the blend does not know.)
+            met = voxels_around(w, light, f, levels, pool, table, p + dir * t, dir, ground, used, met, index);
+        }
+        color += (1.0 - a) * k_cone_alpha * met.rgb;
+        a += (1.0 - a) * k_cone_alpha * met.a;
         t += max(t * cone_tan, size * 0.75);
     }
     return float4(color, a);
