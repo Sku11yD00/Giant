@@ -216,27 +216,49 @@ public:
         }
         m_stride = device->GetDescriptorHandleIncrementSize(type);
         m_capacity = count;
+        m_live.assign(count, 0); // DIAGNOSTIC ONLY
+        m_what = what;
         return true;
     }
 
     // k_no_descriptor when full (logged).
     u32 allocate() {
+        u32 slot = k_no_descriptor;
         if (!m_free.empty()) {
-            const u32 slot = m_free.back();
+            slot = m_free.back();
             m_free.pop_back();
-            return slot;
-        }
-        if (m_next >= m_capacity) {
+        } else if (m_next >= m_capacity) {
             log_error("rhi", "d3d12: out of descriptors");
             return k_no_descriptor;
+        } else {
+            slot = m_next++;
         }
-        return m_next++;
+        // DIAGNOSTIC ONLY: a slot handed out while still in use.
+        if (slot < m_live.size()) {
+            if (m_live[slot] != 0) {
+                ++diag_doubles;
+                log_error("rhi", std::string("DIAG ") + m_what + ": descriptor " + std::to_string(slot) +
+                                     " handed out while still in use");
+            }
+            m_live[slot] = 1;
+        }
+        return slot;
     }
     void free(u32 slot) {
         if (slot != k_no_descriptor) {
+            // DIAGNOSTIC ONLY: freed twice, or never handed out.
+            if (slot < m_live.size()) {
+                if (m_live[slot] == 0) {
+                    ++diag_doubles;
+                    log_error("rhi", std::string("DIAG ") + m_what + ": descriptor " + std::to_string(slot) +
+                                         " freed while not in use");
+                }
+                m_live[slot] = 0;
+            }
             m_free.push_back(slot);
         }
     }
+    u32 diag_doubles = 0; // DIAGNOSTIC ONLY
     D3D12_CPU_DESCRIPTOR_HANDLE cpu(u32 slot) const {
         D3D12_CPU_DESCRIPTOR_HANDLE h = m_heap->GetCPUDescriptorHandleForHeapStart();
         h.ptr += static_cast<SIZE_T>(slot) * m_stride;
@@ -250,6 +272,8 @@ private:
     u32 m_capacity = 0;
     u32 m_next = 0;
     std::vector<u32> m_free;
+    std::vector<u8> m_live; // DIAGNOSTIC ONLY
+    const char* m_what = "";
 };
 
 // --- Resources -------------------------------------------------------------------
@@ -616,6 +640,7 @@ private:
 
     std::array<Frame, k_frames> m_frame_slots;
     u64 m_frame_index = 0; // frames ended
+    u32 m_diag_chunk_dupes = 0; // DIAGNOSTIC ONLY
     ComPtr<ID3D12GraphicsCommandList> m_list;
     D3D12CommandList m_commands;
     D3D12SwapChain* m_swap_chain = nullptr; // of the frame being recorded
@@ -1651,6 +1676,10 @@ void D3D12Device::destroy(BufferHandle handle) {
         return;
     }
     DxBuffer b = m_buffers.take(handle);
+    if (b.read < 32u || b.write < 32u) { // DIAGNOSTIC ONLY
+        log_info("rhi", std::string("DIAG destroying buffer '") + (b.desc.name != nullptr ? b.desc.name : "?") +
+                            "' read " + std::to_string(b.read) + " write " + std::to_string(b.write));
+    }
     // (Never copied into after all: its memory may be another buffer's by the next frame.)
     const auto pending = std::find_if(m_deferred.begin(), m_deferred.end(),
                                       [&b](const DeferredCopy& copy) { return copy.to.Get() == b.resource.Get(); });
@@ -1990,6 +2019,10 @@ void D3D12Device::destroy(TextureHandle handle) {
         return;
     }
     DxTexture t = m_textures.take(handle);
+    if (t.read < 32u || t.write < 32u) { // DIAGNOSTIC ONLY
+        log_info("rhi", std::string("DIAG destroying texture '") + (t.desc.name != nullptr ? t.desc.name : "?") +
+                            "' read " + std::to_string(t.read) + " write " + std::to_string(t.write));
+    }
     Retired r;
     r.resource = std::move(t.resource);
     r.shader_slots = {t.read, t.write, k_no_descriptor};
@@ -2315,6 +2348,27 @@ CommandList* D3D12Device::begin_frame(SwapChain* swap_chain) {
     }
     free_retired();
     collect_timings(); // this slot's, if no newer frame finished
+    // DIAGNOSTIC ONLY: every 300 frames (and frame 10), the transient chunks' descriptors, both slots.
+    if (m_frame_index == 10 || m_frame_index % 300 == 0) {
+        std::string list;
+        std::vector<u32> seen;
+        u32 dupes = 0;
+        for (u32 s = 0; s < k_frames; ++s) {
+            list += " slot" + std::to_string(s) + ":";
+            for (const TransientChunk& c : m_frame_slots[s].chunks) {
+                const DxBuffer* cb = buffer(c.buffer);
+                const u32 dsc = cb != nullptr ? cb->read : 0xFFFFFFFFu;
+                list += " " + std::to_string(dsc) + "/h" + std::to_string(c.buffer.index) + "." + std::to_string(c.buffer.generation);
+                if (std::find(seen.begin(), seen.end(), dsc) != seen.end()) ++dupes;
+                seen.push_back(dsc);
+            }
+        }
+        m_diag_chunk_dupes = dupes;
+        (dupes != 0 || m_shader_heap.diag_doubles != 0 ? log_error : log_info)(
+            "rhi", "DIAG frame " + std::to_string(m_frame_index) + " transient chunks (desc/handle):" + list +
+                       " | duplicate descriptors " + std::to_string(dupes) + ", heap doubles " +
+                       std::to_string(m_shader_heap.diag_doubles));
+    }
     for (TransientChunk& chunk : frame.chunks) {
         chunk.used = 0;
         // DIAGNOSTIC ONLY: a header in each chunk's first 256 bytes: magic, frame, its descriptor, slot.
