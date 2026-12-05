@@ -504,6 +504,8 @@ public:
     void diag_set_serial(bool on) override { m_diag_serial = on; } // DIAGNOSTIC ONLY
     void diag_wait_previous() override { wait_for(m_frame_slots[(m_frame_index + 1) % k_frames].fence); } // DIAGNOSTIC ONLY
     bool m_diag_serial = false; // DIAGNOSTIC ONLY
+    void diag_set_queue_wait(bool on) override { m_diag_queue_wait = on; } // DIAGNOSTIC ONLY
+    bool m_diag_queue_wait = false; // DIAGNOSTIC ONLY
     bool device_lost() const override { return m_lost; }
     u32 validation_errors() const override;
     bool validation_enabled() const override { return m_info_queue != nullptr; }
@@ -2457,6 +2459,13 @@ void D3D12Device::end_frame() {
         }
     }
     m_recording = false;
+    if (m_diag_queue_wait) {
+        // DIAGNOSTIC ONLY: the GPU starts this frame's lists only once the frame before it is done (no CPU wait).
+        const u64 previous = m_frame_slots[(m_frame_index + 1) % k_frames].fence;
+        if (previous != 0) {
+            check_gpu(m_queue->Wait(m_fence.Get(), previous), "Wait(previous frame)");
+        }
+    }
     ++m_frame_index;
     // The frame's uploads first, in a submission of their own: the buffers
     // they copied into decay back to COMMON when it ends, before the frame's

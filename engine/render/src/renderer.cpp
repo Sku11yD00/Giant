@@ -4052,6 +4052,7 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     // diag_frame_start: 0 all of it (test 14), 1 none, 2 the atlas's barriers alone, 3 the upload alone.
     const u32 dfs = frame.settings.diag_frame_start;
     m_device.diag_set_serial(dfs == 5u); // DIAGNOSTIC 5: no frame recorded while the GPU runs another
+    m_device.diag_set_queue_wait(dfs == 11u); // DIAGNOSTIC 11: the GPU waits for the previous frame (the CPU does not)
     if (dfs == 6u) m_device.diag_wait_previous(); // DIAGNOSTIC 6: wait at render() start
     if (m_shadows != nullptr && m_shadow_atlas.valid() && dfs == 2u) {
         cmd.barrier(m_shadow_atlas, rhi::ResourceState::copy_dest);
