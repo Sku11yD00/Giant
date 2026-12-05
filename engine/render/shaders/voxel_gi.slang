@@ -166,6 +166,15 @@ bool voxel_at(VoxelWorld w, ByteAddressBuffer levels, ByteAddressBuffer pool, By
     return false;
 }
 
+// Whether the 2 x 2 x 2 voxels round `p` at `level` all lie inside its
+// window (voxels_around blends them; else it returns the nearest's answer).
+bool around_inside(VoxelWorld w, ByteAddressBuffer levels, float3 p, uint level) {
+    const Level l = load_level(levels, w.levels_offset, level);
+    const int edge = int(w.bricks_per_axis) * 8;
+    const int3 base = int3(floor((p - l.origin) / (l.brick_size / 8.0) - 0.5));
+    return all(base >= int3(0, 0, 0)) && all(base + 1 < int3(edge, edge, edge));
+}
+
 // What a cone's sample at camera-relative `p` meets on `level`: the
 // 2 x 2 x 2 voxels around the point, weighted by distance, so the answer
 // changes smoothly as the point moves (the nearest voxel alone made every
@@ -501,26 +510,30 @@ float4 trace_reflection(VoxelWorld w, RWByteAddressBuffer light, Frame f, float3
             t += max(max(t * cone_tan, size * 0.75), min(min(gone.x, gone.y), gone.z) + 0.05 * size);
             continue;
         }
-        if (filled) {
-            filled = dot(ground.xyz, centre) - ground.w >= 0.5 * size;
-        }
+        // Past the first level, the eight voxels round the sample, weighted
+        // by distance: the nearest alone mirrors each coarse voxel as a
+        // square (a sunlit wall in a road as a staircase of warm blocks);
+        // neighbouring pixels' samples now blend across voxels as the bounce
+        // cones' do (trace_cone: also past its first level). Not for the
+        // water pass: its own surface's voxels are left out below, which the
+        // blend does not know.
+        const bool blend = g_smooth_cones && used > first && (w.stand_ins & k_no_water) == 0u &&
+                           around_inside(w, levels, p + dir * t, used);
         float4 met = float4(0.0, 0.0, 0.0, 0.0);
-        if (filled) {
-            const uint packed = pool.Load(index * k_brick_bytes + 64 + voxel * 4);
-            if ((w.stand_ins & k_no_water) == 0u || !water_voxel(packed)) {
-                const uint lw = light.Load((index * k_brick_voxels + voxel) * 4);
-                const float3 lamp = voxel_lamp(w, index * k_brick_voxels + voxel);
-                met = float4(voxel_seen(f, packed, lw, lamp, dir), 1.0);
-            }
-        }
-        if (g_smooth_cones && (w.stand_ins & k_no_water) == 0u) {
-            // The eight voxels round the sample, weighted by distance: the
-            // nearest alone mirrors each voxel as a square (a sunlit wall in
-            // a road as a staircase of warm blocks); neighbouring pixels'
-            // samples now blend across voxels as the bounce cones' do.
-            // (Not for the water pass: its own surface's voxels are left out
-            // as above, which the blend does not know.)
+        if (blend) {
             met = voxels_around(w, light, f, levels, pool, table, p + dir * t, dir, ground, used, met, index);
+        } else {
+            if (filled) {
+                filled = dot(ground.xyz, centre) - ground.w >= 0.5 * size;
+            }
+            if (filled) {
+                const uint packed = pool.Load(index * k_brick_bytes + 64 + voxel * 4);
+                if ((w.stand_ins & k_no_water) == 0u || !water_voxel(packed)) {
+                    const uint lw = light.Load((index * k_brick_voxels + voxel) * 4);
+                    const float3 lamp = voxel_lamp(w, index * k_brick_voxels + voxel);
+                    met = float4(voxel_seen(f, packed, lw, lamp, dir), 1.0);
+                }
+            }
         }
         color += (1.0 - a) * k_cone_alpha * met.rgb;
         a += (1.0 - a) * k_cone_alpha * met.a;
