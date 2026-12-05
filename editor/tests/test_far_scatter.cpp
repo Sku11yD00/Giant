@@ -263,6 +263,86 @@ GIANT_TEST("far scatter: a jump away and back with work waiting, ground that goe
     GIANT_CHECK(b.canopies.stats().tiles == 0 && b.canopies.stats().groups == 0 && std::isinf(b.canopies.far_field_limit()));
 }
 
+GIANT_TEST("far scatter: cells the placer's budget leaves out are tiles, and the far field begins before them") {
+    Bench b;
+    b.placer.radius = 600.0;
+    b.canopies.radius = 1000.0;
+    b.placer.max_instances = 64 * 9; // (a cell's stones are 64: room for the nine cells about the camera)
+    flat(b.scene.terrain, -20, -20, 20, 20, 3.0f);
+    b.scene.scatter = {stones()};
+    b.settle();
+    b.settle();
+    // Trees as far as the budget reaches, tiles from there: nothing bare between.
+    GIANT_CHECK(b.placer.find({0, 0}) != nullptr && b.placer.find({1, 1}) != nullptr && b.canopies.find({1, 1}) == nullptr);
+    GIANT_CHECK(b.placer.find({2, 0}) == nullptr && b.placer.left_out({2, 0}) && b.canopies.find({2, 0}) != nullptr &&
+                b.canopies.find({5, -4}) != nullptr && b.canopies.find({12, 0}) != nullptr);
+    const FarScatterStats s = b.canopies.stats();
+    GIANT_CHECK(b.placer.stats().points + s.points == (u64{b.placer.stats().cells} + s.tiles) * 64 && s.tiles > 500);
+    // (The nearest left out is two cells off, 128 m: the far field begins half a cell's diagonal before it.)
+    GIANT_CHECK(b.canopies.far_field_limit() < 128.0 - 45.0 && b.canopies.far_field_limit() > 128.0 - 48.0);
+    GIANT_CHECK(b.placer.left_out_from() == 128.0 && b.canopies.budget_edge() == 128.0);
+    // From 500 m over them the tiles are that far below as well (their tops: 3 m of ground, stones 2 m, half
+    // again and 16 m of room for their voxels): the cells drawn straight below stay meshes.
+    b.camera.y = 500.0;
+    b.settle();
+    GIANT_CHECK(std::fabs(b.canopies.far_field_limit() - std::hypot(128.0 - 46.25, 500.0 - 22.0)) < 2.0);
+    b.camera.y = 0.0;
+    b.settle();
+    GIANT_CHECK(b.canopies.far_field_limit() < 128.0 - 45.0);
+    // High over low ground with a ridge of tiles two kilometres off nearer its own height: the far field
+    // begins before the ridge's tiles too (they are nearer through the air than the low ground's below).
+    {
+        Bench r;
+        r.canopies.radius = 2200.0;
+        flat(r.scene.terrain, -34, -6, 34, 6, 3.0f);
+        for (i32 z = -6; z <= 6; ++z) {
+            for (i32 x = 24; x <= 31; ++x) r.scene.terrain.set({x, z}, Terrain::Heights(256, 1700.0f));
+        }
+        r.scene.scatter = {stones()};
+        r.camera.y = 2000.0;
+        r.settle();
+        r.settle();
+        GIANT_CHECK(r.canopies.find({24, 0}) != nullptr && r.canopies.find({3, 0}) != nullptr);
+        // (The ridge's nearest tile: 24 cells off, its stones' tops 281 m under the camera with their room.)
+        GIANT_CHECK(r.canopies.far_field_limit() < std::hypot(24.0 * 64.0 - 32.0, 2000.0 - 1721.0) &&
+                    r.canopies.far_field_limit() > 100.0 - 48.0);
+    }
+    // The camera moves a cell on, frame by frame: (the placer takes its results in the order asked, so the
+    // nearer cell is placed, and the farthest given up, with its canopy long ready) each cell the placer gives up for a nearer one is a tile
+    // that same frame (its canopy was made ahead), so no cell is bare in any frame.
+    {
+        b.camera.x += 64.0;
+        u32 bare = 0, frames = 0;
+        for (; frames < 2000; ++frames) {
+            b.placer.camera = b.camera;
+            b.placer.update(b.scene, b.scene.terrain.take_changes());
+            b.canopies.update(b.scene, b.placer, nullptr, b.camera, nullptr, nullptr);
+            for (i32 z = -5; z <= 5; ++z) {
+                for (i32 x = -4; x <= 6; ++x) bare += b.placer.find({x, z}) == nullptr && b.canopies.find({x, z}) == nullptr ? 1u : 0u;
+            }
+            if (b.placer.find({2, 0}) != nullptr && b.placer.stats().building == 0 && b.canopies.stats().building == 0) break;
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        GIANT_CHECK(bare == 0 && frames < 2000);
+        GIANT_CHECK(b.placer.find({-1, 0}) == nullptr && b.canopies.find({-1, 0}) != nullptr);
+        b.camera.x -= 64.0;
+        b.settle();
+        b.settle();
+    }
+    // The camera moves on: the cells it nears are placed (their tiles go), those it leaves are tiles again.
+    b.camera.x += 256.0;
+    b.settle();
+    b.settle();
+    GIANT_CHECK(b.placer.find({4, 0}) != nullptr && b.canopies.find({4, 0}) == nullptr && b.placer.find({0, 0}) == nullptr &&
+                b.canopies.find({0, 0}) != nullptr && b.canopies.stats().tiles == s.tiles);
+    // Room for all: the placer draws every cell in its radius, and the far field begins at its radius again.
+    b.placer.max_instances = 1u << 19;
+    b.settle();
+    b.settle();
+    GIANT_CHECK(b.placer.find({0, 0}) != nullptr && b.canopies.find({0, 0}) == nullptr && b.canopies.find({6, 0}) == nullptr &&
+                b.canopies.far_field_limit() > 600.0 - 48.0);
+}
+
 GIANT_TEST("far scatter: what each item is from afar") {
     world::Scene scene;
     world::ScatterLayer l = stones();

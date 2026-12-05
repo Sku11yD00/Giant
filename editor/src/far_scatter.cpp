@@ -20,6 +20,9 @@ u64 mix(u64 x) { // splitmix64's finaliser
 constexpr double k_half_diagonal = world::k_cell_size * 0.70710678118654752 + 1.0; // of a cell, and a little
 // Groups past the radius the sweep still visits (so those left behind are let go).
 constexpr i32 k_sweep_margin = 2;
+constexpr float k_top_room = 16.0f;    // metres over a tile's canopy its voxels may reach (they are that coarse where it is far)
+constexpr double k_limit_reach = 4096.0; // the far field's limit is worked out from the tiles this near, and is never more
+constexpr double k_budget_band = 128.0; // metres past the nearest cell the placer left out, looked at every frame
 constexpr u32 k_shape_frames = 30; // between looks at the items' shapes (a texture read since changes a colour)
 constexpr u32 k_shape_tries = 20;  // looks that wait for a colour still being read (ten seconds), then without it
 constexpr usize k_walk_vertices = 1u << 14; // a mesh of more is measured by its clusters' bounds
@@ -247,10 +250,17 @@ void FarScatter::let_go(world::CellCoord group, Group& g, u64 cells) {
     }
     g.held &= ~cells;
     g.ready &= ~cells;
+    if (g.held == 0) g.top = -std::numeric_limits<float>::infinity();
     g.current &= ~cells; // (wanted again, they are made again)
 }
 
 void FarScatter::hand(world::CellCoord cell, const world::Canopy& canopy) {
+    if (const auto g = m_groups.find(group_of(cell)); g != m_groups.end()) {
+        for (const world::CanopyColumn& c : canopy.columns) {
+            // (A column's height is its mean: half again for its tallest.)
+            if (c.cover > 0.0f) g->second.top = std::max(g->second.top, c.ground + c.height * 1.5f + k_top_room);
+        }
+    }
     Held& held = m_held[cell];
     m_points += canopy.points;
     m_points -= held.points;
@@ -281,21 +291,26 @@ void FarScatter::look(const world::Scene& scene, const ScatterPlacer& placer, co
             if (d2 > placed2) {
                 wanted |= mask;
                 show |= mask;
-            } else if (d2 > inner2) {
-                // The ring: made ahead; shown while the placer draws nothing there (one it was shown for until
-                // its placements arrive; else only once the placer has nothing left to place: left out).
-                wanted |= mask;
-                if (((was_shown & mask) != 0 || m_placer_idle) && placer.find(cell) == nullptr) show |= mask;
-            } else if (edge || !m_placer_idle) {
-                // Not looked at now, but for one shown: it stays until the placer draws the cell.
-                if ((was_shown & mask) != 0 && placer.find(cell) == nullptr) {
-                    wanted |= mask;
-                    show |= mask;
-                }
-            } else if (placer.find(cell) == nullptr) {
-                wanted |= mask; // left out by the placer: the canopy stands in
-                show |= mask;
+                continue;
             }
+            const bool drawn = placer.find(cell) != nullptr;
+            const bool left_out = !drawn && placer.left_out_bare(cell);
+            bool shown = false;
+            if (d2 > inner2) {
+                // The ring: made ahead; shown while the placer draws nothing there (one it was shown for until
+                // its placements arrive, one it left out, or once it has nothing left to place).
+                wanted |= mask;
+                shown = !drawn && ((was_shown & mask) != 0 || left_out || m_placer_idle);
+            } else {
+                // Nearer: the placer's, but for a cell it left out over its budget (the canopy stands in), and
+                // one shown before that it has not drawn yet (let go once it has nothing left to place). Those
+                // it draws within a ring of where its budget ends are made ahead as well: the budget's edge
+                // moves with the camera, and a cell it gives up there is a tile the same frame.
+                shown = left_out || (!drawn && (was_shown & mask) != 0 && (edge || !m_placer_idle));
+                const double ahead = m_budget_edge - k_ring;
+                if (shown || (drawn && (ahead < 0.0 || d2 > ahead * ahead))) wanted |= mask;
+            }
+            if (shown) show |= mask;
         }
     }
     if (wanted == 0 && it == m_groups.end()) return;
@@ -463,7 +478,7 @@ void FarScatter::update(const world::Scene& scene, const ScatterPlacer& placer, 
         if (!m_groups.empty() || !m_held.empty()) drop_all();
         take_results();
         m_arrived.clear();
-        m_limit = std::numeric_limits<double>::infinity();
+        m_limit = m_budget_edge = std::numeric_limits<double>::infinity();
         return;
     }
     if (m_shape_wait == 0) {
@@ -482,6 +497,7 @@ void FarScatter::update(const world::Scene& scene, const ScatterPlacer& placer, 
         --m_shape_wait;
     }
     m_placer_idle = placer.stats().building == 0;
+    m_budget_edge = placer.left_out_from();
 
     // The sweep: a square of groups about the camera, a few looked at a frame.
     const world::CellCoord here = group_of(world::cell_of({camera.x, 0.0, camera.z}));
@@ -522,16 +538,25 @@ void FarScatter::update(const world::Scene& scene, const ScatterPlacer& placer, 
                  false);
         }
         // The groups about the placer's radius, every frame: a cell it lets go or places changes hands at once.
-        const double lo = std::max(placer.radius - k_ring - k_half_diagonal, 0.0), hi = placer.radius + k_half_diagonal;
-        const i32 edge = std::min(static_cast<i32>(std::ceil(hi / group_size)) + 1, half);
-        for (i32 dz = -edge; dz <= edge; ++dz) {
-            for (i32 dx = -edge; dx <= edge; ++dx) {
-                // (The nearest and farthest the group's square can be from the camera.)
-                const double x0 = (here.x + dx) * group_size - camera.x, z0 = (here.z + dz) * group_size - camera.z;
-                const double nx = std::max({x0, -(x0 + group_size), 0.0}), nz = std::max({z0, -(z0 + group_size), 0.0});
-                const double fx = std::max(-x0, x0 + group_size), fz = std::max(-z0, z0 + group_size);
-                if (nx * nx + nz * nz <= hi * hi && fx * fx + fz * fz >= lo * lo)
-                    look(scene, placer, far_ground, {here.x + dx, here.z + dz}, true);
+        // And those about the nearest cell it left out, where its budget ends before its radius (each group
+        // once, though it be in both).
+        const double edge_lo = std::max(placer.radius - k_ring - k_half_diagonal, 0.0), edge_hi = placer.radius + k_half_diagonal;
+        const bool budget = m_budget_edge < placer.radius;
+        const double budget_lo = std::max(m_budget_edge - k_ring - k_half_diagonal * 2.0, 0.0);
+        const double budget_hi = m_budget_edge + k_budget_band;
+        {
+            const i32 reach = std::min(static_cast<i32>(std::ceil(edge_hi / group_size)) + 1, half);
+            for (i32 dz = -reach; dz <= reach; ++dz) {
+                for (i32 dx = -reach; dx <= reach; ++dx) {
+                    // (The nearest and farthest the group's square can be from the camera.)
+                    const double x0 = (here.x + dx) * group_size - camera.x, z0 = (here.z + dz) * group_size - camera.z;
+                    const double nx = std::max({x0, -(x0 + group_size), 0.0}), nz = std::max({z0, -(z0 + group_size), 0.0});
+                    const double fx = std::max(-x0, x0 + group_size), fz = std::max(-z0, z0 + group_size);
+                    const double n2 = nx * nx + nz * nz, f2 = fx * fx + fz * fz;
+                    const bool at_edge = n2 <= edge_hi * edge_hi && f2 >= edge_lo * edge_lo;
+                    if (at_edge || (budget && n2 <= budget_hi * budget_hi && f2 >= budget_lo * budget_lo))
+                        look(scene, placer, far_ground, {here.x + dx, here.z + dz}, at_edge);
+                }
             }
         }
     }
@@ -568,7 +593,29 @@ void FarScatter::update(const world::Scene& scene, const ScatterPlacer& placer, 
     }
     m_set.clear();
     m_removed.clear();
-    m_limit = m_held.empty() ? std::numeric_limits<double>::infinity() : std::max(placer.radius - k_half_diagonal, 0.0);
+    // Where the far field must begin by: no tile nearer than this, level (the placer's radius, or the nearest
+    // cell its budget left out), and from over the tiles their tops' depth below the camera counts as well, so
+    // looking down from high up the trees drawn stay trees (the far field leaves what is nearer to meshes).
+    if (m_held.empty()) {
+        m_limit = std::numeric_limits<double>::infinity();
+    } else {
+        const double level = std::max(std::min(placer.radius, m_budget_edge) - k_half_diagonal, 0.0);
+        // The camera's height over the highest tile within `reach` (level); 0 under it.
+        const auto over = [&](double reach) {
+            const i32 n = std::min(static_cast<i32>(std::ceil(std::min(reach, k_limit_reach) / group_size)) + 1, half);
+            float top = -std::numeric_limits<float>::infinity();
+            for (i32 dz = -n; dz <= n; ++dz) {
+                for (i32 dx = -n; dx <= n; ++dx) {
+                    if (const auto g = m_groups.find({here.x + dx, here.z + dz}); g != m_groups.end()) top = std::max(top, g->second.top);
+                }
+            }
+            return std::max(camera.y - static_cast<double>(top), 0.0);
+        };
+        // (Twice: the tiles within the first answer are all that could be nearer than it, and those are
+        // asked again; the lesser of the two, as the second asks no farther than the first's reach.)
+        const double first = std::min(std::hypot(level, over(level + group_size)), k_limit_reach);
+        m_limit = first > level ? std::min(first, std::hypot(level, over(first))) : level;
+    }
 }
 
 void FarScatter::finish(const world::Scene& scene, const ScatterPlacer& placer, const FarGround* far_ground,

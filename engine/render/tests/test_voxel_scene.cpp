@@ -1374,6 +1374,14 @@ GIANT_TEST("voxel scene: small instances are stand-ins, held once built; big one
     for (int i = 0; i < 50 && b.voxels->stats().pending > 0; ++i) b.step();
     GIANT_CHECK(b.voxels->stats().pending == 0);
     GIANT_CHECK(b.voxels->holds(0) && !b.voxels->holds(1) && !b.voxels->holds(2));
+    {
+        // Asked one after another with the bricks seen kept: the same answers (what is kept is of the bricks,
+        // not of the instance: the big one over bricks seen there is still no stand-in).
+        VoxelScene::Seen seen;
+        GIANT_CHECK(b.voxels->holds(0, seen) && b.voxels->holds(0, seen) && !b.voxels->holds(1, seen) && !b.voxels->holds(2, seen) &&
+                    b.voxels->holds(0, seen));
+        GIANT_CHECK(seen.there[0].count() > 0);
+    }
     u32 packed = 0;
     GIANT_CHECK(b.voxel_at({0.8, 1.1, 0.2}, packed) && b.stand_in);   // the small cube's +X face
     GIANT_CHECK(b.voxel_at({-3.8, 2.1, -5.2}, packed) && !b.stand_in); // the big one's
@@ -1381,6 +1389,10 @@ GIANT_TEST("voxel scene: small instances are stand-ins, held once built; big one
     b.instances[0].position = {1.3, 1.1, 0.2};
     b.step(0.0f);
     GIANT_CHECK(!b.voxels->holds(0));
+    {
+        VoxelScene::Seen seen;
+        GIANT_CHECK(!b.voxels->holds(0, seen) && !b.voxels->holds(0, seen));
+    }
     for (int i = 0; i < 50 && b.voxels->stats().pending > 0; ++i) b.step();
     GIANT_CHECK(b.voxels->holds(0));
     // A larger radius makes the big one a stand-in too, after a rebuild.

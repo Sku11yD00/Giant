@@ -74,6 +74,13 @@ public:
     // Whether a cell is near enough to be placed (its centre within `radius` of the camera), and that distance squared.
     bool in_range(world::CellCoord cell) const;
     double distance2(world::CellCoord cell) const;
+    // Whether the cell is in range with nothing drawn because the budget (max_instances) had no room for it.
+    bool left_out(world::CellCoord cell) const { return m_cut_short.contains(cell) && !m_cells.contains(cell); }
+    // The same of a cell known to have nothing drawn (find() gave none).
+    bool left_out_bare(world::CellCoord cell) const { return m_cut_short.contains(cell); }
+    // How far the nearest cell left out is (its centre, metres); infinity when none is. As of now: asked
+    // once a frame (a pass over the cells cut short, a few thousand at most).
+    double left_out_from() const;
     u64 instances() const { return m_instances; } // what the cells draw now
     DVec3 camera{};        // where the camera is (set before update)
     double radius = 2048.0; // metres from the camera to a cell's centre, at most, for it to be placed
@@ -121,6 +128,7 @@ private:
     u64 m_instances = 0; // in m_cells
     world::CellCoord m_camera_cell{0, 0};
     double m_radius = -1.0; // as last seen
+    u64 m_max_instances = 0; // as last seen
     u64 m_kits = 0;         // the piece counts of the kits items name, as last seen
     bool m_freed = false;   // room freed this frame
     std::unordered_map<world::CellCoord, Placed, world::CellCoordHash> m_cells;

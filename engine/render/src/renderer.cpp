@@ -3900,6 +3900,7 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     const double far_radius = std::max(static_cast<double>(settings.far_field_max_radius), 0.0);
     // The instance's bounding sphere is wholly past the distance, it is
     // small enough, and the voxel world shows it as it is now.
+    VoxelScene::Seen holds_seen; // (this frame's: nothing of the voxel world changes while the instances are asked)
     const auto left_to_voxels = [&](u32 index, const Instance& in, const geometry::ClusterMesh* m) {
         const geometry::Sphere& bounds = m->bounds;
         const double radius = stand_in_radius_of(*m, in.scale);
@@ -3916,7 +3917,7 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
         if (!(length(center - frame.view.position) - radius > far_distance)) {
             return false;
         }
-        return m_voxels->holds(index);
+        return m_voxels->holds(index, holds_seen);
     };
     m_far_field = far_field;
     m_far_culled = 0;

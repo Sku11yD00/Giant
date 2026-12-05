@@ -1486,8 +1486,7 @@ cut into tiles, one per world cell, kept in `Scene::terrain`:
   until every average is read, or ten seconds passed), and a crown's coverage
   (`ScatterShapeMaker`). `FarScatter` (`editor/src/far_scatter.h`)
   looks after the cells from the placer's radius to its own (8192 m;
-  also cells within the placer's radius that it, with nothing left to
-  place, draws nothing for: left out over its budget), in groups of
+  also cells within the placer's radius that its budget left out), in groups of
   8 x 8 (a level-1 far ground chunk): a sweep looks at 32 groups a
   frame, a group is made on one worker thread from a copy of the ground
   under it (the far ground's level-1 chunks in a streamed world, else
@@ -1514,8 +1513,34 @@ cut into tiles, one per world cell, kept in `Scene::terrain`:
   field shows them: the frame's `far_field_distance` is held to the
   placer's radius less half a cell's diagonal while tiles are held, so
   no ring of bare ground lies between the last trees drawn and the
-  first tile (small things within that ring are then voxels too; a
-  cell left out nearer than that is in the voxel world's light only).
+  first tile (small things within that ring are then voxels too).
+  A cell within the placer's radius that its budget left out
+  (`ScatterPlacer::left_out`) is a tile too, and the far field then
+  begins half a cell's diagonal before the centre of the nearest of
+  them (`ScatterPlacer::left_out_from`, asked each frame), so a forest
+  too dense to draw whole is trees as far as the budget reaches and
+  tiles from there, with no bare ground between. The groups about that
+  edge are looked at every frame, and the cells the placer draws
+  within 96 m of it have their canopies made ahead as at its radius,
+  so the frame the budget gives a cell up for a nearer one its tile is
+  handed over. The distance is through the air: from over the forest
+  the tiles' tops' depth below the camera counts as well (a group's
+  highest tile, with 16 m of room for its voxels; the groups within
+  4 km are asked), so looking down from high up the trees drawn under
+  the camera stay trees (from 600 m, those within about 250 m). What this costs: the far field's distance is one
+  number for the whole view, so while any cell is left out every
+  small still thing past where the budget ends (about 350 m in the
+  gate's forest: houses, rocks and the farthest trees placed as well)
+  is drawn as voxels of 4 m and up, not as its mesh, and the far
+  field's rays begin there over most of the screen, not at 2 km. A
+  scene whose scatter fits the budget is as before.
+  `tools/forest_gate.py` is the stress test: ten million trees on
+  15 km2 (one every 1.22 m), flown over low and looked across from
+  600 m at 1920x1080; it checks that trees and tiles together stand
+  for 99 of 100 of what the rules place, that the budget holds, and
+  the frame times, and saves two pictures for a person to judge the
+  looks (on CI: one square kilometre at the same density, without the
+  speed; its arithmetic is tested by `tools/test_forest_gate.py`).
   With the voxel world or its far field off nothing is made or held.
   Nothing of a far cell is an instance: nothing to cull, to stream in
   or out, to plan shadows for or to keep in the scatter's budget.
@@ -8568,6 +8593,25 @@ over the target frame time). Where it stands:
   window filling the screen is the worst case: about the cost of
   shading the frame's surfaces again. To be timed on the reference GPU
   and the mainstream card.
+- Not measured yet: the far field from where the scatter's budget ends
+  (part of "shading" in the GPU's timings). In a forest too dense for
+  the budget (`tools/forest_gate.py`: ten million trees) the far
+  field begins about 350 m off, not at 2 km: its rays start on the
+  4 m voxel level over most of the screen and its far shadows
+  reach three times that distance only. The forest gate prints the
+  GPU's time by pass; to be timed on the reference GPU and the
+  mainstream card. The levers if it is over: a larger instance budget
+  (more trees drawn, the far field farther off), or sparser scatter.
+- Not measured yet: the main thread with the scatter's budget full
+  (524,288 instances, as in `tools/forest_gate.py`). Each frame the
+  renderer looks at every instance once to choose what is drawn
+  ("render/instances"), once for the shadows' pages
+  ("render/shadow_plan") and again for the frame's tables: on the
+  build machine's slow core about 28, 18 and 12 ms. Whether a
+  mainstream CPU holds 16.7 ms there is not known; the forest gate
+  prints a typical frame's CPU time by phase for it. The levers: these
+  passes by cell and not by instance (a cell unchanged since last
+  frame asked nothing), or a smaller budget.
 - Not measured yet: the light in the air ("air light" in the GPU's
   timings): up to 921,600 froxels a frame (fewer: a ray stops at what
   its froxel shows), each a shadow lookup of four taps
