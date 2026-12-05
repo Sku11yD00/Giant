@@ -200,7 +200,7 @@ bool voxels_around(VoxelWorld w, RWByteAddressBuffer light, Frame f, ByteAddress
         if (index == k_unbuilt) {
             continue;
         }
-        if (index == k_no_brick && all((base >> 3) == own) && all(((base + 1) >> 3) == own)) {
+        if (g_cone_debug != 3u && index == k_no_brick && all((base >> 3) == own) && all(((base + 1) >> 3) == own)) {
             return true; // all eight in one empty brick (most samples: open air)
         }
         const float3 within = g - 0.5 - float3(base);
@@ -246,6 +246,9 @@ bool voxels_around(VoxelWorld w, RWByteAddressBuffer light, Frame f, ByteAddress
 static const float k_cone_tan = 0.577; // 30 degrees
 static const float k_cone_alpha = 0.85;
 static const uint k_cone_steps = 24;
+// RenderSettings::gi_smooth_cones (set by the pass that lights voxels).
+static bool g_smooth_cones = true;
+static uint g_cone_debug = 1u; // TEMPORARY: 2: what is met left out; 3: no early return; 4: only its size used
 
 // The light arriving along a cone from `origin` (camera-relative) along
 // `dir` (unit), from `t` on, sampling levels `min_level` and up with
@@ -271,7 +274,7 @@ float3 trace_cone(VoxelWorld w, RWByteAddressBuffer light, Frame f, float3 origi
             return color + (1.0 - a) * sea_seen(f, dir); // (the sea: all the rest)
         }
         float size;
-        bool soft = level > min_level;
+        bool soft = g_smooth_cones && level > min_level;
         uint used = level;
         bool filled = false;
         uint index = k_no_brick;
@@ -281,7 +284,7 @@ float3 trace_cone(VoxelWorld w, RWByteAddressBuffer light, Frame f, float3 origi
             if (!voxel_at(w, levels, pool, table, origin + dir * t, level, used, filled, index, voxel, centre)) {
                 break; // past the coarsest window
             }
-            soft = used > min_level; // (its own level not built there yet)
+            soft = g_smooth_cones && used > min_level; // (its own level not built there yet)
         }
         if (soft) {
             // Coarser than the voxel being lit: its neighbours' samples fall
@@ -289,6 +292,19 @@ float3 trace_cone(VoxelWorld w, RWByteAddressBuffer light, Frame f, float3 origi
             float4 met;
             if (!voxels_around(w, light, f, levels, pool, table, origin + dir * t, dir, ground, used, size, met)) {
                 break; // past the coarsest window
+            }
+            if (g_cone_debug == 2u) {
+                met = float4(0.0, 0.0, 0.0, 0.0);
+            }
+            if (g_cone_debug == 4u) {
+                met = float4(0.0, 0.0, 0.0, 0.0);
+                if (voxel_at(w, levels, pool, table, origin + dir * t, level, used, filled, index, voxel, centre) && filled &&
+                    dot(ground.xyz, centre) - ground.w >= 0.5 * size) {
+                    met = float4(voxel_seen(f, pool.Load(index * k_brick_bytes + 64 + voxel * 4),
+                                            light.Load((index * k_brick_voxels + voxel) * 4),
+                                            voxel_lamp(w, index * k_brick_voxels + voxel), dir),
+                                 1.0);
+                }
             }
             color += (1.0 - a) * k_cone_alpha * met.rgb;
             a += (1.0 - a) * k_cone_alpha * met.a;

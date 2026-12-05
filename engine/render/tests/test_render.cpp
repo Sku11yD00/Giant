@@ -1866,48 +1866,74 @@ GIANT_TEST("render: d3d12 bounce light on shaded ground changes smoothly, not in
     frame.settings.voxel_ms_per_frame = 1000.0f;
     frame.settings.gi = true;
     frame.settings.gi_bricks_per_frame = 4096;
-    // (Rounds enough for the light to settle: each lights every brick again.)
-    for (int i = 0; i < 16; ++i) {
-        rhi::CommandList* cmd = device->begin_frame(nullptr);
-        GIANT_CHECK(cmd != nullptr);
-        if (cmd != nullptr) {
-            renderer->render(*cmd, target, frame);
-            device->end_frame();
+    // The light across the shaded street (about 0.108 m a pixel on the
+    // ground, the centre x = 0: from x = -2 to x = 1.7, clear of the walls'
+    // feet and of the shadow's edge): the darkest and brightest pixel, and
+    // the largest difference between pixels three (a voxel and a bit) apart.
+    struct Street {
+        int least = 255;
+        int most = 0;
+        int step = 0;
+        bool read = false;
+    };
+    const auto street = [&](bool smooth, int frames) {
+        frame.settings.gi_smooth_cones = smooth;
+        // (Rounds enough for the light to settle: each lights every brick again.)
+        for (int i = 0; i < frames; ++i) {
+            rhi::CommandList* cmd = device->begin_frame(nullptr);
+            GIANT_CHECK(cmd != nullptr);
+            if (cmd != nullptr) {
+                renderer->render(*cmd, target, frame);
+                device->end_frame();
+            }
         }
-    }
-    device->wait_idle();
-    const auto lit = device->read_texture(target);
-    const RenderStats st = renderer->last_stats();
-    GIANT_CHECK(st.gi && st.gi_lit > 0 && st.gi_waiting == 0 && st.voxel_pending == 0);
-    GIANT_CHECK(lit.size() == k_w * k_h * 4);
-    if (lit.size() == k_w * k_h * 4) {
-        // About 0.108 m a pixel on the ground, the centre x = 0: the shaded
-        // ground from x = -2 to x = 1.7, clear of the walls' feet and of
-        // the shadow's edge. Across the street, three pixels (a voxel and a
-        // bit) apart, the light differs by no more than an eighth.
+        device->wait_idle();
+        const auto lit = device->read_texture(target);
+        const RenderStats st = renderer->last_stats();
+        GIANT_CHECK(st.gi && st.gi_lit > 0 && st.gi_waiting == 0 && st.voxel_pending == 0);
+        Street found;
+        GIANT_CHECK(lit.size() == k_w * k_h * 4);
+        if (lit.size() != k_w * k_h * 4) {
+            return found;
+        }
+        found.read = true;
         const u32 first = k_w / 2 - 18;
         const u32 last = k_w / 2 + 16;
-        int most = 0;
-        int least_level = 255;
-        int most_level = 0;
         for (const u32 y : {k_h / 2 - 9, k_h / 2, k_h / 2 + 7}) {
-            std::printf("shaded street, row %u:", y);
+            std::printf("shaded street (%s, %d frames), row %u:", smooth ? "smooth" : "nearest", frames, y);
             for (u32 x = first; x <= last; ++x) {
                 const int here = int{lit[(static_cast<usize>(y) * k_w + x) * 4 + 1]};
                 std::printf(" %d", here);
-                least_level = std::min(least_level, here);
-                most_level = std::max(most_level, here);
+                found.least = std::min(found.least, here);
+                found.most = std::max(found.most, here);
                 if (x + 3 <= last) {
                     const int there = int{lit[(static_cast<usize>(y) * k_w + x + 3) * 4 + 1]};
-                    most = std::max(most, std::abs(there - here));
+                    found.step = std::max(found.step, std::abs(there - here));
                 }
             }
             std::printf("\n");
         }
-        std::printf("shaded street: levels %d to %d, the largest step over three pixels %d\n", least_level,
-                    most_level, most);
-        GIANT_CHECK(least_level >= 24 && most_level <= 235); // lit by the bounce, and not burnt out
-        GIANT_CHECK(most * 8 <= least_level);
+        std::printf("shaded street (%s): levels %d to %d, the largest step over three pixels %d\n",
+                    smooth ? "smooth" : "nearest", found.least, found.most, found.step);
+        return found;
+    };
+    // The nearest voxel alone, as it was: steps. Then smooth: none over an
+    // eighth of the light, and smaller than they were.
+    const Street nearest = street(false, 16);
+    const Street smooth = street(true, 16);
+    for (const u32 debug : {2u, 3u, 4u}) { // TEMPORARY
+        frame.settings.gi_cone_debug = debug;
+        std::printf("cone debug %u:\n", debug);
+        (void)street(true, 16);
+    }
+    frame.settings.gi_cone_debug = 0;
+    (void)street(true, 48);
+    (void)street(false, 16);
+    if (nearest.read && smooth.read) {
+        GIANT_CHECK(nearest.least >= 24 && nearest.most <= 235); // lit by the bounce, and not burnt out
+        GIANT_CHECK(smooth.least >= 24 && smooth.most <= 235);
+        GIANT_CHECK(nearest.step * 8 > nearest.least);
+        GIANT_CHECK(smooth.step * 8 <= smooth.least);
     }
     GIANT_CHECK(!device->device_lost());
     GIANT_CHECK(device->validation_errors() == 0);
