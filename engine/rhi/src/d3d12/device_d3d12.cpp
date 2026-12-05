@@ -30,6 +30,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <thread>
 #include <chrono>
 #include <climits>
 #include <cmath>
@@ -508,6 +509,8 @@ public:
     bool m_diag_queue_wait = false; // DIAGNOSTIC ONLY
     void diag_set_submit_wait(bool on) override { m_diag_submit_wait = on; } // DIAGNOSTIC ONLY
     bool m_diag_submit_wait = false; // DIAGNOSTIC ONLY
+    void diag_set_end_mode(u32 mode) override { m_diag_end_mode = mode; } // DIAGNOSTIC ONLY
+    u32 m_diag_end_mode = 0; // DIAGNOSTIC ONLY
     bool device_lost() const override { return m_lost; }
     u32 validation_errors() const override;
     bool validation_enabled() const override { return m_info_queue != nullptr; }
@@ -2461,6 +2464,9 @@ void D3D12Device::end_frame() {
         }
     }
     m_recording = false;
+    if (m_diag_end_mode == 1u || m_diag_end_mode == 2u) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(m_diag_end_mode == 1u ? 3 : 10)); // DIAGNOSTIC 17/18: the CPU only
+    }
     if (m_diag_submit_wait) {
         wait_for(m_frame_slots[(m_frame_index + 1) % k_frames].fence); // DIAGNOSTIC 16: on the CPU, before submitting
     }
@@ -2506,6 +2512,9 @@ void D3D12Device::end_frame() {
         check_gpu(m_swap_chain->swap_chain->Present(interval, flags), "Present");
     }
     frame.fence = signal();
+    if (m_diag_end_mode == 3u) {
+        wait_for(m_frame_slots[(m_frame_index) % k_frames].fence); // DIAGNOSTIC 19: after presenting, the frame before this one
+    }
     if (frame.fence != 0 && timing()) {
         frame.timed_frame = m_frame_index; // read once the fence is reached
     }

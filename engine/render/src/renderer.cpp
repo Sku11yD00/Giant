@@ -4054,6 +4054,7 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     m_device.diag_set_serial(dfs == 5u); // DIAGNOSTIC 5: no frame recorded while the GPU runs another
     m_device.diag_set_queue_wait(dfs == 11u); // DIAGNOSTIC 11: the GPU waits for the previous frame (the CPU does not)
     m_device.diag_set_submit_wait(dfs == 16u); // DIAGNOSTIC 16: the CPU waits for the previous frame in end_frame, before submitting
+    m_device.diag_set_end_mode(dfs == 17u ? 1u : dfs == 18u ? 2u : dfs == 19u ? 3u : 0u); // DIAGNOSTIC 17/18 sleep 3/10 ms, 19 wait after presenting
     if (dfs == 6u) m_device.diag_wait_previous(); // DIAGNOSTIC 6: wait at render() start
     if (m_shadows != nullptr && m_shadow_atlas.valid() && dfs == 2u) {
         cmd.barrier(m_shadow_atlas, rhi::ResourceState::copy_dest);
