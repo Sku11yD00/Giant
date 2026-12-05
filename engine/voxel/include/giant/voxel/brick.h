@@ -77,6 +77,12 @@ bool triangle_overlaps_box(const Vec3& box_center, const Vec3& half_size, const 
 // triangle touches gets the triangle's colour and facing (the average of
 // every triangle touching it; where stand-in triangles touch it, theirs
 // only, so a far tree keeps its colour over the ground it stands on).
+// Ground triangles (terrain) count only where no solid triangle of
+// anything else touches the voxel: a road's thin slab, a floor or a rock
+// lying on the ground gives the voxel its own colour and facing, the same
+// in every voxel along it, rather than a mix weighted by how many of the
+// ground's small triangles happen to reach each one (a staircase of
+// ground-coloured voxels through a road, bouncing the wrong colour).
 //
 // Cut-out triangles (coverage under 1: leaves and grass whose texture cuts
 // most of them away) fill a voxel only as often as they would hide what is
@@ -97,9 +103,10 @@ public:
     // `coverage`: the share of the surface its texture leaves (1: solid);
     // 0 or less (or NaN) adds nothing. `facing`: the way it faces for
     // lighting, if not its own (leafy crowns bend theirs outward); zero or
-    // not finite: its own.
+    // not finite: its own. `ground`: the terrain's (see above; not with
+    // stand_in).
     u32 add_triangle(const Vec3& a, const Vec3& b, const Vec3& c, const Vec3& color, bool stand_in = false,
-                     float coverage = 1.0f, const Vec3& facing = {});
+                     float coverage = 1.0f, const Vec3& facing = {}, bool ground = false);
     // Water's surface (either winding): a voxel it covers at least
     // k_water_share of (its area in the voxel over a face) is water
     // (pack_water_voxel, its colour) over what else is there (the bed at
@@ -136,12 +143,14 @@ private:
         bool solid = false; // a triangle with full coverage touches it
     };
     struct Sum {
-        Part own;   // triangles of objects that stay meshes
-        Part stand; // the stand-in triangles'
+        Part own;    // triangles of objects that stay meshes
+        Part ground; // the terrain's: only where no solid `own` triangle is
+        Part stand;  // the stand-in triangles'
         Part water; // water's surface
         bool touched = false;
     };
-    void add(u32 index, const Vec3& color, const Vec3& normal, float coverage, float cover, bool stand_in);
+    void add(u32 index, const Vec3& color, const Vec3& normal, float coverage, float cover, bool stand_in,
+             bool ground);
     bool fills(const Part& part, u32 index) const;
     std::array<Sum, k_brick_voxels> m_sums{};
     std::array<u16, k_brick_voxels> m_list{}; // the touched voxels, so reset clears only them
