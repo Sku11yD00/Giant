@@ -625,6 +625,7 @@ public:
     virtual void diag_set_queue_wait(bool) {} // DIAGNOSTIC ONLY: the GPU waits for the previous frame before this one's lists (D3D12)
     virtual void diag_set_submit_wait(bool) {} // DIAGNOSTIC ONLY: end_frame waits on the CPU for the previous frame before submitting (D3D12)
     virtual void diag_set_end_mode(u32) {} // DIAGNOSTIC ONLY: 1 sleep 3 ms before submitting, 2 sleep 10 ms, 3 wait for the previous frame after presenting (D3D12)
+    virtual void diag_set_frame_barrier(u32) {} // DIAGNOSTIC ONLY: full barrier at the start of bit 0 the upload list, bit 1 the frame list (D3D12)
 
     // True once the GPU was removed or reset (driver crash, update, TDR).
     // The device cannot recover; the caller must recreate it.

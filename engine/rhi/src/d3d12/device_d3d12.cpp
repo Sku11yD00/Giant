@@ -511,6 +511,17 @@ public:
     bool m_diag_submit_wait = false; // DIAGNOSTIC ONLY
     void diag_set_end_mode(u32 mode) override { m_diag_end_mode = mode; } // DIAGNOSTIC ONLY
     u32 m_diag_end_mode = 0; // DIAGNOSTIC ONLY
+    void diag_set_frame_barrier(u32 mode) override { m_diag_frame_barrier = mode; } // DIAGNOSTIC ONLY
+    u32 m_diag_frame_barrier = 0; // DIAGNOSTIC ONLY: bit 0 upload list, bit 1 frame list
+    void diag_full_barrier(ID3D12GraphicsCommandList* list) { // DIAGNOSTIC ONLY
+        D3D12_RESOURCE_BARRIER b[2]{};
+        b[0].Type = D3D12_RESOURCE_BARRIER_TYPE_UAV;
+        b[0].UAV.pResource = nullptr;
+        b[1].Type = D3D12_RESOURCE_BARRIER_TYPE_ALIASING;
+        b[1].Aliasing.pResourceBefore = nullptr;
+        b[1].Aliasing.pResourceAfter = nullptr;
+        list->ResourceBarrier(2, b);
+    }
     bool device_lost() const override { return m_lost; }
     u32 validation_errors() const override;
     bool validation_enabled() const override { return m_info_queue != nullptr; }
@@ -1356,6 +1367,9 @@ ID3D12GraphicsCommandList* D3D12Device::upload_list() {
         return nullptr;
     }
     m_upload_open = true;
+    if ((m_diag_frame_barrier & 1u) != 0u) {
+        diag_full_barrier(m_upload_list.Get()); // DIAGNOSTIC 20/21
+    }
     if (timing()) {
         m_upload_list->EndQuery(frame.queries.Get(), D3D12_QUERY_TYPE_TIMESTAMP,
                                 k_query_upload_begin);
@@ -2424,6 +2438,9 @@ CommandList* D3D12Device::begin_frame(SwapChain* swap_chain) {
     frame.allocator->Reset();
     m_list->Reset(frame.allocator.Get(), nullptr);
     bind_globals(m_list.Get());
+    if ((m_diag_frame_barrier & 2u) != 0u) {
+        diag_full_barrier(m_list.Get()); // DIAGNOSTIC 20/22
+    }
     if (timing()) {
         m_list->EndQuery(frame.queries.Get(), D3D12_QUERY_TYPE_TIMESTAMP, k_query_frame_begin);
     }
