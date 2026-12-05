@@ -1005,8 +1005,9 @@ struct LightPush {
     u32 bodies;
     u32 bodies_offset;
     u32 body_entries_offset;
+    u32 smooth_cones; // RenderSettings::gi_smooth_cones
 };
-static_assert(sizeof(LightPush) == 80);
+static_assert(sizeof(LightPush) == 84);
 inline constexpr u32 k_no_brick = ~0u;  // a slot with nothing in it
 inline constexpr u32 k_unbuilt = ~1u;   // a slot not built yet: use the next coarser level
 

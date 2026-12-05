@@ -759,6 +759,12 @@ struct RenderSettings {
     // frames. Off: the flat sky and ground colours.
     bool gi = true;
     u32 gi_bricks_per_frame = 256;
+    // A voxel gathers its light with cones that sample coarser voxels as
+    // they widen. On: each such sample is the eight voxels round the point,
+    // weighted by distance, so the light changes smoothly from voxel to
+    // voxel. Off: the nearest voxel alone, cheaper, and neighbouring voxels'
+    // light can differ by a third (squares on shaded ground).
+    bool gi_smooth_cones = true;
     // Reflections on glossy surfaces (lit views): a cone through the lit
     // voxel world along the mirror direction, as wide as the highlight
     // (needs gi), and, where what it meets is on screen, a sharp one from

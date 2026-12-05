@@ -166,12 +166,71 @@ bool voxel_at(VoxelWorld w, ByteAddressBuffer levels, ByteAddressBuffer pool, By
     return false;
 }
 
+// What a cone's sample at camera-relative `p` meets on `level`: the
+// 2 x 2 x 2 voxels around the point, weighted by distance, so the answer
+// changes smoothly as the point moves (the nearest voxel alone made every
+// voxel whose sample fell in the same coarse voxel take the same light, and
+// the next one over another: squares of light on the ground). rgb: what the
+// filled ones send back along `dir`, a: how much of the sample they fill
+// (both times their weights). `ground` leaves out the cone's own surface
+// (trace_cone). Bricks not built yet count as empty. `nearest` is the
+// nearest voxel's answer and `brick` its brick's pool index: returned as it
+// is within half a voxel of the window's edge, where the eight are not all
+// inside.
+float4 voxels_around(VoxelWorld w, RWByteAddressBuffer light, Frame f, ByteAddressBuffer levels, ByteAddressBuffer pool,
+                     ByteAddressBuffer table, float3 p, float3 dir, float4 ground, uint level, float4 nearest,
+                     uint brick) {
+    const Level l = load_level(levels, w.levels_offset, level);
+    const int n = int(w.bricks_per_axis);
+    const uint slots = uint(n * n * n);
+    const int edge = n * 8;
+    const float size = l.brick_size / 8.0;
+    const float3 g = (p - l.origin) / size - 0.5;
+    const int3 base = int3(floor(g));
+    const float3 within = g - float3(base);
+    float4 met = nearest;
+    if (all(base >= int3(0, 0, 0)) && all(base + 1 < int3(edge, edge, edge))) {
+        met = float4(0.0, 0.0, 0.0, 0.0);
+        // All eight in one empty brick (most samples: open air): nothing.
+        const bool open = brick == k_no_brick && all((base >> 3) == ((base + 1) >> 3));
+        if (!open) {
+            for (uint c = 0; c < 8; ++c) {
+                const int3 o = int3(int(c & 1u), int((c >> 1) & 1u), int(c >> 2));
+                const float3 t3 = lerp(1.0 - within, within, float3(o));
+                const float wt = t3.x * t3.y * t3.z;
+                const int3 v = base + o;
+                const uint index = table.Load((level * slots + slot_of(l.brick + (v >> 3), n)) * 4);
+                bool take = wt > 0.0 && index < k_unbuilt;
+                const int3 local = v & 7;
+                const uint at = uint(local.x + 8 * (local.y + 8 * local.z));
+                if (take) {
+                    const uint word = pool.Load(index * k_brick_bytes + (at >> 5) * 4);
+                    take = ((word >> (at & 31u)) & 1u) != 0u;
+                }
+                if (take) {
+                    const float3 centre = l.origin + (float3(v) + 0.5) * size;
+                    take = dot(ground.xyz, centre) - ground.w >= 0.5 * size;
+                }
+                if (take) {
+                    const uint packed = pool.Load(index * k_brick_bytes + 64 + at * 4);
+                    const uint lw = light.Load((index * k_brick_voxels + at) * 4);
+                    const float3 lamp = voxel_lamp(w, index * k_brick_voxels + at);
+                    met += wt * float4(voxel_seen(f, packed, lw, lamp, dir), 1.0);
+                }
+            }
+        }
+    }
+    return met;
+}
+
 // Cones: tan of the half angle, and how opaque a filled voxel is (a
 // surface voxel at its level's size; a little light gets past, as coarse
 // voxels are fuller than what they hold).
 static const float k_cone_tan = 0.577; // 30 degrees
 static const float k_cone_alpha = 0.85;
 static const uint k_cone_steps = 24;
+// RenderSettings::gi_smooth_cones (set by the pass that lights voxels).
+static bool g_smooth_cones = true;
 
 // The light arriving along a cone from `origin` (camera-relative) along
 // `dir` (unit), from `t` on, sampling levels `min_level` and up with
@@ -208,13 +267,22 @@ float3 trace_cone(VoxelWorld w, RWByteAddressBuffer light, Frame f, float3 origi
         if (filled) {
             filled = dot(ground.xyz, centre) - ground.w >= 0.5 * size;
         }
+        float4 met = float4(0.0, 0.0, 0.0, 0.0);
         if (filled) {
             const uint packed = pool.Load(index * k_brick_bytes + 64 + voxel * 4);
             const uint lw = light.Load((index * k_brick_voxels + voxel) * 4);
             const float3 lamp = voxel_lamp(w, index * k_brick_voxels + voxel);
-            color += (1.0 - a) * k_cone_alpha * voxel_seen(f, packed, lw, lamp, dir);
-            a += (1.0 - a) * k_cone_alpha;
+            met = float4(voxel_seen(f, packed, lw, lamp, dir), 1.0);
         }
+        if (g_smooth_cones && used > min_level) {
+            // Coarser than the voxel being lit: its neighbours' samples fall
+            // in the same coarse voxels, so the nearest one alone would step.
+            // (On its own level each voxel's samples sit in the grid as its
+            // neighbours' do, a voxel over.)
+            met = voxels_around(w, light, f, levels, pool, table, origin + dir * t, dir, ground, used, met, index);
+        }
+        color += (1.0 - a) * k_cone_alpha * met.rgb;
+        a += (1.0 - a) * k_cone_alpha * met.a;
         t += max(width * 0.5, size * 0.5);
     }
     return color + (1.0 - a) * sky_radiance(f, dir);

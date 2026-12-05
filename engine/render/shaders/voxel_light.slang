@@ -34,6 +34,7 @@ struct LightPush {
     uint bodies;      // gpu::VoxelBody each, then the jobs' entries
     uint bodies_offset;
     uint body_entries_offset;
+    uint smooth_cones;
 };
 ConstantBuffer<LightPush> push : register(b0);
 
@@ -175,6 +176,7 @@ void cs_light(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
     if (group.x >= push.count) {
         return;
     }
+    g_smooth_cones = push.smooth_cones != 0u;
     ByteAddressBuffer jobs = read_buffer(push.jobs);
     const uint at = push.jobs_offset + group.x * 32;
     const uint4 head = jobs.Load4(at);

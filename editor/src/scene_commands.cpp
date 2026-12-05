@@ -900,6 +900,7 @@ Json render_settings_json(const EditorState& state) {
             {"shadow_pages_per_frame", state.render_settings.shadow_pages_per_frame},
             {"gi", state.render_settings.gi},
             {"gi_bricks_per_frame", state.render_settings.gi_bricks_per_frame},
+            {"gi_smooth_cones", state.render_settings.gi_smooth_cones},
             {"reflections", state.render_settings.reflections},
             {"screen_space_reflections", state.render_settings.screen_space_reflections},
             {"glossy_reflections", state.render_settings.glossy_reflections},
@@ -2312,6 +2313,9 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
          "gi: global illumination (default on; lit views and the voxel view, voxel_world on): bounce and "
          "sky light from the lit voxel world; up to gi_bricks_per_frame voxel bricks (default 256) are lit "
          "again a frame, new and rebuilt ones first; last_frame.gi has this frame's work. "
+         "gi_smooth_cones (default true): the cones a voxel gathers its light with take coarser voxels "
+         "eight at a time, weighted by distance, so bounce light changes smoothly from voxel to voxel; "
+         "false: the nearest voxel alone, cheaper, with voxel-sized squares of light on shaded ground. "
          "reflections: glossy surfaces reflect along the mirror direction (default on; lit views): a cone "
          "through the lit voxel world as wide as the highlight (needs gi), and with screen_space_reflections "
          "(default on) a sharp reflection from the image itself where what it meets is on screen; with "
@@ -2427,6 +2431,7 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
                 {"gi", {{"type", "boolean"}}},
                 {"gi_bricks_per_frame", {{"type", "integer"}, {"minimum", 1}, {"maximum", 4096},
                                          {"description", "Voxel bricks lit a frame at most. Default 256."}}},
+                {"gi_smooth_cones", {{"type", "boolean"}}},
                 {"reflections", {{"type", "boolean"}}},
                 {"screen_space_reflections", {{"type", "boolean"}}},
                 {"glossy_reflections", {{"type", "boolean"}}},
@@ -2531,6 +2536,7 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
              r.shadow_pages_per_frame = args.value("shadow_pages_per_frame", r.shadow_pages_per_frame);
              r.gi = args.value("gi", r.gi);
              r.gi_bricks_per_frame = args.value("gi_bricks_per_frame", r.gi_bricks_per_frame);
+             r.gi_smooth_cones = args.value("gi_smooth_cones", r.gi_smooth_cones);
              r.reflections = args.value("reflections", r.reflections);
              r.screen_space_reflections = args.value("screen_space_reflections", r.screen_space_reflections);
              r.glossy_reflections = args.value("glossy_reflections", r.glossy_reflections);
