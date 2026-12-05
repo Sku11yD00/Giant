@@ -562,7 +562,7 @@ std::vector<ShadowPages::Draw> ShadowPages::plan(u32 budget, u32 sway_budget) {
         const Page& p = m_pages[i];
         // (A cover page nothing asks for: now and then, so what moves about the camera all the time
         // does not draw three levels every frame for a stand-in.)
-        if (p.physical != k_no_page && p.dirty &&
+        if (p.physical != k_no_page && p.dirty && !(diag_no_redraw && p.drawn) &&
             (!p.drawn || p.used + k_recent_frames >= m_frame ||
              (p.cover == m_frame && p.dirty_since + k_cover_frames <= m_frame))) {
             m_waiting.push_back(i);
@@ -640,7 +640,7 @@ std::vector<ShadowPages::Draw> ShadowPages::plan(u32 budget, u32 sway_budget) {
     // Then pages under swaying things, drawn longest ago first (those
     // shading asks for: the rest wait until asked again).
     m_stats.swayed = 0;
-    if (sway_budget > 0) {
+    if (sway_budget > 0 && !diag_no_redraw) {
         m_swaying.clear();
         for (u32 i = 0; i < m_pages.size(); ++i) {
             const Page& p = m_pages[i];

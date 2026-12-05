@@ -3284,6 +3284,7 @@ void Renderer::draw_shadows(rhi::CommandList& cmd, FrameData& data, const FrameI
                             const gpu::FrameConstants& base) {
     const u32 budget = std::clamp<u32>(frame.settings.shadow_pages_per_frame, 1u, 4096u);
     const u32 sway_budget = std::min<u32>(frame.settings.wind_shadow_pages_per_frame, 4096u);
+    m_shadows->diag_no_redraw = frame.settings.shadow_debug == 8u; // DIAGNOSTIC ONLY
     const std::vector<ShadowPages::Draw> draws = m_shadows->plan(budget, sway_budget);
     // The table and levels as they are now, drawn pages marked: shading and
     // the page raster read them.
