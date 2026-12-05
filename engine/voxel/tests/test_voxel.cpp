@@ -387,6 +387,27 @@ GIANT_TEST("voxel: clipmap levels double, slots are stable and unique") {
     GIANT_CHECK(clip.bricks_touching(0, {100, 0, 0}, {101, 1, 1}).count() == 0);
     const BrickBox ground = clip.bricks_touching(0, {-1000, -0.01, -1000}, {1000, 0.01, 1000});
     GIANT_CHECK(ground.count() == 8 * 8 * 2);
+    // From level 0's bricks at its corners: the same bricks on every level, either side of zero.
+    {
+        Clipmap far_clip(ClipmapDesc{});
+        far_clip.recenter({-37.3, 12.9, 4001.2});
+        const DVec3 boxes[][2] = {{{-40.1, 10.0, 3999.9}, {-33.7, 19.5, 4003.0}}, {{-1.0, -1.0, 3990.0}, {1.0, 1.0, 4010.0}},
+                                  {{-300.2, -64.0, 3700.0}, {-299.9, -63.9, 3700.1}}, {{-5000.0, -5000.0, -5000.0}, {5000.0, 5000.0, 9000.0}},
+                                  {{-36.0, 12.0, 4000.0}, {-36.0, 12.0, 4000.0}}};
+        bool same = true;
+        u64 touched_any = 0;
+        for (const auto& b : boxes) {
+            const BrickCoord lo = far_clip.brick_at(0, b[0]), hi = far_clip.brick_at(0, b[1]);
+            for (u32 level = 0; level < far_clip.levels(); ++level) {
+                const BrickBox by_place = far_clip.bricks_touching(level, b[0], b[1]);
+                const BrickBox by_brick = far_clip.bricks_between(level, lo, hi);
+                same = same && by_place.count() == by_brick.count() &&
+                       (by_place.count() == 0 || (by_place.min == by_brick.min && by_place.max == by_brick.max));
+                touched_any += by_place.count();
+            }
+        }
+        GIANT_CHECK(same && touched_any > 100);
+    }
 }
 
 GIANT_TEST("voxel: moving the camera brings in exactly the new slabs") {

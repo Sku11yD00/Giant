@@ -171,6 +171,8 @@ if(GIANT_BUILD_TESTS)
     add_test(NAME sandbox_checks COMMAND Python3::Interpreter ${PROJECT_SOURCE_DIR}/tools/test_sandbox.py)
     # The crowd gate's own arithmetic: the square's plan, its flight and its checks (no editor).
     add_test(NAME crowd_gate_checks COMMAND Python3::Interpreter ${PROJECT_SOURCE_DIR}/tools/test_crowd_gate.py)
+    # The forest gate's own arithmetic: its tree count, its flight and its checks (no editor).
+    add_test(NAME forest_gate_checks COMMAND Python3::Interpreter ${PROJECT_SOURCE_DIR}/tools/test_forest_gate.py)
     # The N2 gate's scene and flight, on the null device (the software
     # renderer would take hours): everything but the speed. Optimised builds
     # only: a debug or sanitizer build takes most of an hour over it.
@@ -217,6 +219,11 @@ if(GIANT_BUILD_TESTS)
         COMMAND Python3::Interpreter ${PROJECT_SOURCE_DIR}/tools/crowd_gate.py
                 $<TARGET_FILE:giant_editor> --hidden --backend null)
       set_tests_properties(editor_crowd_gate PROPERTIES TIMEOUT 1800 ENVIRONMENT "${gate_env}")
+      # The forest gate: far more trees than can be drawn one by one, trees near and far tiles past the budget.
+      add_test(NAME editor_forest_gate
+        COMMAND Python3::Interpreter ${PROJECT_SOURCE_DIR}/tools/forest_gate.py
+                $<TARGET_FILE:giant_editor> --hidden --backend null)
+      set_tests_properties(editor_forest_gate PROPERTIES TIMEOUT 1800 ENVIRONMENT "${gate_env}")
       # The game gate (standalone game part 5): the valley packaged as a game, that game begun, run through, saved and taken up again.
       add_test(NAME editor_game_gate
         COMMAND Python3::Interpreter ${PROJECT_SOURCE_DIR}/tools/game_gate.py

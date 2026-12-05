@@ -3182,6 +3182,11 @@ VoxelProbe VoxelScene::probe(u32 level, const DVec3& position) const {
 }
 
 bool VoxelScene::holds(u32 index) const {
+    Seen seen;
+    return holds(index, seen);
+}
+
+bool VoxelScene::holds(u32 index, Seen& seen) const {
     if (!m_clipmap.placed() || index >= m_copies.size() || m_rebuild_again || m_owed.has(index) ||
         (index < m_changed.size() && m_changed[index] != 0)) {
         return false;
@@ -3191,19 +3196,36 @@ bool VoxelScene::holds(u32 index) const {
     }
     const Box& b = m_copies[index].box;
     const u32 top = m_clipmap.levels() - 1;
-    if (b.empty() || !m_clipmap.contains(top, m_clipmap.brick_at(top, b.min)) ||
-        !m_clipmap.contains(top, m_clipmap.brick_at(top, b.max))) {
+    if (b.empty()) {
+        return false;
+    }
+    // (Asked of every level: from level 0's bricks at its corners, with no division a level.)
+    const voxel::BrickCoord lo = m_clipmap.brick_at(0, b.min), hi = m_clipmap.brick_at(0, b.max);
+    const int up = static_cast<int>(std::min<u32>(top, 30));
+    if (!m_clipmap.contains(top, {lo.x >> up, lo.y >> up, lo.z >> up}) || !m_clipmap.contains(top, {hi.x >> up, hi.y >> up, hi.z >> up})) {
         return false;
     }
     constexpr u64 k_most_bricks = 512; // more under one instance on a level: not worth checking
+    const auto same = [](const voxel::BrickBox& a, const voxel::BrickBox& c) {
+        return a.count() != 0 && a.min.x == c.min.x && a.min.y == c.min.y && a.min.z == c.min.z && a.max.x == c.max.x &&
+               a.max.y == c.max.y && a.max.z == c.max.z;
+    };
     for (u32 level = 0; level <= top; ++level) {
-        const voxel::BrickBox box = m_clipmap.bricks_touching(level, b.min, b.max);
+        const voxel::BrickBox box = m_clipmap.bricks_between(level, lo, hi);
         if (box.count() == 0) {
             continue;
         }
         if (box.count() > k_most_bricks) {
             return false;
         }
+        const bool kept = level < Seen::k_levels;
+        if (kept && same(seen.there[level], box)) {
+            continue;
+        }
+        if (kept && same(seen.missing[level], box)) {
+            return false;
+        }
+        if (kept) seen.missing[level] = box; // (until found all there, below)
         if (level < m_job_bounds.size() && voxel::intersect(m_job_bounds[level], box).count() > 0) {
             for (const voxel::BrickBox& job : m_job_boxes[level]) {
                 if (voxel::intersect(job, box).count() > 0) {
@@ -3226,6 +3248,10 @@ bool VoxelScene::holds(u32 index) const {
                     }
                 }
             }
+        }
+        if (kept) {
+            seen.there[level] = box;
+            seen.missing[level] = {};
         }
     }
     return true;

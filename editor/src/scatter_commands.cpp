@@ -295,6 +295,7 @@ Json far_json(const FarScatter& canopies) {
     Json out = {{"on", canopies.on},   {"radius", canopies.radius}, {"tiles", s.tiles},       {"points", s.points},
                 {"groups", s.groups},  {"building", s.building},    {"left_out", s.left_out}, {"made", s.made}};
     out["far_field_from"] = std::isfinite(canopies.far_field_limit()) ? Json(canopies.far_field_limit()) : Json(nullptr);
+    out["budget_edge"] = std::isfinite(canopies.budget_edge()) ? Json(canopies.budget_edge()) : Json(nullptr);
     return out;
 }
 
@@ -423,10 +424,13 @@ void register_scatter_commands(ai::CommandRegistry& registry, EditorState& state
          "Far scatter: past where the layers' placements are drawn one by one (2 km), each cell's are one block of "
          "data (how high they stand, how much ground they cover and their colour, by 8 m squares; nothing kept of "
          "each), made on a worker thread and shown by the voxel far field, so forests reach the horizon for no "
-         "instance. `on` (default true), `radius` (metres from the camera, 0 to 16384; default 8192). View only, not "
+         "instance. Nearer cells the scatter's instance budget leaves out (in get_scatter's `cells_cut_short`) are "
+         "tiles too, and the far field then begins just before the nearest of them: every small still thing past "
+         "that is voxels, not its mesh. `on` (default true), `radius` (metres from the camera, 0 to 16384; default 8192). View only, not "
          "saved. Returns get_scatter's `far`: `on`, `radius`, `tiles` (cells held), `points` (placements they stand "
-         "for), `groups`, `building` (0 when all are made), `made`, `left_out` and `far_field_from` (the distance the far "
-         "field is held to begin by while tiles are held; null: none).",
+         "for), `groups`, `building` (0 when all are made), `made`, `left_out`, `far_field_from` (the distance the far "
+         "field is held to begin by while tiles are held, through the air; null: none) and `budget_edge` (metres to the nearest cell the "
+         "budget left to the tiles; null: none).",
          Json{{"type", "object"},
               {"additionalProperties", false},
               {"properties", {{"on", {{"type", "boolean"}}}, {"radius", number(0, FarScatter::k_max_radius, "Metres. Default 8192.")}}}},

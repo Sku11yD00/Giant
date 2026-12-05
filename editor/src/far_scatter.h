@@ -14,13 +14,15 @@
 // square about the camera), and of those waiting the nearest is made first.
 //
 // Which cells are shown: those whose centre is past the placer's radius,
-// out to `radius`, and those within it that the placer, with nothing left
-// to place, draws nothing for (left out over its budget: the canopy stands
-// in). The far field shows them from far_field_limit() on, which the
-// frame's far_field_distance is held to (a cell left out nearer than that
-// is in the voxel world's light only). Cells in a ring just inside the
-// placer's radius (k_ring) have theirs made ahead and kept here, and the
-// groups about that radius are looked at every frame: the frame the placer
+// out to `radius`, and those within it that the placer left out over its
+// budget (ScatterPlacer::left_out: the canopy stands in, so a forest too
+// dense to draw whole is trees as far as the budget reaches and tiles
+// from there). The far field shows them from far_field_limit() on, which
+// the frame's far_field_distance is held to: the placer's radius, or
+// nearer when a cell within it is shown. Cells in a ring just inside the
+// placer's radius (k_ring), and those it draws within as much of where
+// its budget ends, have theirs made ahead and kept here, and the groups
+// about that radius and that edge are looked at every frame: the frame the placer
 // lets a cell go, its tile is handed over (and the frame it places one,
 // the tile goes), so the voxels under it are built once, from one to the
 // other, with no frame of bare ground between.
@@ -100,10 +102,14 @@ public:
     void finish(const world::Scene& scene, const ScatterPlacer& placer, const FarGround* far_ground, const DVec3& camera,
                 const MeshLibrary* meshes, TextureLibrary* textures);
 
-    // The distance the far field must begin by for every tile held to show
-    // whole: the placer's radius less half a cell's diagonal; infinite
-    // while no tile is held.
+    // The distance (through the air) the far field must begin by for every
+    // tile held to show whole: level, the placer's radius or the nearest
+    // cell its budget left out, less half a cell's diagonal; and from over
+    // the tiles their tops' depth below the camera as well. Infinite while
+    // no tile is held.
     double far_field_limit() const { return m_limit; }
+    // How far off (level, to its centre) the nearest cell the placer's budget left out is; infinity: none.
+    double budget_edge() const { return m_budget_edge; }
     FarScatterStats stats() const;
     // The canopy held for a cell (tests, get_scatter): null when none.
     const world::Canopy* find(world::CellCoord cell) const;
@@ -137,6 +143,9 @@ private:
         u64 scene_edits = 0; // the scene's terrain's edits (and one) that scene_hash is of (0: none)
         u64 scene_hash = 0;  // its tiles' versions under the group (0: none of them there)
         bool queued = false;
+        // The highest any tile it held since it last held none reaches (metres, with room for the voxels
+        // that show it): never under what its tiles reach now.
+        float top = -std::numeric_limits<float>::infinity();
     };
     struct Result {
         world::CellCoord group;
@@ -174,6 +183,7 @@ private:
     bool m_shapes_known = false; // the shapes are of these layers (else nothing is made yet)
     bool m_placer_idle = false;  // the placer has nothing left to place, this frame
     i32 m_half = 0;        // the sweep's square, groups either side, as last seen
+    double m_budget_edge = std::numeric_limits<double>::infinity(); // the nearest cell the placer left out, this frame
     u64 m_serial = 0;
     u64 m_made = 0;
     u64 m_left_out = 0;
