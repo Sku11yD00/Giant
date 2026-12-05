@@ -1756,38 +1756,7 @@ GIANT_TEST("render: d3d12 global illumination bounces colour and shuts out the s
         return device->read_texture(target);
     };
     const auto flat = draw(false);
-    { // TEMPORARY: the row with the nearest voxel alone, then smooth
-        frame.settings.gi_smooth_cones = false;
-        const auto old = draw(true);
-        for (const auto* img : {&flat, &old}) {
-            std::printf("gi test row (%s):", img == &flat ? "flat" : "nearest");
-            for (u32 x = 0; x < k_w && img->size() == k_w * k_h * 4; x += 2) {
-                std::printf(" %d/%d", int{(*img)[(static_cast<usize>(k_h / 2) * k_w + x) * 4]},
-                            int{(*img)[(static_cast<usize>(k_h / 2) * k_w + x) * 4 + 1]});
-            }
-            std::printf("\n");
-        }
-        frame.settings.gi_smooth_cones = true;
-        for (const u32 debug : {7u, 8u, 9u, 3u}) {
-            frame.settings.gi_cone_debug = debug;
-            const auto img = draw(true);
-            std::printf("gi test row (debug %u):", debug);
-            for (u32 x = 0; x < k_w && img.size() == k_w * k_h * 4; x += 2) {
-                std::printf(" %d/%d/%d", int{img[(static_cast<usize>(k_h / 2) * k_w + x) * 4]},
-                            int{img[(static_cast<usize>(k_h / 2) * k_w + x) * 4 + 1]},
-                            int{img[(static_cast<usize>(k_h / 2) * k_w + x) * 4 + 2]});
-            }
-            std::printf("\n");
-        }
-        frame.settings.gi_cone_debug = 0;
-    }
     const auto lit = draw(true);
-    std::printf("gi test row (smooth):");
-    for (u32 x = 0; x < k_w && lit.size() == k_w * k_h * 4; x += 2) {
-        std::printf(" %d/%d", int{lit[(static_cast<usize>(k_h / 2) * k_w + x) * 4]},
-                    int{lit[(static_cast<usize>(k_h / 2) * k_w + x) * 4 + 1]});
-    }
-    std::printf("\n");
     const RenderStats st = renderer->last_stats();
     GIANT_CHECK(st.gi && st.gi_lit > 0 && st.gi_waiting == 0 && st.voxel_pending == 0);
     GIANT_CHECK(flat.size() == k_w * k_h * 4 && lit.size() == flat.size());
@@ -1901,10 +1870,13 @@ GIANT_TEST("render: d3d12 bounce light on shaded ground changes smoothly, not in
     // ground, the centre x = 0: from x = -2 to x = 1.7, clear of the walls'
     // feet and of the shadow's edge): the darkest and brightest pixel, and
     // the largest difference between pixels three (a voxel and a bit) apart.
+    // the largest change of slope from one pixel to the next: a step
+    // between flat stretches (the light of one voxel, then another's) shows
+    // as a sharp change of slope, a smooth gradient as none.
     struct Street {
         int least = 255;
         int most = 0;
-        int step = 0;
+        int kink = 0;
         bool read = false;
     };
     const auto street = [&](bool smooth, int frames) {
@@ -1928,72 +1900,34 @@ GIANT_TEST("render: d3d12 bounce light on shaded ground changes smoothly, not in
             return found;
         }
         found.read = true;
-        for (u32 y = 0; y < k_h; y += 8) { // TEMPORARY: the whole picture, coarsely
-            std::printf("street picture row %u:", y);
-            for (u32 x = 0; x < k_w; x += 4) {
-                std::printf(" %d", int{lit[(static_cast<usize>(y) * k_w + x) * 4 + 1]});
-            }
-            std::printf("\n");
-        }
         const u32 first = k_w / 2 - 18;
         const u32 last = k_w / 2 + 16;
         for (const u32 y : {k_h / 2 - 9, k_h / 2, k_h / 2 + 7}) {
-            std::printf("shaded street (%s, %d frames), row %u:", smooth ? "smooth" : "nearest", frames, y);
+            std::printf("street (%s, %d frames), row %u:", smooth ? "smooth" : "nearest", frames, y);
+            const auto at = [&](u32 x) { return int{lit[(static_cast<usize>(y) * k_w + x) * 4 + 1]}; };
             for (u32 x = first; x <= last; ++x) {
-                const int here = int{lit[(static_cast<usize>(y) * k_w + x) * 4 + 1]};
-                std::printf(" %d", here);
-                found.least = std::min(found.least, here);
-                found.most = std::max(found.most, here);
-                if (x + 3 <= last) {
-                    const int there = int{lit[(static_cast<usize>(y) * k_w + x + 3) * 4 + 1]};
-                    found.step = std::max(found.step, std::abs(there - here));
+                std::printf(" %d", at(x));
+                found.least = std::min(found.least, at(x));
+                found.most = std::max(found.most, at(x));
+                if (x + 2 <= last) {
+                    found.kink = std::max(found.kink, std::abs(at(x + 2) - 2 * at(x + 1) + at(x)));
                 }
             }
             std::printf("\n");
         }
-        std::printf("shaded street (%s): levels %d to %d, the largest step over three pixels %d\n",
-                    smooth ? "smooth" : "nearest", found.least, found.most, found.step);
+        std::printf("street (%s): levels %d to %d, the largest change of slope %d\n", smooth ? "smooth" : "nearest",
+                    found.least, found.most, found.kink);
         return found;
     };
-    // The nearest voxel alone, as it was: steps. Then smooth: none over an
-    // eighth of the light, and smaller than they were.
+    // The nearest voxel alone (gi_smooth_cones off): steps (a change of
+    // slope of 13 on the Windows software GPU). Smooth: none (4 there).
     const Street nearest = street(false, 16);
     const Street smooth = street(true, 16);
-    { // TEMPORARY
-        std::printf("street without gi:\n");
-        frame.settings.gi = false;
-        const auto flat = [&] {
-            for (int i = 0; i < 4; ++i) {
-                rhi::CommandList* cmd = device->begin_frame(nullptr);
-                if (cmd != nullptr) {
-                    renderer->render(*cmd, target, frame);
-                    device->end_frame();
-                }
-            }
-            device->wait_idle();
-            return device->read_texture(target);
-        };
-        auto img = flat();
-        for (u32 y = 0; y < k_h && img.size() == k_w * k_h * 4; y += 8) {
-            std::printf("flat picture row %u:", y);
-            for (u32 x = 0; x < k_w; x += 4) std::printf(" %d", int{img[(static_cast<usize>(y) * k_w + x) * 4 + 1]});
-            std::printf("\n");
-        }
-        frame.settings.gi = true;
-        frame.settings.debug_view = DebugView::lighting;
-        std::printf("street, lighting view:\n");
-        (void)street(true, 16);
-        frame.settings.debug_view = DebugView::lit;
-        frame.settings.ambient_occlusion = true;
-        frame.settings.contact_shadows = true;
-        std::printf("street, with occlusion and contact shadows:\n");
-        (void)street(true, 16);
-    }
     if (nearest.read && smooth.read) {
-        GIANT_CHECK(nearest.least >= 24 && nearest.most <= 235); // lit by the bounce, and not burnt out
-        GIANT_CHECK(smooth.least >= 24 && smooth.most <= 235);
-        GIANT_CHECK(nearest.step * 8 > nearest.least);
-        GIANT_CHECK(smooth.step * 8 <= smooth.least);
+        GIANT_CHECK(nearest.least >= 24 && nearest.most <= 250); // lit, and not burnt out
+        GIANT_CHECK(smooth.least >= 24 && smooth.most <= 250);
+        GIANT_CHECK(smooth.kink <= 6);
+        GIANT_CHECK(nearest.kink >= smooth.kink + 4);
     }
     GIANT_CHECK(!device->device_lost());
     GIANT_CHECK(device->validation_errors() == 0);

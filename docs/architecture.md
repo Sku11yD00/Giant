@@ -8081,10 +8081,12 @@ as standing still.
   voxel taking 85% of what is left (times its weight in the sample). A sample on the lit voxel's own level
   is the voxel it falls in (its neighbours' samples sit in the grid as its
   own do, a voxel over); on a coarser level it is the 2 x 2 x 2 voxels
-  around the point, weighted by distance (`voxels_around`), so the light
+  around the point, weighted by distance (`voxels_around`; the nearest
+  voxel within half a voxel of the level's window edge), so the light
   changes smoothly from one voxel to the next (the nearest coarse voxel
   alone gave neighbours whose samples fell in different coarse voxels
-  light a third apart: squares on a shaded road). Voxels straddling the surface the
+  light a third apart: squares on a shaded road). `gi_smooth_cones` off
+  takes the nearest alone, cheaper. Voxels straddling the surface the
   cone leaves (centre less than half a voxel above its plane, taken a
   voxel above the lit voxel's centre: a surface on a voxel boundary fills
   a voxel on each side) are left out, as coarse voxels are fuller than what they hold (the sun march

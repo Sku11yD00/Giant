@@ -177,7 +177,6 @@ void cs_light(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
         return;
     }
     g_smooth_cones = push.smooth_cones != 0u;
-    g_cone_debug = push.smooth_cones;
     ByteAddressBuffer jobs = read_buffer(push.jobs);
     const uint at = push.jobs_offset + group.x * 32;
     const uint4 head = jobs.Load4(at);

@@ -765,7 +765,6 @@ struct RenderSettings {
     // voxel. Off: the nearest voxel alone, cheaper, and neighbouring voxels'
     // light can differ by a third (squares on shaded ground).
     bool gi_smooth_cones = true;
-    u32 gi_cone_debug = 0; // TEMPORARY (finding a Windows-only fault): 2 to 4, see voxel_gi.slang
     // Reflections on glossy surfaces (lit views): a cone through the lit
     // voxel world along the mirror direction, as wide as the highlight
     // (needs gi), and, where what it meets is on screen, a sharp one from
