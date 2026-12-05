@@ -1836,6 +1836,14 @@ bool Renderer::mesh_ready(MeshId id) const {
     return id < m_meshes.size() && m_meshes[id].live && m_streamer->ready(id);
 }
 
+u32 Renderer::set_far_tiles(std::span<const FarTile> set, std::span<const FarTileKey> removed) {
+    return m_voxels->set_far_tiles(set, removed);
+}
+
+void Renderer::clear_far_tiles() { m_voxels->clear_far_tiles(); }
+
+u32 Renderer::far_tiles() const { return m_voxels->far_tiles(); }
+
 const geometry::ClusterMesh* Renderer::mesh(MeshId id) const {
     return id < m_meshes.size() && m_meshes[id].live ? m_meshes[id].data.get() : nullptr;
 }

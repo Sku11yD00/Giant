@@ -108,6 +108,14 @@ public:
     // its valley), water only where nothing else is (a voxel it only
     // touches, at its edge, is not water).
     u32 add_water_triangle(const Vec3& a, const Vec3& b, const Vec3& c, const Vec3& color);
+    // A block of small things too many to add one by one (a far tile's
+    // column of trees): the box `lo` to `hi` in the brick's frame, `cover`
+    // (0 to 1) the share of its plan they cover. Each voxel it reaches
+    // takes, as a stand-in's cut-out, that cover times the share of the
+    // voxel's plan the box lies over: filled when the sum reaches the
+    // voxel's dithered threshold, so a thin wood is a sparse field and a
+    // thick one solid. Facing up. Returns the voxels looked at.
+    u32 add_block(const Vec3& lo, const Vec3& hi, const Vec3& color, float cover);
     // A whole object far smaller than a voxel, at `at` (outside the brick: nothing), as its
     // `triangles` would add were each wholly in that voxel: their `area` in all (cut-outs' cover),
     // the sum of their unit `normals` (its facing; zero: +Y), `color` and `coverage` as

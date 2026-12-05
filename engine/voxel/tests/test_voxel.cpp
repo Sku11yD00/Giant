@@ -502,3 +502,50 @@ GIANT_TEST("voxel: a narrow river in a coarse voxel gives way to the valley, wat
     GIANT_CHECK(brick.occupied(voxel_index(6, 0, 3)) && water_voxel(brick.voxels[voxel_index(6, 0, 3)]));
     GIANT_CHECK(brick.occupied(voxel_index(0, 6, 0)) && water_voxel(brick.voxels[voxel_index(0, 6, 0)]));
 }
+
+GIANT_TEST("voxel: a block of small things fills voxels by its cover, as stand-ins") {
+    BrickBuilder b;
+    b.reset(2.0f, 7);
+    const Vec3 green{0.1f, 0.5f, 0.1f};
+    // Wholly covered: every voxel under it, from the ground to its top, and no other.
+    GIANT_CHECK(b.add_block({0.0f, 2.0f, 0.0f}, {8.0f, 7.0f, 4.0f}, green, 1.0f) == 4 * 3 * 2);
+    Brick brick = b.build();
+    GIANT_CHECK(brick.count() == 4 * 3 * 2);
+    const u32 inside = voxel_index(1, 2, 1);
+    GIANT_CHECK(brick.occupied(inside) && brick.stands_in(inside) && !brick.occupied(voxel_index(1, 0, 1)) &&
+                !brick.occupied(voxel_index(1, 4, 1)) && !brick.occupied(voxel_index(1, 2, 2)) && !brick.occupied(voxel_index(4, 2, 1)));
+    GIANT_CHECK(unpack_normal(brick.voxels[inside]).y > 0.99f && std::fabs(unpack_color(brick.voxels[inside]).y - 0.5f) < 0.05f);
+    // Half covered: about half of them, the same ones each time; none: nothing; outside or empty: nothing.
+    b.reset(2.0f, 7);
+    b.add_block({0.0f, 0.0f, 0.0f}, {16.0f, 16.0f, 16.0f}, green, 0.5f);
+    brick = b.build();
+    GIANT_CHECK(brick.count() > 512 * 3 / 10 && brick.count() < 512 * 7 / 10);
+    BrickBuilder again;
+    again.reset(2.0f, 7);
+    again.add_block({0.0f, 0.0f, 0.0f}, {16.0f, 16.0f, 16.0f}, green, 0.5f);
+    GIANT_CHECK(again.build().occupancy == brick.occupancy);
+    b.reset(2.0f, 7);
+    GIANT_CHECK(b.add_block({0.0f, 0.0f, 0.0f}, {16.0f, 16.0f, 16.0f}, green, 0.0f) == 0 &&
+                b.add_block({16.0f, 0.0f, 0.0f}, {20.0f, 4.0f, 4.0f}, green, 1.0f) == 0 &&
+                b.add_block({4.0f, 4.0f, 4.0f}, {4.0f, 8.0f, 8.0f}, green, 1.0f) == 0 && b.empty());
+    // What is no number is nothing; a block partly outside is its part inside.
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    GIANT_CHECK(b.add_block({nan, 0.0f, 0.0f}, {4.0f, 4.0f, 4.0f}, green, 1.0f) == 0 &&
+                b.add_block({0.0f, 0.0f, 0.0f}, {4.0f, nan, 4.0f}, green, 1.0f) == 0 &&
+                b.add_block({0.0f, 0.0f, 0.0f}, {4.0f, 4.0f, 4.0f}, green, nan) == 0 && b.empty());
+    GIANT_CHECK(b.add_block({-6.0f, -6.0f, 12.0f}, {2.0f, 2.0f, 40.0f}, green, 1.0f) == 2 && b.build().count() == 2);
+    // Small blocks in one coarse voxel add up: four quarter-plan blocks, wholly covered, fill it.
+    b.reset(16.0f, 7);
+    for (int k = 0; k < 4; ++k) {
+        const float x = static_cast<float>(k % 2) * 8.0f, z = static_cast<float>(k / 2) * 8.0f;
+        b.add_block({x, 0.0f, z}, {x + 8.0f, 10.0f, z + 8.0f}, green, 1.0f);
+    }
+    brick = b.build();
+    GIANT_CHECK(brick.count() == 1 && brick.stands_in(voxel_index(0, 0, 0)));
+    // Over the ground's own voxel it shows (a far wood stays green over its ground).
+    b.reset(2.0f, 7);
+    b.add_triangle({0.0f, 1.0f, 0.0f}, {0.0f, 1.0f, 4.0f}, {4.0f, 1.0f, 0.0f}, {0.4f, 0.3f, 0.2f});
+    b.add_block({0.0f, 0.0f, 0.0f}, {2.0f, 2.0f, 2.0f}, green, 1.0f);
+    brick = b.build();
+    GIANT_CHECK(brick.stands_in(voxel_index(0, 0, 0)) && unpack_color(brick.voxels[voxel_index(0, 0, 0)]).y > 0.4f);
+}

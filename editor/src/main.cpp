@@ -34,6 +34,7 @@
 #include "ui/imgui_layer.h"
 #include "viewport_camera.h"
 #include "far_ground.h"
+#include "far_scatter.h"
 #include "scatter_placer.h"
 #include "animation_state.h"
 #include "cloth_state.h"
@@ -570,6 +571,8 @@ int run(const Options& options) {
     state.far_ground = &far_ground;
     editor::ScatterPlacer scatter;
     state.scatter = &scatter;
+    editor::FarScatter far_scatter(renderer.get()); // after the renderer: released first
+    state.far_scatter = &far_scatter;
     editor::WeatherState weather;
     state.weather = &weather;
     editor::ClockState time_of_day; // the time of day shown (play moves it on)
@@ -870,6 +873,14 @@ int run(const Options& options) {
                 loading ? editor::ScatterPlacer::k_loading_instances_per_frame : editor::ScatterPlacer::k_instances_per_frame;
         }
         scatter.update(state.scene, terrain_meshes.last_changes());
+        {
+            // Past the placer's radius a cell's placements are one canopy (behind a loading screen: all at once).
+            far_scatter.groups_per_frame = loading ? editor::FarScatter::k_loading_groups_per_frame : editor::FarScatter::k_groups_per_frame;
+            far_scatter.groups_in_flight = loading ? editor::FarScatter::k_loading_groups_in_flight : editor::FarScatter::k_groups_in_flight;
+            far_scatter.tiles_per_frame = loading ? editor::FarScatter::k_loading_tiles_per_frame : editor::FarScatter::k_tiles_per_frame;
+            far_scatter.can_show = state.render_settings.voxel_world && state.render_settings.voxel_far_field;
+            far_scatter.update(state.scene, scatter, &far_ground, state.camera.position, &meshes, &textures);
+        }
         physics.refresh_forest(state.scene, scatter); // fallen trees of cells placed again, drawn lying this frame
         mark(editor::FramePhase::scatter);
         // Edits since the animation last looked (commands, panels): followed
@@ -917,6 +928,9 @@ int run(const Options& options) {
                                         weather.time());
         editor::clock_sky(input.sky, time_of_day.shown());
         input.settings = state.render_settings;
+        // (The far field begins where the far scatter's tiles do, if nearer: they have no mesh to show before it.)
+        input.settings.far_field_distance =
+            static_cast<float>(std::min(static_cast<double>(input.settings.far_field_distance), far_scatter.far_field_limit()));
         // (And the voxel world, the far land and its light: built with far more of each frame, so
         // play does not begin with it still filling in.)
         if (loading)
@@ -1198,7 +1212,7 @@ int run(const Options& options) {
             view_jump.see(play.playing() ? play.eyes() : state.camera.position, static_cast<double>(delta), screen || (state.game_mode && play.playing()));
             if (view_jump.on()) {
                 const editor::TerrainMeshStats ground = terrain_meshes.stats();
-                u64 coming = u64{ground.building - ground.waiting} + scatter.stats().building;
+                u64 coming = u64{ground.building - ground.waiting} + scatter.stats().building + far_scatter.stats().building;
                 const editor::FarGroundStats chunks = far_ground.stats();
                 coming += chunks.reading + chunks.wanted;
                 for (usize l = 0; l < chunks.building.size(); ++l) coming += chunks.building[l] - chunks.waiting[l];

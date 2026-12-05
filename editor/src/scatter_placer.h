@@ -71,6 +71,9 @@ public:
     void finish(const world::Scene& scene, const world::TerrainChanges& changes);
 
     ScatterStats stats() const;
+    // Whether a cell is near enough to be placed (its centre within `radius` of the camera), and that distance squared.
+    bool in_range(world::CellCoord cell) const;
+    double distance2(world::CellCoord cell) const;
     u64 instances() const { return m_instances; } // what the cells draw now
     DVec3 camera{};        // where the camera is (set before update)
     double radius = 2048.0; // metres from the camera to a cell's centre, at most, for it to be placed
@@ -106,8 +109,6 @@ private:
     void want(world::CellCoord cell, bool first = false);
     void want_around(world::CellCoord cell);
     u64 key_of(const world::Terrain& terrain, world::CellCoord cell) const;
-    bool in_range(world::CellCoord cell) const;
-    double distance2(world::CellCoord cell) const;
     void drop_all();
     void remove(world::CellCoord cell);
     double farthest2() const; // of the cells placed (squared; -1: none)

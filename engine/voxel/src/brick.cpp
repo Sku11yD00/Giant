@@ -344,6 +344,47 @@ u32 BrickBuilder::add_water_triangle(const Vec3& a, const Vec3& b, const Vec3& c
     return tested;
 }
 
+u32 BrickBuilder::add_block(const Vec3& lo, const Vec3& hi, const Vec3& color, float cover) {
+    if (!(cover > 0.0f) || m_water) {
+        return 0; // also NaN
+    }
+    cover = std::min(cover, 1.0f);
+    const float s = m_voxel_size;
+    const float edge = s * static_cast<float>(k_brick_edge);
+    const Vec3 a{std::max(lo.x, 0.0f), std::max(lo.y, 0.0f), std::max(lo.z, 0.0f)};
+    const Vec3 b{std::min(hi.x, edge), std::min(hi.y, edge), std::min(hi.z, edge)};
+    if (!(a.x < b.x && a.y < b.y && a.z < b.z)) {
+        return 0; // outside, empty or NaN
+    }
+    const auto first = [s](float v) { return std::min(static_cast<u32>(v / s), k_brick_edge - 1); };
+    const auto last = [s](float v) { return std::min(static_cast<u32>(std::ceil(v / s)), k_brick_edge); };
+    u32 tested = 0;
+    for (u32 z = first(a.z); z < last(b.z); ++z) {
+        const float lz = std::min(b.z, static_cast<float>(z + 1) * s) - std::max(a.z, static_cast<float>(z) * s);
+        for (u32 x = first(a.x); x < last(b.x); ++x) {
+            const float lx = std::min(b.x, static_cast<float>(x + 1) * s) - std::max(a.x, static_cast<float>(x) * s);
+            const float share = cover * std::max(lx, 0.0f) * std::max(lz, 0.0f) / (s * s);
+            if (!(share > 0.0f)) {
+                continue;
+            }
+            for (u32 y = first(a.y); y < last(b.y); ++y) {
+                ++tested;
+                const u32 index = voxel_index(x, y, z);
+                Sum& sum = m_sums[index];
+                if (!sum.touched) {
+                    sum.touched = true;
+                    m_list[m_touched++] = static_cast<u16>(index);
+                }
+                sum.stand.color += color * share;
+                sum.stand.normal += Vec3{0.0f, 1.0f, 0.0f} * share;
+                sum.stand.weight += share;
+                sum.stand.cover += share;
+            }
+        }
+    }
+    return tested;
+}
+
 bool BrickBuilder::fills(const Part& part, u32 index) const {
     return part.weight > 0.0f && (part.solid || part.cover >= threshold(index));
 }

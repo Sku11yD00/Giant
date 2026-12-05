@@ -900,7 +900,260 @@ bool VoxelScene::water_over(const Box& box) const {
             }
         }
     }
-    return false;
+    bool any = false;
+    far_over(box, [&](const std::shared_ptr<const FarBody>&) {
+        any = true;
+        return false; // (one is enough)
+    });
+    return any;
+}
+
+FarTileKey VoxelScene::far_group_of(const FarTileKey& tile) {
+    const auto down = [](i32 v) { return v >= 0 ? v / k_far_group : -((-(v + 1)) / k_far_group) - 1; };
+    return {down(tile.x), down(tile.z)};
+}
+
+u32 VoxelScene::far_slot_of(const FarTileKey& tile) {
+    const FarTileKey group = far_group_of(tile);
+    return static_cast<u32>((tile.z - group.z * k_far_group) * k_far_group + (tile.x - group.x * k_far_group));
+}
+
+FarTileColumn VoxelScene::FarBody::column(u32 k) const {
+    const FarColumn& c = columns[k];
+    FarTileColumn out;
+    if (c.height == 0) {
+        return out;
+    }
+    const auto channel = [](u8 v) {
+        const float root = static_cast<float>(v) / 255.0f;
+        return root * root;
+    };
+    out.ground = base + static_cast<float>(c.ground) * k_far_ground_step;
+    out.height = static_cast<float>(c.height) * k_far_height_step;
+    out.color = {channel(c.r), channel(c.g), channel(c.b)};
+    out.cover = static_cast<float>(c.cover) / 255.0f;
+    return out;
+}
+
+template <typename Each>
+void VoxelScene::far_over(const Box& box, const Each& each) const {
+    if (m_far.empty() || box.empty()) {
+        return;
+    }
+    const auto tile = [](double v) { return std::floor(v / k_far_tile_size); };
+    const double tx0 = tile(box.min.x), tx1 = tile(box.max.x), tz0 = tile(box.min.z), tz1 = tile(box.max.z);
+    // (Every tile of the group the box's squares reach; false: stop.)
+    const auto over = [&](const FarTileKey& key, const FarGroup& group) {
+        if (!overlaps(group.box.min, group.box.max, box.min, box.max)) {
+            return true;
+        }
+        const double gx = static_cast<double>(key.x) * k_far_group, gz = static_cast<double>(key.z) * k_far_group;
+        const i32 last = k_far_group - 1;
+        const i32 i0 = static_cast<i32>(std::clamp(tx0 - gx, 0.0, static_cast<double>(last)));
+        const i32 i1 = static_cast<i32>(std::clamp(tx1 - gx, 0.0, static_cast<double>(last)));
+        const i32 j0 = static_cast<i32>(std::clamp(tz0 - gz, 0.0, static_cast<double>(last)));
+        const i32 j1 = static_cast<i32>(std::clamp(tz1 - gz, 0.0, static_cast<double>(last)));
+        for (i32 j = j0; j <= j1; ++j) {
+            for (i32 i = i0; i <= i1; ++i) {
+                const std::shared_ptr<const FarBody>& body = group.tiles[static_cast<usize>(j * k_far_group + i)];
+                if (body != nullptr && overlaps(body->box.min, body->box.max, box.min, box.max) && !each(body)) {
+                    return false;
+                }
+            }
+        }
+        return true;
+    };
+    const double g0x = std::floor(tx0 / k_far_group), g1x = std::floor(tx1 / k_far_group);
+    const double g0z = std::floor(tz0 / k_far_group), g1z = std::floor(tz1 / k_far_group);
+    const double limit = static_cast<double>(std::numeric_limits<i32>::max() / 2);
+    if ((g1x - g0x + 1.0) * (g1z - g0z + 1.0) > static_cast<double>(m_far.size()) || g0x < -limit || g0z < -limit ||
+        g1x > limit || g1z > limit) {
+        for (const auto& [key, group] : m_far) {
+            if (!over(key, group)) {
+                return;
+            }
+        }
+        return;
+    }
+    for (i32 z = static_cast<i32>(g0z); z <= static_cast<i32>(g1z); ++z) {
+        for (i32 x = static_cast<i32>(g0x); x <= static_cast<i32>(g1x); ++x) {
+            const FarTileKey key{x, z};
+            if (const auto it = m_far.find(key); it != m_far.end() && !over(key, it->second)) {
+                return;
+            }
+        }
+    }
+}
+
+void VoxelScene::mark_far(u32 level, const voxel::BrickBox& within, const Box& around, const FarGroup& group) {
+    if (!overlaps(group.box.min, group.box.max, around.min, around.max)) {
+        return;
+    }
+    const auto under = [&](const Box& b) {
+        const voxel::BrickBox bricks = voxel::intersect(m_clipmap.bricks_touching(level, b.min, b.max), within);
+        for (u64 k = 0; k < bricks.count(); ++k) {
+            mark(level, brick_of(bricks, k));
+        }
+    };
+    if (m_clipmap.brick_size(level) >= 0.5 * k_far_group * k_far_tile_size) {
+        under(group.box); // (a few bricks; one with no tile over it builds empty)
+        return;
+    }
+    for (const std::shared_ptr<const FarBody>& body : group.tiles) {
+        if (body != nullptr && overlaps(body->box.min, body->box.max, around.min, around.max)) {
+            under(body->box);
+        }
+    }
+}
+
+u32 VoxelScene::set_far_tiles(std::span<const FarTile> set, std::span<const FarTileKey> removed) {
+    if (set.empty() && removed.empty()) {
+        return 0;
+    }
+    const Writing writing(*this);
+    // The boxes changed wait a group's together (tiles come and go a group at a time: one region,
+    // so one job a level, for the 64 of them).
+    FarTileKey waiting_group{};
+    Region* waiting = nullptr;
+    const auto changed = [&](const FarTileKey& key, const Box& box, bool old) {
+        const FarTileKey group = far_group_of(key);
+        if (waiting == nullptr || !(group == waiting_group)) {
+            waiting_group = group;
+            waiting = &m_regions[(u64{1} << 63) | m_next_own_region];
+            m_region_order.push_back((u64{1} << 63) | m_next_own_region++);
+        }
+        (old ? waiting->old : waiting->fresh).push_back(box);
+        touch_building(box);
+    };
+    const auto recount = [](FarGroup& group) {
+        group.box = Box{};
+        for (const std::shared_ptr<const FarBody>& body : group.tiles) {
+            if (body != nullptr) {
+                group.box.min = lower(group.box.min, body->box.min);
+                group.box.max = upper(group.box.max, body->box.max);
+            }
+        }
+    };
+    const auto drop = [&](const FarTileKey& key) {
+        const auto it = m_far.find(far_group_of(key));
+        if (it == m_far.end()) {
+            return;
+        }
+        FarGroup& group = it->second;
+        std::shared_ptr<const FarBody>& body = group.tiles[far_slot_of(key)];
+        if (body == nullptr) {
+            return;
+        }
+        changed(key, body->box, true);
+        body.reset();
+        --m_far_count;
+        if (--group.count == 0) {
+            // (The last of the list takes its place there.)
+            m_far_list[group.at] = m_far_list.back();
+            m_far[m_far_list.back()].at = group.at;
+            m_far_list.pop_back();
+            m_far.erase(far_group_of(key));
+            return;
+        }
+        recount(group);
+    };
+    for (const FarTileKey& key : removed) {
+        drop(key);
+    }
+    u32 left_out = 0;
+    const double square = k_far_tile_size / static_cast<double>(k_far_tile_columns);
+    for (const FarTile& tile : set) {
+        FarBody body;
+        body.key = tile.key;
+        // (What cannot be a column is none: the build never meets a NaN.)
+        const auto stands = [](const FarTileColumn& c) {
+            return c.height > 0.0f && c.cover > 0.0f && std::isfinite(c.ground) && std::isfinite(c.height) &&
+                   std::isfinite(c.color.x) && std::isfinite(c.color.y) && std::isfinite(c.color.z);
+        };
+        float base = std::numeric_limits<float>::infinity();
+        for (const FarTileColumn& c : tile.columns) {
+            if (stands(c)) {
+                base = std::min(base, c.ground);
+            }
+        }
+        drop(tile.key); // (the one held before, if any: its bricks too)
+        if (!std::isfinite(base)) {
+            continue; // nothing stands there
+        }
+        body.base = base;
+        const double x0 = static_cast<double>(tile.key.x) * k_far_tile_size;
+        const double z0 = static_cast<double>(tile.key.z) * k_far_tile_size;
+        double ground = 0.0, height = 0.0, cover = 0.0;
+        Vec3 color{};
+        for (u32 k = 0; k < tile.columns.size(); ++k) {
+            const FarTileColumn& from = tile.columns[k];
+            if (!stands(from)) {
+                continue;
+            }
+            const auto steps = [](float v, float step, float least) {
+                return static_cast<u16>(std::clamp(std::round(v / step), least, 65535.0f));
+            };
+            const auto channel = [](float v) {
+                return static_cast<u8>(std::round(std::sqrt(std::clamp(v, 0.0f, 1.0f)) * 255.0f));
+            };
+            FarColumn& to = body.columns[k];
+            to.ground = steps(from.ground - base, k_far_ground_step, 0.0f);
+            to.height = steps(from.height, k_far_height_step, 1.0f);
+            to.r = channel(from.color.x);
+            to.g = channel(from.color.y);
+            to.b = channel(from.color.z);
+            to.cover = static_cast<u8>(std::clamp(std::round(from.cover * 255.0f), 1.0f, 255.0f));
+            const FarTileColumn c = body.column(k);
+            const double cx = x0 + static_cast<double>(k % k_far_tile_columns) * square;
+            const double cz = z0 + static_cast<double>(k / k_far_tile_columns) * square;
+            body.box.min = lower(body.box.min, DVec3{cx, static_cast<double>(c.ground), cz});
+            body.box.max = upper(body.box.max, DVec3{cx + square, static_cast<double>(c.ground) + static_cast<double>(c.height), cz + square});
+            const double w = static_cast<double>(c.cover);
+            ground += static_cast<double>(c.ground) * w;
+            height += static_cast<double>(c.height) * w;
+            color = color + c.color * c.cover;
+            cover += w;
+        }
+        body.whole.ground = static_cast<float>(ground / cover);
+        body.whole.height = static_cast<float>(height / cover);
+        body.whole.color = color * static_cast<float>(1.0 / cover);
+        body.whole.cover = static_cast<float>(cover / static_cast<double>(tile.columns.size()));
+        if (m_far_count >= k_max_far_tiles) {
+            ++left_out;
+            continue;
+        }
+        changed(tile.key, body.box, false);
+        const FarTileKey key = far_group_of(tile.key);
+        const auto [it, added] = m_far.try_emplace(key);
+        FarGroup& group = it->second;
+        if (added) {
+            group.at = static_cast<u32>(m_far_list.size());
+            m_far_list.push_back(key);
+        }
+        group.box.min = lower(group.box.min, body.box.min);
+        group.box.max = upper(group.box.max, body.box.max);
+        ++group.count;
+        ++m_far_count;
+        group.tiles[far_slot_of(tile.key)] = std::make_shared<const FarBody>(body);
+    }
+    if (m_regions.size() > k_max_backlog) {
+        request_rebuild(); // changing faster than they are worked through
+    }
+    return left_out;
+}
+
+void VoxelScene::clear_far_tiles() {
+    if (m_far.empty()) {
+        return;
+    }
+    const Writing writing(*this);
+    m_far.clear();
+    m_far_list.clear();
+    m_far_count = 0;
+    for (const std::shared_ptr<Build>& b : m_builds) {
+        b->again = b->again || !b->untouched(); // (the bricks under way that have read the tiles)
+    }
+    request_rebuild();
 }
 
 void VoxelScene::set_water(std::span<const WaterVertex> vertices, std::span<const u32> indices,
@@ -1514,6 +1767,9 @@ bool VoxelScene::run_job(Job& job, const OutOfTime& out_of_time) {
         job.next = 0;
         job.cursor = 0;
         job.found.clear();
+        job.far_next = m_far_list.size();
+        job.water_done = false;
+        job.far_done = false;
         if (job.kind == JobKind::find) {
             find({m_clipmap.brick_min(level, box.min), m_clipmap.brick_min(level, box.max)});
             job.found = m_found;
@@ -1590,10 +1846,13 @@ bool VoxelScene::run_job(Job& job, const OutOfTime& out_of_time) {
             }
         }
         // Water over the box (bricks under its bodies; once, as the sweep starts).
-        if (job.next == job.found.size() && job.cursor == 0) {
+        if (job.next == job.found.size() && job.cursor == 0 && !job.far_done) {
             const Box around{m_clipmap.brick_min(level, box.min),
                              m_clipmap.brick_min(level, box.max)}; // (max: one past)
             for (const auto& body : m_water) {
+                if (job.water_done) {
+                    break;
+                }
                 if (!overlaps(body->box.min, body->box.max, around.min, around.max)) {
                     continue;
                 }
@@ -1605,6 +1864,18 @@ bool VoxelScene::run_job(Job& job, const OutOfTime& out_of_time) {
                     }
                 }
             }
+            job.water_done = true;
+            // The far tiles over it, a few groups between looks at the clock.
+            job.far_next = std::min(job.far_next, m_far_list.size());
+            for (u32 looked = 1; job.far_next > 0; ++looked) {
+                if (const auto it = m_far.find(m_far_list[--job.far_next]); it != m_far.end()) {
+                    mark_far(level, box, around, it->second);
+                }
+                if (looked % 16 == 0 && out_of_time()) {
+                    return false;
+                }
+            }
+            job.far_done = true;
         }
         // Unbuilt slots nothing is over: empty.
         while (job.cursor < count) {
@@ -1733,7 +2004,7 @@ bool VoxelScene::Build::run() {
 }
 
 void VoxelScene::Build::build_voxels() {
-    if (items.empty() && water.empty()) {
+    if (items.empty() && water.empty() && blocks.empty()) {
         meshes.clear();
         cuts.clear();
         return; // nothing over it
@@ -1815,6 +2086,10 @@ void VoxelScene::Build::build_voxels() {
             }
         }
     }
+    // Far tiles' columns over the brick.
+    for (const Block& block : blocks) {
+        builder.add_block(block.lo, block.hi, block.color, block.cover);
+    }
     // Water's surfaces over the brick, after everything else.
     for (const WaterTriangle& w : water) {
         builder.add_water_triangle(w.a, w.b, w.c, w.color);
@@ -1832,6 +2107,8 @@ void VoxelScene::Build::build_voxels() {
     cuts.clear();
     water.clear();
     water.shrink_to_fit();
+    blocks.clear();
+    blocks.shrink_to_fit();
 }
 
 bool VoxelScene::start_build(const std::function<bool()>& out_of_time, usize most) {
@@ -1940,8 +2217,10 @@ bool VoxelScene::work(Build& b, bool here) {
     const bool prepared = take(b, scratch, here) && prepare(b, scratch);
     if (prepared) {
         gather_water(b, scratch.water, scratch.triangles);
+        gather_far(b, scratch.far_tiles);
     }
     scratch.water.clear(); // (the bodies may go now)
+    scratch.far_tiles.clear();
     if (scratch.copies.capacity() > k_worker_items * 4) {
         // (A coarse brick's tens of thousands, megabytes: not kept by every thread for good.)
         std::vector<Copy>().swap(scratch.copies);
@@ -1969,6 +2248,7 @@ bool VoxelScene::take(const Build& b, FindScratch& scratch, bool one_share) {
     scratch.copies.clear();
     scratch.taken.clear();
     scratch.water.clear();
+    scratch.far_tiles.clear();
     usize place = k_from_start;
     u64 writes = 0;
     for (bool all = false; !all;) {
@@ -2002,6 +2282,10 @@ bool VoxelScene::take(const Build& b, FindScratch& scratch, bool one_share) {
                     scratch.water.push_back(body);
                 }
             }
+            far_over(b.box, [&](const std::shared_ptr<const FarBody>& body) {
+                scratch.far_tiles.push_back(body);
+                return true;
+            });
         }
         m_scene_lock.unlock_shared();
     }
@@ -2118,6 +2402,14 @@ void VoxelScene::begin_here(const std::shared_ptr<Build>& job, const MeshLookup&
     b.next = 0;
     b.items.reserve(m_found.size());
     gather_water(b, m_water, m_water_triangles);
+    {
+        std::vector<std::shared_ptr<const FarBody>> over;
+        far_over(b.box, [&](const std::shared_ptr<const FarBody>& body) {
+            over.push_back(body);
+            return true;
+        });
+        gather_far(b, over);
+    }
     b.state.store(Build::k_gathering, std::memory_order_release);
     m_gathering = job; // its instances copied next, a few hundred between looks at the clock
 }
@@ -2150,6 +2442,52 @@ void VoxelScene::gather_water(Build& b, std::span<const std::shared_ptr<const Wa
         }
     }
     b.water_count = static_cast<u32>(b.water.size());
+}
+
+void VoxelScene::gather_far(Build& b, std::span<const std::shared_ptr<const FarBody>> bodies) {
+    // (In the tiles' order, however they were found: a voxel's colour is a sum, and sums in another
+    // order differ in their last bits.)
+    std::vector<const FarBody*> sorted;
+    sorted.reserve(bodies.size());
+    for (const auto& body : bodies) {
+        sorted.push_back(body.get());
+    }
+    std::sort(sorted.begin(), sorted.end(), [](const FarBody* l, const FarBody* r) {
+        return l->key.z != r->key.z ? l->key.z < r->key.z : l->key.x < r->key.x;
+    });
+    const DVec3 far_corner = b.box.max;
+    const double square = k_far_tile_size / static_cast<double>(k_far_tile_columns);
+    // A voxel as wide as a tile takes each tile as one block (a level-10 brick is over a thousand
+    // tiles: a thousand blocks, not their 65,000 columns).
+    const bool whole = static_cast<double>(b.voxel_size) >= k_far_tile_size;
+    b.blocks.reserve(b.blocks.size() + sorted.size() * (whole ? usize{1} : usize{k_far_tile_columns} * k_far_tile_columns));
+    const auto add = [&](const DVec3& lo, double side, const FarTileColumn& c) {
+        const DVec3 hi{lo.x + side, lo.y + static_cast<double>(c.height), lo.z + side};
+        if (overlaps(lo, hi, b.origin, far_corner)) {
+            b.blocks.push_back({to_camera_relative(lo, b.origin), to_camera_relative(hi, b.origin), c.color, c.cover});
+        }
+    };
+    for (const FarBody* body : sorted) {
+        if (!overlaps(body->box.min, body->box.max, b.origin, far_corner)) {
+            continue;
+        }
+        const double x0 = static_cast<double>(body->key.x) * k_far_tile_size;
+        const double z0 = static_cast<double>(body->key.z) * k_far_tile_size;
+        if (whole) {
+            add({x0, static_cast<double>(body->whole.ground), z0}, k_far_tile_size, body->whole);
+            continue;
+        }
+        for (u32 k = 0; k < body->columns.size(); ++k) {
+            if (body->columns[k].height == 0) {
+                continue;
+            }
+            const FarTileColumn c = body->column(k);
+            add({x0 + static_cast<double>(k % k_far_tile_columns) * square, static_cast<double>(c.ground),
+                 z0 + static_cast<double>(k / k_far_tile_columns) * square},
+                square, c);
+        }
+    }
+    b.block_count = static_cast<u32>(b.blocks.size());
 }
 
 bool VoxelScene::gather_item(Build& b, const Copy& copy, GatherRun& run, const MeshLookup* meshes) {
@@ -2228,7 +2566,7 @@ bool VoxelScene::gather(const MeshLookup& meshes, const std::function<bool()>& o
     b.found.shrink_to_fit();
     b.count = static_cast<u32>(b.items.size());
     b.state.store(Build::k_queued, std::memory_order_release);
-    const bool small = b.items.size() + b.water.size() <= k_inline_items;
+    const bool small = b.items.size() + b.water.size() + b.blocks.size() / 16 <= k_inline_items;
     if (small && (m_inline_ms <= k_inline_ms || ++m_inline_skipped >= k_inline_probe)) {
         // A few instances (most bricks): built here at once, as cheap as handing it over, and
         // not left waiting on workers that may have no core to run on.
@@ -2448,6 +2786,7 @@ void VoxelScene::update(rhi::CommandList& cmd, const DVec3& camera, std::span<co
             m_prepared_on_workers += done->prepared ? 1u : 0u;
             m_most_in_a_brick = std::max(m_most_in_a_brick, done->count);
             m_most_water_in_a_brick = std::max(m_most_water_in_a_brick, done->water_count);
+            m_most_blocks_in_a_brick = std::max(m_most_blocks_in_a_brick, done->block_count);
             m_progress_at = done->prepared ? m_updates : m_progress_at;
             stepped = stepped || !nothing;
             if (!finish_build(cmd, pool_writable, *done)) {

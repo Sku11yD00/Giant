@@ -648,6 +648,13 @@ def terrain_gate(tool, call, check):
             break
     check(scatter["cells"] == 4 and scatter["points"] == 256 and scatter["layers"][0]["points"] == 256,
           f"the stones are placed, got cells {scatter['cells']}, points {scatter['points']}")
+    # Far scatter: on by default; the stones here are near (drawn one by one), so it holds no tile for them.
+    far = scatter["far"]
+    check(far["on"] and far["radius"] == 8192 and far["tiles"] == 0 and far["far_field_from"] is None,
+          f"far scatter is on and holds nothing near, got {far}")
+    far = tool("set_far_scatter", {"on": False, "radius": 4096})
+    check(not far["on"] and far["radius"] == 4096, f"far scatter is set, got {far}")
+    tool("set_far_scatter", {"on": True, "radius": 8192})
     tool("undo")
     for _ in range(200):
         call("ping")

@@ -169,6 +169,12 @@ public:
     void set_water(std::span<const WaterVertex> vertices, std::span<const u32> indices,
                    std::span<const WaterLook> looks, u64 version = 0);
     u32 water_bodies() const { return static_cast<u32>(m_water.size()); }
+    // Far tiles (render::FarTile): kept until set again or removed; the bricks under one that
+    // comes, goes or changes are built again (its columns as stand-in blocks,
+    // voxel::BrickBuilder::add_block). Returns how many of `set` found no room (k_max_far_tiles).
+    u32 set_far_tiles(std::span<const FarTile> set, std::span<const FarTileKey> removed);
+    void clear_far_tiles();
+    u32 far_tiles() const { return m_far_count; }
     // A frame without update() (the voxel world switched off): this
     // frame's stats are zero, the bricks stay.
     void idle();
@@ -200,6 +206,7 @@ public:
     u64 sent_back_to_workers() const { return m_sent_back; }
     u32 most_instances_in_a_brick() const { return m_most_in_a_brick; }
     u32 most_water_triangles_in_a_brick() const { return m_most_water_in_a_brick; }
+    u32 most_blocks_in_a_brick() const { return m_most_blocks_in_a_brick; } // far tiles' columns
     u64 handed_to_more_workers() const { return m_more_handed; } // builds given to the loading screen's workers, ever (tests)
 
     // Whether the voxel world shows instance `index` (of the last update's
@@ -336,6 +343,12 @@ private:
         std::vector<std::shared_ptr<const geometry::ClusterMesh>> meshes;
         std::vector<std::shared_ptr<const Cut>> cuts;
         std::vector<WaterTriangle> water;
+        struct Block { // a far tile's column over it
+            Vec3 lo{}, hi{}; // in the brick's frame
+            Vec3 color{};
+            float cover = 0.0f;
+        };
+        std::vector<Block> blocks;
         std::unique_ptr<const voxel::Brick> result; // (built) null: nothing in it
         // (For main) the meshes a worker met that were never looked up, and how many times it
         // went back to the workers once they were.
@@ -345,6 +358,7 @@ private:
         u32 next = 0;
         u32 count = 0;          // items, once gathered (items itself is the builder's then)
         u32 water_count = 0;    // water triangles, once gathered
+        u32 block_count = 0;    // far tiles' columns, once gathered
         u64 queued_at = 0;      // the update it was handed to the workers in
         std::atomic<u32> state{k_gathering};
         bool again = false; // (main thread only) something over it changed meanwhile
@@ -388,6 +402,9 @@ private:
         std::vector<u32> found; // find: instances over the box
         u32 next = 0;           // find: the next of found (found.size(): sweeping)
         u64 cursor = 0;         // bricks done of the current instance, sweep or box
+        usize far_next = 0;     // find: the groups of m_far_list still to mark under (from its end down)
+        bool water_done = false; // find: the bricks under the water over the box are marked
+        bool far_done = false;   // find: and those under the far tiles
     };
 
     MeshCache* mesh_cache(MeshId id, const MeshLookup& meshes);
@@ -451,6 +468,7 @@ private:
     // each finds what is over its brick and copies it out, reading the copies, their grid and the
     // water's boxes under m_scene_lock; then rules out what has no triangle near and builds.
     struct WaterBody;
+    struct FarBody;
     struct FindScratch {
         std::vector<u32> found;
         std::vector<Copy> copies; // those found, as they were while the scene was held
@@ -460,6 +478,7 @@ private:
         u32 stamp = 0;
         u64 scene = 0; // whose `seen` it holds (a thread may work for one scene after another)
         std::vector<std::shared_ptr<const WaterBody>> water; // the bodies over the brick
+        std::vector<std::shared_ptr<const FarBody>> far_tiles; // and the far tiles
         std::vector<u32> triangles;                           // (gather_water's)
     };
     struct GatherRun { // runs of one mesh at one detail (a scatter cell's) look it up once
@@ -580,7 +599,56 @@ private:
     u64 m_water_hash = 0;
     u64 m_water_version = 0;
     std::vector<u32> m_water_triangles; // (gather_water's, on the main thread)
-    bool water_over(const Box& box) const; // any water piece over it
+    bool water_over(const Box& box) const; // any water piece, or far tile, over it
+    // A far tile as held: its box (its columns' reach) and its columns packed (8 bytes each: half a
+    // kilobyte a tile, where FarTile's own are three times that), and all of them as one column
+    // (what a level whose voxel is as wide as a tile adds: one block, not 64).
+    struct FarColumn {
+        u16 ground = 0; // over the tile's `base`, in k_far_ground_step
+        u16 height = 0; // in k_far_height_step; 0: nothing there
+        u8 r = 0, g = 0, b = 0; // the square root of each, of 255
+        u8 cover = 0;           // of 255
+    };
+    static constexpr float k_far_ground_step = 0.05f, k_far_height_step = 0.01f;
+    struct FarBody {
+        Box box;
+        FarTileKey key;
+        float base = 0.0f; // the lowest column's ground
+        std::array<FarColumn, k_far_tile_columns * k_far_tile_columns> columns{};
+        FarTileColumn whole; // (cover: of the whole tile)
+        FarTileColumn column(u32 k) const; // as it was given, to the steps above
+    };
+    // Tiles are kept by the group of k_far_group a side they are in (512 m): what looks for the
+    // tiles over a wide box (a find job, a coarse brick) looks at the groups' boxes, not at tens
+    // of thousands of tiles.
+    static constexpr i32 k_far_group = 8;
+    struct FarGroup {
+        std::array<std::shared_ptr<const FarBody>, k_far_group * k_far_group> tiles; // (shared with builds in flight, as the water's bodies)
+        u32 count = 0;
+        u32 at = 0; // where it is in m_far_list
+        Box box;    // of its tiles
+    };
+    struct FarKeyHash {
+        usize operator()(const FarTileKey& k) const {
+            return std::hash<u64>()(static_cast<u64>(static_cast<u32>(k.x)) << 32 | static_cast<u32>(k.z));
+        }
+    };
+    std::unordered_map<FarTileKey, FarGroup, FarKeyHash> m_far; // by group
+    // The groups held, in no order. A find job walks it a slice a frame from its end down: a group
+    // that joins meanwhile goes on the end (its tiles file their own region), and one that leaves
+    // is replaced by the last, which the job has passed: none still to come is skipped.
+    std::vector<FarTileKey> m_far_list;
+    u32 m_far_count = 0; // tiles held
+    static FarTileKey far_group_of(const FarTileKey& tile);
+    static u32 far_slot_of(const FarTileKey& tile); // in its group's tiles
+    // Calls `each(body)` for every far tile whose box overlaps `box`, until one returns false (by
+    // the groups' squares when the box is small, else a walk over all groups).
+    template <typename Each>
+    void far_over(const Box& box, const Each& each) const;
+    // Marks the bricks of `level` in `within` under the group's tiles (a level whose bricks are half
+    // a group wide or more: under the group's box).
+    void mark_far(u32 level, const voxel::BrickBox& within, const Box& around, const FarGroup& group);
+    static void gather_far(Build& b, std::span<const std::shared_ptr<const FarBody>> bodies);
     void queue_changed(u32 index);
     Region& region_for(const Box& box);
     std::unordered_map<u64, Region> m_regions;
@@ -642,6 +710,7 @@ private:
     u64 m_sent_back = 0;
     u32 m_most_in_a_brick = 0;
     u32 m_most_water_in_a_brick = 0;
+    u32 m_most_blocks_in_a_brick = 0;
     u64 m_writes = 0; // times the scene was written (Writing): read with a share of m_scene_lock
     u64 m_progress_at = 0; // the update a brick a worker prepared was last finished in
     std::atomic<usize> m_copy_count{0}; // m_copies.size(), for a worker to size its scratch by

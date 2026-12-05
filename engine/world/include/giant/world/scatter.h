@@ -15,7 +15,9 @@
 #include "giant/world/scene.h"
 #include "giant/world/terrain.h"
 
+#include <array>
 #include <optional>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -41,6 +43,50 @@ usize scatter_candidates(const ScatterLayer& layer, CellCoord cell);
 // layer with no items, not visible, or a cell with no tile.
 void scatter_cell(const ScatterLayer& layer, u32 layer_index, const Terrain& terrain, CellCoord cell,
                   std::vector<ScatterPoint>& out);
+
+// --- Far scatter: a cell's placements as one block, with no point kept ---
+//
+// Past where placements are drawn one by one, a cell is a canopy: a grid
+// of k_canopy_columns squares a side (k_canopy_square metres each), each
+// holding how high what stands there reaches over the ground, how much of
+// the square it covers seen from above, and its colour. The renderer's
+// voxel world fills its far voxels from them (render::FarTile), so a
+// forest reaches the horizon for a few bytes a square and no instance.
+
+// What an item is from afar, at scale 1: how far it reaches from its
+// own axis and how high over the ground (metres), its colour (linear),
+// and the share of its footprint that blocks light (a crown: under 1).
+struct ScatterShape {
+    float radius = 0.0f;
+    float height = 0.0f;
+    Vec3 color{1.0f, 1.0f, 1.0f};
+    float coverage = 1.0f;
+    bool operator==(const ScatterShape&) const = default;
+};
+inline constexpr u32 k_canopy_columns = 8; // a side
+inline constexpr double k_canopy_square = k_cell_size / k_canopy_columns;
+inline constexpr double k_canopy_min_height = 1.0; // metres: lower things leave no trace (grass, pebbles)
+struct CanopyColumn {
+    float ground = 0.0f; // the ground under what stands there (its mean)
+    float height = 0.0f; // how high it reaches over that (its mean, by cover)
+    Vec3 color{};
+    float cover = 0.0f;  // the share of the square covered, 0 to 1; 0: nothing there
+};
+struct Canopy {
+    // Square (i, j) is at the cell's corner plus (i, j) * k_canopy_square, at [j * k_canopy_columns + i].
+    std::array<CanopyColumn, k_canopy_columns * k_canopy_columns> columns{};
+    u32 points = 0; // the placements it stands for
+    bool empty() const;
+};
+// The canopy of every layer's placements in `cell`: the same points as
+// scatter_cell places (the same rules, seed and ground), none kept.
+// `shapes[layer][item]` says what each item is; an item with none, or
+// lower than k_canopy_min_height at its scale, leaves no trace. A thing
+// wider than a square is shared among the squares it lies over (clipped
+// at the cell's edge). Reads the ground like scatter_cell, but needs no
+// tile at the cell itself (coarse ground has other tiles).
+Canopy scatter_canopy(std::span<const ScatterLayer> layers, std::span<const std::vector<ScatterShape>> shapes,
+                      const Terrain& terrain, CellCoord cell);
 
 // The ground's unit normal at (x, z), from heights `step` metres either
 // side (none where there is no ground).

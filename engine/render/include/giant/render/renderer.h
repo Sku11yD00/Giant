@@ -1058,6 +1058,37 @@ struct Underwater {
     WaterLook look;
     bool swell = false; // the sea: its surface rises and falls with the swell (as WaterVertex::swell)
 };
+// A far tile: everything small standing on one square of ground
+// (k_far_tile_size metres a side; tile (x, z) spans [x, x + 1) * size on x,
+// and so on z) as one block of data with nothing kept of each thing: a
+// grid of columns, each how high they reach over the ground, how much of
+// its square they cover seen from above, and their colour. The voxel world
+// fills its voxels from the tiles it is given (Renderer::set_far_tiles), as
+// stand-ins the far field shows (RenderSettings::voxel_far_field), so a
+// forest past where its trees are drawn one by one costs no instance:
+// nothing to cull, stream, or plan shadows for. (The editor makes them
+// from the scatter layers: world::Canopy.)
+inline constexpr double k_far_tile_size = 64.0;
+inline constexpr u32 k_far_tile_columns = 8; // a side
+struct FarTileColumn {
+    float ground = 0.0f; // world y under what stands there
+    float height = 0.0f; // how high it reaches over that; 0 or less: nothing there
+    Vec3 color{};        // linear RGB
+    float cover = 0.0f;  // the share of the square it covers, 0 to 1
+};
+struct FarTileKey {
+    i32 x = 0;
+    i32 z = 0;
+    constexpr bool operator==(const FarTileKey&) const = default;
+};
+struct FarTile {
+    FarTileKey key;
+    // Column (i, j) is the square at the tile's corner plus (i, j) * size / columns, at [j * k_far_tile_columns + i].
+    std::array<FarTileColumn, k_far_tile_columns * k_far_tile_columns> columns{};
+};
+// Tiles held at most (the rest are left out: Renderer::set_far_tiles returns how many).
+inline constexpr u32 k_max_far_tiles = 1u << 18;
+
 // What one frame draws at most (the rest are left out: RenderStats::water_overflow).
 inline constexpr u32 k_max_water_vertices = 1u << 18;
 inline constexpr u32 k_max_water_triangles = 1u << 18;
@@ -1570,6 +1601,19 @@ public:
     // Its coarsest level is loaded, so instances of it draw (a mesh added
     // this frame may take a frame or more under a busy streaming budget).
     bool mesh_ready(MeshId mesh) const;
+
+    // Far tiles (see FarTile): `set` adds each or puts it in place of the
+    // one held for its key (one with no column over the ground removes it),
+    // `removed` lets those go. Kept until changed (not a frame's: tiles
+    // come and go a few at a time as the camera moves). Outside a frame.
+    // The voxels under each are built again on worker threads, within the
+    // voxel world's budget. Kept packed (a height to the centimetre and
+    // up to 655 m, a colour to 8 bits a channel, the grounds of one tile
+    // within 3 km of each other: about 0.6 KB a tile). Returns how many
+    // of `set` were left out (k_max_far_tiles held).
+    u32 set_far_tiles(std::span<const FarTile> set, std::span<const FarTileKey> removed);
+    void clear_far_tiles();
+    u32 far_tiles() const;
     // Null for an unknown or removed id.
     const geometry::ClusterMesh* mesh(MeshId mesh) const;
 

@@ -244,7 +244,10 @@ Milestone **N3, weather, landscape and scatter** (done in code; gate: a storm ro
   ground's height and slope). The placements are worked out from the rules
   and the ground on a worker thread, cell by cell, and follow every sculpt
   and every change to the layer; the Scene panel's Scatter section has the
-  main settings.
+  main settings. Past 2 km, where nothing is placed one by one, each
+  64 m cell's scatter is one block of data (how high it stands, how much
+  ground it covers, its colour) that the voxel far field shows, so forests
+  reach 8 km for no instance (`set_far_scatter`).
 - Part 7: weather and clouds. `set_weather` gives a scene a sky the sun
   shines through (blue overhead, pale at the horizon, red low in the sky or
   in haze), a layer of volumetric clouds that drift on the wind and shade

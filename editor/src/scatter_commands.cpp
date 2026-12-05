@@ -3,6 +3,7 @@
 // placements follow on a worker thread (ScatterPlacer), cell by cell, so
 // get_scatter says when they are all placed.
 #include "editor_commands.h"
+#include "far_scatter.h"
 #include "material_maps.h"
 #include "mesh_library.h"
 #include "scatter_placer.h"
@@ -11,6 +12,7 @@
 #include "giant/world/scatter.h"
 
 #include <algorithm>
+#include <cmath>
 #include <memory>
 #include <string>
 #include <unordered_map>
@@ -288,6 +290,14 @@ void add(ai::CommandRegistry& registry, ai::CommandDesc desc) {
     GIANT_ASSERT(added, "scatter command could not be registered");
 }
 
+Json far_json(const FarScatter& canopies) {
+    const FarScatterStats s = canopies.stats();
+    Json out = {{"on", canopies.on},   {"radius", canopies.radius}, {"tiles", s.tiles},       {"points", s.points},
+                {"groups", s.groups},  {"building", s.building},    {"left_out", s.left_out}, {"made", s.made}};
+    out["far_field_from"] = std::isfinite(canopies.far_field_limit()) ? Json(canopies.far_field_limit()) : Json(nullptr);
+    return out;
+}
+
 } // namespace
 
 void register_scatter_commands(ai::CommandRegistry& registry, EditorState& state) {
@@ -377,7 +387,8 @@ void register_scatter_commands(ai::CommandRegistry& registry, EditorState& state
     add(registry,
         {"get_scatter",
          "Lists the scatter layers (every field) and what they placed: cells, points by layer, and "
-         "`building` (cells still being placed: 0 when all are drawn as the rules say).",
+         "`building` (cells still being placed: 0 when all are drawn as the rules say). `far`: the scatter past "
+         "where placements are drawn, as set_far_scatter returns.",
          Json{{"type", "object"}, {"additionalProperties", false}},
          true,
          [&state](const Json&, CommandContext&) {
@@ -403,7 +414,34 @@ void register_scatter_commands(ai::CommandRegistry& registry, EditorState& state
                  out["building"] = s.building;
                  out["cells_cut_short"] = s.cut_short;
              }
+             if (state.far_scatter != nullptr) out["far"] = far_json(*state.far_scatter);
              return CommandResult::success(std::move(out));
+         }});
+
+    add(registry,
+        {"set_far_scatter",
+         "Far scatter: past where the layers' placements are drawn one by one (2 km), each cell's are one block of "
+         "data (how high they stand, how much ground they cover and their colour, by 8 m squares; nothing kept of "
+         "each), made on a worker thread and shown by the voxel far field, so forests reach the horizon for no "
+         "instance. `on` (default true), `radius` (metres from the camera, 0 to 16384; default 8192). View only, not "
+         "saved. Returns get_scatter's `far`: `on`, `radius`, `tiles` (cells held), `points` (placements they stand "
+         "for), `groups`, `building` (0 when all are made), `made`, `left_out` and `far_field_from` (the distance the far "
+         "field is held to begin by while tiles are held; null: none).",
+         Json{{"type", "object"},
+              {"additionalProperties", false},
+              {"properties", {{"on", {{"type", "boolean"}}}, {"radius", number(0, FarScatter::k_max_radius, "Metres. Default 8192.")}}}},
+         false,
+         [&state](const Json& args, CommandContext&) {
+             if (state.far_scatter == nullptr) return CommandResult::failure("far scatter is not available");
+             FarScatter& canopies = *state.far_scatter;
+             if (args.contains("radius")) {
+                 const double radius = args["radius"].get<double>();
+                 if (!std::isfinite(radius) || radius < 0.0 || radius > FarScatter::k_max_radius)
+                     return CommandResult::failure("radius is 0 to 16384 metres");
+                 canopies.radius = radius;
+             }
+             canopies.on = args.value("on", canopies.on);
+             return CommandResult::success(far_json(canopies));
          }});
 }
 
