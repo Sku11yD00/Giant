@@ -1756,7 +1756,26 @@ GIANT_TEST("render: d3d12 global illumination bounces colour and shuts out the s
         return device->read_texture(target);
     };
     const auto flat = draw(false);
+    { // TEMPORARY: the row with the nearest voxel alone, then smooth
+        frame.settings.gi_smooth_cones = false;
+        const auto old = draw(true);
+        for (const auto* img : {&flat, &old}) {
+            std::printf("gi test row (%s):", img == &flat ? "flat" : "nearest");
+            for (u32 x = 0; x < k_w && img->size() == k_w * k_h * 4; x += 2) {
+                std::printf(" %d/%d", int{(*img)[(static_cast<usize>(k_h / 2) * k_w + x) * 4]},
+                            int{(*img)[(static_cast<usize>(k_h / 2) * k_w + x) * 4 + 1]});
+            }
+            std::printf("\n");
+        }
+        frame.settings.gi_smooth_cones = true;
+    }
     const auto lit = draw(true);
+    std::printf("gi test row (smooth):");
+    for (u32 x = 0; x < k_w && lit.size() == k_w * k_h * 4; x += 2) {
+        std::printf(" %d/%d", int{lit[(static_cast<usize>(k_h / 2) * k_w + x) * 4]},
+                    int{lit[(static_cast<usize>(k_h / 2) * k_w + x) * 4 + 1]});
+    }
+    std::printf("\n");
     const RenderStats st = renderer->last_stats();
     GIANT_CHECK(st.gi && st.gi_lit > 0 && st.gi_waiting == 0 && st.voxel_pending == 0);
     GIANT_CHECK(flat.size() == k_w * k_h * 4 && lit.size() == flat.size());
@@ -1897,6 +1916,13 @@ GIANT_TEST("render: d3d12 bounce light on shaded ground changes smoothly, not in
             return found;
         }
         found.read = true;
+        for (u32 y = 0; y < k_h; y += 8) { // TEMPORARY: the whole picture, coarsely
+            std::printf("street picture row %u:", y);
+            for (u32 x = 0; x < k_w; x += 4) {
+                std::printf(" %d", int{lit[(static_cast<usize>(y) * k_w + x) * 4 + 1]});
+            }
+            std::printf("\n");
+        }
         const u32 first = k_w / 2 - 18;
         const u32 last = k_w / 2 + 16;
         for (const u32 y : {k_h / 2 - 9, k_h / 2, k_h / 2 + 7}) {
@@ -1921,14 +1947,36 @@ GIANT_TEST("render: d3d12 bounce light on shaded ground changes smoothly, not in
     // eighth of the light, and smaller than they were.
     const Street nearest = street(false, 16);
     const Street smooth = street(true, 16);
-    for (const u32 debug : {2u, 3u, 4u}) { // TEMPORARY
-        frame.settings.gi_cone_debug = debug;
-        std::printf("cone debug %u:\n", debug);
+    { // TEMPORARY
+        std::printf("street without gi:\n");
+        frame.settings.gi = false;
+        const auto flat = [&] {
+            for (int i = 0; i < 4; ++i) {
+                rhi::CommandList* cmd = device->begin_frame(nullptr);
+                if (cmd != nullptr) {
+                    renderer->render(*cmd, target, frame);
+                    device->end_frame();
+                }
+            }
+            device->wait_idle();
+            return device->read_texture(target);
+        };
+        auto img = flat();
+        for (u32 y = 0; y < k_h && img.size() == k_w * k_h * 4; y += 8) {
+            std::printf("flat picture row %u:", y);
+            for (u32 x = 0; x < k_w; x += 4) std::printf(" %d", int{img[(static_cast<usize>(y) * k_w + x) * 4 + 1]});
+            std::printf("\n");
+        }
+        frame.settings.gi = true;
+        frame.settings.debug_view = DebugView::lighting;
+        std::printf("street, lighting view:\n");
+        (void)street(true, 16);
+        frame.settings.debug_view = DebugView::lit;
+        frame.settings.ambient_occlusion = true;
+        frame.settings.contact_shadows = true;
+        std::printf("street, with occlusion and contact shadows:\n");
         (void)street(true, 16);
     }
-    frame.settings.gi_cone_debug = 0;
-    (void)street(true, 48);
-    (void)street(false, 16);
     if (nearest.read && smooth.read) {
         GIANT_CHECK(nearest.least >= 24 && nearest.most <= 235); // lit by the bounce, and not burnt out
         GIANT_CHECK(smooth.least >= 24 && smooth.most <= 235);
