@@ -996,6 +996,7 @@ Json render_settings_json(const EditorState& state) {
                 {"diag_lost", s.diag_lost}, {"diag_lost_level", s.diag_lost_level}, {"diag_gained", s.diag_gained}, {"diag_lost_max", s.diag_lost_max}, {"diag_lost_frames", s.diag_lost_frames}, {"diag_compared_frames", s.diag_compared_frames},
                 {"diag_worst_slot", s.diag_worst_slot}, {"diag_worst_physical", s.diag_worst_physical}, {"diag_worst_px", s.diag_worst_px}, {"diag_worst_py", s.diag_worst_py}, {"diag_worst_wx", s.diag_worst_wx}, {"diag_worst_wy", s.diag_worst_wy}, {"diag_worst_same", s.diag_worst_same}, {"diag_worst_entry", s.diag_worst_entry}, {"diag_worst_visible", s.diag_worst_visible},
                 {"diag_worst_ps", s.diag_worst_ps}, {"diag_worst_rej", s.diag_worst_rej}, {"diag_worst_slot0", s.diag_worst_slot0}, {"diag_worst_zero", s.diag_worst_zero}, {"diag_l8_ps", s.diag_l8_ps}, {"diag_l8_slot0", s.diag_l8_slot0}, {"diag_l8_rej", s.diag_l8_rej},
+                {"diag_rej_entry", s.diag_rej_entry}, {"diag_rej_slot", s.diag_rej_slot}, {"diag_rej_off", s.diag_rej_off}, {"diag_rej_desc", s.diag_rej_desc}, {"diag_rej_px", s.diag_rej_px}, {"diag_rej_py", s.diag_rej_py}, {"diag_rej_wx", s.diag_rej_wx}, {"diag_rej_texel", s.diag_rej_texel}, {"diag_cpu_off", s.diag_cpu_off}, {"diag_cpu_desc", s.diag_cpu_desc}, {"diag_cpu_entry", s.diag_cpu_entry},
                 {"previous", s.shadow_previous}, {"current_weight", s.shadow_current_weight}}},
               {"gi",
                {{"on", s.gi}, {"lit", s.gi_lit}, {"cleared", s.gi_cleared}, {"waiting", s.gi_waiting},

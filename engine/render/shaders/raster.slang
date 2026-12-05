@@ -427,6 +427,19 @@ void shadow_texel(float4 position) {
             write_buffer(push.shadow_atlas).InterlockedAdd(at + 8u, n_slot0, ignored);
             write_buffer(push.shadow_atlas).InterlockedAdd(at + 12u, n_zero, ignored);
         }
+        if (level1 != 0u && rejected) {
+            // What a rejected pixel read: last writer wins.
+            const uint at2 = ((push.kinds >> 12) * (k_shadow_page_texels * k_shadow_page_texels) + 48u + (level1 - 1u) * 8u) * 4u;
+            uint ignored;
+            write_buffer(push.shadow_atlas).InterlockedExchange(at2, entry, ignored);
+            write_buffer(push.shadow_atlas).InterlockedExchange(at2 + 4u, slot, ignored);
+            write_buffer(push.shadow_atlas).InterlockedExchange(at2 + 8u, push.shadow_table_offset, ignored);
+            write_buffer(push.shadow_atlas).InterlockedExchange(at2 + 12u, push.shadow_table, ignored);
+            write_buffer(push.shadow_atlas).InterlockedExchange(at2 + 16u, asuint(page.x), ignored);
+            write_buffer(push.shadow_atlas).InterlockedExchange(at2 + 20u, asuint(page.y), ignored);
+            write_buffer(push.shadow_atlas).InterlockedExchange(at2 + 24u, asuint(push.shadow_page_x), ignored);
+            write_buffer(push.shadow_atlas).InterlockedExchange(at2 + 28u, texel.x, ignored);
+        }
     }
     if (entry == k_shadow_no_page || (entry & k_shadow_draw_bit) == 0u) {
         return;

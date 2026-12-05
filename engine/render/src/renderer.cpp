@@ -3294,6 +3294,9 @@ void Renderer::draw_shadows(rhi::CommandList& cmd, FrameData& data, const FrameI
     m_shadow_levels.resize(2 * size_t{m_shadows->levels()});
     m_shadows->write_levels(m_shadow_levels, frame.view.position);
     data.shadow_table = cmd.upload(bytes_of(m_shadow_table));
+    m_diag_cpu_table_off[static_cast<u32>(m_device.frames_completed() % 3)] = data.shadow_table.offset; // DIAGNOSTIC
+    m_diag_cpu_table_desc[static_cast<u32>(m_device.frames_completed() % 3)] = data.shadow_table.descriptor;
+    m_diag_cpu_table_copy[static_cast<u32>(m_device.frames_completed() % 3)] = m_shadow_table; // DIAGNOSTIC
     data.shadow_levels = cmd.upload(bytes_of(m_shadow_levels));
     if (data.shadow_table.data == nullptr || data.shadow_levels.data == nullptr) {
         return;
@@ -3372,7 +3375,7 @@ void Renderer::draw_shadows(rhi::CommandList& cmd, FrameData& data, const FrameI
     }
     // DIAGNOSTIC ONLY: zero the raster counters (after the pool's last page).
     {
-        static const u32 zeros[64] = {};
+        static const u32 zeros[160] = {};
         const rhi::TransientMemory z = cmd.upload({reinterpret_cast<const u8*>(zeros), sizeof(zeros)});
         if (z.data != nullptr) {
             cmd.barrier(m_shadow_atlas, rhi::ResourceState::copy_dest);
@@ -3455,6 +3458,15 @@ void Renderer::draw_shadows(rhi::CommandList& cmd, FrameData& data, const FrameI
                 m_diag_l8_ps = c[8 * 4 + 0];
                 m_diag_l8_slot0 = c[8 * 4 + 2];
                 m_diag_l8_rej = c[8 * 4 + 1];
+                u32 r[96];
+                std::memcpy(r, bytes + u64{8} * 2 * k_diag_page_bytes + 48 * 4, sizeof(r));
+                const u32* q = r + l * 8;
+                m_diag_rej_entry = q[0]; m_diag_rej_slot = q[1]; m_diag_rej_off = q[2]; m_diag_rej_desc = q[3];
+                m_diag_rej_px = q[4]; m_diag_rej_py = q[5]; m_diag_rej_wx = q[6]; m_diag_rej_texel = q[7];
+                m_diag_cpu_off = m_diag_cpu_table_off[i] + l * ShadowPages::k_slots * 4;
+                m_diag_cpu_desc = m_diag_cpu_table_desc[i];
+                const usize at = usize{l} * ShadowPages::k_slots + (q[1] < ShadowPages::k_slots ? q[1] : 0u);
+                m_diag_cpu_entry = at < m_diag_cpu_table_copy[i].size() ? m_diag_cpu_table_copy[i][at] : 0xEEEEEEEEu;
             }
             m_diag_lost = frame_lost;
             m_diag_lost_level = frame_level;
@@ -3621,7 +3633,7 @@ void Renderer::draw_shadows(rhi::CommandList& cmd, FrameData& data, const FrameI
     if (m_diag_pages[dslot].valid()) {
         cmd.barrier(m_shadow_atlas, rhi::ResourceState::copy_source);
         cmd.copy_buffer(m_diag_pages[dslot], u64{8} * 2 * k_diag_page_bytes, m_shadow_atlas,
-                        u64{m_shadows->desc().pool_pages} * k_diag_page_bytes, 256);
+                        u64{m_shadows->desc().pool_pages} * k_diag_page_bytes, 640);
     }
     m_diag_pages_n[dslot] = dn;
     m_diag_pages_frame[dslot] = m_diag_pages[dslot].valid() ? m_device.frames_completed() : ~u64{0};
@@ -6430,6 +6442,10 @@ void Renderer::copy_streaming_stats() {
     m_stats.diag_l8_ps = m_diag_l8_ps;
     m_stats.diag_l8_slot0 = m_diag_l8_slot0;
     m_stats.diag_l8_rej = m_diag_l8_rej;
+    m_stats.diag_rej_entry = m_diag_rej_entry; m_stats.diag_rej_slot = m_diag_rej_slot; m_stats.diag_rej_off = m_diag_rej_off;
+    m_stats.diag_rej_desc = m_diag_rej_desc; m_stats.diag_rej_px = m_diag_rej_px; m_stats.diag_rej_py = m_diag_rej_py;
+    m_stats.diag_rej_wx = m_diag_rej_wx; m_stats.diag_rej_texel = m_diag_rej_texel;
+    m_stats.diag_cpu_off = m_diag_cpu_off; m_stats.diag_cpu_desc = m_diag_cpu_desc; m_stats.diag_cpu_entry = m_diag_cpu_entry;
     m_stats.diag_lost_level = m_diag_lost_level;
     m_stats.diag_gained = m_diag_gained;
     m_stats.diag_lost_max = m_diag_lost_max;
