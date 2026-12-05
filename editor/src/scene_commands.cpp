@@ -909,6 +909,7 @@ Json render_settings_json(const EditorState& state) {
             {"contact_shadow_length", state.render_settings.contact_shadow_length},
             {"shadow_softness", state.render_settings.shadow_softness},
             {"shadow_debug", state.render_settings.shadow_debug},
+            {"diag_frame_start", state.render_settings.diag_frame_start},
             {"character_occlusion", state.render_settings.character_occlusion},
             {"gi_characters", state.render_settings.gi_characters},
             {"subsurface_scattering", state.render_settings.subsurface_scattering},
@@ -996,7 +997,7 @@ Json render_settings_json(const EditorState& state) {
                 {"diag_lost", s.diag_lost}, {"diag_lost_level", s.diag_lost_level}, {"diag_gained", s.diag_gained}, {"diag_lost_max", s.diag_lost_max}, {"diag_lost_frames", s.diag_lost_frames}, {"diag_compared_frames", s.diag_compared_frames},
                 {"diag_worst_slot", s.diag_worst_slot}, {"diag_worst_physical", s.diag_worst_physical}, {"diag_worst_px", s.diag_worst_px}, {"diag_worst_py", s.diag_worst_py}, {"diag_worst_wx", s.diag_worst_wx}, {"diag_worst_wy", s.diag_worst_wy}, {"diag_worst_same", s.diag_worst_same}, {"diag_worst_entry", s.diag_worst_entry}, {"diag_worst_visible", s.diag_worst_visible},
                 {"diag_worst_ps", s.diag_worst_ps}, {"diag_worst_rej", s.diag_worst_rej}, {"diag_worst_slot0", s.diag_worst_slot0}, {"diag_worst_zero", s.diag_worst_zero}, {"diag_l8_ps", s.diag_l8_ps}, {"diag_l8_slot0", s.diag_l8_slot0}, {"diag_l8_rej", s.diag_l8_rej},
-                {"diag_rej_entry", s.diag_rej_entry}, {"diag_rej_slot", s.diag_rej_slot}, {"diag_rej_off", s.diag_rej_off}, {"diag_rej_desc", s.diag_rej_desc}, {"diag_rej_px", s.diag_rej_px}, {"diag_rej_py", s.diag_rej_py}, {"diag_rej_wx", s.diag_rej_wx}, {"diag_rej_texel", s.diag_rej_texel}, {"diag_cpu_off", s.diag_cpu_off}, {"diag_cpu_desc", s.diag_cpu_desc}, {"diag_cpu_entry", s.diag_cpu_entry}, {"diag_tag_read", s.diag_tag_read}, {"diag_tag_magic", s.diag_tag_magic}, {"diag_tag_expect", s.diag_tag_expect}, {"diag_tag_desc", s.diag_tag_desc}, {"diag_push_cpu_desc", s.diag_push_cpu_desc}, {"diag_push_frame", s.diag_push_frame}, {"diag_push_frame_off", s.diag_push_frame_off}, {"diag_push_instances", s.diag_push_instances}, {"diag_stomp_checked", s.diag_stomp_checked}, {"diag_stomped", s.diag_stomped}, {"diag_stomp_words", s.diag_stomp_words}, {"diag_stomp_first", s.diag_stomp_first}, {"diag_stomp_was", s.diag_stomp_was}, {"diag_stomp_now", s.diag_stomp_now}, {"diag_stomp_desc", s.diag_stomp_desc}, {"diag_hdr_magic", s.diag_hdr_magic}, {"diag_hdr_frame", s.diag_hdr_frame}, {"diag_hdr_desc", s.diag_hdr_desc}, {"diag_hdr_expect", s.diag_hdr_expect}, {"diag_marker", s.diag_marker},
+                {"diag_rej_entry", s.diag_rej_entry}, {"diag_rej_slot", s.diag_rej_slot}, {"diag_rej_off", s.diag_rej_off}, {"diag_rej_desc", s.diag_rej_desc}, {"diag_rej_px", s.diag_rej_px}, {"diag_rej_py", s.diag_rej_py}, {"diag_rej_wx", s.diag_rej_wx}, {"diag_rej_texel", s.diag_rej_texel}, {"diag_cpu_off", s.diag_cpu_off}, {"diag_cpu_desc", s.diag_cpu_desc}, {"diag_cpu_entry", s.diag_cpu_entry}, {"diag_tag_read", s.diag_tag_read}, {"diag_tag_magic", s.diag_tag_magic}, {"diag_tag_expect", s.diag_tag_expect}, {"diag_tag_desc", s.diag_tag_desc}, {"diag_push_cpu_desc", s.diag_push_cpu_desc}, {"diag_push_frame", s.diag_push_frame}, {"diag_push_frame_off", s.diag_push_frame_off}, {"diag_push_instances", s.diag_push_instances}, {"diag_stomp_checked", s.diag_stomp_checked}, {"diag_stomped", s.diag_stomped}, {"diag_stomp_words", s.diag_stomp_words}, {"diag_stomp_first", s.diag_stomp_first}, {"diag_stomp_was", s.diag_stomp_was}, {"diag_stomp_now", s.diag_stomp_now}, {"diag_stomp_desc", s.diag_stomp_desc}, {"diag_hdr_magic", s.diag_hdr_magic}, {"diag_hdr_frame", s.diag_hdr_frame}, {"diag_hdr_desc", s.diag_hdr_desc}, {"diag_hdr_expect", s.diag_hdr_expect}, {"diag_marker", s.diag_marker}, {"diag_claim", s.diag_claim},
                 {"previous", s.shadow_previous}, {"current_weight", s.shadow_current_weight}}},
               {"gi",
                {{"on", s.gi}, {"lit", s.gi_lit}, {"cleared", s.gi_cleared}, {"waiting", s.gi_waiting},
@@ -2432,6 +2433,7 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
                                             {"description", "Pages drawn a frame at most. Default 64."}}},
                 {"gi", {{"type", "boolean"}}},
                 {"shadow_debug", {{"type", "integer"}, {"minimum", 0}, {"maximum", 15}}},
+                {"diag_frame_start", {{"type", "integer"}, {"minimum", 0}, {"maximum", 3}}},
                 {"gi_bricks_per_frame", {{"type", "integer"}, {"minimum", 1}, {"maximum", 4096},
                                          {"description", "Voxel bricks lit a frame at most. Default 256."}}},
                 {"reflections", {{"type", "boolean"}}},
@@ -2538,6 +2540,7 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
              r.shadow_pages_per_frame = args.value("shadow_pages_per_frame", r.shadow_pages_per_frame);
              r.gi = args.value("gi", r.gi);
              r.shadow_debug = args.value("shadow_debug", r.shadow_debug);
+             r.diag_frame_start = args.value("diag_frame_start", r.diag_frame_start);
              r.gi_bricks_per_frame = args.value("gi_bricks_per_frame", r.gi_bricks_per_frame);
              r.reflections = args.value("reflections", r.reflections);
              r.screen_space_reflections = args.value("screen_space_reflections", r.screen_space_reflections);

@@ -431,8 +431,15 @@ void shadow_texel(float4 position) {
             write_buffer(push.shadow_atlas).InterlockedAdd(at + 8u, n_slot0, ignored);
             write_buffer(push.shadow_atlas).InterlockedAdd(at + 12u, n_zero, ignored);
         }
+        uint claimed = 1u;
         if (level1 != 0u && rejected) {
-            // What a rejected pixel read: last writer wins.
+            // DIAGNOSTIC 15: the first rejected pixel of the level this frame claims the record; only it writes.
+            const uint page0c = (push.kinds >> 12) * (k_shadow_page_texels * k_shadow_page_texels);
+            write_buffer(push.shadow_atlas).InterlockedCompareExchange((page0c + 336u + (level1 - 1u)) * 4u, 0u,
+                                                                       push.diag_hdr_expect | 0x80000000u, claimed);
+        }
+        if (level1 != 0u && rejected && claimed == 0u) {
+            // What a rejected pixel read: one pixel's, all of it.
             const uint at2 = ((push.kinds >> 12) * (k_shadow_page_texels * k_shadow_page_texels) + 48u + (level1 - 1u) * 8u) * 4u;
             uint ignored;
             write_buffer(push.shadow_atlas).InterlockedExchange(at2, entry, ignored);

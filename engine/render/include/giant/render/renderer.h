@@ -800,6 +800,7 @@ struct RenderSettings {
     // the real sun between the steps the pages are drawn for: shadow_lean.)
     float shadow_softness = 1.0f;
     u32 shadow_debug = 0; // DIAGNOSTIC ONLY (never merged): 1 to 7, see shadow_pages.slang
+    u32 diag_frame_start = 1; // DIAGNOSTIC ONLY: 0 marker (test 14), 1 nothing, 2 atlas barriers only, 3 upload only
     // Skin's light spread under its surface (lit views, materials with a
     // skin look): a separable pass over the skin pixels after shading.
     // Off, skin takes its light where it lands (its two-lobe highlight
@@ -1274,7 +1275,7 @@ struct RenderStats {
     u32 diag_cull_overflow_frames = 0; // DIAGNOSTIC ONLY: frames read back with an overflow, total
     u32 diag_lost = 0, diag_lost_level = 0, diag_gained = 0, diag_lost_max = 0, diag_lost_frames = 0, diag_compared_frames = 0; // DIAGNOSTIC ONLY
     u32 diag_worst_slot = 0, diag_worst_physical = 0, diag_worst_same = 0, diag_worst_entry = 0, diag_worst_visible = 0; i32 diag_worst_px = 0, diag_worst_py = 0, diag_worst_wx = 0, diag_worst_wy = 0; // DIAGNOSTIC ONLY
-    u32 diag_rej_entry = 0, diag_rej_slot = 0, diag_rej_off = 0, diag_rej_desc = 0, diag_rej_px = 0, diag_rej_py = 0, diag_rej_wx = 0, diag_rej_texel = 0, diag_cpu_off = 0, diag_cpu_desc = 0, diag_cpu_entry = 0, diag_tag_read = 0, diag_tag_magic = 0, diag_tag_expect = 0, diag_tag_desc = 0, diag_push_cpu_desc = 0, diag_push_frame = 0, diag_push_frame_off = 0, diag_push_instances = 0, diag_stomp_checked = 0, diag_stomped = 0, diag_stomp_words = 0, diag_stomp_first = 0, diag_stomp_was = 0, diag_stomp_now = 0, diag_stomp_desc = 0, diag_hdr_magic = 0, diag_hdr_frame = 0, diag_hdr_desc = 0, diag_hdr_expect = 0, diag_marker = 0; // DIAGNOSTIC ONLY
+    u32 diag_rej_entry = 0, diag_rej_slot = 0, diag_rej_off = 0, diag_rej_desc = 0, diag_rej_px = 0, diag_rej_py = 0, diag_rej_wx = 0, diag_rej_texel = 0, diag_cpu_off = 0, diag_cpu_desc = 0, diag_cpu_entry = 0, diag_tag_read = 0, diag_tag_magic = 0, diag_tag_expect = 0, diag_tag_desc = 0, diag_push_cpu_desc = 0, diag_push_frame = 0, diag_push_frame_off = 0, diag_push_instances = 0, diag_stomp_checked = 0, diag_stomped = 0, diag_stomp_words = 0, diag_stomp_first = 0, diag_stomp_was = 0, diag_stomp_now = 0, diag_stomp_desc = 0, diag_hdr_magic = 0, diag_hdr_frame = 0, diag_hdr_desc = 0, diag_hdr_expect = 0, diag_marker = 0, diag_claim = 0; // DIAGNOSTIC ONLY
     u32 diag_worst_ps = 0, diag_worst_rej = 0, diag_worst_slot0 = 0, diag_worst_zero = 0, diag_l8_ps = 0, diag_l8_slot0 = 0, diag_l8_rej = 0; // DIAGNOSTIC ONLY
     u32 shadow_draws = 0;     // raster passes for them (one per level with pages to draw, two with cut-out materials)
     // Global illumination (this frame, on the CPU).
@@ -2173,7 +2174,7 @@ private:
     u32 m_diag_stomp_d = 0, m_diag_stomp_checked = 0, m_diag_stomped = 0, m_diag_stomp_words = 0, m_diag_stomp_first = 0;
     u32 m_diag_stomp_was = 0, m_diag_stomp_now = 0, m_diag_stomp_desc = 0;
     u32 m_diag_hdr_magic = 0, m_diag_hdr_frame = 0, m_diag_hdr_desc = 0, m_diag_hdr_expect = 0;
-    u32 m_diag_hdr_odd = 0, m_diag_marker = 0;
+    u32 m_diag_hdr_odd = 0, m_diag_marker = 0, m_diag_claim = 0;
     u64 m_diag_table_size[4] = {};
     u32 m_diag_worst_ps = 0, m_diag_worst_rej = 0, m_diag_worst_slot0 = 0, m_diag_worst_zero = 0, m_diag_l8_ps = 0, m_diag_l8_slot0 = 0, m_diag_l8_rej = 0;
     u32 m_diag_lost = 0, m_diag_lost_level = 0, m_diag_gained = 0, m_diag_lost_max = 0, m_diag_lost_frames = 0, m_diag_compared_frames = 0;
