@@ -1274,7 +1274,7 @@ struct RenderStats {
     u32 diag_cull_overflow_frames = 0; // DIAGNOSTIC ONLY: frames read back with an overflow, total
     u32 diag_lost = 0, diag_lost_level = 0, diag_gained = 0, diag_lost_max = 0, diag_lost_frames = 0, diag_compared_frames = 0; // DIAGNOSTIC ONLY
     u32 diag_worst_slot = 0, diag_worst_physical = 0, diag_worst_same = 0, diag_worst_entry = 0, diag_worst_visible = 0; i32 diag_worst_px = 0, diag_worst_py = 0, diag_worst_wx = 0, diag_worst_wy = 0; // DIAGNOSTIC ONLY
-    u32 diag_rej_entry = 0, diag_rej_slot = 0, diag_rej_off = 0, diag_rej_desc = 0, diag_rej_px = 0, diag_rej_py = 0, diag_rej_wx = 0, diag_rej_texel = 0, diag_cpu_off = 0, diag_cpu_desc = 0, diag_cpu_entry = 0; // DIAGNOSTIC ONLY
+    u32 diag_rej_entry = 0, diag_rej_slot = 0, diag_rej_off = 0, diag_rej_desc = 0, diag_rej_px = 0, diag_rej_py = 0, diag_rej_wx = 0, diag_rej_texel = 0, diag_cpu_off = 0, diag_cpu_desc = 0, diag_cpu_entry = 0, diag_tag_read = 0, diag_tag_magic = 0, diag_tag_expect = 0, diag_tag_desc = 0; // DIAGNOSTIC ONLY
     u32 diag_worst_ps = 0, diag_worst_rej = 0, diag_worst_slot0 = 0, diag_worst_zero = 0, diag_l8_ps = 0, diag_l8_slot0 = 0, diag_l8_rej = 0; // DIAGNOSTIC ONLY
     u32 shadow_draws = 0;     // raster passes for them (one per level with pages to draw, two with cut-out materials)
     // Global illumination (this frame, on the CPU).
@@ -2164,6 +2164,10 @@ private:
     u32 m_diag_cpu_off = 0, m_diag_cpu_desc = 0, m_diag_cpu_entry = 0;
     u32 m_diag_cpu_table_off[3] = {}, m_diag_cpu_table_desc[3] = {};
     std::vector<u32> m_diag_cpu_table_copy[3];
+    u32 m_diag_frame_counter = 0, m_diag_tag_offset = 0, m_diag_table_next = 0;
+    u32 m_diag_tag_read = 0, m_diag_tag_magic = 0, m_diag_tag_expect = 0, m_diag_tag_desc = 0;
+    rhi::BufferHandle m_diag_table_buf[4];
+    u64 m_diag_table_size[4] = {};
     u32 m_diag_worst_ps = 0, m_diag_worst_rej = 0, m_diag_worst_slot0 = 0, m_diag_worst_zero = 0, m_diag_l8_ps = 0, m_diag_l8_slot0 = 0, m_diag_l8_rej = 0;
     u32 m_diag_lost = 0, m_diag_lost_level = 0, m_diag_gained = 0, m_diag_lost_max = 0, m_diag_lost_frames = 0, m_diag_compared_frames = 0;
     bool m_shadows_on = false; // this frame

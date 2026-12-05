@@ -351,6 +351,7 @@ Renderer::~Renderer() {
     }
     for (const rhi::TextureHandle t : m_subsurface) m_device.destroy(t);
     m_device.destroy(m_water_light);
+    for (const rhi::BufferHandle b : m_diag_table_buf) m_device.destroy(b); // DIAGNOSTIC ONLY
     for (const rhi::TextureHandle t : {m_glass_vis, m_glass_depth, m_glass_light}) m_device.destroy(t);
     m_device.destroy(m_glass);
     for (u32 i = 0; m_grooms != nullptr && i < m_groom_slots_made; ++i) m_device.destroy(m_grooms->slot(i).buffer);
@@ -3293,7 +3294,45 @@ void Renderer::draw_shadows(rhi::CommandList& cmd, FrameData& data, const FrameI
     m_shadows->write_table(m_shadow_table);
     m_shadow_levels.resize(2 * size_t{m_shadows->levels()});
     m_shadows->write_levels(m_shadow_levels, frame.view.position);
-    data.shadow_table = cmd.upload(bytes_of(m_shadow_table));
+    // DIAGNOSTIC ONLY: a frame tag after the table (the raster records what it reads there);
+    // shadow_debug 13: the table in buffers of its own (4, in turn) instead of the frame's memory.
+    ++m_diag_frame_counter;
+    const u32 diag_table_bytes = static_cast<u32>(m_shadow_table.size() * 4);
+    m_shadow_table.push_back(m_diag_frame_counter);
+    m_shadow_table.push_back(0xC0FFEE00u);
+    if (frame.settings.shadow_debug == 13u) {
+        const u32 bytes = static_cast<u32>(m_shadow_table.size() * 4);
+        const u32 n = m_diag_table_next++ % 4u;
+        if (m_diag_table_buf[n].valid() && m_diag_table_size[n] < bytes) {
+            m_device.destroy(m_diag_table_buf[n]);
+            m_diag_table_buf[n] = {};
+        }
+        if (!m_diag_table_buf[n].valid()) {
+            rhi::BufferDesc desc;
+            desc.size = (bytes + 255u) & ~255u;
+            desc.memory = rhi::Memory::upload;
+            desc.usage = rhi::BufferUsage::shader_read;
+            desc.name = "shadow table (diag)";
+            m_diag_table_buf[n] = m_device.create_buffer(desc);
+            m_diag_table_size[n] = desc.size;
+        }
+        u8* to = m_diag_table_buf[n].valid() ? m_device.mapped(m_diag_table_buf[n]) : nullptr;
+        if (to != nullptr) {
+            std::memcpy(to, m_shadow_table.data(), bytes);
+            data.shadow_table = {};
+            data.shadow_table.buffer = m_diag_table_buf[n];
+            data.shadow_table.descriptor = m_device.read_descriptor(m_diag_table_buf[n]);
+            data.shadow_table.offset = 0;
+            data.shadow_table.data = to;
+            data.shadow_table.size = bytes;
+        } else {
+            data.shadow_table = cmd.upload(bytes_of(m_shadow_table));
+        }
+    } else {
+        data.shadow_table = cmd.upload(bytes_of(m_shadow_table));
+    }
+    m_shadow_table.resize(m_shadow_table.size() - 2);
+    m_diag_tag_offset = data.shadow_table.offset + diag_table_bytes;
     m_diag_cpu_table_off[static_cast<u32>(m_device.frames_completed() % 3)] = data.shadow_table.offset; // DIAGNOSTIC
     m_diag_cpu_table_desc[static_cast<u32>(m_device.frames_completed() % 3)] = data.shadow_table.descriptor;
     m_diag_cpu_table_copy[static_cast<u32>(m_device.frames_completed() % 3)] = m_shadow_table; // DIAGNOSTIC
@@ -3375,7 +3414,7 @@ void Renderer::draw_shadows(rhi::CommandList& cmd, FrameData& data, const FrameI
     }
     // DIAGNOSTIC ONLY: zero the raster counters (after the pool's last page).
     {
-        static const u32 zeros[160] = {};
+        static const u32 zeros[224] = {};
         const rhi::TransientMemory z = cmd.upload({reinterpret_cast<const u8*>(zeros), sizeof(zeros)});
         if (z.data != nullptr) {
             cmd.barrier(m_shadow_atlas, rhi::ResourceState::copy_dest);
@@ -3467,6 +3506,10 @@ void Renderer::draw_shadows(rhi::CommandList& cmd, FrameData& data, const FrameI
                 m_diag_cpu_desc = m_diag_cpu_table_desc[i];
                 const usize at = usize{l} * ShadowPages::k_slots + (q[1] < ShadowPages::k_slots ? q[1] : 0u);
                 m_diag_cpu_entry = at < m_diag_cpu_table_copy[i].size() ? m_diag_cpu_table_copy[i][at] : 0xEEEEEEEEu;
+                u32 t[48];
+                std::memcpy(t, bytes + u64{8} * 2 * k_diag_page_bytes + 160 * 4, sizeof(t));
+                m_diag_tag_read = t[l * 4 + 0]; m_diag_tag_magic = t[l * 4 + 1];
+                m_diag_tag_expect = t[l * 4 + 2]; m_diag_tag_desc = t[l * 4 + 3];
             }
             m_diag_lost = frame_lost;
             m_diag_lost_level = frame_level;
@@ -3596,6 +3639,8 @@ void Renderer::draw_shadows(rhi::CommandList& cmd, FrameData& data, const FrameI
         r.shadow_atlas = m_device.write_descriptor(m_shadow_atlas);
         r.shadow_table = data.shadow_table.descriptor;
         r.shadow_table_offset = data.shadow_table.offset + level * ShadowPages::k_slots * 4;
+        r.diag_frame = m_diag_frame_counter;  // DIAGNOSTIC ONLY
+        r.diag_tag_offset = m_diag_tag_offset; // DIAGNOSTIC ONLY
         r.shadow_page_x = wx;
         r.shadow_page_y = wy;
         r.materials = data.materials.descriptor;
@@ -3633,7 +3678,7 @@ void Renderer::draw_shadows(rhi::CommandList& cmd, FrameData& data, const FrameI
     if (m_diag_pages[dslot].valid()) {
         cmd.barrier(m_shadow_atlas, rhi::ResourceState::copy_source);
         cmd.copy_buffer(m_diag_pages[dslot], u64{8} * 2 * k_diag_page_bytes, m_shadow_atlas,
-                        u64{m_shadows->desc().pool_pages} * k_diag_page_bytes, 640);
+                        u64{m_shadows->desc().pool_pages} * k_diag_page_bytes, 896);
     }
     m_diag_pages_n[dslot] = dn;
     m_diag_pages_frame[dslot] = m_diag_pages[dslot].valid() ? m_device.frames_completed() : ~u64{0};
@@ -6446,6 +6491,8 @@ void Renderer::copy_streaming_stats() {
     m_stats.diag_rej_desc = m_diag_rej_desc; m_stats.diag_rej_px = m_diag_rej_px; m_stats.diag_rej_py = m_diag_rej_py;
     m_stats.diag_rej_wx = m_diag_rej_wx; m_stats.diag_rej_texel = m_diag_rej_texel;
     m_stats.diag_cpu_off = m_diag_cpu_off; m_stats.diag_cpu_desc = m_diag_cpu_desc; m_stats.diag_cpu_entry = m_diag_cpu_entry;
+    m_stats.diag_tag_read = m_diag_tag_read; m_stats.diag_tag_magic = m_diag_tag_magic;
+    m_stats.diag_tag_expect = m_diag_tag_expect; m_stats.diag_tag_desc = m_diag_tag_desc;
     m_stats.diag_lost_level = m_diag_lost_level;
     m_stats.diag_gained = m_diag_gained;
     m_stats.diag_lost_max = m_diag_lost_max;
