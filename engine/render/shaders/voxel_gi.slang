@@ -328,6 +328,47 @@ float3 trace_cone(VoxelWorld w, RWByteAddressBuffer light, Frame f, float3 origi
     return color + (1.0 - a) * sky_radiance(f, dir);
 }
 
+// TEMPORARY: main's cone, word for word.
+float3 trace_cone_nearest(VoxelWorld w, RWByteAddressBuffer light, Frame f, float3 origin, float3 dir, float4 ground,
+                  uint min_level, float t) {
+    ByteAddressBuffer levels = read_buffer(w.levels);
+    ByteAddressBuffer pool = read_buffer(w.pool);
+    ByteAddressBuffer table = read_buffer(w.table);
+    const uint count = min(w.level_count, k_max_levels);
+    const float voxel0 = load_level(levels, w.levels_offset, 0).brick_size / 8.0;
+    float3 color = float3(0.0, 0.0, 0.0);
+    float a = 0.0;
+    for (uint s = 0; s < k_cone_steps && a < 0.95; ++s) {
+        const float width = 2.0 * t * k_cone_tan;
+        const float wanted = floor(log2(max(width * 0.5 / voxel0, 1.0)));
+        const uint level = min(max(uint(wanted), min_level), count - 1u);
+        uint used;
+        bool filled;
+        uint index;
+        uint voxel;
+        float3 centre;
+        if (sea_crossed(f, origin, dir, t)) {
+            return color + (1.0 - a) * sea_seen(f, dir); // (the sea: all the rest)
+        }
+        if (!voxel_at(w, levels, pool, table, origin + dir * t, level, used, filled, index, voxel, centre)) {
+            break; // past the coarsest window
+        }
+        const float size = load_level(levels, w.levels_offset, used).brick_size / 8.0;
+        if (filled) {
+            filled = dot(ground.xyz, centre) - ground.w >= 0.5 * size;
+        }
+        if (filled) {
+            const uint packed = pool.Load(index * k_brick_bytes + 64 + voxel * 4);
+            const uint lw = light.Load((index * k_brick_voxels + voxel) * 4);
+            const float3 lamp = voxel_lamp(w, index * k_brick_voxels + voxel);
+            color += (1.0 - a) * k_cone_alpha * voxel_seen(f, packed, lw, lamp, dir);
+            a += (1.0 - a) * k_cone_alpha;
+        }
+        t += max(width * 0.5, size * 0.5);
+    }
+    return color + (1.0 - a) * sky_radiance(f, dir);
+}
+
 // Six cones over the hemisphere around `n` from a voxel whose surface's
 // plane goes through `centre` (starting at `origin`): one up the normal, five around at 60 degrees,
 // weighted by the cosine-weighted solid angle each covers (a quarter for
@@ -338,11 +379,38 @@ float3 gather_cones(VoxelWorld w, RWByteAddressBuffer light, Frame f, float3 ori
     const float3 helper = abs(n.y) < 0.99 ? float3(0.0, 1.0, 0.0) : float3(1.0, 0.0, 0.0);
     const float3 tx = normalize(cross(helper, n));
     const float3 ty = cross(n, tx);
+    if (!g_smooth_cones) { // TEMPORARY
+        float3 old = 0.25 * trace_cone_nearest(w, light, f, origin, n, ground, min_level, t);
+        for (uint k = 0; k < 5; ++k) {
+            const float phi = float(k) * (6.2831853 / 5.0);
+            const float3 dir = n * 0.5 + (tx * cos(phi) + ty * sin(phi)) * 0.8660254;
+            old += 0.15 * trace_cone_nearest(w, light, f, origin, dir, ground, min_level, t);
+        }
+        return old;
+    }
+    if (g_cone_debug == 5u) {
+        return float3(0.5, 0.5, 0.5);
+    }
+    if (g_cone_debug == 6u) {
+        return sky_radiance(f, n);
+    }
     float3 sum = 0.25 * trace_cone(w, light, f, origin, n, ground, min_level, t);
     for (uint k = 0; k < 5; ++k) {
         const float phi = float(k) * (6.2831853 / 5.0);
         const float3 dir = n * 0.5 + (tx * cos(phi) + ty * sin(phi)) * 0.8660254;
         sum += 0.15 * trace_cone(w, light, f, origin, dir, ground, min_level, t);
+    }
+    if (g_cone_debug == 7u) {
+        if (any(isnan(sum))) {
+            return float3(4.0, 0.0, 0.0);
+        }
+        if (any(isinf(sum))) {
+            return float3(0.0, 0.0, 4.0);
+        }
+        if (any(sum <= 0.0)) {
+            return float3(0.0, 4.0, 0.0);
+        }
+        return float3(0.5, 0.5, 0.5);
     }
     return sum;
 }

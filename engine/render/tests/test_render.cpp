@@ -1768,6 +1768,18 @@ GIANT_TEST("render: d3d12 global illumination bounces colour and shuts out the s
             std::printf("\n");
         }
         frame.settings.gi_smooth_cones = true;
+        for (const u32 debug : {5u, 6u, 7u, 2u}) {
+            frame.settings.gi_cone_debug = debug;
+            const auto img = draw(true);
+            std::printf("gi test row (debug %u):", debug);
+            for (u32 x = 0; x < k_w && img.size() == k_w * k_h * 4; x += 2) {
+                std::printf(" %d/%d/%d", int{img[(static_cast<usize>(k_h / 2) * k_w + x) * 4]},
+                            int{img[(static_cast<usize>(k_h / 2) * k_w + x) * 4 + 1]},
+                            int{img[(static_cast<usize>(k_h / 2) * k_w + x) * 4 + 2]});
+            }
+            std::printf("\n");
+        }
+        frame.settings.gi_cone_debug = 0;
     }
     const auto lit = draw(true);
     std::printf("gi test row (smooth):");
