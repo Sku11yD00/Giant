@@ -3443,7 +3443,7 @@ void Renderer::draw_shadows(rhi::CommandList& cmd, FrameData& data, const FrameI
     }
     // DIAGNOSTIC ONLY: zero the raster counters (after the pool's last page).
     {
-        static const u32 zeros[320] = {};
+        static const u32 zeros[336] = {};
         const rhi::TransientMemory z = cmd.upload({reinterpret_cast<const u8*>(zeros), sizeof(zeros)});
         if (z.data != nullptr) {
             cmd.barrier(m_shadow_atlas, rhi::ResourceState::copy_dest);
@@ -3543,6 +3543,9 @@ void Renderer::draw_shadows(rhi::CommandList& cmd, FrameData& data, const FrameI
                 m_diag_push_frame_off = t[l * 12 + 6]; m_diag_push_instances = t[l * 12 + 7];
                 m_diag_hdr_magic = t[l * 12 + 8]; m_diag_hdr_frame = t[l * 12 + 9];
                 m_diag_hdr_desc = t[l * 12 + 10]; m_diag_hdr_expect = t[l * 12 + 11];
+                u32 mk[12];
+                std::memcpy(mk, bytes + u64{8} * 2 * k_diag_page_bytes + 320 * 4, sizeof(mk));
+                m_diag_marker = mk[l];
             }
             m_diag_lost = frame_lost;
             m_diag_lost_level = frame_level;
@@ -3731,7 +3734,7 @@ void Renderer::draw_shadows(rhi::CommandList& cmd, FrameData& data, const FrameI
     if (m_diag_pages[dslot].valid()) {
         cmd.barrier(m_shadow_atlas, rhi::ResourceState::copy_source);
         cmd.copy_buffer(m_diag_pages[dslot], u64{8} * 2 * k_diag_page_bytes, m_shadow_atlas,
-                        u64{m_shadows->desc().pool_pages} * k_diag_page_bytes, 1280);
+                        u64{m_shadows->desc().pool_pages} * k_diag_page_bytes, 1344);
     }
     m_diag_pages_n[dslot] = dn;
     m_diag_pages_frame[dslot] = m_diag_pages[dslot].valid() ? m_device.frames_completed() : ~u64{0};
@@ -4008,6 +4011,17 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     m_stats = {};
     m_shadow_draws = 0;
     m_shading_extras = {}; // until shading uploads this frame's
+    // DIAGNOSTIC ONLY: the device frame index, first thing in this frame's list (the shadow raster reads it).
+    if (m_shadows != nullptr && m_shadow_atlas.valid()) {
+        const u32 mark_frame = static_cast<u32>(m_device.diag_frame_index());
+        const rhi::TransientMemory mk = cmd.upload({reinterpret_cast<const u8*>(&mark_frame), 4});
+        if (mk.data != nullptr) {
+            cmd.barrier(m_shadow_atlas, rhi::ResourceState::copy_dest);
+            cmd.copy_buffer(m_shadow_atlas, u64{m_shadows->desc().pool_pages} * k_diag_page_bytes + 400 * 4, mk.buffer,
+                            mk.offset, 4);
+            cmd.barrier(m_shadow_atlas, rhi::ResourceState::shader_read);
+        }
+    }
     // Particles are born whatever is drawn (their clock runs on).
     update_particles(cmd, frame);
     particle_stats();
@@ -6550,6 +6564,7 @@ void Renderer::copy_streaming_stats() {
     m_stats.diag_push_frame_off = m_diag_push_frame_off; m_stats.diag_push_instances = m_diag_push_instances;
     m_stats.diag_hdr_magic = m_diag_hdr_magic; m_stats.diag_hdr_frame = m_diag_hdr_frame;
     m_stats.diag_hdr_desc = m_diag_hdr_desc; m_stats.diag_hdr_expect = m_diag_hdr_expect;
+    m_stats.diag_marker = m_diag_marker;
     m_stats.diag_stomp_checked = m_diag_stomp_checked; m_stats.diag_stomped = m_diag_stomped;
     m_stats.diag_stomp_words = m_diag_stomp_words; m_stats.diag_stomp_first = m_diag_stomp_first;
     m_stats.diag_stomp_was = m_diag_stomp_was; m_stats.diag_stomp_now = m_diag_stomp_now; m_stats.diag_stomp_desc = m_diag_stomp_desc;

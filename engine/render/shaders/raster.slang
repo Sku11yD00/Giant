@@ -460,6 +460,10 @@ void shadow_texel(float4 position) {
             write_buffer(push.shadow_atlas).InterlockedExchange(at3 + 36u, hdr.y, ignored);
             write_buffer(push.shadow_atlas).InterlockedExchange(at3 + 40u, hdr.z, ignored);
             write_buffer(push.shadow_atlas).InterlockedExchange(at3 + 44u, push.diag_hdr_expect, ignored);
+            // The newest frame begun on the GPU (render() writes it first thing in its list).
+            const uint page0 = (push.kinds >> 12) * (k_shadow_page_texels * k_shadow_page_texels);
+            const uint marker = write_buffer(push.shadow_atlas).Load((page0 + 400u) * 4u);
+            write_buffer(push.shadow_atlas).InterlockedExchange((page0 + 320u + (level1 - 1u)) * 4u, marker, ignored);
         }
     }
     if (entry == k_shadow_no_page || (entry & k_shadow_draw_bit) == 0u) {
