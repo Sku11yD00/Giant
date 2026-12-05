@@ -510,23 +510,28 @@ float4 trace_reflection(VoxelWorld w, RWByteAddressBuffer light, Frame f, float3
             t += max(max(t * cone_tan, size * 0.75), min(min(gone.x, gone.y), gone.z) + 0.05 * size);
             continue;
         }
-        // Past the first level, the eight voxels round the sample, weighted
-        // by distance: the nearest alone mirrors each coarse voxel as a
-        // square (a sunlit wall in a road as a staircase of warm blocks);
-        // neighbouring pixels' samples now blend across voxels as the bounce
-        // cones' do (trace_cone: also past its first level). Not for the
-        // water pass: its own surface's voxels are left out below, which the
-        // blend does not know.
-        const bool blend = g_smooth_cones && used > first && (w.stand_ins & k_no_water) == 0u &&
-                           around_inside(w, levels, p + dir * t, used);
+        if (filled) {
+            filled = dot(ground.xyz, centre) - ground.w >= 0.5 * size;
+        }
         float4 met = float4(0.0, 0.0, 0.0, 0.0);
-        if (blend) {
-            met = voxels_around(w, light, f, levels, pool, table, p + dir * t, dir, ground, used, met, index);
-        } else {
-            if (filled) {
-                filled = dot(ground.xyz, centre) - ground.w >= 0.5 * size;
+        if (filled) {
+            // Where the ray first meets something past the first level, the
+            // colour is that of the eight voxels round the sample, weighted by
+            // distance (filled ones only), at the nearest's full opacity: the
+            // nearest alone mirrors each coarse voxel as a square (a sunlit
+            // wall in a road as a staircase of warm blocks). Only there: the
+            // blend at every step cost ~11 ms at 4K on an RTX 5090. Not for the
+            // water pass (its own surface's voxels are left out below, which
+            // the blend does not know).
+            if (g_smooth_cones && used > first && a < 0.5 && (w.stand_ins & k_no_water) == 0u &&
+                around_inside(w, levels, p + dir * t, used)) {
+                const float4 around = voxels_around(w, light, f, levels, pool, table, p + dir * t, dir, ground, used,
+                                                    float4(0.0, 0.0, 0.0, 0.0), index);
+                if (around.a > 0.0) {
+                    met = float4(around.rgb / around.a, 1.0);
+                }
             }
-            if (filled) {
+            if (met.a == 0.0) {
                 const uint packed = pool.Load(index * k_brick_bytes + 64 + voxel * 4);
                 if ((w.stand_ins & k_no_water) == 0u || !water_voxel(packed)) {
                     const uint lw = light.Load((index * k_brick_voxels + voxel) * 4);
