@@ -153,7 +153,8 @@ Extras load_extras(uint descriptor, uint offset) {
     o.shadows.current_weight = px.w > 0.5 ? saturate(px.w - 1.0) : 1.0;
     o.shadows.prev_x = px.xyz;
     o.shadows.prev_y = py.xyz;
-    o.shadows.grow = py.w;
+    o.shadows.grow = fmod(py.w, 10.0);
+    o.shadows.debug = uint(py.w / 10.0);
     o.shadows.prev_z = pz.xyz;
     o.shadows.prev_depth_offset = pz.w;
     const uint4 lo = b.Load4(at + 256);

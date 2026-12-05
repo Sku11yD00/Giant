@@ -57,6 +57,7 @@ struct Shadows {
     float prev_depth_offset;
     float soft; // the sun's width as seen from the ground (the tangent of its angle); 0: hard edges
     float grow; // how far casters were grown when drawn, texels of each level (RenderSettings::grow_pixels)
+    uint debug; // DIAGNOSTIC (RenderSettings::shadow_debug)
     // A giant's shadow: her ball's middle across the light (camera-relative, on x and y), its
     // radius with her edge's width, and that width, metres (0: none this frame).
     float4 giant;
@@ -484,7 +485,8 @@ float shadow_soften(Shadows s, ByteAddressBuffer levels, ByteAddressBuffer table
             // (A level that is the point's own is `hard`; the lower one is
             // the wider one where the width falls on a level.)
             const bool skip = settled || (turn < 2 && level <= own.level) || (turn == 1 && lower == upper) ||
-                              (turn == 2 && hard >= 1.0);
+                              (turn == 2 && hard >= 1.0) || (s.debug == 1u && turn == 0) ||
+                              (s.debug == 2u && turn == 1 && lower != upper) || (s.debug == 3u && turn == 2);
             if (skip) {
                 if (turn == 1 && lower == upper) {
                     soft = wider;
@@ -498,7 +500,7 @@ float shadow_soften(Shadows s, ByteAddressBuffer levels, ByteAddressBuffer table
                 // level's own would move the edge by a texel of it; a wider
                 // margin makes up for it.)
                 a = shadow_at(s, levels, table, view, level, world, n, tangent, push, 3.0);
-                if (ask && a.inside) {
+                if (ask && a.inside && s.debug != 7u) {
                     shadow_request(s, level, a.slot);
                 }
             } else {
@@ -515,6 +517,9 @@ float shadow_soften(Shadows s, ByteAddressBuffer levels, ByteAddressBuffer table
             float lit = shadow_filter(s, table, atlas, level, a.level_at, a.lv, a.uv, a.slot, a.depth, false, reach);
             if (turn < 2) {
                 lit = 1.0 - saturate((1.0 - lit - grown) / (1.0 - grown)); // (ungrown)
+                if (s.debug == 4u && lit >= 0.999 && hard <= 0.001) {
+                    lit = hard; // DIAGNOSTIC: a wide filter seeing no caster where the own one sees full shadow
+                }
             }
             if (turn == 0) {
                 wider = lit;
@@ -528,6 +533,9 @@ float shadow_soften(Shadows s, ByteAddressBuffer levels, ByteAddressBuffer table
         }
         if (!settled) {
             result = min(sharp, lerp(soft, wider, lower == upper ? 1.0 : between));
+            if (s.debug == 6u) {
+                result = hard;
+            }
             if (least > 0.0) {
                 result = lerp(hard, result, saturate((width - least) / least));
             }

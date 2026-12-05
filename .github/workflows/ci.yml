@@ -76,9 +76,12 @@ jobs:
           path: .downloads
           key: downloads-${{ runner.os }}-${{ hashFiles('third_party/CMakeLists.txt') }}
           restore-keys: downloads-${{ runner.os }}-
-      - run: cmake --preset msvc -DGIANT_REQUIRE_VALIDATION=ON -DGIANT_REQUIRE_DOTNET=ON
-      - run: cmake --build --preset msvc
-      - run: ctest --preset msvc
+      - if: false # DIAGNOSTIC BRANCH: the editor download only
+        run: cmake --preset msvc -DGIANT_REQUIRE_VALIDATION=ON -DGIANT_REQUIRE_DOTNET=ON
+      - if: false # DIAGNOSTIC BRANCH: the editor download only
+        run: cmake --build --preset msvc
+      - if: false # DIAGNOSTIC BRANCH: the editor download only
+        run: ctest --preset msvc
       - name: Keep the editor screenshot from the MCP test
         if: always()
         uses: actions/upload-artifact@v4

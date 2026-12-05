@@ -5019,7 +5019,7 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
             axis(extras.shadow_prev_y, p.y, 0.0);
             axis(extras.shadow_prev_z, p.z, m_shadows->previous_depth_offset(frame.view.position));
         }
-        extras.shadow_prev_y[3] = grow_of(frame.settings); // (what casters were grown by: soft edges take it back)
+        extras.shadow_prev_y[3] = grow_of(frame.settings) + 10.0f * float(std::min<u32>(frame.settings.shadow_debug, 9u)); // DIAGNOSTIC: + 10 x shadow_debug
         // A giant's shadow falls from hundreds of metres, where the sun's width makes its edge
         // metres wide: as wide as the edge her whole height casts, for what lies under her ball
         // across the light.

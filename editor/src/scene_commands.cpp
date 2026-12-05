@@ -908,6 +908,7 @@ Json render_settings_json(const EditorState& state) {
             {"contact_shadows", state.render_settings.contact_shadows},
             {"contact_shadow_length", state.render_settings.contact_shadow_length},
             {"shadow_softness", state.render_settings.shadow_softness},
+            {"shadow_debug", state.render_settings.shadow_debug},
             {"character_occlusion", state.render_settings.character_occlusion},
             {"gi_characters", state.render_settings.gi_characters},
             {"subsurface_scattering", state.render_settings.subsurface_scattering},
@@ -2425,6 +2426,7 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
                 {"shadow_pages_per_frame", {{"type", "integer"}, {"minimum", 1}, {"maximum", 4096},
                                             {"description", "Pages drawn a frame at most. Default 64."}}},
                 {"gi", {{"type", "boolean"}}},
+                {"shadow_debug", {{"type", "integer"}, {"minimum", 0}, {"maximum", 9}}},
                 {"gi_bricks_per_frame", {{"type", "integer"}, {"minimum", 1}, {"maximum", 4096},
                                          {"description", "Voxel bricks lit a frame at most. Default 256."}}},
                 {"reflections", {{"type", "boolean"}}},
@@ -2530,6 +2532,7 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
              r.shadows = args.value("shadows", r.shadows);
              r.shadow_pages_per_frame = args.value("shadow_pages_per_frame", r.shadow_pages_per_frame);
              r.gi = args.value("gi", r.gi);
+             r.shadow_debug = args.value("shadow_debug", r.shadow_debug);
              r.gi_bricks_per_frame = args.value("gi_bricks_per_frame", r.gi_bricks_per_frame);
              r.reflections = args.value("reflections", r.reflections);
              r.screen_space_reflections = args.value("screen_space_reflections", r.screen_space_reflections);
