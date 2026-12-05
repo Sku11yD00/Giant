@@ -532,11 +532,11 @@ bool VoxelScene::differs(const Instance& in, std::span<const Material> materials
         // Not held either way: where it is, and how large, does not matter (one growing writes
         // nothing; its copy's scale is looked at again when it is still).
         return !(in.mesh == c.mesh && in.material == c.material &&
-                 in.always_mesh == c.always_mesh && color_of(in, materials) == copy.color &&
+                 in.always_mesh == c.always_mesh && in.ground == c.ground && color_of(in, materials) == copy.color &&
                  coverage_of(in, materials) == copy.coverage && canopy_of(in, materials) == copy.canopy);
     }
     return in.moves != c.moves || !(in.position == c.position && in.rotation == c.rotation && in.scale == c.scale && in.mesh == c.mesh &&
-             in.material == c.material && in.always_mesh == c.always_mesh && color_of(in, materials) == copy.color &&
+             in.material == c.material && in.always_mesh == c.always_mesh && in.ground == c.ground && color_of(in, materials) == copy.color &&
                  coverage_of(in, materials) == copy.coverage && canopy_of(in, materials) == copy.canopy);
 }
 
@@ -2009,7 +2009,7 @@ void VoxelScene::Build::build_voxels() {
         cuts.clear();
         return; // nothing over it
     }
-    // (One a thread: 20 KB, and reset clears only what the last brick touched.)
+    // (One a thread: about 80 KB, and reset clears only what the last brick touched.)
     static thread_local voxel::BrickBuilder builder;
     builder.reset(voxel_size, seed);
     const float voxel = voxel_size;
@@ -2045,7 +2045,8 @@ void VoxelScene::Build::build_voxels() {
             const float inside = std::nextafter(edge, 0.0f);
             const Vec3 at = place(mesh.bounds.center);
             builder.add_point({std::clamp(at.x, 0.0f, inside), std::clamp(at.y, 0.0f, inside), std::clamp(at.z, 0.0f, inside)},
-                              chosen.triangles, chosen.area * s * s, normals, item.color, item.stand_in, item.coverage);
+                              chosen.triangles, chosen.area * s * s, normals, item.color, item.stand_in, item.coverage,
+                              item.ground);
             continue;
         }
         // Leafy crowns face out from the middle, as resolve.slang bends them.
@@ -2082,7 +2083,7 @@ void VoxelScene::Build::build_voxels() {
                     // zero, at the middle: add_triangle keeps own.)
                     facing = own + (out - own) * item.canopy;
                 }
-                builder.add_triangle(a, b, d, item.color, item.stand_in, item.coverage, facing);
+                builder.add_triangle(a, b, d, item.color, item.stand_in, item.coverage, facing, item.ground);
             }
         }
     }
@@ -2542,6 +2543,7 @@ bool VoxelScene::gather_item(Build& b, const Copy& copy, GatherRun& run, const M
     item.coverage = copy.coverage;
     item.canopy = copy.canopy;
     item.stand_in = copy.stand_in;
+    item.ground = copy.instance.ground;
     item.mesh = static_cast<u32>(b.meshes.size() - 1);
     item.cut = static_cast<u32>(b.cuts.size() - 1);
     b.items.push_back(item);

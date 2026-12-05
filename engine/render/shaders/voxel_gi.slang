@@ -166,6 +166,15 @@ bool voxel_at(VoxelWorld w, ByteAddressBuffer levels, ByteAddressBuffer pool, By
     return false;
 }
 
+// Whether the 2 x 2 x 2 voxels round `p` at `level` all lie inside its
+// window (voxels_around blends them; else it returns the nearest's answer).
+bool around_inside(VoxelWorld w, ByteAddressBuffer levels, float3 p, uint level) {
+    const Level l = load_level(levels, w.levels_offset, level);
+    const int edge = int(w.bricks_per_axis) * 8;
+    const int3 base = int3(floor((p - l.origin) / (l.brick_size / 8.0) - 0.5));
+    return all(base >= int3(0, 0, 0)) && all(base + 1 < int3(edge, edge, edge));
+}
+
 // What a cone's sample at camera-relative `p` meets on `level`: the
 // 2 x 2 x 2 voxels around the point, weighted by distance, so the answer
 // changes smoothly as the point moves (the nearest voxel alone made every
@@ -177,6 +186,11 @@ bool voxel_at(VoxelWorld w, ByteAddressBuffer levels, ByteAddressBuffer pool, By
 // nearest voxel's answer and `brick` its brick's pool index: returned as it
 // is within half a voxel of the window's edge, where the eight are not all
 // inside.
+//
+// Cheap where it can be (reflections call it at every step past their
+// first level): a voxel holding the cone's own surface is dropped before
+// anything is loaded, and one in the nearest's brick (most of them) takes
+// `brick` instead of a look-up in the table.
 float4 voxels_around(VoxelWorld w, RWByteAddressBuffer light, Frame f, ByteAddressBuffer levels, ByteAddressBuffer pool,
                      ByteAddressBuffer table, float3 p, float3 dir, float4 ground, uint level, float4 nearest,
                      uint brick) {
@@ -191,32 +205,35 @@ float4 voxels_around(VoxelWorld w, RWByteAddressBuffer light, Frame f, ByteAddre
     float4 met = nearest;
     if (all(base >= int3(0, 0, 0)) && all(base + 1 < int3(edge, edge, edge))) {
         met = float4(0.0, 0.0, 0.0, 0.0);
+        // The nearest's brick (as voxel_at finds it), whose pool index is `brick`.
+        const int3 own = int3(floor((p - l.origin) / l.brick_size));
         // All eight in one empty brick (most samples: open air): nothing.
-        const bool open = brick == k_no_brick && all((base >> 3) == ((base + 1) >> 3));
+        const bool open = brick == k_no_brick && all((base >> 3) == ((base + 1) >> 3)) && all((base >> 3) == own);
         if (!open) {
             for (uint c = 0; c < 8; ++c) {
                 const int3 o = int3(int(c & 1u), int((c >> 1) & 1u), int(c >> 2));
                 const float3 t3 = lerp(1.0 - within, within, float3(o));
                 const float wt = t3.x * t3.y * t3.z;
                 const int3 v = base + o;
-                const uint index = table.Load((level * slots + slot_of(l.brick + (v >> 3), n)) * 4);
-                bool take = wt > 0.0 && index < k_unbuilt;
+                const float3 centre = l.origin + (float3(v) + 0.5) * size;
+                if (wt <= 0.0 || dot(ground.xyz, centre) - ground.w < 0.5 * size) {
+                    continue; // (no weight, or the cone's own surface)
+                }
+                const int3 b = v >> 3;
+                const uint index = all(b == own) ? brick : table.Load((level * slots + slot_of(l.brick + b, n)) * 4);
+                if (index >= k_unbuilt) {
+                    continue; // (empty, or not built yet)
+                }
                 const int3 local = v & 7;
                 const uint at = uint(local.x + 8 * (local.y + 8 * local.z));
-                if (take) {
-                    const uint word = pool.Load(index * k_brick_bytes + (at >> 5) * 4);
-                    take = ((word >> (at & 31u)) & 1u) != 0u;
+                const uint word = pool.Load(index * k_brick_bytes + (at >> 5) * 4);
+                if (((word >> (at & 31u)) & 1u) == 0u) {
+                    continue;
                 }
-                if (take) {
-                    const float3 centre = l.origin + (float3(v) + 0.5) * size;
-                    take = dot(ground.xyz, centre) - ground.w >= 0.5 * size;
-                }
-                if (take) {
-                    const uint packed = pool.Load(index * k_brick_bytes + 64 + at * 4);
-                    const uint lw = light.Load((index * k_brick_voxels + at) * 4);
-                    const float3 lamp = voxel_lamp(w, index * k_brick_voxels + at);
-                    met += wt * float4(voxel_seen(f, packed, lw, lamp, dir), 1.0);
-                }
+                const uint packed = pool.Load(index * k_brick_bytes + 64 + at * 4);
+                const uint lw = light.Load((index * k_brick_voxels + at) * 4);
+                const float3 lamp = voxel_lamp(w, index * k_brick_voxels + at);
+                met += wt * float4(voxel_seen(f, packed, lw, lamp, dir), 1.0);
             }
         }
     }
@@ -501,18 +518,34 @@ float4 trace_reflection(VoxelWorld w, RWByteAddressBuffer light, Frame f, float3
             t += max(max(t * cone_tan, size * 0.75), min(min(gone.x, gone.y), gone.z) + 0.05 * size);
             continue;
         }
-        if (filled) {
-            filled = dot(ground.xyz, centre) - ground.w >= 0.5 * size;
-        }
-        if (filled) {
-            const uint packed = pool.Load(index * k_brick_bytes + 64 + voxel * 4);
-            if ((w.stand_ins & k_no_water) == 0u || !water_voxel(packed)) {
-                const uint lw = light.Load((index * k_brick_voxels + voxel) * 4);
-                const float3 lamp = voxel_lamp(w, index * k_brick_voxels + voxel);
-                color += (1.0 - a) * k_cone_alpha * voxel_seen(f, packed, lw, lamp, dir);
-                a += (1.0 - a) * k_cone_alpha;
+        // Past the first level, the eight voxels round the sample, weighted
+        // by distance, at every step: the nearest alone mirrors each coarse
+        // voxel as a square (a sunlit wall in a road as a staircase of warm
+        // blocks), and so does a blend at the first hit only, as whether a
+        // ray meets a voxel at all still jumps from pixel to pixel; here a
+        // ray passing close by takes part of it. Not for the water pass: its
+        // own surface's voxels are left out below, which the blend does not
+        // know.
+        const bool blend = g_smooth_cones && used > first && (w.stand_ins & k_no_water) == 0u &&
+                           around_inside(w, levels, p + dir * t, used);
+        float4 met = float4(0.0, 0.0, 0.0, 0.0);
+        if (blend) {
+            met = voxels_around(w, light, f, levels, pool, table, p + dir * t, dir, ground, used, met, index);
+        } else {
+            if (filled) {
+                filled = dot(ground.xyz, centre) - ground.w >= 0.5 * size;
+            }
+            if (filled) {
+                const uint packed = pool.Load(index * k_brick_bytes + 64 + voxel * 4);
+                if ((w.stand_ins & k_no_water) == 0u || !water_voxel(packed)) {
+                    const uint lw = light.Load((index * k_brick_voxels + voxel) * 4);
+                    const float3 lamp = voxel_lamp(w, index * k_brick_voxels + voxel);
+                    met = float4(voxel_seen(f, packed, lw, lamp, dir), 1.0);
+                }
             }
         }
+        color += (1.0 - a) * k_cone_alpha * met.rgb;
+        a += (1.0 - a) * k_cone_alpha * met.a;
         t += max(t * cone_tan, size * 0.75);
     }
     return float4(color, a);

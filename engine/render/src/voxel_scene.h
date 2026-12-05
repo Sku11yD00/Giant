@@ -320,6 +320,7 @@ private:
             float coverage = 1.0f;
             float canopy = 0.0f;
             bool stand_in = false;
+            bool ground = false; // Instance::ground
             u32 mesh = 0; // into meshes
             u32 cut = 0;  // into cuts: at the brick's detail
         };

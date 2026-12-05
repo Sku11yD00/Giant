@@ -625,6 +625,7 @@ void emit_ground(const world::Scene& scene, const TerrainMeshes* terrain, const 
         i.mesh = mesh;
         i.material = material_index(m, out, false, !scene.terrain.material.layers.empty());
         i.always_mesh = true;
+        i.ground = true;
         cell.instances.push_back(i);
         cell.ground = true;
     };

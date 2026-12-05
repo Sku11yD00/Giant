@@ -77,6 +77,15 @@ bool triangle_overlaps_box(const Vec3& box_center, const Vec3& half_size, const 
 // triangle touches gets the triangle's colour and facing (the average of
 // every triangle touching it; where stand-in triangles touch it, theirs
 // only, so a far tree keeps its colour over the ground it stands on).
+// Ground triangles (terrain) are left out of a voxel that something else
+// lies flat across: solid, upward-facing triangles (a road's thin slab,
+// a floor, a flat rock) covering at least half the voxel's plan, in
+// voxels of k_lying_max_voxel or less. The voxel
+// takes the road's colour and facing, the same in every voxel along it,
+// rather than a mix weighted by how many of the ground's small triangles
+// happen to reach each one (a staircase of ground-coloured voxels through a
+// road, bouncing the wrong colour). Elsewhere (a wall's foot, a house in a
+// coarse voxel of hillside, grass cards) the ground mixes in as ever.
 //
 // Cut-out triangles (coverage under 1: leaves and grass whose texture cuts
 // most of them away) fill a voxel only as often as they would hide what is
@@ -86,6 +95,9 @@ bool triangle_overlaps_box(const Vec3& box_center, const Vec3& half_size, const 
 // dithered per voxel (stable across rebuilds by `seed`). A thin grass card
 // leaves a sparse voxel field; a dense clump, a solid one. Their colour and
 // facing count by coverage.
+// The largest voxel (metres) in which something lying flat hides the ground (above).
+inline constexpr float k_lying_max_voxel = 1.0f;
+
 class BrickBuilder {
 public:
     // Empties it (cheap: clears only the voxels touched since the last
@@ -97,9 +109,10 @@ public:
     // `coverage`: the share of the surface its texture leaves (1: solid);
     // 0 or less (or NaN) adds nothing. `facing`: the way it faces for
     // lighting, if not its own (leafy crowns bend theirs outward); zero or
-    // not finite: its own.
+    // not finite: its own. `ground`: the terrain's (see above; not with
+    // stand_in).
     u32 add_triangle(const Vec3& a, const Vec3& b, const Vec3& c, const Vec3& color, bool stand_in = false,
-                     float coverage = 1.0f, const Vec3& facing = {});
+                     float coverage = 1.0f, const Vec3& facing = {}, bool ground = false);
     // Water's surface (either winding): a voxel it covers at least
     // k_water_share of (its area in the voxel over a face) is water
     // (pack_water_voxel, its colour) over what else is there (the bed at
@@ -123,9 +136,10 @@ public:
     // A whole object far smaller than a voxel, at `at` (outside the brick: nothing), as its
     // `triangles` would add were each wholly in that voxel: their `area` in all (cut-outs' cover),
     // the sum of their unit `normals` (its facing; zero: +Y), `color` and `coverage` as
-    // add_triangle's. One voxel looked at, not every triangle's.
+    // add_triangle's. One voxel looked at, not every triangle's. `ground`: the terrain's (a far
+    // tile in a coarse voxel); a point never lies flat across a voxel (above).
     u32 add_point(const Vec3& at, u32 triangles, float area, const Vec3& normals, const Vec3& color,
-                  bool stand_in = false, float coverage = 1.0f);
+                  bool stand_in = false, float coverage = 1.0f, bool ground = false);
     bool empty() const { return m_touched == 0; }
     Brick build() const;
     // The dither threshold of voxel `index` under the current seed, in (0, 1].
@@ -138,14 +152,17 @@ private:
         float weight = 0.0f;
         float cover = 0.0f; // cut-out triangles' coverage times area, over the voxel's face
         bool solid = false; // a triangle with full coverage touches it
+        float lying = 0.0f; // solid upward triangles' area in the voxel, over its face (own only)
     };
     struct Sum {
-        Part own;   // triangles of objects that stay meshes
-        Part stand; // the stand-in triangles'
+        Part own;    // triangles of objects that stay meshes
+        Part ground; // the terrain's: left out where `own` lies flat across the voxel
+        Part stand;  // the stand-in triangles'
         Part water; // water's surface
         bool touched = false;
     };
-    void add(u32 index, const Vec3& color, const Vec3& normal, float coverage, float cover, bool stand_in);
+    void add(u32 index, const Vec3& color, const Vec3& normal, float coverage, float cover, bool stand_in,
+             bool ground);
     bool fills(const Part& part, u32 index) const;
     std::array<Sum, k_brick_voxels> m_sums{};
     std::array<u16, k_brick_voxels> m_list{}; // the touched voxels, so reset clears only them

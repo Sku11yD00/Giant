@@ -113,6 +113,84 @@ GIANT_TEST("voxel: a floor triangle fills one layer of the brick, facing up") {
     GIANT_CHECK(brick.count() == 64);
 }
 
+GIANT_TEST("voxel: a road lying on the ground keeps its own colour in every voxel it shares") {
+    // Finely cut green ground (many small triangles a voxel) and a dark road
+    // slab 2 cm over it, both in voxel row 2: the road's colour wins
+    // wherever it lies, however many ground triangles reach the voxel; the
+    // ground beside it stays green.
+    const Vec3 green{0.2f, 0.5f, 0.1f};
+    const Vec3 road{0.08f, 0.08f, 0.09f};
+    for (const bool road_first : {false, true}) {
+        BrickBuilder b;
+        b.reset(0.5f);
+        const auto ground = [&] {
+            for (u32 z = 0; z < 32; ++z)
+                for (u32 x = 0; x < 32; ++x) {
+                    const float x0 = 0.125f * static_cast<float>(x), z0 = 0.125f * static_cast<float>(z);
+                    const float x1 = x0 + 0.125f, z1 = z0 + 0.125f;
+                    b.add_triangle({x0, 1.2f, z0}, {x0, 1.2f, z1}, {x1, 1.2f, z0}, green, false, 1.0f, {}, true);
+                    b.add_triangle({x1, 1.2f, z0}, {x0, 1.2f, z1}, {x1, 1.2f, z1}, green, false, 1.0f, {}, true);
+                }
+        };
+        const auto slab = [&] { // x 0 to 2 m, two big triangles
+            b.add_triangle({0.0f, 1.22f, 0.0f}, {0.0f, 1.22f, 4.0f}, {2.0f, 1.22f, 0.0f}, road);
+            b.add_triangle({2.0f, 1.22f, 0.0f}, {0.0f, 1.22f, 4.0f}, {2.0f, 1.22f, 4.0f}, road);
+        };
+        if (road_first) {
+            slab();
+            ground();
+        } else {
+            ground();
+            slab();
+        }
+        const Brick brick = b.build();
+        for (u32 z = 0; z < 8; ++z) {
+            const u32 on = voxel_index(1, 2, z);
+            const u32 beside = voxel_index(6, 2, z);
+            GIANT_CHECK(brick.occupied(on) && brick.occupied(beside));
+            GIANT_CHECK(near(unpack_color(brick.voxels[on]), road, 0.02f));
+            GIANT_CHECK(dot(unpack_normal(brick.voxels[on]), {0, 1, 0}) > 0.99f);
+            GIANT_CHECK(near(unpack_color(brick.voxels[beside]), green, 0.03f));
+        }
+    }
+    // A wall standing on the ground, or a small flat thing over a corner of
+    // the voxel, does not lie across it: the ground still mixes in.
+    for (const bool wall : {true, false}) {
+        BrickBuilder b;
+        b.reset(0.5f);
+        b.add_triangle({-1, 1.25f, -1}, {-1, 1.25f, 9}, {9, 1.25f, -1}, green, false, 1.0f, {}, true);
+        if (wall) { // x = 0.25 m, upright, through voxel (0, 2, 0)
+            b.add_triangle({0.25f, 0.0f, 0.0f}, {0.25f, 4.0f, 0.0f}, {0.25f, 0.0f, 4.0f}, road);
+        } else { // a 0.2 m triangle on the ground in that voxel's corner
+            b.add_triangle({0.05f, 1.27f, 0.05f}, {0.05f, 1.27f, 0.25f}, {0.25f, 1.27f, 0.05f}, road);
+        }
+        const Vec3 m = unpack_color(b.build().voxels[voxel_index(0, 2, 0)]);
+        GIANT_CHECK(m.y > 0.2f && m.y < 0.45f); // between road and ground
+    }
+    // Only faces up, and only in fine voxels: an underside alone, or a road
+    // slab in a 2 m voxel, leaves the ground mixed in.
+    for (const bool coarse : {false, true}) {
+        BrickBuilder b;
+        const float s = coarse ? 2.0f : 0.5f;
+        b.reset(s);
+        b.add_triangle({0, 0.5f * s, 0}, {0, 0.5f * s, 8 * s}, {8 * s, 0.5f * s, 0}, green, false, 1.0f, {}, true);
+        b.add_triangle({0, 0.51f * s, 0}, {8 * s, 0.51f * s, 0}, {0, 0.51f * s, 8 * s}, road); // facing down
+        if (coarse) {
+            b.add_triangle({0, 0.52f * s, 0}, {0, 0.52f * s, 8 * s}, {8 * s, 0.52f * s, 0}, road); // and up
+        }
+        const Vec3 m = unpack_color(b.build().voxels[voxel_index(0, 0, 0)]);
+        GIANT_CHECK(m.y > 0.2f && m.y < 0.45f);
+    }
+    // A cut-out (grass cards) over the ground still mixes with it, as before.
+    BrickBuilder b;
+    b.reset(0.5f);
+    b.add_triangle({-1, 1.25f, -1}, {-1, 1.25f, 9}, {9, 1.25f, -1}, {0.5f, 0.5f, 0.5f}, false, 1.0f, {}, true);
+    b.add_triangle({0.1f, 1.25f, 0.1f}, {0.1f, 1.25f, 0.4f}, {0.4f, 1.25f, 0.1f}, {0.0f, 0.9f, 0.0f}, false, 0.5f);
+    const Brick mixed = b.build();
+    const Vec3 c = unpack_color(mixed.voxels[voxel_index(0, 2, 0)]);
+    GIANT_CHECK(c.y > 0.55f && c.x < 0.45f);
+}
+
 GIANT_TEST("voxel: stand-in triangles mark their voxels and keep their own colour") {
     BrickBuilder b;
     b.reset(0.5f);
