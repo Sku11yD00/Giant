@@ -43,8 +43,10 @@ namespace {
 
 // Capacities of the GPU culling lists. Past them geometry is dropped (and
 // RenderStats::overflow says so); streaming (N1 part 4) revisits them.
-constexpr u32 k_queue_capacity = 1u << 19;    // (instance, node) items per tree level
-constexpr u32 k_visible_capacity = 1u << 20;  // clusters drawn per frame
+constexpr u32 k_queue_capacity = 1u << 19;    // (instance, node) items per tree level, at least
+constexpr u32 k_most_queue = 1u << 23;        // and at most (64 MiB a queue)
+constexpr u32 k_visible_capacity = 1u << 20;  // clusters drawn per frame, at least
+constexpr u32 k_most_visible = 1u << 22;      // and at most
 constexpr u32 k_occluded_capacity = 1u << 18; // clusters retested in the second pass
 // The instances live in the InstanceStore, uploaded in chunks
 // (k_max_instances: renderer.h).
@@ -2132,16 +2134,44 @@ bool Renderer::ensure_cull_buffers(CullBuffers& c, u32 instance_count) {
         c.counters = make(gpu::k_counter_bytes, rw, rhi::Memory::gpu, "cull counters");
         c.args = make(gpu::k_args_bytes, rhi::BufferUsage::shader_write | rhi::BufferUsage::indirect,
                       rhi::Memory::gpu, "cull indirect arguments");
-        for (rhi::BufferHandle& q : c.queues) {
-            q = make(u64{k_queue_capacity} * sizeof(gpu::Entry), rw, rhi::Memory::gpu, "cull node queue");
-        }
-        c.visible = make(u64{k_visible_capacity} * sizeof(gpu::Entry), rw, rhi::Memory::gpu,
-                         "visible clusters");
+        c.queue_capacity = c.visible_capacity = 0; // (made below)
         c.occluded_clusters = make(u64{k_occluded_capacity} * sizeof(gpu::Entry), rw, rhi::Memory::gpu,
                                    "hidden clusters to retest");
         for (rhi::BufferHandle& r : c.readback) {
             r = make(gpu::k_counter_bytes, rhi::BufferUsage::none, rhi::Memory::readback,
                      "cull counters (read back)");
+        }
+    }
+    // The queues: room for each instance's first items (a few a mesh's tree) and more as the counters
+    // read back ask; the visible list as they ask. (Made again only to grow.)
+    const auto doubled = [](u32 v, u32 most) { return v >= most / 2 ? most : v * 2; };
+    u32 queue = std::max(c.queue_capacity, k_queue_capacity);
+    while (queue < k_most_queue && u64{queue} < u64{instance_count} * 4) queue *= 2;
+    if ((c.grow & gpu::k_overflow_queue) != 0 && c.queue_capacity != 0) queue = std::max(queue, doubled(c.queue_capacity, k_most_queue));
+    u32 visible = std::max(c.visible_capacity, k_visible_capacity);
+    if ((c.grow & gpu::k_overflow_visible) != 0 && c.visible_capacity != 0) visible = std::max(visible, doubled(c.visible_capacity, k_most_visible));
+    c.grow = 0;
+    // (The larger ones made before the old go: where they cannot be, the old stay in use.)
+    if (queue != c.queue_capacity || !c.queues[0].valid() || !c.queues[1].valid()) {
+        const rhi::BufferHandle q0 = make(u64{queue} * sizeof(gpu::Entry), rw, rhi::Memory::gpu, "cull node queue");
+        const rhi::BufferHandle q1 = make(u64{queue} * sizeof(gpu::Entry), rw, rhi::Memory::gpu, "cull node queue");
+        if (q0.valid() && q1.valid()) {
+            m_device.destroy(c.queues[0]);
+            m_device.destroy(c.queues[1]);
+            c.queues[0] = q0;
+            c.queues[1] = q1;
+            c.queue_capacity = queue;
+        } else {
+            m_device.destroy(q0);
+            m_device.destroy(q1);
+        }
+    }
+    if (visible != c.visible_capacity || !c.visible.valid()) {
+        const rhi::BufferHandle v = make(u64{visible} * sizeof(gpu::Entry), rw, rhi::Memory::gpu, "visible clusters");
+        if (v.valid()) {
+            m_device.destroy(c.visible);
+            c.visible = v;
+            c.visible_capacity = visible;
         }
     }
     if (instance_count > c.instance_capacity || !c.occluded_instances.valid()) {
@@ -2173,7 +2203,7 @@ void Renderer::read_stats_slot(u32 slot) {
     std::memcpy(counters, bytes, sizeof(counters));
     RenderStats s;
     s.from_gpu = true;
-    s.clusters = std::min(counters[gpu::k_slot_visible], k_visible_capacity);
+    s.clusters = std::min(counters[gpu::k_slot_visible], m_cull.readback_visible[slot]);
     s.triangles = counters[gpu::k_slot_triangles];
     s.instances = counters[gpu::k_slot_instances];
     s.occluded_instances = counters[gpu::k_slot_occluded_instances];
@@ -2182,6 +2212,10 @@ void Renderer::read_stats_slot(u32 slot) {
     // A full retest list costs time only (the geometry is drawn at once);
     // a full queue or visible list drops geometry.
     s.overflow = (counters[gpu::k_slot_overflow] & (gpu::k_overflow_queue | gpu::k_overflow_visible)) != 0;
+    // More room next frame, unless this was counted with less room than there is now (read back frames
+    // late: one overflow grows the lists once).
+    if (m_cull.readback_queue[slot] == m_cull.queue_capacity) m_cull.grow |= counters[gpu::k_slot_overflow] & gpu::k_overflow_queue;
+    if (m_cull.readback_visible[slot] == m_cull.visible_capacity) m_cull.grow |= counters[gpu::k_slot_overflow] & gpu::k_overflow_visible;
     if (s.overflow && !m_overflow_logged) {
         m_overflow_logged = true;
         log_warning("render", "GPU culling lists overflowed (flags " +
@@ -2840,8 +2874,8 @@ gpu::CullPush Renderer::cull_push(const CullBuffers& c, const FrameData& data, c
     base.occluded_clusters = m_device.write_descriptor(c.occluded_clusters);
     base.hzb = m_device.read_descriptor(m_hzb);
     base.args = m_device.write_descriptor(c.args);
-    base.queue_capacity = k_queue_capacity;
-    base.visible_capacity = k_visible_capacity;
+    base.queue_capacity = c.queue_capacity;
+    base.visible_capacity = c.visible_capacity;
     base.occluded_capacity = k_occluded_capacity;
     base.instance_capacity = c.instance_capacity;
     base.requests = m_device.write_descriptor(m_streamer->requests());
@@ -2873,7 +2907,7 @@ void Renderer::cull_first_pass(rhi::CommandList& cmd, CullBuffers& c, const Fram
         cmd.dispatch(groups_of(data.instance_count, 64));
     }
     cull_walk(cmd, c, base, data, 0);
-    cull_prepare(cmd, c, base, 0, 1, 0, k_visible_capacity, gpu::k_args_raster);
+    cull_prepare(cmd, c, base, 0, 1, 0, c.visible_capacity, gpu::k_args_raster);
 }
 
 void Renderer::cull_prepare(rhi::CommandList& cmd, const CullBuffers& c, const gpu::CullPush& base, u32 pass,
@@ -2893,7 +2927,7 @@ void Renderer::cull_prepare(rhi::CommandList& cmd, const CullBuffers& c, const g
 void Renderer::cull_walk(rhi::CommandList& cmd, const CullBuffers& c, const gpu::CullPush& base,
                          const FrameData& data, u32 pass) {
     for (u32 level = 0; level < data.tree_levels; ++level) {
-        cull_prepare(cmd, c, base, pass, 0, gpu::level_slot(pass, level), k_queue_capacity, gpu::k_args_traverse);
+        cull_prepare(cmd, c, base, pass, 0, gpu::level_slot(pass, level), c.queue_capacity, gpu::k_args_traverse);
         cull_barriers(cmd, c, false);
         cmd.barrier(c.args, rhi::ResourceState::indirect_argument);
         gpu::CullPush p = base;
@@ -2937,7 +2971,7 @@ void Renderer::cull_on_gpu(rhi::CommandList& cmd, const FrameData& data) {
         cmd.push(p);
         cmd.dispatch_indirect(c.args, gpu::k_args_retest);
         cull_walk(cmd, c, base, data, 1);
-        cull_prepare(cmd, c, base, 1, 1, 0, k_visible_capacity, gpu::k_args_raster);
+        cull_prepare(cmd, c, base, 1, 1, 0, c.visible_capacity, gpu::k_args_raster);
         cmd.end_timing();
         raster(cmd, data, 1, true);
         // For the next frame's first pass.
@@ -2955,6 +2989,8 @@ void Renderer::finish_cull(rhi::CommandList& cmd) {
     cmd.barrier(c.counters, rhi::ResourceState::copy_source);
     cmd.copy_buffer(c.readback[slot], 0, c.counters, 0, gpu::k_counter_bytes);
     c.readback_frame[slot] = frame_index;
+    c.readback_queue[slot] = c.queue_capacity;
+    c.readback_visible[slot] = c.visible_capacity;
     m_streamer->after_cull(cmd, slot, frame_index);
 }
 
@@ -3261,6 +3297,7 @@ const Renderer::CellLook* Renderer::cell_look(const FrameInput& frame, const Cel
     look.kept_as_mesh = false;
     look.finite = true;
     look.holes.clear(); // (its room kept)
+    look.kept.clear();
     constexpr double inf = std::numeric_limits<double>::infinity();
     look.lo = look.at_lo = {inf, inf, inf};
     look.hi = look.at_hi = {-inf, -inf, -inf};
@@ -3294,14 +3331,20 @@ const Renderer::CellLook* Renderer::cell_look(const FrameInput& frame, const Cel
         const geometry::Sphere& b = m->bounds;
         const Vec3 c = rotate(in.rotation, Vec3{b.center.x * in.scale.x, b.center.y * in.scale.y, b.center.z * in.scale.z});
         const double r = static_cast<double>(stand_in_radius_of(*m, in.scale));
-        look.most_radius = std::max(look.most_radius, r);
-        // (A sphere of no size or none (NaN): never wholly past, so never the voxel world's by cell.)
-        look.kept_as_mesh = look.kept_as_mesh || in.always_mesh || in.moves || !(r >= 0.0);
         const DVec3 centre = in.position + DVec3{c.x, c.y, c.z};
+        if (in.always_mesh) {
+            // Drawn wherever it is (a cell's ground tile, most often): kept apart, out of the spheres' box,
+            // so the rest of the cell may still be the voxel world's.
+            look.kept.push_back(i - cell.first);
+        } else {
+            look.most_radius = std::max(look.most_radius, r);
+            // (A sphere of no size or none (NaN): never wholly past, so never the voxel world's by cell.)
+            look.kept_as_mesh = look.kept_as_mesh || in.moves || !(r >= 0.0);
+            look.lo = {std::min(look.lo.x, centre.x - r), std::min(look.lo.y, centre.y - r), std::min(look.lo.z, centre.z - r)};
+            look.hi = {std::max(look.hi.x, centre.x + r), std::max(look.hi.y, centre.y + r), std::max(look.hi.z, centre.z + r)};
+        }
         // (A place or sphere not finite leaves the boxes wrong: `finite` then makes the look unusable, and
         // the cell is looked at one by one.)
-        look.lo = {std::min(look.lo.x, centre.x - r), std::min(look.lo.y, centre.y - r), std::min(look.lo.z, centre.z - r)};
-        look.hi = {std::max(look.hi.x, centre.x + r), std::max(look.hi.y, centre.y + r), std::max(look.hi.z, centre.z + r)};
         look.at_lo = {std::min(look.at_lo.x, in.position.x), std::min(look.at_lo.y, in.position.y), std::min(look.at_lo.z, in.position.z)};
         look.at_hi = {std::max(look.at_hi.x, in.position.x), std::max(look.at_hi.y, in.position.y), std::max(look.at_hi.z, in.position.z)};
         look.finite = look.finite && std::isfinite(centre.x) && std::isfinite(centre.y) && std::isfinite(centre.z) &&
@@ -4054,7 +4097,7 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     }
     m_drawn_cells.clear();
     m_valid_alone.clear();
-    m_cells_whole = m_cells_past = 0;
+    m_cells_whole = m_cells_past = m_cells_held = 0;
     const auto one = [&](u32 i) {
         const Instance& in = frame.instances[i];
         const geometry::ClusterMesh* m = mesh(in.mesh);
@@ -4097,15 +4140,17 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
         for (usize ci = 0; ci < frame.cells.size(); ++ci) {
             const CellRange& c = frame.cells[ci];
             const CellLook* look = tables ? cell_look(frame, c, m_cell_looks[ci]) : nullptr;
+            // (A cell of always meshes only has no box: drawn whole wherever it is, never the voxel world's.)
+            const bool boxed = look != nullptr && look->lo.x <= look->hi.x;
             bool whole = look != nullptr &&
-                         (!far_field || farthest2(look->lo, look->hi, frame.view.position) <= within * within);
+                         (!far_field || !boxed || farthest2(look->lo, look->hi, frame.view.position) <= within * within);
             for (u32 k = 0; whole && k < look->mesh_count; ++k) {
                 const MeshId id = look->meshes[k];
                 whole = m_streamer->ready(id) && m_meshes[id].skin == nullptr;
             }
             // Wholly past the far field's distance, of meshes the voxel world may stand in for: each is the
             // voxel world's if it holds it as it is now, and asked only that.
-            bool past = !whole && far_field && look != nullptr && look->mesh_count > 0 && !look->kept_as_mesh &&
+            bool past = !whole && far_field && boxed && look->mesh_count > 0 && !look->kept_as_mesh &&
                         look->most_radius <= far_radius &&
                         nearest2(look->lo, look->hi, frame.view.position) > past_from * past_from;
             for (u32 k = 0; past && k < look->mesh_count; ++k) {
@@ -4117,10 +4162,25 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
             }
             if (past) {
                 ++m_cells_past;
-                usize hole = 0;
+                // Most often the voxel world holds the whole cell: asked once, about all of it. (Those
+                // always meshes are drawn either way, in their place.)
+                if (m_voxels->holds_all(c.first, c.count, look->holes, look->kept, holds_seen)) {
+                    ++m_cells_held;
+                    m_far_culled += c.count - static_cast<u32>(look->holes.size() + look->kept.size());
+                    for (const u32 k : look->kept) {
+                        m_valid.push_back(c.first + k);
+                        m_valid_alone.push_back(c.first + k);
+                    }
+                    continue;
+                }
+                usize hole = 0, kept = 0;
                 for (u32 i = c.first; i < c.first + c.count; ++i) {
                     if (hole < look->holes.size() && look->holes[hole] == i - c.first) {
                         ++hole;
+                    } else if (kept < look->kept.size() && look->kept[kept] == i - c.first) {
+                        ++kept;
+                        m_valid.push_back(i);
+                        m_valid_alone.push_back(i);
                     } else if (m_voxels->holds(i, holds_seen)) {
                         ++m_far_culled;
                     } else {
@@ -6459,6 +6519,7 @@ void Renderer::copy_streaming_stats() {
     m_stats.far_culled = m_far_culled;
     m_stats.cells_whole = m_cells_whole;
     m_stats.cells_past = m_cells_past;
+    m_stats.cells_held = m_cells_held;
     const ShadowStats& sh = m_shadows->stats();
     m_stats.shadows = m_shadows_on;
     m_stats.shadow_pages = m_shadows_on ? sh.resident : 0u;

@@ -9,6 +9,7 @@
 #include "voxel_scene.h"
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <cstring>
@@ -1381,6 +1382,12 @@ GIANT_TEST("voxel scene: small instances are stand-ins, held once built; big one
         GIANT_CHECK(b.voxels->holds(0, seen) && b.voxels->holds(0, seen) && !b.voxels->holds(1, seen) && !b.voxels->holds(2, seen) &&
                     b.voxels->holds(0, seen));
         GIANT_CHECK(seen.there[0].count() > 0);
+        // Asked of many at once: all held, or not (the big one; one past the instances); a hole is passed over.
+        VoxelScene::Seen all;
+        const std::array<u32, 1> second{1};
+        GIANT_CHECK(b.voxels->holds_all(0, 1, {}, {}, all) && !b.voxels->holds_all(0, 2, {}, {}, all) &&
+                    b.voxels->holds_all(0, 2, second, {}, all) && b.voxels->holds_all(0, 2, {}, second, all) &&
+                    !b.voxels->holds_all(0, 3, second, {}, all));
     }
     u32 packed = 0;
     GIANT_CHECK(b.voxel_at({0.8, 1.1, 0.2}, packed) && b.stand_in);   // the small cube's +X face
@@ -1392,6 +1399,8 @@ GIANT_TEST("voxel scene: small instances are stand-ins, held once built; big one
     {
         VoxelScene::Seen seen;
         GIANT_CHECK(!b.voxels->holds(0, seen) && !b.voxels->holds(0, seen));
+        const std::array<u32, 1> second{1};
+        GIANT_CHECK(!b.voxels->holds_all(0, 2, second, {}, seen));
     }
     for (int i = 0; i < 50 && b.voxels->stats().pending > 0; ++i) b.step();
     GIANT_CHECK(b.voxels->holds(0));

@@ -3187,18 +3187,43 @@ bool VoxelScene::holds(u32 index) const {
 }
 
 bool VoxelScene::holds(u32 index, Seen& seen) const {
-    if (!m_clipmap.placed() || index >= m_copies.size() || m_rebuild_again || m_owed.has(index) ||
-        (index < m_changed.size() && m_changed[index] != 0)) {
+    if (!held_as_it_is(index)) {
         return false;
     }
-    if (!m_copies[index].stand_in) {
-        return false;
+    return bricks_there(m_copies[index].box, seen);
+}
+
+bool VoxelScene::held_as_it_is(u32 index) const {
+    return m_clipmap.placed() && index < m_copies.size() && !m_rebuild_again && !m_owed.has(index) &&
+           !(index < m_changed.size() && m_changed[index] != 0) && m_copies[index].stand_in && !m_copies[index].box.empty();
+}
+
+bool VoxelScene::holds_all(u32 first, u32 count, std::span<const u32> holes, std::span<const u32> kept, Seen& seen) const {
+    // Each as itself (cheap), and the bricks under them all once, about all of them together: every brick
+    // under one is under the whole (where those are all there, so are its).
+    Box all;
+    usize hole = 0, at = 0;
+    for (u32 i = first; i < first + count; ++i) {
+        if (hole < holes.size() && holes[hole] == i - first) {
+            ++hole;
+            continue;
+        }
+        if (at < kept.size() && kept[at] == i - first) {
+            ++at;
+            continue;
+        }
+        if (!held_as_it_is(i)) {
+            return false;
+        }
+        const Box& b = m_copies[i].box;
+        all.min = {std::min(all.min.x, b.min.x), std::min(all.min.y, b.min.y), std::min(all.min.z, b.min.z)};
+        all.max = {std::max(all.max.x, b.max.x), std::max(all.max.y, b.max.y), std::max(all.max.z, b.max.z)};
     }
-    const Box& b = m_copies[index].box;
+    return !all.empty() && bricks_there(all, seen);
+}
+
+bool VoxelScene::bricks_there(const Box& b, Seen& seen) const {
     const u32 top = m_clipmap.levels() - 1;
-    if (b.empty()) {
-        return false;
-    }
     // (Asked of every level: from level 0's bricks at its corners, with no division a level.)
     const voxel::BrickCoord lo = m_clipmap.brick_at(0, b.min), hi = m_clipmap.brick_at(0, b.max);
     const int up = static_cast<int>(std::min<u32>(top, 30));

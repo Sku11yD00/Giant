@@ -324,6 +324,8 @@ GIANT_TEST("render: instances by world cell are drawn and left to the far field 
     for (u32 i = 0; i < 12; ++i) instances[cells[4].first + i].material = std::array<u32, 5>{0, 2, 3, 4, 5}[i % 5];
     cell(-40.0, -80.0, 8, 7); // near, with glass
     instances[cells[5].first + 2].material = 1;
+    cell(60.0, -2000.0, 4, 10); // far, always meshes only (a ground tile alone): drawn whole, never the voxel world's
+    for (u32 i = 0; i < 4; ++i) instances[cells[6].first + i].always_mesh = true;
     std::vector<Material> materials(6);
     materials[1].glass = true;
     FrameInput frame;
@@ -359,7 +361,7 @@ GIANT_TEST("render: instances by world cell are drawn and left to the far field 
     GIANT_CHECK(same(by_cell, alone));
     GIANT_CHECK(by_cell.cells_whole >= 2 && by_cell.cells_past >= 1);
     by_cell = s.draw(frame); // (the cells' looks kept from the frame before)
-    GIANT_CHECK(same(by_cell, alone));
+    GIANT_CHECK(same(by_cell, alone) && by_cell.cells_held >= 1); // (a far cell held whole: asked once)
     // The glass made solid: none, by cell and not.
     instances[cells[5].first + 2].material = 0;
     frame.instances = instances;
