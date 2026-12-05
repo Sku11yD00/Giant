@@ -3352,7 +3352,7 @@ void Renderer::draw_shadows(rhi::CommandList& cmd, FrameData& data, const FrameI
             pages.push_back(d.physical);
         }
         const rhi::TransientMemory list = cmd.upload(bytes_of(pages));
-        if (list.data != nullptr) {
+        if (list.data != nullptr && frame.settings.shadow_debug != 12u) { // DIAGNOSTIC 12: no clear
             cmd.barrier(m_shadow_atlas, rhi::ResourceState::shader_write);
             gpu::ShadowClearPush push{};
             push.target = m_device.write_descriptor(m_shadow_atlas);
@@ -3364,6 +3364,10 @@ void Renderer::draw_shadows(rhi::CommandList& cmd, FrameData& data, const FrameI
             constexpr u32 page_words = ShadowPages::k_page_texels * ShadowPages::k_page_texels;
             cmd.dispatch(page_words / 4 / 64, push.count);
             cmd.barrier(m_shadow_atlas, rhi::ResourceState::shader_write); // cleared before drawn
+            if (frame.settings.shadow_debug == 9u) { // DIAGNOSTIC 9: a full transition after the clear
+                cmd.barrier(m_shadow_atlas, rhi::ResourceState::shader_read);
+                cmd.barrier(m_shadow_atlas, rhi::ResourceState::shader_write);
+            }
         }
     }
     // Per level with pages to draw: cull and draw what casts onto them,
@@ -3532,6 +3536,9 @@ void Renderer::draw_shadows(rhi::CommandList& cmd, FrameData& data, const FrameI
         cmd.barrier(c.args, rhi::ResourceState::indirect_argument);
         cmd.barrier(c.counters, rhi::ResourceState::shader_read);
         cmd.barrier(c.visible, rhi::ResourceState::shader_read);
+        if (frame.settings.shadow_debug == 9u) { // DIAGNOSTIC 9
+            cmd.barrier(m_shadow_atlas, rhi::ResourceState::shader_read);
+        }
         cmd.barrier(m_shadow_atlas, rhi::ResourceState::shader_write);
         rhi::RenderPassDesc pass;
         pass.color_count = 0;
@@ -3540,7 +3547,7 @@ void Renderer::draw_shadows(rhi::CommandList& cmd, FrameData& data, const FrameI
         cmd.begin_render_pass(pass);
         const u32 t = ShadowPages::k_page_texels;
         cmd.set_scissor(u32(x0 - wx) * t, u32(y0 - wy) * t, u32(x1 - x0 + 1) * t, u32(y1 - y0 + 1) * t);
-        const bool mesh = data.use_mesh_shaders && m_shadow_mesh.valid();
+        const bool mesh = data.use_mesh_shaders && m_shadow_mesh.valid() && frame.settings.shadow_debug != 10u; // DIAGNOSTIC 10: vertex path
         gpu::RasterPush r{};
         r.frame = frame_k.descriptor;
         r.frame_offset = frame_k.offset;

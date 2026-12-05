@@ -2429,7 +2429,7 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
                 {"shadow_pages_per_frame", {{"type", "integer"}, {"minimum", 1}, {"maximum", 4096},
                                             {"description", "Pages drawn a frame at most. Default 64."}}},
                 {"gi", {{"type", "boolean"}}},
-                {"shadow_debug", {{"type", "integer"}, {"minimum", 0}, {"maximum", 9}}},
+                {"shadow_debug", {{"type", "integer"}, {"minimum", 0}, {"maximum", 15}}},
                 {"gi_bricks_per_frame", {{"type", "integer"}, {"minimum", 1}, {"maximum", 4096},
                                          {"description", "Voxel bricks lit a frame at most. Default 256."}}},
                 {"reflections", {{"type", "boolean"}}},
