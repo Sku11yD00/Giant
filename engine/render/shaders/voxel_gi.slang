@@ -471,6 +471,7 @@ float4 trace_reflection(VoxelWorld w, RWByteAddressBuffer light, Frame f, float3
     if ((w.stand_ins & k_no_water) == 0u && f.sea_level > k_no_sea && p.y < f.sea_level) {
         top = max(top, f.sea_level);
     }
+    float t_before = 0.0; // the last sample short of a filled voxel (0: none yet)
     for (uint s = 0; s < k_reflection_steps && a < 0.95; ++s) {
         const float wanted_size = max(t * cone_tan, t / 6.0);
         const float wanted = ceil(log2(max(wanted_size / voxel0, 1.0)));
@@ -508,6 +509,7 @@ float4 trace_reflection(VoxelWorld w, RWByteAddressBuffer light, Frame f, float3
                                        dir.y > 0.0 ? (hi.y - q.y) / dir.y : dir.y < 0.0 ? (lo.y - q.y) / dir.y : 1e30,
                                        dir.z > 0.0 ? (hi.z - q.z) / dir.z : dir.z < 0.0 ? (lo.z - q.z) / dir.z : 1e30);
             t += max(max(t * cone_tan, size * 0.75), min(min(gone.x, gone.y), gone.z) + 0.05 * size);
+            t_before = t - 0.75 * size; // (about a step short of where it lands)
             continue;
         }
         if (filled) {
@@ -525,6 +527,15 @@ float4 trace_reflection(VoxelWorld w, RWByteAddressBuffer light, Frame f, float3
             // the blend does not know).
             if (g_smooth_cones && used > first && a < 0.5 && (w.stand_ins & k_no_water) == 0u &&
                 around_inside(w, levels, p + dir * t, used)) {
+                // Where the ray starts to meet it, too: the sample before,
+                // blended, gives the part of the reflection's edge that falls
+                // between voxels (the nearest alone moves it a whole voxel).
+                if (t_before > 0.0 && around_inside(w, levels, p + dir * t_before, used)) {
+                    const float4 edge = voxels_around(w, light, f, levels, pool, table, p + dir * t_before, dir,
+                                                      ground, used, float4(0.0, 0.0, 0.0, 0.0), k_no_brick);
+                    color += (1.0 - a) * k_cone_alpha * edge.rgb;
+                    a += (1.0 - a) * k_cone_alpha * edge.a;
+                }
                 const float4 around = voxels_around(w, light, f, levels, pool, table, p + dir * t, dir, ground, used,
                                                     float4(0.0, 0.0, 0.0, 0.0), index);
                 if (around.a > 0.0) {
@@ -542,6 +553,7 @@ float4 trace_reflection(VoxelWorld w, RWByteAddressBuffer light, Frame f, float3
         }
         color += (1.0 - a) * k_cone_alpha * met.rgb;
         a += (1.0 - a) * k_cone_alpha * met.a;
+        t_before = met.a == 0.0 ? t : 0.0;
         t += max(t * cone_tan, size * 0.75);
     }
     return float4(color, a);
