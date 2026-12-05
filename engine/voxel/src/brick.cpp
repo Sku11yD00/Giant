@@ -358,6 +358,10 @@ u32 BrickBuilder::add_block(const Vec3& lo, const Vec3& hi, const Vec3& color, f
     }
     const auto first = [s](float v) { return std::min(static_cast<u32>(v / s), k_brick_edge - 1); };
     const auto last = [s](float v) { return std::min(static_cast<u32>(std::ceil(v / s)), k_brick_edge); };
+    // (The block as given, not clipped to the brick: the same in every brick it is in.)
+    const bool tall = hi.y - lo.y >= 0.5f * s;
+    const float mid = 0.5f * (lo.y + hi.y);
+    const u32 middle = mid >= 0.0f && mid < edge ? static_cast<u32>(mid / s) : k_brick_edge;
     u32 tested = 0;
     for (u32 z = first(a.z); z < last(b.z); ++z) {
         const float lz = std::min(b.z, static_cast<float>(z + 1) * s) - std::max(a.z, static_cast<float>(z) * s);
@@ -369,6 +373,18 @@ u32 BrickBuilder::add_block(const Vec3& lo, const Vec3& hi, const Vec3& color, f
             }
             for (u32 y = first(a.y); y < last(b.y); ++y) {
                 ++tested;
+                // A voxel takes the block only where the block fills half its height or more: the
+                // block's top and bottom rounded to the nearest voxel, not out. (Else a wood 20 m high
+                // in 64 m voxels would stand as 64 m cubes over the ground: green blocks on the horizon.
+                // The far field shows stand-ins in front of the ground's own mesh, so a voxel it only
+                // touches would be all of it.)
+                // A block half a voxel high or more but less than two halves fills at least the voxel
+                // its middle is in (else, as the ground lay in its voxels, a hillside of woods would
+                // show in stripes).
+                const float ly = std::min(b.y, static_cast<float>(y + 1) * s) - std::max(a.y, static_cast<float>(y) * s);
+                if (!(ly >= 0.5f * s) && !(y == middle && tall)) {
+                    continue;
+                }
                 const u32 index = voxel_index(x, y, z);
                 Sum& sum = m_sums[index];
                 if (!sum.touched) {

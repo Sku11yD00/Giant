@@ -2028,11 +2028,12 @@ GIANT_TEST("voxel scene: far tiles become stand-in voxels with no instance, rebu
 GIANT_TEST("voxel scene: far tiles are kept by group, and a voxel as wide as a tile takes each as one block") {
     Bench b(1024, VoxelScene::k_auto, 64.0f); // (voxels of 64 m and 128 m: a tile is one voxel of level 0)
     GIANT_CHECK(b.voxels->init());
-    // Woods on every tile from -10 to 10 each way but (3, 3), over nine groups, on both sides of 0.
+    // Woods on every tile from -10 to 10 each way but (3, 3), over nine groups, on both sides of 0
+    // (40 m high: over half a 64 m voxel, so one each; a lower one would round to none).
     std::vector<FarTile> tiles;
     for (i32 z = -10; z <= 10; ++z) {
         for (i32 x = -10; x <= 10; ++x) {
-            if (x != 3 || z != 3) tiles.push_back(wood(x, z, 2.0f, 30.0f));
+            if (x != 3 || z != 3) tiles.push_back(wood(x, z, 2.0f, 40.0f));
         }
     }
     GIANT_CHECK(b.voxels->set_far_tiles(tiles, {}) == 0 && b.voxels->far_tiles() == 440);
@@ -2057,7 +2058,7 @@ GIANT_TEST("voxel scene: far tiles are kept by group, and a voxel as wide as a t
     settle(b);
     GIANT_CHECK(b.voxels->far_tiles() == 440 - 64 && !at(0, 0) && !at(7, 7) && !at(-1, -1) && at(8, 7) && at(-2, -1) && at(-9, -9));
     // Put back while the rest stay; then all cleared.
-    const FarTile back = wood(-1, -1, 2.0f, 30.0f);
+    const FarTile back = wood(-1, -1, 2.0f, 40.0f);
     b.voxels->set_far_tiles({&back, 1}, {});
     settle(b);
     GIANT_CHECK(b.voxels->far_tiles() == 440 - 63 && at(-1, -1) && !at(0, 0));
