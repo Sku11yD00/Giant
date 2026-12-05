@@ -402,8 +402,9 @@ struct RasterPush {
     u32 local_size;
     u32 diag_frame;      // DIAGNOSTIC ONLY: the frame number the CPU wrote after the table
     u32 diag_tag_offset; // DIAGNOSTIC ONLY: where (bytes, in shadow_table's buffer)
+    u32 diag_cpu_desc;   // DIAGNOSTIC ONLY: shadow_table again, in another word
 };
-static_assert(sizeof(RasterPush) == 88);
+static_assert(sizeof(RasterPush) == 92);
 
 // shadow_clear.slang's ClearPush: zeroes shadow pages (a list of physical
 // pages) or a run of words.

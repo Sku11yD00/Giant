@@ -3296,6 +3296,30 @@ void Renderer::draw_shadows(rhi::CommandList& cmd, FrameData& data, const FrameI
     m_shadows->write_levels(m_shadow_levels, frame.view.position);
     // DIAGNOSTIC ONLY: a frame tag after the table (the raster records what it reads there);
     // shadow_debug 13: the table in buffers of its own (4, in turn) instead of the frame's memory.
+    // DIAGNOSTIC ONLY: did anything write over the last table uploaded (in the frame's memory) since?
+    if (m_diag_stomp_ptr != nullptr) {
+        ++m_diag_stomp_checked;
+        u32 bad = 0, first = ~0u;
+        for (usize k = 0; k < m_diag_stomp_copy.size(); ++k) {
+            u32 now;
+            std::memcpy(&now, m_diag_stomp_ptr + k * 4, 4);
+            if (now != m_diag_stomp_copy[k]) {
+                if (first == ~0u) {
+                    first = static_cast<u32>(k);
+                    m_diag_stomp_was = m_diag_stomp_copy[k];
+                    m_diag_stomp_now = now;
+                }
+                ++bad;
+            }
+        }
+        if (bad != 0u) {
+            ++m_diag_stomped;
+            m_diag_stomp_words = bad;
+            m_diag_stomp_first = first;
+            m_diag_stomp_desc = m_diag_stomp_d;
+        }
+        m_diag_stomp_ptr = nullptr;
+    }
     ++m_diag_frame_counter;
     const u32 diag_table_bytes = static_cast<u32>(m_shadow_table.size() * 4);
     m_shadow_table.push_back(m_diag_frame_counter);
@@ -3330,6 +3354,11 @@ void Renderer::draw_shadows(rhi::CommandList& cmd, FrameData& data, const FrameI
         }
     } else {
         data.shadow_table = cmd.upload(bytes_of(m_shadow_table));
+    }
+    if (frame.settings.shadow_debug != 13u && data.shadow_table.data != nullptr) {
+        m_diag_stomp_ptr = data.shadow_table.data;
+        m_diag_stomp_copy = m_shadow_table;
+        m_diag_stomp_d = data.shadow_table.descriptor;
     }
     m_shadow_table.resize(m_shadow_table.size() - 2);
     m_diag_tag_offset = data.shadow_table.offset + diag_table_bytes;
@@ -3414,7 +3443,7 @@ void Renderer::draw_shadows(rhi::CommandList& cmd, FrameData& data, const FrameI
     }
     // DIAGNOSTIC ONLY: zero the raster counters (after the pool's last page).
     {
-        static const u32 zeros[224] = {};
+        static const u32 zeros[256] = {};
         const rhi::TransientMemory z = cmd.upload({reinterpret_cast<const u8*>(zeros), sizeof(zeros)});
         if (z.data != nullptr) {
             cmd.barrier(m_shadow_atlas, rhi::ResourceState::copy_dest);
@@ -3506,10 +3535,12 @@ void Renderer::draw_shadows(rhi::CommandList& cmd, FrameData& data, const FrameI
                 m_diag_cpu_desc = m_diag_cpu_table_desc[i];
                 const usize at = usize{l} * ShadowPages::k_slots + (q[1] < ShadowPages::k_slots ? q[1] : 0u);
                 m_diag_cpu_entry = at < m_diag_cpu_table_copy[i].size() ? m_diag_cpu_table_copy[i][at] : 0xEEEEEEEEu;
-                u32 t[48];
+                u32 t[96];
                 std::memcpy(t, bytes + u64{8} * 2 * k_diag_page_bytes + 160 * 4, sizeof(t));
-                m_diag_tag_read = t[l * 4 + 0]; m_diag_tag_magic = t[l * 4 + 1];
-                m_diag_tag_expect = t[l * 4 + 2]; m_diag_tag_desc = t[l * 4 + 3];
+                m_diag_tag_read = t[l * 8 + 0]; m_diag_tag_magic = t[l * 8 + 1];
+                m_diag_tag_expect = t[l * 8 + 2]; m_diag_tag_desc = t[l * 8 + 3];
+                m_diag_push_cpu_desc = t[l * 8 + 4]; m_diag_push_frame = t[l * 8 + 5];
+                m_diag_push_frame_off = t[l * 8 + 6]; m_diag_push_instances = t[l * 8 + 7];
             }
             m_diag_lost = frame_lost;
             m_diag_lost_level = frame_level;
@@ -3641,6 +3672,7 @@ void Renderer::draw_shadows(rhi::CommandList& cmd, FrameData& data, const FrameI
         r.shadow_table_offset = data.shadow_table.offset + level * ShadowPages::k_slots * 4;
         r.diag_frame = m_diag_frame_counter;  // DIAGNOSTIC ONLY
         r.diag_tag_offset = m_diag_tag_offset; // DIAGNOSTIC ONLY
+        r.diag_cpu_desc = data.shadow_table.descriptor; // DIAGNOSTIC ONLY
         r.shadow_page_x = wx;
         r.shadow_page_y = wy;
         r.materials = data.materials.descriptor;
@@ -3678,7 +3710,7 @@ void Renderer::draw_shadows(rhi::CommandList& cmd, FrameData& data, const FrameI
     if (m_diag_pages[dslot].valid()) {
         cmd.barrier(m_shadow_atlas, rhi::ResourceState::copy_source);
         cmd.copy_buffer(m_diag_pages[dslot], u64{8} * 2 * k_diag_page_bytes, m_shadow_atlas,
-                        u64{m_shadows->desc().pool_pages} * k_diag_page_bytes, 896);
+                        u64{m_shadows->desc().pool_pages} * k_diag_page_bytes, 1024);
     }
     m_diag_pages_n[dslot] = dn;
     m_diag_pages_frame[dslot] = m_diag_pages[dslot].valid() ? m_device.frames_completed() : ~u64{0};
@@ -6493,6 +6525,11 @@ void Renderer::copy_streaming_stats() {
     m_stats.diag_cpu_off = m_diag_cpu_off; m_stats.diag_cpu_desc = m_diag_cpu_desc; m_stats.diag_cpu_entry = m_diag_cpu_entry;
     m_stats.diag_tag_read = m_diag_tag_read; m_stats.diag_tag_magic = m_diag_tag_magic;
     m_stats.diag_tag_expect = m_diag_tag_expect; m_stats.diag_tag_desc = m_diag_tag_desc;
+    m_stats.diag_push_cpu_desc = m_diag_push_cpu_desc; m_stats.diag_push_frame = m_diag_push_frame;
+    m_stats.diag_push_frame_off = m_diag_push_frame_off; m_stats.diag_push_instances = m_diag_push_instances;
+    m_stats.diag_stomp_checked = m_diag_stomp_checked; m_stats.diag_stomped = m_diag_stomped;
+    m_stats.diag_stomp_words = m_diag_stomp_words; m_stats.diag_stomp_first = m_diag_stomp_first;
+    m_stats.diag_stomp_was = m_diag_stomp_was; m_stats.diag_stomp_now = m_diag_stomp_now; m_stats.diag_stomp_desc = m_diag_stomp_desc;
     m_stats.diag_lost_level = m_diag_lost_level;
     m_stats.diag_gained = m_diag_gained;
     m_stats.diag_lost_max = m_diag_lost_max;

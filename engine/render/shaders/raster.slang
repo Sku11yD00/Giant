@@ -43,6 +43,7 @@ struct RasterPush {
     uint local_size; // local light shadow tiles: their side (0: sun pages); the tile's first word is shadow_table_offset
     uint diag_frame;      // DIAGNOSTIC ONLY
     uint diag_tag_offset; // DIAGNOSTIC ONLY
+    uint diag_cpu_desc;   // DIAGNOSTIC ONLY
 };
 ConstantBuffer<RasterPush> push : register(b0);
 
@@ -442,12 +443,16 @@ void shadow_texel(float4 position) {
             write_buffer(push.shadow_atlas).InterlockedExchange(at2 + 24u, asuint(push.shadow_page_x), ignored);
             write_buffer(push.shadow_atlas).InterlockedExchange(at2 + 28u, texel.x, ignored);
             // The frame tag written right after the table, as this pixel reads it.
-            const uint at3 = ((push.kinds >> 12) * (k_shadow_page_texels * k_shadow_page_texels) + 160u + (level1 - 1u) * 4u) * 4u;
+            const uint at3 = ((push.kinds >> 12) * (k_shadow_page_texels * k_shadow_page_texels) + 160u + (level1 - 1u) * 8u) * 4u;
             const uint2 tag = read_buffer(push.shadow_table).Load2(push.diag_tag_offset);
             write_buffer(push.shadow_atlas).InterlockedExchange(at3, tag.x, ignored);
             write_buffer(push.shadow_atlas).InterlockedExchange(at3 + 4u, tag.y, ignored);
             write_buffer(push.shadow_atlas).InterlockedExchange(at3 + 8u, push.diag_frame, ignored);
             write_buffer(push.shadow_atlas).InterlockedExchange(at3 + 12u, push.shadow_table, ignored);
+            write_buffer(push.shadow_atlas).InterlockedExchange(at3 + 16u, push.diag_cpu_desc, ignored);
+            write_buffer(push.shadow_atlas).InterlockedExchange(at3 + 20u, push.frame, ignored);
+            write_buffer(push.shadow_atlas).InterlockedExchange(at3 + 24u, push.frame_offset, ignored);
+            write_buffer(push.shadow_atlas).InterlockedExchange(at3 + 28u, push.instances, ignored);
         }
     }
     if (entry == k_shadow_no_page || (entry & k_shadow_draw_bit) == 0u) {
