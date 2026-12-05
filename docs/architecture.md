@@ -201,7 +201,11 @@ an offline cooker can use it without a device.
   the last frame, then the LOD trees are walked one level per dispatch
   through queues of (instance, node) items, with dispatch sizes written on
   the GPU (indirect arguments). Chosen clusters are tested against the view
-  and the depth too, and appended to the visible list.
+  and the depth too, and appended to the visible list. The queues hold four
+  items an instance at least (2^19 to 2^23 items, 8 bytes each) and the
+  visible list 2^20 clusters; when the counters read back say either
+  overflowed (geometry not drawn that frame) it is made twice as large for
+  the next (up to 2^23 and 2^22).
 - **Two-pass occlusion.** Pass 0 tests against a depth pyramid (HZB, the
   farthest depth per texel, `shaders/hzb.slang`) built from the last frame,
   reprojected with the camera's movement. What it hides is kept aside and
@@ -1121,7 +1125,16 @@ cell's work, not the world's:
   this took the main thread's three passes from about 47, 15 and 8 ms
   to 35, 12 and 4 on the build machine's slow core (measured side by
   side, the null device). `RenderStats::cells_whole` and `cells_past`
-  count the cells drawn whole and wholly past.
+  count the cells drawn whole and wholly past. A cell's always-mesh
+  instances (its ground tile, most often) are kept apart in its look,
+  out of its box, so a cell past the distance whose ground is drawn may
+  still be the voxel world's; and such a cell is asked of the voxel world
+  once, the bricks under all of its instances together
+  (`VoxelScene::holds_all`, `cells_held`), and one by one only when that
+  fails. From 650 m up over the forest gate's forest this took
+  "render/instances" from about 63 ms to 30 on the build machine's slow
+  core (null device; before, every cell held a ground tile and so went
+  one by one).
 - **Instances stay on the GPU (N3 part 2, `src/instance_store.h`).** One
   buffer keeps every instance, in frame order, from frame to frame; a frame
   uploads only the cells not as before (all of them for a fresh layout,

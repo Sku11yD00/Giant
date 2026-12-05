@@ -1257,6 +1257,7 @@ struct RenderStats {
     u32 far_culled = 0;     // instances left to the voxel world
     u32 cells_whole = 0;    // cells drawn whole (each wholly within the far field's distance), not one by one
     u32 cells_past = 0;     // cells wholly past it, each instance asked only whether the voxel world holds it
+    u32 cells_held = 0;     // of those, cells the voxel world held whole (asked once, not instance by instance)
     // Sun shadows (this frame, on the CPU; requests are a few frames old).
     bool shadows = false;     // on this frame
     u32 shadow_pages = 0;     // pages with room in the pool
@@ -1757,9 +1758,14 @@ private:
         rhi::BufferHandle occluded_clusters;
         rhi::BufferHandle occluded_instances;
         u32 instance_capacity = 0;
+        // Each queue's and the visible list's room (items): made for the frame's instances, and
+        // doubled when the counters read back say one overflowed (`grow`: their overflow bits).
+        u32 queue_capacity = 0, visible_capacity = 0;
+        u32 grow = 0;
         // Counters copied back each frame, tagged with the device frame.
         rhi::BufferHandle readback[3];
         u64 readback_frame[3] = {~u64{0}, ~u64{0}, ~u64{0}};
+        u32 readback_queue[3] = {}, readback_visible[3] = {}; // the room each was counted with
     };
     struct FrameData; // this frame's uploads and descriptors (renderer.cpp)
 
@@ -2297,9 +2303,10 @@ private:
         std::array<u32, k_kept> materials{};
         u32 mesh_count = 0, material_count = 0;
         double most_radius = 0.0; // the largest of its spheres (as the far field judges them)
-        bool kept_as_mesh = false; // one is always_mesh or moves: never left to the voxel world
+        bool kept_as_mesh = false; // one moves (or its sphere is no number): never left to the voxel world
         bool finite = true;        // every instance's place and sphere finite (else not usable)
         std::vector<u32> holes; // its instances with no mesh (k_no_mesh: never drawn), from its first
+        std::vector<u32> kept;  // its always_mesh ones (drawn wherever they are; not in lo/hi), from its first
     };
     std::vector<CellLook> m_cell_looks; // by the cell's place in FrameInput::cells
     // This frame's cells with every instance drawn as a mesh (but those with no mesh), in order: each the
@@ -2329,7 +2336,7 @@ private:
     bool m_far_field = false;    // this frame
     std::vector<gpu::VoxelLevel> m_voxel_levels; // this frame's, reused
     u32 m_far_culled = 0;        // this frame: instances left to the voxel world
-    u32 m_cells_whole = 0, m_cells_past = 0; // this frame: RenderStats' own
+    u32 m_cells_whole = 0, m_cells_past = 0, m_cells_held = 0; // this frame: RenderStats' own
     std::vector<u32> m_selected; // CPU culling: clusters of one instance
     std::vector<u32> m_entries;  // CPU culling: (instance, cluster) pairs, flattened
     std::vector<u32> m_wanted;   // CPU culling: groups of one instance not loaded
