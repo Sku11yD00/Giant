@@ -2009,7 +2009,7 @@ void VoxelScene::Build::build_voxels() {
         cuts.clear();
         return; // nothing over it
     }
-    // (One a thread: 20 KB, and reset clears only what the last brick touched.)
+    // (One a thread: about 80 KB, and reset clears only what the last brick touched.)
     static thread_local voxel::BrickBuilder builder;
     builder.reset(voxel_size, seed);
     const float voxel = voxel_size;
@@ -2045,7 +2045,8 @@ void VoxelScene::Build::build_voxels() {
             const float inside = std::nextafter(edge, 0.0f);
             const Vec3 at = place(mesh.bounds.center);
             builder.add_point({std::clamp(at.x, 0.0f, inside), std::clamp(at.y, 0.0f, inside), std::clamp(at.z, 0.0f, inside)},
-                              chosen.triangles, chosen.area * s * s, normals, item.color, item.stand_in, item.coverage);
+                              chosen.triangles, chosen.area * s * s, normals, item.color, item.stand_in, item.coverage,
+                              item.ground);
             continue;
         }
         // Leafy crowns face out from the middle, as resolve.slang bends them.

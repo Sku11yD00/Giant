@@ -287,7 +287,23 @@ u32 BrickBuilder::add_triangle(const Vec3& a, const Vec3& b, const Vec3& c, cons
         const float share = std::min(1.41421356f * s * s, area_inside(a, b, c, edge) / static_cast<float>(hits));
         cover = coverage * share / (s * s);
     }
+    // Solid, facing up and not the ground's: how much of each voxel it lies across (build). Fine
+    // voxels only (a road's, a floor's): in a coarse one a building or a buried floor would take
+    // a whole stretch of hillside. Downward faces (a slab's underside, a cave's roof) never count.
+    const Vec3 flat_normal = normalize_or_zero(face);
+    const bool lying = !m_water && !stand_in && !ground && coverage >= 1.0f && flat_normal.y >= 0.7f &&
+                       m_voxel_size <= k_lying_max_voxel;
     for (u32 k = 0; k < hits; ++k) {
+        if (lying) {
+            const u32 i = hit[k];
+            const Vec3 corner{static_cast<float>(i % k_brick_edge) * s,
+                              static_cast<float>((i / k_brick_edge) % k_brick_edge) * s,
+                              static_cast<float>(i / (k_brick_edge * k_brick_edge)) * s};
+            const float area = area_inside(a - corner, b - corner, c - corner, s);
+            if (std::isfinite(area)) {
+                m_sums[i].own.lying += std::min(area / (s * s), 1.41421356f);
+            }
+        }
         if (m_water) {
             // Water: how much of this voxel it covers (its area in it over a face).
             const u32 i = hit[k];
@@ -303,7 +319,7 @@ u32 BrickBuilder::add_triangle(const Vec3& a, const Vec3& b, const Vec3& c, cons
 }
 
 u32 BrickBuilder::add_point(const Vec3& at, u32 triangles, float area, const Vec3& normals, const Vec3& color,
-                            bool stand_in, float coverage) {
+                            bool stand_in, float coverage, bool ground) {
     if (!(coverage > 0.0f) || triangles == 0 || m_water) {
         return 0; // also NaN
     }
@@ -324,7 +340,7 @@ u32 BrickBuilder::add_point(const Vec3& at, u32 triangles, float area, const Vec
         sum.touched = true;
         m_list[m_touched++] = static_cast<u16>(index);
     }
-    Part& part = stand_in ? sum.stand : sum.own;
+    Part& part = stand_in ? sum.stand : ground ? sum.ground : sum.own;
     part.color += color * (coverage * n);
     const bool facing = std::isfinite(normals.x) && std::isfinite(normals.y) && std::isfinite(normals.z);
     part.normal += (facing ? normals : Vec3{}) * coverage;
@@ -394,10 +410,11 @@ Brick BrickBuilder::build() const {
     for (u32 k = 0; k < m_touched; ++k) {
         const u32 i = m_list[k];
         const Sum& sum = m_sums[i];
-        // The ground counts with the rest unless something solid lies in
-        // the voxel too: then that alone (a road over it, a floor).
+        // The ground counts with the rest unless something lies flat
+        // across the voxel (half its plan or more): then that alone (a road
+        // over it, a floor).
         Part own = sum.own;
-        if (!own.solid && sum.ground.weight > 0.0f) {
+        if (!(own.lying >= 0.5f) && sum.ground.weight > 0.0f) {
             own.color += sum.ground.color;
             own.normal += sum.ground.normal;
             own.weight += sum.ground.weight;

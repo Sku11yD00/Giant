@@ -77,12 +77,15 @@ bool triangle_overlaps_box(const Vec3& box_center, const Vec3& half_size, const 
 // triangle touches gets the triangle's colour and facing (the average of
 // every triangle touching it; where stand-in triangles touch it, theirs
 // only, so a far tree keeps its colour over the ground it stands on).
-// Ground triangles (terrain) count only where no solid triangle of
-// anything else touches the voxel: a road's thin slab, a floor or a rock
-// lying on the ground gives the voxel its own colour and facing, the same
-// in every voxel along it, rather than a mix weighted by how many of the
-// ground's small triangles happen to reach each one (a staircase of
-// ground-coloured voxels through a road, bouncing the wrong colour).
+// Ground triangles (terrain) are left out of a voxel that something else
+// lies flat across: solid, upward-facing triangles (a road's thin slab,
+// a floor, a flat rock) covering at least half the voxel's plan, in
+// voxels of k_lying_max_voxel or less. The voxel
+// takes the road's colour and facing, the same in every voxel along it,
+// rather than a mix weighted by how many of the ground's small triangles
+// happen to reach each one (a staircase of ground-coloured voxels through a
+// road, bouncing the wrong colour). Elsewhere (a wall's foot, a house in a
+// coarse voxel of hillside, grass cards) the ground mixes in as ever.
 //
 // Cut-out triangles (coverage under 1: leaves and grass whose texture cuts
 // most of them away) fill a voxel only as often as they would hide what is
@@ -92,6 +95,9 @@ bool triangle_overlaps_box(const Vec3& box_center, const Vec3& half_size, const 
 // dithered per voxel (stable across rebuilds by `seed`). A thin grass card
 // leaves a sparse voxel field; a dense clump, a solid one. Their colour and
 // facing count by coverage.
+// The largest voxel (metres) in which something lying flat hides the ground (above).
+inline constexpr float k_lying_max_voxel = 1.0f;
+
 class BrickBuilder {
 public:
     // Empties it (cheap: clears only the voxels touched since the last
@@ -126,9 +132,10 @@ public:
     // A whole object far smaller than a voxel, at `at` (outside the brick: nothing), as its
     // `triangles` would add were each wholly in that voxel: their `area` in all (cut-outs' cover),
     // the sum of their unit `normals` (its facing; zero: +Y), `color` and `coverage` as
-    // add_triangle's. One voxel looked at, not every triangle's.
+    // add_triangle's. One voxel looked at, not every triangle's. `ground`: the terrain's (a far
+    // tile in a coarse voxel); a point never lies flat across a voxel (above).
     u32 add_point(const Vec3& at, u32 triangles, float area, const Vec3& normals, const Vec3& color,
-                  bool stand_in = false, float coverage = 1.0f);
+                  bool stand_in = false, float coverage = 1.0f, bool ground = false);
     bool empty() const { return m_touched == 0; }
     Brick build() const;
     // The dither threshold of voxel `index` under the current seed, in (0, 1].
@@ -141,10 +148,11 @@ private:
         float weight = 0.0f;
         float cover = 0.0f; // cut-out triangles' coverage times area, over the voxel's face
         bool solid = false; // a triangle with full coverage touches it
+        float lying = 0.0f; // solid upward triangles' area in the voxel, over its face (own only)
     };
     struct Sum {
         Part own;    // triangles of objects that stay meshes
-        Part ground; // the terrain's: only where no solid `own` triangle is
+        Part ground; // the terrain's: left out where `own` lies flat across the voxel
         Part stand;  // the stand-in triangles'
         Part water; // water's surface
         bool touched = false;

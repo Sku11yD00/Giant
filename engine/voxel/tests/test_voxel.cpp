@@ -153,6 +153,34 @@ GIANT_TEST("voxel: a road lying on the ground keeps its own colour in every voxe
             GIANT_CHECK(near(unpack_color(brick.voxels[beside]), green, 0.03f));
         }
     }
+    // A wall standing on the ground, or a small flat thing over a corner of
+    // the voxel, does not lie across it: the ground still mixes in.
+    for (const bool wall : {true, false}) {
+        BrickBuilder b;
+        b.reset(0.5f);
+        b.add_triangle({-1, 1.25f, -1}, {-1, 1.25f, 9}, {9, 1.25f, -1}, green, false, 1.0f, {}, true);
+        if (wall) { // x = 0.25 m, upright, through voxel (0, 2, 0)
+            b.add_triangle({0.25f, 0.0f, 0.0f}, {0.25f, 4.0f, 0.0f}, {0.25f, 0.0f, 4.0f}, road);
+        } else { // a 0.2 m triangle on the ground in that voxel's corner
+            b.add_triangle({0.05f, 1.27f, 0.05f}, {0.05f, 1.27f, 0.25f}, {0.25f, 1.27f, 0.05f}, road);
+        }
+        const Vec3 m = unpack_color(b.build().voxels[voxel_index(0, 2, 0)]);
+        GIANT_CHECK(m.y > 0.2f && m.y < 0.45f); // between road and ground
+    }
+    // Only faces up, and only in fine voxels: an underside alone, or a road
+    // slab in a 2 m voxel, leaves the ground mixed in.
+    for (const bool coarse : {false, true}) {
+        BrickBuilder b;
+        const float s = coarse ? 2.0f : 0.5f;
+        b.reset(s);
+        b.add_triangle({0, 0.5f * s, 0}, {0, 0.5f * s, 8 * s}, {8 * s, 0.5f * s, 0}, green, false, 1.0f, {}, true);
+        b.add_triangle({0, 0.51f * s, 0}, {8 * s, 0.51f * s, 0}, {0, 0.51f * s, 8 * s}, road); // facing down
+        if (coarse) {
+            b.add_triangle({0, 0.52f * s, 0}, {0, 0.52f * s, 8 * s}, {8 * s, 0.52f * s, 0}, road); // and up
+        }
+        const Vec3 m = unpack_color(b.build().voxels[voxel_index(0, 0, 0)]);
+        GIANT_CHECK(m.y > 0.2f && m.y < 0.45f);
+    }
     // A cut-out (grass cards) over the ground still mixes with it, as before.
     BrickBuilder b;
     b.reset(0.5f);
