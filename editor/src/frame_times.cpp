@@ -42,8 +42,8 @@ Json frame_phases(const FrameTimes& times, usize since, float over_ms) {
     for (const usize slot : slots) column.push_back(times.cpu_ms[slot]);
     const float typical_cpu = median();
     // The device's counts: a typical frame's, and per slow frame its own
-    // and the two before, summed (begin_frame waits for the frame two back:
-    // memory made or freed in those is what the GPU may be held up by).
+    // and the two before, summed (end_frame waits for the frame before, begin_frame
+    // for the one two back: memory made or freed in those is what the GPU may be held up by).
     const auto device_json = [](u32 created, u32 allocations, u32 released, float wait_ms, float release_ms) {
         return Json{{"created", created},   {"allocations", allocations}, {"released", released},
                     {"wait_ms", ms2(wait_ms)}, {"release_ms", ms2(release_ms)}};
