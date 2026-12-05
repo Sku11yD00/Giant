@@ -621,6 +621,7 @@ public:
     virtual u64 frames_completed() const = 0;
     virtual u64 diag_frame_index() const { return 0; } // DIAGNOSTIC ONLY: the frame being recorded (D3D12)
     virtual void diag_set_serial(bool) {} // DIAGNOSTIC ONLY: begin_frame waits for all the GPU's work (D3D12)
+    virtual void diag_wait_previous() {} // DIAGNOSTIC ONLY: wait now for the frame before this one (D3D12)
 
     // True once the GPU was removed or reset (driver crash, update, TDR).
     // The device cannot recover; the caller must recreate it.

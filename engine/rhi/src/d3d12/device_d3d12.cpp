@@ -502,6 +502,7 @@ public:
     u64 frames_completed() const override { return m_frames; }
     u64 diag_frame_index() const override { return m_frame_index; } // DIAGNOSTIC ONLY
     void diag_set_serial(bool on) override { m_diag_serial = on; } // DIAGNOSTIC ONLY
+    void diag_wait_previous() override { wait_for(m_frame_slots[(m_frame_index + 1) % k_frames].fence); } // DIAGNOSTIC ONLY
     bool m_diag_serial = false; // DIAGNOSTIC ONLY
     bool device_lost() const override { return m_lost; }
     u32 validation_errors() const override;

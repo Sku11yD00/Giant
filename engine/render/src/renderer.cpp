@@ -4052,6 +4052,7 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     // diag_frame_start: 0 all of it (test 14), 1 none, 2 the atlas's barriers alone, 3 the upload alone.
     const u32 dfs = frame.settings.diag_frame_start;
     m_device.diag_set_serial(dfs == 5u); // DIAGNOSTIC 5: no frame recorded while the GPU runs another
+    if (dfs == 6u) m_device.diag_wait_previous(); // DIAGNOSTIC 6: wait at render() start
     if (m_shadows != nullptr && m_shadow_atlas.valid() && dfs == 2u) {
         cmd.barrier(m_shadow_atlas, rhi::ResourceState::copy_dest);
         cmd.barrier(m_shadow_atlas, rhi::ResourceState::shader_read);
@@ -4163,6 +4164,7 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     }
     // Load what culling asked for (and the coarsest levels of new meshes)
     // before anything reads the geometry.
+    if (frame.settings.diag_frame_start == 7u) m_device.diag_wait_previous(); // DIAGNOSTIC 7: after the readbacks, before streaming
     const u32 frame_number = static_cast<u32>(m_device.frames_completed() + 1); // 0 means never
     cmd.begin_timing("streaming");
     aim_skin_floors(frame, height);
@@ -4280,6 +4282,7 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     }
     mark(CpuSection::instances);
     // Sun shadows: the lit view, with GPU culling (pages are drawn with it).
+    if (frame.settings.diag_frame_start == 8u) m_device.diag_wait_previous(); // DIAGNOSTIC 8: before shadow planning
     plan_shadows(frame, settings.shadows && gpu && lit_view &&
                             ensure_shadow_buffers(static_cast<u32>(m_valid.size())));
     track_skin_shadows(frame);
@@ -4954,9 +4957,11 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
         raster(cmd, data, 0, false); // clears the visibility buffer, draws CPU picks
     }
     mark(CpuSection::culling);
+    if (frame.settings.diag_frame_start == 9u) m_device.diag_wait_previous(); // DIAGNOSTIC 9: before drawing shadows
     if (m_shadows_on) {
         draw_shadows(cmd, data, frame, k); // after the view's culling: its streaming requests go first
     }
+    if (frame.settings.diag_frame_start == 10u) m_device.diag_wait_previous(); // DIAGNOSTIC 10: after drawing sun shadows
     if (m_local_planned) {
         draw_local_shadows(cmd, data, frame, k);
     }
