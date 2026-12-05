@@ -400,8 +400,12 @@ struct RasterPush {
     // Local light shadow tiles (ps_shadow): their side in texels (0: sun
     // pages); the tile's first word is shadow_table_offset.
     u32 local_size;
+    u32 diag_frame;      // DIAGNOSTIC ONLY: the frame number the CPU wrote after the table
+    u32 diag_tag_offset; // DIAGNOSTIC ONLY: where (bytes, in shadow_table's buffer)
+    u32 diag_cpu_desc;   // DIAGNOSTIC ONLY: shadow_table again, in another word
+    u32 diag_hdr_expect; // DIAGNOSTIC ONLY: the frame in the table's chunk header, as the CPU wrote it
 };
-static_assert(sizeof(RasterPush) == 80);
+static_assert(sizeof(RasterPush) == 96);
 
 // shadow_clear.slang's ClearPush: zeroes shadow pages (a list of physical
 // pages) or a run of words.

@@ -178,8 +178,10 @@ public:
         u32 physical = 0;
         i32 page_x = 0; // absolute page coordinate in the level's grid
         i32 page_y = 0;
+        bool again = false; // DIAGNOSTIC ONLY: drawn before (a redraw)
     };
     std::vector<Draw> plan(u32 budget, u32 sway_budget = 0);
+    bool diag_no_redraw = false; // DIAGNOSTIC ONLY: draw only pages never drawn (no redraws of dirty or swaying ones)
 
     // For the GPU: levels() * k_slots table entries (k_no_page, or the
     // physical page with flags), and per level its window; then, where

@@ -41,6 +41,10 @@ struct RasterPush {
     uint material_offset;
     uint material_count;
     uint local_size; // local light shadow tiles: their side (0: sun pages); the tile's first word is shadow_table_offset
+    uint diag_frame;      // DIAGNOSTIC ONLY
+    uint diag_tag_offset; // DIAGNOSTIC ONLY
+    uint diag_cpu_desc;   // DIAGNOSTIC ONLY
+    uint diag_hdr_expect; // DIAGNOSTIC ONLY
 };
 ConstantBuffer<RasterPush> push : register(b0);
 
@@ -55,14 +59,15 @@ uint material_at(Instance inst) {
 
 // Whether this pass draws an instance's clusters (push.kinds).
 bool drawn_kind(Instance inst) {
-    if (push.kinds == 0u) {
+    const uint kinds_low = push.kinds & 0xFFu; // DIAGNOSTIC: level + 1 and the counters' page above
+    if (kinds_low == 0u) {
         return true;
     }
     const uint flags = read_buffer(push.materials).Load(material_at(inst) + 48);
     const uint kind = (flags & k_material_glass) != 0u
                           ? 4u
                           : ((flags & k_material_two_sided) != 0u ? 1u : 0u) + ((flags & k_material_cut_out) != 0u ? 2u : 0u);
-    return ((push.kinds >> kind) & 1u) != 0u;
+    return ((kinds_low >> kind) & 1u) != 0u;
 }
 
 // A cut-out material's base colour (read descriptor) and alpha cutoff.
@@ -410,6 +415,64 @@ void shadow_texel(float4 position) {
     const int2 page = int2(push.shadow_page_x, push.shadow_page_y) + int2(texel / k_shadow_page_texels);
     const uint slot = uint(shadow_wrap(page.x) + 16 * shadow_wrap(page.y));
     const uint entry = read_buffer(push.shadow_table).Load(push.shadow_table_offset + slot * 4);
+    // DIAGNOSTIC ONLY: per level, pixels shaded, rejected by the table, on slot 0, at depth 0 or below.
+    {
+        const uint level1 = (push.kinds >> 8) & 0xFu;
+        const bool rejected = entry == k_shadow_no_page || (entry & k_shadow_draw_bit) == 0u;
+        const uint n_all = WaveActiveCountBits(true);
+        const uint n_rej = WaveActiveCountBits(rejected);
+        const uint n_slot0 = WaveActiveCountBits(slot == 0u && !rejected);
+        const uint n_zero = WaveActiveCountBits(position.z <= 0.0);
+        if (level1 != 0u && WaveIsFirstLane()) {
+            const uint at = ((push.kinds >> 12) * (k_shadow_page_texels * k_shadow_page_texels) + (level1 - 1u) * 4u) * 4u;
+            uint ignored;
+            write_buffer(push.shadow_atlas).InterlockedAdd(at, n_all, ignored);
+            write_buffer(push.shadow_atlas).InterlockedAdd(at + 4u, n_rej, ignored);
+            write_buffer(push.shadow_atlas).InterlockedAdd(at + 8u, n_slot0, ignored);
+            write_buffer(push.shadow_atlas).InterlockedAdd(at + 12u, n_zero, ignored);
+        }
+        uint claimed = 1u;
+        if (level1 != 0u && rejected) {
+            // DIAGNOSTIC 15: the first rejected pixel of the level this frame claims the record; only it writes.
+            const uint page0c = (push.kinds >> 12) * (k_shadow_page_texels * k_shadow_page_texels);
+            write_buffer(push.shadow_atlas).InterlockedCompareExchange((page0c + 336u + (level1 - 1u)) * 4u, 0u,
+                                                                       push.diag_hdr_expect | 0x80000000u, claimed);
+        }
+        if (level1 != 0u && rejected && claimed == 0u) {
+            // What a rejected pixel read: one pixel's, all of it.
+            const uint at2 = ((push.kinds >> 12) * (k_shadow_page_texels * k_shadow_page_texels) + 48u + (level1 - 1u) * 8u) * 4u;
+            uint ignored;
+            write_buffer(push.shadow_atlas).InterlockedExchange(at2, entry, ignored);
+            write_buffer(push.shadow_atlas).InterlockedExchange(at2 + 4u, slot, ignored);
+            write_buffer(push.shadow_atlas).InterlockedExchange(at2 + 8u, push.shadow_table_offset, ignored);
+            write_buffer(push.shadow_atlas).InterlockedExchange(at2 + 12u, push.shadow_table, ignored);
+            write_buffer(push.shadow_atlas).InterlockedExchange(at2 + 16u, asuint(page.x), ignored);
+            write_buffer(push.shadow_atlas).InterlockedExchange(at2 + 20u, asuint(page.y), ignored);
+            write_buffer(push.shadow_atlas).InterlockedExchange(at2 + 24u, asuint(push.shadow_page_x), ignored);
+            write_buffer(push.shadow_atlas).InterlockedExchange(at2 + 28u, texel.x, ignored);
+            // The frame tag written right after the table, as this pixel reads it.
+            const uint at3 = ((push.kinds >> 12) * (k_shadow_page_texels * k_shadow_page_texels) + 160u + (level1 - 1u) * 12u) * 4u;
+            const uint2 tag = read_buffer(push.shadow_table).Load2(push.diag_tag_offset);
+            write_buffer(push.shadow_atlas).InterlockedExchange(at3, tag.x, ignored);
+            write_buffer(push.shadow_atlas).InterlockedExchange(at3 + 4u, tag.y, ignored);
+            write_buffer(push.shadow_atlas).InterlockedExchange(at3 + 8u, push.diag_frame, ignored);
+            write_buffer(push.shadow_atlas).InterlockedExchange(at3 + 12u, push.shadow_table, ignored);
+            write_buffer(push.shadow_atlas).InterlockedExchange(at3 + 16u, push.diag_cpu_desc, ignored);
+            write_buffer(push.shadow_atlas).InterlockedExchange(at3 + 20u, push.frame, ignored);
+            write_buffer(push.shadow_atlas).InterlockedExchange(at3 + 24u, push.frame_offset, ignored);
+            write_buffer(push.shadow_atlas).InterlockedExchange(at3 + 28u, push.instances, ignored);
+            // The header at the start of the buffer the descriptor shows (D3D12 transient chunks).
+            const uint4 hdr = read_buffer(push.shadow_table).Load4(0u);
+            write_buffer(push.shadow_atlas).InterlockedExchange(at3 + 32u, hdr.x, ignored);
+            write_buffer(push.shadow_atlas).InterlockedExchange(at3 + 36u, hdr.y, ignored);
+            write_buffer(push.shadow_atlas).InterlockedExchange(at3 + 40u, hdr.z, ignored);
+            write_buffer(push.shadow_atlas).InterlockedExchange(at3 + 44u, push.diag_hdr_expect, ignored);
+            // The newest frame begun on the GPU (render() writes it first thing in its list).
+            const uint page0 = (push.kinds >> 12) * (k_shadow_page_texels * k_shadow_page_texels);
+            const uint marker = write_buffer(push.shadow_atlas).Load((page0 + 400u) * 4u);
+            write_buffer(push.shadow_atlas).InterlockedExchange((page0 + 320u + (level1 - 1u)) * 4u, marker, ignored);
+        }
+    }
     if (entry == k_shadow_no_page || (entry & k_shadow_draw_bit) == 0u) {
         return;
     }

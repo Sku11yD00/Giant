@@ -563,7 +563,7 @@ std::vector<ShadowPages::Draw> ShadowPages::plan(u32 budget, u32 sway_budget) {
         const Page& p = m_pages[i];
         // (A cover page nothing asks for: now and then, so what moves about the camera all the time
         // does not draw three levels every frame for a stand-in.)
-        if (p.physical != k_no_page && p.dirty &&
+        if (p.physical != k_no_page && p.dirty && !(diag_no_redraw && p.drawn) &&
             (!p.drawn || p.used + k_recent_frames >= m_frame ||
              (p.cover == m_frame && p.dirty_since + k_cover_frames <= m_frame))) {
             m_waiting.push_back(i);
@@ -601,11 +601,12 @@ std::vector<ShadowPages::Draw> ShadowPages::plan(u32 budget, u32 sway_budget) {
     for (size_t k = 0; k < count; ++k) {
         const u32 i = m_waiting[k];
         Page& p = m_pages[i];
+        const bool again = p.drawn;
         p.dirty = false;
         p.drawn = true;
         p.draw = true;
         p.drawn_at = m_frame;
-        out.push_back({i / k_slots, i % k_slots, p.physical, p.x, p.y});
+        out.push_back({i / k_slots, i % k_slots, p.physical, p.x, p.y, again});
     }
     m_stats.drawn = u32(count);
     m_stats.waiting = u32(m_waiting.size() - count);
@@ -641,7 +642,7 @@ std::vector<ShadowPages::Draw> ShadowPages::plan(u32 budget, u32 sway_budget) {
     // Then pages under swaying things, drawn longest ago first (those
     // shading asks for: the rest wait until asked again).
     m_stats.swayed = 0;
-    if (sway_budget > 0) {
+    if (sway_budget > 0 && !diag_no_redraw) {
         m_swaying.clear();
         for (u32 i = 0; i < m_pages.size(); ++i) {
             const Page& p = m_pages[i];
@@ -667,7 +668,7 @@ std::vector<ShadowPages::Draw> ShadowPages::plan(u32 budget, u32 sway_budget) {
             p.dirty = false;
             p.draw = true;
             p.drawn_at = m_frame;
-            out.push_back({i / k_slots, i % k_slots, p.physical, p.x, p.y});
+            out.push_back({i / k_slots, i % k_slots, p.physical, p.x, p.y, true});
         }
         m_stats.swayed = u32(more);
         m_stats.drawn += u32(more);

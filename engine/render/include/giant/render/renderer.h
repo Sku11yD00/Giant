@@ -805,6 +805,8 @@ struct RenderSettings {
     // (Apart from the 4 to 12 taps with which a sunward pixel follows
     // the real sun between the steps the pages are drawn for: shadow_lean.)
     float shadow_softness = 1.0f;
+    u32 shadow_debug = 0; // DIAGNOSTIC ONLY (never merged): 1 to 7, see shadow_pages.slang
+    u32 diag_frame_start = 1; // DIAGNOSTIC ONLY: 0 marker (test 14), 1 nothing, 2 atlas barriers only, 3 upload only, 5 serial frames, 6-10 wait for the previous frame at points in render(), 11 GPU-side wait for the previous frame, 12-15 later points in render(), 16 CPU wait in end_frame before submitting, 17/18 sleep 3/10 ms there, 19 wait after presenting, 20-22 full GPU barrier at the start of the upload and frame lists / upload only / frame only
     // Skin's light spread under its surface (lit views, materials with a
     // skin look): a separable pass over the skin pixels after shading.
     // Off, skin takes its light where it lands (its two-lobe highlight
@@ -1275,6 +1277,14 @@ struct RenderStats {
     u32 shadow_waiting = 0;   // pages asked for or changed, not drawn yet
     u32 shadow_behind = 0;    // of them, never drawn or changed over 30 frames ago (ShadowStats::behind)
     u32 shadow_missing = 0;   // pages asked for that found no room
+    u32 diag_cull_overflow = 0; // DIAGNOSTIC ONLY: levels whose sun page cull overflowed (bits), last read
+    u32 diag_cull_most = 0;     // DIAGNOSTIC ONLY: most clusters one level's cull kept
+    u32 diag_cull_levels = 0;   // DIAGNOSTIC ONLY: levels culled in that frame (bits)
+    u32 diag_cull_overflow_frames = 0; // DIAGNOSTIC ONLY: frames read back with an overflow, total
+    u32 diag_lost = 0, diag_lost_level = 0, diag_gained = 0, diag_lost_max = 0, diag_lost_frames = 0, diag_compared_frames = 0; // DIAGNOSTIC ONLY
+    u32 diag_worst_slot = 0, diag_worst_physical = 0, diag_worst_same = 0, diag_worst_entry = 0, diag_worst_visible = 0; i32 diag_worst_px = 0, diag_worst_py = 0, diag_worst_wx = 0, diag_worst_wy = 0; // DIAGNOSTIC ONLY
+    u32 diag_rej_entry = 0, diag_rej_slot = 0, diag_rej_off = 0, diag_rej_desc = 0, diag_rej_px = 0, diag_rej_py = 0, diag_rej_wx = 0, diag_rej_texel = 0, diag_cpu_off = 0, diag_cpu_desc = 0, diag_cpu_entry = 0, diag_tag_read = 0, diag_tag_magic = 0, diag_tag_expect = 0, diag_tag_desc = 0, diag_push_cpu_desc = 0, diag_push_frame = 0, diag_push_frame_off = 0, diag_push_instances = 0, diag_stomp_checked = 0, diag_stomped = 0, diag_stomp_words = 0, diag_stomp_first = 0, diag_stomp_was = 0, diag_stomp_now = 0, diag_stomp_desc = 0, diag_hdr_magic = 0, diag_hdr_frame = 0, diag_hdr_desc = 0, diag_hdr_expect = 0, diag_marker = 0, diag_claim = 0; // DIAGNOSTIC ONLY
+    u32 diag_worst_ps = 0, diag_worst_rej = 0, diag_worst_slot0 = 0, diag_worst_zero = 0, diag_l8_ps = 0, diag_l8_slot0 = 0, diag_l8_rej = 0; // DIAGNOSTIC ONLY
     u32 shadow_draws = 0;     // raster passes for them (one per level with pages to draw, two with cut-out materials)
     // Global illumination (this frame, on the CPU).
     bool gi = false;      // on this frame
@@ -2149,6 +2159,38 @@ private:
     u64 m_shadow_readback_frame[3] = {~u64{0}, ~u64{0}, ~u64{0}};
     std::unique_ptr<ShadowWindows[]> m_shadow_readback_windows; // the windows each slot's requests were made in
     u64 m_shadow_requests_taken = ~u64{0};
+    // DIAGNOSTIC ONLY (never merged): the sun page culls' counters.
+    u64 m_diag_cull_frame[3] = {~u64{0}, ~u64{0}, ~u64{0}};
+    u32 m_diag_cull_mask[3] = {0, 0, 0};
+    u64 m_diag_cull_taken = ~u64{0};
+    u32 m_diag_cull_overflow = 0, m_diag_cull_most = 0, m_diag_cull_levels = 0, m_diag_cull_overflow_frames = 0;
+    static constexpr u64 k_diag_page_bytes = 128ull * 128ull * 4ull;
+    rhi::BufferHandle m_diag_pages[3];
+    u64 m_diag_pages_frame[3] = {~u64{0}, ~u64{0}, ~u64{0}};
+    u64 m_diag_pages_taken[3] = {~u64{0}, ~u64{0}, ~u64{0}};
+    u32 m_diag_pages_level[3][8] = {};
+    u32 m_diag_pages_n[3] = {0, 0, 0};
+    struct DiagPage { u32 slot = 0, physical = 0, same = 0, entry = 0, visible = 0; i32 px = 0, py = 0, wx = 0, wy = 0; };
+    DiagPage m_diag_page_info[3][8];
+    DiagPage m_diag_worst;
+    u32 m_diag_rej_entry = 0, m_diag_rej_slot = 0, m_diag_rej_off = 0, m_diag_rej_desc = 0, m_diag_rej_px = 0, m_diag_rej_py = 0, m_diag_rej_wx = 0, m_diag_rej_texel = 0;
+    u32 m_diag_cpu_off = 0, m_diag_cpu_desc = 0, m_diag_cpu_entry = 0;
+    u32 m_diag_cpu_table_off[3] = {}, m_diag_cpu_table_desc[3] = {};
+    std::vector<u32> m_diag_cpu_table_copy[3];
+    u32 m_diag_frame_counter = 0, m_diag_tag_offset = 0, m_diag_table_next = 0;
+    u32 m_diag_tag_read = 0, m_diag_tag_magic = 0, m_diag_tag_expect = 0, m_diag_tag_desc = 0;
+    rhi::BufferHandle m_diag_table_buf[4];
+    rhi::BufferHandle m_diag_vram; // DIAGNOSTIC 14: the shadow table and the levels' frame constants, copied to GPU memory
+    u32 m_diag_push_cpu_desc = 0, m_diag_push_frame = 0, m_diag_push_frame_off = 0, m_diag_push_instances = 0;
+    u8* m_diag_stomp_ptr = nullptr;
+    std::vector<u32> m_diag_stomp_copy;
+    u32 m_diag_stomp_d = 0, m_diag_stomp_checked = 0, m_diag_stomped = 0, m_diag_stomp_words = 0, m_diag_stomp_first = 0;
+    u32 m_diag_stomp_was = 0, m_diag_stomp_now = 0, m_diag_stomp_desc = 0;
+    u32 m_diag_hdr_magic = 0, m_diag_hdr_frame = 0, m_diag_hdr_desc = 0, m_diag_hdr_expect = 0;
+    u32 m_diag_hdr_odd = 0, m_diag_marker = 0, m_diag_claim = 0;
+    u64 m_diag_table_size[4] = {};
+    u32 m_diag_worst_ps = 0, m_diag_worst_rej = 0, m_diag_worst_slot0 = 0, m_diag_worst_zero = 0, m_diag_l8_ps = 0, m_diag_l8_slot0 = 0, m_diag_l8_rej = 0;
+    u32 m_diag_lost = 0, m_diag_lost_level = 0, m_diag_gained = 0, m_diag_lost_max = 0, m_diag_lost_frames = 0, m_diag_compared_frames = 0;
     bool m_shadows_on = false; // this frame
     bool m_shadows_were_on = false;
     bool m_shadow_buffers_logged = false;
