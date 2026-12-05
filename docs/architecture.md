@@ -1099,6 +1099,29 @@ cell's work, not the world's:
   instances of meshes that went or changed bounds, found from a packed
   list of each copy's mesh.
   `RenderStats::cells` and `cells_changed` count them (holes included).
+  Each frame's own passes over the instances go by cell too: the
+  renderer keeps a look at each cell by its place in the frame
+  (`Renderer::CellLook`: the box about its instances' spheres and about
+  their places, its meshes with their bounds and its materials, four of
+  each at most, and which have no mesh), made again only when the cell's
+  version or size changes or one of its meshes is made again with other
+  bounds. A cell whose look cannot be used (more than four meshes or
+  materials: never; a mesh not ready: until the mesh table changes) is
+  remembered as such and looked at one by one, not looked at again each
+  frame. A cell wholly within the far field's
+  distance whose meshes are all ready and none skinned is drawn whole,
+  its instances not looked at one by one; one wholly past it (none of
+  its instances always a mesh or moving, its spheres and places all
+  finite) asks each instance only whether the voxel world holds it; the rest are looked at
+  one by one as before. The shadows' casters, the swaying instances
+  (none in a cell past the wind's distance or of materials that do not
+  sway), glass and the mesh table then pass over the cells drawn whole
+  by their looks, and the sun shadows pass over unchanged casters eight
+  at a time. With the scatter's budget full (half a million instances)
+  this took the main thread's three passes from about 47, 15 and 8 ms
+  to 35, 12 and 4 on the build machine's slow core (measured side by
+  side, the null device). `RenderStats::cells_whole` and `cells_past`
+  count the cells drawn whole and wholly past.
 - **Instances stay on the GPU (N3 part 2, `src/instance_store.h`).** One
   buffer keeps every instance, in frame order, from frame to frame; a frame
   uploads only the cells not as before (all of them for a fresh layout,
@@ -1183,9 +1206,10 @@ cell's work, not the world's:
   memory of what is loaded). A material falling out of use no longer
   rebuilds every cell: unused entries stay in the table until they
   outnumber the used ones (and 256).
-- **Known limits, next parts.** The CPU still looks at every instance each
-  frame to decide which are drawn (mesh ready, far field) and which cast
-  shadows: cheap per instance, but whole-cell tests come next. Streamed
+- **Known limits, next parts.** The CPU decides by cell which instances
+  are drawn and which cast shadows, but the cells about the far field's
+  distance are still looked at one by one, and every drawn instance is
+  still written to the frame's list. Streamed
   out cells are gone from the voxel far field too (cells need saved voxel
   stand-ins for that, later). While many cells stream in at once (more
   than an eighth of the scene taken in in a frame, or over 4096 64 m squares of
@@ -8604,14 +8628,19 @@ over the target frame time). Where it stands:
   (more trees drawn, the far field farther off), or sparser scatter.
 - Not measured yet: the main thread with the scatter's budget full
   (524,288 instances, as in `tools/forest_gate.py`). Each frame the
-  renderer looks at every instance once to choose what is drawn
-  ("render/instances"), once for the shadows' pages
-  ("render/shadow_plan") and again for the frame's tables: on the
-  build machine's slow core about 28, 18 and 12 ms. Whether a
-  mainstream CPU holds 16.7 ms there is not known; the forest gate
-  prints a typical frame's CPU time by phase for it. The levers: these
-  passes by cell and not by instance (a cell unchanged since last
-  frame asked nothing), or a smaller budget.
+  renderer chooses what is drawn ("render/instances"), plans the
+  shadows' pages ("render/shadow_plan") and writes the frame's tables
+  ("render/tables"): by cell now (see "The renderer looks only at cells
+  that changed"), about 35, 12 and 4 ms on the build machine's slow
+  core with the camera low over the gate's forest (on the null device,
+  whose "render/shading", "render/sky" and "tail" are its own clearing
+  of targets, not a GPU's work). That is still about twice a 60 fps
+  frame's 16.7 ms on that core, so the full budget is not yet a 60 fps
+  budget there; whether a mainstream desktop CPU (faster per core) holds
+  16.7 ms is not known; the forest gate prints a typical frame's CPU time by
+  phase for it. What is left is the cells about the far field's
+  distance, whose instances are each asked whether the voxel world
+  holds them; the lever there is the scatter's budget.
 - Not measured yet: the light in the air ("air light" in the GPU's
   timings): up to 921,600 froxels a frame (fewer: a ray stops at what
   its froxel shows), each a shadow lookup of four taps

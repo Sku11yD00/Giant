@@ -194,14 +194,16 @@ gpu::MaterialWind wind_of(const Material& m) { return {wind_value(m.sway), wind_
 float wind_reach(const FrameInput& frame, const Instance& in, float top) {
     const float distance = frame.settings.wind_distance;
     if (!(distance > 0.0f) || !std::isfinite(distance) || !(top > 0.0f)) return 0.0f;
-    const Material m = in.material < frame.materials.size() && in.material < k_max_materials
-                           ? frame.materials[in.material]
-                           : Material{};
-    const gpu::MaterialWind w = wind_of(m);
-    if (!(w.sway > 0.0f || w.flutter > 0.0f)) return 0.0f;
+    // (Most are past the distance: told before the material is looked at.)
     const DVec3 rel = in.position - frame.view.position;
     const double away2 = rel.x * rel.x + rel.y * rel.y + rel.z * rel.z;
     if (!(away2 < static_cast<double>(distance) * static_cast<double>(distance))) return 0.0f; // still out there
+    static const Material k_default{};
+    const Material& m = in.material < frame.materials.size() && in.material < k_max_materials
+                            ? frame.materials[in.material]
+                            : k_default;
+    const gpu::MaterialWind w = wind_of(m);
+    if (!(w.sway > 0.0f || w.flutter > 0.0f)) return 0.0f;
     const float away = static_cast<float>(std::sqrt(away2));
     const float fade = std::clamp((distance - away) / (distance / 3.0f), 0.0f, 1.0f);
     const float scale = std::max({std::fabs(in.scale.x), std::fabs(in.scale.y), std::fabs(in.scale.z)});
@@ -2328,7 +2330,8 @@ void Renderer::track_skin_shadows(const FrameInput& frame) {
     // Shadow tracking sees the bind sphere; a pose moves past it, so each
     // change of pose or place dirties where its casters were and are.
     m_skin_boxes.assign(m_meshes.size(), SkinBox{});
-    for (const u32 i : m_valid) {
+    // (Cells drawn whole hold no skinned mesh: only the rest are looked at.)
+    for (const u32 i : m_valid_alone) {
         const Instance& in = frame.instances[i];
         const Mesh& mesh = m_meshes[in.mesh];
         if (mesh.skin == nullptr) {
@@ -3191,12 +3194,20 @@ void Renderer::plan_shadows(const FrameInput& frame, bool on) {
     // Nor does glass cast (one made glass, or solid again, changes here: its pages are drawn again).
     const bool glass_on = frame.settings.glass && frame.settings.debug_view == DebugView::lit;
     m_casts.assign(frame.instances.size(), 0);
-    for (const u32 i : m_valid) {
-        const u32 material = frame.instances[i].material;
-        const bool glass = glass_on && material < frame.materials.size() && frame.materials[material].glass &&
-                           !frame.materials[material].terrain;
-        m_casts[i] = glass ? 0 : 1;
-    }
+    const auto glass_of = [&](u32 material) {
+        return glass_on && material < frame.materials.size() && frame.materials[material].glass &&
+               !frame.materials[material].terrain;
+    };
+    const auto one = [&](u32 i) { m_casts[i] = glass_of(frame.instances[i].material) ? 0 : 1; };
+    each_valid(
+        [&](const DrawnCell& c) {
+            bool glass = false;
+            for (u32 k = 0; k < c.look->material_count; ++k) glass = glass || glass_of(c.look->materials[k]);
+            for (u32 s = c.at; s < c.at + c.drawn; ++s) {
+                m_casts[m_valid[s]] = glass ? (glass_of(frame.instances[m_valid[s]].material) ? 0 : 1) : 1;
+            }
+        },
+        one);
     m_shadows->track(frame.instances, frame.cells, m_casts, m_meshes_version, [this](MeshId id) { return mesh(id); });
     sway_shadows(frame);
     // The newest requests the GPU is done with, taken once.
@@ -3220,6 +3231,104 @@ void Renderer::plan_shadows(const FrameInput& frame, bool on) {
     }
 }
 
+// A cell's look (`look`, kept at the cell's place from frame to frame): made again when the cell is another
+// (version or size) or a mesh of it was made again with other bounds; null when it has none to use.
+const Renderer::CellLook* Renderer::cell_look(const FrameInput& frame, const CellRange& cell, CellLook& look) {
+    if (cell.version == 0 || cell.count == 0 || usize{cell.first} + cell.count > frame.instances.size()) {
+        return nullptr;
+    }
+    if (look.version == cell.version && look.count == cell.count) {
+        if (!look.usable) {
+            // (Too many meshes or materials: never usable. A mesh not there yet: looked at again once the
+            // mesh table changes.)
+            if (look.meshes_version == 0 || look.meshes_version == m_meshes_version) return nullptr;
+        } else {
+            // (A mesh made again under the same id: its bounds may differ.)
+            bool same = true;
+            for (u32 k = 0; k < look.mesh_count && same; ++k) {
+                const geometry::ClusterMesh* m = mesh(look.meshes[k]);
+                same = m != nullptr && m->bounds.center == look.bounds[k].center && m->bounds.radius == look.bounds[k].radius;
+            }
+            if (same) return &look;
+        }
+    }
+    look.version = cell.version;
+    look.count = cell.count;
+    look.usable = false;
+    look.meshes_version = 0;
+    look.mesh_count = look.material_count = 0;
+    look.most_radius = 0.0;
+    look.kept_as_mesh = false;
+    look.finite = true;
+    look.holes.clear(); // (its room kept)
+    constexpr double inf = std::numeric_limits<double>::infinity();
+    look.lo = look.at_lo = {inf, inf, inf};
+    look.hi = look.at_hi = {-inf, -inf, -inf};
+    for (u32 i = cell.first; i < cell.first + cell.count; ++i) {
+        const Instance& in = frame.instances[i];
+        if (in.mesh == k_no_mesh) {
+            look.holes.push_back(i - cell.first);
+            continue;
+        }
+        const geometry::ClusterMesh* m = mesh(in.mesh);
+        if (m == nullptr) {
+            look.meshes_version = m_meshes_version; // (its bounds are not known yet)
+            return nullptr;
+        }
+        u32 k = 0;
+        while (k < look.mesh_count && look.meshes[k] != in.mesh) ++k;
+        if (k == look.mesh_count) {
+            if (k == CellLook::k_kept) return nullptr;
+            look.meshes[k] = in.mesh;
+            look.bounds[k] = m->bounds;
+            ++look.mesh_count;
+        }
+        k = 0;
+        while (k < look.material_count && look.materials[k] != in.material) ++k;
+        if (k == look.material_count) {
+            if (k == CellLook::k_kept) return nullptr;
+            look.materials[k] = in.material;
+            ++look.material_count;
+        }
+        // As the far field judges it (left_to_voxels): the mesh's sphere at the largest scale.
+        const geometry::Sphere& b = m->bounds;
+        const Vec3 c = rotate(in.rotation, Vec3{b.center.x * in.scale.x, b.center.y * in.scale.y, b.center.z * in.scale.z});
+        const double r = static_cast<double>(stand_in_radius_of(*m, in.scale));
+        look.most_radius = std::max(look.most_radius, r);
+        // (A sphere of no size or none (NaN): never wholly past, so never the voxel world's by cell.)
+        look.kept_as_mesh = look.kept_as_mesh || in.always_mesh || in.moves || !(r >= 0.0);
+        const DVec3 centre = in.position + DVec3{c.x, c.y, c.z};
+        // (A place or sphere not finite leaves the boxes wrong: `finite` then makes the look unusable, and
+        // the cell is looked at one by one.)
+        look.lo = {std::min(look.lo.x, centre.x - r), std::min(look.lo.y, centre.y - r), std::min(look.lo.z, centre.z - r)};
+        look.hi = {std::max(look.hi.x, centre.x + r), std::max(look.hi.y, centre.y + r), std::max(look.hi.z, centre.z + r)};
+        look.at_lo = {std::min(look.at_lo.x, in.position.x), std::min(look.at_lo.y, in.position.y), std::min(look.at_lo.z, in.position.z)};
+        look.at_hi = {std::max(look.at_hi.x, in.position.x), std::max(look.at_hi.y, in.position.y), std::max(look.at_hi.z, in.position.z)};
+        look.finite = look.finite && std::isfinite(centre.x) && std::isfinite(centre.y) && std::isfinite(centre.z) &&
+                      std::isfinite(in.position.x) && std::isfinite(in.position.y) && std::isfinite(in.position.z);
+    }
+    look.usable = look.finite;
+    return look.usable ? &look : nullptr;
+}
+
+namespace {
+
+// The farthest and nearest a box is from a point, squared (NaN in the box: NaN).
+double farthest2(const DVec3& lo, const DVec3& hi, const DVec3& p) {
+    const double x = std::max(std::fabs(lo.x - p.x), std::fabs(hi.x - p.x));
+    const double y = std::max(std::fabs(lo.y - p.y), std::fabs(hi.y - p.y));
+    const double z = std::max(std::fabs(lo.z - p.z), std::fabs(hi.z - p.z));
+    return x * x + y * y + z * z;
+}
+double nearest2(const DVec3& lo, const DVec3& hi, const DVec3& p) {
+    const double x = std::max({lo.x - p.x, p.x - hi.x, 0.0});
+    const double y = std::max({lo.y - p.y, p.y - hi.y, 0.0});
+    const double z = std::max({lo.z - p.z, p.z - hi.z, 0.0});
+    return x * x + y * y + z * z;
+}
+
+} // namespace
+
 // What sways near the camera, gathered in 32 m squares (a few boxes for a
 // forest): the shadow pages under it are drawn again in turn.
 void Renderer::sway_shadows(const FrameInput& frame) {
@@ -3239,18 +3348,19 @@ void Renderer::sway_shadows(const FrameInput& frame) {
     }
     constexpr double k_square = 32.0;
     m_sway_boxes.clear(); // a vector: keeps its room from frame to frame
-    for (const u32 i : m_valid) {
+    const double wind_distance = static_cast<double>(frame.settings.wind_distance);
+    const auto one = [&](u32 i) {
         const Instance& in = frame.instances[i];
         if (m_material_sways[std::min<usize>(in.material, material_limit)] == 0) {
-            continue;
+            return;
         }
         const Mesh& mesh = m_meshes[in.mesh];
         if (mesh.skin != nullptr) {
-            continue;
+            return;
         }
         const float reach = wind_reach(frame, in, mesh.top);
         if (!(reach > 0.0f)) {
-            continue;
+            return;
         }
         const geometry::Sphere& b = mesh.data->bounds;
         const Vec3 c = rotate(in.rotation, Vec3{b.center.x * in.scale.x, b.center.y * in.scale.y, b.center.z * in.scale.z});
@@ -3262,7 +3372,20 @@ void Renderer::sway_shadows(const FrameInput& frame) {
         const i64 sz = static_cast<i64>(std::floor(centre.z / k_square));
         const u64 key = (static_cast<u64>(sx) << 32) ^ (static_cast<u64>(sz) & 0xFFFF'FFFFu);
         m_sway_boxes.push_back({key, lo, hi, reach});
-    }
+    };
+    // (A cell wholly past the wind's distance, or of materials that do not sway, has none that sways.)
+    each_valid(
+        [&](const DrawnCell& c) {
+            bool sways = false;
+            for (u32 k = 0; k < c.look->material_count; ++k) {
+                sways = sways || m_material_sways[std::min<usize>(c.look->materials[k], material_limit)] != 0;
+            }
+            if (!sways || !(nearest2(c.look->at_lo, c.look->at_hi, frame.view.position) < wind_distance * wind_distance)) {
+                return;
+            }
+            for (u32 s = c.at; s < c.at + c.drawn; ++s) one(m_valid[s]);
+        },
+        one);
     // One box per square: sorted by square, then merged.
     std::sort(m_sway_boxes.begin(), m_sway_boxes.end(),
               [](const SwayBox& a, const SwayBox& b) { return a.square < b.square; });
@@ -3929,26 +4052,105 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
         log_error("render", "more than " + std::to_string(k_max_instances) +
                                 " instances in one frame; the rest are not drawn");
     }
-    for (u32 i = 0; i < instance_count; ++i) {
+    m_drawn_cells.clear();
+    m_valid_alone.clear();
+    m_cells_whole = m_cells_past = 0;
+    const auto one = [&](u32 i) {
         const Instance& in = frame.instances[i];
         const geometry::ClusterMesh* m = mesh(in.mesh);
         if (m == nullptr || !m_streamer->ready(in.mesh) || !m_streamer->tables_current()) {
-            continue;
+            return;
         }
         // A skinned mesh whose shown groups were not all posed (out of
         // transient memory): some would draw at bind or an old pose.
         if (const Skin* skin = m_meshes[in.mesh].skin.get();
             skin != nullptr && skin->posed_shown != m_streamer->shown_version(in.mesh)) {
-            continue;
+            return;
         }
         if (far_field && left_to_voxels(i, in, m)) {
             ++m_far_culled;
-            continue;
+            return;
         }
         m_valid.push_back(i);
+        m_valid_alone.push_back(i);
+    };
+    // By cell where the cells cover the instances end to end: a cell whose meshes are all ready (and none
+    // skinned) and that lies wholly within the far field's distance is drawn whole, its instances not
+    // looked at one by one (what they would each have said, from its look: their spheres' box).
+    bool by_cell = !frame.cells.empty() && instance_count == frame.instances.size();
+    {
+        usize next = 0;
+        for (const CellRange& c : frame.cells) {
+            by_cell = by_cell && c.first == next;
+            next += c.count;
+        }
+        by_cell = by_cell && next == frame.instances.size();
+    }
+    if (by_cell) {
+        const bool tables = m_streamer->tables_current();
+        // (Kept by place: a cell where one was before is most often the same; resized only here, so the
+        // runs' looks stay where they are for the frame.)
+        m_cell_looks.resize(frame.cells.size());
+        // (A sliver of margin each way: a cell within rounding of the distance is looked at one by one,
+        // as the one-by-one test would have it.)
+        const double within = far_distance * (1.0 - 1e-9), past_from = far_distance * (1.0 + 1e-9) + 1e-9;
+        for (usize ci = 0; ci < frame.cells.size(); ++ci) {
+            const CellRange& c = frame.cells[ci];
+            const CellLook* look = tables ? cell_look(frame, c, m_cell_looks[ci]) : nullptr;
+            bool whole = look != nullptr &&
+                         (!far_field || farthest2(look->lo, look->hi, frame.view.position) <= within * within);
+            for (u32 k = 0; whole && k < look->mesh_count; ++k) {
+                const MeshId id = look->meshes[k];
+                whole = m_streamer->ready(id) && m_meshes[id].skin == nullptr;
+            }
+            // Wholly past the far field's distance, of meshes the voxel world may stand in for: each is the
+            // voxel world's if it holds it as it is now, and asked only that.
+            bool past = !whole && far_field && look != nullptr && look->mesh_count > 0 && !look->kept_as_mesh &&
+                        look->most_radius <= far_radius &&
+                        nearest2(look->lo, look->hi, frame.view.position) > past_from * past_from;
+            for (u32 k = 0; past && k < look->mesh_count; ++k) {
+                const MeshId id = look->meshes[k];
+                past = m_streamer->ready(id) && m_meshes[id].skin == nullptr;
+            }
+            for (u32 k = 0; past && k < look->material_count; ++k) {
+                past = !(look->materials[k] < frame.materials.size() && frame.materials[look->materials[k]].glass);
+            }
+            if (past) {
+                ++m_cells_past;
+                usize hole = 0;
+                for (u32 i = c.first; i < c.first + c.count; ++i) {
+                    if (hole < look->holes.size() && look->holes[hole] == i - c.first) {
+                        ++hole;
+                    } else if (m_voxels->holds(i, holds_seen)) {
+                        ++m_far_culled;
+                    } else {
+                        m_valid.push_back(i);
+                        m_valid_alone.push_back(i);
+                    }
+                }
+            } else if (whole) {
+                ++m_cells_whole;
+                const u32 at = static_cast<u32>(m_valid.size());
+                usize hole = 0;
+                for (u32 i = c.first; i < c.first + c.count; ++i) {
+                    if (hole < look->holes.size() && look->holes[hole] == i - c.first) {
+                        ++hole; // (no mesh: never drawn)
+                    } else {
+                        m_valid.push_back(i);
+                    }
+                }
+                m_drawn_cells.push_back({at, static_cast<u32>(m_valid.size()) - at, look});
+            } else {
+                for (u32 i = c.first; i < c.first + c.count; ++i) one(i);
+            }
+        }
+    } else {
+        for (u32 i = 0; i < instance_count; ++i) one(i);
     }
     if (gpu && !ensure_cull_buffers(m_cull, static_cast<u32>(m_valid.size()))) {
         m_valid.clear(); // out of memory: draw nothing
+        m_drawn_cells.clear();
+        m_valid_alone.clear();
     }
     mark(CpuSection::instances);
     // Sun shadows: the lit view, with GPU culling (pages are drawn with it).
@@ -3968,6 +4170,8 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
                                  material_count, frame.view.position, m_valid);
         if (!stored) {
             m_valid.clear(); // out of memory: draw nothing
+            m_drawn_cells.clear();
+            m_valid_alone.clear();
         }
     }
     mark(CpuSection::store);
@@ -3984,21 +4188,27 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     // Glass's passes only with an instance of glass whose bounds are in the view.
     m_glass_in_view = false;
     if (frame.settings.glass && frame.settings.debug_view == DebugView::lit) {
-        for (const u32 i : m_valid) {
+        const auto glass_of = [&](u32 material) { return material < frame.materials.size() && frame.materials[material].glass; };
+        const auto glass_one = [&](u32 i) {
             const Instance& in = frame.instances[i];
-            if (in.material >= frame.materials.size() || !frame.materials[in.material].glass) continue;
+            if (m_glass_in_view || !glass_of(in.material)) return;
             const geometry::ClusterMesh* m = mesh(in.mesh);
-            if (m == nullptr) continue;
+            if (m == nullptr) return;
             const Skin* skin = m_meshes[in.mesh].skin.get();
             const geometry::Sphere& b = skin != nullptr ? skin->bounds : m->bounds;
             const Vec3 c = to_camera_relative(in.position, frame.view.position) +
                            rotate(in.rotation, Vec3{b.center.x * in.scale.x, b.center.y * in.scale.y, b.center.z * in.scale.z});
             const float s = std::max({std::fabs(in.scale.x), std::fabs(in.scale.y), std::fabs(in.scale.z)});
-            if (geometry::sphere_in_frustum(frustum, c, b.radius * s)) {
-                m_glass_in_view = true;
-                break;
-            }
-        }
+            m_glass_in_view = geometry::sphere_in_frustum(frustum, c, b.radius * s);
+        };
+        // (Cells drawn whole with no glass are passed over; the first glass in view ends the looking.)
+        each_valid(
+            [&](const DrawnCell& c) {
+                bool glass = false;
+                for (u32 g = 0; g < c.look->material_count; ++g) glass = glass || glass_of(c.look->materials[g]);
+                for (u32 at = c.at; glass && !m_glass_in_view && at < c.at + c.drawn; ++at) glass_one(m_valid[at]);
+            },
+            glass_one);
     }
     gpu::FrameConstants k{};
     std::memcpy(k.view_proj, view_proj.m, sizeof(k.view_proj));
@@ -4526,9 +4736,11 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     std::vector<bool>& used = m_used;
     table.assign(m_meshes.size(), gpu::MeshEntry{});
     used.assign(m_meshes.size(), false);
-    for (const u32 i : m_valid) {
-        used[frame.instances[i].mesh] = true;
-    }
+    each_valid(
+        [&](const DrawnCell& c) {
+            for (u32 m = 0; m < c.look->mesh_count; ++m) used[c.look->meshes[m]] = true;
+        },
+        [&](u32 i) { used[frame.instances[i].mesh] = true; });
     for (usize id = 0; id < m_meshes.size(); ++id) {
         const Mesh& m = m_meshes[id];
         if (!m.live) {
@@ -6245,6 +6457,8 @@ void Renderer::copy_streaming_stats() {
     m_stats.voxel_handoff_ms = v.handoff_ms;
     m_stats.far_field = m_far_field;
     m_stats.far_culled = m_far_culled;
+    m_stats.cells_whole = m_cells_whole;
+    m_stats.cells_past = m_cells_past;
     const ShadowStats& sh = m_shadows->stats();
     m_stats.shadows = m_shadows_on;
     m_stats.shadow_pages = m_shadows_on ? sh.resident : 0u;

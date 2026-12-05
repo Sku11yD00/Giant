@@ -1255,6 +1255,8 @@ struct RenderStats {
     // The far field (this frame, on the CPU).
     bool far_field = false; // on this frame
     u32 far_culled = 0;     // instances left to the voxel world
+    u32 cells_whole = 0;    // cells drawn whole (each wholly within the far field's distance), not one by one
+    u32 cells_past = 0;     // cells wholly past it, each instance asked only whether the voxel world holds it
     // Sun shadows (this frame, on the CPU; requests are a few frames old).
     bool shadows = false;     // on this frame
     u32 shadow_pages = 0;     // pages with room in the pool
@@ -1629,6 +1631,10 @@ public:
     void render(rhi::CommandList& cmd, rhi::TextureHandle target, const FrameInput& frame);
 
     const RenderStats& last_stats() const { return m_stats; }
+    // The last frame's instances drawn as meshes (into its FrameInput::instances, in order) and, per
+    // instance, whether it cast sun shadows (tests and tools).
+    std::span<const u32> drawn_instances() const { return m_valid; }
+    std::span<const u8> casting_instances() const { return m_casts; }
     // The particles' records on the GPU (src/particles.h; tests read it back).
     rhi::BufferHandle particle_ring() const { return m_particle_ring; }
     // The last render()'s CPU milliseconds by section.
@@ -2275,9 +2281,55 @@ private:
     std::vector<MeshId> m_builtin; // by BuiltinMesh
     // Per-frame scratch, kept to avoid allocating every frame.
     std::vector<u32> m_valid;    // instances (into frame.instances) with a live mesh, drawn as meshes
+    // A world cell's instances (FrameInput::cells, kept by the cell's place in that list and checked by its
+    // version and size) as last looked at: what each frame's passes over the instances would otherwise read
+    // from every one of them, again and again.
+    struct CellLook {
+        static constexpr u32 k_kept = 4; // meshes and materials at most (more: not usable)
+        u64 version = 0;         // of the cell looked at (0: none)
+        u32 count = 0;
+        bool usable = false;     // false: more meshes or materials than kept, or a mesh not there yet
+        u64 meshes_version = 0;  // the mesh table's when a mesh was not there (looked at again once it moves)
+        DVec3 lo{}, hi{};        // around its instances' bounding spheres
+        DVec3 at_lo{}, at_hi{};  // around their positions
+        std::array<MeshId, k_kept> meshes{};
+        std::array<geometry::Sphere, k_kept> bounds{}; // each mesh's when looked at (another: looked at again)
+        std::array<u32, k_kept> materials{};
+        u32 mesh_count = 0, material_count = 0;
+        double most_radius = 0.0; // the largest of its spheres (as the far field judges them)
+        bool kept_as_mesh = false; // one is always_mesh or moves: never left to the voxel world
+        bool finite = true;        // every instance's place and sphere finite (else not usable)
+        std::vector<u32> holes; // its instances with no mesh (k_no_mesh: never drawn), from its first
+    };
+    std::vector<CellLook> m_cell_looks; // by the cell's place in FrameInput::cells
+    // This frame's cells with every instance drawn as a mesh (but those with no mesh), in order: each the
+    // run of m_valid from `at`, `drawn` long.
+    struct DrawnCell {
+        u32 at = 0;
+        u32 drawn = 0;
+        const CellLook* look = nullptr;
+    };
+    std::vector<DrawnCell> m_drawn_cells;
+    std::vector<u32> m_valid_alone; // the rest of m_valid: instances looked at one by one this frame
+    const CellLook* cell_look(const FrameInput& frame, const CellRange& cell, CellLook& look);
+    // Calls `whole(cell)` for each run of m_valid that is a drawn cell, and `one(index)` for the rest.
+    template <class Whole, class One> void each_valid(Whole&& whole, One&& one) const {
+        usize j = 0, k = 0;
+        while (j < m_valid.size()) {
+            if (k < m_drawn_cells.size() && j == m_drawn_cells[k].at) {
+                whole(m_drawn_cells[k]);
+                j += m_drawn_cells[k].drawn;
+                ++k;
+            } else {
+                one(m_valid[j]);
+                ++j;
+            }
+        }
+    }
     bool m_far_field = false;    // this frame
     std::vector<gpu::VoxelLevel> m_voxel_levels; // this frame's, reused
     u32 m_far_culled = 0;        // this frame: instances left to the voxel world
+    u32 m_cells_whole = 0, m_cells_past = 0; // this frame: RenderStats' own
     std::vector<u32> m_selected; // CPU culling: clusters of one instance
     std::vector<u32> m_entries;  // CPU culling: (instance, cluster) pairs, flattened
     std::vector<u32> m_wanted;   // CPU culling: groups of one instance not loaded
