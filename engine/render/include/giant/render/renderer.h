@@ -2168,6 +2168,7 @@ private:
     u32 m_diag_frame_counter = 0, m_diag_tag_offset = 0, m_diag_table_next = 0;
     u32 m_diag_tag_read = 0, m_diag_tag_magic = 0, m_diag_tag_expect = 0, m_diag_tag_desc = 0;
     rhi::BufferHandle m_diag_table_buf[4];
+    rhi::BufferHandle m_diag_vram; // DIAGNOSTIC 14: the shadow table and the levels' frame constants, copied to GPU memory
     u32 m_diag_push_cpu_desc = 0, m_diag_push_frame = 0, m_diag_push_frame_off = 0, m_diag_push_instances = 0;
     u8* m_diag_stomp_ptr = nullptr;
     std::vector<u32> m_diag_stomp_copy;

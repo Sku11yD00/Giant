@@ -3360,8 +3360,32 @@ void Renderer::draw_shadows(rhi::CommandList& cmd, FrameData& data, const FrameI
         m_diag_stomp_copy = m_shadow_table;
         m_diag_stomp_d = data.shadow_table.descriptor;
     }
+    // DIAGNOSTIC 14: the table copied into GPU memory first thing; the raster and shading read that copy.
+    if (frame.settings.shadow_debug == 14u && data.shadow_table.data != nullptr &&
+        data.shadow_table.size <= 16384u) {
+        if (!m_diag_vram.valid()) {
+            rhi::BufferDesc desc;
+            desc.size = 16384u + 16u * 1024u;
+            desc.memory = rhi::Memory::gpu;
+            desc.usage = rhi::BufferUsage::shader_read;
+            desc.name = "shadow table + frames (diag 14)";
+            m_diag_vram = m_device.create_buffer(desc);
+        }
+        if (m_diag_vram.valid()) {
+            cmd.barrier(m_diag_vram, rhi::ResourceState::copy_dest);
+            cmd.copy_buffer(m_diag_vram, 0, data.shadow_table.buffer, data.shadow_table.offset, data.shadow_table.size);
+            cmd.barrier(m_diag_vram, rhi::ResourceState::shader_read);
+            m_diag_tag_offset = diag_table_bytes;
+            m_shadow_table.resize(m_shadow_table.size() - 2);
+            data.shadow_table.buffer = m_diag_vram;
+            data.shadow_table.descriptor = m_device.read_descriptor(m_diag_vram);
+            data.shadow_table.offset = 0;
+            goto diag_table_done;
+        }
+    }
     m_shadow_table.resize(m_shadow_table.size() - 2);
     m_diag_tag_offset = data.shadow_table.offset + diag_table_bytes;
+diag_table_done:
     m_diag_cpu_table_off[static_cast<u32>(m_device.frames_completed() % 3)] = data.shadow_table.offset; // DIAGNOSTIC
     m_diag_cpu_table_desc[static_cast<u32>(m_device.frames_completed() % 3)] = data.shadow_table.descriptor;
     m_diag_cpu_table_copy[static_cast<u32>(m_device.frames_completed() % 3)] = m_shadow_table; // DIAGNOSTIC
@@ -3636,9 +3660,19 @@ void Renderer::draw_shadows(rhi::CommandList& cmd, FrameData& data, const FrameI
         k.pixels_per_unit = float(double(k_far) / texel);
         k.occlusion = 0;
         k.camera_delta[3] = 0.0f;
-        const rhi::TransientMemory frame_k = cmd.upload(bytes_of_one(k));
+        rhi::TransientMemory frame_k = cmd.upload(bytes_of_one(k));
         if (frame_k.data == nullptr) {
             break;
+        }
+        if (frame.settings.shadow_debug == 14u && m_diag_vram.valid() && level < 16u) {
+            // DIAGNOSTIC 14: the level's frame constants from GPU memory too.
+            const u32 at = 16384u + level * 1024u;
+            cmd.barrier(m_diag_vram, rhi::ResourceState::copy_dest);
+            cmd.copy_buffer(m_diag_vram, at, frame_k.buffer, frame_k.offset, sizeof(k));
+            cmd.barrier(m_diag_vram, rhi::ResourceState::shader_read);
+            frame_k.buffer = m_diag_vram;
+            frame_k.descriptor = m_device.read_descriptor(m_diag_vram);
+            frame_k.offset = at;
         }
         CullBuffers& c = m_shadow_cull;
         const gpu::CullPush push = cull_push(c, data, frame_k, false);
@@ -5313,7 +5347,7 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
             axis(extras.shadow_prev_y, p.y, 0.0);
             axis(extras.shadow_prev_z, p.z, m_shadows->previous_depth_offset(frame.view.position));
         }
-        extras.shadow_prev_y[3] = grow_of(frame.settings) + 10.0f * float(std::min<u32>(frame.settings.shadow_debug, 9u)); // DIAGNOSTIC: + 10 x shadow_debug
+        extras.shadow_prev_y[3] = grow_of(frame.settings) + 10.0f * float(frame.settings.shadow_debug == 14u ? 0u : std::min<u32>(frame.settings.shadow_debug, 9u)); // DIAGNOSTIC: + 10 x shadow_debug
         // A giant's shadow falls from hundreds of metres, where the sun's width makes its edge
         // metres wide: as wide as the edge her whole height casts, for what lies under her ball
         // across the light.
