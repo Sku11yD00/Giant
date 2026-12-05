@@ -603,7 +603,7 @@ private:
         return heap;
     }};
     DeviceCounts m_counts;  // running totals (counts())
-    float m_wait_ms = 0.0f; // the last begin_frame's (FrameStats)
+    float m_wait_ms = 0.0f; // the last frame's waits for the GPU: begin_frame's and end_frame's (FrameStats)
     DWORD m_gpu_wait_timeout_ms = k_gpu_wait_timeout_ms; // how long the GPU may take over a frame before it is called lost
     float m_release_ms = 0.0f;
     Pool<DxBuffer, BufferTag> m_buffers;
@@ -2375,15 +2375,20 @@ void D3D12Device::end_frame() {
         }
     }
     m_recording = false;
-    // The GPU starts this frame's work only once the frame before it is
-    // done. Submissions on one queue start in order but may overlap: the
-    // next frame's shadow pass cleared and redrew pages while the last
-    // frame's shading still read them (sun shadows blinking for a frame,
-    // on about half the launches). A wait on the queue, not the CPU: the
-    // CPU still records ahead, and the GPU loses only the drain between
-    // frames.
-    const u64 previous = m_frame_slots[(m_frame_index + 1) % k_frames].fence;
-    if (previous != 0 && !m_lost && check_gpu(m_queue->Wait(m_fence.Get(), previous), "Wait(the frame before)")) {
+    // A frame goes to the GPU only once the frame before it is done there:
+    // at most one frame's work queued at a time; the CPU still records the
+    // next frame while the GPU draws this one. Sent while the frame before
+    // still ran, about half the launches lost sun shadow pages for a frame
+    // (blinking shadows, ~10 a minute on an RTX 5090); nothing on the GPU
+    // side (a queue wait, full barriers at the start of the lists) stopped
+    // it, a CPU wait here or anywhere earlier in the frame did. GPU-bound,
+    // it costs the gap between frames (~1% at 51 fps, 4K); CPU-bound, the
+    // frame before is long done and it costs nothing.
+    const u64 previous = m_frame_slots[(m_frame_index + k_frames - 1) % k_frames].fence;
+    if (previous != 0 && !m_lost) {
+        const auto wait_start = std::chrono::steady_clock::now();
+        wait_for(previous);
+        m_wait_ms += std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - wait_start).count();
         ++m_counts.frame_waits;
     }
     ++m_frame_index;

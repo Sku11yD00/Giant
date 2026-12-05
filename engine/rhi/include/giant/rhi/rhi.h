@@ -396,7 +396,7 @@ struct FrameStats {
     u32 barriers = 0;
     u64 transient_bytes = 0;
     u64 upload_bytes = 0; // initial data of resources created inside the frame
-    float wait_ms = 0.0f;    // begin_frame waiting for the GPU to finish an earlier frame
+    float wait_ms = 0.0f;    // begin_frame and end_frame waiting for the GPU to finish an earlier frame
     float release_ms = 0.0f; // and then freeing what the GPU was done with (on the CPU)
 };
 
@@ -410,7 +410,7 @@ struct DeviceCounts {
     u64 allocations = 0;
     u64 released = 0;
     u64 heaps = 0; // d3d12: shared heaps for small buffers made (0: none, all committed)
-    u64 frame_waits = 0; // d3d12: frames whose GPU work waited for the frame before (all but the first)
+    u64 frame_waits = 0; // d3d12: frames sent to the GPU only once the frame before was done there (all but the first)
 };
 
 // GPU time of one CommandList::begin_timing scope.

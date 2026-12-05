@@ -918,7 +918,7 @@ GIANT_TEST("rhi: d3d12 clears and reads back on the software adapter") {
     GIANT_CHECK(device->validation_errors() == 0);
 }
 
-GIANT_TEST("rhi: d3d12 starts a frame's GPU work only once the frame before it is done") {
+GIANT_TEST("rhi: d3d12 sends a frame to the GPU only once the frame before it is done") {
     auto device = warp_device();
     if (device == nullptr) {
         return;
@@ -932,7 +932,7 @@ GIANT_TEST("rhi: d3d12 starts a frame's GPU work only once the frame before it i
         }
         device->end_frame();
     }
-    // Every frame after the first waited on the queue for the one before.
+    // Every frame after the first waited for the one before.
     GIANT_CHECK(device->counts().frame_waits - before >= 3);
     device->wait_idle();
     GIANT_CHECK(!device->device_lost());
