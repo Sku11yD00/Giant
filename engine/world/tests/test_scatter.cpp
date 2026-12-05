@@ -274,3 +274,61 @@ GIANT_TEST("scatter: layers are checked, and saved with scenes and worlds") {
     GIANT_CHECK(load_scene(no_kit, loaded).has_value()); // a kit item names one of the scene's kits
     GIANT_CHECK(loaded.scatter == scene.scatter); // unchanged by a failed load
 }
+
+GIANT_TEST("scatter: a cell's canopy stands for the points scatter_cell places, none kept") {
+    const Terrain t = flat(-1, -1, 1, 1, 5.0f);
+    // Spheres four metres across, one to a square of 8 m, on an even grid.
+    ScatterLayer l;
+    l.name = "bushes";
+    l.spacing = 8.0f;
+    l.jitter = 0.0f;
+    ScatterItem i;
+    i.shape = Shape::sphere;
+    i.scale_min = i.scale_max = 4.0f;
+    l.items = {i};
+    const std::vector<ScatterLayer> layers{l};
+    const std::vector<std::vector<ScatterShape>> shapes{{ScatterShape{0.5f, 0.5f, {0.2f, 0.6f, 0.1f}, 1.0f}}};
+    const Canopy c = scatter_canopy(layers, shapes, t, {0, 0});
+    GIANT_CHECK(!c.empty() && c.points == points(l, t, {0, 0}).size() && c.points == 64);
+    for (const CanopyColumn& col : c.columns) {
+        // Each square: the ground, the bush's height (0.5 x 4), its colour, and its round footprint's share (pi r^2 / 64).
+        GIANT_CHECK(std::fabs(col.ground - 5.0f) < 1e-4f && std::fabs(col.height - 2.0f) < 1e-4f && std::fabs(col.color.y - 0.6f) < 1e-5f &&
+                    std::fabs(col.cover - 12.566f / 64.0f) < 1e-3f);
+    }
+    // The same every time; a crown lets light through; no shape, or one under a metre high: no trace.
+    const Canopy again = scatter_canopy(layers, shapes, t, {0, 0});
+    GIANT_CHECK(again.points == c.points && again.columns[9].cover == c.columns[9].cover && again.columns[9].ground == c.columns[9].ground);
+    std::vector<std::vector<ScatterShape>> thin = shapes;
+    thin[0][0].coverage = 0.5f;
+    GIANT_CHECK(std::fabs(scatter_canopy(layers, thin, t, {0, 0}).columns[0].cover - c.columns[0].cover * 0.5f) < 1e-5f);
+    std::vector<std::vector<ScatterShape>> low = shapes;
+    low[0][0].height = 0.2f;
+    GIANT_CHECK(scatter_canopy(layers, low, t, {0, 0}).empty() && scatter_canopy(layers, low, t, {0, 0}).points == 0);
+    GIANT_CHECK(scatter_canopy(layers, {}, t, {0, 0}).empty());
+    const std::vector<std::vector<ScatterShape>> none{{}};
+    GIANT_CHECK(scatter_canopy(layers, none, t, {0, 0}).empty()); // (an item past the shapes given)
+    // A thing wider than a square is shared among those it lies over, clipped at the cell's edge: one tower
+    // 40 m across at the cell's middle covers the squares about it and none at the corners.
+    ScatterLayer towers = l;
+    towers.spacing = 64.0f;
+    towers.items[0].scale_min = towers.items[0].scale_max = 40.0f;
+    const std::vector<ScatterLayer> wide{towers};
+    const Canopy w = scatter_canopy(wide, shapes, t, {0, 0});
+    double cover = 0.0;
+    for (const CanopyColumn& col : w.columns) cover += static_cast<double>(col.cover);
+    GIANT_CHECK(w.points == 1 && w.columns[3 * 8 + 3].cover == 1.0f && w.columns[4 * 8 + 4].cover == 1.0f && w.columns[0].cover == 0.0f &&
+                w.columns[63].cover == 0.0f && std::fabs(cover * 64.0 - 3.14159265 * 20.0 * 20.0) < 1.0);
+    // The rules still choose where: ground too high for the layer leaves the cell empty; sunk things stand lower.
+    ScatterLayer lowland = l;
+    lowland.height_max = 2.0f;
+    GIANT_CHECK(scatter_canopy(std::vector<ScatterLayer>{lowland}, shapes, t, {0, 0}).empty());
+    ScatterLayer sunk = l;
+    sunk.items[0].sink = 0.25f;
+    GIANT_CHECK(std::fabs(scatter_canopy(std::vector<ScatterLayer>{sunk}, shapes, t, {0, 0}).columns[5].height - 1.0f) < 1e-4f);
+    // Coarse ground with no tile at the cell itself still gives a canopy (a far chunk is 512 m wide).
+    Terrain coarse(512.0);
+    coarse.set_samples(32);
+    coarse.set({0, 0}, Terrain::Heights(32 * 32, 7.0f));
+    const Canopy far_cell = scatter_canopy(layers, shapes, coarse, {5, 3});
+    GIANT_CHECK(far_cell.points == 64 && std::fabs(far_cell.columns[20].ground - 7.0f) < 1e-4f);
+}

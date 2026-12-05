@@ -1,6 +1,7 @@
 #include "giant/world/scatter.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 
 namespace giant::world {
@@ -75,9 +76,14 @@ usize scatter_candidates(const ScatterLayer& layer, CellCoord cell) {
     return static_cast<usize>(x.last - x.first + 1) * static_cast<usize>(z.last - z.first + 1);
 }
 
-void scatter_cell(const ScatterLayer& layer, u32 layer_index, const Terrain& terrain, CellCoord cell,
-                  std::vector<ScatterPoint>& out) {
-    if (!layer.visible || layer.items.empty() || terrain.find(cell) == nullptr) return;
+namespace {
+
+// Calls `each(x, z, ground, normal, item, h4, h5)` for every placement of the layer in the cell, in a
+// fixed order (the item's index, and two hashes for what varies from one to the next). scatter_cell
+// and scatter_canopy walk the same points.
+template <typename Each>
+void for_placements(const ScatterLayer& layer, const Terrain& terrain, CellCoord cell, const Each& each) {
+    if (!layer.visible || layer.items.empty()) return;
     if (!(layer.spacing >= k_min_scatter_spacing) || !(layer.density > 0.0f)) return;
     double total_weight = 0.0;
     for (const ScatterItem& item : layer.items) total_weight += std::max(0.0f, item.weight);
@@ -122,26 +128,109 @@ void scatter_cell(const ScatterLayer& layer, u32 layer_index, const Terrain& ter
                 pick -= std::max(0.0f, layer.items[index].weight);
                 if (pick < 0.0) break;
             }
-            const ScatterItem& item = layer.items[index];
-            const float scale =
-                item.scale_min + (item.scale_max - item.scale_min) * static_cast<float>(unit(h4));
-            const Quat yaw = quat_from_axis_angle({0.0f, 1.0f, 0.0f}, static_cast<float>(unit(h5) * 2.0 * k_pi));
-            Quat tilt{};
-            const Vec3 axis{normal->z, 0.0f, -normal->x}; // up x normal
-            const float sine = std::sqrt(axis.x * axis.x + axis.z * axis.z);
-            if (item.align > 0.0f && sine > 1e-6f) {
-                const float angle = std::atan2(sine, normal->y) * item.align;
-                tilt = quat_from_axis_angle({axis.x / sine, 0.0f, axis.z / sine}, angle);
-            }
-            ScatterPoint p;
-            p.layer = layer_index;
-            p.item = index;
-            p.transform.position = {x, *ground - static_cast<double>(item.sink * scale), z};
-            p.transform.rotation = normalize(tilt * yaw);
-            p.transform.scale = {scale, scale, scale};
-            out.push_back(p);
+            each(x, z, *ground, *normal, index, h4, h5);
         }
     }
+}
+
+float scale_of(const ScatterItem& item, u64 h4) {
+    return item.scale_min + (item.scale_max - item.scale_min) * static_cast<float>(unit(h4));
+}
+
+} // namespace
+
+void scatter_cell(const ScatterLayer& layer, u32 layer_index, const Terrain& terrain, CellCoord cell,
+                  std::vector<ScatterPoint>& out) {
+    if (terrain.find(cell) == nullptr) return;
+    for_placements(layer, terrain, cell, [&](double x, double z, double ground, const Vec3& normal, u32 index, u64 h4, u64 h5) {
+        const ScatterItem& item = layer.items[index];
+        const float scale = scale_of(item, h4);
+        const Quat yaw = quat_from_axis_angle({0.0f, 1.0f, 0.0f}, static_cast<float>(unit(h5) * 2.0 * k_pi));
+        Quat tilt{};
+        const Vec3 axis{normal.z, 0.0f, -normal.x}; // up x normal
+        const float sine = std::sqrt(axis.x * axis.x + axis.z * axis.z);
+        if (item.align > 0.0f && sine > 1e-6f) {
+            const float angle = std::atan2(sine, normal.y) * item.align;
+            tilt = quat_from_axis_angle({axis.x / sine, 0.0f, axis.z / sine}, angle);
+        }
+        ScatterPoint p;
+        p.layer = layer_index;
+        p.item = index;
+        p.transform.position = {x, ground - static_cast<double>(item.sink * scale), z};
+        p.transform.rotation = normalize(tilt * yaw);
+        p.transform.scale = {scale, scale, scale};
+        out.push_back(p);
+    });
+}
+
+Canopy scatter_canopy(std::span<const ScatterLayer> layers, std::span<const std::vector<ScatterShape>> shapes,
+                      const Terrain& terrain, CellCoord cell) {
+    Canopy out;
+    struct Sum {
+        double cover = 0.0, ground = 0.0, height = 0.0;
+        double r = 0.0, g = 0.0, b = 0.0;
+    };
+    std::array<Sum, k_canopy_columns * k_canopy_columns> sums{};
+    const double x0 = cell.x * k_cell_size, z0 = cell.z * k_cell_size;
+    const double square_area = k_canopy_square * k_canopy_square;
+    const i32 last = static_cast<i32>(k_canopy_columns) - 1;
+    for (usize l = 0; l < layers.size() && l < shapes.size(); ++l) {
+        const ScatterLayer& layer = layers[l];
+        const std::vector<ScatterShape>& of = shapes[l];
+        for_placements(layer, terrain, cell, [&](double x, double z, double ground, const Vec3&, u32 index, u64 h4, u64) {
+            if (index >= of.size()) return;
+            const ScatterItem& item = layer.items[index];
+            const ScatterShape& shape = of[index];
+            const double scale = static_cast<double>(scale_of(item, h4));
+            const double height = (static_cast<double>(shape.height) - static_cast<double>(item.sink)) * scale;
+            const double radius = static_cast<double>(shape.radius) * scale;
+            if (!(height >= k_canopy_min_height) || !(radius > 0.0) || !(shape.coverage > 0.0f)) return;
+            if (!std::isfinite(height) || !std::isfinite(radius)) return;
+            ++out.points;
+            // Its footprint as a square of the same area, shared among the squares it lies over
+            // (what reaches past the cell's edge is clipped).
+            const double half = radius * 0.88622692545275801; // sqrt(pi) / 2
+            const double ax = x - half - x0, bx = x + half - x0, az = z - half - z0, bz = z + half - z0;
+            const i32 i0 = std::clamp(static_cast<i32>(std::floor(ax / k_canopy_square)), 0, last);
+            const i32 i1 = std::clamp(static_cast<i32>(std::floor(bx / k_canopy_square)), 0, last);
+            const i32 j0 = std::clamp(static_cast<i32>(std::floor(az / k_canopy_square)), 0, last);
+            const i32 j1 = std::clamp(static_cast<i32>(std::floor(bz / k_canopy_square)), 0, last);
+            for (i32 j = j0; j <= j1; ++j) {
+                const double lz = std::min(bz, (j + 1) * k_canopy_square) - std::max(az, j * k_canopy_square);
+                if (!(lz > 0.0)) continue;
+                for (i32 i = i0; i <= i1; ++i) {
+                    const double lx = std::min(bx, (i + 1) * k_canopy_square) - std::max(ax, i * k_canopy_square);
+                    if (!(lx > 0.0)) continue;
+                    const double w = lx * lz / square_area * static_cast<double>(shape.coverage);
+                    Sum& sum = sums[static_cast<usize>(j) * k_canopy_columns + static_cast<usize>(i)];
+                    sum.cover += w;
+                    sum.ground += ground * w;
+                    sum.height += height * w;
+                    sum.r += static_cast<double>(shape.color.x) * w;
+                    sum.g += static_cast<double>(shape.color.y) * w;
+                    sum.b += static_cast<double>(shape.color.z) * w;
+                }
+            }
+        });
+    }
+    for (usize k = 0; k < sums.size(); ++k) {
+        const Sum& sum = sums[k];
+        if (!(sum.cover > 0.0)) continue;
+        CanopyColumn& c = out.columns[k];
+        const double inv = 1.0 / sum.cover;
+        c.ground = static_cast<float>(sum.ground * inv);
+        c.height = static_cast<float>(sum.height * inv);
+        c.color = {static_cast<float>(sum.r * inv), static_cast<float>(sum.g * inv), static_cast<float>(sum.b * inv)};
+        c.cover = static_cast<float>(std::min(sum.cover, 1.0));
+    }
+    return out;
+}
+
+bool Canopy::empty() const {
+    for (const CanopyColumn& c : columns) {
+        if (c.cover > 0.0f) return false;
+    }
+    return true;
 }
 
 std::optional<std::string> check_scatter_layer(const ScatterLayer& l) {

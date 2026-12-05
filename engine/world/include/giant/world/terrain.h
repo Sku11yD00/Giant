@@ -117,6 +117,7 @@ public:
 
     u32 samples() const { return m_samples; }
     double tile_size() const { return m_tile_size; }
+    bool holes() const { return m_holes; }
     double spacing() const { return m_tile_size / static_cast<double>(m_samples); }
     // The tile a point on the ground (x, z) is in.
     CellCoord tile_of(double x, double z) const;

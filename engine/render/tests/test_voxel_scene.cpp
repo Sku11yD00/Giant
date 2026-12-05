@@ -1930,3 +1930,126 @@ GIANT_TEST("voxel scene: meshes that went are looked up before the workers meet 
     GIANT_CHECK(b.voxels->probe(0, b.instances[0].position) == VoxelProbe::empty); // gone with its mesh
     GIANT_CHECK(b.voxels->probe(0, b.instances[600].position) == VoxelProbe::solid);
 }
+
+namespace {
+// A far tile wholly covered by a wood `height` high over ground at `ground`.
+FarTile wood(i32 x, i32 z, float ground, float height, float cover = 1.0f) {
+    FarTile t;
+    t.key = {x, z};
+    for (FarTileColumn& c : t.columns) {
+        c.ground = ground;
+        c.height = height;
+        c.color = {0.1f, 0.5f, 0.1f};
+        c.cover = cover;
+    }
+    return t;
+}
+} // namespace
+
+GIANT_TEST("voxel scene: far tiles become stand-in voxels with no instance, rebuilt when they change, gone when they go") {
+    Bench b(1024, VoxelScene::k_auto, 2.0f); // (bricks of 16 m and 32 m: level 0 reaches 64 m each way)
+    GIANT_CHECK(b.voxels->init());
+    // A wood 12 m high on the tile [0, 64) x [0, 64), its ground at 2 m: no instance anywhere.
+    const FarTile one = wood(0, 0, 2.0f, 12.0f);
+    GIANT_CHECK(b.voxels->set_far_tiles({&one, 1}, {}) == 0 && b.voxels->far_tiles() == 1);
+    b.step();
+    GIANT_CHECK(b.voxels->stats().pending == 0 && b.voxels->stats().bricks > 0 && b.voxels->most_blocks_in_a_brick() > 0);
+    u32 packed = 0;
+    GIANT_CHECK(b.voxel_at({20.0, 8.0, 30.0}, packed) && !voxel::water_voxel(packed));
+    GIANT_CHECK(std::fabs(voxel::unpack_color(packed).y - 0.5f) < 0.05f && voxel::unpack_normal(packed).y > 0.9f);
+    GIANT_CHECK(!b.voxel_at({20.0, 30.0, 30.0}, packed) && !b.voxel_at({-20.0, 8.0, 30.0}, packed) && !b.voxel_at({20.0, 8.0, 80.0}, packed));
+    // Every level that holds it shows it, each as a stand-in.
+    u32 levels_with = 0;
+    for (u32 level = 0; level < b.voxels->levels(); ++level) {
+        if (b.voxels->probe(level, {20.0, 8.0, 30.0}) == VoxelProbe::solid) ++levels_with;
+    }
+    GIANT_CHECK(levels_with == 2);
+    // The same tile again: built again all the same (the caller sends only what changed); a taller one fills higher.
+    const FarTile taller = wood(0, 0, 2.0f, 40.0f);
+    b.voxels->set_far_tiles({&taller, 1}, {});
+    b.step();
+    GIANT_CHECK(b.voxels->far_tiles() == 1 && b.voxel_at({20.0, 30.0, 30.0}, packed));
+    // A second tile beside it, and the first removed: only the second's voxels stay.
+    const FarTile two = wood(-1, 0, 2.0f, 12.0f);
+    const FarTileKey first{0, 0};
+    b.voxels->set_far_tiles({&two, 1}, {&first, 1});
+    b.step();
+    GIANT_CHECK(b.voxels->far_tiles() == 1 && !b.voxel_at({20.0, 8.0, 30.0}, packed) && b.voxel_at({-40.0, 8.0, 30.0}, packed));
+    // A tile with nothing standing on it removes the one held; columns that cannot be are none.
+    FarTile bare = wood(-1, 0, 2.0f, 0.0f);
+    bare.columns[3].height = std::numeric_limits<float>::quiet_NaN();
+    bare.columns[4].ground = std::numeric_limits<float>::infinity();
+    bare.columns[4].height = 5.0f;
+    b.voxels->set_far_tiles({&bare, 1}, {});
+    b.step();
+    GIANT_CHECK(b.voxels->far_tiles() == 0 && b.voxels->stats().bricks == 0);
+    // A thin wood: some voxels, not all, the same ones each time.
+    const FarTile thin = wood(0, 0, 2.0f, 12.0f, 0.3f);
+    b.voxels->set_far_tiles({&thin, 1}, {});
+    b.step();
+    u32 filled = 0;
+    std::vector<u8> which;
+    for (int k = 0; k < 64; ++k) {
+        const bool at = b.voxel_at({0.5 + k, 8.0, 0.5 + (k * 7) % 64}, packed);
+        which.push_back(at ? 1 : 0);
+        filled += at ? 1u : 0u;
+    }
+    GIANT_CHECK(filled > 4 && filled < 40);
+    b.voxels->clear_far_tiles();
+    b.step();
+    GIANT_CHECK(b.voxels->far_tiles() == 0 && b.voxels->stats().bricks == 0);
+    b.voxels->set_far_tiles({&thin, 1}, {});
+    b.step();
+    for (int k = 0; k < 64; ++k) {
+        GIANT_CHECK((which[static_cast<usize>(k)] != 0) == b.voxel_at({0.5 + k, 8.0, 0.5 + (k * 7) % 64}, packed));
+    }
+    // Under an instance's own voxels the wood still shows (a far wood stays green over its ground).
+    Instance cube;
+    cube.mesh = 0;
+    cube.position = {20.0, 8.0, 30.0};
+    b.instances = {cube};
+    b.voxels->set_far_tiles({&one, 1}, {});
+    b.step();
+    GIANT_CHECK(b.voxel_at({20.0, 8.4, 30.0}, packed) && voxel::unpack_color(packed).y > 0.4f);
+}
+
+GIANT_TEST("voxel scene: far tiles are kept by group, and a voxel as wide as a tile takes each as one block") {
+    Bench b(1024, VoxelScene::k_auto, 64.0f); // (voxels of 64 m and 128 m: a tile is one voxel of level 0)
+    GIANT_CHECK(b.voxels->init());
+    // Woods on every tile from -10 to 10 each way but (3, 3), over nine groups, on both sides of 0.
+    std::vector<FarTile> tiles;
+    for (i32 z = -10; z <= 10; ++z) {
+        for (i32 x = -10; x <= 10; ++x) {
+            if (x != 3 || z != 3) tiles.push_back(wood(x, z, 2.0f, 30.0f));
+        }
+    }
+    GIANT_CHECK(b.voxels->set_far_tiles(tiles, {}) == 0 && b.voxels->far_tiles() == 440);
+    settle(b);
+    const auto at = [&](i32 x, i32 z) { return b.voxels->probe(0, {x * 64.0 + 32.0, 20.0, z * 64.0 + 32.0}) == VoxelProbe::solid; };
+    GIANT_CHECK(b.voxels->stats().pending == 0 && at(0, 0) && at(-10, -10) && at(10, -9) && at(-1, 7) && at(-8, -1) && !at(3, 3) &&
+                !at(11, 0) && !at(-11, -11));
+    u32 packed = 0;
+    GIANT_CHECK(b.voxel_at({-300.0, 20.0, -300.0}, packed) && std::fabs(voxel::unpack_color(packed).y - 0.5f) < 0.05f);
+    // One brick's tiles are one block each (never their 64 columns).
+    GIANT_CHECK(b.voxels->most_blocks_in_a_brick() <= 64 * 4);
+    // A whole group goes (tiles 0 to 7 each way), and one tile of another: only those.
+    std::vector<FarTileKey> gone;
+    for (i32 z = 0; z < 8; ++z) {
+        for (i32 x = 0; x < 8; ++x) {
+            if (x != 3 || z != 3) gone.push_back({x, z});
+        }
+    }
+    gone.push_back({-1, -1});
+    gone.push_back({40, 40}); // (not held: nothing)
+    b.voxels->set_far_tiles({}, gone);
+    settle(b);
+    GIANT_CHECK(b.voxels->far_tiles() == 440 - 64 && !at(0, 0) && !at(7, 7) && !at(-1, -1) && at(8, 7) && at(-2, -1) && at(-9, -9));
+    // Put back while the rest stay; then all cleared.
+    const FarTile back = wood(-1, -1, 2.0f, 30.0f);
+    b.voxels->set_far_tiles({&back, 1}, {});
+    settle(b);
+    GIANT_CHECK(b.voxels->far_tiles() == 440 - 63 && at(-1, -1) && !at(0, 0));
+    b.voxels->clear_far_tiles();
+    settle(b);
+    GIANT_CHECK(b.voxels->far_tiles() == 0 && b.voxels->stats().bricks == 0 && !at(-9, -9));
+}

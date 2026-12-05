@@ -53,6 +53,7 @@ class TerrainMeshes;
 class GroundRelief;
 class FarGround;
 class ScatterPlacer;
+class FarScatter;
 class WeatherState;
 class ClockState;
 class PhysicsState;
@@ -273,6 +274,7 @@ struct EditorState {
     FarGround* far_ground = nullptr;
     // The scatter layers' placements (get_scatter reports them); set by main.
     ScatterPlacer* scatter = nullptr;
+    FarScatter* far_scatter = nullptr; // the scatter past the placer's radius, as canopies (set_far_scatter)
     // The weather the view shows (blends, wind-carried clouds); set by main.
     WeatherState* weather = nullptr;
     // The time of day the view shows (play moves it on); set by main (and

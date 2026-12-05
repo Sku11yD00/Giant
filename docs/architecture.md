@@ -1472,7 +1472,64 @@ cut into tiles, one per world cell, kept in `Scene::terrain`:
   entities (items' meshes and materials looked up once a cell, kits
   expanded), so they stream with the ground, reach the voxel world and far
   field like any instance, and a kit change rebuilds scattered cells. At
-  most 2^18 points a cell (`cells_cut_short`). Not yet: masks from
+  most 2^18 points a cell (`cells_cut_short`).
+  **Far scatter (combined far tiles).** Past the placer's radius a
+  cell's placements are never made: `world::scatter_canopy` sums what
+  the same rules would place there by 8 m square (`world::Canopy`: the
+  ground under them, how high they reach, the share of the square they
+  cover seen from above, their colour; no point kept; a thing wider
+  than a square is shared among those it lies over, things under a
+  metre high leave no trace). What each item is from afar
+  (`world::ScatterShape`) the editor works out from its mesh (a small
+  one's vertices, a large one's cluster bounds, once a mesh), its
+  material's colour times its texture's average (nothing new is made
+  until every average is read, or ten seconds passed), and a crown's coverage
+  (`ScatterShapeMaker`). `FarScatter` (`editor/src/far_scatter.h`)
+  looks after the cells from the placer's radius to its own (8192 m;
+  also cells within the placer's radius that it, with nothing left to
+  place, draws nothing for: left out over its budget), in groups of
+  8 x 8 (a level-1 far ground chunk): a sweep looks at 32 groups a
+  frame, a group is made on one worker thread from a copy of the ground
+  under it (the far ground's level-1 chunks in a streamed world, else
+  the scene's tiles, one such copy a frame, else level-2 chunks) when
+  the layers, the shapes or that ground changed, the nearest waiting
+  group first, and handed to the renderer whole (about 128 cells a
+  frame; a canopy made again the same is not sent again). Cells in a
+  ring 96 m inside the placer's radius have theirs made ahead and kept
+  in the editor, and the groups about that radius are looked at every
+  frame: the frame the placer lets a cell go its tile is handed over,
+  and the frame it places one the tile goes, so the voxels there are
+  built once from one to the other. The renderer keeps each as a far
+  tile (`render::FarTile`, `Renderer::set_far_tiles`), packed to 8
+  bytes a square (about 0.6 KB a cell with anything on it: 30 MB at the
+  default radius, 130 MB at the largest) and filed by the same groups,
+  so what looks for the tiles over a wide box (a find job, a slice a
+  frame; a coarse brick) looks at the groups, not at each tile, and a group's
+  changes wait as one region. Its voxel world builds the bricks under
+  a tile again on its workers, each column a block of stand-in voxels
+  (`voxel::BrickBuilder::add_block`: a voxel is filled when the cover
+  of the columns in it reaches its dithered threshold, so a thin wood
+  is a sparse field and a thick one solid); a level whose voxel is as
+  wide as a tile (64 m and up) takes each tile as one block. The far
+  field shows them: the frame's `far_field_distance` is held to the
+  placer's radius less half a cell's diagonal while tiles are held, so
+  no ring of bare ground lies between the last trees drawn and the
+  first tile (small things within that ring are then voxels too; a
+  cell left out nearer than that is in the voxel world's light only).
+  With the voxel world or its far field off nothing is made or held.
+  Nothing of a far cell is an instance: nothing to cull, to stream in
+  or out, to plan shadows for or to keep in the scatter's budget.
+  Behind a loading screen thousands of groups are looked at a frame
+  and 64 made at once. Left open: a cell changes from tile to trees in
+  one step as the camera nears (no fade); what reaches past a cell's
+  edge is clipped from its canopy; a far cell's slopes are the coarse
+  ground's, so a layer's limits can cut a little differently there
+  than near; a voxel takes a block that reaches into it whole, so a
+  far wood stands a voxel high at least; in a world that is not
+  streamed each group's ground is copied on the main thread (about a
+  megabyte, one a frame); past 8 km (16 km at most) there are no
+  tiles; not seen on a GPU here (the null device and the tests only).
+  Not yet: masks from
   entities (no trees in houses), layers avoiding each other, painted
   density, and destruction removing placements.
 - **Weather and sky (N3 part 7).** `world::Weather` (`weather.h`) is
