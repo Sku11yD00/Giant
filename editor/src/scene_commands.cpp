@@ -994,6 +994,7 @@ Json render_settings_json(const EditorState& state) {
                 {"soft_reach", s.shadow_soft_reach},
                 {"diag_cull_overflow", s.diag_cull_overflow}, {"diag_cull_most", s.diag_cull_most}, {"diag_cull_levels", s.diag_cull_levels}, {"diag_cull_overflow_frames", s.diag_cull_overflow_frames},
                 {"diag_lost", s.diag_lost}, {"diag_lost_level", s.diag_lost_level}, {"diag_gained", s.diag_gained}, {"diag_lost_max", s.diag_lost_max}, {"diag_lost_frames", s.diag_lost_frames}, {"diag_compared_frames", s.diag_compared_frames},
+                {"diag_worst_slot", s.diag_worst_slot}, {"diag_worst_physical", s.diag_worst_physical}, {"diag_worst_px", s.diag_worst_px}, {"diag_worst_py", s.diag_worst_py}, {"diag_worst_wx", s.diag_worst_wx}, {"diag_worst_wy", s.diag_worst_wy}, {"diag_worst_same", s.diag_worst_same}, {"diag_worst_entry", s.diag_worst_entry}, {"diag_worst_visible", s.diag_worst_visible},
                 {"previous", s.shadow_previous}, {"current_weight", s.shadow_current_weight}}},
               {"gi",
                {{"on", s.gi}, {"lit", s.gi_lit}, {"cleared", s.gi_cleared}, {"waiting", s.gi_waiting},

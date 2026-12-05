@@ -1273,6 +1273,7 @@ struct RenderStats {
     u32 diag_cull_levels = 0;   // DIAGNOSTIC ONLY: levels culled in that frame (bits)
     u32 diag_cull_overflow_frames = 0; // DIAGNOSTIC ONLY: frames read back with an overflow, total
     u32 diag_lost = 0, diag_lost_level = 0, diag_gained = 0, diag_lost_max = 0, diag_lost_frames = 0, diag_compared_frames = 0; // DIAGNOSTIC ONLY
+    u32 diag_worst_slot = 0, diag_worst_physical = 0, diag_worst_same = 0, diag_worst_entry = 0, diag_worst_visible = 0; i32 diag_worst_px = 0, diag_worst_py = 0, diag_worst_wx = 0, diag_worst_wy = 0; // DIAGNOSTIC ONLY
     u32 shadow_draws = 0;     // raster passes for them (one per level with pages to draw, two with cut-out materials)
     // Global illumination (this frame, on the CPU).
     bool gi = false;      // on this frame
@@ -2154,6 +2155,9 @@ private:
     u64 m_diag_pages_taken[3] = {~u64{0}, ~u64{0}, ~u64{0}};
     u32 m_diag_pages_level[3][8] = {};
     u32 m_diag_pages_n[3] = {0, 0, 0};
+    struct DiagPage { u32 slot = 0, physical = 0, same = 0, entry = 0, visible = 0; i32 px = 0, py = 0, wx = 0, wy = 0; };
+    DiagPage m_diag_page_info[3][8];
+    DiagPage m_diag_worst;
     u32 m_diag_lost = 0, m_diag_lost_level = 0, m_diag_gained = 0, m_diag_lost_max = 0, m_diag_lost_frames = 0, m_diag_compared_frames = 0;
     bool m_shadows_on = false; // this frame
     bool m_shadows_were_on = false;

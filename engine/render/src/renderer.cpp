@@ -3332,6 +3332,15 @@ void Renderer::draw_shadows(rhi::CommandList& cmd, FrameData& data, const FrameI
         for (const ShadowPages::Draw* d : picked) {
             cmd.copy_buffer(m_diag_pages[dslot], u64{dn} * 2 * k_diag_page_bytes, m_shadow_atlas, u64{d->physical} * k_diag_page_bytes, k_diag_page_bytes);
             m_diag_pages_level[dslot][dn] = d->level;
+            {
+                u32 same = 0;
+                for (const ShadowPages::Draw& e : draws) same += e.level == d->level ? 1u : 0u;
+                DiagPage& dp = m_diag_page_info[dslot][dn];
+                dp.slot = d->slot; dp.physical = d->physical; dp.px = d->page_x; dp.py = d->page_y;
+                dp.wx = m_shadows->window_x(d->level); dp.wy = m_shadows->window_y(d->level); dp.same = same;
+                const u32 entry = d->level * ShadowPages::k_slots + d->slot < m_shadow_table.size() ? m_shadow_table[d->level * ShadowPages::k_slots + d->slot] : 0xFFFFFFFFu;
+                dp.entry = entry;
+            }
             ++dn;
         }
     }
@@ -3407,7 +3416,18 @@ void Renderer::draw_shadows(rhi::CommandList& cmd, FrameData& data, const FrameI
                     lost += old_px[t] != 0u && new_px[t] == 0u ? 1u : 0u;
                     gained += old_px[t] == 0u && new_px[t] != 0u ? 1u : 0u;
                 }
-                if (lost > frame_lost) { frame_lost = lost; frame_level = m_diag_pages_level[i][k]; }
+                if (lost > frame_lost) {
+                    frame_lost = lost; frame_level = m_diag_pages_level[i][k];
+                    m_diag_worst = m_diag_page_info[i][k];
+                    m_diag_worst.visible = ~0u;
+                    if (m_diag_cull_frame[i] == tag && (m_diag_cull_mask[i] & (1u << frame_level)) != 0u) {
+                        if (const u8* cb = m_device.mapped(m_shadow_cull.readback[i])) {
+                            u32 w2[2];
+                            std::memcpy(w2, cb + u64{frame_level} * 8, 8);
+                            m_diag_worst.visible = w2[0];
+                        }
+                    }
+                }
                 frame_gained = std::max(frame_gained, gained);
             }
             m_diag_lost = frame_lost;
@@ -6359,6 +6379,15 @@ void Renderer::copy_streaming_stats() {
     m_stats.diag_cull_levels = m_diag_cull_levels;
     m_stats.diag_cull_overflow_frames = m_diag_cull_overflow_frames;
     m_stats.diag_lost = m_diag_lost;
+    m_stats.diag_worst_slot = m_diag_worst.slot;
+    m_stats.diag_worst_physical = m_diag_worst.physical;
+    m_stats.diag_worst_px = m_diag_worst.px;
+    m_stats.diag_worst_py = m_diag_worst.py;
+    m_stats.diag_worst_wx = m_diag_worst.wx;
+    m_stats.diag_worst_wy = m_diag_worst.wy;
+    m_stats.diag_worst_same = m_diag_worst.same;
+    m_stats.diag_worst_entry = m_diag_worst.entry;
+    m_stats.diag_worst_visible = m_diag_worst.visible;
     m_stats.diag_lost_level = m_diag_lost_level;
     m_stats.diag_gained = m_diag_gained;
     m_stats.diag_lost_max = m_diag_lost_max;
