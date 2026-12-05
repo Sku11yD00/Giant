@@ -4053,6 +4053,7 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     const u32 dfs = frame.settings.diag_frame_start;
     m_device.diag_set_serial(dfs == 5u); // DIAGNOSTIC 5: no frame recorded while the GPU runs another
     m_device.diag_set_queue_wait(dfs == 11u); // DIAGNOSTIC 11: the GPU waits for the previous frame (the CPU does not)
+    m_device.diag_set_submit_wait(dfs == 16u); // DIAGNOSTIC 16: the CPU waits for the previous frame in end_frame, before submitting
     if (dfs == 6u) m_device.diag_wait_previous(); // DIAGNOSTIC 6: wait at render() start
     if (m_shadows != nullptr && m_shadow_atlas.valid() && dfs == 2u) {
         cmd.barrier(m_shadow_atlas, rhi::ResourceState::copy_dest);
@@ -4967,6 +4968,7 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
         draw_local_shadows(cmd, data, frame, k);
     }
     mark(CpuSection::shadows);
+    if (frame.settings.diag_frame_start == 12u) m_device.diag_wait_previous(); // DIAGNOSTIC 12: after lamp shadows
     if (data.occlusion && !m_valid.empty()) {
         m_hzb_valid = true;
         m_hzb_camera = frame.view.position;
@@ -5504,6 +5506,7 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
         cmd.end_timing();
         m_stats.air_light = true;
     }
+    if (frame.settings.diag_frame_start == 13u) m_device.diag_wait_previous(); // DIAGNOSTIC 13: before shading
     cmd.begin_timing("shading"); // (after the mirror's own)
     cmd.begin_render_pass(pass);
     cmd.set_pipeline(screen_reflections ? (spread ? m_resolve_spread : m_resolve)
@@ -5600,6 +5603,7 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     if (frame.settings.debug_view == DebugView::lit && frame.settings.particles) {
         exposed = draw_particles(cmd, data, frame, exposed);
     }
+    if (frame.settings.diag_frame_start == 14u) m_device.diag_wait_previous(); // DIAGNOSTIC 14: before post
     post(cmd, data, frame, exposed, shaded, lit_view);
     m_stats.reflections = voxel_reflections;
     m_stats.screen_reflections = screen_reflections;
@@ -5623,6 +5627,7 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
         shrink(cmd, shown, bg);
     }
     finish_stats(data);
+    if (frame.settings.diag_frame_start == 15u) m_device.diag_wait_previous(); // DIAGNOSTIC 15: end of render()
     mark(CpuSection::shading);
 }
 

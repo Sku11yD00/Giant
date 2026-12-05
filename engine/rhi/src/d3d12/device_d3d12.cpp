@@ -506,6 +506,8 @@ public:
     bool m_diag_serial = false; // DIAGNOSTIC ONLY
     void diag_set_queue_wait(bool on) override { m_diag_queue_wait = on; } // DIAGNOSTIC ONLY
     bool m_diag_queue_wait = false; // DIAGNOSTIC ONLY
+    void diag_set_submit_wait(bool on) override { m_diag_submit_wait = on; } // DIAGNOSTIC ONLY
+    bool m_diag_submit_wait = false; // DIAGNOSTIC ONLY
     bool device_lost() const override { return m_lost; }
     u32 validation_errors() const override;
     bool validation_enabled() const override { return m_info_queue != nullptr; }
@@ -2459,6 +2461,9 @@ void D3D12Device::end_frame() {
         }
     }
     m_recording = false;
+    if (m_diag_submit_wait) {
+        wait_for(m_frame_slots[(m_frame_index + 1) % k_frames].fence); // DIAGNOSTIC 16: on the CPU, before submitting
+    }
     if (m_diag_queue_wait) {
         // DIAGNOSTIC ONLY: the GPU starts this frame's lists only once the frame before it is done (no CPU wait).
         const u64 previous = m_frame_slots[(m_frame_index + 1) % k_frames].fence;
