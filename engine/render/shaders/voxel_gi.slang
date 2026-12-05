@@ -166,78 +166,65 @@ bool voxel_at(VoxelWorld w, ByteAddressBuffer levels, ByteAddressBuffer pool, By
     return false;
 }
 
-// What a cone's sample at camera-relative `p` meets on the finest level from
-// `min_level` up that holds it: the 2 x 2 x 2 voxels around the point,
-// weighted by distance, so the answer changes smoothly as the point moves
-// (the nearest voxel alone made every voxel whose sample fell in the same
-// coarse voxel take the same light, and the next one over another: squares
-// of light on the ground). rgb: what the filled ones send back along `dir`,
-// a: how much of the sample they fill (both times their weights). `ground`
-// leaves out the cone's own surface (trace_cone). A level holds the point
-// when all eight are inside its window and the point's own brick is built
-// (bricks around it not built yet count as empty). False past the coarsest
-// window; `size` is the voxel size of the level used.
-bool voxels_around(VoxelWorld w, RWByteAddressBuffer light, Frame f, ByteAddressBuffer levels, ByteAddressBuffer pool,
-                   ByteAddressBuffer table, float3 p, float3 dir, float4 ground, uint min_level, out float size,
-                   out float4 met) {
-    met = float4(0.0, 0.0, 0.0, 0.0);
-    size = 0.0;
+// What a cone's sample at camera-relative `p` meets on `level`: the
+// 2 x 2 x 2 voxels around the point, weighted by distance, so the answer
+// changes smoothly as the point moves (the nearest voxel alone made every
+// voxel whose sample fell in the same coarse voxel take the same light, and
+// the next one over another: squares of light on the ground). rgb: what the
+// filled ones send back along `dir`, a: how much of the sample they fill
+// (both times their weights). `ground` leaves out the cone's own surface
+// (trace_cone). Bricks not built yet count as empty. `nearest` is the
+// nearest voxel's answer and `brick` its brick's pool index: returned as it
+// is within half a voxel of the window's edge, where the eight are not all
+// inside.
+float4 voxels_around(VoxelWorld w, RWByteAddressBuffer light, Frame f, ByteAddressBuffer levels, ByteAddressBuffer pool,
+                     ByteAddressBuffer table, float3 p, float3 dir, float4 ground, uint level, float4 nearest,
+                     uint brick) {
+    const Level l = load_level(levels, w.levels_offset, level);
     const int n = int(w.bricks_per_axis);
     const uint slots = uint(n * n * n);
-    const uint count = min(w.level_count, k_max_levels);
     const int edge = n * 8;
-    for (uint i = min_level; i < count; ++i) {
-        const Level l = load_level(levels, w.levels_offset, i);
-        size = l.brick_size / 8.0;
-        const float3 g = (p - l.origin) / size;
-        const int3 base = int3(floor(g - 0.5));
-        if (any(base < int3(0, 0, 0)) || any(base + 1 >= int3(edge, edge, edge))) {
-            continue;
+    const float size = l.brick_size / 8.0;
+    const float3 g = (p - l.origin) / size - 0.5;
+    const int3 base = int3(floor(g));
+    const float3 within = g - float3(base);
+    float4 met = nearest;
+    if (all(base >= int3(0, 0, 0)) && all(base + 1 < int3(edge, edge, edge))) {
+        met = float4(0.0, 0.0, 0.0, 0.0);
+        // All eight in one empty brick (most samples: open air): nothing.
+        const bool open = g_cone_debug != 3u && brick == k_no_brick && all((base >> 3) == ((base + 1) >> 3));
+        if (!open) {
+            for (uint c = 0; c < 8; ++c) {
+                const int3 o = int3(int(c & 1u), int((c >> 1) & 1u), int(c >> 2));
+                const float3 t3 = lerp(1.0 - within, within, float3(o));
+                const float wt = t3.x * t3.y * t3.z;
+                const int3 v = base + o;
+                const uint index = table.Load((level * slots + slot_of(l.brick + (v >> 3), n)) * 4);
+                bool take = wt > 0.0 && index < k_unbuilt;
+                const int3 local = v & 7;
+                const uint at = uint(local.x + 8 * (local.y + 8 * local.z));
+                if (take) {
+                    const uint word = pool.Load(index * k_brick_bytes + (at >> 5) * 4);
+                    take = ((word >> (at & 31u)) & 1u) != 0u;
+                }
+                if (take) {
+                    const float3 centre = l.origin + (float3(v) + 0.5) * size;
+                    take = dot(ground.xyz, centre) - ground.w >= 0.5 * size;
+                }
+                if (take) {
+                    if (g_cone_debug == 9u) {
+                        met += wt * float4(0.5, 0.5, 0.5, 1.0);
+                    } else {
+                        const uint packed = pool.Load(index * k_brick_bytes + 64 + at * 4);
+                        const uint lw = light.Load((index * k_brick_voxels + at) * 4);
+                        const float3 lamp = voxel_lamp(w, index * k_brick_voxels + at);
+                        met += wt * float4(voxel_seen(f, packed, lw, lamp, dir), 1.0);
+                    }
+                }
+            }
         }
-        const int3 own = int3(floor(g)) >> 3;
-        int3 held = own;
-        uint index = table.Load((i * slots + slot_of(l.brick + own, n)) * 4);
-        if (index == k_unbuilt) {
-            continue;
-        }
-        if (g_cone_debug != 3u && index == k_no_brick && all((base >> 3) == own) && all(((base + 1) >> 3) == own)) {
-            return true; // all eight in one empty brick (most samples: open air)
-        }
-        const float3 within = g - 0.5 - float3(base);
-        for (uint c = 0; c < 8; ++c) {
-            const int3 o = int3(int(c & 1u), int((c >> 1) & 1u), int(c >> 2));
-            const float3 t3 = lerp(1.0 - within, within, float3(o));
-            const float wt = t3.x * t3.y * t3.z;
-            if (wt <= 0.0) {
-                continue;
-            }
-            const int3 v = base + o;
-            const int3 b = v >> 3;
-            if (any(b != held)) {
-                held = b;
-                index = table.Load((i * slots + slot_of(l.brick + b, n)) * 4);
-            }
-            if (index >= k_unbuilt) {
-                continue;
-            }
-            const int3 local = v & 7;
-            const uint at = uint(local.x + 8 * (local.y + 8 * local.z));
-            const uint word = pool.Load(index * k_brick_bytes + (at >> 5) * 4);
-            if (((word >> (at & 31u)) & 1u) == 0u) {
-                continue;
-            }
-            const float3 centre = l.origin + (float3(v) + 0.5) * size;
-            if (dot(ground.xyz, centre) - ground.w < 0.5 * size) {
-                continue;
-            }
-            const uint packed = pool.Load(index * k_brick_bytes + 64 + at * 4);
-            const uint lw = light.Load((index * k_brick_voxels + at) * 4);
-            const float3 lamp = voxel_lamp(w, index * k_brick_voxels + at);
-            met += wt * float4(voxel_seen(f, packed, lw, lamp, dir), 1.0);
-        }
-        return true;
     }
-    return false;
+    return met;
 }
 
 // Cones: tan of the half angle, and how opaque a filled voxel is (a
@@ -248,7 +235,7 @@ static const float k_cone_alpha = 0.85;
 static const uint k_cone_steps = 24;
 // RenderSettings::gi_smooth_cones (set by the pass that lights voxels).
 static bool g_smooth_cones = true;
-static uint g_cone_debug = 1u; // TEMPORARY: 2: what is met left out; 3: no early return; 4: only its size used
+static uint g_cone_debug = 1u; // TEMPORARY: 3: no early out; 8: the eight looked up, not used; 9: grey for what they send
 
 // The light arriving along a cone from `origin` (camera-relative) along
 // `dir` (unit), from `t` on, sampling levels `min_level` and up with
@@ -270,59 +257,41 @@ float3 trace_cone(VoxelWorld w, RWByteAddressBuffer light, Frame f, float3 origi
         const float width = 2.0 * t * k_cone_tan;
         const float wanted = floor(log2(max(width * 0.5 / voxel0, 1.0)));
         const uint level = min(max(uint(wanted), min_level), count - 1u);
+        uint used;
+        bool filled;
+        uint index;
+        uint voxel;
+        float3 centre;
         if (sea_crossed(f, origin, dir, t)) {
             return color + (1.0 - a) * sea_seen(f, dir); // (the sea: all the rest)
         }
-        float size;
-        bool soft = g_smooth_cones && level > min_level;
-        uint used = level;
-        bool filled = false;
-        uint index = k_no_brick;
-        uint voxel = 0u;
-        float3 centre = origin;
-        if (!soft) {
-            if (!voxel_at(w, levels, pool, table, origin + dir * t, level, used, filled, index, voxel, centre)) {
-                break; // past the coarsest window
-            }
-            soft = g_smooth_cones && used > min_level; // (its own level not built there yet)
+        if (!voxel_at(w, levels, pool, table, origin + dir * t, level, used, filled, index, voxel, centre)) {
+            break; // past the coarsest window
         }
-        if (soft) {
+        const float size = load_level(levels, w.levels_offset, used).brick_size / 8.0;
+        if (filled) {
+            filled = dot(ground.xyz, centre) - ground.w >= 0.5 * size;
+        }
+        float4 met = float4(0.0, 0.0, 0.0, 0.0);
+        if (filled) {
+            const uint packed = pool.Load(index * k_brick_bytes + 64 + voxel * 4);
+            const uint lw = light.Load((index * k_brick_voxels + voxel) * 4);
+            const float3 lamp = voxel_lamp(w, index * k_brick_voxels + voxel);
+            met = float4(voxel_seen(f, packed, lw, lamp, dir), 1.0);
+        }
+        if (g_smooth_cones && used > min_level) {
             // Coarser than the voxel being lit: its neighbours' samples fall
             // in the same coarse voxels, so the nearest one alone would step.
-            float4 met;
-            if (!voxels_around(w, light, f, levels, pool, table, origin + dir * t, dir, ground, used, size, met)) {
-                break; // past the coarsest window
-            }
-            if (g_cone_debug == 2u) {
-                met = float4(0.0, 0.0, 0.0, 0.0);
-            }
-            if (g_cone_debug == 4u) {
-                met = float4(0.0, 0.0, 0.0, 0.0);
-                if (voxel_at(w, levels, pool, table, origin + dir * t, level, used, filled, index, voxel, centre) && filled &&
-                    dot(ground.xyz, centre) - ground.w >= 0.5 * size) {
-                    met = float4(voxel_seen(f, pool.Load(index * k_brick_bytes + 64 + voxel * 4),
-                                            light.Load((index * k_brick_voxels + voxel) * 4),
-                                            voxel_lamp(w, index * k_brick_voxels + voxel), dir),
-                                 1.0);
-                }
-            }
-            color += (1.0 - a) * k_cone_alpha * met.rgb;
-            a += (1.0 - a) * k_cone_alpha * met.a;
-        } else {
-            // Its own level: each voxel's samples sit in the grid as its
-            // neighbours' do, a voxel over.
-            size = load_level(levels, w.levels_offset, used).brick_size / 8.0;
-            if (filled) {
-                filled = dot(ground.xyz, centre) - ground.w >= 0.5 * size;
-            }
-            if (filled) {
-                const uint packed = pool.Load(index * k_brick_bytes + 64 + voxel * 4);
-                const uint lw = light.Load((index * k_brick_voxels + voxel) * 4);
-                const float3 lamp = voxel_lamp(w, index * k_brick_voxels + voxel);
-                color += (1.0 - a) * k_cone_alpha * voxel_seen(f, packed, lw, lamp, dir);
-                a += (1.0 - a) * k_cone_alpha;
+            // (On its own level each voxel's samples sit in the grid as its
+            // neighbours' do, a voxel over.)
+            const float4 around =
+                voxels_around(w, light, f, levels, pool, table, origin + dir * t, dir, ground, used, met, index);
+            if (g_cone_debug != 8u) {
+                met = around;
             }
         }
+        color += (1.0 - a) * k_cone_alpha * met.rgb;
+        a += (1.0 - a) * k_cone_alpha * met.a;
         t += max(width * 0.5, size * 0.5);
     }
     return color + (1.0 - a) * sky_radiance(f, dir);
