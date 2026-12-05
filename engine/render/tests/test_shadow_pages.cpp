@@ -1345,3 +1345,76 @@ GIANT_TEST("shadow pages: with cover and no requests back for a while, a sun ste
         GIANT_CHECK(has(s.previous_entry_at(0, p), ShadowPages::k_drawn_bit));
     }
 }
+
+#ifndef POOL
+#define POOL 2048
+#endif
+// DIAGNOSTIC ONLY: fuzz the pool for a physical page held twice.
+#include <random>
+#include <algorithm>
+GIANT_TEST("shadow pages: DIAG fuzz no physical page is held twice") {
+    ShadowDesc d;
+    d.pool_pages = POOL;
+    d.cover = true;
+    ShadowPages s(d);
+    std::mt19937 rng(1234);
+    std::uniform_real_distribution<double> u(-1.0, 1.0);
+    DVec3 cam{0.0, 2.0, 0.0};
+    double yaw = 0.0;
+    float sun_angle = 0.8f;
+    std::vector<std::vector<u32>> pending;
+    std::vector<ShadowPages::Windows> pending_w;
+    std::vector<u32> table(2 * size_t{s.levels()} * ShadowPages::k_slots);
+    int bad_frames = 0, prev_frames = 0, missing = 0;
+    for (int frame = 0; frame < 20000; ++frame) {
+        yaw += u(rng) * 0.05;
+        const double speed = (frame / 600) % 3 == 0 ? 0.0 : 0.025 * (1.0 + (frame / 1800) % 4);
+        cam.x += std::cos(yaw) * speed;
+        cam.z += std::sin(yaw) * speed;
+        if (frame % 97 == 0) sun_angle += 0.0025f + 0.003f * float(u(rng) + 1.0);
+        const Vec3 sun{std::cos(sun_angle) * 0.6f, std::sin(sun_angle), 0.4f};
+        s.begin_frame(cam, sun);
+        if (pending.size() >= 3) {
+            s.request(pending.front(), &pending_w.front());
+            pending.erase(pending.begin());
+            pending_w.erase(pending_w.begin());
+        }
+        for (int k = 0; k < 6; ++k) {
+            const DVec3 c{cam.x + u(rng) * 30.0, 0.0, cam.z + u(rng) * 30.0};
+            s.invalidate(c - DVec3{0.5, 0.0, 0.5}, c + DVec3{0.5, 2.0, 0.5});
+        }
+        for (int k = 0; k < 4; ++k) {
+            const DVec3 c{cam.x + u(rng) * 40.0, 0.0, cam.z + u(rng) * 40.0};
+            s.sway(c - DVec3{3.0, 0.0, 3.0}, c + DVec3{3.0, 8.0, 3.0}, 0.3f);
+        }
+        (void)s.plan(64, 32);
+        s.write_table(table);
+        // This frame's shading asks: points in view at distances, each on the level fitting its distance, plus coarser.
+        Requests r(s);
+        for (int k = 0; k < 700; ++k) {
+            const double dist = std::exp(std::uniform_real_distribution<double>(0.0, 7.0)(rng));
+            const double a = yaw + u(rng) * 0.9;
+            const DVec3 p{cam.x + std::cos(a) * dist, 0.0, cam.z + std::sin(a) * dist};
+            u32 level = u32(std::clamp(std::log2(std::max(dist, 1.0) / 2.0), 0.0, 11.0));
+            r.ask(s, level, p);
+            if (level + 3 < s.levels()) r.ask(s, level + 3, p);
+            if (level + 5 < s.levels()) r.ask(s, level + 5, p);
+        }
+        pending.push_back(r.bits);
+        pending_w.push_back(s.windows());
+        std::vector<int> seen(d.pool_pages, 0);
+        for (const u32 e : table) {
+            if (e != ShadowPages::k_no_page) ++seen[e & ShadowPages::k_page_mask];
+        }
+        prev_frames += s.has_previous() ? 1 : 0;
+        missing += int(s.stats().missing);
+        int dup = 0;
+        for (const int n : seen) dup += n > 1 ? 1 : 0;
+        if (dup > 0) {
+            if (bad_frames < 5) std::printf("frame %d: %d physical pages held twice (prev %d)\n", frame, dup, int(s.has_previous()));
+            ++bad_frames;
+        }
+    }
+    std::printf("bad frames %d prev_frames %d missing %d resident %u\n", bad_frames, prev_frames, missing, s.stats().resident);
+    GIANT_CHECK(bad_frames == 0);
+}

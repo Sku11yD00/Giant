@@ -600,11 +600,12 @@ std::vector<ShadowPages::Draw> ShadowPages::plan(u32 budget, u32 sway_budget) {
     for (size_t k = 0; k < count; ++k) {
         const u32 i = m_waiting[k];
         Page& p = m_pages[i];
+        const bool again = p.drawn;
         p.dirty = false;
         p.drawn = true;
         p.draw = true;
         p.drawn_at = m_frame;
-        out.push_back({i / k_slots, i % k_slots, p.physical, p.x, p.y});
+        out.push_back({i / k_slots, i % k_slots, p.physical, p.x, p.y, again});
     }
     m_stats.drawn = u32(count);
     m_stats.waiting = u32(m_waiting.size() - count);
@@ -666,7 +667,7 @@ std::vector<ShadowPages::Draw> ShadowPages::plan(u32 budget, u32 sway_budget) {
             p.dirty = false;
             p.draw = true;
             p.drawn_at = m_frame;
-            out.push_back({i / k_slots, i % k_slots, p.physical, p.x, p.y});
+            out.push_back({i / k_slots, i % k_slots, p.physical, p.x, p.y, true});
         }
         m_stats.swayed = u32(more);
         m_stats.drawn += u32(more);

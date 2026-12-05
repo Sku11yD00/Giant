@@ -993,6 +993,7 @@ Json render_settings_json(const EditorState& state) {
                 {"draws", s.shadow_draws}, {"giants", s.shadow_skin_tracked}, {"giant_joints_moved", s.shadow_skin_moved},
                 {"soft_reach", s.shadow_soft_reach},
                 {"diag_cull_overflow", s.diag_cull_overflow}, {"diag_cull_most", s.diag_cull_most}, {"diag_cull_levels", s.diag_cull_levels}, {"diag_cull_overflow_frames", s.diag_cull_overflow_frames},
+                {"diag_lost", s.diag_lost}, {"diag_lost_level", s.diag_lost_level}, {"diag_gained", s.diag_gained}, {"diag_lost_max", s.diag_lost_max}, {"diag_lost_frames", s.diag_lost_frames}, {"diag_compared_frames", s.diag_compared_frames},
                 {"previous", s.shadow_previous}, {"current_weight", s.shadow_current_weight}}},
               {"gi",
                {{"on", s.gi}, {"lit", s.gi_lit}, {"cleared", s.gi_cleared}, {"waiting", s.gi_waiting},

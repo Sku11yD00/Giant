@@ -3310,6 +3310,31 @@ void Renderer::draw_shadows(rhi::CommandList& cmd, FrameData& data, const FrameI
         cmd.push(push);
         cmd.dispatch(groups_of(push.count, 64));
     }
+    // DIAGNOSTIC ONLY: up to 8 redrawn pages (coarser levels first), old content copied before the clear.
+    const u32 dslot = static_cast<u32>(m_device.frames_completed() % 3);
+    u32 dn = 0;
+    if (!m_diag_pages[dslot].valid()) {
+        rhi::BufferDesc desc;
+        desc.size = u64{8} * 2 * k_diag_page_bytes;
+        desc.usage = rhi::BufferUsage::none;
+        desc.memory = rhi::Memory::readback;
+        desc.name = "DIAG redrawn pages";
+        m_diag_pages[dslot] = m_device.create_buffer(desc);
+    }
+    std::vector<const ShadowPages::Draw*> picked;
+    for (const ShadowPages::Draw& d : draws) {
+        if (d.again && d.level >= 1) picked.push_back(&d);
+    }
+    std::stable_sort(picked.begin(), picked.end(), [](const ShadowPages::Draw* a, const ShadowPages::Draw* b) { return a->level > b->level; });
+    if (picked.size() > 8) picked.resize(8);
+    if (m_diag_pages[dslot].valid() && !picked.empty()) {
+        cmd.barrier(m_shadow_atlas, rhi::ResourceState::copy_source);
+        for (const ShadowPages::Draw* d : picked) {
+            cmd.copy_buffer(m_diag_pages[dslot], u64{dn} * 2 * k_diag_page_bytes, m_shadow_atlas, u64{d->physical} * k_diag_page_bytes, k_diag_page_bytes);
+            m_diag_pages_level[dslot][dn] = d->level;
+            ++dn;
+        }
+    }
     if (!draws.empty()) {
         // Pages drawn again start empty.
         std::vector<u32> pages;
@@ -3362,6 +3387,35 @@ void Renderer::draw_shadows(rhi::CommandList& cmd, FrameData& data, const FrameI
                     m_diag_cull_taken = tag;
                 }
             }
+        }
+    }
+    // DIAGNOSTIC ONLY: compare redrawn pages' old and new content.
+    {
+        const u64 now = m_device.frames_completed();
+        for (u32 i = 0; i < 3; ++i) {
+            const u64 tag = m_diag_pages_frame[i];
+            if (tag == ~u64{0} || tag + rhi::Device::k_frames_in_flight > now || tag == m_diag_pages_taken[i]) continue;
+            m_diag_pages_taken[i] = tag;
+            const u8* bytes = m_device.mapped(m_diag_pages[i]);
+            if (bytes == nullptr) continue;
+            u32 frame_lost = 0, frame_level = 0, frame_gained = 0;
+            for (u32 k = 0; k < m_diag_pages_n[i]; ++k) {
+                const u32* old_px = reinterpret_cast<const u32*>(bytes + u64{k} * 2 * k_diag_page_bytes);
+                const u32* new_px = old_px + k_diag_page_bytes / 4;
+                u32 lost = 0, gained = 0;
+                for (u32 t = 0; t < k_diag_page_bytes / 4; ++t) {
+                    lost += old_px[t] != 0u && new_px[t] == 0u ? 1u : 0u;
+                    gained += old_px[t] == 0u && new_px[t] != 0u ? 1u : 0u;
+                }
+                if (lost > frame_lost) { frame_lost = lost; frame_level = m_diag_pages_level[i][k]; }
+                frame_gained = std::max(frame_gained, gained);
+            }
+            m_diag_lost = frame_lost;
+            m_diag_lost_level = frame_level;
+            m_diag_gained = frame_gained;
+            m_diag_lost_max = std::max(m_diag_lost_max, frame_lost);
+            if (frame_lost >= 2000u) ++m_diag_lost_frames;
+            ++m_diag_compared_frames;
         }
     }
     const u32 diag_slot = static_cast<u32>(m_device.frames_completed() % 3);
@@ -3506,6 +3560,16 @@ void Renderer::draw_shadows(rhi::CommandList& cmd, FrameData& data, const FrameI
         }
         cmd.end_render_pass();
     }
+    // DIAGNOSTIC ONLY: the same pages as drawn now.
+    if (dn > 0) {
+        cmd.barrier(m_shadow_atlas, rhi::ResourceState::copy_source);
+        for (u32 k = 0; k < dn; ++k) {
+            cmd.copy_buffer(m_diag_pages[dslot], u64{k} * 2 * k_diag_page_bytes + k_diag_page_bytes, m_shadow_atlas,
+                            u64{picked[k]->physical} * k_diag_page_bytes, k_diag_page_bytes);
+        }
+    }
+    m_diag_pages_n[dslot] = dn;
+    m_diag_pages_frame[dslot] = dn > 0 ? m_device.frames_completed() : ~u64{0};
     cmd.barrier(m_shadow_atlas, rhi::ResourceState::shader_read);
     m_diag_cull_mask[diag_slot] = diag_mask; // DIAGNOSTIC ONLY
     m_diag_cull_frame[diag_slot] = diag_mask != 0u ? m_device.frames_completed() : ~u64{0};
@@ -6294,6 +6358,12 @@ void Renderer::copy_streaming_stats() {
     m_stats.diag_cull_most = m_diag_cull_most;
     m_stats.diag_cull_levels = m_diag_cull_levels;
     m_stats.diag_cull_overflow_frames = m_diag_cull_overflow_frames;
+    m_stats.diag_lost = m_diag_lost;
+    m_stats.diag_lost_level = m_diag_lost_level;
+    m_stats.diag_gained = m_diag_gained;
+    m_stats.diag_lost_max = m_diag_lost_max;
+    m_stats.diag_lost_frames = m_diag_lost_frames;
+    m_stats.diag_compared_frames = m_diag_compared_frames;
     m_stats.shadow_skin_tracked = m_shadows_on ? m_skin_tracked : 0u;
     m_stats.shadow_skin_moved = m_shadows_on ? m_skin_moved : 0u;
     m_stats.shadow_soft_reach = m_shadows_on ? m_soft_reach : 0.0f;
