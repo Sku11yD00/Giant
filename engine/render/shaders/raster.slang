@@ -44,6 +44,7 @@ struct RasterPush {
     uint diag_frame;      // DIAGNOSTIC ONLY
     uint diag_tag_offset; // DIAGNOSTIC ONLY
     uint diag_cpu_desc;   // DIAGNOSTIC ONLY
+    uint diag_hdr_expect; // DIAGNOSTIC ONLY
 };
 ConstantBuffer<RasterPush> push : register(b0);
 
@@ -443,7 +444,7 @@ void shadow_texel(float4 position) {
             write_buffer(push.shadow_atlas).InterlockedExchange(at2 + 24u, asuint(push.shadow_page_x), ignored);
             write_buffer(push.shadow_atlas).InterlockedExchange(at2 + 28u, texel.x, ignored);
             // The frame tag written right after the table, as this pixel reads it.
-            const uint at3 = ((push.kinds >> 12) * (k_shadow_page_texels * k_shadow_page_texels) + 160u + (level1 - 1u) * 8u) * 4u;
+            const uint at3 = ((push.kinds >> 12) * (k_shadow_page_texels * k_shadow_page_texels) + 160u + (level1 - 1u) * 12u) * 4u;
             const uint2 tag = read_buffer(push.shadow_table).Load2(push.diag_tag_offset);
             write_buffer(push.shadow_atlas).InterlockedExchange(at3, tag.x, ignored);
             write_buffer(push.shadow_atlas).InterlockedExchange(at3 + 4u, tag.y, ignored);
@@ -453,6 +454,12 @@ void shadow_texel(float4 position) {
             write_buffer(push.shadow_atlas).InterlockedExchange(at3 + 20u, push.frame, ignored);
             write_buffer(push.shadow_atlas).InterlockedExchange(at3 + 24u, push.frame_offset, ignored);
             write_buffer(push.shadow_atlas).InterlockedExchange(at3 + 28u, push.instances, ignored);
+            // The header at the start of the buffer the descriptor shows (D3D12 transient chunks).
+            const uint4 hdr = read_buffer(push.shadow_table).Load4(0u);
+            write_buffer(push.shadow_atlas).InterlockedExchange(at3 + 32u, hdr.x, ignored);
+            write_buffer(push.shadow_atlas).InterlockedExchange(at3 + 36u, hdr.y, ignored);
+            write_buffer(push.shadow_atlas).InterlockedExchange(at3 + 40u, hdr.z, ignored);
+            write_buffer(push.shadow_atlas).InterlockedExchange(at3 + 44u, push.diag_hdr_expect, ignored);
         }
     }
     if (entry == k_shadow_no_page || (entry & k_shadow_draw_bit) == 0u) {

@@ -2317,6 +2317,13 @@ CommandList* D3D12Device::begin_frame(SwapChain* swap_chain) {
     collect_timings(); // this slot's, if no newer frame finished
     for (TransientChunk& chunk : frame.chunks) {
         chunk.used = 0;
+        // DIAGNOSTIC ONLY: a header in each chunk's first 256 bytes: magic, frame, its descriptor, slot.
+        if (DxBuffer* b = buffer(chunk.buffer); b != nullptr && b->mapped != nullptr) {
+            const u32 header[4] = {0xD1A9D1A9u, static_cast<u32>(m_frame_index), b->read,
+                                   static_cast<u32>(m_frame_index % k_frames)};
+            std::memcpy(b->mapped, header, sizeof(header));
+            chunk.used = 256;
+        }
     }
     for (StagingChunk& chunk : frame.staging) {
         chunk.used = 0;
@@ -2864,6 +2871,9 @@ TransientMemory D3D12CommandList::allocate(u32 bytes) {
     const u32 aligned = (bytes + (k_transient_alignment - 1)) & ~(k_transient_alignment - 1);
     TransientChunk* chunk = nullptr;
     for (TransientChunk& c : m_frame->chunks) {
+        if (c.used == 256u && u64{c.used} + aligned > c.size && aligned <= c.size) {
+            c.used = 0; // DIAGNOSTIC ONLY: the header gives way to an allocation as large as the chunk
+        }
         if (u64{c.used} + aligned <= c.size) {
             chunk = &c;
             break;
@@ -2877,6 +2887,12 @@ TransientMemory D3D12CommandList::allocate(u32 bytes) {
         }
         m_frame->chunks.push_back({buffer, size, 0});
         chunk = &m_frame->chunks.back();
+        // DIAGNOSTIC ONLY: the header (begin_frame writes it from the next frame on).
+        if (DxBuffer* nb = m_device.buffer(buffer); nb != nullptr && nb->mapped != nullptr && size >= aligned + 256u) {
+            const u32 header[4] = {0xD1A9D1A9u, 0xFFFFFFFFu, nb->read, 0xFFFFFFFFu};
+            std::memcpy(nb->mapped, header, sizeof(header));
+            chunk->used = 256;
+        }
     }
     DxBuffer* b = m_device.buffer(chunk->buffer);
     TransientMemory memory;

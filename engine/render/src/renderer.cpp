@@ -3443,7 +3443,7 @@ void Renderer::draw_shadows(rhi::CommandList& cmd, FrameData& data, const FrameI
     }
     // DIAGNOSTIC ONLY: zero the raster counters (after the pool's last page).
     {
-        static const u32 zeros[256] = {};
+        static const u32 zeros[320] = {};
         const rhi::TransientMemory z = cmd.upload({reinterpret_cast<const u8*>(zeros), sizeof(zeros)});
         if (z.data != nullptr) {
             cmd.barrier(m_shadow_atlas, rhi::ResourceState::copy_dest);
@@ -3535,12 +3535,14 @@ void Renderer::draw_shadows(rhi::CommandList& cmd, FrameData& data, const FrameI
                 m_diag_cpu_desc = m_diag_cpu_table_desc[i];
                 const usize at = usize{l} * ShadowPages::k_slots + (q[1] < ShadowPages::k_slots ? q[1] : 0u);
                 m_diag_cpu_entry = at < m_diag_cpu_table_copy[i].size() ? m_diag_cpu_table_copy[i][at] : 0xEEEEEEEEu;
-                u32 t[96];
+                u32 t[144];
                 std::memcpy(t, bytes + u64{8} * 2 * k_diag_page_bytes + 160 * 4, sizeof(t));
-                m_diag_tag_read = t[l * 8 + 0]; m_diag_tag_magic = t[l * 8 + 1];
-                m_diag_tag_expect = t[l * 8 + 2]; m_diag_tag_desc = t[l * 8 + 3];
-                m_diag_push_cpu_desc = t[l * 8 + 4]; m_diag_push_frame = t[l * 8 + 5];
-                m_diag_push_frame_off = t[l * 8 + 6]; m_diag_push_instances = t[l * 8 + 7];
+                m_diag_tag_read = t[l * 12 + 0]; m_diag_tag_magic = t[l * 12 + 1];
+                m_diag_tag_expect = t[l * 12 + 2]; m_diag_tag_desc = t[l * 12 + 3];
+                m_diag_push_cpu_desc = t[l * 12 + 4]; m_diag_push_frame = t[l * 12 + 5];
+                m_diag_push_frame_off = t[l * 12 + 6]; m_diag_push_instances = t[l * 12 + 7];
+                m_diag_hdr_magic = t[l * 12 + 8]; m_diag_hdr_frame = t[l * 12 + 9];
+                m_diag_hdr_desc = t[l * 12 + 10]; m_diag_hdr_expect = t[l * 12 + 11];
             }
             m_diag_lost = frame_lost;
             m_diag_lost_level = frame_level;
@@ -3673,6 +3675,10 @@ void Renderer::draw_shadows(rhi::CommandList& cmd, FrameData& data, const FrameI
         r.diag_frame = m_diag_frame_counter;  // DIAGNOSTIC ONLY
         r.diag_tag_offset = m_diag_tag_offset; // DIAGNOSTIC ONLY
         r.diag_cpu_desc = data.shadow_table.descriptor; // DIAGNOSTIC ONLY
+        r.diag_hdr_expect = 0xEEEEEEEEu;                   // DIAGNOSTIC ONLY: the chunk header's frame
+        if (data.shadow_table.data != nullptr && data.shadow_table.offset >= 256u) {
+            std::memcpy(&r.diag_hdr_expect, data.shadow_table.data - data.shadow_table.offset + 4, 4);
+        }
         r.shadow_page_x = wx;
         r.shadow_page_y = wy;
         r.materials = data.materials.descriptor;
@@ -3710,7 +3716,7 @@ void Renderer::draw_shadows(rhi::CommandList& cmd, FrameData& data, const FrameI
     if (m_diag_pages[dslot].valid()) {
         cmd.barrier(m_shadow_atlas, rhi::ResourceState::copy_source);
         cmd.copy_buffer(m_diag_pages[dslot], u64{8} * 2 * k_diag_page_bytes, m_shadow_atlas,
-                        u64{m_shadows->desc().pool_pages} * k_diag_page_bytes, 1024);
+                        u64{m_shadows->desc().pool_pages} * k_diag_page_bytes, 1280);
     }
     m_diag_pages_n[dslot] = dn;
     m_diag_pages_frame[dslot] = m_diag_pages[dslot].valid() ? m_device.frames_completed() : ~u64{0};
@@ -6527,6 +6533,8 @@ void Renderer::copy_streaming_stats() {
     m_stats.diag_tag_expect = m_diag_tag_expect; m_stats.diag_tag_desc = m_diag_tag_desc;
     m_stats.diag_push_cpu_desc = m_diag_push_cpu_desc; m_stats.diag_push_frame = m_diag_push_frame;
     m_stats.diag_push_frame_off = m_diag_push_frame_off; m_stats.diag_push_instances = m_diag_push_instances;
+    m_stats.diag_hdr_magic = m_diag_hdr_magic; m_stats.diag_hdr_frame = m_diag_hdr_frame;
+    m_stats.diag_hdr_desc = m_diag_hdr_desc; m_stats.diag_hdr_expect = m_diag_hdr_expect;
     m_stats.diag_stomp_checked = m_diag_stomp_checked; m_stats.diag_stomped = m_diag_stomped;
     m_stats.diag_stomp_words = m_diag_stomp_words; m_stats.diag_stomp_first = m_diag_stomp_first;
     m_stats.diag_stomp_was = m_diag_stomp_was; m_stats.diag_stomp_now = m_diag_stomp_now; m_stats.diag_stomp_desc = m_diag_stomp_desc;
