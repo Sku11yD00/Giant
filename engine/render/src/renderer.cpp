@@ -4055,15 +4055,21 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
         // lit then, and the bricks that fit this frame's time.
         for (const rhi::GpuTiming& t : m_device.gpu_timings()) {
             if (t.name == "gi") {
-                if (t.ms != m_gi_timed) {
+                // (Not before two frames were lit: the first timing would be paired with half its bricks.)
+                if (t.ms != m_gi_timed && m_gi_lit_before[1] > 0) {
                     m_gi_timed = t.ms;
                     m_gi_budget->measured(t.ms, (m_gi_lit_before[0] + m_gi_lit_before[1]) / 2u);
                 }
                 break;
             }
         }
-        m_gi_allowed = m_gi_budget->bricks(std::clamp<u32>(settings.gi_bricks_per_frame, 1u, 4096u),
-                                           std::min(settings.gi_ms_per_frame, 1000.0f));
+        const u32 most_bricks = std::clamp<u32>(settings.gi_bricks_per_frame, 1u, 4096u);
+        m_gi_allowed = m_gi_budget->bricks(most_bricks, std::min(settings.gi_ms_per_frame, 1000.0f));
+        // Flying into new ground, the new bricks waiting (flat, unshaded light until lit) take
+        // twice the time while they are many.
+        if (m_light_plan->stats().waiting > 4u * m_gi_allowed) {
+            m_gi_allowed = std::min(most_bricks, 2u * m_gi_allowed);
+        }
         m_light_plan->plan(*m_voxels, m_gi_allowed, m_voxel_body_lists->changes());
         m_gi_lit_before[1] = m_gi_lit_before[0];
         m_gi_lit_before[0] = m_light_plan->stats().lit;
@@ -6659,7 +6665,8 @@ bool Renderer::light_voxels(rhi::CommandList& cmd, const FrameData& data, const 
     if (!m_gi_on) {
         return true;
     }
-    cmd.begin_timing("gi");
+    // ("gi" times the lighting alone, as the bricks a frame are held to it; the new bricks' clears,
+    // as many as the voxel world placed, are "gi clears".)
     const std::span<const u32> clears = m_light_plan->clears();
     // The jobs with the lamps reaching each brick (lamps off: none, their
     // words lit to nothing).
@@ -6739,10 +6746,10 @@ bool Renderer::light_voxels(rhi::CommandList& cmd, const FrameData& data, const 
             const rhi::TransientMemory list = cmd.upload_array(clears);
             if (list.data == nullptr) {
                 m_light_plan->lost();
-                cmd.end_timing();
                 return false; // bricks not cleared would read another brick's light
             }
             {
+                cmd.begin_timing("gi clears");
                 cmd.set_pipeline(m_light_clear);
                 push.jobs = list.descriptor;
                 for (usize first = 0; first < clears.size(); first += 65535) { // groups per dimension
@@ -6753,8 +6760,10 @@ bool Renderer::light_voxels(rhi::CommandList& cmd, const FrameData& data, const 
                 }
                 cmd.barrier(m_voxel_light, rhi::ResourceState::shader_write); // cleared before lit
                 if (lamps) cmd.barrier(m_voxel_lamps, rhi::ResourceState::shader_write);
+                cmd.end_timing();
             }
         }
+        cmd.begin_timing("gi");
         if (!jobs.empty()) {
             const rhi::TransientMemory list = cmd.upload_array(jobs);
             if (list.data != nullptr) {
@@ -6769,8 +6778,8 @@ bool Renderer::light_voxels(rhi::CommandList& cmd, const FrameData& data, const 
                 m_light_plan->lost(); // lit next frame instead (they read as not lit meanwhile)
             }
         }
+        cmd.end_timing();
     }
-    cmd.end_timing();
     return true;
 }
 

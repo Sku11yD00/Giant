@@ -8206,7 +8206,10 @@ as standing still.
   default; 0: no cap) allows: the renderer takes the "gi" GPU timing a
   frame or two late, divides it by the bricks lit then, smooths that (up
   quickly, down slowly: `VoxelLightBudget`) and lights what fits the time,
-  never under 32 bricks. A forest's bricks are full of leaf voxels, a
+  never under 32 bricks (twice that while over four times as many new
+  bricks wait to be lit, flying into new ground; the new bricks'
+  clears are timed apart, "gi clears", and the pairing waits for two
+  frames lit). A forest's bricks are full of leaf voxels, a
   town's are surface shells, so the same 256 bricks cost several times as
   much there (7.9 ms against about 1.9 on an RTX 5090); the cap holds the
   pass on a mainstream card, and light follows the sun and changes more

@@ -478,7 +478,7 @@ GIANT_TEST("gi light: the renderer lights voxels in the lit views and the voxel 
     RenderStats st = draw();
     GIANT_CHECK(st.gi && st.voxel_bricks > 4);
     GIANT_CHECK(st.gi_cleared == st.voxel_bricks && st.gi_lit == 4 && st.gi_waiting == st.voxel_bricks - 4);
-    // (The null device times nothing: the most, under the default time cap.)
+    // (The most, under the default time cap: the null device's timings are 0, and 4 bricks are too few to tell by.)
     GIANT_CHECK(st.gi_allowed == 4 && st.gi_ms_per_brick == 0.0f);
     const auto timed = [&] {
         for (const rhi::GpuTiming& t : device->gpu_timings()) if (t.name == std::string("gi")) return true;
