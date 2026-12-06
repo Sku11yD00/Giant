@@ -8208,7 +8208,7 @@ as standing still.
   quickly, down slowly: `VoxelLightBudget`) and lights what fits the time,
   never under 32 bricks (twice that while over four times as many new
   bricks wait to be lit, flying into new ground; the new bricks'
-  clears are timed apart, "gi clears", and the pairing waits for two
+  clears, a plain fill, are left out of the "gi" timing, and the pairing waits for two
   frames lit). A forest's bricks are full of leaf voxels, a
   town's are surface shells, so the same 256 bricks cost several times as
   much there (7.9 ms against about 1.9 on an RTX 5090); the cap holds the

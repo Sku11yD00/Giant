@@ -6665,9 +6665,10 @@ bool Renderer::light_voxels(rhi::CommandList& cmd, const FrameData& data, const 
     if (!m_gi_on) {
         return true;
     }
-    // ("gi" times the lighting alone, as the bricks a frame are held to it; the new bricks' clears,
-    // as many as the voxel world placed, are "gi clears".)
+    // ("gi" times the lighting alone, as the bricks a frame are held to it: not the new bricks'
+    // clears, as many as the voxel world placed, a plain fill before it.)
     const std::span<const u32> clears = m_light_plan->clears();
+    bool timed = false;
     // The jobs with the lamps reaching each brick (lamps off: none, their
     // words lit to nothing).
     if (frame.settings.local_lights && !frame.lights.empty()) m_voxel_lamps_seen = true;
@@ -6749,7 +6750,6 @@ bool Renderer::light_voxels(rhi::CommandList& cmd, const FrameData& data, const 
                 return false; // bricks not cleared would read another brick's light
             }
             {
-                cmd.begin_timing("gi clears");
                 cmd.set_pipeline(m_light_clear);
                 push.jobs = list.descriptor;
                 for (usize first = 0; first < clears.size(); first += 65535) { // groups per dimension
@@ -6760,10 +6760,10 @@ bool Renderer::light_voxels(rhi::CommandList& cmd, const FrameData& data, const 
                 }
                 cmd.barrier(m_voxel_light, rhi::ResourceState::shader_write); // cleared before lit
                 if (lamps) cmd.barrier(m_voxel_lamps, rhi::ResourceState::shader_write);
-                cmd.end_timing();
             }
         }
         cmd.begin_timing("gi");
+        timed = true;
         if (!jobs.empty()) {
             const rhi::TransientMemory list = cmd.upload_array(jobs);
             if (list.data != nullptr) {
@@ -6778,6 +6778,10 @@ bool Renderer::light_voxels(rhi::CommandList& cmd, const FrameData& data, const 
                 m_light_plan->lost(); // lit next frame instead (they read as not lit meanwhile)
             }
         }
+        cmd.end_timing();
+    }
+    if (!timed) {
+        cmd.begin_timing("gi"); // (nothing to do: still in the timings, as every frame with it on)
         cmd.end_timing();
     }
     return true;
