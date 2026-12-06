@@ -153,8 +153,11 @@ Extras load_extras(uint descriptor, uint offset) {
     o.shadows.current_weight = px.w > 0.5 ? saturate(px.w - 1.0) : 1.0;
     o.shadows.prev_x = px.xyz;
     o.shadows.prev_y = py.xyz;
-    o.shadows.grow = py.w >= 500.0 ? py.w - 1000.0 : py.w; // TEST ONLY: 1000+ = B-spline filter
-    o.shadows.bspline = py.w >= 500.0;
+    // TEST ONLY: 1000+ = B-spline filter, 2000+ = soft edges one level finer with a wide tent
+    const float filter_mode = floor((py.w + 500.0) / 1000.0);
+    o.shadows.grow = py.w - filter_mode * 1000.0;
+    o.shadows.bspline = filter_mode == 1.0;
+    o.shadows.fine_soft = filter_mode == 2.0 ? 1u : 0u;
     o.shadows.prev_z = pz.xyz;
     o.shadows.prev_depth_offset = pz.w;
     const uint4 lo = b.Load4(at + 256);

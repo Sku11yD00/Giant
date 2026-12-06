@@ -61,6 +61,7 @@ struct Shadows {
     // radius with her edge's width, and that width, metres (0: none this frame).
     float4 giant;
     bool bspline; // TEST ONLY (not in the buffer): the filter's weights a cubic B-spline
+    uint fine_soft; // TEST ONLY (not in the buffer): 1 = soft edges from one level finer with a wide tent
 };
 
 struct ShadowLevel {
@@ -234,6 +235,32 @@ ShadowAt shadow_at(Shadows s, ByteAddressBuffer levels, ByteAddressBuffer table,
         a.drawn = entry != k_shadow_no_page && (entry & k_shadow_drawn_bit) != 0u;
     }
     return a;
+}
+
+// TEST ONLY (s.fine_soft): a tent `r` texels wide each side about `uv`
+// (point taps, weights by distance, so it is smooth as `uv` moves): a
+// soft edge 2r texels wide with steps of one (finer) texel under it.
+float shadow_tent(ShadowAt a, ByteAddressBuffer table, ByteAddressBuffer atlas, float r) {
+    const int2 base = int2(floor(a.uv)) - int2(3, 3);
+    float lit = 0.0;
+    float weight = 0.0;
+    [loop] for (int j = 0; j < 7; ++j) {
+        const float wy = max(r - abs(float(base.y + j) + 0.5 - a.uv.y), 0.0);
+        if (wy <= 0.0) {
+            continue;
+        }
+        [loop] for (int i = 0; i < 7; ++i) {
+            const float wx = max(r - abs(float(base.x + i) + 0.5 - a.uv.x), 0.0);
+            if (wx <= 0.0) {
+                continue;
+            }
+            float valid;
+            const float v = shadow_tap(table, atlas, a.level_at, a.lv, base + int2(i, j), a.depth, 0.0, valid);
+            lit += v * wx * wy * valid;
+            weight += wx * wy * valid;
+        }
+    }
+    return weight > 0.0 ? lit / weight : 1.0;
 }
 
 // Soft edges by distance (contact hardening): a shadow's edge is as wide as
@@ -517,12 +544,24 @@ float shadow_soften(Shadows s, ByteAddressBuffer levels, ByteAddressBuffer table
                 // is cast from: what the first softened stays as dark here.)
                 reach = max(max(own.lv.texel_size, least) / s.soft, top.texel_size * (1.0 + 3.0 * tangent)) * s.depth_scale;
             }
-            if (!a.drawn) {
+            // TEST ONLY (s.fine_soft): the level under it with a tent twice as wide, where drawn.
+            bool fine = false;
+            ShadowAt f = a;
+            if (turn < 2 && s.fine_soft != 0u && level > 0) {
+                f = shadow_at(s, levels, table, view, level - 1, world, n, tangent, push, 4.0);
+                if (ask && f.inside) {
+                    shadow_request(s, level - 1, f.slot);
+                }
+                fine = f.inside && f.drawn;
+            }
+            if (!a.drawn && !fine) {
                 continue; // (not drawn yet: the finer answer stands)
             }
-            float lit = shadow_filter(s, table, atlas, level, a.level_at, a.lv, a.uv, a.slot, a.depth, false, reach);
+            float lit = fine ? shadow_tent(f, table, atlas, 3.0)
+                             : shadow_filter(s, table, atlas, level, a.level_at, a.lv, a.uv, a.slot, a.depth, false, reach);
             if (turn < 2) {
-                lit = 1.0 - saturate((1.0 - lit - grown) / (1.0 - grown)); // (ungrown)
+                const float g = fine ? grown * 0.5 : grown;
+                lit = 1.0 - saturate((1.0 - lit - g) / (1.0 - g)); // (ungrown)
             }
             if (turn == 0) {
                 wider = lit;

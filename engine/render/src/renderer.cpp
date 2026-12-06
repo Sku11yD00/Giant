@@ -5425,7 +5425,7 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
             axis(extras.shadow_prev_y, p.y, 0.0);
             axis(extras.shadow_prev_z, p.z, m_shadows->previous_depth_offset(frame.view.position));
         }
-        extras.shadow_prev_y[3] = grow_of(frame.settings) + (frame.settings.diag_shadow_filter == 1u ? 1000.0f : 0.0f); // TEST ONLY: 1000+ = B-spline filter
+        extras.shadow_prev_y[3] = grow_of(frame.settings) + float(std::min(frame.settings.diag_shadow_filter, 2u)) * 1000.0f; // TEST ONLY: 1000+ B-spline, 2000+ fine tent
         // A giant's shadow falls from hundreds of metres, where the sun's width makes its edge
         // metres wide: as wide as the edge her whole height casts, for what lies under her ball
         // across the light.
