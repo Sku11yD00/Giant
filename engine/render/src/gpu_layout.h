@@ -471,9 +471,7 @@ struct ResolveExtras {
     u32 gi_on;    // 1: bounce light from the lit voxels (voxel_gi.slang)
     u32 gi_light; // write descriptor of the voxel light pool (u32 per voxel, brick after brick)
     // Reflections. Bit 0: voxel cones (needs gi_on); bit 1: glossy pixels
-    // are marked for the screen reflections pass; bit 2: those blurred by
-    // roughness; bit 3: the cones blend neighbouring voxels
-    // (RenderSettings::gi_smooth_cones).
+    // are marked for the screen reflections pass.
     u32 reflect_on;
     // The sky (sky_common.slang): its SkyParams, or sky_on 0 (the flat background).
     u32 sky_params;

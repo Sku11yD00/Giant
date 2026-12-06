@@ -26,7 +26,7 @@ struct Extras {
     uint far_on;      // bit 0: the far field marches; bits 8 to 15: how dark its stand-ins' shadows are, of 255 (0: none)
     uint gi_on;       // 1: global illumination from the voxel light
     uint gi_light;    // write descriptor of the voxel light pool
-    uint reflect_on;  // bit 0: voxel cone reflections; bit 1: mark pixels for the screen's; bit 2: those blurred by roughness (to rougher surfaces); bit 3: cones blend neighbouring voxels (gi_smooth_cones)
+    uint reflect_on;  // bit 0: voxel cone reflections; bit 1: mark pixels for the screen's; bit 2: those blurred by roughness (to rougher surfaces)
     uint sky_params;  // the sky's SkyParams (sky_on 0: the flat background)
     uint sky_params_offset;
     uint sky_on;
