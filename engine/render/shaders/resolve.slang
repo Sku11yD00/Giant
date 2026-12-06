@@ -1420,6 +1420,7 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
             VoxelWorld all_voxels = w;
             all_voxels.stand_ins = 0u; // everything reflects, not only the far field's stand-ins
             g_smooth_cones = (extras.reflect_on & 8u) != 0u;
+            g_reflect_blend = (extras.reflect_on >> 4u) & 7u; // TEST ONLY
             cone = trace_reflection(all_voxels, write_buffer(extras.gi_light), f, world, surface_n, r,
                                     clamp(roughness * roughness, 0.03, 0.577));
         }

@@ -777,6 +777,7 @@ struct RenderSettings {
     // voxel. Off: the nearest voxel alone, cheaper, and neighbouring voxels'
     // light can differ by a third (squares on shaded ground).
     bool gi_smooth_cones = true;
+    u32 diag_reflect_blend = 1; // TEST ONLY: voxel_gi.slang g_reflect_blend (0-5)
     // Reflections on glossy surfaces (lit views): a cone through the lit
     // voxel world along the mirror direction, as wide as the highlight
     // (needs gi), and, where what it meets is on screen, a sharp one from

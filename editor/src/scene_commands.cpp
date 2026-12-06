@@ -902,6 +902,7 @@ Json render_settings_json(const EditorState& state) {
             {"gi_bricks_per_frame", state.render_settings.gi_bricks_per_frame},
             {"gi_ms_per_frame", state.render_settings.gi_ms_per_frame},
             {"gi_smooth_cones", state.render_settings.gi_smooth_cones},
+            {"diag_reflect_blend", state.render_settings.diag_reflect_blend},
             {"reflections", state.render_settings.reflections},
             {"screen_space_reflections", state.render_settings.screen_space_reflections},
             {"glossy_reflections", state.render_settings.glossy_reflections},
@@ -2438,6 +2439,7 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
                                          {"description", "Voxel bricks lit a frame at most. Default 256."}}},
                 {"gi_ms_per_frame", number(0, 100, "GPU milliseconds the gi pass is held near. Default 1.5; 0: no cap.")},
                 {"gi_smooth_cones", {{"type", "boolean"}}},
+                {"diag_reflect_blend", {{"type", "integer"}, {"minimum", 0}, {"maximum", 5}}},
                 {"reflections", {{"type", "boolean"}}},
                 {"screen_space_reflections", {{"type", "boolean"}}},
                 {"glossy_reflections", {{"type", "boolean"}}},
@@ -2544,6 +2546,7 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
              r.gi_bricks_per_frame = args.value("gi_bricks_per_frame", r.gi_bricks_per_frame);
              r.gi_ms_per_frame = args.value("gi_ms_per_frame", r.gi_ms_per_frame);
              r.gi_smooth_cones = args.value("gi_smooth_cones", r.gi_smooth_cones);
+             r.diag_reflect_blend = args.value("diag_reflect_blend", r.diag_reflect_blend);
              r.reflections = args.value("reflections", r.reflections);
              r.screen_space_reflections = args.value("screen_space_reflections", r.screen_space_reflections);
              r.glossy_reflections = args.value("glossy_reflections", r.glossy_reflections);

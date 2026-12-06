@@ -193,7 +193,7 @@ bool around_inside(VoxelWorld w, ByteAddressBuffer levels, float3 p, uint level)
 // `brick` instead of a look-up in the table.
 float4 voxels_around(VoxelWorld w, RWByteAddressBuffer light, Frame f, ByteAddressBuffer levels, ByteAddressBuffer pool,
                      ByteAddressBuffer table, float3 p, float3 dir, float4 ground, uint level, float4 nearest,
-                     uint brick) {
+                     uint brick, bool one_shade = false) {
     const Level l = load_level(levels, w.levels_offset, level);
     const int n = int(w.bricks_per_axis);
     const uint slots = uint(n * n * n);
@@ -228,6 +228,9 @@ float4 voxels_around(VoxelWorld w, RWByteAddressBuffer light, Frame f, ByteAddre
             }
             open = filled == 0u;
         }
+        float best_wt = 0.0; // TEST (one_shade): the filled corner of most weight
+        uint best_at = 0u;
+        uint best_index = k_no_brick;
         if (!open) {
             for (uint c = 0; c < 8; ++c) {
                 // (Corner c: x from bit 0, y from bit 1, z from bit 2; its
@@ -257,11 +260,26 @@ float4 voxels_around(VoxelWorld w, RWByteAddressBuffer light, Frame f, ByteAddre
                         continue;
                     }
                 }
+                if (one_shade) {
+                    met.a += wt;
+                    if (wt > best_wt) {
+                        best_wt = wt;
+                        best_at = at;
+                        best_index = index;
+                    }
+                    continue;
+                }
                 const uint packed = pool.Load(index * k_brick_bytes + 64 + at * 4);
                 const uint lw = light.Load((index * k_brick_voxels + at) * 4);
                 const float3 lamp = voxel_lamp(w, index * k_brick_voxels + at);
                 met += wt * float4(voxel_seen(f, packed, lw, lamp, dir), 1.0);
             }
+        }
+        if (one_shade && best_index < k_unbuilt) {
+            const uint packed = pool.Load(best_index * k_brick_bytes + 64 + best_at * 4);
+            const uint lw = light.Load((best_index * k_brick_voxels + best_at) * 4);
+            const float3 lamp = voxel_lamp(w, best_index * k_brick_voxels + best_at);
+            met.rgb = met.a * voxel_seen(f, packed, lw, lamp, dir);
         }
     }
     return met;
@@ -275,6 +293,10 @@ static const float k_cone_alpha = 0.85;
 static const uint k_cone_steps = 24;
 // RenderSettings::gi_smooth_cones (set by the pass that lights voxels).
 static bool g_smooth_cones = true;
+// TEST ONLY (diag_reflect_blend): how reflections blend; 0 nearest only, 1 every step, 2 the first
+// 3 steps that meet something, 3 every step on the levels two and more past the first, 4 every step
+// with one voxel shaded a step, 5 every step for rough cones only (cone tan over 0.1).
+static uint g_reflect_blend = 1u;
 
 // The light arriving along a cone from `origin` (camera-relative) along
 // `dir` (unit), from `t` on, sampling levels `min_level` and up with
@@ -559,11 +581,14 @@ float4 trace_reflection(VoxelWorld w, RWByteAddressBuffer light, Frame f, float3
         // ray passing close by takes part of it. Not for the water pass: its
         // own surface's voxels are left out below, which the blend does not
         // know.
-        const bool blend = g_smooth_cones && used > first && blends < k_reflection_blends && (w.stand_ins & k_no_water) == 0u &&
+        const uint mode = g_reflect_blend;
+        const bool blend = g_smooth_cones && mode != 0u && used > (mode == 3u ? first + 1u : first) &&
+                           (mode != 2u || blends < k_reflection_blends) && (mode != 5u || cone_tan > 0.1) &&
+                           (w.stand_ins & k_no_water) == 0u &&
                            around_inside(w, levels, p + dir * t, used);
         float4 met = float4(0.0, 0.0, 0.0, 0.0);
         if (blend) {
-            met = voxels_around(w, light, f, levels, pool, table, p + dir * t, dir, ground, used, met, index);
+            met = voxels_around(w, light, f, levels, pool, table, p + dir * t, dir, ground, used, met, index, mode == 4u);
             blends += met.a > 0.0 ? 1u : 0u;
         } else {
             if (filled) {
