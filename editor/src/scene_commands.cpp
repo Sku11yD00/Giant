@@ -2439,7 +2439,7 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
                                          {"description", "Voxel bricks lit a frame at most. Default 256."}}},
                 {"gi_ms_per_frame", number(0, 100, "GPU milliseconds the gi pass is held near. Default 1.5; 0: no cap.")},
                 {"gi_smooth_cones", {{"type", "boolean"}}},
-                {"diag_reflect_blend", {{"type", "integer"}, {"minimum", 0}, {"maximum", 5}}},
+                {"diag_reflect_blend", {{"type", "integer"}, {"minimum", 0}, {"maximum", 7}}},
                 {"reflections", {{"type", "boolean"}}},
                 {"screen_space_reflections", {{"type", "boolean"}}},
                 {"glossy_reflections", {{"type", "boolean"}}},
