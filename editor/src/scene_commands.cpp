@@ -910,6 +910,8 @@ Json render_settings_json(const EditorState& state) {
             {"contact_shadows", state.render_settings.contact_shadows},
             {"contact_shadow_length", state.render_settings.contact_shadow_length},
             {"shadow_softness", state.render_settings.shadow_softness},
+            {"diag_sun_step_degrees", state.render_settings.diag_sun_step_degrees},
+            {"diag_shadow_filter", state.render_settings.diag_shadow_filter},
             {"character_occlusion", state.render_settings.character_occlusion},
             {"gi_characters", state.render_settings.gi_characters},
             {"subsurface_scattering", state.render_settings.subsurface_scattering},
@@ -2445,6 +2447,8 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
                 {"ambient_occlusion_radius", number(0.1, 4, "Metres creases and contact are looked for out to. Default 1.")},
                 {"contact_shadows", {{"type", "boolean"}}},
                 {"contact_shadow_length", number(0.05, 2, "Metres contact shadows are looked for towards the sun. Default 0.3.")},
+                {"diag_sun_step_degrees", number(0.01, 5, "TEST ONLY: the sun's step between shadow views, degrees (0.25 default).")},
+                {"diag_shadow_filter", {{"type", "integer"}, {"minimum", 0}, {"maximum", 1}}},
                 {"shadow_softness", number(0, 4, "How soft the sun's shadows get with distance from what casts them. 1: the real sun (default); 0: hard.")},
                 {"character_occlusion", {{"type", "boolean"}}},
                 {"gi_characters", {{"type", "boolean"}}},
@@ -2552,6 +2556,8 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
              r.contact_shadows = args.value("contact_shadows", r.contact_shadows);
              r.contact_shadow_length = args.value("contact_shadow_length", r.contact_shadow_length);
              r.shadow_softness = args.value("shadow_softness", r.shadow_softness);
+             r.diag_sun_step_degrees = args.value("diag_sun_step_degrees", r.diag_sun_step_degrees);
+             r.diag_shadow_filter = args.value("diag_shadow_filter", r.diag_shadow_filter);
              r.character_occlusion = args.value("character_occlusion", r.character_occlusion);
              r.gi_characters = args.value("gi_characters", r.gi_characters);
              r.subsurface_scattering = args.value("subsurface_scattering", r.subsurface_scattering);

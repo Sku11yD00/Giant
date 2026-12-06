@@ -141,6 +141,10 @@ public:
     double depth_offset(const DVec3& camera) const;
     // Sun directions closer than this to the one in use are not taken up.
     static constexpr double k_sun_step = 0.25 * 3.14159265358979323846 / 180.0;
+    double m_sun_step = k_sun_step; // TEST ONLY: RenderSettings::diag_sun_step_degrees
+    void set_sun_step_degrees(float degrees) { // TEST ONLY
+        m_sun_step = (degrees > 0.0f && degrees <= 5.0f ? double(degrees) : 0.25) * 3.14159265358979323846 / 180.0;
+    }
 
     // Starts a frame: moves the windows with the camera (pages that leave
     // are freed) and, if the sun moved (or the depth anchor), starts a new

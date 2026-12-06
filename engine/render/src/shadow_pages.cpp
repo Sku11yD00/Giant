@@ -107,7 +107,7 @@ void ShadowPages::begin_frame(const DVec3& camera, const Vec3& sun_direction) {
     const DVec3 now = normalize_or_zero(to_d(sun_direction));
     const DVec3 was = normalize_or_zero(to_d(m_sun));
     bool retired = false;
-    if (!m_placed || !(dot(now, was) >= std::cos(k_sun_step))) {
+    if (!m_placed || !(dot(now, was) >= std::cos(m_sun_step))) {
         // Every page sees the world from a new angle (light space turns
         // about the world's origin): a new view, the old one standing in
         // until its pages are drawn again.

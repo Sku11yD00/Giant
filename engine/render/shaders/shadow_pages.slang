@@ -60,6 +60,7 @@ struct Shadows {
     // A giant's shadow: her ball's middle across the light (camera-relative, on x and y), its
     // radius with her edge's width, and that width, metres (0: none this frame).
     float4 giant;
+    bool bspline; // TEST ONLY (not in the buffer): the filter's weights a cubic B-spline
 };
 
 struct ShadowLevel {
@@ -145,12 +146,19 @@ float shadow_filter(Shadows s, ByteAddressBuffer table, ByteAddressBuffer atlas,
     const float2 start = uv - 0.5;
     const int2 base = int2(floor(start)) - int2(1, 1);
     const float2 f = start - floor(start);
+    // TEST ONLY (s.bspline): cubic B-spline weights over the same 4 x 4 (smooth, no texel steps in a soft edge).
+    const float2 f2 = f * f;
+    const float2 f3 = f2 * f;
+    const float2 b0 = (1.0 - f) * (1.0 - f) * (1.0 - f) / 6.0;
+    const float2 b1 = (3.0 * f3 - 6.0 * f2 + 4.0) / 6.0;
+    const float2 b2 = (-3.0 * f3 + 3.0 * f2 + 3.0 * f + 1.0) / 6.0;
+    const float2 b3 = f3 / 6.0;
     float lit = 0.0;
     float weight = 0.0;
     [unroll] for (int j = 0; j < 4; ++j) {
-        const float wy = j == 0 ? 1.0 - f.y : j == 3 ? f.y : 1.0;
+        const float wy = s.bspline ? (j == 0 ? b0.y : j == 1 ? b1.y : j == 2 ? b2.y : b3.y) : (j == 0 ? 1.0 - f.y : j == 3 ? f.y : 1.0);
         [unroll] for (int i = 0; i < 4; ++i) {
-            const float wx = i == 0 ? 1.0 - f.x : i == 3 ? f.x : 1.0;
+            const float wx = s.bspline ? (i == 0 ? b0.x : i == 1 ? b1.x : i == 2 ? b2.x : b3.x) : (i == 0 ? 1.0 - f.x : i == 3 ? f.x : 1.0);
             const int2 texel = base + int2(i, j);
             float valid;
             const float v = shadow_tap(table, atlas, level_at, lv, texel, depth, reach, valid);

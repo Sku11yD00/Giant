@@ -3196,6 +3196,7 @@ void Renderer::plan_shadows(const FrameInput& frame, bool on) {
         }
         return;
     }
+    m_shadows->set_sun_step_degrees(frame.settings.diag_sun_step_degrees); // TEST ONLY
     m_shadows->begin_frame(frame.view.position, frame.lighting.sun_direction);
     if (!m_shadows_were_on) {
         // Casters may have changed while shadows were off.
@@ -5424,7 +5425,7 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
             axis(extras.shadow_prev_y, p.y, 0.0);
             axis(extras.shadow_prev_z, p.z, m_shadows->previous_depth_offset(frame.view.position));
         }
-        extras.shadow_prev_y[3] = grow_of(frame.settings); // (what casters were grown by: soft edges take it back)
+        extras.shadow_prev_y[3] = grow_of(frame.settings) + (frame.settings.diag_shadow_filter == 1u ? 1000.0f : 0.0f); // TEST ONLY: 1000+ = B-spline filter
         // A giant's shadow falls from hundreds of metres, where the sun's width makes its edge
         // metres wide: as wide as the edge her whole height casts, for what lies under her ball
         // across the light.
