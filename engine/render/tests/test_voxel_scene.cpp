@@ -82,23 +82,23 @@ struct Bench {
             std::this_thread::sleep_for(std::chrono::microseconds(200));
         }
     }
-    // A voxel of the brick holding world point `p` at level 0, read back
+    // A voxel of the brick holding world point `p` at `level`, read back
     // from the GPU copy: occupied, and its packed value.
-    bool voxel_at(const DVec3& p, u32& packed) {
+    bool voxel_at(const DVec3& p, u32& packed, u32 level = 0) {
         const voxel::Clipmap& clip = voxels->clipmap();
-        const voxel::BrickCoord b = clip.brick_at(0, p);
-        const u32 index = voxels->brick_index(0, b);
+        const voxel::BrickCoord b = clip.brick_at(level, p);
+        const u32 index = voxels->brick_index(level, b);
         if (index == gpu::k_no_brick) return false;
         device->wait_idle();
         const std::vector<u8> pool = device->read_buffer(voxels->pool());
         const std::vector<u8> table = device->read_buffer(voxels->table());
         u32 slot_value = 0;
-        std::memcpy(&slot_value, table.data() + clip.slot(0, b) * 4, 4);
+        std::memcpy(&slot_value, table.data() + (u64{level} * clip.slots_per_level() + clip.slot(level, b)) * 4, 4);
         if (slot_value != index) return false; // the GPU table agrees
         voxel::Brick brick;
         std::memcpy(&brick, pool.data() + u64{index} * sizeof(voxel::Brick), sizeof(brick));
-        const DVec3 lo = clip.brick_min(0, b);
-        const double vs = clip.voxel_size(0);
+        const DVec3 lo = clip.brick_min(level, b);
+        const double vs = clip.voxel_size(level);
         const u32 x = static_cast<u32>((p.x - lo.x) / vs);
         const u32 y = static_cast<u32>((p.y - lo.y) / vs);
         const u32 z = static_cast<u32>((p.z - lo.z) / vs);
@@ -1413,6 +1413,23 @@ GIANT_TEST("voxel scene: small instances are stand-ins, held once built; big one
     GIANT_CHECK(b.voxel_at({-3.8, 2.1, -5.2}, packed) && b.stand_in);
 }
 
+GIANT_TEST("voxel scene: a stand-in lower than a level's voxel is no stand-in there") {
+    Bench b(1024, VoxelScene::k_auto, 1.0f); // (voxels of 1 m and 2 m)
+    GIANT_CHECK(b.voxels->init());
+    b.voxels->set_stand_in_radius(1.0f);
+    b.instances.resize(1);
+    b.instances[0].position = {0.5, 4.5, 0.5}; // the cube: 1.73 m across its bounds
+    for (int i = 0; i < 100 && b.voxels->stats().pending > 0; ++i) b.step();
+    b.step();
+    for (int i = 0; i < 100 && b.voxels->stats().pending > 0; ++i) b.step();
+    GIANT_CHECK(b.voxels->stats().pending == 0 && b.voxels->holds(0));
+    // In 1 m voxels a stand-in (the far field draws it); in 2 m ones still a voxel, for the light
+    // and shade, but not one the far field draws as a 2 m cube.
+    u32 packed = 0;
+    GIANT_CHECK(b.voxel_at({0.5, 4.95, 0.5}, packed, 0) && b.stand_in);
+    GIANT_CHECK(b.voxel_at({0.5, 4.5, 0.5}, packed, 1) && !b.stand_in);
+}
+
 GIANT_TEST("voxel scene: levels say whether the far field need look at them") {
     Bench b;
     GIANT_CHECK(b.voxels->init());
@@ -2038,11 +2055,11 @@ GIANT_TEST("voxel scene: far tiles are kept by group, and a voxel as wide as a t
     Bench b(1024, VoxelScene::k_auto, 64.0f); // (voxels of 64 m and 128 m: a tile is one voxel of level 0)
     GIANT_CHECK(b.voxels->init());
     // Woods on every tile from -10 to 10 each way but (3, 3), over nine groups, on both sides of 0
-    // (40 m high: over half a 64 m voxel, so one each; a lower one would round to none).
+    // (70 m high: a 64 m voxel each; one lower than a voxel would be none).
     std::vector<FarTile> tiles;
     for (i32 z = -10; z <= 10; ++z) {
         for (i32 x = -10; x <= 10; ++x) {
-            if (x != 3 || z != 3) tiles.push_back(wood(x, z, 2.0f, 40.0f));
+            if (x != 3 || z != 3) tiles.push_back(wood(x, z, 2.0f, 70.0f));
         }
     }
     GIANT_CHECK(b.voxels->set_far_tiles(tiles, {}) == 0 && b.voxels->far_tiles() == 440);
@@ -2067,7 +2084,7 @@ GIANT_TEST("voxel scene: far tiles are kept by group, and a voxel as wide as a t
     settle(b);
     GIANT_CHECK(b.voxels->far_tiles() == 440 - 64 && !at(0, 0) && !at(7, 7) && !at(-1, -1) && at(8, 7) && at(-2, -1) && at(-9, -9));
     // Put back while the rest stay; then all cleared.
-    const FarTile back = wood(-1, -1, 2.0f, 40.0f);
+    const FarTile back = wood(-1, -1, 2.0f, 70.0f);
     b.voxels->set_far_tiles({&back, 1}, {});
     settle(b);
     GIANT_CHECK(b.voxels->far_tiles() == 440 - 63 && at(-1, -1) && !at(0, 0));

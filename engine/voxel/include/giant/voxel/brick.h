@@ -114,11 +114,11 @@ public:
     // takes, as a stand-in's cut-out, that cover times the share of the
     // voxel's plan the box lies over: filled when the sum reaches the
     // voxel's dithered threshold, so a thin wood is a sparse field and a
-    // thick one solid. A voxel the block fills less than half the height
-    // of is left out (its top and bottom rounded to the nearest voxel: a
-    // wood lower than half a coarse voxel is none there, not a tall cube),
-    // but for the voxel its middle is in when it is half a voxel high or
-    // more. Facing up. Returns the voxels looked at.
+    // thick one solid. A block lower than a voxel adds nothing (a wood
+    // lower than a coarse voxel is none there, not a cube taller than it:
+    // the far field draws voxels whole), and a voxel the block fills less
+    // than half the height of is left out (its top and bottom rounded to
+    // the nearest voxel). Facing up. Returns the voxels looked at.
     u32 add_block(const Vec3& lo, const Vec3& hi, const Vec3& color, float cover);
     // A whole object far smaller than a voxel, at `at` (outside the brick: nothing), as its
     // `triangles` would add were each wholly in that voxel: their `area` in all (cut-outs' cover),
