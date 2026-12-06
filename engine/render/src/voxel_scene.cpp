@@ -2023,6 +2023,11 @@ void VoxelScene::Build::build_voxels() {
         const auto place = [&](const Vec3& p) {
             return rel + rotate(item.rotation, Vec3{p.x * item.scale.x, p.y * item.scale.y, p.z * item.scale.z});
         };
+        // A stand-in lower than a voxel (its bounds across) is no stand-in there: the far field
+        // draws stand-in voxels whole, and where a finer brick is not built yet it shows a coarser
+        // level's, so a 20 m tree in 64 m voxels stood as a 64 m green cube. It still shades and
+        // bounces light as the level's own voxels do.
+        const bool stands = item.stand_in && 2.0f * mesh.bounds.radius * s >= voxel;
         if (mesh.bounds.radius * s <= k_point_share * voxel) {
             // Far smaller than a voxel (a grass tuft or a tree in a coarse level's): one point where
             // it is, added by the brick its middle is in (a few dozen times less work than its
@@ -2045,7 +2050,7 @@ void VoxelScene::Build::build_voxels() {
             const float inside = std::nextafter(edge, 0.0f);
             const Vec3 at = place(mesh.bounds.center);
             builder.add_point({std::clamp(at.x, 0.0f, inside), std::clamp(at.y, 0.0f, inside), std::clamp(at.z, 0.0f, inside)},
-                              chosen.triangles, chosen.area * s * s, normals, item.color, item.stand_in, item.coverage);
+                              chosen.triangles, chosen.area * s * s, normals, item.color, stands, item.coverage);
             continue;
         }
         // Leafy crowns face out from the middle, as resolve.slang bends them.
@@ -2082,7 +2087,7 @@ void VoxelScene::Build::build_voxels() {
                     // zero, at the middle: add_triangle keeps own.)
                     facing = own + (out - own) * item.canopy;
                 }
-                builder.add_triangle(a, b, d, item.color, item.stand_in, item.coverage, facing);
+                builder.add_triangle(a, b, d, item.color, stands, item.coverage, facing);
             }
         }
     }
