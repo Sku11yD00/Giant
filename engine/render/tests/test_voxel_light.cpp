@@ -17,6 +17,7 @@
 #include <memory>
 #include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
 using namespace giant;
@@ -414,34 +415,83 @@ GIANT_TEST("gi light: the bricks a frame are held to the GPU time, between the l
     VoxelLightBudget b;
     // Nothing measured, or no time cap: the most.
     GIANT_CHECK(b.bricks(256, 1.5f) == 256);
-    GIANT_CHECK(b.ms_per_brick() == 0.0f);
+    GIANT_CHECK(b.ms_per_brick() == 0.0f && b.fixed_ms() == 0.0f);
     // Too few bricks to tell, or a bad time: left out.
     b.measured(1.0f, 4);
     b.measured(-1.0f, 100);
     b.measured(std::numeric_limits<float>::quiet_NaN(), 100);
     GIANT_CHECK(b.ms_per_brick() == 0.0f && b.bricks(256, 1.5f) == 256);
-    // A town: 256 bricks in 1.28 ms fits 1.5 ms.
+    // Nothing varied before the first measure.
+    GIANT_CHECK(b.vary(100) == 100);
+    // A first measure, before the fit: the time over the bricks.
     b.measured(1.28f, 256);
-    GIANT_CHECK(std::abs(b.ms_per_brick() - 0.005f) < 1e-6f);
+    GIANT_CHECK(std::abs(b.ms_per_brick() - 0.005f) < 1e-6f && b.fixed_ms() == 0.0f);
     GIANT_CHECK(b.bricks(256, 1.5f) == 256);
     GIANT_CHECK(b.bricks(256, 0.0f) == 256 && b.bricks(256, -1.0f) == 256);
     GIANT_CHECK(b.bricks(256, std::numeric_limits<float>::quiet_NaN()) == 256);
-    // A forest: 7.9 ms for 256. Caught within a few frames going up.
-    for (int i = 0; i < 12; ++i) b.measured(7.9f, 256);
-    GIANT_CHECK(b.ms_per_brick() > 0.029f && b.ms_per_brick() <= 0.0309f);
-    const u32 forest = b.bricks(256, 1.5f);
-    GIANT_CHECK(forest >= 48 && forest <= 52);
     // Never under the least, nor over the most.
-    GIANT_CHECK(b.bricks(256, 0.01f) == k_voxel_light_least);
-    GIANT_CHECK(b.bricks(16, 0.01f) == 16);
+    GIANT_CHECK(b.bricks(256, 0.001f) == k_voxel_light_least);
+    GIANT_CHECK(b.bricks(16, 0.001f) == 16);
     GIANT_CHECK(b.bricks(256, 100.0f) == 256);
-    // Coming down again more slowly.
-    b.measured(0.25f, 50);
-    GIANT_CHECK(b.ms_per_brick() > 0.02f);
-    for (int i = 0; i < 80; ++i) b.measured(0.25f, 50);
-    GIANT_CHECK(b.bricks(256, 1.5f) == 256);
     b.forget();
     GIANT_CHECK(b.ms_per_brick() == 0.0f && b.bricks(256, 1.5f) == 256);
+
+    // Frames as the renderer has them, the pass's time from `ms(bricks)`:
+    // the bricks allowed at the end, and the count of each in the last 64.
+    const auto run = [](VoxelLightBudget& budget, int frames, auto ms) {
+        u32 allowed = 256;
+        u32 doubled = 0;
+        for (int i = 0; i < frames; ++i) {
+            allowed = budget.bricks(256, 1.5f);
+            const u32 lit = budget.vary(allowed);
+            if (i >= frames - 64 && lit != allowed) ++doubled;
+            budget.measured(ms(lit), lit);
+        }
+        return std::pair<u32, u32>{allowed, doubled};
+    };
+    // A town: 256 bricks in 1.28 ms fits 1.5 ms.
+    {
+        VoxelLightBudget town;
+        const auto [allowed, varied] = run(town, 400, [](u32 n) { return 0.005f * static_cast<float>(n); });
+        GIANT_CHECK(allowed == 256);
+        GIANT_CHECK(varied == 4); // (half)
+        GIANT_CHECK(std::abs(town.ms_per_brick() - 0.005f) < 5e-4f && town.fixed_ms() < 0.05f);
+    }
+    // A forest on a mainstream card: each brick dear, the time in step
+    // with them (7.9 ms for 256): about 50 fit.
+    {
+        VoxelLightBudget forest;
+        const auto [allowed, varied] = run(forest, 400, [](u32 n) { return 0.0309f * static_cast<float>(n); });
+        GIANT_CHECK(allowed >= 46 && allowed <= 52);
+        GIANT_CHECK(varied == 4);
+        GIANT_CHECK(forest.fixed_ms() < 0.2f);
+    }
+    // A forest on a big GPU: the bricks lit side by side, the pass about
+    // its slowest brick's time however few (5 ms, and a little a brick).
+    // Fewer would save nothing: all of them (it sank to the least, 32,
+    // when the time was split over the bricks).
+    {
+        VoxelLightBudget big;
+        const auto [allowed, varied] = run(big, 400, [](u32 n) { return 5.0f + 0.001f * static_cast<float>(n); });
+        GIANT_CHECK(allowed == 256);
+        GIANT_CHECK(std::abs(big.fixed_ms() - 5.0f) < 0.1f && big.ms_per_brick() < 0.002f);
+        (void)varied;
+    }
+    // Both: 1 ms fixed and 0.01 a brick: 50 bricks fill the other 0.5 ms.
+    {
+        VoxelLightBudget both;
+        const auto [allowed, varied] = run(both, 400, [](u32 n) { return 1.0f + 0.01f * static_cast<float>(n); });
+        GIANT_CHECK(allowed >= 45 && allowed <= 55);
+        GIANT_CHECK(std::abs(both.fixed_ms() - 1.0f) < 0.15f);
+        (void)varied;
+    }
+    // Over the time however few, and each brick dear: the least.
+    {
+        VoxelLightBudget dear;
+        const auto [allowed, varied] = run(dear, 400, [](u32 n) { return 2.0f + 0.02f * static_cast<float>(n); });
+        GIANT_CHECK(allowed == k_voxel_light_least);
+        (void)varied;
+    }
 }
 
 GIANT_TEST("gi light: the renderer lights voxels in the lit views and the voxel view only") {

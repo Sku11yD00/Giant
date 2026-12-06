@@ -8211,19 +8211,28 @@ as standing still.
   shared exponent, `voxel::pack_light`) and a bit for whether the sun
   reaches it. A word of 0 means "not lit yet".
 - The GPU lights up to `gi_bricks_per_frame` bricks a frame (256 by
-  default, at least one; one group per brick, its filled voxels shared out
-  evenly), fewer where they cost more than `gi_ms_per_frame` (1.5 ms by
+  default, at least one; a 256-thread group per brick, its filled voxels
+  listed first (in order within a wave) and lit one a thread, two at most, so
+  a brick takes a voxel's or two's time rather than up to eight in turn: a forest's full bricks with long
+  marches made the frame wait on the slowest brick however few were lit), fewer where they cost more than `gi_ms_per_frame` (1.5 ms by
   default; 0: no cap) allows: the renderer takes the "gi" GPU timing a
-  frame or two late, divides it by the bricks lit then, smooths that (up
-  quickly, down slowly: `VoxelLightBudget`) and lights what fits the time,
-  never under 32 bricks (twice that while over four times as many new
+  frame or two late against the bricks lit then and fits it as a fixed part
+  and a part a brick (least squares, newer frames weighing more:
+  `VoxelLightBudget`; 4 frames in every 64 light half the bricks, so the fit
+  sees more than one count, and a time over 1.25 times the fit's is put
+  down to the bricks at once, the fit starting again), and lights what fits
+  the time, all of them where the fixed part alone is over it and they add
+  little (on a big GPU the bricks are lit side by side, so the pass takes
+  about its slowest brick's time however few: a time split evenly over the
+  bricks held a forest at 32 bricks and 5.3 ms on an RTX 5090), never under 32 bricks (twice that while over four times as many new
   bricks wait to be lit, flying into new ground; the new bricks'
-  clears, a plain fill, are left out of the "gi" timing, and the pairing waits for two
-  frames lit). A forest's bricks are full of leaf voxels, a
+  clears, a plain fill, are left out of the "gi" timing, and a timing is taken only where
+  the last two frames lit about as many bricks, within 5%, as it is a
+  frame or two late). A forest's bricks are full of leaf voxels, a
   town's are surface shells, so the same 256 bricks cost several times as
   much there (7.9 ms against about 1.9 on an RTX 5090); the cap holds the
   pass on a mainstream card, and light follows the sun and changes more
-  slowly there instead. `last_frame.gi` has `allowed` and `ms_per_brick`. For each filled voxel: a march through the voxel world towards
+  slowly there instead. `last_frame.gi` has `allowed`, `ms_per_brick` and `fixed_ms`. For each filled voxel: a march through the voxel world towards
   the sun (from its own level up) sets the sun bit, and six cones over the
   hemisphere around its normal (one straight out, five at 60 degrees,
   cosine weighted, 30 degree half angle) gather the light. A cone steps

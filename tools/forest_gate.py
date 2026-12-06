@@ -289,6 +289,13 @@ def main() -> int:
         if gpu.get("passes"):
             passes = ", ".join(f"{p['name']} {p['ms']:.2f}" for p in gpu["passes"])
             print(f"forest_gate: GPU time at the end {gpu['frame_ms']:.2f} ms ({passes} ms)")
+        gi = editor.last_frame()["gi"]
+        if gi["on"]:
+            # The bounce light's time cap (gi_ms_per_frame): bricks lit a frame, the most allowed, and the
+            # time a brick took as measured.
+            print(f"forest_gate: bounce light: {gi['lit']} bricks lit a frame of {gi['allowed']} allowed; "
+                  f"its time fitted as {gi['fixed_ms']:.2f} ms however few and {gi['ms_per_brick']:.4f} ms a brick; "
+                  f"{gi['waiting']} waiting")
         if real_gpu:
             failures += speed_failures(times)
             failures += [f"{name} leg: {f}" for name, t in leg_times.items() for f in speed_failures(t)]
