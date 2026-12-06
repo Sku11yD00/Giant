@@ -53,6 +53,30 @@ struct VoxelLightStats {
 inline constexpr u32 k_voxel_light_scan = 4096; // pool indices looked at a frame for bricks where bodies changed
 inline constexpr u32 k_voxel_light_rest = 8;    // frames a brick lit for them is left before it is lit for them again
 
+inline constexpr u32 k_voxel_light_least = 32; // bricks a frame the GPU time cap never goes under (nor over the settings' most)
+
+// How many bricks to light a frame so the "gi" pass stays near a GPU time
+// (RenderSettings::gi_ms_per_frame): the time a brick takes, measured from
+// the pass's GPU timing over the last frames, into the time allowed. A
+// forest's bricks hold far more filled voxels than a town's surface shells,
+// so the same number of bricks costs several times as much there.
+class VoxelLightBudget {
+public:
+    // `most`: the settings' bricks a frame; `target_ms` <= 0, or nothing
+    // measured yet: `most`. Else what fits the time, between
+    // k_voxel_light_least (or `most`, if fewer) and `most`.
+    u32 bricks(u32 most, float target_ms) const;
+    // A frame's "gi" GPU time and the bricks it lit. Few bricks (under 8)
+    // tell little past the pass's fixed cost: left out.
+    void measured(float ms, u32 lit);
+    // Global illumination off: measured afresh when back on.
+    void forget() { m_per_brick = 0.0f; }
+    float ms_per_brick() const { return m_per_brick; } // 0: not measured yet
+
+private:
+    float m_per_brick = 0.0f;
+};
+
 class VoxelLight {
 public:
     explicit VoxelLight(u32 capacity);

@@ -216,6 +216,18 @@ public:
     // moved, a slab just come into view, a rebuild, a full pool) it must
     // stay a mesh, or it would vanish.
     bool holds(u32 index) const;
+    // The same for many instances asked one after another with nothing changed between (one frame's):
+    // `seen` (begun empty) keeps, per level, the bricks last found all there and those last found not, so
+    // instances over the same bricks (neighbours far off, most of them) are not looked up again.
+    struct Seen {
+        static constexpr u32 k_levels = 16; // (levels past these are looked up each time)
+        std::array<voxel::BrickBox, k_levels> there{}, missing{}; // per level; a count of 0: none yet
+    };
+    bool holds(u32 index, Seen& seen) const;
+    // Whether it holds every one of instances `first` to `first + count` but those at `holes` and `kept`
+    // (offsets from `first`, each rising): looking up the bricks under them all once. False: some, none
+    // or all may be held (ask each).
+    bool holds_all(u32 first, u32 count, std::span<const u32> holes, std::span<const u32> kept, Seen& seen) const;
 
     // Pool brick `index`'s level and brick; false when it holds none.
     bool pool_brick(u32 index, u32& level, voxel::BrickCoord& brick) const;
@@ -252,6 +264,9 @@ public:
     static Cut cut(const geometry::ClusterMesh& mesh, float error, bool sums = true);
 
 private:
+    bool held_as_it_is(u32 index) const;   // holds, but for the bricks under it
+    struct Box; // (below)
+    bool bricks_there(const Box& box, Seen& seen) const; // every brick under `box`, on every level, built and settled
     struct Box { // empty by default
         DVec3 min{std::numeric_limits<double>::infinity(), std::numeric_limits<double>::infinity(),
                   std::numeric_limits<double>::infinity()};

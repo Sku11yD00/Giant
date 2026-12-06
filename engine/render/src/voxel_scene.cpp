@@ -2023,6 +2023,11 @@ void VoxelScene::Build::build_voxels() {
         const auto place = [&](const Vec3& p) {
             return rel + rotate(item.rotation, Vec3{p.x * item.scale.x, p.y * item.scale.y, p.z * item.scale.z});
         };
+        // A stand-in lower than a voxel (its bounds across) is no stand-in there: the far field
+        // draws stand-in voxels whole, and where a finer brick is not built yet it shows a coarser
+        // level's, so a 20 m tree in 64 m voxels stood as a 64 m green cube. It still shades and
+        // bounces light as the level's own voxels do.
+        const bool stands = item.stand_in && 2.0f * mesh.bounds.radius * s >= voxel;
         if (mesh.bounds.radius * s <= k_point_share * voxel) {
             // Far smaller than a voxel (a grass tuft or a tree in a coarse level's): one point where
             // it is, added by the brick its middle is in (a few dozen times less work than its
@@ -2045,7 +2050,7 @@ void VoxelScene::Build::build_voxels() {
             const float inside = std::nextafter(edge, 0.0f);
             const Vec3 at = place(mesh.bounds.center);
             builder.add_point({std::clamp(at.x, 0.0f, inside), std::clamp(at.y, 0.0f, inside), std::clamp(at.z, 0.0f, inside)},
-                              chosen.triangles, chosen.area * s * s, normals, item.color, item.stand_in, item.coverage,
+                              chosen.triangles, chosen.area * s * s, normals, item.color, stands, item.coverage,
                               item.ground);
             continue;
         }
@@ -2083,7 +2088,7 @@ void VoxelScene::Build::build_voxels() {
                     // zero, at the middle: add_triangle keeps own.)
                     facing = own + (out - own) * item.canopy;
                 }
-                builder.add_triangle(a, b, d, item.color, item.stand_in, item.coverage, facing, item.ground);
+                builder.add_triangle(a, b, d, item.color, stands, item.coverage, facing, item.ground);
             }
         }
     }
@@ -3184,28 +3189,75 @@ VoxelProbe VoxelScene::probe(u32 level, const DVec3& position) const {
 }
 
 bool VoxelScene::holds(u32 index) const {
-    if (!m_clipmap.placed() || index >= m_copies.size() || m_rebuild_again || m_owed.has(index) ||
-        (index < m_changed.size() && m_changed[index] != 0)) {
+    Seen seen;
+    return holds(index, seen);
+}
+
+bool VoxelScene::holds(u32 index, Seen& seen) const {
+    if (!held_as_it_is(index)) {
         return false;
     }
-    if (!m_copies[index].stand_in) {
-        return false;
+    return bricks_there(m_copies[index].box, seen);
+}
+
+bool VoxelScene::held_as_it_is(u32 index) const {
+    return m_clipmap.placed() && index < m_copies.size() && !m_rebuild_again && !m_owed.has(index) &&
+           !(index < m_changed.size() && m_changed[index] != 0) && m_copies[index].stand_in && !m_copies[index].box.empty();
+}
+
+bool VoxelScene::holds_all(u32 first, u32 count, std::span<const u32> holes, std::span<const u32> kept, Seen& seen) const {
+    // Each as itself (cheap), and the bricks under them all once, about all of them together: every brick
+    // under one is under the whole (where those are all there, so are its).
+    Box all;
+    usize hole = 0, at = 0;
+    for (u32 i = first; i < first + count; ++i) {
+        if (hole < holes.size() && holes[hole] == i - first) {
+            ++hole;
+            continue;
+        }
+        if (at < kept.size() && kept[at] == i - first) {
+            ++at;
+            continue;
+        }
+        if (!held_as_it_is(i)) {
+            return false;
+        }
+        const Box& b = m_copies[i].box;
+        all.min = {std::min(all.min.x, b.min.x), std::min(all.min.y, b.min.y), std::min(all.min.z, b.min.z)};
+        all.max = {std::max(all.max.x, b.max.x), std::max(all.max.y, b.max.y), std::max(all.max.z, b.max.z)};
     }
-    const Box& b = m_copies[index].box;
+    return !all.empty() && bricks_there(all, seen);
+}
+
+bool VoxelScene::bricks_there(const Box& b, Seen& seen) const {
     const u32 top = m_clipmap.levels() - 1;
-    if (b.empty() || !m_clipmap.contains(top, m_clipmap.brick_at(top, b.min)) ||
-        !m_clipmap.contains(top, m_clipmap.brick_at(top, b.max))) {
+    // (Asked of every level: from level 0's bricks at its corners, with no division a level.)
+    const voxel::BrickCoord lo = m_clipmap.brick_at(0, b.min), hi = m_clipmap.brick_at(0, b.max);
+    const int up = static_cast<int>(std::min<u32>(top, 30));
+    if (!m_clipmap.contains(top, {lo.x >> up, lo.y >> up, lo.z >> up}) || !m_clipmap.contains(top, {hi.x >> up, hi.y >> up, hi.z >> up})) {
         return false;
     }
     constexpr u64 k_most_bricks = 512; // more under one instance on a level: not worth checking
+    const auto same = [](const voxel::BrickBox& a, const voxel::BrickBox& c) {
+        return a.count() != 0 && a.min.x == c.min.x && a.min.y == c.min.y && a.min.z == c.min.z && a.max.x == c.max.x &&
+               a.max.y == c.max.y && a.max.z == c.max.z;
+    };
     for (u32 level = 0; level <= top; ++level) {
-        const voxel::BrickBox box = m_clipmap.bricks_touching(level, b.min, b.max);
+        const voxel::BrickBox box = m_clipmap.bricks_between(level, lo, hi);
         if (box.count() == 0) {
             continue;
         }
         if (box.count() > k_most_bricks) {
             return false;
         }
+        const bool kept = level < Seen::k_levels;
+        if (kept && same(seen.there[level], box)) {
+            continue;
+        }
+        if (kept && same(seen.missing[level], box)) {
+            return false;
+        }
+        if (kept) seen.missing[level] = box; // (until found all there, below)
         if (level < m_job_bounds.size() && voxel::intersect(m_job_bounds[level], box).count() > 0) {
             for (const voxel::BrickBox& job : m_job_boxes[level]) {
                 if (voxel::intersect(job, box).count() > 0) {
@@ -3228,6 +3280,10 @@ bool VoxelScene::holds(u32 index) const {
                     }
                 }
             }
+        }
+        if (kept) {
+            seen.there[level] = box;
+            seen.missing[level] = {};
         }
     }
     return true;

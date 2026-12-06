@@ -1,6 +1,7 @@
 #include "scatter_placer.h"
 
 #include <algorithm>
+#include <cmath>
 #include <limits>
 #include <optional>
 
@@ -101,6 +102,15 @@ double ScatterPlacer::farthest2() const {
     return farthest;
 }
 
+double ScatterPlacer::left_out_from() const {
+    double least = std::numeric_limits<double>::infinity();
+    for (const world::CellCoord c : m_cut_short) {
+        // (Nearer than the nearest so far first: few are, so few are looked up.)
+        if (const double d = distance2(c); d < least && !m_cells.contains(c)) least = d;
+    }
+    return std::sqrt(least);
+}
+
 // Takes a cell's placements away (room freed for cells cut short).
 void ScatterPlacer::remove(world::CellCoord cell) {
     const auto it = m_cells.find(cell);
@@ -139,6 +149,9 @@ void ScatterPlacer::update(const world::Scene& scene, const world::TerrainChange
     const bool moved = !(camera_cell == m_camera_cell) || radius != m_radius;
     m_camera_cell = camera_cell;
     m_radius = radius;
+    // (A larger budget is room freed: the cells it left out try again.)
+    m_freed = m_freed || max_instances > m_max_instances;
+    m_max_instances = max_instances;
     if (moved) {
         // Cells out of range go now, before nearer ones arrive wanting room.
         std::vector<world::CellCoord> gone;

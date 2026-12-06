@@ -333,6 +333,9 @@ private:
     std::vector<Page> m_pages; // per level and slot
     std::vector<u32> m_free;   // physical pages
     std::vector<Caster> m_casters;
+    // Each caster's `casts`, 0 or 1, kept beside them: instances that neither moved nor began or stopped
+    // casting are passed over eight at a time, without their casters (large) being read at all.
+    std::vector<u8> m_casts_was;
     std::vector<CellRange> m_seen_cells;    // FrameInput::cells as last tracked
     std::vector<CellRange> m_changed_cells; // scratch
     std::vector<u8> m_look;                 // scratch: 1 for instances in changed cells

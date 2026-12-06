@@ -465,6 +465,27 @@ GIANT_TEST("voxel: clipmap levels double, slots are stable and unique") {
     GIANT_CHECK(clip.bricks_touching(0, {100, 0, 0}, {101, 1, 1}).count() == 0);
     const BrickBox ground = clip.bricks_touching(0, {-1000, -0.01, -1000}, {1000, 0.01, 1000});
     GIANT_CHECK(ground.count() == 8 * 8 * 2);
+    // From level 0's bricks at its corners: the same bricks on every level, either side of zero.
+    {
+        Clipmap far_clip(ClipmapDesc{});
+        far_clip.recenter({-37.3, 12.9, 4001.2});
+        const DVec3 boxes[][2] = {{{-40.1, 10.0, 3999.9}, {-33.7, 19.5, 4003.0}}, {{-1.0, -1.0, 3990.0}, {1.0, 1.0, 4010.0}},
+                                  {{-300.2, -64.0, 3700.0}, {-299.9, -63.9, 3700.1}}, {{-5000.0, -5000.0, -5000.0}, {5000.0, 5000.0, 9000.0}},
+                                  {{-36.0, 12.0, 4000.0}, {-36.0, 12.0, 4000.0}}};
+        bool same = true;
+        u64 touched_any = 0;
+        for (const auto& b : boxes) {
+            const BrickCoord lo = far_clip.brick_at(0, b[0]), hi = far_clip.brick_at(0, b[1]);
+            for (u32 level = 0; level < far_clip.levels(); ++level) {
+                const BrickBox by_place = far_clip.bricks_touching(level, b[0], b[1]);
+                const BrickBox by_brick = far_clip.bricks_between(level, lo, hi);
+                same = same && by_place.count() == by_brick.count() &&
+                       (by_place.count() == 0 || (by_place.min == by_brick.min && by_place.max == by_brick.max));
+                touched_any += by_place.count();
+            }
+        }
+        GIANT_CHECK(same && touched_any > 100);
+    }
 }
 
 GIANT_TEST("voxel: moving the camera brings in exactly the new slabs") {
@@ -612,11 +633,33 @@ GIANT_TEST("voxel: a block of small things fills voxels by its cover, as stand-i
                 b.add_block({0.0f, 0.0f, 0.0f}, {4.0f, nan, 4.0f}, green, 1.0f) == 0 &&
                 b.add_block({0.0f, 0.0f, 0.0f}, {4.0f, 4.0f, 4.0f}, green, nan) == 0 && b.empty());
     GIANT_CHECK(b.add_block({-6.0f, -6.0f, 12.0f}, {2.0f, 2.0f, 40.0f}, green, 1.0f) == 2 && b.build().count() == 2);
+    // A wood lower than a voxel: none (not a 64 m cube standing over 20 m of trees, wherever the
+    // ground lies in it), however much of the voxel it fills or which voxels it crosses.
+    b.reset(64.0f, 7);
+    GIANT_CHECK(b.add_block({0.0f, 62.0f, 0.0f}, {64.0f, 82.0f, 64.0f}, green, 1.0f) == 0);
+    GIANT_CHECK(b.add_block({0.0f, 50.0f, 0.0f}, {64.0f, 90.0f, 64.0f}, green, 1.0f) == 0);
+    GIANT_CHECK(b.add_block({0.0f, 10.0f, 0.0f}, {64.0f, 60.0f, 64.0f}, green, 1.0f) == 0);
+    GIANT_CHECK(b.build().count() == 0);
+    // A voxel high or more: rounded to the nearest voxel, not out. 70 m from 62 m: the second
+    // voxel (62 to 64 is under half the first), not the third (128 to 132).
+    b.reset(64.0f, 7);
+    b.add_block({0.0f, 62.0f, 0.0f}, {64.0f, 132.0f, 64.0f}, green, 1.0f);
+    brick = b.build();
+    GIANT_CHECK(brick.count() == 1 && brick.occupied(voxel_index(0, 1, 0)));
+    // In 8 m voxels the same wood (2 m to 22 m) is 0 m to 24 m; from 2 m to 11 m, 0 m to 8 m.
+    b.reset(8.0f, 7);
+    b.add_block({0.0f, 2.0f, 0.0f}, {8.0f, 22.0f, 8.0f}, green, 1.0f);
+    brick = b.build();
+    GIANT_CHECK(brick.count() == 3 && brick.occupied(voxel_index(0, 2, 0)));
+    b.reset(8.0f, 7);
+    b.add_block({0.0f, 2.0f, 0.0f}, {8.0f, 11.0f, 8.0f}, green, 1.0f);
+    brick = b.build();
+    GIANT_CHECK(brick.count() == 1 && brick.occupied(voxel_index(0, 0, 0)));
     // Small blocks in one coarse voxel add up: four quarter-plan blocks, wholly covered, fill it.
     b.reset(16.0f, 7);
     for (int k = 0; k < 4; ++k) {
         const float x = static_cast<float>(k % 2) * 8.0f, z = static_cast<float>(k / 2) * 8.0f;
-        b.add_block({x, 0.0f, z}, {x + 8.0f, 10.0f, z + 8.0f}, green, 1.0f);
+        b.add_block({x, 0.0f, z}, {x + 8.0f, 20.0f, z + 8.0f}, green, 1.0f);
     }
     brick = b.build();
     GIANT_CHECK(brick.count() == 1 && brick.stands_in(voxel_index(0, 0, 0)));

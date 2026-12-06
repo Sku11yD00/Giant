@@ -65,6 +65,7 @@ class InstanceStore;    // src/instance_store.h
 class TerrainPaintStore; // src/terrain_paint.h
 class ShadowPages;      // src/shadow_pages.h
 class VoxelLight;       // src/voxel_light.h
+class VoxelLightBudget; // src/voxel_light.h
 struct ShadowWindows;
 struct DecalBins;       // src/decals.h
 struct LightBins;       // src/lights.h
@@ -764,6 +765,12 @@ struct RenderSettings {
     // frames. Off: the flat sky and ground colours.
     bool gi = true;
     u32 gi_bricks_per_frame = 256;
+    // The "gi" pass's GPU time a frame is held near this many milliseconds:
+    // fewer bricks are lit a frame where each costs more (a forest's are
+    // full of leaves, a town's are surface shells), never under 32 nor over
+    // gi_bricks_per_frame, so light follows changes more slowly there. 0:
+    // gi_bricks_per_frame always.
+    float gi_ms_per_frame = 1.5f;
     // A voxel gathers its light with cones that sample coarser voxels as
     // they widen. On: each such sample is the eight voxels round the point,
     // weighted by distance, so the light changes smoothly from voxel to
@@ -1260,6 +1267,9 @@ struct RenderStats {
     // The far field (this frame, on the CPU).
     bool far_field = false; // on this frame
     u32 far_culled = 0;     // instances left to the voxel world
+    u32 cells_whole = 0;    // cells drawn whole (each wholly within the far field's distance), not one by one
+    u32 cells_past = 0;     // cells wholly past it, each instance asked only whether the voxel world holds it
+    u32 cells_held = 0;     // of those, cells the voxel world held whole (asked once, not instance by instance)
     // Sun shadows (this frame, on the CPU; requests are a few frames old).
     bool shadows = false;     // on this frame
     u32 shadow_pages = 0;     // pages with room in the pool
@@ -1284,6 +1294,8 @@ struct RenderStats {
     u32 gi_lit = 0;       // voxel bricks lit this frame
     u32 gi_cleared = 0;   // bricks new in the pool, cleared to wait for their light
     u32 gi_waiting = 0;   // new or rebuilt bricks not lit yet
+    u32 gi_allowed = 0;   // bricks it was allowed this frame (gi_bricks_per_frame, held to gi_ms_per_frame)
+    float gi_ms_per_brick = 0.0f; // the "gi" pass's GPU time a brick lit, as measured lately (0: not yet)
     // Reflections (this frame).
     bool reflections = false;        // voxel cones on
     bool screen_reflections = false; // screen-space rays on
@@ -1634,6 +1646,10 @@ public:
     void render(rhi::CommandList& cmd, rhi::TextureHandle target, const FrameInput& frame);
 
     const RenderStats& last_stats() const { return m_stats; }
+    // The last frame's instances drawn as meshes (into its FrameInput::instances, in order) and, per
+    // instance, whether it cast sun shadows (tests and tools).
+    std::span<const u32> drawn_instances() const { return m_valid; }
+    std::span<const u8> casting_instances() const { return m_casts; }
     // The particles' records on the GPU (src/particles.h; tests read it back).
     rhi::BufferHandle particle_ring() const { return m_particle_ring; }
     // The last render()'s CPU milliseconds by section.
@@ -1756,9 +1772,14 @@ private:
         rhi::BufferHandle occluded_clusters;
         rhi::BufferHandle occluded_instances;
         u32 instance_capacity = 0;
+        // Each queue's and the visible list's room (items): made for the frame's instances, and
+        // doubled when the counters read back say one overflowed (`grow`: their overflow bits).
+        u32 queue_capacity = 0, visible_capacity = 0;
+        u32 grow = 0;
         // Counters copied back each frame, tagged with the device frame.
         rhi::BufferHandle readback[3];
         u64 readback_frame[3] = {~u64{0}, ~u64{0}, ~u64{0}};
+        u32 readback_queue[3] = {}, readback_visible[3] = {}; // the room each was counted with
     };
     struct FrameData; // this frame's uploads and descriptors (renderer.cpp)
 
@@ -2166,6 +2187,10 @@ private:
     std::vector<gpu::ShadowLevel> m_shadow_levels;
     // Global illumination.
     std::unique_ptr<VoxelLight> m_light_plan;
+    std::unique_ptr<VoxelLightBudget> m_gi_budget; // bricks a frame held to gi_ms_per_frame
+    std::array<u32, 2> m_gi_lit_before{}; // bricks lit the last two frames (the GPU's timings are a frame or two late)
+    float m_gi_timed = -1.0f;             // the "gi" time last taken in (the same frame's is not taken twice)
+    u32 m_gi_allowed = 0;                 // bricks allowed this frame
     rhi::BufferHandle m_voxel_light; // u32 per voxel, beside the brick pool (made on first use)
     bool m_voxel_light_failed = false; // could not be made: not tried again until gi is turned off and on
     // Lamps in it (src/voxel_lamps.h): a lamp word per voxel (made with the
@@ -2280,9 +2305,56 @@ private:
     std::vector<MeshId> m_builtin; // by BuiltinMesh
     // Per-frame scratch, kept to avoid allocating every frame.
     std::vector<u32> m_valid;    // instances (into frame.instances) with a live mesh, drawn as meshes
+    // A world cell's instances (FrameInput::cells, kept by the cell's place in that list and checked by its
+    // version and size) as last looked at: what each frame's passes over the instances would otherwise read
+    // from every one of them, again and again.
+    struct CellLook {
+        static constexpr u32 k_kept = 4; // meshes and materials at most (more: not usable)
+        u64 version = 0;         // of the cell looked at (0: none)
+        u32 count = 0;
+        bool usable = false;     // false: more meshes or materials than kept, or a mesh not there yet
+        u64 meshes_version = 0;  // the mesh table's when a mesh was not there (looked at again once it moves)
+        DVec3 lo{}, hi{};        // around its instances' bounding spheres
+        DVec3 at_lo{}, at_hi{};  // around their positions
+        std::array<MeshId, k_kept> meshes{};
+        std::array<geometry::Sphere, k_kept> bounds{}; // each mesh's when looked at (another: looked at again)
+        std::array<u32, k_kept> materials{};
+        u32 mesh_count = 0, material_count = 0;
+        double most_radius = 0.0; // the largest of its spheres (as the far field judges them)
+        bool kept_as_mesh = false; // one moves (or its sphere is no number): never left to the voxel world
+        bool finite = true;        // every instance's place and sphere finite (else not usable)
+        std::vector<u32> holes; // its instances with no mesh (k_no_mesh: never drawn), from its first
+        std::vector<u32> kept;  // its always_mesh ones (drawn wherever they are; not in lo/hi), from its first
+    };
+    std::vector<CellLook> m_cell_looks; // by the cell's place in FrameInput::cells
+    // This frame's cells with every instance drawn as a mesh (but those with no mesh), in order: each the
+    // run of m_valid from `at`, `drawn` long.
+    struct DrawnCell {
+        u32 at = 0;
+        u32 drawn = 0;
+        const CellLook* look = nullptr;
+    };
+    std::vector<DrawnCell> m_drawn_cells;
+    std::vector<u32> m_valid_alone; // the rest of m_valid: instances looked at one by one this frame
+    const CellLook* cell_look(const FrameInput& frame, const CellRange& cell, CellLook& look);
+    // Calls `whole(cell)` for each run of m_valid that is a drawn cell, and `one(index)` for the rest.
+    template <class Whole, class One> void each_valid(Whole&& whole, One&& one) const {
+        usize j = 0, k = 0;
+        while (j < m_valid.size()) {
+            if (k < m_drawn_cells.size() && j == m_drawn_cells[k].at) {
+                whole(m_drawn_cells[k]);
+                j += m_drawn_cells[k].drawn;
+                ++k;
+            } else {
+                one(m_valid[j]);
+                ++j;
+            }
+        }
+    }
     bool m_far_field = false;    // this frame
     std::vector<gpu::VoxelLevel> m_voxel_levels; // this frame's, reused
     u32 m_far_culled = 0;        // this frame: instances left to the voxel world
+    u32 m_cells_whole = 0, m_cells_past = 0, m_cells_held = 0; // this frame: RenderStats' own
     std::vector<u32> m_selected; // CPU culling: clusters of one instance
     std::vector<u32> m_entries;  // CPU culling: (instance, cluster) pairs, flattened
     std::vector<u32> m_wanted;   // CPU culling: groups of one instance not loaded

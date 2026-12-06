@@ -764,7 +764,7 @@ int run(const Options& options) {
     // A screenshot (taken by a command) is the command's time.
     editor::FramePhaseMs phase_ms{};
     rhi::DeviceCounts device_mark = device->counts(); // the device's totals when the last frame was timed
-    float frame_wait_ms = 0.0f;      // the frame being timed: begin_frame's wait for the GPU
+    float frame_wait_ms = 0.0f;      // the frame being timed: its waits for the GPU (end_frame's, begin_frame's)
     float frame_release_ms = 0.0f;   // and its freeing
     auto phase_mark = clock::now();
     bool in_screenshot = false;
