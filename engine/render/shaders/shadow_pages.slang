@@ -564,7 +564,11 @@ float shadow_soften(Shadows s, ByteAddressBuffer levels, ByteAddressBuffer table
             float lit = -1.0;
             float g = grown;
             if (turn < 2) {
-                const ShadowAt fine = shadow_at(s, levels, table, view, level - 1, world, n, tangent, push, k_shadow_tent + 1.0);
+                // (With the margin the coarser level's filter had, two of these texels each, three
+                // by the slope's tangent: what casts from as near as that is the point's own filter's
+                // alone (turn 2), or a small thing standing in a wide soft edge darkens it around.)
+                ShadowAt fine = shadow_at(s, levels, table, view, level - 1, world, n, tangent, push, 6.0);
+                fine.depth += fine.lv.texel_size * s.depth_scale;
                 if (ask && fine.inside) {
                     shadow_request(s, level - 1, fine.slot);
                 }
