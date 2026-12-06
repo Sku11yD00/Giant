@@ -464,6 +464,11 @@ float4 voxel_bounce(VoxelWorld w, RWByteAddressBuffer light, float3 p, float3 n)
 // --- Reflections ----------------------------------------------------------
 
 static const uint k_reflection_steps = 48;
+// Steps that blend the voxels round them and meet something, per ray: the
+// first few, where it meets the surface it mirrors (what made the squares);
+// past them the nearest voxel alone, as the blend's shading of up to eight
+// voxels a step cost ~4.5 ms at 4K on an RTX 5090.
+static const uint k_reflection_blends = 3;
 
 // The light reflected towards a glossy surface point (camera-relative,
 // normal `n`): a cone through the lit voxel world along the mirror
@@ -506,6 +511,7 @@ float4 trace_reflection(VoxelWorld w, RWByteAddressBuffer light, Frame f, float3
     if ((w.stand_ins & k_no_water) == 0u && f.sea_level > k_no_sea && p.y < f.sea_level) {
         top = max(top, f.sea_level);
     }
+    uint blends = 0; // steps whose blend met something (k_reflection_blends at most)
     for (uint s = 0; s < k_reflection_steps && a < 0.95; ++s) {
         const float wanted_size = max(t * cone_tan, t / 6.0);
         const float wanted = ceil(log2(max(wanted_size / voxel0, 1.0)));
@@ -553,11 +559,12 @@ float4 trace_reflection(VoxelWorld w, RWByteAddressBuffer light, Frame f, float3
         // ray passing close by takes part of it. Not for the water pass: its
         // own surface's voxels are left out below, which the blend does not
         // know.
-        const bool blend = g_smooth_cones && used > first && (w.stand_ins & k_no_water) == 0u &&
+        const bool blend = g_smooth_cones && used > first && blends < k_reflection_blends && (w.stand_ins & k_no_water) == 0u &&
                            around_inside(w, levels, p + dir * t, used);
         float4 met = float4(0.0, 0.0, 0.0, 0.0);
         if (blend) {
             met = voxels_around(w, light, f, levels, pool, table, p + dir * t, dir, ground, used, met, index);
+            blends += met.a > 0.0 ? 1u : 0u;
         } else {
             if (filled) {
                 filled = dot(ground.xyz, centre) - ground.w >= 0.5 * size;
