@@ -2448,7 +2448,7 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
                 {"contact_shadows", {{"type", "boolean"}}},
                 {"contact_shadow_length", number(0.05, 2, "Metres contact shadows are looked for towards the sun. Default 0.3.")},
                 {"diag_sun_step_degrees", number(0.01, 5, "TEST ONLY: the sun's step between shadow views, degrees (0.25 default).")},
-                {"diag_shadow_filter", {{"type", "integer"}, {"minimum", 0}, {"maximum", 1}}},
+                {"diag_shadow_filter", {{"type", "integer"}, {"minimum", 0}, {"maximum", 2}}},
                 {"shadow_softness", number(0, 4, "How soft the sun's shadows get with distance from what casts them. 1: the real sun (default); 0: hard.")},
                 {"character_occlusion", {{"type", "boolean"}}},
                 {"gi_characters", {{"type", "boolean"}}},

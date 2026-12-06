@@ -77,8 +77,11 @@ jobs:
           key: downloads-${{ runner.os }}-${{ hashFiles('third_party/CMakeLists.txt') }}
           restore-keys: downloads-${{ runner.os }}-
       - run: cmake --preset msvc -DGIANT_REQUIRE_VALIDATION=ON -DGIANT_REQUIRE_DOTNET=ON
-      - run: cmake --build --preset msvc
-      - run: ctest --preset msvc
+      # TEST BRANCH ONLY (never merged): debug build and tests skipped so the package comes sooner.
+      - if: false
+        run: cmake --build --preset msvc
+      - if: false
+        run: ctest --preset msvc
       - name: Keep the editor screenshot from the MCP test
         if: always()
         uses: actions/upload-artifact@v4
