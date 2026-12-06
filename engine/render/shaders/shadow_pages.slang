@@ -244,10 +244,8 @@ static const int k_shadow_tent_taps = 8;
 float shadow_tent(ShadowAt a, ByteAddressBuffer table, ByteAddressBuffer atlas) {
     const int2 base = int2(floor(a.uv - k_shadow_tent + 0.5));
     float wx[k_shadow_tent_taps];
-    float wy[k_shadow_tent_taps];
     [unroll] for (int i = 0; i < k_shadow_tent_taps; ++i) {
         wx[i] = max(k_shadow_tent - abs(float(base.x + i) + 0.5 - a.uv.x), 0.0);
-        wy[i] = max(k_shadow_tent - abs(float(base.y + i) + 0.5 - a.uv.y), 0.0);
     }
     float lit = 0.0;
     float weight = 0.0;
@@ -265,24 +263,27 @@ float shadow_tent(ShadowAt a, ByteAddressBuffer table, ByteAddressBuffer atlas) 
                               wx[2] * (asfloat(d0.z) <= a.depth ? 1.0 : 0.0) + wx[3] * (asfloat(d0.w) <= a.depth ? 1.0 : 0.0) +
                               wx[4] * (asfloat(d1.x) <= a.depth ? 1.0 : 0.0) + wx[5] * (asfloat(d1.y) <= a.depth ? 1.0 : 0.0) +
                               wx[6] * (asfloat(d1.z) <= a.depth ? 1.0 : 0.0) + wx[7] * (asfloat(d1.w) <= a.depth ? 1.0 : 0.0);
-            lit += wy[j] * row;
+            const float wy = max(k_shadow_tent - abs(float(base.y + j) + 0.5 - a.uv.y), 0.0);
+            lit += wy * row;
+            weight += wy;
             at += k_shadow_texels;
         }
         float across = 0.0;
-        float down = 0.0;
         [unroll] for (int i = 0; i < k_shadow_tent_taps; ++i) {
             across += wx[i];
-            down += wy[i];
         }
-        weight = across * down;
+        weight *= across;
     } else {
-        // (Across a page's edge or the window's: tap by tap.)
+        // (Across a page's edge or the window's: tap by tap, not unrolled, as it
+        // is inlined wherever the sun is looked up.)
         [loop] for (int j = 0; j < k_shadow_tent_taps; ++j) {
-            [unroll] for (int i = 0; i < k_shadow_tent_taps; ++i) {
+            [loop] for (int i = 0; i < k_shadow_tent_taps; ++i) {
                 float valid;
                 const float v = shadow_tap(table, atlas, a.level_at, a.lv, base + int2(i, j), a.depth, 0.0, valid);
-                lit += v * wx[i] * wy[j] * valid;
-                weight += wx[i] * wy[j] * valid;
+                const float w = max(k_shadow_tent - abs(float(base.x + i) + 0.5 - a.uv.x), 0.0) *
+                                max(k_shadow_tent - abs(float(base.y + j) + 0.5 - a.uv.y), 0.0) * valid;
+                lit += v * w;
+                weight += w;
             }
         }
     }
