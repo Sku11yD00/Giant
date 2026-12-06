@@ -1556,9 +1556,13 @@ cut into tiles, one per world cell, kept in `Scene::terrain`:
   (`voxel::BrickBuilder::add_block`: a voxel is filled when the cover
   of the columns in it reaches its dithered threshold, so a thin wood
   is a sparse field and a thick one solid). A voxel only columns fill
-  is a cut voxel (`voxel::pack_cut_voxel`): the slab of it between the
-  columns' bottom and top (their averages by cover, in sixteenths of
-  its height), packed in a normal code nothing else makes (first
+  is a cut voxel (`voxel::pack_cut_voxel`): a slab of it from the
+  columns' lowest bottom, as thick as they are on average by cover (so
+  on a slope it lies on the low side's ground), down to the voxel's
+  floor where its own ground is in it too (still met), in sixteenths of
+  its height; water over half the voxel wins over it, and a sliver
+  under a sixteenth where a column goes on into the next voxel is left
+  to that one. It is packed in a normal code nothing else makes (first
   octahedral byte 0, the second the slab; it faces up). Every march
   (`voxel_march.slang`: the far field, sun and bounce rays) hits a cut
   voxel only where the ray meets its slab, and cones take it as fog

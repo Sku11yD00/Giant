@@ -127,10 +127,12 @@ public:
     // voxel's plan the box lies over: filled when the sum reaches the
     // voxel's dithered threshold, so a thin wood is a sparse field and a
     // thick one solid. A voxel only blocks fill is a cut voxel
-    // (pack_cut_voxel): the slab between the blocks' bottom and top in it
-    // (their averages, by share), so a wood lower than a coarse voxel is a
-    // low slab there, not a cube taller than it. Facing up. Returns the
-    // voxels looked at.
+    // (pack_cut_voxel): a slab from their lowest bottom in it, as thick as
+    // they are on average by share (down to its floor where the voxel's
+    // own ground is in it too), so a wood lower than a coarse voxel is a
+    // low slab there, not a cube taller than it; water over half of it
+    // wins, and a part under a sixteenth of a voxel where the block goes on
+    // into the next is left out. Facing up. Returns the voxels looked at.
     u32 add_block(const Vec3& lo, const Vec3& hi, const Vec3& color, float cover);
     // A whole object far smaller than a voxel, at `at` (outside the brick: nothing), as its
     // `triangles` would add were each wholly in that voxel: their `area` in all (cut-outs' cover),
@@ -155,11 +157,13 @@ private:
         Part own;   // triangles of objects that stay meshes
         Part stand; // the stand-in triangles'
         Part water; // water's surface
-        // Of `stand`, what blocks gave (add_block): their share, and their bottom and top in the
-        // voxel (shares of its height) times their share.
+        // Of `stand`, what blocks gave (add_block): their share, their lowest bottom in the voxel
+        // and their thickness in it times their share (shares of its height); and whether stand-in
+        // triangles gave the rest.
         float block = 0.0f;
-        float block_bottom = 0.0f;
-        float block_top = 0.0f;
+        float block_bottom = 2.0f;
+        float block_thick = 0.0f;
+        bool shapes = false;
         bool touched = false;
     };
     void add(u32 index, const Vec3& color, const Vec3& normal, float coverage, float cover, bool stand_in);

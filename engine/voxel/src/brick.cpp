@@ -232,6 +232,7 @@ void BrickBuilder::add(u32 index, const Vec3& color, const Vec3& normal, float c
         m_list[m_touched++] = static_cast<u16>(index);
     }
     Part& part = m_water ? sum.water : stand_in ? sum.stand : sum.own;
+    sum.shapes = sum.shapes || (stand_in && !m_water);
     part.color += color * coverage;
     part.normal += normal * coverage;
     part.weight += coverage;
@@ -345,6 +346,7 @@ u32 BrickBuilder::add_point(const Vec3& at, u32 triangles, float area, const Vec
         m_list[m_touched++] = static_cast<u16>(index);
     }
     Part& part = stand_in ? sum.stand : sum.own;
+    sum.shapes = sum.shapes || stand_in;
     part.color += color * (coverage * n);
     const bool facing = std::isfinite(normals.x) && std::isfinite(normals.y) && std::isfinite(normals.z);
     part.normal += (facing ? normals : Vec3{}) * coverage;
@@ -393,7 +395,10 @@ u32 BrickBuilder::add_block(const Vec3& lo, const Vec3& hi, const Vec3& color, f
                 const float floor_y = static_cast<float>(y) * s;
                 const float bottom = (std::max(a.y, floor_y) - floor_y) / s;
                 const float top = (std::min(b.y, floor_y + s) - floor_y) / s;
-                if (!(top > bottom)) {
+                // (A sliver of a voxel, under a sixteenth, where the block goes on past it into the next:
+                // left to that one, not a stray thin slab of its own.)
+                const bool goes_on = (bottom <= 0.0f && lo.y < floor_y) || (top >= 1.0f && hi.y > floor_y + s);
+                if (!(top > bottom) || (top - bottom < 1.0f / 16.0f && goes_on)) {
                     continue;
                 }
                 const u32 index = voxel_index(x, y, z);
@@ -406,8 +411,8 @@ u32 BrickBuilder::add_block(const Vec3& lo, const Vec3& hi, const Vec3& color, f
                 sum.stand.normal += Vec3{0.0f, 1.0f, 0.0f} * share;
                 sum.stand.weight += share;
                 sum.block += share;
-                sum.block_bottom += bottom * share;
-                sum.block_top += top * share;
+                sum.block_bottom = std::min(sum.block_bottom, bottom);
+                sum.block_thick += (top - bottom) * share;
                 sum.stand.cover += share;
             }
         }
@@ -424,17 +429,20 @@ Brick BrickBuilder::build() const {
     for (u32 k = 0; k < m_touched; ++k) {
         const u32 i = m_list[k];
         const Sum& sum = m_sums[i];
-        // Opposite faces in one voxel (a thin wall) cancel: pack_voxel
-        // then falls back to +Y.
-        if (fills(sum.stand, i)) {
+        // Blocks alone (no far tree's triangles in it): a slab of the voxel, from their lowest
+        // bottom as thick as they are on the whole (so on a slope it sits on the low side's ground,
+        // not floating over it), down to the voxel's floor where its ground is in it too (its
+        // ground stays hit), and lost to water (a lake under a tile's mean height is no wood).
+        const bool blocks = sum.block > 0.0f && !sum.shapes;
+        const bool water = sum.water.weight > 0.0f && sum.water.cover >= k_water_share;
+        if (fills(sum.stand, i) && !(blocks && water)) {
             const Vec3 color = sum.stand.color / sum.stand.weight;
-            // Blocks alone (no far tree's triangles in it): the slab they fill, unless it is all of it.
-            const float bottom = sum.block > 0.0f ? sum.block_bottom / sum.block : 0.0f;
-            const float top = sum.block > 0.0f ? sum.block_top / sum.block : 1.0f;
-            if (sum.block >= 0.999f * sum.stand.weight && (bottom > 1.0f / 32.0f || top < 31.0f / 32.0f)) {
+            const float bottom = blocks && !fills(sum.own, i) ? std::min(sum.block_bottom, 1.0f) : 0.0f;
+            const float top = blocks ? std::min(std::min(sum.block_bottom, 1.0f) + sum.block_thick / sum.block, 1.0f) : 1.0f;
+            if (blocks && (bottom > 1.0f / 32.0f || top < 31.0f / 32.0f)) {
                 brick.set(i, pack_cut_voxel(color, bottom, top), true);
             } else {
-                brick.set(i, pack_voxel(color, sum.stand.normal), true);
+                brick.set(i, pack_voxel(color, sum.stand.normal), true); // (opposite faces in one voxel, a thin wall, cancel: +Y)
             }
         } else if (sum.water.weight > 0.0f && (sum.water.cover >= k_water_share || (sum.water.cover > 1e-3f && !fills(sum.own, i)))) {
             brick.set(i, pack_water_voxel(sum.water.color / sum.water.weight));

@@ -588,15 +588,25 @@ GIANT_TEST("voxel: a block of small things fills voxels by its cover, as stand-i
     GIANT_CHECK(brick.count() == 1 && brick.stands_in(voxel_index(0, 0, 0)) && cut_voxel(low) && !water_voxel(low));
     GIANT_CHECK(cut_bottom(low) == 2.0f / 16.0f && cut_top(low) == 0.5f && unpack_normal(low) == (Vec3{0.0f, 1.0f, 0.0f}));
     GIANT_CHECK(std::fabs(unpack_color(low).y - 0.5f) < 0.05f);
-    // Across a voxel's top: the slab in each (62 m to 82 m: 60 m to 64 m, then 64 m to 84 m).
+    // Across a voxel's top: the slab in each (50 m to 82 m: 48 m to 64 m, then 64 m to 84 m); a
+    // sliver under a sixteenth where it goes on into the next is left to that one (62 m to 82 m:
+    // only 64 m to 84 m), not where the block ends in it (1 m to 3 m: the least slab, an eighth).
     b.reset(64.0f, 7);
-    b.add_block({0.0f, 62.0f, 0.0f}, {64.0f, 82.0f, 64.0f}, green, 1.0f);
+    b.add_block({0.0f, 50.0f, 0.0f}, {64.0f, 82.0f, 64.0f}, green, 1.0f);
     brick = b.build();
     const u32 under = brick.voxels[voxel_index(0, 0, 0)];
     const u32 over = brick.voxels[voxel_index(0, 1, 0)];
     GIANT_CHECK(brick.count() == 2 && cut_voxel(under) && cut_voxel(over));
-    GIANT_CHECK(cut_bottom(under) == 15.0f / 16.0f && cut_top(under) == 1.0f);
+    GIANT_CHECK(cut_bottom(under) == 12.0f / 16.0f && cut_top(under) == 1.0f);
     GIANT_CHECK(cut_bottom(over) == 0.0f && cut_top(over) == 5.0f / 16.0f);
+    b.reset(64.0f, 7);
+    b.add_block({0.0f, 62.0f, 0.0f}, {64.0f, 82.0f, 64.0f}, green, 1.0f);
+    brick = b.build();
+    GIANT_CHECK(brick.count() == 1 && brick.occupied(voxel_index(0, 1, 0)));
+    b.reset(64.0f, 7);
+    b.add_block({0.0f, 1.0f, 0.0f}, {64.0f, 3.0f, 64.0f}, green, 1.0f);
+    brick = b.build();
+    GIANT_CHECK(brick.count() == 1 && cut_top(brick.voxels[voxel_index(0, 0, 0)]) == 2.0f / 16.0f);
     // Voxels it fills whole: plain voxels (in 8 m voxels, 0 m to 24 m).
     b.reset(8.0f, 7);
     b.add_block({0.0f, 0.0f, 0.0f}, {8.0f, 24.0f, 8.0f}, green, 1.0f);
@@ -620,6 +630,26 @@ GIANT_TEST("voxel: a block of small things fills voxels by its cover, as stand-i
     b.add_block({32.0f, 0.0f, 0.0f}, {64.0f, 32.0f, 64.0f}, green, 1.0f);
     brick = b.build();
     GIANT_CHECK(brick.count() == 1 && cut_top(brick.voxels[voxel_index(0, 0, 0)]) == 6.0f / 16.0f);
+    // On a slope (one half's wood 0 m to 16 m, the other's 32 m to 48 m): from the lowest bottom, as
+    // thick as they are (0 m to 16 m), not a band over the low side (16 m to 32 m) nor the whole span.
+    b.reset(64.0f, 7);
+    b.add_block({0.0f, 0.0f, 0.0f}, {32.0f, 16.0f, 64.0f}, green, 1.0f);
+    b.add_block({32.0f, 32.0f, 0.0f}, {64.0f, 48.0f, 64.0f}, green, 1.0f);
+    brick = b.build();
+    GIANT_CHECK(cut_bottom(brick.voxels[voxel_index(0, 0, 0)]) == 0.0f && cut_top(brick.voxels[voxel_index(0, 0, 0)]) == 0.25f);
+    // Its ground in it too (a mesh's own triangles): the slab down to the floor, so the ground is still met.
+    b.reset(64.0f, 7);
+    b.add_triangle({0.0f, 8.0f, 0.0f}, {0.0f, 8.0f, 128.0f}, {128.0f, 8.0f, 0.0f}, {0.4f, 0.3f, 0.2f});
+    b.add_block({0.0f, 8.0f, 0.0f}, {64.0f, 28.0f, 64.0f}, green, 1.0f);
+    brick = b.build();
+    GIANT_CHECK(brick.stands_in(voxel_index(0, 0, 0)) && cut_bottom(brick.voxels[voxel_index(0, 0, 0)]) == 0.0f &&
+                cut_top(brick.voxels[voxel_index(0, 0, 0)]) == 7.0f / 16.0f);
+    // Over a lake (water over half the voxel): the water, not a slab of wood.
+    b.reset(64.0f, 7);
+    b.add_water_triangle({0.0f, 8.0f, 0.0f}, {0.0f, 8.0f, 128.0f}, {128.0f, 8.0f, 0.0f}, {0.02f, 0.05f, 0.06f});
+    b.add_block({0.0f, 8.0f, 0.0f}, {64.0f, 28.0f, 64.0f}, green, 1.0f);
+    brick = b.build();
+    GIANT_CHECK(water_voxel(brick.voxels[voxel_index(0, 0, 0)]) && !brick.stands_in(voxel_index(0, 0, 0)));
     // A far tree's triangles in it as well: a plain voxel (the tree stands in whole).
     b.reset(64.0f, 7);
     b.add_block({0.0f, 0.0f, 0.0f}, {64.0f, 20.0f, 64.0f}, green, 1.0f);
