@@ -3274,7 +3274,7 @@ const Renderer::CellLook* Renderer::cell_look(const FrameInput& frame, const Cel
     if (cell.version == 0 || cell.count == 0 || usize{cell.first} + cell.count > frame.instances.size()) {
         return nullptr;
     }
-    if (look.version == cell.version && look.count == cell.count) {
+    if (look.version == cell.version && look.first == cell.first && look.count == cell.count) {
         if (!look.usable) {
             // (Too many meshes or materials: never usable. A mesh not there yet: looked at again once the
             // mesh table changes.)
@@ -3289,7 +3289,9 @@ const Renderer::CellLook* Renderer::cell_look(const FrameInput& frame, const Cel
             if (same) return &look;
         }
     }
+    ++m_cells_looked;
     look.version = cell.version;
+    look.first = cell.first;
     look.count = cell.count;
     look.usable = false;
     look.meshes_version = 0;
@@ -4153,7 +4155,7 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     }
     m_drawn_cells.clear();
     m_valid_alone.clear();
-    m_cells_whole = m_cells_past = m_cells_held = m_cells_split = 0;
+    m_cells_whole = m_cells_past = m_cells_held = m_cells_split = m_cells_looked = 0;
     const auto one = [&](u32 i) {
         const Instance& in = frame.instances[i];
         const geometry::ClusterMesh* m = mesh(in.mesh);
@@ -4243,9 +4245,25 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     };
     if (by_cell) {
         const bool tables = m_streamer->tables_current();
-        // (Kept by place: a cell where one was before is most often the same; resized only here, so the
-        // runs' looks stay where they are for the frame.)
-        m_cell_looks.resize(frame.cells.size());
+        // Last frame's looks moved to their cells' places now (by version: a cell's version is its own,
+        // never another's); the rest worked out afresh. (Put in place only here, so the runs' looks stay
+        // where they are for the frame.)
+        m_look_at.clear();
+        for (u32 j = 0; j < m_cell_looks.size(); ++j) {
+            if (m_cell_looks[j].version != 0) m_look_at.emplace(m_cell_looks[j].version, j);
+        }
+        m_next_looks.resize(frame.cells.size());
+        for (usize ci = 0; ci < frame.cells.size(); ++ci) {
+            const auto was = m_look_at.find(frame.cells[ci].version);
+            if (was != m_look_at.end()) {
+                std::swap(m_next_looks[ci], m_cell_looks[was->second]);
+                m_cell_looks[was->second].version = 0; // (taken)
+                m_look_at.erase(was);
+            } else {
+                m_next_looks[ci].version = 0;
+            }
+        }
+        std::swap(m_cell_looks, m_next_looks);
         // (A sliver of margin each way: a cell within rounding of the distance is looked at one by one,
         // as the one-by-one test would have it.)
         const double within = far_distance * (1.0 - 1e-9), past_from = far_distance * (1.0 + 1e-9) + 1e-9;
@@ -6660,6 +6678,7 @@ void Renderer::copy_streaming_stats() {
     m_stats.cells_past = m_cells_past;
     m_stats.cells_held = m_cells_held;
     m_stats.cells_split = m_cells_split;
+    m_stats.cells_looked = m_cells_looked;
     const ShadowStats& sh = m_shadows->stats();
     m_stats.shadows = m_shadows_on;
     m_stats.shadow_pages = m_shadows_on ? sh.resident : 0u;
