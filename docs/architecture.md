@@ -1545,18 +1545,18 @@ cut into tiles, one per world cell, kept in `Scene::terrain`:
   a tile again on its workers, each column a block of stand-in voxels
   (`voxel::BrickBuilder::add_block`: a voxel is filled when the cover
   of the columns in it reaches its dithered threshold, so a thin wood
-  is a sparse field and a thick one solid, and only where a column
-  fills half the voxel's height or more, or holds the middle of a
-  column at least half a voxel high: its top and bottom rounded to the
+  is a sparse field and a thick one solid; a column lower than the
+  voxel adds nothing, and a voxel takes a column only where it fills
+  half the voxel's height or more: its top and bottom rounded to the
   nearest voxel, since the far field shows a stand-in voxel whole in
-  front of the ground's mesh, and a voxel a 20 m wood only touched
-  stood as a 64 m green cube on the horizon); a level whose voxel is as
-  wide as a tile (64 m and up) takes each tile as one block. So a wood
-  shows to where the voxels grow past twice its height (for 20 to 30 m
-  trees, about 4 km, 64 m voxels starting there), and where a voxel is
-  taller than the wood it still stands up to half a voxel over it;
-  past that the ground's own colour shows (tinting the far ground by
-  its canopies, or keeping each column's top in the voxel, is the
+  front of the ground's mesh. A voxel a 20 m wood only touched stood as
+  a 64 m green cube on the horizon, and one it half filled as a 32 m
+  one); a level whose voxel is as wide as a tile (64 m and up) takes
+  each tile as one block. So a wood shows where the voxels are no
+  taller than its trees (for 20 m trees, the 16 m voxels: about 2 km)
+  and stands at most half a voxel over them; past that the ground's
+  own colour shows (tinting the far ground by its canopies, or keeping
+  each column's top in the voxel so it is drawn cut there, is the
   lever for more). The far
   field shows them: the frame's `far_field_distance` is held to the
   placer's radius less half a cell's diagonal while tiles are held, so
