@@ -360,8 +360,38 @@ GIANT_TEST("render: instances by world cell are drawn and left to the far field 
     RenderStats by_cell = s.draw(frame);
     GIANT_CHECK(same(by_cell, alone));
     GIANT_CHECK(by_cell.cells_whole >= 2 && by_cell.cells_past >= 1 && by_cell.cells_split >= 1); // (split: by square)
+    GIANT_CHECK(by_cell.cells_looked == cells.size());
     by_cell = s.draw(frame); // (the cells' looks kept from the frame before)
     GIANT_CHECK(same(by_cell, alone) && by_cell.cells_held >= 1); // (a far cell held whole: asked once)
+    GIANT_CHECK(by_cell.cells_looked == 0);
+    {
+        // A cell comes in before the others (here the near one handed over as two new ones), so every
+        // cell after it is one further on in the list: each keeps what was known of it, only the new
+        // ones looked over; the same drawn and left to the voxel world.
+        std::vector<CellRange> more = cells;
+        more[0].count = 6;
+        more[0].version = 20;
+        CellRange second = cells[0];
+        second.first += 6;
+        second.count = 6;
+        second.version = 21;
+        more.insert(more.begin() + 1, second);
+        frame.cells = more;
+        u32 looked = 0;
+        RenderStats st;
+        for (int i = 0; i < 2; ++i) { // (in the frame or the next: the cell list changed, so not before the mesh tables are)
+            st = s.draw(frame);
+            looked += st.cells_looked;
+        }
+        GIANT_CHECK(looked == 2 && same(st, alone));
+        // ...and as before: the near one looked over again (gone from the list, what was known of it went).
+        frame.cells = cells;
+        looked = 0;
+        for (int i = 0; i < 2; ++i) looked += s.draw(frame).cells_looked;
+        GIANT_CHECK(looked == 1);
+    }
+    by_cell = s.draw(frame);
+    GIANT_CHECK(same(by_cell, alone) && by_cell.cells_looked == 0);
     // Never a tree missing, even before the voxel world has caught up: each with a mesh drawn or held.
     u32 with_mesh = 0;
     for (const Instance& in : instances) with_mesh += in.mesh != k_no_mesh ? 1u : 0u;

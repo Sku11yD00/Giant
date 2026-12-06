@@ -972,7 +972,7 @@ Json render_settings_json(const EditorState& state) {
                 {"no_room", s.local_shadow_no_room}}},
               {"cells",
                {{"count", s.cells}, {"changed", s.cells_changed}, {"whole", s.cells_whole}, {"past", s.cells_past},
-                {"held", s.cells_held}, {"split", s.cells_split}}},
+                {"held", s.cells_held}, {"split", s.cells_split}, {"looked", s.cells_looked}}},
               {"streaming",
                {{"pool_bytes", s.pool_bytes}, {"pool_used_bytes", s.pool_used_bytes},
                 {"resident_groups", s.resident_groups}, {"total_groups", s.total_groups},

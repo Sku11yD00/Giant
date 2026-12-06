@@ -39,6 +39,7 @@
 #include <memory>
 #include <optional>
 #include <span>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -1266,6 +1267,7 @@ struct RenderStats {
     u32 cells_past = 0;     // cells wholly past it, each instance asked only whether the voxel world holds it
     u32 cells_held = 0;     // of those, cells the voxel world held whole (asked once, not instance by instance)
     u32 cells_split = 0;    // cells across the far field's distance, looked at by square (CellLook::squares)
+    u32 cells_looked = 0;   // cells whose instances were looked over afresh (new or changed cells, or their meshes made again: not those that only moved in the list)
     // Sun shadows (this frame, on the CPU; requests are a few frames old).
     bool shadows = false;     // on this frame
     u32 shadow_pages = 0;     // pages with room in the pool
@@ -2308,6 +2310,7 @@ private:
     struct CellLook {
         static constexpr u32 k_kept = 4; // meshes and materials at most (more: not usable)
         u64 version = 0;         // of the cell looked at (0: none)
+        u32 first = 0;           // ...its place in FrameInput::instances
         u32 count = 0;
         bool usable = false;     // false: more meshes or materials than kept, or a mesh not there yet
         u64 meshes_version = 0;  // the mesh table's when a mesh was not there (looked at again once it moves)
@@ -2334,6 +2337,11 @@ private:
         std::vector<u8> square; // each instance's, from its first (holes' and kept ones': unused)
     };
     std::vector<CellLook> m_cell_looks; // by the cell's place in FrameInput::cells
+    // Last frame's looks by their cell's version, moved to the cell's place this frame: the cells'
+    // order changes as cells come and go, and every look after one that came or went was worked
+    // out again (most of a forest's 450 cells a frame, a frame of tens of ms flying low).
+    std::vector<CellLook> m_next_looks;
+    std::unordered_map<u64, u32> m_look_at;
     struct LookSphere {
         u32 at = 0; // from the cell's first
         DVec3 centre{};
@@ -2369,7 +2377,7 @@ private:
     bool m_far_field = false;    // this frame
     std::vector<gpu::VoxelLevel> m_voxel_levels; // this frame's, reused
     u32 m_far_culled = 0;        // this frame: instances left to the voxel world
-    u32 m_cells_whole = 0, m_cells_past = 0, m_cells_held = 0, m_cells_split = 0; // this frame: RenderStats' own
+    u32 m_cells_whole = 0, m_cells_past = 0, m_cells_held = 0, m_cells_split = 0, m_cells_looked = 0; // this frame: RenderStats' own
     std::vector<u32> m_selected; // CPU culling: clusters of one instance
     std::vector<u32> m_entries;  // CPU culling: (instance, cluster) pairs, flattened
     std::vector<u32> m_wanted;   // CPU culling: groups of one instance not loaded
