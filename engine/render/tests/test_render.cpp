@@ -1548,6 +1548,126 @@ GIANT_TEST("render: d3d12 a shadow's edge is soft far from what casts it and sha
     device->destroy(target);
 }
 
+
+GIANT_TEST("render: d3d12 a soft shadow's slanting edge is a straight line, not a staircase of shadow texels") {
+    rhi::DeviceDesc desc;
+    desc.backend = rhi::Backend::d3d12;
+    desc.software_adapter = true;
+    desc.debug_layer = true;
+    auto device = rhi::create_device(desc);
+    if (device == nullptr) {
+        return; // not on Windows
+    }
+    auto renderer = Renderer::create(*device);
+    GIANT_CHECK(renderer != nullptr);
+    if (renderer == nullptr) {
+        return;
+    }
+    constexpr u32 k_w = 96, k_h = 64;
+    rhi::TextureDesc target_desc;
+    target_desc.width = k_w;
+    target_desc.height = k_h;
+    target_desc.format = rhi::Format::rgba8_srgb;
+    target_desc.usage = rhi::TextureUsage::render_target;
+    const rhi::TextureHandle target = device->create_texture(target_desc);
+
+    // As the test above (the camera 1 m over the ground looking down, about
+    // 1.8 cm a pixel; a plate 30 m up casting an edge some 0.43 m wide
+    // through x = -0.3 m at z = 0), with the plate turned 20 degrees about
+    // the vertical: its edge slants across the screen, crossing the shadow
+    // levels' texels (some 8 pixels on the level the edge's width picks)
+    // at a slant. Their steps used to show through the soft edge.
+    const DVec3 origin{-40'000.0, 120.0, 70'000.0};
+    const float turn = 20.0f * k_pi / 180.0f;
+    std::vector<Instance> instances(2);
+    instances[0].mesh = renderer->builtin(BuiltinMesh::plane);
+    instances[0].position = origin;
+    instances[0].scale = {40.0f, 1.0f, 40.0f};
+    instances[1].mesh = renderer->builtin(BuiltinMesh::cube);
+    instances[1].position = origin + DVec3{18.125 + 4.0 - 4.0 / std::cos(turn), 30.0, 0.0};
+    instances[1].rotation = quat_from_axis_angle({0.0f, 1.0f, 0.0f}, turn);
+    instances[1].scale = {8.0f, 0.2f, 8.0f};
+    std::vector<Material> materials(1);
+    materials[0].base_color = {0.7f, 0.7f, 0.7f};
+    materials[0].roughness = 0.9f;
+    FrameInput frame;
+    frame.settings.auto_exposure = false;
+    frame.settings.bloom = false;
+    frame.settings.antialiasing = false;
+    frame.settings.gi = false;
+    frame.settings.ambient_occlusion = false;
+    frame.settings.contact_shadows = false;
+    frame.view.position = origin + DVec3{0.0, 1.0, 0.0};
+    frame.view.orientation = quat_from_axis_angle({1.0f, 0.0f, 0.0f}, -k_pi * 0.5f);
+    frame.instances = instances;
+    frame.materials = materials;
+    frame.lighting.sun_direction = normalize_or_zero(Vec3{0.6f, 0.8f, 0.0f});
+    frame.lighting.sun_light = {3.0f, 3.0f, 3.0f};
+    frame.lighting.sky_light = {0.1f, 0.1f, 0.1f};
+    frame.lighting.ground_light = {0.1f, 0.1f, 0.1f};
+    for (int i = 0; i < 40; ++i) { // (pages are asked for, read back and drawn; the wider filters' after)
+        rhi::CommandList* cmd = device->begin_frame(nullptr);
+        GIANT_CHECK(cmd != nullptr);
+        if (cmd != nullptr) {
+            renderer->render(*cmd, target, frame);
+            device->end_frame();
+        }
+    }
+    device->wait_idle();
+    const auto image = device->read_texture(target);
+    GIANT_CHECK(renderer->last_stats().shadows && renderer->last_stats().shadow_waiting == 0);
+    GIANT_CHECK(image.size() == k_w * k_h * 4);
+    if (image.size() == k_w * k_h * 4) {
+        const auto at = [&](u32 x, u32 y) { return float(image[(static_cast<usize>(y) * k_w + x) * 4]); };
+        // Where each row crosses halfway between shade and sun (to a fraction
+        // of a pixel), and the straight line through them.
+        std::vector<double> ys, xs;
+        for (u32 y = 4; y + 4 < k_h; ++y) {
+            const float dark = at(2, y), lit = at(k_w - 3, y);
+            if (!(dark < lit / 2.0f)) {
+                continue;
+            }
+            const float half = 0.5f * (dark + lit);
+            for (u32 x = 1; x < k_w; ++x) {
+                if (at(x - 1, y) < half && at(x, y) >= half) {
+                    ys.push_back(double(y));
+                    xs.push_back(double(x - 1) + double((half - at(x - 1, y)) / (at(x, y) - at(x - 1, y))));
+                    break;
+                }
+            }
+        }
+        GIANT_CHECK(ys.size() >= 40);
+        if (ys.size() >= 40) {
+            double my = 0.0, mx = 0.0;
+            for (usize i = 0; i < ys.size(); ++i) {
+                my += ys[i];
+                mx += xs[i];
+            }
+            my /= double(ys.size());
+            mx /= double(ys.size());
+            double syy = 0.0, sxy = 0.0;
+            for (usize i = 0; i < ys.size(); ++i) {
+                syy += (ys[i] - my) * (ys[i] - my);
+                sxy += (ys[i] - my) * (xs[i] - mx);
+            }
+            const double slope = sxy / syy;
+            double worst = 0.0, squares = 0.0;
+            for (usize i = 0; i < ys.size(); ++i) {
+                const double off = xs[i] - (mx + slope * (ys[i] - my));
+                worst = std::max(worst, std::abs(off));
+                squares += off * off;
+            }
+            const double rms = std::sqrt(squares / double(ys.size()));
+            std::printf("soft shadow staircase: %zu rows, slope %.3f pixels a row, off the line %.2f at most, %.2f rms\n",
+                        ys.size(), slope, worst, rms);
+            GIANT_CHECK(std::abs(std::abs(slope) - std::tan(double(turn))) < 0.1); // (the edge slants as the plate)
+            GIANT_CHECK(worst < 1.0 && rms < 0.4);
+        }
+    }
+    GIANT_CHECK(!device->device_lost());
+    GIANT_CHECK(device->validation_errors() == 0);
+    device->destroy(target);
+}
 GIANT_TEST("render: d3d12 shadows move with the sun between the sun's steps, each as far as its caster, and do not jump at a step") {
     rhi::DeviceDesc desc;
     desc.backend = rhi::Backend::d3d12;
