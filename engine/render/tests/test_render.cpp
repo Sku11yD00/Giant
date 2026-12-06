@@ -359,7 +359,7 @@ GIANT_TEST("render: instances by world cell are drawn and left to the far field 
     frame.cells = cells;
     RenderStats by_cell = s.draw(frame);
     GIANT_CHECK(same(by_cell, alone));
-    GIANT_CHECK(by_cell.cells_whole >= 2 && by_cell.cells_past >= 1);
+    GIANT_CHECK(by_cell.cells_whole >= 2 && by_cell.cells_past >= 1 && by_cell.cells_split >= 1); // (split: by square)
     by_cell = s.draw(frame); // (the cells' looks kept from the frame before)
     GIANT_CHECK(same(by_cell, alone) && by_cell.cells_held >= 1); // (a far cell held whole: asked once)
     // The glass made solid: none, by cell and not.
