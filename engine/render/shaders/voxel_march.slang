@@ -94,9 +94,17 @@ float sign_not_zero(float v) { return v < 0.0 ? -1.0 : 1.0; }
 
 // Water's surface (voxel::pack_water_voxel): both normal bytes 0, facing up.
 bool water_voxel(uint v) { return (v >> 16) == 0u; }
+// A cut voxel (voxel::pack_cut_voxel): a far tile's woods filling a slab of
+// it, from cut_bottom to cut_top of its height, facing up.
+bool cut_voxel(uint v) { return ((v >> 16) & 255u) == 0u && (v >> 24) != 0u; }
+float cut_bottom(uint v) { return float(v >> 28) / 16.0; }
+float cut_top(uint v) { return float(((v >> 24) & 15u) + 1u) / 16.0; }
+// How much of a voxel is filled, for cones that take voxels as fog (1 but
+// for a cut voxel: its slab's height).
+float voxel_fill(uint v) { return cut_voxel(v) ? cut_top(v) - cut_bottom(v) : 1.0; }
 
 float3 unpack_normal(uint v) {
-    if (water_voxel(v)) {
+    if (water_voxel(v) || cut_voxel(v)) {
         return float3(0.0, 1.0, 0.0);
     }
     const float u = float((v >> 16) & 255u) / 255.0 * 2.0 - 1.0;
@@ -251,11 +259,21 @@ bool march_voxels_sized(VoxelWorld w, float3 origin, float3 dir, uint first_leve
         const bool own = dot(ground.xyz, centre) - ground.w < 0.5 * voxel && dot(ground.xyz, ground.xyz) > 0.5;
         if (((word >> (i & 31u)) & 1u) != 0u && !(skip.w >= 0.0 && length(p - skip.xyz) < skip.w + 2.0 * voxel) &&
             !own) {
-            hit_t = t;
-            packed = pool.Load(base + 64 + i * 4);
-            hit_at = index * 512u + i;
-            hit_voxel = voxel;
-            return true;
+            const uint found = pool.Load(base + 64 + i * 4);
+            // A cut voxel: hit only where the ray meets its slab.
+            float into = 0.0;
+            if (cut_voxel(found)) {
+                const float3 cell_min = sample_min + float3(v) * voxel;
+                into = enter_distance(p, inv_dir, cell_min + float3(0.0, cut_bottom(found) * voxel, 0.0),
+                                      cell_min + float3(voxel, cut_top(found) * voxel, voxel));
+            }
+            if (into >= 0.0 && t + into < t_limit) {
+                hit_t = t + into;
+                packed = found;
+                hit_at = index * 512u + i;
+                hit_voxel = voxel;
+                return true;
+            }
         }
         float step_to;
         if (word == 0u) {

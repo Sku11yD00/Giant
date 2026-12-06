@@ -72,11 +72,31 @@ u32 pack_voxel(const Vec3& color, const Vec3& normal) {
     }
     const u32 nu = to_bits(u * 0.5f + 0.5f, 255.0f);
     const u32 nv = to_bits(v * 0.5f + 0.5f, 255.0f);
-    // (0, 0) is water's: the same -Z every way round, as 255, 255.
-    return nu == 0 && nv == 0 ? rgb | 255u << 16 | 255u << 24 : rgb | nu << 16 | nv << 24;
+    // (0, 0) is water's: the same -Z every way round, as 255, 255. (0, v) is a cut voxel's: as (1, v).
+    if (nu == 0 && nv == 0) {
+        return rgb | 255u << 16 | 255u << 24;
+    }
+    return rgb | std::max(nu, 1u) << 16 | nv << 24;
 }
 
 u32 pack_water_voxel(const Vec3& color) { return pack_voxel(color, {0.0f, 1.0f, 0.0f}) & 0xFFFFu; }
+
+u32 pack_cut_voxel(const Vec3& color, float bottom, float top) {
+    // (NaN: a whole voxel's slab.)
+    const float lo = bottom >= 0.0f ? std::min(bottom, 1.0f) : 0.0f;
+    const float hi = top <= 1.0f ? std::max(top, 0.0f) : 1.0f;
+    const u32 b = std::min(static_cast<u32>(lo * 16.0f), 15u);
+    u32 t = std::min(static_cast<u32>(std::max(std::ceil(hi * 16.0f), 1.0f)), 16u) - 1u; // sixteenths less one
+    t = std::max(t, b);
+    if (b == 0 && t == 0) {
+        t = 1; // (0, 0) is water's: an eighth for the least slab
+    }
+    return (pack_voxel(color, {0.0f, 1.0f, 0.0f}) & 0xFFFFu) | (b << 4 | t) << 24;
+}
+
+float cut_bottom(u32 voxel) { return cut_voxel(voxel) ? static_cast<float>(voxel >> 28) / 16.0f : 0.0f; }
+
+float cut_top(u32 voxel) { return cut_voxel(voxel) ? static_cast<float>((voxel >> 24 & 15u) + 1u) / 16.0f : 1.0f; }
 
 Vec3 unpack_color(u32 voxel) {
     const float r = static_cast<float>(voxel >> 11 & 31u) / 31.0f;
@@ -116,7 +136,7 @@ Vec3 unpack_light(u32 light) {
 }
 
 Vec3 unpack_normal(u32 voxel) {
-    if (water_voxel(voxel)) {
+    if (water_voxel(voxel) || cut_voxel(voxel)) {
         return {0.0f, 1.0f, 0.0f};
     }
     const float u = static_cast<float>(voxel >> 16 & 255u) / 255.0f * 2.0f - 1.0f;
@@ -356,14 +376,6 @@ u32 BrickBuilder::add_block(const Vec3& lo, const Vec3& hi, const Vec3& color, f
     if (!(a.x < b.x && a.y < b.y && a.z < b.z)) {
         return 0; // outside, empty or NaN
     }
-    // A block lower than a voxel is left out: the far field draws a voxel as the whole cube, so
-    // woods 20 m high in 32 m voxels would stand as 32 m green cubes over the hills, and in
-    // nearest-rounded voxels as stripes on a hillside. The woods show in the finer levels only,
-    // those whose voxels are no taller than they are. (The block as given, not clipped to the
-    // brick: the same in every brick it is in.)
-    if (!(hi.y - lo.y >= s)) {
-        return 0;
-    }
     const auto first = [s](float v) { return std::min(static_cast<u32>(v / s), k_brick_edge - 1); };
     const auto last = [s](float v) { return std::min(static_cast<u32>(std::ceil(v / s)), k_brick_edge); };
     u32 tested = 0;
@@ -377,12 +389,11 @@ u32 BrickBuilder::add_block(const Vec3& lo, const Vec3& hi, const Vec3& color, f
             }
             for (u32 y = first(a.y); y < last(b.y); ++y) {
                 ++tested;
-                // A voxel takes the block only where the block fills half its height or more: the
-                // block's top and bottom rounded to the nearest voxel, not out (the far field shows
-                // stand-ins in front of the ground's own mesh, so a voxel it only touches would be all
-                // of it). A block a voxel high or more always fills at least one.
-                const float ly = std::min(b.y, static_cast<float>(y + 1) * s) - std::max(a.y, static_cast<float>(y) * s);
-                if (!(ly >= 0.5f * s)) {
+                // The slab of the voxel the block fills (a cut voxel where only blocks fill it).
+                const float floor_y = static_cast<float>(y) * s;
+                const float bottom = (std::max(a.y, floor_y) - floor_y) / s;
+                const float top = (std::min(b.y, floor_y + s) - floor_y) / s;
+                if (!(top > bottom)) {
                     continue;
                 }
                 const u32 index = voxel_index(x, y, z);
@@ -394,6 +405,9 @@ u32 BrickBuilder::add_block(const Vec3& lo, const Vec3& hi, const Vec3& color, f
                 sum.stand.color += color * share;
                 sum.stand.normal += Vec3{0.0f, 1.0f, 0.0f} * share;
                 sum.stand.weight += share;
+                sum.block += share;
+                sum.block_bottom += bottom * share;
+                sum.block_top += top * share;
                 sum.stand.cover += share;
             }
         }
@@ -413,7 +427,15 @@ Brick BrickBuilder::build() const {
         // Opposite faces in one voxel (a thin wall) cancel: pack_voxel
         // then falls back to +Y.
         if (fills(sum.stand, i)) {
-            brick.set(i, pack_voxel(sum.stand.color / sum.stand.weight, sum.stand.normal), true);
+            const Vec3 color = sum.stand.color / sum.stand.weight;
+            // Blocks alone (no far tree's triangles in it): the slab they fill, unless it is all of it.
+            const float bottom = sum.block > 0.0f ? sum.block_bottom / sum.block : 0.0f;
+            const float top = sum.block > 0.0f ? sum.block_top / sum.block : 1.0f;
+            if (sum.block >= 0.999f * sum.stand.weight && (bottom > 1.0f / 32.0f || top < 31.0f / 32.0f)) {
+                brick.set(i, pack_cut_voxel(color, bottom, top), true);
+            } else {
+                brick.set(i, pack_voxel(color, sum.stand.normal), true);
+            }
         } else if (sum.water.weight > 0.0f && (sum.water.cover >= k_water_share || (sum.water.cover > 1e-3f && !fills(sum.own, i)))) {
             brick.set(i, pack_water_voxel(sum.water.color / sum.water.weight));
         } else if (fills(sum.own, i)) {

@@ -36,6 +36,18 @@ Vec3 unpack_normal(u32 voxel); // unit (a zero normal packs as +Y; water's is +Y
 // as 255, 255), facing up.
 u32 pack_water_voxel(const Vec3& color);
 constexpr bool water_voxel(u32 voxel) { return (voxel >> 16) == 0u; }
+// A cut voxel: a far tile's woods filling only a slab of it, from `bottom`
+// to `top` (shares of its height, in sixteenths: bottom rounded down, top
+// up; at least a sixteenth, an eighth from the bottom), facing up. Its normal code is one pack_voxel
+// never makes (first octahedral byte 0, the second not: pack_voxel writes
+// a first byte of 0 as 1), the second byte the slab: bottom sixteenths in
+// its high 4 bits, top sixteenths less one in its low 4. The far field and
+// every march see only the slab (render/shaders/voxel_march.slang), so a
+// wood lower than a coarse voxel is a low slab there, not a cube.
+u32 pack_cut_voxel(const Vec3& color, float bottom, float top);
+constexpr bool cut_voxel(u32 voxel) { return (voxel >> 16 & 255u) == 0u && (voxel >> 24) != 0u; }
+float cut_bottom(u32 voxel); // 0 to 1, of the voxel's height (0 for a voxel not cut)
+float cut_top(u32 voxel);    // ...and its top (1 for a voxel not cut)
 
 // A voxel's light (the GPU's light pool, render/shaders/voxel_gi.slang):
 // the bounce and sky light reaching it (linear RGB, 9-bit mantissas over a
@@ -114,11 +126,11 @@ public:
     // takes, as a stand-in's cut-out, that cover times the share of the
     // voxel's plan the box lies over: filled when the sum reaches the
     // voxel's dithered threshold, so a thin wood is a sparse field and a
-    // thick one solid. A block lower than a voxel adds nothing (a wood
-    // lower than a coarse voxel is none there, not a cube taller than it:
-    // the far field draws voxels whole), and a voxel the block fills less
-    // than half the height of is left out (its top and bottom rounded to
-    // the nearest voxel). Facing up. Returns the voxels looked at.
+    // thick one solid. A voxel only blocks fill is a cut voxel
+    // (pack_cut_voxel): the slab between the blocks' bottom and top in it
+    // (their averages, by share), so a wood lower than a coarse voxel is a
+    // low slab there, not a cube taller than it. Facing up. Returns the
+    // voxels looked at.
     u32 add_block(const Vec3& lo, const Vec3& hi, const Vec3& color, float cover);
     // A whole object far smaller than a voxel, at `at` (outside the brick: nothing), as its
     // `triangles` would add were each wholly in that voxel: their `area` in all (cut-outs' cover),
@@ -143,6 +155,11 @@ private:
         Part own;   // triangles of objects that stay meshes
         Part stand; // the stand-in triangles'
         Part water; // water's surface
+        // Of `stand`, what blocks gave (add_block): their share, and their bottom and top in the
+        // voxel (shares of its height) times their share.
+        float block = 0.0f;
+        float block_bottom = 0.0f;
+        float block_top = 0.0f;
         bool touched = false;
     };
     void add(u32 index, const Vec3& color, const Vec3& normal, float coverage, float cover, bool stand_in);

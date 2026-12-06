@@ -215,7 +215,7 @@ float4 voxels_around(VoxelWorld w, RWByteAddressBuffer light, Frame f, ByteAddre
                     const uint packed = pool.Load(index * k_brick_bytes + 64 + at * 4);
                     const uint lw = light.Load((index * k_brick_voxels + at) * 4);
                     const float3 lamp = voxel_lamp(w, index * k_brick_voxels + at);
-                    met += wt * float4(voxel_seen(f, packed, lw, lamp, dir), 1.0);
+                    met += wt * voxel_fill(packed) * float4(voxel_seen(f, packed, lw, lamp, dir), 1.0);
                 }
             }
         }
@@ -272,7 +272,7 @@ float3 trace_cone(VoxelWorld w, RWByteAddressBuffer light, Frame f, float3 origi
             const uint packed = pool.Load(index * k_brick_bytes + 64 + voxel * 4);
             const uint lw = light.Load((index * k_brick_voxels + voxel) * 4);
             const float3 lamp = voxel_lamp(w, index * k_brick_voxels + voxel);
-            met = float4(voxel_seen(f, packed, lw, lamp, dir), 1.0);
+            met = voxel_fill(packed) * float4(voxel_seen(f, packed, lw, lamp, dir), 1.0);
         }
         if (g_smooth_cones && used > min_level) {
             // Coarser than the voxel being lit: its neighbours' samples fall
@@ -509,8 +509,9 @@ float4 trace_reflection(VoxelWorld w, RWByteAddressBuffer light, Frame f, float3
             if ((w.stand_ins & k_no_water) == 0u || !water_voxel(packed)) {
                 const uint lw = light.Load((index * k_brick_voxels + voxel) * 4);
                 const float3 lamp = voxel_lamp(w, index * k_brick_voxels + voxel);
-                color += (1.0 - a) * k_cone_alpha * voxel_seen(f, packed, lw, lamp, dir);
-                a += (1.0 - a) * k_cone_alpha;
+                const float alpha = k_cone_alpha * voxel_fill(packed);
+                color += (1.0 - a) * alpha * voxel_seen(f, packed, lw, lamp, dir);
+                a += (1.0 - a) * alpha;
             }
         }
         t += max(t * cone_tan, size * 0.75);
