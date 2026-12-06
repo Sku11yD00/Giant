@@ -93,7 +93,7 @@ struct Bench {
         const std::vector<u8> pool = device->read_buffer(voxels->pool());
         const std::vector<u8> table = device->read_buffer(voxels->table());
         u32 slot_value = 0;
-        std::memcpy(&slot_value, table.data() + clip.slot(level, b) * 4, 4);
+        std::memcpy(&slot_value, table.data() + (u64{level} * clip.slots_per_level() + clip.slot(level, b)) * 4, 4);
         if (slot_value != index) return false; // the GPU table agrees
         voxel::Brick brick;
         std::memcpy(&brick, pool.data() + u64{index} * sizeof(voxel::Brick), sizeof(brick));
