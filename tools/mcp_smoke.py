@@ -1462,7 +1462,7 @@ def main() -> int:
         check(os.path.isfile(info["saved_to"]), "screenshot saved")
 
         settings = tool("get_render_settings")
-        check(settings["gi"] is True and settings["gi_bricks_per_frame"] == 256, "global illumination is on by default")
+        check(settings["gi"] is True and settings["gi_bricks_per_frame"] == 256 and settings["gi_ms_per_frame"] == 1.5, "global illumination is on by default")
         check(settings["reflections"] is True and settings["screen_space_reflections"] is True,
               "reflections are on by default")
         # Lighting the voxel world, the screen reflections pass, ambient

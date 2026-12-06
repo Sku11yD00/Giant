@@ -8202,7 +8202,15 @@ as standing still.
   reaches it. A word of 0 means "not lit yet".
 - The GPU lights up to `gi_bricks_per_frame` bricks a frame (256 by
   default, at least one; one group per brick, its filled voxels shared out
-  evenly). For each filled voxel: a march through the voxel world towards
+  evenly), fewer where they cost more than `gi_ms_per_frame` (1.5 ms by
+  default; 0: no cap) allows: the renderer takes the "gi" GPU timing a
+  frame or two late, divides it by the bricks lit then, smooths that (up
+  quickly, down slowly: `VoxelLightBudget`) and lights what fits the time,
+  never under 32 bricks. A forest's bricks are full of leaf voxels, a
+  town's are surface shells, so the same 256 bricks cost several times as
+  much there (7.9 ms against about 1.9 on an RTX 5090); the cap holds the
+  pass on a mainstream card, and light follows the sun and changes more
+  slowly there instead. `last_frame.gi` has `allowed` and `ms_per_brick`. For each filled voxel: a march through the voxel world towards
   the sun (from its own level up) sets the sun bit, and six cones over the
   hemisphere around its normal (one straight out, five at 60 degrees,
   cosine weighted, 30 degree half angle) gather the light. A cone steps

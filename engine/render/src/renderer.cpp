@@ -508,6 +508,7 @@ bool Renderer::init() {
     }
     m_bloom_up = compute(shaders::bloom_up_cs(), "bloom: up");
     m_light_plan = std::make_unique<VoxelLight>(m_voxels->capacity());
+    m_gi_budget = std::make_unique<VoxelLightBudget>();
     m_voxel_lamp_lists = std::make_unique<VoxelLamps>();
     m_voxel_body_lists = std::make_unique<VoxelBodies>();
     ShadowDesc shadow_desc;
@@ -4050,11 +4051,29 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
         // (Where characters' bodies changed since the last frame: lit again ahead of the round.)
         m_voxel_body_lists->track(settings.gi_characters ? frame.occluders : std::span<const Occluder>{},
                                   normalize_or_zero(frame.lighting.sun_direction));
-        m_light_plan->plan(*m_voxels, std::clamp<u32>(settings.gi_bricks_per_frame, 1u, 4096u),
-                           m_voxel_body_lists->changes());
+        // The newest "gi" GPU time (a frame or two late) against the bricks
+        // lit then, and the bricks that fit this frame's time.
+        for (const rhi::GpuTiming& t : m_device.gpu_timings()) {
+            if (t.name == "gi") {
+                if (t.ms != m_gi_timed) {
+                    m_gi_timed = t.ms;
+                    m_gi_budget->measured(t.ms, (m_gi_lit_before[0] + m_gi_lit_before[1]) / 2u);
+                }
+                break;
+            }
+        }
+        m_gi_allowed = m_gi_budget->bricks(std::clamp<u32>(settings.gi_bricks_per_frame, 1u, 4096u),
+                                           std::min(settings.gi_ms_per_frame, 1000.0f));
+        m_light_plan->plan(*m_voxels, m_gi_allowed, m_voxel_body_lists->changes());
+        m_gi_lit_before[1] = m_gi_lit_before[0];
+        m_gi_lit_before[0] = m_light_plan->stats().lit;
     } else {
         m_voxel_body_lists->forget();
         m_light_plan->off();
+        m_gi_budget->forget();
+        m_gi_lit_before = {};
+        m_gi_timed = -1.0f;
+        m_gi_allowed = 0;
     }
     mark(CpuSection::gi_plan);
 
@@ -6540,6 +6559,8 @@ void Renderer::copy_streaming_stats() {
     m_stats.gi_lit = gi.lit;
     m_stats.gi_cleared = gi.cleared;
     m_stats.gi_waiting = gi.waiting;
+    m_stats.gi_allowed = m_gi_on ? m_gi_allowed : 0u;
+    m_stats.gi_ms_per_brick = m_gi_on ? m_gi_budget->ms_per_brick() : 0.0f;
     m_stats.gi_lamps = m_gi_on ? m_gi_lamps : 0u;
     m_stats.gi_bodies = m_gi_on ? m_gi_bodies : 0u;
 }

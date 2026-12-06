@@ -7,6 +7,33 @@
 
 namespace giant::render {
 
+u32 VoxelLightBudget::bricks(u32 most, float target_ms) const {
+    if (!(target_ms > 0.0f) || !(m_per_brick > 0.0f)) {
+        return most;
+    }
+    const float fits = target_ms / m_per_brick;
+    const u32 least = std::min(most, k_voxel_light_least);
+    if (!(fits < static_cast<float>(most))) {
+        return most;
+    }
+    return std::max(least, static_cast<u32>(fits));
+}
+
+void VoxelLightBudget::measured(float ms, u32 lit) {
+    if (lit < 8 || !(ms >= 0.0f) || !(ms < 1000.0f)) {
+        return;
+    }
+    const float sample = ms / static_cast<float>(lit);
+    if (!(m_per_brick > 0.0f)) {
+        m_per_brick = sample;
+        return;
+    }
+    // Quicker up than down: a dearer stretch (into a forest) is caught
+    // within a few frames, a cheaper one is trusted more slowly.
+    const float rate = sample > m_per_brick ? 0.3f : 0.1f;
+    m_per_brick += (sample - m_per_brick) * rate;
+}
+
 VoxelLight::VoxelLight(u32 capacity)
     : m_capacity(capacity), m_queued(capacity, 0), m_stamp(capacity, 0), m_cleared(capacity, 0) {}
 

@@ -65,6 +65,7 @@ class InstanceStore;    // src/instance_store.h
 class TerrainPaintStore; // src/terrain_paint.h
 class ShadowPages;      // src/shadow_pages.h
 class VoxelLight;       // src/voxel_light.h
+class VoxelLightBudget; // src/voxel_light.h
 struct ShadowWindows;
 struct DecalBins;       // src/decals.h
 struct LightBins;       // src/lights.h
@@ -759,6 +760,12 @@ struct RenderSettings {
     // frames. Off: the flat sky and ground colours.
     bool gi = true;
     u32 gi_bricks_per_frame = 256;
+    // The "gi" pass's GPU time a frame is held near this many milliseconds:
+    // fewer bricks are lit a frame where each costs more (a forest's are
+    // full of leaves, a town's are surface shells), never under 32 nor over
+    // gi_bricks_per_frame, so light follows changes more slowly there. 0:
+    // gi_bricks_per_frame always.
+    float gi_ms_per_frame = 1.5f;
     // A voxel gathers its light with cones that sample coarser voxels as
     // they widen. On: each such sample is the eight voxels round the point,
     // weighted by distance, so the light changes smoothly from voxel to
@@ -1282,6 +1289,8 @@ struct RenderStats {
     u32 gi_lit = 0;       // voxel bricks lit this frame
     u32 gi_cleared = 0;   // bricks new in the pool, cleared to wait for their light
     u32 gi_waiting = 0;   // new or rebuilt bricks not lit yet
+    u32 gi_allowed = 0;   // bricks it was allowed this frame (gi_bricks_per_frame, held to gi_ms_per_frame)
+    float gi_ms_per_brick = 0.0f; // the "gi" pass's GPU time a brick lit, as measured lately (0: not yet)
     // Reflections (this frame).
     bool reflections = false;        // voxel cones on
     bool screen_reflections = false; // screen-space rays on
@@ -2173,6 +2182,10 @@ private:
     std::vector<gpu::ShadowLevel> m_shadow_levels;
     // Global illumination.
     std::unique_ptr<VoxelLight> m_light_plan;
+    std::unique_ptr<VoxelLightBudget> m_gi_budget; // bricks a frame held to gi_ms_per_frame
+    std::array<u32, 2> m_gi_lit_before{}; // bricks lit the last two frames (the GPU's timings are a frame or two late)
+    float m_gi_timed = -1.0f;             // the "gi" time last taken in (the same frame's is not taken twice)
+    u32 m_gi_allowed = 0;                 // bricks allowed this frame
     rhi::BufferHandle m_voxel_light; // u32 per voxel, beside the brick pool (made on first use)
     bool m_voxel_light_failed = false; // could not be made: not tried again until gi is turned off and on
     // Lamps in it (src/voxel_lamps.h): a lamp word per voxel (made with the

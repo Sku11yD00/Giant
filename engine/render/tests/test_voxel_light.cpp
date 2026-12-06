@@ -12,6 +12,8 @@
 #include "voxel_scene.h"
 
 #include <algorithm>
+#include <cmath>
+#include <limits>
 #include <memory>
 #include <set>
 #include <string>
@@ -408,6 +410,40 @@ GIANT_TEST("gi light: a box's coarse bricks have a part of the share, its finer 
     GIANT_CHECK(either[0] == either[1]);
 }
 
+GIANT_TEST("gi light: the bricks a frame are held to the GPU time, between the least and the most") {
+    VoxelLightBudget b;
+    // Nothing measured, or no time cap: the most.
+    GIANT_CHECK(b.bricks(256, 1.5f) == 256);
+    GIANT_CHECK(b.ms_per_brick() == 0.0f);
+    // Too few bricks to tell, or a bad time: left out.
+    b.measured(1.0f, 4);
+    b.measured(-1.0f, 100);
+    b.measured(std::numeric_limits<float>::quiet_NaN(), 100);
+    GIANT_CHECK(b.ms_per_brick() == 0.0f && b.bricks(256, 1.5f) == 256);
+    // A town: 256 bricks in 1.28 ms fits 1.5 ms.
+    b.measured(1.28f, 256);
+    GIANT_CHECK(std::abs(b.ms_per_brick() - 0.005f) < 1e-6f);
+    GIANT_CHECK(b.bricks(256, 1.5f) == 256);
+    GIANT_CHECK(b.bricks(256, 0.0f) == 256 && b.bricks(256, -1.0f) == 256);
+    GIANT_CHECK(b.bricks(256, std::numeric_limits<float>::quiet_NaN()) == 256);
+    // A forest: 7.9 ms for 256. Caught within a few frames going up.
+    for (int i = 0; i < 12; ++i) b.measured(7.9f, 256);
+    GIANT_CHECK(b.ms_per_brick() > 0.029f && b.ms_per_brick() <= 0.0309f);
+    const u32 forest = b.bricks(256, 1.5f);
+    GIANT_CHECK(forest >= 48 && forest <= 52);
+    // Never under the least, nor over the most.
+    GIANT_CHECK(b.bricks(256, 0.01f) == k_voxel_light_least);
+    GIANT_CHECK(b.bricks(16, 0.01f) == 16);
+    GIANT_CHECK(b.bricks(256, 100.0f) == 256);
+    // Coming down again more slowly.
+    b.measured(0.25f, 50);
+    GIANT_CHECK(b.ms_per_brick() > 0.02f);
+    for (int i = 0; i < 80; ++i) b.measured(0.25f, 50);
+    GIANT_CHECK(b.bricks(256, 1.5f) == 256);
+    b.forget();
+    GIANT_CHECK(b.ms_per_brick() == 0.0f && b.bricks(256, 1.5f) == 256);
+}
+
 GIANT_TEST("gi light: the renderer lights voxels in the lit views and the voxel view only") {
     rhi::DeviceDesc desc;
     desc.backend = rhi::Backend::null;
@@ -442,6 +478,8 @@ GIANT_TEST("gi light: the renderer lights voxels in the lit views and the voxel 
     RenderStats st = draw();
     GIANT_CHECK(st.gi && st.voxel_bricks > 4);
     GIANT_CHECK(st.gi_cleared == st.voxel_bricks && st.gi_lit == 4 && st.gi_waiting == st.voxel_bricks - 4);
+    // (The null device times nothing: the most, under the default time cap.)
+    GIANT_CHECK(st.gi_allowed == 4 && st.gi_ms_per_brick == 0.0f);
     const auto timed = [&] {
         for (const rhi::GpuTiming& t : device->gpu_timings()) if (t.name == std::string("gi")) return true;
         return false;
@@ -462,7 +500,8 @@ GIANT_TEST("gi light: the renderer lights voxels in the lit views and the voxel 
     GIANT_CHECK(st.gi && st.gi_cleared == 0 && st.gi_lit == 4);
     // Off, or with the voxel world off: none.
     frame.settings.gi = false;
-    GIANT_CHECK(!draw().gi);
+    st = draw();
+    GIANT_CHECK(!st.gi && st.gi_allowed == 0);
     frame.settings.gi = true;
     frame.settings.voxel_world = false;
     GIANT_CHECK(!draw().gi);
