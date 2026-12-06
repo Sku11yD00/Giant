@@ -228,6 +228,8 @@ public:
     // (offsets from `first`, each rising): looking up the bricks under them all once. False: some, none
     // or all may be held (ask each).
     bool holds_all(u32 first, u32 count, std::span<const u32> holes, std::span<const u32> kept, Seen& seen) const;
+    // The same of the instances listed: each held as it is, and the bricks under them all asked once.
+    bool holds_these(std::span<const u32> indices, Seen& seen) const;
 
     // Pool brick `index`'s level and brick; false when it holds none.
     bool pool_brick(u32 index, u32& level, voxel::BrickCoord& brick) const;

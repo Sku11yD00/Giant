@@ -1134,7 +1134,17 @@ cell's work, not the world's:
   fails. From 650 m up over the forest gate's forest this took
   "render/instances" from about 63 ms to 30 on the build machine's slow
   core (null device; before, every cell held a ground tile and so went
-  one by one).
+  one by one). A cell across the distance (with the forest's 64 m cells and a far
+  field 300 to 600 m off, a ring of about 50 cells and a quarter of
+  its trees are) is looked at by square: its look keeps its
+  instances' square of a 4 x 4 grid over its places and each square's
+  box round its spheres (`CellLook::squares`); a square within the
+  distance has its instances drawn, one past it is asked of the voxel
+  world once (`VoxelScene::holds_these`: each held as it is, the bricks
+  under them all together) and only the instances of squares across it
+  one by one (`cells_split`). (Runs of the instances in their order
+  were tried first: a cell's placements are not in place order, so
+  each run's box was the whole cell.)
 - **Instances stay on the GPU (N3 part 2, `src/instance_store.h`).** One
   buffer keeps every instance, in frame order, from frame to frame; a frame
   uploads only the cells not as before (all of them for a fresh layout,
