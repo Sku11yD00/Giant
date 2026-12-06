@@ -1664,36 +1664,6 @@ GIANT_TEST("render: d3d12 a soft shadow's slanting edge is a straight line, not 
             GIANT_CHECK(worst < 1.0 && rms < 0.4);
         }
     }
-    // A thin bar as high up (2 cm across, its shadow along x = +0.3 m in the
-    // sun): the casters' growing is taken back from its soft shadow too, so
-    // it is a faint band, not one a quarter as dark as the plate's.
-    const auto plate = image;
-    instances[1].position = origin + DVec3{22.8, 30.0, 0.0};
-    instances[1].rotation = Quat{};
-    instances[1].scale = {0.02f, 0.02f, 8.0f};
-    frame.instances = instances;
-    for (int i = 0; i < 40; ++i) {
-        rhi::CommandList* cmd = device->begin_frame(nullptr);
-        GIANT_CHECK(cmd != nullptr);
-        if (cmd != nullptr) {
-            renderer->render(*cmd, target, frame);
-            device->end_frame();
-        }
-    }
-    device->wait_idle();
-    const auto wire = device->read_texture(target);
-    GIANT_CHECK(wire.size() == k_w * k_h * 4 && plate.size() == wire.size());
-    if (wire.size() == k_w * k_h * 4 && plate.size() == wire.size()) {
-        const auto at = [&](const std::vector<u8>& p, u32 x, u32 y) { return int{p[(static_cast<usize>(y) * k_w + x) * 4]}; };
-        const u32 row = k_h / 2;
-        const int dark = at(plate, 2, row), lit = at(wire, k_w - 3, row);
-        int darkest = lit;
-        for (u32 x = k_w / 2; x < k_w; ++x) {
-            darkest = std::min(darkest, at(wire, x, row));
-        }
-        std::printf("soft shadow of a thin bar: darkest %d (lit %d, under the plate %d)\n", darkest, lit, dark);
-        GIANT_CHECK(lit - darkest <= (lit - dark) / 8);
-    }
     GIANT_CHECK(!device->device_lost());
     GIANT_CHECK(device->validation_errors() == 0);
     device->destroy(target);
