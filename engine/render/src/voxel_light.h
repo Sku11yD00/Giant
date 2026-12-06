@@ -56,25 +56,45 @@ inline constexpr u32 k_voxel_light_rest = 8;    // frames a brick lit for them i
 inline constexpr u32 k_voxel_light_least = 32; // bricks a frame the GPU time cap never goes under (nor over the settings' most)
 
 // How many bricks to light a frame so the "gi" pass stays near a GPU time
-// (RenderSettings::gi_ms_per_frame): the time a brick takes, measured from
-// the pass's GPU timing over the last frames, into the time allowed. A
-// forest's bricks hold far more filled voxels than a town's surface shells,
-// so the same number of bricks costs several times as much there.
+// (RenderSettings::gi_ms_per_frame), from the pass's GPU timing over the
+// last frames. A forest's bricks hold far more filled voxels than a town's
+// surface shells, so the same number of bricks costs several times as much
+// there. The time is fitted as a fixed part and a part a brick (least
+// squares over the frames, newer ones weighing more): the GPU lights its
+// bricks side by side, so on a big GPU the pass takes about its slowest
+// brick's time however few are lit, and a time split evenly over the bricks
+// would cut them to the least and keep them there. Now and then a few
+// frames light twice the bricks (or half, at the most) so the fit sees
+// more than one count.
 class VoxelLightBudget {
 public:
     // `most`: the settings' bricks a frame; `target_ms` <= 0, or nothing
     // measured yet: `most`. Else what fits the time, between
-    // k_voxel_light_least (or `most`, if fewer) and `most`.
+    // k_voxel_light_least (or `most`, if fewer) and `most`: `most` where
+    // the fixed part alone is over the time and `most` bricks add little to it.
     u32 bricks(u32 most, float target_ms) const;
+    // This frame's bricks from bricks()' `allowed`: in a few frames now and
+    // then, twice (or half, at `most`) for the fit. Called once a frame.
+    u32 vary(u32 allowed, u32 most);
     // A frame's "gi" GPU time and the bricks it lit. Few bricks (under 8)
     // tell little past the pass's fixed cost: left out.
     void measured(float ms, u32 lit);
     // Global illumination off: measured afresh when back on.
-    void forget() { m_per_brick = 0.0f; }
-    float ms_per_brick() const { return m_per_brick; } // 0: not measured yet
+    void forget() { *this = VoxelLightBudget{}; }
+    // The time a brick adds (the fit's; before it, the time over the
+    // bricks), and the fixed part (0 before the fit). 0: not measured yet.
+    float ms_per_brick() const { return m_fitted ? m_slope : m_per_brick; }
+    float fixed_ms() const { return m_fitted ? m_fixed : 0.0f; }
 
 private:
-    float m_per_brick = 0.0f;
+    float m_per_brick = 0.0f; // the time over the bricks, smoothed (before the fit)
+    // Weighted means of the bricks lit (n) and the time (t): n, t, n*n, n*t.
+    double m_n = 0.0, m_t = 0.0, m_nn = 0.0, m_nt = 0.0;
+    u32 m_samples = 0;
+    bool m_fitted = false;
+    float m_fixed = 0.0f;
+    float m_slope = 0.0f;
+    u32 m_frame = 0; // for vary()
 };
 
 class VoxelLight {

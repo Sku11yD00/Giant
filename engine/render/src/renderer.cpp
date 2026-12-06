@@ -4094,6 +4094,7 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
         if (m_light_plan->stats().waiting > 4u * m_gi_allowed) {
             m_gi_allowed = std::min(most_bricks, 2u * m_gi_allowed);
         }
+        m_gi_allowed = m_gi_budget->vary(m_gi_allowed, most_bricks); // (now and then, for the budget's fit)
         m_light_plan->plan(*m_voxels, m_gi_allowed, m_voxel_body_lists->changes());
         m_gi_lit_before[1] = m_gi_lit_before[0];
         m_gi_lit_before[0] = m_light_plan->stats().lit;
@@ -6675,6 +6676,7 @@ void Renderer::copy_streaming_stats() {
     m_stats.gi_waiting = gi.waiting;
     m_stats.gi_allowed = m_gi_on ? m_gi_allowed : 0u;
     m_stats.gi_ms_per_brick = m_gi_on ? m_gi_budget->ms_per_brick() : 0.0f;
+    m_stats.gi_fixed_ms = m_gi_on ? m_gi_budget->fixed_ms() : 0.0f;
     m_stats.gi_lamps = m_gi_on ? m_gi_lamps : 0u;
     m_stats.gi_bodies = m_gi_on ? m_gi_bodies : 0u;
 }
@@ -6880,7 +6882,7 @@ bool Renderer::light_voxels(rhi::CommandList& cmd, const FrameData& data, const 
                 push.count = static_cast<u32>(jobs.size());
                 cmd.set_pipeline(m_light_voxels);
                 cmd.push(push);
-                cmd.dispatch(push.count, voxel::k_brick_voxels / 64); // (a layer of a brick a group)
+                cmd.dispatch(push.count); // (a thread per voxel)
                 m_gi_lamps = lamps ? m_voxel_lamp_lists->lit() : 0u;
             } else {
                 m_light_plan->lost(); // lit next frame instead (they read as not lit meanwhile)

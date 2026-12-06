@@ -164,16 +164,20 @@ float lit_ball(float c) {
     return (2.0 / (3.0 * k_gi_pi)) * (sin(alpha) + (k_gi_pi - alpha) * cos(alpha));
 }
 
+groupshared uint g_filled[k_brick_voxels];
+groupshared uint g_count;
 groupshared float g_body_sun[k_max_voxel_bodies]; // per listed body: whether the sun reaches it
 
-// A brick's voxels in k_light_parts groups (group.y), a layer of 64 each, one
-// voxel a thread: so a brick's time is one voxel's, not 512 voxels' shared
-// by 64 threads in turn (a forest's bricks are full, their marches long, and
-// the frame waited on the slowest brick however few were lit).
-static const uint k_light_parts = k_brick_voxels / 64;
+// One group per brick, 256 threads: its filled voxels are listed first (in
+// order within each wave: neighbours' marches run alike), then lit one a
+// thread, two at most. A brick's time is a voxel's or two's, not up to 8
+// voxels' in turn as with 64 threads: a forest's bricks are full and their
+// marches long, and the frame waited on the slowest brick however few were
+// lit. (512 threads would need the shader in 128 registers a thread.)
+static const uint k_light_threads = 256;
 
 [shader("compute")]
-[numthreads(64, 1, 1)]
+[numthreads(256, 1, 1)]
 void cs_light(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
     if (group.x >= push.count) {
         return;
@@ -189,12 +193,28 @@ void cs_light(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
     RWByteAddressBuffer light = write_buffer(push.light);
     const uint base = index * k_brick_bytes;
 
-    const uint i = lane + group.y * 64; // this thread's voxel
-    const uint word = pool.Load(base + (i >> 5) * 4);
-    const bool filled = ((word >> (i & 31u)) & 1u) != 0u;
-    if (!filled) {
-        light.Store((index * k_brick_voxels + i) * 4, 0u); // empty: never read
+    if (lane == 0) {
+        g_count = 0;
     }
+    GroupMemoryBarrierWithGroupSync();
+    for (uint k = 0; k < k_brick_voxels / k_light_threads; ++k) {
+        const uint v = lane + k * k_light_threads;
+        const uint word = pool.Load(base + (v >> 5) * 4);
+        const bool full = ((word >> (v & 31u)) & 1u) != 0u;
+        // A slot a filled voxel: one add a wave, the wave's in order.
+        const uint wave_full = WaveActiveCountBits(full);
+        uint first = 0;
+        if (WaveIsFirstLane() && wave_full > 0u) {
+            InterlockedAdd(g_count, wave_full, first);
+        }
+        first = WaveReadLaneFirst(first);
+        if (full) {
+            g_filled[first + WavePrefixCountBits(full)] = v;
+        } else {
+            light.Store((index * k_brick_voxels + v) * 4, 0u); // empty: never read
+        }
+    }
+    GroupMemoryBarrierWithGroupSync();
 
     const Frame f = load_frame(push.frame, push.frame_offset);
     VoxelWorld w;
@@ -246,7 +266,9 @@ void cs_light(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
         g_body_sun[lane] = lit;
     }
     GroupMemoryBarrierWithGroupSync();
-    if (filled) {
+    const uint count = g_count;
+    for (uint j = lane; j < count; j += k_light_threads) {
+        const uint i = g_filled[j];
         const uint packed = pool.Load(base + 64 + i * 4);
         const float3 n = unpack_normal(packed);
         const float3 centre = brick_min + (float3(float(i & 7u), float((i >> 3) & 7u), float(i >> 6)) + 0.5) * size;

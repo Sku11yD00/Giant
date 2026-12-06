@@ -293,8 +293,9 @@ def main() -> int:
         if gi["on"]:
             # The bounce light's time cap (gi_ms_per_frame): bricks lit a frame, the most allowed, and the
             # time a brick took as measured.
-            print(f"forest_gate: bounce light: {gi['lit']} bricks lit a frame of {gi['allowed']} allowed, "
-                  f"{gi['ms_per_brick']:.3f} ms a brick, {gi['waiting']} waiting")
+            print(f"forest_gate: bounce light: {gi['lit']} bricks lit a frame of {gi['allowed']} allowed; "
+                  f"its time fitted as {gi['fixed_ms']:.2f} ms however few and {gi['ms_per_brick']:.4f} ms a brick; "
+                  f"{gi['waiting']} waiting")
         if real_gpu:
             failures += speed_failures(times)
             failures += [f"{name} leg: {f}" for name, t in leg_times.items() for f in speed_failures(t)]

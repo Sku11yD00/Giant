@@ -8,15 +8,35 @@
 namespace giant::render {
 
 u32 VoxelLightBudget::bricks(u32 most, float target_ms) const {
-    if (!(target_ms > 0.0f) || !(m_per_brick > 0.0f)) {
+    if (!(target_ms > 0.0f) || !(ms_per_brick() > 0.0f || fixed_ms() > 0.0f)) {
         return most;
     }
-    const float fits = target_ms / m_per_brick;
     const u32 least = std::min(most, k_voxel_light_least);
+    const float per = ms_per_brick();
+    const float left = target_ms - fixed_ms();
+    if (!(per > 1e-7f)) {
+        return most; // (bricks cost nothing past the fixed part)
+    }
+    if (!(left > 0.0f)) {
+        // Over the time however few: fewer bricks save little where all of
+        // them add under a quarter of the time (lit sooner then, at no cost).
+        return per * static_cast<float>(most) <= 0.25f * target_ms ? most : least;
+    }
+    const float fits = left / per;
     if (!(fits < static_cast<float>(most))) {
         return most;
     }
     return std::max(least, static_cast<u32>(fits));
+}
+
+u32 VoxelLightBudget::vary(u32 allowed, u32 most) {
+    // 4 frames in every 64 (the timing comes a frame or two late: the
+    // middle ones paired with their own counts).
+    const bool now = m_samples > 0 && (m_frame++ % 64u) >= 60u;
+    if (!now) {
+        return allowed;
+    }
+    return 2u * allowed <= most ? 2u * allowed : std::max(allowed / 2u, 1u);
 }
 
 void VoxelLightBudget::measured(float ms, u32 lit) {
@@ -26,12 +46,29 @@ void VoxelLightBudget::measured(float ms, u32 lit) {
     const float sample = ms / static_cast<float>(lit);
     if (!(m_per_brick > 0.0f)) {
         m_per_brick = sample;
-        return;
+    } else {
+        // Quicker up than down: a dearer stretch (into a forest) is caught
+        // within a few frames, a cheaper one is trusted more slowly.
+        const float rate = sample > m_per_brick ? 0.3f : 0.1f;
+        m_per_brick += (sample - m_per_brick) * rate;
     }
-    // Quicker up than down: a dearer stretch (into a forest) is caught
-    // within a few frames, a cheaper one is trusted more slowly.
-    const float rate = sample > m_per_brick ? 0.3f : 0.1f;
-    m_per_brick += (sample - m_per_brick) * rate;
+    // The fit: over about the last 30 frames (two or more rounds of vary()).
+    const double n = lit;
+    const double t = ms;
+    const double w = m_samples == 0 ? 1.0 : 0.04;
+    m_n += (n - m_n) * w;
+    m_t += (t - m_t) * w;
+    m_nn += (n * n - m_nn) * w;
+    m_nt += (n * t - m_nt) * w;
+    ++m_samples;
+    const double spread = m_nn - m_n * m_n;
+    // (Only from counts that differ enough: else the last fit stands.)
+    if (m_samples >= 8 && spread > 0.04 * m_n * m_n) {
+        const double slope = std::max((m_nt - m_n * m_t) / spread, 0.0);
+        m_slope = static_cast<float>(slope);
+        m_fixed = static_cast<float>(std::max(m_t - slope * m_n, 0.0));
+        m_fitted = true;
+    }
 }
 
 VoxelLight::VoxelLight(u32 capacity)

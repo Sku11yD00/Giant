@@ -1291,7 +1291,8 @@ struct RenderStats {
     u32 gi_cleared = 0;   // bricks new in the pool, cleared to wait for their light
     u32 gi_waiting = 0;   // new or rebuilt bricks not lit yet
     u32 gi_allowed = 0;   // bricks it was allowed this frame (gi_bricks_per_frame, held to gi_ms_per_frame)
-    float gi_ms_per_brick = 0.0f; // the "gi" pass's GPU time a brick lit, as measured lately (0: not yet)
+    float gi_ms_per_brick = 0.0f; // the "gi" pass's GPU time a brick lit adds, as measured lately (0: not yet)
+    float gi_fixed_ms = 0.0f;     // ...and its time however few are lit (0: not fitted yet)
     // Reflections (this frame).
     bool reflections = false;        // voxel cones on
     bool screen_reflections = false; // screen-space rays on
