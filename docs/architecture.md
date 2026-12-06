@@ -1555,19 +1555,23 @@ cut into tiles, one per world cell, kept in `Scene::terrain`:
   a tile again on its workers, each column a block of stand-in voxels
   (`voxel::BrickBuilder::add_block`: a voxel is filled when the cover
   of the columns in it reaches its dithered threshold, so a thin wood
-  is a sparse field and a thick one solid; a column lower than the
-  voxel adds nothing, and a voxel takes a column only where it fills
-  half the voxel's height or more: its top and bottom rounded to the
-  nearest voxel, since the far field shows a stand-in voxel whole in
-  front of the ground's mesh. A voxel a 20 m wood only touched stood as
-  a 64 m green cube on the horizon, and one it half filled as a 32 m
-  one); a level whose voxel is as wide as a tile (64 m and up) takes
-  each tile as one block. So a wood shows where the voxels are no
-  taller than its trees (for 20 m trees, the 16 m voxels: about 2 km)
-  and stands at most half a voxel over them; past that the ground's
-  own colour shows (tinting the far ground by its canopies, or keeping
-  each column's top in the voxel so it is drawn cut there, is the
-  lever for more). The far
+  is a sparse field and a thick one solid). A voxel only columns fill
+  is a cut voxel (`voxel::pack_cut_voxel`): a slab of it from the
+  columns' lowest bottom, as thick as they are on average by cover (so
+  on a slope it lies on the low side's ground), down to the voxel's
+  floor where its own ground is in it too (still met), in sixteenths of
+  its height; water over half the voxel wins over it, and a sliver
+  under a sixteenth where a column goes on into the next voxel is left
+  to that one. It is packed in a normal code nothing else makes (first
+  octahedral byte 0, the second the slab; it faces up). Every march
+  (`voxel_march.slang`: the far field, sun and bounce rays) hits a cut
+  voxel only where the ray meets its slab, and cones take it as fog
+  that thick (`voxel_fill`). A level whose voxel is as wide as a tile
+  (64 m and up) takes each tile as one block. So a 20 m wood is a 20 m
+  slab in a 64 m voxel out to the horizon, not a 64 m green cube (as a
+  voxel drawn whole stood once), nor gone past the voxels as tall as
+  its trees (as it was after, when a column lower than a voxel added
+  nothing: woods ended about 2 km out). The far
   field shows them: the frame's `far_field_distance` is held to the
   placer's radius less half a cell's diagonal while tiles are held, so
   no ring of bare ground lies between the last trees drawn and the
