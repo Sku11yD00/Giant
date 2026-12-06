@@ -13,11 +13,11 @@
 
 #include <algorithm>
 #include <cmath>
-#include <utility>
 #include <limits>
 #include <memory>
 #include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
 using namespace giant;
@@ -422,7 +422,7 @@ GIANT_TEST("gi light: the bricks a frame are held to the GPU time, between the l
     b.measured(std::numeric_limits<float>::quiet_NaN(), 100);
     GIANT_CHECK(b.ms_per_brick() == 0.0f && b.bricks(256, 1.5f) == 256);
     // Nothing varied before the first measure.
-    GIANT_CHECK(b.vary(100, 256) == 100);
+    GIANT_CHECK(b.vary(100) == 100);
     // A first measure, before the fit: the time over the bricks.
     b.measured(1.28f, 256);
     GIANT_CHECK(std::abs(b.ms_per_brick() - 0.005f) < 1e-6f && b.fixed_ms() == 0.0f);
@@ -443,7 +443,7 @@ GIANT_TEST("gi light: the bricks a frame are held to the GPU time, between the l
         u32 doubled = 0;
         for (int i = 0; i < frames; ++i) {
             allowed = budget.bricks(256, 1.5f);
-            const u32 lit = budget.vary(allowed, 256);
+            const u32 lit = budget.vary(allowed);
             if (i >= frames - 64 && lit != allowed) ++doubled;
             budget.measured(ms(lit), lit);
         }
@@ -454,7 +454,7 @@ GIANT_TEST("gi light: the bricks a frame are held to the GPU time, between the l
         VoxelLightBudget town;
         const auto [allowed, varied] = run(town, 400, [](u32 n) { return 0.005f * static_cast<float>(n); });
         GIANT_CHECK(allowed == 256);
-        GIANT_CHECK(varied == 4); // (half, at the most)
+        GIANT_CHECK(varied == 4); // (half)
         GIANT_CHECK(std::abs(town.ms_per_brick() - 0.005f) < 5e-4f && town.fixed_ms() < 0.05f);
     }
     // A forest on a mainstream card: each brick dear, the time in step

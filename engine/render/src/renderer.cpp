@@ -4079,10 +4079,16 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
         // lit then, and the bricks that fit this frame's time.
         for (const rhi::GpuTiming& t : m_device.gpu_timings()) {
             if (t.name == "gi") {
-                // (Not before two frames were lit: the first timing would be paired with half its bricks.)
-                if (t.ms != m_gi_timed && m_gi_lit_before[1] > 0) {
+                // (Not before two frames were lit: the first timing would be paired with half its bricks;
+                // and only where the last two frames lit about as many, so the timing, a frame or two
+                // late, is of that many whichever it is.)
+                const u32 lit_new = m_gi_lit_before[0];
+                const u32 lit_old = m_gi_lit_before[1];
+                const bool alike = (lit_new > lit_old ? lit_new - lit_old : lit_old - lit_new) * 20u <=
+                                   std::max(lit_new, lit_old);
+                if (t.ms != m_gi_timed) {
                     m_gi_timed = t.ms;
-                    m_gi_budget->measured(t.ms, (m_gi_lit_before[0] + m_gi_lit_before[1]) / 2u);
+                    if (lit_old > 0 && alike) m_gi_budget->measured(t.ms, (lit_new + lit_old) / 2u);
                 }
                 break;
             }
@@ -4094,7 +4100,7 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
         if (m_light_plan->stats().waiting > 4u * m_gi_allowed) {
             m_gi_allowed = std::min(most_bricks, 2u * m_gi_allowed);
         }
-        m_gi_allowed = m_gi_budget->vary(m_gi_allowed, most_bricks); // (now and then, for the budget's fit)
+        m_gi_allowed = m_gi_budget->vary(m_gi_allowed); // (now and then, for the budget's fit)
         m_light_plan->plan(*m_voxels, m_gi_allowed, m_voxel_body_lists->changes());
         m_gi_lit_before[1] = m_gi_lit_before[0];
         m_gi_lit_before[0] = m_light_plan->stats().lit;

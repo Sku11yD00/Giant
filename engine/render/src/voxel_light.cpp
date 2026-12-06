@@ -29,14 +29,14 @@ u32 VoxelLightBudget::bricks(u32 most, float target_ms) const {
     return std::max(least, static_cast<u32>(fits));
 }
 
-u32 VoxelLightBudget::vary(u32 allowed, u32 most) {
+u32 VoxelLightBudget::vary(u32 allowed) {
     // 4 frames in every 64 (the timing comes a frame or two late: the
     // middle ones paired with their own counts).
     const bool now = m_samples > 0 && (m_frame++ % 64u) >= 60u;
     if (!now) {
         return allowed;
     }
-    return 2u * allowed <= most ? 2u * allowed : std::max(allowed / 2u, 1u);
+    return std::max(allowed / 2u, 1u); // (half: never over the time, as twice would be)
 }
 
 void VoxelLightBudget::measured(float ms, u32 lit) {
@@ -55,15 +55,27 @@ void VoxelLightBudget::measured(float ms, u32 lit) {
     // The fit: over about the last 30 frames (two or more rounds of vary()).
     const double n = lit;
     const double t = ms;
-    const double w = m_samples == 0 ? 1.0 : 0.04;
+    if (m_fitted) {
+        // Dearer than the fit has it (into a forest): the bricks take the
+        // difference at once, as the fit itself takes tens of frames.
+        const double expected = static_cast<double>(m_fixed) + static_cast<double>(m_slope) * n;
+        if (t > 1.25 * expected) {
+            m_slope = static_cast<float>((t - static_cast<double>(m_fixed)) / n);
+            // (And the fit starts again: the old frames and the new
+            // together would fit neither, a slope down even.)
+            m_fresh = 0;
+        }
+    }
+    const double w = m_fresh == 0 ? 1.0 : 0.04;
     m_n += (n - m_n) * w;
     m_t += (t - m_t) * w;
     m_nn += (n * n - m_nn) * w;
     m_nt += (n * t - m_nt) * w;
     ++m_samples;
+    ++m_fresh;
     const double spread = m_nn - m_n * m_n;
     // (Only from counts that differ enough: else the last fit stands.)
-    if (m_samples >= 8 && spread > 0.04 * m_n * m_n) {
+    if (m_fresh >= 8 && spread > 0.02 * m_n * m_n) {
         const double slope = std::max((m_nt - m_n * m_t) / spread, 0.0);
         m_slope = static_cast<float>(slope);
         m_fixed = static_cast<float>(std::max(m_t - slope * m_n, 0.0));

@@ -64,8 +64,8 @@ inline constexpr u32 k_voxel_light_least = 32; // bricks a frame the GPU time ca
 // bricks side by side, so on a big GPU the pass takes about its slowest
 // brick's time however few are lit, and a time split evenly over the bricks
 // would cut them to the least and keep them there. Now and then a few
-// frames light twice the bricks (or half, at the most) so the fit sees
-// more than one count.
+// frames light half the bricks so the fit sees more than one count, and a
+// time well over the fit's raises it within a few frames.
 class VoxelLightBudget {
 public:
     // `most`: the settings' bricks a frame; `target_ms` <= 0, or nothing
@@ -74,8 +74,8 @@ public:
     // the fixed part alone is over the time and `most` bricks add little to it.
     u32 bricks(u32 most, float target_ms) const;
     // This frame's bricks from bricks()' `allowed`: in a few frames now and
-    // then, twice (or half, at `most`) for the fit. Called once a frame.
-    u32 vary(u32 allowed, u32 most);
+    // then, half, for the fit. Called once a frame.
+    u32 vary(u32 allowed);
     // A frame's "gi" GPU time and the bricks it lit. Few bricks (under 8)
     // tell little past the pass's fixed cost: left out.
     void measured(float ms, u32 lit);
@@ -90,7 +90,8 @@ private:
     float m_per_brick = 0.0f; // the time over the bricks, smoothed (before the fit)
     // Weighted means of the bricks lit (n) and the time (t): n, t, n*n, n*t.
     double m_n = 0.0, m_t = 0.0, m_nn = 0.0, m_nt = 0.0;
-    u32 m_samples = 0;
+    u32 m_samples = 0; // measured since forget()
+    u32 m_fresh = 0;   // ...since the fit started again
     bool m_fitted = false;
     float m_fixed = 0.0f;
     float m_slope = 0.0f;

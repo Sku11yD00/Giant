@@ -8218,15 +8218,17 @@ as standing still.
   default; 0: no cap) allows: the renderer takes the "gi" GPU timing a
   frame or two late against the bricks lit then and fits it as a fixed part
   and a part a brick (least squares, newer frames weighing more:
-  `VoxelLightBudget`; 4 frames in every 64 light twice the bricks, or half
-  at the most, so the fit sees more than one count), and lights what fits
+  `VoxelLightBudget`; 4 frames in every 64 light half the bricks, so the fit
+  sees more than one count, and a time over 1.25 times the fit's is put
+  down to the bricks at once, the fit starting again), and lights what fits
   the time, all of them where the fixed part alone is over it and they add
   little (on a big GPU the bricks are lit side by side, so the pass takes
   about its slowest brick's time however few: a time split evenly over the
   bricks held a forest at 32 bricks and 5.3 ms on an RTX 5090), never under 32 bricks (twice that while over four times as many new
   bricks wait to be lit, flying into new ground; the new bricks'
-  clears, a plain fill, are left out of the "gi" timing, and the pairing waits for two
-  frames lit). A forest's bricks are full of leaf voxels, a
+  clears, a plain fill, are left out of the "gi" timing, and a timing is taken only where
+  the last two frames lit about as many bricks, within 5%, as it is a
+  frame or two late). A forest's bricks are full of leaf voxels, a
   town's are surface shells, so the same 256 bricks cost several times as
   much there (7.9 ms against about 1.9 on an RTX 5090); the cap holds the
   pass on a mainstream card, and light follows the sun and changes more
