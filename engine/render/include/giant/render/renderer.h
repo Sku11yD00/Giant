@@ -1267,7 +1267,7 @@ struct RenderStats {
     u32 cells_past = 0;     // cells wholly past it, each instance asked only whether the voxel world holds it
     u32 cells_held = 0;     // of those, cells the voxel world held whole (asked once, not instance by instance)
     u32 cells_split = 0;    // cells across the far field's distance, looked at by square (CellLook::squares)
-    u32 cells_looked = 0;   // cells whose instances were looked over afresh (new or changed cells: not those that only moved in the list)
+    u32 cells_looked = 0;   // cells whose instances were looked over afresh (new or changed cells, or their meshes made again: not those that only moved in the list)
     // Sun shadows (this frame, on the CPU; requests are a few frames old).
     bool shadows = false;     // on this frame
     u32 shadow_pages = 0;     // pages with room in the pool
