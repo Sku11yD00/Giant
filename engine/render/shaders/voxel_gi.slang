@@ -193,7 +193,7 @@ bool around_inside(VoxelWorld w, ByteAddressBuffer levels, float3 p, uint level)
 // `brick` instead of a look-up in the table.
 float4 voxels_around(VoxelWorld w, RWByteAddressBuffer light, Frame f, ByteAddressBuffer levels, ByteAddressBuffer pool,
                      ByteAddressBuffer table, float3 p, float3 dir, float4 ground, uint level, float4 nearest,
-                     uint brick, bool one_shade = false) {
+                     uint brick, bool one_shade = false, uint stop = 0u) {
     const Level l = load_level(levels, w.levels_offset, level);
     const int n = int(w.bricks_per_axis);
     const uint slots = uint(n * n * n);
@@ -209,6 +209,9 @@ float4 voxels_around(VoxelWorld w, RWByteAddressBuffer light, Frame f, ByteAddre
         const int3 own = int3(floor((p - l.origin) / l.brick_size));
         // All eight in one empty brick (most samples: open air): nothing.
         const bool one = all((base >> 3) == ((base + 1) >> 3)) && all((base >> 3) == own);
+        if (stop == 1u) {
+            return float4(within, one ? 1.0 : 0.0); // TEST ONLY (cost): the set-up alone
+        }
         // All eight in one empty brick (most samples: open air): nothing.
         bool open = one && brick == k_no_brick;
         // All eight in the nearest's built brick: which are filled, from the
@@ -227,6 +230,9 @@ float4 voxels_around(VoxelWorld w, RWByteAddressBuffer light, Frame f, ByteAddre
                 filled |= bits << (c * 2u);
             }
             open = filled == 0u;
+        }
+        if (stop == 2u) {
+            return float4(within, float(filled)); // TEST ONLY (cost): set-up and occupancy alone
         }
         float best_wt = 0.0; // TEST (one_shade): the filled corner of most weight
         uint best_at = 0u;
@@ -295,7 +301,8 @@ static const uint k_cone_steps = 24;
 static bool g_smooth_cones = true;
 // TEST ONLY (diag_reflect_blend): how reflections blend; 0 nearest only, 1 every step, 2 the first
 // 3 steps that meet something, 3 every step on the levels two and more past the first, 4 every step
-// with one voxel shaded a step, 5 every step for rough cones only (cone tan over 0.1).
+// with one voxel shaded a step, 5 every step for rough cones only (cone tan over 0.1); cost only
+// (looks as 0, plus part of the blend's work, its answer dropped): 6 its set-up, 7 set-up and occupancy.
 static uint g_reflect_blend = 1u;
 
 // The light arriving along a cone from `origin` (camera-relative) along
@@ -582,7 +589,8 @@ float4 trace_reflection(VoxelWorld w, RWByteAddressBuffer light, Frame f, float3
         // own surface's voxels are left out below, which the blend does not
         // know.
         const uint mode = g_reflect_blend;
-        const bool blend = g_smooth_cones && mode != 0u && used > (mode == 3u ? first + 1u : first) &&
+        const bool probe = mode == 6u || mode == 7u; // TEST ONLY (cost)
+        const bool blend = g_smooth_cones && mode != 0u && !probe && used > (mode == 3u ? first + 1u : first) &&
                            (mode != 2u || blends < k_reflection_blends) && (mode != 5u || cone_tan > 0.1) &&
                            (w.stand_ins & k_no_water) == 0u &&
                            around_inside(w, levels, p + dir * t, used);
@@ -602,6 +610,12 @@ float4 trace_reflection(VoxelWorld w, RWByteAddressBuffer light, Frame f, float3
                     met = float4(voxel_seen(f, packed, lw, lamp, dir), 1.0);
                 }
             }
+        }
+        if (probe && g_smooth_cones && used > first && (w.stand_ins & k_no_water) == 0u &&
+            around_inside(w, levels, p + dir * t, used)) {
+            const float4 part = voxels_around(w, light, f, levels, pool, table, p + dir * t, dir, ground, used,
+                                              float4(0.0, 0.0, 0.0, 0.0), index, false, mode == 6u ? 1u : 2u);
+            met.rgb += part.rgb * 1e-20 + part.a * 1e-30; // (kept, so it is not compiled away)
         }
         color += (1.0 - a) * k_cone_alpha * met.rgb;
         a += (1.0 - a) * k_cone_alpha * met.a;
