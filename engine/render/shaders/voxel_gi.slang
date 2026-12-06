@@ -208,15 +208,40 @@ float4 voxels_around(VoxelWorld w, RWByteAddressBuffer light, Frame f, ByteAddre
         // The nearest's brick (as voxel_at finds it), whose pool index is `brick`.
         const int3 own = int3(floor((p - l.origin) / l.brick_size));
         // All eight in one empty brick (most samples: open air): nothing.
-        const bool open = brick == k_no_brick && all((base >> 3) == ((base + 1) >> 3)) && all((base >> 3) == own);
+        const bool one = all((base >> 3) == ((base + 1) >> 3)) && all((base >> 3) == own);
+        // All eight in one empty brick (most samples: open air): nothing.
+        bool open = one && brick == k_no_brick;
+        // All eight in the nearest's built brick: which are filled, from the
+        // two to four words of its occupancy holding them (not a load each);
+        // none: nothing.
+        uint filled = 0xFFu; // (bit c: corner c may be filled; all: not known, loaded below)
+        if (one && brick < k_unbuilt) {
+            const int3 local = base & 7;
+            filled = 0u;
+            for (uint c = 0; c < 4; ++c) {
+                const int y = local.y + int(c & 1u);
+                const int z = local.z + int(c >> 1);
+                const uint row = uint(8 * (y + 8 * z)); // the first voxel of the row
+                const uint word = pool.Load(brick * k_brick_bytes + (row >> 5) * 4);
+                const uint bits = (word >> ((row & 31u) + uint(local.x))) & 3u; // x and x + 1
+                filled |= bits << (c * 2u);
+            }
+            open = filled == 0u;
+        }
         if (!open) {
             for (uint c = 0; c < 8; ++c) {
+                // (Corner c: x from bit 0, y from bit 1, z from bit 2; its
+                // occupancy bit in `filled` is x + 2 * (y + 2 * z), the same.)
+                if (((filled >> c) & 1u) == 0u) {
+                    continue;
+                }
                 const int3 o = int3(int(c & 1u), int((c >> 1) & 1u), int(c >> 2));
                 const float3 t3 = lerp(1.0 - within, within, float3(o));
                 const float wt = t3.x * t3.y * t3.z;
                 const int3 v = base + o;
                 const float3 centre = l.origin + (float3(v) + 0.5) * size;
-                if (wt <= 0.0 || dot(ground.xyz, centre) - ground.w < 0.5 * size) {
+                // (A corner of under 2%: left out, not worth its shading.)
+                if (wt < 0.02 || dot(ground.xyz, centre) - ground.w < 0.5 * size) {
                     continue; // (no weight, or the cone's own surface)
                 }
                 const int3 b = v >> 3;
@@ -226,9 +251,11 @@ float4 voxels_around(VoxelWorld w, RWByteAddressBuffer light, Frame f, ByteAddre
                 }
                 const int3 local = v & 7;
                 const uint at = uint(local.x + 8 * (local.y + 8 * local.z));
-                const uint word = pool.Load(index * k_brick_bytes + (at >> 5) * 4);
-                if (((word >> (at & 31u)) & 1u) == 0u) {
-                    continue;
+                if (filled == 0xFFu) {
+                    const uint word = pool.Load(index * k_brick_bytes + (at >> 5) * 4);
+                    if (((word >> (at & 31u)) & 1u) == 0u) {
+                        continue;
+                    }
                 }
                 const uint packed = pool.Load(index * k_brick_bytes + 64 + at * 4);
                 const uint lw = light.Load((index * k_brick_voxels + at) * 4);
