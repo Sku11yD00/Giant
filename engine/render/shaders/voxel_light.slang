@@ -164,12 +164,14 @@ float lit_ball(float c) {
     return (2.0 / (3.0 * k_gi_pi)) * (sin(alpha) + (k_gi_pi - alpha) * cos(alpha));
 }
 
-groupshared uint g_filled[k_brick_voxels];
-groupshared uint g_count;
 groupshared float g_body_sun[k_max_voxel_bodies]; // per listed body: whether the sun reaches it
 
-// One group per brick. Its filled voxels are listed first, then shared out
-// evenly (a brick is mostly empty: a surface's shell).
+// A brick's voxels in k_light_parts groups (group.y), a layer of 64 each, one
+// voxel a thread: so a brick's time is one voxel's, not 512 voxels' shared
+// by 64 threads in turn (a forest's bricks are full, their marches long, and
+// the frame waited on the slowest brick however few were lit).
+static const uint k_light_parts = k_brick_voxels / 64;
+
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void cs_light(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
@@ -187,22 +189,12 @@ void cs_light(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
     RWByteAddressBuffer light = write_buffer(push.light);
     const uint base = index * k_brick_bytes;
 
-    if (lane == 0) {
-        g_count = 0;
+    const uint i = lane + group.y * 64; // this thread's voxel
+    const uint word = pool.Load(base + (i >> 5) * 4);
+    const bool filled = ((word >> (i & 31u)) & 1u) != 0u;
+    if (!filled) {
+        light.Store((index * k_brick_voxels + i) * 4, 0u); // empty: never read
     }
-    GroupMemoryBarrierWithGroupSync();
-    for (uint k = 0; k < k_brick_voxels / 64; ++k) {
-        const uint i = lane + k * 64;
-        const uint word = pool.Load(base + (i >> 5) * 4);
-        if (((word >> (i & 31u)) & 1u) != 0u) {
-            uint slot;
-            InterlockedAdd(g_count, 1u, slot);
-            g_filled[slot] = i;
-        } else {
-            light.Store((index * k_brick_voxels + i) * 4, 0u); // empty: never read
-        }
-    }
-    GroupMemoryBarrierWithGroupSync();
 
     const Frame f = load_frame(push.frame, push.frame_offset);
     VoxelWorld w;
@@ -254,9 +246,7 @@ void cs_light(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
         g_body_sun[lane] = lit;
     }
     GroupMemoryBarrierWithGroupSync();
-    const uint count = g_count;
-    for (uint j = lane; j < count; j += 64) {
-        const uint i = g_filled[j];
+    if (filled) {
         const uint packed = pool.Load(base + 64 + i * 4);
         const float3 n = unpack_normal(packed);
         const float3 centre = brick_min + (float3(float(i & 7u), float((i >> 3) & 7u), float(i >> 6)) + 0.5) * size;

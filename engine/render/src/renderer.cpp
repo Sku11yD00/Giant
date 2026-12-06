@@ -6880,7 +6880,7 @@ bool Renderer::light_voxels(rhi::CommandList& cmd, const FrameData& data, const 
                 push.count = static_cast<u32>(jobs.size());
                 cmd.set_pipeline(m_light_voxels);
                 cmd.push(push);
-                cmd.dispatch(push.count);
+                cmd.dispatch(push.count, voxel::k_brick_voxels / 64); // (a layer of a brick a group)
                 m_gi_lamps = lamps ? m_voxel_lamp_lists->lit() : 0u;
             } else {
                 m_light_plan->lost(); // lit next frame instead (they read as not lit meanwhile)

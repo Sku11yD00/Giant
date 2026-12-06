@@ -8211,8 +8211,10 @@ as standing still.
   shared exponent, `voxel::pack_light`) and a bit for whether the sun
   reaches it. A word of 0 means "not lit yet".
 - The GPU lights up to `gi_bricks_per_frame` bricks a frame (256 by
-  default, at least one; one group per brick, its filled voxels shared out
-  evenly), fewer where they cost more than `gi_ms_per_frame` (1.5 ms by
+  default, at least one; eight groups per brick, a layer of 64 voxels each,
+  one voxel a thread, so a brick takes one voxel's time rather than its
+  filled voxels' in turn: a forest's full bricks with long marches made the
+  frame wait on the slowest brick however few were lit), fewer where they cost more than `gi_ms_per_frame` (1.5 ms by
   default; 0: no cap) allows: the renderer takes the "gi" GPU timing a
   frame or two late, divides it by the bricks lit then, smooths that (up
   quickly, down slowly: `VoxelLightBudget`) and lights what fits the time,
