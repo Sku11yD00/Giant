@@ -1000,6 +1000,52 @@ GIANT_TEST("shadow pages: with cells, only cells whose version changed are compa
     GIANT_CHECK(settle().empty());
 }
 
+GIANT_TEST("shadow pages: with cells, one of many beginning or ending to cast is seen (eight are passed over at a time)") {
+    const geometry::ClusterMesh cube = geometry::build_clusters(geometry::make_cube());
+    const ShadowPages::MeshLookup meshes = [&](MeshId id) { return id == 1 ? &cube : nullptr; };
+    ShadowPages s;
+    const DVec3 camera{0.0, 0.0, 0.0};
+    const DVec3 a{-5.5, 0.0, -5.5};
+    const DVec3 b{5.5, 0.0, 5.5};
+    std::vector<Instance> instances(24); // (three whole blocks of eight)
+    for (Instance& in : instances) {
+        in.position = a;
+        in.mesh = 1;
+    }
+    instances[13].position = b;
+    instances[23].position = b;
+    std::vector<CellRange> cells{{0, 10, 1}, {10, 14, 2}};
+    std::vector<u8> casts(instances.size(), 1);
+    Requests r(s);
+    r.ask(s, 0, a);
+    r.ask(s, 0, b);
+    const auto settle = [&] {
+        s.begin_frame(camera, k_up_sun);
+        s.track(instances, cells, casts, 1, meshes);
+        s.request(r.bits);
+        return s.plan(16);
+    };
+    GIANT_CHECK(settle().size() == 2);
+    GIANT_CHECK(settle().empty());
+    for (const usize i : {usize{13}, usize{23}}) {
+        // It stops casting (left to the voxel world, say): b's page alone is drawn again.
+        casts[i] = 0;
+        std::vector<ShadowPages::Draw> drawn = settle();
+        GIANT_CHECK(drawn.size() == 1 && has(s.entry_at(0, b), ShadowPages::k_drawn_bit));
+        GIANT_CHECK(settle().empty());
+        // And casts again.
+        casts[i] = 1;
+        drawn = settle();
+        GIANT_CHECK(drawn.size() == 1);
+        GIANT_CHECK(settle().empty());
+    }
+    // One moved in its cell (a new version): the page it left and the one it came to are drawn again.
+    instances[5].position = b;
+    cells[0].version = 3;
+    GIANT_CHECK(settle().size() == 2);
+    GIANT_CHECK(settle().empty());
+}
+
 GIANT_TEST("shadow pages: meshes coming and going redraw only the casters whose mesh bounds changed") {
     const geometry::ClusterMesh cube = geometry::build_clusters(geometry::make_cube());
     geometry::ClusterMesh bigger = cube;

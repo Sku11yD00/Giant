@@ -109,6 +109,22 @@ BrickBox Clipmap::bricks_touching(u32 level, const DVec3& min, const DVec3& max)
     return intersect(box, window);
 }
 
+BrickBox Clipmap::bricks_between(u32 level, const BrickCoord& min0, const BrickCoord& max0) const {
+    BrickBox box;
+    box.level = level;
+    if (!m_placed) {
+        return box;
+    }
+    // (An arithmetic shift is the floor of the division, below zero too.)
+    const int shift = static_cast<int>(std::min<u32>(level, 30));
+    box.min = {min0.x >> shift, min0.y >> shift, min0.z >> shift};
+    box.max = {(max0.x >> shift) + 1, (max0.y >> shift) + 1, (max0.z >> shift) + 1};
+    const i32 n = m_desc.bricks_per_axis;
+    const BrickCoord& o = m_origin[level];
+    BrickBox window{level, o, {o.x + n, o.y + n, o.z + n}};
+    return intersect(box, window);
+}
+
 std::vector<BrickBox> Clipmap::recenter(const DVec3& camera) {
     std::vector<BrickBox> entered;
     const i32 n = m_desc.bricks_per_axis;

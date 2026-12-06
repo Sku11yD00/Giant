@@ -68,6 +68,10 @@ public:
     // The bricks of `level` that a world-space box touches, clipped to the
     // window; empty (count 0) when it misses.
     BrickBox bricks_touching(u32 level, const DVec3& min, const DVec3& max) const;
+    // The same from level 0's bricks at the box's two corners (brick_at(0, min) and brick_at(0, max)): a
+    // level's bricks are two of the level below's on each axis, so no position is divided again (for a box
+    // asked of every level).
+    BrickBox bricks_between(u32 level, const BrickCoord& min0, const BrickCoord& max0) const;
     DVec3 brick_min(u32 level, const BrickCoord& brick) const;
 
 private:

@@ -160,7 +160,7 @@ struct FrameDevice {
     u32 created = 0;
     u32 allocations = 0;
     u32 released = 0;
-    float wait_ms = 0.0f;
+    float wait_ms = 0.0f;    // the frame's waits for the GPU (end_frame's and begin_frame's)
     float release_ms = 0.0f; // begin_frame then freeing what the GPU was done with
 };
 

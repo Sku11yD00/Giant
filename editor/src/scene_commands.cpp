@@ -900,6 +900,7 @@ Json render_settings_json(const EditorState& state) {
             {"shadow_pages_per_frame", state.render_settings.shadow_pages_per_frame},
             {"gi", state.render_settings.gi},
             {"gi_bricks_per_frame", state.render_settings.gi_bricks_per_frame},
+            {"gi_ms_per_frame", state.render_settings.gi_ms_per_frame},
             {"gi_smooth_cones", state.render_settings.gi_smooth_cones},
             {"reflections", state.render_settings.reflections},
             {"screen_space_reflections", state.render_settings.screen_space_reflections},
@@ -969,7 +970,9 @@ Json render_settings_json(const EditorState& state) {
                 {"tiles", s.local_shadow_tiles},
                 {"small", s.local_shadow_small},
                 {"no_room", s.local_shadow_no_room}}},
-              {"cells", {{"count", s.cells}, {"changed", s.cells_changed}}},
+              {"cells",
+               {{"count", s.cells}, {"changed", s.cells_changed}, {"whole", s.cells_whole}, {"past", s.cells_past},
+                {"held", s.cells_held}}},
               {"streaming",
                {{"pool_bytes", s.pool_bytes}, {"pool_used_bytes", s.pool_used_bytes},
                 {"resident_groups", s.resident_groups}, {"total_groups", s.total_groups},
@@ -995,7 +998,7 @@ Json render_settings_json(const EditorState& state) {
                 {"previous", s.shadow_previous}, {"current_weight", s.shadow_current_weight}}},
               {"gi",
                {{"on", s.gi}, {"lit", s.gi_lit}, {"cleared", s.gi_cleared}, {"waiting", s.gi_waiting},
-                {"lamps", s.gi_lamps},
+                {"allowed", s.gi_allowed}, {"ms_per_brick", s.gi_ms_per_brick}, {"lamps", s.gi_lamps},
                 {"bodies", s.gi_bodies}}},
               {"reflections", {{"voxel", s.reflections}, {"screen", s.screen_reflections}, {"glossy", s.glossy_reflections}}},
               {"ambient_occlusion", s.ambient_occlusion},
@@ -2312,7 +2315,9 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
          "shadow_pages_per_frame a frame (default 64); last_frame.shadows has the pool and this frame's work. "
          "gi: global illumination (default on; lit views and the voxel view, voxel_world on): bounce and "
          "sky light from the lit voxel world; up to gi_bricks_per_frame voxel bricks (default 256) are lit "
-         "again a frame, new and rebuilt ones first; last_frame.gi has this frame's work. "
+         "again a frame, new and rebuilt ones first; gi_ms_per_frame (default 1.5): fewer are lit where each "
+         "costs more GPU time, to hold the pass near that many milliseconds (never under 32 bricks; 0: always "
+         "gi_bricks_per_frame); last_frame.gi has this frame's work. "
          "gi_smooth_cones (default true): the cones a voxel gathers its light with take coarser voxels "
          "eight at a time, weighted by distance, so bounce light changes smoothly from voxel to voxel; "
          "false: the nearest voxel alone, cheaper, with voxel-sized squares of light on shaded ground. "
@@ -2431,6 +2436,7 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
                 {"gi", {{"type", "boolean"}}},
                 {"gi_bricks_per_frame", {{"type", "integer"}, {"minimum", 1}, {"maximum", 4096},
                                          {"description", "Voxel bricks lit a frame at most. Default 256."}}},
+                {"gi_ms_per_frame", number(0, 100, "GPU milliseconds the gi pass is held near. Default 1.5; 0: no cap.")},
                 {"gi_smooth_cones", {{"type", "boolean"}}},
                 {"reflections", {{"type", "boolean"}}},
                 {"screen_space_reflections", {{"type", "boolean"}}},
@@ -2536,6 +2542,7 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
              r.shadow_pages_per_frame = args.value("shadow_pages_per_frame", r.shadow_pages_per_frame);
              r.gi = args.value("gi", r.gi);
              r.gi_bricks_per_frame = args.value("gi_bricks_per_frame", r.gi_bricks_per_frame);
+             r.gi_ms_per_frame = args.value("gi_ms_per_frame", r.gi_ms_per_frame);
              r.gi_smooth_cones = args.value("gi_smooth_cones", r.gi_smooth_cones);
              r.reflections = args.value("reflections", r.reflections);
              r.screen_space_reflections = args.value("screen_space_reflections", r.screen_space_reflections);

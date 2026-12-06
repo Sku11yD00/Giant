@@ -43,8 +43,10 @@ namespace {
 
 // Capacities of the GPU culling lists. Past them geometry is dropped (and
 // RenderStats::overflow says so); streaming (N1 part 4) revisits them.
-constexpr u32 k_queue_capacity = 1u << 19;    // (instance, node) items per tree level
-constexpr u32 k_visible_capacity = 1u << 20;  // clusters drawn per frame
+constexpr u32 k_queue_capacity = 1u << 19;    // (instance, node) items per tree level, at least
+constexpr u32 k_most_queue = 1u << 23;        // and at most (64 MiB a queue)
+constexpr u32 k_visible_capacity = 1u << 20;  // clusters drawn per frame, at least
+constexpr u32 k_most_visible = 1u << 22;      // and at most
 constexpr u32 k_occluded_capacity = 1u << 18; // clusters retested in the second pass
 // The instances live in the InstanceStore, uploaded in chunks
 // (k_max_instances: renderer.h).
@@ -194,14 +196,16 @@ gpu::MaterialWind wind_of(const Material& m) { return {wind_value(m.sway), wind_
 float wind_reach(const FrameInput& frame, const Instance& in, float top) {
     const float distance = frame.settings.wind_distance;
     if (!(distance > 0.0f) || !std::isfinite(distance) || !(top > 0.0f)) return 0.0f;
-    const Material m = in.material < frame.materials.size() && in.material < k_max_materials
-                           ? frame.materials[in.material]
-                           : Material{};
-    const gpu::MaterialWind w = wind_of(m);
-    if (!(w.sway > 0.0f || w.flutter > 0.0f)) return 0.0f;
+    // (Most are past the distance: told before the material is looked at.)
     const DVec3 rel = in.position - frame.view.position;
     const double away2 = rel.x * rel.x + rel.y * rel.y + rel.z * rel.z;
     if (!(away2 < static_cast<double>(distance) * static_cast<double>(distance))) return 0.0f; // still out there
+    static const Material k_default{};
+    const Material& m = in.material < frame.materials.size() && in.material < k_max_materials
+                            ? frame.materials[in.material]
+                            : k_default;
+    const gpu::MaterialWind w = wind_of(m);
+    if (!(w.sway > 0.0f || w.flutter > 0.0f)) return 0.0f;
     const float away = static_cast<float>(std::sqrt(away2));
     const float fade = std::clamp((distance - away) / (distance / 3.0f), 0.0f, 1.0f);
     const float scale = std::max({std::fabs(in.scale.x), std::fabs(in.scale.y), std::fabs(in.scale.z)});
@@ -504,6 +508,7 @@ bool Renderer::init() {
     }
     m_bloom_up = compute(shaders::bloom_up_cs(), "bloom: up");
     m_light_plan = std::make_unique<VoxelLight>(m_voxels->capacity());
+    m_gi_budget = std::make_unique<VoxelLightBudget>();
     m_voxel_lamp_lists = std::make_unique<VoxelLamps>();
     m_voxel_body_lists = std::make_unique<VoxelBodies>();
     ShadowDesc shadow_desc;
@@ -2130,16 +2135,44 @@ bool Renderer::ensure_cull_buffers(CullBuffers& c, u32 instance_count) {
         c.counters = make(gpu::k_counter_bytes, rw, rhi::Memory::gpu, "cull counters");
         c.args = make(gpu::k_args_bytes, rhi::BufferUsage::shader_write | rhi::BufferUsage::indirect,
                       rhi::Memory::gpu, "cull indirect arguments");
-        for (rhi::BufferHandle& q : c.queues) {
-            q = make(u64{k_queue_capacity} * sizeof(gpu::Entry), rw, rhi::Memory::gpu, "cull node queue");
-        }
-        c.visible = make(u64{k_visible_capacity} * sizeof(gpu::Entry), rw, rhi::Memory::gpu,
-                         "visible clusters");
+        c.queue_capacity = c.visible_capacity = 0; // (made below)
         c.occluded_clusters = make(u64{k_occluded_capacity} * sizeof(gpu::Entry), rw, rhi::Memory::gpu,
                                    "hidden clusters to retest");
         for (rhi::BufferHandle& r : c.readback) {
             r = make(gpu::k_counter_bytes, rhi::BufferUsage::none, rhi::Memory::readback,
                      "cull counters (read back)");
+        }
+    }
+    // The queues: room for each instance's first items (a few a mesh's tree) and more as the counters
+    // read back ask; the visible list as they ask. (Made again only to grow.)
+    const auto doubled = [](u32 v, u32 most) { return v >= most / 2 ? most : v * 2; };
+    u32 queue = std::max(c.queue_capacity, k_queue_capacity);
+    while (queue < k_most_queue && u64{queue} < u64{instance_count} * 4) queue *= 2;
+    if ((c.grow & gpu::k_overflow_queue) != 0 && c.queue_capacity != 0) queue = std::max(queue, doubled(c.queue_capacity, k_most_queue));
+    u32 visible = std::max(c.visible_capacity, k_visible_capacity);
+    if ((c.grow & gpu::k_overflow_visible) != 0 && c.visible_capacity != 0) visible = std::max(visible, doubled(c.visible_capacity, k_most_visible));
+    c.grow = 0;
+    // (The larger ones made before the old go: where they cannot be, the old stay in use.)
+    if (queue != c.queue_capacity || !c.queues[0].valid() || !c.queues[1].valid()) {
+        const rhi::BufferHandle q0 = make(u64{queue} * sizeof(gpu::Entry), rw, rhi::Memory::gpu, "cull node queue");
+        const rhi::BufferHandle q1 = make(u64{queue} * sizeof(gpu::Entry), rw, rhi::Memory::gpu, "cull node queue");
+        if (q0.valid() && q1.valid()) {
+            m_device.destroy(c.queues[0]);
+            m_device.destroy(c.queues[1]);
+            c.queues[0] = q0;
+            c.queues[1] = q1;
+            c.queue_capacity = queue;
+        } else {
+            m_device.destroy(q0);
+            m_device.destroy(q1);
+        }
+    }
+    if (visible != c.visible_capacity || !c.visible.valid()) {
+        const rhi::BufferHandle v = make(u64{visible} * sizeof(gpu::Entry), rw, rhi::Memory::gpu, "visible clusters");
+        if (v.valid()) {
+            m_device.destroy(c.visible);
+            c.visible = v;
+            c.visible_capacity = visible;
         }
     }
     if (instance_count > c.instance_capacity || !c.occluded_instances.valid()) {
@@ -2171,7 +2204,7 @@ void Renderer::read_stats_slot(u32 slot) {
     std::memcpy(counters, bytes, sizeof(counters));
     RenderStats s;
     s.from_gpu = true;
-    s.clusters = std::min(counters[gpu::k_slot_visible], k_visible_capacity);
+    s.clusters = std::min(counters[gpu::k_slot_visible], m_cull.readback_visible[slot]);
     s.triangles = counters[gpu::k_slot_triangles];
     s.instances = counters[gpu::k_slot_instances];
     s.occluded_instances = counters[gpu::k_slot_occluded_instances];
@@ -2180,6 +2213,10 @@ void Renderer::read_stats_slot(u32 slot) {
     // A full retest list costs time only (the geometry is drawn at once);
     // a full queue or visible list drops geometry.
     s.overflow = (counters[gpu::k_slot_overflow] & (gpu::k_overflow_queue | gpu::k_overflow_visible)) != 0;
+    // More room next frame, unless this was counted with less room than there is now (read back frames
+    // late: one overflow grows the lists once).
+    if (m_cull.readback_queue[slot] == m_cull.queue_capacity) m_cull.grow |= counters[gpu::k_slot_overflow] & gpu::k_overflow_queue;
+    if (m_cull.readback_visible[slot] == m_cull.visible_capacity) m_cull.grow |= counters[gpu::k_slot_overflow] & gpu::k_overflow_visible;
     if (s.overflow && !m_overflow_logged) {
         m_overflow_logged = true;
         log_warning("render", "GPU culling lists overflowed (flags " +
@@ -2328,7 +2365,8 @@ void Renderer::track_skin_shadows(const FrameInput& frame) {
     // Shadow tracking sees the bind sphere; a pose moves past it, so each
     // change of pose or place dirties where its casters were and are.
     m_skin_boxes.assign(m_meshes.size(), SkinBox{});
-    for (const u32 i : m_valid) {
+    // (Cells drawn whole hold no skinned mesh: only the rest are looked at.)
+    for (const u32 i : m_valid_alone) {
         const Instance& in = frame.instances[i];
         const Mesh& mesh = m_meshes[in.mesh];
         if (mesh.skin == nullptr) {
@@ -2837,8 +2875,8 @@ gpu::CullPush Renderer::cull_push(const CullBuffers& c, const FrameData& data, c
     base.occluded_clusters = m_device.write_descriptor(c.occluded_clusters);
     base.hzb = m_device.read_descriptor(m_hzb);
     base.args = m_device.write_descriptor(c.args);
-    base.queue_capacity = k_queue_capacity;
-    base.visible_capacity = k_visible_capacity;
+    base.queue_capacity = c.queue_capacity;
+    base.visible_capacity = c.visible_capacity;
     base.occluded_capacity = k_occluded_capacity;
     base.instance_capacity = c.instance_capacity;
     base.requests = m_device.write_descriptor(m_streamer->requests());
@@ -2870,7 +2908,7 @@ void Renderer::cull_first_pass(rhi::CommandList& cmd, CullBuffers& c, const Fram
         cmd.dispatch(groups_of(data.instance_count, 64));
     }
     cull_walk(cmd, c, base, data, 0);
-    cull_prepare(cmd, c, base, 0, 1, 0, k_visible_capacity, gpu::k_args_raster);
+    cull_prepare(cmd, c, base, 0, 1, 0, c.visible_capacity, gpu::k_args_raster);
 }
 
 void Renderer::cull_prepare(rhi::CommandList& cmd, const CullBuffers& c, const gpu::CullPush& base, u32 pass,
@@ -2890,7 +2928,7 @@ void Renderer::cull_prepare(rhi::CommandList& cmd, const CullBuffers& c, const g
 void Renderer::cull_walk(rhi::CommandList& cmd, const CullBuffers& c, const gpu::CullPush& base,
                          const FrameData& data, u32 pass) {
     for (u32 level = 0; level < data.tree_levels; ++level) {
-        cull_prepare(cmd, c, base, pass, 0, gpu::level_slot(pass, level), k_queue_capacity, gpu::k_args_traverse);
+        cull_prepare(cmd, c, base, pass, 0, gpu::level_slot(pass, level), c.queue_capacity, gpu::k_args_traverse);
         cull_barriers(cmd, c, false);
         cmd.barrier(c.args, rhi::ResourceState::indirect_argument);
         gpu::CullPush p = base;
@@ -2934,7 +2972,7 @@ void Renderer::cull_on_gpu(rhi::CommandList& cmd, const FrameData& data) {
         cmd.push(p);
         cmd.dispatch_indirect(c.args, gpu::k_args_retest);
         cull_walk(cmd, c, base, data, 1);
-        cull_prepare(cmd, c, base, 1, 1, 0, k_visible_capacity, gpu::k_args_raster);
+        cull_prepare(cmd, c, base, 1, 1, 0, c.visible_capacity, gpu::k_args_raster);
         cmd.end_timing();
         raster(cmd, data, 1, true);
         // For the next frame's first pass.
@@ -2952,6 +2990,8 @@ void Renderer::finish_cull(rhi::CommandList& cmd) {
     cmd.barrier(c.counters, rhi::ResourceState::copy_source);
     cmd.copy_buffer(c.readback[slot], 0, c.counters, 0, gpu::k_counter_bytes);
     c.readback_frame[slot] = frame_index;
+    c.readback_queue[slot] = c.queue_capacity;
+    c.readback_visible[slot] = c.visible_capacity;
     m_streamer->after_cull(cmd, slot, frame_index);
 }
 
@@ -3191,12 +3231,20 @@ void Renderer::plan_shadows(const FrameInput& frame, bool on) {
     // Nor does glass cast (one made glass, or solid again, changes here: its pages are drawn again).
     const bool glass_on = frame.settings.glass && frame.settings.debug_view == DebugView::lit;
     m_casts.assign(frame.instances.size(), 0);
-    for (const u32 i : m_valid) {
-        const u32 material = frame.instances[i].material;
-        const bool glass = glass_on && material < frame.materials.size() && frame.materials[material].glass &&
-                           !frame.materials[material].terrain;
-        m_casts[i] = glass ? 0 : 1;
-    }
+    const auto glass_of = [&](u32 material) {
+        return glass_on && material < frame.materials.size() && frame.materials[material].glass &&
+               !frame.materials[material].terrain;
+    };
+    const auto one = [&](u32 i) { m_casts[i] = glass_of(frame.instances[i].material) ? 0 : 1; };
+    each_valid(
+        [&](const DrawnCell& c) {
+            bool glass = false;
+            for (u32 k = 0; k < c.look->material_count; ++k) glass = glass || glass_of(c.look->materials[k]);
+            for (u32 s = c.at; s < c.at + c.drawn; ++s) {
+                m_casts[m_valid[s]] = glass ? (glass_of(frame.instances[m_valid[s]].material) ? 0 : 1) : 1;
+            }
+        },
+        one);
     m_shadows->track(frame.instances, frame.cells, m_casts, m_meshes_version, [this](MeshId id) { return mesh(id); });
     sway_shadows(frame);
     // The newest requests the GPU is done with, taken once.
@@ -3220,6 +3268,111 @@ void Renderer::plan_shadows(const FrameInput& frame, bool on) {
     }
 }
 
+// A cell's look (`look`, kept at the cell's place from frame to frame): made again when the cell is another
+// (version or size) or a mesh of it was made again with other bounds; null when it has none to use.
+const Renderer::CellLook* Renderer::cell_look(const FrameInput& frame, const CellRange& cell, CellLook& look) {
+    if (cell.version == 0 || cell.count == 0 || usize{cell.first} + cell.count > frame.instances.size()) {
+        return nullptr;
+    }
+    if (look.version == cell.version && look.count == cell.count) {
+        if (!look.usable) {
+            // (Too many meshes or materials: never usable. A mesh not there yet: looked at again once the
+            // mesh table changes.)
+            if (look.meshes_version == 0 || look.meshes_version == m_meshes_version) return nullptr;
+        } else {
+            // (A mesh made again under the same id: its bounds may differ.)
+            bool same = true;
+            for (u32 k = 0; k < look.mesh_count && same; ++k) {
+                const geometry::ClusterMesh* m = mesh(look.meshes[k]);
+                same = m != nullptr && m->bounds.center == look.bounds[k].center && m->bounds.radius == look.bounds[k].radius;
+            }
+            if (same) return &look;
+        }
+    }
+    look.version = cell.version;
+    look.count = cell.count;
+    look.usable = false;
+    look.meshes_version = 0;
+    look.mesh_count = look.material_count = 0;
+    look.most_radius = 0.0;
+    look.kept_as_mesh = false;
+    look.finite = true;
+    look.holes.clear(); // (its room kept)
+    look.kept.clear();
+    constexpr double inf = std::numeric_limits<double>::infinity();
+    look.lo = look.at_lo = {inf, inf, inf};
+    look.hi = look.at_hi = {-inf, -inf, -inf};
+    for (u32 i = cell.first; i < cell.first + cell.count; ++i) {
+        const Instance& in = frame.instances[i];
+        if (in.mesh == k_no_mesh) {
+            look.holes.push_back(i - cell.first);
+            continue;
+        }
+        const geometry::ClusterMesh* m = mesh(in.mesh);
+        if (m == nullptr) {
+            look.meshes_version = m_meshes_version; // (its bounds are not known yet)
+            return nullptr;
+        }
+        u32 k = 0;
+        while (k < look.mesh_count && look.meshes[k] != in.mesh) ++k;
+        if (k == look.mesh_count) {
+            if (k == CellLook::k_kept) return nullptr;
+            look.meshes[k] = in.mesh;
+            look.bounds[k] = m->bounds;
+            ++look.mesh_count;
+        }
+        k = 0;
+        while (k < look.material_count && look.materials[k] != in.material) ++k;
+        if (k == look.material_count) {
+            if (k == CellLook::k_kept) return nullptr;
+            look.materials[k] = in.material;
+            ++look.material_count;
+        }
+        // As the far field judges it (left_to_voxels): the mesh's sphere at the largest scale.
+        const geometry::Sphere& b = m->bounds;
+        const Vec3 c = rotate(in.rotation, Vec3{b.center.x * in.scale.x, b.center.y * in.scale.y, b.center.z * in.scale.z});
+        const double r = static_cast<double>(stand_in_radius_of(*m, in.scale));
+        const DVec3 centre = in.position + DVec3{c.x, c.y, c.z};
+        if (in.always_mesh) {
+            // Drawn wherever it is (a cell's ground tile, most often): kept apart, out of the spheres' box,
+            // so the rest of the cell may still be the voxel world's.
+            look.kept.push_back(i - cell.first);
+        } else {
+            look.most_radius = std::max(look.most_radius, r);
+            // (A sphere of no size or none (NaN): never wholly past, so never the voxel world's by cell.)
+            look.kept_as_mesh = look.kept_as_mesh || in.moves || !(r >= 0.0);
+            look.lo = {std::min(look.lo.x, centre.x - r), std::min(look.lo.y, centre.y - r), std::min(look.lo.z, centre.z - r)};
+            look.hi = {std::max(look.hi.x, centre.x + r), std::max(look.hi.y, centre.y + r), std::max(look.hi.z, centre.z + r)};
+        }
+        // (A place or sphere not finite leaves the boxes wrong: `finite` then makes the look unusable, and
+        // the cell is looked at one by one.)
+        look.at_lo = {std::min(look.at_lo.x, in.position.x), std::min(look.at_lo.y, in.position.y), std::min(look.at_lo.z, in.position.z)};
+        look.at_hi = {std::max(look.at_hi.x, in.position.x), std::max(look.at_hi.y, in.position.y), std::max(look.at_hi.z, in.position.z)};
+        look.finite = look.finite && std::isfinite(centre.x) && std::isfinite(centre.y) && std::isfinite(centre.z) &&
+                      std::isfinite(in.position.x) && std::isfinite(in.position.y) && std::isfinite(in.position.z);
+    }
+    look.usable = look.finite;
+    return look.usable ? &look : nullptr;
+}
+
+namespace {
+
+// The farthest and nearest a box is from a point, squared (NaN in the box: NaN).
+double farthest2(const DVec3& lo, const DVec3& hi, const DVec3& p) {
+    const double x = std::max(std::fabs(lo.x - p.x), std::fabs(hi.x - p.x));
+    const double y = std::max(std::fabs(lo.y - p.y), std::fabs(hi.y - p.y));
+    const double z = std::max(std::fabs(lo.z - p.z), std::fabs(hi.z - p.z));
+    return x * x + y * y + z * z;
+}
+double nearest2(const DVec3& lo, const DVec3& hi, const DVec3& p) {
+    const double x = std::max({lo.x - p.x, p.x - hi.x, 0.0});
+    const double y = std::max({lo.y - p.y, p.y - hi.y, 0.0});
+    const double z = std::max({lo.z - p.z, p.z - hi.z, 0.0});
+    return x * x + y * y + z * z;
+}
+
+} // namespace
+
 // What sways near the camera, gathered in 32 m squares (a few boxes for a
 // forest): the shadow pages under it are drawn again in turn.
 void Renderer::sway_shadows(const FrameInput& frame) {
@@ -3239,18 +3392,19 @@ void Renderer::sway_shadows(const FrameInput& frame) {
     }
     constexpr double k_square = 32.0;
     m_sway_boxes.clear(); // a vector: keeps its room from frame to frame
-    for (const u32 i : m_valid) {
+    const double wind_distance = static_cast<double>(frame.settings.wind_distance);
+    const auto one = [&](u32 i) {
         const Instance& in = frame.instances[i];
         if (m_material_sways[std::min<usize>(in.material, material_limit)] == 0) {
-            continue;
+            return;
         }
         const Mesh& mesh = m_meshes[in.mesh];
         if (mesh.skin != nullptr) {
-            continue;
+            return;
         }
         const float reach = wind_reach(frame, in, mesh.top);
         if (!(reach > 0.0f)) {
-            continue;
+            return;
         }
         const geometry::Sphere& b = mesh.data->bounds;
         const Vec3 c = rotate(in.rotation, Vec3{b.center.x * in.scale.x, b.center.y * in.scale.y, b.center.z * in.scale.z});
@@ -3262,7 +3416,20 @@ void Renderer::sway_shadows(const FrameInput& frame) {
         const i64 sz = static_cast<i64>(std::floor(centre.z / k_square));
         const u64 key = (static_cast<u64>(sx) << 32) ^ (static_cast<u64>(sz) & 0xFFFF'FFFFu);
         m_sway_boxes.push_back({key, lo, hi, reach});
-    }
+    };
+    // (A cell wholly past the wind's distance, or of materials that do not sway, has none that sways.)
+    each_valid(
+        [&](const DrawnCell& c) {
+            bool sways = false;
+            for (u32 k = 0; k < c.look->material_count; ++k) {
+                sways = sways || m_material_sways[std::min<usize>(c.look->materials[k], material_limit)] != 0;
+            }
+            if (!sways || !(nearest2(c.look->at_lo, c.look->at_hi, frame.view.position) < wind_distance * wind_distance)) {
+                return;
+            }
+            for (u32 s = c.at; s < c.at + c.drawn; ++s) one(m_valid[s]);
+        },
+        one);
     // One box per square: sorted by square, then merged.
     std::sort(m_sway_boxes.begin(), m_sway_boxes.end(),
               [](const SwayBox& a, const SwayBox& b) { return a.square < b.square; });
@@ -3884,11 +4051,35 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
         // (Where characters' bodies changed since the last frame: lit again ahead of the round.)
         m_voxel_body_lists->track(settings.gi_characters ? frame.occluders : std::span<const Occluder>{},
                                   normalize_or_zero(frame.lighting.sun_direction));
-        m_light_plan->plan(*m_voxels, std::clamp<u32>(settings.gi_bricks_per_frame, 1u, 4096u),
-                           m_voxel_body_lists->changes());
+        // The newest "gi" GPU time (a frame or two late) against the bricks
+        // lit then, and the bricks that fit this frame's time.
+        for (const rhi::GpuTiming& t : m_device.gpu_timings()) {
+            if (t.name == "gi") {
+                // (Not before two frames were lit: the first timing would be paired with half its bricks.)
+                if (t.ms != m_gi_timed && m_gi_lit_before[1] > 0) {
+                    m_gi_timed = t.ms;
+                    m_gi_budget->measured(t.ms, (m_gi_lit_before[0] + m_gi_lit_before[1]) / 2u);
+                }
+                break;
+            }
+        }
+        const u32 most_bricks = std::clamp<u32>(settings.gi_bricks_per_frame, 1u, 4096u);
+        m_gi_allowed = m_gi_budget->bricks(most_bricks, std::min(settings.gi_ms_per_frame, 1000.0f));
+        // Flying into new ground, the new bricks waiting (flat, unshaded light until lit) take
+        // twice the time while they are many.
+        if (m_light_plan->stats().waiting > 4u * m_gi_allowed) {
+            m_gi_allowed = std::min(most_bricks, 2u * m_gi_allowed);
+        }
+        m_light_plan->plan(*m_voxels, m_gi_allowed, m_voxel_body_lists->changes());
+        m_gi_lit_before[1] = m_gi_lit_before[0];
+        m_gi_lit_before[0] = m_light_plan->stats().lit;
     } else {
         m_voxel_body_lists->forget();
         m_light_plan->off();
+        m_gi_budget->forget();
+        m_gi_lit_before = {};
+        m_gi_timed = -1.0f;
+        m_gi_allowed = 0;
     }
     mark(CpuSection::gi_plan);
 
@@ -3900,6 +4091,7 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     const double far_radius = std::max(static_cast<double>(settings.far_field_max_radius), 0.0);
     // The instance's bounding sphere is wholly past the distance, it is
     // small enough, and the voxel world shows it as it is now.
+    VoxelScene::Seen holds_seen; // (this frame's: nothing of the voxel world changes while the instances are asked)
     const auto left_to_voxels = [&](u32 index, const Instance& in, const geometry::ClusterMesh* m) {
         const geometry::Sphere& bounds = m->bounds;
         const double radius = stand_in_radius_of(*m, in.scale);
@@ -3916,7 +4108,7 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
         if (!(length(center - frame.view.position) - radius > far_distance)) {
             return false;
         }
-        return m_voxels->holds(index);
+        return m_voxels->holds(index, holds_seen);
     };
     m_far_field = far_field;
     m_far_culled = 0;
@@ -3928,26 +4120,122 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
         log_error("render", "more than " + std::to_string(k_max_instances) +
                                 " instances in one frame; the rest are not drawn");
     }
-    for (u32 i = 0; i < instance_count; ++i) {
+    m_drawn_cells.clear();
+    m_valid_alone.clear();
+    m_cells_whole = m_cells_past = m_cells_held = 0;
+    const auto one = [&](u32 i) {
         const Instance& in = frame.instances[i];
         const geometry::ClusterMesh* m = mesh(in.mesh);
         if (m == nullptr || !m_streamer->ready(in.mesh) || !m_streamer->tables_current()) {
-            continue;
+            return;
         }
         // A skinned mesh whose shown groups were not all posed (out of
         // transient memory): some would draw at bind or an old pose.
         if (const Skin* skin = m_meshes[in.mesh].skin.get();
             skin != nullptr && skin->posed_shown != m_streamer->shown_version(in.mesh)) {
-            continue;
+            return;
         }
         if (far_field && left_to_voxels(i, in, m)) {
             ++m_far_culled;
-            continue;
+            return;
         }
         m_valid.push_back(i);
+        m_valid_alone.push_back(i);
+    };
+    // By cell where the cells cover the instances end to end: a cell whose meshes are all ready (and none
+    // skinned) and that lies wholly within the far field's distance is drawn whole, its instances not
+    // looked at one by one (what they would each have said, from its look: their spheres' box).
+    bool by_cell = !frame.cells.empty() && instance_count == frame.instances.size();
+    {
+        usize next = 0;
+        for (const CellRange& c : frame.cells) {
+            by_cell = by_cell && c.first == next;
+            next += c.count;
+        }
+        by_cell = by_cell && next == frame.instances.size();
+    }
+    if (by_cell) {
+        const bool tables = m_streamer->tables_current();
+        // (Kept by place: a cell where one was before is most often the same; resized only here, so the
+        // runs' looks stay where they are for the frame.)
+        m_cell_looks.resize(frame.cells.size());
+        // (A sliver of margin each way: a cell within rounding of the distance is looked at one by one,
+        // as the one-by-one test would have it.)
+        const double within = far_distance * (1.0 - 1e-9), past_from = far_distance * (1.0 + 1e-9) + 1e-9;
+        for (usize ci = 0; ci < frame.cells.size(); ++ci) {
+            const CellRange& c = frame.cells[ci];
+            const CellLook* look = tables ? cell_look(frame, c, m_cell_looks[ci]) : nullptr;
+            // (A cell of always meshes only has no box: drawn whole wherever it is, never the voxel world's.)
+            const bool boxed = look != nullptr && look->lo.x <= look->hi.x;
+            bool whole = look != nullptr &&
+                         (!far_field || !boxed || farthest2(look->lo, look->hi, frame.view.position) <= within * within);
+            for (u32 k = 0; whole && k < look->mesh_count; ++k) {
+                const MeshId id = look->meshes[k];
+                whole = m_streamer->ready(id) && m_meshes[id].skin == nullptr;
+            }
+            // Wholly past the far field's distance, of meshes the voxel world may stand in for: each is the
+            // voxel world's if it holds it as it is now, and asked only that.
+            bool past = !whole && far_field && boxed && look->mesh_count > 0 && !look->kept_as_mesh &&
+                        look->most_radius <= far_radius &&
+                        nearest2(look->lo, look->hi, frame.view.position) > past_from * past_from;
+            for (u32 k = 0; past && k < look->mesh_count; ++k) {
+                const MeshId id = look->meshes[k];
+                past = m_streamer->ready(id) && m_meshes[id].skin == nullptr;
+            }
+            for (u32 k = 0; past && k < look->material_count; ++k) {
+                past = !(look->materials[k] < frame.materials.size() && frame.materials[look->materials[k]].glass);
+            }
+            if (past) {
+                ++m_cells_past;
+                // Most often the voxel world holds the whole cell: asked once, about all of it. (Those
+                // always meshes are drawn either way, in their place.)
+                if (m_voxels->holds_all(c.first, c.count, look->holes, look->kept, holds_seen)) {
+                    ++m_cells_held;
+                    m_far_culled += c.count - static_cast<u32>(look->holes.size() + look->kept.size());
+                    for (const u32 k : look->kept) {
+                        m_valid.push_back(c.first + k);
+                        m_valid_alone.push_back(c.first + k);
+                    }
+                    continue;
+                }
+                usize hole = 0, kept = 0;
+                for (u32 i = c.first; i < c.first + c.count; ++i) {
+                    if (hole < look->holes.size() && look->holes[hole] == i - c.first) {
+                        ++hole;
+                    } else if (kept < look->kept.size() && look->kept[kept] == i - c.first) {
+                        ++kept;
+                        m_valid.push_back(i);
+                        m_valid_alone.push_back(i);
+                    } else if (m_voxels->holds(i, holds_seen)) {
+                        ++m_far_culled;
+                    } else {
+                        m_valid.push_back(i);
+                        m_valid_alone.push_back(i);
+                    }
+                }
+            } else if (whole) {
+                ++m_cells_whole;
+                const u32 at = static_cast<u32>(m_valid.size());
+                usize hole = 0;
+                for (u32 i = c.first; i < c.first + c.count; ++i) {
+                    if (hole < look->holes.size() && look->holes[hole] == i - c.first) {
+                        ++hole; // (no mesh: never drawn)
+                    } else {
+                        m_valid.push_back(i);
+                    }
+                }
+                m_drawn_cells.push_back({at, static_cast<u32>(m_valid.size()) - at, look});
+            } else {
+                for (u32 i = c.first; i < c.first + c.count; ++i) one(i);
+            }
+        }
+    } else {
+        for (u32 i = 0; i < instance_count; ++i) one(i);
     }
     if (gpu && !ensure_cull_buffers(m_cull, static_cast<u32>(m_valid.size()))) {
         m_valid.clear(); // out of memory: draw nothing
+        m_drawn_cells.clear();
+        m_valid_alone.clear();
     }
     mark(CpuSection::instances);
     // Sun shadows: the lit view, with GPU culling (pages are drawn with it).
@@ -3967,6 +4255,8 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
                                  material_count, frame.view.position, m_valid);
         if (!stored) {
             m_valid.clear(); // out of memory: draw nothing
+            m_drawn_cells.clear();
+            m_valid_alone.clear();
         }
     }
     mark(CpuSection::store);
@@ -3983,21 +4273,27 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     // Glass's passes only with an instance of glass whose bounds are in the view.
     m_glass_in_view = false;
     if (frame.settings.glass && frame.settings.debug_view == DebugView::lit) {
-        for (const u32 i : m_valid) {
+        const auto glass_of = [&](u32 material) { return material < frame.materials.size() && frame.materials[material].glass; };
+        const auto glass_one = [&](u32 i) {
             const Instance& in = frame.instances[i];
-            if (in.material >= frame.materials.size() || !frame.materials[in.material].glass) continue;
+            if (m_glass_in_view || !glass_of(in.material)) return;
             const geometry::ClusterMesh* m = mesh(in.mesh);
-            if (m == nullptr) continue;
+            if (m == nullptr) return;
             const Skin* skin = m_meshes[in.mesh].skin.get();
             const geometry::Sphere& b = skin != nullptr ? skin->bounds : m->bounds;
             const Vec3 c = to_camera_relative(in.position, frame.view.position) +
                            rotate(in.rotation, Vec3{b.center.x * in.scale.x, b.center.y * in.scale.y, b.center.z * in.scale.z});
             const float s = std::max({std::fabs(in.scale.x), std::fabs(in.scale.y), std::fabs(in.scale.z)});
-            if (geometry::sphere_in_frustum(frustum, c, b.radius * s)) {
-                m_glass_in_view = true;
-                break;
-            }
-        }
+            m_glass_in_view = geometry::sphere_in_frustum(frustum, c, b.radius * s);
+        };
+        // (Cells drawn whole with no glass are passed over; the first glass in view ends the looking.)
+        each_valid(
+            [&](const DrawnCell& c) {
+                bool glass = false;
+                for (u32 g = 0; g < c.look->material_count; ++g) glass = glass || glass_of(c.look->materials[g]);
+                for (u32 at = c.at; glass && !m_glass_in_view && at < c.at + c.drawn; ++at) glass_one(m_valid[at]);
+            },
+            glass_one);
     }
     gpu::FrameConstants k{};
     std::memcpy(k.view_proj, view_proj.m, sizeof(k.view_proj));
@@ -4525,9 +4821,11 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     std::vector<bool>& used = m_used;
     table.assign(m_meshes.size(), gpu::MeshEntry{});
     used.assign(m_meshes.size(), false);
-    for (const u32 i : m_valid) {
-        used[frame.instances[i].mesh] = true;
-    }
+    each_valid(
+        [&](const DrawnCell& c) {
+            for (u32 m = 0; m < c.look->mesh_count; ++m) used[c.look->meshes[m]] = true;
+        },
+        [&](u32 i) { used[frame.instances[i].mesh] = true; });
     for (usize id = 0; id < m_meshes.size(); ++id) {
         const Mesh& m = m_meshes[id];
         if (!m.live) {
@@ -6244,6 +6542,9 @@ void Renderer::copy_streaming_stats() {
     m_stats.voxel_handoff_ms = v.handoff_ms;
     m_stats.far_field = m_far_field;
     m_stats.far_culled = m_far_culled;
+    m_stats.cells_whole = m_cells_whole;
+    m_stats.cells_past = m_cells_past;
+    m_stats.cells_held = m_cells_held;
     const ShadowStats& sh = m_shadows->stats();
     m_stats.shadows = m_shadows_on;
     m_stats.shadow_pages = m_shadows_on ? sh.resident : 0u;
@@ -6264,6 +6565,8 @@ void Renderer::copy_streaming_stats() {
     m_stats.gi_lit = gi.lit;
     m_stats.gi_cleared = gi.cleared;
     m_stats.gi_waiting = gi.waiting;
+    m_stats.gi_allowed = m_gi_on ? m_gi_allowed : 0u;
+    m_stats.gi_ms_per_brick = m_gi_on ? m_gi_budget->ms_per_brick() : 0.0f;
     m_stats.gi_lamps = m_gi_on ? m_gi_lamps : 0u;
     m_stats.gi_bodies = m_gi_on ? m_gi_bodies : 0u;
 }
@@ -6362,8 +6665,10 @@ bool Renderer::light_voxels(rhi::CommandList& cmd, const FrameData& data, const 
     if (!m_gi_on) {
         return true;
     }
-    cmd.begin_timing("gi");
+    // ("gi" times the lighting alone, as the bricks a frame are held to it: not the new bricks'
+    // clears, as many as the voxel world placed, a plain fill before it.)
     const std::span<const u32> clears = m_light_plan->clears();
+    bool timed = false;
     // The jobs with the lamps reaching each brick (lamps off: none, their
     // words lit to nothing).
     if (frame.settings.local_lights && !frame.lights.empty()) m_voxel_lamps_seen = true;
@@ -6442,7 +6747,6 @@ bool Renderer::light_voxels(rhi::CommandList& cmd, const FrameData& data, const 
             const rhi::TransientMemory list = cmd.upload_array(clears);
             if (list.data == nullptr) {
                 m_light_plan->lost();
-                cmd.end_timing();
                 return false; // bricks not cleared would read another brick's light
             }
             {
@@ -6458,6 +6762,8 @@ bool Renderer::light_voxels(rhi::CommandList& cmd, const FrameData& data, const 
                 if (lamps) cmd.barrier(m_voxel_lamps, rhi::ResourceState::shader_write);
             }
         }
+        cmd.begin_timing("gi");
+        timed = true;
         if (!jobs.empty()) {
             const rhi::TransientMemory list = cmd.upload_array(jobs);
             if (list.data != nullptr) {
@@ -6472,8 +6778,12 @@ bool Renderer::light_voxels(rhi::CommandList& cmd, const FrameData& data, const 
                 m_light_plan->lost(); // lit next frame instead (they read as not lit meanwhile)
             }
         }
+        cmd.end_timing();
     }
-    cmd.end_timing();
+    if (!timed) {
+        cmd.begin_timing("gi"); // (nothing to do: still in the timings, as every frame with it on)
+        cmd.end_timing();
+    }
     return true;
 }
 

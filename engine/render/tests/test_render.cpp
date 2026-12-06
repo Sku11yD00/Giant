@@ -291,6 +291,128 @@ GIANT_TEST("render: small instances past the far-field distance are left to the 
     GIANT_CHECK(settle().far_culled == 1);
 }
 
+GIANT_TEST("render: instances by world cell are drawn and left to the far field as one by one") {
+    // Cells near (drawn whole), far (each asked only whether the voxel world holds it) and straddling the
+    // far field's distance, with instances of no mesh among them and an always-mesh one far off: the same
+    // instances drawn and left to the voxel world with the cells given as without them.
+    NullScene s;
+    if (s.renderer == nullptr) return;
+    std::vector<Instance> instances;
+    std::vector<CellRange> cells;
+    const MeshId sphere = s.renderer->builtin(BuiltinMesh::sphere);
+    const auto cell = [&](double x, double z, u32 count, u64 version) {
+        const u32 first = static_cast<u32>(instances.size());
+        for (u32 i = 0; i < count; ++i) {
+            Instance in;
+            in.mesh = i % 5 == 3 ? k_no_mesh : sphere;
+            in.scale = {4, 4, 4};
+            in.position = {x + 6.0 * (i % 4), 0.0, z - 6.0 * (i / 4)};
+            instances.push_back(in);
+        }
+        CellRange c;
+        c.first = first;
+        c.count = count;
+        c.version = version;
+        cells.push_back(c);
+    };
+    cell(0.0, -60.0, 12, 1);     // near
+    cell(0.0, -1000.0, 12, 2);   // far
+    cell(-500.0, 0.0, 12, 3);    // straddling 500 m
+    cell(300.0, -1200.0, 12, 4); // far, one always a mesh
+    instances[cells[3].first + 1].always_mesh = true;
+    cell(40.0, -900.0, 12, 6); // far, more materials than a cell's look keeps: one by one
+    for (u32 i = 0; i < 12; ++i) instances[cells[4].first + i].material = std::array<u32, 5>{0, 2, 3, 4, 5}[i % 5];
+    cell(-40.0, -80.0, 8, 7); // near, with glass
+    instances[cells[5].first + 2].material = 1;
+    cell(60.0, -2000.0, 4, 10); // far, always meshes only (a ground tile alone): drawn whole, never the voxel world's
+    for (u32 i = 0; i < 4; ++i) instances[cells[6].first + i].always_mesh = true;
+    std::vector<Material> materials(6);
+    materials[1].glass = true;
+    FrameInput frame;
+    frame.instances = instances;
+    frame.materials = materials;
+    frame.settings.far_field_distance = 500.0f;
+    frame.settings.voxel_ms_per_frame = 50.0f;
+    const auto settle = [&] {
+        RenderStats st = s.settle(frame);
+        for (int i = 0; i < 200 && st.voxel_pending > 0; ++i) st = s.draw(frame);
+        return s.draw(frame);
+    };
+    // The same instances drawn, casting and left to the voxel world, and glass seen the same.
+    std::vector<u32> drawn;
+    std::vector<u8> casting;
+    const auto keep = [&] {
+        drawn.assign(s.renderer->drawn_instances().begin(), s.renderer->drawn_instances().end());
+        casting.assign(s.renderer->casting_instances().begin(), s.renderer->casting_instances().end());
+    };
+    const auto same = [&](const RenderStats& a, const RenderStats& b) {
+        const std::span<const u32> d = s.renderer->drawn_instances();
+        const std::span<const u8> c = s.renderer->casting_instances();
+        return a.far_culled == b.far_culled && a.glass == b.glass &&
+               std::equal(d.begin(), d.end(), drawn.begin(), drawn.end()) &&
+               std::equal(c.begin(), c.end(), casting.begin(), casting.end());
+    };
+    const RenderStats alone = settle();
+    keep();
+    GIANT_CHECK(alone.far_field && alone.far_culled > 10 && drawn.size() > 15 && alone.glass);
+    GIANT_CHECK(alone.cells_whole == 0 && alone.cells_past == 0 && !casting.empty());
+    frame.cells = cells;
+    RenderStats by_cell = s.draw(frame);
+    GIANT_CHECK(same(by_cell, alone));
+    GIANT_CHECK(by_cell.cells_whole >= 2 && by_cell.cells_past >= 1);
+    by_cell = s.draw(frame); // (the cells' looks kept from the frame before)
+    GIANT_CHECK(same(by_cell, alone) && by_cell.cells_held >= 1); // (a far cell held whole: asked once)
+    // The glass made solid: none, by cell and not.
+    instances[cells[5].first + 2].material = 0;
+    frame.instances = instances;
+    frame.cells = {};
+    const RenderStats no_glass = s.draw(frame);
+    keep();
+    cells[5].version = 8;
+    frame.cells = cells;
+    by_cell = s.draw(frame);
+    GIANT_CHECK(!no_glass.glass && same(by_cell, no_glass));
+    // The camera turned and moved: the same again, by cell and not.
+    frame.view.position = {-300.0, 20.0, -400.0};
+    by_cell = settle();
+    keep();
+    frame.cells = {};
+    const RenderStats moved = s.draw(frame);
+    GIANT_CHECK(same(moved, by_cell));
+    // A cell changed (a new version): looked at again. Its far instances brought near are meshes.
+    frame.view.position = {};
+    for (u32 i = cells[1].first; i < cells[1].first + cells[1].count; ++i) instances[i].position.z += 900.0;
+    cells[1].version = 5;
+    frame.cells = cells;
+    by_cell = settle();
+    keep();
+    frame.cells = {};
+    const RenderStats changed = s.draw(frame);
+    GIANT_CHECK(same(changed, by_cell) && changed.far_culled < alone.far_culled);
+    // A mesh made again under the same id with larger bounds, the cell unchanged: looked at again (a cell
+    // wholly within the far field's distance with the small mesh is no longer with the large one).
+    const MeshId small = s.renderer->add_mesh(geometry::build_clusters(geometry::make_cube()));
+    for (u32 i = cells[0].first; i < cells[0].first + cells[0].count; ++i) {
+        if (instances[i].mesh != k_no_mesh) instances[i].mesh = small;
+        instances[i].position.z -= 400.0; // about 460 to 480 m off
+    }
+    cells[0].version = 9;
+    frame.instances = instances;
+    frame.cells = cells;
+    settle();
+    const u32 whole_small = s.draw(frame).cells_whole;
+    s.renderer->remove_mesh(small);
+    auto big = geometry::make_cube();
+    for (geometry::Vertex& v : big.vertices) v.position = v.position * 80.0f;
+    GIANT_CHECK(s.renderer->add_mesh(geometry::build_clusters(big)) == small);
+    frame.cells = {};
+    const RenderStats rebuilt = settle();
+    keep();
+    frame.cells = cells;
+    by_cell = s.draw(frame);
+    GIANT_CHECK(same(by_cell, rebuilt) && by_cell.cells_whole + 1 == whole_small);
+}
+
 GIANT_TEST("render: with the voxel pool full, far instances stay meshes") {
     rhi::DeviceDesc desc;
     desc.backend = rhi::Backend::null;

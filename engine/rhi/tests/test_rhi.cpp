@@ -918,6 +918,27 @@ GIANT_TEST("rhi: d3d12 clears and reads back on the software adapter") {
     GIANT_CHECK(device->validation_errors() == 0);
 }
 
+GIANT_TEST("rhi: d3d12 sends a frame to the GPU only once the frame before it is done") {
+    auto device = warp_device();
+    if (device == nullptr) {
+        return;
+    }
+    const u64 before = device->counts().frame_waits;
+    for (int i = 0; i < 4; ++i) {
+        CommandList* cmd = device->begin_frame(nullptr);
+        GIANT_CHECK(cmd != nullptr);
+        if (cmd == nullptr) {
+            return;
+        }
+        device->end_frame();
+    }
+    // Every frame after the first waited for the one before.
+    GIANT_CHECK(device->counts().frame_waits - before >= 3);
+    device->wait_idle();
+    GIANT_CHECK(!device->device_lost());
+    GIANT_CHECK(device->validation_errors() == 0);
+}
+
 GIANT_TEST("rhi: d3d12 draws UI with clipping and gamma-space blending") {
     auto device = warp_device();
     if (device == nullptr) {

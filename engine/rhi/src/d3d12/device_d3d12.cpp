@@ -603,7 +603,7 @@ private:
         return heap;
     }};
     DeviceCounts m_counts;  // running totals (counts())
-    float m_wait_ms = 0.0f; // the last begin_frame's (FrameStats)
+    float m_wait_ms = 0.0f; // the last frame's waits for the GPU: begin_frame's and end_frame's (FrameStats)
     DWORD m_gpu_wait_timeout_ms = k_gpu_wait_timeout_ms; // how long the GPU may take over a frame before it is called lost
     float m_release_ms = 0.0f;
     Pool<DxBuffer, BufferTag> m_buffers;
@@ -2305,7 +2305,8 @@ CommandList* D3D12Device::begin_frame(SwapChain* swap_chain) {
         return nullptr;
     }
     Frame& frame = m_frame_slots[m_frame_index % k_frames];
-    // This slot's allocator and transient memory may still be in use.
+    // This slot's allocator and transient memory may still be in use (not since end_frame
+    // waits for the frame before; kept as the slots' own guard).
     const auto wait_start = std::chrono::steady_clock::now();
     wait_for(frame.fence);
     const auto waited = std::chrono::steady_clock::now();
@@ -2375,6 +2376,26 @@ void D3D12Device::end_frame() {
         }
     }
     m_recording = false;
+    // A frame goes to the GPU only once the frame before it is done there:
+    // at most one frame's work queued at a time; the CPU still records the
+    // next frame while the GPU draws this one. Sent while the frame before
+    // still ran, about half the launches lost sun shadow pages for a frame
+    // (blinking shadows, ~10 a minute on an RTX 5090); nothing on the GPU
+    // side (a queue wait, full barriers at the start of the lists) stopped
+    // it, a CPU wait here or anywhere earlier in the frame did. What the
+    // two frames clashed over is not known: the engine now relies on the
+    // frame before being done when a frame is sent. GPU-bound, it costs the
+    // gap between frames (~1% at 51 fps, 4K); CPU-bound, the frame before is
+    // long done and it costs nothing.
+    const u64 previous = m_frame_slots[(m_frame_index + k_frames - 1) % k_frames].fence;
+    if (previous != 0 && !m_lost) {
+        const auto wait_start = std::chrono::steady_clock::now();
+        wait_for(previous);
+        m_wait_ms += std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - wait_start).count();
+        if (!m_lost) {
+            ++m_counts.frame_waits;
+        }
+    }
     ++m_frame_index;
     // The frame's uploads first, in a submission of their own: the buffers
     // they copied into decay back to COMMON when it ends, before the frame's
@@ -2386,7 +2407,8 @@ void D3D12Device::end_frame() {
                                             k_query_upload_begin, 1, frame.timing_readback.Get(),
                                             u64{k_query_upload_begin} * sizeof(u64));
         }
-        if (check_gpu(m_upload_list->Close(), "Close(upload)")) {
+        // (Not sent once the device is lost, a hang found by the wait above too.)
+        if (check_gpu(m_upload_list->Close(), "Close(upload)") && !m_lost) {
             ID3D12CommandList* uploads[] = {m_upload_list.Get()};
             m_queue->ExecuteCommandLists(1, uploads);
         } else {

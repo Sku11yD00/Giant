@@ -201,7 +201,11 @@ an offline cooker can use it without a device.
   the last frame, then the LOD trees are walked one level per dispatch
   through queues of (instance, node) items, with dispatch sizes written on
   the GPU (indirect arguments). Chosen clusters are tested against the view
-  and the depth too, and appended to the visible list.
+  and the depth too, and appended to the visible list. The queues hold four
+  items an instance at least (2^19 to 2^23 items, 8 bytes each) and the
+  visible list 2^20 clusters; when the counters read back say either
+  overflowed (geometry not drawn that frame) it is made twice as large for
+  the next (up to 2^23 and 2^22).
 - **Two-pass occlusion.** Pass 0 tests against a depth pyramid (HZB, the
   farthest depth per texel, `shaders/hzb.slang`) built from the last frame,
   reprojected with the camera's movement. What it hides is kept aside and
@@ -1099,6 +1103,38 @@ cell's work, not the world's:
   instances of meshes that went or changed bounds, found from a packed
   list of each copy's mesh.
   `RenderStats::cells` and `cells_changed` count them (holes included).
+  Each frame's own passes over the instances go by cell too: the
+  renderer keeps a look at each cell by its place in the frame
+  (`Renderer::CellLook`: the box about its instances' spheres and about
+  their places, its meshes with their bounds and its materials, four of
+  each at most, and which have no mesh), made again only when the cell's
+  version or size changes or one of its meshes is made again with other
+  bounds. A cell whose look cannot be used (more than four meshes or
+  materials: never; a mesh not ready: until the mesh table changes) is
+  remembered as such and looked at one by one, not looked at again each
+  frame. A cell wholly within the far field's
+  distance whose meshes are all ready and none skinned is drawn whole,
+  its instances not looked at one by one; one wholly past it (none of
+  its instances always a mesh or moving, its spheres and places all
+  finite) asks each instance only whether the voxel world holds it; the rest are looked at
+  one by one as before. The shadows' casters, the swaying instances
+  (none in a cell past the wind's distance or of materials that do not
+  sway), glass and the mesh table then pass over the cells drawn whole
+  by their looks, and the sun shadows pass over unchanged casters eight
+  at a time. With the scatter's budget full (half a million instances)
+  this took the main thread's three passes from about 47, 15 and 8 ms
+  to 35, 12 and 4 on the build machine's slow core (measured side by
+  side, the null device). `RenderStats::cells_whole` and `cells_past`
+  count the cells drawn whole and wholly past. A cell's always-mesh
+  instances (its ground tile, most often) are kept apart in its look,
+  out of its box, so a cell past the distance whose ground is drawn may
+  still be the voxel world's; and such a cell is asked of the voxel world
+  once, the bricks under all of its instances together
+  (`VoxelScene::holds_all`, `cells_held`), and one by one only when that
+  fails. From 650 m up over the forest gate's forest this took
+  "render/instances" from about 63 ms to 30 on the build machine's slow
+  core (null device; before, every cell held a ground tile and so went
+  one by one).
 - **Instances stay on the GPU (N3 part 2, `src/instance_store.h`).** One
   buffer keeps every instance, in frame order, from frame to frame; a frame
   uploads only the cells not as before (all of them for a fresh layout,
@@ -1183,9 +1219,10 @@ cell's work, not the world's:
   memory of what is loaded). A material falling out of use no longer
   rebuilds every cell: unused entries stay in the table until they
   outnumber the used ones (and 256).
-- **Known limits, next parts.** The CPU still looks at every instance each
-  frame to decide which are drawn (mesh ready, far field) and which cast
-  shadows: cheap per instance, but whole-cell tests come next. Streamed
+- **Known limits, next parts.** The CPU decides by cell which instances
+  are drawn and which cast shadows, but the cells about the far field's
+  distance are still looked at one by one, and every drawn instance is
+  still written to the frame's list. Streamed
   out cells are gone from the voxel far field too (cells need saved voxel
   stand-ins for that, later). While many cells stream in at once (more
   than an eighth of the scene taken in in a frame, or over 4096 64 m squares of
@@ -1486,8 +1523,7 @@ cut into tiles, one per world cell, kept in `Scene::terrain`:
   until every average is read, or ten seconds passed), and a crown's coverage
   (`ScatterShapeMaker`). `FarScatter` (`editor/src/far_scatter.h`)
   looks after the cells from the placer's radius to its own (8192 m;
-  also cells within the placer's radius that it, with nothing left to
-  place, draws nothing for: left out over its budget), in groups of
+  also cells within the placer's radius that its budget left out), in groups of
   8 x 8 (a level-1 far ground chunk): a sweep looks at 32 groups a
   frame, a group is made on one worker thread from a copy of the ground
   under it (the far ground's level-1 chunks in a streamed world, else
@@ -1509,13 +1545,50 @@ cut into tiles, one per world cell, kept in `Scene::terrain`:
   a tile again on its workers, each column a block of stand-in voxels
   (`voxel::BrickBuilder::add_block`: a voxel is filled when the cover
   of the columns in it reaches its dithered threshold, so a thin wood
-  is a sparse field and a thick one solid); a level whose voxel is as
-  wide as a tile (64 m and up) takes each tile as one block. The far
+  is a sparse field and a thick one solid; a column lower than the
+  voxel adds nothing, and a voxel takes a column only where it fills
+  half the voxel's height or more: its top and bottom rounded to the
+  nearest voxel, since the far field shows a stand-in voxel whole in
+  front of the ground's mesh. A voxel a 20 m wood only touched stood as
+  a 64 m green cube on the horizon, and one it half filled as a 32 m
+  one); a level whose voxel is as wide as a tile (64 m and up) takes
+  each tile as one block. So a wood shows where the voxels are no
+  taller than its trees (for 20 m trees, the 16 m voxels: about 2 km)
+  and stands at most half a voxel over them; past that the ground's
+  own colour shows (tinting the far ground by its canopies, or keeping
+  each column's top in the voxel so it is drawn cut there, is the
+  lever for more). The far
   field shows them: the frame's `far_field_distance` is held to the
   placer's radius less half a cell's diagonal while tiles are held, so
   no ring of bare ground lies between the last trees drawn and the
-  first tile (small things within that ring are then voxels too; a
-  cell left out nearer than that is in the voxel world's light only).
+  first tile (small things within that ring are then voxels too).
+  A cell within the placer's radius that its budget left out
+  (`ScatterPlacer::left_out`) is a tile too, and the far field then
+  begins half a cell's diagonal before the centre of the nearest of
+  them (`ScatterPlacer::left_out_from`, asked each frame), so a forest
+  too dense to draw whole is trees as far as the budget reaches and
+  tiles from there, with no bare ground between. The groups about that
+  edge are looked at every frame, and the cells the placer draws
+  within 96 m of it have their canopies made ahead as at its radius,
+  so the frame the budget gives a cell up for a nearer one its tile is
+  handed over. The distance is through the air: from over the forest
+  the tiles' tops' depth below the camera counts as well (a group's
+  highest tile, with 16 m of room for its voxels; the groups within
+  4 km are asked), so looking down from high up the trees drawn under
+  the camera stay trees (from 600 m, those within about 250 m). What this costs: the far field's distance is one
+  number for the whole view, so while any cell is left out every
+  small still thing past where the budget ends (about 350 m in the
+  gate's forest: houses, rocks and the farthest trees placed as well)
+  is drawn as voxels of 4 m and up, not as its mesh, and the far
+  field's rays begin there over most of the screen, not at 2 km. A
+  scene whose scatter fits the budget is as before.
+  `tools/forest_gate.py` is the stress test: ten million trees on
+  15 km2 (one every 1.22 m), flown over low and looked across from
+  600 m at 1920x1080; it checks that trees and tiles together stand
+  for 99 of 100 of what the rules place, that the budget holds, and
+  the frame times, and saves two pictures for a person to judge the
+  looks (on CI: one square kilometre at the same density, without the
+  speed; its arithmetic is tested by `tools/test_forest_gate.py`).
   With the voxel world or its far field off nothing is made or held.
   Nothing of a far cell is an instance: nothing to cull, to stream in
   or out, to plan shadows for or to keep in the scatter's budget.
@@ -8129,7 +8202,18 @@ as standing still.
   reaches it. A word of 0 means "not lit yet".
 - The GPU lights up to `gi_bricks_per_frame` bricks a frame (256 by
   default, at least one; one group per brick, its filled voxels shared out
-  evenly). For each filled voxel: a march through the voxel world towards
+  evenly), fewer where they cost more than `gi_ms_per_frame` (1.5 ms by
+  default; 0: no cap) allows: the renderer takes the "gi" GPU timing a
+  frame or two late, divides it by the bricks lit then, smooths that (up
+  quickly, down slowly: `VoxelLightBudget`) and lights what fits the time,
+  never under 32 bricks (twice that while over four times as many new
+  bricks wait to be lit, flying into new ground; the new bricks'
+  clears, a plain fill, are left out of the "gi" timing, and the pairing waits for two
+  frames lit). A forest's bricks are full of leaf voxels, a
+  town's are surface shells, so the same 256 bricks cost several times as
+  much there (7.9 ms against about 1.9 on an RTX 5090); the cap holds the
+  pass on a mainstream card, and light follows the sun and changes more
+  slowly there instead. `last_frame.gi` has `allowed` and `ms_per_brick`. For each filled voxel: a march through the voxel world towards
   the sun (from its own level up) sets the sun bit, and six cones over the
   hemisphere around its normal (one straight out, five at 60 degrees,
   cosine weighted, 30 degree half angle) gather the light. A cone steps
@@ -8568,6 +8652,30 @@ over the target frame time). Where it stands:
   window filling the screen is the worst case: about the cost of
   shading the frame's surfaces again. To be timed on the reference GPU
   and the mainstream card.
+- Not measured yet: the far field from where the scatter's budget ends
+  (part of "shading" in the GPU's timings). In a forest too dense for
+  the budget (`tools/forest_gate.py`: ten million trees) the far
+  field begins about 350 m off, not at 2 km: its rays start on the
+  4 m voxel level over most of the screen and its far shadows
+  reach three times that distance only. The forest gate prints the
+  GPU's time by pass; to be timed on the reference GPU and the
+  mainstream card. The levers if it is over: a larger instance budget
+  (more trees drawn, the far field farther off), or sparser scatter.
+- Not measured yet: the main thread with the scatter's budget full
+  (524,288 instances, as in `tools/forest_gate.py`). Each frame the
+  renderer chooses what is drawn ("render/instances"), plans the
+  shadows' pages ("render/shadow_plan") and writes the frame's tables
+  ("render/tables"): by cell now (see "The renderer looks only at cells
+  that changed"), about 35, 12 and 4 ms on the build machine's slow
+  core with the camera low over the gate's forest (on the null device,
+  whose "render/shading", "render/sky" and "tail" are its own clearing
+  of targets, not a GPU's work). That is still about twice a 60 fps
+  frame's 16.7 ms on that core, so the full budget is not yet a 60 fps
+  budget there; whether a mainstream desktop CPU (faster per core) holds
+  16.7 ms is not known; the forest gate prints a typical frame's CPU time by
+  phase for it. What is left is the cells about the far field's
+  distance, whose instances are each asked whether the voxel world
+  holds them; the lever there is the scatter's budget.
 - Not measured yet: the light in the air ("air light" in the GPU's
   timings): up to 921,600 froxels a frame (fewer: a ray stops at what
   its froxel shows), each a shadow lookup of four taps

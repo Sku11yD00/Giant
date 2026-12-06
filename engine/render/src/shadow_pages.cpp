@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <bit>
 #include <cmath>
+#include <cstring>
 #include <limits>
 
 namespace giant::render {
@@ -858,7 +859,21 @@ void ShadowPages::track(std::span<const Instance> instances, std::span<const Cel
         }
     };
     const size_t common = std::min(instances.size(), m_casters.size());
+    m_casts_was.resize(m_casters.size());
+    // (Only where no cell changed and every instance has its own `casts`: eight unchanged at a time.)
+    const bool skip = only && casts.size() >= common;
     for (size_t i = 0; i < common; ++i) {
+        if (skip && (i & 7) == 0 && i + 8 <= common) {
+            u64 look = 0, now = 0, was = 0;
+            std::memcpy(&look, m_look.data() + i, 8);
+            std::memcpy(&now, casts.data() + i, 8);
+            std::memcpy(&was, m_casts_was.data() + i, 8);
+            if (look == 0 && now == was) {
+                i += 7;
+                continue;
+            }
+        }
+        m_casts_was[i] = casting(i) ? u8{1} : u8{0}; // (each way below ends with the caster's `casts` this)
         Caster& c = m_casters[i];
         if (only && m_look[i] == 0) {
             const bool cast = casting(i);
@@ -898,9 +913,11 @@ void ShadowPages::track(std::span<const Instance> instances, std::span<const Cel
         dirty(m_casters[i]); // removed
     }
     m_casters.resize(instances.size());
+    m_casts_was.resize(instances.size());
     for (size_t i = common; i < instances.size(); ++i) {
         m_casters[i] = caster(instances[i]); // added
         m_casters[i].casts = casting(i);
+        m_casts_was[i] = m_casters[i].casts ? u8{1} : u8{0};
         dirty(m_casters[i]);
     }
     if (all) {

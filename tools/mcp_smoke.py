@@ -650,7 +650,7 @@ def terrain_gate(tool, call, check):
           f"the stones are placed, got cells {scatter['cells']}, points {scatter['points']}")
     # Far scatter: on by default; the stones here are near (drawn one by one), so it holds no tile for them.
     far = scatter["far"]
-    check(far["on"] and far["radius"] == 8192 and far["tiles"] == 0 and far["far_field_from"] is None,
+    check(far["on"] and far["radius"] == 8192 and far["tiles"] == 0 and far["far_field_from"] is None and far["budget_edge"] is None,
           f"far scatter is on and holds nothing near, got {far}")
     far = tool("set_far_scatter", {"on": False, "radius": 4096})
     check(not far["on"] and far["radius"] == 4096, f"far scatter is set, got {far}")
@@ -1462,7 +1462,7 @@ def main() -> int:
         check(os.path.isfile(info["saved_to"]), "screenshot saved")
 
         settings = tool("get_render_settings")
-        check(settings["gi"] is True and settings["gi_bricks_per_frame"] == 256, "global illumination is on by default")
+        check(settings["gi"] is True and settings["gi_bricks_per_frame"] == 256 and settings["gi_ms_per_frame"] == 1.5, "global illumination is on by default")
         check(settings["reflections"] is True and settings["screen_space_reflections"] is True,
               "reflections are on by default")
         # Lighting the voxel world, the screen reflections pass, ambient
