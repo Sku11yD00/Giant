@@ -1102,6 +1102,18 @@ cell's work, not the world's:
   all the time) make the voxel world and shadows look again only at the
   instances of meshes that went or changed bounds, found from a packed
   list of each copy's mesh.
+  In the voxel world a big changed cell (512 instances or more) a good
+  part of which differs from the copies (4 of 16 spread over it: a
+  streamed cell come, or gone to holes) is taken in whole
+  (`VoxelScene::Bulk`, `take_bulk`), not looked at one by one: the run
+  leaves the grid at once, is copied in chunks under the frame's share
+  (the copying shared with the loading screen's spare workers when none
+  of them has a build: waiting on them never runs one), and the bricks
+  under where it was and where it is are built as two boxes of one
+  region. A flight over a dense wood hands thousands of instances on a
+  frame, which one look each could not keep up with; a cell placed
+  again as it was is still looked at, one by one, and builds nothing.
+  `VoxelStats::bulk` counts what waits.
   `RenderStats::cells` and `cells_changed` count them (holes included).
   Each frame's own passes over the instances go by cell too: the
   renderer keeps a look at each cell by its place in the frame
@@ -1555,7 +1567,10 @@ cut into tiles, one per world cell, kept in `Scene::terrain`:
   a tile again on its workers, each column a block of stand-in voxels
   (`voxel::BrickBuilder::add_block`: a voxel is filled when the cover
   of the columns in it reaches its dithered threshold, so a thin wood
-  is a sparse field and a thick one solid). A voxel only columns fill
+  is a sparse field and a thick one solid; its colour taken darker,
+  `far_canopy_shade`: 0.55, 15% more or less in patches over 48 m, for
+  the crowns' sides, shade and gaps a flat top loses, so a far wood is
+  not a light sheet beside the trees drawn nearer). A voxel only columns fill
   is a cut voxel (`voxel::pack_cut_voxel`): a slab of it from the
   columns' lowest bottom, as thick as they are on average by cover (so
   on a slope it lies on the low side's ground), down to the voxel's
