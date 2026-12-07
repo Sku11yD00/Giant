@@ -30,8 +30,9 @@ struct TreeMeshes {
     TriangleMesh wood;   // the trunk and every branch, uvs along the bark (1 m an image)
     TriangleMesh leaves; // each leaf two-sided in use (one face: draw it two-sided), uvs across the leaf
     float height = 0.0f; // the top, metres
-    float crown_radius = 0.0f; // the widest any leaf reaches from the trunk's axis
+    float crown_radius = 0.0f; // the furthest any of it reaches from the trunk's axis
     u32 leaf_count = 0;
+    u32 leaf_triangles = 4; // each leaf's, in a row (build_piece_clusters' piece_triangles)
 };
 
 TreeMeshes make_tree(TreeKind kind, u32 seed);

@@ -353,6 +353,7 @@ void make_conifer(Random& random, TreeMeshes& out) {
         if (limb.level >= 1) carriers.push_back(&limb);
     }
     add_leaves(random, carriers, 0.05f, 4, 40000, {0.3f, 0.07f, true}, 0.1f, out);
+    out.leaf_triangles = 2;
 }
 
 } // namespace

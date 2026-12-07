@@ -6,12 +6,15 @@
 #include "giant/geometry/clusters.h"
 #include "giant/geometry/fbx.h"
 #include "giant/geometry/gltf.h"
+#include "giant/geometry/tree.h"
 
 #include <algorithm>
 #include <chrono>
 #include <cstddef>
 #include <cstdio>
+#include <charconv>
 #include <filesystem>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -221,7 +224,57 @@ MeshLibrary::~MeshLibrary() {
     }
 }
 
+namespace {
+
+// "@tree/<kind>/<seed>/<wood|leaves>" (MeshLibrary::k_tree_prefix): a tree made from rules.
+struct TreeName {
+    geometry::TreeKind kind = geometry::TreeKind::broadleaf;
+    u32 seed = 0;
+    bool leaves = false;
+};
+
+std::optional<TreeName> tree_name(std::string_view path) {
+    if (!path.starts_with(MeshLibrary::k_tree_prefix)) return std::nullopt;
+    std::string_view rest = path.substr(MeshLibrary::k_tree_prefix.size());
+    const usize a = rest.find('/');
+    if (a == std::string_view::npos) return std::nullopt;
+    const usize b = rest.find('/', a + 1);
+    if (b == std::string_view::npos) return std::nullopt;
+    TreeName name;
+    const std::optional<geometry::TreeKind> kind = geometry::tree_kind_from_string(rest.substr(0, a));
+    if (!kind) return std::nullopt;
+    name.kind = *kind;
+    const std::string_view seed = rest.substr(a + 1, b - a - 1);
+    const auto [end, ec] = std::from_chars(seed.data(), seed.data() + seed.size(), name.seed);
+    if (seed.empty() || ec != std::errc{} || end != seed.data() + seed.size()) return std::nullopt;
+    const std::string_view part = rest.substr(b + 1);
+    if (part != "wood" && part != "leaves") return std::nullopt;
+    name.leaves = part == "leaves";
+    return name;
+}
+
+// A made tree's own look: bark, or leaves drawn from both sides, lit as one crown, the sun
+// shining through, fluttering in the wind (the whole tree's sway is its entity's).
+world::Material tree_look(const TreeName& name) {
+    world::Material look;
+    if (!name.leaves) {
+        look.base_color = {0.22f, 0.16f, 0.11f};
+        look.roughness = 0.9f;
+        return look;
+    }
+    look.base_color = name.kind == geometry::TreeKind::conifer ? Vec3{0.06f, 0.16f, 0.07f} : Vec3{0.11f, 0.26f, 0.07f};
+    look.roughness = 0.7f;
+    look.two_sided = true;
+    look.translucency = 0.35f;
+    look.canopy = 0.5f;
+    look.flutter = 1.0f;
+    return look;
+}
+
+} // namespace
+
 std::string MeshLibrary::normalize(std::string_view path) {
+    if (tree_name(path)) return std::string(path);
     std::string slashes(path);
     std::replace(slashes.begin(), slashes.end(), '\\', '/');
     return to_utf8(from_utf8(slashes).lexically_normal());
@@ -254,7 +307,19 @@ MeshLibrary::Loaded MeshLibrary::import(const std::string& path, Mesh* replace) 
     }
     const auto start = std::chrono::steady_clock::now();
     const std::filesystem::path file = from_utf8(path);
-    geometry::ImportResult imported = geometry::is_fbx_path(file) ? geometry::import_fbx_file(file) : geometry::import_gltf_file(file);
+    const std::optional<TreeName> tree = tree_name(path);
+    u32 leaf_triangles = 0;
+    geometry::ImportResult imported;
+    if (tree) {
+        geometry::TreeMeshes made = geometry::make_tree(tree->kind, tree->seed);
+        imported.mesh = std::move(tree->leaves ? made.leaves : made.wood);
+        imported.has_uvs = true;
+        leaf_triangles = tree->leaves ? made.leaf_triangles : 0;
+    } else if (path.starts_with(k_tree_prefix)) {
+        return {nullptr, path + ": not a tree's name (\"@tree/<broadleaf or conifer>/<seed>/<wood or leaves>\")"};
+    } else {
+        imported = geometry::is_fbx_path(file) ? geometry::import_fbx_file(file) : geometry::import_gltf_file(file);
+    }
     if (!imported.ok()) {
         return {nullptr, path + ": " + imported.error};
     }
@@ -363,7 +428,9 @@ MeshLibrary::Loaded MeshLibrary::import(const std::string& path, Mesh* replace) 
             }
         }
     }
-    geometry::ClusterMesh clusters = geometry::build_clusters(imported.mesh);
+    // (A tree's leaves merge into fewer, larger ones far away, rather than simplify as a surface.)
+    geometry::ClusterMesh clusters = leaf_triangles > 0 ? geometry::build_piece_clusters(imported.mesh, leaf_triangles)
+                                                        : geometry::build_clusters(imported.mesh);
     imported.mesh = {}; // free the source triangles before uploading
     if (clusters.empty()) {
         return {nullptr, path + ": the file has no usable triangles"};
@@ -679,6 +746,7 @@ MeshLibrary::Loaded MeshLibrary::import(const std::string& path, Mesh* replace) 
             }
         }
     }
+    if (tree) mesh->material = tree_look(*tree);
     if (mesh->parts.empty()) mesh->whole_material = mesh->material;
     if (m_renderer != nullptr) {
         mesh->id = m_renderer->add_mesh(std::move(clusters));
