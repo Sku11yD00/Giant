@@ -685,12 +685,16 @@ GIANT_TEST("voxel: a block of small things fills voxels by its cover, as stand-i
     b.add_block({0.0f, 1.0f, 0.0f}, {64.0f, 3.0f, 64.0f}, green, 1.0f);
     brick = b.build();
     GIANT_CHECK(brick.count() == 1 && cut_top(brick.voxels[voxel_index(0, 0, 0)]) == 2.0f / 16.0f);
-    // Voxels it fills whole: plain voxels (in 8 m voxels, 0 m to 24 m).
+    // Voxels it fills whole: cut voxels still, their slab the whole voxel (in 8 m voxels, 0 m to
+    // 24 m: so a far wood's voxels are known as such, its top found over a thin slab).
     b.reset(8.0f, 7);
     b.add_block({0.0f, 0.0f, 0.0f}, {8.0f, 24.0f, 8.0f}, green, 1.0f);
     brick = b.build();
-    GIANT_CHECK(brick.count() == 3 && !cut_voxel(brick.voxels[voxel_index(0, 1, 0)]) &&
-                !cut_voxel(brick.voxels[voxel_index(0, 2, 0)]));
+    GIANT_CHECK(brick.count() == 3);
+    for (u32 y = 0; y < 3; ++y) {
+        const u32 whole = brick.voxels[voxel_index(0, y, 0)];
+        GIANT_CHECK(cut_voxel(whole) && cut_bottom(whole) == 0.0f && cut_top(whole) == 1.0f);
+    }
     // Small blocks in one coarse voxel add up: four quarter-plan blocks, wholly covered, fill it
     // (0 m to 16 m whole, then 16 m to 20 m as a slab).
     b.reset(16.0f, 7);
@@ -699,7 +703,8 @@ GIANT_TEST("voxel: a block of small things fills voxels by its cover, as stand-i
         b.add_block({x, 0.0f, z}, {x + 8.0f, 20.0f, z + 8.0f}, green, 1.0f);
     }
     brick = b.build();
-    GIANT_CHECK(brick.count() == 2 && brick.stands_in(voxel_index(0, 0, 0)) && !cut_voxel(brick.voxels[voxel_index(0, 0, 0)]));
+    GIANT_CHECK(brick.count() == 2 && brick.stands_in(voxel_index(0, 0, 0)) && cut_voxel(brick.voxels[voxel_index(0, 0, 0)]) &&
+                cut_top(brick.voxels[voxel_index(0, 0, 0)]) == 1.0f);
     GIANT_CHECK(cut_voxel(brick.voxels[voxel_index(0, 1, 0)]) && cut_top(brick.voxels[voxel_index(0, 1, 0)]) == 0.25f);
     // Blocks of different heights in one voxel: their bottom and top by share (half the plan at
     // 0 m to 16 m, half at 0 m to 32 m: 0 m to 24 m of 64 m).

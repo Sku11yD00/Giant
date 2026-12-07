@@ -103,6 +103,73 @@ float cut_top(uint v) { return float(((v >> 24) & 15u) + 1u) / 16.0; }
 // for a cut voxel: its slab's height).
 float voxel_fill(uint v) { return cut_voxel(v) ? cut_top(v) - cut_bottom(v) : 1.0; }
 
+// A far wood's crowns over a cut voxel's slab: how high the canopy stands at world (x, z),
+// 1 on a crown's top, 0 between crowns. Crowns `size` metres apart, one a square of that size,
+// each a little off its square's middle and of its own width, by a hash of the square (so the
+// same at every level and from frame to frame).
+float crown_height(float2 xz, float size) {
+    const float2 q = xz / size;
+    const float2 cell = floor(q);
+    const float2 toward = float2(q.x - cell.x < 0.5 ? -1.0 : 0.0, q.y - cell.y < 0.5 ? -1.0 : 0.0);
+    float h = 0.0;
+    for (int j = 0; j < 2; ++j) {
+        for (int i = 0; i < 2; ++i) {
+            const float2 c = cell + toward + float2(float(i), float(j));
+            const int2 ci = int2(c);
+            const uint k = hash(uint(ci.x) * 73856093u ^ uint(ci.y) * 19349663u);
+            const float2 centre = c + 0.5 + (float2(float(k & 255u), float((k >> 8) & 255u)) / 255.0 - 0.5) * 0.5;
+            const float r = 0.55 + 0.2 * float((k >> 16) & 255u) / 255.0;
+            const float2 d = (q - centre) / r;
+            h = max(h, sqrt(max(0.0, 1.0 - dot(d, d))));
+        }
+    }
+    return h;
+}
+static const float k_crown_size = 8.0; // metres between crowns, at every level (a far tile's column)
+static const float k_crown_dip = 4.0;  // metres down between them (a voxel's height at most)
+static const uint k_crown_samples = 12; // along the ray through the crowns' band, at most
+
+// Where a ray from `p` meets a cut voxel's woods: its slab [lo, hi], the distance or -1 (missed).
+// Where the woods' top (`top`, camera-relative height) is in or just over the voxel (`carved`),
+// crowns are carved in the band `dip` deep under it (crown_height over world xz: `shift` turns
+// camera-relative xz to world), and a ray may pass between them, wherever it comes in. So a far
+// wood's outline against the sky is a row of crowns, not a box, at every level (the band is the
+// same depth however the wood's top falls in the voxels: the voxel under a thin top slab is
+// carved too).
+float enter_woods(float3 p, float3 dir, float3 inv_dir, float3 lo, float3 hi, bool carved, float top, float dip,
+                  float2 shift) {
+    const float t_in = enter_distance(p, inv_dir, lo, hi);
+    if (t_in < 0.0 || !carved) {
+        return t_in;
+    }
+    const float band = top - dip; // (under it: solid)
+    const float3 at = p + dir * t_in;
+    if (at.y <= band) {
+        return t_in;
+    }
+    float t_end = t_in + exit_distance(at, inv_dir, lo, hi - lo);
+    // Going down, a ray that reaches the band's floor in the slab meets the wood there at the latest.
+    bool sure = false;
+    if (dir.y < 0.0 && band >= lo.y) {
+        const float t_band = t_in + (band - at.y) / dir.y;
+        if (t_band <= t_end) {
+            t_end = t_band;
+            sure = true;
+        }
+    }
+    // Samples a quarter of a crown's spacing apart across the ground (or as many as allowed).
+    const float run = length(dir.xz) * (t_end - t_in);
+    const uint samples = clamp(uint(ceil(run * 4.0 / k_crown_size)), 1u, k_crown_samples);
+    for (uint s = 0; s <= samples; ++s) {
+        const float t = t_in + (t_end - t_in) * float(s) / float(samples);
+        const float3 q = p + dir * t;
+        if (q.y <= top - dip * (1.0 - crown_height(q.xz + shift, k_crown_size))) {
+            return t;
+        }
+    }
+    return sure ? t_end : -1.0;
+}
+
 float3 unpack_normal(uint v) {
     if (water_voxel(v) || cut_voxel(v)) {
         return float3(0.0, 1.0, 0.0);
@@ -141,10 +208,11 @@ uint slot_of(int3 brick, int n) {
 // it: a ray leaving a surface does not meet that surface's own voxels,
 // however coarse the level it goes on in (zero normal: none left out).
 // `hit_voxel`: metres the voxel it met spans (whichever level, or stand-in
-// brick, it was found on).
-bool march_voxels_sized(VoxelWorld w, float3 origin, float3 dir, uint first_level, float t_start, float t_limit,
-                        float4 skip, float4 ground, out float hit_t, out uint packed, out uint hit_at,
-                        out float hit_voxel) {
+// brick, it was found on). `crowns`: far woods' tops carved in crowns
+// (enter_woods), or flat (their slabs whole).
+bool march_voxels_carved(VoxelWorld w, float3 origin, float3 dir, uint first_level, float t_start, float t_limit,
+                         float4 skip, float4 ground, bool crowns, out float hit_t, out uint packed, out uint hit_at,
+                         out float hit_voxel) {
     hit_voxel = 0.0;
     hit_at = 0u;
     hit_t = 0.0;
@@ -217,6 +285,9 @@ bool march_voxels_sized(VoxelWorld w, float3 origin, float3 dir, uint first_leve
         // in (stepping no further than this brick, whose neighbours may be built).
         float sample_size = l.brick_size;
         float3 sample_min = brick_min;
+        int3 sample_brick = brick; // (world brick coordinates: its world corner is these times its size)
+        uint sample_level = level;
+        int sample_y = local.y; // (in its level's window)
         if (index == k_unbuilt) {
             index = k_no_brick;
             for (uint j = level + 1; j < level_count; ++j) {
@@ -230,6 +301,9 @@ bool march_voxels_sized(VoxelWorld w, float3 origin, float3 dir, uint first_leve
                     index = found;
                     sample_size = c.brick_size;
                     sample_min = c.origin + float3(b) * c.brick_size;
+                    sample_brick = c.brick + b;
+                    sample_level = j;
+                    sample_y = b.y;
                     break;
                 }
             }
@@ -254,7 +328,8 @@ bool march_voxels_sized(VoxelWorld w, float3 origin, float3 dir, uint first_leve
         const float voxel = sample_size / 8.0;
         const int3 v = clamp(int3(floor((p - sample_min) / voxel)), int3(0, 0, 0), int3(7, 7, 7));
         const uint i = uint(v.x + 8 * (v.y + 8 * v.z));
-        const uint word = pool.Load(base + (stand_ins ? k_stand_in_offset : 0u) + (i >> 5) * 4);
+        const uint bits_at = stand_ins ? k_stand_in_offset : 0u;
+        const uint word = pool.Load(base + bits_at + (i >> 5) * 4);
         const float3 centre = sample_min + (float3(v) + 0.5) * voxel;
         const bool own = dot(ground.xyz, centre) - ground.w < 0.5 * voxel && dot(ground.xyz, ground.xyz) > 0.5;
         if (((word >> (i & 31u)) & 1u) != 0u && !(skip.w >= 0.0 && length(p - skip.xyz) < skip.w + 2.0 * voxel) &&
@@ -264,8 +339,64 @@ bool march_voxels_sized(VoxelWorld w, float3 origin, float3 dir, uint first_leve
             float into = 0.0;
             if (cut_voxel(found)) {
                 const float3 cell_min = sample_min + float3(v) * voxel;
-                into = enter_distance(p, inv_dir, cell_min + float3(0.0, cut_bottom(found) * voxel, 0.0),
-                                      cell_min + float3(voxel, cut_top(found) * voxel, voxel));
+                // The woods' top: in this voxel (its slab ends under its top), at its top (nothing
+                // over it), or in the slab of a cut voxel over it from that one's floor; else
+                // more woods (or something else) are over it, and it is not carved.
+                float top = cell_min.y + cut_top(found) * voxel;
+                bool carved = crowns && cut_top(found) < 1.0;
+                if (crowns && !carved) {
+                    uint above = 0u;
+                    bool open = false;
+                    if (v.y < 7) {
+                        const uint up = i + 8u;
+                        open = ((pool.Load(base + bits_at + (up >> 5) * 4) >> (up & 31u)) & 1u) == 0u;
+                        above = open ? 0u : pool.Load(base + 64 + up * 4);
+                    } else if (sample_y + 1 < n) {
+                        const uint over = table.Load((sample_level * slots + slot_of(sample_brick + int3(0, 1, 0), n)) * 4);
+                        open = over == k_no_brick; // (one not built yet: unknown, left flat)
+                        if (over != k_no_brick && over != k_unbuilt) {
+                            const uint up = uint(v.x + 64 * v.z);
+                            const uint over_base = over * k_brick_bytes;
+                            open = ((pool.Load(over_base + bits_at + (up >> 5) * 4) >> (up & 31u)) & 1u) == 0u;
+                            above = open ? 0u : pool.Load(over_base + 64 + up * 4);
+                        }
+                    } // (else the window's top: unknown, left flat)
+                    if (open) {
+                        carved = true;
+                    } else if (cut_voxel(above) && cut_bottom(above) == 0.0 && cut_top(above) < 1.0) {
+                        carved = true;
+                        top = cell_min.y + (1.0 + cut_top(above)) * voxel;
+                    }
+                }
+                // A slab from its floor with the band reaching under it: more woods under it (the
+                // gaps go on down), or not (its own ground: the slab's floor holds).
+                const float dip = min(k_crown_dip, voxel);
+                float lowest = cell_min.y + cut_bottom(found) * voxel;
+                if (carved && cut_bottom(found) == 0.0 && top - dip < cell_min.y) {
+                    uint below = 0u;
+                    if (v.y > 0) {
+                        const uint down = i - 8u;
+                        if (((pool.Load(base + bits_at + (down >> 5) * 4) >> (down & 31u)) & 1u) != 0u) {
+                            below = pool.Load(base + 64 + down * 4);
+                        }
+                    } else if (sample_y > 0) {
+                        const uint under = table.Load((sample_level * slots + slot_of(sample_brick - int3(0, 1, 0), n)) * 4);
+                        if (under != k_no_brick && under != k_unbuilt) {
+                            const uint down = uint(v.x + 8 * (7 + 8 * v.z));
+                            const uint under_base = under * k_brick_bytes;
+                            if (((pool.Load(under_base + bits_at + (down >> 5) * 4) >> (down & 31u)) & 1u) != 0u) {
+                                below = pool.Load(under_base + 64 + down * 4);
+                            }
+                        }
+                    }
+                    if (cut_voxel(below) && cut_top(below) == 1.0) {
+                        lowest = top - dip;
+                    }
+                }
+                const float2 shift = float2(sample_brick.xz) * sample_size - sample_min.xz; // camera-relative to world
+                into = enter_woods(p, dir, inv_dir, cell_min + float3(0.0, cut_bottom(found) * voxel, 0.0),
+                                   cell_min + float3(voxel, cut_top(found) * voxel, voxel), carved, top,
+                                   top - max(top - dip, lowest), shift);
             }
             if (into >= 0.0 && t + into < t_limit) {
                 hit_t = t + into;
@@ -286,6 +417,13 @@ bool march_voxels_sized(VoxelWorld w, float3 origin, float3 dir, uint first_leve
         t += min(step_to, brick_exit) + l.brick_size / 8.0 * 1e-4;
     }
     return false;
+}
+
+bool march_voxels_sized(VoxelWorld w, float3 origin, float3 dir, uint first_level, float t_start, float t_limit,
+                        float4 skip, float4 ground, out float hit_t, out uint packed, out uint hit_at,
+                        out float hit_voxel) {
+    return march_voxels_carved(w, origin, dir, first_level, t_start, t_limit, skip, ground, true, hit_t, packed,
+                               hit_at, hit_voxel);
 }
 
 bool march_voxels_from(VoxelWorld w, float3 origin, float3 dir, uint first_level, float t_start, float t_limit,

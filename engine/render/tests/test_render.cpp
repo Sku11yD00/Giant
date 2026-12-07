@@ -2363,6 +2363,112 @@ GIANT_TEST("render: d3d12 a small thing left to the far field shades the ground 
     device->destroy(target);
 }
 
+GIANT_TEST("render: d3d12 a far wood's outline against the sky is a row of crowns, not a flat box top") {
+    rhi::DeviceDesc desc;
+    desc.backend = rhi::Backend::d3d12;
+    desc.software_adapter = true;
+    desc.debug_layer = true;
+    auto device = rhi::create_device(desc);
+    if (device == nullptr) {
+        return; // not on Windows
+    }
+    RendererDesc rd;
+    rd.voxel_clipmap.levels = 6;
+    rd.voxel_clipmap.voxel_size = 0.5f; // (level 3: 4 m voxels, reaching 256 m each way)
+    rd.voxel_clipmap.bricks_per_axis = 16;
+    rd.voxel_bricks = 4096;
+    auto renderer = Renderer::create(*device, rd);
+    GIANT_CHECK(renderer != nullptr);
+    if (renderer == nullptr) {
+        return;
+    }
+    constexpr u32 k_w = 96, k_h = 64;
+    rhi::TextureDesc target_desc;
+    target_desc.width = k_w;
+    target_desc.height = k_h;
+    target_desc.format = rhi::Format::rgba8_srgb;
+    target_desc.usage = rhi::TextureUsage::render_target;
+    const rhi::TextureHandle target = device->create_texture(target_desc);
+
+    // A strip of far wood 6 m high, 8 m deep and 64 m wide, 152 m ahead (in level 3's 4 m voxels:
+    // a whole voxel under one its top cuts at half height; crowns carved 4 m down, into both). The
+    // camera, 3 m up, looks straight at it through a narrow view (a third of a metre a pixel
+    // there): the wood's top is some 9 pixels above the middle row, sky over it, and the outline
+    // (the highest crown along each column's ray across the strip) some 6 rows deep. With a flat
+    // slab every column's top is the same row.
+    FarTile strip;
+    strip.key = {0, -3}; // (z from -192 to -128; row 4 is z -160 to -152)
+    for (u32 i = 0; i < k_far_tile_columns; ++i) {
+        FarTileColumn& c = strip.columns[4 * k_far_tile_columns + i];
+        c.ground = 0.0f;
+        c.height = 6.0f;
+        c.color = {0.1f, 0.5f, 0.1f};
+        c.cover = 1.0f;
+    }
+    GIANT_CHECK(renderer->set_far_tiles({&strip, 1}, {}) == 0);
+    FrameInput frame;
+    frame.settings.auto_exposure = false;
+    frame.settings.bloom = false;
+    frame.settings.antialiasing = false;
+    frame.settings.multisampling = false;
+    frame.settings.reflections = false;
+    frame.settings.voxel_ms_per_frame = 1000.0f;
+    frame.settings.gi_bricks_per_frame = 4096;
+    frame.settings.far_field_distance = 20.0f;
+    frame.view.position = DVec3{32.0, 3.0, 0.0};
+    frame.view.vertical_fov_degrees = 8.0f;
+    frame.lighting.sun_direction = normalize_or_zero(Vec3{0.3f, 1.0f, 0.6f});
+    frame.lighting.sun_light = {3.0f, 3.0f, 3.0f};
+    frame.lighting.sky_light = {0.4f, 0.4f, 0.4f};
+    frame.lighting.ground_light = {0.4f, 0.4f, 0.4f};
+    const auto draw = [&](int frames) {
+        for (int i = 0; i < frames; ++i) {
+            rhi::CommandList* cmd = device->begin_frame(nullptr);
+            GIANT_CHECK(cmd != nullptr);
+            if (cmd != nullptr) {
+                renderer->render(*cmd, target, frame);
+                device->end_frame();
+            }
+        }
+        device->wait_idle();
+        return device->read_texture(target);
+    };
+    draw(2);
+    for (int i = 0; i < 40 && renderer->last_stats().voxel_pending > 0; ++i) draw(2);
+    GIANT_CHECK(renderer->last_stats().voxel_pending == 0);
+    const auto image = draw(4);
+    const usize size = usize{k_w} * k_h * 4;
+    GIANT_CHECK(image.size() == size);
+    // Each column's top wood row: the first, from the top, unlike the sky in the top row.
+    std::set<u32> tops;
+    u32 highest = k_h, lowest = 0, bare = 0;
+    for (u32 x = 0; x < k_w && image.size() == size; ++x) {
+        const usize sky = usize{x} * 4;
+        u32 top = k_h;
+        for (u32 y = 1; y < k_h && top == k_h; ++y) {
+            const usize at = (usize{y} * k_w + x) * 4;
+            int off = 0;
+            for (usize ch = 0; ch < 3; ++ch) off += std::abs(int{image[at + ch]} - int{image[sky + ch]});
+            if (off > 60) top = y;
+        }
+        if (top == k_h || top >= k_h / 2) {
+            ++bare; // (no wood above the middle row: the crowns don't all but vanish)
+            continue;
+        }
+        tops.insert(top);
+        highest = std::min(highest, top);
+        lowest = std::max(lowest, top);
+    }
+    std::printf("far wood outline: top rows %u to %u, %zu different, %u columns bare\n", highest, lowest,
+                tops.size(), bare);
+    GIANT_CHECK(bare == 0);
+    GIANT_CHECK(highest + 4 <= lowest && tops.size() >= 3); // (a flat slab: one row)
+    GIANT_CHECK(highest >= 16); // (no crown above the slab's 6 m: 9 pixels over the middle row)
+    GIANT_CHECK(!device->device_lost());
+    GIANT_CHECK(device->validation_errors() == 0);
+    device->destroy(target);
+}
+
 GIANT_TEST("render: d3d12 reflects a block in a mirror floor, from the voxels and the screen") {
     rhi::DeviceDesc desc;
     desc.backend = rhi::Backend::d3d12;

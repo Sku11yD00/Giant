@@ -466,8 +466,10 @@ Brick BrickBuilder::build() const {
             const Vec3 color = sum.stand.color / sum.stand.weight;
             const float bottom = blocks && !fills(own, i) ? std::min(sum.block_bottom, 1.0f) : 0.0f;
             const float top = blocks ? std::min(std::min(sum.block_bottom, 1.0f) + sum.block_thick / sum.block, 1.0f) : 1.0f;
-            if (blocks && (bottom > 1.0f / 32.0f || top < 31.0f / 32.0f)) {
-                brick.set(i, pack_cut_voxel(color, bottom, top), true);
+            if (blocks) {
+                // (Even a whole one: a far wood's voxels are known by it, so the march can find
+                // the wood's top over a slab too thin for its crowns, voxel_march.slang.)
+                brick.set(i, pack_cut_voxel(color, bottom > 1.0f / 32.0f ? bottom : 0.0f, top < 31.0f / 32.0f ? top : 1.0f), true);
             } else {
                 brick.set(i, pack_voxel(color, sum.stand.normal), true); // (opposite faces in one voxel, a thin wall, cancel: +Y)
             }
