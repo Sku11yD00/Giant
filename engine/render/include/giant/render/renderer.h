@@ -369,6 +369,11 @@ struct Instance {
     // it, however small (terrain tiles: each is small, together they are
     // the ground and the skyline). It is still in the voxel world.
     bool always_mesh = false;
+    // The ground (terrain tiles): in the voxel world, what stands or lies on
+    // it wins a voxel they share (a road's thin slab over the ground under
+    // it: the road's colour, not a mix that changes from voxel to voxel with
+    // how many of the ground's triangles each one holds).
+    bool ground = false;
     // Moves often (a swinging lantern): kept out of the voxel world (as
     // skinned meshes are), so moving it each frame costs the voxels
     // nothing, and so drawn as a mesh at every distance (the far field

@@ -225,13 +225,13 @@ float BrickBuilder::threshold(u32 index) const {
 }
 
 void BrickBuilder::add(u32 index, const Vec3& color, const Vec3& normal, float coverage, float cover,
-                       bool stand_in) {
+                       bool stand_in, bool ground) {
     Sum& sum = m_sums[index];
     if (!sum.touched) {
         sum.touched = true;
         m_list[m_touched++] = static_cast<u16>(index);
     }
-    Part& part = m_water ? sum.water : stand_in ? sum.stand : sum.own;
+    Part& part = m_water ? sum.water : stand_in ? sum.stand : ground ? sum.ground : sum.own;
     sum.shapes = sum.shapes || (stand_in && !m_water);
     part.color += color * coverage;
     part.normal += normal * coverage;
@@ -246,7 +246,7 @@ void BrickBuilder::add(u32 index, const Vec3& color, const Vec3& normal, float c
 }
 
 u32 BrickBuilder::add_triangle(const Vec3& a, const Vec3& b, const Vec3& c, const Vec3& color, bool stand_in,
-                               float coverage, const Vec3& facing) {
+                               float coverage, const Vec3& facing, bool ground) {
     if (!(coverage > 0.0f)) {
         return 0; // also NaN: cut away entirely
     }
@@ -308,7 +308,23 @@ u32 BrickBuilder::add_triangle(const Vec3& a, const Vec3& b, const Vec3& c, cons
         const float share = std::min(1.41421356f * s * s, area_inside(a, b, c, edge) / static_cast<float>(hits));
         cover = coverage * share / (s * s);
     }
+    // Solid, facing up and not the ground's: how much of each voxel it lies across (build). Fine
+    // voxels only (a road's, a floor's): in a coarse one a building or a buried floor would take
+    // a whole stretch of hillside. Downward faces (a slab's underside, a cave's roof) never count.
+    const Vec3 flat_normal = normalize_or_zero(face);
+    const bool lying = !m_water && !stand_in && !ground && coverage >= 1.0f && flat_normal.y >= 0.7f &&
+                       m_voxel_size <= k_lying_max_voxel;
     for (u32 k = 0; k < hits; ++k) {
+        if (lying) {
+            const u32 i = hit[k];
+            const Vec3 corner{static_cast<float>(i % k_brick_edge) * s,
+                              static_cast<float>((i / k_brick_edge) % k_brick_edge) * s,
+                              static_cast<float>(i / (k_brick_edge * k_brick_edge)) * s};
+            const float area = area_inside(a - corner, b - corner, c - corner, s);
+            if (std::isfinite(area)) {
+                m_sums[i].own.lying += std::min(area / (s * s), 1.41421356f);
+            }
+        }
         if (m_water) {
             // Water: how much of this voxel it covers (its area in it over a face).
             const u32 i = hit[k];
@@ -318,13 +334,13 @@ u32 BrickBuilder::add_triangle(const Vec3& a, const Vec3& b, const Vec3& c, cons
             const float area = area_inside(a - corner, b - corner, c - corner, s);
             cover = std::isfinite(area) ? std::min(area / (s * s), 1.41421356f) : 1.0f;
         }
-        add(hit[k], color, normal, coverage, cover, stand_in);
+        add(hit[k], color, normal, coverage, cover, stand_in, ground && !stand_in);
     }
     return tested;
 }
 
 u32 BrickBuilder::add_point(const Vec3& at, u32 triangles, float area, const Vec3& normals, const Vec3& color,
-                            bool stand_in, float coverage) {
+                            bool stand_in, float coverage, bool ground) {
     if (!(coverage > 0.0f) || triangles == 0 || m_water) {
         return 0; // also NaN
     }
@@ -345,7 +361,7 @@ u32 BrickBuilder::add_point(const Vec3& at, u32 triangles, float area, const Vec
         sum.touched = true;
         m_list[m_touched++] = static_cast<u16>(index);
     }
-    Part& part = stand_in ? sum.stand : sum.own;
+    Part& part = stand_in ? sum.stand : ground ? sum.ground : sum.own;
     sum.shapes = sum.shapes || stand_in;
     part.color += color * (coverage * n);
     const bool facing = std::isfinite(normals.x) && std::isfinite(normals.y) && std::isfinite(normals.z);
@@ -429,6 +445,17 @@ Brick BrickBuilder::build() const {
     for (u32 k = 0; k < m_touched; ++k) {
         const u32 i = m_list[k];
         const Sum& sum = m_sums[i];
+        // The ground counts with the rest unless something lies flat
+        // across the voxel (half its plan or more): then that alone (a road
+        // over it, a floor).
+        Part own = sum.own;
+        if (!(own.lying >= 0.5f) && sum.ground.weight > 0.0f) {
+            own.color += sum.ground.color;
+            own.normal += sum.ground.normal;
+            own.weight += sum.ground.weight;
+            own.cover += sum.ground.cover;
+            own.solid = own.solid || sum.ground.solid;
+        }
         // Blocks alone (no far tree's triangles in it): a slab of the voxel, from their lowest
         // bottom as thick as they are on the whole (so on a slope it sits on the low side's ground,
         // not floating over it), down to the voxel's floor where its ground is in it too (its
@@ -437,17 +464,17 @@ Brick BrickBuilder::build() const {
         const bool water = sum.water.weight > 0.0f && sum.water.cover >= k_water_share;
         if (fills(sum.stand, i) && !(blocks && water)) {
             const Vec3 color = sum.stand.color / sum.stand.weight;
-            const float bottom = blocks && !fills(sum.own, i) ? std::min(sum.block_bottom, 1.0f) : 0.0f;
+            const float bottom = blocks && !fills(own, i) ? std::min(sum.block_bottom, 1.0f) : 0.0f;
             const float top = blocks ? std::min(std::min(sum.block_bottom, 1.0f) + sum.block_thick / sum.block, 1.0f) : 1.0f;
             if (blocks && (bottom > 1.0f / 32.0f || top < 31.0f / 32.0f)) {
                 brick.set(i, pack_cut_voxel(color, bottom, top), true);
             } else {
                 brick.set(i, pack_voxel(color, sum.stand.normal), true); // (opposite faces in one voxel, a thin wall, cancel: +Y)
             }
-        } else if (sum.water.weight > 0.0f && (sum.water.cover >= k_water_share || (sum.water.cover > 1e-3f && !fills(sum.own, i)))) {
+        } else if (sum.water.weight > 0.0f && (sum.water.cover >= k_water_share || (sum.water.cover > 1e-3f && !fills(own, i)))) {
             brick.set(i, pack_water_voxel(sum.water.color / sum.water.weight));
-        } else if (fills(sum.own, i)) {
-            brick.set(i, pack_voxel(sum.own.color / sum.own.weight, sum.own.normal));
+        } else if (fills(own, i)) {
+            brick.set(i, pack_voxel(own.color / own.weight, own.normal));
         }
     }
     return brick;
