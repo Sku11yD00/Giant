@@ -228,6 +228,68 @@ ShadowAt shadow_at(Shadows s, ByteAddressBuffer levels, ByteAddressBuffer table,
     return a;
 }
 
+// A soft edge's filter: a tent `k_shadow_tent` texels wide each side of
+// `a.uv` on the level one finer than the edge's width asks for (point
+// taps weighted by distance, so it changes smoothly as the point moves).
+// Its edge is close to as wide as the coarser level's 3 x 3 filter's
+// (spread 0.82 of its texels, against 0.96), but built from texels half
+// the size: a caster's edge drawn into the coarse level showed through
+// that filter as a staircase of its texels, and the staircase shifted
+// every time the sun's view stepped (a soft shadow seen to jump). 8 x 8
+// taps; where they all lie in one page (nine in ten), one table look-up
+// and two loads a row. -1: nothing drawn under it.
+static const float k_shadow_tent = 4.0;
+static const int k_shadow_tent_taps = 8;
+
+float shadow_tent(ShadowAt a, ByteAddressBuffer table, ByteAddressBuffer atlas) {
+    const int2 base = int2(floor(a.uv - k_shadow_tent + 0.5));
+    float wx[k_shadow_tent_taps];
+    [unroll] for (int i = 0; i < k_shadow_tent_taps; ++i) {
+        wx[i] = max(k_shadow_tent - abs(float(base.x + i) + 0.5 - a.uv.x), 0.0);
+    }
+    float lit = 0.0;
+    float weight = 0.0;
+    const int2 local = base - (base / int(k_shadow_texels)) * int(k_shadow_texels);
+    const bool one_page = all(base >= int2(0, 0)) && all(base + k_shadow_tent_taps <= int2(k_shadow_window, k_shadow_window)) &&
+                          all(local + k_shadow_tent_taps <= int2(k_shadow_texels, k_shadow_texels));
+    const uint entry = one_page ? table.Load(a.level_at + shadow_slot(a.lv, base) * 4) : k_shadow_no_page;
+    if (one_page && entry != k_shadow_no_page && (entry & k_shadow_drawn_bit) != 0u) {
+        // (A row's eight depths are side by side in the page: two loads.)
+        uint at = (entry & 0xFFFFu) * (k_shadow_texels * k_shadow_texels) + uint(local.y) * k_shadow_texels + uint(local.x);
+        [loop] for (int j = 0; j < k_shadow_tent_taps; ++j) {
+            const uint4 d0 = atlas.Load4(at * 4);
+            const uint4 d1 = atlas.Load4(at * 4 + 16);
+            const float row = wx[0] * (asfloat(d0.x) <= a.depth ? 1.0 : 0.0) + wx[1] * (asfloat(d0.y) <= a.depth ? 1.0 : 0.0) +
+                              wx[2] * (asfloat(d0.z) <= a.depth ? 1.0 : 0.0) + wx[3] * (asfloat(d0.w) <= a.depth ? 1.0 : 0.0) +
+                              wx[4] * (asfloat(d1.x) <= a.depth ? 1.0 : 0.0) + wx[5] * (asfloat(d1.y) <= a.depth ? 1.0 : 0.0) +
+                              wx[6] * (asfloat(d1.z) <= a.depth ? 1.0 : 0.0) + wx[7] * (asfloat(d1.w) <= a.depth ? 1.0 : 0.0);
+            const float wy = max(k_shadow_tent - abs(float(base.y + j) + 0.5 - a.uv.y), 0.0);
+            lit += wy * row;
+            weight += wy;
+            at += k_shadow_texels;
+        }
+        float across = 0.0;
+        [unroll] for (int i = 0; i < k_shadow_tent_taps; ++i) {
+            across += wx[i];
+        }
+        weight *= across;
+    } else {
+        // (Across a page's edge or the window's: tap by tap, not unrolled, as it
+        // is inlined wherever the sun is looked up.)
+        [loop] for (int j = 0; j < k_shadow_tent_taps; ++j) {
+            [loop] for (int i = 0; i < k_shadow_tent_taps; ++i) {
+                float valid;
+                const float v = shadow_tap(table, atlas, a.level_at, a.lv, base + int2(i, j), a.depth, 0.0, valid);
+                const float w = max(k_shadow_tent - abs(float(base.x + i) + 0.5 - a.uv.x), 0.0) *
+                                max(k_shadow_tent - abs(float(base.y + j) + 0.5 - a.uv.y), 0.0) * valid;
+                lit += v * w;
+                weight += w;
+            }
+        }
+    }
+    return weight > 0.0 ? lit / weight : -1.0;
+}
+
 // Soft edges by distance (contact hardening): a shadow's edge is as wide as
 // the sun looks from the ground (half a degree) times how far what casts it
 // is, so a post's shadow is sharp at its foot and soft at its top's, and a
@@ -244,9 +306,12 @@ ShadowAt shadow_at(Shadows s, ByteAddressBuffer levels, ByteAddressBuffer table,
 // crisp shadow.
 //
 // Cost (a tap is two reads): the search's 4 taps where nothing far is
-// before the point; 16 more well inside a far caster's shadow or well out
-// of it (the wider of the two filters says all dark or all lit, as the
-// point's own does); up to 48 more in the edge itself. None where the
+// before the point; one tent more (shadow_tent: 8 x 8 taps, mostly 17
+// loads) well inside a far caster's shadow or well out of it (the wider
+// of the two filters says all dark or all lit, as the point's own does);
+// in the edge itself, a second tent and the point's own 16 taps. Twice
+// under a giant (her own search); each view while the sun's new view
+// fades in. None where the
 // point's own level is as coarse as the search's (far away), on what faces
 // away from the sun, or with softness 0.
 static const float k_shadow_soft_reach = 0.5; // the widest edge, metres
@@ -493,13 +558,32 @@ float shadow_soften(Shadows s, ByteAddressBuffer levels, ByteAddressBuffer table
             }
             ShadowAt a = own;
             float reach = 0.0;
+            // A wider filter's edge from the level under it where that is
+            // drawn (shadow_tent), else its own level's 3 x 3 filter (with the point's
+            // own push off the surface: a coarse level's own would move the
+            // edge by a texel of it; a wider margin makes up for it).
+            float lit = -1.0;
+            float g = grown;
             if (turn < 2) {
-                // (With the point's own push off the surface: a coarse
-                // level's own would move the edge by a texel of it; a wider
-                // margin makes up for it.)
-                a = shadow_at(s, levels, table, view, level, world, n, tangent, push, 3.0);
-                if (ask && a.inside) {
-                    shadow_request(s, level, a.slot);
+                // (With the margin the coarser level's filter had, two of these texels each, three
+                // by the slope's tangent: what casts from as near as that is the point's own filter's
+                // alone (turn 2), or a small thing standing in a wide soft edge darkens it around.)
+                ShadowAt fine = shadow_at(s, levels, table, view, level - 1, world, n, tangent, push, 6.0);
+                fine.depth += fine.lv.texel_size * s.depth_scale;
+                if (ask && fine.inside) {
+                    shadow_request(s, level - 1, fine.slot);
+                }
+                if (fine.inside && fine.drawn) {
+                    lit = shadow_tent(fine, table, atlas);
+                    // (Casters grow `grow` of a finer texel; a tent puts 1 / k_shadow_tent of its
+                    // weight on a texel at its middle, against a third in the 3 x 3 filter.)
+                    g = grown * 3.0 / k_shadow_tent;
+                }
+                if (lit < 0.0) {
+                    a = shadow_at(s, levels, table, view, level, world, n, tangent, push, 3.0);
+                    if (ask && a.inside) {
+                        shadow_request(s, level, a.slot);
+                    }
                 }
             } else {
                 // (As far as the wider filters' margin at least: what is
@@ -509,12 +593,14 @@ float shadow_soften(Shadows s, ByteAddressBuffer levels, ByteAddressBuffer table
                 // is cast from: what the first softened stays as dark here.)
                 reach = max(max(own.lv.texel_size, least) / s.soft, top.texel_size * (1.0 + 3.0 * tangent)) * s.depth_scale;
             }
-            if (!a.drawn) {
-                continue; // (not drawn yet: the finer answer stands)
+            if (lit < 0.0) {
+                if (!a.drawn) {
+                    continue; // (not drawn yet: the finer answer stands)
+                }
+                lit = shadow_filter(s, table, atlas, level, a.level_at, a.lv, a.uv, a.slot, a.depth, false, reach);
             }
-            float lit = shadow_filter(s, table, atlas, level, a.level_at, a.lv, a.uv, a.slot, a.depth, false, reach);
             if (turn < 2) {
-                lit = 1.0 - saturate((1.0 - lit - grown) / (1.0 - grown)); // (ungrown)
+                lit = 1.0 - saturate((1.0 - lit - g) / (1.0 - g)); // (ungrown)
             }
             if (turn == 0) {
                 wider = lit;

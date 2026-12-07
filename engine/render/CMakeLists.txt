@@ -145,7 +145,10 @@ if(GIANT_BUILD_TESTS)
   # By 2026-11-29 the suite took 340 to 540 s there by the runner (the same
   # commit), and twice ran past 600 s with every test passing and the
   # slowest at 19 s: the limit is for a hang, so it is well clear of that.
-  set_tests_properties(render PROPERTIES TIMEOUT 1500)
+  # 2026-12-06: main took ~1020 s there, and the soft-edge tent (a larger shading shader
+  # for the software adapter to compile in every D3D12 test) ran past 1500 s with every
+  # test passing (each D3D12 test ~22 s): still a hang limit, well clear of that.
+  set_tests_properties(render PROPERTIES TIMEOUT 2400)
   # The main thread's stack: 8 MB, as the editor has (editor/CMakeLists.txt), not Windows' 1 MB.
   # The software adapter compiles a shader on the calling thread, recursing deep under
   # Renderer::create: with 1 MB the first D3D12 test died there (a fault, no message) when the
