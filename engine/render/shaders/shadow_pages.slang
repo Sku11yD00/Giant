@@ -241,11 +241,11 @@ ShadowAt shadow_at(Shadows s, ByteAddressBuffer levels, ByteAddressBuffer table,
 static const float k_shadow_tent = 4.0;
 static const int k_shadow_tent_taps = 8;
 
-float shadow_tent(ShadowAt a, ByteAddressBuffer table, ByteAddressBuffer atlas) {
-    const int2 base = int2(floor(a.uv - k_shadow_tent + 0.5));
+float shadow_tent(ShadowAt a, ByteAddressBuffer table, ByteAddressBuffer atlas, float radius = k_shadow_tent) {
+    const int2 base = int2(floor(a.uv - radius + 0.5));
     float wx[k_shadow_tent_taps];
     [unroll] for (int i = 0; i < k_shadow_tent_taps; ++i) {
-        wx[i] = max(k_shadow_tent - abs(float(base.x + i) + 0.5 - a.uv.x), 0.0);
+        wx[i] = max(radius - abs(float(base.x + i) + 0.5 - a.uv.x), 0.0);
     }
     float lit = 0.0;
     float weight = 0.0;
@@ -263,7 +263,7 @@ float shadow_tent(ShadowAt a, ByteAddressBuffer table, ByteAddressBuffer atlas) 
                               wx[2] * (asfloat(d0.z) <= a.depth ? 1.0 : 0.0) + wx[3] * (asfloat(d0.w) <= a.depth ? 1.0 : 0.0) +
                               wx[4] * (asfloat(d1.x) <= a.depth ? 1.0 : 0.0) + wx[5] * (asfloat(d1.y) <= a.depth ? 1.0 : 0.0) +
                               wx[6] * (asfloat(d1.z) <= a.depth ? 1.0 : 0.0) + wx[7] * (asfloat(d1.w) <= a.depth ? 1.0 : 0.0);
-            const float wy = max(k_shadow_tent - abs(float(base.y + j) + 0.5 - a.uv.y), 0.0);
+            const float wy = max(radius - abs(float(base.y + j) + 0.5 - a.uv.y), 0.0);
             lit += wy * row;
             weight += wy;
             at += k_shadow_texels;
@@ -280,8 +280,71 @@ float shadow_tent(ShadowAt a, ByteAddressBuffer table, ByteAddressBuffer atlas) 
             [loop] for (int i = 0; i < k_shadow_tent_taps; ++i) {
                 float valid;
                 const float v = shadow_tap(table, atlas, a.level_at, a.lv, base + int2(i, j), a.depth, 0.0, valid);
-                const float w = max(k_shadow_tent - abs(float(base.x + i) + 0.5 - a.uv.x), 0.0) *
-                                max(k_shadow_tent - abs(float(base.y + j) + 0.5 - a.uv.y), 0.0) * valid;
+                const float w = max(radius - abs(float(base.x + i) + 0.5 - a.uv.x), 0.0) *
+                                max(radius - abs(float(base.y + j) + 0.5 - a.uv.y), 0.0) * valid;
+                lit += v * w;
+                weight += w;
+            }
+        }
+    }
+    return weight > 0.0 ? lit / weight : -1.0;
+}
+
+// The same on 12 x 12 taps, for a tent `k_shadow_tent_fine` texels wide on
+// the level two finer than the edge's width asks for: as wide an edge as
+// shadow_tent's one level finer, from texels half the size. A tent over
+// texels shows its texels' staircase as a ripple along a straight edge of
+// about a fifth of a texel (at most angles to the texel rows, after the
+// view's turn), which near the camera is a few pixels: the same ripple in
+// texels half the size, half as many pixels, and spread over twice as many
+// texels, smaller again (about a fifth to a quarter in all). Three loads a
+// row on the page-local path (most), 12 x 12 taps across a page's edge.
+static const float k_shadow_tent_fine = 6.0;
+
+float shadow_tent12(ShadowAt a, ByteAddressBuffer table, ByteAddressBuffer atlas, float radius = k_shadow_tent) {
+    const int2 base = int2(floor(a.uv - radius + 0.5));
+    float wx[12];
+    [unroll] for (int i = 0; i < 12; ++i) {
+        wx[i] = max(radius - abs(float(base.x + i) + 0.5 - a.uv.x), 0.0);
+    }
+    float lit = 0.0;
+    float weight = 0.0;
+    const int2 local = base - (base / int(k_shadow_texels)) * int(k_shadow_texels);
+    const bool one_page = all(base >= int2(0, 0)) && all(base + 12 <= int2(k_shadow_window, k_shadow_window)) &&
+                          all(local + 12 <= int2(k_shadow_texels, k_shadow_texels));
+    const uint entry = one_page ? table.Load(a.level_at + shadow_slot(a.lv, base) * 4) : k_shadow_no_page;
+    if (one_page && entry != k_shadow_no_page && (entry & k_shadow_drawn_bit) != 0u) {
+        // (A row's eight depths are side by side in the page: two loads.)
+        uint at = (entry & 0xFFFFu) * (k_shadow_texels * k_shadow_texels) + uint(local.y) * k_shadow_texels + uint(local.x);
+        [loop] for (int j = 0; j < 12; ++j) {
+            const uint4 d0 = atlas.Load4(at * 4);
+            const uint4 d1 = atlas.Load4(at * 4 + 16);
+            const uint4 d2 = atlas.Load4(at * 4 + 32);
+            const float row = wx[0] * (asfloat(d0.x) <= a.depth ? 1.0 : 0.0) + wx[1] * (asfloat(d0.y) <= a.depth ? 1.0 : 0.0) +
+                              wx[2] * (asfloat(d0.z) <= a.depth ? 1.0 : 0.0) + wx[3] * (asfloat(d0.w) <= a.depth ? 1.0 : 0.0) +
+                              wx[4] * (asfloat(d1.x) <= a.depth ? 1.0 : 0.0) + wx[5] * (asfloat(d1.y) <= a.depth ? 1.0 : 0.0) +
+                              wx[6] * (asfloat(d1.z) <= a.depth ? 1.0 : 0.0) + wx[7] * (asfloat(d1.w) <= a.depth ? 1.0 : 0.0) +
+                              wx[8] * (asfloat(d2.x) <= a.depth ? 1.0 : 0.0) + wx[9] * (asfloat(d2.y) <= a.depth ? 1.0 : 0.0) +
+                              wx[10] * (asfloat(d2.z) <= a.depth ? 1.0 : 0.0) + wx[11] * (asfloat(d2.w) <= a.depth ? 1.0 : 0.0);
+            const float wy = max(radius - abs(float(base.y + j) + 0.5 - a.uv.y), 0.0);
+            lit += wy * row;
+            weight += wy;
+            at += k_shadow_texels;
+        }
+        float across = 0.0;
+        [unroll] for (int i = 0; i < 12; ++i) {
+            across += wx[i];
+        }
+        weight *= across;
+    } else {
+        // (Across a page's edge or the window's: tap by tap, not unrolled, as it
+        // is inlined wherever the sun is looked up.)
+        [loop] for (int j = 0; j < 12; ++j) {
+            [loop] for (int i = 0; i < 12; ++i) {
+                float valid;
+                const float v = shadow_tap(table, atlas, a.level_at, a.lv, base + int2(i, j), a.depth, 0.0, valid);
+                const float w = max(radius - abs(float(base.x + i) + 0.5 - a.uv.x), 0.0) *
+                                max(radius - abs(float(base.y + j) + 0.5 - a.uv.y), 0.0) * valid;
                 lit += v * w;
                 weight += w;
             }
@@ -306,10 +369,11 @@ float shadow_tent(ShadowAt a, ByteAddressBuffer table, ByteAddressBuffer atlas) 
 // crisp shadow.
 //
 // Cost (a tap is two reads): the search's 4 taps where nothing far is
-// before the point; one tent more (shadow_tent: 8 x 8 taps, mostly 17
-// loads) well inside a far caster's shadow or well out of it (the wider
-// of the two filters says all dark or all lit, as the point's own does);
-// in the edge itself, a second tent and the point's own 16 taps. Twice
+// before the point; one tent more (shadow_tent12 two levels finer: 12 x 12
+// taps, mostly 37 loads; shadow_tent one level finer where that is not
+// drawn: 8 x 8, 17) well inside a far caster's shadow or well out of it
+// (the wider of the two filters says all dark or all lit, as the point's
+// own does); in the edge itself, a second tent and the point's own 16 taps. Twice
 // under a giant (her own search); each view while the sun's new view
 // fades in. None where the
 // point's own level is as coarse as the search's (far away), on what faces
@@ -574,10 +638,26 @@ float shadow_soften(Shadows s, ByteAddressBuffer levels, ByteAddressBuffer table
                     shadow_request(s, level - 1, fine.slot);
                 }
                 if (fine.inside && fine.drawn) {
-                    lit = shadow_tent(fine, table, atlas);
-                    // (Casters grow `grow` of a finer texel; a tent puts 1 / k_shadow_tent of its
-                    // weight on a texel at its middle, against a third in the 3 x 3 filter.)
-                    g = grown * 3.0 / k_shadow_tent;
+                    // From two levels finer where drawn (shadow_tent12), with the same margin in metres.
+                    if (level >= 2) {
+                        ShadowAt finer = shadow_at(s, levels, table, view, level - 2, world, n, tangent, push, 12.0);
+                        finer.depth += 2.0 * finer.lv.texel_size * s.depth_scale;
+                        if (ask && finer.inside) {
+                            shadow_request(s, level - 2, finer.slot);
+                        }
+                        if (finer.inside && finer.drawn) {
+                            lit = shadow_tent12(finer, table, atlas, k_shadow_tent_fine);
+                            // (Casters grow `grow` of each level's texel: a third of the 3 x 3's weight on
+                            // a texel at its middle, 1 / radius of a tent's.)
+                            g = grown * 3.0 / k_shadow_tent_fine;
+                        }
+                    }
+                    if (lit < 0.0) {
+                        lit = shadow_tent(fine, table, atlas);
+                        // (Casters grow `grow` of a finer texel; a tent puts 1 / k_shadow_tent of its
+                        // weight on a texel at its middle, against a third in the 3 x 3 filter.)
+                        g = grown * 3.0 / k_shadow_tent;
+                    }
                 }
                 if (lit < 0.0) {
                     a = shadow_at(s, levels, table, view, level, world, n, tangent, push, 3.0);
