@@ -1571,7 +1571,8 @@ cut into tiles, one per world cell, kept in `Scene::terrain`:
   `far_canopy_shade`: 0.55, 15% more or less in patches over 48 m, for
   the crowns' sides, shade and gaps a flat top loses, so a far wood is
   not a light sheet beside the trees drawn nearer). A voxel only columns fill
-  is a cut voxel (`voxel::pack_cut_voxel`): a slab of it from the
+  is a cut voxel (`voxel::pack_cut_voxel`, a whole one too, so a far
+  wood's voxels are known as such): a slab of it from the
   columns' lowest bottom, as thick as they are on average by cover (so
   on a slope it lies on the low side's ground), down to the voxel's
   floor where its own ground is in it too (still met), in sixteenths of
@@ -1581,7 +1582,18 @@ cut into tiles, one per world cell, kept in `Scene::terrain`:
   octahedral byte 0, the second the slab; it faces up). Every march
   (`voxel_march.slang`: the far field, sun and bounce rays) hits a cut
   voxel only where the ray meets its slab, and cones take it as fog
-  that thick (`voxel_fill`). A level whose voxel is as wide as a tile
+  that thick (`voxel_fill`). At a wood's top the march carves its
+  slabs into crowns (`enter_woods`): rounded caps hashed one to each
+  8 m world square, the same at every level and frame, in a band 4 m
+  deep (a voxel's height at most) under the top, which lies in the
+  voxel's own slab, at its top with nothing over it, or in a cut
+  voxel's slab over it (so the voxel under a thin top slab is carved
+  too, and the band is as deep whichever way the top falls in the
+  voxels). So a wood on a far ridge stands against the sky as a row
+  of tree tops, not a flat-topped green box. Under the band the wood
+  is solid (no holes inside it); its normal stays up; the weather
+  cover map marches it flat (`march_voxels_carved`), as it needs the
+  slab's top. A level whose voxel is as wide as a tile
   (64 m and up) takes each tile as one block. So a 20 m wood is a 20 m
   slab in a 64 m voxel out to the horizon, not a 64 m green cube (as a
   voxel drawn whole stood once), nor gone past the voxels as tall as
