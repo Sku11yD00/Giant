@@ -291,6 +291,59 @@ float shadow_tent(ShadowAt a, ByteAddressBuffer table, ByteAddressBuffer atlas, 
     return weight > 0.0 ? lit / weight : -1.0;
 }
 
+// TEST ONLY: 12 x 12 taps (radius up to 6).
+float shadow_tent12(ShadowAt a, ByteAddressBuffer table, ByteAddressBuffer atlas, float radius = k_shadow_tent) {
+    const int2 base = int2(floor(a.uv - radius + 0.5));
+    float wx[12];
+    [unroll] for (int i = 0; i < 12; ++i) {
+        wx[i] = max(radius - abs(float(base.x + i) + 0.5 - a.uv.x), 0.0);
+    }
+    float lit = 0.0;
+    float weight = 0.0;
+    const int2 local = base - (base / int(k_shadow_texels)) * int(k_shadow_texels);
+    const bool one_page = all(base >= int2(0, 0)) && all(base + 12 <= int2(k_shadow_window, k_shadow_window)) &&
+                          all(local + 12 <= int2(k_shadow_texels, k_shadow_texels));
+    const uint entry = one_page ? table.Load(a.level_at + shadow_slot(a.lv, base) * 4) : k_shadow_no_page;
+    if (one_page && entry != k_shadow_no_page && (entry & k_shadow_drawn_bit) != 0u) {
+        // (A row's eight depths are side by side in the page: two loads.)
+        uint at = (entry & 0xFFFFu) * (k_shadow_texels * k_shadow_texels) + uint(local.y) * k_shadow_texels + uint(local.x);
+        [loop] for (int j = 0; j < 12; ++j) {
+            const uint4 d0 = atlas.Load4(at * 4);
+            const uint4 d1 = atlas.Load4(at * 4 + 16);
+            const uint4 d2 = atlas.Load4(at * 4 + 32);
+            const float row = wx[0] * (asfloat(d0.x) <= a.depth ? 1.0 : 0.0) + wx[1] * (asfloat(d0.y) <= a.depth ? 1.0 : 0.0) +
+                              wx[2] * (asfloat(d0.z) <= a.depth ? 1.0 : 0.0) + wx[3] * (asfloat(d0.w) <= a.depth ? 1.0 : 0.0) +
+                              wx[4] * (asfloat(d1.x) <= a.depth ? 1.0 : 0.0) + wx[5] * (asfloat(d1.y) <= a.depth ? 1.0 : 0.0) +
+                              wx[6] * (asfloat(d1.z) <= a.depth ? 1.0 : 0.0) + wx[7] * (asfloat(d1.w) <= a.depth ? 1.0 : 0.0) +
+                              wx[8] * (asfloat(d2.x) <= a.depth ? 1.0 : 0.0) + wx[9] * (asfloat(d2.y) <= a.depth ? 1.0 : 0.0) +
+                              wx[10] * (asfloat(d2.z) <= a.depth ? 1.0 : 0.0) + wx[11] * (asfloat(d2.w) <= a.depth ? 1.0 : 0.0);
+            const float wy = max(radius - abs(float(base.y + j) + 0.5 - a.uv.y), 0.0);
+            lit += wy * row;
+            weight += wy;
+            at += k_shadow_texels;
+        }
+        float across = 0.0;
+        [unroll] for (int i = 0; i < 12; ++i) {
+            across += wx[i];
+        }
+        weight *= across;
+    } else {
+        // (Across a page's edge or the window's: tap by tap, not unrolled, as it
+        // is inlined wherever the sun is looked up.)
+        [loop] for (int j = 0; j < 12; ++j) {
+            [loop] for (int i = 0; i < 12; ++i) {
+                float valid;
+                const float v = shadow_tap(table, atlas, a.level_at, a.lv, base + int2(i, j), a.depth, 0.0, valid);
+                const float w = max(radius - abs(float(base.x + i) + 0.5 - a.uv.x), 0.0) *
+                                max(radius - abs(float(base.y + j) + 0.5 - a.uv.y), 0.0) * valid;
+                lit += v * w;
+                weight += w;
+            }
+        }
+    }
+    return weight > 0.0 ? lit / weight : -1.0;
+}
+
 // Soft edges by distance (contact hardening): a shadow's edge is as wide as
 // the sun looks from the ground (half a degree) times how far what casts it
 // is, so a post's shadow is sharp at its foot and soft at its top's, and a
@@ -550,7 +603,7 @@ float shadow_soften(Shadows s, ByteAddressBuffer levels, ByteAddressBuffer table
             // (A level that is the point's own is `hard`; the lower one is
             // the wider one where the width falls on a level.)
             const bool skip = settled || (turn < 2 && level <= own.level) || (turn == 1 && lower == upper) ||
-                              (turn == 2 && hard >= 1.0);
+                              (turn == 2 && (hard >= 1.0 || (s.edge_mode & 4u) != 0u)); // TEST ONLY: bit 4, no sharp term
             if (skip) {
                 if (turn == 1 && lower == upper) {
                     soft = wider;
@@ -575,10 +628,24 @@ float shadow_soften(Shadows s, ByteAddressBuffer levels, ByteAddressBuffer table
                     shadow_request(s, level - 1, fine.slot);
                 }
                 if (fine.inside && fine.drawn) {
-                    lit = shadow_tent(fine, table, atlas);
+                    const bool wide6 = (s.edge_mode & 8u) != 0u; // TEST ONLY
+                    if (wide6) {
+                        // (Same edge width from texels half the size: one level finer, twice as wide.)
+                        ShadowAt finer = shadow_at(s, levels, table, view, level - 1 > 0 ? level - 2 : 0, world, n, tangent, push, 6.0);
+                        finer.depth += finer.lv.texel_size * s.depth_scale;
+                        if (ask && finer.inside) {
+                            shadow_request(s, finer.level, finer.slot);
+                        }
+                        if (level >= 2 && finer.inside && finer.drawn) {
+                            lit = shadow_tent12(finer, table, atlas, 2.0 * k_shadow_tent > 6.0 ? 6.0 : 2.0 * k_shadow_tent);
+                        }
+                    }
+                    if (lit < 0.0) {
+                        lit = shadow_tent(fine, table, atlas);
+                    }
                     // (Casters grow `grow` of a finer texel; a tent puts 1 / k_shadow_tent of its
                     // weight on a texel at its middle, against a third in the 3 x 3 filter.)
-                    g = grown * 3.0 / k_shadow_tent;
+                    g = (s.edge_mode & 16u) != 0u ? 0.0 : grown * 3.0 / k_shadow_tent;
                 }
                 if (lit < 0.0) {
                     a = shadow_at(s, levels, table, view, level, world, n, tangent, push, 3.0);
@@ -784,9 +851,9 @@ float sun_visibility_from(Shadows s, float3 world, float3 n, float3 l, float pix
     if (found) {
         lit = shadow_filter(s, table, atlas, own.level, own.level_at, own.lv, own.uv, own.slot, own.depth, !previous);
         // TEST ONLY: on the edge (neither all lit nor all dark), a wider tent on the own level.
-        if (s.edge_mode != 0u && lit > 0.0 && lit < 1.0) {
+        if ((s.edge_mode & 3u) != 0u && lit > 0.0 && lit < 1.0) {
             ShadowAt t = own;
-            const float radius = s.edge_mode == 1u ? 3.0 : 4.0;
+            const float radius = (s.edge_mode & 3u) == 1u ? 3.0 : 4.0;
             t.depth += own.lv.texel_size * (radius - 1.5) * tangent * s.depth_scale; // (the wider reach's slope)
             const float tent = shadow_tent(t, table, atlas, radius);
             if (tent >= 0.0) {
