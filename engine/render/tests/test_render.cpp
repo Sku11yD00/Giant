@@ -1827,8 +1827,14 @@ GIANT_TEST("render: d3d12 shadows move with the sun between the sun's steps, eac
         for (int turn = 0; turn < 2; ++turn) {
             const double degrees = turn == 0 ? -0.24 : 0.24;
             sun_at(degrees);
+            const u32 pages_before = renderer->last_stats().shadow_pages;
             const auto leant = draw(10);
-            GIANT_CHECK(drawn == 0); // (under a step: no page is drawn again)
+            // (Under a step no page is drawn again. Lookups leant after the sun can
+            // reach a page first asked for now, drawn once, as the light's grid is
+            // turned against the town's axes: every page drawn is a new one.)
+            const u32 first_drawn = renderer->last_stats().shadow_pages - pages_before;
+            std::printf("sun between steps: %.2f degrees: %u pages drawn, %u of them new\n", degrees, drawn, first_drawn);
+            GIANT_CHECK(drawn == first_drawn);
             if (leant.size() != still.size()) {
                 continue;
             }
