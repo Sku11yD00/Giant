@@ -117,8 +117,8 @@ float crown_height(float2 xz, float size) {
             const float2 c = cell + toward + float2(float(i), float(j));
             const int2 ci = int2(c);
             const uint k = hash(uint(ci.x) * 73856093u ^ uint(ci.y) * 19349663u);
-            const float2 centre = c + 0.5 + (float2(float(k & 255u), float((k >> 8) & 255u)) / 255.0 - 0.5) * 0.5;
-            const float r = 0.55 + 0.2 * float((k >> 16) & 255u) / 255.0;
+            const float2 centre = c + 0.5 + (float2(float(k & 255u), float((k >> 8) & 255u)) / 255.0 - 0.5) * 0.25; // (an eighth of a square off at most: so no crown reaches past the squares looked at)
+            const float r = 0.65 + 0.2 * float((k >> 16) & 255u) / 255.0; // (rows overlap at the foot: no lane between them)
             const float2 d = (q - centre) / r;
             h = max(h, sqrt(max(0.0, 1.0 - dot(d, d))));
         }

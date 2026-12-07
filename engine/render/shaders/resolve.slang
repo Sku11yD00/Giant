@@ -730,6 +730,7 @@ void ambient_occlusion(Extras e, Frame f, uint2 pixel, float3 world, float3 surf
 
 // Voxels have a colour and a normal only; the rest is a rough dielectric.
 static const float k_far_roughness = 0.8;
+static const float k_among_trees = 0.5; // the sky's light left among trees (a far wood met from inside)
 // The lighting view's surfaces: plain white-grey, the light alone.
 static const float3 k_lighting_albedo = float3(0.75, 0.75, 0.75);
 static const uint k_view_lighting = 5;
@@ -1145,9 +1146,14 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
                 if (sky_on) {
                     sun *= cloud_shadow(sky, world);
                 }
+                // A ray that begins in a far wood (where the trees drawn end, between them) meets it
+                // at once, inside: lit as under trees, not by the light word of the voxel it is in
+                // (light on the wood's top voxels, none in those under them: a checker of cubes
+                // where the trees drawn end), the sun as the trees drawn shade it.
+                const bool among_trees = t <= extras.far_start * 1.0001 + 1e-3;
                 // The voxel's own light word.
                 float4 bounce = float4(0.0, 0.0, 0.0, 0.0);
-                if (extras.gi_on != 0) {
+                if (extras.gi_on != 0 && !among_trees) {
                     const uint lw = write_buffer(extras.gi_light).Load(hit_at * 4);
                     // (With the lamps' light on it: no lamp lights the far field itself.)
                     bounce = light_lit(lw) ? float4(unpack_light(lw) + voxel_lamp(w, hit_at), 1.0) : bounce;
@@ -1163,7 +1169,8 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
                 float3 spec_light;
                 float3 far_diffuse;
                 float3 color = shade(extras, f, world, far_n, albedo, far_rough, far_metal, float3(0.0, 0.0, 0.0), 0.0,
-                                     sun, bounce, float4(0.0, 0.0, 0.0, 0.0), 0.0, 1.0, float3(0.0, 0.0, 0.0),
+                                     sun, bounce, float4(0.0, 0.0, 0.0, 0.0), 0.0, among_trees ? k_among_trees : 1.0,
+                                     float3(0.0, 0.0, 0.0),
                                      float3(0.0, 0.0, 0.0), one_lobe(), spec_weight, spec_light, far_diffuse);
                 float far_through = 1.0;
                 if (sky_on) {
