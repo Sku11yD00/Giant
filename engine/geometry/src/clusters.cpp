@@ -10,6 +10,8 @@
 #include <cmath>
 #include <cstring>
 #include <limits>
+#include <span>
+#include <vector>
 
 namespace giant::geometry {
 
@@ -432,6 +434,299 @@ void select_clusters(const ClusterMesh& mesh, const LodView& view, std::vector<u
             out.push_back(index);
         }
     }
+}
+
+namespace {
+
+// How large (radius, in pixels) a merged piece may be drawn: twice this.
+constexpr float k_piece_error_per_radius = 0.4f;
+// The share of a pair's area the merged piece takes: spread out, fewer, larger pieces overlap
+// less than the many they stand for, so the whole of both would cover more of the screen.
+constexpr float k_piece_area_kept = 0.95f;
+
+// A piece (a leaf): its triangles' indices into the vertices, and where it is.
+struct Piece {
+    std::vector<u32> indices;
+    Vec3 center{};
+    float area = 0.0f;
+    float radius = 0.0f; // its vertices' furthest from `center`
+    float error = 0.0f;  // how far it may lie from the original leaves it stands for
+};
+
+float piece_area(const std::vector<Vertex>& vertices, const std::vector<u32>& indices) {
+    float sum = 0.0f;
+    for (usize i = 0; i + 2 < indices.size(); i += 3) {
+        const Vec3& a = vertices[indices[i]].position;
+        sum += 0.5f * length(cross(vertices[indices[i + 1]].position - a, vertices[indices[i + 2]].position - a));
+    }
+    return sum;
+}
+
+// Its middle (the mean of its corners) and radius round that.
+void measure(const std::vector<Vertex>& vertices, Piece& piece) {
+    Vec3 sum{};
+    for (const u32 i : piece.indices) sum = sum + vertices[i].position;
+    piece.center = sum / static_cast<float>(piece.indices.size());
+    piece.radius = 0.0f;
+    for (const u32 i : piece.indices) piece.radius = std::max(piece.radius, length(vertices[i].position - piece.center));
+    piece.area = piece_area(vertices, piece.indices);
+}
+
+// Orders `items` (indices into `at`) so that runs of `run` lie close together: halved along the
+// longest side of their box again and again, at a multiple of `run`.
+void spatial_order(std::vector<u32>& items, const std::vector<Vec3>& at, usize run) {
+    struct Span {
+        usize begin, end;
+    };
+    std::vector<Span> stack{{0, items.size()}};
+    while (!stack.empty()) {
+        const Span s = stack.back();
+        stack.pop_back();
+        if (s.end - s.begin <= run) continue;
+        Vec3 lo = at[items[s.begin]], hi = lo;
+        for (usize i = s.begin; i < s.end; ++i) {
+            const Vec3& p = at[items[i]];
+            lo = {std::min(lo.x, p.x), std::min(lo.y, p.y), std::min(lo.z, p.z)};
+            hi = {std::max(hi.x, p.x), std::max(hi.y, p.y), std::max(hi.z, p.z)};
+        }
+        const Vec3 size = hi - lo;
+        const int axis = size.x >= size.y && size.x >= size.z ? 0 : (size.y >= size.z ? 1 : 2);
+        const auto key = [&](u32 i) { return axis == 0 ? at[i].x : axis == 1 ? at[i].y : at[i].z; };
+        // The split at a multiple of `run` nearest the middle, so every run but the last is whole.
+        const usize half = (s.end - s.begin) / 2;
+        const usize mid = s.begin + std::max(run, (half + run / 2) / run * run);
+        std::nth_element(items.begin() + static_cast<std::ptrdiff_t>(s.begin), items.begin() + static_cast<std::ptrdiff_t>(mid),
+                         items.begin() + static_cast<std::ptrdiff_t>(s.end), [&](u32 a, u32 b) {
+                             const float ka = key(a), kb = key(b);
+                             return ka < kb || (ka == kb && a < b);
+                         });
+        stack.push_back({s.begin, mid});
+        stack.push_back({mid, s.end});
+    }
+}
+
+// A sphere round both.
+Sphere merge(const Sphere& a, const Sphere& b) {
+    const Vec3 d = b.center - a.center;
+    const float dist = length(d);
+    if (dist + b.radius <= a.radius) return a;
+    if (dist + a.radius <= b.radius) return b;
+    const float radius = 0.5f * (dist + a.radius + b.radius);
+    const Vec3 center = dist > 0.0f ? a.center + d * ((radius - a.radius) / dist) : a.center;
+    return {center, radius};
+}
+
+Sphere sphere_of(const std::vector<Vertex>& vertices, std::span<const u32> indices) {
+    Vec3 lo = vertices[indices[0]].position, hi = lo;
+    for (const u32 i : indices) {
+        const Vec3& p = vertices[i].position;
+        lo = {std::min(lo.x, p.x), std::min(lo.y, p.y), std::min(lo.z, p.z)};
+        hi = {std::max(hi.x, p.x), std::max(hi.y, p.y), std::max(hi.z, p.z)};
+    }
+    const Vec3 c = (lo + hi) * 0.5f;
+    float r = 0.0f;
+    for (const u32 i : indices) r = std::max(r, length(vertices[i].position - c));
+    return {c, r};
+}
+
+} // namespace
+
+ClusterMesh build_piece_clusters(const TriangleMesh& source, u32 piece_triangles) {
+    ClusterMesh out;
+    if (piece_triangles == 0 || piece_triangles > k_cluster_max_triangles || source.indices.size() < 3 * piece_triangles) {
+        return out;
+    }
+    const usize per_piece = 3 * static_cast<usize>(piece_triangles);
+    const usize piece_count = source.indices.size() / per_piece;
+    for (usize i = 0; i < piece_count * per_piece; ++i) {
+        GIANT_ASSERT(source.indices[i] < source.vertices.size(), "triangle index out of range");
+    }
+    out.vertices = source.vertices;
+    out.source_triangles = static_cast<u32>(piece_count * piece_triangles);
+    std::vector<Piece> pieces(piece_count);
+    usize most_corners = 1;
+    for (usize p = 0; p < piece_count; ++p) {
+        pieces[p].indices.assign(source.indices.begin() + static_cast<std::ptrdiff_t>(p * per_piece),
+                                 source.indices.begin() + static_cast<std::ptrdiff_t>((p + 1) * per_piece));
+        measure(out.vertices, pieces[p]);
+        std::vector<u32> distinct = pieces[p].indices;
+        std::sort(distinct.begin(), distinct.end());
+        most_corners = std::max<usize>(most_corners, static_cast<usize>(std::unique(distinct.begin(), distinct.end()) - distinct.begin()));
+    }
+    // Pieces a cluster (within its triangle and vertex limits) and clusters a group.
+    const usize per_cluster = std::max<usize>(1, std::min<usize>(k_cluster_max_triangles / piece_triangles,
+                                                                 k_cluster_max_vertices / most_corners));
+    const usize per_group = 8;
+
+    // The current level: its pieces, each with the group it was made in (-1: the original's).
+    std::vector<i32> made_in(piece_count, -1);
+    std::vector<clodGroup> clod_groups;
+    u32 depth = 0;
+    for (;;) {
+        // Clusters of nearby pieces.
+        std::vector<Vec3> centers(pieces.size());
+        for (usize p = 0; p < pieces.size(); ++p) centers[p] = pieces[p].center;
+        std::vector<u32> order(pieces.size());
+        for (usize p = 0; p < order.size(); ++p) order[p] = static_cast<u32>(p);
+        spatial_order(order, centers, per_cluster * per_group); // groups of nearby clusters...
+        // ...each group's pieces in nearby clusters too.
+        struct Made {
+            std::vector<u32> pieces; // into `pieces`
+            Sphere bounds;
+            i32 refined = -1;
+        };
+        std::vector<std::vector<Made>> groups; // this level's groups and their clusters
+        for (usize g = 0; g < order.size(); g += per_cluster * per_group) {
+            std::vector<u32> members(order.begin() + static_cast<std::ptrdiff_t>(g),
+                                     order.begin() + static_cast<std::ptrdiff_t>(std::min(order.size(), g + per_cluster * per_group)));
+            // Clusters hold pieces made in one group only (Cluster::refined is one group).
+            std::stable_sort(members.begin(), members.end(), [&](u32 a, u32 b) { return made_in[a] < made_in[b]; });
+            std::vector<Made> clusters;
+            usize begin = 0;
+            while (begin < members.size()) {
+                usize end = begin;
+                while (end < members.size() && made_in[members[end]] == made_in[members[begin]]) ++end;
+                std::vector<u32> run(members.begin() + static_cast<std::ptrdiff_t>(begin), members.begin() + static_cast<std::ptrdiff_t>(end));
+                spatial_order(run, centers, per_cluster);
+                for (usize c = 0; c < run.size(); c += per_cluster) {
+                    Made m;
+                    m.pieces.assign(run.begin() + static_cast<std::ptrdiff_t>(c), run.begin() + static_cast<std::ptrdiff_t>(std::min(run.size(), c + per_cluster)));
+                    m.refined = made_in[members[begin]];
+                    clusters.push_back(std::move(m));
+                }
+                begin = end;
+            }
+            groups.push_back(std::move(clusters));
+        }
+        const bool last = groups.size() <= 1;
+        std::vector<Piece> next;
+        std::vector<i32> next_made_in;
+        for (std::vector<Made>& clusters : groups) {
+            const u32 group_index = static_cast<u32>(out.groups.size());
+            ClusterGroup group;
+            group.depth = depth;
+            group.first_cluster = static_cast<u32>(out.clusters.size());
+            group.cluster_count = static_cast<u32>(clusters.size());
+            Sphere bounds{};
+            bool first = true;
+            float error = 0.0f;
+            std::vector<u32> members;
+            for (const Made& m : clusters) {
+                Cluster cluster;
+                cluster.first_index = static_cast<u32>(out.indices.size());
+                for (const u32 p : m.pieces) {
+                    out.indices.insert(out.indices.end(), pieces[p].indices.begin(), pieces[p].indices.end());
+                    members.push_back(p);
+                }
+                cluster.triangle_count = static_cast<u32>(m.pieces.size()) * piece_triangles;
+                std::vector<u32> distinct(out.indices.begin() + cluster.first_index, out.indices.end());
+                std::sort(distinct.begin(), distinct.end());
+                cluster.vertex_count = static_cast<u32>(std::unique(distinct.begin(), distinct.end()) - distinct.begin());
+                cluster.group = group_index;
+                cluster.refined = m.refined;
+                cluster.bounds = sphere_of(out.vertices, std::span<const u32>(out.indices).subspan(cluster.first_index));
+                bounds = first ? cluster.bounds : merge(bounds, cluster.bounds);
+                first = false;
+                if (m.refined >= 0) {
+                    const LodBounds& r = out.groups[static_cast<usize>(m.refined)].simplified;
+                    bounds = merge(bounds, Sphere{r.center, r.radius});
+                    error = std::max(error, r.error);
+                }
+                out.clusters.push_back(cluster);
+            }
+            if (last) {
+                group.simplified = {bounds.center, bounds.radius, k_terminal_error};
+            } else {
+                // Its replacement: its pieces merged two by two (nearest together), each pair
+                // into one at their middle (by area), shaped as the larger, as large as both.
+                // Pairs: each piece left (in spatial order) with the nearest piece left after it.
+                std::vector<u32> pairs = members;
+                spatial_order(pairs, centers, 2);
+                for (usize i = 0; i + 1 < pairs.size(); i += 2) {
+                    usize best = i + 1;
+                    float nearest = length_squared(centers[pairs[i + 1]] - centers[pairs[i]]);
+                    for (usize j = i + 2; j < pairs.size(); ++j) {
+                        const float d = length_squared(centers[pairs[j]] - centers[pairs[i]]);
+                        if (d < nearest) {
+                            nearest = d;
+                            best = j;
+                        }
+                    }
+                    std::swap(pairs[i + 1], pairs[best]);
+                }
+                // A pair much further apart than most (the stragglers greedy pairing leaves at the
+                // end) is not merged: both pieces are kept for a coarser level, where they find
+                // nearer partners, so one far pair does not hold the whole group back.
+                std::vector<float> apart;
+                for (usize i = 0; i + 1 < pairs.size(); i += 2) apart.push_back(length(centers[pairs[i + 1]] - centers[pairs[i]]));
+                std::vector<float> sorted = apart;
+                std::nth_element(sorted.begin(), sorted.begin() + static_cast<std::ptrdiff_t>(sorted.size() / 2), sorted.end());
+                const float too_far = sorted.empty() ? 0.0f : 3.0f * sorted[sorted.size() / 2];
+                for (usize i = 0; i < pairs.size(); i += 2) {
+                    if (i + 1 >= pairs.size() || apart[i / 2] > too_far) {
+                        for (usize k = i; k < std::min(i + 2, pairs.size()); ++k) {
+                            Piece kept = pieces[pairs[k]];
+                            error = std::max(error, kept.error);
+                            next.push_back(std::move(kept));
+                            next_made_in.push_back(static_cast<i32>(group_index));
+                        }
+                        continue;
+                    }
+                    const Piece& a = pieces[pairs[i]];
+                    const Piece& b = pieces[pairs[i + 1]];
+                    const Piece& big = a.area >= b.area ? a : b;
+                    const float total = a.area + b.area;
+                    const Vec3 center = total > 0.0f ? (a.center * a.area + b.center * b.area) / total : (a.center + b.center) * 0.5f;
+                    const float scale = big.area > 0.0f ? std::sqrt(k_piece_area_kept * total / big.area) : 1.0f;
+                    Piece merged;
+                    merged.indices.reserve(big.indices.size());
+                    std::vector<std::pair<u32, u32>> copied; // big's vertex -> the new one
+                    for (const u32 v : big.indices) {
+                        auto it = std::find_if(copied.begin(), copied.end(), [v](const auto& c) { return c.first == v; });
+                        if (it == copied.end()) {
+                            Vertex vertex = out.vertices[v];
+                            vertex.position = center + (vertex.position - big.center) * scale;
+                            copied.push_back({v, static_cast<u32>(out.vertices.size())});
+                            out.vertices.push_back(vertex);
+                            it = copied.end() - 1;
+                        }
+                        merged.indices.push_back(it->second);
+                    }
+                    measure(out.vertices, merged);
+                    // A crown of leaves looks the same with fewer, larger ones as long as each is a
+                    // pixel or two (the cover is kept): the error grows with the piece's size, and
+                    // with how far the originals' middles moved.
+                    const float moved = std::max(length(a.center - center), length(b.center - center));
+                    merged.error = std::max({a.error, b.error, k_piece_error_per_radius * merged.radius, 0.5f * moved});
+                    error = std::max(error, merged.error);
+                    next.push_back(std::move(merged));
+                    next_made_in.push_back(static_cast<i32>(group_index));
+                }
+                group.simplified = {bounds.center, bounds.radius, error};
+            }
+            out.groups.push_back(group);
+            clodGroup cg{};
+            cg.depth = static_cast<int>(depth);
+            cg.simplified.center[0] = group.simplified.center.x;
+            cg.simplified.center[1] = group.simplified.center.y;
+            cg.simplified.center[2] = group.simplified.center.z;
+            cg.simplified.radius = group.simplified.radius;
+            cg.simplified.error = group.simplified.error;
+            clod_groups.push_back(cg);
+        }
+        if (last) break;
+        pieces = std::move(next);
+        made_in = std::move(next_made_in);
+        ++depth;
+    }
+    out.levels = depth + 1;
+    const usize node_width = 8;
+    std::vector<clodNode> nodes(clodBuildHierarchyBound(clod_groups.size(), node_width, out.levels));
+    nodes.resize(clodBuildHierarchy(nodes.data(), clod_groups.data(), clod_groups.size(), node_width, out.levels));
+    for (const clodNode& n : nodes) out.nodes.push_back({to_bounds(n.bounds), n.group, n.child_offset, n.child_count});
+    const meshopt_Bounds all = meshopt_computeSphereBounds(&out.vertices[0].position.x, out.vertices.size(), sizeof(Vertex), nullptr, 0);
+    out.bounds = {{all.center[0], all.center[1], all.center[2]}, all.radius};
+    return out;
 }
 
 GroupLinks link_groups(const ClusterMesh& mesh) {
