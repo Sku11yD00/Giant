@@ -37,9 +37,9 @@ with your own keys, V to see yourself from behind; press 4, steer her into
 the houses (their walls come down) and the forest (the trees snap), and
 look at the prints her feet leave (from size 20); press 5 and look how far
 her shadow and the light she blocks reach; T at each size. The clock
-runs at the real day's pace from 5 PM (the sun moves as slowly as it
-does outside); `--clock 20` runs it twenty times as fast (an hour every
-three minutes: dusk after about ten minutes, and the lanterns show).
+runs six times as fast as a real day from 5 PM (a whole day in four
+hours: dusk after about half an hour, and the lanterns show); `--clock 1`
+is the real day's pace, `--clock 20` an hour every three minutes.
 
 Below those sizes a key that cannot act yet says why in the line under
 her size.
@@ -230,7 +230,7 @@ def parse(argv):
     """(editor, character, figure, clock, check, editor options) from the command line."""
     if len(argv) < 2 or argv[1].startswith("--"):
         raise SystemExit(__doc__)
-    out = {"editor": argv[1], "character": None, "figure": None, "check": False, "clock": 1.0, "options": []}
+    out = {"editor": argv[1], "character": None, "figure": None, "check": False, "clock": 6.0, "options": []}
     rest = argv[2:]
     while rest:
         arg = rest.pop(0)
@@ -247,7 +247,7 @@ def parse(argv):
             except ValueError:
                 out["clock"] = -1.0
             if not 0.0 <= out["clock"] <= 86400.0:
-                raise SystemExit("--clock wants game seconds a real second, 0 to 86400 (1: the real day's pace)")
+                raise SystemExit("--clock wants game seconds a real second, 0 to 86400 (6: a day in four hours)")
         elif arg == "--check":
             out["check"] = True
         else:
@@ -263,7 +263,7 @@ def rest_clip(names):
     return names[0] if names else None
 
 
-def build_town(tool, clock=1.0):
+def build_town(tool, clock=6.0):
     """The ground, the town and the pond. Returns the town's ground height."""
     tool("new_scene")
     tool("create_terrain", {"from": [-HALF, -HALF], "to": [HALF - 1, HALF - 1], "samples": SAMPLES,
@@ -342,7 +342,7 @@ def build_town(tool, clock=1.0):
             "spacing": 11, "density": 0.6, "clump_size": 70, "clumping": 0.5, "slope_max": 35, "seed": 7 + i,
             "area": {"from": [x0, z0], "to": [x1, z1]}})
     assert reach > FOREST_FROM
-    # The clock runs in play from late afternoon, `clock` game seconds a real second (1: the real day's pace).
+    # The clock runs in play from late afternoon, `clock` game seconds a real second (6: a day in four hours).
     tool("set_time", {"on": True, "hours": 17.0, "day": 172, "latitude": 45, "speed": clock})
     tool("set_weather", {"preset": "fair"})
     return town_h
