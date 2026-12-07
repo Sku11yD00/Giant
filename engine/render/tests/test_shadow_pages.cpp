@@ -68,6 +68,29 @@ GIANT_TEST("shadow pages: the light view is turned so walls and posts never run 
     }
 }
 
+GIANT_TEST("shadow pages: through a day the turned view keeps its turn, swinging only now and then") {
+    const DVec3 axes[] = {{1.0, 0.0, 0.0}, {0.0, 1.0, 0.0}, {0.0, 0.0, 1.0}};
+    int swings = 0, steps = 0;
+    for (const double tilt : {0.0, 0.3, 0.7}) { // the sun's path leaning off the town's grid
+        ShadowPages::Basis was{};
+        bool have = false;
+        for (double a = 0.05; a < 3.09; a += 0.25 / 57.29577951308232, ++steps) { // quarter-degree sun steps
+            const Vec3 sun{float(std::cos(a) * std::cos(tilt)), float(std::sin(a)), float(std::cos(a) * std::sin(tilt))};
+            const ShadowPages::Basis b = ShadowPages::basis_for(sun, have ? &was : nullptr);
+            for (const DVec3& axis : axes) {
+                const double ax = dot(axis, b.x), ay = dot(axis, b.y);
+                if (ax * ax + ay * ay < 0.05) continue;
+                const double deg = std::atan2(std::fabs(ay), std::fabs(ax)) * 57.29577951308232;
+                GIANT_CHECK(std::min(deg, 90.0 - deg) > 9.5);
+            }
+            if (have && dot(b.x, was.x) < std::cos(2.0 / 57.29577951308232)) ++swings;
+            was = b;
+            have = true;
+        }
+    }
+    GIANT_CHECK(swings * 50 < steps); // a big turn on fewer than 1 step in 50
+}
+
 GIANT_TEST("shadow pages: sizes double per level and the pool is a square atlas") {
     ShadowPages s;
     GIANT_CHECK(s.levels() == 12);

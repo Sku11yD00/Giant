@@ -58,7 +58,7 @@ double ShadowPages::page_size(u32 level) const {
     return double(m_desc.extent) * std::ldexp(1.0, i32(level)) / double(k_pages_per_axis);
 }
 
-ShadowPages::Basis ShadowPages::basis_for(const Vec3& sun_direction) {
+ShadowPages::Basis ShadowPages::basis_for(const Vec3& sun_direction, const Basis* previous) {
     DVec3 z = -normalize_or_zero(to_d(sun_direction));
     if (length_squared(z) < 0.5) {
         z = {0.0, -1.0, 0.0}; // no sun direction: straight down
@@ -74,7 +74,10 @@ ShadowPages::Basis ShadowPages::basis_for(const Vec3& sun_direction) {
     // shows; at 45 degrees the steps are one texel and filter away. With no
     // turn, posts and edges toward the sun lie exactly on texel y. The turn
     // that keeps all three furthest from either axis is taken (on ties the
-    // one nearest 45 degrees), worked out once a sun view.
+    // one nearest 45 degrees), worked out once a sun view. A previous view's
+    // turn is kept while every axis stays k_keep off the rows: the sun moves
+    // a quarter degree a step, and a grid that swung tens of degrees between
+    // two close suns would swap every edge's steps at once.
     const DVec3 world_axes[3] = {{1.0, 0.0, 0.0}, {0.0, 1.0, 0.0}, {0.0, 0.0, 1.0}};
     double seen[3] = {};       // each axis's angle in the unturned view, radians
     bool counts[3] = {};       // axes nearly along the light leave no long edge
@@ -95,6 +98,16 @@ ShadowPages::Basis ShadowPages::basis_for(const Vec3& sun_direction) {
         }
         return worst;
     };
+    if (previous != nullptr) {
+        constexpr double k_keep = 0.17453292519943295; // 10 degrees
+        const double px = dot(previous->x, x0), py = dot(previous->x, y0);
+        const double kept = std::atan2(py, px);
+        if (px * px + py * py > 0.25 && off_axis(kept) >= k_keep) { // (not after a jump of the sun)
+            const double c = std::cos(kept), s = std::sin(kept);
+            const DVec3 x = x0 * c + y0 * s;
+            return {x, cross(z, x), z};
+        }
+    }
     constexpr int k_rolls = 180; // half-degree steps over a quarter turn
     double best_roll = k_quarter * 0.5;
     double best = off_axis(best_roll);
@@ -159,7 +172,7 @@ void ShadowPages::begin_frame(const DVec3& camera, const Vec3& sun_direction) {
             retired = true;
         }
         m_sun = sun_direction;
-        m_basis = basis_for(sun_direction);
+        m_basis = basis_for(sun_direction, m_placed ? &m_basis : nullptr);
         m_anchor_placed = false;
     }
     DVec3 light = to_light(camera);
