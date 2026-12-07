@@ -58,14 +58,70 @@ double ShadowPages::page_size(u32 level) const {
     return double(m_desc.extent) * std::ldexp(1.0, i32(level)) / double(k_pages_per_axis);
 }
 
-ShadowPages::Basis ShadowPages::basis_for(const Vec3& sun_direction) {
+ShadowPages::Basis ShadowPages::basis_for(const Vec3& sun_direction, const Basis* previous) {
     DVec3 z = -normalize_or_zero(to_d(sun_direction));
     if (length_squared(z) < 0.5) {
         z = {0.0, -1.0, 0.0}; // no sun direction: straight down
     }
     // Any axis across will do; world up unless the sun is (nearly) overhead.
     const DVec3 up = std::fabs(z.y) < 0.99 ? DVec3{0.0, 1.0, 0.0} : DVec3{1.0, 0.0, 0.0};
-    const DVec3 x = normalize_or_zero(cross(up, z));
+    const DVec3 x0 = normalize_or_zero(cross(up, z));
+    const DVec3 y0 = cross(z, x0);
+    // Turned about the light so no straight edge of the world's own grid
+    // (walls, posts, boxes: world x, y and z) runs along the texel rows.
+    // An edge a few degrees off a texel axis is stored as a staircase with
+    // steps 1/tan(angle) texels long, longer than any soft filter, so it
+    // shows; at 45 degrees the steps are one texel and filter away. With no
+    // turn, posts and edges toward the sun lie exactly on texel y. The turn
+    // that keeps all three furthest from either axis is taken (on ties the
+    // one nearest 45 degrees), worked out once a sun view. A previous view's
+    // turn is kept while every axis stays k_keep off the rows: the sun moves
+    // a quarter degree a step, and a grid that swung tens of degrees between
+    // two close suns would swap every edge's steps at once.
+    const DVec3 world_axes[3] = {{1.0, 0.0, 0.0}, {0.0, 1.0, 0.0}, {0.0, 0.0, 1.0}};
+    double seen[3] = {};       // each axis's angle in the unturned view, radians
+    bool counts[3] = {};       // axes nearly along the light leave no long edge
+    for (int i = 0; i < 3; ++i) {
+        const double ax = dot(world_axes[i], x0);
+        const double ay = dot(world_axes[i], y0);
+        counts[i] = ax * ax + ay * ay > 0.04; // more than ~11.5 degrees off the light
+        seen[i] = std::atan2(ay, ax);
+    }
+    constexpr double k_quarter = 1.5707963267948966;
+    const auto off_axis = [&](double roll) {
+        double worst = k_quarter * 0.5; // 45 degrees: as far as it gets
+        for (int i = 0; i < 3; ++i) {
+            if (!counts[i]) continue;
+            double a = std::fmod(seen[i] - roll, k_quarter);
+            if (a < 0.0) a += k_quarter;
+            worst = std::min(worst, std::min(a, k_quarter - a));
+        }
+        return worst;
+    };
+    if (previous != nullptr) {
+        constexpr double k_keep = 0.17453292519943295; // 10 degrees
+        const double px = dot(previous->x, x0), py = dot(previous->x, y0);
+        const double kept = std::atan2(py, px);
+        if (px * px + py * py > 0.25 && off_axis(kept) >= k_keep) { // (not after a jump of the sun)
+            const double c = std::cos(kept), s = std::sin(kept);
+            const DVec3 x = x0 * c + y0 * s;
+            return {x, cross(z, x), z};
+        }
+    }
+    constexpr int k_rolls = 180; // half-degree steps over a quarter turn
+    double best_roll = k_quarter * 0.5;
+    double best = off_axis(best_roll);
+    for (int r = 0; r < k_rolls; ++r) {
+        const double roll = k_quarter * double(r) / double(k_rolls);
+        const double score = off_axis(roll);
+        if (score > best + 1e-3 ||
+            (score > best - 1e-3 && std::fabs(roll - k_quarter * 0.5) < std::fabs(best_roll - k_quarter * 0.5))) {
+            best = score;
+            best_roll = roll;
+        }
+    }
+    const double c = std::cos(best_roll), s = std::sin(best_roll);
+    const DVec3 x = x0 * c + y0 * s;
     const DVec3 y = cross(z, x);
     return {x, y, z};
 }
@@ -116,7 +172,7 @@ void ShadowPages::begin_frame(const DVec3& camera, const Vec3& sun_direction) {
             retired = true;
         }
         m_sun = sun_direction;
-        m_basis = basis_for(sun_direction);
+        m_basis = basis_for(sun_direction, m_placed ? &m_basis : nullptr);
         m_anchor_placed = false;
     }
     DVec3 light = to_light(camera);
