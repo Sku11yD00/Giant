@@ -516,7 +516,15 @@ bool Renderer::init() {
     shadow_desc.pool_pages = m_desc.shadow_pages;
     shadow_desc.cover = m_desc.shadow_cover;
     // TEST ONLY: GIANT_SHADOW_EXTENT=8 makes level 0 8 m wide (3.9 mm texels), one level more.
-    if (const char* e = std::getenv("GIANT_SHADOW_EXTENT"); e != nullptr && std::atof(e) >= 2.0 && std::atof(e) <= 16.0) {
+#ifdef _MSC_VER
+#pragma warning(push)
+#pragma warning(disable : 4996)
+#endif
+    const char* e = std::getenv("GIANT_SHADOW_EXTENT");
+#ifdef _MSC_VER
+#pragma warning(pop)
+#endif
+    if (e != nullptr && std::atof(e) >= 2.0 && std::atof(e) <= 16.0) {
         shadow_desc.extent = float(std::atof(e));
         shadow_desc.levels = 12u + u32(std::lround(std::log2(16.0 / double(shadow_desc.extent))));
     }
