@@ -137,6 +137,8 @@ public:
     // from one sun step to the next.)
     static Basis basis_for(const Vec3& sun_direction, const Basis* previous = nullptr);
     const Basis& basis() const { return m_basis; }
+    bool diag_fresh_roll = false; // TEST ONLY: each sun view takes the best turn, not the kept one
+    double diag_off_axis_degrees = 0.0; // TEST ONLY: the current view's world axes' least angle off the texel rows
     DVec3 to_light(const DVec3& world) const;
     // Depths are 0.5 - (light z - anchor) / depth range (larger: nearer
     // the sun), the anchor a fixed light z near the camera. For a point

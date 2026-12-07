@@ -3210,7 +3210,16 @@ void Renderer::plan_shadows(const FrameInput& frame, bool on) {
         }
         return;
     }
+    m_shadows->diag_fresh_roll = (frame.settings.diag_shadow_edge & 64u) != 0u; // TEST ONLY
     m_shadows->begin_frame(frame.view.position, frame.lighting.sun_direction);
+    {
+        static double logged = -1.0; // TEST ONLY: the view's turn, logged as it changes
+        if (m_shadows->diag_off_axis_degrees != logged) {
+            logged = m_shadows->diag_off_axis_degrees;
+            log_info("render", "shadows: TEST view axes " + std::to_string(logged) + " degrees off the texel rows" +
+                                   (m_shadows->diag_fresh_roll ? " (fresh)" : " (kept)"));
+        }
+    }
     if (!m_shadows_were_on) {
         // Casters may have changed while shadows were off.
         m_shadows->invalidate_all();
@@ -5470,7 +5479,7 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
             axis(extras.shadow_prev_y, p.y, 0.0);
             axis(extras.shadow_prev_z, p.z, m_shadows->previous_depth_offset(frame.view.position));
         }
-        extras.shadow_prev_y[3] = grow_of(frame.settings) + 1000.0f * float(std::min(frame.settings.diag_shadow_edge, 31u)); // TEST ONLY: 1000 * edge mode
+        extras.shadow_prev_y[3] = grow_of(frame.settings) + 1000.0f * float(std::min(frame.settings.diag_shadow_edge & 63u, 63u)); // TEST ONLY: 1000 * edge mode
         // A giant's shadow falls from hundreds of metres, where the sun's width makes its edge
         // metres wide: as wide as the edge her whole height casts, for what lies under her ball
         // across the light.

@@ -172,7 +172,18 @@ void ShadowPages::begin_frame(const DVec3& camera, const Vec3& sun_direction) {
             retired = true;
         }
         m_sun = sun_direction;
-        m_basis = basis_for(sun_direction, m_placed ? &m_basis : nullptr);
+        m_basis = basis_for(sun_direction, m_placed && !diag_fresh_roll ? &m_basis : nullptr);
+        {
+            double least = 45.0; // TEST ONLY
+            const DVec3 axes[3] = {{1.0, 0.0, 0.0}, {0.0, 1.0, 0.0}, {0.0, 0.0, 1.0}};
+            for (const DVec3& a : axes) {
+                const double ax = dot(a, m_basis.x), ay = dot(a, m_basis.y);
+                if (ax * ax + ay * ay < 0.04) continue;
+                const double deg = std::atan2(std::fabs(ay), std::fabs(ax)) * 57.29577951308232;
+                least = std::min(least, std::min(deg, 90.0 - deg));
+            }
+            diag_off_axis_degrees = least;
+        }
         m_anchor_placed = false;
     }
     DVec3 light = to_light(camera);

@@ -906,6 +906,10 @@ float sun_visibility_from(Shadows s, float3 world, float3 n, float3 l, float pix
                                     k_shadow_soft_reach);
             }
         }
+        // TEST ONLY (bit 32): the own level shown as the light's strength: 1, 0.75, 0.5, 0.25 for levels 0-3.
+        if ((s.edge_mode & 32u) != 0u) {
+            lit = max(1.0 - 0.25 * float(own.level), 0.1) * (previous ? 0.5 : 1.0);
+        }
     }
     return lit;
 }
