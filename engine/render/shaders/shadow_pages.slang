@@ -60,6 +60,7 @@ struct Shadows {
     // A giant's shadow: her ball's middle across the light (camera-relative, on x and y), its
     // radius with her edge's width, and that width, metres (0: none this frame).
     float4 giant;
+    uint edge_mode; // TEST ONLY (not in the buffer): 1 / 2: edge pixels of the point's own filter take a tent 3 / 4 texels wide
 };
 
 struct ShadowLevel {
@@ -241,11 +242,11 @@ ShadowAt shadow_at(Shadows s, ByteAddressBuffer levels, ByteAddressBuffer table,
 static const float k_shadow_tent = 4.0;
 static const int k_shadow_tent_taps = 8;
 
-float shadow_tent(ShadowAt a, ByteAddressBuffer table, ByteAddressBuffer atlas) {
-    const int2 base = int2(floor(a.uv - k_shadow_tent + 0.5));
+float shadow_tent(ShadowAt a, ByteAddressBuffer table, ByteAddressBuffer atlas, float radius = k_shadow_tent) {
+    const int2 base = int2(floor(a.uv - radius + 0.5));
     float wx[k_shadow_tent_taps];
     [unroll] for (int i = 0; i < k_shadow_tent_taps; ++i) {
-        wx[i] = max(k_shadow_tent - abs(float(base.x + i) + 0.5 - a.uv.x), 0.0);
+        wx[i] = max(radius - abs(float(base.x + i) + 0.5 - a.uv.x), 0.0);
     }
     float lit = 0.0;
     float weight = 0.0;
@@ -263,7 +264,7 @@ float shadow_tent(ShadowAt a, ByteAddressBuffer table, ByteAddressBuffer atlas) 
                               wx[2] * (asfloat(d0.z) <= a.depth ? 1.0 : 0.0) + wx[3] * (asfloat(d0.w) <= a.depth ? 1.0 : 0.0) +
                               wx[4] * (asfloat(d1.x) <= a.depth ? 1.0 : 0.0) + wx[5] * (asfloat(d1.y) <= a.depth ? 1.0 : 0.0) +
                               wx[6] * (asfloat(d1.z) <= a.depth ? 1.0 : 0.0) + wx[7] * (asfloat(d1.w) <= a.depth ? 1.0 : 0.0);
-            const float wy = max(k_shadow_tent - abs(float(base.y + j) + 0.5 - a.uv.y), 0.0);
+            const float wy = max(radius - abs(float(base.y + j) + 0.5 - a.uv.y), 0.0);
             lit += wy * row;
             weight += wy;
             at += k_shadow_texels;
@@ -280,8 +281,8 @@ float shadow_tent(ShadowAt a, ByteAddressBuffer table, ByteAddressBuffer atlas) 
             [loop] for (int i = 0; i < k_shadow_tent_taps; ++i) {
                 float valid;
                 const float v = shadow_tap(table, atlas, a.level_at, a.lv, base + int2(i, j), a.depth, 0.0, valid);
-                const float w = max(k_shadow_tent - abs(float(base.x + i) + 0.5 - a.uv.x), 0.0) *
-                                max(k_shadow_tent - abs(float(base.y + j) + 0.5 - a.uv.y), 0.0) * valid;
+                const float w = max(radius - abs(float(base.x + i) + 0.5 - a.uv.x), 0.0) *
+                                max(radius - abs(float(base.y + j) + 0.5 - a.uv.y), 0.0) * valid;
                 lit += v * w;
                 weight += w;
             }
@@ -782,6 +783,16 @@ float sun_visibility_from(Shadows s, float3 world, float3 n, float3 l, float pix
     float lit = 1.0;
     if (found) {
         lit = shadow_filter(s, table, atlas, own.level, own.level_at, own.lv, own.uv, own.slot, own.depth, !previous);
+        // TEST ONLY: on the edge (neither all lit nor all dark), a wider tent on the own level.
+        if (s.edge_mode != 0u && lit > 0.0 && lit < 1.0) {
+            ShadowAt t = own;
+            const float radius = s.edge_mode == 1u ? 3.0 : 4.0;
+            t.depth += own.lv.texel_size * (radius - 1.5) * tangent * s.depth_scale; // (the wider reach's slope)
+            const float tent = shadow_tent(t, table, atlas, radius);
+            if (tent >= 0.0) {
+                lit = tent;
+            }
+        }
         const uint search = shadow_search_level(s, count);
         if (soften && s.soft > 0.0 && n_dot_l > 0.0 && search > own.level) {
             const float push = own.lv.texel_size * 1.5;

@@ -249,7 +249,10 @@ void ShadowPages::begin_frame(const DVec3& camera, const Vec3& sun_direction) {
 
 void ShadowPages::cover(const DVec3& light) {
     m_cover.clear();
-    for (const u32 level : k_cover_levels) {
+    // (Kept as far out as with a 16 m level 0, whatever its width.)
+    const u32 shift = u32(std::max(0l, std::lround(std::log2(16.0 / double(m_desc.extent)))));
+    for (const u32 cover_level : k_cover_levels) {
+        const u32 level = cover_level + shift;
         if (level >= m_desc.levels) {
             continue;
         }

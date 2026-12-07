@@ -818,6 +818,7 @@ struct RenderSettings {
     // (Apart from the 4 to 12 taps with which a sunward pixel follows
     // the real sun between the steps the pages are drawn for: shadow_lean.)
     float shadow_softness = 1.0f;
+    u32 diag_shadow_edge = 0; // TEST ONLY: 0 the 3 x 3 filter, 1 / 2 its edge pixels a tent 3 / 4 texels wide
     // Skin's light spread under its surface (lit views, materials with a
     // skin look): a separable pass over the skin pixels after shading.
     // Off, skin takes its light where it lands (its two-lobe highlight
