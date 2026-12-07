@@ -76,22 +76,11 @@ jobs:
           path: .downloads
           key: downloads-${{ runner.os }}-${{ hashFiles('third_party/CMakeLists.txt') }}
           restore-keys: downloads-${{ runner.os }}-
-      - run: cmake --preset msvc -DGIANT_REQUIRE_VALIDATION=ON -DGIANT_REQUIRE_DOTNET=ON
-      - run: cmake --build --preset msvc
-      - run: ctest --preset msvc
-      - name: Keep the editor screenshot from the MCP test
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: editor-screenshot
-          path: build/msvc/editor/screenshots/
-          if-no-files-found: warn
+      # The release editor first, packaged and uploaded before the long tests: the download is out
+      # about 15 minutes after a push (the debug tests take about two hours on these runners). Until the
+      # run is green it is untested.
       - run: cmake --preset msvc-release -DGIANT_REQUIRE_VALIDATION=ON -DGIANT_REQUIRE_DOTNET=ON
       - run: cmake --build --preset msvc-release
-      # The release build's tests after merging only (Windows minutes count
-      # double); pull requests test the debug build above.
-      - if: github.event_name == 'push'
-        run: ctest --preset msvc-release
       - name: Package the editor
         shell: pwsh
         run: |
@@ -110,3 +99,17 @@ jobs:
         with:
           name: giant-editor-windows
           path: giant-editor-windows
+      - run: cmake --preset msvc -DGIANT_REQUIRE_VALIDATION=ON -DGIANT_REQUIRE_DOTNET=ON
+      - run: cmake --build --preset msvc
+      - run: ctest --preset msvc
+      - name: Keep the editor screenshot from the MCP test
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: editor-screenshot
+          path: build/msvc/editor/screenshots/
+          if-no-files-found: warn
+      # The release build's tests after merging only (Windows minutes count
+      # double); pull requests test the debug build above.
+      - if: github.event_name == 'push'
+        run: ctest --preset msvc-release
