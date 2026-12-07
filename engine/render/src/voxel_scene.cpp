@@ -31,6 +31,13 @@ constexpr usize k_max_jobs = 64;
 // (or an eighth of the instances), and every window is rebuilt instead.
 constexpr usize k_max_backlog = 4096;
 constexpr usize k_bulk = 256;
+// A listed cell of this many instances or more is taken in whole (VoxelScene::Bulk).
+constexpr u32 k_bulk_cell = 512;
+constexpr u32 k_bulk_samples = 16; // of a cell, to tell whether it is mostly others
+// take_bulk's instances between looks at the clock with spare workers to share them (a
+// worker's share), and without.
+constexpr u32 k_bulk_chunk = 1024;
+constexpr u32 k_bulk_share = 256;
 // Instances that may have changed looked at each frame at least, or this
 // many of them that did differ (then more while there is time): about a
 // tenth of a millisecond either way.
@@ -456,10 +463,13 @@ bool VoxelScene::may_touch(const Copy& copy, MeshCache& cache, const Box& box, d
 }
 
 VoxelScene::Box VoxelScene::bounds_of(const Instance& in, const MeshLookup& meshes) {
+    return box_of(in, in.moves ? nullptr : mesh_cache(in.mesh, meshes));
+}
+
+VoxelScene::Box VoxelScene::box_of(const Instance& in, const MeshCache* m) {
     constexpr double inf = std::numeric_limits<double>::infinity();
     const Box none{{inf, inf, inf}, {-inf, -inf, -inf}}; // empty: overlaps nothing
-    const MeshCache* m = in.moves ? nullptr : mesh_cache(in.mesh, meshes);
-    if (m == nullptr) {
+    if (m == nullptr || in.moves) {
         return none; // no mesh, or not held (it moves)
     }
     Box box = none;
@@ -542,17 +552,20 @@ bool VoxelScene::differs(const Instance& in, std::span<const Material> materials
 
 void VoxelScene::set_copy(u32 index, const Instance& in, std::span<const Material> materials,
                           const MeshLookup& meshes) {
-    Copy& c = m_copies[index];
-    c.instance = in;
     m_copy_mesh[index] = in.mesh;
     m_copy_material[index] = in.material;
+    fill_copy(m_copies[index], in, materials, in.moves ? nullptr : mesh_cache(in.mesh, meshes));
+}
+
+void VoxelScene::fill_copy(Copy& c, const Instance& in, std::span<const Material> materials,
+                           const MeshCache* m) const {
+    c.instance = in;
     c.color = color_of(in, materials);
     c.coverage = coverage_of(in, materials);
     c.canopy = canopy_of(in, materials);
-    c.box = bounds_of(in, meshes);
+    c.box = box_of(in, m);
     c.large = false;
-    const MeshCache* m = c.box.empty() ? nullptr : mesh_cache(in.mesh, meshes);
-    c.stand_in = !in.always_mesh && m != nullptr && m->mesh != nullptr &&
+    c.stand_in = !c.box.empty() && !in.always_mesh && m->mesh != nullptr &&
                  stand_in_radius_of(*m->mesh, in.scale) <= m_stand_in_radius;
 }
 
@@ -669,6 +682,181 @@ void VoxelScene::grid_erase(u32 index) {
             }
         }
     }
+}
+
+void VoxelScene::grid_erase_range(u32 first, u32 count, const Box& around) {
+    const u32 end = first + count;
+    const auto in_run = [first, end](u32 i) { return i >= first && i < end; };
+    std::erase_if(m_large, in_run);
+    if (around.empty()) {
+        return;
+    }
+    const Cell lo{cell_of(around.min.x), cell_of(around.min.y), cell_of(around.min.z)};
+    const Cell hi{cell_of(around.max.x), cell_of(around.max.y), cell_of(around.max.z)};
+    for (i32 z = lo.z; z <= hi.z; ++z) {
+        for (i32 y = lo.y; y <= hi.y; ++y) {
+            for (i32 x = lo.x; x <= hi.x; ++x) {
+                const auto it = m_grid.find(Cell{x, y, z});
+                if (it == m_grid.end()) {
+                    continue;
+                }
+                std::erase_if(it->second, in_run);
+                if (!it->second.empty()) {
+                    continue;
+                }
+                // (As grid_erase leaves an emptied cell: out of its coarse cell's list, and gone.)
+                const Cell cell = it->first;
+                const auto co = m_coarse.find(coarse_of(cell));
+                if (co != m_coarse.end()) {
+                    std::vector<Fine>& fine = co->second;
+                    for (usize k = 0; k < fine.size(); ++k) {
+                        if (fine[k].cell == cell) {
+                            fine[k] = fine.back();
+                            fine.pop_back();
+                            break;
+                        }
+                    }
+                    if (fine.empty()) {
+                        m_coarse.erase(co);
+                    }
+                }
+                m_grid.erase(it);
+            }
+        }
+    }
+}
+
+bool VoxelScene::take_bulk(std::span<const Instance> instances, std::span<const Material> materials,
+                           const MeshLookup& meshes, const std::function<bool()>* out_of_time) {
+    const u32 n = static_cast<u32>(instances.size());
+    const auto widen = [](Box& into, const Box& b) {
+        if (!b.empty()) {
+            into.min = lower(into.min, b.min);
+            into.max = upper(into.max, b.max);
+        }
+    };
+    // Instances [from, to) of the bulk in hand (the front) no longer wait for it: out of
+    // m_in_bulk, but for those a later bulk still has to take in.
+    const auto left_bulk = [this](u32 from, u32 to) {
+        bool later = false;
+        for (usize k = 1; k < m_bulk.size() && !later; ++k) {
+            later = m_bulk[k].first < to && from < m_bulk[k].first + m_bulk[k].count;
+        }
+        for (u32 i = from; i < to; ++i) {
+            bool kept = false;
+            for (usize k = 1; later && k < m_bulk.size() && !kept; ++k) {
+                kept = i >= m_bulk[k].first && i < m_bulk[k].first + m_bulk[k].count;
+            }
+            if (!kept) {
+                m_in_bulk.remove(i);
+            }
+        }
+    };
+    while (!m_bulk.empty()) {
+        Bulk& b = m_bulk.front();
+        const u32 end = std::min(b.first + b.count, std::max(n, b.first));
+        if (!b.out && b.first >= std::max(n, static_cast<u32>(m_copies.size()))) {
+            // All of it past the list's end and the copies' (appended, then the list shrank): gone.
+            left_bulk(b.first, b.first + b.count);
+            for (u32 i = b.first; i < b.first + b.count && i < m_changed.size(); ++i) {
+                if (m_changed[i] > 0 && --m_changed[i] == 0) {
+                    --m_changed_count;
+                }
+            }
+            m_bulk.pop_front();
+            continue;
+        }
+        if (!b.out) {
+            const u32 had = std::min(end, static_cast<u32>(m_copies.size()));
+            Box gridded; // (those in m_large are not in the grid's cells: one huge would widen the walk)
+            for (u32 i = b.first; i < had; ++i) {
+                widen(b.was, m_copies[i].box);
+                if (!m_copies[i].large) {
+                    widen(gridded, m_copies[i].box);
+                }
+            }
+            if (had > b.first) {
+                grid_erase_range(b.first, had - b.first, gridded);
+            }
+            if (m_copies.size() < end) {
+                m_copies.resize(end);
+                m_copy_mesh.resize(end, k_no_mesh);
+                m_copy_material.resize(end, 0);
+            }
+            b.out = true;
+        }
+        // A chunk at a time: the meshes looked up here (only the main thread adds to their
+        // cache; a cell holds a few, each once), the copies made on the spare workers too
+        // when there are any and none of them has a build, then filed in the grid here.
+        JobSystem* const pool = m_more_jobs != nullptr && m_more_queued.load(std::memory_order_acquire) == 0
+                                    ? m_more_jobs.get()
+                                    : nullptr;
+        while (b.first + b.next < end) {
+            const u32 from = b.first + b.next;
+            const u32 to = std::min(end, from + (pool != nullptr ? k_bulk_chunk : k_bulk_share));
+            m_bulk_meshes.resize(to - from);
+            MeshId last = k_no_mesh;
+            const MeshCache* last_cache = nullptr;
+            for (u32 i = from; i < to; ++i) {
+                const Instance& in = instances[i];
+                m_copy_mesh[i] = in.mesh;
+                m_copy_material[i] = in.material;
+                if (in.moves || in.mesh == k_no_mesh) {
+                    m_bulk_meshes[i - from] = nullptr;
+                    continue;
+                }
+                if (in.mesh != last) {
+                    last = in.mesh;
+                    last_cache = mesh_cache(in.mesh, meshes);
+                }
+                m_bulk_meshes[i - from] = last_cache;
+            }
+            const auto fill = [&](usize begin, usize stop) {
+                for (usize k = begin; k < stop; ++k) {
+                    const u32 i = from + static_cast<u32>(k);
+                    fill_copy(m_copies[i], instances[i], materials, m_bulk_meshes[k]);
+                }
+            };
+            if (pool != nullptr && to - from >= 2 * k_bulk_share) {
+                pool->parallel_for(to - from, k_bulk_share, fill);
+            } else {
+                fill(0, to - from);
+            }
+            for (u32 i = from; i < to; ++i) {
+                grid_insert(i);
+                widen(b.now, m_copies[i].box);
+            }
+            left_bulk(from, to);
+            b.next = to - b.first;
+            if (out_of_time != nullptr && (*out_of_time)()) {
+                return false;
+            }
+        }
+        // Done: the bricks under where they were and where they are now are built again, and
+        // they count as changed until that region is a job.
+        left_bulk(b.first + b.next, b.first + b.count); // (past the list's end now: gone)
+        touch_building(b.was);
+        touch_building(b.now);
+        queue_old(b.was);
+        // Held as changed with the region of where they are now (one lookup: a wide box is a
+        // region of its own each time). With nothing to show (holes: a cell gone), or past the
+        // list's end (gone), they are let go now.
+        const bool held = !b.now.empty();
+        if (held) {
+            Region& region = region_for(b.now);
+            region.fresh.push_back(b.now);
+            for (u32 i = b.first; i < end; ++i) {
+                region.taken.push_back(i);
+            }
+        }
+        for (u32 i = held ? std::max(end, b.first) : b.first; i < b.first + b.count; ++i) {
+            if (i < m_changed.size() && m_changed[i] > 0 && --m_changed[i] == 0) {
+                --m_changed_count;
+            }
+        }
+        m_bulk.pop_front();
+    }
+    return true;
 }
 
 void VoxelScene::grid_rebuild() {
@@ -1390,6 +1578,19 @@ void VoxelScene::remove_range(u32 first, u32 count) {
             m_changed_count += m_changed[j]++ == 0 ? 1u : 0u;
         }
         region.changed = std::move(kept);
+        std::vector<u32> taken;
+        for (const u32 i : region.taken) {
+            if (i >= first && i < first + count) {
+                continue;
+            }
+            const u32 j = i < first ? i : i - count;
+            if (j >= m_changed.size()) {
+                continue; // (none are: a bulk lets go of those past the list's end)
+            }
+            taken.push_back(j);
+            m_changed_count += m_changed[j]++ == 0 ? 1u : 0u;
+        }
+        region.taken = std::move(taken);
     }
     // Find lists under way drop the removed run and shift the rest down,
     // keeping their place (restarting them would starve them under
@@ -1501,6 +1702,12 @@ void VoxelScene::see_changes(std::span<const Instance> instances, std::span<cons
         }
     }
 
+    if (!m_bulk.empty() && (only == nullptr || instances.size() < m_copies.size())) {
+        // (Every instance is compared below, or indices shift: what is taken in whole is
+        // finished first, at once.)
+        const Writing writing(*this);
+        take_bulk(instances, materials, meshes, nullptr);
+    }
     const u32 n = static_cast<u32>(instances.size());
     const u32 m = static_cast<u32>(m_copies.size());
     if (n < m) {
@@ -1566,8 +1773,46 @@ void VoxelScene::see_changes(std::span<const Instance> instances, std::span<cons
     // listed: taken in whatever they compare as (were the copies ever to
     // grow past one before its turn, a copy of nothing would be in its
     // place, and an instance of all defaults compares equal to that).
+    // A big cell a good part of whose instances are others (one come, or gone: a streamed cell's
+    // place handed on; one cut short that grew), by a few spread over it, is taken in whole; one
+    // nearly all as it was (another version for a few changed) is looked at one by one, as a
+    // small one is.
+    const auto many_others = [&](u32 first, u32 end) {
+        u32 others = 0;
+        for (u32 k = 0; k < k_bulk_samples; ++k) {
+            const u32 i = first + static_cast<u32>(u64{end - first - 1} * k / (k_bulk_samples - 1));
+            others += i >= m || differs(instances[i], materials, m_copies[i]) ? 1u : 0u;
+        }
+        return others * 4 >= k_bulk_samples;
+    };
+    const usize bulk_before = m_bulk.size();
     for (const CellRange& c : *only) {
-        m_owed.add_range(std::min(c.first, n), static_cast<u32>(std::min<u64>(u64{c.first} + c.count, n)));
+        const u32 first = std::min(c.first, n);
+        const u32 end = static_cast<u32>(std::min<u64>(u64{c.first} + c.count, n));
+        if (end - first >= k_bulk_cell && many_others(first, end)) {
+            // Taken in whole (take_bulk), counting as changed from now on: as they are when it
+            // comes to them, so the same cell still waiting is not queued twice.
+            bool waiting = false;
+            for (const Bulk& other : m_bulk) {
+                waiting = waiting || (!other.out && other.first == first && other.count == end - first);
+            }
+            if (waiting) {
+                continue;
+            }
+            Bulk bulk;
+            bulk.first = first;
+            bulk.count = end - first;
+            m_bulk.push_back(bulk);
+            m_in_bulk.add_range(first, end);
+            if (m_changed.size() < end) {
+                m_changed.resize(end, 0);
+            }
+            for (u32 i = first; i < end; ++i) {
+                m_changed_count += m_changed[i]++ == 0 ? 1u : 0u;
+            }
+            continue;
+        }
+        m_owed.add_range(first, end);
     }
     if (looks_changed) {
         for (u32 i = 0; i < m; ++i) {
@@ -1579,8 +1824,22 @@ void VoxelScene::see_changes(std::span<const Instance> instances, std::span<cons
     }
     m_owed.add_range(m, n);
     m_owed_whatever.add_range(m, n);
+    for (usize k = bulk_before; k < m_bulk.size(); ++k) {
+        // (Not owed a look as well: new ones among them too.)
+        const Bulk& b = m_bulk[k];
+        for (u32 i = std::max(b.first, m); i < b.first + b.count; ++i) {
+            m_owed.remove(i);
+            m_owed_whatever.remove(i);
+        }
+    }
     m_owed.keep_below(n); // (none are: the list is never shorter than it was here)
     m_owed_whatever.keep_below(n);
+    if (!m_bulk.empty()) {
+        // (Out of time or not, the looks below still take the least a frame takes: cells taken in
+        // whole never starve those looked at one by one.)
+        const Writing writing(*this);
+        take_bulk(instances, materials, meshes, &out_of_time);
+    }
     if (m_owed.empty()) {
         return;
     }
@@ -1606,6 +1865,10 @@ void VoxelScene::see_changes(std::span<const Instance> instances, std::span<cons
         m_owed.remove(at);
         const bool whatever = m_owed_whatever.has(at);
         m_owed_whatever.remove(at);
+        if (m_in_bulk.has(at)) {
+            at = m_owed.next(at + 1); // (taken in whole, as it is then)
+            continue;
+        }
         if (whatever || differs(instances[at], materials, m_copies[at])) {
             if (!writing.has_value()) {
                 writing.emplace(*this);
@@ -1638,6 +1901,12 @@ void VoxelScene::request_rebuild() {
     m_region_order.clear();
     std::fill(m_changed.begin(), m_changed.end(), 0u);
     m_changed_count = 0;
+    for (const Bulk& b : m_bulk) {
+        // (Still being taken in whole: changed until its region is a job.)
+        for (u32 i = b.first; i < b.first + b.count && i < m_changed.size(); ++i) {
+            m_changed_count += m_changed[i]++ == 0 ? 1u : 0u;
+        }
+    }
     if (m_rebuild_jobs > 0) {
         m_rebuild_again = true; // after the one under way (restarting it would never finish)
     } else {
@@ -1651,6 +1920,12 @@ void VoxelScene::push_rebuild() {
     m_region_order.clear();
     std::fill(m_changed.begin(), m_changed.end(), 0u);
     m_changed_count = 0;
+    for (const Bulk& b : m_bulk) {
+        // (Still being taken in whole: changed until its region is a job.)
+        for (u32 i = b.first; i < b.first + b.count && i < m_changed.size(); ++i) {
+            m_changed_count += m_changed[i]++ == 0 ? 1u : 0u;
+        }
+    }
     const i32 n = m_clipmap.desc().bricks_per_axis;
     const u32 slots = m_clipmap.slots_per_level();
     for (u32 level = m_clipmap.levels(); level-- > 0;) {
@@ -2185,9 +2460,16 @@ void VoxelScene::submit_batch() {
         return;
     }
     JobSystem& jobs = next_workers(static_cast<u32>(m_batch.size()));
-    hand_over(jobs, [this, batch = std::move(m_batch)] {
+    const bool more = &jobs != &m_build_jobs;
+    if (more) {
+        m_more_queued.fetch_add(1, std::memory_order_acq_rel);
+    }
+    hand_over(jobs, [this, more, batch = std::move(m_batch)] {
         for (const std::shared_ptr<Build>& b : batch) {
             work(*b, false);
+        }
+        if (more) {
+            m_more_queued.fetch_sub(1, std::memory_order_acq_rel);
         }
     });
     m_batch.clear();
@@ -2450,6 +2732,44 @@ void VoxelScene::gather_water(Build& b, std::span<const std::shared_ptr<const Wa
     b.water_count = static_cast<u32>(b.water.size());
 }
 
+namespace {
+
+// A far tile's column stands for a wood's crowns, lit as one flat top (a cut voxel faces up). The
+// crowns' own sides, the shade they cast on one another and the gaps between them are lost in it,
+// so a wood would stand out light against the trees drawn nearer (crowns lit round, some in
+// shade). Its colour is taken this much darker, more in some places than others (slowly, over
+// k_canopy_patch metres: no tile or column shows as a square of its own).
+constexpr float k_canopy_shade = 0.55f;
+constexpr float k_canopy_patchiness = 0.15f; // either way
+constexpr double k_canopy_patch = 48.0;
+
+float lattice_value(i64 x, i64 z) {
+    u64 h = static_cast<u64>(x) * 0x9E3779B97F4A7C15ull ^ static_cast<u64>(z) * 0xC2B2AE3D27D4EB4Full;
+    h = (h ^ (h >> 30)) * 0xBF58476D1CE4E5B9ull;
+    h = (h ^ (h >> 27)) * 0x94D049BB133111EBull;
+    h ^= h >> 31;
+    return static_cast<float>(h >> 40) / static_cast<float>(1u << 24); // [0, 1)
+}
+
+} // namespace
+
+// The shade a far column at (x, z) takes (world metres): k_canopy_shade, smoothly more or less.
+float far_canopy_shade(double x, double z) {
+    const double u = x / k_canopy_patch;
+    const double v = z / k_canopy_patch;
+    const double fu = std::floor(u);
+    const double fv = std::floor(v);
+    const auto smooth = [](double t) { return static_cast<float>(t * t * (3.0 - 2.0 * t)); };
+    const float tu = smooth(u - fu);
+    const float tv = smooth(v - fv);
+    const i64 iu = static_cast<i64>(fu);
+    const i64 iv = static_cast<i64>(fv);
+    const float a = lattice_value(iu, iv) + (lattice_value(iu + 1, iv) - lattice_value(iu, iv)) * tu;
+    const float c = lattice_value(iu, iv + 1) + (lattice_value(iu + 1, iv + 1) - lattice_value(iu, iv + 1)) * tu;
+    const float n = a + (c - a) * tv; // [0, 1)
+    return k_canopy_shade * (1.0f + k_canopy_patchiness * (2.0f * n - 1.0f));
+}
+
 void VoxelScene::gather_far(Build& b, std::span<const std::shared_ptr<const FarBody>> bodies) {
     // (In the tiles' order, however they were found: a voxel's colour is a sum, and sums in another
     // order differ in their last bits.)
@@ -2470,7 +2790,8 @@ void VoxelScene::gather_far(Build& b, std::span<const std::shared_ptr<const FarB
     const auto add = [&](const DVec3& lo, double side, const FarTileColumn& c) {
         const DVec3 hi{lo.x + side, lo.y + static_cast<double>(c.height), lo.z + side};
         if (overlaps(lo, hi, b.origin, far_corner)) {
-            b.blocks.push_back({to_camera_relative(lo, b.origin), to_camera_relative(hi, b.origin), c.color, c.cover});
+            const float shade = far_canopy_shade(lo.x + side * 0.5, lo.z + side * 0.5);
+            b.blocks.push_back({to_camera_relative(lo, b.origin), to_camera_relative(hi, b.origin), c.color * shade, c.cover});
         }
     };
     for (const FarBody* body : sorted) {
@@ -2584,7 +2905,17 @@ bool VoxelScene::gather(const MeshLookup& meshes, const std::function<bool()>& o
         m_inline_ms += (took - m_inline_ms) * 0.125;
     } else {
         b.queued_at = m_updates;
-        hand_over(next_workers(1), [job = m_gathering] { job->run(); });
+        JobSystem& jobs = next_workers(1);
+        const bool more = &jobs != &m_build_jobs;
+        if (more) {
+            m_more_queued.fetch_add(1, std::memory_order_acq_rel); // (as submit_batch: take_bulk waits for none)
+        }
+        hand_over(jobs, [this, more, job = m_gathering] {
+            job->run();
+            if (more) {
+                m_more_queued.fetch_sub(1, std::memory_order_acq_rel);
+            }
+        });
     }
     m_gathering.reset();
     return true;
@@ -2884,6 +3215,11 @@ void VoxelScene::update(rhi::CommandList& cmd, const DVec3& camera, std::span<co
             around.min = lower(around.min, b.min);
             around.max = upper(around.max, b.max);
         }
+        for (const u32 i : region->taken) {
+            if (i < m_changed.size() && m_changed[i] > 0 && --m_changed[i] == 0) {
+                --m_changed_count;
+            }
+        }
         for (const u32 i : region->changed) {
             if (i < m_changed.size() && m_changed[i] > 0 && --m_changed[i] == 0) {
                 --m_changed_count;
@@ -3102,6 +3438,7 @@ void VoxelScene::update(rhi::CommandList& cmd, const DVec3& camera, std::span<co
     m_stats.changes = static_cast<u32>(m_jobs.size() + m_regions.size() + m_changed_count + m_owed.count() +
                                        (m_rebuild_again ? 1 : 0));
     m_stats.owed = static_cast<u32>(m_owed.count());
+    m_stats.bulk = static_cast<u32>(m_in_bulk.count());
     m_stats.missing = static_cast<u32>(m_retry.size());
     m_stats.overflow = m_stats.missing > 0;
     m_stats.begun_here = static_cast<u32>(m_begun_here - begun_before);

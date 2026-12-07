@@ -83,6 +83,9 @@ struct VoxelStats {
     // this frame.
     u32 owed = 0;
     u32 looks = 0;
+    // Instances of big cells of others still to take in whole (VoxelScene::Bulk; counted in
+    // `changes`, as changed, until their bricks' jobs are made).
+    u32 bulk = 0;
     // Where cpu_ms went this frame, for finding what takes a frame over its budget: the windows
     // following the camera (slabs entered, the bricks they push out forgotten), taking in the scene's
     // changes (a frame's share of them; the workers stand back if any is one), finding bricks (marking), and bricks (those
@@ -111,6 +114,9 @@ enum class VoxelProbe : u8 {
 };
 const char* to_string(VoxelProbe probe);
 
+// How much darker a far tile's column at (x, z) (world metres) is taken than its colour
+// (voxel_scene.cpp: its crowns' sides and shade, lost in one flat top).
+float far_canopy_shade(double x, double z);
 // An instance's bounding radius as the far field judges it: the mesh's
 // sphere times the largest |scale|, in float (as the GPU computes it).
 float stand_in_radius_of(const geometry::ClusterMesh& mesh, const Vec3& scale);
@@ -410,6 +416,10 @@ private:
         std::vector<Box> old;
         std::vector<u32> changed;
         std::vector<Box> fresh; // every brick under them (water come or changed)
+        // Instances taken in whole with a cell (m_bulk): their bricks are under `fresh`, so
+        // they are not looked at one by one; they are only held as changed until the region
+        // is a job (as `changed` are).
+        std::vector<u32> taken;
     };
     struct Job {
         voxel::BrickBox box;
@@ -427,6 +437,8 @@ private:
 
     MeshCache* mesh_cache(MeshId id, const MeshLookup& meshes);
     Box bounds_of(const Instance& in, const MeshLookup& meshes);
+    // bounds_of with the mesh looked up already (null: none, missing, or the instance moves).
+    static Box box_of(const Instance& in, const MeshCache* m);
     Vec3 color_of(const Instance& in, std::span<const Material> materials) const;
     float coverage_of(const Instance& in, std::span<const Material> materials) const;
     float canopy_of(const Instance& in, std::span<const Material> materials) const;
@@ -456,10 +468,35 @@ private:
     void see_changes(std::span<const Instance> instances, std::span<const Material> materials,
                      const std::vector<CellRange>* only, u64 meshes_version, const MeshLookup& meshes,
                      const std::function<bool()>& out_of_time);
+    // A listed cell of many instances (k_bulk_cell or more: scatter streaming a cell of a
+    // forest in, thousands of trees) is taken in whole, not looked at one by one: its
+    // instances copied (none compared: all count as changed), out of the grid and into it
+    // by the run, and the bricks under where they were and where they are now built again,
+    // as two boxes. A frame's share of it is done here too (the next index, `next`); its
+    // instances count as changed (m_changed) from when it is listed until its region is a
+    // job, so none is held meanwhile.
+    struct Bulk {
+        u32 first = 0;
+        u32 count = 0;
+        u32 next = 0;     // instances copied so far
+        bool out = false; // out of the grid already (all of them at once, by the run)
+        Box was;          // where they were
+        Box now;          // where the ones copied are
+    };
+    std::deque<Bulk> m_bulk;
+    std::vector<const MeshCache*> m_bulk_meshes; // take_bulk's chunk's (scratch)
+    IndexSet m_in_bulk; // instances m_bulk has yet to copy (an owed look passes them over)
+    // Does what m_bulk holds now, until out of time (or all of it with no limit); true when done.
+    bool take_bulk(std::span<const Instance> instances, std::span<const Material> materials, const MeshLookup& meshes,
+                   const std::function<bool()>* out_of_time);
+    void grid_erase_range(u32 first, u32 count, const Box& around);
     IndexSet m_owed;          // instances to compare with their copies yet
     IndexSet m_owed_whatever; // of those, the ones to take in whether they differ or not (their mesh is another)
     u32 m_owed_from = 0;      // where the last frame's looks stopped
     void set_copy(u32 index, const Instance& in, std::span<const Material> materials, const MeshLookup& meshes);
+    // set_copy's work on `c` alone, the mesh looked up already (`m`, as mesh_cache gives it; null
+    // for an instance that moves): touches nothing else of the scene's, so any thread may.
+    void fill_copy(Copy& c, const Instance& in, std::span<const Material> materials, const MeshCache* m) const;
     void change(u32 index, const Instance& in, std::span<const Material> materials, const MeshLookup& meshes);
     void copy_all(std::span<const Instance> instances, std::span<const Material> materials,
                   const MeshLookup& meshes);
@@ -752,6 +789,10 @@ private:
     u32 m_inline_skipped = 0;  // small builds handed to the workers since the last built here
     bool building(const Key& key) const { return m_building.count(key) != 0; } // in m_builds
     WaitGroup m_build_group; // (counted only, never waited on: its jobs run on two JobSystems)
+    // Batches handed to m_more_jobs not finished yet: while there are none, take_bulk shares its
+    // copying with those workers (waiting on them can then never run a build, which would wait
+    // for the scene the main thread is writing).
+    std::atomic<u32> m_more_queued{0};
     VoxelStats m_stats;
     bool m_overflow_logged = false;
     // The two job systems last but for plain values: destroyed (finishing their jobs) before

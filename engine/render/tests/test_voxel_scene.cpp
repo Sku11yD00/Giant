@@ -1748,12 +1748,14 @@ CellRange cell_of(u32 first, u32 count, u64 version) {
 
 } // namespace
 
-// A cell arriving with thousands of instances is not taken in whole in the
-// frame it comes: what may have changed is owed a look, and each frame takes
-// its share (1,024 looks at least, or 64 that did differ, then while its
-// quarter of the budget lasts).
+// A cell arriving with thousands of instances (others than were there: here
+// all new) is taken in whole, a share a frame, its bricks built as one region
+// (VoxelScene::Bulk), not looked at one by one; a cell another version with
+// most of it as it was is looked at, one by one: what may have changed is owed
+// a look, and each frame takes its share (1,024 looks at least, or 64 that did
+// differ, then while its quarter of the budget lasts).
 GIANT_TEST("voxel scene: a cell's thousands of instances are taken in a share a frame") {
-    Bench b(4096);
+    Bench b(4096, 0); // (no spare workers, whatever the machine: shares of 256)
     GIANT_CHECK(b.voxels->init());
     add_cubes(b.instances, 100, 0.6);
     b.cells = {cell_of(0, 100, 1)};
@@ -1768,19 +1770,20 @@ GIANT_TEST("voxel scene: a cell's thousands of instances are taken in a share a 
     add_cubes(b.instances, 5000, 0.6);
     b.cells.push_back(cell_of(100, 5000, 1));
     b.step(0.0f); // (no time at all: the least a frame takes)
-    GIANT_CHECK(b.voxels->stats().looks == 64); // every one new
-    GIANT_CHECK(b.voxels->stats().owed == 5000 - 64);
-    GIANT_CHECK(b.voxels->stats().pending >= b.voxels->stats().owed); // a loading screen waits for them
-    // One still waiting moves meanwhile (its cell is another version): taken
-    // in where it is by the time it is looked at.
+    GIANT_CHECK(b.voxels->stats().looks == 0 && b.voxels->stats().owed == 0); // none looked at one by one
+    GIANT_CHECK(b.voxels->stats().bulk == 5000 - 256); // a share taken in
+    GIANT_CHECK(b.voxels->stats().pending >= 5000); // (changed until their bricks' jobs are made: a loading screen waits)
+    // One still waiting moves meanwhile (its cell is another version, most of it not taken in
+    // yet: others still): taken in where it is, the cell again once this pass is done.
     b.instances[5099].position = {5.0, 3.0, 5.0};
     b.cells[1].version = 2;
     b.step(0.0f);
-    GIANT_CHECK(b.voxels->stats().looks == 64); // on from where the last frame stopped
-    GIANT_CHECK(b.voxels->stats().owed == 5000 - 64); // (the 64 taken in are owed a look again: their cell changed)
+    GIANT_CHECK(b.voxels->stats().looks == 0 && b.voxels->stats().owed == 0);
+    GIANT_CHECK(b.voxels->stats().bulk == 5000); // (the same instances, counted once)
     int frames = 0;
-    for (; frames < 200 && b.voxels->stats().owed > 0; ++frames) b.step(0.0f);
-    GIANT_CHECK(frames == 77); // 4872 more new ones, 64 a frame (the last frame's 8, and the 64 as they were)
+    for (; frames < 200 && b.voxels->stats().bulk > 0; ++frames) b.step(0.0f);
+    GIANT_CHECK(frames == 38); // the rest of the first pass (18 shares) and all of the second (20)
+    GIANT_CHECK(b.voxels->stats().owed == 0);
     // The cell is another version with nothing in it changed: looked at, 1,024 a frame, none taken in.
     b.cells[1].version = 3;
     b.step(0.0f);
@@ -1795,17 +1798,83 @@ GIANT_TEST("voxel scene: a cell's thousands of instances are taken in a share a 
     GIANT_CHECK(b.voxels->probe(0, {5.0, 3.0, 5.0}) == VoxelProbe::solid);
     GIANT_CHECK(b.voxels->probe(0, b.instances[100].position) == VoxelProbe::solid);
     GIANT_CHECK(b.voxels->probe(0, b.instances[5098].position) == VoxelProbe::solid);
-    // Every one moves in a frame with the time to take them all in: one rebuild of every window.
+    // Every one moves in a frame: the big cell (all of it others now) taken in whole, as one
+    // region where it was and one where it is, not one by one (nor every window built again).
     for (Instance& in : b.instances) in.position.y += 1.0;
     b.cells[0].version = 9;
     b.cells[1].version = 9;
     b.step(1000.0f);
-    for (int i = 0; i < 100 && b.voxels->stats().owed > 0; ++i) b.step(1000.0f); // (a slow machine: in a few)
-    GIANT_CHECK(b.voxels->stats().owed == 0);
-    GIANT_CHECK(b.voxels->stats().rebuilds > rebuilds);
+    for (int i = 0; i < 100 && (b.voxels->stats().owed > 0 || b.voxels->stats().bulk > 0); ++i) b.step(1000.0f);
+    GIANT_CHECK(b.voxels->stats().owed == 0 && b.voxels->stats().bulk == 0);
+    GIANT_CHECK(b.voxels->stats().rebuilds == rebuilds);
     for (int i = 0; i < 2000 && b.voxels->stats().pending > 0; ++i) b.step();
     GIANT_CHECK(b.voxels->probe(0, {5.0, 4.0, 5.0}) == VoxelProbe::solid);
     GIANT_CHECK(b.voxels->probe(0, {5.0, 3.0, 5.0}) == VoxelProbe::empty);
+}
+
+// Streaming hands a cell's place in the list on: the trees of a cell that went
+// become holes (instances of no mesh), and a cell that came later fills them.
+// Each is a big cell of others, taken in whole: no look one by one, no window
+// built again, the bricks where they were emptied and those where they are built.
+GIANT_TEST("voxel scene: a streamed cell's place handed on is taken in whole") {
+    // Without spare workers, and with two sharing the copying.
+    for (const u32 more : {0u, 2u}) {
+        Bench b(4096, more);
+        GIANT_CHECK(b.voxels->init());
+        add_cubes(b.instances, 3000, 0.6);
+        b.cells = {cell_of(0, 3000, 1)};
+        b.step();
+        for (int i = 0; i < 2000 && b.voxels->stats().pending > 0; ++i) b.step();
+        GIANT_CHECK(b.voxels->stats().pending == 0);
+        const DVec3 first_spot = b.instances[1500].position;
+        GIANT_CHECK(b.voxels->probe(0, first_spot) == VoxelProbe::solid);
+        const u32 rebuilds = b.voxels->stats().rebuilds;
+        const auto settle = [&b] {
+            bool by_one = false;
+            for (int i = 0; i < 2000 && b.voxels->stats().pending > 0; ++i) {
+                b.step(0.0f); // (the least a frame takes: a share at a time)
+                by_one = by_one || b.voxels->stats().looks > 0 || b.voxels->stats().owed > 0;
+            }
+            return !by_one && b.voxels->stats().pending == 0 && b.voxels->stats().bulk == 0;
+        };
+        // The cell went: holes.
+        Instance hole;
+        hole.mesh = k_no_mesh;
+        std::fill(b.instances.begin(), b.instances.end(), hole);
+        b.cells = {cell_of(0, 3000, 2)};
+        b.step(0.0f);
+        GIANT_CHECK(b.voxels->stats().bulk > 0 && b.voxels->stats().owed == 0);
+        GIANT_CHECK(settle());
+        GIANT_CHECK(b.voxels->probe(0, first_spot) == VoxelProbe::empty);
+        // Another came in its place, three metres up.
+        b.instances.clear();
+        add_cubes(b.instances, 3000, 3.6);
+        b.cells = {cell_of(0, 3000, 3)};
+        b.step(0.0f);
+        GIANT_CHECK(settle());
+        GIANT_CHECK(b.voxels->probe(0, b.instances[1500].position) == VoxelProbe::solid);
+        GIANT_CHECK(b.voxels->probe(0, first_spot) == VoxelProbe::empty);
+        GIANT_CHECK(b.voxels->stats().rebuilds == rebuilds);
+        // The same trees as another version (a cell placed again as it was): looked at one by one, as
+        // before, and nothing built.
+        b.cells = {cell_of(0, 3000, 4)};
+        b.step(0.0f);
+        GIANT_CHECK(b.voxels->stats().bulk == 0 && b.voxels->stats().looks == 1024);
+        for (int i = 0; i < 100 && b.voxels->stats().owed > 0; ++i) b.step();
+        // The cell moves while it is being taken in, and is then split in two other cells over
+        // the same places: every instance is taken in as it is in the end, none waits for ever.
+        for (Instance& in : b.instances) in.position.y += 1.0; // (4.6)
+        b.cells = {cell_of(0, 3000, 5)};
+        b.step(0.0f);
+        GIANT_CHECK(b.voxels->stats().bulk > 0);
+        for (Instance& in : b.instances) in.position.y += 1.0; // (5.6)
+        b.cells = {cell_of(0, 1000, 6), cell_of(1000, 2000, 7)};
+        b.step(0.0f);
+        GIANT_CHECK(settle());
+        GIANT_CHECK(b.voxels->probe(0, b.instances[1500].position) == VoxelProbe::solid);
+        GIANT_CHECK(b.voxels->probe(0, b.instances[500].position) == VoxelProbe::solid);
+        GIANT_CHECK(b.voxels->probe(0, b.instances[1500].position - DVec3{0.0, 1.0, 0.0}) == VoxelProbe::empty);
+    }
 }
 
 // The looks go round from where the last frame's stopped, and the list may
@@ -1994,7 +2063,12 @@ GIANT_TEST("voxel scene: far tiles become stand-in voxels with no instance, rebu
     GIANT_CHECK(b.voxels->stats().pending == 0 && b.voxels->stats().bricks > 0 && b.voxels->most_blocks_in_a_brick() > 0);
     u32 packed = 0;
     GIANT_CHECK(b.voxel_at({20.0, 8.0, 30.0}, packed) && !voxel::water_voxel(packed));
-    GIANT_CHECK(std::fabs(voxel::unpack_color(packed).y - 0.5f) < 0.05f && voxel::unpack_normal(packed).y > 0.9f);
+    // Its colour taken darker (its crowns' sides and shade, lost in one flat top), by a shade that
+    // changes slowly from place to place: the column's (8 m squares; this one's middle is (20, 28)).
+    const float green = 0.5f * far_canopy_shade(20.0, 28.0);
+    GIANT_CHECK(far_canopy_shade(20.0, 28.0) < 0.7f); // (darker: its colour was 0.5)
+    GIANT_CHECK(std::fabs(far_canopy_shade(20.0, 28.0) - far_canopy_shade(28.0, 28.0)) < 0.03f); // (no square shows)
+    GIANT_CHECK(std::fabs(voxel::unpack_color(packed).y - green) < 0.03f && voxel::unpack_normal(packed).y > 0.9f);
     GIANT_CHECK(!b.voxel_at({20.0, 30.0, 30.0}, packed) && !b.voxel_at({-20.0, 8.0, 30.0}, packed) && !b.voxel_at({20.0, 8.0, 80.0}, packed));
     // Every level that holds it shows it, each as a stand-in.
     u32 levels_with = 0;
@@ -2048,7 +2122,7 @@ GIANT_TEST("voxel scene: far tiles become stand-in voxels with no instance, rebu
     b.instances = {cube};
     b.voxels->set_far_tiles({&one, 1}, {});
     b.step();
-    GIANT_CHECK(b.voxel_at({20.0, 8.4, 30.0}, packed) && voxel::unpack_color(packed).y > 0.4f);
+    GIANT_CHECK(b.voxel_at({20.0, 8.4, 30.0}, packed) && std::fabs(voxel::unpack_color(packed).y - green) < 0.03f);
 }
 
 GIANT_TEST("voxel scene: far tiles are kept by group, and a voxel as wide as a tile takes each as one block") {
@@ -2068,7 +2142,8 @@ GIANT_TEST("voxel scene: far tiles are kept by group, and a voxel as wide as a t
     GIANT_CHECK(b.voxels->stats().pending == 0 && at(0, 0) && at(-10, -10) && at(10, -9) && at(-1, 7) && at(-8, -1) && !at(3, 3) &&
                 !at(11, 0) && !at(-11, -11));
     u32 packed = 0;
-    GIANT_CHECK(b.voxel_at({-300.0, 20.0, -300.0}, packed) && std::fabs(voxel::unpack_color(packed).y - 0.5f) < 0.05f);
+    GIANT_CHECK(b.voxel_at({-300.0, 20.0, -300.0}, packed) &&
+                std::fabs(voxel::unpack_color(packed).y - 0.5f * far_canopy_shade(-288.0, -288.0)) < 0.03f); // (the tile's middle)
     GIANT_CHECK(voxel::cut_voxel(packed) && voxel::cut_bottom(packed) == 0.0f && voxel::cut_top(packed) == 6.0f / 16.0f);
     // One brick's tiles are one block each (never their 64 columns).
     GIANT_CHECK(b.voxels->most_blocks_in_a_brick() <= 64 * 4);
