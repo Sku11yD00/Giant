@@ -317,7 +317,7 @@ GIANT_TEST("render: instances by world cell are drawn and left to the far field 
     };
     cell(0.0, -60.0, 12, 1);     // near
     cell(0.0, -1000.0, 12, 2);   // far
-    cell(-500.0, 0.0, 12, 3);    // straddling 500 m
+    cell(-510.0, 0.0, 96, 3);    // straddling 500 m: by square, some within, some across, some past
     cell(300.0, -1200.0, 12, 4); // far, one always a mesh
     instances[cells[3].first + 1].always_mesh = true;
     cell(40.0, -900.0, 12, 6); // far, more materials than a cell's look keeps: one by one
@@ -359,9 +359,58 @@ GIANT_TEST("render: instances by world cell are drawn and left to the far field 
     frame.cells = cells;
     RenderStats by_cell = s.draw(frame);
     GIANT_CHECK(same(by_cell, alone));
-    GIANT_CHECK(by_cell.cells_whole >= 2 && by_cell.cells_past >= 1);
+    GIANT_CHECK(by_cell.cells_whole >= 2 && by_cell.cells_past >= 1 && by_cell.cells_split >= 1); // (split: by square)
+    GIANT_CHECK(by_cell.cells_looked == cells.size());
     by_cell = s.draw(frame); // (the cells' looks kept from the frame before)
     GIANT_CHECK(same(by_cell, alone) && by_cell.cells_held >= 1); // (a far cell held whole: asked once)
+    GIANT_CHECK(by_cell.cells_looked == 0);
+    {
+        // A cell comes in before the others (here the near one handed over as two new ones), so every
+        // cell after it is one further on in the list: each keeps what was known of it, only the new
+        // ones looked over; the same drawn and left to the voxel world.
+        std::vector<CellRange> more = cells;
+        more[0].count = 6;
+        more[0].version = 20;
+        CellRange second = cells[0];
+        second.first += 6;
+        second.count = 6;
+        second.version = 21;
+        more.insert(more.begin() + 1, second);
+        frame.cells = more;
+        u32 looked = 0;
+        RenderStats st;
+        for (int i = 0; i < 2; ++i) { // (in the frame or the next: the cell list changed, so not before the mesh tables are)
+            st = s.draw(frame);
+            looked += st.cells_looked;
+        }
+        GIANT_CHECK(looked == 2 && same(st, alone));
+        // ...and as before: the near one looked over again (gone from the list, what was known of it went).
+        frame.cells = cells;
+        looked = 0;
+        for (int i = 0; i < 2; ++i) looked += s.draw(frame).cells_looked;
+        GIANT_CHECK(looked == 1);
+    }
+    by_cell = s.draw(frame);
+    GIANT_CHECK(same(by_cell, alone) && by_cell.cells_looked == 0);
+    // Never a tree missing, even before the voxel world has caught up: each with a mesh drawn or held.
+    u32 with_mesh = 0;
+    for (const Instance& in : instances) with_mesh += in.mesh != k_no_mesh ? 1u : 0u;
+    const auto all_there = [&](const RenderStats& st) {
+        return s.renderer->drawn_instances().size() + st.far_culled == with_mesh;
+    };
+    GIANT_CHECK(all_there(by_cell) && by_cell.far_culled > alone.far_culled / 2);
+    // One far tree of the straddling cell and one of a far cell moved a little (new versions): drawn as
+    // meshes with their squares until the voxel world has them again (never missing), then as before.
+    instances[cells[2].first + 95].position.x += 0.5;
+    instances[cells[1].first + 1].position.x += 0.5;
+    cells[1].version = 11;
+    cells[2].version = 12;
+    frame.instances = instances;
+    frame.cells = cells;
+    by_cell = s.draw(frame);
+    GIANT_CHECK(all_there(by_cell) && by_cell.far_culled <= alone.far_culled); // (the voxel world may have them already)
+    by_cell = settle();
+    GIANT_CHECK(all_there(by_cell) && by_cell.far_culled == alone.far_culled);
     // The glass made solid: none, by cell and not.
     instances[cells[5].first + 2].material = 0;
     frame.instances = instances;

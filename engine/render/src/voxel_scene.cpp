@@ -3229,6 +3229,19 @@ bool VoxelScene::holds_all(u32 first, u32 count, std::span<const u32> holes, std
     return !all.empty() && bricks_there(all, seen);
 }
 
+bool VoxelScene::holds_these(std::span<const u32> indices, Seen& seen) const {
+    Box all;
+    for (const u32 i : indices) {
+        if (!held_as_it_is(i)) {
+            return false;
+        }
+        const Box& b = m_copies[i].box;
+        all.min = {std::min(all.min.x, b.min.x), std::min(all.min.y, b.min.y), std::min(all.min.z, b.min.z)};
+        all.max = {std::max(all.max.x, b.max.x), std::max(all.max.y, b.max.y), std::max(all.max.z, b.max.z)};
+    }
+    return !all.empty() && bricks_there(all, seen);
+}
+
 bool VoxelScene::bricks_there(const Box& b, Seen& seen) const {
     const u32 top = m_clipmap.levels() - 1;
     // (Asked of every level: from level 0's bricks at its corners, with no division a level.)

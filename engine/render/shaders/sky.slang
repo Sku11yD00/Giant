@@ -526,7 +526,7 @@ void cs_weather_cover(uint3 id : SV_DispatchThreadID) {
             }
         }
         if (found) {
-            height = hit.y - hit_voxel; // the voxel it met, whichever level
+            height = hit.y - voxel_fill(packed) * hit_voxel; // the voxel it met, whichever level (a cut one: its slab)
         }
     }
     write_texture_float(push.target)[id.xy] = height;

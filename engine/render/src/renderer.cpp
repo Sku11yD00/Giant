@@ -3268,13 +3268,13 @@ void Renderer::plan_shadows(const FrameInput& frame, bool on) {
     }
 }
 
-// A cell's look (`look`, kept at the cell's place from frame to frame): made again when the cell is another
-// (version or size) or a mesh of it was made again with other bounds; null when it has none to use.
+// A cell's look (`look`, moved with its cell from frame to frame, by version): made again when the cell is
+// another (version, place or size) or a mesh of it was made again with other bounds; null when it has none to use.
 const Renderer::CellLook* Renderer::cell_look(const FrameInput& frame, const CellRange& cell, CellLook& look) {
     if (cell.version == 0 || cell.count == 0 || usize{cell.first} + cell.count > frame.instances.size()) {
         return nullptr;
     }
-    if (look.version == cell.version && look.count == cell.count) {
+    if (look.version == cell.version && look.first == cell.first && look.count == cell.count) {
         if (!look.usable) {
             // (Too many meshes or materials: never usable. A mesh not there yet: looked at again once the
             // mesh table changes.)
@@ -3289,7 +3289,9 @@ const Renderer::CellLook* Renderer::cell_look(const FrameInput& frame, const Cel
             if (same) return &look;
         }
     }
+    ++m_cells_looked;
     look.version = cell.version;
+    look.first = cell.first;
     look.count = cell.count;
     look.usable = false;
     look.meshes_version = 0;
@@ -3299,6 +3301,8 @@ const Renderer::CellLook* Renderer::cell_look(const FrameInput& frame, const Cel
     look.finite = true;
     look.holes.clear(); // (its room kept)
     look.kept.clear();
+    look.square.assign(cell.count, 0);
+    m_look_spheres.clear();
     constexpr double inf = std::numeric_limits<double>::infinity();
     look.lo = look.at_lo = {inf, inf, inf};
     look.hi = look.at_hi = {-inf, -inf, -inf};
@@ -3343,6 +3347,7 @@ const Renderer::CellLook* Renderer::cell_look(const FrameInput& frame, const Cel
             look.kept_as_mesh = look.kept_as_mesh || in.moves || !(r >= 0.0);
             look.lo = {std::min(look.lo.x, centre.x - r), std::min(look.lo.y, centre.y - r), std::min(look.lo.z, centre.z - r)};
             look.hi = {std::max(look.hi.x, centre.x + r), std::max(look.hi.y, centre.y + r), std::max(look.hi.z, centre.z + r)};
+            m_look_spheres.push_back({i - cell.first, centre, r});
         }
         // (A place or sphere not finite leaves the boxes wrong: `finite` then makes the look unusable, and
         // the cell is looked at one by one.)
@@ -3352,6 +3357,27 @@ const Renderer::CellLook* Renderer::cell_look(const FrameInput& frame, const Cel
                       std::isfinite(in.position.x) && std::isfinite(in.position.y) && std::isfinite(in.position.z);
     }
     look.usable = look.finite;
+    // Its squares, of its places' box (x and z).
+    for (CellLook::Square& q : look.squares) {
+        q.lo = {inf, inf, inf};
+        q.hi = {-inf, -inf, -inf};
+    }
+    if (look.usable) {
+        constexpr double n = static_cast<double>(CellLook::k_squares);
+        const double wx = std::max(look.at_hi.x - look.at_lo.x, 1e-9), wz = std::max(look.at_hi.z - look.at_lo.z, 1e-9);
+        for (const LookSphere& b : m_look_spheres) {
+            const DVec3& at = frame.instances[cell.first + b.at].position;
+            const u32 sx = static_cast<u32>(std::clamp((at.x - look.at_lo.x) / wx * n, 0.0, n - 1.0));
+            const u32 sz = static_cast<u32>(std::clamp((at.z - look.at_lo.z) / wz * n, 0.0, n - 1.0));
+            const u32 k = sz * CellLook::k_squares + sx;
+            look.square[b.at] = static_cast<u8>(k);
+            CellLook::Square& q = look.squares[k];
+            const DVec3& c = b.centre;
+            const double r = b.radius;
+            q.lo = {std::min(q.lo.x, c.x - r), std::min(q.lo.y, c.y - r), std::min(q.lo.z, c.z - r)};
+            q.hi = {std::max(q.hi.x, c.x + r), std::max(q.hi.y, c.y + r), std::max(q.hi.z, c.z + r)};
+        }
+    }
     return look.usable ? &look : nullptr;
 }
 
@@ -4055,10 +4081,16 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
         // lit then, and the bricks that fit this frame's time.
         for (const rhi::GpuTiming& t : m_device.gpu_timings()) {
             if (t.name == "gi") {
-                // (Not before two frames were lit: the first timing would be paired with half its bricks.)
-                if (t.ms != m_gi_timed && m_gi_lit_before[1] > 0) {
+                // (Not before two frames were lit: the first timing would be paired with half its bricks;
+                // and only where the last two frames lit about as many, so the timing, a frame or two
+                // late, is of that many whichever it is.)
+                const u32 lit_new = m_gi_lit_before[0];
+                const u32 lit_old = m_gi_lit_before[1];
+                const bool alike = (lit_new > lit_old ? lit_new - lit_old : lit_old - lit_new) * 20u <=
+                                   std::max(lit_new, lit_old);
+                if (t.ms != m_gi_timed) {
                     m_gi_timed = t.ms;
-                    m_gi_budget->measured(t.ms, (m_gi_lit_before[0] + m_gi_lit_before[1]) / 2u);
+                    if (lit_old > 0 && alike) m_gi_budget->measured(t.ms, (lit_new + lit_old) / 2u);
                 }
                 break;
             }
@@ -4070,6 +4102,7 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
         if (m_light_plan->stats().waiting > 4u * m_gi_allowed) {
             m_gi_allowed = std::min(most_bricks, 2u * m_gi_allowed);
         }
+        m_gi_allowed = m_gi_budget->vary(m_gi_allowed); // (now and then, for the budget's fit)
         m_light_plan->plan(*m_voxels, m_gi_allowed, m_voxel_body_lists->changes());
         m_gi_lit_before[1] = m_gi_lit_before[0];
         m_gi_lit_before[0] = m_light_plan->stats().lit;
@@ -4122,7 +4155,7 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     }
     m_drawn_cells.clear();
     m_valid_alone.clear();
-    m_cells_whole = m_cells_past = m_cells_held = 0;
+    m_cells_whole = m_cells_past = m_cells_held = m_cells_split = m_cells_looked = 0;
     const auto one = [&](u32 i) {
         const Instance& in = frame.instances[i];
         const geometry::ClusterMesh* m = mesh(in.mesh);
@@ -4154,11 +4187,90 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
         }
         by_cell = by_cell && next == frame.instances.size();
     }
+    // A cell drawn whole: all but its holes, as one drawn cell.
+    const auto whole_cell = [&](const CellRange& c, const CellLook& look) {
+        const u32 at = static_cast<u32>(m_valid.size());
+        usize hole = 0;
+        for (u32 r = 0; r < c.count; ++r) {
+            if (hole < look.holes.size() && look.holes[hole] == r) {
+                ++hole; // (no mesh: never drawn)
+            } else {
+                m_valid.push_back(c.first + r);
+            }
+        }
+        if (m_valid.size() > at) m_drawn_cells.push_back({at, static_cast<u32>(m_valid.size()) - at, &look});
+    };
+    // A cell wholly past the far field's distance: the voxel world's where it holds them as they are now,
+    // asked once about the cell, else one by one; its always meshes drawn either way. Those drawn are one
+    // drawn cell with the cell's look. True: held whole.
+    const auto past_cell = [&](const CellRange& c, const CellLook& look) {
+        const u32 at = static_cast<u32>(m_valid.size());
+        const bool all = m_voxels->holds_all(c.first, c.count, look.holes, look.kept, holds_seen);
+        // Else by square (CellLook::squares), each asked once: one with a brick under it still building or a
+        // tree in it changed is drawn as meshes till the voxel world has it all, the rest are the voxel world's.
+        constexpr u32 squares = CellLook::k_squares * CellLook::k_squares;
+        std::array<bool, squares> held{};
+        if (!all) {
+            for (std::vector<u32>& list : m_square_lists) list.clear();
+            usize hole = 0, kept = 0;
+            for (u32 r = 0; r < c.count; ++r) {
+                if (hole < look.holes.size() && look.holes[hole] == r) {
+                    ++hole;
+                } else if (kept < look.kept.size() && look.kept[kept] == r) {
+                    ++kept;
+                } else {
+                    m_square_lists[look.square[r]].push_back(c.first + r);
+                }
+            }
+            for (u32 k = 0; k < squares; ++k) {
+                held[k] = !m_square_lists[k].empty() && m_voxels->holds_these(m_square_lists[k], holds_seen);
+            }
+        }
+        usize hole = 0, kept = 0;
+        for (u32 r = 0; r < c.count; ++r) {
+            const u32 i = c.first + r;
+            if (hole < look.holes.size() && look.holes[hole] == r) {
+                ++hole;
+            } else if (kept < look.kept.size() && look.kept[kept] == r) {
+                ++kept;
+                m_valid.push_back(i);
+            } else if (all || held[look.square[r]]) {
+                ++m_far_culled;
+            } else {
+                m_valid.push_back(i);
+            }
+        }
+        if (m_valid.size() > at) m_drawn_cells.push_back({at, static_cast<u32>(m_valid.size()) - at, &look});
+        return all;
+    };
     if (by_cell) {
         const bool tables = m_streamer->tables_current();
-        // (Kept by place: a cell where one was before is most often the same; resized only here, so the
-        // runs' looks stay where they are for the frame.)
-        m_cell_looks.resize(frame.cells.size());
+        // Last frame's looks moved to their cells' places now (by version: a cell's version is its own,
+        // never another's); the rest worked out afresh. (Put in place only here, so the runs' looks stay
+        // where they are for the frame.)
+        // (Most frames every cell is where it was: nothing moved.)
+        bool in_place = m_cell_looks.size() == frame.cells.size();
+        for (usize ci = 0; in_place && ci < frame.cells.size(); ++ci) {
+            in_place = m_cell_looks[ci].version == frame.cells[ci].version;
+        }
+        if (!in_place) {
+            m_look_at.clear();
+            for (u32 j = 0; j < m_cell_looks.size(); ++j) {
+                if (m_cell_looks[j].version != 0) m_look_at.emplace(m_cell_looks[j].version, j);
+            }
+            m_next_looks.resize(frame.cells.size());
+            for (usize ci = 0; ci < frame.cells.size(); ++ci) {
+                const auto was = m_look_at.find(frame.cells[ci].version);
+                if (was != m_look_at.end()) {
+                    std::swap(m_next_looks[ci], m_cell_looks[was->second]);
+                    m_cell_looks[was->second].version = 0; // (taken)
+                    m_look_at.erase(was);
+                } else {
+                    m_next_looks[ci].version = 0;
+                }
+            }
+            std::swap(m_cell_looks, m_next_looks);
+        }
         // (A sliver of margin each way: a cell within rounding of the distance is looked at one by one,
         // as the one-by-one test would have it.)
         const double within = far_distance * (1.0 - 1e-9), past_from = far_distance * (1.0 + 1e-9) + 1e-9;
@@ -4167,64 +4279,91 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
             const CellLook* look = tables ? cell_look(frame, c, m_cell_looks[ci]) : nullptr;
             // (A cell of always meshes only has no box: drawn whole wherever it is, never the voxel world's.)
             const bool boxed = look != nullptr && look->lo.x <= look->hi.x;
-            bool whole = look != nullptr &&
-                         (!far_field || !boxed || farthest2(look->lo, look->hi, frame.view.position) <= within * within);
-            for (u32 k = 0; whole && k < look->mesh_count; ++k) {
+            // Its meshes all ready to draw, none skinned: what each instance would have been asked.
+            bool ready = look != nullptr;
+            for (u32 k = 0; ready && k < look->mesh_count; ++k) {
                 const MeshId id = look->meshes[k];
-                whole = m_streamer->ready(id) && m_meshes[id].skin == nullptr;
+                ready = m_streamer->ready(id) && m_meshes[id].skin == nullptr;
             }
-            // Wholly past the far field's distance, of meshes the voxel world may stand in for: each is the
-            // voxel world's if it holds it as it is now, and asked only that.
-            bool past = !whole && far_field && boxed && look->mesh_count > 0 && !look->kept_as_mesh &&
-                        look->most_radius <= far_radius &&
-                        nearest2(look->lo, look->hi, frame.view.position) > past_from * past_from;
-            for (u32 k = 0; past && k < look->mesh_count; ++k) {
-                const MeshId id = look->meshes[k];
-                past = m_streamer->ready(id) && m_meshes[id].skin == nullptr;
+            const bool whole =
+                ready && (!far_field || !boxed || farthest2(look->lo, look->hi, frame.view.position) <= within * within);
+            // Of meshes the voxel world may stand in for (each is the voxel world's past the distance if it
+            // holds it as it is now).
+            bool may_go = ready && far_field && boxed && look->mesh_count > 0 && !look->kept_as_mesh &&
+                          look->most_radius <= far_radius;
+            for (u32 k = 0; may_go && k < look->material_count; ++k) {
+                may_go = !(look->materials[k] < frame.materials.size() && frame.materials[look->materials[k]].glass);
             }
-            for (u32 k = 0; past && k < look->material_count; ++k) {
-                past = !(look->materials[k] < frame.materials.size() && frame.materials[look->materials[k]].glass);
-            }
+            const bool past = !whole && may_go && nearest2(look->lo, look->hi, frame.view.position) > past_from * past_from;
             if (past) {
                 ++m_cells_past;
-                // Most often the voxel world holds the whole cell: asked once, about all of it. (Those
-                // always meshes are drawn either way, in their place.)
-                if (m_voxels->holds_all(c.first, c.count, look->holes, look->kept, holds_seen)) {
-                    ++m_cells_held;
-                    m_far_culled += c.count - static_cast<u32>(look->holes.size() + look->kept.size());
-                    for (const u32 k : look->kept) {
-                        m_valid.push_back(c.first + k);
-                        m_valid_alone.push_back(c.first + k);
+                if (past_cell(c, *look)) ++m_cells_held;
+            } else if (whole) {
+                ++m_cells_whole;
+                whole_cell(c, *look);
+            } else if (may_go) {
+                // Across the distance: by square (CellLook::squares), only those across it one by one.
+                ++m_cells_split;
+                constexpr u32 squares = CellLook::k_squares * CellLook::k_squares;
+                std::array<u8, squares> state{}; // 0 across, 1 within, 2 past
+                for (u32 k = 0; k < squares; ++k) {
+                    m_square_lists[k].clear();
+                    const CellLook::Square& q = look->squares[k];
+                    if (!(q.lo.x <= q.hi.x)) continue; // (none in it)
+                    if (farthest2(q.lo, q.hi, frame.view.position) <= within * within) {
+                        state[k] = 1;
+                    } else if (nearest2(q.lo, q.hi, frame.view.position) > past_from * past_from) {
+                        state[k] = 2;
                     }
-                    continue;
                 }
-                usize hole = 0, kept = 0;
-                for (u32 i = c.first; i < c.first + c.count; ++i) {
-                    if (hole < look->holes.size() && look->holes[hole] == i - c.first) {
-                        ++hole;
-                    } else if (kept < look->kept.size() && look->kept[kept] == i - c.first) {
+                // Each instance: 0 a hole, 1 drawn (a kept one, or within the distance), 2 past it (the voxel
+                // world's where it holds their square). Those of a square across the distance are measured one by one, but
+                // asked of the voxel world with the rest of their square, once (a square not held: drawn as meshes).
+                m_split_marks.assign(c.count, 1);
+                for (const u32 h : look->holes) m_split_marks[h] = 0;
+                usize kept = 0;
+                for (u32 r = 0; r < c.count; ++r) {
+                    if (m_split_marks[r] == 0) continue;
+                    if (kept < look->kept.size() && look->kept[kept] == r) {
                         ++kept;
-                        m_valid.push_back(i);
-                        m_valid_alone.push_back(i);
-                    } else if (m_voxels->holds(i, holds_seen)) {
+                        continue;
+                    }
+                    const u32 k = look->square[r];
+                    bool gone = state[k] == 2;
+                    if (state[k] == 0) {
+                        // (As left_to_voxels measures it; the cell's look says the rest: small enough, still,
+                        // no glass, no always mesh but those kept apart.)
+                        const Instance& in = frame.instances[c.first + r];
+                        const geometry::ClusterMesh* m = mesh(in.mesh);
+                        const geometry::Sphere& bounds = m->bounds;
+                        const Vec3 o = rotate(in.rotation, Vec3{bounds.center.x * in.scale.x, bounds.center.y * in.scale.y,
+                                                                bounds.center.z * in.scale.z});
+                        const DVec3 centre = in.position + DVec3{o.x, o.y, o.z};
+                        gone = length(centre - frame.view.position) - stand_in_radius_of(*m, in.scale) > far_distance;
+                    }
+                    if (gone) {
+                        m_split_marks[r] = 2;
+                        m_square_lists[k].push_back(c.first + r);
+                    }
+                }
+                std::array<bool, squares> held{};
+                for (u32 k = 0; k < squares; ++k) {
+                    held[k] = !m_square_lists[k].empty() && m_voxels->holds_these(m_square_lists[k], holds_seen);
+                }
+                // (Those drawn are one drawn cell with the cell's look: what it says of the cell holds for any
+                // of its instances.)
+                const u32 at = static_cast<u32>(m_valid.size());
+                for (u32 r = 0; r < c.count; ++r) {
+                    const u32 i = c.first + r;
+                    const u8 how = m_split_marks[r];
+                    if (how == 0) continue; // (no mesh: never drawn)
+                    if (how == 2 && held[look->square[r]]) {
                         ++m_far_culled;
                     } else {
                         m_valid.push_back(i);
-                        m_valid_alone.push_back(i);
                     }
                 }
-            } else if (whole) {
-                ++m_cells_whole;
-                const u32 at = static_cast<u32>(m_valid.size());
-                usize hole = 0;
-                for (u32 i = c.first; i < c.first + c.count; ++i) {
-                    if (hole < look->holes.size() && look->holes[hole] == i - c.first) {
-                        ++hole; // (no mesh: never drawn)
-                    } else {
-                        m_valid.push_back(i);
-                    }
-                }
-                m_drawn_cells.push_back({at, static_cast<u32>(m_valid.size()) - at, look});
+                if (m_valid.size() > at) m_drawn_cells.push_back({at, static_cast<u32>(m_valid.size()) - at, look});
             } else {
                 for (u32 i = c.first; i < c.first + c.count; ++i) one(i);
             }
@@ -6545,6 +6684,8 @@ void Renderer::copy_streaming_stats() {
     m_stats.cells_whole = m_cells_whole;
     m_stats.cells_past = m_cells_past;
     m_stats.cells_held = m_cells_held;
+    m_stats.cells_split = m_cells_split;
+    m_stats.cells_looked = m_cells_looked;
     const ShadowStats& sh = m_shadows->stats();
     m_stats.shadows = m_shadows_on;
     m_stats.shadow_pages = m_shadows_on ? sh.resident : 0u;
@@ -6567,6 +6708,7 @@ void Renderer::copy_streaming_stats() {
     m_stats.gi_waiting = gi.waiting;
     m_stats.gi_allowed = m_gi_on ? m_gi_allowed : 0u;
     m_stats.gi_ms_per_brick = m_gi_on ? m_gi_budget->ms_per_brick() : 0.0f;
+    m_stats.gi_fixed_ms = m_gi_on ? m_gi_budget->fixed_ms() : 0.0f;
     m_stats.gi_lamps = m_gi_on ? m_gi_lamps : 0u;
     m_stats.gi_bodies = m_gi_on ? m_gi_bodies : 0u;
 }
@@ -6772,7 +6914,7 @@ bool Renderer::light_voxels(rhi::CommandList& cmd, const FrameData& data, const 
                 push.count = static_cast<u32>(jobs.size());
                 cmd.set_pipeline(m_light_voxels);
                 cmd.push(push);
-                cmd.dispatch(push.count);
+                cmd.dispatch(push.count); // (a thread per voxel)
                 m_gi_lamps = lamps ? m_voxel_lamp_lists->lit() : 0u;
             } else {
                 m_light_plan->lost(); // lit next frame instead (they read as not lit meanwhile)

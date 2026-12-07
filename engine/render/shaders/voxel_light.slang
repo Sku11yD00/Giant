@@ -168,10 +168,16 @@ groupshared uint g_filled[k_brick_voxels];
 groupshared uint g_count;
 groupshared float g_body_sun[k_max_voxel_bodies]; // per listed body: whether the sun reaches it
 
-// One group per brick. Its filled voxels are listed first, then shared out
-// evenly (a brick is mostly empty: a surface's shell).
+// One group per brick, 256 threads: its filled voxels are listed first (in
+// order within each wave: neighbours' marches run alike), then lit one a
+// thread, two at most. A brick's time is a voxel's or two's, not up to 8
+// voxels' in turn as with 64 threads: a forest's bricks are full and their
+// marches long, and the frame waited on the slowest brick however few were
+// lit. (512 threads would need the shader in 128 registers a thread.)
+static const uint k_light_threads = 256;
+
 [shader("compute")]
-[numthreads(64, 1, 1)]
+[numthreads(256, 1, 1)]
 void cs_light(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
     if (group.x >= push.count) {
         return;
@@ -191,15 +197,21 @@ void cs_light(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
         g_count = 0;
     }
     GroupMemoryBarrierWithGroupSync();
-    for (uint k = 0; k < k_brick_voxels / 64; ++k) {
-        const uint i = lane + k * 64;
-        const uint word = pool.Load(base + (i >> 5) * 4);
-        if (((word >> (i & 31u)) & 1u) != 0u) {
-            uint slot;
-            InterlockedAdd(g_count, 1u, slot);
-            g_filled[slot] = i;
+    for (uint k = 0; k < k_brick_voxels / k_light_threads; ++k) {
+        const uint v = lane + k * k_light_threads;
+        const uint word = pool.Load(base + (v >> 5) * 4);
+        const bool full = ((word >> (v & 31u)) & 1u) != 0u;
+        // A slot a filled voxel: one add a wave, the wave's in order.
+        const uint wave_full = WaveActiveCountBits(full);
+        uint first = 0;
+        if (WaveIsFirstLane() && wave_full > 0u) {
+            InterlockedAdd(g_count, wave_full, first);
+        }
+        first = WaveReadLaneFirst(first);
+        if (full) {
+            g_filled[first + WavePrefixCountBits(full)] = v;
         } else {
-            light.Store((index * k_brick_voxels + i) * 4, 0u); // empty: never read
+            light.Store((index * k_brick_voxels + v) * 4, 0u); // empty: never read
         }
     }
     GroupMemoryBarrierWithGroupSync();
@@ -255,7 +267,7 @@ void cs_light(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
     }
     GroupMemoryBarrierWithGroupSync();
     const uint count = g_count;
-    for (uint j = lane; j < count; j += 64) {
+    for (uint j = lane; j < count; j += k_light_threads) {
         const uint i = g_filled[j];
         const uint packed = pool.Load(base + 64 + i * 4);
         const float3 n = unpack_normal(packed);

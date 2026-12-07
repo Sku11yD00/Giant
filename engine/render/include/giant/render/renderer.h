@@ -39,6 +39,7 @@
 #include <memory>
 #include <optional>
 #include <span>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -1270,6 +1271,8 @@ struct RenderStats {
     u32 cells_whole = 0;    // cells drawn whole (each wholly within the far field's distance), not one by one
     u32 cells_past = 0;     // cells wholly past it, each instance asked only whether the voxel world holds it
     u32 cells_held = 0;     // of those, cells the voxel world held whole (asked once, not instance by instance)
+    u32 cells_split = 0;    // cells across the far field's distance, looked at by square (CellLook::squares)
+    u32 cells_looked = 0;   // cells whose instances were looked over afresh (new or changed cells, or their meshes made again: not those that only moved in the list)
     // Sun shadows (this frame, on the CPU; requests are a few frames old).
     bool shadows = false;     // on this frame
     u32 shadow_pages = 0;     // pages with room in the pool
@@ -1295,7 +1298,8 @@ struct RenderStats {
     u32 gi_cleared = 0;   // bricks new in the pool, cleared to wait for their light
     u32 gi_waiting = 0;   // new or rebuilt bricks not lit yet
     u32 gi_allowed = 0;   // bricks it was allowed this frame (gi_bricks_per_frame, held to gi_ms_per_frame)
-    float gi_ms_per_brick = 0.0f; // the "gi" pass's GPU time a brick lit, as measured lately (0: not yet)
+    float gi_ms_per_brick = 0.0f; // the "gi" pass's GPU time a brick lit adds, as measured lately (0: not yet)
+    float gi_fixed_ms = 0.0f;     // ...and its time however few are lit (0: not fitted yet)
     // Reflections (this frame).
     bool reflections = false;        // voxel cones on
     bool screen_reflections = false; // screen-space rays on
@@ -2311,6 +2315,7 @@ private:
     struct CellLook {
         static constexpr u32 k_kept = 4; // meshes and materials at most (more: not usable)
         u64 version = 0;         // of the cell looked at (0: none)
+        u32 first = 0;           // ...its place in FrameInput::instances
         u32 count = 0;
         bool usable = false;     // false: more meshes or materials than kept, or a mesh not there yet
         u64 meshes_version = 0;  // the mesh table's when a mesh was not there (looked at again once it moves)
@@ -2325,8 +2330,31 @@ private:
         bool finite = true;        // every instance's place and sphere finite (else not usable)
         std::vector<u32> holes; // its instances with no mesh (k_no_mesh: never drawn), from its first
         std::vector<u32> kept;  // its always_mesh ones (drawn wherever they are; not in lo/hi), from its first
+        // Its instances by square: k_squares x k_squares of its places' box (x and z), each square with the
+        // box round its spheres (as lo/hi; none in it: lo past hi). A cell across the far field's distance
+        // is looked at by square: the instances of one within it drawn, of one past it the voxel world's
+        // where it holds them (the bricks under the square asked once), only those of the rest one by one.
+        static constexpr u32 k_squares = 4;
+        struct Square {
+            DVec3 lo{}, hi{};
+        };
+        std::array<Square, k_squares * k_squares> squares{};
+        std::vector<u8> square; // each instance's, from its first (holes' and kept ones': unused)
     };
     std::vector<CellLook> m_cell_looks; // by the cell's place in FrameInput::cells
+    // Last frame's looks by their cell's version, moved to the cell's place this frame: the cells'
+    // order changes as cells come and go, and every look after one that came or went was worked
+    // out again (most of a forest's 450 cells a frame, a frame of tens of ms flying low).
+    std::vector<CellLook> m_next_looks;
+    std::unordered_map<u64, u32> m_look_at;
+    struct LookSphere {
+        u32 at = 0; // from the cell's first
+        DVec3 centre{};
+        double radius = 0.0;
+    };
+    std::vector<LookSphere> m_look_spheres; // cell_look's, while it works
+    std::array<std::vector<u32>, CellLook::k_squares * CellLook::k_squares> m_square_lists; // a split cell's, by square
+    std::vector<u8> m_split_marks; // a split cell's instances this frame (render: 0 hole, 1 drawn, 2 past)
     // This frame's cells with every instance drawn as a mesh (but those with no mesh), in order: each the
     // run of m_valid from `at`, `drawn` long.
     struct DrawnCell {
@@ -2354,7 +2382,7 @@ private:
     bool m_far_field = false;    // this frame
     std::vector<gpu::VoxelLevel> m_voxel_levels; // this frame's, reused
     u32 m_far_culled = 0;        // this frame: instances left to the voxel world
-    u32 m_cells_whole = 0, m_cells_past = 0, m_cells_held = 0; // this frame: RenderStats' own
+    u32 m_cells_whole = 0, m_cells_past = 0, m_cells_held = 0, m_cells_split = 0, m_cells_looked = 0; // this frame: RenderStats' own
     std::vector<u32> m_selected; // CPU culling: clusters of one instance
     std::vector<u32> m_entries;  // CPU culling: (instance, cluster) pairs, flattened
     std::vector<u32> m_wanted;   // CPU culling: groups of one instance not loaded

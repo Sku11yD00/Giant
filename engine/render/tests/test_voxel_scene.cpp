@@ -2055,11 +2055,11 @@ GIANT_TEST("voxel scene: far tiles are kept by group, and a voxel as wide as a t
     Bench b(1024, VoxelScene::k_auto, 64.0f); // (voxels of 64 m and 128 m: a tile is one voxel of level 0)
     GIANT_CHECK(b.voxels->init());
     // Woods on every tile from -10 to 10 each way but (3, 3), over nine groups, on both sides of 0
-    // (70 m high: a 64 m voxel each; one lower than a voxel would be none).
+    // (20 m woods from 2 m: in each 64 m voxel a slab cut at their top, 0 m to 24 m).
     std::vector<FarTile> tiles;
     for (i32 z = -10; z <= 10; ++z) {
         for (i32 x = -10; x <= 10; ++x) {
-            if (x != 3 || z != 3) tiles.push_back(wood(x, z, 2.0f, 70.0f));
+            if (x != 3 || z != 3) tiles.push_back(wood(x, z, 2.0f, 20.0f));
         }
     }
     GIANT_CHECK(b.voxels->set_far_tiles(tiles, {}) == 0 && b.voxels->far_tiles() == 440);
@@ -2069,6 +2069,7 @@ GIANT_TEST("voxel scene: far tiles are kept by group, and a voxel as wide as a t
                 !at(11, 0) && !at(-11, -11));
     u32 packed = 0;
     GIANT_CHECK(b.voxel_at({-300.0, 20.0, -300.0}, packed) && std::fabs(voxel::unpack_color(packed).y - 0.5f) < 0.05f);
+    GIANT_CHECK(voxel::cut_voxel(packed) && voxel::cut_bottom(packed) == 0.0f && voxel::cut_top(packed) == 6.0f / 16.0f);
     // One brick's tiles are one block each (never their 64 columns).
     GIANT_CHECK(b.voxels->most_blocks_in_a_brick() <= 64 * 4);
     // A whole group goes (tiles 0 to 7 each way), and one tile of another: only those.

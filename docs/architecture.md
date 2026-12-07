@@ -1134,7 +1134,17 @@ cell's work, not the world's:
   fails. From 650 m up over the forest gate's forest this took
   "render/instances" from about 63 ms to 30 on the build machine's slow
   core (null device; before, every cell held a ground tile and so went
-  one by one).
+  one by one). A cell across the distance (with the forest's 64 m cells and a far
+  field 300 to 600 m off, a ring of about 50 cells and a quarter of
+  its trees are) is looked at by square: its look keeps its
+  instances' square of a 4 x 4 grid over its places and each square's
+  box round its spheres (`CellLook::squares`); a square within the
+  distance has its instances drawn, one past it is asked of the voxel
+  world once (`VoxelScene::holds_these`: each held as it is, the bricks
+  under them all together) and only the instances of squares across it
+  one by one (`cells_split`). (Runs of the instances in their order
+  were tried first: a cell's placements are not in place order, so
+  each run's box was the whole cell.)
 - **Instances stay on the GPU (N3 part 2, `src/instance_store.h`).** One
   buffer keeps every instance, in frame order, from frame to frame; a frame
   uploads only the cells not as before (all of them for a fresh layout,
@@ -1545,19 +1555,23 @@ cut into tiles, one per world cell, kept in `Scene::terrain`:
   a tile again on its workers, each column a block of stand-in voxels
   (`voxel::BrickBuilder::add_block`: a voxel is filled when the cover
   of the columns in it reaches its dithered threshold, so a thin wood
-  is a sparse field and a thick one solid; a column lower than the
-  voxel adds nothing, and a voxel takes a column only where it fills
-  half the voxel's height or more: its top and bottom rounded to the
-  nearest voxel, since the far field shows a stand-in voxel whole in
-  front of the ground's mesh. A voxel a 20 m wood only touched stood as
-  a 64 m green cube on the horizon, and one it half filled as a 32 m
-  one); a level whose voxel is as wide as a tile (64 m and up) takes
-  each tile as one block. So a wood shows where the voxels are no
-  taller than its trees (for 20 m trees, the 16 m voxels: about 2 km)
-  and stands at most half a voxel over them; past that the ground's
-  own colour shows (tinting the far ground by its canopies, or keeping
-  each column's top in the voxel so it is drawn cut there, is the
-  lever for more). The far
+  is a sparse field and a thick one solid). A voxel only columns fill
+  is a cut voxel (`voxel::pack_cut_voxel`): a slab of it from the
+  columns' lowest bottom, as thick as they are on average by cover (so
+  on a slope it lies on the low side's ground), down to the voxel's
+  floor where its own ground is in it too (still met), in sixteenths of
+  its height; water over half the voxel wins over it, and a sliver
+  under a sixteenth where a column goes on into the next voxel is left
+  to that one. It is packed in a normal code nothing else makes (first
+  octahedral byte 0, the second the slab; it faces up). Every march
+  (`voxel_march.slang`: the far field, sun and bounce rays) hits a cut
+  voxel only where the ray meets its slab, and cones take it as fog
+  that thick (`voxel_fill`). A level whose voxel is as wide as a tile
+  (64 m and up) takes each tile as one block. So a 20 m wood is a 20 m
+  slab in a 64 m voxel out to the horizon, not a 64 m green cube (as a
+  voxel drawn whole stood once), nor gone past the voxels as tall as
+  its trees (as it was after, when a column lower than a voxel added
+  nothing: woods ended about 2 km out). The far
   field shows them: the frame's `far_field_distance` is held to the
   placer's radius less half a cell's diagonal while tiles are held, so
   no ring of bare ground lies between the last trees drawn and the
@@ -8201,19 +8215,28 @@ as standing still.
   shared exponent, `voxel::pack_light`) and a bit for whether the sun
   reaches it. A word of 0 means "not lit yet".
 - The GPU lights up to `gi_bricks_per_frame` bricks a frame (256 by
-  default, at least one; one group per brick, its filled voxels shared out
-  evenly), fewer where they cost more than `gi_ms_per_frame` (1.5 ms by
+  default, at least one; a 256-thread group per brick, its filled voxels
+  listed first (in order within a wave) and lit one a thread, two at most, so
+  a brick takes a voxel's or two's time rather than up to eight in turn: a forest's full bricks with long
+  marches made the frame wait on the slowest brick however few were lit), fewer where they cost more than `gi_ms_per_frame` (1.5 ms by
   default; 0: no cap) allows: the renderer takes the "gi" GPU timing a
-  frame or two late, divides it by the bricks lit then, smooths that (up
-  quickly, down slowly: `VoxelLightBudget`) and lights what fits the time,
-  never under 32 bricks (twice that while over four times as many new
+  frame or two late against the bricks lit then and fits it as a fixed part
+  and a part a brick (least squares, newer frames weighing more:
+  `VoxelLightBudget`; 4 frames in every 64 light half the bricks, so the fit
+  sees more than one count, and a time over 1.25 times the fit's is put
+  down to the bricks at once, the fit starting again), and lights what fits
+  the time, all of them where the fixed part alone is over it and they add
+  little (on a big GPU the bricks are lit side by side, so the pass takes
+  about its slowest brick's time however few: a time split evenly over the
+  bricks held a forest at 32 bricks and 5.3 ms on an RTX 5090), never under 32 bricks (twice that while over four times as many new
   bricks wait to be lit, flying into new ground; the new bricks'
-  clears, a plain fill, are left out of the "gi" timing, and the pairing waits for two
-  frames lit). A forest's bricks are full of leaf voxels, a
+  clears, a plain fill, are left out of the "gi" timing, and a timing is taken only where
+  the last two frames lit about as many bricks, within 5%, as it is a
+  frame or two late). A forest's bricks are full of leaf voxels, a
   town's are surface shells, so the same 256 bricks cost several times as
   much there (7.9 ms against about 1.9 on an RTX 5090); the cap holds the
   pass on a mainstream card, and light follows the sun and changes more
-  slowly there instead. `last_frame.gi` has `allowed` and `ms_per_brick`. For each filled voxel: a march through the voxel world towards
+  slowly there instead. `last_frame.gi` has `allowed`, `ms_per_brick` and `fixed_ms`. For each filled voxel: a march through the voxel world towards
   the sun (from its own level up) sets the sun bit, and six cones over the
   hemisphere around its normal (one straight out, five at 60 degrees,
   cosine weighted, 30 degree half angle) gather the light. A cone steps
