@@ -132,7 +132,10 @@ public:
         DVec3 y;
         DVec3 z;
     };
-    static Basis basis_for(const Vec3& sun_direction);
+    // (With a previous basis, its turn is kept while it still keeps the
+    // world's edges well off the texel rows, so the grid does not swing
+    // from one sun step to the next.)
+    static Basis basis_for(const Vec3& sun_direction, const Basis* previous = nullptr);
     const Basis& basis() const { return m_basis; }
     DVec3 to_light(const DVec3& world) const;
     // Depths are 0.5 - (light z - anchor) / depth range (larger: nearer
