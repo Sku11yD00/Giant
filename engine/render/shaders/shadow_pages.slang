@@ -291,17 +291,21 @@ float shadow_tent(ShadowAt a, ByteAddressBuffer table, ByteAddressBuffer atlas, 
 }
 
 // The same on 12 x 12 taps, for a tent `k_shadow_tent_fine` texels wide on
-// the level two finer than the edge's width asks for: as wide an edge as
-// shadow_tent's one level finer, from texels half the size. A tent over
-// texels shows its texels' staircase as a ripple along a straight edge of
-// about a fifth of a texel (at most angles to the texel rows, after the
-// view's turn), which near the camera is a few pixels: the same ripple in
-// texels half the size, half as many pixels, and spread over twice as many
-// texels, smaller again (about a fifth to a quarter in all). Three loads a
-// row on the page-local path (most), 12 x 12 taps across a page's edge.
+// the level two finer than the edge's width asks for. A tent over texels
+// shows their staircase as a ripple along a straight edge of about a fifth
+// of a texel at most angles to the texel rows (after the view's turn: only
+// 45 degrees is clean), which near the camera was teeth a few pixels high:
+// texels half the size and twice as many under the tent leave about a
+// quarter of it. Its edge (spread 0.61 of the edge level's texels) is a
+// quarter narrower than shadow_tent's one level finer (0.82); where the
+// level two finer is not to be had (finer than the point's own, outside
+// its window, not drawn), shadow_tent takes `k_shadow_tent_near` on the
+// level one finer instead, as wide as this. Three loads a row on the
+// page-local path (most); 12 x 12 taps across a page's edge.
 static const float k_shadow_tent_fine = 6.0;
+static const float k_shadow_tent_near = 3.0; // (on the level one finer: as wide as k_shadow_tent_fine two finer)
 
-float shadow_tent12(ShadowAt a, ByteAddressBuffer table, ByteAddressBuffer atlas, float radius = k_shadow_tent) {
+float shadow_tent12(ShadowAt a, ByteAddressBuffer table, ByteAddressBuffer atlas, float radius = k_shadow_tent_fine) {
     const int2 base = int2(floor(a.uv - radius + 0.5));
     float wx[12];
     [unroll] for (int i = 0; i < 12; ++i) {
@@ -314,7 +318,7 @@ float shadow_tent12(ShadowAt a, ByteAddressBuffer table, ByteAddressBuffer atlas
                           all(local + 12 <= int2(k_shadow_texels, k_shadow_texels));
     const uint entry = one_page ? table.Load(a.level_at + shadow_slot(a.lv, base) * 4) : k_shadow_no_page;
     if (one_page && entry != k_shadow_no_page && (entry & k_shadow_drawn_bit) != 0u) {
-        // (A row's eight depths are side by side in the page: two loads.)
+        // (A row's twelve depths are side by side in the page: three loads.)
         uint at = (entry & 0xFFFFu) * (k_shadow_texels * k_shadow_texels) + uint(local.y) * k_shadow_texels + uint(local.x);
         [loop] for (int j = 0; j < 12; ++j) {
             const uint4 d0 = atlas.Load4(at * 4);
@@ -639,13 +643,17 @@ float shadow_soften(Shadows s, ByteAddressBuffer levels, ByteAddressBuffer table
                 }
                 if (fine.inside && fine.drawn) {
                     // From two levels finer where drawn (shadow_tent12), with the same margin in metres.
-                    if (level >= 2) {
+                    // (Not finer than the point's own level: its pages are the ones on screen asked for.)
+                    if (level >= 2 && level - 2 >= own.level) {
                         ShadowAt finer = shadow_at(s, levels, table, view, level - 2, world, n, tangent, push, 12.0);
-                        finer.depth += 2.0 * finer.lv.texel_size * s.depth_scale;
+                        finer.depth += 3.0 * finer.lv.texel_size * s.depth_scale; // (the fine one's margin: one fine texel and a half more)
                         if (ask && finer.inside) {
                             shadow_request(s, level - 2, finer.slot);
                         }
-                        if (finer.inside && finer.drawn) {
+                        // (The tent's reach inside the window: taps past it would be dropped.)
+                        const bool room = all(finer.uv >= float2(k_shadow_tent_fine, k_shadow_tent_fine)) &&
+                                          all(finer.uv < float2(k_shadow_window - k_shadow_tent_fine, k_shadow_window - k_shadow_tent_fine));
+                        if (finer.inside && room && finer.drawn) {
                             lit = shadow_tent12(finer, table, atlas, k_shadow_tent_fine);
                             // (Casters grow `grow` of each level's texel: a third of the 3 x 3's weight on
                             // a texel at its middle, 1 / radius of a tent's.)
@@ -653,10 +661,10 @@ float shadow_soften(Shadows s, ByteAddressBuffer levels, ByteAddressBuffer table
                         }
                     }
                     if (lit < 0.0) {
-                        lit = shadow_tent(fine, table, atlas);
-                        // (Casters grow `grow` of a finer texel; a tent puts 1 / k_shadow_tent of its
+                        lit = shadow_tent(fine, table, atlas, k_shadow_tent_near);
+                        // (Casters grow `grow` of a finer texel; a tent puts 1 / its radius of its
                         // weight on a texel at its middle, against a third in the 3 x 3 filter.)
-                        g = grown * 3.0 / k_shadow_tent;
+                        g = grown * 3.0 / k_shadow_tent_near;
                     }
                 }
                 if (lit < 0.0) {
