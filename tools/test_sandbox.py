@@ -128,9 +128,14 @@ def main():
         open(mine, "wb").close()
         got = parse(["sandbox.py", "editor", "--character", mine, "--check", "--hidden", "--backend", "null"])
         check(got["editor"] == "editor" and got["character"] == mine.replace("\\", "/") and got["figure"] is None
-              and got["check"] and got["options"] == ["--hidden", "--backend", "null"], f"the command line: {got}")
+              and got["check"] and got["clock"] == 1.0 and got["options"] == ["--hidden", "--backend", "null"],
+              f"the command line: {got}")
+        fast = parse(["sandbox.py", "editor", "--clock", "20"])
+        check(fast["clock"] == 20.0 and fast["options"] == [], f"--clock 20: {fast}")
         for wrong in (["sandbox.py"], ["sandbox.py", "--check"], ["sandbox.py", "editor", "--character"],
-                      ["sandbox.py", "editor", "--figure", os.path.join(folder, "none.glb")]):
+                      ["sandbox.py", "editor", "--figure", os.path.join(folder, "none.glb")],
+                      ["sandbox.py", "editor", "--clock"], ["sandbox.py", "editor", "--clock", "fast"],
+                      ["sandbox.py", "editor", "--clock", "-1"]):
             try:
                 parse(wrong)
                 check(False, f"{wrong} should be refused")
