@@ -136,14 +136,16 @@ static const uint k_crown_samples = 12; // along the ray through the crowns' ban
 // wood's outline against the sky is a row of crowns, not a box, at every level (the band is the
 // same depth however the wood's top falls in the voxels: the voxel under a thin top slab is
 // carved too).
+// `side`: met where it comes in, under the slab's top (through a side, or from inside it).
 float enter_woods(float3 p, float3 dir, float3 inv_dir, float3 lo, float3 hi, bool carved, float top, float dip,
-                  float2 shift) {
+                  float2 shift, out bool side) {
     const float t_in = enter_distance(p, inv_dir, lo, hi);
+    const float3 at = p + dir * max(t_in, 0.0);
+    side = t_in >= 0.0 && at.y < hi.y - 1e-3 * (hi.x - lo.x);
     if (t_in < 0.0 || !carved) {
         return t_in;
     }
     const float band = top - dip; // (under it: solid)
-    const float3 at = p + dir * t_in;
     if (at.y <= band) {
         return t_in;
     }
@@ -164,9 +166,11 @@ float enter_woods(float3 p, float3 dir, float3 inv_dir, float3 lo, float3 hi, bo
         const float t = t_in + (t_end - t_in) * float(s) / float(samples);
         const float3 q = p + dir * t;
         if (q.y <= top - dip * (1.0 - crown_height(q.xz + shift, k_crown_size))) {
+            side = side && s == 0u;
             return t;
         }
     }
+    side = false;
     return sure ? t_end : -1.0;
 }
 
@@ -209,11 +213,13 @@ uint slot_of(int3 brick, int n) {
 // however coarse the level it goes on in (zero normal: none left out).
 // `hit_voxel`: metres the voxel it met spans (whichever level, or stand-in
 // brick, it was found on). `crowns`: far woods' tops carved in crowns
-// (enter_woods), or flat (their slabs whole).
+// (enter_woods), or flat (their slabs whole). `hit_side`: a far wood (a
+// cut voxel) met through its side or from inside, not from above.
 bool march_voxels_carved(VoxelWorld w, float3 origin, float3 dir, uint first_level, float t_start, float t_limit,
                          float4 skip, float4 ground, bool crowns, out float hit_t, out uint packed, out uint hit_at,
-                         out float hit_voxel) {
+                         out float hit_voxel, out bool hit_side) {
     hit_voxel = 0.0;
+    hit_side = false;
     hit_at = 0u;
     hit_t = 0.0;
     packed = 0u;
@@ -337,6 +343,7 @@ bool march_voxels_carved(VoxelWorld w, float3 origin, float3 dir, uint first_lev
             const uint found = pool.Load(base + 64 + i * 4);
             // A cut voxel: hit only where the ray meets its slab.
             float into = 0.0;
+            bool side = false;
             if (cut_voxel(found)) {
                 const float3 cell_min = sample_min + float3(v) * voxel;
                 // The woods' top: in this voxel (its slab ends under its top), at its top (nothing
@@ -396,13 +403,14 @@ bool march_voxels_carved(VoxelWorld w, float3 origin, float3 dir, uint first_lev
                 const float2 shift = float2(sample_brick.xz) * sample_size - sample_min.xz; // camera-relative to world
                 into = enter_woods(p, dir, inv_dir, cell_min + float3(0.0, cut_bottom(found) * voxel, 0.0),
                                    cell_min + float3(voxel, cut_top(found) * voxel, voxel), carved, top,
-                                   top - max(top - dip, lowest), shift);
+                                   top - max(top - dip, lowest), shift, side);
             }
             if (into >= 0.0 && t + into < t_limit) {
                 hit_t = t + into;
                 packed = found;
                 hit_at = index * 512u + i;
                 hit_voxel = voxel;
+                hit_side = side;
                 return true;
             }
         }
@@ -422,8 +430,9 @@ bool march_voxels_carved(VoxelWorld w, float3 origin, float3 dir, uint first_lev
 bool march_voxels_sized(VoxelWorld w, float3 origin, float3 dir, uint first_level, float t_start, float t_limit,
                         float4 skip, float4 ground, out float hit_t, out uint packed, out uint hit_at,
                         out float hit_voxel) {
+    bool hit_side;
     return march_voxels_carved(w, origin, dir, first_level, t_start, t_limit, skip, ground, true, hit_t, packed,
-                               hit_at, hit_voxel);
+                               hit_at, hit_voxel, hit_side);
 }
 
 bool march_voxels_from(VoxelWorld w, float3 origin, float3 dir, uint first_level, float t_start, float t_limit,
@@ -431,6 +440,14 @@ bool march_voxels_from(VoxelWorld w, float3 origin, float3 dir, uint first_level
     float hit_voxel;
     return march_voxels_sized(w, origin, dir, first_level, t_start, t_limit, skip, ground, hit_t, packed, hit_at,
                               hit_voxel);
+}
+
+// From the camera, as march_voxels, and whether a far wood was met through its side or from inside.
+bool march_voxels_side(VoxelWorld w, float3 dir, float t_start, float t_limit, float4 skip, out float hit_t,
+                       out uint packed, out uint hit_at, out bool hit_side) {
+    float hit_voxel;
+    return march_voxels_carved(w, float3(0.0, 0.0, 0.0), dir, 0u, t_start, t_limit, skip, float4(0.0, 0.0, 0.0, 0.0),
+                               true, hit_t, packed, hit_at, hit_voxel, hit_side);
 }
 
 // From the camera: the view ray through a pixel.

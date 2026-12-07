@@ -1593,7 +1593,12 @@ cut into tiles, one per world cell, kept in `Scene::terrain`:
   of tree tops, not a flat-topped green box. Under the band the wood
   is solid (no holes inside it); its normal stays up; the weather
   cover map marches it flat (`march_voxels_carved`), as it needs the
-  slab's top. A level whose voxel is as wide as a tile
+  slab's top. A far wood met through its side (where the trees drawn
+  end, at a clearing's edge, a step between columns) or from inside
+  (`march_voxels_side`) is lit as under trees: half the sky's light and
+  the sun as the shadow maps give it, not the light word of the voxel
+  met (lit on the wood's top, next to none deeper in, which showed as a
+  checker of light and dark cubes). A level whose voxel is as wide as a tile
   (64 m and up) takes each tile as one block. So a 20 m wood is a 20 m
   slab in a 64 m voxel out to the horizon, not a 64 m green cube (as a
   voxel drawn whole stood once), nor gone past the voxels as tall as

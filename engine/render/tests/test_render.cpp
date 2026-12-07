@@ -2470,8 +2470,7 @@ GIANT_TEST("render: d3d12 a far wood's outline against the sky is a row of crown
     device->destroy(target);
 }
 
-
-GIANT_TEST("render: d3d12 a far wood met from inside (where the trees drawn end) is lit as under trees, not by its voxels' light") {
+GIANT_TEST("render: d3d12 a far wood met through its side or from inside is lit as under trees, not by its voxels' light") {
     rhi::DeviceDesc desc;
     desc.backend = rhi::Backend::d3d12;
     desc.software_adapter = true;
@@ -2498,13 +2497,14 @@ GIANT_TEST("render: d3d12 a far wood met from inside (where the trees drawn end)
     target_desc.usage = rhi::TextureUsage::render_target;
     const rhi::TextureHandle target = device->create_texture(target_desc);
 
-    // A far wood 6 m high over a whole tile (z from -64 to 0), the far field beginning 12 m out.
-    // The camera, 7 m up at z 4, looks down so its middle ray is at 5.5 m where the far field
-    // begins, in the wood (level 0's half-metre voxels: the top one from 5.5 m, lit, those under
-    // it in the dark): rays from the rows just over the middle begin in the top voxel, those well
-    // under it in the ones beneath. Each is lit the same with the voxels' light (GI) on and off:
-    // the voxel it begins in gives it none (else the top voxels' light and the dark under them
-    // make a checker of cubes along where the trees drawn end).
+    // A far wood 6 m high over a whole tile (z from -64 to 0; level 0's half-metre voxels: the top
+    // one from 5.5 m, lit by the sky, the one under it nearly so, those deeper in the dark), the
+    // far field beginning 12 m out. The camera, 7 m up, looks down so its middle ray is at 5.5 m
+    // where it meets the wood: from z 4, where the far field begins, inside it (between the last
+    // trees drawn); from z 20, at its side (where the trees drawn end, 20 m out). The rows just
+    // over the middle meet the top voxel, those near the bottom (under 5 m) the ones in the dark.
+    // Both are lit the same, with the voxels' light (GI) on and off: the voxel met gives them none
+    // (else the top voxels' light and the dark under them make a checker of cubes).
     FarTile wood;
     wood.key = {0, -1};
     for (FarTileColumn& c : wood.columns) {
@@ -2522,10 +2522,9 @@ GIANT_TEST("render: d3d12 a far wood met from inside (where the trees drawn end)
     frame.settings.reflections = false;
     frame.settings.voxel_ms_per_frame = 1000.0f;
     frame.settings.gi_bricks_per_frame = 4096;
+    frame.settings.gi_ms_per_frame = 0.0f; // (every brick lit each frame: a software GPU is slow)
     frame.settings.far_field_distance = 12.0f;
-    frame.view.position = DVec3{32.0, 7.0, 4.0};
-    frame.view.orientation = quat_from_axis_angle({1.0f, 0.0f, 0.0f}, -std::asin(1.5f / 12.0f));
-    frame.view.vertical_fov_degrees = 8.0f; // (some 2.6 cm a row where the far field begins)
+    frame.view.vertical_fov_degrees = 8.0f; // (some 2.6 cm a row 12 m out, 4.4 cm 20 m out)
     frame.lighting.sun_direction = normalize_or_zero(Vec3{0.3f, 1.0f, 0.6f});
     frame.lighting.sun_light = {3.0f, 3.0f, 3.0f};
     frame.lighting.sky_light = {0.4f, 0.4f, 0.4f};
@@ -2542,16 +2541,9 @@ GIANT_TEST("render: d3d12 a far wood met from inside (where the trees drawn end)
         device->wait_idle();
         return device->read_texture(target);
     };
-    draw(2);
-    for (int i = 0; i < 40 && renderer->last_stats().voxel_pending > 0; ++i) draw(2);
-    GIANT_CHECK(renderer->last_stats().voxel_pending == 0);
-    const auto lit = draw(8);
-    frame.settings.gi = false;
-    const auto unlit = draw(4);
     const usize size = usize{k_w} * k_h * 4;
-    GIANT_CHECK(lit.size() == size && unlit.size() == size);
-    // The middle of each band of rows (the median over its middle columns: a few rays in the top
-    // voxel pass between its crowns and meet one further on, lit as usual).
+    // The middle of a band of rows (the median over its middle columns: a few rays in the top voxel
+    // pass between its crowns and meet one further on, lit as usual).
     const auto median = [&](const std::vector<u8>& image, u32 y0, u32 y1) {
         std::vector<int> sums;
         for (u32 y = y0; y < y1 && image.size() == size; ++y) {
@@ -2566,17 +2558,31 @@ GIANT_TEST("render: d3d12 a far wood met from inside (where the trees drawn end)
         std::nth_element(sums.begin(), sums.begin() + static_cast<std::ptrdiff_t>(sums.size() / 2), sums.end());
         return sums[sums.size() / 2];
     };
-    const int top_lit = median(lit, 29, 32), top_unlit = median(unlit, 29, 32);
-    const int under_lit = median(lit, 38, 52), under_unlit = median(unlit, 38, 52);
-    std::printf("far wood from inside: top voxel %d (GI off %d), under it %d (GI off %d)\n", top_lit, top_unlit,
-                under_lit, under_unlit);
-    GIANT_CHECK(top_lit > 0 && under_lit > 0);
-    GIANT_CHECK(std::abs(top_lit - top_unlit) <= 6 && std::abs(under_lit - under_unlit) <= 6);
-    GIANT_CHECK(std::abs(top_lit - under_lit) <= 6); // (no checker: the same wherever it begins)
+    for (const double from : {4.0, 20.0}) {
+        const float reach = from < 10.0 ? 12.0f : 20.0f; // (where the far field begins; the side)
+        frame.view.position = DVec3{32.0, 7.0, from};
+        frame.view.orientation = quat_from_axis_angle({1.0f, 0.0f, 0.0f}, -std::asin(1.5f / reach));
+        frame.settings.gi = true;
+        draw(2);
+        for (int i = 0; i < 40 && renderer->last_stats().voxel_pending > 0; ++i) draw(2);
+        GIANT_CHECK(renderer->last_stats().voxel_pending == 0);
+        const auto lit = draw(8);
+        frame.settings.gi = false;
+        const auto unlit = draw(4);
+        GIANT_CHECK(lit.size() == size && unlit.size() == size);
+        const int top_lit = median(lit, 29, 32), top_unlit = median(unlit, 29, 32);
+        const int under_lit = median(lit, 52, 64), under_unlit = median(unlit, 52, 64);
+        std::printf("far wood met from z %.0f: top voxel %d (GI off %d), deeper %d (GI off %d)\n", from, top_lit,
+                    top_unlit, under_lit, under_unlit);
+        GIANT_CHECK(top_lit > 0 && under_lit > 0);
+        GIANT_CHECK(std::abs(top_lit - top_unlit) <= 6 && std::abs(under_lit - under_unlit) <= 6);
+        GIANT_CHECK(std::abs(top_lit - under_lit) <= 6); // (no checker: the same wherever it is met)
+    }
     GIANT_CHECK(!device->device_lost());
     GIANT_CHECK(device->validation_errors() == 0);
     device->destroy(target);
 }
+
 GIANT_TEST("render: d3d12 reflects a block in a mirror floor, from the voxels and the screen") {
     rhi::DeviceDesc desc;
     desc.backend = rhi::Backend::d3d12;
