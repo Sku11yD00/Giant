@@ -65,7 +65,50 @@ ShadowPages::Basis ShadowPages::basis_for(const Vec3& sun_direction) {
     }
     // Any axis across will do; world up unless the sun is (nearly) overhead.
     const DVec3 up = std::fabs(z.y) < 0.99 ? DVec3{0.0, 1.0, 0.0} : DVec3{1.0, 0.0, 0.0};
-    const DVec3 x = normalize_or_zero(cross(up, z));
+    const DVec3 x0 = normalize_or_zero(cross(up, z));
+    const DVec3 y0 = cross(z, x0);
+    // Turned about the light so no straight edge of the world's own grid
+    // (walls, posts, boxes: world x, y and z) runs along the texel rows.
+    // An edge a few degrees off a texel axis is stored as a staircase with
+    // steps 1/tan(angle) texels long, longer than any soft filter, so it
+    // shows; at 45 degrees the steps are one texel and filter away. With no
+    // turn, posts and edges toward the sun lie exactly on texel y. The turn
+    // that keeps all three furthest from either axis is taken (on ties the
+    // one nearest 45 degrees), worked out once a sun view.
+    const DVec3 world_axes[3] = {{1.0, 0.0, 0.0}, {0.0, 1.0, 0.0}, {0.0, 0.0, 1.0}};
+    double seen[3] = {};       // each axis's angle in the unturned view, radians
+    bool counts[3] = {};       // axes nearly along the light leave no long edge
+    for (int i = 0; i < 3; ++i) {
+        const double ax = dot(world_axes[i], x0);
+        const double ay = dot(world_axes[i], y0);
+        counts[i] = ax * ax + ay * ay > 0.04; // more than ~11.5 degrees off the light
+        seen[i] = std::atan2(ay, ax);
+    }
+    constexpr double k_quarter = 1.5707963267948966;
+    const auto off_axis = [&](double roll) {
+        double worst = k_quarter * 0.5; // 45 degrees: as far as it gets
+        for (int i = 0; i < 3; ++i) {
+            if (!counts[i]) continue;
+            double a = std::fmod(seen[i] - roll, k_quarter);
+            if (a < 0.0) a += k_quarter;
+            worst = std::min(worst, std::min(a, k_quarter - a));
+        }
+        return worst;
+    };
+    constexpr int k_rolls = 180; // half-degree steps over a quarter turn
+    double best_roll = k_quarter * 0.5;
+    double best = off_axis(best_roll);
+    for (int r = 0; r < k_rolls; ++r) {
+        const double roll = k_quarter * double(r) / double(k_rolls);
+        const double score = off_axis(roll);
+        if (score > best + 1e-3 ||
+            (score > best - 1e-3 && std::fabs(roll - k_quarter * 0.5) < std::fabs(best_roll - k_quarter * 0.5))) {
+            best = score;
+            best_roll = roll;
+        }
+    }
+    const double c = std::cos(best_roll), s = std::sin(best_roll);
+    const DVec3 x = x0 * c + y0 * s;
     const DVec3 y = cross(z, x);
     return {x, y, z};
 }

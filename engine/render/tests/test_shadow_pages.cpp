@@ -51,6 +51,23 @@ GIANT_TEST("shadow pages: the light basis is orthonormal and looks away from the
     GIANT_CHECK_NEAR(length(none.x), 1.0, 1e-9);
 }
 
+GIANT_TEST("shadow pages: the light view is turned so walls and posts never run along the texel rows") {
+    // Box edges along world x, y or z a few degrees off a texel axis are
+    // stored as long staircases; the view keeps each at least 15 degrees off.
+    const Vec3 suns[] = {{0.94f, 0.34f, 0.0f}, {0.0f, 0.5f, 0.87f}, {0.6f, 0.6f, 0.53f}, {-0.97f, 0.24f, 0.05f},
+                         {0.3f, 0.8f, -0.52f}, {0.0f, 1.0f, 0.0f}, {0.02f, 0.2f, -0.98f}};
+    const DVec3 axes[] = {{1.0, 0.0, 0.0}, {0.0, 1.0, 0.0}, {0.0, 0.0, 1.0}};
+    for (const Vec3& sun : suns) {
+        const ShadowPages::Basis b = ShadowPages::basis_for(sun);
+        for (const DVec3& a : axes) {
+            const double ax = dot(a, b.x), ay = dot(a, b.y);
+            if (ax * ax + ay * ay < 0.05) continue; // along the light: no long edge
+            const double deg = std::atan2(std::fabs(ay), std::fabs(ax)) * 57.29577951308232;
+            GIANT_CHECK(std::min(deg, 90.0 - deg) > 14.5);
+        }
+    }
+}
+
 GIANT_TEST("shadow pages: sizes double per level and the pool is a square atlas") {
     ShadowPages s;
     GIANT_CHECK(s.levels() == 12);
@@ -681,7 +698,7 @@ GIANT_TEST("shadow pages: a full pool gives the page used longest ago") {
     desc.pool_pages = 3;
     ShadowPages s(desc);
     const DVec3 camera{0.0, 0.0, 0.0};
-    const DVec3 spots[] = {{-6.5, 0.0, -6.5}, {-4.5, 0.0, -6.5}, {-2.5, 0.0, -6.5}, {0.5, 0.0, -6.5}};
+    const DVec3 spots[] = {{-5.5, 0.0, -3.5}, {-3.5, 0.0, -3.5}, {-1.5, 0.0, -3.5}, {1.5, 0.0, -3.5}}; // (inside the 16 m window however it is turned)
     for (u32 i = 0; i < 3; ++i) {
         s.begin_frame(camera, k_up_sun);
         Requests r(s);
