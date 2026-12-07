@@ -798,7 +798,7 @@ float sun_visibility_from(Shadows s, float3 world, float3 n, float3 l, float pix
     // too fine to show it (`soften`).
     const float3 here = world;
     float3 world_before = here;
-    if (soften && n_dot_l > 0.0) {
+    if (soften && n_dot_l > 0.0 && (s.edge_mode & 128u) == 0u) { // TEST ONLY: bit 128, no lean
         if (old_first) {
             world_before = shadow_lean(s, levels, table, atlas, before, count, first, here, n, l, tangent, false);
         } else {
