@@ -11,55 +11,9 @@ namespace giant::editor {
 
 namespace {
 
-// Twice the signed area of a, b, c (x, z) measured from `o` (kept near the
-// points, so far from the origin the products stay exact enough).
 double cross(const world::WaterPoint& o, const world::WaterPoint& a, const world::WaterPoint& b,
              const world::WaterPoint& c) {
-    const double ax = a.x - o.x, az = a.z - o.z;
-    const double bx = b.x - o.x, bz = b.z - o.z;
-    const double cx = c.x - o.x, cz = c.z - o.z;
-    return (bx - ax) * (cz - az) - (bz - az) * (cx - ax);
-}
-
-// Whether any two edges of the closed shore that are not neighbours meet
-// (a sweep along x: edges sorted by their least x, each against those
-// starting before it ends). Touching counts.
-bool crosses_itself(std::span<const world::WaterPoint> p, const world::WaterPoint& o, double straight) {
-    const usize n = p.size();
-    std::vector<u32> order(n);
-    std::iota(order.begin(), order.end(), 0u);
-    const auto lo = [&](u32 e) { return std::min(p[e].x, p[(e + 1) % n].x); };
-    const auto hi = [&](u32 e) { return std::max(p[e].x, p[(e + 1) % n].x); };
-    std::sort(order.begin(), order.end(), [&](u32 a, u32 b) { return lo(a) < lo(b); });
-    const auto side = [&](const world::WaterPoint& a, const world::WaterPoint& b, const world::WaterPoint& c) {
-        const double s = cross(o, a, b, c);
-        return s > straight ? 1 : (s < -straight ? -1 : 0);
-    };
-    const auto on = [&](const world::WaterPoint& a, const world::WaterPoint& b, const world::WaterPoint& c) {
-        // c on the segment a-b (already known in line with it).
-        return std::min(a.x, b.x) <= c.x && c.x <= std::max(a.x, b.x) && std::min(a.z, b.z) <= c.z &&
-               c.z <= std::max(a.z, b.z);
-    };
-    for (usize i = 0; i < n; ++i) {
-        const u32 e = order[i];
-        const world::WaterPoint& a = p[e];
-        const world::WaterPoint& b = p[(e + 1) % n];
-        const double end = hi(e);
-        for (usize j = i + 1; j < n && lo(order[j]) <= end; ++j) {
-            const u32 f = order[j];
-            if (f == (e + 1) % n || e == (f + 1) % n) continue; // neighbours share a point
-            const world::WaterPoint& c = p[f];
-            const world::WaterPoint& d = p[(f + 1) % n];
-            if (std::max(c.z, d.z) < std::min(a.z, b.z) || std::max(a.z, b.z) < std::min(c.z, d.z)) continue;
-            const int s1 = side(a, b, c), s2 = side(a, b, d), s3 = side(c, d, a), s4 = side(c, d, b);
-            if (s1 * s2 < 0 && s3 * s4 < 0) return true;
-            if ((s1 == 0 && on(a, b, c)) || (s2 == 0 && on(a, b, d)) || (s3 == 0 && on(c, d, a)) ||
-                (s4 == 0 && on(c, d, b))) {
-                return true;
-            }
-        }
-    }
-    return false;
+    return world::shore_turn(o, a, b, c);
 }
 
 render::WaterVertex vertex(double x, double y, double z, float flow_x, float flow_z) {
@@ -142,7 +96,7 @@ std::vector<u32> clip_ears(std::span<const world::WaterPoint> given, bool& whole
     if (!(std::fabs(area) > 0.0) || !std::isfinite(area)) return out;
     // In a straight line within this much (a fraction of the shore's size squared).
     const double straight = std::fabs(area) * 1e-12;
-    if (crosses_itself(points, o, straight)) return out;
+    if (world::shore_crosses_itself(points)) return out;
     whole = true;
     // The shore as a ring (counter-clockwise), with which corners turn back.
     std::vector<u32> id(n), prev(n), next(n);

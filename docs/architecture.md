@@ -4869,8 +4869,27 @@ water goes from the heights alone (`engine/world/include/giant/world/hydrology.h
   still takes water in (its speed from the incoming flow), so a refill
   front runs down at its own speed.
 
-Nothing here is drawn or simulated yet; later pieces feed it from the
-scene's water and the GPU sim, and draw what it gives.
+**Water from the ground (piece 2).** What the drainage says becomes the
+scene's own water, so drawing, floating, swimming, the voxel world, wet
+ground and sounds follow it as they follow any lake or river.
+`basin_outline(grid, pool, tolerance)` traces the shore of a pool: the
+outer edge of the squares round its wet samples (squares meeting at a
+corner stay one shore, as the flood joins them), anticlockwise,
+Douglas-Peucker simplified (more if over `k_max_water_points`); islands
+stay inside, since water is drawn and found only where the ground lies
+under the level. `river_path` turns a reach into a river's path: a point
+about every `step` metres, smoothed (a sample path zigzags), the reach's
+width, the surface at the filled surface plus its depth (across a full
+basin, its level plus the depth running over its lip: never rising
+downstream), ending on the first sample of
+the reach below so rivers join. Two editor commands use them (undoable,
+one change each): `fill_basin` (x, z, optional level, radius) makes the
+lake the basin there holds, full to its spill by default, and returns the
+spill point and capacity; `trace_river` (x, z, flow in m^3/s, radius,
+lakes) follows that water down the loaded ground and makes the river,
+its speed by Manning's rule, plus a lake in each basin it fills on the
+way. Both read the loaded ground within their radius once (about a
+second at 1 m samples over 1 km: an authoring command, never in play).
 
 ## Navigation
 

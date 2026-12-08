@@ -95,3 +95,100 @@ GIANT_TEST("water commands: where water is, its level, depth over the ground and
     GIANT_CHECK(at[2].is_null()); // only the sea, under the ground
     GIANT_CHECK(at[3]["name"] == "low" && at[3]["depth"].is_null()); // no ground there
 }
+
+namespace {
+
+// Ground 8 m a sample over tiles (0..3, 0..3): a valley falling to x = 0
+// with a bowl 6 m deep in its floor round (128, 128).
+void valley_with_bowl(world::Terrain& t) {
+    t.set_samples(8);
+    for (i32 tz = 0; tz < 4; ++tz) {
+        for (i32 tx = 0; tx < 4; ++tx) {
+            world::Terrain::Heights h(64);
+            for (u32 j = 0; j < 8; ++j) {
+                for (u32 i = 0; i < 8; ++i) {
+                    const double x = tx * 64.0 + i * 8.0, z = tz * 64.0 + j * 8.0;
+                    const double bowl =
+                        std::max(0.0, 6.0 - std::hypot(x - 128.0, z - 128.0) * 0.25);
+                    h[j * 8 + i] =
+                        static_cast<float>(0.05 * x + 0.2 * std::abs(z - 128.0) - bowl + 20.0);
+                }
+            }
+            t.set({tx, tz}, h);
+        }
+    }
+}
+
+} // namespace
+
+GIANT_TEST("water commands: fill_basin makes a lake to the ground's spill; refused where water runs off") {
+    Fixture f;
+    valley_with_bowl(f.state.scene.terrain);
+    ai::CommandResult r = f.run("fill_basin", {{"name", "bowl"}, {"x", 128.0}, {"z", 128.0}});
+    GIANT_CHECK(r.ok);
+    GIANT_CHECK(f.state.scene.water.size() == 1 && f.state.scene.water[0].kind == world::WaterKind::lake);
+    const float spill = r.value["spill"]["level"].get<float>();
+    GIANT_CHECK(f.state.scene.water[0].level == spill);
+    GIANT_CHECK(r.value["capacity"].get<double>() > 0.0);
+    GIANT_CHECK(r.value["spill"]["x"].get<double>() < 128.0); // it spills down the valley
+    GIANT_CHECK(world::shore_crosses_itself(f.state.scene.water[0].outline) == false);
+    // The water is at the bowl's middle, at its level.
+    const auto here = world::water_at(f.state.scene.water, 128.0, 128.0);
+    GIANT_CHECK(here && here->level == spill);
+    // Lower: a smaller lake.
+    r = f.run("fill_basin", {{"name", "half"}, {"x", 128.0}, {"z", 128.0}, {"level", spill - 2.0}});
+    GIANT_CHECK(r.ok && r.value["volume"].get<double>() < r.value["capacity"].get<double>());
+    // Over the spill: lowered to it; under the ground: refused.
+    r = f.run("fill_basin", {{"name", "high"}, {"x", 128.0}, {"z", 128.0}, {"level", spill + 50.0}});
+    GIANT_CHECK(r.ok && f.state.scene.water.back().level == spill);
+    GIANT_CHECK(!f.run("fill_basin", {{"name", "low"}, {"x", 128.0}, {"z", 128.0}, {"level", -100.0}}).ok);
+    GIANT_CHECK(f.run("undo").ok);
+    GIANT_CHECK(!f.run("fill_basin", {{"name", "bowl"}, {"x", 128.0}, {"z", 128.0}}).ok); // the name is taken
+    GIANT_CHECK(!f.run("fill_basin", {{"name", "slope"}, {"x", 200.0}, {"z", 60.0}}).ok); // runs off
+    GIANT_CHECK(!f.run("fill_basin", {{"name", "none"}, {"x", 900.0}, {"z", 60.0}}).ok);  // no ground
+    GIANT_CHECK(f.run("undo").ok && f.state.scene.water.size() == 1);
+}
+
+GIANT_TEST("water commands: trace_river follows the ground down and fills the basin it crosses") {
+    Fixture f;
+    valley_with_bowl(f.state.scene.terrain);
+    ai::CommandResult r = f.run("trace_river", {{"name", "brook"}, {"x", 240.0}, {"z", 128.0}, {"flow", 4.0}});
+    GIANT_CHECK(r.ok && r.value["lakes_skipped"] == 0);
+    const auto& waters = f.state.scene.water;
+    GIANT_CHECK(waters.size() == 2);
+    GIANT_CHECK(waters[0].name == "brook" && waters[0].kind == world::WaterKind::river);
+    GIANT_CHECK(waters[0].path.front().x > 200.0 && waters[0].path.back().x < 8.5); // to the valley's foot
+    GIANT_CHECK(waters[0].flow > 0.0f);
+    GIANT_CHECK(waters[1].name == "brook lake 1" && waters[1].kind == world::WaterKind::lake);
+    GIANT_CHECK(f.run("undo").ok && f.state.scene.water.empty()); // one change
+    r = f.run("trace_river", {{"name", "brook"}, {"x", 240.0}, {"z", 128.0}, {"flow", 4.0}, {"lakes", false}});
+    GIANT_CHECK(r.ok && f.state.scene.water.size() == 1);
+    for (usize k = 1; k < f.state.scene.water[0].path.size(); ++k) {
+        GIANT_CHECK(f.state.scene.water[0].path[k].level <= f.state.scene.water[0].path[k - 1].level + 1e-4f);
+    }
+}
+
+GIANT_TEST("water commands: trace_river leaves the puddles of rough ground to the river") {
+    // Review: every pit in a rough bed became a lake, past the scene's limit.
+    Fixture f;
+    world::Terrain& t = f.state.scene.terrain;
+    t.set_samples(8);
+    u32 hash = 7;
+    for (i32 tz = 0; tz < 4; ++tz) {
+        for (i32 tx = 0; tx < 4; ++tx) {
+            world::Terrain::Heights h(64);
+            for (u32 j = 0; j < 8; ++j) {
+                for (u32 i = 0; i < 8; ++i) {
+                    hash = hash * 1664525u + 1013904223u;
+                    const double x = tx * 64.0 + i * 8.0, z = tz * 64.0 + j * 8.0;
+                    const double bump = 0.3 * (static_cast<double>(hash >> 8) / 16777216.0 - 0.5);
+                    h[j * 8 + i] = static_cast<float>(0.05 * x + 0.2 * std::abs(z - 128.0) + 20.0 + bump);
+                }
+            }
+            t.set({tx, tz}, h);
+        }
+    }
+    const ai::CommandResult r = f.run("trace_river", {{"name", "brook"}, {"x", 240.0}, {"z", 128.0}, {"flow", 4.0}});
+    GIANT_CHECK(r.ok && r.value["lakes_skipped"] == 0);
+    GIANT_CHECK(f.state.scene.water.size() == 1); // no lake: each pit is a puddle under 100 square metres
+}
