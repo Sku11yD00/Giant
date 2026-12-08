@@ -65,7 +65,7 @@ struct Drainage {
     // The neighbour (of eight) each sample's water flows to, or
     // k_drains_off: the steepest strictly lower one on `filled`; where
     // there is none (across a full basin or a flat) the one the flood
-    // reached it from, which leads the shortest way out over the flat; at
+    // reached it from, which leads back out over the spill; at
     // the grid's edge or beside no ground with no lower neighbour, off the
     // grid. Following it always ends off the grid.
     std::vector<i32> flows_to;

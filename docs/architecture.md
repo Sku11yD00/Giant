@@ -4844,7 +4844,7 @@ water goes from the heights alone (`engine/world/include/giant/world/hydrology.h
   lowest. Every sample's water leaves the grid. Ties go by sample number,
   so the same heights always drain the same way. A full basin is exactly
   flat at its spill height; across it (and any flat) water follows the
-  flood back the shortest way out. A river coming in at the grid's edge
+  flood back the way it came, out over the spill. A river coming in at the grid's edge
   runs inland (an edge sample leaves only with no lower ground beside
   it). About 50 to 70 ms for 512 x 512
   on one core: worker work, never the frame.
