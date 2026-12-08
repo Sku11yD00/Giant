@@ -463,8 +463,11 @@ float3 reflect_bucket(uint count, uint per) {
 // anything is loaded. False (nothing done) within half a voxel of the window's edge.
 bool voxels_around_reflection(VoxelWorld w, RWByteAddressBuffer light, Frame f, ByteAddressBuffer levels,
                               ByteAddressBuffer pool, ByteAddressBuffer table, float3 p, float3 dir, float4 ground,
-                              uint level, uint brick, out float4 met, inout uint shaded) {
+                              uint level, uint brick, out float4 met, inout uint shaded, uint probe = 0u) {
     met = float4(0.0, 0.0, 0.0, 0.0);
+    if (probe == 1u) {
+        return true; // TEST (cost): nothing done
+    }
     const Level l = load_level(levels, w.levels_offset, level);
     const int n = int(w.bricks_per_axis);
     const uint slots = uint(n * n * n);
@@ -481,21 +484,44 @@ bool voxels_around_reflection(VoxelWorld w, RWByteAddressBuffer light, Frame f, 
     if (one && brick == k_no_brick) {
         return true; // all eight in one empty brick
     }
-    uint filled = 0xFFu; // (bit c: corner c may be filled; all: not known, loaded below)
+    // The corners over the cone's own surface (centres half a voxel and more above its plane), from
+    // the first corner's height and the plane's slope along each axis: the others are dropped before
+    // anything is read or weighed (near the ground most of a step's corners, at most steps).
+    const float d0 = dot(ground.xyz, l.origin + (float3(base) + 0.5) * size) - ground.w - 0.5 * size;
+    const float3 slope = ground.xyz * size;
+    uint above = 0u;
+    for (uint k = 0; k < 8; ++k) {
+        const float d = d0 + ((k & 1u) != 0u ? slope.x : 0.0) + ((k & 2u) != 0u ? slope.y : 0.0) + ((k & 4u) != 0u ? slope.z : 0.0);
+        above |= d >= 0.0 ? (1u << k) : 0u;
+    }
+    if (above == 0u) {
+        return true;
+    }
+    uint filled = above; // (bit c: corner c may be filled; not known across bricks, loaded below)
+    bool known = false;
     if (one && brick < k_unbuilt) {
+        known = true;
         const int3 local = base & 7;
         filled = 0u;
         for (uint c = 0; c < 4; ++c) {
             const int y = local.y + int(c & 1u);
             const int z = local.z + int(c >> 1);
+            if (((above >> (c * 2u)) & 3u) == 0u) {
+                continue; // (both of the row's under the plane)
+            }
             const uint row = uint(8 * (y + 8 * z));
             const uint word = pool.Load(brick * k_brick_bytes + (row >> 5) * 4);
             const uint bits = (word >> ((row & 31u) + uint(local.x))) & 3u;
             filled |= bits << (c * 2u);
         }
+        filled &= above;
         if (filled == 0u) {
             return true;
         }
+    }
+    if (probe == 2u) {
+        met.a = float(filled) * 1e-30; // TEST (cost): the set-up and the occupancy alone
+        return true;
     }
     for (uint c = 0; c < 8; ++c) {
         if (((filled >> c) & 1u) == 0u) {
@@ -505,9 +531,8 @@ bool voxels_around_reflection(VoxelWorld w, RWByteAddressBuffer light, Frame f, 
         const float3 t3 = lerp(1.0 - within, within, float3(o));
         const float wt = t3.x * t3.y * t3.z;
         const int3 v = base + o;
-        const float3 centre = l.origin + (float3(v) + 0.5) * size;
-        if (wt < 0.02 || dot(ground.xyz, centre) - ground.w < 0.5 * size) {
-            continue; // (next to no weight, or the cone's own surface)
+        if (wt < 0.02) {
+            continue; // (next to no weight)
         }
         const int3 b = v >> 3;
         const uint index = all(b == own) ? brick : table.Load((level * slots + slot_of(l.brick + b, n)) * 4);
@@ -516,7 +541,7 @@ bool voxels_around_reflection(VoxelWorld w, RWByteAddressBuffer light, Frame f, 
         }
         const int3 local = v & 7;
         const uint at = uint(local.x + 8 * (local.y + 8 * local.z));
-        if (filled == 0xFFu) {
+        if (!known) {
             const uint word = pool.Load(index * k_brick_bytes + (at >> 5) * 4);
             if (((word >> (at & 31u)) & 1u) == 0u) {
                 continue;
@@ -631,9 +656,10 @@ float4 trace_reflection(VoxelWorld w, RWByteAddressBuffer light, Frame f, float3
         float4 met = float4(0.0, 0.0, 0.0, 0.0);
         const uint mode = g_reflect_blend;
         if (mode != 0u && used > first && (w.stand_ins & k_no_water) == 0u &&
-            voxels_around_reflection(w, light, f, levels, pool, table, p + dir * t, dir, ground, used, index, met, shaded)) {
+            voxels_around_reflection(w, light, f, levels, pool, table, p + dir * t, dir, ground, used, index, met, shaded,
+                                     mode == 2u ? 1u : mode == 3u ? 2u : 0u)) {
             blended += met.a > 0.0 ? 1u : 0u;
-            const float alpha = (mode == 3u ? 1.0 : k_cone_alpha) * (capped ? saturate((reach - t) / (reach / 3.0)) : 1.0);
+            const float alpha = k_cone_alpha * (capped ? saturate((reach - t) / (reach / 3.0)) : 1.0);
             color += (1.0 - a) * alpha * met.rgb;
             a += (1.0 - a) * alpha * met.a;
             if (mode >= 5u) {
