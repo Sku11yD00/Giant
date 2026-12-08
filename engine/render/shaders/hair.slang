@@ -330,7 +330,7 @@ void cs_light(uint3 id : SV_DispatchThreadID) {
         w.stand_ins = 1u;
         w.lamps = e.gi_lamps;
         w.lamps_on = e.gi_lamps_on;
-        const float4 bounce = voxel_bounce(w, write_buffer(e.gi_light), middle, -from_eye);
+        const float4 bounce = voxel_bounce(w, write_buffer(e.gi_light), middle, -from_eye, false);
         round_light = lerp(round_light, bounce.rgb, bounce.w);
     }
     // Its own shade, by its seed.
