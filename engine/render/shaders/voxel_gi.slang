@@ -645,9 +645,11 @@ float4 trace_reflection(VoxelWorld w, RWByteAddressBuffer light, Frame f, float3
         if (smooth && used > first &&
             voxels_around_reflection(w, light, f, levels, pool, table, p + dir * t, dir, ground, at_level, used, index, met)) {
             if (met.a > 1e-4) {
-                // As opaque for its coverage and its longer step as the nearest voxels' shorter
-                // steps make a wall a voxel thick (else thin walls let a third of the light past).
-                const float opaque = (1.0 - pow(1.0 - k_cone_alpha, met.a * k_smooth_step)) * fade;
+                // As opaque over its longer step as the nearest voxels' shorter steps make a
+                // wall (else thin walls let a third of the light past), and in proportion to its
+                // coverage: with the coverage in the power a third-covered sample counted double,
+                // and a sunlit wall's glow on the road came out too bright and in bands.
+                const float opaque = (1.0 - pow(1.0 - k_cone_alpha, k_smooth_step)) * saturate(met.a) * fade;
                 color += (1.0 - a) * opaque * met.rgb / met.a;
                 a += (1.0 - a) * opaque;
             }
