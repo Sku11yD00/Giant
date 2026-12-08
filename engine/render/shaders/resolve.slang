@@ -735,6 +735,7 @@ static const float k_crown_foot = 0.75; // a far wood's colour at its crowns' fo
 // The lighting view's surfaces: plain white-grey, the light alone.
 static const float3 k_lighting_albedo = float3(0.75, 0.75, 0.75);
 static const uint k_view_lighting = 5;
+static const uint k_view_far_woods = 6; // (lit, the far field tinted by what it met: DebugView::far_woods)
 
 // --- Reflections -----------------------------------------------------------
 
@@ -1109,7 +1110,8 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
     // instances wholly beyond it) and the voxel world stands in, in front
     // of whatever mesh is drawn there (lit views only).
     const bool lighting_view = f.debug_view == k_view_lighting;
-    const bool lit_path = f.debug_view == 0 || lighting_view;
+    const bool far_woods_view = f.debug_view == k_view_far_woods;
+    const bool lit_path = f.debug_view == 0 || lighting_view || far_woods_view;
     const bool sky_on = lit_path && extras.sky_on != 0u;
     // (Off, the descriptor is the frame's: read, never used.)
     const Sky sky = load_sky(extras.sky_params, extras.sky_params_offset);
@@ -1185,6 +1187,11 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
                 float far_through = 1.0;
                 if (sky_on) {
                     color = under_sky(sky, color, dir, t, pixel, far_through);
+                }
+                if (far_woods_view) {
+                    const float3 tint = !wood ? float3(1.0, 0.0, 1.0) : on_crown ? float3(1.0, 0.0, 0.0)
+                                      : woods.w < -1.5 ? float3(1.0, 1.0, 0.0) : float3(0.0, 0.3, 1.0);
+                    color = lerp(color, tint * max(luminance(color), 0.05) * 3.0, 0.6);
                 }
                 return lit_output(apply_dust(extras, f, color, dir, t, far_through));
             }

@@ -469,7 +469,9 @@ Brick BrickBuilder::build() const {
         // bottom as thick as they are on the whole (so on a slope it sits on the low side's ground,
         // not floating over it), down to the voxel's floor where its ground is in it too (its
         // ground stays hit), and lost to water (a lake under a tile's mean height is no wood).
-        const bool blocks = sum.block > 0.0f && !sum.shapes;
+        // (A far tree's triangles in it as well, an instance's standing in at the edge of a tile: a
+        // wood still, so it is shaded as the woods around it, not a square of its own.)
+        const bool blocks = sum.block > 0.0f;
         const bool water = sum.water.weight > 0.0f && sum.water.cover >= k_water_share;
         if ((blocks ? fills_wood(sum.stand, i) : fills(sum.stand, i)) && !(blocks && water)) {
             const Vec3 color = sum.stand.color / sum.stand.weight;

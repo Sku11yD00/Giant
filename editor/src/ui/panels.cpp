@@ -1861,7 +1861,7 @@ void EditorPanels::draw_engine(const FrameInfo& frame) {
         ImGui::SeparatorText("Geometry");
         const render::RenderSettings& r = m_state.render_settings;
         int view = static_cast<int>(r.debug_view);
-        const char* const views[] = {"lit", "clusters", "lod_levels", "triangles", "voxels", "lighting"};
+        const char* const views[] = {"lit", "clusters", "lod_levels", "triangles", "voxels", "lighting", "far_woods"};
         const char* const labels[] = {"Lit", "Clusters", "LOD levels", "Triangles", "Voxels", "Lighting only"};
         if (ImGui::Combo("View", &view, labels, IM_ARRAYSIZE(labels))) {
             run("set_render_settings", {{"debug_view", views[view]}});
