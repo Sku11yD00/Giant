@@ -296,7 +296,7 @@ void make_broadleaf(Random& random, TreeMeshes& out) {
     for (const Limb& limb : limbs) {
         if (limb.level == 3) twigs.push_back(&limb);
     }
-    add_leaves(random, twigs, 0.1f, 3, 30000, {0.24f, 0.13f, false}, 0.6f, out);
+    add_leaves(random, twigs, 0.1f, 3, 45000, {0.16f, 0.09f, false}, 0.6f, out);
 }
 
 void make_conifer(Random& random, TreeMeshes& out) {
@@ -305,7 +305,7 @@ void make_conifer(Random& random, TreeMeshes& out) {
     limbs.reserve(4096);
     const float trunk_r = 0.018f * height;
     limbs.push_back(grow(random, {0.0f, -0.3f, 0.0f}, k_up, height + 0.3f, trunk_r, 0.01f, 0.5f, {0.05f, 0.01f}, 0));
-    const float crown_base = 0.15f * height;
+    const float crown_base = 0.25f * height; // (a forest's conifer: the low limbs shed, room to walk under)
     // Whorls of branches up the trunk, longest at the bottom (a cone), drooping low down.
     float h = crown_base;
     float spin = random.range(0.0f, 2.0f * k_pi);
@@ -320,7 +320,7 @@ void make_conifer(Random& random, TreeMeshes& out) {
         limbs[0].at((h + 0.3f) / (height + 0.3f), at, r, d);
         for (u32 i = 0; i < count; ++i) {
             const Vec3 out_dir = turn({1.0f, 0.0f, 0.0f}, k_up, spin + 2.0f * k_pi * (static_cast<float>(i) + random.range(-0.15f, 0.15f)) / static_cast<float>(count));
-            const float rise = degrees_to_radians(-15.0f + 40.0f * u + random.range(-5.0f, 5.0f));
+            const float rise = degrees_to_radians(-8.0f + 33.0f * u + random.range(-5.0f, 5.0f));
             const Vec3 dir = normalize_or_zero(out_dir * std::cos(rise) + k_up * std::sin(rise));
             const float len = reach * random.range(0.85f, 1.1f);
             limbs.push_back(grow(random, at, dir, len, std::max(0.35f * r, 0.008f), 0.004f, std::max(0.2f, len / 6.0f),
@@ -352,7 +352,7 @@ void make_conifer(Random& random, TreeMeshes& out) {
     for (const Limb& limb : limbs) {
         if (limb.level >= 1) carriers.push_back(&limb);
     }
-    add_leaves(random, carriers, 0.05f, 4, 40000, {0.3f, 0.07f, true}, 0.1f, out);
+    add_leaves(random, carriers, 0.05f, 4, 80000, {0.13f, 0.04f, true}, 0.1f, out);
     out.leaf_triangles = 2;
 }
 

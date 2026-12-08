@@ -369,8 +369,14 @@ struct SamplesPush {
     u32 visible;
     u32 visible_offset;
     u32 surfaces;
+    u32 instances;       // TEST (leaves): the instance buffer and the materials, to tell a leaf's samples
+    u32 instance_offset;
+    u32 materials;
+    u32 material_offset;
+    u32 material_count;
+    u32 leaves;          // TEST: RenderSettings::diag_leaf_samples (0: as before)
 };
-static_assert(sizeof(SamplesPush) == 20);
+static_assert(sizeof(SamplesPush) == 44);
 
 struct RasterPush {
     u32 frame;

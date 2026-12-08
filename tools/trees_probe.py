@@ -26,6 +26,7 @@ def main() -> int:
         return 2
     spacing = float(sys.argv[2]) if len(sys.argv) > 2 else 7.0
     half = float(sys.argv[3]) if len(sys.argv) > 3 else 200.0
+    leaves = int(sys.argv[4]) if len(sys.argv) > 4 else 0  # TEST: diag_leaf_samples
     editor = Editor(sys.argv[1], [], "trees_probe", timeout=1500)
     try:
         tool = editor.tool
@@ -56,6 +57,7 @@ def main() -> int:
                                    "area": {"from": [-half, -half], "to": [half, half]}, "seed": 11})
         tool("set_render_settings", ALL_ON)
         tool("set_render_settings", {"voxel_ms_per_frame": 8.0})
+        tool("set_render_settings", {"diag_leaf_samples": leaves})
         h0 = tool("get_terrain", {"points": [[0.0, 0.0], [half + 40.0, 0.0], [half + 500.0, 0.0]]})["heights"]
         views = {
             "under": ([0.0, h0[0] + 1.7, 0.0], [30.0, h0[0] + 6.0, 10.0]),

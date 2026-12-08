@@ -990,6 +990,11 @@ struct RenderSettings {
     // owner's probes on an RTX 5090, 2026-11-28; not measured on a
     // mainstream card).
     u32 multisampling_surfaces = 3;
+    // TEST (near trees, to be settled and removed): how samples.slang groups a leafy
+    // (two-sided) instance's samples. 0 as before (each leaf a surface); 1 samples within 2% in
+    // depth are one surface; 2 as 1, and a leaf's pixel shades one other surface at most; 3 all of
+    // the instance's leaf samples are one surface.
+    u32 diag_leaf_samples = 0;
     // Samples a pixel the visibility buffer and depth are drawn with: 4 or
     // 8 (anything else: 4). An edge crossing a pixel fades in by that many
     // steps, so with 8 thin far things (trunks, railings) against a bright
@@ -2062,6 +2067,7 @@ private:
     bool m_multisampled = false;        // this frame draws into them
     u32 m_sample_count = 0;             // samples a pixel they were made with (4 or 8; 0: not made)
     u32 m_sample_surfaces = 3;          // RenderSettings::multisampling_surfaces this frame
+    u32 m_diag_leaf_samples = 0;        // TEST: RenderSettings::diag_leaf_samples this frame
     u32 m_samples_failed = 0;           // the count they could not be made with at this size (not tried again until the size changes or multisampling is turned off and on)
     rhi::TextureHandle m_edges;   // SMAA edges (rgba8_unorm)
     rhi::TextureHandle m_weights; // SMAA blend weights (rgba8_unorm)

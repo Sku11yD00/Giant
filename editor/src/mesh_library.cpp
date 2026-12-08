@@ -258,11 +258,11 @@ std::optional<TreeName> tree_name(std::string_view path) {
 world::Material tree_look(const TreeName& name) {
     world::Material look;
     if (!name.leaves) {
-        look.base_color = {0.22f, 0.16f, 0.11f};
+        look.base_color = {0.16f, 0.115f, 0.08f};
         look.roughness = 0.9f;
         return look;
     }
-    look.base_color = name.kind == geometry::TreeKind::conifer ? Vec3{0.06f, 0.16f, 0.07f} : Vec3{0.11f, 0.26f, 0.07f};
+    look.base_color = name.kind == geometry::TreeKind::conifer ? Vec3{0.07f, 0.15f, 0.05f} : Vec3{0.12f, 0.25f, 0.06f};
     look.roughness = 0.7f;
     look.two_sided = true;
     look.translucency = 0.35f;
