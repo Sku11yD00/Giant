@@ -320,8 +320,7 @@ u32 BrickBuilder::add_triangle(const Vec3& a, const Vec3& b, const Vec3& c, cons
                        m_voxel_size <= k_lying_max_voxel;
     // Solid and facing down, an object's: an underside (build).
     // (Its own facing, not a bent one: a crown's are not faces.)
-    const bool underside = !m_water && !stand_in && !ground && coverage >= 1.0f && flat_normal.y <= -0.7f &&
-                           normal == flat_normal;
+    const bool underside = !m_water && !ground && coverage >= 1.0f && flat_normal.y <= -0.7f && normal == flat_normal;
     // What an underside may rest on: the ground, or a floor lying flat.
     const bool rest = !m_water && !stand_in && coverage >= 1.0f && flat_normal.y >= 0.7f && (ground || lying);
     // The triangle's plane over a voxel's middle, kept within the voxel.
@@ -355,7 +354,7 @@ u32 BrickBuilder::add_triangle(const Vec3& a, const Vec3& b, const Vec3& c, cons
         add(hit[k], color, normal, coverage, cover, stand_in, ground && !stand_in);
         if (underside) {
             Sum& sum = m_sums[hit[k]];
-            sum.under += normal * coverage;
+            (stand_in ? sum.under_stand : sum.under) += normal * coverage;
             sum.under_top = std::max(sum.under_top, height(hit[k]));
         } else if (rest) {
             Sum& sum = m_sums[hit[k]];
@@ -496,7 +495,8 @@ Brick BrickBuilder::build() const {
         // voxel wide.) An eave, a bench or a bridge over the ground in the same voxel stays an
         // underside, and so does a thin slab's under its own top.
         const float off = std::min(0.1f * m_voxel_size, 0.1f);
-        if (sum.under_top <= sum.ground_top + off || std::abs(sum.under_top - sum.floor_top) <= off) {
+        const bool buried = sum.under_top <= sum.ground_top + off || std::abs(sum.under_top - sum.floor_top) <= off;
+        if (buried) {
             own.normal -= sum.under;
         }
         if (!(own.lying >= 0.5f) && sum.ground.weight > 0.0f) {
@@ -529,7 +529,11 @@ Brick BrickBuilder::build() const {
                 // voxel, are not in its colour; the far woods beside it match.)
                 brick.set(i, pack_cut_voxel(color * k_leaf_voxel_shade, 0.0f, 1.0f), true);
             } else {
-                brick.set(i, pack_voxel(color, sum.stand.normal), true); // (opposite faces in one voxel, a thin wall, cancel: +Y)
+                // (Opposite faces in one voxel, a thin wall, cancel: +Y.) A stand-in's voxel is its
+                // own alone, the ground in it left out: where its underside is buried, what it
+                // rests on faces up in the underside's place (a house's wall and a crate are
+                // stand-ins: their foot's voxels face up and out, the ground's beside them too).
+                brick.set(i, pack_voxel(color, buried ? sum.stand.normal - sum.under_stand * 2.0f : sum.stand.normal), true);
             }
         } else if (sum.water.weight > 0.0f && (sum.water.cover >= k_water_share || (sum.water.cover > 1e-3f && !fills(own, i)))) {
             brick.set(i, pack_water_voxel(sum.water.color / sum.water.weight));
