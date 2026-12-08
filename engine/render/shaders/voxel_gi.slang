@@ -314,8 +314,12 @@ float3 gather_cones(VoxelWorld w, RWByteAddressBuffer light, Frame f, float3 ori
 // and by how much they face the same way
 // (a wall's other side, or the floor under a wall, does not count). rgb:
 // the weighted sum, a: the weights' (0: nothing lit there).
+// `beside`: the same of the voxels facing another way that the point stands
+// in front of (the wall's at the foot of a wall), for where too few face its
+// way (bounce_add).
 float4 bounce_on_level(VoxelWorld w, RWByteAddressBuffer light, ByteAddressBuffer levels, ByteAddressBuffer pool,
-                       ByteAddressBuffer table, uint level, float3 p, float3 n) {
+                       ByteAddressBuffer table, uint level, float3 p, float3 n, out float4 beside) {
+    beside = float4(0.0, 0.0, 0.0, 0.0);
     const Level l = load_level(levels, w.levels_offset, level);
     const int n_axis = int(w.bricks_per_axis);
     const uint slots = uint(n_axis * n_axis * n_axis);
@@ -352,9 +356,16 @@ float4 bounce_on_level(VoxelWorld w, RWByteAddressBuffer light, ByteAddressBuffe
         }
         const float3 vn = unpack_normal(pool.Load(index * k_brick_bytes + 64 + at * 4));
         const float3 t3 = lerp(1.0 - within, within, float3(o));
-        const float wt = t3.x * t3.y * t3.z * saturate(dot(n, vn) * 1.25 - 0.25);
-        sum += wt * unpack_light(lw);
+        const float near = t3.x * t3.y * t3.z;
+        const float wt = near * saturate(dot(n, vn) * 1.25 - 0.25);
+        const float3 arriving = unpack_light(lw);
+        sum += wt * arriving;
         weight += wt;
+        // (`beside`: a voxel facing another way that the point stands in
+        // front of, a wall's at the ground's edge: not its other side.)
+        const float3 centre = l.origin + (float3(v) + 0.5) * size;
+        const float bt = (near - wt) * saturate(dot(vn, p - centre) / size * 2.0 + 0.5);
+        beside += float4(bt * arriving, bt);
     }
     return float4(sum, weight);
 }
@@ -374,11 +385,17 @@ float inside_window(Level l, float3 p, int n) {
 // voxels there are the crate's) the coarser level's light fades in, with
 // no step where the lookup would have switched level. `sum`: the light
 // times its trust, `have`: the trust so far.
-void bounce_add(float4 got, inout float3 sum, inout float have) {
+void bounce_add(float4 got, float4 beside, inout float3 sum, inout float have, inout float3 sum_beside,
+                inout float have_beside) {
     if (got.w >= 1e-4) {
         const float trust = (1.0 - have) * saturate(got.w * 4.0);
         sum += trust * (got.rgb / got.w);
         have += trust;
+    }
+    if (beside.w >= 1e-4) {
+        const float trust = (1.0 - have_beside) * saturate(beside.w * 4.0);
+        sum_beside += trust * (beside.rgb / beside.w);
+        have_beside += trust;
     }
 }
 
@@ -418,6 +435,14 @@ float4 voxel_bounce(VoxelWorld w, RWByteAddressBuffer light, float3 p, float3 n)
     float have = 0.0;
     float3 sum_up = float3(0.0, 0.0, 0.0);
     float have_up = 0.0;
+    // (What the voxels beside the point give, bounce_on_level's `beside`:
+    // it fills what all the levels' own left untrusted, so the ground
+    // within a voxel of a wall's foot, where the voxels are the wall's,
+    // takes the light arriving at the wall and not the open sky's colours.)
+    float3 side = float3(0.0, 0.0, 0.0);
+    float have_side = 0.0;
+    float3 side_up = float3(0.0, 0.0, 0.0);
+    float have_side_up = 0.0;
     const uint most = min(count - level, seam ? 4u : 3u);
     for (uint k = 0; k < most; ++k) {
         const bool first = k < 3u && have < 1.0;
@@ -425,16 +450,21 @@ float4 voxel_bounce(VoxelWorld w, RWByteAddressBuffer light, float3 p, float3 n)
         if (!first && !second) {
             break;
         }
-        const float4 here = bounce_on_level(w, light, levels, pool, table, level + k, p, n);
+        float4 beside;
+        const float4 here = bounce_on_level(w, light, levels, pool, table, level + k, p, n, beside);
         if (first) {
-            bounce_add(here, sum, have);
+            bounce_add(here, beside, sum, have, side, have_side);
         }
         if (second) {
-            bounce_add(here, sum_up, have_up);
+            bounce_add(here, beside, sum_up, have_up, side_up, have_side_up);
         }
     }
+    sum += (1.0 - have) * side;
+    have += (1.0 - have) * have_side;
     if (seam) {
         // (Trust-weighted light, so a level with nothing lit gives no colour.)
+        sum_up += (1.0 - have_up) * side_up;
+        have_up += (1.0 - have_up) * have_side_up;
         const float keep = saturate((inside - l.brick_size) / l.brick_size);
         sum = lerp(sum_up, sum, keep);
         have = lerp(have_up, have, keep);
