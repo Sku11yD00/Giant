@@ -5422,7 +5422,8 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
             extras.gi_lamps_on = 1;
         }
     }
-    extras.reflect_on = (voxel_reflections ? 1u : 0u) | (screen_reflections ? 2u : 0u) | (glossy_reflections ? 4u : 0u);
+    extras.reflect_on = (voxel_reflections ? 1u : 0u) | (screen_reflections ? 2u : 0u) | (glossy_reflections ? 4u : 0u) |
+                        ((settings.diag_bounce & 3u) << 8);
     extras.sky_params = sky ? sky_params.descriptor : data.frame.descriptor;
     extras.sky_params_offset = sky ? sky_params.offset : 0u;
     extras.sky_on = sky ? 1u : 0u;

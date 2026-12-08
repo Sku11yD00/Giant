@@ -314,8 +314,15 @@ float3 gather_cones(VoxelWorld w, RWByteAddressBuffer light, Frame f, float3 ori
 // and by how much they face the same way
 // (a wall's other side, or the floor under a wall, does not count). rgb:
 // the weighted sum, a: the weights' (0: nothing lit there).
+// TEST (diag_bounce): how the bounce lookup trusts and blends levels.
+// bit 0: trust from every lit voxel around (facing or not), not only
+// those facing the same way; bit 1: levels blended by what each still
+// lacks instead of a hard switch at k_bounce_enough.
+static uint g_bounce_mode = 0u;
+
 float4 bounce_on_level(VoxelWorld w, RWByteAddressBuffer light, ByteAddressBuffer levels, ByteAddressBuffer pool,
-                       ByteAddressBuffer table, uint level, float3 p, float3 n) {
+                       ByteAddressBuffer table, uint level, float3 p, float3 n, out float known) {
+    known = 0.0;
     const Level l = load_level(levels, w.levels_offset, level);
     const int n_axis = int(w.bricks_per_axis);
     const uint slots = uint(n_axis * n_axis * n_axis);
@@ -353,6 +360,7 @@ float4 bounce_on_level(VoxelWorld w, RWByteAddressBuffer light, ByteAddressBuffe
         const float3 vn = unpack_normal(pool.Load(index * k_brick_bytes + 64 + at * 4));
         const float3 t3 = lerp(1.0 - within, within, float3(o));
         const float wt = t3.x * t3.y * t3.z * saturate(dot(n, vn) * 1.25 - 0.25);
+        known += t3.x * t3.y * t3.z;
         sum += wt * unpack_light(lw);
         weight += wt;
     }
@@ -394,24 +402,40 @@ float4 voxel_bounce(VoxelWorld w, RWByteAddressBuffer light, float3 p, float3 n)
     if (level == count) {
         return float4(0.0, 0.0, 0.0, 0.0);
     }
-    float4 got = bounce_on_level(w, light, levels, pool, table, level, p, n);
+    float known;
+    if ((g_bounce_mode & 2u) != 0u) {
+        float3 sum_color = float3(0.0, 0.0, 0.0);
+        float have = 0.0;
+        for (uint k = 0; k < 3u && have < 0.99 && level + k < count; ++k) {
+            const float4 g = bounce_on_level(w, light, levels, pool, table, level + k, p, n, known);
+            if (g.w < 1e-4) {
+                continue;
+            }
+            const float t = saturate(((g_bounce_mode & 1u) != 0u ? known : g.w) * 4.0);
+            sum_color += (1.0 - have) * t * (g.rgb / g.w);
+            have += (1.0 - have) * t;
+        }
+        return have > 1e-3 ? float4(sum_color / have, have) : float4(0.0, 0.0, 0.0, 0.0);
+    }
+    float4 got = bounce_on_level(w, light, levels, pool, table, level, p, n, known);
     for (uint up = 0; up < 2 && got.w < k_bounce_enough && level + 1u < count; ++up) {
         ++level;
-        got = bounce_on_level(w, light, levels, pool, table, level, p, n);
+        got = bounce_on_level(w, light, levels, pool, table, level, p, n, known);
     }
     if (got.w < k_bounce_enough) {
         return float4(0.0, 0.0, 0.0, 0.0);
     }
     float3 color = got.rgb / got.w;
-    float trust = saturate(got.w * 4.0);
+    float trust = saturate(((g_bounce_mode & 1u) != 0u ? known : got.w) * 4.0);
     const Level l = load_level(levels, w.levels_offset, level);
     const float inside = inside_window(l, p, n_axis);
     if (level + 1u < count && inside < 2.0 * l.brick_size) {
-        const float4 up = bounce_on_level(w, light, levels, pool, table, level + 1u, p, n);
+        float known_up;
+        const float4 up = bounce_on_level(w, light, levels, pool, table, level + 1u, p, n, known_up);
         if (up.w >= k_bounce_enough) {
             const float keep = saturate((inside - l.brick_size) / l.brick_size);
             color = lerp(up.rgb / up.w, color, keep);
-            trust = lerp(saturate(up.w * 4.0), trust, keep);
+            trust = lerp(saturate(((g_bounce_mode & 1u) != 0u ? known_up : up.w) * 4.0), trust, keep);
         }
     }
     return float4(color, trust);

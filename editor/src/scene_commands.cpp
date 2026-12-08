@@ -905,6 +905,7 @@ Json render_settings_json(const EditorState& state) {
             {"reflections", state.render_settings.reflections},
             {"screen_space_reflections", state.render_settings.screen_space_reflections},
             {"glossy_reflections", state.render_settings.glossy_reflections},
+            {"diag_bounce", state.render_settings.diag_bounce},
             {"ambient_occlusion", state.render_settings.ambient_occlusion},
             {"ambient_occlusion_radius", state.render_settings.ambient_occlusion_radius},
             {"contact_shadows", state.render_settings.contact_shadows},
@@ -2441,6 +2442,7 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
                 {"reflections", {{"type", "boolean"}}},
                 {"screen_space_reflections", {{"type", "boolean"}}},
                 {"glossy_reflections", {{"type", "boolean"}}},
+                {"diag_bounce", {{"type", "integer"}}},
                 {"ambient_occlusion", {{"type", "boolean"}}},
                 {"ambient_occlusion_radius", number(0.1, 4, "Metres creases and contact are looked for out to. Default 1.")},
                 {"contact_shadows", {{"type", "boolean"}}},
@@ -2547,6 +2549,7 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
              r.reflections = args.value("reflections", r.reflections);
              r.screen_space_reflections = args.value("screen_space_reflections", r.screen_space_reflections);
              r.glossy_reflections = args.value("glossy_reflections", r.glossy_reflections);
+             r.diag_bounce = args.value("diag_bounce", r.diag_bounce);
              r.ambient_occlusion = args.value("ambient_occlusion", r.ambient_occlusion);
              r.ambient_occlusion_radius = args.value("ambient_occlusion_radius", r.ambient_occlusion_radius);
              r.contact_shadows = args.value("contact_shadows", r.contact_shadows);
