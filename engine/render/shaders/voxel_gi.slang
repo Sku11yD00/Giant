@@ -231,6 +231,11 @@ static const float k_cone_alpha = 0.85;
 static const uint k_cone_steps = 24;
 // RenderSettings::gi_smooth_cones (set by the pass that lights voxels).
 static bool g_smooth_cones = true;
+// TEST (diag_gi_graze): a cone running along a surface is not shut out by
+// its voxels (as fat as their level; a wall's above the ground voxel at its
+// foot shut the sky out of it). 1: on every level, 2: up to two levels past
+// the lit voxel's.
+static uint g_graze = 0u;
 
 // The light arriving along a cone from `origin` (camera-relative) along
 // `dir` (unit), from `t` on, sampling levels `min_level` and up with
@@ -268,8 +273,12 @@ float3 trace_cone(VoxelWorld w, RWByteAddressBuffer light, Frame f, float3 origi
             filled = dot(ground.xyz, centre) - ground.w >= 0.5 * size;
         }
         float4 met = float4(0.0, 0.0, 0.0, 0.0);
+        float graze = 1.0;
         if (filled) {
             const uint packed = pool.Load(index * k_brick_bytes + 64 + voxel * 4);
+            if (g_graze == 1u || (g_graze == 2u && used <= min_level + 2u)) {
+                graze = saturate(abs(dot(dir, unpack_normal(packed))) * 3.0);
+            }
             const uint lw = light.Load((index * k_brick_voxels + voxel) * 4);
             const float3 lamp = voxel_lamp(w, index * k_brick_voxels + voxel);
             met = voxel_fill(packed) * float4(voxel_seen(f, packed, lw, lamp, dir), 1.0);
@@ -281,6 +290,7 @@ float3 trace_cone(VoxelWorld w, RWByteAddressBuffer light, Frame f, float3 origi
             // neighbours' do, a voxel over.)
             met = voxels_around(w, light, f, levels, pool, table, origin + dir * t, dir, ground, used, met, index);
         }
+        met *= graze;
         color += (1.0 - a) * k_cone_alpha * met.rgb;
         a += (1.0 - a) * k_cone_alpha * met.a;
         t += max(width * 0.5, size * 0.5);

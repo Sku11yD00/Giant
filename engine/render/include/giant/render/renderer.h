@@ -795,6 +795,8 @@ struct RenderSettings {
     // reflections reach rougher surfaces (roughness 0.5 instead of 0.4).
     // Off: every screen reflection mirror sharp.
     bool glossy_reflections = true;
+    // TEST: cones pass voxels they run along (voxel_gi.slang g_graze: 0 off, 1 every level, 2 near levels).
+    u32 diag_gi_graze = 0;
     // Ambient occlusion (lit views): creases, corners and contact darken
     // the ambient light and reflections, from this frame's depth (GTAO at
     // half resolution, a spatial denoise, no history), out to

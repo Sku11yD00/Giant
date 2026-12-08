@@ -6843,7 +6843,7 @@ bool Renderer::light_voxels(rhi::CommandList& cmd, const FrameData& data, const 
         push.level_count = m_voxels->levels();
         push.bricks_per_axis = static_cast<u32>(m_voxels->clipmap().desc().bricks_per_axis);
         push.light = m_device.write_descriptor(m_voxel_light);
-        push.smooth_cones = frame.settings.gi_smooth_cones ? 1u : 0u;
+        push.smooth_cones = (frame.settings.gi_smooth_cones ? 1u : 0u) | ((frame.settings.diag_gi_graze & 3u) << 1);
         push.lamps = push.light;
         push.lamp_lights = data.frame.descriptor;
         push.bodies = data.frame.descriptor; // (never loaded: no job lists any)
