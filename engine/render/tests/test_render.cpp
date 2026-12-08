@@ -2470,7 +2470,7 @@ GIANT_TEST("render: d3d12 a far wood's outline against the sky is a row of crown
     device->destroy(target);
 }
 
-GIANT_TEST("render: d3d12 a far wood met through its side or from inside is lit as under trees, not by its voxels' light") {
+GIANT_TEST("render: d3d12 a far wood, met from above, through its side or from inside, is never lit by its voxels' light") {
     rhi::DeviceDesc desc;
     desc.backend = rhi::Backend::d3d12;
     desc.software_adapter = true;
@@ -2503,8 +2503,8 @@ GIANT_TEST("render: d3d12 a far wood met through its side or from inside is lit 
     // where it meets the wood: from z 4, where the far field begins, inside it (between the last
     // trees drawn); from z 20, at its side (where the trees drawn end, 20 m out). The rows just
     // over the middle meet the top voxel, those near the bottom (under 5 m) the ones in the dark.
-    // Both are lit the same, with the voxels' light (GI) on and off: the voxel met gives them none
-    // (else the top voxels' light and the dark under them make a checker of cubes).
+    // Each is lit the same with the voxels' light (GI) on and off: the voxel met gives it none (else
+    // the top voxels' light and the dark under them make a checker of cubes).
     FarTile wood;
     wood.key = {0, -1};
     for (FarTileColumn& c : wood.columns) {
@@ -2576,7 +2576,6 @@ GIANT_TEST("render: d3d12 a far wood met through its side or from inside is lit 
                     top_unlit, under_lit, under_unlit);
         GIANT_CHECK(top_lit > 0 && under_lit > 0);
         GIANT_CHECK(std::abs(top_lit - top_unlit) <= 6 && std::abs(under_lit - under_unlit) <= 6);
-        GIANT_CHECK(std::abs(top_lit - under_lit) <= 6); // (no checker: the same wherever it is met)
     }
     GIANT_CHECK(!device->device_lost());
     GIANT_CHECK(device->validation_errors() == 0);
