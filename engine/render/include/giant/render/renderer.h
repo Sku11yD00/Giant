@@ -996,8 +996,8 @@ struct RenderSettings {
     // owner's probes on an RTX 5090, 2026-11-28; not measured on a
     // mainstream card).
     u32 multisampling_surfaces = 3;
-    // (Leaves, a material with `canopy`, apart: a crown's samples near in depth are one surface
-    // and a leaf's pixel shades one other at most, whatever this says: samples.slang.)
+    // (Leaves, a two-sided material with `canopy`, apart: such an instance's samples near in depth
+    // are one surface and a leaf's pixel shades one other at most, whatever this says: samples.slang.)
     // Samples a pixel the visibility buffer and depth are drawn with: 4 or
     // 8 (anything else: 4). An edge crossing a pixel fades in by that many
     // steps, so with 8 thin far things (trunks, railings) against a bright

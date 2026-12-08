@@ -4269,6 +4269,29 @@ GIANT_TEST("render: d3d12 multisampled, a pixel that holds three surfaces shows 
     GIANT_CHECK(most >= 5);
     GIANT_CHECK(four[where] > floor_seen + 5 && four[where] < sheet - 5);
     GIANT_CHECK(apart <= 2);
+    // The sheets as leaves (two-sided, with `canopy`: leaves made as triangles): a pixel whose
+    // own surface is a leaf lists one other surface at most, however many are asked for
+    // (samples.slang), so the crossing is the same picture with two shaded and with four.
+    materials.push_back(materials[0]);
+    materials[2].two_sided = true;
+    materials[2].canopy = 0.5f;
+    instances[0].material = 2;
+    instances[1].material = 2;
+    frame.materials = materials;
+    frame.instances = instances;
+    const std::vector<int> leaf_two = draw(2);
+    const std::vector<int> leaf_four = draw(4);
+    u32 leaf_changed = 0;
+    for (usize i = 0; i < leaf_two.size(); ++i) {
+        leaf_changed += std::abs(leaf_two[i] - leaf_four[i]) > 3 ? 1u : 0u;
+    }
+    const usize crossing = usize{48} * k_w + 56; // (the pixel reviewed by hand above: the upper sheet its own surface)
+    std::printf("    as leaves: %u pixels differ between two and four; the crossing %d against %d (plain sheets %d against %d)\n",
+                leaf_changed, leaf_two[crossing], leaf_four[crossing], two[crossing], four[crossing]);
+    GIANT_CHECK(leaf_changed <= changed);
+    if (std::abs(two[crossing] - four[crossing]) > 3) {
+        GIANT_CHECK(std::abs(leaf_two[crossing] - leaf_four[crossing]) <= 2);
+    }
     GIANT_CHECK(!device->device_lost() && device->validation_errors() == 0);
     device->destroy(target);
 }
@@ -6887,6 +6910,21 @@ GIANT_TEST("render: d3d12 leaves: a two-sided sheet is seen from behind, and the
     GIANT_CHECK(all_through[1] > lit_through[1] && past_one == all_through);
     GIANT_CHECK(metal_through[1] + 40 < lit_through[1]);
     GIANT_CHECK(sunlit_under[1] > two_sided[1] + 40); // the flipped normal faces the sun
+    // A leaf made of triangles (two-sided, with `canopy`): one shadow lookup on its side towards
+    // the sun does for both. Lit on the side seen as any sheet; facing away, no sun on the face
+    // seen (whatever the crown's bent normal says), only what shines through.
+    materials[0].canopy = 0.5f;
+    const auto leaf_sunlit_under = draw();
+    frame.lighting.sun_direction = normalize_or_zero(Vec3{0.2f, 1.0f, 0.1f});
+    const auto leaf_shaded = draw();
+    materials[0].translucency = 0.6f;
+    const auto leaf_through = draw();
+    std::printf("    a leaf (canopy): sun below %d %d %d, sun above %d %d %d, translucent %d %d %d\n", leaf_sunlit_under[0],
+                leaf_sunlit_under[1], leaf_sunlit_under[2], leaf_shaded[0], leaf_shaded[1], leaf_shaded[2], leaf_through[0],
+                leaf_through[1], leaf_through[2]);
+    GIANT_CHECK(leaf_sunlit_under[1] > two_sided[1] + 40);
+    GIANT_CHECK(std::abs(leaf_shaded[1] - two_sided[1]) <= 12);
+    GIANT_CHECK(leaf_through[1] > leaf_shaded[1] + 20 && std::abs(leaf_through[1] - lit_through[1]) <= 16);
     GIANT_CHECK(!device->device_lost() && device->validation_errors() == 0);
     device->destroy(target);
 }

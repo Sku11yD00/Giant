@@ -374,6 +374,7 @@ GIANT_TEST("far scatter: a kit of wood and leaves is its leaves' colour from afa
     world::KitPiece leaves = wood;
     leaves.material.base_color = {0.0f, 0.4f, 0.0f};
     leaves.material.canopy = 0.5f;
+    leaves.material.two_sided = true;
     kit.pieces = {wood, leaves};
     scene.kits.push_back(kit);
     world::ScatterLayer l = stones();
@@ -391,8 +392,8 @@ GIANT_TEST("far scatter: a kit of wood and leaves is its leaves' colour from afa
         // And darker than the leaves' own colour: a crown of leaves shades itself.
         GIANT_CHECK(shapes[0][0].color.y > 0.1f && shapes[0][0].color.y < 0.3f);
     }
-    // With no leafy piece the pieces count by their width, as before.
-    scene.kits[0].pieces[1].material.canopy = 0.0f;
+    // A closed crown with `canopy` (not two-sided) is no such leaves: the pieces count by their width, as before.
+    scene.kits[0].pieces[1].material.two_sided = false;
     ScatterShapeMaker plain;
     const ScatterShapes even = plain.shapes(scene, nullptr, nullptr, nullptr);
     GIANT_CHECK(even.size() == 1 && even[0].size() == 1 && std::fabs(even[0][0].color.y - even[0][0].color.x) < 1e-5f);

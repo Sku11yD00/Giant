@@ -252,7 +252,10 @@ void make_broadleaf(Random& random, TreeMeshes& out) {
     const float height = 12.0f * random.range(0.85f, 1.15f);
     std::vector<Limb> limbs;
     limbs.reserve(4096);
-    const Vec3 lean = normalize_or_zero(k_up + turn({1.0f, 0.0f, 0.0f}, k_up, random.range(0.0f, 2.0f * k_pi)) * random.range(0.0f, 0.08f));
+    // (One draw a statement: two in one expression are drawn in an order each compiler chooses.)
+    const float lean_towards = random.range(0.0f, 2.0f * k_pi);
+    const float lean_by = random.range(0.0f, 0.08f);
+    const Vec3 lean = normalize_or_zero(k_up + turn({1.0f, 0.0f, 0.0f}, k_up, lean_towards) * lean_by);
     const float trunk_r = 0.022f * height;
     limbs.push_back(grow(random, {0.0f, -0.3f, 0.0f}, lean, 0.85f * height, trunk_r, 0.12f * trunk_r, 0.5f, {0.02f, 0.03f}, 0));
     const usize trunk = 0;

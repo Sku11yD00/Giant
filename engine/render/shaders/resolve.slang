@@ -1355,14 +1355,16 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
         metal = 0.0;
         emissive = float3(0.0, 0.0, 0.0);
     }
-    // A leaf (a material with `canopy`) is shaded cheaply, for a crown's every pixel holds
-    // several: its shadow is looked up once, on its side towards the sun (that serves its lit
-    // face and the sun through it from behind alike), and without the soft edge, which costs
-    // the most where shadows are all edge and shows the least on things a hand wide.
-    const bool leaf = canopy > 0.0 && !lobes.hair;
+    // A leaf made of triangles of its own (two-sided, with `canopy`) is shaded cheaply, for a
+    // crown's every pixel holds several: its shadow is looked up once, on its side towards the
+    // sun (that serves its lit face, or the sun through it where it faces away), and without the
+    // soft edge, which costs the most where shadows are all edge and shows the least on things a
+    // hand wide. (A crown as one closed mesh with `canopy` is not this: it keeps its soft shadows.)
+    const bool leaf = canopy > 0.0 && (material_flags & k_material_two_sided) != 0u && !lobes.hair;
+    const bool leaf_away = leaf && dot(surface_n, f.sun_direction.xyz) < 0.0;
     // (Hair cards are lit from either side: shadowed on the sun's.)
     const float3 sun_side = lobes.hair ? hair_shadow_side(surface_n, f.sun_direction.xyz)
-                                       : leaf && dot(surface_n, f.sun_direction.xyz) < 0.0 ? -surface_n : surface_n;
+                                       : leaf_away ? -surface_n : surface_n;
     float sun = sun_visibility(extras.shadows, world, sun_side, f.sun_direction.xyz, pixel_size * shown_pixels(f), !leaf);
     if (sun > 0.0) {
         sun *= hair_shade(extras, f.sun_direction.xyz, world); // a head's own hair on its face, on the ground
@@ -1436,6 +1438,12 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
     }
     if (screen && extras.contact_on != 0u && sun > 0.0 && dot(surface_n, f.sun_direction.xyz) > 0.0) {
         sun *= read_texture_float(extras.contact).Load(int3(int2(pixel), 0));
+    }
+    // A leaf facing away from the sun: none of it on this face, whatever the crown's bent normal
+    // says (the lookup was on its other side); what was found there shines through it below.
+    const float leaf_shine = sun;
+    if (leaf_away) {
+        sun = 0.0;
     }
     float4 bounce = float4(0.0, 0.0, 0.0, 0.0);
     if (extras.gi_on != 0) {
@@ -1535,10 +1543,11 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
         // Thin surfaces lit from behind: the sun through them, tinted by
         // their colour, shadowed as the side facing it (the leaf itself
         // does not shade its own back).
-        const float back = saturate(-dot(n, f.sun_direction.xyz));
+        // (A leaf by its own face, not the crown's bent normal: its one lookup was on that side.)
+        const float back = leaf ? (leaf_away ? saturate(-dot(surface_n, f.sun_direction.xyz)) : 0.0)
+                                : saturate(-dot(n, f.sun_direction.xyz));
         if (back > 0.0) {
-            // (A leaf's one lookup was on this side already.)
-            const float shine = leaf ? sun
+            const float shine = leaf ? leaf_shine
                                      : sun_visibility(extras.shadows, world, -surface_n, f.sun_direction.xyz, pixel_size * shown_pixels(f)) * clouds;
             color += base * ((1.0 - saturate(metal)) * translucency * back * shine / k_pi) * f.sun_light.rgb;
         }

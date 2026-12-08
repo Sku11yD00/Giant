@@ -143,13 +143,13 @@ ScatterShapes ScatterShapeMaker::shapes(const world::Scene& scene, const render:
                 if (kit == nullptr) continue;
                 double weight = 0.0;
                 Vec3 color{};
-                // From afar and from above a tree is its leaves: where a kit has pieces lit as a
-                // crown (`canopy`: leaves made as triangles), the others (a trunk and branches as wide
+                // From afar and from above a tree is its leaves: where a kit has leaves made as
+                // triangles (two-sided, with `canopy`; not a closed crown or cards), the others (a trunk and branches as wide
                 // as the crown) count for a tenth, or a wood of such trees would be half bark's colour.
                 // And such a crown shades itself, leaf over leaf with dark between, which a far
                 // tile's lit top does not: darker and deeper in colour by what the drawn trees were
                 // beside their tiles (k_leaves_shade, k_leaves_depth).
-                const auto leafy = [](const world::KitPiece& piece) { return piece.material.canopy > 0.0f; };
+                const auto leafy = [](const world::KitPiece& piece) { return piece.material.canopy > 0.0f && piece.material.two_sided; };
                 const bool any_leafy = std::any_of(kit->pieces.begin(), kit->pieces.end(), leafy);
                 for (const world::KitPiece& piece : kit->pieces) {
                     const Extent e = extent_of(piece.shape, piece.mesh);

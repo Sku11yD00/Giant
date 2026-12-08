@@ -62,7 +62,13 @@ GIANT_TEST("tree: dense close up, a few hundred triangles far away") {
         GIANT_CHECK(sane(tree.wood));
         GIANT_CHECK(sane(tree.leaves));
         const ClusterMesh wood = build_clusters(tree.wood);
-        const ClusterMesh leaves = build_clusters(tree.leaves);
+        const ClusterMesh leaves = build_piece_clusters(tree.leaves, tree.leaf_triangles); // (as the editor does)
+        u32 largest = 0, smallest = k_cluster_max_triangles;
+        for (const Cluster& c : leaves.clusters) {
+            largest = std::max(largest, c.triangle_count);
+            smallest = std::min(smallest, c.triangle_count);
+        }
+        GIANT_CHECK(!leaves.clusters.empty() && smallest >= 1 && largest <= k_cluster_max_triangles);
         const auto built = std::chrono::steady_clock::now();
         const u32 wood_tris = static_cast<u32>(tree.wood.indices.size() / 3);
         const u32 leaf_tris = static_cast<u32>(tree.leaves.indices.size() / 3);
@@ -169,6 +175,11 @@ GIANT_TEST("tree: far away its leaves cover about as much as close up") {
             const double drawn = coverage(leaves.vertices, cut, cell, tree.crown_radius + 0.5f, tree.height);
             std::printf("tree %s at %.0f m: %zu of %zu leaf triangles, covers %.3f (all of them %.3f)\n", to_string(kind),
                         static_cast<double>(d), cut.size() / 3, all.size() / 3, drawn, full);
+            // Neither bald nor a solid blob: about the cover of all its leaves (fewer, larger
+            // ones overlap less, so a little more).
+            GIANT_CHECK(drawn > 0.8 * full && drawn < 1.8 * full);
+            // And far fewer triangles far away.
+            if (d >= 200.0f) GIANT_CHECK(cut.size() * 20 < all.size());
         }
     }
 }

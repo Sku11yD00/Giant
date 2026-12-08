@@ -1,14 +1,18 @@
 // Trees made from rules: a trunk, its limbs, branches and twigs as tapering
 // tubes, and every leaf as a few triangles of its own (no cards: nothing
 // cut out by a texture's alpha, which shimmers without temporal
-// anti-aliasing). Tens of thousands of triangles a tree; build_clusters
-// gives the distant levels (leaves merge into fewer, larger ones).
+// anti-aliasing). Some 200,000 triangles a tree; build_piece_clusters gives
+// the leaves' distant levels (they merge into fewer, larger ones) and
+// build_clusters the wood's.
 //
 // Metres, +Y up, the trunk's foot at the origin (a little under it, so it
 // stands in sloping ground). The same kind and seed always give the same
-// tree, on every machine (no library random numbers, no platform maths
-// beyond IEEE float sin/cos/sqrt, whose last bit may differ between
-// compilers: positions agree to a micrometre).
+// tree from one build, and are meant to on every machine: no library random
+// numbers, one draw a statement, no platform maths beyond IEEE float
+// sin/cos/sqrt, whose last bit may differ between compilers (positions then
+// agree to a micrometre; a count worked out from such a float could in
+// principle fall the other way on another compiler, and the tree past it
+// differ: nothing saved depends on its triangles).
 #pragma once
 
 #include "giant/core/types.h"

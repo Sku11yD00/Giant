@@ -933,15 +933,19 @@ an offline cooker can use it without a device.
   how fast it changes across the pixel (`ps_cut_samples`; which samples,
   by the triangle's place in its cluster), so a leaf's edge inside its card is smoothed like
   the card's own. The depth pyramid takes the farthest of every sample.
-  Leaves made as triangles of their own (a material with `canopy`:
-  "Trees made from rules") are sorted apart, for by the rule above each
-  leaf is a surface and a crown's every pixel an edge of three: a
-  crown's samples within 2% of each other in depth are one surface,
-  and a pixel whose own surface is a leaf lists one other at most.
-  `resolve.slang` shades a leaf cheaply as well: its shadow is looked
-  up once, on its side towards the sun (for its lit face and for the
-  sun through it alike), without the soft edge; and the pixel's other
-  leaves take the own leaf's bounce light. (Under a wood at 4K on the
+  Leaves made as triangles of their own (a two-sided material with
+  `canopy`: "Trees made from rules") are sorted apart, for by the rule
+  above each leaf is a surface and a crown's every pixel an edge of
+  three: samples of one such instance within 2% in depth of its first
+  are one surface (shown by the triangle most of them see, at its
+  depth), and a pixel whose own surface is a leaf lists one other at
+  most. `resolve.slang` shades such a leaf cheaply as well: its shadow
+  is looked up once, on its side towards the sun (its lit face, or
+  where it faces away the sun through it, by the leaf's own face and
+  not the crown's bent normal), without the soft edge; and the pixel's
+  other leaves take the own leaf's bounce light, wherever they are (an
+  edge's share). A crown as one closed mesh with `canopy` is shaded
+  as before, soft shadows and all. (Under a wood at 4K on the
   owner's machine the first try shaded for 28 ms: three shadings a
   pixel, each with two soft shadow lookups and a bounce lookup.)
   Limits, left open: creases and inner edges of one instance, and
