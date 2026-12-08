@@ -108,11 +108,13 @@ float voxel_fill(uint v) { return cut_voxel(v) ? cut_top(v) - cut_bottom(v) : 1.
 // each a little off its square's middle, of its own width and height (0.55 to 1 of the
 // tallest's), by a hash of the square (so the same at every level and from frame to frame);
 // their rows bent by a slow wave each way. `slope`: how the height changes a metre along x and
-// z (of the crown standing highest there; its foot's steepness capped).
+// z (of the crown standing highest there; its foot's steepness capped at half its height's).
 float crown_shape(float2 xz, float size, out float2 slope) {
     // (Rows of crowns bent a little: no straight lanes into the distance.)
-    const float2 wave = float2(xz.y * (1.3 / size), xz.x * (1.1 / size) + 0.9);
-    const float2 bent = xz + 0.4 * size * sin(wave);
+    // (A wave of parabolas, -1 to 1 over a period of 1: as a sine's, with no sine to pay for at
+    // each sample along a ray.)
+    const float2 phase = frac(float2(xz.y * (0.21 / size), xz.x * (0.17 / size) + 0.15)) * 2.0 - 1.0;
+    const float2 bent = xz + 0.3 * size * 4.0 * phase * (1.0 - abs(phase));
     const float2 q = bent / size;
     const float2 cell = floor(q);
     const float2 toward = float2(q.x - cell.x < 0.5 ? -1.0 : 0.0, q.y - cell.y < 0.5 ? -1.0 : 0.0);
@@ -136,8 +138,8 @@ float crown_shape(float2 xz, float size, out float2 slope) {
     }
     const float h = sqrt(h2);
     // Its slope (along the bent rows first: a step along x moves the bent z too, and the other way).
-    const float2 down = best.xy * (-best.z * best.z / (best.w * size * max(h, 0.25 * best.z)));
-    const float2 turn = float2(0.44, 0.52) * cos(wave.yx);
+    const float2 down = best.xy * (-best.z * best.z / (best.w * size * max(h, 0.5 * best.z)));
+    const float2 turn = (float2(0.17, 0.21) * 0.3 * 4.0 * 2.0) * (1.0 - 2.0 * abs(phase.yx));
     slope = float2(down.x + turn.x * down.y, down.y + turn.y * down.x);
     return h;
 }
@@ -155,8 +157,9 @@ float4 wall_of_leaves(float3 world, float3 off) {
     const float2 uv = float2(dot(world, along) + dot(world, face) * 0.5, world.y);
     float2 slope;
     const float h = crown_shape(uv, k_crown_size, slope);
-    return float4(normalize(face + float3(0.0, 0.5, 0.0) - along * (k_crown_dip * slope.x) -
-                            float3(0.0, k_crown_dip * slope.y, 0.0)),
+    // (Leaves face the sky more than the wall does: a normal along the face would leave it dark
+    // whenever the sun is behind the wood.)
+    return float4(normalize(float3(0.0, 1.0, 0.0) + 0.3 * face - along * (0.5 * k_crown_dip * slope.x)),
                   -2.0 - max(h, 1e-3));
 }
 
@@ -212,12 +215,10 @@ float enter_woods(float3 p, float3 dir, float3 inv_dir, float3 lo, float3 hi, bo
         float2 slope;
         const float h = crown_shape(xz, k_crown_size, slope);
         if (q.y <= top - dip * (1.0 - h)) {
-            if (side && s == 0u) {
-                if (wall) {
-                    woods = wall_of_leaves(at + shift, off);
-                }
+            if (side && s == 0u && !walls) {
                 return t; // (woods: a side)
             }
+            // (In the band a side is a crown cut by the voxel's face: with `walls`, the crown.)
             // The crown's normal: its slope (dip times the height's).
             woods = float4(normalize(float3(-dip * slope.x, 1.0, -dip * slope.y)), h);
             return t;
