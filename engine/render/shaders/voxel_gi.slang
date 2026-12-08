@@ -367,30 +367,23 @@ float inside_window(Level l, float3 p, int n) {
     return min(min(min(lo.x, lo.y), lo.z), min(min(hi.x, hi.y), hi.z));
 }
 
-// The bounce light from levels' lookups (bounce_on_level, finest first,
-// `n` of them, at most three): each level fills what the finer ones left
-// untrusted (a weight of a quarter or more is trusted whole), so where a
-// level's voxels beside a point mostly face another way (the ground at the
-// foot of a crate, whose voxels there are the crate's) the coarser level's
-// light fades in, with no step where the lookup would have switched level.
-// rgb: the light, a: how much to trust it (0: nothing lit around here).
-float4 bounce_blend(float4 g0, float4 g1, float4 g2, uint n) {
-    float3 sum = float3(0.0, 0.0, 0.0);
-    float have = 0.0;
-    for (uint k = 0; k < n && have < 1.0; ++k) {
-        const float4 got = k == 0u ? g0 : (k == 1u ? g1 : g2);
-        if (got.w < 1e-4) {
-            continue;
-        }
-        const float trust = saturate(got.w * 4.0);
-        sum += (1.0 - have) * trust * (got.rgb / got.w);
-        have += (1.0 - have) * trust;
+// One level's lookup (bounce_on_level) added to a blend of levels, finest
+// first: each level fills what the finer ones left untrusted (a weight of
+// a quarter or more is trusted whole), so where a level's voxels beside a
+// point mostly face another way (the ground at the foot of a crate, whose
+// voxels there are the crate's) the coarser level's light fades in, with
+// no step where the lookup would have switched level. `sum`: the light
+// times its trust, `have`: the trust so far.
+void bounce_add(float4 got, inout float3 sum, inout float have) {
+    if (got.w >= 1e-4) {
+        const float trust = (1.0 - have) * saturate(got.w * 4.0);
+        sum += trust * (got.rgb / got.w);
+        have += trust;
     }
-    return have > 1e-3 ? float4(sum / have, have) : float4(0.0, 0.0, 0.0, 0.0);
 }
 
 // The bounce and sky light reaching a surface point, from the finest level
-// that holds it (two voxels in) and the next ones up (bounce_blend);
+// that holds it (two voxels in) and the next ones up (bounce_add);
 // blended with the same lookup a level up over the last brick before the
 // window's edge, so moving windows show no seams. rgb: the light, a: how
 // much to trust it (0: nothing lit around here, use the sky colours).
@@ -417,38 +410,36 @@ float4 voxel_bounce(VoxelWorld w, RWByteAddressBuffer light, float3 p, float3 n)
     const Level l = load_level(levels, w.levels_offset, level);
     const float inside = inside_window(l, p, n_axis);
     const bool seam = level + 1u < count && inside < 2.0 * l.brick_size;
-    // Each level looked up once, and only while a blend using it (from the
-    // first level, and at a seam from a level up) still lacks trust: on
-    // open ground one lookup, two at a seam.
-    const uint here = count - level;
-    const float4 none = float4(0.0, 0.0, 0.0, 0.0);
-    const float4 g0 = bounce_on_level(w, light, levels, pool, table, level, p, n);
-    float have = saturate(g0.w * 4.0);
+    // Two blends of at most three levels: from the first level, and at a
+    // seam from a level up. Each level is looked up once (one place in the
+    // code: the shader stays small), and only while a blend using it still
+    // lacks trust: on open ground one lookup, two at a seam.
+    float3 sum = float3(0.0, 0.0, 0.0);
+    float have = 0.0;
+    float3 sum_up = float3(0.0, 0.0, 0.0);
     float have_up = 0.0;
-    float4 g1 = none;
-    if (here > 1u && (have < 1.0 || seam)) {
-        g1 = bounce_on_level(w, light, levels, pool, table, level + 1u, p, n);
-        have += (1.0 - have) * saturate(g1.w * 4.0);
-        have_up = saturate(g1.w * 4.0);
+    const uint most = min(count - level, seam ? 4u : 3u);
+    for (uint k = 0; k < most; ++k) {
+        const bool first = k < 3u && have < 1.0;
+        const bool second = seam && k >= 1u && have_up < 1.0;
+        if (!first && !second) {
+            break;
+        }
+        const float4 here = bounce_on_level(w, light, levels, pool, table, level + k, p, n);
+        if (first) {
+            bounce_add(here, sum, have);
+        }
+        if (second) {
+            bounce_add(here, sum_up, have_up);
+        }
     }
-    float4 g2 = none;
-    if (here > 2u && (have < 1.0 || (seam && have_up < 1.0))) {
-        g2 = bounce_on_level(w, light, levels, pool, table, level + 2u, p, n);
-        have_up += (1.0 - have_up) * saturate(g2.w * 4.0);
-    }
-    float4 g3 = none;
-    if (here > 3u && seam && have_up < 1.0) {
-        g3 = bounce_on_level(w, light, levels, pool, table, level + 3u, p, n);
-    }
-    float4 got = bounce_blend(g0, g1, g2, min(here, 3u));
     if (seam) {
-        const float4 up = bounce_blend(g1, g2, g3, min(here - 1u, 3u));
+        // (Trust-weighted light, so a level with nothing lit gives no colour.)
         const float keep = saturate((inside - l.brick_size) / l.brick_size);
-        const float both = lerp(up.w, got.w, keep);
-        const float3 color = both > 1e-3 ? (lerp(up.rgb * up.w, got.rgb * got.w, keep) / both) : float3(0.0, 0.0, 0.0);
-        got = float4(color, both);
+        sum = lerp(sum_up, sum, keep);
+        have = lerp(have_up, have, keep);
     }
-    return got;
+    return have > 1e-3 ? float4(sum / have, have) : float4(0.0, 0.0, 0.0, 0.0);
 }
 
 // --- Reflections ----------------------------------------------------------
