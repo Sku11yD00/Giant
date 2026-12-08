@@ -1,5 +1,6 @@
 // Trees made from rules as the mesh library's meshes: "@tree/<kind>/<seed>/<wood|leaves>"
 // (MeshLibrary::k_tree_prefix), with their own looks.
+#include "../src/material_maps.h"
 #include "../src/mesh_library.h"
 
 #include "giant_test.h"
@@ -34,6 +35,22 @@ GIANT_TEST("tree meshes: a tree's name gives its wood or its leaves, with the lo
         GIANT_CHECK(!bark.two_sided && bark.canopy == 0.0f && bark.flutter == 0.0f && bark.base_color.x > bark.base_color.z);
         GIANT_CHECK(leaf.two_sided && leaf.canopy > 0.0f && leaf.translucency > 0.0f && leaf.flutter > 0.0f);
         GIANT_CHECK(leaf.base_color.y > leaf.base_color.x && leaf.base_color.y > leaf.base_color.z);
+    }
+    // What places the mesh (an entity, a kit's piece, a scatter item) takes the whole of that look,
+    // not only the colour a file would say: leaves drawn one-sided and opaque were dark from below
+    // and no leaves to the voxel world. What the caller gives stays.
+    for (const bool whole : {false, true}) {
+        world::Material placed;
+        take_file_look(*leaves.mesh, placed, ai::Json::object(), whole);
+        GIANT_CHECK(placed.two_sided && placed.translucency > 0.0f && placed.canopy > 0.0f && placed.flutter > 0.0f);
+        GIANT_CHECK(placed.base_color.y > placed.base_color.x);
+        world::Material given;
+        given.flutter = 0.25f;
+        take_file_look(*leaves.mesh, given, ai::Json{{"flutter", 0.25}}, whole);
+        GIANT_CHECK(given.flutter == 0.25f && given.two_sided);
+        world::Material trunk;
+        take_file_look(*wood.mesh, trunk, ai::Json::object(), whole);
+        GIANT_CHECK(!trunk.two_sided && trunk.translucency == 0.0f && trunk.flutter == 0.0f);
     }
     // Asked for again: the same mesh, not made twice.
     GIANT_CHECK(meshes.load("@tree/broadleaf/3/leaves").mesh == leaves.mesh);
