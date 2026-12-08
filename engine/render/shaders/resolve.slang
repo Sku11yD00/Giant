@@ -731,6 +731,8 @@ void ambient_occlusion(Extras e, Frame f, uint2 pixel, float3 world, float3 surf
 // Voxels have a colour and a normal only; the rest is a rough dielectric.
 static const float k_far_roughness = 0.8;
 static const float k_among_trees = 0.5; // the sky's light left among trees (a far wood met through its side)
+static const float k_wall_sky = 0.8; // the sky's light on a crown standing out of a far wood's side
+static const float k_crown_mean = 0.5; // a far wood's crowns' height on the whole (of the tallest's top)
 static const float k_crown_foot = 0.75; // a far wood's colour at its crowns' foot (shaded leaves), of its top's
 // The lighting view's surfaces: plain white-grey, the light alone.
 static const float3 k_lighting_albedo = float3(0.75, 0.75, 0.75);
@@ -1157,9 +1159,16 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
                 // between crowns; met through its side or from inside (where the trees drawn end,
                 // at a clearing, a step between columns): as under trees.
                 const bool wood = cut_voxel(packed);
-                const bool on_crown = wood && woods.w >= 0.0;
-                const float wood_sky = !wood ? 1.0 : woods.w < -1.5 ? k_among_trees
-                                     : on_crown ? lerp(k_among_trees, 1.0, woods.w) : 1.0;
+                // On a crown (carved at its top), or on a wall of leaves (a side face: crowns
+                // standing out of it, lit a little less than a top's).
+                const bool on_wall = wood && woods.w < -2.0;
+                const bool on_crown = wood && (woods.w >= 0.0 || on_wall);
+                // (Crowns smaller than a few pixels are taken as their mean, their normal as the
+                // wood's: no sparkle of light and dark crowns far out.)
+                const float crown_detail = saturate(k_crown_size / (4.0 * far_pixel) - 0.5);
+                const float crown_h = lerp(k_crown_mean, on_wall ? -2.0 - woods.w : woods.w, crown_detail);
+                const float wood_sky = !wood ? 1.0 : on_crown ? lerp(k_among_trees, on_wall ? k_wall_sky : 1.0, crown_h)
+                                     : woods.w < -1.5 ? k_among_trees : 1.0;
                 // The voxel's own light word.
                 float4 bounce = float4(0.0, 0.0, 0.0, 0.0);
                 if (extras.gi_on != 0 && !wood) {
@@ -1169,11 +1178,11 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
                 }
                 float3 albedo = lighting_view ? k_lighting_albedo : unpack_color(packed);
                 if (on_crown && !lighting_view) {
-                    albedo *= lerp(k_crown_foot, 1.0, woods.w);
+                    albedo *= lerp(k_crown_foot, 1.0, crown_h);
                 }
                 float far_rough = k_far_roughness;
                 float far_metal = 0.0;
-                float3 far_n = on_crown ? woods.xyz : vn;
+                float3 far_n = !on_crown ? vn : on_wall ? woods.xyz : normalize(lerp(vn, woods.xyz, crown_detail));
                 if (sky_on && !lighting_view) {
                     weather_surface(sky, world, 0.0, albedo, far_rough, far_metal, far_n);
                 }
@@ -1189,7 +1198,8 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
                     color = under_sky(sky, color, dir, t, pixel, far_through);
                 }
                 if (far_woods_view) {
-                    const float3 tint = !wood ? float3(1.0, 0.0, 1.0) : on_crown ? float3(1.0, 0.0, 0.0)
+                    const float3 tint = !wood ? float3(1.0, 0.0, 1.0) : on_wall ? float3(1.0, 0.5, 0.0)
+                                      : on_crown ? float3(1.0, 0.0, 0.0)
                                       : woods.w < -1.5 ? float3(1.0, 1.0, 0.0) : float3(0.0, 0.3, 1.0);
                     color = lerp(color, tint * max(luminance(color), 0.05) * 3.0, 0.6);
                 }

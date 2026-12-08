@@ -1571,7 +1571,7 @@ cut into tiles, one per world cell, kept in `Scene::terrain`:
   a thin wood is a sparse field of whole squares and any other solid;
   voxels filled and left out one by one, up the wood too, showed from
   afar as a checker of light and dark cubes and steps; its colour taken darker,
-  `far_canopy_shade`: 0.55, 15% more or less in patches over 48 m,
+  `far_canopy_shade`: 0.68, 15% more or less in patches over 48 m,
   and a voxel that a tree's leaves standing in fill most of
   (`BrickBuilder::set_canopy`: a material with `canopy` or `flutter`)
   is a far wood's too, whole, its colour `k_leaf_voxel_shade` darker,
@@ -1592,7 +1592,8 @@ cut into tiles, one per world cell, kept in `Scene::terrain`:
   voxel only where the ray meets its slab, and cones take it as fog
   that thick (`voxel_fill`). At a wood's top the march carves its
   slabs into crowns (`enter_woods`): rounded caps hashed one to each
-  8 m world square, the same at every level and frame, in a band 4 m
+  8 m world square (each of its own width and height, their rows bent
+  by a slow wave each way: no level top, no straight lanes), the same at every level and frame, in a band 4 m
   deep (a voxel's height at most) under the top, which lies in the
   voxel's own slab, at its top with nothing over it, or in a cut
   voxel's slab over it (so the voxel under a thin top slab is carved
@@ -1606,8 +1607,13 @@ cut into tiles, one per world cell, kept in `Scene::terrain`:
   deeper in, unlit ones until lit: a checker of light and dark cubes),
   but by the sky as trees: on a crown, by the crown's normal, its sky
   light and colour less down its sides (`k_crown_foot`) and between
-  crowns; met through its side (where the trees drawn end, at a
-  clearing's edge, a step between columns) or from inside, as under
+  crowns; met through a side face (where the trees drawn end, at a
+  clearing's edge, a step between columns up a slope), as a wall of
+  leaves: crowns standing out of it (`crown_shape` along the wall
+  and up it, in world metres), lit and coloured as the carved ones
+  (`k_wall_sky` on a crown's middle), so a wood's risers are not
+  flat panels (crowns under a few pixels wide, on a top or a wall, are
+  lit as their mean, `k_crown_mean`: no sparkle far out); from inside, as under
   trees (half the sky's light); the sun as the shadow maps give it. A level whose voxel is as wide as a tile
   (64 m and up) takes each tile as one block. So a 20 m wood is a 20 m
   slab in a 64 m voxel out to the horizon, not a 64 m green cube (as a

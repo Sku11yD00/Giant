@@ -686,7 +686,8 @@ enum class DebugView : u32 {
     voxels,     // the voxel copy of the scene (RenderSettings::voxel_world), with its light when gi is on
     lighting,   // the lit view in plain white: the light alone (sun, shadows, bounce and sky)
     far_woods,  // the lit view, the far field tinted by what it met: a far wood's crown red, its flat
-                // top (not carved) blue, its side or inside yellow, any other voxel magenta
+                // top (not carved) blue, a side face (a wall of leaves) orange, its inside yellow,
+                // any other voxel magenta
 };
 
 struct RenderSettings {

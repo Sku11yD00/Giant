@@ -2748,7 +2748,7 @@ namespace {
 // so a wood would stand out light against the trees drawn nearer (crowns lit round, some in
 // shade). Its colour is taken this much darker, more in some places than others (slowly, over
 // k_canopy_patch metres: no tile or column shows as a square of its own).
-constexpr float k_canopy_shade = 0.55f;
+constexpr float k_canopy_shade = 0.68f;
 constexpr float k_canopy_patchiness = 0.15f; // either way
 constexpr double k_canopy_patch = 48.0;
 
