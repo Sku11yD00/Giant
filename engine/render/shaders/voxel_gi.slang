@@ -315,8 +315,9 @@ float3 gather_cones(VoxelWorld w, RWByteAddressBuffer light, Frame f, float3 ori
 // (a wall's other side, or the floor under a wall, does not count). rgb:
 // the weighted sum, a: the weights' (0: nothing lit there).
 // `beside`: the lit voxels facing another way that the point stands in front
-// of (a wall's at its foot; not a wall's other side, nor a thin roof's top
-// from under it), xyz: their normals times their weights, w: the weights'.
+// of (a wall's at its foot: before the voxel's back, as the wall's face may
+// lie anywhere in it; not a wall's other side past that, nor a thin roof's
+// top from under it), xyz: their normals times their weights, w: the weights'.
 // Where they crowd out the voxels facing the point's way, those are trusted
 // further, and the lookup is made again a voxel out from them (bounce_add,
 // voxel_bounce).
@@ -365,7 +366,7 @@ float4 bounce_on_level(VoxelWorld w, RWByteAddressBuffer light, ByteAddressBuffe
         sum += wt * unpack_light(lw);
         weight += wt;
         const float3 centre = l.origin + (float3(v) + 0.5) * size;
-        const float bt = (near - wt) * saturate(dot(vn, p - centre) / size * 2.0) * saturate(1.0 + 2.0 * facing);
+        const float bt = (near - wt) * saturate(dot(vn, p - centre) / size * 2.0 + 1.0) * saturate(1.0 + 2.0 * facing);
         beside += float4(bt * vn, bt);
     }
     return float4(sum, weight);
