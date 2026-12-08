@@ -1238,4 +1238,33 @@ struct HairPush {
 };
 static_assert(sizeof(HairPush) == 80);
 
+// water_sim.slang's WaterSimPush (src/water_sim.h).
+struct WaterSimPush {
+    u32 state; // write descriptor
+    u32 width;
+    u32 height;
+    float spacing;
+    float dt;
+    float gravity;
+    float roughness;
+    float min_depth;
+    float max_courant;
+    u32 edges; // open edges: 1 west, 2 east, 4 south, 8 north
+    u32 bed;   // byte offsets into state
+    u32 lift;
+    u32 depth;
+    u32 u;
+    u32 u2;
+    u32 qx;
+    u32 w;
+    u32 w2;
+    u32 qz;
+    u32 share;
+    u32 sources; // read descriptor: (cell, flow's float bits) pairs
+    u32 source_offset;
+    u32 source_count;
+    u32 pad;
+};
+static_assert(sizeof(WaterSimPush) == 96);
+
 } // namespace giant::render::gpu

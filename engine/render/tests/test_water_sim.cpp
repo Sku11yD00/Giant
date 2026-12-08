@@ -1,0 +1,165 @@
+// Water that moves on the GPU (src/water_sim.h): what a step records, the
+// window's limits, and (on the software adapter) the GPU's water against
+// core's ShallowWater from the same start, step for step.
+#include "water_sim.h"
+
+#include "giant/core/shallow_water.h"
+#include "giant/rhi/rhi.h"
+#include "giant_test.h"
+
+#include <algorithm>
+#include <cmath>
+#include <memory>
+#include <vector>
+
+using namespace giant;
+using namespace giant::render;
+
+namespace {
+
+std::unique_ptr<rhi::Device> null_device() {
+    rhi::DeviceDesc desc;
+    desc.backend = rhi::Backend::null;
+    return rhi::create_device(desc);
+}
+
+// 70 x 41 cells (not a whole number of the shader's 8 x 8 groups): a bumpy
+// bed falling to the east, a heap of water let go at the west, a foot
+// standing in it, water poured in and drained, the east edge open.
+ShallowWater busy_grid() {
+    ShallowWater sw(70, 41, 0.75f);
+    sw.set_edge(GridSide::east, WaterEdge::open);
+    for (u32 j = 0; j < sw.height(); ++j) {
+        for (u32 i = 0; i < sw.width(); ++i) {
+            const usize c = sw.cell(i, j);
+            const float x = static_cast<float>(i), z = static_cast<float>(j);
+            sw.bed()[c] = 0.4f * std::sin(0.5f * x) * std::cos(0.3f * z) - 0.02f * x;
+            sw.depth()[c] = std::max((i < 20 ? 2.5f : 0.6f) - sw.bed()[c], 0.0f);
+        }
+    }
+    for (u32 j = 18; j < 23; ++j) {
+        for (u32 i = 30; i < 34; ++i) {
+            sw.lift()[sw.cell(i, j)] = 3.0f;
+        }
+    }
+    sw.sources().push_back({sw.cell(2, 5), 6.0f});
+    sw.sources().push_back({sw.cell(50, 30), -4.0f});
+    return sw;
+}
+
+float worst(const std::vector<float>& gpu, const std::vector<float>& cpu) {
+    if (gpu.size() != cpu.size()) {
+        return 1.0e30f;
+    }
+    float most = 0.0f;
+    for (usize k = 0; k < gpu.size(); ++k) {
+        most = std::max(most, std::abs(gpu[k] - cpu[k]));
+    }
+    return most;
+}
+
+} // namespace
+
+GIANT_TEST("water sim: a step records its seven passes; windows past the pool's size are refused") {
+    auto device = null_device();
+    WaterSim sim(*device);
+    GIANT_CHECK(sim.usable());
+    GIANT_CHECK(!sim.started());
+    rhi::CommandList* cmd = device->begin_frame(nullptr);
+    sim.step(*cmd, 0.1f); // before start: nothing
+    GIANT_CHECK(!sim.start(*cmd, ShallowWater(k_water_window_cells + 1, 4, 1.0f)));
+    GIANT_CHECK(!sim.started());
+    ShallowWater grid = busy_grid();
+    GIANT_CHECK(sim.start(*cmd, grid));
+    GIANT_CHECK(sim.started() && sim.width() == 70 && sim.height() == 41);
+    device->end_frame();
+
+    cmd = device->begin_frame(nullptr);
+    sim.step(*cmd, 0.05f);
+    device->end_frame();
+    GIANT_CHECK(device->last_frame_stats().dispatches == WaterSim::k_passes); // sources too
+
+    GIANT_CHECK(sim.set_sources({}) == 0);
+    cmd = device->begin_frame(nullptr);
+    sim.step(*cmd, 0.05f);
+    sim.step(*cmd, 0.0f);
+    sim.step(*cmd, std::nanf(""));
+    sim.step(*cmd, -1.0f);
+    device->end_frame();
+    GIANT_CHECK(device->last_frame_stats().dispatches ==
+                WaterSim::k_passes - 1); // no sources, one step
+
+    cmd = device->begin_frame(nullptr);
+    GIANT_CHECK(sim.set_lift(*cmd, grid.lift()));
+    GIANT_CHECK(!sim.set_lift(*cmd, std::vector<float>(5, 0.0f)));
+    device->end_frame();
+}
+
+GIANT_TEST("water sim: sources are summed per cell, bad ones left out, at most the cap kept") {
+    auto device = null_device();
+    WaterSim sim(*device);
+    GIANT_CHECK(sim.set_sources(std::vector<ShallowWater::Source>{{0, 1.0f}}) == 0); // not started
+    rhi::CommandList* cmd = device->begin_frame(nullptr);
+    GIANT_CHECK(sim.start(*cmd, ShallowWater(100, 100, 1.0f)));
+    device->end_frame();
+    std::vector<ShallowWater::Source> sources = {{3, 1.0f},     {3, 2.0f},          {7, -1.0f},
+                                                 {10000, 1.0f}, {4, std::nanf("")}, {4, INFINITY}};
+    GIANT_CHECK(sim.set_sources(sources) == 2);
+    sources.clear();
+    for (usize c = 0; c < 10000; ++c) {
+        sources.push_back({c, 0.5f});
+    }
+    GIANT_CHECK(sim.set_sources(sources) == k_water_max_sources);
+}
+
+GIANT_TEST("water sim: d3d12 the GPU's water follows the CPU's step for step") {
+    rhi::DeviceDesc desc;
+    desc.backend = rhi::Backend::d3d12;
+    desc.software_adapter = true;
+    desc.debug_layer = true;
+    auto device = rhi::create_device(desc);
+    if (device == nullptr) {
+        return; // not on Windows
+    }
+    WaterSim sim(*device);
+    GIANT_CHECK(sim.usable());
+    ShallowWater cpu = busy_grid();
+    rhi::CommandList* cmd = device->begin_frame(nullptr);
+    GIANT_CHECK(cmd != nullptr);
+    if (cmd == nullptr) {
+        return;
+    }
+    GIANT_CHECK(sim.start(*cmd, cpu));
+    device->end_frame();
+    // 120 steps at the CPU's stable steps, a frame of 20 at a time; the
+    // foot lifts out halfway (the lift sent as the game sends a leg's).
+    float most_speed = 0.0f;
+    for (int frame = 0; frame < 6; ++frame) {
+        cmd = device->begin_frame(nullptr);
+        GIANT_CHECK(cmd != nullptr);
+        if (cmd == nullptr) {
+            return;
+        }
+        if (frame == 3) {
+            std::fill(cpu.lift().begin(), cpu.lift().end(), 0.0f);
+            GIANT_CHECK(sim.set_lift(*cmd, cpu.lift()));
+        }
+        for (int n = 0; n < 20; ++n) {
+            const float dt = std::min(cpu.stable_step(), 0.1f);
+            cpu.step(dt);
+            sim.step(*cmd, dt);
+            most_speed = std::max(most_speed, cpu.fastest());
+        }
+        device->end_frame();
+    }
+    GIANT_CHECK(most_speed > 1.0f); // the water did move
+    const WaterSim::State gpu = sim.read(*device);
+    // Float arithmetic in another order (fused multiply-adds, the GPU's
+    // pow): millimetres after 120 steps of a dam break.
+    GIANT_CHECK(worst(gpu.depth, cpu.depth()) < 2.0e-3f);
+    GIANT_CHECK(worst(gpu.speed_x, cpu.speed_x()) < 2.0e-2f);
+    GIANT_CHECK(worst(gpu.speed_z, cpu.speed_z()) < 2.0e-2f);
+    GIANT_CHECK(worst(gpu.flow_x, cpu.flow_x()) < 2.0e-2f);
+    GIANT_CHECK(!device->device_lost());
+    GIANT_CHECK(device->validation_errors() == 0);
+}

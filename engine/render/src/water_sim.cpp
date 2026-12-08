@@ -1,0 +1,246 @@
+#include "water_sim.h"
+
+#include "giant/core/log.h"
+#include "gpu_layout.h"
+#include "render_shaders.h"
+
+#include <algorithm>
+#include <bit>
+#include <cmath>
+#include <cstring>
+
+namespace giant::render {
+
+namespace {
+constexpr u32 k_group = 8; // water_sim.slang's numthreads(8, 8, 1)
+
+u32 groups(u32 n) {
+    return (n + k_group - 1) / k_group;
+}
+} // namespace
+
+WaterSim::Layout WaterSim::layout_for(u32 width, u32 height) {
+    const u32 cells = width * height;
+    const u32 faces_x = (width + 1) * height;
+    const u32 faces_z = width * (height + 1);
+    Layout l;
+    u32 at = 0;
+    const auto take = [&](u32 count) {
+        const u32 offset = at;
+        at += count * 4;
+        return offset;
+    };
+    l.bed = take(cells);
+    l.lift = take(cells);
+    l.depth = take(cells);
+    l.share = take(cells);
+    l.u = take(faces_x);
+    l.u2 = take(faces_x);
+    l.qx = take(faces_x);
+    l.w = take(faces_z);
+    l.w2 = take(faces_z);
+    l.qz = take(faces_z);
+    l.end = at;
+    return l;
+}
+
+WaterSim::WaterSim(rhi::Device& device) : m_device(device) {
+    const auto compute = [&](rhi::ShaderCode code, const char* name) {
+        rhi::ComputePipelineDesc desc;
+        desc.compute = code;
+        desc.name = name;
+        return m_device.create_pipeline(desc);
+    };
+    m_carry = compute(shaders::water_sim_carry_cs(), "water sim: carry");
+    m_accelerate = compute(shaders::water_sim_accelerate_cs(), "water sim: accelerate");
+    m_flux = compute(shaders::water_sim_flux_cs(), "water sim: flux");
+    m_share = compute(shaders::water_sim_share_cs(), "water sim: share");
+    m_scale = compute(shaders::water_sim_scale_cs(), "water sim: scale");
+    m_apply = compute(shaders::water_sim_apply_cs(), "water sim: apply");
+    m_sources = compute(shaders::water_sim_sources_cs(), "water sim: sources");
+    rhi::BufferDesc desc;
+    desc.size = layout_for(k_water_window_cells, k_water_window_cells).end;
+    desc.usage = rhi::BufferUsage::shader_read | rhi::BufferUsage::shader_write;
+    desc.name = "water sim: window";
+    m_state = m_device.create_buffer(desc);
+    if (!usable()) {
+        log_error("render", "could not make the water sim's pipelines or window");
+    }
+    m_source_words.reserve(2 * k_water_max_sources);
+    m_sources_kept.reserve(k_water_max_source_entries);
+}
+
+WaterSim::~WaterSim() {
+    for (const rhi::PipelineHandle p :
+         {m_carry, m_accelerate, m_flux, m_share, m_scale, m_apply, m_sources}) {
+        m_device.destroy(p);
+    }
+    m_device.destroy(m_state);
+}
+
+bool WaterSim::usable() const {
+    return m_carry.valid() && m_accelerate.valid() && m_flux.valid() && m_share.valid() &&
+           m_scale.valid() && m_apply.valid() && m_sources.valid() && m_state.valid();
+}
+
+bool WaterSim::upload(rhi::CommandList& cmd, u32 offset, std::span<const float> values) {
+    if (values.empty()) {
+        return true;
+    }
+    const rhi::TransientMemory staged = cmd.upload_array(values);
+    if (staged.data == nullptr) {
+        return false;
+    }
+    cmd.barrier(m_state, rhi::ResourceState::copy_dest);
+    cmd.copy_buffer(m_state, offset, staged.buffer, staged.offset, values.size_bytes());
+    return true;
+}
+
+bool WaterSim::start(rhi::CommandList& cmd, const ShallowWater& grid) {
+    if (!usable() || grid.width() > k_water_window_cells || grid.height() > k_water_window_cells) {
+        return false;
+    }
+    const Layout l = layout_for(grid.width(), grid.height());
+    const bool ok =
+        upload(cmd, l.bed, grid.bed()) && upload(cmd, l.lift, grid.lift()) &&
+        upload(cmd, l.depth, grid.depth()) && upload(cmd, l.u, grid.speed_x()) &&
+        upload(cmd, l.w, grid.speed_z()) && upload(cmd, l.qx, grid.flow_x()) &&
+        upload(cmd, l.qz, grid.flow_z()); // (share: written each step before it is read)
+    if (!ok) {
+        m_width = m_height = 0;
+        return false;
+    }
+    m_width = grid.width();
+    m_height = grid.height();
+    m_spacing = grid.spacing();
+    m_settings = grid.settings();
+    m_edges = 0;
+    for (u32 side = 0; side < 4; ++side) {
+        if (grid.edge(static_cast<GridSide>(side)) == WaterEdge::open) {
+            m_edges |= 1u << side;
+        }
+    }
+    m_layout = l;
+    set_sources(grid.sources());
+    return true;
+}
+
+bool WaterSim::set_lift(rhi::CommandList& cmd, std::span<const float> lift) {
+    if (!started() || lift.size() != static_cast<usize>(m_width) * m_height) {
+        return false;
+    }
+    return upload(cmd, m_layout.lift, lift);
+}
+
+u32 WaterSim::set_sources(std::span<const ShallowWater::Source> sources) {
+    m_sources_kept.clear();
+    m_source_words.clear();
+    if (!started()) {
+        return 0;
+    }
+    const usize cells = static_cast<usize>(m_width) * m_height;
+    for (const ShallowWater::Source& s : sources) {
+        if (s.cell < cells && std::isfinite(s.flow) &&
+            m_sources_kept.size() < m_sources_kept.capacity()) {
+            m_sources_kept.push_back(s);
+        }
+    }
+    // By cell (in order given within one), then each cell's summed: no
+    // allocation (both lists are made at their size once).
+    std::stable_sort(m_sources_kept.begin(), m_sources_kept.end(),
+                     [](const ShallowWater::Source& a, const ShallowWater::Source& b) {
+                         return a.cell < b.cell;
+                     });
+    for (usize n = 0;
+         n < m_sources_kept.size() && m_source_words.size() < 2 * k_water_max_sources;) {
+        const usize c = m_sources_kept[n].cell;
+        float flow = 0.0f;
+        for (; n < m_sources_kept.size() && m_sources_kept[n].cell == c; ++n) {
+            flow += m_sources_kept[n].flow;
+        }
+        m_source_words.push_back(static_cast<u32>(c));
+        m_source_words.push_back(std::bit_cast<u32>(flow));
+    }
+    return static_cast<u32>(m_source_words.size() / 2);
+}
+
+void WaterSim::step(rhi::CommandList& cmd, float seconds) {
+    if (!started() || !(seconds > 0.0f) || !std::isfinite(seconds)) {
+        return;
+    }
+    gpu::WaterSimPush p{};
+    p.state = m_device.write_descriptor(m_state);
+    p.width = m_width;
+    p.height = m_height;
+    p.spacing = m_spacing;
+    p.dt = seconds;
+    p.gravity = m_settings.gravity;
+    p.roughness = m_settings.roughness;
+    p.min_depth = m_settings.min_depth;
+    p.max_courant = m_settings.max_courant;
+    p.edges = m_edges;
+    p.bed = m_layout.bed;
+    p.lift = m_layout.lift;
+    p.depth = m_layout.depth;
+    p.u = m_layout.u;
+    p.u2 = m_layout.u2;
+    p.qx = m_layout.qx;
+    p.w = m_layout.w;
+    p.w2 = m_layout.w2;
+    p.qz = m_layout.qz;
+    p.share = m_layout.share;
+    p.sources = rhi::k_no_descriptor;
+    const u32 source_count = static_cast<u32>(m_source_words.size() / 2);
+    if (source_count > 0) {
+        const rhi::TransientMemory staged = cmd.upload_array(std::span<const u32>(m_source_words));
+        if (staged.data != nullptr) {
+            p.sources = staged.descriptor;
+            p.source_offset = staged.offset;
+            p.source_count = source_count;
+        }
+    }
+    // Faces reach one past the cells each way.
+    const u32 gx = groups(m_width + 1), gy = groups(m_height + 1);
+    const auto pass = [&](rhi::PipelineHandle pipeline, u32 x, u32 y) {
+        cmd.barrier(m_state, rhi::ResourceState::shader_write); // waits for the pass before
+        cmd.set_pipeline(pipeline);
+        cmd.push(p);
+        cmd.dispatch(x, y);
+    };
+    pass(m_carry, gx, gy);
+    pass(m_accelerate, gx, gy);
+    pass(m_flux, gx, gy);
+    pass(m_share, groups(m_width), groups(m_height));
+    pass(m_scale, gx, gy);
+    pass(m_apply, groups(m_width), groups(m_height));
+    if (p.source_count > 0) {
+        pass(m_sources, (p.source_count + 63) / 64, 1);
+    }
+}
+
+WaterSim::State WaterSim::read(rhi::Device& device) const {
+    State s;
+    if (!started()) {
+        return s;
+    }
+    const std::vector<u8> bytes = device.read_buffer(m_state);
+    if (bytes.size() < m_layout.end) {
+        return s;
+    }
+    const auto take = [&](u32 offset, usize count) {
+        std::vector<float> v(count);
+        std::memcpy(v.data(), bytes.data() + offset, count * 4);
+        return v;
+    };
+    const usize cells = static_cast<usize>(m_width) * m_height;
+    const usize fx = static_cast<usize>(m_width + 1) * m_height,
+                fz = static_cast<usize>(m_width) * (m_height + 1);
+    s.depth = take(m_layout.depth, cells);
+    s.speed_x = take(m_layout.u, fx);
+    s.speed_z = take(m_layout.w, fz);
+    s.flow_x = take(m_layout.qx, fx);
+    s.flow_z = take(m_layout.qz, fz);
+    return s;
+}
+
+} // namespace giant::render
