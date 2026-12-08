@@ -903,6 +903,8 @@ Json render_settings_json(const EditorState& state) {
             {"gi", state.render_settings.gi},
             {"gi_bricks_per_frame", state.render_settings.gi_bricks_per_frame},
             {"gi_ms_per_frame", state.render_settings.gi_ms_per_frame},
+            {"diag_reflect_blend", state.render_settings.diag_reflect_blend},
+            {"diag_reflect_show", state.render_settings.diag_reflect_show},
             {"gi_smooth_cones", state.render_settings.gi_smooth_cones},
             {"reflections", state.render_settings.reflections},
             {"screen_space_reflections", state.render_settings.screen_space_reflections},
@@ -2438,6 +2440,8 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
                 {"gi", {{"type", "boolean"}}},
                 {"gi_bricks_per_frame", {{"type", "integer"}, {"minimum", 1}, {"maximum", 4096},
                                          {"description", "Voxel bricks lit a frame at most. Default 256."}}},
+                {"diag_reflect_blend", {{"type", "integer"}}},
+                {"diag_reflect_show", {{"type", "integer"}}},
                 {"gi_ms_per_frame", number(0, 100, "GPU milliseconds the gi pass is held near. Default 1.5; 0: no cap.")},
                 {"gi_smooth_cones", {{"type", "boolean"}}},
                 {"reflections", {{"type", "boolean"}}},
@@ -2545,6 +2549,8 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
              r.gi = args.value("gi", r.gi);
              r.gi_bricks_per_frame = args.value("gi_bricks_per_frame", r.gi_bricks_per_frame);
              r.gi_ms_per_frame = args.value("gi_ms_per_frame", r.gi_ms_per_frame);
+             r.diag_reflect_blend = args.value("diag_reflect_blend", r.diag_reflect_blend);
+             r.diag_reflect_show = args.value("diag_reflect_show", r.diag_reflect_show);
              r.gi_smooth_cones = args.value("gi_smooth_cones", r.gi_smooth_cones);
              r.reflections = args.value("reflections", r.reflections);
              r.screen_space_reflections = args.value("screen_space_reflections", r.screen_space_reflections);

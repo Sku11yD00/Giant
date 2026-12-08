@@ -997,6 +997,9 @@ struct RenderSettings {
     // raster passes, the sorting pass and the depth pyramid's start; where
     // the GPU cannot make them, 4.
     u32 multisampling_samples = 4;
+    // TEST ONLY: how voxel reflections blend (0-3) and what to show in their place (voxel_gi.slang).
+    u32 diag_reflect_blend = 0;
+    u32 diag_reflect_show = 0;
 };
 
 // Water (lit views; water plan W2): the surfaces of lakes, rivers and the
