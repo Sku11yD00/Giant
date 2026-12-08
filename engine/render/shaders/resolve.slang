@@ -1166,6 +1166,9 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
                 // (Crowns smaller than a few pixels are taken as their mean, their normal as the
                 // wood's: no sparkle of light and dark crowns far out.)
                 const float crown_detail = saturate(k_crown_size / (4.0 * far_pixel) - 0.5);
+                // (Their slopes sooner: by a pixel's reach along the ground, long where the view
+                // skims the wood.)
+                const float slope_detail = saturate(k_crown_size * max(abs(dir.y), 0.05) / (4.0 * far_pixel) - 0.5);
                 const float crown_h = lerp(k_crown_mean, on_wall ? -2.0 - woods.w : woods.w, crown_detail);
                 const float wood_sky = !wood ? 1.0 : on_crown ? lerp(k_among_trees, on_wall ? k_wall_sky : 1.0, crown_h)
                                      : woods.w < -1.5 ? k_among_trees : 1.0;
@@ -1182,7 +1185,7 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
                 }
                 float far_rough = k_far_roughness;
                 float far_metal = 0.0;
-                float3 far_n = !on_crown ? vn : on_wall ? woods.xyz : normalize(lerp(vn, woods.xyz, crown_detail));
+                float3 far_n = !on_crown ? vn : normalize(lerp(vn, woods.xyz, on_wall ? max(slope_detail, 0.5) : slope_detail));
                 if (sky_on && !lighting_view) {
                     weather_surface(sky, world, 0.0, albedo, far_rough, far_metal, far_n);
                 }

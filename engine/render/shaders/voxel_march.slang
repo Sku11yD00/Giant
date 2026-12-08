@@ -109,6 +109,7 @@ float voxel_fill(uint v) { return cut_voxel(v) ? cut_top(v) - cut_bottom(v) : 1.
 // tallest's), by a hash of the square (so the same at every level and from frame to frame);
 // their rows bent by a slow wave each way. `slope`: how the height changes a metre along x and
 // z (of the crown standing highest there; its foot's steepness capped at half its height's).
+static const float k_crown_blend = 0.3; // of a crown's height: over this much its slope fades to level, towards a neighbour or its foot
 float crown_shape(float2 xz, float size, out float2 slope) {
     // (Rows of crowns bent a little: no straight lanes into the distance.)
     // (A wave of parabolas, -1 to 1 over a period of 1: as a sine's, with no sine to pay for at
@@ -119,6 +120,7 @@ float crown_shape(float2 xz, float size, out float2 slope) {
     const float2 cell = floor(q);
     const float2 toward = float2(q.x - cell.x < 0.5 ? -1.0 : 0.0, q.y - cell.y < 0.5 ? -1.0 : 0.0);
     float h2 = 0.0; // (the highest's height, squared)
+    float next2 = 0.0; // (the next highest's)
     float4 best = float4(0.0, 0.0, 1.0, 1.0); // (its d, how tall and how wide it is)
     for (int j = 0; j < 2; ++j) {
         for (int i = 0; i < 2; ++i) {
@@ -131,8 +133,11 @@ float crown_shape(float2 xz, float size, out float2 slope) {
             const float tall = 0.7 + 0.3 * float(k >> 24) / 255.0; // (trees of their own heights: a wood's top is not level)
             const float high2 = tall * tall * (1.0 - dot(d, d));
             if (high2 > h2) {
+                next2 = h2;
                 h2 = high2;
                 best = float4(d, tall, r);
+            } else {
+                next2 = max(next2, high2);
             }
         }
     }
@@ -140,13 +145,16 @@ float crown_shape(float2 xz, float size, out float2 slope) {
     // Its slope (along the bent rows first: a step along x moves the bent z too, and the other way).
     const float2 down = best.xy * (-best.z * best.z / (best.w * size * max(h, 0.5 * best.z)));
     const float2 turn = (float2(0.17, 0.21) * 0.3 * 4.0 * 2.0) * (1.0 - 2.0 * abs(phase.yx));
-    slope = float2(down.x + turn.x * down.y, down.y + turn.y * down.x);
+    // Level where two crowns meet and at a crown's foot: the highest's slope alone would turn
+    // about there from one pixel to the next (a sparkle of lit and unlit rims as the camera moves).
+    const float lone = smoothstep(0.0, k_crown_blend, h - sqrt(next2)) * saturate(h / k_crown_blend);
+    slope = float2(down.x + turn.x * down.y, down.y + turn.y * down.x) * lone;
     return h;
 }
 static const float k_crown_size = 8.0; // metres between crowns, at every level (a far tile's column)
 static const float k_crown_dip = 4.0;  // metres down between them (a voxel's height at most)
-static const uint k_crown_samples = 9;  // along the ray through the crowns' band, at most
-static const uint k_crown_halves = 3;   // halvings of the last step to where the view meets a crown (to 1/8 of it)
+static const uint k_crown_samples = 12; // along the ray through the crowns' band, at most
+static const uint k_crown_halves = 2;   // halvings of the last step to where the view meets a crown (to a quarter of it)
 
 // A far wood's side face as a wall of leaves, met at `world` (metres), `off` from the voxel's
 // middle in voxels (on the face: half a voxel along x or z): enter_woods' `woods` for it. The
@@ -244,7 +252,13 @@ float enter_woods(float3 p, float3 dir, float3 inv_dir, float3 lo, float3 hi, bo
                     }
                 }
             }
-            woods = float4(normalize(float3(-dip * slope_hit.x, 1.0, -dip * slope_hit.y)), h_hit);
+            // Lit by how high in the band it is met: on a crown that is the crown's height there;
+            // on a voxel's face cutting a crown (the first sample, a side) it is lower, down to
+            // the band's floor (so the face is not striped by the crowns' tops over it), and the
+            // slope less with it.
+            const float met = saturate(1.0 - (top - (p.y + dir.y * t_hit)) / max(dip, 1e-4));
+            const float cut = saturate(1.0 - 3.0 * (h_hit - met));
+            woods = float4(normalize(float3(-dip * cut * slope_hit.x, 1.0, -dip * cut * slope_hit.y)), min(h_hit, met));
             return t_hit;
         }
     }

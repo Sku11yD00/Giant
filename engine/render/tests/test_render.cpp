@@ -2465,6 +2465,32 @@ GIANT_TEST("render: d3d12 a far wood's outline against the sky is a row of crown
     GIANT_CHECK(bare == 0);
     GIANT_CHECK(highest + 3 <= lowest && tops.size() >= 3); // (a flat slab: one row)
     GIANT_CHECK(highest >= 16); // (no crown above the slab's 6 m: 9 pixels over the middle row)
+    // The crowns are lit all over: between them, at their feet and on a voxel's face cutting one
+    // they are darker, never next to black (as a slope turned from the sun would leave them: dark
+    // rims and boxes over a far wood). Of the wood's pixels down to the middle row, next to none
+    // are under a quarter of their median.
+    std::vector<int> wood_sums;
+    for (u32 x = 0; x < k_w && image.size() == size; ++x) {
+        const usize sky = usize{x} * 4;
+        bool in_wood = false;
+        for (u32 y = 1; y < k_h / 2; ++y) {
+            const usize at = (usize{y} * k_w + x) * 4;
+            int off = 0;
+            for (usize ch = 0; ch < 3; ++ch) off += std::abs(int{image[at + ch]} - int{image[sky + ch]});
+            in_wood = in_wood || off > 60;
+            if (in_wood) wood_sums.push_back(int{image[at]} + int{image[at + 1]} + int{image[at + 2]});
+        }
+    }
+    GIANT_CHECK(wood_sums.size() > 100);
+    if (wood_sums.size() > 100) {
+        std::vector<int> sorted = wood_sums;
+        std::sort(sorted.begin(), sorted.end());
+        const int middle = sorted[sorted.size() / 2];
+        const auto dark = std::count_if(wood_sums.begin(), wood_sums.end(), [&](int v) { return v * 4 < middle; });
+        std::printf("far wood crowns: median %d, darkest %d, %td of %zu under a quarter of the median\n", middle,
+                    sorted.front(), dark, wood_sums.size());
+        GIANT_CHECK(static_cast<usize>(dark) * 20 < wood_sums.size());
+    }
     GIANT_CHECK(!device->device_lost());
     GIANT_CHECK(device->validation_errors() == 0);
     device->destroy(target);
