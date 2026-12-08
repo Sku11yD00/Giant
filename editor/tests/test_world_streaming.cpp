@@ -3,6 +3,7 @@
 #include "../src/editor_commands.h"
 #include "../src/mesh_library.h"
 #include "../src/people_state.h"
+#include "../src/scatter_placer.h"
 #include "../src/scene_render.h"
 #include "../src/world_streaming.h"
 
@@ -240,6 +241,15 @@ GIANT_TEST("world streaming: open_world and save_world commands") {
     GIANT_CHECK(info.ok && info.value["open"] == true && info.value["active"] == true && info.value["cells"] == 1);
     GIANT_CHECK(commands.execute("set_world_streaming", {{"load_radius", 500}}).ok);
     GIANT_CHECK(w.streaming.settings.load_radius == 500.0);
+    // How far plants are placed as instances (their far tiles past it): the placer's radius, where there is one.
+    GIANT_CHECK(!commands.execute("set_world_streaming", {{"load_radius", 500}}).value.contains("scatter_radius"));
+    ScatterPlacer placer;
+    state.scatter = &placer;
+    const auto reach = commands.execute("set_world_streaming", {{"scatter_radius", 384}});
+    GIANT_CHECK(reach.ok && reach.value["scatter_radius"] == 384.0 && placer.radius == 384.0);
+    GIANT_CHECK(commands.execute("set_world_streaming", {{"load_radius", 600}}).value["scatter_radius"] == 384.0);
+    GIANT_CHECK(!commands.execute("set_world_streaming", {{"scatter_radius", 10}}).ok && placer.radius == 384.0);
+    state.scatter = nullptr;
     GIANT_CHECK(!commands.execute("open_world", {{"folder", folder + "_missing"}}).ok);
 }
 

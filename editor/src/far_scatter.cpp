@@ -139,6 +139,13 @@ ScatterShapes ScatterShapeMaker::shapes(const world::Scene& scene, const render:
                 if (kit == nullptr) continue;
                 double weight = 0.0;
                 Vec3 color{};
+                // From afar and from above a tree is its leaves: where a kit has leafy pieces, the
+                // others (a trunk and branches as wide as the crown) count for a tenth, or a wood
+                // of trees with their wood as one mesh would be half bark's colour.
+                const auto leafy = [](const world::KitPiece& piece) {
+                    return piece.material.canopy > 0.0f || piece.material.flutter > 0.0f;
+                };
+                const bool any_leafy = std::any_of(kit->pieces.begin(), kit->pieces.end(), leafy);
                 for (const world::KitPiece& piece : kit->pieces) {
                     const Extent e = extent_of(piece.shape, piece.mesh);
                     if (!(e.radius > 0.0f)) continue;
@@ -149,7 +156,7 @@ ScatterShapes ScatterShapeMaker::shapes(const world::Scene& scene, const render:
                     if (!std::isfinite(reach) || !std::isfinite(top)) continue;
                     shape.radius = std::max(shape.radius, reach);
                     shape.height = std::max(shape.height, top);
-                    const float w = e.radius * wide * e.radius * wide;
+                    const float w = e.radius * wide * e.radius * wide * (any_leafy && !leafy(piece) ? 0.1f : 1.0f);
                     color = color + color_of(piece.material) * w;
                     weight += static_cast<double>(w);
                 }

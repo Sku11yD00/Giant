@@ -52,7 +52,13 @@ from gate_common import Editor, describe, frame_stats, slow_frames, speed_failur
 from n2_gate import ALL_ON, set_resolution, settle
 
 RESOLUTION = (1920, 1080)
-SPACING = 1.22            # metres between trees
+# GIANT_FOREST_TREES=made: trees made from rules (docs/architecture.md, "Trees made from rules")
+# in the plain kit's place, to measure before they are the gate's own: 12 to 20 m trees 6 m
+# apart over the same ground (some 420,000 of them), placed as instances to MADE_REACH and as
+# far tiles past it, flown over higher.
+MADE = os.environ.get("GIANT_FOREST_TREES") == "made"
+MADE_REACH = 384.0
+SPACING = 6.0 if MADE else 1.22  # metres between trees
 HALF = 2048.0             # the ground: 4,096 m a side
 FOREST_HALF = 1936.0      # the forest: 3,872 m a side, 15 km2
 SMALL_HALF = 512.0        # (the null device: 1,024 m of ground,
@@ -62,7 +68,7 @@ BUDGET = 524288           # ScatterPlacer::max_instances
 PIECES = 2                # instances a tree draws (trunk, crown)
 LOW_STOPS, CLIMB_STOPS = 400, 200
 LOW_STEP = 3.0            # metres a stop on the low leg (two frames a stop: about 90 m/s)
-LOW_OVER = 16.0           # metres over the ground (the trees are 8 m at most)
+LOW_OVER = 30.0 if MADE else 16.0  # metres over the ground (the trees are 8 m at most; made ones 23 m)
 CLIMB_TO = 600.0
 RELIEF = 120.0           # metres the hills' ground may lie under the ground below the camera, at most
 LEAST_SHARE = 0.99        # of the trees the rules place, drawn or stood for
@@ -119,9 +125,8 @@ def build_forest(tool, half, forest_half):
          "base_color": [0.15, 0.4, 0.12], "roughness": 0.8, "sway": 0.3, "flutter": 1.5},
     ]})
     items = [{"kit": "tree", "scale": [0.8, 1.3]}]
-    if os.environ.get("GIANT_FOREST_TREES") == "made":
-        # Trees made from rules (docs/architecture.md, "Trees made from rules") in the plain
-        # kit's place: the same forest with real crowns, to measure before it is the gate's own.
+    if MADE:
+        tool("set_world_streaming", {"scatter_radius": MADE_REACH})
         items = []
         for kind, seed in (("broadleaf", 1), ("broadleaf", 2), ("broadleaf", 3), ("conifer", 1), ("conifer", 2)):
             name = f"{kind}{seed}"
