@@ -367,19 +367,18 @@ float inside_window(Level l, float3 p, int n) {
     return min(min(min(lo.x, lo.y), lo.z), min(min(hi.x, hi.y), hi.z));
 }
 
-// The bounce light from `level` and the next ones up (at most three
-// levels): each level fills what the finer ones left untrusted (a weight
-// of a quarter or more is trusted whole), so where a level's voxels beside
-// a point mostly face another way (the ground at the foot of a crate,
-// whose voxels there are the crate's) the coarser level's light fades in,
-// with no step where the lookup would have switched level. rgb: the light,
-// a: how much to trust it (0: nothing lit around here).
-float4 bounce_from(VoxelWorld w, RWByteAddressBuffer light, ByteAddressBuffer levels, ByteAddressBuffer pool,
-                   ByteAddressBuffer table, uint level, uint count, float3 p, float3 n) {
+// The bounce light from levels' lookups (bounce_on_level, finest first,
+// `n` of them, at most three): each level fills what the finer ones left
+// untrusted (a weight of a quarter or more is trusted whole), so where a
+// level's voxels beside a point mostly face another way (the ground at the
+// foot of a crate, whose voxels there are the crate's) the coarser level's
+// light fades in, with no step where the lookup would have switched level.
+// rgb: the light, a: how much to trust it (0: nothing lit around here).
+float4 bounce_blend(float4 g0, float4 g1, float4 g2, uint n) {
     float3 sum = float3(0.0, 0.0, 0.0);
     float have = 0.0;
-    for (uint k = 0; k < 3u && have < 0.99 && level + k < count; ++k) {
-        const float4 got = bounce_on_level(w, light, levels, pool, table, level + k, p, n);
+    for (uint k = 0; k < n && have < 1.0; ++k) {
+        const float4 got = k == 0u ? g0 : (k == 1u ? g1 : g2);
         if (got.w < 1e-4) {
             continue;
         }
@@ -391,7 +390,7 @@ float4 bounce_from(VoxelWorld w, RWByteAddressBuffer light, ByteAddressBuffer le
 }
 
 // The bounce and sky light reaching a surface point, from the finest level
-// that holds it (two voxels in) and the next ones up (bounce_from);
+// that holds it (two voxels in) and the next ones up (bounce_blend);
 // blended with the same lookup a level up over the last brick before the
 // window's edge, so moving windows show no seams. rgb: the light, a: how
 // much to trust it (0: nothing lit around here, use the sky colours).
@@ -415,15 +414,31 @@ float4 voxel_bounce(VoxelWorld w, RWByteAddressBuffer light, float3 p, float3 n)
     if (level == count) {
         return float4(0.0, 0.0, 0.0, 0.0);
     }
-    float4 got = bounce_from(w, light, levels, pool, table, level, count, p, n);
     const Level l = load_level(levels, w.levels_offset, level);
     const float inside = inside_window(l, p, n_axis);
-    if (level + 1u < count && inside < 2.0 * l.brick_size) {
-        const float4 up = bounce_from(w, light, levels, pool, table, level + 1u, count, p, n);
+    const bool seam = level + 1u < count && inside < 2.0 * l.brick_size;
+    // Each level looked up once (at most four: the seam's lookup starts a
+    // level up); away from a seam, a coarser one only while the finer ones
+    // leave some untrusted.
+    const uint levels_here = min(count - level, seam ? 4u : 3u);
+    float4 g[4];
+    float have = 0.0;
+    for (uint k = 0; k < 4u; ++k) {
+        g[k] = float4(0.0, 0.0, 0.0, 0.0);
+        if (k < levels_here && (k == 0u || seam || have < 1.0)) {
+            g[k] = bounce_on_level(w, light, levels, pool, table, level + k, p, n);
+        }
+        if (k < 3u) {
+            have += (1.0 - have) * saturate(g[k].w * 4.0);
+        }
+    }
+    float4 got = bounce_blend(g[0], g[1], g[2], min(levels_here, 3u));
+    if (seam) {
+        const float4 up = bounce_blend(g[1], g[2], g[3], levels_here - 1u);
         const float keep = saturate((inside - l.brick_size) / l.brick_size);
-        const float have = lerp(up.w, got.w, keep);
-        const float3 color = have > 1e-3 ? (lerp(up.rgb * up.w, got.rgb * got.w, keep) / have) : float3(0.0, 0.0, 0.0);
-        got = float4(color, have);
+        const float both = lerp(up.w, got.w, keep);
+        const float3 color = both > 1e-3 ? (lerp(up.rgb * up.w, got.rgb * got.w, keep) / both) : float3(0.0, 0.0, 0.0);
+        got = float4(color, both);
     }
     return got;
 }
