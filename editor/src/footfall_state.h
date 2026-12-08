@@ -35,6 +35,8 @@
 #include "giant/world/scene.h"
 
 #include <deque>
+#include <span>
+#include <vector>
 #include <functional>
 #include <memory>
 #include <unordered_map>
@@ -136,6 +138,17 @@ public:
     u64 printed() const { return m_printed; } // footprints pressed
     // The last k_recent worked, oldest first.
     const std::deque<Footfall>& recent() const { return m_recent; }
+    // Where each grown character's posed feet are this update (those with
+    // foot joints): what stands in water (its legs rise from them). A foot's
+    // sole as a footprint's: half its width, length over width, its way.
+    struct FootNow {
+        world::EntityId entity = 0;
+        DVec3 at{}; // the foot joint (y: its height in the world)
+        double half_width = 0.0;
+        float stretch = 1.0f;
+        float yaw = 0.0f;
+    };
+    std::span<const FootNow> feet_now() const { return m_feet_now; }
 
 private:
     struct Tracked {
@@ -160,6 +173,7 @@ private:
     std::unordered_map<world::EntityId, Tracked> m_tracked;
     std::deque<Footfall> m_waiting;
     std::deque<Footfall> m_recent;
+    std::vector<FootNow> m_feet_now;
     struct Print {
         DVec3 at{};
         double half_width = 0.0;

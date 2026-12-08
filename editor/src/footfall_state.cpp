@@ -113,6 +113,7 @@ bool FootfallState::put_down(Foot& foot, float height, float seconds, float temp
 }
 
 void FootfallState::clear() {
+    m_feet_now.clear();
     m_tracked.clear();
     m_waiting.clear();
     m_prints.clear();
@@ -177,6 +178,7 @@ void FootfallState::work(world::Scene& scene, PhysicsState& physics, Footfall fa
 
 void FootfallState::update(world::Scene& scene, PhysicsState& physics, const GrowthState& growth,
                            const WalkerState* walkers, const AnimationState* animation, double seconds) {
+    m_feet_now.clear();
     const bool simulating = physics.simulating();
     if (!simulating || scene.identity() != m_scene || physics.runs() != m_run) {
         clear();
@@ -229,6 +231,11 @@ void FootfallState::update(world::Scene& scene, PhysicsState& physics, const Gro
                 for (const bool left : {true, false}) {
                     const Mat4& m = a->model[left ? t.left_joint : t.right_joint];
                     const Vec3 p{m.at(0, 3), m.at(1, 3), m.at(2, 3)};
+                    {
+                        const Vec3 where = rotate(at.rotation, Vec3{p.x * at.scale.x, p.y * at.scale.y, p.z * at.scale.z});
+                        const Blow b = blow(m_settings, g.size);
+                        m_feet_now.push_back({id, at.position + DVec3{where.x, where.y, where.z}, b.half_width, b.stretch, yaw});
+                    }
                     if (!put_down(left ? t.left : t.right, p.y * tall, static_cast<float>(seconds), tempo)) continue;
                     const Vec3 out = rotate(at.rotation, Vec3{p.x * at.scale.x, 0.0f, p.z * at.scale.z});
                     put(id, at.position + DVec3{static_cast<double>(out.x), 0.0, static_cast<double>(out.z)}, yaw, g.size,

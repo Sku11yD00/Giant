@@ -1,0 +1,236 @@
+#include "water_wake.h"
+
+#include "giant/world/terrain_brush.h"
+#include "giant/world/water.h"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+
+namespace giant::editor {
+
+namespace {
+
+// The ground under a cell with none: standing far out of any water.
+constexpr float k_no_ground = 1000.0f;
+
+// The lake or river at (x, z) (the sea's is the renderer's own).
+std::optional<world::WaterHere> body_at(const world::Scene& scene, double x, double z) {
+    std::optional<world::WaterHere> here = world::water_at(scene.water, x, z);
+    if (here && (here->water == nullptr || here->water->kind == world::WaterKind::sea)) {
+        here.reset();
+    }
+    return here;
+}
+
+// Its look as WaterMeshes numbers them: the visible bodies' in the scene's order.
+u32 look_of(const world::Scene& scene, const world::Water* water) {
+    u32 look = 0;
+    for (const world::Water& w : scene.water) {
+        if (&w == water) {
+            return look;
+        }
+        look += w.visible ? 1u : 0u;
+    }
+    return 0;
+}
+
+} // namespace
+
+void WaterWake::set_settings(const Settings& settings) {
+    Settings s = settings;
+    s.spacing = std::isfinite(s.spacing) ? std::clamp(s.spacing, 0.0f, 16.0f) : 0.0f;
+    s.cells = std::clamp(s.cells, 32u, render::k_water_sim_cells);
+    s.sponge = std::clamp(s.sponge, 1u, 16u);
+    s.pull = std::isfinite(s.pull) ? std::clamp(s.pull, 0.1f, 100.0f) : 10.0f;
+    s.max_speed = std::isfinite(s.max_speed) ? std::clamp(s.max_speed, 1.0f, 100.0f) : 10.0f;
+    s.max_steps = std::clamp(s.max_steps, 1u, 64u);
+    m_settings = s;
+}
+
+void WaterWake::clear() {
+    m_grid.reset();
+    m_bed.clear();
+    m_lift.clear();
+    m_next_lift.clear();
+    m_input.on = false;
+    m_input.grid = nullptr;
+    m_input.lift = {};
+    m_input.bed = {};
+}
+
+std::optional<WaterMeshes::Cut> WaterWake::cut() const {
+    if (!m_grid) {
+        return std::nullopt;
+    }
+    const double s = m_grid->spacing();
+    return WaterMeshes::Cut{m_origin.x, m_origin.z, m_origin.x + s * m_grid->width(),
+                            m_origin.z + s * m_grid->height()};
+}
+
+void WaterWake::update(const world::Scene& scene, std::span<const PhysicsState::DentMark> dents,
+                       std::span<const FootfallState::FootNow> feet, double seconds,
+                       bool simulating) {
+    if (!simulating || !m_settings.on || scene.identity() != m_scene) {
+        clear();
+        m_scene = scene.identity();
+        if (!simulating || !m_settings.on) {
+            return;
+        }
+    }
+    for (const PhysicsState::DentMark& mark : dents) {
+        if (m_grid) {
+            const auto c = cut();
+            const double reach = world::dent_reach(mark.dent);
+            if (mark.x + reach > c->x0 && mark.x - reach < c->x1 && mark.z + reach > c->z0 &&
+                mark.z - reach < c->z1) {
+                dent_inside(scene, mark);
+            } else if (body_at(scene, mark.x, mark.z)) {
+                ++m_outside;
+            }
+            continue;
+        }
+        // In or beside water: its middle, or round its rim.
+        const double reach = world::dent_reach(mark.dent);
+        std::optional<world::WaterHere> here = body_at(scene, mark.x, mark.z);
+        for (int k = 0; k < 8 && !here; ++k) {
+            const double a = 0.785398163 * k;
+            here = body_at(scene, mark.x + reach * std::cos(a), mark.z + reach * std::sin(a));
+        }
+        if (here) {
+            wake(scene, mark, *here);
+        }
+    }
+    if (!m_grid) {
+        m_input.on = false;
+        return;
+    }
+    stand(feet);
+    m_input.on = true;
+    m_input.seconds = std::isfinite(seconds) ? std::max(seconds, 0.0) : 0.0;
+    m_input.max_speed = m_settings.max_speed;
+    m_input.max_steps = m_settings.max_steps;
+}
+
+void WaterWake::wake(const world::Scene& scene, const PhysicsState::DentMark& mark,
+                     const world::WaterHere& here) {
+    const double radius = mark.dent.radius;
+    const float spacing = m_settings.spacing > 0.0f
+                              ? m_settings.spacing
+                              : std::clamp(static_cast<float>(radius / 4.0), 0.5f, 4.0f);
+    const u32 n = m_settings.cells;
+    auto grid = std::make_unique<ShallowWater>(n, n, spacing);
+    const double side = static_cast<double>(spacing) * n;
+    m_origin = {mark.x - 0.5 * side, static_cast<double>(here.level), mark.z - 0.5 * side};
+    const double cu = std::cos(static_cast<double>(mark.dent.yaw));
+    const double su = std::sin(static_cast<double>(mark.dent.yaw));
+    std::vector<float> flow_x(grid->cells(), 0.0f), flow_z(grid->cells(), 0.0f);
+    const u32 sponge = std::min(m_settings.sponge, n / 4);
+    for (u32 j = 0; j < n; ++j) {
+        for (u32 i = 0; i < n; ++i) {
+            const usize c = grid->cell(i, j);
+            const double x = m_origin.x + (i + 0.5) * spacing;
+            const double z = m_origin.z + (j + 0.5) * spacing;
+            const std::optional<double> ground = scene.terrain.height_at(x, z);
+            const float now = ground ? static_cast<float>(*ground - m_origin.y) : k_no_ground;
+            grid->bed()[c] = now;
+            const std::optional<world::WaterHere> w = body_at(scene, x, z);
+            if (!w) {
+                continue;
+            }
+            // The ground before the dent: the water stood on that.
+            const double dx = x - mark.x, dz = z - mark.z;
+            const float before =
+                now - world::dent_offset(mark.dent, dx * cu + dz * su, dz * cu - dx * su);
+            const float level = static_cast<float>(w->level - m_origin.y);
+            grid->depth()[c] = std::max(level - before, 0.0f);
+            flow_x[c] = w->flow_x;
+            flow_z[c] = w->flow_z;
+            const u32 in = std::min(std::min(i, j), std::min(n - 1 - i, n - 1 - j));
+            if (in < sponge) {
+                const float out = 1.0f - static_cast<float>(in) / static_cast<float>(sponge);
+                grid->hold()[c] = level;
+                grid->hold_rate()[c] = m_settings.pull * out * out;
+            }
+        }
+    }
+    // A river runs on at its speed.
+    grid->set_velocity(flow_x, flow_z);
+    m_grid = std::move(grid);
+    m_bed = m_grid->bed();
+    m_lift.assign(m_grid->cells(), 0.0f);
+    m_next_lift = m_lift;
+    ++m_wakes;
+    m_input = {};
+    m_input.start = m_wakes;
+    m_input.grid = m_grid.get();
+    m_input.origin = m_origin;
+    m_input.look = look_of(scene, here.water);
+    m_input.lift = m_lift;
+    m_input.bed = m_bed;
+}
+
+void WaterWake::dent_inside(const world::Scene& scene, const PhysicsState::DentMark& mark) {
+    const double s = m_grid->spacing();
+    const double reach = world::dent_reach(mark.dent);
+    const u32 n = m_grid->width();
+    const auto first = [&](double at) {
+        return static_cast<u32>(std::clamp(std::floor(at / s), 0.0, static_cast<double>(n - 1)));
+    };
+    const u32 i0 = first(mark.x - reach - m_origin.x), i1 = first(mark.x + reach - m_origin.x);
+    const u32 j0 = first(mark.z - reach - m_origin.z), j1 = first(mark.z + reach - m_origin.z);
+    for (u32 j = j0; j <= j1; ++j) {
+        for (u32 i = i0; i <= i1; ++i) {
+            const std::optional<double> ground =
+                scene.terrain.height_at(m_origin.x + (i + 0.5) * s, m_origin.z + (j + 0.5) * s);
+            m_bed[m_grid->cell(i, j)] =
+                ground ? static_cast<float>(*ground - m_origin.y) : k_no_ground;
+        }
+    }
+    m_input.bed = m_bed;
+    ++m_input.bed_version;
+}
+
+void WaterWake::stand(std::span<const FootfallState::FootNow> feet) {
+    std::fill(m_next_lift.begin(), m_next_lift.end(), 0.0f);
+    const double s = m_grid->spacing();
+    const u32 n = m_grid->width();
+    // The water's level as woken is 0 here: a leg stands out of it by half a metre.
+    constexpr float k_over = 0.5f;
+    for (const FootfallState::FootNow& f : feet) {
+        const double half_length = f.half_width * std::max(1.0f, f.stretch);
+        const double reach = half_length;
+        if (!(f.half_width > 0.0) || f.at.y - m_origin.y > k_over + reach) {
+            continue; // lifted clear of the water
+        }
+        // Its length's way (yaw: from +z toward +x).
+        const double lx = std::sin(static_cast<double>(f.yaw)),
+                     lz = std::cos(static_cast<double>(f.yaw));
+        const double fx = f.at.x - m_origin.x, fz = f.at.z - m_origin.z;
+        const auto cell_of = [&](double at) { return static_cast<i64>(std::floor(at / s)); };
+        const i64 i0 = std::max<i64>(cell_of(fx - reach), 0),
+                  i1 = std::min<i64>(cell_of(fx + reach), n - 1);
+        const i64 j0 = std::max<i64>(cell_of(fz - reach), 0),
+                  j1 = std::min<i64>(cell_of(fz + reach), n - 1);
+        for (i64 j = j0; j <= j1; ++j) {
+            for (i64 i = i0; i <= i1; ++i) {
+                const double dx = (static_cast<double>(i) + 0.5) * s - fx;
+                const double dz = (static_cast<double>(j) + 0.5) * s - fz;
+                const double along = (dx * lx + dz * lz) / half_length;
+                const double across = (dz * lx - dx * lz) / f.half_width;
+                if (along * along + across * across > 1.0) {
+                    continue;
+                }
+                const usize c = m_grid->cell(static_cast<u32>(i), static_cast<u32>(j));
+                m_next_lift[c] = std::max(m_next_lift[c], std::max(k_over - m_bed[c], 0.0f));
+            }
+        }
+    }
+    if (m_next_lift != m_lift) {
+        m_lift.swap(m_next_lift);
+        m_input.lift = m_lift;
+        ++m_input.lift_version;
+    }
+}
+
+} // namespace giant::editor

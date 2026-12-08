@@ -17,6 +17,7 @@
 #include "giant/render/renderer.h"
 #include "giant/world/scene.h"
 
+#include <optional>
 #include <span>
 #include <vector>
 
@@ -54,6 +55,15 @@ public:
 
     // Follows the scene's water (bodies that changed made again).
     void update(std::span<const world::Water> water);
+    // A rectangle (x0, z0, x1, z1) left out of the lakes' and rivers'
+    // surfaces (the triangles crossing it cut at its sides), or none: where
+    // the water that moves is drawn instead (WaterWake's window). Seas are
+    // the renderer's and stay whole.
+    struct Cut {
+        double x0 = 0.0, z0 = 0.0, x1 = 0.0, z1 = 0.0;
+        bool operator==(const Cut&) const = default;
+    };
+    void set_cut(std::optional<Cut> cut);
 
     std::span<const render::WaterVertex> vertices() const { return m_vertices; }
     std::span<const u32> indices() const { return m_indices; }
@@ -83,6 +93,7 @@ private:
     std::vector<Body> m_bodies; // as the scene has them
     std::vector<world::Water> m_seen;
     bool m_built = false;
+    std::optional<Cut> m_cut;
     u64 m_version = 0;
     std::vector<render::WaterVertex> m_vertices;
     std::vector<u32> m_indices;

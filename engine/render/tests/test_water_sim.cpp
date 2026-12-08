@@ -26,7 +26,8 @@ std::unique_ptr<rhi::Device> null_device() {
 
 // 70 x 41 cells (not a whole number of the shader's 8 x 8 groups): a bumpy
 // bed falling to the east, a heap of water let go at the west, a foot
-// standing in it, water poured in and drained, the east edge open.
+// standing in it, water poured in and drained, the east edge open, the
+// north-west edge held at the lake's level.
 ShallowWater busy_grid() {
     ShallowWater sw(70, 41, 0.75f);
     sw.set_edge(GridSide::east, WaterEdge::open);
@@ -42,6 +43,12 @@ ShallowWater busy_grid() {
         for (u32 i = 30; i < 34; ++i) {
             sw.lift()[sw.cell(i, j)] = 3.0f;
         }
+    }
+    for (u32 i = 0; i < 20; ++i) {
+        sw.hold()[sw.cell(i, sw.height() - 1)] = 2.5f; // the lake goes on to the north-west
+        sw.hold_rate()[sw.cell(i, sw.height() - 1)] = 10.0f;
+        sw.hold()[sw.cell(i, sw.height() - 2)] = 2.5f;
+        sw.hold_rate()[sw.cell(i, sw.height() - 2)] = 2.5f;
     }
     sw.sources().push_back({sw.cell(2, 5), 6.0f});
     sw.sources().push_back({sw.cell(50, 30), -4.0f});
@@ -94,6 +101,8 @@ GIANT_TEST("water sim: a step records its seven passes; windows past the pool's 
     GIANT_CHECK(sim.set_lift(*cmd, grid.lift()));
     GIANT_CHECK(!sim.set_lift(*cmd, std::vector<float>(5, 0.0f)));
     device->end_frame();
+    GIANT_CHECK(device->last_frame_stats().dispatches ==
+                2); // the water pushed aside, then the new lift
 }
 
 GIANT_TEST("water sim: sources are summed per cell, bad ones left out, at most the cap kept") {
@@ -132,8 +141,7 @@ GIANT_TEST("water sim: d3d12 the GPU's water follows the CPU's step for step") {
     }
     GIANT_CHECK(sim.start(*cmd, cpu));
     device->end_frame();
-    // 120 steps at the CPU's stable steps, a frame of 20 at a time; the
-    // foot lifts out halfway (the lift sent as the game sends a leg's).
+    // 120 steps at the CPU's stable steps, a frame of 20 at a time.
     float most_speed = 0.0f;
     for (int frame = 0; frame < 6; ++frame) {
         cmd = device->begin_frame(nullptr);
@@ -141,9 +149,17 @@ GIANT_TEST("water sim: d3d12 the GPU's water follows the CPU's step for step") {
         if (cmd == nullptr) {
             return;
         }
-        if (frame == 3) {
-            std::fill(cpu.lift().begin(), cpu.lift().end(), 0.0f);
-            GIANT_CHECK(sim.set_lift(*cmd, cpu.lift()));
+        if (frame == 2 || frame == 4) {
+            // The foot lifts out, then comes down again further on (its
+            // water pushed to its rim, on both).
+            std::vector<float> lift(cpu.cells(), 0.0f);
+            for (u32 j = 18; j < 23 && frame == 4; ++j) {
+                for (u32 i = 40; i < 46; ++i) {
+                    lift[cpu.cell(i, j)] = 2.0f;
+                }
+            }
+            cpu.set_lift(lift);
+            GIANT_CHECK(sim.set_lift(*cmd, lift));
         }
         for (int n = 0; n < 20; ++n) {
             const float dt = std::min(cpu.stable_step(), 0.1f);
@@ -165,7 +181,8 @@ GIANT_TEST("water sim: d3d12 the GPU's water follows the CPU's step for step") {
     GIANT_CHECK(device->validation_errors() == 0);
 }
 
-GIANT_TEST("water sim: the renderer steps the window by the game's clock, within its steps a frame, and draws it") {
+GIANT_TEST("water sim: the renderer steps the window by the game's clock, within its steps a "
+           "frame, and draws it") {
     auto device = null_device();
     auto renderer = Renderer::create(*device);
     GIANT_CHECK(renderer != nullptr);
@@ -197,7 +214,8 @@ GIANT_TEST("water sim: the renderer steps the window by the game's clock, within
     GIANT_CHECK(s.water_sim_steps == 2 && !s.water_sim_behind);
     s = draw(0.04); // with what was owed (0.02 s): one more
     GIANT_CHECK(s.water_sim_steps == 1);
-    GIANT_CHECK(s.water_triangles >= 2 * 70 * 41 / (WaterSim::mesh_stride(70, 41) * WaterSim::mesh_stride(70, 41)));
+    GIANT_CHECK(s.water_triangles >=
+                2 * 70 * 41 / (WaterSim::mesh_stride(70, 41) * WaterSim::mesh_stride(70, 41)));
     s = draw(1.0); // 20 steps wanted, 8 a frame: slower than real time
     GIANT_CHECK(s.water_sim_steps == 8 && s.water_sim_behind);
     s = draw(0.0); // paused: still drawn, not moved

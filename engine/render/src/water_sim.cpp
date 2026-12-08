@@ -1,6 +1,7 @@
 #include "water_sim.h"
 
 #include "giant/core/log.h"
+#include "giant/render/renderer.h"
 #include "gpu_layout.h"
 #include "render_shaders.h"
 
@@ -10,6 +11,8 @@
 #include <cstring>
 
 namespace giant::render {
+
+static_assert(k_water_window_cells == k_water_sim_cells, "renderer.h says how big a window may be");
 
 namespace {
 constexpr u32 k_group = 8; // water_sim.slang's numthreads(8, 8, 1)
@@ -37,6 +40,9 @@ WaterSim::Layout WaterSim::layout_for(u32 width, u32 height) {
     l.lift = take(cells);
     l.depth = take(cells);
     l.share = take(cells);
+    l.hold = take(cells);
+    l.hold_rate = take(cells);
+    l.lift_next = take(cells);
     l.u = take(faces_x);
     l.u2 = take(faces_x);
     l.qx = take(faces_x);
@@ -61,6 +67,8 @@ WaterSim::WaterSim(rhi::Device& device) : m_device(device) {
     m_scale = compute(shaders::water_sim_scale_cs(), "water sim: scale");
     m_apply = compute(shaders::water_sim_apply_cs(), "water sim: apply");
     m_sources = compute(shaders::water_sim_sources_cs(), "water sim: sources");
+    m_lift_pass = compute(shaders::water_sim_lift_cs(), "water sim: lift");
+    m_lift_end = compute(shaders::water_sim_lift_end_cs(), "water sim: lift's end");
     m_mesh_pass = compute(shaders::water_sim_mesh_cs(), "water sim: its surface");
     rhi::BufferDesc desc;
     desc.size = layout_for(k_water_window_cells, k_water_window_cells).end;
@@ -78,8 +86,8 @@ WaterSim::WaterSim(rhi::Device& device) : m_device(device) {
 }
 
 WaterSim::~WaterSim() {
-    for (const rhi::PipelineHandle p :
-         {m_carry, m_accelerate, m_flux, m_share, m_scale, m_apply, m_sources, m_mesh_pass}) {
+    for (const rhi::PipelineHandle p : {m_carry, m_accelerate, m_flux, m_share, m_scale, m_apply,
+                                        m_sources, m_mesh_pass, m_lift_pass, m_lift_end}) {
         m_device.destroy(p);
     }
     m_device.destroy(m_state);
@@ -109,11 +117,12 @@ bool WaterSim::start(rhi::CommandList& cmd, const ShallowWater& grid) {
         return false;
     }
     const Layout l = layout_for(grid.width(), grid.height());
-    const bool ok =
-        upload(cmd, l.bed, grid.bed()) && upload(cmd, l.lift, grid.lift()) &&
-        upload(cmd, l.depth, grid.depth()) && upload(cmd, l.u, grid.speed_x()) &&
-        upload(cmd, l.w, grid.speed_z()) && upload(cmd, l.qx, grid.flow_x()) &&
-        upload(cmd, l.qz, grid.flow_z()); // (share: written each step before it is read)
+    const bool ok = upload(cmd, l.bed, grid.bed()) && upload(cmd, l.lift, grid.lift()) &&
+                    upload(cmd, l.depth, grid.depth()) && upload(cmd, l.u, grid.speed_x()) &&
+                    upload(cmd, l.w, grid.speed_z()) && upload(cmd, l.qx, grid.flow_x()) &&
+                    upload(cmd, l.qz, grid.flow_z()) && upload(cmd, l.hold, grid.hold()) &&
+                    upload(cmd, l.hold_rate, grid.hold_rate());
+    // (share: written each step before it is read)
     if (!ok) {
         m_width = m_height = 0;
         return false;
@@ -137,7 +146,25 @@ bool WaterSim::set_lift(rhi::CommandList& cmd, std::span<const float> lift) {
     if (!started() || lift.size() != static_cast<usize>(m_width) * m_height) {
         return false;
     }
-    return upload(cmd, m_layout.lift, lift);
+    if (!upload(cmd, m_layout.lift_next, lift)) {
+        return false;
+    }
+    // The water pushed off to the rim, then the new depths and lift.
+    const gpu::WaterSimPush p = push_for(0.0f);
+    for (const rhi::PipelineHandle pass : {m_lift_pass, m_lift_end}) {
+        cmd.barrier(m_state, rhi::ResourceState::shader_write);
+        cmd.set_pipeline(pass);
+        cmd.push(p);
+        cmd.dispatch(groups(m_width), groups(m_height));
+    }
+    return true;
+}
+
+bool WaterSim::set_bed(rhi::CommandList& cmd, std::span<const float> bed) {
+    if (!started() || bed.size() != static_cast<usize>(m_width) * m_height) {
+        return false;
+    }
+    return upload(cmd, m_layout.bed, bed);
 }
 
 u32 WaterSim::set_sources(std::span<const ShallowWater::Source> sources) {
@@ -172,10 +199,7 @@ u32 WaterSim::set_sources(std::span<const ShallowWater::Source> sources) {
     return static_cast<u32>(m_source_words.size() / 2);
 }
 
-void WaterSim::step(rhi::CommandList& cmd, float seconds) {
-    if (!started() || !(seconds > 0.0f) || !std::isfinite(seconds)) {
-        return;
-    }
+gpu::WaterSimPush WaterSim::push_for(float seconds) const {
     gpu::WaterSimPush p{};
     p.state = m_device.write_descriptor(m_state);
     p.width = m_width;
@@ -197,6 +221,18 @@ void WaterSim::step(rhi::CommandList& cmd, float seconds) {
     p.w2 = m_layout.w2;
     p.qz = m_layout.qz;
     p.share = m_layout.share;
+    p.hold = m_layout.hold;
+    p.hold_rate = m_layout.hold_rate;
+    p.lift_next = m_layout.lift_next;
+    p.sources = rhi::k_no_descriptor;
+    return p;
+}
+
+void WaterSim::step(rhi::CommandList& cmd, float seconds) {
+    if (!started() || !(seconds > 0.0f) || !std::isfinite(seconds)) {
+        return;
+    }
+    gpu::WaterSimPush p = push_for(seconds);
     p.sources = rhi::k_no_descriptor;
     const u32 source_count = static_cast<u32>(m_source_words.size() / 2);
     if (source_count > 0) {

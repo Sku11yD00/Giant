@@ -7,8 +7,13 @@
 //   cs_flux        water across each face from its upwind side     -> qx, qz
 //   cs_share       the share of its outflow each cell can give     -> share
 //   cs_scale       each face's flow times its giving cell's share  -> qx, qz
-//   cs_apply       each cell's depth by what crossed its faces     -> depth
+//   cs_apply       each cell's depth by what crossed its faces (held
+//                  cells pulled to their level)                   -> depth
 //   cs_sources     what pours in or is taken, one cell each        -> depth
+// and, when what stands in the water changes (ShallowWater::set_lift):
+//   cs_lift        each cell's water less what its rise takes, plus
+//                  its shares of what the cells beside it gave     -> share
+//   cs_lift_end    the new depths and lift                         -> depth, lift
 // No pass reads what it writes, so each is a plain UAV barrier from the
 // last. Where the CPU works a face's edge rule from the inside face it has
 // just updated, the edge's thread works that inside face out again itself,
@@ -45,7 +50,11 @@ struct WaterSimPush {
     uint sources; // read descriptor
     uint source_offset;
     uint source_count;
-    uint pad;
+    uint hold;      // byte offset: cells held at a level (not finite: free)
+    uint hold_rate; // byte offset: how fast each is pulled to it (1/s)
+    uint lift_next; // byte offset: set_lift's new lift (cs_lift, cs_lift_end)
+    uint pad1;
+    uint pad2;
 };
 ConstantBuffer<WaterSimPush> push : register(b0);
 
@@ -142,6 +151,12 @@ float face_speed(float speed, uint a, uint b) {
     return clamp(speed, -most, most);
 }
 
+// In held cells (a sponge round the window) the water is calmed.
+float calm(float speed, uint a, uint b) {
+    const float pull = min(max(get(push.hold_rate, a), get(push.hold_rate, b)) * push.dt, 1.0);
+    return speed * (1.0 - pull);
+}
+
 // An edge face: shut, or letting out what the inside face carries out.
 float edge_speed(uint side, float inside, uint c, float out_sign) {
     if (!open_edge(side) || get(push.depth, c) <= push.min_depth) {
@@ -160,17 +175,18 @@ void cs_accelerate(uint3 id : SV_DispatchThreadID) {
     if (i <= W && j < H) {
         float speed;
         if (i > 0 && i < W) {
-            speed = face_speed(get(push.u2, face_x(i, j)), cell(i - 1, j), cell(i, j));
+            speed = calm(face_speed(get(push.u2, face_x(i, j)), cell(i - 1, j), cell(i, j)), cell(i - 1, j), cell(i, j));
         } else if (i == 0) {
             float inside = 0.0;
             if (W > 1) {
-                inside = face_speed(get(push.u2, face_x(1, j)), cell(0, j), cell(1, j));
+                inside = calm(face_speed(get(push.u2, face_x(1, j)), cell(0, j), cell(1, j)), cell(0, j), cell(1, j));
             }
             speed = edge_speed(0, inside, cell(0, j), -1.0);
         } else {
             float inside = 0.0;
             if (W > 1) {
-                inside = face_speed(get(push.u2, face_x(W - 1, j)), cell(W - 2, j), cell(W - 1, j));
+                inside = calm(face_speed(get(push.u2, face_x(W - 1, j)), cell(W - 2, j), cell(W - 1, j)), cell(W - 2, j),
+                              cell(W - 1, j));
             }
             speed = edge_speed(1, inside, cell(W - 1, j), 1.0);
         }
@@ -179,17 +195,18 @@ void cs_accelerate(uint3 id : SV_DispatchThreadID) {
     if (i < W && j <= H) {
         float speed;
         if (j > 0 && j < H) {
-            speed = face_speed(get(push.w2, face_z(i, j)), cell(i, j - 1), cell(i, j));
+            speed = calm(face_speed(get(push.w2, face_z(i, j)), cell(i, j - 1), cell(i, j)), cell(i, j - 1), cell(i, j));
         } else if (j == 0) {
             float inside = 0.0;
             if (H > 1) {
-                inside = face_speed(get(push.w2, face_z(i, 1)), cell(i, 0), cell(i, 1));
+                inside = calm(face_speed(get(push.w2, face_z(i, 1)), cell(i, 0), cell(i, 1)), cell(i, 0), cell(i, 1));
             }
             speed = edge_speed(2, inside, cell(i, 0), -1.0);
         } else {
             float inside = 0.0;
             if (H > 1) {
-                inside = face_speed(get(push.w2, face_z(i, H - 1)), cell(i, H - 2), cell(i, H - 1));
+                inside = calm(face_speed(get(push.w2, face_z(i, H - 1)), cell(i, H - 2), cell(i, H - 1)), cell(i, H - 2),
+                              cell(i, H - 1));
             }
             speed = edge_speed(3, inside, cell(i, H - 1), 1.0);
         }
@@ -265,7 +282,15 @@ void cs_apply(uint3 id : SV_DispatchThreadID) {
     const uint c = cell(i, j);
     const float net = get(push.qx, face_x(i, j)) - get(push.qx, face_x(i + 1, j)) + get(push.qz, face_z(i, j)) -
                       get(push.qz, face_z(i, j + 1));
-    put(push.depth, c, max(get(push.depth, c) + k * net, 0.0));
+    float depth = max(get(push.depth, c) + k * net, 0.0);
+    const float hold = get(push.hold, c);
+    const float pull = min(get(push.hold_rate, c) * push.dt, 1.0);
+    // A held cell (finite, tested by its bits: no fast-math NaN test) pulled to its level.
+    if ((asuint(hold) & 0x7F800000u) != 0x7F800000u && pull > 0.0) {
+        const float held = max(hold - get(push.bed, c) - get(push.lift, c), 0.0);
+        depth = depth + pull * (held - depth);
+    }
+    put(push.depth, c, depth);
 }
 
 // ---- 7. Sources ------------------------------------------------------------------
@@ -285,3 +310,66 @@ void cs_sources(uint3 id : SV_DispatchThreadID) {
     put(push.depth, c, max(get(push.depth, c) + change, 0.0));
 }
 
+
+// ---- Lift: what stands in the water, its water pushed to its rim ---------------
+
+float lift_rise(uint c) {
+    const float next = get(push.lift_next, c);
+    const float now = get(push.lift, c);
+    return ((asuint(next) & 0x7F800000u) != 0x7F800000u ? max(next, 0.0) : now) - now;
+}
+
+// The water cell (i, j)'s rise takes (and, in `shares`, the cells beside
+// it not rising that each take a share; none: it keeps it).
+float lift_takes(uint i, uint j, out uint shares) {
+    shares = 0u;
+    const float r = lift_rise(cell(i, j));
+    if (!(r > 0.0)) {
+        return 0.0;
+    }
+    for (uint b = (j == 0u ? 0u : j - 1u); b <= min(j + 1u, push.height - 1u); ++b) {
+        for (uint a = (i == 0u ? 0u : i - 1u); a <= min(i + 1u, push.width - 1u); ++a) {
+            if ((a != i || b != j) && !(lift_rise(cell(a, b)) > 0.0)) {
+                shares += 1u;
+            }
+        }
+    }
+    return shares > 0u ? min(get(push.depth, cell(i, j)), r) : 0.0;
+}
+
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void cs_lift(uint3 id : SV_DispatchThreadID) {
+    const uint i = id.x, j = id.y;
+    if (i >= push.width || j >= push.height) {
+        return;
+    }
+    uint shares;
+    float depth = get(push.depth, cell(i, j)) - lift_takes(i, j, shares);
+    if (!(lift_rise(cell(i, j)) > 0.0)) {
+        for (uint b = (j == 0u ? 0u : j - 1u); b <= min(j + 1u, push.height - 1u); ++b) {
+            for (uint a = (i == 0u ? 0u : i - 1u); a <= min(i + 1u, push.width - 1u); ++a) {
+                if (a != i || b != j) {
+                    uint their;
+                    const float given = lift_takes(a, b, their);
+                    if (their > 0u) {
+                        depth += given / float(their);
+                    }
+                }
+            }
+        }
+    }
+    put(push.share, cell(i, j), depth);
+}
+
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void cs_lift_end(uint3 id : SV_DispatchThreadID) {
+    const uint i = id.x, j = id.y;
+    if (i >= push.width || j >= push.height) {
+        return;
+    }
+    const uint c = cell(i, j);
+    put(push.lift, c, get(push.lift, c) + lift_rise(c));
+    put(push.depth, c, max(get(push.share, c), 0.0));
+}

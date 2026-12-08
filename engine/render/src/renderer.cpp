@@ -3934,10 +3934,16 @@ void Renderer::step_water_sim(rhi::CommandList& cmd, const FrameInput& frame) {
             log_error("render", "water sim: the window could not start (too big, or no upload memory)");
         }
         m_water_sim_lift = in.lift_version;
+        m_water_sim_bed = in.bed_version;
         m_water_sim_sources = in.sources_version;
     }
     if (!m_water_sim->started()) {
         return;
+    }
+    if (in.bed_version != m_water_sim_bed) {
+        if (m_water_sim->set_bed(cmd, in.bed)) {
+            m_water_sim_bed = in.bed_version;
+        }
     }
     if (in.lift_version != m_water_sim_lift) {
         if (m_water_sim->set_lift(cmd, in.lift)) {

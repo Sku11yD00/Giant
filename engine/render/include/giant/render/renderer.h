@@ -1094,8 +1094,10 @@ struct WaterVertex {
 // alone moves it, `seconds` a frame in steps short enough for water up to
 // `max_speed` (at most `max_steps` a frame: past that it runs slower than
 // real time rather than over its budget). What stands in it (a giant's
-// legs: lift) and what pours in or drains away are sent when their
-// versions change. Its surface is drawn in `look`.
+// legs: lift, its water pushed to its rim), the ground under it (dented
+// again) and what pours in or drains away are sent when their versions
+// change. Its surface is drawn in `look`.
+inline constexpr u32 k_water_sim_cells = 512; // a window's side at most (its grid wider or taller: not started)
 struct WaterSimInput {
     bool on = false;
     u64 start = 0;                      // a new number: start the window again from `grid`
@@ -1103,6 +1105,8 @@ struct WaterSimInput {
     DVec3 origin{};                     // world place of cell (0, 0)'s outer corner; heights from origin.y
     std::span<const float> lift;        // a cell each, read when lift_version changes
     u64 lift_version = 0;
+    std::span<const float> bed;         // a cell each (the ground dented since), read when bed_version changes
+    u64 bed_version = 0;
     std::span<const ShallowWater::Source> sources; // read when sources_version changes
     u64 sources_version = 0;
     double seconds = 0.0;   // time to move it on by this frame (the game's: 0 when paused)
@@ -1999,6 +2003,7 @@ private:
     std::unique_ptr<WaterSim> m_water_sim;      // water that moves (made at init, one window)
     u64 m_water_sim_start = 0;
     u64 m_water_sim_lift = 0;
+    u64 m_water_sim_bed = 0;
     u64 m_water_sim_sources = 0;
     double m_water_sim_owed = 0.0; // seconds not stepped yet (less than a step)
     rhi::BufferHandle m_particle_ring;          // their records (k_max_particles, made at init)

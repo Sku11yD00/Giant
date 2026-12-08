@@ -335,6 +335,12 @@ usize PhysicsState::dent(world::Scene& scene, const world::Dent& dent, const DVe
     restore_ground(scene); // (stopped and started again since: that first)
     std::vector<world::CellCoord> changed;
     m_ground.dent(scene.terrain, dent, at.x, at.z, changed);
+    if (!changed.empty()) {
+        if (m_dents.size() == k_dents_kept) {
+            m_dents.erase(m_dents.begin());
+        }
+        m_dents.push_back({dent, at.x, at.z});
+    }
     // A crater throws up the ground it was.
     if (!changed.empty() && dent.stretch <= 1.0f && dent.radius >= 2.0) {
         const float r = std::clamp(static_cast<float>(0.8 * dent.radius), 2.0f, 60.0f);

@@ -67,6 +67,8 @@ giant_shaders(render
     shaders/water_sim.slang:cs_scale:compute:water_sim_scale_cs
     shaders/water_sim.slang:cs_apply:compute:water_sim_apply_cs
     shaders/water_sim.slang:cs_sources:compute:water_sim_sources_cs
+    shaders/water_sim.slang:cs_lift:compute:water_sim_lift_cs
+    shaders/water_sim.slang:cs_lift_end:compute:water_sim_lift_end_cs
     shaders/water_sim_mesh.slang:cs_mesh:compute:water_sim_mesh_cs
     shaders/particles.slang:cs_prepare:compute:particles_prepare_cs
     shaders/particles.slang:vs_main:vertex:particles_vs

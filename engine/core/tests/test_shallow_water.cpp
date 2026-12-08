@@ -7,6 +7,7 @@
 
 #include "giant_test.h"
 
+#include <algorithm>
 #include <cmath>
 
 using namespace giant;
@@ -238,4 +239,73 @@ GIANT_TEST("shallow water: steps far past the stable one never make a bad number
     sw.step(-1.0f);
     GIANT_CHECK(all_finite(sw));
     GIANT_CHECK_NEAR(sw.volume() + sw.drained(), start + 50.0 * 1500.0, (start + 75000.0) * 1.0e-4);
+}
+
+GIANT_TEST("shallow water: a hole stamped in a lake fills from the lake round the window, held at "
+           "its level") {
+    // A window 40 x 40 cut from a lake 2 m deep, a sponge 4 cells wide
+    // round it held at the lake's level; a hole 4 m deeper stamped in its
+    // middle.
+    ShallowWater sw(40, 40, 1.0f);
+    for (u32 j = 0; j < 40; ++j) {
+        for (u32 i = 0; i < 40; ++i) {
+            const usize c = sw.cell(i, j);
+            const bool hole = i >= 16 && i < 24 && j >= 16 && j < 24;
+            sw.bed()[c] = hole ? -6.0f : -2.0f;
+            sw.depth()[c] = 2.0f; // the hole just made: its water has not fallen in yet
+            const u32 in =
+                std::min(std::min(i, j), std::min(39 - i, 39 - j)); // cells in from the edge
+            if (in < 4) {
+                const float out = 1.0f - static_cast<float>(in) / 4.0f;
+                sw.hold()[c] = 0.0f;
+                sw.hold_rate()[c] = 10.0f * out * out;
+            }
+        }
+    }
+    const double start = sw.volume();
+    float t = 0.0f;
+    while (t < 120.0f) {
+        const float dt = sw.stable_step();
+        sw.step(dt);
+        t += dt;
+    }
+    GIANT_CHECK(all_finite(sw));
+    // Filled to the lake's level, calm, the lake beyond having given the 256 m^3 it took.
+    GIANT_CHECK_NEAR(sw.level(sw.cell(20, 20)), 0.0f, 0.02f);
+    GIANT_CHECK_NEAR(sw.level(sw.cell(8, 30)), 0.0f, 0.02f);
+    GIANT_CHECK(sw.fastest() < 0.1f);
+    GIANT_CHECK_NEAR(sw.volume() - start, 256.0, 1.0);
+    GIANT_CHECK_NEAR(sw.volume() + sw.drained(), start, start * 1.0e-5);
+}
+
+GIANT_TEST("shallow water: set_lift pushes a foot's water off to its rim at once, not a drop lost") {
+    ShallowWater sw(12, 12, 1.0f);
+    for (float& d : sw.depth()) {
+        d = 1.0f;
+    }
+    const double start = sw.volume();
+    std::vector<float> lift(sw.cells(), 0.0f);
+    for (u32 j = 4; j < 7; ++j) {
+        for (u32 i = 4; i < 7; ++i) {
+            lift[sw.cell(i, j)] = 2.0f;
+        }
+    }
+    sw.set_lift(lift);
+    GIANT_CHECK_NEAR(sw.volume(), start, 1.0e-4);
+    GIANT_CHECK(sw.lift()[sw.cell(5, 5)] == 2.0f);
+    // The foot's edge cells are dry; its middle, with nothing beside it
+    // left to take its water, keeps it on top.
+    GIANT_CHECK(sw.depth()[sw.cell(4, 4)] == 0.0f && sw.depth()[sw.cell(5, 4)] == 0.0f);
+    GIANT_CHECK(sw.depth()[sw.cell(5, 5)] == 1.0f);
+    // The rim took the rest: the corner outside, (3, 3), from (4, 4) alone
+    // (one of its five free cells beside: a fifth of a metre).
+    GIANT_CHECK_NEAR(sw.depth()[sw.cell(3, 3)], 1.2f, 1.0e-5);
+    GIANT_CHECK(sw.depth()[sw.cell(0, 0)] == 1.0f);
+    // Lifted again to the same: nothing moves; lowered: the water stays.
+    sw.set_lift(lift);
+    GIANT_CHECK_NEAR(sw.depth()[sw.cell(3, 3)], 1.2f, 1.0e-5);
+    std::vector<float> none(sw.cells(), 0.0f);
+    sw.set_lift(none);
+    GIANT_CHECK(sw.depth()[sw.cell(4, 4)] == 0.0f && sw.lift()[sw.cell(4, 4)] == 0.0f);
+    GIANT_CHECK_NEAR(sw.volume(), start, 1.0e-4);
 }
