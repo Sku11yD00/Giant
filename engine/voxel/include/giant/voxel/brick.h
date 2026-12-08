@@ -26,6 +26,9 @@ inline constexpr float k_water_share = 0.5f;
 // A far wood's voxel (BrickBuilder::add_block) is whole from this cover up; under it, filled or not
 // by squares.
 inline constexpr float k_wood_whole = 0.35f;
+// A voxel of a tree's leaves standing in (BrickBuilder::set_canopy) takes their colour this much
+// darker (as a far tile's, render's far_canopy_shade, about 0.55).
+inline constexpr float k_leaf_voxel_shade = 0.62f;
 
 // A voxel's colour (linear RGB in [0, 1], stored as RGB565 of its square
 // root, so darks keep their steps) and unit normal (octahedral, 8 bits per
@@ -157,6 +160,10 @@ public:
     // tile in a coarse voxel); a point never lies flat across a voxel (above).
     u32 add_point(const Vec3& at, u32 triangles, float area, const Vec3& normals, const Vec3& color,
                   bool stand_in = false, float coverage = 1.0f, bool ground = false);
+    // Stand-in triangles added from now on are a tree's leafy crown (or not): a voxel they fill
+    // most of is a far wood's (a cut voxel, whole), shaded as the far woods are, not by its own
+    // light and facing (voxel_march.slang, resolve.slang).
+    void set_canopy(bool canopy) { m_canopy = canopy; }
     bool empty() const { return m_touched == 0; }
     Brick build() const;
     // The dither threshold of voxel `index` under the current seed, in (0, 1].
@@ -183,6 +190,7 @@ private:
         float block_bottom = 2.0f;
         float block_thick = 0.0f;
         bool shapes = false;
+        float canopy = 0.0f; // of `stand`'s weight, leafy crowns' (set_canopy)
         bool touched = false;
     };
     void add(u32 index, const Vec3& color, const Vec3& normal, float coverage, float cover, bool stand_in,
@@ -193,6 +201,7 @@ private:
     std::array<u16, k_brick_voxels> m_list{}; // the touched voxels, so reset clears only them
     float m_voxel_size = 1.0f;
     bool m_water = false; // add_triangle adds water (add_water_triangle)
+    bool m_canopy = false; // stand-in triangles added are leafy crowns' (set_canopy)
     u32 m_seed = 0;
     u32 m_touched = 0;
 };

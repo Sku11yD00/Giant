@@ -746,6 +746,17 @@ GIANT_TEST("voxel: a block of small things fills voxels by its cover, as stand-i
     b.add_block({0.0f, 8.0f, 0.0f}, {64.0f, 28.0f, 64.0f}, green, 1.0f);
     brick = b.build();
     GIANT_CHECK(water_voxel(brick.voxels[voxel_index(0, 0, 0)]) && !brick.stands_in(voxel_index(0, 0, 0)));
+    // A tree's leaves standing in (set_canopy): a far wood's voxel, whole, facing up; a stand-in not
+    // leafy (a far house): a plain voxel with its own facing.
+    b.reset(8.0f, 7);
+    b.set_canopy(true);
+    b.add_triangle({1.0f, 1.0f, 1.0f}, {1.0f, 7.0f, 1.0f}, {7.0f, 1.0f, 1.0f}, green, true);
+    brick = b.build();
+    GIANT_CHECK(brick.count() == 1 && brick.stands_in(voxel_index(0, 0, 0)) && cut_voxel(brick.voxels[voxel_index(0, 0, 0)]) &&
+                cut_bottom(brick.voxels[voxel_index(0, 0, 0)]) == 0.0f && cut_top(brick.voxels[voxel_index(0, 0, 0)]) == 1.0f);
+    b.reset(8.0f, 7);
+    b.add_triangle({1.0f, 1.0f, 1.0f}, {1.0f, 7.0f, 1.0f}, {7.0f, 1.0f, 1.0f}, green, true);
+    GIANT_CHECK(!cut_voxel(b.build().voxels[voxel_index(0, 0, 0)])); // (reset: not leafy)
     // A far tree's triangles in it as well (an instance standing in at a tile's edge): a wood still, its
     // slab the blocks' (shaded as the woods around it, not a square of its own).
     b.reset(64.0f, 7);

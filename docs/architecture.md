@@ -1571,7 +1571,12 @@ cut into tiles, one per world cell, kept in `Scene::terrain`:
   a thin wood is a sparse field of whole squares and any other solid;
   voxels filled and left out one by one, up the wood too, showed from
   afar as a checker of light and dark cubes and steps; its colour taken darker,
-  `far_canopy_shade`: 0.55, 15% more or less in patches over 48 m, for
+  `far_canopy_shade`: 0.55, 15% more or less in patches over 48 m,
+  and a voxel that a tree's leaves standing in fill most of
+  (`BrickBuilder::set_canopy`: a material with `canopy` or `flutter`)
+  is a far wood's too, whole, its colour `k_leaf_voxel_shade` darker,
+  so the trees past the far field's start are shaded as the woods and
+  not as squares of their own, for
   the crowns' sides, shade and gaps a flat top loses, so a far wood is
   not a light sheet beside the trees drawn nearer). A voxel only columns fill
   is a cut voxel (`voxel::pack_cut_voxel`, a whole one too, so a far

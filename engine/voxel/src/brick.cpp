@@ -211,6 +211,7 @@ void BrickBuilder::reset(float voxel_size, u32 seed) {
     m_voxel_size = voxel_size > 0.0f ? voxel_size : 1.0f;
     m_seed = seed;
     m_touched = 0;
+    m_canopy = false;
 }
 
 float BrickBuilder::threshold(u32 index) const {
@@ -236,6 +237,9 @@ void BrickBuilder::add(u32 index, const Vec3& color, const Vec3& normal, float c
     part.color += color * coverage;
     part.normal += normal * coverage;
     part.weight += coverage;
+    if (stand_in && m_canopy && !m_water) {
+        sum.canopy += coverage;
+    }
     if (m_water) {
         part.cover += cover; // its share of the voxel's plan, whole triangles too
     } else if (coverage >= 1.0f) {
@@ -367,6 +371,9 @@ u32 BrickBuilder::add_point(const Vec3& at, u32 triangles, float area, const Vec
     const bool facing = std::isfinite(normals.x) && std::isfinite(normals.y) && std::isfinite(normals.z);
     part.normal += (facing ? normals : Vec3{}) * coverage;
     part.weight += coverage * n;
+    if (stand_in && m_canopy) {
+        sum.canopy += coverage * n;
+    }
     if (coverage >= 1.0f) {
         part.solid = true;
     } else {
@@ -472,8 +479,10 @@ Brick BrickBuilder::build() const {
         // (A far tree's triangles in it as well, an instance's standing in at the edge of a tile: a
         // wood still, so it is shaded as the woods around it, not a square of its own.)
         const bool blocks = sum.block > 0.0f;
+        // Leafy crowns standing in (most of the voxel's stand-in weight): a far wood's voxel too.
+        const bool crowns = !blocks && sum.shapes && sum.canopy >= 0.5f * sum.stand.weight;
         const bool water = sum.water.weight > 0.0f && sum.water.cover >= k_water_share;
-        if ((blocks ? fills_wood(sum.stand, i) : fills(sum.stand, i)) && !(blocks && water)) {
+        if ((blocks || crowns ? fills_wood(sum.stand, i) : fills(sum.stand, i)) && !(blocks && water)) {
             const Vec3 color = sum.stand.color / sum.stand.weight;
             const float bottom = blocks && !fills(own, i) ? std::min(sum.block_bottom, 1.0f) : 0.0f;
             const float top = blocks ? std::min(std::min(sum.block_bottom, 1.0f) + sum.block_thick / sum.block, 1.0f) : 1.0f;
@@ -481,6 +490,10 @@ Brick BrickBuilder::build() const {
                 // (Even a whole one: a far wood's voxels are known by it, so the march can find
                 // the wood's top over a slab too thin for its crowns, voxel_march.slang.)
                 brick.set(i, pack_cut_voxel(color, bottom > 1.0f / 32.0f ? bottom : 0.0f, top < 31.0f / 32.0f ? top : 1.0f), true);
+            } else if (crowns) {
+                // (Darker, as a far tile's: the leaves' shade and the gaps between them, lost in one
+                // voxel, are not in its colour; the far woods beside it match.)
+                brick.set(i, pack_cut_voxel(color * k_leaf_voxel_shade, 0.0f, 1.0f), true);
             } else {
                 brick.set(i, pack_voxel(color, sum.stand.normal), true); // (opposite faces in one voxel, a thin wall, cancel: +Y)
             }
