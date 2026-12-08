@@ -113,6 +113,46 @@ GIANT_TEST("voxel: a floor triangle fills one layer of the brick, facing up") {
     GIANT_CHECK(brick.count() == 64);
 }
 
+GIANT_TEST("voxel: a wall's underside on the ground gives its foot's voxels no facing") {
+    // A wall 0.3 m thick standing on the ground (its faces at x = 0.6 and 0.9, its underside at
+    // the ground's height), and the same wall hung a voxel and more over the ground.
+    const auto foot = [](float under, u32 x, bool stand_in = false) {
+        BrickBuilder b;
+        b.reset(0.25f);
+        const Vec3 green{0.2f, 0.6f, 0.2f};
+        const Vec3 wall{0.8f, 0.75f, 0.6f};
+        b.add_triangle({-1, 1.1f, -1}, {-1, 1.1f, 9}, {9, 1.1f, -1}, green, false, 1.0f, {}, true);
+        b.add_triangle({9, 1.1f, -1}, {-1, 1.1f, 9}, {9, 1.1f, 9}, green, false, 1.0f, {}, true);
+        const float x0 = 0.6f, x1 = 0.9f, y1 = 4.0f, z0 = -1.0f, z1 = 3.0f;
+        // Underside (down), outer face (+x), inner face (-x).
+        b.add_triangle({x0, under, z0}, {x1, under, z0}, {x0, under, z1}, wall, stand_in);
+        b.add_triangle({x1, under, z0}, {x1, under, z1}, {x0, under, z1}, wall, stand_in);
+        b.add_triangle({x1, under, z0}, {x1, y1, z0}, {x1, under, z1}, wall, stand_in);
+        b.add_triangle({x1, y1, z0}, {x1, y1, z1}, {x1, under, z1}, wall, stand_in);
+        b.add_triangle({x0, under, z0}, {x0, under, z1}, {x0, y1, z0}, wall, stand_in);
+        b.add_triangle({x0, y1, z0}, {x0, under, z1}, {x0, y1, z1}, wall, stand_in);
+        const Brick brick = b.build();
+        const u32 y = static_cast<u32>(under / 0.25f);
+        GIANT_CHECK(brick.occupied(voxel_index(x, y, 3)));
+        return unpack_normal(brick.voxels[voxel_index(x, y, 3)]);
+    };
+    // On the ground: the outer face's voxel (x 3) faces up and out, the inner one's up and in.
+    GIANT_CHECK(foot(1.1f, 3).y > 0.3f && foot(1.1f, 3).x > 0.3f);
+    GIANT_CHECK(foot(1.1f, 2).y > 0.3f && foot(1.1f, 2).x < -0.3f);
+    // Hung clear of the ground's voxels: an underside as any, facing down.
+    GIANT_CHECK(foot(1.6f, 3).y < -0.3f);
+    // Hung 0.1 m over the ground in the ground's own voxels (a bench's seat, an eave in a coarse
+    // voxel): an underside still, its voxel not facing up as the ground alone would.
+    GIANT_CHECK(foot(1.2f, 3).y < 0.1f);
+    // A stand-in (a house's wall, a crate: what the far field shows as voxels), whose voxels are
+    // its own alone: the same, up and out at the foot, an underside over the ground.
+    GIANT_CHECK(foot(1.1f, 3, true).y > 0.3f && foot(1.1f, 3, true).x > 0.3f);
+    GIANT_CHECK(foot(1.1f, 2, true).y > 0.3f && foot(1.1f, 2, true).x < -0.3f);
+    GIANT_CHECK(foot(1.2f, 3, true).y < -0.3f);
+    // Sunk 0.05 m in the ground: buried as well.
+    GIANT_CHECK(foot(1.05f, 3).y > 0.3f);
+}
+
 GIANT_TEST("voxel: a road lying on the ground keeps its own colour in every voxel it shares") {
     // Finely cut green ground (many small triangles a voxel) and a dark road
     // slab 2 cm over it, both in voxel row 2: the road's colour wins

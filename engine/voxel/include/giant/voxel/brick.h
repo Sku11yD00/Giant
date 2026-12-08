@@ -191,6 +191,13 @@ private:
         float block_thick = 0.0f;
         bool shapes = false;
         float canopy = 0.0f; // of `stand`'s weight, leafy crowns' (set_canopy)
+        // Of `own`'s and `stand`'s normals, solid downward faces' (undersides: build), the highest one's height at
+        // the voxel's middle, and the highest ground's and lying floor's there (metres in the brick).
+        Vec3 under{};
+        Vec3 under_stand{}; // (of `stand`'s)
+        float under_top = -1e30f;
+        float ground_top = -1e30f;
+        float floor_top = -1e30f;
         bool touched = false;
     };
     void add(u32 index, const Vec3& color, const Vec3& normal, float coverage, float cover, bool stand_in,
