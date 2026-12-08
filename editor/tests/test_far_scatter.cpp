@@ -387,7 +387,9 @@ GIANT_TEST("far scatter: a kit of wood and leaves is its leaves' colour from afa
     const ScatterShapes shapes = maker.shapes(scene, nullptr, nullptr, nullptr);
     GIANT_CHECK(shapes.size() == 1 && shapes[0].size() == 1);
     if (shapes.size() == 1 && shapes[0].size() == 1) {
-        GIANT_CHECK(shapes[0][0].color.y > 8.0f * shapes[0][0].color.x && shapes[0][0].color.x > 0.0f);
+        GIANT_CHECK(shapes[0][0].color.y > 8.0f * shapes[0][0].color.x);
+        // And darker than the leaves' own colour: a crown of leaves shades itself.
+        GIANT_CHECK(shapes[0][0].color.y > 0.1f && shapes[0][0].color.y < 0.3f);
     }
     // With no leafy piece the pieces count by their width, as before.
     scene.kits[0].pieces[1].material.canopy = 0.0f;

@@ -260,6 +260,10 @@ world::Material tree_look(const TreeName& name) {
     if (!name.leaves) {
         look.base_color = {0.11f, 0.08f, 0.06f};
         look.roughness = 0.9f;
+        // The twigs tremble with their leaves, a hair's breadth (2 mm at most). And by it the voxel
+        // world takes the wood for part of the crown (VoxelScene::leafy_of): else a far tree's
+        // voxels, half of them counted as wood by their many twigs, stand as bark-coloured boxes.
+        look.flutter = 0.02f;
         return look;
     }
     look.base_color = name.kind == geometry::TreeKind::conifer ? Vec3{0.07f, 0.15f, 0.05f} : Vec3{0.12f, 0.25f, 0.06f};

@@ -168,7 +168,9 @@ def forest_failures(scatter, expected, above=0.0):
     if stood_for < LEAST_SHARE * expected:
         failures.append(f"trees drawn ({scatter['points']}) and stood for by tiles ({far['points']}) are "
                         f"{stood_for} of the {expected} the rules place: under {LEAST_SHARE:.0%}")
-    if stood_for > expected:
+    # (Made trees end at the scatter distance, where tiles are made a little ahead of the cells they
+    # will stand for: counted twice there, under a hundredth of them.)
+    if stood_for > expected * (1.01 if MADE else 1.0):
         failures.append(f"more trees drawn and stood for ({stood_for}) than the rules place ({expected})")
     if scatter["instances"] > BUDGET:
         failures.append(f"{scatter['instances']} instances drawn: over the budget of {BUDGET}")
@@ -177,7 +179,11 @@ def forest_failures(scatter, expected, above=0.0):
     if far["tiles"] == 0:
         failures.append("no far tiles held")
     edge, begins = far["budget_edge"], far["far_field_from"]
-    if edge is None or abs(edge - budget_reach()) > REACH_SLACK:
+    if MADE:
+        # (The scatter distance ends them, not the budget: no cell is cut short.)
+        if begins is None or begins < MADE_REACH - 100.0 or begins > math.hypot(MADE_REACH, above):
+            failures.append(f"the far field begins at {begins} m: not just before the scatter distance ({MADE_REACH:.0f} m)")
+    elif edge is None or abs(edge - budget_reach()) > REACH_SLACK:
         failures.append(f"the nearest cell left to the tiles is {edge} m off: not where the budget's trees end, "
                         f"about {budget_reach():.0f} m (within {REACH_SLACK:.0f} m of it)")
     elif begins is None or begins < edge - 50.0 or begins > math.hypot(edge, above):
