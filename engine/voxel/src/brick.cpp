@@ -359,7 +359,8 @@ u32 BrickBuilder::add_triangle(const Vec3& a, const Vec3& b, const Vec3& c, cons
             sum.under_top = std::max(sum.under_top, height(hit[k]));
         } else if (rest) {
             Sum& sum = m_sums[hit[k]];
-            sum.rest_top = std::max(sum.rest_top, height(hit[k]));
+            float& top = ground ? sum.ground_top : sum.floor_top;
+            top = std::max(top, height(hit[k]));
         }
     }
     return tested;
@@ -487,13 +488,15 @@ Brick BrickBuilder::build() const {
         // across the voxel (half its plan or more): then that alone (a road
         // over it, a floor).
         Part own = sum.own;
-        // Undersides at the height of the ground in their voxel, or of a floor lying in it (a tenth
-        // of a voxel over it at most, none higher), rest on that (a wall's or a crate's foot):
-        // buried, never seen, so they give the voxel no facing. (Counted, a foot's voxel faced down
-        // and out, its light the dark under it: the ground beside a wall found no voxel of its own
-        // there and took the open sky's colours, a strip a voxel wide.) An eave, a bench or a
-        // bridge over the ground in the same voxel stays an underside.
-        if (sum.under_top <= sum.rest_top + 0.1f * m_voxel_size) {
+        // Undersides at the height of the ground in their voxel or sunk in it, or on a floor lying
+        // in it (a tenth of a voxel off at most, 0.1 m at most, and none of them higher), rest on
+        // that (a wall's or a crate's foot): buried, never seen, so they give the voxel no facing.
+        // (Counted, a foot's voxel faced down and out, its light the dark under it: the ground
+        // beside a wall found no voxel of its own there and took the open sky's colours, a strip a
+        // voxel wide.) An eave, a bench or a bridge over the ground in the same voxel stays an
+        // underside, and so does a thin slab's under its own top.
+        const float off = std::min(0.1f * m_voxel_size, 0.1f);
+        if (sum.under_top <= sum.ground_top + off || std::abs(sum.under_top - sum.floor_top) <= off) {
             own.normal -= sum.under;
         }
         if (!(own.lying >= 0.5f) && sum.ground.weight > 0.0f) {
