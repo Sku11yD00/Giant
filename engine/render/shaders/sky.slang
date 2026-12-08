@@ -518,11 +518,11 @@ void cs_weather_cover(uint3 id : SV_DispatchThreadID) {
         if (fine < w.level_count) {
             // (Far woods' slabs flat: what is met is their top, the slab under it.)
             if (fine_top < top && march_voxels_carved(w, float3(xz.x, top, xz.y), down, 0u, 0.0, top - fine_top, no_skip,
-                                                      no_ground, false, hit_t, packed, hit_at, hit_voxel, woods)) {
+                                                      no_ground, false, false, hit_t, packed, hit_at, hit_voxel, woods)) {
                 hit = float3(xz.x, top - hit_t, xz.y);
                 found = true;
             } else if (march_voxels_carved(w, float3(xz.x, fine_top, xz.y), down, fine, 0.0, 4000.0, no_skip, no_ground,
-                                           false, hit_t, packed, hit_at, hit_voxel, woods)) {
+                                           false, false, hit_t, packed, hit_at, hit_voxel, woods)) {
                 hit = float3(xz.x, fine_top - hit_t, xz.y);
                 found = true;
             }

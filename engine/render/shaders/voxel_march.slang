@@ -144,16 +144,16 @@ static const uint k_crown_samples = 12; // along the ray through the crowns' ban
 // `woods`: how it was met. w -2 to -3: where it comes in, under the slab's top; -2 from inside
 // it, less through a side face: a wall of leaves, -2 - w how far out its crowns stand there (0
 // between them, 1 on one: crown_height over the wall, so a wood stepping up a slope shows crowns
-// on its risers, not flat panels), xyz the wall's normal there; w 0 to 1: on a crown carved in
+// on its risers, not flat panels), xyz the wall's normal there (only with `walls`: else -2); w 0 to 1: on a crown carved in
 // the band, how high on it (0 between crowns, 1 on a top), xyz the crown's normal there; w -1:
 // the slab's flat top (not carved). `shift`: camera-relative to world (y for the walls).
 float enter_woods(float3 p, float3 dir, float3 inv_dir, float3 lo, float3 hi, bool carved, float top, float dip,
-                  float3 shift, out float4 woods) {
+                  float3 shift, bool walls, out float4 woods) {
     const float t_in = enter_distance(p, inv_dir, lo, hi);
     const float3 at = p + dir * max(t_in, 0.0);
     const bool side = t_in >= 0.0 && at.y < hi.y - 1e-3 * (hi.x - lo.x);
     woods = float4(0.0, 1.0, 0.0, side ? -2.0 : -1.0);
-    if (side && t_in > 0.0) {
+    if (walls && side && t_in > 0.0) {
         // The face it came in by (the nearest of the four), and the crowns over it: along the
         // wall and up it, in world metres.
         const float3 mid = 0.5 * (lo + hi);
@@ -252,9 +252,10 @@ uint slot_of(int3 brick, int n) {
 // `hit_voxel`: metres the voxel it met spans (whichever level, or stand-in
 // brick, it was found on). `crowns`: far woods' tops carved in crowns
 // (enter_woods), or flat (their slabs whole). `hit_woods`: how a far wood (a
-// cut voxel) was met (enter_woods' `woods`; w -1 for anything else).
+// cut voxel) was met (enter_woods' `woods`; w -1 for anything else), its side faces as walls of
+// leaves only with `walls` (the far field's march: no other asks how).
 bool march_voxels_carved(VoxelWorld w, float3 origin, float3 dir, uint first_level, float t_start, float t_limit,
-                         float4 skip, float4 ground, bool crowns, out float hit_t, out uint packed, out uint hit_at,
+                         float4 skip, float4 ground, bool crowns, bool walls, out float hit_t, out uint packed, out uint hit_at,
                          out float hit_voxel, out float4 hit_woods) {
     hit_voxel = 0.0;
     hit_woods = float4(0.0, 1.0, 0.0, -1.0);
@@ -441,7 +442,7 @@ bool march_voxels_carved(VoxelWorld w, float3 origin, float3 dir, uint first_lev
                 const float3 shift = float3(sample_brick) * sample_size - sample_min; // camera-relative to world
                 into = enter_woods(p, dir, inv_dir, cell_min + float3(0.0, cut_bottom(found) * voxel, 0.0),
                                    cell_min + float3(voxel, cut_top(found) * voxel, voxel), carved, top,
-                                   top - max(top - dip, lowest), shift, woods);
+                                   top - max(top - dip, lowest), shift, walls, woods);
             }
             if (into >= 0.0 && t + into < t_limit) {
                 hit_t = t + into;
@@ -469,7 +470,7 @@ bool march_voxels_sized(VoxelWorld w, float3 origin, float3 dir, uint first_leve
                         float4 skip, float4 ground, out float hit_t, out uint packed, out uint hit_at,
                         out float hit_voxel) {
     float4 hit_woods;
-    return march_voxels_carved(w, origin, dir, first_level, t_start, t_limit, skip, ground, true, hit_t, packed,
+    return march_voxels_carved(w, origin, dir, first_level, t_start, t_limit, skip, ground, true, false, hit_t, packed,
                                hit_at, hit_voxel, hit_woods);
 }
 
@@ -485,7 +486,7 @@ bool march_voxels_woods(VoxelWorld w, float3 dir, float t_start, float t_limit, 
                         out uint packed, out uint hit_at, out float4 hit_woods) {
     float hit_voxel;
     return march_voxels_carved(w, float3(0.0, 0.0, 0.0), dir, 0u, t_start, t_limit, skip, float4(0.0, 0.0, 0.0, 0.0),
-                               true, hit_t, packed, hit_at, hit_voxel, hit_woods);
+                               true, true, hit_t, packed, hit_at, hit_voxel, hit_woods);
 }
 
 // From the camera: the view ray through a pixel.
