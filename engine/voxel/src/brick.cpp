@@ -318,6 +318,8 @@ u32 BrickBuilder::add_triangle(const Vec3& a, const Vec3& b, const Vec3& c, cons
     const Vec3 flat_normal = normalize_or_zero(face);
     const bool lying = !m_water && !stand_in && !ground && coverage >= 1.0f && flat_normal.y >= 0.7f &&
                        m_voxel_size <= k_lying_max_voxel;
+    // Solid and facing down, an object's: an underside (build).
+    const bool underside = !m_water && !stand_in && !ground && coverage >= 1.0f && flat_normal.y <= -0.7f;
     for (u32 k = 0; k < hits; ++k) {
         if (lying) {
             const u32 i = hit[k];
@@ -339,6 +341,9 @@ u32 BrickBuilder::add_triangle(const Vec3& a, const Vec3& b, const Vec3& c, cons
             cover = std::isfinite(area) ? std::min(area / (s * s), 1.41421356f) : 1.0f;
         }
         add(hit[k], color, normal, coverage, cover, stand_in, ground && !stand_in);
+        if (underside) {
+            m_sums[hit[k]].under += normal * coverage;
+        }
     }
     return tested;
 }
@@ -465,6 +470,13 @@ Brick BrickBuilder::build() const {
         // across the voxel (half its plan or more): then that alone (a road
         // over it, a floor).
         Part own = sum.own;
+        // An underside with the ground in its voxel, or a floor lying across it, rests on that (a
+        // wall's or a crate's foot): buried, never seen, so it gives the voxel no facing. (Counted,
+        // a foot's voxel faced down and out, its light the dark under it: the ground beside a wall
+        // found no voxel of its own there and took the open sky's colours, a strip a voxel wide.)
+        if (sum.ground.weight > 0.0f || own.lying >= 0.5f) {
+            own.normal -= sum.under;
+        }
         if (!(own.lying >= 0.5f) && sum.ground.weight > 0.0f) {
             own.color += sum.ground.color;
             own.normal += sum.ground.normal;

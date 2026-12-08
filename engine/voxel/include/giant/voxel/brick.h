@@ -191,6 +191,7 @@ private:
         float block_thick = 0.0f;
         bool shapes = false;
         float canopy = 0.0f; // of `stand`'s weight, leafy crowns' (set_canopy)
+        Vec3 under{}; // of `own`'s normal, solid downward faces' (an underside: build)
         bool touched = false;
     };
     void add(u32 index, const Vec3& color, const Vec3& normal, float coverage, float cover, bool stand_in,
