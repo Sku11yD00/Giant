@@ -2733,6 +2733,116 @@ GIANT_TEST("render: d3d12 reflects a block in a mirror floor, from the voxels an
     device->destroy(target);
 }
 
+GIANT_TEST("render: d3d12 a block mirrored in a rough floor is a soft glow, not voxel squares") {
+    rhi::DeviceDesc desc;
+    desc.backend = rhi::Backend::d3d12;
+    desc.software_adapter = true;
+    desc.debug_layer = true;
+    auto device = rhi::create_device(desc);
+    if (device == nullptr) {
+        return; // not on Windows
+    }
+    RendererDesc rd;
+    rd.voxel_clipmap.levels = 6;
+    rd.voxel_clipmap.bricks_per_axis = 16;
+    rd.voxel_bricks = 4096;
+    auto renderer = Renderer::create(*device, rd);
+    GIANT_CHECK(renderer != nullptr);
+    if (renderer == nullptr) {
+        return;
+    }
+    constexpr u32 k_w = 96, k_h = 64;
+    rhi::TextureDesc target_desc;
+    target_desc.width = k_w;
+    target_desc.height = k_h;
+    target_desc.format = rhi::Format::rgba8_srgb;
+    target_desc.usage = rhi::TextureUsage::render_target;
+    const rhi::TextureHandle target = device->create_texture(target_desc);
+
+    // The mirror floor's scene (the test above), the floor as rough as a road: a sunlit green
+    // block 5 to 7 m ahead, the camera 1.5 m up, looking 15 degrees down. The floor's rows under
+    // the block (38 and down) show its reflection as a wide glow, from voxels of the coarser
+    // levels: the nearest alone, in steps where a ray's samples pass from one voxel to the next.
+    const DVec3 origin{25'000.0, 40.0, -60'000.0};
+    std::vector<Instance> instances(2);
+    instances[0].mesh = renderer->builtin(BuiltinMesh::plane);
+    instances[0].position = origin;
+    instances[0].scale = {20.0f, 1.0f, 20.0f};
+    instances[0].material = 0;
+    instances[1].mesh = renderer->builtin(BuiltinMesh::cube);
+    instances[1].position = origin + DVec3{0.0, 1.0, -6.0};
+    instances[1].scale = {2.0f, 2.0f, 2.0f};
+    instances[1].material = 1;
+    std::vector<Material> materials(2);
+    materials[0].base_color = {0.9f, 0.9f, 0.9f};
+    materials[0].roughness = 0.5f;
+    materials[0].metallic = 1.0f;
+    materials[1].base_color = {0.05f, 0.8f, 0.05f};
+    materials[1].roughness = 0.9f;
+    FrameInput frame;
+    frame.settings.auto_exposure = false;
+    frame.settings.bloom = false;
+    frame.view.position = origin + DVec3{0.0, 1.5, 0.0};
+    frame.view.orientation = quat_from_axis_angle({1.0f, 0.0f, 0.0f}, -k_pi / 12.0f);
+    frame.instances = instances;
+    frame.materials = materials;
+    frame.lighting.sun_direction = normalize_or_zero(Vec3{0.0f, 0.7f, 0.7f});
+    frame.lighting.sun_light = {3.0f, 3.0f, 3.0f};
+    frame.lighting.sky_light = {0.4f, 0.4f, 0.4f};
+    frame.lighting.ground_light = {0.4f, 0.4f, 0.4f};
+    frame.settings.antialiasing = false;
+    frame.settings.voxel_ms_per_frame = 1000.0f;
+    frame.settings.gi_bricks_per_frame = 4096;
+    frame.settings.screen_space_reflections = false; // (the voxels' alone)
+    frame.settings.ambient_occlusion = false;
+    const auto draw = [&](bool smooth) {
+        frame.settings.smooth_reflections = smooth;
+        for (int i = 0; i < 12; ++i) {
+            rhi::CommandList* cmd = device->begin_frame(nullptr);
+            GIANT_CHECK(cmd != nullptr);
+            if (cmd != nullptr) {
+                renderer->render(*cmd, target, frame);
+                device->end_frame();
+            }
+        }
+        device->wait_idle();
+        return device->read_texture(target);
+    };
+    const auto nearest = draw(false);
+    GIANT_CHECK(renderer->last_stats().reflections);
+    const auto smooth = draw(true);
+    const usize size = usize{k_w} * k_h * 4;
+    GIANT_CHECK(nearest.size() == size && smooth.size() == size);
+    if (nearest.size() == size && smooth.size() == size) {
+        // The green over the red, from pixel to pixel along the floor's rows: the largest step,
+        // and how much green the floor shows in all.
+        const auto steps = [](const std::vector<u8>& p, int& most, int& green) {
+            most = 0;
+            green = 0;
+            for (u32 y = 40; y < 60; ++y) {
+                for (u32 x = 4; x + 5 < k_w; ++x) {
+                    const u8* a = &p[(static_cast<usize>(y) * k_w + x) * 4];
+                    const int here = int{a[1]} - int{a[0]};
+                    const int next = int{a[5]} - int{a[4]};
+                    most = std::max(most, std::abs(next - here));
+                    green += here;
+                }
+            }
+        };
+        int most_nearest = 0, green_nearest = 0, most_smooth = 0, green_smooth = 0;
+        steps(nearest, most_nearest, green_nearest);
+        steps(smooth, most_smooth, green_smooth);
+        std::printf("rough floor: largest step nearest %d, smooth %d; green nearest %d, smooth %d\n", most_nearest,
+                    most_smooth, green_nearest, green_smooth);
+        // The block shows in both, and the smooth one steps no more than the nearest's does.
+        GIANT_CHECK(green_nearest > 0 && green_smooth > 0);
+        GIANT_CHECK(most_smooth <= most_nearest + 2);
+    }
+    GIANT_CHECK(!device->device_lost());
+    GIANT_CHECK(device->validation_errors() == 0);
+    device->destroy(target);
+}
+
 GIANT_TEST("render: d3d12 a rougher floor's screen reflection is blurred, a block's edge spread over more pixels") {
     rhi::DeviceDesc desc;
     desc.backend = rhi::Backend::d3d12;

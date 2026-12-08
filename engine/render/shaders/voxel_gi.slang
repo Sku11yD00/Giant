@@ -442,9 +442,109 @@ float4 voxel_bounce(VoxelWorld w, RWByteAddressBuffer light, float3 p, float3 n)
     return have > 1e-3 ? float4(sum / have, have) : float4(0.0, 0.0, 0.0, 0.0);
 }
 
+// RenderSettings::smooth_reflections (set by the passes that trace them).
+static bool g_smooth_reflections = true;
+
+// What a reflection's sample at camera-relative `p` meets on `level` (voxels_around for
+// reflections): the 2 x 2 x 2 voxels round the point, weighted by distance, so a ray passing close
+// by a voxel takes part of it and the next ray over a little more or less (the nearest voxel alone
+// mirrored each coarse voxel as a square: a sunlit wall in a road as a staircase of warm blocks).
+// `brick`: the pool index of the brick holding `p` (voxel_at). Held cheap, as a ray along the
+// ground takes dozens of steps beside the ground's own voxels: the corners at the cone's own
+// surface (`ground`) are dropped before anything is read, and eight in one brick read their
+// occupancy from its two to four words. False (nothing done) within half a voxel of the window's
+// edge, where the eight are not all inside.
+bool voxels_around_reflection(VoxelWorld w, RWByteAddressBuffer light, Frame f, ByteAddressBuffer levels,
+                              ByteAddressBuffer pool, ByteAddressBuffer table, float3 p, float3 dir, float4 ground,
+                              Level l, uint level, uint brick, out float4 met) {
+    met = float4(0.0, 0.0, 0.0, 0.0);
+    const int n = int(w.bricks_per_axis);
+    const uint slots = uint(n * n * n);
+    const int edge = n * 8;
+    const float size = l.brick_size / 8.0;
+    const float3 g = (p - l.origin) / size - 0.5;
+    const int3 base = int3(floor(g));
+    const float3 within = g - float3(base);
+    if (any(base < int3(0, 0, 0)) || any(base + 1 >= int3(edge, edge, edge))) {
+        return false;
+    }
+    const int3 own = int3(floor((p - l.origin) / l.brick_size));
+    const bool one = all((base >> 3) == ((base + 1) >> 3)) && all((base >> 3) == own);
+    if (one && brick == k_no_brick) {
+        return true; // all eight in one empty brick
+    }
+    // The corners over the cone's own surface (centres half a voxel and more above its plane), from
+    // the first corner's height and the plane's slope along each axis: the others are dropped before
+    // anything is read or weighed (near the ground most of a step's corners, at most steps).
+    const float d0 = dot(ground.xyz, l.origin + (float3(base) + 0.5) * size) - ground.w - 0.5 * size;
+    const float3 slope = ground.xyz * size;
+    uint above = 0u;
+    for (uint k = 0; k < 8; ++k) {
+        const float d = d0 + ((k & 1u) != 0u ? slope.x : 0.0) + ((k & 2u) != 0u ? slope.y : 0.0) + ((k & 4u) != 0u ? slope.z : 0.0);
+        above |= d >= 0.0 ? (1u << k) : 0u;
+    }
+    if (above == 0u) {
+        return true;
+    }
+    uint filled = above; // (bit c: corner c may be filled; not known across bricks, loaded below)
+    bool known = false;
+    if (one && brick < k_unbuilt) {
+        known = true;
+        const int3 local = base & 7;
+        filled = 0u;
+        for (uint c = 0; c < 4; ++c) {
+            const int y = local.y + int(c & 1u);
+            const int z = local.z + int(c >> 1);
+            if (((above >> (c * 2u)) & 3u) == 0u) {
+                continue; // (both of the row's under the plane)
+            }
+            const uint row = uint(8 * (y + 8 * z));
+            const uint word = pool.Load(brick * k_brick_bytes + (row >> 5) * 4);
+            const uint bits = (word >> ((row & 31u) + uint(local.x))) & 3u;
+            filled |= bits << (c * 2u);
+        }
+        filled &= above;
+        if (filled == 0u) {
+            return true;
+        }
+    }
+    for (uint c = 0; c < 8; ++c) {
+        if (((filled >> c) & 1u) == 0u) {
+            continue;
+        }
+        const int3 o = int3(int(c & 1u), int((c >> 1) & 1u), int(c >> 2));
+        const float3 t3 = lerp(1.0 - within, within, float3(o));
+        const float wt = t3.x * t3.y * t3.z;
+        const int3 v = base + o;
+        if (wt < 0.02) {
+            continue; // (next to no weight)
+        }
+        const int3 b = v >> 3;
+        const uint index = all(b == own) ? brick : table.Load((level * slots + slot_of(l.brick + b, n)) * 4);
+        if (index >= k_unbuilt) {
+            continue;
+        }
+        const int3 local = v & 7;
+        const uint at = uint(local.x + 8 * (local.y + 8 * local.z));
+        if (!known) {
+            const uint word = pool.Load(index * k_brick_bytes + (at >> 5) * 4);
+            if (((word >> (at & 31u)) & 1u) == 0u) {
+                continue;
+            }
+        }
+        const uint packed = pool.Load(index * k_brick_bytes + 64 + at * 4);
+        const uint lw = light.Load((index * k_brick_voxels + at) * 4);
+        const float3 lamp = voxel_lamp(w, index * k_brick_voxels + at);
+        met += wt * voxel_fill(packed) * float4(voxel_seen(f, packed, lw, lamp, dir), 1.0);
+    }
+    return true;
+}
+
 // --- Reflections ----------------------------------------------------------
 
 static const uint k_reflection_steps = 48;
+static const float k_rough_reach = 12.0; // metres, over the cone's tan
+static const float k_smooth_step = 1.25; // voxels a blended step
 
 // The light reflected towards a glossy surface point (camera-relative,
 // normal `n`): a cone through the lit voxel world along the mirror
@@ -487,7 +587,17 @@ float4 trace_reflection(VoxelWorld w, RWByteAddressBuffer light, Frame f, float3
     if ((w.stand_ins & k_no_water) == 0u && f.sea_level > k_no_sea && p.y < f.sea_level) {
         top = max(top, f.sea_level);
     }
+    const bool smooth = g_smooth_reflections && (w.stand_ins & k_no_water) == 0u;
+    // A rough cone (tan 0.1 and over) reaches k_rough_reach over its tan (48 m at roughness 0.5):
+    // further out it is tens of metres wide and what it meets a faint, even glow the hemisphere's
+    // light stands in for; what it meets fades out over the last third. Half the steps of a ray
+    // along a road.
+    const bool capped = smooth && cone_tan >= 0.1;
+    const float reach = k_rough_reach / cone_tan;
     for (uint s = 0; s < k_reflection_steps && a < 0.95; ++s) {
+        if (capped && t > reach) {
+            break;
+        }
         const float wanted_size = max(t * cone_tan, t / 6.0);
         const float wanted = ceil(log2(max(wanted_size / voxel0, 1.0)));
         const uint level = min(max(uint(wanted), first), count - 1u);
@@ -526,17 +636,30 @@ float4 trace_reflection(VoxelWorld w, RWByteAddressBuffer light, Frame f, float3
             t += max(max(t * cone_tan, size * 0.75), min(min(gone.x, gone.y), gone.z) + 0.05 * size);
             continue;
         }
-        if (filled) {
-            filled = dot(ground.xyz, centre) - ground.w >= 0.5 * size;
-        }
-        if (filled) {
-            const uint packed = pool.Load(index * k_brick_bytes + 64 + voxel * 4);
-            if ((w.stand_ins & k_no_water) == 0u || !water_voxel(packed)) {
-                const uint lw = light.Load((index * k_brick_voxels + voxel) * 4);
-                const float3 lamp = voxel_lamp(w, index * k_brick_voxels + voxel);
-                const float alpha = k_cone_alpha * voxel_fill(packed);
-                color += (1.0 - a) * alpha * voxel_seen(f, packed, lw, lamp, dir);
-                a += (1.0 - a) * alpha;
+        // Past the first level, the eight voxels round the sample (voxels_around_reflection); a
+        // blended sample takes in a voxel either side, so its steps are longer. Not for the water
+        // pass: its own surface's voxels are left out below, which the blend does not know.
+        float4 met = float4(0.0, 0.0, 0.0, 0.0);
+        if (smooth && used > first &&
+            voxels_around_reflection(w, light, f, levels, pool, table, p + dir * t, dir, ground, at_level, used, index, met)) {
+            const float alpha = k_cone_alpha * (capped ? saturate((reach - t) / (reach / 3.0)) : 1.0);
+            color += (1.0 - a) * alpha * met.rgb;
+            a += (1.0 - a) * alpha * met.a;
+            t += max(t * cone_tan, size * k_smooth_step);
+            continue;
+        } else {
+            if (filled) {
+                filled = dot(ground.xyz, centre) - ground.w >= 0.5 * size;
+            }
+            if (filled) {
+                const uint packed = pool.Load(index * k_brick_bytes + 64 + voxel * 4);
+                if ((w.stand_ins & k_no_water) == 0u || !water_voxel(packed)) {
+                    const uint lw = light.Load((index * k_brick_voxels + voxel) * 4);
+                    const float3 lamp = voxel_lamp(w, index * k_brick_voxels + voxel);
+                    const float alpha = k_cone_alpha * voxel_fill(packed);
+                    color += (1.0 - a) * alpha * voxel_seen(f, packed, lw, lamp, dir);
+                    a += (1.0 - a) * alpha;
+                }
             }
         }
         t += max(t * cone_tan, size * 0.75);
