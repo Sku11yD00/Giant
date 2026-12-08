@@ -145,7 +145,8 @@ float crown_shape(float2 xz, float size, out float2 slope) {
 }
 static const float k_crown_size = 8.0; // metres between crowns, at every level (a far tile's column)
 static const float k_crown_dip = 4.0;  // metres down between them (a voxel's height at most)
-static const uint k_crown_samples = 12; // along the ray through the crowns' band, at most
+static const uint k_crown_samples = 9;  // along the ray through the crowns' band, at most
+static const uint k_crown_halves = 3;   // halvings of the last step to where the view meets a crown (to 1/8 of it)
 
 // A far wood's side face as a wall of leaves, met at `world` (metres), `off` from the voxel's
 // middle in voxels (on the face: half a voxel along x or z): enter_woods' `woods` for it. The
@@ -205,9 +206,10 @@ float enter_woods(float3 p, float3 dir, float3 inv_dir, float3 lo, float3 hi, bo
             sure = true;
         }
     }
-    // Samples a quarter of a crown's spacing apart across the ground (or as many as allowed).
+    // Samples a third of a crown's spacing apart across the ground (or as many as allowed: the
+    // narrowest crown is two of them wide).
     const float run = length(dir.xz) * (t_end - t_in);
-    const uint samples = clamp(uint(ceil(run * 4.0 / k_crown_size)), 1u, k_crown_samples);
+    const uint samples = clamp(uint(ceil(run * 3.0 / k_crown_size)), 1u, k_crown_samples);
     for (uint s = 0; s <= samples; ++s) {
         const float t = t_in + (t_end - t_in) * float(s) / float(samples);
         const float3 q = p + dir * t;
@@ -219,9 +221,31 @@ float enter_woods(float3 p, float3 dir, float3 inv_dir, float3 lo, float3 hi, bo
                 return t; // (woods: a side)
             }
             // (In the band a side is a crown cut by the voxel's face: with `walls`, the crown.)
-            // The crown's normal: its slope (dip times the height's).
-            woods = float4(normalize(float3(-dip * slope.x, 1.0, -dip * slope.y)), h);
-            return t;
+            // The crown's normal: its slope (dip times the height's). For the view (`walls`),
+            // where on the crown first: between this sample and the one before (outside it),
+            // by halves. A sample's own place is up to a step inside the crown, and jumps a
+            // step as the camera moves: its height and slope with it (a shimmer of crowns).
+            float t_hit = t;
+            float h_hit = h;
+            float2 slope_hit = slope;
+            if (walls && s > 0u) {
+                float t_out = t_in + (t_end - t_in) * float(s - 1u) / float(samples);
+                for (uint i = 0; i < k_crown_halves; ++i) {
+                    const float t_mid = 0.5 * (t_out + t_hit);
+                    const float3 m = p + dir * t_mid;
+                    float2 slope_mid;
+                    const float h_mid = crown_shape(m.xz + shift.xz, k_crown_size, slope_mid);
+                    if (m.y <= top - dip * (1.0 - h_mid)) {
+                        t_hit = t_mid;
+                        h_hit = h_mid;
+                        slope_hit = slope_mid;
+                    } else {
+                        t_out = t_mid;
+                    }
+                }
+            }
+            woods = float4(normalize(float3(-dip * slope_hit.x, 1.0, -dip * slope_hit.y)), h_hit);
+            return t_hit;
         }
     }
     woods = float4(0.0, 1.0, 0.0, 0.0); // (the band's floor, between crowns)
