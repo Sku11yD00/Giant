@@ -2840,7 +2840,7 @@ GIANT_TEST("render: d3d12 a block mirrored in a rough floor is a soft glow, not 
         // (And it is another picture: the blend ran.)
         usize differ = 0;
         for (usize i = 0; i < size; ++i) {
-            differ += nearest[i] != smooth[i] ? 1 : 0;
+            differ += nearest[i] != smooth[i] ? usize{1} : usize{0};
         }
         GIANT_CHECK(differ > 0);
     }
