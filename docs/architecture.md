@@ -1599,7 +1599,17 @@ cut into tiles, one per world cell, kept in `Scene::terrain`:
   voxel's slab over it (so the voxel under a thin top slab is carved
   too, and the band is as deep whichever way the top falls in the
   voxels). So a wood on a far ridge stands against the sky as a row
-  of tree tops, not a flat-topped green box. Under the band the wood
+  of tree tops, not a flat-topped green box. The ray is sampled a third
+  of a crown's spacing apart through the band; the view's march then
+  halves the last step twice to where it first meets the crown
+  (`k_crown_halves`), so the crown's height and slope there do not jump
+  a step as the camera moves (a shimmer). A crown's slope fades to
+  level towards a neighbour and its own foot (`k_crown_blend`), and
+  to `k_crown_relief` of it with a pixel's reach along the ground (the
+  view skimming a wood: from one crown's reach to three; never to
+  level, which reads as flat paint);
+  a crown cut by a voxel's face is lit by how high in the band it is
+  met. Under the band the wood
   is solid (no holes inside it); its normal stays up; the weather
   cover map marches it flat (`march_voxels_carved`), as it needs the
   slab's top. The far field (`march_voxels_woods`) never lights a far wood by
