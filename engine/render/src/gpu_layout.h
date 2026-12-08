@@ -1266,5 +1266,27 @@ struct WaterSimPush {
     u32 pad;
 };
 static_assert(sizeof(WaterSimPush) == 96);
+// water_sim_mesh.slang's WaterMeshPush.
+struct WaterMeshPush {
+    u32 state; // write descriptor (the sim's arrays: read)
+    u32 mesh;  // write descriptor
+    u32 width;
+    u32 height;
+    float spacing;
+    u32 stride;
+    u32 quads_x;
+    u32 quads_z;
+    float origin[3]; // cell (0, 0)'s outer corner, camera-relative
+    u32 look;
+    float min_depth;
+    u32 bed; // byte offsets into state
+    u32 lift;
+    u32 depth;
+    u32 u;
+    u32 w;
+    u32 indices_offset;
+    u32 pad;
+};
+static_assert(sizeof(WaterMeshPush) == 80);
 
 } // namespace giant::render::gpu

@@ -19,6 +19,7 @@
 // frame it starts; the wake (piece 3b) spreads that over frames.
 #pragma once
 
+#include "giant/core/math.h"
 #include "giant/core/shallow_water.h"
 #include "giant/core/types.h"
 #include "giant/rhi/rhi.h"
@@ -32,6 +33,7 @@ inline constexpr u32 k_water_page = 64;        // cells a page side
 inline constexpr u32 k_water_window_pages = 8; // pages a window side, at most
 inline constexpr u32 k_water_window_cells = k_water_page * k_water_window_pages; // 512
 inline constexpr u32 k_water_max_sources = 4096; // cells poured into or taken from a step
+inline constexpr u32 k_water_mesh_quads = 256;   // the drawn surface's quads a side, at most
 inline constexpr u32 k_water_max_source_entries =
     16384; // sources given to set_sources (the rest left out)
 
@@ -68,6 +70,26 @@ class WaterSim {
     // before start()).
     void step(rhi::CommandList& cmd, float seconds);
 
+    // The window's surface as water.slang draws it (gpu::WaterVertex from
+    // byte 0 of `buffer`, then `index_count` indices at `indices_offset`,
+    // and room from `extras_offset` for the frame's looks and waves, which
+    // the caller copies in: the water pass reads all from one buffer).
+    struct Mesh {
+        rhi::BufferHandle buffer;
+        u32 vertices = 0;
+        u32 indices_offset = 0;
+        u32 index_count = 0;
+        u32 extras_offset = 0;
+        u32 extras_room = 0;
+    };
+    // Records making it (a compute pass, before the water pass), `origin`
+    // the camera-relative place of cell (0, 0)'s outer corner (its bed's
+    // heights measured from origin.y), `look` its WaterLook. Empty (no
+    // buffer) before start().
+    Mesh mesh(rhi::CommandList& cmd, const Vec3& origin, u32 look);
+    // Cells a quad of the drawn surface spans, for a window that size.
+    static u32 mesh_stride(u32 width, u32 height);
+
     // The window's state now, for tests and checks: waits for the GPU (not
     // inside a frame).
     struct State {
@@ -88,7 +110,9 @@ class WaterSim {
 
     rhi::Device& m_device;
     rhi::PipelineHandle m_carry, m_accelerate, m_flux, m_share, m_scale, m_apply, m_sources;
+    rhi::PipelineHandle m_mesh_pass;
     rhi::BufferHandle m_state;
+    rhi::BufferHandle m_mesh;
     u32 m_width = 0;
     u32 m_height = 0;
     float m_spacing = 1.0f;

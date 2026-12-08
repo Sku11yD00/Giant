@@ -13,6 +13,9 @@ namespace giant::render {
 
 namespace {
 constexpr u32 k_group = 8; // water_sim.slang's numthreads(8, 8, 1)
+constexpr u32 k_mesh_vertex_bytes = (k_water_mesh_quads + 1) * (k_water_mesh_quads + 1) * 32;
+constexpr u32 k_mesh_index_bytes = k_water_mesh_quads * k_water_mesh_quads * 6 * 4;
+constexpr u32 k_mesh_extras_bytes = 64 * 1024; // the frame's looks, waves, swell and sea rings
 
 u32 groups(u32 n) {
     return (n + k_group - 1) / k_group;
@@ -58,11 +61,15 @@ WaterSim::WaterSim(rhi::Device& device) : m_device(device) {
     m_scale = compute(shaders::water_sim_scale_cs(), "water sim: scale");
     m_apply = compute(shaders::water_sim_apply_cs(), "water sim: apply");
     m_sources = compute(shaders::water_sim_sources_cs(), "water sim: sources");
+    m_mesh_pass = compute(shaders::water_sim_mesh_cs(), "water sim: its surface");
     rhi::BufferDesc desc;
     desc.size = layout_for(k_water_window_cells, k_water_window_cells).end;
     desc.usage = rhi::BufferUsage::shader_read | rhi::BufferUsage::shader_write;
     desc.name = "water sim: window";
     m_state = m_device.create_buffer(desc);
+    desc.size = k_mesh_vertex_bytes + k_mesh_index_bytes + k_mesh_extras_bytes;
+    desc.name = "water sim: its surface";
+    m_mesh = m_device.create_buffer(desc);
     if (!usable()) {
         log_error("render", "could not make the water sim's pipelines or window");
     }
@@ -72,10 +79,11 @@ WaterSim::WaterSim(rhi::Device& device) : m_device(device) {
 
 WaterSim::~WaterSim() {
     for (const rhi::PipelineHandle p :
-         {m_carry, m_accelerate, m_flux, m_share, m_scale, m_apply, m_sources}) {
+         {m_carry, m_accelerate, m_flux, m_share, m_scale, m_apply, m_sources, m_mesh_pass}) {
         m_device.destroy(p);
     }
     m_device.destroy(m_state);
+    m_device.destroy(m_mesh);
 }
 
 bool WaterSim::usable() const {
@@ -216,6 +224,51 @@ void WaterSim::step(rhi::CommandList& cmd, float seconds) {
     if (p.source_count > 0) {
         pass(m_sources, (p.source_count + 63) / 64, 1);
     }
+}
+
+u32 WaterSim::mesh_stride(u32 width, u32 height) {
+    const u32 most = std::max(width, height);
+    return std::max(1u, (most + k_water_mesh_quads - 1) / k_water_mesh_quads);
+}
+
+WaterSim::Mesh WaterSim::mesh(rhi::CommandList& cmd, const Vec3& origin, u32 look) {
+    Mesh m;
+    if (!started()) {
+        return m;
+    }
+    const u32 stride = mesh_stride(m_width, m_height);
+    gpu::WaterMeshPush p{};
+    p.state = m_device.write_descriptor(m_state);
+    p.mesh = m_device.write_descriptor(m_mesh);
+    p.width = m_width;
+    p.height = m_height;
+    p.spacing = m_spacing;
+    p.stride = stride;
+    p.quads_x = (m_width + stride - 1) / stride;
+    p.quads_z = (m_height + stride - 1) / stride;
+    p.origin[0] = origin.x;
+    p.origin[1] = origin.y;
+    p.origin[2] = origin.z;
+    p.look = look;
+    p.min_depth = m_settings.min_depth;
+    p.bed = m_layout.bed;
+    p.lift = m_layout.lift;
+    p.depth = m_layout.depth;
+    p.u = m_layout.u;
+    p.w = m_layout.w;
+    p.indices_offset = k_mesh_vertex_bytes;
+    cmd.barrier(m_state, rhi::ResourceState::shader_write); // after the steps
+    cmd.barrier(m_mesh, rhi::ResourceState::shader_write);
+    cmd.set_pipeline(m_mesh_pass);
+    cmd.push(p);
+    cmd.dispatch(groups(p.quads_x + 1), groups(p.quads_z + 1));
+    m.buffer = m_mesh;
+    m.vertices = (p.quads_x + 1) * (p.quads_z + 1);
+    m.indices_offset = k_mesh_vertex_bytes;
+    m.index_count = p.quads_x * p.quads_z * 6;
+    m.extras_offset = k_mesh_vertex_bytes + k_mesh_index_bytes;
+    m.extras_room = k_mesh_extras_bytes;
+    return m;
 }
 
 WaterSim::State WaterSim::read(rhi::Device& device) const {

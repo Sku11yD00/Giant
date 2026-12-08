@@ -284,3 +284,4 @@ void cs_sources(uint3 id : SV_DispatchThreadID) {
     const float change = asfloat(source.y) * push.dt / (push.spacing * push.spacing);
     put(push.depth, c, max(get(push.depth, c) + change, 0.0));
 }
+
