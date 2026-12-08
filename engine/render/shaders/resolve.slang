@@ -732,6 +732,7 @@ void ambient_occlusion(Extras e, Frame f, uint2 pixel, float3 world, float3 surf
 static const float k_far_roughness = 0.8;
 static const float k_among_trees = 0.5; // the sky's light left among trees (a far wood met through its side)
 static const float k_wall_sky = 0.8; // the sky's light on a crown standing out of a far wood's side
+static const float k_crown_mean = 0.5; // a far wood's crowns' height on the whole (of the tallest's top)
 static const float k_crown_foot = 0.75; // a far wood's colour at its crowns' foot (shaded leaves), of its top's
 // The lighting view's surfaces: plain white-grey, the light alone.
 static const float3 k_lighting_albedo = float3(0.75, 0.75, 0.75);
@@ -1162,7 +1163,10 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
                 // standing out of it, lit a little less than a top's).
                 const bool on_wall = wood && woods.w < -2.0;
                 const bool on_crown = wood && (woods.w >= 0.0 || on_wall);
-                const float crown_h = on_wall ? -2.0 - woods.w : woods.w;
+                // (Crowns smaller than a few pixels are taken as their mean, their normal as the
+                // wood's: no sparkle of light and dark crowns far out.)
+                const float crown_detail = saturate(k_crown_size / (4.0 * far_pixel) - 0.5);
+                const float crown_h = lerp(k_crown_mean, on_wall ? -2.0 - woods.w : woods.w, crown_detail);
                 const float wood_sky = !wood ? 1.0 : on_crown ? lerp(k_among_trees, on_wall ? k_wall_sky : 1.0, crown_h)
                                      : woods.w < -1.5 ? k_among_trees : 1.0;
                 // The voxel's own light word.
@@ -1178,7 +1182,7 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
                 }
                 float far_rough = k_far_roughness;
                 float far_metal = 0.0;
-                float3 far_n = on_crown ? woods.xyz : vn;
+                float3 far_n = !on_crown ? vn : on_wall ? woods.xyz : normalize(lerp(vn, woods.xyz, crown_detail));
                 if (sky_on && !lighting_view) {
                     weather_surface(sky, world, 0.0, albedo, far_rough, far_metal, far_n);
                 }
