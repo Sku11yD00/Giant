@@ -781,6 +781,12 @@ struct RenderSettings {
     // voxel. Off: the nearest voxel alone, cheaper, and neighbouring voxels'
     // light can differ by a third (squares on shaded ground).
     bool gi_smooth_cones = true;
+    // Voxel reflections take the eight voxels round each sample, weighted by
+    // distance, so a wall mirrored in a rough road is a soft glow; and a
+    // rough surface's cone stops where it is tens of metres wide (48 m at
+    // roughness 0.5). Off: the nearest voxel alone to the windows' end, with
+    // voxel-sized squares of light in rough reflections.
+    bool smooth_reflections = true;
     // Reflections on glossy surfaces (lit views): a cone through the lit
     // voxel world along the mirror direction, as wide as the highlight
     // (needs gi), and, where what it meets is on screen, a sharp one from
