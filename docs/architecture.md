@@ -1096,6 +1096,14 @@ some 140,000 triangles, a conifer about 16 m and some 110,000 to
   leafy. A name that does not fit is refused with the format in the
   error. A kit's pieces name the two meshes, so a scatter layer plants
   such trees as it does any kit.
+- **From afar.** A crown of leaves made as triangles shades itself,
+  leaf over leaf with dark between; one voxel of it, or a far tile's
+  lit top, does not. So where such a material (two-sided, with
+  `canopy`) stands in as voxels, and where a kit with such a piece is
+  a far tile, the colour is `render::leaves_from_afar` of the leaves'
+  own: darker and deeper, by what the trees drawn measured beside
+  their tiles. In a kit's far colour the pieces that are not leaves
+  count a tenth (a wood of such trees is not half bark).
 - **Looking and timing.** `tools/trees_probe.py` plants a grove of
   five such trees as kits at a spacing given, looks from four places
   (under, at the edge, over, far) and prints the frame's times and the

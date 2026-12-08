@@ -947,6 +947,7 @@ Json render_settings_json(const EditorState& state) {
             {"supersampling", state.render_settings.supersampling},
             {"multisampling", state.render_settings.multisampling},
             {"multisampling_surfaces", state.render_settings.multisampling_surfaces},
+            {"diag_wood_sheen", state.render_settings.diag_wood_sheen},
             {"multisampling_samples", state.render_settings.multisampling_samples},
             {"wind_shadow_pages_per_frame", state.render_settings.wind_shadow_pages_per_frame},
             {"weather_cover", state.render_settings.weather_cover},
@@ -2512,6 +2513,9 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
                                   "its main surfaces (multisampling_surfaces), mixed by their shares, so edges are smooth and small "
                                   "far things (a forest's crowns) shimmer much less as the camera moves, without "
                                   "blending frames. Pixels inside a surface are shaded once, as without. Default on."}}},
+                {"diag_wood_sheen",
+                 {{"type", "integer"}, {"minimum", 0}, {"maximum", 2},
+                  {"description", "TEST: a far wood's sheen. 0 as any surface's, 1 half, 2 none."}}},
                 {"multisampling_surfaces",
                  {{"type", "integer"}, {"minimum", 2}, {"maximum", 4},
                   {"description", "Of the surfaces an edge pixel's samples see, how many are shaded (its "
@@ -2607,6 +2611,7 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
              r.supersampling = args.value("supersampling", r.supersampling);
              r.multisampling = args.value("multisampling", r.multisampling);
              r.multisampling_surfaces = args.value("multisampling_surfaces", r.multisampling_surfaces);
+             r.diag_wood_sheen = args.value("diag_wood_sheen", r.diag_wood_sheen);
              r.multisampling_samples = args.value("multisampling_samples", r.multisampling_samples);
              r.wind_shadow_pages_per_frame = args.value("wind_shadow_pages_per_frame", r.wind_shadow_pages_per_frame);
              return CommandResult::success(render_settings_json(state));

@@ -24,10 +24,6 @@ constexpr float k_top_room = 16.0f;    // metres over a tile's canopy its voxels
 constexpr double k_limit_reach = 4096.0; // the far field's limit is worked out from the tiles this near, and is never more
 constexpr double k_budget_band = 128.0; // metres past the nearest cell the placer left out, looked at every frame
 constexpr u32 k_shape_frames = 30; // between looks at the items' shapes (a texture read since changes a colour)
-// A kit with leaves made as triangles, from afar (ScatterShapeMaker::shapes): its tiles were 50 of
-// 255 brighter and greyer than its trees drawn beside them (the owner's machine, 2026-12-08).
-constexpr float k_leaves_shade = 0.55f;
-constexpr float k_leaves_depth = 1.3f;
 constexpr u32 k_shape_tries = 20;  // looks that wait for a colour still being read (ten seconds), then without it
 constexpr usize k_walk_vertices = 1u << 14; // a mesh of more is measured by its clusters' bounds
 
@@ -148,7 +144,7 @@ ScatterShapes ScatterShapeMaker::shapes(const world::Scene& scene, const render:
                 // as the crown) count for a tenth, or a wood of such trees would be half bark's colour.
                 // And such a crown shades itself, leaf over leaf with dark between, which a far
                 // tile's lit top does not: darker and deeper in colour by what the drawn trees were
-                // beside their tiles (k_leaves_shade, k_leaves_depth).
+                // beside their tiles (render::leaves_from_afar, as the voxel world's stand-ins take).
                 const auto leafy = [](const world::KitPiece& piece) { return piece.material.canopy > 0.0f && piece.material.two_sided; };
                 const bool any_leafy = std::any_of(kit->pieces.begin(), kit->pieces.end(), leafy);
                 for (const world::KitPiece& piece : kit->pieces) {
@@ -166,11 +162,7 @@ ScatterShapes ScatterShapeMaker::shapes(const world::Scene& scene, const render:
                     weight += static_cast<double>(w);
                 }
                 if (weight > 0.0) shape.color = color * static_cast<float>(1.0 / weight);
-                if (any_leafy) {
-                    const float grey = (shape.color.x + shape.color.y + shape.color.z) / 3.0f;
-                    const auto deepened = [&](float c) { return std::max(grey + (c - grey) * k_leaves_depth, 0.0f) * k_leaves_shade; };
-                    shape.color = {deepened(shape.color.x), deepened(shape.color.y), deepened(shape.color.z)};
-                }
+                if (any_leafy) shape.color = render::leaves_from_afar(shape.color);
             } else {
                 const Extent e = extent_of(item.shape, item.mesh);
                 shape.radius = e.radius;

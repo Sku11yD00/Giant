@@ -235,6 +235,22 @@ struct SkinWrinkles {
     std::span<const u32> weights; // k_wrinkle_grid * k_wrinkle_grid (another size: no wrinkles)
 };
 
+// The colour a crown of leaves made as triangles (a two-sided material with `canopy`) shows from
+// afar, of its leaves' own: such a crown shades itself, leaf over leaf with dark between, which one
+// voxel or a far tile's lit top does not. Darker and deeper in colour by what the trees drawn were
+// beside their far tiles (50 of 255 brighter and greyer; the owner's machine, 2026-12-08). The voxel
+// world's stand-ins and the far tiles both take it, so the two match.
+inline constexpr float k_leaves_shade = 0.55f;
+inline constexpr float k_leaves_depth = 1.3f;
+inline Vec3 leaves_from_afar(const Vec3& c) {
+    const float grey = (c.x + c.y + c.z) / 3.0f;
+    const auto deepened = [grey](float v) {
+        const float d = grey + (v - grey) * k_leaves_depth;
+        return (d > 0.0f ? d : 0.0f) * k_leaves_shade;
+    };
+    return {deepened(c.x), deepened(c.y), deepened(c.z)};
+}
+
 // How a surface looks (metal/roughness PBR). Instances share them by index
 // into FrameInput::materials, so a kit used a thousand times sends its few
 // materials once.
@@ -996,6 +1012,9 @@ struct RenderSettings {
     // owner's probes on an RTX 5090, 2026-11-28; not measured on a
     // mainstream card).
     u32 multisampling_surfaces = 3;
+    // TEST (to be settled on the owner's machine and removed): a far wood's sheen, the sky and the
+    // sun mirrored off its voxels. 0: as any surface's; 1: half; 2: none (its diffuse light alone).
+    u32 diag_wood_sheen = 0;
     // (Leaves, a two-sided material with `canopy`, apart: such an instance's samples near in depth
     // are one surface and a leaf's pixel shades one other at most, whatever this says: samples.slang.)
     // Samples a pixel the visibility buffer and depth are drawn with: 4 or

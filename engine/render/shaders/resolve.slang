@@ -1202,6 +1202,12 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
                                      sun, bounce, float4(0.0, 0.0, 0.0, 0.0), 0.0, wood_sky,
                                      float3(0.0, 0.0, 0.0),
                                      float3(0.0, 0.0, 0.0), one_lobe(), spec_weight, spec_light, far_diffuse);
+                // TEST (diag_wood_sheen, reflect_on bits 8-9): a far wood's sheen. A voxel's flat
+                // face mirrors the sky at a skimming view as a pond would; a wood's leaves do not.
+                const uint wood_sheen = (extras.reflect_on >> 8u) & 3u;
+                if (wood && wood_sheen != 0u) {
+                    color = lerp(color, far_diffuse, wood_sheen == 1u ? 0.5 : 1.0);
+                }
                 float far_through = 1.0;
                 if (sky_on) {
                     color = under_sky(sky, color, dir, t, pixel, far_through);

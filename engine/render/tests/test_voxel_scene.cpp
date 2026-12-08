@@ -318,6 +318,20 @@ GIANT_TEST("voxel scene: a canopy material's voxels face out from the instance's
     b.materials = {m};
     b.step();
     GIANT_CHECK(b.voxels->stats().built == 0);
+    // Leaves made as triangles (two-sided as well): a voxel of them is darker and deeper in colour
+    // than a leaf, as a crown that shades itself is (leaves_from_afar); a closed crown's was its own.
+    GIANT_CHECK(b.voxel_at(high, packed));
+    const Vec3 closed = voxel::unpack_color(packed);
+    GIANT_CHECK(std::fabs(closed.y - 0.6f) < 0.05f);
+    m.two_sided = true;
+    b.materials = {m};
+    b.step();
+    GIANT_CHECK(b.voxels->stats().built > 0);
+    GIANT_CHECK(b.voxel_at(high, packed));
+    const Vec3 leaves = voxel::unpack_color(packed);
+    const Vec3 wanted = leaves_from_afar({0.3f, 0.6f, 0.2f});
+    GIANT_CHECK(std::fabs(leaves.x - wanted.x) < 0.03f && std::fabs(leaves.y - wanted.y) < 0.03f && std::fabs(leaves.z - wanted.z) < 0.03f);
+    GIANT_CHECK(leaves.y < 0.7f * closed.y && leaves.y / leaves.x > closed.y / closed.x);
 }
 
 GIANT_TEST("voxel scene: building keeps to its budget and coarse levels go first") {

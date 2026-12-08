@@ -492,7 +492,10 @@ Vec3 VoxelScene::color_of(const Instance& in, std::span<const Material> material
     const Vec3 a = m.base_color_texture != k_no_texture ? m.base_color_average : Vec3{1.0f, 1.0f, 1.0f};
     // NaN as 0, so it compares equal to itself (else it would build again every frame).
     const auto clean = [](float v) { return v == v ? v : 0.0f; };
-    return {clean(m.base_color.x * a.x), clean(m.base_color.y * a.y), clean(m.base_color.z * a.z)};
+    const Vec3 color{clean(m.base_color.x * a.x), clean(m.base_color.y * a.y), clean(m.base_color.z * a.z)};
+    // Leaves made as triangles: a voxel holds a crown's worth of them, lit as one face, where the
+    // crown drawn shades itself (leaves_from_afar; a far tile of such trees takes the same).
+    return m.two_sided && m.canopy > 0.0f ? leaves_from_afar(color) : color;
 }
 
 float VoxelScene::coverage_of(const Instance& in, std::span<const Material> materials) const {
