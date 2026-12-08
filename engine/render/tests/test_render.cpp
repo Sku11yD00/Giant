@@ -2102,6 +2102,111 @@ GIANT_TEST("render: d3d12 global illumination bounces colour and shuts out the s
     device->destroy(target);
 }
 
+GIANT_TEST("render: d3d12 the ground at a wall's foot is not lit by the open sky") {
+    rhi::DeviceDesc desc;
+    desc.backend = rhi::Backend::d3d12;
+    desc.software_adapter = true;
+    desc.debug_layer = true;
+    auto device = rhi::create_device(desc);
+    if (device == nullptr) {
+        return; // not on Windows
+    }
+    RendererDesc rd;
+    rd.voxel_clipmap.levels = 6;
+    rd.voxel_clipmap.bricks_per_axis = 16;
+    rd.voxel_bricks = 4096;
+    auto renderer = Renderer::create(*device, rd);
+    GIANT_CHECK(renderer != nullptr);
+    if (renderer == nullptr) {
+        return;
+    }
+    constexpr u32 k_w = 96, k_h = 64;
+    rhi::TextureDesc target_desc;
+    target_desc.width = k_w;
+    target_desc.height = k_h;
+    target_desc.format = rhi::Format::rgba8_srgb;
+    target_desc.usage = rhi::TextureUsage::render_target;
+    const rhi::TextureHandle target = device->create_texture(target_desc);
+
+    // White ground and a dark wall standing on it, x from 1.62 to 2.02 m,
+    // 2 m tall: its +X face 2 cm into a voxel of every level (their grids
+    // share the boundary at x = 2), so the ground from the face to that
+    // voxel's middle (x = 2.125) has only the wall's voxels beside it. The
+    // camera 3 m up looking straight down (screen right is +X), the sun low
+    // from -X: the ground behind the wall is in its shadow.
+    const DVec3 origin{-40'000.0, 120.0, 70'000.0};
+    std::vector<Instance> instances(2);
+    instances[0].mesh = renderer->builtin(BuiltinMesh::plane);
+    instances[0].position = origin;
+    instances[0].scale = {12.0f, 1.0f, 12.0f};
+    instances[0].material = 0;
+    instances[1].mesh = renderer->builtin(BuiltinMesh::cube);
+    instances[1].position = origin + DVec3{1.82, 1.0, 0.0};
+    instances[1].scale = {0.4f, 2.0f, 8.0f};
+    instances[1].material = 1;
+    std::vector<Material> materials(2);
+    materials[0].base_color = {0.8f, 0.8f, 0.8f};
+    materials[0].roughness = 0.9f;
+    materials[1].base_color = {0.1f, 0.1f, 0.1f};
+    materials[1].roughness = 0.9f;
+    FrameInput frame;
+    frame.settings.auto_exposure = false;
+    frame.settings.bloom = false;
+    frame.settings.ambient_occlusion = false; // (the bounce light alone darkens the foot)
+    frame.settings.contact_shadows = false;
+    frame.view.position = origin + DVec3{0.0, 3.0, 0.0};
+    frame.view.orientation = quat_from_axis_angle({1.0f, 0.0f, 0.0f}, -k_pi * 0.5f);
+    frame.instances = instances;
+    frame.materials = materials;
+    frame.lighting.sun_direction = normalize_or_zero(Vec3{-0.8f, 0.6f, 0.0f});
+    frame.lighting.sun_light = {3.0f, 3.0f, 3.0f};
+    frame.lighting.sky_light = {0.4f, 0.4f, 0.4f};
+    frame.lighting.ground_light = {0.4f, 0.4f, 0.4f};
+    frame.settings.antialiasing = false;
+    frame.settings.voxel_ms_per_frame = 1000.0f;
+    frame.settings.gi_bricks_per_frame = 4096;
+    const auto draw = [&](bool gi) {
+        frame.settings.gi = gi;
+        for (int i = 0; i < 12; ++i) {
+            rhi::CommandList* cmd = device->begin_frame(nullptr);
+            GIANT_CHECK(cmd != nullptr);
+            if (cmd != nullptr) {
+                renderer->render(*cmd, target, frame);
+                device->end_frame();
+            }
+        }
+        device->wait_idle();
+        return device->read_texture(target);
+    };
+    const auto flat = draw(false);
+    const auto lit = draw(true);
+    const RenderStats st = renderer->last_stats();
+    GIANT_CHECK(st.gi && st.gi_lit > 0 && st.gi_waiting == 0 && st.voxel_pending == 0);
+    GIANT_CHECK(flat.size() == k_w * k_h * 4 && lit.size() == flat.size());
+    if (flat.size() == k_w * k_h * 4 && lit.size() == flat.size()) {
+        const auto at = [](const std::vector<u8>& p, u32 x, u32 y, u32 c) {
+            return int{p[(static_cast<usize>(y) * k_w + x) * 4 + c]};
+        };
+        // About 0.054 m a pixel on the ground; the centre is x = 0.
+        const auto column = [](double x) { return static_cast<u32>(static_cast<int>(k_w / 2) + static_cast<int>(x / 0.054)); };
+        const u32 y = k_h / 2;
+        const u32 foot = column(2.08);  // (the pixel from x = 2.05 to 2.11)
+        const u32 near = column(2.45);  // two voxels out: the ground's own voxels
+        std::printf("wall's foot: flat %d, lit %d; two voxels out: flat %d, lit %d\n", at(flat, foot, y, 1),
+                    at(lit, foot, y, 1), at(flat, near, y, 1), at(lit, near, y, 1));
+        // Both in the wall's shadow, the same without the bounce light.
+        GIANT_CHECK(std::abs(at(flat, foot, y, 1) - at(flat, near, y, 1)) <= 2);
+        // The wall hides half the sky from both: with the bounce light the
+        // foot is as dark as the ground beside it, not the flat sky's grey.
+        GIANT_CHECK(at(lit, near, y, 1) < at(flat, near, y, 1) * 9 / 10);
+        GIANT_CHECK(at(lit, foot, y, 1) < at(flat, foot, y, 1) * 9 / 10);
+        GIANT_CHECK(std::abs(at(lit, foot, y, 1) - at(lit, near, y, 1)) <= at(lit, near, y, 1) / 8 + 2);
+    }
+    GIANT_CHECK(!device->device_lost());
+    GIANT_CHECK(device->validation_errors() == 0);
+    device->destroy(target);
+}
+
 GIANT_TEST("render: d3d12 bounce light on shaded ground changes smoothly, not in voxel-wide steps") {
     rhi::DeviceDesc desc;
     desc.backend = rhi::Backend::d3d12;
