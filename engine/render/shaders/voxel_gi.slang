@@ -417,24 +417,32 @@ float4 voxel_bounce(VoxelWorld w, RWByteAddressBuffer light, float3 p, float3 n)
     const Level l = load_level(levels, w.levels_offset, level);
     const float inside = inside_window(l, p, n_axis);
     const bool seam = level + 1u < count && inside < 2.0 * l.brick_size;
-    // Each level looked up once (at most four: the seam's lookup starts a
-    // level up); away from a seam, a coarser one only while the finer ones
-    // leave some untrusted.
-    const uint levels_here = min(count - level, seam ? 4u : 3u);
-    float4 g[4];
-    float have = 0.0;
-    for (uint k = 0; k < 4u; ++k) {
-        g[k] = float4(0.0, 0.0, 0.0, 0.0);
-        if (k < levels_here && (k == 0u || seam || have < 1.0)) {
-            g[k] = bounce_on_level(w, light, levels, pool, table, level + k, p, n);
-        }
-        if (k < 3u) {
-            have += (1.0 - have) * saturate(g[k].w * 4.0);
-        }
+    // Each level looked up once, and only while a blend using it (from the
+    // first level, and at a seam from a level up) still lacks trust: on
+    // open ground one lookup, two at a seam.
+    const uint here = count - level;
+    const float4 none = float4(0.0, 0.0, 0.0, 0.0);
+    const float4 g0 = bounce_on_level(w, light, levels, pool, table, level, p, n);
+    float have = saturate(g0.w * 4.0);
+    float have_up = 0.0;
+    float4 g1 = none;
+    if (here > 1u && (have < 1.0 || seam)) {
+        g1 = bounce_on_level(w, light, levels, pool, table, level + 1u, p, n);
+        have += (1.0 - have) * saturate(g1.w * 4.0);
+        have_up = saturate(g1.w * 4.0);
     }
-    float4 got = bounce_blend(g[0], g[1], g[2], min(levels_here, 3u));
+    float4 g2 = none;
+    if (here > 2u && (have < 1.0 || (seam && have_up < 1.0))) {
+        g2 = bounce_on_level(w, light, levels, pool, table, level + 2u, p, n);
+        have_up += (1.0 - have_up) * saturate(g2.w * 4.0);
+    }
+    float4 g3 = none;
+    if (here > 3u && seam && have_up < 1.0) {
+        g3 = bounce_on_level(w, light, levels, pool, table, level + 3u, p, n);
+    }
+    float4 got = bounce_blend(g0, g1, g2, min(here, 3u));
     if (seam) {
-        const float4 up = bounce_blend(g[1], g[2], g[3], levels_here - 1u);
+        const float4 up = bounce_blend(g1, g2, g3, min(here - 1u, 3u));
         const float keep = saturate((inside - l.brick_size) / l.brick_size);
         const float both = lerp(up.w, got.w, keep);
         const float3 color = both > 1e-3 ? (lerp(up.rgb * up.w, got.rgb * got.w, keep) / both) : float3(0.0, 0.0, 0.0);
