@@ -438,8 +438,12 @@ void select_clusters(const ClusterMesh& mesh, const LodView& view, std::vector<u
 
 namespace {
 
-// How large (radius, in pixels) a merged piece may be drawn: twice this.
-constexpr float k_piece_error_per_radius = 0.4f;
+// How large (radius, in pixels) a merged piece may be drawn: five times over. (0.4 and half the
+// move drew a wood's edge with 70 million triangles at 4K; at half of each it is 20 million and
+// the crowns looked the same at 40, 100 and 250 m: the owner's machine, 2026-12-08.)
+constexpr float k_piece_error_per_radius = 0.2f;
+// And how much of the way its originals' middles moved counts.
+constexpr float k_piece_error_per_move = 0.25f;
 // The share of a pair's area the merged piece takes: spread out, fewer, larger pieces overlap
 // less than the many they stand for, so the whole of both would cover more of the screen.
 constexpr float k_piece_area_kept = 0.95f;
@@ -697,7 +701,7 @@ ClusterMesh build_piece_clusters(const TriangleMesh& source, u32 piece_triangles
                     // pixel or two (the cover is kept): the error grows with the piece's size, and
                     // with how far the originals' middles moved.
                     const float moved = std::max(length(a.center - center), length(b.center - center));
-                    merged.error = std::max({a.error, b.error, k_piece_error_per_radius * merged.radius, 0.5f * moved});
+                    merged.error = std::max({a.error, b.error, k_piece_error_per_radius * merged.radius, k_piece_error_per_move * moved});
                     error = std::max(error, merged.error);
                     next.push_back(std::move(merged));
                     next_made_in.push_back(static_cast<i32>(group_index));

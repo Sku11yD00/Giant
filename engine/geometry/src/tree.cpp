@@ -171,6 +171,7 @@ struct LeafShape {
     float length = 0.2f;
     float width = 0.1f;
     bool needle = false; // two triangles (a narrow blade), else four round a raised midrib
+    bool comb = false;   // set to both sides of the twig, flat (a fir's frond), else round it
 };
 
 // One leaf from `base` along `along`, its face towards `facing` (both unit, perpendicular).
@@ -220,10 +221,15 @@ void add_leaves(Random& random, const std::vector<const Limb*>& carriers, float 
             float radius = 0.0f;
             Vec3 direction;
             limb->at(t, at, radius, direction);
-            const Vec3 side = perpendicular(direction);
+            Vec3 side = perpendicular(direction);
+            if (shape.comb) {
+                const Vec3 level = normalize_or_zero(cross(direction, k_up));
+                if (length_squared(level) > 0.5f) side = level;
+            }
             phase += 2.399963f; // the golden angle
             for (u32 j = 0; j < per_node; ++j) {
-                const float spin = phase + 2.0f * k_pi * static_cast<float>(j) / static_cast<float>(per_node);
+                const float spin = (shape.comb ? random.range(-0.9f, 0.9f) : phase) +
+                                   2.0f * k_pi * static_cast<float>(j) / static_cast<float>(per_node);
                 const Vec3 out_dir = turn(side, direction, spin);
                 // Out from the twig, forward, and up towards the light.
                 Vec3 along = normalize_or_zero(direction * random.range(0.4f, 0.9f) + out_dir + k_up * lift);
@@ -323,7 +329,7 @@ void make_conifer(Random& random, TreeMeshes& out) {
             const float rise = degrees_to_radians(-8.0f + 33.0f * u + random.range(-5.0f, 5.0f));
             const Vec3 dir = normalize_or_zero(out_dir * std::cos(rise) + k_up * std::sin(rise));
             const float len = reach * random.range(0.85f, 1.1f);
-            limbs.push_back(grow(random, at, dir, len, std::max(0.35f * r, 0.008f), 0.004f, std::max(0.2f, len / 6.0f),
+            limbs.push_back(grow(random, at, dir, len, std::clamp(0.14f * r, 0.008f, 0.035f), 0.004f, std::max(0.2f, len / 6.0f),
                                  {-0.08f * (1.0f - u), 0.1f}, 1));
         }
         h += random.range(0.35f, 0.5f);
@@ -352,7 +358,8 @@ void make_conifer(Random& random, TreeMeshes& out) {
     for (const Limb& limb : limbs) {
         if (limb.level >= 1) carriers.push_back(&limb);
     }
-    add_leaves(random, carriers, 0.05f, 4, 80000, {0.13f, 0.04f, true}, 0.1f, out);
+    // Sprays of needles as short blades to both sides of each shoot, close enough to touch: a frond.
+    add_leaves(random, carriers, 0.05f, 2, 100000, {0.09f, 0.035f, true, true}, 0.05f, out);
     out.leaf_triangles = 2;
 }
 

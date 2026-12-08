@@ -258,7 +258,7 @@ std::optional<TreeName> tree_name(std::string_view path) {
 world::Material tree_look(const TreeName& name) {
     world::Material look;
     if (!name.leaves) {
-        look.base_color = {0.16f, 0.115f, 0.08f};
+        look.base_color = {0.11f, 0.08f, 0.06f};
         look.roughness = 0.9f;
         return look;
     }
