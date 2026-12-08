@@ -2576,6 +2576,25 @@ GIANT_TEST("render: d3d12 a far wood, met from above, through its side or from i
                     top_unlit, under_lit, under_unlit);
         GIANT_CHECK(top_lit > 0 && under_lit > 0);
         GIANT_CHECK(std::abs(top_lit - top_unlit) <= 6 && std::abs(under_lit - under_unlit) <= 6);
+        if (from > 10.0) {
+            // Its side is a wall of leaves (crowns standing out of it), not the flat dark of a
+            // wood's inside: the far_woods view tints it orange (more red than green; the
+            // inside's yellow has more green than red).
+            frame.settings.debug_view = DebugView::far_woods;
+            const auto tinted = draw(4);
+            frame.settings.debug_view = DebugView::lit;
+            GIANT_CHECK(tinted.size() == size);
+            int red = 0, green = 0;
+            for (u32 y = 52; y < k_h && tinted.size() == size; ++y) {
+                for (u32 x = 24; x < k_w - 24; ++x) {
+                    const usize at = (usize{y} * k_w + x) * 4;
+                    red += tinted[at];
+                    green += tinted[at + 1];
+                }
+            }
+            std::printf("far wood's side in the far_woods view: red %d, green %d\n", red, green);
+            GIANT_CHECK(red > green);
+        }
     }
     GIANT_CHECK(!device->device_lost());
     GIANT_CHECK(device->validation_errors() == 0);

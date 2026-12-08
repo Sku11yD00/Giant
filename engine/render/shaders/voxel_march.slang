@@ -107,15 +107,16 @@ float voxel_fill(uint v) { return cut_voxel(v) ? cut_top(v) - cut_bottom(v) : 1.
 // 1 on a crown's top, 0 between crowns. Crowns `size` metres apart, one a square of that size,
 // each a little off its square's middle, of its own width and height (0.55 to 1 of the
 // tallest's), by a hash of the square (so the same at every level and from frame to frame);
-// their rows bent by slow waves.
-float crown_height(float2 xz, float size) {
-    // (Rows of crowns bent a little, by two slow waves: no straight lanes into the distance.)
-    const float2 bent = xz + 0.3 * size * float2(sin(xz.y * (1.9 / size)) + 0.5 * sin(xz.y * (0.63 / size) + 1.7),
-                                                 sin(xz.x * (1.7 / size) + 0.9) + 0.5 * sin(xz.x * (0.71 / size)));
+// their rows bent by a slow wave each way. `slope`: how the height changes a metre along x and
+// z (of the crown standing highest there; its foot's steepness capped).
+float crown_shape(float2 xz, float size, out float2 slope) {
+    // (Rows of crowns bent a little: no straight lanes into the distance.)
+    const float2 bent = xz + 0.4 * size * float2(sin(xz.y * (1.3 / size)), sin(xz.x * (1.1 / size) + 0.9));
     const float2 q = bent / size;
     const float2 cell = floor(q);
     const float2 toward = float2(q.x - cell.x < 0.5 ? -1.0 : 0.0, q.y - cell.y < 0.5 ? -1.0 : 0.0);
     float h = 0.0;
+    slope = float2(0.0, 0.0);
     for (int j = 0; j < 2; ++j) {
         for (int i = 0; i < 2; ++i) {
             const float2 c = cell + toward + float2(float(i), float(j));
@@ -125,7 +126,11 @@ float crown_height(float2 xz, float size) {
             const float r = 0.65 + 0.2 * float((k >> 16) & 255u) / 255.0; // (rows overlap at the foot: no lane between them)
             const float2 d = (q - centre) / r;
             const float tall = 0.55 + 0.45 * float(k >> 24) / 255.0; // (trees of their own heights: a wood's top is not level)
-            h = max(h, tall * sqrt(max(0.0, 1.0 - dot(d, d))));
+            const float cap = sqrt(max(0.0, 1.0 - dot(d, d)));
+            if (tall * cap > h) {
+                h = tall * cap;
+                slope = d * (-tall / (r * size * max(cap, 0.25)));
+            }
         }
     }
     return h;
@@ -136,14 +141,14 @@ static const uint k_crown_samples = 12; // along the ray through the crowns' ban
 
 // Where a ray from `p` meets a cut voxel's woods: its slab [lo, hi], the distance or -1 (missed).
 // Where the woods' top (`top`, camera-relative height) is in or just over the voxel (`carved`),
-// crowns are carved in the band `dip` deep under it (crown_height over world xz: `shift` turns
+// crowns are carved in the band `dip` deep under it (crown_shape over world xz: `shift` turns
 // camera-relative xz to world), and a ray may pass between them, wherever it comes in. So a far
 // wood's outline against the sky is a row of crowns, not a box, at every level (the band is the
 // same depth however the wood's top falls in the voxels: the voxel under a thin top slab is
 // carved too).
 // `woods`: how it was met. w -2 to -3: where it comes in, under the slab's top; -2 from inside
 // it, less through a side face: a wall of leaves, -2 - w how far out its crowns stand there (0
-// between them, 1 on one: crown_height over the wall, so a wood stepping up a slope shows crowns
+// between them, 1 on one: crown_shape over the wall, so a wood stepping up a slope shows crowns
 // on its risers, not flat panels), xyz the wall's normal there (only with `walls`: else -2); w 0 to 1: on a crown carved in
 // the band, how high on it (0 between crowns, 1 on a top), xyz the crown's normal there; w -1:
 // the slab's flat top (not carved). `shift`: camera-relative to world (y for the walls).
@@ -153,7 +158,7 @@ float enter_woods(float3 p, float3 dir, float3 inv_dir, float3 lo, float3 hi, bo
     const float3 at = p + dir * max(t_in, 0.0);
     const bool side = t_in >= 0.0 && at.y < hi.y - 1e-3 * (hi.x - lo.x);
     woods = float4(0.0, 1.0, 0.0, side ? -2.0 : -1.0);
-    if (walls && side && t_in > 0.0) {
+    if (walls && side) {
         // The face it came in by (the nearest of the four), and the crowns over it: along the
         // wall and up it, in world metres.
         const float3 mid = 0.5 * (lo + hi);
@@ -163,12 +168,10 @@ float enter_woods(float3 p, float3 dir, float3 inv_dir, float3 lo, float3 hi, bo
         const float3 along = by_x ? float3(0.0, 0.0, 1.0) : float3(1.0, 0.0, 0.0);
         const float3 world = at + shift;
         const float2 uv = float2(dot(world, along) + dot(world, face) * 0.5, world.y);
-        const float h = crown_height(uv, k_crown_size);
-        const float e = 0.125 * k_crown_size;
-        const float du = crown_height(uv + float2(e, 0.0), k_crown_size) - crown_height(uv - float2(e, 0.0), k_crown_size);
-        const float dv = crown_height(uv + float2(0.0, e), k_crown_size) - crown_height(uv - float2(0.0, e), k_crown_size);
-        const float slope = k_crown_dip / (2.0 * e);
-        woods = float4(normalize(face + float3(0.0, 0.5, 0.0) - along * (slope * du) - float3(0.0, slope * dv, 0.0)),
+        float2 slope;
+        const float h = crown_shape(uv, k_crown_size, slope);
+        woods = float4(normalize(face + float3(0.0, 0.5, 0.0) - along * (k_crown_dip * slope.x) -
+                                 float3(0.0, k_crown_dip * slope.y, 0.0)),
                        -2.0 - max(h, 1e-3));
     }
     if (t_in < 0.0 || !carved) {
@@ -195,16 +198,14 @@ float enter_woods(float3 p, float3 dir, float3 inv_dir, float3 lo, float3 hi, bo
         const float t = t_in + (t_end - t_in) * float(s) / float(samples);
         const float3 q = p + dir * t;
         const float2 xz = q.xz + shift.xz;
-        const float h = crown_height(xz, k_crown_size);
+        float2 slope;
+        const float h = crown_shape(xz, k_crown_size, slope);
         if (q.y <= top - dip * (1.0 - h)) {
             if (side && s == 0u) {
                 return t; // (woods: a side)
             }
-            // The crown's normal: its slope (dip times the height's), from a step either way.
-            const float e = 0.125 * k_crown_size;
-            const float dx = crown_height(xz + float2(e, 0.0), k_crown_size) - crown_height(xz - float2(e, 0.0), k_crown_size);
-            const float dz = crown_height(xz + float2(0.0, e), k_crown_size) - crown_height(xz - float2(0.0, e), k_crown_size);
-            woods = float4(normalize(float3(-dip * dx / (2.0 * e), 1.0, -dip * dz / (2.0 * e))), h);
+            // The crown's normal: its slope (dip times the height's).
+            woods = float4(normalize(float3(-dip * slope.x, 1.0, -dip * slope.y)), h);
             return t;
         }
     }
