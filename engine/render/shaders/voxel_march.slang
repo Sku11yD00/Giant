@@ -111,7 +111,8 @@ float voxel_fill(uint v) { return cut_voxel(v) ? cut_top(v) - cut_bottom(v) : 1.
 // z (of the crown standing highest there; its foot's steepness capped).
 float crown_shape(float2 xz, float size, out float2 slope) {
     // (Rows of crowns bent a little: no straight lanes into the distance.)
-    const float2 bent = xz + 0.4 * size * float2(sin(xz.y * (1.3 / size)), sin(xz.x * (1.1 / size) + 0.9));
+    const float2 wave = float2(xz.y * (1.3 / size), xz.x * (1.1 / size) + 0.9);
+    const float2 bent = xz + 0.4 * size * sin(wave);
     const float2 q = bent / size;
     const float2 cell = floor(q);
     const float2 toward = float2(q.x - cell.x < 0.5 ? -1.0 : 0.0, q.y - cell.y < 0.5 ? -1.0 : 0.0);
@@ -133,6 +134,9 @@ float crown_shape(float2 xz, float size, out float2 slope) {
             }
         }
     }
+    // (Along the bent rows so far: a step along x moves the bent z too, and the other way.)
+    const float2 turn = float2(0.44, 0.52) * cos(wave.yx);
+    slope = float2(slope.x + turn.x * slope.y, slope.y + turn.y * slope.x);
     return h;
 }
 static const float k_crown_size = 8.0; // metres between crowns, at every level (a far tile's column)
@@ -158,11 +162,11 @@ float enter_woods(float3 p, float3 dir, float3 inv_dir, float3 lo, float3 hi, bo
     const float3 at = p + dir * max(t_in, 0.0);
     const bool side = t_in >= 0.0 && at.y < hi.y - 1e-3 * (hi.x - lo.x);
     woods = float4(0.0, 1.0, 0.0, side ? -2.0 : -1.0);
-    if (walls && side) {
-        // The face it came in by (the nearest of the four), and the crowns over it: along the
-        // wall and up it, in world metres.
-        const float3 mid = 0.5 * (lo + hi);
-        const float3 off = (at - mid) / (hi - lo);
+    const float3 off = (at - 0.5 * (lo + hi)) / (hi - lo);
+    if (walls && side && max(abs(off.x), abs(off.z)) > 0.5 - 1e-3) {
+        // The face it came in by (on one of the four: not from inside, where the far field
+        // begins among the trees), and the crowns over it: along the wall and up it, in world
+        // metres.
         const bool by_x = abs(off.x) >= abs(off.z);
         const float3 face = by_x ? float3(off.x < 0.0 ? -1.0 : 1.0, 0.0, 0.0) : float3(0.0, 0.0, off.z < 0.0 ? -1.0 : 1.0);
         const float3 along = by_x ? float3(0.0, 0.0, 1.0) : float3(1.0, 0.0, 0.0);
