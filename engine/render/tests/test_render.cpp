@@ -2837,6 +2837,12 @@ GIANT_TEST("render: d3d12 a block mirrored in a rough floor is a soft glow, not 
         // The block shows in both, and the smooth one steps no more than the nearest's does.
         GIANT_CHECK(green_nearest > 0 && green_smooth > 0);
         GIANT_CHECK(most_smooth <= most_nearest + 2);
+        // (And it is another picture: the blend ran.)
+        usize differ = 0;
+        for (usize i = 0; i < size; ++i) {
+            differ += nearest[i] != smooth[i] ? 1 : 0;
+        }
+        GIANT_CHECK(differ > 0);
     }
     GIANT_CHECK(!device->device_lost());
     GIANT_CHECK(device->validation_errors() == 0);

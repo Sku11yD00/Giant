@@ -588,16 +588,14 @@ float4 trace_reflection(VoxelWorld w, RWByteAddressBuffer light, Frame f, float3
         top = max(top, f.sea_level);
     }
     const bool smooth = g_smooth_reflections && (w.stand_ins & k_no_water) == 0u;
-    // A rough cone (tan 0.1 and over) reaches k_rough_reach over its tan (48 m at roughness 0.5):
+    // A cone reaches k_rough_reach over its tan (400 m a mirror's, 48 m at roughness 0.5):
     // further out it is tens of metres wide and what it meets a faint, even glow the hemisphere's
-    // light stands in for; what it meets fades out over the last third. Half the steps of a ray
-    // along a road.
-    const bool capped = smooth && cone_tan >= 0.1;
-    const float reach = k_rough_reach / cone_tan;
+    // light stands in for; what it meets fades out over the last third. Half the steps of a rough
+    // road's ray along the ground.
+    const bool capped = smooth;
+    // (Never under 16 voxels of the surface's own level: a far surface's ray starts 1.5 out.)
+    const float reach = max(k_rough_reach / cone_tan, 16.0 * own);
     for (uint s = 0; s < k_reflection_steps && a < 0.95; ++s) {
-        if (capped && t > reach) {
-            break;
-        }
         const float wanted_size = max(t * cone_tan, t / 6.0);
         const float wanted = ceil(log2(max(wanted_size / voxel0, 1.0)));
         const uint level = min(max(uint(wanted), first), count - 1u);
@@ -615,6 +613,10 @@ float4 trace_reflection(VoxelWorld w, RWByteAddressBuffer light, Frame f, float3
         if (dir.y >= 0.0 && p.y + dir.y * t > top) {
             break;
         }
+        if (capped && t > reach) {
+            break;
+        }
+        const float fade = capped ? saturate((reach - t) / (reach / 3.0)) : 1.0;
         if (!voxel_at(w, levels, pool, table, p + dir * t, level, used, filled, index, voxel, centre)) {
             break; // past the coarsest window
         }
@@ -642,9 +644,13 @@ float4 trace_reflection(VoxelWorld w, RWByteAddressBuffer light, Frame f, float3
         float4 met = float4(0.0, 0.0, 0.0, 0.0);
         if (smooth && used > first &&
             voxels_around_reflection(w, light, f, levels, pool, table, p + dir * t, dir, ground, at_level, used, index, met)) {
-            const float alpha = k_cone_alpha * (capped ? saturate((reach - t) / (reach / 3.0)) : 1.0);
-            color += (1.0 - a) * alpha * met.rgb;
-            a += (1.0 - a) * alpha * met.a;
+            if (met.a > 1e-4) {
+                // As opaque for its coverage and its longer step as the nearest voxels' shorter
+                // steps make a wall a voxel thick (else thin walls let a third of the light past).
+                const float opaque = (1.0 - pow(1.0 - k_cone_alpha, met.a * k_smooth_step)) * fade;
+                color += (1.0 - a) * opaque * met.rgb / met.a;
+                a += (1.0 - a) * opaque;
+            }
             t += max(t * cone_tan, size * k_smooth_step);
             continue;
         } else {
@@ -656,7 +662,7 @@ float4 trace_reflection(VoxelWorld w, RWByteAddressBuffer light, Frame f, float3
                 if ((w.stand_ins & k_no_water) == 0u || !water_voxel(packed)) {
                     const uint lw = light.Load((index * k_brick_voxels + voxel) * 4);
                     const float3 lamp = voxel_lamp(w, index * k_brick_voxels + voxel);
-                    const float alpha = k_cone_alpha * voxel_fill(packed);
+                    const float alpha = k_cone_alpha * voxel_fill(packed) * fade;
                     color += (1.0 - a) * alpha * voxel_seen(f, packed, lw, lamp, dir);
                     a += (1.0 - a) * alpha;
                 }
