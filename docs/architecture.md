@@ -1606,8 +1606,12 @@ cut into tiles, one per world cell, kept in `Scene::terrain`:
   deeper in, unlit ones until lit: a checker of light and dark cubes),
   but by the sky as trees: on a crown, by the crown's normal, its sky
   light and colour less down its sides (`k_crown_foot`) and between
-  crowns; met through its side (where the trees drawn end, at a
-  clearing's edge, a step between columns) or from inside, as under
+  crowns; met through a side face (where the trees drawn end, at a
+  clearing's edge, a step between columns up a slope), as a wall of
+  leaves: crowns standing out of it (`crown_height` along the wall
+  and up it, in world metres), lit and coloured as the carved ones
+  (`k_wall_sky` on a crown's middle), so a wood's risers are not
+  flat panels; from inside, as under
   trees (half the sky's light); the sun as the shadow maps give it. A level whose voxel is as wide as a tile
   (64 m and up) takes each tile as one block. So a 20 m wood is a 20 m
   slab in a 64 m voxel out to the horizon, not a 64 m green cube (as a
