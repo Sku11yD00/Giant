@@ -1571,7 +1571,7 @@ cut into tiles, one per world cell, kept in `Scene::terrain`:
   a thin wood is a sparse field of whole squares and any other solid;
   voxels filled and left out one by one, up the wood too, showed from
   afar as a checker of light and dark cubes and steps; its colour taken darker,
-  `far_canopy_shade`: 0.55, 15% more or less in patches over 48 m,
+  `far_canopy_shade`: 0.60, 15% more or less in patches over 48 m,
   and a voxel that a tree's leaves standing in fill most of
   (`BrickBuilder::set_canopy`: a material with `canopy` or `flutter`)
   is a far wood's too, whole, its colour `k_leaf_voxel_shade` darker,
@@ -1592,7 +1592,8 @@ cut into tiles, one per world cell, kept in `Scene::terrain`:
   voxel only where the ray meets its slab, and cones take it as fog
   that thick (`voxel_fill`). At a wood's top the march carves its
   slabs into crowns (`enter_woods`): rounded caps hashed one to each
-  8 m world square, the same at every level and frame, in a band 4 m
+  8 m world square (each of its own width and height, their rows bent
+  by slow waves: no level top, no straight lanes), the same at every level and frame, in a band 4 m
   deep (a voxel's height at most) under the top, which lies in the
   voxel's own slab, at its top with nothing over it, or in a cut
   voxel's slab over it (so the voxel under a thin top slab is carved

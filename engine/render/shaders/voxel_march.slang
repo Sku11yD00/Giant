@@ -105,10 +105,14 @@ float voxel_fill(uint v) { return cut_voxel(v) ? cut_top(v) - cut_bottom(v) : 1.
 
 // A far wood's crowns over a cut voxel's slab: how high the canopy stands at world (x, z),
 // 1 on a crown's top, 0 between crowns. Crowns `size` metres apart, one a square of that size,
-// each a little off its square's middle and of its own width, by a hash of the square (so the
-// same at every level and from frame to frame).
+// each a little off its square's middle, of its own width and height (0.55 to 1 of the
+// tallest's), by a hash of the square (so the same at every level and from frame to frame);
+// their rows bent by slow waves.
 float crown_height(float2 xz, float size) {
-    const float2 q = xz / size;
+    // (Rows of crowns bent a little, by two slow waves: no straight lanes into the distance.)
+    const float2 bent = xz + 0.3 * size * float2(sin(xz.y * (1.9 / size)) + 0.5 * sin(xz.y * (0.63 / size) + 1.7),
+                                                 sin(xz.x * (1.7 / size) + 0.9) + 0.5 * sin(xz.x * (0.71 / size)));
+    const float2 q = bent / size;
     const float2 cell = floor(q);
     const float2 toward = float2(q.x - cell.x < 0.5 ? -1.0 : 0.0, q.y - cell.y < 0.5 ? -1.0 : 0.0);
     float h = 0.0;
@@ -120,7 +124,8 @@ float crown_height(float2 xz, float size) {
             const float2 centre = c + 0.5 + (float2(float(k & 255u), float((k >> 8) & 255u)) / 255.0 - 0.5) * 0.25; // (an eighth of a square off at most: so no crown reaches past the squares looked at)
             const float r = 0.65 + 0.2 * float((k >> 16) & 255u) / 255.0; // (rows overlap at the foot: no lane between them)
             const float2 d = (q - centre) / r;
-            h = max(h, sqrt(max(0.0, 1.0 - dot(d, d))));
+            const float tall = 0.55 + 0.45 * float(k >> 24) / 255.0; // (trees of their own heights: a wood's top is not level)
+            h = max(h, tall * sqrt(max(0.0, 1.0 - dot(d, d))));
         }
     }
     return h;
