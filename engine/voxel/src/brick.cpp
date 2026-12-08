@@ -319,7 +319,19 @@ u32 BrickBuilder::add_triangle(const Vec3& a, const Vec3& b, const Vec3& c, cons
     const bool lying = !m_water && !stand_in && !ground && coverage >= 1.0f && flat_normal.y >= 0.7f &&
                        m_voxel_size <= k_lying_max_voxel;
     // Solid and facing down, an object's: an underside (build).
-    const bool underside = !m_water && !stand_in && !ground && coverage >= 1.0f && flat_normal.y <= -0.7f;
+    // (Its own facing, not a bent one: a crown's are not faces.)
+    const bool underside = !m_water && !stand_in && !ground && coverage >= 1.0f && flat_normal.y <= -0.7f &&
+                           normal == flat_normal;
+    // What an underside may rest on: the ground, or a floor lying flat.
+    const bool rest = !m_water && !stand_in && coverage >= 1.0f && flat_normal.y >= 0.7f && (ground || lying);
+    // The triangle's plane over a voxel's middle, kept within the voxel.
+    const auto height = [&](u32 i) {
+        const float cx = (static_cast<float>(i % k_brick_edge) + 0.5f) * s;
+        const float cz = (static_cast<float>(i / (k_brick_edge * k_brick_edge)) + 0.5f) * s;
+        const float y0v = static_cast<float>((i / k_brick_edge) % k_brick_edge) * s;
+        const float y = a.y - (flat_normal.x * (cx - a.x) + flat_normal.z * (cz - a.z)) / flat_normal.y;
+        return std::isfinite(y) ? std::clamp(y, y0v, y0v + s) : y0v + s;
+    };
     for (u32 k = 0; k < hits; ++k) {
         if (lying) {
             const u32 i = hit[k];
@@ -342,7 +354,12 @@ u32 BrickBuilder::add_triangle(const Vec3& a, const Vec3& b, const Vec3& c, cons
         }
         add(hit[k], color, normal, coverage, cover, stand_in, ground && !stand_in);
         if (underside) {
-            m_sums[hit[k]].under += normal * coverage;
+            Sum& sum = m_sums[hit[k]];
+            sum.under += normal * coverage;
+            sum.under_top = std::max(sum.under_top, height(hit[k]));
+        } else if (rest) {
+            Sum& sum = m_sums[hit[k]];
+            sum.rest_top = std::max(sum.rest_top, height(hit[k]));
         }
     }
     return tested;
@@ -470,11 +487,13 @@ Brick BrickBuilder::build() const {
         // across the voxel (half its plan or more): then that alone (a road
         // over it, a floor).
         Part own = sum.own;
-        // An underside with the ground in its voxel, or a floor lying across it, rests on that (a
-        // wall's or a crate's foot): buried, never seen, so it gives the voxel no facing. (Counted,
-        // a foot's voxel faced down and out, its light the dark under it: the ground beside a wall
-        // found no voxel of its own there and took the open sky's colours, a strip a voxel wide.)
-        if (sum.ground.weight > 0.0f || own.lying >= 0.5f) {
+        // Undersides at the height of the ground in their voxel, or of a floor lying in it (a tenth
+        // of a voxel over it at most, none higher), rest on that (a wall's or a crate's foot):
+        // buried, never seen, so they give the voxel no facing. (Counted, a foot's voxel faced down
+        // and out, its light the dark under it: the ground beside a wall found no voxel of its own
+        // there and took the open sky's colours, a strip a voxel wide.) An eave, a bench or a
+        // bridge over the ground in the same voxel stays an underside.
+        if (sum.under_top <= sum.rest_top + 0.1f * m_voxel_size) {
             own.normal -= sum.under;
         }
         if (!(own.lying >= 0.5f) && sum.ground.weight > 0.0f) {

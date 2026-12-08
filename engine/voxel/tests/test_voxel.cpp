@@ -141,6 +141,9 @@ GIANT_TEST("voxel: a wall's underside on the ground gives its foot's voxels no f
     GIANT_CHECK(foot(1.1f, 2).y > 0.3f && foot(1.1f, 2).x < -0.3f);
     // Hung clear of the ground's voxels: an underside as any, facing down.
     GIANT_CHECK(foot(1.6f, 3).y < -0.3f);
+    // Hung 0.1 m over the ground in the ground's own voxels (a bench's seat, an eave in a coarse
+    // voxel): an underside still, its voxel not facing up as the ground alone would.
+    GIANT_CHECK(foot(1.2f, 3).y < 0.1f);
 }
 
 GIANT_TEST("voxel: a road lying on the ground keeps its own colour in every voxel it shares") {
