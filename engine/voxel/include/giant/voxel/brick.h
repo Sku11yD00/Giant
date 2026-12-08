@@ -23,6 +23,9 @@ inline constexpr u32 k_brick_voxels = k_brick_edge * k_brick_edge * k_brick_edge
 constexpr u32 voxel_index(u32 x, u32 y, u32 z) { return x + k_brick_edge * (y + k_brick_edge * z); }
 // The share of a voxel water must cover to show over the ground there (BrickBuilder).
 inline constexpr float k_water_share = 0.5f;
+// A far wood's voxel (BrickBuilder::add_block) is whole from this cover up; under it, filled or not
+// by squares.
+inline constexpr float k_wood_whole = 0.35f;
 
 // A voxel's colour (linear RGB in [0, 1], stored as RGB565 of its square
 // root, so darks keep their steps) and unit normal (octahedral, 8 bits per
@@ -185,6 +188,7 @@ private:
     void add(u32 index, const Vec3& color, const Vec3& normal, float coverage, float cover, bool stand_in,
              bool ground);
     bool fills(const Part& part, u32 index) const;
+    bool fills_wood(const Part& part, u32 index) const;
     std::array<Sum, k_brick_voxels> m_sums{};
     std::array<u16, k_brick_voxels> m_list{}; // the touched voxels, so reset clears only them
     float m_voxel_size = 1.0f;

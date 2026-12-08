@@ -731,6 +731,7 @@ void ambient_occlusion(Extras e, Frame f, uint2 pixel, float3 world, float3 surf
 // Voxels have a colour and a normal only; the rest is a rough dielectric.
 static const float k_far_roughness = 0.8;
 static const float k_among_trees = 0.5; // the sky's light left among trees (a far wood met through its side)
+static const float k_crown_foot = 0.75; // a far wood's colour at its crowns' foot (shaded leaves), of its top's
 // The lighting view's surfaces: plain white-grey, the light alone.
 static const float3 k_lighting_albedo = float3(0.75, 0.75, 0.75);
 static const uint k_view_lighting = 5;
@@ -1138,8 +1139,8 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
             float t;
             uint packed;
             uint hit_at;
-            bool side;
-            if (march_voxels_side(w, dir, extras.far_start, mesh_t, skip, t, packed, hit_at, side)) {
+            float4 woods;
+            if (march_voxels_woods(w, dir, extras.far_start, mesh_t, skip, t, packed, hit_at, woods)) {
                 const float3 world = dir * t;
                 const float3 vn = unpack_normal(packed);
                 const float far_pixel = t * 2.0 / max(f.p11 * f.height, 1e-6);
@@ -1147,22 +1148,30 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
                 if (sky_on) {
                     sun *= cloud_shadow(sky, world);
                 }
-                // A far wood met through its side (where the trees drawn end, at a clearing, a step
-                // between columns) or from inside: lit as under trees, not by the light word of the
-                // voxel met (light on the wood's top voxels, next to none in those deeper: a
-                // checker of cubes), the sun as the trees drawn shade it.
-                const bool among_trees = side && cut_voxel(packed);
+                // A far wood (a cut voxel) is lit by the sky as trees are, never by the light word of
+                // the voxel met: those differ voxel to voxel (lit on the wood's top, next to none
+                // deeper in, unlit ones not yet lit), a checker of cubes. On a crown carved in its
+                // top: its normal, and the sky's light and its colour less down its sides and
+                // between crowns; met through its side or from inside (where the trees drawn end,
+                // at a clearing, a step between columns): as under trees.
+                const bool wood = cut_voxel(packed);
+                const bool on_crown = wood && woods.w >= 0.0;
+                const float wood_sky = !wood ? 1.0 : woods.w < -1.5 ? k_among_trees
+                                     : on_crown ? lerp(k_among_trees, 1.0, woods.w) : 1.0;
                 // The voxel's own light word.
                 float4 bounce = float4(0.0, 0.0, 0.0, 0.0);
-                if (extras.gi_on != 0 && !among_trees) {
+                if (extras.gi_on != 0 && !wood) {
                     const uint lw = write_buffer(extras.gi_light).Load(hit_at * 4);
                     // (With the lamps' light on it: no lamp lights the far field itself.)
                     bounce = light_lit(lw) ? float4(unpack_light(lw) + voxel_lamp(w, hit_at), 1.0) : bounce;
                 }
                 float3 albedo = lighting_view ? k_lighting_albedo : unpack_color(packed);
+                if (on_crown && !lighting_view) {
+                    albedo *= lerp(k_crown_foot, 1.0, woods.w);
+                }
                 float far_rough = k_far_roughness;
                 float far_metal = 0.0;
-                float3 far_n = vn;
+                float3 far_n = on_crown ? woods.xyz : vn;
                 if (sky_on && !lighting_view) {
                     weather_surface(sky, world, 0.0, albedo, far_rough, far_metal, far_n);
                 }
@@ -1170,7 +1179,7 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
                 float3 spec_light;
                 float3 far_diffuse;
                 float3 color = shade(extras, f, world, far_n, albedo, far_rough, far_metal, float3(0.0, 0.0, 0.0), 0.0,
-                                     sun, bounce, float4(0.0, 0.0, 0.0, 0.0), 0.0, among_trees ? k_among_trees : 1.0,
+                                     sun, bounce, float4(0.0, 0.0, 0.0, 0.0), 0.0, wood_sky,
                                      float3(0.0, 0.0, 0.0),
                                      float3(0.0, 0.0, 0.0), one_lobe(), spec_weight, spec_light, far_diffuse);
                 float far_through = 1.0;

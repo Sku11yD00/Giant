@@ -637,14 +637,27 @@ GIANT_TEST("voxel: a block of small things fills voxels by its cover, as stand-i
     GIANT_CHECK(brick.occupied(inside) && brick.stands_in(inside) && !brick.occupied(voxel_index(1, 0, 1)) &&
                 !brick.occupied(voxel_index(1, 4, 1)) && !brick.occupied(voxel_index(1, 2, 2)) && !brick.occupied(voxel_index(4, 2, 1)));
     GIANT_CHECK(unpack_normal(brick.voxels[inside]).y > 0.99f && std::fabs(unpack_color(brick.voxels[inside]).y - 0.5f) < 0.05f);
-    // Half covered: about half of them, the same ones each time; none: nothing; outside or empty: nothing.
+    // Half covered: whole (a far wood's gaps are too small to see from afar; picked out at random they
+    // showed as a checker of cubes). Thinly covered: about that share of the columns, each whole up
+    // its height (filled or not by squares), the same ones each time; none: nothing; outside or
+    // empty: nothing.
     b.reset(2.0f, 7);
     b.add_block({0.0f, 0.0f, 0.0f}, {16.0f, 16.0f, 16.0f}, green, 0.5f);
+    GIANT_CHECK(b.build().count() == 512);
+    b.reset(2.0f, 7);
+    b.add_block({0.0f, 0.0f, 0.0f}, {16.0f, 16.0f, 16.0f}, green, 0.2f);
     brick = b.build();
-    GIANT_CHECK(brick.count() > 512 * 3 / 10 && brick.count() < 512 * 7 / 10);
+    GIANT_CHECK(brick.count() > 512 / 20 && brick.count() < 512 * 4 / 10 && brick.count() % 8 == 0);
+    for (u32 z = 0; z < 8; ++z) {
+        for (u32 x = 0; x < 8; ++x) {
+            for (u32 y = 1; y < 8; ++y) {
+                GIANT_CHECK(brick.occupied(voxel_index(x, y, z)) == brick.occupied(voxel_index(x, 0, z)));
+            }
+        }
+    }
     BrickBuilder again;
     again.reset(2.0f, 7);
-    again.add_block({0.0f, 0.0f, 0.0f}, {16.0f, 16.0f, 16.0f}, green, 0.5f);
+    again.add_block({0.0f, 0.0f, 0.0f}, {16.0f, 16.0f, 16.0f}, green, 0.2f);
     GIANT_CHECK(again.build().occupancy == brick.occupancy);
     b.reset(2.0f, 7);
     GIANT_CHECK(b.add_block({0.0f, 0.0f, 0.0f}, {16.0f, 16.0f, 16.0f}, green, 0.0f) == 0 &&

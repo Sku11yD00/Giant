@@ -1565,9 +1565,12 @@ cut into tiles, one per world cell, kept in `Scene::terrain`:
   frame; a coarse brick) looks at the groups, not at each tile, and a group's
   changes wait as one region. Its voxel world builds the bricks under
   a tile again on its workers, each column a block of stand-in voxels
-  (`voxel::BrickBuilder::add_block`: a voxel is filled when the cover
-  of the columns in it reaches its dithered threshold, so a thin wood
-  is a sparse field and a thick one solid; its colour taken darker,
+  (`voxel::BrickBuilder::add_block`: a voxel is whole from a cover of
+  `k_wood_whole` (0.35) up, and under it filled when the cover reaches
+  the dithered threshold of its column, the same all the way up it, so
+  a thin wood is a sparse field of whole squares and any other solid;
+  voxels filled and left out one by one, up the wood too, showed from
+  afar as a checker of light and dark cubes and steps; its colour taken darker,
   `far_canopy_shade`: 0.55, 15% more or less in patches over 48 m, for
   the crowns' sides, shade and gaps a flat top loses, so a far wood is
   not a light sheet beside the trees drawn nearer). A voxel only columns fill
@@ -1593,12 +1596,14 @@ cut into tiles, one per world cell, kept in `Scene::terrain`:
   of tree tops, not a flat-topped green box. Under the band the wood
   is solid (no holes inside it); its normal stays up; the weather
   cover map marches it flat (`march_voxels_carved`), as it needs the
-  slab's top. A far wood met through its side (where the trees drawn
-  end, at a clearing's edge, a step between columns) or from inside
-  (`march_voxels_side`) is lit as under trees: half the sky's light and
-  the sun as the shadow maps give it, not the light word of the voxel
-  met (lit on the wood's top, next to none deeper in, which showed as a
-  checker of light and dark cubes). A level whose voxel is as wide as a tile
+  slab's top. The far field (`march_voxels_woods`) never lights a far wood by
+  the light word of the voxel met (lit on the wood's top, next to none
+  deeper in, unlit ones until lit: a checker of light and dark cubes),
+  but by the sky as trees: on a crown, by the crown's normal, its sky
+  light and colour less down its sides (`k_crown_foot`) and between
+  crowns; met through its side (where the trees drawn end, at a
+  clearing's edge, a step between columns) or from inside, as under
+  trees (half the sky's light); the sun as the shadow maps give it. A level whose voxel is as wide as a tile
   (64 m and up) takes each tile as one block. So a 20 m wood is a 20 m
   slab in a 64 m voxel out to the horizon, not a 64 m green cube (as a
   voxel drawn whole stood once), nor gone past the voxels as tall as

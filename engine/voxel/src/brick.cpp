@@ -440,6 +440,15 @@ bool BrickBuilder::fills(const Part& part, u32 index) const {
     return part.weight > 0.0f && (part.solid || part.cover >= threshold(index));
 }
 
+bool BrickBuilder::fills_wood(const Part& part, u32 index) const {
+    // A far wood (blocks alone): whole wherever its cover is over k_wood_whole, and a thin one a
+    // sparse field by squares (the threshold of the voxel's column, the same up it), never a field of
+    // single voxels filled and left out at random, in height too: seen from afar that was a checker of
+    // light and dark cubes and steps (the tops of voxels deeper in, unlit, between the ones filled).
+    const u32 column = index & ~(7u << 3); // (voxel_index: x + 8 * (y + 8 * z); y taken out)
+    return part.weight > 0.0f && (part.solid || part.cover >= k_wood_whole || part.cover >= threshold(column));
+}
+
 Brick BrickBuilder::build() const {
     Brick brick;
     for (u32 k = 0; k < m_touched; ++k) {
@@ -462,7 +471,7 @@ Brick BrickBuilder::build() const {
         // ground stays hit), and lost to water (a lake under a tile's mean height is no wood).
         const bool blocks = sum.block > 0.0f && !sum.shapes;
         const bool water = sum.water.weight > 0.0f && sum.water.cover >= k_water_share;
-        if (fills(sum.stand, i) && !(blocks && water)) {
+        if ((blocks ? fills_wood(sum.stand, i) : fills(sum.stand, i)) && !(blocks && water)) {
             const Vec3 color = sum.stand.color / sum.stand.weight;
             const float bottom = blocks && !fills(own, i) ? std::min(sum.block_bottom, 1.0f) : 0.0f;
             const float top = blocks ? std::min(std::min(sum.block_bottom, 1.0f) + sum.block_thick / sum.block, 1.0f) : 1.0f;
