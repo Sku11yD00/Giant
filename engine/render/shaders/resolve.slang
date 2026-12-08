@@ -733,6 +733,7 @@ static const float k_far_roughness = 0.8;
 static const float k_among_trees = 0.5; // the sky's light left among trees (a far wood met through its side)
 static const float k_wall_sky = 0.8; // the sky's light on a crown standing out of a far wood's side
 static const float k_crown_relief = 0.6; // of a far wood's crowns' slopes kept where a pixel reaches over several crowns along the ground
+static const float k_wood_sheen = 0.5; // of the sky and sun mirrored off a far wood's voxels, kept
 static const float k_crown_mean = 0.5; // a far wood's crowns' height on the whole (of the tallest's top)
 static const float k_crown_foot = 0.75; // a far wood's colour at its crowns' foot (shaded leaves), of its top's
 // The lighting view's surfaces: plain white-grey, the light alone.
@@ -1202,11 +1203,12 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
                                      sun, bounce, float4(0.0, 0.0, 0.0, 0.0), 0.0, wood_sky,
                                      float3(0.0, 0.0, 0.0),
                                      float3(0.0, 0.0, 0.0), one_lobe(), spec_weight, spec_light, far_diffuse);
-                // TEST (diag_wood_sheen, reflect_on bits 8-9): a far wood's sheen. A voxel's flat
-                // face mirrors the sky at a skimming view as a pond would; a wood's leaves do not.
-                const uint wood_sheen = (extras.reflect_on >> 8u) & 3u;
-                if (wood && wood_sheen != 0u) {
-                    color = lerp(color, far_diffuse, wood_sheen == 1u ? 0.5 : 1.0);
+                // A voxel's flat face mirrors the sky and the sun at a skimming view as a pond
+                // would; a wood's leaves, each its own way up and in each other's shade, far less
+                // (k_wood_sheen of it: with all of it a dark wood's far tiles were grey and pale
+                // beside its trees drawn, with none dark and flat).
+                if (wood) {
+                    color = lerp(far_diffuse, color, k_wood_sheen);
                 }
                 float far_through = 1.0;
                 if (sky_on) {

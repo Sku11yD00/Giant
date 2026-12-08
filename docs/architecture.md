@@ -1103,7 +1103,9 @@ some 140,000 triangles, a conifer about 16 m and some 110,000 to
   a far tile, the colour is `render::leaves_from_afar` of the leaves'
   own: darker and deeper, by what the trees drawn measured beside
   their tiles. In a kit's far colour the pieces that are not leaves
-  count a tenth (a wood of such trees is not half bark).
+  count a tenth (a wood of such trees is not half bark). A crown's
+  voxel with such leaves in it is their colour alone, whatever wood's
+  triangles are in it too.
 - **Looking and timing.** `tools/trees_probe.py` plants a grove of
   five such trees as kits at a spacing given, looks from four places
   (under, at the edge, over, far) and prints the frame's times and the
@@ -1624,7 +1626,10 @@ cut into tiles, one per world cell, kept in `Scene::terrain`:
   a thin wood is a sparse field of whole squares and any other solid;
   voxels filled and left out one by one, up the wood too, showed from
   afar as a checker of light and dark cubes and steps; its colour taken darker,
-  `far_canopy_shade`: 0.68, 15% more or less in patches over 48 m,
+  `far_canopy_shade`: 0.83, 15% more or less in patches over 48 m
+  (a far wood keeps half the sky and sun its voxels' flat faces would
+  mirror, `k_wood_sheen`: with all of it a dark wood's tiles were grey
+  and pale beside its trees drawn, with none dark and flat),
   and a voxel that a tree's leaves standing in fill most of
   (`BrickBuilder::set_canopy`: a material with `canopy` or `flutter`)
   is a far wood's too, whole, its colour `k_leaf_voxel_shade` darker,

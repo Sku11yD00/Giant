@@ -5430,7 +5430,7 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
         }
     }
     extras.reflect_on = (voxel_reflections ? 1u : 0u) | (screen_reflections ? 2u : 0u) | (glossy_reflections ? 4u : 0u) |
-                        (settings.smooth_reflections ? 8u : 0u) | (std::min(settings.diag_wood_sheen, 2u) << 8u);
+                        (settings.smooth_reflections ? 8u : 0u);
     extras.sky_params = sky ? sky_params.descriptor : data.frame.descriptor;
     extras.sky_params_offset = sky ? sky_params.offset : 0u;
     extras.sky_on = sky ? 1u : 0u;

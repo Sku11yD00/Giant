@@ -212,6 +212,7 @@ void BrickBuilder::reset(float voxel_size, u32 seed) {
     m_seed = seed;
     m_touched = 0;
     m_canopy = false;
+    m_leaves = false;
 }
 
 float BrickBuilder::threshold(u32 index) const {
@@ -239,6 +240,10 @@ void BrickBuilder::add(u32 index, const Vec3& color, const Vec3& normal, float c
     part.weight += coverage;
     if (stand_in && m_canopy && !m_water) {
         sum.canopy += coverage;
+        if (m_leaves) {
+            sum.leaves += coverage;
+            sum.leaf_color += color * coverage;
+        }
     }
     if (m_water) {
         part.cover += cover; // its share of the voxel's plan, whole triangles too
@@ -395,6 +400,10 @@ u32 BrickBuilder::add_point(const Vec3& at, u32 triangles, float area, const Vec
     part.weight += coverage * n;
     if (stand_in && m_canopy) {
         sum.canopy += coverage * n;
+        if (m_leaves) {
+            sum.leaves += coverage * n;
+            sum.leaf_color += color * (coverage * n);
+        }
     }
     if (coverage >= 1.0f) {
         part.solid = true;
@@ -527,7 +536,11 @@ Brick BrickBuilder::build() const {
             } else if (crowns) {
                 // (Darker, as a far tile's: the leaves' shade and the gaps between them, lost in one
                 // voxel, are not in its colour; the far woods beside it match.)
-                brick.set(i, pack_cut_voxel(color * k_leaf_voxel_shade, 0.0f, 1.0f), true);
+                // (Leaves made as triangles in it: theirs alone. The wood that carries them is
+                // many triangles and next to nothing seen from afar; summed in, some crowns stood
+                // in bark's colour among the green.)
+                const Vec3 crown = sum.leaves > 0.0f ? sum.leaf_color / sum.leaves : color;
+                brick.set(i, pack_cut_voxel(crown * k_leaf_voxel_shade, 0.0f, 1.0f), true);
             } else {
                 // (Opposite faces in one voxel, a thin wall, cancel: +Y.) A stand-in's voxel is its
                 // own alone, the ground in it left out: where its underside is buried, what it
