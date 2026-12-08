@@ -362,7 +362,30 @@ float4 bounce_on_level(VoxelWorld w, RWByteAddressBuffer light, ByteAddressBuffe
         const float3 t3 = lerp(1.0 - within, within, float3(o));
         const float near = t3.x * t3.y * t3.z;
         const float facing = dot(n, vn);
-        const float wt = near * saturate(facing * 1.25 - 0.25);
+        float wt = near * saturate(facing * 1.25 - 0.25);
+        if (wt > 0.0) {
+            // A voxel facing the point's way with a wall's voxel on top of
+            // it (the next one along the normal's main axis, facing across
+            // it) holds the wall's foot: one light for the ground on both
+            // sides of the wall, a closed room's and the street's. Not
+            // trusted: the voxels a step out from the wall are the point's.
+            const float3 an = abs(n);
+            const int3 up = an.y >= an.x && an.y >= an.z ? int3(0, n.y > 0.0 ? 1 : -1, 0)
+                            : an.x >= an.z ? int3(n.x > 0.0 ? 1 : -1, 0, 0) : int3(0, 0, n.z > 0.0 ? 1 : -1);
+            const int3 u = v + up;
+            if (all(u >= int3(0, 0, 0)) && all(u < int3(edge, edge, edge))) {
+                const int3 ub = u >> 3;
+                const uint over = all(ub == b) ? index : table.Load((level * slots + slot_of(l.brick + ub, n_axis)) * 4);
+                if (over < k_unbuilt) {
+                    const int3 ul = u & 7;
+                    const uint uat = uint(ul.x + 8 * (ul.y + 8 * ul.z));
+                    if (((pool.Load(over * k_brick_bytes + (uat >> 5) * 4) >> (uat & 31u)) & 1u) != 0u) {
+                        const float3 un = unpack_normal(pool.Load(over * k_brick_bytes + 64 + uat * 4));
+                        wt *= saturate(abs(dot(n, un)) * 4.0 - 1.0); // (0 under a wall, 1 under a slab)
+                    }
+                }
+            }
+        }
         sum += wt * unpack_light(lw);
         weight += wt;
         const float3 centre = l.origin + (float3(v) + 0.5) * size;
@@ -392,10 +415,10 @@ float inside_window(Level l, float3 p, int n) {
 // on each level. `sum`: the light times its trust, `have`: the trust so far.
 static const float k_bounce_lent = 8.0;
 
-void bounce_add(float4 got, float beside, inout float3 sum, inout float have) {
+void bounce_add(float4 got, float beside, float share, inout float3 sum, inout float have) {
     if (got.w >= 1e-4) {
         const float lent = 1.0 + k_bounce_lent * beside / (got.w + beside);
-        const float trust = (1.0 - have) * saturate(got.w * 4.0 * lent);
+        const float trust = (1.0 - have) * saturate(got.w * 4.0 * lent) * share;
         sum += trust * (got.rgb / got.w);
         have += trust;
     }
@@ -455,6 +478,7 @@ float4 voxel_bounce(VoxelWorld w, RWByteAddressBuffer light, float3 p, float3 n,
         bool second = seam && k >= 1u && have_up < 1.0;
         float3 q = p;
         uint on = level + k;
+        float share = 1.0;
         if (k == most || (!first && !second)) {
             // The last one, out from the wall (on the level the blend
             // leans to at a seam).
@@ -465,6 +489,7 @@ float4 voxel_bounce(VoxelWorld w, RWByteAddressBuffer light, float3 p, float3 n,
             if (!walls || far < 1e-4 || (!first && !second)) {
                 break;
             }
+            share = saturate(sqrt(far) * 4.0); // (fading in with the wall's weight: no edge where it starts)
             on = level + (keep < 0.5 ? 1u : 0u);
             const float size = load_level(levels, w.levels_offset, on).brick_size / 8.0;
             q = p + across * (size / sqrt(far));
@@ -477,10 +502,10 @@ float4 voxel_bounce(VoxelWorld w, RWByteAddressBuffer light, float3 p, float3 n,
         }
         const float lend = walls ? beside.w : 0.0;
         if (first) {
-            bounce_add(here, lend, sum, have);
+            bounce_add(here, lend, share, sum, have);
         }
         if (second) {
-            bounce_add(here, lend, sum_up, have_up);
+            bounce_add(here, lend, share, sum_up, have_up);
         }
     }
     if (seam) {
