@@ -367,13 +367,33 @@ float inside_window(Level l, float3 p, int n) {
     return min(min(min(lo.x, lo.y), lo.z), min(min(hi.x, hi.y), hi.z));
 }
 
-static const float k_bounce_enough = 0.05; // the least weight trusted on its own
+// The bounce light from levels' lookups (bounce_on_level, finest first,
+// `n` of them, at most three): each level fills what the finer ones left
+// untrusted (a weight of a quarter or more is trusted whole), so where a
+// level's voxels beside a point mostly face another way (the ground at the
+// foot of a crate, whose voxels there are the crate's) the coarser level's
+// light fades in, with no step where the lookup would have switched level.
+// rgb: the light, a: how much to trust it (0: nothing lit around here).
+float4 bounce_blend(float4 g0, float4 g1, float4 g2, uint n) {
+    float3 sum = float3(0.0, 0.0, 0.0);
+    float have = 0.0;
+    for (uint k = 0; k < n && have < 1.0; ++k) {
+        const float4 got = k == 0u ? g0 : (k == 1u ? g1 : g2);
+        if (got.w < 1e-4) {
+            continue;
+        }
+        const float trust = saturate(got.w * 4.0);
+        sum += (1.0 - have) * trust * (got.rgb / got.w);
+        have += (1.0 - have) * trust;
+    }
+    return have > 1e-3 ? float4(sum / have, have) : float4(0.0, 0.0, 0.0, 0.0);
+}
 
 // The bounce and sky light reaching a surface point, from the finest level
-// that holds it (two voxels in), or the next ones up where that has
-// nothing lit; blended with the next level up over the last brick before
-// the window's edge, so moving windows show no seams. rgb: the light, a:
-// how much to trust it (0: nothing lit around here, use the sky colours).
+// that holds it (two voxels in) and the next ones up (bounce_blend);
+// blended with the same lookup a level up over the last brick before the
+// window's edge, so moving windows show no seams. rgb: the light, a: how
+// much to trust it (0: nothing lit around here, use the sky colours).
 float4 voxel_bounce(VoxelWorld w, RWByteAddressBuffer light, float3 p, float3 n) {
     ByteAddressBuffer levels = read_buffer(w.levels);
     ByteAddressBuffer pool = read_buffer(w.pool);
@@ -394,27 +414,41 @@ float4 voxel_bounce(VoxelWorld w, RWByteAddressBuffer light, float3 p, float3 n)
     if (level == count) {
         return float4(0.0, 0.0, 0.0, 0.0);
     }
-    float4 got = bounce_on_level(w, light, levels, pool, table, level, p, n);
-    for (uint up = 0; up < 2 && got.w < k_bounce_enough && level + 1u < count; ++up) {
-        ++level;
-        got = bounce_on_level(w, light, levels, pool, table, level, p, n);
-    }
-    if (got.w < k_bounce_enough) {
-        return float4(0.0, 0.0, 0.0, 0.0);
-    }
-    float3 color = got.rgb / got.w;
-    float trust = saturate(got.w * 4.0);
     const Level l = load_level(levels, w.levels_offset, level);
     const float inside = inside_window(l, p, n_axis);
-    if (level + 1u < count && inside < 2.0 * l.brick_size) {
-        const float4 up = bounce_on_level(w, light, levels, pool, table, level + 1u, p, n);
-        if (up.w >= k_bounce_enough) {
-            const float keep = saturate((inside - l.brick_size) / l.brick_size);
-            color = lerp(up.rgb / up.w, color, keep);
-            trust = lerp(saturate(up.w * 4.0), trust, keep);
-        }
+    const bool seam = level + 1u < count && inside < 2.0 * l.brick_size;
+    // Each level looked up once, and only while a blend using it (from the
+    // first level, and at a seam from a level up) still lacks trust: on
+    // open ground one lookup, two at a seam.
+    const uint here = count - level;
+    const float4 none = float4(0.0, 0.0, 0.0, 0.0);
+    const float4 g0 = bounce_on_level(w, light, levels, pool, table, level, p, n);
+    float have = saturate(g0.w * 4.0);
+    float have_up = 0.0;
+    float4 g1 = none;
+    if (here > 1u && (have < 1.0 || seam)) {
+        g1 = bounce_on_level(w, light, levels, pool, table, level + 1u, p, n);
+        have += (1.0 - have) * saturate(g1.w * 4.0);
+        have_up = saturate(g1.w * 4.0);
     }
-    return float4(color, trust);
+    float4 g2 = none;
+    if (here > 2u && (have < 1.0 || (seam && have_up < 1.0))) {
+        g2 = bounce_on_level(w, light, levels, pool, table, level + 2u, p, n);
+        have_up += (1.0 - have_up) * saturate(g2.w * 4.0);
+    }
+    float4 g3 = none;
+    if (here > 3u && seam && have_up < 1.0) {
+        g3 = bounce_on_level(w, light, levels, pool, table, level + 3u, p, n);
+    }
+    float4 got = bounce_blend(g0, g1, g2, min(here, 3u));
+    if (seam) {
+        const float4 up = bounce_blend(g1, g2, g3, min(here - 1u, 3u));
+        const float keep = saturate((inside - l.brick_size) / l.brick_size);
+        const float both = lerp(up.w, got.w, keep);
+        const float3 color = both > 1e-3 ? (lerp(up.rgb * up.w, got.rgb * got.w, keep) / both) : float3(0.0, 0.0, 0.0);
+        got = float4(color, both);
+    }
+    return got;
 }
 
 // --- Reflections ----------------------------------------------------------
