@@ -136,15 +136,36 @@ static const uint k_crown_samples = 12; // along the ray through the crowns' ban
 // wood's outline against the sky is a row of crowns, not a box, at every level (the band is the
 // same depth however the wood's top falls in the voxels: the voxel under a thin top slab is
 // carved too).
-// `woods`: how it was met. w -2: where it comes in, under the slab's top (through a side, or from
-// inside it); w 0 to 1: on a crown carved in the band, how high on it (0 between crowns, 1 on a
-// top), xyz the crown's normal there; w -1: the slab's flat top (not carved).
+// `woods`: how it was met. w -2 to -3: where it comes in, under the slab's top; -2 from inside
+// it, less through a side face: a wall of leaves, -2 - w how far out its crowns stand there (0
+// between them, 1 on one: crown_height over the wall, so a wood stepping up a slope shows crowns
+// on its risers, not flat panels), xyz the wall's normal there; w 0 to 1: on a crown carved in
+// the band, how high on it (0 between crowns, 1 on a top), xyz the crown's normal there; w -1:
+// the slab's flat top (not carved). `shift`: camera-relative to world (y for the walls).
 float enter_woods(float3 p, float3 dir, float3 inv_dir, float3 lo, float3 hi, bool carved, float top, float dip,
-                  float2 shift, out float4 woods) {
+                  float3 shift, out float4 woods) {
     const float t_in = enter_distance(p, inv_dir, lo, hi);
     const float3 at = p + dir * max(t_in, 0.0);
     const bool side = t_in >= 0.0 && at.y < hi.y - 1e-3 * (hi.x - lo.x);
     woods = float4(0.0, 1.0, 0.0, side ? -2.0 : -1.0);
+    if (side && t_in > 0.0) {
+        // The face it came in by (the nearest of the four), and the crowns over it: along the
+        // wall and up it, in world metres.
+        const float3 mid = 0.5 * (lo + hi);
+        const float3 off = (at - mid) / (hi - lo);
+        const bool by_x = abs(off.x) >= abs(off.z);
+        const float3 face = by_x ? float3(off.x < 0.0 ? -1.0 : 1.0, 0.0, 0.0) : float3(0.0, 0.0, off.z < 0.0 ? -1.0 : 1.0);
+        const float3 along = by_x ? float3(0.0, 0.0, 1.0) : float3(1.0, 0.0, 0.0);
+        const float3 world = at + shift;
+        const float2 uv = float2(dot(world, along) + dot(world, face) * 0.5, world.y);
+        const float h = crown_height(uv, k_crown_size);
+        const float e = 0.125 * k_crown_size;
+        const float du = crown_height(uv + float2(e, 0.0), k_crown_size) - crown_height(uv - float2(e, 0.0), k_crown_size);
+        const float dv = crown_height(uv + float2(0.0, e), k_crown_size) - crown_height(uv - float2(0.0, e), k_crown_size);
+        const float slope = k_crown_dip / (2.0 * e);
+        woods = float4(normalize(face + float3(0.0, 0.5, 0.0) - along * (slope * du) - float3(0.0, slope * dv, 0.0)),
+                       -2.0 - max(h, 1e-3));
+    }
     if (t_in < 0.0 || !carved) {
         return t_in;
     }
@@ -168,7 +189,7 @@ float enter_woods(float3 p, float3 dir, float3 inv_dir, float3 lo, float3 hi, bo
     for (uint s = 0; s <= samples; ++s) {
         const float t = t_in + (t_end - t_in) * float(s) / float(samples);
         const float3 q = p + dir * t;
-        const float2 xz = q.xz + shift;
+        const float2 xz = q.xz + shift.xz;
         const float h = crown_height(xz, k_crown_size);
         if (q.y <= top - dip * (1.0 - h)) {
             if (side && s == 0u) {
@@ -412,7 +433,7 @@ bool march_voxels_carved(VoxelWorld w, float3 origin, float3 dir, uint first_lev
                         lowest = top - dip;
                     }
                 }
-                const float2 shift = float2(sample_brick.xz) * sample_size - sample_min.xz; // camera-relative to world
+                const float3 shift = float3(sample_brick) * sample_size - sample_min; // camera-relative to world
                 into = enter_woods(p, dir, inv_dir, cell_min + float3(0.0, cut_bottom(found) * voxel, 0.0),
                                    cell_min + float3(voxel, cut_top(found) * voxel, voxel), carved, top,
                                    top - max(top - dip, lowest), shift, woods);
