@@ -5,14 +5,17 @@
 // cheap one-dimensional model that carries a change in a river's flow down
 // it with the delay and flattening a real flood wave has.
 //
-//   HydroGrid grid = hydro_grid(terrain, {0, 0}, {7, 7});  // 8 x 8 cells
-//   Drainage d = drain(grid);                               // filled surface, where each sample
-//   flows std::vector<double> q = route_flow(grid, d, sources);   // m^3/s down each sample
-//   RiverNetwork river = river_network(grid, d, q, 2.0);    // reaches carrying 2 m^3/s or more
-//   river.step(1.0 / 60.0);                                 // each frame: flow changes travel down
+//   // 8 x 8 cells; then the filled surface and where each sample flows:
+//   HydroGrid grid = hydro_grid(terrain, {0, 0}, {7, 7});
+//   Drainage d = drain(grid);
+//   // m^3/s down each sample; the reaches carrying 2 m^3/s or more:
+//   std::vector<double> q = route_flow(grid, d, sources);
+//   RiverNetwork river = river_network(grid, d, q, 2.0);
+//   // each frame: flow changes travel down
+//   river.step(1.0 / 60.0);
 //
 // Everything here is plain CPU work on a copy of the heights, meant for a
-// worker (a 512 x 512 grid drains in about 70 ms on one core) and the
+// worker (a 512 x 512 grid drains in 50 to 70 ms on one core) and the
 // same every time for the same heights (ties are broken by sample order).
 #pragma once
 
@@ -28,8 +31,10 @@ namespace giant::world {
 
 // A rectangle of heights to work on: width x height samples `spacing`
 // metres apart, sample (i, j) at (origin_x + i * spacing, origin_z + j *
-// spacing), its height at heights[j * width + i]. NaN: no ground there.
-// Water reaching the grid's edge or a sample with no ground leaves it.
+// spacing), its height at heights[j * width + i]. NaN: no ground there
+// (any other height must be finite). Water reaching the grid's edge or a
+// sample with no ground, with no lower ground beside it, leaves the grid.
+// At most 2^31 - 1 samples.
 struct HydroGrid {
     u32 width = 0;
     u32 height = 0;
@@ -53,15 +58,19 @@ HydroGrid hydro_grid(const Terrain& terrain, CellCoord from, CellCoord to);
 inline constexpr i32 k_drains_off = -1; // leaves the grid (its edge or no ground)
 struct Drainage {
     // The surface with every pit filled to the height it spills at
-    // (Priority-Flood, Barnes et al. 2014), each filled flat tilted up a
-    // hair away from its outlet so water crosses it: what water would
-    // stand on if every basin were full. NaN where there is no ground.
+    // (Priority-Flood, Barnes et al. 2014): what water would stand on if
+    // every basin were full, exactly at each spill's height (a full basin
+    // is flat). NaN where there is no ground.
     std::vector<float> filled;
-    // The neighbour (of eight) each sample's water flows to on `filled`,
-    // steepest first, or k_drains_off. Following it always ends off the grid.
+    // The neighbour (of eight) each sample's water flows to, or
+    // k_drains_off: the steepest strictly lower one on `filled`; where
+    // there is none (across a full basin or a flat) the one the flood
+    // reached it from, which leads the shortest way out over the flat; at
+    // the grid's edge or beside no ground with no lower neighbour, off the
+    // grid. Following it always ends off the grid.
     std::vector<i32> flows_to;
-    // Samples ordered from the highest on `filled` to the lowest: each comes
-    // before the one it flows to (what route_flow walks).
+    // Samples ordered so each comes before the one it flows to (from the
+    // highest on `filled` to the lowest): what route_flow walks.
     std::vector<u32> order;
 };
 Drainage drain(const HydroGrid& grid);
@@ -100,8 +109,9 @@ struct Pool {
     usize seed = 0;
     float level = 0.0f;
 };
-// Adds each pool's depth (level minus ground, where it is under) into
-// `depth` (grid.size(), 0 for dry); where pools overlap the deeper counts.
+// Sets `depth` to the pools' depth at each sample (level minus ground,
+// where it is under; 0 for dry; grid.size() of them); where pools overlap
+// the deeper counts.
 void pool_depths(const HydroGrid& grid, std::span<const Pool> pools, std::vector<float>& depth);
 
 // Water put in at a sample (a spring, a river coming in at the grid's
@@ -111,7 +121,8 @@ struct WaterSource {
     double flow = 0.0;
 };
 // The flow down each sample (cubic metres a second): its sources' and all
-// that flows into it, as basins full (every pit spills on).
+// that flows into it, as basins full (every pit spills on). A source with
+// no ground or no flow (or a bad sample) adds nothing.
 std::vector<double> route_flow(const HydroGrid& grid, const Drainage& drainage,
                                std::span<const WaterSource> sources);
 
@@ -151,12 +162,14 @@ class RiverNetwork {
     const std::vector<Reach>& reaches() const { return m_reaches; }
     usize size() const { return m_reaches.size(); }
     // The flow leaving reach `r` now (m^3/s).
-    double flow(usize r) const { return m_flow[r]; }
+    double flow(usize r) const;
     // Its depth now (manning_depth of its flow, width and slope).
     double depth(usize r) const;
-    // The flow coming into reach `r` from outside the network (its own
-    // source and the land it drains): base_flow less what the reaches
-    // above bring when settled. Held at a value it stays there until let go.
+    // Holds all that comes into reach `r` (its own source and what the
+    // reaches above it bring) at `flow` until let go: a crater at its head
+    // taking all of it (0), then spilling some. Released, it takes its own
+    // inflow (base_flow less what the reaches above bring when settled)
+    // and theirs again.
     void hold_inflow(usize r, double flow);
     void release_inflow(usize r);
     // Moves the flows on by `seconds` (upstream reaches first).
@@ -164,13 +177,14 @@ class RiverNetwork {
 
   private:
     std::vector<Reach> m_reaches;
-    std::vector<u32> m_order;    // upstream reaches before the ones they run into
-    std::vector<double> m_local; // each reach's own inflow when settled
-    std::vector<double> m_held;  // its inflow held (NaN: not held)
+    std::vector<u32> m_order;         // upstream reaches before the ones they run into
+    std::vector<double> m_own_inflow; // each reach's own inflow when settled
+    std::vector<double> m_held;       // all its inflow held (NaN: not held)
     std::vector<double> m_flow;
+    std::vector<double> m_inflow; // step's scratch: what comes into each (no allocation a frame)
 };
 
-// The reaches of the samples carrying at least `min_flow` (route_flow's
+// The reaches of the samples carrying at least `min_flow` (> 0; route_flow's
 // `flow`): a reach starts where a river begins or two meet and ends where
 // it meets another or leaves the grid. Widths from river_width.
 RiverNetwork river_network(const HydroGrid& grid, const Drainage& drainage,

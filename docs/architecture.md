@@ -4839,11 +4839,14 @@ water goes from the heights alone (`engine/world/include/giant/world/hydrology.h
   into a `HydroGrid` (NaN where a tile is missing: no ground, water leaves
   there, as at the grid's edge).
 - **Drainage.** `drain(grid)` fills every pit to the height it spills at
-  (Priority-Flood with an epsilon, Barnes et al. 2014: each filled flat
-  tilted a hair towards its outlet) and gives each sample the neighbour (of
+  (Priority-Flood, Barnes et al. 2014) and gives each sample the neighbour (of
   eight) its water flows to, steepest first, and an order from highest to
   lowest. Every sample's water leaves the grid. Ties go by sample number,
-  so the same heights always drain the same way. About 70 ms for 512 x 512
+  so the same heights always drain the same way. A full basin is exactly
+  flat at its spill height; across it (and any flat) water follows the
+  flood back the shortest way out. A river coming in at the grid's edge
+  runs inland (an edge sample leaves only with no lower ground beside
+  it). About 50 to 70 ms for 512 x 512
   on one core: worker work, never the frame.
 - **Basins.** `basin_curve(grid, seed)` floods out from a seed lowest
   first and records how much water stands at each level up to where it
@@ -4861,8 +4864,8 @@ water goes from the heights alone (`engine/world/include/giant/world/hydrology.h
   w = 3 Q^0.5). `RiverNetwork::step` carries a change down them: each reach
   a linear reservoir whose delay is its length over the flood wave's speed
   (5/3 of the water's, Manning's depth for the flow), stable at any step;
-  `hold_inflow` holds what comes into a reach (a crater above taking all of
-  it) and `release_inflow` lets it go (the crater spills). A dry reach
+  `hold_inflow` holds all that comes into a reach, its own and what the
+  reaches above bring (a crater at its head taking all of it) and `release_inflow` lets it go (the crater spills). A dry reach
   still takes water in (its speed from the incoming flow), so a refill
   front runs down at its own speed.
 

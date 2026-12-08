@@ -71,12 +71,11 @@ GIANT_TEST("hydrology: every sample's water leaves the grid; pits fill to their 
         GIANT_CHECK(steps_to_leave(d, s) >= 0);
         GIANT_CHECK(d.filled[s] >= g.heights[s]);
         if (d.flows_to[s] != k_drains_off) {
-            GIANT_CHECK(d.filled[static_cast<usize>(d.flows_to[s])] < d.filled[s]);
+            GIANT_CHECK(d.filled[static_cast<usize>(d.flows_to[s])] <= d.filled[s]);
         }
     }
-    // The pit is filled to the notch, a hair over it, and drains out over it.
-    GIANT_CHECK_NEAR(d.filled[g.index(4, 4)], 5.0f, 1e-3f);
-    GIANT_CHECK(d.filled[g.index(4, 4)] > 5.0f);
+    // The pit is filled to the notch exactly, and drains out over it.
+    GIANT_CHECK(d.filled[g.index(4, 4)] == 5.0f);
     usize s = g.index(4, 4);
     bool over_notch = false;
     while (d.flows_to[s] != k_drains_off) {
@@ -264,4 +263,148 @@ GIANT_TEST("hydrology: a grid copies the terrain's tiles; a missing tile has no 
     GIANT_CHECK(std::isnan(g.heights[g.index(9, 2)]));
     GIANT_CHECK(g.sample_at(128.0 + 5 * 8.0 + 3.0, 192.0 + 6 * 8.0 - 3.0) == g.index(5, 6));
     GIANT_CHECK(!g.sample_at(100.0, 192.0));
+}
+
+GIANT_TEST(
+    "hydrology: a high flat drains every sample with no rise; a full lake stands at its spill") {
+    // Review: an epsilon tilt in floats rose 25 cm over a flat at 9000 m.
+    const HydroGrid g = flat(64, 64, 9000.0f);
+    const Drainage d = drain(g);
+    for (usize s = 0; s < g.size(); ++s) {
+        GIANT_CHECK(d.filled[s] == 9000.0f);
+        GIANT_CHECK(steps_to_leave(d, s) >= 0);
+    }
+    HydroGrid lake = flat(64, 64, 8990.0f);
+    for (u32 i = 0; i < 64; ++i) {
+        for (const u32 j : {0u, 63u}) {
+            lake.heights[lake.index(i, j)] = 9000.0f;
+            lake.heights[lake.index(j, i)] = 9000.0f;
+        }
+    }
+    lake.heights[lake.index(0, 30)] = 8999.0f; // the outlet
+    const Drainage ld = drain(lake);
+    GIANT_CHECK(ld.filled[lake.index(32, 32)] == 8999.0f);
+    GIANT_CHECK(steps_to_leave(ld, lake.index(40, 40)) >= 0);
+    GIANT_CHECK(basin_curve(lake, lake.index(32, 32))->spill_level() == 8999.0f);
+}
+
+GIANT_TEST("hydrology: a river coming in at the grid's edge runs down into it") {
+    // Review: an edge sample always drained off, so a source there was lost.
+    const HydroGrid g = valley(24, 15);
+    const Drainage d = drain(g);
+    GIANT_CHECK(d.flows_to[g.index(23, 7)] != k_drains_off); // the high edge runs inland
+    GIANT_CHECK(d.flows_to[g.index(0, 7)] == k_drains_off);  // the low edge leaves
+    const WaterSource in[] = {{g.index(23, 7), 5.0}};
+    const std::vector<double> q = route_flow(g, d, in);
+    GIANT_CHECK_NEAR(q[g.index(0, 7)], 5.0, 1e-9);
+    const RiverNetwork river = river_network(g, d, q, 1.0);
+    GIANT_CHECK(river.size() == 1 && river.reaches()[0].samples.size() == 24);
+}
+
+GIANT_TEST("hydrology: a source with no ground, no flow or a bad sample adds nothing") {
+    HydroGrid g = valley(24, 15);
+    g.heights[g.index(10, 3)] = std::numeric_limits<float>::quiet_NaN();
+    const Drainage d = drain(g);
+    const WaterSource sources[] = {{g.index(10, 3), 5.0},
+                                   {g.index(12, 3), -5.0},
+                                   {g.size(), 5.0},
+                                   {g.index(12, 4), std::numeric_limits<double>::infinity()}};
+    for (const double q : route_flow(g, d, sources)) {
+        GIANT_CHECK(q == 0.0);
+    }
+}
+
+GIANT_TEST("hydrology: a basin with steps in its floor fills by each step's area") {
+    HydroGrid g = walled_pit();
+    for (u32 j = 2; j < 7; ++j) {
+        for (u32 i = 2; i < 7; ++i) {
+            g.heights[g.index(i, j)] = i < 4 ? 0.0f : (i == 4 ? 1.0f : 2.0f); // 10, 5 and 10 m^2
+        }
+    }
+    const auto curve = basin_curve(g, g.index(2, 4));
+    GIANT_CHECK(curve && curve->levels.size() == 4); // 0, 1, 2, then the notch at 5
+    GIANT_CHECK_NEAR(volume_at_level(*curve, 1.0f), 10.0, 1e-9);
+    GIANT_CHECK_NEAR(volume_at_level(*curve, 2.0f), 10.0 + 15.0, 1e-9);
+    GIANT_CHECK_NEAR(volume_at_level(*curve, 1.5f), 10.0 + 7.5, 1e-9);
+    GIANT_CHECK_NEAR(curve->capacity(), 25.0 + 25.0 * 3.0, 1e-9);
+    for (const double v : {3.0, 10.0, 17.5, 40.0, 99.0}) {
+        GIANT_CHECK_NEAR(volume_at_level(*curve, level_for_volume(*curve, v)), v, 1e-4);
+    }
+}
+
+GIANT_TEST("hydrology: overlapping pools keep the deeper; a reused buffer is set afresh") {
+    const HydroGrid g = walled_pit();
+    std::vector<float> depth(g.size(), 7.0f); // left over from before
+    const Pool pools[] = {{g.index(4, 4), 2.0f}, {g.index(3, 3), 3.0f}, {g.index(5, 5), 1.0f}};
+    pool_depths(g, pools, depth);
+    GIANT_CHECK(depth[g.index(4, 4)] == 3.0f);
+    GIANT_CHECK(depth[g.index(0, 0)] == 0.0f);
+    const Pool one[] = {{g.index(4, 4), 1.0f}};
+    pool_depths(g, one, depth);
+    GIANT_CHECK(depth[g.index(4, 4)] == 1.0f);
+}
+
+GIANT_TEST("hydrology: a flood wave takes about a reach's length over its speed to pass") {
+    Reach reach;
+    reach.length = 1000.0;
+    reach.drop = 1.0;
+    reach.base_flow = 20.0;
+    reach.width = river_width(20.0);
+    RiverNetwork river({reach});
+    const double d = manning_depth(20.0, reach.width, reach.slope());
+    const double travel = reach.length / ((5.0 / 3.0) * 20.0 / (reach.width * d));
+    river.hold_inflow(0, 40.0); // a surge: the step's speed is the incoming water's
+    const double d40 = manning_depth(40.0, reach.width, reach.slope());
+    const double travel40 = reach.length / ((5.0 / 3.0) * 40.0 / (reach.width * d40));
+    river.step(travel40);
+    // A linear reservoir passes 1 - 1/e of a change in its delay.
+    GIANT_CHECK_NEAR(river.flow(0), 20.0 + 20.0 * (1.0 - std::exp(-1.0)), 0.5);
+    GIANT_CHECK(travel40 < travel); // more water, faster wave
+    river.step(0.0);
+    river.step(-5.0); // nothing
+    GIANT_CHECK_NEAR(river.flow(0), 20.0 + 20.0 * (1.0 - std::exp(-1.0)), 0.5);
+}
+
+GIANT_TEST("hydrology: holding a reach below a fork takes what both bring") {
+    // Review: a hold replaced only the reach's own inflow, not what came from above.
+    const HydroGrid g = valley(24, 15);
+    const Drainage d = drain(g);
+    const WaterSource sources[] = {{g.index(22, 3), 5.0}, {g.index(22, 11), 4.0}};
+    const std::vector<double> q = route_flow(g, d, sources);
+    RiverNetwork river = river_network(g, d, q, 1.0);
+    usize main = 0;
+    for (usize r = 0; r < river.size(); ++r) {
+        if (river.reaches()[r].next == k_drains_off) {
+            main = r;
+        }
+    }
+    river.hold_inflow(main, 0.0);
+    for (int k = 0; k < 2000; ++k) {
+        river.step(10.0);
+    }
+    GIANT_CHECK(river.flow(main) < 0.05);
+    for (usize r = 0; r < river.size(); ++r) {
+        if (r != main) {
+            GIANT_CHECK_NEAR(river.flow(r), river.reaches()[r].base_flow,
+                             1e-6); // above it, untouched
+        }
+    }
+    river.release_inflow(main);
+    for (int k = 0; k < 2000; ++k) {
+        river.step(10.0);
+    }
+    GIANT_CHECK_NEAR(river.flow(main), 9.0, 0.01);
+}
+
+GIANT_TEST("hydrology: a grid over cells below zero sits where they are") {
+    Terrain t;
+    GIANT_CHECK(t.set_samples(8));
+    Terrain::Heights a(64, 3.0f);
+    t.set({-2, -1}, a);
+    const HydroGrid g = hydro_grid(t, {-2, -1}, {-2, -1});
+    GIANT_CHECK_NEAR(g.origin_x, -128.0, 1e-12);
+    GIANT_CHECK_NEAR(g.origin_z, -64.0, 1e-12);
+    GIANT_CHECK(g.sample_at(-128.0 + 7.0 * 8.0 + 3.9, -64.0) == g.index(7, 0));
+    GIANT_CHECK(!g.sample_at(-128.0 + 7.0 * 8.0 + 4.1, -64.0)); // past the last sample's half
+    GIANT_CHECK(!g.sample_at(std::numeric_limits<double>::quiet_NaN(), -64.0));
 }

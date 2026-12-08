@@ -74,6 +74,9 @@ HydroGrid hydro_grid(const Terrain& terrain, CellCoord from, CellCoord to) {
     const u32 n = terrain.samples();
     const u32 tiles_x = static_cast<u32>(static_cast<i64>(to.x) - from.x + 1);
     const u32 tiles_z = static_cast<u32>(static_cast<i64>(to.z) - from.z + 1);
+    GIANT_ASSERT(static_cast<u64>(tiles_x) * n * tiles_z * n <=
+                     static_cast<u64>(std::numeric_limits<i32>::max()),
+                 "hydro_grid: at most 2^31 - 1 samples");
     grid.width = tiles_x * n;
     grid.height = tiles_z * n;
     grid.spacing = terrain.spacing();
@@ -99,21 +102,31 @@ HydroGrid hydro_grid(const Terrain& terrain, CellCoord from, CellCoord to) {
 
 Drainage drain(const HydroGrid& grid) {
     GIANT_ASSERT(grid.heights.size() == grid.size(), "a grid's heights are width x height");
+    GIANT_ASSERT(grid.size() <= static_cast<usize>(std::numeric_limits<i32>::max()),
+                 "at most 2^31 - 1 samples");
+    for (const float h : grid.heights) {
+        GIANT_ASSERT(std::isnan(h) || std::isfinite(h), "a grid's heights are finite or NaN");
+    }
     Drainage d;
     d.filled = grid.heights;
     d.flows_to.assign(grid.size(), k_drains_off);
     d.order.reserve(grid.size());
+    std::vector<i32> reached_from(grid.size(), k_drains_off);
     std::vector<u8> closed(grid.size(), 0);
-    LowestFirst open;
+    std::vector<u8> is_outlet(grid.size(), 0);
+    std::vector<Entry> heap;
+    heap.reserve(grid.size() / 4 + 16);
+    LowestFirst open(std::greater<Entry>{}, std::move(heap));
     for (usize s = 0; s < grid.size(); ++s) {
         if (ground(grid, s) && outlet(grid, s)) {
+            is_outlet[s] = 1;
             closed[s] = 1;
             open.push({d.filled[s], static_cast<u32>(s)});
         }
     }
-    // Priority-Flood+epsilon: each sample is reached from a lower one and
-    // raised a hair over it where it is not higher, so every sample but the
-    // outlets has a strictly lower neighbour and the pops come lowest first.
+    // Priority-Flood: each sample is reached from one popped before it and
+    // raised to it where lower (a pit filled to its spill), so the pops come
+    // lowest first and each sample's flood parent comes before it.
     while (!open.empty()) {
         const u32 c = open.top().second;
         open.pop();
@@ -124,18 +137,16 @@ Drainage drain(const HydroGrid& grid) {
                 continue;
             }
             closed[*n] = 1;
-            if (d.filled[*n] <= d.filled[c]) {
-                d.filled[*n] = std::nextafter(d.filled[c], std::numeric_limits<float>::infinity());
-            }
+            reached_from[*n] = static_cast<i32>(c);
+            d.filled[*n] = std::max(d.filled[*n], d.filled[c]);
             open.push({d.filled[*n], static_cast<u32>(*n)});
         }
     }
     std::reverse(d.order.begin(), d.order.end());
-    // Each sample (but an outlet) flows to its steepest lower neighbour.
+    // The steepest strictly lower neighbour (popped earlier), else the
+    // flood parent (popped earlier), else (an outlet) off the grid: each
+    // sample flows to one before it in the pops, so it ends at an outlet.
     for (const u32 s : d.order) {
-        if (outlet(grid, s)) {
-            continue;
-        }
         double steepest = 0.0;
         for (u32 k = 0; k < 8; ++k) {
             const auto n = neighbour(grid, s, k);
@@ -149,8 +160,11 @@ Drainage drain(const HydroGrid& grid) {
                 d.flows_to[s] = static_cast<i32>(*n);
             }
         }
-        GIANT_ASSERT(d.flows_to[s] != k_drains_off,
-                     "Priority-Flood leaves every inland sample a lower neighbour");
+        if (d.flows_to[s] == k_drains_off && !is_outlet[s]) {
+            d.flows_to[s] = reached_from[s];
+        }
+        GIANT_ASSERT(d.flows_to[s] != k_drains_off || is_outlet[s],
+                     "every inland sample has a way out");
     }
     return d;
 }
@@ -238,15 +252,16 @@ double volume_at_level(const BasinCurve& curve, float level) {
 
 void pool_depths(const HydroGrid& grid, std::span<const Pool> pools, std::vector<float>& depth) {
     GIANT_ASSERT(grid.heights.size() == grid.size(), "a grid's heights are width x height");
-    depth.resize(grid.size(), 0.0f);
+    depth.assign(grid.size(), 0.0f);
     std::vector<u8> seen(grid.size(), 0);
     std::vector<usize> stack;
+    std::vector<usize> flooded; // the samples this pool marked, unmarked after it
     for (const Pool& pool : pools) {
         if (pool.seed >= grid.size() || !(grid.heights[pool.seed] < pool.level)) {
             continue; // no ground, dry or not a number
         }
-        std::fill(seen.begin(), seen.end(), u8{0});
         stack.assign(1, pool.seed);
+        flooded.assign(1, pool.seed);
         seen[pool.seed] = 1;
         while (!stack.empty()) {
             const usize c = stack.back();
@@ -257,8 +272,12 @@ void pool_depths(const HydroGrid& grid, std::span<const Pool> pools, std::vector
                 if (n && !seen[*n] && grid.heights[*n] < pool.level) {
                     seen[*n] = 1;
                     stack.push_back(*n);
+                    flooded.push_back(*n);
                 }
             }
+        }
+        for (const usize f : flooded) {
+            seen[f] = 0;
         }
     }
 }
@@ -268,7 +287,8 @@ std::vector<double> route_flow(const HydroGrid& grid, const Drainage& drainage,
     GIANT_ASSERT(drainage.flows_to.size() == grid.size(), "drainage is of this grid");
     std::vector<double> flow(grid.size(), 0.0);
     for (const WaterSource& source : sources) {
-        if (source.sample < grid.size() && ground(grid, source.sample) && source.flow > 0.0) {
+        if (source.sample < grid.size() && ground(grid, source.sample) && source.flow > 0.0 &&
+            std::isfinite(source.flow)) {
             flow[source.sample] += source.flow;
         }
     }
@@ -294,13 +314,14 @@ double river_width(double flow) {
 
 RiverNetwork::RiverNetwork(std::vector<Reach> reaches) : m_reaches(std::move(reaches)) {
     const usize n = m_reaches.size();
-    m_local.assign(n, 0.0);
+    m_own_inflow.assign(n, 0.0);
     m_held.assign(n, std::numeric_limits<double>::quiet_NaN());
     m_flow.assign(n, 0.0);
+    m_inflow.assign(n, 0.0);
     std::vector<u32> above(n, 0); // reaches running into each
     for (usize r = 0; r < n; ++r) {
         m_flow[r] = std::max(m_reaches[r].base_flow, 0.0);
-        m_local[r] = m_flow[r];
+        m_own_inflow[r] = m_flow[r];
         const i32 next = m_reaches[r].next;
         GIANT_ASSERT(next == k_drains_off || (next >= 0 && static_cast<usize>(next) < n),
                      "a reach runs into one of the network's");
@@ -310,10 +331,10 @@ RiverNetwork::RiverNetwork(std::vector<Reach> reaches) : m_reaches(std::move(rea
     }
     for (usize r = 0; r < n; ++r) {
         if (m_reaches[r].next != k_drains_off) {
-            m_local[static_cast<usize>(m_reaches[r].next)] -= m_flow[r];
+            m_own_inflow[static_cast<usize>(m_reaches[r].next)] -= m_flow[r];
         }
     }
-    for (double& local : m_local) {
+    for (double& local : m_own_inflow) {
         local = std::max(local, 0.0);
     }
     // Upstream first (Kahn's order over "runs into").
@@ -332,16 +353,24 @@ RiverNetwork::RiverNetwork(std::vector<Reach> reaches) : m_reaches(std::move(rea
     GIANT_ASSERT(m_order.size() == n, "a river never runs in a loop");
 }
 
+double RiverNetwork::flow(usize r) const {
+    GIANT_ASSERT(r < m_flow.size(), "a reach of this network");
+    return m_flow[r];
+}
+
 double RiverNetwork::depth(usize r) const {
+    GIANT_ASSERT(r < m_reaches.size(), "a reach of this network");
     const Reach& reach = m_reaches[r];
     return manning_depth(m_flow[r], reach.width, reach.slope());
 }
 
 void RiverNetwork::hold_inflow(usize r, double flow) {
-    m_held[r] = std::max(flow, 0.0);
+    GIANT_ASSERT(r < m_held.size(), "a reach of this network");
+    m_held[r] = flow > 0.0 ? flow : 0.0; // not a number: none
 }
 
 void RiverNetwork::release_inflow(usize r) {
+    GIANT_ASSERT(r < m_held.size(), "a reach of this network");
     m_held[r] = std::numeric_limits<double>::quiet_NaN();
 }
 
@@ -349,25 +378,25 @@ void RiverNetwork::step(double seconds) {
     if (!(seconds > 0.0)) {
         return;
     }
-    std::vector<double> in(m_reaches.size(), 0.0);
-    for (usize r = 0; r < m_reaches.size(); ++r) {
-        in[r] = std::isnan(m_held[r]) ? m_local[r] : m_held[r];
-    }
+    std::copy(m_own_inflow.begin(), m_own_inflow.end(), m_inflow.begin());
     for (const u32 r : m_order) {
+        // All that comes in: its own and the reaches' above (added as they
+        // stepped), unless held.
+        const double in = std::isnan(m_held[r]) ? m_inflow[r] : m_held[r];
         const Reach& reach = m_reaches[r];
         // The wave moves at 5/3 of the water's speed: that of the larger of
         // what comes in and what flows now, so water reaching a dry bed
         // runs on at its own speed. Never under a hundredth of the settled
         // flow or a litre a second (a dry reach still takes water in).
-        const double q = std::max({in[r], m_flow[r], 0.01 * reach.base_flow, 1e-3});
+        const double q = std::max({in, m_flow[r], 0.01 * reach.base_flow, 1e-3});
         const double d = manning_depth(q, reach.width, reach.slope());
         const double speed = d > 0.0 ? q / (reach.width * d) : 0.0;
         const double celerity = (5.0 / 3.0) * speed;
         const double travel = celerity > 0.0 ? reach.length / celerity : 0.0;
         const double take = travel > 0.0 ? 1.0 - std::exp(-seconds / travel) : 1.0;
-        m_flow[r] += (in[r] - m_flow[r]) * take;
+        m_flow[r] += (in - m_flow[r]) * take;
         if (reach.next != k_drains_off) {
-            in[static_cast<usize>(reach.next)] += m_flow[r];
+            m_inflow[static_cast<usize>(reach.next)] += m_flow[r];
         }
     }
 }
@@ -376,9 +405,10 @@ RiverNetwork river_network(const HydroGrid& grid, const Drainage& drainage,
                            std::span<const double> flow, double min_flow) {
     GIANT_ASSERT(flow.size() == grid.size() && drainage.flows_to.size() == grid.size(),
                  "flow and drainage are of this grid");
+    GIANT_ASSERT(min_flow > 0.0, "a river carries some flow");
     const auto river = [&](usize s) { return ground(grid, s) && flow[s] >= min_flow; };
-    std::vector<u8> donors(grid.size(),
-                           0); // river samples flowing in (capped: 2 means "two or more")
+    // River samples flowing into each (capped: 2 means "two or more").
+    std::vector<u8> donors(grid.size(), 0);
     for (const u32 s : drainage.order) {
         if (river(s) && drainage.flows_to[s] != k_drains_off) {
             u8& n = donors[static_cast<usize>(drainage.flows_to[s])];
