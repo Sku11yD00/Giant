@@ -1414,6 +1414,7 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
     }
     float4 bounce = float4(0.0, 0.0, 0.0, 0.0);
     if (extras.gi_on != 0) {
+        g_bounce_show = (extras.reflect_on >> 8) & 7u;
         bounce = voxel_bounce(w, write_buffer(extras.gi_light), world, surface_n);
     }
     // Reflections: the voxel cone along the mirror direction, and the

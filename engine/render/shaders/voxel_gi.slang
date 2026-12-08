@@ -309,6 +309,14 @@ float3 gather_cones(VoxelWorld w, RWByteAddressBuffer light, Frame f, float3 ori
 
 // --- Shading's lookup -----------------------------------------------------
 
+// TEST (diag_bounce_show): what the bounce lookup found, shown as light.
+static uint g_bounce_show = 0u;
+static float4 g_show_a = float4(0.0, 0.0, 0.0, 0.0); // finest level: filled, lit, unbuilt or outside, facing (corners / 8)
+static float3 g_show_n = float3(0.0, 0.0, 0.0);      // finest level: the other-facing voxels' normals, by weight
+static float g_show_under = 0.0;                     // finest level: facing weight taken off under a wall
+static bool g_show_first = false;
+static float3 g_show_w = float3(0.0, 0.0, 0.0);      // finest level's facing weight, beside weight; the lookup out from the wall's
+
 // The light around a surface point (camera-relative, normal `n`) on one
 // level: the lit voxels of the 2 x 2 x 2 around it, weighted by distance
 // and by how much they face the same way
@@ -346,6 +354,9 @@ float4 bounce_on_level(VoxelWorld w, RWByteAddressBuffer light, ByteAddressBuffe
         const int3 b = v >> 3;
         const uint index = table.Load((level * slots + slot_of(l.brick + b, n_axis)) * 4);
         if (index >= k_unbuilt) {
+            if (g_show_first && index == k_unbuilt) {
+                g_show_a.z += 0.125;
+            }
             continue; // nothing there, or not built yet
         }
         const int3 local = v & 7;
@@ -355,14 +366,25 @@ float4 bounce_on_level(VoxelWorld w, RWByteAddressBuffer light, ByteAddressBuffe
             continue;
         }
         const uint lw = light.Load((index * k_brick_voxels + at) * 4);
+        if (g_show_first) {
+            g_show_a.x += 0.125;
+        }
         if (!light_lit(lw)) {
             continue;
+        }
+        if (g_show_first) {
+            g_show_a.y += 0.125;
         }
         const float3 vn = unpack_normal(pool.Load(index * k_brick_bytes + 64 + at * 4));
         const float3 t3 = lerp(1.0 - within, within, float3(o));
         const float near = t3.x * t3.y * t3.z;
         const float facing = dot(n, vn);
         float wt = near * saturate(facing * 1.25 - 0.25);
+        const float wt_before = wt;
+        if (g_show_first) {
+            g_show_a.w += wt > 0.0 ? 0.125 : 0.0;
+            g_show_n += (near - wt) * vn;
+        }
         if (wt > 0.0) {
             // A voxel facing the point's way with a wall's voxel on top of
             // it (the next one along the normal's main axis, facing across
@@ -385,6 +407,9 @@ float4 bounce_on_level(VoxelWorld w, RWByteAddressBuffer light, ByteAddressBuffe
                     }
                 }
             }
+        }
+        if (g_show_first) {
+            g_show_under += wt_before - wt;
         }
         sum += wt * unpack_light(lw);
         weight += wt;
@@ -496,7 +521,14 @@ float4 voxel_bounce(VoxelWorld w, RWByteAddressBuffer light, float3 p, float3 n,
             k = most;
         }
         float4 beside;
+        g_show_first = k == 0u;
         const float4 here = bounce_on_level(w, light, levels, pool, table, on, q, n, beside);
+        g_show_first = false;
+        if (k == 0u) {
+            g_show_w = float3(here.w, beside.w, 0.0);
+        } else if (k == most) {
+            g_show_w.z = here.w;
+        }
         if (k == 0u) {
             out_from = beside.xyz;
         }
@@ -512,6 +544,21 @@ float4 voxel_bounce(VoxelWorld w, RWByteAddressBuffer light, float3 p, float3 n,
         // (Trust-weighted light, so a level with nothing lit gives no colour.)
         sum = lerp(sum_up, sum, keep);
         have = lerp(have_up, have, keep);
+    }
+    if (g_bounce_show == 1u) {
+        return float4(have, have, have, 1.0);
+    }
+    if (g_bounce_show == 2u) {
+        return float4(g_show_w, 1.0); // red: facing weight, green: beside weight, blue: the lookup out from the wall's weight
+    }
+    if (g_bounce_show == 3u) {
+        return float4(g_show_a.xyz, 1.0); // red: filled corners, green: lit, blue: not built yet
+    }
+    if (g_bounce_show == 4u) {
+        return float4(g_show_n * 0.5 + 0.5, 1.0); // the other-facing voxels' normals
+    }
+    if (g_bounce_show == 5u) {
+        return float4(g_show_a.w, g_show_under, float(level) / 8.0, 1.0); // red: facing corners, green: taken off under a wall, blue: level
     }
     return have > 1e-3 ? float4(sum / have, have) : float4(0.0, 0.0, 0.0, 0.0);
 }
