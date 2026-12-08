@@ -314,13 +314,15 @@ float3 gather_cones(VoxelWorld w, RWByteAddressBuffer light, Frame f, float3 ori
 // and by how much they face the same way
 // (a wall's other side, or the floor under a wall, does not count). rgb:
 // the weighted sum, a: the weights' (0: nothing lit there).
-// `beside`: the weight of the lit voxels facing another way that the point
-// stands in front of (a wall's at its foot; not a wall's other side, nor a
-// thin roof's top from under it): where they crowd out the voxels facing the
-// point's way, those are trusted further (bounce_add).
+// `beside`: the lit voxels facing another way that the point stands in front
+// of (a wall's at its foot; not a wall's other side, nor a thin roof's top
+// from under it), xyz: their normals times their weights, w: the weights'.
+// Where they crowd out the voxels facing the point's way, those are trusted
+// further, and the lookup is made again a voxel out from them (bounce_add,
+// voxel_bounce).
 float4 bounce_on_level(VoxelWorld w, RWByteAddressBuffer light, ByteAddressBuffer levels, ByteAddressBuffer pool,
-                       ByteAddressBuffer table, uint level, float3 p, float3 n, out float beside) {
-    beside = 0.0;
+                       ByteAddressBuffer table, uint level, float3 p, float3 n, out float4 beside) {
+    beside = float4(0.0, 0.0, 0.0, 0.0);
     const Level l = load_level(levels, w.levels_offset, level);
     const int n_axis = int(w.bricks_per_axis);
     const uint slots = uint(n_axis * n_axis * n_axis);
@@ -363,7 +365,8 @@ float4 bounce_on_level(VoxelWorld w, RWByteAddressBuffer light, ByteAddressBuffe
         sum += wt * unpack_light(lw);
         weight += wt;
         const float3 centre = l.origin + (float3(v) + 0.5) * size;
-        beside += (near - wt) * saturate(dot(vn, p - centre) / size * 2.0) * saturate(1.0 + 2.0 * facing);
+        const float bt = (near - wt) * saturate(dot(vn, p - centre) / size * 2.0) * saturate(1.0 + 2.0 * facing);
+        beside += float4(bt * vn, bt);
     }
     return float4(sum, weight);
 }
@@ -432,31 +435,55 @@ float4 voxel_bounce(VoxelWorld w, RWByteAddressBuffer light, float3 p, float3 n,
     // seam from a level up. Each level is looked up once (one place in the
     // code: the shader stays small), and only while a blend using it still
     // lacks trust: on open ground one lookup, two at a seam.
+    //
+    // Then, for a surface's point still short of trust with a wall beside
+    // it, one lookup more, a voxel out from the wall: between a wall's face
+    // and the middle of the voxel holding it no level reaches a voxel of
+    // the ground's (the levels' grids share their boundaries), which left a
+    // strip of the open sky's colours along the foot of every wall.
+    const float keep = seam ? saturate((inside - l.brick_size) / l.brick_size) : 1.0;
     float3 sum = float3(0.0, 0.0, 0.0);
     float have = 0.0;
     float3 sum_up = float3(0.0, 0.0, 0.0);
     float have_up = 0.0;
+    float3 out_from = float3(0.0, 0.0, 0.0);
     const uint most = min(count - level, seam ? 4u : 3u);
     [loop]
-    for (uint k = 0; k < most; ++k) {
-        const bool first = k < 3u && have < 1.0;
-        const bool second = seam && k >= 1u && have_up < 1.0;
-        if (!first && !second) {
-            break;
+    for (uint k = 0; k <= most; ++k) {
+        bool first = k < 3u && have < 1.0;
+        bool second = seam && k >= 1u && have_up < 1.0;
+        float3 q = p;
+        uint on = level + k;
+        if (k == most || (!first && !second)) {
+            // The last one, out from the wall (on the level the blend
+            // leans to at a seam).
+            const float3 across = out_from - n * dot(out_from, n);
+            const float far = dot(across, across);
+            first = have < 1.0;
+            second = seam && have_up < 1.0;
+            if (!walls || far < 1e-4 || (!first && !second)) {
+                break;
+            }
+            on = level + (keep < 0.5 ? 1u : 0u);
+            const float size = load_level(levels, w.levels_offset, on).brick_size / 8.0;
+            q = p + across * (size / sqrt(far));
+            k = most;
         }
-        float beside;
-        const float4 here = bounce_on_level(w, light, levels, pool, table, level + k, p, n, beside);
-        beside = walls ? beside : 0.0;
+        float4 beside;
+        const float4 here = bounce_on_level(w, light, levels, pool, table, on, q, n, beside);
+        if (k == 0u) {
+            out_from = beside.xyz;
+        }
+        const float lend = walls ? beside.w : 0.0;
         if (first) {
-            bounce_add(here, beside, sum, have);
+            bounce_add(here, lend, sum, have);
         }
         if (second) {
-            bounce_add(here, beside, sum_up, have_up);
+            bounce_add(here, lend, sum_up, have_up);
         }
     }
     if (seam) {
         // (Trust-weighted light, so a level with nothing lit gives no colour.)
-        const float keep = saturate((inside - l.brick_size) / l.brick_size);
         sum = lerp(sum_up, sum, keep);
         have = lerp(have_up, have, keep);
     }
