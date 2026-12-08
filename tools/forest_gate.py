@@ -45,6 +45,7 @@ the speed.
 """
 import math
 import statistics
+import os
 import sys
 
 from gate_common import Editor, describe, frame_stats, slow_frames, speed_failures
@@ -117,7 +118,21 @@ def build_forest(tool, half, forest_half):
         {"name": "crown", "shape": "sphere", "position": [0, 4.2, 0], "scale": [3, 3.4, 3],
          "base_color": [0.15, 0.4, 0.12], "roughness": 0.8, "sway": 0.3, "flutter": 1.5},
     ]})
-    tool("add_scatter_layer", {"name": "forest", "items": [{"kit": "tree", "scale": [0.8, 1.3]}],
+    items = [{"kit": "tree", "scale": [0.8, 1.3]}]
+    if os.environ.get("GIANT_FOREST_TREES") == "made":
+        # Trees made from rules (docs/architecture.md, "Trees made from rules") in the plain
+        # kit's place: the same forest with real crowns, to measure before it is the gate's own.
+        items = []
+        for kind, seed in (("broadleaf", 1), ("broadleaf", 2), ("broadleaf", 3), ("conifer", 1), ("conifer", 2)):
+            name = f"{kind}{seed}"
+            for part in ("wood", "leaves"):
+                tool("import_mesh", {"path": f"@tree/{kind}/{seed}/{part}"})
+            tool("create_kit", {"name": name, "pieces": [
+                {"name": "wood", "mesh": f"@tree/{kind}/{seed}/wood", "sway": 0.15},
+                {"name": "leaves", "mesh": f"@tree/{kind}/{seed}/leaves", "sway": 0.15},
+            ]})
+            items.append({"kit": name, "scale": [0.8, 1.25]})
+    tool("add_scatter_layer", {"name": "forest", "items": items,
                                "spacing": SPACING, "density": 1, "jitter": 0,
                                "area": {"from": [-forest_half, -forest_half], "to": [forest_half, forest_half]},
                                "seed": 11})
