@@ -732,6 +732,7 @@ void ambient_occlusion(Extras e, Frame f, uint2 pixel, float3 world, float3 surf
 static const float k_far_roughness = 0.8;
 static const float k_among_trees = 0.5; // the sky's light left among trees (a far wood met through its side)
 static const float k_wall_sky = 0.8; // the sky's light on a crown standing out of a far wood's side
+static const float k_crown_relief = 0.6; // of a far wood's crowns' slopes kept where a pixel reaches over several crowns along the ground
 static const float k_crown_mean = 0.5; // a far wood's crowns' height on the whole (of the tallest's top)
 static const float k_crown_foot = 0.75; // a far wood's colour at its crowns' foot (shaded leaves), of its top's
 // The lighting view's surfaces: plain white-grey, the light alone.
@@ -1168,7 +1169,10 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
                 const float crown_detail = saturate(k_crown_size / (4.0 * far_pixel) - 0.5);
                 // (Their slopes sooner: by a pixel's reach along the ground, long where the view
                 // skims the wood.)
-                const float slope_detail = saturate(k_crown_size * max(abs(dir.y), 0.05) / (4.0 * far_pixel) - 0.5);
+                // (Not to level: a wood with no relief at all is flat paint. To a part of them, from
+                // a reach of one crown to three.)
+                const float reach = far_pixel / max(abs(dir.y), 0.05);
+                const float slope_detail = crown_detail * lerp(k_crown_relief, 1.0, saturate(1.5 - reach / (2.0 * k_crown_size)));
                 const float crown_h = lerp(k_crown_mean, on_wall ? -2.0 - woods.w : woods.w, crown_detail);
                 const float wood_sky = !wood ? 1.0 : on_crown ? lerp(k_among_trees, on_wall ? k_wall_sky : 1.0, crown_h)
                                      : woods.w < -1.5 ? k_among_trees : 1.0;

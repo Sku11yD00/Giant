@@ -1605,7 +1605,9 @@ cut into tiles, one per world cell, kept in `Scene::terrain`:
   (`k_crown_halves`), so the crown's height and slope there do not jump
   a step as the camera moves (a shimmer). A crown's slope fades to
   level towards a neighbour and its own foot (`k_crown_blend`), and
-  with a pixel's reach along the ground (the view skimming a wood);
+  to `k_crown_relief` of it with a pixel's reach along the ground (the
+  view skimming a wood: from one crown's reach to three; never to
+  level, which reads as flat paint);
   a crown cut by a voxel's face is lit by how high in the band it is
   met. Under the band the wood
   is solid (no holes inside it); its normal stays up; the weather
