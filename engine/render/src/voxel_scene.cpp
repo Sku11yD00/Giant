@@ -520,13 +520,18 @@ float VoxelScene::canopy_of(const Instance& in, std::span<const Material> materi
     return std::isfinite(c) ? std::clamp(c, 0.0f, 1.0f) : 0.0f; // as the renderer reads it
 }
 
+bool VoxelScene::leafy_of(const Instance& in, std::span<const Material> materials) const {
+    return in.material < materials.size() && (canopy_of(in, materials) > 0.0f || materials[in.material].flutter > 0.0f);
+}
+
 bool VoxelScene::material_changes(std::span<const Material> materials) {
     m_material_changed.assign(materials.size(), 0);
     bool any = false;
     m_material_looks.resize(materials.size());
     for (u32 i = 0; i < materials.size(); ++i) {
         const Instance probe{.material = i};
-        const MaterialLook look{color_of(probe, materials), coverage_of(probe, materials), canopy_of(probe, materials)};
+        const MaterialLook look{color_of(probe, materials), coverage_of(probe, materials), canopy_of(probe, materials),
+                                leafy_of(probe, materials)};
         if (!(look == m_material_looks[i])) {
             m_material_looks[i] = look;
             m_material_changed[i] = 1;
@@ -543,11 +548,13 @@ bool VoxelScene::differs(const Instance& in, std::span<const Material> materials
         // nothing; its copy's scale is looked at again when it is still).
         return !(in.mesh == c.mesh && in.material == c.material &&
                  in.always_mesh == c.always_mesh && in.ground == c.ground && color_of(in, materials) == copy.color &&
-                 coverage_of(in, materials) == copy.coverage && canopy_of(in, materials) == copy.canopy);
+                 coverage_of(in, materials) == copy.coverage && canopy_of(in, materials) == copy.canopy &&
+                 leafy_of(in, materials) == copy.leafy);
     }
     return in.moves != c.moves || !(in.position == c.position && in.rotation == c.rotation && in.scale == c.scale && in.mesh == c.mesh &&
              in.material == c.material && in.always_mesh == c.always_mesh && in.ground == c.ground && color_of(in, materials) == copy.color &&
-                 coverage_of(in, materials) == copy.coverage && canopy_of(in, materials) == copy.canopy);
+                 coverage_of(in, materials) == copy.coverage && canopy_of(in, materials) == copy.canopy &&
+                 leafy_of(in, materials) == copy.leafy);
 }
 
 void VoxelScene::set_copy(u32 index, const Instance& in, std::span<const Material> materials,
@@ -563,6 +570,7 @@ void VoxelScene::fill_copy(Copy& c, const Instance& in, std::span<const Material
     c.color = color_of(in, materials);
     c.coverage = coverage_of(in, materials);
     c.canopy = canopy_of(in, materials);
+    c.leafy = leafy_of(in, materials);
     c.box = box_of(in, m);
     c.large = false;
     c.stand_in = !c.box.empty() && !in.always_mesh && m->mesh != nullptr &&
@@ -2292,6 +2300,7 @@ void VoxelScene::Build::build_voxels() {
     for (const Item& item : items) {
         const geometry::ClusterMesh& mesh = *meshes[item.mesh];
         const Cut& chosen = *cuts[item.cut];
+        builder.set_canopy(item.leafy); // (a tree's leaves: a far wood where they stand in)
         const float s = max_abs_scale(item.scale);
         const Vec3 rel = to_camera_relative(item.position, origin); // the brick's frame
         const bool mirrored = item.scale.x * item.scale.y * item.scale.z < 0.0f;
@@ -2868,6 +2877,7 @@ bool VoxelScene::gather_item(Build& b, const Copy& copy, GatherRun& run, const M
     item.color = copy.color;
     item.coverage = copy.coverage;
     item.canopy = copy.canopy;
+    item.leafy = copy.leafy;
     item.stand_in = copy.stand_in;
     item.ground = copy.instance.ground;
     item.mesh = static_cast<u32>(b.meshes.size() - 1);

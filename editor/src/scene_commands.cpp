@@ -860,6 +860,7 @@ const char* to_string(render::DebugView v) {
     case render::DebugView::triangles: return "triangles";
     case render::DebugView::voxels: return "voxels";
     case render::DebugView::lighting: return "lighting";
+    case render::DebugView::far_woods: return "far_woods";
     }
     return "lit";
 }
@@ -867,7 +868,8 @@ const char* to_string(render::DebugView v) {
 render::DebugView debug_view_from(const std::string& name) {
     for (const auto v : {render::DebugView::lit, render::DebugView::clusters,
                          render::DebugView::lod_levels, render::DebugView::triangles,
-                         render::DebugView::voxels, render::DebugView::lighting}) {
+                         render::DebugView::voxels, render::DebugView::lighting,
+                         render::DebugView::far_woods}) {
         if (name == to_string(v)) return v;
     }
     return render::DebugView::lit;
@@ -2409,7 +2411,7 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
               {"additionalProperties", false},
               {"properties",
                {{"lod_error_pixels", number(0.1, 64, "Pixels of error allowed. Default 1.")},
-                {"debug_view", {{"enum", {"lit", "clusters", "lod_levels", "triangles", "voxels", "lighting"}}}},
+                {"debug_view", {{"enum", {"lit", "clusters", "lod_levels", "triangles", "voxels", "lighting", "far_woods"}}}},
                 {"gpu_culling", {{"type", "boolean"}}},
                 {"occlusion_culling", {{"type", "boolean"}}},
                 {"mesh_shaders", {{"type", "boolean"}}},
