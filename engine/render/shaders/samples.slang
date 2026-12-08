@@ -36,24 +36,27 @@ struct SamplesPush {
     uint visible;        // read: the visible list ((instance, cluster) entries)
     uint visible_offset;
     uint surfaces;       // of a pixel that are listed to be shaded, its own with them (2 to 4)
-    uint instances;      // TEST (leaves): the instance buffer and the materials
+    uint instances;      // read: the instance buffer and the materials, to tell a leaf's samples
     uint instance_offset;
     uint materials;
     uint material_offset;
     uint material_count;
-    uint leaves;         // TEST: 0 as before; 1 a leafy instance's samples within k_leaf_depth are one
-                         // surface; 2 as 1 and a leaf's pixel lists one other surface at most; 3 a leafy
-                         // instance's samples are one surface at any depth
+    uint leaves;         // 1: leaves are told (0 where the buffers are not there)
 };
 ConstantBuffer<SamplesPush> push : register(b0);
 
 // Depths (reverse-Z: near over the distance) this near where the slope puts
 // them, as a share of the nearer's, run on: half a percent of the distance.
 static const float k_same_surface = 0.005;
-// TEST (leaves): a leafy instance's samples this near in depth, as a share, are one surface.
+// Leaves (a material with `canopy`): each a triangle or four of its own, so the rule above makes
+// every leaf a surface and a crown's every pixel an edge of three, shaded three times over. So
+// a crown's samples this near in depth, as a share of the distance, are one surface (leaves a
+// hand apart, lit alike), and a pixel whose own surface is a leaf lists one other at most: the
+// leaf's edge against the sky, a trunk or the next crown is as smooth as before, and what is
+// lost, a third leaf's part of a pixel, did not show (the owner's machine, 2026-12-08: the same
+// edges and shimmer, 3.4 ms less shading under a wood at 4K).
 static const float k_leaf_depth = 0.02;
-static const uint k_material_bytes = 64; // gpu::Material; flags at +48
-static const uint k_material_two_sided = 2u;
+static const uint k_material_bytes = 64; // gpu::Material; canopy at +60
 
 [shader("vertex")]
 float4 vs_main(uint vertex_id : SV_VertexID) : SV_Position {
@@ -99,7 +102,7 @@ Sorted sorted<let N : uint>(int2 pixel) {
     }
     // Each sample's instance (nothing drawn: none).
     uint instance[N];
-    bool leafy[N]; // TEST: of a two-sided material (leaves)
+    bool leafy[N]; // a leaf's (a material with `canopy`)
     [unroll] for (uint i = 0; i < N; ++i) {
         instance[i] = 0xFFFFFFFFu;
         leafy[i] = false;
@@ -107,8 +110,7 @@ Sorted sorted<let N : uint>(int2 pixel) {
             instance[i] = read_buffer(push.visible).Load(push.visible_offset + (v[i].x - 1u) * 8u);
             if (push.leaves != 0u) {
                 const uint material = read_buffer(push.instances).Load(push.instance_offset + instance[i] * k_instance_bytes + 52u) & 0x7FFFFFFFu;
-                const uint flags = read_buffer(push.materials).Load(push.material_offset + min(material, push.material_count) * k_material_bytes + 48u);
-                leafy[i] = (flags & k_material_two_sided) != 0u;
+                leafy[i] = asfloat(read_buffer(push.materials).Load(push.material_offset + min(material, push.material_count) * k_material_bytes + 60u)) > 0.0;
             }
         }
     }
@@ -126,7 +128,7 @@ Sorted sorted<let N : uint>(int2 pixel) {
                     const float carried = z[j] + dot(slope[j], place[i] - place[j]);
                     same = abs(z[i] - carried) <= k_same_surface * max(z[i], z[j]);
                     if (!same && leafy[i] && leafy[j]) {
-                        same = push.leaves == 3u || abs(z[i] - z[j]) <= k_leaf_depth * max(z[i], z[j]);
+                        same = abs(z[i] - z[j]) <= k_leaf_depth * max(z[i], z[j]);
                     }
                 }
                 if (same) {
@@ -181,7 +183,7 @@ Sorted sorted<let N : uint>(int2 pixel) {
                     best_count = count[i];
                 }
             }
-            const uint allowed = push.leaves == 2u && leafy[own] ? 2u : push.surfaces;
+            const uint allowed = leafy[own] ? 2u : push.surfaces;
             if (best_count != 0u && k < allowed) {
                 word |= (best | (best_count << 3u)) << shift;
                 shift += k_group_bits;

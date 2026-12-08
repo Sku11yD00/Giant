@@ -2825,7 +2825,7 @@ void Renderer::sort_samples(rhi::CommandList& cmd, const FrameData& data, bool g
     push.materials = data.materials.descriptor != rhi::k_no_descriptor ? data.materials.descriptor : data.frame.descriptor;
     push.material_offset = data.materials.offset;
     push.material_count = data.material_count;
-    push.leaves = data.instances.descriptor != rhi::k_no_descriptor && data.materials.descriptor != rhi::k_no_descriptor ? m_diag_leaf_samples : 0u;
+    push.leaves = data.instances.descriptor != rhi::k_no_descriptor && data.materials.descriptor != rhi::k_no_descriptor ? 1u : 0u;
     if (gpu && m_cull.visible.valid()) {
         cmd.barrier(m_cull.visible, rhi::ResourceState::shader_read);
         push.visible = m_device.read_descriptor(m_cull.visible);
@@ -3992,7 +3992,6 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     }
     m_multisampled = ensure_sample_targets(!settings.multisampling ? 0u : settings.multisampling_samples == 8 ? 8u : 4u) != 0;
     m_sample_surfaces = settings.multisampling_surfaces;
-    m_diag_leaf_samples = std::min(settings.diag_leaf_samples, 3u);
     // The frame's pixels down one of the target's, and the view's shape:
     // the target's own (the two sides round apart, so the frame's pixels
     // may be a hair off square; what the caller lays over the target with
