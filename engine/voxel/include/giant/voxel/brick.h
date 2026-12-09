@@ -29,6 +29,14 @@ inline constexpr float k_wood_whole = 0.35f;
 // A voxel of a tree's leaves standing in (BrickBuilder::set_canopy) takes their colour this much
 // darker (as a far tile's, render's far_canopy_shade, about 0.83).
 inline constexpr float k_leaf_voxel_shade = 0.89f;
+// A voxel of leafy stand-ins is a far wood's only from this size up (metres; the clipmap's level 4,
+// whose window reaches 512 m along the axes). Finer ones, which light what is drawn near them, are
+// plain voxels with their own light: as far woods' (whole, lit by the open sky) they lit a tree's
+// own trunk pale grey under its canopy. The far field's march (voxel_march.slang,
+// march_voxels_woods) begins at the finest level whose half window reaches where the far field
+// starts, so one begun past 256 m (a scatter radius over about 300 m) shows crowns alone; one
+// begun nearer shows such trees' finer voxels plain: squares with their own light.
+inline constexpr float k_crown_voxel = 4.0f;
 
 // A voxel's colour (linear RGB in [0, 1], stored as RGB565 of its square
 // root, so darks keep their steps) and unit normal (octahedral, 8 bits per
@@ -165,9 +173,12 @@ public:
     // light and facing (voxel_march.slang, resolve.slang).
     // (`leaves`: they are leaves made as triangles, not a closed crown or the wood that carries
     // them: such a voxel is their colour alone, however many twigs' triangles are in it too.)
-    void set_canopy(bool canopy, bool leaves = false) {
+    // (`bare`: leafy only as wood that moves with leaves is, no crown of its own: a voxel of it
+    // alone takes the colour of the leaves in its brick.)
+    void set_canopy(bool canopy, bool leaves = false, bool bare = false) {
         m_canopy = canopy;
         m_leaves = canopy && leaves;
+        m_bare = canopy && !leaves && bare;
     }
     bool empty() const { return m_touched == 0; }
     Brick build() const;
@@ -196,6 +207,7 @@ private:
         float block_thick = 0.0f;
         bool shapes = false;
         float canopy = 0.0f; // of `stand`'s weight, leafy crowns' (set_canopy)
+        float bare = 0.0f;   // of it, bare wood's (set_canopy)
         float leaves = 0.0f; // of it, leaves' made as triangles, and their colour's sum
         Vec3 leaf_color{};
         // Of `own`'s and `stand`'s normals, solid downward faces' (undersides: build), the highest one's height at
@@ -217,6 +229,9 @@ private:
     bool m_water = false; // add_triangle adds water (add_water_triangle)
     bool m_canopy = false; // stand-in triangles added are leafy crowns' (set_canopy)
     bool m_leaves = false; // and leaves made as triangles
+    bool m_bare = false;   // or bare wood
+    float m_brick_leaves = 0.0f; // the brick's leaves made as triangles so far, and their colour's sum
+    Vec3 m_brick_leaf_color{};
     u32 m_seed = 0;
     u32 m_touched = 0;
 };

@@ -1105,7 +1105,8 @@ some 140,000 triangles, a conifer about 16 m and some 110,000 to
   their tiles. In a kit's far colour the pieces that are not leaves
   count a tenth (a wood of such trees is not half bark). A crown's
   voxel with such leaves in it is their colour alone, whatever wood's
-  triangles are in it too.
+  triangles are in it too, and one of wood alone takes the colour of
+  the leaves in its brick.
 - **Looking and timing.** `tools/trees_probe.py` plants a grove of
   five such trees as kits at a spacing given, looks from four places
   (under, at the edge, over, far) and prints the frame's times and the
@@ -1632,7 +1633,12 @@ cut into tiles, one per world cell, kept in `Scene::terrain`:
   and pale beside its trees drawn, with none dark and flat),
   and a voxel that a tree's leaves standing in fill most of
   (`BrickBuilder::set_canopy`: a material with `canopy` or `flutter`)
-  is a far wood's too, whole, its colour `k_leaf_voxel_shade` darker,
+  is a far wood's too where it is at least `k_crown_voxel` (4 m) wide,
+  as the far field's are (finer ones keep their own light: they light
+  what is drawn near them, a trunk under its own canopy; the far
+  field's march begins at the finest level whose half window reaches
+  its start, so the finer levels' corners along the world's diagonals
+  never show beside the crowns), whole, its colour `k_leaf_voxel_shade` darker,
   so the trees past the far field's start are shaded as the woods and
   not as squares of their own, for
   the crowns' sides, shade and gaps a flat top loses, so a far wood is

@@ -262,7 +262,9 @@ world::Material tree_look(const TreeName& name) {
         look.roughness = 0.9f;
         // The twigs tremble with their leaves, a hair's breadth (2 mm at most). And by it the voxel
         // world takes the wood for part of the crown (VoxelScene::leafy_of): else a far tree's
-        // voxels, half of them counted as wood by their many twigs, stand as bark-coloured boxes.
+        // voxels that hold wood alone stand as bark-coloured boxes. (Only in voxels as coarse as
+        // the far field shows, voxel::k_crown_voxel: in finer ones a trunk is a solid thing with
+        // its own light, or the trunks drawn come out pale grey, lit by the open sky.)
         look.flutter = 0.02f;
         return look;
     }

@@ -804,7 +804,7 @@ GIANT_TEST("voxel: a block of small things fills voxels by its cover, as stand-i
         b.reset(8.0f, 7);
         b.set_canopy(true, made);
         b.add_triangle({1.0f, 1.0f, 1.0f}, {1.0f, 7.0f, 1.0f}, {7.0f, 1.0f, 1.0f}, green, true);
-        b.set_canopy(true);
+        b.set_canopy(true); // (their wood, leafy too)
         for (int twig = 0; twig < 3; ++twig) {
             b.add_triangle({1.0f, 1.0f, 2.0f}, {1.0f, 7.0f, 2.0f}, {7.0f, 1.0f, 2.0f}, bark, true);
         }
@@ -813,6 +813,38 @@ GIANT_TEST("voxel: a block of small things fills voxels by its cover, as stand-i
         const Vec3 seen = unpack_color(brick.voxels[voxel_index(0, 0, 0)]);
         GIANT_CHECK(made ? seen.y > 2.0f * seen.x : seen.x > seen.y);
     }
+    // A voxel of wood alone, its tree's leaves elsewhere in the brick (a trunk under its crown): their
+    // colour too, not a bark-coloured crown among the green.
+    b.reset(8.0f, 7);
+    b.set_canopy(true, true);
+    b.add_triangle({1.0f, 1.0f, 1.0f}, {1.0f, 7.0f, 1.0f}, {7.0f, 1.0f, 1.0f}, green, true);
+    b.set_canopy(true, false, true);
+    b.add_triangle({9.0f, 1.0f, 1.0f}, {9.0f, 7.0f, 1.0f}, {15.0f, 1.0f, 1.0f}, bark, true);
+    // (A closed crown, leafy with a bend of its own, keeps its colour beside them.)
+    b.set_canopy(true);
+    b.add_triangle({17.0f, 1.0f, 1.0f}, {17.0f, 7.0f, 1.0f}, {23.0f, 1.0f, 1.0f}, bark, true);
+    brick = b.build();
+    GIANT_CHECK(cut_voxel(brick.voxels[voxel_index(1, 0, 0)]) && cut_voxel(brick.voxels[voxel_index(2, 0, 0)]));
+    GIANT_CHECK(unpack_color(brick.voxels[voxel_index(1, 0, 0)]).y > 2.0f * unpack_color(brick.voxels[voxel_index(1, 0, 0)]).x);
+    GIANT_CHECK(unpack_color(brick.voxels[voxel_index(2, 0, 0)]).x > unpack_color(brick.voxels[voxel_index(2, 0, 0)]).y);
+    // In voxels finer than the far field shows (k_crown_voxel) leafy stand-ins are plain voxels with
+    // their own light: they light what is drawn near them (a trunk under its canopy).
+    b.reset(1.0f, 7);
+    b.set_canopy(true, true);
+    b.add_triangle({0.1f, 0.1f, 0.1f}, {0.1f, 0.9f, 0.1f}, {0.9f, 0.1f, 0.1f}, green, true);
+    brick = b.build();
+    GIANT_CHECK(brick.count() == 1 && !cut_voxel(brick.voxels[voxel_index(0, 0, 0)]));
+    // (Their colour is still the leaves' alone, three twigs' triangles in it or not.)
+    b.reset(1.0f, 7);
+    b.set_canopy(true, true);
+    b.add_triangle({0.1f, 0.1f, 0.1f}, {0.1f, 0.9f, 0.1f}, {0.9f, 0.1f, 0.1f}, green, true);
+    b.set_canopy(true, false, true);
+    for (int twig = 0; twig < 3; ++twig) {
+        b.add_triangle({0.1f, 0.1f, 0.2f}, {0.1f, 0.9f, 0.2f}, {0.9f, 0.1f, 0.2f}, bark, true);
+    }
+    brick = b.build();
+    GIANT_CHECK(brick.count() == 1 && !cut_voxel(brick.voxels[voxel_index(0, 0, 0)]) &&
+                unpack_color(brick.voxels[voxel_index(0, 0, 0)]).y > 2.0f * unpack_color(brick.voxels[voxel_index(0, 0, 0)]).x);
     // A far tree's triangles in it as well (an instance standing in at a tile's edge): a wood still, its
     // slab the blocks' (shaded as the woods around it, not a square of its own).
     b.reset(64.0f, 7);
