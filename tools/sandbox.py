@@ -73,7 +73,17 @@ from gate_person import write_person  # noqa: E402
 
 HALF = 1024.0            # the ground: 32 x 32 cells of 64 m round the origin (room for her at 180 m tall)
 SAMPLES = 64             # a tile's samples a side: 1 m apart, so her feet leave prints from size 20
-FOREST_FROM = 170.0      # the forest begins this far from the middle, on every side
+FOREST_FROM = 125.0      # the forest begins this far from the middle, on every side
+# The trees: made from rules (docs/architecture.md, "Trees made from rules"), each a kit of its wood and
+# its leaves. (kind, seed, the trunk's radius and the tree's height at scale 1, the push that fells it: N s.)
+TREES = (("broadleaf", 1, 0.26, 12.0, 10500), ("broadleaf", 2, 0.26, 12.0, 10500), ("broadleaf", 3, 0.26, 12.0, 10500),
+         ("conifer", 1, 0.29, 16.0, 17500), ("conifer", 2, 0.29, 16.0, 17500))
+GROVE_FROM = 75.0        # the town's own trees begin this far from the middle: a grove, thinner than the forest
+# How far the trees are drawn as themselves (far tiles past it), by her size: from the ground 384 m is past
+# what the trunks let through; from her eye at size 30 or 100 the far tiles' blocks show to the forest's end,
+# so the trees go further the taller she is (measured on the 5090 at her eye, size 100: 384 m to 1024 m adds
+# 1.3 ms of drawing and 2 ms on the CPU, 4,800 to 33,600 trees). (her size from, metres)
+TREE_REACH = ((1.0, 384.0), (8.0, 768.0), (25.0, 1024.0))
 TOWN_RADIUS = 90.0       # the flattened site round the origin
 STREET_HALF = 5.0        # the street runs down z, the houses' fronts this far either side
 HOUSES_A_SIDE = 6
@@ -105,17 +115,11 @@ def lanterns():
     return [(math.copysign(STREET_HALF - 0.4, x), z) for x, z, _ in houses()]
 
 
-def trees():
-    """Trees in two rings round the town, clear of the street, the square and the pond: (x, z)."""
-    out = []
-    for ring, (radius, count) in enumerate(((70.0, 18), (110.0, 30))):
-        for i in range(count):
-            angle = 2.0 * math.pi * (i + 0.5 * ring) / count
-            x, z = round(radius * math.sin(angle), 2), round(radius * math.cos(angle), 2)
-            if math.hypot(x - POND[0], z - POND[1]) < POND[2] + 6.0 or (abs(x) < 14.0 and z > 0.0):
-                continue
-            out.append((x, z))
-    return out
+def grove_areas():
+    """The open grove round the town, between the houses' site and the forest, clear of the pond and of
+    the line from the player past her: (x0, z0, x1, z1)."""
+    g, f = GROVE_FROM, FOREST_FROM
+    return [(-f, -f, f, -g), (-f, -g, -g, f), (g, -g, f, f), (-g, g, -12.0, f), (12.0, g, g, f)]
 
 
 def stalls():
@@ -133,9 +137,19 @@ def crates():
     return out
 
 
+def tree_kit(kind, seed):
+    """The name of a made tree's kit."""
+    return f"{kind} {seed}"
+
+
+def tree_reach(size):
+    """The metres to which the trees are drawn as themselves while she is `size` times a person."""
+    return [reach for at, reach in TREE_REACH if size >= at or at == TREE_REACH[0][0]][-1]
+
+
 def forest_areas():
     """The forest's four strips round the town, none nearer the middle than FOREST_FROM: (x0, z0, x1, z1)."""
-    reach = HALF - 64
+    reach = HALF - 8   # (to the ground's edge: no bare strip round the forest from her eye)
     return [(-reach, FOREST_FROM, reach, reach), (-reach, -reach, reach, -FOREST_FROM),
             (FOREST_FROM, -FOREST_FROM, reach, FOREST_FROM), (-reach, -FOREST_FROM, -FOREST_FROM, FOREST_FROM)]
 
@@ -290,12 +304,17 @@ def build_town(tool, clock=6.0):
         {"name": "door", "shape": "cube", "position": [0, 1, 2.51], "scale": [1, 2, 0.05],
          "base_color": [0.3, 0.2, 0.1]},
     ]})
-    tool("create_kit", {"name": "tree", "pieces": [
-        {"name": "trunk", "shape": "cube", "position": [0, 1.5, 0], "scale": [0.35, 3, 0.35],
-         "base_color": [0.35, 0.25, 0.15], "roughness": 0.9},
-        {"name": "canopy", "shape": "sphere", "position": [0, 4.2, 0], "scale": [3, 3.4, 3],
-         "base_color": [0.15, 0.4, 0.12], "roughness": 0.8, "sway": 0.3, "flutter": 1.5},
-    ]})
+    for kind, seed, _, _, _ in TREES:
+        for part in ("wood", "leaves"):
+            tool("import_mesh", {"path": f"@tree/{kind}/{seed}/{part}"})
+        tool("create_kit", {"name": tree_kit(kind, seed), "pieces": [
+            {"name": "wood", "mesh": f"@tree/{kind}/{seed}/wood", "sway": 0.15},
+            {"name": "leaves", "mesh": f"@tree/{kind}/{seed}/leaves", "sway": 0.15},
+        ]})
+    # (Trees of this many triangles are drawn as themselves to a few hundred metres, as far tiles past it,
+    # and with twice the usual error on screen: no loss seen in the wood, a third fewer triangles.)
+    tool("set_world_streaming", {"scatter_radius": tree_reach(1.0)})
+    tool("set_render_settings", {"lod_error_pixels": 2.0})
     # A stall of posts, a counter and an awning: breakable, so a giant's step brings it down.
     post = [0.12, 2.2, 0.12]
     tool("create_kit", {"name": "stall", "breakable": True, "strength": 300, "pieces": [
@@ -307,10 +326,6 @@ def build_town(tool, clock=6.0):
          "base_color": [0.7, 0.12, 0.1]},
     ]})
     placed = [{"kit": "house", "position": [x, town_h, z], "rotation": {"yaw": yaw}} for x, z, yaw in houses()]
-    spots = trees()
-    heights = tool("get_terrain", {"points": [[x, z] for x, z in spots]})["heights"]
-    placed += [{"kit": "tree", "position": [x, round(h, 2), z], "scale": [1.0 + 0.3 * (i % 3)] * 3}
-               for i, ((x, z), h) in enumerate(zip(spots, heights))]
     placed += [{"kit": "stall", "position": [x, town_h, z], "rotation": {"yaw": 90.0 if x < SQUARE[0] else -90.0}}
                for x, z in stalls()]
     tool("create_entities", {"entities": placed})
@@ -335,11 +350,20 @@ def build_town(tool, clock=6.0):
                for i, (x, y, z) in enumerate(crates())]
     tool("create_entities", {"entities": things})
     # The forest round the town, on every side: trees that snap and topple when her step strikes them.
-    reach = HALF - 64
+    # (The grove's too: scattered, not placed one by one, so each has a trunk to walk into and to snap.)
+    for i, (x0, z0, x1, z1) in enumerate(grove_areas()):
+        tool("add_scatter_layer", {"name": f"grove {i}", "items": [
+            {"kit": tree_kit(kind, seed), "scale": [0.8, 1.1],
+             "tree": {"trunk_radius": radius, "height": height, "strength": strength}}
+            for kind, seed, radius, height, strength in TREES if kind == "broadleaf"],
+            "spacing": 18, "density": 0.7, "seed": 31 + i, "area": {"from": [x0, z0], "to": [x1, z1]}})
+    reach = HALF - 8
     for i, (x0, z0, x1, z1) in enumerate(forest_areas()):
         tool("add_scatter_layer", {"name": f"forest {i}", "items": [
-            {"kit": "tree", "scale": [0.8, 1.4], "tree": {"trunk_radius": 0.18, "height": 6.0, "strength": 2500}}],
-            "spacing": 11, "density": 0.6, "clump_size": 70, "clumping": 0.5, "slope_max": 35, "seed": 7 + i,
+            {"kit": tree_kit(kind, seed), "scale": [0.8, 1.25],
+             "tree": {"trunk_radius": radius, "height": height, "strength": strength}}
+            for kind, seed, radius, height, strength in TREES],
+            "spacing": 7, "density": 0.75, "clump_size": 70, "clumping": 0.5, "slope_max": 35, "seed": 7 + i,
             "area": {"from": [x0, z0], "to": [x1, z1]}})
     assert reach > FOREST_FROM
     # The clock runs in play from late afternoon, `clock` game seconds a real second (6: a day in four hours).
@@ -405,12 +429,16 @@ def stay(editor, her):
     """Keeps her size, and why a key did nothing, on screen while the owner plays; ends when the editor closes
     (`Editor.call` then raises). A command refused (her entity gone with another scene, say) is not the end."""
     notes = Notes()
+    reach = tree_reach(1.0)
     while True:
         time.sleep(0.25)
         try:
             if not editor.tool("get_player")["playing"]:
                 continue
             size, tall = her_height(editor.tool, her)
+            if tree_reach(size) != reach:
+                reach = tree_reach(size)
+                editor.tool("set_world_streaming", {"scatter_radius": reach})
             keys = editor.tool("get_key_binds")
             note = note_for(size, keys.get("last"),
                             [o for o in editor.tool("get_orders")["orders"] if o["id"] == her],
@@ -554,7 +582,7 @@ def check(editor, her, body, plan, town_h):
     carried()
     # Sent off across the square at that size, her steps strike the world.
     trodden = tool("get_footfalls")["count"]
-    tool("order", {"id": her, "order": "go", "to": [HER_START[0], town_h, HER_START[1] + 60.0]})
+    tool("order", {"id": her, "order": "go", "to": [HER_START[0], town_h, HER_START[1] + 45.0]})
     expect(until(lambda: tool("get_footfalls")["count"] >= trodden + 2),
            f"her steps strike the world as she walks: {trodden} before, {tool('get_footfalls')}")
     spoken = tool("speak", {"id": her})

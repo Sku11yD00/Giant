@@ -7,8 +7,8 @@ import tempfile
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from sandbox import (ALWAYS_OK, FOREST_FROM, GROW_BY, HALF, HER_START, HOUSES_A_SIDE, HOUSE_SPACING,  # noqa: E402
                      PICK_UP_FROM, PLAYER_START, POND, SIZES, SQUARE, STREET_HALF, TOWN_RADIUS, crates,
-                     forest_areas, houses, hud_screen, key_plan, lanterns, note_for, Notes, NOTE_SECONDS, parse, rest_clip, stalls,
-                     townsfolk, trees)
+                     forest_areas, grove_areas, houses, hud_screen, key_plan, lanterns, note_for, Notes, NOTE_SECONDS, parse, rest_clip, stalls,
+                     townsfolk, tree_kit, tree_reach, TREE_REACH, TREES)
 
 # What a key may not be (the player's own) and what a key may run (as key_binds.cpp has them).
 PLAYERS_KEYS = {"w", "a", "s", "d", "c", "space", "escape", "shift"}
@@ -35,11 +35,17 @@ def main():
         return (all(math.hypot(x - hx, z - hz) > by + 3.5 for hx, hz, _ in town)
                 and math.hypot(x - POND[0], z - POND[1]) > POND[2] + by)
 
-    wood = trees()
-    check(len(wood) >= 30, f"a wood round the town: {len(wood)} trees")
-    check(all(clear(x, z, 2.0) for x, z in wood), "no tree in a house or the pond")
-    check(all(math.hypot(x, z) < TOWN_RADIUS + 50 for x, z in wood), "the trees stand on the flattened site")
-    check(all(not (abs(x) < 10.0 and 0.0 < z < 90.0) for x, z in wood), "none between the player and her")
+    grove = grove_areas()
+    inside = lambda x, z, by: any(x0 - by < x < x1 + by and z0 - by < z < z1 + by for x0, z0, x1, z1 in grove)  # noqa: E731
+    check(len(grove) >= 4 and all(x0 < x1 and z0 < z1 for x0, z0, x1, z1 in grove), "a grove round the town")
+    check(all(not inside(hx, hz, 6.0 + 3.5) for hx, hz, _ in town), "no grove tree's crown over a house")
+    check(all(not inside(POND[0] + POND[2] * math.sin(a / 8.0 * math.pi), POND[1] + POND[2] * math.cos(a / 8.0 * math.pi), 6.0)
+              for a in range(16)), "nor over the pond")
+    check(all(not inside(x, z, 6.0) for x, z in stalls()) and not inside(*HER_START, 6.0) and not inside(*PLAYER_START, 6.0),
+          "nor over the stalls, her or the player")
+    check(all(not inside(x, float(z), 0.0) for x in (-10.0, 0.0, 10.0) for z in range(0, int(FOREST_FROM) + 1)),
+          "none between the player and her, nor behind her")
+    check(all(max(abs(v) for v in area) <= FOREST_FROM for area in grove), "the grove ends where the forest begins")
     market = stalls()
     check(len(market) == 4 and all(clear(x, z, 1.5) for x, z in market), "four stalls, clear of the houses")
     check(all(math.hypot(x - PLAYER_START[0], z - PLAYER_START[1]) > 6 and math.hypot(x - HER_START[0], z - HER_START[1]) > 6
@@ -60,7 +66,18 @@ def main():
     check(all(not (x0 < x < x1 and z0 < z < z1) for x0, z0, x1, z1 in strips
               for x in (-FOREST_FROM + 1, 0.0, FOREST_FROM - 1) for z in (-FOREST_FROM + 1, 0.0, FOREST_FROM - 1)),
           "and none of them over the town")
-    check(FOREST_FROM > TOWN_RADIUS + 50, "the forest begins past the flattened site's trees")
+    check(len({tree_kit(kind, seed) for kind, seed, _, _, _ in TREES}) == len(TREES) >= 4
+          and {kind for kind, _, _, _, _ in TREES} == {"broadleaf", "conifer"}
+          and all(0.1 < radius < 0.5 and 8.0 <= height <= 24.0 for _, _, radius, height, _ in TREES),
+          "made trees of both kinds, each with a trunk for her step to snap")
+    # (The engine's default: 8000 N s for a trunk 0.25 m by 10 m. Weaker for its size, a falling tree fells the next.)
+    check(all(strength / (radius * radius * height) >= 8000.0 / (0.25 * 0.25 * 10.0) for _, _, radius, height, strength in TREES),
+          "none so weak for its size that a falling tree fells its neighbours")
+    check([tree_reach(size) for size in (0.5, 1, 3, 7.9, 8, 10, 24, 30, 100, 150)]
+          == [384.0, 384.0, 384.0, 384.0, 768.0, 768.0, 768.0, 1024.0, 1024.0, 1024.0],
+          "the trees are drawn as themselves further the taller she is")
+    check(all(128.0 <= reach <= 16384.0 for _, reach in TREE_REACH) and tree_reach(100) >= HALF - 8,
+          "within what set_world_streaming takes, and at her full size to the forest's end")
     check(math.hypot(HER_START[0] - PLAYER_START[0], HER_START[1] - PLAYER_START[1]) >= 20, "she begins a way off")
 
     # The keys: none the player's own, none twice, each a command a key may run, each grow a real change.
