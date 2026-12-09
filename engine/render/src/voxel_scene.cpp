@@ -2308,7 +2308,7 @@ void VoxelScene::Build::build_voxels() {
     for (const Item& item : items) {
         const geometry::ClusterMesh& mesh = *meshes[item.mesh];
         const Cut& chosen = *cuts[item.cut];
-        builder.set_canopy(item.leafy, item.leaves); // (a tree's leaves: a far wood where they stand in)
+        builder.set_canopy(item.leafy, item.leaves, item.canopy == 0.0f); // (no bend of its own: wood that moves with leaves, or a plain crown) // (a tree's leaves: a far wood where they stand in)
         const float s = max_abs_scale(item.scale);
         const Vec3 rel = to_camera_relative(item.position, origin); // the brick's frame
         const bool mirrored = item.scale.x * item.scale.y * item.scale.z < 0.0f;

@@ -213,6 +213,7 @@ void BrickBuilder::reset(float voxel_size, u32 seed) {
     m_touched = 0;
     m_canopy = false;
     m_leaves = false;
+    m_bare = false;
     m_brick_leaves = 0.0f;
     m_brick_leaf_color = {};
 }
@@ -242,6 +243,7 @@ void BrickBuilder::add(u32 index, const Vec3& color, const Vec3& normal, float c
     part.weight += coverage;
     if (stand_in && m_canopy && !m_water) {
         sum.canopy += coverage;
+        sum.bare += m_bare ? coverage : 0.0f;
         if (m_leaves) {
             sum.leaves += coverage;
             sum.leaf_color += color * coverage;
@@ -404,6 +406,7 @@ u32 BrickBuilder::add_point(const Vec3& at, u32 triangles, float area, const Vec
     part.weight += coverage * n;
     if (stand_in && m_canopy) {
         sum.canopy += coverage * n;
+        sum.bare += m_bare ? coverage * n : 0.0f;
         if (m_leaves) {
             sum.leaves += coverage * n;
             sum.leaf_color += color * (coverage * n);
@@ -530,7 +533,8 @@ Brick BrickBuilder::build() const {
         const bool blocks = sum.block > 0.0f;
         // Leafy crowns standing in (most of the voxel's stand-in weight): a far wood's voxel too.
         // (Only in voxels as coarse as the far field shows, k_crown_voxel.)
-        const bool crowns = !blocks && sum.shapes && sum.canopy >= 0.5f * sum.stand.weight && m_voxel_size >= k_crown_voxel;
+        const bool leafy = !blocks && sum.shapes && sum.canopy >= 0.5f * sum.stand.weight;
+        const bool crowns = leafy && m_voxel_size >= k_crown_voxel;
         const bool water = sum.water.weight > 0.0f && sum.water.cover >= k_water_share;
         if ((blocks || crowns ? fills_wood(sum.stand, i) : fills(sum.stand, i)) && !(blocks && water)) {
             const Vec3 color = sum.stand.color / sum.stand.weight;
@@ -546,17 +550,22 @@ Brick BrickBuilder::build() const {
                 // (Leaves made as triangles in it: theirs alone. The wood that carries them is
                 // many triangles and next to nothing seen from afar; summed in, some crowns stood
                 // in bark's colour among the green.)
-                // (None in it but some in its brick, a trunk under its crown: the brick's leaves'.)
-                const Vec3 crown = sum.leaves > 0.0f       ? sum.leaf_color / sum.leaves
-                                   : m_brick_leaves > 0.0f ? m_brick_leaf_color / m_brick_leaves
-                                                           : color;
+                // (None in it but some in its brick, and what is leafy in it all bare wood, a trunk
+                // under its crown: the brick's leaves'. A closed crown keeps its own colour.)
+                const bool bare = sum.bare >= 0.99f * sum.canopy;
+                const Vec3 crown = sum.leaves > 0.0f               ? sum.leaf_color / sum.leaves
+                                   : bare && m_brick_leaves > 0.0f ? m_brick_leaf_color / m_brick_leaves
+                                                                   : color;
                 brick.set(i, pack_cut_voxel(crown * k_leaf_voxel_shade, 0.0f, 1.0f), true);
             } else {
                 // (Opposite faces in one voxel, a thin wall, cancel: +Y.) A stand-in's voxel is its
                 // own alone, the ground in it left out: where its underside is buried, what it
                 // rests on faces up in the underside's place (a house's wall and a crate are
                 // stand-ins: their foot's voxels face up and out, the ground's beside them too).
-                brick.set(i, pack_voxel(color, buried ? sum.stand.normal - sum.under_stand * 2.0f : sum.stand.normal), true);
+                // (A crown's finer voxel, plain: still its leaves' colour alone where it has leaves
+                // made as triangles, so the light it gives back is not bark's.)
+                const Vec3 plain = leafy && sum.leaves > 0.0f ? sum.leaf_color / sum.leaves : color;
+                brick.set(i, pack_voxel(plain, buried ? sum.stand.normal - sum.under_stand * 2.0f : sum.stand.normal), true);
             }
         } else if (sum.water.weight > 0.0f && (sum.water.cover >= k_water_share || (sum.water.cover > 1e-3f && !fills(own, i)))) {
             brick.set(i, pack_water_voxel(sum.water.color / sum.water.weight));

@@ -536,10 +536,26 @@ bool march_voxels_from(VoxelWorld w, float3 origin, float3 dir, uint first_level
 }
 
 // From the camera, as march_voxels, and how a far wood was met (march_voxels_carved's hit_woods).
+// It begins at the finest level whose window reaches t_start along the axes (half a window: 128
+// voxels): a finer one holds points that far only in its window's corners, along the world's
+// diagonals, where its voxels would show as wedges of finer squares fixed to the axes (and trees'
+// leaves there plain voxels beside the coarser levels' crowns, voxel's k_crown_voxel).
 bool march_voxels_woods(VoxelWorld w, float3 dir, float t_start, float t_limit, float4 skip, out float hit_t,
                         out uint packed, out uint hit_at, out float4 hit_woods) {
     float hit_voxel;
-    return march_voxels_carved(w, float3(0.0, 0.0, 0.0), dir, 0u, t_start, t_limit, skip, float4(0.0, 0.0, 0.0, 0.0),
+    uint first_level = 0u;
+    {
+        ByteAddressBuffer levels = read_buffer(w.levels);
+        const uint level_count = min(w.level_count, k_max_levels);
+        const float half_bricks = 0.5 * float(w.bricks_per_axis);
+        for (uint i = 0u; i + 1u < level_count; ++i) {
+            if (load_level(levels, w.levels_offset, i).brick_size * half_bricks >= t_start) {
+                break;
+            }
+            first_level = i + 1u;
+        }
+    }
+    return march_voxels_carved(w, float3(0.0, 0.0, 0.0), dir, first_level, t_start, t_limit, skip, float4(0.0, 0.0, 0.0, 0.0),
                                true, true, hit_t, packed, hit_at, hit_voxel, hit_woods);
 }
 

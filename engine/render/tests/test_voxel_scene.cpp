@@ -1444,6 +1444,48 @@ GIANT_TEST("voxel scene: a stand-in lower than a level's voxel is no stand-in th
     GIANT_CHECK(b.voxel_at({0.5, 4.5, 0.5}, packed, 1) && !b.stand_in);
 }
 
+// A tree's leaves standing in (a material with flutter or canopy) are a far wood's voxels only in
+// levels as coarse as the far field shows (voxel::k_crown_voxel): finer ones keep their own normal
+// and light, for what is drawn beside them.
+GIANT_TEST("voxel scene: leafy stand-ins are far woods' voxels only in levels of crown size") {
+    Bench b(1024, VoxelScene::k_auto, 0.5f * voxel::k_crown_voxel); // (voxels of 2 m and 4 m)
+    GIANT_CHECK(b.voxels->init());
+    b.voxels->set_stand_in_radius(8.0f);
+    Material leafy{{0.2f, 0.5f, 0.2f}};
+    leafy.flutter = 1.0f;
+    b.materials = {leafy};
+    b.instances.resize(1);
+    b.instances[0].position = {4.9, 6.9, 4.9}; // the cube: from 0.9 to 8.9 m along x and z
+    b.instances[0].scale = {8.0f, 8.0f, 8.0f};
+    const auto settle = [&] {
+        b.step();
+        for (int i = 0; i < 200 && b.voxels->stats().pending > 0; ++i) b.step();
+        b.step();
+        for (int i = 0; i < 200 && b.voxels->stats().pending > 0; ++i) b.step();
+    };
+    settle();
+    GIANT_CHECK(b.voxels->stats().pending == 0);
+    // Its -x face: in a 2 m voxel a plain one facing out, in the 4 m one a far wood's.
+    const DVec3 face{1.0, 6.9, 4.9};
+    u32 packed = 0;
+    GIANT_CHECK(b.voxel_at(face, packed, 0) && b.stand_in && !voxel::cut_voxel(packed));
+    GIANT_CHECK(voxel::unpack_normal(packed).x < -0.9f);
+    GIANT_CHECK(b.voxel_at(face, packed, 1) && b.stand_in && voxel::cut_voxel(packed));
+    // No longer leafy: plain in both.
+    b.materials[0].flutter = 0.0f;
+    ++b.version;
+    settle();
+    GIANT_CHECK(b.voxels->stats().pending == 0);
+    GIANT_CHECK(b.voxel_at(face, packed, 0) && !voxel::cut_voxel(packed));
+    GIANT_CHECK(b.voxel_at(face, packed, 1) && !voxel::cut_voxel(packed));
+    // With canopy as well.
+    b.materials[0].canopy = 0.5f;
+    ++b.version;
+    settle();
+    GIANT_CHECK(b.voxel_at(face, packed, 0) && !voxel::cut_voxel(packed));
+    GIANT_CHECK(b.voxel_at(face, packed, 1) && voxel::cut_voxel(packed));
+}
+
 GIANT_TEST("voxel scene: levels say whether the far field need look at them") {
     Bench b;
     GIANT_CHECK(b.voxels->init());

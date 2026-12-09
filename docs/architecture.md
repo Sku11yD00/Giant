@@ -1635,7 +1635,10 @@ cut into tiles, one per world cell, kept in `Scene::terrain`:
   (`BrickBuilder::set_canopy`: a material with `canopy` or `flutter`)
   is a far wood's too where it is at least `k_crown_voxel` (4 m) wide,
   as the far field's are (finer ones keep their own light: they light
-  what is drawn near them, a trunk under its own canopy), whole, its colour `k_leaf_voxel_shade` darker,
+  what is drawn near them, a trunk under its own canopy; the far
+  field's march begins at the finest level whose half window reaches
+  its start, so the finer levels' corners along the world's diagonals
+  never show beside the crowns), whole, its colour `k_leaf_voxel_shade` darker,
   so the trees past the far field's start are shaded as the woods and
   not as squares of their own, for
   the crowns' sides, shade and gaps a flat top loses, so a far wood is
