@@ -544,16 +544,8 @@ float3 shade(Extras e, Frame f, float3 world, float3 n, float3 base, float rough
         // The bounce light takes the flat colours' place; reflections of
         // the sky dim as much as the sky is hidden from here (until they
         // trace rays of their own).
-        // Where the bounce is only partly trusted (a thin trunk in voxels fatter than it finds few
-        // that face its way), the rest was the open sky's light: under a closed canopy a trunk lit
-        // blue-white, its bark's colour gone under the sky's mirror image. What is trusted vouches
-        // for the rest: where it is dimmer than the open sky, so is the sky taken for the rest
-        // (never brighter; with next to no trust, the open sky as before).
-        const float open_sky = max(luminance(ambient_diffuse), 1e-4);
-        const float shut = min(luminance(bounce.rgb) / open_sky, 1.0);
-        const float3 rest = ambient_diffuse * lerp(1.0, shut, saturate(bounce.w / k_bounce_vouch));
-        const float3 gi = lerp(rest, bounce.rgb, bounce.w);
-        ambient_specular *= saturate(luminance(gi) / open_sky);
+        const float3 gi = lerp(ambient_diffuse, bounce.rgb, bounce.w);
+        ambient_specular *= saturate(luminance(gi) / max(luminance(ambient_diffuse), 1e-4));
         ambient_diffuse = gi;
     }
     // The material's occlusion: small creases the voxels are too coarse to
@@ -741,7 +733,6 @@ static const float k_far_roughness = 0.8;
 static const float k_among_trees = 0.5; // the sky's light left among trees (a far wood met through its side)
 static const float k_wall_sky = 0.8; // the sky's light on a crown standing out of a far wood's side
 static const float k_crown_relief = 0.6; // of a far wood's crowns' slopes kept where a pixel reaches over several crowns along the ground
-static const float k_bounce_vouch = 0.15; // the bounce light's trust from which it speaks for the untrusted rest too (shade)
 static const float k_wood_sheen = 0.5; // of the sky and sun mirrored off a far wood's voxels, kept
 static const float k_crown_mean = 0.5; // a far wood's crowns' height on the whole (of the tallest's top)
 static const float k_crown_foot = 0.75; // a far wood's colour at its crowns' foot (shaded leaves), of its top's
