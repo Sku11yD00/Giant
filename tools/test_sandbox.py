@@ -68,8 +68,11 @@ def main():
           "and none of them over the town")
     check(len({tree_kit(kind, seed) for kind, seed, _, _, _ in TREES}) == len(TREES) >= 4
           and {kind for kind, _, _, _, _ in TREES} == {"broadleaf", "conifer"}
-          and all(0.1 < radius < 0.5 and 8.0 <= height <= 24.0 and strength > 0 for _, _, radius, height, strength in TREES),
+          and all(0.1 < radius < 0.5 and 8.0 <= height <= 24.0 for _, _, radius, height, _ in TREES),
           "made trees of both kinds, each with a trunk for her step to snap")
+    # (The engine's default: 8000 N s for a trunk 0.25 m by 10 m. Weaker for its size, a falling tree fells the next.)
+    check(all(strength / (radius * radius * height) >= 8000.0 / (0.25 * 0.25 * 10.0) for _, _, radius, height, strength in TREES),
+          "none so weak for its size that a falling tree fells its neighbours")
     check(128.0 <= TREE_REACH <= 512.0, "the trees are drawn as themselves for a few hundred metres")
     check(math.hypot(HER_START[0] - PLAYER_START[0], HER_START[1] - PLAYER_START[1]) >= 20, "she begins a way off")
 

@@ -76,8 +76,8 @@ SAMPLES = 64             # a tile's samples a side: 1 m apart, so her feet leave
 FOREST_FROM = 125.0      # the forest begins this far from the middle, on every side
 # The trees: made from rules (docs/architecture.md, "Trees made from rules"), each a kit of its wood and
 # its leaves. (kind, seed, the trunk's radius and the tree's height at scale 1, the push that fells it: N s.)
-TREES = (("broadleaf", 1, 0.26, 12.0, 7500), ("broadleaf", 2, 0.26, 12.0, 7500), ("broadleaf", 3, 0.26, 12.0, 7500),
-         ("conifer", 1, 0.29, 16.0, 10000), ("conifer", 2, 0.29, 16.0, 10000))
+TREES = (("broadleaf", 1, 0.26, 12.0, 10500), ("broadleaf", 2, 0.26, 12.0, 10500), ("broadleaf", 3, 0.26, 12.0, 10500),
+         ("conifer", 1, 0.29, 16.0, 17500), ("conifer", 2, 0.29, 16.0, 17500))
 GROVE_FROM = 75.0        # the town's own trees begin this far from the middle: a grove, thinner than the forest
 TREE_REACH = 384.0       # metres to which the forest's trees are drawn as themselves (far tiles past it)
 TOWN_RADIUS = 90.0       # the flattened site round the origin
@@ -567,7 +567,7 @@ def check(editor, her, body, plan, town_h):
     carried()
     # Sent off across the square at that size, her steps strike the world.
     trodden = tool("get_footfalls")["count"]
-    tool("order", {"id": her, "order": "go", "to": [HER_START[0], town_h, HER_START[1] + 60.0]})
+    tool("order", {"id": her, "order": "go", "to": [HER_START[0], town_h, HER_START[1] + 45.0]})
     expect(until(lambda: tool("get_footfalls")["count"] >= trodden + 2),
            f"her steps strike the world as she walks: {trodden} before, {tool('get_footfalls')}")
     spoken = tool("speak", {"id": her})
