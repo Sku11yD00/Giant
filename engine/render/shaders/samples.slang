@@ -52,7 +52,10 @@ static const float k_same_surface = 0.005;
 // above makes every leaf a surface and a crown's every pixel an edge of three, shaded three times
 // over. So samples of one such instance this near in depth to its first, as a share of the
 // distance, are one surface (leaves by each other, lit alike; shown by the triangle most of them
-// see, at that triangle's depth), and a pixel whose own surface is a leaf lists one other at most: the
+// see, at that triangle's depth), and a pixel with a leaf among its samples lists one other surface at most
+// (its own a leaf, or the sky or a branch with leaves across it: where the own surface was no leaf
+// three leaves at their own depths were each shaded, most of what multisampling cost under a
+// crown): the
 // leaf's edge against the sky, a trunk or the next crown is as smooth as before, and what is
 // lost, a third leaf's part of a pixel, did not show (the owner's machine, 2026-12-08: the same
 // edges and shimmer, 3.4 ms less shading under a wood at 4K).
@@ -187,7 +190,11 @@ Sorted sorted<let N : uint>(int2 pixel) {
         uint word = count[own];
         uint shift = k_group_first;
         uint taken = 1u << own;
-        const uint allowed = leafy[own] ? 2u : push.surfaces;
+        bool any_leaf = false;
+        [unroll] for (uint i = 0; i < N; ++i) {
+            any_leaf = any_leaf || leafy[i];
+        }
+        const uint allowed = any_leaf ? 2u : push.surfaces;
         [unroll] for (uint k = 1u; k < 4u; ++k) {
             uint best = 0u;
             uint best_count = 0u;
