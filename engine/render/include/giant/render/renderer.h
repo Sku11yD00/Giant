@@ -704,6 +704,9 @@ enum class DebugView : u32 {
     far_woods,  // the lit view, the far field tinted by what it met: a far wood's crown red, its flat
                 // top (not carved) blue, a side face (a wall of leaves) orange, its inside yellow,
                 // any other voxel magenta
+    diffuse_light,  // the lit view's diffuse light alone (sun, lamps, sky and bounce on the surface's colour)
+    specular_light, // its mirrored light alone: highlights and reflections
+    bounce_light,   // the bounce light that reached each surface, on plain white; none where it is not trusted
 };
 
 struct RenderSettings {

@@ -4070,7 +4070,8 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     mark(CpuSection::voxels);
     // Views that light the scene: the lit view and the light alone.
     const bool lit_view = settings.debug_view == DebugView::lit || settings.debug_view == DebugView::lighting ||
-                          settings.debug_view == DebugView::far_woods;
+                          settings.debug_view == DebugView::far_woods || settings.debug_view == DebugView::diffuse_light ||
+                          settings.debug_view == DebugView::specular_light || settings.debug_view == DebugView::bounce_light;
     // Global illumination: the voxel world lit (in the lit views and the
     // voxel view), a budgeted number of bricks a frame.
     if (!settings.gi) {

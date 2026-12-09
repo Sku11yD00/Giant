@@ -739,6 +739,9 @@ static const float k_crown_foot = 0.75; // a far wood's colour at its crowns' fo
 // The lighting view's surfaces: plain white-grey, the light alone.
 static const float3 k_lighting_albedo = float3(0.75, 0.75, 0.75);
 static const uint k_view_lighting = 5;
+static const uint k_view_diffuse = 7;  // the lit view's diffuse light alone (DebugView::diffuse_light)
+static const uint k_view_specular = 8; // its mirrored light alone (highlights, the sky's and the voxels' reflections)
+static const uint k_view_bounce = 9;   // the bounce light that reached each surface, on plain white, none where it is not trusted
 static const uint k_view_far_woods = 6; // (lit, the far field tinted by what it met: DebugView::far_woods)
 
 // --- Reflections -----------------------------------------------------------
@@ -1117,7 +1120,8 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
     // of whatever mesh is drawn there (lit views only).
     const bool lighting_view = f.debug_view == k_view_lighting;
     const bool far_woods_view = f.debug_view == k_view_far_woods;
-    const bool lit_path = f.debug_view == 0 || lighting_view || far_woods_view;
+    const bool parts_view = f.debug_view == k_view_diffuse || f.debug_view == k_view_specular || f.debug_view == k_view_bounce;
+    const bool lit_path = f.debug_view == 0 || lighting_view || far_woods_view || parts_view;
     const bool sky_on = lit_path && extras.sky_on != 0u;
     // (Off, the descriptor is the frame's: read, never used.)
     const Sky sky = load_sky(extras.sky_params, extras.sky_params_offset);
@@ -1547,6 +1551,13 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
     // rain or snow drawn over it; small at the distances skin shows).
     const float3 spread_light = (diffuse_sun + diffuse_lamps) * scatter_strength;
     color -= spread_light;
+    // The light's parts alone (debug views; skin's spread light is left out of them).
+    const float3 mirrored = max(color + spread_light - diffuse_sun - diffuse_lamps - emissive, float3(0.0, 0.0, 0.0));
+    if (f.debug_view == k_view_diffuse) {
+        color -= mirrored;
+    } else if (f.debug_view == k_view_specular) {
+        color = mirrored;
+    }
     if (translucency > 0.0 && !lobes.hair) { // (hair cards have their backlight)
         // Thin surfaces lit from behind: the sun through them, tinted by
         // their colour, shadowed as the side facing it (the leaf itself
@@ -1559,6 +1570,9 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
                                      : sun_visibility(extras.shadows, world, -surface_n, f.sun_direction.xyz, pixel_size * shown_pixels(f)) * clouds;
             color += base * ((1.0 - saturate(metal)) * translucency * back * shine / k_pi) * f.sun_light.rgb;
         }
+    }
+    if (f.debug_view == k_view_bounce) {
+        color = k_lighting_albedo * bounce.rgb * bounce.w;
     }
     float through = 1.0; // of the reflection, which reflect.slang adds over the fog and clouds
     if (sky_on) {
@@ -1576,7 +1590,9 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
                   (1.0 - planar) // (a mirror has its image)
             : 0.0;
     // (Under a fiftieth it is not worth a ray: rough plastics and stone seen face on.)
-    const float3 screen_part = saturate(spec_weight * (screen_weight * through));
+    // (The diffuse and bounce views: no reflections added after.)
+    const float3 screen_part = f.debug_view == k_view_diffuse || f.debug_view == k_view_bounce
+                                   ? float3(0.0, 0.0, 0.0) : saturate(spec_weight * (screen_weight * through));
     const uint3 q = max(screen_part.x, max(screen_part.y, screen_part.z)) < 0.02 ? uint3(0u, 0u, 0u) : uint3(round(screen_part * 1023.0));
     o.gloss = uint2(q.x | (q.y << 10) | (q.z << 20), pack_gloss_normal(n, rough));
     o.reflected = float4(min(spec_light, float3(60000.0, 60000.0, 60000.0)), 0.0);

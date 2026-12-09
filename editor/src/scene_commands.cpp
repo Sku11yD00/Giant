@@ -861,6 +861,9 @@ const char* to_string(render::DebugView v) {
     case render::DebugView::voxels: return "voxels";
     case render::DebugView::lighting: return "lighting";
     case render::DebugView::far_woods: return "far_woods";
+    case render::DebugView::diffuse_light: return "diffuse_light";
+    case render::DebugView::specular_light: return "specular_light";
+    case render::DebugView::bounce_light: return "bounce_light";
     }
     return "lit";
 }
@@ -869,7 +872,8 @@ render::DebugView debug_view_from(const std::string& name) {
     for (const auto v : {render::DebugView::lit, render::DebugView::clusters,
                          render::DebugView::lod_levels, render::DebugView::triangles,
                          render::DebugView::voxels, render::DebugView::lighting,
-                         render::DebugView::far_woods}) {
+                         render::DebugView::far_woods, render::DebugView::diffuse_light,
+                         render::DebugView::specular_light, render::DebugView::bounce_light}) {
         if (name == to_string(v)) return v;
     }
     return render::DebugView::lit;
@@ -2424,7 +2428,7 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
               {"additionalProperties", false},
               {"properties",
                {{"lod_error_pixels", number(0.1, 64, "Pixels of error allowed. Default 1.")},
-                {"debug_view", {{"enum", {"lit", "clusters", "lod_levels", "triangles", "voxels", "lighting", "far_woods"}}}},
+                {"debug_view", {{"enum", {"lit", "clusters", "lod_levels", "triangles", "voxels", "lighting", "far_woods", "diffuse_light", "specular_light", "bounce_light"}}}},
                 {"gpu_culling", {{"type", "boolean"}}},
                 {"occlusion_culling", {{"type", "boolean"}}},
                 {"mesh_shaders", {{"type", "boolean"}}},
