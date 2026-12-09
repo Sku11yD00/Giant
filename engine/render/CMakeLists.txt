@@ -22,6 +22,7 @@ giant_module(render
     src/brdf.cpp
     src/water.cpp
     src/subsurface.cpp
+    src/water_sim.cpp
   DEPENDS core rhi geometry voxel
 )
 giant_shaders(render
@@ -59,6 +60,13 @@ giant_shaders(render
     shaders/water.slang:ps_copy:pixel:water_copy_ps
     shaders/water.slang:vs_main:vertex:water_vs
     shaders/water.slang:ps_main:pixel:water_ps
+    shaders/water_sim.slang:cs_carry:compute:water_sim_carry_cs
+    shaders/water_sim.slang:cs_accelerate:compute:water_sim_accelerate_cs
+    shaders/water_sim.slang:cs_flux:compute:water_sim_flux_cs
+    shaders/water_sim.slang:cs_share:compute:water_sim_share_cs
+    shaders/water_sim.slang:cs_scale:compute:water_sim_scale_cs
+    shaders/water_sim.slang:cs_apply:compute:water_sim_apply_cs
+    shaders/water_sim.slang:cs_sources:compute:water_sim_sources_cs
     shaders/particles.slang:cs_prepare:compute:particles_prepare_cs
     shaders/particles.slang:vs_main:vertex:particles_vs
     shaders/particles.slang:ps_main:pixel:particles_ps
@@ -135,6 +143,7 @@ giant_module_tests(render
     tests/test_exposure.cpp
     tests/test_brdf.cpp
     tests/test_subsurface.cpp
+    tests/test_water_sim.cpp
 )
 if(GIANT_BUILD_TESTS)
   # The streaming tests check the module's own streamer directly.

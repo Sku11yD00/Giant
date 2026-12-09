@@ -4961,6 +4961,26 @@ its speed by Manning's rule, plus a lake in each basin it fills on the
 way. Both read the loaded ground within their radius once (about a
 second at 1 m samples over 1 km: an authoring command, never in play).
 
+**Water that moves (piece 3a).** Where something disturbs water (a stomp
+in a river, a dam let go) it is simulated: the shallow-water equations on
+a staggered grid of square cells (core's `shallow_water.h`, in core so
+world and render share it as they share wind). Each cell keeps its bed, a
+`lift` over it (what stands in the water: a foot, a fallen trunk; water is
+pushed off it and flows round it) and its depth; each face the water's
+speed across it. A step carries the speeds with the water in the form
+that keeps momentum (Stelling and Duinmeijer 2003: a dam break runs out
+at Ritter's speed, not the crawl a plain upwind or semi-Lagrangian carry
+gives a thin front), speeds them up down the surface's slope with
+Manning friction and a Courant limit, moves water across each face from
+its upwind side, and scales down what leaves a cell that would give more
+than it holds (the virtual-pipes rule): depth is never negative and not a
+drop is made or lost but by sources and open edges. A still lake stays
+exactly still over any bed. `ShallowWater` is the CPU reference;
+render's `WaterSim` runs the same arithmetic in seven compute passes
+(water_sim.slang) over a window of up to 8 x 8 pages of 64 x 64 cells,
+its buffer made once at load, and a software-adapter test holds it to the
+CPU's step for step.
+
 ## Navigation
 
 `giant/nav/nav.h` says where people can walk and finds the way. The
