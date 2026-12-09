@@ -45,13 +45,20 @@ the speed.
 """
 import math
 import statistics
+import os
 import sys
 
 from gate_common import Editor, describe, frame_stats, slow_frames, speed_failures
 from n2_gate import ALL_ON, set_resolution, settle
 
 RESOLUTION = (1920, 1080)
-SPACING = 1.22            # metres between trees
+# GIANT_FOREST_TREES=made: trees made from rules (docs/architecture.md, "Trees made from rules")
+# in the plain kit's place, to measure before they are the gate's own: 12 to 20 m trees 6 m
+# apart over the same ground (some 420,000 of them), placed as instances to MADE_REACH and as
+# far tiles past it, flown over higher.
+MADE = os.environ.get("GIANT_FOREST_TREES") == "made"
+MADE_REACH = 384.0
+SPACING = 6.0 if MADE else 1.22  # metres between trees
 HALF = 2048.0             # the ground: 4,096 m a side
 FOREST_HALF = 1936.0      # the forest: 3,872 m a side, 15 km2
 SMALL_HALF = 512.0        # (the null device: 1,024 m of ground,
@@ -61,7 +68,7 @@ BUDGET = 524288           # ScatterPlacer::max_instances
 PIECES = 2                # instances a tree draws (trunk, crown)
 LOW_STOPS, CLIMB_STOPS = 400, 200
 LOW_STEP = 3.0            # metres a stop on the low leg (two frames a stop: about 90 m/s)
-LOW_OVER = 16.0           # metres over the ground (the trees are 8 m at most)
+LOW_OVER = 30.0 if MADE else 16.0  # metres over the ground (the trees are 8 m at most; made ones 23 m)
 CLIMB_TO = 600.0
 RELIEF = 120.0           # metres the hills' ground may lie under the ground below the camera, at most
 LEAST_SHARE = 0.99        # of the trees the rules place, drawn or stood for
@@ -117,7 +124,20 @@ def build_forest(tool, half, forest_half):
         {"name": "crown", "shape": "sphere", "position": [0, 4.2, 0], "scale": [3, 3.4, 3],
          "base_color": [0.15, 0.4, 0.12], "roughness": 0.8, "sway": 0.3, "flutter": 1.5},
     ]})
-    tool("add_scatter_layer", {"name": "forest", "items": [{"kit": "tree", "scale": [0.8, 1.3]}],
+    items = [{"kit": "tree", "scale": [0.8, 1.3]}]
+    if MADE:
+        tool("set_world_streaming", {"scatter_radius": MADE_REACH})
+        items = []
+        for kind, seed in (("broadleaf", 1), ("broadleaf", 2), ("broadleaf", 3), ("conifer", 1), ("conifer", 2)):
+            name = f"{kind}{seed}"
+            for part in ("wood", "leaves"):
+                tool("import_mesh", {"path": f"@tree/{kind}/{seed}/{part}"})
+            tool("create_kit", {"name": name, "pieces": [
+                {"name": "wood", "mesh": f"@tree/{kind}/{seed}/wood", "sway": 0.15},
+                {"name": "leaves", "mesh": f"@tree/{kind}/{seed}/leaves", "sway": 0.15},
+            ]})
+            items.append({"kit": name, "scale": [0.8, 1.25]})
+    tool("add_scatter_layer", {"name": "forest", "items": items,
                                "spacing": SPACING, "density": 1, "jitter": 0,
                                "area": {"from": [-forest_half, -forest_half], "to": [forest_half, forest_half]},
                                "seed": 11})
@@ -148,7 +168,9 @@ def forest_failures(scatter, expected, above=0.0):
     if stood_for < LEAST_SHARE * expected:
         failures.append(f"trees drawn ({scatter['points']}) and stood for by tiles ({far['points']}) are "
                         f"{stood_for} of the {expected} the rules place: under {LEAST_SHARE:.0%}")
-    if stood_for > expected:
+    # (Made trees end at the scatter distance, where tiles are made a little ahead of the cells they
+    # will stand for: counted twice there, under a hundredth of them.)
+    if stood_for > expected * (1.01 if MADE else 1.0):
         failures.append(f"more trees drawn and stood for ({stood_for}) than the rules place ({expected})")
     if scatter["instances"] > BUDGET:
         failures.append(f"{scatter['instances']} instances drawn: over the budget of {BUDGET}")
@@ -157,7 +179,11 @@ def forest_failures(scatter, expected, above=0.0):
     if far["tiles"] == 0:
         failures.append("no far tiles held")
     edge, begins = far["budget_edge"], far["far_field_from"]
-    if edge is None or abs(edge - budget_reach()) > REACH_SLACK:
+    if MADE:
+        # (The scatter distance ends them, not the budget: no cell is cut short.)
+        if begins is None or begins < MADE_REACH - 100.0 or begins > math.hypot(MADE_REACH, above):
+            failures.append(f"the far field begins at {begins} m: not just before the scatter distance ({MADE_REACH:.0f} m)")
+    elif edge is None or abs(edge - budget_reach()) > REACH_SLACK:
         failures.append(f"the nearest cell left to the tiles is {edge} m off: not where the budget's trees end, "
                         f"about {budget_reach():.0f} m (within {REACH_SLACK:.0f} m of it)")
     elif begins is None or begins < edge - 50.0 or begins > math.hypot(edge, above):

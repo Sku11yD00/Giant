@@ -382,6 +382,15 @@ inline void take_file_look(const MeshLibrary::Mesh& mesh, world::Material& mater
             material.skin.reset();
         }
     }
+    // A tree made from rules says the rest of a leaf's look too (a file cannot): two-sided, the
+    // sun through it, lit as a crown, fluttering. Without these its leaves are drawn from above
+    // only, dark from below, and the voxel world does not take them for leaves.
+    if (mesh.path.starts_with(MeshLibrary::k_tree_prefix)) {
+        if (!args.contains("two_sided")) material.two_sided = file.two_sided;
+        if (!args.contains("translucency")) material.translucency = file.translucency;
+        if (!args.contains("canopy")) material.canopy = file.canopy;
+        if (!args.contains("flutter")) material.flutter = file.flutter;
+    }
     material.maps = file.maps;
     if (const auto maps = args.find("maps"); maps != args.end()) {
         apply_maps(*maps, material.maps); // (checked when first applied)

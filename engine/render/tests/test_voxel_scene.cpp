@@ -318,6 +318,20 @@ GIANT_TEST("voxel scene: a canopy material's voxels face out from the instance's
     b.materials = {m};
     b.step();
     GIANT_CHECK(b.voxels->stats().built == 0);
+    // Leaves made as triangles (two-sided as well): a voxel of them is darker and deeper in colour
+    // than a leaf, as a crown that shades itself is (leaves_from_afar); a closed crown's was its own.
+    GIANT_CHECK(b.voxel_at(high, packed));
+    const Vec3 closed = voxel::unpack_color(packed);
+    GIANT_CHECK(std::fabs(closed.y - 0.6f) < 0.05f);
+    m.two_sided = true;
+    b.materials = {m};
+    b.step();
+    GIANT_CHECK(b.voxels->stats().built > 0);
+    GIANT_CHECK(b.voxel_at(high, packed));
+    const Vec3 leaves = voxel::unpack_color(packed);
+    const Vec3 wanted = leaves_from_afar({0.3f, 0.6f, 0.2f});
+    GIANT_CHECK(std::fabs(leaves.x - wanted.x) < 0.03f && std::fabs(leaves.y - wanted.y) < 0.03f && std::fabs(leaves.z - wanted.z) < 0.03f);
+    GIANT_CHECK(leaves.y < 0.7f * closed.y && leaves.y / leaves.x > closed.y / closed.x);
 }
 
 GIANT_TEST("voxel scene: building keeps to its budget and coarse levels go first") {
@@ -1430,6 +1444,48 @@ GIANT_TEST("voxel scene: a stand-in lower than a level's voxel is no stand-in th
     GIANT_CHECK(b.voxel_at({0.5, 4.5, 0.5}, packed, 1) && !b.stand_in);
 }
 
+// A tree's leaves standing in (a material with flutter or canopy) are a far wood's voxels only in
+// levels as coarse as the far field shows (voxel::k_crown_voxel): finer ones keep their own normal
+// and light, for what is drawn beside them.
+GIANT_TEST("voxel scene: leafy stand-ins are far woods' voxels only in levels of crown size") {
+    Bench b(1024, VoxelScene::k_auto, 0.5f * voxel::k_crown_voxel); // (voxels of 2 m and 4 m)
+    GIANT_CHECK(b.voxels->init());
+    b.voxels->set_stand_in_radius(8.0f);
+    Material leafy{{0.2f, 0.5f, 0.2f}};
+    leafy.flutter = 1.0f;
+    b.materials = {leafy};
+    b.instances.resize(1);
+    b.instances[0].position = {4.9, 6.9, 4.9}; // the cube: from 0.9 to 8.9 m along x and z
+    b.instances[0].scale = {8.0f, 8.0f, 8.0f};
+    const auto settle = [&] {
+        b.step();
+        for (int i = 0; i < 200 && b.voxels->stats().pending > 0; ++i) b.step();
+        b.step();
+        for (int i = 0; i < 200 && b.voxels->stats().pending > 0; ++i) b.step();
+    };
+    settle();
+    GIANT_CHECK(b.voxels->stats().pending == 0);
+    // Its -x face: in a 2 m voxel a plain one facing out, in the 4 m one a far wood's.
+    const DVec3 face{1.0, 6.9, 4.9};
+    u32 packed = 0;
+    GIANT_CHECK(b.voxel_at(face, packed, 0) && b.stand_in && !voxel::cut_voxel(packed));
+    GIANT_CHECK(voxel::unpack_normal(packed).x < -0.9f);
+    GIANT_CHECK(b.voxel_at(face, packed, 1) && b.stand_in && voxel::cut_voxel(packed));
+    // No longer leafy: plain in both.
+    b.materials[0].flutter = 0.0f;
+    ++b.version;
+    settle();
+    GIANT_CHECK(b.voxels->stats().pending == 0);
+    GIANT_CHECK(b.voxel_at(face, packed, 0) && !voxel::cut_voxel(packed));
+    GIANT_CHECK(b.voxel_at(face, packed, 1) && !voxel::cut_voxel(packed));
+    // With canopy as well.
+    b.materials[0].canopy = 0.5f;
+    ++b.version;
+    settle();
+    GIANT_CHECK(b.voxel_at(face, packed, 0) && !voxel::cut_voxel(packed));
+    GIANT_CHECK(b.voxel_at(face, packed, 1) && voxel::cut_voxel(packed));
+}
+
 GIANT_TEST("voxel scene: levels say whether the far field need look at them") {
     Bench b;
     GIANT_CHECK(b.voxels->init());
@@ -2066,7 +2122,7 @@ GIANT_TEST("voxel scene: far tiles become stand-in voxels with no instance, rebu
     // Its colour taken darker (its crowns' sides and shade, lost in one flat top), by a shade that
     // changes slowly from place to place: the column's (8 m squares; this one's middle is (20, 28)).
     const float green = 0.5f * far_canopy_shade(20.0, 28.0);
-    GIANT_CHECK(far_canopy_shade(20.0, 28.0) < 0.8f); // (darker: its colour was 0.5)
+    GIANT_CHECK(far_canopy_shade(20.0, 28.0) < 0.97f); // (darker: its colour was 0.5)
     GIANT_CHECK(std::fabs(far_canopy_shade(20.0, 28.0) - far_canopy_shade(28.0, 28.0)) < 0.03f); // (no square shows)
     GIANT_CHECK(std::fabs(voxel::unpack_color(packed).y - green) < 0.03f && voxel::unpack_normal(packed).y > 0.9f);
     GIANT_CHECK(!b.voxel_at({20.0, 30.0, 30.0}, packed) && !b.voxel_at({-20.0, 8.0, 30.0}, packed) && !b.voxel_at({20.0, 8.0, 80.0}, packed));

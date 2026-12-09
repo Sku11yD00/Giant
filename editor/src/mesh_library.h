@@ -143,6 +143,13 @@ public:
         std::string error;
     };
 
+    // A tree made from rules (geometry::make_tree) rather than read from a
+    // file: "@tree/<broadleaf or conifer>/<seed>/<wood or leaves>", its trunk
+    // and branches or its leaves (put both in a kit, or a scatter item each).
+    // The same name gives the same tree on every machine; its look is bark,
+    // or leaves (two-sided, lit as a crown, translucent, fluttering).
+    static constexpr std::string_view k_tree_prefix = "@tree/";
+
     // Without a renderer (tests), meshes are imported and measured only.
     explicit MeshLibrary(render::Renderer* renderer) : m_renderer(renderer) {}
     ~MeshLibrary();
