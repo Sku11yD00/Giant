@@ -148,7 +148,11 @@ if(GIANT_BUILD_TESTS)
   # 2026-12-06: main took ~1020 s there, and the soft-edge tent (a larger shading shader
   # for the software adapter to compile in every D3D12 test) ran past 1500 s with every
   # test passing (each D3D12 test ~22 s): still a hang limit, well clear of that.
-  set_tests_properties(render PROPERTIES TIMEOUT 2400)
+  # 2026-12-09: ~1770 s on main there (each D3D12 test 40 to 60 s since the leaf shading and the
+  # far woods' march grew the shading shader again), and on a slow runner (the unchanged sim
+  # suite took 709 s for its usual 352) it was cut off at 2400 s two thirds through, every test
+  # passing. Still a hang limit: twice clear of a slow runner's time.
+  set_tests_properties(render PROPERTIES TIMEOUT 6000)
   # The main thread's stack: 8 MB, as the editor has (editor/CMakeLists.txt), not Windows' 1 MB.
   # The software adapter compiles a shader on the calling thread, recursing deep under
   # Renderer::create: with 1 MB the first D3D12 test died there (a fault, no message) when the
