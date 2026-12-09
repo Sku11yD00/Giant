@@ -4292,6 +4292,27 @@ GIANT_TEST("render: d3d12 multisampled, a pixel that holds three surfaces shows 
     if (std::abs(two[crossing] - four[crossing]) > 3) {
         GIANT_CHECK(std::abs(leaf_two[crossing] - leaf_four[crossing]) <= 2);
     }
+    // Two leaves at their own depths under a plain upper sheet (a branch with leaves behind its
+    // edge: the lower sheet, and the floor as a dark leaf): a pixel whose own surface is no leaf
+    // lists one leaf among its others at most, so again the same picture with two shaded and four.
+    materials.push_back(materials[1]);
+    materials[3].two_sided = true;
+    materials[3].canopy = 0.5f;
+    instances[0].material = 0;
+    instances[2].material = 3;
+    frame.materials = materials;
+    frame.instances = instances;
+    const std::vector<int> under_two = draw(2);
+    const std::vector<int> under_four = draw(4);
+    u32 under_changed = 0;
+    for (usize i = 0; i < under_two.size(); ++i) {
+        under_changed += std::abs(under_two[i] - under_four[i]) > 3 ? 1u : 0u;
+    }
+    std::printf("    two leaves under a plain sheet: %u pixels differ between two and four; the crossing %d against %d\n",
+                under_changed, under_two[crossing], under_four[crossing]);
+    // (Every pixel here that holds three surfaces holds the upper sheet over both leaves, or the
+    // lower sheet, a leaf, its own over the floor alone: none differs.)
+    GIANT_CHECK(under_changed == 0);
     GIANT_CHECK(!device->device_lost() && device->validation_errors() == 0);
     device->destroy(target);
 }
