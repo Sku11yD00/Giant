@@ -1,0 +1,22 @@
+night_gate: FAIL: average frame 26.01 ms is over the 60 fps budget
+night_gate: FAIL: 99th percentile frame 47.97 ms: frame pacing is uneven
+night_gate: FAIL: low leg: average frame 26.31 ms is over the 60 fps budget
+night_gate: FAIL: low leg: 99th percentile frame 47.67 ms: frame pacing is uneven
+night_gate: FAIL: street leg: average frame 23.73 ms is over the 60 fps budget
+night_gate: FAIL: street leg: 99th percentile frame 45.98 ms: frame pacing is uneven
+night_gate: FAIL: climb leg: average frame 26.52 ms is over the 60 fps budget
+night_gate: FAIL: climb leg: 99th percentile frame 48.10 ms: frame pacing is uneven
+night_gate: NVIDIA GeForce RTX 5090 (d3d12)
+night_gate: 2560x1440 pixels
+night_gate: saved 4096 cells with 1249 lamps; town at 17.5 m
+night_gate: the sun at -36.1 degrees, the light: moon, stars 2.57
+night_gate: loaded: 2368 cells, 75442 scatter instances, 10087 voxel bricks, 216 lamps in view
+night_gate: frame time over the flight (1510 frames sampled): average 26.01 ms, 99th percentile 47.97 ms, worst 51.08 ms, 0 hitches
+night_gate: flying low: average 26.31 ms, 99th percentile 47.67 ms, worst 51.08 ms, 0 hitches; at most 1225 lamps in view, 73 shadowed
+night_gate: flying street: average 23.73 ms, 99th percentile 45.98 ms, worst 47.51 ms, 0 hitches; at most 1217 lamps in view, 71 shadowed
+night_gate: flying climb: average 26.52 ms, 99th percentile 48.10 ms, worst 50.73 ms, 0 hitches; at most 1009 lamps in view, 75 shadowed
+night_gate: over the flight at most 1225 lamps in view (shaded as at most 297 lights, at most 106 of them far lamps merged), 75 shadowed, 1249 lighting the voxel world's bricks lit in a frame, 86 shadow faces waiting, at most 24 drawn in a frame with 15 cullings (one a lamp)
+night_gate: the lamps by the river: 0.15 ms (shadows 0.00, shading 0.15, voxel light -0.01, air 0.01)
+night_gate: the lamps by the street: 1.63 ms (shadows 0.34, shading 1.08, voxel light 0.02, air 0.19)
+night_gate: the lamps by the heights: 0.09 ms (shadows 0.00, shading 0.08, voxel light 0.01, air 0.01)
+night_gate: GPU time at the end 5.81 ms (streaming 0.00, skin 0.01, voxels 0.00, gi 0.64, culling 0.08, raster 0.10, HZB 0.08, shadows 0.53, multisampling 0.05, sky 0.08, clouds 0.08, ambient occlusion 0.07, contact shadows 0.05, air light 0.13, shading 3.63, screen reflections 0.10, post 0.11, anti-aliasing 0.04, UI 0.01 ms)

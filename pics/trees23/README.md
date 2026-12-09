@@ -1,0 +1,2 @@
+# Default exposure_max 3.6 + exposure_dark 2.5: e7b5a1d (PR 317), run 48352770360
+No exposure settings changed. Town: latitude 45, weather clear; moonlit night = day 172 0:00 (moon 15.6 deg up, 86% lit); moonless = day 183 0:00 (moon -21.4 deg, 0.3% lit); dusk 20:15 and 21:00 on day 172. Forests: day 172 12:00. NIGHT_SHEET.jpg: all night and dusk views. night_gate_output.txt: the night gate (frame times paced by the PC, see report).
