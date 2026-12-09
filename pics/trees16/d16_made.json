@@ -1,0 +1,66 @@
+{
+ "made_under_2160p_mode0": {
+  "shading": 19.902719497680664,
+  "total": 26.298
+ },
+ "made_under_2160p_mode2": {
+  "shading": 19.86502456665039,
+  "total": 26.224
+ },
+ "made_under_2160p_mode6": {
+  "shading": 18.677440643310547,
+  "total": 25.062
+ },
+ "made_under_2160p_mode7": {
+  "shading": 11.91215991973877,
+  "total": 18.318
+ },
+ "made_edge_2160p_mode0": {
+  "shading": 8.784640312194824,
+  "total": 13.672
+ },
+ "made_edge_2160p_mode2": {
+  "shading": 8.785216331481934,
+  "total": 13.535
+ },
+ "made_edge_2160p_mode6": {
+  "shading": 8.320416450500488,
+  "total": 13.19
+ },
+ "made_edge_2160p_mode7": {
+  "shading": 5.81328010559082,
+  "total": 10.559
+ },
+ "made_under_1080p_mode0": {
+  "shading": 6.476672172546387,
+  "total": 9.717
+ },
+ "made_under_1080p_mode2": {
+  "shading": 6.470719814300537,
+  "total": 9.672
+ },
+ "made_under_1080p_mode6": {
+  "shading": 6.137472152709961,
+  "total": 9.433
+ },
+ "made_under_1080p_mode7": {
+  "shading": 3.779360055923462,
+  "total": 7.216
+ },
+ "made_edge_1080p_mode0": {
+  "shading": 2.624095916748047,
+  "total": 5.189
+ },
+ "made_edge_1080p_mode2": {
+  "shading": 2.615295886993408,
+  "total": 5.131
+ },
+ "made_edge_1080p_mode6": {
+  "shading": 2.4741759300231934,
+  "total": 5.056
+ },
+ "made_edge_1080p_mode7": {
+  "shading": 1.7424960136413574,
+  "total": 4.264
+ }
+}
