@@ -11,6 +11,7 @@ giant_module(world
   src/weather.cpp
   src/wind.cpp
   src/water.cpp
+  src/hydrology.cpp
   src/people.cpp
   src/routes.cpp
   src/effects.cpp
@@ -28,6 +29,7 @@ giant_module_tests(world
     tests/test_weather.cpp
     tests/test_clock.cpp
     tests/test_water.cpp
+    tests/test_hydrology.cpp
     tests/test_people.cpp
     tests/test_routes.cpp
     tests/test_effects.cpp

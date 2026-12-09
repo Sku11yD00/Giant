@@ -4884,6 +4884,52 @@ but grit, which the rain keeps down). The
 gates that fly the storm count draws less the particles' two passes, which
 come and go with what is alive.
 
+## Where water goes (living-ground plan, piece 1)
+
+The living-ground plan (design: https://claude.ai/artifact/HC6jLZSP1N7uTPdMHeGueV)
+lets a giant's footprint in a river change where the water goes: the hole
+fills, the river below dries to pools, the full hole becomes a lake that
+spills on. Almost all ground stays baked; a GPU sim wakes only where
+something moves (later pieces). Piece 1 is the CPU side that works out where
+water goes from the heights alone (`engine/world/include/giant/world/hydrology.h`):
+
+- **Grid.** `hydro_grid(terrain, from, to)` copies a rectangle of tiles
+  into a `HydroGrid` (NaN where a tile is missing: no ground, water leaves
+  there, as at the grid's edge).
+- **Drainage.** `drain(grid)` fills every pit to the height it spills at
+  (Priority-Flood, Barnes et al. 2014) and gives each sample the neighbour (of
+  eight) its water flows to, steepest first, and an order from highest to
+  lowest. Every sample's water leaves the grid. Ties go by sample number,
+  so the same heights always drain the same way. A full basin is exactly
+  flat at its spill height; across it (and any flat) water follows the
+  flood back the way it came, out over the spill. A river coming in at the grid's edge
+  runs inland (an edge sample leaves only with no lower ground beside
+  it). About 50 to 70 ms for 512 x 512
+  on one core: worker work, never the frame.
+- **Basins.** `basin_curve(grid, seed)` floods out from a seed lowest
+  first and records how much water stands at each level up to where it
+  spills (the sample it runs out to, or off the grid);
+  `level_for_volume` and `volume_at_level` read it (a basin filling at a
+  known inflow rises by this curve, no simulation).
+- **Pools.** A `Pool` is a seed and a level: still water is flat, so that is
+  all a lake needs. `pool_depths` writes the depth it gives each sample
+  (the eight-neighbour flood under its level from the seed).
+- **Flow.** `route_flow` adds sources (springs, a river coming in at the
+  edge) down the drainage: flow in cubic metres a second at every sample.
+- **River.** `river_network(grid, drainage, flow, min_flow)` cuts the
+  samples carrying at least `min_flow` into reaches between where streams
+  join (length, drop, the reach below, settled flow, width by Leopold's
+  w = 3 Q^0.5). `RiverNetwork::step` carries a change down them: each reach
+  a linear reservoir whose delay is its length over the flood wave's speed
+  (5/3 of the water's, Manning's depth for the flow), stable at any step;
+  `hold_inflow` holds all that comes into a reach, its own and what the
+  reaches above bring (a crater at its head taking all of it) and `release_inflow` lets it go (the crater spills). A dry reach
+  still takes water in (its speed from the incoming flow), so a refill
+  front runs down at its own speed.
+
+Nothing here is drawn or simulated yet; later pieces feed it from the
+scene's water and the GPU sim, and draw what it gives.
+
 ## Navigation
 
 `giant/nav/nav.h` says where people can walk and finds the way. The
