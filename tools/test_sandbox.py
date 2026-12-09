@@ -8,7 +8,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from sandbox import (ALWAYS_OK, FOREST_FROM, GROW_BY, HALF, HER_START, HOUSES_A_SIDE, HOUSE_SPACING,  # noqa: E402
                      PICK_UP_FROM, PLAYER_START, POND, SIZES, SQUARE, STREET_HALF, TOWN_RADIUS, crates,
                      forest_areas, houses, hud_screen, key_plan, lanterns, note_for, Notes, NOTE_SECONDS, parse, rest_clip, stalls,
-                     townsfolk, trees)
+                     townsfolk, tree_kit, TREE_REACH, TREES, trees)
 
 # What a key may not be (the player's own) and what a key may run (as key_binds.cpp has them).
 PLAYERS_KEYS = {"w", "a", "s", "d", "c", "space", "escape", "shift"}
@@ -37,7 +37,7 @@ def main():
 
     wood = trees()
     check(len(wood) >= 30, f"a wood round the town: {len(wood)} trees")
-    check(all(clear(x, z, 2.0) for x, z in wood), "no tree in a house or the pond")
+    check(all(clear(x, z, 6.0) for x, z in wood), "no tree's crown over a house or the pond")
     check(all(math.hypot(x, z) < TOWN_RADIUS + 50 for x, z in wood), "the trees stand on the flattened site")
     check(all(not (abs(x) < 10.0 and 0.0 < z < 90.0) for x, z in wood), "none between the player and her")
     market = stalls()
@@ -60,7 +60,12 @@ def main():
     check(all(not (x0 < x < x1 and z0 < z < z1) for x0, z0, x1, z1 in strips
               for x in (-FOREST_FROM + 1, 0.0, FOREST_FROM - 1) for z in (-FOREST_FROM + 1, 0.0, FOREST_FROM - 1)),
           "and none of them over the town")
-    check(FOREST_FROM > TOWN_RADIUS + 50, "the forest begins past the flattened site's trees")
+    check(all(math.hypot(x, z) < FOREST_FROM - 15 for x, z in wood), "the forest begins past the town's own trees")
+    check(len({tree_kit(kind, seed) for kind, seed, _, _, _ in TREES}) == len(TREES) >= 4
+          and {kind for kind, _, _, _, _ in TREES} == {"broadleaf", "conifer"}
+          and all(0.1 < radius < 0.5 and 8.0 <= height <= 24.0 and strength > 0 for _, _, radius, height, strength in TREES),
+          "made trees of both kinds, each with a trunk for her step to snap")
+    check(128.0 <= TREE_REACH <= 512.0, "the trees are drawn as themselves for a few hundred metres")
     check(math.hypot(HER_START[0] - PLAYER_START[0], HER_START[1] - PLAYER_START[1]) >= 20, "she begins a way off")
 
     # The keys: none the player's own, none twice, each a command a key may run, each grow a real change.

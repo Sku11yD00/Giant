@@ -7574,7 +7574,10 @@ and load, settings), which also route the real mouse and keys to screens.
   swinging lantern (a lamp) and a cloth banner each, a square with four
   breakable stalls and loose crates, a pond, some forty trees by the
   town and a scattered forest of trees that snap round it (four strips,
-  none nearer than 170 m), and ten townsfolk (`create_people` of a look
+  none nearer than 125 m; the trees are the ones made from rules, three
+  broadleaves and two conifers as kits of wood and leaves, drawn as
+  themselves to `scatter_radius` 384 m and as far tiles past it, each
+  item's `tree` giving its trunk for her step to snap), and ten townsfolk (`create_people` of a look
   kept from the stand-in person); the clock runs an hour every three minutes
   from late afternoon, so dusk comes after about ten. She stands
   across the square from the player (`--character FILE`: any rigged

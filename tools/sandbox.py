@@ -73,7 +73,12 @@ from gate_person import write_person  # noqa: E402
 
 HALF = 1024.0            # the ground: 32 x 32 cells of 64 m round the origin (room for her at 180 m tall)
 SAMPLES = 64             # a tile's samples a side: 1 m apart, so her feet leave prints from size 20
-FOREST_FROM = 170.0      # the forest begins this far from the middle, on every side
+FOREST_FROM = 125.0      # the forest begins this far from the middle, on every side
+# The trees: made from rules (docs/architecture.md, "Trees made from rules"), each a kit of its wood and
+# its leaves. (kind, seed, the trunk's radius and the tree's height at scale 1, the push that fells it: N s.)
+TREES = (("broadleaf", 1, 0.26, 12.0, 7500), ("broadleaf", 2, 0.26, 12.0, 7500), ("broadleaf", 3, 0.26, 12.0, 7500),
+         ("conifer", 1, 0.29, 16.0, 10000), ("conifer", 2, 0.29, 16.0, 10000))
+TREE_REACH = 384.0       # metres to which the forest's trees are drawn as themselves (far tiles past it)
 TOWN_RADIUS = 90.0       # the flattened site round the origin
 STREET_HALF = 5.0        # the street runs down z, the houses' fronts this far either side
 HOUSES_A_SIDE = 6
@@ -108,11 +113,11 @@ def lanterns():
 def trees():
     """Trees in two rings round the town, clear of the street, the square and the pond: (x, z)."""
     out = []
-    for ring, (radius, count) in enumerate(((70.0, 18), (110.0, 30))):
+    for ring, (radius, count) in enumerate(((70.0, 18), (100.0, 28))):
         for i in range(count):
             angle = 2.0 * math.pi * (i + 0.5 * ring) / count
             x, z = round(radius * math.sin(angle), 2), round(radius * math.cos(angle), 2)
-            if math.hypot(x - POND[0], z - POND[1]) < POND[2] + 6.0 or (abs(x) < 14.0 and z > 0.0):
+            if math.hypot(x - POND[0], z - POND[1]) < POND[2] + 8.0 or (abs(x) < 14.0 and z > 0.0):
                 continue
             out.append((x, z))
     return out
@@ -131,6 +136,11 @@ def crates():
         for i in range(3):
             out.append((sx + toward * 2.4, 0.4 + 0.8 * (i % 2), sz + (0.9 if i == 2 else 0.0)))
     return out
+
+
+def tree_kit(kind, seed):
+    """The name of a made tree's kit."""
+    return f"{kind} {seed}"
 
 
 def forest_areas():
@@ -290,12 +300,15 @@ def build_town(tool, clock=6.0):
         {"name": "door", "shape": "cube", "position": [0, 1, 2.51], "scale": [1, 2, 0.05],
          "base_color": [0.3, 0.2, 0.1]},
     ]})
-    tool("create_kit", {"name": "tree", "pieces": [
-        {"name": "trunk", "shape": "cube", "position": [0, 1.5, 0], "scale": [0.35, 3, 0.35],
-         "base_color": [0.35, 0.25, 0.15], "roughness": 0.9},
-        {"name": "canopy", "shape": "sphere", "position": [0, 4.2, 0], "scale": [3, 3.4, 3],
-         "base_color": [0.15, 0.4, 0.12], "roughness": 0.8, "sway": 0.3, "flutter": 1.5},
-    ]})
+    for kind, seed, _, _, _ in TREES:
+        for part in ("wood", "leaves"):
+            tool("import_mesh", {"path": f"@tree/{kind}/{seed}/{part}"})
+        tool("create_kit", {"name": tree_kit(kind, seed), "pieces": [
+            {"name": "wood", "mesh": f"@tree/{kind}/{seed}/wood", "sway": 0.15},
+            {"name": "leaves", "mesh": f"@tree/{kind}/{seed}/leaves", "sway": 0.15},
+        ]})
+    # (Trees of this many triangles are drawn as themselves to a few hundred metres, as far tiles past it.)
+    tool("set_world_streaming", {"scatter_radius": TREE_REACH})
     # A stall of posts, a counter and an awning: breakable, so a giant's step brings it down.
     post = [0.12, 2.2, 0.12]
     tool("create_kit", {"name": "stall", "breakable": True, "strength": 300, "pieces": [
@@ -309,7 +322,9 @@ def build_town(tool, clock=6.0):
     placed = [{"kit": "house", "position": [x, town_h, z], "rotation": {"yaw": yaw}} for x, z, yaw in houses()]
     spots = trees()
     heights = tool("get_terrain", {"points": [[x, z] for x, z in spots]})["heights"]
-    placed += [{"kit": "tree", "position": [x, round(h, 2), z], "scale": [1.0 + 0.3 * (i % 3)] * 3}
+    # (Broadleaves by the houses, turned and sized by their place in the ring: no two alike side by side.)
+    placed += [{"kit": tree_kit(*TREES[i % 3][:2]), "position": [x, round(h, 2), z],
+                "rotation": {"yaw": (i * 137.5) % 360.0}, "scale": [0.8 + 0.15 * (i % 3)] * 3}
                for i, ((x, z), h) in enumerate(zip(spots, heights))]
     placed += [{"kit": "stall", "position": [x, town_h, z], "rotation": {"yaw": 90.0 if x < SQUARE[0] else -90.0}}
                for x, z in stalls()]
@@ -338,8 +353,10 @@ def build_town(tool, clock=6.0):
     reach = HALF - 64
     for i, (x0, z0, x1, z1) in enumerate(forest_areas()):
         tool("add_scatter_layer", {"name": f"forest {i}", "items": [
-            {"kit": "tree", "scale": [0.8, 1.4], "tree": {"trunk_radius": 0.18, "height": 6.0, "strength": 2500}}],
-            "spacing": 11, "density": 0.6, "clump_size": 70, "clumping": 0.5, "slope_max": 35, "seed": 7 + i,
+            {"kit": tree_kit(kind, seed), "scale": [0.8, 1.25],
+             "tree": {"trunk_radius": radius, "height": height, "strength": strength}}
+            for kind, seed, radius, height, strength in TREES],
+            "spacing": 7, "density": 0.75, "clump_size": 70, "clumping": 0.5, "slope_max": 35, "seed": 7 + i,
             "area": {"from": [x0, z0], "to": [x1, z1]}})
     assert reach > FOREST_FROM
     # The clock runs in play from late afternoon, `clock` game seconds a real second (6: a day in four hours).
