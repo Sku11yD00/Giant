@@ -733,11 +733,15 @@ static const float k_far_roughness = 0.8;
 static const float k_among_trees = 0.5; // the sky's light left among trees (a far wood met through its side)
 static const float k_wall_sky = 0.8; // the sky's light on a crown standing out of a far wood's side
 static const float k_crown_relief = 0.6; // of a far wood's crowns' slopes kept where a pixel reaches over several crowns along the ground
+static const float k_wood_sheen = 0.5; // of the sky and sun mirrored off a far wood's voxels, kept
 static const float k_crown_mean = 0.5; // a far wood's crowns' height on the whole (of the tallest's top)
 static const float k_crown_foot = 0.75; // a far wood's colour at its crowns' foot (shaded leaves), of its top's
 // The lighting view's surfaces: plain white-grey, the light alone.
 static const float3 k_lighting_albedo = float3(0.75, 0.75, 0.75);
 static const uint k_view_lighting = 5;
+static const uint k_view_diffuse = 7;  // the lit view's diffuse light alone (DebugView::diffuse_light)
+static const uint k_view_specular = 8; // its mirrored light alone (highlights, the sky's and the voxels' reflections)
+static const uint k_view_bounce = 9;   // the bounce light that reached each surface, on plain white, none where it is not trusted
 static const uint k_view_far_woods = 6; // (lit, the far field tinted by what it met: DebugView::far_woods)
 
 // --- Reflections -----------------------------------------------------------
@@ -1104,8 +1108,10 @@ static const float k_far_shade_voxel = 48.0;
 // hemisphere's colours). `screen`: the screen's one-a-pixel images are of
 // it or of something right by it (ambient occlusion, contact shadows,
 // characters' occlusion).
+// `lent`, `lendable`: the bounce light the pixel's own surface found, where that is a leaf
+// (a material with `canopy`): the pixel's other leaves take it for theirs.
 Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, float normal_change, bool spread,
-                     bool own, bool screen) {
+                     bool own, bool screen, inout float4 lent, inout bool lendable) {
     const uint2 pixel = uint2(position.xy);
     const bool hit = vis.x != 0;
     float variance = normal_change;
@@ -1114,7 +1120,8 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
     // of whatever mesh is drawn there (lit views only).
     const bool lighting_view = f.debug_view == k_view_lighting;
     const bool far_woods_view = f.debug_view == k_view_far_woods;
-    const bool lit_path = f.debug_view == 0 || lighting_view || far_woods_view;
+    const bool parts_view = f.debug_view == k_view_diffuse || f.debug_view == k_view_specular || f.debug_view == k_view_bounce;
+    const bool lit_path = f.debug_view == 0 || lighting_view || far_woods_view || parts_view;
     const bool sky_on = lit_path && extras.sky_on != 0u;
     // (Off, the descriptor is the frame's: read, never used.)
     const Sky sky = load_sky(extras.sky_params, extras.sky_params_offset);
@@ -1200,6 +1207,13 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
                                      sun, bounce, float4(0.0, 0.0, 0.0, 0.0), 0.0, wood_sky,
                                      float3(0.0, 0.0, 0.0),
                                      float3(0.0, 0.0, 0.0), one_lobe(), spec_weight, spec_light, far_diffuse);
+                // A voxel's flat face mirrors the sky and the sun at a skimming view as a pond
+                // would; a wood's leaves, each its own way up and in each other's shade, far less
+                // (k_wood_sheen of it: with all of it a dark wood's far tiles were grey and pale
+                // beside its trees drawn, with none dark and flat).
+                if (wood) {
+                    color = lerp(far_diffuse, color, k_wood_sheen);
+                }
                 float far_through = 1.0;
                 if (sky_on) {
                     color = under_sky(sky, color, dir, t, pixel, far_through);
@@ -1353,9 +1367,17 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
         metal = 0.0;
         emissive = float3(0.0, 0.0, 0.0);
     }
+    // A leaf made of triangles of its own (two-sided, with `canopy`) is shaded cheaply, for a
+    // crown's every pixel holds several: its shadow is looked up once, on its side towards the
+    // sun (that serves its lit face, or the sun through it where it faces away), and without the
+    // soft edge, which costs the most where shadows are all edge and shows the least on things a
+    // hand wide. (A crown as one closed mesh with `canopy` is not this: it keeps its soft shadows.)
+    const bool leaf = canopy > 0.0 && (material_flags & k_material_two_sided) != 0u && !lobes.hair;
+    const bool leaf_away = leaf && dot(surface_n, f.sun_direction.xyz) < 0.0;
     // (Hair cards are lit from either side: shadowed on the sun's.)
-    const float3 sun_side = lobes.hair ? hair_shadow_side(surface_n, f.sun_direction.xyz) : surface_n;
-    float sun = sun_visibility(extras.shadows, world, sun_side, f.sun_direction.xyz, pixel_size * shown_pixels(f));
+    const float3 sun_side = lobes.hair ? hair_shadow_side(surface_n, f.sun_direction.xyz)
+                                       : leaf_away ? -surface_n : surface_n;
+    float sun = sun_visibility(extras.shadows, world, sun_side, f.sun_direction.xyz, pixel_size * shown_pixels(f), !leaf);
     if (sun > 0.0) {
         sun *= hair_shade(extras, f.sun_direction.xyz, world); // a head's own hair on its face, on the ground
     }
@@ -1429,9 +1451,25 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
     if (screen && extras.contact_on != 0u && sun > 0.0 && dot(surface_n, f.sun_direction.xyz) > 0.0) {
         sun *= read_texture_float(extras.contact).Load(int3(int2(pixel), 0));
     }
+    // A leaf facing away from the sun: none of it on this face, whatever the crown's bent normal
+    // says (the lookup was on its other side); what was found there shines through it below.
+    const float leaf_shine = sun;
+    if (leaf_away) {
+        sun = 0.0;
+    }
     float4 bounce = float4(0.0, 0.0, 0.0, 0.0);
     if (extras.gi_on != 0) {
-        bounce = voxel_bounce(w, write_buffer(extras.gi_light), world, surface_n);
+        // (One leaf's bounce light does for the others in its pixel: it changes over metres,
+        // and the leaves of a crown are lit as one rounded mass.)
+        if (!own && leaf && lendable) {
+            bounce = lent;
+        } else {
+            bounce = voxel_bounce(w, write_buffer(extras.gi_light), world, surface_n);
+        }
+    }
+    if (own) {
+        lent = bounce;
+        lendable = leaf && extras.gi_on != 0;
     }
     // Reflections: the voxel cone along the mirror direction, and the
     // screen's weight for reflect.slang.
@@ -1513,15 +1551,28 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
     // rain or snow drawn over it; small at the distances skin shows).
     const float3 spread_light = (diffuse_sun + diffuse_lamps) * scatter_strength;
     color -= spread_light;
+    // The light's parts alone (debug views; skin's spread light is left out of them).
+    const float3 mirrored = max(color + spread_light - diffuse_sun - diffuse_lamps - emissive, float3(0.0, 0.0, 0.0));
+    if (f.debug_view == k_view_diffuse) {
+        color -= mirrored;
+    } else if (f.debug_view == k_view_specular) {
+        color = mirrored;
+    }
     if (translucency > 0.0 && !lobes.hair) { // (hair cards have their backlight)
         // Thin surfaces lit from behind: the sun through them, tinted by
         // their colour, shadowed as the side facing it (the leaf itself
         // does not shade its own back).
-        const float back = saturate(-dot(n, f.sun_direction.xyz));
+        // (A leaf by its own face, not the crown's bent normal: its one lookup was on that side.)
+        const float back = leaf ? (leaf_away ? saturate(-dot(surface_n, f.sun_direction.xyz)) : 0.0)
+                                : saturate(-dot(n, f.sun_direction.xyz));
         if (back > 0.0) {
-            const float shine = sun_visibility(extras.shadows, world, -surface_n, f.sun_direction.xyz, pixel_size * shown_pixels(f)) * clouds;
+            const float shine = leaf ? leaf_shine
+                                     : sun_visibility(extras.shadows, world, -surface_n, f.sun_direction.xyz, pixel_size * shown_pixels(f)) * clouds;
             color += base * ((1.0 - saturate(metal)) * translucency * back * shine / k_pi) * f.sun_light.rgb;
         }
+    }
+    if (f.debug_view == k_view_bounce) {
+        color = k_lighting_albedo * bounce.rgb * bounce.w;
     }
     float through = 1.0; // of the reflection, which reflect.slang adds over the fog and clouds
     if (sky_on) {
@@ -1539,7 +1590,9 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
                   (1.0 - planar) // (a mirror has its image)
             : 0.0;
     // (Under a fiftieth it is not worth a ray: rough plastics and stone seen face on.)
-    const float3 screen_part = saturate(spec_weight * (screen_weight * through));
+    // (The diffuse and bounce views: no reflections added after.)
+    const float3 screen_part = f.debug_view == k_view_diffuse || f.debug_view == k_view_bounce
+                                   ? float3(0.0, 0.0, 0.0) : saturate(spec_weight * (screen_weight * through));
     const uint3 q = max(screen_part.x, max(screen_part.y, screen_part.z)) < 0.02 ? uint3(0u, 0u, 0u) : uint3(round(screen_part * 1023.0));
     o.gloss = uint2(q.x | (q.y << 10) | (q.z << 20), pack_gloss_normal(n, rough));
     o.reflected = float4(min(spec_light, float3(60000.0, 60000.0, 60000.0)), 0.0);
@@ -1636,6 +1689,8 @@ Shaded shade_pixel(float4 position, bool spread) {
     float change = variance;
     bool beside = true; // right by the own surface: a crease, where the screen's images matter most
     float share = float(group_own_samples(groups)) / float(max(listed, 1u));
+    float4 lent = float4(0.0, 0.0, 0.0, 0.0);
+    bool lendable = false;
     [loop] for (uint turn = 0u; turn < surfaces; ++turn) {
         if (turn != 0u) {
             Texture2DMS<uint2> samples = read_texture_ms_uint2(extras.sample_vis);
@@ -1654,7 +1709,7 @@ Shaded shade_pixel(float4 position, bool spread) {
             share = float(group_samples(groups, turn - 1u)) / float(listed);
         }
         const bool own = turn == 0u;
-        const Shaded shaded = shade_surface(f, extras, through, v, h, change, own && spread && groups == 0u, own, beside);
+        const Shaded shaded = shade_surface(f, extras, through, v, h, change, own && spread && groups == 0u, own, beside, lent, lendable);
         if (groups != 0u) {
             const float weight = mix_in(m, f, shaded.radiance, share);
             if (own) {
@@ -1835,7 +1890,9 @@ float4 ps_glass(float4 position : SV_Position) : SV_Target {
         float unused = 1.0;
         air = apply_dust(extras, f, air, v, distance, unused);
     }
-    const Shaded own = shade_surface(f, extras, position, vis, s, 0.0, false, true, false);
+    float4 lent = float4(0.0, 0.0, 0.0, 0.0);
+    bool lendable = false;
+    const Shaded own = shade_surface(f, extras, position, vis, s, 0.0, false, true, false, lent, lendable);
     const float3 shown = own.radiance.rgb + max(through - air, float3(0.0, 0.0, 0.0)) * tint * (1.0 - fresnel);
     return float4(min(shown, float3(60000.0, 60000.0, 60000.0)), 1.0);
 }

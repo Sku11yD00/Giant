@@ -933,6 +933,21 @@ an offline cooker can use it without a device.
   how fast it changes across the pixel (`ps_cut_samples`; which samples,
   by the triangle's place in its cluster), so a leaf's edge inside its card is smoothed like
   the card's own. The depth pyramid takes the farthest of every sample.
+  Leaves made as triangles of their own (a two-sided material with
+  `canopy`: "Trees made from rules") are sorted apart, for by the rule
+  above each leaf is a surface and a crown's every pixel an edge of
+  three: samples of one such instance within 2% in depth of its first
+  are one surface (shown by the triangle most of them see, at its
+  depth), and a pixel whose own surface is a leaf lists one other at
+  most. `resolve.slang` shades such a leaf cheaply as well: its shadow
+  is looked up once, on its side towards the sun (its lit face, or
+  where it faces away the sun through it, by the leaf's own face and
+  not the crown's bent normal), without the soft edge; and the pixel's
+  other leaves take the own leaf's bounce light, wherever they are (an
+  edge's share). A crown as one closed mesh with `canopy` is shaded
+  as before, soft shadows and all. (Under a wood at 4K on the
+  owner's machine the first try shaded for 28 ms: three shadings a
+  pixel, each with two soft shadow lookups and a bounce lookup.)
   Limits, left open: creases and inner edges of one instance, and
   water's, particles' and hair's own edges, are left to SMAA; what is
   behind an edge is shaded without the passes that come after shading,
@@ -1055,6 +1070,46 @@ an offline cooker can use it without a device.
 - **CPU path.** `gpu_culling = false` chooses the cut on the CPU (frustum
   only) and feeds the same raster and shading passes; tests use it for
   exact counts.
+
+### Trees made from rules
+
+`geometry::make_tree(kind, seed)` (`tree.h`) makes a whole tree as
+triangles: the trunk, limbs, branches and twigs as tapering tubes (the
+`wood` mesh) and every leaf as four triangles of its own (the `leaves`
+mesh). There are no cards cut out by a texture's alpha, because those
+shimmer without temporal anti-aliasing. A broadleaf is about 12 m and
+some 140,000 triangles, a conifer about 16 m and some 110,000 to
+120,000. The same kind and seed give the same tree on every machine.
+
+- **Far levels of leaves.** A mesh of separate leaves has nothing to
+  collapse as a surface, so its far levels would keep every leaf or go
+  bald. `build_piece_clusters(mesh, piece_triangles)` instead merges
+  the leaves two by two, nearest together, each pair into one leaf at
+  their middle with the area of both, so a crown keeps its cover in
+  half the triangles a level. The wood goes through `build_clusters`
+  as any mesh does.
+- **Names.** The editor's `MeshLibrary` loads a tree by name, as it
+  does a file: `@tree/<broadleaf|conifer>/<seed>/<wood|leaves>`
+  (`MeshLibrary::k_tree_prefix`). The wood comes with a bark look, the
+  leaves with a two-sided, translucent look marked `canopy` and
+  `flutter`, so wind moves them and the voxel world takes them as
+  leafy. A name that does not fit is refused with the format in the
+  error. A kit's pieces name the two meshes, so a scatter layer plants
+  such trees as it does any kit.
+- **From afar.** A crown of leaves made as triangles shades itself,
+  leaf over leaf with dark between; one voxel of it, or a far tile's
+  lit top, does not. So where such a material (two-sided, with
+  `canopy`) stands in as voxels, and where a kit with such a piece is
+  a far tile, the colour is `render::leaves_from_afar` of the leaves'
+  own: darker and deeper, by what the trees drawn measured beside
+  their tiles. In a kit's far colour the pieces that are not leaves
+  count a tenth (a wood of such trees is not half bark). A crown's
+  voxel with such leaves in it is their colour alone, whatever wood's
+  triangles are in it too.
+- **Looking and timing.** `tools/trees_probe.py` plants a grove of
+  five such trees as kits at a spacing given, looks from four places
+  (under, at the edge, over, far) and prints the frame's times and the
+  GPU's passes for each, with a screenshot.
 
 ## World cells (N3 part 1)
 
@@ -1571,7 +1626,10 @@ cut into tiles, one per world cell, kept in `Scene::terrain`:
   a thin wood is a sparse field of whole squares and any other solid;
   voxels filled and left out one by one, up the wood too, showed from
   afar as a checker of light and dark cubes and steps; its colour taken darker,
-  `far_canopy_shade`: 0.68, 15% more or less in patches over 48 m,
+  `far_canopy_shade`: 0.83, 15% more or less in patches over 48 m
+  (a far wood keeps half the sky and sun its voxels' flat faces would
+  mirror, `k_wood_sheen`: with all of it a dark wood's tiles were grey
+  and pale beside its trees drawn, with none dark and flat),
   and a voxel that a tree's leaves standing in fill most of
   (`BrickBuilder::set_canopy`: a material with `canopy` or `flutter`)
   is a far wood's too, whole, its colour `k_leaf_voxel_shade` darker,

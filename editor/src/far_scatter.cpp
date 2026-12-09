@@ -139,6 +139,14 @@ ScatterShapes ScatterShapeMaker::shapes(const world::Scene& scene, const render:
                 if (kit == nullptr) continue;
                 double weight = 0.0;
                 Vec3 color{};
+                // From afar and from above a tree is its leaves: where a kit has leaves made as
+                // triangles (two-sided, with `canopy`; not a closed crown or cards), the others (a trunk and branches as wide
+                // as the crown) count for a tenth, or a wood of such trees would be half bark's colour.
+                // And such a crown shades itself, leaf over leaf with dark between, which a far
+                // tile's lit top does not: darker and deeper in colour by what the drawn trees were
+                // beside their tiles (render::leaves_from_afar, as the voxel world's stand-ins take).
+                const auto leafy = [](const world::KitPiece& piece) { return piece.material.canopy > 0.0f && piece.material.two_sided; };
+                const bool any_leafy = std::any_of(kit->pieces.begin(), kit->pieces.end(), leafy);
                 for (const world::KitPiece& piece : kit->pieces) {
                     const Extent e = extent_of(piece.shape, piece.mesh);
                     if (!(e.radius > 0.0f)) continue;
@@ -149,11 +157,12 @@ ScatterShapes ScatterShapeMaker::shapes(const world::Scene& scene, const render:
                     if (!std::isfinite(reach) || !std::isfinite(top)) continue;
                     shape.radius = std::max(shape.radius, reach);
                     shape.height = std::max(shape.height, top);
-                    const float w = e.radius * wide * e.radius * wide;
+                    const float w = e.radius * wide * e.radius * wide * (any_leafy && !leafy(piece) ? 0.1f : 1.0f);
                     color = color + color_of(piece.material) * w;
                     weight += static_cast<double>(w);
                 }
                 if (weight > 0.0) shape.color = color * static_cast<float>(1.0 / weight);
+                if (any_leafy) shape.color = render::leaves_from_afar(shape.color);
             } else {
                 const Extent e = extent_of(item.shape, item.mesh);
                 shape.radius = e.radius;

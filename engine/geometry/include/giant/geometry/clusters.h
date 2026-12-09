@@ -100,6 +100,19 @@ struct Growing {
 };
 ClusterMesh build_clusters(const TriangleMesh& mesh, std::span<const u8> locked = {}, const Growing& growing = {});
 
+// Leaves: a mesh of many small separate pieces, each `piece_triangles`
+// triangles in a row of `mesh.indices` (make_tree's leaves). Simplifying
+// such a mesh as a surface finds nothing to collapse, and its far levels
+// either keep every piece or lose them all, so a far crown goes bald.
+// Here each coarser level instead merges the pieces two by two, nearest
+// together: one piece at the pair's middle (weighted by area), shaped as
+// the larger, scaled to the area of both, so the crown keeps about the
+// cover it had, in half as many triangles. Its error is how far the
+// original pieces' middles moved plus how much it grew. Clusters hold up
+// to k_cluster_max_triangles / piece_triangles pieces; no vertex grows
+// (`grow` is empty: a flat leaf has no outside to grow towards).
+ClusterMesh build_piece_clusters(const TriangleMesh& mesh, u32 piece_triangles);
+
 // A skinned mesh's clusters, vertices merged only where their weights
 // and morph deltas match too. `weights` is one per ClusterMesh vertex;
 // `morphs` are the mesh's targets, in its order, their deltas renumbered to

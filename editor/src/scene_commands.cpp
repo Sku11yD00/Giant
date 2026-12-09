@@ -861,6 +861,9 @@ const char* to_string(render::DebugView v) {
     case render::DebugView::voxels: return "voxels";
     case render::DebugView::lighting: return "lighting";
     case render::DebugView::far_woods: return "far_woods";
+    case render::DebugView::diffuse_light: return "diffuse_light";
+    case render::DebugView::specular_light: return "specular_light";
+    case render::DebugView::bounce_light: return "bounce_light";
     }
     return "lit";
 }
@@ -869,7 +872,8 @@ render::DebugView debug_view_from(const std::string& name) {
     for (const auto v : {render::DebugView::lit, render::DebugView::clusters,
                          render::DebugView::lod_levels, render::DebugView::triangles,
                          render::DebugView::voxels, render::DebugView::lighting,
-                         render::DebugView::far_woods}) {
+                         render::DebugView::far_woods, render::DebugView::diffuse_light,
+                         render::DebugView::specular_light, render::DebugView::bounce_light}) {
         if (name == to_string(v)) return v;
     }
     return render::DebugView::lit;
@@ -1155,7 +1159,7 @@ Json import_meshes(EditorState& state, const std::vector<std::string>& paths) {
     return errors;
 }
 
-Json streaming_json(const WorldStreaming& w, const FarGround* far) {
+Json streaming_json(const WorldStreaming& w, const FarGround* far, const ScatterPlacer* scatter) {
     const StreamingSettings& k = w.settings;
     Json out = {{"load_radius", k.load_radius},           {"unload_margin", k.unload_margin},
                 {"entities_per_frame", k.entities_per_frame}, {"reads_in_flight", k.reads_in_flight},
@@ -1166,6 +1170,9 @@ Json streaming_json(const WorldStreaming& w, const FarGround* far) {
         out["far_radius_2"] = far->settings.radius[1];
         // As used: level 1 at least load_radius + 5800 m, level 2 at least level 1.
         out["far_radius_used"] = {far->radius(1, w), far->radius(2, w)};
+    }
+    if (scatter != nullptr) {
+        out["scatter_radius"] = scatter->radius;
     }
     return out;
 }
@@ -2086,7 +2093,7 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
                   {"tiles_unloaded", s.tiles_unloaded},
                   {"seen_far", s.seen_far},
                   {"far_ground", state.far_ground != nullptr ? far_ground_json(*state.far_ground) : Json(nullptr)},
-                  {"streaming", streaming_json(*state.world, state.far_ground)}});
+                  {"streaming", streaming_json(*state.world, state.far_ground, state.scatter)}});
          }});
 
     add(registry,
@@ -2098,7 +2105,9 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
          "cells to unload (unload_every), how many cells may unload in one frame (unloads_per_frame; "
          "the rest go in the next frames), and how far the far ground's level-1 (512 m) and level-2 "
          "(4096 m) chunks load (far_radius_1, far_radius_2; level 1 should reach past load_radius by "
-         "about 5800 m). Not undoable: a view setting.",
+         "about 5800 m), and how far the scatter layers' plants are placed as instances (scatter_radius, "
+         "metres, 2048 as it comes; past it their far tiles stand for them: less for trees of many "
+         "triangles, a few hundred metres). Not undoable: a view setting.",
          Json::parse(R"({"type": "object", "additionalProperties": false, "properties": {
              "load_radius": {"type": "number", "minimum": 64, "maximum": 8192},
              "unload_margin": {"type": "number", "minimum": 0, "maximum": 10000},
@@ -2106,6 +2115,7 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
              "reads_in_flight": {"type": "integer", "minimum": 1, "maximum": 256},
              "unload_every": {"type": "integer", "minimum": 1, "maximum": 10000},
              "unloads_per_frame": {"type": "integer", "minimum": 1, "maximum": 1000000},
+             "scatter_radius": {"type": "number", "minimum": 128, "maximum": 16384},
              "far_radius_1": {"type": "number", "minimum": 0, "maximum": 65536},
              "far_radius_2": {"type": "number", "minimum": 0, "maximum": 131072}}})"),
          false,
@@ -2125,7 +2135,10 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
                  f.radius[0] = args.value("far_radius_1", f.radius[0]);
                  f.radius[1] = args.value("far_radius_2", f.radius[1]);
              }
-             return CommandResult::success(streaming_json(*state.world, state.far_ground));
+             if (state.scatter != nullptr) {
+                 state.scatter->radius = args.value("scatter_radius", state.scatter->radius);
+             }
+             return CommandResult::success(streaming_json(*state.world, state.far_ground, state.scatter));
          }});
 
     add(registry,
@@ -2415,7 +2428,7 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
               {"additionalProperties", false},
               {"properties",
                {{"lod_error_pixels", number(0.1, 64, "Pixels of error allowed. Default 1.")},
-                {"debug_view", {{"enum", {"lit", "clusters", "lod_levels", "triangles", "voxels", "lighting", "far_woods"}}}},
+                {"debug_view", {{"enum", {"lit", "clusters", "lod_levels", "triangles", "voxels", "lighting", "far_woods", "diffuse_light", "specular_light", "bounce_light"}}}},
                 {"gpu_culling", {{"type", "boolean"}}},
                 {"occlusion_culling", {{"type", "boolean"}}},
                 {"mesh_shaders", {{"type", "boolean"}}},

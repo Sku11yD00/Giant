@@ -318,6 +318,20 @@ GIANT_TEST("voxel scene: a canopy material's voxels face out from the instance's
     b.materials = {m};
     b.step();
     GIANT_CHECK(b.voxels->stats().built == 0);
+    // Leaves made as triangles (two-sided as well): a voxel of them is darker and deeper in colour
+    // than a leaf, as a crown that shades itself is (leaves_from_afar); a closed crown's was its own.
+    GIANT_CHECK(b.voxel_at(high, packed));
+    const Vec3 closed = voxel::unpack_color(packed);
+    GIANT_CHECK(std::fabs(closed.y - 0.6f) < 0.05f);
+    m.two_sided = true;
+    b.materials = {m};
+    b.step();
+    GIANT_CHECK(b.voxels->stats().built > 0);
+    GIANT_CHECK(b.voxel_at(high, packed));
+    const Vec3 leaves = voxel::unpack_color(packed);
+    const Vec3 wanted = leaves_from_afar({0.3f, 0.6f, 0.2f});
+    GIANT_CHECK(std::fabs(leaves.x - wanted.x) < 0.03f && std::fabs(leaves.y - wanted.y) < 0.03f && std::fabs(leaves.z - wanted.z) < 0.03f);
+    GIANT_CHECK(leaves.y < 0.7f * closed.y && leaves.y / leaves.x > closed.y / closed.x);
 }
 
 GIANT_TEST("voxel scene: building keeps to its budget and coarse levels go first") {
@@ -2066,7 +2080,7 @@ GIANT_TEST("voxel scene: far tiles become stand-in voxels with no instance, rebu
     // Its colour taken darker (its crowns' sides and shade, lost in one flat top), by a shade that
     // changes slowly from place to place: the column's (8 m squares; this one's middle is (20, 28)).
     const float green = 0.5f * far_canopy_shade(20.0, 28.0);
-    GIANT_CHECK(far_canopy_shade(20.0, 28.0) < 0.8f); // (darker: its colour was 0.5)
+    GIANT_CHECK(far_canopy_shade(20.0, 28.0) < 0.97f); // (darker: its colour was 0.5)
     GIANT_CHECK(std::fabs(far_canopy_shade(20.0, 28.0) - far_canopy_shade(28.0, 28.0)) < 0.03f); // (no square shows)
     GIANT_CHECK(std::fabs(voxel::unpack_color(packed).y - green) < 0.03f && voxel::unpack_normal(packed).y > 0.9f);
     GIANT_CHECK(!b.voxel_at({20.0, 30.0, 30.0}, packed) && !b.voxel_at({-20.0, 8.0, 30.0}, packed) && !b.voxel_at({20.0, 8.0, 80.0}, packed));

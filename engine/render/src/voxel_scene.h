@@ -306,6 +306,7 @@ private:
         float coverage = 1.0f; // its material's (cut-outs: under 1)
         float canopy = 0.0f;   // its material's: facing bent out from its middle
         bool leafy = false;    // its material's: a tree's leaves (leafy_of)
+        bool leaves = false;   // and leaves made as triangles (leaves_of)
         Box box;      // world bounds (empty: no mesh)
         bool large = false; // in m_large, not the grid
         bool stand_in = false; // small enough for the far field to stand in for
@@ -336,6 +337,7 @@ private:
             float coverage = 1.0f;
             float canopy = 0.0f;
             bool leafy = false;
+            bool leaves = false;
             bool stand_in = false;
             bool ground = false; // Instance::ground
             u32 mesh = 0; // into meshes
@@ -447,6 +449,8 @@ private:
     // A tree's leaves (a crown that bends its light out, or leaves that flutter): where it stands
     // in, a far wood (voxel::BrickBuilder::set_canopy).
     bool leafy_of(const Instance& in, std::span<const Material> materials) const;
+    // Leaves made as triangles (two-sided, with canopy): a crown's voxel is their colour alone.
+    bool leaves_of(const Instance& in, std::span<const Material> materials) const;
     // Marks the material rows whose voxel look (colour, coverage, canopy) changed
     // since the last update in m_material_changed; true if any did.
     bool material_changes(std::span<const Material> materials);
@@ -637,6 +641,7 @@ private:
         float coverage = 1.0f;
         float canopy = 0.0f;
         bool leafy = false;
+        bool leaves = false;
         bool operator==(const MaterialLook&) const = default;
     };
     std::vector<MaterialLook> m_material_looks; // per material row, as last seen

@@ -797,6 +797,22 @@ GIANT_TEST("voxel: a block of small things fills voxels by its cover, as stand-i
     b.reset(8.0f, 7);
     b.add_triangle({1.0f, 1.0f, 1.0f}, {1.0f, 7.0f, 1.0f}, {7.0f, 1.0f, 1.0f}, green, true);
     GIANT_CHECK(!cut_voxel(b.build().voxels[voxel_index(0, 0, 0)])); // (reset: not leafy)
+    // Leaves made as triangles with the wood that carries them (leafy too, three triangles to their
+    // one): the voxel is the leaves' colour alone; without such leaves, the triangles' mean.
+    const Vec3 bark{0.4f, 0.1f, 0.1f};
+    for (const bool made : {true, false}) {
+        b.reset(8.0f, 7);
+        b.set_canopy(true, made);
+        b.add_triangle({1.0f, 1.0f, 1.0f}, {1.0f, 7.0f, 1.0f}, {7.0f, 1.0f, 1.0f}, green, true);
+        b.set_canopy(true);
+        for (int twig = 0; twig < 3; ++twig) {
+            b.add_triangle({1.0f, 1.0f, 2.0f}, {1.0f, 7.0f, 2.0f}, {7.0f, 1.0f, 2.0f}, bark, true);
+        }
+        brick = b.build();
+        GIANT_CHECK(cut_voxel(brick.voxels[voxel_index(0, 0, 0)]));
+        const Vec3 seen = unpack_color(brick.voxels[voxel_index(0, 0, 0)]);
+        GIANT_CHECK(made ? seen.y > 2.0f * seen.x : seen.x > seen.y);
+    }
     // A far tree's triangles in it as well (an instance standing in at a tile's edge): a wood still, its
     // slab the blocks' (shaded as the woods around it, not a square of its own).
     b.reset(64.0f, 7);

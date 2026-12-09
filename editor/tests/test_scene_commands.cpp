@@ -201,6 +201,12 @@ GIANT_TEST("editor: render settings are view state") {
     GIANT_CHECK(!f.commands.can_undo());
     GIANT_CHECK(!f.run("set_render_settings", {{"lod_error_pixels", 0.0}}).ok); // below the minimum
     GIANT_CHECK(!f.run("set_render_settings", {{"debug_view", "wireframe"}}).ok);
+    // The light's parts alone (diffuse, mirrored, bounce) are views by name too.
+    for (const char* view : {"diffuse_light", "specular_light", "bounce_light"}) {
+        const auto part = f.run("set_render_settings", {{"debug_view", view}});
+        GIANT_CHECK(part.ok && part.value["debug_view"] == view);
+    }
+    GIANT_CHECK(f.state.render_settings.debug_view == render::DebugView::bounce_light);
     // Shadow softness: the real sun by default, 0 (hard) to 4.
     GIANT_CHECK(f.run("get_render_settings").value["shadow_softness"] == 1.0);
     GIANT_CHECK(f.run("set_render_settings", {{"shadow_softness", 0.0}}).ok && f.state.render_settings.shadow_softness == 0.0f);

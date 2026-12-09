@@ -362,6 +362,43 @@ GIANT_TEST("far scatter: what each item is from afar") {
     GIANT_CHECK(shapes[0][1].coverage < 1.0f && shapes[0][2].height == 0.0f); // a crown lets light through; a plane has no height
 }
 
+GIANT_TEST("far scatter: a kit of wood and leaves is its leaves' colour from afar") {
+    // Two pieces as wide as each other (a made tree's wood and its leaves are): by width alone
+    // the far tiles would be half bark, a grey wood beside the green trees drawn.
+    world::Scene scene;
+    world::Kit kit;
+    kit.name = "tree";
+    world::KitPiece wood;
+    wood.shape = world::Shape::cube;
+    wood.material.base_color = {0.4f, 0.0f, 0.0f};
+    world::KitPiece leaves = wood;
+    leaves.material.base_color = {0.0f, 0.4f, 0.0f};
+    leaves.material.canopy = 0.5f;
+    leaves.material.two_sided = true;
+    kit.pieces = {wood, leaves};
+    scene.kits.push_back(kit);
+    world::ScatterLayer l = stones();
+    l.items.clear();
+    world::ScatterItem item;
+    item.shape = world::Shape::kit;
+    item.kit = "tree";
+    l.items.push_back(item);
+    scene.scatter = {l};
+    ScatterShapeMaker maker;
+    const ScatterShapes shapes = maker.shapes(scene, nullptr, nullptr, nullptr);
+    GIANT_CHECK(shapes.size() == 1 && shapes[0].size() == 1);
+    if (shapes.size() == 1 && shapes[0].size() == 1) {
+        GIANT_CHECK(shapes[0][0].color.y > 8.0f * shapes[0][0].color.x);
+        // And darker than the leaves' own colour: a crown of leaves shades itself.
+        GIANT_CHECK(shapes[0][0].color.y > 0.1f && shapes[0][0].color.y < 0.3f);
+    }
+    // A closed crown with `canopy` (not two-sided) is no such leaves: the pieces count by their width, as before.
+    scene.kits[0].pieces[1].material.two_sided = false;
+    ScatterShapeMaker plain;
+    const ScatterShapes even = plain.shapes(scene, nullptr, nullptr, nullptr);
+    GIANT_CHECK(even.size() == 1 && even[0].size() == 1 && std::fabs(even[0][0].color.y - even[0][0].color.x) < 1e-5f);
+}
+
 #include "../src/editor_commands.h"
 
 GIANT_TEST("far scatter: set_far_scatter and get_scatter's report") {

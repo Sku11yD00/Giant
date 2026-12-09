@@ -7,6 +7,7 @@ giant_module(geometry
     src/groom.cpp
     src/pose_bake.cpp
     src/shapes.cpp
+    src/tree.cpp
     src/vertex.cpp
   DEPENDS core anim
 )
@@ -20,4 +21,5 @@ giant_module_tests(geometry
     tests/test_geometry.cpp
     tests/test_groom.cpp
     tests/test_pose_bake.cpp
+    tests/test_tree.cpp
 )

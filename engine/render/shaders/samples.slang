@@ -36,12 +36,29 @@ struct SamplesPush {
     uint visible;        // read: the visible list ((instance, cluster) entries)
     uint visible_offset;
     uint surfaces;       // of a pixel that are listed to be shaded, its own with them (2 to 4)
+    uint instances;      // read: the instance buffer and the materials, to tell a leaf's samples
+    uint instance_offset;
+    uint materials;
+    uint material_offset;
+    uint material_count;
+    uint leaves;         // 1: leaves are told (0 where the buffers are not there)
 };
 ConstantBuffer<SamplesPush> push : register(b0);
 
 // Depths (reverse-Z: near over the distance) this near where the slope puts
 // them, as a share of the nearer's, run on: half a percent of the distance.
 static const float k_same_surface = 0.005;
+// Leaves (a two-sided material with `canopy`): each a triangle or four of its own, so the rule
+// above makes every leaf a surface and a crown's every pixel an edge of three, shaded three times
+// over. So samples of one such instance this near in depth to its first, as a share of the
+// distance, are one surface (leaves by each other, lit alike; shown by the triangle most of them
+// see, at that triangle's depth), and a pixel whose own surface is a leaf lists one other at most: the
+// leaf's edge against the sky, a trunk or the next crown is as smooth as before, and what is
+// lost, a third leaf's part of a pixel, did not show (the owner's machine, 2026-12-08: the same
+// edges and shimmer, 3.4 ms less shading under a wood at 4K).
+static const float k_leaf_depth = 0.02;
+static const uint k_material_bytes = 64; // gpu::Material; flags at +48, canopy at +60
+static const uint k_material_two_sided = 2u;
 
 [shader("vertex")]
 float4 vs_main(uint vertex_id : SV_VertexID) : SV_Position {
@@ -87,10 +104,18 @@ Sorted sorted<let N : uint>(int2 pixel) {
     }
     // Each sample's instance (nothing drawn: none).
     uint instance[N];
+    bool leafy[N]; // a leaf's (a two-sided material with `canopy`)
     [unroll] for (uint i = 0; i < N; ++i) {
         instance[i] = 0xFFFFFFFFu;
+        leafy[i] = false;
         if (v[i].x != 0u) {
             instance[i] = read_buffer(push.visible).Load(push.visible_offset + (v[i].x - 1u) * 8u);
+            if (push.leaves != 0u) {
+                const uint material = read_buffer(push.instances).Load(push.instance_offset + instance[i] * k_instance_bytes + 52u) & 0x7FFFFFFFu;
+                const uint look = read_buffer(push.materials).Load(push.material_offset + min(material, push.material_count) * k_material_bytes + 48u);
+                const float canopy = asfloat(read_buffer(push.materials).Load(push.material_offset + min(material, push.material_count) * k_material_bytes + 60u));
+                leafy[i] = canopy > 0.0 && (look & k_material_two_sided) != 0u;
+            }
         }
     }
     // Each sample joins the first earlier surface it is of (told by that
@@ -106,6 +131,9 @@ Sorted sorted<let N : uint>(int2 pixel) {
                 if (!same && instance[i] == instance[j] && v[i].x != 0u) {
                     const float carried = z[j] + dot(slope[j], place[i] - place[j]);
                     same = abs(z[i] - carried) <= k_same_surface * max(z[i], z[j]);
+                    if (!same && leafy[i] && leafy[j]) {
+                        same = abs(z[i] - z[j]) <= k_leaf_depth * max(z[i], z[j]);
+                    }
                 }
                 if (same) {
                     leader[i] = j;
@@ -143,6 +171,15 @@ Sorted sorted<let N : uint>(int2 pixel) {
     }
     o.vis = v[shown];
     o.depth = sum / float(count[own]);
+    if (leafy[own]) {
+        // Leaves merged across a gap: the shown leaf's own depth (the mean would lie between
+        // leaves, where nothing is, for the passes that read depth).
+        float shown_sum = 0.0;
+        [unroll] for (uint i = 0; i < N; ++i) {
+            shown_sum += leader[i] == own && all(v[i] == v[shown]) ? z[i] : 0.0;
+        }
+        o.depth = shown_sum / float(max(most, 1u));
+    }
     o.groups = 0u;
     if (count[own] < n) {
         // The others, the one with the most samples first (the earliest of
@@ -150,6 +187,7 @@ Sorted sorted<let N : uint>(int2 pixel) {
         uint word = count[own];
         uint shift = k_group_first;
         uint taken = 1u << own;
+        const uint allowed = leafy[own] ? 2u : push.surfaces;
         [unroll] for (uint k = 1u; k < 4u; ++k) {
             uint best = 0u;
             uint best_count = 0u;
@@ -159,7 +197,7 @@ Sorted sorted<let N : uint>(int2 pixel) {
                     best_count = count[i];
                 }
             }
-            if (best_count != 0u && k < push.surfaces) {
+            if (best_count != 0u && k < allowed) {
                 word |= (best | (best_count << 3u)) << shift;
                 shift += k_group_bits;
                 taken |= 1u << best;
