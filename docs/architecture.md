@@ -5010,19 +5010,28 @@ reads the window, not the lake it was cut from. Each frame the renderer
 copies the surface it made for drawing (the vertices: a height and a
 velocity a corner) into one of three readback buffers
 (`WaterSim::keep_surface`), and `Renderer::water_sim_surface` gives the
-newest the GPU is done with (two or three frames old; no wait, no stall;
-none on the null device). The editor's `WaterWake::float_on` hands it to
+newest the GPU is done with (three or four frames old by the time the
+physics steps on it; no wait, no stall; none on the null device). The
+editor's `WaterWake::float_on` hands it to
 `PhysicsWorld::set_moving_water`: inside that rectangle the physics'
 water is the window's, corner by corner (blended between four), in place
-of the scene's. So a hole struck in a lake is dry until it fills (what
-floated there falls to its bed, and rises with the water coming in),
-waves lift, and the flow carries. A lookup there is a few array reads
-(cheaper than a lake's shore). The bodies in the window are woken when it
-comes, when it goes, and twice a second while it stays, so one asleep on
-a dry bed is lifted when the water reaches it. A surface from another
-window is not taken, and once the window sleeps the physics has the
-scene's water everywhere again. It is made while the water is drawn; the
-sound of water and swimmers use the same lookup.
+of the scene's lakes and rivers; a sea over it is the sea still (the
+higher of the two). So a hole struck in a lake is dry until it fills
+(what floated there falls to its bed, and rises with the water coming
+in), waves lift, and the flow carries. A lookup there is a few array
+reads (cheaper than a lake's shore); reading a surface and giving it is
+about 0.1 ms a frame at 128 cells a side, 0.5 ms at the most (512). All
+the bodies in the window are woken when it comes and when it goes; while
+it stays only those its surface passes (where a corner's level has moved
+2 cm since they were last woken, one box of them a quarter second), so
+one asleep on a dry bed is lifted when the water reaches it and what
+rests under still water sleeps on. A surface from another window is not
+taken; corners over no ground are dry; with no new surface for 8 frames
+(it is made while the water is drawn), or once the window sleeps, the
+physics has the scene's water everywhere again. The sound of water and
+swimmers use the same lookup. Not yet: the surface's slope (bodies do
+not lean with its waves), and water beside a standing foot reads up to
+its lift high.
 
 ## Navigation
 

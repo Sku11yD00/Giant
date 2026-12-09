@@ -1120,12 +1120,23 @@ struct WaterSimInput {
 // (0, 0)'s outer corner (WaterSimInput::origin), rows along x; each one's
 // surface measured from origin.y (under the ground where it is dry) and the
 // water's velocity there (m/s). `start` is the WaterSimInput::start it
-// belongs to. Made while the water is drawn (RenderSettings::water).
+// belongs to. Made while the water is drawn (RenderSettings::water, the lit
+// view): not drawn, there is none. A window whose side is not a whole
+// number of quads (over 256 cells, an odd count) leaves its last part-quad
+// out: there the caller's own water stands.
 struct WaterSimSurface {
     u64 start = 0;
     u32 across = 0, down = 0;
     float spacing = 0.0f;
     std::vector<float> level, flow_x, flow_z;
+    // Room for the biggest window's (257 corners a side), so reading one
+    // never allocates in a frame.
+    void reserve() {
+        constexpr usize most = usize{k_water_sim_cells / 2 + 1} * (k_water_sim_cells / 2 + 1);
+        level.reserve(most);
+        flow_x.reserve(most);
+        flow_z.reserve(most);
+    }
 };
 // A sea (FrameInput::seas): the renderer draws it everywhere, as rings
 // round the camera out past the horizon (fine out to 2 km, each 1.03 times

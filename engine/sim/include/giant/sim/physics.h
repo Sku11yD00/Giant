@@ -534,16 +534,21 @@ public:
     // sea rises and falls with the swell (set_swell).
     void set_water(std::span<const world::Water> water, bool wake = true);
     // Water that moves (living ground, piece 3c): inside one rectangle the
-    // surface is as given, corner by corner, in place of set_water's there
-    // (a hole struck in a lake is dry until it fills; what floats rides the
-    // waves and is carried by the flow). `level` is each corner's surface
-    // measured from `base` (under the ground where it is dry), `flow_x` and
-    // `flow_z` the water's velocity there (m/s), `across` by `down` corners
-    // `spacing` apart from (x, z), rows along x. `water` is the one of
-    // set_water's it is (WaterHere::water). Copied; nullptr or anything
-    // unusable (`water` past set_water's; set_water without it later): none, set_water's everywhere again. The bodies
-    // in it are woken when it comes, when it goes, and twice a second
-    // while it stays (water reaching one asleep on a dry bed lifts it).
+    // surface is as given, corner by corner, in place of set_water's lakes
+    // and rivers there (a hole struck in a lake is dry until it fills; what
+    // floats rides the waves and is carried by the flow); a sea over it is
+    // the sea still (the higher of the two). `level` is each corner's
+    // surface measured from `base` (under the ground where it is dry),
+    // `flow_x` and `flow_z` the water's velocity there (m/s), `across` by
+    // `down` corners `spacing` apart from (x, z), rows along x. `water` is
+    // the one of set_water's it is (WaterHere::water). Copied; nullptr or
+    // anything unusable (`water` past set_water's): none, set_water's
+    // everywhere again; set_water itself ends it (give it again after).
+    // All the bodies in it are woken when it comes, moves or goes; while it
+    // stays, only those its surface passes (where a corner's level has
+    // moved 2 cm since they were last woken, a few times a second): one
+    // asleep on a dry bed the water reaches is lifted, and what rests
+    // under still water sleeps on.
     struct MovingWater {
         double x = 0.0, z = 0.0;
         double base = 0.0;

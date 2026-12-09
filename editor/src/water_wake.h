@@ -74,12 +74,15 @@ class WaterWake {
 
     // What floats and swims rides it (piece 3c): gives the physics the
     // window's surface as the GPU last finished it (Renderer::
-    // water_sim_surface; none: nullptr), in place of the scene's water
-    // there: a hole is dry until it fills, the waves lift and the flow
-    // carries. A surface of another window is not taken; asleep, the
-    // physics has the scene's water everywhere again. Each frame, before
-    // the physics steps.
-    void float_on(sim::PhysicsWorld& physics, const render::WaterSimSurface* surface);
+    // water_sim_surface; none: nullptr), in place of the scene's lakes and
+    // rivers there: a hole is dry until it fills, the waves lift and the
+    // flow carries. Corners over no ground are made dry in `surface`. A
+    // surface of another window is not taken; with none new for 8 frames
+    // (the water not drawn), or asleep, the physics has the scene's water
+    // everywhere again. Each frame, before the physics steps (the scene's
+    // water changed: PhysicsWorld::set_water ends the window's there, and
+    // update() puts it to sleep).
+    void float_on(sim::PhysicsWorld& physics, render::WaterSimSurface* surface);
 
     u64 wakes() const { return m_wakes; } // windows woken, ever
     u64 dents_outside() const {
@@ -103,6 +106,7 @@ class WaterWake {
     render::WaterSimInput m_input;
     u32 m_body = 0;    // which of the scene's water woke it
     u64 m_floated = 0; // the window (m_wakes) the physics has the surface of
+    u32 m_unread = 0;  // frames since a surface of it was read
     u64 m_wakes = 0;
     u64 m_outside = 0;
 };
