@@ -1098,6 +1098,12 @@ void eye_colors(Eye o, inout float3 base, inout float rough, inout float metal) 
 // Voxels up to this size (metres) cast the far field's shadows at full strength; larger, less.
 static const float k_far_shade_voxel = 48.0;
 
+// How far from the camera the pixel's own surface is (set by shade_surface for the pixel's other
+// surfaces), and how near a leaf (metres along the view) another surface of its pixel is shaded as
+// cheaply as the leaf.
+static float g_own_far = 0.0;
+static const float k_among_leaves = 3.0;
+
 // `spread`: skin's diffuse light goes to Shaded::subsurface (for
 // subsurface.slang to spread) instead of radiance.
 // What one surface in a pixel shows: `vis` its triangle (x 0: nothing
@@ -1108,27 +1114,13 @@ static const float k_far_shade_voxel = 48.0;
 // hemisphere's colours). `screen`: the screen's one-a-pixel images are of
 // it or of something right by it (ambient occlusion, contact shadows,
 // characters' occlusion).
-// TEST (diag_leaf_cost): the own surface's sun and light, for the pixel's others.
-static float4 g_diag_own_light = float4(0.0, 0.0, 0.0, 1.0);
-
-// How far from the camera the pixel's own surface is, a leaf, and how near that (metres along the
-// view) the pixel's other surfaces are shaded as cheaply as it.
-static float g_own_leaf_far = 0.0;
-static const float k_among_leaves = 3.0;
-
 // `lent`, `lendable`: the bounce light the pixel's own surface found, where that is a leaf
-// (a material with `canopy`): the pixel's other leaves take it for theirs.
+// (a two-sided material with `canopy`): the pixel's other leaves take it for theirs, and what
+// else is by the leaf (k_among_leaves).
 Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, float normal_change, bool spread,
                      bool own, bool screen, inout float4 lent, inout bool lendable) {
     const uint2 pixel = uint2(position.xy);
     const bool hit = vis.x != 0;
-    // TEST (diag_leaf_cost): a pixel's other surfaces left out before anything is done for them.
-    const uint diag_leaf = (extras.reflect_on >> 8u) & 7u;
-    if (!own && (diag_leaf == 1u || (diag_leaf == 2u && !hit))) {
-        Shaded taken = plain_output(float3(0.0, 0.0, 0.0));
-        taken.radiance = g_diag_own_light;
-        return taken;
-    }
     float variance = normal_change;
     // The far field: past far_start the meshes are left out (the CPU drops
     // instances wholly beyond it) and the voxel world stands in, in front
@@ -1392,23 +1384,12 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
     // (Hair cards are lit from either side: shadowed on the sun's.)
     const float3 sun_side = lobes.hair ? hair_shadow_side(surface_n, f.sun_direction.xyz)
                                        : leaf_away ? -surface_n : surface_n;
-    // TEST (diag_leaf_cost, RenderSettings): parts of the shading left out, to time them.
-    if (!own && ((diag_leaf == 3u && leaf) || (diag_leaf == 5u && !leaf) || diag_leaf == 7u)) {
-        Shaded taken = plain_output(float3(0.0, 0.0, 0.0));
-        taken.radiance = g_diag_own_light;
-        return taken;
-    }
-    if (leaf && (diag_leaf == 6u || (diag_leaf == 4u && own))) {
-        Shaded flat = plain_output(float3(0.0, 0.0, 0.0));
-        flat.radiance = float4(base * 0.2, 1.0);
-        return flat;
-    }
-    // What else a leaf's pixel holds (a branch or the ground between the leaves: `lendable` says
-    // the own surface is a leaf) is a sliver of it, shaded as cheaply: twigs behind every leaf's
-    // edge, each with a soft shadow and bounce light of its own, were half of what multisampling
-    // cost under a crown (the owner's machine, 2026-12-09). Only what is within the crown's
-    // reach of the leaf: the ground far behind it keeps its own light and soft shadows.
-    const bool among_leaves = !own && lendable && abs(length(world) - g_own_leaf_far) <= k_among_leaves;
+    // What else a leaf's pixel holds (`lendable`: the own surface is a leaf) is shaded as cheaply
+    // where it is by the leaf, a twig or a branch behind the leaf's edge: no soft shadow edge, and
+    // the leaf's bounce light (the owner's machine, 2026-12-09: 0.5 to 0.7 ms of 16 to 17 less
+    // shading under a wood at 4K, the twigs looking the same). The ground far behind the leaf
+    // keeps its own light and soft shadows; another leaf takes the bounce light wherever it is.
+    const bool among_leaves = !own && lendable && abs(length(world) - g_own_far) <= k_among_leaves;
     float sun = sun_visibility(extras.shadows, world, sun_side, f.sun_direction.xyz, pixel_size * shown_pixels(f), !leaf && !among_leaves);
     if (sun > 0.0) {
         sun *= hair_shade(extras, f.sun_direction.xyz, world); // a head's own hair on its face, on the ground
@@ -1493,7 +1474,7 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
     if (extras.gi_on != 0) {
         // (One leaf's bounce light does for the others in its pixel: it changes over metres,
         // and the leaves of a crown are lit as one rounded mass.)
-        if (among_leaves) {
+        if (among_leaves || (!own && leaf && lendable)) {
             bounce = lent;
         } else {
             bounce = voxel_bounce(w, write_buffer(extras.gi_light), world, surface_n);
@@ -1502,7 +1483,7 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
     if (own) {
         lent = bounce;
         lendable = leaf;
-        g_own_leaf_far = length(world);
+        g_own_far = length(world);
     }
     // Reflections: the voxel cone along the mirror direction, and the
     // screen's weight for reflect.slang.
@@ -1752,7 +1733,6 @@ Shaded shade_pixel(float4 position, bool spread) {
         }
         if (own) {
             o = shaded;
-            g_diag_own_light = shaded.radiance;
         }
     }
     if (groups == 0u) {

@@ -58,7 +58,8 @@ static const float k_same_surface = 0.005;
 // crown): the
 // leaf's edge against the sky, a trunk or the next crown is as smooth as before, and what is
 // lost, a third leaf's part of a pixel, did not show (the owner's machine, 2026-12-08: the same
-// edges and shimmer, 3.4 ms less shading under a wood at 4K).
+// edges and shimmer, 3.4 ms less shading under a wood at 4K; 2026-12-09, any leaf among the
+// samples: 1.4 to 2.3 ms less again).
 static const float k_leaf_depth = 0.02;
 static const uint k_material_bytes = 64; // gpu::Material; flags at +48, canopy at +60
 static const uint k_material_two_sided = 2u;

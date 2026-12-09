@@ -938,13 +938,15 @@ an offline cooker can use it without a device.
   above each leaf is a surface and a crown's every pixel an edge of
   three: samples of one such instance within 2% in depth of its first
   are one surface (shown by the triangle most of them see, at its
-  depth), and a pixel whose own surface is a leaf lists one other at
-  most. `resolve.slang` shades such a leaf cheaply as well: its shadow
+  depth), and a pixel with a leaf among its samples lists one other
+  surface at most. `resolve.slang` shades such a leaf cheaply as well: its shadow
   is looked up once, on its side towards the sun (its lit face, or
   where it faces away the sun through it, by the leaf's own face and
   not the crown's bent normal), without the soft edge; and the pixel's
   other leaves take the own leaf's bounce light, wherever they are (an
-  edge's share). A crown as one closed mesh with `canopy` is shaded
+  edge's share), and so, without a soft shadow edge either, does what
+  else the pixel holds within 3 m of the leaf (`k_among_leaves`: the
+  twigs and branches behind a leaf's edge). A crown as one closed mesh with `canopy` is shaded
   as before, soft shadows and all. (Under a wood at 4K on the
   owner's machine the first try shaded for 28 ms: three shadings a
   pixel, each with two soft shadow lookups and a bounce lookup.)

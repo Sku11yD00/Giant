@@ -4292,6 +4292,22 @@ GIANT_TEST("render: d3d12 multisampled, a pixel that holds three surfaces shows 
     if (std::abs(two[crossing] - four[crossing]) > 3) {
         GIANT_CHECK(std::abs(leaf_two[crossing] - leaf_four[crossing]) <= 2);
     }
+    // The lower sheet alone a leaf, under a plain upper one (a branch with leaves behind its
+    // edge): a pixel with a leaf among its samples lists one other surface at most all the same.
+    instances[0].material = 0;
+    frame.instances = instances;
+    const std::vector<int> under_two = draw(2);
+    const std::vector<int> under_four = draw(4);
+    u32 under_changed = 0;
+    for (usize i = 0; i < under_two.size(); ++i) {
+        under_changed += std::abs(under_two[i] - under_four[i]) > 3 ? 1u : 0u;
+    }
+    std::printf("    a leaf under a plain sheet: %u pixels differ between two and four; the crossing %d against %d\n",
+                under_changed, under_two[crossing], under_four[crossing]);
+    GIANT_CHECK(under_changed <= changed);
+    if (std::abs(two[crossing] - four[crossing]) > 3) {
+        GIANT_CHECK(std::abs(under_two[crossing] - under_four[crossing]) <= 2);
+    }
     GIANT_CHECK(!device->device_lost() && device->validation_errors() == 0);
     device->destroy(target);
 }
