@@ -797,14 +797,14 @@ GIANT_TEST("voxel: a block of small things fills voxels by its cover, as stand-i
     b.reset(8.0f, 7);
     b.add_triangle({1.0f, 1.0f, 1.0f}, {1.0f, 7.0f, 1.0f}, {7.0f, 1.0f, 1.0f}, green, true);
     GIANT_CHECK(!cut_voxel(b.build().voxels[voxel_index(0, 0, 0)])); // (reset: not leafy)
-    // Leaves made as triangles with the wood that carries them (leafy too, three triangles to their
-    // one): the voxel is the leaves' colour alone; without such leaves, the triangles' mean.
+    // Leaves made as triangles with the wood that carries them (not leafy, three triangles to their
+    // one): a crown's voxel still, the leaves' colour alone; without such leaves, the triangles' mean.
     const Vec3 bark{0.4f, 0.1f, 0.1f};
     for (const bool made : {true, false}) {
         b.reset(8.0f, 7);
         b.set_canopy(true, made);
         b.add_triangle({1.0f, 1.0f, 1.0f}, {1.0f, 7.0f, 1.0f}, {7.0f, 1.0f, 1.0f}, green, true);
-        b.set_canopy(true);
+        b.set_canopy(!made); // (their wood is not leafy; a closed crown's other triangles are)
         for (int twig = 0; twig < 3; ++twig) {
             b.add_triangle({1.0f, 1.0f, 2.0f}, {1.0f, 7.0f, 2.0f}, {7.0f, 1.0f, 2.0f}, bark, true);
         }

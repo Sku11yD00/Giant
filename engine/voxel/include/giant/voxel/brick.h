@@ -29,6 +29,9 @@ inline constexpr float k_wood_whole = 0.35f;
 // A voxel of a tree's leaves standing in (BrickBuilder::set_canopy) takes their colour this much
 // darker (as a far tile's, render's far_canopy_shade, about 0.83).
 inline constexpr float k_leaf_voxel_shade = 0.89f;
+// The share of a voxel's stand-in triangles that leaves made as triangles must be for it to be a
+// crown's (their colour alone), whatever wood is in it too.
+inline constexpr float k_leaves_share = 0.1f;
 
 // A voxel's colour (linear RGB in [0, 1], stored as RGB565 of its square
 // root, so darks keep their steps) and unit normal (octahedral, 8 bits per

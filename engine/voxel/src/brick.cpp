@@ -523,7 +523,10 @@ Brick BrickBuilder::build() const {
         // wood still, so it is shaded as the woods around it, not a square of its own.)
         const bool blocks = sum.block > 0.0f;
         // Leafy crowns standing in (most of the voxel's stand-in weight): a far wood's voxel too.
-        const bool crowns = !blocks && sum.shapes && sum.canopy >= 0.5f * sum.stand.weight;
+        // (Or leaves made as triangles a tenth of it, k_leaves_share: the wood that carries them, not leafy
+        // itself, is many twigs' triangles and outweighs them in half a crown's voxels.)
+        const bool crowns = !blocks && sum.shapes &&
+                            (sum.canopy >= 0.5f * sum.stand.weight || sum.leaves >= k_leaves_share * sum.stand.weight);
         const bool water = sum.water.weight > 0.0f && sum.water.cover >= k_water_share;
         if ((blocks || crowns ? fills_wood(sum.stand, i) : fills(sum.stand, i)) && !(blocks && water)) {
             const Vec3 color = sum.stand.color / sum.stand.weight;
