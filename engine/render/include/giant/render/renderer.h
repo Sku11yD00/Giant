@@ -927,10 +927,16 @@ struct RenderSettings {
     // or exposure_speed_down (darker) stops a second of
     // FrameInput::delta_seconds, as eyes adapt. One number, no image
     // history: nothing smears. The first measurement is taken at once.
+    // exposure_max as it comes stops the eye short of making every dark place as bright as day:
+    // open daylight settles near 0 stops (a multiplier of 0.92), a house's inside at noon near
+    // +1, and with no limit the shade under a wood was raised 5.7 stops (its sunlit leaves pale
+    // mint, two thirds of the sky between them white) and a town at night 6.3 (a grey twilight).
+    // At 3.6 the wood keeps its green and the night is dark with its streets clear, and daylight
+    // and lit rooms are as they were (the owner's machine, 2026-12-09).
     bool auto_exposure = true;
     float exposure_compensation = 0.0f; // stops, -10 to 10
     float exposure_min = -16.0f;        // stops, -20 to 20
-    float exposure_max = 16.0f;
+    float exposure_max = 3.6f;
     float exposure_speed_up = 3.0f;     // stops a second, 0 (held) to 100
     float exposure_speed_down = 1.5f;
     // Bloom (lit views): light spread round bright things as a lens does,

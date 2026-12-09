@@ -5165,6 +5165,8 @@ GIANT_TEST("render: d3d12 auto exposure brings a dim and a bright scene to the s
     frame.settings.bloom = false;
     frame.settings.exposure_speed_up = 100.0f; // (eased at once: a second a frame)
     frame.settings.exposure_speed_down = 100.0f;
+    const float usual_max = frame.settings.exposure_max;
+    frame.settings.exposure_max = 16.0f; // (the measuring itself: no limit in the way)
     frame.delta_seconds = 1.0f;
     const auto grey = [&](float sun, bool auto_exposure) {
         frame.lighting.sun_light = {sun, sun, sun};
@@ -5186,6 +5188,16 @@ GIANT_TEST("render: d3d12 auto exposure brings a dim and a bright scene to the s
     GIANT_CHECK(std::abs((bright_stats.scene_stops - dim_stats.scene_stops) - std::log2(100.0f)) < 0.75f);
     GIANT_CHECK(std::abs(std::log2(dim_stats.exposure / bright_stats.exposure) - std::log2(100.0f)) < 0.75f);
     GIANT_CHECK(std::abs(bright - dim) <= 20); // (the histogram's bins are 0.38 stops wide)
+    // As the limit comes, a dark place is brightened no further than it: the dim scene stays dim.
+    frame.settings.exposure_max = usual_max;
+    const int dim_limited = grey(0.05f, true);
+    const float limited = w.renderer->last_stats().exposure;
+    std::printf("auto exposure: with the usual limit of %.1f stops the dim scene %d at exposure %.3f\n", double(usual_max), dim_limited, double(limited));
+    if (dim_stats.exposure > std::exp2(usual_max) * 1.1f) {
+        GIANT_CHECK(std::abs(std::log2(limited) - usual_max) < 0.05f && dim_limited < dim);
+    }
+    frame.settings.exposure_max = 16.0f;
+    GIANT_CHECK(std::abs(grey(0.05f, true) - dim) <= 2);
     // Middle grey shows as middle grey does (about sRGB 105 under PBR Neutral).
     GIANT_CHECK(bright > 80 && bright < 160);
     // Eased: a slow eye has not caught up a frame after the light drops.

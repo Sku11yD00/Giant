@@ -2485,7 +2485,7 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
                 {"auto_exposure", {{"type", "boolean"}}},
                 {"exposure_compensation", number(-10, 10, "Stops brighter than middle grey. Default 0.")},
                 {"exposure_min", number(-20, 20, "Stops: the least auto exposure goes to. Default -16.")},
-                {"exposure_max", number(-20, 20, "Stops: the most auto exposure goes to. Default 16.")},
+                {"exposure_max", number(-20, 20, "Stops: the most auto exposure goes to. Default 3.6: deep shade and night stay darker than day.")},
                 {"exposure_speed_up", number(0, 100, "Stops a second brightening. Default 3.")},
                 {"exposure_speed_down", number(0, 100, "Stops a second darkening. Default 1.5.")},
                 {"bloom", {{"type", "boolean"}}},
