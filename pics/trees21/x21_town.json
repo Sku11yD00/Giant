@@ -1,0 +1,23 @@
+{
+ "town_square_open": {
+  "auto": true,
+  "bloom": true,
+  "measured": true,
+  "multiplier": 0.9223894476890564,
+  "scene_stops": -2.3573789596557617
+ },
+ "town_inside_house": {
+  "auto": true,
+  "bloom": true,
+  "measured": true,
+  "multiplier": 1.8815999031066895,
+  "scene_stops": -3.3858909606933594
+ },
+ "town_under_awning": {
+  "auto": true,
+  "bloom": true,
+  "measured": true,
+  "multiplier": 0.7747341394424438,
+  "scene_stops": -2.1057043075561523
+ }
+}

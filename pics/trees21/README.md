@@ -1,0 +1,2 @@
+# Auto exposure under the trees: d1b832f, no new build
+All scenes at 12:00, day 172, latitude 45, weather preset clear, clock stopped. Exposure from get_render_settings().last_frame.exposure (multiplier; exposure_max/min are log2 of that multiplier). <view>_four_exposures.jpg: auto as is, then exposure_max = open-daylight log2(multiplier) + 1, +2, +3 (auto on). x21_<scene>.json: the exposure records.

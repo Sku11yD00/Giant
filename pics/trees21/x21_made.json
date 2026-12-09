@@ -1,0 +1,37 @@
+{
+ "made_under": {
+  "auto": true,
+  "bloom": true,
+  "measured": true,
+  "multiplier": 47.8028678894043,
+  "scene_stops": -8.052956581115723
+ },
+ "made_under_cap1": {
+  "auto": true,
+  "bloom": true,
+  "measured": true,
+  "multiplier": 1.8447788953781128,
+  "scene_stops": -7.988259315490723
+ },
+ "made_under_cap2": {
+  "auto": true,
+  "bloom": true,
+  "measured": true,
+  "multiplier": 3.6895577907562256,
+  "scene_stops": -7.99306583404541
+ },
+ "made_under_cap3": {
+  "auto": true,
+  "bloom": true,
+  "measured": true,
+  "multiplier": 7.379115581512451,
+  "scene_stops": -7.99989652633667
+ },
+ "made_edge": {
+  "auto": true,
+  "bloom": true,
+  "measured": true,
+  "multiplier": 2.1665422916412354,
+  "scene_stops": -3.589325428009033
+ }
+}
