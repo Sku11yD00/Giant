@@ -1,0 +1,112 @@
+{
+ "square_night": {
+  "auto": true,
+  "bloom": true,
+  "measured": true,
+  "multiplier": 73.13521575927734,
+  "scene_stops": -8.666425704956055
+ },
+ "square_night_stops_over_d": 6.309046435282405,
+ "square_night_cap4": {
+  "auto": true,
+  "bloom": true,
+  "measured": true,
+  "multiplier": 14.758231163024902,
+  "scene_stops": -8.666329383850098
+ },
+ "square_night_partial": {
+  "auto": true,
+  "bloom": true,
+  "measured": true,
+  "multiplier": 15.827133178710938,
+  "scene_stops": -8.66638469696045
+ },
+ "street_lamp_night": {
+  "auto": true,
+  "bloom": true,
+  "measured": true,
+  "multiplier": 74.20343780517578,
+  "scene_stops": -8.687345504760742
+ },
+ "street_lamp_night_stops_over_d": 6.3299662090727375,
+ "street_lamp_night_cap4": {
+  "auto": true,
+  "bloom": true,
+  "measured": true,
+  "multiplier": 14.758231163024902,
+  "scene_stops": -8.68665885925293
+ },
+ "street_lamp_night_partial": {
+  "auto": true,
+  "bloom": true,
+  "measured": true,
+  "multiplier": 15.977015495300293,
+  "scene_stops": -8.68716049194336
+ },
+ "square_dusk": {
+  "auto": true,
+  "bloom": true,
+  "measured": true,
+  "multiplier": 68.47460174560547,
+  "scene_stops": -8.571428298950195
+ },
+ "square_dusk_stops_over_d": 6.214049151508599,
+ "square_dusk_cap4": {
+  "auto": true,
+  "bloom": true,
+  "measured": true,
+  "multiplier": 14.758231163024902,
+  "scene_stops": -8.571428298950195
+ },
+ "square_dusk_partial": {
+  "auto": true,
+  "bloom": true,
+  "measured": true,
+  "multiplier": 15.164013862609863,
+  "scene_stops": -8.571428298950195
+ },
+ "house_noon": {
+  "auto": true,
+  "bloom": true,
+  "measured": true,
+  "multiplier": 1.8816169500350952,
+  "scene_stops": -3.38590407371521
+ },
+ "house_noon_stops_over_d": 1.0285250479810626,
+ "house_noon_cap4": {
+  "auto": true,
+  "bloom": true,
+  "measured": true,
+  "multiplier": 1.881508469581604,
+  "scene_stops": -3.3858208656311035
+ },
+ "house_noon_partial": {
+  "auto": true,
+  "bloom": true,
+  "measured": true,
+  "multiplier": 1.4661058187484741,
+  "scene_stops": -3.3859128952026367
+ },
+ "house_night": {
+  "auto": true,
+  "bloom": true,
+  "measured": true,
+  "multiplier": 15.415903091430664,
+  "scene_stops": -6.420278549194336
+ },
+ "house_night_stops_over_d": 4.06289958899711,
+ "house_night_cap4": {
+  "auto": true,
+  "bloom": true,
+  "measured": true,
+  "multiplier": 14.758231163024902,
+  "scene_stops": -6.41876220703125
+ },
+ "house_night_partial": {
+  "auto": true,
+  "bloom": true,
+  "measured": true,
+  "multiplier": 5.753072738647461,
+  "scene_stops": -6.420468330383301
+ }
+}

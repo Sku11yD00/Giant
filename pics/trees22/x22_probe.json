@@ -1,0 +1,31 @@
+{
+ "probe_under": {
+  "auto": true,
+  "bloom": true,
+  "measured": true,
+  "multiplier": 42.44136428833008,
+  "scene_stops": -7.8813300132751465
+ },
+ "probe_under_stops_over_d": 5.523951214189687,
+ "probe_under_cap35": {
+  "auto": true,
+  "bloom": true,
+  "measured": true,
+  "multiplier": 10.43564510345459,
+  "scene_stops": -7.835663795471191
+ },
+ "probe_under_cap4": {
+  "auto": true,
+  "bloom": true,
+  "measured": true,
+  "multiplier": 14.758231163024902,
+  "scene_stops": -7.8427534103393555
+ },
+ "probe_under_partial": {
+  "auto": true,
+  "bloom": true,
+  "measured": true,
+  "multiplier": 11.11176586151123,
+  "scene_stops": -7.836651802062988
+ }
+}
