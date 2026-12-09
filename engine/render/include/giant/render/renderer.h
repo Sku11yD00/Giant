@@ -932,11 +932,17 @@ struct RenderSettings {
     // +1, and with no limit the shade under a wood was raised 5.7 stops (its sunlit leaves pale
     // mint, two thirds of the sky between them white) and a town at night 6.3 (a grey twilight).
     // At 3.6 the wood keeps its green and the night is dark with its streets clear, and daylight
-    // and lit rooms are as they were (the owner's machine, 2026-12-09).
+    // and lit rooms are as they were (the owner's machine, 2026-12-09). exposure_dark: a place
+    // that asks for more than exposure_max is left that many stops dark at most, so the limit
+    // gives way where holding it would leave the image black: a moonless night asks for some 11
+    // stops, and at 3.6 it would sit 7 under, nothing to be seen; with 2.5 it is a dark night
+    // (the wood, asking 5.7, and the moonlit town, 6.3, stay at or near the limit). Negative:
+    // exposure_max is the end.
     bool auto_exposure = true;
     float exposure_compensation = 0.0f; // stops, -10 to 10
     float exposure_min = -16.0f;        // stops, -20 to 20
     float exposure_max = 3.6f;
+    float exposure_dark = 2.5f;         // stops, 0 to 20; negative: none
     float exposure_speed_up = 3.0f;     // stops a second, 0 (held) to 100
     float exposure_speed_down = 1.5f;
     // Bloom (lit views): light spread round bright things as a lens does,

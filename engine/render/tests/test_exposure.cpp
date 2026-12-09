@@ -58,14 +58,25 @@ GIANT_TEST("exposure: black pixels do not count; all black holds the exposure") 
 
 GIANT_TEST("exposure: the target brings the scene to middle grey, compensated, within its limits") {
     // A scene at middle grey needs no change; one a stop brighter, a stop less.
-    GIANT_CHECK(std::abs(exposure_target(std::log2(k_middle_grey), 0.0f, -16.0f, 16.0f)) < 1e-5f);
-    GIANT_CHECK(std::abs(exposure_target(std::log2(k_middle_grey) + 1.0f, 0.0f, -16.0f, 16.0f) + 1.0f) < 1e-5f);
-    GIANT_CHECK(std::abs(exposure_target(std::log2(k_middle_grey), 1.5f, -16.0f, 16.0f) - 1.5f) < 1e-5f);
+    GIANT_CHECK(std::abs(exposure_target(std::log2(k_middle_grey), 0.0f, -16.0f, 16.0f, -1.0f)) < 1e-5f);
+    GIANT_CHECK(std::abs(exposure_target(std::log2(k_middle_grey) + 1.0f, 0.0f, -16.0f, 16.0f, -1.0f) + 1.0f) < 1e-5f);
+    GIANT_CHECK(std::abs(exposure_target(std::log2(k_middle_grey), 1.5f, -16.0f, 16.0f, -1.0f) - 1.5f) < 1e-5f);
     // A black scene is not brightened past the limit, nor the sun darkened.
-    GIANT_CHECK(exposure_target(-40.0f, 0.0f, -4.0f, 6.0f) == 6.0f);
-    GIANT_CHECK(exposure_target(40.0f, 0.0f, -4.0f, 6.0f) == -4.0f);
-    GIANT_CHECK(std::isfinite(exposure_target(std::nanf(""), std::nanf(""), std::nanf(""), std::nanf(""))));
-    GIANT_CHECK(exposure_target(0.0f, 0.0f, 3.0f, 1.0f) == 3.0f); // max under min: min wins
+    GIANT_CHECK(exposure_target(-40.0f, 0.0f, -4.0f, 6.0f, -1.0f) == 6.0f);
+    GIANT_CHECK(exposure_target(40.0f, 0.0f, -4.0f, 6.0f, -1.0f) == -4.0f);
+    GIANT_CHECK(std::isfinite(exposure_target(std::nanf(""), std::nanf(""), std::nanf(""), std::nanf(""), std::nanf(""))));
+    GIANT_CHECK(exposure_target(0.0f, 0.0f, 3.0f, 1.0f, -1.0f) == 3.0f); // max under min: min wins
+    // A dark place is brightened to the limit and left dark; one that asks for far more than the
+    // limit is left only so dark (a wood's shade 5.7 stops under day, a moonless night 10.7).
+    const float day = std::log2(k_middle_grey);
+    GIANT_CHECK(std::abs(exposure_target(day - 3.0f, 0.0f, -16.0f, 3.6f, 2.5f) - 3.0f) < 1e-5f);
+    GIANT_CHECK(std::abs(exposure_target(day - 5.7f, 0.0f, -16.0f, 3.6f, 2.5f) - 3.6f) < 1e-5f);
+    GIANT_CHECK(std::abs(exposure_target(day - 6.1f, 0.0f, -16.0f, 3.6f, 2.5f) - 3.6f) < 1e-5f);
+    GIANT_CHECK(std::abs(exposure_target(day - 10.7f, 0.0f, -16.0f, 3.6f, 2.5f) - 8.2f) < 1e-4f);
+    GIANT_CHECK(std::abs(exposure_target(day - 10.7f, 0.0f, -16.0f, 3.6f, -1.0f) - 3.6f) < 1e-5f);
+    GIANT_CHECK(std::abs(exposure_target(day - 10.7f, 0.0f, -16.0f, 3.6f, std::nanf("")) - 3.6f) < 1e-5f);
+    GIANT_CHECK(exposure_target(-60.0f, 0.0f, -16.0f, 3.6f, 0.0f) == k_exposure_most);
+    GIANT_CHECK(exposure_target(40.0f, 0.0f, -4.0f, 6.0f, 2.5f) == -4.0f); // (bright scenes: as without)
 }
 
 GIANT_TEST("exposure: easing moves at most the speed given, faster brightening than darkening") {
