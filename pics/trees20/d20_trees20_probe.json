@@ -1,0 +1,26 @@
+{
+ "probe_under_2160p_mode0": {
+  "shading": 17.334815979003906,
+  "total": 23.143
+ },
+ "probe_edge_2160p_mode0": {
+  "shading": 9.348159790039062,
+  "total": 14.085
+ },
+ "probe_over_2160p_mode0": {
+  "shading": 17.924671173095703,
+  "total": 23.96
+ },
+ "probe_under_1080p_mode0": {
+  "shading": 5.6411519050598145,
+  "total": 8.489
+ },
+ "probe_edge_1080p_mode0": {
+  "shading": 2.7940480709075928,
+  "total": 5.268
+ },
+ "probe_over_1080p_mode0": {
+  "shading": 4.533792018890381,
+  "total": 7.183
+ }
+}

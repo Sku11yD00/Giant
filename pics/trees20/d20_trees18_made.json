@@ -1,0 +1,18 @@
+{
+ "made_under_2160p_mode0": {
+  "shading": 17.84409523010254,
+  "total": 24.22
+ },
+ "made_edge_2160p_mode0": {
+  "shading": 7.895296096801758,
+  "total": 12.773
+ },
+ "made_under_1080p_mode0": {
+  "shading": 5.738495826721191,
+  "total": 8.898
+ },
+ "made_edge_1080p_mode0": {
+  "shading": 2.370879888534546,
+  "total": 4.938
+ }
+}

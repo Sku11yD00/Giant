@@ -1,0 +1,2 @@
+# Final leaf cap: d1b832f vs dea63ac (main behaviour), PR 316
+Build run 48309651388. Probe grove views with kit sway 0 (leaf flutter remains); made forest tree line from 40 m and 150 m outside (the 150 m camera stands past the ground edge, so the lower half shows the edge of the ground). crop4x_*: 160x120 px of 4K scaled 4x, left dea63ac, right d1b832f. d20_<build>_<scene>.json: GPU pass medians over 120 frames.
