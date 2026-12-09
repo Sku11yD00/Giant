@@ -31,8 +31,14 @@ bool histogram_stops(std::span<const u32> bins, float low, float high, float& st
 
 // The exposure (in stops: log2 of the multiplier) that brings a scene
 // `scene_stops` bright to middle grey, raised by `compensation` stops and
-// kept within [min_stops, max_stops].
-float exposure_target(float scene_stops, float compensation, float min_stops, float max_stops);
+// kept within [min_stops, max_stops]; but a scene that asks for more than
+// max_stops is left no more than `dark_stops` under middle grey (a wood's
+// shade and a moonlit night stay darker than day at max_stops, and a
+// moonless night, which asks for 7 stops more, is not left black). No
+// dark_stops (not finite, or negative): max_stops is the end.
+float exposure_target(float scene_stops, float compensation, float min_stops, float max_stops, float dark_stops);
+// The most any exposure is, whatever is asked (stops).
+inline constexpr float k_exposure_most = 20.0f;
 
 // `current` moved towards `target` by at most `up` stops a second when
 // brightening and `down` when darkening, over `seconds`.

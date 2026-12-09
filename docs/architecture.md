@@ -1938,7 +1938,12 @@ cut into tiles, one per world cell, kept in `Scene::terrain`:
     stops, give the scene's brightness (all black holds the exposure); the
     target exposure brings it to middle grey (0.18), plus
     `exposure_compensation` stops, within `exposure_min` to `exposure_max`
-    stops. The exposure eases there at `exposure_speed_up` stops a second
+    stops (-16 to 3.6 as they come: open daylight settles near 0 and a
+    lit room near +1, and past 3.6 the shade under a wood and the night
+    are left darker than day, where with no limit a wood's sunlit leaves
+    went pale mint and the night a grey twilight; and a place that asks
+    for more than that is left `exposure_dark`, 2.5, stops under at
+    most, so a moonless night, 11 stops under day, is not black). The exposure eases there at `exposure_speed_up` stops a second
     brightening (default 3) and `exposure_speed_down` darkening (1.5), over
     `FrameInput::delta_seconds` (the editor passes its real frame time, so
     eyes adapt while paused too; a screenshot's extra frame passes 0). The

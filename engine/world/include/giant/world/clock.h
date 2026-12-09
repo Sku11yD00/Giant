@@ -24,7 +24,8 @@
 namespace giant::world {
 
 // How bright the moon's light is, full, against the sun's (the auto
-// exposure brings a moonlit night up; the ratio keeps its shadows and
+// exposure brings a moonlit night up, as far as its limit lets it: render's
+// RenderSettings::exposure_max; the ratio keeps its shadows and
 // colours readable), and the stars' and night air's own glow against the
 // day sky's light.
 inline constexpr float k_moon_light = 0.025f;

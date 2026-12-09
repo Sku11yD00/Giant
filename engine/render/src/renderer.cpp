@@ -6418,7 +6418,7 @@ float Renderer::update_exposure(const FrameInput& frame, bool lit_view) {
         // From the last measurement, with this frame's settings.
         const float target = exposure_target(m_scene_stops, std::clamp(settings.exposure_compensation, -10.0f, 10.0f),
                                              std::clamp(settings.exposure_min, -20.0f, 20.0f),
-                                             std::clamp(settings.exposure_max, -20.0f, 20.0f));
+                                             std::clamp(settings.exposure_max, -20.0f, 20.0f), settings.exposure_dark);
         if (!m_exposure_known) {
             m_exposure_known = true; // the first measurement: at once
             m_exposure_stops = target;
