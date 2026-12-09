@@ -5003,7 +5003,26 @@ compute pass writes the water pass's vertices: a quad a few cells, at the
 wet cells' level, carrying their velocity, slope and white water); the
 scene's water is cut out of its rectangle (`WaterMeshes::set_cut`). One
 window at a time, awake until the simulation stops; sleeping and baking
-what it left are piece 4, floating on it piece 3c.
+what it left are piece 4.
+
+**Floating on the water that moves (piece 3c).** What floats and swims
+reads the window, not the lake it was cut from. Each frame the renderer
+copies the surface it made for drawing (the vertices: a height and a
+velocity a corner) into one of three readback buffers
+(`WaterSim::keep_surface`), and `Renderer::water_sim_surface` gives the
+newest the GPU is done with (two or three frames old; no wait, no stall;
+none on the null device). The editor's `WaterWake::float_on` hands it to
+`PhysicsWorld::set_moving_water`: inside that rectangle the physics'
+water is the window's, corner by corner (blended between four), in place
+of the scene's. So a hole struck in a lake is dry until it fills (what
+floated there falls to its bed, and rises with the water coming in),
+waves lift, and the flow carries. A lookup there is a few array reads
+(cheaper than a lake's shore). The bodies in the window are woken when it
+comes, when it goes, and twice a second while it stays, so one asleep on
+a dry bed is lifted when the water reaches it. A surface from another
+window is not taken, and once the window sleeps the physics has the
+scene's water everywhere again. It is made while the water is drawn; the
+sound of water and swimmers use the same lookup.
 
 ## Navigation
 

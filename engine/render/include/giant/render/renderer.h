@@ -1114,6 +1114,19 @@ struct WaterSimInput {
     u32 max_steps = 8;       // steps a frame at most (1 to 64)
     u32 look = 0;            // its WaterLook (FrameInput::water_looks)
 };
+// The surface of the water that moves as the GPU last finished it, a few
+// frames old (Renderer::water_sim_surface; what floats rides it: living
+// ground, piece 3c): corners `across` by `down`, `spacing` apart from cell
+// (0, 0)'s outer corner (WaterSimInput::origin), rows along x; each one's
+// surface measured from origin.y (under the ground where it is dry) and the
+// water's velocity there (m/s). `start` is the WaterSimInput::start it
+// belongs to. Made while the water is drawn (RenderSettings::water).
+struct WaterSimSurface {
+    u64 start = 0;
+    u32 across = 0, down = 0;
+    float spacing = 0.0f;
+    std::vector<float> level, flow_x, flow_z;
+};
 // A sea (FrameInput::seas): the renderer draws it everywhere, as rings
 // round the camera out past the horizon (fine out to 2 km, each 1.03 times
 // the last, 256 round, for the swell to ride; then coarse), far to near so
@@ -1727,6 +1740,10 @@ public:
     void render(rhi::CommandList& cmd, rhi::TextureHandle target, const FrameInput& frame);
 
     const RenderStats& last_stats() const { return m_stats; }
+    // The moving water's surface the GPU is done with (WaterSimSurface): false
+    // when there is none from the last few frames (or no GPU: nothing runs).
+    // Fills `out`'s vectors (no allocation once they are as big).
+    bool water_sim_surface(WaterSimSurface& out) const;
     // The last frame's instances drawn as meshes (into its FrameInput::instances, in order) and, per
     // instance, whether it cast sun shadows (tests and tools).
     std::span<const u32> drawn_instances() const { return m_valid; }

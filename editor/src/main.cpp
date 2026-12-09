@@ -608,6 +608,7 @@ int run(const Options& options) {
     editor::FootfallState footfalls;
     state.footfalls = &footfalls;
     editor::WaterWake water_wake; // water stirred up where the ground is struck
+    render::WaterSimSurface water_sim_surface; // (its surface read back: kept, so no allocation a frame)
     editor::FollowerState followers;
     state.followers = &followers;
     editor::HandState hands;
@@ -1300,6 +1301,11 @@ int run(const Options& options) {
         growth.update(state.scene, physics.simulating(), physics.runs(), game_delta); // drawn at its new size next frame
         footfalls.update(state.scene, physics, growth, &walkers, &animation, game_delta); // what its steps do to the world
         water_wake.update(state.scene, physics.take_dents(), footfalls.feet_now(), game_delta, physics.simulating());
+        {
+            // What floats rides the water that moves, as the GPU last finished it.
+            const bool read = water_wake.awake() && renderer->water_sim_surface(water_sim_surface);
+            water_wake.float_on(physics.world(), read ? &water_sim_surface : nullptr);
+        }
         hit_targets.update(state.scene, meshes, animation, &growth); // bullets meet this pose next frame
         mark(editor::FramePhase::animation);
         cloth.update(weather.wind(), state.camera.position, game_delta); // drawn as it moved next frame

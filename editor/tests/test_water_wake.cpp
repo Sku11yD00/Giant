@@ -203,3 +203,62 @@ GIANT_TEST("water wake: waking by a big round lake looks its water up in a few m
     // The lake's middle is water, its far edge is not.
     GIANT_CHECK(wake.grid()->depth()[wake.grid()->cell(70, 64)] > 0.5f);
 }
+
+GIANT_TEST("water wake: what floats is given the window's surface as read back, only its own, and "
+           "the lake "
+           "again once it sleeps") {
+    world::Scene scene = lake_scene();
+    JobSystem jobs(2);
+    sim::PhysicsWorld physics(jobs);
+    physics.set_water(scene.water);
+    WaterWake wake;
+    WaterWake::Settings s;
+    s.cells = 32;
+    s.spacing = 1.0f;
+    wake.set_settings(s);
+    render::WaterSimSurface surface; // 33 by 33 corners, emptied to 1.5 m under the lake
+    surface.across = surface.down = 33;
+    surface.spacing = 1.0f;
+    surface.level.assign(33 * 33, -1.5f);
+    surface.flow_x.assign(33 * 33, 0.5f);
+    surface.flow_z.assign(33 * 33, 0.0f);
+    // Asleep: nothing given.
+    surface.start = 1;
+    wake.float_on(physics, &surface);
+    GIANT_CHECK(!physics.has_moving_water());
+
+    std::vector<PhysicsState::DentMark> dents{press(scene, 60.0, 128.0, 4.0, 1.0f)};
+    wake.update(scene, dents, {}, 0.1, true);
+    GIANT_CHECK(wake.awake() && wake.input().start == 1);
+    // None read yet: the lake as it is. Another window's: not taken.
+    wake.float_on(physics, nullptr);
+    GIANT_CHECK(!physics.has_moving_water());
+    surface.start = 7;
+    wake.float_on(physics, &surface);
+    GIANT_CHECK(!physics.has_moving_water());
+    // Its own: the surface there is the window's (levels from the lake's).
+    surface.start = 1;
+    wake.float_on(physics, &surface);
+    GIANT_CHECK(physics.has_moving_water());
+    const std::optional<world::WaterHere> in = physics.water_at(60.0, 128.0);
+    GIANT_CHECK(in && std::abs(in->level - 0.5f) < 1e-4f && std::abs(in->flow_x - 0.5f) < 1e-4f);
+    GIANT_CHECK(in && in->water != nullptr && in->water->name == "lake");
+    const std::optional<world::WaterHere> out = physics.water_at(100.0, 128.0); // past the window
+    GIANT_CHECK(out && out->level == 2.0f);
+    // No new one a frame: the last stays.
+    wake.float_on(physics, nullptr);
+    GIANT_CHECK(physics.has_moving_water());
+    // Asleep (the simulation stopped): the lake everywhere again.
+    wake.update(scene, {}, {}, 0.1, false);
+    GIANT_CHECK(!wake.awake());
+    wake.float_on(physics, nullptr);
+    GIANT_CHECK(!physics.has_moving_water());
+    GIANT_CHECK(physics.water_at(60.0, 128.0)->level == 2.0f);
+    // Woken again: the first window's surface left over is not the second's.
+    scene = lake_scene();
+    dents = {press(scene, 60.0, 128.0, 4.0, 1.0f)};
+    wake.update(scene, dents, {}, 0.1, true);
+    GIANT_CHECK(wake.awake() && wake.input().start == 2);
+    wake.float_on(physics, &surface);
+    GIANT_CHECK(!physics.has_moving_water());
+}

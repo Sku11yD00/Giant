@@ -533,6 +533,27 @@ public:
     // wake_in_water before stepping again). Lakes and rivers are flat; the
     // sea rises and falls with the swell (set_swell).
     void set_water(std::span<const world::Water> water, bool wake = true);
+    // Water that moves (living ground, piece 3c): inside one rectangle the
+    // surface is as given, corner by corner, in place of set_water's there
+    // (a hole struck in a lake is dry until it fills; what floats rides the
+    // waves and is carried by the flow). `level` is each corner's surface
+    // measured from `base` (under the ground where it is dry), `flow_x` and
+    // `flow_z` the water's velocity there (m/s), `across` by `down` corners
+    // `spacing` apart from (x, z), rows along x. `water` is the one of
+    // set_water's it is (WaterHere::water). Copied; nullptr or anything
+    // unusable (`water` past set_water's; set_water without it later): none, set_water's everywhere again. The bodies
+    // in it are woken when it comes, when it goes, and twice a second
+    // while it stays (water reaching one asleep on a dry bed lifts it).
+    struct MovingWater {
+        double x = 0.0, z = 0.0;
+        double base = 0.0;
+        float spacing = 0.0f;
+        u32 across = 0, down = 0;
+        std::span<const float> level, flow_x, flow_z;
+        u32 water = 0;
+    };
+    void set_moving_water(const MovingWater* window);
+    bool has_moving_water() const;
     // The bodies where the water is woken (to float or fall from rest).
     void wake_in_water();
     std::span<const world::Water> water() const;

@@ -84,6 +84,33 @@ void WaterWake::clear() {
     m_input.bed = {};
 }
 
+void WaterWake::float_on(sim::PhysicsWorld& physics, const render::WaterSimSurface* surface) {
+    if (!awake() || (physics.has_moving_water() && m_floated != m_wakes)) {
+        if (physics.has_moving_water()) {
+            physics.set_moving_water(nullptr); // (asleep, or another window's)
+        }
+        if (!awake()) {
+            return;
+        }
+    }
+    if (surface == nullptr || surface->start != m_wakes) {
+        return; // (none new: the last one stays)
+    }
+    sim::PhysicsWorld::MovingWater window;
+    window.x = m_origin.x;
+    window.z = m_origin.z;
+    window.base = m_origin.y;
+    window.spacing = surface->spacing;
+    window.across = surface->across;
+    window.down = surface->down;
+    window.level = surface->level;
+    window.flow_x = surface->flow_x;
+    window.flow_z = surface->flow_z;
+    window.water = m_body;
+    physics.set_moving_water(&window);
+    m_floated = m_wakes;
+}
+
 std::optional<WaterMeshes::Cut> WaterWake::cut() const {
     if (!m_grid) {
         return std::nullopt;
@@ -284,6 +311,7 @@ void WaterWake::wake(const world::Scene& scene, const PhysicsState::DentMark& ma
     m_input.grid = m_grid.get();
     m_input.origin = m_origin;
     m_input.look = look_of(scene, here.water);
+    m_body = static_cast<u32>(here.water - scene.water.data());
     m_input.lift = m_lift;
     m_input.bed = m_bed;
 }
