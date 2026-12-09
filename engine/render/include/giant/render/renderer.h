@@ -807,10 +807,10 @@ struct RenderSettings {
     // voxel-sized squares of light in rough reflections.
     bool smooth_reflections = true;
     // TEST (to find where a crown's shading time goes on the owner's machine; to be removed): parts
-    // of a leaf pixel's shading left out. 0: none. 1: a pixel's other leaves take the own leaf's
-    // sun. 2: they take all of its light. 3: leaves take no bounce light. 4: leaves look up no
-    // shadow. 5: a pixel's other surfaces that are no leaves take the own one's light. 6: a leaf
-    // is its plain colour. 7: every other surface of a pixel takes the own one's light.
+    // of a pixel's shading left out. 0: none. 1: a pixel's other surfaces take the own one's light
+    // before anything is done for them. 2: so those that are sky. 3: so its other leaves, once
+    // their material is known. 4: an own leaf is its plain colour. 5: as 3, the others that are no
+    // leaves. 6: every leaf is its plain colour. 7: as 3, every other surface.
     u32 diag_leaf_cost = 0;
     // Reflections on glossy surfaces (lit views): a cone through the lit
     // voxel world along the mirror direction, as wide as the highlight
