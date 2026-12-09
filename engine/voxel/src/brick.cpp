@@ -213,6 +213,8 @@ void BrickBuilder::reset(float voxel_size, u32 seed) {
     m_touched = 0;
     m_canopy = false;
     m_leaves = false;
+    m_brick_leaves = 0.0f;
+    m_brick_leaf_color = {};
 }
 
 float BrickBuilder::threshold(u32 index) const {
@@ -243,6 +245,8 @@ void BrickBuilder::add(u32 index, const Vec3& color, const Vec3& normal, float c
         if (m_leaves) {
             sum.leaves += coverage;
             sum.leaf_color += color * coverage;
+            m_brick_leaves += coverage;
+            m_brick_leaf_color += color * coverage;
         }
     }
     if (m_water) {
@@ -403,6 +407,8 @@ u32 BrickBuilder::add_point(const Vec3& at, u32 triangles, float area, const Vec
         if (m_leaves) {
             sum.leaves += coverage * n;
             sum.leaf_color += color * (coverage * n);
+            m_brick_leaves += coverage * n;
+            m_brick_leaf_color += color * (coverage * n);
         }
     }
     if (coverage >= 1.0f) {
@@ -523,10 +529,8 @@ Brick BrickBuilder::build() const {
         // wood still, so it is shaded as the woods around it, not a square of its own.)
         const bool blocks = sum.block > 0.0f;
         // Leafy crowns standing in (most of the voxel's stand-in weight): a far wood's voxel too.
-        // (Or leaves made as triangles a tenth of it, k_leaves_share: the wood that carries them, not leafy
-        // itself, is many twigs' triangles and outweighs them in half a crown's voxels.)
-        const bool crowns = !blocks && sum.shapes &&
-                            (sum.canopy >= 0.5f * sum.stand.weight || sum.leaves >= k_leaves_share * sum.stand.weight);
+        // (Only in voxels as coarse as the far field shows, k_crown_voxel.)
+        const bool crowns = !blocks && sum.shapes && sum.canopy >= 0.5f * sum.stand.weight && m_voxel_size >= k_crown_voxel;
         const bool water = sum.water.weight > 0.0f && sum.water.cover >= k_water_share;
         if ((blocks || crowns ? fills_wood(sum.stand, i) : fills(sum.stand, i)) && !(blocks && water)) {
             const Vec3 color = sum.stand.color / sum.stand.weight;
@@ -542,7 +546,10 @@ Brick BrickBuilder::build() const {
                 // (Leaves made as triangles in it: theirs alone. The wood that carries them is
                 // many triangles and next to nothing seen from afar; summed in, some crowns stood
                 // in bark's colour among the green.)
-                const Vec3 crown = sum.leaves > 0.0f ? sum.leaf_color / sum.leaves : color;
+                // (None in it but some in its brick, a trunk under its crown: the brick's leaves'.)
+                const Vec3 crown = sum.leaves > 0.0f       ? sum.leaf_color / sum.leaves
+                                   : m_brick_leaves > 0.0f ? m_brick_leaf_color / m_brick_leaves
+                                                           : color;
                 brick.set(i, pack_cut_voxel(crown * k_leaf_voxel_shade, 0.0f, 1.0f), true);
             } else {
                 // (Opposite faces in one voxel, a thin wall, cancel: +Y.) A stand-in's voxel is its

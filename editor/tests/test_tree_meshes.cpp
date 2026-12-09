@@ -33,8 +33,8 @@ GIANT_TEST("tree meshes: a tree's name gives its wood or its leaves, with the lo
         const world::Material& bark = *wood.mesh->material;
         const world::Material& leaf = *leaves.mesh->material;
         GIANT_CHECK(!bark.two_sided && bark.canopy == 0.0f && bark.base_color.x > bark.base_color.z);
-        // (Not leafy to the voxel world: a trunk's voxels are its own, lit as any solid thing's.)
-        GIANT_CHECK(bark.flutter == 0.0f);
+        // (The twigs tremble a little with the leaves: by that the voxel world takes them for part of the crown.)
+        GIANT_CHECK(bark.flutter > 0.0f && bark.flutter < 0.1f * leaf.flutter);
         GIANT_CHECK(leaf.two_sided && leaf.canopy > 0.0f && leaf.translucency > 0.0f && leaf.flutter > 0.0f);
         GIANT_CHECK(leaf.base_color.y > leaf.base_color.x && leaf.base_color.y > leaf.base_color.z);
     }
@@ -52,7 +52,7 @@ GIANT_TEST("tree meshes: a tree's name gives its wood or its leaves, with the lo
         GIANT_CHECK(given.flutter == 0.25f && given.two_sided);
         world::Material trunk;
         take_file_look(*wood.mesh, trunk, ai::Json::object(), whole);
-        GIANT_CHECK(!trunk.two_sided && trunk.translucency == 0.0f && trunk.canopy == 0.0f && trunk.flutter == 0.0f);
+        GIANT_CHECK(!trunk.two_sided && trunk.translucency == 0.0f && trunk.canopy == 0.0f && trunk.flutter > 0.0f);
     }
     // Asked for again: the same mesh, not made twice.
     GIANT_CHECK(meshes.load("@tree/broadleaf/3/leaves").mesh == leaves.mesh);
