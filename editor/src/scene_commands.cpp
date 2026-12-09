@@ -2410,7 +2410,7 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
          "auto_exposure: the image's brightness follows the scene's as eyes adapt (default on; lit views): "
          "measured every frame (read back a frame or two later), its middle brought to middle grey, raised "
          "by exposure_compensation stops (default 0), kept within exposure_min to exposure_max stops "
-         "(default -16 to 16), eased at exposure_speed_up stops a second brightening (default 3) and "
+         "(default -16 to 3.6: a dark place is brightened no further), eased at exposure_speed_up stops a second brightening (default 3) and "
          "exposure_speed_down darkening (default 1.5); set_lighting's exposure multiplies it (alone when "
          "off). bloom: light spread round bright things (default on), bloom_strength of each pixel's light "
          "(default 0.04). tone_mapper: pbr_neutral (default: base colours true) or agx (filmic: bright colours "

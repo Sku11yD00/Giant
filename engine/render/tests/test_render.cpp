@@ -5198,6 +5198,7 @@ GIANT_TEST("render: d3d12 auto exposure brings a dim and a bright scene to the s
     }
     frame.settings.exposure_max = 16.0f;
     GIANT_CHECK(std::abs(grey(0.05f, true) - dim) <= 2);
+    GIANT_CHECK(std::abs(grey(5.0f, true) - bright) <= 2); // (and the eye on the bright scene again, for what follows)
     // Middle grey shows as middle grey does (about sRGB 105 under PBR Neutral).
     GIANT_CHECK(bright > 80 && bright < 160);
     // Eased: a slow eye has not caught up a frame after the light drops.
