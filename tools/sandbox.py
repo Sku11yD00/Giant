@@ -79,7 +79,11 @@ FOREST_FROM = 125.0      # the forest begins this far from the middle, on every 
 TREES = (("broadleaf", 1, 0.26, 12.0, 10500), ("broadleaf", 2, 0.26, 12.0, 10500), ("broadleaf", 3, 0.26, 12.0, 10500),
          ("conifer", 1, 0.29, 16.0, 17500), ("conifer", 2, 0.29, 16.0, 17500))
 GROVE_FROM = 75.0        # the town's own trees begin this far from the middle: a grove, thinner than the forest
-TREE_REACH = 384.0       # metres to which the forest's trees are drawn as themselves (far tiles past it)
+# How far the trees are drawn as themselves (far tiles past it), by her size: from the ground 384 m is past
+# what the trunks let through; from her eye at size 30 or 100 the far tiles' blocks show to the forest's end,
+# so the trees go further the taller she is (measured on the 5090 at her eye, size 100: 384 m to 1024 m adds
+# 1.3 ms of drawing and 2 ms on the CPU, 4,800 to 33,600 trees). (her size from, metres)
+TREE_REACH = ((1.0, 384.0), (8.0, 768.0), (25.0, 1024.0))
 TOWN_RADIUS = 90.0       # the flattened site round the origin
 STREET_HALF = 5.0        # the street runs down z, the houses' fronts this far either side
 HOUSES_A_SIDE = 6
@@ -138,9 +142,14 @@ def tree_kit(kind, seed):
     return f"{kind} {seed}"
 
 
+def tree_reach(size):
+    """The metres to which the trees are drawn as themselves while she is `size` times a person."""
+    return [reach for at, reach in TREE_REACH if size >= at or at == TREE_REACH[0][0]][-1]
+
+
 def forest_areas():
     """The forest's four strips round the town, none nearer the middle than FOREST_FROM: (x0, z0, x1, z1)."""
-    reach = HALF - 64
+    reach = HALF - 8   # (to the ground's edge: no bare strip round the forest from her eye)
     return [(-reach, FOREST_FROM, reach, reach), (-reach, -reach, reach, -FOREST_FROM),
             (FOREST_FROM, -FOREST_FROM, reach, FOREST_FROM), (-reach, -FOREST_FROM, -FOREST_FROM, FOREST_FROM)]
 
@@ -302,8 +311,10 @@ def build_town(tool, clock=6.0):
             {"name": "wood", "mesh": f"@tree/{kind}/{seed}/wood", "sway": 0.15},
             {"name": "leaves", "mesh": f"@tree/{kind}/{seed}/leaves", "sway": 0.15},
         ]})
-    # (Trees of this many triangles are drawn as themselves to a few hundred metres, as far tiles past it.)
-    tool("set_world_streaming", {"scatter_radius": TREE_REACH})
+    # (Trees of this many triangles are drawn as themselves to a few hundred metres, as far tiles past it,
+    # and with twice the usual error on screen: no loss seen in the wood, a third fewer triangles.)
+    tool("set_world_streaming", {"scatter_radius": tree_reach(1.0)})
+    tool("set_render_settings", {"lod_error_pixels": 2.0})
     # A stall of posts, a counter and an awning: breakable, so a giant's step brings it down.
     post = [0.12, 2.2, 0.12]
     tool("create_kit", {"name": "stall", "breakable": True, "strength": 300, "pieces": [
@@ -346,7 +357,7 @@ def build_town(tool, clock=6.0):
              "tree": {"trunk_radius": radius, "height": height, "strength": strength}}
             for kind, seed, radius, height, strength in TREES if kind == "broadleaf"],
             "spacing": 18, "density": 0.7, "seed": 31 + i, "area": {"from": [x0, z0], "to": [x1, z1]}})
-    reach = HALF - 64
+    reach = HALF - 8
     for i, (x0, z0, x1, z1) in enumerate(forest_areas()):
         tool("add_scatter_layer", {"name": f"forest {i}", "items": [
             {"kit": tree_kit(kind, seed), "scale": [0.8, 1.25],
@@ -418,12 +429,16 @@ def stay(editor, her):
     """Keeps her size, and why a key did nothing, on screen while the owner plays; ends when the editor closes
     (`Editor.call` then raises). A command refused (her entity gone with another scene, say) is not the end."""
     notes = Notes()
+    reach = tree_reach(1.0)
     while True:
         time.sleep(0.25)
         try:
             if not editor.tool("get_player")["playing"]:
                 continue
             size, tall = her_height(editor.tool, her)
+            if tree_reach(size) != reach:
+                reach = tree_reach(size)
+                editor.tool("set_world_streaming", {"scatter_radius": reach})
             keys = editor.tool("get_key_binds")
             note = note_for(size, keys.get("last"),
                             [o for o in editor.tool("get_orders")["orders"] if o["id"] == her],

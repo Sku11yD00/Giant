@@ -7577,7 +7577,10 @@ and load, settings), which also route the real mouse and keys to screens.
   a scattered forest of trees that snap round it (four strips,
   none nearer than 125 m; the trees are the ones made from rules, three
   broadleaves and two conifers as kits of wood and leaves, drawn as
-  themselves to `scatter_radius` 384 m and as far tiles past it, each
+  themselves to `scatter_radius` 384 m and as far tiles past it (768 m
+  once she is 8 times a person and 1024 m, the forest's end, from 25
+  times: from her eye the far tiles' blocks would show; the script sets
+  it as she grows), `lod_error_pixels` 2, each
   item's `tree` giving its trunk for her step to snap), and ten townsfolk (`create_people` of a look
   kept from the stand-in person); the clock runs an hour every three minutes
   from late afternoon, so dusk comes after about ten. She stands

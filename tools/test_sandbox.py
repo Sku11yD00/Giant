@@ -8,7 +8,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from sandbox import (ALWAYS_OK, FOREST_FROM, GROW_BY, HALF, HER_START, HOUSES_A_SIDE, HOUSE_SPACING,  # noqa: E402
                      PICK_UP_FROM, PLAYER_START, POND, SIZES, SQUARE, STREET_HALF, TOWN_RADIUS, crates,
                      forest_areas, grove_areas, houses, hud_screen, key_plan, lanterns, note_for, Notes, NOTE_SECONDS, parse, rest_clip, stalls,
-                     townsfolk, tree_kit, TREE_REACH, TREES)
+                     townsfolk, tree_kit, tree_reach, TREE_REACH, TREES)
 
 # What a key may not be (the player's own) and what a key may run (as key_binds.cpp has them).
 PLAYERS_KEYS = {"w", "a", "s", "d", "c", "space", "escape", "shift"}
@@ -73,7 +73,11 @@ def main():
     # (The engine's default: 8000 N s for a trunk 0.25 m by 10 m. Weaker for its size, a falling tree fells the next.)
     check(all(strength / (radius * radius * height) >= 8000.0 / (0.25 * 0.25 * 10.0) for _, _, radius, height, strength in TREES),
           "none so weak for its size that a falling tree fells its neighbours")
-    check(128.0 <= TREE_REACH <= 512.0, "the trees are drawn as themselves for a few hundred metres")
+    check([tree_reach(size) for size in (0.5, 1, 3, 7.9, 8, 10, 24, 30, 100, 150)]
+          == [384.0, 384.0, 384.0, 384.0, 768.0, 768.0, 768.0, 1024.0, 1024.0, 1024.0],
+          "the trees are drawn as themselves further the taller she is")
+    check(all(128.0 <= reach <= 16384.0 for _, reach in TREE_REACH) and tree_reach(100) >= HALF - 8,
+          "within what set_world_streaming takes, and at her full size to the forest's end")
     check(math.hypot(HER_START[0] - PLAYER_START[0], HER_START[1] - PLAYER_START[1]) >= 20, "she begins a way off")
 
     # The keys: none the player's own, none twice, each a command a key may run, each grow a real change.
