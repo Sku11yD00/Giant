@@ -78,6 +78,7 @@ FOREST_FROM = 125.0      # the forest begins this far from the middle, on every 
 # its leaves. (kind, seed, the trunk's radius and the tree's height at scale 1, the push that fells it: N s.)
 TREES = (("broadleaf", 1, 0.26, 12.0, 7500), ("broadleaf", 2, 0.26, 12.0, 7500), ("broadleaf", 3, 0.26, 12.0, 7500),
          ("conifer", 1, 0.29, 16.0, 10000), ("conifer", 2, 0.29, 16.0, 10000))
+GROVE_FROM = 75.0        # the town's own trees begin this far from the middle: a grove, thinner than the forest
 TREE_REACH = 384.0       # metres to which the forest's trees are drawn as themselves (far tiles past it)
 TOWN_RADIUS = 90.0       # the flattened site round the origin
 STREET_HALF = 5.0        # the street runs down z, the houses' fronts this far either side
@@ -110,17 +111,11 @@ def lanterns():
     return [(math.copysign(STREET_HALF - 0.4, x), z) for x, z, _ in houses()]
 
 
-def trees():
-    """Trees in two rings round the town, clear of the street, the square and the pond: (x, z)."""
-    out = []
-    for ring, (radius, count) in enumerate(((70.0, 18), (100.0, 28))):
-        for i in range(count):
-            angle = 2.0 * math.pi * (i + 0.5 * ring) / count
-            x, z = round(radius * math.sin(angle), 2), round(radius * math.cos(angle), 2)
-            if math.hypot(x - POND[0], z - POND[1]) < POND[2] + 8.0 or (abs(x) < 14.0 and z > 0.0):
-                continue
-            out.append((x, z))
-    return out
+def grove_areas():
+    """The open grove round the town, between the houses' site and the forest, clear of the pond and of
+    the line from the player past her: (x0, z0, x1, z1)."""
+    g, f = GROVE_FROM, FOREST_FROM
+    return [(-f, -f, f, -g), (-f, -g, -g, f), (g, -g, f, f), (-g, g, -12.0, f), (12.0, g, g, f)]
 
 
 def stalls():
@@ -320,12 +315,6 @@ def build_town(tool, clock=6.0):
          "base_color": [0.7, 0.12, 0.1]},
     ]})
     placed = [{"kit": "house", "position": [x, town_h, z], "rotation": {"yaw": yaw}} for x, z, yaw in houses()]
-    spots = trees()
-    heights = tool("get_terrain", {"points": [[x, z] for x, z in spots]})["heights"]
-    # (Broadleaves by the houses, turned and sized by their place in the ring: no two alike side by side.)
-    placed += [{"kit": tree_kit(*TREES[i % 3][:2]), "position": [x, round(h, 2), z],
-                "rotation": {"yaw": (i * 137.5) % 360.0}, "scale": [0.8 + 0.15 * (i % 3)] * 3}
-               for i, ((x, z), h) in enumerate(zip(spots, heights))]
     placed += [{"kit": "stall", "position": [x, town_h, z], "rotation": {"yaw": 90.0 if x < SQUARE[0] else -90.0}}
                for x, z in stalls()]
     tool("create_entities", {"entities": placed})
@@ -350,6 +339,13 @@ def build_town(tool, clock=6.0):
                for i, (x, y, z) in enumerate(crates())]
     tool("create_entities", {"entities": things})
     # The forest round the town, on every side: trees that snap and topple when her step strikes them.
+    # (The grove's too: scattered, not placed one by one, so each has a trunk to walk into and to snap.)
+    for i, (x0, z0, x1, z1) in enumerate(grove_areas()):
+        tool("add_scatter_layer", {"name": f"grove {i}", "items": [
+            {"kit": tree_kit(kind, seed), "scale": [0.8, 1.1],
+             "tree": {"trunk_radius": radius, "height": height, "strength": strength}}
+            for kind, seed, radius, height, strength in TREES if kind == "broadleaf"],
+            "spacing": 18, "density": 0.7, "seed": 31 + i, "area": {"from": [x0, z0], "to": [x1, z1]}})
     reach = HALF - 64
     for i, (x0, z0, x1, z1) in enumerate(forest_areas()):
         tool("add_scatter_layer", {"name": f"forest {i}", "items": [

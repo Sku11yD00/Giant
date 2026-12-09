@@ -1079,8 +1079,8 @@ triangles: the trunk, limbs, branches and twigs as tapering tubes (the
 `wood` mesh) and every leaf as four triangles of its own (the `leaves`
 mesh). There are no cards cut out by a texture's alpha, because those
 shimmer without temporal anti-aliasing. A broadleaf is about 12 m and
-some 140,000 triangles, a conifer about 16 m and some 110,000 to
-120,000. The same kind and seed give the same tree on every machine.
+some 200,000 triangles (most of them leaves), a conifer about 16 m
+and some 225,000 to 235,000. The same kind and seed give the same tree on every machine.
 
 - **Far levels of leaves.** A mesh of separate leaves has nothing to
   collapse as a surface, so its far levels would keep every leaf or go
@@ -7572,8 +7572,9 @@ and load, settings), which also route the real mouse and keys to screens.
   and a door: her step brings them down from about ten times a person's
   size beside one, fourteen from the street's middle) with a
   swinging lantern (a lamp) and a cloth banner each, a square with four
-  breakable stalls and loose crates, a pond, some forty trees by the
-  town and a scattered forest of trees that snap round it (four strips,
+  breakable stalls and loose crates, a pond, an open grove of
+  broadleaves round the town (scatter layers from 75 m, 18 m apart) and
+  a scattered forest of trees that snap round it (four strips,
   none nearer than 125 m; the trees are the ones made from rules, three
   broadleaves and two conifers as kits of wood and leaves, drawn as
   themselves to `scatter_radius` 384 m and as far tiles past it, each
