@@ -333,6 +333,15 @@ float3 sky_radiance(Sky s, float3 dir, float alt, bool multi) {
         view_depth += air_extinction(h, s.haze) * ds;
         sum += exp(-view_depth) * air_scattering(s, h, pr, pm, multi) * ds;
     }
+    if (ground.x > 0.0) {
+        // The ray ends on the ground: the land out to the horizon past the world's own ground, seen
+        // through the air between (without it the sky under the horizon is only that air's light,
+        // near black from high up). Lit by the sun through the air and by the sky: of the sunlight
+        // the air takes out, half comes down.
+        const float3 through_air = sun_transmittance(0.0, s.sun_direction, s.haze);
+        const float3 falls = (through_air + 0.5 * (1.0 - through_air)) * saturate(s.sun_direction.y);
+        sum += exp(-view_depth) * falls * (k_ground_albedo / k_pi_sky);
+    }
     return sum * s.sun_top;
 }
 
