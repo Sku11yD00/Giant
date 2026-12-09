@@ -1,0 +1,102 @@
+// Water that moves, on the GPU (living ground, piece 3): core's
+// ShallowWater (giant/core/shallow_water.h), step for step, in
+// water_sim.slang's seven passes over a window of cells round a
+// disturbance (a stomp in a river, a dam let go). The window is a block of
+// pages: up to k_water_window_pages x k_water_window_pages pages of 64 x
+// 64 cells (512 m a side at 1 m), its buffer made once at load at that
+// size and never grown, so waking water never allocates mid-game.
+//
+//   WaterSim sim(device);                 // at load: pipelines and buffer
+//   sim.start(*cmd, cpu_grid);            // a window: its size, ground, water
+//   sim.set_lift(*cmd, feet);             // each frame: what stands in it
+//   sim.step(*cmd, dt);                   // as often as the budget allows
+//
+// The CPU reference (ShallowWater) is what the GPU is held to: tests run
+// both from the same start and compare. Differences: sources are summed per
+// cell before they go (a cell at most once on the GPU), and what leaves by
+// open edges and drains is not counted (drained() is the CPU's only).
+// Starting a window uploads its arrays (about 8 MB at the largest) in the
+// frame it starts; the wake (piece 3b) spreads that over frames.
+#pragma once
+
+#include "giant/core/shallow_water.h"
+#include "giant/core/types.h"
+#include "giant/rhi/rhi.h"
+
+#include <span>
+#include <vector>
+
+namespace giant::render {
+
+inline constexpr u32 k_water_page = 64;        // cells a page side
+inline constexpr u32 k_water_window_pages = 8; // pages a window side, at most
+inline constexpr u32 k_water_window_cells = k_water_page * k_water_window_pages; // 512
+inline constexpr u32 k_water_max_sources = 4096; // cells poured into or taken from a step
+inline constexpr u32 k_water_max_source_entries =
+    16384; // sources given to set_sources (the rest left out)
+
+class WaterSim {
+  public:
+    explicit WaterSim(rhi::Device& device);
+    ~WaterSim();
+    WaterSim(const WaterSim&) = delete;
+    WaterSim& operator=(const WaterSim&) = delete;
+
+    // The pipelines and buffer were made.
+    bool usable() const;
+
+    // Starts a window as `grid` is now: its size, settings, edges, ground,
+    // lift, water, speeds and last step's flows (so the GPU goes on exactly
+    // as the CPU would). False (nothing changes) for a grid wider or taller
+    // than k_water_window_cells, or before usable(). Inside a frame.
+    bool start(rhi::CommandList& cmd, const ShallowWater& grid);
+    bool started() const { return m_width > 0; }
+    u32 width() const { return m_width; }
+    u32 height() const { return m_height; }
+
+    // What stands in the water from now on (cells' lift; width() x height()
+    // of them; anything else is refused). Inside a frame.
+    bool set_lift(rhi::CommandList& cmd, std::span<const float> lift);
+    // Water poured in (+) or taken (-) each step from now on, in m^3/s;
+    // cells outside the window and bad flows left out, each cell's summed;
+    // the first k_water_max_source_entries looked at, and at most
+    // k_water_max_sources cells (the lowest numbered) kept. Returns the
+    // number of cells kept. Allocates nothing.
+    u32 set_sources(std::span<const ShallowWater::Source> sources);
+
+    // Records one step of `seconds` (nothing for none, a bad number, or
+    // before start()).
+    void step(rhi::CommandList& cmd, float seconds);
+
+    // The window's state now, for tests and checks: waits for the GPU (not
+    // inside a frame).
+    struct State {
+        std::vector<float> depth, speed_x, speed_z, flow_x, flow_z;
+    };
+    State read(rhi::Device& device) const;
+
+    // Passes a step records.
+    static constexpr u32 k_passes = 7;
+
+  private:
+    struct Layout {
+        u32 bed = 0, lift = 0, depth = 0, u = 0, u2 = 0, qx = 0, w = 0, w2 = 0, qz = 0, share = 0,
+            end = 0;
+    };
+    static Layout layout_for(u32 width, u32 height);
+    bool upload(rhi::CommandList& cmd, u32 offset, std::span<const float> values);
+
+    rhi::Device& m_device;
+    rhi::PipelineHandle m_carry, m_accelerate, m_flux, m_share, m_scale, m_apply, m_sources;
+    rhi::BufferHandle m_state;
+    u32 m_width = 0;
+    u32 m_height = 0;
+    float m_spacing = 1.0f;
+    ShallowWaterSettings m_settings;
+    u32 m_edges = 0;
+    Layout m_layout;
+    std::vector<ShallowWater::Source> m_sources_kept; // set_sources' scratch
+    std::vector<u32> m_source_words;                  // (cell, flow bits) pairs
+};
+
+} // namespace giant::render
