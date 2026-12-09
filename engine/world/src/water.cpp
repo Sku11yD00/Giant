@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <numeric>
 
 namespace giant::world {
 
@@ -114,6 +115,62 @@ bool water_bounds(const Water& w, double& min_x, double& min_z, double& max_x, d
         max_z = std::max(max_z, p.z + r);
     }
     return min_x <= max_x;
+}
+
+double shore_turn(const WaterPoint& o, const WaterPoint& a, const WaterPoint& b, const WaterPoint& c) {
+    const double ax = a.x - o.x, az = a.z - o.z;
+    const double bx = b.x - o.x, bz = b.z - o.z;
+    const double cx = c.x - o.x, cz = c.z - o.z;
+    return (bx - ax) * (cz - az) - (bz - az) * (cx - ax);
+}
+
+bool shore_crosses_itself(std::span<const WaterPoint> p) {
+    const usize n = p.size();
+    if (n < 3) return false;
+    const WaterPoint& o = p[0];
+    double area = 0.0;
+    for (usize i = 0; i < n; ++i) {
+        const WaterPoint& a = p[i];
+        const WaterPoint& b = p[(i + 1) % n];
+        area += (a.x - o.x) * (b.z - o.z) - (b.x - o.x) * (a.z - o.z);
+    }
+    const double straight = std::fabs(area) * 1e-12;
+    // A sweep along x: edges sorted by their least x, each against those
+    // starting before it ends.
+    std::vector<u32> order(n);
+    std::iota(order.begin(), order.end(), 0u);
+    const auto lo = [&](u32 e) { return std::min(p[e].x, p[(e + 1) % n].x); };
+    const auto hi = [&](u32 e) { return std::max(p[e].x, p[(e + 1) % n].x); };
+    std::sort(order.begin(), order.end(), [&](u32 a, u32 b) { return lo(a) < lo(b); });
+    const auto side = [&](const WaterPoint& a, const WaterPoint& b, const WaterPoint& c) {
+        const double s = shore_turn(o, a, b, c);
+        return s > straight ? 1 : (s < -straight ? -1 : 0);
+    };
+    const auto on = [&](const WaterPoint& a, const WaterPoint& b, const WaterPoint& c) {
+        // c on the segment a-b (already known in line with it).
+        return std::min(a.x, b.x) <= c.x && c.x <= std::max(a.x, b.x) && std::min(a.z, b.z) <= c.z &&
+               c.z <= std::max(a.z, b.z);
+    };
+    for (usize i = 0; i < n; ++i) {
+        const u32 e = order[i];
+        const WaterPoint& a = p[e];
+        const WaterPoint& b = p[(e + 1) % n];
+        const double end = hi(e);
+        for (usize j = i + 1; j < n && lo(order[j]) <= end; ++j) {
+            const u32 f = order[j];
+            if (f == (e + 1) % n || e == (f + 1) % n) continue; // neighbours share a point
+            const WaterPoint& c = p[f];
+            const WaterPoint& d = p[(f + 1) % n];
+            if (std::max(c.z, d.z) < std::min(a.z, b.z) || std::max(a.z, b.z) < std::min(c.z, d.z)) continue;
+            const int s1 = side(a, b, c), s2 = side(a, b, d), s3 = side(c, d, a), s4 = side(c, d, b);
+            if (s1 * s2 < 0 && s3 * s4 < 0) return true;
+            if ((s1 == 0 && on(a, b, c)) || (s2 == 0 && on(a, b, d)) || (s3 == 0 && on(c, d, a)) ||
+                (s4 == 0 && on(c, d, b))) {
+                return true;
+            }
+        }
+    }
+    return false;
 }
 
 std::optional<WaterHere> water_part_at(const Water& w, usize segment, double x, double z, double& nearness) {

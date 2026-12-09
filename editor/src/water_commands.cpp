@@ -3,9 +3,12 @@
 #include "editor_commands.h"
 
 #include "giant/core/assert.h"
+#include "giant/world/hydrology.h"
 #include "giant/world/water.h"
 
 #include <algorithm>
+#include <cmath>
+#include <optional>
 #include <string>
 
 namespace giant::editor {
@@ -140,6 +143,58 @@ Json get_schema() {
     return {{"type", "object"}, {"additionalProperties", false}, {"properties", props}};
 }
 
+// The loaded ground within `radius` metres of (x, z) (whole tiles; the
+// radius kept to 1024 samples, so a call stays near a second), or none
+// where there is no ground under (x, z) itself.
+std::optional<world::HydroGrid> ground_round(const world::Terrain& terrain, double x, double z, double& radius,
+                                             usize& seed) {
+    radius = std::min(radius, 1024.0 * terrain.spacing());
+    const world::CellCoord at = terrain.tile_of(x, z);
+    if (terrain.find(at) == nullptr) return std::nullopt;
+    world::HydroGrid grid = world::hydro_grid(terrain, terrain.tile_of(x - radius, z - radius),
+                                              terrain.tile_of(x + radius, z + radius));
+    const auto s = grid.sample_at(x, z);
+    if (!s || std::isnan(grid.heights[*s])) return std::nullopt;
+    seed = *s;
+    return grid;
+}
+
+Json name_schema() { return {{"type", "string"}, {"minLength", 1}, {"maxLength", 240}}; }
+
+// Adds `made` as one undoable change (all or nothing).
+CommandResult add_waters(EditorState& state, CommandContext& context, std::vector<Water> made, Json out) {
+    Waters& waters = state.scene.water;
+    if (waters.size() + made.size() > world::k_max_waters) {
+        return CommandResult::failure("a scene has at most " + std::to_string(world::k_max_waters) +
+                                      " bodies of water");
+    }
+    for (const Water& w : made) {
+        if (find(waters, w.name) != nullptr) {
+            return CommandResult::failure("there is water named \"" + w.name + "\" already");
+        }
+        if (const auto bad = world::check_water(w)) return CommandResult::failure(w.name + ": " + *bad);
+    }
+    Waters before = waters;
+    Json list = Json::array();
+    for (Water& w : made) {
+        list.push_back(water_json(w));
+        waters.push_back(std::move(w));
+    }
+    record(state, context, std::move(before), waters);
+    out["water"] = std::move(list);
+    return CommandResult::success(std::move(out));
+}
+
+Json sample_point(const world::HydroGrid& grid, usize s) {
+    return {{"x", grid.origin_x + static_cast<double>(s % grid.width) * grid.spacing},
+            {"z", grid.origin_z + static_cast<double>(s / grid.width) * grid.spacing}};
+}
+
+// A basin a river crosses is a lake if it covers this much and is this deep
+// (less is a puddle in the bed, which the river's own depth covers).
+constexpr double k_least_lake_area = 100.0; // square metres
+constexpr float k_least_lake_depth = 0.25f; // metres
+
 void add(ai::CommandRegistry& registry, ai::CommandDesc desc) {
     const bool added = registry.add(std::move(desc));
     GIANT_ASSERT(added, "water command could not be registered");
@@ -225,6 +280,137 @@ void register_water_commands(ai::CommandRegistry& registry, EditorState& state) 
              std::erase_if(waters, [&](const Water& w) { return w.name == name; });
              record(state, context, std::move(before), waters);
              return CommandResult::success({{"removed", name}});
+         }});
+
+    add(registry,
+        {"fill_basin",
+         "Makes a lake that fills the basin the ground holds at (x, z), following the ground: its shore "
+         "is where the ground at (x, z)'s side rises over `level` (by default the height the basin spills "
+         "at, so it is full; a level over that is lowered to it). Looks at the loaded ground within "
+         "`radius` metres (default 256, at most 1024 samples: about a second). Returns the lake, where "
+         "and at what height it spills (`spill`, null where it would run off past the radius), how much "
+         "it holds full (`capacity`) and at its level (`volume`), cubic metres, and the `radius` used. "
+         "Refused where water runs off (no basin). Undoable.",
+         Json{{"type", "object"},
+              {"additionalProperties", false},
+              {"required", {"name", "x", "z"}},
+              {"properties",
+               {{"name", name_schema()},
+                {"x", {{"type", "number"}}},
+                {"z", {{"type", "number"}}},
+                {"level", number(-world::k_max_terrain_height, world::k_max_terrain_height,
+                                 "The surface's height (at most where the basin spills).")},
+                {"radius", number(16, 1024, "Metres of ground round (x, z) to look at (default 256).")}}}},
+         false,
+         [&state](const Json& args, CommandContext& context) {
+             const double x = args["x"].get<double>(), z = args["z"].get<double>();
+             double radius = args.value("radius", 256.0);
+             usize seed = 0;
+             const auto grid = ground_round(state.scene.terrain, x, z, radius, seed);
+             if (!grid) return CommandResult::failure("no ground at (x, z)");
+             const auto curve = world::basin_curve(*grid, seed);
+             if (!curve || curve->capacity() <= 0.0) {
+                 return CommandResult::failure("no basin at (x, z): water runs off from there");
+             }
+             const float level = std::min(args.value("level", curve->spill_level()), curve->spill_level());
+             if (!(level > curve->levels.front())) return CommandResult::failure("the level is under the ground at (x, z)");
+             Water lake;
+             lake.name = args["name"].get<std::string>();
+             lake.kind = world::WaterKind::lake;
+             lake.level = level;
+             lake.outline = world::basin_outline(*grid, {seed, level}, 0.5 * grid->spacing);
+             if (lake.outline.size() < 3) return CommandResult::failure("no shore could be drawn for that basin");
+             Json out = {{"capacity", curve->capacity()},
+                         {"volume", world::volume_at_level(*curve, level)},
+                         {"radius", radius}};
+             if (curve->spill == world::k_drains_off) {
+                 out["spill"] = nullptr;
+             } else {
+                 out["spill"] = sample_point(*grid, static_cast<usize>(curve->spill));
+                 out["spill"]["level"] = curve->spill_level();
+             }
+             return add_waters(state, context, {std::move(lake)}, std::move(out));
+         }});
+
+    add(registry,
+        {"trace_river",
+         "Makes the river `flow` cubic metres a second of water starting at (x, z) would become, following "
+         "the ground downhill until it leaves the loaded ground within `radius` metres (default 512, at "
+         "most 1024 samples: about two seconds): a river named `name` (width from its flow, w = 3 sqrt(Q) "
+         "metres; depth and speed by Manning's rule), and with `lakes` (default true) a lake "
+         "(\"<name> lake 1\", ...) in each basin it fills on the way that covers 100 square metres or "
+         "more and is 0.25 m deep or more (as many as the scene has room for; `lakes_skipped` counts the "
+         "rest). Water never moves the ground: carve a bed with sculpt_terrain first if wanted. Returns "
+         "the water made and the `radius` used. Undoable.",
+         Json{{"type", "object"},
+              {"additionalProperties", false},
+              {"required", {"name", "x", "z", "flow"}},
+              {"properties",
+               {{"name", name_schema()},
+                {"x", {{"type", "number"}}},
+                {"z", {{"type", "number"}}},
+                {"flow", number(0.01, 100000, "Cubic metres a second (a brook 1, a river 50, a great river 5000).")},
+                {"radius", number(16, 1024, "Metres of ground round (x, z) to follow it over (default 512).")},
+                {"lakes", {{"type", "boolean"}, {"description", "Fill the basins it runs through (default true)."}}}}}},
+         false,
+         [&state](const Json& args, CommandContext& context) {
+             const double x = args["x"].get<double>(), z = args["z"].get<double>();
+             const double flow = args["flow"].get<double>();
+             const std::string name = args["name"].get<std::string>();
+             double radius = args.value("radius", 512.0);
+             usize seed = 0;
+             const auto grid = ground_round(state.scene.terrain, x, z, radius, seed);
+             if (!grid) return CommandResult::failure("no ground at (x, z)");
+             const world::Drainage drainage = world::drain(*grid);
+             const world::WaterSource source{seed, flow};
+             const std::vector<double> q = world::route_flow(*grid, drainage, {&source, 1});
+             // One source: nothing joins it, so its whole way down is one reach.
+             const world::RiverNetwork river = world::river_network(*grid, drainage, q, flow * 0.999);
+             if (river.size() != 1) return CommandResult::failure("the water leaves the ground at once from (x, z)");
+             Water stream;
+             stream.name = name;
+             stream.kind = world::WaterKind::river;
+             stream.path = world::river_path(*grid, drainage, river, 0, std::max(8.0, river.reaches()[0].width));
+             if (stream.path.size() < 2) return CommandResult::failure("the water leaves the ground at once from (x, z)");
+             const double depth = river.depth(0);
+             const double speed = depth > 0.0 ? river.flow(0) / (river.reaches()[0].width * depth) : 0.0;
+             stream.flow = static_cast<float>(std::clamp(speed, 0.0, 20.0));
+             std::vector<Water> made{std::move(stream)};
+             usize skipped = 0;
+             if (args.value("lakes", true)) {
+                 // Each basin it crosses: where the filled surface stands over the ground.
+                 std::vector<u8> covered(grid->size(), 0);
+                 const double cell = grid->spacing * grid->spacing;
+                 for (const u32 s : river.reaches()[0].samples) {
+                     const float level = drainage.filled[s];
+                     if (covered[s] || level - grid->heights[s] < 0.05f) continue;
+                     const world::Pool pool{s, level};
+                     const std::vector<u32> extent = world::pool_extent(*grid, pool);
+                     float deepest = 0.0f;
+                     for (const u32 c : extent) {
+                         covered[c] = 1;
+                         deepest = std::max(deepest, level - grid->heights[c]);
+                     }
+                     if (static_cast<double>(extent.size()) * cell < k_least_lake_area || deepest < k_least_lake_depth) {
+                         continue; // a puddle in the bed
+                     }
+                     if (state.scene.water.size() + made.size() >= world::k_max_waters) {
+                         ++skipped;
+                         continue;
+                     }
+                     Water lake;
+                     lake.kind = world::WaterKind::lake;
+                     lake.level = level;
+                     lake.outline = world::basin_outline(*grid, pool, 0.5 * grid->spacing);
+                     if (lake.outline.size() < 3) {
+                         ++skipped;
+                         continue;
+                     }
+                     lake.name = name + " lake " + std::to_string(made.size());
+                     made.push_back(std::move(lake));
+                 }
+             }
+             return add_waters(state, context, std::move(made), {{"radius", radius}, {"lakes_skipped", skipped}});
          }});
 
     add(registry,

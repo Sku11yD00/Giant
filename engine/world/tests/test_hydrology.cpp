@@ -2,6 +2,7 @@
 // spill, how full a basin is at each level, still pools, the flow down the
 // land, the river's reaches and a change in flow moving down them.
 #include "giant/world/hydrology.h"
+#include "giant/world/water.h"
 
 #include "giant_test.h"
 
@@ -407,4 +408,152 @@ GIANT_TEST("hydrology: a grid over cells below zero sits where they are") {
     GIANT_CHECK(g.sample_at(-128.0 + 7.0 * 8.0 + 3.9, -64.0) == g.index(7, 0));
     GIANT_CHECK(!g.sample_at(-128.0 + 7.0 * 8.0 + 4.1, -64.0)); // past the last sample's half
     GIANT_CHECK(!g.sample_at(std::numeric_limits<double>::quiet_NaN(), -64.0));
+}
+
+namespace {
+
+double ring_area(const std::vector<WaterPoint>& ring) {
+    double a = 0.0;
+    for (usize k = 0; k < ring.size(); ++k) {
+        const WaterPoint& p = ring[k];
+        const WaterPoint& q = ring[(k + 1) % ring.size()];
+        a += p.x * q.z - q.x * p.z;
+    }
+    return 0.5 * a;
+}
+
+} // namespace
+
+GIANT_TEST(
+    "hydrology: a filled basin's shore is the edge of the squares under water, anticlockwise") {
+    const HydroGrid g = walled_pit();
+    const auto shore = basin_outline(g, {g.index(4, 4), 3.0f}, 0.0);
+    GIANT_CHECK(shore.size() == 4);
+    GIANT_CHECK_NEAR(ring_area(shore), 25.0, 1e-9); // positive: anticlockwise
+    for (const WaterPoint& p : shore) {
+        GIANT_CHECK((p.x == 1.5 || p.x == 6.5) && (p.z == 1.5 || p.z == 6.5));
+    }
+    // An island stays in (water is only drawn over lower ground).
+    HydroGrid island = g;
+    island.heights[island.index(4, 4)] = 10.0f;
+    GIANT_CHECK_NEAR(ring_area(basin_outline(island, {island.index(3, 3), 3.0f}, 0.0)), 25.0, 1e-9);
+    // Dry, or no ground: none.
+    GIANT_CHECK(basin_outline(g, {g.index(1, 1), 3.0f}, 0.0).empty());
+    GIANT_CHECK(basin_outline(g, {g.size(), 3.0f}, 0.0).empty());
+}
+
+GIANT_TEST("hydrology: squares under water meeting at a corner are one shore") {
+    HydroGrid g = flat(6, 6, 10.0f);
+    g.heights[g.index(1, 1)] = 0.0f;
+    g.heights[g.index(2, 2)] = 0.0f;
+    g.heights[g.index(3, 1)] = 0.0f;
+    // Review: the shore passed the touching corners twice at the same point,
+    // which the editor refuses to draw as crossing itself.
+    for (const double tolerance : {0.0, 0.5}) {
+        const auto shore = basin_outline(g, {g.index(1, 1), 1.0f}, tolerance);
+        GIANT_CHECK(tolerance > 0.0 ? ring_area(shore) > 1.0
+                                    : std::abs(ring_area(shore) - 3.0) < 0.01);
+        GIANT_CHECK(!shore_crosses_itself(shore));
+    }
+    GIANT_CHECK(pool_extent(g, {g.index(1, 1), 1.0f}).size() == 3);
+    GIANT_CHECK(pool_extent(g, {g.index(0, 0), 1.0f}).empty());
+}
+
+GIANT_TEST(
+    "hydrology: shores of rough basins never cross themselves, however few points they may hold") {
+    // Review: 165 of 200 noisy basins gave shores the editor would not draw.
+    u32 hash = 12345;
+    const auto noise = [&] {
+        hash = hash * 1664525u + 1013904223u;
+        return static_cast<float>(hash >> 8) / static_cast<float>(1u << 24) - 0.5f;
+    };
+    for (int trial = 0; trial < 60; ++trial) {
+        HydroGrid g = flat(48, 48, 0.0f);
+        const float rough = trial % 2 == 0 ? 1.0f : 4.0f;
+        for (u32 j = 0; j < 48; ++j) {
+            for (u32 i = 0; i < 48; ++i) {
+                const double r =
+                    std::hypot(static_cast<double>(i) - 24.0, static_cast<double>(j) - 24.0);
+                g.heights[g.index(i, j)] = static_cast<float>(0.4 * r) + rough * noise();
+            }
+        }
+        g.heights[g.index(24, 24)] = -5.0f;
+        const Pool pool{g.index(24, 24), 5.0f};
+        for (const usize most : {usize{k_max_water_points}, usize{12}, usize{3}}) {
+            const auto shore = basin_outline(g, pool, 0.5, most);
+            GIANT_CHECK(shore.size() <= most);
+            if (!shore.empty()) {
+                GIANT_CHECK(shore.size() >= 3 && !shore_crosses_itself(shore) &&
+                            ring_area(shore) > 0.0);
+            }
+        }
+        GIANT_CHECK(basin_outline(g, pool, 0.5).size() >= 3); // with room, always a shore
+    }
+}
+
+GIANT_TEST("hydrology: a round lake's shore is cut down to the points it may hold") {
+    HydroGrid g = flat(80, 80, 10.0f);
+    for (u32 j = 0; j < 80; ++j) {
+        for (u32 i = 0; i < 80; ++i) {
+            const double r =
+                std::hypot(static_cast<double>(i) - 40.0, static_cast<double>(j) - 40.0);
+            g.heights[g.index(i, j)] = static_cast<float>(r < 30.0 ? 0.1 * r : 10.0);
+        }
+    }
+    const Pool pool{g.index(40, 40), 2.5f}; // under 2.5: r < 25
+    const auto fine = basin_outline(g, pool, 0.5);
+    const auto coarse = basin_outline(g, pool, 0.5, 16);
+    GIANT_CHECK(coarse.size() >= 3 && coarse.size() <= 16 && fine.size() > 16);
+    const double circle = 3.14159265358979 * 25.0 * 25.0;
+    GIANT_CHECK(std::abs(ring_area(fine) - circle) < 0.05 * circle);
+    GIANT_CHECK(std::abs(ring_area(coarse) - circle) < 0.15 * circle);
+    Water lake;
+    lake.name = "round";
+    lake.level = pool.level;
+    lake.outline = fine;
+    GIANT_CHECK(!check_water(lake));
+    GIANT_CHECK(water_at(std::span<const Water>(&lake, 1), 40.0, 40.0).has_value());
+}
+
+GIANT_TEST("hydrology: a reach becomes a river's path that joins the one below") {
+    const HydroGrid g = valley(48, 31);
+    const Drainage d = drain(g);
+    const WaterSource sources[] = {{g.index(46, 5), 5.0}, {g.index(46, 25), 4.0}};
+    const std::vector<double> q = route_flow(g, d, sources);
+    const RiverNetwork river = river_network(g, d, q, 1.0);
+    GIANT_CHECK(river.size() == 3);
+    for (usize r = 0; r < river.size(); ++r) {
+        const auto path = river_path(g, d, river, r, 6.0);
+        GIANT_CHECK(path.size() >= 2);
+        for (usize k = 1; k < path.size(); ++k) {
+            GIANT_CHECK(path[k].x != path[k - 1].x || path[k].z != path[k - 1].z);
+            GIANT_CHECK(path[k].level <= path[k - 1].level + 1e-4f); // downhill
+            GIANT_CHECK(std::hypot(path[k].x - path[k - 1].x, path[k].z - path[k - 1].z) <
+                        6.0 * 1.6 + 1.5);
+        }
+        const Reach& reach = river.reaches()[r];
+        GIANT_CHECK_NEAR(path.front().width, reach.width, 1e-5);
+        GIANT_CHECK_NEAR(path.front().level, d.filled[reach.samples.front()] + river.depth(r),
+                         1e-4);
+        if (reach.next != k_drains_off) {
+            const auto below = river_path(g, d, river, static_cast<usize>(reach.next), 6.0);
+            GIANT_CHECK(path.back().x == below.front().x && path.back().z == below.front().z);
+        }
+        Water w;
+        w.name = "r";
+        w.kind = WaterKind::river;
+        w.path = path;
+        GIANT_CHECK(!check_water(w));
+    }
+}
+
+GIANT_TEST("hydrology: a river across a full basin runs at the basin's level") {
+    const HydroGrid g = walled_pit();
+    const Drainage d = drain(g);
+    const WaterSource in[] = {{g.index(4, 6), 2.0}};
+    const std::vector<double> q = route_flow(g, d, in);
+    const RiverNetwork river = river_network(g, d, q, 1.0);
+    GIANT_CHECK(river.size() == 1);
+    const auto path = river_path(g, d, river, 0, 1.0);
+    GIANT_CHECK(path.size() >= 2 && path.front().level >= 5.0f); // the pit, full to its notch
 }

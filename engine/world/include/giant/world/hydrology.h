@@ -21,6 +21,7 @@
 
 #include "giant/core/types.h"
 #include "giant/world/cell.h"
+#include "giant/world/scene.h"
 #include "giant/world/terrain.h"
 
 #include <optional>
@@ -114,6 +115,10 @@ struct Pool {
 // the deeper counts.
 void pool_depths(const HydroGrid& grid, std::span<const Pool> pools, std::vector<float>& depth);
 
+// The samples a pool covers (pool_depths' flood), in no set order; none
+// where its seed is dry or has no ground.
+std::vector<u32> pool_extent(const HydroGrid& grid, const Pool& pool);
+
 // Water put in at a sample (a spring, a river coming in at the grid's
 // edge, rain gathered), cubic metres a second.
 struct WaterSource {
@@ -189,5 +194,40 @@ class RiverNetwork {
 // it meets another or leaves the grid. Widths from river_width.
 RiverNetwork river_network(const HydroGrid& grid, const Drainage& drainage,
                            std::span<const double> flow, double min_flow);
+
+// --- Water bodies from the ground ---------------------------------------
+//
+// What the drainage says, as the scene's own water (world::Water): a basin
+// filled to a level becomes a lake, a reach a river, so everything that
+// follows the scene's water (drawing, floating, swimming, the voxel world,
+// wet ground, sounds) follows them as it does any lake or river.
+
+// The shore of the water standing at `level` from `seed` (pool_depths'
+// flood): the outer edge of the squares round its samples (a sample's
+// square is `spacing` a side, centred on it), in order with the water on
+// the left (anticlockwise seen from above, x right and z up), simplified
+// to within `tolerance` metres (more if it would hold more than
+// `max_points`, less where that would make it cross itself), x and z in
+// metres. Where squares meet only at a corner the shore passes it twice,
+// each time a thousandth of a sample apart, so it never
+// touches itself: it never crosses itself (shore_crosses_itself, which the
+// editor refuses to draw). Islands are left in: water is drawn and found
+// only where the ground lies under the level. Empty where the seed is dry
+// or has no ground, or where no shore within max_points keeps from
+// crossing itself.
+std::vector<WaterPoint> basin_outline(const HydroGrid& grid, const Pool& pool, double tolerance,
+                                      usize max_points = k_max_water_points);
+
+// Reach `r`'s middle as a river's path, upstream first: a point about
+// every `step` metres (and its last sample, and the first of the reach it
+// runs into, so rivers join), each smoothed with its neighbours (a sample
+// path zigzags), with the reach's width and its surface's height (the
+// filled surface there plus the reach's depth now: the ground's, or
+// across a full basin its level, the river running over it as over its
+// lip, so the surface never rises downstream). At most
+// k_max_water_points; empty for a reach of one sample with none below it
+// (it has no length to draw).
+std::vector<RiverPoint> river_path(const HydroGrid& grid, const Drainage& drainage,
+                                   const RiverNetwork& river, usize r, double step);
 
 } // namespace giant::world
