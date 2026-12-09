@@ -1,0 +1,98 @@
+{
+ "probe_under_2160p_mode0": {
+  "shading": 16.429248809814453,
+  "total": 22.29
+ },
+ "probe_under_2160p_mode5": {
+  "shading": 13.564831733703613,
+  "total": 19.498
+ },
+ "probe_under_2160p_mode7": {
+  "shading": 10.876447677612305,
+  "total": 16.545
+ },
+ "probe_under_2160p_msaa_off": {
+  "shading": 9.730303764343262,
+  "total": 14.57
+ },
+ "probe_edge_2160p_mode0": {
+  "shading": 9.006879806518555,
+  "total": 13.773
+ },
+ "probe_edge_2160p_mode5": {
+  "shading": 7.544000148773193,
+  "total": 12.294
+ },
+ "probe_edge_2160p_mode7": {
+  "shading": 5.872928142547607,
+  "total": 10.455
+ },
+ "probe_edge_2160p_msaa_off": {
+  "shading": 5.089216232299805,
+  "total": 9.021
+ },
+ "probe_over_2160p_mode0": {
+  "shading": 16.61747169494629,
+  "total": 22.661
+ },
+ "probe_over_2160p_mode5": {
+  "shading": 13.014495849609375,
+  "total": 19.005
+ },
+ "probe_over_2160p_mode7": {
+  "shading": 8.878303527832031,
+  "total": 14.708
+ },
+ "probe_over_2160p_msaa_off": {
+  "shading": 7.270143985748291,
+  "total": 11.826
+ },
+ "probe_under_1080p_mode0": {
+  "shading": 5.293344020843506,
+  "total": 8.168
+ },
+ "probe_under_1080p_mode5": {
+  "shading": 4.233119964599609,
+  "total": 7.11
+ },
+ "probe_under_1080p_mode7": {
+  "shading": 3.404927968978882,
+  "total": 6.295
+ },
+ "probe_under_1080p_msaa_off": {
+  "shading": 3.098400115966797,
+  "total": 5.861
+ },
+ "probe_edge_1080p_mode0": {
+  "shading": 2.714560031890869,
+  "total": 5.162
+ },
+ "probe_edge_1080p_mode5": {
+  "shading": 2.2522881031036377,
+  "total": 4.74
+ },
+ "probe_edge_1080p_mode7": {
+  "shading": 1.7596479654312134,
+  "total": 4.206
+ },
+ "probe_edge_1080p_msaa_off": {
+  "shading": 1.499519944190979,
+  "total": 3.781
+ },
+ "probe_over_1080p_mode0": {
+  "shading": 4.233888149261475,
+  "total": 6.889
+ },
+ "probe_over_1080p_mode5": {
+  "shading": 3.4178240299224854,
+  "total": 5.996
+ },
+ "probe_over_1080p_mode7": {
+  "shading": 2.4296960830688477,
+  "total": 5.142
+ },
+ "probe_over_1080p_msaa_off": {
+  "shading": 1.9610559940338135,
+  "total": 4.43
+ }
+}
