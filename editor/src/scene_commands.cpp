@@ -909,6 +909,7 @@ Json render_settings_json(const EditorState& state) {
             {"gi_ms_per_frame", state.render_settings.gi_ms_per_frame},
             {"gi_smooth_cones", state.render_settings.gi_smooth_cones},
             {"smooth_reflections", state.render_settings.smooth_reflections},
+            {"diag_leaf_cost", state.render_settings.diag_leaf_cost},
             {"reflections", state.render_settings.reflections},
             {"screen_space_reflections", state.render_settings.screen_space_reflections},
             {"glossy_reflections", state.render_settings.glossy_reflections},
@@ -2458,6 +2459,9 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
                 {"gi_ms_per_frame", number(0, 100, "GPU milliseconds the gi pass is held near. Default 1.5; 0: no cap.")},
                 {"gi_smooth_cones", {{"type", "boolean"}}},
                 {"smooth_reflections", {{"type", "boolean"}}},
+                {"diag_leaf_cost",
+                 {{"type", "integer"}, {"minimum", 0}, {"maximum", 7},
+                  {"description", "TEST: parts of a leaf pixel's shading left out (0 none; see RenderSettings)."}}},
                 {"reflections", {{"type", "boolean"}}},
                 {"screen_space_reflections", {{"type", "boolean"}}},
                 {"glossy_reflections", {{"type", "boolean"}}},
@@ -2565,6 +2569,7 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
              r.gi_ms_per_frame = args.value("gi_ms_per_frame", r.gi_ms_per_frame);
              r.gi_smooth_cones = args.value("gi_smooth_cones", r.gi_smooth_cones);
              r.smooth_reflections = args.value("smooth_reflections", r.smooth_reflections);
+             r.diag_leaf_cost = args.value("diag_leaf_cost", r.diag_leaf_cost);
              r.reflections = args.value("reflections", r.reflections);
              r.screen_space_reflections = args.value("screen_space_reflections", r.screen_space_reflections);
              r.glossy_reflections = args.value("glossy_reflections", r.glossy_reflections);

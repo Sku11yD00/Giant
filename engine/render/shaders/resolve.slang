@@ -1108,6 +1108,10 @@ static const float k_far_shade_voxel = 48.0;
 // hemisphere's colours). `screen`: the screen's one-a-pixel images are of
 // it or of something right by it (ambient occlusion, contact shadows,
 // characters' occlusion).
+// TEST (diag_leaf_cost): the own surface's sun and light, for the pixel's others.
+static float g_diag_own_sun = 1.0;
+static float4 g_diag_own_light = float4(0.0, 0.0, 0.0, 1.0);
+
 // `lent`, `lendable`: the bounce light the pixel's own surface found, where that is a leaf
 // (a material with `canopy`): the pixel's other leaves take it for theirs.
 Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, float normal_change, bool spread,
@@ -1377,7 +1381,27 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
     // (Hair cards are lit from either side: shadowed on the sun's.)
     const float3 sun_side = lobes.hair ? hair_shadow_side(surface_n, f.sun_direction.xyz)
                                        : leaf_away ? -surface_n : surface_n;
-    float sun = sun_visibility(extras.shadows, world, sun_side, f.sun_direction.xyz, pixel_size * shown_pixels(f), !leaf);
+    // TEST (diag_leaf_cost, RenderSettings): parts of the shading left out, to time them.
+    const uint diag_leaf = (extras.reflect_on >> 8u) & 7u;
+    if (!own && ((diag_leaf == 2u && leaf && lendable) || (diag_leaf == 5u && !leaf) || diag_leaf == 7u)) {
+        Shaded taken = plain_output(float3(0.0, 0.0, 0.0));
+        taken.radiance = g_diag_own_light;
+        return taken;
+    }
+    if (diag_leaf == 6u && leaf) {
+        Shaded flat = plain_output(float3(0.0, 0.0, 0.0));
+        flat.radiance = float4(base * 0.2, 1.0);
+        return flat;
+    }
+    float sun = 1.0;
+    if (diag_leaf == 1u && !own && leaf && lendable) {
+        sun = g_diag_own_sun;
+    } else if (!(diag_leaf == 4u && leaf)) {
+        sun = sun_visibility(extras.shadows, world, sun_side, f.sun_direction.xyz, pixel_size * shown_pixels(f), !leaf);
+    }
+    if (own) {
+        g_diag_own_sun = sun;
+    }
     if (sun > 0.0) {
         sun *= hair_shade(extras, f.sun_direction.xyz, world); // a head's own hair on its face, on the ground
     }
@@ -1463,6 +1487,8 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
         // and the leaves of a crown are lit as one rounded mass.)
         if (!own && leaf && lendable) {
             bounce = lent;
+        } else if (diag_leaf == 3u && leaf) {
+            bounce = float4(0.0, 0.0, 0.0, 0.0);
         } else {
             bounce = voxel_bounce(w, write_buffer(extras.gi_light), world, surface_n);
         }
@@ -1719,6 +1745,7 @@ Shaded shade_pixel(float4 position, bool spread) {
         }
         if (own) {
             o = shaded;
+            g_diag_own_light = shaded.radiance;
         }
     }
     if (groups == 0u) {

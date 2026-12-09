@@ -806,6 +806,12 @@ struct RenderSettings {
     // roughness 0.5). Off: the nearest voxel alone to the windows' end, with
     // voxel-sized squares of light in rough reflections.
     bool smooth_reflections = true;
+    // TEST (to find where a crown's shading time goes on the owner's machine; to be removed): parts
+    // of a leaf pixel's shading left out. 0: none. 1: a pixel's other leaves take the own leaf's
+    // sun. 2: they take all of its light. 3: leaves take no bounce light. 4: leaves look up no
+    // shadow. 5: a pixel's other surfaces that are no leaves take the own one's light. 6: a leaf
+    // is its plain colour. 7: every other surface of a pixel takes the own one's light.
+    u32 diag_leaf_cost = 0;
     // Reflections on glossy surfaces (lit views): a cone through the lit
     // voxel world along the mirror direction, as wide as the highlight
     // (needs gi), and, where what it meets is on screen, a sharp one from
