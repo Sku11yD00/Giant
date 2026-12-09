@@ -927,6 +927,10 @@ int run(const Options& options) {
         input.sky = editor::weather_sky(lit.lighting, weather.shown(), weather.cloud_offset(), weather.ground(),
                                         weather.time());
         editor::clock_sky(input.sky, time_of_day.shown());
+        if (!state.scene.terrain.empty()) {
+            // (Past the ground's edge, from high up: land of the ground's own colour, not a step to grey.)
+            input.sky.ground_color = state.scene.terrain.material.base_color;
+        }
         input.settings = state.render_settings;
         // (The far field begins where the far scatter's tiles do, if nearer: they have no mesh to show before it.)
         input.settings.far_field_distance =

@@ -49,6 +49,7 @@ struct Sky {
     float3 sky_light;
     float cloud_base;     // metres above y = 0
     float3 ground_light;
+    float3 ground_albedo; // the land past the scene's own ground (Sky::ground_color)
     float cloud_top;
     float2 cam_xz;        // the camera's place in the cloud pattern (metres, within one tile)
     float cam_alt;        // the camera's height above y = 0
@@ -200,6 +201,8 @@ Sky load_sky(uint descriptor, uint offset) {
     s.celestial_z = r19.xyz;
     s.moon_lit = r19.w;
     s.moon_sun = r20.xyz;
+    const uint land = asuint(r20.w);
+    s.ground_albedo = float3(float(land & 255u), float((land >> 8u) & 255u), float((land >> 16u) & 255u)) / 255.0;
     const float4 r21 = load4(b, offset + 336);
     s.fog_light = asuint(r21.x);
     s.fog_light_far = r21.y;
@@ -334,13 +337,18 @@ float3 sky_radiance(Sky s, float3 dir, float alt, bool multi) {
         sum += exp(-view_depth) * air_scattering(s, h, pr, pm, multi) * ds;
     }
     if (ground.x > 0.0) {
-        // The ray ends on the ground: the land out to the horizon past the world's own ground, seen
+        // The ray ends on the ground: the land out to the horizon past the scene's own ground, seen
         // through the air between (without it the sky under the horizon is only that air's light,
-        // near black from high up). Lit by the sun through the air and by the sky: of the sunlight
-        // the air takes out, half comes down.
+        // near black from high up). Lit by the sun through the air, less under the clouds as the
+        // scene's ground is (cs_sky_ambient's shade), and by the sky: of the sunlight the air takes
+        // out, half comes down, and a little still does with the sun just under the horizon (dusk).
+        // Its colour the scene's (Sky::ground_color), white under snow.
         const float3 through_air = sun_transmittance(0.0, s.sun_direction, s.haze);
-        const float3 falls = (through_air + 0.5 * (1.0 - through_air)) * saturate(s.sun_direction.y);
-        sum += exp(-view_depth) * falls * (k_ground_albedo / k_pi_sky);
+        const float shade = (s.flags & 1u) != 0u ? 1.0 - 0.65 * saturate(s.cloud_cover) * saturate(s.cloud_density) : 1.0;
+        const float3 falls = through_air * (saturate(s.sun_direction.y) * shade) +
+                             0.5 * (1.0 - through_air) * saturate(0.1 + 0.9 * s.sun_direction.y);
+        const float3 albedo = lerp(s.ground_albedo, float3(0.8, 0.8, 0.8), saturate(s.snow_cover));
+        sum += exp(-view_depth) * falls * albedo / k_pi_sky;
     }
     return sum * s.sun_top;
 }

@@ -1805,6 +1805,15 @@ cut into tiles, one per world cell, kept in `Scene::terrain`:
       over to the flat `sky_light`/`ground_light` (the night's; no moon
       or stars yet).
 
+    The sky view table itself shows land under the horizon: a view ray
+    that meets the round earth (past the scene's own ground, from high
+    up over a small world) ends on ground of `Sky::ground_color` (the
+    editor gives the terrain's base colour; white under snow), lit by
+    the sun through the air and the clouds' mean shade and by the sky
+    (half the sunlight the air takes out, a little still at dusk), seen
+    through the air between. Without it that part of the sky was only
+    the air's own light: a near-black band under the horizon.
+
     `ambient_light` / `ambient_light2` (common.slang) evaluate it for
     shading's diffuse and specular ambient, global illumination's sky
     (cone misses, unlit voxels) and dust, in lit views (the voxel view
