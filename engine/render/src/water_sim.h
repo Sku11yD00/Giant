@@ -51,11 +51,14 @@ class WaterSim {
     // Starts a window as `grid` is now: its size, settings, edges, ground,
     // lift, held cells, water, speeds and last step's flows (so the GPU goes on exactly
     // as the CPU would). False (nothing changes) for a grid wider or taller
-    // than k_water_window_cells, or before usable(). Inside a frame.
+    // than k_water_window_cells, or before usable(): the window before is
+    // gone either way. Inside a frame.
     bool start(rhi::CommandList& cmd, const ShallowWater& grid);
     bool started() const { return m_width > 0; }
     u32 width() const { return m_width; }
     u32 height() const { return m_height; }
+    float spacing() const { return m_spacing; }
+    const ShallowWaterSettings& settings() const { return m_settings; }
 
     // What stands in the water from now on (cells' lift; width() x height()
     // of them; anything else is refused), its water pushed to its rim as

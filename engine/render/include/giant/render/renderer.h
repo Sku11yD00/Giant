@@ -2006,6 +2006,11 @@ private:
     u64 m_water_sim_bed = 0;
     u64 m_water_sim_sources = 0;
     double m_water_sim_owed = 0.0; // seconds not stepped yet (less than a step)
+    struct {
+        u32 steps = 0;
+        u32 cells = 0;
+        bool behind = false;
+    } m_water_sim_stats; // this frame's (RenderStats::water_sim_*)
     rhi::BufferHandle m_particle_ring;          // their records (k_max_particles, made at init)
     u64 m_meshes_version = 0; // changes on every add_mesh and remove_mesh
     std::vector<CellRange> m_seen_cells; // last frame's FrameInput::cells

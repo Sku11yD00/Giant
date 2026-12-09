@@ -3923,6 +3923,7 @@ void Renderer::update_particles(rhi::CommandList& cmd, const FrameInput& frame) 
 }
 
 void Renderer::step_water_sim(rhi::CommandList& cmd, const FrameInput& frame) {
+    m_water_sim_stats = {};
     const WaterSimInput& in = frame.water_sim;
     if (!in.on || !m_water_sim->usable()) {
         return;
@@ -3932,6 +3933,12 @@ void Renderer::step_water_sim(rhi::CommandList& cmd, const FrameInput& frame) {
         m_water_sim_owed = 0.0;
         if (!m_water_sim->start(cmd, *in.grid)) {
             log_error("render", "water sim: the window could not start (too big, or no upload memory)");
+        } else {
+            // What stands in it and the ground under it as they are now (the
+            // foot that woke it among them), not just as the grid began.
+            if (!in.bed.empty()) m_water_sim->set_bed(cmd, in.bed);
+            if (!in.lift.empty()) m_water_sim->set_lift(cmd, in.lift);
+            m_water_sim->set_sources(in.sources);
         }
         m_water_sim_lift = in.lift_version;
         m_water_sim_bed = in.bed_version;
@@ -3954,13 +3961,12 @@ void Renderer::step_water_sim(rhi::CommandList& cmd, const FrameInput& frame) {
         m_water_sim->set_sources(in.sources);
         m_water_sim_sources = in.sources_version;
     }
-    m_stats.water_sim_cells = m_water_sim->width() * m_water_sim->height();
+    m_water_sim_stats.cells = m_water_sim->width() * m_water_sim->height();
     // Steps short enough for water and waves up to max_speed (the solver
     // also holds each face's speed within its step).
     const float max_speed = std::isfinite(in.max_speed) ? std::clamp(in.max_speed, 0.1f, 1000.0f) : 10.0f;
-    const ShallowWaterSettings& settings = in.grid != nullptr ? in.grid->settings() : ShallowWaterSettings{};
-    const float spacing = in.grid != nullptr ? in.grid->spacing() : 1.0f;
-    const float dt = settings.max_courant * spacing / max_speed;
+    // (The window's own, kept as it started: the grid is read only then.)
+    const float dt = m_water_sim->settings().max_courant * m_water_sim->spacing() / max_speed;
     const double seconds = std::isfinite(in.seconds) ? std::clamp(in.seconds, 0.0, 1.0) : 0.0;
     m_water_sim_owed += seconds;
     const u32 most = std::clamp(in.max_steps, 1u, 64u);
@@ -3968,7 +3974,7 @@ void Renderer::step_water_sim(rhi::CommandList& cmd, const FrameInput& frame) {
     if (steps > most) {
         steps = most;
         m_water_sim_owed = 0.0; // let the rest go: slower than real time, never over budget
-        m_stats.water_sim_behind = true;
+        m_water_sim_stats.behind = true;
     } else {
         m_water_sim_owed -= steps * static_cast<double>(dt);
     }
@@ -3980,10 +3986,14 @@ void Renderer::step_water_sim(rhi::CommandList& cmd, const FrameInput& frame) {
         m_water_sim->step(cmd, dt);
     }
     cmd.end_timing();
-    m_stats.water_sim_steps = steps;
+    m_water_sim_stats.steps = steps;
 }
 
 void Renderer::particle_stats() {
+    // (With the water sim's: both the CPU's, put back wherever the GPU's counts replace the frame's.)
+    m_stats.water_sim_steps = m_water_sim_stats.steps;
+    m_stats.water_sim_cells = m_water_sim_stats.cells;
+    m_stats.water_sim_behind = m_water_sim_stats.behind;
     const ParticleRing::Frame& p = m_particles->frame();
     m_stats.particles = p.count;
     m_stats.particles_born = p.born;
@@ -4005,10 +4015,10 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     m_shading_extras = {}; // until shading uploads this frame's
     // Particles are born whatever is drawn (their clock runs on).
     update_particles(cmd, frame);
-    particle_stats();
-    upload_grooms(cmd);
     // Water that moves runs on whatever is drawn (its clock is the game's).
     step_water_sim(cmd, frame);
+    particle_stats();
+    upload_grooms(cmd);
     mark(CpuSection::particles);
     const rhi::TextureDesc* target_desc = m_device.describe(target);
     GIANT_ASSERT(target_desc != nullptr && target_desc->format == rhi::Format::rgba8_srgb,

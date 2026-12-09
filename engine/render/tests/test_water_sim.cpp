@@ -197,7 +197,6 @@ GIANT_TEST("water sim: the renderer steps the window by the game's clock, within
     const rhi::TextureHandle target = device->create_texture(t);
     const ShallowWater grid = busy_grid();
     FrameInput frame;
-    frame.settings.gpu_culling = false;
     frame.water_sim.on = true;
     frame.water_sim.start = 1;
     frame.water_sim.grid = &grid;
@@ -218,8 +217,17 @@ GIANT_TEST("water sim: the renderer steps the window by the game's clock, within
                 2 * 70 * 41 / (WaterSim::mesh_stride(70, 41) * WaterSim::mesh_stride(70, 41)));
     s = draw(1.0); // 20 steps wanted, 8 a frame: slower than real time
     GIANT_CHECK(s.water_sim_steps == 8 && s.water_sim_behind);
+    frame.water_sim.grid = nullptr; // (read only as it starts)
     s = draw(0.0); // paused: still drawn, not moved
     GIANT_CHECK(s.water_sim_steps == 0 && s.water_triangles > 0);
+    s = draw(0.06); // the step still the window's own
+    GIANT_CHECK(s.water_sim_steps == 1 && s.water_sim_cells == 70 * 41);
+    // A grid too big to start: the window before is gone.
+    const ShallowWater huge(k_water_sim_cells + 1, 8, 1.0f);
+    frame.water_sim.grid = &huge;
+    frame.water_sim.start = 2;
+    s = draw(0.1);
+    GIANT_CHECK(s.water_sim_cells == 0 && s.water_sim_steps == 0);
     frame.water_sim.on = false;
     s = draw(0.1);
     GIANT_CHECK(s.water_sim_steps == 0 && s.water_sim_cells == 0);

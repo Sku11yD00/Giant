@@ -178,7 +178,6 @@ void FootfallState::work(world::Scene& scene, PhysicsState& physics, Footfall fa
 
 void FootfallState::update(world::Scene& scene, PhysicsState& physics, const GrowthState& growth,
                            const WalkerState* walkers, const AnimationState* animation, double seconds) {
-    m_feet_now.clear();
     const bool simulating = physics.simulating();
     if (!simulating || scene.identity() != m_scene || physics.runs() != m_run) {
         clear();
@@ -190,7 +189,8 @@ void FootfallState::update(world::Scene& scene, PhysicsState& physics, const Gro
         clear();
         return;
     }
-    if (!(seconds > 0.0)) return; // (the game's time stands still: nothing lands)
+    if (!(seconds > 0.0)) return; // (the game's time stands still: nothing lands, the feet stand as they were)
+    m_feet_now.clear();
     m_since_print += seconds;
     for (auto& [id, t] : m_tracked) t.seen = false;
     for (const auto& [id, g] : growth.growing()) {

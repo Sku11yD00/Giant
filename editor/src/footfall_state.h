@@ -141,6 +141,7 @@ public:
     // Where each grown character's posed feet are this update (those with
     // foot joints): what stands in water (its legs rise from them). A foot's
     // sole as a footprint's: half its width, length over width, its way.
+    // Kept while the game's time stands still; none with footfalls off.
     struct FootNow {
         world::EntityId entity = 0;
         DVec3 at{}; // the foot joint (y: its height in the world)

@@ -7,7 +7,9 @@
 #include "giant/world/terrain_brush.h"
 #include "giant_test.h"
 
+#include <chrono>
 #include <cmath>
+#include <cstdio>
 
 using namespace giant;
 using namespace giant::editor;
@@ -121,4 +123,83 @@ GIANT_TEST(
     // Stopped: asleep.
     wake.update(scene, {}, {}, 0.1, false);
     GIANT_CHECK(!wake.awake() && !wake.input().on);
+}
+
+GIANT_TEST("water wake: a long turned footprint's ground before it is found as it was pressed") {
+    world::Scene scene = lake_scene();
+    WaterWake wake;
+    WaterWake::Settings s;
+    s.cells = 64;
+    s.spacing = 1.0f;
+    wake.set_settings(s);
+    PhysicsState::DentMark m;
+    m.dent.radius = 4.0;
+    m.dent.stretch = 2.5f;
+    m.dent.yaw = 0.7f;
+    m.dent.depth = 2.0f;
+    m.x = 64.0;
+    m.z = 128.0;
+    std::vector<world::CellCoord> changed;
+    world::apply_dent(scene.terrain, m.dent, m.x, m.z, changed);
+    std::vector<PhysicsState::DentMark> dents{m};
+    wake.update(scene, dents, {}, 0.1, true);
+    GIANT_CHECK(wake.awake());
+    // The water stands 2 m deep as it did before the dent, all along it
+    // (cell middles between the ground's samples).
+    const ShallowWater& g = *wake.grid();
+    usize dented = 0;
+    for (u32 j = 0; j < g.height(); ++j) {
+        for (u32 i = 0; i < g.width(); ++i) {
+            const usize c = g.cell(i, j);
+            if (g.bed()[c] < -2.01f) {
+                ++dented;
+            }
+            if (g.bed()[c] < 100.0f) {
+                GIANT_CHECK(std::fabs(g.depth()[c] - 2.0f) < 1e-3f);
+            }
+        }
+    }
+    GIANT_CHECK(dented > 20);
+}
+
+GIANT_TEST("water wake: the foot that woke it stands in it from the first frame; its water "
+           "changed, it sleeps") {
+    world::Scene scene = lake_scene();
+    WaterWake wake;
+    WaterWake::Settings s;
+    s.cells = 64;
+    wake.set_settings(s);
+    FootfallState::FootNow foot;
+    foot.at = {60.0, 0.3, 128.0};
+    foot.half_width = 2.0;
+    std::vector<FootfallState::FootNow> feet{foot};
+    std::vector<PhysicsState::DentMark> dents{press(scene, 60.0, 128.0, 4.0, 1.0f)};
+    wake.update(scene, dents, feet, 0.1, true);
+    GIANT_CHECK(wake.awake() &&
+                wake.input().lift_version == 1); // (the renderer sends it as it starts)
+    GIANT_CHECK(wake.input().lift[wake.grid()->cell(32, 32)] > 0.0f);
+    scene.water[0].level = 3.0f;
+    wake.update(scene, {}, feet, 0.1, true);
+    GIANT_CHECK(!wake.awake());
+}
+
+GIANT_TEST("water wake: waking by a big round lake looks its water up in a few milliseconds") {
+    world::Scene scene = lake_scene();
+    scene.water[0].outline.clear();
+    for (int k = 0; k < 400; ++k) { // a round lake of 400 points, 100 m across
+        const double a = 6.283185307 * k / 400.0;
+        scene.water[0].outline.push_back({128.0 + 50.0 * std::cos(a), 128.0 + 50.0 * std::sin(a)});
+    }
+    WaterWake wake; // (128 cells a side)
+    std::vector<PhysicsState::DentMark> dents{press(scene, 128.0, 128.0, 4.0, 1.0f)};
+    const auto t0 = std::chrono::steady_clock::now();
+    wake.update(scene, dents, {}, 0.1, true);
+    const double ms =
+        std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+    GIANT_CHECK(wake.awake());
+    std::printf("[info] water wake: woken in %.1f ms\n", ms);
+    // (45 ms in a debug build with sanitizers; a release build is several times faster)
+    GIANT_CHECK(ms < 150.0);
+    // The lake's middle is water, its far edge is not.
+    GIANT_CHECK(wake.grid()->depth()[wake.grid()->cell(70, 64)] > 0.5f);
 }

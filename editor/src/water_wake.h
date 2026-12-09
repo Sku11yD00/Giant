@@ -6,19 +6,20 @@
 // is now, so the water falls into the new hole and rushes in to fill it.
 // A sponge of cells round the window's edge is held at the water's level
 // there: the lake or river beyond, giving what the hole takes and taking
-// in the waves that run out. A river's water starts at its flow, so it
-// runs on through the window.
+// in the waves that run out. A river's water starts at its flow, and runs
+// on through the window down the levels held at its two ends.
 //
 // While it is awake, more dents inside it change its ground (the water
 // over them as deep as it was), and the feet of grown characters standing
-// in it push it aside: each foot's sole, as its footprint's, is a column
+// in it push it aside: each foot's sole, as its footprint's (while it is
+// under the water's level as woken), is a column
 // standing out of the water from the ground up (lift), its water pushed to
 // its rim as it comes down and the hole left filling as it lifts.
 // Its window is cut out of the scene's water as drawn (WaterMeshes::set_cut)
 // and drawn by the renderer instead.
 //
 // One window at a time (a dent outside it does not move it), awake until
-// the scene changes or the simulation stops (piece 4 puts it to sleep once
+// the scene or its water changes or the simulation stops (piece 4 puts it to sleep once
 // still, and bakes what it left). The water's numbers for floating and
 // swimming stay the scene's meanwhile (piece 3c reads the window back).
 //
@@ -85,6 +86,7 @@ class WaterWake {
     Settings m_settings;
     u64 m_scene = 0;
     std::unique_ptr<ShallowWater> m_grid;
+    std::vector<world::Water> m_water; // the scene's water as it was woken
     DVec3 m_origin{};
     std::vector<float> m_bed;  // the ground now (from origin.y)
     std::vector<float> m_lift; // what stands in it, as last sent

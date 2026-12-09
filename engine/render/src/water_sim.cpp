@@ -96,7 +96,8 @@ WaterSim::~WaterSim() {
 
 bool WaterSim::usable() const {
     return m_carry.valid() && m_accelerate.valid() && m_flux.valid() && m_share.valid() &&
-           m_scale.valid() && m_apply.valid() && m_sources.valid() && m_state.valid();
+           m_scale.valid() && m_apply.valid() && m_sources.valid() && m_mesh_pass.valid() &&
+           m_lift_pass.valid() && m_lift_end.valid() && m_state.valid() && m_mesh.valid();
 }
 
 bool WaterSim::upload(rhi::CommandList& cmd, u32 offset, std::span<const float> values) {
@@ -113,6 +114,7 @@ bool WaterSim::upload(rhi::CommandList& cmd, u32 offset, std::span<const float> 
 }
 
 bool WaterSim::start(rhi::CommandList& cmd, const ShallowWater& grid) {
+    m_width = m_height = 0; // (the window before is gone, started again or not)
     if (!usable() || grid.width() > k_water_window_cells || grid.height() > k_water_window_cells) {
         return false;
     }
