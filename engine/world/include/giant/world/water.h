@@ -24,6 +24,15 @@ namespace giant::world {
 std::optional<std::string> check_water(const Water& water);
 
 std::string_view water_kind_name(WaterKind kind);
+
+// Twice the signed area of a, b, c (x, z; positive turning anticlockwise),
+// measured from `o` (kept near the points, so far from the origin the
+// products stay exact enough).
+double shore_turn(const WaterPoint& o, const WaterPoint& a, const WaterPoint& b, const WaterPoint& c);
+// Whether any two edges of a closed shore that are not neighbours meet
+// (touching counts; points in a straight line within a 1e-12 share of
+// its area squared count as on it). What the editor refuses to draw.
+bool shore_crosses_itself(std::span<const WaterPoint> shore);
 std::optional<WaterKind> water_kind_from_name(std::string_view name);
 
 // The water at a point (x, z metres).

@@ -1,12 +1,15 @@
 #include "giant/world/hydrology.h"
 
 #include "giant/core/assert.h"
+#include "giant/world/water.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <functional>
 #include <limits>
 #include <queue>
+#include <unordered_map>
 #include <utility>
 
 namespace giant::world {
@@ -250,6 +253,40 @@ double volume_at_level(const BasinCurve& curve, float level) {
            curve.area[k - 1] * (static_cast<double>(level) - curve.levels[k - 1]);
 }
 
+namespace {
+
+// Calls `visit(sample)` for each sample the water at `pool.level` from
+// its seed covers (lower than the level, joined through any of their eight
+// neighbours), using `seen` (grid.size(), all 0; left all 0) and `stack`.
+template <typename Visit>
+void flood(const HydroGrid& grid, const Pool& pool, std::vector<u8>& seen,
+           std::vector<usize>& stack, std::vector<usize>& flooded, Visit&& visit) {
+    if (pool.seed >= grid.size() || !(grid.heights[pool.seed] < pool.level)) {
+        return; // no ground, dry or not a number
+    }
+    stack.assign(1, pool.seed);
+    flooded.assign(1, pool.seed);
+    seen[pool.seed] = 1;
+    while (!stack.empty()) {
+        const usize c = stack.back();
+        stack.pop_back();
+        visit(c);
+        for (u32 k = 0; k < 8; ++k) {
+            const auto n = neighbour(grid, c, k);
+            if (n && !seen[*n] && grid.heights[*n] < pool.level) {
+                seen[*n] = 1;
+                stack.push_back(*n);
+                flooded.push_back(*n);
+            }
+        }
+    }
+    for (const usize f : flooded) {
+        seen[f] = 0;
+    }
+}
+
+} // namespace
+
 void pool_depths(const HydroGrid& grid, std::span<const Pool> pools, std::vector<float>& depth) {
     GIANT_ASSERT(grid.heights.size() == grid.size(), "a grid's heights are width x height");
     depth.assign(grid.size(), 0.0f);
@@ -257,29 +294,18 @@ void pool_depths(const HydroGrid& grid, std::span<const Pool> pools, std::vector
     std::vector<usize> stack;
     std::vector<usize> flooded; // the samples this pool marked, unmarked after it
     for (const Pool& pool : pools) {
-        if (pool.seed >= grid.size() || !(grid.heights[pool.seed] < pool.level)) {
-            continue; // no ground, dry or not a number
-        }
-        stack.assign(1, pool.seed);
-        flooded.assign(1, pool.seed);
-        seen[pool.seed] = 1;
-        while (!stack.empty()) {
-            const usize c = stack.back();
-            stack.pop_back();
-            depth[c] = std::max(depth[c], pool.level - grid.heights[c]);
-            for (u32 k = 0; k < 8; ++k) {
-                const auto n = neighbour(grid, c, k);
-                if (n && !seen[*n] && grid.heights[*n] < pool.level) {
-                    seen[*n] = 1;
-                    stack.push_back(*n);
-                    flooded.push_back(*n);
-                }
-            }
-        }
-        for (const usize f : flooded) {
-            seen[f] = 0;
-        }
+        flood(grid, pool, seen, stack, flooded,
+              [&](usize c) { depth[c] = std::max(depth[c], pool.level - grid.heights[c]); });
     }
+}
+
+std::vector<u32> pool_extent(const HydroGrid& grid, const Pool& pool) {
+    GIANT_ASSERT(grid.heights.size() == grid.size(), "a grid's heights are width x height");
+    std::vector<u8> seen(grid.size(), 0);
+    std::vector<usize> stack, flooded;
+    std::vector<u32> out;
+    flood(grid, pool, seen, stack, flooded, [&](usize c) { out.push_back(static_cast<u32>(c)); });
+    return out;
 }
 
 std::vector<double> route_flow(const HydroGrid& grid, const Drainage& drainage,
@@ -459,6 +485,288 @@ RiverNetwork river_network(const HydroGrid& grid, const Drainage& drainage,
         reach.width = river_width(reach.base_flow);
     }
     return RiverNetwork(std::move(reaches));
+}
+
+namespace {
+
+struct Corner {
+    i64 a = 0;
+    i64 b = 0;
+    bool operator==(const Corner&) const = default;
+};
+
+// Douglas-Peucker on the open chain points[from..to] (both kept): marks
+// the points to keep in `keep`.
+void simplify(const std::vector<WaterPoint>& points, usize from, usize to, double tolerance,
+              std::vector<u8>& keep) {
+    std::vector<std::pair<usize, usize>> spans{{from, to}};
+    while (!spans.empty()) {
+        const auto [lo, hi] = spans.back();
+        spans.pop_back();
+        if (hi <= lo + 1) {
+            continue;
+        }
+        const double ax = points[lo].x, az = points[lo].z;
+        const double dx = points[hi].x - ax, dz = points[hi].z - az;
+        const double length = std::sqrt(dx * dx + dz * dz);
+        double farthest = -1.0;
+        usize at = lo;
+        for (usize k = lo + 1; k < hi; ++k) {
+            const double px = points[k].x - ax, pz = points[k].z - az;
+            const double off =
+                length > 0.0 ? std::abs(px * dz - pz * dx) / length : std::sqrt(px * px + pz * pz);
+            if (off > farthest) {
+                farthest = off;
+                at = k;
+            }
+        }
+        if (farthest > tolerance) {
+            keep[at] = 1;
+            spans.push_back({lo, at});
+            spans.push_back({at, hi});
+        }
+    }
+}
+
+} // namespace
+
+std::vector<WaterPoint> basin_outline(const HydroGrid& grid, const Pool& pool, double tolerance,
+                                      usize max_points) {
+    GIANT_ASSERT(grid.heights.size() == grid.size(), "a grid's heights are width x height");
+    GIANT_ASSERT(max_points >= 3, "an outline has 3 points or more");
+    GIANT_ASSERT(grid.spacing > 0.0, "samples are some way apart");
+    const std::vector<u32> extent = pool_extent(grid, pool);
+    if (extent.empty()) {
+        return {};
+    }
+    std::vector<u8> wet(grid.size(), 0);
+    for (const u32 c : extent) {
+        wet[c] = 1;
+    }
+    const auto wet_at = [&](i64 i, i64 j) {
+        return i >= 0 && j >= 0 && i < static_cast<i64>(grid.width) &&
+               j < static_cast<i64>(grid.height) &&
+               wet[grid.index(static_cast<u32>(i), static_cast<u32>(j))];
+    };
+    // Each wet square's sides with no wet square beside them, anticlockwise
+    // (the water on the left), filed by their first corner.
+    struct Edge {
+        Corner from, to;
+        bool used = false;
+    };
+    std::vector<Edge> edges;
+    for (const u32 s : extent) {
+        const i64 i = static_cast<i64>(s % grid.width), j = static_cast<i64>(s / grid.width);
+        if (!wet_at(i, j - 1))
+            edges.push_back({{i, j}, {i + 1, j}});
+        if (!wet_at(i + 1, j))
+            edges.push_back({{i + 1, j}, {i + 1, j + 1}});
+        if (!wet_at(i, j + 1))
+            edges.push_back({{i + 1, j + 1}, {i, j + 1}});
+        if (!wet_at(i - 1, j))
+            edges.push_back({{i, j + 1}, {i, j}});
+    }
+    if (edges.empty()) {
+        return {};
+    }
+    const auto key = [&](const Corner& c) {
+        return static_cast<u64>(c.b) * (grid.width + 2ull) + static_cast<u64>(c.a);
+    };
+    std::unordered_map<u64, std::array<u32, 2>>
+        leaving; // at most two sides leave a corner (where squares touch at it)
+    for (u32 e = 0; e < edges.size(); ++e) {
+        auto [it, added] = leaving.try_emplace(key(edges[e].from), std::array<u32, 2>{e, e});
+        if (!added) {
+            it->second[1] = e;
+        }
+    }
+    // Each loop of sides; where two leave a corner, the rightmost turn, so
+    // squares meeting only at a corner stay one shore (the flood joins them).
+    std::vector<Corner> best;
+    double best_area = 0.0;
+    std::vector<Corner> loop;
+    for (u32 first = 0; first < edges.size(); ++first) {
+        if (edges[first].used) {
+            continue;
+        }
+        loop.clear();
+        u32 e = first;
+        while (!edges[e].used) {
+            edges[e].used = true;
+            loop.push_back(edges[e].from);
+            const i64 dx = edges[e].to.a - edges[e].from.a, dz = edges[e].to.b - edges[e].from.b;
+            const auto& next = leaving.at(key(edges[e].to));
+            u32 pick = next[0];
+            if (next[1] != next[0]) {
+                const auto turn = [&](u32 n) { // 0 right, 1 straight, 2 left
+                    const i64 nx = edges[n].to.a - edges[n].from.a,
+                              nz = edges[n].to.b - edges[n].from.b;
+                    if (nx == dz && nz == -dx)
+                        return 0;
+                    if (nx == dx && nz == dz)
+                        return 1;
+                    return 2;
+                };
+                const bool a_free = !edges[next[0]].used, b_free = !edges[next[1]].used;
+                if (a_free && b_free) {
+                    pick = turn(next[0]) <= turn(next[1]) ? next[0] : next[1];
+                } else {
+                    pick = a_free ? next[0] : next[1];
+                }
+            }
+            e = pick;
+        }
+        double area = 0.0;
+        for (usize k = 0; k < loop.size(); ++k) {
+            const Corner& p = loop[k];
+            const Corner& q = loop[(k + 1) % loop.size()];
+            area += static_cast<double>(p.a * q.b - q.a * p.b);
+        }
+        if (area > best_area) {
+            best_area = area;
+            best = loop;
+        }
+    }
+    // Corners where the shore turns, in metres; one it passes twice (where
+    // squares meet only at a corner) is moved a hair out of its turn each
+    // time, so the shore never touches itself.
+    std::unordered_map<u64, u32> visits;
+    for (const Corner& c : best) {
+        ++visits[key(c)];
+    }
+    const double nudge = 1e-3 * grid.spacing;
+    std::vector<WaterPoint> points;
+    for (usize k = 0; k < best.size(); ++k) {
+        const Corner& prev = best[(k + best.size() - 1) % best.size()];
+        const Corner& here = best[k];
+        const Corner& next = best[(k + 1) % best.size()];
+        const i64 ix = here.a - prev.a, iz = here.b - prev.b; // the way in
+        const i64 ox = next.a - here.a, oz = next.b - here.b; // the way out
+        if (ix * oz == iz * ox) {
+            continue; // straight on
+        }
+        WaterPoint p{grid.origin_x + (static_cast<double>(here.a) - 0.5) * grid.spacing,
+                     grid.origin_z + (static_cast<double>(here.b) - 0.5) * grid.spacing};
+        if (visits[key(here)] > 1) {
+            // Out of the turn (the right of both ways: (z, -x) of each), so
+            // the two passes part across the dry corner between them.
+            p.x += nudge * static_cast<double>(iz + oz);
+            p.z += nudge * static_cast<double>(-ix - ox);
+        }
+        points.push_back(p);
+    }
+    if (points.size() < 3) {
+        return {};
+    }
+    // Simplified (Douglas-Peucker, closed at the point farthest from the
+    // first): the least tolerance from `tolerance` up that fits max_points,
+    // then less again while the result crosses itself, then more.
+    usize far = 0;
+    double farthest = -1.0;
+    for (usize k = 0; k < points.size(); ++k) {
+        const double dx = points[k].x - points[0].x, dz = points[k].z - points[0].z;
+        if (dx * dx + dz * dz > farthest) {
+            farthest = dx * dx + dz * dz;
+            far = k;
+        }
+    }
+    std::vector<WaterPoint> ring = points;
+    ring.push_back(points[0]);
+    const auto simplified = [&](double tol) {
+        if (!(tol > 0.0)) {
+            return points;
+        }
+        std::vector<u8> keep(ring.size(), 0);
+        keep[0] = keep[far] = keep[ring.size() - 1] = 1;
+        simplify(ring, 0, far, tol, keep);
+        simplify(ring, far, ring.size() - 1, tol, keep);
+        std::vector<WaterPoint> out;
+        for (usize k = 0; k + 1 < ring.size(); ++k) {
+            if (keep[k]) {
+                out.push_back(ring[k]);
+            }
+        }
+        return out;
+    };
+    const auto good = [&](const std::vector<WaterPoint>& out) {
+        return out.size() >= 3 && out.size() <= max_points && !shore_crosses_itself(out);
+    };
+    double tol = std::max(tolerance, 0.0);
+    for (int k = 0; k < 64 && simplified(tol).size() > max_points; ++k) {
+        tol = std::max(tol * 2.0, 0.25 * grid.spacing);
+    }
+    for (double less = tol; less >= 0.01 * grid.spacing; less *= 0.5) {
+        if (auto out = simplified(less); good(out)) {
+            return out;
+        }
+    }
+    if (auto out = simplified(0.0); good(out)) {
+        return out;
+    }
+    for (int k = 0; k < 16; ++k) {
+        tol = std::max(tol * 2.0, 0.25 * grid.spacing);
+        if (auto out = simplified(tol); good(out)) {
+            return out;
+        }
+    }
+    return {};
+}
+
+std::vector<RiverPoint> river_path(const HydroGrid& grid, const Drainage& drainage,
+                                   const RiverNetwork& river, usize r, double step) {
+    GIANT_ASSERT(r < river.size(), "a reach of this network");
+    const Reach& reach = river.reaches()[r];
+    std::vector<u32> samples = reach.samples;
+    if (reach.next != k_drains_off) {
+        samples.push_back(river.reaches()[static_cast<usize>(reach.next)].samples.front());
+    }
+    if (samples.size() < 2) {
+        return {};
+    }
+    const double depth = river.depth(r);
+    struct Here {
+        double x, z, along;
+        float level;
+    };
+    std::vector<Here> line(samples.size());
+    for (usize k = 0; k < samples.size(); ++k) {
+        const u32 s = samples[k];
+        const double x = grid.origin_x + static_cast<double>(s % grid.width) * grid.spacing;
+        const double z = grid.origin_z + static_cast<double>(s / grid.width) * grid.spacing;
+        const float level = static_cast<float>(drainage.filled[s] + depth);
+        line[k] = {x, z, 0.0, level};
+    }
+    // Smoothed (the ends kept), then measured along.
+    std::vector<Here> smooth = line;
+    for (usize k = 1; k + 1 < line.size(); ++k) {
+        smooth[k].x = (line[k - 1].x + 2.0 * line[k].x + line[k + 1].x) * 0.25;
+        smooth[k].z = (line[k - 1].z + 2.0 * line[k].z + line[k + 1].z) * 0.25;
+    }
+    for (usize k = 1; k < smooth.size(); ++k) {
+        smooth[k].along = smooth[k - 1].along +
+                          std::hypot(smooth[k].x - smooth[k - 1].x, smooth[k].z - smooth[k - 1].z);
+    }
+    double every = std::max(step, grid.spacing);
+    while (smooth.back().along / every + 2.0 > static_cast<double>(k_max_water_points)) {
+        every *= 2.0;
+    }
+    const float width = static_cast<float>(std::clamp(reach.width, 0.5, 2000.0));
+    std::vector<RiverPoint> path;
+    double last_along = 0.0;
+    for (usize k = 0; k + 1 < smooth.size(); ++k) {
+        if (path.empty() || smooth[k].along >= last_along + every) {
+            path.push_back({smooth[k].x, smooth[k].z, width, smooth[k].level});
+            last_along = smooth[k].along;
+        }
+    }
+    // The end always (where the river below begins); a point just before
+    // it gives way to it.
+    const Here& end = smooth.back();
+    if (path.size() >= 2 && end.along - last_along < 0.5 * every) {
+        path.pop_back();
+    }
+    path.push_back({end.x, end.z, width, end.level});
+    return path.size() >= 2 ? path : std::vector<RiverPoint>{};
 }
 
 } // namespace giant::world
