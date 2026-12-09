@@ -266,5 +266,7 @@ if(GIANT_BUILD_TESTS)
   giant_apply_warnings(giant_editor_tests)
   giant_apply_sanitizers(giant_editor_tests)
   add_test(NAME editor_commands COMMAND giant_editor_tests)
-  set_tests_properties(editor_commands PROPERTIES TIMEOUT 1800) # ~300 s under ThreadSanitizer on CI runners, ~900 s in MSVC's debug build
+  # ~300 s under ThreadSanitizer on CI runners, ~850 s in MSVC's debug build; 2026-12-09 a slow
+  # runner was cut off at 1800 s with 462 of 537 tests done, all passing. A hang limit.
+  set_tests_properties(editor_commands PROPERTIES TIMEOUT 4200)
 endif()
