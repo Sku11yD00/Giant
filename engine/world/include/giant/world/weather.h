@@ -49,6 +49,7 @@ float sun_share(float elevation_degrees);
 // the shadow climbs), fading to none 6 under, where the night's light
 // takes over (clock.h's k_moon_leads_below).
 float twilight_share(float elevation_degrees);
+inline constexpr float k_twilight_ends = -6.0f; // degrees: none of it from here (clock.cpp holds the moon's hand-over to it)
 
 WeatherLight weather_light(const Lighting& lighting, const Weather& weather,
                            std::optional<float> daylight = std::nullopt);

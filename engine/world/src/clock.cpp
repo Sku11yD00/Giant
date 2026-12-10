@@ -1,9 +1,14 @@
 #include "giant/world/clock.h"
 
+#include "giant/world/weather.h"
+
 #include <algorithm>
 #include <cmath>
 
 namespace giant::world {
+
+// The sky's last light of the sun ends where the moon begins to lead: no jump at the hand-over.
+static_assert(k_moon_leads_below == k_twilight_ends);
 
 namespace {
 
@@ -144,8 +149,9 @@ Lighting clock_lighting(const Lighting& lighting, const Clock& clock) {
         return out;
     }
     // Night: the moon is the light (under the horizon it lights nothing,
-    // as the sun), faded in as the dusk deepens (the sun gave none from 2
-    // degrees under, so the handover shows no jump).
+    // as the sun), faded in as the dusk deepens (the sun gave the ground
+    // none from 2 degrees under and the sky none from here, weather.h's
+    // twilight_share, so the handover shows no jump).
     out.sun_elevation_degrees = b.moon_elevation_degrees;
     out.sun_azimuth_degrees = b.moon_azimuth_degrees;
     out.sun_color = {0.78f, 0.84f, 1.0f};
