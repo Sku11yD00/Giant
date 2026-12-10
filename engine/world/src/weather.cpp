@@ -235,6 +235,10 @@ float sun_share(float elevation_degrees) {
     return std::isfinite(elevation_degrees) ? std::clamp((elevation_degrees + 2.0f) * 0.5f, 0.0f, 1.0f) : 0.0f;
 }
 
+float twilight_share(float elevation_degrees) {
+    return std::isfinite(elevation_degrees) ? std::clamp((elevation_degrees + 6.0f) * 0.5f, 0.0f, 1.0f) : 0.0f;
+}
+
 WeatherLight weather_light(const Lighting& l, const Weather& w, std::optional<float> daylight) {
     WeatherLight out;
     // Below the horizon the sun stops lighting (night); the sky dims with it.

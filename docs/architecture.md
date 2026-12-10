@@ -551,7 +551,11 @@ an offline cooker can use it without a device.
   is (k_moon_light of the sun's intensity, by the share of its disc lit,
   fading in to 12 degrees under so the handover shows no jump: the sun's
   light fades out from the horizon to 2 under, `world::sun_share`), so
-  shadows follow whichever leads.
+  shadows follow whichever leads. The sky's sun above the air
+  (`Sky::sun_top`) lasts longer, `world::twilight_share`: all of it to 4
+  degrees under and none from 6, so the dusk's sky is lit (the sky's
+  model darkens it as the earth's shadow climbs) where it used to be
+  drawn black from 2 degrees under.
   `ambient_scale` (the day sky's light from the sun's and moon's heights
   plus k_star_light) scales the sky and ground light (`weather_light`'s
   and `scene_lighting`'s `daylight`), and the sky ambient pass takes the

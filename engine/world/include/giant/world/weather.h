@@ -42,6 +42,13 @@ struct WeatherLight {
 // it from the horizon up, fading to none 2 degrees under (no jump as it
 // sets).
 float sun_share(float elevation_degrees);
+// How much of the sun still lights the air overhead (the sky's sun above
+// the air, render's Sky::sun_top): all of it until it is 4 degrees under
+// the horizon, where the ground is long in the earth's shadow but the
+// air above is not (the dusk's glow: the sky's own model darkens it as
+// the shadow climbs), fading to none 6 under, where the night's light
+// takes over (clock.h's k_moon_leads_below).
+float twilight_share(float elevation_degrees);
 
 WeatherLight weather_light(const Lighting& lighting, const Weather& weather,
                            std::optional<float> daylight = std::nullopt);

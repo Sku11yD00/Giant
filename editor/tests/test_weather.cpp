@@ -115,6 +115,18 @@ GIANT_TEST("weather: the renderer's sky and light follow it, and stay flat witho
     const render::Lighting under = weather_lighting(l, w);
     GIANT_CHECK(under.sun_light.z < flat.sun_light.z); // through the air
     GIANT_CHECK(std::fabs(under.sky_light.z - under.sky_light.x) < std::fabs(flat.sky_light.z - flat.sky_light.x));
+    // Dusk: the sun 3 degrees under the horizon lights the ground no more, the air overhead still
+    // (the sky is not black between sunset and the night's light); 6 under, neither.
+    w = *world::weather_preset("fair");
+    l.sun_elevation_degrees = -3.0f;
+    GIANT_CHECK(weather_lighting(l, w).sun_light.x == 0.0f);
+    GIANT_CHECK(weather_sky(l, w, {}).sun_top.x == l.sun_color.x * l.sun_intensity);
+    l.sun_elevation_degrees = -5.0f;
+    const float dusk = weather_sky(l, w, {}).sun_top.x;
+    GIANT_CHECK(dusk > 0.0f && dusk < l.sun_color.x * l.sun_intensity);
+    l.sun_elevation_degrees = -6.0f;
+    GIANT_CHECK(weather_sky(l, w, {}).sun_top.x == 0.0f);
+    GIANT_CHECK(world::twilight_share(10.0f) == 1.0f && world::twilight_share(-90.0f) == 0.0f);
 }
 
 GIANT_TEST("weather state: a change of cloud size keeps the clouds over the camera where they are") {
