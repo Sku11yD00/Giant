@@ -213,6 +213,14 @@ Sky load_sky(uint descriptor, uint offset) {
 
 // The ambient light from above and from below (as Lighting's sky_light
 // and ground_light, which they stand for): with the physical sky, its own.
+// How far the night has come (0 by day, 1 at night): from the sun 3 degrees
+// under the horizon to 6 (sin -0.0523 to -0.1045, where the moon takes
+// over as the light). The ambient table goes over to the flat sky_light
+// and ground_light by it (cs_sky_ambient), and the sky shows that light.
+float sky_night(Sky s) {
+    return s.moon > 0.5 ? 1.0 : 1.0 - saturate((s.sun_direction.y + 0.1045) / 0.0522);
+}
+
 float3 sky_light_of(Sky s) {
     return (s.atmosphere & 4u) != 0u ? sh_irradiance(s.sky_ambient, float3(0.0, 1.0, 0.0)) : s.sky_light;
 }
@@ -353,7 +361,15 @@ float3 sky_radiance(Sky s, float3 dir, float alt, bool multi, bool sky_table) {
         const float3 albedo = lerp(s.ground_albedo, float3(0.8, 0.8, 0.8), saturate(s.snow_cover));
         land = exp(-view_depth) * albedo * falls;
     }
-    return sum * s.sun_top + land;
+    float3 air = sum * s.sun_top;
+    if (ground.x <= 0.0) {
+        // The night's sky is never darker than the light it is said to give (the flat sky_light the
+        // ambient table holds at night, from the stars and the moon: an even sky of that brightness
+        // gives just that light), so the land, lit by it, stands dark against the sky and not
+        // bright under a black one.
+        air = max(air, s.sky_light * sky_night(s));
+    }
+    return air + land;
 }
 
 // The sky view table: azimuth from the sun (0 to pi) across, elevation

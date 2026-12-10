@@ -71,8 +71,20 @@ float smooth(float edge0, float edge1, float x) {
     return t * t * (3.0f - 2.0f * t);
 }
 
-// The day sky's light by a body's elevation, as weather_light's dusk.
-float daylight(float elevation_degrees) { return std::clamp((elevation_degrees + 6.0f) / 16.0f, 0.0f, 1.0f); }
+// The day sky's light by the sun's elevation, as weather_light's dusk down
+// to the horizon; under it the light falls by an even ratio a degree (as
+// the real dusk's does: a straight fall to nothing drops many times over
+// in its last minutes, which shows as a jump), down to the stars' at
+// k_dusk_ends.
+float daylight(float elevation_degrees) {
+    if (elevation_degrees >= 0.0f) return std::min((elevation_degrees + 6.0f) / 16.0f, 1.0f);
+    const float at_horizon = 6.0f / 16.0f;
+    return at_horizon * std::pow(k_star_light / at_horizon, std::min(elevation_degrees / k_dusk_ends, 2.0f));
+}
+
+// The share of the moon's light in the sky by its elevation: none until
+// it is nearly up (its glow leads it by a degree), whole from 10 degrees.
+float moon_up(float elevation_degrees) { return std::clamp((elevation_degrees + 1.0f) / 11.0f, 0.0f, 1.0f); }
 
 } // namespace
 
@@ -165,12 +177,12 @@ bool moon_leads(const SkyBodies& b) { return !(b.sun_elevation_degrees > k_moon_
 float star_brightness(const SkyBodies& b) {
     // Under a moon up, brighter: the sky it lights would hide them (the
     // moon's light is far brighter against the stars' than the real one's).
-    return smooth(-4.0f, -12.0f, b.sun_elevation_degrees) * (1.0f + 4.0f * b.moon_lit * daylight(b.moon_elevation_degrees));
+    return smooth(-4.0f, -12.0f, b.sun_elevation_degrees) * (1.0f + 4.0f * b.moon_lit * moon_up(b.moon_elevation_degrees));
 }
 
 float ambient_scale(const SkyBodies& b) {
     const float sun = daylight(b.sun_elevation_degrees);
-    const float moon = k_moon_light * b.moon_lit * daylight(b.moon_elevation_degrees);
+    const float moon = k_moon_light * b.moon_lit * moon_up(b.moon_elevation_degrees);
     return std::min(sun + moon + k_star_light, 1.0f);
 }
 

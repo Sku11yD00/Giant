@@ -164,4 +164,20 @@ GIANT_TEST("clock: the light by day is the sun, by night the moon by its phase; 
         if (moon_leads(b) && b.sun_elevation_degrees > k_moon_leads_below - 0.2f)
             GIANT_CHECK(clock_lighting(l, c).sun_intensity < 0.01f);
     }
+    // Through the dusk of a moonless night the sky's light never falls by more than half in three
+    // minutes (a straight fall to the stars' dropped seven times over in its last three), and ends
+    // at the stars'.
+    float before = ambient_scale(sky_bodies(at(16.0, 1, 45.0f)));
+    for (double h = 16.05; h < 23.0; h += 0.05) {
+        const float now = ambient_scale(sky_bodies(at(h, 1, 45.0f)));
+        GIANT_CHECK(now <= before * 1.0001f && now > before * 0.5f);
+        before = now;
+    }
+    GIANT_CHECK(before >= k_star_light && before < k_star_light * 1.5f);
+    // The moon gives the sky none until it is nearly up.
+    for (double h = 0.0; h < 24.0; h += 0.1) {
+        const SkyBodies b = sky_bodies(at(h, 16, 45.0f));
+        if (b.sun_elevation_degrees < -15.0f && b.moon_elevation_degrees < -1.0f)
+            GIANT_CHECK(ambient_scale(b) < k_star_light * 1.5f && near(star_brightness(b), 1.0f, 0.01f));
+    }
 }

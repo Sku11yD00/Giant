@@ -30,6 +30,9 @@ namespace giant::world {
 // day sky's light.
 inline constexpr float k_moon_light = 0.025f;
 inline constexpr float k_star_light = 0.004f;
+// The sun's elevation (degrees) at which the dusk's sky light is down to
+// the stars' (it falls by an even ratio a degree from the horizon).
+inline constexpr float k_dusk_ends = -9.0f;
 // The moon's month in this model: twelve to the 365-day year (the real
 // 29.53 days would make its phase jump where the year wraps).
 inline constexpr float k_lunar_month_days = 365.0f / 12.0f;
@@ -79,8 +82,10 @@ Lighting clock_lighting(const Lighting& lighting, const Clock& clock);
 float star_brightness(const SkyBodies& bodies);
 
 // The sky's ambient light at this time, against the day's (0 to 1): the
-// sun's sky from 6 degrees under the horizon up to 10 above, the moon's
-// (k_moon_light by its phase) likewise, and the stars' (k_star_light).
+// sun's sky up to 10 degrees above the horizon and, under it, falling by
+// an even ratio a degree (to the stars' at k_dusk_ends, and on); the
+// moon's (k_moon_light by its phase) from a degree under the horizon to
+// 10 above; and the stars' (k_star_light).
 float ambient_scale(const SkyBodies& bodies);
 
 } // namespace giant::world
