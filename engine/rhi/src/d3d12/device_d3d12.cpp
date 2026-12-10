@@ -330,7 +330,6 @@ struct Frame {
     std::vector<GpuTiming> timings;         // this slot's scopes (names; ms once read)
     u64 timed_frame = 0;                    // frames begun when it was recorded; 0: nothing pending
     bool upload_timed = false;              // the upload list wrote k_query_upload_begin
-    u64 staged_bytes = 0;                   // TEST: bytes staged for the upload list this frame
 };
 
 class D3D12Device;
@@ -1296,7 +1295,6 @@ D3D12Device::StagingPiece D3D12Device::stage_piece(u64 bytes) {
         const u64 at = (chunk.used + k_staging_alignment - 1) / k_staging_alignment * k_staging_alignment;
         if (at + least <= chunk.size) {
             const u64 size = std::min(bytes, chunk.size - at);
-            frame.staged_bytes += size; // TEST
             chunk.used = at + size;
             chunk.last_used = m_frame_index;
             return {{chunk.resource.Get(), at, chunk.mapped + at}, size};
@@ -1307,7 +1305,6 @@ D3D12Device::StagingPiece D3D12Device::stage_piece(u64 bytes) {
         return {};
     }
     const u64 size = std::min(bytes, added->size);
-    frame.staged_bytes += size; // TEST
     added->used = size;
     return {{added->resource.Get(), 0, added->mapped}, size};
 }
@@ -1361,13 +1358,6 @@ void D3D12Device::collect_timings() {
         const usize query = k_query_first_scope + 2 * i;
         m_gpu_timings[i].name = newest->timings[i].name;
         m_gpu_timings[i].ms = span_ms(ticks[query], ticks[query + 1]);
-    }
-    // TEST (remove before merge): the upload list's time, with the megabytes staged for it in the name.
-    if (newest->upload_timed) {
-        GpuTiming uploads;
-        uploads.name = "uploads " + std::to_string(newest->staged_bytes >> 20) + " MiB";
-        uploads.ms = span_ms(ticks[k_query_upload_begin], ticks[k_query_frame_begin]);
-        m_gpu_timings.push_back(std::move(uploads));
     }
     m_timings_frame = newest->timed_frame;
     // Older finished frames are superseded.
@@ -2341,7 +2331,6 @@ CommandList* D3D12Device::begin_frame(SwapChain* swap_chain) {
     m_release_ms = std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - waited).count();
     frame.timed_frame = 0;
     frame.upload_timed = false;
-    frame.staged_bytes = 0;
     frame.timings.clear();
     frame.upload_allocator->Reset();
     frame.allocator->Reset();
