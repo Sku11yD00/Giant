@@ -8414,7 +8414,9 @@ the view, so every mesh casts at the detail its shadow texels need.
   wider filter says all dark or all lit, as the point's own does); up to
   52 in the edge itself. None where the pixel's own level is as coarse
   as the search's, on what faces away from the sun, for hair strands and
-  particles, or with softness 0. One filter body in a loop (the shader
+  particles, for the other surfaces of a multisampled edge pixel (its own
+  surface alone takes the soft edge; they hold a share of the pixel each),
+  or with softness 0. One filter body in a loop (the shader
   is inlined wherever the sun is looked up). Known limits: the ground
   and skinned meshes are not grown, so their soft edges sit half a
   coarse texel in; in a far caster's soft edge, ground at the foot of a
