@@ -2460,7 +2460,7 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
                 {"gi_ms_per_frame", number(0, 100, "GPU milliseconds the gi pass is held near. Default 1.5; 0: no cap.")},
                 {"gi_smooth_cones", {{"type", "boolean"}}},
                 {"smooth_reflections", {{"type", "boolean"}}},
-                {"diag_shade", {{"type", "integer"}, {"minimum", 0}, {"maximum", 31}}},
+                {"diag_shade", {{"type", "integer"}, {"minimum", 0}, {"maximum", 63}}},
                 {"reflections", {{"type", "boolean"}}},
                 {"screen_space_reflections", {{"type", "boolean"}}},
                 {"glossy_reflections", {{"type", "boolean"}}},
