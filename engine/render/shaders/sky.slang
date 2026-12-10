@@ -554,26 +554,29 @@ void cs_clouds(uint3 id : SV_DispatchThreadID) {
             float torn;
             const float outline = cloud_outline(s, p, h, torn);
             float step = ds;
+            bool fine = false; // (a fine step may come out as long as ds: told apart by this, not its length)
             if (stirring && fine_left > 0u && h > 0.0 && h < 1.0) {
                 const float2 stir = cloud_stir(s, p.xz, h);
                 if (stir.x + stir.y > 0.01) {
+                    fine = true;
                     step = min(ds, max(k_stir_step, t * pixel * 2.0));
                     --fine_left;
                     if (!fine_begun) {
+                        // The first fine step a hashed share of one long: the
+                        // ones after land at the pixel's own offset.
                         fine_begun = true;
                         uint k = id.x * 1973u + id.y * 9277u + 26699u;
                         k = (k ^ (k >> 16)) * 0x7feb352du;
                         k = (k ^ (k >> 15)) * 0x846ca68bu;
                         k ^= k >> 16;
-                        t += step * (float(k & 0xffffu) / 65536.0);
-                        continue; // (the point moved: looked at again from there)
+                        step *= max(float(k & 0xffffu) / 65536.0, 1.0 / 64.0);
                     }
                 }
             }
-            if (outline <= 0.0 && step >= ds) {
+            if (outline <= 0.0 && !fine) {
                 step = ds * 2.0; // (clear air: two at a time)
             }
-            if (stirring && fine_left > 0u && step >= ds) {
+            if (stirring && fine_left > 0u && !fine) {
                 // A coarse step can stride over a stirred patch whole (its
                 // first sample landing past the hole): looked ahead along it
                 // at eighths, and stopped at the first stirred point.
@@ -584,7 +587,7 @@ void cs_clouds(uint3 id : SV_DispatchThreadID) {
                     if (qh > 0.0 && qh < 1.0) {
                         const float2 qs = cloud_stir(s, q.xz, qh);
                         if (qs.x + qs.y > 0.01) {
-                            step = ahead - t;
+                            step = max(ahead - t, t * 1e-4);
                             break;
                         }
                     }
@@ -692,10 +695,13 @@ void cs_cloud_stir(uint3 id : SV_DispatchThreadID) {
         cleared = max(cleared, c);
         piled = max(piled, g);
     }
+    // (Kept unmasked by what is cleared: cloud_stir takes the pile only
+    // where it is not; masked here it would fade again every frame.)
     const float c = max(kept.r, cleared);
-    // (The pile stays outside what is cleared.)
-    const float g = max(kept.g, piled) * (1.0 - c);
-    const float w = c + g;
+    const float g = max(kept.g, piled);
+    // The weight as the half floats will hold it, so the next frame and
+    // cloud_stir divide by exactly what was multiplied.
+    const float w = f16tof32(f32tof16(c)) + f16tof32(f32tof16(g));
     write_texture(push.target)[id.xy] = w > 0.004 ? float4(c, g, low * w, high * w) : float4(0.0, 0.0, 0.0, 0.0);
 }
 

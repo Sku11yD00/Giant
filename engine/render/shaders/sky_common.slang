@@ -600,7 +600,8 @@ float2 cloud_stir(Sky s, float2 xz, float h) {
     // dipped into a cloud's top heaps it up round the dent).
     const float within = smoothstep(low - 0.1, low, h) * (1.0 - smoothstep(high, high + 0.1, h));
     const float near = smoothstep(low - 0.25, low, h) * (1.0 - smoothstep(high, high + 0.25, h));
-    return float2(m.r * within, m.g * near);
+    // (The pile only outside what is cleared.)
+    return float2(m.r * within, m.g * (1.0 - m.r) * near);
 }
 
 // The outline at a point inside the layer (`h` its height through it): the
