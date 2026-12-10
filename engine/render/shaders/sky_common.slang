@@ -234,10 +234,13 @@ float sky_night(Sky s) {
 }
 
 // The night sky's own glow against the light it gives (the flat sky_light:
-// an even sky as bright as that would give all of it): half, so the stars
-// still stand out of it and the land, lit by the whole, is still the
-// darker; under clouds a third, as they are drawn at night.
+// an even sky as bright as that would give all of it): half along the
+// horizon, where the land, lit by the whole, is still the darker, and
+// falling away overhead (as the real night's does, the air there thinner
+// to look through) so the sky is not one flat sheet and the stars stand
+// out of it; under clouds a third all over, as they are drawn at night.
 static const float k_night_glow = 0.5;
+static const float k_night_glow_overhead = 0.12;
 static const float k_night_glow_clouded = 0.33;
 
 // The ambient light from above and from below (as Lighting's sky_light
@@ -388,7 +391,9 @@ float3 sky_radiance(Sky s, float3 dir, float alt, bool multi, bool sky_table) {
         // table holds at night, from the stars and the moon), so the land, lit by that, stands
         // dark against the sky and not bright under a black one.
         const float clouded = (s.flags & 1u) != 0u ? saturate(s.cloud_cover) : 0.0;
-        air = max(air, s.sky_light * (sky_night(s) * lerp(k_night_glow, k_night_glow_clouded, clouded)));
+        const float low = 1.0 - saturate(dir.y);
+        const float clear = lerp(k_night_glow_overhead, k_night_glow, low * low * low);
+        air = max(air, s.sky_light * (sky_night(s) * lerp(clear, k_night_glow_clouded, clouded)));
     }
     return air + land;
 }

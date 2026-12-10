@@ -566,9 +566,10 @@ an offline cooker can use it without a device.
   own, and about what the sky's model has fallen to, so the hand-over
   neither jumps nor brightens); the moon's share starts a degree before
   it rises. At night the sky is drawn no darker than half that flat sky
-  light (`sky_night` and `k_night_glow` in sky_common.slang; a third
-  under clouds), so the land under the horizon, lit by it, is the darker
-  of the two and the stars still stand out. The renderer's `Sky` gets
+  light along the horizon, falling to an eighth overhead (`sky_night`
+  and `k_night_glow` in sky_common.slang; a third under clouds), so the
+  land under the horizon, lit by it, is the darker of the two and the
+  stars still stand out. The renderer's `Sky` gets
   `stars` (their brightness, out from 4 to 12 degrees under), `celestial`
   (world to the sky's frame) and `moon` / `moon_sun`: `sky_background`
   draws a fixed hashed star field in the sky's frame (about 7000 above the
