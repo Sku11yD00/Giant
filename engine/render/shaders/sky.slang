@@ -32,7 +32,8 @@ void cs_sky_view(uint3 id : SV_DispatchThreadID) {
     const Sky s = load_sky(push.params, push.params_offset);
     const float2 uv = (float2(id.xy) + 0.5) / float2(k_sky_view_width, k_sky_view_height);
     const float3 dir = sky_view_dir(uv, s.sun_direction);
-    const float3 c = sky_radiance(s, dir, max(s.cam_alt, 1.0), (s.atmosphere & 1u) != 0u);
+    // (target_b: whether the ambient table holds last frame's light, for the land under the horizon.)
+    const float3 c = sky_radiance(s, dir, max(s.cam_alt, 1.0), (s.atmosphere & 1u) != 0u, push.target_b != 0u);
     write_texture(push.target)[id.xy] = float4(min(c, float3(60000.0, 60000.0, 60000.0)), 1.0);
 }
 

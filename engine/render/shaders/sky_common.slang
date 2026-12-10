@@ -311,8 +311,10 @@ float3 air_scattering(Sky s, float h, float pr, float pm, bool multi) {
 }
 
 // The sky's light along `dir` from a camera `alt` metres up: sunlight
-// scattered on the way (once, or with `multi` many times).
-float3 sky_radiance(Sky s, float3 dir, float alt, bool multi) {
+// scattered on the way (once, or with `multi` many times), and under the
+// horizon the land (`sky_table`: the sky's light on it from the ambient
+// table, which must be filled; else the flat sky_light).
+float3 sky_radiance(Sky s, float3 dir, float alt, bool multi, bool sky_table) {
     const float2 top = sphere_hits(alt, k_atmosphere_top, dir.y);
     const float2 ground = sphere_hits(alt, 0.0, dir.y);
     float far_end = max(top.y, 0.0);
@@ -336,21 +338,22 @@ float3 sky_radiance(Sky s, float3 dir, float alt, bool multi) {
         view_depth += air_extinction(h, s.haze) * ds;
         sum += exp(-view_depth) * air_scattering(s, h, pr, pm, multi) * ds;
     }
+    float3 land = float3(0.0, 0.0, 0.0);
     if (ground.x > 0.0) {
         // The ray ends on the ground: the land out to the horizon past the scene's own ground, seen
         // through the air between (without it the sky under the horizon is only that air's light,
-        // near black from high up). Lit by the sun through the air, less under the clouds as the
-        // scene's ground is (cs_sky_ambient's shade), and by the sky: of the sunlight the air takes
-        // out, half comes down, and a little still does with the sun just under the horizon (dusk).
-        // Its colour the scene's (Sky::ground_color), white under snow.
-        const float3 through_air = sun_transmittance(0.0, s.sun_direction, s.haze);
+        // near black from high up). Lit as the scene's ground beside it is, so the two meet without
+        // a step at any hour or weather: by the sun's light at the ground (Lighting's, the moon's at
+        // night) under the clouds' mean shade (cs_sky_ambient's), and by the sky's light from above
+        // (`sky_table`: last frame's ambient table, which reads this one's upper rows only). Its
+        // colour the scene's (Sky::ground_color), white under snow.
         const float shade = (s.flags & 1u) != 0u ? 1.0 - 0.65 * saturate(s.cloud_cover) * saturate(s.cloud_density) : 1.0;
-        const float3 falls = through_air * (saturate(s.sun_direction.y) * shade) +
-                             0.5 * (1.0 - through_air) * saturate(0.1 + 0.9 * s.sun_direction.y);
+        const float3 falls = s.sun_light * (saturate(s.sun_direction.y) * shade / k_pi_sky) +
+                             (sky_table ? sky_light_of(s) : s.sky_light);
         const float3 albedo = lerp(s.ground_albedo, float3(0.8, 0.8, 0.8), saturate(s.snow_cover));
-        sum += exp(-view_depth) * falls * albedo / k_pi_sky;
+        land = exp(-view_depth) * albedo * falls;
     }
-    return sum * s.sun_top;
+    return sum * s.sun_top + land;
 }
 
 // The sky view table: azimuth from the sun (0 to pi) across, elevation

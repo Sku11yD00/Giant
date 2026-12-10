@@ -1808,9 +1808,10 @@ cut into tiles, one per world cell, kept in `Scene::terrain`:
     The sky view table itself shows land under the horizon: a view ray
     that meets the round earth (past the scene's own ground, from high
     up over a small world) ends on ground of `Sky::ground_color` (the
-    editor gives the terrain's base colour; white under snow), lit by
-    the sun through the air and the clouds' mean shade and by the sky
-    (half the sunlight the air takes out, a little still at dusk), seen
+    editor gives the terrain's base colour; white under snow), lit as
+    the scene's ground beside it is (the sun's light at the ground
+    under the clouds' mean shade, and the sky's light from above: last
+    frame's ambient table), so the two meet without a step, and seen
     through the air between. Without it that part of the sky was only
     the air's own light: a near-black band under the horizon.
 

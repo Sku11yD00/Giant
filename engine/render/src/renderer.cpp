@@ -7193,7 +7193,10 @@ bool Renderer::draw_sky(rhi::CommandList& cmd, const FrameData& data, const Fram
     cmd.barrier(m_sky_view, rhi::ResourceState::shader_write);
     cmd.set_pipeline(m_sky_view_pass);
     push.target = m_device.write_descriptor(m_sky_view);
+    // (The land under the horizon takes the sky's light from the ambient table once a frame has filled it.)
+    push.target_b = physical && m_sky_ambient_made ? 1u : 0u;
     cmd.push(push);
+    push.target_b = 0u;
     cmd.dispatch(groups(k_sky_view_width), groups(k_sky_view_height));
     cmd.barrier(m_sky_view, rhi::ResourceState::shader_read);
     if (physical) {
