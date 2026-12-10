@@ -2010,6 +2010,15 @@ cut into tiles, one per world cell, kept in `Scene::terrain`:
     moves light about and adds none, even beside the background. It is
     skipped in debug views. If its textures cannot be made (out of
     memory), the frame draws without it; they are tried again on a resize.
+  - **Night vision** (`night_vision`, 0 to 1, default 1): before
+    exposure, light too dim for colour goes a cool grey as eyes see it in
+    the dark (rods; the Purkinje shift). By the light's own brightness, so
+    auto exposure brightening a moonlit field does not bring its green
+    back, while a lamp's pool or a daylit wall keeps its colour: full
+    colour from 0.08 (sunlit white is about 1), from 0.006 down 85% of it
+    gone to a moon-blue grey (a night sky stays blue), blended in stops.
+    Without it a moonlit field came out teal and lit walls lime, the
+    exposure lifting the sky's blue light on green as if it were day.
   - **Tone mapping** (`tone_mapper`): Khronos PBR Neutral (default: base
     colours true until highlights roll off) or AgX (Wrensch's fit of
     Sobotka's: very bright colours go gently over to white). Middle grey
