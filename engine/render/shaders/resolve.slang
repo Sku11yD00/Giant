@@ -540,6 +540,16 @@ float3 shade(Extras e, Frame f, float3 world, float3 n, float3 base, float rough
     // (Diffuse from the open direction: the normal bent as the ambient
     // occlusion found the surroundings open.)
     ambient_light2(f, safe_normalize(n + bend, n), r, ambient_diffuse, ambient_specular);
+    // (Night vision: how much of the ambient is the night's own, not lamps'
+    // light bounced: bounce far brighter than the sky's light is lamplight.)
+    float night_share = 1.0;
+    if (bounce.w > 0.0) {
+        const float flat_lum = luminance(ambient_diffuse);
+        const float gi_lum = luminance(lerp(ambient_diffuse, bounce.rgb, bounce.w));
+        night_share = saturate(2.0 * flat_lum / max(gi_lum, 1e-6));
+    }
+    const float3 sun_part = color;
+    const float3 sun_diffuse_part = diffuse_part;
     if (bounce.w > 0.0) {
         // The bounce light takes the flat colours' place; reflections of
         // the sky dim as much as the sky is hidden from here (until they
@@ -566,9 +576,10 @@ float3 shade(Extras e, Frame f, float3 world, float3 n, float3 base, float rough
     color += (diffuse_weight + fms_ems) * ambient_diffuse + spec_weight * ambient_specular;
     diffuse_part += diffuse_weight * ambient_diffuse;
     // (By night the moon's and the sky's light seen as the rods see it; the
-    // lamps' light, added after, keeps its colour.)
-    color = night_seen(f, color);
-    diffuse_part = night_seen(f, diffuse_part);
+    // lamps' light, added after, keeps its colour, and so does what of it
+    // the bounce carries.)
+    color = night_seen(f, sun_part) + night_seen(f, color - sun_part, night_share);
+    diffuse_part = night_seen(f, sun_diffuse_part) + night_seen(f, diffuse_part - sun_diffuse_part, night_share);
     return color + emissive;
 }
 

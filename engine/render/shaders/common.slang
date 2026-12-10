@@ -64,8 +64,8 @@ static const float k_no_sea = -1.0e30;
 // glows keep theirs (not passed through this).
 static const float3 k_rod_tint = float3(0.72, 0.88, 1.3);
 
-float3 night_seen(Frame f, float3 c) {
-    const float amount = f.sky_light.w;
+float3 night_seen(Frame f, float3 c, float share = 1.0) {
+    const float amount = f.sky_light.w * share;
     if (amount <= 0.0) {
         return c;
     }
