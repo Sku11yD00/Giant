@@ -941,6 +941,7 @@ Json render_settings_json(const EditorState& state) {
             {"exposure_speed_down", state.render_settings.exposure_speed_down},
             {"bloom", state.render_settings.bloom},
             {"bloom_strength", state.render_settings.bloom_strength},
+            {"night_vision", state.render_settings.night_vision},
             {"tone_mapper", state.render_settings.tone_mapper == render::ToneMapper::agx ? "agx" : "pbr_neutral"},
             {"clouds", state.render_settings.clouds},
             {"cloud_steps", state.render_settings.cloud_steps},
@@ -2414,7 +2415,7 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
          "(default -16 to 3.6: a dark place is brightened no further, unless that leaves it more than exposure_dark stops, default 2.5, under: a moonless night is not left black), eased at exposure_speed_up stops a second brightening (default 3) and "
          "exposure_speed_down darkening (default 1.5); set_lighting's exposure multiplies it (alone when "
          "off). bloom: light spread round bright things (default on), bloom_strength of each pixel's light "
-         "(default 0.04). tone_mapper: pbr_neutral (default: base colours true) or agx (filmic: bright colours "
+         "(default 0.04). night_vision: light too dim for colour (moonlight, starlight) goes a cool grey as eyes see it in the dark, lamplit and daylit things keep theirs (0 to 1, default 1). tone_mapper: pbr_neutral (default: base colours true) or agx (filmic: bright colours "
          "go gently to white). last_frame.exposure has this frame's multiplier and the scene's measured "
          "brightness in stops. "
          "clouds: with a weather set (set_weather), its clouds marched at half resolution, cloud_steps "
@@ -2492,6 +2493,7 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
                 {"exposure_speed_down", number(0, 100, "Stops a second darkening. Default 1.5.")},
                 {"bloom", {{"type", "boolean"}}},
                 {"bloom_strength", number(0, 1, "Share of each pixel's light spread round. Default 0.04.")},
+                {"night_vision", number(0, 1, "How much light too dim for colour (moon, stars) goes a cool grey, as eyes see in the dark. Default 1; 0 off.")},
                 {"tone_mapper", {{"enum", {"pbr_neutral", "agx"}}}},
                 {"clouds", {{"type", "boolean"}}},
                 {"cloud_steps", {{"type", "integer"}, {"minimum", 8}, {"maximum", 256},
@@ -2599,6 +2601,7 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
              r.exposure_speed_down = args.value("exposure_speed_down", r.exposure_speed_down);
              r.bloom = args.value("bloom", r.bloom);
              r.bloom_strength = args.value("bloom_strength", r.bloom_strength);
+             r.night_vision = args.value("night_vision", r.night_vision);
              if (args.contains("tone_mapper")) {
                  r.tone_mapper = args["tone_mapper"].get<std::string>() == "agx" ? render::ToneMapper::agx
                                                                                  : render::ToneMapper::pbr_neutral;
