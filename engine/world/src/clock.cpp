@@ -182,7 +182,11 @@ float star_brightness(const SkyBodies& b) {
 
 float ambient_scale(const SkyBodies& b) {
     const float sun = daylight(b.sun_elevation_degrees);
-    const float moon = k_moon_light * b.moon_lit * moon_up(b.moon_elevation_degrees);
+    // The moon's share comes in slowly as the dusk deepens (as its own light does, clock_lighting):
+    // a full moon's night is brighter than the last of the dusk, and all at once it would show
+    // as the evening brightening again.
+    const float deep = smooth(k_dusk_ends, k_moon_leads_below - 6.0f, b.sun_elevation_degrees);
+    const float moon = k_moon_light * b.moon_lit * moon_up(b.moon_elevation_degrees) * deep;
     return std::min(sun + moon + k_star_light, 1.0f);
 }
 

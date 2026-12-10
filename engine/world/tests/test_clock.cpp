@@ -187,4 +187,12 @@ GIANT_TEST("clock: the light by day is the sun, by night the moon by its phase; 
         }
     }
     GIANT_CHECK(waited > 3);
+    // A full moon up at dusk: its light comes in slowly, the evening does not brighten again by
+    // more than a fifth in three minutes.
+    before = ambient_scale(sky_bodies(at(16.0, 16, 45.0f)));
+    for (double h = 16.05; h < 23.0; h += 0.05) {
+        const float now = ambient_scale(sky_bodies(at(h, 16, 45.0f)));
+        GIANT_CHECK(now < before * 1.2f);
+        before = now;
+    }
 }

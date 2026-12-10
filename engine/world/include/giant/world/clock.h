@@ -88,7 +88,8 @@ float star_brightness(const SkyBodies& bodies);
 // sun's sky up to 10 degrees above the horizon and, under it, falling by
 // an even ratio a degree (to as much as the stars' at k_dusk_ends, and on); the
 // moon's (k_moon_light by its phase) from a degree under the horizon to
-// 10 above; and the stars' (k_star_light).
+// 10 above, coming in as the dusk deepens (the sun from k_dusk_ends to 12
+// degrees under); and the stars' (k_star_light).
 float ambient_scale(const SkyBodies& bodies);
 
 } // namespace giant::world
