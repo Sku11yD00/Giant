@@ -543,7 +543,8 @@ void cs_clouds(uint3 id : SV_DispatchThreadID) {
         // (hashed: white, not the coarse steps' interleaved gradient, whose
         // diagonals showed through as stripes). All of the stirred cloud
         // takes them: inside a hole the clear air's double steps jumped its
-        // far wall.
+        // far wall; and a coarse step looks ahead along itself for a stirred
+        // patch it would stride over.
         const bool stirring = (s.flags & 4u) != 0u;
         uint fine_left = k_stir_fine_steps;
         bool fine_begun = false;
@@ -569,9 +570,29 @@ void cs_clouds(uint3 id : SV_DispatchThreadID) {
                     }
                 }
             }
+            if (outline <= 0.0 && step >= ds) {
+                step = ds * 2.0; // (clear air: two at a time)
+            }
+            if (stirring && fine_left > 0u && step >= ds) {
+                // A coarse step can stride over a stirred patch whole (its
+                // first sample landing past the hole): looked ahead along it
+                // at eighths, and stopped at the first stirred point.
+                for (uint k = 1u; k < 8u; ++k) {
+                    const float ahead = t + step * (float(k) * 0.125);
+                    const float3 q = dir * ahead;
+                    const float qh = (height_at(s.cam_alt, q) - s.cloud_base) / max(s.cloud_top - s.cloud_base, 1.0);
+                    if (qh > 0.0 && qh < 1.0) {
+                        const float2 qs = cloud_stir(s, q.xz, qh);
+                        if (qs.x + qs.y > 0.01) {
+                            step = ahead - t;
+                            break;
+                        }
+                    }
+                }
+            }
             if (outline <= 0.0) {
                 clear_until = t;
-                t += step < ds ? step : ds * 2.0;
+                t += step;
                 continue;
             }
             const float detail = 1.0 - saturate((max(ds, t * pixel * 4.0) - 60.0) / 120.0);
