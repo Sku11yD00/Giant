@@ -130,7 +130,7 @@ Vec3 sway_offset(const WindState& wind, const DVec3& base, float height, const D
         const float py = static_cast<float>(wrap(rest.y, k_gust_tile));
         const float pz = static_cast<float>(wrap(rest.z, k_gust_tile));
         const float k = k_tau / static_cast<float>(k_gust_tile);
-        // (Leaves shake a turn or two a second in a breeze, quarters of the clock so it wraps
+        // (Leaves shake two or three times a second in a breeze, quarters of the clock so it wraps
         // whole: at three to five times the clock they buzzed.)
         const float f = wind.flutter_clock;
         const Vec3 n{std::sin(k_tau * 1.25f * f + k * (37.0f * px + 41.0f * py + 23.0f * pz)),
