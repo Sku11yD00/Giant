@@ -4607,7 +4607,9 @@ much the bed shelves comes from the depth's change between neighbouring
 pixels over the pixel's width on the surface (whole from 1 cm a metre,
 none over a level bed: a pool, a flat-bottomed pond; fading out from 50
 cm a metre, none past a metre a metre: an edge, a body's or a rock's
-side, not a beach). The depth is the screen's: a floating body's or a
+side, not a beach). None on running water (fading out with its speed,
+gone from 0.3 m/s: a river carries its waves down it, and the bands lit
+the foot of each bank and a crater's sides every wave). The depth is the screen's: a floating body's or a
 sunken rock's gently sloping top within 1.8 m of the surface gets surf
 of its own.
 
