@@ -44,6 +44,8 @@ constexpr double k_out_widths = 3.0;
 // A lake left counts as rising still from this (m/s; under still_level, or
 // the window would not have slept).
 constexpr double k_rising_least = 0.0005;
+// Ground sliding this far a pass in some cell (metres) keeps the window awake.
+constexpr float k_slump_still = 0.002f;
 // A shore is traced this near the squares' sides (of a square's side).
 constexpr double k_shore_within = 0.25;
 // Frames the physics keeps the last surface read with no new one.
@@ -239,10 +241,41 @@ void WaterWake::set_settings(const Settings& settings) {
     s.still_flow = std::isfinite(s.still_flow) ? std::clamp(s.still_flow, 0.001f, 10.0f) : 0.05f;
     s.still_seconds =
         std::isfinite(s.still_seconds) ? std::clamp(s.still_seconds, 1.0f, 600.0f) : 5.0f;
+    s.slump_seconds =
+        std::isfinite(s.slump_seconds) ? std::clamp(s.slump_seconds, 0.05f, 2.0f) : 0.125f;
+    const auto slope = [](float v, float or_else) {
+        return std::isfinite(v) ? std::clamp(v, 0.05f, 10.0f) : or_else;
+    };
+    s.slumping.dry_slope = slope(s.slumping.dry_slope, 0.8f);
+    s.slumping.wet_slope = std::min(slope(s.slumping.wet_slope, 0.45f), s.slumping.dry_slope);
+    s.slumping.no_ground = 0.5f * k_no_ground;
     m_settings = s;
 }
 
-void WaterWake::clear() {
+void WaterWake::clear(bool keep_worn) {
+    // Ground that slid in it and the terrain has not taken: its to take yet (take_worn), where
+    // the window went to sleep in the scene and the run it slid in.
+    m_worn_last.cells = 0;
+    if (keep_worn && m_grid && m_worn_any && m_worn.size() == m_grid->cells()) {
+        m_worn_last.scene = m_scene;
+        m_worn_last.x = m_origin.x;
+        m_worn_last.z = m_origin.z;
+        m_worn_last.spacing = m_grid->spacing();
+        m_worn_last.cells = m_grid->width();
+        m_worn_last.i0 = m_loose_box.i0;
+        m_worn_last.j0 = m_loose_box.j0;
+        m_worn_last.i1 = m_loose_box.i1;
+        m_worn_last.j1 = m_loose_box.j1;
+        m_worn_last.delta.swap(m_worn);
+    }
+    m_worn.clear();
+    m_slid.clear();
+    m_rest.clear();
+    m_loose.clear();
+    m_worn_any = false;
+    m_worn_since = 0.0;
+    m_slump_since = 0.0;
+    m_slump_rest = false;
     m_grid.reset();
     m_water.clear();
     m_bed.clear();
@@ -416,7 +449,9 @@ double WaterWake::lack(const render::WaterSimSurface& surface, const std::vector
                 continue;
             }
             const usize c = static_cast<usize>(j) * surface.across + i;
-            const float stands = wet[c] != 0 ? std::max(surface.level[c], m_bed[cell]) : m_bed[cell];
+            // (Its ground as struck: what slid into the hole since is not water it has taken.)
+            const float bed = m_bed[cell] - (cell < m_slid.size() ? m_slid[cell] : 0.0f);
+            const float stands = wet[c] != 0 ? std::max(surface.level[c], bed) : bed;
             lacking += static_cast<double>(std::max(m_woken[cell] - stands, 0.0f));
         }
     }
@@ -932,7 +967,7 @@ std::vector<world::Water> WaterWake::leave(const world::Scene& scene) {
         lakes.push_back(std::move(lake));
     }
     m_left += lakes.size();
-    clear();
+    clear(true); // (asleep: its ground stays as it slid)
     return lakes;
 }
 
@@ -947,22 +982,25 @@ std::optional<WaterMeshes::Cut> WaterWake::cut() const {
 
 void WaterWake::update(const world::Scene& scene, std::span<const PhysicsState::DentMark> dents,
                        std::span<const FootfallState::FootNow> feet, double seconds,
-                       bool simulating) {
-    if (!simulating || !m_settings.on || scene.identity() != m_scene ||
-        (m_grid && !std::ranges::equal(scene.water, m_water))) {
-        clear();
+                       bool simulating, u64 run) {
+    if (!simulating || !m_settings.on || scene.identity() != m_scene || run != m_run) {
+        clear(false); // (another scene, or the ground as authored again: what slid is gone with it)
         m_scene = scene.identity();
+        m_run = run;
         if (!simulating || !m_settings.on) {
             return;
         }
+    } else if (m_grid && !std::ranges::equal(scene.water, m_water)) {
+        clear(true); // (the scene's water changed under it: it sleeps, its ground stays as it slid)
     }
+    bool woke_now = false; // (this frame: the dents after the one that woke it are in its bed already)
     for (const PhysicsState::DentMark& mark : dents) {
         if (m_grid) {
             const auto c = cut();
             const double reach = world::dent_reach(mark.dent);
             if (mark.x + reach > c->x0 && mark.x - reach < c->x1 && mark.z + reach > c->z0 &&
                 mark.z - reach < c->z1) {
-                dent_inside(scene, mark);
+                dent_inside(scene, mark, woke_now);
                 m_still = 0.0; // (stirred again)
                 m_level.clear();
             } else if (body_at(scene, mark.x, mark.z)) {
@@ -979,6 +1017,7 @@ void WaterWake::update(const world::Scene& scene, std::span<const PhysicsState::
         }
         if (here) {
             wake(scene, mark, *here);
+            woke_now = m_grid != nullptr;
         }
     }
     if (!m_grid) {
@@ -991,6 +1030,179 @@ void WaterWake::update(const world::Scene& scene, std::span<const PhysicsState::
     m_clock += m_input.seconds;
     m_input.max_speed = m_settings.max_speed;
     m_input.max_steps = m_settings.max_steps;
+    slump(m_input.seconds);
+}
+
+bool WaterWake::take_worn(Worn& out) {
+    if (m_worn_last.cells != 0) {
+        std::swap(out, m_worn_last);
+        m_worn_last.cells = 0;
+        return true;
+    }
+    if (!m_grid || !m_worn_any || m_worn_since < k_worn_every || m_worn.size() != m_grid->cells() ||
+        m_loose_box.i1 < m_loose_box.i0) {
+        return false;
+    }
+    // The terrain has it from here (the window's bed is the terrain's own and what slides
+    // after): each cell's move of a millimetre and more; less waits for more.
+    m_worn_since = 0.0;
+    out.scene = m_scene;
+    out.x = m_origin.x;
+    out.z = m_origin.z;
+    out.spacing = m_grid->spacing();
+    out.cells = m_grid->width();
+    out.i0 = m_loose_box.i0;
+    out.j0 = m_loose_box.j0;
+    out.i1 = m_loose_box.i1;
+    out.j1 = m_loose_box.j1;
+    out.delta.assign(m_worn.size(), 0.0f);
+    bool any = false, left = false;
+    for (u32 j = out.j0; j <= out.j1; ++j) {
+        for (u32 i = out.i0; i <= out.i1; ++i) {
+            const usize c = m_grid->cell(i, j);
+            if (std::abs(m_worn[c]) >= k_worn_least) {
+                out.delta[c] = m_worn[c];
+                m_worn[c] = 0.0f;
+                any = true;
+            } else {
+                left = left || m_worn[c] != 0.0f;
+            }
+        }
+    }
+    m_worn_any = left;
+    return any;
+}
+
+// Round a dent: the ground it lowered is loose (wet or dry), and the
+// ground within k_loose_reach of its reach is free to slide after it; the
+// rest of the window stays as authored.
+void WaterWake::loosen_round(const world::Scene& scene, const PhysicsState::DentMark& mark) {
+    const u32 n = m_grid ? m_grid->width() : 0;
+    if (n == 0 || m_loose.size() != static_cast<usize>(n) * n) {
+        return;
+    }
+    const double s = m_grid->spacing();
+    const double reach = world::dent_reach(mark.dent);
+    const double free = k_loose_reach * reach, past = reach + 2.0 * scene.terrain.spacing();
+    const auto first = [&](double at) {
+        return static_cast<u32>(std::clamp(std::floor(at / s), 0.0, static_cast<double>(n - 1)));
+    };
+    const u32 i0 = first(mark.x - free - m_origin.x), i1 = first(mark.x + free - m_origin.x);
+    const u32 j0 = first(mark.z - free - m_origin.z), j1 = first(mark.z + free - m_origin.z);
+    for (u32 j = j0; j <= j1; ++j) {
+        for (u32 i = i0; i <= i1; ++i) {
+            const double x = m_origin.x + (i + 0.5) * s, z = m_origin.z + (j + 0.5) * s;
+            const double dx = x - mark.x, dz = z - mark.z;
+            const double far = dx * dx + dz * dz;
+            if (far > free * free) {
+                continue;
+            }
+            const usize c = m_grid->cell(i, j);
+            m_loose[c] = std::max(m_loose[c], k_ground_free);
+            if (far <= past * past &&
+                sampled_offset(mark, scene.terrain.spacing(), x, z) < -k_hole_least) {
+                loosen(i, j);
+            }
+        }
+    }
+    m_slump_rest = false;
+}
+
+void WaterWake::loosen(u32 i, u32 j) {
+    const u32 n = m_grid ? m_grid->width() : 0;
+    if (n == 0 || m_loose.size() != static_cast<usize>(n) * n) {
+        return;
+    }
+    m_loose[static_cast<usize>(j) * n + i] = k_ground_loose;
+    const bool none = m_loose_box.i1 < m_loose_box.i0;
+    m_loose_box.i0 = std::min(none ? i : m_loose_box.i0, i > 0 ? i - 1 : 0);
+    m_loose_box.j0 = std::min(none ? j : m_loose_box.j0, j > 0 ? j - 1 : 0);
+    m_loose_box.i1 = std::max(none ? 0u : m_loose_box.i1, std::min(i + 1, n - 1));
+    m_loose_box.j1 = std::max(none ? 0u : m_loose_box.j1, std::min(j + 1, n - 1));
+}
+
+// A pass of the loose ground sliding (core/ground_slump.h), on the window's
+// bed with the water over each cell as last looked at (its corner's level
+// over the cell's ground; none looked at yet: dry). Ground that moved is
+// the renderer's bed from the next frame (one upload), and what the
+// terrain takes when the window is gone (m_worn). The water follows its
+// bed by itself: ground sliding into a pool lifts the water over it, which
+// runs off level. Not still while ground moves to be seen.
+void WaterWake::slump(double seconds) {
+    if (!m_settings.slump || !m_grid || m_loose.size() != m_bed.size()) {
+        return;
+    }
+    // (At rest: looked at once a second only, for ground the water has reached since.)
+    m_slump_since += seconds;
+    m_worn_since += seconds;
+    const double every = m_slump_rest ? 1.0 : static_cast<double>(m_settings.slump_seconds);
+    if (m_slump_since < every) {
+        return;
+    }
+    // (A pass a frame at most; what is over is kept, so slow frames do not slow the slide much.)
+    m_slump_since = std::min(m_slump_since - every, every);
+    const u32 n = m_grid->width();
+    // (The loose cells' box inside the held edge, as the pass has it.)
+    const u32 border = std::min(m_settings.sponge, n / 4);
+    const GroundSlumpBox box{std::max(m_loose_box.i0, border), std::max(m_loose_box.j0, border),
+                             std::min(m_loose_box.i1, n - border - 1), std::min(m_loose_box.j1, n - border - 1)};
+    if (m_loose_box.i1 < m_loose_box.i0 || box.i1 < box.i0 || box.j1 < box.j0) {
+        return; // (nothing loose)
+    }
+    std::span<const float> over; // (none looked at yet: dry)
+    if (m_across >= 2 && m_level.size() == static_cast<usize>(m_across) * m_down &&
+        m_wet.size() == m_level.size() && m_corner_spacing > 0.0f) {
+        const u32 per = std::max(
+            1u, static_cast<u32>(std::lround(m_corner_spacing / m_grid->spacing())));
+        m_over.resize(m_bed.size());
+        for (u32 j = box.j0; j <= box.j1; ++j) {
+            const u32 cj = std::min((j + (per + 1) / 2) / per, m_down - 1);
+            for (u32 i = box.i0; i <= box.i1; ++i) {
+                const usize corner =
+                    static_cast<usize>(cj) * m_across + std::min((i + (per + 1) / 2) / per, m_across - 1);
+                const usize c = m_grid->cell(i, j);
+                m_over[c] = m_wet[corner] != 0 && !no_ground(m_bed[c])
+                                ? std::max(m_level[corner] - m_bed[c], 0.0f)
+                                : 0.0f;
+            }
+        }
+        over = m_over;
+    }
+    const double moved = slump_ground(n, n, m_grid->spacing(), m_bed, over, m_loose, border,
+                                      m_settings.slumping, m_moved, box, m_rest);
+    m_slump_rest = !(moved > 0.0);
+    if (m_slump_rest) {
+        return;
+    }
+    float most = 0.0f;
+    for (u32 j = box.j0; j <= box.j1; ++j) {
+        for (u32 i = box.i0; i <= box.i1; ++i) {
+            const usize c = m_grid->cell(i, j);
+            m_worn[c] += m_moved[c];
+            m_slid[c] += m_moved[c];
+            most = std::max(most, std::abs(m_moved[c]));
+        }
+    }
+    // Where what slid loosened the box's outermost cells: a cell wider that way from now.
+    bool west = false, east = false, south = false, north = false;
+    for (u32 j = box.j0; j <= box.j1; ++j) {
+        west = west || m_loose[m_grid->cell(box.i0, j)] == k_ground_loose;
+        east = east || m_loose[m_grid->cell(box.i1, j)] == k_ground_loose;
+    }
+    for (u32 i = box.i0; i <= box.i1; ++i) {
+        south = south || m_loose[m_grid->cell(i, box.j0)] == k_ground_loose;
+        north = north || m_loose[m_grid->cell(i, box.j1)] == k_ground_loose;
+    }
+    m_loose_box = {box.i0 - (west && box.i0 > 0 ? 1 : 0), box.j0 - (south && box.j0 > 0 ? 1 : 0),
+                   std::min(box.i1 + (east ? 1 : 0), n - 1), std::min(box.j1 + (north ? 1 : 0), n - 1)};
+    m_worn_any = true;
+    m_slumped += moved;
+    ++m_slumps;
+    if (most > k_slump_still) {
+        m_still = 0.0; // (ground still sliding to be seen: not asleep yet; its last creep may be cut short)
+    }
+    m_input.bed = m_bed;
+    ++m_input.bed_version;
 }
 
 void WaterWake::wake(const world::Scene& scene, const PhysicsState::DentMark& mark,
@@ -1007,6 +1219,15 @@ void WaterWake::wake(const world::Scene& scene, const PhysicsState::DentMark& ma
     std::vector<float> flow_x(grid->cells(), 0.0f), flow_z(grid->cells(), 0.0f);
     m_woken.assign(grid->cells(), k_dry);
     m_hole.assign(grid->cells(), 0);
+    m_worn.assign(grid->cells(), 0.0f);
+    m_slid.assign(grid->cells(), 0.0f);
+    m_rest.assign(grid->cells(), 0.0f);
+    m_loose.assign(grid->cells(), k_ground_fixed);
+    m_loose_box = {1, 1, 0, 0}; // (none)
+    m_worn_any = false;
+    m_slump_since = 0.0;
+    m_slump_rest = false;
+    m_slumped = 0.0;
     m_lack = -1.0;
     const u32 sponge = std::min(m_settings.sponge, n / 4);
     // The water at a cell's middle: looked up on corners of blocks of
@@ -1037,6 +1258,13 @@ void WaterWake::wake(const world::Scene& scene, const PhysicsState::DentMark& ma
             const std::optional<double> ground = scene.terrain.height_at(x, z);
             const float now = ground ? static_cast<float>(*ground - m_origin.y) : k_no_ground;
             grid->bed()[c] = now;
+            // The ground before the dent: the water stood on that, and it lay at rest so.
+            const double dx = x - mark.x, dz = z - mark.z;
+            const double past = reach + 2.0 * scene.terrain.spacing(); // (the dent's triangles)
+            const float before = now - (dx * dx + dz * dz <= past * past
+                                            ? sampled_offset(mark, scene.terrain.spacing(), x, z)
+                                            : 0.0f);
+            m_rest[c] = before;
             const u32 a = i / k_block, b = j / k_block;
             const auto& c00 = corner[static_cast<usize>(b) * corners + a];
             const bool block_still =
@@ -1048,12 +1276,6 @@ void WaterWake::wake(const world::Scene& scene, const PhysicsState::DentMark& ma
             if (!w) {
                 continue;
             }
-            // The ground before the dent: the water stood on that.
-            const double dx = x - mark.x, dz = z - mark.z;
-            const double past = reach + 2.0 * scene.terrain.spacing(); // (the dent's triangles)
-            const float before = now - (dx * dx + dz * dz <= past * past
-                                            ? sampled_offset(mark, scene.terrain.spacing(), x, z)
-                                            : 0.0f);
             const float level = static_cast<float>(w->level - m_origin.y);
             m_woken[c] = level;
             m_hole[c] = before - now > k_hole_least ? 1 : 0;
@@ -1088,32 +1310,49 @@ void WaterWake::wake(const world::Scene& scene, const PhysicsState::DentMark& ma
     m_hold = m_grid->hold();
     m_out_drop = 0.0f;
     find_outflow(*here.water, mark, flow_x, flow_z);
+    loosen_round(scene, mark); // (what the dent struck may slide, wet or dry)
 }
 
-void WaterWake::dent_inside(const world::Scene& scene, const PhysicsState::DentMark& mark) {
+// A dent struck in the window: its cells' ground lowered (or its rim
+// raised) by what the dent did there. (Not read off the terrain again:
+// the terrain has taken slid ground between the cells' middles, so it is
+// no longer the bed to the centimetre.) `in_bed`: the window woke this
+// very frame on ground that had this dent in it already: its bed has it,
+// and the ground as it lay at rest was without it.
+void WaterWake::dent_inside(const world::Scene& scene, const PhysicsState::DentMark& mark,
+                            bool in_bed) {
     const double s = m_grid->spacing();
     const double reach = world::dent_reach(mark.dent);
+    const double past = reach + 2.0 * scene.terrain.spacing(); // (the dent's triangles)
     const u32 n = m_grid->width();
     const auto first = [&](double at) {
         return static_cast<u32>(std::clamp(std::floor(at / s), 0.0, static_cast<double>(n - 1)));
     };
-    const u32 i0 = first(mark.x - reach - m_origin.x), i1 = first(mark.x + reach - m_origin.x);
-    const u32 j0 = first(mark.z - reach - m_origin.z), j1 = first(mark.z + reach - m_origin.z);
+    const u32 i0 = first(mark.x - past - m_origin.x), i1 = first(mark.x + past - m_origin.x);
+    const u32 j0 = first(mark.z - past - m_origin.z), j1 = first(mark.z + past - m_origin.z);
     for (u32 j = j0; j <= j1; ++j) {
         for (u32 i = i0; i <= i1; ++i) {
-            const std::optional<double> ground =
-                scene.terrain.height_at(m_origin.x + (i + 0.5) * s, m_origin.z + (j + 0.5) * s);
             const usize c = m_grid->cell(i, j);
-            const float now = ground ? static_cast<float>(*ground - m_origin.y) : k_no_ground;
-            if (m_bed[c] - now > k_hole_least) {
+            const double x = m_origin.x + (i + 0.5) * s, z = m_origin.z + (j + 0.5) * s;
+            const double dx = x - mark.x, dz = z - mark.z;
+            if (no_ground(m_bed[c]) || dx * dx + dz * dz > past * past) {
+                continue;
+            }
+            const float off = sampled_offset(mark, scene.terrain.spacing(), x, z);
+            if (off < -k_hole_least) {
                 m_hole[c] = 1;
             }
-            m_bed[c] = now;
+            if (in_bed) {
+                m_rest[c] -= off;
+            } else {
+                m_bed[c] += off;
+            }
         }
     }
     m_input.bed = m_bed;
     ++m_input.bed_version;
     m_lack = -1.0; // (more ground struck: what it lacks is looked at afresh, the river running as it did)
+    loosen_round(scene, mark);
 }
 
 void WaterWake::stand(std::span<const FootfallState::FootNow> feet) {

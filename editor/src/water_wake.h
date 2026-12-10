@@ -31,6 +31,7 @@
 #include "physics_state.h"
 #include "water_meshes.h"
 
+#include "giant/core/ground_slump.h"
 #include "giant/core/shallow_water.h"
 #include "giant/render/renderer.h"
 #include "giant/world/hydrology.h"
@@ -62,6 +63,13 @@ class WaterWake {
         float still_level = 0.005f;
         float still_flow = 0.05f;
         float still_seconds = 5.0f;
+        // Loose ground slumps (piece 5a): the ground a dent struck, and
+        // what slides after it, slides to the slope it holds (flatter
+        // under water), a pass every slump_seconds of the game's clock
+        // (0.05 to 2).
+        bool slump = true;
+        float slump_seconds = 0.125f;
+        GroundSlumpSettings slumping;
     };
     const Settings& settings() const { return m_settings; }
     // Numbers that are none, or out of range, are put within it.
@@ -70,9 +78,13 @@ class WaterWake {
     // Each frame after the footfalls: the dents pressed since (from
     // PhysicsState::take_dents), the grown feet standing now, and the
     // game's seconds this frame (0 paused). `simulating` false: it sleeps.
+    // `run`: which run of the simulation this is (PhysicsState::runs):
+    // another than the window woke in, it is gone (stopped and started
+    // between two frames: the ground is as authored again).
     void update(const world::Scene& scene, std::span<const PhysicsState::DentMark> dents,
-                std::span<const FootfallState::FootNow> feet, double seconds, bool simulating);
-    void clear();
+                std::span<const FootfallState::FootNow> feet, double seconds, bool simulating,
+                u64 run = 0);
+    void clear() { clear(false); }
 
     bool awake() const { return m_grid != nullptr; }
     // What the renderer is to do this frame (FrameInput::water_sim).
@@ -140,6 +152,35 @@ class WaterWake {
     std::vector<Rising> take_rising() { return std::exchange(m_rising, {}); }
     u64 left() const { return m_left; } // lakes it has made, ever (those since taken out too)
 
+    // How far loose ground has slid in the window (piece 5a) since it was
+    // last asked: each cell's ground now over the terrain's own there
+    // (metres; + risen), for the terrain to take
+    // (PhysicsState::wear_ground): once a second while ground slides, so
+    // the ground drawn and stood on follows, and what is left once the
+    // window is gone (asleep, or ended otherwise). Cell (i, j)'s middle at
+    // (x + (i + 0.5) spacing, z + (j + 0.5) spacing), cells x cells of them.
+    // Only the cells i0..i1, j0..j1 hold any (the rest are 0), and only
+    // moves of a millimetre and more are handed over while it is awake
+    // (the rest wait for more). `scene`: the scene it slid in
+    // (Scene::identity). False: nothing to take. `out` keeps its room
+    // between calls.
+    struct Worn {
+        u64 scene = 0;
+        double x = 0.0, z = 0.0;
+        float spacing = 1.0f;
+        u32 cells = 0;
+        u32 i0 = 0, j0 = 0, i1 = 0, j1 = 0;
+        std::vector<float> delta;
+    };
+    static constexpr double k_worn_every = 1.0;
+    static constexpr float k_worn_least = 0.001f;
+    // Loose ground spreads this many times a dent's reach from its middle
+    // at most (the ground beyond stays as authored, however steep).
+    static constexpr double k_loose_reach = 2.0;
+    bool take_worn(Worn& out);
+    double slumped() const { return m_slumped; } // ground moved in the last window woken, so far (m^3)
+    u64 slumps() const { return m_slumps; }      // passes that moved ground, ever
+
     // Where its river leaves the window, and how much of it runs on
     // (piece 4b; none: asleep, woken by a lake, a river with no flow, or
     // one that ends inside). `running` is what the hole leaves of the
@@ -172,7 +213,7 @@ class WaterWake {
   private:
     void wake(const world::Scene& scene, const PhysicsState::DentMark& mark,
               const world::WaterHere& here);
-    void dent_inside(const world::Scene& scene, const PhysicsState::DentMark& mark);
+    void dent_inside(const world::Scene& scene, const PhysicsState::DentMark& mark, bool in_bed);
     void stand(std::span<const FootfallState::FootNow> feet);
     void watch(const render::WaterSimSurface& surface);
     void find_outflow(const world::Water& river, const PhysicsState::DentMark& mark,
@@ -224,6 +265,27 @@ class WaterWake {
     float m_out_drop = 0.0f;
     u64 m_wakes = 0;
     u64 m_outside = 0;
+    // Loose ground sliding (piece 5a): the cells that may slide, how far
+    // each cell's ground stands from the terrain's own by it (what the
+    // terrain has not taken yet), the water
+    // over each cell at the last look (scratch), the last pass's moves
+    // (scratch), and the clock since the last pass.
+    void slump(double seconds);
+    void clear(bool keep_worn);
+    void loosen_round(const world::Scene& scene, const PhysicsState::DentMark& mark);
+    std::vector<u8> m_loose; // (k_ground_fixed, _free, _loose)
+    std::vector<float> m_worn, m_slid, m_over, m_moved; // (m_slid: all that slid since it woke)
+    std::vector<float> m_rest; // the ground as it lay before the dent that woke it
+    u64 m_run = 0;
+    Worn m_worn_last; // what is left when the window is gone (cells 0: none)
+    bool m_worn_any = false;
+    double m_worn_since = 0.0; // seconds since the terrain last took it
+    double m_slump_since = 0.0;
+    bool m_slump_rest = false; // the last pass moved nothing
+    GroundSlumpBox m_loose_box; // the loose cells' (and a cell round them)
+    void loosen(u32 i, u32 j); // (a cell struck: loose, and in the box)
+    double m_slumped = 0.0;
+    u64 m_slumps = 0;
 };
 
 } // namespace giant::editor
