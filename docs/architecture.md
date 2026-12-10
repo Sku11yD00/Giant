@@ -5165,7 +5165,7 @@ stands level with the water that woke it. What is kept is how much more
 the hollow holds at each level (a `world::BasinCurve`) and the window's
 ground round the squares flooded, a sample a square, other water standing
 in it as walls at its level. `LakesFilling` takes what raised the lake
-that fast where it stood as its inflow and lets that go on coming in on
+that fast over its area as left as its inflow and lets that go on coming in on
 the hydro clock (`Settings::time_scale`, 10, its own setting, as the
 river's model has its own): the lake stands as high as its hollow holds
 the water (`world::level_for_volume`: it climbs slower as it widens, and
@@ -5189,7 +5189,8 @@ fill on when it sleeps. Not yet: the level steps (2 cm and more, more
 with several lakes filling at once: nothing eases it between); the voxel
 world makes a rising lake's bricks again up to twice a second while it
 fills, and the physics all its water (both measured in the water gate,
-piece 8); a dent struck in such a lake since is not in its shore (its
+piece 8); a lake touching another left only at a corner, level with it,
+is held where it stands; a dent struck in such a lake since is not in its shore (its
 ground is the window's as left); the inflow stays what it was when left;
 a hollow reaching past the window's side fills no higher than where it
 meets it; a hole in a river's own bed is the river's water, not a lake

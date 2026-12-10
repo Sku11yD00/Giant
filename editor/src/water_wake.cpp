@@ -675,6 +675,7 @@ std::vector<world::Water> WaterWake::leave(const world::Scene& scene) {
         p.rise /= static_cast<double>(p.squares);
         patches.push_back(p);
     }
+    const usize patches_found = patches.size();
     std::erase_if(patches, [&](const Patch& p) {
         return static_cast<double>(p.squares) * q * q < k_left_least;
     });
@@ -705,6 +706,10 @@ std::vector<world::Water> WaterWake::leave(const world::Scene& scene) {
     // with the water that woke it. Its ground is cut to the squares flooded
     // and the ring round them, other water standing in it as walls at
     // their levels (the shore keeps out of them).
+    std::vector<u8> kept(patches_found, 0); // by id: the patches that are to be lakes
+    for (const Patch& p : patches) {
+        kept[p.id] = 1;
+    }
     std::vector<u32> flooded;  // the patch each square was last come to for (+ 1)
     std::vector<float> wall;   // the other water's level there (as ground is measured), or none
     std::vector<std::pair<float, u32>> rim;
@@ -723,8 +728,8 @@ std::vector<world::Water> WaterWake::leave(const world::Scene& scene) {
             if (patch[at] != id && !no_ground(ground[at])) {
                 if (std::isfinite(beside[at])) {
                     wall[at] = static_cast<float>(static_cast<double>(beside[at]) - m_origin.y);
-                } else if (patch[at] < k_not) {
-                    wall[at] = level[at];
+                } else if (patch[at] < k_not && patch[at] < kept.size() && kept[patch[at]] != 0) {
+                    wall[at] = level[at]; // (another lake left; a puddle too small to be one is ground)
                 } else if (const std::optional<world::WaterHere> here = over.at(i, j)) {
                     const float stands = static_cast<float>(static_cast<double>(here->level) - m_origin.y);
                     wall[at] = stands > ground[at] ? stands : k_nowhere;
@@ -738,6 +743,7 @@ std::vector<world::Water> WaterWake::leave(const world::Scene& scene) {
         // the flood goes on from the squares round them, at its level as left.
         world::BasinCurve& curve = out.hollow;
         float stands = static_cast<float>(of.level - m_origin.y);
+        const float left_at = stands;
         double area = 0.0, holds = 0.0;
         u32 i0 = of.i0, i1 = of.i1, j0 = of.j0, j1 = of.j1;
         if (i0 == 0 || j0 == 0 || i1 + 1 >= qx || j1 + 1 >= qz || !(stands < 0.0f)) {
@@ -751,6 +757,7 @@ std::vector<world::Water> WaterWake::leave(const world::Scene& scene) {
                     continue;
                 }
                 flooded[at] = id + 1;
+                wall[at] = k_nowhere; // (its own: no wall, whatever an earlier flood made of it)
                 area += q * q;
                 for (u32 b = j - 1; b <= j + 1; ++b) {
                     for (u32 a = i - 1; a <= i + 1; ++a) {
@@ -798,7 +805,9 @@ std::vector<world::Water> WaterWake::leave(const world::Scene& scene) {
                 break; // other water, or the window's side: no higher
             }
             area += q * q;
-            if (ground[at] < stands) {
+            if (ground[at] < stands && stands > left_at) {
+                // (A dip beyond a saddle. At the level it was left at: its shore's squares,
+                // wet already.)
                 holds += static_cast<double>(stands - ground[at]) * q * q;
             }
             note();

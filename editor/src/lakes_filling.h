@@ -66,7 +66,7 @@ class LakesFilling {
     struct Lake {
         WaterWake::Rising rising;
         double volume = 0.0; // held now (m^3)
-        double inflow = 0.0; // coming in (m^3/s): what raised it as fast as it rose when left
+        double inflow = 0.0; // coming in (m^3/s): what raised it as fast as it rose, over its area as left
         double full = 0.0;   // held at rising.to
         float written = 0.0f; // the level the scene has
         float woken = 0.0f;   // the level what sleeps in it was last woken at

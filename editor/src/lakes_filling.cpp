@@ -46,10 +46,8 @@ void LakesFilling::add(const world::Scene& scene, std::vector<WaterWake::Rising>
         Lake lake;
         lake.volume = volume_for_level(r.hollow, r.level);
         lake.full = volume_for_level(r.hollow, r.to);
-        // What comes in: what raised it that fast where it stood (over the next centimetres).
-        const float above = std::min(r.to, r.level + 2.0f * k_step);
-        lake.inflow = static_cast<double>(r.rise) * (volume_for_level(r.hollow, above) - lake.volume) /
-                      static_cast<double>(above - r.level);
+        // What comes in: what raised it that fast over its area as left.
+        lake.inflow = static_cast<double>(r.rise) * r.hollow.area.front();
         lake.written = lake.woken = r.level;
         lake.since = k_each;
         lake.rising = std::move(r);
@@ -90,9 +88,11 @@ void LakesFilling::update(world::Scene& scene, PhysicsState& physics, double sec
     for (usize tried = 0; tried < m_lakes.size(); ++tried) {
         const usize at = (m_next + tried) % m_lakes.size();
         Lake& lake = m_lakes[at];
-        const bool full = lake.volume >= lake.full;
-        const float level =
-            full ? lake.rising.to : std::min(lake.rising.to, world::level_for_volume(lake.rising.hollow, lake.volume));
+        // (Full once it stands as high as it will: a dip at that level that would fill yet is
+        // the other water's.)
+        float level = std::min(lake.rising.to, world::level_for_volume(lake.rising.hollow, lake.volume));
+        const bool full = lake.volume >= lake.full || level >= lake.rising.to;
+        level = full ? lake.rising.to : level;
         if ((!full && level < lake.written + k_step) || lake.since < k_each) {
             continue;
         }
