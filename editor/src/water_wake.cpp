@@ -1,11 +1,14 @@
 #include "water_wake.h"
 
+#include "giant/world/hydrology.h"
 #include "giant/world/terrain_brush.h"
 #include "giant/world/water.h"
 
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <limits>
+#include <string>
 
 namespace giant::editor {
 
@@ -15,8 +18,25 @@ namespace {
 constexpr float k_no_ground = 1000.0f;
 // A corner of the surface given to the physics that is dry whatever is by it.
 constexpr float k_dry = -1.0e6f;
+// Seconds of the game's clock between two looks at whether it is still.
+constexpr double k_compare_seconds = 0.5;
+// What it leaves: water this deep at least...
+constexpr float k_left_depth = 0.05f;
+// ...where the scene's own water stands more than this under it (or not at
+// all). Squares whose levels are further apart than this are not one lake
+// (two ponds a step apart), and a lake left beside the scene's water
+// within this of its level stands at that water's level exactly.
+constexpr double k_left_under = 0.1;
+// A corner of the surface with no wet cell round it is written half a
+// metre under its ground (water_sim_mesh.slang): wet when over half of that.
+constexpr float k_corner_dry = 0.25f;
+// A shore is traced this near the squares' sides (of a square's side).
+constexpr double k_shore_within = 0.25;
 // Frames the physics keeps the last surface read with no new one.
 constexpr u32 k_frames_unread = 8;
+
+// A cell with no ground under it (a tile not there), or a corner over none.
+bool no_ground(float height) { return height > 0.5f * k_no_ground; }
 
 // The lake or river at (x, z) (the sea's is the renderer's own).
 std::optional<world::WaterHere> body_at(const world::Scene& scene, double x, double z) {
@@ -63,6 +83,90 @@ u32 look_of(const world::Scene& scene, const world::Water* water) {
     return 0;
 }
 
+// The scene's lakes and rivers at the middles of a grid's squares (square
+// (i, j)'s at (x + (i + 0.5) * spacing, z + (j + 0.5) * spacing), `across`
+// by `down` of them), as world::water_at tells it (the highest there; the
+// sea's is the renderer's own and none hidden), without walking every
+// outline for every square: only the bodies whose bounds reach the grid
+// are looked at, and a lake's shore is crossed along each row once (a
+// square is in it when an odd number of crossings lie past it). A wake and
+// a sleep are one frame's work each: this keeps them a few milliseconds.
+// Looks into `water`: it outlives this.
+class WaterOver {
+  public:
+    WaterOver(std::span<const world::Water> water, double x, double z, double spacing, u32 across,
+              u32 down)
+        : m_x(x), m_z(z), m_spacing(spacing), m_down(down) {
+        const double x_end = x + spacing * across, z_end = z + spacing * down;
+        for (const world::Water& w : water) {
+            Near near{&w, 0.0, 0.0, 0.0, 0.0};
+            if (w.visible && w.kind != world::WaterKind::sea &&
+                world::water_bounds(w, near.x0, near.z0, near.x1, near.z1) && near.x1 >= x &&
+                near.x0 <= x_end && near.z1 >= z && near.z0 <= z_end) {
+                m_near.push_back(near);
+            }
+        }
+        m_crossings.resize(m_near.size() * down);
+        for (usize k = 0; k < m_near.size(); ++k) {
+            const std::vector<world::WaterPoint>& shore = m_near[k].water->outline;
+            if (m_near[k].water->kind != world::WaterKind::lake || shore.size() < 3) {
+                continue;
+            }
+            for (u32 j = 0; j < down; ++j) {
+                const double row_z = z + (j + 0.5) * spacing;
+                if (row_z < m_near[k].z0 || row_z > m_near[k].z1) {
+                    continue;
+                }
+                std::vector<double>& row = m_crossings[k * down + j];
+                for (usize e = 0, f = shore.size() - 1; e < shore.size(); f = e++) {
+                    const world::WaterPoint& a = shore[e];
+                    const world::WaterPoint& b = shore[f];
+                    if ((a.z > row_z) != (b.z > row_z)) {
+                        row.push_back(a.x + (row_z - a.z) / (b.z - a.z) * (b.x - a.x));
+                    }
+                }
+                std::sort(row.begin(), row.end());
+            }
+        }
+    }
+
+    std::optional<world::WaterHere> at(u32 i, u32 j) const {
+        const double x = m_x + (i + 0.5) * m_spacing;
+        const double z = m_z + (j + 0.5) * m_spacing;
+        std::optional<world::WaterHere> best;
+        for (usize k = 0; k < m_near.size(); ++k) {
+            const Near& near = m_near[k];
+            if (x < near.x0 || x > near.x1 || z < near.z0 || z > near.z1) {
+                continue; // (dry, without walking its outline)
+            }
+            std::optional<world::WaterHere> found;
+            if (near.water->kind == world::WaterKind::lake) {
+                const std::vector<double>& row = m_crossings[k * m_down + j];
+                const auto past = row.end() - std::upper_bound(row.begin(), row.end(), x);
+                if (past % 2 == 1) {
+                    found = world::WaterHere{near.water, near.water->level};
+                }
+            } else {
+                found = world::water_at(std::span<const world::Water>(near.water, 1), x, z);
+            }
+            if (found && (!best || found->level > best->level)) { // (the highest, as water_at)
+                best = found;
+            }
+        }
+        return best;
+    }
+
+  private:
+    struct Near {
+        const world::Water* water;
+        double x0, z0, x1, z1; // its bounds
+    };
+    double m_x, m_z, m_spacing;
+    u32 m_down;
+    std::vector<Near> m_near;
+    std::vector<std::vector<double>> m_crossings; // a lake's shore along a row: [body * down + row]
+};
+
 } // namespace
 
 void WaterWake::set_settings(const Settings& settings) {
@@ -73,6 +177,11 @@ void WaterWake::set_settings(const Settings& settings) {
     s.pull = std::isfinite(s.pull) ? std::clamp(s.pull, 0.1f, 100.0f) : 10.0f;
     s.max_speed = std::isfinite(s.max_speed) ? std::clamp(s.max_speed, 1.0f, 100.0f) : 10.0f;
     s.max_steps = std::clamp(s.max_steps, 1u, 64u);
+    s.still_level =
+        std::isfinite(s.still_level) ? std::clamp(s.still_level, 0.0001f, 1.0f) : 0.005f;
+    s.still_flow = std::isfinite(s.still_flow) ? std::clamp(s.still_flow, 0.001f, 10.0f) : 0.05f;
+    s.still_seconds =
+        std::isfinite(s.still_seconds) ? std::clamp(s.still_seconds, 1.0f, 600.0f) : 5.0f;
     m_settings = s;
 }
 
@@ -82,6 +191,12 @@ void WaterWake::clear() {
     m_bed.clear();
     m_lift.clear();
     m_next_lift.clear();
+    m_level.clear();
+    m_wet.clear();
+    m_still = 0.0;
+    m_clock = 0.0;
+    m_compared_at = 0.0;
+    m_feet_in = false;
     m_input.on = false;
     m_input.grid = nullptr;
     m_input.lift = {};
@@ -110,10 +225,11 @@ void WaterWake::float_on(sim::PhysicsWorld& physics, render::WaterSimSurface* su
     // Corners over no ground at all (a tile not there) are dry, not water
     // standing on the height its cells were given.
     for (float& level : surface->level) {
-        if (level > 0.5f * k_no_ground) {
+        if (no_ground(level)) {
             level = k_dry;
         }
     }
+    watch(*surface);
     sim::PhysicsWorld::MovingWater window;
     window.x = m_origin.x;
     window.z = m_origin.z;
@@ -127,6 +243,278 @@ void WaterWake::float_on(sim::PhysicsWorld& physics, render::WaterSimSurface* su
     window.water = m_body;
     physics.set_moving_water(&window);
     m_floated = m_wakes;
+}
+
+// Which corners of a surface the water reaches: the mesh writes a corner
+// with no wet cell round it under the lowest ground of its four cells.
+void WaterWake::wet_corners(const render::WaterSimSurface& surface, std::vector<u8>& wet) const {
+    const u32 n = m_grid->width();
+    const u32 per = std::max(1u, static_cast<u32>(std::lround(surface.spacing / m_grid->spacing())));
+    wet.assign(surface.level.size(), 0);
+    if (wet.size() != static_cast<usize>(surface.across) * surface.down) {
+        return;
+    }
+    for (u32 j = 0; j < surface.down; ++j) {
+        const u32 z = std::min(j * per, n);
+        const u32 j0 = std::min(z == 0 ? 0 : z - 1, n - 1), j1 = std::min(z, n - 1);
+        for (u32 i = 0; i < surface.across; ++i) {
+            const u32 x = std::min(i * per, n);
+            const u32 i0 = std::min(x == 0 ? 0 : x - 1, n - 1), i1 = std::min(x, n - 1);
+            const float ground =
+                std::min(std::min(m_bed[m_grid->cell(i0, j0)], m_bed[m_grid->cell(i1, j0)]),
+                         std::min(m_bed[m_grid->cell(i0, j1)], m_bed[m_grid->cell(i1, j1)]));
+            const usize c = static_cast<usize>(j) * surface.across + i;
+            wet[c] = !no_ground(ground) && surface.level[c] > ground - k_corner_dry ? 1 : 0;
+        }
+    }
+}
+
+// Whether it has gone still: the surface against the one kept half a
+// second of the game's clock before (the camera's place rounds each a
+// hundredth of a millimetre: a frame apart that alone reads as moving),
+// on the corners wet in both (a shore's corner going dry or wet jumps half
+// a metre: thin water coming and going at its edge is not the lake
+// moving). With none read for a while (the water not drawn) the two are
+// too far apart to tell: it starts again.
+void WaterWake::watch(const render::WaterSimSurface& surface) {
+    const usize corners = surface.level.size();
+    const bool same =
+        m_level.size() == corners && m_across == surface.across && m_down == surface.down;
+    const double elapsed = m_clock - m_compared_at;
+    if (same && elapsed < k_compare_seconds) {
+        return;
+    }
+    wet_corners(surface, m_next_wet);
+    if (same && !m_feet_in && elapsed <= 2.0 * k_compare_seconds) {
+        float level = 0.0f, flow = 0.0f;
+        for (usize c = 0; c < corners; ++c) {
+            if (m_wet[c] == 0 || m_next_wet[c] == 0) {
+                continue;
+            }
+            level = std::max(level, std::abs(surface.level[c] - m_level[c]));
+            flow = std::max(flow, std::max(std::abs(surface.flow_x[c] - m_flow_x[c]),
+                                           std::abs(surface.flow_z[c] - m_flow_z[c])));
+        }
+        const double per = 1.0 / elapsed;
+        const bool still =
+            static_cast<double>(level) * per < static_cast<double>(m_settings.still_level) &&
+            static_cast<double>(flow) * per < static_cast<double>(m_settings.still_flow);
+        m_still = still ? m_still + elapsed : 0.0;
+    } else {
+        m_still = 0.0;
+    }
+    m_across = surface.across;
+    m_down = surface.down;
+    m_corner_spacing = surface.spacing;
+    m_level = surface.level; // (their room kept: nothing new each time)
+    m_flow_x = surface.flow_x;
+    m_flow_z = surface.flow_z;
+    m_wet.swap(m_next_wet);
+    m_compared_at = m_clock;
+}
+
+// One frame's work as it sleeps: 16 ms for the widest window (512 cells:
+// 256 squares a side) by a lake of 400 points in a debug build with
+// sanitizers (the test's measure; a release build is several times
+// faster, a window of 128 cells a sixteenth of that): the scene's water
+// is looked up under the wet squares only (WaterOver), and each lake's
+// shore is traced on its own squares.
+std::vector<world::Water> WaterWake::leave(const world::Scene& scene) {
+    std::vector<world::Water> lakes;
+    if (!settled() || m_level.empty() || m_across < 2 || m_down < 2 ||
+        m_wet.size() != m_level.size()) {
+        return lakes;
+    }
+    // A square of the surface each: wet when the water reaches all four of
+    // its corners (a wet cell wets the four round it; with one dry the
+    // square is the shore's, traced below on its ground), its level its
+    // highest corner's (still water is flat), its ground the cell's at its
+    // middle; deep enough, and not the scene's already.
+    const u32 qx = m_across - 1, qz = m_down - 1;
+    const u32 n = m_grid->width();
+    const double q = static_cast<double>(m_corner_spacing);
+    const u32 per =
+        std::max(1u, static_cast<u32>(std::lround(q / static_cast<double>(m_grid->spacing()))));
+    const u32 sponge = (std::min(m_settings.sponge, n / 4) + per - 1) / per;
+    constexpr u32 k_none = ~0u;       // to be left, in no patch yet
+    constexpr u32 k_not = k_none - 1; // not to be left
+    constexpr float k_nowhere = std::numeric_limits<float>::quiet_NaN();
+    const WaterOver over(scene.water, m_origin.x, m_origin.z, q, qx, qz);
+    std::vector<u32> patch(static_cast<usize>(qx) * qz, k_not);
+    std::vector<float> level(patch.size(), 0.0f), ground(patch.size(), 0.0f);
+    // The scene's water's level over a wet square that is its own already.
+    std::vector<float> beside(patch.size(), k_nowhere);
+    for (u32 j = 0; j < qz; ++j) {
+        for (u32 i = 0; i < qx; ++i) {
+            const usize at = static_cast<usize>(j) * qx + i;
+            const usize c = static_cast<usize>(j) * m_across + i;
+            bool wet = true;
+            float top = m_level[c];
+            for (const usize corner : {c, c + 1, c + m_across, c + m_across + 1}) {
+                wet = wet && m_wet[corner] != 0;
+                top = std::max(top, m_level[corner]);
+            }
+            const u32 ci = std::min(i * per + per / 2, n - 1),
+                      cj = std::min(j * per + per / 2, n - 1);
+            level[at] = top;
+            ground[at] = m_bed[m_grid->cell(ci, cj)];
+            const u32 in = std::min(std::min(i, j), std::min(qx - 1 - i, qz - 1 - j));
+            if (!wet || in < sponge || !(top - ground[at] > k_left_depth) ||
+                no_ground(ground[at])) {
+                continue; // (dry; the sponge is the scene's water held; no ground)
+            }
+            const std::optional<world::WaterHere> here = over.at(i, j);
+            if (here && static_cast<double>(here->level) >=
+                            m_origin.y + static_cast<double>(top) - k_left_under) {
+                beside[at] = here->level;
+                continue; // (the scene's water stands there as high)
+            }
+            patch[at] = k_none;
+        }
+    }
+    // Joined patches (by their sides, level with each other), the biggest kept.
+    struct Patch {
+        u32 id = 0;
+        usize squares = 0;
+        double level = 0.0;
+        usize deepest = 0;
+        u32 i0 = 0, j0 = 0, i1 = 0, j1 = 0; // the squares it lies in
+        double joined = std::numeric_limits<double>::quiet_NaN(); // the scene's water it touches
+    };
+    std::vector<Patch> patches;
+    std::vector<usize> open;
+    for (usize start = 0; start < patch.size(); ++start) {
+        if (patch[start] != k_none) {
+            continue;
+        }
+        Patch p;
+        p.id = static_cast<u32>(patches.size());
+        p.deepest = start;
+        p.i0 = p.i1 = static_cast<u32>(start % qx);
+        p.j0 = p.j1 = static_cast<u32>(start / qx);
+        patch[start] = p.id;
+        open.assign(1, start);
+        while (!open.empty()) {
+            const usize at = open.back();
+            open.pop_back();
+            ++p.squares;
+            p.level += static_cast<double>(level[at]);
+            if (level[at] - ground[at] > level[p.deepest] - ground[p.deepest]) {
+                p.deepest = at;
+            }
+            const u32 i = static_cast<u32>(at % qx), j = static_cast<u32>(at / qx);
+            p.i0 = std::min(p.i0, i);
+            p.i1 = std::max(p.i1, i);
+            p.j0 = std::min(p.j0, j);
+            p.j1 = std::max(p.j1, j);
+            const auto offer = [&](u32 a, u32 b) {
+                const usize to = static_cast<usize>(b) * qx + a;
+                if (patch[to] == k_none &&
+                    static_cast<double>(std::abs(level[to] - level[at])) <= k_left_under) {
+                    patch[to] = p.id;
+                    open.push_back(to);
+                } else if (std::isfinite(beside[to]) &&
+                           std::abs(static_cast<double>(beside[to]) - m_origin.y -
+                                    static_cast<double>(level[at])) <= k_left_under) {
+                    p.joined = static_cast<double>(beside[to]);
+                }
+            };
+            if (i > 0)
+                offer(i - 1, j);
+            if (i + 1 < qx)
+                offer(i + 1, j);
+            if (j > 0)
+                offer(i, j - 1);
+            if (j + 1 < qz)
+                offer(i, j + 1);
+        }
+        p.level = std::isfinite(p.joined) ? p.joined
+                                          : m_origin.y + p.level / static_cast<double>(p.squares);
+        patches.push_back(p);
+    }
+    std::erase_if(patches, [&](const Patch& p) {
+        return static_cast<double>(p.squares) * q * q < k_left_least;
+    });
+    std::ranges::sort(patches, [](const Patch& a, const Patch& b) {
+        return a.squares != b.squares ? a.squares > b.squares : a.id < b.id;
+    });
+    if (patches.size() > k_left_most) {
+        patches.resize(k_left_most);
+    }
+    // Named after the water that woke it (a pool left by a pool's water is
+    // that water's pool too, not "pool 1 pool 1").
+    const world::Water* from = m_body < m_water.size() ? &m_water[m_body] : nullptr;
+    std::string base = from != nullptr ? from->name : std::string("water");
+    if (const usize pool = base.rfind(" pool ");
+        pool != std::string::npos && pool + 6 < base.size() &&
+        base.find_first_not_of("0123456789", pool + 6) == std::string::npos) {
+        base.resize(pool);
+    }
+    base += " pool ";
+    world::HydroGrid grid;
+    grid.spacing = q;
+    usize named = 0;
+    for (const Patch& p : patches) {
+        if (scene.water.size() + lakes.size() >= world::k_max_waters) {
+            break;
+        }
+        // Its shore on its own squares and the ring round them (not the
+        // scene's water beside it, which it is joined to at its level, nor
+        // another patch's squares: that one stands at its own).
+        const u32 a0 = p.i0 > 0 ? p.i0 - 1 : 0, a1 = std::min(p.i1 + 1, qx - 1);
+        const u32 b0 = p.j0 > 0 ? p.j0 - 1 : 0, b1 = std::min(p.j1 + 1, qz - 1);
+        grid.width = a1 - a0 + 1;
+        grid.height = b1 - b0 + 1;
+        grid.origin_x = m_origin.x + (a0 + 0.5) * q;
+        grid.origin_z = m_origin.z + (b0 + 0.5) * q;
+        grid.heights.assign(grid.size(), k_nowhere);
+        for (u32 j = b0; j <= b1; ++j) {
+            for (u32 i = a0; i <= a1; ++i) {
+                const usize at = static_cast<usize>(j) * qx + i;
+                if ((patch[at] != p.id && patch[at] < k_not) || no_ground(ground[at])) {
+                    continue;
+                }
+                bool near = false;
+                for (u32 b = j > b0 ? j - 1 : b0; b <= std::min(j + 1, b1) && !near; ++b) {
+                    for (u32 a = i > a0 ? i - 1 : a0; a <= std::min(i + 1, a1) && !near; ++a) {
+                        near = patch[static_cast<usize>(b) * qx + a] == p.id;
+                    }
+                }
+                if (near) {
+                    grid.heights[grid.index(i - a0, j - b0)] =
+                        static_cast<float>(m_origin.y + static_cast<double>(ground[at]));
+                }
+            }
+        }
+        world::Pool pool;
+        pool.seed = grid.index(static_cast<u32>(p.deepest % qx) - a0,
+                               static_cast<u32>(p.deepest / qx) - b0);
+        pool.level = static_cast<float>(p.level);
+        world::Water lake;
+        if (from != nullptr) { // (looking as the water it came from)
+            lake.color = from->color;
+            lake.absorption = from->absorption;
+            lake.turbidity = from->turbidity;
+            lake.waves = from->waves;
+        }
+        lake.kind = world::WaterKind::lake;
+        lake.level = pool.level;
+        lake.outline = world::basin_outline(grid, pool, k_shore_within * q);
+        if (lake.outline.size() < 3) {
+            continue;
+        }
+        const auto taken = [&](const std::string& name) {
+            const auto is = [&](const world::Water& w) { return w.name == name; };
+            return std::ranges::any_of(scene.water, is) || std::ranges::any_of(lakes, is);
+        };
+        do {
+            lake.name = base + std::to_string(++named);
+        } while (taken(lake.name));
+        lakes.push_back(std::move(lake));
+    }
+    m_left += lakes.size();
+    clear();
+    return lakes;
 }
 
 std::optional<WaterMeshes::Cut> WaterWake::cut() const {
@@ -156,6 +544,8 @@ void WaterWake::update(const world::Scene& scene, std::span<const PhysicsState::
             if (mark.x + reach > c->x0 && mark.x - reach < c->x1 && mark.z + reach > c->z0 &&
                 mark.z - reach < c->z1) {
                 dent_inside(scene, mark);
+                m_still = 0.0; // (stirred again)
+                m_level.clear();
             } else if (body_at(scene, mark.x, mark.z)) {
                 ++m_outside;
             }
@@ -179,6 +569,7 @@ void WaterWake::update(const world::Scene& scene, std::span<const PhysicsState::
     stand(feet);
     m_input.on = true;
     m_input.seconds = std::isfinite(seconds) ? std::max(seconds, 0.0) : 0.0;
+    m_clock += m_input.seconds;
     m_input.max_speed = m_settings.max_speed;
     m_input.max_steps = m_settings.max_steps;
 }
@@ -196,75 +587,13 @@ void WaterWake::wake(const world::Scene& scene, const PhysicsState::DentMark& ma
     m_origin = {mark.x - 0.5 * side, static_cast<double>(here.level), mark.z - 0.5 * side};
     std::vector<float> flow_x(grid->cells(), 0.0f), flow_z(grid->cells(), 0.0f);
     const u32 sponge = std::min(m_settings.sponge, n / 4);
-    // Only the bodies that reach the window are looked at (the sea's is the
-    // renderer's own); none hidden.
-    std::vector<world::Water> near;
-    struct Bounds {
-        double x0, z0, x1, z1;
-    };
-    std::vector<Bounds> near_bounds;
-    for (const world::Water& w : scene.water) {
-        double x0 = 0.0, z0 = 0.0, x1 = 0.0, z1 = 0.0;
-        if (w.visible && w.kind != world::WaterKind::sea &&
-            world::water_bounds(w, x0, z0, x1, z1) && x1 >= m_origin.x && x0 <= m_origin.x + side &&
-            z1 >= m_origin.z && z0 <= m_origin.z + side) {
-            near.push_back(w);
-            near_bounds.push_back({x0, z0, x1, z1});
-        }
-    }
     // The water at a cell's middle: looked up on corners of blocks of
     // k_block cells first; a block whose corners all lie in the same still
     // water (a lake's middle) takes it without looking again, the rest (a
-    // shore, a river) cell by cell. A wake is one frame's work: this keeps it
-    // a few milliseconds.
+    // shore, a river) cell by cell.
     constexpr u32 k_block = 4;
-    // A lake's shore crossed along each row of cell middles, once: a cell is in
-    // it when an odd number of crossings lie past it (as water_at tells it,
-    // without walking the outline for every cell).
-    std::vector<std::vector<double>> crossings(near.size() * n);
-    for (usize k = 0; k < near.size(); ++k) {
-        const std::vector<world::WaterPoint>& shore = near[k].outline;
-        if (near[k].kind != world::WaterKind::lake || shore.size() < 3) {
-            continue;
-        }
-        for (u32 j = 0; j < n; ++j) {
-            const double z = m_origin.z + (j + 0.5) * spacing;
-            std::vector<double>& row = crossings[k * n + j];
-            for (usize e = 0, f = shore.size() - 1; e < shore.size(); f = e++) {
-                const world::WaterPoint& a = shore[e];
-                const world::WaterPoint& b = shore[f];
-                if ((a.z > z) != (b.z > z)) {
-                    row.push_back(a.x + (z - a.z) / (b.z - a.z) * (b.x - a.x));
-                }
-            }
-            std::sort(row.begin(), row.end());
-        }
-    }
-    const auto look_up = [&](u32 i, u32 j) -> std::optional<world::WaterHere> {
-        const double x = m_origin.x + (i + 0.5) * spacing;
-        const double z = m_origin.z + (j + 0.5) * spacing;
-        std::optional<world::WaterHere> best;
-        for (usize k = 0; k < near.size(); ++k) {
-            const Bounds& b = near_bounds[k];
-            if (x < b.x0 || x > b.x1 || z < b.z0 || z > b.z1) {
-                continue; // (dry, without walking its outline)
-            }
-            std::optional<world::WaterHere> found;
-            if (near[k].kind == world::WaterKind::lake) {
-                const std::vector<double>& row = crossings[k * n + j];
-                const auto past = row.end() - std::upper_bound(row.begin(), row.end(), x);
-                if (past % 2 == 1) {
-                    found = world::WaterHere{&near[k], near[k].level};
-                }
-            } else {
-                found = world::water_at(std::span<const world::Water>(&near[k], 1), x, z);
-            }
-            if (found && (!best || found->level > best->level)) { // (the highest, as water_at)
-                best = found;
-            }
-        }
-        return best;
-    };
+    const WaterOver over(scene.water, m_origin.x, m_origin.z, spacing, n, n);
+    const auto look_up = [&](u32 i, u32 j) { return over.at(i, j); };
     const u32 corners = n / k_block + 1;
     std::vector<std::optional<world::WaterHere>> corner(static_cast<usize>(corners) * corners);
     for (u32 b = 0; b < corners; ++b) {
@@ -357,6 +686,7 @@ void WaterWake::dent_inside(const world::Scene& scene, const PhysicsState::DentM
 
 void WaterWake::stand(std::span<const FootfallState::FootNow> feet) {
     std::fill(m_next_lift.begin(), m_next_lift.end(), 0.0f);
+    m_feet_in = false;
     const double s = m_grid->spacing();
     const u32 n = m_grid->width();
     // The water's level as woken is 0 here: a leg stands out of it by half a metre.
@@ -390,6 +720,7 @@ void WaterWake::stand(std::span<const FootfallState::FootNow> feet) {
                 }
                 const usize c = m_grid->cell(static_cast<u32>(i), static_cast<u32>(j));
                 m_next_lift[c] = std::max(m_next_lift[c], std::max(k_over - m_bed[c], 0.0f));
+                m_feet_in = m_feet_in || m_next_lift[c] > 0.0f;
             }
         }
     }
