@@ -5215,6 +5215,62 @@ a hollow reaching past the window's side fills no higher than where it
 meets it; a hole in a river's own bed is the river's water, not a lake
 left; not seen on a GPU yet.
 
+**Loose ground slumps (piece 5a).** A crater's wall is steeper than soil
+holds, and under water it holds less. `core/ground_slump.h`
+(`slump_ground`) is one pass of that: each pair of cells side by side
+where the higher stands steeper over the lower than it may (0.8 dry,
+about 39 degrees; 0.45 where either is under 2 cm of water or more, about
+24) moves a share of what is too much from the higher to the lower, so the
+ground's volume is kept and only its shape changes. Only loose ground
+moves: a pair slides where one of the two is loose (lowered by a dent,
+wet or dry, or slid already) and the other is free to be, and both are
+loose from then on. A pair that stood steeper before the dent than the
+slope it may (the ground as it lay at rest, kept from the window's
+waking) holds that steep: a bank authored steeper than wet ground holds
+is stable as authored, and only what the dent made steeper slides.
+`WaterWake` leaves free the ground within twice a dent's reach of its
+middle and fixes the rest, so a crater's wall eats back into its bank
+that far at most (the test: a footprint 1 m deep on a lake's bank
+authored at 0.6 slides 21 m^3 round itself, the bank beyond 11 m is as
+authored, and the window sleeps a second later than without). `WaterWake` runs
+a pass on its window's bed every eighth of a second of the game's clock
+(once a second while nothing moved), over the box of its loose cells only,
+with the water over each cell as the surface last read back has it. The
+bed that moved is the renderer's from the next frame (one upload, as a
+dent's), and the water follows its bed by itself: ground sliding into a
+pool lifts the water over it, which runs off level, none made or lost
+(the test, with the CPU's solver in the GPU's place: a crater 12 m across
+and 4 m deep in a lake's bed, walls 0.95 as struck, slides 71 m^3 in 176
+passes to 0.45, and the window sleeps no later than without). The window
+stays awake while some cell still slides 2 mm a pass; the last creep under
+that may be cut short by its sleep. The terrain takes what slid
+(`WaterWake::take_worn`, `PhysicsState::wear_ground`) once a second while
+ground slides (each cell's move of a millimetre and more; less waits for
+more) and what is left when the window sleeps: each terrain sample by the
+loose cells moves by what the four cells round it moved (where the
+terrain's samples lie further apart than the cells, by the mean of the
+cells in its own square, so no ground is made or lost), through the same
+`GroundDamage` a dent goes through, so
+the ground drawn, stood on and walked follows, stopping puts it back as
+authored and a save in between does not hold it. Another scene, or the
+simulation stopped and started between two frames (`PhysicsState::runs`),
+and what slid is gone with the window. What the hole takes of a river
+(piece 4b) is read against its ground as struck, so ground sliding into a
+dry hole is not taken for water. A pass over a loose
+crater 160 cells across is 8 ms in a debug build with sanitizers (a
+footprint's few hundred cells: far under a tenth of that). Not yet: the
+terrain's tiles (their meshes, collision, relief, scatter and paths) are
+made again each second while ground slides in them, what rests on them
+woken each time
+(the live height offset on the GPU that would spare that is piece 5c);
+between those the ground drawn is up to a second behind the water's bed;
+fast water does not carry ground yet (piece 5b: a river does not cut its
+bed, a breach does not widen); one slope for all ground (no rock, no
+sand); a window woken in the very frame another went to sleep reads its
+ground before that one's last slide is in it; ground slides only inside a window of moving water (a dry crater
+far from water keeps its walls); game saves keeping slid ground (piece 7).
+Not seen on a GPU yet.
+
 ## Navigation
 
 `giant/nav/nav.h` says where people can walk and finds the way. The

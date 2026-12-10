@@ -345,6 +345,7 @@ GIANT_TEST("water wake: still for long enough it sleeps, leaving a lake where it
     WaterWake::Settings s;
     s.cells = 64;
     s.spacing = 1.0f;
+    s.slump = false; // (the water's own stillness: its ground slides in the slump tests)
     wake.set_settings(s);
     // A crater just east of the lake's shore (its rim reaching the lake).
     std::vector<PhysicsState::DentMark> dents{press(scene, 134.0, 128.0, 8.0, 3.0f)};
@@ -463,6 +464,7 @@ GIANT_TEST("water wake: with no surface read for a while it does not sleep on th
     WaterWake::Settings s;
     s.cells = 64;
     s.spacing = 1.0f;
+    s.slump = false; // (the water's own stillness: its ground slides in the slump tests)
     wake.set_settings(s);
     std::vector<PhysicsState::DentMark> dents{press(scene, 134.0, 128.0, 8.0, 3.0f)};
     wake.update(scene, dents, {}, 0.1, true);
@@ -496,6 +498,7 @@ GIANT_TEST("water wake: a shore's corners going wet and dry do not keep it awake
     WaterWake::Settings s;
     s.cells = 64;
     s.spacing = 1.0f;
+    s.slump = false; // (the water's own stillness: its ground slides in the slump tests)
     wake.set_settings(s);
     std::vector<PhysicsState::DentMark> dents{press(scene, 134.0, 128.0, 8.0, 3.0f)};
     wake.update(scene, dents, {}, 0.1, true);
@@ -637,6 +640,7 @@ GIANT_TEST("water wake: on the widest window (a corner every two cells) a steep 
     WaterWake::Settings s;
     s.cells = 512;
     s.spacing = 0.5f;
+    s.slump = false; // (the water's own stillness: its ground slides in the slump tests)
     wake.set_settings(s);
     // A crater on the lake's east shore, filled from it.
     std::vector<PhysicsState::DentMark> dents{press(scene, 184.0, 128.0, 8.0, 3.0f)};
