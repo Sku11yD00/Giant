@@ -118,7 +118,8 @@ render::Sky weather_sky(const world::Lighting& lighting, const std::optional<wor
     }
     const world::Weather& w = *weather;
     sky.on = true;
-    const float sun = lighting.sun_intensity * world::sun_share(lighting.sun_elevation_degrees);
+    // (Above the air the sun shines on after it has set for the ground: the dusk's sky.)
+    const float sun = lighting.sun_intensity * world::twilight_share(lighting.sun_elevation_degrees);
     sky.sun_top = lighting.sun_color * sun;
     sky.haze = w.haze;
     sky.cloud_cover = w.cloud_cover;
