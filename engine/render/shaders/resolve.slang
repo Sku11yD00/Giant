@@ -1463,7 +1463,7 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
     if (extras.gi_on != 0) {
         // (One leaf's bounce light does for the others in its pixel: it changes over metres,
         // and the leaves of a crown are lit as one rounded mass.)
-        if (!own && leaf && lendable) {
+        if (!own && ((leaf && lendable) || (g_shadow_diag & 16u) != 0u)) {
             bounce = lent;
         } else {
             bounce = voxel_bounce(w, write_buffer(extras.gi_light), world, surface_n);
@@ -1643,6 +1643,7 @@ Shaded shade_pixel(float4 position, bool spread) {
     const uint2 vis = read_texture_uint2(push.vis).Load(int3(int2(pixel), 0));
     const Frame f = load_frame(push.frame, push.frame_offset);
     const Extras extras = load_extras(push.extras, push.extras_offset);
+    g_shadow_diag = (extras.reflect_on >> 8u) & 31u;
     Hit s = no_hit();
     if (vis.x != 0u) {
         s = surface_at(f, position, vis);
