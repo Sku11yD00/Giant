@@ -446,6 +446,13 @@ struct Lighting {
 struct Sky {
     bool on = false;
     Vec3 sun_top{3.0f, 3.0f, 3.0f}; // the sun above the air, colour times intensity (Lighting::sun_light is at the ground)
+    // The land out to the horizon past the scene's own ground, seen where a
+    // view ray meets the round earth (from high up over a small world):
+    // its colour (linear albedo, 0 to 1; the scene's terrain colour makes
+    // no step at the ground's edge). Lit as the scene's ground is, by
+    // Lighting::sun_light under the clouds' shade and by the sky's light;
+    // white under snow; seen through the air between.
+    Vec3 ground_color{0.2f, 0.2f, 0.2f};
     float haze = 1.0f;              // 0 to 10: dust and moisture (paler sky)
     // Clouds: a layer from cloud_base to cloud_top, metres above y = 0, over
     // a round earth.

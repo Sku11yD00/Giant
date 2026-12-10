@@ -3417,6 +3417,25 @@ GIANT_TEST("render: d3d12 physical sky: a brighter sky, far ground fading blue t
         GIANT_CHECK(std::abs(sum(near_unlit) - sum(near_on)) <= 6);
         GIANT_CHECK(sum(near_on) > 60);
     }
+    // With no ground of the scene's at all: under the horizon is the land the sky itself stands over,
+    // sunlit (not the near black of the little air between: what showed past a world's edge from high up).
+    frame.instances = {};
+    const auto bare = draw();
+    // Of the colour given, and dark once the sun is well down.
+    frame.sky.ground_color = {0.1f, 0.5f, 0.1f};
+    const auto green = draw();
+    frame.lighting.sun_direction = normalize_or_zero(Vec3{0.2f, -0.3f, -0.6f});
+    const auto night = draw();
+    GIANT_CHECK(bare.size() == size && green.size() == size && night.size() == size);
+    if (bare.size() == size && green.size() == size && night.size() == size) {
+        const usize under = (static_cast<usize>(k_h - 2) * k_w + k_w / 2) * 4;
+        std::printf("physical sky, no ground: under the horizon %d %d %d, green land %d %d %d, sun down %d %d %d\n",
+                    bare[under], bare[under + 1], bare[under + 2], green[under], green[under + 1], green[under + 2],
+                    night[under], night[under + 1], night[under + 2]);
+        GIANT_CHECK(bare[under] + bare[under + 1] + bare[under + 2] > 60);
+        GIANT_CHECK(green[under + 1] > green[under] + 20 && green[under + 1] > green[under + 2] + 10);
+        GIANT_CHECK(night[under] + night[under + 1] + night[under + 2] < (bare[under] + bare[under + 1] + bare[under + 2]) / 3);
+    }
     GIANT_CHECK(!device->device_lost());
     GIANT_CHECK(device->validation_errors() == 0);
     device->destroy(target);

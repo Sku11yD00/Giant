@@ -7123,6 +7123,8 @@ bool Renderer::draw_sky(rhi::CommandList& cmd, const FrameData& data, const Fram
     put3(p.sky_light, light.sky_light);
     put3(p.ground_light, light.ground_light);
     put3(p.sun_top, sky.sun_top);
+    const auto byte_of = [&](float v) { return static_cast<u32>(std::clamp(finite(v, 0.2f), 0.0f, 1.0f) * 255.0f + 0.5f); };
+    p.ground_albedo = byte_of(sky.ground_color.x) | (byte_of(sky.ground_color.y) << 8) | (byte_of(sky.ground_color.z) << 16);
     p.cloud_cover = std::clamp(finite(sky.cloud_cover, 0.0f), 0.0f, 1.0f);
     p.cloud_density = std::clamp(finite(sky.cloud_density, 0.0f), 0.0f, 1.0f);
     p.cloud_base = finite(sky.cloud_base, 1500.0f);
@@ -7304,7 +7306,10 @@ bool Renderer::draw_sky(rhi::CommandList& cmd, const FrameData& data, const Fram
     cmd.barrier(m_sky_view, rhi::ResourceState::shader_write);
     cmd.set_pipeline(m_sky_view_pass);
     push.target = m_device.write_descriptor(m_sky_view);
+    // (The land under the horizon takes the sky's light from the ambient table once a frame has filled it.)
+    push.target_b = physical && m_sky_ambient_made ? 1u : 0u;
     cmd.push(push);
+    push.target_b = 0u;
     cmd.dispatch(groups(k_sky_view_width), groups(k_sky_view_height));
     cmd.barrier(m_sky_view, rhi::ResourceState::shader_read);
     if (physical) {

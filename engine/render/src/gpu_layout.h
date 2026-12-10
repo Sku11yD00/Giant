@@ -748,7 +748,7 @@ struct SkyParams {
     float celestial_z[3];
     float moon_lit;
     float moon_sun[3];
-    float pad1;
+    u32 ground_albedo; // the land past the scene's own ground (Sky::ground_color): 8 bits each, red lowest
     u32 fog_light;       // read descriptor: the light in the air (fog_light.slang; fog_light_far 0: none)
     float fog_light_far; // metres its last slice ends
     u32 cover_bodies;    // big bodies' capsules over the cover map (GpuCoverBody, at SkyPush::bodies; the cover pass only)
