@@ -968,9 +968,11 @@ struct RenderSettings {
     bool bloom = true;
     float bloom_strength = 0.04f;
     ToneMapper tone_mapper = ToneMapper::pbr_neutral;
-    // Night vision (lit views): light too dim for colour (moonlight,
-    // starlight) loses it as eyes do in the dark, going a cool grey, while
-    // lamplit and daylit things keep theirs; 0 to 1, how much (0: off).
+    // Night vision (lit views): by night (the light from above as dim as
+    // the moon's), what the moon and the night sky light loses its colour
+    // as eyes see in the dark, going a cool grey; lamplit and glowing
+    // things keep theirs, and daylight (shade, interiors) is never
+    // touched; 0 to 1, how much (0: off).
     float night_vision = 1.0f;
     // The clouds (with FrameInput::sky on): marched at half resolution,
     // cloud_steps steps a ray (8 to 256), and their shadows on the ground.

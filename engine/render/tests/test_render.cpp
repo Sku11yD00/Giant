@@ -5503,13 +5503,12 @@ GIANT_TEST("render: d3d12 bloom spreads a bright light round it; AgX keeps grey 
     GIANT_CHECK(w.device->validation_errors() == 0);
 }
 
-GIANT_TEST("render: d3d12 night vision greys dim light only, and is off at 0") {
+GIANT_TEST("render: d3d12 night vision greys the moon's and the night sky's light, not a day's shade or a lamp's") {
     WarpScene w;
     if (!w.make()) {
         return; // not on Windows
     }
-    // A green field under the sky's light alone, seen from above: once moonlit-dim (exposed up a long way),
-    // once daylit.
+    // A green field seen from above, exposed up a long way.
     std::vector<Instance> instances(1);
     instances[0].mesh = w.renderer->builtin(BuiltinMesh::plane);
     instances[0].scale = {200.0f, 1.0f, 200.0f};
@@ -5523,8 +5522,6 @@ GIANT_TEST("render: d3d12 night vision greys dim light only, and is off at 0") {
     frame.view.orientation = quat_from_axis_angle({1.0f, 0.0f, 0.0f}, -k_pi * 0.5f);
     frame.instances = instances;
     frame.materials = materials;
-    frame.lighting.sun_direction = {0.0f, 1.0f, 0.0f};
-    frame.lighting.sun_light = {0.0f, 0.0f, 0.0f};
     frame.lighting.ground_light = {0.0f, 0.0f, 0.0f};
     frame.settings.gi = false;
     frame.settings.voxel_world = false;
@@ -5534,23 +5531,51 @@ GIANT_TEST("render: d3d12 night vision greys dim light only, and is off at 0") {
     frame.settings.auto_exposure = false;
     frame.settings.bloom = false;
     const u32 cx = WarpScene::k_w / 2, cy = WarpScene::k_h / 2;
-    const auto shot = [&](float sky, float exposure, float night) {
-        frame.lighting.sky_light = {sky, sky, sky};
-        frame.lighting.exposure = exposure;
+    const auto shot = [&](float night, std::span<const LocalLight> lamps = {}) {
         frame.settings.night_vision = night;
+        frame.lights = lamps;
         return WarpScene::px(w.draw(frame, 2), cx, cy);
     };
-    const auto dim = shot(0.004f, 120.0f, 1.0f);
-    const auto dim_off = shot(0.004f, 120.0f, 0.0f);
-    const auto day = shot(0.8f, 0.6f, 1.0f);
-    const auto day_off = shot(0.8f, 0.6f, 0.0f);
-    std::printf("night vision: dim %d %d %d (off %d %d %d), day %d %d %d (off %d %d %d)\n", dim[0], dim[1], dim[2],
-                dim_off[0], dim_off[1], dim_off[2], day[0], day[1], day[2], day_off[0], day_off[1], day_off[2]);
-    GIANT_CHECK(dim_off[1] > 40 && dim_off[1] > dim_off[0] + 30); // off: green however dim
-    GIANT_CHECK(dim[1] > 20 && dim[1] < dim[0] + 25 && dim[2] >= dim[0]); // on: a cool grey
-    GIANT_CHECK(std::abs(dim[1] - dim_off[1]) < dim_off[1] / 2 + 10);   // about as bright
-    GIANT_CHECK(day[0] == day_off[0] && day[1] == day_off[1] && day[2] == day_off[2]); // bright light untouched
-    GIANT_CHECK(day[1] > day[0] + 30);
+    // Night: the moon overhead (full moonlight) and the night sky's light.
+    frame.lighting.sun_direction = {0.0f, 1.0f, 0.0f};
+    frame.lighting.sun_light = {0.058f, 0.063f, 0.075f};
+    frame.lighting.sky_light = {0.003f, 0.006f, 0.012f};
+    frame.lighting.exposure = 12.0f;
+    const auto moon = shot(1.0f);
+    const auto moon_off = shot(0.0f);
+    // Day, in shade: the sun from under the horizon of the field's face, the sky about as dim on it.
+    frame.lighting.sun_direction = {0.0f, -1.0f, 0.0f};
+    frame.lighting.sun_light = {3.0f, 3.0f, 3.0f};
+    frame.lighting.sky_light = {0.15f, 0.25f, 0.45f};
+    frame.lighting.exposure = 1.5f;
+    const auto shade = shot(1.0f);
+    const auto shade_off = shot(0.0f);
+    // Night, a warm lamp over the field: its pool keeps its colour.
+    frame.lighting.sun_direction = {0.0f, -1.0f, 0.0f};
+    frame.lighting.sun_light = {0.0f, 0.0f, 0.0f};
+    frame.lighting.sky_light = {0.0f, 0.0f, 0.0f}; // (a moonless, starless night: the lamp's light alone)
+    frame.lighting.exposure = 12.0f;
+    std::vector<LocalLight> lamp(1);
+    lamp[0].position = {0.0, 3.0, 0.0};
+    lamp[0].color = {1.0f, 0.7f, 0.4f};
+    lamp[0].intensity = 0.4f;
+    lamp[0].range = 12.0f;
+    const auto lamplit = shot(1.0f, lamp);
+    const auto lamplit_off = shot(0.0f, lamp);
+    frame.lights = {};
+    std::printf("night vision: moon %d %d %d (off %d %d %d), day shade %d %d %d (off %d %d %d), lamp %d %d %d (off %d %d %d)\n",
+                moon[0], moon[1], moon[2], moon_off[0], moon_off[1], moon_off[2], shade[0], shade[1], shade[2],
+                shade_off[0], shade_off[1], shade_off[2], lamplit[0], lamplit[1], lamplit[2], lamplit_off[0],
+                lamplit_off[1], lamplit_off[2]);
+    GIANT_CHECK(moon_off[1] > moon_off[0] + 30);                          // off: green under the moon
+    GIANT_CHECK(moon[1] - moon[0] < (moon_off[1] - moon_off[0]) / 2);    // on: most of it gone
+    GIANT_CHECK(moon[2] >= moon[0]);                                      // to a cool grey
+    GIANT_CHECK(std::abs(moon[1] - moon_off[1]) < moon_off[1] / 2 + 10); // about as bright
+    for (usize c = 0; c < 3; ++c) {
+        GIANT_CHECK(shade[c] == shade_off[c]); // a day's shade untouched
+        GIANT_CHECK(std::abs(lamplit[c] - lamplit_off[c]) <= 8); // the lamp's light keeps its colour
+    }
+    GIANT_CHECK(lamplit[0] > lamplit[2] + 20); // (and it is warm)
     GIANT_CHECK(!w.device->device_lost());
     GIANT_CHECK(w.device->validation_errors() == 0);
 }

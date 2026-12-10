@@ -55,6 +55,24 @@ struct Frame {
     float4 grow;
 };
 static const float k_no_sea = -1.0e30;
+
+// Night vision: in light too dim for colour eyes see with the rods, and
+// things go a cool grey (the Purkinje shift). The frame says how much
+// (sky_light.w: the night_vision setting by how dim the light from above
+// is, renderer.cpp); a colour lit by the moon and the night sky is drawn
+// that far toward a moon-blue grey of its own luminance. Lamps and what
+// glows keep theirs (not passed through this).
+static const float3 k_rod_tint = float3(0.72, 0.88, 1.3);
+
+float3 night_seen(Frame f, float3 c) {
+    const float amount = f.sky_light.w;
+    if (amount <= 0.0) {
+        return c;
+    }
+    const float3 lum_weights = float3(0.2126, 0.7152, 0.0722);
+    const float3 grey = k_rod_tint * (dot(c, lum_weights) / dot(k_rod_tint, lum_weights));
+    return lerp(c, grey, saturate(amount));
+}
 static const uint k_frame_bytes = 528;
 
 float4 load4(ByteAddressBuffer b, uint at) { return asfloat(b.Load4(at)); }

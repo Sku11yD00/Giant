@@ -565,6 +565,10 @@ float3 shade(Extras e, Frame f, float3 world, float3 n, float3 base, float rough
     const float3 diffuse_weight = diffuse_color * saturate(1.0 - fss_ess - fms_ems);
     color += (diffuse_weight + fms_ems) * ambient_diffuse + spec_weight * ambient_specular;
     diffuse_part += diffuse_weight * ambient_diffuse;
+    // (By night the moon's and the sky's light seen as the rods see it; the
+    // lamps' light, added after, keeps its colour.)
+    color = night_seen(f, color);
+    diffuse_part = night_seen(f, diffuse_part);
     return color + emissive;
 }
 

@@ -11,8 +11,8 @@
 //   whole bloom), six times; alpha carries the share of it lit.
 // - cs_bloom_up: back up, each level plus the one below spread by a tent.
 // - ps_main: bloom_strength of each pixel's light given over to the bloom
-//   (the lit light round it, averaged over the levels), night vision (see
-//   night_vision), exposure, the tone mapper.
+//   (the lit light round it, averaged over the levels), exposure, the tone
+//   mapper.
 //
 // Nothing from earlier frames. Layout: PostPush in src/gpu_layout.h.
 #include "common.slang"
@@ -29,8 +29,7 @@ struct PostPush {
     uint flags;  // bit 0: the first level down; bit 1: AgX; bit 2: bloom; bit 3: the first level uncapped
     float strength; // bloom
     float levels;   // bloom: how many levels make its top
-    float night;    // night vision, 0 to 1 (ps_main)
-    uint pad;
+    uint pad[2];
 };
 ConstantBuffer<PostPush> push : register(b0);
 
@@ -169,29 +168,6 @@ void cs_bloom_up(uint3 id : SV_DispatchThreadID) {
     write_texture(push.target)[id.xy] = here + tent(push.source, uv);
 }
 
-// Night vision: eyes lose colour in dim light (the rods take over; the
-// Purkinje shift leaves what is seen a cool grey). By the light's own
-// brightness before exposure, so whatever exposure makes of a moonlit
-// field, it stays grey-blue, while a lamp's pool or a lit window keeps its
-// colour. Scene light: sunlit white about 1, moonlit about 0.02 (clock.h's
-// k_moon_light), starlit under 0.005. Full colour from k_cones_from up,
-// most of it lost (k_rods_most of `night`) from k_rods_under down, blended
-// between in stops.
-static const float k_cones_from = 0.08;
-static const float k_rods_under = 0.006;
-static const float3 k_rod_tint = float3(0.72, 0.88, 1.3); // moonlight's blue (scaled to the light's luminance)
-static const float k_rods_most = 0.85;                       // some of the colour always kept (a night sky stays blue)
-
-float3 night_vision(float3 light, float amount) {
-    const float lum = dot(light, k_luminance);
-    if (amount <= 0.0 || lum >= k_cones_from) {
-        return light;
-    }
-    const float rods = amount * k_rods_most * (1.0 - smoothstep(log2(k_rods_under), log2(k_cones_from), log2(max(lum, 1e-8))));
-    const float3 grey = k_rod_tint * (lum / dot(k_rod_tint, k_luminance));
-    return lerp(light, grey, rods);
-}
-
 [shader("vertex")]
 float4 vs_main(uint vertex_id : SV_VertexID) : SV_Position {
     const float2 p = float2(vertex_id == 1 ? 3.0 : -1.0, vertex_id == 2 ? 3.0 : -1.0);
@@ -216,7 +192,6 @@ float4 ps_main(float4 position : SV_Position) : SV_Target {
             light = lerp(light, max(bloom.rgb, float3(0.0, 0.0, 0.0)) / bloom.a, saturate(push.strength));
         }
     }
-    light = night_vision(light, push.night);
     light *= f.exposure;
     const float3 shown = (push.flags & 2u) != 0u ? tone_map_agx(light) : tone_map(light);
     return float4(shown, 1.0);
