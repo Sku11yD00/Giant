@@ -38,6 +38,8 @@ inline constexpr u32 k_water_mesh_quads = 256;   // the drawn surface's quads a 
 inline constexpr u32 k_water_max_source_entries =
     16384; // sources given to set_sources (the rest left out)
 
+struct WaterSimSurface; // giant/render/renderer.h
+
 class WaterSim {
   public:
     explicit WaterSim(rhi::Device& device);
@@ -96,6 +98,18 @@ class WaterSim {
     // heights measured from origin.y), `look` its WaterLook. Empty (no
     // buffer) before start().
     Mesh mesh(rhi::CommandList& cmd, const Vec3& origin, u32 look);
+    // Keeps the surface mesh() just made for the CPU to read some frames on
+    // (what floats: living ground, piece 3c): a copy into one of three
+    // buffers, `origin` as mesh() had it, `start` the caller's number for
+    // this window.
+    void keep_surface(rhi::CommandList& cmd, const Vec3& origin, u64 start);
+    // The newest kept surface the GPU is done with (none in the last frames,
+    // or no GPU: false): corners `across` by `down`, `spacing` apart from
+    // cell (0, 0)'s outer corner, rows along x; each one's surface measured
+    // from the window's origin.y (under the ground where it is dry) and
+    // the water's velocity there. Fills `out`'s vectors (no allocation once
+    // they are as big).
+    bool surface(WaterSimSurface& out) const;
     // Cells a quad of the drawn surface spans, for a window that size.
     static u32 mesh_stride(u32 width, u32 height);
 
@@ -123,6 +137,15 @@ class WaterSim {
     rhi::PipelineHandle m_mesh_pass, m_lift_pass, m_lift_end;
     rhi::BufferHandle m_state;
     rhi::BufferHandle m_mesh;
+    struct Kept {
+        rhi::BufferHandle buffer; // (readback: the mesh's vertices)
+        u64 frame = ~u64{0};
+        u64 start = 0;
+        u32 pitch = 0; // vertices a row
+        u32 across = 0, down = 0;
+        float spacing = 0.0f;
+        float origin_y = 0.0f;
+    } m_kept[3];
     u32 m_width = 0;
     u32 m_height = 0;
     float m_spacing = 1.0f;

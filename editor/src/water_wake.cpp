@@ -13,6 +13,10 @@ namespace {
 
 // The ground under a cell with none: standing far out of any water.
 constexpr float k_no_ground = 1000.0f;
+// A corner of the surface given to the physics that is dry whatever is by it.
+constexpr float k_dry = -1.0e6f;
+// Frames the physics keeps the last surface read with no new one.
+constexpr u32 k_frames_unread = 8;
 
 // The lake or river at (x, z) (the sea's is the renderer's own).
 std::optional<world::WaterHere> body_at(const world::Scene& scene, double x, double z) {
@@ -82,6 +86,47 @@ void WaterWake::clear() {
     m_input.grid = nullptr;
     m_input.lift = {};
     m_input.bed = {};
+}
+
+void WaterWake::float_on(sim::PhysicsWorld& physics, render::WaterSimSurface* surface) {
+    if (!awake() || (physics.has_moving_water() && m_floated != m_wakes)) {
+        if (physics.has_moving_water()) {
+            physics.set_moving_water(nullptr); // (asleep, or another window's)
+        }
+        if (!awake()) {
+            return;
+        }
+    }
+    if (surface == nullptr || surface->start != m_wakes) {
+        // None new: the last one stays a few frames, then the scene's water
+        // again (the window moves on unseen: better the lake than a
+        // surface that stands still).
+        if (physics.has_moving_water() && ++m_unread > k_frames_unread) {
+            physics.set_moving_water(nullptr);
+        }
+        return;
+    }
+    m_unread = 0;
+    // Corners over no ground at all (a tile not there) are dry, not water
+    // standing on the height its cells were given.
+    for (float& level : surface->level) {
+        if (level > 0.5f * k_no_ground) {
+            level = k_dry;
+        }
+    }
+    sim::PhysicsWorld::MovingWater window;
+    window.x = m_origin.x;
+    window.z = m_origin.z;
+    window.base = m_origin.y;
+    window.spacing = surface->spacing;
+    window.across = surface->across;
+    window.down = surface->down;
+    window.level = surface->level;
+    window.flow_x = surface->flow_x;
+    window.flow_z = surface->flow_z;
+    window.water = m_body;
+    physics.set_moving_water(&window);
+    m_floated = m_wakes;
 }
 
 std::optional<WaterMeshes::Cut> WaterWake::cut() const {
@@ -284,6 +329,7 @@ void WaterWake::wake(const world::Scene& scene, const PhysicsState::DentMark& ma
     m_input.grid = m_grid.get();
     m_input.origin = m_origin;
     m_input.look = look_of(scene, here.water);
+    m_body = static_cast<u32>(here.water - scene.water.data());
     m_input.lift = m_lift;
     m_input.bed = m_bed;
 }

@@ -3989,6 +3989,8 @@ void Renderer::step_water_sim(rhi::CommandList& cmd, const FrameInput& frame) {
     m_water_sim_stats.steps = steps;
 }
 
+bool Renderer::water_sim_surface(WaterSimSurface& out) const { return m_water_sim->surface(out); }
+
 void Renderer::particle_stats() {
     // (With the water sim's: both the CPU's, put back wherever the GPU's counts replace the frame's.)
     m_stats.water_sim_steps = m_water_sim_stats.steps;
@@ -5946,6 +5948,7 @@ rhi::TextureHandle Renderer::draw_water(rhi::CommandList& cmd, const FrameData& 
         const u32 sim_look = frame.water_sim.look < fallback_look ? frame.water_sim.look : fallback_look;
         const Vec3 origin{static_cast<float>(o.x), static_cast<float>(o.y), static_cast<float>(o.z)};
         sim_mesh = m_water_sim->mesh(cmd, origin, sim_look);
+        m_water_sim->keep_surface(cmd, origin, m_water_sim_start); // (for what floats: water_sim_surface)
         if (sim_mesh.buffer.valid() && extras_bytes <= sim_mesh.extras_room) {
             cmd.barrier(sim_mesh.buffer, rhi::ResourceState::copy_dest);
             cmd.copy_buffer(sim_mesh.buffer, sim_mesh.extras_offset, memory.buffer, memory.offset + looks_at,
