@@ -228,6 +228,15 @@ constexpr u32 k_fog_light_width = 160; // its k_fog_light_width, _height, _slice
 constexpr u32 k_fog_light_height = 90;
 constexpr u32 k_fog_light_slices = 64;
 constexpr u32 k_cloud_map_size = 512;
+// The cloud stir map (sky.slang cs_cloud_stir): texels a side and the metres
+// it covers round the camera; how long its cleared share and piled-up rim
+// take to heal to 1/e (seconds of the sky's clock); how long it is kept
+// once no body reaches the clouds (by then all but healed).
+constexpr u32 k_stir_size = 512;
+constexpr double k_stir_metres = 16384.0;
+constexpr double k_stir_heal_seconds = 40.0;
+constexpr double k_stir_rim_heal_seconds = 15.0;
+constexpr double k_stir_linger_seconds = 200.0;
 // The clouds' billows (sky_common.slang cloud_noise): a cube of noise this
 // many texels a side, its slices in a square atlas, each with a border texel.
 constexpr u32 k_cloud_noise_size = 64;
@@ -353,7 +362,7 @@ Renderer::~Renderer() {
           m_cull_traverse, m_cull_retest, m_hzb_first, m_hzb_down, m_smaa_edges, m_smaa_weights,
           m_smaa_blend, m_shrink, m_voxel_view, m_reflect, m_resolve_direct, m_shadow_mesh, m_shadow_vertex,
           m_shadow_clear_pages, m_shadow_clear_words, m_light_clear, m_light_voxels, m_sky_view_pass,
-          m_cloud_map_pass, m_cloud_shadow_pass, m_clouds_pass, m_cover_pass, m_sky_multi_pass, m_sky_aerial_pass,
+          m_cloud_map_pass, m_cloud_shadow_pass, m_cloud_stir_pass, m_clouds_pass, m_cover_pass, m_sky_multi_pass, m_sky_aerial_pass,
           m_air_light_pass, m_sky_ambient_pass, m_skin, m_histogram_clear, m_histogram, m_bloom_down, m_bloom_up, m_post,
           m_ao_gtao, m_ao_denoise, m_contact_pass, m_occlusion_pass, m_terrain_pass, m_water_copy, m_water, m_particle_prepare, m_particle_draw, m_particle_composite,
           m_resolve_spread, m_resolve_direct_spread, m_subsurface_pass, m_hair_pose, m_hair_shadow_front,
@@ -392,7 +401,7 @@ Renderer::~Renderer() {
                                       m_histogram_readback[2]}) {
         m_device.destroy(b);
     }
-    for (const rhi::TextureHandle t : {m_sky_view, m_cloud_map, m_cloud_noise, m_cloud_shadow, m_clouds_a, m_clouds_b, m_cover, m_cover_falling, m_sky_multi,
+    for (const rhi::TextureHandle t : {m_sky_view, m_cloud_map, m_cloud_noise, m_cloud_stir[0], m_cloud_stir[1], m_cloud_shadow, m_clouds_a, m_clouds_b, m_cover, m_cover_falling, m_sky_multi,
                                        m_sky_aerial, m_sky_aerial_through, m_sky_ambient, m_air_light}) {
         m_device.destroy(t);
     }
@@ -492,6 +501,7 @@ bool Renderer::init() {
     m_sky_view_pass = compute(shaders::sky_view_cs(), "sky: view table");
     m_cloud_map_pass = compute(shaders::cloud_map_cs(), "sky: cloud pattern");
     m_cloud_shadow_pass = compute(shaders::cloud_shadow_cs(), "sky: cloud shadows");
+    m_cloud_stir_pass = compute(shaders::cloud_stir_cs(), "sky: cloud stir");
     m_clouds_pass = compute(shaders::clouds_cs(), "sky: clouds");
     m_cover_pass = compute(shaders::weather_cover_cs(), "weather: cover from above");
     m_sky_multi_pass = compute(shaders::sky_multi_cs(), "sky: light scattered many times");
@@ -819,7 +829,7 @@ bool Renderer::init() {
           m_hzb_down, m_raster_vertex[0], m_raster_vertex[1], m_raster_vertex[2], m_raster_vertex[3],
           m_shadow_vertex_cut, m_resolve, m_smaa_edges, m_smaa_weights, m_smaa_blend, m_shrink, m_voxel_view,
           m_reflect, m_resolve_direct, m_shadow_vertex, m_shadow_clear_pages, m_shadow_clear_words, m_light_clear,
-          m_light_voxels, m_sky_view_pass, m_cloud_map_pass, m_cloud_shadow_pass, m_clouds_pass, m_cover_pass,
+          m_light_voxels, m_sky_view_pass, m_cloud_map_pass, m_cloud_shadow_pass, m_cloud_stir_pass, m_clouds_pass, m_cover_pass,
           m_sky_multi_pass, m_sky_aerial_pass, m_air_light_pass, m_sky_ambient_pass, m_skin, m_histogram_clear, m_histogram,
           m_bloom_down, m_bloom_up, m_post, m_ao_gtao, m_ao_denoise, m_contact_pass, m_occlusion_pass, m_terrain_pass, m_water_copy,
           m_water, m_particle_prepare, m_particle_draw, m_particle_composite, m_resolve_spread,
@@ -7098,9 +7108,14 @@ bool Renderer::ensure_sky_targets() {
     if (!m_cloud_map.valid() || !m_cloud_noise.valid()) {
         m_cloud_map_made = false;
     }
+    if (!m_cloud_stir[0].valid() || !m_cloud_stir[1].valid()) {
+        m_stir_kept = false; // (made new: nothing in them yet)
+    }
     make(m_sky_view, k_sky_view_width, k_sky_view_height, rhi::Format::rgba16_float, "sky view");
     make(m_cloud_map, k_cloud_map_size, k_cloud_map_size, rhi::Format::rgba8_unorm, "cloud pattern");
     make(m_cloud_noise, k_cloud_noise_atlas, k_cloud_noise_atlas, rhi::Format::rgba8_unorm, "cloud billows");
+    make(m_cloud_stir[0], k_stir_size, k_stir_size, rhi::Format::rgba16_float, "cloud stir");
+    make(m_cloud_stir[1], k_stir_size, k_stir_size, rhi::Format::rgba16_float, "cloud stir");
     make(m_cloud_shadow, k_cloud_shadow_size, k_cloud_shadow_size, rhi::Format::rgba16_float, "cloud shadows");
     make(m_cover, k_cover_size, k_cover_size, rhi::Format::r32_float, "weather: cover from above");
     make(m_cover_falling, k_cover_size, k_cover_size, rhi::Format::r32_float, "weather: cover from above, with big bodies");
@@ -7197,6 +7212,66 @@ bool Renderer::draw_sky(rhi::CommandList& cmd, const FrameData& data, const Fram
     p.shadow_origin[1] = static_cast<float>(min_z - cam.z);
     p.shadow_size = static_cast<float>(size);
     p.flags = (clouds ? 1u : 0u) | (shadows ? 2u : 0u);
+    // The cloud stir map: bodies reaching into the layer now, and how far the
+    // square has moved in the clouds' frame since it was last made (kept as
+    // `stir_next` until this frame's params are uploaded).
+    rhi::TransientMemory cloud_bodies{};
+    bool stir = false;
+    struct StirNext {
+        u32 which = 0;
+        double corner[2] = {0.0, 0.0};
+        double pending = 0.0;
+    } stir_next;
+    {
+        const double stir_texel = k_stir_metres / k_stir_size;
+        const double place_x = cam.x - sky.cloud_offset.x;
+        const double place_z = cam.z - sky.cloud_offset.z;
+        const double corner_x = std::floor((place_x - k_stir_metres * 0.5) / stir_texel);
+        const double corner_z = std::floor((place_z - k_stir_metres * 0.5) / stir_texel);
+        m_cloud_bodies.clear();
+        const bool maps = m_cloud_stir[0].valid() && m_cloud_stir[1].valid();
+        if (clouds && maps) {
+            pick_cloud_bodies(frame.occluders, cam, p.cloud_base - static_cast<float>(cam.y),
+                              p.cloud_top - static_cast<float>(cam.y), static_cast<float>(k_stir_metres * 0.5),
+                              m_cloud_bodies);
+        }
+        const double now = std::isfinite(sky.time) ? sky.time : 0.0;
+        if (!m_cloud_bodies.empty()) {
+            cloud_bodies = cmd.upload(bytes_of(m_cloud_bodies));
+            if (cloud_bodies.data == nullptr) m_cloud_bodies.clear();
+        }
+        if (!m_cloud_bodies.empty()) m_stir_until = now + k_stir_linger_seconds;
+        // (A clock turned back, a new scene, long past the last body: whatever was stirred is gone.)
+        if (now < m_stir_time || now > m_stir_until) m_stir_kept = false;
+        m_stir_time = now;
+        stir = clouds && maps && (m_stir_kept || !m_cloud_bodies.empty());
+        if (stir) {
+            // Healed by the sky's clock since the map was last made (clouds off
+            // meanwhile: it healed all the same), in steps (cloud_stir_heal).
+            stir_next.pending = m_stir_kept ? m_stir_heal_pending : 0.0;
+            const double heal = m_stir_kept ? cloud_stir_heal(stir_next.pending, now - m_stir_made) : 0.0;
+            const double moved_x = m_stir_kept ? corner_x - m_stir_corner[0] : 0.0;
+            const double moved_z = m_stir_kept ? corner_z - m_stir_corner[1] : 0.0;
+            // (Moved more than the map: nothing of last frame's is on it.)
+            const bool far = std::abs(moved_x) >= k_stir_size || std::abs(moved_z) >= k_stir_size;
+            const bool keep = m_stir_kept && !far;
+            const auto bits = [](double v) { return static_cast<u32>(static_cast<i32>(v)) & 0xFFFFu; };
+            p.stir_shift = keep ? bits(moved_x) | (bits(moved_z) << 16) : 0u;
+            p.stir_keep = keep ? static_cast<float>(std::exp(-heal / k_stir_heal_seconds)) : 0.0f;
+            p.stir_rim_keep = keep ? static_cast<float>(std::exp(-heal / k_stir_rim_heal_seconds)) : 0.0f;
+            p.stir_origin[0] = static_cast<float>(corner_x * stir_texel - place_x);
+            p.stir_origin[1] = static_cast<float>(corner_z * stir_texel - place_z);
+            p.stir_size = static_cast<float>(k_stir_metres);
+            p.cloud_bodies = static_cast<u32>(m_cloud_bodies.size());
+            // This frame writes one map from the other.
+            stir_next.which = m_stir_which ^ 1u;
+            stir_next.corner[0] = corner_x;
+            stir_next.corner[1] = corner_z;
+            p.cloud_stir = m_device.read_descriptor(m_cloud_stir[stir_next.which]);
+            p.cloud_stir_last = m_device.read_descriptor(m_cloud_stir[m_stir_which]); // (read only when kept)
+            p.flags |= 4u;
+        }
+    }
     const u32 hw = std::max((m_width + 1) / 2, 1u);
     const u32 hh = std::max((m_height + 1) / 2, 1u);
     p.half_size[0] = static_cast<float>(hw);
@@ -7301,6 +7376,15 @@ bool Renderer::draw_sky(rhi::CommandList& cmd, const FrameData& data, const Fram
         m_air_light_on = false;
         return false; // out of memory: the flat sky this frame
     }
+    if (stir) {
+        // (Uploaded: this frame makes the map.)
+        m_stir_which = stir_next.which;
+        m_stir_corner[0] = stir_next.corner[0];
+        m_stir_corner[1] = stir_next.corner[1];
+        m_stir_heal_pending = stir_next.pending;
+        m_stir_made = m_stir_time;
+        m_stir_kept = true;
+    }
     if (m_sky_params == nullptr) m_sky_params = std::make_unique<gpu::SkyParams>();
     *m_sky_params = p; // (a mirror's view takes a copy)
     gpu::SkyPush push{};
@@ -7368,6 +7452,25 @@ bool Renderer::draw_sky(rhi::CommandList& cmd, const FrameData& data, const Fram
         m_sky_ambient_made = true;
     } else {
         m_sky_ambient_made = false; // (on again: the flat colours until it is filled again)
+    }
+    if (stir) {
+        // Before the shadows and the clouds that read it.
+        const rhi::TextureHandle now_map = m_cloud_stir[m_stir_which];
+        cmd.barrier(m_cloud_stir[m_stir_which ^ 1u], rhi::ResourceState::shader_read);
+        cmd.barrier(now_map, rhi::ResourceState::shader_write);
+        cmd.set_pipeline(m_cloud_stir_pass);
+        push.target = m_device.write_descriptor(now_map);
+        const u32 bodies = push.bodies;
+        const u32 bodies_offset = push.bodies_offset;
+        if (cloud_bodies.data != nullptr) {
+            push.bodies = cloud_bodies.descriptor;
+            push.bodies_offset = cloud_bodies.offset;
+        }
+        cmd.push(push);
+        cmd.dispatch(groups(k_stir_size), groups(k_stir_size));
+        push.bodies = bodies;
+        push.bodies_offset = bodies_offset;
+        cmd.barrier(now_map, rhi::ResourceState::shader_read);
     }
     if (shadows) {
         cmd.barrier(m_cloud_shadow, rhi::ResourceState::shader_write);

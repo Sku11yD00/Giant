@@ -3266,6 +3266,92 @@ GIANT_TEST("render: d3d12 fair-weather clouds have shaded sides and gaps of blue
     device->destroy(target);
 }
 
+GIANT_TEST("render: d3d12 a giant's leg through an overcast deck clears a hole in it that stays a while, then closes") {
+    rhi::DeviceDesc desc;
+    desc.backend = rhi::Backend::d3d12;
+    desc.software_adapter = true;
+    desc.debug_layer = true;
+    auto device = rhi::create_device(desc);
+    if (device == nullptr) {
+        return; // not on Windows
+    }
+    auto renderer = Renderer::create(*device);
+    GIANT_CHECK(renderer != nullptr);
+    if (renderer == nullptr) {
+        return;
+    }
+    constexpr u32 k_w = 64, k_h = 64;
+    rhi::TextureDesc target_desc;
+    target_desc.width = k_w;
+    target_desc.height = k_h;
+    target_desc.format = rhi::Format::rgba8_srgb;
+    target_desc.usage = rhi::TextureUsage::render_target;
+    const rhi::TextureHandle target = device->create_texture(target_desc);
+    FrameInput frame;
+    frame.settings.auto_exposure = false;
+    frame.settings.bloom = false;
+    // Straight up from the ground at a leg standing 200 m off, 300 m thick,
+    // through a shut deck 600 to 2500 m up: the middle of the view looks up
+    // inside the leg's column.
+    frame.view.position = {200.0, 2.0, 0.0};
+    frame.view.orientation = quat_from_axis_angle({1.0f, 0.0f, 0.0f}, degrees_to_radians(89.0f));
+    frame.view.vertical_fov_degrees = 30.0f;
+    frame.lighting.sun_direction = normalize_or_zero(Vec3{0.3f, 0.7f, 0.5f});
+    frame.lighting.sun_light = {2.6f, 2.5f, 2.3f};
+    frame.lighting.sky_light = {0.15f, 0.25f, 0.45f};
+    frame.lighting.ground_light = {0.08f, 0.07f, 0.06f};
+    frame.sky.on = true;
+    frame.sky.sun_top = {3.0f, 3.0f, 3.0f};
+    frame.sky.cloud_cover = 1.0f;
+    frame.sky.cloud_density = 1.0f;
+    frame.sky.cloud_base = 600.0f;
+    frame.sky.cloud_top = 2500.0f;
+    frame.settings.physical_sky = false;
+    frame.settings.gi = false;
+    frame.settings.voxel_world = false;
+    frame.settings.shadows = false;
+    frame.settings.antialiasing = false;
+    std::vector<Occluder> leg(1);
+    leg[0].a = {0.0, 0.0, 0.0};
+    leg[0].b = {0.0, 4000.0, 0.0};
+    leg[0].radius = 300.0f;
+    const auto draw = [&] {
+        for (int i = 0; i < 4; ++i) {
+            rhi::CommandList* cmd = device->begin_frame(nullptr);
+            GIANT_CHECK(cmd != nullptr);
+            if (cmd != nullptr) {
+                renderer->render(*cmd, target, frame);
+                device->end_frame();
+            }
+        }
+        device->wait_idle();
+        const std::vector<u8> p = device->read_texture(target);
+        // The middle of the view: how much bluer than red (sky through a hole) it is.
+        if (p.size() != usize{k_w} * k_h * 4) return -1000;
+        const usize i = (static_cast<usize>(k_h / 2) * k_w + k_w / 2) * 4;
+        return static_cast<int>(p[i + 2]) - static_cast<int>(p[i]);
+    };
+    frame.sky.time = 10.0;
+    const int shut = draw();
+    frame.occluders = leg;
+    frame.sky.time = 11.0;
+    const int open = draw();
+    // She steps away: the hole is still there a few seconds on...
+    frame.occluders = {};
+    frame.sky.time = 15.0;
+    const int after = draw();
+    // ...and long after, the deck is shut again.
+    frame.sky.time = 15.0 + 600.0;
+    const int healed = draw();
+    std::printf("deck stirred: blue-red shut %d, leg in it %d, 4 s after %d, 10 min after %d\n", shut, open, after, healed);
+    GIANT_CHECK(open > shut + 20);
+    GIANT_CHECK(after > shut + 15);
+    GIANT_CHECK(healed < shut + 5);
+    GIANT_CHECK(!device->device_lost());
+    GIANT_CHECK(device->validation_errors() == 0);
+    device->destroy(target);
+}
+
 GIANT_TEST("render: d3d12 night sky: stars that turn with the sky, a moon lit by its phase") {
     rhi::DeviceDesc desc;
     desc.backend = rhi::Backend::d3d12;

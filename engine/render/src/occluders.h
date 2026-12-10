@@ -16,6 +16,7 @@
 #include "giant/render/renderer.h"
 #include "gpu_layout.h"
 
+#include <cmath>
 #include <span>
 #include <utility>
 #include <vector>
@@ -34,6 +35,28 @@ inline constexpr float k_occluder_reach = 4.0f;
 // k_cover_bodies of them. Unsound ones are left out, as pick_occluders does.
 void pick_cover_bodies(std::span<const Occluder> occluders, const DVec3& camera, const float origin[2], float size,
                        std::vector<gpu::GpuCoverBody>& out);
+
+// The capsules that push the clouds aside (k_cloud_body_radius or thicker): those
+// whose part between `low` and `high` (camera-relative heights: the cloud layer)
+// comes within `reach` metres across the ground of the camera, that part alone
+// (cut at those heights, its ends rounded by the radius), the thickest
+// k_cloud_bodies of them. Unsound ones are left out, as pick_occluders does.
+void pick_cloud_bodies(std::span<const Occluder> occluders, const DVec3& camera, float low, float high, float reach,
+                       std::vector<gpu::GpuCoverBody>& out);
+
+// The cloud stir map heals in steps (each frame's keeping is stored at half
+// precision: a sliver a frame would round away and the hole never close):
+// `seconds` of the sky's clock join those `pending`; once a tenth of a
+// second or more has built up, all of it is given back (to heal by) and
+// none is pending; else 0.
+inline constexpr double k_stir_heal_step = 0.1;
+inline double cloud_stir_heal(double& pending, double seconds) {
+    pending += std::isfinite(seconds) && seconds > 0.0 ? seconds : 0.0;
+    if (pending < k_stir_heal_step) return 0.0;
+    const double due = pending;
+    pending = 0.0;
+    return due;
+}
 
 void pick_occluders(std::span<const Occluder> occluders, const DVec3& camera, const Mat4& view,
                     const geometry::Frustum& frustum, std::vector<gpu::GpuOccluder>& out,

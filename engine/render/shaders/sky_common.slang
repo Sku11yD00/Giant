@@ -38,6 +38,10 @@ static const uint k_cloud_noise_atlas = (k_cloud_noise_size + 2) * k_cloud_noise
 // Metres the billows' noise repeats over, and the edges' detail.
 static const float k_billow_metres = 2600.0;
 static const float k_billow_detail_metres = 420.0;
+// The cloud stir map: texels a side (gpu: renderer.cpp's of the same name).
+static const uint k_stir_size = 512;
+static const float k_stir_step = 20.0;      // metres: the march's shortest step through stirred cloud (cs_clouds)
+static const uint k_stir_fine_steps = 192u;  // and how many such steps a ray may take beyond cloud_steps
 // Where a pixel has no cloud in front of it (km, as the cloud target stores it).
 static const float k_no_cloud_km = 60000.0;
 // The physical sky's tables (sizes the CPU makes them): light scattered
@@ -69,7 +73,7 @@ struct Sky {
     float cloud_steps;
     float2 shadow_origin; // the cloud shadow map's minimum corner, camera-relative x and z
     float shadow_size;    // metres it covers
-    uint flags;           // bit 0: clouds; bit 1: cloud shadows
+    uint flags;           // bit 0: clouds; bit 1: cloud shadows; bit 2: the cloud stir map
     float2 half_size;     // the cloud target
     float2 full_size;     // the image
     uint sky_view;        // read descriptors
@@ -116,8 +120,16 @@ struct Sky {
     uint cover_bodies;    // big bodies' capsules over the cover map (the cover pass's push has the list)
     uint cover_falling;   // the cover map with them in it: what falls stops at them too (r32; with none, the cover map)
     uint cloud_noise;     // the billows' atlas (cloud_noise)
+    uint cloud_stir;      // where big bodies pushed the clouds aside (flags bit 2): r cleared, g piled up
+    float2 stir_origin;   // its corner, camera-relative x, z
+    float stir_size;      // metres
+    float stir_keep;      // (the stir pass: how much of last frame's it keeps, cleared and rim)
+    float stir_rim_keep;
+    uint stir_shift;      // texels it moved, x and z (16 bits each, signed)
+    uint cloud_stir_last; // last frame's map
+    uint cloud_bodies;    // bodies at the push's list
 };
-static const uint k_sky_params_bytes = 368;
+static const uint k_sky_params_bytes = 400;
 // Light in the air (fog_light.slang): froxels across, up and deep, the
 // slices side by side (gpu: renderer.cpp's of the same names).
 static const uint k_fog_light_width = 160;
@@ -220,6 +232,16 @@ Sky load_sky(uint descriptor, uint offset) {
     s.cover_falling = asuint(r21.w);
     const uint4 r22 = b.Load4(offset + 352);
     s.cloud_noise = r22.x;
+    s.cloud_stir = r22.y;
+    s.stir_origin = asfloat(r22.zw);
+    const float4 r23 = load4(b, offset + 368);
+    s.stir_size = r23.x;
+    s.stir_keep = r23.y;
+    s.stir_rim_keep = r23.z;
+    s.stir_shift = asuint(r23.w);
+    const uint4 r24 = b.Load4(offset + 384);
+    s.cloud_stir_last = r24.x;
+    s.cloud_bodies = r24.y;
     return s;
 }
 
@@ -555,11 +577,38 @@ float cloud_remap(float v, float lo, float hi) { return saturate((v - lo) / max(
 // The clouds' outline from their 2D pattern alone (0 to 1): where it is 0
 // there is no cloud, whatever the billows (they only take away).
 // `h`: the height through the layer (0 base, 1 top).
-float cloud_outline(Sky s, float3 p, out float h) {
-    h = (height_at(s.cam_alt, p) - s.cloud_base) / max(s.cloud_top - s.cloud_base, 1.0);
-    if (h <= 0.0 || h >= 1.0) {
-        return 0.0;
+// Where big bodies have pushed the clouds aside, at a camera-relative point
+// `h` through the layer: x cleared (0 to 1), y piled up round it; none past
+// the map, or above or below the heights the stirring reached.
+float2 cloud_stir(Sky s, float2 xz, float h) {
+    if ((s.flags & 4u) == 0u) {
+        return float2(0.0, 0.0);
     }
+    const float2 uv = (xz - s.stir_origin) / s.stir_size;
+    if (any(uv <= 0.0) || any(uv >= 1.0)) {
+        return float2(0.0, 0.0);
+    }
+    const float4 m = read_texture(s.cloud_stir).SampleLevel(get_sampler(k_sampler_linear_clamp), uv, 0.0);
+    const float w = m.r + m.g;
+    if (w <= 0.004) {
+        return float2(0.0, 0.0);
+    }
+    // The heights reached (stored times r + g: see cs_cloud_stir).
+    const float low = m.b / w;
+    const float high = m.a / w;
+    // Cleared within the heights reached; piled a little past them (a hand
+    // dipped into a cloud's top heaps it up round the dent).
+    const float within = smoothstep(low - 0.1, low, h) * (1.0 - smoothstep(high, high + 0.1, h));
+    const float near = smoothstep(low - 0.25, low, h) * (1.0 - smoothstep(high, high + 0.25, h));
+    // (The pile only outside what is cleared.)
+    return float2(m.r * within, m.g * (1.0 - m.r) * near);
+}
+
+// The outline at a point inside the layer (`h` its height through it): the
+// pattern's, less where big bodies cleared it, more where they piled it up;
+// `torn` (0 to 1) says how stirred it is there (frayed edges).
+float cloud_outline_stirred(Sky s, float3 p, float h, out float torn) {
+    torn = 0.0;
     const float4 m = cloud_pattern(s, p.xz, 1.0);
     const float base = m.r * 0.65 + m.g * 0.35;
     // (Somewhat more than asked of the pattern: the billows eat into it, and
@@ -572,8 +621,27 @@ float cloud_outline(Sky s, float3 p, out float h) {
     // Rounded bases, rounded tops that reach higher where the pattern says.
     const float tall = lerp(0.45, 1.0, m.a);
     const float profile = smoothstep(0.0, 0.12, h) * (1.0 - smoothstep(tall * 0.45, tall, h));
-    return coverage * profile;
+    const float outline = coverage * profile;
+    if (outline <= 0.0) {
+        return 0.0; // (no cloud to stir: the map is not read)
+    }
+    const float2 stir = cloud_stir(s, p.xz, h);
+    torn = saturate(stir.x * (1.0 - stir.x) * 4.0 + stir.y);
+    // (Where a deck is already whole, the pile shows only as bulges at its top and base.)
+    return saturate(outline * (1.0 - stir.x) * (1.0 + 0.8 * stir.y));
 }
+
+// The clouds' outline at a camera-relative point (see cloud_outline_stirred),
+// with its height through the layer `h`; 0 outside the layer.
+float cloud_outline(Sky s, float3 p, out float h, out float torn) {
+    torn = 0.0;
+    h = (height_at(s.cam_alt, p) - s.cloud_base) / max(s.cloud_top - s.cloud_base, 1.0);
+    if (h <= 0.0 || h >= 1.0) {
+        return 0.0;
+    }
+    return cloud_outline_stirred(s, p, h, torn);
+}
+
 
 // The billows' noise coordinates at a camera-relative point for a repeat
 // of about `metres`: rounded so a whole number of repeats fits the
@@ -591,7 +659,8 @@ float3 billow_at(Sky s, float3 p, float metres) {
 // the pattern drawn upwards). `detail` (0 to 1: the view's march, faded
 // out where a step or a pixel spans more than the detail; 0 for the
 // light's) erodes their edges finer still: wisps low down, billows high up.
-float cloud_shape_of(Sky s, float3 p, float outline, float h, float detail) {
+// `torn` (cloud_outline's) frays the edges where big bodies stirred them.
+float cloud_shape_of(Sky s, float3 p, float outline, float h, float torn, float detail) {
     const float4 n = cloud_noise(s, billow_at(s, p, k_billow_metres));
     // (Spread over 0 to 1: the channels' mean sits low.)
     const float low = saturate((n.r * 0.55 + n.g * 0.3 + n.b * 0.15 - 0.1) * 1.8);
@@ -600,11 +669,14 @@ float cloud_shape_of(Sky s, float3 p, float outline, float h, float detail) {
     const float erode = lerp(0.45, 0.3, smoothstep(0.8, 1.0, s.cloud_cover));
     float shape = cloud_remap(outline, (1.0 - low) * erode, 1.0);
     if (detail > 0.0 && shape > 0.0) {
+        // (No offset by `torn` here: it changes across a hole's rim within a
+        // stir texel or two, and an offset that changes across space squeezes
+        // the noise into stripes.)
         const float4 d = cloud_noise(s, billow_at(s, p, k_billow_detail_metres) + float3(0.37, 0.73, 0.11));
         const float fine = d.g * 0.55 + d.b * 0.3 + d.a * 0.15;
         // Wispy (the noise turned over) near the base, billowed above.
         const float edge = lerp(1.0 - fine, fine, saturate(h * 3.0));
-        shape = cloud_remap(shape, edge * 0.4 * detail, 1.0);
+        shape = cloud_remap(shape, edge * 0.4 * detail * (1.0 + torn), 1.0);
     }
     return shape;
 }
@@ -612,8 +684,9 @@ float cloud_shape_of(Sky s, float3 p, float outline, float h, float detail) {
 // The same from the point alone (0 where there is no cloud).
 float cloud_shape(Sky s, float3 p, float detail) {
     float h;
-    const float outline = cloud_outline(s, p, h);
-    return outline > 0.0 ? cloud_shape_of(s, p, outline, h, detail) : 0.0;
+    float torn;
+    const float outline = cloud_outline(s, p, h, torn);
+    return outline > 0.0 ? cloud_shape_of(s, p, outline, h, torn, detail) : 0.0;
 }
 
 // The cloud layer's span along a ray from the camera: (enter, leave), or

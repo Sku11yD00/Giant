@@ -53,6 +53,52 @@ void pick_cover_bodies(std::span<const Occluder> occluders, const DVec3& camera,
     }
 }
 
+void pick_cloud_bodies(std::span<const Occluder> occluders, const DVec3& camera, float low, float high, float reach,
+                       std::vector<gpu::GpuCoverBody>& out) {
+    out.clear();
+    if (!(high > low)) return;
+    for (const Occluder& o : occluders) {
+        if (!finite(o.a) || !finite(o.b) || !std::isfinite(o.radius) || !(o.radius >= k_cloud_body_radius)) continue;
+        const float radius = std::min(o.radius, 1000.0f);
+        Vec3 a = to_camera_relative(o.a, camera);
+        Vec3 b = to_camera_relative(o.b, camera);
+        if (!std::isfinite(length(b - a)) || length(b - a) > 20000.0f) continue;
+        // The part within the layer (widened by the radius, so a fingertip
+        // just under the base still dents it).
+        const float lo = low - radius;
+        const float hi = high + radius;
+        if (std::max(a.y, b.y) < lo || std::min(a.y, b.y) > hi) continue;
+        const float dy = b.y - a.y;
+        if (std::abs(dy) > 1e-3f) {
+            const float t0 = std::clamp((lo - a.y) / dy, 0.0f, 1.0f);
+            const float t1 = std::clamp((hi - a.y) / dy, 0.0f, 1.0f);
+            const Vec3 d = b - a;
+            const Vec3 a2 = a + d * std::min(t0, t1);
+            b = a + d * std::max(t0, t1);
+            a = a2;
+        }
+        const float near_x = std::max({0.0f, std::min(a.x, b.x) - radius, -(std::max(a.x, b.x) + radius)});
+        const float near_z = std::max({0.0f, std::min(a.z, b.z) - radius, -(std::max(a.z, b.z) + radius)});
+        if (near_x > reach || near_z > reach) continue;
+        gpu::GpuCoverBody g{};
+        g.a[0] = a.x;
+        g.a[1] = a.y;
+        g.a[2] = a.z;
+        g.radius = radius;
+        g.b[0] = b.x;
+        g.b[1] = b.y;
+        g.b[2] = b.z;
+        g.pad = static_cast<float>(out.size());
+        out.push_back(g);
+    }
+    if (out.size() > k_cloud_bodies) {
+        std::sort(out.begin(), out.end(), [](const gpu::GpuCoverBody& x, const gpu::GpuCoverBody& y) {
+            return x.radius != y.radius ? x.radius > y.radius : x.pad < y.pad;
+        });
+        out.resize(k_cloud_bodies);
+    }
+}
+
 void pick_occluders(std::span<const Occluder> occluders, const DVec3& camera, const Mat4& view,
                     const geometry::Frustum& frustum, std::vector<gpu::GpuOccluder>& out,
                     std::vector<std::pair<float, u32>>& scratch) {
