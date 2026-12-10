@@ -3944,10 +3944,12 @@ void Renderer::step_water_sim(rhi::CommandList& cmd, const FrameInput& frame) {
             // foot that woke it among them), not just as the grid began.
             if (!in.bed.empty()) m_water_sim->set_bed(cmd, in.bed);
             if (!in.lift.empty()) m_water_sim->set_lift(cmd, in.lift);
+            if (!in.hold.empty()) m_water_sim->set_hold(cmd, in.hold);
             m_water_sim->set_sources(in.sources);
         }
         m_water_sim_lift = in.lift_version;
         m_water_sim_bed = in.bed_version;
+        m_water_sim_hold = in.hold_version;
         m_water_sim_sources = in.sources_version;
     }
     if (!m_water_sim->started()) {
@@ -3961,6 +3963,11 @@ void Renderer::step_water_sim(rhi::CommandList& cmd, const FrameInput& frame) {
     if (in.lift_version != m_water_sim_lift) {
         if (m_water_sim->set_lift(cmd, in.lift)) {
             m_water_sim_lift = in.lift_version;
+        }
+    }
+    if (in.hold_version != m_water_sim_hold) {
+        if (m_water_sim->set_hold(cmd, in.hold)) {
+            m_water_sim_hold = in.hold_version;
         }
     }
     if (in.sources_version != m_water_sim_sources) {

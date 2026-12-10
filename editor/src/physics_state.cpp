@@ -231,6 +231,7 @@ void PhysicsState::notice_scene(const world::Scene& scene) {
     m_wet.clear(); // (its bodies' ids made again)
     m_ground.forget(); // another scene's ground
     m_water_left.clear(); // (and the water left on it)
+    m_rivers_run.clear();
     m_water_lifted = false;
     m_game_ground.forget();
     m_restore_ground = false;
@@ -332,7 +333,52 @@ void PhysicsState::restore_ground(world::Scene& scene) {
     m_ground.restore(scene.terrain);
     lift_water(scene); // (the water left on the dented ground goes with it)
     m_water_left.clear();
+    m_rivers_run.clear();
     m_water_lifted = false;
+}
+
+namespace {
+world::Water* river_named(world::Scene& scene, const std::string& name) {
+    const auto it = std::ranges::find_if(scene.water, [&](const world::Water& w) {
+        return w.kind == world::WaterKind::river && w.name == name;
+    });
+    return it == scene.water.end() ? nullptr : &*it;
+}
+} // namespace
+
+bool PhysicsState::run_river(world::Scene& scene, const std::string& name, std::vector<world::RiverPoint> path) {
+    notice_scene(scene);
+    restore_ground(scene);
+    if (!m_on || m_water_lifted || path.size() < 2 || path.size() > world::k_max_water_points) return false;
+    world::Water* river = river_named(scene, name);
+    const auto run = std::ranges::find_if(m_rivers_run, [&](const RiverRun& r) { return r.name == name; });
+    if (river == nullptr || (run != m_rivers_run.end() && river->path != run->running)) {
+        if (run != m_rivers_run.end()) m_rivers_run.erase(run); // (gone, or its author's again)
+        return false;
+    }
+    if (run == m_rivers_run.end()) {
+        m_rivers_run.push_back({name, river->path, path});
+    } else {
+        run->running = path;
+    }
+    river->path = std::move(path);
+    return true;
+}
+
+void PhysicsState::settle_river(world::Scene& scene, const std::string& name) {
+    const auto run = std::ranges::find_if(m_rivers_run, [&](const RiverRun& r) { return r.name == name; });
+    if (run == m_rivers_run.end()) return;
+    if (!m_water_lifted) {
+        if (world::Water* river = river_named(scene, name); river != nullptr && river->path == run->running) {
+            river->path = run->saved;
+        }
+    }
+    m_rivers_run.erase(run);
+}
+
+const std::vector<world::RiverPoint>* PhysicsState::river_as_saved(const std::string& name) const {
+    const auto run = std::ranges::find_if(m_rivers_run, [&](const RiverRun& r) { return r.name == name; });
+    return run == m_rivers_run.end() ? nullptr : &run->saved;
 }
 
 void PhysicsState::leave_water(world::Scene& scene, std::vector<world::Water> lakes) {
@@ -360,6 +406,13 @@ void PhysicsState::lift_water(world::Scene& scene) {
         scene.water.erase(it);
         return false;
     });
+    // Rivers run at other levels: as saved (one whose author changed it since is forgotten).
+    std::erase_if(m_rivers_run, [&](const RiverRun& run) {
+        world::Water* river = river_named(scene, run.name);
+        if (river == nullptr || river->path != run.running) return true;
+        river->path = run.saved;
+        return false;
+    });
     m_water_lifted = true;
 }
 
@@ -380,6 +433,12 @@ void PhysicsState::put_back_water(world::Scene& scene) {
         scene.water.insert(scene.water.begin() + static_cast<std::ptrdiff_t>(at), left);
     }
     m_water_left_at.clear();
+    std::erase_if(m_rivers_run, [&](const RiverRun& run) {
+        world::Water* river = river_named(scene, run.name);
+        if (river == nullptr || river->path != run.saved) return true;
+        river->path = run.running;
+        return false;
+    });
 }
 
 usize PhysicsState::dent(world::Scene& scene, const world::Dent& dent, const DVec3& at) {

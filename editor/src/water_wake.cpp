@@ -30,6 +30,18 @@ constexpr double k_left_under = 0.1;
 // A corner of the surface with no wet cell round it is written half a
 // metre under its ground (water_sim_mesh.slang): wet when over half of that.
 constexpr float k_corner_dry = 0.25f;
+// A river's flow out of the window counts as none under this much of what
+// it was when first read, and as all of it from this much (the surface's
+// corners a few frames old against the cells as woken: not alike enough
+// to tell 90 % from all, and a river half run is drawn half deep anyway).
+constexpr double k_out_dry = 0.1;
+constexpr double k_out_full = 0.6;
+// Its flow out is measured this many cells inside the held ones.
+constexpr u32 k_out_inside = 1;
+// The held cells lowered with the river beyond: those within this many of
+// its widths of where it leaves, along the side.
+constexpr double k_out_widths = 3.0;
+
 // A shore is traced this near the squares' sides (of a square's side).
 constexpr double k_shore_within = 0.25;
 // Frames the physics keeps the last surface read with no new one.
@@ -197,10 +209,17 @@ void WaterWake::clear() {
     m_clock = 0.0;
     m_compared_at = 0.0;
     m_feet_in = false;
+    m_out_on = false;
+    m_out_first = 0.0;
+    m_out_cells.clear();
+    m_out_held.clear();
+    m_hold.clear();
+    m_out_drop = 0.0f;
     m_input.on = false;
     m_input.grid = nullptr;
     m_input.lift = {};
     m_input.bed = {};
+    m_input.hold = {};
 }
 
 void WaterWake::float_on(sim::PhysicsWorld& physics, render::WaterSimSurface* surface) {
@@ -285,6 +304,13 @@ void WaterWake::watch(const render::WaterSimSurface& surface) {
         return;
     }
     wet_corners(surface, m_next_wet);
+    if (m_out_on) {
+        m_wet.swap(m_next_wet); // (flow_out reads the new surface's)
+        const double out = flow_out(surface);
+        m_wet.swap(m_next_wet);
+        const double part = out / m_out_first;
+        m_out.running = std::clamp((part - k_out_dry) / (k_out_full - k_out_dry), 0.0, 1.0);
+    }
     if (same && !m_feet_in && elapsed <= 2.0 * k_compare_seconds) {
         float level = 0.0f, flow = 0.0f;
         for (usize c = 0; c < corners; ++c) {
@@ -311,6 +337,161 @@ void WaterWake::watch(const render::WaterSimSurface& surface) {
     m_flow_z = surface.flow_z;
     m_wet.swap(m_next_wet);
     m_compared_at = m_clock;
+}
+
+// The water leaving through the window's side where its river does
+// (cubic metres a second; what comes back in there counts as none): its
+// depth and speed outward at the surface's corners along a line just
+// inside the held cells.
+double WaterWake::flow_out(const render::WaterSimSurface& surface) const {
+    const u32 n = m_grid->width();
+    const u32 per = std::max(1u, static_cast<u32>(std::lround(surface.spacing / m_grid->spacing())));
+    const u32 in = std::min(m_settings.sponge, n / 4) + k_out_inside;
+    const u32 across = surface.across, down = surface.down;
+    if (across < 2 || down < 2 || m_wet.size() != static_cast<usize>(across) * down) {
+        return 0.0;
+    }
+    const bool along_x = m_out_side >= 2; // (the line runs along x on the z sides)
+    const u32 last = (along_x ? down : across) - 1;
+    const u32 line = m_out_side % 2 == 0 ? std::min((in + per - 1) / per, last)
+                                         : last - std::min((in + per - 1) / per, last);
+    const double sign = m_out_side % 2 == 0 ? -1.0 : 1.0;
+    double out = 0.0;
+    for (u32 k = 0; k < (along_x ? across : down); ++k) {
+        const u32 i = along_x ? k : line, j = along_x ? line : k;
+        const usize c = static_cast<usize>(j) * across + i;
+        if (m_wet[c] == 0) {
+            continue;
+        }
+        const u32 x = std::min(i * per, n), z = std::min(j * per, n);
+        const u32 i0 = std::min(x == 0 ? 0 : x - 1, n - 1), i1 = std::min(x, n - 1);
+        const u32 j0 = std::min(z == 0 ? 0 : z - 1, n - 1), j1 = std::min(z, n - 1);
+        const float ground =
+            std::min(std::min(m_bed[m_grid->cell(i0, j0)], m_bed[m_grid->cell(i1, j0)]),
+                     std::min(m_bed[m_grid->cell(i0, j1)], m_bed[m_grid->cell(i1, j1)]));
+        const double depth = std::max(static_cast<double>(surface.level[c] - ground), 0.0);
+        const double speed = sign * static_cast<double>(along_x ? surface.flow_z[c] : surface.flow_x[c]);
+        out += depth * std::max(speed, 0.0) * static_cast<double>(surface.spacing);
+    }
+    return out;
+}
+
+// Where the river that woke it leaves the window: down its path from
+// beside the dent to the first side it crosses.
+void WaterWake::find_outflow(const world::Water& river, const PhysicsState::DentMark& mark,
+                             std::span<const float> flow_x, std::span<const float> flow_z) {
+    m_out_on = false;
+    const std::vector<world::RiverPoint>& path = river.path;
+    if (river.kind != world::WaterKind::river || path.size() < 2 || !(river.flow > 0.0f)) {
+        return;
+    }
+    const u32 n = m_grid->width();
+    const double s = static_cast<double>(m_grid->spacing());
+    const double x0 = m_origin.x, z0 = m_origin.z, x1 = x0 + s * n, z1 = z0 + s * n;
+    // Beside the dent: the nearest place on its path.
+    usize first = 1;
+    double from = 0.0, nearest = std::numeric_limits<double>::max();
+    for (usize k = 1; k < path.size(); ++k) {
+        const double ax = path[k - 1].x, az = path[k - 1].z;
+        const double dx = path[k].x - ax, dz = path[k].z - az;
+        const double length2 = dx * dx + dz * dz;
+        const double t = length2 > 0.0
+                             ? std::clamp(((mark.x - ax) * dx + (mark.z - az) * dz) / length2, 0.0, 1.0)
+                             : 0.0;
+        const double px = ax + t * dx - mark.x, pz = az + t * dz - mark.z;
+        if (px * px + pz * pz < nearest) {
+            nearest = px * px + pz * pz;
+            first = k;
+            from = t;
+        }
+    }
+    const auto inside = [&](double x, double z) { return x > x0 && x < x1 && z > z0 && z < z1; };
+    for (usize k = first; k < path.size(); ++k, from = 0.0) {
+        const double ax = path[k - 1].x, az = path[k - 1].z;
+        const double dx = path[k].x - ax, dz = path[k].z - az;
+        if (!inside(ax + from * dx, az + from * dz)) {
+            return; // (beside the window already: not through it)
+        }
+        if (inside(path[k].x, path[k].z)) {
+            continue;
+        }
+        // The first side crossed on the way out.
+        double t = 1.0;
+        u32 side = 0;
+        const auto cross = [&](double at, double a, double d, u32 which) {
+            if (d != 0.0) {
+                const double u = (at - a) / d;
+                if (u >= from && u < t) {
+                    t = u;
+                    side = which;
+                }
+            }
+        };
+        if (dx < 0.0) cross(x0, ax, dx, 0);
+        if (dx > 0.0) cross(x1, ax, dx, 1);
+        if (dz < 0.0) cross(z0, az, dz, 2);
+        if (dz > 0.0) cross(z1, az, dz, 3);
+        m_out = {};
+        m_out.x = ax + t * dx;
+        m_out.z = az + t * dz;
+        m_out_side = side;
+        // The cells held at its level round there.
+        const double width = static_cast<double>(path[k - 1].width) +
+                             t * static_cast<double>(path[k].width - path[k - 1].width);
+        const double reach = k_out_widths * std::max(width, s);
+        const u32 sponge = std::min(m_settings.sponge, n / 4);
+        const bool along_x = side >= 2;
+        const double middle = along_x ? m_out.x - x0 : m_out.z - z0;
+        m_out_cells.clear();
+        m_out_held.clear();
+        for (u32 depth_in = 0; depth_in < sponge; ++depth_in) {
+            const u32 row = side % 2 == 0 ? depth_in : n - 1 - depth_in;
+            for (u32 k2 = 0; k2 < n; ++k2) {
+                if (std::abs((k2 + 0.5) * s - middle) > reach) {
+                    continue;
+                }
+                const usize c = along_x ? m_grid->cell(k2, row) : m_grid->cell(row, k2);
+                if (m_grid->hold_rate()[c] > 0.0f) {
+                    m_out_cells.push_back(static_cast<u32>(c));
+                    m_out_held.push_back(m_grid->hold()[c]);
+                }
+            }
+        }
+        // Its flow out as woken: through the cells just inside the held ones.
+        const u32 line = side % 2 == 0 ? sponge + k_out_inside : n - 1 - sponge - k_out_inside;
+        const double sign = side % 2 == 0 ? -1.0 : 1.0;
+        m_out_first = 0.0;
+        for (u32 k2 = 0; k2 < n; ++k2) {
+            const usize c = along_x ? m_grid->cell(k2, line) : m_grid->cell(line, k2);
+            const double speed = sign * static_cast<double>(along_x ? flow_z[c] : flow_x[c]);
+            m_out_first += static_cast<double>(m_grid->depth()[c]) * std::max(speed, 0.0) * s;
+        }
+        m_out_on = !m_out_cells.empty() && m_out_first > 0.0;
+        return;
+    }
+}
+
+void WaterWake::lower_outflow(float drop) {
+    if (!m_grid || !m_out_on || !std::isfinite(drop)) {
+        return;
+    }
+    drop = std::max(drop, 0.0f);
+    if (std::abs(drop - m_out_drop) < 0.01f && (drop > 0.0f || m_out_drop == 0.0f)) {
+        return; // (a centimetre at least: each change is an upload)
+    }
+    m_out_drop = drop;
+    for (usize k = 0; k < m_out_cells.size(); ++k) {
+        const u32 c = m_out_cells[k];
+        m_hold[c] = std::max(m_out_held[k] - drop, std::min(m_out_held[k], m_bed[c]));
+    }
+    m_input.hold = m_hold;
+    ++m_input.hold_version;
+}
+
+void WaterWake::follow(const world::Scene& scene) {
+    if (m_grid && scene.identity() == m_scene && scene.water.size() == m_water.size()) {
+        m_water = scene.water;
+    }
 }
 
 // One frame's work as it sleeps: 16 ms for the widest window (512 cells:
@@ -661,6 +842,9 @@ void WaterWake::wake(const world::Scene& scene, const PhysicsState::DentMark& ma
     m_body = static_cast<u32>(here.water - scene.water.data());
     m_input.lift = m_lift;
     m_input.bed = m_bed;
+    m_hold = m_grid->hold();
+    m_out_drop = 0.0f;
+    find_outflow(*here.water, mark, flow_x, flow_z);
 }
 
 void WaterWake::dent_inside(const world::Scene& scene, const PhysicsState::DentMark& mark) {

@@ -3,6 +3,7 @@
 // dent; dents inside it and feet standing in it change it; the scene's
 // water is cut where it is drawn.
 #include "../src/water_wake.h"
+#include "water_surface.h"
 
 #include "giant/world/terrain_brush.h"
 #include "giant_test.h"
@@ -288,46 +289,6 @@ GIANT_TEST("water wake: what floats is given the window's surface as read back, 
 }
 
 namespace {
-
-// The window's surface as the GPU would give it for `wake` (a corner
-// every `stride` cells, as water_sim_mesh.slang writes it): `level_at` the
-// water's level at a place, or none where it is dry. A corner stands at the
-// level of the wet cells round it, or with none wet half a metre under the
-// lowest of their ground.
-template <typename LevelAt>
-render::WaterSimSurface surface_of(const WaterWake& wake, const world::Scene& scene,
-                                   LevelAt level_at, u32 stride = 1) {
-    render::WaterSimSurface s;
-    const u32 n = wake.grid()->width();
-    const double spacing = static_cast<double>(wake.grid()->spacing());
-    s.start = wake.input().start;
-    s.across = s.down = n / stride + 1;
-    s.spacing = wake.grid()->spacing() * static_cast<float>(stride);
-    for (u32 j = 0; j < s.down; ++j) {
-        for (u32 i = 0; i < s.across; ++i) {
-            const u32 x = std::min(i * stride, n), z = std::min(j * stride, n);
-            double wet_level = 0.0, wet = 0.0, lowest = 1.0e30;
-            for (u32 k = 0; k < 4; ++k) {
-                const u32 ci = std::min(k % 2 == 0 ? (x == 0 ? 0 : x - 1) : x, n - 1);
-                const u32 cj = std::min(k < 2 ? (z == 0 ? 0 : z - 1) : z, n - 1);
-                const double cx = wake.origin().x + (ci + 0.5) * spacing;
-                const double cz = wake.origin().z + (cj + 0.5) * spacing;
-                const double ground = scene.terrain.height_at(cx, cz).value_or(0.0);
-                const std::optional<double> level = level_at(cx, cz);
-                lowest = std::min(lowest, ground);
-                if (level && *level > ground + 0.001) {
-                    wet_level += *level;
-                    wet += 1.0;
-                }
-            }
-            s.level.push_back(
-                static_cast<float>((wet > 0.0 ? wet_level / wet : lowest - 0.5) - wake.origin().y));
-            s.flow_x.push_back(0.0f);
-            s.flow_z.push_back(0.0f);
-        }
-    }
-    return s;
-}
 
 // Still for over five seconds on `surface`: settled.
 void settle(WaterWake& wake, sim::PhysicsWorld& physics, const world::Scene& scene,

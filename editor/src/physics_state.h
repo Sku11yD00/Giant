@@ -137,6 +137,18 @@ public:
     // GroundAsSaved has them out: nothing.
     void leave_water(world::Scene& scene, std::vector<world::Water> lakes);
     const std::vector<world::Water>& water_left() const { return m_water_left; }
+    // A river run at other levels while simulating (RiverBelow: dry below
+    // a hole taking its water, piece 4b): the scene's river `name` takes
+    // `path`, and its path as saved is kept aside as the dents are:
+    // stopping puts it back (restore_ground), and a save or a command in
+    // between works on it as saved (GroundAsSaved). settle_river puts it
+    // back now. False (nothing done) where the scene has no such river,
+    // not simulating, while a GroundAsSaved is alive, or once its author
+    // changed its path since (it is the author's again: river_as_saved
+    // has none for it then).
+    bool run_river(world::Scene& scene, const std::string& name, std::vector<world::RiverPoint> path);
+    void settle_river(world::Scene& scene, const std::string& name);
+    const std::vector<world::RiverPoint>* river_as_saved(const std::string& name) const;
     // Stopped: the dented ground put back now (else the next update does),
     // and the water left on it taken out.
     void restore_ground(world::Scene& scene);
@@ -306,6 +318,11 @@ private:
     std::vector<world::Water> m_water_left; // lakes left while simulating, in the scene's water now
     bool m_water_lifted = false;            // (taken out for a GroundAsSaved)
     std::vector<usize> m_water_left_at;     // (and where each was among the scene's water)
+    struct RiverRun {
+        std::string name;
+        std::vector<world::RiverPoint> saved, running;
+    };
+    std::vector<RiverRun> m_rivers_run; // rivers run at other levels, in the scene's water now
     void lift_water(world::Scene& scene);
     void put_back_water(world::Scene& scene);
     bool m_restore_ground = false;

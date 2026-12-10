@@ -116,6 +116,29 @@ class WaterWake {
     std::vector<world::Water> leave(const world::Scene& scene);
     u64 left() const { return m_left; } // lakes it has made, ever (those since taken out too)
 
+    // Where its river leaves the window, and how much of it does now
+    // (piece 4b; none: asleep, woken by a lake, a river with no flow, or
+    // one that ends inside). `running` is the flow out through the
+    // window's side there, measured on float_on's surfaces half a second
+    // apart, against the flow there as it was woken: 0 while the
+    // hole takes all of it (or draws water back in), 1 once it runs out as
+    // it did (from 60 % of it: the two are not measured alike enough for
+    // more). RiverBelow runs the river beyond by it.
+    struct Outflow {
+        double x = 0.0, z = 0.0; // on the window's side
+        double running = 1.0;
+    };
+    const Outflow* outflow() const { return m_grid && m_out_on ? &m_out : nullptr; }
+    u32 body() const { return m_body; } // which of the scene's water woke it
+    // The river beyond the window's side stands `drop` metres lower than
+    // it did (0 or more): the cells held at its level there are held that
+    // much lower (not under their ground), so the stretch between the hole
+    // and the side drains with it, and fills as it comes back.
+    void lower_outflow(float drop);
+    // The scene's water was changed by what runs it while simulating (a
+    // river's levels by RiverBelow), not by its author: not a reason to sleep.
+    void follow(const world::Scene& scene);
+
     u64 wakes() const { return m_wakes; } // windows woken, ever
     u64 dents_outside() const {
         return m_outside;
@@ -127,6 +150,9 @@ class WaterWake {
     void dent_inside(const world::Scene& scene, const PhysicsState::DentMark& mark);
     void stand(std::span<const FootfallState::FootNow> feet);
     void watch(const render::WaterSimSurface& surface);
+    void find_outflow(const world::Water& river, const PhysicsState::DentMark& mark,
+                      std::span<const float> flow_x, std::span<const float> flow_z);
+    double flow_out(const render::WaterSimSurface& surface) const;
     void wet_corners(const render::WaterSimSurface& surface, std::vector<u8>& wet) const;
 
     Settings m_settings;
@@ -152,6 +178,17 @@ class WaterWake {
     double m_still = 0.0;
     bool m_feet_in = false; // a foot stands in it (stand())
     u64 m_left = 0;
+    // Where its river leaves (piece 4b): the window's side (0: -x, 1: +x,
+    // 2: -z, 3: +z), the flow out there as woken, the cells held at the river's level there with the level each
+    // was woken at, and how much lower they are held now.
+    bool m_out_on = false;
+    Outflow m_out;
+    u32 m_out_side = 0;
+    double m_out_first = 0.0;
+    std::vector<u32> m_out_cells;
+    std::vector<float> m_out_held;
+    std::vector<float> m_hold; // every cell's, as the renderer has it
+    float m_out_drop = 0.0f;
     u64 m_wakes = 0;
     u64 m_outside = 0;
 };

@@ -64,6 +64,7 @@
 #include "play_state.h"
 #include "clock_state.h"
 #include "water_meshes.h"
+#include "river_below.h"
 #include "water_wake.h"
 #include "giant/world/water.h"
 #include "weather_state.h"
@@ -608,6 +609,7 @@ int run(const Options& options) {
     editor::FootfallState footfalls;
     state.footfalls = &footfalls;
     editor::WaterWake water_wake; // water stirred up where the ground is struck
+    editor::RiverBelow river_below; // the river below a hole taking its water runs dry, and fills again
     render::WaterSimSurface water_sim_surface; // (its surface read back: kept, room for the biggest from the start)
     water_sim_surface.reserve();
     editor::FollowerState followers;
@@ -1315,6 +1317,7 @@ int run(const Options& options) {
             // Still again: it sleeps, and the water it leaves where the scene had none is a lake from now.
             physics.leave_water(state.scene, water_wake.leave(state.scene));
         }
+        river_below.update(state.scene, physics, water_wake, game_delta, physics.simulating());
         hit_targets.update(state.scene, meshes, animation, &growth); // bullets meet this pose next frame
         mark(editor::FramePhase::animation);
         cloth.update(weather.wind(), state.camera.position, game_delta); // drawn as it moved next frame

@@ -5083,10 +5083,40 @@ changes water or terrain works with them out of the way (`GroundAsSaved`;
 they go back where they were), so none ever becomes the author's by
 accident, and none can be edited by command while it is only left. So
 afterwards the crater is a lake like any other (drawn, floated on, heard,
-in the voxels) and costs what one costs. Not yet: the river below a
-filling hole running dry, and a hole still filling slower than 5 mm a
-second left at the level it had reached (piece 4b); game saves keeping
+in the voxels) and costs what one costs. Not yet: a hole still filling slower than 5 mm a
+second is left at the level it had reached (piece 4c); game saves keeping
 these lakes (piece 7).
+
+**The river below runs dry, and fills again (piece 4b).** A window woken
+in a river finds where the river's path leaves it (`WaterWake::outflow`),
+and twice a second measures the water leaving through that side on the
+surface read back (depth times speed outward along a line just inside the
+held cells; what comes back in counts as none) against what left there as
+it was woken: `running`, 0 under a tenth of it, 1 from six tenths (the two
+measures are not alike enough for more). `RiverBelow` runs the river
+beyond by it: the path from the window's side on down cut into stretches
+of about the river's width, each a reach of a `world::RiverNetwork` whose
+inflow is held at `running` times the river's flow, stepped on the hydro
+clock (`Settings::time_scale`, 10: the river's model only; the window's
+water stays real time). Each point's surface stands as deep over its
+ground as its flow makes it (depth as flow to the 3/5; dry, a tenth of a
+metre under the ground). So while the hole takes the river the bed beyond
+empties from the window's side down (a 120 m river in the test: dry below
+the window in 3 s, at its end in about 15), and once the hole is full, or
+the window sleeps, the front runs back down it and the river is the saved
+one again, point for point. The window's own water follows at its side:
+the cells held at the river's level there are held as much lower
+(`WaterWake::lower_outflow`, `WaterSimInput::hold`: one upload a
+centimetre), so the stretch between hole and side drains and fills with
+it. The scene's river is changed through `PhysicsState::run_river` ten
+times a second at most and only when a level moved a centimetre; its path
+as saved is kept aside as the dents are (stopping puts it back; saves,
+undo and commands see it as saved; changed by its author meanwhile it is
+theirs). Each change is one river's strip cut again (`WaterMeshes`) and
+the physics' water set again. Not yet: one river at a time (a second
+window on a river still refilling starts it from full); a hole still
+filling after the window sleeps (piece 4c); the far ground, voxels and
+navigation following the dry bed (piece 7).
 
 ## Navigation
 

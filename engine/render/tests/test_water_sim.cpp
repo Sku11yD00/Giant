@@ -103,6 +103,13 @@ GIANT_TEST("water sim: a step records its seven passes; windows past the pool's 
     device->end_frame();
     GIANT_CHECK(device->last_frame_stats().dispatches ==
                 2); // the water pushed aside, then the new lift
+
+    // The held levels changed mid-run: an upload, no pass; a wrong size is refused.
+    cmd = device->begin_frame(nullptr);
+    GIANT_CHECK(sim.set_hold(*cmd, grid.hold()));
+    GIANT_CHECK(!sim.set_hold(*cmd, std::vector<float>(5, 0.0f)));
+    device->end_frame();
+    GIANT_CHECK(device->last_frame_stats().dispatches == 0);
 }
 
 GIANT_TEST("water sim: sources are summed per cell, bad ones left out, at most the cap kept") {
