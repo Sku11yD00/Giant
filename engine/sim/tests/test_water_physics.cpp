@@ -664,3 +664,128 @@ GIANT_TEST("water: what has some of it under water is listed with the surface ov
     physics.step(1.0 / 60.0);
     for (const InWater& w : physics.in_water()) GIANT_CHECK(w.character == 0);
 }
+
+GIANT_TEST("water: where it moves, a hole in a lake is dry until it fills; the flow carries what floats; gone, the lake again") {
+    JobSystem jobs(2);
+    PhysicsWorld physics(jobs);
+    physics.add(box({0.0, -4.5, 0.0}, {100.0f, 0.5f, 100.0f})); // a bed 4 m down
+    const std::vector<world::Water> water{lake(0.0f)};
+    physics.set_water(water);
+    const BodyId cube = physics.add(box({0.0, -0.2, 0.0}, {0.5f, 0.5f, 0.5f}, Motion::dynamic, 400.0f));
+    const BodyId far_cube = physics.add(box({30.0, -0.2, 0.0}, {0.5f, 0.5f, 0.5f}, Motion::dynamic, 400.0f));
+    run(physics, 4.0);
+    GIANT_CHECK(std::abs(physics.state(cube)->position.y - 0.1) < 0.1); // floats 0.4 under
+    run(physics, 4.0); // (long enough to sleep where it floats)
+
+    // A window of 21 by 21 corners 1 m apart round the first cube: emptied.
+    const u32 n = 21;
+    std::vector<float> level(n * n, -5.0f), flow_x(n * n, 0.0f), flow_z(n * n, 0.0f);
+    PhysicsWorld::MovingWater window;
+    window.x = -10.0;
+    window.z = -10.0;
+    window.base = 0.0;
+    window.spacing = 1.0f;
+    window.across = window.down = n;
+    window.level = level;
+    window.flow_x = flow_x;
+    window.flow_z = flow_z;
+    physics.set_moving_water(&window);
+    GIANT_CHECK(physics.has_moving_water());
+    GIANT_CHECK(!physics.water_at(0.0, 0.0) || physics.water_at(0.0, 0.0)->level < -4.0f);
+    GIANT_CHECK(physics.water_at(30.0, 0.0) && physics.water_at(30.0, 0.0)->level == 0.0f);
+    run(physics, 3.0);
+    GIANT_CHECK(physics.state(cube)->position.y < -3.0); // fell to the bed (woken, though it slept)
+    GIANT_CHECK(std::abs(physics.state(far_cube)->position.y - 0.1) < 0.1); // outside: the lake as it was
+
+    // It fills to 1 m under the lake, running along +x at 2 m/s: the cube
+    // rises (woken on the dry bed) and is carried.
+    std::fill(level.begin(), level.end(), -1.0f);
+    std::fill(flow_x.begin(), flow_x.end(), 2.0f);
+    physics.set_moving_water(&window);
+    const std::optional<world::WaterHere> here = physics.water_at(0.5, 0.5);
+    GIANT_CHECK(here && std::abs(here->level + 1.0f) < 1e-4f && std::abs(here->flow_x - 2.0f) < 1e-4f);
+    GIANT_CHECK(here && here->water != nullptr && here->water->name == "lake");
+    const double x_before = physics.state(cube)->position.x;
+    run(physics, 3.0);
+    GIANT_CHECK(std::abs(physics.state(cube)->position.y - (-0.9)) < 0.15);
+    GIANT_CHECK(physics.state(cube)->position.x > x_before + 1.0);
+
+    // Between corners the surface is between theirs.
+    level[10 * n + 10] = 1.0f; // the corner at (0, 0)
+    physics.set_moving_water(&window);
+    GIANT_CHECK(std::abs(physics.water_at(0.5, 0.0)->level - 0.0f) < 1e-4f);
+
+    // Unusable ones are none: the lake again.
+    window.across = 1;
+    physics.set_moving_water(&window);
+    GIANT_CHECK(!physics.has_moving_water());
+    window.across = n;
+    window.water = 7;
+    physics.set_moving_water(&window);
+    GIANT_CHECK(!physics.has_moving_water());
+    window.water = 0;
+    level[3] = std::numeric_limits<float>::quiet_NaN(); // (a bad corner: dry there)
+    physics.set_moving_water(&window);
+    GIANT_CHECK(physics.has_moving_water());
+    physics.set_moving_water(nullptr);
+    GIANT_CHECK(!physics.has_moving_water());
+    GIANT_CHECK(physics.water_at(0.0, 0.0) && physics.water_at(0.0, 0.0)->level == 0.0f);
+    // The water set again while it moves: it goes too (given again after).
+    physics.set_moving_water(&window);
+    physics.set_water(water);
+    GIANT_CHECK(!physics.has_moving_water());
+}
+
+GIANT_TEST("water: under moving water that stands still what rests sleeps; the water reaching it wakes it; a sea "
+           "over the window is the sea still") {
+    JobSystem jobs(2);
+    PhysicsWorld physics(jobs);
+    physics.add(box({0.0, -4.5, 0.0}, {100.0f, 0.5f, 100.0f})); // a bed 4 m down
+    world::Water sea;
+    sea.name = "sea";
+    sea.kind = world::WaterKind::sea;
+    sea.level = -3.0f; // 1 m of sea over the bed, everywhere
+    sea.waves = 0.0f;
+    const std::vector<world::Water> water{sea, lake(0.0f)};
+    physics.set_water(water);
+    std::vector<BodyId> rocks; // sunk, on the bed
+    for (int k = 0; k < 20; ++k) {
+        rocks.push_back(physics.add(box({-8.0 + 4.0 * (k % 5), -3.5, -6.0 + 4.0 * (k / 5)}, {0.5f, 0.5f, 0.5f},
+                                        Motion::dynamic, 3000.0f)));
+    }
+    const u32 n = 41;
+    std::vector<float> level(n * n, 0.0f), flow_x(n * n, 0.0f), flow_z(n * n, 0.0f);
+    PhysicsWorld::MovingWater window;
+    window.x = -20.0;
+    window.z = -20.0;
+    window.spacing = 1.0f;
+    window.across = window.down = n;
+    window.level = level;
+    window.flow_x = flow_x;
+    window.flow_z = flow_z;
+    window.water = 1;
+    // Still, given every step for 6 s: they all go to sleep and stay asleep.
+    u32 awake_late = 0;
+    for (int step = 0; step < 360; ++step) {
+        physics.set_moving_water(&window);
+        physics.step(1.0 / 60.0);
+        if (step >= 240) awake_late += physics.stats().active;
+    }
+    GIANT_CHECK(awake_late == 0);
+    GIANT_CHECK(physics.water_at(0.0, 0.0)->water->name == "lake");
+    // Ripples on top (4 m over them) do not wake them either.
+    for (int step = 0; step < 60; ++step) {
+        std::fill(level.begin(), level.end(), 0.2f * static_cast<float>(step % 2));
+        physics.set_moving_water(&window);
+        physics.step(1.0 / 60.0);
+    }
+    GIANT_CHECK(physics.stats().active == 0);
+    // Emptied down to under the sea: the sea is still there (its level, its name).
+    std::fill(level.begin(), level.end(), -5.0f);
+    physics.set_moving_water(&window);
+    const std::optional<world::WaterHere> here = physics.water_at(0.0, 0.0);
+    GIANT_CHECK(here && here->level == -3.0f && here->water->name == "sea");
+    // The surface passing them wakes them.
+    run(physics, 0.5);
+    GIANT_CHECK(physics.stats().active > 0);
+}

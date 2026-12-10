@@ -8,7 +8,9 @@
 #include <algorithm>
 #include <bit>
 #include <cmath>
+#include <cstddef>
 #include <cstring>
+#include <iterator>
 
 namespace giant::render {
 
@@ -16,6 +18,8 @@ static_assert(k_water_window_cells == k_water_sim_cells, "renderer.h says how bi
 
 namespace {
 constexpr u32 k_group = 8; // water_sim.slang's numthreads(8, 8, 1)
+// Frames a kept surface is still given (older: none; as Renderer::water_seen).
+constexpr u64 k_kept_frames = 8;
 constexpr u32 k_mesh_vertex_bytes = (k_water_mesh_quads + 1) * (k_water_mesh_quads + 1) * 32;
 constexpr u32 k_mesh_index_bytes = k_water_mesh_quads * k_water_mesh_quads * 6 * 4;
 constexpr u32 k_mesh_extras_bytes = 64 * 1024; // the frame's looks, waves, swell and sea rings
@@ -78,6 +82,14 @@ WaterSim::WaterSim(rhi::Device& device) : m_device(device) {
     desc.size = k_mesh_vertex_bytes + k_mesh_index_bytes + k_mesh_extras_bytes;
     desc.name = "water sim: its surface";
     m_mesh = m_device.create_buffer(desc);
+    rhi::BufferDesc kept;
+    kept.size = k_mesh_vertex_bytes;
+    kept.usage = rhi::BufferUsage::none;
+    kept.memory = rhi::Memory::readback;
+    kept.name = "water sim: its surface, read back";
+    for (Kept& k : m_kept) {
+        k.buffer = m_device.create_buffer(kept);
+    }
     if (!usable()) {
         log_error("render", "could not make the water sim's pipelines or window");
     }
@@ -92,6 +104,9 @@ WaterSim::~WaterSim() {
     }
     m_device.destroy(m_state);
     m_device.destroy(m_mesh);
+    for (const Kept& k : m_kept) {
+        m_device.destroy(k.buffer);
+    }
 }
 
 bool WaterSim::usable() const {
@@ -307,6 +322,72 @@ WaterSim::Mesh WaterSim::mesh(rhi::CommandList& cmd, const Vec3& origin, u32 loo
     m.extras_offset = k_mesh_vertex_bytes + k_mesh_index_bytes;
     m.extras_room = k_mesh_extras_bytes;
     return m;
+}
+
+void WaterSim::keep_surface(rhi::CommandList& cmd, const Vec3& origin, u64 start) {
+    if (!started()) {
+        return;
+    }
+    // (One being written, the frames in flight, one to read.)
+    static_assert(sizeof(m_kept) / sizeof(Kept) > rhi::Device::k_frames_in_flight);
+    const u64 frame = m_device.frames_completed();
+    Kept& k = m_kept[frame % std::size(m_kept)];
+    if (!k.buffer.valid()) {
+        return;
+    }
+    const u32 stride = mesh_stride(m_width, m_height);
+    const u32 quads_x = (m_width + stride - 1) / stride, quads_z = (m_height + stride - 1) / stride;
+    cmd.barrier(m_mesh, rhi::ResourceState::copy_source);
+    cmd.copy_buffer(k.buffer, 0, m_mesh, 0,
+                    static_cast<u64>(quads_x + 1) * (quads_z + 1) * sizeof(gpu::WaterVertex));
+    k.frame = frame;
+    k.start = start;
+    k.pitch = quads_x + 1;
+    // (Whole quads only: a last one cut short by the window's edge is left out.)
+    k.across = m_width / stride + 1;
+    k.down = m_height / stride + 1;
+    k.spacing = m_spacing * static_cast<float>(stride);
+    k.origin_y = origin.y;
+}
+
+bool WaterSim::surface(WaterSimSurface& out) const {
+    if (m_device.backend() == rhi::Backend::null) {
+        return false; // (nothing runs to read)
+    }
+    const u64 now = m_device.frames_completed();
+    const Kept* best = nullptr;
+    for (const Kept& k : m_kept) {
+        if (k.frame != ~u64{0} && k.frame + rhi::Device::k_frames_in_flight <= now &&
+            now - k.frame <= k_kept_frames && (best == nullptr || k.frame > best->frame)) {
+            best = &k;
+        }
+    }
+    const u8* bytes = best != nullptr ? m_device.mapped(best->buffer) : nullptr;
+    if (bytes == nullptr || best->across < 2 || best->down < 2) {
+        return false;
+    }
+    out.start = best->start;
+    out.across = best->across;
+    out.down = best->down;
+    out.spacing = best->spacing;
+    const usize corners = static_cast<usize>(best->across) * best->down;
+    out.level.resize(corners);
+    out.flow_x.resize(corners);
+    out.flow_z.resize(corners);
+    for (u32 j = 0; j < best->down; ++j) {
+        for (u32 i = 0; i < best->across; ++i) {
+            const u8* v =
+                bytes + (static_cast<usize>(j) * best->pitch + i) * sizeof(gpu::WaterVertex);
+            float y = 0.0f, flow[2] = {0.0f, 0.0f};
+            std::memcpy(&y, v + offsetof(gpu::WaterVertex, position) + 4, 4);
+            std::memcpy(flow, v + offsetof(gpu::WaterVertex, flow), 8);
+            const usize c = static_cast<usize>(j) * best->across + i;
+            out.level[c] = y - best->origin_y;
+            out.flow_x[c] = flow[0];
+            out.flow_z[c] = flow[1];
+        }
+    }
+    return true;
 }
 
 WaterSim::State WaterSim::read(rhi::Device& device) const {

@@ -627,6 +627,136 @@ struct PhysicsWorld::Impl {
     // How far over its still level any sea may rise now.
     double swell_reach() const { return static_cast<double>(sea_lift) * static_cast<double>(world::swell_most(swell)); }
 
+    // Water that moves (set_moving_water): its corners, copied.
+    struct Moving {
+        bool on = false;
+        double x = 0.0, z = 0.0, base = 0.0, spacing = 0.0;
+        u32 across = 0, down = 0;
+        u32 water = 0;
+        float top = 0.0f; // its highest surface (from base)
+        std::vector<float> level, flow_x, flow_z;
+        // Waking what its surface passes: each corner's level when the
+        // bodies by it were last woken, and the box of the corners that
+        // have moved from that since (woken together, a few times a second).
+        std::vector<float> woken_level;
+        bool stirred = false;
+        u32 i0 = 0, j0 = 0, i1 = 0, j1 = 0;
+        float low = 0.0f, high = 0.0f;
+        double since = 0.0; // seconds since the last such waking
+    } moving_water;
+    static constexpr float k_moving_wake_change = 0.02f; // metres a corner's surface moves before it wakes what is there
+    static constexpr double k_moving_wake_every = 0.25;
+    static constexpr float k_moving_wake_reach = 1.0f; // metres over and under the surface's sweep
+    bool in_moving(double x, double z) const {
+        return moving_water.on && x >= moving_water.x && z >= moving_water.z && x <= moving_water.x + moving_water.spacing * (moving_water.across - 1) &&
+               z <= moving_water.z + moving_water.spacing * (moving_water.down - 1);
+    }
+    // The moving water at a point in_moving: its surface and flow, between
+    // the four corners round it.
+    world::WaterHere moving_at(double x, double z) const {
+        const double fx = std::clamp((x - moving_water.x) / moving_water.spacing, 0.0, static_cast<double>(moving_water.across - 1));
+        const double fz = std::clamp((z - moving_water.z) / moving_water.spacing, 0.0, static_cast<double>(moving_water.down - 1));
+        const u32 i = std::min(static_cast<u32>(fx), moving_water.across - 2);
+        const u32 j = std::min(static_cast<u32>(fz), moving_water.down - 2);
+        const float a = static_cast<float>(fx - i), b = static_cast<float>(fz - j);
+        const usize c = static_cast<usize>(j) * moving_water.across + i;
+        const auto mix = [&](const std::vector<float>& v) {
+            const float near = v[c] + (v[c + 1] - v[c]) * a;
+            const float far = v[c + moving_water.across] + (v[c + moving_water.across + 1] - v[c + moving_water.across]) * a;
+            return near + (far - near) * b;
+        };
+        world::WaterHere here;
+        here.water = &water[moving_water.water]; // (kept in range: set_moving, set_water)
+        here.level = static_cast<float>(moving_water.base + static_cast<double>(mix(moving_water.level)));
+        here.flow_x = mix(moving_water.flow_x);
+        here.flow_z = mix(moving_water.flow_z);
+        return here;
+    }
+    void wake_in_moving() {
+        if (!moving_water.on) return;
+        constexpr float far = 1.0e7f;
+        wake_in(JPH::AABox(JPH::Vec3(static_cast<float>(moving_water.x), -far, static_cast<float>(moving_water.z)),
+                           JPH::Vec3(static_cast<float>(moving_water.x + moving_water.spacing * (moving_water.across - 1)),
+                                     // (up to where still water stood too: what floated on it falls)
+                                     std::max(static_cast<float>(moving_water.base) + moving_water.top, water_top) + 1.0f,
+                                     static_cast<float>(moving_water.z + moving_water.spacing * (moving_water.down - 1)))));
+        moving_water.woken_level = moving_water.level;
+        moving_water.stirred = false;
+        moving_water.since = 0.0;
+    }
+    // Only what the surface has passed since it was last woken: a body
+    // asleep on a dry bed the water reaches, one afloat where the level
+    // moves. Under still water, or sunk well under it, they sleep on.
+    void wake_stirred() {
+        if (!moving_water.on || !moving_water.stirred) return;
+        const Moving& m = moving_water;
+        const float base = static_cast<float>(m.base);
+        wake_in(JPH::AABox(JPH::Vec3(static_cast<float>(m.x + m.spacing * m.i0), base + m.low - k_moving_wake_reach,
+                                     static_cast<float>(m.z + m.spacing * m.j0)),
+                           JPH::Vec3(static_cast<float>(m.x + m.spacing * m.i1), base + m.high + k_moving_wake_reach,
+                                     static_cast<float>(m.z + m.spacing * m.j1))));
+        moving_water.stirred = false;
+        moving_water.since = 0.0;
+    }
+    void set_moving(const PhysicsWorld::MovingWater* w) {
+        const bool was = moving_water.on;
+        const usize corners = w != nullptr ? static_cast<usize>(w->across) * w->down : 0;
+        const bool usable = w != nullptr && w->across >= 2 && w->down >= 2 && w->across <= 4097 && w->down <= 4097 &&
+                            std::isfinite(w->x) && std::isfinite(w->z) && std::isfinite(w->base) &&
+                            std::isfinite(w->spacing) && w->spacing > 0.0f && w->level.size() == corners &&
+                            w->flow_x.size() == corners && w->flow_z.size() == corners && w->water < water.size();
+        if (!usable) {
+            if (was) wake_in_moving(); // (gone: what rode it falls, or floats on the still water)
+            moving_water.on = false;
+            return;
+        }
+        // (Another rectangle: all of it anew.)
+        const bool same = was && moving_water.x == w->x && moving_water.z == w->z && moving_water.base == w->base &&
+                          moving_water.spacing == static_cast<double>(w->spacing) && moving_water.across == w->across &&
+                          moving_water.down == w->down && moving_water.woken_level.size() == corners;
+        if (was && !same) wake_in_moving();
+        moving_water.x = w->x;
+        moving_water.z = w->z;
+        moving_water.base = w->base;
+        moving_water.spacing = static_cast<double>(w->spacing);
+        moving_water.across = w->across;
+        moving_water.down = w->down;
+        moving_water.water = w->water;
+        moving_water.level.resize(corners);
+        moving_water.flow_x.resize(corners);
+        moving_water.flow_z.resize(corners);
+        float top = -std::numeric_limits<float>::infinity();
+        for (usize n = 0; n < corners; ++n) {
+            // (A bad number: dry there, still.)
+            const bool good = std::isfinite(w->level[n]) && std::isfinite(w->flow_x[n]) && std::isfinite(w->flow_z[n]);
+            moving_water.level[n] = good ? w->level[n] : -1.0e6f;
+            moving_water.flow_x[n] = good ? w->flow_x[n] : 0.0f;
+            moving_water.flow_z[n] = good ? w->flow_z[n] : 0.0f;
+            top = std::max(top, moving_water.level[n]);
+            if (same && std::abs(moving_water.level[n] - moving_water.woken_level[n]) > k_moving_wake_change) {
+                Moving& m = moving_water;
+                const u32 i = static_cast<u32>(n % m.across), j = static_cast<u32>(n / m.across);
+                const float low = std::min(m.level[n], m.woken_level[n]), high = std::max(m.level[n], m.woken_level[n]);
+                // (The squares round the corner: its level reaches a spacing each way.)
+                const u32 i0 = i > 0 ? i - 1 : 0, j0 = j > 0 ? j - 1 : 0;
+                const u32 i1 = std::min(i + 1, m.across - 1), j1 = std::min(j + 1, m.down - 1);
+                if (!m.stirred) {
+                    m.stirred = true;
+                    m.i0 = i0, m.j0 = j0, m.i1 = i1, m.j1 = j1;
+                    m.low = low, m.high = high;
+                } else {
+                    m.i0 = std::min(m.i0, i0), m.j0 = std::min(m.j0, j0);
+                    m.i1 = std::max(m.i1, i1), m.j1 = std::max(m.j1, j1);
+                    m.low = std::min(m.low, low), m.high = std::max(m.high, high);
+                }
+                m.woken_level[n] = m.level[n];
+            }
+        }
+        moving_water.top = top;
+        moving_water.on = true;
+        if (!same) wake_in_moving(); // (come, or moved: all in it)
+    }
+
     static i64 water_square(double v) { return static_cast<i64>(std::floor(v / k_water_cell)); }
     static u64 water_key(i64 x, i64 z) {
         return (static_cast<u64>(static_cast<u32>(x)) << 32) | static_cast<u64>(static_cast<u32>(z));
@@ -635,6 +765,7 @@ struct PhysicsWorld::Impl {
     void set_water(std::span<const world::Water> w) {
         std::vector<world::Water> copy(w.begin(), w.end()); // (w may be this world's own)
         water = std::move(copy);
+        moving_water.on = false; // (the water it was one of may be another now: given again by who gives it)
         water_parts.clear();
         water_everywhere.clear();
         water_grid.clear();
@@ -699,13 +830,23 @@ struct PhysicsWorld::Impl {
     }
     std::optional<world::WaterHere> water_over(double x, double z, double bottom,
                                                std::vector<WaterFound>& found) const {
-        if (!(static_cast<double>(water_top) + swell_reach() > bottom) || !std::isfinite(x) || !std::isfinite(z)) {
+        if (!std::isfinite(x) || !std::isfinite(z)) return std::nullopt;
+        // Water that moves: its own surface there in place of the lakes and
+        // rivers (it was woken from them); a sea over it is the sea still.
+        const bool moves = in_moving(x, z);
+        if (moves && water_everywhere.empty()) {
+            const world::WaterHere here = moving_at(x, z);
+            if (!(static_cast<double>(here.level) > bottom)) return std::nullopt;
+            return here;
+        }
+        if (!moves && !(static_cast<double>(water_top) + swell_reach() > bottom)) {
             return std::nullopt;
         }
         found.clear();
         const auto offer = [&](u32 n) {
             const WaterPart& part = water_parts[n];
             if (!part.everywhere && (x < part.x0 || x > part.x1 || z < part.z0 || z > part.z1)) return;
+            if (moves && water[part.water].kind != world::WaterKind::sea) return;
             double nearness = 0.0;
             std::optional<world::WaterHere> h = world::water_part_at(water[part.water], part.segment, x, z, nearness);
             if (!h) return;
@@ -732,6 +873,7 @@ struct PhysicsWorld::Impl {
             for (const u32 n : square->second) offer(n);
         }
         std::optional<world::WaterHere> best;
+        if (moves) best = moving_at(x, z);
         for (const WaterFound& f : found) {
             if (!best || f.here.level > best->level) best = f.here;
         }
@@ -821,7 +963,11 @@ struct PhysicsWorld::Impl {
 
     void float_bodies(float dt) {
         ++floated;
-        if (water_parts.empty()) return; // (no water: nothing seen dry; water set, the first step makes none)
+        if (water_parts.empty() && !moving_water.on) return; // (no water: nothing seen dry; water set, the first step makes none)
+        if (moving_water.on) {
+            moving_water.since += static_cast<double>(dt);
+            if (moving_water.since >= k_moving_wake_every) wake_stirred();
+        }
         JPH::BodyIDVector active;
         system.GetActiveBodies(JPH::EBodyType::RigidBody, active);
         const JPH::Vec3 gravity = system.GetGravity();
@@ -2286,6 +2432,10 @@ void PhysicsWorld::set_water(std::span<const world::Water> water, bool wake) {
     m_impl->set_water(water);
     if (wake) m_impl->wake_in_water(); // and where it is
 }
+
+void PhysicsWorld::set_moving_water(const MovingWater* window) { m_impl->set_moving(window); }
+
+bool PhysicsWorld::has_moving_water() const { return m_impl->moving_water.on; }
 
 void PhysicsWorld::wake_in_water() { m_impl->wake_in_water(); }
 

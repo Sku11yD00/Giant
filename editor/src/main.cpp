@@ -608,6 +608,8 @@ int run(const Options& options) {
     editor::FootfallState footfalls;
     state.footfalls = &footfalls;
     editor::WaterWake water_wake; // water stirred up where the ground is struck
+    render::WaterSimSurface water_sim_surface; // (its surface read back: kept, room for the biggest from the start)
+    water_sim_surface.reserve();
     editor::FollowerState followers;
     state.followers = &followers;
     editor::HandState hands;
@@ -1272,6 +1274,11 @@ int run(const Options& options) {
         swell_track.update(weather.wind().velocity, water_seconds);
         physics.world().set_swell(swell_track.swell(), water_seconds);
         water_seconds += game_delta;
+        {
+            // What floats rides the water that moves, as the GPU last finished it.
+            const bool read = water_wake.awake() && renderer->water_sim_surface(water_sim_surface);
+            water_wake.float_on(physics.world(), read ? &water_sim_surface : nullptr);
+        }
         physics.update(state.scene, scene_frame.take_for_followers(), game_delta);
         walkers.after_step(); // drawn where they walked
         ragdolls.after_step(); // posed by their bones (handed to the animation below)

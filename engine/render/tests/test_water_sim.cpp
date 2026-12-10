@@ -177,6 +177,63 @@ GIANT_TEST("water sim: d3d12 the GPU's water follows the CPU's step for step") {
     GIANT_CHECK(worst(gpu.speed_x, cpu.speed_x()) < 2.0e-2f);
     GIANT_CHECK(worst(gpu.speed_z, cpu.speed_z()) < 2.0e-2f);
     GIANT_CHECK(worst(gpu.flow_x, cpu.flow_x()) < 2.0e-2f);
+
+    // Its surface kept for the CPU (what floats): none before the GPU is
+    // done with a kept one, then each corner the mean of the wet cells
+    // round it, measured from the window's own height.
+    WaterSimSurface surface;
+    GIANT_CHECK(!sim.surface(surface));
+    cmd = device->begin_frame(nullptr);
+    GIANT_CHECK(cmd != nullptr);
+    if (cmd == nullptr) {
+        return;
+    }
+    const Vec3 origin{100.0f, 5.0f, -40.0f};
+    GIANT_CHECK(sim.mesh(*cmd, origin, 0).index_count > 0);
+    sim.keep_surface(*cmd, origin, 9);
+    device->end_frame();
+    for (u32 n = 0; n < rhi::Device::k_frames_in_flight + 1; ++n) {
+        GIANT_CHECK(device->begin_frame(nullptr) != nullptr);
+        device->end_frame();
+    }
+    GIANT_CHECK(sim.surface(surface));
+    GIANT_CHECK(surface.start == 9 && surface.across == cpu.width() + 1 && surface.down == cpu.height() + 1);
+    GIANT_CHECK(surface.spacing == cpu.spacing());
+    float worst_level = 0.0f, worst_flow = 0.0f;
+    u32 compared = 0;
+    for (u32 j = 1; j < cpu.height(); ++j) {
+        for (u32 i = 1; i < cpu.width(); ++i) {
+            if (i >= 39 && i <= 47 && j >= 17 && j <= 24) {
+                continue; // (by the foot: its lift is in the surface)
+            }
+            float level = 0.0f, flow_x = 0.0f;
+            bool wet = true;
+            for (u32 n = 0; n < 4; ++n) {
+                const u32 ci = i - 1 + n % 2, cj = j - 1 + n / 2;
+                const usize c = cpu.cell(ci, cj);
+                wet = wet && cpu.depth()[c] > 0.05f;
+                level += 0.25f * (cpu.bed()[c] + cpu.depth()[c]);
+                flow_x += 0.125f * (cpu.speed_x()[static_cast<usize>(cj) * (cpu.width() + 1) + ci] +
+                                    cpu.speed_x()[static_cast<usize>(cj) * (cpu.width() + 1) + ci + 1]);
+            }
+            if (!wet) {
+                continue;
+            }
+            const usize at = static_cast<usize>(j) * surface.across + i;
+            worst_level = std::max(worst_level, std::abs(surface.level[at] - level));
+            worst_flow = std::max(worst_flow, std::abs(surface.flow_x[at] - flow_x));
+            ++compared;
+        }
+    }
+    GIANT_CHECK(compared > 100);
+    GIANT_CHECK(worst_level < 5.0e-3f);
+    GIANT_CHECK(worst_flow < 3.0e-2f);
+    // Old ones are not given: eight frames on, none.
+    for (u32 n = 0; n < 9; ++n) {
+        GIANT_CHECK(device->begin_frame(nullptr) != nullptr);
+        device->end_frame();
+    }
+    GIANT_CHECK(!sim.surface(surface));
     GIANT_CHECK(!device->device_lost());
     GIANT_CHECK(device->validation_errors() == 0);
 }
