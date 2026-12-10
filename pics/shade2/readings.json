@@ -1,0 +1,242 @@
+{
+ "base": {
+  "multisampling": true,
+  "multisampling_samples": 4,
+  "multisampling_surfaces": 3,
+  "shadow_softness": 1.0
+ },
+ "square/a_surf3": {
+  "shading": 7.11,
+  "total": 10.0,
+  "multisampling": 0.095
+ },
+ "square/b_surf2": {
+  "shading": 6.47,
+  "total": 9.46,
+  "multisampling": 0.095
+ },
+ "square/c_msaa_off": {
+  "shading": 5.61,
+  "total": 8.59,
+  "multisampling": 0
+ },
+ "square/d_surf2_soft0": {
+  "shading": 7.1,
+  "total": 10.23,
+  "multisampling": 0.099
+ },
+ "grove_edge/a_surf3": {
+  "shading": 9.96,
+  "total": 13.58,
+  "multisampling": 0.105
+ },
+ "grove_edge/b_surf2": {
+  "shading": 8.82,
+  "total": 12.41,
+  "multisampling": 0.105
+ },
+ "grove_edge/c_msaa_off": {
+  "shading": 6.05,
+  "total": 8.82,
+  "multisampling": 0
+ },
+ "grove_edge/d_surf2_soft0": {
+  "shading": 8.26,
+  "total": 11.43,
+  "multisampling": 0.103
+ },
+ "in_forest/a_surf3": {
+  "shading": 16.33,
+  "total": 20.57,
+  "multisampling": 0.126
+ },
+ "forest_last_frame": {
+  "air_light": true,
+  "ambient_occlusion": true,
+  "cells": {
+   "changed": 0,
+   "count": 1089,
+   "held": 0,
+   "looked": 0,
+   "past": 0,
+   "split": 0,
+   "whole": 964
+  },
+  "clusters": 82454,
+  "contact_shadows": true,
+  "decal_overflow": false,
+  "decals": 0,
+  "draws": 6,
+  "exposure": {
+   "auto": true,
+   "bloom": true,
+   "measured": true,
+   "multiplier": 12.125731468200684,
+   "scene_stops": -7.16315221786499
+  },
+  "far_field": {
+   "culled": 2397,
+   "on": true
+  },
+  "from_gpu": true,
+  "gi": {
+   "allowed": 256,
+   "bodies": 0,
+   "cleared": 0,
+   "fixed_ms": 0.9907252788543701,
+   "lamps": 0,
+   "lit": 256,
+   "ms_per_brick": 0.0,
+   "on": true,
+   "waiting": 0
+  },
+  "glass": false,
+  "instances": 2535,
+  "lamp_shadows": {
+   "culls": 0,
+   "drawn": 0,
+   "lights": 0,
+   "no_room": 0,
+   "small": 0,
+   "tiles": 0,
+   "waiting": 0
+  },
+  "lamps_in_view": 0,
+  "light_overflow": false,
+  "lights": 0,
+  "lights_merged": 0,
+  "materials": 15,
+  "multisampled": true,
+  "occluded_clusters": 7121,
+  "occluded_instances": 25,
+  "occluders": 0,
+  "overflow": false,
+  "particles": {
+   "alive": 0,
+   "born": 0,
+   "cut": 0,
+   "drawn": false,
+   "dropped": 0
+  },
+  "planar_reflection": false,
+  "planar_reflector": 0,
+  "planar_water": false,
+  "post_draws": 7,
+  "reflections": {
+   "glossy": true,
+   "screen": true,
+   "voxel": true
+  },
+  "samples": 4,
+  "shadows": {
+   "behind": 0,
+   "capacity": 2048,
+   "current_weight": 1.0,
+   "drawn": 0,
+   "draws": 0,
+   "giant_joints_moved": 0,
+   "giants": 0,
+   "missing": 0,
+   "on": true,
+   "pages": 1170,
+   "previous": false,
+   "soft_reach": 0.5,
+   "swayed": 0,
+   "waiting": 0
+  },
+  "sky": {
+   "cloud_shadows": true,
+   "clouds": true,
+   "cover_bodies": 0,
+   "falling": false,
+   "on": true,
+   "physical": true,
+   "weather_cover": false,
+   "wet_surfaces": false
+  },
+  "streaming": {
+   "evicted": 0,
+   "pool_bytes": 268435456,
+   "pool_used_bytes": 141812688,
+   "resident_groups": 4292,
+   "streamed_in": 0,
+   "total_groups": 12834,
+   "waiting": 0
+  },
+  "subsurface_scattering": false,
+  "textures": {
+   "bytes": 0,
+   "changing": 0,
+   "count": 0,
+   "feedback": false,
+   "streamed_bytes": 0
+  },
+  "triangles": 5601865,
+  "voxels": {
+   "begun_here": 0,
+   "bricks": 17495,
+   "bricks_ms": 0.001600000075995922,
+   "building": 0,
+   "built": 0,
+   "capacity": 32768,
+   "changes": 0,
+   "changes_ms": 0.004100000020116568,
+   "cpu_ms": 0.0066999997943639755,
+   "find_ms": 9.999999747378752e-05,
+   "handoff_ms": 0.0,
+   "looks": 0,
+   "marked": 0,
+   "missing": 0,
+   "overflow": false,
+   "owed": 0,
+   "pending": 0,
+   "rebuilds": 9,
+   "shift_ms": 0.0007999999797903001,
+   "stalled_ms": 0.0,
+   "waiting": 0
+  },
+  "water": {
+   "broken_lakes": 0,
+   "dropped": 0,
+   "overflow": false,
+   "swell": 0.2105148583650589,
+   "triangles": 14,
+   "underwater": false
+  }
+ },
+ "in_forest/b_surf2": {
+  "shading": 14.24,
+  "total": 18.5,
+  "multisampling": 0.126
+ },
+ "in_forest/c_msaa_off": {
+  "shading": 9.74,
+  "total": 13.27,
+  "multisampling": 0
+ },
+ "in_forest/d_surf2_soft0": {
+  "shading": 10.49,
+  "total": 14.67,
+  "multisampling": 0.126
+ },
+ "shadow_close/a_surf3": {
+  "shading": 8.91,
+  "total": 12.28,
+  "multisampling": 0.11
+ },
+ "shadow_close/b_surf2": {
+  "shading": 8.05,
+  "total": 11.47,
+  "multisampling": 0.11
+ },
+ "shadow_close/c_msaa_off": {
+  "shading": 6.48,
+  "total": 9.39,
+  "multisampling": 0
+ },
+ "shadow_close/d_surf2_soft0": {
+  "shading": 7.19,
+  "total": 10.65,
+  "multisampling": 0.11
+ }
+}
