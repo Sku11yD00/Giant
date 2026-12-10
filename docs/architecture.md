@@ -5154,31 +5154,46 @@ over a sill rises slower than counts as moving, so the window sleeps and
 leaves it part full. `WaterWake::watch` keeps how fast each corner's level
 rose between its last two looks, and `leave` gives, for each lake left
 that was rising over half a millimetre a second and not joined to the
-scene's water (`take_rising`): that rate, the window's ground a sample a
-square (the scene's own water and the other lakes left standing in it as
-walls at their levels), how full its hollow is at each level
-(`world::basin_curve`), and how high it will stand: where the hollow
-spills, the water beside it, or the water that woke it, whichever is
-lowest. `LakesFilling` takes what raised it that fast where it stood as
-its inflow and lets that go on coming in on the hydro clock
-(`Settings::time_scale`, 10, as the river's): the lake stands as high as
-its hollow holds the water (`world::level_for_volume`, so it climbs slower
-as it widens), and its shore is traced again on that ground
-(`world::basin_outline`) as it climbs, until it is full. The scene's lake
-is changed through `PhysicsState::raise_left` (it stays one of those
-left: out of saves, gone on stopping; changed by its author it is
-theirs), four times a second at most for all such lakes together, one a
-frame, and only once it rose 2 cm; each change is that lake's mesh made
-again and the physics told of that body alone
-(`PhysicsWorld::set_water_levels`). One raise on the widest window (a
-crater 120 m across in 256 m) is 5 ms in a debug build with sanitizers.
-While a window of moving water is awake again the lakes wait (the window
-would sleep at once were the scene's water changed under it) and fill on
-when it sleeps. Not yet: a dent struck in such a lake since is not in its
-shore (its ground is the window's as left); the inflow stays what it was
-when left (a breach that widens or a river that changes does not change
-it); a hole in a river's own bed is the river's water, not a lake left;
-not seen on a GPU yet.
+scene's water (`take_rising`): that rate, and its hollow, flooded on up
+from its level as left, the lowest square round it first (through any of
+a square's eight neighbours, as shores are traced), filling the dips
+behind a saddle as it comes over it. The flood ends, and the lake will
+stand, where it first meets other water (the scene's, looked up as the
+flood comes to it, or another lake left: two craters each with water
+rise to the saddle between them), runs off the window or its ground, or
+stands level with the water that woke it. What is kept is how much more
+the hollow holds at each level (a `world::BasinCurve`) and the window's
+ground round the squares flooded, a sample a square, other water standing
+in it as walls at its level. `LakesFilling` takes what raised the lake
+that fast where it stood as its inflow and lets that go on coming in on
+the hydro clock (`Settings::time_scale`, 10, its own setting, as the
+river's model has its own): the lake stands as high as its hollow holds
+the water (`world::level_for_volume`: it climbs slower as it widens, and
+waits at a saddle while the dip beyond fills), and its shore is traced
+again on that ground (`world::basin_outline`, 1024 points at most) as it
+climbs, until it is full. The scene's lake is changed through
+`PhysicsState::raise_left` (it stays one of those left: out of saves,
+gone on stopping; changed by its author it is theirs), four times a
+second at most for all such lakes together, twice for any one, one a
+frame, and only once it rose 2 cm (or is full). Each change is that
+lake's mesh made again and the physics given its water again
+(`PhysicsWorld::set_water_levels`, which sets all its bodies up again as
+for the river; what sleeps in the lake is woken only each quarter metre
+it rose, so debris on its bed is not kept awake). One raise on the widest
+window (a crater 120 m across in 256 m) is 5 ms in a debug build with
+sanitizers, the physics included, the mesh and the voxels not; the frame
+the window sleeps in takes 65 ms there in place of 27 (the hollow's
+flood). While a window of moving water is awake again the lakes wait (the
+window would sleep at once were the scene's water changed under it) and
+fill on when it sleeps. Not yet: the level steps (2 cm and more, more
+with several lakes filling at once: nothing eases it between); the voxel
+world makes a rising lake's bricks again up to twice a second while it
+fills, and the physics all its water (both measured in the water gate,
+piece 8); a dent struck in such a lake since is not in its shore (its
+ground is the window's as left); the inflow stays what it was when left;
+a hollow reaching past the window's side fills no higher than where it
+meets it; a hole in a river's own bed is the river's water, not a lake
+left; not seen on a GPU yet.
 
 ## Navigation
 

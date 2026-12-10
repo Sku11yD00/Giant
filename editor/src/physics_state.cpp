@@ -396,7 +396,7 @@ void PhysicsState::leave_water(world::Scene& scene, std::vector<world::Water> la
 }
 
 bool PhysicsState::raise_left(world::Scene& scene, const std::string& name, float level,
-                              std::vector<world::WaterPoint> outline) {
+                              std::vector<world::WaterPoint> outline, bool wake) {
     notice_scene(scene);
     restore_ground(scene);
     if (!m_on || m_water_lifted || outline.size() < 3 || outline.size() > world::k_max_water_points) return false;
@@ -411,7 +411,7 @@ bool PhysicsState::raise_left(world::Scene& scene, const std::string& name, floa
     left->outline = std::move(outline);
     it->level = level;
     it->outline = left->outline;
-    m_physics.set_water_levels(scene.water, static_cast<usize>(it - scene.water.begin()));
+    m_physics.set_water_levels(scene.water, static_cast<usize>(it - scene.water.begin()), wake);
     return true;
 }
 

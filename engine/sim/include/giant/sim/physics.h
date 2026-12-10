@@ -538,8 +538,11 @@ public:
     // filling again, ten times a second): as set_water, but the moving
     // water stays as given, and only what lies in that body, where it was
     // and where it is, is woken. Another count of bodies than set_water
-    // had, or `changed` past them: set_water(water).
-    void set_water_levels(std::span<const world::Water> water, usize changed);
+    // had, or `changed` past them: set_water(water). `wake` false: nothing
+    // is woken (a lake rising by centimetres several times a second: what
+    // is awake floats on the new level at once, what sleeps is woken by
+    // the caller's next call with it true, every quarter metre or so).
+    void set_water_levels(std::span<const world::Water> water, usize changed, bool wake = true);
     // Water that moves (living ground, piece 3c): inside one rectangle the
     // surface is as given, corner by corner, in place of set_water's lakes
     // and rivers there (a hole struck in a lake is dry until it fills; what

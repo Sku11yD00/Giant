@@ -544,9 +544,11 @@ void WaterWake::follow(const world::Scene& scene) {
 // One frame's work as it sleeps: 16 ms for the widest window (512 cells:
 // 256 squares a side) by a lake of 400 points in a debug build with
 // sanitizers (the test's measure; a release build is several times
-// faster, a window of 128 cells a sixteenth of that): the scene's water
+// faster, a window of 128 cells a quarter of that): the scene's water
 // is looked up under the wet squares only (WaterOver), and each lake's
-// shore is traced on its own squares.
+// shore is traced on its own squares. A lake left rising still adds its
+// hollow's flood (piece 4c): for a crater 120 m across on that window,
+// 27 ms without and 65 ms with (test_lakes_filling's measure, as above).
 std::vector<world::Water> WaterWake::leave(const world::Scene& scene) {
     std::vector<world::Water> lakes;
     m_rising.clear();
@@ -611,6 +613,7 @@ std::vector<world::Water> WaterWake::leave(const world::Scene& scene) {
         usize squares = 0;
         double level = 0.0;
         usize deepest = 0;
+        usize lowest = 0; // its lowest ground
         u32 i0 = 0, j0 = 0, i1 = 0, j1 = 0; // the squares it lies in
         double joined = std::numeric_limits<double>::quiet_NaN(); // the scene's water it touches
         double rise = 0.0;                                         // its surface's, m/s
@@ -624,6 +627,7 @@ std::vector<world::Water> WaterWake::leave(const world::Scene& scene) {
         Patch p;
         p.id = static_cast<u32>(patches.size());
         p.deepest = start;
+        p.lowest = start;
         p.i0 = p.i1 = static_cast<u32>(start % qx);
         p.j0 = p.j1 = static_cast<u32>(start / qx);
         patch[start] = p.id;
@@ -636,6 +640,9 @@ std::vector<world::Water> WaterWake::leave(const world::Scene& scene) {
             p.rise += static_cast<double>(rise[at]);
             if (level[at] - ground[at] > level[p.deepest] - ground[p.deepest]) {
                 p.deepest = at;
+            }
+            if (ground[at] < ground[p.lowest]) {
+                p.lowest = at;
             }
             const u32 i = static_cast<u32>(at % qx), j = static_cast<u32>(at / qx);
             p.i0 = std::min(p.i0, i);
@@ -687,6 +694,161 @@ std::vector<world::Water> WaterWake::leave(const world::Scene& scene) {
         base.resize(pool);
     }
     base += " pool ";
+    // The hollow a rising patch stands in, flooded on up from its level as
+    // left, the lowest square round it first, through any of a square's
+    // eight neighbours (as its shore is traced: world::basin_outline),
+    // filling the dips behind a saddle as it comes over it: how much more
+    // it holds at each level, up to
+    // where it will stand: where it first meets other water (the scene's,
+    // looked up as the flood comes to it, or another patch's: it rises to
+    // theirs at most), runs off the window or its ground, or stands level
+    // with the water that woke it. Its ground is cut to the squares flooded
+    // and the ring round them, other water standing in it as walls at
+    // their levels (the shore keeps out of them).
+    std::vector<u32> flooded;  // the patch each square was last come to for (+ 1)
+    std::vector<float> wall;   // the other water's level there (as ground is measured), or none
+    std::vector<std::pair<float, u32>> rim;
+    const auto hollow_of = [&](const Patch& of, Rising& out) {
+        const u32 id = of.id;
+        const usize seed = of.lowest;
+        flooded.resize(patch.size(), 0);
+        wall.resize(patch.size(), k_nowhere);
+        const auto higher = [](const std::pair<float, u32>& a, const std::pair<float, u32>& b) {
+            return a.first != b.first ? a.first > b.first : a.second > b.second;
+        };
+        const auto come_to = [&](usize at) {
+            flooded[at] = id + 1;
+            const u32 i = static_cast<u32>(at % qx), j = static_cast<u32>(at / qx);
+            wall[at] = k_nowhere;
+            if (patch[at] != id && !no_ground(ground[at])) {
+                if (std::isfinite(beside[at])) {
+                    wall[at] = static_cast<float>(static_cast<double>(beside[at]) - m_origin.y);
+                } else if (patch[at] < k_not) {
+                    wall[at] = level[at];
+                } else if (const std::optional<world::WaterHere> here = over.at(i, j)) {
+                    const float stands = static_cast<float>(static_cast<double>(here->level) - m_origin.y);
+                    wall[at] = stands > ground[at] ? stands : k_nowhere;
+                }
+            }
+            rim.emplace_back(std::isfinite(wall[at]) ? std::max(wall[at], ground[at]) : ground[at],
+                             static_cast<u32>(at));
+            std::ranges::push_heap(rim, higher);
+        };
+        // Its own squares stand under water already (how much they hold is not asked for):
+        // the flood goes on from the squares round them, at its level as left.
+        world::BasinCurve& curve = out.hollow;
+        float stands = static_cast<float>(of.level - m_origin.y);
+        double area = 0.0, holds = 0.0;
+        u32 i0 = of.i0, i1 = of.i1, j0 = of.j0, j1 = of.j1;
+        if (i0 == 0 || j0 == 0 || i1 + 1 >= qx || j1 + 1 >= qz || !(stands < 0.0f)) {
+            return false; // (at the window's side, or as high as the water that woke it)
+        }
+        rim.clear();
+        for (u32 j = j0; j <= j1; ++j) {
+            for (u32 i = i0; i <= i1; ++i) {
+                const usize at = static_cast<usize>(j) * qx + i;
+                if (patch[at] != id) {
+                    continue;
+                }
+                flooded[at] = id + 1;
+                area += q * q;
+                for (u32 b = j - 1; b <= j + 1; ++b) {
+                    for (u32 a = i - 1; a <= i + 1; ++a) {
+                        const usize to = static_cast<usize>(b) * qx + a;
+                        if (no_ground(ground[to])) {
+                            return false; // (it runs off the ground)
+                        }
+                        if (patch[to] != id && flooded[to] != id + 1) {
+                            come_to(to);
+                        }
+                    }
+                }
+            }
+        }
+        curve.levels.assign(1, stands);
+        curve.area.assign(1, area);
+        curve.volume.assign(1, 0.0);
+        const auto note = [&] {
+            const usize n_noted = curve.levels.size();
+            if (curve.levels.back() == stands &&
+                (curve.volume.back() == holds || (n_noted >= 2 && curve.levels[n_noted - 2] == stands))) {
+                curve.volume.back() = holds; // (a dip filling at one level: one step)
+                curve.area.back() = area;
+            } else {
+                curve.levels.push_back(stands);
+                curve.area.push_back(area);
+                curve.volume.push_back(holds);
+            }
+        };
+        while (!rim.empty()) {
+            std::ranges::pop_heap(rim, higher);
+            const auto [height, at] = rim.back();
+            rim.pop_back();
+            if (height > stands) {
+                const float up = std::min(height, 0.0f); // (the water that woke it: 0)
+                holds += area * static_cast<double>(up - stands);
+                stands = up;
+                note();
+                if (height >= 0.0f) {
+                    break;
+                }
+            }
+            const u32 i = at % qx, j = at / qx;
+            if (std::isfinite(wall[at]) || i == 0 || j == 0 || i + 1 == qx || j + 1 == qz) {
+                break; // other water, or the window's side: no higher
+            }
+            area += q * q;
+            if (ground[at] < stands) {
+                holds += static_cast<double>(stands - ground[at]) * q * q;
+            }
+            note();
+            i0 = std::min(i0, i);
+            i1 = std::max(i1, i);
+            j0 = std::min(j0, j);
+            j1 = std::max(j1, j);
+            bool off = false;
+            for (u32 b = j - 1; b <= j + 1 && !off; ++b) {
+                for (u32 a = i - 1; a <= i + 1 && !off; ++a) {
+                    const usize to = static_cast<usize>(b) * qx + a;
+                    off = no_ground(ground[to]);
+                    if (!off && flooded[to] != id + 1) {
+                        come_to(to);
+                    }
+                }
+            }
+            if (off) {
+                break; // (it runs off the ground)
+            }
+        }
+        if (!(holds > 0.0)) {
+            return false;
+        }
+        out.to = static_cast<float>(m_origin.y + static_cast<double>(stands));
+        for (float& l : curve.levels) {
+            l = static_cast<float>(m_origin.y + static_cast<double>(l));
+        }
+        curve.levels.back() = out.to;
+        const u32 a0 = i0 - 1, a1 = i1 + 1, b0 = j0 - 1, b1 = j1 + 1; // (the flooded are inside the window's ring)
+        out.ground.width = a1 - a0 + 1;
+        out.ground.height = b1 - b0 + 1;
+        out.ground.spacing = q;
+        out.ground.origin_x = m_origin.x + (a0 + 0.5) * q;
+        out.ground.origin_z = m_origin.z + (b0 + 0.5) * q;
+        out.ground.heights.assign(out.ground.size(), k_nowhere);
+        for (u32 b = b0; b <= b1; ++b) {
+            for (u32 a = a0; a <= a1; ++a) {
+                const usize at = static_cast<usize>(b) * qx + a;
+                if (no_ground(ground[at])) {
+                    continue;
+                }
+                const bool walled = flooded[at] == id + 1 && std::isfinite(wall[at]);
+                out.ground.heights[out.ground.index(a - a0, b - b0)] = static_cast<float>(
+                    m_origin.y + static_cast<double>(walled ? std::max(wall[at], ground[at]) : ground[at]));
+            }
+        }
+        out.seed = out.ground.index(static_cast<u32>(seed % qx) - a0, static_cast<u32>(seed / qx) - b0);
+        return true;
+    };
     world::HydroGrid grid;
     grid.spacing = q;
     usize named = 0;
@@ -747,39 +909,15 @@ std::vector<world::Water> WaterWake::leave(const world::Scene& scene) {
             lake.name = base + std::to_string(++named);
         } while (taken(lake.name));
         // Rising still (slower than counts as moving), and not yet at the scene's water beside
-        // it: it goes on filling asleep (LakesFilling), to where its hollow spills or the water
-        // that woke it stands, whichever is lower. Its ground: the window's; the scene's own
-        // water and the other patches stand in it as walls at their levels (it rises to theirs
-        // at most, and its shore keeps out of them).
+        // it: it goes on filling asleep (LakesFilling).
         if (p.rise > k_rising_least && !std::isfinite(p.joined)) {
             Rising rising;
-            rising.name = lake.name;
-            rising.level = lake.level;
-            rising.rise = static_cast<float>(p.rise);
-            rising.ground.width = qx;
-            rising.ground.height = qz;
-            rising.ground.spacing = q;
-            rising.ground.origin_x = m_origin.x + 0.5 * q;
-            rising.ground.origin_z = m_origin.z + 0.5 * q;
-            rising.ground.heights.assign(patch.size(), k_nowhere);
-            for (usize at = 0; at < patch.size(); ++at) {
-                if (std::isfinite(beside[at])) {
-                    rising.ground.heights[at] = beside[at];
-                } else if (patch[at] != p.id && patch[at] < k_not) {
-                    rising.ground.heights[at] =
-                        static_cast<float>(m_origin.y + static_cast<double>(level[at]));
-                } else if (!no_ground(ground[at])) {
-                    rising.ground.heights[at] =
-                        static_cast<float>(m_origin.y + static_cast<double>(ground[at]));
-                }
-            }
-            rising.seed = p.deepest;
-            if (std::optional<world::BasinCurve> hollow = world::basin_curve(rising.ground, rising.seed)) {
-                rising.to = std::min(hollow->spill_level(), static_cast<float>(m_origin.y));
-                rising.hollow = std::move(*hollow);
-                if (rising.to > lake.level + static_cast<float>(k_left_under)) {
-                    m_rising.push_back(std::move(rising));
-                }
+            if (hollow_of(p, rising) &&
+                rising.to > lake.level + static_cast<float>(k_left_under)) {
+                rising.name = lake.name;
+                rising.level = lake.level;
+                rising.rise = static_cast<float>(p.rise);
+                m_rising.push_back(std::move(rising));
             }
         }
         lakes.push_back(std::move(lake));

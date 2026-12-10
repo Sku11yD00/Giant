@@ -144,9 +144,11 @@ public:
     // not one of those left, not simulating, while a GroundAsSaved has
     // them out, an outline that is none, or once its author changed or
     // removed it (the scene's own now: forgotten). The physics has the new
-    // level at once (PhysicsWorld::set_water_levels).
+    // level at once (PhysicsWorld::set_water_levels), and wakes what
+    // sleeps in that lake only with `wake` (the caller's every quarter
+    // metre: debris on its bed is not kept awake while it fills).
     bool raise_left(world::Scene& scene, const std::string& name, float level,
-                    std::vector<world::WaterPoint> outline);
+                    std::vector<world::WaterPoint> outline, bool wake = true);
     // A river run at other levels while simulating (RiverBelow: dry below
     // a hole taking its water, piece 4b): the scene's river `name` takes
     // `path`, and its path as saved is kept aside as the dents are:

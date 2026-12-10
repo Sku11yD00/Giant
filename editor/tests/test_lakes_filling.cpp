@@ -69,13 +69,24 @@ struct Stage {
     WaterWake wake;
     LakesFilling filling;
     double crater_level = -2.0;
-    explicit Stage(double rise, u32 cells = 64, float spacing = 1.0f, double radius = 8.0) {
+    double left_ms = 0.0;
+    // `second`: another crater as deep 14 m east of the first (they overlap: a saddle between
+    // them), dry unless `both`; `pond`: the scene's own pond standing in that second crater.
+    explicit Stage(double rise, u32 cells = 64, float spacing = 1.0f, double radius = 8.0,
+                   bool second = false, bool both = false, const world::Water* pond = nullptr) {
         physics.set_simulating(true);
         WaterWake::Settings s;
         s.cells = cells;
         s.spacing = spacing;
         wake.set_settings(s);
+        if (pond != nullptr) {
+            scene.water.push_back(*pond);
+        }
         std::vector<PhysicsState::DentMark> dents{press(scene, 128.0 + radius, 128.0, radius, 3.0f)};
+        if (second) {
+            dents.push_back(press(scene, 142.0 + radius, 128.0, radius, 3.0f));
+        }
+        const double wet_to = second && !both ? 135.0 + radius : 1.0e9;
         wake.update(scene, dents, {}, 0.1, true);
         GIANT_CHECK(wake.awake());
         const u32 stride = (wake.grid()->width() + 255) / 256;
@@ -84,7 +95,8 @@ struct Stage {
             const double level = crater_level;
             render::WaterSimSurface surface = surface_of(
                 wake, scene,
-                [level](double x, double) -> std::optional<double> {
+                [level, wet_to](double x, double) -> std::optional<double> {
+                    if (x > wet_to) return std::nullopt;
                     return x <= 128.0 ? 2.0 : level; // (wet where that is over the ground: the crater)
                 },
                 stride);
@@ -92,7 +104,10 @@ struct Stage {
             wake.update(scene, {}, {}, 0.25, true);
         }
         GIANT_CHECK(wake.settled());
-        physics.leave_water(scene, wake.leave(scene));
+        const auto t0 = std::chrono::steady_clock::now();
+        std::vector<world::Water> left = wake.leave(scene);
+        left_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+        physics.leave_water(scene, std::move(left));
         filling.add(scene, wake.take_rising());
     }
     void run(double seconds, double frame = 0.05) {
@@ -100,8 +115,8 @@ struct Stage {
             filling.update(scene, physics, frame, physics.simulating());
         }
     }
-    const world::Water* pool() const {
-        const auto it = std::ranges::find_if(scene.water, [](const world::Water& w) { return w.name == "lake pool 1"; });
+    const world::Water* pool(const char* name = "lake pool 1") const {
+        const auto it = std::ranges::find_if(scene.water, [name](const world::Water& w) { return w.name == name; });
         return it == scene.water.end() ? nullptr : &*it;
     }
 };
@@ -204,6 +219,86 @@ GIANT_TEST("lakes filling: it fills on asleep ten times as fast as it rose, its 
     GIANT_CHECK(st.filling.writes() == writes && *st.pool() == full);
 }
 
+GIANT_TEST("lakes filling: over a saddle it fills the dry crater beyond before it rises on; two "
+           "craters each with water rise to the saddle between them; the scene's own water in the "
+           "way is as high as it goes") {
+    {
+        // Water in the west crater only: up to the saddle, waiting there while the east one
+        // fills, then both as one lake to the brim.
+        Stage st(0.002, 64, 1.0f, 8.0, true);
+        const float saddle = static_cast<float>(*st.scene.terrain.height_at(143.0, 128.0));
+        GIANT_CHECK(saddle < -0.3f && saddle > -2.5f);
+        GIANT_CHECK(st.filling.filling() == 1);
+        const world::Water* pool = st.pool();
+        GIANT_CHECK(pool != nullptr);
+        if (pool == nullptr) return;
+        const std::vector<world::Water> left{*pool};
+        GIANT_CHECK(!world::water_at(left, 150.0, 128.0).has_value());
+        double waited = 0.0, last = static_cast<double>(pool->level);
+        bool over = false;
+        for (int second = 0; second < 900 && st.filling.filling() == 1; ++second) {
+            st.run(1.0);
+            const double now = static_cast<double>(st.pool()->level);
+            GIANT_CHECK(now >= last);
+            if (!over && now > static_cast<double>(saddle) - 0.15 && now == last) {
+                waited += 1.0; // (standing at the saddle: the crater beyond is filling)
+            }
+            over = over || now > static_cast<double>(saddle) + 0.15;
+            last = now;
+        }
+        std::printf("[info] lakes filling: saddle at %.2f m, waited there %.0f s, full at %.2f m\n",
+                    static_cast<double>(saddle), waited, last);
+        GIANT_CHECK(waited >= 3.0 && over);
+        GIANT_CHECK(st.filling.filling() == 0 && std::abs(last) < 0.011);
+        const std::vector<world::Water> full{*st.pool()};
+        GIANT_CHECK(world::water_at(full, 136.0, 128.0).has_value());
+        GIANT_CHECK(world::water_at(full, 150.0, 128.0).has_value());
+        GIANT_CHECK(!world::shore_crosses_itself(full[0].outline));
+    }
+    {
+        // Water in both, under the saddle: two lakes, each raised in its turn, each to the saddle.
+        Stage st(0.002, 64, 1.0f, 8.0, true, true);
+        const float saddle = static_cast<float>(*st.scene.terrain.height_at(143.0, 128.0));
+        GIANT_CHECK(st.physics.water_left().size() == 2 && st.filling.filling() == 2);
+        st.run(2.0);
+        GIANT_CHECK(st.filling.writes() >= 2 && st.filling.writes() <= 8);
+        st.run(600.0);
+        GIANT_CHECK(st.filling.filling() == 0);
+        const world::Water* a = st.pool("lake pool 1");
+        const world::Water* b = st.pool("lake pool 2");
+        GIANT_CHECK(a != nullptr && b != nullptr);
+        if (a == nullptr || b == nullptr) return;
+        GIANT_CHECK(std::abs(a->level - saddle) < 0.3f && std::abs(b->level - saddle) < 0.3f);
+        // Each on its own side.
+        const std::vector<world::Water> one{*a}, other{*b};
+        const bool a_west = world::water_at(one, 136.0, 128.0).has_value();
+        GIANT_CHECK(world::water_at(a_west ? one : other, 136.0, 128.0).has_value());
+        GIANT_CHECK(!world::water_at(a_west ? one : other, 150.0, 128.0).has_value());
+        GIANT_CHECK(world::water_at(a_west ? other : one, 150.0, 128.0).has_value());
+        GIANT_CHECK(!world::water_at(a_west ? other : one, 136.0, 128.0).has_value());
+    }
+    {
+        // The scene's own pond in the east crater, standing a metre under the ground: the lake
+        // comes over the saddle, rises to the pond's level and no further, and keeps out of it.
+        world::Water pond;
+        pond.name = "pond";
+        pond.level = -1.0f;
+        pond.outline = {{151, 124}, {156, 124}, {156, 132}, {151, 132}};
+        Stage st(0.002, 64, 1.0f, 8.0, true, false, &pond);
+        const float saddle = static_cast<float>(*st.scene.terrain.height_at(143.0, 128.0));
+        GIANT_CHECK(st.filling.filling() == 1);
+        st.run(900.0);
+        const world::Water* pool = st.pool();
+        GIANT_CHECK(st.filling.filling() == 0 && pool != nullptr);
+        if (pool == nullptr) return;
+        // (The saddle as the window's squares have it: a little under the terrain's own.)
+        GIANT_CHECK(std::abs(pool->level - saddle) < 0.2f && pool->level > -1.0f);
+        const std::vector<world::Water> only{*pool};
+        GIANT_CHECK(world::water_at(only, 136.0, 128.0).has_value());
+        GIANT_CHECK(!world::water_at(only, 153.0, 128.0).has_value());
+    }
+}
+
 GIANT_TEST("lakes filling: a save in between does not hold the lake, stopping takes it out, and "
            "one its author changed is let be") {
     {
@@ -267,6 +362,12 @@ GIANT_TEST("lakes filling: a save in between does not hold the lake, stopping ta
 
 GIANT_TEST("lakes filling: raising a wide lake on the widest window takes a few milliseconds") {
     Stage st(0.002, 512, 0.5f, 60.0); // a crater 120 m across in a window of 256 m
+    std::printf("[info] lakes filling: the window slept (leave) in %.1f ms\n", st.left_ms);
+    GIANT_CHECK(st.left_ms < 250.0);
+    {
+        Stage still(0.0, 512, 0.5f, 60.0);
+        std::printf("[info] lakes filling: (not rising: %.1f ms)\n", still.left_ms);
+    }
     GIANT_CHECK(st.filling.filling() == 1);
     double worst = 0.0;
     u64 writes = 0;

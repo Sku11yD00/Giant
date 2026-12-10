@@ -120,12 +120,14 @@ class WaterWake {
     // Of the lakes the last leave() made, those rising still as it slept
     // (piece 4c: a crater filling over a sill, slower than counts as
     // moving): how fast its surface rose when last looked at (m/s), how
-    // high it will stand (where its hollow spills, or
-    // the water that woke it, whichever is lower), and the ground to trace
-    // its shore on as it rises (the window's, a sample a square of the
-    // surface; the scene's own water and the other lakes left stand in it
-    // as walls at their levels) with how full its hollow is at each level. LakesFilling
-    // raises them.
+    // high it will stand (where its hollow first meets other water, runs
+    // off the window, or stands level with the water that woke it), the
+    // ground to trace its shore on as it rises (the window's round its
+    // hollow, a sample a square of the surface; other water stands in it
+    // as walls at its level), and how much more the hollow holds at each level
+    // from the one it was left at
+    // (dips behind a saddle fill as it comes over: the level waits).
+    // LakesFilling raises them.
     struct Rising {
         std::string name;
         float level = 0.0f; // as left

@@ -11,8 +11,9 @@
 // The lakes are the scene's, among those the physics keeps aside as left
 // (PhysicsState::raise_left: out of saves, gone on stopping), so all that
 // follows the scene's water follows them. The scene is changed four times
-// a second at most for all of them together, one lake a frame, and only
-// once a level rose two centimetres; the hydro clock
+// a second at most for all of them together, twice for any one, one lake
+// a frame, and only once a level rose two centimetres (or it is full);
+// what sleeps in a lake is woken each quarter metre it rose; the hydro clock
 // (Settings::time_scale, 10: the owner's choice) is this model's only.
 //
 // A lake its author changed or removed since is the author's: let be.
@@ -55,8 +56,11 @@ class LakesFilling {
 
     usize filling() const { return m_lakes.size(); }
     u64 writes() const { return m_writes; } // times a lake was raised in the scene, ever
-    static constexpr float k_step = 0.02f;     // a lake is raised once it rose this (m)
-    static constexpr double k_between = 0.25;  // seconds between two raised, at least
+    static constexpr float k_step = 0.02f;    // a lake is raised once it rose this (m)
+    static constexpr double k_between = 0.25; // seconds between two raised, at least
+    static constexpr double k_each = 0.5;     // and between two of the same lake
+    static constexpr float k_wake = 0.25f;    // what sleeps in it is woken each time it rose this
+    static constexpr usize k_shore_points = 1024; // its shore as it rises, at most
 
   private:
     struct Lake {
@@ -65,6 +69,8 @@ class LakesFilling {
         double inflow = 0.0; // coming in (m^3/s): what raised it as fast as it rose when left
         double full = 0.0;   // held at rising.to
         float written = 0.0f; // the level the scene has
+        float woken = 0.0f;   // the level what sleeps in it was last woken at
+        double since = 0.0;   // seconds since it was raised
     };
     Settings m_settings;
     std::vector<Lake> m_lakes;

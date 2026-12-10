@@ -50,7 +50,8 @@ void LakesFilling::add(const world::Scene& scene, std::vector<WaterWake::Rising>
         const float above = std::min(r.to, r.level + 2.0f * k_step);
         lake.inflow = static_cast<double>(r.rise) * (volume_for_level(r.hollow, above) - lake.volume) /
                       static_cast<double>(above - r.level);
-        lake.written = r.level;
+        lake.written = lake.woken = r.level;
+        lake.since = k_each;
         lake.rising = std::move(r);
         if (lake.full > lake.volume && lake.inflow > 0.0) {
             m_lakes.push_back(std::move(lake));
@@ -79,6 +80,7 @@ void LakesFilling::update(world::Scene& scene, PhysicsState& physics, double sec
     for (Lake& lake : m_lakes) {
         lake.volume = std::min(lake.full, lake.volume + lake.inflow * moved *
                                                             static_cast<double>(m_settings.time_scale));
+        lake.since += moved;
     }
     m_since_write += moved;
     if (m_since_write < k_between) {
@@ -91,7 +93,7 @@ void LakesFilling::update(world::Scene& scene, PhysicsState& physics, double sec
         const bool full = lake.volume >= lake.full;
         const float level =
             full ? lake.rising.to : std::min(lake.rising.to, world::level_for_volume(lake.rising.hollow, lake.volume));
-        if (!full && level < lake.written + k_step) {
+        if ((!full && level < lake.written + k_step) || lake.since < k_each) {
             continue;
         }
         bool ours = true, raised = level <= lake.written; // (full with nothing more to write)
@@ -100,12 +102,15 @@ void LakesFilling::update(world::Scene& scene, PhysicsState& physics, double sec
             pool.seed = lake.rising.seed;
             pool.level = level;
             std::vector<world::WaterPoint> shore = world::basin_outline(
-                lake.rising.ground, pool, k_shore_within * lake.rising.ground.spacing);
+                lake.rising.ground, pool, k_shore_within * lake.rising.ground.spacing, k_shore_points);
             m_since_write = 0.0; // (raised or not: not tried again at once)
+            lake.since = 0.0;
+            const bool wake = full || level >= lake.woken + k_wake;
             if (shore.size() < 3) {
                 ours = false; // (a shore that cannot be drawn: as it stands)
-            } else if (physics.raise_left(scene, lake.rising.name, level, std::move(shore))) {
+            } else if (physics.raise_left(scene, lake.rising.name, level, std::move(shore), wake)) {
                 lake.written = level;
+                lake.woken = wake ? level : lake.woken;
                 raised = true;
                 ++m_writes;
             } else {
