@@ -348,27 +348,38 @@ void PhysicsState::leave_water(world::Scene& scene, std::vector<world::Water> la
 }
 
 // Those of them still in the scene as they were left (one edited or
-// removed since is the scene's own now: forgotten).
+// removed since is the scene's own now: forgotten), each with its place
+// among the scene's water, to go back to.
 void PhysicsState::lift_water(world::Scene& scene) {
     if (m_water_lifted) return;
+    m_water_left_at.clear();
     std::erase_if(m_water_left, [&](const world::Water& left) {
         const auto it = std::ranges::find(scene.water, left);
         if (it == scene.water.end()) return true;
+        m_water_left_at.push_back(static_cast<usize>(it - scene.water.begin()));
         scene.water.erase(it);
         return false;
     });
     m_water_lifted = true;
 }
 
+// Back where they were, the last lifted first (each place was counted with
+// the ones before it gone already); past the end now, at the end.
 void PhysicsState::put_back_water(world::Scene& scene) {
     if (!m_water_lifted) return;
     m_water_lifted = false;
-    std::erase_if(m_water_left, [&](const world::Water& left) {
+    for (usize k = m_water_left.size(); k-- > 0;) {
+        const world::Water& left = m_water_left[k];
         const auto named = [&](const world::Water& w) { return w.name == left.name; };
-        if (scene.water.size() >= world::k_max_waters || std::ranges::any_of(scene.water, named)) return true;
-        scene.water.push_back(left);
-        return false;
-    });
+        if (scene.water.size() >= world::k_max_waters || std::ranges::any_of(scene.water, named)) {
+            m_water_left.erase(m_water_left.begin() + static_cast<std::ptrdiff_t>(k));
+            continue;
+        }
+        const usize at = k < m_water_left_at.size() ? std::min(m_water_left_at[k], scene.water.size())
+                                                    : scene.water.size();
+        scene.water.insert(scene.water.begin() + static_cast<std::ptrdiff_t>(at), left);
+    }
+    m_water_left_at.clear();
 }
 
 usize PhysicsState::dent(world::Scene& scene, const world::Dent& dent, const DVec3& at) {

@@ -94,7 +94,8 @@ class WaterWake {
 
     // Still long enough to sleep (Settings::still_*), as float_on's
     // surfaces show it (compared half a second apart: the GPU's numbers a
-    // few frames old). With none read (the water not drawn) it stays awake.
+    // few frames old, on the corners wet both times). With none read (the
+    // water not drawn) it stays awake, and counts from nothing once one is.
     bool settled() const { return m_grid != nullptr && m_still >= m_settings.still_seconds; }
     double still_for() const { return m_still; }
     // What it leaves as it goes to sleep (when settled; else nothing, and
@@ -103,7 +104,9 @@ class WaterWake {
     // river), each joined patch a lake at its level with its shore traced
     // on the window's ground, looking as the water that woke it (at most
     // k_left_most, the biggest; patches under k_left_least square metres
-    // are let go). Water over ground the scene's water covers already is
+    // are let go). Squares more than a tenth of a metre apart in level are
+    // not one lake; one beside the scene's water at its level stands at
+    // exactly that. Water over ground the scene's water covers already is
     // the scene's own again (it is drawn and found wherever the ground
     // lies under its level, however deep the hole). Names are new in
     // `scene`. Then it sleeps. The caller adds them to the scene
@@ -111,7 +114,7 @@ class WaterWake {
     static constexpr usize k_left_most = 8;
     static constexpr double k_left_least = 4.0;
     std::vector<world::Water> leave(const world::Scene& scene);
-    u64 left() const { return m_left; } // lakes left, ever
+    u64 left() const { return m_left; } // lakes it has made, ever (those since taken out too)
 
     u64 wakes() const { return m_wakes; } // windows woken, ever
     u64 dents_outside() const {
@@ -124,6 +127,7 @@ class WaterWake {
     void dent_inside(const world::Scene& scene, const PhysicsState::DentMark& mark);
     void stand(std::span<const FootfallState::FootNow> feet);
     void watch(const render::WaterSimSurface& surface);
+    void wet_corners(const render::WaterSimSurface& surface, std::vector<u8>& wet) const;
 
     Settings m_settings;
     u64 m_scene = 0;
@@ -144,8 +148,9 @@ class WaterWake {
     u32 m_across = 0, m_down = 0;
     float m_corner_spacing = 0.0f;
     std::vector<float> m_level, m_flow_x, m_flow_z;
+    std::vector<u8> m_wet, m_next_wet; // the corners the water reaches (m_level's; the new one's)
     double m_still = 0.0;
-    bool m_feet_in = false;
+    bool m_feet_in = false; // a foot stands in it (stand())
     u64 m_left = 0;
     u64 m_wakes = 0;
     u64 m_outside = 0;

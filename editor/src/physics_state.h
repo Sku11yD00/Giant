@@ -133,7 +133,8 @@ public:
     // follows water follows them, and kept aside as the dents are: stopping
     // takes them out again (restore_ground), and a save in between does not
     // hold them (GroundAsSaved). Those whose name the scene has already,
-    // or past k_max_waters, are left out. Not simulating: nothing.
+    // or past k_max_waters, are left out. Not simulating, or while a
+    // GroundAsSaved has them out: nothing.
     void leave_water(world::Scene& scene, std::vector<world::Water> lakes);
     const std::vector<world::Water>& water_left() const { return m_water_left; }
     // Stopped: the dented ground put back now (else the next update does),
@@ -304,6 +305,7 @@ private:
     world::GroundDamage m_game_ground; // under m_ground's dents
     std::vector<world::Water> m_water_left; // lakes left while simulating, in the scene's water now
     bool m_water_lifted = false;            // (taken out for a GroundAsSaved)
+    std::vector<usize> m_water_left_at;     // (and where each was among the scene's water)
     void lift_water(world::Scene& scene);
     void put_back_water(world::Scene& scene);
     bool m_restore_ground = false;
