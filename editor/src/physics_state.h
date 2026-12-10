@@ -33,6 +33,7 @@
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 
 namespace giant::editor {
@@ -117,6 +118,15 @@ public:
     // next update), and saving saves the ground as it was (GroundAsSaved).
     // Returns the tiles it changed.
     usize dent(world::Scene& scene, const world::Dent& dent, const DVec3& at);
+    // The dents pressed since the last take (each that changed the ground;
+    // at most k_dents_kept, the oldest dropped): what stirs water up.
+    struct DentMark {
+        world::Dent dent;
+        double x = 0.0;
+        double z = 0.0;
+    };
+    static constexpr usize k_dents_kept = 64;
+    std::vector<DentMark> take_dents() { return std::exchange(m_dents, {}); }
     const world::GroundDamage& ground() const { return m_ground; }
     // Stopped: the dented ground put back now (else the next update does).
     void restore_ground(world::Scene& scene);
@@ -279,6 +289,7 @@ private:
 
     JobSystem m_jobs; // first: outlives the physics world
     sim::Dust m_dust; // before what emits into it
+    std::vector<DentMark> m_dents;
     world::EntityId m_blow_from = 0;
     world::GroundDamage m_ground;
     world::GroundDamage m_game_ground; // under m_ground's dents

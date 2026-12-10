@@ -1,0 +1,99 @@
+// Water that moves where the ground is struck (living ground, piece 3b).
+// A dent pressed in or beside a lake or a river (a giant's footprint, a
+// crater) wakes a window of simulated water round it: render's water sim
+// (core's ShallowWater, step for step on the GPU), started from the water
+// as it stood on the ground as it was before the dent, on the ground as it
+// is now, so the water falls into the new hole and rushes in to fill it.
+// A sponge of cells round the window's edge is held at the water's level
+// there: the lake or river beyond, giving what the hole takes and taking
+// in the waves that run out. A river's water starts at its flow, and runs
+// on through the window down the levels held at its two ends.
+//
+// While it is awake, more dents inside it change its ground (the water
+// over them as deep as it was), and the feet of grown characters standing
+// in it push it aside: each foot's sole, as its footprint's (while it is
+// under the water's level as woken), is a column
+// standing out of the water from the ground up (lift), its water pushed to
+// its rim as it comes down and the hole left filling as it lifts.
+// Its window is cut out of the scene's water as drawn (WaterMeshes::set_cut)
+// and drawn by the renderer instead.
+//
+// One window at a time (a dent outside it does not move it), awake until
+// the scene or its water changes or the simulation stops (piece 4 puts it to sleep once
+// still, and bakes what it left). The water's numbers for floating and
+// swimming stay the scene's meanwhile (piece 3c reads the window back).
+//
+// View state: not undone, not saved.
+#pragma once
+
+#include "footfall_state.h"
+#include "physics_state.h"
+#include "water_meshes.h"
+
+#include "giant/core/shallow_water.h"
+#include "giant/render/renderer.h"
+#include "giant/world/scene.h"
+
+#include <memory>
+#include <optional>
+#include <span>
+#include <vector>
+
+namespace giant::editor {
+
+class WaterWake {
+  public:
+    struct Settings {
+        bool on = true;
+        float spacing = 0.0f; // metres a cell (0: by the dent: a quarter of its radius, 0.5 to 4)
+        u32 cells = 128;      // a window's side (32 to render::k_water_sim_cells)
+        u32 sponge = 4;       // cells round its edge held at the water's level (1 to 16)
+        float pull = 10.0f;   // how fast the outermost are pulled to it (1/s; 0.1 to 100)
+        float max_speed = 10.0f; // m/s the water may reach (the GPU's steps follow it; 1 to 100)
+        u32 max_steps = 8;       // steps a frame at most (1 to 64)
+    };
+    const Settings& settings() const { return m_settings; }
+    // Numbers that are none, or out of range, are put within it.
+    void set_settings(const Settings& settings);
+
+    // Each frame after the footfalls: the dents pressed since (from
+    // PhysicsState::take_dents), the grown feet standing now, and the
+    // game's seconds this frame (0 paused). `simulating` false: it sleeps.
+    void update(const world::Scene& scene, std::span<const PhysicsState::DentMark> dents,
+                std::span<const FootfallState::FootNow> feet, double seconds, bool simulating);
+    void clear();
+
+    bool awake() const { return m_grid != nullptr; }
+    // What the renderer is to do this frame (FrameInput::water_sim).
+    const render::WaterSimInput& input() const { return m_input; }
+    // Where the scene's water is not to be drawn (the window), if awake.
+    std::optional<WaterMeshes::Cut> cut() const;
+    // The window's start (its cells as they were woken), if awake.
+    const ShallowWater* grid() const { return m_grid.get(); }
+    const DVec3& origin() const { return m_origin; }
+
+    u64 wakes() const { return m_wakes; } // windows woken, ever
+    u64 dents_outside() const {
+        return m_outside;
+    } // dents by water while awake elsewhere: not simulated
+
+  private:
+    void wake(const world::Scene& scene, const PhysicsState::DentMark& mark,
+              const world::WaterHere& here);
+    void dent_inside(const world::Scene& scene, const PhysicsState::DentMark& mark);
+    void stand(std::span<const FootfallState::FootNow> feet);
+
+    Settings m_settings;
+    u64 m_scene = 0;
+    std::unique_ptr<ShallowWater> m_grid;
+    std::vector<world::Water> m_water; // the scene's water as it was woken
+    DVec3 m_origin{};
+    std::vector<float> m_bed;  // the ground now (from origin.y)
+    std::vector<float> m_lift; // what stands in it, as last sent
+    std::vector<float> m_next_lift;
+    render::WaterSimInput m_input;
+    u64 m_wakes = 0;
+    u64 m_outside = 0;
+};
+
+} // namespace giant::editor

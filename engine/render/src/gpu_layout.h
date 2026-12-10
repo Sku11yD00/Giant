@@ -1263,8 +1263,33 @@ struct WaterSimPush {
     u32 sources; // read descriptor: (cell, flow's float bits) pairs
     u32 source_offset;
     u32 source_count;
+    u32 hold;      // byte offset: cells held at a level (not finite: free)
+    u32 hold_rate; // byte offset: how fast each is pulled to it (1/s)
+    u32 lift_next; // byte offset: set_lift's new lift
+    u32 pad[2];
+};
+static_assert(sizeof(WaterSimPush) == 112);
+// water_sim_mesh.slang's WaterMeshPush.
+struct WaterMeshPush {
+    u32 state; // write descriptor (the sim's arrays: read)
+    u32 mesh;  // write descriptor
+    u32 width;
+    u32 height;
+    float spacing;
+    u32 stride;
+    u32 quads_x;
+    u32 quads_z;
+    float origin[3]; // cell (0, 0)'s outer corner, camera-relative
+    u32 look;
+    float min_depth;
+    u32 bed; // byte offsets into state
+    u32 lift;
+    u32 depth;
+    u32 u;
+    u32 w;
+    u32 indices_offset;
     u32 pad;
 };
-static_assert(sizeof(WaterSimPush) == 96);
+static_assert(sizeof(WaterMeshPush) == 80);
 
 } // namespace giant::render::gpu

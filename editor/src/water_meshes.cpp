@@ -3,6 +3,7 @@
 #include "giant/world/water.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <limits>
 #include <numeric>
@@ -354,6 +355,66 @@ void WaterMeshes::update(std::span<const world::Water> water) {
     }
 }
 
+void WaterMeshes::set_cut(std::optional<Cut> cut) {
+    if (cut == m_cut) return;
+    m_cut = cut;
+    if (m_built) assemble();
+}
+
+namespace {
+
+render::WaterVertex mix(const render::WaterVertex& a, const render::WaterVertex& b, double t) {
+    const float f = static_cast<float>(t);
+    render::WaterVertex v = a;
+    v.position = a.position + (b.position - a.position) * t;
+    v.flow_x = a.flow_x + (b.flow_x - a.flow_x) * f;
+    v.flow_z = a.flow_z + (b.flow_z - a.flow_z) * f;
+    v.rapids = a.rapids + (b.rapids - a.rapids) * f;
+    v.slope_x = a.slope_x + (b.slope_x - a.slope_x) * f;
+    v.slope_z = a.slope_z + (b.slope_z - a.slope_z) * f;
+    return v;
+}
+
+// The part of a convex polygon where sign * (x or z) >= sign * at.
+std::vector<render::WaterVertex> clip(const std::vector<render::WaterVertex>& in, bool along_x, double at, double sign) {
+    std::vector<render::WaterVertex> out;
+    const auto side = [&](const render::WaterVertex& v) {
+        return sign * ((along_x ? v.position.x : v.position.z) - at);
+    };
+    for (usize i = 0; i < in.size(); ++i) {
+        const render::WaterVertex& a = in[i];
+        const render::WaterVertex& b = in[(i + 1) % in.size()];
+        const double sa = side(a), sb = side(b);
+        if (sa >= 0.0) out.push_back(a);
+        if ((sa >= 0.0) != (sb >= 0.0)) out.push_back(mix(a, b, sa / (sa - sb)));
+    }
+    return out;
+}
+
+// A triangle less a rectangle: up to four convex pieces (west of it, east
+// of it, then between those south and north of it), each as a fan.
+void cut_triangle(const std::array<render::WaterVertex, 3>& t, const WaterMeshes::Cut& c,
+                  std::vector<render::WaterVertex>& vertices, std::vector<u32>& indices) {
+    const auto emit = [&](const std::vector<render::WaterVertex>& piece) {
+        if (piece.size() < 3) return;
+        const u32 base = static_cast<u32>(vertices.size());
+        vertices.insert(vertices.end(), piece.begin(), piece.end());
+        for (u32 k = 1; k + 1 < piece.size(); ++k) {
+            indices.insert(indices.end(), {base, base + k, base + k + 1});
+        }
+    };
+    std::vector<render::WaterVertex> p(t.begin(), t.end());
+    emit(clip(p, true, c.x0, -1.0));
+    p = clip(p, true, c.x0, 1.0);
+    emit(clip(p, true, c.x1, 1.0));
+    p = clip(p, true, c.x1, -1.0);
+    emit(clip(p, false, c.z0, -1.0));
+    p = clip(p, false, c.z0, 1.0);
+    emit(clip(p, false, c.z1, 1.0));
+}
+
+} // namespace
+
 void WaterMeshes::assemble() {
     ++m_version;
     m_vertices.clear();
@@ -399,7 +460,29 @@ void WaterMeshes::assemble() {
             if (lake) v.position.y = b.water.level;
             m_vertices.push_back(v);
         }
-        for (const u32 t : b.indices) m_indices.push_back(base + t);
+        if (!m_cut) {
+            for (const u32 t : b.indices) m_indices.push_back(base + t);
+            continue;
+        }
+        // Left out where the water that moves is drawn: triangles inside the
+        // cut dropped, those crossing it cut (their pieces' corners new).
+        const Cut& c = *m_cut;
+        for (usize k = 0; k + 2 < b.indices.size(); k += 3) {
+            const std::array<render::WaterVertex, 3> t{m_vertices[base + b.indices[k]], m_vertices[base + b.indices[k + 1]],
+                                                       m_vertices[base + b.indices[k + 2]]};
+            double lo_x = t[0].position.x, hi_x = lo_x, lo_z = t[0].position.z, hi_z = lo_z;
+            for (const render::WaterVertex& v : t) {
+                lo_x = std::min(lo_x, v.position.x);
+                hi_x = std::max(hi_x, v.position.x);
+                lo_z = std::min(lo_z, v.position.z);
+                hi_z = std::max(hi_z, v.position.z);
+            }
+            if (hi_x <= c.x0 || lo_x >= c.x1 || hi_z <= c.z0 || lo_z >= c.z1) {
+                m_indices.insert(m_indices.end(), {base + b.indices[k], base + b.indices[k + 1], base + b.indices[k + 2]});
+            } else if (!(lo_x >= c.x0 && hi_x <= c.x1 && lo_z >= c.z0 && hi_z <= c.z1)) {
+                cut_triangle(t, c, m_vertices, m_indices);
+            }
+        }
     }
 }
 

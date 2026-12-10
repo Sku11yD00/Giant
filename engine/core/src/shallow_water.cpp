@@ -4,6 +4,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
+#include <span>
 
 namespace giant {
 
@@ -36,6 +38,8 @@ ShallowWater::ShallowWater(u32 width, u32 height, float spacing, ShallowWaterSet
     m_bed.assign(cells(), 0.0f);
     m_lift.assign(cells(), 0.0f);
     m_depth.assign(cells(), 0.0f);
+    m_hold.assign(cells(), std::numeric_limits<float>::quiet_NaN());
+    m_hold_rate.assign(cells(), 0.0f);
     m_u.assign(static_cast<usize>(width + 1) * height, 0.0f);
     m_w.assign(static_cast<usize>(width) * (height + 1), 0.0f);
     m_u_carried = m_u;
@@ -53,6 +57,85 @@ float ShallowWater::velocity_x(usize c) const {
 float ShallowWater::velocity_z(usize c) const {
     const u32 i = static_cast<u32>(c % m_width), j = static_cast<u32>(c / m_width);
     return 0.5f * (m_w[face_z(i, j)] + m_w[face_z(i, j + 1)]);
+}
+
+void ShallowWater::set_velocity(std::span<const float> vx, std::span<const float> vz) {
+    GIANT_ASSERT(vx.size() == cells() && vz.size() == cells(), "a velocity for each cell");
+    if (vx.size() != cells() || vz.size() != cells()) {
+        return;
+    }
+    const float dry = m_settings.min_depth;
+    const auto mean = [&](std::span<const float> v, usize a, usize b) {
+        if (!(m_depth[a] > dry) || !(m_depth[b] > dry)) {
+            return 0.0f;
+        }
+        const float m = 0.5f * (v[a] + v[b]);
+        return std::isfinite(m) ? m : 0.0f;
+    };
+    std::fill(m_u.begin(), m_u.end(), 0.0f);
+    std::fill(m_w.begin(), m_w.end(), 0.0f);
+    for (u32 j = 0; j < m_height; ++j) {
+        for (u32 i = 1; i < m_width; ++i) {
+            m_u[face_x(i, j)] = mean(vx, cell(i - 1, j), cell(i, j));
+        }
+    }
+    for (u32 j = 1; j < m_height; ++j) {
+        for (u32 i = 0; i < m_width; ++i) {
+            m_w[face_z(i, j)] = mean(vz, cell(i, j - 1), cell(i, j));
+        }
+    }
+}
+
+void ShallowWater::set_lift(std::span<const float> lift) {
+    GIANT_ASSERT(lift.size() == cells(), "a lift for each cell");
+    if (lift.size() != cells()) {
+        return;
+    }
+    const auto rise = [&](usize c) {
+        const float next = std::isfinite(lift[c]) ? std::max(lift[c], 0.0f) : m_lift[c];
+        return next - m_lift[c];
+    };
+    // The water a cell's rise takes off it, and the cells beside it (of
+    // eight) not rising that take a share each: none, and it stays on top.
+    const auto beside = [&](u32 i, u32 j, auto&& each) {
+        for (u32 b = (j == 0 ? 0 : j - 1); b <= std::min(j + 1, m_height - 1); ++b) {
+            for (u32 a = (i == 0 ? 0 : i - 1); a <= std::min(i + 1, m_width - 1); ++a) {
+                if (a != i || b != j) {
+                    each(a, b);
+                }
+            }
+        }
+    };
+    const auto takes = [&](u32 i, u32 j, u32& shares) {
+        const usize c = cell(i, j);
+        const float r = rise(c);
+        shares = 0;
+        if (!(r > 0.0f)) {
+            return 0.0f;
+        }
+        beside(i, j, [&](u32 a, u32 b) { shares += rise(cell(a, b)) > 0.0f ? 0u : 1u; });
+        return shares > 0 ? std::min(m_depth[c], r) : 0.0f;
+    };
+    for (u32 j = 0; j < m_height; ++j) {
+        for (u32 i = 0; i < m_width; ++i) {
+            u32 shares = 0;
+            float depth = m_depth[cell(i, j)] - takes(i, j, shares);
+            if (!(rise(cell(i, j)) > 0.0f)) {
+                beside(i, j, [&](u32 a, u32 b) {
+                    u32 their = 0;
+                    const float given = takes(a, b, their);
+                    if (their > 0) {
+                        depth += given / static_cast<float>(their);
+                    }
+                });
+            }
+            m_share[cell(i, j)] = depth; // (scratch: the step rewrites it)
+        }
+    }
+    for (usize c = 0; c < cells(); ++c) {
+        m_lift[c] += rise(c);
+        m_depth[c] = std::max(m_share[c], 0.0f);
+    }
 }
 
 void ShallowWater::step(float seconds) {
@@ -159,6 +242,13 @@ void ShallowWater::accelerate(float dt) {
         speed /= 1.0f + dt * friction * std::abs(speed) / std::pow(upwind, 4.0f / 3.0f);
         return std::clamp(speed, -most, most);
     };
+    // In held cells (a sponge round the window) the water is calmed as it
+    // is pulled to its level, so waves running out die there and do not
+    // come back off the window's edge.
+    const auto calm = [&](float speed, usize a, usize b) {
+        const float pull = std::min(std::max(m_hold_rate[a], m_hold_rate[b]) * dt, 1.0f);
+        return speed * (1.0f - pull);
+    };
     // At the edge: a wall stops it; an open edge lets it out at the speed
     // of the face inside it (never in).
     const auto edge = [&](GridSide side, float inside, usize c, float out_sign) {
@@ -170,7 +260,8 @@ void ShallowWater::accelerate(float dt) {
     };
     for (u32 j = 0; j < m_height; ++j) {
         for (u32 i = 1; i < m_width; ++i) {
-            m_u[face_x(i, j)] = face(m_u[face_x(i, j)], cell(i - 1, j), cell(i, j));
+            m_u[face_x(i, j)] = calm(face(m_u[face_x(i, j)], cell(i - 1, j), cell(i, j)),
+                                     cell(i - 1, j), cell(i, j));
         }
         m_u[face_x(0, j)] =
             edge(GridSide::west, m_width > 1 ? m_u[face_x(1, j)] : 0.0f, cell(0, j), -1.0f);
@@ -180,7 +271,8 @@ void ShallowWater::accelerate(float dt) {
     }
     for (u32 j = 1; j < m_height; ++j) {
         for (u32 i = 0; i < m_width; ++i) {
-            m_w[face_z(i, j)] = face(m_w[face_z(i, j)], cell(i, j - 1), cell(i, j));
+            m_w[face_z(i, j)] = calm(face(m_w[face_z(i, j)], cell(i, j - 1), cell(i, j)),
+                                     cell(i, j - 1), cell(i, j));
         }
     }
     for (u32 i = 0; i < m_width; ++i) {
@@ -196,6 +288,7 @@ void ShallowWater::accelerate(float dt) {
 // more than it holds.
 void ShallowWater::move(float dt) {
     const float dx = m_spacing;
+    const float area = dx * dx;
     const float k = dt / dx;
     // What would cross each face (m^2/s), off the grid's edge too.
     for (u32 j = 0; j < m_height; ++j) {
@@ -257,10 +350,18 @@ void ShallowWater::move(float dt) {
             const float net = m_qx[face_x(i, j)] - m_qx[face_x(i + 1, j)] + m_qz[face_z(i, j)] -
                               m_qz[face_z(i, j + 1)];
             m_depth[c] = std::max(m_depth[c] + k * net, 0.0f);
+            // A held cell: back at its level, whatever came or went.
+            const float hold = m_hold[c];
+            const float pull = std::min(m_hold_rate[c] * dt, 1.0f);
+            if (std::isfinite(hold) && pull > 0.0f) {
+                const float held = std::max(hold - m_bed[c] - m_lift[c], 0.0f);
+                const float now = m_depth[c] + pull * (held - m_depth[c]);
+                m_drained += static_cast<double>(m_depth[c] - now) * area;
+                m_depth[c] = now;
+            }
         }
     }
     // Sources last: what pours in this step, or as much as is there to take.
-    const float area = dx * dx;
     for (const Source& source : m_sources) {
         if (source.cell >= cells() || !std::isfinite(source.flow)) {
             continue;
