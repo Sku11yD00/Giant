@@ -137,6 +137,16 @@ public:
     // GroundAsSaved has them out: nothing.
     void leave_water(world::Scene& scene, std::vector<world::Water> lakes);
     const std::vector<world::Water>& water_left() const { return m_water_left; }
+    // A lake left that goes on filling asleep (LakesFilling, piece 4c):
+    // the lake `name` among those left stands at `level` inside `outline`
+    // from now, in the scene and as kept aside alike (so it stays one of
+    // those left: out of saves, gone on stopping). False (nothing done):
+    // not one of those left, not simulating, while a GroundAsSaved has
+    // them out, an outline that is none, or once its author changed or
+    // removed it (the scene's own now: forgotten). The physics has the new
+    // level at once (PhysicsWorld::set_water_levels).
+    bool raise_left(world::Scene& scene, const std::string& name, float level,
+                    std::vector<world::WaterPoint> outline);
     // A river run at other levels while simulating (RiverBelow: dry below
     // a hole taking its water, piece 4b): the scene's river `name` takes
     // `path`, and its path as saved is kept aside as the dents are:
