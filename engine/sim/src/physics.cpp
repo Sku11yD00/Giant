@@ -1073,8 +1073,9 @@ struct PhysicsWorld::Impl {
     // Wakes the sleeping moving bodies the water reaches (each part's
     // ground, from the deep up to its top: the sea's everywhere under it),
     // so they float, or fall where it went.
-    void wake_in_water() {
+    void wake_in_water(usize only = ~usize{0}) {
         for (const WaterPart& part : water_parts) {
+            if (only != ~usize{0} && part.water != only) continue;
             constexpr float far = 1.0e7f;
             const bool sea = water[part.water].kind == world::WaterKind::sea;
             const float top = std::isfinite(part.top) ? part.top + (sea ? static_cast<float>(swell_reach()) : 0.0f) : far;
@@ -2431,6 +2432,18 @@ void PhysicsWorld::set_water(std::span<const world::Water> water, bool wake) {
     if (wake) m_impl->wake_in_water(); // where it was (gone or lowered: what floated falls)
     m_impl->set_water(water);
     if (wake) m_impl->wake_in_water(); // and where it is
+}
+
+void PhysicsWorld::set_water_levels(std::span<const world::Water> water, usize changed) {
+    if (water.size() != m_impl->water.size() || changed >= water.size()) {
+        set_water(water);
+        return;
+    }
+    const bool moving = m_impl->moving_water.on;
+    m_impl->wake_in_water(changed);
+    m_impl->set_water(water);
+    m_impl->moving_water.on = moving; // (the same bodies: the window is still one of them)
+    m_impl->wake_in_water(changed);
 }
 
 void PhysicsWorld::set_moving_water(const MovingWater* window) { m_impl->set_moving(window); }

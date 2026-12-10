@@ -288,6 +288,39 @@ GIANT_TEST("water wake: what floats is given the window's surface as read back, 
     GIANT_CHECK(!physics.has_moving_water());
 }
 
+GIANT_TEST("water wake: waking in a river cut into thousands of stretches (as one run dry is) finds its water "
+           "as a river of two points, in a few milliseconds") {
+    world::Scene scene = lake_scene();
+    world::Water river;
+    river.name = "river";
+    river.kind = world::WaterKind::river;
+    for (int k = 0; k <= 4000; ++k) { // 16 km east along z = 190 in stretches of 4 m, 12 m wide, 1 m over the ground
+        river.path.push_back({-8000.0 + 4.0 * k, 190.0, 12.0f, 1.0f});
+    }
+    scene.water = {river};
+    WaterWake wake; // (128 cells a side)
+    std::vector<PhysicsState::DentMark> dents{press(scene, 128.0, 190.0, 2.0, 0.5f)};
+    const auto t0 = std::chrono::steady_clock::now();
+    wake.update(scene, dents, {}, 0.1, true);
+    const double ms =
+        std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+    GIANT_CHECK(wake.awake());
+    std::printf("[info] water wake: woken in a river of 4000 stretches in %.1f ms\n", ms);
+    GIANT_CHECK(ms < 150.0); // (a debug build with sanitizers)
+    if (wake.awake()) {
+        const ShallowWater& grid = *wake.grid();
+        const double spacing = static_cast<double>(grid.spacing());
+        for (u32 j = 0; j < grid.height(); j += 3) {
+            for (u32 i = 0; i < grid.width(); i += 3) {
+                const double x = wake.origin().x + (i + 0.5) * spacing, z = wake.origin().z + (j + 0.5) * spacing;
+                const bool in_river = world::water_at(scene.water, x, z).has_value();
+                const bool far = std::abs(x - 128.0) > 6.0; // (off the dent)
+                if (far) GIANT_CHECK((grid.depth()[grid.cell(i, j)] > 0.5f) == in_river);
+            }
+        }
+    }
+}
+
 namespace {
 
 // Still for over five seconds on `surface`: settled.

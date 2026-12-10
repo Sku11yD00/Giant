@@ -346,7 +346,7 @@ world::Water* river_named(world::Scene& scene, const std::string& name) {
 }
 } // namespace
 
-bool PhysicsState::run_river(world::Scene& scene, const std::string& name, std::vector<world::RiverPoint> path) {
+bool PhysicsState::run_river(world::Scene& scene, const std::string& name, std::span<const world::RiverPoint> path) {
     notice_scene(scene);
     restore_ground(scene);
     if (!m_on || m_water_lifted || path.size() < 2 || path.size() > world::k_max_water_points) return false;
@@ -357,11 +357,12 @@ bool PhysicsState::run_river(world::Scene& scene, const std::string& name, std::
         return false;
     }
     if (run == m_rivers_run.end()) {
-        m_rivers_run.push_back({name, river->path, path});
+        m_rivers_run.push_back({name, river->path, {path.begin(), path.end()}});
     } else {
-        run->running = path;
+        run->running.assign(path.begin(), path.end()); // (their room kept)
     }
-    river->path = std::move(path);
+    river->path.assign(path.begin(), path.end());
+    m_physics.set_water_levels(scene.water, static_cast<usize>(river - scene.water.data()));
     return true;
 }
 
@@ -371,6 +372,7 @@ void PhysicsState::settle_river(world::Scene& scene, const std::string& name) {
     if (!m_water_lifted) {
         if (world::Water* river = river_named(scene, name); river != nullptr && river->path == run->running) {
             river->path = run->saved;
+            m_physics.set_water_levels(scene.water, static_cast<usize>(river - scene.water.data()));
         }
     }
     m_rivers_run.erase(run);

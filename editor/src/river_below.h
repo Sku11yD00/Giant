@@ -19,8 +19,10 @@
 // clock (Settings::time_scale, 10: the owner's choice) runs the river's
 // model only, the window's water stays real time.
 //
-// One river at a time: a wake in another river, or at another place on
-// this one, starts it again from full (known limit).
+// One river at a time: a window that takes water from another river, or
+// at another place on this one, starts it again from full, and a window
+// woken on a river while it runs low stays as low at its sides until it
+// sleeps (known limits).
 //
 // View state: not undone, not saved.
 #pragma once
@@ -63,15 +65,18 @@ class RiverBelow {
   private:
     void begin(world::Scene& scene, const world::Water& river, const WaterWake::Outflow& out,
                u64 wake);
-    void end(world::Scene& scene, PhysicsState& physics);
-    bool write(world::Scene& scene, PhysicsState& physics, bool always);
+    void end(world::Scene& scene, PhysicsState& physics, WaterWake& wake);
+    bool write(world::Scene& scene, PhysicsState& physics, WaterWake& wake, bool ours);
 
     Settings m_settings;
     std::string m_name; // the river run (empty: none)
     u64 m_scene = 0;
     u64 m_wake = 0;                        // the window (WaterWake::wakes) holding it
-    bool m_held = false;                   // its inflow held at the window's outflow
-    std::vector<world::RiverPoint> m_path; // as saved, cut into stretches
+    u64 m_refused = 0;                     // the window whose river could not be run
+    bool m_held = false;                   // its inflow held at what the window lets on
+    double m_let_in = 1.0;                 // how much of its flow comes in at the window's side now
+    std::vector<world::RiverPoint> m_saved; // its path as saved (as the scene had it)
+    std::vector<world::RiverPoint> m_path; // that, cut into stretches
     usize m_first = 0;                     // the point on the window's side: reach r runs from point m_first + r
     std::vector<float> m_depth;            // each point's depth as saved (over its ground)
     world::RiverNetwork m_network;

@@ -145,8 +145,10 @@ public:
     // back now. False (nothing done) where the scene has no such river,
     // not simulating, while a GroundAsSaved is alive, or once its author
     // changed its path since (it is the author's again: river_as_saved
-    // has none for it then).
-    bool run_river(world::Scene& scene, const std::string& name, std::vector<world::RiverPoint> path);
+    // has none for it then). The physics has the new levels at once
+    // (PhysicsWorld::set_water_levels: the moving water stays, and only
+    // what lies in that river is woken).
+    bool run_river(world::Scene& scene, const std::string& name, std::span<const world::RiverPoint> path);
     void settle_river(world::Scene& scene, const std::string& name);
     const std::vector<world::RiverPoint>* river_as_saved(const std::string& name) const;
     // Stopped: the dented ground put back now (else the next update does),

@@ -2042,6 +2042,8 @@ private:
     u64 m_water_sim_lift = 0;
     u64 m_water_sim_bed = 0;
     u64 m_water_sim_hold = 0;
+    u64 m_voxel_water_given = ~u64{0}; // the water (FrameInput::water_version) the voxel world has
+    u32 m_voxel_water_wait = 0;        // frames until it may take another
     u64 m_water_sim_sources = 0;
     double m_water_sim_owed = 0.0; // seconds not stepped yet (less than a step)
     struct {

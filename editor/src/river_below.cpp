@@ -138,6 +138,7 @@ void RiverBelow::begin(world::Scene& scene, const world::Water& river,
     }
     m_network = world::RiverNetwork(std::move(reaches));
     m_name = river.name;
+    m_saved = saved;
     m_scene = scene.identity();
     m_wake = wake;
     m_held = false;
@@ -146,21 +147,26 @@ void RiverBelow::begin(world::Scene& scene, const world::Water& river,
     m_since_write = k_write_seconds; // (the first change at once)
 }
 
-void RiverBelow::end(world::Scene& scene, PhysicsState& physics) {
+// As saved again, and the window's side with it.
+void RiverBelow::end(world::Scene& scene, PhysicsState& physics, WaterWake& wake) {
     if (running()) {
         physics.settle_river(scene, m_name);
+        if (wake.outflow() != nullptr && m_wake == wake.wakes()) {
+            wake.lower_outflow(0.0f);
+        }
+        wake.follow(scene);
     }
     m_name.clear();
     m_held = false;
 }
 
-// The river's levels now, given to the scene when they have moved enough
-// (or `always`). False: the river is no longer ours to run.
-bool RiverBelow::write(world::Scene& scene, PhysicsState& physics, bool always) {
+// The river's levels now, given to the scene when they have moved enough.
+// False: the river is no longer ours to run.
+bool RiverBelow::write(world::Scene& scene, PhysicsState& physics, WaterWake& wake, bool ours) {
     float moved = 0.0f;
     for (usize k = m_first; k < m_path.size(); ++k) {
-        // What comes down to the point: the stretch above it (the side's own: what is let in).
-        const double flow = m_network.flow(k > m_first ? k - m_first - 1 : 0);
+        // What comes down to the point: the stretch above it; at the side, what is let in.
+        const double flow = k > m_first ? m_network.flow(k - m_first - 1) : m_let_in * m_flow;
         const float part = static_cast<float>(std::clamp(flow / m_flow, 0.0, 1.0));
         const float shallower = 1.0f - std::pow(part, 0.6f);
         m_running[k].level = m_path[k].level - m_depth[k] * shallower - k_dry_under * (1.0f - part);
@@ -168,8 +174,17 @@ bool RiverBelow::write(world::Scene& scene, PhysicsState& physics, bool always) 
         const float had = m_written.empty() ? m_path[k].level : m_written[k].level;
         moved = std::max(moved, std::abs(m_running[k].level - had));
     }
-    if (!always && (moved < k_write_level || m_since_write < k_write_seconds)) {
+    if (moved < k_write_level || m_since_write < k_write_seconds) {
         return true;
+    }
+    if (m_written.empty()) {
+        // The first: only if the scene's river is still the one this was cut from.
+        const auto river = std::ranges::find_if(scene.water, [&](const world::Water& w) {
+            return w.kind == world::WaterKind::river && w.name == m_name;
+        });
+        if (river == scene.water.end() || river->path != m_saved) {
+            return false;
+        }
     }
     if (!physics.run_river(scene, m_name, m_running)) {
         return false;
@@ -177,17 +192,28 @@ bool RiverBelow::write(world::Scene& scene, PhysicsState& physics, bool always) 
     m_written = m_running;
     m_since_write = 0.0;
     ++m_writes;
+    wake.follow(scene);
+    if (ours) {
+        // The window's water at its side stands as the river beyond it.
+        wake.lower_outflow(m_path[m_first].level - m_running[m_first].level);
+    }
     return true;
 }
 
 void RiverBelow::update(world::Scene& scene, PhysicsState& physics, WaterWake& wake,
                         double seconds, bool simulating) {
-    if (!simulating || !m_settings.on || (running() && scene.identity() != m_scene)) {
-        if (running() && simulating && scene.identity() == m_scene) {
-            end(scene, physics); // (turned off: as saved)
-        }
+    if (!simulating || scene.identity() != m_scene) {
+        // Stopped, or another scene: the physics has put the river back (or it is gone).
         m_name.clear();
         m_held = false;
+        m_scene = scene.identity();
+        m_refused = 0;
+        if (!simulating) {
+            return;
+        }
+    }
+    if (!m_settings.on) {
+        end(scene, physics, wake);
         return;
     }
     // Ours still? (Stopped and started, or its author changed it: not.)
@@ -197,20 +223,21 @@ void RiverBelow::update(world::Scene& scene, PhysicsState& physics, WaterWake& w
     }
     const WaterWake::Outflow* out = wake.outflow();
     if (out != nullptr && out->running < 1.0 && wake.body() < scene.water.size() &&
-        (!running() || m_wake != wake.wakes())) {
+        (!running() || m_wake != wake.wakes()) && m_refused != wake.wakes()) {
         // A window in a river holding some of it back: from its side on down.
-        if (running()) {
-            end(scene, physics); // (another place, or another river: as saved first)
-            wake.follow(scene);
-        }
+        end(scene, physics, wake); // (another place, or another river: as saved first)
         begin(scene, scene.water[wake.body()], *out, wake.wakes());
+        if (!running()) {
+            m_refused = wake.wakes(); // (a river it cannot run: not tried again each frame)
+        }
     }
     if (!running()) {
         return;
     }
     const bool ours = out != nullptr && m_wake == wake.wakes();
+    m_let_in = ours ? out->running : 1.0;
     if (ours) {
-        m_network.hold_inflow(0, m_flow * out->running);
+        m_network.hold_inflow(0, m_flow * m_let_in);
         m_held = true;
     } else if (m_held) {
         m_network.release_inflow(0); // (the window sleeps: the river runs through again)
@@ -219,28 +246,23 @@ void RiverBelow::update(world::Scene& scene, PhysicsState& physics, WaterWake& w
     const double moved = std::isfinite(seconds) ? std::clamp(seconds, 0.0, 1.0) : 0.0;
     m_network.step(moved * static_cast<double>(m_settings.time_scale));
     m_since_write += moved;
-    // All its flow again, everywhere, and nothing holding it: as saved.
-    bool settled = !ours || out->running >= 1.0;
+    // All its flow again, everywhere, and nothing holding any back: as saved.
+    bool settled = m_let_in >= 1.0;
     for (usize r = 0; settled && r < m_network.size(); ++r) {
         settled = m_network.flow(r) >= k_settled * m_flow;
     }
     if (settled) {
-        end(scene, physics);
-        wake.follow(scene);
+        end(scene, physics, wake);
         return;
     }
-    const u64 before = m_writes;
-    if (!write(scene, physics, false)) {
+    if (!write(scene, physics, wake, ours)) {
+        // Not ours any more (its author's, or gone): let be, the window's side as it was.
+        physics.settle_river(scene, m_name);
+        if (ours) {
+            wake.lower_outflow(0.0f);
+        }
         m_name.clear();
         m_held = false;
-        return;
-    }
-    if (m_writes != before) {
-        wake.follow(scene);
-    }
-    if (ours) {
-        // The window's water at its side stands as the river beyond it.
-        wake.lower_outflow(m_path[m_first].level - m_running[m_first].level);
     }
 }
 
