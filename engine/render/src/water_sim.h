@@ -71,8 +71,8 @@ class WaterSim {
     // falls into a new hole and flows out of one filled. Inside a frame.
     bool set_bed(rhi::CommandList& cmd, std::span<const float> bed);
     // The level each held cell is pulled to from now on (a cell each, as
-    // ShallowWater::hold(); anything else is refused; how hard stays as
-    // started: hold_rate): the water beyond the window's edge fallen or
+    // ShallowWater::hold(); anything else is refused; how hard and the
+    // speeds held stay as started: hold_rate, hold_speed_x/z): the water beyond the window's edge fallen or
     // risen (a river below a hole running dry: piece 4b). Inside a frame.
     bool set_hold(rhi::CommandList& cmd, std::span<const float> hold);
     // Water poured in (+) or taken (-) each step from now on, in m^3/s;
@@ -131,7 +131,7 @@ class WaterSim {
   private:
     struct Layout {
         u32 bed = 0, lift = 0, depth = 0, u = 0, u2 = 0, qx = 0, w = 0, w2 = 0, qz = 0, share = 0;
-        u32 hold = 0, hold_rate = 0, lift_next = 0, end = 0;
+        u32 hold = 0, hold_rate = 0, lift_next = 0, hold_u = 0, hold_w = 0, end = 0;
     };
     static Layout layout_for(u32 width, u32 height);
     gpu::WaterSimPush push_for(float seconds) const;

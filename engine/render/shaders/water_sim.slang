@@ -53,8 +53,8 @@ struct WaterSimPush {
     uint hold;      // byte offset: cells held at a level (not finite: free)
     uint hold_rate; // byte offset: how fast each is pulled to it (1/s)
     uint lift_next; // byte offset: set_lift's new lift (cs_lift, cs_lift_end)
-    uint pad1;
-    uint pad2;
+    uint hold_u;    // byte offsets: the speed held water is calmed to, across each face
+    uint hold_w;
 };
 ConstantBuffer<WaterSimPush> push : register(b0);
 
@@ -151,18 +151,27 @@ float face_speed(float speed, uint a, uint b) {
     return clamp(speed, -most, most);
 }
 
-// In held cells (a sponge round the window) the water is calmed.
-float calm(float speed, uint a, uint b) {
+// In held cells (a sponge round the window) the water is calmed, to the speed held there
+// (a river's own; a lake's none).
+float calm(float speed, uint a, uint b, float held) {
     const float pull = min(max(get(push.hold_rate, a), get(push.hold_rate, b)) * push.dt, 1.0);
-    return speed * (1.0 - pull);
-}
-
-// An edge face: shut, or letting out what the inside face carries out.
-float edge_speed(uint side, float inside, uint c, float out_sign) {
-    if (!open_edge(side) || get(push.depth, c) <= push.min_depth) {
-        return 0.0;
+    if (!(pull > 0.0)) {
+        return speed;
     }
     const float most = push.max_courant * push.spacing / push.dt;
+    return speed + pull * (clamp(held, -most, most) - speed);
+}
+
+// An edge face: shut (a held cell's water runs through at the speed held, in or out), or
+// letting out what the inside face carries out.
+float edge_speed(uint side, float inside, uint c, float out_sign, float held) {
+    const float most = push.max_courant * push.spacing / push.dt;
+    if (!open_edge(side)) {
+        return get(push.hold_rate, c) > 0.0 && get(push.depth, c) > push.min_depth ? clamp(held, -most, most) : 0.0;
+    }
+    if (get(push.depth, c) <= push.min_depth) {
+        return 0.0;
+    }
     const float out = max(inside * out_sign, 0.0);
     return min(out, most) * out_sign;
 }
@@ -175,40 +184,44 @@ void cs_accelerate(uint3 id : SV_DispatchThreadID) {
     if (i <= W && j < H) {
         float speed;
         if (i > 0 && i < W) {
-            speed = calm(face_speed(get(push.u2, face_x(i, j)), cell(i - 1, j), cell(i, j)), cell(i - 1, j), cell(i, j));
+            speed = calm(face_speed(get(push.u2, face_x(i, j)), cell(i - 1, j), cell(i, j)), cell(i - 1, j), cell(i, j),
+                         get(push.hold_u, face_x(i, j)));
         } else if (i == 0) {
             float inside = 0.0;
             if (W > 1) {
-                inside = calm(face_speed(get(push.u2, face_x(1, j)), cell(0, j), cell(1, j)), cell(0, j), cell(1, j));
+                inside = calm(face_speed(get(push.u2, face_x(1, j)), cell(0, j), cell(1, j)), cell(0, j), cell(1, j),
+                              get(push.hold_u, face_x(1, j)));
             }
-            speed = edge_speed(0, inside, cell(0, j), -1.0);
+            speed = edge_speed(0, inside, cell(0, j), -1.0, get(push.hold_u, face_x(0, j)));
         } else {
             float inside = 0.0;
             if (W > 1) {
                 inside = calm(face_speed(get(push.u2, face_x(W - 1, j)), cell(W - 2, j), cell(W - 1, j)), cell(W - 2, j),
-                              cell(W - 1, j));
+                              cell(W - 1, j), get(push.hold_u, face_x(W - 1, j)));
             }
-            speed = edge_speed(1, inside, cell(W - 1, j), 1.0);
+            speed = edge_speed(1, inside, cell(W - 1, j), 1.0, get(push.hold_u, face_x(W, j)));
         }
         put(push.u, face_x(i, j), speed);
     }
     if (i < W && j <= H) {
         float speed;
         if (j > 0 && j < H) {
-            speed = calm(face_speed(get(push.w2, face_z(i, j)), cell(i, j - 1), cell(i, j)), cell(i, j - 1), cell(i, j));
+            speed = calm(face_speed(get(push.w2, face_z(i, j)), cell(i, j - 1), cell(i, j)), cell(i, j - 1), cell(i, j),
+                         get(push.hold_w, face_z(i, j)));
         } else if (j == 0) {
             float inside = 0.0;
             if (H > 1) {
-                inside = calm(face_speed(get(push.w2, face_z(i, 1)), cell(i, 0), cell(i, 1)), cell(i, 0), cell(i, 1));
+                inside = calm(face_speed(get(push.w2, face_z(i, 1)), cell(i, 0), cell(i, 1)), cell(i, 0), cell(i, 1),
+                              get(push.hold_w, face_z(i, 1)));
             }
-            speed = edge_speed(2, inside, cell(i, 0), -1.0);
+            speed = edge_speed(2, inside, cell(i, 0), -1.0, get(push.hold_w, face_z(i, 0)));
         } else {
             float inside = 0.0;
             if (H > 1) {
                 inside = calm(face_speed(get(push.w2, face_z(i, H - 1)), cell(i, H - 2), cell(i, H - 1)), cell(i, H - 2),
-                              cell(i, H - 1));
+                              cell(i, H - 1), get(push.hold_w, face_z(i, H - 1)));
             }
-            speed = edge_speed(3, inside, cell(i, H - 1), 1.0);
+            speed = edge_speed(3, inside, cell(i, H - 1), 1.0, get(push.hold_w, face_z(i, H)));
         }
         put(push.w, face_z(i, j), speed);
     }

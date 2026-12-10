@@ -5036,7 +5036,26 @@ as it is now, so the water falls into the hole and rushes in to fill it;
 a river's starts at its flow. A sponge of cells round its edge is held at
 the water's level there (`ShallowWater::hold`, `hold_rate`: pulled harder
 toward the edge): the lake or river beyond, giving what the hole takes and
-taking in the waves that run out instead of sending them back. Dents
+taking in the waves that run out instead of sending them back. A river's
+window is the river as it was made while nothing disturbs it: the band
+calms its water to the river's own speed there, not to rest
+(`ShallowWater::set_held_velocity`, `hold_speed_x`/`_z`; through the
+window's edge, a wall otherwise, held cells let it in and out at that
+speed), and the bed is as rough as keeps the river at its speed down its
+own slope (`set_roughness`: Manning's n = depth^(2/3) sqrt(slope) /
+speed, by depth over the river's cells as woken where its surface
+falls, 0.01 to 1; a window with no river in it keeps 0.03; one n for the
+whole window). Not yet: a river running across the grid's diagonals or
+round a bend stands up to 0.3 m over its made surface (the cells' stair
+of a bank drags), and one made level over a falling bed or uphill does
+not hold. Without the two a river 1.2 m deep at 2 m/s down
+1 in 100 started from rest at the band, dropped to 0.6 m just inside,
+stood up in a wave halfway and came over its banks at the far side (seen
+on the first build run on a real GPU); with them it holds 1.19 to 1.22 m
+and 1.95 to 2.03 m/s from end to end. (Asleep again, such a window
+leaves no lake where a river covers its water to within half a metre:
+running water heaps up a hand over a hole in its bed, which is the river
+still, not a pool lying on it.) Dents
 inside it change its ground (`WaterSimInput::bed`: the water over them as
 deep as it was); grown characters' feet standing in it
 (`FootfallState::feet_now`) are columns out of the water from the ground

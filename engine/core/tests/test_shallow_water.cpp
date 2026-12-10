@@ -9,6 +9,9 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
+#include <limits>
+#include <vector>
 
 using namespace giant;
 
@@ -308,4 +311,137 @@ GIANT_TEST("shallow water: set_lift pushes a foot's water off to its rim at once
     sw.set_lift(none);
     GIANT_CHECK(sw.depth()[sw.cell(4, 4)] == 0.0f && sw.lift()[sw.cell(4, 4)] == 0.0f);
     GIANT_CHECK_NEAR(sw.volume(), start, 1.0e-4);
+}
+
+namespace {
+
+// A channel 12 m wide and 1.5 m deep down ground falling 1 in 100 along + x, its water 1.2 m deep
+// running 2 m/s, cut by a window of 128 x 32 cells a metre a side with a band of 4 held cells
+// round it; `held`: the band lets the river through at its speed.
+ShallowWater river_window(float roughness, bool held) {
+    ShallowWaterSettings settings;
+    settings.roughness = roughness;
+    const u32 across = 128, down = 32;
+    ShallowWater g(across, down, 1.0f, settings);
+    std::vector<float> vx(g.cells(), 0.0f), vz(g.cells(), 0.0f);
+    for (u32 j = 0; j < down; ++j) {
+        for (u32 i = 0; i < across; ++i) {
+            const usize c = g.cell(i, j);
+            const float bank = 10.0f - 0.01f * (static_cast<float>(i) + 0.5f);
+            const bool in = std::abs(static_cast<float>(j) + 0.5f - 16.0f) < 6.0f;
+            g.bed()[c] = bank - (in ? 1.5f : 0.0f);
+            g.depth()[c] = in ? 1.2f : 0.0f;
+            vx[c] = in ? 2.0f : 0.0f;
+            const u32 edge = std::min(std::min(i, j), std::min(across - 1 - i, down - 1 - j));
+            if (edge < 4 && in) {
+                const float out = 1.0f - static_cast<float>(edge) / 4.0f;
+                g.hold()[c] = bank - 0.3f;
+                g.hold_rate()[c] = 10.0f * out * out;
+            }
+        }
+    }
+    g.set_velocity(vx, vz);
+    if (held) {
+        g.set_held_velocity(vx, vz);
+    }
+    return g;
+}
+
+void run_for(ShallowWater& g, float seconds) {
+    for (float left = seconds; left > 1.0e-5f;) {
+        const float dt = std::min(left, g.stable_step());
+        g.step(dt);
+        left -= dt;
+    }
+}
+
+} // namespace
+
+GIANT_TEST("shallow water: a river cut by a window whose band holds its speed, on a bed as rough as "
+           "keeps it at that speed, stays as it was made from end to end") {
+    // n = depth^(2/3) sqrt(slope) / speed.
+    const float rough = std::cbrt(1.2f * 1.2f) * std::sqrt(0.01f) / 2.0f;
+    ShallowWater g = river_window(rough, true);
+    const double before = g.volume();
+    run_for(g, 30.0f);
+    float shallowest = 1.0e9f, deepest = 0.0f, slowest = 1.0e9f, fastest = 0.0f, bank = 0.0f;
+    for (u32 i = 0; i < g.width(); ++i) {
+        const usize c = g.cell(i, 16);
+        shallowest = std::min(shallowest, g.depth()[c]);
+        deepest = std::max(deepest, g.depth()[c]);
+        slowest = std::min(slowest, g.velocity_x(c));
+        fastest = std::max(fastest, g.velocity_x(c));
+        bank = std::max(bank, std::max(g.depth()[g.cell(i, 8)], g.depth()[g.cell(i, 23)]));
+    }
+    std::printf("[info] shallow water: river through a window: depth %.3f to %.3f m, speed %.2f to %.2f m/s\n",
+                static_cast<double>(shallowest), static_cast<double>(deepest), static_cast<double>(slowest),
+                static_cast<double>(fastest));
+    GIANT_CHECK(shallowest > 1.17f && deepest < 1.23f && slowest > 1.9f && fastest < 2.1f);
+    GIANT_CHECK(bank == 0.0f); // (not over its banks)
+    GIANT_CHECK(std::abs(g.volume() - before) < 0.01 * before);
+    // What ran in at one end and out at the other, and what the band gave and took, is counted:
+    // nothing made or lost.
+    GIANT_CHECK(std::abs(g.volume() + g.drained() - before) < 1.0e-5 * before);
+}
+
+GIANT_TEST("shallow water: held water runs in through a wall on any side, every drop "
+           "counted; a held speed that is no number or past the step's reach does no harm") {
+    for (u32 side = 0; side < 4; ++side) {
+        ShallowWater g(32, 32, 1.0f);
+        std::fill(g.depth().begin(), g.depth().end(), 1.0f);
+        const double before = g.volume();
+        for (u32 k = 0; k < 32; ++k) {
+            const u32 i = side == 0 ? 0 : side == 1 ? 31 : k, j = side == 2 ? 0 : side == 3 ? 31 : k;
+            g.hold()[g.cell(i, j)] = 1.0f;
+            g.hold_rate()[g.cell(i, j)] = 10.0f;
+            // (In: + from the west and south, - from the east and north.)
+            if (side == 0) g.hold_speed_x()[static_cast<usize>(j) * 33] = 1.5f;
+            if (side == 1) g.hold_speed_x()[static_cast<usize>(j) * 33 + 32] = -1.5f;
+            if (side == 2) g.hold_speed_z()[i] = 1.5f;
+            if (side == 3) g.hold_speed_z()[static_cast<usize>(32) * 32 + i] = -1.5f;
+        }
+        run_for(g, 10.0f);
+        // (What ran in the held cells took again, pulled back to their level: both counted.)
+        GIANT_CHECK(g.fastest() > 1.0f && g.volume() > before);
+        GIANT_CHECK(std::abs(g.volume() + g.drained() - before) < 1.0e-5 * before);
+    }
+    // A face not held is not looked at; a held one is kept under the step's reach.
+    ShallowWater g(16, 16, 1.0f);
+    std::fill(g.depth().begin(), g.depth().end(), 1.0f);
+    g.hold_speed_x()[5 * 17 + 8] = std::nanf("");
+    g.hold_speed_z()[5 * 16 + 8] = std::numeric_limits<float>::infinity();
+    g.hold()[g.cell(2, 2)] = 1.0f;
+    g.hold_rate()[g.cell(2, 2)] = 10.0f;
+    g.hold_speed_x()[2 * 17 + 2] = 1.0e6f;
+    g.hold()[g.cell(0, 9)] = 1.0f; // (and one on the wall, out through it)
+    g.hold_rate()[g.cell(0, 9)] = 10.0f;
+    g.hold_speed_x()[9 * 17] = -1.0e6f;
+    for (int step = 0; step < 200; ++step) {
+        g.step(0.02f);
+    }
+    GIANT_CHECK(std::isfinite(g.volume()) && g.fastest() <= g.settings().max_courant * 1.0f / 0.02f + 1.0e-3f);
+}
+
+GIANT_TEST("shallow water: with the band calming it to rest the same river drops at its upstream side "
+           "and piles up further on (why the band holds its speed); held speeds start at none, and "
+           "bad ones or a bad roughness change nothing") {
+    ShallowWater g = river_window(0.03f, false);
+    for (float held : g.hold_speed_x()) GIANT_CHECK(held == 0.0f);
+    for (float held : g.hold_speed_z()) GIANT_CHECK(held == 0.0f);
+    run_for(g, 30.0f);
+    GIANT_CHECK(g.depth()[g.cell(16, 16)] < 0.8f && g.depth()[g.cell(120, 16)] > 1.4f);
+
+    ShallowWater h = river_window(0.03f, true);
+    GIANT_CHECK(h.hold_speed_x()[16 * 129] == 2.0f && h.hold_speed_x()[16 * 129 + 64] == 2.0f &&
+                h.hold_speed_x()[16 * 129 + 128] == 2.0f); // (the edge's faces too)
+    GIANT_CHECK(h.hold_speed_x()[2 * 129 + 64] == 0.0f); // (dry bank)
+    std::vector<float> bad(h.cells(), std::nanf("")), none(h.cells(), 0.0f);
+    h.set_held_velocity(bad, none);
+    GIANT_CHECK(h.hold_speed_x()[16 * 129 + 64] == 0.0f); // (no number: none)
+    h.set_roughness(std::nanf(""));
+    GIANT_CHECK(h.settings().roughness == 0.03f);
+    h.set_roughness(-1.0f);
+    GIANT_CHECK(h.settings().roughness == 0.0f);
+    h.set_roughness(0.05f);
+    GIANT_CHECK(h.settings().roughness == 0.05f);
 }

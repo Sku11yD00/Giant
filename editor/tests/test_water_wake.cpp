@@ -669,3 +669,123 @@ GIANT_TEST("water wake: on the widest window (a corner every two cells) a steep 
         GIANT_CHECK(left[0].level == 2.0f); // (beside the lake: at its level exactly)
     }
 }
+
+GIANT_TEST("water wake: a window woken in a river running down its slope keeps the river as it was made "
+           "(its depth, its speed, inside its banks), a lake's stays at rest") {
+    // Ground falling 1 in 100 along + x, a channel 12 m wide and 1.5 m deep, the river 1.2 m deep
+    // in it at 2 m/s.
+    const auto bank = [](double x) { return 10.0 - 0.01 * x; };
+    world::Scene scene;
+    scene.terrain.set_samples(64);
+    for (i32 tz = 0; tz < 4; ++tz) {
+        for (i32 tx = 0; tx < 4; ++tx) {
+            world::Terrain::Heights heights(64 * 64, 0.0f);
+            for (u32 k = 0; k < 64 * 64; ++k) {
+                const double x = tx * 64.0 + (k % 64), z = tz * 64.0 + (k / 64);
+                heights[k] = static_cast<float>(bank(x) - (std::abs(z - 128.0) < 6.0 ? 1.5 : 0.0));
+            }
+            scene.terrain.set({tx, tz}, std::move(heights));
+        }
+    }
+    world::Water river;
+    river.name = "beck";
+    river.kind = world::WaterKind::river;
+    river.flow = 2.0f;
+    river.path = {{4.0, 128.0, 12.0f, static_cast<float>(bank(4.0) - 0.3)},
+                  {250.0, 128.0, 12.0f, static_cast<float>(bank(250.0) - 0.3)}};
+    scene.water.push_back(river);
+    WaterWake wake;
+    WaterWake::Settings s;
+    s.cells = 128;
+    s.spacing = 1.0f;
+    wake.set_settings(s);
+    // A toe's dent at its edge wakes it (hardly a hole).
+    std::vector<PhysicsState::DentMark> dents{press(scene, 100.0, 124.0, 1.0, 0.05f)};
+    wake.update(scene, dents, {}, 0.05, true);
+    GIANT_CHECK(wake.awake());
+    if (!wake.awake()) {
+        return;
+    }
+    // As rough as keeps it at 2 m/s down 1 in 100: n = 1.2^(2/3) x 0.1 / 2.
+    const float rough = wake.grid()->settings().roughness;
+    GIANT_CHECK(std::abs(rough - 0.0565f) < 0.006f);
+    ShallowWater solver(*wake.grid());
+    const u32 n = solver.width(), mid = n / 2;
+    GIANT_CHECK(solver.hold_speed_x()[static_cast<usize>(mid) * (n + 1)] > 1.5f); // (in at the edge)
+    for (int step = 0; step < 30 * 40; ++step) {
+        solver.step(0.025f);
+    }
+    float shallowest = 1.0e9f, deepest = 0.0f, slowest = 1.0e9f, fastest = 0.0f, over = 0.0f;
+    for (u32 i = 0; i < n; ++i) {
+        const usize c = solver.cell(i, mid + 3); // (z 127.5: the channel's middle; the window is round z 124)
+        shallowest = std::min(shallowest, solver.depth()[c]);
+        deepest = std::max(deepest, solver.depth()[c]);
+        slowest = std::min(slowest, solver.velocity_x(c));
+        fastest = std::max(fastest, solver.velocity_x(c));
+        for (u32 j = 0; j < n; ++j) {
+            // (Cells' middles at z 60.5 + j: the channel is z 122 to 134.)
+            if (j < mid - 2 || j > mid + 9) {
+                over = std::max(over, solver.depth()[solver.cell(i, j)]);
+            }
+        }
+    }
+    std::printf("[info] water wake: river in its window after 30 s: depth %.2f to %.2f m, speed %.2f to %.2f m/s, "
+                "n %.4f\n",
+                static_cast<double>(shallowest), static_cast<double>(deepest), static_cast<double>(slowest),
+                static_cast<double>(fastest), static_cast<double>(rough));
+    GIANT_CHECK(shallowest > 1.1f && deepest < 1.3f && slowest > 1.75f && fastest < 2.25f);
+    GIANT_CHECK(over == 0.0f); // (the banks stay dry)
+
+    // A hole struck in it, its water gone still a hand higher over the hole than the river as
+    // made (the river heaping up over it as it runs): no pool is left lying on the river. Dammed
+    // well over it, one is.
+    for (const double over_it : {0.2, 0.9}) {
+        world::Scene struck = scene;
+        JobSystem jobs(2);
+        sim::PhysicsWorld world_physics(jobs);
+        world_physics.set_water(struck.water);
+        WaterWake holed;
+        WaterWake::Settings quick = s;
+        quick.slump = false;
+        holed.set_settings(quick);
+        std::vector<PhysicsState::DentMark> hole{press(struck, 100.0, 128.0, 4.0, 2.0f)};
+        holed.update(struck, hole, {}, 0.05, true);
+        GIANT_CHECK(holed.awake());
+        render::WaterSimSurface heaped = surface_of(holed, struck, [&](double x, double z) -> std::optional<double> {
+            if (std::abs(z - 128.0) > 6.5) return std::nullopt;
+            return bank(x) - 0.3 + (x > 81.0 && x < 106.0 ? over_it : 0.0);
+        });
+        for (int frame = 0; frame < 200 && !holed.settled(); ++frame) {
+            holed.float_on(world_physics, &heaped);
+            holed.update(struck, {}, {}, 0.25, true);
+        }
+        GIANT_CHECK(holed.settled());
+        const usize left = holed.leave(struck).size();
+        GIANT_CHECK(over_it < 0.5 ? left == 0 : left == 1);
+    }
+
+    // A slow river down steep ground (1 in 100 at 0.15 m/s) is kept too: a very rough bed.
+    scene.water[0].flow = 0.15f;
+    WaterWake slow;
+    slow.set_settings(s);
+    std::vector<PhysicsState::DentMark> again{press(scene, 100.0, 124.0, 1.0, 0.05f)};
+    slow.update(scene, again, {}, 0.05, true);
+    GIANT_CHECK(slow.awake() && slow.grid()->settings().roughness > 0.5f);
+    if (slow.awake()) {
+        ShallowWater slowly(*slow.grid());
+        for (int step = 0; step < 30 * 40; ++step) {
+            slowly.step(0.025f);
+        }
+        const usize c = slowly.cell(mid, mid + 3);
+        GIANT_CHECK(std::abs(slowly.depth()[c] - 1.2f) < 0.1f && std::abs(slowly.velocity_x(c) - 0.15f) < 0.05f);
+    }
+
+    // A lake's window: nothing held runs, the bed as rough as any.
+    world::Scene still = lake_scene();
+    WaterWake lake;
+    lake.set_settings(s);
+    std::vector<PhysicsState::DentMark> in_lake{press(still, 64.0, 128.0, 2.0, 0.5f)};
+    lake.update(still, in_lake, {}, 0.05, true);
+    GIANT_CHECK(lake.awake() && lake.grid()->settings().roughness == ShallowWaterSettings{}.roughness);
+    for (float held : lake.grid()->hold_speed_x()) GIANT_CHECK(held == 0.0f);
+}

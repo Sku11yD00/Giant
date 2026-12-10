@@ -1281,7 +1281,8 @@ struct WaterSimPush {
     u32 hold;      // byte offset: cells held at a level (not finite: free)
     u32 hold_rate; // byte offset: how fast each is pulled to it (1/s)
     u32 lift_next; // byte offset: set_lift's new lift
-    u32 pad[2];
+    u32 hold_u;    // byte offsets: the speed held water is calmed to, across each face
+    u32 hold_w;
 };
 static_assert(sizeof(WaterSimPush) == 112);
 // water_sim_mesh.slang's WaterMeshPush.
