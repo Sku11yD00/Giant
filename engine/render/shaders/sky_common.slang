@@ -557,10 +557,17 @@ float2 cloud_stir(Sky s, float2 xz, float h) {
         return float2(0.0, 0.0);
     }
     const float4 m = read_texture(s.cloud_stir).SampleLevel(get_sampler(k_sampler_linear_clamp), uv, 0.0);
+    const float w = m.r + m.g;
+    if (w <= 0.004) {
+        return float2(0.0, 0.0);
+    }
+    // The heights reached (stored times r + g: see cs_cloud_stir).
+    const float low = m.b / w;
+    const float high = m.a / w;
     // Cleared within the heights reached; piled a little past them (a hand
     // dipped into a cloud's top heaps it up round the dent).
-    const float within = smoothstep(m.b - 0.1, m.b, h) * (1.0 - smoothstep(m.a, m.a + 0.1, h));
-    const float near = smoothstep(m.b - 0.25, m.b, h) * (1.0 - smoothstep(m.a, m.a + 0.25, h));
+    const float within = smoothstep(low - 0.1, low, h) * (1.0 - smoothstep(high, high + 0.1, h));
+    const float near = smoothstep(low - 0.25, low, h) * (1.0 - smoothstep(high, high + 0.25, h));
     return float2(m.r * within, m.g * near);
 }
 

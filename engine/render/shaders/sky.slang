@@ -587,11 +587,14 @@ void cs_clouds(uint3 id : SV_DispatchThreadID) {
 // it drifts with them): last frame's (moved by the texels the square moved,
 // healing a little: the cleared share closes over a minute or so), and the
 // bodies reaching into the layer now (pick_cloud_bodies: camera-relative,
-// cut to the layer). Across the ground, within a radius of a body's axis
-// the clouds are cleared; from 1.1 to 3.5 radii they pile up (pushed
+// cut to the layer). Across the ground, within 1 to 1.6 radii of a body's axis
+// the clouds are cleared; from 1.3 to 4.2 radii they pile up (pushed
 // aside). b and a: the heights through the layer (0 base, 1 top) the
 // stirring reaches from and to (a hand dipped into a cloud's top clears
-// the top only), 1 and 0 where nothing is stirred. A wake in the world,
+// the top only), each times r + g, so a bilinear read divides them by its
+// own r + g and blends a texel's heights only by how stirred it is (an
+// unstirred texel beside one would otherwise pull them toward nothing,
+// and the hole's walls would step with the texels). A wake in the world,
 // not a screen history (rule 2).
 [shader("compute")]
 [numthreads(8, 8, 1)]
@@ -602,9 +605,16 @@ void cs_cloud_stir(uint3 id : SV_DispatchThreadID) {
     const Sky s = load_sky(push.params, push.params_offset);
     const int2 shift = int2(int(s.stir_shift << 16u) >> 16, int(s.stir_shift) >> 16);
     const int2 from = int2(id.xy) + shift;
-    float4 kept = float4(0.0, 0.0, 1.0, 0.0);
+    float4 kept = float4(0.0, 0.0, 0.0, 0.0);
+    float low = 1.0;
+    float high = 0.0;
     if ((s.stir_keep > 0.0 || s.stir_rim_keep > 0.0) && all(from >= 0) && all(from < int(k_stir_size))) {
         kept = read_texture(s.cloud_stir_last).Load(int3(from, 0));
+        const float had = kept.r + kept.g;
+        if (had > 0.004) {
+            low = kept.b / had;
+            high = kept.a / had;
+        }
         kept.rg *= float2(s.stir_keep, s.stir_rim_keep);
     }
     const float texel = s.stir_size / float(k_stir_size);
@@ -613,12 +623,6 @@ void cs_cloud_stir(uint3 id : SV_DispatchThreadID) {
     const float thick = max(s.cloud_top - s.cloud_base, 1.0);
     float cleared = 0.0;
     float piled = 0.0;
-    float low = 1.0;
-    float high = 0.0;
-    if (max(kept.r, kept.g) > 0.004) {
-        low = kept.b;
-        high = kept.a;
-    }
     ByteAddressBuffer bodies = read_buffer(push.bodies);
     const uint count = min(s.cloud_bodies, 32u);
     for (uint i = 0; i < count; ++i) {
@@ -629,8 +633,8 @@ void cs_cloud_stir(uint3 id : SV_DispatchThreadID) {
         const float t = saturate(dot(q - a.xz, along) / max(dot(along, along), 1e-6));
         const float d = length(a.xz + along * t - q);
         const float r = max(a.w, 0.5 * texel);
-        const float c = 1.0 - smoothstep(0.85 * r, 1.3 * r, d);
-        const float g = smoothstep(1.1 * r, 1.6 * r, d) * (1.0 - smoothstep(2.2 * r, 3.5 * r, d));
+        const float c = 1.0 - smoothstep(1.0 * r, 1.6 * r, d);
+        const float g = smoothstep(1.3 * r, 1.9 * r, d) * (1.0 - smoothstep(2.6 * r, 4.2 * r, d));
         if (max(c, g) > 0.0) {
             low = min(low, (min(a.y, b.y) - r - base) / thick);
             high = max(high, (max(a.y, b.y) + r - base) / thick);
@@ -641,7 +645,8 @@ void cs_cloud_stir(uint3 id : SV_DispatchThreadID) {
     const float c = max(kept.r, cleared);
     // (The pile stays outside what is cleared.)
     const float g = max(kept.g, piled) * (1.0 - c);
-    write_texture(push.target)[id.xy] = float4(c, g, low, high);
+    const float w = c + g;
+    write_texture(push.target)[id.xy] = w > 0.004 ? float4(c, g, low * w, high * w) : float4(0.0, 0.0, 0.0, 0.0);
 }
 
 // --- Cover from above (rain and snow) ------------------------------------------

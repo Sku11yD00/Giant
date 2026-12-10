@@ -1773,10 +1773,13 @@ cut into tiles, one per world cell, kept in `Scene::terrain`:
   layer) are stamped into a cloud stir map (512^2 rgba16 over 16 km round
   the camera, in the clouds' frame so it drifts with them; two kept in
   turn, each frame's made from the last moved by whole texels: the one
-  world-space history beside rule 2's none on screen). Within a limb's
-  radius the clouds are cleared, from 1.1 to 3.5 radii they pile up, both
-  only over the heights through the layer the bodies reached (a hand in a
-  cloud's top clears the top); stirred edges fray. Cleared heals to 1/e in
+  world-space history beside rule 2's none on screen). Within 1 to 1.6 of a
+  limb's radius the clouds are cleared, from 1.3 to 4.2 radii they pile up,
+  both only over the heights through the layer the bodies reached (a hand
+  in a cloud's top clears the top; the heights are stored times the
+  texel's cleared + piled, so the bilinear read blends them by how stirred
+  each texel is and the hole's walls do not step with the 32 m texels);
+  stirred edges fray. The stir pass is timed inside "sky". Cleared heals to 1/e in
   40 s of the sky's clock, the pile in 15 s, given in steps of at least
   0.1 s (half floats would round a frame's sliver away); the map is kept
   200 s after the last body. Not yet: lightning.
