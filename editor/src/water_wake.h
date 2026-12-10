@@ -33,11 +33,14 @@
 
 #include "giant/core/shallow_water.h"
 #include "giant/render/renderer.h"
+#include "giant/world/hydrology.h"
 #include "giant/world/scene.h"
 
 #include <memory>
 #include <optional>
 #include <span>
+#include <string>
+#include <utility>
 #include <vector>
 
 namespace giant::editor {
@@ -114,6 +117,27 @@ class WaterWake {
     static constexpr usize k_left_most = 8;
     static constexpr double k_left_least = 4.0;
     std::vector<world::Water> leave(const world::Scene& scene);
+    // Of the lakes the last leave() made, those rising still as it slept
+    // (piece 4c: a crater filling over a sill, slower than counts as
+    // moving): how fast its surface rose when last looked at (m/s), how
+    // high it will stand (where its hollow first meets other water, runs
+    // off the window, or stands level with the water that woke it), the
+    // ground to trace its shore on as it rises (the window's round its
+    // hollow, a sample a square of the surface; other water stands in it
+    // as walls at its level), and how much more the hollow holds at each level
+    // from the one it was left at
+    // (dips behind a saddle fill as it comes over: the level waits).
+    // LakesFilling raises them.
+    struct Rising {
+        std::string name;
+        float level = 0.0f; // as left
+        float to = 0.0f;
+        float rise = 0.0f;
+        usize seed = 0;
+        world::HydroGrid ground;
+        world::BasinCurve hollow;
+    };
+    std::vector<Rising> take_rising() { return std::exchange(m_rising, {}); }
     u64 left() const { return m_left; } // lakes it has made, ever (those since taken out too)
 
     // Where its river leaves the window, and how much of it runs on
@@ -175,6 +199,8 @@ class WaterWake {
     u32 m_across = 0, m_down = 0;
     float m_corner_spacing = 0.0f;
     std::vector<float> m_level, m_flow_x, m_flow_z;
+    std::vector<float> m_rise;    // how fast each corner's level rose between the last two looks (m/s)
+    std::vector<Rising> m_rising; // (leave()'s)
     std::vector<u8> m_wet, m_next_wet; // the corners the water reaches (m_level's; the new one's)
     double m_still = 0.0;
     bool m_feet_in = false; // a foot stands in it (stand())

@@ -395,6 +395,26 @@ void PhysicsState::leave_water(world::Scene& scene, std::vector<world::Water> la
     }
 }
 
+bool PhysicsState::raise_left(world::Scene& scene, const std::string& name, float level,
+                              std::vector<world::WaterPoint> outline, bool wake) {
+    notice_scene(scene);
+    restore_ground(scene);
+    if (!m_on || m_water_lifted || outline.size() < 3 || outline.size() > world::k_max_water_points) return false;
+    const auto left = std::ranges::find_if(m_water_left, [&](const world::Water& w) { return w.name == name; });
+    if (left == m_water_left.end()) return false;
+    const auto it = std::ranges::find(scene.water, *left);
+    if (it == scene.water.end()) {
+        m_water_left.erase(left); // (its author's now, or gone)
+        return false;
+    }
+    left->level = level;
+    left->outline = std::move(outline);
+    it->level = level;
+    it->outline = left->outline;
+    m_physics.set_water_levels(scene.water, static_cast<usize>(it - scene.water.begin()), wake);
+    return true;
+}
+
 // Those of them still in the scene as they were left (one edited or
 // removed since is the scene's own now: forgotten), each with its place
 // among the scene's water, to go back to.

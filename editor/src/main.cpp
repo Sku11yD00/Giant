@@ -24,6 +24,7 @@
 // (tests of the waiting; with a window it is the Chat panel's own box).
 #include "chat_bridge.h"
 #include "editor_commands.h"
+#include "lakes_filling.h"
 #include "mcp_pump.h"
 #include "mesh_library.h"
 #include "texture_library.h"
@@ -609,6 +610,7 @@ int run(const Options& options) {
     editor::FootfallState footfalls;
     state.footfalls = &footfalls;
     editor::WaterWake water_wake; // water stirred up where the ground is struck
+    editor::LakesFilling lakes_filling; // a lake left still rising goes on filling asleep
     editor::RiverBelow river_below; // the river below a hole taking its water runs dry, and fills again
     render::WaterSimSurface water_sim_surface; // (its surface read back: kept, room for the biggest from the start)
     water_sim_surface.reserve();
@@ -1316,7 +1318,9 @@ int run(const Options& options) {
         if (water_wake.settled()) {
             // Still again: it sleeps, and the water it leaves where the scene had none is a lake from now.
             physics.leave_water(state.scene, water_wake.leave(state.scene));
+            lakes_filling.add(state.scene, water_wake.take_rising());
         }
+        lakes_filling.update(state.scene, physics, game_delta, physics.simulating(), water_wake.awake());
         river_below.update(state.scene, physics, water_wake, game_delta, physics.simulating());
         hit_targets.update(state.scene, meshes, animation, &growth); // bullets meet this pose next frame
         mark(editor::FramePhase::animation);
