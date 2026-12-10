@@ -535,14 +535,30 @@ void cs_clouds(uint3 id : SV_DispatchThreadID) {
         // The edges' detail is about 26 to 420 m: gone where a step or a
         // pixel spans more than a few tens of metres.
         const float pixel = max(s.pixel_angle, 1e-5) * 2.0; // (half resolution)
-        for (uint i = 0; i < steps && t < leave && transmittance > 0.01; ++i) {
+        // Where a giant has stirred the clouds, the hole's walls are a few
+        // tens of metres thick, far less than a step out over a deck (up to
+        // most of a kilometre): stepped over at the same offsets in every
+        // pixel, they showed as stripes. So through stirred cloud (the map,
+        // read only while a stir is on) the steps shorten to the pixel's
+        // size or k_stir_step, whichever is longer, on a budget of their own.
+        const bool stirring = (s.flags & 4u) != 0u;
+        uint fine_left = k_stir_fine_steps;
+        for (uint i = 0; i < steps + k_stir_fine_steps && t < leave && transmittance > 0.01; ++i) {
             const float3 p = dir * t;
             float h;
             float torn;
             const float outline = cloud_outline(s, p, h, torn);
+            float step = ds;
+            if (stirring && fine_left > 0u && h > 0.0 && h < 1.0) {
+                const float2 stir = cloud_stir(s, p.xz, h);
+                if (stir.x + stir.y > 0.01) {
+                    step = min(ds, max(k_stir_step, t * pixel * 2.0));
+                    --fine_left;
+                }
+            }
             if (outline <= 0.0) {
                 clear_until = t;
-                t += ds * 2.0;
+                t += step < ds ? step : ds * 2.0;
                 continue;
             }
             const float detail = 1.0 - saturate((max(ds, t * pixel * 4.0) - 60.0) / 120.0);
@@ -557,14 +573,14 @@ void cs_clouds(uint3 id : SV_DispatchThreadID) {
                                        lerp(0.7, 1.0, h);
                 // The sky's light from all round, scattered evenly (a third reaches the eye).
                 const float3 in_light = s.sun_light * cloud_sun_scatter(tau_to_sun(s, p), phases) + ambient * 0.33;
-                const float step_t = exp(-sigma * ds);
+                const float step_t = exp(-sigma * step);
                 // Energy-conserving: the light scattered in over the step, as it is attenuated.
                 light += transmittance * in_light * (1.0 - step_t);
                 transmittance *= step_t;
             } else {
                 clear_until = t;
             }
-            t += ds;
+            t += step;
         }
         // Far clouds fade into the sky behind them.
         const float fade = saturate((enter - 25000.0) / 30000.0);
