@@ -8456,6 +8456,11 @@ the view, so every mesh casts at the detail its shadow texels need.
   box keeps its own), and many squares at once (over max(256, an eighth
   of the instances)) dirty everything. The copy is kept by index, so removing an instance
   early in the list reads as all the rest moving (everything is redrawn).
+  A mesh made in play shows its coarsest groups first, and a page drawn
+  from those would be kept: for its first 240 frames (`k_young_frames`)
+  the renderer watches the streamer's `shown_version` of each new mesh
+  and has the pages under its casters drawn again whenever finer groups
+  come to show (`Renderer::follow_young_meshes`, `ShadowPages::forget_mesh`).
 - A new sun direction (taken up in steps of a quarter of a degree, so
   time of day redraws now and then, not every frame) or depth anchor
   starts a new view (lights part L1b): light space turns about the

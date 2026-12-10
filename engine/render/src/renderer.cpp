@@ -1071,6 +1071,7 @@ MeshId Renderer::add_mesh(std::shared_ptr<PreparedMesh> prepared) {
     mesh.top = prepared->top;
     mesh.data = std::move(prepared->data);
     mesh.live = true;
+    m_young_meshes.push_back({id, m_streamer->shown_version(id), 0});
     if (id == m_meshes.size()) {
         m_meshes.push_back(std::move(mesh));
     } else {
@@ -1487,6 +1488,9 @@ MeshId Renderer::add(geometry::ClusterMesh data, const std::vector<geometry::Ski
     }
     mesh.data = std::make_shared<const geometry::ClusterMesh>(std::move(data));
     mesh.live = true;
+    if (mesh.skin == nullptr) {
+        m_young_meshes.push_back({id, m_streamer->shown_version(id), 0});
+    }
     if (mesh.skin != nullptr) {
         m_skinned.push_back(id);
     }
@@ -1498,6 +1502,27 @@ MeshId Renderer::add(geometry::ClusterMesh data, const std::vector<geometry::Ski
     }
     ++m_meshes_version;
     return id;
+}
+
+// Finer groups of a mesh added lately came to show: the pages under its casters are drawn again
+// (ShadowPages::forget_mesh: as if it were another mesh under the id).
+void Renderer::follow_young_meshes() {
+    usize kept = 0;
+    for (YoungMesh y : m_young_meshes) {
+        if (y.id >= m_meshes.size() || !m_meshes[y.id].live) {
+            continue;
+        }
+        const u32 shown = m_streamer->shown_version(y.id);
+        if (shown != y.shown) {
+            y.shown = shown;
+            m_shadows->forget_mesh(y.id);
+            ++m_shadow_restreams;
+        }
+        if (++y.frames <= k_young_frames) {
+            m_young_meshes[kept++] = y;
+        }
+    }
+    m_young_meshes.resize(kept);
 }
 
 void Renderer::remove_mesh(MeshId id) {
@@ -3219,6 +3244,7 @@ void Renderer::plan_shadows(const FrameInput& frame, bool on) {
         for (u64& tag : m_shadow_readback_frame) {
             tag = ~u64{0};
         }
+        m_young_meshes.clear(); // (all is drawn again when shadows return)
         return;
     }
     m_shadows->begin_frame(frame.view.position, frame.lighting.sun_direction);
@@ -3270,7 +3296,9 @@ void Renderer::plan_shadows(const FrameInput& frame, bool on) {
             }
         },
         one);
-    m_shadows->track(frame.instances, frame.cells, m_casts, m_meshes_version, [this](MeshId id) { return mesh(id); });
+    follow_young_meshes();
+    m_shadows->track(frame.instances, frame.cells, m_casts, m_meshes_version + m_shadow_restreams,
+                     [this](MeshId id) { return mesh(id); });
     sway_shadows(frame);
     // The newest requests the GPU is done with, taken once.
     const u64 now = m_device.frames_completed();
