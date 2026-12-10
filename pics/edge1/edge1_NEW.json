@@ -1,0 +1,23 @@
+{
+ "before": {
+  "shadow_softness": 0.5,
+  "multisampling": true,
+  "multisampling_surfaces": 3
+ },
+ "square": [
+  7.02,
+  10.0
+ ],
+ "grove_edge": [
+  9.8,
+  13.24
+ ],
+ "in_forest": [
+  15.45,
+  19.65
+ ],
+ "shadow_close": [
+  8.76,
+  12.32
+ ]
+}
