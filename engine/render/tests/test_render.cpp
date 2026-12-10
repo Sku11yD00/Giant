@@ -3610,6 +3610,7 @@ GIANT_TEST("render: d3d12 physical sky: a brighter sky, far ground fading blue t
     frame.sky.ground_color = {0.1f, 0.5f, 0.1f};
     const auto green = draw();
     frame.lighting.sun_direction = normalize_or_zero(Vec3{0.2f, -0.3f, -0.6f});
+    frame.lighting.sky_light = {0.012f, 0.016f, 0.02f}; // (the night's: the stars')
     const auto night = draw();
     GIANT_CHECK(bare.size() == size && green.size() == size && night.size() == size);
     if (bare.size() == size && green.size() == size && night.size() == size) {
@@ -3620,6 +3621,18 @@ GIANT_TEST("render: d3d12 physical sky: a brighter sky, far ground fading blue t
         GIANT_CHECK(bare[under] + bare[under + 1] + bare[under + 2] > 60);
         GIANT_CHECK(green[under + 1] > green[under] + 20 && green[under + 1] > green[under + 2] + 10);
         GIANT_CHECK(night[under] + night[under + 1] + night[under + 2] < (bare[under] + bare[under + 1] + bare[under + 2]) / 3);
+        // At night the sky shows the light it gives: the land under it is the darker of the two.
+        // (Its glow is brightest along the horizon and falls away overhead, but not to black.)
+        const usize over = (usize{2} * k_w + k_w / 2) * 4;
+        int brightest = 0;
+        for (u32 y = 0; y < k_h; ++y) {
+            const usize i = (static_cast<usize>(y) * k_w + k_w / 2) * 4;
+            brightest = std::max(brightest, night[i] + night[i + 1] + night[i + 2]);
+        }
+        std::printf("physical sky at night: sky overhead %d %d %d, the brightest down the middle %d\n", night[over],
+                    night[over + 1], night[over + 2], brightest);
+        GIANT_CHECK(brightest * 3 > (night[under] + night[under + 1] + night[under + 2]) * 4);
+        GIANT_CHECK(night[over] + night[over + 1] + night[over + 2] > 0);
     }
     GIANT_CHECK(!device->device_lost());
     GIANT_CHECK(device->validation_errors() == 0);

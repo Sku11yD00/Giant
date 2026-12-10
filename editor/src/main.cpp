@@ -1311,6 +1311,10 @@ int run(const Options& options) {
         growth.update(state.scene, physics.simulating(), physics.runs(), game_delta); // drawn at its new size next frame
         footfalls.update(state.scene, physics, growth, &walkers, &animation, game_delta); // what its steps do to the world
         water_wake.update(state.scene, physics.take_dents(), footfalls.feet_now(), game_delta, physics.simulating());
+        if (water_wake.settled()) {
+            // Still again: it sleeps, and the water it leaves where the scene had none is a lake from now.
+            physics.leave_water(state.scene, water_wake.leave(state.scene));
+        }
         hit_targets.update(state.scene, meshes, animation, &growth); // bullets meet this pose next frame
         mark(editor::FramePhase::animation);
         cloth.update(weather.wind(), state.camera.position, game_delta); // drawn as it moved next frame

@@ -1,6 +1,7 @@
 // Water commands: lakes, rivers and the sea (world/water.h). Scene data
 // (saved with the scene and the world's world.json, undoable).
 #include "editor_commands.h"
+#include "physics_state.h"
 
 #include "giant/core/assert.h"
 #include "giant/world/hydrology.h"
@@ -195,7 +196,17 @@ Json sample_point(const world::HydroGrid& grid, usize s) {
 constexpr double k_least_lake_area = 100.0; // square metres
 constexpr float k_least_lake_depth = 0.25f; // metres
 
-void add(ai::CommandRegistry& registry, ai::CommandDesc desc) {
+// Commands that change the water work on it as it is saved: a lake the
+// stirred water left while simulating (PhysicsState::leave_water) is out
+// of the way while one runs, so undoing or redoing it never makes that
+// lake the scene's own.
+void add(ai::CommandRegistry& registry, EditorState& state, ai::CommandDesc desc) {
+    if (!desc.read_only) {
+        desc.run = [&state, run = std::move(desc.run)](const Json& args, CommandContext& context) {
+            const PhysicsState::GroundAsSaved as_authored(state.physics, state.scene);
+            return run(args, context);
+        };
+    }
     const bool added = registry.add(std::move(desc));
     GIANT_ASSERT(added, "water command could not be registered");
 }
@@ -203,7 +214,7 @@ void add(ai::CommandRegistry& registry, ai::CommandDesc desc) {
 } // namespace
 
 void register_water_commands(ai::CommandRegistry& registry, EditorState& state) {
-    add(registry,
+    add(registry, state,
         {"create_water",
          "Adds a body of water: a lake (`level` inside its `outline`), a river (a strip down its `path`, "
          "its width and level given at each point, flowing `flow` m/s from the first point on) or the sea "
@@ -235,7 +246,7 @@ void register_water_commands(ai::CommandRegistry& registry, EditorState& state) 
 
     Json set_props = properties();
     set_props["new_name"] = {{"type", "string"}, {"minLength", 1}, {"maxLength", 256}};
-    add(registry,
+    add(registry, state,
         {"set_water",
          "Changes a body of water (by name): only the fields given (outline and path replace the lists; a "
          "new kind drops the old kind's points; new_name renames it). Undoable.",
@@ -264,7 +275,7 @@ void register_water_commands(ai::CommandRegistry& registry, EditorState& state) 
              return CommandResult::success(water_json(changed));
          }});
 
-    add(registry,
+    add(registry, state,
         {"remove_water",
          "Removes a body of water (by name). Undoable.",
          Json{{"type", "object"},
@@ -282,7 +293,7 @@ void register_water_commands(ai::CommandRegistry& registry, EditorState& state) 
              return CommandResult::success({{"removed", name}});
          }});
 
-    add(registry,
+    add(registry, state,
         {"fill_basin",
          "Makes a lake that fills the basin the ground holds at (x, z), following the ground: its shore "
          "is where the ground at (x, z)'s side rises over `level` (by default the height the basin spills "
@@ -332,7 +343,7 @@ void register_water_commands(ai::CommandRegistry& registry, EditorState& state) 
              return add_waters(state, context, {std::move(lake)}, std::move(out));
          }});
 
-    add(registry,
+    add(registry, state,
         {"trace_river",
          "Makes the river `flow` cubic metres a second of water starting at (x, z) would become, following "
          "the ground downhill until it leaves the loaded ground within `radius` metres (default 512, at "
@@ -413,7 +424,7 @@ void register_water_commands(ai::CommandRegistry& registry, EditorState& state) 
              return add_waters(state, context, std::move(made), {{"radius", radius}, {"lakes_skipped", skipped}});
          }});
 
-    add(registry,
+    add(registry, state,
         {"get_water",
          "Lists the bodies of water (every field, and the ground each covers as `bounds`), and with "
          "`points` ([x, z] metres, at most 4096) the water at each: the body's `name`, the surface's "
