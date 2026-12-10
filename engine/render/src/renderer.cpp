@@ -6661,6 +6661,7 @@ void Renderer::post(rhi::CommandList& cmd, const FrameData& data, const FrameInp
     push.flags = (settings.tone_mapper == ToneMapper::agx ? 2u : 0u) | (bloom ? 4u : 0u);
     push.strength = strength;
     push.levels = static_cast<float>(k_bloom_levels);
+    push.night = std::isfinite(settings.night_vision) ? std::clamp(settings.night_vision, 0.0f, 1.0f) : 0.0f;
     cmd.push(push);
     cmd.draw(3);
     ++m_stats.post_draws;

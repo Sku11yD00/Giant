@@ -835,7 +835,8 @@ struct PostPush {
     u32 flags;  // bit 0: the first level down; bit 1: AgX; bit 2: bloom; bit 3: the first level uncapped
     float strength;
     float levels;
-    u32 pad[2];
+    float night; // night vision, 0 to 1 (the image)
+    u32 pad;
 };
 static_assert(sizeof(PostPush) == 48);
 
