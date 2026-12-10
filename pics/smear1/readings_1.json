@@ -1,0 +1,178 @@
+{
+ "weather": {
+  "cloud_offset": [
+   0.08450400084257126,
+   3.6937873126998693e-09
+  ],
+  "falling": {
+   "rain": 0.0,
+   "snow": 0.0
+  },
+  "ground": {
+   "snow_cover": 0.0,
+   "wetness": 0.0
+  },
+  "presets": [
+   "clear",
+   "fair",
+   "cloudy",
+   "overcast",
+   "rain",
+   "storm",
+   "snow",
+   "blizzard",
+   "fog"
+  ],
+  "progress": 1.0,
+  "shown": {
+   "cloud_base": 1500.0,
+   "cloud_cover": 0.30000001192092896,
+   "cloud_density": 0.44999998807907104,
+   "cloud_scale": 1.0,
+   "cloud_thickness": 1200.0,
+   "fog_density": 0.0,
+   "fog_height": 200.0,
+   "haze": 1.0,
+   "precipitation": 0.0,
+   "snow_cover": 0.0,
+   "temperature": 10.0,
+   "wetness": 0.0,
+   "wind_direction_degrees": 90.0,
+   "wind_speed": 10.0
+  },
+  "sky": {
+   "cloud_shadows": true,
+   "clouds": true,
+   "falling": false,
+   "on": true,
+   "weather_cover": false,
+   "wet_surfaces": false
+  },
+  "weather": {
+   "cloud_base": 1500.0,
+   "cloud_cover": 0.30000001192092896,
+   "cloud_density": 0.44999998807907104,
+   "cloud_scale": 1.0,
+   "cloud_thickness": 1200.0,
+   "fog_density": 0.0,
+   "fog_height": 200.0,
+   "haze": 1.0,
+   "precipitation": 0.0,
+   "snow_cover": 0.0,
+   "temperature": 10.0,
+   "wetness": 0.0,
+   "wind_direction_degrees": 90.0,
+   "wind_speed": 10.0
+  },
+  "wind": {
+   "gustiness": 0.4000000059604645,
+   "speed": 5.0,
+   "velocity": [
+    5.0,
+    0.0,
+    2.18556948539117e-07
+   ]
+  }
+ },
+ "tree": [
+  -88.9802978515625,
+  -2.0
+ ],
+ "sun_el": 26.687028884887695,
+ "a_default": {
+  "behind": 0,
+  "capacity": 2048,
+  "current_weight": 1.0,
+  "drawn": 32,
+  "draws": 3,
+  "giant_joints_moved": 0,
+  "giants": 0,
+  "missing": 0,
+  "on": true,
+  "pages": 455,
+  "previous": false,
+  "soft_reach": 0.5,
+  "swayed": 32,
+  "waiting": 0
+ },
+ "b_wind0": {
+  "behind": 0,
+  "capacity": 2048,
+  "current_weight": 1.0,
+  "drawn": 0,
+  "draws": 0,
+  "giant_joints_moved": 0,
+  "giants": 0,
+  "missing": 0,
+  "on": true,
+  "pages": 455,
+  "previous": false,
+  "soft_reach": 0.5,
+  "swayed": 0,
+  "waiting": 0
+ },
+ "c_soft0": {
+  "behind": 0,
+  "capacity": 2048,
+  "current_weight": 1.0,
+  "drawn": 32,
+  "draws": 2,
+  "giant_joints_moved": 0,
+  "giants": 0,
+  "missing": 0,
+  "on": true,
+  "pages": 455,
+  "previous": false,
+  "soft_reach": 0.0,
+  "swayed": 32,
+  "waiting": 0
+ },
+ "d_wind0_soft0": {
+  "behind": 0,
+  "capacity": 2048,
+  "current_weight": 1.0,
+  "drawn": 0,
+  "draws": 0,
+  "giant_joints_moved": 0,
+  "giants": 0,
+  "missing": 0,
+  "on": true,
+  "pages": 455,
+  "previous": false,
+  "soft_reach": 0.0,
+  "swayed": 0,
+  "waiting": 0
+ },
+ "e_pages256": {
+  "behind": 0,
+  "capacity": 2048,
+  "current_weight": 1.0,
+  "drawn": 35,
+  "draws": 7,
+  "giant_joints_moved": 0,
+  "giants": 0,
+  "missing": 0,
+  "on": true,
+  "pages": 455,
+  "previous": false,
+  "soft_reach": 0.5,
+  "swayed": 32,
+  "waiting": 0
+ },
+ "f_soft2": {
+  "behind": 0,
+  "capacity": 2048,
+  "current_weight": 1.0,
+  "drawn": 32,
+  "draws": 3,
+  "giant_joints_moved": 0,
+  "giants": 0,
+  "missing": 0,
+  "on": true,
+  "pages": 455,
+  "previous": false,
+  "soft_reach": 0.5,
+  "swayed": 32,
+  "waiting": 0
+ }
+}
