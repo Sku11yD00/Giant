@@ -74,8 +74,8 @@ float smooth(float edge0, float edge1, float x) {
 // The day sky's light by the sun's elevation, as weather_light's dusk down
 // to the horizon; under it the light falls by an even ratio a degree (as
 // the real dusk's does: a straight fall to nothing drops many times over
-// in its last minutes, which shows as a jump), down to the stars' at
-// k_dusk_ends.
+// in its last minutes, which shows as a jump), down to as much as the
+// stars' at k_dusk_ends, and on.
 float daylight(float elevation_degrees) {
     if (elevation_degrees >= 0.0f) return std::min((elevation_degrees + 6.0f) / 16.0f, 1.0f);
     const float at_horizon = 6.0f / 16.0f;
