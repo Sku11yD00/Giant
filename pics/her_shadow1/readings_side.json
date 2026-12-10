@@ -1,0 +1,128 @@
+{
+ "cases": [
+  {
+   "name": "k_edit_size1_fresh",
+   "size": 1.0,
+   "shadows": {
+    "giants": 0,
+    "giant_joints_moved": 0,
+    "pages": 606,
+    "drawn": 49,
+    "waiting": 0
+   }
+  },
+  {
+   "name": "k_edit_size1_sim",
+   "size": 1.0,
+   "shadows": {
+    "giants": 0,
+    "giant_joints_moved": 0,
+    "pages": 606,
+    "drawn": 34,
+    "waiting": 0
+   }
+  },
+  {
+   "name": "k_edit_size5_sim",
+   "size": 5.0,
+   "shadows": {
+    "giants": 3,
+    "giant_joints_moved": 0,
+    "pages": 608,
+    "drawn": 0,
+    "waiting": 0
+   }
+  },
+  {
+   "name": "k_edit_size20_sim",
+   "size": 20.0,
+   "shadows": {
+    "giants": 3,
+    "giant_joints_moved": 0,
+    "pages": 591,
+    "drawn": 9,
+    "waiting": 0
+   }
+  },
+  {
+   "name": "k_play_size1",
+   "size": 1.0,
+   "shadows": {
+    "giants": 0,
+    "giant_joints_moved": 0,
+    "pages": 873,
+    "drawn": 41,
+    "waiting": 0
+   }
+  },
+  {
+   "name": "k_play_size5",
+   "size": 5.0,
+   "shadows": {
+    "giants": 3,
+    "giant_joints_moved": 2,
+    "pages": 860,
+    "drawn": 7,
+    "waiting": 0
+   }
+  },
+  {
+   "name": "k_play_size20",
+   "size": 20.0,
+   "shadows": {
+    "giants": 3,
+    "giant_joints_moved": 0,
+    "pages": 820,
+    "drawn": 0,
+    "waiting": 0
+   }
+  },
+  {
+   "name": "k_play_size20_follow",
+   "size": 20.0,
+   "shadows": {
+    "giants": 3,
+    "giant_joints_moved": 23,
+    "pages": 820,
+    "drawn": 64,
+    "waiting": 224
+   }
+  },
+  {
+   "name": "k_play_size20_stay",
+   "size": 20.0,
+   "shadows": {
+    "giants": 3,
+    "giant_joints_moved": 0,
+    "pages": 820,
+    "drawn": 58,
+    "waiting": 0
+   }
+  },
+  {
+   "name": "k_play_size20_shadows_off_on",
+   "size": 20.0,
+   "shadows": {
+    "giants": 3,
+    "giant_joints_moved": 0,
+    "pages": 820,
+    "drawn": 55,
+    "waiting": 0
+   }
+  },
+  {
+   "name": "k_play_size20_soft0",
+   "size": 20.0,
+   "shadows": {
+    "giants": 3,
+    "giant_joints_moved": 0,
+    "pages": 820,
+    "drawn": 0,
+    "waiting": 0
+   }
+  }
+ ],
+ "warnings": {
+  "lines": []
+ }
+}
