@@ -540,14 +540,10 @@ float3 shade(Extras e, Frame f, float3 world, float3 n, float3 base, float rough
     // (Diffuse from the open direction: the normal bent as the ambient
     // occlusion found the surroundings open.)
     ambient_light2(f, safe_normalize(n + bend, n), r, ambient_diffuse, ambient_specular);
-    // (Night vision: how much of the ambient is the night's own, not lamps'
-    // light bounced: bounce far brighter than the sky's light is lamplight.)
-    float night_share = 1.0;
-    if (bounce.w > 0.0) {
-        const float flat_lum = luminance(ambient_diffuse);
-        const float gi_lum = luminance(lerp(ambient_diffuse, bounce.rgb, bounce.w));
-        night_share = saturate(2.0 * flat_lum / max(gi_lum, 1e-6));
-    }
+    // (Night vision: the sky's own ambient, before the bounce and the
+    // voxel cone; what they add past it is lamplight bounced or mirrored.)
+    const float3 sky_diffuse = ambient_diffuse;
+    const float3 sky_specular = ambient_specular;
     const float3 sun_part = color;
     const float3 sun_diffuse_part = diffuse_part;
     if (bounce.w > 0.0) {
@@ -577,8 +573,12 @@ float3 shade(Extras e, Frame f, float3 world, float3 n, float3 base, float rough
     diffuse_part += diffuse_weight * ambient_diffuse;
     // (By night the moon's and the sky's light seen as the rods see it; the
     // lamps' light, added after, keeps its colour, and so does what of it
-    // the bounce carries.)
-    color = night_seen(f, sun_part) + night_seen(f, color - sun_part, night_share);
+    // the bounce carries or the voxel cone mirrors: the ambient is greyed
+    // by how much of it the sky alone would give.)
+    const float3 ambient_part = color - sun_part;
+    const float3 sky_part = (diffuse_weight + fms_ems) * sky_diffuse * (occlusion + bounced) + spec_weight * sky_specular;
+    const float night_share = saturate(2.0 * luminance(sky_part) / max(luminance(ambient_part), 1e-6));
+    color = night_seen(f, sun_part) + night_seen(f, ambient_part, night_share);
     diffuse_part = night_seen(f, sun_diffuse_part) + night_seen(f, diffuse_part - sun_diffuse_part, night_share);
     return color + emissive;
 }
