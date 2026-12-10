@@ -559,7 +559,17 @@ an offline cooker can use it without a device.
   `ambient_scale` (the day sky's light from the sun's and moon's heights
   plus k_star_light) scales the sky and ground light (`weather_light`'s
   and `scene_lighting`'s `daylight`), and the sky ambient pass takes the
-  flat night colours while the moon leads. The renderer's `Sky` gets
+  flat night colours while the moon leads. Under the horizon the sun's
+  share of it falls by an even ratio a degree, down to as much as the
+  stars' at `k_dusk_ends` (3 degrees under, where the sky ambient pass
+  starts to go over to the flat colours: by then they are the night's
+  own, and about what the sky's model has fallen to, so the hand-over
+  neither jumps nor brightens); the moon's share starts a degree before
+  it rises. At night the sky is drawn no darker than half that flat sky
+  light along the horizon, falling to an eighth overhead (`sky_night`
+  and `k_night_glow` in sky_common.slang; a third under clouds), so the
+  land under the horizon, lit by it, is the darker of the two and the
+  stars still stand out. The renderer's `Sky` gets
   `stars` (their brightness, out from 4 to 12 degrees under), `celestial`
   (world to the sky's frame) and `moon` / `moon_sun`: `sky_background`
   draws a fixed hashed star field in the sky's frame (about 7000 above the

@@ -168,9 +168,7 @@ groupshared float3 g_sh[9 * 64];
 void cs_sky_ambient(uint tid : SV_GroupIndex) {
     const Sky s = load_sky(push.params, push.params_offset);
     const float clouded = (s.flags & 1u) != 0u ? saturate(s.cloud_cover) : 0.0;
-    // Night: from 3 degrees under the horizon to 6 (sin -0.0523 to -0.1045,
-    // where the flat colours are down to their night floor).
-    const float day = s.moon > 0.5 ? 0.0 : saturate((s.sun_direction.y + 0.1045) / 0.0522);
+    const float day = 1.0 - sky_night(s);
     const uint rings = 32;
     const uint around = 32;
     const float solid = 4.0 * k_pi_sky / float(rings * around);
