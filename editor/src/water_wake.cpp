@@ -27,6 +27,10 @@ constexpr float k_left_depth = 0.05f;
 // (two ponds a step apart), and a lake left beside the scene's water
 // within this of its level stands at that water's level exactly.
 constexpr double k_left_under = 0.1;
+// A river covers what stands this far over it too: running water heaps up over a hole in its
+// bed and behind a bend by its speed (2 m/s is 0.2 m), which is the river still, not a pool
+// lying on it.
+constexpr double k_left_under_river = 0.5;
 // A corner of the surface with no wet cell round it is written half a
 // metre under its ground (water_sim_mesh.slang): wet when over half of that.
 constexpr float k_corner_dry = 0.25f;
@@ -636,8 +640,9 @@ std::vector<world::Water> WaterWake::leave(const world::Scene& scene) {
                 continue; // (dry; the sponge is the scene's water held; no ground)
             }
             const std::optional<world::WaterHere> here = over.at(i, j);
+            const bool runs = here && here->water != nullptr && here->water->kind == world::WaterKind::river;
             if (here && static_cast<double>(here->level) >=
-                            m_origin.y + static_cast<double>(top) - k_left_under) {
+                            m_origin.y + static_cast<double>(top) - (runs ? k_left_under_river : k_left_under)) {
                 beside[at] = here->level;
                 continue; // (the scene's water stands there as high)
             }

@@ -5052,7 +5052,10 @@ not hold. Without the two a river 1.2 m deep at 2 m/s down
 1 in 100 started from rest at the band, dropped to 0.6 m just inside,
 stood up in a wave halfway and came over its banks at the far side (seen
 on the first build run on a real GPU); with them it holds 1.19 to 1.22 m
-and 1.95 to 2.03 m/s from end to end. Dents
+and 1.95 to 2.03 m/s from end to end. (Asleep again, such a window
+leaves no lake where a river covers its water to within half a metre:
+running water heaps up a hand over a hole in its bed, which is the river
+still, not a pool lying on it.) Dents
 inside it change its ground (`WaterSimInput::bed`: the water over them as
 deep as it was); grown characters' feet standing in it
 (`FootfallState::feet_now`) are columns out of the water from the ground

@@ -736,6 +736,34 @@ GIANT_TEST("water wake: a window woken in a river running down its slope keeps t
     GIANT_CHECK(shallowest > 1.1f && deepest < 1.3f && slowest > 1.75f && fastest < 2.25f);
     GIANT_CHECK(over == 0.0f); // (the banks stay dry)
 
+    // A hole struck in it, its water gone still a hand higher over the hole than the river as
+    // made (the river heaping up over it as it runs): no pool is left lying on the river. Dammed
+    // well over it, one is.
+    for (const double over_it : {0.2, 0.9}) {
+        world::Scene struck = scene;
+        JobSystem jobs(2);
+        sim::PhysicsWorld world_physics(jobs);
+        world_physics.set_water(struck.water);
+        WaterWake holed;
+        WaterWake::Settings quick = s;
+        quick.slump = false;
+        holed.set_settings(quick);
+        std::vector<PhysicsState::DentMark> hole{press(struck, 100.0, 128.0, 4.0, 2.0f)};
+        holed.update(struck, hole, {}, 0.05, true);
+        GIANT_CHECK(holed.awake());
+        render::WaterSimSurface heaped = surface_of(holed, struck, [&](double x, double z) -> std::optional<double> {
+            if (std::abs(z - 128.0) > 6.5) return std::nullopt;
+            return bank(x) - 0.3 + (x > 81.0 && x < 106.0 ? over_it : 0.0);
+        });
+        for (int frame = 0; frame < 200 && !holed.settled(); ++frame) {
+            holed.float_on(world_physics, &heaped);
+            holed.update(struck, {}, {}, 0.25, true);
+        }
+        GIANT_CHECK(holed.settled());
+        const usize left = holed.leave(struck).size();
+        GIANT_CHECK(over_it < 0.5 ? left == 0 : left == 1);
+    }
+
     // A slow river down steep ground (1 in 100 at 0.15 m/s) is kept too: a very rough bed.
     scene.water[0].flow = 0.15f;
     WaterWake slow;
