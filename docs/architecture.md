@@ -2010,6 +2010,18 @@ cut into tiles, one per world cell, kept in `Scene::terrain`:
     moves light about and adds none, even beside the background. It is
     skipped in debug views. If its textures cannot be made (out of
     memory), the frame draws without it; they are tried again on a resize.
+  - **Night vision** (`night_vision`, 0 to 1, default 1): by night, what
+    the moon and the night sky light loses its colour as eyes see in the
+    dark (rods; the Purkinje shift): shading's sun-and-ambient light on a
+    surface (resolve.slang `shade`, so the far field too) is drawn 85% of
+    `night_vision` toward a moon-blue grey of its own luminance
+    (common.slang `night_seen`). The frame carries how much in
+    `sky_light.w`: by how dim the light from above is (the sun's, or the
+    moon's in its place, under 0.08 to over 0.4 luminance; the sky's
+    under 0.03 to over 0.1), so day shade and interiors are never touched.
+    Lamps' light and what glows are added after it and keep their colour.
+    Without it a moonlit field came out teal and walls lime, auto exposure
+    lifting the sky's blue light on green as if it were day.
   - **Tone mapping** (`tone_mapper`): Khronos PBR Neutral (default: base
     colours true until highlights roll off) or AgX (Wrensch's fit of
     Sobotka's: very bright colours go gently over to white). Middle grey

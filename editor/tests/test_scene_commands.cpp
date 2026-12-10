@@ -272,6 +272,10 @@ GIANT_TEST("editor: render settings are view state") {
                 !rs.bloom && std::abs(rs.bloom_strength - 0.1f) < 1e-6f && rs.tone_mapper == render::ToneMapper::agx);
     GIANT_CHECK(!f.run("set_render_settings", {{"tone_mapper", "aces"}}).ok);
     GIANT_CHECK(!f.run("set_render_settings", {{"bloom_strength", 2}}).ok);
+    GIANT_CHECK(shown.value["night_vision"] == 1.0 && rs.night_vision == 1.0f);
+    GIANT_CHECK(f.run("set_render_settings", {{"night_vision", 0.25}}).ok && rs.night_vision == 0.25f);
+    GIANT_CHECK(!f.run("set_render_settings", {{"night_vision", 1.5}}).ok && rs.night_vision == 0.25f);
+    GIANT_CHECK(f.run("set_render_settings", {{"night_vision", 1}}).ok);
     GIANT_CHECK(!f.run("set_render_settings", {{"exposure_compensation", 11}}).ok);
     GIANT_CHECK(f.run("set_render_settings", {{"tone_mapper", "pbr_neutral"}, {"auto_exposure", true}, {"bloom", true}}).ok);
     GIANT_CHECK(rs.tone_mapper == render::ToneMapper::pbr_neutral && rs.auto_exposure && rs.bloom);
