@@ -1768,7 +1768,18 @@ cut into tiles, one per world cell, kept in `Scene::terrain`:
   bilinearly), composites them over sky and scene, adds height
   fog (exponential in height, capped at 30 km) and darkens the sun by the
   cloud shadow (screen reflections are added scaled by what of the pixel comes through). A change of cloud size rescales the wind offset about the camera, so the clouds overhead stay put. Settings `clouds`, `cloud_steps` (48) and `cloud_shadows`.
-  Not yet: lightning, clouds parting round giants.
+  Clouds part round giants: occluders 5 m thick or more whose part in the
+  layer comes within 8 km (`pick_cloud_bodies`, the thickest 32, cut to the
+  layer) are stamped into a cloud stir map (512^2 rgba16 over 16 km round
+  the camera, in the clouds' frame so it drifts with them; two kept in
+  turn, each frame's made from the last moved by whole texels: the one
+  world-space history beside rule 2's none on screen). Within a limb's
+  radius the clouds are cleared, from 1.1 to 3.5 radii they pile up, both
+  only over the heights through the layer the bodies reached (a hand in a
+  cloud's top clears the top); stirred edges fray. Cleared heals to 1/e in
+  40 s of the sky's clock, the pile in 15 s, given in steps of at least
+  0.1 s (half floats would round a frame's sliver away); the map is kept
+  200 s after the last body. Not yet: lightning.
 - **Physical sky (photoreal part 1).** With `RenderSettings::physical_sky`
   (default on), the sky passes add three tables, without history, all
   inside the "sky" timing (the last two every frame):

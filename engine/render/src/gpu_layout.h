@@ -754,9 +754,22 @@ struct SkyParams {
     u32 cover_bodies;    // big bodies' capsules over the cover map (GpuCoverBody, at SkyPush::bodies; the cover pass only)
     u32 cover_falling;   // read descriptor: the cover map with them in it, for what falls (r32; with none, the cover map)
     u32 cloud_noise;     // read descriptor: the clouds' billows (sky_common.slang cloud_noise)
-    u32 pad_sky[3];
+    // The cloud stir map (where big bodies have pushed the clouds aside;
+    // flags bit 2: in use): its read descriptor, camera-relative x, z of its
+    // corner and metres a side; for the pass that keeps it, last frame's map,
+    // how much of each channel is kept this frame, the texels it moved by (x
+    // and z, 16 bits each, signed) and how many bodies (at SkyPush::bodies).
+    u32 cloud_stir;
+    float stir_origin[2];
+    float stir_size;
+    float stir_keep;     // of the cleared channel
+    float stir_rim_keep; // of the piled-up rim
+    u32 stir_shift;
+    u32 cloud_stir_last;
+    u32 cloud_bodies;
+    u32 pad_sky[2];
 };
-static_assert(sizeof(SkyParams) == 368);
+static_assert(sizeof(SkyParams) == 400);
 
 // A big body's capsule over the cover map (sky.slang's cover pass): camera-relative.
 struct GpuCoverBody {

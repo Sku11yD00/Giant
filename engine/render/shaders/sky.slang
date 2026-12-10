@@ -441,9 +441,10 @@ float tau_to_sun(Sky s, float3 p) {
     [unroll] for (uint i = 0; i < 5; ++i) {
         const float3 q = p + s.sun_direction * t;
         float h;
-        const float outline = cloud_outline(s, q, h);
+        float torn;
+        const float outline = cloud_outline(s, q, h, torn);
         if (outline > 0.0) {
-            depth += (i < 3u ? cloud_shape_of(s, q, outline, h, 0.0) : outline * 0.6) * ds;
+            depth += (i < 3u ? cloud_shape_of(s, q, outline, h, torn, 0.0) : outline * 0.6) * ds;
         }
         ds *= 1.8;
         t += ds;
@@ -537,14 +538,15 @@ void cs_clouds(uint3 id : SV_DispatchThreadID) {
         for (uint i = 0; i < steps && t < leave && transmittance > 0.01; ++i) {
             const float3 p = dir * t;
             float h;
-            const float outline = cloud_outline(s, p, h);
+            float torn;
+            const float outline = cloud_outline(s, p, h, torn);
             if (outline <= 0.0) {
                 clear_until = t;
                 t += ds * 2.0;
                 continue;
             }
             const float detail = 1.0 - saturate((max(ds, t * pixel * 4.0) - 60.0) / 120.0);
-            const float shape = cloud_shape_of(s, p, outline, h, detail);
+            const float shape = cloud_shape_of(s, p, outline, h, torn, detail);
             if (shape > 0.0) {
                 if (first >= k_no_cloud_km) {
                     first = clear_until * 0.001;
@@ -577,6 +579,69 @@ void cs_clouds(uint3 id : SV_DispatchThreadID) {
     // field's voxels, not in depth) takes only the clouds in front of it.
     const float end_km = leave > enter ? min(leave * 0.001, k_no_cloud_km) : k_no_cloud_km;
     write_texture(push.target_b)[id.xy] = float4(first, scene_km, end_km, 0.0);
+}
+
+// --- The cloud stir map: where big bodies push the clouds aside ---------------
+
+// Each texel of a square that follows the camera (in the clouds' frame, so
+// it drifts with them): last frame's (moved by the texels the square moved,
+// healing a little: the cleared share closes over a minute or so), and the
+// bodies reaching into the layer now (pick_cloud_bodies: camera-relative,
+// cut to the layer). Across the ground, within a radius of a body's axis
+// the clouds are cleared; from 1.1 to 3.5 radii they pile up (pushed
+// aside). b and a: the heights through the layer (0 base, 1 top) the
+// stirring reaches from and to (a hand dipped into a cloud's top clears
+// the top only), 1 and 0 where nothing is stirred. A wake in the world,
+// not a screen history (rule 2).
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void cs_cloud_stir(uint3 id : SV_DispatchThreadID) {
+    if (id.x >= k_stir_size || id.y >= k_stir_size) {
+        return;
+    }
+    const Sky s = load_sky(push.params, push.params_offset);
+    const int2 shift = int2(int(s.stir_shift << 16u) >> 16, int(s.stir_shift) >> 16);
+    const int2 from = int2(id.xy) + shift;
+    float4 kept = float4(0.0, 0.0, 1.0, 0.0);
+    if ((s.stir_keep > 0.0 || s.stir_rim_keep > 0.0) && all(from >= 0) && all(from < int(k_stir_size))) {
+        kept = read_texture(s.cloud_stir_last).Load(int3(from, 0));
+        kept.rg *= float2(s.stir_keep, s.stir_rim_keep);
+    }
+    const float texel = s.stir_size / float(k_stir_size);
+    const float2 q = s.stir_origin + (float2(id.xy) + 0.5) * texel;
+    const float base = s.cloud_base - s.cam_alt; // camera-relative
+    const float thick = max(s.cloud_top - s.cloud_base, 1.0);
+    float cleared = 0.0;
+    float piled = 0.0;
+    float low = 1.0;
+    float high = 0.0;
+    if (max(kept.r, kept.g) > 0.004) {
+        low = kept.b;
+        high = kept.a;
+    }
+    ByteAddressBuffer bodies = read_buffer(push.bodies);
+    const uint count = min(s.cloud_bodies, 32u);
+    for (uint i = 0; i < count; ++i) {
+        const float4 a = asfloat(bodies.Load4(push.bodies_offset + i * 32));
+        const float3 b = asfloat(bodies.Load3(push.bodies_offset + i * 32 + 16));
+        // The distance across the ground to the part's axis (an upright limb: to its point).
+        const float2 along = b.xz - a.xz;
+        const float t = saturate(dot(q - a.xz, along) / max(dot(along, along), 1e-6));
+        const float d = length(a.xz + along * t - q);
+        const float r = max(a.w, 0.5 * texel);
+        const float c = 1.0 - smoothstep(0.85 * r, 1.3 * r, d);
+        const float g = smoothstep(1.1 * r, 1.6 * r, d) * (1.0 - smoothstep(2.2 * r, 3.5 * r, d));
+        if (max(c, g) > 0.0) {
+            low = min(low, (min(a.y, b.y) - r - base) / thick);
+            high = max(high, (max(a.y, b.y) + r - base) / thick);
+        }
+        cleared = max(cleared, c);
+        piled = max(piled, g);
+    }
+    const float c = max(kept.r, cleared);
+    // (The pile stays outside what is cleared.)
+    const float g = max(kept.g, piled) * (1.0 - c);
+    write_texture(push.target)[id.xy] = float4(c, g, low, high);
 }
 
 // --- Cover from above (rain and snow) ------------------------------------------

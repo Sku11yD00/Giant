@@ -553,6 +553,11 @@ inline constexpr float k_occluder_limb = 0.25f;
 // round the camera that the weather's cover is known in. (What lies on surfaces, wet and
 // snow, goes by roofs alone: the ground does not dry as she walks over it.)
 inline constexpr float k_cover_body_radius = 1.0f;
+// Occluders this thick or more (a giant's limbs) push the clouds aside where they
+// reach into the cloud layer, leaving a wake that closes again over a minute or
+// two (src/sky shaders' cloud stir map): the thickest k_cloud_bodies of them.
+inline constexpr float k_cloud_body_radius = 5.0f;
+inline constexpr u32 k_cloud_bodies = 32;
 inline constexpr u32 k_cover_bodies = 64;
 
 // Particles (effects plan FX1): born in bursts, each moving by a closed
@@ -2155,6 +2160,7 @@ private:
     std::array<float, 4 * 17> m_subsurface_kernel{}; // SubsurfaceTap each (src/subsurface.h)
     std::vector<gpu::GpuOccluder> m_gpu_occluders;          // this frame's (scratch)
     std::vector<gpu::GpuCoverBody> m_cover_bodies;          // this frame's big bodies over the cover map (scratch)
+    std::vector<gpu::GpuCoverBody> m_cloud_bodies;          // this frame's big bodies in the cloud layer (scratch)
     std::vector<std::pair<float, u32>> m_occluder_order;    // (scratch)
     rhi::PipelineHandle m_terrain_pass;   // terrain layers (terrain.slang's cs_terrain)
     rhi::TextureHandle m_terrain_surface; // their colour and roughness, full size
@@ -2337,6 +2343,7 @@ private:
     rhi::PipelineHandle m_sky_view_pass;
     rhi::PipelineHandle m_cloud_map_pass;
     rhi::PipelineHandle m_cloud_shadow_pass;
+    rhi::PipelineHandle m_cloud_stir_pass;
     rhi::PipelineHandle m_cover_pass;
     rhi::PipelineHandle m_clouds_pass;
     rhi::PipelineHandle m_sky_multi_pass;
@@ -2352,6 +2359,20 @@ private:
     rhi::TextureHandle m_sky_ambient;  // rgba16_float, 9 by 1: the sky's light from all round (spherical harmonics)
     rhi::TextureHandle m_cloud_map;    // rgba8_unorm, the clouds' pattern (made once)
     rhi::TextureHandle m_cloud_noise;  // rgba8_unorm, the clouds' billows: a 3D noise's slices (made with the pattern)
+    // The cloud stir map, two kept in turn (each frame's made from the last):
+    // rgba16_float, r cleared, g piled up, b and a the heights reached; the
+    // one written last, its corner (texels in the clouds' frame), the sky's
+    // clock when it was made and last frame, the healing not yet given
+    // (cloud_stir_heal), whether it holds anything, and until when it is
+    // kept with no body in the clouds.
+    rhi::TextureHandle m_cloud_stir[2];
+    u32 m_stir_which = 0;
+    double m_stir_corner[2] = {0.0, 0.0};
+    double m_stir_made = 0.0;
+    double m_stir_time = 0.0;
+    double m_stir_heal_pending = 0.0;
+    bool m_stir_kept = false;
+    double m_stir_until = -1.0;
     rhi::TextureHandle m_cloud_shadow; // rgba16_float, sunlight through the clouds over the ground
     rhi::TextureHandle m_cover;        // r32_float, camera-relative height of what is on top (rain and snow)
     rhi::TextureHandle m_cover_falling; // the same with big bodies in it (what falls stops at a giant overhead too)
