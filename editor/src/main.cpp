@@ -24,6 +24,7 @@
 // (tests of the waiting; with a window it is the Chat panel's own box).
 #include "chat_bridge.h"
 #include "editor_commands.h"
+#include "lakes_filling.h"
 #include "mcp_pump.h"
 #include "mesh_library.h"
 #include "texture_library.h"
@@ -609,6 +610,8 @@ int run(const Options& options) {
     editor::FootfallState footfalls;
     state.footfalls = &footfalls;
     editor::WaterWake water_wake; // water stirred up where the ground is struck
+    editor::WaterWake::Worn worn_ground; // (ground that slid, on its way to the terrain: its room kept)
+    editor::LakesFilling lakes_filling; // a lake left still rising goes on filling asleep
     editor::RiverBelow river_below; // the river below a hole taking its water runs dry, and fills again
     render::WaterSimSurface water_sim_surface; // (its surface read back: kept, room for the biggest from the start)
     water_sim_surface.reserve();
@@ -1312,11 +1315,24 @@ int run(const Options& options) {
         }
         growth.update(state.scene, physics.simulating(), physics.runs(), game_delta); // drawn at its new size next frame
         footfalls.update(state.scene, physics, growth, &walkers, &animation, game_delta); // what its steps do to the world
-        water_wake.update(state.scene, physics.take_dents(), footfalls.feet_now(), game_delta, physics.simulating());
+        water_wake.update(state.scene, physics.take_dents(), footfalls.feet_now(), game_delta, physics.simulating(),
+                          physics.runs());
+        const auto take_worn = [&] {
+            // Ground that slid in the window (each second, and what is left when it is gone):
+            // the terrain's from here on.
+            if (water_wake.take_worn(worn_ground) && worn_ground.scene == state.scene.identity()) {
+                physics.wear_ground(state.scene, worn_ground.x, worn_ground.z, worn_ground.spacing, worn_ground.cells,
+                                    worn_ground.delta, worn_ground.i0, worn_ground.j0, worn_ground.i1, worn_ground.j1);
+            }
+        };
+        take_worn();
         if (water_wake.settled()) {
             // Still again: it sleeps, and the water it leaves where the scene had none is a lake from now.
             physics.leave_water(state.scene, water_wake.leave(state.scene));
+            lakes_filling.add(state.scene, water_wake.take_rising());
+            take_worn();
         }
+        lakes_filling.update(state.scene, physics, game_delta, physics.simulating(), water_wake.awake());
         river_below.update(state.scene, physics, water_wake, game_delta, physics.simulating());
         hit_targets.update(state.scene, meshes, animation, &growth); // bullets meet this pose next frame
         mark(editor::FramePhase::animation);

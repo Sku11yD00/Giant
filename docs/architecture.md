@@ -1778,7 +1778,26 @@ cut into tiles, one per world cell, kept in `Scene::terrain`:
   bilinearly), composites them over sky and scene, adds height
   fog (exponential in height, capped at 30 km) and darkens the sun by the
   cloud shadow (screen reflections are added scaled by what of the pixel comes through). A change of cloud size rescales the wind offset about the camera, so the clouds overhead stay put. Settings `clouds`, `cloud_steps` (48) and `cloud_shadows`.
-  Not yet: lightning, clouds parting round giants.
+  Clouds part round giants: occluders 5 m thick or more whose part in the
+  layer comes within 8 km (`pick_cloud_bodies`, the thickest 32, cut to the
+  layer) are stamped into a cloud stir map (512^2 rgba16 over 16 km round
+  the camera, in the clouds' frame so it drifts with them; two kept in
+  turn, each frame's made from the last moved by whole texels: the one
+  world-space history beside rule 2's none on screen). Within 1 to 1.6 of a
+  limb's radius the clouds are cleared, from 1.3 to 4.2 radii they pile up,
+  both only over the heights through the layer the bodies reached (a hand
+  in a cloud's top clears the top; the heights are stored times the
+  texel's cleared + piled, so the bilinear read blends them by how stirred
+  each texel is and the hole's walls do not step with the 32 m texels);
+  stirred edges fray. Through stirred cloud (a hole, its walls and the pile round it) the
+  march's steps shorten to the pixel's size, 20 m at least, up to 192 more a ray (a coarse step looks ahead along itself at eighths for a stirred patch it would stride over), from an offset
+  hashed per pixel (a hole's walls are far thinner than a step out over a
+  deck; stepped over at the coarse steps' interleaved-gradient offsets
+  they showed as diagonal stripes). The stir pass is timed
+  inside "sky". Cleared heals to 1/e in
+  40 s of the sky's clock, the pile in 15 s, given in steps of at least
+  0.1 s (half floats would round a frame's sliver away); the map is kept
+  200 s after the last body. Not yet: lightning.
 - **Physical sky (photoreal part 1).** With `RenderSettings::physical_sky`
   (default on), the sky passes add three tables, without history, all
   inside the "sky" timing (the last two every frame):
@@ -5093,8 +5112,8 @@ changes water or terrain works with them out of the way (`GroundAsSaved`;
 they go back where they were), so none ever becomes the author's by
 accident, and none can be edited by command while it is only left. So
 afterwards the crater is a lake like any other (drawn, floated on, heard,
-in the voxels) and costs what one costs. Not yet: a hole still filling slower than 5 mm a
-second is left at the level it had reached (piece 4c); game saves keeping
+in the voxels) and costs what one costs. A hole still filling slower than 5 mm a
+second is left part full and fills on asleep (piece 4c, below). Not yet: game saves keeping
 these lakes (piece 7).
 
 **The river below runs dry, and fills again (piece 4b).** A window woken
@@ -5143,12 +5162,114 @@ fall and rise, which can keep a river a little under full while the
 window is awake; a river carrying under 0.5 m^3/s is left alone; the
 physics still sets all its water again at each change (whole rivers of
 thousands of points cost there); only the river that woke the window (another crossing the same
-side is held as it was); a hole still filling after the window sleeps
-(piece 4c); commands that only read (`get_water`, the world's unsaved
+side is held as it was); commands that only read (`get_water`, the world's unsaved
 mark) see the river as it runs, as they see piece 4a's lakes; the far
 ground and navigation following the dry bed (piece 7). Not seen on a GPU
 yet: the loop is proven against the CPU's solver, which the GPU's is held
 to step for step.
+
+**A hole still filling keeps rising asleep (piece 4c).** A crater filling
+over a sill rises slower than counts as moving, so the window sleeps and
+leaves it part full. `WaterWake::watch` keeps how fast each corner's level
+rose between its last two looks, and `leave` gives, for each lake left
+that was rising over half a millimetre a second and not joined to the
+scene's water (`take_rising`): that rate, and its hollow, flooded on up
+from its level as left, the lowest square round it first (through any of
+a square's eight neighbours, as shores are traced), filling the dips
+behind a saddle as it comes over it. The flood ends, and the lake will
+stand, where it first meets other water (the scene's, looked up as the
+flood comes to it, or another lake left: two craters each with water
+rise to the saddle between them), runs off the window or its ground, or
+stands level with the water that woke it. What is kept is how much more
+the hollow holds at each level (a `world::BasinCurve`) and the window's
+ground round the squares flooded, a sample a square, other water standing
+in it as walls at its level. `LakesFilling` takes what raised the lake
+that fast over its area as left as its inflow and lets that go on coming in on
+the hydro clock (`Settings::time_scale`, 10, its own setting, as the
+river's model has its own): the lake stands as high as its hollow holds
+the water (`world::level_for_volume`: it climbs slower as it widens, and
+waits at a saddle while the dip beyond fills), and its shore is traced
+again on that ground (`world::basin_outline`, 1024 points at most) as it
+climbs, until it is full. The scene's lake is changed through
+`PhysicsState::raise_left` (it stays one of those left: out of saves,
+gone on stopping; changed by its author it is theirs), four times a
+second at most for all such lakes together, twice for any one, one a
+frame, and only once it rose 2 cm (or is full). Each change is that
+lake's mesh made again and the physics given its water again
+(`PhysicsWorld::set_water_levels`, which sets all its bodies up again as
+for the river; what sleeps in the lake is woken only each quarter metre
+it rose, so debris on its bed is not kept awake). One raise on the widest
+window (a crater 120 m across in 256 m) is 5 ms in a debug build with
+sanitizers, the physics included, the mesh and the voxels not; the frame
+the window sleeps in takes 65 ms there in place of 27 (the hollow's
+flood). While a window of moving water is awake again the lakes wait (the
+window would sleep at once were the scene's water changed under it) and
+fill on when it sleeps. Not yet: the level steps (2 cm and more, more
+with several lakes filling at once: nothing eases it between); the voxel
+world makes a rising lake's bricks again up to twice a second while it
+fills, and the physics all its water (both measured in the water gate,
+piece 8); a lake touching another left only at a corner, level with it,
+is held where it stands; a dent struck in such a lake since is not in its shore (its
+ground is the window's as left); the inflow stays what it was when left;
+a hollow reaching past the window's side fills no higher than where it
+meets it; a hole in a river's own bed is the river's water, not a lake
+left; not seen on a GPU yet.
+
+**Loose ground slumps (piece 5a).** A crater's wall is steeper than soil
+holds, and under water it holds less. `core/ground_slump.h`
+(`slump_ground`) is one pass of that: each pair of cells side by side
+where the higher stands steeper over the lower than it may (0.8 dry,
+about 39 degrees; 0.45 where either is under 2 cm of water or more, about
+24) moves a share of what is too much from the higher to the lower, so the
+ground's volume is kept and only its shape changes. Only loose ground
+moves: a pair slides where one of the two is loose (lowered by a dent,
+wet or dry, or slid already) and the other is free to be, and both are
+loose from then on. A pair that stood steeper before the dent than the
+slope it may (the ground as it lay at rest, kept from the window's
+waking) holds that steep: a bank authored steeper than wet ground holds
+is stable as authored, and only what the dent made steeper slides.
+`WaterWake` leaves free the ground within twice a dent's reach of its
+middle and fixes the rest, so a crater's wall eats back into its bank
+that far at most (the test: a footprint 1 m deep on a lake's bank
+authored at 0.6 slides 21 m^3 round itself, the bank beyond 11 m is as
+authored, and the window sleeps a second later than without). `WaterWake` runs
+a pass on its window's bed every eighth of a second of the game's clock
+(once a second while nothing moved), over the box of its loose cells only,
+with the water over each cell as the surface last read back has it. The
+bed that moved is the renderer's from the next frame (one upload, as a
+dent's), and the water follows its bed by itself: ground sliding into a
+pool lifts the water over it, which runs off level, none made or lost
+(the test, with the CPU's solver in the GPU's place: a crater 12 m across
+and 4 m deep in a lake's bed, walls 0.95 as struck, slides 71 m^3 in 176
+passes to 0.45, and the window sleeps no later than without). The window
+stays awake while some cell still slides 2 mm a pass; the last creep under
+that may be cut short by its sleep. The terrain takes what slid
+(`WaterWake::take_worn`, `PhysicsState::wear_ground`) once a second while
+ground slides (each cell's move of a millimetre and more; less waits for
+more) and what is left when the window sleeps: each terrain sample by the
+loose cells moves by what the four cells round it moved (where the
+terrain's samples lie further apart than the cells, by the mean of the
+cells in its own square, so no ground is made or lost), through the same
+`GroundDamage` a dent goes through, so
+the ground drawn, stood on and walked follows, stopping puts it back as
+authored and a save in between does not hold it. Another scene, or the
+simulation stopped and started between two frames (`PhysicsState::runs`),
+and what slid is gone with the window. What the hole takes of a river
+(piece 4b) is read against its ground as struck, so ground sliding into a
+dry hole is not taken for water. A pass over a loose
+crater 160 cells across is 8 ms in a debug build with sanitizers (a
+footprint's few hundred cells: far under a tenth of that). Not yet: the
+terrain's tiles (their meshes, collision, relief, scatter and paths) are
+made again each second while ground slides in them, what rests on them
+woken each time
+(the live height offset on the GPU that would spare that is piece 5c);
+between those the ground drawn is up to a second behind the water's bed;
+fast water does not carry ground yet (piece 5b: a river does not cut its
+bed, a breach does not widen); one slope for all ground (no rock, no
+sand); a window woken in the very frame another went to sleep reads its
+ground before that one's last slide is in it; ground slides only inside a window of moving water (a dry crater
+far from water keeps its walls); game saves keeping slid ground (piece 7).
+Not seen on a GPU yet.
 
 ## Navigation
 

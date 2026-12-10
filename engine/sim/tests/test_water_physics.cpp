@@ -833,6 +833,21 @@ GIANT_TEST("water: one body's levels changed (a river run dry below a hole), the
     GIANT_CHECK(std::abs(physics.state(in_lake)->position.y - 0.1) < 0.1);
     GIANT_CHECK(std::abs(physics.state(in_window)->position.y - (-0.9)) < 0.15);
     GIANT_CHECK(std::abs(physics.state(in_river)->position.y - (-2.9)) < 0.15);
+    // The river 10 cm higher without waking (a lake rising by centimetres): the cube sleeps on
+    // where it floated, the water stands at the new level; woken with the next, it rises.
+    run(physics, 6.0);
+    GIANT_CHECK(physics.stats().active == 0);
+    water[1].path[0].level = water[1].path[1].level = -2.9f;
+    physics.set_water_levels(water, 1, false);
+    GIANT_CHECK(physics.water_at(150.0, 0.0) && std::abs(physics.water_at(150.0, 0.0)->level + 2.9f) < 1e-4f);
+    physics.step(1.0 / 60.0);
+    GIANT_CHECK(physics.stats().active == 0);
+    water[1].path[0].level = water[1].path[1].level = -2.5f;
+    physics.set_water_levels(water, 1);
+    physics.step(1.0 / 60.0);
+    GIANT_CHECK(physics.stats().active == 1);
+    run(physics, 3.0);
+    GIANT_CHECK(std::abs(physics.state(in_river)->position.y - (-2.4)) < 0.15);
     // Another count of bodies: as set_water (the window ends).
     water.pop_back();
     physics.set_water_levels(water, 0);

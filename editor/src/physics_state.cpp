@@ -395,6 +395,26 @@ void PhysicsState::leave_water(world::Scene& scene, std::vector<world::Water> la
     }
 }
 
+bool PhysicsState::raise_left(world::Scene& scene, const std::string& name, float level,
+                              std::vector<world::WaterPoint> outline, bool wake) {
+    notice_scene(scene);
+    restore_ground(scene);
+    if (!m_on || m_water_lifted || outline.size() < 3 || outline.size() > world::k_max_water_points) return false;
+    const auto left = std::ranges::find_if(m_water_left, [&](const world::Water& w) { return w.name == name; });
+    if (left == m_water_left.end()) return false;
+    const auto it = std::ranges::find(scene.water, *left);
+    if (it == scene.water.end()) {
+        m_water_left.erase(left); // (its author's now, or gone)
+        return false;
+    }
+    left->level = level;
+    left->outline = std::move(outline);
+    it->level = level;
+    it->outline = left->outline;
+    m_physics.set_water_levels(scene.water, static_cast<usize>(it - scene.water.begin()), wake);
+    return true;
+}
+
 // Those of them still in the scene as they were left (one edited or
 // removed since is the scene's own now: forgotten), each with its place
 // among the scene's water, to go back to.
@@ -462,6 +482,79 @@ usize PhysicsState::dent(world::Scene& scene, const world::Dent& dent, const DVe
                     0.4f * r);
     }
     return changed.size();
+}
+
+usize PhysicsState::wear_ground(world::Scene& scene, double x, double z, float spacing, u32 cells,
+                                std::span<const float> delta, u32 i0, u32 j0, u32 i1, u32 j1) {
+    notice_scene(scene);
+    restore_ground(scene);
+    if (!m_on || m_as_saved != 0 || cells < 2 || !(spacing > 0.0f) || scene.terrain.empty() ||
+        delta.size() != static_cast<usize>(cells) * cells || !std::isfinite(x) || !std::isfinite(z) ||
+        std::abs(x) > 1.0e9 || std::abs(z) > 1.0e9) {
+        return 0;
+    }
+    i1 = std::min(i1, cells - 1);
+    j1 = std::min(j1, cells - 1);
+    if (i1 < i0 || j1 < j0) return 0;
+    const double s = scene.terrain.spacing(), q = static_cast<double>(spacing);
+    const i64 n = scene.terrain.samples();
+    // The samples that those cells' moves reach: between the middles of the cells beside them.
+    const double x0 = x + 0.5 * q, z0 = z + 0.5 * q;
+    const double reach = std::max(q, 0.5 * s);
+    const i64 a0 = static_cast<i64>(std::ceil((x0 + i0 * q - reach) / s)), a1 = static_cast<i64>(std::floor((x0 + i1 * q + reach) / s));
+    const i64 b0 = static_cast<i64>(std::ceil((z0 + j0 * q - reach) / s)), b1 = static_cast<i64>(std::floor((z0 + j1 * q + reach) / s));
+    const auto tile_of = [n](i64 sample) { return sample >= 0 ? sample / n : -((-sample + n - 1) / n); };
+    const double last = static_cast<double>(cells - 1);
+    // What a sample takes.
+    const auto moved_at = [&](double u, double v) { // (in cells, from the first cell's middle)
+        if (s > q) {
+            // Coarser ground: the mean of the cells whose middles lie in the sample's own square.
+            const double half = 0.5 * s / q;
+            const i64 ua = static_cast<i64>(std::ceil(u - half)), ub = static_cast<i64>(std::ceil(u + half)) - 1;
+            const i64 va = static_cast<i64>(std::ceil(v - half)), vb = static_cast<i64>(std::ceil(v + half)) - 1;
+            double sum = 0.0;
+            for (i64 b = std::max<i64>(va, 0); b <= std::min<i64>(vb, cells - 1); ++b) {
+                for (i64 a = std::max<i64>(ua, 0); a <= std::min<i64>(ub, cells - 1); ++a) {
+                    sum += static_cast<double>(delta[static_cast<usize>(b) * cells + static_cast<usize>(a)]);
+                }
+            }
+            return sum * (q * q) / (s * s);
+        }
+        if (u < 0.0 || v < 0.0 || u > last || v > last) return 0.0;
+        const u32 a = std::min(static_cast<u32>(u), cells - 2), b = std::min(static_cast<u32>(v), cells - 2);
+        const double fu = u - a, fv = v - b;
+        const usize c = static_cast<usize>(b) * cells + a;
+        return (1.0 - fv) * ((1.0 - fu) * delta[c] + fu * delta[c + 1]) +
+               fv * ((1.0 - fu) * delta[c + cells] + fu * delta[c + cells + 1]);
+    };
+    usize changed = 0;
+    world::Terrain::Heights heights;
+    for (i64 cz = tile_of(b0); cz <= tile_of(b1); ++cz) {
+        for (i64 cx = tile_of(a0); cx <= tile_of(a1); ++cx) {
+            const world::CellCoord cell{static_cast<i32>(cx), static_cast<i32>(cz)};
+            const world::Terrain::Heights* now = scene.terrain.find(cell);
+            if (now == nullptr) continue;
+            bool any = false;
+            for (i64 j = std::max(b0, cz * n); j <= std::min(b1, cz * n + n - 1); ++j) {
+                for (i64 i = std::max(a0, cx * n); i <= std::min(a1, cx * n + n - 1); ++i) {
+                    const double d = moved_at((static_cast<double>(i) * s - x0) / q, (static_cast<double>(j) * s - z0) / q);
+                    if (!(std::abs(d) > 1.0e-5)) continue; // (or not a number)
+                    if (!any) {
+                        heights = *now;
+                        any = true;
+                    }
+                    const usize at = static_cast<usize>((j - cz * n) * n + (i - cx * n));
+                    heights[at] = std::clamp(heights[at] + static_cast<float>(d), -world::k_max_terrain_height,
+                                             world::k_max_terrain_height);
+                }
+            }
+            if (any && m_ground.press(scene.terrain, cell, std::move(heights))) {
+                ++changed;
+            }
+            heights = {};
+        }
+    }
+    return changed;
 }
 
 void PhysicsState::puff(const DVec3& at, float across) {

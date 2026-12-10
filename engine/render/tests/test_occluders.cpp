@@ -127,6 +127,47 @@ GIANT_TEST("occluders: those in view and near enough are kept, nearest first, ca
     GIANT_CHECK(thinnest > 3.0f && cover[0].radius > cover[1].radius);
     pick_cover_bodies({}, DVec3{}, corner, 256.0f, cover);
     GIANT_CHECK(cover.empty());
+    // Bodies in the cloud layer (1500 to 3000 m over a camera at 0): a giant's leg
+    // through it is cut to the layer (widened by its radius); one under it, a
+    // thin one and one too far across the ground are left out.
+    std::vector<gpu::GpuCoverBody> in_clouds;
+    const std::vector<Occluder> giants{capsule({100.0, 0.0, 0.0}, {100.0, 4000.0, 0.0}, 80.0f),       // through it
+                                       capsule({0.0, 0.0, 0.0}, {0.0, 1000.0, 0.0}, 80.0f),           // under it
+                                       capsule({0.0, 1400.0, 0.0}, {0.0, 1460.0, 0.0}, 50.0f),        // its tip dents the base
+                                       capsule({0.0, 2000.0, 0.0}, {0.0, 2100.0, 0.0}, 2.0f),         // too thin
+                                       capsule({9000.0, 2000.0, 0.0}, {9000.0, 2100.0, 0.0}, 80.0f),  // too far
+                                       capsule({0.0, NAN, 0.0}, {0.0, 2000.0, 0.0}, 80.0f)};
+    pick_cloud_bodies(giants, DVec3{}, 1500.0f, 3000.0f, 8192.0f, in_clouds);
+    GIANT_CHECK(in_clouds.size() == 2);
+    if (in_clouds.size() == 2) {
+        GIANT_CHECK(in_clouds[0].a[0] == 100.0f && std::abs(in_clouds[0].a[1] - 1420.0f) < 0.01f &&
+                    std::abs(in_clouds[0].b[1] - 3080.0f) < 0.01f && in_clouds[0].radius == 80.0f);
+        GIANT_CHECK(std::abs(in_clouds[1].a[1] - 1450.0f) < 0.01f && in_clouds[1].b[1] == 1460.0f); // (from the base less its radius)
+    }
+    // The stir map heals in steps a tenth of a second apart: stored at half
+    // precision every frame (11 bits), a hole closes at 144 frames a second
+    // as at 30 (to 1/e in 40 s); a sliver a frame would have rounded away.
+    const auto half = [](double v) {
+        if (v <= 0.0) return 0.0;
+        const double step = std::exp2(std::floor(std::log2(v)) - 10.0);
+        return std::round(v / step) * step;
+    };
+    for (const double fps : {30.0, 60.0, 144.0, 240.0}) {
+        double cleared = 1.0;
+        double pending = 0.0;
+        for (int frame = 0; frame < static_cast<int>(fps * 120.0); ++frame) {
+            const double heal = cloud_stir_heal(pending, 1.0 / fps);
+            cleared = half(cleared * static_cast<double>(static_cast<float>(std::exp(-heal / 40.0))));
+        }
+        std::printf("stir healed at %.0f fps: %.3f after 120 s (%.3f wanted)\n", fps, cleared, std::exp(-3.0));
+        GIANT_CHECK(std::abs(cleared - std::exp(-3.0)) < 0.01);
+    }
+    double pending = 0.0;
+    GIANT_CHECK(cloud_stir_heal(pending, 0.05) == 0.0 && cloud_stir_heal(pending, 0.06) > 0.1 && pending == 0.0);
+    GIANT_CHECK(cloud_stir_heal(pending, -5.0) == 0.0 && cloud_stir_heal(pending, NAN) == 0.0 && pending == 0.0);
+    // Heights given the wrong way round: none.
+    pick_cloud_bodies(giants, DVec3{}, 3000.0f, 1500.0f, 8192.0f, in_clouds);
+    GIANT_CHECK(in_clouds.empty());
     // Turned to look down +X: one 5 m along +X is in view, 5 m ahead in view space.
     View turned;
     turned.orientation = quat_from_axis_angle({0.0f, 1.0f, 0.0f}, -1.5707963f);

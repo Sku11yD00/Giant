@@ -2434,16 +2434,16 @@ void PhysicsWorld::set_water(std::span<const world::Water> water, bool wake) {
     if (wake) m_impl->wake_in_water(); // and where it is
 }
 
-void PhysicsWorld::set_water_levels(std::span<const world::Water> water, usize changed) {
+void PhysicsWorld::set_water_levels(std::span<const world::Water> water, usize changed, bool wake) {
     if (water.size() != m_impl->water.size() || changed >= water.size()) {
         set_water(water);
         return;
     }
     const bool moving = m_impl->moving_water.on;
-    m_impl->wake_in_water(changed);
+    if (wake) m_impl->wake_in_water(changed);
     m_impl->set_water(water);
     m_impl->moving_water.on = moving; // (the same bodies: the window is still one of them)
-    m_impl->wake_in_water(changed);
+    if (wake) m_impl->wake_in_water(changed);
 }
 
 void PhysicsWorld::set_moving_water(const MovingWater* window) { m_impl->set_moving(window); }

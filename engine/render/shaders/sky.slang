@@ -439,9 +439,10 @@ float tau_to_sun(Sky s, float3 p) {
     [unroll] for (uint i = 0; i < 5; ++i) {
         const float3 q = p + s.sun_direction * t;
         float h;
-        const float outline = cloud_outline(s, q, h);
+        float torn;
+        const float outline = cloud_outline(s, q, h, torn);
         if (outline > 0.0) {
-            depth += (i < 3u ? cloud_shape_of(s, q, outline, h, 0.0) : outline * 0.6) * ds;
+            depth += (i < 3u ? cloud_shape_of(s, q, outline, h, torn, 0.0) : outline * 0.6) * ds;
         }
         ds *= 1.8;
         t += ds;
@@ -532,17 +533,73 @@ void cs_clouds(uint3 id : SV_DispatchThreadID) {
         // The edges' detail is about 26 to 420 m: gone where a step or a
         // pixel spans more than a few tens of metres.
         const float pixel = max(s.pixel_angle, 1e-5) * 2.0; // (half resolution)
-        for (uint i = 0; i < steps && t < leave && transmittance > 0.01; ++i) {
+        // Where a giant has stirred the clouds, the hole's walls are a few
+        // tens of metres thick, far less than a step out over a deck (up to
+        // most of a kilometre): stepped over at the same offsets in every
+        // pixel, they showed as stripes. So through stirred cloud (the map,
+        // read only while a stir is on) the steps shorten to the pixel's
+        // size or k_stir_step, whichever is longer, on a budget of their own.
+        // Where the fine steps begin, their offset is the pixel's own
+        // (hashed: white, not the coarse steps' interleaved gradient, whose
+        // diagonals showed through as stripes). All of the stirred cloud
+        // takes them: inside a hole the clear air's double steps jumped its
+        // far wall; and a coarse step looks ahead along itself for a stirred
+        // patch it would stride over.
+        const bool stirring = (s.flags & 4u) != 0u;
+        uint fine_left = k_stir_fine_steps;
+        bool fine_begun = false;
+        for (uint i = 0; i < steps + k_stir_fine_steps && t < leave && transmittance > 0.01; ++i) {
             const float3 p = dir * t;
             float h;
-            const float outline = cloud_outline(s, p, h);
+            float torn;
+            const float outline = cloud_outline(s, p, h, torn);
+            float step = ds;
+            bool fine = false; // (a fine step may come out as long as ds: told apart by this, not its length)
+            if (stirring && fine_left > 0u && h > 0.0 && h < 1.0) {
+                const float2 stir = cloud_stir(s, p.xz, h);
+                if (stir.x + stir.y > 0.01) {
+                    fine = true;
+                    step = min(ds, max(k_stir_step, t * pixel * 2.0));
+                    --fine_left;
+                    if (!fine_begun) {
+                        // The first fine step a hashed share of one long: the
+                        // ones after land at the pixel's own offset.
+                        fine_begun = true;
+                        uint k = id.x * 1973u + id.y * 9277u + 26699u;
+                        k = (k ^ (k >> 16)) * 0x7feb352du;
+                        k = (k ^ (k >> 15)) * 0x846ca68bu;
+                        k ^= k >> 16;
+                        step *= max(float(k & 0xffffu) / 65536.0, 1.0 / 64.0);
+                    }
+                }
+            }
+            if (outline <= 0.0 && !fine) {
+                step = ds * 2.0; // (clear air: two at a time)
+            }
+            if (stirring && fine_left > 0u && !fine) {
+                // A coarse step can stride over a stirred patch whole (its
+                // first sample landing past the hole): looked ahead along it
+                // at eighths, and stopped at the first stirred point.
+                for (uint k = 1u; k < 8u; ++k) {
+                    const float ahead = t + step * (float(k) * 0.125);
+                    const float3 q = dir * ahead;
+                    const float qh = (height_at(s.cam_alt, q) - s.cloud_base) / max(s.cloud_top - s.cloud_base, 1.0);
+                    if (qh > 0.0 && qh < 1.0) {
+                        const float2 qs = cloud_stir(s, q.xz, qh);
+                        if (qs.x + qs.y > 0.01) {
+                            step = max(ahead - t, t * 1e-4);
+                            break;
+                        }
+                    }
+                }
+            }
             if (outline <= 0.0) {
                 clear_until = t;
-                t += ds * 2.0;
+                t += step;
                 continue;
             }
             const float detail = 1.0 - saturate((max(ds, t * pixel * 4.0) - 60.0) / 120.0);
-            const float shape = cloud_shape_of(s, p, outline, h, detail);
+            const float shape = cloud_shape_of(s, p, outline, h, torn, detail);
             if (shape > 0.0) {
                 if (first >= k_no_cloud_km) {
                     first = clear_until * 0.001;
@@ -553,14 +610,14 @@ void cs_clouds(uint3 id : SV_DispatchThreadID) {
                                        lerp(0.7, 1.0, h);
                 // The sky's light from all round, scattered evenly (a third reaches the eye).
                 const float3 in_light = s.sun_light * cloud_sun_scatter(tau_to_sun(s, p), phases) + ambient * 0.33;
-                const float step_t = exp(-sigma * ds);
+                const float step_t = exp(-sigma * step);
                 // Energy-conserving: the light scattered in over the step, as it is attenuated.
                 light += transmittance * in_light * (1.0 - step_t);
                 transmittance *= step_t;
             } else {
                 clear_until = t;
             }
-            t += ds;
+            t += step;
         }
         // Far clouds fade into the sky behind them.
         const float fade = saturate((enter - 25000.0) / 30000.0);
@@ -575,6 +632,77 @@ void cs_clouds(uint3 id : SV_DispatchThreadID) {
     // field's voxels, not in depth) takes only the clouds in front of it.
     const float end_km = leave > enter ? min(leave * 0.001, k_no_cloud_km) : k_no_cloud_km;
     write_texture(push.target_b)[id.xy] = float4(first, scene_km, end_km, 0.0);
+}
+
+// --- The cloud stir map: where big bodies push the clouds aside ---------------
+
+// Each texel of a square that follows the camera (in the clouds' frame, so
+// it drifts with them): last frame's (moved by the texels the square moved,
+// healing a little: the cleared share closes over a minute or so), and the
+// bodies reaching into the layer now (pick_cloud_bodies: camera-relative,
+// cut to the layer). Across the ground, within 1 to 1.6 radii of a body's axis
+// the clouds are cleared; from 1.3 to 4.2 radii they pile up (pushed
+// aside). b and a: the heights through the layer (0 base, 1 top) the
+// stirring reaches from and to (a hand dipped into a cloud's top clears
+// the top only), each times r + g, so a bilinear read divides them by its
+// own r + g and blends a texel's heights only by how stirred it is (an
+// unstirred texel beside one would otherwise pull them toward nothing,
+// and the hole's walls would step with the texels). A wake in the world,
+// not a screen history (rule 2).
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void cs_cloud_stir(uint3 id : SV_DispatchThreadID) {
+    if (id.x >= k_stir_size || id.y >= k_stir_size) {
+        return;
+    }
+    const Sky s = load_sky(push.params, push.params_offset);
+    const int2 shift = int2(int(s.stir_shift << 16u) >> 16, int(s.stir_shift) >> 16);
+    const int2 from = int2(id.xy) + shift;
+    float4 kept = float4(0.0, 0.0, 0.0, 0.0);
+    float low = 1.0;
+    float high = 0.0;
+    if ((s.stir_keep > 0.0 || s.stir_rim_keep > 0.0) && all(from >= 0) && all(from < int(k_stir_size))) {
+        kept = read_texture(s.cloud_stir_last).Load(int3(from, 0));
+        const float had = kept.r + kept.g;
+        if (had > 0.004) {
+            low = kept.b / had;
+            high = kept.a / had;
+        }
+        kept.rg *= float2(s.stir_keep, s.stir_rim_keep);
+    }
+    const float texel = s.stir_size / float(k_stir_size);
+    const float2 q = s.stir_origin + (float2(id.xy) + 0.5) * texel;
+    const float base = s.cloud_base - s.cam_alt; // camera-relative
+    const float thick = max(s.cloud_top - s.cloud_base, 1.0);
+    float cleared = 0.0;
+    float piled = 0.0;
+    ByteAddressBuffer bodies = read_buffer(push.bodies);
+    const uint count = min(s.cloud_bodies, 32u);
+    for (uint i = 0; i < count; ++i) {
+        const float4 a = asfloat(bodies.Load4(push.bodies_offset + i * 32));
+        const float3 b = asfloat(bodies.Load3(push.bodies_offset + i * 32 + 16));
+        // The distance across the ground to the part's axis (an upright limb: to its point).
+        const float2 along = b.xz - a.xz;
+        const float t = saturate(dot(q - a.xz, along) / max(dot(along, along), 1e-6));
+        const float d = length(a.xz + along * t - q);
+        const float r = max(a.w, 0.5 * texel);
+        const float c = 1.0 - smoothstep(1.0 * r, 1.6 * r, d);
+        const float g = smoothstep(1.3 * r, 1.9 * r, d) * (1.0 - smoothstep(2.6 * r, 4.2 * r, d));
+        if (max(c, g) > 0.0) {
+            low = min(low, (min(a.y, b.y) - r - base) / thick);
+            high = max(high, (max(a.y, b.y) + r - base) / thick);
+        }
+        cleared = max(cleared, c);
+        piled = max(piled, g);
+    }
+    // (Kept unmasked by what is cleared: cloud_stir takes the pile only
+    // where it is not; masked here it would fade again every frame.)
+    const float c = max(kept.r, cleared);
+    const float g = max(kept.g, piled);
+    // The weight as the half floats will hold it, so the next frame and
+    // cloud_stir divide by exactly what was multiplied.
+    const float w = f16tof32(f32tof16(c)) + f16tof32(f32tof16(g));
+    write_texture(push.target)[id.xy] = w > 0.004 ? float4(c, g, low * w, high * w) : float4(0.0, 0.0, 0.0, 0.0);
 }
 
 // --- Cover from above (rain and snow) ------------------------------------------

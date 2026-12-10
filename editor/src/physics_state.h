@@ -128,6 +128,20 @@ public:
     static constexpr usize k_dents_kept = 64;
     std::vector<DentMark> take_dents() { return std::exchange(m_dents, {}); }
     const world::GroundDamage& ground() const { return m_ground; }
+    // Ground that slid while simulating (WaterWake::Worn, piece 5a: a
+    // crater's wall slumped under water): the terrain's samples inside
+    // the cells i0..i1, j0..j1 of that square each take what the cells
+    // round them moved by (straight between the four nearest cells'
+    // middles; where the terrain's samples lie further apart than the
+    // cells, the mean of the cells in a sample's own square, so no ground
+    // is made or lost between them), and the tiles changed are kept aside
+    // as a dent's are (stopping puts them back; a save in between does not
+    // hold them). `delta`: cells x cells, cell (i, j)'s middle at
+    // (x + (i + 0.5) spacing, z + (j + 0.5) spacing). Returns the tiles
+    // changed (0: not simulating, while a GroundAsSaved is alive, or
+    // nothing moved).
+    usize wear_ground(world::Scene& scene, double x, double z, float spacing, u32 cells,
+                      std::span<const float> delta, u32 i0 = 0, u32 j0 = 0, u32 i1 = ~0u, u32 j1 = ~0u);
     // Lakes the stirred water left while simulating (WaterWake::leave: a
     // crater filled beside a lake): added to the scene's water so all that
     // follows water follows them, and kept aside as the dents are: stopping
@@ -137,6 +151,18 @@ public:
     // GroundAsSaved has them out: nothing.
     void leave_water(world::Scene& scene, std::vector<world::Water> lakes);
     const std::vector<world::Water>& water_left() const { return m_water_left; }
+    // A lake left that goes on filling asleep (LakesFilling, piece 4c):
+    // the lake `name` among those left stands at `level` inside `outline`
+    // from now, in the scene and as kept aside alike (so it stays one of
+    // those left: out of saves, gone on stopping). False (nothing done):
+    // not one of those left, not simulating, while a GroundAsSaved has
+    // them out, an outline that is none, or once its author changed or
+    // removed it (the scene's own now: forgotten). The physics has the new
+    // level at once (PhysicsWorld::set_water_levels), and wakes what
+    // sleeps in that lake only with `wake` (the caller's every quarter
+    // metre: debris on its bed is not kept awake while it fills).
+    bool raise_left(world::Scene& scene, const std::string& name, float level,
+                    std::vector<world::WaterPoint> outline, bool wake = true);
     // A river run at other levels while simulating (RiverBelow: dry below
     // a hole taking its water, piece 4b): the scene's river `name` takes
     // `path`, and its path as saved is kept aside as the dents are:
