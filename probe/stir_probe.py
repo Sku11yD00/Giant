@@ -59,6 +59,7 @@ def main() -> int:
                 shot(f"{tag}_{vname}")
 
         views_at("before")  # no giant yet: the plain deck
+        tool("simulate", {"on": True})  # grow needs the simulation running (not play)
         tool("grow", {"id": her, "size": 1000, "seconds": 1})
         time.sleep(3)
         views_at("giant")
