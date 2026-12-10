@@ -1789,8 +1789,8 @@ cut into tiles, one per world cell, kept in `Scene::terrain`:
   in a cloud's top clears the top; the heights are stored times the
   texel's cleared + piled, so the bilinear read blends them by how stirred
   each texel is and the hole's walls do not step with the 32 m texels);
-  stirred edges fray. Through a hole's walls (partly cleared) the march's steps shorten
-  to the pixel's size, 20 m at least, up to 96 more a ray, from an offset
+  stirred edges fray. Through stirred cloud (a hole, its walls and the pile round it) the
+  march's steps shorten to the pixel's size, 20 m at least, up to 192 more a ray, from an offset
   hashed per pixel (a hole's walls are far thinner than a step out over a
   deck; stepped over at the coarse steps' interleaved-gradient offsets
   they showed as diagonal stripes). The stir pass is timed

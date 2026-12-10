@@ -541,8 +541,9 @@ void cs_clouds(uint3 id : SV_DispatchThreadID) {
         // size or k_stir_step, whichever is longer, on a budget of their own.
         // Where the fine steps begin, their offset is the pixel's own
         // (hashed: white, not the coarse steps' interleaved gradient, whose
-        // diagonals showed through as stripes), and only a hole's walls take
-        // them (cleared partly: the pile round it changes slowly).
+        // diagonals showed through as stripes). All of the stirred cloud
+        // takes them: inside a hole the clear air's double steps jumped its
+        // far wall.
         const bool stirring = (s.flags & 4u) != 0u;
         uint fine_left = k_stir_fine_steps;
         bool fine_begun = false;
@@ -554,7 +555,7 @@ void cs_clouds(uint3 id : SV_DispatchThreadID) {
             float step = ds;
             if (stirring && fine_left > 0u && h > 0.0 && h < 1.0) {
                 const float2 stir = cloud_stir(s, p.xz, h);
-                if (stir.x > 0.01 && stir.x < 0.99) {
+                if (stir.x + stir.y > 0.01) {
                     step = min(ds, max(k_stir_step, t * pixel * 2.0));
                     --fine_left;
                     if (!fine_begun) {
