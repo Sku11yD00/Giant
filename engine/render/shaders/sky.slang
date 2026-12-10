@@ -340,8 +340,9 @@ float tiling_cells3(float3 uvw, uint period, uint seed) {
             for (int dx = -1; dx <= 1; ++dx) {
                 const int3 cell = int3(i) + int3(dx, dy, dz);
                 const uint3 wrapped = uint3((cell + int(period) * 4) % int(period));
-                const float3 spot = float3(hash3_unit(wrapped, seed), hash3_unit(wrapped, seed + 101u),
-                                           hash3_unit(wrapped, seed + 202u));
+                // (One hash, ten bits a coordinate.)
+                const uint bits = hash3(wrapped, seed);
+                const float3 spot = (float3(bits & 1023u, (bits >> 10u) & 1023u, (bits >> 20u) & 1023u) + 0.5) / 1024.0;
                 const float3 d = float3(dx, dy, dz) + spot - f;
                 nearest = min(nearest, dot(d, d));
             }
@@ -429,37 +430,53 @@ void cs_cloud_shadow(uint3 id : SV_DispatchThreadID) {
 float dither(uint2 p) { return frac(52.9829189 * frac(dot(float2(p), float2(0.06711056, 0.00583715)))); }
 
 // The optical depth (sigma times metres) towards the sun from a point in
-// the clouds: a few steps, longer each time.
+// the clouds: a few steps, longer each time. The first three see the
+// billows; the last two, past their size, the outline at the billows'
+// mean share of it (half the reads).
 float tau_to_sun(Sky s, float3 p) {
     const float thickness = max(s.cloud_top - s.cloud_base, 1.0);
     float ds = thickness * 0.05;
     float t = ds * 0.5;
     float depth = 0.0;
-    for (uint i = 0; i < 5; ++i) {
-        depth += cloud_shape(s, p + s.sun_direction * t, 0.0) * ds;
+    [unroll] for (uint i = 0; i < 5; ++i) {
+        const float3 q = p + s.sun_direction * t;
+        float h;
+        const float outline = cloud_outline(s, q, h);
+        if (outline > 0.0) {
+            depth += (i < 3u ? cloud_shape_of(s, q, outline, h, 0.0) : outline * 0.6) * ds;
+        }
         ds *= 1.8;
         t += ds;
     }
     return depth * s.cloud_density * k_cloud_extinction;
 }
 
+// The phase of the three octaves of cloud_sun_scatter for a view at
+// cosine `mu` to the sun (the same all along a ray).
+float3 cloud_phases(float mu) {
+    float3 phase;
+    float c = 1.0;
+    [unroll] for (uint k = 0; k < 3; ++k) {
+        phase[k] = lerp(hg_phase(mu, 0.8 * c), hg_phase(mu, -0.25 * c), 0.3);
+        c *= 0.5;
+    }
+    return phase;
+}
+
 // The sunlight a point in the clouds scatters to the eye (per unit of the
-// sun's light), from its optical depth to the sun and the angle `mu`
-// between the view and the sun: light scattered once plus two more
-// octaves standing for light scattered many times (each reaches deeper,
-// more weakly, less forward: Wrenninge's approximation). What keeps the
-// clouds' insides bright and gives their sunward sides the silver lining.
-float cloud_sun_scatter(float tau, float mu) {
+// sun's light), from its optical depth to the sun: light scattered once
+// plus two more octaves standing for light scattered many times (each
+// reaches deeper, more weakly, less forward: Wrenninge's approximation;
+// `phase` from cloud_phases). What keeps the clouds' insides bright and
+// gives their sunward sides the silver lining.
+float cloud_sun_scatter(float tau, float3 phase) {
     float sum = 0.0;
     float a = 1.0;
     float b = 1.0;
-    float c = 1.0;
     [unroll] for (uint k = 0; k < 3; ++k) {
-        const float phase = lerp(hg_phase(mu, 0.8 * c), hg_phase(mu, -0.25 * c), 0.3);
-        sum += a * exp(-tau * b) * phase;
+        sum += a * exp(-tau * b) * phase[k];
         a *= 0.6;
         b *= 0.35;
-        c *= 0.5;
     }
     // And the light that has wandered through most of the cloud (fades
     // slowest of all: what keeps a deck's underside lit, not black).
@@ -498,6 +515,7 @@ void cs_clouds(uint3 id : SV_DispatchThreadID) {
         const uint steps = clamp(uint(s.cloud_steps), 8u, 256u);
         const float ds = (leave - enter) / float(steps);
         const float mu = dot(dir, s.sun_direction);
+        const float3 phases = cloud_phases(mu);
         const float sigma_scale = s.cloud_density * k_cloud_extinction;
         // Under a broad deck the light from all round is the deck's own (the
         // sun's, scattered through it many times): grey, not the blue sky's.
@@ -512,31 +530,37 @@ void cs_clouds(uint3 id : SV_DispatchThreadID) {
         // where there is none); the billows and the light only where it says
         // there may be.
         float t = enter + ds * dither(id.xy);
+        float clear_until = max(t - ds, 0.0); // the last sample known clear
+        // The edges' detail is about 26 to 420 m: gone where a step or a
+        // pixel spans more than a few tens of metres.
+        const float pixel = max(s.pixel_angle, 1e-5) * 2.0; // (half resolution)
         for (uint i = 0; i < steps && t < leave && transmittance > 0.01; ++i) {
             const float3 p = dir * t;
             float h;
-            if (cloud_outline(s, p, h) <= 0.0) {
+            const float outline = cloud_outline(s, p, h);
+            if (outline <= 0.0) {
+                clear_until = t;
                 t += ds * 2.0;
                 continue;
             }
-            // The edges' detail fades out with distance (past ~15 km a pixel
-            // spans more than it does).
-            const float detail = 1.0 - saturate((t - 8000.0) / 8000.0);
-            const float shape = cloud_shape(s, p, detail);
+            const float detail = 1.0 - saturate((max(ds, t * pixel * 4.0) - 60.0) / 120.0);
+            const float shape = cloud_shape_of(s, p, outline, h, detail);
             if (shape > 0.0) {
                 if (first >= k_no_cloud_km) {
-                    first = max(t - ds, 0.0) * 0.001;
+                    first = clear_until * 0.001;
                 }
                 const float sigma = shape * sigma_scale;
                 // Lower in a cloud, less of the sky's light reaches in.
                 const float3 ambient = lerp(lerp(below * 0.5 + above * 0.3, above, h), deck_light, s.cloud_cover) *
-                                       lerp(0.55, 1.0, h);
+                                       lerp(0.7, 1.0, h);
                 // The sky's light from all round, scattered evenly (a third reaches the eye).
-                const float3 in_light = s.sun_light * cloud_sun_scatter(tau_to_sun(s, p), mu) + ambient * 0.33;
+                const float3 in_light = s.sun_light * cloud_sun_scatter(tau_to_sun(s, p), phases) + ambient * 0.33;
                 const float step_t = exp(-sigma * ds);
                 // Energy-conserving: the light scattered in over the step, as it is attenuated.
                 light += transmittance * in_light * (1.0 - step_t);
                 transmittance *= step_t;
+            } else {
+                clear_until = t;
             }
             t += ds;
         }

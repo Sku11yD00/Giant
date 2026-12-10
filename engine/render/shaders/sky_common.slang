@@ -543,33 +543,45 @@ float cloud_outline(Sky s, float3 p, out float h) {
     return coverage * profile;
 }
 
-// How dense the clouds are (0 to 1) at a camera-relative point: the
-// outline carved by 3D billows (so they have round sides, lumpy bases and
-// cauliflower tops, not the pattern drawn upwards). `detail` (0 to 1: the
-// view's march, faded out with distance; 0 for the light's) erodes their
-// edges finer still: wisps low down, billows high up.
-float cloud_shape(Sky s, float3 p, float detail) {
-    float h;
-    const float outline = cloud_outline(s, p, h);
-    if (outline <= 0.0) {
-        return 0.0;
-    }
-    // The billows hang in the pattern's frame (they drift with the clouds).
-    const float3 at = float3(s.cam_xz.x + p.x, height_at(s.cam_alt, p), s.cam_xz.y + p.z);
-    const float4 n = cloud_noise(s, at.xzy / k_billow_metres);
-    const float low = n.r * 0.55 + n.g * 0.3 + n.b * 0.15;
+// The billows' noise coordinates at a camera-relative point for a repeat
+// of about `metres`: rounded so a whole number of repeats fits the
+// pattern's tile, or the billows would jump each time the camera's place
+// in the pattern wraps (crossing a tile, or the wind carrying it over).
+float3 billow_at(Sky s, float3 p, float metres) {
+    const float reps = max(round(s.cloud_tile / metres), 1.0);
+    const float repeat = s.cloud_tile / reps;
+    return float3((s.cam_xz.x + p.x) / repeat, (s.cam_xz.y + p.z) / repeat, height_at(s.cam_alt, p) / repeat);
+}
+
+// How dense the clouds are (0 to 1) where the outline (cloud_outline, > 0)
+// and the height through the layer `h` are known: the outline carved by 3D
+// billows (so they have round sides, lumpy bases and cauliflower tops, not
+// the pattern drawn upwards). `detail` (0 to 1: the view's march, faded
+// out where a step or a pixel spans more than the detail; 0 for the
+// light's) erodes their edges finer still: wisps low down, billows high up.
+float cloud_shape_of(Sky s, float3 p, float outline, float h, float detail) {
+    const float4 n = cloud_noise(s, billow_at(s, p, k_billow_metres));
+    // (Spread over 0 to 1: the channels' mean sits low.)
+    const float low = saturate((n.r * 0.55 + n.g * 0.3 + n.b * 0.15 - 0.1) * 1.8);
     // Thin parts (edges, base, top) are eaten most; a deck's middle keeps
     // its body (an overcast sky stays shut).
-    const float erode = lerp(0.65, 0.35, smoothstep(0.8, 1.0, s.cloud_cover));
+    const float erode = lerp(0.55, 0.3, smoothstep(0.8, 1.0, s.cloud_cover));
     float shape = cloud_remap(outline, (1.0 - low) * erode, 1.0);
     if (detail > 0.0 && shape > 0.0) {
-        const float4 d = cloud_noise(s, at.xzy / k_billow_detail_metres + float3(0.37, 0.11, 0.73));
+        const float4 d = cloud_noise(s, billow_at(s, p, k_billow_detail_metres) + float3(0.37, 0.73, 0.11));
         const float fine = d.g * 0.55 + d.b * 0.3 + d.a * 0.15;
         // Wispy (the noise turned over) near the base, billowed above.
         const float edge = lerp(1.0 - fine, fine, saturate(h * 3.0));
         shape = cloud_remap(shape, edge * 0.4 * detail, 1.0);
     }
     return shape;
+}
+
+// The same from the point alone (0 where there is no cloud).
+float cloud_shape(Sky s, float3 p, float detail) {
+    float h;
+    const float outline = cloud_outline(s, p, h);
+    return outline > 0.0 ? cloud_shape_of(s, p, outline, h, detail) : 0.0;
 }
 
 // The cloud layer's span along a ray from the camera: (enter, leave), or
