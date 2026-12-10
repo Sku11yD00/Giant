@@ -1116,6 +1116,8 @@ struct WaterSimInput {
     u64 lift_version = 0;
     std::span<const float> bed;         // a cell each (the ground dented since), read when bed_version changes
     u64 bed_version = 0;
+    std::span<const float> hold;        // a cell each (the level its held cells are pulled to), read when hold_version changes
+    u64 hold_version = 0;
     std::span<const ShallowWater::Source> sources; // read when sources_version changes
     u64 sources_version = 0;
     double seconds = 0.0;   // time to move it on by this frame (the game's: 0 when paused)
@@ -2041,6 +2043,9 @@ private:
     u64 m_water_sim_start = 0;
     u64 m_water_sim_lift = 0;
     u64 m_water_sim_bed = 0;
+    u64 m_water_sim_hold = 0;
+    u64 m_voxel_water_given = ~u64{0}; // the water (FrameInput::water_version) the voxel world has
+    u32 m_voxel_water_wait = 0;        // frames until it may take another
     u64 m_water_sim_sources = 0;
     double m_water_sim_owed = 0.0; // seconds not stepped yet (less than a step)
     struct {

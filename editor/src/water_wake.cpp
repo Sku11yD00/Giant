@@ -30,6 +30,17 @@ constexpr double k_left_under = 0.1;
 // A corner of the surface with no wet cell round it is written half a
 // metre under its ground (water_sim_mesh.slang): wet when over half of that.
 constexpr float k_corner_dry = 0.25f;
+// What the hole takes counts from this much of the river's flow.
+constexpr double k_taking_least = 0.1;
+// A river carrying under this (m^3/s) is not run dry by what a hole takes
+// (water rocking in the hole would be more than it brings).
+constexpr double k_river_least = 0.5;
+// Ground counts as struck (the hole's) where a dent lowered it this much.
+constexpr float k_hole_least = 0.01f;
+// The held cells lowered with the river beyond: those within this many of
+// its widths of where it leaves, along the side.
+constexpr double k_out_widths = 3.0;
+
 // A shore is traced this near the squares' sides (of a square's side).
 constexpr double k_shore_within = 0.25;
 // Frames the physics keeps the last surface read with no new one.
@@ -88,8 +99,9 @@ u32 look_of(const world::Scene& scene, const world::Water* water) {
 // by `down` of them), as world::water_at tells it (the highest there; the
 // sea's is the renderer's own and none hidden), without walking every
 // outline for every square: only the bodies whose bounds reach the grid
-// are looked at, and a lake's shore is crossed along each row once (a
-// square is in it when an odd number of crossings lie past it). A wake and
+// are looked at, a lake's shore is crossed along each row once (a
+// square is in it when an odd number of crossings lie past it), and a
+// river's stretches are sorted by the rows they cross. A wake and
 // a sleep are one frame's work each: this keeps them a few milliseconds.
 // Looks into `water`: it outlives this.
 class WaterOver {
@@ -107,8 +119,32 @@ class WaterOver {
             }
         }
         m_crossings.resize(m_near.size() * down);
+        m_stretches.resize(m_near.size() * down);
         for (usize k = 0; k < m_near.size(); ++k) {
             const std::vector<world::WaterPoint>& shore = m_near[k].water->outline;
+            if (m_near[k].water->kind == world::WaterKind::river) {
+                // A river's stretches by the rows each one's box crosses (a
+                // river cut into thousands of them is still a few a row).
+                const std::vector<world::RiverPoint>& path = m_near[k].water->path;
+                for (usize i = 0; i + 1 < path.size(); ++i) {
+                    const double half =
+                        0.5 * static_cast<double>(std::max(path[i].width, path[i + 1].width)) + spacing;
+                    const double sx0 = std::min(path[i].x, path[i + 1].x) - half;
+                    const double sx1 = std::max(path[i].x, path[i + 1].x) + half;
+                    const double sz0 = std::min(path[i].z, path[i + 1].z) - half;
+                    const double sz1 = std::max(path[i].z, path[i + 1].z) + half;
+                    if (sx1 < x || sx0 > x_end || sz1 < z || sz0 > z_end) {
+                        continue;
+                    }
+                    const double first = std::floor((sz0 - z) / spacing - 0.5);
+                    const double last = std::ceil((sz1 - z) / spacing - 0.5);
+                    for (u32 j = static_cast<u32>(std::clamp(first, 0.0, static_cast<double>(down - 1)));
+                         j <= static_cast<u32>(std::clamp(last, 0.0, static_cast<double>(down - 1))); ++j) {
+                        m_stretches[k * down + j].push_back({static_cast<u32>(i), sx0, sx1});
+                    }
+                }
+                continue;
+            }
             if (m_near[k].water->kind != world::WaterKind::lake || shore.size() < 3) {
                 continue;
             }
@@ -147,7 +183,20 @@ class WaterOver {
                     found = world::WaterHere{near.water, near.water->level};
                 }
             } else {
-                found = world::water_at(std::span<const world::Water>(near.water, 1), x, z);
+                // The nearest stretch whose half width reaches the point (as water_at).
+                double nearest = std::numeric_limits<double>::infinity();
+                for (const Stretch& stretch : m_stretches[k * m_down + j]) {
+                    if (x < stretch.x0 || x > stretch.x1) {
+                        continue;
+                    }
+                    double nearness = 0.0;
+                    const std::optional<world::WaterHere> h =
+                        world::water_part_at(*near.water, stretch.segment, x, z, nearness);
+                    if (h && nearness < nearest) {
+                        nearest = nearness;
+                        found = h;
+                    }
+                }
             }
             if (found && (!best || found->level > best->level)) { // (the highest, as water_at)
                 best = found;
@@ -165,6 +214,11 @@ class WaterOver {
     u32 m_down;
     std::vector<Near> m_near;
     std::vector<std::vector<double>> m_crossings; // a lake's shore along a row: [body * down + row]
+    struct Stretch {
+        u32 segment;
+        double x0, x1;
+    };
+    std::vector<std::vector<Stretch>> m_stretches; // a river's stretches crossing a row: likewise
 };
 
 } // namespace
@@ -197,10 +251,20 @@ void WaterWake::clear() {
     m_clock = 0.0;
     m_compared_at = 0.0;
     m_feet_in = false;
+    m_out_on = false;
+    m_out_first = 0.0;
+    m_lack = -1.0;
+    m_hole.clear();
+    m_woken.clear();
+    m_out_cells.clear();
+    m_out_held.clear();
+    m_hold.clear();
+    m_out_drop = 0.0f;
     m_input.on = false;
     m_input.grid = nullptr;
     m_input.lift = {};
     m_input.bed = {};
+    m_input.hold = {};
 }
 
 void WaterWake::float_on(sim::PhysicsWorld& physics, render::WaterSimSurface* surface) {
@@ -285,6 +349,17 @@ void WaterWake::watch(const render::WaterSimSurface& surface) {
         return;
     }
     wet_corners(surface, m_next_wet);
+    if (m_out_on) {
+        // What the hole took since the last look, of what the river carries.
+        const double lacking = lack(surface, m_next_wet);
+        if (m_lack >= 0.0 && elapsed > 0.0 && elapsed <= 2.0 * k_compare_seconds) {
+            const double taking = std::max(m_lack - lacking, 0.0) / elapsed;
+            // (Under a tenth of the river: the water in the hole rocking, not the hole filling.)
+            m_out.running =
+                1.0 - std::clamp((taking / m_out_first - k_taking_least) / (1.0 - k_taking_least), 0.0, 1.0);
+        }
+        m_lack = lacking;
+    }
     if (same && !m_feet_in && elapsed <= 2.0 * k_compare_seconds) {
         float level = 0.0f, flow = 0.0f;
         for (usize c = 0; c < corners; ++c) {
@@ -311,6 +386,152 @@ void WaterWake::watch(const render::WaterSimSurface& surface) {
     m_flow_z = surface.flow_z;
     m_wet.swap(m_next_wet);
     m_compared_at = m_clock;
+}
+
+// How much water the struck ground still lacks (cubic metres): over the
+// cells a dent lowered, how far the surface stands under the water as it
+// was woken there. It falls as the hole fills; how fast is what the hole
+// takes of the river. (Measured on the hole alone: the window's own flow
+// settles to what its held ends and its bed make of it, not to the
+// river's as authored, and says nothing of what a hole takes.)
+double WaterWake::lack(const render::WaterSimSurface& surface, const std::vector<u8>& wet) const {
+    const u32 n = m_grid->width();
+    const u32 per = std::max(1u, static_cast<u32>(std::lround(surface.spacing / m_grid->spacing())));
+    if (wet.size() != static_cast<usize>(surface.across) * surface.down) {
+        return 0.0;
+    }
+    double lacking = 0.0;
+    for (u32 j = 0; j < surface.down; ++j) {
+        const u32 cj = std::min(j * per, n - 1);
+        for (u32 i = 0; i < surface.across; ++i) {
+            const usize cell = m_grid->cell(std::min(i * per, n - 1), cj);
+            if (m_hole[cell] == 0) {
+                continue;
+            }
+            const usize c = static_cast<usize>(j) * surface.across + i;
+            const float stands = wet[c] != 0 ? std::max(surface.level[c], m_bed[cell]) : m_bed[cell];
+            lacking += static_cast<double>(std::max(m_woken[cell] - stands, 0.0f));
+        }
+    }
+    return lacking * static_cast<double>(surface.spacing) * static_cast<double>(surface.spacing);
+}
+
+// Where the river that woke it leaves the window: down its path from
+// beside the dent to the first side it crosses.
+void WaterWake::find_outflow(const world::Water& river, const PhysicsState::DentMark& mark,
+                             std::span<const float> flow_x, std::span<const float> flow_z) {
+    m_out_on = false;
+    const std::vector<world::RiverPoint>& path = river.path;
+    if (river.kind != world::WaterKind::river || path.size() < 2 || !(river.flow > 0.0f)) {
+        return;
+    }
+    const u32 n = m_grid->width();
+    const double s = static_cast<double>(m_grid->spacing());
+    const double x0 = m_origin.x, z0 = m_origin.z, x1 = x0 + s * n, z1 = z0 + s * n;
+    // Beside the dent: the nearest place on its path.
+    usize first = 1;
+    double from = 0.0, nearest = std::numeric_limits<double>::max();
+    for (usize k = 1; k < path.size(); ++k) {
+        const double ax = path[k - 1].x, az = path[k - 1].z;
+        const double dx = path[k].x - ax, dz = path[k].z - az;
+        const double length2 = dx * dx + dz * dz;
+        const double t = length2 > 0.0
+                             ? std::clamp(((mark.x - ax) * dx + (mark.z - az) * dz) / length2, 0.0, 1.0)
+                             : 0.0;
+        const double px = ax + t * dx - mark.x, pz = az + t * dz - mark.z;
+        if (px * px + pz * pz < nearest) {
+            nearest = px * px + pz * pz;
+            first = k;
+            from = t;
+        }
+    }
+    const auto inside = [&](double x, double z) { return x > x0 && x < x1 && z > z0 && z < z1; };
+    for (usize k = first; k < path.size(); ++k, from = 0.0) {
+        const double ax = path[k - 1].x, az = path[k - 1].z;
+        const double dx = path[k].x - ax, dz = path[k].z - az;
+        if (!inside(ax + from * dx, az + from * dz)) {
+            return; // (beside the window already: not through it)
+        }
+        if (inside(path[k].x, path[k].z)) {
+            continue;
+        }
+        // The first side crossed on the way out.
+        double t = 1.0;
+        u32 side = 0;
+        const auto cross = [&](double at, double a, double d, u32 which) {
+            if (d != 0.0) {
+                const double u = (at - a) / d;
+                if (u >= from && u <= t) { // (a point on the side itself: that side)
+                    t = u;
+                    side = which;
+                }
+            }
+        };
+        if (dx < 0.0) cross(x0, ax, dx, 0);
+        if (dx > 0.0) cross(x1, ax, dx, 1);
+        if (dz < 0.0) cross(z0, az, dz, 2);
+        if (dz > 0.0) cross(z1, az, dz, 3);
+        m_out = {};
+        m_out.x = ax + t * dx;
+        m_out.z = az + t * dz;
+        m_out_side = side;
+        // The cells held at its level round there.
+        const double width = static_cast<double>(path[k - 1].width) +
+                             t * static_cast<double>(path[k].width - path[k - 1].width);
+        const double reach = k_out_widths * std::max(width, s);
+        const u32 sponge = std::min(m_settings.sponge, n / 4);
+        const bool along_x = side >= 2;
+        const double middle = along_x ? m_out.x - x0 : m_out.z - z0;
+        m_out_cells.clear();
+        m_out_held.clear();
+        for (u32 depth_in = 0; depth_in < sponge; ++depth_in) {
+            const u32 row = side % 2 == 0 ? depth_in : n - 1 - depth_in;
+            for (u32 k2 = 0; k2 < n; ++k2) {
+                if (std::abs((k2 + 0.5) * s - middle) > reach) {
+                    continue;
+                }
+                const usize c = along_x ? m_grid->cell(k2, row) : m_grid->cell(row, k2);
+                if (m_grid->hold_rate()[c] > 0.0f) {
+                    m_out_cells.push_back(static_cast<u32>(c));
+                    m_out_held.push_back(m_grid->hold()[c]);
+                }
+            }
+        }
+        // What the river carries, as woken: through the cells just inside the held ones.
+        const u32 line = side % 2 == 0 ? sponge + 1 : n - 2 - sponge;
+        const double sign = side % 2 == 0 ? -1.0 : 1.0;
+        m_out_first = 0.0;
+        for (u32 k2 = 0; k2 < n; ++k2) {
+            const usize c = along_x ? m_grid->cell(k2, line) : m_grid->cell(line, k2);
+            const double speed = sign * static_cast<double>(along_x ? flow_z[c] : flow_x[c]);
+            m_out_first += static_cast<double>(m_grid->depth()[c]) * std::max(speed, 0.0) * s;
+        }
+        m_out_on = !m_out_cells.empty() && m_out_first > k_river_least;
+        return;
+    }
+}
+
+void WaterWake::lower_outflow(float drop) {
+    if (!m_grid || !m_out_on || !std::isfinite(drop)) {
+        return;
+    }
+    drop = std::max(drop, 0.0f);
+    if (drop == m_out_drop || (std::abs(drop - m_out_drop) < 0.01f && drop > 0.0f)) {
+        return; // (a centimetre at least: each change is an upload)
+    }
+    m_out_drop = drop;
+    for (usize k = 0; k < m_out_cells.size(); ++k) {
+        const u32 c = m_out_cells[k];
+        m_hold[c] = std::max(m_out_held[k] - drop, std::min(m_out_held[k], m_bed[c]));
+    }
+    m_input.hold = m_hold;
+    ++m_input.hold_version;
+}
+
+void WaterWake::follow(const world::Scene& scene) {
+    if (m_grid && scene.identity() == m_scene && scene.water.size() == m_water.size()) {
+        m_water = scene.water;
+    }
 }
 
 // One frame's work as it sleeps: 16 ms for the widest window (512 cells:
@@ -586,6 +807,9 @@ void WaterWake::wake(const world::Scene& scene, const PhysicsState::DentMark& ma
     const double side = static_cast<double>(spacing) * n;
     m_origin = {mark.x - 0.5 * side, static_cast<double>(here.level), mark.z - 0.5 * side};
     std::vector<float> flow_x(grid->cells(), 0.0f), flow_z(grid->cells(), 0.0f);
+    m_woken.assign(grid->cells(), k_dry);
+    m_hole.assign(grid->cells(), 0);
+    m_lack = -1.0;
     const u32 sponge = std::min(m_settings.sponge, n / 4);
     // The water at a cell's middle: looked up on corners of blocks of
     // k_block cells first; a block whose corners all lie in the same still
@@ -633,6 +857,8 @@ void WaterWake::wake(const world::Scene& scene, const PhysicsState::DentMark& ma
                                             ? sampled_offset(mark, scene.terrain.spacing(), x, z)
                                             : 0.0f);
             const float level = static_cast<float>(w->level - m_origin.y);
+            m_woken[c] = level;
+            m_hole[c] = before - now > k_hole_least ? 1 : 0;
             grid->depth()[c] = std::max(level - before, 0.0f);
             flow_x[c] = w->flow_x;
             flow_z[c] = w->flow_z;
@@ -661,6 +887,9 @@ void WaterWake::wake(const world::Scene& scene, const PhysicsState::DentMark& ma
     m_body = static_cast<u32>(here.water - scene.water.data());
     m_input.lift = m_lift;
     m_input.bed = m_bed;
+    m_hold = m_grid->hold();
+    m_out_drop = 0.0f;
+    find_outflow(*here.water, mark, flow_x, flow_z);
 }
 
 void WaterWake::dent_inside(const world::Scene& scene, const PhysicsState::DentMark& mark) {
@@ -676,12 +905,17 @@ void WaterWake::dent_inside(const world::Scene& scene, const PhysicsState::DentM
         for (u32 i = i0; i <= i1; ++i) {
             const std::optional<double> ground =
                 scene.terrain.height_at(m_origin.x + (i + 0.5) * s, m_origin.z + (j + 0.5) * s);
-            m_bed[m_grid->cell(i, j)] =
-                ground ? static_cast<float>(*ground - m_origin.y) : k_no_ground;
+            const usize c = m_grid->cell(i, j);
+            const float now = ground ? static_cast<float>(*ground - m_origin.y) : k_no_ground;
+            if (m_bed[c] - now > k_hole_least) {
+                m_hole[c] = 1;
+            }
+            m_bed[c] = now;
         }
     }
     m_input.bed = m_bed;
     ++m_input.bed_version;
+    m_lack = -1.0; // (more ground struck: what it lacks is looked at afresh, the river running as it did)
 }
 
 void WaterWake::stand(std::span<const FootfallState::FootNow> feet) {
