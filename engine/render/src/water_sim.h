@@ -19,9 +19,11 @@
 // frame it starts; the wake (piece 3b) spreads that over frames.
 #pragma once
 
+#include "giant/core/math.h"
 #include "giant/core/shallow_water.h"
 #include "giant/core/types.h"
 #include "giant/rhi/rhi.h"
+#include "gpu_layout.h"
 
 #include <span>
 #include <vector>
@@ -32,6 +34,7 @@ inline constexpr u32 k_water_page = 64;        // cells a page side
 inline constexpr u32 k_water_window_pages = 8; // pages a window side, at most
 inline constexpr u32 k_water_window_cells = k_water_page * k_water_window_pages; // 512
 inline constexpr u32 k_water_max_sources = 4096; // cells poured into or taken from a step
+inline constexpr u32 k_water_mesh_quads = 256;   // the drawn surface's quads a side, at most
 inline constexpr u32 k_water_max_source_entries =
     16384; // sources given to set_sources (the rest left out)
 
@@ -46,17 +49,25 @@ class WaterSim {
     bool usable() const;
 
     // Starts a window as `grid` is now: its size, settings, edges, ground,
-    // lift, water, speeds and last step's flows (so the GPU goes on exactly
+    // lift, held cells, water, speeds and last step's flows (so the GPU goes on exactly
     // as the CPU would). False (nothing changes) for a grid wider or taller
-    // than k_water_window_cells, or before usable(). Inside a frame.
+    // than k_water_window_cells, or before usable(): the window before is
+    // gone either way. Inside a frame.
     bool start(rhi::CommandList& cmd, const ShallowWater& grid);
     bool started() const { return m_width > 0; }
     u32 width() const { return m_width; }
     u32 height() const { return m_height; }
+    float spacing() const { return m_spacing; }
+    const ShallowWaterSettings& settings() const { return m_settings; }
 
     // What stands in the water from now on (cells' lift; width() x height()
-    // of them; anything else is refused). Inside a frame.
+    // of them; anything else is refused), its water pushed to its rim as
+    // ShallowWater::set_lift does. Inside a frame.
     bool set_lift(rhi::CommandList& cmd, std::span<const float> lift);
+    // The ground under it from now on (a cell each, as ShallowWater::bed();
+    // anything else is refused): the water there as deep as it was, so it
+    // falls into a new hole and flows out of one filled. Inside a frame.
+    bool set_bed(rhi::CommandList& cmd, std::span<const float> bed);
     // Water poured in (+) or taken (-) each step from now on, in m^3/s;
     // cells outside the window and bad flows left out, each cell's summed;
     // the first k_water_max_source_entries looked at, and at most
@@ -67,6 +78,26 @@ class WaterSim {
     // Records one step of `seconds` (nothing for none, a bad number, or
     // before start()).
     void step(rhi::CommandList& cmd, float seconds);
+
+    // The window's surface as water.slang draws it (gpu::WaterVertex from
+    // byte 0 of `buffer`, then `index_count` indices at `indices_offset`,
+    // and room from `extras_offset` for the frame's looks and waves, which
+    // the caller copies in: the water pass reads all from one buffer).
+    struct Mesh {
+        rhi::BufferHandle buffer;
+        u32 vertices = 0;
+        u32 indices_offset = 0;
+        u32 index_count = 0;
+        u32 extras_offset = 0;
+        u32 extras_room = 0;
+    };
+    // Records making it (a compute pass, before the water pass), `origin`
+    // the camera-relative place of cell (0, 0)'s outer corner (its bed's
+    // heights measured from origin.y), `look` its WaterLook. Empty (no
+    // buffer) before start().
+    Mesh mesh(rhi::CommandList& cmd, const Vec3& origin, u32 look);
+    // Cells a quad of the drawn surface spans, for a window that size.
+    static u32 mesh_stride(u32 width, u32 height);
 
     // The window's state now, for tests and checks: waits for the GPU (not
     // inside a frame).
@@ -80,15 +111,18 @@ class WaterSim {
 
   private:
     struct Layout {
-        u32 bed = 0, lift = 0, depth = 0, u = 0, u2 = 0, qx = 0, w = 0, w2 = 0, qz = 0, share = 0,
-            end = 0;
+        u32 bed = 0, lift = 0, depth = 0, u = 0, u2 = 0, qx = 0, w = 0, w2 = 0, qz = 0, share = 0;
+        u32 hold = 0, hold_rate = 0, lift_next = 0, end = 0;
     };
     static Layout layout_for(u32 width, u32 height);
+    gpu::WaterSimPush push_for(float seconds) const;
     bool upload(rhi::CommandList& cmd, u32 offset, std::span<const float> values);
 
     rhi::Device& m_device;
     rhi::PipelineHandle m_carry, m_accelerate, m_flux, m_share, m_scale, m_apply, m_sources;
+    rhi::PipelineHandle m_mesh_pass, m_lift_pass, m_lift_end;
     rhi::BufferHandle m_state;
+    rhi::BufferHandle m_mesh;
     u32 m_width = 0;
     u32 m_height = 0;
     float m_spacing = 1.0f;

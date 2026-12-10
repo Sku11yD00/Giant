@@ -278,3 +278,38 @@ GIANT_TEST("water meshes: a river foams in rapids where it falls steeply, calm w
     m.update(gentle);
     GIANT_CHECK(std::fabs(m.vertices()[4].rapids - 0.5f) < 0.01f);
 }
+
+GIANT_TEST("water meshes: a cut leaves a rectangle out of lakes and rivers, the rest of their area kept") {
+    WaterMeshes meshes;
+    std::vector<world::Water> water{lake({{0, 0}, {40, 0}, {40, 40}, {0, 40}})};
+    meshes.update(water);
+    const auto drawn_area = [&] {
+        double sum = 0.0;
+        const auto v = meshes.vertices();
+        const auto t = meshes.indices();
+        for (usize i = 0; i + 2 < t.size(); i += 3) {
+            const DVec3& a = v[t[i]].position;
+            const DVec3& b = v[t[i + 1]].position;
+            const DVec3& c = v[t[i + 2]].position;
+            sum += std::fabs((b.x - a.x) * (c.z - a.z) - (b.z - a.z) * (c.x - a.x)) * 0.5;
+        }
+        return sum;
+    };
+    GIANT_CHECK(std::fabs(drawn_area() - 1600.0) < 1e-6);
+    const u64 before = meshes.version();
+    meshes.set_cut(WaterMeshes::Cut{10, 10, 20, 25}); // inside: 150 m^2 out
+    GIANT_CHECK(meshes.version() != before);
+    GIANT_CHECK(std::fabs(drawn_area() - 1450.0) < 1e-6);
+    for (const render::WaterVertex& v : meshes.vertices()) {
+        GIANT_CHECK(v.position.y == 2.0); // (at the lake's level, cut or not)
+    }
+    meshes.set_cut(WaterMeshes::Cut{30, -10, 60, 10}); // over its corner: 100 m^2 out
+    GIANT_CHECK(std::fabs(drawn_area() - 1500.0) < 1e-6);
+    meshes.set_cut(WaterMeshes::Cut{-5, -5, 45, 45}); // all of it
+    GIANT_CHECK(meshes.indices().empty());
+    const u64 cut = meshes.version();
+    meshes.set_cut(WaterMeshes::Cut{-5, -5, 45, 45}); // the same: nothing made again
+    GIANT_CHECK(meshes.version() == cut);
+    meshes.set_cut(std::nullopt);
+    GIANT_CHECK(std::fabs(drawn_area() - 1600.0) < 1e-6);
+}

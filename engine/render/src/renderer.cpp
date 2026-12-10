@@ -18,6 +18,7 @@
 #include "terrain_paint.h"
 #include "hair.h"
 #include "particles.h"
+#include "water_sim.h"
 #include "gpu_layout.h"
 #include "render_shaders.h"
 #include "shadow_pages.h"
@@ -441,6 +442,7 @@ bool Renderer::init() {
     m_store = std::make_unique<InstanceStore>(m_device);
     m_paint = std::make_unique<TerrainPaintStore>(m_device);
     m_particles = std::make_unique<ParticleRing>();
+    m_water_sim = std::make_unique<WaterSim>(m_device); // its pipelines and window at load, never mid-game
     m_grooms = std::make_unique<Grooms>();
     m_hair_plan = std::make_unique<HairPlan>();
     {
@@ -3920,7 +3922,78 @@ void Renderer::update_particles(rhi::CommandList& cmd, const FrameInput& frame) 
     cmd.barrier(m_particle_ring, rhi::ResourceState::shader_read);
 }
 
+void Renderer::step_water_sim(rhi::CommandList& cmd, const FrameInput& frame) {
+    m_water_sim_stats = {};
+    const WaterSimInput& in = frame.water_sim;
+    if (!in.on || !m_water_sim->usable()) {
+        return;
+    }
+    if (in.start != m_water_sim_start && in.grid != nullptr) {
+        m_water_sim_start = in.start;
+        m_water_sim_owed = 0.0;
+        if (!m_water_sim->start(cmd, *in.grid)) {
+            log_error("render", "water sim: the window could not start (too big, or no upload memory)");
+        } else {
+            // What stands in it and the ground under it as they are now (the
+            // foot that woke it among them), not just as the grid began.
+            if (!in.bed.empty()) m_water_sim->set_bed(cmd, in.bed);
+            if (!in.lift.empty()) m_water_sim->set_lift(cmd, in.lift);
+            m_water_sim->set_sources(in.sources);
+        }
+        m_water_sim_lift = in.lift_version;
+        m_water_sim_bed = in.bed_version;
+        m_water_sim_sources = in.sources_version;
+    }
+    if (!m_water_sim->started()) {
+        return;
+    }
+    if (in.bed_version != m_water_sim_bed) {
+        if (m_water_sim->set_bed(cmd, in.bed)) {
+            m_water_sim_bed = in.bed_version;
+        }
+    }
+    if (in.lift_version != m_water_sim_lift) {
+        if (m_water_sim->set_lift(cmd, in.lift)) {
+            m_water_sim_lift = in.lift_version;
+        }
+    }
+    if (in.sources_version != m_water_sim_sources) {
+        m_water_sim->set_sources(in.sources);
+        m_water_sim_sources = in.sources_version;
+    }
+    m_water_sim_stats.cells = m_water_sim->width() * m_water_sim->height();
+    // Steps short enough for water and waves up to max_speed (the solver
+    // also holds each face's speed within its step).
+    const float max_speed = std::isfinite(in.max_speed) ? std::clamp(in.max_speed, 0.1f, 1000.0f) : 10.0f;
+    // (The window's own, kept as it started: the grid is read only then.)
+    const float dt = m_water_sim->settings().max_courant * m_water_sim->spacing() / max_speed;
+    const double seconds = std::isfinite(in.seconds) ? std::clamp(in.seconds, 0.0, 1.0) : 0.0;
+    m_water_sim_owed += seconds;
+    const u32 most = std::clamp(in.max_steps, 1u, 64u);
+    u32 steps = static_cast<u32>(m_water_sim_owed / dt);
+    if (steps > most) {
+        steps = most;
+        m_water_sim_owed = 0.0; // let the rest go: slower than real time, never over budget
+        m_water_sim_stats.behind = true;
+    } else {
+        m_water_sim_owed -= steps * static_cast<double>(dt);
+    }
+    if (steps == 0) {
+        return;
+    }
+    cmd.begin_timing("water sim");
+    for (u32 n = 0; n < steps; ++n) {
+        m_water_sim->step(cmd, dt);
+    }
+    cmd.end_timing();
+    m_water_sim_stats.steps = steps;
+}
+
 void Renderer::particle_stats() {
+    // (With the water sim's: both the CPU's, put back wherever the GPU's counts replace the frame's.)
+    m_stats.water_sim_steps = m_water_sim_stats.steps;
+    m_stats.water_sim_cells = m_water_sim_stats.cells;
+    m_stats.water_sim_behind = m_water_sim_stats.behind;
     const ParticleRing::Frame& p = m_particles->frame();
     m_stats.particles = p.count;
     m_stats.particles_born = p.born;
@@ -3942,6 +4015,8 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     m_shading_extras = {}; // until shading uploads this frame's
     // Particles are born whatever is drawn (their clock runs on).
     update_particles(cmd, frame);
+    // Water that moves runs on whatever is drawn (its clock is the game's).
+    step_water_sim(cmd, frame);
     particle_stats();
     upload_grooms(cmd);
     mark(CpuSection::particles);
@@ -5811,12 +5886,15 @@ rhi::TextureHandle Renderer::draw_water(rhi::CommandList& cmd, const FrameData& 
         }
         seas[sea_count++] = sea;
     }
-    if (!under_on && sea_count == 0 && (frame.water_vertices.empty() || frame.water_indices.size() < 3)) return light;
+    const bool sim_on = frame.water_sim.on && m_water_sim->started();
+    if (!under_on && sea_count == 0 && !sim_on && (frame.water_vertices.empty() || frame.water_indices.size() < 3)) {
+        return light;
+    }
     WaterBatch batch = pack_water(frame.water_vertices, frame.water_indices, frame.water_looks, frame.view.position,
                                   frame.water_indices_under_seas);
     m_stats.water_dropped = batch.dropped;
     m_stats.water_overflow = batch.overflow || seas_left_out;
-    if (!under_on && sea_count == 0 && batch.indices.empty()) return light;
+    if (!under_on && sea_count == 0 && !sim_on && batch.indices.empty()) return light;
     const u32 fallback_look = static_cast<u32>(batch.looks.size() - 1); // (the default, last)
     // The camera's water's look last (after the default).
     const u32 under_look = static_cast<u32>(batch.looks.size());
@@ -5858,6 +5936,25 @@ rhi::TextureHandle Renderer::draw_water(rhi::CommandList& cmd, const FrameData& 
     std::memcpy(bytes + swell_at, swell.data(), swell.size() * sizeof(gpu::SwellWave));
     std::memcpy(bytes + radii_at, radii.data(), radii.size() * sizeof(float));
     cmd.begin_timing("water");
+    // Water that moves: its surface made on the GPU into its own buffer,
+    // with this frame's looks, waves, swell and rings copied after it (the
+    // water pass reads one buffer).
+    WaterSim::Mesh sim_mesh;
+    const usize extras_bytes = total - looks_at;
+    if (sim_on) {
+        const DVec3 o = frame.water_sim.origin - frame.view.position;
+        const u32 sim_look = frame.water_sim.look < fallback_look ? frame.water_sim.look : fallback_look;
+        const Vec3 origin{static_cast<float>(o.x), static_cast<float>(o.y), static_cast<float>(o.z)};
+        sim_mesh = m_water_sim->mesh(cmd, origin, sim_look);
+        if (sim_mesh.buffer.valid() && extras_bytes <= sim_mesh.extras_room) {
+            cmd.barrier(sim_mesh.buffer, rhi::ResourceState::copy_dest);
+            cmd.copy_buffer(sim_mesh.buffer, sim_mesh.extras_offset, memory.buffer, memory.offset + looks_at,
+                            extras_bytes);
+            cmd.barrier(sim_mesh.buffer, rhi::ResourceState::shader_read);
+        } else {
+            sim_mesh = {};
+        }
+    }
     if (m_water_seen.valid()) {
         cmd.barrier(m_feedback_zero, rhi::ResourceState::copy_source);
         cmd.barrier(m_water_seen, rhi::ResourceState::copy_dest);
@@ -5911,7 +6008,7 @@ rhi::TextureHandle Renderer::draw_water(rhi::CommandList& cmd, const FrameData& 
     m_stats.post_draws += 1;
     // The water lower than the seas, the seas, then the rest over them.
     u32 triangles = 0;
-    if (sea_count > 0 || !batch.indices.empty()) cmd.set_pipeline(m_water);
+    if (sea_count > 0 || !batch.indices.empty() || sim_mesh.index_count > 0) cmd.set_pipeline(m_water);
     const u32 under_seas = sea_count > 0 ? static_cast<u32>(batch.under_seas) : 0u;
     const auto draw_indices = [&](u32 first, u32 count) {
         if (count == 0) return;
@@ -5933,6 +6030,22 @@ rhi::TextureHandle Renderer::draw_water(rhi::CommandList& cmd, const FrameData& 
         m_stats.post_draws += 1;
     }
     draw_indices(under_seas, static_cast<u32>(batch.indices.size()) - under_seas);
+    if (sim_mesh.index_count > 0) {
+        gpu::WaterPush sim = push;
+        sim.sea_on = 0u;
+        sim.data = m_device.read_descriptor(sim_mesh.buffer);
+        sim.vertices_offset = 0;
+        sim.indices_offset = sim_mesh.indices_offset;
+        const u32 shift = sim_mesh.extras_offset - static_cast<u32>(looks_at);
+        sim.looks_offset = static_cast<u32>(looks_at) + shift;
+        sim.waves_offset = static_cast<u32>(waves_at) + shift;
+        sim.swell_offset = static_cast<u32>(swell_at) + shift;
+        sim.sea_radii_offset = static_cast<u32>(radii_at) + shift;
+        cmd.push(sim);
+        cmd.draw(sim_mesh.index_count);
+        triangles += sim_mesh.index_count / 3;
+        m_stats.post_draws += 1;
+    }
     m_stats.underwater = under_on;
     m_stats.water_triangles = triangles;
     cmd.end_render_pass();

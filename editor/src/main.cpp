@@ -64,6 +64,7 @@
 #include "play_state.h"
 #include "clock_state.h"
 #include "water_meshes.h"
+#include "water_wake.h"
 #include "giant/world/water.h"
 #include "weather_state.h"
 #include "terrain_brush_tool.h"
@@ -606,6 +607,7 @@ int run(const Options& options) {
     state.growth = &growth;
     editor::FootfallState footfalls;
     state.footfalls = &footfalls;
+    editor::WaterWake water_wake; // water stirred up where the ground is struck
     editor::FollowerState followers;
     state.followers = &followers;
     editor::HandState hands;
@@ -982,6 +984,8 @@ int run(const Options& options) {
         // The water's surfaces: drawn in the lit view with the water on,
         // in the voxel world (lakes and rivers) whatever is drawn.
         water_meshes.update(state.scene.water);
+        water_meshes.set_cut(water_wake.cut()); // (the water that moves is drawn there instead)
+        input.water_sim = water_wake.input();
         input.water_vertices = water_meshes.vertices();
         input.water_indices = water_meshes.indices();
         input.water_looks = water_meshes.looks();
@@ -1299,6 +1303,7 @@ int run(const Options& options) {
         }
         growth.update(state.scene, physics.simulating(), physics.runs(), game_delta); // drawn at its new size next frame
         footfalls.update(state.scene, physics, growth, &walkers, &animation, game_delta); // what its steps do to the world
+        water_wake.update(state.scene, physics.take_dents(), footfalls.feet_now(), game_delta, physics.simulating());
         hit_targets.update(state.scene, meshes, animation, &growth); // bullets meet this pose next frame
         mark(editor::FramePhase::animation);
         cloth.update(weather.wind(), state.camera.position, game_delta); // drawn as it moved next frame

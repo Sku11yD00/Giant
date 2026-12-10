@@ -4991,6 +4991,30 @@ render's `WaterSim` runs the same arithmetic in seven compute passes
 its buffer made once at load, and a software-adapter test holds it to the
 CPU's step for step.
 
+**Water that moves where the ground is struck (piece 3b).** The editor's
+`WaterWake` takes the dents pressed since last frame
+(`PhysicsState::take_dents`): one in or beside a lake or a river wakes a
+window round it (128 cells a side, a quarter of the dent's radius a
+cell), its water as it stood on the ground before the dent, on the ground
+as it is now, so the water falls into the hole and rushes in to fill it;
+a river's starts at its flow. A sponge of cells round its edge is held at
+the water's level there (`ShallowWater::hold`, `hold_rate`: pulled harder
+toward the edge): the lake or river beyond, giving what the hole takes and
+taking in the waves that run out instead of sending them back. Dents
+inside it change its ground (`WaterSimInput::bed`: the water over them as
+deep as it was); grown characters' feet standing in it
+(`FootfallState::feet_now`) are columns out of the water from the ground
+up (`lift`), `set_lift` pushing the water a rising cell takes off to the
+cells beside it that are not rising. The renderer steps it by the game's
+clock in steps short enough for `max_speed`, at most `max_steps` a frame
+(past that it runs slower than real time, never over budget), and draws
+its surface with the rest of the water, from the GPU's own numbers (a
+compute pass writes the water pass's vertices: a quad a few cells, at the
+wet cells' level, carrying their velocity, slope and white water); the
+scene's water is cut out of its rectangle (`WaterMeshes::set_cut`). One
+window at a time, awake until the simulation stops; sleeping and baking
+what it left are piece 4, floating on it piece 3c.
+
 ## Navigation
 
 `giant/nav/nav.h` says where people can walk and finds the way. The

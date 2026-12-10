@@ -30,6 +30,7 @@
 #include "giant/core/types.h"
 
 #include <array>
+#include <span>
 #include <vector>
 
 namespace giant {
@@ -61,19 +62,40 @@ class ShallowWater {
     usize cell(u32 i, u32 j) const { return static_cast<usize>(j) * m_width + i; }
 
     // Per cell (cell(i, j)): the ground, what stands on it this step, and
-    // the water's depth over both (metres; never under 0). Raising a wet
-    // cell's lift lifts its water with it, which then runs off (half a cell
-    // a step at most); a foot is set down over a few frames, as it is, so
-    // its water is pushed off as it comes down. (Moving what it displaces
-    // straight to its rim is for the wake, piece 3b.)
+    // the water's depth over both (metres; never under 0). Set lift()
+    // directly to stand something in the water with its water lifted onto
+    // it (it runs off, half a cell a step at most), or by set_lift to push
+    // it aside.
     std::vector<float>& bed() { return m_bed; }
     std::vector<float>& lift() { return m_lift; }
     std::vector<float>& depth() { return m_depth; }
     const std::vector<float>& bed() const { return m_bed; }
     const std::vector<float>& lift() const { return m_lift; }
     const std::vector<float>& depth() const { return m_depth; }
+    // Cells held at a level (not finite: free, as all are at first), and
+    // how fast (1/s; 0: free) each step pulls their water to it (or dry
+    // where the ground stands over it) and calms it there, what that takes
+    // or gives counted in drained(). A band of them round a window cut
+    // from a lake or a river, pulled harder towards the edge (a sponge:
+    // 4 cells, up to 10/s, takes in waves without sending them back), is
+    // the water beyond: it flows in to fill what the window lost and takes
+    // what runs out, as the rest of the lake would. A single ring pulled
+    // at once is a wall to waves: they come back off it.
+    std::vector<float>& hold() { return m_hold; }
+    const std::vector<float>& hold() const { return m_hold; }
+    std::vector<float>& hold_rate() { return m_hold_rate; }
+    const std::vector<float>& hold_rate() const { return m_hold_rate; }
     // The water's surface (or the top of what is there where it is dry).
     float level(usize c) const { return m_bed[c] + m_lift[c] + m_depth[c]; }
+    // What stands in the water from now on (a cell each; not finite: as
+    // it was; under 0: 0), the water a cell's rise takes (as much of its
+    // depth as it rises by) pushed in equal shares to the cells beside it
+    // (of eight) not rising: a foot coming down pushes its water off to
+    // its rim, in no time and not a drop lost. A cell with none beside it
+    // to take it (the middle of a wide foot set down at once) keeps it on
+    // top, to run off. Where lift falls, the water stays as deep (the
+    // hole left fills from round it).
+    void set_lift(std::span<const float> lift);
 
     // Speeds across the faces (m/s, + along x or z): u at face (i, j),
     // i in 0..width, between cells (i - 1, j) and (i, j), at
@@ -89,6 +111,11 @@ class ShallowWater {
     // The water's velocity at a cell's middle (its faces' averaged).
     float velocity_x(usize c) const;
     float velocity_z(usize c) const;
+
+    // Sets every face's speed from the cells' velocities (vx, vz: a cell
+    // each, m/s): the two cells' mean across a face where both are wet, 0
+    // elsewhere and on the grid's edge (a river's flow, as it starts).
+    void set_velocity(std::span<const float> vx, std::span<const float> vz);
 
     void set_edge(GridSide side, WaterEdge edge) { m_edges[static_cast<usize>(side)] = edge; }
     WaterEdge edge(GridSide side) const { return m_edges[static_cast<usize>(side)]; }
@@ -110,8 +137,9 @@ class ShallowWater {
     // cells a step (the waves' speed sqrt(g h) and the water's own).
     float stable_step() const;
 
-    // Water held now (cubic metres), and what has left by open edges and
-    // been taken by sources since the grid was made.
+    // Water held now (cubic metres), and what has left by open edges, been
+    // taken by sources and by held cells (less what they gave) since the
+    // grid was made.
     double volume() const;
     double drained() const { return m_drained; }
     // The fastest the water moves across any face now (m/s).
@@ -130,7 +158,7 @@ class ShallowWater {
     ShallowWaterSettings m_settings;
     std::array<WaterEdge, 4> m_edges{WaterEdge::wall, WaterEdge::wall, WaterEdge::wall,
                                      WaterEdge::wall};
-    std::vector<float> m_bed, m_lift, m_depth;
+    std::vector<float> m_bed, m_lift, m_depth, m_hold, m_hold_rate;
     std::vector<float> m_u, m_w;
     std::vector<float> m_u_carried, m_w_carried; // step scratch
     std::vector<float> m_qx, m_qz;               // water across each face last step (m^2/s)

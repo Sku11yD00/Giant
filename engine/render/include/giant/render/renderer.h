@@ -27,6 +27,7 @@
 #pragma once
 
 #include "giant/core/math.h"
+#include "giant/core/shallow_water.h"
 #include "giant/core/types.h"
 #include "giant/core/wind.h"
 #include "giant/geometry/clusters.h"
@@ -73,6 +74,7 @@ struct LightBins;       // src/lights.h
 struct MirrorView;      // src/mirror.h
 class LocalShadows;     // src/local_shadows.h
 class VoxelLamps;       // src/voxel_lamps.h
+class WaterSim;         // src/water_sim.h
 class VoxelBodies;      // src/voxel_bodies.h
 class ParticleRing;     // src/particles.h
 class Grooms;           // src/hair.h
@@ -1091,6 +1093,34 @@ struct WaterVertex {
     // (made for FrameInput::seas' mesh: about 3 % of the distance across).
     bool swell = false;
 };
+// Water that moves (FrameInput::water_sim; living ground, piece 3b): one
+// window of simulated water on the GPU (core's ShallowWater, step for step)
+// where something disturbed it, drawn as water with the rest. The caller
+// keeps the window's start on the CPU (a ShallowWater: its size, ground,
+// water and edges) and says when to start it again; from then the GPU
+// alone moves it, `seconds` a frame in steps short enough for water up to
+// `max_speed` (at most `max_steps` a frame: past that it runs slower than
+// real time rather than over its budget). What stands in it (a giant's
+// legs: lift, its water pushed to its rim), the ground under it (dented
+// again) and what pours in or drains away are sent when their versions
+// change. Its surface is drawn in `look`.
+inline constexpr u32 k_water_sim_cells = 512; // a window's side at most (its grid wider or taller: not started)
+struct WaterSimInput {
+    bool on = false;
+    u64 start = 0;                      // a new number: start the window again from `grid`
+    const ShallowWater* grid = nullptr; // read only in the frame `start` changes
+    DVec3 origin{};                     // world place of cell (0, 0)'s outer corner; heights from origin.y
+    std::span<const float> lift;        // a cell each, read when lift_version changes
+    u64 lift_version = 0;
+    std::span<const float> bed;         // a cell each (the ground dented since), read when bed_version changes
+    u64 bed_version = 0;
+    std::span<const ShallowWater::Source> sources; // read when sources_version changes
+    u64 sources_version = 0;
+    double seconds = 0.0;   // time to move it on by this frame (the game's: 0 when paused)
+    float max_speed = 10.0f; // m/s the water and its waves may reach (sets the step)
+    u32 max_steps = 8;       // steps a frame at most (1 to 64)
+    u32 look = 0;            // its WaterLook (FrameInput::water_looks)
+};
 // A sea (FrameInput::seas): the renderer draws it everywhere, as rings
 // round the camera out past the horizon (fine out to 2 km, each 1.03 times
 // the last, 256 round, for the swell to ride; then coarse), far to near so
@@ -1252,6 +1282,8 @@ struct FrameInput {
     std::array<SwellWave, k_swell_waves> swell{};
     // The water the camera is in (lit views, with RenderSettings::water).
     Underwater underwater;
+    // Water that moves (see WaterSimInput).
+    WaterSimInput water_sim;
 };
 
 struct RenderStats {
@@ -1405,6 +1437,9 @@ struct RenderStats {
     bool water_overflow = false;  // past k_max_water_vertices or _triangles: some left out
     u32 water_dropped = 0;        // triangles left out for bad indices or numbers
     bool underwater = false;      // some of the view was under water (FrameInput::underwater)
+    u32 water_sim_steps = 0;      // steps the water that moves took this frame (FrameInput::water_sim)
+    u32 water_sim_cells = 0;      // its window's cells (0: none started)
+    bool water_sim_behind = false; // it needed more than max_steps: it runs slower than real time
     u32 skinned_meshes = 0;     // skinned meshes added (live)
     u32 posed = 0;              // of them, posed on the GPU this frame (a new pose, or just loaded)
     u32 posed_clusters = 0;     // clusters the pose pass went over (shown depths only; hidden groups among them skipped)
@@ -1938,6 +1973,7 @@ private:
     // Hair over `light`, its depth into the scene's: the light to draw over next.
     rhi::TextureHandle draw_hair(rhi::CommandList& cmd, const FrameData& data, const FrameInput& frame,
                                  rhi::TextureHandle light);
+    void step_water_sim(rhi::CommandList& cmd, const FrameInput& frame);
     rhi::TextureHandle draw_water(rhi::CommandList& cmd, const FrameData& data, const FrameInput& frame,
                                   rhi::TextureHandle light);
     // Glass over `light` (resolve.slang's ps_glass, from the glass's own visibility buffer): the light to draw over next.
@@ -1971,6 +2007,17 @@ private:
     std::unique_ptr<InstanceStore> m_store; // the instances, on the GPU by cell
     std::unique_ptr<TerrainPaintStore> m_paint; // painted terrain tiles
     std::unique_ptr<ParticleRing> m_particles;  // the particles alive (their births and spans)
+    std::unique_ptr<WaterSim> m_water_sim;      // water that moves (made at init, one window)
+    u64 m_water_sim_start = 0;
+    u64 m_water_sim_lift = 0;
+    u64 m_water_sim_bed = 0;
+    u64 m_water_sim_sources = 0;
+    double m_water_sim_owed = 0.0; // seconds not stepped yet (less than a step)
+    struct {
+        u32 steps = 0;
+        u32 cells = 0;
+        bool behind = false;
+    } m_water_sim_stats; // this frame's (RenderStats::water_sim_*)
     rhi::BufferHandle m_particle_ring;          // their records (k_max_particles, made at init)
     u64 m_meshes_version = 0; // changes on every add_mesh and remove_mesh
     std::vector<CellRange> m_seen_cells; // last frame's FrameInput::cells
