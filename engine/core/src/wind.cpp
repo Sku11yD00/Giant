@@ -40,8 +40,11 @@ float shake_of(float flutter, float speed) {
 // How fast it rocks, against the sway clock: slower when taller, in
 // sixteenths (a whole number of turns in the clock's period).
 float rock_rate(float height) {
-    const float m = std::round(16.0f * 1.25f / std::sqrt(std::max(height, 0.25f))) / 16.0f;
-    return std::clamp(m, 0.25f, 4.0f);
+    // (Grass and things up to a metre as quick as ever; trees, from 4 m, slower for their
+    // height: a 16 m one rocks once in some 7 s in a breeze, and the tallest still slower.)
+    const float quick = 2.0f - 0.75f * std::clamp((height - 1.0f) / 3.0f, 0.0f, 1.0f);
+    const float m = std::round(16.0f * quick / std::sqrt(std::max(height, 0.25f))) / 16.0f;
+    return std::clamp(m, 0.125f, 4.0f);
 }
 
 } // namespace

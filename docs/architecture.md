@@ -4263,7 +4263,9 @@ that falls with height, and is held to 0.3), a little across it, and drops
 so it bends rather than stretches; `flutter` adds a small fast shake that
 grows from the trunk outwards (leaves at the tips). The rates are on the
 wind's own clocks, in real game seconds, whatever the day's clock speed: a
-16 m tree rocks once in some 8 s in a breeze, and leaves shake two or
+16 m tree rocks once in some 7 s in a breeze (grass and things under a
+metre keep the quicker rate, 2 / sqrt(height) turns of the sway clock;
+from 4 m it is 1.25 / sqrt(height), never under an eighth), and leaves shake two or
 three times a second (1.25, 1.5 and 2 turns of the flutter clock; at 3
 to 5 they buzzed on the made trees). `sway_offset` (C++) and
 `wind_offset` (common.slang) are the same function, line for line;

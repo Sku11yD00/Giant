@@ -622,7 +622,8 @@ float wind_shake(float flutter, float speed) {
 }
 
 float wind_rock_rate(float height) {
-    return clamp(round(16.0 * 1.25 / sqrt(max(height, 0.25))) / 16.0, 0.25, 4.0);
+    const float quick = 2.0 - 0.75 * saturate((height - 1.0) / 3.0);
+    return clamp(round(16.0 * quick / sqrt(max(height, 0.25))) / 16.0, 0.125, 4.0);
 }
 
 Swayer swayer_of(Frame f, Instance i, MeshEntry m) {
