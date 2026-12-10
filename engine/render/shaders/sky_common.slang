@@ -44,6 +44,10 @@ static const float k_stir_step = 20.0;      // metres: the march's shortest step
 static const uint k_stir_fine_steps = 192u;  // and how many such steps a ray may take beyond cloud_steps
 // Where a pixel has no cloud in front of it (km, as the cloud target stores it).
 static const float k_no_cloud_km = 60000.0;
+// Thunderstorms (gpu: renderer.h k_max_storms, gpu_layout.h GpuStormCell):
+// at most this many, their cells this many bytes after the SkyParams.
+static const uint k_max_storms = 8u;
+static const uint k_storms_at = 400u;
 // The physical sky's tables (sizes the CPU makes them): light scattered
 // many times by height and the sun's height; the air over the view
 // (k_aerial_size froxels across, up and deep, the slices side by side).
@@ -128,6 +132,7 @@ struct Sky {
     uint stir_shift;      // texels it moved, x and z (16 bits each, signed)
     uint cloud_stir_last; // last frame's map
     uint cloud_bodies;    // bodies at the push's list
+    uint storm_count;     // thunderstorms after the params (load_storm)
 };
 static const uint k_sky_params_bytes = 400;
 // Light in the air (fog_light.slang): froxels across, up and deep, the
@@ -242,6 +247,7 @@ Sky load_sky(uint descriptor, uint offset) {
     const uint4 r24 = b.Load4(offset + 384);
     s.cloud_stir_last = r24.x;
     s.cloud_bodies = r24.y;
+    s.storm_count = min(r24.z, k_max_storms);
     return s;
 }
 

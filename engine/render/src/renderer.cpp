@@ -7204,8 +7204,25 @@ bool Renderer::draw_sky(rhi::CommandList& cmd, const FrameData& data, const Fram
     p.fog_falloff = std::clamp(finite(sky.fog_falloff, 0.005f), 1e-5f, 10.0f);
     p.haze = std::clamp(finite(sky.haze, 1.0f), 0.0f, 10.0f);
     p.cloud_steps = static_cast<float>(std::clamp<u32>(settings.cloud_steps, 8u, 256u));
-    const bool clouds = settings.clouds && p.cloud_cover > 0.0f && p.cloud_density > 0.0f;
-    const bool shadows = clouds && settings.cloud_shadows && sun.y > 0.0f;
+    // Thunderstorms (laid over the layer's clouds in the same pass).
+    for (u32 i = 0; i < std::min(sky.storm_count, k_max_storms) && settings.clouds; ++i) {
+        const StormCloud& c = sky.storms[i];
+        const double x = c.center.x - frame.view.position.x;
+        const double z = c.center.z - frame.view.position.z;
+        if (!std::isfinite(x) || !std::isfinite(z) || std::abs(x) > 1e6 || std::abs(z) > 1e6) continue;
+        gpu::GpuStormCell& g = p.storms[p.storm_count++];
+        g.x = static_cast<float>(x);
+        g.z = static_cast<float>(z);
+        g.base = std::clamp(finite(c.base, 1200.0f), 0.0f, 20000.0f);
+        g.top = std::clamp(finite(c.top, 11000.0f), g.base + 100.0f, 25000.0f);
+        g.radius = std::clamp(finite(c.radius, 3000.0f), 100.0f, 50000.0f);
+        g.anvil = std::clamp(finite(c.anvil, g.radius), g.radius, 100000.0f);
+        g.strength = std::clamp(finite(c.strength, 1.0f), 0.0f, 1.0f);
+        g.flash = std::clamp(finite(c.flash, 0.0f), 0.0f, 1.0f);
+    }
+    const bool layer = p.cloud_cover > 0.0f && p.cloud_density > 0.0f;
+    const bool clouds = settings.clouds && (layer || p.storm_count > 0u);
+    const bool shadows = clouds && layer && settings.cloud_shadows && sun.y > 0.0f;
     // The shadow map: a square on the camera, its corner snapped to the
     // map's texels in the world (so it does not crawl as the camera moves).
     const double size = k_cloud_shadow_metres;

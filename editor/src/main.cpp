@@ -935,6 +935,8 @@ int run(const Options& options) {
         input.lighting = editor::weather_lighting(lit.lighting, weather.shown(), lit.daylight);
         input.sky = editor::weather_sky(lit.lighting, weather.shown(), weather.cloud_offset(), weather.ground(),
                                         weather.time());
+        editor::weather_storms(input.sky, weather.shown(), weather.cloud_offset(), input.view.position,
+                               weather.time());
         editor::clock_sky(input.sky, time_of_day.shown());
         if (!state.scene.terrain.empty()) {
             // (Past the ground's edge, from high up: land of the ground's own colour, not a step to grey.)

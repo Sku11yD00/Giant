@@ -8,6 +8,7 @@
 #include "giant/core/math.h"
 #include "giant/world/scene.h"
 
+#include <cstddef>
 #include <optional>
 #include <span>
 #include <string>
@@ -78,5 +79,32 @@ Ground weather_ground(Ground ground, const Weather& w, double seconds);
 // The fraction of sunlight that crosses the clear air at this elevation
 // (degrees), per colour (red passes most), with `haze` 0 to 10.
 Vec3 air_transmittance(float sun_elevation_degrees, float haze);
+
+// A thunderstorm (Weather::storms): a tower of cloud from `base` to `top`
+// with an anvil spread out at its top, rain falling under it, and
+// lightning in it. They stand on a grid of k_storm_square squares in the
+// clouds' frame (so the wind carries them as it does the clouds), at most
+// one to a square, each living about k_storm_life seconds: building up,
+// raining out, gone; another may build where it was.
+struct StormCell {
+    double x = 0.0; // world metres: the middle of its foot
+    double z = 0.0;
+    float radius = 3000.0f; // metres: the tower's core
+    float base = 1200.0f;   // metres above 0
+    float top = 11000.0f;   // metres above 0: the anvil's top
+    float anvil = 9000.0f;  // metres: the anvil's reach from the middle
+    float strength = 1.0f;  // 0 to 1 over its life: how dense it is, how hard it rains and flashes
+    float flash = 0.0f;     // 0 to 1: lightning in it at this moment
+};
+inline constexpr double k_storm_square = 24000.0; // metres
+inline constexpr double k_storm_reach = 120000.0; // metres: none farther than this is listed
+inline constexpr double k_storm_life = 5400.0;    // seconds
+inline constexpr std::size_t k_storm_cells = 8;   // the renderer draws this many at most
+// The storms under `w` (none at storms 0) nearest the point (x, z), nearest
+// first, at most out.size() of them: their number. `cloud_offset`: metres
+// the wind has carried the clouds (the editor's WeatherState); `seconds`:
+// the weather's clock (their lives and their lightning).
+std::size_t storm_cells(const Weather& w, double x, double z, const DVec3& cloud_offset, double seconds,
+                        std::span<StormCell> out);
 
 } // namespace giant::world

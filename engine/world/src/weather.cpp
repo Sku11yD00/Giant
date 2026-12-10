@@ -8,8 +8,8 @@ namespace giant::world {
 
 namespace {
 
-constexpr std::array<std::string_view, 9> k_presets = {"clear", "fair",  "cloudy",   "overcast", "rain",
-                                                        "storm", "snow", "blizzard", "fog"};
+constexpr std::array<std::string_view, 10> k_presets = {"clear", "fair",     "cloudy", "overcast", "rain",
+                                                         "storm", "thunderheads", "snow", "blizzard", "fog"};
 
 bool in(float v, float lo, float hi) { return std::isfinite(v) && v >= lo && v <= hi; }
 
@@ -58,6 +58,7 @@ std::optional<Weather> weather_preset(std::string_view name) {
         w.precipitation = 1.0f;
         w.temperature = 14.0f;
         w.wetness = 1.0f;
+        w.storms = 0.8f;
     } else if (name == "rain") {
         w.cloud_cover = 0.9f;
         w.cloud_density = 0.65f;
@@ -71,6 +72,16 @@ std::optional<Weather> weather_preset(std::string_view name) {
         w.precipitation = 0.45f;
         w.temperature = 11.0f;
         w.wetness = 1.0f;
+        w.storms = 0.3f;
+    } else if (name == "thunderheads") {
+        // A fair day with thunderstorms on the horizon.
+        w.cloud_cover = 0.25f;
+        w.cloud_density = 0.45f;
+        w.cloud_thickness = 1200.0f;
+        w.wind_speed = 8.0f;
+        w.haze = 1.5f;
+        w.temperature = 26.0f;
+        w.storms = 0.9f;
     } else if (name == "snow") {
         w.cloud_cover = 0.9f;
         w.cloud_density = 0.55f;
@@ -131,6 +142,7 @@ Weather blend(const Weather& a, const Weather& b, float t) {
     w.haze = lerp(a.haze, b.haze, t);
     w.precipitation = lerp(a.precipitation, b.precipitation, t);
     w.temperature = lerp(a.temperature, b.temperature, t);
+    w.storms = lerp(a.storms, b.storms, t);
     // The ground's starting state is the target's: the editor carries the
     // ground on from what it is, not from a blend of starts.
     w.wetness = b.wetness;
@@ -153,6 +165,7 @@ std::optional<std::string> check_weather(const Weather& w) {
     if (!in(w.precipitation, 0, 1)) return "precipitation is 0 to 1";
     if (!in(w.temperature, -50, 50)) return "temperature is -50 to 50 degrees";
     if (!in(w.wetness, 0, 1) || !in(w.snow_cover, 0, 1)) return "wetness and snow_cover are 0 to 1";
+    if (!in(w.storms, 0, 1)) return "storms is 0 to 1";
     return std::nullopt;
 }
 
@@ -259,6 +272,122 @@ WeatherLight weather_light(const Lighting& l, const Weather& w, std::optional<fl
     out.sky_light = out.sky_light * (1.0f - hazed) + Vec3{sky_grey, sky_grey, sky_grey} * hazed;
     out.ground_light = l.ground_color * (l.ambient_intensity * day) * (1.0f - 0.5f * covered);
     return out;
+}
+
+namespace {
+
+u64 storm_hash(i64 i, i64 j, i64 k, u64 salt) {
+    u64 h = static_cast<u64>(i) * 0x9e3779b97f4a7c15ull ^ static_cast<u64>(j) * 0xc2b2ae3d27d4eb4full ^
+            static_cast<u64>(k) * 0x165667b19e3779f9ull ^ salt * 0x27d4eb2f165667c5ull;
+    h ^= h >> 33;
+    h *= 0xff51afd7ed558ccdull;
+    h ^= h >> 33;
+    h *= 0xc4ceb9fe1a85ec53ull;
+    h ^= h >> 33;
+    return h;
+}
+
+// 0 to 1 (below 1).
+double storm_unit(i64 i, i64 j, i64 k, u64 salt) {
+    return static_cast<double>(storm_hash(i, j, k, salt) >> 11) / 9007199254740992.0;
+}
+
+float smooth01(float a, float b, float v) {
+    const float t = std::clamp((v - a) / (b - a), 0.0f, 1.0f);
+    return t * t * (3.0f - 2.0f * t);
+}
+
+// A strike's brightness `since` seconds after it began (a few flickers
+// over about a quarter of a second), its pulses from the hash.
+float strike(double since, u64 h) {
+    if (since < 0.0 || since > 0.4) return 0.0f;
+    const int pulses = 1 + static_cast<int>(h % 3u);
+    float most = 0.0f;
+    for (int p = 0; p < pulses; ++p) {
+        const double at = p * (0.06 + 0.03 * static_cast<double>((h >> (8 + 4 * p)) & 15u) / 15.0);
+        const double d = since - at;
+        if (d >= 0.0) most = std::max(most, static_cast<float>(std::exp(-d * 30.0)) * (p == 0 ? 1.0f : 0.7f));
+    }
+    return most;
+}
+
+constexpr double k_strike_slot = 0.25; // seconds: at most one strike begins in each
+
+} // namespace
+
+std::size_t storm_cells(const Weather& w, double x, double z, const DVec3& cloud_offset, double seconds,
+                        std::span<StormCell> out) {
+    const float storms = std::isfinite(w.storms) ? std::clamp(w.storms, 0.0f, 1.0f) : 0.0f;
+    if (storms <= 0.0f || out.empty() || !std::isfinite(x) || !std::isfinite(z) || !std::isfinite(seconds)) return 0;
+    const double ox = std::isfinite(cloud_offset.x) ? cloud_offset.x : 0.0;
+    const double oz = std::isfinite(cloud_offset.z) ? cloud_offset.z : 0.0;
+    // In the clouds' frame.
+    const double cx = x - ox;
+    const double cz = z - oz;
+    const i64 reach = static_cast<i64>(std::ceil(k_storm_reach / k_storm_square)) + 1;
+    const i64 ci = static_cast<i64>(std::floor(cx / k_storm_square));
+    const i64 cj = static_cast<i64>(std::floor(cz / k_storm_square));
+    const float base = std::clamp(std::isfinite(w.cloud_base) ? w.cloud_base : 1200.0f, 600.0f, 2000.0f);
+    struct Found {
+        double d2;
+        StormCell cell;
+    };
+    std::array<Found, k_storm_cells * 4> found{};
+    std::size_t count = 0;
+    for (i64 j = cj - reach; j <= cj + reach; ++j) {
+        for (i64 i = ci - reach; i <= ci + reach; ++i) {
+            // Its own clock: lives start at a phase of their own.
+            const double phase = storm_unit(i, j, 0, 1) * k_storm_life;
+            const double age = (seconds + phase) / k_storm_life;
+            const i64 life = static_cast<i64>(std::floor(age));
+            const float u = static_cast<float>(age - static_cast<double>(life));
+            if (storm_unit(i, j, life, 2) >= storms * 0.35) continue;
+            StormCell c;
+            const double margin = 0.2;
+            const double fx = margin + (1.0 - 2.0 * margin) * storm_unit(i, j, life, 3);
+            const double fz = margin + (1.0 - 2.0 * margin) * storm_unit(i, j, life, 4);
+            const double lx = (static_cast<double>(i) + fx) * k_storm_square;
+            const double lz = (static_cast<double>(j) + fz) * k_storm_square;
+            const double d2 = (lx - cx) * (lx - cx) + (lz - cz) * (lz - cz);
+            if (d2 > k_storm_reach * k_storm_reach) continue;
+            // Builds over the first third, stands, rains itself out over the last quarter.
+            c.strength = smooth01(0.0f, 0.3f, u) * (1.0f - smooth01(0.75f, 1.0f, u));
+            if (c.strength <= 0.01f) continue;
+            const float size = static_cast<float>(storm_unit(i, j, life, 5));
+            c.x = lx + ox;
+            c.z = lz + oz;
+            c.radius = 2500.0f + 2500.0f * size;
+            c.base = base;
+            const float tallest = 9000.0f + 4000.0f * static_cast<float>(storm_unit(i, j, life, 6));
+            c.top = base + (tallest - base) * (0.35f + 0.65f * smooth01(0.0f, 0.35f, u));
+            c.anvil = c.radius * (1.0f + (1.5f + 1.5f * size) * smooth01(0.2f, 0.55f, u));
+            // Lightning: strikes begin in some quarter seconds, more often the stronger it is.
+            const double rate = 0.25 * static_cast<double>(c.strength * c.strength); // a second
+            const i64 slot = static_cast<i64>(std::floor(seconds / k_strike_slot));
+            const u64 cell = storm_hash(i, j, life, 7);
+            for (i64 s = slot - 1; s <= slot; ++s) {
+                const u64 h = storm_hash(static_cast<i64>(cell), s, 0, 8);
+                if (static_cast<double>(h >> 11) / 9007199254740992.0 >= rate * k_strike_slot) continue;
+                const double begun = (static_cast<double>(s) + 0.6 * static_cast<double>((h >> 40) & 1023u) / 1023.0) *
+                                     k_strike_slot;
+                c.flash = std::max(c.flash, strike(seconds - begun, h));
+            }
+            // Keep the nearest (a full list drops its farthest).
+            Found f{d2, c};
+            if (count < found.size()) {
+                found[count++] = f;
+            } else {
+                auto far = std::max_element(found.begin(), found.end(),
+                                            [](const Found& a, const Found& b) { return a.d2 < b.d2; });
+                if (f.d2 < far->d2) *far = f;
+            }
+        }
+    }
+    std::sort(found.begin(), found.begin() + static_cast<std::ptrdiff_t>(count),
+              [](const Found& a, const Found& b) { return a.d2 < b.d2; });
+    const std::size_t n = std::min(count, out.size());
+    for (std::size_t k = 0; k < n; ++k) out[k] = found[k].cell;
+    return n;
 }
 
 } // namespace giant::world

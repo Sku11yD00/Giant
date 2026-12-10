@@ -4,6 +4,8 @@
 
 #include "giant/core/types.h"
 
+#include <cstddef>
+
 namespace giant::render::gpu {
 
 // Frame constants: Frame in common.slang.
@@ -683,6 +685,20 @@ struct GpuDustPuff {
 static_assert(sizeof(GpuDustPuff) == 32);
 
 // sky_common.slang's Sky: what the sky's passes and shading read.
+// A thunderstorm (render::StormCloud; sky.slang Storm): its foot's middle
+// camera-relative, heights above 0 and sizes in metres.
+struct GpuStormCell {
+    float x;
+    float z;
+    float base;
+    float top;
+    float radius;
+    float anvil;
+    float strength;
+    float flash;
+};
+static_assert(sizeof(GpuStormCell) == 32);
+
 struct SkyParams {
     float sun_direction[3];
     float cloud_cover;
@@ -767,9 +783,12 @@ struct SkyParams {
     u32 stir_shift;
     u32 cloud_stir_last;
     u32 cloud_bodies;
-    u32 pad_sky[2];
+    u32 storm_count; // of `storms` (sky.slang load_storm)
+    u32 pad_sky;
+    GpuStormCell storms[8]; // render::k_max_storms
 };
-static_assert(sizeof(SkyParams) == 400);
+static_assert(sizeof(SkyParams) == 400 + 8 * sizeof(GpuStormCell));
+static_assert(offsetof(SkyParams, storms) == 400); // sky_common.slang k_storms_at
 
 // A big body's capsule over the cover map (sky.slang's cover pass): camera-relative.
 struct GpuCoverBody {

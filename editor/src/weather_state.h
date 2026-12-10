@@ -79,5 +79,9 @@ render::Lighting weather_lighting(const world::Lighting& lighting, const std::op
 // and the ground (`ground`, `time`: WeatherState's).
 render::Sky weather_sky(const world::Lighting& lighting, const std::optional<world::Weather>& weather,
                         const DVec3& cloud_offset, const world::Ground& ground = {}, double time = 0.0);
+// The thunderstorms nearest `camera` under the weather (world::storm_cells,
+// at the weather's clock `time`) into the sky's list.
+void weather_storms(render::Sky& sky, const std::optional<world::Weather>& weather, const DVec3& cloud_offset,
+                    const DVec3& camera, double time);
 
 } // namespace giant::editor

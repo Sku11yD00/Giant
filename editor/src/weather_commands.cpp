@@ -42,6 +42,7 @@ Json weather_json(const Weather& w) {
             {"haze", w.haze},
             {"precipitation", w.precipitation},
             {"temperature", w.temperature},
+            {"storms", w.storms},
             {"wetness", w.wetness},
             {"snow_cover", w.snow_cover}};
 }
@@ -84,6 +85,8 @@ void register_weather_commands(ai::CommandRegistry& registry, EditorState& state
                 {"precipitation", number(0, 1, "How hard it rains or snows.")},
                 {"temperature", number(-50, 50, "Degrees Celsius: snow at -1 and below, rain at 2 and above, "
                                                 "sleet between; warm melts lying snow. Default 10.")},
+                {"storms", number(0, 1, "Thunderstorms standing round the horizon (towers, anvils, rain "
+                                        "shafts, lightning), out to about 120 km: 0 none, 1 many. Default 0.")},
                 {"wetness", number(0, 1, "How wet the ground is, now and as the scene starts (then it wets and dries "
                                          "with the weather).")},
                 {"snow_cover", number(0, 1, "How much snow lies, now and as the scene starts (then it falls and "
@@ -110,6 +113,7 @@ void register_weather_commands(ai::CommandRegistry& registry, EditorState& state
              field("haze", w.haze);
              field("precipitation", w.precipitation);
              field("temperature", w.temperature);
+             field("storms", w.storms);
              field("wetness", w.wetness);
              field("snow_cover", w.snow_cover);
              if (const auto bad = world::check_weather(w)) return CommandResult::failure(*bad);

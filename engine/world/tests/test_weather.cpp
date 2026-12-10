@@ -4,6 +4,7 @@
 
 #include "giant_test.h"
 
+#include <array>
 #include <cmath>
 #include <string>
 
@@ -182,4 +183,43 @@ GIANT_TEST("weather: the wind near the ground it blows half the clouds' wind, gu
     Weather broken;
     broken.wind_speed = NAN;
     GIANT_CHECK(ground_wind(broken).velocity == Vec3{});
+}
+
+GIANT_TEST("weather: thunderstorms stand round the horizon, carried by the wind, nearest first") {
+    std::array<StormCell, 8> cells{};
+    Weather w = *weather_preset("thunderheads");
+    GIANT_CHECK(storm_cells(*weather_preset("fair"), 0.0, 0.0, {}, 100.0, cells) == 0); // storms 0: none
+    const std::size_t n = storm_cells(w, 0.0, 0.0, {}, 1000.0, cells);
+    GIANT_CHECK(n > 0 && n <= cells.size());
+    double last = 0.0;
+    for (std::size_t i = 0; i < n; ++i) {
+        const StormCell& c = cells[i];
+        const double d = std::hypot(c.x, c.z);
+        GIANT_CHECK(d >= last && d <= k_storm_reach);
+        last = d;
+        GIANT_CHECK(c.strength > 0.0f && c.strength <= 1.0f);
+        GIANT_CHECK(c.top > c.base && c.anvil >= c.radius && c.radius >= 2500.0f);
+        GIANT_CHECK(c.flash >= 0.0f && c.flash <= 1.0f);
+    }
+    // The same again (no state); the wind carries them all alike.
+    std::array<StormCell, 8> again{};
+    GIANT_CHECK(storm_cells(w, 0.0, 0.0, {}, 1000.0, again) == n && again[0].x == cells[0].x);
+    std::array<StormCell, 8> carried{};
+    const DVec3 offset{5000.0, 0.0, -3000.0};
+    GIANT_CHECK(storm_cells(w, 5000.0, -3000.0, offset, 1000.0, carried) == n);
+    GIANT_CHECK(std::abs(carried[0].x - (cells[0].x + 5000.0)) < 1e-6 && std::abs(carried[0].z - (cells[0].z - 3000.0)) < 1e-6);
+    // More storms with a higher setting; lightning flashes now and then.
+    w.storms = 0.2f;
+    std::array<StormCell, 32> few{};
+    Weather many_w = w;
+    many_w.storms = 1.0f;
+    std::array<StormCell, 32> many{};
+    GIANT_CHECK(storm_cells(w, 0.0, 0.0, {}, 1000.0, few) < storm_cells(many_w, 0.0, 0.0, {}, 1000.0, many));
+    int flashes = 0;
+    for (int k = 0; k < 2000; ++k) {
+        std::array<StormCell, 8> now{};
+        const std::size_t m = storm_cells(many_w, 0.0, 0.0, {}, 2000.0 + k * 0.05, now);
+        for (std::size_t i = 0; i < m; ++i) flashes += now[i].flash > 0.3f ? 1 : 0;
+    }
+    GIANT_CHECK(flashes > 0);
 }

@@ -8094,3 +8094,100 @@ GIANT_TEST("render: the sun's cover pages are there and drawn from the first fra
     st = bare.draw(frame);
     GIANT_CHECK(st.shadow_pages == 0 && st.shadow_drawn == 0);
 }
+
+GIANT_TEST("render: d3d12 a thunderstorm far off stands grey against a clear sky, and its lightning lights it at night") {
+    rhi::DeviceDesc desc;
+    desc.backend = rhi::Backend::d3d12;
+    desc.software_adapter = true;
+    desc.debug_layer = true;
+    auto device = rhi::create_device(desc);
+    if (device == nullptr) {
+        return; // not on Windows
+    }
+    auto renderer = Renderer::create(*device);
+    GIANT_CHECK(renderer != nullptr);
+    if (renderer == nullptr) {
+        return;
+    }
+    constexpr u32 k_w = 128, k_h = 96;
+    rhi::TextureDesc target_desc;
+    target_desc.width = k_w;
+    target_desc.height = k_h;
+    target_desc.format = rhi::Format::rgba8_srgb;
+    target_desc.usage = rhi::TextureUsage::render_target;
+    const rhi::TextureHandle target = device->create_texture(target_desc);
+    FrameInput frame;
+    frame.settings.auto_exposure = false;
+    frame.settings.bloom = false;
+    frame.settings.physical_sky = false;
+    frame.settings.gi = false;
+    frame.settings.voxel_world = false;
+    frame.settings.shadows = false;
+    frame.settings.antialiasing = false;
+    // Looking north (-z), a little up: the storm 40 km off fills the middle.
+    frame.view.position = {0.0, 2.0, 0.0};
+    frame.view.orientation = quat_from_axis_angle({1.0f, 0.0f, 0.0f}, degrees_to_radians(10.0f));
+    frame.view.vertical_fov_degrees = 40.0f;
+    frame.lighting.sun_direction = normalize_or_zero(Vec3{0.3f, 0.6f, 0.5f});
+    frame.lighting.sun_light = {2.6f, 2.5f, 2.3f};
+    frame.lighting.sky_light = {0.15f, 0.25f, 0.45f};
+    frame.lighting.ground_light = {0.08f, 0.07f, 0.06f};
+    frame.sky.on = true;
+    frame.sky.sun_top = {3.0f, 3.0f, 3.0f};
+    frame.sky.cloud_cover = 0.0f; // no layer: the storm alone
+    frame.sky.storm_count = 1;
+    StormCloud& storm = frame.sky.storms[0];
+    storm.center = {0.0, 0.0, -40000.0};
+    storm.radius = 5000.0f;
+    storm.base = 1200.0f;
+    storm.top = 12000.0f;
+    storm.anvil = 12000.0f;
+    storm.strength = 1.0f;
+    const auto draw = [&] {
+        for (int i = 0; i < 6; ++i) {
+            rhi::CommandList* cmd = device->begin_frame(nullptr);
+            GIANT_CHECK(cmd != nullptr);
+            if (cmd != nullptr) {
+                renderer->render(*cmd, target, frame);
+                device->end_frame();
+            }
+        }
+        device->wait_idle();
+        return device->read_texture(target);
+    };
+    const auto at = [&](const std::vector<u8>& image, u32 x, u32 y, int c) {
+        return static_cast<int>(image[(usize{y} * k_w + x) * 4 + static_cast<usize>(c)]);
+    };
+    const std::vector<u8> day = draw();
+    GIANT_CHECK(renderer->last_stats().clouds);
+    frame.sky.storm_count = 0;
+    const std::vector<u8> clear = draw();
+    GIANT_CHECK(day.size() == usize{k_w} * k_h * 4 && clear.size() == day.size());
+    if (day.size() == usize{k_w} * k_h * 4 && clear.size() == day.size()) {
+        // The middle of the view (the tower): grey where the clear sky is blue.
+        const u32 mx = k_w / 2, my = k_h / 2;
+        std::printf("storm: middle %d/%d/%d against clear %d/%d/%d; edge %d/%d/%d against %d/%d/%d\n", at(day, mx, my, 0),
+                    at(day, mx, my, 1), at(day, mx, my, 2), at(clear, mx, my, 0), at(clear, mx, my, 1),
+                    at(clear, mx, my, 2), at(day, 2, 2, 0), at(day, 2, 2, 1), at(day, 2, 2, 2), at(clear, 2, 2, 0),
+                    at(clear, 2, 2, 1), at(clear, 2, 2, 2));
+        GIANT_CHECK(at(clear, mx, my, 2) - at(clear, mx, my, 0) > 25);       // clear: blue
+        GIANT_CHECK(at(day, mx, my, 2) - at(day, mx, my, 0) < 25);           // the storm: grey
+        GIANT_CHECK(std::abs(at(day, 2, 2, 2) - at(clear, 2, 2, 2)) <= 3);   // the sky beside it untouched
+    }
+    // Night: the moon low, the sky dark; a flash lights the storm from inside.
+    frame.sky.storm_count = 1;
+    frame.lighting.sun_light = {0.05f, 0.055f, 0.065f};
+    frame.lighting.sky_light = {0.003f, 0.006f, 0.012f};
+    frame.lighting.ground_light = {0.002f, 0.002f, 0.002f};
+    frame.sky.sun_top = {0.0f, 0.0f, 0.0f};
+    frame.lighting.exposure = 12.0f;
+    storm.flash = 0.0f;
+    const std::vector<u8> dark = draw();
+    storm.flash = 1.0f;
+    const std::vector<u8> lit = draw();
+    if (dark.size() == usize{k_w} * k_h * 4 && lit.size() == dark.size()) {
+        const u32 mx = k_w / 2, my = k_h / 2;
+        std::printf("storm at night: middle %d without lightning, %d with\n", at(dark, mx, my, 1), at(lit, mx, my, 1));
+        GIANT_CHECK(at(lit, mx, my, 1) > at(dark, mx, my, 1) + 20);
+    }
+}

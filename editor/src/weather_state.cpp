@@ -5,6 +5,7 @@
 #include "giant/world/weather.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 
 namespace giant::editor {
@@ -139,6 +140,26 @@ render::Sky weather_sky(const world::Lighting& lighting, const std::optional<wor
     sky.snow_cover = ground.snow_cover;
     sky.time = time;
     return sky;
+}
+
+void weather_storms(render::Sky& sky, const std::optional<world::Weather>& weather, const DVec3& cloud_offset,
+                    const DVec3& camera, double time) {
+    sky.storm_count = 0;
+    if (!weather || !sky.on) return;
+    std::array<world::StormCell, render::k_max_storms> cells{};
+    const std::size_t n = world::storm_cells(*weather, camera.x, camera.z, cloud_offset, time, cells);
+    for (std::size_t i = 0; i < n; ++i) {
+        const world::StormCell& c = cells[i];
+        render::StormCloud& o = sky.storms[i];
+        o.center = {c.x, 0.0, c.z};
+        o.radius = c.radius;
+        o.base = c.base;
+        o.top = c.top;
+        o.anvil = c.anvil;
+        o.strength = c.strength;
+        o.flash = c.flash;
+    }
+    sky.storm_count = static_cast<u32>(n);
 }
 
 } // namespace giant::editor

@@ -597,6 +597,10 @@ struct Weather {
     float haze = 1.0f;              // 0 to 10: dust and moisture in the air (paler sky, redder sun)
     float precipitation = 0.0f;     // 0 to 1: how hard it rains or snows
     float temperature = 10.0f;      // degrees Celsius, -50 to 50: snow below about 0, rain above 2
+    // 0 to 1: thunderstorms standing round the horizon (towers with anvils,
+    // rain under them, lightning), out to about 120 km; 0 none, 1 one in
+    // about every third 24 km square (weather.h storm_cells).
+    float storms = 0.0f;
     // The ground as the scene starts (what has fallen before): 0 to 1. The
     // editor then wets, dries, covers and melts it as the weather goes on.
     float wetness = 0.0f;
