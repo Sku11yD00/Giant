@@ -41,7 +41,7 @@ static const float k_billow_detail_metres = 420.0;
 // The cloud stir map: texels a side (gpu: renderer.cpp's of the same name).
 static const uint k_stir_size = 512;
 static const float k_stir_step = 20.0;      // metres: the march's shortest step through stirred cloud (cs_clouds)
-static const uint k_stir_fine_steps = 64u;  // and how many such steps a ray may take beyond cloud_steps
+static const uint k_stir_fine_steps = 96u;  // and how many such steps a ray may take beyond cloud_steps
 // Where a pixel has no cloud in front of it (km, as the cloud target stores it).
 static const float k_no_cloud_km = 60000.0;
 // The physical sky's tables (sizes the CPU makes them): light scattered

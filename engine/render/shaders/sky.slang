@@ -539,8 +539,13 @@ void cs_clouds(uint3 id : SV_DispatchThreadID) {
         // pixel, they showed as stripes. So through stirred cloud (the map,
         // read only while a stir is on) the steps shorten to the pixel's
         // size or k_stir_step, whichever is longer, on a budget of their own.
+        // Where the fine steps begin, their offset is the pixel's own
+        // (hashed: white, not the coarse steps' interleaved gradient, whose
+        // diagonals showed through as stripes), and only a hole's walls take
+        // them (cleared partly: the pile round it changes slowly).
         const bool stirring = (s.flags & 4u) != 0u;
         uint fine_left = k_stir_fine_steps;
+        bool fine_begun = false;
         for (uint i = 0; i < steps + k_stir_fine_steps && t < leave && transmittance > 0.01; ++i) {
             const float3 p = dir * t;
             float h;
@@ -549,9 +554,18 @@ void cs_clouds(uint3 id : SV_DispatchThreadID) {
             float step = ds;
             if (stirring && fine_left > 0u && h > 0.0 && h < 1.0) {
                 const float2 stir = cloud_stir(s, p.xz, h);
-                if (stir.x + stir.y > 0.01) {
+                if (stir.x > 0.01 && stir.x < 0.99) {
                     step = min(ds, max(k_stir_step, t * pixel * 2.0));
                     --fine_left;
+                    if (!fine_begun) {
+                        fine_begun = true;
+                        uint k = id.x * 1973u + id.y * 9277u + 26699u;
+                        k = (k ^ (k >> 16)) * 0x7feb352du;
+                        k = (k ^ (k >> 15)) * 0x846ca68bu;
+                        k ^= k >> 16;
+                        t += step * (float(k & 0xffffu) / 65536.0);
+                        continue; // (the point moved: looked at again from there)
+                    }
                 }
             }
             if (outline <= 0.0) {
