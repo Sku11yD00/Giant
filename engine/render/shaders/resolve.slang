@@ -1377,7 +1377,9 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
     // (Hair cards are lit from either side: shadowed on the sun's.)
     const float3 sun_side = lobes.hair ? hair_shadow_side(surface_n, f.sun_direction.xyz)
                                        : leaf_away ? -surface_n : surface_n;
-    float sun = sun_visibility(extras.shadows, world, sun_side, f.sun_direction.xyz, pixel_size * shown_pixels(f), !leaf);
+    // (Nor the soft edge for an edge pixel's other surfaces, a share of a pixel each: in a wood,
+    // where most pixels are edges and most shadows are edge, they cost as much again.)
+    float sun = sun_visibility(extras.shadows, world, sun_side, f.sun_direction.xyz, pixel_size * shown_pixels(f), !leaf && own);
     if (sun > 0.0) {
         sun *= hair_shade(extras, f.sun_direction.xyz, world); // a head's own hair on its face, on the ground
     }
