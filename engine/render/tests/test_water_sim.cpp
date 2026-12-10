@@ -27,7 +27,8 @@ std::unique_ptr<rhi::Device> null_device() {
 // 70 x 41 cells (not a whole number of the shader's 8 x 8 groups): a bumpy
 // bed falling to the east, a heap of water let go at the west, a foot
 // standing in it, water poured in and drained, the east edge open, the
-// north-west edge held at the lake's level.
+// north-west edge held at the lake's level with water running in through
+// it, and held cells on the west and south walls letting it in and out.
 ShallowWater busy_grid() {
     ShallowWater sw(70, 41, 0.75f);
     sw.set_edge(GridSide::east, WaterEdge::open);
@@ -49,6 +50,25 @@ ShallowWater busy_grid() {
         sw.hold_rate()[sw.cell(i, sw.height() - 1)] = 10.0f;
         sw.hold()[sw.cell(i, sw.height() - 2)] = 2.5f;
         sw.hold_rate()[sw.cell(i, sw.height() - 2)] = 2.5f;
+        // (And runs in from there, half a metre a second, through the wall's held cells; a
+        // little along it too.)
+        sw.hold_speed_z()[static_cast<usize>(sw.height()) * sw.width() + i] = -0.5f;
+        sw.hold_speed_z()[static_cast<usize>(sw.height() - 1) * sw.width() + i] = -0.5f;
+        if (i > 0) {
+            sw.hold_speed_x()[static_cast<usize>(sw.height() - 1) * (sw.width() + 1) + i] = 0.3f;
+        }
+    }
+    // Held cells on the west wall letting water in, on the south wall letting it in and (the
+    // last two) out.
+    for (u32 j = 8; j < 14; ++j) {
+        sw.hold()[sw.cell(0, j)] = 2.5f;
+        sw.hold_rate()[sw.cell(0, j)] = 10.0f;
+        sw.hold_speed_x()[static_cast<usize>(j) * (sw.width() + 1)] = 0.5f;
+    }
+    for (u32 i = 4; i < 12; ++i) {
+        sw.hold()[sw.cell(i, 0)] = 2.5f;
+        sw.hold_rate()[sw.cell(i, 0)] = 10.0f;
+        sw.hold_speed_z()[i] = i < 10 ? 0.4f : -0.4f;
     }
     sw.sources().push_back({sw.cell(2, 5), 6.0f});
     sw.sources().push_back({sw.cell(50, 30), -4.0f});

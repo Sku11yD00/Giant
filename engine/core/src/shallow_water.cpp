@@ -46,6 +46,8 @@ ShallowWater::ShallowWater(u32 width, u32 height, float spacing, ShallowWaterSet
     m_w_carried = m_w;
     m_qx = m_u;
     m_qz = m_w;
+    m_hold_u = m_u;
+    m_hold_w = m_w;
     m_share.assign(cells(), 1.0f);
 }
 
@@ -84,6 +86,38 @@ void ShallowWater::set_velocity(std::span<const float> vx, std::span<const float
             m_w[face_z(i, j)] = mean(vz, cell(i, j - 1), cell(i, j));
         }
     }
+}
+
+void ShallowWater::set_held_velocity(std::span<const float> vx, std::span<const float> vz) {
+    GIANT_ASSERT(vx.size() == cells() && vz.size() == cells(), "a velocity for each cell");
+    if (vx.size() != cells() || vz.size() != cells()) {
+        return;
+    }
+    const float dry = m_settings.min_depth;
+    const auto one = [&](std::span<const float> v, usize c) {
+        return m_depth[c] > dry && std::isfinite(v[c]) ? v[c] : 0.0f;
+    };
+    const auto mean = [&](std::span<const float> v, usize a, usize b) {
+        return m_depth[a] > dry && m_depth[b] > dry ? 0.5f * (one(v, a) + one(v, b)) : 0.0f;
+    };
+    for (u32 j = 0; j < m_height; ++j) {
+        m_hold_u[face_x(0, j)] = one(vx, cell(0, j));
+        for (u32 i = 1; i < m_width; ++i) {
+            m_hold_u[face_x(i, j)] = mean(vx, cell(i - 1, j), cell(i, j));
+        }
+        m_hold_u[face_x(m_width, j)] = one(vx, cell(m_width - 1, j));
+    }
+    for (u32 i = 0; i < m_width; ++i) {
+        m_hold_w[face_z(i, 0)] = one(vz, cell(i, 0));
+        for (u32 j = 1; j < m_height; ++j) {
+            m_hold_w[face_z(i, j)] = mean(vz, cell(i, j - 1), cell(i, j));
+        }
+        m_hold_w[face_z(i, m_height)] = one(vz, cell(i, m_height - 1));
+    }
+}
+
+void ShallowWater::set_roughness(float roughness) {
+    m_settings.roughness = std::isfinite(roughness) ? std::clamp(roughness, 0.0f, 1.0f) : m_settings.roughness;
 }
 
 void ShallowWater::set_lift(std::span<const float> lift) {
@@ -245,14 +279,22 @@ void ShallowWater::accelerate(float dt) {
     // In held cells (a sponge round the window) the water is calmed as it
     // is pulled to its level, so waves running out die there and do not
     // come back off the window's edge.
-    const auto calm = [&](float speed, usize a, usize b) {
+    const auto calm = [&](float speed, usize a, usize b, float held) {
         const float pull = std::min(std::max(m_hold_rate[a], m_hold_rate[b]) * dt, 1.0f);
-        return speed * (1.0f - pull);
+        if (!(pull > 0.0f)) {
+            return speed; // (not held: whatever speed is kept for the face is not looked at)
+        }
+        return speed + pull * (std::clamp(held, -most, most) - speed);
     };
     // At the edge: a wall stops it; an open edge lets it out at the speed
     // of the face inside it (never in).
-    const auto edge = [&](GridSide side, float inside, usize c, float out_sign) {
-        if (m_edges[static_cast<usize>(side)] == WaterEdge::wall || m_depth[c] <= s.min_depth) {
+    // (A wall's cell held at a level with a speed: the water beyond runs
+    // through it at that speed, in or out, as the river does there.)
+    const auto edge = [&](GridSide side, float inside, usize c, float out_sign, float held) {
+        if (m_edges[static_cast<usize>(side)] == WaterEdge::wall) {
+            return m_hold_rate[c] > 0.0f && m_depth[c] > s.min_depth ? std::clamp(held, -most, most) : 0.0f;
+        }
+        if (m_depth[c] <= s.min_depth) {
             return 0.0f;
         }
         const float out = std::max(inside * out_sign, 0.0f);
@@ -261,26 +303,28 @@ void ShallowWater::accelerate(float dt) {
     for (u32 j = 0; j < m_height; ++j) {
         for (u32 i = 1; i < m_width; ++i) {
             m_u[face_x(i, j)] = calm(face(m_u[face_x(i, j)], cell(i - 1, j), cell(i, j)),
-                                     cell(i - 1, j), cell(i, j));
+                                     cell(i - 1, j), cell(i, j), m_hold_u[face_x(i, j)]);
         }
         m_u[face_x(0, j)] =
-            edge(GridSide::west, m_width > 1 ? m_u[face_x(1, j)] : 0.0f, cell(0, j), -1.0f);
+            edge(GridSide::west, m_width > 1 ? m_u[face_x(1, j)] : 0.0f, cell(0, j), -1.0f,
+                 m_hold_u[face_x(0, j)]);
         m_u[face_x(m_width, j)] =
             edge(GridSide::east, m_width > 1 ? m_u[face_x(m_width - 1, j)] : 0.0f,
-                 cell(m_width - 1, j), 1.0f);
+                 cell(m_width - 1, j), 1.0f, m_hold_u[face_x(m_width, j)]);
     }
     for (u32 j = 1; j < m_height; ++j) {
         for (u32 i = 0; i < m_width; ++i) {
             m_w[face_z(i, j)] = calm(face(m_w[face_z(i, j)], cell(i, j - 1), cell(i, j)),
-                                     cell(i, j - 1), cell(i, j));
+                                     cell(i, j - 1), cell(i, j), m_hold_w[face_z(i, j)]);
         }
     }
     for (u32 i = 0; i < m_width; ++i) {
         m_w[face_z(i, 0)] =
-            edge(GridSide::south, m_height > 1 ? m_w[face_z(i, 1)] : 0.0f, cell(i, 0), -1.0f);
+            edge(GridSide::south, m_height > 1 ? m_w[face_z(i, 1)] : 0.0f, cell(i, 0), -1.0f,
+                 m_hold_w[face_z(i, 0)]);
         m_w[face_z(i, m_height)] =
             edge(GridSide::north, m_height > 1 ? m_w[face_z(i, m_height - 1)] : 0.0f,
-                 cell(i, m_height - 1), 1.0f);
+                 cell(i, m_height - 1), 1.0f, m_hold_w[face_z(i, m_height)]);
     }
 }
 
@@ -336,12 +380,11 @@ void ShallowWater::move(float dt) {
     // What left by the edges.
     double out = 0.0;
     for (u32 j = 0; j < m_height; ++j) {
-        out += static_cast<double>(std::max(-m_qx[face_x(0, j)], 0.0f)) +
-               static_cast<double>(std::max(m_qx[face_x(m_width, j)], 0.0f));
+        // (Less what came in: only held water running through a wall's cell does.)
+        out += static_cast<double>(m_qx[face_x(m_width, j)]) - static_cast<double>(m_qx[face_x(0, j)]);
     }
     for (u32 i = 0; i < m_width; ++i) {
-        out += static_cast<double>(std::max(-m_qz[face_z(i, 0)], 0.0f)) +
-               static_cast<double>(std::max(m_qz[face_z(i, m_height)], 0.0f));
+        out += static_cast<double>(m_qz[face_z(i, m_height)]) - static_cast<double>(m_qz[face_z(i, 0)]);
     }
     m_drained += out * static_cast<double>(dt) * static_cast<double>(dx);
     for (u32 j = 0; j < m_height; ++j) {
