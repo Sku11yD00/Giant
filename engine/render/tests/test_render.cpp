@@ -1569,7 +1569,7 @@ GIANT_TEST("render: d3d12 a shadow's edge is soft far from what casts it and sha
         GIANT_CHECK(at(soft, inside, row) > dark + (lit - dark) / 4);
         GIANT_CHECK(at(soft, inside, block_row) <= dark + 8);
         GIANT_CHECK(std::abs(at(soft, outside, block_row) - at(soft, outside, row)) <= (lit - dark) / 8);
-        // Not a number is the default.
+        // Not a number is the real sun (softness 1).
         bool same = true;
         for (u32 x = 0; x < k_w; ++x) same = same && std::abs(at(hazy, x, row) - at(soft, x, row)) <= 2;
         GIANT_CHECK(same);
