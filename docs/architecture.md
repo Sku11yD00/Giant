@@ -5029,8 +5029,8 @@ its surface with the rest of the water, from the GPU's own numbers (a
 compute pass writes the water pass's vertices: a quad a few cells, at the
 wet cells' level, carrying their velocity, slope and white water); the
 scene's water is cut out of its rectangle (`WaterMeshes::set_cut`). One
-window at a time, awake until the simulation stops; sleeping and baking
-what it left are piece 4.
+window at a time, awake until it has gone still (piece 4a, below) or the
+simulation stops.
 
 **Floating on the water that moves (piece 3c).** What floats and swims
 reads the window, not the lake it was cut from. Each frame the renderer
@@ -5059,6 +5059,44 @@ physics has the scene's water everywhere again. The sound of water and
 swimmers use the same lookup. Not yet: the surface's slope (bodies do
 not lean with its waves), and water beside a standing foot reads up to
 its lift high.
+
+**Still again: it sleeps, and leaves a lake (piece 4a).** The window does
+not stay awake. `WaterWake` compares the surface read back for floating
+against the one half a second of the game's clock before (a frame apart
+the camera-relative rounding alone would read as moving), on the corners
+the water reaches both times (a corner with no wet cell round it is
+written half a metre under its ground, so a shore's film coming and going
+would read as half a metre of wave): when no corner's level moves 5 mm a
+second and no corner's flow changes 0.05 m/s a second for 5 s
+(`Settings::still_*`), with no foot in it and no new dent, it is
+`settled()`. With no surface read for over a second (the water not drawn)
+the count starts again. Then `leave()` makes the scene's water of what it
+holds and the window sleeps: water over ground the scene's water already
+covers as high is the scene's own again (a lake or river is drawn and
+found wherever the ground lies under its level, so a hole struck inside
+one needs nothing); water standing where the scene has none (a crater
+beside a lake that broke into it, a hole wider than its river) becomes a
+lake a joined patch of the surface's squares (wet at all four corners,
+5 cm deep, neighbours within 10 cm of each other's level: two ponds a step
+apart are two lakes), at its level (beside the scene's water within 10 cm,
+at exactly that water's), its shore traced on the window's ground
+(`basin_outline` over the patch's own squares and the ring round them),
+looking as the water that woke it. At most 8 a window, the biggest;
+patches under 4 m^2 are let go. It is one frame's work: the scene's water
+is looked up as a wake looks it up (`WaterOver`: bounds first, a lake's
+shore crossed once a row), 16 ms for the widest window (512 cells) by a
+400-point lake in a debug build with sanitizers, a sixteenth of that for
+the default 128. `PhysicsState::leave_water` adds them to the scene's
+water and keeps them aside as it keeps the dents: stopping takes them out
+with the dented ground, and a save, an undo, a redo or any command that
+changes water or terrain works with them out of the way (`GroundAsSaved`;
+they go back where they were), so none ever becomes the author's by
+accident, and none can be edited by command while it is only left. So
+afterwards the crater is a lake like any other (drawn, floated on, heard,
+in the voxels) and costs what one costs. Not yet: the river below a
+filling hole running dry, and a hole still filling slower than 5 mm a
+second left at the level it had reached (piece 4b); game saves keeping
+these lakes (piece 7).
 
 ## Navigation
 
