@@ -7209,7 +7209,7 @@ bool Renderer::draw_sky(rhi::CommandList& cmd, const FrameData& data, const Fram
         const StormCloud& c = sky.storms[i];
         const double x = c.center.x - frame.view.position.x;
         const double z = c.center.z - frame.view.position.z;
-        if (!std::isfinite(x) || !std::isfinite(z) || std::abs(x) > 1e6 || std::abs(z) > 1e6) continue;
+        if (!std::isfinite(x) || !std::isfinite(z) || std::abs(x) > 4e5 || std::abs(z) > 4e5) continue; // (past any horizon)
         gpu::GpuStormCell& g = p.storms[p.storm_count++];
         g.x = static_cast<float>(x);
         g.z = static_cast<float>(z);
@@ -7221,6 +7221,7 @@ bool Renderer::draw_sky(rhi::CommandList& cmd, const FrameData& data, const Fram
         g.flash = std::clamp(finite(c.flash, 0.0f), 0.0f, 1.0f);
     }
     const bool layer = p.cloud_cover > 0.0f && p.cloud_density > 0.0f;
+    if (!layer) p.cloud_cover = 0.0f; // (the sky's light and the night's glow go by the layer's cover alone)
     const bool clouds = settings.clouds && (layer || p.storm_count > 0u);
     const bool shadows = clouds && layer && settings.cloud_shadows && sun.y > 0.0f;
     // The shadow map: a square on the camera, its corner snapped to the
@@ -7262,7 +7263,7 @@ bool Renderer::draw_sky(rhi::CommandList& cmd, const FrameData& data, const Fram
         const double corner_z = std::floor((place_z - k_stir_metres * 0.5) / stir_texel);
         m_cloud_bodies.clear();
         const bool maps = m_cloud_stir[0].valid() && m_cloud_stir[1].valid();
-        if (clouds && maps) {
+        if (clouds && layer && maps) {
             pick_cloud_bodies(frame.occluders, cam, p.cloud_base - static_cast<float>(cam.y),
                               p.cloud_top - static_cast<float>(cam.y), static_cast<float>(k_stir_metres * 0.5),
                               m_cloud_bodies);
@@ -7276,7 +7277,7 @@ bool Renderer::draw_sky(rhi::CommandList& cmd, const FrameData& data, const Fram
         // (A clock turned back, a new scene, long past the last body: whatever was stirred is gone.)
         if (now < m_stir_time || now > m_stir_until) m_stir_kept = false;
         m_stir_time = now;
-        stir = clouds && maps && (m_stir_kept || !m_cloud_bodies.empty());
+        stir = clouds && layer && maps && (m_stir_kept || !m_cloud_bodies.empty());
         if (stir) {
             // Healed by the sky's clock since the map was last made (clouds off
             // meanwhile: it healed all the same), in steps (cloud_stir_heal).

@@ -455,7 +455,7 @@ struct StormCloud {
     float strength = 1.0f; // 0 to 1: how dense, how hard it rains
     float flash = 0.0f;
 };
-inline constexpr u32 k_max_storms = 8;
+inline constexpr u32 k_max_storms = 12;
 
 // The sky over the scene: an atmosphere the sun shines through, a layer of
 // clouds that shades the ground, and height fog (src/sky shaders). Off:

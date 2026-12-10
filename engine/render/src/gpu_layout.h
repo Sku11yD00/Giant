@@ -785,9 +785,9 @@ struct SkyParams {
     u32 cloud_bodies;
     u32 storm_count; // of `storms` (sky.slang load_storm)
     u32 pad_sky;
-    GpuStormCell storms[8]; // render::k_max_storms
+    GpuStormCell storms[12]; // render::k_max_storms
 };
-static_assert(sizeof(SkyParams) == 400 + 8 * sizeof(GpuStormCell));
+static_assert(sizeof(SkyParams) == 400 + 12 * sizeof(GpuStormCell));
 static_assert(offsetof(SkyParams, storms) == 400); // sky_common.slang k_storms_at
 
 // A big body's capsule over the cover map (sky.slang's cover pass): camera-relative.

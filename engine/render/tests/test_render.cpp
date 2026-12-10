@@ -8174,7 +8174,7 @@ GIANT_TEST("render: d3d12 a thunderstorm far off stands grey against a clear sky
         GIANT_CHECK(at(day, mx, my, 2) - at(day, mx, my, 0) < 25);           // the storm: grey
         GIANT_CHECK(std::abs(at(day, 2, 2, 2) - at(clear, 2, 2, 2)) <= 3);   // the sky beside it untouched
     }
-    // Night: the moon low, the sky dark; a flash lights the storm from inside.
+    // Night: moonlight and a dark sky; a flash lights the storm from inside.
     frame.sky.storm_count = 1;
     frame.lighting.sun_light = {0.05f, 0.055f, 0.065f};
     frame.lighting.sky_light = {0.003f, 0.006f, 0.012f};

@@ -563,7 +563,7 @@ float storm_cloud(Sky s, Storm c, float3 p, float y, float2 lean, out float rain
     outline *= lerp(lerp(0.55, 1.0, tower), 1.0, 1.0 - spread);
     const float4 n = cloud_noise(s, billow_at(s, p, k_storm_billow_metres));
     const float low = saturate((n.r * 0.55 + n.g * 0.3 + n.b * 0.15 - 0.1) * 1.8);
-    return cloud_remap(outline, (1.0 - low) * 0.5, 1.0) * lerp(0.4, 1.0, c.strength);
+    return cloud_remap(outline, (1.0 - low) * 0.5, 1.0) * smoothstep(0.0, 0.3, c.strength);
 }
 
 // The metres of storm cloud towards the sun from a point in it (out
@@ -583,7 +583,28 @@ float storm_tau_to_sun(Sky s, Storm c, float3 p, float y, float2 lean) {
         side = k > 0.0 ? max((-b + sqrt(k)) / a, 0.0) : 0.0;
     }
     const float up = s.sun_direction.y > 1e-3 ? (c.top - y) / s.sun_direction.y : 3.0e5;
-    return min(side, up) * 0.5 * k_cloud_extinction * lerp(0.4, 1.0, c.strength);
+    return min(side, up) * 0.5 * k_cloud_extinction * smoothstep(0.0, 0.3, c.strength);
+}
+
+// Where a camera ray `dir` is within `bound` metres of the vertical line
+// through camera-relative `xz` (t0 to t1, from 0): false where it is not.
+// (Measured across, not from the camera: no cancelling at large offsets.)
+bool storm_bounds(float2 xz, float bound, float3 dir, out float t0, out float t1) {
+    t0 = 0.0;
+    t1 = 3.0e5;
+    const float a = dot(dir.xz, dir.xz);
+    if (a < 1e-8) {
+        return dot(xz, xz) <= bound * bound;
+    }
+    const float along = dot(xz, dir.xz) / a;
+    const float2 across = xz - dir.xz * along;
+    const float k = (bound * bound - dot(across, across)) / a;
+    if (k <= 0.0) {
+        return false;
+    }
+    t0 = max(along - sqrt(k), 0.0);
+    t1 = along + sqrt(k);
+    return t1 > 0.0;
 }
 
 // One storm along a camera ray `dir` up to `scene` metres: its light
@@ -591,29 +612,16 @@ float storm_tau_to_sun(Sky s, Storm c, float3 p, float y, float2 lean) {
 // (3e38: missed) and in `end` where its march ended.
 float4 march_storm(Sky s, Storm c, float3 dir, float scene, float jitter, float3 phases, float3 above,
                    float3 below, out float first, out float end) {
+    // (`scene`: as far as it may go: the scene, or where the clouds in front shut it.)
     first = 3.0e38;
     end = 0.0;
     const float2 lean = storm_lean(s, c);
     // Its bounds: a cylinder round the middle (the anvil carried downwind inside it).
     const float bound = max(c.anvil + length(lean), c.radius) * 1.05;
-    const float2 o = -c.xz;
-    const float a = dot(dir.xz, dir.xz);
     float t0;
     float t1;
-    if (a < 1e-8) {
-        if (dot(o, o) > bound * bound) {
-            return float4(0.0, 0.0, 0.0, 1.0);
-        }
-        t0 = 0.0;
-        t1 = 3.0e5;
-    } else {
-        const float b = dot(o, dir.xz);
-        const float k = b * b - a * (dot(o, o) - bound * bound);
-        if (k <= 0.0) {
-            return float4(0.0, 0.0, 0.0, 1.0);
-        }
-        t0 = max((-b - sqrt(k)) / a, 0.0);
-        t1 = (-b + sqrt(k)) / a;
+    if (!storm_bounds(c.xz, bound, dir, t0, t1)) {
+        return float4(0.0, 0.0, 0.0, 1.0);
     }
     // And between the ground and its top (flat: the round earth only falls
     // away below a ray, so these bound it).
@@ -626,7 +634,6 @@ float4 march_storm(Sky s, Storm c, float3 dir, float scene, float jitter, float3
     if (t1 <= t0) {
         return float4(0.0, 0.0, 0.0, 1.0);
     }
-    end = t1;
     const float ds = (t1 - t0) / k_storm_steps;
     const float3 flash_at = float3(c.xz.x, lerp(c.base, c.top, 0.35), c.xz.y);
     const float3 flash_light =
@@ -634,6 +641,8 @@ float4 march_storm(Sky s, Storm c, float3 dir, float scene, float jitter, float3
     float3 light = float3(0.0, 0.0, 0.0);
     float transmittance = 1.0;
     float t = t0 + ds * jitter;
+    // (Clear air two steps at a time, as the layer's march: the core is far
+    // narrower than the bounds below the anvil.)
     for (uint i = 0; i < uint(k_storm_steps) && t < t1 && transmittance > 0.01; ++i) {
         const float3 p = dir * t;
         const float y = height_at(s.cam_alt, p);
@@ -660,8 +669,11 @@ float4 march_storm(Sky s, Storm c, float3 dir, float scene, float jitter, float3
             const float step_t = exp(-sigma * ds);
             light += transmittance * in_light * (1.0 - step_t);
             transmittance *= step_t;
+            end = t;
+            t += ds;
+        } else {
+            t += ds * 2.0;
         }
-        t += ds;
     }
     return float4(light, transmittance);
 }
@@ -691,6 +703,22 @@ void cs_clouds(uint3 id : SV_DispatchThreadID) {
     float3 light = float3(0.0, 0.0, 0.0);
     float transmittance = 1.0;
     float first = k_no_cloud_km;
+    // Where the ray first comes near a thunderstorm's core (metres): the
+    // layer's clouds before it are laid in front of the storms, the rest
+    // behind (light_before, transmittance_before: the layer's up to there).
+    float split = 3.0e38;
+    for (uint i = 0u; i < s.storm_count; ++i) {
+        const Storm c = load_storm(push.params, push.params_offset, i);
+        float t0;
+        float t1;
+        if (storm_bounds(c.xz, c.radius * 1.1, dir, t0, t1)) {
+            split = min(split, t0);
+        }
+    }
+    float3 light_before = float3(0.0, 0.0, 0.0);
+    float transmittance_before = 1.0;
+    bool split_seen = false;
+    float opaque = 3.0e38; // where the layer's clouds shut the ray
     const float2 span = cloud_span(s, dir);
     const float enter = span.x;
     const float leave = min(min(span.y, scene), enter + 40000.0);
@@ -733,6 +761,11 @@ void cs_clouds(uint3 id : SV_DispatchThreadID) {
         uint fine_left = k_stir_fine_steps;
         bool fine_begun = false;
         for (uint i = 0; i < steps + k_stir_fine_steps && t < leave && transmittance > 0.01; ++i) {
+            if (!split_seen && t >= split) {
+                split_seen = true;
+                light_before = light;
+                transmittance_before = transmittance;
+            }
             const float3 p = dir * t;
             float h;
             float torn;
@@ -803,65 +836,61 @@ void cs_clouds(uint3 id : SV_DispatchThreadID) {
             }
             t += step;
         }
+        if (transmittance <= 0.01) {
+            opaque = t;
+        }
+        if (!split_seen) {
+            light_before = light;
+            transmittance_before = transmittance;
+        }
         // Far clouds fade into the sky behind them.
         const float fade = saturate((enter - 25000.0) / 30000.0);
         light *= 1.0 - fade;
         transmittance = lerp(transmittance, 1.0, fade);
+        light_before *= 1.0 - fade;
+        transmittance_before = lerp(transmittance_before, 1.0, fade);
+        if (fade > 0.0) {
+            opaque = 3.0e38;
+        }
         if (transmittance > 0.999) {
             first = k_no_cloud_km;
         }
     }
-    float end_km = leave > enter ? min(leave * 0.001, k_no_cloud_km) : k_no_cloud_km;
-    if (s.storm_count > 0u) {
-        // The thunderstorms, each marched on its own and laid over the
-        // layer's clouds nearest first (by where each begins).
+    // (Only where the layer's clouds are along it: past them the march's end says nothing.)
+    float end_km = leave > enter && first < k_no_cloud_km ? min(leave * 0.001, k_no_cloud_km) : k_no_cloud_km;
+    if (s.storm_count > 0u && transmittance_before > 0.01) {
+        // The thunderstorms (nearest first, as the CPU lists them), each
+        // marched on its own up to where the layer's clouds shut the ray,
+        // laid over one another in that order (they seldom overlap); then
+        // between the layer's clouds in front of them and those behind.
         const float3 phases = cloud_phases(dot(dir, s.sun_direction));
         const float3 above = sky_light_of(s);
         const float3 below = ground_light_of(s);
         const float jitter = dither(id.xy);
-        float4 part[k_max_storms + 1u];
-        float at[k_max_storms + 1u];
-        part[0] = float4(light, transmittance);
-        at[0] = first < k_no_cloud_km ? first * 1000.0 : 3.0e38;
-        uint parts = 1u;
+        const float reach = min(scene, opaque);
+        float3 storm_light = float3(0.0, 0.0, 0.0);
+        float storm_through = 1.0;
+        float nearest = 3.0e38;
         float last = 0.0;
-        for (uint i = 0u; i < s.storm_count; ++i) {
+        for (uint i = 0u; i < s.storm_count && storm_through > 0.01; ++i) {
             const Storm c = load_storm(push.params, push.params_offset, i);
             float from;
             float to;
-            const float4 m = march_storm(s, c, dir, scene, jitter, phases, above, below, from, to);
+            const float4 m = march_storm(s, c, dir, reach, jitter, phases, above, below, from, to);
             if (m.a < 0.999) {
-                part[parts] = m;
-                at[parts] = from;
-                ++parts;
+                storm_light += storm_through * m.rgb;
+                storm_through *= m.a;
+                nearest = min(nearest, from);
                 last = max(last, to);
             }
         }
-        if (parts > 1u) {
-            // Nearest first (a few at most: selection order).
-            float3 l = float3(0.0, 0.0, 0.0);
-            float tr = 1.0;
-            float nearest = 3.0e38;
-            uint used = 0u;
-            for (uint k = 0u; k < parts; ++k) {
-                uint pick = 0u;
-                float best = 3.4e38;
-                for (uint j = 0u; j < parts; ++j) {
-                    if ((used & (1u << j)) == 0u && at[j] <= best) {
-                        best = at[j];
-                        pick = j;
-                    }
-                }
-                used |= 1u << pick;
-                if (part[pick].a < 0.999) {
-                    nearest = min(nearest, at[pick]);
-                }
-                l += tr * part[pick].rgb;
-                tr *= part[pick].a;
-            }
-            light = l;
-            transmittance = tr;
-            first = nearest < 3.0e38 ? min(nearest * 0.001, k_no_cloud_km) : k_no_cloud_km;
+        if (nearest < 3.0e38) {
+            // The layer's light behind the split, as seen from the split.
+            const float3 behind = (light - light_before) / max(transmittance_before, 1e-4);
+            const float behind_through = transmittance / max(transmittance_before, 1e-4);
+            light = light_before + transmittance_before * (storm_light + storm_through * behind);
+            transmittance = transmittance_before * storm_through * behind_through;
+            first = min(first, nearest * 0.001);
             end_km = min(max(end_km < k_no_cloud_km ? end_km : 0.0, last * 0.001), k_no_cloud_km);
         }
     }

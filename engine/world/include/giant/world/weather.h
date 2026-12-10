@@ -99,9 +99,11 @@ struct StormCell {
 inline constexpr double k_storm_square = 24000.0; // metres
 inline constexpr double k_storm_reach = 120000.0; // metres: none farther than this is listed
 inline constexpr double k_storm_life = 5400.0;    // seconds
-inline constexpr std::size_t k_storm_cells = 8;   // the renderer draws this many at most
+inline constexpr std::size_t k_storm_cells = 12;  // the renderer draws this many at most
 // The storms under `w` (none at storms 0) nearest the point (x, z), nearest
-// first, at most out.size() of them: their number. `cloud_offset`: metres
+// first, at most out.size() of them (and of the 32 nearest found): their
+// number. When more stand within reach than are listed, the farthest listed
+// fade out (strength) before the next one in, so none pops in or out. `cloud_offset`: metres
 // the wind has carried the clouds (the editor's WeatherState); `seconds`:
 // the weather's clock (their lives and their lightning).
 std::size_t storm_cells(const Weather& w, double x, double z, const DVec3& cloud_offset, double seconds,

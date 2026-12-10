@@ -935,7 +935,7 @@ int run(const Options& options) {
         input.lighting = editor::weather_lighting(lit.lighting, weather.shown(), lit.daylight);
         input.sky = editor::weather_sky(lit.lighting, weather.shown(), weather.cloud_offset(), weather.ground(),
                                         weather.time());
-        editor::weather_storms(input.sky, weather.shown(), weather.cloud_offset(), input.view.position,
+        editor::weather_storms(input.sky, weather.shown(), weather.storm_offset(), input.view.position,
                                weather.time());
         editor::clock_sky(input.sky, time_of_day.shown());
         if (!state.scene.terrain.empty()) {

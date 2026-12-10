@@ -33,6 +33,10 @@ public:
     // Seconds left of a blend under way (0: none).
     double remaining() const;
     DVec3 cloud_offset() const { return m_offset; }
+    // Metres the wind has carried the thunderstorms (world::storm_cells): as
+    // the clouds, but never rescaled with the clouds' size (the storms'
+    // grid has a size of its own).
+    DVec3 storm_offset() const { return m_storm_offset; }
     // The ground under the shown weather (wet, snow-covered): from the
     // scene's start values when weather first shows or the scene is
     // replaced, then wetted, dried, covered and thawed as time passes
@@ -59,6 +63,7 @@ private:
     double m_duration = 0.0;
     double m_elapsed = 0.0;
     DVec3 m_offset{};
+    DVec3 m_storm_offset{};
     double m_tile = 0.0; // the cloud tile m_offset was last used with (0: none)
     world::Ground m_ground;
     bool m_ground_on = false; // m_ground follows a weather (else it starts at the next update)
@@ -81,7 +86,7 @@ render::Sky weather_sky(const world::Lighting& lighting, const std::optional<wor
                         const DVec3& cloud_offset, const world::Ground& ground = {}, double time = 0.0);
 // The thunderstorms nearest `camera` under the weather (world::storm_cells,
 // at the weather's clock `time`) into the sky's list.
-void weather_storms(render::Sky& sky, const std::optional<world::Weather>& weather, const DVec3& cloud_offset,
+void weather_storms(render::Sky& sky, const std::optional<world::Weather>& weather, const DVec3& storm_offset,
                     const DVec3& camera, double time);
 
 } // namespace giant::editor

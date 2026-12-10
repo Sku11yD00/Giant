@@ -86,7 +86,7 @@ void register_weather_commands(ai::CommandRegistry& registry, EditorState& state
                 {"temperature", number(-50, 50, "Degrees Celsius: snow at -1 and below, rain at 2 and above, "
                                                 "sleet between; warm melts lying snow. Default 10.")},
                 {"storms", number(0, 1, "Thunderstorms standing round the horizon (towers, anvils, rain "
-                                        "shafts, lightning), out to about 120 km: 0 none, 1 many. Default 0.")},
+                                        "shafts, lightning), out to 120 km at most (the 12 nearest): 0 none, 1 many. Default 0.")},
                 {"wetness", number(0, 1, "How wet the ground is, now and as the scene starts (then it wets and dries "
                                          "with the weather).")},
                 {"snow_cover", number(0, 1, "How much snow lies, now and as the scene starts (then it falls and "

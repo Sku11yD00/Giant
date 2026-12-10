@@ -46,7 +46,7 @@ static const uint k_stir_fine_steps = 192u;  // and how many such steps a ray ma
 static const float k_no_cloud_km = 60000.0;
 // Thunderstorms (gpu: renderer.h k_max_storms, gpu_layout.h GpuStormCell):
 // at most this many, their cells this many bytes after the SkyParams.
-static const uint k_max_storms = 8u;
+static const uint k_max_storms = 12u;
 static const uint k_storms_at = 400u;
 // The physical sky's tables (sizes the CPU makes them): light scattered
 // many times by height and the sun's height; the air over the view

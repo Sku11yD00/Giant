@@ -341,7 +341,8 @@ std::size_t storm_cells(const Weather& w, double x, double z, const DVec3& cloud
             const double age = (seconds + phase) / k_storm_life;
             const i64 life = static_cast<i64>(std::floor(age));
             const float u = static_cast<float>(age - static_cast<double>(life));
-            if (storm_unit(i, j, life, 2) >= storms * 0.35) continue;
+            const double chance = storms * 0.35 - storm_unit(i, j, life, 2);
+            if (chance <= 0.0) continue;
             StormCell c;
             const double margin = 0.2;
             const double fx = margin + (1.0 - 2.0 * margin) * storm_unit(i, j, life, 3);
@@ -351,7 +352,10 @@ std::size_t storm_cells(const Weather& w, double x, double z, const DVec3& cloud
             const double d2 = (lx - cx) * (lx - cx) + (lz - cz) * (lz - cz);
             if (d2 > k_storm_reach * k_storm_reach) continue;
             // Builds over the first third, stands, rains itself out over the last quarter.
-            c.strength = smooth01(0.0f, 0.3f, u) * (1.0f - smooth01(0.75f, 1.0f, u));
+            // (And fading in as the setting rises past it, out towards the reach.)
+            c.strength = smooth01(0.0f, 0.3f, u) * (1.0f - smooth01(0.75f, 1.0f, u)) *
+                         smooth01(0.0f, 0.03f, static_cast<float>(chance)) *
+                         (1.0f - smooth01(0.85f, 1.0f, static_cast<float>(std::sqrt(d2) / k_storm_reach)));
             if (c.strength <= 0.01f) continue;
             const float size = static_cast<float>(storm_unit(i, j, life, 5));
             c.x = lx + ox;
@@ -386,8 +390,17 @@ std::size_t storm_cells(const Weather& w, double x, double z, const DVec3& cloud
     std::sort(found.begin(), found.begin() + static_cast<std::ptrdiff_t>(count),
               [](const Found& a, const Found& b) { return a.d2 < b.d2; });
     const std::size_t n = std::min(count, out.size());
-    for (std::size_t k = 0; k < n; ++k) out[k] = found[k].cell;
-    return n;
+    // Past the list's end there are more: those kept fade out over the last
+    // 15 km before the first left out, so none pops in or out as the
+    // nearest change.
+    const double cut = n < count ? std::sqrt(found[n].d2) : 1e30;
+    std::size_t kept = 0;
+    for (std::size_t k = 0; k < n; ++k) {
+        StormCell c = found[k].cell;
+        c.strength *= smooth01(0.0f, 15000.0f, static_cast<float>(cut - std::sqrt(found[k].d2)));
+        if (c.strength > 0.01f) out[kept++] = c;
+    }
+    return kept;
 }
 
 } // namespace giant::world

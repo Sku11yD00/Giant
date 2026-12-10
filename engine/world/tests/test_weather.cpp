@@ -186,7 +186,7 @@ GIANT_TEST("weather: the wind near the ground it blows half the clouds' wind, gu
 }
 
 GIANT_TEST("weather: thunderstorms stand round the horizon, carried by the wind, nearest first") {
-    std::array<StormCell, 8> cells{};
+    std::array<StormCell, 12> cells{};
     Weather w = *weather_preset("thunderheads");
     GIANT_CHECK(storm_cells(*weather_preset("fair"), 0.0, 0.0, {}, 100.0, cells) == 0); // storms 0: none
     const std::size_t n = storm_cells(w, 0.0, 0.0, {}, 1000.0, cells);
@@ -202,9 +202,9 @@ GIANT_TEST("weather: thunderstorms stand round the horizon, carried by the wind,
         GIANT_CHECK(c.flash >= 0.0f && c.flash <= 1.0f);
     }
     // The same again (no state); the wind carries them all alike.
-    std::array<StormCell, 8> again{};
+    std::array<StormCell, 12> again{};
     GIANT_CHECK(storm_cells(w, 0.0, 0.0, {}, 1000.0, again) == n && again[0].x == cells[0].x);
-    std::array<StormCell, 8> carried{};
+    std::array<StormCell, 12> carried{};
     const DVec3 offset{5000.0, 0.0, -3000.0};
     GIANT_CHECK(storm_cells(w, 5000.0, -3000.0, offset, 1000.0, carried) == n);
     GIANT_CHECK(std::abs(carried[0].x - (cells[0].x + 5000.0)) < 1e-6 && std::abs(carried[0].z - (cells[0].z - 3000.0)) < 1e-6);
@@ -217,7 +217,7 @@ GIANT_TEST("weather: thunderstorms stand round the horizon, carried by the wind,
     GIANT_CHECK(storm_cells(w, 0.0, 0.0, {}, 1000.0, few) < storm_cells(many_w, 0.0, 0.0, {}, 1000.0, many));
     int flashes = 0;
     for (int k = 0; k < 2000; ++k) {
-        std::array<StormCell, 8> now{};
+        std::array<StormCell, 12> now{};
         const std::size_t m = storm_cells(many_w, 0.0, 0.0, {}, 2000.0 + k * 0.05, now);
         for (std::size_t i = 0; i < m; ++i) flashes += now[i].flash > 0.3f ? 1 : 0;
     }
