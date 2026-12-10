@@ -815,9 +815,6 @@ struct RenderSettings {
     // roughness 0.5). Off: the nearest voxel alone to the windows' end, with
     // voxel-sized squares of light in rough reflections.
     bool smooth_reflections = true;
-    // TEST (remove before merge): bits 1 no shadow lean, 2 no fine tent, 4 no sharp turn,
-    // 8 one wide level, 16 an edge pixel's other surfaces take its own bounce light.
-    u32 diag_shade = 0;
     // Reflections on glossy surfaces (lit views): a cone through the lit
     // voxel world along the mirror direction, as wide as the highlight
     // (needs gi), and, where what it meets is on screen, a sharp one from

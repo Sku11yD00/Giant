@@ -62,9 +62,6 @@ struct Shadows {
     float4 giant;
 };
 
-// TEST (remove before merge): RenderSettings::diag_shade's bits, to find what the soft edge costs.
-static uint g_shadow_diag = 0u;
-
 struct ShadowLevel {
     float2 origin;  // the window's minimum corner, light space, camera-relative
     float page_size;
@@ -606,7 +603,7 @@ float shadow_soften(Shadows s, ByteAddressBuffer levels, ByteAddressBuffer table
     const float wide = log2(max(width / ((3.0 - 3.0 * grown) * s.texel), 1e-6));
     if (wide > float(own.level) && width > least) {
         const uint lower = min(uint(wide), search.level - 1);
-        const float between = lower >= search.level - 1 || (g_shadow_diag & 8u) != 0u ? 0.0 : wide - float(lower);
+        const float between = lower >= search.level - 1 ? 0.0 : wide - float(lower);
         const uint upper = between > 0.0 ? lower + 1 : lower;
         const float push = own.lv.texel_size * 1.5;
         // Three filters at most: the wider level's, the one under it, and
@@ -620,7 +617,7 @@ float shadow_soften(Shadows s, ByteAddressBuffer levels, ByteAddressBuffer table
             // (A level that is the point's own is `hard`; the lower one is
             // the wider one where the width falls on a level.)
             const bool skip = settled || (turn < 2 && level <= own.level) || (turn == 1 && lower == upper) ||
-                              (turn == 2 && (hard >= 1.0 || (g_shadow_diag & 4u) != 0u));
+                              (turn == 2 && hard >= 1.0);
             if (skip) {
                 if (turn == 1 && lower == upper) {
                     soft = wider;
@@ -647,7 +644,7 @@ float shadow_soften(Shadows s, ByteAddressBuffer levels, ByteAddressBuffer table
                 if (fine.inside && fine.drawn) {
                     // From two levels finer where drawn (shadow_tent12), with the same margin in metres.
                     // (Not finer than the point's own level: its pages are the ones on screen asked for.)
-                    if (level >= 2 && level - 2 >= own.level && (g_shadow_diag & 2u) == 0u) {
+                    if (level >= 2 && level - 2 >= own.level) {
                         ShadowAt finer = shadow_at(s, levels, table, view, level - 2, world, n, tangent, push, 12.0);
                         finer.depth += 3.0 * finer.lv.texel_size * s.depth_scale; // (the fine one's margin: one fine texel and a half more)
                         if (ask && finer.inside) {
@@ -821,7 +818,7 @@ float sun_visibility_from(Shadows s, float3 world, float3 n, float3 l, float pix
     // too fine to show it (`soften`).
     const float3 here = world;
     float3 world_before = here;
-    if (soften && n_dot_l > 0.0 && (g_shadow_diag & 1u) == 0u) {
+    if (soften && n_dot_l > 0.0) {
         if (old_first) {
             world_before = shadow_lean(s, levels, table, atlas, before, count, first, here, n, l, tangent, false);
         } else {
