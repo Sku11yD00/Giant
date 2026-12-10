@@ -852,14 +852,16 @@ struct RenderSettings {
     // Sun shadows' soft edges by distance (contact hardening): an edge is
     // as wide as the sun looks from the ground (half a degree) times how
     // far what casts it is, so a post's shadow is sharp at its foot and
-    // soft at its top's. 1: the real sun; 0: hard edges everywhere (as
+    // soft at its top's. 1: the real sun; 0.5, the default: half as wide
+    // (under trees the real sun's edges smeared beside the sharp shadows of
+    // low leaves); 0: hard edges everywhere (as
     // before, and the cheapest); up to 4: a hazier sun. No frame is blended
     // with another: the shadow clipmap's coarser levels are the wider
     // filters (shadow_pages.slang): 4 more taps a sunward pixel, 20 inside
     // a far caster's shadow, up to 52 in its edge.
     // (Apart from the 4 to 12 taps with which a sunward pixel follows
     // the real sun between the steps the pages are drawn for: shadow_lean.)
-    float shadow_softness = 1.0f;
+    float shadow_softness = 0.5f;
     // Skin's light spread under its surface (lit views, materials with a
     // skin look): a separable pass over the skin pixels after shading.
     // Off, skin takes its light where it lands (its two-lobe highlight

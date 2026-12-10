@@ -588,7 +588,9 @@ GIANT_TEST("skin: a giant's shadows are tracked joint by joint: a pose dirties u
     frame.instances = instances;
     st = s.draw(frame);
     GIANT_CHECK(st.shadow_skin_tracked == 1 && st.shadow_skin_moved == 2);
-    // Grown tenfold again (a ball of some 200 m): her shadow's edge may be metres wide.
+    // Grown tenfold again (a ball of some 200 m): her shadow's edge may be metres wide
+    // (under the real sun: the default softness is half of it).
+    frame.settings.shadow_softness = 1.0f;
     instances[0].scale = {100.0f, 100.0f, 100.0f};
     frame.instances = instances;
     st = s.draw(frame);

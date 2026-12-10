@@ -8376,7 +8376,7 @@ the view, so every mesh casts at the detail its shadow texels need.
   table read a sunward pixel; while the sun is off its step 4 taps, and
   8 more within a coarse texel or two of a shadow.
 - Soft edges by distance (contact hardening, shadows part 1;
-  `RenderSettings::shadow_softness`, 1 by default: the real sun, 0: hard
+  `RenderSettings::shadow_softness`, 0.5 by default, 1: the real sun, 0: hard
   as before, up to 4; MCP `set_render_settings`). A shadow's edge is as
   wide as the sun looks from the ground (0.53 degrees: 9.3 mm a metre)
   times the distance to what casts it, at most 0.5 m
@@ -8433,7 +8433,9 @@ the view, so every mesh casts at the detail its shadow texels need.
   wider filter says all dark or all lit, as the point's own does); up to
   52 in the edge itself. None where the pixel's own level is as coarse
   as the search's, on what faces away from the sun, for hair strands and
-  particles, or with softness 0. One filter body in a loop (the shader
+  particles, for the other surfaces of a multisampled edge pixel (its own
+  surface alone takes the soft edge; they hold a share of the pixel each),
+  or with softness 0. One filter body in a loop (the shader
   is inlined wherever the sun is looked up). Known limits: the ground
   and skinned meshes are not grown, so their soft edges sit half a
   coarse texel in; in a far caster's soft edge, ground at the foot of a
