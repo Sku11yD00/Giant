@@ -128,4 +128,14 @@ GIANT_TEST("wind: a place sways the same whatever the origin, and on as the cloc
         const Vec3 y = sway_offset(after, base, height, top, 2.0f, 2.0f);
         GIANT_CHECK(length(x - y) < 0.01f * (1.0f + height * 0.05f));
     }
+    // The leaves' shake is slow: 1.25, 1.5 and 2 turns a turn of the flutter clock, so it all
+    // comes round in four turns of it and not in one (at 3, 4 and 5 it did, and buzzed).
+    WindState shake = w;
+    shake.flutter_clock = 10.0f;
+    const Vec3 s0 = sway_offset(shake, base, 8.0f, rest, 0.0f, 2.0f);
+    shake.flutter_clock = 11.0f;
+    const Vec3 s1 = sway_offset(shake, base, 8.0f, rest, 0.0f, 2.0f);
+    shake.flutter_clock = 14.0f;
+    const Vec3 s4 = sway_offset(shake, base, 8.0f, rest, 0.0f, 2.0f);
+    GIANT_CHECK(length(s0 - s4) < 1e-4f && length(s0 - s1) > 1e-3f);
 }

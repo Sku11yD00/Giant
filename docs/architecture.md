@@ -4261,7 +4261,11 @@ height fraction h moves along the wind by `height * h^2 * lean` (the lean
 grows with the gusted speed and its square, rocks about itself at a rate
 that falls with height, and is held to 0.3), a little across it, and drops
 so it bends rather than stretches; `flutter` adds a small fast shake that
-grows from the trunk outwards (leaves at the tips). `sway_offset` (C++) and
+grows from the trunk outwards (leaves at the tips). The rates are on the
+wind's own clocks, in real game seconds, whatever the day's clock speed: a
+16 m tree rocks once in some 8 s in a breeze, and leaves shake two or
+three times a second (1.25, 1.5 and 2 turns of the flutter clock; at 3
+to 5 they buzzed on the made trees). `sway_offset` (C++) and
 `wind_offset` (common.slang) are the same function, line for line;
 `max_sway_offset`/`wind_reach` bound it. raster.slang moves each vertex as
 it draws it and resolve.slang moves the three corners it finds the hit on
