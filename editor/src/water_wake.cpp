@@ -27,6 +27,10 @@ constexpr float k_left_depth = 0.05f;
 // (two ponds a step apart), and a lake left beside the scene's water
 // within this of its level stands at that water's level exactly.
 constexpr double k_left_under = 0.1;
+// A river covers what stands this far over it too: running water heaps up over a hole in its
+// bed and behind a bend by its speed (2 m/s is 0.2 m), which is the river still, not a pool
+// lying on it.
+constexpr double k_left_under_river = 0.5;
 // A corner of the surface with no wet cell round it is written half a
 // metre under its ground (water_sim_mesh.slang): wet when over half of that.
 constexpr float k_corner_dry = 0.25f;
@@ -46,6 +50,9 @@ constexpr double k_out_widths = 3.0;
 constexpr double k_rising_least = 0.0005;
 // Ground sliding this far a pass in some cell (metres) keeps the window awake.
 constexpr float k_slump_still = 0.002f;
+// A river's window is as rough as keeps the river at its flow (Manning's n), within these.
+// (A slow river down steep ground wants a great deal: 1 in 20, 1 m deep at 0.5 m/s is 0.45.)
+constexpr double k_rough_least = 0.01, k_rough_most = 1.0;
 // A shore is traced this near the squares' sides (of a square's side).
 constexpr double k_shore_within = 0.25;
 // Frames the physics keeps the last surface read with no new one.
@@ -431,9 +438,8 @@ void WaterWake::watch(const render::WaterSimSurface& surface) {
 // How much water the struck ground still lacks (cubic metres): over the
 // cells a dent lowered, how far the surface stands under the water as it
 // was woken there. It falls as the hole fills; how fast is what the hole
-// takes of the river. (Measured on the hole alone: the window's own flow
-// settles to what its held ends and its bed make of it, not to the
-// river's as authored, and says nothing of what a hole takes.)
+// takes of the river. (Measured on the hole alone: what leaves the window
+// also carries what its held cells give and take.)
 double WaterWake::lack(const render::WaterSimSurface& surface, const std::vector<u8>& wet) const {
     const u32 n = m_grid->width();
     const u32 per = std::max(1u, static_cast<u32>(std::lround(surface.spacing / m_grid->spacing())));
@@ -634,8 +640,9 @@ std::vector<world::Water> WaterWake::leave(const world::Scene& scene) {
                 continue; // (dry; the sponge is the scene's water held; no ground)
             }
             const std::optional<world::WaterHere> here = over.at(i, j);
+            const bool runs = here && here->water != nullptr && here->water->kind == world::WaterKind::river;
             if (here && static_cast<double>(here->level) >=
-                            m_origin.y + static_cast<double>(top) - k_left_under) {
+                            m_origin.y + static_cast<double>(top) - (runs ? k_left_under_river : k_left_under)) {
                 beside[at] = here->level;
                 continue; // (the scene's water stands there as high)
             }
@@ -1290,9 +1297,47 @@ void WaterWake::wake(const world::Scene& scene, const PhysicsState::DentMark& ma
             }
         }
     }
-    // A river starts at its flow; held higher upstream than down at the
-    // window's edge, its slope keeps it running (the sponge itself calms it).
+    // A river starts at its flow.
     grid->set_velocity(flow_x, flow_z);
+    // The band round the window lets it in and out at that flow (calmed to none it would start
+    // from rest inside: a step down at the upstream side, a standing wave and a flood further
+    // on), and the bed is as rough as keeps it at that flow down its own slope: the river as
+    // made is the window's water at rest.
+    grid->set_held_velocity(flow_x, flow_z);
+    {
+        double rough = 0.0, weight = 0.0;
+        bool river_cells = false;
+        const float dry = k_dry * 0.5f; // (m_woken: k_dry where no water)
+        for (u32 j = 1; j + 1 < n; ++j) {
+            for (u32 i = 1; i + 1 < n; ++i) {
+                const usize c = grid->cell(i, j);
+                const double speed = std::sqrt(static_cast<double>(flow_x[c]) * flow_x[c] + static_cast<double>(flow_z[c]) * flow_z[c]);
+                const double deep = static_cast<double>(grid->depth()[c]);
+                const float west = m_woken[c - 1], east = m_woken[c + 1], south = m_woken[c - n], north = m_woken[c + n];
+                if (!(speed > 0.1) || !(deep > 0.05) || !std::isfinite(speed) || west <= dry || east <= dry ||
+                    south <= dry || north <= dry) {
+                    continue;
+                }
+                river_cells = true;
+                // How steeply its surface falls the way it runs.
+                const double fall = -(static_cast<double>(east - west) * flow_x[c] + static_cast<double>(north - south) * flow_z[c]) /
+                                    (2.0 * static_cast<double>(spacing) * speed);
+                if (!(fall > 0.0)) {
+                    continue; // (level there, or made running uphill: nothing to learn from)
+                }
+                // (By depth; each within what a bed can be: one beside another water's level
+                // reads a fall that is not there.)
+                rough += deep * std::clamp(std::cbrt(deep * deep) * std::sqrt(fall) / speed, k_rough_least, k_rough_most);
+                weight += deep;
+            }
+        }
+        if (weight > 0.0) {
+            grid->set_roughness(static_cast<float>(std::clamp(rough / weight, k_rough_least, k_rough_most)));
+        } else if (river_cells) {
+            // A river level all along (or made uphill): it coasts on its held speed.
+            grid->set_roughness(static_cast<float>(k_rough_least));
+        }
+    }
     m_grid = std::move(grid);
     m_water = scene.water; // (changed while awake: it sleeps)
     m_bed = m_grid->bed();

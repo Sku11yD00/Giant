@@ -53,6 +53,8 @@ WaterSim::Layout WaterSim::layout_for(u32 width, u32 height) {
     l.w = take(faces_z);
     l.w2 = take(faces_z);
     l.qz = take(faces_z);
+    l.hold_u = take(faces_x);
+    l.hold_w = take(faces_z);
     l.end = at;
     return l;
 }
@@ -138,7 +140,8 @@ bool WaterSim::start(rhi::CommandList& cmd, const ShallowWater& grid) {
                     upload(cmd, l.depth, grid.depth()) && upload(cmd, l.u, grid.speed_x()) &&
                     upload(cmd, l.w, grid.speed_z()) && upload(cmd, l.qx, grid.flow_x()) &&
                     upload(cmd, l.qz, grid.flow_z()) && upload(cmd, l.hold, grid.hold()) &&
-                    upload(cmd, l.hold_rate, grid.hold_rate());
+                    upload(cmd, l.hold_rate, grid.hold_rate()) &&
+                    upload(cmd, l.hold_u, grid.hold_speed_x()) && upload(cmd, l.hold_w, grid.hold_speed_z());
     // (share: written each step before it is read)
     if (!ok) {
         m_width = m_height = 0;
@@ -248,6 +251,8 @@ gpu::WaterSimPush WaterSim::push_for(float seconds) const {
     p.hold = m_layout.hold;
     p.hold_rate = m_layout.hold_rate;
     p.lift_next = m_layout.lift_next;
+    p.hold_u = m_layout.hold_u;
+    p.hold_w = m_layout.hold_w;
     p.sources = rhi::k_no_descriptor;
     return p;
 }
