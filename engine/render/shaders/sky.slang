@@ -548,10 +548,6 @@ void cs_clouds(uint3 id : SV_DispatchThreadID) {
         const bool stirring = (s.flags & 4u) != 0u;
         uint fine_left = k_stir_fine_steps;
         bool fine_begun = false;
-        // (Fine steps take the sunlight worked out at most k_stir_light_reuse
-        // back along the ray: the light changes slowly, the density does not.)
-        float lit_at = -1.0e9;
-        float3 lit = float3(0.0, 0.0, 0.0);
         for (uint i = 0; i < steps + k_stir_fine_steps && t < leave && transmittance > 0.01; ++i) {
             const float3 p = dir * t;
             float h;
@@ -610,11 +606,7 @@ void cs_clouds(uint3 id : SV_DispatchThreadID) {
                 const float3 ambient = lerp(lerp(below * 0.5 + above * 0.3, above, h), deck_light, s.cloud_cover) *
                                        lerp(0.7, 1.0, h);
                 // The sky's light from all round, scattered evenly (a third reaches the eye).
-                if (step >= ds || t - lit_at > k_stir_light_reuse) {
-                    lit = s.sun_light * cloud_sun_scatter(tau_to_sun(s, p), phases);
-                    lit_at = t;
-                }
-                const float3 in_light = lit + ambient * 0.33;
+                const float3 in_light = s.sun_light * cloud_sun_scatter(tau_to_sun(s, p), phases) + ambient * 0.33;
                 const float step_t = exp(-sigma * step);
                 // Energy-conserving: the light scattered in over the step, as it is attenuated.
                 light += transmittance * in_light * (1.0 - step_t);
