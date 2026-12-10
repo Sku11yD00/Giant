@@ -636,9 +636,10 @@ float cloud_shape_of(Sky s, float3 p, float outline, float h, float torn, float 
     const float erode = lerp(0.45, 0.3, smoothstep(0.8, 1.0, s.cloud_cover));
     float shape = cloud_remap(outline, (1.0 - low) * erode, 1.0);
     if (detail > 0.0 && shape > 0.0) {
-        // (Stirred cloud: the detail slides as it heals, so the edges churn.)
-        const float3 churn = float3(torn * 0.3, torn * 0.2, 0.0);
-        const float4 d = cloud_noise(s, billow_at(s, p, k_billow_detail_metres) + float3(0.37, 0.73, 0.11) + churn);
+        // (No offset by `torn` here: it changes across a hole's rim within a
+        // stir texel or two, and an offset that changes across space squeezes
+        // the noise into stripes.)
+        const float4 d = cloud_noise(s, billow_at(s, p, k_billow_detail_metres) + float3(0.37, 0.73, 0.11));
         const float fine = d.g * 0.55 + d.b * 0.3 + d.a * 0.15;
         // Wispy (the noise turned over) near the base, billowed above.
         const float edge = lerp(1.0 - fine, fine, saturate(h * 3.0));
