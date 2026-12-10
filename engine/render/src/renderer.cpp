@@ -1519,6 +1519,7 @@ void Renderer::remove_mesh(MeshId id) {
     destroy(m_meshes[id]); // the slot stays, empty, until a new mesh takes it
     m_streamer->remove(id);
     m_voxels->forget_mesh(id);
+    m_shadows->forget_mesh(id); // (what takes the id next may have its bounds: its casters are redrawn)
     m_free_meshes.push_back(id);
     ++m_meshes_version;
 }
