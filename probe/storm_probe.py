@@ -61,8 +61,8 @@ def main() -> int:
             pos, look = views[vname]
             tool("set_camera", {"position": pos, "look_at": look})
             time.sleep(2.0)
-            for k in range(12):
-                shot(f"flash_{vname}_{k:02d}", settle=0.15)
+            for k in range(40):
+                shot(f"flash_{vname}_{k:02d}", settle=0.05)
         # Under a storm.
         tool("set_weather", {"preset": "storm"})
         tool("set_time", {"on": True, "hours": 15.0, "day": 172, "latitude": 45, "speed": 0})
