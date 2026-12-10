@@ -228,6 +228,12 @@ constexpr u32 k_fog_light_width = 160; // its k_fog_light_width, _height, _slice
 constexpr u32 k_fog_light_height = 90;
 constexpr u32 k_fog_light_slices = 64;
 constexpr u32 k_cloud_map_size = 512;
+// The clouds' billows (sky_common.slang cloud_noise): a cube of noise this
+// many texels a side, its slices in a square atlas, each with a border texel.
+constexpr u32 k_cloud_noise_size = 64;
+constexpr u32 k_cloud_noise_slices_across = 8;
+constexpr u32 k_cloud_noise_atlas = (k_cloud_noise_size + 2) * k_cloud_noise_slices_across;
+static_assert(k_cloud_noise_slices_across * k_cloud_noise_slices_across == k_cloud_noise_size);
 constexpr u32 k_cloud_shadow_size = 256;
 constexpr double k_cloud_shadow_metres = 32000.0; // the square the cloud shadow map covers
 constexpr u32 k_cover_size = 256;        // the cover map (sky_common.slang has the same)
@@ -386,7 +392,7 @@ Renderer::~Renderer() {
                                       m_histogram_readback[2]}) {
         m_device.destroy(b);
     }
-    for (const rhi::TextureHandle t : {m_sky_view, m_cloud_map, m_cloud_shadow, m_clouds_a, m_clouds_b, m_cover, m_cover_falling, m_sky_multi,
+    for (const rhi::TextureHandle t : {m_sky_view, m_cloud_map, m_cloud_noise, m_cloud_shadow, m_clouds_a, m_clouds_b, m_cover, m_cover_falling, m_sky_multi,
                                        m_sky_aerial, m_sky_aerial_through, m_sky_ambient, m_air_light}) {
         m_device.destroy(t);
     }
@@ -7070,11 +7076,12 @@ bool Renderer::ensure_sky_targets() {
         desc.name = name;
         t = m_device.create_texture(desc);
     };
-    if (!m_cloud_map.valid()) {
+    if (!m_cloud_map.valid() || !m_cloud_noise.valid()) {
         m_cloud_map_made = false;
     }
     make(m_sky_view, k_sky_view_width, k_sky_view_height, rhi::Format::rgba16_float, "sky view");
     make(m_cloud_map, k_cloud_map_size, k_cloud_map_size, rhi::Format::rgba8_unorm, "cloud pattern");
+    make(m_cloud_noise, k_cloud_noise_atlas, k_cloud_noise_atlas, rhi::Format::rgba8_unorm, "cloud billows");
     make(m_cloud_shadow, k_cloud_shadow_size, k_cloud_shadow_size, rhi::Format::rgba16_float, "cloud shadows");
     make(m_cover, k_cover_size, k_cover_size, rhi::Format::r32_float, "weather: cover from above");
     make(m_cover_falling, k_cover_size, k_cover_size, rhi::Format::r32_float, "weather: cover from above, with big bodies");
@@ -7095,7 +7102,7 @@ bool Renderer::ensure_sky_targets() {
         m_sky_multi_haze = -1.0f;
     }
     make(m_sky_ambient, 9, 1, rhi::Format::rgba16_float, "sky: its light from all round");
-    if (!m_sky_view.valid() || !m_cloud_map.valid() || !m_cloud_shadow.valid() || !m_cover.valid() || !m_cover_falling.valid() || !m_clouds_a.valid() ||
+    if (!m_sky_view.valid() || !m_cloud_map.valid() || !m_cloud_noise.valid() || !m_cloud_shadow.valid() || !m_cover.valid() || !m_cover_falling.valid() || !m_clouds_a.valid() ||
         !m_clouds_b.valid() || !m_sky_multi.valid() || !m_sky_aerial.valid() || !m_sky_aerial_through.valid() ||
         !m_sky_ambient.valid() || !m_air_light.valid()) {
         m_sky_failed = true;
@@ -7179,6 +7186,7 @@ bool Renderer::draw_sky(rhi::CommandList& cmd, const FrameData& data, const Fram
     p.full_size[1] = static_cast<float>(m_height);
     p.sky_view = m_device.read_descriptor(m_sky_view);
     p.cloud_map = m_device.read_descriptor(m_cloud_map);
+    p.cloud_noise = m_device.read_descriptor(m_cloud_noise);
     p.cloud_shadow = m_device.read_descriptor(m_cloud_shadow);
     p.clouds_a = m_device.read_descriptor(m_clouds_a);
     p.clouds_b = m_device.read_descriptor(m_clouds_b);
@@ -7286,12 +7294,18 @@ bool Renderer::draw_sky(rhi::CommandList& cmd, const FrameData& data, const Fram
     const auto groups = [](u32 n) { return (n + 7) / 8; };
     cmd.begin_timing("sky");
     if (!m_cloud_map_made) {
+        // The pattern and the billows' atlas, in one pass.
         cmd.barrier(m_cloud_map, rhi::ResourceState::shader_write);
+        cmd.barrier(m_cloud_noise, rhi::ResourceState::shader_write);
         cmd.set_pipeline(m_cloud_map_pass);
         push.target = m_device.write_descriptor(m_cloud_map);
+        push.target_b = m_device.write_descriptor(m_cloud_noise);
         cmd.push(push);
-        cmd.dispatch(groups(k_cloud_map_size), groups(k_cloud_map_size));
+        const u32 made = std::max(k_cloud_map_size, k_cloud_noise_atlas);
+        cmd.dispatch(groups(made), groups(made));
+        push.target_b = 0u;
         cmd.barrier(m_cloud_map, rhi::ResourceState::shader_read);
+        cmd.barrier(m_cloud_noise, rhi::ResourceState::shader_read);
         m_cloud_map_made = true;
     }
     if (physical && p.haze != m_sky_multi_haze) {

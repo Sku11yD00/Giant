@@ -3166,6 +3166,105 @@ GIANT_TEST("render: d3d12 draws a blue sky, grey under overcast clouds that shad
     device->destroy(target);
 }
 
+GIANT_TEST("render: d3d12 fair-weather clouds have shaded sides and gaps of blue, and do not jump where their pattern wraps") {
+    rhi::DeviceDesc desc;
+    desc.backend = rhi::Backend::d3d12;
+    desc.software_adapter = true;
+    desc.debug_layer = true;
+    auto device = rhi::create_device(desc);
+    if (device == nullptr) {
+        return; // not on Windows
+    }
+    auto renderer = Renderer::create(*device);
+    GIANT_CHECK(renderer != nullptr);
+    if (renderer == nullptr) {
+        return;
+    }
+    constexpr u32 k_w = 128, k_h = 96;
+    rhi::TextureDesc target_desc;
+    target_desc.width = k_w;
+    target_desc.height = k_h;
+    target_desc.format = rhi::Format::rgba8_srgb;
+    target_desc.usage = rhi::TextureUsage::render_target;
+    const rhi::TextureHandle target = device->create_texture(target_desc);
+    FrameInput frame;
+    frame.settings.auto_exposure = false;
+    frame.settings.bloom = false;
+    // Looking up: the whole view above the horizon (its lower edge 5 degrees up).
+    frame.view.position = {31999.0, 2.0, 0.0};
+    frame.view.orientation = quat_from_axis_angle({1.0f, 0.0f, 0.0f}, degrees_to_radians(50.0f));
+    frame.view.vertical_fov_degrees = 90.0f;
+    frame.lighting.sun_direction = normalize_or_zero(Vec3{0.3f, 0.6f, 0.5f});
+    frame.lighting.sun_light = {2.6f, 2.5f, 2.3f};
+    frame.lighting.sky_light = {0.15f, 0.25f, 0.45f};
+    frame.lighting.ground_light = {0.08f, 0.07f, 0.06f};
+    frame.sky.on = true;
+    frame.sky.sun_top = {3.0f, 3.0f, 3.0f};
+    frame.sky.cloud_cover = 0.5f;
+    frame.sky.cloud_density = 0.6f;
+    frame.sky.cloud_base = 1500.0f;
+    frame.sky.cloud_top = 3500.0f;
+    frame.settings.physical_sky = false;
+    frame.settings.gi = false;
+    frame.settings.voxel_world = false;
+    frame.settings.shadows = false;
+    frame.settings.antialiasing = false;
+    const auto draw = [&] {
+        for (int i = 0; i < 6; ++i) {
+            rhi::CommandList* cmd = device->begin_frame(nullptr);
+            GIANT_CHECK(cmd != nullptr);
+            if (cmd != nullptr) {
+                renderer->render(*cmd, target, frame);
+                device->end_frame();
+            }
+        }
+        device->wait_idle();
+        return device->read_texture(target);
+    };
+    const std::vector<u8> image = draw();
+    GIANT_CHECK(renderer->last_stats().clouds);
+    // Two metres on, the camera's place in the clouds' pattern (32 km a
+    // tile) wraps round: the clouds must stay where they were (the
+    // billows once repeated a fraction of a time a tile and jumped).
+    frame.view.position = {32001.0, 2.0, 0.0};
+    const std::vector<u8> wrapped = draw();
+    GIANT_CHECK(image.size() == usize{k_w} * k_h * 4 && wrapped.size() == image.size());
+    if (image.size() == usize{k_w} * k_h * 4 && wrapped.size() == image.size()) {
+        // Cloud: about as red as blue; sky: far bluer.
+        usize cloud = 0;
+        usize blue = 0;
+        double sum = 0.0;
+        double square = 0.0;
+        double moved = 0.0;
+        for (usize i = 0; i < image.size(); i += 4) {
+            const int r = image[i], g = image[i + 1], b = image[i + 2];
+            moved += std::abs(r - wrapped[i]) + std::abs(g - wrapped[i + 1]) + std::abs(b - wrapped[i + 2]);
+            if (b - r < 25) {
+                ++cloud;
+                const double l = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+                sum += l;
+                square += l * l;
+            } else {
+                ++blue;
+            }
+        }
+        const double pixels = static_cast<double>(image.size() / 4);
+        const double mean = cloud > 0 ? sum / static_cast<double>(cloud) : 0.0;
+        const double spread = cloud > 0 ? std::sqrt(std::max(square / static_cast<double>(cloud) - mean * mean, 0.0)) : 0.0;
+        std::printf("fair clouds: %zu cloud pixels, %zu sky, brightness %.1f +- %.1f, %.2f levels apart across the wrap\n",
+                    cloud, blue, mean, spread, moved / pixels / 3.0);
+        GIANT_CHECK(cloud > image.size() / 4 / 20); // some cloud...
+        GIANT_CHECK(blue > image.size() / 4 / 20);  // ...and some sky between
+        GIANT_CHECK(mean > 60.0);                   // lit, not dark lumps
+        // Shaded, not cut out of one flat colour.
+        GIANT_CHECK(spread > 6.0);
+        GIANT_CHECK(moved / pixels / 3.0 < 2.0);
+    }
+    GIANT_CHECK(!device->device_lost());
+    GIANT_CHECK(device->validation_errors() == 0);
+    device->destroy(target);
+}
+
 GIANT_TEST("render: d3d12 night sky: stars that turn with the sky, a moon lit by its phase") {
     rhi::DeviceDesc desc;
     desc.backend = rhi::Backend::d3d12;

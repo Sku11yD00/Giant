@@ -1766,12 +1766,15 @@ cut into tiles, one per world cell, kept in `Scene::terrain`:
   by air mass, the sky greyed by cloud). The renderer gets a `Sky` in
   `FrameInput` and runs, before shading (`sky.slang`, `sky_common.slang`):
   a 192x108 sky-view table of single scattering (Rayleigh and Mie, round
-  earth), a 512^2 tiling cloud pattern made once, a 256^2 cloud shadow map
+  earth), a 512^2 tiling cloud pattern made once (with it, a 64^3 tiling
+  noise of billows kept as an 8 x 8 atlas of its slices, each with a border
+  texel: the clouds' 3D shape, whole repeats to a pattern tile), a 256^2 cloud shadow map
   over 32 km about where the sun's rays from the ground near the camera meet the cloud base (snapped to texels; past it, the clouds' mean shade), and half-resolution
   volumetric clouds (a shell between base and top, a fixed dither, no
   temporal history: rule 2) written as light and transmittance plus the
   distances to the first cloud and to the scene. The resolve upsamples the
-  clouds by nearest depth, composites them over sky and scene, adds height
+  clouds (the four half-resolution texels at the pixel's depth blended
+  bilinearly), composites them over sky and scene, adds height
   fog (exponential in height, capped at 30 km) and darkens the sun by the
   cloud shadow (screen reflections are added scaled by what of the pixel comes through). A change of cloud size rescales the wind offset about the camera, so the clouds overhead stay put. Settings `clouds`, `cloud_steps` (48) and `cloud_shadows`.
   Not yet: lightning, clouds parting round giants.

@@ -29,6 +29,15 @@ static const uint k_sky_view_width = 192;
 static const uint k_sky_view_height = 108;
 static const uint k_cloud_shadow_size = 256;
 static const uint k_cloud_map_size = 512;
+// The clouds' billows: a cube of noise this many texels a side, its slices
+// laid out k_cloud_noise_slices_across to a row in a square atlas, each with
+// a border texel (gpu: renderer.cpp's of the same names).
+static const uint k_cloud_noise_size = 64;
+static const uint k_cloud_noise_slices_across = 8;
+static const uint k_cloud_noise_atlas = (k_cloud_noise_size + 2) * k_cloud_noise_slices_across;
+// Metres the billows' noise repeats over, and the edges' detail.
+static const float k_billow_metres = 2600.0;
+static const float k_billow_detail_metres = 420.0;
 // Where a pixel has no cloud in front of it (km, as the cloud target stores it).
 static const float k_no_cloud_km = 60000.0;
 // The physical sky's tables (sizes the CPU makes them): light scattered
@@ -106,8 +115,9 @@ struct Sky {
     float fog_light_far;  // metres its last slice ends
     uint cover_bodies;    // big bodies' capsules over the cover map (the cover pass's push has the list)
     uint cover_falling;   // the cover map with them in it: what falls stops at them too (r32; with none, the cover map)
+    uint cloud_noise;     // the billows' atlas (cloud_noise)
 };
-static const uint k_sky_params_bytes = 352;
+static const uint k_sky_params_bytes = 368;
 // Light in the air (fog_light.slang): froxels across, up and deep, the
 // slices side by side (gpu: renderer.cpp's of the same names).
 static const uint k_fog_light_width = 160;
@@ -208,6 +218,8 @@ Sky load_sky(uint descriptor, uint offset) {
     s.fog_light_far = r21.y;
     s.cover_bodies = asuint(r21.z);
     s.cover_falling = asuint(r21.w);
+    const uint4 r22 = b.Load4(offset + 352);
+    s.cloud_noise = r22.x;
     return s;
 }
 
@@ -513,32 +525,90 @@ float4 cloud_pattern(Sky s, float2 xz, float scale) {
     return read_texture(s.cloud_map).SampleLevel(get_sampler(k_sampler_linear_wrap), uv, 0.0);
 }
 
-// How dense the clouds are (0 to 1) at a camera-relative point; `detail`
-// erodes their edges (the view's march), off for the light's.
-float cloud_shape(Sky s, float3 p, bool detail) {
-    const float h = (height_at(s.cam_alt, p) - s.cloud_base) / max(s.cloud_top - s.cloud_base, 1.0);
+// The billows' noise at a point given in repeats of it (each of x, y, z
+// wraps at 1): two bilinear reads of the atlas, a slice either side.
+float4 cloud_noise(Sky s, float3 at) {
+    const float n = float(k_cloud_noise_size);
+    const float z = frac(at.z) * n - 0.5;
+    const float zf = floor(z);
+    const float blend = z - zf;
+    const uint z0 = uint(int(zf) + int(k_cloud_noise_size)) % k_cloud_noise_size;
+    const uint z1 = (z0 + 1u) % k_cloud_noise_size;
+    const float2 xy = frac(at.xy) * n + 1.0; // (past the slice's border texel)
+    const float tile = n + 2.0;
+    const float atlas = float(k_cloud_noise_atlas);
+    Texture2D<float4> t = read_texture(s.cloud_noise);
+    const SamplerState clamped = get_sampler(k_sampler_linear_clamp);
+    const float2 o0 = float2(float(z0 % k_cloud_noise_slices_across), float(z0 / k_cloud_noise_slices_across)) * tile;
+    const float2 o1 = float2(float(z1 % k_cloud_noise_slices_across), float(z1 / k_cloud_noise_slices_across)) * tile;
+    return lerp(t.SampleLevel(clamped, (o0 + xy) / atlas, 0.0), t.SampleLevel(clamped, (o1 + xy) / atlas, 0.0), blend);
+}
+
+// remap: v from [lo, hi] onto [0, 1].
+float cloud_remap(float v, float lo, float hi) { return saturate((v - lo) / max(hi - lo, 1e-4)); }
+
+// The clouds' outline from their 2D pattern alone (0 to 1): where it is 0
+// there is no cloud, whatever the billows (they only take away).
+// `h`: the height through the layer (0 base, 1 top).
+float cloud_outline(Sky s, float3 p, out float h) {
+    h = (height_at(s.cam_alt, p) - s.cloud_base) / max(s.cloud_top - s.cloud_base, 1.0);
     if (h <= 0.0 || h >= 1.0) {
         return 0.0;
     }
     const float4 m = cloud_pattern(s, p.xz, 1.0);
     const float base = m.r * 0.65 + m.g * 0.35;
-    const float cover = saturate(s.cloud_cover);
+    // (Somewhat more than asked of the pattern: the billows eat into it, and
+    // a sky asked for 0.95 or more is shut.)
+    const float cover = saturate(s.cloud_cover * 1.2 + 0.03);
     float coverage = saturate((base - (1.0 - cover)) / max(cover, 0.05));
     if (cover >= 0.999) {
         coverage = max(coverage, 0.6); // overcast: no gaps
     }
-    // Flat bases, rounded tops that reach higher where the pattern says.
+    // Rounded bases, rounded tops that reach higher where the pattern says.
     const float tall = lerp(0.45, 1.0, m.a);
-    const float profile = smoothstep(0.0, 0.08, h) * (1.0 - smoothstep(tall * 0.55, tall, h));
-    float shape = coverage * profile;
-    if (detail && shape > 0.0) {
-        // Two slices of the detail pattern slid by height stand in for 3D noise.
-        const float4 d0 = cloud_pattern(s, p.xz + float2(h * 900.0, h * 400.0), 7.0);
-        const float4 d1 = cloud_pattern(s, p.xz - float2(h * 500.0, h * 1100.0), 13.0);
-        const float erode = d0.b * 0.6 + d1.b * 0.4;
-        shape = saturate((shape - erode * 0.35 * (1.0 - shape)) / 0.75);
+    const float profile = smoothstep(0.0, 0.12, h) * (1.0 - smoothstep(tall * 0.45, tall, h));
+    return coverage * profile;
+}
+
+// The billows' noise coordinates at a camera-relative point for a repeat
+// of about `metres`: rounded so a whole number of repeats fits the
+// pattern's tile, or the billows would jump each time the camera's place
+// in the pattern wraps (crossing a tile, or the wind carrying it over).
+float3 billow_at(Sky s, float3 p, float metres) {
+    const float reps = max(round(s.cloud_tile / metres), 1.0);
+    const float repeat = s.cloud_tile / reps;
+    return float3((s.cam_xz.x + p.x) / repeat, (s.cam_xz.y + p.z) / repeat, height_at(s.cam_alt, p) / repeat);
+}
+
+// How dense the clouds are (0 to 1) where the outline (cloud_outline, > 0)
+// and the height through the layer `h` are known: the outline carved by 3D
+// billows (so they have round sides, lumpy bases and cauliflower tops, not
+// the pattern drawn upwards). `detail` (0 to 1: the view's march, faded
+// out where a step or a pixel spans more than the detail; 0 for the
+// light's) erodes their edges finer still: wisps low down, billows high up.
+float cloud_shape_of(Sky s, float3 p, float outline, float h, float detail) {
+    const float4 n = cloud_noise(s, billow_at(s, p, k_billow_metres));
+    // (Spread over 0 to 1: the channels' mean sits low.)
+    const float low = saturate((n.r * 0.55 + n.g * 0.3 + n.b * 0.15 - 0.1) * 1.8);
+    // Thin parts (edges, base, top) are eaten most; a deck's middle keeps
+    // its body (an overcast sky stays shut).
+    const float erode = lerp(0.45, 0.3, smoothstep(0.8, 1.0, s.cloud_cover));
+    float shape = cloud_remap(outline, (1.0 - low) * erode, 1.0);
+    if (detail > 0.0 && shape > 0.0) {
+        const float4 d = cloud_noise(s, billow_at(s, p, k_billow_detail_metres) + float3(0.37, 0.73, 0.11));
+        const float fine = d.g * 0.55 + d.b * 0.3 + d.a * 0.15;
+        // Wispy (the noise turned over) near the base, billowed above.
+        const float edge = lerp(1.0 - fine, fine, saturate(h * 3.0));
+        shape = cloud_remap(shape, edge * 0.4 * detail, 1.0);
     }
     return shape;
+}
+
+// The same from the point alone (0 where there is no cloud).
+float cloud_shape(Sky s, float3 p, float detail) {
+    float h;
+    const float outline = cloud_outline(s, p, h);
+    return outline > 0.0 ? cloud_shape_of(s, p, outline, h, detail) : 0.0;
 }
 
 // The cloud layer's span along a ray from the camera: (enter, leave), or
@@ -760,23 +830,40 @@ float4 clouds_at(Sky s, uint2 pixel, float distance, out float first) {
     Texture2D<float4> ta = read_texture(s.clouds_a);
     Texture2D<float4> tb = read_texture(s.clouds_b);
     const float want = log2(max(distance, 1.0) * 0.001 + 1.0);
+    const float2 frac_at = at - float2(base);
+    // The four texels round the pixel, each scored by how far its scene
+    // depth is from the pixel's: the nearest in depth gives where the clouds
+    // start; those as near as it (within a tenth of a doubling, so the sky
+    // and a surface never mix) are blended bilinearly, so cloud edges are
+    // smooth rather than drawn in 2x2 blocks.
+    float score[4];
+    int2 q[4];
     float best = 3.0e38;
-    int2 pick = clamp(base, int2(0, 0), hsize - 1);
+    int pick = 0;
     [unroll] for (int k = 0; k < 4; ++k) {
-        const int2 q = clamp(base + int2(k & 1, k >> 1), int2(0, 0), hsize - 1);
-        const float d = tb.Load(int3(q, 0)).y;
-        const float score = abs(log2(d + 1.0) - want);
-        if (score < best) {
-            best = score;
-            pick = q;
+        q[k] = clamp(base + int2(k & 1, k >> 1), int2(0, 0), hsize - 1);
+        const float d = tb.Load(int3(q[k], 0)).y;
+        score[k] = abs(log2(d + 1.0) - want);
+        if (score[k] < best) {
+            best = score[k];
+            pick = k;
         }
     }
-    const float4 b = tb.Load(int3(pick, 0));
+    const float4 b = tb.Load(int3(q[pick], 0));
     first = b.x * 1000.0;
     if (distance < first) {
         return float4(0.0, 0.0, 0.0, 1.0); // the pixel is in front of the clouds
     }
-    float4 a = ta.Load(int3(pick, 0));
+    float4 a = float4(0.0, 0.0, 0.0, 0.0);
+    float total = 0.0;
+    [unroll] for (int k = 0; k < 4; ++k) {
+        const float wx = (k & 1) != 0 ? frac_at.x : 1.0 - frac_at.x;
+        const float wy = (k >> 1) != 0 ? frac_at.y : 1.0 - frac_at.y;
+        const float w = score[k] <= best + 0.1 ? max(wx * wy, 1e-4) : 0.0;
+        a += ta.Load(int3(q[k], 0)) * w;
+        total += w;
+    }
+    a /= total;
     // Nearer than where the march ended (the far field's voxels are not in
     // depth): only the share of the clouds in front of it, by distance.
     const float end = b.z * 1000.0;
