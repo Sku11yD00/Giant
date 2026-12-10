@@ -230,6 +230,8 @@ void PhysicsState::notice_scene(const world::Scene& scene) {
     m_recent.clear();
     m_wet.clear(); // (its bodies' ids made again)
     m_ground.forget(); // another scene's ground
+    m_water_left.clear(); // (and the water left on it)
+    m_water_lifted = false;
     m_game_ground.forget();
     m_restore_ground = false;
     // The scene's bodies and the trunks all go: the world cleared whole
@@ -328,6 +330,45 @@ void PhysicsState::restore_ground(world::Scene& scene) {
     if (!m_restore_ground) return;
     m_restore_ground = false;
     m_ground.restore(scene.terrain);
+    lift_water(scene); // (the water left on the dented ground goes with it)
+    m_water_left.clear();
+    m_water_lifted = false;
+}
+
+void PhysicsState::leave_water(world::Scene& scene, std::vector<world::Water> lakes) {
+    notice_scene(scene);
+    restore_ground(scene);
+    if (!m_on || m_water_lifted) return;
+    for (world::Water& lake : lakes) {
+        const auto named = [&](const world::Water& w) { return w.name == lake.name; };
+        if (scene.water.size() >= world::k_max_waters || std::ranges::any_of(scene.water, named)) continue;
+        scene.water.push_back(lake);
+        m_water_left.push_back(std::move(lake));
+    }
+}
+
+// Those of them still in the scene as they were left (one edited or
+// removed since is the scene's own now: forgotten).
+void PhysicsState::lift_water(world::Scene& scene) {
+    if (m_water_lifted) return;
+    std::erase_if(m_water_left, [&](const world::Water& left) {
+        const auto it = std::ranges::find(scene.water, left);
+        if (it == scene.water.end()) return true;
+        scene.water.erase(it);
+        return false;
+    });
+    m_water_lifted = true;
+}
+
+void PhysicsState::put_back_water(world::Scene& scene) {
+    if (!m_water_lifted) return;
+    m_water_lifted = false;
+    std::erase_if(m_water_left, [&](const world::Water& left) {
+        const auto named = [&](const world::Water& w) { return w.name == left.name; };
+        if (scene.water.size() >= world::k_max_waters || std::ranges::any_of(scene.water, named)) return true;
+        scene.water.push_back(left);
+        return false;
+    });
 }
 
 usize PhysicsState::dent(world::Scene& scene, const world::Dent& dent, const DVec3& at) {
@@ -528,12 +569,14 @@ PhysicsState::GroundAsSaved::GroundAsSaved(PhysicsState* physics, world::Scene& 
     // The dents first (they lie over the game's ground), then the game's.
     m_physics->m_ground.lift(scene.terrain);
     m_physics->m_game_ground.lift(scene.terrain);
+    m_physics->lift_water(scene);
 }
 
 PhysicsState::GroundAsSaved::~GroundAsSaved() {
     if (m_physics == nullptr || --m_physics->m_as_saved > 0) return;
     m_physics->m_game_ground.put_back(m_scene.terrain);
     m_physics->m_ground.put_back(m_scene.terrain);
+    m_physics->put_back_water(m_scene);
 }
 
 void PhysicsState::update(world::Scene& scene, const world::SceneChanges& changed, double seconds) {

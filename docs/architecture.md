@@ -5043,6 +5043,29 @@ swimmers use the same lookup. Not yet: the surface's slope (bodies do
 not lean with its waves), and water beside a standing foot reads up to
 its lift high.
 
+**Still again: it sleeps, and leaves a lake (piece 4a).** The window does
+not stay awake. `WaterWake` compares the surface read back for floating
+against the one half a second of the game's clock before (a frame apart
+the camera-relative rounding alone would read as moving): when no corner's
+level moves 5 mm a second and no corner's flow changes 0.05 m/s a second
+for 5 s (`Settings::still_*`), with no foot in it and no new dent, it is
+`settled()`. Then `leave()` makes the scene's water of what it holds and
+the window sleeps: water over ground the scene's water already covers as
+high is the scene's own again (a lake or river is drawn and found
+wherever the ground lies under its level, so a hole struck inside one
+needs nothing); water standing where the scene has none (a crater beside
+a lake that broke into it, a hole wider than its river) becomes a lake a
+joined patch, at its level, its shore traced on the window's ground
+(`basin_outline` over the patch and the ring round it), looking as the
+water that woke it. At most 8 a window, the biggest; patches under 4 m^2
+are let go. `PhysicsState::leave_water` adds them to the scene's water
+and keeps them aside as it keeps the dents: stopping takes them out with
+the dented ground, and a save in between does not hold them
+(`GroundAsSaved`). So afterwards the crater is a lake like any other
+(drawn, floated on, heard, in the voxels) and costs what one costs. Not
+yet: the river below a filling hole running dry (piece 4b); game saves
+keeping these lakes (piece 7).
+
 ## Navigation
 
 `giant/nav/nav.h` says where people can walk and finds the way. The

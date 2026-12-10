@@ -284,3 +284,146 @@ GIANT_TEST("water wake: what floats is given the window's surface as read back, 
     wake.float_on(physics, &surface);
     GIANT_CHECK(!physics.has_moving_water());
 }
+
+namespace {
+
+// The window's surface as the GPU would give it for `wake` (one corner a
+// cell's corner): `level_at` the water's level at a place, or none where
+// it is dry (the ground less half a metre, as the renderer writes it).
+template <typename LevelAt>
+render::WaterSimSurface surface_of(const WaterWake& wake, const world::Scene& scene,
+                                   LevelAt level_at) {
+    render::WaterSimSurface s;
+    const u32 n = wake.grid()->width();
+    const double spacing = static_cast<double>(wake.grid()->spacing());
+    s.start = wake.input().start;
+    s.across = s.down = n + 1;
+    s.spacing = wake.grid()->spacing();
+    for (u32 j = 0; j <= n; ++j) {
+        for (u32 i = 0; i <= n; ++i) {
+            const double x = wake.origin().x + i * spacing, z = wake.origin().z + j * spacing;
+            const std::optional<double> level = level_at(x, z);
+            const double ground = scene.terrain.height_at(x, z).value_or(0.0);
+            s.level.push_back(static_cast<float>(
+                (level && *level > ground ? *level : ground - 0.5) - wake.origin().y));
+            s.flow_x.push_back(0.0f);
+            s.flow_z.push_back(0.0f);
+        }
+    }
+    return s;
+}
+
+} // namespace
+
+GIANT_TEST("water wake: still for long enough it sleeps, leaving a lake where its water stands and "
+           "the scene "
+           "had none; stirred, it stays awake") {
+    world::Scene scene = lake_scene(); // the lake at 2 m over x 0 to 128
+    JobSystem jobs(2);
+    sim::PhysicsWorld physics(jobs);
+    physics.set_water(scene.water);
+    WaterWake wake;
+    WaterWake::Settings s;
+    s.cells = 64;
+    s.spacing = 1.0f;
+    wake.set_settings(s);
+    // A crater just east of the lake's shore (its rim reaching the lake).
+    std::vector<PhysicsState::DentMark> dents{press(scene, 134.0, 128.0, 8.0, 3.0f)};
+    wake.update(scene, dents, {}, 0.1, true);
+    GIANT_CHECK(wake.awake());
+    // The lake as it is, and the crater filled from it to the lake's level
+    // (within 7 m of its middle).
+    const auto filled = [](double x, double z) -> std::optional<double> {
+        const bool crater = (x - 134.0) * (x - 134.0) + (z - 128.0) * (z - 128.0) < 49.0;
+        return x <= 128.0 || crater ? std::optional<double>(2.0) : std::nullopt;
+    };
+    render::WaterSimSurface still = surface_of(wake, scene, filled);
+    render::WaterSimSurface moving = still;
+    // Not settled before its time, and nothing left by asking early.
+    for (int frame = 0; frame < 16; ++frame) { // 4 s
+        wake.float_on(physics, &still);
+        wake.update(scene, {}, {}, 0.25, true);
+    }
+    GIANT_CHECK(!wake.settled() && wake.still_for() > 2.0);
+    GIANT_CHECK(wake.leave(scene).empty() && wake.awake());
+    // A wave through it: the count starts again.
+    for (float& level : moving.level) {
+        level += 0.05f;
+    }
+    for (int frame = 0; frame < 4; ++frame) {
+        wake.float_on(physics, &moving);
+        wake.update(scene, {}, {}, 0.25, true);
+    }
+    GIANT_CHECK(wake.still_for() < 1.0);
+    // A dent inside it: again.
+    for (int frame = 0; frame < 12; ++frame) {
+        wake.float_on(physics, &moving);
+        wake.update(scene, {}, {}, 0.25, true);
+    }
+    GIANT_CHECK(wake.still_for() > 2.0);
+    dents = {press(scene, 120.0, 110.0, 2.0, 0.5f)};
+    wake.update(scene, dents, {}, 0.0, true);
+    GIANT_CHECK(wake.still_for() == 0.0);
+    still = surface_of(wake, scene, filled);
+    // Still for over 5 s: settled.
+    for (int frame = 0; frame < 26 && !wake.settled(); ++frame) {
+        wake.float_on(physics, &still);
+        wake.update(scene, {}, {}, 0.25, true);
+    }
+    GIANT_CHECK(wake.settled());
+    const std::vector<world::Water> left = wake.leave(scene);
+    GIANT_CHECK(!wake.awake() && wake.left() == 1);
+    GIANT_CHECK(left.size() == 1);
+    if (left.size() == 1) {
+        const world::Water& pool = left[0];
+        GIANT_CHECK(pool.name == "lake pool 1" && pool.kind == world::WaterKind::lake);
+        GIANT_CHECK(std::abs(pool.level - 2.0f) < 0.01f);
+        GIANT_CHECK(pool.color == scene.water[0].color &&
+                    pool.turbidity == scene.water[0].turbidity);
+        // The crater's middle is in it; the dry ground east of it, and the lake's middle, are not.
+        const std::vector<world::Water> only{pool};
+        GIANT_CHECK(world::water_at(only, 134.0, 128.0).has_value());
+        GIANT_CHECK(world::water_at(only, 138.0, 128.0).has_value());
+        GIANT_CHECK(!world::water_at(only, 150.0, 128.0).has_value());
+        GIANT_CHECK(!world::water_at(only, 110.0, 128.0).has_value());
+        GIANT_CHECK(!world::shore_crosses_itself(pool.outline));
+    }
+}
+
+GIANT_TEST("water wake: a hole inside its lake leaves nothing (the lake covers it); with a foot "
+           "standing in it "
+           "it does not sleep") {
+    world::Scene scene = lake_scene();
+    JobSystem jobs(2);
+    sim::PhysicsWorld physics(jobs);
+    physics.set_water(scene.water);
+    WaterWake wake;
+    WaterWake::Settings s;
+    s.cells = 64;
+    s.spacing = 1.0f;
+    wake.set_settings(s);
+    std::vector<PhysicsState::DentMark> dents{press(scene, 60.0, 128.0, 6.0, 2.0f)};
+    wake.update(scene, dents, {}, 0.1, true);
+    const auto lake = [](double x, double) -> std::optional<double> {
+        return x <= 128.0 ? std::optional<double>(2.0) : std::nullopt;
+    };
+    render::WaterSimSurface still = surface_of(wake, scene, lake);
+    // A grown foot planted in it the whole time: awake.
+    FootfallState::FootNow foot;
+    foot.at = {60.0, 1.0, 128.0};
+    foot.half_width = 1.0;
+    const std::vector<FootfallState::FootNow> feet{foot};
+    for (int frame = 0; frame < 30; ++frame) {
+        wake.float_on(physics, &still);
+        wake.update(scene, {}, feet, 0.25, true);
+    }
+    GIANT_CHECK(wake.awake() && !wake.settled());
+    // Lifted out: still, settled, and nothing to leave.
+    for (int frame = 0; frame < 30 && !wake.settled(); ++frame) {
+        wake.float_on(physics, &still);
+        wake.update(scene, {}, {}, 0.25, true);
+    }
+    GIANT_CHECK(wake.settled());
+    GIANT_CHECK(wake.leave(scene).empty());
+    GIANT_CHECK(!wake.awake() && wake.left() == 0);
+}

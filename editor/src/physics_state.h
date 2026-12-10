@@ -128,7 +128,16 @@ public:
     static constexpr usize k_dents_kept = 64;
     std::vector<DentMark> take_dents() { return std::exchange(m_dents, {}); }
     const world::GroundDamage& ground() const { return m_ground; }
-    // Stopped: the dented ground put back now (else the next update does).
+    // Lakes the stirred water left while simulating (WaterWake::leave: a
+    // crater filled beside a lake): added to the scene's water so all that
+    // follows water follows them, and kept aside as the dents are: stopping
+    // takes them out again (restore_ground), and a save in between does not
+    // hold them (GroundAsSaved). Those whose name the scene has already,
+    // or past k_max_waters, are left out. Not simulating: nothing.
+    void leave_water(world::Scene& scene, std::vector<world::Water> lakes);
+    const std::vector<world::Water>& water_left() const { return m_water_left; }
+    // Stopped: the dented ground put back now (else the next update does),
+    // and the water left on it taken out.
     void restore_ground(world::Scene& scene);
     // Each frame once the placer swapped in new placements: the cells the
     // forest knows that were placed again, given to it now (so their fallen
@@ -293,6 +302,10 @@ private:
     world::EntityId m_blow_from = 0;
     world::GroundDamage m_ground;
     world::GroundDamage m_game_ground; // under m_ground's dents
+    std::vector<world::Water> m_water_left; // lakes left while simulating, in the scene's water now
+    bool m_water_lifted = false;            // (taken out for a GroundAsSaved)
+    void lift_water(world::Scene& scene);
+    void put_back_water(world::Scene& scene);
     bool m_restore_ground = false;
     u32 m_as_saved = 0; // GroundAsSaved alive
     sim::PhysicsWorld m_physics;

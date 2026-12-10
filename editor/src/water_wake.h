@@ -19,8 +19,9 @@
 // and drawn by the renderer instead.
 //
 // One window at a time (a dent outside it does not move it), awake until
-// the scene or its water changes or the simulation stops (piece 4 puts it to sleep once
-// still, and bakes what it left). What floats and swims is given the
+// the scene or its water changes, the simulation stops, or it has gone
+// still (settled(): then leave() makes lakes of the water it leaves where
+// the scene had none, and it sleeps). What floats and swims is given the
 // window's surface as the GPU last finished it (float_on).
 //
 // View state: not undone, not saved.
@@ -51,6 +52,13 @@ class WaterWake {
         float pull = 10.0f;   // how fast the outermost are pulled to it (1/s; 0.1 to 100)
         float max_speed = 10.0f; // m/s the water may reach (the GPU's steps follow it; 1 to 100)
         u32 max_steps = 8;       // steps a frame at most (1 to 64)
+        // Asleep again once still (piece 4a): its surface moving under
+        // still_level (m/s; 0.0001 to 1) and its flow changing under
+        // still_flow (m/s a second; 0.001 to 10) for still_seconds (1 to
+        // 600), no foot in it and no new dent.
+        float still_level = 0.005f;
+        float still_flow = 0.05f;
+        float still_seconds = 5.0f;
     };
     const Settings& settings() const { return m_settings; }
     // Numbers that are none, or out of range, are put within it.
@@ -84,6 +92,27 @@ class WaterWake {
     // update() puts it to sleep).
     void float_on(sim::PhysicsWorld& physics, render::WaterSimSurface* surface);
 
+    // Still long enough to sleep (Settings::still_*), as float_on's
+    // surfaces show it (compared half a second apart: the GPU's numbers a
+    // few frames old). With none read (the water not drawn) it stays awake.
+    bool settled() const { return m_grid != nullptr && m_still >= m_settings.still_seconds; }
+    double still_for() const { return m_still; }
+    // What it leaves as it goes to sleep (when settled; else nothing, and
+    // it stays awake): the water standing where the scene has none (a
+    // crater beside a lake that broke into it, a hole wider than its
+    // river), each joined patch a lake at its level with its shore traced
+    // on the window's ground, looking as the water that woke it (at most
+    // k_left_most, the biggest; patches under k_left_least square metres
+    // are let go). Water over ground the scene's water covers already is
+    // the scene's own again (it is drawn and found wherever the ground
+    // lies under its level, however deep the hole). Names are new in
+    // `scene`. Then it sleeps. The caller adds them to the scene
+    // (PhysicsState::leave_water: while simulating, as its dents).
+    static constexpr usize k_left_most = 8;
+    static constexpr double k_left_least = 4.0;
+    std::vector<world::Water> leave(const world::Scene& scene);
+    u64 left() const { return m_left; } // lakes left, ever
+
     u64 wakes() const { return m_wakes; } // windows woken, ever
     u64 dents_outside() const {
         return m_outside;
@@ -94,6 +123,7 @@ class WaterWake {
               const world::WaterHere& here);
     void dent_inside(const world::Scene& scene, const PhysicsState::DentMark& mark);
     void stand(std::span<const FootfallState::FootNow> feet);
+    void watch(const render::WaterSimSurface& surface);
 
     Settings m_settings;
     u64 m_scene = 0;
@@ -107,6 +137,16 @@ class WaterWake {
     u32 m_body = 0;    // which of the scene's water woke it
     u64 m_floated = 0; // the window (m_wakes) the physics has the surface of
     u32 m_unread = 0;  // frames since a surface of it was read
+    // Going still: the game's clock while awake, the surface as last
+    // compared (and when), and how long it has been still.
+    double m_clock = 0.0;
+    double m_compared_at = 0.0;
+    u32 m_across = 0, m_down = 0;
+    float m_corner_spacing = 0.0f;
+    std::vector<float> m_level, m_flow_x, m_flow_z;
+    double m_still = 0.0;
+    bool m_feet_in = false;
+    u64 m_left = 0;
     u64 m_wakes = 0;
     u64 m_outside = 0;
 };

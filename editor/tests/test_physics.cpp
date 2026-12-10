@@ -608,3 +608,44 @@ GIANT_TEST("physics: the physics keeps the scene's water while not simulating (h
     f.physics.update(f.state.scene, world::SceneChanges{}, 1.0 / 60.0);
     GIANT_CHECK(!f.physics.world().water_at(10.0, -20.0));
 }
+
+GIANT_TEST("physics: lakes the stirred water left are the scene's while simulating, out of a save in between, "
+           "and gone when it stops") {
+    Fixture f;
+    world::Water lake;
+    lake.name = "lake";
+    lake.level = 2.0f;
+    lake.outline = {{0, 0}, {10, 0}, {10, 10}, {0, 10}};
+    f.state.scene.water.push_back(lake);
+    world::Water pool = lake;
+    pool.name = "lake pool 1";
+    pool.outline = {{12, 0}, {20, 0}, {20, 8}, {12, 8}};
+    world::Water same_name = pool;
+    same_name.name = "lake"; // (taken: left out)
+    // Not simulating: nothing.
+    f.physics.leave_water(f.state.scene, {pool});
+    GIANT_CHECK(f.state.scene.water.size() == 1 && f.physics.water_left().empty());
+    f.physics.set_simulating(true);
+    f.physics.leave_water(f.state.scene, {pool, same_name});
+    GIANT_CHECK(f.state.scene.water.size() == 2 && f.state.scene.water[1] == pool);
+    GIANT_CHECK(f.physics.water_left().size() == 1);
+    {
+        // A save in between holds the scene's own water only (nested too).
+        const PhysicsState::GroundAsSaved saved(&f.physics, f.state.scene);
+        GIANT_CHECK(f.state.scene.water.size() == 1 && f.state.scene.water[0] == lake);
+        const PhysicsState::GroundAsSaved again(&f.physics, f.state.scene);
+        GIANT_CHECK(f.state.scene.water.size() == 1);
+    }
+    GIANT_CHECK(f.state.scene.water.size() == 2 && f.state.scene.water[1] == pool);
+    // One the author changed since is the scene's own: it stays when simulating stops.
+    world::Water second = pool;
+    second.name = "lake pool 2";
+    f.physics.leave_water(f.state.scene, {second});
+    GIANT_CHECK(f.state.scene.water.size() == 3);
+    f.state.scene.water[2].level = 1.5f;
+    f.physics.set_simulating(false);
+    f.physics.restore_ground(f.state.scene);
+    GIANT_CHECK(f.state.scene.water.size() == 2);
+    GIANT_CHECK(f.state.scene.water[0] == lake && f.state.scene.water[1].name == "lake pool 2");
+    GIANT_CHECK(f.physics.water_left().empty());
+}
