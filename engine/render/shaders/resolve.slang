@@ -776,29 +776,6 @@ uint pack_gloss_normal(float3 n, float rough) {
 
 // What a pixel's shading gives (each entry point writes what it has
 // targets for).
-// The bounce light a pixel's surfaces lend each other (multisampling shades several): a leaf's
-// to its other leaves (it changes over metres, and a crown's leaves are lit as one rounded
-// mass), and its own solid surface's to a neighbour of it.
-struct Lent {
-    float4 leaf;
-    float4 solid;
-    float3 n;  // the solid one's normal
-    float3 at; // and where it is, camera-relative
-    bool has_leaf;
-    bool has_solid;
-};
-
-Lent no_loan() {
-    Lent l;
-    l.leaf = float4(0.0, 0.0, 0.0, 0.0);
-    l.solid = float4(0.0, 0.0, 0.0, 0.0);
-    l.n = float3(0.0, 1.0, 0.0);
-    l.at = float3(0.0, 0.0, 0.0);
-    l.has_leaf = false;
-    l.has_solid = false;
-    return l;
-}
-
 struct Shaded {
     float4 radiance;  // before exposure; a: 1 to tone map, 0 as it is (background, debug views)
     uint2 gloss;      // x: the screen reflection's weight (10:10:10; 0: none), y: the normal and roughness (pack_gloss_normal)
@@ -1131,9 +1108,10 @@ static const float k_far_shade_voxel = 48.0;
 // hemisphere's colours). `screen`: the screen's one-a-pixel images are of
 // it or of something right by it (ambient occlusion, contact shadows,
 // characters' occlusion).
-// `lent`: the bounce light surfaces of the pixel shaded before found (struct Lent).
+// `lent`, `lendable`: the bounce light the pixel's own surface found, where that is a leaf
+// (a material with `canopy`): the pixel's other leaves take it for theirs.
 Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, float normal_change, bool spread,
-                     bool own, bool screen, inout Lent lent) {
+                     bool own, bool screen, inout float4 lent, inout bool lendable) {
     const uint2 pixel = uint2(position.xy);
     const bool hit = vis.x != 0;
     float variance = normal_change;
@@ -1485,37 +1463,15 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
     if (extras.gi_on != 0) {
         // (One leaf's bounce light does for the others in its pixel: it changes over metres,
         // and the leaves of a crown are lit as one rounded mass.)
-        // (Nor does a pixel's other solid surface look its own up where it is the own one's
-        // neighbour: within a pace of it, or a twentieth of its distance, and facing much as it
-        // does, a wall's or the ground's two sides of an edge. TEST: bit 32 turns both new loans off.)
-        const bool loans = (g_shadow_diag & 32u) == 0u;
-        const float3 apart = world - lent.at;
-        const float near_by = max(0.5, 0.05 * length(world));
-        const bool neighbour = loans && !own && !leaf && lent.has_solid && dot(lent.n, surface_n) > 0.85 &&
-                               dot(apart, apart) < near_by * near_by;
-        if ((!own && leaf && lent.has_leaf) || (!own && (g_shadow_diag & 16u) != 0u)) {
-            bounce = lent.leaf;
-        } else if (neighbour) {
-            bounce = lent.solid;
+        if (!own && ((leaf && lendable) || (g_shadow_diag & 16u) != 0u)) {
+            bounce = lent;
         } else {
             bounce = voxel_bounce(w, write_buffer(extras.gi_light), world, surface_n);
-            // (The first leaf shaded lends, the pixel's own or not.)
-            if (leaf && !lent.has_leaf && (own || loans)) {
-                lent.leaf = bounce;
-                lent.has_leaf = true;
-            }
         }
     }
     if (own) {
-        if (!leaf) {
-            lent.solid = bounce;
-            lent.n = surface_n;
-            lent.at = world;
-            lent.has_solid = extras.gi_on != 0;
-        }
-        if ((g_shadow_diag & 16u) != 0u) {
-            lent.leaf = bounce;
-        }
+        lent = bounce;
+        lendable = leaf && extras.gi_on != 0;
     }
     // Reflections: the voxel cone along the mirror direction, and the
     // screen's weight for reflect.slang.
@@ -1687,7 +1643,7 @@ Shaded shade_pixel(float4 position, bool spread) {
     const uint2 vis = read_texture_uint2(push.vis).Load(int3(int2(pixel), 0));
     const Frame f = load_frame(push.frame, push.frame_offset);
     const Extras extras = load_extras(push.extras, push.extras_offset);
-    g_shadow_diag = (extras.reflect_on >> 8u) & 63u;
+    g_shadow_diag = (extras.reflect_on >> 8u) & 31u;
     Hit s = no_hit();
     if (vis.x != 0u) {
         s = surface_at(f, position, vis);
@@ -1736,7 +1692,8 @@ Shaded shade_pixel(float4 position, bool spread) {
     float change = variance;
     bool beside = true; // right by the own surface: a crease, where the screen's images matter most
     float share = float(group_own_samples(groups)) / float(max(listed, 1u));
-    Lent lent = no_loan();
+    float4 lent = float4(0.0, 0.0, 0.0, 0.0);
+    bool lendable = false;
     [loop] for (uint turn = 0u; turn < surfaces; ++turn) {
         if (turn != 0u) {
             Texture2DMS<uint2> samples = read_texture_ms_uint2(extras.sample_vis);
@@ -1755,7 +1712,7 @@ Shaded shade_pixel(float4 position, bool spread) {
             share = float(group_samples(groups, turn - 1u)) / float(listed);
         }
         const bool own = turn == 0u;
-        const Shaded shaded = shade_surface(f, extras, through, v, h, change, own && spread && groups == 0u, own, beside, lent);
+        const Shaded shaded = shade_surface(f, extras, through, v, h, change, own && spread && groups == 0u, own, beside, lent, lendable);
         if (groups != 0u) {
             const float weight = mix_in(m, f, shaded.radiance, share);
             if (own) {
@@ -1936,8 +1893,9 @@ float4 ps_glass(float4 position : SV_Position) : SV_Target {
         float unused = 1.0;
         air = apply_dust(extras, f, air, v, distance, unused);
     }
-    Lent lent = no_loan();
-    const Shaded own = shade_surface(f, extras, position, vis, s, 0.0, false, true, false, lent);
+    float4 lent = float4(0.0, 0.0, 0.0, 0.0);
+    bool lendable = false;
+    const Shaded own = shade_surface(f, extras, position, vis, s, 0.0, false, true, false, lent, lendable);
     const float3 shown = own.radiance.rgb + max(through - air, float3(0.0, 0.0, 0.0)) * tint * (1.0 - fresnel);
     return float4(min(shown, float3(60000.0, 60000.0, 60000.0)), 1.0);
 }
