@@ -784,7 +784,7 @@ struct SkyParams {
     u32 cloud_stir_last;
     u32 cloud_bodies;
     u32 storm_count; // of `storms` (sky.slang load_storm)
-    u32 pad_sky;
+    float night; // night vision's amount (FrameConstants sky_light.w's): the clouds and the land past the ground
     GpuStormCell storms[12]; // render::k_max_storms
 };
 static_assert(sizeof(SkyParams) == 400 + 12 * sizeof(GpuStormCell));

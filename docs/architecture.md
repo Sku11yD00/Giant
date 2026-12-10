@@ -1811,16 +1811,21 @@ cut into tiles, one per world cell, kept in `Scene::terrain`:
   setting rises past a square's chance (no popping). The wind carries them
   by an offset of their own (never rescaled with the clouds' size).
   Lightning: strikes start in quarter seconds by a hash, more often the
-  stronger the storm, each a few flickers over a quarter second. In
+  stronger the storm (half a second's chance x strength squared), each a few
+  flickers fading over half a second. In
   `cs_clouds` each storm is marched on its own through its bounding
-  cylinder (40 steps, clear air two at a time, dithered), nearest first,
-  up to where the layer's clouds shut the ray: a core narrowing a fifth
-  as it rises, flaring into an anvil above 0.7 of its height carried
-  downwind, carved by 1.8 km billows, its density rising with its strength;
+  cylinder (40 steps, clear air two at a time, dithered; where a ray first
+  meets its cloud it steps back and takes 32 short steps through the sunlit
+  skin), nearest first,
+  up to where the layer's clouds shut the ray: a core swelling over its
+  lower third and drawing in under the anvil, its edge pushed about by
+  1.8 km billows, its top domed over the middle; an anvil wedge from 0.68
+  of its height (rising outwards) carried downwind; its density rising with its strength;
   lit by the sun through it (the optical depth out through its side or
   top, worked out, not read) and by the sky (darker low down), and by the
   lightning from inside (a third up the core); a grey rain shaft under its
-  base. The layer's march notes its light where the ray first nears a
+  base. Clouds and the land past the ground take night vision too
+  (SkyParams::night). The layer's march notes its light where the ray first nears a
   storm's core: the layer's clouds before that are laid in front of the
   storms, the rest behind them.
   No fade with distance (the air in front does that). Not yet: the

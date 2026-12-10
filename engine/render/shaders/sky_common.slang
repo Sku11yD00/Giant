@@ -133,6 +133,7 @@ struct Sky {
     uint cloud_stir_last; // last frame's map
     uint cloud_bodies;    // bodies at the push's list
     uint storm_count;     // thunderstorms after the params (load_storm)
+    float night;          // night vision's amount (common.slang night_seen), for the sky's own
 };
 static const uint k_sky_params_bytes = 400;
 // Light in the air (fog_light.slang): froxels across, up and deep, the
@@ -248,6 +249,7 @@ Sky load_sky(uint descriptor, uint offset) {
     s.cloud_stir_last = r24.x;
     s.cloud_bodies = r24.y;
     s.storm_count = min(r24.z, k_max_storms);
+    s.night = asfloat(r24.w);
     return s;
 }
 
@@ -411,7 +413,8 @@ float3 sky_radiance(Sky s, float3 dir, float alt, bool multi, bool sky_table) {
         const float3 falls = s.sun_light * (saturate(s.sun_direction.y) * shade / k_pi_sky) +
                              (sky_table ? sky_light_of(s) : s.sky_light);
         const float3 albedo = lerp(s.ground_albedo, float3(0.8, 0.8, 0.8), saturate(s.snow_cover));
-        land = exp(-view_depth) * albedo * falls;
+        // (Seen by night as the scene's ground is: a cool grey.)
+        land = exp(-view_depth) * night_seen_by(s.night, albedo * falls);
     }
     float3 air = sum * s.sun_top;
     if (ground.x <= 0.0) {

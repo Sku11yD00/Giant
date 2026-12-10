@@ -64,8 +64,8 @@ static const float k_no_sea = -1.0e30;
 // glows keep theirs (not passed through this).
 static const float3 k_rod_tint = float3(0.72, 0.88, 1.3);
 
-float3 night_seen(Frame f, float3 c, float share = 1.0) {
-    const float amount = f.sky_light.w * share;
+// `amount` 0 to 1 of the way (the frame's, or the sky's own: Sky::night).
+float3 night_seen_by(float amount, float3 c) {
     if (amount <= 0.0) {
         return c;
     }
@@ -73,6 +73,8 @@ float3 night_seen(Frame f, float3 c, float share = 1.0) {
     const float3 grey = k_rod_tint * (dot(c, lum_weights) / dot(k_rod_tint, lum_weights));
     return lerp(c, grey, saturate(amount));
 }
+
+float3 night_seen(Frame f, float3 c, float share = 1.0) { return night_seen_by(f.sky_light.w * share, c); }
 static const uint k_frame_bytes = 528;
 
 float4 load4(ByteAddressBuffer b, uint at) { return asfloat(b.Load4(at)); }

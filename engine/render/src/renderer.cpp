@@ -45,6 +45,21 @@ namespace {
 // Capacities of the GPU culling lists. Past them geometry is dropped (and
 // RenderStats::overflow says so); streaming (N1 part 4) revisits them.
 constexpr float k_night_most = 0.85f;          // night vision: the most of a colour lost (a night sky's blue stays)
+
+// Night vision's amount (common.slang night_seen): by the night_vision
+// setting and how dim the light from above is (full moonlight's 0.06
+// against a low sun's 0.4 and more; and the sky's light as dim as a
+// night's: an overcast day's 0.1 and more is day).
+float night_vision_amount(const RenderSettings& settings, const Lighting& light) {
+    const float amount = std::isfinite(settings.night_vision) ? std::clamp(settings.night_vision, 0.0f, 1.0f) : 0.0f;
+    const Vec3 above = light.sun_light;
+    const float above_lum = 0.2126f * above.x + 0.7152f * above.y + 0.0722f * above.z;
+    const float dark = std::isfinite(above_lum) ? 1.0f - std::clamp((above_lum - 0.08f) / (0.4f - 0.08f), 0.0f, 1.0f) : 0.0f;
+    const Vec3 sky = light.sky_light;
+    const float sky_lum = 0.2126f * sky.x + 0.7152f * sky.y + 0.0722f * sky.z;
+    const float dim_sky = std::isfinite(sky_lum) ? 1.0f - std::clamp((sky_lum - 0.03f) / (0.1f - 0.03f), 0.0f, 1.0f) : 0.0f;
+    return amount * k_night_most * dark * dark * (3.0f - 2.0f * dark) * dim_sky * dim_sky * (3.0f - 2.0f * dim_sky);
+}
 constexpr u32 k_queue_capacity = 1u << 19;    // (instance, node) items per tree level, at least
 constexpr u32 k_most_queue = 1u << 23;        // and at most (64 MiB a queue)
 constexpr u32 k_visible_capacity = 1u << 20;  // clusters drawn per frame, at least
@@ -4589,16 +4604,7 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     // night_vision setting and how dim the light from above is (full
     // moonlight's 0.06 against a low sun's 0.4 and more), so day shade and
     // interiors are never touched and lamps keep their colour at any time.
-    const float night_amount = std::isfinite(settings.night_vision) ? std::clamp(settings.night_vision, 0.0f, 1.0f) : 0.0f;
-    const Vec3 above = light.sun_light;
-    const float above_lum = 0.2126f * above.x + 0.7152f * above.y + 0.0722f * above.z;
-    const float dark = std::isfinite(above_lum) ? 1.0f - std::clamp((above_lum - 0.08f) / (0.4f - 0.08f), 0.0f, 1.0f) : 0.0f;
-    const Vec3 sky_above = light.sky_light;
-    const float sky_lum = 0.2126f * sky_above.x + 0.7152f * sky_above.y + 0.0722f * sky_above.z;
-    // (And the sky's light as dim as a night's: an overcast day's 0.1 and more is day.)
-    const float dim_sky = std::isfinite(sky_lum) ? 1.0f - std::clamp((sky_lum - 0.03f) / (0.1f - 0.03f), 0.0f, 1.0f) : 0.0f;
-    const float night_share = dark * dark * (3.0f - 2.0f * dark) * dim_sky * dim_sky * (3.0f - 2.0f * dim_sky);
-    set4(k.sky_light, light.sky_light, lit_view ? night_amount * k_night_most * night_share : 0.0f);
+    set4(k.sky_light, light.sky_light, lit_view ? night_vision_amount(settings, light) : 0.0f);
     set4(k.ground_light, light.ground_light, 0.0f);
     // The physical sky's ambient light: from the table a frame before
     // filled (global illumination lights voxels before this frame's sky;
@@ -7220,6 +7226,8 @@ bool Renderer::draw_sky(rhi::CommandList& cmd, const FrameData& data, const Fram
         g.strength = std::clamp(finite(c.strength, 1.0f), 0.0f, 1.0f);
         g.flash = std::clamp(finite(c.flash, 0.0f), 0.0f, 1.0f);
     }
+    // (Night vision for the sky's own: the clouds' light and the land past the scene's ground.)
+    p.night = night_vision_amount(settings, light);
     const bool layer = p.cloud_cover > 0.0f && p.cloud_density > 0.0f;
     if (!layer) p.cloud_cover = 0.0f; // (the sky's light and the night's glow go by the layer's cover alone)
     const bool clouds = settings.clouds && (layer || p.storm_count > 0u);

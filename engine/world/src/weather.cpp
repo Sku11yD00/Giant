@@ -300,13 +300,13 @@ float smooth01(float a, float b, float v) {
 // A strike's brightness `since` seconds after it began (a few flickers
 // over about a quarter of a second), its pulses from the hash.
 float strike(double since, u64 h) {
-    if (since < 0.0 || since > 0.4) return 0.0f;
+    if (since < 0.0 || since > 0.6) return 0.0f;
     const int pulses = 1 + static_cast<int>(h % 3u);
     float most = 0.0f;
     for (int p = 0; p < pulses; ++p) {
         const double at = p * (0.06 + 0.03 * static_cast<double>((h >> (8 + 4 * p)) & 15u) / 15.0);
         const double d = since - at;
-        if (d >= 0.0) most = std::max(most, static_cast<float>(std::exp(-d * 30.0)) * (p == 0 ? 1.0f : 0.7f));
+        if (d >= 0.0) most = std::max(most, static_cast<float>(std::exp(-d * 12.0)) * (p == 0 ? 1.0f : 0.7f));
     }
     return most;
 }
@@ -366,10 +366,10 @@ std::size_t storm_cells(const Weather& w, double x, double z, const DVec3& cloud
             c.top = base + (tallest - base) * (0.35f + 0.65f * smooth01(0.0f, 0.35f, u));
             c.anvil = c.radius * (1.0f + (1.5f + 1.5f * size) * smooth01(0.2f, 0.55f, u));
             // Lightning: strikes begin in some quarter seconds, more often the stronger it is.
-            const double rate = 0.25 * static_cast<double>(c.strength * c.strength); // a second
+            const double rate = 0.5 * static_cast<double>(c.strength * c.strength); // a second
             const i64 slot = static_cast<i64>(std::floor(seconds / k_strike_slot));
             const u64 cell = storm_hash(i, j, life, 7);
-            for (i64 s = slot - 1; s <= slot; ++s) {
+            for (i64 s = slot - 3; s <= slot; ++s) {
                 const u64 h = storm_hash(static_cast<i64>(cell), s, 0, 8);
                 if (static_cast<double>(h >> 11) / 9007199254740992.0 >= rate * k_strike_slot) continue;
                 const double begun = (static_cast<double>(s) + 0.6 * static_cast<double>((h >> 40) & 1023u) / 1023.0) *
