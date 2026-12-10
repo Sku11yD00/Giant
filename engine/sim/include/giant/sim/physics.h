@@ -533,6 +533,13 @@ public:
     // wake_in_water before stepping again). Lakes and rivers are flat; the
     // sea rises and falls with the swell (set_swell).
     void set_water(std::span<const world::Water> water, bool wake = true);
+    // The same bodies of water, one of them (`changed`, its place in
+    // `water`) standing at other levels (a river run dry below a hole and
+    // filling again, ten times a second): as set_water, but the moving
+    // water stays as given, and only what lies in that body, where it was
+    // and where it is, is woken. Another count of bodies than set_water
+    // had, or `changed` past them: set_water(water).
+    void set_water_levels(std::span<const world::Water> water, usize changed);
     // Water that moves (living ground, piece 3c): inside one rectangle the
     // surface is as given, corner by corner, in place of set_water's lakes
     // and rivers there (a hole struck in a lake is dry until it fills; what

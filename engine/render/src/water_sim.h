@@ -70,6 +70,11 @@ class WaterSim {
     // anything else is refused): the water there as deep as it was, so it
     // falls into a new hole and flows out of one filled. Inside a frame.
     bool set_bed(rhi::CommandList& cmd, std::span<const float> bed);
+    // The level each held cell is pulled to from now on (a cell each, as
+    // ShallowWater::hold(); anything else is refused; how hard stays as
+    // started: hold_rate): the water beyond the window's edge fallen or
+    // risen (a river below a hole running dry: piece 4b). Inside a frame.
+    bool set_hold(rhi::CommandList& cmd, std::span<const float> hold);
     // Water poured in (+) or taken (-) each step from now on, in m^3/s;
     // cells outside the window and bad flows left out, each cell's summed;
     // the first k_water_max_source_entries looked at, and at most

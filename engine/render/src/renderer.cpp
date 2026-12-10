@@ -3944,10 +3944,12 @@ void Renderer::step_water_sim(rhi::CommandList& cmd, const FrameInput& frame) {
             // foot that woke it among them), not just as the grid began.
             if (!in.bed.empty()) m_water_sim->set_bed(cmd, in.bed);
             if (!in.lift.empty()) m_water_sim->set_lift(cmd, in.lift);
+            if (!in.hold.empty()) m_water_sim->set_hold(cmd, in.hold);
             m_water_sim->set_sources(in.sources);
         }
         m_water_sim_lift = in.lift_version;
         m_water_sim_bed = in.bed_version;
+        m_water_sim_hold = in.hold_version;
         m_water_sim_sources = in.sources_version;
     }
     if (!m_water_sim->started()) {
@@ -3961,6 +3963,11 @@ void Renderer::step_water_sim(rhi::CommandList& cmd, const FrameInput& frame) {
     if (in.lift_version != m_water_sim_lift) {
         if (m_water_sim->set_lift(cmd, in.lift)) {
             m_water_sim_lift = in.lift_version;
+        }
+    }
+    if (in.hold_version != m_water_sim_hold) {
+        if (m_water_sim->set_hold(cmd, in.hold)) {
+            m_water_sim_hold = in.hold_version;
         }
     }
     if (in.sources_version != m_water_sim_sources) {
@@ -4134,8 +4141,20 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
         m_voxels->set_stand_in_radius(settings.far_field_max_radius);
         // (Water off: none in the voxel world either, so the setting compares with and without.)
         if (settings.water) {
-            m_voxels->set_water(frame.water_vertices, frame.water_indices, frame.water_looks, frame.water_version);
+            // Changed again within half a second or so (a river running dry below a hole changes
+            // ten times a second): the voxel world takes the newest then, not each one (every
+            // change makes the whole body's bricks again).
+            constexpr u32 k_voxel_water_frames = 30;
+            if (frame.water_version != m_voxel_water_given && m_voxel_water_wait == 0) {
+                m_voxel_water_given = frame.water_version;
+                m_voxel_water_wait = k_voxel_water_frames;
+            } else if (m_voxel_water_wait > 0) {
+                --m_voxel_water_wait;
+            }
+            m_voxels->set_water(frame.water_vertices, frame.water_indices, frame.water_looks, m_voxel_water_given);
         } else {
+            m_voxel_water_given = ~u64{0};
+            m_voxel_water_wait = 0;
             m_voxels->set_water({}, {}, {}, ~u64{0});
         }
         // Skinned meshes are not held: their pose is not the bind the

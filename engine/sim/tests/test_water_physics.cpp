@@ -789,3 +789,53 @@ GIANT_TEST("water: under moving water that stands still what rests sleeps; the w
     run(physics, 0.5);
     GIANT_CHECK(physics.stats().active > 0);
 }
+
+GIANT_TEST("water: one body's levels changed (a river run dry below a hole), the water that moves stays, and "
+           "only what lies in that body is woken") {
+    JobSystem jobs(2);
+    PhysicsWorld physics(jobs);
+    physics.add(box({0.0, -4.5, 0.0}, {300.0f, 0.5f, 100.0f})); // a bed 4 m down
+    world::Water river;
+    river.name = "river";
+    river.kind = world::WaterKind::river;
+    river.flow = 0.0f; // (still: what floats on it sleeps)
+    river.path = {{100.0, 0.0, 10.0f, 0.0f}, {200.0, 0.0, 10.0f, 0.0f}};
+    std::vector<world::Water> water{lake(0.0f), river}; // (the lake round the origin, the river east of it)
+    physics.set_water(water);
+    const BodyId in_window = physics.add(box({0.0, -0.2, 0.0}, {0.5f, 0.5f, 0.5f}, Motion::dynamic, 400.0f));
+    const BodyId in_lake = physics.add(box({30.0, -0.2, 0.0}, {0.5f, 0.5f, 0.5f}, Motion::dynamic, 400.0f));
+    const BodyId in_river = physics.add(box({150.0, -0.2, 0.0}, {0.5f, 0.5f, 0.5f}, Motion::dynamic, 400.0f));
+    // A window in the lake, its water 1 m under the lake's.
+    const u32 n = 21;
+    std::vector<float> level(n * n, -1.0f), flow_x(n * n, 0.0f), flow_z(n * n, 0.0f);
+    PhysicsWorld::MovingWater window;
+    window.x = -10.0;
+    window.z = -10.0;
+    window.base = 0.0;
+    window.spacing = 1.0f;
+    window.across = window.down = n;
+    window.level = level;
+    window.flow_x = flow_x;
+    window.flow_z = flow_z;
+    physics.set_moving_water(&window);
+    run(physics, 8.0); // (all three afloat and asleep)
+    GIANT_CHECK(std::abs(physics.state(in_window)->position.y - (-0.9)) < 0.15);
+    GIANT_CHECK(physics.stats().active == 0);
+    // The river 3 m lower: the window is still the water in it, the cube in the lake sleeps on,
+    // the one in the river wakes and falls with it.
+    water[1].path[0].level = water[1].path[1].level = -3.0f;
+    physics.set_water_levels(water, 1);
+    GIANT_CHECK(physics.has_moving_water());
+    GIANT_CHECK(physics.water_at(0.5, 0.5) && std::abs(physics.water_at(0.5, 0.5)->level + 1.0f) < 1e-4f);
+    physics.step(1.0 / 60.0);
+    GIANT_CHECK(physics.stats().active == 1); // (the one in the river)
+    run(physics, 3.0);
+    GIANT_CHECK(std::abs(physics.state(in_lake)->position.y - 0.1) < 0.1);
+    GIANT_CHECK(std::abs(physics.state(in_window)->position.y - (-0.9)) < 0.15);
+    GIANT_CHECK(std::abs(physics.state(in_river)->position.y - (-2.9)) < 0.15);
+    // Another count of bodies: as set_water (the window ends).
+    water.pop_back();
+    physics.set_water_levels(water, 0);
+    GIANT_CHECK(!physics.has_moving_water());
+}
+

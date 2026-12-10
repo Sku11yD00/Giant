@@ -184,6 +184,13 @@ bool WaterSim::set_bed(rhi::CommandList& cmd, std::span<const float> bed) {
     return upload(cmd, m_layout.bed, bed);
 }
 
+bool WaterSim::set_hold(rhi::CommandList& cmd, std::span<const float> hold) {
+    if (!started() || hold.size() != static_cast<usize>(m_width) * m_height) {
+        return false;
+    }
+    return upload(cmd, m_layout.hold, hold);
+}
+
 u32 WaterSim::set_sources(std::span<const ShallowWater::Source> sources) {
     m_sources_kept.clear();
     m_source_words.clear();
