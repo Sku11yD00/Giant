@@ -2323,6 +2323,7 @@ private:
     bool m_air_light_on = false;    // this frame's sky reads it: filled before shading
     rhi::TextureHandle m_sky_ambient;  // rgba16_float, 9 by 1: the sky's light from all round (spherical harmonics)
     rhi::TextureHandle m_cloud_map;    // rgba8_unorm, the clouds' pattern (made once)
+    rhi::TextureHandle m_cloud_noise;  // rgba8_unorm, the clouds' billows: a 3D noise's slices (made with the pattern)
     rhi::TextureHandle m_cloud_shadow; // rgba16_float, sunlight through the clouds over the ground
     rhi::TextureHandle m_cover;        // r32_float, camera-relative height of what is on top (rain and snow)
     rhi::TextureHandle m_cover_falling; // the same with big bodies in it (what falls stops at a giant overhead too)

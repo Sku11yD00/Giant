@@ -753,8 +753,10 @@ struct SkyParams {
     float fog_light_far; // metres its last slice ends
     u32 cover_bodies;    // big bodies' capsules over the cover map (GpuCoverBody, at SkyPush::bodies; the cover pass only)
     u32 cover_falling;   // read descriptor: the cover map with them in it, for what falls (r32; with none, the cover map)
+    u32 cloud_noise;     // read descriptor: the clouds' billows (sky_common.slang cloud_noise)
+    u32 pad_sky[3];
 };
-static_assert(sizeof(SkyParams) == 352);
+static_assert(sizeof(SkyParams) == 368);
 
 // A big body's capsule over the cover map (sky.slang's cover pass): camera-relative.
 struct GpuCoverBody {
