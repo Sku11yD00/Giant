@@ -1,0 +1,77 @@
+[info] editor: the main thread runs a step ahead of the worker threads
+[info] platform: window created (1600x900 pixels, video driver windows)
+[info] rhi: device: d3d12 on NVIDIA GeForce RTX 5090, mesh shaders yes, shader model 6.6 yes
+[info] editor: renderer ready
+[info] audio: playing on wasapi
+[info] editor: commands ready
+[info] editor: MCP server listening on stdin/stdout
+[info] editor: first frame drawn
+[info] editor: frame time 319.178646 ms
+[info] editor: frame time 61.044974 ms
+[info] editor: frame time 27.949594 ms
+[info] editor: frame time 28.348256 ms
+[info] editor: frame time 28.653426 ms
+[info] editor: frame time 27.968210 ms
+[info] editor: frame time 27.888308 ms
+[info] editor: frame time 28.410281 ms
+[info] editor: frame time 27.647161 ms
+[info] editor: frame time 28.794744 ms
+[info] editor: frame time 27.372873 ms
+[info] editor: frame time 28.025834 ms
+[info] editor: frame time 28.558288 ms
+[info] editor: frame time 32.961664 ms
+[info] editor: rendered 2338 frames
+[info] game: Valley 1
+[info] editor: the main thread runs a step ahead of the worker threads
+[info] platform: window created (1600x900 pixels, video driver windows)
+[info] rhi: device: d3d12 on NVIDIA GeForce RTX 5090, mesh shaders yes, shader model 6.6 yes
+[info] editor: renderer ready
+[info] audio: playing on wasapi
+[info] editor: commands ready
+[info] editor: MCP server listening on stdin/stdout
+[info] editor: first frame drawn
+[info] editor: frame time 31.429674 ms
+[info] editor: frame time 28.249165 ms
+[info] editor: frame time 28.212522 ms
+[info] editor: frame time 28.484694 ms
+[info] editor: frame time 28.430872 ms
+[info] editor: frame time 28.490292 ms
+[info] editor: frame time 28.368254 ms
+[info] editor: frame time 28.514755 ms
+[info] editor: frame time 28.801471 ms
+[info] editor: frame time 28.614504 ms
+[info] editor: frame time 28.262640 ms
+[info] editor: frame time 28.772305 ms
+[info] editor: frame time 28.450520 ms
+[info] editor: frame time 28.353659 ms
+[info] editor: frame time 28.777137 ms
+[info] editor: frame time 35.737125 ms
+[info] editor: frame time 32.259281 ms
+[info] editor: frame time 28.627521 ms
+[info] editor: frame time 28.616133 ms
+[info] editor: rendered 3442 frames
+game_gate: FAIL: a new game: average frame 28.39 ms is over the 60 fps budget
+game_gate: FAIL: a new game: 99th percentile frame 48.44 ms: frame pacing is uneven
+game_gate: FAIL: the game taken up again: average frame 28.54 ms is over the 60 fps budget
+game_gate: FAIL: the game taken up again: 99th percentile frame 48.14 ms: frame pacing is uneven
+game_gate: NVIDIA GeForce RTX 5090 (d3d12)
+game_gate: saved 4096 cells; packaged 4173 files, 79 MB, as Valley.exe
+game_gate: note: a game cooks its textures the first time it runs, and keeps them and its saves in its own folder (giant_cache/, world/saves/): it must be able to write there
+game_gate: the flights: the editor's camera at 2560 x 1440
+game_gate: flying at 30 m/s for 10 s: average 27.96 ms, 99th percentile 48.23 ms, worst 48.80 ms, 0 hitches; the voxel world's work pending at most 4434 (3146 as it stopped), caught up 0.2 s after stopping; it built 478 bricks of 1011 marked a frame sampled, and built every window again 0 times; changed instances waited their turn to be taken in, 2085 at most; the main thread began 0 bricks itself in the frames sampled (about every other one); at its slowest it took the main thread 1.1 ms of a frame (the windows following the camera 0.0, the scene's changes 0.0, finding bricks 0.9, bricks 0.1 with 0 begun there; of the whole, the thread was not running for 0.0 and spent 0.0 handing bricks to the workers)
+game_gate: flying at 30 m/s: the slowest frame, 48.8 ms: ms over a typical frame's, by phase: end_frame +6.9 (begin_frame, end_frame, tail: waiting on the GPU, the driver or the display); its CPU time 3.2 ms (typically 2.6), and 0.0 ms with the main thread neither working nor waiting at the frame's begin or end
+game_gate: flying at 90 m/s for 10 s: average 27.84 ms, 99th percentile 48.18 ms, worst 49.07 ms, 0 hitches; the voxel world's work pending at most 44225 (30718 as it stopped), caught up 6.6 s after stopping (last to come: voxel work 1419); it built 600 bricks of 1374 marked a frame sampled, and built every window again 0 times; changed instances waited their turn to be taken in, 7936 at most; the main thread began 0 bricks itself in the frames sampled (about every other one); at its slowest it took the main thread 1.4 ms of a frame (the windows following the camera 0.4, the scene's changes 0.1, finding bricks 0.2, bricks 0.6 with 0 begun there; of the whole, the thread was not running for 0.0 and spent 0.0 handing bricks to the workers)
+game_gate: flying at 90 m/s: the slowest frame, 49.1 ms: ms over a typical frame's, by phase: end_frame +6.9, mcp +1.1, render +0.3 (begin_frame, end_frame, tail: waiting on the GPU, the driver or the display); in it the GPU device made 8 (typically 8) resources, made new memory 0 (typically 0) times (a resource's own, a heap or a staging chunk) and freed 0 (typically 0) resources; its CPU time 6.9 ms (typically 5.2), and 0.0 ms with the main thread neither working nor waiting at the frame's begin or end
+game_gate: the camera jumped 1200 m: all round it was in after 4.6 s (last to come: voxel work 203)
+game_gate: 2560x1440 pixels, vsync on
+game_gate: a new game: loading took 6.0 s over 190 frames; behind when play began: voxels 0 pending, gi 0 bricks waiting, shadows 0 pages waiting (0 behind, 16 drawn, 0 missing)
+game_gate: a new game: the loading screen last waited for: shadows 0.1 s, far_ground 0.2 s, cells 1.7 s, scatter 1.8 s, geometry 2.1 s, ground 2.1 s, light 5.6 s, voxels 5.6 s
+game_gate: a new game: 1222 frames from the first of play: average 28.39 ms, 99th percentile 48.44 ms, worst 53.01 ms, 0 hitches; the player ran 275 m, from 20.0 m up to 10.6 m (the ground there: 10.6 m)
+game_gate: the game taken up again: loading took 1.4 s over 46 frames; behind when play began: voxels 0 pending, gi 0 bricks waiting, shadows 0 pages waiting (0 behind, 0 drawn, 0 missing)
+game_gate: the game taken up again: the loading screen last waited for: game 0.1 s, shadows 0.4 s, scatter 0.4 s, voxels 0.8 s, light 1.0 s
+game_gate: the game taken up again: 1222 frames from the first of play: average 28.54 ms, 99th percentile 48.14 ms, worst 52.49 ms, 0 hitches; the player ran 276 m, from 10.6 m up to 19.8 m (the ground there: 19.8 m)
+game_gate: fast travel: 2799 m, to where the ground was not read yet; loading took 4.4 s over 92 frames; behind when play began: voxels 0 pending, gi 0 bricks waiting, shadows 0 pages waiting (0 behind, 0 drawn, 0 missing)
+game_gate: fast travel: the loading screen last waited for: bodies 0.3 s, cells 0.4 s, geometry 3.0 s, ground 3.0 s, scatter 3.1 s, shadows 3.5 s, voxels 3.6 s, light 4.1 s
+game_gate: fast travel: 615 frames from the first of play: average 28.54 ms, 99th percentile 48.35 ms, worst 49.09 ms, 0 hitches
+game_gate: 1152 cells loaded at the end
+hide_run: editor/game window had the foreground in 0 checks
