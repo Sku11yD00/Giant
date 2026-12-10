@@ -32,6 +32,9 @@ constexpr double k_left_under = 0.1;
 constexpr float k_corner_dry = 0.25f;
 // What the hole takes counts from this much of the river's flow.
 constexpr double k_taking_least = 0.1;
+// A river carrying under this (m^3/s) is not run dry by what a hole takes
+// (water rocking in the hole would be more than it brings).
+constexpr double k_river_least = 0.5;
 // Ground counts as struck (the hole's) where a dent lowered it this much.
 constexpr float k_hole_least = 0.01f;
 // The held cells lowered with the river beyond: those within this many of
@@ -503,7 +506,7 @@ void WaterWake::find_outflow(const world::Water& river, const PhysicsState::Dent
             const double speed = sign * static_cast<double>(along_x ? flow_z[c] : flow_x[c]);
             m_out_first += static_cast<double>(m_grid->depth()[c]) * std::max(speed, 0.0) * s;
         }
-        m_out_on = !m_out_cells.empty() && m_out_first > 0.0;
+        m_out_on = !m_out_cells.empty() && m_out_first > k_river_least;
         return;
     }
 }
@@ -912,6 +915,7 @@ void WaterWake::dent_inside(const world::Scene& scene, const PhysicsState::DentM
     }
     m_input.bed = m_bed;
     ++m_input.bed_version;
+    m_lack = -1.0; // (more ground struck: what it lacks is looked at afresh, the river running as it did)
 }
 
 void WaterWake::stand(std::span<const FootfallState::FootNow> feet) {

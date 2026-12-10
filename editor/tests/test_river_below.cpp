@@ -161,6 +161,12 @@ GIANT_TEST("water wake: where its river leaves the window is found; what the hol
     GIANT_CHECK(read(0.29) == 1.0); // a centimetre: the water rocking, not the hole filling
     GIANT_CHECK(read(0.5) == 1.0);  // falling: it takes nothing
     GIANT_CHECK(read(0.0) == 0.0 && read(0.0) == 1.0); // full: nothing more
+    // Another dent in the window while a hole takes the river: the river runs as it did until
+    // the next look but one (the new hole is not "nothing taken").
+    GIANT_CHECK(read(0.8) == 1.0 && read(0.4) == 0.0);
+    std::vector<PhysicsState::DentMark> more{press(st.scene, 110.0, 128.0, 2.0, 0.5f)};
+    st.wake.update(st.scene, more, {}, 0.0, true);
+    GIANT_CHECK(st.wake.outflow()->running == 0.0 && read(0.4) == 0.0 && read(0.4) == 1.0);
     // Held half a metre lower at the east side, in the channel; the west side as it was.
     const ShallowWater& grid = *st.wake.grid();
     const usize east = grid.cell(63, 32), west = grid.cell(0, 32);

@@ -5128,7 +5128,11 @@ so a second footprint in a river cut into thousands is as quick as the
 first. Not yet: one river at a time (a window taking water from another
 river, or at another place on this one, starts it again from full, and a
 window woken on a river running low keeps its sides as low until it
-sleeps); only the river that woke the window (another crossing the same
+sleeps); cells of the hole near the window's side feel the side's own
+fall and rise, which can keep a river a little under full while the
+window is awake; a river carrying under 0.5 m^3/s is left alone; the
+physics still sets all its water again at each change (whole rivers of
+thousands of points cost there); only the river that woke the window (another crossing the same
 side is held as it was); a hole still filling after the window sleeps
 (piece 4c); commands that only read (`get_water`, the world's unsaved
 mark) see the river as it runs, as they see piece 4a's lakes; the far
