@@ -475,12 +475,12 @@ float cloud_sun_scatter(float tau, float3 phase) {
     float b = 1.0;
     [unroll] for (uint k = 0; k < 3; ++k) {
         sum += a * exp(-tau * b) * phase[k];
-        a *= 0.6;
+        a *= 0.5;
         b *= 0.35;
     }
     // And the light that has wandered through most of the cloud (fades
     // slowest of all: what keeps a deck's underside lit, not black).
-    return sum + exp(-tau * 0.1) * 0.1;
+    return sum + exp(-tau * 0.1) * 0.07;
 }
 
 [shader("compute")]

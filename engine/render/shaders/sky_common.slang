@@ -532,7 +532,9 @@ float cloud_outline(Sky s, float3 p, out float h) {
     }
     const float4 m = cloud_pattern(s, p.xz, 1.0);
     const float base = m.r * 0.65 + m.g * 0.35;
-    const float cover = saturate(s.cloud_cover);
+    // (Somewhat more than asked of the pattern: the billows eat into it, and
+    // a sky asked for 0.95 or more is shut.)
+    const float cover = saturate(s.cloud_cover * 1.2 + 0.03);
     float coverage = saturate((base - (1.0 - cover)) / max(cover, 0.05));
     if (cover >= 0.999) {
         coverage = max(coverage, 0.6); // overcast: no gaps
@@ -565,7 +567,7 @@ float cloud_shape_of(Sky s, float3 p, float outline, float h, float detail) {
     const float low = saturate((n.r * 0.55 + n.g * 0.3 + n.b * 0.15 - 0.1) * 1.8);
     // Thin parts (edges, base, top) are eaten most; a deck's middle keeps
     // its body (an overcast sky stays shut).
-    const float erode = lerp(0.55, 0.3, smoothstep(0.8, 1.0, s.cloud_cover));
+    const float erode = lerp(0.45, 0.3, smoothstep(0.8, 1.0, s.cloud_cover));
     float shape = cloud_remap(outline, (1.0 - low) * erode, 1.0);
     if (detail > 0.0 && shape > 0.0) {
         const float4 d = cloud_noise(s, billow_at(s, p, k_billow_detail_metres) + float3(0.37, 0.73, 0.11));
