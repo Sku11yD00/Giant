@@ -2356,7 +2356,7 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
          "contact_shadow_length metres (default 0.3, never past 48 pixels; default on; lit views; "
          "last_frame.contact_shadows). "
          "shadow_softness: the sun's shadows have edges that widen with the distance to what casts them "
-         "(sharp at a post's foot, soft at its top's; 1: the real sun, the default; 0: hard edges "
+         "(sharp at a post's foot, soft at its top's; 1: the real sun; 0.5: the default; 0: hard edges "
          "everywhere, the cheapest; up to 4: a hazier sun; nothing is blended over frames). "
          "subsurface_scattering: skin (set_entity's skin) spreads its light under the surface in a pass of "
          "its own after shading, red furthest (default on; lit views; last_frame.subsurface_scattering: it "
@@ -2466,7 +2466,7 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
                 {"ambient_occlusion_radius", number(0.1, 4, "Metres creases and contact are looked for out to. Default 1.")},
                 {"contact_shadows", {{"type", "boolean"}}},
                 {"contact_shadow_length", number(0.05, 2, "Metres contact shadows are looked for towards the sun. Default 0.3.")},
-                {"shadow_softness", number(0, 4, "How soft the sun's shadows get with distance from what casts them. 1: the real sun (default); 0: hard.")},
+                {"shadow_softness", number(0, 4, "How soft the sun's shadows get with distance from what casts them. 1: the real sun; 0.5: the default; 0: hard.")},
                 {"character_occlusion", {{"type", "boolean"}}},
                 {"gi_characters", {{"type", "boolean"}}},
                 {"subsurface_scattering", {{"type", "boolean"}}},
