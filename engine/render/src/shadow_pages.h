@@ -124,6 +124,20 @@ public:
     u32 atlas_pages_per_axis() const { return m_atlas_pages; } // the pool as a square of pages
     double page_size(u32 level) const;  // metres
     double texel_size(u32 level) const { return page_size(level) / k_page_texels; }
+    // The texel a level's casters take their detail by (the LOD error is counted in it). The
+    // levels the soft edges read together (the search level, texels of k_soft_texel, and the
+    // finer ones their filters run on) must hold the same shapes: a leaf drawn on a fine level
+    // and merged away on the search's got no soft edge (the owner's PC, 2026-12-11). So with
+    // `error` texels allowed, none of them is off by more than k_caster_error; coarser levels
+    // go by their own texels as before.
+    static constexpr double k_soft_texel = 0.25;     // metres: shadow_search_level's
+    static constexpr double k_caster_error = 0.0625; // metres
+    static double detail_texel(double texel, double error) {
+        if (texel > k_soft_texel * 1.001 || !(error > 0.0)) {
+            return texel;
+        }
+        return texel < k_caster_error / error ? texel : k_caster_error / error;
+    }
 
     // The light's axes for a sun direction (unit, towards the sun): x and y
     // across, z along the light (away from the sun).

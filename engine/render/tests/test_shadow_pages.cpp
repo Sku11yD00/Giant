@@ -1442,3 +1442,23 @@ GIANT_TEST("shadow pages: with cover and no requests back for a while, a sun ste
         GIANT_CHECK(has(s.previous_entry_at(0, p), ShadowPages::k_drawn_bit));
     }
 }
+
+GIANT_TEST("shadow pages: the levels the soft edges read together draw their casters by one error at most") {
+    // Level 0's texel is 16 m / 2048; the search level's 0.25 m.
+    const double fine = 16.0 / 2048.0;
+    for (const double error : {1.0, 2.0}) {
+        // Fine levels go by their own texels (no more detail than before).
+        GIANT_CHECK_NEAR(ShadowPages::detail_texel(fine, error), fine, 1e-12);
+        // Up to the search level none is off by more than k_caster_error...
+        for (double texel = fine; texel < 0.26; texel *= 2.0) {
+            GIANT_CHECK(ShadowPages::detail_texel(texel, error) * error <= ShadowPages::k_caster_error + 1e-12);
+            GIANT_CHECK(ShadowPages::detail_texel(texel, error) <= texel);
+        }
+        GIANT_CHECK_NEAR(ShadowPages::detail_texel(0.25, error) * error, ShadowPages::k_caster_error, 1e-12);
+        // ...and the coarser ones are as they were.
+        GIANT_CHECK_NEAR(ShadowPages::detail_texel(0.5, error), 0.5, 1e-12);
+        GIANT_CHECK_NEAR(ShadowPages::detail_texel(32.0, error), 32.0, 1e-12);
+    }
+    // No number, no change.
+    GIANT_CHECK_NEAR(ShadowPages::detail_texel(0.25, 0.0), 0.25, 1e-12);
+}

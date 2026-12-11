@@ -8689,19 +8689,21 @@ the view, so every mesh casts at the detail its shadow texels need.
   from too near to be soft (its edge under a texel of the point's own
   level, or nearer than the wider filters' margin; fading out to twice
   that far, so a leaning post's sharp shadow runs into the soft one), so
-  a pebble under a tree's soft shade keeps its crisp shadow. Where the
-  search's texels hold next to nothing before the point, the distance is
-  read on a finer level too (`shadow_near_level`: texels of about 6 cm,
-  4 taps more): each level is drawn at the view's detail error in its
-  own texels, so on level 5 a crown's leaves are merged pieces half a
-  metre out of place and its single outer leaves are not where the fine
-  levels draw them; their shadows found no caster far before them and
-  stayed razor sharp beside the soft shadows of the leaves about them
-  (the owner's PC, 2026-12-11: pics/shadow1 to shadow3 on
-  `claude/woods-pics`). The pages are drawn again when
-  `lod_error_pixels` changes. Known and left: a tree the camera has not
-  been near casts from the coarse groups loaded (the shadow passes ask
-  streaming for nothing), so its shadow's shape is coarser until then.
+  a pebble under a tree's soft shade keeps its crisp shadow. The levels
+  the soft edges read together must hold the same shapes: each level is
+  drawn at the view's detail error in its own texels, so on the search
+  level a crown's leaves were merged pieces and its single outer leaves
+  were gone; their shadows found no caster far before them and stayed
+  razor sharp beside the soft shadows of the leaves about them (the
+  owner's PC, 2026-12-11: pics/shadow1 to shadow4 on
+  `claude/woods-pics`; reading the distance on a finer level instead
+  left the shards and put stair steps in the soft parts). So up to the
+  search level no level's casters are off by more than 6 cm
+  (`ShadowPages::detail_texel`); coarser levels go by their own texels.
+  The pages are drawn again when `lod_error_pixels` changes. Known and
+  left: a tree the camera has not been near casts from the coarse
+  groups loaded (the shadow passes ask streaming for nothing), so its
+  shadow's shape is coarser until then.
   Casters are
   drawn half a texel fatter on every level ("Growing"): the wide
   filters take that back (`grown`), or every soft edge would sit half a

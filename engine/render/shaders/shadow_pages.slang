@@ -372,9 +372,8 @@ float shadow_tent12(ShadowAt a, ByteAddressBuffer table, ByteAddressBuffer atlas
 // filter's answer, so a pebble under a tree's soft shade still has its own
 // crisp shadow.
 //
-// Cost (a tap is two reads): the search's 4 taps, and 4 more on a finer
-// level (shadow_near_level) where the search's hold next to nothing before
-// the point; one tent more (shadow_tent12 two levels finer: 12 x 12
+// Cost (a tap is two reads): the search's 4 taps where nothing far is
+// before the point; one tent more (shadow_tent12 two levels finer: 12 x 12
 // taps, mostly 37 loads; shadow_tent one level finer where that is not
 // drawn: 8 x 8, 17) well inside a far caster's shadow or well out of it
 // (the wider of the two filters says all dark or all lit, as the point's
@@ -401,15 +400,6 @@ static const float k_shadow_soft_most = 4.0; // metres (gpu: renderer.h k_shadow
 uint shadow_search_level(Shadows s, uint count) {
     // (A hair under, so a texel of exactly a power of two picks the same level on every GPU.)
     return min(uint(max(ceil(log2(k_shadow_soft_reach * 0.5 / s.texel) - 0.01), 0.0)), count - 1);
-}
-
-// The finer level casters' distances are read on where the search level holds none: texels of
-// about k_shadow_near_texel (a leaf is two or three across), no finer than the level above the
-// point's own; none (the search level itself) where the point's own is as coarse as that.
-static const float k_shadow_near_texel = 0.0625; // metres
-uint shadow_near_level(Shadows s, uint own, uint search) {
-    const uint level = uint(max(ceil(log2(k_shadow_near_texel / s.texel) - 0.01), 0.0));
-    return min(max(level, own + 1), search);
 }
 
 // The level a giant's far casting is read on: its filters go as wide as her edge (`reach`).
@@ -609,32 +599,7 @@ float shadow_soften(Shadows s, ByteAddressBuffer levels, ByteAddressBuffer table
     // as dark as a wall's. No wider than the level under the search's,
     // whose filter reaches no further than the search sees.
     const float grown = clamp(s.grow, 0.0, 1.0) * 2.0 / 3.0;
-    float width = weight > 0.0 ? min(gap / weight * s.soft, most) * saturate(weight * 4.0) : 0.0;
-    // Where the search's wide texels hold little or nothing before the point, a finer level is
-    // asked too (shadow_near_level). Each level is drawn at the view's detail error in its own
-    // texels, so on the search's a crown's leaves are merged pieces half a metre out of place and
-    // its single outer leaves are not where the fine levels draw them: their shadows found no
-    // caster far before them and stayed razor sharp beside the soft shadows of the leaves about
-    // them (the owner's PC, 2026-12-11). The finer level holds them where they cast, and reaches
-    // as far as their soft edge does. It gives way to the search's answer as that finds more,
-    // with no line between. Not in a giant's second search (its edge is metres wide).
-    if (least < 0.0 && weight * 4.0 < 1.0) {
-        const uint finer = shadow_near_level(s, own.level, search.level);
-        if (finer > own.level && finer < search.level) {
-            const ShadowAt near_at = shadow_at(s, levels, table, view, finer, world, n, tangent, own.lv.texel_size * 1.5, 3.0);
-            if (ask && near_at.inside) {
-                shadow_request(s, finer, near_at.slot);
-            }
-            if (near_at.inside && near_at.drawn) {
-                float near_weight = 0.0;
-                const float near_gap = shadow_gap(s, table, atlas, near_at, near_weight);
-                if (near_weight > 0.0) {
-                    width = max(width, min(near_gap / near_weight * s.soft, most) * saturate(near_weight * 4.0) *
-                                           (1.0 - saturate(weight * 4.0)));
-                }
-            }
-        }
-    }
+    const float width = weight > 0.0 ? min(gap / weight * s.soft, most) * saturate(weight * 4.0) : 0.0;
     const float wide = log2(max(width / ((3.0 - 3.0 * grown) * s.texel), 1e-6));
     if (wide > float(own.level) && width > least) {
         const uint lower = min(uint(wide), search.level - 1);
