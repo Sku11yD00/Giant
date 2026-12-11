@@ -117,10 +117,11 @@ std::size_t storm_cells(const Weather& w, double x, double z, const DVec3& cloud
 // through it (clear to overcast takes the best part of an hour or more),
 // with a slower swing over four spells; `w` is where the ladder is centred
 // (its own character is kept: a cold weather's rain is snow), and the swings
-// reach 3 x changes levels (at 1: fair to rain and back to clear). The same clock gives the
+// reach 4 x changes levels wetter and 2 x changes drier (at 1: fair to a
+// storm, or to clear). The same clock gives the
 // same weather. `w` itself where changes is 0.
 Weather changing_weather(const Weather& w, double seconds);
-inline constexpr double k_spell = 5400.0; // seconds
+inline constexpr double k_spell = 7200.0; // seconds
 // Where a weather stands on that ladder: 0 clear, 1 fair, 2 cloudy, 3
 // overcast, 4 rain, 5 storm (fractions between).
 float weather_level(const Weather& w);

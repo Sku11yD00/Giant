@@ -1843,11 +1843,13 @@ cut into tiles, one per world cell, kept in `Scene::terrain`:
   clear, fair, cloudy, overcast, rain, storm (`weather_level` says where a
   weather stands, from its cover or, when something falls, its
   precipitation). By the weather's clock it wanders up and down that
-  ladder in spells of 90 min (`k_spell`, the same whatever `changes` is,
+  ladder in spells of 2 h (`k_spell`, the same whatever `changes` is,
   so moving it swings further or less but never jumps to another spell),
   each turning into the next all through it (a PC look at 45 min spells
   held for half of each went from sun to full rain in 15 min), plus a
-  slower swing over four spells; the reach is 3 x changes levels. The
+  slower swing over four spells; the reach is 4 x changes levels towards
+  wet and 2 x changes towards dry (from fair at 1: rain about 15% of the
+  time, near clear about a quarter, at most ~1.3 levels in 15 min). The
   clear rung keeps a few wisps (cover 0.08).
   `weather_level` passes smoothly from cover to precipitation as rain
   starts, so a little rain never jumps the ladder. The

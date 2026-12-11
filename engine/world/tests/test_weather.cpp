@@ -254,7 +254,7 @@ GIANT_TEST("weather: a changing weather wanders in spells from clear to storm an
         biggest_step = std::max(biggest_step, std::abs(l - last));
         if (k % 15 == 0) {
             const float before = weather_level(changing_weather(w, (k - 15) * 60.0));
-            GIANT_CHECK(std::abs(l - before) < 1.2f); // a quarter hour: no sun to rain, no overcast to blue
+            GIANT_CHECK(std::abs(l - before) < 1.4f); // a quarter hour: no sun to rain, no overcast to blue
         }
         last = l;
         rained = rained || falling(o).rain > 0.3f;
@@ -283,7 +283,7 @@ GIANT_TEST("weather: a changing weather wanders in spells from clear to storm an
     Weather calm = *weather_preset("fair");
     calm.changes = 0.1f;
     for (int k = 0; k < 200; ++k) {
-        GIANT_CHECK(std::abs(weather_level(changing_weather(calm, k * 600.0)) - weather_level(calm)) <= 0.31f);
+        GIANT_CHECK(std::abs(weather_level(changing_weather(calm, k * 600.0)) - weather_level(calm)) <= 0.41f);
     }
     // Cold: its wet spells snow.
     Weather cold = w;

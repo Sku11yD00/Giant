@@ -464,7 +464,7 @@ float wander(double spells, u64 salt) {
     // (Widened and clipped: two summed spells rarely reach the ends.)
     const float v = 0.65f * spell_value(static_cast<i64>(k), static_cast<float>(spells - k), salt) +
                     0.35f * spell_value(static_cast<i64>(ks), static_cast<float>(slow - ks), salt + 1);
-    return std::clamp(1.35f * v, -1.0f, 1.0f);
+    return std::clamp(1.5f * v, -1.0f, 1.0f);
 }
 
 } // namespace
@@ -494,7 +494,10 @@ Weather changing_weather(const Weather& w, double seconds) {
     // swings further or less, never to another spell.)
     const double spells = std::max(seconds, 0.0) / k_spell;
     const float home = weather_level(w);
-    const float level = std::clamp(home + 3.0f * changes * wander(spells, 20), 0.0f, 5.0f);
+    // Further towards wet than dry (the ladder's wet half is longer: fair
+    // to rain is three steps, fair to clear one).
+    const float swing = wander(spells, 20);
+    const float level = std::clamp(home + (swing > 0.0f ? 4.0f : 2.0f) * changes * swing, 0.0f, 5.0f);
     const Rung from = rung_at(home);
     const Rung to = rung_at(level);
     Weather o = w;
