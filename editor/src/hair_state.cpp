@@ -138,8 +138,8 @@ geometry::TriangleMesh hair_scalp(world::Shape shape, const Vec3& scale, float t
 geometry::TriangleMesh hair_scalp(const MeshLibrary::Skinned& character, u32 joint, float scale, float top) {
     geometry::TriangleMesh scalp;
     const anim::Skeleton& skeleton = character.skeleton;
-    const geometry::ClusterMesh& mesh = character.clusters.mesh;
-    const std::vector<geometry::SkinWeights>& weights = character.clusters.weights;
+    const geometry::ClusterMesh& mesh = character.clusters().mesh;
+    const std::vector<geometry::SkinWeights>& weights = character.clusters().weights;
     if (joint >= skeleton.size() || joint >= skeleton.inverse_bind.size() || weights.size() != mesh.vertices.size() ||
         !std::isfinite(scale)) {
         return scalp;

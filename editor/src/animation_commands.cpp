@@ -94,7 +94,7 @@ Json added_animations_json(const MeshLibrary::Mesh& mesh) {
 
 // The scene's list of `mesh`'s animation files (empty: none).
 std::vector<std::string> animation_files_of(const world::Scene& scene, const std::string& mesh) {
-    for (const world::CharacterAnimations& c : scene.character_animations) {
+    for (const world::CharacterAnimations& c : scene.character_animations()) {
         if (c.mesh == mesh) return c.files;
     }
     return {};
@@ -103,7 +103,7 @@ std::vector<std::string> animation_files_of(const world::Scene& scene, const std
 // Puts the scene's list of `mesh`'s animation files to `files` (empty: off the list), undoably,
 // and gives the character its clips anew.
 void put_animation_files(EditorState& state, CommandContext& context, const std::string& mesh, std::vector<std::string> files) {
-    const std::vector<world::CharacterAnimations> before = state.scene.character_animations;
+    const std::vector<world::CharacterAnimations> before = state.scene.character_animations();
     std::vector<world::CharacterAnimations> to = before;
     const auto at = std::find_if(to.begin(), to.end(), [&](const world::CharacterAnimations& c) { return c.mesh == mesh; });
     if (files.empty()) {
@@ -116,8 +116,8 @@ void put_animation_files(EditorState& state, CommandContext& context, const std:
         to.insert(after, world::CharacterAnimations{mesh, std::move(files)});
     }
     const auto put = [&state](const std::vector<world::CharacterAnimations>& lists) {
-        state.scene.character_animations = lists;
-        if (state.meshes != nullptr) state.meshes->follow_animations(lists);
+        state.scene.set_character_animations(lists);
+        if (state.meshes != nullptr) state.meshes->follow_animations(state.scene);
     };
     put(to);
     context.record(scene_change(state, [put, before] { put(before); }, [put, to] { put(to); }));
@@ -135,15 +135,17 @@ const MeshLibrary::Mesh* character_of(EditorState& state, const Json& args, std:
         return nullptr;
     }
     if (loaded.mesh->skinned == nullptr) {
-        error = loaded.mesh->path + " is not skinned: it has no skeleton to add clips to";
+        error = MeshLibrary::not_skinned(loaded.mesh->path);
         return nullptr;
     }
     return loaded.mesh;
 }
 
+// What add_animations and remove_animations return: the character's list of files, what each gave
+// and its clips.
 Json character_animations_json(const EditorState& state, const MeshLibrary::Mesh& mesh) {
     Json out{{"path", mesh.path},
-             {"animation_files", animation_files_of(state.scene, mesh.path)},
+             {"files", animation_files_of(state.scene, mesh.path)},
              {"added", added_animations_json(mesh)}};
     if (mesh.skinned != nullptr) out["clips"] = clips_json(*mesh.skinned);
     return out;
@@ -240,9 +242,9 @@ Json animation_json(const EditorState& state, world::EntityId id) {
     // Its morph targets' weights as last worked out, and those held.
     Json morphs = Json::object();
     Json held = Json::object();
-    for (usize t = 0; t < s.clusters.morphs.size() && t < a->morphs.size(); ++t) {
-        morphs[s.clusters.morphs[t].name] = a->morphs[t];
-        if (a->holding[t] != 0) held[s.clusters.morphs[t].name] = a->held[t];
+    for (usize t = 0; t < s.clusters().morphs.size() && t < a->morphs.size(); ++t) {
+        morphs[s.clusters().morphs[t].name] = a->morphs[t];
+        if (a->holding[t] != 0) held[s.clusters().morphs[t].name] = a->held[t];
     }
     out["morphs"] = morphs;
     out["held_morphs"] = held;
@@ -306,7 +308,7 @@ void register_animation_commands(ai::CommandRegistry& registry, EditorState& sta
              out["clips"] = clips_json(*mesh->skinned);
              out["animation_files"] = added_animations_json(*mesh);
              Json targets = Json::array();
-             for (const geometry::MorphTarget& t : mesh->skinned->clusters.morphs) {
+             for (const geometry::MorphTarget& t : mesh->skinned->clusters().morphs) {
                  targets.push_back({{"name", t.name}, {"rest_weight", t.weight}, {"vertices", t.deltas.size()}});
              }
              out["morph_targets"] = targets;
@@ -325,17 +327,23 @@ void register_animation_commands(ai::CommandRegistry& registry, EditorState& sta
          "a walk from elsewhere: .fbx, .glb or .gltf with a skeleton; no mesh needed) to the character's own, so a new "
          "animation needs no new import of the character. `path`: the character's skinned file (imported first if "
          "need be); `files`: the animation files, added in order after any it has already (one listed already is "
-         "left where it is). Each file's clips are joined to the character's skeleton joint by joint by name: "
-         "channels of joints (and blend shapes) the character lacks are left out, counted in `dropped_channels` and a "
-         "warning, and a joint the clip leaves still is held as its own file has it at rest. A file that cannot be read, "
-         "has no clips or shares no joint name with the character is refused, and nothing changes. Clip names stay "
-         "unique (a name the character has already gets \" (2)\"). Saved with the scene (`character_animations`, by "
-         "the character's path), so loading the scene or importing the character again brings the clips back; "
-         "import_mesh's `reload` of an animation file or of the character reads the files again. Entities animating "
-         "the character pick the clips up at once (their motion matching is worked out again). Undoable. The files "
-         "are read now, on the main thread, as import_mesh reads a mesh (a large FBX takes a few seconds). Returns "
-         "the character's `animation_files`, what each gave (`added`: its `clips`, `dropped_channels`, `warnings`) "
-         "and its `clips` (each added one with its `file`).",
+         "left where it is). Each file's clips are joined to the character's skeleton joint by joint by name and keep "
+         "her build: the file's rotations, her own bone lengths and scales, her hips' travel scaled by her hips' height "
+         "over the file's (a walk from a taller rig fits her stride); a joint the clip leaves unturned is held at its "
+         "file's rest rotation (rigs whose rest rotations differ are not made alike). Channels of joints (and blend "
+         "shapes) the character lacks, or of a joint name the file has twice (the first is used), are left out, counted "
+         "in `dropped_channels` and a warning. A file is refused, and nothing changes, when it cannot be read, is not "
+         "of the character's rig (its hips and feet must be named as hers, or half the joints it moves must be), or "
+         "gives no clip (none it has fits). An added clip keeps its name unless the character's own or an earlier "
+         "file's clips have it: then it is named with its file's (\"walk (walk_02)\" for walk_02.fbx; numbered on only "
+         "if that is taken too), and that name always finds it, so taking other files off never loses an entity's "
+         "clip. Saved with the scene (`character_animations`, by the character's path), so loading the scene or "
+         "importing the character again brings the clips back; import_mesh's `reload` of an animation file or of the "
+         "character reads the files again. Entities animating the character pick the clips up at once (their motion "
+         "matching is worked out again). Undoable; undo and redo read nothing from disk. A file is read the first "
+         "time it is added, on the main thread, as import_mesh reads a mesh (a large FBX takes a few seconds). Returns "
+         "the character's `files` (its list), what each gave (`added`: `file`, `clips`, `dropped_channels`, "
+         "`warnings`, and `error` for one that gave nothing now) and its `clips` (each added one with its `file`).",
          Json{{"type", "object"},
               {"additionalProperties", false},
               {"required", {"path", "files"}},
@@ -347,29 +355,43 @@ void register_animation_commands(ai::CommandRegistry& registry, EditorState& sta
              std::string error;
              const MeshLibrary::Mesh* character = character_of(state, args, error);
              if (character == nullptr) return CommandResult::failure(error);
+             // (Files read for the try and not added are let go however this ends.)
+             struct Forget {
+                 MeshLibrary& meshes;
+                 ~Forget() { meshes.forget_tried(); }
+             } forget{*state.meshes};
              const std::string mesh = character->path;
-             std::vector<std::string> files = animation_files_of(state.scene, mesh);
-             bool added = false;
+             const std::vector<std::string> had = animation_files_of(state.scene, mesh);
+             std::vector<std::string> files = had;
              for (const Json& f : args["files"]) {
                  const std::string file = MeshLibrary::normalize(f.get<std::string>());
                  if (file == mesh) return CommandResult::failure(file + " is the character itself: its clips are its own already");
                  if (std::find(files.begin(), files.end(), file) != files.end()) continue;
-                 if (std::string why = state.meshes->check_animations(*character, file); !why.empty()) {
-                     return CommandResult::failure(file + ": " + why);
-                 }
                  if (files.size() >= world::k_max_character_animation_files) {
                      return CommandResult::failure("a character has at most " +
                                                    std::to_string(world::k_max_character_animation_files) + " animation files");
                  }
                  files.push_back(file);
-                 added = true;
              }
-             if (state.scene.character_animations.size() >= world::k_max_animated_characters &&
-                 animation_files_of(state.scene, mesh).empty() && added) {
-                 return CommandResult::failure("a scene has at most " + std::to_string(world::k_max_animated_characters) +
-                                               " characters with animation files");
+             if (files.size() > had.size()) {
+                 if (had.empty() && state.scene.character_animations().size() >= world::k_max_animated_characters) {
+                     return CommandResult::failure("a scene has at most " + std::to_string(world::k_max_animated_characters) +
+                                                   " characters with animation files");
+                 }
+                 // Each new file must give the character a clip: one that cannot be read, is of
+                 // another rig, or has no clip that fits (all left out) is refused, and nothing changes.
+                 const std::vector<MeshLibrary::AddedAnimations> tried = state.meshes->try_animations(*character, files);
+                 for (usize i = had.size(); i < tried.size(); ++i) {
+                     const MeshLibrary::AddedAnimations& t = tried[i];
+                     if (!t.error.empty()) return CommandResult::failure(t.file + ": " + t.error);
+                     if (t.clips.empty()) {
+                         std::string why;
+                         for (const std::string& w : t.warnings) why += (why.empty() ? "" : "; ") + w;
+                         return CommandResult::failure(t.file + ": none of its clips could be added (" + why + ")");
+                     }
+                 }
+                 put_animation_files(state, context, mesh, std::move(files));
              }
-             if (added) put_animation_files(state, context, mesh, std::move(files));
              const MeshLibrary::Mesh* now = state.meshes->find_normalized(mesh);
              return now != nullptr ? CommandResult::success(character_animations_json(state, *now))
                                    : CommandResult::failure(mesh + " is no longer imported");
@@ -379,7 +401,8 @@ void register_animation_commands(ai::CommandRegistry& registry, EditorState& sta
         {"remove_animations",
          "Takes animation files added by add_animations off a character, and their clips with them: `path` the "
          "character's file, `files` those to take off (left out: all of them; one not on its list is refused). "
-         "Entities playing a clip that goes stand in their rest pose. Undoable. Returns as add_animations.",
+         "Entities playing a clip that goes stand in their rest pose. Undoable. Returns as add_animations (`path`, "
+         "`files`, `added`, `clips`); a character not imported returns `path` and `files` alone.",
          Json{{"type", "object"},
               {"additionalProperties", false},
               {"required", {"path"}},
@@ -408,7 +431,8 @@ void register_animation_commands(ai::CommandRegistry& registry, EditorState& sta
              }
              put_animation_files(state, context, mesh, std::move(kept));
              const MeshLibrary::Mesh* now = state.meshes->find_normalized(mesh);
-             if (now == nullptr) return CommandResult::success({{"path", mesh}, {"animation_files", animation_files_of(state.scene, mesh)}});
+             // (Not imported: its list alone.)
+             if (now == nullptr) return CommandResult::success({{"path", mesh}, {"files", animation_files_of(state.scene, mesh)}});
              return CommandResult::success(character_animations_json(state, *now));
          }});
 

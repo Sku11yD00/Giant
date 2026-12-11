@@ -2,6 +2,7 @@
 
 #include "cc_character.h"
 
+#include "giant/anim/motion.h"
 #include "giant/core/log.h"
 #include "giant/geometry/clusters.h"
 #include "giant/geometry/fbx.h"
@@ -213,6 +214,11 @@ u32 MeshLibrary::Skinned::find_clip(std::string_view name) const {
     for (u32 i = 0; i < clips.size(); ++i) {
         if (clips[i].name == name) return i;
     }
+    // An added clip by its name with its file's, whatever name it took (taking other files off can
+    // give it back its plain one).
+    for (u32 i = 0; i < clip_file_names.size() && i < clips.size(); ++i) {
+        if (!clip_file_names[i].empty() && clip_file_names[i] == name) return i;
+    }
     return anim::k_no_clip;
 }
 
@@ -221,26 +227,27 @@ const std::string& MeshLibrary::Skinned::clip_file(u32 clip) const {
     return clip < clip_files.size() ? clip_files[clip] : k_own;
 }
 
+std::string MeshLibrary::not_skinned(const std::string& path) {
+    return path + " is not skinned: it has no skeleton to add clips to";
+}
+
 namespace {
 
-// `name`, or with " (2)", " (3)"... when a clip of `clips` has it (at most anim::k_max_clip_name_bytes,
-// cut on a UTF-8 character's start, as the import names a file's clips).
-std::string unique_clip_name(const std::string& name, const std::vector<anim::Clip>& clips) {
-    const auto taken = [&](const std::string& n) {
-        return std::any_of(clips.begin(), clips.end(), [&](const anim::Clip& c) { return c.name == n; });
-    };
-    const auto cut = [](std::string text, usize bytes) {
-        if (text.size() <= bytes) return text;
-        while (bytes > 0 && (static_cast<u8>(text[bytes]) & 0xC0) == 0x80) --bytes;
-        text.resize(bytes);
-        return text;
-    };
-    std::string unique = cut(name, anim::k_max_clip_name_bytes);
-    for (int k = 2; taken(unique); ++k) {
-        const std::string suffix = " (" + std::to_string(k) + ")";
-        unique = cut(name, anim::k_max_clip_name_bytes - suffix.size()) + suffix;
-    }
-    return unique;
+// `text` cut to at most `bytes`, on a UTF-8 character's start.
+std::string cut_name(std::string text, usize bytes) {
+    if (text.size() <= bytes) return text;
+    while (bytes > 0 && (static_cast<u8>(text[bytes]) & 0xC0) == 0x80) --bytes;
+    text.resize(bytes);
+    return text;
+}
+
+// "walk" with its file's name, "walk (walk_02)" (from "moves/walk_02.fbx"), at most
+// anim::k_max_clip_name_bytes; `number` past 1: "walk (walk_02 2)".
+std::string clip_with_file(const std::string& name, const std::string& file, int number = 1) {
+    std::string stem = to_utf8(from_utf8(file).stem());
+    if (number > 1) stem += " " + std::to_string(number);
+    const std::string suffix = " (" + cut_name(stem, anim::k_max_clip_name_bytes / 2) + ")";
+    return cut_name(name, anim::k_max_clip_name_bytes - suffix.size()) + suffix;
 }
 
 // The first few of a skeleton's joint names, for saying what it has.
@@ -250,47 +257,77 @@ std::string some_names(const anim::Skeleton& skeleton) {
     return skeleton.names.size() > 4 ? out + "..." : out;
 }
 
-usize shared_joints(const anim::Skeleton& a, const anim::Skeleton& b) {
-    std::set<std::string_view> names(b.names.begin(), b.names.end());
-    return static_cast<usize>(std::count_if(a.names.begin(), a.names.end(), [&](const std::string& n) { return names.contains(n); }));
+// Why the file's clips are not an animation of the character's rig (empty: they are): its hips
+// and feet (anim::find_motion_joints) are named as the character's, or the character has joints
+// of the names of at least half the joints its clips move. (A name or two in common, "Armature"
+// or "RootNode", is not enough: every bone's channel would be dropped.)
+std::string rig_problem(const MeshLibrary::AnimationFile& file, const anim::Skeleton& character,
+                        const std::string& character_path) {
+    const auto name_of = [](const anim::Skeleton& s, u32 j) -> std::string_view {
+        return j < s.names.size() ? std::string_view(s.names[j]) : std::string_view();
+    };
+    const anim::MotionJoints ours = anim::find_motion_joints(file.skeleton);
+    const anim::MotionJoints hers = anim::find_motion_joints(character);
+    if (ours.found() && hers.found() && name_of(file.skeleton, ours.hips) == name_of(character, hers.hips) &&
+        name_of(file.skeleton, ours.left_foot) == name_of(character, hers.left_foot) &&
+        name_of(file.skeleton, ours.right_foot) == name_of(character, hers.right_foot)) {
+        return {};
+    }
+    std::set<std::string_view> names(character.names.begin(), character.names.end());
+    std::set<u32> moved;
+    for (const anim::Clip& clip : file.clips) {
+        for (const anim::Channel& c : clip.channels) {
+            if (c.path != anim::Path::morph && c.joint < file.skeleton.names.size()) moved.insert(c.joint);
+        }
+    }
+    const usize hers_too = static_cast<usize>(
+        std::count_if(moved.begin(), moved.end(), [&](u32 j) { return names.contains(file.skeleton.names[j]); }));
+    if (!moved.empty() && hers_too * 2 >= moved.size()) return {};
+    return "it is not an animation of " + character_path + "'s rig: its hips and feet are not named as the character's, and " +
+           std::to_string(hers_too) + " of the " + std::to_string(moved.size()) +
+           " joints it moves are named as the character's (half are needed; its joints: " + some_names(file.skeleton) +
+           "; the character's: " + some_names(character) + ")";
 }
 
-} // namespace
-
-const MeshLibrary::AnimationFile* MeshLibrary::read_animation_file(const std::string& file, std::string& error) {
+// Reads an animation file for its clips (kept by no one: the caller keeps it); none with why.
+std::optional<MeshLibrary::AnimationFile> read_animations(const std::string& file, std::string& error) {
     const std::filesystem::path path = from_utf8(file);
     geometry::ImportResult read =
         geometry::is_fbx_path(path) ? geometry::import_fbx_animations(path) : geometry::import_gltf_animations(path);
     if (!read.ok()) {
         error = read.error;
-        return nullptr;
+        return std::nullopt;
     }
     if (!read.skinned || read.skinned->skeleton.size() == 0) {
         error = "the file has no skeleton";
-        return nullptr;
+        return std::nullopt;
     }
     if (read.skinned->clips.empty()) {
         error = "the file has no animation clips";
-        return nullptr;
+        return std::nullopt;
     }
-    AnimationFile f;
+    MeshLibrary::AnimationFile f;
     f.skeleton = std::move(read.skinned->skeleton);
     f.clips = std::move(read.skinned->clips);
     for (const geometry::MorphTarget& t : read.skinned->mesh.morphs) f.morphs.push_back(t.name);
     f.warnings = std::move(read.warnings);
     log_info("editor", "read the animations of " + file + ": " + std::to_string(f.clips.size()) + " clips of " +
                            std::to_string(f.skeleton.size()) + " joints");
-    AnimationFile& kept = m_animation_files[file] = std::move(f);
-    return &kept;
+    return f;
 }
+
+} // namespace
 
 const MeshLibrary::AnimationFile* MeshLibrary::animation_file(const std::string& file, std::string& error) {
     if (const auto it = m_animation_files.find(file); it != m_animation_files.end()) return &it->second;
-    return read_animation_file(file, error);
+    if (const auto it = m_tried.find(file); it != m_tried.end()) return &it->second;
+    std::optional<AnimationFile> read = read_animations(file, error);
+    if (!read) return nullptr;
+    return &(m_tried[file] = std::move(*read));
 }
 
 void MeshLibrary::add_animation_clips(Skinned& skinned, const std::vector<std::string>& files,
-                                      std::vector<AddedAnimations>& report) {
+                                      std::vector<AddedAnimations>& report, bool keep) {
     // Its own clips (of no animation file), as its file gave them.
     std::vector<anim::Clip> own;
     for (u32 c = 0; c < skinned.clips.size(); ++c) {
@@ -298,6 +335,10 @@ void MeshLibrary::add_animation_clips(Skinned& skinned, const std::vector<std::s
     }
     skinned.clips = std::move(own);
     skinned.clip_files.assign(skinned.clips.size(), std::string());
+    skinned.clip_file_names.assign(skinned.clips.size(), std::string());
+    std::set<std::string> taken;
+    for (const anim::Clip& c : skinned.clips) taken.insert(c.name);
+    const std::vector<geometry::MorphTarget>& targets = skinned.clusters().morphs;
     report.clear();
     std::vector<u32> morphs;
     for (const std::string& file : files) {
@@ -305,52 +346,73 @@ void MeshLibrary::add_animation_clips(Skinned& skinned, const std::vector<std::s
         added.file = file;
         const AnimationFile* f = animation_file(file, added.error);
         if (f == nullptr) continue;
-        if (shared_joints(f->skeleton, skinned.skeleton) == 0) {
-            added.error = "it shares no joint name with the character (its joints: " + some_names(f->skeleton) +
-                          "; the character's: " + some_names(skinned.skeleton) + ")";
+        if (std::string problem = rig_problem(*f, skinned.skeleton, "the character"); !problem.empty()) {
+            added.error = std::move(problem);
             continue;
         }
-        // Its morph weight channels go to the character's targets of the same name.
+        // Its joints by name, once for all its clips; its morph weight channels to the character's
+        // targets of the same name.
+        const anim::JointMap map = anim::map_joints_by_name(f->skeleton, skinned.skeleton);
         morphs.assign(f->morphs.size(), anim::k_no_joint);
         for (usize t = 0; t < f->morphs.size(); ++t) {
-            for (usize u = 0; u < skinned.clusters.morphs.size(); ++u) {
-                if (skinned.clusters.morphs[u].name == f->morphs[t]) {
+            for (usize u = 0; u < targets.size(); ++u) {
+                if (targets[u].name == f->morphs[t]) {
                     morphs[t] = static_cast<u32>(u);
                     break;
                 }
             }
         }
+        // (Its own names first, so one of its clips is not named for another of its own.)
+        std::set<std::string> its_names;
+        for (const anim::Clip& clip : f->clips) its_names.insert(cut_name(clip.name, anim::k_max_clip_name_bytes));
         for (const anim::Clip& clip : f->clips) {
             if (skinned.clips.size() >= anim::k_max_clips) {
                 added.warnings.push_back("the character has " + std::to_string(anim::k_max_clips) +
                                          " clips, the most it may: the rest were left out");
                 break;
             }
-            anim::Retargeted made = anim::retarget_by_name(clip, f->skeleton, skinned.skeleton, morphs);
-            if (const std::string problem = anim::validate(made.clip, skinned.skeleton, skinned.clusters.morphs.size());
-                !problem.empty()) {
+            anim::Retargeted made = anim::retarget(clip, f->skeleton, skinned.skeleton, map, morphs);
+            if (const std::string problem = anim::validate(made.clip, skinned.skeleton, targets.size()); !problem.empty()) {
                 added.warnings.push_back(problem + ": left out");
                 continue;
             }
-            made.clip.name = unique_clip_name(made.clip.name, skinned.clips);
+            // Its own name, unless the character's or an earlier file's clips have it: then with
+            // its file's (numbered on only if that is taken too). Never named for a later file's.
+            const std::string plain = cut_name(made.clip.name, anim::k_max_clip_name_bytes);
+            const std::string with_file = clip_with_file(made.clip.name, file);
+            std::string name = taken.contains(plain) ? with_file : plain;
+            for (int k = 2; name != plain && (taken.contains(name) || its_names.contains(name)); ++k) {
+                name = clip_with_file(made.clip.name, file, k);
+            }
+            taken.insert(name);
+            made.clip.name = name;
             added.dropped += made.dropped;
-            added.clips.push_back(made.clip.name);
+            added.clips.push_back(name);
             skinned.clips.push_back(std::move(made.clip));
             skinned.clip_files.push_back(file);
+            skinned.clip_file_names.push_back(with_file);
         }
         if (added.dropped > 0) {
-            added.warnings.push_back(std::to_string(added.dropped) +
-                                     " channels of joints or blend shapes the character lacks were left out");
+            std::string why = std::to_string(added.dropped) + " channels of joints or blend shapes the character lacks";
+            if (map.duplicates > 0) {
+                why += " or of joints named as one before them in the file (" + std::to_string(map.duplicates) +
+                       " such joints: the first of each name is used)";
+            }
+            added.warnings.push_back(why + " were left out");
+        }
+        if (keep && !added.clips.empty()) {
+            if (auto tried = m_tried.extract(file)) m_animation_files.insert(std::move(tried));
         }
     }
 }
 
 void MeshLibrary::give_animations(Mesh& mesh) {
     if (mesh.skinned == nullptr) return;
-    // (A copy: entities animating the one there keep it until they follow this one.)
+    // (A copy of its skeleton and clips, its body shared: entities animating the one there keep it
+    // until they follow this one.)
     auto next = std::make_shared<Skinned>(*mesh.skinned);
     const auto it = m_animations.find(mesh.path);
-    add_animation_clips(*next, it != m_animations.end() ? it->second : std::vector<std::string>{}, mesh.added_animations);
+    add_animation_clips(*next, it != m_animations.end() ? it->second : std::vector<std::string>{}, mesh.added_animations, true);
     mesh.skinned = std::move(next);
     ++m_version;
     for (const AddedAnimations& added : mesh.added_animations) {
@@ -359,9 +421,10 @@ void MeshLibrary::give_animations(Mesh& mesh) {
     }
 }
 
-void MeshLibrary::follow_animations(const std::vector<world::CharacterAnimations>& lists) {
-    if (lists == m_followed) return;
-    std::vector<world::CharacterAnimations> normalized = lists;
+void MeshLibrary::follow_animations(const world::Scene& scene) {
+    if (scene.character_animations_stamp() == m_followed) return;
+    m_followed = scene.character_animations_stamp();
+    std::vector<world::CharacterAnimations> normalized = scene.character_animations();
     normalize_animations(normalized);
     std::map<std::string, std::vector<std::string>> wanted;
     for (world::CharacterAnimations& c : normalized) wanted[c.mesh] = std::move(c.files);
@@ -374,24 +437,19 @@ void MeshLibrary::follow_animations(const std::vector<world::CharacterAnimations
         if (!wanted.contains(mesh)) changed.push_back(mesh);
     }
     m_animations = std::move(wanted);
-    m_followed = lists;
     for (const std::string& path : changed) {
         if (const auto it = m_by_path.find(path); it != m_by_path.end()) give_animations(*it->second);
     }
-    // Files no character names any more are let go.
-    std::erase_if(m_animation_files, [&](const auto& kept) { return !is_animation_file(kept.first); });
+    // (Files no list names now stay read: an undo or redo puts them back without the disk.)
+    forget_tried();
 }
 
-std::string MeshLibrary::check_animations(const Mesh& character, std::string_view file) {
-    if (character.skinned == nullptr) return character.path + " is not skinned: it has no skeleton to add clips to";
-    std::string error;
-    const AnimationFile* f = animation_file(normalize(file), error);
-    if (f == nullptr) return error;
-    if (shared_joints(f->skeleton, character.skinned->skeleton) == 0) {
-        return "it shares no joint name with " + character.path + " (its joints: " + some_names(f->skeleton) +
-               "; the character's: " + some_names(character.skinned->skeleton) + "): it is not an animation of this rig";
-    }
-    return {};
+std::vector<MeshLibrary::AddedAnimations> MeshLibrary::try_animations(const Mesh& character, const std::vector<std::string>& files) {
+    std::vector<AddedAnimations> report;
+    if (character.skinned == nullptr) return report;
+    Skinned trial = *character.skinned;
+    add_animation_clips(trial, files, report, false);
+    return report;
 }
 
 bool MeshLibrary::is_animation_file(std::string_view file) const {
@@ -403,7 +461,9 @@ bool MeshLibrary::is_animation_file(std::string_view file) const {
 
 std::vector<std::string> MeshLibrary::reload_animations(std::string_view file, std::string& error) {
     const std::string path = normalize(file);
-    if (read_animation_file(path, error) == nullptr) return {};
+    std::optional<AnimationFile> read = read_animations(path, error);
+    if (!read) return {};
+    m_animation_files[path] = std::move(*read);
     std::vector<std::string> characters;
     for (const auto& [mesh, files] : m_animations) {
         if (std::find(files.begin(), files.end(), path) == files.end()) continue;
@@ -657,15 +717,16 @@ MeshLibrary::Loaded MeshLibrary::import(const std::string& path, Mesh* replace) 
     std::vector<AddedAnimations> added_animations;
     if (imported.skinned) {
         skinned = std::make_shared<Skinned>();
+        auto body = std::make_shared<SkinnedBody>();
         if (in_parts) {
             const std::vector<u8> seam_vertices =
                 geometry::seam_vertices(imported.skinned->mesh.mesh, imported.triangle_materials);
             for (const PartSource& source : sources) {
-                skinned->parts.push_back(geometry::build_skinned_clusters(
+                body->parts.push_back(geometry::build_skinned_clusters(
                     geometry::part_of(imported.skinned->mesh, imported.triangle_materials, source.material), true,
                     geometry::part_seams(imported.skinned->mesh.mesh, imported.triangle_materials, source.material,
                                          seam_vertices)));
-                if (skinned->parts.back().mesh.empty()) {
+                if (body->parts.back().mesh.empty()) {
                     return {nullptr, path + ": a material's skinned triangles could not be made into clusters"};
                 }
             }
@@ -767,7 +828,7 @@ MeshLibrary::Loaded MeshLibrary::import(const std::string& path, Mesh* replace) 
             }
         }
         // With its levels of detail: far characters draw (and pose) coarse.
-        skinned->clusters = geometry::build_skinned_clusters(imported.skinned->mesh, true);
+        body->clusters = geometry::build_skinned_clusters(imported.skinned->mesh, true);
         if (wrinkles) {
             // (By the built mesh's own order of targets: what a pose's weights are in. A rule none
             // of whose shapes the built mesh kept shows nothing, and is dropped.)
@@ -776,8 +837,8 @@ MeshLibrary::Loaded MeshLibrary::import(const std::string& path, Mesh* replace) 
                 FaceWrinkles::Rule& rule = wrinkles->rules[r];
                 rule.shapes.clear();
                 for (const std::string& name : wrinkle_shapes[r]) {
-                    for (usize t = 0; t < skinned->clusters.morphs.size(); ++t) {
-                        if (skinned->clusters.morphs[t].name == name) {
+                    for (usize t = 0; t < body->clusters.morphs.size(); ++t) {
+                        if (body->clusters.morphs[t].name == name) {
                             rule.shapes.push_back(static_cast<u32>(t));
                             break;
                         }
@@ -789,9 +850,10 @@ MeshLibrary::Loaded MeshLibrary::import(const std::string& path, Mesh* replace) 
             if (!wrinkles->rules.empty()) skinned->wrinkles = std::move(wrinkles);
         }
         imported.skinned->mesh = {};
-        if (skinned->clusters.mesh.empty() || imported.skinned->skeleton.size() > render::k_max_skin_joints) {
+        if (body->clusters.mesh.empty() || imported.skinned->skeleton.size() > render::k_max_skin_joints) {
             return {nullptr, path + ": the file's skinned mesh could not be made into clusters"};
         }
+        skinned->body = std::move(body);
         skinned->skeleton = std::move(imported.skinned->skeleton);
         skinned->clips = std::move(imported.skinned->clips);
         skinned->joint_radius = std::move(imported.skinned->joint_radius);
@@ -805,17 +867,21 @@ MeshLibrary::Loaded MeshLibrary::import(const std::string& path, Mesh* replace) 
         anim::skin_matrices(skinned->skeleton, skinned->rest_model, rest_skin);
         const float radius = anim::pose_bounds(skinned->rest_model, rest_skin, skinned->joint_radius).radius;
         skinned->rest_radius = std::isfinite(radius) && radius > 0.0f ? radius : 0.0f;
-        // Its animations in files of their own: read again with it when it is reloaded.
+        // Its animations in files of their own: read again with it when it is reloaded (what was
+        // read before kept when one cannot be).
         if (const auto it = m_animations.find(path); it != m_animations.end()) {
             if (replace != nullptr) {
                 for (const std::string& moves : it->second) {
                     std::string error;
-                    if (read_animation_file(moves, error) == nullptr && m_animation_files.contains(moves)) {
+                    if (std::optional<AnimationFile> read = read_animations(moves, error)) {
+                        m_animation_files[moves] = std::move(*read);
+                    } else if (m_animation_files.contains(moves)) {
                         imported.warnings.push_back(moves + " could not be read again (" + error + "): its clips as read before");
                     }
                 }
             }
-            add_animation_clips(*skinned, it->second, added_animations);
+            add_animation_clips(*skinned, it->second, added_animations, true);
+            forget_tried();
         }
     }
     auto mesh = std::make_unique<Mesh>();
@@ -1001,10 +1067,10 @@ MeshLibrary::Loaded MeshLibrary::import(const std::string& path, Mesh* replace) 
             // What its animated copies are made from: all of it, or none (the animation's own way then).
             const MeshLibrary::Skinned& skin = *mesh->skinned;
             const u32 joints = static_cast<u32>(skin.skeleton.size());
-            const usize count = skin.parts.empty() ? 1 : skin.parts.size();
+            const usize count = skin.parts().empty() ? 1 : skin.parts().size();
             for (usize p = 0; p < count; ++p) {
                 const render::MeshId source =
-                    m_renderer->add_skinned_mesh(skin.parts.empty() ? skin.clusters : skin.parts[p], joints);
+                    m_renderer->add_skinned_mesh(skin.parts().empty() ? skin.clusters() : skin.parts()[p], joints);
                 if (source == render::k_no_mesh) {
                     for (const render::MeshId made : mesh->skin_sources) m_renderer->remove_mesh(made);
                     mesh->skin_sources.clear();

@@ -12,13 +12,21 @@
 //
 // A character's animations made after it, in files of their own (the
 // scene's world::CharacterAnimations: add_animations), are read here too and
-// their clips added to its own, joint by joint by name
-// (anim::retarget_by_name). A character whose list changes is given a new
-// Skinned (a copy with the clips anew: entities animating it pick it up as
-// they do a reload); one loaded later gets them as it is imported. Each
-// file is read once (kept while some character's list names it), again
-// on reload_animations or when its character is reloaded. Reading is
-// done where it is asked for, on the thread that asks (as import is).
+// their clips added to its own, joint by joint by name (anim::retarget: the
+// file's turns on her own build). A file is taken only as an animation of
+// her rig: its hips and feet named as hers, or half the joints it moves hers.
+// An added clip keeps its name unless the character's own clips or an
+// earlier file's have it; then it takes its file's name ("walk (walk_02)",
+// numbered on only if that is taken too), and it answers to that name
+// always (Skinned::find_clip), so taking other files off never loses it.
+// A character whose list changes is given a new Skinned (its skeleton and
+// clips anew, its body shared: entities animating it pick it up as they do
+// a reload); one loaded later gets them as it is imported. Each file is
+// read once (kept for the session once it has given a character clips),
+// again on reload_animations or when its character is reloaded. Reading is
+// done where it is asked for, on the thread that asks (as import is): the
+// main thread, for the first add_animations of a file, a scene loaded and a
+// reload. Undo and redo read nothing.
 #pragma once
 
 #include "face_wrinkles.h"
@@ -41,14 +49,26 @@ namespace giant::editor {
 
 class MeshLibrary {
 public:
+    // A skinned file's body: its geometry, which never changes once made
+    // (shared by each Skinned of the file: one given new clips keeps it).
+    struct SkinnedBody {
+        geometry::SkinnedClusterMesh clusters; // bind space, base level
+        // The same by part (Mesh::parts, one each in that order; none when
+        // the file is drawn whole): what is copied to the renderer for an
+        // animated entity then, each with every morph target of `clusters`.
+        std::vector<geometry::SkinnedClusterMesh> parts;
+    };
     // A skinned file's character, shared by every entity animating it (and
-    // kept by them while a reload replaces it).
+    // kept by them while a reload replaces it). A character given other
+    // clips (add_animations) is a new one: its skeleton, clips and the like
+    // copied, its body and wrinkles shared.
     struct Skinned {
         anim::Skeleton skeleton;
         std::vector<anim::Clip> clips; // names unique: the file's own, then those added from animation files
         // Per clip, the animation file it was added from ("": the file's own; none past the end:
-        // the file's own too).
+        // the file's own too), and the name with its file's it answers to as well ("walk (walk_02)").
         std::vector<std::string> clip_files;
+        std::vector<std::string> clip_file_names;
         std::vector<float> joint_radius; // per joint, for anim::pose_bounds
         std::vector<anim::BoneCapsule> capsules; // hit shapes round the bones (joint space)
         float thickest_capsule = 0.0f;           // the widest of their radii
@@ -56,14 +76,12 @@ public:
         // The radius of a sphere round the character as drawn in its rest pose (model space,
         // by anim::pose_bounds; `clusters` is bind space, which a scaled armature makes another size).
         float rest_radius = 0.0f;
-        geometry::SkinnedClusterMesh clusters; // bind space, base level
-        // The same by part (Mesh::parts, one each in that order; none when
-        // the file is drawn whole): what is copied to the renderer for an
-        // animated entity then, each with every morph target of `clusters`.
-        std::vector<geometry::SkinnedClusterMesh> parts;
+        std::shared_ptr<const SkinnedBody> body; // never null
+        const geometry::SkinnedClusterMesh& clusters() const { return body->clusters; }
+        const std::vector<geometry::SkinnedClusterMesh>& parts() const { return body->parts; }
         // Its face's expression wrinkles (a Character Creator head with its wrinkle maps); null: none.
         std::shared_ptr<const FaceWrinkles> wrinkles;
-        // The clip of that name, or anim::k_no_clip.
+        // The clip of that name (else the added clip of that name with its file's), or anim::k_no_clip.
         u32 find_clip(std::string_view name) const;
         // The animation file clip `clip` came from ("": the character's own).
         const std::string& clip_file(u32 clip) const;
@@ -71,9 +89,9 @@ public:
     // What an animation file gave a character (Mesh::added_animations).
     struct AddedAnimations {
         std::string file;               // normalised
-        std::vector<std::string> clips; // the names its clips took (a name taken already: " (2)")
+        std::vector<std::string> clips; // the names its clips took (a name taken already: with the file's)
         usize dropped = 0;              // channels of joints (and morph targets) the character lacks
-        std::string error;              // nothing added: why (not read, no clips, no joint name in common)
+        std::string error;              // nothing added: why (not read, no clips, not of the character's rig)
         std::vector<std::string> warnings;
     };
     // An animation file as read for its clips.
@@ -159,7 +177,7 @@ public:
         // Skinned: its animation files' clips as last added, a file each in the scene's order.
         std::vector<AddedAnimations> added_animations;
         // A skinned file's geometry in the renderer, sent with the import
-        // (Renderer::add_skinned_mesh of `skinned->clusters`, or of each of
+        // (Renderer::add_skinned_mesh of `skinned->clusters()`, or of each of
         // its parts in their order): never drawn itself, it is what each
         // animated entity's copy is made from (add_skinned_copy), so that
         // the first of a character to be animated costs its frame no upload
@@ -206,19 +224,24 @@ public:
     // Follows the scene's lists of characters' animation files
     // (world::Scene::character_animations): a loaded character whose list
     // changed gets its clips anew, and is replaced (version() moves on). Only
-    // compares when nothing changed. A file that cannot be read now adds
-    // nothing (said in Mesh::added_animations and the log).
-    void follow_animations(const std::vector<world::CharacterAnimations>& lists);
-    // Why `file`'s clips could not be added to `character` (empty: they
-    // can): it cannot be read, has no clips, or shares no joint name with
-    // the character's skeleton. Reads it (kept when it can be added).
-    std::string check_animations(const Mesh& character, std::string_view file);
+    // compares the list's stamp when nothing changed. A file that cannot be
+    // read now adds nothing (said in Mesh::added_animations and the log).
+    void follow_animations(const world::Scene& scene);
+    // What `character`'s clips would be with `files` as its list of
+    // animation files (each one's report, in order), changing nothing. Reads
+    // a file not read before: kept aside, and kept for the session once a
+    // character is given its clips (forget_tried lets the rest go).
+    std::vector<AddedAnimations> try_animations(const Mesh& character, const std::vector<std::string>& files);
+    // Lets go of files try_animations read that no character was given clips from.
+    void forget_tried() { m_tried.clear(); }
     // Whether some character's list names `file` (follow_animations).
     bool is_animation_file(std::string_view file) const;
     // Reads `file` again from disk and gives every loaded character whose
     // list names it its clips anew. Returns those characters' paths; on
     // failure none, with why in `error` (what was read before stays).
     std::vector<std::string> reload_animations(std::string_view file, std::string& error);
+    // Why a file cannot be given clips: it is not skinned. (One wording, for whoever refuses.)
+    static std::string not_skinned(const std::string& path);
 
     // "a/./b\\c.glb" -> "a/b/c.glb": one spelling per file, forward slashes.
     static std::string normalize(std::string_view path);
@@ -228,12 +251,12 @@ public:
 
 private:
     Loaded import(const std::string& path, Mesh* replace);
-    // The file as read for its clips (kept), read now if it is not kept; null with why.
+    // The file as read for its clips: kept, or tried, or read now (and kept aside as tried); null with why.
     const AnimationFile* animation_file(const std::string& file, std::string& error);
-    // Reads it from disk, kept in place of what was read before only when it reads.
-    const AnimationFile* read_animation_file(const std::string& file, std::string& error);
-    // `skinned`'s own clips, then each of `files`' (read: animation_file), in order.
-    void add_animation_clips(Skinned& skinned, const std::vector<std::string>& files, std::vector<AddedAnimations>& report);
+    // `skinned`'s own clips, then each of `files`' (read: animation_file), in order. `keep`: files
+    // that gave clips are kept for the session.
+    void add_animation_clips(Skinned& skinned, const std::vector<std::string>& files, std::vector<AddedAnimations>& report,
+                             bool keep);
     // The mesh given its list's clips anew, as a new Skinned.
     void give_animations(Mesh& mesh);
 
@@ -241,10 +264,14 @@ private:
     std::vector<std::unique_ptr<Mesh>> m_meshes; // stable addresses
     std::unordered_map<std::string, Mesh*> m_by_path;
     u64 m_version = 0;
-    // The scene's lists as last followed, and the same by normalised character path.
-    std::vector<world::CharacterAnimations> m_followed;
+    // The stamp of the scene's lists as last followed, and the lists by normalised character path.
+    u64 m_followed = 0;
     std::map<std::string, std::vector<std::string>> m_animations;
-    std::map<std::string, AnimationFile> m_animation_files; // read, by normalised path
+    // Animation files read, by normalised path: those some character was given clips from, kept
+    // for the session (whether a list names them now or not: an undo or redo reads nothing), each
+    // read again only by a reload; and those read for a try and not yet given (try_animations).
+    std::map<std::string, AnimationFile> m_animation_files;
+    std::map<std::string, AnimationFile> m_tried;
 };
 
 } // namespace giant::editor

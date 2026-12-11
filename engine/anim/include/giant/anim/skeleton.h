@@ -78,19 +78,44 @@ std::string validate(const Clip& clip, const Skeleton& skeleton, usize morph_tar
 
 // A clip made for another skeleton of the same rig (`from`: a character's
 // animation exported in a file of its own) as one for `to`, joint by joint
-// by name (exact names; the first of a name twice in `to`). A channel of a
-// joint `to` has none of that name for is dropped, and so is a morph
-// weight channel whose target `morphs` (one per target of `from`'s file:
-// `to`'s target, or k_no_joint) does not map; both are counted in
-// `dropped`. A joint both have that the clip does not move is held at
-// `from`'s rest where `to`'s rest is not the same, so the clip poses it as
-// its own file did. `shared`: how many of `from`'s joints `to` has (0: the
-// rigs have nothing in common, and the clip has no joint channels).
+// by name (exact names; the first of a name twice in either: `from`'s
+// later ones are left out, and counted in `duplicates`).
+//
+// As retargeting usually goes, the clip gives the joints their turns and
+// the character keeps its own build: rotations are the file's; every
+// joint's translation and scale but the hips' are `to`'s rest (keyed
+// translations and scales left out, so a walk made on a longer-legged
+// rig does not stretch her limbs); the hips' keyed translation is the
+// file's scaled by `hips_scale`, the character's rest hips height over the
+// file's (1 when either is not usable), so her stride fits her legs. A
+// joint both have that the clip does not turn is held at `from`'s rest
+// rotation where `to`'s differs, so it is posed as its own file posed it
+// (rigs whose rest rotations differ, an A pose against a T pose, are not
+// made alike: the turns are applied as they are).
+//
+// Made once for a file (map_joints_by_name) and used for each of its clips.
+struct JointMap {
+    std::vector<u32> joint_in_to; // per joint of `from`: `to`'s of its name, or k_no_joint
+    usize shared = 0;             // how many of `from`'s joints `to` has
+    usize duplicates = 0;         // joints of `from` named as one before them: left out
+    u32 hips = k_no_joint;        // `from`'s hips (find_motion_joints) when `to` has a joint of their name
+    float hips_scale = 1.0f;      // what the hips' keyed translation is scaled by
+};
+JointMap map_joints_by_name(const Skeleton& from, const Skeleton& to);
+
+// The clip for `to` (`map`: from `from` to `to`). A channel of a joint `to`
+// has none of that name for (or of a duplicate) is dropped, and so is a
+// morph weight channel whose target `morphs` (one per target of `from`'s
+// file: `to`'s target, or k_no_joint) does not map; both are counted in
+// `dropped`. (Translations and scales of joints but the hips are left out
+// by the rule above, not counted.)
 struct Retargeted {
     Clip clip;
     usize dropped = 0;
-    usize shared = 0;
 };
+Retargeted retarget(const Clip& clip, const Skeleton& from, const Skeleton& to, const JointMap& map,
+                    std::span<const u32> morphs = {});
+// The same, its map made for this one clip.
 Retargeted retarget_by_name(const Clip& clip, const Skeleton& from, const Skeleton& to,
                             std::span<const u32> morphs = {});
 

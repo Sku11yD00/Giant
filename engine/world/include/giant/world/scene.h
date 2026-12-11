@@ -947,8 +947,13 @@ public:
     // most k_max_key_binds (not tracked: compare).
     std::vector<KeyBind> key_binds;
     // Characters' animations in files of their own, by mesh (sorted), each
-    // once (not tracked: compare).
-    std::vector<CharacterAnimations> character_animations;
+    // once. Changed only by set_character_animations, which gives the list
+    // a stamp no list has had before (copies keep theirs; an empty list
+    // never set has 0): equal stamps, the same list, so one who follows it
+    // compares stamps, not lists, each frame.
+    const std::vector<CharacterAnimations>& character_animations() const { return m_character_animations; }
+    void set_character_animations(std::vector<CharacterAnimations> list);
+    u64 character_animations_stamp() const { return m_character_animations_stamp; }
     // Lakes, rivers and the sea (water.h), by name, in order (not tracked: compare).
     std::vector<Water> water;
     // The people who live here (people.h), their looks and the places they
@@ -1021,6 +1026,8 @@ private:
         u64 value = 0;
     };
 
+    std::vector<CharacterAnimations> m_character_animations;
+    u64 m_character_animations_stamp = 0;
     std::vector<Entity> m_entities;
     std::unordered_map<EntityId, usize> m_index; // id -> place in m_entities
     EntityId m_next_id = 1;

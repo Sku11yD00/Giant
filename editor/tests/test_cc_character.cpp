@@ -475,7 +475,7 @@ GIANT_TEST("character creator: a face's wrinkles come in with the mesh: each rul
     GIANT_CHECK(face.rules.size() == 1 && warned(mesh.warnings, "4 of the face's 5 wrinkle rules were left out"));
     if (face.rules.size() != 1) return;
     const FaceWrinkles::Rule& rule = face.rules[0];
-    const auto& morphs = mesh.skinned->clusters.morphs;
+    const auto& morphs = mesh.skinned->clusters().morphs;
     GIANT_CHECK(rule.name == "head_wm1_normal_head_wm1_browRaiseInner_L" && rule.set == 0 && rule.weight == 0.25f &&
                 rule.shapes.size() == 1 && rule.shapes[0] < morphs.size() && morphs[rule.shapes[0]].name == "Brow_Raise_In_L");
     const usize n = FaceWrinkles::k_grid;

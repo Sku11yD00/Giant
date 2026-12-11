@@ -2942,26 +2942,53 @@ Motion" export writes a skeleton and its clip with no mesh. Such a file is
 read by the same importer as the character (`import_fbx_animations`,
 `import_gltf_animations`: a file with no skinned mesh gives its bones, or
 the nodes its animations move and those above them, and its clips), so
-both are in metres with Y up. `anim::retarget_by_name` joins each clip to
-the character's skeleton joint by joint by name: channels of joints the
-character lacks are dropped and counted, and a joint the clip leaves at
-its own file's rest is held there where the character's rest differs; a
-file with no joint name in common is refused. The scene keeps, by the
+both are in metres with Y up. `anim::map_joints_by_name` matches the
+file's joints to the character's by name, once a file (the first of a
+name the file has twice is used, the rest left out and counted), and
+`anim::retarget` makes each clip the character's as retargeting usually
+goes: the file's rotations on her own build. Every joint's translation and
+scale but the hips' are her rest's (keyed ones dropped: a walk from a rig
+with longer bones does not stretch her limbs); the hips' keyed translation
+is scaled by her rest hips height over the file's (in each one's hips'
+parent units; 1 when either is not usable), so the stride fits her legs.
+A joint the clip leaves unturned is held at the file's rest rotation where
+hers differs; rest rotations that differ between rigs (an A pose against a
+T pose) are not made alike, the turns are applied as they come. A file
+from her own rig gives exactly her own clips (the same rest). Channels of
+joints she lacks are dropped and counted. A file is taken only as an
+animation of her rig: its hips and feet (`find_motion_joints`) named as
+hers, or at least half the joints its clips move named as hers; otherwise
+it is refused (a shared "Armature" alone would have every bone dropped),
+and so is a file that gives no clip at all. The scene keeps, by the
 character's mesh path, the list of its animation files
 (`Scene::character_animations`, saved as `character_animations` in scene
-and world files, sorted by mesh). `MeshLibrary` follows that list (after
-a command, a scene loaded, an undo: the main loop compares it each frame,
-which costs a comparison of a few strings when nothing changed): a loaded
-character whose list changed gets a new `Skinned`, a copy of the old with
-its own clips and then each file's (`Skinned::clip_files` says which file
-each came from), names kept unique; one imported later gets them as it is
-built. Entities animating it pick the new one up as they do a reload, and
-motion matching's databases, kept per `Skinned` and list of clips, are
-built again. Each file is read once and kept while a list names it; it is
-read again by `import_mesh`'s `reload` of it or of its character. Reading
-is a load-time step on the thread that asks (the command's, as an import
-is), never per frame; the copy holds the character's geometry twice until
-the entities let the old one go (a frame).
+and world files, sorted by mesh; set only by `set_character_animations`,
+which stamps the list with a number no list had before, so a copy of the
+scene has the same stamp and any change, an undo or a scene loaded a new
+one). `MeshLibrary` follows that list (after a command, a scene loaded, an
+undo: the main loop compares the stamp each frame, one integer): a loaded
+character whose list changed gets a new `Skinned` with its own clips and
+then each file's (`Skinned::clip_files` says which file each came from);
+one imported later gets them as it is built. The new `Skinned` copies only
+the skeleton side (skeleton, clips, capsules, rest matrices) and shares
+the body (`SkinnedBody`: clusters and parts, with their morph targets) and
+the face's wrinkles with the old, so adding a walk does not hold a
+character's geometry twice. Entities animating it pick the new one up as
+they do a reload, and motion matching's databases, kept per `Skinned` and
+list of clips, are built again. Added clip names are stable: a clip keeps
+its own name unless her own clips or an earlier file's have it, then it
+takes its file's ("walk (walk_02)", numbered on only if that is taken
+too), and `Skinned::find_clip` finds an added clip by that file-qualified
+name always (the list only grows at its end, so adding a file never
+renames a clip, and taking one off may give a later clip its plain name
+back while the qualified one still finds it). Each file is read once and
+kept for the session once it has given a character clips, named by a list
+or not, so undo and redo read nothing; a file refused, or read for a
+command that failed, is let go. It is read again by `import_mesh`'s
+`reload` of it or of its character (and every other character listing it
+is given its clips anew). Reading is a load-time step on the thread that
+asks: the main thread, for the first `add_animations` of a file, a scene
+loaded with it, and a reload (as an import is), never per frame.
 
 **Character Creator characters** (`editor/src/cc_character.h`). Reallusion
 Character Creator's FBX export writes `<name>.fbx`, `<name>.json` and a

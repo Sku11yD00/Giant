@@ -1120,7 +1120,11 @@ void normalize_meshes(world::Scene& scene) {
         }
     }
     for (world::PersonLook& look : scene.person_looks) look.mesh = MeshLibrary::normalize(look.mesh);
-    MeshLibrary::normalize_animations(scene.character_animations);
+    if (!scene.character_animations().empty()) {
+        std::vector<world::CharacterAnimations> lists = scene.character_animations();
+        MeshLibrary::normalize_animations(lists);
+        if (lists != scene.character_animations()) scene.set_character_animations(std::move(lists));
+    }
 }
 
 // The mesh files the scene's entities, kits, scatter and people draw (normalized, once each).
@@ -1904,7 +1908,7 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
              normalize_meshes(loaded);
              // Meshes it uses are imported now, with their characters' animation files; one that
              // fails leaves its entities invisible until it is fixed, but the scene loads.
-             if (state.meshes != nullptr) state.meshes->follow_animations(loaded.character_animations);
+             if (state.meshes != nullptr) state.meshes->follow_animations(loaded);
              Json mesh_errors = import_meshes(state, meshes_used(loaded));
              const usize count = loaded.size();
              swap_scene(state, std::move(loaded), context);
@@ -1943,7 +1947,7 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
                      }
                      if (w.unsaved_settings(state.scene)) {
                          return CommandResult::failure(
-                             "the open world's lighting, kits, scatter, weather, clock, player start, key binds, water, people or routes have unsaved changes: "
+                             "the open world's lighting, kits, scatter, weather, clock, player start, key binds, characters' animation files, water, people or routes have unsaved changes: "
                              "save_world first, or pass discard_unsaved: true");
                      }
                  } else if (w.is_open()) {
@@ -1972,7 +1976,7 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
                      if (piece.shape == world::Shape::mesh) meshes.push_back(piece.mesh);
                  }
              }
-             if (state.meshes != nullptr) state.meshes->follow_animations(state.scene.character_animations);
+             if (state.meshes != nullptr) state.meshes->follow_animations(state.scene);
              Json mesh_errors = import_meshes(state, meshes);
              // The mods' scripts that run with this opening (the main loop loads them after this frame).
              state.mods_scripts = mods_scripts(folder, state.world->mods_laid(),

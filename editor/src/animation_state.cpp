@@ -237,9 +237,9 @@ void AnimationState::drop_copy(const geometry::SkinnedClusterMesh& clusters, ren
 // (Its skinned file is the one its copies were made from: `skinned` is kept as copied.)
 void AnimationState::drop_copies(Animated& a) {
     if (m_renderer == nullptr) return;
-    const bool in_parts = !a.skinned->parts.empty();
-    drop_copy(in_parts ? a.skinned->parts.front() : a.skinned->clusters, a.copy);
-    for (usize p = 0; p < a.part_copies.size(); ++p) drop_copy(a.skinned->parts[p + 1], a.part_copies[p]);
+    const bool in_parts = !a.skinned->parts().empty();
+    drop_copy(in_parts ? a.skinned->parts().front() : a.skinned->clusters(), a.copy);
+    for (usize p = 0; p < a.part_copies.size(); ++p) drop_copy(a.skinned->parts()[p + 1], a.part_copies[p]);
     a.copy = render::k_no_mesh;
     a.part_copies.clear();
 }
@@ -351,12 +351,12 @@ AnimationState::Animated* AnimationState::start(const world::Scene& scene, const
     if (m_renderer != nullptr) {
         // Whole, or a copy of each of its parts (all of them, or none).
         const u32 joint_count = static_cast<u32>(a->skinned->skeleton.size());
-        const std::vector<geometry::SkinnedClusterMesh>& parts = a->skinned->parts;
+        const std::vector<geometry::SkinnedClusterMesh>& parts = a->skinned->parts();
         // (Sources of this very file: one a part, or one for the whole.)
         const std::vector<render::MeshId>& sources = mesh->skin_sources;
         const bool sent = sources.size() == std::max<usize>(parts.size(), 1);
         const auto source = [&](usize p) { return sent ? sources[p] : render::k_no_mesh; };
-        a->copy = make_copy(parts.empty() ? a->skinned->clusters : parts.front(), joint_count, source(0));
+        a->copy = make_copy(parts.empty() ? a->skinned->clusters() : parts.front(), joint_count, source(0));
         bool made = a->copy != render::k_no_mesh;
         for (usize p = 1; made && p < parts.size(); ++p) {
             const render::MeshId part = make_copy(parts[p], joint_count, source(p));
@@ -381,7 +381,7 @@ AnimationState::Animated* AnimationState::start(const world::Scene& scene, const
     a->saved = e->animation;
     a->sent.assign(joints, Mat4{});
     // Its morph targets: at their rest weights where nothing animates them.
-    const std::vector<geometry::MorphTarget>& targets = a->skinned->clusters.morphs;
+    const std::vector<geometry::MorphTarget>& targets = a->skinned->clusters().morphs;
     a->morphs.resize(targets.size());
     for (usize t = 0; t < targets.size(); ++t) a->morphs[t] = targets[t].weight;
     a->player.set_morph_rest(a->morphs);
@@ -522,7 +522,7 @@ std::string AnimationState::set_morphs(const world::Scene& scene, const MeshLibr
     if (e == nullptr) return "no entity " + std::to_string(id);
     const MeshLibrary::Mesh* mesh = skinned_mesh(*e, meshes);
     if (mesh == nullptr) return "entity " + std::to_string(id) + " does not draw a skinned mesh (or is hidden)";
-    const std::vector<geometry::MorphTarget>& targets = mesh->skinned->clusters.morphs;
+    const std::vector<geometry::MorphTarget>& targets = mesh->skinned->clusters().morphs;
     // All checked before anything changes.
     std::vector<u32> index(weights.size());
     for (usize i = 0; i < weights.size(); ++i) {

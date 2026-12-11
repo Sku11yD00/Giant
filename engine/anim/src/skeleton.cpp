@@ -1,9 +1,12 @@
 #include "giant/anim/skeleton.h"
 
+#include "giant/anim/motion.h"
+
 #include <algorithm>
 #include <cmath>
 #include <string_view>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace giant::anim {
@@ -158,21 +161,61 @@ std::string validate(const Clip& clip, const Skeleton& skeleton, usize morph_tar
     return {};
 }
 
-Retargeted retarget_by_name(const Clip& clip, const Skeleton& from, const Skeleton& to, std::span<const u32> morphs) {
+namespace {
+
+// The hips' rest height (model space, up) over the scale of the space their translation is in
+// (their parent's): how far a unit of their keyed translation moves them. 0 when not usable.
+float hips_height_in_parent_units(const Skeleton& skeleton, u32 hips) {
+    if (hips >= skeleton.size() || skeleton.rest.size() != skeleton.size()) return 0.0f;
+    std::vector<Mat4> model(skeleton.size());
+    model_matrices(skeleton, skeleton.rest, model);
+    const float height = model[hips].at(1, 3);
+    float scale = 1.0f;
+    if (const i32 parent = skeleton.parents[hips]; parent >= 0) {
+        const Mat4& p = model[static_cast<usize>(parent)];
+        const auto column = [&p](int c) { return length(Vec3{p.at(0, c), p.at(1, c), p.at(2, c)}); };
+        scale = (column(0) + column(1) + column(2)) / 3.0f;
+    }
+    const float units = height / scale;
+    return std::isfinite(units) && units > 1e-4f ? units : 0.0f;
+}
+
+} // namespace
+
+JointMap map_joints_by_name(const Skeleton& from, const Skeleton& to) {
+    JointMap map;
+    std::unordered_map<std::string_view, u32> by_name;
+    for (usize j = 0; j < to.names.size() && j < to.size(); ++j) by_name.emplace(to.names[j], static_cast<u32>(j));
+    std::unordered_set<std::string_view> seen;
+    map.joint_in_to.assign(from.size(), k_no_joint);
+    for (usize j = 0; j < from.size() && j < from.names.size(); ++j) {
+        if (!seen.insert(from.names[j]).second) {
+            ++map.duplicates;
+            continue;
+        }
+        if (const auto it = by_name.find(from.names[j]); it != by_name.end()) {
+            map.joint_in_to[j] = it->second;
+            ++map.shared;
+        }
+    }
+    const u32 hips = find_motion_joints(from).hips;
+    if (hips != k_no_joint && map.joint_in_to[hips] != k_no_joint) {
+        map.hips = hips;
+        const float file = hips_height_in_parent_units(from, hips);
+        const float character = hips_height_in_parent_units(to, map.joint_in_to[hips]);
+        if (file > 0.0f && character > 0.0f) map.hips_scale = character / file;
+    }
+    return map;
+}
+
+Retargeted retarget(const Clip& clip, const Skeleton& from, const Skeleton& to, const JointMap& map,
+                    std::span<const u32> morphs) {
     Retargeted out;
     out.clip.name = clip.name;
     out.clip.duration = clip.duration;
-    std::unordered_map<std::string_view, u32> by_name;
-    for (usize j = 0; j < to.names.size() && j < to.size(); ++j) by_name.emplace(to.names[j], static_cast<u32>(j));
-    std::vector<u32> joint_in_to(from.size(), k_no_joint);
-    for (usize j = 0; j < from.size() && j < from.names.size(); ++j) {
-        if (const auto it = by_name.find(from.names[j]); it != by_name.end()) {
-            joint_in_to[j] = it->second;
-            ++out.shared;
-        }
-    }
-    // What the clip moves of each of `to`'s joints (translation, rotation, scale).
-    std::vector<std::array<bool, 3>> moved(to.size(), {false, false, false});
+    const std::vector<u32>& joint_in_to = map.joint_in_to;
+    // Which of `to`'s joints the clip turns.
+    std::vector<bool> turned(to.size(), false);
     for (const Channel& c : clip.channels) {
         Channel made = c;
         if (c.path == Path::morph) {
@@ -187,37 +230,38 @@ Retargeted retarget_by_name(const Clip& clip, const Skeleton& from, const Skelet
                 continue;
             }
             made.joint = joint_in_to[c.joint];
-            moved[made.joint][static_cast<usize>(c.path)] = true;
+            // The character's own build: its rest's translations and scales, but the hips' travel.
+            if (c.path == Path::scale || (c.path == Path::translation && c.joint != map.hips)) continue;
+            if (c.path == Path::translation && map.hips_scale != 1.0f) {
+                for (Vec4& v : made.values) {
+                    v.x *= map.hips_scale;
+                    v.y *= map.hips_scale;
+                    v.z *= map.hips_scale;
+                }
+            }
+            if (c.path == Path::rotation) turned[made.joint] = true;
         }
         out.clip.channels.push_back(std::move(made));
     }
-    // Joints the clip leaves at its own file's rest: held there where the rest here differs.
+    // Joints the clip leaves unturned: held at its own file's rest rotation where the rest here differs.
     for (usize j = 0; j < joint_in_to.size() && j < from.rest.size(); ++j) {
         const u32 t = joint_in_to[j];
-        if (t == k_no_joint || t >= to.rest.size()) continue;
-        const JointTransform& a = from.rest[j];
-        const JointTransform& b = to.rest[t];
-        const auto hold = [&](Path path, const Vec4& value) {
-            Channel c;
-            c.joint = t;
-            c.path = path;
-            c.interpolation = Interpolation::step;
-            c.times = {0.0f};
-            c.values = {value};
-            out.clip.channels.push_back(std::move(c));
-        };
-        const auto apart = [](const Vec3& x, const Vec3& y) {
-            return std::fabs(x.x - y.x) + std::fabs(x.y - y.y) + std::fabs(x.z - y.z) > 1e-5f;
-        };
-        if (!moved[t][0] && apart(a.translation, b.translation)) {
-            hold(Path::translation, {a.translation.x, a.translation.y, a.translation.z, 0.0f});
-        }
-        if (!moved[t][1] && std::fabs(dot(a.rotation, b.rotation)) < 1.0f - 1e-6f) {
-            hold(Path::rotation, {a.rotation.x, a.rotation.y, a.rotation.z, a.rotation.w});
-        }
-        if (!moved[t][2] && apart(a.scale, b.scale)) hold(Path::scale, {a.scale.x, a.scale.y, a.scale.z, 0.0f});
+        if (t == k_no_joint || t >= to.rest.size() || turned[t]) continue;
+        const Quat& a = from.rest[j].rotation;
+        if (std::fabs(dot(a, to.rest[t].rotation)) >= 1.0f - 1e-6f) continue;
+        Channel c;
+        c.joint = t;
+        c.path = Path::rotation;
+        c.interpolation = Interpolation::step;
+        c.times = {0.0f};
+        c.values = {{a.x, a.y, a.z, a.w}};
+        out.clip.channels.push_back(std::move(c));
     }
     return out;
+}
+
+Retargeted retarget_by_name(const Clip& clip, const Skeleton& from, const Skeleton& to, std::span<const u32> morphs) {
+    return retarget(clip, from, to, map_joints_by_name(from, to), morphs);
 }
 
 void sample(const Skeleton& skeleton, const Clip& clip, float time, std::span<JointTransform> local) {

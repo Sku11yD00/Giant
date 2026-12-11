@@ -1709,21 +1709,22 @@ ImportResult import_gltf_bytes(std::span<const u8> bytes, const std::string& pat
     return import(bytes, path_utf8, allow_files, morph_values, animations_only);
 }
 
-ImportResult import_gltf_file(const std::filesystem::path& path) {
+namespace {
+
+// `animations_only`: as import_gltf_animations.
+ImportResult import_gltf_path(const std::filesystem::path& path, bool animations_only) {
     std::vector<u8> bytes;
     std::string full;
     ImportResult result;
     if (!read_gltf_bytes(path, bytes, full, result.error)) return result;
-    return import(bytes, full, true);
+    return import(bytes, full, true, k_max_import_vertices, animations_only);
 }
 
-ImportResult import_gltf_animations(const std::filesystem::path& path) {
-    std::vector<u8> bytes;
-    std::string full;
-    ImportResult result;
-    if (!read_gltf_bytes(path, bytes, full, result.error)) return result;
-    return import(bytes, full, true, k_max_import_vertices, true);
-}
+} // namespace
+
+ImportResult import_gltf_file(const std::filesystem::path& path) { return import_gltf_path(path, false); }
+
+ImportResult import_gltf_animations(const std::filesystem::path& path) { return import_gltf_path(path, true); }
 
 bool read_gltf_image(const std::filesystem::path& path, u32 index, std::vector<u8>& out, std::string& error) {
     out.clear();

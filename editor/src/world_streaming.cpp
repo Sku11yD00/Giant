@@ -235,7 +235,7 @@ std::optional<std::string> WorldStreaming::open(const std::filesystem::path& fol
     base.clock = index.clock;
     base.player_start = index.player_start;
     base.key_binds = index.key_binds;
-    base.character_animations = index.character_animations;
+    base.set_character_animations(index.character_animations);
     base.water = index.water;
     base.recipe = index.recipe;
     base.places = index.places;
@@ -799,7 +799,7 @@ WorldStreaming::Saved WorldStreaming::create(const std::filesystem::path& folder
     m_index.clock = scene.clock;
     m_index.player_start = scene.player_start;
     m_index.key_binds = scene.key_binds;
-    m_index.character_animations = scene.character_animations;
+    m_index.character_animations = scene.character_animations();
     m_index.water = scene.water;
     m_index.recipe = scene.recipe;
     m_index.places = scene.places;
@@ -1162,7 +1162,7 @@ WorldStreaming::Saved WorldStreaming::write(const world::Scene& scene, std::vect
     m_index.clock = scene.clock;
     m_index.player_start = scene.player_start;
     m_index.key_binds = scene.key_binds;
-    m_index.character_animations = scene.character_animations;
+    m_index.character_animations = scene.character_animations();
     m_index.water = scene.water;
     m_index.recipe = scene.recipe;
     m_index.places = std::move(owned.places);
@@ -1384,7 +1384,7 @@ bool WorldStreaming::unsaved_settings(const world::Scene& scene) const {
     }
     return !(scene.lighting == m_index.lighting) ||
            !(scene.scatter == m_index.scatter) || !(scene.recipe == m_index.recipe) || !(scene.weather == m_index.weather) ||
-           !(scene.clock == m_index.clock) || !(scene.player_start == m_index.player_start) || !(scene.key_binds == m_index.key_binds) || !(scene.character_animations == m_index.character_animations) || !(scene.water == m_index.water) || !same_people_things ||
+           !(scene.clock == m_index.clock) || !(scene.player_start == m_index.player_start) || !(scene.key_binds == m_index.key_binds) || !(scene.character_animations() == m_index.character_animations) || !(scene.water == m_index.water) || !same_people_things ||
            scene.next_person_id != m_index.next_person_id ||
            !(scene.routes == m_index.routes) ||
            !(scene.particle_looks == m_index.particle_looks) || !(scene.effects == m_index.effects);

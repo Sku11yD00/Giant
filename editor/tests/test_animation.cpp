@@ -210,7 +210,7 @@ GIANT_TEST("animation: a character is seen from a hundred times its height, by i
         const MeshLibrary::Mesh* small = f.meshes->find(path.generic_string());
         GIANT_CHECK(small != nullptr && small->skinned != nullptr);
         if (small != nullptr && small->skinned != nullptr) {
-            GIANT_CHECK(near(small->skinned->clusters.mesh.bounds.radius / mesh->skinned->clusters.mesh.bounds.radius, 1.0));
+            GIANT_CHECK(near(small->skinned->clusters().mesh.bounds.radius / mesh->skinned->clusters().mesh.bounds.radius, 1.0));
             GIANT_CHECK(near(small->skinned->rest_radius / mesh->skinned->rest_radius, 0.01, 1e-4));
             e.mesh = small->path;
             e.transform.scale = {1.0f, 1.0f, 1.0f};
@@ -280,7 +280,7 @@ GIANT_TEST("animation: a skinned file lists its clips and joints; others have no
                 clips[2]["name"] == "bend (2)");
     GIANT_CHECK(near(clips[0]["seconds"].get<double>(), 1.0) && near(clips[1]["seconds"].get<double>(), 0.5));
     const MeshLibrary::Mesh* mesh = f.meshes->find(f.arm);
-    GIANT_CHECK(mesh != nullptr && mesh->skinned != nullptr && !mesh->skinned->clusters.mesh.empty() &&
+    GIANT_CHECK(mesh != nullptr && mesh->skinned != nullptr && !mesh->skinned->clusters().mesh.empty() &&
                 mesh->skinned->find_clip("hop") == 1 && mesh->skinned->find_clip("walk") == anim::k_no_clip);
 
     const std::string plain = ball_file();
@@ -1707,8 +1707,8 @@ GIANT_TEST("mesh parts: a file with two materials is drawn part by part, each wi
     f.arm = two_material_arm_file();
     const world::EntityId arm = f.add_arm();
     const MeshLibrary::Mesh* mesh = f.meshes->find(f.arm);
-    GIANT_CHECK(mesh != nullptr && mesh->parts.size() == 2 && mesh->skinned != nullptr && mesh->skinned->parts.size() == 2);
-    if (mesh == nullptr || mesh->parts.size() != 2 || mesh->skinned == nullptr || mesh->skinned->parts.size() != 2) return;
+    GIANT_CHECK(mesh != nullptr && mesh->parts.size() == 2 && mesh->skinned != nullptr && mesh->skinned->parts().size() == 2);
+    if (mesh == nullptr || mesh->parts.size() != 2 || mesh->skinned == nullptr || mesh->skinned->parts().size() != 2) return;
     // Most triangles first: the arm's sleeve, then the sword's steel; the whole is there too.
     GIANT_CHECK(mesh->parts[0].name == "sleeve" && mesh->parts[1].name == "steel" && mesh->parts[1].triangles == 1 &&
                 mesh->parts[0].triangles + mesh->parts[1].triangles == mesh->triangles);
@@ -1716,8 +1716,8 @@ GIANT_TEST("mesh parts: a file with two materials is drawn part by part, each wi
                 mesh->parts[1].id != render::k_no_mesh && mesh->parts[0].id != mesh->parts[1].id);
     GIANT_CHECK(mesh->material && mesh->material->base_color == Vec3(0.2f, 0.4f, 0.6f));
     // Every part has every morph target, by name, in the whole's order.
-    const auto& whole = mesh->skinned->clusters.morphs;
-    for (const geometry::SkinnedClusterMesh& part : mesh->skinned->parts) {
+    const auto& whole = mesh->skinned->clusters().morphs;
+    for (const geometry::SkinnedClusterMesh& part : mesh->skinned->parts()) {
         GIANT_CHECK(part.morphs.size() == whole.size());
         for (usize t = 0; t < whole.size() && t < part.morphs.size(); ++t) {
             GIANT_CHECK(part.morphs[t].name == whole[t].name && part.morphs[t].weight == whole[t].weight);
@@ -1799,7 +1799,7 @@ GIANT_TEST("mesh parts: a file with two materials is drawn part by part, each wi
     write(false);
     GIANT_CHECK(f.run("import_mesh", {{"path", f.arm}, {"reload", true}}).ok);
     mesh = f.meshes->find(f.arm);
-    GIANT_CHECK(mesh != nullptr && mesh->parts.empty() && mesh->skinned != nullptr && mesh->skinned->parts.empty());
+    GIANT_CHECK(mesh != nullptr && mesh->parts.empty() && mesh->skinned != nullptr && mesh->skinned->parts().empty());
     for (int i = 0; i < 8 && !f.get(other)["drawn"].get<bool>(); ++i) f.frame_step(1.0 / 60.0);
     f.frame_step(1.0 / 60.0);
     b = f.animation->find(other);
@@ -2166,46 +2166,58 @@ GIANT_TEST("character animations: a file's clips are added to a character by joi
         std::fprintf(stderr, "    %s\n", added.error.c_str());
         return;
     }
-    GIANT_CHECK(added.value["animation_files"] == Json({motion, bend}));
+    GIANT_CHECK(added.value["files"] == Json({motion, bend}));
     // The hand's channel has no joint to go to: dropped and said.
     const Json& wave = added.value["added"][0];
     GIANT_CHECK(wave["file"] == motion && wave["clips"] == Json({"wave"}) && wave["dropped_channels"].get<u32>() == 1 &&
                 wave["warnings"].size() == 1);
-    // A name the character has already ("bend", "bend (2)") is numbered on.
-    GIANT_CHECK(added.value["added"][1]["clips"] == Json({"bend (3)"}));
+    // A name the character has already ("bend") takes its file's.
+    GIANT_CHECK(added.value["added"][1]["clips"] == Json({"bend (arm bend)"}));
     const Json& clips = added.value["clips"];
     GIANT_CHECK(clips.size() == 5 && !clips[0].contains("file") && clip_named(clips, "wave") != nullptr &&
-                (*clip_named(clips, "wave"))["file"] == motion && (*clip_named(clips, "bend (3)"))["file"] == bend);
+                (*clip_named(clips, "wave"))["file"] == motion && (*clip_named(clips, "bend (arm bend)"))["file"] == bend);
     // The scene keeps the list, saved as text by the character's path.
-    GIANT_CHECK(f.state.scene.character_animations == (std::vector<world::CharacterAnimations>{{arm, {motion, bend}}}));
+    GIANT_CHECK(f.state.scene.character_animations() == (std::vector<world::CharacterAnimations>{{arm, {motion, bend}}}));
     const std::string text = world::save_scene(f.state.scene);
     GIANT_CHECK(text.find("\"character_animations\"") != std::string::npos);
     world::Scene loaded;
-    GIANT_CHECK(!world::load_scene(text, loaded).has_value() && loaded.character_animations == f.state.scene.character_animations);
+    GIANT_CHECK(!world::load_scene(text, loaded).has_value() && loaded.character_animations() == f.state.scene.character_animations());
 
-    // An entity drawing it plays the added clip, its elbow turned as the file has it.
+    // An entity drawing it plays the added clip, its elbow turned a quarter about z as the file has it.
     GIANT_CHECK(f.run("set_animation", {{"id", id}, {"clip", "wave"}, {"loop", false}}).ok);
     f.frame_step(1.0);
     const Json played = f.get(id);
     GIANT_CHECK(played["main"]["clip"] == "wave");
+    const MeshLibrary::Skinned& s = *f.meshes->find(f.arm)->skinned;
+    const std::shared_ptr<const MeshLibrary::SkinnedBody> body = s.body;
+    const auto elbow = std::find(s.skeleton.names.begin(), s.skeleton.names.end(), "elbow");
+    const AnimationState::Animated* a = f.animation->find(id);
+    GIANT_CHECK(elbow != s.skeleton.names.end() && a != nullptr);
+    if (elbow != s.skeleton.names.end() && a != nullptr) {
+        const Quat& turned = a->local[static_cast<usize>(elbow - s.skeleton.names.begin())].rotation;
+        GIANT_CHECK(near(std::fabs(turned.z), std::sqrt(0.5)) && near(std::fabs(turned.w), std::sqrt(0.5)) &&
+                    near(turned.x, 0.0) && near(turned.y, 0.0));
+    }
     const auto listed = f.run("list_animations", {{"id", id}});
-    GIANT_CHECK(listed.ok && listed.value["animation_files"].size() == 2 && listed.value["clips"].size() == 5);
+    GIANT_CHECK(listed.ok && listed.value["animation_files"].size() == 2 && listed.value["clips"].size() == 5 &&
+                listed.value["animation_files"][0]["file"] == motion);
 
     // Adding one listed already changes nothing; one of another rig, or a file that is no animation, is refused.
     GIANT_CHECK(f.run("add_animations", {{"path", f.arm}, {"files", {motion}}}).ok);
-    GIANT_CHECK(f.state.scene.character_animations[0].files.size() == 2);
+    GIANT_CHECK(f.state.scene.character_animations()[0].files.size() == 2);
     const auto other = f.run("add_animations", {{"path", f.arm}, {"files", {foreign}}});
-    GIANT_CHECK(!other.ok && other.error.find("shares no joint name") != std::string::npos);
+    GIANT_CHECK(!other.ok && other.error.find("is not an animation of") != std::string::npos);
     const auto none = f.run("add_animations", {{"path", f.arm}, {"files", {ball_file()}}});
     GIANT_CHECK(!none.ok);
-    GIANT_CHECK(!f.run("add_animations", {{"path", ball_file()}, {"files", {motion}}}).ok); // not skinned
-    GIANT_CHECK(!f.run("add_animations", {{"path", f.arm}, {"files", {f.arm}}}).ok);        // itself
-    GIANT_CHECK(f.state.scene.character_animations[0].files.size() == 2);
+    const auto flat = f.run("add_animations", {{"path", ball_file()}, {"files", {motion}}}); // not skinned
+    GIANT_CHECK(!flat.ok && flat.error == MeshLibrary::not_skinned(MeshLibrary::normalize(ball_file())));
+    GIANT_CHECK(!f.run("add_animations", {{"path", f.arm}, {"files", {f.arm}}}).ok); // itself
+    GIANT_CHECK(f.state.scene.character_animations()[0].files.size() == 2);
 
     // Undone, the clips go (the entity's clip with them: it stands); redone, they come back.
     GIANT_CHECK(f.commands.undo()); // set_animation
     GIANT_CHECK(f.commands.undo()); // add_animations
-    GIANT_CHECK(f.state.scene.character_animations.empty());
+    GIANT_CHECK(f.state.scene.character_animations().empty());
     GIANT_CHECK(f.meshes->find(f.arm)->skinned->clips.size() == 3);
     f.frame_step(0.1);
     GIANT_CHECK(f.commands.redo());
@@ -2213,13 +2225,109 @@ GIANT_TEST("character animations: a file's clips are added to a character by joi
 
     // Taken off one by one, or all at once.
     const auto removed = f.run("remove_animations", {{"path", f.arm}, {"files", {motion}}});
-    GIANT_CHECK(removed.ok && removed.value["animation_files"] == Json({bend}) && removed.value["clips"].size() == 4);
+    GIANT_CHECK(removed.ok && removed.value["files"] == Json({bend}) && removed.value["clips"].size() == 4);
     GIANT_CHECK(f.meshes->find(f.arm)->skinned->find_clip("wave") == anim::k_no_clip);
     GIANT_CHECK(!f.run("remove_animations", {{"path", f.arm}, {"files", {motion}}}).ok); // not on its list
     GIANT_CHECK(f.run("remove_animations", {{"path", f.arm}}).ok);
-    GIANT_CHECK(f.state.scene.character_animations.empty() && f.meshes->find(f.arm)->skinned->clips.size() == 3);
+    GIANT_CHECK(f.state.scene.character_animations().empty() && f.meshes->find(f.arm)->skinned->clips.size() == 3);
     GIANT_CHECK(f.commands.undo());
-    GIANT_CHECK(f.meshes->find(f.arm)->skinned->find_clip("bend (3)") == 3);
+    GIANT_CHECK(f.meshes->find(f.arm)->skinned->find_clip("bend (arm bend)") == 3);
+    // A character given new clips shares its body (clusters, parts) with the one it had: only its
+    // skeleton and clips are copied.
+    GIANT_CHECK(f.meshes->find(f.arm)->skinned->body == body);
+}
+
+GIANT_TEST("character animations: an added clip keeps its name when another file is taken off") {
+    // Two files with a "walk" each: the first keeps the name, the second's takes its file's. An
+    // entity set to the second's plays it still once the first is taken off.
+    Fixture f;
+    const std::string first = MeshLibrary::normalize(written("walk_01.glb", geometry::testing::arm_motion("walk")));
+    const std::string second = MeshLibrary::normalize(written("walk_02.glb", geometry::testing::arm_motion("walk")));
+    const world::EntityId id = f.add_arm();
+    const auto added = f.run("add_animations", {{"path", f.arm}, {"files", {first, second}}});
+    GIANT_CHECK(added.ok && added.value["added"][0]["clips"] == Json({"walk"}) &&
+                added.value["added"][1]["clips"] == Json({"walk (walk_02)"}));
+    GIANT_CHECK(f.run("set_animation", {{"id", id}, {"clip", "walk (walk_02)"}}).ok);
+    f.frame_step(0.1);
+    GIANT_CHECK(f.run("remove_animations", {{"path", f.arm}, {"files", {first}}}).ok);
+    const MeshLibrary::Skinned& s = *f.meshes->find(f.arm)->skinned;
+    const u32 found = s.find_clip("walk (walk_02)");
+    GIANT_CHECK(found != anim::k_no_clip && s.clip_file(found) == second);
+    f.frame_step(0.1);
+    const Json playing = f.get(id);
+    GIANT_CHECK(f.state.scene.find(id)->animation.clip == "walk (walk_02)" && playing["main"].is_object());
+    // The first file added again (after it now): the names change, each clip still answers to its own.
+    GIANT_CHECK(f.run("add_animations", {{"path", f.arm}, {"files", {first}}}).ok);
+    const MeshLibrary::Skinned& again = *f.meshes->find(f.arm)->skinned;
+    GIANT_CHECK(again.clip_file(again.find_clip("walk (walk_02)")) == second &&
+                again.clip_file(again.find_clip("walk (walk_01)")) == first);
+}
+
+GIANT_TEST("character animations: a file sharing only a name like Armature with the character is refused") {
+    // The arm with its shoulder named "Armature"; a file whose bones are another rig's under an
+    // "Armature" of its own. Every channel it has would be dropped: refused, and nothing changes.
+    Fixture f;
+    f.arm = written("armature arm.glb", renamed(geometry::testing::skinned_arm(), {{"\"shoulder\"", "\"Armature\""}}));
+    const std::string other =
+        written("armature motion.glb", renamed(geometry::testing::arm_motion("wave", "rig:"), {{"\"rig:shoulder\"", "\"Armature\""}}));
+    const auto refused = f.run("add_animations", {{"path", f.arm}, {"files", {other}}});
+    GIANT_CHECK(!refused.ok && refused.error.find("is not an animation of") != std::string::npos);
+    GIANT_CHECK(f.state.scene.character_animations().empty() && f.meshes->find(f.arm)->skinned->clips.size() == 3);
+    // The arm's own rig under the same "Armature" is taken.
+    const std::string own =
+        written("armature own motion.glb", renamed(geometry::testing::arm_motion("wave"), {{"\"shoulder\"", "\"Armature\""}}));
+    GIANT_CHECK(f.run("add_animations", {{"path", f.arm}, {"files", {own}}}).ok);
+}
+
+GIANT_TEST("character animations: a file whose clips none fit is refused, and nothing changes") {
+    // The arm with as many clips as a character may have: an added file could give none.
+    Fixture f;
+    geometry::testing::SkinOptions full;
+    full.clip_copies = anim::k_max_clips - 3;
+    f.arm = written("full arm.glb", geometry::testing::skinned_arm(full));
+    const std::string motion = written("full arm wave.glb", geometry::testing::arm_motion("wave"));
+    const auto refused = f.run("add_animations", {{"path", f.arm}, {"files", {motion}}});
+    GIANT_CHECK(!refused.ok && refused.error.find("none of its clips") != std::string::npos);
+    GIANT_CHECK(f.state.scene.character_animations().empty() &&
+                f.meshes->find(f.arm)->skinned->clips.size() == anim::k_max_clips);
+    GIANT_CHECK(!f.commands.undo()); // nothing was done to undo
+}
+
+GIANT_TEST("character animations: a file is kept once added (undo and redo read nothing), never when refused") {
+    Fixture f;
+    const std::string motion = MeshLibrary::normalize(written("kept wave.glb", geometry::testing::arm_motion("wave")));
+    GIANT_CHECK(f.run("add_animations", {{"path", f.arm}, {"files", {motion}}}).ok);
+    // The file spoiled on disk: undone and redone, the clip comes back as read.
+    written("kept wave.glb", {1, 2, 3});
+    GIANT_CHECK(f.commands.undo() && f.meshes->find(f.arm)->skinned->find_clip("wave") == anim::k_no_clip);
+    GIANT_CHECK(f.commands.redo() && f.meshes->find(f.arm)->skinned->find_clip("wave") == 3);
+    GIANT_CHECK(f.run("remove_animations", {{"path", f.arm}}).ok);
+    GIANT_CHECK(f.run("add_animations", {{"path", f.arm}, {"files", {motion}}}).ok); // (kept, though no list names it)
+    GIANT_CHECK(f.meshes->find(f.arm)->skinned->find_clip("wave") == 3);
+    // A file refused is not kept: put right on disk, it is read again and taken.
+    const std::string later = MeshLibrary::normalize(written("later wave.glb", geometry::testing::arm_motion("wave", "rig:")));
+    GIANT_CHECK(!f.run("add_animations", {{"path", f.arm}, {"files", {later}}}).ok);
+    written("later wave.glb", geometry::testing::arm_motion("later"));
+    GIANT_CHECK(f.run("add_animations", {{"path", f.arm}, {"files", {later}}}).ok);
+    GIANT_CHECK(f.meshes->find(f.arm)->skinned->find_clip("later") != anim::k_no_clip);
+}
+
+GIANT_TEST("character animations: a joint named twice in a file: the first is used, the rest said in the warning") {
+    // The arm's motion with its hand named "elbow" too: the second elbow's channel is left out.
+    Fixture f;
+    const std::string twice = written("twice wave.glb", renamed(geometry::testing::arm_motion("wave"), {{"\"hand\"", "\"elbow\""}}));
+    const auto added = f.run("add_animations", {{"path", f.arm}, {"files", {twice}}});
+    GIANT_CHECK(added.ok);
+    if (!added.ok) return;
+    const Json& report = added.value["added"][0];
+    GIANT_CHECK(report["dropped_channels"].get<u32>() == 1 && report["warnings"].size() == 1 &&
+                report["warnings"][0].get<std::string>().find("named as one before them") != std::string::npos);
+    // The elbow turns as the first "elbow" has it.
+    const MeshLibrary::Skinned& s = *f.meshes->find(f.arm)->skinned;
+    std::vector<anim::JointTransform> pose(s.skeleton.size());
+    anim::sample(s.skeleton, s.clips[s.find_clip("wave")], 1.0f, pose);
+    const usize elbow = static_cast<usize>(std::find(s.skeleton.names.begin(), s.skeleton.names.end(), "elbow") - s.skeleton.names.begin());
+    GIANT_CHECK(elbow < pose.size() && near(std::fabs(pose[elbow].rotation.z), std::sqrt(0.5)));
 }
 
 GIANT_TEST("character animations: reloading the file or the character reads it again; a loaded scene brings them back") {
@@ -2228,18 +2336,25 @@ GIANT_TEST("character animations: reloading the file or the character reads it a
     {
         Fixture f;
         GIANT_CHECK(f.run("add_animations", {{"path", f.arm}, {"files", {motion}}}).ok);
-        // The file edited (its clip renamed): reloaded, the character has the new clip without being imported again.
+        // A second character (the arm again, by another name) with the same file.
+        const std::string twin = MeshLibrary::normalize(written("arm twin.glb", geometry::testing::skinned_arm()));
+        GIANT_CHECK(f.run("add_animations", {{"path", twin}, {"files", {motion}}}).ok);
+        // The file edited (its clip renamed): reloaded, the characters have the new clip without being imported again.
         written("arm moves.glb", geometry::testing::arm_motion("wave better"));
         const auto again = f.run("import_mesh", {{"path", motion}, {"reload", true}});
         GIANT_CHECK(again.ok && again.value["animation_file"].get<bool>() &&
-                    again.value["characters"] == Json({MeshLibrary::normalize(f.arm)}));
+                    again.value["characters"] == Json({twin, MeshLibrary::normalize(f.arm)})); // (by path)
         const MeshLibrary::Skinned* s = f.meshes->find(f.arm)->skinned.get();
         GIANT_CHECK(s->find_clip("wave better") == 3 && s->find_clip("wave") == anim::k_no_clip);
-        // The character reloaded reads its animation files again too.
+        GIANT_CHECK(f.meshes->find(twin)->skinned->find_clip("wave better") == 3);
+        // The character reloaded reads its animation files again too, and the other character
+        // sharing the file is given it as read now.
         written("arm moves.glb", geometry::testing::arm_motion("wave best"));
         GIANT_CHECK(f.run("import_mesh", {{"path", f.arm}, {"reload", true}}).ok);
         s = f.meshes->find(f.arm)->skinned.get();
         GIANT_CHECK(s->clips.size() == 4 && s->find_clip("wave best") == 3 && s->clip_file(3) == motion);
+        GIANT_CHECK(f.meshes->find(twin)->skinned->find_clip("wave best") == 3 &&
+                    f.meshes->find(twin)->skinned->find_clip("wave better") == anim::k_no_clip);
         // A file gone bad: the reload says so, and what was read stays.
         written("arm moves.glb", {1, 2, 3});
         GIANT_CHECK(!f.run("import_mesh", {{"path", motion}, {"reload", true}}).ok);
@@ -2255,13 +2370,48 @@ GIANT_TEST("character animations: reloading the file or the character reads it a
     std::filesystem::remove(saved);
 }
 
+GIANT_TEST("character animations: a world saved and opened again brings its characters' animation files") {
+    const std::filesystem::path folder = std::filesystem::temp_directory_path() / "giant_animation_tests" / "animated world";
+    std::error_code ec;
+    std::filesystem::remove_all(folder, ec);
+    const std::string motion = MeshLibrary::normalize(written("world wave.glb", geometry::testing::arm_motion("wave")));
+    const std::string bend = MeshLibrary::normalize(written("world bend.glb", geometry::testing::arm_motion("lean")));
+    {
+        Fixture f;
+        WorldStreaming streaming;
+        f.state.world = &streaming;
+        f.add_arm();
+        GIANT_CHECK(f.run("add_animations", {{"path", f.arm}, {"files", {motion}}}).ok);
+        GIANT_CHECK(f.run("save_world", {{"folder", folder.generic_string()}}).ok);
+        // A change to the list is an unsaved change of the world's, saved with it.
+        GIANT_CHECK(f.run("add_animations", {{"path", f.arm}, {"files", {bend}}}).ok);
+        GIANT_CHECK(streaming.unsaved_settings(f.state.scene));
+        GIANT_CHECK(f.run("save_world").ok && !streaming.unsaved_settings(f.state.scene));
+        f.state.world = nullptr;
+    }
+    Fixture g;
+    WorldStreaming streaming;
+    g.state.world = &streaming;
+    GIANT_CHECK(g.run("open_world", {{"folder", folder.generic_string()}}).ok);
+    GIANT_CHECK(g.state.scene.character_animations() ==
+                (std::vector<world::CharacterAnimations>{{MeshLibrary::normalize(g.arm), {motion, bend}}}));
+    const MeshLibrary::Mesh* arm = g.meshes->find(g.arm);
+    GIANT_CHECK(arm != nullptr && arm->skinned != nullptr && arm->skinned->find_clip("wave") == 3 &&
+                arm->skinned->find_clip("lean") == 4);
+    g.state.world = nullptr;
+    std::filesystem::remove_all(folder, ec);
+}
+
 GIANT_TEST("character animations: an FBX of motions alone lands in the character's own units") {
-    // The strip (centimetres, Z up) and its skeleton's "Reach" exported alone: Tip from 100 to 150 cm.
+    // The strip (centimetres, Z up) with its root bone named "Hips", and its skeleton's "Reach"
+    // exported alone: the hips from 100 to 150 cm. The hips' travel is kept (at no height to scale
+    // by), in her metres.
     Fixture f;
     const std::filesystem::path dir = std::filesystem::temp_directory_path() / "giant_animation_tests";
     std::filesystem::create_directories(dir);
-    { std::ofstream(dir / "Strip.fbx", std::ios::binary) << geometry::testing::skinned_strip_fbx(); }
-    { std::ofstream(dir / "Strip Reach.fbx", std::ios::binary) << geometry::testing::strip_motion_fbx(); }
+    using geometry::testing::fbx_with;
+    { std::ofstream(dir / "Strip.fbx", std::ios::binary) << fbx_with(geometry::testing::skinned_strip_fbx(), "Model::Tip", "Model::Hips"); }
+    { std::ofstream(dir / "Strip Reach.fbx", std::ios::binary) << fbx_with(geometry::testing::strip_motion_fbx(), "Model::Tip", "Model::Hips"); }
     const std::string strip = (dir / "Strip.fbx").generic_string();
     const auto added = f.run("add_animations", {{"path", strip}, {"files", {(dir / "Strip Reach.fbx").generic_string()}}});
     GIANT_CHECK(added.ok);
@@ -2280,7 +2430,8 @@ GIANT_TEST("character animations: an FBX of motions alone lands in the character
 }
 
 GIANT_TEST("character animations: Character Creator's rig is matched and puts its feet down, its clips from another file") {
-    // The walker with Character Creator's joint names, its clips in a file of their own too.
+    // The walker with Character Creator's joint names, its clips in a file of their own too (named
+    // with the file's, as the walker has its own of the same names).
     const std::string walker = written("cc walker.glb", cc_walker());
     const std::string moves = written("cc walker moves.glb", cc_walker());
     {
@@ -2292,18 +2443,23 @@ GIANT_TEST("character animations: Character Creator's rig is matched and puts it
         GIANT_CHECK(anim::find_motion_joints(loaded.mesh->skinned->skeleton).found());
         GIANT_CHECK(f.run("add_animations", {{"path", f.arm}, {"files", {moves}}}).ok);
         const world::EntityId id = f.add_arm();
-        GIANT_CHECK(f.run("set_animation", {{"id", id}, {"clip", "idle (2)"}, {"matched", {"idle (2)", "walk (2)", "run (2)"}}}).ok);
+        GIANT_CHECK(f.run("set_animation", {{"id", id},
+                                            {"clip", "idle (cc walker moves)"},
+                                            {"matched", {"idle (cc walker moves)", "walk (cc walker moves)", "run (cc walker moves)"}}})
+                        .ok);
         f.animation->finish_motions();
         f.frame_step(1.0 / 30.0);
         const Json a = f.get(id);
-        GIANT_CHECK(a["matching"]["state"] == "matching" && !a["matching"].contains("problem") && a["matching"]["clip"] == "idle (2)");
+        GIANT_CHECK(a["matching"]["state"] == "matching" && !a["matching"].contains("problem") &&
+                    a["matching"]["clip"] == "idle (cc walker moves)");
     }
-    // Grown, its left foot lifted by the added clip and put down: a footfall, the foot found by its CC_Base name.
+    // Grown, its left foot lifted by its wave and put down: a footfall, the foot found by its CC_Base
+    // name. (Its own wave: an added clip keeps her build, and the walker's lift is a translation.)
     Fixture f;
     f.arm = walker;
     GIANT_CHECK(f.run("add_animations", {{"path", f.arm}, {"files", {moves}}}).ok);
     const world::EntityId id = f.add_arm(40.0);
-    GIANT_CHECK(f.run("set_animation", {{"id", id}, {"clip", "idle (2)"}}).ok);
+    GIANT_CHECK(f.run("set_animation", {{"id", id}, {"clip", "idle (cc walker moves)"}}).ok);
     PhysicsState physics;
     GrowthState growth;
     FootfallState footfalls;
@@ -2322,9 +2478,9 @@ GIANT_TEST("character animations: Character Creator's rig is matched and puts it
     };
     frames(2.0);
     GIANT_CHECK(footfalls.count() == 0);
-    GIANT_CHECK(f.run("set_animation", {{"id", id}, {"clip", "wave (2)"}, {"loop", false}}).ok);
+    GIANT_CHECK(f.run("set_animation", {{"id", id}, {"clip", "wave"}, {"loop", false}}).ok);
     frames(2.0);
-    GIANT_CHECK(f.run("set_animation", {{"id", id}, {"clip", "idle (2)"}}).ok);
+    GIANT_CHECK(f.run("set_animation", {{"id", id}, {"clip", "idle (cc walker moves)"}}).ok);
     frames(1.0);
     GIANT_CHECK(footfalls.count() == 1 && !footfalls.recent().empty() && footfalls.recent().front().left);
 }

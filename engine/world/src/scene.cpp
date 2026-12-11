@@ -254,10 +254,12 @@ Scene::Identity& Scene::Identity::operator=(const Identity&) {
 Scene::Scene(const Scene& other)
     : lighting(other.lighting), kits(other.kits), terrain(other.terrain), scatter(other.scatter), recipe(other.recipe),
       weather(other.weather), clock(other.clock), player_start(other.player_start), key_binds(other.key_binds),
-      character_animations(other.character_animations), water(other.water), places(other.places),
+      water(other.water), places(other.places),
       person_looks(other.person_looks), people(other.people), next_person_id(other.next_person_id),
       routines(other.routines), behaviours(other.behaviours), routes(other.routes),
-      particle_looks(other.particle_looks), effects(other.effects), m_entities(other.m_entities),
+      particle_looks(other.particle_looks), effects(other.effects),
+      m_character_animations(other.m_character_animations),
+      m_character_animations_stamp(other.m_character_animations_stamp), m_entities(other.m_entities),
       m_index(other.m_index),
       m_next_id(other.m_next_id), m_damage(other.m_damage), m_kept_kits(other.m_kept_kits),
       m_game(other.m_game), m_game_kits(other.m_game_kits), m_damage_edits(other.m_damage_edits) {}
@@ -265,12 +267,13 @@ Scene::Scene(const Scene& other)
 Scene::Scene(Scene&& other) noexcept
     : lighting(other.lighting), kits(std::move(other.kits)), terrain(std::move(other.terrain)),
       scatter(std::move(other.scatter)), recipe(std::move(other.recipe)), weather(other.weather), clock(other.clock), player_start(other.player_start),
-      key_binds(std::move(other.key_binds)), character_animations(std::move(other.character_animations)),
+      key_binds(std::move(other.key_binds)),
       water(std::move(other.water)), places(std::move(other.places)), person_looks(std::move(other.person_looks)),
       people(std::move(other.people)), next_person_id(other.next_person_id),
       routines(std::move(other.routines)), behaviours(std::move(other.behaviours)), routes(std::move(other.routes)),
       particle_looks(std::move(other.particle_looks)),
-      effects(std::move(other.effects)), m_entities(std::move(other.m_entities)),
+      effects(std::move(other.effects)), m_character_animations(std::move(other.m_character_animations)),
+      m_character_animations_stamp(other.m_character_animations_stamp), m_entities(std::move(other.m_entities)),
       m_index(std::move(other.m_index)), m_next_id(other.m_next_id), m_damage(std::move(other.m_damage)),
       m_kept_kits(std::move(other.m_kept_kits)), m_game(std::move(other.m_game)),
       m_game_kits(std::move(other.m_game_kits)), m_damage_edits(other.m_damage_edits) {
@@ -279,6 +282,15 @@ Scene::Scene(Scene&& other) noexcept
     other.m_kept_kits.clear();
     other.m_game.clear();
     other.m_game_kits.clear();
+    other.m_character_animations.clear();
+    other.m_character_animations_stamp = 0;
+}
+
+void Scene::set_character_animations(std::vector<CharacterAnimations> list) {
+    // (Scenes are loaded on other threads too: one count for them all.)
+    static std::atomic<u64> stamps{0};
+    m_character_animations = std::move(list);
+    m_character_animations_stamp = stamps.fetch_add(1, std::memory_order_relaxed) + 1;
 }
 
 Scene& Scene::operator=(const Scene& other) {
@@ -299,7 +311,10 @@ Scene& Scene::operator=(Scene&& other) noexcept {
         clock = other.clock;
         player_start = other.player_start;
         key_binds = std::move(other.key_binds);
-        character_animations = std::move(other.character_animations);
+        m_character_animations = std::move(other.m_character_animations);
+        m_character_animations_stamp = other.m_character_animations_stamp;
+        other.m_character_animations.clear();
+        other.m_character_animations_stamp = 0;
         water = std::move(other.water);
         places = std::move(other.places);
         person_looks = std::move(other.person_looks);
@@ -1433,8 +1448,8 @@ std::string save_scene(const Scene& scene) {
     if (!scene.key_binds.empty()) {
         out["key_binds"] = key_binds_json(scene.key_binds);
     }
-    if (!scene.character_animations.empty()) {
-        out["character_animations"] = character_animations_json(scene.character_animations);
+    if (!scene.character_animations().empty()) {
+        out["character_animations"] = character_animations_json(scene.character_animations());
     }
     if (!scene.water.empty()) {
         out["water"] = water_json(scene.water);
@@ -3511,7 +3526,9 @@ std::optional<LoadError> load_scene(std::string_view text, Scene& out) {
         read_player_start(*start, scene.player_start, error);
     }
     read_key_binds(root, scene.key_binds, error);
-    read_character_animations(root, scene.character_animations, error);
+    std::vector<CharacterAnimations> animated;
+    read_character_animations(root, animated, error);
+    if (!animated.empty()) scene.set_character_animations(std::move(animated));
     read_kits(root, scene.kits, error);
     read_scatter(root, scene.kits, scene.scatter, error);
     read_recipe(root, scene.recipe, error);

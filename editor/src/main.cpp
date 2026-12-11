@@ -897,10 +897,11 @@ int run(const Options& options) {
         }
         physics.refresh_forest(state.scene, scatter); // fallen trees of cells placed again, drawn lying this frame
         mark(editor::FramePhase::scatter);
-        // Characters' animation files as the scene lists them (a loaded scene, an undo: only
-        // compared when nothing changed), then edits since the animation last looked (commands,
-        // panels): followed first, so no cell is built with a copy its entity should no longer draw.
-        meshes.follow_animations(state.scene.character_animations);
+        // Characters' animation files as the scene lists them (a loaded scene, an undo: its
+        // stamp compared, nothing more, when nothing changed), then edits since the animation last
+        // looked (commands, panels): followed first, so no cell is built with a copy its entity
+        // should no longer draw.
+        meshes.follow_animations(state.scene);
         animation.follow_now(state.scene, meshes, state.scene.untaken_changes());
         cloth.follow(state.scene, state.scene.untaken_changes());
         hair.follow(state.scene, state.scene.untaken_changes());
