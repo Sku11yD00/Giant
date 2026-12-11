@@ -1377,6 +1377,112 @@ GIANT_TEST("render: d3d12 lights a scene on the software adapter") {
 }
 #endif
 
+GIANT_TEST("render: shadow pages are drawn again when the detail error changes") {
+    // Pages hold their casters at the detail error they were drawn with.
+    NullScene s(false);
+    if (s.renderer == nullptr) return;
+    std::vector<Instance> instances(2);
+    instances[0].mesh = s.renderer->builtin(BuiltinMesh::plane);
+    instances[0].scale = {40.0f, 1.0f, 40.0f};
+    instances[1].mesh = s.renderer->builtin(BuiltinMesh::cube);
+    instances[1].position = {0.0, 1.0, -4.0};
+    FrameInput frame;
+    frame.instances = instances;
+    frame.view.position = {0.0, 2.0, 0.0};
+    frame.lighting.sun_direction = {0.3f, 0.9f, 0.2f};
+    frame.settings.antialiasing = false;
+    s.draw(frame);
+    ShadowPages& pages = s.renderer->shadow_pages();
+    std::vector<u32> bits(pages.levels() * 8, 0u);
+    const DVec3 l = pages.to_light(instances[1].position);
+    const double size = pages.page_size(0);
+    const u32 slot = pages.slot_of(i32(std::floor(l.x / size)), i32(std::floor(l.y / size)));
+    bits[slot / 32] |= 1u << (slot % 32);
+    pages.request(bits);
+    RenderStats st = s.draw(frame);
+    GIANT_CHECK(st.shadow_drawn == 1);
+    st = s.draw(frame);
+    GIANT_CHECK(st.shadow_drawn == 0);
+    frame.settings.lod_error_pixels = 0.5f;
+    st = s.draw(frame);
+    GIANT_CHECK(st.shadow_drawn == 1);
+    st = s.draw(frame);
+    GIANT_CHECK(st.shadow_drawn == 0);
+}
+
+GIANT_TEST("render: d3d12 shadow pages ask for the detail of a caster the camera does not see") {
+    rhi::DeviceDesc desc;
+    desc.backend = rhi::Backend::d3d12;
+    desc.software_adapter = true;
+    desc.debug_layer = true;
+    auto device = rhi::create_device(desc);
+    if (device == nullptr) {
+        return; // not on Windows
+    }
+    auto renderer = Renderer::create(*device);
+    GIANT_CHECK(renderer != nullptr);
+    if (renderer == nullptr) {
+        return;
+    }
+    constexpr u32 k_w = 96, k_h = 64;
+    rhi::TextureDesc target_desc;
+    target_desc.width = k_w;
+    target_desc.height = k_h;
+    target_desc.format = rhi::Format::rgba8_srgb;
+    target_desc.usage = rhi::TextureUsage::render_target;
+    const rhi::TextureHandle target = device->create_texture(target_desc);
+
+    // Ground seen from 6 m straight above, and a finely made ball 14 m up the light from the
+    // middle of the view: above and behind the camera, so only its shadow is seen.
+    const DVec3 origin{-40'000.0, 120.0, 70'000.0};
+    const Vec3 sun = normalize_or_zero(Vec3{0.6f, 0.8f, 0.0f});
+    std::vector<Instance> instances(2);
+    instances[0].mesh = renderer->builtin(BuiltinMesh::plane);
+    instances[0].position = origin;
+    instances[0].scale = {40.0f, 1.0f, 40.0f};
+    instances[1].mesh = renderer->add_mesh(geometry::build_clusters(geometry::make_sphere(192, 96)));
+    instances[1].position = origin + DVec3{sun.x * 14.0, sun.y * 14.0, 0.0};
+    instances[1].scale = {2.0f, 2.0f, 2.0f};
+    std::vector<Material> materials(1);
+    FrameInput frame;
+    frame.settings.auto_exposure = false;
+    frame.settings.bloom = false;
+    frame.view.position = origin + DVec3{0.0, 6.0, 0.0};
+    frame.view.orientation = quat_from_axis_angle({1.0f, 0.0f, 0.0f}, -k_pi * 0.5f);
+    frame.instances = instances;
+    frame.materials = materials;
+    frame.lighting.sun_direction = sun;
+    frame.lighting.sun_light = {3.0f, 3.0f, 3.0f};
+    frame.settings.antialiasing = false;
+    frame.settings.gi = false;
+    frame.settings.lod_error_pixels = 0.05f; // (the pages want the ball's finest)
+    const auto draw = [&](bool shadows, int frames) {
+        frame.settings.shadows = shadows;
+        for (int i = 0; i < frames; ++i) {
+            rhi::CommandList* cmd = device->begin_frame(nullptr);
+            GIANT_CHECK(cmd != nullptr);
+            if (cmd != nullptr) {
+                renderer->render(*cmd, target, frame);
+                device->end_frame();
+            }
+        }
+        device->wait_idle();
+        return renderer->last_stats();
+    };
+    // Without shadows nothing asks for the ball: its coarsest groups alone are loaded.
+    const RenderStats coarse = draw(false, 24);
+    GIANT_CHECK(coarse.resident_groups > 0 && coarse.resident_groups < coarse.total_groups);
+    // With them the pages under its shadow ask, the groups load, and the pages are drawn
+    // again from them.
+    const RenderStats fine = draw(true, 64);
+    GIANT_CHECK(fine.shadows && fine.shadow_pages > 0);
+    GIANT_CHECK(fine.resident_groups > coarse.resident_groups);
+    GIANT_CHECK(fine.shadow_waiting == 0);
+    GIANT_CHECK(!device->device_lost());
+    GIANT_CHECK(device->validation_errors() == 0);
+    device->destroy(target);
+}
+
 GIANT_TEST("render: d3d12 casts sun shadows from shadow pages") {
     rhi::DeviceDesc desc;
     desc.backend = rhi::Backend::d3d12;

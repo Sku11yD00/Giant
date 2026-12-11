@@ -8569,11 +8569,23 @@ the view, so every mesh casts at the detail its shadow texels need.
   box keeps its own), and many squares at once (over max(256, an eighth
   of the instances)) dirty everything. The copy is kept by index, so removing an instance
   early in the list reads as all the rest moving (everything is redrawn).
-  A mesh made in play shows its coarsest groups first, and a page drawn
-  from those would be kept: for its first 240 frames (`k_young_frames`)
-  the renderer watches the streamer's `shown_version` of each new mesh
-  and has the pages under its casters drawn again whenever finer groups
-  come to show (`Renderer::follow_young_meshes`, `ShadowPages::forget_mesh`).
+  A page holds its casters as they were drawn: from the groups loaded
+  then, at the detail error set then. So the renderer watches the
+  streamer's `shown_version` of every mesh that is not posed and has the
+  pages under a mesh's casters drawn again whenever more of it comes to
+  show (`Renderer::follow_shown_meshes`, `ShadowPages::forget_mesh`), and
+  draws every page again when `lod_error_pixels` changes. The shadow
+  passes ask streaming for the groups they want and do not find loaded,
+  after the view's own requests in the same list (as a mirror's view
+  does): a tree the camera has not been near cast from its coarse groups
+  before, its shadow another shape than the one it took once the camera
+  had been by. A level is drawn at the view's detail error in its own
+  texels, but the level soft edges search (the first with texels of a
+  quarter of a metre) at a quarter of a texel at most: at the view's two
+  texels a crown's single outer leaves were merged away or half a metre
+  out of place there, their shadows found no caster far before them and
+  stayed razor sharp beside the soft shadows of the leaves about them
+  (the owner's PC, 2026-12-11: pics/shadow1 to shadow3).
 - A new sun direction (taken up in steps of a quarter of a degree, so
   time of day redraws now and then, not every frame) or depth anchor
   starts a new view (lights part L1b): light space turns about the
