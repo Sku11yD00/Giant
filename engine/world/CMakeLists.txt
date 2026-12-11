@@ -7,6 +7,7 @@ giant_module(world
   src/ground_damage.cpp
   src/terrain_brush.cpp
   src/height_map.cpp
+  src/ground_recipe.cpp
   src/scatter.cpp
   src/weather.cpp
   src/wind.cpp
@@ -25,6 +26,7 @@ giant_module_tests(world
   SOURCES
     tests/test_scene.cpp
     tests/test_terrain.cpp
+    tests/test_ground_recipe.cpp
     tests/test_scatter.cpp
     tests/test_weather.cpp
     tests/test_clock.cpp
@@ -36,3 +38,11 @@ giant_module_tests(world
     tests/test_mods.cpp
     tests/test_mod_worlds.cpp
 )
+
+# The ground recipe's noise must give the same heights on every machine: no fused multiply-adds
+# (MSVC's /fp:precise does not fuse; the file turns it off there by pragma too).
+if(CMAKE_CXX_COMPILER_FRONTEND_VARIANT STREQUAL "MSVC" AND CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
+  set_source_files_properties(src/ground_recipe.cpp PROPERTIES COMPILE_OPTIONS "/clang:-ffp-contract=off")
+elseif(NOT MSVC)
+  set_source_files_properties(src/ground_recipe.cpp PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
+endif()

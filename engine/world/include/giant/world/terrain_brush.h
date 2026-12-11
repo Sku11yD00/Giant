@@ -19,6 +19,7 @@ enum class BrushOp : u8 { raise, lower, smooth, flatten };
 struct GroundPoint {
     double x = 0.0;
     double z = 0.0;
+    bool operator==(const GroundPoint&) const = default;
 };
 
 struct Brush {

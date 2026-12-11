@@ -211,6 +211,52 @@ GIANT_TEST("world streaming: a bad cell file fails alone, and saving over it is 
     GIANT_CHECK(w.streaming.save(w.scene, {}).error.find("could not be read") != std::string::npos);
 }
 
+GIANT_TEST("world streaming: a world keeps its ground recipe; a step lying everywhere is refused in an open world") {
+    World w;
+    if (w.renderer == nullptr) return;
+    ai::CommandRegistry commands;
+    EditorState state;
+    state.world = &w.streaming;
+    register_scene_commands(commands, state);
+    register_terrain_commands(commands, state);
+    const std::string folder = w.folder.generic_string();
+    GIANT_CHECK(commands.execute("create_terrain", {{"from", {0, 0}}, {"to", {63, 63}}, {"height", 2}}).ok);
+    GIANT_CHECK(commands.execute("save_world", {{"folder", folder}}).ok);
+    const ai::Json everywhere = ai::Json::array({{{"kind", "raise"}, {"amount", 3}}});
+    GIANT_CHECK(!commands.execute("set_ground_recipe", {{"steps", everywhere}}).ok && state.scene.recipe.steps.empty());
+    ai::Json outlined = everywhere;
+    outlined[0]["outline"] = {{0, 0}, {40, 0}, {40, 40}, {0, 40}};
+    GIANT_CHECK(commands.execute("set_ground_recipe", {{"steps", outlined}}).ok);
+    GIANT_CHECK(state.scene.terrain.height_at(20, 20).value() == 5.0 && w.streaming.unsaved_settings(state.scene));
+    GIANT_CHECK(commands.execute("save_world").ok && !w.streaming.unsaved_settings(state.scene));
+    GIANT_CHECK(commands.execute("open_world", {{"folder", folder}, {"discard_unsaved", true}}).ok);
+    GIANT_CHECK(state.scene.recipe.steps.size() == 1 && state.scene.recipe.steps[0].outline.size() == 4);
+    // A name is no change to the ground: allowed whatever is loaded.
+    outlined[0]["name"] = "knoll";
+    GIANT_CHECK(commands.execute("set_ground_recipe", {{"steps", outlined}}).ok);
+    // Ground in the world's files that is not loaded: a step reaching it is refused, changing nothing.
+    GIANT_CHECK(commands.execute("create_terrain", {{"from", {1280, 0}}, {"to", {1343, 63}}, {"height", 2}}).ok);
+    GIANT_CHECK(commands.execute("save_world").ok);
+    for (int i = 0; i < 50; ++i) {
+        w.streaming.finish_reads();
+        scene_frame(state.scene, *w.renderer, *w.meshes, w.frame);
+        w.streaming.update(state.scene, state.scene_generation, {10.0, 10.0, 10.0}, w.frame);
+    }
+    GIANT_CHECK(state.scene.terrain.find({0, 0}) != nullptr && state.scene.terrain.find({20, 0}) == nullptr);
+    GIANT_CHECK(w.streaming.ground_on_disk({20, 0}));
+    const double here = state.scene.terrain.height_at(20, 20).value();
+    ai::Json wide = outlined;
+    wide[0]["outline"] = {{0, 0}, {1300, 0}, {1300, 40}, {0, 40}};
+    const auto refused = commands.execute("set_ground_recipe", {{"steps", wide}});
+    GIANT_CHECK(!refused.ok && refused.error.find("not loaded") != std::string::npos);
+    GIANT_CHECK(state.scene.terrain.height_at(20, 20).value() == here && state.scene.recipe.steps[0].outline[1].x == 40.0);
+    // A step ending on the unloaded cell's edge reaches that cell's first samples: refused too.
+    wide[0]["outline"] = {{1200, 0}, {1280, 0}, {1280, 40}, {1200, 40}};
+    GIANT_CHECK(!commands.execute("set_ground_recipe", {{"steps", wide}}).ok);
+    wide[0]["outline"] = {{1200, 0}, {1279, 0}, {1279, 40}, {1200, 40}};
+    GIANT_CHECK(commands.execute("set_ground_recipe", {{"steps", wide}}).ok); // (short of it: no ground there at all)
+}
+
 GIANT_TEST("world streaming: open_world and save_world commands") {
     World w;
     if (w.renderer == nullptr) return;
