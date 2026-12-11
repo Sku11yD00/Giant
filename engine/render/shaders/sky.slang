@@ -482,6 +482,266 @@ float cloud_sun_scatter(float tau, float3 phase) {
     return sum + exp(-tau * 0.1) * 0.07;
 }
 
+// --- Thunderstorms: towers seen from afar -----------------------------------
+
+// A thunderstorm (world/weather.h StormCell; gpu_layout.h GpuStormCell):
+// its foot's middle (camera-relative x, z), base and top (metres above
+// 0), the tower's core and the anvil's reach (metres), how strong (0 to 1)
+// and the lightning in it now (0 to 1).
+struct Storm {
+    float2 xz;
+    float base;
+    float top;
+    float radius;
+    float anvil;
+    float strength;
+    float flash;
+    float3 flash_at; // camera-relative x, z; height above 0
+};
+
+Storm load_storm(uint descriptor, uint offset, uint i) {
+    ByteAddressBuffer b = read_buffer(descriptor);
+    const float4 a = load4(b, offset + k_storms_at + i * 48u);
+    const float4 c = load4(b, offset + k_storms_at + i * 48u + 16u);
+    const float4 d = load4(b, offset + k_storms_at + i * 48u + 32u);
+    Storm o;
+    o.xz = a.xy;
+    o.base = a.z;
+    o.top = max(a.w, a.z + 100.0);
+    o.radius = max(c.x, 100.0);
+    o.anvil = max(c.y, o.radius);
+    o.strength = saturate(c.z);
+    o.flash = saturate(c.w);
+    o.flash_at = float3(a.x + d.x, d.y, a.y + d.z);
+    return o;
+}
+
+static const float k_storm_steps = 40.0;      // along the ray through one storm's bounds
+// A storm's cloud takes out less light a metre than the layer's: its sunlit
+// skin is deeper than a short step (no speckle at its edges far off), and a
+// tower kilometres thick is shut all the same.
+static const float k_storm_extinction = 0.012;
+static const float k_storm_billow_metres = 1800.0; // the towers' cauliflower
+static const float k_storm_rain = 0.001;      // per metre: the rain shaft's light taken out at its heart
+static const uint k_storm_fine_steps = 32u;   // short steps from where a ray first meets a storm's cloud
+// The lightning's light inside a storm: this many times the sky's light from
+// above, or k_lightning_least at night (some 25 full moons).
+static const float k_lightning = 12.0;
+static const float k_lightning_least = 1.5;
+
+// How far (metres) the anvil's top is carried downwind of the tower.
+float2 storm_lean(Sky s, Storm c) {
+    const float w = length(s.wind);
+    return w > 0.01 ? s.wind / w * (c.anvil - c.radius) * 0.5 : float2(0.0, 0.0);
+}
+
+// The tower's core radius (metres) at `hn` through the storm's height (0
+// base, 1 top): a broad trunk that widens upwards into the anvil (no neck).
+float storm_core(Storm c, float hn) {
+    return c.radius * (0.85 + 0.15 * smoothstep(0.0, 0.25, hn) + 0.35 * smoothstep(0.45, 0.8, hn));
+}
+
+// How far out from the storm's middle (metres) its cloud reaches at `hn`
+// (the anvil's spread where it is widest), and in `spread` how far into
+// the anvil's heights it is (0 to 1: how far it is carried downwind).
+float storm_reach(Storm c, float hn, out float spread) {
+    spread = smoothstep(0.62, 0.88, hn);
+    return lerp(storm_core(c, hn), c.anvil, spread);
+}
+
+// The storm's cloud (0 to 1) at camera-relative `p`, `y` metres above 0,
+// and in `rain` its rain shaft's share (0 to 1) under the base. The tower:
+// its core, bulged by its billows, the top domed (overshooting) over the
+// middle; the anvil: a wedge spread from the tower's upper part, thick at
+// the tower and thinning to its edge, its underside rising outwards.
+float storm_cloud(Sky s, Storm c, float3 p, float y, float2 lean, out float rain, out float lumps) {
+    rain = 0.0;
+    lumps = 0.5;
+    const float hn = (y - c.base) / (c.top - c.base);
+    if (hn >= 1.0 || y < 0.0) {
+        return 0.0;
+    }
+    if (hn <= 0.0) {
+        // The rain: curtains under the base, blown downwind as they fall
+        // (about 8 m a second), in streaks across the ground (noise drawn
+        // straight down), thinning out to the core's edge and, ragged,
+        // before the ground (it evaporates).
+        const float below_base = c.base - y;
+        const float2 at = p.xz - c.xz - s.wind * (below_base / 8.0);
+        const float r = length(at) / c.radius;
+        const float3 flat = billow_at(s, float3(p.x - s.wind.x * (below_base / 8.0), 0.0, p.z - s.wind.y * (below_base / 8.0)),
+                                      k_storm_billow_metres * 0.5);
+        const float4 n = cloud_noise(s, flat);
+        const float streaks = saturate((n.r * 0.6 + n.g * 0.4) * 2.2 - 0.6);
+        const float edge = 1.0 - smoothstep(0.35, 0.95, r + (n.b - 0.5) * 0.3);
+        const float ground = smoothstep(0.0, 0.35 + 0.3 * n.a, y / max(c.base, 1.0));
+        rain = edge * streaks * ground * smoothstep(0.3, 0.8, c.strength);
+        return 0.0;
+    }
+    const float4 n = cloud_noise(s, billow_at(s, p, k_storm_billow_metres));
+    const float4 m = cloud_noise(s, billow_at(s, p, k_storm_billow_metres * 0.4) + float3(0.31, 0.57, 0.19));
+    lumps = (n.r * 0.55 + n.g * 0.3 + n.b * 0.15) * 0.7 + (m.r * 0.6 + m.g * 0.4) * 0.3; // (about 0.2 to 0.8)
+    const float d_tower = length(p.xz - c.xz);
+    // The tower, its edge pushed well out and in by the billows (turrets, cauliflower).
+    const float core = storm_core(c, hn) * (0.6 + 0.8 * lumps);
+    const float dome = 0.88 + 0.12 * saturate(1.0 - d_tower / (c.radius * 0.7));
+    const float tower = saturate((1.0 - d_tower / core) * 3.0) * smoothstep(0.0, 0.04, hn) *
+                        (1.0 - smoothstep(dome - 0.08, dome, hn));
+    // The anvil, carried downwind: thick where it leaves the tower, its
+    // underside rising and its top sinking a little out to its edge.
+    float spread;
+    storm_reach(c, hn, spread);
+    const float d_anvil = length(p.xz - c.xz - lean * spread);
+    const float x = saturate((d_anvil - c.radius * 0.6) / max(c.anvil - c.radius * 0.6, 1.0)); // 0 at the tower, 1 at its edge
+    const float under = lerp(0.5, 0.84, x * x) - 0.08 * lumps;
+    const float over = lerp(0.99, 0.9, x) + 0.03 * (lumps - 0.5);
+    const float anvil = saturate((1.0 - d_anvil / (c.anvil * (0.8 + 0.4 * lumps))) * 3.0) *
+                        smoothstep(under, under + 0.05, hn) * (1.0 - smoothstep(over - 0.04, over, hn)) * lerp(1.0, 0.55, x);
+    const float outline = max(tower, anvil);
+    if (outline <= 0.0) {
+        return 0.0;
+    }
+    const float low = saturate((lumps - 0.1) * 1.8);
+    return cloud_remap(outline, (1.0 - low) * 0.35, 1.0) * smoothstep(0.0, 0.3, c.strength);
+}
+
+// The metres of storm cloud towards the sun from a point in it (out
+// through its side or its top, whichever first): its optical depth at
+// about the cloud's mean density, no reads.
+float storm_tau_to_sun(Sky s, Storm c, float3 p, float y, float2 lean) {
+    const float hn = saturate((y - c.base) / (c.top - c.base));
+    float spread;
+    const float reach = storm_reach(c, hn, spread);
+    const float2 q = p.xz - c.xz - lean * spread;
+    const float2 d = s.sun_direction.xz;
+    const float a = dot(d, d);
+    float side = 3.0e5;
+    if (a > 1e-6) {
+        const float b = dot(q, d);
+        const float k = b * b - a * (dot(q, q) - reach * reach);
+        side = k > 0.0 ? max((-b + sqrt(k)) / a, 0.0) : 0.0;
+    }
+    const float up = s.sun_direction.y > 1e-3 ? (c.top - y) / s.sun_direction.y : 3.0e5;
+    // (At least a few hundred metres of it above: a rim's underside is not lit as if outside.)
+    return max(min(side, up), min(up, 400.0)) * 0.5 * k_storm_extinction * smoothstep(0.0, 0.3, c.strength);
+}
+
+// Where a camera ray `dir` is within `bound` metres of the vertical line
+// through camera-relative `xz` (t0 to t1, from 0): false where it is not.
+// (Measured across, not from the camera: no cancelling at large offsets.)
+bool storm_bounds(float2 xz, float bound, float3 dir, out float t0, out float t1) {
+    t0 = 0.0;
+    t1 = 3.0e5;
+    const float a = dot(dir.xz, dir.xz);
+    if (a < 1e-8) {
+        return dot(xz, xz) <= bound * bound;
+    }
+    const float along = dot(xz, dir.xz) / a;
+    const float2 across = xz - dir.xz * along;
+    const float k = (bound * bound - dot(across, across)) / a;
+    if (k <= 0.0) {
+        return false;
+    }
+    t0 = max(along - sqrt(k), 0.0);
+    t1 = along + sqrt(k);
+    return t1 > 0.0;
+}
+
+// One storm along a camera ray `dir` up to `scene` metres: its light
+// (rgb) and transmittance (a), in `first` the metres to where it begins
+// (3e38: missed) and in `end` where its march ended.
+float4 march_storm(Sky s, Storm c, float3 dir, float scene, float jitter, float3 phases, float3 above,
+                   float3 below, out float first, out float end) {
+    // (`scene`: as far as it may go: the scene, or where the clouds in front shut it.)
+    first = 3.0e38;
+    end = 0.0;
+    const float2 lean = storm_lean(s, c);
+    // Its bounds: a cylinder round the middle (the anvil carried downwind inside it).
+    const float bound = max(c.anvil + length(lean), c.radius) * 1.05;
+    float t0;
+    float t1;
+    if (!storm_bounds(c.xz, bound, dir, t0, t1)) {
+        return float4(0.0, 0.0, 0.0, 1.0);
+    }
+    // And between the ground and its top (flat: the round earth only falls
+    // away below a ray, so these bound it).
+    if (dir.y > 1e-5) {
+        t1 = min(t1, (c.top - s.cam_alt) / dir.y);
+    } else if (dir.y < -1e-5) {
+        t0 = max(t0, (s.cam_alt - c.top) / -dir.y);
+    }
+    t1 = min(t1, scene);
+    if (t1 <= t0) {
+        return float4(0.0, 0.0, 0.0, 1.0);
+    }
+    const float ds = (t1 - t0) / k_storm_steps;
+    const float3 flash_light =
+        float3(0.75, 0.82, 1.0) * (c.flash * max(k_lightning * dot(above, float3(0.2126, 0.7152, 0.0722)), k_lightning_least));
+    float3 light = float3(0.0, 0.0, 0.0);
+    float transmittance = 1.0;
+    float t = t0 + ds * jitter;
+    // Clear air two steps at a time, as the layer's march (the core is far
+    // narrower than the bounds below the anvil). Where a ray first meets
+    // the cloud it steps back and goes on in short steps (a pixel's size, a
+    // sixteenth of a step at least 40 m), k_storm_fine_steps of them: the
+    // sunlit skin a storm shows is a few hundred metres deep, and a long
+    // step's first sample deep inside saw only the sky's light (flat,
+    // pale) and stepped its outline.
+    const float pixel = max(s.pixel_angle, 1e-5) * 2.0;
+    uint fine_left = 0u;
+    bool met = false;
+    for (uint i = 0; i < uint(k_storm_steps) + k_storm_fine_steps && t < t1 && transmittance > 0.01; ++i) {
+        const float3 p = dir * t;
+        const float y = height_at(s.cam_alt, p);
+        float rain;
+        float lumps;
+        const float shape = storm_cloud(s, c, p, y, lean, rain, lumps);
+        if (shape > 0.0 && !met) {
+            met = true;
+            fine_left = k_storm_fine_steps;
+            const float back = max(t - ds, t0);
+            if (back < t) {
+                t = back + max(ds / 16.0, 40.0) * jitter;
+                continue;
+            }
+        }
+        const float step = fine_left > 0u ? max(max(ds / 16.0, 40.0), t * pixel) : ds;
+        if (fine_left > 0u) {
+            --fine_left;
+        }
+        const float sigma = shape * k_storm_extinction + rain * k_storm_rain;
+        if (sigma > 0.0) {
+            if (first >= 3.0e38) {
+                first = max(t - step, t0);
+            }
+            const float hn = saturate((y - c.base) / (c.top - c.base));
+            float3 in_light;
+            if (shape > 0.0) {
+                // Dark below, bright where the sun meets its top; the
+                // lightning lights it from inside.
+                const float3 ambient = lerp(below * 0.5 + above * 0.3, above, hn) * lerp(0.45, 1.0, hn);
+                in_light = s.sun_light * cloud_sun_scatter(storm_tau_to_sun(s, c, p, y, lean), phases) + ambient * 0.33;
+                // (From the strike's own place, dimming through the cloud round it.)
+                // (Stretched up and down along the channel, broken up by the billows: not a round disc.)
+                const float3 q = (float3(p.x, y, p.z) - c.flash_at) * float3(1.0, 0.45, 1.0);
+                const float near = length(q) / max(c.radius * 0.35, 700.0);
+                in_light += flash_light * exp(-near * near) * saturate(lumps * 2.5 - 0.5);
+            } else {
+                // The rain's grey: the light under the storm.
+                in_light = above * 0.22 + below * 0.15 + s.sun_light * 0.01 + flash_light * 0.01;
+            }
+            const float step_t = exp(-sigma * step);
+            light += transmittance * in_light * (1.0 - step_t);
+            transmittance *= step_t;
+            end = t;
+            t += step;
+        } else {
+            t += fine_left > 0u ? step : ds * 2.0;
+        }
+    }
+    return float4(light, transmittance);
+}
+
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void cs_clouds(uint3 id : SV_DispatchThreadID) {
@@ -507,6 +767,22 @@ void cs_clouds(uint3 id : SV_DispatchThreadID) {
     float3 light = float3(0.0, 0.0, 0.0);
     float transmittance = 1.0;
     float first = k_no_cloud_km;
+    // Where the ray first comes near a thunderstorm's core (metres): the
+    // layer's clouds before it are laid in front of the storms, the rest
+    // behind (light_before, transmittance_before: the layer's up to there).
+    float split = 3.0e38;
+    for (uint i = 0u; i < s.storm_count; ++i) {
+        const Storm c = load_storm(push.params, push.params_offset, i);
+        float t0;
+        float t1;
+        if (storm_bounds(c.xz, c.radius * 1.1, dir, t0, t1)) {
+            split = min(split, t0);
+        }
+    }
+    float3 light_before = float3(0.0, 0.0, 0.0);
+    float transmittance_before = 1.0;
+    bool split_seen = false;
+    float opaque = 3.0e38; // where the layer's clouds shut the ray
     const float2 span = cloud_span(s, dir);
     const float enter = span.x;
     const float leave = min(min(span.y, scene), enter + 40000.0);
@@ -549,6 +825,11 @@ void cs_clouds(uint3 id : SV_DispatchThreadID) {
         uint fine_left = k_stir_fine_steps;
         bool fine_begun = false;
         for (uint i = 0; i < steps + k_stir_fine_steps && t < leave && transmittance > 0.01; ++i) {
+            if (!split_seen && t >= split) {
+                split_seen = true;
+                light_before = light;
+                transmittance_before = transmittance;
+            }
             const float3 p = dir * t;
             float h;
             float torn;
@@ -619,18 +900,69 @@ void cs_clouds(uint3 id : SV_DispatchThreadID) {
             }
             t += step;
         }
+        if (transmittance <= 0.01) {
+            opaque = t;
+        }
+        if (!split_seen) {
+            light_before = light;
+            transmittance_before = transmittance;
+        }
         // Far clouds fade into the sky behind them.
         const float fade = saturate((enter - 25000.0) / 30000.0);
         light *= 1.0 - fade;
         transmittance = lerp(transmittance, 1.0, fade);
+        light_before *= 1.0 - fade;
+        transmittance_before = lerp(transmittance_before, 1.0, fade);
+        if (fade > 0.0) {
+            opaque = 3.0e38;
+        }
         if (transmittance > 0.999) {
             first = k_no_cloud_km;
         }
     }
+    // (Only where the layer's clouds are along it: past them the march's end says nothing.)
+    float end_km = leave > enter && first < k_no_cloud_km ? min(leave * 0.001, k_no_cloud_km) : k_no_cloud_km;
+    if (s.storm_count > 0u && transmittance_before > 0.01) {
+        // The thunderstorms (nearest first, as the CPU lists them), each
+        // marched on its own up to where the layer's clouds shut the ray,
+        // laid over one another in that order (they seldom overlap); then
+        // between the layer's clouds in front of them and those behind.
+        const float3 phases = cloud_phases(dot(dir, s.sun_direction));
+        const float3 above = sky_light_of(s);
+        const float3 below = ground_light_of(s);
+        const float jitter = dither(id.xy);
+        const float reach = min(scene, opaque);
+        float3 storm_light = float3(0.0, 0.0, 0.0);
+        float storm_through = 1.0;
+        float nearest = 3.0e38;
+        float last = 0.0;
+        for (uint i = 0u; i < s.storm_count && storm_through > 0.01; ++i) {
+            const Storm c = load_storm(push.params, push.params_offset, i);
+            float from;
+            float to;
+            const float4 m = march_storm(s, c, dir, reach, jitter, phases, above, below, from, to);
+            if (m.a < 0.999) {
+                storm_light += storm_through * m.rgb;
+                storm_through *= m.a;
+                nearest = min(nearest, from);
+                last = max(last, to);
+            }
+        }
+        if (nearest < 3.0e38) {
+            // The layer's light behind the split, as seen from the split.
+            const float3 behind = (light - light_before) / max(transmittance_before, 1e-4);
+            const float behind_through = transmittance / max(transmittance_before, 1e-4);
+            light = light_before + transmittance_before * (storm_light + storm_through * behind);
+            transmittance = transmittance_before * storm_through * behind_through;
+            first = min(first, nearest * 0.001);
+            end_km = min(max(end_km < k_no_cloud_km ? end_km : 0.0, last * 0.001), k_no_cloud_km);
+        }
+    }
+    // (By night the moon's light on them as the rods see it: grey, not a low moon's orange.)
+    light = night_seen_by(s.night, light);
     write_texture(push.target)[id.xy] = float4(min(light, float3(60000.0, 60000.0, 60000.0)), transmittance);
     // .z: where the march ended (km), so a pixel nearer than that (the far
     // field's voxels, not in depth) takes only the clouds in front of it.
-    const float end_km = leave > enter ? min(leave * 0.001, k_no_cloud_km) : k_no_cloud_km;
     write_texture(push.target_b)[id.xy] = float4(first, scene_km, end_km, 0.0);
 }
 

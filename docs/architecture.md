@@ -1797,7 +1797,45 @@ cut into tiles, one per world cell, kept in `Scene::terrain`:
   inside "sky". Cleared heals to 1/e in
   40 s of the sky's clock, the pile in 15 s, given in steps of at least
   0.1 s (half floats would round a frame's sliver away); the map is kept
-  200 s after the last body. Not yet: lightning.
+  200 s after the last body.
+  Thunderstorms (`Weather::storms`, 0 to 1; presets `storm` 0.8, `rain` 0.3,
+  `thunderheads` 0.9 on a fair day): `world::storm_cells` puts at most one
+  on each 24 km square of the clouds' frame (so the wind carries them),
+  with a chance of storms x 0.35, out to 120 km; each lives 90 min of the
+  weather's clock (builds over the first third, core 3.5-6 km, its top rising to 9-13 km
+  and its anvil spreading to 2.5-4 core radii, rains itself out over the
+  last quarter, then another may build), the 12 nearest drawn
+  (`render::Sky::storms`, after the SkyParams as `GpuStormCell`s); when
+  more stand within reach, the farthest listed fade out over the 15 km
+  before the next, and all fade over the last 15% of the reach and as the
+  setting rises past a square's chance (no popping). The wind carries them
+  by an offset of their own (never rescaled with the clouds' size).
+  Lightning: strikes start in quarter seconds by a hash, more often the
+  stronger the storm (half a second's chance x strength squared), each a few
+  flickers fading over half a second. In
+  `cs_clouds` each storm is marched on its own through its bounding
+  cylinder (40 steps, clear air two at a time, dithered; where a ray first
+  meets its cloud it steps back and takes 32 short steps through the sunlit
+  skin), nearest first,
+  up to where the layer's clouds shut the ray: a core swelling over its
+  lower third and drawing in under the anvil, its edge pushed about by
+  1.8 km billows, its top domed over the middle; an anvil wedge from 0.68
+  of its height (rising outwards) carried downwind; its density rising with its strength;
+  lit by the sun through it (the optical depth out through its side or
+  top, worked out, not read) and by the sky (darker low down), and by the
+  lightning from inside (each strike at a hashed spot in the core's lower
+  two thirds, its glow falling off as a Gaussian about a third of the core
+  wide, stretched up and down and broken up by the billows); rain under its base in streaky curtains (2D noise drawn straight
+  down), blown downwind as they fall, ragged at the core's edge and
+  evaporating before the ground. A storm's cloud takes out 0.012 a metre (the layer's 0.05): its
+  sunlit skin is deeper than a short step, so far towers are not speckled.
+  Clouds (with the air's tint over them) and the land past the ground take
+  night vision too (SkyParams::night). The layer's march notes its light where the ray first nears a
+  storm's core: the layer's clouds before that are laid in front of the
+  storms, the rest behind them.
+  No fade with distance (the air in front does that). Not yet: the
+  lightning lighting the ground, storms' shadows, rain on the ground under
+  a near one.
 - **Physical sky (photoreal part 1).** With `RenderSettings::physical_sky`
   (default on), the sky passes add three tables, without history, all
   inside the "sky" timing (the last two every frame):

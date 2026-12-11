@@ -270,7 +270,8 @@ float3 clouds_and_fog(Sky s, float3 color, float3 dir, float distance, uint2 pix
     // The clouds seen through the air before them (the scene's own air
     // already holds that part's light, but only as much as the clouds let through).
     const Air near_air = aerial_at(s, pixel, first);
-    const float3 cloud_light = cloud.rgb * near_air.through + near_air.light * (1.0 - cloud.a);
+    // (By night as the rods see it: the air's tint over the moonlit clouds goes grey with them.)
+    const float3 cloud_light = night_seen_by(s.night, cloud.rgb * near_air.through + near_air.light * (1.0 - cloud.a));
     color = color * cloud.a + cloud_light * near_t +
             fog * ((1.0 - near_t - shade * (1.0 - near_reach_t)) * (1.0 - cloud.a));
     return color + shaft.rgb;
