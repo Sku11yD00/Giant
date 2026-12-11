@@ -7,6 +7,7 @@
 
 #include "giant_test.h"
 
+#include "giant/core/png.h"
 #include "giant/world/ground_recipe.h"
 
 #include <chrono>
@@ -228,4 +229,73 @@ GIANT_TEST("ground recipe commands: a scene come back to by undo still knows the
     GIANT_CHECK(std::fabs(f.at(20, 20) - 20.0) < 0.01);
     GIANT_CHECK(f.run("undo").ok && near(f.at(20, 20), 0.0)); // the ground of the black map
     GIANT_CHECK(f.run("set_ground_recipe", {{"steps", steps}}).ok && std::fabs(f.at(20, 20) - 20.0) < 0.01);
+}
+
+GIANT_TEST("ground recipe commands: a PNG is a height map too, for a step and for import_height_map") {
+    Fixture f;
+    GIANT_CHECK(f.run("create_terrain", {{"from", {0, 0}}, {"to", {63, 63}}, {"samples", 16}, {"height", 0}}).ok);
+    const std::filesystem::path file =
+        std::filesystem::temp_directory_path() /
+        ("giant_recipe_png_" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + ".PNG");
+    f.files.push_back(file);
+    {
+        // 2 x 2: black on the first row, white on the second.
+        const std::vector<u8> rgba = {0, 0, 0, 255, 0, 0, 0, 255, 255, 255, 255, 255, 255, 255, 255, 255};
+        const std::string png = encode_png_rgba(2, 2, rgba);
+        std::ofstream out(file, std::ios::binary);
+        out.write(png.data(), static_cast<std::streamsize>(png.size()));
+    }
+    const Json steps = Json::array({import_step(file.generic_string(), 60, -10, 30)});
+    GIANT_CHECK(f.run("set_ground_recipe", {{"steps", steps}}).ok);
+    GIANT_CHECK(near(f.at(20, 0), -10.0) && near(f.at(20, 60), 30.0) && near(f.at(20, 30), 10.0));
+    GIANT_CHECK(f.run("undo").ok && near(f.at(20, 30), 0.0));
+    const ai::CommandResult r = f.run("import_height_map", {{"file", file.generic_string()}, {"from", {0, 0}},
+                                                            {"to", {60, 60}}, {"low", 0}, {"high", 8}});
+    GIANT_CHECK(r.ok && r.value["width"] == 2 && near(f.at(20, 30), 4.0));
+    // Not a PNG under the name: refused with the file's name.
+    {
+        std::ofstream out(file, std::ios::binary | std::ios::trunc);
+        out << "not an image";
+    }
+    const ai::CommandResult bad = f.run("set_ground_recipe", {{"steps", steps}});
+    GIANT_CHECK(!bad.ok && bad.error.find("giant_recipe_png_") != std::string::npos);
+}
+
+GIANT_TEST("ground recipe commands: a map changed while the scene was closed is noticed by its mark") {
+    Fixture f;
+    GIANT_CHECK(f.run("create_terrain", {{"from", {0, 0}}, {"to", {63, 63}}, {"samples", 16}, {"height", 0}}).ok);
+    const std::string file = f.map("mark", 0, 0, 0, 0);
+    GIANT_CHECK(f.run("set_ground_recipe", {{"steps", Json::array({import_step(file, 56, 0, 40)})}}).ok);
+    const Json kept = f.run("get_ground_recipe").value["steps"];
+    GIANT_CHECK(kept[0]["made_with"].is_string() && kept[0]["made_with"].get<std::string>().size() == 16);
+    // Saved, closed and opened again (another editor: nothing remembered); the map saved again meanwhile.
+    const std::string text = world::save_scene(f.state.scene);
+    Fixture g;
+    GIANT_CHECK(!world::load_scene(text, g.state.scene).has_value());
+    GIANT_CHECK(g.state.scene.recipe.steps[0].made_with == f.state.scene.recipe.steps[0].made_with);
+    {
+        Fixture h; // (a third editor: the map as it was is nothing to say, and no undo step)
+        GIANT_CHECK(!world::load_scene(text, h.state.scene).has_value());
+        const ai::CommandResult same = h.run("set_ground_recipe", {{"steps", kept}});
+        GIANT_CHECK(same.ok && !same.value.contains("warning") && !h.run("undo").ok);
+    }
+    Fixture::write(f.files.back(), 32768, 32768, 32768, 32768);
+    const ai::CommandResult r = g.run("set_ground_recipe", {{"steps", kept}});
+    GIANT_CHECK(r.ok && r.value.contains("maps_changed_unseen") && r.value.contains("warning"));
+    GIANT_CHECK(r.value.contains("maps_changed_unseen") && r.value.at("maps_changed_unseen").size() == 1);
+    GIANT_CHECK(near(g.state.scene.terrain.height_at(20, 20).value(), 0.0)); // left as the old map made it
+    GIANT_CHECK(g.state.scene.recipe.steps[0].made_with != f.state.scene.recipe.steps[0].made_with);
+    // Told once: from here on the map as it is now is the one the ground goes by.
+    const ai::CommandResult again = g.run("set_ground_recipe", {{"steps", kept}});
+    GIANT_CHECK(again.ok && !again.value.contains("warning"));
+    // A step turned off has made no ground: no mark, whatever was sent.
+    Json off = kept;
+    off[0]["enabled"] = false;
+    GIANT_CHECK(g.run("set_ground_recipe", {{"steps", off}}).ok && g.state.scene.recipe.steps[0].made_with == 0);
+    // A file that is there but of no kind read: refused by its ending.
+    const std::filesystem::path tif = std::filesystem::path(file).replace_extension(".tif");
+    g.files.push_back(tif);
+    Fixture::write(tif, 1, 2, 3, 4);
+    const ai::CommandResult ending = g.run("import_height_map", {{"file", tif.generic_string()}, {"from", {0, 0}}, {"to", {8, 8}}});
+    GIANT_CHECK(!ending.ok && ending.error.find("height maps are .png") != std::string::npos);
 }

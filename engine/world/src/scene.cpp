@@ -982,6 +982,11 @@ Json recipe_json(const GroundRecipe& recipe) {
             step["to"] = Json::array({s.to.x, s.to.z});
             step["low"] = s.low;
             step["high"] = s.high;
+            if (s.made_with != 0) {
+                char mark[17];
+                std::snprintf(mark, sizeof(mark), "%016llx", static_cast<unsigned long long>(s.made_with));
+                step["made_with"] = mark;
+            }
             break;
         case RecipeStepKind::noise:
             step["amount"] = s.amount;
@@ -3280,6 +3285,24 @@ void read_recipe(Reader& root, GroundRecipe& out, std::string& error) {
             point("to", s.to);
             r.number("low", s.low, -10000.0, 10000.0);
             r.number("high", s.high, -10000.0, 10000.0);
+            {
+                std::string mark;
+                r.string("made_with", mark, false, 16);
+                if (r.ok() && !mark.empty()) {
+                    u64 value = 0;
+                    bool hex = mark.size() == 16;
+                    for (const char c : mark) {
+                        const int digit = c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : -1;
+                        hex = hex && digit >= 0;
+                        value = value * 16 + static_cast<u64>(digit >= 0 ? digit : 0);
+                    }
+                    if (!hex) {
+                        r.fail("made_with", "must be 16 hex digits (the editor writes it)");
+                    } else {
+                        s.made_with = value;
+                    }
+                }
+            }
             break;
         case RecipeStepKind::noise: {
             i32 octaves = static_cast<i32>(s.octaves), seed = static_cast<i32>(s.seed);

@@ -53,6 +53,10 @@ struct RecipeStep {
     GroundPoint from, to;
     float low = 0.0f;
     float high = 100.0f;
+    // The mark (height_map_mark) of the map the ground was last made with, kept by the editor so
+    // a map changed while the scene was closed is noticed; 0: not known. Not the step's making:
+    // steps alike may differ in it.
+    u64 made_with = 0;
 
     // noise: `amount` metres either side of the ground, its largest
     // features `wavelength` metres across, `octaves` layers each half as
@@ -70,7 +74,7 @@ struct RecipeStep {
     float sharpness = 0.8f;
     float height = 0.0f;
 
-    // The same name and the same ground (recipe_steps_alike).
+    // The same name, the same ground (recipe_steps_alike) and, with a map, the same mark.
     bool operator==(const RecipeStep& other) const;
 };
 // Whether two steps make the same ground: what their kind takes, and where they lie. Names, and

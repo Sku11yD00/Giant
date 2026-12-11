@@ -185,7 +185,9 @@ bool recipe_steps_alike(const RecipeStep& a, const RecipeStep& b) {
     return false;
 }
 
-bool RecipeStep::operator==(const RecipeStep& other) const { return name == other.name && recipe_steps_alike(*this, other); }
+bool RecipeStep::operator==(const RecipeStep& other) const {
+    return name == other.name && (!takes_map(kind) || made_with == other.made_with) && recipe_steps_alike(*this, other);
+}
 
 RecipeChange recipe_change(const GroundRecipe& before, const GroundRecipe& after) {
     RecipeChange change;

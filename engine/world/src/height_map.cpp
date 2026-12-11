@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 
 namespace giant::world {
 
@@ -21,6 +22,24 @@ float HeightMap::at(double u, double v) const {
     const double top = p(x0, y0) + (p(x1, y0) - p(x0, y0)) * a;
     const double bottom = p(x0, y1) + (p(x1, y1) - p(x0, y1)) * a;
     return static_cast<float>(top + (bottom - top) * b);
+}
+
+u64 height_map_mark(const HeightMap& map) {
+    u64 h = 0xcbf29ce484222325ull; // FNV-1a, over the size and the levels' bits
+    const auto take = [&h](u32 v) {
+        for (int shift = 0; shift < 32; shift += 8) {
+            h ^= (v >> shift) & 0xFFu;
+            h *= 0x100000001b3ull;
+        }
+    };
+    take(map.width);
+    take(map.height);
+    for (const float v : map.values) {
+        u32 bits = 0;
+        std::memcpy(&bits, &v, sizeof(bits));
+        take(bits);
+    }
+    return h != 0 ? h : 1;
 }
 
 namespace {

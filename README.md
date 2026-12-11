@@ -235,7 +235,7 @@ Milestone **N3, weather, landscape and scatter** (done in code; gate: a storm ro
   smooth, flatten): turn on "Sculpt" in the Scene panel's Terrain brush
   section and hold the left mouse button over the viewport (a whole drag
   is one undo). `sculpt_terrain` does the same over MCP, and
-  `import_height_map` makes ground from a 16-bit RAW (.r16) or PGM height
+  `import_height_map` makes ground from a 16-bit RAW (.r16), PGM or PNG (8 or 16 bit) height
   map from tools like World Machine or Gaea.
 - Part 6: scatter. Strew trees, rocks, bushes or grass over the ground by
   rules, like Unreal's PCG: `add_scatter_layer` says what to place (shapes,
