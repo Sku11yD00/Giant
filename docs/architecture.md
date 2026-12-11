@@ -4273,7 +4273,13 @@ height fraction h moves along the wind by `height * h^2 * lean` (the lean
 grows with the gusted speed and its square, rocks about itself at a rate
 that falls with height, and is held to 0.3), a little across it, and drops
 so it bends rather than stretches; `flutter` adds a small fast shake that
-grows from the trunk outwards (leaves at the tips). `sway_offset` (C++) and
+grows from the trunk outwards (leaves at the tips). The rates are on the
+wind's own clocks, in real game seconds, whatever the day's clock speed: a
+16 m tree rocks once in some 7 s in a breeze (grass and things under a
+metre keep the quicker rate, 2 / sqrt(height) turns of the sway clock;
+from 4 m it is 1.25 / sqrt(height), never under an eighth), and leaves shake two or
+three times a second (1.25, 1.5 and 2 turns of the flutter clock; at 3
+to 5 they buzzed on the made trees). `sway_offset` (C++) and
 `wind_offset` (common.slang) are the same function, line for line;
 `max_sway_offset`/`wind_reach` bound it. raster.slang moves each vertex as
 it draws it and resolve.slang moves the three corners it finds the hit on
@@ -8525,6 +8531,11 @@ the view, so every mesh casts at the detail its shadow texels need.
   box keeps its own), and many squares at once (over max(256, an eighth
   of the instances)) dirty everything. The copy is kept by index, so removing an instance
   early in the list reads as all the rest moving (everything is redrawn).
+  A mesh made in play shows its coarsest groups first, and a page drawn
+  from those would be kept: for its first 240 frames (`k_young_frames`)
+  the renderer watches the streamer's `shown_version` of each new mesh
+  and has the pages under its casters drawn again whenever finer groups
+  come to show (`Renderer::follow_young_meshes`, `ShadowPages::forget_mesh`).
 - A new sun direction (taken up in steps of a quarter of a degree, so
   time of day redraws now and then, not every frame) or depth anchor
   starts a new view (lights part L1b): light space turns about the

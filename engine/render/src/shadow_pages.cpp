@@ -809,6 +809,12 @@ ShadowPages::Caster ShadowPages::caster_of(const Instance& in, const MeshLookup&
     return c;
 }
 
+void ShadowPages::forget_mesh(MeshId mesh) {
+    if (mesh < m_mesh_seen.size() && m_mesh_seen[mesh].known) {
+        m_mesh_seen[mesh].remade = true;
+    }
+}
+
 // Dirtied boxes are gathered in squares this many metres wide.
 constexpr double k_dirty_square = 32.0;
 
@@ -831,8 +837,15 @@ void ShadowPages::track(std::span<const Instance> instances, std::span<const Cel
             }
             const geometry::ClusterMesh* mesh = meshes ? meshes(id) : nullptr;
             const bool live = mesh != nullptr;
-            if (live != seen.live || (live && !(mesh->bounds.center == seen.bounds.center &&
-                                                mesh->bounds.radius == seen.bounds.radius))) {
+            if (seen.remade) {
+                // (2: another mesh under the id, to redraw even where its bounds are the same.)
+                m_mesh_stale[id] = 2;
+                stale_any = true;
+                seen.remade = false;
+                seen.live = live;
+                seen.bounds = live ? mesh->bounds : geometry::Sphere{};
+            } else if (live != seen.live || (live && !(mesh->bounds.center == seen.bounds.center &&
+                                                       mesh->bounds.radius == seen.bounds.radius))) {
                 m_mesh_stale[id] = 1;
                 stale_any = true;
                 seen.live = live;
@@ -956,7 +969,8 @@ void ShadowPages::track(std::span<const Instance> instances, std::span<const Cel
         }
         Caster now = caster(in);
         now.casts = cast;
-        if (!moved && now.live == c.live && now.casts == c.casts &&
+        const bool remade = stale_any && in.mesh < m_mesh_stale.size() && m_mesh_stale[in.mesh] == 2;
+        if (!moved && !remade && now.live == c.live && now.casts == c.casts &&
             (!now.live || (now.min == c.min && now.max == c.max))) {
             c = now;
             continue; // the mesh table changed, this caster did not

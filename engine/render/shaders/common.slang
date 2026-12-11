@@ -640,7 +640,8 @@ float wind_shake(float flutter, float speed) {
 }
 
 float wind_rock_rate(float height) {
-    return clamp(round(16.0 * 2.0 / sqrt(max(height, 0.25))) / 16.0, 0.25, 4.0);
+    const float quick = 2.0 - 0.75 * saturate((height - 1.0) / 3.0);
+    return clamp(round(16.0 * quick / sqrt(max(height, 0.25))) / 16.0, 0.125, 4.0);
 }
 
 Swayer swayer_of(Frame f, Instance i, MeshEntry m) {
@@ -706,9 +707,9 @@ float3 wind_offset(Frame f, Swayer w, float3 rest) {
         const float weight = h * saturate(spread / (0.25 * w.height + 0.01));
         const float k = k_tau / k_gust_tile;
         const float c = f.wind_clock.w;
-        const float3 n = float3(sin(k_tau * 3.0 * c + k * (37.0 * at.x + 41.0 * at.y + 23.0 * at.z)),
-                                0.5 * sin(k_tau * 4.0 * c + k * (-29.0 * at.x + 43.0 * at.y + 17.0 * at.z)),
-                                sin(k_tau * 5.0 * c + k * (19.0 * at.x - 31.0 * at.y + 47.0 * at.z)));
+        const float3 n = float3(sin(k_tau * 1.25 * c + k * (37.0 * at.x + 41.0 * at.y + 23.0 * at.z)),
+                                0.5 * sin(k_tau * 1.5 * c + k * (-29.0 * at.x + 43.0 * at.y + 17.0 * at.z)),
+                                sin(k_tau * 2.0 * c + k * (19.0 * at.x - 31.0 * at.y + 47.0 * at.z)));
         offset += n * (shake * weight);
     }
     return offset * w.fade;

@@ -3,6 +3,7 @@
 
 #include "giant_test.h"
 #include "shadow_pages.h"
+#include "streaming.h"
 
 #include <algorithm>
 #include <array>
@@ -902,6 +903,59 @@ GIANT_TEST("render: reflections trace voxel cones with gi, and the screen in a p
     frame.settings.reflections = false;
     st = s.draw(frame);
     GIANT_CHECK(!st.reflections && !st.screen_reflections);
+}
+
+GIANT_TEST("render: shadow pages are drawn again as a new mesh's detail comes to show") {
+    // A mesh made mid-game shows its coarsest groups first. A page drawn
+    // from those must not be kept once the finer groups are in.
+    NullScene s(false);
+    if (s.renderer == nullptr) return;
+    std::vector<Instance> instances(1);
+    instances[0].mesh = s.renderer->builtin(BuiltinMesh::plane);
+    instances[0].scale = {40.0f, 1.0f, 40.0f};
+    FrameInput frame;
+    frame.instances = instances;
+    frame.view.position = {0.0, 2.0, 0.0};
+    frame.lighting.sun_direction = {0.3f, 0.9f, 0.2f};
+    frame.settings.antialiasing = false;
+    s.draw(frame);
+    Instance ball;
+    ball.mesh = s.renderer->add_mesh(geometry::build_clusters(geometry::make_sphere(192, 96)));
+    ball.position = {0.0, 1.0, -4.0};
+    instances.push_back(ball);
+    frame.instances = instances;
+    ShadowPages& pages = s.renderer->shadow_pages();
+    std::vector<u32> bits(pages.levels() * 8, 0u);
+    const DVec3 l = pages.to_light(ball.position);
+    const double size = pages.page_size(0);
+    const u32 slot = pages.slot_of(i32(std::floor(l.x / size)), i32(std::floor(l.y / size)));
+    bits[slot / 32] |= 1u << (slot % 32);
+    pages.request(bits);
+    RenderStats st = s.draw(frame);
+    GIANT_CHECK(st.shadow_drawn == 1);
+    GIANT_CHECK(st.resident_groups < st.total_groups); // drawn from the coarse groups
+    const u32 coarse = st.resident_groups;
+    // Nothing new shows: the page is kept.
+    st = s.draw(frame);
+    GIANT_CHECK(st.shadow_drawn == 0);
+    // The finer groups are asked for, as culling would (the null device
+    // runs no culling shader), and come to show over the next frames.
+    const geometry::ClusterMesh* data = s.renderer->mesh(ball.mesh);
+    GIANT_CHECK(data != nullptr);
+    if (data == nullptr) return;
+    std::vector<u32> groups(data->groups.size());
+    for (u32 g = 0; g < groups.size(); ++g) groups[g] = g;
+    u32 again = 0;
+    for (u32 i = 0; i < 60; ++i) {
+        s.renderer->geometry_streamer().want(ball.mesh, groups);
+        st = s.draw(frame);
+        again += st.shadow_drawn;
+    }
+    GIANT_CHECK(st.resident_groups > coarse);
+    GIANT_CHECK(again >= 1);
+    // Settled: the page is kept once more.
+    st = s.draw(frame);
+    GIANT_CHECK(st.shadow_drawn == 0 && st.shadow_pages == 1);
 }
 
 GIANT_TEST("render: shadow pages asked for are drawn, a pass per level, and cached") {
@@ -1939,7 +1993,8 @@ GIANT_TEST("render: d3d12 sways what the wind moves, as the CPU works it out, ne
     // A steady gale along +X: the pole's top leans the most it can, 30%
     // of the 2 m that bend.
     WindClock clock;
-    clock.advance({{30.0f, 0.0f, 0.0f}, 0.0f}, 0.5);
+    // (1 s in: a moment its rock is all along the wind, none across.)
+    clock.advance({{30.0f, 0.0f, 0.0f}, 0.0f}, 1.0);
     const auto draw = [&](const WindState& wind) {
         frame.wind = wind;
         for (int i = 0; i < 8; ++i) {
