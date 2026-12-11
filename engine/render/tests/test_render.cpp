@@ -1993,8 +1993,8 @@ GIANT_TEST("render: d3d12 sways what the wind moves, as the CPU works it out, ne
     // A steady gale along +X: the pole's top leans the most it can, 30%
     // of the 2 m that bend.
     WindClock clock;
-    // (0.45 s in: the moment its rock is all along the wind, none across.)
-    clock.advance({{30.0f, 0.0f, 0.0f}, 0.0f}, 0.45);
+    // (1 s in: a moment its rock is all along the wind, none across.)
+    clock.advance({{30.0f, 0.0f, 0.0f}, 0.0f}, 1.0);
     const auto draw = [&](const WindState& wind) {
         frame.wind = wind;
         for (int i = 0; i < 8; ++i) {
