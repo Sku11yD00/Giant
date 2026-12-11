@@ -1138,7 +1138,8 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
     const bool lighting_view = f.debug_view == k_view_lighting;
     const bool far_woods_view = f.debug_view == k_view_far_woods;
     const bool parts_view = f.debug_view == k_view_diffuse || f.debug_view == k_view_specular || f.debug_view == k_view_bounce;
-    const bool lit_path = f.debug_view == 0 || lighting_view || far_woods_view || parts_view;
+    const bool shadow_view_on = f.debug_view == k_view_shadow_search || f.debug_view == k_view_shadow_filter;
+    const bool lit_path = f.debug_view == 0 || lighting_view || far_woods_view || parts_view || shadow_view_on;
     const bool sky_on = lit_path && extras.sky_on != 0u;
     // (Off, the descriptor is the frame's: read, never used.)
     const Sky sky = load_sky(extras.sky_params, extras.sky_params_offset);
@@ -1594,7 +1595,6 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
     if (f.debug_view == k_view_bounce) {
         color = k_lighting_albedo * bounce.rgb * bounce.w;
     }
-    const bool shadow_view_on = f.debug_view == k_view_shadow_search || f.debug_view == k_view_shadow_filter;
     float through = 1.0; // of the reflection, which reflect.slang adds over the fog and clouds
     if (sky_on) {
         color = under_sky(sky, color, view_dir, eye_distance, pixel, through);
@@ -1616,11 +1616,11 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
             : 0.0;
     // (Under a fiftieth it is not worth a ray: rough plastics and stone seen face on.)
     // (The diffuse and bounce views: no reflections added after.)
-    const float3 screen_part = f.debug_view == k_view_diffuse || f.debug_view == k_view_bounce
+    const float3 screen_part = f.debug_view == k_view_diffuse || f.debug_view == k_view_bounce || shadow_view_on
                                    ? float3(0.0, 0.0, 0.0) : saturate(spec_weight * (screen_weight * through));
     const uint3 q = max(screen_part.x, max(screen_part.y, screen_part.z)) < 0.02 ? uint3(0u, 0u, 0u) : uint3(round(screen_part * 1023.0));
     o.gloss = uint2(q.x | (q.y << 10) | (q.z << 20), pack_gloss_normal(n, rough));
-    o.reflected = float4(min(spec_light, float3(60000.0, 60000.0, 60000.0)), 0.0);
+    o.reflected = shadow_view_on ? float4(0.0, 0.0, 0.0, 0.0) : float4(min(spec_light, float3(60000.0, 60000.0, 60000.0)), 0.0);
     return o;
 }
 
