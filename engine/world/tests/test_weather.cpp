@@ -307,3 +307,22 @@ GIANT_TEST("weather: a thunderstorm rains under its core and nowhere far from it
     GIANT_CHECK(storm_rain(w, c.x + c.radius * 1.01, c.z, {}, 1000.0) < c.strength * 0.5f);
     GIANT_CHECK(storm_rain(*weather_preset("fair"), c.x, c.z, {}, 1000.0) == 0.0f);
 }
+
+GIANT_TEST("weather: snow in the air hides the distance, a blizzard most, and a gale lifts lying snow") {
+    const SnowHaze none = snow_haze(*weather_preset("fair"), 0.0f);
+    GIANT_CHECK(none.density == 0.0f);
+    const SnowHaze snowing = snow_haze(*weather_preset("snow"), 1.0f);
+    const SnowHaze blizzard = snow_haze(*weather_preset("blizzard"), 1.0f);
+    GIANT_CHECK(snowing.density > 0.001f && snowing.density < 0.004f); // about a kilometre or two of sight
+    GIANT_CHECK(blizzard.density > 0.015f);                             // under 200 m
+    GIANT_CHECK(blizzard.falloff > 0.0f && snowing.falloff > 0.0f);
+    // Rain is not snow.
+    GIANT_CHECK(snow_haze(*weather_preset("rain"), 0.0f).density == 0.0f);
+    // A gale over lying snow, nothing falling: a low drift.
+    Weather gale = *weather_preset("clear");
+    gale.wind_speed = 22.0f;
+    gale.temperature = -10.0f;
+    const SnowHaze drift = snow_haze(gale, 1.0f);
+    GIANT_CHECK(drift.density > 0.01f && std::log(2.0f) / drift.falloff < 20.0f);
+    GIANT_CHECK(snow_haze(gale, 0.0f).density == 0.0f);
+}
