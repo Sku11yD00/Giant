@@ -588,15 +588,16 @@ float storm_cloud(Sky s, Storm c, float3 p, float y, float2 lean, out float rain
     const float tower = saturate((1.0 - d_tower / core) * 3.0) * smoothstep(0.0, 0.04, hn) *
                         (1.0 - smoothstep(dome - 0.08, dome, hn));
     // The anvil, carried downwind: thick where it leaves the tower, its
-    // underside rising and its top sinking a little out to its edge.
+    // underside rising and its top sinking a little out to its edge, thinning
+    // out to it (its lip a thin plate: dense, seen along it, it drew a bright line).
     float spread;
     storm_reach(c, hn, spread);
     const float d_anvil = length(p.xz - c.xz - lean * spread);
     const float x = saturate((d_anvil - c.radius * 0.6) / max(c.anvil - c.radius * 0.6, 1.0)); // 0 at the tower, 1 at its edge
     const float under = lerp(0.5, 0.84, x * x) - 0.08 * lumps;
     const float over = lerp(0.99, 0.9, x) + 0.03 * (lumps - 0.5);
-    const float anvil = saturate((1.0 - d_anvil / (c.anvil * (0.8 + 0.4 * lumps))) * 3.0) *
-                        smoothstep(under, under + 0.05, hn) * (1.0 - smoothstep(over - 0.04, over, hn)) * lerp(1.0, 0.55, x);
+    const float anvil = saturate((1.0 - d_anvil / (c.anvil * (0.8 + 0.4 * lumps))) * 1.5) *
+                        smoothstep(under, under + 0.05, hn) * (1.0 - smoothstep(over - 0.04, over, hn)) * lerp(1.0, 0.2, x * x);
     const float outline = max(tower, anvil);
     if (outline <= 0.0) {
         return 0.0;

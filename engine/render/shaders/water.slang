@@ -100,7 +100,7 @@ static const float k_foam_albedo = 0.8;
 static const float k_ice_reach = 1.5;          // metres deep the ice has reached at half frozen (Sky::ice 0.5)
 static const float k_ice_still = 0.8;          // metres a second: running water this fast stays open
 static const float k_ice_f0 = 0.018;           // reflectance seen straight down (n 1.31)
-static const float3 k_ice_albedo = float3(0.30, 0.38, 0.44); // clear ice over dark water (light lost into it)
+static const float3 k_ice_albedo = float3(0.07, 0.09, 0.11); // clear ice over dark water (most light lost into it: black ice)
 static const float3 k_ice_snow = float3(0.88, 0.91, 0.97);   // snow lying on it (as on the ground)
 static const float k_caustic_fade = 10.0;    // metres of depth over which caustics blur away (e-folding)
 static const float k_caustic_ripples = 3.0;  // the waves' curvature taken this many times: they stand for many finer ripples, which focus more
@@ -996,7 +996,9 @@ float4 ps_main(WaterVaryings i) : SV_Target {
     float mirror_share = fresnel; // how much of the mirror shows (the water's, the ice's where frozen)
     if (frozen > 0.0) {
         const float3 albedo = lerp(k_ice_albedo, k_ice_snow, snowed / max(frozen, 1e-4));
-        float3 ice_light = albedo * (sky_up + f.sun_light.rgb * (saturate(dot(n, l)) * sun * 0.31830989));
+        // (The sky's light a little shut out, as the ground's beside it in its hollow:
+        // the open sky's whole read snow on ice bluer than the snow on its banks.)
+        float3 ice_light = albedo * (sky_up * 0.8 + f.sun_light.rgb * (saturate(dot(n, l)) * sun * 0.31830989));
         if (have) {
             ice_light += albedo * lamp_diffuse(e, f, i.position.xy, p, own_view_z, n);
         }
@@ -1006,7 +1008,7 @@ float4 ps_main(WaterVaryings i) : SV_Target {
         ice_light = ice_light * (1.0 - ice_fresnel) + mirrored * ice_fresnel + ice_glint;
         own = lerp(own, ice_light, frozen);
         mirror_share = lerp(fresnel, ice_fresnel, frozen);
-        hidden = frozen * lerp(0.75, 1.0, snowed / max(frozen, 1e-4));
+        hidden = frozen * lerp(0.55, 1.0, snowed / max(frozen, 1e-4));
     }
     // The air in front of it, as shading puts it over the scene; `through`:
     // how much of the water's own light comes through it.
