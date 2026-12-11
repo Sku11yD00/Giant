@@ -159,7 +159,7 @@ GIANT_TEST("game saves: what simulating broke is saved beside the world and show
         r = run("save_game", {{"slot", "one"}, {"wait", true}});
         GIANT_CHECK(r.ok && r.value["saves"] == 1 && r.value["error"] == "" && r.value["base_slot"] == "one");
         const u64 cells = r.value["cells"].get<u64>();
-        GIANT_CHECK(cells >= 2 && r.value["written"] == cells + 9); // the cells and the sections (camera, weather, bodies, walkers, growth, followers, hands, ragdolls, people)
+        GIANT_CHECK(cells >= 2 && r.value["written"] == cells + 10); // the cells and the sections (camera, weather, bodies, walkers, growth, followers, hands, ragdolls, people)
         // The world itself is untouched.
         GIANT_CHECK(scene.damage().size() == 1 && scene.game_damage().empty() && world_files(folder) == files);
         GIANT_CHECK(std::filesystem::exists(folder / "saves" / "one" / "save.json"));
@@ -185,7 +185,7 @@ GIANT_TEST("game saves: what simulating broke is saved beside the world and show
         GIANT_CHECK(!run("keep_damage").ok); // the game's is not the world's
         // Saved again, nothing changed: only the sections are written.
         r = run("save_game", {{"slot", "one"}, {"wait", true}});
-        GIANT_CHECK(r.ok && r.value["written"] == 9 && r.value["cells"] == cells);
+        GIANT_CHECK(r.ok && r.value["written"] == 10 && r.value["cells"] == cells);
         GIANT_CHECK(world_files(folder) == files);
         GIANT_CHECK(scene.game_damage_in({3, 0}) == nullptr); // the world's alone there: not the save's
         // The scene's weather changed: it shows again.
@@ -196,11 +196,11 @@ GIANT_TEST("game saves: what simulating broke is saved beside the world and show
         GIANT_CHECK(run("delete_save", {{"slot", "one"}, {"wait", true}}).ok);
         GIANT_CHECK(run("get_save").value["base_slot"] == "");
         r = run("save_game", {{"slot", "one"}, {"wait", true}});
-        GIANT_CHECK(r.ok && r.value["written"] == cells + 9);
+        GIANT_CHECK(r.ok && r.value["written"] == cells + 10);
 
         // Another slot (whole), then made to look of another world: refused unless forced.
         r = run("save_game", {{"slot", "two"}, {"wait", true}});
-        GIANT_CHECK(r.ok && r.value["written"] == cells + 9);
+        GIANT_CHECK(r.ok && r.value["written"] == cells + 10);
         const std::filesystem::path manifest = folder / "saves" / "two" / "save.json";
         std::string text = read_all(manifest);
         const usize at = text.find("\"hash\": \"");
@@ -411,7 +411,7 @@ GIANT_TEST("game saves: the ground dented is saved and pressed in again, never i
         GIANT_CHECK(physics.dent(scene, crater, {20.0, 1.0, 20.0}) == 1);
         GIANT_CHECK(*scene.terrain.find({0, 0}) != dented0);
         r = run("save_game", {{"slot", "dug"}, {"wait", true}});
-        GIANT_CHECK(r.ok && r.value["tiles"] == 2 && r.value["written"] == 10); // tile 0's cell, camera, weather, bodies, walkers, growth, followers, hands, ragdolls, people
+        GIANT_CHECK(r.ok && r.value["tiles"] == 2 && r.value["written"] == 11); // tile 0's cell, camera, weather, bodies, walkers, growth, followers, hands, ragdolls, people
         GIANT_CHECK(run("simulate", {{"on", false}}).ok);
         frame();
         GIANT_CHECK(*scene.terrain.find({0, 0}) == dented0);
@@ -1912,6 +1912,167 @@ GIANT_TEST("game saves: each person's behaviour is in the state it was in, for a
         for (int i = 0; i < 6; ++i) frame();
         GIANT_CHECK(in(commuter) == "travel" && told(commuter)["state"]["seconds"].get<double>() >= 3.5);
         GIANT_CHECK(travel.trip(commuter) != nullptr && travel.trip(commuter)->place == "mill");
+    }
+    std::error_code error;
+    std::filesystem::remove_all(folder, error);
+}
+
+GIANT_TEST("game saves: a lake play left in a crater is saved with it and left again on loading, once its "
+           "ground is in and the simulation runs; never in the world's files") {
+    const std::filesystem::path folder = fresh_folder();
+    {
+        PhysicsState physics;
+        WorldStreaming streaming;
+        GameSaves saves;
+        EditorState state;
+        state.physics = &physics;
+        state.world = &streaming;
+        state.saves = &saves;
+        ai::CommandRegistry commands;
+        register_scene_commands(commands, state);
+        register_physics_commands(commands, state);
+        register_save_commands(commands, state);
+        const auto run = [&](const char* name, const Json& args = Json::object()) {
+            return commands.execute(name, args, {});
+        };
+        world::Scene& scene = state.scene;
+        scene.terrain.set_samples(16);
+        for (i32 x = 0; x <= 2; ++x) scene.terrain.set({x, 0}, world::Terrain::Heights(256, 1.0f));
+        GIANT_CHECK(streaming.create(folder, scene, state.scene_generation, {}).error.empty());
+        const std::map<std::string, std::string> files = world_files(folder);
+        const auto frame = [&] {
+            physics.update(scene, scene.take_changes(), 1.0 / 60.0);
+            saves.update(state, 1.0 / 60.0);
+        };
+        const auto has_lake = [&] {
+            return std::ranges::any_of(scene.water, [](const world::Water& w) { return w.name == "crater lake"; });
+        };
+        frame();
+        GIANT_CHECK(run("simulate", {{"on", true}}).ok);
+        world::Dent crater;
+        crater.radius = 6.0;
+        crater.depth = 2.0f;
+        GIANT_CHECK(physics.dent(scene, crater, {32.0, 1.0, 32.0}) == 1);
+        world::Water lake;
+        lake.name = "crater lake";
+        lake.kind = world::WaterKind::lake;
+        lake.level = 0.4f;
+        lake.turbidity = 0.7f;
+        lake.outline = {{28.0, 28.0}, {36.0, 28.0}, {36.0, 36.0}, {28.0, 36.0}};
+        physics.leave_water(scene, {lake});
+        GIANT_CHECK(has_lake() && physics.water_left().size() == 1);
+        ai::CommandResult r = run("save_game", {{"slot", "pond"}, {"wait", true}});
+        GIANT_CHECK(r.ok);
+        GIANT_CHECK(world_files(folder) == files);
+        // Stopped: the lake goes with its crater.
+        GIANT_CHECK(run("simulate", {{"on", false}}).ok);
+        frame();
+        GIANT_CHECK(!has_lake());
+        // Loaded: simulating again as it was, the crater pressed in, then the lake left on it as it stood.
+        r = run("load_game", {{"slot", "pond"}, {"wait", true}});
+        GIANT_CHECK(r.ok);
+        for (int n = 0; n < 8; ++n) frame();
+        GIANT_CHECK(physics.simulating() && physics.game_ground().tiles() == 1 && saves.water_waiting() == 0);
+        GIANT_CHECK(has_lake() && physics.water_left().size() == 1);
+        if (has_lake()) {
+            const world::Water& back = *std::ranges::find_if(scene.water, [](const world::Water& w) { return w.name == "crater lake"; });
+            GIANT_CHECK(back.level == 0.4f && back.turbidity == 0.7f && back.outline == lake.outline);
+        }
+        // Saved again from there: still one lake in it; the world's files never.
+        r = run("save_game", {{"slot", "pond"}, {"wait", true}});
+        GIANT_CHECK(r.ok && world_files(folder) == files);
+        r = run("save_world");
+        GIANT_CHECK(r.ok && world_files(folder) == files);
+        // Closed: gone with the game's ground.
+        GIANT_CHECK(run("close_game").ok);
+        frame();
+        GIANT_CHECK(!has_lake() && saves.water_waiting() == 0);
+        // Its tile not in the scene yet: the lake waits for its crater.
+        GIANT_CHECK(run("simulate", {{"on", false}}).ok);
+        frame();
+        std::optional<world::Terrain::Heights> gone = scene.terrain.remove({0, 0});
+        r = run("load_game", {{"slot", "pond"}, {"wait", true}});
+        GIANT_CHECK(r.ok);
+        for (int n = 0; n < 4; ++n) frame();
+        GIANT_CHECK(saves.water_waiting() == 1 && !has_lake());
+        scene.terrain.set({0, 0}, std::move(*gone));
+        for (int n = 0; n < 4; ++n) frame();
+        GIANT_CHECK(saves.water_waiting() == 0 && has_lake());
+        // Stopped in the loaded game: the lake goes with what the simulation left and waits
+        // (its crater is the game's and stays); simulating again it is left again, and saved.
+        GIANT_CHECK(run("simulate", {{"on", false}}).ok);
+        frame();
+        GIANT_CHECK(!has_lake() && saves.water_waiting() == 1 && physics.game_ground().tiles() == 1);
+        r = run("save_game", {{"slot", "stopped"}, {"wait", true}});
+        GIANT_CHECK(r.ok);
+        GIANT_CHECK(run("simulate", {{"on", true}}).ok);
+        for (int n = 0; n < 4; ++n) frame();
+        GIANT_CHECK(has_lake() && saves.water_waiting() == 0 && physics.water_left().size() == 1);
+        // A lake play leaves on the game's ground since, and one off it under the loaded one's
+        // name once that is taken: closing takes those on the game's ground with it.
+        world::Water later = lake;
+        later.name = "later lake";
+        later.outline = {{40.0, 40.0}, {44.0, 40.0}, {44.0, 44.0}, {40.0, 44.0}};
+        world::Water far = lake;
+        far.name = "far lake";
+        far.outline = {{150.0, 28.0}, {158.0, 28.0}, {158.0, 36.0}, {150.0, 36.0}};
+        physics.leave_water(scene, {later, far});
+        GIANT_CHECK(physics.water_left().size() == 3);
+        // (Saved running: each lake once.)
+        r = run("save_game", {{"slot", "three"}, {"wait", true}});
+        GIANT_CHECK(r.ok);
+        GIANT_CHECK(run("close_game").ok);
+        frame();
+        GIANT_CHECK(!has_lake() && physics.water_left().size() == 1 && scene.water.size() == 1 &&
+                    scene.water[0].name == "far lake");
+        // (Stopped: the simulation's own goes too.)
+        GIANT_CHECK(run("simulate", {{"on", false}}).ok);
+        frame();
+        GIANT_CHECK(scene.water.empty());
+        r = run("load_game", {{"slot", "three"}, {"wait", true}});
+        GIANT_CHECK(r.ok);
+        for (int n = 0; n < 8; ++n) frame();
+        GIANT_CHECK(scene.water.size() == 3 && has_lake() && saves.water_waiting() == 0);
+        // Stopped and started with no frame between, the saves looked at before the physics (as
+        // the editor's frame has them): left again under their own names, each once.
+        GIANT_CHECK(run("simulate", {{"on", false}}).ok);
+        GIANT_CHECK(run("simulate", {{"on", true}}).ok);
+        for (int n = 0; n < 4; ++n) {
+            saves.update(state, 1.0 / 60.0);
+            physics.update(scene, scene.take_changes(), 1.0 / 60.0);
+        }
+        GIANT_CHECK(scene.water.size() == 3 && has_lake() && saves.water_waiting() == 0);
+        GIANT_CHECK(run("close_game").ok);
+        frame();
+        GIANT_CHECK(run("simulate", {{"on", false}}).ok);
+        frame();
+        GIANT_CHECK(run("simulate", {{"on", true}}).ok);
+        frame();
+        GIANT_CHECK(!has_lake() && physics.water_left().empty() && scene.water.empty());
+        // Saved over with no lake left: the slot's old lake is not kept (a load puts none back).
+        r = run("save_game", {{"slot", "pond"}, {"wait", true}});
+        GIANT_CHECK(r.ok);
+        r = run("load_game", {{"slot", "pond"}, {"wait", true}});
+        GIANT_CHECK(r.ok);
+        for (int n = 0; n < 8; ++n) frame();
+        GIANT_CHECK(!has_lake() && saves.water_waiting() == 0 && scene.water.empty());
+        // The game saved while stopped holds its lake; a lake of that name in the scene by
+        // then (the world's own) keeps its name and the loaded one takes a free one.
+        GIANT_CHECK(run("close_game").ok);
+        world::Water own = lake;
+        own.outline = {{100.0, 28.0}, {108.0, 28.0}, {108.0, 36.0}, {100.0, 36.0}};
+        scene.water.push_back(own);
+        r = run("load_game", {{"slot", "stopped"}, {"wait", true}});
+        GIANT_CHECK(r.ok);
+        GIANT_CHECK(run("simulate", {{"on", true}}).ok);
+        for (int n = 0; n < 8; ++n) frame();
+        const auto named = [&](const char* name) {
+            return std::ranges::count_if(scene.water, [&](const world::Water& w) { return w.name == name; });
+        };
+        GIANT_CHECK(saves.water_waiting() == 0 && named("crater lake") == 1 && named("crater lake 2") == 1);
+        GIANT_CHECK(run("close_game").ok);
+        frame();
+        GIANT_CHECK(named("crater lake") == 1 && named("crater lake 2") == 0);
     }
     std::error_code error;
     std::filesystem::remove_all(folder, error);
