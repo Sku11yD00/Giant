@@ -128,6 +128,8 @@ public:
 
     // A loaded game's ground for tiles not in the scene yet (pressed in as they stream in).
     usize ground_waiting() const { return m_ground_waiting.size(); }
+    // A loaded game's lakes not left in the scene yet (not simulating, or their ground not in).
+    usize water_waiting() const { return m_water_waiting.size(); }
 
     // The weather a load put back no more (set_weather, clear_weather).
     void drop_weather();
@@ -227,6 +229,18 @@ private:
     std::vector<std::pair<world::CellCoord, GameCell>> m_applying;
     std::map<save::CellKey, world::Terrain::Heights> m_ground_waiting;
     std::optional<save::CellKey> m_waiting_from; // where the next look at them starts (none: the first)
+    // A loaded game's lakes (those play left where the ground was struck: PhysicsState::
+    // leave_water) not in the scene yet: left again once simulating, each when the save's ground
+    // under it is in.
+    std::vector<world::Water> m_water_waiting;
+    // Those left again, as the save had them, and the run of the simulation they were left in:
+    // taken out when the game closes; waiting again once that run is over (stopping takes what
+    // the simulation left out of the scene, and the game's craters stay).
+    std::vector<world::Water> m_water_ours;
+    u64 m_water_run = 0;
+    usize m_water_count = 0; // the scene's waters then
+    usize m_water_ground = 0; // m_ground_waiting's size when those waiting were last looked at (+1; 0: not yet)
+    void leave_waiting(EditorState& state);
 public:
     struct SavedPose {
         world::EntityId entity = 0;

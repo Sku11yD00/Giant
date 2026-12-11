@@ -1010,6 +1010,8 @@ std::string save_scene(const Scene& scene);
 // and the weather.
 std::string save_cell_damage(const CellDamage& damage, const Terrain::Heights* ground = nullptr);
 std::string save_weather(const Weather& weather);
+// Bodies of water on their own (a game save's: the lakes play left), as a scene's "water".
+std::string save_water(std::span<const Water> water);
 
 struct LoadError {
     std::string message; // what is wrong and where, for people and the AI
@@ -1022,6 +1024,7 @@ std::optional<LoadError> load_scene(std::string_view text, Scene& out);
 std::optional<LoadError> load_cell_damage(std::string_view text, CellCoord cell, CellDamage& out,
                                           std::optional<Terrain::Heights>* ground = nullptr);
 std::optional<LoadError> load_weather(std::string_view text, Weather& out);
+std::optional<LoadError> load_water(std::string_view text, std::vector<Water>& out);
 
 // --- Worlds streamed by cell ----------------------------------------------------
 //
