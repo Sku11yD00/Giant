@@ -320,6 +320,22 @@ float texels_per_pixel(float2 dx, float2 dy, float2 size) {
     return max(length(dx * size), length(dy * size));
 }
 
+// A normal map's slopes (R and G, -1 to 1) at `uv`, filtered over the
+// pixel's footprint (`dx`, `dy`), but where its texels are wider than a
+// pixel (`texels` a pixel, of a `size` texture, under 1) through
+// sample_smooth: fully from two pixels a texel, bilinear down to one.
+float2 sharp_slopes(Texture2D<float4> map, float2 uv, float2 dx, float2 dy, float2 size, float texels) {
+    const float smooth = saturate(2.0 * (1.0 - texels));
+    float2 xy = float2(0.0, 0.0);
+    if (smooth < 1.0) {
+        xy = map.SampleGrad(get_sampler(k_sampler_anisotropic_wrap), uv, dx, dy).rg;
+    }
+    if (smooth > 0.0) {
+        xy = lerp(xy, sample_smooth(map, uv, size).rg, smooth);
+    }
+    return xy * 2.0 - 1.0;
+}
+
 // The shading normal: the surface's bent by the material's normal map
 // (x and y in R and G, z rebuilt; in the frame of the tangent, made
 // perpendicular to the normal, and the bitangent its sign gives). Skin
@@ -329,18 +345,16 @@ float3 bent_normal(Hit s) {
     if (s.textures.y == k_no_texture) {
         return s.n;
     }
-    float2 xy = material_sample(s.textures.y, s).rg * 2.0 - 1.0;
+    float2 xy;
     if ((s.flags & k_material_skin) != 0u) {
         Texture2D<float4> map = read_texture_nonuniform(s.textures.y);
         uint w;
         uint h;
         map.GetDimensions(w, h);
         const float2 size = float2(max(w, 1u), max(h, 1u));
-        // (Fully smooth once a texel is two pixels wide; bilinear down to one.)
-        const float smooth = saturate(2.0 * (1.0 - texels_per_pixel(s.uv_dx, s.uv_dy, size)));
-        if (smooth > 0.0) {
-            xy = lerp(xy, sample_smooth(map, s.uv, size).rg * 2.0 - 1.0, smooth);
-        }
+        xy = sharp_slopes(map, s.uv, s.uv_dx, s.uv_dy, size, texels_per_pixel(s.uv_dx, s.uv_dy, size));
+    } else {
+        xy = material_sample(s.textures.y, s).rg * 2.0 - 1.0;
     }
     const float z = sqrt(saturate(1.0 - dot(xy, xy)));
     const float3 t = safe_normalize(s.tangent.xyz - s.n * dot(s.n, s.tangent.xyz), float3(1.0, 0.0, 0.0));
@@ -885,11 +899,11 @@ uint skin_look_at(Extras e, uint flags) {
 // to sparkle). The copies add the map's bumps less its mean slope (its
 // smallest level's), so a map that leans as a whole is not leant again. At a person's size and usual distances the map's texels are
 // far under a pixel and no copy is read: one read, as before.
-static const uint k_detail_layers = 3;          // finer copies at most (64 times finer than the map: past that a
-                                                // float uv over a whole body is too coarse to step their texels)
+static const uint k_detail_layers = 3;          // finer copies at most (64 times finer than the map)
 static const float k_detail_layer_step = 4.0;   // each copy's uvs: the one above's times this (two mip levels)
 static const float k_detail_layer_depth = 0.6;  // each copy's bumps: this deep of the one above's
 static const float2 k_detail_layer_turn = float2(-0.7374, 0.6755); // cos, sin of the golden angle (2.4 radians)
+static const float k_detail_uv_steps = 2097152.0; // 2^21: texels across the uvs a float uv still steps
 
 float2 turned(float2 v, float2 by) { return float2(v.x * by.x - v.y * by.y, v.x * by.y + v.y * by.x); }
 
@@ -910,21 +924,26 @@ float3 skin_detail(Extras e, Hit s, float3 n) {
     const float2 uv = s.uv * tiling;
     const float2 dx = s.uv_dx * tiling;
     const float2 dy = s.uv_dy * tiling;
-    const float2 xy = map.SampleGrad(wrap, uv, dx, dy).rg * 2.0 - 1.0;
-    // (Strength flattens the map's slopes: its own z kept under them.)
-    float3 bump = float3(xy * strength, sqrt(saturate(1.0 - dot(xy, xy))));
     uint w;
     uint h;
     uint levels;
     map.GetDimensions(0u, w, h, levels);
-    float texels = texels_per_pixel(dx, dy, float2(max(w, 1u), max(h, 1u)));
-    // (Only seen so close: its smallest level read once for the copies.)
-    const float2 mean = texels < 1.0 ? map.SampleLevel(wrap, uv, float(max(levels, 1u) - 1u)).rg * 2.0 - 1.0
-                                     : float2(0.0, 0.0);
+    const float2 size = float2(max(w, 1u), max(h, 1u));
+    float texels = texels_per_pixel(dx, dy, size);
+    const float2 xy = sharp_slopes(map, uv, dx, dy, size, texels);
+    // (Strength flattens the map's slopes: its own z kept under them.)
+    float3 bump = float3(xy * strength, sqrt(saturate(1.0 - dot(xy, xy))));
+    // Copies only of a map with its smaller levels (its smallest, read
+    // once, is its mean), and only as fine as a float uv can step (the
+    // map's texels over the uvs, times the copy's scale, within 2^21).
+    const float2 mean = texels < 1.0 && levels > 1u ? map.SampleLevel(wrap, uv, float(levels - 1u)).rg * 2.0 - 1.0
+                                                    : float2(0.0, 0.0);
+    const uint copies = levels > 1u ? k_detail_layers : 0u;
+    const float finest = k_detail_uv_steps / (tiling * max(size.x, size.y));
     float scale = 1.0;
     float depth = strength;
     float2 turn = float2(1.0, 0.0);
-    for (uint layer = 0u; layer < k_detail_layers && texels < 1.0; ++layer) {
+    for (uint layer = 0u; layer < copies && texels < 1.0 && scale * k_detail_layer_step <= finest; ++layer) {
         const float fade = saturate(-log2(texels) / log2(k_detail_layer_step));
         scale *= k_detail_layer_step;
         texels *= k_detail_layer_step;
@@ -934,8 +953,11 @@ float3 skin_detail(Extras e, Hit s, float3 n) {
         const float2 fine = map.SampleGrad(wrap, turned(uv * scale, turn) + shift, turned(dx * scale, turn),
                                            turned(dy * scale, turn))
                                 .rg * 2.0 - 1.0 - mean;
-        // (The copy's slopes turned back into the surface's frame.)
-        bump.xy += turned(fine, float2(turn.x, -turn.y)) * (depth * fade);
+        // The copy's slopes back in the surface's frame. (The copy is the
+        // map turned by `turn` in (u, v); its slopes are kept along u and
+        // up the image, -v, a mirrored frame, in which undoing that turn is
+        // turning the same way again.)
+        bump.xy += turned(fine, turn) * (depth * fade);
     }
     const float3 t = safe_normalize(s.tangent.xyz - n * dot(n, s.tangent.xyz), float3(1.0, 0.0, 0.0));
     const float3 b = cross(n, t) * s.tangent.w;

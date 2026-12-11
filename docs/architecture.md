@@ -3188,10 +3188,17 @@ in `resolve.slang`, costing nothing at a person's size and usual distances:
   about a pixel wide at any size and none finer (nothing to sparkle without
   TAA; specular AA's quad change sees them). The copies add the map's
   bumps less its mean slope (its smallest level, read once), so a map that
-  leans as a whole is not leant again. Cost up close: up to four more reads
-  a skin pixel (three copies and the mean); none farther off. Past 64
-  times the map's texels a float uv over a whole body is too coarse to
-  step finer copies' texels, hence 3.
+  leans as a whole is not leant again; a map without smaller levels gets
+  no copies. The copies' slopes are turned back into the surface's frame
+  (kept along u and up the image, -v: a mirrored frame, so undoing the
+  turn is turning the same way again). The map's first reading is smooth
+  too where its texels pass a pixel (below). Cost up close: up to four
+  more reads a skin pixel (three copies and the mean), and the smooth
+  reads; none farther off. Copies stop where the map's texels over the
+  uvs times the copy's scale pass 2^21, past which a float uv no longer
+  steps them (a high tiling on a big map gets fewer). Streaming a sharper
+  level in changes the texels a pixel at once, so a copy's fade can step
+  in one frame up close (not a flicker: once).
 - `bent_normal` reads a skin material's own normal map through a cubic
   B-spline (`sample_smooth`, four bilinear reads of its largest level)
   where its texels are wider than a pixel (fully from two pixels a texel),

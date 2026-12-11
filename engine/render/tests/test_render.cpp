@@ -6086,13 +6086,21 @@ GIANT_TEST("render: d3d12 materials sample colour, normal and occlusion textures
         checker.insert(checker.end(), block.begin(), block.end());
     }
     const TextureId pores_checker = renderer->add_texture(checker_desc, checker);
-    GIANT_CHECK(pores_checker != k_no_texture);
+    // An even tilt toward +u at every level (its mean the same): no copy adds anything.
+    std::vector<u8> even;
+    for (u32 b = 0; b < 21; ++b) {
+        const auto block = bc5(217, 128);
+        even.insert(even.end(), block.begin(), block.end());
+    }
+    const TextureId pores_even = renderer->add_texture(checker_desc, even);
+    GIANT_CHECK(pores_checker != k_no_texture && pores_even != k_no_texture);
     looks[0].detail_tiling = 1.0f;
     const auto spread = [&](TextureId map, float strength) {
         looks[0].detail_normal = map;
         looks[0].detail_strength = strength;
         const auto image = draw(skin, 2.0, sun_right, 3.0f, 0.02f);
-        // A window in the middle of one square: 0.25 m right of and up from the centre.
+        // A window in the middle of one square: 0.25 m right of and up from the centre (a
+        // square tilted away from the sun: lit edge-on, where a change of slope shows most).
         const u32 off = static_cast<u32>(std::lround(0.25 * pixels_per_metre));
         int lo = 255, hi = 0;
         for (u32 y = k_h / 2 - off - 3; y <= k_h / 2 - off + 3; ++y) {
@@ -6104,7 +6112,7 @@ GIANT_TEST("render: d3d12 materials sample colour, normal and occlusion textures
         return hi - lo;
     };
     const int checker_spread = spread(pores_checker, 1.0f);
-    const int even_spread = spread(pores, 1.0f);
+    const int even_spread = spread(pores_even, 1.0f);
     const int none_spread = spread(pores_checker, 0.0f);
     std::printf("    skin detail up close: checker spread %d, even %d, no strength %d\n", checker_spread, even_spread,
                 none_spread);
@@ -6113,6 +6121,17 @@ GIANT_TEST("render: d3d12 materials sample colour, normal and occlusion textures
     looks[0].detail_strength = 1.0f;
     looks[0].detail_tiling = 4.0f;
     looks[0].detail_normal = k_no_texture;
+    // Skin's own normal map, its texels far wider than a pixel here, is read smoothly
+    // (a cubic B-spline over its texels) and still bends it as a normal map does.
+    Material skin_bent = skin;
+    skin_bent.normal_texture = toward;
+    const int skin_bent_lum = centre(skin_bent, sun_right, 3.0f, 0.02f);
+    skin_bent.normal_texture = away;
+    const int skin_turned_lum = centre(skin_bent, sun_right, 3.0f, 0.02f);
+    std::printf("    skin's own normal map up close: toward %d, away %d (flat %d)\n", skin_bent_lum, skin_turned_lum,
+                skin_flat);
+    GIANT_CHECK(skin_bent_lum * 100 > skin_flat * 105);
+    GIANT_CHECK(skin_turned_lum * 2 < skin_flat);
 
     // A face's expression wrinkles: a set's normal map bends the skin by the set's weight in
     // the grid over the uvs (none at 0, half way at 128), and its colour map shows where the
