@@ -85,6 +85,9 @@ class GameUi;
 class GameMenus;
 class AudioState;
 class GameSaves;
+class WaterWake;
+class LakesFilling;
+class RiverBelow;
 class HitTargets;
 class WorldStreaming;
 
@@ -353,6 +356,11 @@ struct EditorState {
     // Game saves beside the open world (save_game, load_game); set by main
     // (and tests). Null: no game saves.
     GameSaves* saves = nullptr;
+    // The water that moves where the ground is struck, and the lakes it left still rising
+    // (get_physics's `moving_water`); set by main. Null: none.
+    const WaterWake* water_wake = nullptr;
+    const LakesFilling* lakes_filling = nullptr;
+    const RiverBelow* river_below = nullptr;
     // The game's own UI over the scene (get_game_ui, show_toast); set by main.
     // Null: none.
     GameUi* game_ui = nullptr;
@@ -454,6 +462,9 @@ void register_route_commands(ai::CommandRegistry& registry, EditorState& state);
 void register_effects_commands(ai::CommandRegistry& registry, EditorState& state);
 // The physics commands (physics_commands.cpp).
 void register_physics_commands(ai::CommandRegistry& registry, EditorState& state);
+// get_physics's `moving_water`: the water that moves where the ground was struck by water
+// (EditorState::water_wake), the lakes it left rising and the river run dry below it; null with none.
+ai::Json moving_water_json(const EditorState& state);
 // The animation commands (animation_commands.cpp).
 void register_animation_commands(ai::CommandRegistry& registry, EditorState& state);
 // The cloth commands (cloth_commands.cpp).

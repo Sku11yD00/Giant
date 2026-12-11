@@ -7,10 +7,13 @@
 #include "game_saves.h"
 #include "physics_state.h"
 #include "hit_targets.h"
+#include "lakes_filling.h"
 #include "mesh_library.h"
 #include "people_senses.h"
 #include "play_state.h"
+#include "river_below.h"
 #include "walker_state.h"
+#include "water_wake.h"
 #include "world_streaming.h"
 
 #include "giant/core/assert.h"
@@ -138,6 +141,7 @@ Json physics_json(const EditorState& state) {
             {"kept", kept_json(state.scene, s, f)},
             {"dust", {{"puffs", d.puffs}, {"emitted", d.emitted}, {"merged", d.merged}, {"dropped", d.dropped},
                       {"events_dropped", d.events_dropped}}},
+            {"moving_water", moving_water_json(state)},
             {"wet", wet_json(p)}};
 }
 
@@ -279,6 +283,33 @@ CommandResult no_play() { return CommandResult::failure("play is not available")
 CommandResult not_playing() { return CommandResult::failure("not playing (play on first)"); }
 
 } // namespace
+
+Json moving_water_json(const EditorState& state) {
+    if (state.water_wake == nullptr) return nullptr;
+    const WaterWake& w = *state.water_wake;
+    const WaterWake::Outflow* out = w.outflow();
+    Json river = nullptr; // the river run dry below a hole (RiverBelow), while it is
+    if (state.river_below != nullptr && state.river_below->running()) {
+        river = {{"name", state.river_below->river()},
+                 {"flow_below", state.river_below->flow_below()},
+                 {"flow_at_end", state.river_below->flow_at_end()}};
+    }
+    return {{"awake", w.awake()},
+            {"wakes", w.wakes()},
+            {"still_seconds", w.awake() ? w.still_for() : 0.0},
+            {"mud", w.awake() ? w.mud() : 0.0f},
+            {"running", out != nullptr ? Json(out->running) : Json(nullptr)},
+            {"river_below", std::move(river)},
+            {"slumped", w.slumped()},
+            {"slumps", w.slumps()},
+            {"carved", w.carved()},
+            {"carves", w.carves()},
+            {"lakes_left", w.left()},
+            {"dents_outside", w.dents_outside()},
+            {"filling", state.lakes_filling != nullptr ? state.lakes_filling->filling() : usize{0}},
+            {"raises", state.lakes_filling != nullptr ? state.lakes_filling->writes() : u64{0}}};
+}
+
 
 void register_physics_commands(ai::CommandRegistry& registry, EditorState& state) {
     add(registry,

@@ -3,6 +3,8 @@
 // its inflow on the hydro clock to where its hollow spills; the scene's
 // lake is one of those left throughout (out of saves, gone on stopping).
 #include "../src/lakes_filling.h"
+#include "../src/editor_commands.h"
+#include "../src/river_below.h"
 #include "water_surface.h"
 
 #include "giant/world/terrain_brush.h"
@@ -401,4 +403,36 @@ GIANT_TEST("lakes filling: raising a wide lake on the widest window takes a few 
                 static_cast<unsigned long long>(writes), worst);
     GIANT_CHECK(writes > 10);
     GIANT_CHECK(worst < 1000.0); // (5 ms in a debug build with sanitizers; a loaded runner is far slower)
+}
+
+GIANT_TEST("lakes filling: get_physics's moving_water tells of the window awake, then of the lake it left rising") {
+    // Awake: a crater struck by the lake.
+    world::Scene scene = lake_scene();
+    PhysicsState physics;
+    physics.set_simulating(true);
+    WaterWake wake;
+    LakesFilling filling;
+    RiverBelow below;
+    EditorState state;
+    state.water_wake = &wake;
+    state.lakes_filling = &filling;
+    state.river_below = &below;
+    std::vector<PhysicsState::DentMark> dents{press(scene, 136.0, 128.0, 8.0, 3.0f)};
+    wake.update(scene, dents, {}, 0.1, true);
+    ai::Json told = moving_water_json(state);
+    GIANT_CHECK(told["awake"] == true && told["wakes"] == 1 && told["lakes_left"] == 0 && told["filling"] == 0);
+    GIANT_CHECK(told["still_seconds"] == 0.0 && told["mud"].get<float>() > 0.0f); // (a dent struck in it stirs mud)
+    GIANT_CHECK(told["running"].is_null() && told["river_below"].is_null()); // (woken by a lake: no river leaves it)
+    // Asleep, a lake left rising.
+    Stage st(0.002);
+    state.water_wake = &st.wake;
+    state.lakes_filling = &st.filling;
+    told = moving_water_json(state);
+    GIANT_CHECK(told["awake"] == false && told["wakes"] == 1 && told["lakes_left"] == 1 && told["filling"] == 1);
+    GIANT_CHECK(told["still_seconds"] == 0.0 && told["mud"] == 0.0 && told["raises"] == 0);
+    st.run(30.0);
+    GIANT_CHECK(moving_water_json(state)["raises"].get<u64>() >= 1);
+    // None to tell of.
+    state.water_wake = nullptr;
+    GIANT_CHECK(moving_water_json(state).is_null());
 }
