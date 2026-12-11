@@ -454,6 +454,7 @@ struct StormCloud {
     float anvil = 9000.0f;
     float strength = 1.0f; // 0 to 1: how dense, how hard it rains
     float flash = 0.0f;
+    Vec3 flash_at{}; // metres from center (x, height above y = 0, z): where the lightning is
 };
 inline constexpr u32 k_max_storms = 12;
 

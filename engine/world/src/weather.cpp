@@ -374,7 +374,15 @@ std::size_t storm_cells(const Weather& w, double x, double z, const DVec3& cloud
                 if (static_cast<double>(h >> 11) / 9007199254740992.0 >= rate * k_strike_slot) continue;
                 const double begun = (static_cast<double>(s) + 0.6 * static_cast<double>((h >> 40) & 1023u) / 1023.0) *
                                      k_strike_slot;
-                c.flash = std::max(c.flash, strike(seconds - begun, h));
+                const float lit = strike(seconds - begun, h);
+                if (lit > c.flash) {
+                    // Each strike somewhere of its own in the core's lower two thirds.
+                    c.flash = lit;
+                    const float angle = static_cast<float>((h >> 20) & 1023u) / 1023.0f * 6.2831853f;
+                    const float away = c.radius * 0.6f * static_cast<float>((h >> 30) & 1023u) / 1023.0f;
+                    const float up = 0.15f + 0.55f * static_cast<float>((h >> 50) & 1023u) / 1023.0f;
+                    c.flash_at = {std::cos(angle) * away, c.base + (c.top - c.base) * up, std::sin(angle) * away};
+                }
             }
             // Keep the nearest (a full list drops its farthest).
             Found f{d2, c};

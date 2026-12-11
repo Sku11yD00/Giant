@@ -159,6 +159,7 @@ void weather_storms(render::Sky& sky, const std::optional<world::Weather>& weath
         o.anvil = c.anvil;
         o.strength = c.strength;
         o.flash = c.flash;
+        o.flash_at = c.flash_at;
     }
     sky.storm_count = static_cast<u32>(n);
 }

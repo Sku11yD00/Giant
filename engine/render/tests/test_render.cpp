@@ -8184,6 +8184,7 @@ GIANT_TEST("render: d3d12 a thunderstorm far off stands grey against a clear sky
     storm.flash = 0.0f;
     const std::vector<u8> dark = draw();
     storm.flash = 1.0f;
+    storm.flash_at = {0.0f, 6000.0f, 3000.0f}; // a third up, on the side toward the camera
     const std::vector<u8> lit = draw();
     if (dark.size() == usize{k_w} * k_h * 4 && lit.size() == dark.size()) {
         const u32 mx = k_w / 2, my = k_h / 2;

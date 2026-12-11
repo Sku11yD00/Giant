@@ -95,6 +95,7 @@ struct StormCell {
     float anvil = 9000.0f;  // metres: the anvil's reach from the middle
     float strength = 1.0f;  // 0 to 1 over its life: how dense it is, how hard it rains and flashes
     float flash = 0.0f;     // 0 to 1: lightning in it at this moment
+    Vec3 flash_at{};        // metres from its foot's middle: where that strike is (x, height above 0, z)
 };
 inline constexpr double k_storm_square = 24000.0; // metres
 inline constexpr double k_storm_reach = 120000.0; // metres: none farther than this is listed

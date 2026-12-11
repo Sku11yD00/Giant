@@ -1823,9 +1823,12 @@ cut into tiles, one per world cell, kept in `Scene::terrain`:
   of its height (rising outwards) carried downwind; its density rising with its strength;
   lit by the sun through it (the optical depth out through its side or
   top, worked out, not read) and by the sky (darker low down), and by the
-  lightning from inside (a third up the core); a grey rain shaft under its
-  base. Clouds and the land past the ground take night vision too
-  (SkyParams::night). The layer's march notes its light where the ray first nears a
+  lightning from inside (each strike at a hashed spot in the core's lower
+  two thirds, its glow dimming through the cloud round it); a grey rain shaft under its
+  base. A storm's cloud takes out 0.012 a metre (the layer's 0.05): its
+  sunlit skin is deeper than a short step, so far towers are not speckled.
+  Clouds (with the air's tint over them) and the land past the ground take
+  night vision too (SkyParams::night). The layer's march notes its light where the ray first nears a
   storm's core: the layer's clouds before that are laid in front of the
   storms, the rest behind them.
   No fade with distance (the air in front does that). Not yet: the

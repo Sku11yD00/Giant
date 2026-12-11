@@ -7225,6 +7225,9 @@ bool Renderer::draw_sky(rhi::CommandList& cmd, const FrameData& data, const Fram
         g.anvil = std::clamp(finite(c.anvil, g.radius), g.radius, 100000.0f);
         g.strength = std::clamp(finite(c.strength, 1.0f), 0.0f, 1.0f);
         g.flash = std::clamp(finite(c.flash, 0.0f), 0.0f, 1.0f);
+        g.flash_at[0] = std::clamp(finite(c.flash_at.x, 0.0f), -g.anvil, g.anvil);
+        g.flash_at[1] = std::clamp(finite(c.flash_at.y, g.base), 0.0f, g.top);
+        g.flash_at[2] = std::clamp(finite(c.flash_at.z, 0.0f), -g.anvil, g.anvil);
     }
     // (Night vision for the sky's own: the clouds' light and the land past the scene's ground.)
     p.night = night_vision_amount(settings, light);

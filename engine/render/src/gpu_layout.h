@@ -696,8 +696,10 @@ struct GpuStormCell {
     float anvil;
     float strength;
     float flash;
+    float flash_at[3]; // from the foot's middle: x, height above 0, z
+    float pad;
 };
-static_assert(sizeof(GpuStormCell) == 32);
+static_assert(sizeof(GpuStormCell) == 48);
 
 struct SkyParams {
     float sun_direction[3];

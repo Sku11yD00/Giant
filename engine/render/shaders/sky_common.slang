@@ -47,7 +47,7 @@ static const float k_no_cloud_km = 60000.0;
 // Thunderstorms (gpu: renderer.h k_max_storms, gpu_layout.h GpuStormCell):
 // at most this many, their cells this many bytes after the SkyParams.
 static const uint k_max_storms = 12u;
-static const uint k_storms_at = 400u;
+static const uint k_storms_at = 400u; // (each 48 bytes)
 // The physical sky's tables (sizes the CPU makes them): light scattered
 // many times by height and the sun's height; the air over the view
 // (k_aerial_size froxels across, up and deep, the slices side by side).
@@ -414,9 +414,13 @@ float3 sky_radiance(Sky s, float3 dir, float alt, bool multi, bool sky_table) {
                              (sky_table ? sky_light_of(s) : s.sky_light);
         const float3 albedo = lerp(s.ground_albedo, float3(0.8, 0.8, 0.8), saturate(s.snow_cover));
         // (Seen by night as the scene's ground is: a cool grey.)
-        land = exp(-view_depth) * night_seen_by(s.night, albedo * falls);
+        land = exp(-view_depth) * albedo * falls;
     }
     float3 air = sum * s.sun_top;
+    if (ground.x > 0.0) {
+        // (The land and the air over it seen by night as the scene's ground is: a cool grey.)
+        return night_seen_by(s.night, air + land);
+    }
     if (ground.x <= 0.0) {
         // The night's sky glows with the light it is said to give (the flat sky_light the ambient
         // table holds at night, from the stars and the moon), so the land, lit by that, stands
