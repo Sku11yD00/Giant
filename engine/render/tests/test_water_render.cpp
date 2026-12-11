@@ -895,12 +895,23 @@ GIANT_TEST("water render: d3d12 surf runs in and breaks where the bed shelves, n
     frame.wind.velocity = {10.0f, 0.0f, 0.0f};
     instances[0].rotation = Quat{};
     const auto level = draw();
+    // Running water over the shelving bed (a river's, a metre a second: under what foams of
+    // itself): no surf runs in to its banks, at the start of a wave's run as between two.
+    instances[0].rotation = quat_from_axis_angle({0.0f, 0.0f, 1.0f}, 0.05f);
+    for (WaterVertex& w : v) w.flow_z = 1.0f;
+    frame.water_vertices = v;
+    const auto running_breaking = draw();
+    frame.water_seconds = 15.0;
+    const auto running_between = draw();
     const usize surf = brighter(breaking, between);
     const usize calm = brighter(breaking, lapping);
     const usize pool = brighter(level, between);
-    std::printf("    surf: breaking brighter than between waves at %zu pixels, than a calm's at %zu; over a level bed %zu\n",
-                surf, calm, pool);
+    const usize running = brighter(running_breaking, running_between);
+    std::printf("    surf: breaking brighter than between waves at %zu pixels, than a calm's at %zu; over a level bed %zu; "
+                "on running water %zu\n",
+                surf, calm, pool, running);
     GIANT_CHECK(surf > 400 && calm > 400 && pool < 16);
+    GIANT_CHECK(running * 4 < surf);
     GIANT_CHECK(!device->device_lost() && device->validation_errors() == 0);
     device->destroy(target);
 }
