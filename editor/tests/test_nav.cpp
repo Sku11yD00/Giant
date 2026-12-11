@@ -9,6 +9,7 @@
 #include "giant/world/scene.h"
 
 #include <cmath>
+#include <cstdio>
 #include <chrono>
 #include <thread>
 
@@ -197,4 +198,61 @@ GIANT_TEST("editor nav: a search found over a tile not yet rebuilt is searched a
     f.state.scene = other;
     f.nav.follow(f.state.scene, f.state.scene.take_changes());
     GIANT_CHECK(f.nav.map().size() == 0);
+}
+
+GIANT_TEST("editor nav: a lake left on the ground is deep water once its tile is built again, and walked round; a lake "
+           "rising a little builds nothing, a step of its level does; its shore changed and drained, followed") {
+    Fixture f;
+    world::Scene& scene = f.state.scene;
+    scene.terrain.set_samples(8);
+    for (int x = 0; x < 3; ++x) scene.terrain.set({x, 0}, world::Terrain::Heights(64, 2.0f));
+    f.settle(4); // (the scene followed first: a new scene's tiles go)
+    GIANT_CHECK(f.nav.tile_now(scene, {1, 0}) != nullptr && f.nav.tile_now(scene, {0, 0}) != nullptr);
+    f.settle();
+    GIANT_CHECK(f.nav.map().at(100.0, 20.0).walkable);
+    // A lake 1.25 m deep over cell 1 (as play leaves one in a crater: the scene's water, not tracked).
+    world::Water lake;
+    lake.name = "crater lake";
+    lake.kind = world::WaterKind::lake;
+    lake.level = 3.25f;
+    lake.outline = {{90.0, 10.0}, {110.0, 10.0}, {110.0, 30.0}, {90.0, 30.0}};
+    const u64 before = f.nav.tiles_built();
+    scene.water.push_back(lake);
+    f.settle();
+    std::printf("    a lake over one cell: %llu tiles built again\n", static_cast<unsigned long long>(f.nav.tiles_built() - before));
+    GIANT_CHECK(f.nav.tiles_built() == before + 1); // its cell's alone, once
+    GIANT_CHECK(f.nav.map().at(100.0, 20.0).deep && !f.nav.map().at(80.0, 20.0).deep && f.nav.map().at(80.0, 20.0).walkable && f.nav.map().at(20.0, 20.0).walkable);
+    ai::CommandResult r = f.run("find_path", {{"from", {80.0, 2.0, 20.0}}, {"to", {120.0, 2.0, 20.0}}});
+    GIANT_CHECK(r.ok && r.value["state"] == "found" && r.value["path"].size() >= 3);
+    GIANT_CHECK(!crosses(r.value["path"], 100.0, 20.0, 10.0, 10.0, 0.0));
+    // Rising a few millimetres a write (as a lake filling does): nothing built; past a step of its level: once.
+    const u64 risen = f.nav.tiles_built();
+    for (int k = 0; k < 20; ++k) {
+        scene.water[0].level += 0.002f;
+        f.settle(8);
+    }
+    GIANT_CHECK(f.nav.tiles_built() == risen);
+    scene.water[0].level += 0.25f;
+    f.settle();
+    std::printf("    a step of its level: %llu\n", static_cast<unsigned long long>(f.nav.tiles_built() - risen));
+    GIANT_CHECK(f.nav.tiles_built() == risen + 1);
+    // Down to wading depth, then gone: walked through again.
+    scene.water[0].level = 2.5f;
+    f.settle();
+    GIANT_CHECK(f.nav.map().at(100.0, 20.0).walkable && !f.nav.map().at(100.0, 20.0).deep);
+    scene.water[0].level = 3.25f;
+    f.settle();
+    GIANT_CHECK(f.nav.map().at(100.0, 20.0).deep);
+    // Its shore pulled in inside the same box: the tile follows.
+    scene.water[0].outline = {{90.0, 10.0}, {110.0, 10.0}, {110.0, 30.0}, {104.0, 30.0}, {104.0, 14.0}, {90.0, 14.0}};
+    f.settle();
+    GIANT_CHECK(!f.nav.map().at(100.0, 20.0).deep && f.nav.map().at(107.0, 20.0).deep);
+    // To a place in it: reached (get_nav says it is swum).
+    r = f.run("find_path", {{"from", {80.0, 2.0, 20.0}}, {"to", {107.0, 2.0, 20.0}}});
+    GIANT_CHECK(r.ok && r.value["state"] == "found");
+    r = f.run("get_nav", {{"point", {107.0, 2.0, 20.0}}});
+    GIANT_CHECK(r.ok && r.value["point"]["deep"] == true && r.value["point"]["walkable"] == true);
+    scene.water.clear();
+    f.settle();
+    GIANT_CHECK(f.nav.map().at(107.0, 20.0).walkable && !f.nav.map().at(107.0, 20.0).deep);
 }

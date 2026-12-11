@@ -101,6 +101,7 @@ private:
         u64 scatter[9] = {}; // the scatter placements' serials around
         u64 entities = 0;    // the cell's entity stamp
         u64 large = 0;       // the large entities' stamp
+        u64 water = 0;       // the waters' reaching the cell (m_waters: their stamps summed)
         bool operator==(const Inputs&) const = default;
     };
     struct Building {
@@ -119,6 +120,7 @@ private:
     struct Job {
         world::Terrain terrain;
         std::vector<nav::Obstacle> obstacles;
+        std::vector<world::Water> waters; // those reaching the cell
     };
     Job job_of(const world::Scene& scene, world::CellCoord cell) const;
     void start(const world::Scene& scene, world::CellCoord cell);
@@ -144,6 +146,21 @@ private:
     u64 m_next_stamp = 1;
     u64 m_meshes_version = 0;
     std::vector<world::Kit> m_kits; // as last followed (the scene does not track them)
+    // The scene's water as last looked at (not tracked: compared each update), and each
+    // body's ground and stamp: its kind, whether it shows, its level in steps of
+    // k_water_step, its ground to the metre and its shore to 2 m, so a lake rising a few
+    // millimetres at a time (LakesFilling) builds the tiles under it again as its level or
+    // shore passes a step, not each write.
+    struct WaterBox {
+        double min_x = 0.0, min_z = 0.0, max_x = 0.0, max_z = 0.0;
+        bool everywhere = false; // a sea
+        u64 stamp = 0;
+    };
+    std::vector<world::Water> m_water;
+    std::vector<WaterBox> m_waters; // as m_water, one each
+    static constexpr float k_water_step = 0.2f;
+    void follow_water(const world::Scene& scene);
+    bool reaches(const WaterBox& box, world::CellCoord cell) const;
     std::unordered_map<world::CellCoord, Inputs, world::CellCoordHash> m_inputs; // each built tile's
     std::unordered_map<world::CellCoord, u64, world::CellCoordHash> m_used;      // frame last used
     std::vector<Building> m_building;

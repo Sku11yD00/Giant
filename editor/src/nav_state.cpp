@@ -1,5 +1,7 @@
 #include "nav_state.h"
 
+#include "giant/world/water.h"
+
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -271,7 +273,58 @@ NavState::Inputs NavState::inputs_of(const world::Scene& scene, world::CellCoord
     const auto it = m_stamp.find(cell);
     in.entities = it != m_stamp.end() ? it->second : 0;
     in.large = m_large_stamp;
+    for (const WaterBox& box : m_waters) {
+        if (reaches(box, cell)) in.water += box.stamp;
+    }
     return in;
+}
+
+bool NavState::reaches(const WaterBox& box, world::CellCoord cell) const {
+    if (box.everywhere) return true;
+    const double x0 = cell.x * world::k_cell_size, z0 = cell.z * world::k_cell_size;
+    return box.max_x >= x0 && box.min_x <= x0 + world::k_cell_size && box.max_z >= z0 && box.min_z <= z0 + world::k_cell_size;
+}
+
+void NavState::follow_water(const world::Scene& scene) {
+    if (scene.water == m_water) return;
+    m_water = scene.water;
+    m_waters.clear();
+    m_waters.reserve(m_water.size());
+    const auto mix = [](u64 h, u64 v) {
+        h ^= v + 0x9e3779b97f4a7c15ull + (h << 6) + (h >> 2);
+        return h;
+    };
+    for (const world::Water& w : m_water) {
+        WaterBox box;
+        const bool bounded = world::water_bounds(w, box.min_x, box.min_z, box.max_x, box.max_z);
+        box.everywhere = !bounded && w.kind == world::WaterKind::sea;
+        if (!bounded && !box.everywhere) { // (no shore, no path: nowhere)
+            box.min_x = box.min_z = std::numeric_limits<double>::infinity();
+            box.max_x = box.max_z = -std::numeric_limits<double>::infinity();
+        }
+        u64 h = mix(static_cast<u64>(w.kind) + 1, w.visible ? 1 : 0);
+        h = mix(h, std::hash<std::string>{}(w.name));
+        const auto step = [](double v, double by) {
+            return static_cast<u64>(static_cast<i64>(std::floor(std::clamp(v, -1e12, 1e12) / by)));
+        };
+        h = mix(h, std::isfinite(w.level) ? step(w.level, k_water_step) : 0);
+        if (!box.everywhere) {
+            for (const double v : {box.min_x, box.min_z, box.max_x, box.max_z}) h = mix(h, std::isfinite(v) ? step(v, 1.0) : 0);
+        }
+        // Its shore to 2 m (a bay dragged in inside the same box; a rising lake's shore creeps
+        // out by less most writes), and a river's path as it is (its author's: seldom changed).
+        for (const world::WaterPoint& p : w.outline) {
+            h = mix(h, std::isfinite(p.x) ? step(p.x, 2.0) : 0);
+            h = mix(h, std::isfinite(p.z) ? step(p.z, 2.0) : 0);
+        }
+        for (const world::RiverPoint& p : w.path) {
+            for (const double v : {p.x, p.z, static_cast<double>(p.width), static_cast<double>(p.level)}) {
+                h = mix(h, std::isfinite(v) ? std::hash<double>{}(v) : 0);
+            }
+        }
+        box.stamp = h | 1u; // (never nothing)
+        m_waters.push_back(box);
+    }
 }
 
 NavState::Job NavState::job_of(const world::Scene& scene, world::CellCoord cell) const {
@@ -291,6 +344,9 @@ NavState::Job NavState::job_of(const world::Scene& scene, world::CellCoord cell)
         for (const world::EntityId id : it->second) add(id);
     }
     for (const world::EntityId id : m_large) add(id);
+    for (usize i = 0; i < m_waters.size() && i < m_water.size(); ++i) {
+        if (m_water[i].visible && reaches(m_waters[i], cell)) job.waters.push_back(m_water[i]);
+    }
     // The scatter trees' trunks around (one reaches over a cell's edge).
     if (m_scatter != nullptr) {
         for (i64 dz = -k_ring; dz <= k_ring; ++dz) {
@@ -326,7 +382,7 @@ void NavState::start(const world::Scene& scene, world::CellCoord cell) {
     b.result = std::make_shared<nav::NavTile>();
     auto job = std::make_shared<Job>(job_of(scene, cell));
     m_jobs.submit(*b.done, [cell, job, out = b.result, settings = settings()] {
-        *out = nav::build_tile(cell, job->terrain, job->obstacles, settings);
+        *out = nav::build_tile(cell, job->terrain, job->obstacles, settings, job->waters);
     });
 }
 
@@ -384,6 +440,7 @@ void NavState::refollow(const world::Scene& scene, usize count) {
 
 void NavState::update(const world::Scene& scene) {
     ++m_frame;
+    follow_water(scene);
     refollow(scene, refollows_per_frame);
     // Tiles finished: kept (a tile whose inputs changed meanwhile is kept
     // for now and built again).
@@ -399,6 +456,9 @@ void NavState::update(const world::Scene& scene) {
         if (stale_now) m_dirty.insert({c.x, c.z});
         m_building.erase(m_building.begin() + static_cast<std::ptrdiff_t>(k));
     }
+    const auto building = [&](world::CellCoord c) {
+        return std::any_of(m_building.begin(), m_building.end(), [&](const Building& b) { return b.cell == c; });
+    };
     // A few built tiles checked against their inputs.
     if (m_check_next >= m_check.size()) {
         m_check.clear();
@@ -408,12 +468,11 @@ void NavState::update(const world::Scene& scene) {
     for (u32 n = 0; n < checks_per_frame && m_check_next < m_check.size(); ++n) {
         const world::CellCoord c = m_check[m_check_next++];
         const auto it = m_inputs.find(c);
-        if (it != m_inputs.end() && !(inputs_of(scene, c) == it->second)) m_dirty.insert({c.x, c.z});
+        // (Not one being built: it is checked against what it was built from when it is done,
+        // and was built twice for every change else.)
+        if (it != m_inputs.end() && !building(c) && !(inputs_of(scene, c) == it->second)) m_dirty.insert({c.x, c.z});
     }
     // Tiles started: those searches wait for first, then stale ones.
-    const auto building = [&](world::CellCoord c) {
-        return std::any_of(m_building.begin(), m_building.end(), [&](const Building& b) { return b.cell == c; });
-    };
     while (m_building.size() < tiles_in_flight && !m_wanted.empty()) {
         const world::CellCoord c = m_wanted.front();
         m_wanted.pop_front();
@@ -520,6 +579,7 @@ bool NavState::settled(SearchId id) const {
 void NavState::cancel(SearchId id) { m_searches.erase(id); }
 
 const nav::NavTile* NavState::tile_now(const world::Scene& scene, world::CellCoord cell) {
+    follow_water(scene);
     refollow(scene, m_refollow.size());
     m_used[cell] = m_frame;
     const nav::NavTile* have = m_map.find(cell);
@@ -527,13 +587,14 @@ const nav::NavTile* NavState::tile_now(const world::Scene& scene, world::CellCoo
     const Inputs now = inputs_of(scene, cell);
     if (have != nullptr && in != m_inputs.end() && in->second == now) return have;
     const Job job = job_of(scene, cell);
-    keep(nav::build_tile(cell, job.terrain, job.obstacles, settings()), now);
+    keep(nav::build_tile(cell, job.terrain, job.obstacles, settings(), job.waters), now);
     m_dirty.erase({cell.x, cell.z});
     return m_map.find(cell);
 }
 
 std::unique_ptr<nav::PathSearch> NavState::find_path_now(const world::Scene& scene, const DVec3& from, const DVec3& to,
                                                          u32 max_tiles_now, u32* built, bool* stale) {
+    follow_water(scene);
     refollow(scene, m_refollow.size()); // a kit or mesh changed just now: its users as they are (a command)
     u32 made = 0;
     bool stale_left = false;

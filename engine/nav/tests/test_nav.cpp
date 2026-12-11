@@ -5,6 +5,7 @@
 
 #include "giant_test.h"
 
+#include <algorithm>
 #include <cmath>
 #include <functional>
 #include <string>
@@ -308,4 +309,109 @@ GIANT_TEST("nav: a search spent on max_nodes fails as too far, though one call's
     GIANT_CHECK(s.advance(5000) == SearchState::searching); // the snaps took some of it
     while (s.state() == SearchState::searching) s.advance(5000);
     GIANT_CHECK(s.state() == SearchState::failed && std::string(s.reason()).find("too far") != std::string::npos);
+}
+
+GIANT_TEST("nav: water too deep to wade is swum at a cost: a path goes round a pond, reaches an end in it, and "
+           "crosses a river; shallows are waded") {
+    // A bowl 2 m deep and 12 m across its half width at (32, 32) in flat ground at 10 m, a pond in it to 9.6 m:
+    // 1.2 m deep or more (too deep to wade) within about 3.5 m of the middle.
+    const auto bowl = [](double x, double z) {
+        const double r = std::hypot(x - 32.0, z - 32.0);
+        return r < 12.0 ? static_cast<float>(10.0 - (1.0 + std::cos(3.14159265358979 * r / 12.0))) : 10.0f;
+    };
+    const world::Terrain t = ground(0, 0, 0, 0, bowl);
+    world::Water pond;
+    pond.name = "pond";
+    pond.kind = world::WaterKind::lake;
+    pond.level = 9.6f;
+    pond.outline = {{16.0, 16.0}, {48.0, 16.0}, {48.0, 48.0}, {16.0, 48.0}};
+    const std::vector<world::Water> waters{pond};
+    NavMap dry, wet;
+    dry.set_tile(build_tile({0, 0}, t, {}, dry.settings()));
+    wet.set_tile(build_tile({0, 0}, t, {}, wet.settings(), waters));
+    GIANT_CHECK(dry.at(32.0, 32.0).walkable && !dry.at(32.0, 32.0).deep && std::fabs(dry.at(32.2, 32.2).height - 8.0f) < 0.05f);
+    // Deep: swum, over the bed.
+    for (const auto& [x, z] : {std::pair{32.0, 32.0}, std::pair{34.5, 32.0}, std::pair{32.0, 29.5}}) {
+        GIANT_CHECK(wet.at(x, z).walkable && wet.at(x, z).deep && wet.at(x, z).height == dry.at(x, z).height);
+    }
+    // Waded where it is shallow, walked beside it, and where the ground stands over the level.
+    for (const auto& [x, z] : {std::pair{39.0, 32.0}, std::pair{32.0, 24.0}, std::pair{46.0, 46.0}, std::pair{5.0, 5.0}}) {
+        GIANT_CHECK(wet.at(x, z).walkable && !wet.at(x, z).deep);
+    }
+    GIANT_CHECK(wet.find({0, 0})->walkable_count == dry.find({0, 0})->walkable_count);
+    // Deeper wading allowed, or the pond hidden: no deep water.
+    NavSettings tall;
+    tall.wade_depth = 2.5f;
+    NavMap waded, unseen;
+    waded.set_tile(build_tile({0, 0}, t, {}, tall, waters));
+    std::vector<world::Water> hidden = waters;
+    hidden[0].visible = false;
+    unseen.set_tile(build_tile({0, 0}, t, {}, wet.settings(), hidden));
+    GIANT_CHECK(!waded.at(32.0, 32.0).deep && !unseen.at(32.0, 32.0).deep && unseen.at(32.0, 32.0).walkable);
+    const auto ring = [&](NavMap& map, const world::Terrain& terrain) { // (the ring: no ground)
+        for (int cz = -1; cz <= 1; ++cz) {
+            for (int cx = -1; cx <= 1; ++cx) {
+                if (cx != 0 || cz != 0) map.set_tile(build_tile({cx, cz}, terrain, {}, map.settings()));
+            }
+        }
+    };
+    ring(wet, t);
+    ring(dry, t);
+    // Across it: round the deep part, not through it; with no pond, straight.
+    PathSearch across(wet, {20.0, 10.0, 32.0}, {44.0, 10.0, 32.0});
+    GIANT_CHECK(run(across) == SearchState::found);
+    bool through = false;
+    for (usize k = 1; k < across.path().size(); ++k) {
+        for (int s = 0; s <= 100; ++s) {
+            const DVec3 p = across.path()[k - 1] + (across.path()[k] - across.path()[k - 1]) * (s / 100.0);
+            through = through || std::hypot(p.x - 32.0, p.z - 32.0) < 3.0;
+        }
+    }
+    GIANT_CHECK(across.path().size() >= 3 && !through);
+    PathSearch straight(dry, {20.0, 10.0, 32.0}, {44.0, 10.0, 32.0});
+    GIANT_CHECK(run(straight) == SearchState::found && straight.path().size() == 2);
+    // To its middle: reached, the last stretch swum (a corner where it takes to the water).
+    PathSearch in(wet, {20.0, 10.0, 32.0}, {32.0, 9.0, 32.0});
+    GIANT_CHECK(run(in) == SearchState::found && in.path().size() >= 3);
+    if (in.state() == SearchState::found) {
+        GIANT_CHECK(std::hypot(in.path().back().x - 32.0, in.path().back().z - 32.0) < 0.5 &&
+                    std::fabs(in.path().back().y - 8.0) < 0.05);
+    }
+    // And out of it from the middle.
+    PathSearch out(wet, {32.0, 9.0, 32.0}, {5.0, 10.0, 5.0});
+    GIANT_CHECK(run(out) == SearchState::found);
+    // A river 2 m deep right across the tile, its banks sloping: no way round, so it is swum, the
+    // banks under water no wall.
+    const auto valley = [](double x, double) { return static_cast<float>(10.0 - std::clamp((8.0 - std::fabs(x - 32.0)) * 0.5, 0.0, 2.0)); };
+    const world::Terrain v = ground(0, 0, 0, 0, valley);
+    world::Water river;
+    river.name = "river";
+    river.kind = world::WaterKind::river;
+    river.path = {{32.0, -40.0, 20.0f, 9.6f}, {32.0, 104.0, 20.0f, 9.6f}};
+    NavMap banks;
+    banks.set_tile(build_tile({0, 0}, v, {}, banks.settings(), std::vector<world::Water>{river}));
+    ring(banks, v);
+    GIANT_CHECK(banks.at(32.0, 20.0).deep && !banks.at(24.5, 20.0).deep && banks.at(10.0, 20.0).walkable);
+    // A pontoon floating on it (far over the bed) is in a swimmer's way; a rock on the bed
+    // far under one is not; a steep-sided hole in the bed is swum over (no slope, no step
+    // between deep samples).
+    const auto holed = [&](double x, double z) {
+        return std::fabs(x - 32.0) < 1.5 && std::fabs(z - 50.0) < 1.5 ? 2.0f : valley(x, z);
+    };
+    const world::Terrain vh = ground(0, 0, 0, 0, holed);
+    const std::vector<Obstacle> afloat{box(32.0, 9.7, 20.0, 2.0f, 0.3f, 2.0f), box(32.0, 8.2, 10.0, 1.0f, 0.2f, 1.0f)};
+    NavMap things;
+    things.set_tile(build_tile({0, 0}, vh, afloat, things.settings(), std::vector<world::Water>{river}));
+    GIANT_CHECK(!things.at(32.0, 20.0).walkable && things.at(32.0, 10.0).deep && things.at(32.0, 30.0).deep);
+    GIANT_CHECK(things.at(32.0, 50.0).deep && things.at(32.0, 50.0).height == 2.0f);
+    ring(things, vh);
+    PathSearch hole(things, {32.0, 9.0, 44.0}, {32.0, 9.0, 56.0});
+    GIANT_CHECK(run(hole) == SearchState::found && hole.path().size() == 2);
+    PathSearch over(banks, {10.0, 10.0, 32.0}, {54.0, 10.0, 32.0});
+    GIANT_CHECK(run(over) == SearchState::found);
+    if (over.state() == SearchState::found) {
+        double length = 0.0;
+        for (usize k = 1; k < over.path().size(); ++k) length += std::hypot(over.path()[k].x - over.path()[k - 1].x, over.path()[k].z - over.path()[k - 1].z);
+        GIANT_CHECK(length < 46.0);
+    }
 }
