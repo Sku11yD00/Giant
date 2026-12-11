@@ -5,6 +5,7 @@
 #include "../src/animation_state.h"
 #include "../src/clock_state.h"
 #include "../src/editor_commands.h"
+#include "../src/far_ground.h"
 #include "../src/game_saves.h"
 #include "../src/hand_state.h"
 #include "../src/ride_state.h"
@@ -1928,6 +1929,8 @@ GIANT_TEST("game saves: a lake play left in a crater is saved with it and left a
         state.physics = &physics;
         state.world = &streaming;
         state.saves = &saves;
+        FarGround far_ground(nullptr); // (the game's ground is the far ground's to show too: 7b)
+        state.far_ground = &far_ground;
         ai::CommandRegistry commands;
         register_scene_commands(commands, state);
         register_physics_commands(commands, state);
@@ -1973,6 +1976,7 @@ GIANT_TEST("game saves: a lake play left in a crater is saved with it and left a
         GIANT_CHECK(r.ok);
         for (int n = 0; n < 8; ++n) frame();
         GIANT_CHECK(physics.simulating() && physics.game_ground().tiles() == 1 && saves.water_waiting() == 0);
+        GIANT_CHECK(far_ground.game_cells() == 1);
         GIANT_CHECK(has_lake() && physics.water_left().size() == 1);
         if (has_lake()) {
             const world::Water& back = *std::ranges::find_if(scene.water, [](const world::Water& w) { return w.name == "crater lake"; });
@@ -1986,7 +1990,7 @@ GIANT_TEST("game saves: a lake play left in a crater is saved with it and left a
         // Closed: gone with the game's ground.
         GIANT_CHECK(run("close_game").ok);
         frame();
-        GIANT_CHECK(!has_lake() && saves.water_waiting() == 0);
+        GIANT_CHECK(!has_lake() && saves.water_waiting() == 0 && far_ground.game_cells() == 0);
         // Its tile not in the scene yet: the lake waits for its crater.
         GIANT_CHECK(run("simulate", {{"on", false}}).ok);
         frame();
@@ -1994,7 +1998,7 @@ GIANT_TEST("game saves: a lake play left in a crater is saved with it and left a
         r = run("load_game", {{"slot", "pond"}, {"wait", true}});
         GIANT_CHECK(r.ok);
         for (int n = 0; n < 4; ++n) frame();
-        GIANT_CHECK(saves.water_waiting() == 1 && !has_lake());
+        GIANT_CHECK(saves.water_waiting() == 1 && !has_lake() && far_ground.game_cells() == 1);
         scene.terrain.set({0, 0}, std::move(*gone));
         for (int n = 0; n < 4; ++n) frame();
         GIANT_CHECK(saves.water_waiting() == 0 && has_lake());

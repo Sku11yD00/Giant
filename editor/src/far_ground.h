@@ -20,6 +20,12 @@
 // A chunk is the world's files: edits show in the far ground once saved
 // (WorldStreaming keeps the full tiles of a level-1 chunk with unsaved
 // edits loaded, so near edits always draw in full).
+//
+// A game's ground (a loaded save's craters, piece 7b): the cells it has
+// other than the world's show so in the chunks too, at the chunks' own
+// sample points (set_game_ground), so a crater a giant left is seen from
+// afar before its tile streams in, and where its chunk draws its mesh. A
+// chunk shown changed keeps its heights as its file has them, to go back to.
 #pragma once
 
 #include "terrain_meshes.h"
@@ -104,6 +110,27 @@ public:
     // Blocks until reads in flight are done (before a save writes the files they read).
     void wait_reads();
 
+    // A game's ground over the world's: `cell` shows as `heights` (`samples` a side, the
+    // scene's terrain's; a multiple of the 4 chunk samples a cell side, else nothing) in
+    // the chunks from the next update, through reads and saves, until clear_game_ground.
+    void set_game_ground(world::CellCoord cell, const world::Terrain::Heights& heights, u32 samples);
+    void clear_game_ground();
+    usize game_cells() const { return m_game.size(); }
+    // Only the cells `keep` says stay the game's (one its tile's author changed since is the
+    // world's again: GameSaves, after a world save).
+    template <typename Keep>
+    void keep_game_ground(Keep&& keep) {
+        for (auto it = m_game.begin(); it != m_game.end();) {
+            if (keep(it->first)) {
+                ++it;
+                continue;
+            }
+            const world::CellCoord cell = it->first;
+            it = m_game.erase(it);
+            forget_game_cell(cell);
+        }
+    }
+
     FarGroundStats stats() const;
     // The level's chunks and meshes (1, 2).
     const world::Terrain& chunks(u32 level) const { return m_levels[level - 1].terrain; }
@@ -141,6 +168,21 @@ private:
     bool covered(world::CellCoord chunk, const TerrainMeshes& ground, const world::Terrain& terrain,
                  const WorldStreaming& streaming) const;
     void mark_tiles(world::CellCoord chunk, const TerrainMeshes& ground);
+    void show_game(u32 l, world::CellCoord chunk);
+    void forget_game_cell(world::CellCoord cell);
+
+    // A game's ground: each cell's level-1 samples (4 a side, row by row along +z); the
+    // chunks shown changed by it as their files have them; chunks to look at again.
+    std::unordered_map<world::CellCoord, std::array<float, 16>, world::CellCoordHash> m_game;
+    std::array<std::unordered_map<world::CellCoord, world::Terrain::Heights, world::CellCoordHash>, 2> m_file;
+    std::array<std::unordered_set<world::CellCoord, world::CellCoordHash>, 2> m_game_stale;
+    // How many of the game's cells each chunk holds (a chunk with none is not walked or copied),
+    // and updates since the last cell was given: chunks are shown changed once a load's cells
+    // have stopped coming (8 tiles a frame: a chunk of 64 would be meshed 8 times, and the
+    // far trees round it); a chunk read meanwhile shows as its file has it until then.
+    std::array<std::unordered_map<world::CellCoord, u32, world::CellCoordHash>, 2> m_game_chunks;
+    u32 m_game_quiet = k_game_quiet;
+    static constexpr u32 k_game_quiet = 4;
 
     std::array<Level, 2> m_levels;
     u64 m_session = 0;

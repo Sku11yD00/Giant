@@ -76,6 +76,8 @@ void FarGround::clear(const TerrainMeshes& ground) {
         level.wanted_stale = true;
         m_failed[l].clear();
         m_dirty[l].clear();
+        m_file[l].clear(); // (the game's ground stays its: shown again on what is read next)
+        m_game_stale[l].clear();
     }
     m_arrived.clear();
     m_open = false;
@@ -117,6 +119,8 @@ void FarGround::take_reads(const WorldStreaming& streaming) {
             if (streaming.far_chunks(r.level).contains(r.chunk)) {
                 level.terrain.set(r.chunk, std::move(*r.heights));
                 m_dirty[l].insert(r.chunk);
+                m_file[l].erase(r.chunk); // as its file has it: the game's ground over it again
+                if (!m_game.empty()) m_game_stale[l].insert(r.chunk);
                 ++added[l];
             }
         }
@@ -136,6 +140,7 @@ void FarGround::unload(const DVec3& camera, const WorldStreaming& streaming) {
         }
         for (const CellCoord chunk : far) {
             level.terrain.remove(chunk);
+            m_file[l].erase(chunk);
             m_dirty[l].insert(chunk); // past the radius: wanted again only once the camera moves
         }
     }
@@ -227,6 +232,105 @@ void FarGround::start_reads(const DVec3& camera, const WorldStreaming& streaming
 
 void FarGround::wait_reads() { m_jobs.wait(m_reads); }
 
+void FarGround::set_game_ground(CellCoord cell, const world::Terrain::Heights& heights, u32 samples) {
+    constexpr u32 per = world::k_far_samples / world::k_far_branch;
+    const u32 step = samples / per;
+    if (samples == 0 || step * per != samples || heights.size() != usize{samples} * samples) return;
+    std::array<float, 16> block{};
+    static_assert(per * per == 16);
+    for (u32 b = 0; b < per; ++b) {
+        for (u32 a = 0; a < per; ++a) block[b * per + a] = heights[usize{b * step} * samples + a * step];
+    }
+    const bool fresh = m_game.insert_or_assign(cell, block).second;
+    for (u32 l = 0; l < world::k_far_levels; ++l) {
+        const CellCoord chunk = world::far_chunk_of_cell(cell, l + 1);
+        if (fresh) ++m_game_chunks[l][chunk];
+        m_game_stale[l].insert(chunk);
+    }
+    m_game_quiet = 0;
+}
+
+void FarGround::forget_game_cell(CellCoord cell) {
+    for (u32 l = 0; l < world::k_far_levels; ++l) {
+        const CellCoord chunk = world::far_chunk_of_cell(cell, l + 1);
+        const auto count = m_game_chunks[l].find(chunk);
+        if (count != m_game_chunks[l].end() && --count->second == 0) m_game_chunks[l].erase(count);
+        m_game_stale[l].insert(chunk);
+    }
+}
+
+void FarGround::clear_game_ground() {
+    if (m_game.empty()) return;
+    m_game.clear();
+    for (u32 l = 0; l < world::k_far_levels; ++l) {
+        m_game_chunks[l].clear();
+        m_game_stale[l].clear();
+        for (const auto& [chunk, heights] : m_file[l]) m_game_stale[l].insert(chunk);
+    }
+}
+
+// The chunk as its file has it with the game's cells over it (level 1: a cell's 4 x 4
+// samples; level 2: the one sample in four cells that is a level-2 point, the others'
+// none), where the world has ground; as its file has it again when none of them is in it.
+void FarGround::show_game(u32 l, CellCoord chunk) {
+    Level& level = m_levels[l];
+    const world::Terrain::Heights* now = level.terrain.find(chunk);
+    const auto file = m_file[l].find(chunk);
+    if (now == nullptr) return; // (shown when it is read)
+    const bool holds = m_game_chunks[l].contains(chunk);
+    if (!holds && file == m_file[l].end()) return; // none of the game's in it, and as its file has it
+    constexpr u32 per = world::k_far_samples / world::k_far_branch;
+    world::Terrain::Heights shown = file != m_file[l].end() ? file->second : *now;
+    bool any = false;
+    const auto put = [&](u32 i, u32 j, float h) {
+        float& at = shown[usize{j} * world::k_far_samples + i];
+        if (std::isnan(at) || !std::isfinite(h)) return; // (no ground of the world's there: none shown)
+        at = h;
+        any = true;
+    };
+    if (holds && l == 0) {
+        for (i32 tz = 0; tz < world::k_far_branch; ++tz) {
+            for (i32 tx = 0; tx < world::k_far_branch; ++tx) {
+                const auto cell = m_game.find({chunk.x * world::k_far_branch + tx, chunk.z * world::k_far_branch + tz});
+                if (cell == m_game.end()) continue;
+                for (u32 b = 0; b < per; ++b) {
+                    for (u32 a = 0; a < per; ++a) {
+                        put(static_cast<u32>(tx) * per + a, static_cast<u32>(tz) * per + b, cell->second[b * per + a]);
+                    }
+                }
+            }
+        }
+    } else if (holds) {
+        // (Level 2's points are 128 m apart: the corner of every second cell each way.)
+        constexpr i32 cells = world::k_far_branch * world::k_far_branch; // a level-2 chunk's cells a side
+        constexpr i32 skip = cells / static_cast<i32>(world::k_far_samples);
+        for (const auto& [cell, block] : m_game) {
+            if (!(world::far_chunk_of_cell(cell, 2) == chunk)) continue;
+            const i32 tx = cell.x - chunk.x * cells;
+            const i32 tz = cell.z - chunk.z * cells;
+            if (tx % skip != 0 || tz % skip != 0) continue;
+            put(static_cast<u32>(tx / skip), static_cast<u32>(tz / skip), block[0]);
+        }
+    }
+    const auto same = [](const world::Terrain::Heights& a, const world::Terrain::Heights& b) {
+        if (a.size() != b.size()) return false;
+        for (usize i = 0; i < a.size(); ++i) {
+            if (!(a[i] == b[i]) && !(std::isnan(a[i]) && std::isnan(b[i]))) return false;
+        }
+        return true;
+    };
+    if (!any) {
+        if (file == m_file[l].end()) return;
+        shown = std::move(file->second);
+        m_file[l].erase(file);
+    } else if (file == m_file[l].end()) {
+        m_file[l].emplace(chunk, *now);
+    }
+    if (same(shown, *now)) return;
+    level.terrain.set(chunk, std::move(shown));
+    m_dirty[l].insert(chunk);
+}
+
 void FarGround::saved(const WorldStreaming::Saved& saved) {
     if (!m_open) return;
     for (const WorldStreaming::Saved::Chunk& c : saved.chunks) {
@@ -237,8 +341,11 @@ void FarGround::saved(const WorldStreaming::Saved& saved) {
         std::erase_if(m_arrived, [&](const Read& r) { return r.level == c.level && r.chunk == c.chunk; });
         if (c.heights && level.terrain.find(c.chunk) != nullptr) {
             level.terrain.set(c.chunk, *c.heights);
+            m_file[c.level - 1].erase(c.chunk); // (the world's as saved: the game's ground over it again)
+            if (!m_game.empty()) m_game_stale[c.level - 1].insert(c.chunk);
         } else if (!c.heights) {
             level.terrain.remove(c.chunk);
+            m_file[c.level - 1].erase(c.chunk);
         }
         m_dirty[c.level - 1].insert(c.chunk);
     }
@@ -374,6 +481,11 @@ void FarGround::update(const DVec3& camera, const WorldStreaming& streaming, u64
         take_reads(streaming);
         unload(camera, streaming);
         start_reads(camera, streaming);
+        if (m_game_quiet < k_game_quiet) ++m_game_quiet;
+        for (u32 l = 0; m_game_quiet >= k_game_quiet && l < world::k_far_levels; ++l) {
+            for (const CellCoord chunk : m_game_stale[l]) show_game(l, chunk);
+            m_game_stale[l].clear();
+        }
     }
     for (Level& level : m_levels) level.meshes->update(level.terrain);
     if (m_open) {
@@ -388,6 +500,7 @@ void FarGround::update(const DVec3& camera, const WorldStreaming& streaming, u64
 void FarGround::finish(const DVec3& camera, const WorldStreaming& streaming, u64 generation, TerrainMeshes& ground,
                        const world::Terrain& terrain) {
     const FarGroundSettings kept = settings;
+    m_game_quiet = k_game_quiet; // (a game's ground shown now, not once its cells stop coming)
     settings.chunks_per_frame = std::numeric_limits<u32>::max();
     settings.unloads_per_frame = std::numeric_limits<u32>::max();
     for (;;) {
