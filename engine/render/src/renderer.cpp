@@ -3680,7 +3680,17 @@ void Renderer::draw_shadows(rhi::CommandList& cmd, FrameData& data, const FrameI
         // edges read together by one error at most: ShadowPages::detail_texel.)
         constexpr float k_far = 1.0e7f;
         k.near_plane = k_far;
-        k.pixels_per_unit = float(double(k_far) / ShadowPages::detail_texel(texel, double(k.threshold)));
+        k.pixels_per_unit = float(double(k_far) / texel);
+        // The levels the soft edges read together go by one rule instead (ShadowPages::
+        // detail_texel): the view's own detail there (the error it allows at that distance from
+        // the camera, which `base` holds), and k_caster_error at the finest. So they hold the
+        // same shapes, no finer than what the view draws and has loaded: a far page of theirs
+        // draws no whole trees, and keeps no fine groups in memory.
+        if (const double view_error = double(base.threshold) / std::max(double(base.pixels_per_unit), 1e-6);
+            ShadowPages::detail_texel(texel, double(k.threshold)) < texel && view_error > 0.0) {
+            k.pixels_per_unit = float(double(k.threshold) / view_error);
+            k.near_plane = float(ShadowPages::k_caster_error / view_error);
+        }
         k.occlusion = 0;
         k.camera_delta[3] = 0.0f;
         const rhi::TransientMemory frame_k = cmd.upload(bytes_of_one(k));

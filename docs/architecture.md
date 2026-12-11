@@ -8698,8 +8698,12 @@ the view, so every mesh casts at the detail its shadow texels need.
   owner's PC, 2026-12-11: pics/shadow1 to shadow4 on
   `claude/woods-pics`; reading the distance on a finer level instead
   left the shards and put stair steps in the soft parts). So up to the
-  search level no level's casters are off by more than 6 cm
-  (`ShadowPages::detail_texel`); coarser levels go by their own texels.
+  search level every level's casters go by one rule: the view's own
+  detail where they stand (the error it allows at that distance from
+  the camera), and 6 cm at the finest (`ShadowPages::detail_texel`,
+  `draw_shadows`); coarser levels go by their own texels. A far page
+  of those levels so draws no finer than the view does, and keeps no
+  fine groups loaded.
   The pages are drawn again when `lod_error_pixels` changes. Known and
   left: a tree the camera has not been near casts from the coarse
   groups loaded (the shadow passes ask streaming for nothing), so its

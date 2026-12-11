@@ -1459,6 +1459,8 @@ GIANT_TEST("shadow pages: the levels the soft edges read together draw their cas
         GIANT_CHECK_NEAR(ShadowPages::detail_texel(0.5, error), 0.5, 1e-12);
         GIANT_CHECK_NEAR(ShadowPages::detail_texel(32.0, error), 32.0, 1e-12);
     }
+    // A search level whose texel is not a power of two of a metre's (under twice k_soft_texel).
+    GIANT_CHECK_NEAR(ShadowPages::detail_texel(0.32, 1.0), ShadowPages::k_caster_error, 1e-12);
     // No number, no change.
     GIANT_CHECK_NEAR(ShadowPages::detail_texel(0.25, 0.0), 0.25, 1e-12);
 }
