@@ -426,7 +426,7 @@ struct Rung {
     float cover, density, base, thickness, wind, haze, fog, precipitation, storms, cooler;
 };
 constexpr std::array<Rung, 6> k_ladder = {{
-    {0.00f, 0.40f, 1500.0f, 1200.0f, 4.0f, 0.6f, 0.00f, 0.00f, 0.00f, 0.0f},  // clear
+    {0.08f, 0.40f, 1500.0f, 1200.0f, 4.0f, 0.6f, 0.00f, 0.00f, 0.00f, 0.0f},  // clear (a few wisps: never an empty sky for hours)
     {0.30f, 0.45f, 1500.0f, 1200.0f, 8.0f, 1.0f, 0.00f, 0.00f, 0.05f, 0.0f},  // fair
     {0.60f, 0.60f, 1500.0f, 2000.0f, 12.0f, 1.5f, 0.00f, 0.00f, 0.15f, 1.0f}, // cloudy
     {0.95f, 0.70f, 900.0f, 1500.0f, 12.0f, 2.5f, 0.02f, 0.00f, 0.10f, 2.0f},  // overcast
@@ -446,12 +446,13 @@ Rung rung_at(float level) {
             lerp(a.storms, b.storms, t),       lerp(a.cooler, b.cooler, t)};
 }
 
-// -1 to 1, held through spell `k` (salted) and turning into the next one's
-// over the spell's second half (`u`: 0 to 1 through it).
+// -1 to 1: spell `k`'s value (salted) at its start, turning into the
+// next one's all through the spell (`u`: 0 to 1 through it), so a front
+// takes a spell to come in.
 float spell_value(i64 k, float u, u64 salt) {
     const float a = static_cast<float>(storm_unit(k, 0, 0, salt) * 2.0 - 1.0);
     const float b = static_cast<float>(storm_unit(k + 1, 0, 0, salt) * 2.0 - 1.0);
-    return lerp(a, b, smooth01(0.5f, 1.0f, u));
+    return lerp(a, b, smooth01(0.0f, 1.0f, u));
 }
 
 // A slow wander, -1 to 1: each spell's own swing, and a slower one over
@@ -460,8 +461,10 @@ float wander(double spells, u64 salt) {
     const double k = std::floor(spells);
     const double slow = spells / 4.0;
     const double ks = std::floor(slow);
-    return 0.65f * spell_value(static_cast<i64>(k), static_cast<float>(spells - k), salt) +
-           0.35f * spell_value(static_cast<i64>(ks), static_cast<float>(slow - ks), salt + 1);
+    // (Widened and clipped: two summed spells rarely reach the ends.)
+    const float v = 0.65f * spell_value(static_cast<i64>(k), static_cast<float>(spells - k), salt) +
+                    0.35f * spell_value(static_cast<i64>(ks), static_cast<float>(slow - ks), salt + 1);
+    return std::clamp(1.35f * v, -1.0f, 1.0f);
 }
 
 } // namespace
@@ -473,7 +476,9 @@ float weather_level(const Weather& w) {
     float by_cover = 3.0f;
     for (std::size_t i = 0; i + 1 < 4; ++i) {
         if (c <= k_ladder[i + 1].cover) {
-            by_cover = static_cast<float>(i) + (c - k_ladder[i].cover) / (k_ladder[i + 1].cover - k_ladder[i].cover);
+            by_cover = std::max(static_cast<float>(i) + (c - k_ladder[i].cover) /
+                                                            (k_ladder[i + 1].cover - k_ladder[i].cover),
+                                0.0f);
             break;
         }
     }
@@ -489,7 +494,7 @@ Weather changing_weather(const Weather& w, double seconds) {
     // swings further or less, never to another spell.)
     const double spells = std::max(seconds, 0.0) / k_spell;
     const float home = weather_level(w);
-    const float level = std::clamp(home + 4.0f * changes * wander(spells, 20), 0.0f, 5.0f);
+    const float level = std::clamp(home + 3.0f * changes * wander(spells, 20), 0.0f, 5.0f);
     const Rung from = rung_at(home);
     const Rung to = rung_at(level);
     Weather o = w;

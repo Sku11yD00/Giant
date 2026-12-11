@@ -92,9 +92,9 @@ void register_weather_commands(ai::CommandRegistry& registry, EditorState& state
                 {"storms", number(0, 1, "Thunderstorms standing round the horizon (towers, anvils, rain "
                                         "shafts, lightning), out to 120 km at most (the 12 nearest): 0 none, 1 many. Default 0.")},
                 {"changes", number(0, 1, "How much the weather changes on its own: 0 it stays as set; above, "
-                                         "it wanders from these values in spells of about 45 minutes "
+                                         "it wanders from these values in spells of about 90 minutes "
                                          "(clearer, cloudier, rain, storms; snow when cold) and back, small "
-                                         "swings low, from clear to storm at 1. Default 0.")},
+                                         "swings low, three steps either way (e.g. fair to rain) at 1. Default 0.")},
                 {"weather_seconds", number(0, 1e9, "Puts the weather's clock here (a changing weather's spells "
                                                    "and the storms' lives and lightning follow it), to jump "
                                                    "ahead. View state (game saves keep it): given alone it "

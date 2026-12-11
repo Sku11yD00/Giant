@@ -245,20 +245,24 @@ GIANT_TEST("weather: a changing weather wanders in spells from clear to storm an
     float biggest_step = 0.0f;
     bool rained = false;
     float last = weather_level(changing_weather(w, 0.0));
-    for (int k = 1; k <= 3 * 24 * 60; ++k) { // three days, a minute apart
+    for (int k = 1; k <= 10 * 24 * 60; ++k) { // ten days, a minute apart
         const Weather o = changing_weather(w, k * 60.0);
         GIANT_CHECK(!check_weather(o));
         const float l = weather_level(o);
         lowest = std::min(lowest, l);
         highest = std::max(highest, l);
         biggest_step = std::max(biggest_step, std::abs(l - last));
+        if (k % 15 == 0) {
+            const float before = weather_level(changing_weather(w, (k - 15) * 60.0));
+            GIANT_CHECK(std::abs(l - before) < 1.2f); // a quarter hour: no sun to rain, no overcast to blue
+        }
         last = l;
         rained = rained || falling(o).rain > 0.3f;
     }
     GIANT_CHECK(lowest < 0.5f);   // clear spells
-    GIANT_CHECK(highest > 4.0f);  // rain and storms
+    GIANT_CHECK(highest > 3.6f);  // rain
     GIANT_CHECK(rained);
-    GIANT_CHECK(biggest_step < 0.5f); // half a level a minute at most (at changes 1): it turns over minutes, never jumps
+    GIANT_CHECK(biggest_step < 0.12f); // a tenth of a level a minute at most (at changes 1): it turns over minutes, never jumps
     // A change to `changes` or a little rain starting moves it a little, never to another spell.
     for (int k = 0; k < 50; ++k) {
         const double at = 40000.0 + k * 3000.0;
@@ -279,13 +283,13 @@ GIANT_TEST("weather: a changing weather wanders in spells from clear to storm an
     Weather calm = *weather_preset("fair");
     calm.changes = 0.1f;
     for (int k = 0; k < 200; ++k) {
-        GIANT_CHECK(std::abs(weather_level(changing_weather(calm, k * 600.0)) - weather_level(calm)) <= 0.41f);
+        GIANT_CHECK(std::abs(weather_level(changing_weather(calm, k * 600.0)) - weather_level(calm)) <= 0.31f);
     }
     // Cold: its wet spells snow.
     Weather cold = w;
     cold.temperature = -8.0f;
     bool snowed = false;
-    for (int k = 0; k < 3 * 24 * 60; ++k) {
+    for (int k = 0; k < 10 * 24 * 60; ++k) {
         const Falling f = falling(changing_weather(cold, k * 60.0));
         GIANT_CHECK(f.rain == 0.0f);
         snowed = snowed || f.snow > 0.3f;
