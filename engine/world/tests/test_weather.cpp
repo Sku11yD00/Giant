@@ -4,6 +4,7 @@
 
 #include "giant_test.h"
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <string>
@@ -230,4 +231,60 @@ GIANT_TEST("weather: thunderstorms stand round the horizon, carried by the wind,
             GIANT_CHECK(!(spread[a].radius == spread[b].radius && spread[a].top == spread[b].top));
         }
     }
+}
+
+GIANT_TEST("weather: a changing weather wanders in spells from clear to storm and back, the same by its clock") {
+    Weather w = *weather_preset("fair");
+    GIANT_CHECK(changing_weather(w, 5000.0) == w); // changes 0: it stays
+    GIANT_CHECK(std::abs(weather_level(*weather_preset("clear")) - 0.0f) < 1e-4f);
+    GIANT_CHECK(std::abs(weather_level(*weather_preset("overcast")) - 3.0f) < 1e-4f);
+    GIANT_CHECK(std::abs(weather_level(*weather_preset("storm")) - 5.0f) < 1e-4f);
+    w.changes = 1.0f;
+    float lowest = 5.0f;
+    float highest = 0.0f;
+    float biggest_step = 0.0f;
+    bool rained = false;
+    float last = weather_level(changing_weather(w, 0.0));
+    for (int k = 1; k <= 3 * 24 * 60; ++k) { // three days, a minute apart
+        const Weather o = changing_weather(w, k * 60.0);
+        GIANT_CHECK(!check_weather(o));
+        const float l = weather_level(o);
+        lowest = std::min(lowest, l);
+        highest = std::max(highest, l);
+        biggest_step = std::max(biggest_step, std::abs(l - last));
+        last = l;
+        rained = rained || falling(o).rain > 0.3f;
+    }
+    GIANT_CHECK(lowest < 0.5f);   // clear spells
+    GIANT_CHECK(highest > 4.0f);  // rain and storms
+    GIANT_CHECK(rained);
+    GIANT_CHECK(biggest_step < 1.0f); // a level a minute at most (at changes 1): it turns over minutes, never jumps
+    GIANT_CHECK(changing_weather(w, 12345.0) == changing_weather(w, 12345.0));
+    // Little change: small swings round where it was set.
+    Weather calm = *weather_preset("fair");
+    calm.changes = 0.1f;
+    for (int k = 0; k < 200; ++k) {
+        GIANT_CHECK(std::abs(weather_level(changing_weather(calm, k * 600.0)) - weather_level(calm)) <= 0.41f);
+    }
+    // Cold: its wet spells snow.
+    Weather cold = w;
+    cold.temperature = -8.0f;
+    bool snowed = false;
+    for (int k = 0; k < 3 * 24 * 60; ++k) {
+        const Falling f = falling(changing_weather(cold, k * 60.0));
+        GIANT_CHECK(f.rain == 0.0f);
+        snowed = snowed || f.snow > 0.3f;
+    }
+    GIANT_CHECK(snowed);
+}
+
+GIANT_TEST("weather: a thunderstorm rains under its core and nowhere far from it") {
+    const Weather w = *weather_preset("thunderheads");
+    std::array<StormCell, 12> cells{};
+    const std::size_t n = storm_cells(w, 0.0, 0.0, {}, 1000.0, cells);
+    GIANT_CHECK(n > 0);
+    const StormCell& c = cells[0];
+    GIANT_CHECK(std::abs(storm_rain(w, c.x, c.z, {}, 1000.0) - c.strength) < 0.02f);
+    GIANT_CHECK(storm_rain(w, c.x + c.radius * 1.01, c.z, {}, 1000.0) < c.strength * 0.5f);
+    GIANT_CHECK(storm_rain(*weather_preset("fair"), c.x, c.z, {}, 1000.0) == 0.0f);
 }

@@ -601,6 +601,11 @@ struct Weather {
     // rain under them, lightning), the 12 nearest out to 120 km; 0 none, 1 one in
     // about every third 24 km square (weather.h storm_cells).
     float storms = 0.0f;
+    // 0 to 1: how much the weather changes on its own (weather.h
+    // changing_weather): 0 it stays as set; above, it wanders from these
+    // values towards clearer or wetter spells and back (rain, storms; snow
+    // when cold), longer spells and smaller swings the lower it is.
+    float changes = 0.0f;
     // The ground as the scene starts (what has fallen before): 0 to 1. The
     // editor then wets, dries, covers and melts it as the weather goes on.
     float wetness = 0.0f;

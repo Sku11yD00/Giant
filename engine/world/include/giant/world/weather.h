@@ -110,4 +110,25 @@ inline constexpr std::size_t k_storm_cells = 12;  // the renderer draws this man
 std::size_t storm_cells(const Weather& w, double x, double z, const DVec3& cloud_offset, double seconds,
                         std::span<StormCell> out);
 
+// Weather that changes on its own (Weather::changes above 0): `seconds`
+// into the weather's clock, the weather `w` has wandered to. Spells follow
+// one another on a ladder from clear through fair, cloudy, overcast and
+// rain to a storm, each holding a while and turning into the next over
+// its second half (a front coming in over minutes); `w` is where the ladder is centred (its own character
+// is kept: a cold weather's rain is snow, its storm a blizzard), the
+// swings reach further and the spells are shorter the higher `changes`
+// is (k_spell_longest at a little to k_spell_shortest at 1). The same
+// clock gives the same weather. `w` itself where changes is 0.
+Weather changing_weather(const Weather& w, double seconds);
+inline constexpr double k_spell_longest = 5400.0;  // seconds
+inline constexpr double k_spell_shortest = 1200.0; // seconds
+// Where a weather stands on that ladder: 0 clear, 1 fair, 2 cloudy, 3
+// overcast, 4 rain, 5 storm (fractions between).
+float weather_level(const Weather& w);
+
+// How hard it rains (0 to 1, as precipitation) at (x, z) under the
+// thunderstorms of `w` (storm_cells' arguments): a storm's full strength
+// under the middle of its core, none outside it.
+float storm_rain(const Weather& w, double x, double z, const DVec3& cloud_offset, double seconds);
+
 } // namespace giant::world

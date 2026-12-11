@@ -1302,6 +1302,7 @@ void EditorPanels::draw_weather() {
     slider("Rain / snow", "precipitation", w->precipitation, 0.0f, 1.0f);
     slider("Temperature", "temperature", w->temperature, -50.0f, 50.0f, "%.0f C");
     slider("Storms", "storms", w->storms, 0.0f, 1.0f);
+    slider("Changes", "changes", w->changes, 0.0f, 1.0f);
     // The ground's start values: setting one puts the ground there now.
     slider("Ground wet", "wetness", w->wetness, 0.0f, 1.0f);
     slider("Snow lying", "snow_cover", w->snow_cover, 0.0f, 1.0f);

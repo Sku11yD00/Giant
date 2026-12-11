@@ -8,6 +8,7 @@
 
 #include "giant/world/weather.h"
 
+#include <array>
 #include <cmath>
 
 using namespace giant;
@@ -305,4 +306,32 @@ GIANT_TEST("weather: the wind near the ground follows it, gusting harder in a st
     GIANT_CHECK(f.run("get_render_settings").value["multisampling_samples"].get<int>() == 8);
     GIANT_CHECK(!f.run("set_render_settings", {{"multisampling_samples", 6}}).ok && !f.run("set_render_settings", {{"multisampling_samples", 16}}).ok);
     GIANT_CHECK(f.run("set_render_settings", {{"multisampling_samples", 4}}).ok);
+}
+
+GIANT_TEST("weather state: a changing weather wanders by its clock, and a storm overhead rains on the camera") {
+    Fixture f;
+    GIANT_CHECK(f.run("set_weather", {{"preset", "fair"}, {"changes", 1}}).ok);
+    GIANT_CHECK(f.state.scene.weather->changes == 1.0f); // saved with the scene
+    f.weather.update(f.state.scene.weather, 0.1);
+    GIANT_CHECK(*f.weather.unchanged() == *f.state.scene.weather);
+    // Jumping the clock: what shows is the wander there; the scene's stays.
+    GIANT_CHECK(f.run("set_weather", {{"weather_seconds", 40000}}).ok);
+    f.weather.update(f.state.scene.weather, 0.1);
+    GIANT_CHECK(f.weather.time() > 39999.0 && f.weather.time() < 40001.0);
+    const world::Weather expected = world::changing_weather(*f.state.scene.weather, f.weather.time());
+    GIANT_CHECK(std::fabs(f.weather.shown()->cloud_cover - expected.cloud_cover) < 1e-4f);
+    const Json got = f.run("get_weather").value;
+    GIANT_CHECK(got["changing"]["spell_seconds"].get<double>() == world::k_spell_shortest);
+    GIANT_CHECK(got["weather"]["changes"].get<float>() == 1.0f);
+    GIANT_CHECK(!f.run("set_weather", {{"changes", 2}}).ok);
+    // Under the nearest thunderstorm's core it rains, whatever the weather says.
+    GIANT_CHECK(f.run("set_weather", {{"preset", "thunderheads"}, {"weather_seconds", 1000}}).ok);
+    f.weather.update(f.state.scene.weather, 0.0);
+    std::array<world::StormCell, 12> cells{};
+    GIANT_CHECK(world::storm_cells(*f.weather.shown(), 0.0, 0.0, f.weather.storm_offset(), f.weather.time(), cells) > 0);
+    const DVec3 under{cells[0].x, 0.0, cells[0].z};
+    f.weather.update(f.state.scene.weather, 0.0, under);
+    GIANT_CHECK(f.weather.storm_rain() > 0.1f);
+    GIANT_CHECK(f.weather.shown()->precipitation >= f.weather.storm_rain());
+    GIANT_CHECK(f.state.scene.weather->precipitation == 0.0f);
 }
