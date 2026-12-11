@@ -581,6 +581,11 @@ float3 shadow_lean(Shadows s, ByteAddressBuffer levels, ByteAddressBuffer table,
 // the wider filters are asked for (the current view only). Returns the
 // softened light. (One way out and one filter in a loop: this is inlined
 // wherever the sun is looked up.)
+// What the last shadow_soften of this pixel found (DebugView::shadow_search and
+// shadow_filter: resolve.slang shows them; nothing else reads them).
+static float3 g_shadow_search = float3(0.0, 0.0, 0.0);
+static float3 g_shadow_filter = float3(0.0, 0.0, 0.0);
+
 float shadow_soften(Shadows s, ByteAddressBuffer levels, ByteAddressBuffer table, ByteAddressBuffer atlas,
                     ShadowView view, ShadowAt own, ShadowAt search, float3 world, float3 n, float tangent, float hard,
                     bool ask, float most, float least) {
@@ -601,6 +606,10 @@ float shadow_soften(Shadows s, ByteAddressBuffer levels, ByteAddressBuffer table
     const float grown = clamp(s.grow, 0.0, 1.0) * 2.0 / 3.0;
     const float width = weight > 0.0 ? min(gap / weight * s.soft, most) * saturate(weight * 4.0) : 0.0;
     const float wide = log2(max(width / ((3.0 - 3.0 * grown) * s.texel), 1e-6));
+    if (least < 0.0) {
+        g_shadow_search = float3(sqrt(saturate(width * 4.0)), saturate(weight), (float(own.level) + 1.0) * 0.125);
+        g_shadow_filter = float3(0.0, 0.0, hard);
+    }
     if (wide > float(own.level) && width > least) {
         const uint lower = min(uint(wide), search.level - 1);
         const float between = lower >= search.level - 1 ? 0.0 : wide - float(lower);
@@ -612,6 +621,8 @@ float shadow_soften(Shadows s, ByteAddressBuffer levels, ByteAddressBuffer table
         float soft = hard;
         float sharp = 1.0;
         bool settled = false;
+        bool had = false; // the wider filter was read
+        const float over = lower == upper ? 1.0 : saturate(between * 4.0);
         [loop] for (uint turn = 0; turn < 3; ++turn) {
             const uint level = turn == 0 ? upper : turn == 1 ? lower : own.level;
             // (A level that is the point's own is `hard`; the lower one is
@@ -692,16 +703,33 @@ float shadow_soften(Shadows s, ByteAddressBuffer levels, ByteAddressBuffer table
             }
             if (turn == 0) {
                 wider = lit;
-                // All dark or all lit as the point's own filter, whose texels lie inside it: so is all between.
-                settled = (lit <= 0.0 && hard <= 0.0) || (lit >= 1.0 && hard >= 1.0);
+                // All lit as the point's own filter, whose texels lie inside it: so is all between.
+                // All dark, whatever the point's own filter says: a gap in a crown that only the fine
+                // levels draw (the wide filter's hold casters grown by their coarser texels) is no
+                // sun fleck at this width. It used to stand as lit as the own filter had it, cut out
+                // along that filter's texels: pale stair-stepped diamonds 20 cm across in a tree's
+                // shade, with the settled dark all round them (the owner's PC, 2026-12-11,
+                // DebugView::shadow_filter). (Not while the wider filter weighs next to nothing in
+                // the blend, just past the width where it comes in: the narrower one's answer stands
+                // there, and the wider's takes over the next quarter of a level: `over`.)
+                had = true;
+                // (A giant's second search, metres wide, keeps the old rule: a gap must be dark to its own filter too.)
+                settled = (lit <= 0.0 && over >= 1.0 && (least < 0.0 || hard <= 0.0)) || (lit >= 1.0 && hard >= 1.0);
             } else if (turn == 1) {
                 soft = lit;
             } else {
                 sharp = lit;
             }
         }
-        if (!settled) {
-            result = min(sharp, lerp(soft, wider, lower == upper ? 1.0 : between));
+        if (least < 0.0) {
+            g_shadow_filter.x = (float(upper) + 1.0) * 0.125;
+            g_shadow_filter.y = settled ? 1.0 : 0.0;
+        }
+        if (!settled || wider <= 0.0) {
+            // (The narrower filter no brighter than four times the wider, where the wider was read
+            // and weighs: it goes dark with it, with no step where the wider settles.)
+            const float narrow = lerp(soft, min(soft, wider * 4.0), had && least < 0.0 ? over : 0.0);
+            result = settled ? 0.0 : min(sharp, lerp(narrow, wider, lower == upper ? 1.0 : between));
             if (least > 0.0) {
                 result = lerp(hard, result, saturate((width - least) / least));
             }
@@ -921,6 +949,8 @@ float sun_visibility_from(Shadows s, float3 world, float3 n, float3 l, float pix
 }
 
 float sun_visibility(Shadows s, float3 world, float3 n, float3 l, float pixel_size, bool soften = true) {
+    g_shadow_search = float3(0.0, 0.0, 0.0); // (this lookup's alone)
+    g_shadow_filter = float3(0.0, 0.0, 0.0);
     if (s.level_count == 0u) {
         return 1.0;
     }

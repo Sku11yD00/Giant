@@ -8854,6 +8854,17 @@ the view, so every mesh casts at the detail its shadow texels need.
   `draw_shadows`); coarser levels go by their own texels. A far page
   of those levels so draws no finer than the view does, and keeps no
   fine groups loaded.
+  Where the widest filter finds all dark the pixel is dark, whatever
+  its own filter says: a gap only the fine levels draw used to stand
+  cut out along that filter's texels (pale diamonds in a tree's shade).
+  The narrower filter of the two blended is held to four times the
+  wider's answer, so it goes dark with it and no step shows where the
+  wider settles.
+  Two debug views show what the soft edge did at each pixel
+  (`DebugView::shadow_search`: the edge's width, how much of a caster
+  the search held, the point's own level; `shadow_filter`: the widest
+  filter's level, whether it settled the pixel, the point's own
+  filter's answer).
   The pages are drawn again when `lod_error_pixels` changes. Known and
   left: a tree the camera has not been near casts from the coarse
   groups loaded (the shadow passes ask streaming for nothing), so its

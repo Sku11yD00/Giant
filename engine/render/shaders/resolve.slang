@@ -757,6 +757,8 @@ static const uint k_view_lighting = 5;
 static const uint k_view_diffuse = 7;  // the lit view's diffuse light alone (DebugView::diffuse_light)
 static const uint k_view_specular = 8; // its mirrored light alone (highlights, the sky's and the voxels' reflections)
 static const uint k_view_bounce = 9;   // the bounce light that reached each surface, on plain white, none where it is not trusted
+static const uint k_view_shadow_search = 10; // how the sun's soft edge was found (DebugView::shadow_search)
+static const uint k_view_shadow_filter = 11; // how it was filtered (DebugView::shadow_filter)
 static const uint k_view_far_woods = 6; // (lit, the far field tinted by what it met: DebugView::far_woods)
 
 // --- Reflections -----------------------------------------------------------
@@ -1136,7 +1138,8 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
     const bool lighting_view = f.debug_view == k_view_lighting;
     const bool far_woods_view = f.debug_view == k_view_far_woods;
     const bool parts_view = f.debug_view == k_view_diffuse || f.debug_view == k_view_specular || f.debug_view == k_view_bounce;
-    const bool lit_path = f.debug_view == 0 || lighting_view || far_woods_view || parts_view;
+    const bool shadow_view_on = f.debug_view == k_view_shadow_search || f.debug_view == k_view_shadow_filter;
+    const bool lit_path = f.debug_view == 0 || lighting_view || far_woods_view || parts_view || shadow_view_on;
     const bool sky_on = lit_path && extras.sky_on != 0u;
     // (Off, the descriptor is the frame's: read, never used.)
     const Sky sky = load_sky(extras.sky_params, extras.sky_params_offset);
@@ -1395,6 +1398,7 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
     // (Nor the soft edge for an edge pixel's other surfaces, a share of a pixel each: in a wood,
     // where most pixels are edges and most shadows are edge, they cost as much again.)
     float sun = sun_visibility(extras.shadows, world, sun_side, f.sun_direction.xyz, pixel_size * shown_pixels(f), !leaf && own);
+    const float3 shadow_seen = f.debug_view == k_view_shadow_filter ? g_shadow_filter : g_shadow_search; // (this lookup's)
     if (sun > 0.0) {
         sun *= hair_shade(extras, f.sun_direction.xyz, world); // a head's own hair on its face, on the ground
     }
@@ -1597,6 +1601,9 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
     }
     color = apply_dust(extras, f, color, view_dir, eye_distance, through);
     Shaded o = lit_output(color);
+    if (shadow_view_on) {
+        o.radiance = float4(shadow_seen, 0.0); // (as written: no exposure, bloom or tone curve)
+    }
     if (scatter_strength > 0.0) {
         o.subsurface = float4(min(spread_light * through, float3(60000.0, 60000.0, 60000.0)), scatter);
     }
@@ -1608,11 +1615,11 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
             : 0.0;
     // (Under a fiftieth it is not worth a ray: rough plastics and stone seen face on.)
     // (The diffuse and bounce views: no reflections added after.)
-    const float3 screen_part = f.debug_view == k_view_diffuse || f.debug_view == k_view_bounce
+    const float3 screen_part = f.debug_view == k_view_diffuse || f.debug_view == k_view_bounce || shadow_view_on
                                    ? float3(0.0, 0.0, 0.0) : saturate(spec_weight * (screen_weight * through));
     const uint3 q = max(screen_part.x, max(screen_part.y, screen_part.z)) < 0.02 ? uint3(0u, 0u, 0u) : uint3(round(screen_part * 1023.0));
     o.gloss = uint2(q.x | (q.y << 10) | (q.z << 20), pack_gloss_normal(n, rough));
-    o.reflected = float4(min(spec_light, float3(60000.0, 60000.0, 60000.0)), 0.0);
+    o.reflected = shadow_view_on ? float4(0.0, 0.0, 0.0, 0.0) : float4(min(spec_light, float3(60000.0, 60000.0, 60000.0)), 0.0);
     return o;
 }
 

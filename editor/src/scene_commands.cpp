@@ -865,6 +865,8 @@ const char* to_string(render::DebugView v) {
     case render::DebugView::diffuse_light: return "diffuse_light";
     case render::DebugView::specular_light: return "specular_light";
     case render::DebugView::bounce_light: return "bounce_light";
+    case render::DebugView::shadow_search: return "shadow_search";
+    case render::DebugView::shadow_filter: return "shadow_filter";
     }
     return "lit";
 }
@@ -874,7 +876,8 @@ render::DebugView debug_view_from(const std::string& name) {
                          render::DebugView::lod_levels, render::DebugView::triangles,
                          render::DebugView::voxels, render::DebugView::lighting,
                          render::DebugView::far_woods, render::DebugView::diffuse_light,
-                         render::DebugView::specular_light, render::DebugView::bounce_light}) {
+                         render::DebugView::specular_light, render::DebugView::bounce_light,
+                         render::DebugView::shadow_search, render::DebugView::shadow_filter}) {
         if (name == to_string(v)) return v;
     }
     return render::DebugView::lit;
@@ -2427,13 +2430,14 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
          "precipitation: the weather's rain or snow drawn falling; wet_surfaces: the ground wet (darker, "
          "glossier, puddles) and snow on what faces up; weather_cover: a map from above made from the voxel "
          "world keeps both off what is sheltered (all default on). "
-         "debug_view lighting shows the lit view in plain white (the light alone). "
+         "debug_view lighting shows the lit view in plain white (the light alone); shadow_search and "
+         "shadow_filter show how the sun's soft shadow edge was found and filtered (see docs). "
          "View state: not undoable.",
          Json{{"type", "object"},
               {"additionalProperties", false},
               {"properties",
                {{"lod_error_pixels", number(0.1, 64, "Pixels of error allowed. Default 1.")},
-                {"debug_view", {{"enum", {"lit", "clusters", "lod_levels", "triangles", "voxels", "lighting", "far_woods", "diffuse_light", "specular_light", "bounce_light"}}}},
+                {"debug_view", {{"enum", {"lit", "clusters", "lod_levels", "triangles", "voxels", "lighting", "far_woods", "diffuse_light", "specular_light", "bounce_light", "shadow_search", "shadow_filter"}}}},
                 {"gpu_culling", {{"type", "boolean"}}},
                 {"occlusion_culling", {{"type", "boolean"}}},
                 {"mesh_shaders", {{"type", "boolean"}}},
