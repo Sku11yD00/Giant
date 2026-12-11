@@ -12,6 +12,7 @@ giant_module(core
     src/wind.cpp
     src/shallow_water.cpp
     src/ground_slump.cpp
+    src/ground_carve.cpp
 )
 
 find_package(Threads REQUIRED)
@@ -30,4 +31,5 @@ giant_module_tests(core
     tests/test_wind.cpp
     tests/test_shallow_water.cpp
     tests/test_ground_slump.cpp
+    tests/test_ground_carve.cpp
 )
