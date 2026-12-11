@@ -130,6 +130,8 @@ public:
     usize ground_waiting() const { return m_ground_waiting.size(); }
     // A loaded game's lakes not left in the scene yet (not simulating, or their ground not in).
     usize water_waiting() const { return m_water_waiting.size(); }
+    // The world was saved: the far ground's copy of the game's ground is checked at the next update.
+    void world_saved() { m_far_check = true; }
 
     // The weather a load put back no more (set_weather, clear_weather).
     void drop_weather();
@@ -238,6 +240,7 @@ private:
     // the simulation left out of the scene, and the game's craters stay).
     std::vector<world::Water> m_water_ours;
     u64 m_water_run = 0;
+    bool m_far_check = false;
     usize m_water_count = 0; // the scene's waters then
     usize m_water_ground = 0; // m_ground_waiting's size when those waiting were last looked at (+1; 0: not yet)
     void leave_waiting(EditorState& state);

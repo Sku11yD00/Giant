@@ -2,6 +2,8 @@
 // applied over frames.
 #include "game_saves.h"
 
+#include "far_ground.h"
+
 #include "people_state.h"
 
 #include "physics_state.h"
@@ -1155,6 +1157,7 @@ void GameSaves::clear_ground(EditorState& state) {
     m_water_waiting.clear();
     m_water_ours.clear();
     m_water_ground = 0;
+    if (state.far_ground != nullptr) state.far_ground->clear_game_ground();
     if (state.physics != nullptr) state.physics->clear_game_ground(state.scene);
     m_ground_waiting.clear();
     m_waiting_from.reset();
@@ -1680,6 +1683,18 @@ void GameSaves::update(EditorState& state, double seconds) {
         ++m_status.applied;
     }
     press_waiting(state, tiles);
+    // After a world save: a cell whose tile is in and no longer the game's (its author changed
+    // it since, so the game's ground there was dropped) is the world's in the far ground too.
+    if (m_far_check && state.far_ground != nullptr && state.physics != nullptr && state.far_ground->game_cells() != 0) {
+        // (One the simulation dented since is the dents' layer's: the game's still under them.)
+        const std::vector<world::CellCoord> ours = state.physics->game_ground().ours_tiles(state.scene.terrain);
+        const std::vector<world::CellCoord> dented = state.physics->ground().ours_tiles(state.scene.terrain);
+        state.far_ground->keep_game_ground([&](world::CellCoord cell) {
+            return state.scene.terrain.find(cell) == nullptr || m_ground_waiting.count(key_of(cell)) != 0 ||
+                   std::ranges::find(ours, cell) != ours.end() || std::ranges::find(dented, cell) != dented.end();
+        });
+    }
+    m_far_check = false;
     if (m_applying.empty() && m_sections != nullptr) finish_load(state);
     leave_waiting(state);
     place_bodies(state);
@@ -1711,6 +1726,8 @@ void GameSaves::apply_ground(EditorState& state, world::CellCoord cell, world::T
         ++m_status.skipped; // (a forced load of a world with other samples)
         return;
     }
+    // (Seen from afar too, before its tile is in and where its chunk draws its mesh.)
+    if (state.far_ground != nullptr) state.far_ground->set_game_ground(cell, heights, static_cast<u32>(n));
     if (state.scene.terrain.find(cell) == nullptr) {
         m_ground_waiting[key_of(cell)] = std::move(heights);
         return;

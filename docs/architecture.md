@@ -1505,6 +1505,28 @@ cut into tiles, one per world cell, kept in `Scene::terrain`:
   level-1 chunk's distance, so a chunk near the camera has all of its
   tiles; a chunk with an unsaved tile keeps all of its tiles loaded, so
   near edits always draw in full (the chunk files are the saved ground).
+- **A game's ground in the far ground (water piece 7b).** A loaded game's
+  ground (the craters a save holds: `GameSaves::apply_ground`) is given to
+  `FarGround::set_game_ground` cell by cell, whether its tile is in the
+  scene or still waited for. The far ground keeps each cell's 4 x 4
+  level-1 samples and shows them over the chunk's own (level 2: the one
+  corner in four cells that is a level-2 point), only where the world has
+  ground, from the next update; a chunk shown changed keeps its heights as
+  its file has them (`m_file`), so a read, a world save or
+  `clear_game_ground` (the game closed) puts the right ground back. A
+  crater is seen from afar before its tile streams in, and where its chunk
+  draws its mesh. Chunks are shown changed once a load's cells have stopped
+  coming for 4 updates (cells come 8 a frame: a chunk would be meshed, and
+  the far trees round it made, many times over), and a chunk with none of
+  the game's cells is neither walked nor copied. After a world save
+  `GameSaves` drops the cells whose tile is in and no longer the game's (its
+  author changed it since). Known: a tile streaming in while many still
+  wait to be pressed (8 a frame) can show its ground as authored for a few
+  frames between the far crater and the pressed one. Not shown: craters narrower than the 16 m between a
+  chunk's samples (they show when their full tile draws), lakes left in
+  them (water is drawn only for the scene's own), and what the simulation
+  dents after the load (its tile is in and keeps its chunk's tiles drawn
+  in full, as an edit's).
 - **Known limits, next parts.** The far ground shows edits only once
   saved (a chunk far enough to draw coarse shows its file). Level 2 takes
   only every other cell's corner, so ground narrower than 128 m (a lone
