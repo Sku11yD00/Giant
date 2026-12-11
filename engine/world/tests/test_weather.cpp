@@ -155,6 +155,19 @@ GIANT_TEST("weather: rain or snow by temperature; the ground wets, dries, is cov
     drizzle.precipitation = 0.01f;
     const Ground damp = weather_ground({0.3f, 0.0f}, drizzle, 6.0 * 3600.0);
     GIANT_CHECK(damp.wetness < 0.3f);
+    // Ice: still water freezes over in about an hour at -10 degrees, more
+    // slowly just under 0, not at all above; it thaws in a couple of hours at 10.
+    Weather frost = sun;
+    frost.temperature = -10.0f;
+    GIANT_CHECK(std::fabs(weather_ground({}, frost, 1800.0).ice - 0.5f) < 0.01f);
+    GIANT_CHECK(weather_ground({}, frost, 3700.0).ice == 1.0f);
+    frost.temperature = -1.0f;
+    GIANT_CHECK(weather_ground({}, frost, 3600.0).ice < 0.15f);
+    GIANT_CHECK(weather_ground({}, sun, 86400.0).ice == 0.0f);
+    const Ground thawed = weather_ground({0.0f, 0.0f, 1.0f}, thaw, 3600.0);
+    GIANT_CHECK(thawed.ice > 0.4f && thawed.ice < 0.6f);
+    GIANT_CHECK(weather_ground({0.0f, 0.0f, 1.0f}, thaw, 7300.0).ice == 0.0f);
+    GIANT_CHECK(weather_preset("blizzard")->ice == 1.0f && weather_preset("clear")->ice == 0.0f);
     // Nothing for no time or a bad step.
     GIANT_CHECK(weather_ground(s, thaw, 0.0) == s && weather_ground(s, thaw, std::nan("")) == s);
     // The new fields are checked and saved.
@@ -167,6 +180,7 @@ GIANT_TEST("weather: rain or snow by temperature; the ground wets, dries, is cov
     Scene scene;
     scene.weather = *weather_preset("blizzard");
     scene.weather->wetness = 0.25f;
+    scene.weather->ice = 0.4f;
     Scene loaded;
     GIANT_CHECK(!load_scene(save_scene(scene), loaded).has_value() && loaded.weather == scene.weather);
 }

@@ -48,7 +48,8 @@ Json weather_json(const Weather& w) {
             {"storms", w.storms},
             {"changes", w.changes},
             {"wetness", w.wetness},
-            {"snow_cover", w.snow_cover}};
+            {"snow_cover", w.snow_cover},
+            {"ice", w.ice}};
 }
 
 void record(EditorState& state, CommandContext& context, std::optional<Weather> before, std::optional<Weather> after) {
@@ -103,6 +104,8 @@ void register_weather_commands(ai::CommandRegistry& registry, EditorState& state
                                          "with the weather).")},
                 {"snow_cover", number(0, 1, "How much snow lies, now and as the scene starts (then it falls and "
                                             "melts with the weather).")},
+                {"ice", number(0, 1, "How much still water is frozen over, now and as the scene starts (then it "
+                                     "freezes below 0 degrees and thaws above).")},
                 {"over_seconds", number(0, 3600, "Blend the view into it over this long. Default 0.")}}}},
          false,
          [&state](const Json& args, CommandContext& context) {
@@ -134,6 +137,7 @@ void register_weather_commands(ai::CommandRegistry& registry, EditorState& state
              field("changes", w.changes);
              field("wetness", w.wetness);
              field("snow_cover", w.snow_cover);
+             field("ice", w.ice);
              if (const auto bad = world::check_weather(w)) return CommandResult::failure(*bad);
              const std::optional<Weather> before = state.scene.weather;
              state.scene.weather = w;
@@ -146,11 +150,12 @@ void register_weather_commands(ai::CommandRegistry& registry, EditorState& state
                  // Only the values given: the other stays where the
                  // weather has taken it (or, with no ground yet, starts at
                  // the new weather's start value).
-                 if (args.contains("wetness") || args.contains("snow_cover")) {
+                 if (args.contains("wetness") || args.contains("snow_cover") || args.contains("ice")) {
                      world::Ground g = state.weather->ground_on() ? state.weather->ground()
-                                                                  : world::Ground{w.wetness, w.snow_cover};
+                                                                  : world::Ground{w.wetness, w.snow_cover, w.ice};
                      if (args.contains("wetness")) g.wetness = w.wetness;
                      if (args.contains("snow_cover")) g.snow_cover = w.snow_cover;
+                     if (args.contains("ice")) g.ice = w.ice;
                      state.weather->set_ground(g);
                  }
              }
@@ -178,7 +183,7 @@ void register_weather_commands(ai::CommandRegistry& registry, EditorState& state
         {"get_weather",
          "The scene's weather (null: none, the flat sky), what the view shows now (mid-blend it differs), "
          "how far a blend has come (1: done), what is falling (rain, snow), the ground now (wetness, "
-         "snow_cover), the wind near the ground that swaying materials move in (velocity m/s, speed, gustiness 0 to 1: half the clouds' wind, gustier the harder it blows), the thunderstorms nearest the camera (x, z, distance, radius, base, top, anvil metres, strength 0 to 1), how hard one overhead rains (storm_rain), a changing weather's state (changing: seconds on the weather's clock, level now and home level on the ladder 0 clear, 1 fair, 2 cloudy, 3 overcast, 4 rain, 5 storm, spell seconds), the presets, and what the last frame drew (sky: the sky, clouds, their shadows, "
+         "snow_cover, ice), the wind near the ground that swaying materials move in (velocity m/s, speed, gustiness 0 to 1: half the clouds' wind, gustier the harder it blows), the thunderstorms nearest the camera (x, z, distance, radius, base, top, anvil metres, strength 0 to 1), how hard one overhead rains (storm_rain), a changing weather's state (changing: seconds on the weather's clock, level now and home level on the ladder 0 clear, 1 fair, 2 cloudy, 3 overcast, 4 rain, 5 storm, spell seconds), the presets, and what the last frame drew (sky: the sky, clouds, their shadows, "
          "falling rain or snow, wet or snowy surfaces, the cover map).",
          Json{{"type", "object"}, {"additionalProperties", false}, {"properties", Json::object()}},
          true,
@@ -210,7 +215,7 @@ void register_weather_commands(ai::CommandRegistry& registry, EditorState& state
                  const DVec3 o = state.weather->cloud_offset();
                  out["cloud_offset"] = {o.x, o.z};
                  const world::Ground g = state.weather->ground();
-                 out["ground"] = {{"wetness", g.wetness}, {"snow_cover", g.snow_cover}};
+                 out["ground"] = {{"wetness", g.wetness}, {"snow_cover", g.snow_cover}, {"ice", g.ice}};
                  const WindState wind = state.weather->wind();
                  out["wind"] = {{"velocity", {wind.velocity.x, wind.velocity.y, wind.velocity.z}},
                                 {"speed", length(wind.velocity)},

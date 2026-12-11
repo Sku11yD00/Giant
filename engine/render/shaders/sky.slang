@@ -621,7 +621,13 @@ float storm_tau_to_sun(Sky s, Storm c, float3 p, float y, float2 lean) {
         const float k = b * b - a * (dot(q, q) - reach * reach);
         side = k > 0.0 ? max((-b + sqrt(k)) / a, 0.0) : 0.0;
     }
-    const float up = s.sun_direction.y > 1e-3 ? (c.top - y) / s.sun_direction.y : 3.0e5;
+    // Up through the cloud over it: to the anvil's own top there (sinking
+    // out to its edge, as storm_cloud's `over`), not the tower's: the
+    // underside out under the anvil, thinner above, is lit through it,
+    // fading out from the tower, not dark up to a bright line at its lip.
+    const float x = saturate((length(q) - c.radius * 0.6) / max(c.anvil - c.radius * 0.6, 1.0));
+    const float top_here = c.base + (c.top - c.base) * lerp(0.99, 0.9, x);
+    const float up = s.sun_direction.y > 1e-3 ? max(top_here - y, 0.0) / s.sun_direction.y : 3.0e5;
     // (At least a few hundred metres of it above: a rim's underside is not lit as if outside.)
     return max(min(side, up), min(up, 400.0)) * 0.5 * k_storm_extinction * smoothstep(0.0, 0.3, c.strength);
 }

@@ -80,12 +80,15 @@ SnowHaze snow_haze(const Weather& w, float snow_cover);
 struct Ground {
     float wetness = 0.0f;
     float snow_cover = 0.0f;
+    float ice = 0.0f; // still water frozen over: 0 open, 1 all of it
     bool operator==(const Ground&) const = default;
 };
 // `seconds` later (any step size gives about the same result): rain wets
 // it in about 5 minutes and it dries in about 40 (faster when warm and
 // windy, slower under cloud); snow covers it in about 20 minutes and melts
-// above 0 degrees (in about 10 minutes at 10), wetting it as it goes.
+// above 0 degrees (in about 10 minutes at 10), wetting it as it goes;
+// still water freezes over below 0 (in about an hour at -10, ten at -1)
+// and thaws above it (in about two hours at 10).
 Ground weather_ground(Ground ground, const Weather& w, double seconds);
 
 // The fraction of sunlight that crosses the clear air at this elevation

@@ -102,6 +102,7 @@ struct Sky {
     float cover_size;     // metres
     uint weather_flags;   // bit 0: falling; bit 1: wet and snowy surfaces; bit 2: the cover map
     float blown;          // 0 to 1: dry snow lifted off the ground by a gale (atmosphere bits 8-15)
+    float ice;            // 0 to 1: still water frozen over (atmosphere bits 16-23; water.slang)
     float2 place;         // the camera's x, z wrapped at k_weather_wrap metres
     float pixel_angle;    // radians a pixel spans
     uint atmosphere;      // bit 0: light scattered many times; bit 1: the air over the view; bit 2: sky_ambient
@@ -213,6 +214,7 @@ Sky load_sky(uint descriptor, uint offset) {
     s.pixel_angle = r14.z;
     s.atmosphere = asuint(r14.w);
     s.blown = float((s.atmosphere >> 8u) & 255u) / 255.0;
+    s.ice = float((s.atmosphere >> 16u) & 255u) / 255.0;
     s.voxel_pool = r15.x;
     s.voxel_table = r15.y;
     s.voxel_levels = r15.z;

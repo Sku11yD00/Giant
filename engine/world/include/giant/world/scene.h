@@ -610,6 +610,7 @@ struct Weather {
     // editor then wets, dries, covers and melts it as the weather goes on.
     float wetness = 0.0f;
     float snow_cover = 0.0f;
+    float ice = 0.0f; // still water frozen over (0 open, 1 all of it)
     bool operator==(const Weather&) const = default;
 };
 

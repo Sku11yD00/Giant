@@ -95,6 +95,7 @@ std::optional<Weather> weather_preset(std::string_view name) {
         w.precipitation = 0.5f;
         w.temperature = -4.0f;
         w.snow_cover = 1.0f;
+        w.ice = 0.7f; // ice out from the shores, open water in the middle
     } else if (name == "blizzard") {
         w.cloud_cover = 1.0f;
         w.cloud_density = 0.85f;
@@ -108,6 +109,7 @@ std::optional<Weather> weather_preset(std::string_view name) {
         w.precipitation = 1.0f;
         w.temperature = -12.0f;
         w.snow_cover = 1.0f;
+        w.ice = 1.0f;
     } else if (name == "fog") {
         w.cloud_cover = 0.5f;
         w.cloud_density = 0.4f;
@@ -148,6 +150,7 @@ Weather blend(const Weather& a, const Weather& b, float t) {
     // ground on from what it is, not from a blend of starts.
     w.wetness = b.wetness;
     w.snow_cover = b.snow_cover;
+    w.ice = b.ice;
     if (t == 1.0f) w = b; // exactly the target at the end
     return w;
 }
@@ -165,7 +168,9 @@ std::optional<std::string> check_weather(const Weather& w) {
     if (!in(w.haze, 0, 10)) return "haze is 0 to 10";
     if (!in(w.precipitation, 0, 1)) return "precipitation is 0 to 1";
     if (!in(w.temperature, -50, 50)) return "temperature is -50 to 50 degrees";
-    if (!in(w.wetness, 0, 1) || !in(w.snow_cover, 0, 1)) return "wetness and snow_cover are 0 to 1";
+    if (!in(w.wetness, 0, 1) || !in(w.snow_cover, 0, 1) || !in(w.ice, 0, 1)) {
+        return "wetness, snow_cover and ice are 0 to 1";
+    }
     if (!in(w.storms, 0, 1)) return "storms is 0 to 1";
     if (!in(w.changes, 0, 1)) return "changes is 0 to 1";
     return std::nullopt;
@@ -217,7 +222,12 @@ Ground ground_step(Ground ground, const Weather& w, double seconds) {
         const double target = wet_rate / sum;
         wet = target + (wet - target) * std::exp(-sum * seconds);
     }
-    return {static_cast<float>(std::clamp(wet, 0.0, 1.0)), static_cast<float>(std::clamp(snow, 0.0, 1.0))};
+    // Ice: still water freezes over at a steady rate below 0 (an hour at
+    // -10 degrees, ten at -1) and thaws above it (two hours at 10).
+    double ice = std::clamp(static_cast<double>(ground.ice), 0.0, 1.0);
+    ice += (t < 0.0 ? -t / 36000.0 : -t / 72000.0) * seconds;
+    return {static_cast<float>(std::clamp(wet, 0.0, 1.0)), static_cast<float>(std::clamp(snow, 0.0, 1.0)),
+            static_cast<float>(std::clamp(ice, 0.0, 1.0))};
 }
 
 } // namespace
