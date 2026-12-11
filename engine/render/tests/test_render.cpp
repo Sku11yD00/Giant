@@ -1667,6 +1667,117 @@ GIANT_TEST("render: d3d12 a shadow's edge is soft far from what casts it and sha
 }
 
 
+GIANT_TEST("render: d3d12 a soft shadow crosses the seam of two ground pieces without a line") {
+    rhi::DeviceDesc desc;
+    desc.backend = rhi::Backend::d3d12;
+    desc.software_adapter = true;
+    desc.debug_layer = true;
+    auto device = rhi::create_device(desc);
+    if (device == nullptr) {
+        return; // not on Windows
+    }
+    auto renderer = Renderer::create(*device);
+    GIANT_CHECK(renderer != nullptr);
+    if (renderer == nullptr) {
+        return;
+    }
+    constexpr u32 k_w = 96, k_h = 64;
+    rhi::TextureDesc target_desc;
+    target_desc.width = k_w;
+    target_desc.height = k_h;
+    target_desc.format = rhi::Format::rgba8_srgb;
+    target_desc.usage = rhi::TextureUsage::render_target;
+    const rhi::TextureHandle target = device->create_texture(target_desc);
+
+    // The soft edge of the test above (the camera 1 m over the ground looking down, screen down
+    // +Z; the plate's edge some 0.43 m wide along x = -0.3 m), on ground made of two pieces that
+    // meet along a line across the screen, three quarters down the pixels of one row: each piece
+    // an instance, so multisampling takes every pixel of that row for an edge of two surfaces.
+    // The smaller share's shadow used to be looked up without the soft edge: in the soft edge
+    // the row stood out from the rows beside it.
+    FrameInput frame;
+    const double pixel = 2.0 * std::tan(0.5 * double(frame.view.vertical_fov_degrees) * 3.14159265358979 / 180.0) / k_h;
+    const u32 seam_row = k_h / 2 - 8;
+    const double seam = (double(seam_row) + 0.75 - 0.5 * k_h) * pixel;
+    const DVec3 origin{-40'000.0, 120.0, 70'000.0};
+    std::vector<Instance> instances(3);
+    instances[0].mesh = renderer->builtin(BuiltinMesh::plane);
+    instances[0].position = origin + DVec3{0.0, 0.0, 0.5 * (seam - 20.0)};
+    instances[0].scale = {40.0f, 1.0f, static_cast<float>(seam + 20.0)};
+    instances[1].mesh = renderer->builtin(BuiltinMesh::plane);
+    instances[1].position = origin + DVec3{0.0, 0.0, 0.5 * (seam + 20.0)};
+    instances[1].scale = {40.0f, 1.0f, static_cast<float>(20.0 - seam)};
+    instances[2].mesh = renderer->builtin(BuiltinMesh::cube);
+    instances[2].position = origin + DVec3{18.125, 30.0, 0.0};
+    instances[2].scale = {8.0f, 0.2f, 8.0f};
+    std::vector<Material> materials(1);
+    materials[0].base_color = {0.7f, 0.7f, 0.7f};
+    materials[0].roughness = 0.9f;
+    frame.settings.auto_exposure = false;
+    frame.settings.bloom = false;
+    frame.settings.antialiasing = false;
+    frame.settings.gi = false;
+    frame.settings.ambient_occlusion = false;
+    frame.settings.contact_shadows = false;
+    frame.settings.shadow_softness = 1.0f;
+    frame.view.position = origin + DVec3{0.0, 1.0, 0.0};
+    frame.view.orientation = quat_from_axis_angle({1.0f, 0.0f, 0.0f}, -k_pi * 0.5f);
+    frame.instances = instances;
+    frame.materials = materials;
+    frame.lighting.sun_direction = normalize_or_zero(Vec3{0.6f, 0.8f, 0.0f});
+    frame.lighting.sun_light = {3.0f, 3.0f, 3.0f};
+    frame.lighting.sky_light = {0.1f, 0.1f, 0.1f};
+    frame.lighting.ground_light = {0.1f, 0.1f, 0.1f};
+    const auto draw = [&](DebugView view) {
+        frame.settings.debug_view = view;
+        for (int i = 0; i < 40; ++i) { // (pages are asked for, read back and drawn; the wider filters' after)
+            rhi::CommandList* cmd = device->begin_frame(nullptr);
+            GIANT_CHECK(cmd != nullptr);
+            if (cmd != nullptr) {
+                renderer->render(*cmd, target, frame);
+                device->end_frame();
+            }
+        }
+        device->wait_idle();
+        return device->read_texture(target);
+    };
+    const auto lit = draw(DebugView::lit);
+    GIANT_CHECK(renderer->last_stats().multisampled);
+    GIANT_CHECK(renderer->last_stats().shadows && renderer->last_stats().shadow_waiting == 0);
+    const auto search = draw(DebugView::shadow_search);
+    GIANT_CHECK(lit.size() == k_w * k_h * 4 && search.size() == lit.size());
+    if (lit.size() == k_w * k_h * 4 && search.size() == lit.size()) {
+        const auto at = [](const std::vector<u8>& p, u32 x, u32 y, u32 channel) {
+            return int{p[(static_cast<usize>(y) * k_w + x) * 4 + channel]};
+        };
+        // The row of the seam against the rows two above and two below, all across the picture
+        // (shade, soft edge and sun): the same light, and the same in the shadow search's view
+        // (its blue the level the pixel reads, which a surface without the soft edge left at 0).
+        int apart = 0, apart_view = 0, edge = 0, blue = 0;
+        const int dark = at(lit, 2, seam_row - 2, 0), sunny = at(lit, k_w / 2 + 16, seam_row - 2, 0);
+        for (u32 x = 0; x < k_w; ++x) {
+            const int beside = at(lit, x, seam_row - 2, 0);
+            edge += beside > dark + (sunny - dark) / 8 && beside < sunny - (sunny - dark) / 8 ? 1 : 0;
+            blue = std::max(blue, at(search, x, seam_row - 2, 2));
+            for (const u32 other : {seam_row - 2, seam_row + 2}) {
+                apart = std::max(apart, std::abs(at(lit, x, seam_row, 0) - at(lit, x, other, 0)));
+                for (u32 c = 0; c < 3; ++c) {
+                    apart_view = std::max(apart_view, std::abs(at(search, x, seam_row, c) - at(search, x, other, c)));
+                }
+            }
+        }
+        std::printf("ground seam: dark %d, sunny %d, the soft edge %d pixels; the seam's row is %d apart from the rows beside it, "
+                    "%d in the search view (blue up to %d)\n",
+                    dark, sunny, edge, apart, apart_view, blue);
+        GIANT_CHECK(dark < sunny / 2 && edge >= 8);
+        GIANT_CHECK(apart <= 3);
+        GIANT_CHECK(apart_view <= 3);
+    }
+    GIANT_CHECK(!device->device_lost());
+    GIANT_CHECK(device->validation_errors() == 0);
+    device->destroy(target);
+}
+
 GIANT_TEST("render: d3d12 a soft shadow's slanting edge is a straight line, not a staircase of shadow texels") {
     rhi::DeviceDesc desc;
     desc.backend = rhi::Backend::d3d12;

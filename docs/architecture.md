@@ -940,7 +940,12 @@ an offline cooker can use it without a device.
   other surfaces take the screen's one-a-pixel images (ambient
   occlusion, contact shadows, characters' occlusion) only where they
   lie right by the own surface (a crease), trace no voxel
-  reflection cone and ask for no texture detail; the ground behind an edge gets
+  reflection cone and ask for no texture detail, and look their sun
+  shadow up without the soft edge; one that is the own surface going on
+  (right by it and facing as it does: the seam of two ground meshes or
+  two pieces of one floor) takes the own surface's shadow for its own
+  (`SunLent`), or a soft shadow crossing the seam showed it as a line
+  one pixel thin; the ground behind an edge gets
   its layers from `terrain.slang`, which fills the pixel's texel for it
   when the pixel's own surface is not ground. Cut-out materials keep a
   share of the samples by how far their alpha is over the cutoff against
