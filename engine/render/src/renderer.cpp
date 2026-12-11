@@ -7407,6 +7407,8 @@ bool Renderer::draw_sky(rhi::CommandList& cmd, const FrameData& data, const Fram
     p.snow = unit(sky.snow);
     p.wetness = unit(sky.wetness);
     p.snow_cover = unit(sky.snow_cover);
+    // (Snow blown off the ground: 8 bits in atmosphere's 8 to 15.)
+    p.atmosphere = (p.atmosphere & ~0xff00u) | (static_cast<u32>(unit(sky.blown) * 255.0f + 0.5f) << 8u);
     p.wind[0] = std::clamp(finite(sky.wind.x, 0.0f), -200.0f, 200.0f);
     p.wind[1] = std::clamp(finite(sky.wind.z, 0.0f), -200.0f, 200.0f);
     // Wrapped: what falls repeats every 64 s without a seam.

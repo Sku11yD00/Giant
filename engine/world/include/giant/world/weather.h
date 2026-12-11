@@ -72,6 +72,7 @@ Falling falling(const Weather& w);
 struct SnowHaze {
     float density = 0.0f; // optical depth a metre at height 0
     float falloff = 0.0f; // per metre up (its height to halve: ln 2 / falloff)
+    float blown = 0.0f;   // 0 to 1: how much lying snow the wind lifts (the renderer's drifting streaks)
 };
 SnowHaze snow_haze(const Weather& w, float snow_cover);
 

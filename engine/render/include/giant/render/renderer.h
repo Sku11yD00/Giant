@@ -491,6 +491,7 @@ struct Sky {
     Vec3 wind{};
     float wetness = 0.0f;
     float snow_cover = 0.0f;
+    float blown = 0.0f; // 0 to 1: dry snow lifted off the ground by a gale (drifting streaks over it)
     double time = 0.0; // seconds: what falls moves with it
     // The night sky (world/clock.h): stars fixed to the sky's own frame,
     // `celestial`'s rows taking a world direction into it, so they turn

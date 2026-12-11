@@ -543,10 +543,12 @@ SnowHaze snow_haze(const Weather& w, float snow_cover) {
     // snow only (a thawing cover sticks). (The fog thins with height above
     // 0, not above the ground: a drift kept this deep still shows on hills.)
     const float t = std::isfinite(w.temperature) ? w.temperature : 10.0f;
-    const float blown = cover * smooth01(7.0f, 20.0f, wind) * std::clamp(-t / 3.0f, 0.0f, 1.0f) * 0.012f;
+    const float lifted = cover * smooth01(7.0f, 20.0f, wind) * std::clamp(-t / 3.0f, 0.0f, 1.0f);
+    const float blown = lifted * 0.012f;
     const float blown_falloff = std::log(2.0f) / 60.0f;
     SnowHaze h;
     h.density = falling_snow + blown;
+    h.blown = lifted;
     // (Keeping the depth straight up: harmonic, not a density-weighted rate.)
     h.falloff = h.density > 0.0f ? h.density / (falling_snow / fall_falloff + blown / blown_falloff) : 0.0f;
     return h;

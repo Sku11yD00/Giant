@@ -153,6 +153,7 @@ render::Sky weather_sky(const world::Lighting& lighting, const std::optional<wor
     // one squash all the rest down to its height).
     const world::SnowHaze snow = world::snow_haze(w, ground.snow_cover);
     sky.fog_density = fog + snow.density;
+    sky.blown = snow.blown;
     sky.fog_falloff = sky.fog_density > 0.0f
                           ? sky.fog_density / (fog / fog_falloff + (snow.density > 0.0f ? snow.density / snow.falloff : 0.0f))
                           : fog_falloff;

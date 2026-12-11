@@ -101,6 +101,7 @@ struct Sky {
     float2 cover_origin;  // camera-relative x, z of the cover map's corner
     float cover_size;     // metres
     uint weather_flags;   // bit 0: falling; bit 1: wet and snowy surfaces; bit 2: the cover map
+    float blown;          // 0 to 1: dry snow lifted off the ground by a gale (atmosphere bits 8-15)
     float2 place;         // the camera's x, z wrapped at k_weather_wrap metres
     float pixel_angle;    // radians a pixel spans
     uint atmosphere;      // bit 0: light scattered many times; bit 1: the air over the view; bit 2: sky_ambient
@@ -146,6 +147,7 @@ static const float k_fog_sun_most = 0.75;
 static const uint k_cover_bodies = 64;      // big bodies over the cover map at most (gpu: renderer.h k_cover_bodies)
 static const uint k_cover_size = 256;       // texels a side (gpu: renderer.cpp k_cover_size)
 static const float k_weather_wrap = 4096.0; // metres: ground patterns repeat this far
+static const float k_drift_cycle = 4.0; // seconds: blown snow's layers start again (3584 s of wrapped time holds a whole number)
 
 Sky load_sky(uint descriptor, uint offset) {
     ByteAddressBuffer b = read_buffer(descriptor);
@@ -210,6 +212,7 @@ Sky load_sky(uint descriptor, uint offset) {
     s.place = r14.xy;
     s.pixel_angle = r14.z;
     s.atmosphere = asuint(r14.w);
+    s.blown = float((s.atmosphere >> 8u) & 255u) / 255.0;
     s.voxel_pool = r15.x;
     s.voxel_table = r15.y;
     s.voxel_levels = r15.z;
@@ -1072,8 +1075,31 @@ void weather_surface(Sky s, float3 p, float wet_already, inout float3 base, inou
     const float lumps = weather_noise(at, 1.6, 23u); // cells that divide k_weather_wrap
     const float facing = smoothstep(0.3, 0.7, up + (lumps - 0.5) * 0.2);
     const float snow = saturate(s.snow_cover * 1.4 - lumps * 0.4) * facing * open;
-    base = lerp(base, float3(0.86, 0.88, 0.92), snow);
+    // (A little bluer than grey: under a low warm sun it read cream.)
+    base = lerp(base, float3(0.88, 0.91, 0.97), snow);
     rough = lerp(rough, 0.7, snow);
+    // Snow blown off the ground in a gale: pale streaks a few metres long
+    // snaking over it along the wind (two layers sliding downwind, each
+    // faded out as it starts again, so they never jump).
+    if (s.blown > 0.0 && snow > 0.0) {
+        const float wind = length(s.wind);
+        if (wind > 0.1) {
+            const float2 along = s.wind / wind;
+            const float2 q = float2(dot(at, along), dot(at, float2(-along.y, along.x)));
+            float drift = 0.0;
+            [unroll] for (int layer = 0; layer < 2; ++layer) {
+                const float phase = frac(s.time / k_drift_cycle + 0.5 * float(layer));
+                const float weight = 1.0 - abs(2.0 * phase - 1.0);
+                const float2 moved = float2(q.x - wind * 0.7 * phase * k_drift_cycle, q.y);
+                const float n = weather_noise(float2(moved.x * 0.2, moved.y * 2.5), 1.0, 31u + uint(layer)) * 0.7 +
+                                weather_noise(float2(moved.x * 0.5, moved.y * 6.0), 1.0, 41u + uint(layer)) * 0.3;
+                drift += weight * smoothstep(0.5, 0.8, n);
+            }
+            const float amount = saturate(drift) * s.blown * snow;
+            base = lerp(base, float3(0.97, 0.98, 1.0), amount * 0.7);
+            rough = lerp(rough, 0.95, amount);
+        }
+    }
     metal = lerp(metal, 0.0, snow);
     n = normalize(lerp(n, float3(0.0, 1.0, 0.0), snow * 0.5));
 }

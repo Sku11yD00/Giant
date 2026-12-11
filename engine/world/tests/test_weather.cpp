@@ -325,6 +325,7 @@ GIANT_TEST("weather: snow in the air hides the distance, a blizzard most, and a 
     gale.temperature = -10.0f;
     const SnowHaze drift = snow_haze(gale, 1.0f);
     GIANT_CHECK(drift.density > 0.01f && std::log(2.0f) / drift.falloff < 80.0f);
+    GIANT_CHECK(drift.blown > 0.9f && snow_haze(*weather_preset("snow"), 1.0f).blown == 0.0f); // the snow preset's 3 m/s lifts none
     GIANT_CHECK(snow_haze(gale, 0.0f).density == 0.0f);
     gale.temperature = 3.0f; // thawing snow sticks
     GIANT_CHECK(snow_haze(gale, 1.0f).density == 0.0f);
