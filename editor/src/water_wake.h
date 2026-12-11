@@ -118,7 +118,9 @@ class WaterWake {
     // surfaces show it (compared half a second apart: the GPU's numbers a
     // few frames old, on the corners wet both times). With none read (the
     // water not drawn) it stays awake, and counts from nothing once one is.
-    bool settled() const { return m_grid != nullptr && m_still >= m_settings.still_seconds; }
+    // (And its mud settled: the scene's water, drawn again when it sleeps, has none.)
+    bool settled() const { return m_grid != nullptr && m_still >= m_settings.still_seconds && m_mud < k_mud_asleep; }
+    static constexpr float k_mud_asleep = 0.05f;
     double still_for() const { return m_still; }
     // What it leaves as it goes to sleep (when settled; else nothing, and
     // it stays awake): the water standing where the scene has none (a
@@ -185,6 +187,32 @@ class WaterWake {
     // at most (the ground beyond stays as authored, however steep).
     static constexpr double k_loose_reach = 2.0;
     bool take_worn(Worn& out);
+    // How it looks and sounds (piece 6). mud(): 0 to 1, the ground stirred into its water: up
+    // with a dent struck in it and with ground sliding and being cut (all of it at k_mud_volume
+    // cubic metres moved), settling in seconds once the ground rests (so little is left when it
+    // sleeps and the scene's water is drawn again: it does not sleep with more than
+    // k_mud_asleep; mud delays sleep for seconds only: once carving alone has held it awake
+    // k_carve_awake seconds no more is stirred in). rush(): where its water runs fast (2 m/s and
+    // more over the speed the water there was woken at, which is heard as the river already;
+    // all of it by 4 m/s more) and how loud (0: none; 1: 20 m^2 of it; 3 at most), as the
+    // surface last read had it and none when none was read for over a second and three
+    // updates (then it does not count as still either): heard as a river is (hear_rush).
+    float mud() const { return m_mud; }
+    struct Rush {
+        DVec3 at{};
+        float loud = 0.0f;
+    };
+    const Rush& rush() const { return m_rush; }
+    static constexpr double k_mud_volume = 4.0;
+    // `look` with `mud` (0 to 1) stirred in: more turbid, its colour toward wet earth's.
+    static render::WaterLook muddied(const render::WaterLook& look, float mud);
+    // The frame's looks with the window's own: `looks` (the scene's) and after them the
+    // window's (`look` of them, or the default past them) muddied, into `out`. False (`out`
+    // not to be used) with next to no mud, or no room for one more look
+    // (render::k_max_water_looks: then it is drawn as the scene's water). `out` must not be
+    // what `looks` views (it is written while they are read).
+    static bool look_for_frame(std::span<const render::WaterLook> looks, u32 look, float mud,
+                               std::vector<render::WaterLook>& out);
     double carved() const { return m_carved; } // ground fast water cut and built in the last window woken, so far (m^3)
     u64 carves() const { return m_carves; }   // passes in which it did, ever
     double slumped() const { return m_slumped; } // ground moved in the last window woken, so far (m^3)
@@ -292,8 +320,14 @@ class WaterWake {
     GroundSlumpBox m_free_box{1, 1, 0, 0}; // all the ground free to move (none)
     u64 m_read = 0, m_carve_read = 0;      // surfaces kept, and the one last carved on
     double m_carve_since = 0.0;            // seconds since the last carve
+    bool m_carve_seen = false;             // the last pass cut fast enough to be seen (and to keep it awake)
     double m_carve_held = 0.0;             // seconds carving alone has kept it awake since the last dent
     bool m_carve_rest = true;              // the last carve moved nothing
+    float m_mud = 0.0f;
+    Rush m_rush;
+    std::vector<float> m_own; // by cell: the speed the water there was woken at (a lake's: 0)
+    double m_read_at = 0.0;   // the clock at the last surface read
+    u32 m_unwatched = 0;      // updates since
     double m_carved = 0.0;
     u64 m_carves = 0;
     std::vector<float> m_rest; // the ground as it lay before the dent that woke it

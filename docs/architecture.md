@@ -5346,6 +5346,39 @@ water (what a cell loses its neighbour downstream gains in the same
 pass); banks above the water are only undercut through the slide; one
 `carry` for all ground.
 
+**How it looks and sounds (piece 6).** The moving water carries what the
+ground gives it: `WaterWake::mud()` (0 to 1) goes to a half with a dent
+struck in the window and up with every cubic metre that slides or is cut
+(all of it at 4 m^3), and settles by half in 8 s while ground still
+moves, in 1.5 s once it rests; the window does not sleep with more than
+a twentieth left (`settled()`), so the scene's water drawn again
+changes little to the eye (mud delays sleep for seconds only: once
+carving alone has kept a window awake as long as it may, nothing more is
+stirred in). With more than a hundredth, and room for one more
+look, the editor gives the window a look of its own for the frame
+(`WaterWake::look_for_frame`, `muddied`: the scene's water's look, more
+turbid and toward wet earth's colour, after the scene's looks; the voxel
+world keeps the scene's). Water falling is white as fast water is:
+`water_sim_mesh.slang` whitens a corner from a surface sloping 1 in 4,
+all of it by 1 in 1, where it runs 0.5 m/s and more (over a hole's lip,
+down a breach; not a film standing on a steep bank), beside the 2 to
+6 m/s it had. And it is heard: `WaterWake::rush()` is where the surface
+last read runs fast (2 m/s and more over the speed the water there was
+woken at, corner by corner, which is heard as the river already) and how
+much of it does (20 m^2 as loud as 1, 3 at most; none once no surface
+has been read for over a second and three updates, and such a window
+does not count as still either: it does not sleep on a surface it has
+not seen),
+and `hear_rush` (audio_state.h) adds it to the rivers heard, by 1 over
+its distance from where it is. Measured: a crater 12 m wide struck in a
+lake is all mud while its walls slide and under a tenth about 26 s after
+the dent. Not yet: mud is one value for the window (not a cloud that drifts
+downstream) and the camera under the window sees the scene's water;
+water white only for falling slowly is not heard; no spray or splash
+particles from the water that moves; the mesh's white water has no test
+(it is made on the GPU), and none of it has been seen or heard on a real
+GPU and speakers.
+
 ## Navigation
 
 `giant/nav/nav.h` says where people can walk and finds the way. The
