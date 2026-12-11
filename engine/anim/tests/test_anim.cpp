@@ -9,6 +9,7 @@
 #include <cmath>
 #include <numbers>
 #include <string>
+#include <vector>
 
 using namespace giant;
 using namespace giant::anim;
@@ -496,4 +497,66 @@ GIANT_TEST("anim: the player's morph weights rest, play, fade and blend as the p
     player.evaluate_morphs(clips, scratch, few);
     player.evaluate_morphs(clips, scratch, many);
     GIANT_CHECK(few[0] == 0.1f && many[2] == 0.7f && many[3] == 0.0f && many[4] == 0.0f);
+}
+
+GIANT_TEST("anim: a clip of another file's skeleton is joined to a character's by joint name") {
+    // The character: a root, a hip and two feet. The clip's file: the same rig with its joints in
+    // another order, a joint the character lacks ("prop"), and a foot posed lower at rest.
+    Skeleton character;
+    character.names = {"root", "hip", "foot_l", "foot_r"};
+    character.parents = {-1, 0, 1, 1};
+    character.rest = {JointTransform{}, JointTransform{{0.0f, 1.0f, 0.0f}}, JointTransform{{0.1f, -1.0f, 0.0f}},
+                      JointTransform{{-0.1f, -1.0f, 0.0f}}};
+    character.inverse_bind.resize(4);
+    Skeleton file;
+    file.names = {"root", "prop", "hip", "foot_r", "foot_l"};
+    file.parents = {-1, 0, 0, 2, 2};
+    file.rest = {JointTransform{}, JointTransform{}, JointTransform{{0.0f, 1.0f, 0.0f}},
+                 JointTransform{{-0.1f, -0.9f, 0.0f}}, JointTransform{{0.1f, -1.0f, 0.0f}}};
+    file.inverse_bind.resize(5);
+
+    Clip clip;
+    clip.name = "walk";
+    clip.duration = 1.0f;
+    Channel hip;
+    hip.joint = 2;
+    hip.path = Path::translation;
+    hip.times = {0.0f, 1.0f};
+    hip.values = {{0.0f, 1.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 1.5f, 0.0f}};
+    Channel prop = hip;
+    prop.joint = 1;
+    Channel left = hip;
+    left.joint = 4;
+    left.values = {{0.1f, -1.0f, 0.0f, 0.0f}, {0.1f, -0.8f, 0.0f, 0.0f}};
+    Channel smile;
+    smile.joint = 0;
+    smile.path = Path::morph;
+    smile.times = {0.0f};
+    smile.values = {{1.0f, 0.0f, 0.0f, 0.0f}};
+    clip.channels = {hip, prop, left, smile};
+
+    const Retargeted made = retarget_by_name(clip, file, character);
+    GIANT_CHECK(made.shared == 4);   // all but the prop
+    GIANT_CHECK(made.dropped == 2);  // the prop's channel, and the morph weight with no target to go to
+    GIANT_CHECK(made.clip.name == "walk" && made.clip.duration == 1.0f);
+    GIANT_CHECK(validate(made.clip, character).empty());
+    std::vector<JointTransform> pose(character.size());
+    sample(character, made.clip, 1.0f, pose);
+    GIANT_CHECK(near(pose[1].translation, {0.0f, 1.0f, 1.5f}));  // the hip, moved by its name
+    GIANT_CHECK(near(pose[2].translation, {0.1f, -0.8f, 0.0f})); // the left foot
+    // The right foot is not moved by the clip: it stands as its own file's rest has it.
+    GIANT_CHECK(near(pose[3].translation, {-0.1f, -0.9f, 0.0f}));
+
+    // The morph weight goes to a target that is there.
+    const std::vector<u32> morphs = {3};
+    const Retargeted with_morphs = retarget_by_name(clip, file, character, morphs);
+    GIANT_CHECK(with_morphs.dropped == 1);
+    GIANT_CHECK(validate(with_morphs.clip, character, 4).empty());
+
+    // A rig with no name in common has nothing to give.
+    Skeleton other = file;
+    other.names = {"a", "b", "c", "d", "e"};
+    const Retargeted none = retarget_by_name(clip, other, character);
+    GIANT_CHECK(none.shared == 0);
+    GIANT_CHECK(none.dropped == 4);
 }

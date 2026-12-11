@@ -2,6 +2,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <string_view>
+#include <unordered_map>
 #include <vector>
 
 namespace giant::anim {
@@ -154,6 +156,68 @@ std::string validate(const Clip& clip, const Skeleton& skeleton, usize morph_tar
         }
     }
     return {};
+}
+
+Retargeted retarget_by_name(const Clip& clip, const Skeleton& from, const Skeleton& to, std::span<const u32> morphs) {
+    Retargeted out;
+    out.clip.name = clip.name;
+    out.clip.duration = clip.duration;
+    std::unordered_map<std::string_view, u32> by_name;
+    for (usize j = 0; j < to.names.size() && j < to.size(); ++j) by_name.emplace(to.names[j], static_cast<u32>(j));
+    std::vector<u32> joint_in_to(from.size(), k_no_joint);
+    for (usize j = 0; j < from.size() && j < from.names.size(); ++j) {
+        if (const auto it = by_name.find(from.names[j]); it != by_name.end()) {
+            joint_in_to[j] = it->second;
+            ++out.shared;
+        }
+    }
+    // What the clip moves of each of `to`'s joints (translation, rotation, scale).
+    std::vector<std::array<bool, 3>> moved(to.size(), {false, false, false});
+    for (const Channel& c : clip.channels) {
+        Channel made = c;
+        if (c.path == Path::morph) {
+            if (c.joint >= morphs.size() || morphs[c.joint] == k_no_joint) {
+                ++out.dropped;
+                continue;
+            }
+            made.joint = morphs[c.joint];
+        } else {
+            if (c.joint >= joint_in_to.size() || joint_in_to[c.joint] == k_no_joint) {
+                ++out.dropped;
+                continue;
+            }
+            made.joint = joint_in_to[c.joint];
+            moved[made.joint][static_cast<usize>(c.path)] = true;
+        }
+        out.clip.channels.push_back(std::move(made));
+    }
+    // Joints the clip leaves at its own file's rest: held there where the rest here differs.
+    for (usize j = 0; j < joint_in_to.size() && j < from.rest.size(); ++j) {
+        const u32 t = joint_in_to[j];
+        if (t == k_no_joint || t >= to.rest.size()) continue;
+        const JointTransform& a = from.rest[j];
+        const JointTransform& b = to.rest[t];
+        const auto hold = [&](Path path, const Vec4& value) {
+            Channel c;
+            c.joint = t;
+            c.path = path;
+            c.interpolation = Interpolation::step;
+            c.times = {0.0f};
+            c.values = {value};
+            out.clip.channels.push_back(std::move(c));
+        };
+        const auto apart = [](const Vec3& x, const Vec3& y) {
+            return std::fabs(x.x - y.x) + std::fabs(x.y - y.y) + std::fabs(x.z - y.z) > 1e-5f;
+        };
+        if (!moved[t][0] && apart(a.translation, b.translation)) {
+            hold(Path::translation, {a.translation.x, a.translation.y, a.translation.z, 0.0f});
+        }
+        if (!moved[t][1] && std::fabs(dot(a.rotation, b.rotation)) < 1.0f - 1e-6f) {
+            hold(Path::rotation, {a.rotation.x, a.rotation.y, a.rotation.z, a.rotation.w});
+        }
+        if (!moved[t][2] && apart(a.scale, b.scale)) hold(Path::scale, {a.scale.x, a.scale.y, a.scale.z, 0.0f});
+    }
+    return out;
 }
 
 void sample(const Skeleton& skeleton, const Clip& clip, float time, std::span<JointTransform> local) {

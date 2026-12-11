@@ -31,7 +31,6 @@
 
 namespace giant::anim {
 
-inline constexpr u32 k_no_joint = ~u32{0};
 inline constexpr u32 k_no_frame = ~u32{0};
 inline constexpr usize k_motion_horizons = 3;
 inline constexpr usize k_motion_features = 27;
@@ -55,7 +54,8 @@ struct MotionJoints {
 
 // The joints by their names as the usual rigs have them ("Hips" or
 // "pelvis"; "LeftFoot", "foot_l", "L_Foot"; any prefix up to a ':' or '|'
-// ignored, case and punctuation too). k_no_joint for one not found.
+// ignored, case and punctuation too; Character Creator's "CC_Base_Hip",
+// "CC_Base_L_Foot", "CC_Base_R_Foot"). k_no_joint for one not found.
 MotionJoints find_motion_joints(const Skeleton& skeleton);
 
 struct MotionClip {

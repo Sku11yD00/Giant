@@ -1120,6 +1120,7 @@ void normalize_meshes(world::Scene& scene) {
         }
     }
     for (world::PersonLook& look : scene.person_looks) look.mesh = MeshLibrary::normalize(look.mesh);
+    MeshLibrary::normalize_animations(scene.character_animations);
 }
 
 // The mesh files the scene's entities, kits, scatter and people draw (normalized, once each).
@@ -1901,8 +1902,9 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
                  return CommandResult::failure(path_to_utf8(path) + ": " + error->message);
              }
              normalize_meshes(loaded);
-             // Meshes it uses are imported now; one that fails leaves its
-             // entities invisible until it is fixed, but the scene loads.
+             // Meshes it uses are imported now, with their characters' animation files; one that
+             // fails leaves its entities invisible until it is fixed, but the scene loads.
+             if (state.meshes != nullptr) state.meshes->follow_animations(loaded.character_animations);
              Json mesh_errors = import_meshes(state, meshes_used(loaded));
              const usize count = loaded.size();
              swap_scene(state, std::move(loaded), context);
@@ -1970,6 +1972,7 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
                      if (piece.shape == world::Shape::mesh) meshes.push_back(piece.mesh);
                  }
              }
+             if (state.meshes != nullptr) state.meshes->follow_animations(state.scene.character_animations);
              Json mesh_errors = import_meshes(state, meshes);
              // The mods' scripts that run with this opening (the main loop loads them after this frame).
              state.mods_scripts = mods_scripts(folder, state.world->mods_laid(),
@@ -2175,7 +2178,10 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
          "A glow only an emissive map places is no glow (emissive "
          "maps are not drawn): give emissive on the entity or part. Cut-out materials with no map, or on the first part, "
          "draw solid and are warned of. (More than 16: drawn whole with "
-         "the busiest material, its maps only if it covers three quarters of the triangles.) Not undoable: it loads an asset and changes no entity.",
+         "the busiest material, its maps only if it covers three quarters of the triangles.) `reload` of a character "
+         "reads its animation files (add_animations) again too, and `reload` of an animation file alone reads it again "
+         "and gives its characters their clips anew (returning `animation_file` true and its `characters`). Not "
+         "undoable: it loads an asset and changes no entity.",
          Json{{"type", "object"},
               {"additionalProperties", false},
               {"required", {"path"}},
@@ -2188,6 +2194,17 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
                  return CommandResult::failure("meshes cannot be imported in this editor");
              }
              const std::string path = args["path"].get<std::string>();
+             // An animation file a character's clips came from (add_animations): read again, and its
+             // characters given their clips anew. (Not a mesh of its own unless it is imported as one.)
+             if (args.value("reload", false) && state.meshes->is_animation_file(path)) {
+                 std::string error;
+                 const std::vector<std::string> characters = state.meshes->reload_animations(path, error);
+                 if (!error.empty()) return CommandResult::failure(MeshLibrary::normalize(path) + ": " + error);
+                 if (state.meshes->find(path) == nullptr) {
+                     return CommandResult::success({{"path", MeshLibrary::normalize(path)}, {"animation_file", true},
+                                                    {"characters", characters}});
+                 }
+             }
              const MeshLibrary::Loaded m = args.value("reload", false) ? state.meshes->reload(path)
                                                                         : state.meshes->load(path);
              if (m.mesh == nullptr) {

@@ -27,6 +27,7 @@ inline constexpr float k_max_clip_seconds = 3600.0f; // an hour
 inline constexpr usize k_max_keys = 8'000'000;       // over all of a file's clips
 inline constexpr usize k_max_clips = 4096;           // a file's animations
 inline constexpr usize k_max_clip_name_bytes = 128;  // longer names are cut at import (world::k_max_name_bytes)
+inline constexpr u32 k_no_joint = ~u32{0};
 
 struct JointTransform {
     Vec3 translation{};
@@ -74,6 +75,24 @@ struct Clip {
 // joints and targets in range, times finite and increasing within [0,
 // k_max_clip_seconds], one value (three when cubic) per key, finite values.
 std::string validate(const Clip& clip, const Skeleton& skeleton, usize morph_targets = 0);
+
+// A clip made for another skeleton of the same rig (`from`: a character's
+// animation exported in a file of its own) as one for `to`, joint by joint
+// by name (exact names; the first of a name twice in `to`). A channel of a
+// joint `to` has none of that name for is dropped, and so is a morph
+// weight channel whose target `morphs` (one per target of `from`'s file:
+// `to`'s target, or k_no_joint) does not map; both are counted in
+// `dropped`. A joint both have that the clip does not move is held at
+// `from`'s rest where `to`'s rest is not the same, so the clip poses it as
+// its own file did. `shared`: how many of `from`'s joints `to` has (0: the
+// rigs have nothing in common, and the clip has no joint channels).
+struct Retargeted {
+    Clip clip;
+    usize dropped = 0;
+    usize shared = 0;
+};
+Retargeted retarget_by_name(const Clip& clip, const Skeleton& from, const Skeleton& to,
+                            std::span<const u32> morphs = {});
 
 // The clip's pose at `time` (seconds, clamped to the clip; each channel
 // holds its first and last keys before and after them): the rest pose,

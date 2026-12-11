@@ -2825,7 +2825,10 @@ simulation share one definition and none of it needs a GPU.
   already lie further off than the best found; it allocates nothing.
   Measured: 180,000 frames (100 minutes of clips) searched in about
   0.26 ms, built in 0.1 s; building belongs on a job. `find_motion_joints`
-  finds the hips and feet by the usual rig names, `clip_loops` tells a
+  finds the hips and feet by the usual rig names (Mixamo's, Unreal's,
+  Character Creator's `CC_Base_Hip`, `CC_Base_L_Foot`: its prefix is
+  taken off first, and its `CC_Base_Pelvis` under the hips is not
+  them), `clip_loops` tells a
   loop from a one-off clip. A search takes how much the pose counts
   beside the way ahead (0 for a first frame, when no pose shows yet).
 - **The matcher** (`matcher.h`, C7b). `MotionMatcher` keeps one frame
@@ -2932,6 +2935,33 @@ runs it holds ufbx's scene, then the .glb, then the glTF read, one after
 the other (each freed before the next grows), so its peak is the largest
 of them beside what is already made, not their sum (not measured on a
 full Character Creator export yet).
+
+**Animations in files of their own** (`add_animations`). A character is
+made once and its animations over time: Character Creator's "FBX Options:
+Motion" export writes a skeleton and its clip with no mesh. Such a file is
+read by the same importer as the character (`import_fbx_animations`,
+`import_gltf_animations`: a file with no skinned mesh gives its bones, or
+the nodes its animations move and those above them, and its clips), so
+both are in metres with Y up. `anim::retarget_by_name` joins each clip to
+the character's skeleton joint by joint by name: channels of joints the
+character lacks are dropped and counted, and a joint the clip leaves at
+its own file's rest is held there where the character's rest differs; a
+file with no joint name in common is refused. The scene keeps, by the
+character's mesh path, the list of its animation files
+(`Scene::character_animations`, saved as `character_animations` in scene
+and world files, sorted by mesh). `MeshLibrary` follows that list (after
+a command, a scene loaded, an undo: the main loop compares it each frame,
+which costs a comparison of a few strings when nothing changed): a loaded
+character whose list changed gets a new `Skinned`, a copy of the old with
+its own clips and then each file's (`Skinned::clip_files` says which file
+each came from), names kept unique; one imported later gets them as it is
+built. Entities animating it pick the new one up as they do a reload, and
+motion matching's databases, kept per `Skinned` and list of clips, are
+built again. Each file is read once and kept while a list names it; it is
+read again by `import_mesh`'s `reload` of it or of its character. Reading
+is a load-time step on the thread that asks (the command's, as an import
+is), never per frame; the copy holds the character's geometry twice until
+the entities let the old one go (a frame).
 
 **Character Creator characters** (`editor/src/cc_character.h`). Reallusion
 Character Creator's FBX export writes `<name>.fbx`, `<name>.json` and a

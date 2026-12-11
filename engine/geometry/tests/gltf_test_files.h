@@ -320,6 +320,34 @@ inline std::vector<u8> skinned_arm(const SkinOptions& o = {}) {
     return make_glb(json, bin);
 }
 
+// --- An arm's animations alone ---------------------------------------------
+//
+// A file of animations with no mesh and no skin, for the skinned arm above:
+// nodes `prefix`"shoulder", `prefix`"elbow" 1 m up it and `prefix`"hand" 1 m
+// up that (the arm has no hand), and one clip `name` (1 s): the elbow a
+// quarter turn about z (as the arm's "bend") and the hand from 0 to 0.5 m
+// along x.
+inline std::vector<u8> arm_motion(const std::string& name = "wave", const std::string& prefix = "") {
+    std::vector<u8> bin;
+    const float s = std::sqrt(0.5f);
+    append(bin, std::vector<float>{0.0f, 1.0f});               // 0: times, 8 bytes
+    append(bin, std::vector<float>{0, 0, 0, 1, 0, 0, s, s});   // 8: rotations, 32 bytes
+    append(bin, std::vector<float>{0, 1, 0, 0.5f, 1, 0});      // 40: translations, 24 bytes
+    const std::string json =
+        R"({"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]}],"nodes":[)"
+        R"({"name":")" + prefix + R"(shoulder","children":[1]},)"
+        R"({"name":")" + prefix + R"(elbow","translation":[0,1,0],"children":[2]},)"
+        R"({"name":")" + prefix + R"(hand","translation":[0,1,0]}],)"
+        R"("animations":[{"name":")" + name + R"(","samplers":[{"input":0,"output":1},{"input":0,"output":2}],)"
+        R"("channels":[{"sampler":0,"target":{"node":1,"path":"rotation"}},{"sampler":1,"target":{"node":2,"path":"translation"}}]}],)"
+        R"("buffers":[{"byteLength":64}],"bufferViews":[{"buffer":0,"byteLength":8},{"buffer":0,"byteOffset":8,"byteLength":32},)"
+        R"({"buffer":0,"byteOffset":40,"byteLength":24}],"accessors":[)"
+        R"({"bufferView":0,"componentType":5126,"count":2,"type":"SCALAR","min":[0],"max":[1]},)"
+        R"({"bufferView":1,"componentType":5126,"count":2,"type":"VEC4"},)"
+        R"({"bufferView":2,"componentType":5126,"count":2,"type":"VEC3"}]})";
+    return make_glb(json, bin);
+}
+
 // --- A skinned walker --------------------------------------------------------
 //
 // Three joints by the usual names: "Hips" 1 m up, "LeftFoot" and

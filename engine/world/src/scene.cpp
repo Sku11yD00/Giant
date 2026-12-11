@@ -253,7 +253,8 @@ Scene::Identity& Scene::Identity::operator=(const Identity&) {
 
 Scene::Scene(const Scene& other)
     : lighting(other.lighting), kits(other.kits), terrain(other.terrain), scatter(other.scatter), recipe(other.recipe),
-      weather(other.weather), clock(other.clock), player_start(other.player_start), key_binds(other.key_binds), water(other.water), places(other.places),
+      weather(other.weather), clock(other.clock), player_start(other.player_start), key_binds(other.key_binds),
+      character_animations(other.character_animations), water(other.water), places(other.places),
       person_looks(other.person_looks), people(other.people), next_person_id(other.next_person_id),
       routines(other.routines), behaviours(other.behaviours), routes(other.routes),
       particle_looks(other.particle_looks), effects(other.effects), m_entities(other.m_entities),
@@ -264,7 +265,8 @@ Scene::Scene(const Scene& other)
 Scene::Scene(Scene&& other) noexcept
     : lighting(other.lighting), kits(std::move(other.kits)), terrain(std::move(other.terrain)),
       scatter(std::move(other.scatter)), recipe(std::move(other.recipe)), weather(other.weather), clock(other.clock), player_start(other.player_start),
-      key_binds(std::move(other.key_binds)), water(std::move(other.water)), places(std::move(other.places)), person_looks(std::move(other.person_looks)),
+      key_binds(std::move(other.key_binds)), character_animations(std::move(other.character_animations)),
+      water(std::move(other.water)), places(std::move(other.places)), person_looks(std::move(other.person_looks)),
       people(std::move(other.people)), next_person_id(other.next_person_id),
       routines(std::move(other.routines)), behaviours(std::move(other.behaviours)), routes(std::move(other.routes)),
       particle_looks(std::move(other.particle_looks)),
@@ -297,6 +299,7 @@ Scene& Scene::operator=(Scene&& other) noexcept {
         clock = other.clock;
         player_start = other.player_start;
         key_binds = std::move(other.key_binds);
+        character_animations = std::move(other.character_animations);
         water = std::move(other.water);
         places = std::move(other.places);
         person_looks = std::move(other.person_looks);
@@ -919,6 +922,12 @@ Json key_binds_json(const std::vector<KeyBind>& binds) {
     return list;
 }
 
+Json character_animations_json(const std::vector<CharacterAnimations>& list) {
+    Json out = Json::array();
+    for (const CharacterAnimations& c : list) out.push_back({{"mesh", c.mesh}, {"files", c.files}});
+    return out;
+}
+
 Json clock_json(const Clock& c) {
     return {
         {"on", c.on},
@@ -1355,6 +1364,32 @@ Json damage_json(CellDamage damage) {
 
 } // namespace
 
+std::string character_animations_problem(const std::vector<CharacterAnimations>& list) {
+    if (list.size() > k_max_animated_characters) {
+        return "more than " + std::to_string(k_max_animated_characters) + " characters";
+    }
+    for (usize i = 0; i < list.size(); ++i) {
+        const CharacterAnimations& c = list[i];
+        if (c.mesh.empty() || c.mesh.size() > k_max_mesh_path_bytes) {
+            return "a character's mesh must be 1 to " + std::to_string(k_max_mesh_path_bytes) + " bytes";
+        }
+        if (i > 0 && !(list[i - 1].mesh < c.mesh)) return c.mesh + " is listed twice";
+        if (c.files.empty() || c.files.size() > k_max_character_animation_files) {
+            return c.mesh + " must have 1 to " + std::to_string(k_max_character_animation_files) + " animation files";
+        }
+        for (usize f = 0; f < c.files.size(); ++f) {
+            if (c.files[f].empty() || c.files[f].size() > k_max_mesh_path_bytes) {
+                return c.mesh + ": an animation file's path must be 1 to " + std::to_string(k_max_mesh_path_bytes) + " bytes";
+            }
+            if (std::find(c.files.begin(), c.files.begin() + static_cast<std::ptrdiff_t>(f), c.files[f]) !=
+                c.files.begin() + static_cast<std::ptrdiff_t>(f)) {
+                return c.mesh + ": " + c.files[f] + " is listed twice";
+            }
+        }
+    }
+    return {};
+}
+
 std::string key_bind_problem(const KeyBind& bind) {
     const auto word = [](char ch) { return (ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9') || ch == '_'; };
     if (bind.key.empty() || bind.key.size() > 16 || !std::all_of(bind.key.begin(), bind.key.end(), word)) {
@@ -1397,6 +1432,9 @@ std::string save_scene(const Scene& scene) {
     }
     if (!scene.key_binds.empty()) {
         out["key_binds"] = key_binds_json(scene.key_binds);
+    }
+    if (!scene.character_animations.empty()) {
+        out["character_animations"] = character_animations_json(scene.character_animations);
     }
     if (!scene.water.empty()) {
         out["water"] = water_json(scene.water);
@@ -1703,6 +1741,46 @@ void read_key_binds(Reader& root, std::vector<KeyBind>& out, std::string& error)
     // (By key, as the editor keeps them, whatever order a file by hand has.)
     std::sort(binds.begin(), binds.end(), [](const KeyBind& a, const KeyBind& b) { return a.key < b.key; });
     out = std::move(binds);
+}
+
+void read_character_animations(Reader& root, std::vector<CharacterAnimations>& out, std::string& error) {
+    const Json* list = root.get("character_animations", false);
+    if (list == nullptr || !root.ok()) return;
+    if (!list->is_array() || list->size() > k_max_animated_characters) {
+        root.fail("character_animations",
+                  "must be an array of at most " + std::to_string(k_max_animated_characters) + " characters");
+        return;
+    }
+    std::vector<CharacterAnimations> read;
+    for (usize i = 0; i < list->size() && error.empty(); ++i) {
+        Reader r((*list)[i], "character_animations[" + std::to_string(i) + "]", error);
+        CharacterAnimations c;
+        r.string("mesh", c.mesh, true, k_max_mesh_path_bytes);
+        if (const Json* files = r.get("files", true); files != nullptr && r.ok()) {
+            if (!files->is_array()) {
+                r.fail("files", "must be an array of paths");
+            } else {
+                for (const Json& f : *files) {
+                    if (!f.is_string()) {
+                        r.fail("files", "must be an array of paths");
+                        break;
+                    }
+                    c.files.push_back(f.get<std::string>());
+                }
+            }
+        }
+        r.finish();
+        if (!r.ok()) return;
+        read.push_back(std::move(c));
+    }
+    if (!error.empty()) return;
+    // (By mesh, as the editor keeps them, whatever order a file by hand has.)
+    std::sort(read.begin(), read.end(), [](const CharacterAnimations& a, const CharacterAnimations& b) { return a.mesh < b.mesh; });
+    if (const std::string problem = character_animations_problem(read); !problem.empty()) {
+        root.fail("character_animations", problem);
+        return;
+    }
+    out = std::move(read);
 }
 
 void read_clock(const Json& json, Clock& c, std::string& error) {
@@ -3433,6 +3511,7 @@ std::optional<LoadError> load_scene(std::string_view text, Scene& out) {
         read_player_start(*start, scene.player_start, error);
     }
     read_key_binds(root, scene.key_binds, error);
+    read_character_animations(root, scene.character_animations, error);
     read_kits(root, scene.kits, error);
     read_scatter(root, scene.kits, scene.scatter, error);
     read_recipe(root, scene.recipe, error);
@@ -3576,6 +3655,9 @@ std::string save_world_index(const WorldIndex& world) {
     if (!world.key_binds.empty()) {
         out["key_binds"] = key_binds_json(world.key_binds);
     }
+    if (!world.character_animations.empty()) {
+        out["character_animations"] = character_animations_json(world.character_animations);
+    }
     if (!world.water.empty()) {
         out["water"] = water_json(world.water);
     }
@@ -3656,6 +3738,7 @@ std::optional<LoadError> load_world_index(std::string_view text, WorldIndex& out
         read_player_start(*start, world.player_start, error);
     }
     read_key_binds(root, world.key_binds, error);
+    read_character_animations(root, world.character_animations, error);
     read_kits(root, world.kits, error);
     read_scatter(root, world.kits, world.scatter, error);
     read_recipe(root, world.recipe, error);

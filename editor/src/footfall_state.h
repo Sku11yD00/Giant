@@ -8,7 +8,7 @@
 // by any blow, never the one whose step it is, and the people hear it), and
 // throws up dust.
 //
-// A foot is put down when the character's foot joint (LeftFoot, RightFoot:
+// A foot is put down when the character's foot joint (LeftFoot, RightFoot, CC_Base_L_Foot:
 // anim::find_motion_joints) comes down and slows to a stop after being
 // lifted (by its clips' own time, so a giant's slow step is not taken for
 // one that has stopped), as its pose has it, whatever moves it (a walker's matched clips, a clip

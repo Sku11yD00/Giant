@@ -48,7 +48,7 @@ void build_motion(AnimationState::Motion& m) {
         }
     }
     if (!joints.found()) {
-        m.problem = "its hips and feet were not found by their names (Hips or pelvis, LeftFoot, RightFoot or the like)";
+        m.problem = "its hips and feet were not found by their names (Hips or pelvis, LeftFoot, RightFoot, CC_Base_Hip, CC_Base_L_Foot or the like)";
     } else if (chosen.empty()) {
         m.problem = "it has none of the clips to match among";
     } else {

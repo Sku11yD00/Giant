@@ -1658,3 +1658,42 @@ GIANT_TEST("world: a player start saves and loads with a scene and a world, only
     GIANT_CHECK(!load_scene(R"({"format": "giant-scene", "version": 1, "player_start": {"position": [4, 5, 6]}})", plain).has_value());
     GIANT_CHECK(plain.player_start && plain.player_start->position == DVec3(4.0, 5.0, 6.0) && plain.player_start->yaw_degrees == 0.0f);
 }
+
+GIANT_TEST("world: characters' animation files save and load by character, sorted, and are checked") {
+    Scene scene;
+    GIANT_CHECK(!contains(save_scene(scene), "character_animations"));
+    scene.character_animations = {{"people/Hero.fbx", {"people/Hero walk.fbx", "people/Hero idle.fbx"}},
+                                  {"people/Zed.glb", {"moves/wave.glb"}}};
+    GIANT_CHECK(character_animations_problem(scene.character_animations).empty());
+    const std::string text = save_scene(scene);
+    GIANT_CHECK(contains(text, "\"character_animations\"") && contains(text, "Hero walk.fbx"));
+    Scene loaded;
+    GIANT_CHECK(!load_scene(text, loaded).has_value() && loaded.character_animations == scene.character_animations);
+    GIANT_CHECK(save_scene(loaded) == text);
+    const Scene copy = scene;
+    GIANT_CHECK(copy.character_animations == scene.character_animations);
+    Scene moved = std::move(loaded);
+    GIANT_CHECK(moved.character_animations == scene.character_animations);
+    // The world's index, the same.
+    WorldIndex world;
+    world.character_animations = scene.character_animations;
+    WorldIndex back;
+    GIANT_CHECK(!load_world_index(save_world_index(world), back).has_value() &&
+                back.character_animations == world.character_animations);
+    // A file written by hand out of order is read sorted by character (the files' own order kept).
+    const std::string head = R"({"format": "giant-scene", "version": 1, "character_animations": )";
+    Scene read;
+    GIANT_CHECK(!load_scene(head + R"([{"mesh": "b.glb", "files": ["y.glb", "x.glb"]}, {"mesh": "a.glb", "files": ["z.glb"]}]})", read)
+                     .has_value());
+    GIANT_CHECK(read.character_animations ==
+                (std::vector<CharacterAnimations>{{"a.glb", {"z.glb"}}, {"b.glb", {"y.glb", "x.glb"}}}));
+    // Refused: a character twice, a file twice, none, a path that is not text, keys it does not know.
+    for (const char* bad : {R"([{"mesh": "a.glb", "files": ["x.glb"]}, {"mesh": "a.glb", "files": ["y.glb"]}]})",
+                            R"([{"mesh": "a.glb", "files": ["x.glb", "x.glb"]}]})", R"([{"mesh": "a.glb", "files": []}]})",
+                            R"([{"mesh": "a.glb"}]})", R"([{"mesh": "", "files": ["x.glb"]}]})",
+                            R"([{"mesh": "a.glb", "files": [3]}]})", R"([{"mesh": "a.glb", "files": ["x.glb"], "speed": 2}]})",
+                            R"({"mesh": "a.glb"}})"}) {
+        Scene refused;
+        GIANT_CHECK(load_scene(head + bad, refused).has_value());
+    }
+}

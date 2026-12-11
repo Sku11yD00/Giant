@@ -4,6 +4,7 @@
 #include <cctype>
 #include <cmath>
 #include <initializer_list>
+#include <string_view>
 
 namespace giant::anim {
 
@@ -207,10 +208,17 @@ MotionJoints find_motion_joints(const Skeleton& skeleton) {
     const auto is_any = [](const std::string& name, std::initializer_list<const char*> of) {
         return std::any_of(of.begin(), of.end(), [&](const char* n) { return name == n; });
     };
+    // Character Creator names every joint "CC_Base_..." and its hips "CC_Base_Hip", with a
+    // "CC_Base_Pelvis" under them: that one is not the hips.
+    constexpr std::string_view k_character_creator = "ccbase";
     for (usize i = 0; i < skeleton.names.size() && i < skeleton.size(); ++i) {
-        const std::string name = plain(skeleton.names[i]);
+        std::string name = plain(skeleton.names[i]);
+        const bool character_creator = name.starts_with(k_character_creator);
+        if (character_creator) name.erase(0, k_character_creator.size());
         const u32 j = static_cast<u32>(i);
-        if (joints.hips == k_no_joint && is_any(name, {"hips", "pelvis", "hip"})) joints.hips = j;
+        if (character_creator ? name == "hip" : is_any(name, {"hips", "pelvis", "hip"})) {
+            if (joints.hips == k_no_joint) joints.hips = j;
+        }
         if (joints.left_foot == k_no_joint && is_any(name, {"leftfoot", "footl", "lfoot", "footleft"})) {
             joints.left_foot = j;
         }

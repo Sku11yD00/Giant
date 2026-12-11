@@ -52,6 +52,24 @@ GIANT_TEST("motion: the hips and feet are found by the usual names, whatever the
     GIANT_CHECK(!find_motion_joints(Skeleton{}).found());
 }
 
+GIANT_TEST("motion: Character Creator's hips and feet are found by their CC_Base names") {
+    // As Character Creator 5 exports a rig: a root bone, then "CC_Base_Hip" with "CC_Base_Pelvis"
+    // under it (listed first here, so only its name can tell the two apart).
+    Skeleton s;
+    s.names = {"CC_Base_BoneRoot", "CC_Base_Pelvis", "CC_Base_Hip", "CC_Base_L_Thigh", "CC_Base_L_Foot",
+               "CC_Base_R_Foot"};
+    s.parents = {-1, 0, 0, 1, 3, 1};
+    s.rest.resize(s.names.size());
+    s.inverse_bind.resize(s.names.size());
+    const MotionJoints joints = find_motion_joints(s);
+    GIANT_CHECK(joints.found());
+    GIANT_CHECK(joints.hips == 2);
+    GIANT_CHECK(joints.left_foot == 4);
+    GIANT_CHECK(joints.right_foot == 5);
+    // (A rig that only calls its hips "pelvis" still has them.)
+    GIANT_CHECK(find_motion_joints(biped("pelvis", "CC_Base_L_Foot", "CC_Base_R_Foot")) == find_motion_joints(biped()));
+}
+
 GIANT_TEST("motion: a clip that ends posed as it began loops, wherever it has got to") {
     const Skeleton s = biped();
     const MotionJoints joints = find_motion_joints(s);

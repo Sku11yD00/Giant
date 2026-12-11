@@ -585,6 +585,24 @@ inline constexpr usize k_max_key_bind_args = 2048; // bytes of `args`
 // command is one a key may run and takes the args, is for who runs it.)
 std::string key_bind_problem(const KeyBind& bind);
 
+// A character's animations made after it, in files of their own (Character
+// Creator's "Motion" export, a walk from elsewhere): each file's clips are
+// added to the character's, joint by joint by name (the editor's
+// add_animations). `mesh` is the character's skinned file, as Entity::mesh
+// names it; `files` the animation files, each once, in the order added.
+struct CharacterAnimations {
+    std::string mesh;
+    std::vector<std::string> files;
+    bool operator==(const CharacterAnimations&) const = default;
+};
+inline constexpr usize k_max_animated_characters = 1024;  // characters with files of animations, in a scene
+inline constexpr usize k_max_character_animation_files = 256; // files a character
+// What is wrong with a scene's list (empty: nothing): each a character
+// once, sorted by `mesh`, its paths 1 to k_max_mesh_path_bytes, its files 1
+// to k_max_character_animation_files, each once. (Whether the files are
+// there and hold clips is for whoever reads them.)
+std::string character_animations_problem(const std::vector<CharacterAnimations>& list);
+
 // The weather (weather.h for presets, blending and the light it gives):
 // clouds, wind, fog and haze. A scene with none keeps the flat sky colours
 // of its Lighting; with one, the sky is an atmosphere the sun shines
@@ -928,6 +946,9 @@ public:
     // Keys that run commands while playing, by key (sorted), one a key, at
     // most k_max_key_binds (not tracked: compare).
     std::vector<KeyBind> key_binds;
+    // Characters' animations in files of their own, by mesh (sorted), each
+    // once (not tracked: compare).
+    std::vector<CharacterAnimations> character_animations;
     // Lakes, rivers and the sea (water.h), by name, in order (not tracked: compare).
     std::vector<Water> water;
     // The people who live here (people.h), their looks and the places they
@@ -1059,6 +1080,7 @@ struct WorldIndex {
     Clock clock;
     std::optional<PlayerStart> player_start;
     std::vector<KeyBind> key_binds;
+    std::vector<CharacterAnimations> character_animations;
     std::vector<Water> water;
     std::vector<Place> places;
     std::vector<PersonLook> person_looks;
