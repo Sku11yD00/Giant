@@ -31,6 +31,7 @@
 #include "physics_state.h"
 #include "water_meshes.h"
 
+#include "giant/core/ground_carve.h"
 #include "giant/core/ground_slump.h"
 #include "giant/core/shallow_water.h"
 #include "giant/render/renderer.h"
@@ -70,6 +71,12 @@ class WaterWake {
         bool slump = true;
         float slump_seconds = 0.125f;
         GroundSlumpSettings slumping;
+        // Fast water carves (piece 5b): in the same pass, before the
+        // slide, water running fast over free or loose ground cuts it
+        // where it speeds up and drops it where it slows (ground_carve.h).
+        // Part of that pass: with `slump` off nothing is carved either.
+        bool carve = true;
+        GroundCarveSettings carving;
     };
     const Settings& settings() const { return m_settings; }
     // Numbers that are none, or out of range, are put within it.
@@ -178,6 +185,8 @@ class WaterWake {
     // at most (the ground beyond stays as authored, however steep).
     static constexpr double k_loose_reach = 2.0;
     bool take_worn(Worn& out);
+    double carved() const { return m_carved; } // ground fast water cut and built in the last window woken, so far (m^3)
+    u64 carves() const { return m_carves; }   // passes in which it did, ever
     double slumped() const { return m_slumped; } // ground moved in the last window woken, so far (m^3)
     u64 slumps() const { return m_slumps; }      // passes that moved ground, ever
 
@@ -275,6 +284,18 @@ class WaterWake {
     void loosen_round(const world::Scene& scene, const PhysicsState::DentMark& mark);
     std::vector<u8> m_loose; // (k_ground_fixed, _free, _loose)
     std::vector<float> m_worn, m_slid, m_over, m_moved; // (m_slid: all that slid since it woke)
+    // Fast water carving (piece 5b): once for each surface read anew, over the seconds since.
+    double carve(u32 border);
+    void take_moved(const GroundSlumpBox& box, std::span<const float> moved, float& most);
+    std::vector<float> m_deep, m_speed_x, m_speed_z, m_cut, m_carve_sum; // (each cell's water; a pass's; all carved)
+    GroundCarveScratch m_carve_scratch;
+    GroundSlumpBox m_free_box{1, 1, 0, 0}; // all the ground free to move (none)
+    u64 m_read = 0, m_carve_read = 0;      // surfaces kept, and the one last carved on
+    double m_carve_since = 0.0;            // seconds since the last carve
+    double m_carve_held = 0.0;             // seconds carving alone has kept it awake since the last dent
+    bool m_carve_rest = true;              // the last carve moved nothing
+    double m_carved = 0.0;
+    u64 m_carves = 0;
     std::vector<float> m_rest; // the ground as it lay before the dent that woke it
     u64 m_run = 0;
     Worn m_worn_last; // what is left when the window is gone (cells 0: none)

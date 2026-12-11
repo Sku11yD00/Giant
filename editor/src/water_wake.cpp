@@ -53,6 +53,11 @@ constexpr float k_slump_still = 0.002f;
 // A river's window is as rough as keeps the river at its flow (Manning's n), within these.
 // (A slow river down steep ground wants a great deal: 1 in 20, 1 m deep at 0.5 m/s is 0.45.)
 constexpr double k_rough_least = 0.01, k_rough_most = 1.0;
+// Ground cut or built on faster than this (m/s) is still to be seen: not asleep yet (as
+// k_slump_still a pass); carving alone keeps a window awake k_carve_awake seconds after the last
+// dent at most, so a river that never stops cutting does not hold its window for ever.
+constexpr float k_carve_still = 0.016f;
+constexpr double k_carve_awake = 60.0;
 // A shore is traced this near the squares' sides (of a square's side).
 constexpr double k_shore_within = 0.25;
 // Frames the physics keeps the last surface read with no new one.
@@ -256,6 +261,7 @@ void WaterWake::set_settings(const Settings& settings) {
     s.slumping.dry_slope = slope(s.slumping.dry_slope, 0.8f);
     s.slumping.wet_slope = std::min(slope(s.slumping.wet_slope, 0.45f), s.slumping.dry_slope);
     s.slumping.no_ground = 0.5f * k_no_ground;
+    s.carving.no_ground = 0.5f * k_no_ground;
     m_settings = s;
 }
 
@@ -277,6 +283,7 @@ void WaterWake::clear(bool keep_worn) {
     }
     m_worn.clear();
     m_slid.clear();
+    m_carve_sum.clear();
     m_rest.clear();
     m_loose.clear();
     m_worn_any = false;
@@ -432,6 +439,7 @@ void WaterWake::watch(const render::WaterSimSurface& surface) {
     m_flow_x = surface.flow_x;
     m_flow_z = surface.flow_z;
     m_wet.swap(m_next_wet);
+    ++m_read;
     m_compared_at = m_clock;
 }
 
@@ -455,7 +463,7 @@ double WaterWake::lack(const render::WaterSimSurface& surface, const std::vector
                 continue;
             }
             const usize c = static_cast<usize>(j) * surface.across + i;
-            // (Its ground as struck: what slid into the hole since is not water it has taken.)
+            // (Its ground as struck: what slid or was washed into the hole since is not water it has taken.)
             const float bed = m_bed[cell] - (cell < m_slid.size() ? m_slid[cell] : 0.0f);
             const float stands = wet[c] != 0 ? std::max(surface.level[c], bed) : bed;
             lacking += static_cast<double>(std::max(m_woken[cell] - stands, 0.0f));
@@ -1096,6 +1104,10 @@ void WaterWake::loosen_round(const world::Scene& scene, const PhysicsState::Dent
     };
     const u32 i0 = first(mark.x - free - m_origin.x), i1 = first(mark.x + free - m_origin.x);
     const u32 j0 = first(mark.z - free - m_origin.z), j1 = first(mark.z + free - m_origin.z);
+    const bool none = m_free_box.i1 < m_free_box.i0;
+    m_free_box = {none ? i0 : std::min(m_free_box.i0, i0), none ? j0 : std::min(m_free_box.j0, j0),
+                  none ? i1 : std::max(m_free_box.i1, i1), none ? j1 : std::max(m_free_box.j1, j1)};
+    m_carve_held = 0.0;
     for (u32 j = j0; j <= j1; ++j) {
         for (u32 i = i0; i <= i1; ++i) {
             const double x = m_origin.x + (i + 0.5) * s, z = m_origin.z + (j + 0.5) * s;
@@ -1135,6 +1147,109 @@ void WaterWake::loosen(u32 i, u32 j) {
 // terrain takes when the window is gone (m_worn). The water follows its
 // bed by itself: ground sliding into a pool lifts the water over it, which
 // runs off level. Not still while ground moves to be seen.
+// What a pass moved, onto what the terrain has yet to take and all that has moved since it woke.
+void WaterWake::take_moved(const GroundSlumpBox& box, std::span<const float> moved, float& most) {
+    for (u32 j = box.j0; j <= box.j1; ++j) {
+        for (u32 i = box.i0; i <= box.i1; ++i) {
+            const usize c = m_grid->cell(i, j);
+            m_worn[c] += moved[c];
+            m_slid[c] += moved[c];
+            most = std::max(most, std::abs(moved[c]));
+        }
+    }
+}
+
+// Fast water cuts and builds its bed (core/ground_carve.h) over all the ground free to move,
+// once for each surface read anew (its speeds are the water's answer to the bed as it was cut
+// last: on the same ones again it would cut on blind), over the seconds since. Each cell's
+// water is the surface's corners round its middle, weighed by how near (a corner every `per`
+// cells: the nearest alone would give blocks of cells one speed, and all the cutting to their
+// edges). Returns the ground moved (m^3).
+double WaterWake::carve(u32 border) {
+    const u32 n = m_grid->width();
+    const usize corners = static_cast<usize>(m_across) * m_down;
+    const bool read = m_across >= 2 && m_down >= 2 && m_level.size() == corners && m_wet.size() == corners &&
+                      m_flow_x.size() == corners && m_flow_z.size() == corners && m_corner_spacing > 0.0f;
+    if (!m_settings.carve || !read || m_free_box.i1 < m_free_box.i0) {
+        m_carve_rest = true;
+        return 0.0;
+    }
+    if (m_read == m_carve_read) {
+        if (m_carve_since > 4.0 * k_compare_seconds) {
+            m_carve_rest = true; // (none read for a while: the water not drawn)
+        }
+        return 0.0;
+    }
+    const float seconds = static_cast<float>(std::min(m_carve_since, 2.0 * k_compare_seconds));
+    m_carve_read = m_read;
+    m_carve_since = 0.0;
+    const GroundSlumpBox box{std::max(m_free_box.i0, border), std::max(m_free_box.j0, border),
+                             std::min(m_free_box.i1, n - border - 1), std::min(m_free_box.j1, n - border - 1)};
+    if (border == 0 || box.i1 < box.i0 || box.j1 < box.j0 || !(seconds > 0.0f)) {
+        m_carve_rest = true;
+        return 0.0;
+    }
+    m_deep.resize(m_bed.size());
+    m_speed_x.resize(m_bed.size());
+    m_speed_z.resize(m_bed.size());
+    const float per = std::max(1.0f, std::round(m_corner_spacing / m_grid->spacing()));
+    // (The ring round the box too: the pass reads it. border >= 1, so inside the grid.)
+    for (u32 j = box.j0 - 1; j <= box.j1 + 1; ++j) {
+        const float v = std::min((static_cast<float>(j) + 0.5f) / per, static_cast<float>(m_down - 1));
+        const u32 cj = std::min(static_cast<u32>(v), m_down - 2);
+        const float fv = v - static_cast<float>(cj);
+        for (u32 i = box.i0 - 1; i <= box.i1 + 1; ++i) {
+            const float u = std::min((static_cast<float>(i) + 0.5f) / per, static_cast<float>(m_across - 1));
+            const u32 ci = std::min(static_cast<u32>(u), m_across - 2);
+            const float fu = u - static_cast<float>(ci);
+            const usize at = static_cast<usize>(cj) * m_across + ci;
+            const usize of[4] = {at, at + 1, at + m_across, at + m_across + 1};
+            const float weight[4] = {(1.0f - fu) * (1.0f - fv), fu * (1.0f - fv), (1.0f - fu) * fv, fu * fv};
+            float wet = 0.0f, level = 0.0f, x = 0.0f, z = 0.0f;
+            for (u32 k = 0; k < 4; ++k) {
+                if (m_wet[of[k]] != 0) {
+                    wet += weight[k];
+                    level += weight[k] * m_level[of[k]];
+                    x += weight[k] * m_flow_x[of[k]]; // (dry corners: no speed)
+                    z += weight[k] * m_flow_z[of[k]];
+                }
+            }
+            const usize c = m_grid->cell(i, j);
+            const bool water = wet > 0.0f && !no_ground(m_bed[c]);
+            m_deep[c] = water ? std::max(level / wet - m_bed[c], 0.0f) : 0.0f;
+            m_speed_x[c] = m_deep[c] > 0.0f ? x : 0.0f;
+            m_speed_z[c] = m_deep[c] > 0.0f ? z : 0.0f;
+        }
+    }
+    const double cut = carve_ground(n, n, m_grid->spacing(), seconds, m_bed, m_deep, m_speed_x, m_speed_z, m_loose,
+                                    border, m_settings.carving, m_carve_sum, m_cut, m_carve_scratch, box);
+    m_carve_rest = !(cut > 0.0);
+    if (m_carve_rest) {
+        return 0.0;
+    }
+    float most = 0.0f;
+    take_moved(box, m_cut, most);
+    // The cells it loosened are the slide's to look at, and the terrain's to take.
+    for (u32 j = box.j0; j <= box.j1; ++j) {
+        for (u32 i = box.i0; i <= box.i1; ++i) {
+            if (m_cut[m_grid->cell(i, j)] != 0.0f) {
+                const bool none = m_loose_box.i1 < m_loose_box.i0;
+                m_loose_box.i0 = std::min(none ? i : m_loose_box.i0, i > 0 ? i - 1 : 0);
+                m_loose_box.j0 = std::min(none ? j : m_loose_box.j0, j > 0 ? j - 1 : 0);
+                m_loose_box.i1 = std::max(none ? 0u : m_loose_box.i1, std::min(i + 1, n - 1));
+                m_loose_box.j1 = std::max(none ? 0u : m_loose_box.j1, std::min(j + 1, n - 1));
+            }
+        }
+    }
+    m_carved += cut;
+    ++m_carves;
+    if (most > k_carve_still * seconds && m_carve_held < k_carve_awake) {
+        m_carve_held += static_cast<double>(seconds);
+        m_still = 0.0; // (ground still being cut to be seen: not asleep yet)
+    }
+    return cut;
+}
+
 void WaterWake::slump(double seconds) {
     if (!m_settings.slump || !m_grid || m_loose.size() != m_bed.size()) {
         return;
@@ -1142,6 +1257,7 @@ void WaterWake::slump(double seconds) {
     // (At rest: looked at once a second only, for ground the water has reached since.)
     m_slump_since += seconds;
     m_worn_since += seconds;
+    m_carve_since += seconds;
     const double every = m_slump_rest ? 1.0 : static_cast<double>(m_settings.slump_seconds);
     if (m_slump_since < every) {
         return;
@@ -1149,8 +1265,10 @@ void WaterWake::slump(double seconds) {
     // (A pass a frame at most; what is over is kept, so slow frames do not slow the slide much.)
     m_slump_since = std::min(m_slump_since - every, every);
     const u32 n = m_grid->width();
-    // (The loose cells' box inside the held edge, as the pass has it.)
     const u32 border = std::min(m_settings.sponge, n / 4);
+    // Fast water first, then what it left too steep slides.
+    const double carved_now = carve(border);
+    // (The loose cells' box inside the held edge, as the pass has it.)
     const GroundSlumpBox box{std::max(m_loose_box.i0, border), std::max(m_loose_box.j0, border),
                              std::min(m_loose_box.i1, n - border - 1), std::min(m_loose_box.j1, n - border - 1)};
     if (m_loose_box.i1 < m_loose_box.i0 || box.i1 < box.i0 || box.j1 < box.j0) {
@@ -1177,18 +1295,15 @@ void WaterWake::slump(double seconds) {
     }
     const double moved = slump_ground(n, n, m_grid->spacing(), m_bed, over, m_loose, border,
                                       m_settings.slumping, m_moved, box, m_rest);
-    m_slump_rest = !(moved > 0.0);
-    if (m_slump_rest) {
+    m_slump_rest = !(moved > 0.0) && m_carve_rest;
+    if (!(moved > 0.0) && !(carved_now > 0.0)) {
         return;
     }
     float most = 0.0f;
-    for (u32 j = box.j0; j <= box.j1; ++j) {
-        for (u32 i = box.i0; i <= box.i1; ++i) {
-            const usize c = m_grid->cell(i, j);
-            m_worn[c] += m_moved[c];
-            m_slid[c] += m_moved[c];
-            most = std::max(most, std::abs(m_moved[c]));
-        }
+    if (moved > 0.0) {
+        take_moved(box, m_moved, most);
+        m_slumped += moved;
+        ++m_slumps;
     }
     // Where what slid loosened the box's outermost cells: a cell wider that way from now.
     bool west = false, east = false, south = false, north = false;
@@ -1203,8 +1318,6 @@ void WaterWake::slump(double seconds) {
     m_loose_box = {box.i0 - (west && box.i0 > 0 ? 1 : 0), box.j0 - (south && box.j0 > 0 ? 1 : 0),
                    std::min(box.i1 + (east ? 1 : 0), n - 1), std::min(box.j1 + (north ? 1 : 0), n - 1)};
     m_worn_any = true;
-    m_slumped += moved;
-    ++m_slumps;
     if (most > k_slump_still) {
         m_still = 0.0; // (ground still sliding to be seen: not asleep yet; its last creep may be cut short)
     }
@@ -1231,10 +1344,17 @@ void WaterWake::wake(const world::Scene& scene, const PhysicsState::DentMark& ma
     m_rest.assign(grid->cells(), 0.0f);
     m_loose.assign(grid->cells(), k_ground_fixed);
     m_loose_box = {1, 1, 0, 0}; // (none)
+    m_free_box = {1, 1, 0, 0};
+    m_carve_sum.assign(grid->cells(), 0.0f);
+    m_carve_read = m_read;
+    m_carve_since = 0.0;
+    m_carve_held = 0.0;
+    m_carve_rest = true;
     m_worn_any = false;
     m_slump_since = 0.0;
     m_slump_rest = false;
     m_slumped = 0.0;
+    m_carved = 0.0;
     m_lack = -1.0;
     const u32 sponge = std::min(m_settings.sponge, n / 4);
     // The water at a cell's middle: looked up on corners of blocks of

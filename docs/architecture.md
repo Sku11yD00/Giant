@@ -5303,12 +5303,54 @@ made again each second while ground slides in them, what rests on them
 woken each time
 (the live height offset on the GPU that would spare that is piece 5c);
 between those the ground drawn is up to a second behind the water's bed;
-fast water does not carry ground yet (piece 5b: a river does not cut its
-bed, a breach does not widen); one slope for all ground (no rock, no
+one slope for all ground (no rock, no
 sand); a window woken in the very frame another went to sleep reads its
 ground before that one's last slide is in it; ground slides only inside a window of moving water (a dry crater
 far from water keeps its walls); game saves keeping slid ground (piece 7).
 Not seen on a GPU yet.
+
+**Fast water carves its bed (piece 5b).** Water running fast over loose
+ground drags it along. `core/ground_carve.h` (`carve_ground`) is one pass
+of that balance (Exner's): each cell's water carries `carry` times the
+square of its speed over `still_speed` (0.02 m^2/s and 1 m/s) the way it
+runs, each side of a cell is crossed by the load of the cell the water
+comes from, and the bed falls by what leaves less what comes. Where water
+speeds up (over a hole's upstream lip, through a breach) the bed is cut;
+where it slows (inside the hole) it builds up; running evenly as much
+comes as goes, so a river's bed lies as it is. What crosses a side leaves
+one cell and comes to the other whole, so the ground's volume is kept: a
+cell gives up 10 cm a second at most and 1.5 m in all, and takes no more
+once built on as much (`most`, `deepest`), and nothing crosses into a
+cell whose water is too shallow to carry (under 5 cm: banks and dry
+ground are not built on).
+Only free and loose ground changes, as it slumps; fixed ground and all
+round the box is the river beyond, which takes what comes and brings what
+its water carries. `WaterWake::carve` runs it at the head of the ground
+pass (so a cut too steep slides in the same pass) over all the ground
+free to move, once for each surface read anew (every half second: the
+speeds read are the water's answer to the last cut, and with none read
+nothing is cut), each cell's depth and velocity the surface's corners
+round its middle weighed by how near. What it moves goes the way slid
+ground goes (the window's bed, then the terrain each second through
+`PhysicsState::wear_ground`); cut or built faster than 1.6 cm a second
+it keeps the window awake, for 60 s of such cutting after the last dent
+at most. Measured on
+the CPU's solver: a hole 4 m wide and 2 m deep in a 3 m/s river has its
+upstream wall built up 20 cm and its lip cut 3 cm in half a minute
+(15.2 m^3 cut and built together in 54 passes) and then rests; the window
+goes still after 144 s, as without carving (142 s); a 0.8 m/s river moves
+1.7 m^3 as it first pours in; with the surface read every other cell at
+half a metre the same within a few percent (9.6 against 9.8 m^3, the
+beds 2 cm apart at most). A pass
+over the free ground of a hole 10 m wide at 512 cells (some 190 cells
+square) is 35 to 50 ms in a debug build with the sanitisers, twice a second;
+the core pass alone, optimised, is 0.5 to 1 ms over that box and 5 to
+10 ms were a whole 512 window free (only under a dent as wide as the
+window: to be spread over frames if piece 8's gate shows it). Not
+seen on a GPU yet. Not yet: sediment is not carried as a cloud in the
+water (what a cell loses its neighbour downstream gains in the same
+pass); banks above the water are only undercut through the slide; one
+`carry` for all ground.
 
 ## Navigation
 
