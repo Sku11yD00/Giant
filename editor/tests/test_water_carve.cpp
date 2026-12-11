@@ -351,3 +351,69 @@ GIANT_TEST("water carve: a giant's crater in a running river comes to rest (the 
     st.run(20.0);
     GIANT_CHECK(st.wake.carved() == carved);
 }
+
+namespace {
+// The stomp gate's calm river: 512 m a side, banks 20 - x/100, a channel 12 m wide and 1 m deep
+// along z = 256, the river 0.3 m under its banks at 2 m/s.
+world::Scene gate_scene() {
+    world::Scene scene;
+    scene.terrain.set_samples(64);
+    for (i32 tz = 0; tz < 8; ++tz) {
+        for (i32 tx = 0; tx < 8; ++tx) {
+            world::Terrain::Heights heights(64 * 64, 0.0f);
+            for (u32 k = 0; k < 64 * 64; ++k) {
+                const double x = tx * 64.0 + (k % 64), z = tz * 64.0 + (k / 64);
+                heights[k] = static_cast<float>(20.0 - 0.01 * x - (std::abs(z - 256.0) < 6.0 ? 1.0 : 0.0));
+            }
+            scene.terrain.set({tx, tz}, std::move(heights));
+        }
+    }
+    world::Water river;
+    river.name = "beck";
+    river.kind = world::WaterKind::river;
+    river.flow = 2.0f;
+    river.path = {{4.0, 256.0, 12.0f, 20.0f - 0.04f - 0.3f}, {508.0, 256.0, 12.0f, 20.0f - 5.08f - 0.3f}};
+    scene.water.push_back(river);
+    return scene;
+}
+} // namespace
+
+GIANT_TEST("water carve: the stomp gate's giant blow goes to sleep (ground creeping too slowly to be seen stirs no mud in)") {
+    // (As the gate strikes it on a GPU, where it never slept: 2.5 m cells, a creep of cubic metres a minute.)
+    world::Scene scene = gate_scene();
+    PhysicsState physics;
+    WaterWake wake;
+    physics.set_simulating(true);
+    WaterWake::Settings s;
+    s.cells = 128;
+    s.spacing = 2.5f;
+    s.still_seconds = 5.0f;
+    wake.set_settings(s);
+    physics.dent(scene, world::Dent{10.0, 4.0f, 0.25f}, {340.0, 0.0, 256.0});
+    wake.update(scene, physics.take_dents(), {}, 0.05, true);
+    GIANT_CHECK(wake.awake());
+    ShallowWater solver(*wake.grid());
+    solver.bed() = std::vector<float>(wake.input().bed.begin(), wake.input().bed.end());
+    u64 bed_seen = wake.input().bed_version, hold_seen = wake.input().hold_version;
+    double t = 0.0;
+    for (; t < 300.0 && wake.awake() && !wake.settled(); t += 0.05) {
+        const render::WaterSimInput& in = wake.input();
+        if (in.bed_version != bed_seen) {
+            solver.bed().assign(in.bed.begin(), in.bed.end());
+            bed_seen = in.bed_version;
+        }
+        if (in.hold_version != hold_seen) {
+            solver.hold().assign(in.hold.begin(), in.hold.end());
+            hold_seen = in.hold_version;
+        }
+        const float dt = solver.settings().max_courant * solver.spacing() / in.max_speed;
+        for (double done = 0.0; done < 0.05; done += static_cast<double>(dt)) {
+            solver.step(dt);
+        }
+        render::WaterSimSurface surface = surface_of_grid(solver, in.start, 1);
+        wake.float_on(physics.world(), &surface);
+        wake.update(scene, {}, {}, 0.05, true);
+    }
+    std::printf("[info] water carve: the gate's giant blow: still after %.0f s, mud %.3f\n", t, static_cast<double>(wake.mud()));
+    GIANT_CHECK(t < 180.0);
+}

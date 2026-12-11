@@ -5501,8 +5501,10 @@ level (LakesFilling). Found with it on a GPU: a giant's crater (10 m
 across its middle, 4 m deep) in a running river never slept, because the
 river cut it for ever and its walls slid after the cutting. The bed is
 now cut only as long as cutting may hold the window awake
-(`k_carve_awake`, 60 s) until it is struck again: such a crater sleeps in
-under two minutes.
+(`k_carve_awake`, 60 s) until it is struck again, and ground creeping
+too slowly to be seen stirs no mud in (over cells metres wide such a
+creep is cubic metres a minute, and the mud never settled): such a crater
+sleeps in under two minutes.
 
 ## Navigation
 

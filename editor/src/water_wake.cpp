@@ -1413,15 +1413,17 @@ void WaterWake::slump(double seconds) {
     // still moves stirs no more in: a river that cuts for ever does not keep it awake by mud.)
     // (And a bed cut too slowly to be seen, however wide, stirs none in either: mud would hold
     // awake a window its carving does not.)
-    {
-        const double stirred = moved + (m_carve_seen ? carved_now : 0.0);
-        m_mud = std::min(1.0f, m_mud + static_cast<float>(stirred / k_mud_volume));
-    }
+    // (Nor does ground creeping too slowly to be seen, k_slump_still: over a giant's crater,
+    // cells metres wide, such a creep is cubic metres a minute and kept the mud up for good.)
     float most = 0.0f;
     if (moved > 0.0) {
         take_moved(box, m_moved, most);
         m_slumped += moved;
         ++m_slumps;
+    }
+    {
+        const double stirred = (most > k_slump_still ? moved : 0.0) + (m_carve_seen ? carved_now : 0.0);
+        m_mud = std::min(1.0f, m_mud + static_cast<float>(stirred / k_mud_volume));
     }
     // Where what slid loosened the box's outermost cells: a cell wider that way from now.
     bool west = false, east = false, south = false, north = false;
