@@ -1027,10 +1027,6 @@ struct RenderSettings {
     // scale); depths are as they were. 0: off. Skinned meshes and the ground
     // do not grow. (docs/architecture.md, "Growing".)
     float grow_pixels = 0.5f;
-    // TEST (to settle and remove before merge): the detail error, in texels,
-    // of the sun's shadow level that soft edges measure casters' distances
-    // on (see Renderer::draw_shadow_pages). No coarser than lod_error_pixels.
-    float diag_shadow_search_error = 0.25f;
     // Supersampling: the frame is drawn this many times the target's size
     // each way (1 to 2; 1: off) and averaged down into it, so a pixel is
     // the mean of several looks at the scene (four at 2), not one. An edge
@@ -2352,16 +2348,21 @@ private:
     rhi::PipelineHandle m_shadow_mesh_cut; // cut-out materials' shadows
     rhi::PipelineHandle m_shadow_vertex_cut;
     u64 m_shadow_cut_outs = 0xcbf29ce484222325ull; // the frame's cut-out materials, hashed (a change redraws all pages)
-    float m_shadow_detail = -1.0f; // the detail errors the shadow pages were drawn with, summed (-1: none yet)
+    float m_shadow_detail = -1.0f; // RenderSettings::lod_error_pixels the shadow pages were drawn with (-1: none yet)
     float m_shadow_grow = -1.0f; // RenderSettings::grow_pixels the shadow pages were drawn with (-1: none yet)
-    // A mesh is drawn from the groups loaded, and a shadow page drawn meanwhile holds that
-    // shape (a terrain tile made again with a channel carved in it cast the uncarved ground's
-    // shadow on the bed; a crown's outer leaves were missing from the level soft edges search).
-    // Groups of a mesh coming to show redraw the pages under its casters.
-    std::vector<u32> m_shown_seen; // per mesh: GeometryStreamer::shown_version when last looked (~0: not yet)
-    u64 m_shadow_restreams = 0;    // added to the meshes' version for ShadowPages::track
-    bool m_cull_requests_open = false; // the view's culling ran this frame: streaming requests may be added
-    void follow_shown_meshes();
+    // Meshes added lately: a new mesh is drawn from its coarsest groups until the finer ones are
+    // loaded, and a shadow page drawn meanwhile holds the coarse shape (a terrain tile made again
+    // with a channel carved in it cast the uncarved ground's shadow on the bed). While a mesh is
+    // young, groups of it coming to show redraw the pages under its casters.
+    struct YoungMesh {
+        MeshId id = k_no_mesh;
+        u32 shown = 0;  // GeometryStreamer::shown_version when last looked
+        u32 frames = 0; // since it was added
+    };
+    static constexpr u32 k_young_frames = 240;
+    std::vector<YoungMesh> m_young_meshes;
+    u64 m_shadow_restreams = 0; // added to the meshes' version for ShadowPages::track
+    void follow_young_meshes();
     rhi::PipelineHandle m_shadow_clear_pages;
     rhi::PipelineHandle m_shadow_clear_words;
     std::vector<u8> m_casts; // per frame instance: drawn as a mesh, so it casts

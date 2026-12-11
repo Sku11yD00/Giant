@@ -8569,23 +8569,11 @@ the view, so every mesh casts at the detail its shadow texels need.
   box keeps its own), and many squares at once (over max(256, an eighth
   of the instances)) dirty everything. The copy is kept by index, so removing an instance
   early in the list reads as all the rest moving (everything is redrawn).
-  A page holds its casters as they were drawn: from the groups loaded
-  then, at the detail error set then. So the renderer watches the
-  streamer's `shown_version` of every mesh that is not posed and has the
-  pages under a mesh's casters drawn again whenever more of it comes to
-  show (`Renderer::follow_shown_meshes`, `ShadowPages::forget_mesh`), and
-  draws every page again when `lod_error_pixels` changes. The shadow
-  passes ask streaming for the groups they want and do not find loaded,
-  after the view's own requests in the same list (as a mirror's view
-  does): a tree the camera has not been near cast from its coarse groups
-  before, its shadow another shape than the one it took once the camera
-  had been by. A level is drawn at the view's detail error in its own
-  texels, but the level soft edges search (the first with texels of a
-  quarter of a metre) at a quarter of a texel at most: at the view's two
-  texels a crown's single outer leaves were merged away or half a metre
-  out of place there, their shadows found no caster far before them and
-  stayed razor sharp beside the soft shadows of the leaves about them
-  (the owner's PC, 2026-12-11: pics/shadow1 to shadow3).
+  A mesh made in play shows its coarsest groups first, and a page drawn
+  from those would be kept: for its first 240 frames (`k_young_frames`)
+  the renderer watches the streamer's `shown_version` of each new mesh
+  and has the pages under its casters drawn again whenever finer groups
+  come to show (`Renderer::follow_young_meshes`, `ShadowPages::forget_mesh`).
 - A new sun direction (taken up in steps of a quarter of a degree, so
   time of day redraws now and then, not every frame) or depth anchor
   starts a new view (lights part L1b): light space turns about the
@@ -8701,7 +8689,20 @@ the view, so every mesh casts at the detail its shadow texels need.
   from too near to be soft (its edge under a texel of the point's own
   level, or nearer than the wider filters' margin; fading out to twice
   that far, so a leaning post's sharp shadow runs into the soft one), so
-  a pebble under a tree's soft shade keeps its crisp shadow. Casters are
+  a pebble under a tree's soft shade keeps its crisp shadow. Where the
+  search's texels hold next to nothing before the point, the distance is
+  read on a finer level too (`shadow_near_level`: texels of about 6 cm,
+  4 taps more): each level is drawn at the view's detail error in its
+  own texels, so on level 5 a crown's leaves are merged pieces half a
+  metre out of place and its single outer leaves are not where the fine
+  levels draw them; their shadows found no caster far before them and
+  stayed razor sharp beside the soft shadows of the leaves about them
+  (the owner's PC, 2026-12-11: pics/shadow1 to shadow3 on
+  `claude/woods-pics`). The pages are drawn again when
+  `lod_error_pixels` changes. Known and left: a tree the camera has not
+  been near casts from the coarse groups loaded (the shadow passes ask
+  streaming for nothing), so its shadow's shape is coarser until then.
+  Casters are
   drawn half a texel fatter on every level ("Growing"): the wide
   filters take that back (`grown`), or every soft edge would sit half a
   coarse texel out and a wire high up would cast a band a third as dark

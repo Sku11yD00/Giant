@@ -193,14 +193,6 @@ void set_bounds(float* out, const Vec3& center, float radius) { set4(out, center
 float wind_value(float v) { return std::isfinite(v) ? std::clamp(v, 0.0f, 4.0f) : 0.0f; }
 
 // RenderSettings::grow_pixels as used: 0 to 2, 0 if it is no number.
-// RenderSettings::diag_shadow_search_error as used.
-float search_error_of(const RenderSettings& s) {
-    return std::isfinite(s.diag_shadow_search_error) ? std::clamp(s.diag_shadow_search_error, 0.01f, 1000.0f) : 0.25f;
-}
-
-// The texel of the level soft edges search (shadow_pages.slang: half of k_shadow_soft_reach).
-constexpr double k_shadow_search_texel = 0.25;
-
 float grow_of(const RenderSettings& s) { return std::isfinite(s.grow_pixels) ? std::clamp(s.grow_pixels, 0.0f, 2.0f) : 0.0f; }
 
 // RenderSettings::air_dust as used: 0 to 0.01, 0 if it is no number.
@@ -1095,6 +1087,7 @@ MeshId Renderer::add_mesh(std::shared_ptr<PreparedMesh> prepared) {
     mesh.top = prepared->top;
     mesh.data = std::move(prepared->data);
     mesh.live = true;
+    m_young_meshes.push_back({id, m_streamer->shown_version(id), 0});
     if (id == m_meshes.size()) {
         m_meshes.push_back(std::move(mesh));
     } else {
@@ -1511,6 +1504,9 @@ MeshId Renderer::add(geometry::ClusterMesh data, const std::vector<geometry::Ski
     }
     mesh.data = std::make_shared<const geometry::ClusterMesh>(std::move(data));
     mesh.live = true;
+    if (mesh.skin == nullptr) {
+        m_young_meshes.push_back({id, m_streamer->shown_version(id), 0});
+    }
     if (mesh.skin != nullptr) {
         m_skinned.push_back(id);
     }
@@ -1524,27 +1520,25 @@ MeshId Renderer::add(geometry::ClusterMesh data, const std::vector<geometry::Ski
     return id;
 }
 
-// More of a mesh came to show (finer groups loaded, for the view or for the shadow passes'
-// own asking): the pages under its casters are drawn again (ShadowPages::forget_mesh: as if it
-// were another mesh under the id). Posed meshes are followed by their poses.
-void Renderer::follow_shown_meshes() {
-    m_shown_seen.resize(m_meshes.size(), ~u32{0});
-    for (usize id = 0; id < m_meshes.size(); ++id) {
-        const Mesh& m = m_meshes[id];
-        if (!m.live || m.skin != nullptr) {
-            m_shown_seen[id] = ~u32{0};
+// Finer groups of a mesh added lately came to show: the pages under its casters are drawn again
+// (ShadowPages::forget_mesh: as if it were another mesh under the id).
+void Renderer::follow_young_meshes() {
+    usize kept = 0;
+    for (YoungMesh y : m_young_meshes) {
+        if (y.id >= m_meshes.size() || !m_meshes[y.id].live) {
             continue;
         }
-        const u32 shown = m_streamer->shown_version(static_cast<u32>(id));
-        if (shown != m_shown_seen[id]) {
-            // (A mesh first seen: its casters are new to the pages anyway.)
-            if (m_shown_seen[id] != ~u32{0}) {
-                m_shadows->forget_mesh(static_cast<MeshId>(id));
-                ++m_shadow_restreams;
-            }
-            m_shown_seen[id] = shown;
+        const u32 shown = m_streamer->shown_version(y.id);
+        if (shown != y.shown) {
+            y.shown = shown;
+            m_shadows->forget_mesh(y.id);
+            ++m_shadow_restreams;
+        }
+        if (++y.frames <= k_young_frames) {
+            m_young_meshes[kept++] = y;
         }
     }
+    m_young_meshes.resize(kept);
 }
 
 void Renderer::remove_mesh(MeshId id) {
@@ -3266,7 +3260,7 @@ void Renderer::plan_shadows(const FrameInput& frame, bool on) {
         for (u64& tag : m_shadow_readback_frame) {
             tag = ~u64{0};
         }
-        m_shown_seen.clear(); // (all is drawn again when shadows return)
+        m_young_meshes.clear(); // (all is drawn again when shadows return)
         return;
     }
     m_shadows->begin_frame(frame.view.position, frame.lighting.sun_direction);
@@ -3299,9 +3293,8 @@ void Renderer::plan_shadows(const FrameInput& frame, bool on) {
         m_shadow_grow = grow;
         m_shadows->invalidate_all();
     }
-    // Nor are pages drawn with another detail error kept (a setting changed: rare).
-    if (const float detail = lod_error_of(frame.settings) + 1024.0f * search_error_of(frame.settings);
-        detail != m_shadow_detail) {
+    // Nor are pages drawn at another detail error kept (a setting changed: rare).
+    if (const float detail = lod_error_of(frame.settings); detail != m_shadow_detail) {
         m_shadow_detail = detail;
         m_shadows->invalidate_all();
     }
@@ -3324,7 +3317,7 @@ void Renderer::plan_shadows(const FrameInput& frame, bool on) {
             }
         },
         one);
-    follow_shown_meshes();
+    follow_young_meshes();
     m_shadows->track(frame.instances, frame.cells, m_casts, m_meshes_version + m_shadow_restreams,
                      [this](MeshId id) { return mesh(id); });
     sway_shadows(frame);
@@ -3640,14 +3633,6 @@ void Renderer::draw_shadows(rhi::CommandList& cmd, FrameData& data, const FrameI
         k.grow[1] = 0.0f;
         k.grow[2] = 0.0f;
         k.threshold = lod_error_of(frame.settings); // (texels: supersampling is the view's alone)
-        // The level soft edges read casters' distances on (shadow_pages.slang shadow_search_level:
-        // the first with texels of a quarter of a metre) is drawn finer. A crown's single outer
-        // leaves, merged away or moved at the view's error of these wide texels, were missing from
-        // it, so their shadows found nothing far before them and stayed razor sharp beside the
-        // soft ones of the leaves about them (the owner's PC, 2026-12-11).
-        if (texel >= k_shadow_search_texel * 0.99 && texel < k_shadow_search_texel * 1.98) {
-            k.threshold = std::min(k.threshold, search_error_of(frame.settings));
-        }
         // Camera-relative world to the window's clip space: x right, y
         // down the texel rows, depth 0.5 - (z - anchor) / range (larger:
         // nearer the sun; from a fixed anchor, so cached pages stay right
@@ -3699,14 +3684,7 @@ void Renderer::draw_shadows(rhi::CommandList& cmd, FrameData& data, const FrameI
             break;
         }
         CullBuffers& c = m_shadow_cull;
-        // What the level wants and is not loaded is asked of streaming, after the view's own
-        // requests in the same list (as a mirror's view does): a tree out of view, whose finer
-        // leaves nothing else asked for, would cast from its coarse groups, and the search level
-        // have nothing finer to draw. The pages are drawn again as the groups come to show
-        // (follow_shown_meshes).
-        gpu::CullPush push = cull_push(c, data, frame_k, m_cull_requests_open);
-        push.request_counters = m_device.write_descriptor(m_cull.counters);
-        cmd.barrier(m_cull.counters, rhi::ResourceState::shader_write);
+        const gpu::CullPush push = cull_push(c, data, frame_k, false);
         cull_first_pass(cmd, c, data, push);
         cmd.barrier(c.args, rhi::ResourceState::indirect_argument);
         cmd.barrier(c.counters, rhi::ResourceState::shader_read);
@@ -5217,7 +5195,7 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
         // A mirror's view: culled and drawn here, so what it asks of streaming goes with the
         // view's own (shaded later, with the frame).
         m_mirror_drawn = m_mirror->on && raster_mirror(cmd, data, frame, k);
-        m_cull_requests_open = true; // (finish_cull below, after the shadow passes have asked too)
+        finish_cull(cmd);
         const u32 draws = m_stats.draws;
         m_stats = m_gpu_stats;
         m_stats.draws = draws;
@@ -5261,10 +5239,6 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     mark(CpuSection::culling);
     if (m_shadows_on) {
         draw_shadows(cmd, data, frame, k); // after the view's culling: its streaming requests go first
-    }
-    if (m_cull_requests_open) {
-        finish_cull(cmd);
-        m_cull_requests_open = false;
     }
     if (m_local_planned) {
         draw_local_shadows(cmd, data, frame, k);
