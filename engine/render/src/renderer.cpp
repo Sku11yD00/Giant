@@ -45,6 +45,21 @@ namespace {
 // Capacities of the GPU culling lists. Past them geometry is dropped (and
 // RenderStats::overflow says so); streaming (N1 part 4) revisits them.
 constexpr float k_night_most = 0.85f;          // night vision: the most of a colour lost (a night sky's blue stays)
+
+// Night vision's amount (common.slang night_seen): by the night_vision
+// setting and how dim the light from above is (full moonlight's 0.06
+// against a low sun's 0.4 and more; and the sky's light as dim as a
+// night's: an overcast day's 0.1 and more is day).
+float night_vision_amount(const RenderSettings& settings, const Lighting& light) {
+    const float amount = std::isfinite(settings.night_vision) ? std::clamp(settings.night_vision, 0.0f, 1.0f) : 0.0f;
+    const Vec3 above = light.sun_light;
+    const float above_lum = 0.2126f * above.x + 0.7152f * above.y + 0.0722f * above.z;
+    const float dark = std::isfinite(above_lum) ? 1.0f - std::clamp((above_lum - 0.08f) / (0.4f - 0.08f), 0.0f, 1.0f) : 0.0f;
+    const Vec3 sky = light.sky_light;
+    const float sky_lum = 0.2126f * sky.x + 0.7152f * sky.y + 0.0722f * sky.z;
+    const float dim_sky = std::isfinite(sky_lum) ? 1.0f - std::clamp((sky_lum - 0.03f) / (0.1f - 0.03f), 0.0f, 1.0f) : 0.0f;
+    return amount * k_night_most * dark * dark * (3.0f - 2.0f * dark) * dim_sky * dim_sky * (3.0f - 2.0f * dim_sky);
+}
 constexpr u32 k_queue_capacity = 1u << 19;    // (instance, node) items per tree level, at least
 constexpr u32 k_most_queue = 1u << 23;        // and at most (64 MiB a queue)
 constexpr u32 k_visible_capacity = 1u << 20;  // clusters drawn per frame, at least
@@ -4618,16 +4633,7 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     // night_vision setting and how dim the light from above is (full
     // moonlight's 0.06 against a low sun's 0.4 and more), so day shade and
     // interiors are never touched and lamps keep their colour at any time.
-    const float night_amount = std::isfinite(settings.night_vision) ? std::clamp(settings.night_vision, 0.0f, 1.0f) : 0.0f;
-    const Vec3 above = light.sun_light;
-    const float above_lum = 0.2126f * above.x + 0.7152f * above.y + 0.0722f * above.z;
-    const float dark = std::isfinite(above_lum) ? 1.0f - std::clamp((above_lum - 0.08f) / (0.4f - 0.08f), 0.0f, 1.0f) : 0.0f;
-    const Vec3 sky_above = light.sky_light;
-    const float sky_lum = 0.2126f * sky_above.x + 0.7152f * sky_above.y + 0.0722f * sky_above.z;
-    // (And the sky's light as dim as a night's: an overcast day's 0.1 and more is day.)
-    const float dim_sky = std::isfinite(sky_lum) ? 1.0f - std::clamp((sky_lum - 0.03f) / (0.1f - 0.03f), 0.0f, 1.0f) : 0.0f;
-    const float night_share = dark * dark * (3.0f - 2.0f * dark) * dim_sky * dim_sky * (3.0f - 2.0f * dim_sky);
-    set4(k.sky_light, light.sky_light, lit_view ? night_amount * k_night_most * night_share : 0.0f);
+    set4(k.sky_light, light.sky_light, lit_view ? night_vision_amount(settings, light) : 0.0f);
     set4(k.ground_light, light.ground_light, 0.0f);
     // The physical sky's ambient light: from the table a frame before
     // filled (global illumination lights voxels before this frame's sky;
@@ -7233,8 +7239,31 @@ bool Renderer::draw_sky(rhi::CommandList& cmd, const FrameData& data, const Fram
     p.fog_falloff = std::clamp(finite(sky.fog_falloff, 0.005f), 1e-5f, 10.0f);
     p.haze = std::clamp(finite(sky.haze, 1.0f), 0.0f, 10.0f);
     p.cloud_steps = static_cast<float>(std::clamp<u32>(settings.cloud_steps, 8u, 256u));
-    const bool clouds = settings.clouds && p.cloud_cover > 0.0f && p.cloud_density > 0.0f;
-    const bool shadows = clouds && settings.cloud_shadows && sun.y > 0.0f;
+    // Thunderstorms (laid over the layer's clouds in the same pass).
+    for (u32 i = 0; i < std::min(sky.storm_count, k_max_storms) && settings.clouds; ++i) {
+        const StormCloud& c = sky.storms[i];
+        const double x = c.center.x - frame.view.position.x;
+        const double z = c.center.z - frame.view.position.z;
+        if (!std::isfinite(x) || !std::isfinite(z) || std::abs(x) > 4e5 || std::abs(z) > 4e5) continue; // (past any horizon)
+        gpu::GpuStormCell& g = p.storms[p.storm_count++];
+        g.x = static_cast<float>(x);
+        g.z = static_cast<float>(z);
+        g.base = std::clamp(finite(c.base, 1200.0f), 0.0f, 20000.0f);
+        g.top = std::clamp(finite(c.top, 11000.0f), g.base + 100.0f, 25000.0f);
+        g.radius = std::clamp(finite(c.radius, 3000.0f), 100.0f, 50000.0f);
+        g.anvil = std::clamp(finite(c.anvil, g.radius), g.radius, 100000.0f);
+        g.strength = std::clamp(finite(c.strength, 1.0f), 0.0f, 1.0f);
+        g.flash = std::clamp(finite(c.flash, 0.0f), 0.0f, 1.0f);
+        g.flash_at[0] = std::clamp(finite(c.flash_at.x, 0.0f), -g.anvil, g.anvil);
+        g.flash_at[1] = std::clamp(finite(c.flash_at.y, g.base), 0.0f, g.top);
+        g.flash_at[2] = std::clamp(finite(c.flash_at.z, 0.0f), -g.anvil, g.anvil);
+    }
+    // (Night vision for the sky's own: the clouds' light and the land past the scene's ground.)
+    p.night = night_vision_amount(settings, light);
+    const bool layer = p.cloud_cover > 0.0f && p.cloud_density > 0.0f;
+    if (!layer) p.cloud_cover = 0.0f; // (the sky's light and the night's glow go by the layer's cover alone)
+    const bool clouds = settings.clouds && (layer || p.storm_count > 0u);
+    const bool shadows = clouds && layer && settings.cloud_shadows && sun.y > 0.0f;
     // The shadow map: a square on the camera, its corner snapped to the
     // map's texels in the world (so it does not crawl as the camera moves).
     const double size = k_cloud_shadow_metres;
@@ -7274,7 +7303,7 @@ bool Renderer::draw_sky(rhi::CommandList& cmd, const FrameData& data, const Fram
         const double corner_z = std::floor((place_z - k_stir_metres * 0.5) / stir_texel);
         m_cloud_bodies.clear();
         const bool maps = m_cloud_stir[0].valid() && m_cloud_stir[1].valid();
-        if (clouds && maps) {
+        if (clouds && layer && maps) {
             pick_cloud_bodies(frame.occluders, cam, p.cloud_base - static_cast<float>(cam.y),
                               p.cloud_top - static_cast<float>(cam.y), static_cast<float>(k_stir_metres * 0.5),
                               m_cloud_bodies);
@@ -7288,7 +7317,7 @@ bool Renderer::draw_sky(rhi::CommandList& cmd, const FrameData& data, const Fram
         // (A clock turned back, a new scene, long past the last body: whatever was stirred is gone.)
         if (now < m_stir_time || now > m_stir_until) m_stir_kept = false;
         m_stir_time = now;
-        stir = clouds && maps && (m_stir_kept || !m_cloud_bodies.empty());
+        stir = clouds && layer && maps && (m_stir_kept || !m_cloud_bodies.empty());
         if (stir) {
             // Healed by the sky's clock since the map was last made (clouds off
             // meanwhile: it healed all the same), in steps (cloud_stir_heal).

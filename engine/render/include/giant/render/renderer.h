@@ -440,6 +440,24 @@ struct Lighting {
     float exposure = 1.0f;
 };
 
+// A thunderstorm in the sky (world/weather.h StormCell): a tower of cloud
+// standing on its foot's middle `center` (x and z) from `base` to `top`
+// (metres above y = 0), `radius` its core, its anvil reaching `anvil` from
+// the middle (carried downwind by Sky::wind), rain falling under it and
+// lightning (`flash`, 0 to 1) lighting it from inside. Drawn out to the
+// horizon, over the cloud layer's own clouds where it stands in front.
+struct StormCloud {
+    DVec3 center{};
+    float radius = 3000.0f;
+    float base = 1200.0f;
+    float top = 11000.0f;
+    float anvil = 9000.0f;
+    float strength = 1.0f; // 0 to 1: how dense, how hard it rains
+    float flash = 0.0f;
+    Vec3 flash_at{}; // metres from center (x, height above y = 0, z): where the lightning is
+};
+inline constexpr u32 k_max_storms = 12;
+
 // The sky over the scene: an atmosphere the sun shines through, a layer of
 // clouds that shades the ground, and height fog (src/sky shaders). Off:
 // Lighting::background, flat, and no fog. Lit views only.
@@ -487,6 +505,9 @@ struct Sky {
     bool moon = false;
     float moon_lit = 1.0f;
     Vec3 moon_sun{0.0f, -1.0f, 0.0f};
+    // Thunderstorms (the first storm_count; RenderSettings::clouds draws them).
+    std::array<StormCloud, k_max_storms> storms{};
+    u32 storm_count = 0;
 };
 
 // A soft ball of dust in the air (a collapse's cloud): densest at its

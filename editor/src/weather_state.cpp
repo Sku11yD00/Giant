@@ -5,6 +5,7 @@
 #include "giant/world/weather.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 
 namespace giant::editor {
@@ -78,6 +79,7 @@ void WeatherState::update(const std::optional<world::Weather>& target, double se
     m_tile = tile;
     const Vec3 wind = world::wind_velocity(*m_shown);
     m_offset = m_offset + DVec3{wind.x, 0.0, wind.z} * seconds; // doubles: exact for centuries of wind
+    m_storm_offset = m_storm_offset + DVec3{wind.x, 0.0, wind.z} * seconds;
     m_time += seconds;
     m_wind.advance(world::ground_wind(*m_shown), seconds);
     // The ground starts from the scene's start values when weather first
@@ -139,6 +141,27 @@ render::Sky weather_sky(const world::Lighting& lighting, const std::optional<wor
     sky.snow_cover = ground.snow_cover;
     sky.time = time;
     return sky;
+}
+
+void weather_storms(render::Sky& sky, const std::optional<world::Weather>& weather, const DVec3& storm_offset,
+                    const DVec3& camera, double time) {
+    sky.storm_count = 0;
+    if (!weather || !sky.on) return;
+    std::array<world::StormCell, render::k_max_storms> cells{};
+    const std::size_t n = world::storm_cells(*weather, camera.x, camera.z, storm_offset, time, cells);
+    for (std::size_t i = 0; i < n; ++i) {
+        const world::StormCell& c = cells[i];
+        render::StormCloud& o = sky.storms[i];
+        o.center = {c.x, 0.0, c.z};
+        o.radius = c.radius;
+        o.base = c.base;
+        o.top = c.top;
+        o.anvil = c.anvil;
+        o.strength = c.strength;
+        o.flash = c.flash;
+        o.flash_at = c.flash_at;
+    }
+    sky.storm_count = static_cast<u32>(n);
 }
 
 } // namespace giant::editor
