@@ -8,6 +8,7 @@
 #include "physics_state.h"
 #include "play_state.h"
 #include "far_ground.h"
+#include "game_saves.h"
 #include "world_streaming.h"
 
 #include "giant/core/assert.h"
@@ -2025,6 +2026,7 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
              }
              // Chunks written before a failure are on disk: the far ground takes them either way.
              if (state.far_ground != nullptr) state.far_ground->saved(saved);
+             if (state.saves != nullptr) state.saves->world_saved();
              if (!saved.error.empty()) {
                  return CommandResult::failure(saved.error);
              }

@@ -362,3 +362,73 @@ GIANT_TEST("far ground: a cell whose file fails is not waited for: its chunk's o
     GIANT_CHECK(f.streaming.stats().failed == 1 && f.scene.terrain.size() == 1);
     GIANT_CHECK(f.far->draws_tile({0, 0}) && f.instances_at(0.0, 0.0) == 1 && f.far->stats().drawn[0] == 0);
 }
+
+GIANT_TEST("far ground: a game's ground shows in the chunks at their sample points, through a read and a save, "
+           "until it is cleared") {
+    Far f;
+    if (f.renderer == nullptr) return;
+    f.scene.terrain.set_samples(8);
+    f.scene.terrain.set({24, 0}, tile(8, 2.0f));
+    f.scene.terrain.set({25, 0}, tile(8, 4.0f));
+    f.scene.terrain.set({0, 0}, tile(8, 1.0f));
+    GIANT_CHECK(f.streaming.create(f.folder, f.scene, f.generation, {}).error.empty());
+    f.reopen();
+    f.settle(10.0, 10.0);
+    const Terrain::Heights* c1 = f.far->chunks(1).find({3, 0});
+    const Terrain::Heights* c2 = f.far->chunks(2).find({0, 0});
+    GIANT_CHECK(c1 != nullptr && c2 != nullptr);
+    if (c1 == nullptr || c2 == nullptr) return;
+    const Terrain::Heights file1 = *c1, file2 = *c2;
+    GIANT_CHECK(file1[0] == 2.0f && file2[12] == 2.0f);
+    // A crater a loaded game has in cell 24 (far from the camera: its tile not in): the level-1
+    // chunk shows the cell's 4 x 4 samples, the level-2 chunk its corner; other cells as their
+    // files. One with no ground of the world's shows none; other samples a side: let be.
+    Terrain::Heights crater = tile(8, 2.0f);
+    for (float& h : crater) h -= 30.0f;
+    f.far->set_game_ground({24, 0}, crater, 8);
+    f.far->set_game_ground({26, 0}, crater, 8);
+    f.far->set_game_ground({25, 0}, Terrain::Heights(36, -50.0f), 6);
+    GIANT_CHECK(f.far->game_cells() == 2);
+    f.settle(10.0, 10.0);
+    const auto shows = [&](float other) {
+        const Terrain::Heights* a = f.far->chunks(1).find({3, 0});
+        const Terrain::Heights* b = f.far->chunks(2).find({0, 0});
+        if (a == nullptr || b == nullptr) return false;
+        return (*a)[0] == crater[0] && (*a)[1] == crater[2] && (*a)[k_n] == crater[16] && (*a)[3 * k_n + 3] == crater[6 * 8 + 6] &&
+               (*a)[4] == other && std::isnan((*a)[8]) && (*b)[12] == crater[0] && (*b)[0] == file2[0] && std::isnan((*b)[13]);
+    };
+    GIANT_CHECK(shows(4.0f));
+    GIANT_CHECK(f.instances_at(1536.0, 0.0) == 1);
+    // The world saved with the cell beside it changed: the chunk is the save's, the crater still over it.
+    f.settle(1600.0, 10.0);
+    f.scene.terrain.set({25, 0}, tile(8, 5.0f));
+    f.far->saved(f.streaming.save(f.scene, {}));
+    f.settle(10.0, 10.0);
+    GIANT_CHECK(shows(5.0f));
+    // The world opened again (every chunk read anew): still.
+    f.reopen();
+    f.settle(10.0, 10.0);
+    GIANT_CHECK(shows(5.0f));
+    // One cell the world's again (its tile's author changed it): as its file there, the other still the game's.
+    f.far->set_game_ground({-1, -3}, crater, 8); // (no chunk there: kept, shown nowhere)
+    f.far->keep_game_ground([](CellCoord c) { return !(c == CellCoord{24, 0}); });
+    f.settle(10.0, 10.0);
+    c1 = f.far->chunks(1).find({3, 0});
+    c2 = f.far->chunks(2).find({0, 0});
+    GIANT_CHECK(f.far->game_cells() == 2 && c1 != nullptr && c2 != nullptr);
+    if (c1 != nullptr && c2 != nullptr) {
+        GIANT_CHECK((*c1)[0] == 2.0f && (*c1)[1] == file1[1] && (*c1)[4] == 5.0f && (*c2)[12] == 2.0f);
+    }
+    f.far->set_game_ground({24, 0}, crater, 8);
+    f.settle(10.0, 10.0);
+    GIANT_CHECK(shows(5.0f));
+    // The game closed: as the files have them.
+    f.far->clear_game_ground();
+    f.settle(10.0, 10.0);
+    c1 = f.far->chunks(1).find({3, 0});
+    c2 = f.far->chunks(2).find({0, 0});
+    GIANT_CHECK(f.far->game_cells() == 0 && c1 != nullptr && c2 != nullptr);
+    if (c1 != nullptr && c2 != nullptr) {
+        GIANT_CHECK((*c1)[0] == 2.0f && (*c1)[1] == file1[1] && (*c1)[4] == 5.0f && (*c2)[12] == 2.0f);
+    }
+}
