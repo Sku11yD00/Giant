@@ -1109,7 +1109,11 @@ float3 apply_falling(Sky s, float3 color, float3 dir, float distance) {
     const float speed = flakes ? 1.2 : 8.0; // metres a second down
     const float across_wind = wind > 1e-4 ? dot(s.wind / wind, tangent) : 0.0; // -1 to 1 along the cylinder
     const float cycle = fmod(s.time, k_fall_cycle);
-    const float3 lit = sky_light_of(s) * 0.7 + s.sun_light * (0.08 + 0.25 * snowy) * saturate(s.sun_direction.y * 2.0 + 0.2);
+    float3 lit = sky_light_of(s) * 0.7 + s.sun_light * (0.08 + 0.25 * snowy) * saturate(s.sun_direction.y * 2.0 + 0.2);
+    // Flakes scatter light from every side at once and read white: most of
+    // the light's tint taken out (a PC look showed them tan under a low
+    // winter sun and a hazy sky).
+    lit = lerp(lit, dot(lit, float3(0.2126, 0.7152, 0.0722)).xxx, 0.75 * snowy);
     float3 c = color;
     // Far to near, so nearer drops are over farther ones.
     [unroll] for (int k = 4; k >= 0; --k) {
