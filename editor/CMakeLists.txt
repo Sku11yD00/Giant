@@ -176,6 +176,8 @@ if(GIANT_BUILD_TESTS)
     add_test(NAME crowd_gate_checks COMMAND Python3::Interpreter ${PROJECT_SOURCE_DIR}/tools/test_crowd_gate.py)
     # The forest gate's own arithmetic: its tree count, its flight and its checks (no editor).
     add_test(NAME forest_gate_checks COMMAND Python3::Interpreter ${PROJECT_SOURCE_DIR}/tools/test_forest_gate.py)
+    # The stomp gate's own arithmetic: its ground and its checks of the water (no editor).
+    add_test(NAME stomp_gate_checks COMMAND Python3::Interpreter ${PROJECT_SOURCE_DIR}/tools/test_stomp_gate.py)
     # The N2 gate's scene and flight, on the null device (the software
     # renderer would take hours): everything but the speed. Optimised builds
     # only: a debug or sanitizer build takes most of an hour over it.
@@ -203,6 +205,11 @@ if(GIANT_BUILD_TESTS)
         COMMAND Python3::Interpreter ${PROJECT_SOURCE_DIR}/tools/water_gate.py
                 $<TARGET_FILE:giant_editor> --hidden --backend null)
       set_tests_properties(editor_water_gate PROPERTIES TIMEOUT 1800 ENVIRONMENT "${gate_env}")
+      # The stomp gate (living ground, piece 8): a river struck, the water that moves woken and the ground put back.
+      add_test(NAME editor_stomp_gate
+        COMMAND Python3::Interpreter ${PROJECT_SOURCE_DIR}/tools/stomp_gate.py
+                $<TARGET_FILE:giant_editor> --hidden --backend null)
+      set_tests_properties(editor_stomp_gate PROPERTIES TIMEOUT 900 ENVIRONMENT "${gate_env}")
       add_test(NAME editor_effects_gate
         COMMAND Python3::Interpreter ${PROJECT_SOURCE_DIR}/tools/effects_gate.py
                 $<TARGET_FILE:giant_editor> --hidden --backend null)

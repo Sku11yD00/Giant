@@ -4,6 +4,8 @@
 #include "../src/mesh_library.h"
 #include "../src/physics_state.h"
 #include "../src/play_state.h"
+#include "../src/lakes_filling.h"
+#include "../src/water_wake.h"
 
 #include "giant_test.h"
 
@@ -49,6 +51,30 @@ struct Fixture {
 };
 
 } // namespace
+
+GIANT_TEST("physics commands: get_physics tells of the water that moves") {
+    Fixture f;
+    // None to tell of (a test, a tool without it).
+    GIANT_CHECK(f.run("get_physics").value["moving_water"].is_null());
+    WaterWake wake;
+    LakesFilling filling;
+    f.state.water_wake = &wake;
+    f.state.lakes_filling = &filling;
+    const Json told = f.run("get_physics").value["moving_water"];
+    GIANT_CHECK(told["awake"] == false && told["wakes"] == 0 && told["still_seconds"] == 0.0 && told["mud"] == 0.0);
+    GIANT_CHECK(told["running"].is_null() && told["river_below"].is_null() && told["lakes_left"] == 0 && told["dents_outside"] == 0);
+    GIANT_CHECK(told["slumps"] == 0 && told["carves"] == 0 && told["filling"] == 0 && told["raises"] == 0);
+    f.state.water_wake = nullptr;
+    f.state.lakes_filling = nullptr;
+    // The frame's own of it (get_render_settings): the steps it took, its window's cells, behind or not.
+    Json sim = f.run("get_render_settings").value["last_frame"]["water"]["sim"];
+    GIANT_CHECK(sim["steps"] == 0 && sim["cells"] == 0 && sim["behind"] == false);
+    f.state.scene_stats.water_sim_steps = 3;
+    f.state.scene_stats.water_sim_cells = 16384;
+    f.state.scene_stats.water_sim_behind = true;
+    sim = f.run("get_render_settings").value["last_frame"]["water"]["sim"];
+    GIANT_CHECK(sim["steps"] == 3 && sim["cells"] == 16384 && sim["behind"] == true);
+}
 
 GIANT_TEST("physics commands: a cube falls and rests, stopping puts it back, edits follow") {
     Fixture f;

@@ -615,6 +615,9 @@ int run(const Options& options) {
     looks_now.reserve(render::k_max_water_looks); // (its room at load: nothing new mid-game)
     editor::LakesFilling lakes_filling; // a lake left still rising goes on filling asleep
     editor::RiverBelow river_below; // the river below a hole taking its water runs dry, and fills again
+    state.water_wake = &water_wake;
+    state.lakes_filling = &lakes_filling;
+    state.river_below = &river_below;
     render::WaterSimSurface water_sim_surface; // (its surface read back: kept, room for the biggest from the start)
     water_sim_surface.reserve();
     editor::FollowerState followers;

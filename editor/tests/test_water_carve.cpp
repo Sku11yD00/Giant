@@ -64,9 +64,18 @@ struct Stage {
         float still;
         u32 cells, stride;
     };
-    explicit Stage(const Setup& set, float speed = 3.0f, float under = 0.0f)
+    explicit Stage(const Setup& set, float speed = 3.0f, float under = 0.0f, double radius = 4.0, float depth = 2.0f,
+                   double z = 128.0)
         : scene(river_scene(speed, under)), still_seconds(set.still), cells(set.cells), stride(set.stride) {
-        start(set.carve, true, 4.0, 2.0f, 128.0);
+        start(set.carve, true, radius, depth, z);
+    }
+    // The water standing in the window's cell at a place (m; 0 before the solver runs).
+    float water(double x, double z) const {
+        if (!solver) return 0.0f;
+        const DVec3& o = wake.input().origin;
+        const double cell = 64.0 / cells;
+        return solver->depth()[solver->cell(static_cast<u32>(std::floor((x - o.x) / cell)),
+                                            static_cast<u32>(std::floor((z - o.z) / cell)))];
     }
     explicit Stage(bool carve, float speed = 1.5f, double radius = 4.0, float depth = 2.0f, bool slump = true,
                    double z = 128.0)
@@ -270,4 +279,141 @@ GIANT_TEST("water carve: a pass over a wide hole in a fast river on the widest w
                 static_cast<unsigned long long>(passes), worst);
     GIANT_CHECK(passes >= 1);
     GIANT_CHECK(worst < 5000.0); // (a debug build on a loaded runner is far slower than a player's)
+}
+
+GIANT_TEST("water carve: a river full to the brim struck still goes to sleep (the film on its banks is not the water moving)") {
+    for (const float under : {0.03f, 0.0f}) {
+        Stage st(Stage::Setup{true, 5.0f, 64, 1}, 2.0f, under);
+        double t = 0.0;
+        for (; t < 240.0 && !st.wake.settled(); t += 1.0) {
+            st.run(1.0);
+        }
+        std::printf("[info] water carve: a hole in a 2 m/s river %.2f m under its banks: still after %.0f s\n",
+                    static_cast<double>(under), t);
+        GIANT_CHECK(t < 180.0);
+        // What it leaves: no lake of the film standing on the banks (the hole's sides, slid wider than
+        // the river, may be left as pools at the river's level, under the banks there).
+        const std::vector<world::Water> left = st.wake.leave(st.scene);
+        for (const world::Water& w : left) {
+            std::printf("[info] water carve:   left '%s' at %.2f m\n", w.name.c_str(), static_cast<double>(w.level));
+            GIANT_CHECK(static_cast<double>(w.level) < bank(100.0) - static_cast<double>(under) - 0.02);
+        }
+    }
+}
+
+GIANT_TEST("water carve: a hollow by a river still trickling full when the window sleeps is left rising to the river's level "
+           "(a rise slower than counts as moving does not hold the window awake)") {
+    // A print 8 m in radius and 0.66 m deep on the bank, its edge a few metres into the river, which
+    // stands 0.3 m under its banks: the sill between them lies a centimetre under the river, and the
+    // print takes minutes to fill through it, to 0.36 m in its middle.
+    Stage st(Stage::Setup{false, 5.0f, 64, 1}, 2.0f, 0.3f, 8.0, 0.66f, 138.5);
+    double t = 0.0;
+    for (; t < 600.0 && !st.wake.settled(); t += 1.0) {
+        st.run(1.0);
+    }
+    const double holds = static_cast<double>(st.water(100.0, 139.0));
+    std::printf("[info] water carve: a print by a river filling over a sill: still after %.0f s with %.3f m in its middle\n",
+                t, holds);
+    GIANT_CHECK(t < 180.0);
+    GIANT_CHECK(holds > 0.05); // (not asleep before the water came in at all)
+    const double river = bank(100.0) - 0.3;
+    const std::vector<world::Water> left = st.wake.leave(st.scene);
+    double to = holds > 0.3 ? river : 0.0; // (full already: nothing to rise)
+    for (const WaterWake::Rising& r : st.wake.take_rising()) {
+        std::printf("[info] water carve:   '%s' left at %.3f m rising to %.3f m, %.4f m/s\n", r.name.c_str(),
+                    static_cast<double>(r.level), static_cast<double>(r.to), static_cast<double>(r.rise));
+        GIANT_CHECK(r.rise > 0.0f);
+        to = std::max(to, static_cast<double>(r.to));
+    }
+    GIANT_CHECK(to > river - 0.1);
+    GIANT_CHECK(to < river + 0.02);
+}
+
+GIANT_TEST("water carve: a giant's crater in a running river comes to rest (the bed is cut only as long as cutting may "
+           "hold the window awake)") {
+    // A blow 10 m in radius and 4 m deep in a 2 m/s river: the river cut such a crater for ever, its
+    // walls slid after the cutting and the window never slept (found by the stomp gate on a GPU).
+    Stage st(Stage::Setup{true, 5.0f, 64, 1}, 2.0f, 0.3f, 10.0, 4.0f);
+    double t = 0.0;
+    for (; t < 300.0 && !st.wake.settled(); t += 1.0) {
+        st.run(1.0);
+    }
+    std::printf("[info] water carve: a giant's crater in a 2 m/s river: still after %.0f s (%.1f m^3 carved, %.1f slid)\n",
+                t, st.wake.carved(), st.wake.slumped());
+    GIANT_CHECK(t < 180.0);
+    GIANT_CHECK(st.wake.carved() > 10.0); // (cut while it may be)
+    // Nothing more is cut once the allowance is spent, however long it is kept awake.
+    const double carved = st.wake.carved();
+    st.still_seconds = 600.0f;
+    WaterWake::Settings s = st.wake.settings();
+    s.still_seconds = 600.0f;
+    st.wake.set_settings(s);
+    st.run(20.0);
+    GIANT_CHECK(st.wake.carved() == carved);
+}
+
+namespace {
+// The stomp gate's calm river: 512 m a side, banks 20 - x/100, a channel 12 m wide and 1 m deep
+// along z = 256, the river 0.3 m under its banks at 2 m/s.
+world::Scene gate_scene() {
+    world::Scene scene;
+    scene.terrain.set_samples(64);
+    for (i32 tz = 0; tz < 8; ++tz) {
+        for (i32 tx = 0; tx < 8; ++tx) {
+            world::Terrain::Heights heights(64 * 64, 0.0f);
+            for (u32 k = 0; k < 64 * 64; ++k) {
+                const double x = tx * 64.0 + (k % 64), z = tz * 64.0 + (k / 64);
+                heights[k] = static_cast<float>(20.0 - 0.01 * x - (std::abs(z - 256.0) < 6.0 ? 1.0 : 0.0));
+            }
+            scene.terrain.set({tx, tz}, std::move(heights));
+        }
+    }
+    world::Water river;
+    river.name = "beck";
+    river.kind = world::WaterKind::river;
+    river.flow = 2.0f;
+    river.path = {{4.0, 256.0, 12.0f, 20.0f - 0.04f - 0.3f}, {508.0, 256.0, 12.0f, 20.0f - 5.08f - 0.3f}};
+    scene.water.push_back(river);
+    return scene;
+}
+} // namespace
+
+GIANT_TEST("water carve: the stomp gate's giant blow goes to sleep (ground creeping too slowly to be seen stirs no mud in)") {
+    // (As the gate strikes it on a GPU, where it never slept: 2.5 m cells, a creep of cubic metres a minute.)
+    world::Scene scene = gate_scene();
+    PhysicsState physics;
+    WaterWake wake;
+    physics.set_simulating(true);
+    WaterWake::Settings s;
+    s.cells = 128;
+    s.spacing = 2.5f;
+    s.still_seconds = 5.0f;
+    wake.set_settings(s);
+    physics.dent(scene, world::Dent{10.0, 4.0f, 0.25f}, {340.0, 0.0, 256.0});
+    wake.update(scene, physics.take_dents(), {}, 0.05, true);
+    GIANT_CHECK(wake.awake());
+    ShallowWater solver(*wake.grid());
+    solver.bed() = std::vector<float>(wake.input().bed.begin(), wake.input().bed.end());
+    u64 bed_seen = wake.input().bed_version, hold_seen = wake.input().hold_version;
+    double t = 0.0;
+    for (; t < 300.0 && wake.awake() && !wake.settled(); t += 0.05) {
+        const render::WaterSimInput& in = wake.input();
+        if (in.bed_version != bed_seen) {
+            solver.bed().assign(in.bed.begin(), in.bed.end());
+            bed_seen = in.bed_version;
+        }
+        if (in.hold_version != hold_seen) {
+            solver.hold().assign(in.hold.begin(), in.hold.end());
+            hold_seen = in.hold_version;
+        }
+        const float dt = solver.settings().max_courant * solver.spacing() / in.max_speed;
+        for (double done = 0.0; done < 0.05; done += static_cast<double>(dt)) {
+            solver.step(dt);
+        }
+        render::WaterSimSurface surface = surface_of_grid(solver, in.start, 1);
+        wake.float_on(physics.world(), &surface);
+        wake.update(scene, {}, {}, 0.05, true);
+    }
+    std::printf("[info] water carve: the gate's giant blow: still after %.0f s, mud %.3f\n", t, static_cast<double>(wake.mud()));
+    GIANT_CHECK(t < 180.0);
 }
