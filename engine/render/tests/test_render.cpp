@@ -1377,6 +1377,39 @@ GIANT_TEST("render: d3d12 lights a scene on the software adapter") {
 }
 #endif
 
+GIANT_TEST("render: shadow pages are drawn again when the detail error changes") {
+    // Pages hold their casters at the detail error they were drawn with.
+    NullScene s(false);
+    if (s.renderer == nullptr) return;
+    std::vector<Instance> instances(2);
+    instances[0].mesh = s.renderer->builtin(BuiltinMesh::plane);
+    instances[0].scale = {40.0f, 1.0f, 40.0f};
+    instances[1].mesh = s.renderer->builtin(BuiltinMesh::cube);
+    instances[1].position = {0.0, 1.0, -4.0};
+    FrameInput frame;
+    frame.instances = instances;
+    frame.view.position = {0.0, 2.0, 0.0};
+    frame.lighting.sun_direction = {0.3f, 0.9f, 0.2f};
+    frame.settings.antialiasing = false;
+    s.draw(frame);
+    ShadowPages& pages = s.renderer->shadow_pages();
+    std::vector<u32> bits(pages.levels() * 8, 0u);
+    const DVec3 l = pages.to_light(instances[1].position);
+    const double size = pages.page_size(0);
+    const u32 slot = pages.slot_of(i32(std::floor(l.x / size)), i32(std::floor(l.y / size)));
+    bits[slot / 32] |= 1u << (slot % 32);
+    pages.request(bits);
+    RenderStats st = s.draw(frame);
+    GIANT_CHECK(st.shadow_drawn == 1);
+    st = s.draw(frame);
+    GIANT_CHECK(st.shadow_drawn == 0);
+    frame.settings.lod_error_pixels = 0.5f;
+    st = s.draw(frame);
+    GIANT_CHECK(st.shadow_drawn == 1);
+    st = s.draw(frame);
+    GIANT_CHECK(st.shadow_drawn == 0);
+}
+
 GIANT_TEST("render: d3d12 casts sun shadows from shadow pages") {
     rhi::DeviceDesc desc;
     desc.backend = rhi::Backend::d3d12;

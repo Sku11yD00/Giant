@@ -2348,6 +2348,7 @@ private:
     rhi::PipelineHandle m_shadow_mesh_cut; // cut-out materials' shadows
     rhi::PipelineHandle m_shadow_vertex_cut;
     u64 m_shadow_cut_outs = 0xcbf29ce484222325ull; // the frame's cut-out materials, hashed (a change redraws all pages)
+    float m_shadow_detail = -1.0f; // RenderSettings::lod_error_pixels the shadow pages were drawn with (-1: none yet)
     float m_shadow_grow = -1.0f; // RenderSettings::grow_pixels the shadow pages were drawn with (-1: none yet)
     // Meshes added lately: a new mesh is drawn from its coarsest groups until the finer ones are
     // loaded, and a shadow page drawn meanwhile holds the coarse shape (a terrain tile made again

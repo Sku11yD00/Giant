@@ -8804,7 +8804,26 @@ the view, so every mesh casts at the detail its shadow texels need.
   from too near to be soft (its edge under a texel of the point's own
   level, or nearer than the wider filters' margin; fading out to twice
   that far, so a leaning post's sharp shadow runs into the soft one), so
-  a pebble under a tree's soft shade keeps its crisp shadow. Casters are
+  a pebble under a tree's soft shade keeps its crisp shadow. The levels
+  the soft edges read together must hold the same shapes: each level is
+  drawn at the view's detail error in its own texels, so on the search
+  level a crown's leaves were merged pieces and its single outer leaves
+  were gone; their shadows found no caster far before them and stayed
+  razor sharp beside the soft shadows of the leaves about them (the
+  owner's PC, 2026-12-11: pics/shadow1 to shadow4 on
+  `claude/woods-pics`; reading the distance on a finer level instead
+  left the shards and put stair steps in the soft parts). So up to the
+  search level every level's casters go by one rule: the view's own
+  detail where they stand (the error it allows at that distance from
+  the camera), and 6 cm at the finest (`ShadowPages::detail_texel`,
+  `draw_shadows`); coarser levels go by their own texels. A far page
+  of those levels so draws no finer than the view does, and keeps no
+  fine groups loaded.
+  The pages are drawn again when `lod_error_pixels` changes. Known and
+  left: a tree the camera has not been near casts from the coarse
+  groups loaded (the shadow passes ask streaming for nothing), so its
+  shadow's shape is coarser until then.
+  Casters are
   drawn half a texel fatter on every level ("Growing"): the wide
   filters take that back (`grown`), or every soft edge would sit half a
   coarse texel out and a wire high up would cast a band a third as dark

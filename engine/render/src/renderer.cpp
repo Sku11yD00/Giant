@@ -203,8 +203,10 @@ float supersampling_of(const RenderSettings& s) {
     return std::isfinite(s.supersampling) ? std::clamp(s.supersampling, 1.0f, 2.0f) : 1.0f;
 }
 
-// The LOD error allowed, in the target's pixels (and a shadow's texels).
-float lod_error_of(const RenderSettings& s) { return std::clamp(s.lod_error_pixels, 0.01f, 1000.0f); }
+// The LOD error allowed, in the target's pixels (and a shadow's texels); 1 if it is no number.
+float lod_error_of(const RenderSettings& s) {
+    return std::isfinite(s.lod_error_pixels) ? std::clamp(s.lod_error_pixels, 0.01f, 1000.0f) : 1.0f;
+}
 
 gpu::MaterialWind wind_of(const Material& m) { return {wind_value(m.sway), wind_value(m.flutter)}; }
 
@@ -3293,6 +3295,12 @@ void Renderer::plan_shadows(const FrameInput& frame, bool on) {
         m_shadow_grow = grow;
         m_shadows->invalidate_all();
     }
+    // Nor are pages drawn at another detail error kept (a setting changed: rare).
+    if (const float detail = lod_error_of(frame.settings); detail != m_shadow_detail) {
+        m_shadow_detail = detail;
+        m_shadows->invalidate_all();
+        m_local_shadows->invalidate_all(); // lamps' faces are drawn at it too
+    }
     // Only what is drawn as a mesh casts (not the instances left to the
     // voxel world, nor those whose mesh is not ready).
     // Nor does glass cast (one made glass, or solid again, changes here: its pages are drawn again).
@@ -3668,10 +3676,21 @@ void Renderer::draw_shadows(rhi::CommandList& cmd, FrameData& data, const FrameI
         plane(2, b.y, -ly0);
         plane(3, -b.y, ly1);
         plane(4, b.z, range * (0.5 - depth_offset)); // depth 1 is z_rel = range * (offset - 0.5)
-        // LOD by the texel: the error over a distance that never wins.
+        // LOD by the texel: the error over a distance that never wins. (The levels the soft
+        // edges read together by one error at most: ShadowPages::detail_texel.)
         constexpr float k_far = 1.0e7f;
         k.near_plane = k_far;
         k.pixels_per_unit = float(double(k_far) / texel);
+        // The levels the soft edges read together go by one rule instead (ShadowPages::
+        // detail_texel): the view's own detail there (the error it allows at that distance from
+        // the camera, which `base` holds), and k_caster_error at the finest. So they hold the
+        // same shapes, no finer than what the view draws and has loaded: a far page of theirs
+        // draws no whole trees, and keeps no fine groups in memory.
+        if (const double view_error = double(base.threshold) / std::max(double(base.pixels_per_unit), 1e-6);
+            ShadowPages::detail_texel(texel, double(k.threshold)) < texel && view_error > 0.0) {
+            k.pixels_per_unit = float(double(k.threshold) / view_error);
+            k.near_plane = float(ShadowPages::k_caster_error / view_error);
+        }
         k.occlusion = 0;
         k.camera_delta[3] = 0.0f;
         const rhi::TransientMemory frame_k = cmd.upload(bytes_of_one(k));
