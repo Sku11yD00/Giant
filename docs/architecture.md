@@ -5471,6 +5471,34 @@ particles from the water that moves; the mesh's white water has no test
 (it is made on the GPU), and none of it has been seen or heard on a real
 GPU and speakers.
 
+**The stomp gate (piece 8).** `tools/stomp_gate.py` strikes rivers on a
+real GPU and times the water that moves from each blow until it sleeps:
+a calm river struck in its bed, again beside that while it moves, on its
+bank and by a giant (a 10 m radius, a window 320 m a side), then a river
+full to the brim and a fast one. It holds every stage to the gates' frame
+times, the water to sleeping within three minutes of its last blow, its GPU
+passes while awake to the budget (1 ms on a mainstream card; a quarter of
+that on any other, taken to be four times as fast: the budget has not been
+measured on the card it is meant for yet), the ground to being written to
+about once a second while the water moves and not at all asleep, and the
+river to running low below a filling crater and standing as it did after.
+It reads `get_physics`'s `moving_water` (`moving_water_json`: the window
+awake, its wakes, stillness, mud, the ground slid and cut, the lakes left
+and raised, the river run low below) and the frame's `water.sim` (steps,
+cells, behind). On CI's null device no surface is read back and the water
+never stills: there it checks the blows wake it, dent the ground and are
+undone by stopping. Not covered yet: a lake left rising behind a sill, and
+what dented ground keeps loaded in a streamed world. Found
+with it on the CPU first: a river full to its banks never slept after a
+blow (what the blow throws over the banks lies there as a film that
+creeps for minutes), so water no more than a film (`k_film`, 5 cm) over
+all the ground round a corner keeps the window awake only half a minute
+(`k_film_seconds`) past the deeper water lying still: such a river sleeps
+in about 80 s. Thin water is still judged for that half minute because a
+shallow hollow trickling full looks the same; one still filling over a
+sill when the window sleeps is left as a lake rising to the river's
+level (LakesFilling).
+
 ## Navigation
 
 `giant/nav/nav.h` says where people can walk and finds the way. The

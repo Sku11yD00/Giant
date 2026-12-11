@@ -93,8 +93,8 @@ jobs:
           Copy-Item -Recurse build/msvc-release/managed giant-editor-windows/managed
           Remove-Item -Recurse -Force giant-editor-windows/managed/tests
           Copy-Item README.md giant-editor-windows/
-          # The performance gates: python n1_gate.py giant_editor.exe (and n2_gate.py, n3_gate.py, night_gate.py, water_gate.py, effects_gate.py, characters_gate.py, living_gate.py, crowd_gate.py, forest_gate.py, game_gate.py), and the sample sandbox: python sandbox.py giant_editor.exe
-          Copy-Item tools/gate_common.py, tools/n1_gate.py, tools/n2_gate.py, tools/n3_gate.py, tools/night_gate.py, tools/water_gate.py, tools/effects_gate.py, tools/characters_gate.py, tools/living_gate.py, tools/crowd_gate.py, tools/forest_gate.py, tools/game_gate.py, tools/gate_person.py, tools/sandbox.py giant-editor-windows/
+          # The performance gates: python n1_gate.py giant_editor.exe (and n2_gate.py, n3_gate.py, night_gate.py, water_gate.py, effects_gate.py, characters_gate.py, living_gate.py, crowd_gate.py, forest_gate.py, stomp_gate.py, game_gate.py), and the sample sandbox: python sandbox.py giant_editor.exe
+          Copy-Item tools/gate_common.py, tools/n1_gate.py, tools/n2_gate.py, tools/n3_gate.py, tools/night_gate.py, tools/water_gate.py, tools/effects_gate.py, tools/characters_gate.py, tools/living_gate.py, tools/crowd_gate.py, tools/forest_gate.py, tools/stomp_gate.py, tools/game_gate.py, tools/gate_person.py, tools/sandbox.py giant-editor-windows/
       - uses: actions/upload-artifact@v4
         with:
           name: giant-editor-windows

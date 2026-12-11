@@ -64,9 +64,18 @@ struct Stage {
         float still;
         u32 cells, stride;
     };
-    explicit Stage(const Setup& set, float speed = 3.0f, float under = 0.0f)
+    explicit Stage(const Setup& set, float speed = 3.0f, float under = 0.0f, double radius = 4.0, float depth = 2.0f,
+                   double z = 128.0)
         : scene(river_scene(speed, under)), still_seconds(set.still), cells(set.cells), stride(set.stride) {
-        start(set.carve, true, 4.0, 2.0f, 128.0);
+        start(set.carve, true, radius, depth, z);
+    }
+    // The water standing in the window's cell at a place (m; 0 before the solver runs).
+    float water(double x, double z) const {
+        if (!solver) return 0.0f;
+        const DVec3& o = wake.input().origin;
+        const double cell = 64.0 / cells;
+        return solver->depth()[solver->cell(static_cast<u32>(std::floor((x - o.x) / cell)),
+                                            static_cast<u32>(std::floor((z - o.z) / cell)))];
     }
     explicit Stage(bool carve, float speed = 1.5f, double radius = 4.0, float depth = 2.0f, bool slump = true,
                    double z = 128.0)
@@ -270,4 +279,52 @@ GIANT_TEST("water carve: a pass over a wide hole in a fast river on the widest w
                 static_cast<unsigned long long>(passes), worst);
     GIANT_CHECK(passes >= 1);
     GIANT_CHECK(worst < 5000.0); // (a debug build on a loaded runner is far slower than a player's)
+}
+
+GIANT_TEST("water carve: a river full to the brim struck still goes to sleep (the film on its banks is not the water moving)") {
+    for (const float under : {0.03f, 0.0f}) {
+        Stage st(Stage::Setup{true, 5.0f, 64, 1}, 2.0f, under);
+        double t = 0.0;
+        for (; t < 240.0 && !st.wake.settled(); t += 1.0) {
+            st.run(1.0);
+        }
+        std::printf("[info] water carve: a hole in a 2 m/s river %.2f m under its banks: still after %.0f s\n",
+                    static_cast<double>(under), t);
+        GIANT_CHECK(t < 180.0);
+        // What it leaves: no lake of the film standing on the banks (the hole's sides, slid wider than
+        // the river, may be left as pools at the river's level, under the banks there).
+        const std::vector<world::Water> left = st.wake.leave(st.scene);
+        for (const world::Water& w : left) {
+            std::printf("[info] water carve:   left '%s' at %.2f m\n", w.name.c_str(), static_cast<double>(w.level));
+            GIANT_CHECK(static_cast<double>(w.level) < bank(100.0) - static_cast<double>(under) - 0.02);
+        }
+    }
+}
+
+GIANT_TEST("water carve: a hollow by a river still trickling full when the window sleeps is left rising to the river's level "
+           "(a rise slower than counts as moving does not hold the window awake)") {
+    // A print 8 m in radius and 0.66 m deep on the bank, its edge a few metres into the river, which
+    // stands 0.3 m under its banks: the sill between them lies a centimetre under the river, and the
+    // print takes minutes to fill through it, to 0.36 m in its middle.
+    Stage st(Stage::Setup{false, 5.0f, 64, 1}, 2.0f, 0.3f, 8.0, 0.66f, 138.5);
+    double t = 0.0;
+    for (; t < 600.0 && !st.wake.settled(); t += 1.0) {
+        st.run(1.0);
+    }
+    const double holds = static_cast<double>(st.water(100.0, 139.0));
+    std::printf("[info] water carve: a print by a river filling over a sill: still after %.0f s with %.3f m in its middle\n",
+                t, holds);
+    GIANT_CHECK(t < 180.0);
+    GIANT_CHECK(holds > 0.05); // (not asleep before the water came in at all)
+    const double river = bank(100.0) - 0.3;
+    const std::vector<world::Water> left = st.wake.leave(st.scene);
+    double to = holds > 0.3 ? river : 0.0; // (full already: nothing to rise)
+    for (const WaterWake::Rising& r : st.wake.take_rising()) {
+        std::printf("[info] water carve:   '%s' left at %.3f m rising to %.3f m, %.4f m/s\n", r.name.c_str(),
+                    static_cast<double>(r.level), static_cast<double>(r.to), static_cast<double>(r.rise));
+        GIANT_CHECK(r.rise > 0.0f);
+        to = std::max(to, static_cast<double>(r.to));
+    }
+    GIANT_CHECK(to > river - 0.1);
+    GIANT_CHECK(to < river + 0.02);
 }

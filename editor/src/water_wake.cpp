@@ -34,6 +34,9 @@ constexpr double k_left_under_river = 0.5;
 // A corner of the surface with no wet cell round it is written half a
 // metre under its ground (water_sim_mesh.slang): wet when over half of that.
 constexpr float k_corner_dry = 0.25f;
+// Thin water (under WaterWake::k_film) keeps the window awake this long (s) past its deeper
+// water lying still, no longer.
+constexpr double k_film_seconds = 30.0;
 // What the hole takes counts from this much of the river's flow.
 constexpr double k_taking_least = 0.1;
 // A river carrying under this (m^3/s) is not run dry by what a hole takes
@@ -301,6 +304,7 @@ void WaterWake::clear(bool keep_worn) {
     m_wet.clear();
     m_rise.clear();
     m_still = 0.0;
+    m_film = 0.0;
     m_clock = 0.0;
     m_compared_at = 0.0;
     m_read_at = 0.0;
@@ -384,6 +388,13 @@ void WaterWake::wet_corners(const render::WaterSimSurface& surface, std::vector<
                          std::min(m_bed[m_grid->cell(i0, j1)], m_bed[m_grid->cell(i1, j1)]));
             const usize c = static_cast<usize>(j) * surface.across + i;
             wet[c] = !no_ground(ground) && surface.level[c] > ground - k_corner_dry ? 1 : 0;
+            // (2: standing water, over the highest ground round the corner by more than a film.
+            // The cells with no ground are no ground to stand over.)
+            float high = ground;
+            for (const usize cell : {m_grid->cell(i0, j0), m_grid->cell(i1, j0), m_grid->cell(i0, j1), m_grid->cell(i1, j1)}) {
+                if (!no_ground(m_bed[cell])) high = std::max(high, m_bed[cell]);
+            }
+            if (wet[c] != 0 && surface.level[c] > high + k_film) wet[c] = 2;
         }
     }
 }
@@ -393,7 +404,10 @@ void WaterWake::wet_corners(const render::WaterSimSurface& surface, std::vector<
 // hundredth of a millimetre: a frame apart that alone reads as moving),
 // on the corners wet in both (a shore's corner going dry or wet jumps half
 // a metre: thin water coming and going at its edge is not the lake
-// moving). With none read for a while (the water not drawn) the two are
+// moving). Water no more than a film (k_film) over all the ground round a
+// corner counts only for k_film_seconds past the deeper water lying still:
+// what a blow throws out over a full river's banks lies there thin and
+// creeps for minutes. With none read for a while (the water not drawn) the two are
 // too far apart to tell: it starts again.
 void WaterWake::watch(const render::WaterSimSurface& surface) {
     const usize corners = surface.level.size();
@@ -418,24 +432,37 @@ void WaterWake::watch(const render::WaterSimSurface& surface) {
         m_lack = lacking;
     }
     if (same && !m_feet_in && elapsed <= 2.0 * k_compare_seconds) {
-        float level = 0.0f, flow = 0.0f;
+        float level = 0.0f, flow = 0.0f; // the most any wet corner changed by
+        float deep_level = 0.0f, deep_flow = 0.0f; // the most a corner under more than a film did
         m_rise.assign(corners, 0.0f);
         for (usize c = 0; c < corners; ++c) {
             if (m_wet[c] == 0 || m_next_wet[c] == 0) {
                 continue;
             }
             m_rise[c] = static_cast<float>(static_cast<double>(surface.level[c] - m_level[c]) / elapsed);
-            level = std::max(level, std::abs(surface.level[c] - m_level[c]));
-            flow = std::max(flow, std::max(std::abs(surface.flow_x[c] - m_flow_x[c]),
-                                           std::abs(surface.flow_z[c] - m_flow_z[c])));
+            const float rose = std::abs(surface.level[c] - m_level[c]);
+            const float sped = std::max(std::abs(surface.flow_x[c] - m_flow_x[c]),
+                                        std::abs(surface.flow_z[c] - m_flow_z[c]));
+            level = std::max(level, rose);
+            flow = std::max(flow, sped);
+            if (m_wet[c] == 2 && m_next_wet[c] == 2) {
+                deep_level = std::max(deep_level, rose);
+                deep_flow = std::max(deep_flow, sped);
+            }
         }
         const double per = 1.0 / elapsed;
-        const bool still =
-            static_cast<double>(level) * per < static_cast<double>(m_settings.still_level) &&
-            static_cast<double>(flow) * per < static_cast<double>(m_settings.still_flow);
-        m_still = still ? m_still + elapsed : 0.0;
+        const auto under = [&](float l, float f) {
+            return static_cast<double>(l) * per < static_cast<double>(m_settings.still_level) &&
+                   static_cast<double>(f) * per < static_cast<double>(m_settings.still_flow);
+        };
+        // A film on a bank creeps on and drains for minutes after the water under it lies still,
+        // and thin water trickling into a shallow hollow looks the same corner by corner: thin
+        // water keeps the window awake, but only k_film_seconds longer than its deep water does.
+        m_film = under(deep_level, deep_flow) ? m_film + elapsed : 0.0;
+        m_still = under(level, flow) || m_film >= k_film_seconds ? m_still + elapsed : 0.0;
     } else {
         m_still = 0.0;
+        m_film = 0.0;
         m_rise.clear();
     }
     m_across = surface.across;

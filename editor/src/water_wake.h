@@ -121,6 +121,9 @@ class WaterWake {
     // (And its mud settled: the scene's water, drawn again when it sleeps, has none.)
     bool settled() const { return m_grid != nullptr && m_still >= m_settings.still_seconds && m_mud < k_mud_asleep; }
     static constexpr float k_mud_asleep = 0.05f;
+    // Water thinner than this over the ground round it is a film: it keeps the window awake only
+    // half a minute longer than the deeper water does.
+    static constexpr float k_film = 0.05f;
     double still_for() const { return m_still; }
     // What it leaves as it goes to sleep (when settled; else nothing, and
     // it stays awake): the water standing where the scene has none (a
@@ -281,6 +284,7 @@ class WaterWake {
     std::vector<Rising> m_rising; // (leave()'s)
     std::vector<u8> m_wet, m_next_wet; // the corners the water reaches (m_level's; the new one's)
     double m_still = 0.0;
+    double m_film = 0.0; // seconds the water under more than a film has lain still (watch)
     bool m_feet_in = false; // a foot stands in it (stand())
     u64 m_left = 0;
     // Where its river leaves (piece 4b): the window's side (0: -x, 1: +x,
