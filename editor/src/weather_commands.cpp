@@ -92,13 +92,13 @@ void register_weather_commands(ai::CommandRegistry& registry, EditorState& state
                 {"storms", number(0, 1, "Thunderstorms standing round the horizon (towers, anvils, rain "
                                         "shafts, lightning), out to 120 km at most (the 12 nearest): 0 none, 1 many. Default 0.")},
                 {"changes", number(0, 1, "How much the weather changes on its own: 0 it stays as set; above, "
-                                         "it wanders from these values in spells (clearer, cloudier, rain, "
-                                         "storms; snow when cold) and back, longer spells (about 90 min) and "
-                                         "smaller swings low, shorter (about 20 min) and from clear to storm "
-                                         "at 1. Default 0.")},
+                                         "it wanders from these values in spells of about 45 minutes "
+                                         "(clearer, cloudier, rain, storms; snow when cold) and back, small "
+                                         "swings low, from clear to storm at 1. Default 0.")},
                 {"weather_seconds", number(0, 1e9, "Puts the weather's clock here (a changing weather's spells "
                                                    "and the storms' lives and lightning follow it), to jump "
-                                                   "ahead. View state: not saved.")},
+                                                   "ahead. View state (game saves keep it): given alone it "
+                                                   "changes nothing else and is not an undo step.")},
                 {"wetness", number(0, 1, "How wet the ground is, now and as the scene starts (then it wets and dries "
                                          "with the weather).")},
                 {"snow_cover", number(0, 1, "How much snow lies, now and as the scene starts (then it falls and "
@@ -106,6 +106,11 @@ void register_weather_commands(ai::CommandRegistry& registry, EditorState& state
                 {"over_seconds", number(0, 3600, "Blend the view into it over this long. Default 0.")}}}},
          false,
          [&state](const Json& args, CommandContext& context) {
+             if (args.size() == 1 && args.contains("weather_seconds")) { // the clock alone: view state
+                 if (state.weather == nullptr) return CommandResult::failure("no weather view");
+                 state.weather->set_time(args["weather_seconds"].get<double>());
+                 return CommandResult::success({{"weather_seconds", state.weather->time()}});
+             }
              Weather w = state.scene.weather.value_or(Weather{});
              if (args.contains("preset")) {
                  const std::optional<Weather> p = world::weather_preset(args["preset"].get<std::string>());
@@ -200,9 +205,7 @@ void register_weather_commands(ai::CommandRegistry& registry, EditorState& state
                          {"seconds", state.weather->time()},
                          {"home_level", world::weather_level(*base)},
                          {"level", world::weather_level(wandered)},
-                         {"spell_seconds", c > 0.0f ? world::k_spell_longest +
-                                                          (world::k_spell_shortest - world::k_spell_longest) * c
-                                                    : 0.0}};
+                         {"spell_seconds", c > 0.0f ? world::k_spell : 0.0}};
                  }
                  const DVec3 o = state.weather->cloud_offset();
                  out["cloud_offset"] = {o.x, o.z};

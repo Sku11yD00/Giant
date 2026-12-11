@@ -73,7 +73,7 @@ void WeatherState::update(const std::optional<world::Weather>& target, double se
     }
     m_base = m_shown;
     // Changing on its own, by the weather's clock.
-    m_shown = world::changing_weather(*m_base, m_time);
+    m_shown = world::changing_weather(*m_base, m_time + seconds); // (the clock as it is after this update)
     // The pattern under the camera is at (camera - offset) / tile: a new
     // tile rescales the offset about the camera so that stays where it is.
     const double tile = cloud_tile_metres(*m_shown);

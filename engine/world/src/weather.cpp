@@ -467,21 +467,27 @@ float wander(double spells, u64 salt) {
 } // namespace
 
 float weather_level(const Weather& w) {
-    const float p = std::isfinite(w.precipitation) ? std::clamp(w.precipitation, 0.0f, 1.0f) : 0.0f;
-    if (p > 0.001f) return p <= 0.45f ? 3.0f + p / 0.45f : 4.0f + (p - 0.45f) / 0.55f;
+    // From the cover (0 to 3) and, as something starts to fall, from the
+    // precipitation (3 to 5), passing from one to the other smoothly.
     const float c = std::isfinite(w.cloud_cover) ? std::clamp(w.cloud_cover, 0.0f, 1.0f) : 0.0f;
+    float by_cover = 3.0f;
     for (std::size_t i = 0; i + 1 < 4; ++i) {
-        if (c <= k_ladder[i + 1].cover) return static_cast<float>(i) + (c - k_ladder[i].cover) / (k_ladder[i + 1].cover - k_ladder[i].cover);
+        if (c <= k_ladder[i + 1].cover) {
+            by_cover = static_cast<float>(i) + (c - k_ladder[i].cover) / (k_ladder[i + 1].cover - k_ladder[i].cover);
+            break;
+        }
     }
-    return 3.0f;
+    const float p = std::isfinite(w.precipitation) ? std::clamp(w.precipitation, 0.0f, 1.0f) : 0.0f;
+    const float by_fall = p <= 0.45f ? 3.0f + p / 0.45f : 4.0f + (p - 0.45f) / 0.55f;
+    return std::max(by_cover, lerp(by_cover, by_fall, smooth01(0.0f, 0.05f, p)));
 }
 
 Weather changing_weather(const Weather& w, double seconds) {
     const float changes = std::isfinite(w.changes) ? std::clamp(w.changes, 0.0f, 1.0f) : 0.0f;
     if (changes <= 0.0f || !std::isfinite(seconds)) return w;
-    const double spell = static_cast<double>(lerp(static_cast<float>(k_spell_longest),
-                                                  static_cast<float>(k_spell_shortest), changes));
-    const double spells = std::max(seconds, 0.0) / spell;
+    // (The spells' clock does not depend on `changes`: a change to it
+    // swings further or less, never to another spell.)
+    const double spells = std::max(seconds, 0.0) / k_spell;
     const float home = weather_level(w);
     const float level = std::clamp(home + 4.0f * changes * wander(spells, 20), 0.0f, 5.0f);
     const Rung from = rung_at(home);
@@ -505,7 +511,7 @@ Weather changing_weather(const Weather& w, double seconds) {
 }
 
 float storm_rain(const Weather& w, double x, double z, const DVec3& cloud_offset, double seconds) {
-    std::array<StormCell, 4> cells{};
+    std::array<StormCell, k_storm_cells> cells{}; // (as the sky's list: the same fades)
     const std::size_t n = storm_cells(w, x, z, cloud_offset, seconds, cells);
     float rain = 0.0f;
     for (std::size_t i = 0; i < n; ++i) {

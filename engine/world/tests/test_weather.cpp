@@ -258,7 +258,22 @@ GIANT_TEST("weather: a changing weather wanders in spells from clear to storm an
     GIANT_CHECK(lowest < 0.5f);   // clear spells
     GIANT_CHECK(highest > 4.0f);  // rain and storms
     GIANT_CHECK(rained);
-    GIANT_CHECK(biggest_step < 1.0f); // a level a minute at most (at changes 1): it turns over minutes, never jumps
+    GIANT_CHECK(biggest_step < 0.5f); // half a level a minute at most (at changes 1): it turns over minutes, never jumps
+    // A change to `changes` or a little rain starting moves it a little, never to another spell.
+    for (int k = 0; k < 50; ++k) {
+        const double at = 40000.0 + k * 3000.0;
+        Weather more = w;
+        more.changes = 0.99f;
+        GIANT_CHECK(std::abs(weather_level(changing_weather(w, at)) - weather_level(changing_weather(more, at))) < 0.1f);
+        Weather dry = *weather_preset("cloudy");
+        dry.changes = 1.0f;
+        dry.precipitation = 0.0009f;
+        Weather damp = dry;
+        damp.precipitation = 0.0011f;
+        const Weather a = changing_weather(dry, at);
+        const Weather b = changing_weather(damp, at);
+        GIANT_CHECK(std::abs(a.cloud_cover - b.cloud_cover) < 0.02f && std::abs(a.precipitation - b.precipitation) < 0.02f);
+    }
     GIANT_CHECK(changing_weather(w, 12345.0) == changing_weather(w, 12345.0));
     // Little change: small swings round where it was set.
     Weather calm = *weather_preset("fair");

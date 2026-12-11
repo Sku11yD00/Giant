@@ -320,8 +320,13 @@ GIANT_TEST("weather state: a changing weather wanders by its clock, and a storm 
     GIANT_CHECK(f.weather.time() > 39999.0 && f.weather.time() < 40001.0);
     const world::Weather expected = world::changing_weather(*f.state.scene.weather, f.weather.time());
     GIANT_CHECK(std::fabs(f.weather.shown()->cloud_cover - expected.cloud_cover) < 1e-4f);
+    GIANT_CHECK(std::fabs(f.weather.shown()->cloud_cover - f.weather.unchanged()->cloud_cover) > 0.05f); // it moved
     const Json got = f.run("get_weather").value;
-    GIANT_CHECK(got["changing"]["spell_seconds"].get<double>() == world::k_spell_shortest);
+    GIANT_CHECK(got["changing"]["spell_seconds"].get<double>() == world::k_spell);
+    // The clock alone is view state: no undo step, the scene's weather as it was.
+    const world::Weather kept = *f.state.scene.weather;
+    GIANT_CHECK(f.run("set_weather", {{"weather_seconds", 50000}}).ok);
+    GIANT_CHECK(*f.state.scene.weather == kept && f.weather.time() == 50000.0);
     GIANT_CHECK(got["weather"]["changes"].get<float>() == 1.0f);
     GIANT_CHECK(!f.run("set_weather", {{"changes", 2}}).ok);
     // Under the nearest thunderstorm's core it rains, whatever the weather says.
