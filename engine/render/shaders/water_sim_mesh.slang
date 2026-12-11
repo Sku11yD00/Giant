@@ -100,7 +100,11 @@ void cs_mesh(uint3 id : SV_DispatchThreadID) {
                                    mesh_push.origin_z + float(z) * mesh_push.spacing)));
         m.Store(at + 12u, mesh_push.look);
         m.Store2(at + 16u, asuint(velocity));
-        m.Store(at + 24u, asuint(saturate((speed - 2.0) / 4.0))); // white water from 2 m/s, all of it by 6
+        // White water from 2 m/s, all of it by 6; and where it falls (over a hole's lip, down a
+        // breach): from a surface sloping 1 in 4, all of it by 1 in 1, running 0.5 m/s and more (piece 6).
+        // (Only where it moves: a film standing on a steep bank slopes as its ground does.)
+        const float falls = wet > 0.0 ? saturate((length(slope) - 0.25) / 0.75) * saturate(speed / 0.5) : 0.0;
+        m.Store(at + 24u, asuint(max(saturate((speed - 2.0) / 4.0), falls)));
         m.Store(at + 28u, pack_slope(slope));
     }
     if (I < mesh_push.quads_x && J < mesh_push.quads_z) {

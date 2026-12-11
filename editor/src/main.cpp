@@ -611,6 +611,8 @@ int run(const Options& options) {
     state.footfalls = &footfalls;
     editor::WaterWake water_wake; // water stirred up where the ground is struck
     editor::WaterWake::Worn worn_ground; // (ground that slid, on its way to the terrain: its room kept)
+    std::vector<render::WaterLook> looks_now; // the frame's looks with the moving water's own
+    looks_now.reserve(render::k_max_water_looks); // (its room at load: nothing new mid-game)
     editor::LakesFilling lakes_filling; // a lake left still rising goes on filling asleep
     editor::RiverBelow river_below; // the river below a hole taking its water runs dry, and fills again
     render::WaterSimSurface water_sim_surface; // (its surface read back: kept, room for the biggest from the start)
@@ -998,6 +1000,13 @@ int run(const Options& options) {
         input.water_vertices = water_meshes.vertices();
         input.water_indices = water_meshes.indices();
         input.water_looks = water_meshes.looks();
+        if (input.water_sim.on &&
+            editor::WaterWake::look_for_frame(water_meshes.looks(), input.water_sim.look, water_wake.mud(), looks_now)) {
+            // The water that moves with the ground it stirred up in it: its own look this frame,
+            // after the scene's (the voxel world keeps the scene's: water_version is the scene's).
+            input.water_sim.look = static_cast<u32>(looks_now.size() - 1);
+            input.water_looks = looks_now;
+        }
         input.seas = water_meshes.seas();
         // (The lakes' surfaces mirror the world as the scene's mirrors do.)
         if (!water_meshes.reflectors().empty()) {
@@ -1367,10 +1376,15 @@ int run(const Options& options) {
             const sim::PhysicsWorld& pw = physics.world();
             const Vec3 wind_v = weather.wind().velocity;
             const float wind = std::sqrt(wind_v.x * wind_v.x + wind_v.z * wind_v.z);
-            audio.set_water(water_hearing.update(
+            editor::WaterHeard heard = water_hearing.update(
                 [&pw](double x, double z) { return pw.water_at(x, z); },
                 [&state](double x, double z) { return state.scene.terrain.height_at(x, z); }, state.camera.position,
-                wind, [&pw, &state](double level) { return pw.water_reaches(state.camera.position, level); }));
+                wind, [&pw, &state](double level) { return pw.water_reaches(state.camera.position, level); });
+            if (water_wake.awake()) {
+                // Water pouring into a hole, over a lip: heard with the rivers, from where it runs white.
+                editor::hear_rush(heard, state.camera.position, water_wake.rush().at, water_wake.rush().loud);
+            }
+            audio.set_water(heard);
         }
         audio.update(state.camera, delta); // heard from the camera (where the player's eyes are in play)
         mark(editor::FramePhase::audio);

@@ -55,6 +55,34 @@ audio::RayHit ground_hit(const world::Terrain& terrain, const DVec3& from, const
 
 } // namespace
 
+void hear_rush(WaterHeard& heard, const DVec3& listener, const DVec3& at, float loud) {
+    if (!(loud > 0.0f) || !std::isfinite(loud)) {
+        return;
+    }
+    const DVec3 d = at - listener;
+    const double far = std::sqrt(dot(d, d));
+    if (!std::isfinite(far)) {
+        return;
+    }
+    const double c = static_cast<double>(loud) / std::max(far, 2.0);
+    // The rivers heard so far as one sum again (as WaterHearing::update makes it), and this with them.
+    const double before = static_cast<double>(heard.river);
+    const double along = before * (1.0 - static_cast<double>(heard.river_spread));
+    DVec3 toward{heard.river_dir.x * along, 0.0, heard.river_dir.z * along};
+    const DVec3 flat{d.x, 0.0, d.z};
+    const double across = std::sqrt(dot(flat, flat));
+    if (across > 1e-6) {
+        toward = toward + flat / across * c;
+    }
+    const double total = before + c;
+    const double len = std::sqrt(dot(toward, toward));
+    heard.river = static_cast<float>(std::clamp(total, 0.0, 1.5));
+    if (len > 1e-9) {
+        heard.river_dir = {static_cast<float>(toward.x / len), 0.0f, static_cast<float>(toward.z / len)};
+    }
+    heard.river_spread = total > 1e-9 ? static_cast<float>(std::clamp(1.0 - len / total, 0.0, 1.0)) : 1.0f;
+}
+
 WaterHeard WaterHearing::update(const WaterLookup& water, const GroundLookup& ground, const DVec3& listener, float wind,
                                 const std::function<bool(double level)>& reached, u32 ways) {
     WaterHeard out;

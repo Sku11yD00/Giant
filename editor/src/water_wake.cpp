@@ -284,6 +284,8 @@ void WaterWake::clear(bool keep_worn) {
     m_worn.clear();
     m_slid.clear();
     m_carve_sum.clear();
+    m_mud = 0.0f;
+    m_rush = {};
     m_rest.clear();
     m_loose.clear();
     m_worn_any = false;
@@ -301,6 +303,8 @@ void WaterWake::clear(bool keep_worn) {
     m_still = 0.0;
     m_clock = 0.0;
     m_compared_at = 0.0;
+    m_read_at = 0.0;
+    m_unwatched = 0;
     m_feet_in = false;
     m_out_on = false;
     m_out_first = 0.0;
@@ -396,6 +400,8 @@ void WaterWake::watch(const render::WaterSimSurface& surface) {
     const bool same =
         m_level.size() == corners && m_across == surface.across && m_down == surface.down;
     const double elapsed = m_clock - m_compared_at;
+    m_read_at = m_clock;
+    m_unwatched = 0;
     if (same && elapsed < k_compare_seconds) {
         return;
     }
@@ -440,6 +446,41 @@ void WaterWake::watch(const render::WaterSimSurface& surface) {
     m_flow_z = surface.flow_z;
     m_wet.swap(m_next_wet);
     ++m_read;
+    // Where it runs fast (from 2 m/s over the speed the water there was woken at, which is heard
+    // as the river already; all of it by 4 m/s more), and how much of it does: 20 m^2 is as loud as 1.
+    // (Water white only for falling slowly is not heard.)
+    double white = 0.0, wx = 0.0, wz = 0.0;
+    const u32 n = m_grid ? m_grid->width() : 0;
+    const float cells_per = n > 0 && m_corner_spacing > 0.0f ? m_corner_spacing / m_grid->spacing() : 0.0f;
+    const u32 per = std::isfinite(cells_per) ? static_cast<u32>(std::clamp(std::lround(cells_per), 1l, 64l)) : 1u;
+    for (u32 j = 0; j < m_down; ++j) {
+        for (u32 i = 0; i < m_across; ++i) {
+            const usize c = static_cast<usize>(j) * m_across + i;
+            if (c >= m_wet.size() || m_wet[c] == 0 || c >= m_flow_x.size() || c >= m_flow_z.size()) {
+                continue;
+            }
+            // (The speed the water there was woken at, the fastest of the cells round the
+            // corner: its own river's, a lake's none.)
+            float own = 0.0f;
+            for (u32 k = 0; k < 4 && n > 0; ++k) {
+                const u32 x = std::min(i * per, n), z = std::min(j * per, n);
+                const u32 ci = std::min(k % 2 == 0 ? (x == 0 ? 0 : x - 1) : x, n - 1);
+                const u32 cj = std::min(k < 2 ? (z == 0 ? 0 : z - 1) : z, n - 1);
+                const usize cell = static_cast<usize>(cj) * n + ci;
+                own = std::max(own, cell < m_own.size() ? m_own[cell] : 0.0f);
+            }
+            const float speed = std::sqrt(m_flow_x[c] * m_flow_x[c] + m_flow_z[c] * m_flow_z[c]);
+            const double w = std::isfinite(speed) ? std::clamp((static_cast<double>(speed - own) - 2.0) / 4.0, 0.0, 1.0) : 0.0;
+            white += w;
+            wx += w * i;
+            wz += w * j;
+        }
+    }
+    const double corner = static_cast<double>(m_corner_spacing);
+    m_rush.loud = static_cast<float>(std::min(white * corner * corner / 20.0, 3.0));
+    if (white > 0.0) {
+        m_rush.at = {m_origin.x + wx / white * corner, m_origin.y, m_origin.z + wz / white * corner};
+    }
     m_compared_at = m_clock;
 }
 
@@ -1108,6 +1149,7 @@ void WaterWake::loosen_round(const world::Scene& scene, const PhysicsState::Dent
     m_free_box = {none ? i0 : std::min(m_free_box.i0, i0), none ? j0 : std::min(m_free_box.j0, j0),
                   none ? i1 : std::max(m_free_box.i1, i1), none ? j1 : std::max(m_free_box.j1, j1)};
     m_carve_held = 0.0;
+    m_mud = std::max(m_mud, 0.5f); // (struck: its bed thrown up into the water)
     for (u32 j = j0; j <= j1; ++j) {
         for (u32 i = i0; i <= i1; ++i) {
             const double x = m_origin.x + (i + 0.5) * s, z = m_origin.z + (j + 0.5) * s;
@@ -1147,6 +1189,27 @@ void WaterWake::loosen(u32 i, u32 j) {
 // terrain takes when the window is gone (m_worn). The water follows its
 // bed by itself: ground sliding into a pool lifts the water over it, which
 // runs off level. Not still while ground moves to be seen.
+render::WaterLook WaterWake::muddied(const render::WaterLook& look, float mud) {
+    const float m = std::isfinite(mud) ? std::clamp(mud, 0.0f, 1.0f) : 0.0f;
+    render::WaterLook out = look;
+    // (Wet earth scattered back; as turbid as water gets with all of it stirred in.)
+    const Vec3 earth{0.18f, 0.13f, 0.08f};
+    out.color = {look.color.x + (earth.x - look.color.x) * m, look.color.y + (earth.y - look.color.y) * m,
+                 look.color.z + (earth.z - look.color.z) * m};
+    out.turbidity = look.turbidity + (1.0f - look.turbidity) * m;
+    return out;
+}
+
+bool WaterWake::look_for_frame(std::span<const render::WaterLook> looks, u32 look, float mud,
+                               std::vector<render::WaterLook>& out) {
+    if (!(mud > 0.01f) || looks.size() >= render::k_max_water_looks) {
+        return false;
+    }
+    out.assign(looks.begin(), looks.end());
+    out.push_back(muddied(look < looks.size() ? looks[look] : render::WaterLook{}, mud));
+    return true;
+}
+
 // What a pass moved, onto what the terrain has yet to take and all that has moved since it woke.
 void WaterWake::take_moved(const GroundSlumpBox& box, std::span<const float> moved, float& most) {
     for (u32 j = box.j0; j <= box.j1; ++j) {
@@ -1243,7 +1306,8 @@ double WaterWake::carve(u32 border) {
     }
     m_carved += cut;
     ++m_carves;
-    if (most > k_carve_still * seconds && m_carve_held < k_carve_awake) {
+    m_carve_seen = most > k_carve_still * seconds && m_carve_held < k_carve_awake;
+    if (m_carve_seen) {
         m_carve_held += static_cast<double>(seconds);
         m_still = 0.0; // (ground still being cut to be seen: not asleep yet)
     }
@@ -1251,6 +1315,17 @@ double WaterWake::carve(u32 border) {
 }
 
 void WaterWake::slump(double seconds) {
+    if (m_grid && seconds > 0.0) {
+        // Mud settles: by half in 8 s while ground still moves, in 1.5 s once it rests (or never slides).
+        m_mud *= static_cast<float>(std::exp2(-seconds / (m_slump_rest || !m_settings.slump ? 1.5 : 8.0)));
+        // No surface read for a second and some frames (the water not drawn; one slow frame is
+        // not that): not heard on what it was, and not still on what it was either.
+        m_unwatched = std::min(m_unwatched + 1, 1000u);
+        if (m_unwatched > 3 && m_clock - m_read_at > 2.0 * k_compare_seconds) {
+            m_rush.loud = 0.0f;
+            m_still = 0.0;
+        }
+    }
     if (!m_settings.slump || !m_grid || m_loose.size() != m_bed.size()) {
         return;
     }
@@ -1258,6 +1333,7 @@ void WaterWake::slump(double seconds) {
     m_slump_since += seconds;
     m_worn_since += seconds;
     m_carve_since += seconds;
+
     const double every = m_slump_rest ? 1.0 : static_cast<double>(m_settings.slump_seconds);
     if (m_slump_since < every) {
         return;
@@ -1272,7 +1348,11 @@ void WaterWake::slump(double seconds) {
     const GroundSlumpBox box{std::max(m_loose_box.i0, border), std::max(m_loose_box.j0, border),
                              std::min(m_loose_box.i1, n - border - 1), std::min(m_loose_box.j1, n - border - 1)};
     if (m_loose_box.i1 < m_loose_box.i0 || box.i1 < box.i0 || box.j1 < box.j0) {
-        return; // (nothing loose)
+        m_slump_rest = m_carve_rest; // (nothing loose: at rest unless water cuts)
+        if (carved_now > 0.0 && m_carve_seen) {
+            m_mud = std::min(1.0f, m_mud + static_cast<float>(carved_now / k_mud_volume));
+        }
+        return;
     }
     std::span<const float> over; // (none looked at yet: dry)
     if (m_across >= 2 && m_level.size() == static_cast<usize>(m_across) * m_down &&
@@ -1298,6 +1378,14 @@ void WaterWake::slump(double seconds) {
     m_slump_rest = !(moved > 0.0) && m_carve_rest;
     if (!(moved > 0.0) && !(carved_now > 0.0)) {
         return;
+    }
+    // (Once carving alone has kept the window awake as long as it may, k_carve_awake, what
+    // still moves stirs no more in: a river that cuts for ever does not keep it awake by mud.)
+    // (And a bed cut too slowly to be seen, however wide, stirs none in either: mud would hold
+    // awake a window its carving does not.)
+    {
+        const double stirred = moved + (m_carve_seen ? carved_now : 0.0);
+        m_mud = std::min(1.0f, m_mud + static_cast<float>(stirred / k_mud_volume));
     }
     float most = 0.0f;
     if (moved > 0.0) {
@@ -1350,6 +1438,8 @@ void WaterWake::wake(const world::Scene& scene, const PhysicsState::DentMark& ma
     m_carve_since = 0.0;
     m_carve_held = 0.0;
     m_carve_rest = true;
+    m_mud = 0.0f;
+    m_rush = {};
     m_worn_any = false;
     m_slump_since = 0.0;
     m_slump_rest = false;
@@ -1469,6 +1559,11 @@ void WaterWake::wake(const world::Scene& scene, const PhysicsState::DentMark& ma
     m_input.grid = m_grid.get();
     m_input.origin = m_origin;
     m_input.look = look_of(scene, here.water);
+    m_own.resize(flow_x.size());
+    for (usize c = 0; c < flow_x.size(); ++c) {
+        const float own = std::sqrt(flow_x[c] * flow_x[c] + flow_z[c] * flow_z[c]);
+        m_own[c] = std::isfinite(own) ? own : 0.0f;
+    }
     m_body = static_cast<u32>(here.water - scene.water.data());
     m_input.lift = m_lift;
     m_input.bed = m_bed;
