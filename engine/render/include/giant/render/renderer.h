@@ -1810,6 +1810,8 @@ public:
     std::vector<VoxelProbeLevel> probe_voxels(const DVec3& position) const;
     // The sun's shadow pages (src/shadow_pages.h; tests and tools).
     ShadowPages& shadow_pages() { return *m_shadows; }
+    // The streamer of mesh detail (src/streaming.h; tests).
+    GeometryStreamer& geometry_streamer() { return *m_streamer; }
     // GPU culling: reads the newest GPU counts now. Only after
     // Device::wait_idle (tests, screenshots), outside a frame.
     void read_gpu_stats();
@@ -2347,6 +2349,19 @@ private:
     rhi::PipelineHandle m_shadow_vertex_cut;
     u64 m_shadow_cut_outs = 0xcbf29ce484222325ull; // the frame's cut-out materials, hashed (a change redraws all pages)
     float m_shadow_grow = -1.0f; // RenderSettings::grow_pixels the shadow pages were drawn with (-1: none yet)
+    // Meshes added lately: a new mesh is drawn from its coarsest groups until the finer ones are
+    // loaded, and a shadow page drawn meanwhile holds the coarse shape (a terrain tile made again
+    // with a channel carved in it cast the uncarved ground's shadow on the bed). While a mesh is
+    // young, groups of it coming to show redraw the pages under its casters.
+    struct YoungMesh {
+        MeshId id = k_no_mesh;
+        u32 shown = 0;  // GeometryStreamer::shown_version when last looked
+        u32 frames = 0; // since it was added
+    };
+    static constexpr u32 k_young_frames = 240;
+    std::vector<YoungMesh> m_young_meshes;
+    u64 m_shadow_restreams = 0; // added to the meshes' version for ShadowPages::track
+    void follow_young_meshes();
     rhi::PipelineHandle m_shadow_clear_pages;
     rhi::PipelineHandle m_shadow_clear_words;
     std::vector<u8> m_casts; // per frame instance: drawn as a mesh, so it casts

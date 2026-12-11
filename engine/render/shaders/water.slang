@@ -36,7 +36,8 @@
 // vertices' slope added to the waves'.
 //
 // The sea (W4b): surf where it shoals over a shelving bed, bands running
-// in along the depth's contours and breaking into foam.
+// in along the depth's contours and breaking into foam (still water's: none
+// on water that runs).
 //
 // Caustics: where the sun's ray to a point on the bed came through the
 // still surface, the waves' curvature there focuses (or spreads) the light
@@ -109,6 +110,7 @@ static const float k_surf_spacing = 0.8;     // metres of depth between one wave
 static const float k_break_depth = 1.5;      // breaking: from 1.8 m of depth (a fifth at 1.5 m), all of it from 0.3 m
 static const float k_surf_shelving = 0.01;   // metres the bed falls a metre at which the surf is whole (a level bed: none)
 static const float k_surf_edge = 0.5;        // a bed falling more than this a metre (twice it: none) is an edge, not a shore
+static const float k_surf_still = 0.3;       // metres a second the water runs at which no surf runs in (a river's: none; half at half)
 static const uint k_swell_bit = 0x80000000u; // a vertex's look's top bit: it rides the swell (water.h's k_water_swell_bit)
 static const float k_swell_mesh = 0.03;      // the sea's mesh: its triangles about this share of their distance across (water.h's k_sea_*)
 static const uint k_sea_segments = 256;      // round each of the sea's rings (water.h's k_sea_segments)
@@ -829,8 +831,11 @@ float4 ps_main(WaterVaryings i) : SV_Target {
     float surf_foam = 0.0;
     // (Where the bed shelves: over a level one, a pool's, nothing runs in.)
     // (Far steeper is an edge: a body's side, a rock's, not a beach.)
+    // (Not on running water: a river carries its waves down it, none run in to its banks; the
+    // bands lit every break in its bed, the foot of each bank and a crater's sides, every wave.)
     const float bed_slope = bed_change / max(footprint, 1e-6);
-    const float shelving = saturate(bed_slope / k_surf_shelving) * saturate(2.0 - bed_slope / k_surf_edge);
+    const float shelving = saturate(bed_slope / k_surf_shelving) * saturate(2.0 - bed_slope / k_surf_edge) *
+                           saturate(1.0 - speed / k_surf_still);
     if (look.waves > 0.0 && bed_depth < k_surf_depth && shelving > 0.0) {
         const float theta = 6.2831853 * (bed_depth / k_surf_spacing + push.surf_clock / k_surf_period);
         const float band = pow(saturate(0.5 + 0.5 * sin(theta)), 6.0);

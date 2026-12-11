@@ -242,6 +242,10 @@ public:
     // the last call are compared.
     void track(std::span<const Instance> instances, std::span<const CellRange> cells, std::span<const u8> casts,
                u64 meshes_version, const MeshLookup& meshes);
+    // A mesh was removed: whatever takes its id next is another mesh, though it may have the same
+    // bounds (a terrain tile made again with other heights), so the casters that use the id are
+    // redrawn at the next mesh change track() sees.
+    void forget_mesh(MeshId mesh);
     // What the last track() found changed, for other shadows to follow
     // (local lights' shadows): boxes round casters that came, went or
     // moved (world space), or everything (too many to list).
@@ -350,6 +354,7 @@ private:
         bool known = false;
         bool live = false;
         geometry::Sphere bounds{};
+        bool remade = false; // forget_mesh since track() last looked
     };
     std::vector<MeshSeen> m_mesh_seen;
     std::vector<u8> m_mesh_stale; // scratch, by MeshId

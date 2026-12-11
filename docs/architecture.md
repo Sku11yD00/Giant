@@ -4311,7 +4311,13 @@ height fraction h moves along the wind by `height * h^2 * lean` (the lean
 grows with the gusted speed and its square, rocks about itself at a rate
 that falls with height, and is held to 0.3), a little across it, and drops
 so it bends rather than stretches; `flutter` adds a small fast shake that
-grows from the trunk outwards (leaves at the tips). `sway_offset` (C++) and
+grows from the trunk outwards (leaves at the tips). The rates are on the
+wind's own clocks, in real game seconds, whatever the day's clock speed: a
+16 m tree rocks once in some 7 s in a breeze (grass and things under a
+metre keep the quicker rate, 2 / sqrt(height) turns of the sway clock;
+from 4 m it is 1.25 / sqrt(height), never under an eighth), and leaves shake two or
+three times a second (1.25, 1.5 and 2 turns of the flutter clock; at 3
+to 5 they buzzed on the made trees). `sway_offset` (C++) and
 `wind_offset` (common.slang) are the same function, line for line;
 `max_sway_offset`/`wind_reach` bound it. raster.slang moves each vertex as
 it draws it and resolve.slang moves the three corners it finds the hit on
@@ -4657,7 +4663,9 @@ much the bed shelves comes from the depth's change between neighbouring
 pixels over the pixel's width on the surface (whole from 1 cm a metre,
 none over a level bed: a pool, a flat-bottomed pond; fading out from 50
 cm a metre, none past a metre a metre: an edge, a body's or a rock's
-side, not a beach). The depth is the screen's: a floating body's or a
+side, not a beach). None on running water (fading out with its speed,
+gone from 0.3 m/s: a river carries its waves down it, and the bands lit
+the foot of each bank and a crater's sides every wave). The depth is the screen's: a floating body's or a
 sunken rock's gently sloping top within 1.8 m of the surface gets surf
 of its own.
 
@@ -5333,12 +5341,54 @@ made again each second while ground slides in them, what rests on them
 woken each time
 (the live height offset on the GPU that would spare that is piece 5c);
 between those the ground drawn is up to a second behind the water's bed;
-fast water does not carry ground yet (piece 5b: a river does not cut its
-bed, a breach does not widen); one slope for all ground (no rock, no
+one slope for all ground (no rock, no
 sand); a window woken in the very frame another went to sleep reads its
 ground before that one's last slide is in it; ground slides only inside a window of moving water (a dry crater
 far from water keeps its walls); game saves keeping slid ground (piece 7).
 Not seen on a GPU yet.
+
+**Fast water carves its bed (piece 5b).** Water running fast over loose
+ground drags it along. `core/ground_carve.h` (`carve_ground`) is one pass
+of that balance (Exner's): each cell's water carries `carry` times the
+square of its speed over `still_speed` (0.02 m^2/s and 1 m/s) the way it
+runs, each side of a cell is crossed by the load of the cell the water
+comes from, and the bed falls by what leaves less what comes. Where water
+speeds up (over a hole's upstream lip, through a breach) the bed is cut;
+where it slows (inside the hole) it builds up; running evenly as much
+comes as goes, so a river's bed lies as it is. What crosses a side leaves
+one cell and comes to the other whole, so the ground's volume is kept: a
+cell gives up 10 cm a second at most and 1.5 m in all, and takes no more
+once built on as much (`most`, `deepest`), and nothing crosses into a
+cell whose water is too shallow to carry (under 5 cm: banks and dry
+ground are not built on).
+Only free and loose ground changes, as it slumps; fixed ground and all
+round the box is the river beyond, which takes what comes and brings what
+its water carries. `WaterWake::carve` runs it at the head of the ground
+pass (so a cut too steep slides in the same pass) over all the ground
+free to move, once for each surface read anew (every half second: the
+speeds read are the water's answer to the last cut, and with none read
+nothing is cut), each cell's depth and velocity the surface's corners
+round its middle weighed by how near. What it moves goes the way slid
+ground goes (the window's bed, then the terrain each second through
+`PhysicsState::wear_ground`); cut or built faster than 1.6 cm a second
+it keeps the window awake, for 60 s of such cutting after the last dent
+at most. Measured on
+the CPU's solver: a hole 4 m wide and 2 m deep in a 3 m/s river has its
+upstream wall built up 20 cm and its lip cut 3 cm in half a minute
+(15.2 m^3 cut and built together in 54 passes) and then rests; the window
+goes still after 144 s, as without carving (142 s); a 0.8 m/s river moves
+1.7 m^3 as it first pours in; with the surface read every other cell at
+half a metre the same within a few percent (9.6 against 9.8 m^3, the
+beds 2 cm apart at most). A pass
+over the free ground of a hole 10 m wide at 512 cells (some 190 cells
+square) is 35 to 50 ms in a debug build with the sanitisers, twice a second;
+the core pass alone, optimised, is 0.5 to 1 ms over that box and 5 to
+10 ms were a whole 512 window free (only under a dent as wide as the
+window: to be spread over frames if piece 8's gate shows it). Not
+seen on a GPU yet. Not yet: sediment is not carried as a cloud in the
+water (what a cell loses its neighbour downstream gains in the same
+pass); banks above the water are only undercut through the slide; one
+`carry` for all ground.
 
 ## Navigation
 
@@ -8519,6 +8569,11 @@ the view, so every mesh casts at the detail its shadow texels need.
   box keeps its own), and many squares at once (over max(256, an eighth
   of the instances)) dirty everything. The copy is kept by index, so removing an instance
   early in the list reads as all the rest moving (everything is redrawn).
+  A mesh made in play shows its coarsest groups first, and a page drawn
+  from those would be kept: for its first 240 frames (`k_young_frames`)
+  the renderer watches the streamer's `shown_version` of each new mesh
+  and has the pages under its casters drawn again whenever finer groups
+  come to show (`Renderer::follow_young_meshes`, `ShadowPages::forget_mesh`).
 - A new sun direction (taken up in steps of a quarter of a degree, so
   time of day redraws now and then, not every frame) or depth anchor
   starts a new view (lights part L1b): light space turns about the

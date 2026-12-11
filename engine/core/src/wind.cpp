@@ -40,8 +40,11 @@ float shake_of(float flutter, float speed) {
 // How fast it rocks, against the sway clock: slower when taller, in
 // sixteenths (a whole number of turns in the clock's period).
 float rock_rate(float height) {
-    const float m = std::round(16.0f * 2.0f / std::sqrt(std::max(height, 0.25f))) / 16.0f;
-    return std::clamp(m, 0.25f, 4.0f);
+    // (Grass and things up to a metre as quick as ever; trees, from 4 m, slower for their
+    // height: a 16 m one rocks once in some 7 s in a breeze, and the tallest still slower.)
+    const float quick = 2.0f - 0.75f * std::clamp((height - 1.0f) / 3.0f, 0.0f, 1.0f);
+    const float m = std::round(16.0f * quick / std::sqrt(std::max(height, 0.25f))) / 16.0f;
+    return std::clamp(m, 0.125f, 4.0f);
 }
 
 } // namespace
@@ -127,10 +130,12 @@ Vec3 sway_offset(const WindState& wind, const DVec3& base, float height, const D
         const float py = static_cast<float>(wrap(rest.y, k_gust_tile));
         const float pz = static_cast<float>(wrap(rest.z, k_gust_tile));
         const float k = k_tau / static_cast<float>(k_gust_tile);
+        // (Leaves shake two or three times a second in a breeze, quarters of the clock so it wraps
+        // whole: at three to five times the clock they buzzed.)
         const float f = wind.flutter_clock;
-        const Vec3 n{std::sin(k_tau * 3.0f * f + k * (37.0f * px + 41.0f * py + 23.0f * pz)),
-                     0.5f * std::sin(k_tau * 4.0f * f + k * (-29.0f * px + 43.0f * py + 17.0f * pz)),
-                     std::sin(k_tau * 5.0f * f + k * (19.0f * px - 31.0f * py + 47.0f * pz))};
+        const Vec3 n{std::sin(k_tau * 1.25f * f + k * (37.0f * px + 41.0f * py + 23.0f * pz)),
+                     0.5f * std::sin(k_tau * 1.5f * f + k * (-29.0f * px + 43.0f * py + 17.0f * pz)),
+                     std::sin(k_tau * 2.0f * f + k * (19.0f * px - 31.0f * py + 47.0f * pz))};
         offset = offset + n * (shake * weight);
     }
     return offset;

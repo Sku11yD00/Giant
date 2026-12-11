@@ -1128,6 +1128,17 @@ GIANT_TEST("shadow pages: meshes coming and going redraw only the casters whose 
     GIANT_CHECK(!drawn.empty());
     GIANT_CHECK(has(s.entry_at(0, b), ShadowPages::k_drawn_bit));
     GIANT_CHECK(settle().empty());
+    // Mesh 2 removed and its id taken by a mesh with the same bounds (a terrain tile made again
+    // with other heights): told so, its caster is redrawn; untold, nothing is.
+    geometry::ClusterMesh other = bigger;
+    second = &other;
+    ++version;
+    GIANT_CHECK(settle().empty());
+    s.forget_mesh(2);
+    second = &bigger;
+    ++version;
+    GIANT_CHECK(!settle().empty());
+    GIANT_CHECK(settle().empty());
     // Mesh 2 removed: the caster stops casting, its pages are redrawn.
     second = nullptr;
     ++version;
