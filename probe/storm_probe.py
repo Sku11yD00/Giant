@@ -63,6 +63,28 @@ def main() -> int:
             time.sleep(2.0)
             for k in range(40):
                 shot(f"flash_{vname}_{k:02d}", settle=0.05)
+        # Near the nearest storm: 15 km off its middle, from the ground and 500 m up, at 15:00 and 23:00.
+        tool("set_weather", {"preset": "thunderheads"})
+        storms = tool("get_weather").get("storms") or []
+        print("storm_probe: storms", json.dumps(storms))
+        if storms:
+            c = max(storms, key=lambda s: s["strength"] - s["distance"] / 200000.0)
+            cam = tool("get_weather")
+            import math
+            dx, dz = c["x"], c["z"]
+            d = math.hypot(dx, dz) or 1.0
+            ux, uz = dx / d, dz / d
+            px, pz = c["x"] - ux * 15000.0, c["z"] - uz * 15000.0
+            for hours in (15.0, 23.0):
+                tool("set_time", {"on": True, "hours": hours, "day": 172, "latitude": 45, "speed": 0})
+                for name, up in (("near_ground", 2.0), ("near_500", 500.0)):
+                    tool("set_camera", {"position": [px, h + up, pz], "look_at": [c["x"], h + up + 2500.0, c["z"]]})
+                    if hours == 15.0:
+                        shot(f"h150_{name}", settle=6.0)
+                    else:
+                        time.sleep(6.0)
+                        for k in range(30):
+                            shot(f"h230_{name}_{k:02d}", settle=0.05)
         # Under a storm.
         tool("set_weather", {"preset": "storm"})
         tool("set_time", {"on": True, "hours": 15.0, "day": 172, "latitude": 45, "speed": 0})
