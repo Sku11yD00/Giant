@@ -64,6 +64,17 @@ struct Falling {
 };
 Falling falling(const Weather& w);
 
+// How snow in the air hides what is far, as fog: falling snow (heavy snow
+// about 1.5 km of sight, a blizzard's gale under 200 m), filling the air
+// up to the clouds, and dry snow blown off the ground (`snow_cover` 0 to 1,
+// below 0 degrees) when the wind passes 7 m/s, low over it (halving every
+// 60 m). Falloff: the one that keeps the parts' total depth straight up.
+struct SnowHaze {
+    float density = 0.0f; // optical depth a metre at height 0
+    float falloff = 0.0f; // per metre up (its height to halve: ln 2 / falloff)
+};
+SnowHaze snow_haze(const Weather& w, float snow_cover);
+
 // The ground under the weather: how wet it is and how much snow lies, 0 to 1.
 struct Ground {
     float wetness = 0.0f;

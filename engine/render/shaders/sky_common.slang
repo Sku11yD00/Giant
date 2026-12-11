@@ -1101,11 +1101,19 @@ float3 apply_falling(Sky s, float3 color, float3 dir, float distance) {
     const float turn = atan2(dh.x, -dh.y) * (0.5 / k_pi_sky) + 0.5; // 0 to 1 round the camera
     const float2 tangent = float2(-dh.y, dh.x);
     const bool flakes = snowy > 0.5; // one look or the other, so a blend never steps the cells
-    const float speed = flakes ? 1.2 : 8.0;         // metres a second down
     const float wind = length(s.wind);
+    // In a gale each flake smears into a short streak along its path (a
+    // blizzard's look). Only the flake's shape changes with the wind: the
+    // cells and the fall stay as they are, so a changing wind never shifts them.
+    const float gale = flakes ? saturate((wind - 6.0) / 12.0) : 0.0;
+    const float speed = flakes ? 1.2 : 8.0; // metres a second down
     const float across_wind = wind > 1e-4 ? dot(s.wind / wind, tangent) : 0.0; // -1 to 1 along the cylinder
     const float cycle = fmod(s.time, k_fall_cycle);
-    const float3 lit = sky_light_of(s) * 0.7 + s.sun_light * (0.08 + 0.25 * snowy) * saturate(s.sun_direction.y * 2.0 + 0.2);
+    float3 lit = sky_light_of(s) * 0.7 + s.sun_light * (0.08 + 0.25 * snowy) * saturate(s.sun_direction.y * 2.0 + 0.2);
+    // Flakes scatter light from every side at once and read white: most of
+    // the light's tint taken out (a PC look showed them tan under a low
+    // winter sun and a hazy sky).
+    lit = lerp(lit, dot(lit, float3(0.2126, 0.7152, 0.0722)).xxx, 0.75 * snowy);
     float3 c = color;
     // Far to near, so nearer drops are over farther ones.
     [unroll] for (int k = 4; k >= 0; --k) {
@@ -1143,26 +1151,40 @@ float3 apply_falling(Sky s, float3 color, float3 dir, float distance) {
         const float2 gi = floor(g);
         const int2 cell = int2(gi);
         const int2 periods = int2(int(around), int(fall_cells));
-        const uint2 wrapped = uint2(((cell % periods) + periods) % periods);
-        const uint3 key = uint3(wrapped.x | (uint(k) << 20), wrapped.y, 0x5EEDu);
-        if (weather_unit(key) > amount * 0.9) {
-            continue; // no drop in this cell
-        }
-        float2 centre = float2(weather_unit(key + uint3(0u, 0u, 1u)), weather_unit(key + uint3(0u, 0u, 2u)));
-        if (flakes) {
-            centre.x += sin(cycle * (2.0 * k_pi_sky / k_fall_cycle) * 5.0 + weather_unit(key + uint3(0u, 0u, 3u)) * 6.28) * 0.15;
-        }
-        const float2 d = (g - gi - centre) * float2(cell_u, cell_v); // metres from the drop's centre
-        float alpha;
+        float alpha = 0.0;
         if (flakes) {
             const float r = max(px * 0.9, 0.006);
-            alpha = 0.85 * saturate(1.0 - length(d) / r);
+            // (In the sheared cells the path is straight down: stretched along y.)
+            const float stretch = min(1.0 + 3.0 * gale, 0.45 * cell_v / r);
+            // A streak reaches at most 0.45 of a cell past its own, so in a
+            // gale the row on the pixel's nearer side is looked at as well
+            // (else streaks near a cell's edge are cut off flat).
+            const int rows = gale > 0.0 ? 2 : 1;
+            for (int j = 0; j < rows; ++j) {
+                const int2 at_cell = cell + int2(0, j == 0 ? 0 : (g.y - gi.y < 0.5 ? -1 : 1));
+                const uint2 wrapped = uint2(((at_cell % periods) + periods) % periods);
+                const uint3 key = uint3(wrapped.x | (uint(k) << 20), wrapped.y, 0x5EEDu);
+                if (weather_unit(key) > amount * 0.9) {
+                    continue; // no flake in this cell
+                }
+                float2 centre = float2(weather_unit(key + uint3(0u, 0u, 1u)), weather_unit(key + uint3(0u, 0u, 2u)));
+                // (A flake flutters side to side, less as the gale drives it.)
+                centre.x += sin(cycle * (2.0 * k_pi_sky / k_fall_cycle) * 5.0 + weather_unit(key + uint3(0u, 0u, 3u)) * 6.28) *
+                            0.15 * (1.0 - gale);
+                const float2 d = (g - float2(at_cell) - centre) * float2(cell_u, cell_v); // metres from its centre
+                alpha = max(alpha, (0.85 - 0.3 * gale) * saturate(1.0 - length(float2(d.x, d.y / stretch)) / r));
+            }
         } else {
+            const uint2 wrapped = uint2(((cell % periods) + periods) % periods);
+            const uint3 key = uint3(wrapped.x | (uint(k) << 20), wrapped.y, 0x5EEDu);
+            if (weather_unit(key) > amount * 0.9) {
+                continue; // no drop in this cell
+            }
+            const float2 centre = float2(weather_unit(key + uint3(0u, 0u, 1u)), weather_unit(key + uint3(0u, 0u, 2u)));
+            const float2 d = (g - gi - centre) * float2(cell_u, cell_v); // metres from the drop's centre
             // A streak along its motion, about 0.3 m long: straight down in the
             // sheared cells, so it follows the drops' lean.
-            const float along = d.y;
-            const float across = abs(d.x);
-            alpha = 0.3 * saturate(1.0 - across / max(px * 0.7, 0.0015)) * saturate(1.0 - abs(along) / 0.15);
+            alpha = 0.3 * saturate(1.0 - abs(d.x) / max(px * 0.7, 0.0015)) * saturate(1.0 - abs(d.y) / 0.15);
         }
         c = lerp(c, lit, alpha);
     }

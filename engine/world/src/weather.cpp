@@ -530,4 +530,26 @@ float storm_rain(const Weather& w, double x, double z, const DVec3& cloud_offset
     return rain;
 }
 
+SnowHaze snow_haze(const Weather& w, float snow_cover) {
+    const float snow = falling(w).snow;
+    const float wind = std::isfinite(w.wind_speed) ? std::clamp(w.wind_speed, 0.0f, 200.0f) : 0.0f;
+    const float cover = std::isfinite(snow_cover) ? std::clamp(snow_cover, 0.0f, 1.0f) : 0.0f;
+    const float base = std::isfinite(w.cloud_base) ? std::clamp(w.cloud_base, 100.0f, 10000.0f) : 1500.0f;
+    // Falling: flakes in the air, more of them seen the harder the wind
+    // drives them (sight about 3 / density).
+    const float falling_snow = snow * (0.0015f + 0.0008f * std::min(wind, 25.0f));
+    const float fall_falloff = std::log(2.0f) / (0.5f * base);
+    // Blown off the ground: a drift tens of metres deep in a gale, of dry
+    // snow only (a thawing cover sticks). (The fog thins with height above
+    // 0, not above the ground: a drift kept this deep still shows on hills.)
+    const float t = std::isfinite(w.temperature) ? w.temperature : 10.0f;
+    const float blown = cover * smooth01(7.0f, 20.0f, wind) * std::clamp(-t / 3.0f, 0.0f, 1.0f) * 0.012f;
+    const float blown_falloff = std::log(2.0f) / 60.0f;
+    SnowHaze h;
+    h.density = falling_snow + blown;
+    // (Keeping the depth straight up: harmonic, not a density-weighted rate.)
+    h.falloff = h.density > 0.0f ? h.density / (falling_snow / fall_falloff + blown / blown_falloff) : 0.0f;
+    return h;
+}
+
 } // namespace giant::world

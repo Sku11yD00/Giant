@@ -143,9 +143,19 @@ render::Sky weather_sky(const world::Lighting& lighting, const std::optional<wor
     sky.cloud_tile = static_cast<float>(cloud_tile_metres(w));
     sky.cloud_offset = cloud_offset;
     // fog_density 1: things 150 m away mostly hidden (a few optical depths).
-    sky.fog_density = w.fog_density * 0.02f;
-    sky.fog_falloff = std::log(2.0f) / std::max(w.fog_height, 1.0f);
+    const float fog = w.fog_density * 0.02f;
+    const float fog_falloff = std::log(2.0f) / std::max(w.fog_height, 1.0f);
     const world::Falling f = world::falling(w);
+    // Snow in the air hides what is far (world::snow_haze: falling snow,
+    // thicker in wind, and snow blown off the ground in a gale), laid into
+    // the one fog: densities add, and the falloff keeps the sum of their
+    // depths straight up (a density-weighted rate let a low layer's steep
+    // one squash all the rest down to its height).
+    const world::SnowHaze snow = world::snow_haze(w, ground.snow_cover);
+    sky.fog_density = fog + snow.density;
+    sky.fog_falloff = sky.fog_density > 0.0f
+                          ? sky.fog_density / (fog / fog_falloff + (snow.density > 0.0f ? snow.density / snow.falloff : 0.0f))
+                          : fog_falloff;
     sky.rain = f.rain;
     sky.snow = f.snow;
     sky.wind = world::wind_velocity(w);
