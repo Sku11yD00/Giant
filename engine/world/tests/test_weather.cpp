@@ -222,4 +222,12 @@ GIANT_TEST("weather: thunderstorms stand round the horizon, carried by the wind,
         for (std::size_t i = 0; i < m; ++i) flashes += now[i].flash > 0.3f ? 1 : 0;
     }
     GIANT_CHECK(flashes > 0);
+    // No storm repeats another (a weak hash once gave squares two apart the same storm).
+    std::array<StormCell, 12> spread{};
+    const std::size_t k = storm_cells(many_w, 0.0, 0.0, {}, 3000.0, spread);
+    for (std::size_t a = 0; a < k; ++a) {
+        for (std::size_t b = a + 1; b < k; ++b) {
+            GIANT_CHECK(!(spread[a].radius == spread[b].radius && spread[a].top == spread[b].top));
+        }
+    }
 }

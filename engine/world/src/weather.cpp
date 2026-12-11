@@ -79,7 +79,7 @@ std::optional<Weather> weather_preset(std::string_view name) {
         w.cloud_density = 0.45f;
         w.cloud_thickness = 1200.0f;
         w.wind_speed = 8.0f;
-        w.haze = 1.5f;
+        w.haze = 0.8f; // (clear air: storms stand out far off)
         w.temperature = 26.0f;
         w.storms = 0.9f;
     } else if (name == "snow") {
@@ -277,14 +277,19 @@ WeatherLight weather_light(const Lighting& l, const Weather& w, std::optional<fl
 namespace {
 
 u64 storm_hash(i64 i, i64 j, i64 k, u64 salt) {
-    u64 h = static_cast<u64>(i) * 0x9e3779b97f4a7c15ull ^ static_cast<u64>(j) * 0xc2b2ae3d27d4eb4full ^
-            static_cast<u64>(k) * 0x165667b19e3779f9ull ^ salt * 0x27d4eb2f165667c5ull;
-    h ^= h >> 33;
-    h *= 0xff51afd7ed558ccdull;
-    h ^= h >> 33;
-    h *= 0xc4ceb9fe1a85ec53ull;
-    h ^= h >> 33;
-    return h;
+    // Each input mixed in turn (one xor of products let squares two apart repeat a storm).
+    const auto mix = [](u64 x) {
+        x ^= x >> 33;
+        x *= 0xff51afd7ed558ccdull;
+        x ^= x >> 33;
+        x *= 0xc4ceb9fe1a85ec53ull;
+        x ^= x >> 33;
+        return x;
+    };
+    u64 h = mix(static_cast<u64>(i) + 0x9e3779b97f4a7c15ull);
+    h = mix(h ^ (static_cast<u64>(j) + 0xc2b2ae3d27d4eb4full));
+    h = mix(h ^ (static_cast<u64>(k) + 0x165667b19e3779f9ull));
+    return mix(h ^ (salt * 0x27d4eb2f165667c5ull + 1u));
 }
 
 // 0 to 1 (below 1).
