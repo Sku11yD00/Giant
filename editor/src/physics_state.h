@@ -151,6 +151,12 @@ public:
     // GroundAsSaved has them out: nothing.
     void leave_water(world::Scene& scene, std::vector<world::Water> lakes);
     const std::vector<world::Water>& water_left() const { return m_water_left; }
+    // Lakes left taken out again now, by name (a game closed: its lakes go with its craters):
+    // those still in the scene as they were left; one its author changed since is the scene's
+    // own and stays. Returns how many went. While a GroundAsSaved has them out: forgotten.
+    // With `on_game_ground`, those with a shore point on a tile of the game's ground go too
+    // (left over a loaded game's ground since: their dents go with the tile).
+    usize take_left(world::Scene& scene, std::span<const std::string> names, bool on_game_ground = false);
     // A lake left that goes on filling asleep (LakesFilling, piece 4c):
     // the lake `name` among those left stands at `level` inside `outline`
     // from now, in the scene and as kept aside alike (so it stays one of

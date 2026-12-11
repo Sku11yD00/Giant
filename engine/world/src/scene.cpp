@@ -3839,4 +3839,25 @@ std::optional<LoadError> load_weather(std::string_view text, Weather& out) {
     return std::nullopt;
 }
 
+std::string save_water(std::span<const Water> water) {
+    Json out = Json::object();
+    out["water"] = water_json(water);
+    return out.dump(1) + "\n";
+}
+
+std::optional<LoadError> load_water(std::string_view text, std::vector<Water>& out) {
+    Json json;
+    if (auto bad = parse(text, json)) return bad;
+    std::string error;
+    std::vector<Water> water;
+    {
+        Reader root(json, "", error);
+        read_water(root, water, error);
+        root.finish();
+    }
+    if (!error.empty()) return LoadError{std::move(error)};
+    out = std::move(water);
+    return std::nullopt;
+}
+
 } // namespace giant::world

@@ -336,6 +336,22 @@ GIANT_TEST("lakes filling: a save in between does not hold the lake, stopping ta
         GIANT_CHECK(st.scene.water.size() == 1 && st.filling.filling() == 0);
     }
     {
+        // Stopped and started with no frame between (a game loaded does): the run before's
+        // rise is forgotten, not written onto a lake of the same name left in the new run.
+        Stage st(0.002);
+        st.run(2.0);
+        GIANT_CHECK(st.filling.filling() == 1);
+        const world::Water was = *st.pool();
+        st.physics.set_simulating(false);
+        st.physics.restore_ground(st.scene);
+        st.physics.set_simulating(true);
+        st.physics.leave_water(st.scene, {was});
+        st.filling.update(st.scene, st.physics, 0.05, true);
+        GIANT_CHECK(st.filling.filling() == 0);
+        for (int frame = 0; frame < 40; ++frame) st.filling.update(st.scene, st.physics, 0.05, true);
+        GIANT_CHECK(st.pool() != nullptr && *st.pool() == was);
+    }
+    {
         // Its author renames it: the scene's own from then.
         Stage st(0.002);
         st.run(1.0);

@@ -37,6 +37,9 @@ void LakesFilling::add(const world::Scene& scene, std::vector<WaterWake::Rising>
         m_lakes.clear(); // (another scene's)
         m_scene = scene.identity();
     }
+    if (m_lakes.empty()) {
+        m_run_known = false;
+    }
     for (WaterWake::Rising& r : rising) {
         if (r.hollow.levels.empty() || !(r.rise > 0.0f) || !(r.to > r.level)) {
             continue;
@@ -59,9 +62,16 @@ void LakesFilling::add(const world::Scene& scene, std::vector<WaterWake::Rising>
 
 void LakesFilling::update(world::Scene& scene, PhysicsState& physics, double seconds, bool simulating,
                           bool awake) {
-    if (!simulating || scene.identity() != m_scene) {
+    // (Another run of the simulation too: a game loaded stops and starts it inside one frame,
+    // and the game left behind's rise is not the loaded lake's of the same name.)
+    if (!m_run_known) {
+        m_run = physics.runs();
+        m_run_known = true;
+    }
+    if (!simulating || scene.identity() != m_scene || physics.runs() != m_run) {
         m_lakes.clear();
         m_scene = scene.identity();
+        m_run = physics.runs();
         return;
     }
     if (m_lakes.empty()) {
