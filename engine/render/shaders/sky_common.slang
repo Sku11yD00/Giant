@@ -1101,8 +1101,12 @@ float3 apply_falling(Sky s, float3 color, float3 dir, float distance) {
     const float turn = atan2(dh.x, -dh.y) * (0.5 / k_pi_sky) + 0.5; // 0 to 1 round the camera
     const float2 tangent = float2(-dh.y, dh.x);
     const bool flakes = snowy > 0.5; // one look or the other, so a blend never steps the cells
-    const float speed = flakes ? 1.2 : 8.0;         // metres a second down
     const float wind = length(s.wind);
+    // In a gale each flake smears into a short streak along its path (a
+    // blizzard's look). Only the flake's shape changes with the wind: the
+    // cells and the fall stay as they are, so a changing wind never shifts them.
+    const float gale = flakes ? saturate((wind - 6.0) / 12.0) : 0.0;
+    const float speed = flakes ? 1.2 : 8.0; // metres a second down
     const float across_wind = wind > 1e-4 ? dot(s.wind / wind, tangent) : 0.0; // -1 to 1 along the cylinder
     const float cycle = fmod(s.time, k_fall_cycle);
     const float3 lit = sky_light_of(s) * 0.7 + s.sun_light * (0.08 + 0.25 * snowy) * saturate(s.sun_direction.y * 2.0 + 0.2);
@@ -1156,7 +1160,10 @@ float3 apply_falling(Sky s, float3 color, float3 dir, float distance) {
         float alpha;
         if (flakes) {
             const float r = max(px * 0.9, 0.006);
-            alpha = 0.85 * saturate(1.0 - length(d) / r);
+            // (In the sheared cells the path is straight down: stretched along y.)
+            // (Up to most of a cell tall: the cell's edges never clip it.)
+            const float stretch = min(1.0 + 3.0 * gale, 0.45 * cell_v / r);
+            alpha = (0.85 - 0.3 * gale) * saturate(1.0 - length(float2(d.x, d.y / max(stretch, 1.0))) / r);
         } else {
             // A streak along its motion, about 0.3 m long: straight down in the
             // sheared cells, so it follows the drops' lean.
