@@ -5492,6 +5492,40 @@ calls like the search. A kit or mesh change looks at the entities using
 it again, 256 a frame; a new scene drops every tile. The `find_path`
 command builds what it needs now (bounded), rebuilding a stale tile its
 path crosses and searching again (`stale` says one was left).
+Water (water piece 7c): a sample with water `wade_depth` (1.2 m: the
+physics swims from 1.3 m) or more
+over the ground is `deep` (`build_tile`'s `waters`, `world::water_at` a
+body at a time over the samples its box covers: lakes, rivers, the sea;
+hidden bodies are not there): walkable by swimming whatever the bed's
+slope, with no step too high between two deep samples (a steep bank under
+water is swum over; the height stays the bed's; a deck stood on over it
+is not deep; a bank too steep at the waterline is still a wall, so a
+lake with such banks all round is not entered or left; what floats or
+stands in deep water is in the way, or stood on, by where a swimmer is,
+`wade_depth` under the surface, not by the bed). A step into a deep
+sample costs `k_swim_cost` (5) times its length, and a path is pulled
+straight only along a line all dry or all deep, so found paths go round a
+pond or a crater that filled since, cross a river where the way round is
+over five times longer, and reach an end in the water (a follower after
+a swimming player, a walker a lake rose round). `NavState` compares the
+scene's water each update (it is not tracked) and keeps a box and a stamp
+a body: its kind, name, whether it shows, its level in steps of 0.2 m,
+its ground to the metre, its shore to 2 m and a river's path as it is, so
+a lake rising millimetres a write (`LakesFilling`) builds the tiles under
+it again as a step is passed, not each write; a tile's inputs hold the
+stamps of the bodies reaching its cell, and its job a copy of those.
+Limits: the map can be up to a level step (0.2 m) behind a lake that
+stopped rising; a walker already on its way is not sent round a lake
+that appears ahead (only searches not yet answered are run again);
+a walker steered faster than about 4.8 m/s is taken for stuck while it
+swims (the physics swims at 1.6 m/s; followers' 4 m/s passes);
+people on the town's routes (`PeopleTravel`) and striding giants do not
+ask the map and go through water as before; the swim cost and
+`wade_depth` are one size's (a grown walker pays them in water it could
+wade); the water moving in a window (a stomp's splash, until it sleeps
+and leaves a lake) is not in the map; a bridge high over a bed is an
+obstacle, as before.
+
 Dynamic bodies, swinging things, animated meshes, cloth and decals are not
 in the map: what moves is avoided by what walks, not by the map. Known
 limits: scatter trunks count only where the scatter is placed (within its

@@ -1,5 +1,7 @@
 #include "giant/nav/nav.h"
 
+#include "giant/world/water.h"
+
 #include <algorithm>
 #include <atomic>
 #include <cmath>
@@ -31,6 +33,7 @@ NavSettings cleaned(const NavSettings& s) {
     c.step_height = clean(s.step_height, 0.0f, 10.0f, d.step_height);
     c.clearance = clean(s.clearance, 0.1f, 100.0f, d.clearance);
     c.agent_radius = clean(s.agent_radius, 0.0f, 10.0f, d.agent_radius);
+    c.wade_depth = clean(s.wade_depth, 0.05f, 100.0f, d.wade_depth);
     return c;
 }
 
@@ -60,7 +63,7 @@ DVec3 NavTile::sample_point(world::CellCoord cell, u32 i, u32 j) {
 }
 
 NavTile build_tile(world::CellCoord cell, const world::Terrain& terrain, std::span<const Obstacle> obstacles,
-                   const NavSettings& settings) {
+                   const NavSettings& settings, std::span<const world::Water> waters) {
     const NavSettings s = cleaned(settings);
     constexpr u32 n = k_nav_side;
     NavTile t;
@@ -82,6 +85,35 @@ NavTile build_tile(world::CellCoord cell, const world::Terrain& terrain, std::sp
             if (at && std::isfinite(*at)) ground[usize{j} * m + i] = *at;
         }
     }
+    // The water's surface over each sample (the highest; none: far below): each body looked at
+    // only over the samples its ground's box covers.
+    std::vector<float> surface(usize{n} * n, -std::numeric_limits<float>::infinity());
+    std::vector<u8> deep(usize{n} * n, 0);
+    {
+        const double wx0 = cell.x * world::k_cell_size, wz0 = cell.z * world::k_cell_size;
+        for (const world::Water& w : waters) {
+            if (!w.visible) continue;
+            u32 i0 = 0, i1 = n - 1, j0 = 0, j1 = n - 1;
+            double bx0 = 0.0, bz0 = 0.0, bx1 = 0.0, bz1 = 0.0;
+            if (world::water_bounds(w, bx0, bz0, bx1, bz1)) {
+                const double lo_i = std::floor((bx0 - wx0) / h), hi_i = std::floor((bx1 - wx0) / h);
+                const double lo_j = std::floor((bz0 - wz0) / h), hi_j = std::floor((bz1 - wz0) / h);
+                if (!(hi_i >= 0) || !(hi_j >= 0) || !(lo_i < n) || !(lo_j < n)) continue; // (not here, or not numbers)
+                i0 = static_cast<u32>(std::max(lo_i, 0.0)), i1 = static_cast<u32>(std::min(hi_i, n - 1.0));
+                j0 = static_cast<u32>(std::max(lo_j, 0.0)), j1 = static_cast<u32>(std::min(hi_j, n - 1.0));
+            } else if (w.kind != world::WaterKind::sea) {
+                continue; // (no shore, no path: nowhere)
+            }
+            const std::span<const world::Water> one(&w, 1);
+            for (u32 j = j0; j <= j1; ++j) {
+                for (u32 i = i0; i <= i1; ++i) {
+                    const DVec3 p = NavTile::sample_point(cell, i, j);
+                    const std::optional<world::WaterHere> at = world::water_at(one, p.x, p.z);
+                    if (at && std::isfinite(at->level)) surface[usize{j} * n + i] = std::max(surface[usize{j} * n + i], at->level);
+                }
+            }
+        }
+    }
     for (u32 j = 0; j < n; ++j) {
         for (u32 i = 0; i < n; ++i) {
             const usize c = usize{j + 1} * m + (i + 1);
@@ -93,6 +125,14 @@ NavTile build_tile(world::CellCoord cell, const world::Terrain& terrain, std::sp
             const double dx = (or_here(c + 1) - or_here(c - 1)) / (2.0 * h);
             const double dz = (or_here(c + m) - or_here(c - m)) / (2.0 * h);
             t.walkable[k] = std::sqrt(dx * dx + dz * dz) <= max_gradient ? 1 : 0;
+            // Deep water over it: swum, whatever the bed's slope. (Until the end one stands
+            // wade_depth under the surface there: what floats or stands in the water is in a
+            // swimmer's way, or stood on, by where the swimmer is, not by the bed far below.)
+            if (surface[k] - static_cast<float>(here) >= s.wade_depth) {
+                t.height[k] = surface[k] - s.wade_depth;
+                t.walkable[k] = 1;
+                deep[k] = 1;
+            }
         }
     }
     // The obstacles reaching this tile, with the samples their grown footprints cover.
@@ -192,7 +232,15 @@ NavTile build_tile(world::CellCoord cell, const world::Terrain& terrain, std::sp
             }
         }
     }
-    for (const u8 w : t.walkable) t.walkable_count += w;
+    // ...and where the water is deep and nothing is stood on over it, it is swum.
+    // (Its height the bed's again: the search takes no step between two deep samples, and
+    // from the shallows in, the bed's.)
+    for (usize k = 0; k < t.walkable.size(); ++k) {
+        if (deep[k] == 0 || raised[k] != 0) continue;
+        if (t.walkable[k] != 0) t.walkable[k] = 2;
+        t.height[k] = static_cast<float>(ground[usize{k / n + 1} * m + (k % n + 1)]);
+    }
+    for (const u8 w : t.walkable) t.walkable_count += w != 0 ? 1u : 0u;
     return t;
 }
 
@@ -232,7 +280,7 @@ NavMap::Sample NavMap::sample(i64 gi, i64 gj) const {
     const i64 i = gi - i64{c.x} * k_nav_side, j = gj - i64{c.z} * k_nav_side;
     if (i < 0 || j < 0 || i >= k_nav_side || j >= k_nav_side) return {}; // past i32's cells
     const usize k = static_cast<usize>(j) * k_nav_side + static_cast<usize>(i);
-    return {true, t->walkable[k] != 0, t->height[k]};
+    return {true, t->walkable[k] != 0, t->height[k], t->walkable[k] == 2};
 }
 
 const char* to_string(SearchState state) {
@@ -409,17 +457,19 @@ SearchState PathSearch::advance(u32 nodes) {
         for (int d = 0; d < 8; ++d) {
             const i64 i = n.i + k_di[d], j = n.j + k_dj[d];
             const NavMap::Sample s = at(i, j);
-            if (!s.walkable || !(std::fabs(s.height - hs.height) <= step)) continue;
+            // (From deep water to deep water no step is too high: the bed is swum over.)
+            const auto steps = [&](const NavMap::Sample& to) {
+                return (hs.deep && to.deep) || std::fabs(to.height - hs.height) <= step;
+            };
+            if (!s.walkable || !steps(s)) continue;
             if (d >= 4) {
                 // No corner cut past a blocked sample (or a step too high).
                 const NavMap::Sample a = at(n.i + k_di[d], n.j), b = at(n.i, n.j + k_dj[d]);
-                if (!a.walkable || !b.walkable || !(std::fabs(a.height - hs.height) <= step) ||
-                    !(std::fabs(b.height - hs.height) <= step)) {
-                    continue;
-                }
+                if (!a.walkable || !b.walkable || !steps(a) || !steps(b)) continue;
             }
-            const float run = static_cast<float>((d >= 4 ? std::sqrt(2.0) : 1.0) * k_nav_spacing);
-            const float cost = g + run + std::fabs(s.height - hs.height);
+            // (Into deep water: swum, k_swim_cost times as far.)
+            const float run = static_cast<float>((d >= 4 ? std::sqrt(2.0) : 1.0) * k_nav_spacing) * (s.deep ? k_swim_cost : 1.0f);
+            const float cost = g + run + (hs.deep && s.deep ? 0.0f : std::fabs(s.height - hs.height));
             Seen& there = seen(i, j); // (may make a block: `here` is not used after)
             if (there.closed != 0 || there.g <= cost) continue;
             there.g = cost;
@@ -457,7 +507,7 @@ NavMap::Sample PathSearch::at(i64 i, i64 j) {
     const i64 li = i - i64{c.x} * k_nav_side, lj = j - i64{c.z} * k_nav_side;
     if (li < 0 || lj < 0 || li >= k_nav_side || lj >= k_nav_side) return {};
     const usize k = static_cast<usize>(lj) * k_nav_side + static_cast<usize>(li);
-    return {true, m_tile->walkable[k] != 0, m_tile->height[k]};
+    return {true, m_tile->walkable[k] != 0, m_tile->height[k], m_tile->walkable[k] == 2};
 }
 
 bool PathSearch::clear_line(i64 ai, i64 aj, i64 bi, i64 bj) const {
@@ -471,9 +521,12 @@ bool PathSearch::clear_line(i64 ai, i64 aj, i64 bi, i64 bj) const {
     double nx = tx * 0.5, nz = tz * 0.5; // the next boundaries along the segment (0 to 1)
     i64 i = ai, j = aj;
     NavMap::Sample last = m_map.sample(i, j);
+    // (All of it dry or all of it swum, as it starts: a path is not pulled straight across
+    // water it went round, nor out of the water it crosses and back.)
+    const bool swum = last.deep;
     const auto ok = [&](i64 ci, i64 cj, const NavMap::Sample& from) {
         const NavMap::Sample s = m_map.sample(ci, cj);
-        return s.walkable && std::fabs(s.height - from.height) <= step;
+        return s.walkable && s.deep == swum && (swum || std::fabs(s.height - from.height) <= step);
     };
     while (i != bi || j != bj) {
         if (std::fabs(nx - nz) < 1e-12) {

@@ -14,7 +14,17 @@
 // step_height above it up to `clearance` (a wall, a crate, a tree's
 // trunk), kept agent_radius from what is (obstacles grow by it). Low
 // things (a kerb, a pavement slab, a floor) are stood on: their top is the
-// height there. Tiles are built alone (build_tile: pure, any thread), from
+// height there. Water too deep to wade (wade_depth or more over the ground:
+// a lake, a river, the sea, a crater filled since) is swum: its samples are
+// `deep`, walkable whatever the bed does under them (between two of them no
+// slope or step counts: a steep bank under water is swum over; the height
+// is the bed's), and a path through them
+// costs k_swim_cost times its length, so paths go round a pond and across
+// a river only where the way round is that much longer; an end in the
+// water is reached where a bank into it can be walked (one too steep at
+// the waterline is a wall, as on dry ground). What floats or stands in deep
+// water blocks, or is stood on, by where a swimmer is (wade_depth under the
+// surface), not by the bed. Shallower water is waded as dry ground. Tiles are built alone (build_tile: pure, any thread), from
 // the terrain and the obstacles in and around their cell, so a streamed
 // world builds the tiles near what walks and drops the rest.
 //
@@ -30,6 +40,7 @@
 #include "giant/core/math.h"
 #include "giant/core/types.h"
 #include "giant/world/cell.h"
+#include "giant/world/scene.h"
 #include "giant/world/terrain.h"
 
 #include <limits>
@@ -50,7 +61,9 @@ struct NavSettings {
     float step_height = 0.4f;        // what is walked up (a step, a kerb) and stood on
     float clearance = 1.8f;          // head room needed above the ground
     float agent_radius = 0.35f;      // kept from obstacles
+    float wade_depth = 1.2f;         // water this deep over the ground is swum, not walked (the physics swims from 1.3 m)
 };
+inline constexpr float k_swim_cost = 5.0f; // a metre swum counts as this many walked
 
 // Something in the way (or stood on, if low enough): a box in the world.
 struct Obstacle {
@@ -63,7 +76,7 @@ struct Obstacle {
 struct NavTile {
     world::CellCoord cell;
     std::vector<float> height; // per sample (row by row along +z, each along +x): where one stands (NaN: no ground)
-    std::vector<u8> walkable;  // 1: can be stood on
+    std::vector<u8> walkable;  // 1: can be stood on; 2: deep water there, swum (NavMap::Sample::deep)
     u32 walkable_count = 0;
     u64 version = 0; // new each build, unique in the process
     // Sample (i, j)'s centre, on the ground (x, z).
@@ -72,8 +85,9 @@ struct NavTile {
 
 // The cell's tile from the terrain and the obstacles near it (those whose
 // footprint reaches it, grown by agent_radius: others are skipped).
+// `waters`: the bodies of water there may be over it (world::water_at: hidden ones are not there).
 NavTile build_tile(world::CellCoord cell, const world::Terrain& terrain, std::span<const Obstacle> obstacles,
-                   const NavSettings& settings);
+                   const NavSettings& settings, std::span<const world::Water> waters = {});
 
 // The tiles there are, by cell.
 class NavMap {
@@ -96,6 +110,7 @@ public:
         bool built = false; // its tile is there
         bool walkable = false;
         float height = 0.0f;
+        bool deep = false; // walkable by swimming (water wade_depth or more over the ground)
     };
     Sample sample(i64 gi, i64 gj) const;
     // (Clamped to +-1e12 m: far past any world, inside i64.)
