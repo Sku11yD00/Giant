@@ -1855,9 +1855,35 @@ cut into tiles, one per world cell, kept in `Scene::terrain`:
   night vision too (SkyParams::night). The layer's march notes its light where the ray first nears a
   storm's core: the layer's clouds before that are laid in front of the
   storms, the rest behind them.
-  No fade with distance (the air in front does that). Not yet: the
-  lightning lighting the ground, storms' shadows, rain on the ground under
-  a near one.
+  No fade with distance (the air in front does that). Under a storm's core
+  it rains on the camera (`world::storm_rain`: its strength under the
+  middle, none past the core; the 12 nearest as the sky lists them; WeatherState raises the shown weather's
+  precipitation to it, so falling rain, wet ground and sound follow). Not
+  yet: the lightning lighting the ground, storms' shadows.
+- **Weather that changes on its own** (`Weather::changes`, 0 to 1;
+  `world::changing_weather`). The weather set is the middle of a ladder
+  clear, fair, cloudy, overcast, rain, storm (`weather_level` says where a
+  weather stands, from its cover or, when something falls, its
+  precipitation). By the weather's clock it wanders up and down that
+  ladder in spells of 2 h (`k_spell`, the same whatever `changes` is,
+  so moving it swings further or less but never jumps to another spell),
+  each turning into the next all through it (a PC look at 45 min spells
+  held for half of each went from sun to full rain in 15 min), plus a
+  slower swing over four spells; the reach is 4 x changes levels towards
+  wet and 2 x changes towards dry (from fair at 1: rain about 15% of the
+  time, near clear about a quarter, at most ~1.3 levels in 15 min). The
+  clear rung keeps a few wisps (cover 0.08).
+  `weather_level` passes smoothly from cover to precipitation as rain
+  starts, so a little rain never jumps the ladder. The
+  weather's own values move by the ladder's steps between its home and
+  the level now (cover, density, base, thickness, wind, haze, fog,
+  precipitation, storms, a few degrees cooler when wet), so its character
+  stays: a cold weather snows where a warm one rains. The wind veers up to
+  40 x changes degrees. A pure function of the weather's clock, which game
+  saves keep (the weather section's `seconds`); `set_weather
+  weather_seconds` alone jumps the clock (no undo step). The one ground
+  (wetness) follows what falls where the camera is, a storm's rain too. WeatherState applies it
+  after a transition's blend, so a change of weather blends the homes.
 - **Physical sky (photoreal part 1).** With `RenderSettings::physical_sky`
   (default on), the sky passes add three tables, without history, all
   inside the "sky" timing (the last two every frame):

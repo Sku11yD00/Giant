@@ -68,11 +68,12 @@ std::string camera_text(const EditorCamera& c, bool playing) {
     return j.dump(1) + "\n";
 }
 
-std::string weather_text(const std::optional<world::Weather>& shown, const world::Ground& ground) {
+std::string weather_text(const std::optional<world::Weather>& shown, const world::Ground& ground, double seconds) {
     Json j = Json::object();
     j["weather"] = shown ? Json::parse(world::save_weather(*shown)) : Json(nullptr);
     j["wetness"] = ground.wetness;
     j["snow_cover"] = ground.snow_cover;
+    j["seconds"] = seconds; // the weather's clock (a changing weather's spell, the storms' lives)
     return j.dump(1) + "\n";
 }
 
@@ -209,6 +210,7 @@ struct GameSaves::Sections {
     std::optional<world::Weather> weather;
     std::vector<world::Water> water; // the lakes play left
     world::Ground ground;
+    std::optional<double> weather_seconds; // the weather's clock (older saves: none)
     std::optional<SavedPlayer> player;
     std::optional<std::pair<double, i32>> time; // the clock's hours and day
     bool has_bodies = false;
@@ -311,7 +313,8 @@ std::string GameSaves::save_to(EditorState& state, const std::string& slot, bool
     sections["camera"] = camera_text(eyes, playing);
     // The weather it is going to (a blend under way saved as where it ends), and the ground now.
     const std::optional<world::Weather>& target = weather() != nullptr ? *weather() : state.scene.weather;
-    sections["weather"] = weather_text(target, state.weather != nullptr ? state.weather->ground() : world::Ground{});
+    sections["weather"] = weather_text(target, state.weather != nullptr ? state.weather->ground() : world::Ground{},
+                                       state.weather != nullptr ? state.weather->time() : 0.0);
     // The lakes play left where the ground was struck (as they stand: one still filling is
     // saved as full as it is), with a loaded game's not left again yet.
     {
@@ -807,6 +810,11 @@ std::string GameSaves::begin_load(EditorState& state, const std::string& slot, b
                     return fail(file + ": a bad ground");
                 p->sections.ground = {static_cast<float>(wet), static_cast<float>(snow)};
                 p->sections.has_weather = true;
+                if (j.contains("seconds")) {
+                    double clock = 0.0;
+                    if (!finite_in(j["seconds"], 0.0, 1e9, clock)) return fail(file + ": a bad weather clock");
+                    p->sections.weather_seconds = clock;
+                }
                 if (j.contains("weather") && !j["weather"].is_null()) {
                     world::Weather w;
                     if (const auto e = world::load_weather(j["weather"].dump(), w)) return fail(file + ": " + e->message);
@@ -1342,6 +1350,7 @@ void GameSaves::finish_load(EditorState& state) {
         m_weather = s.weather;
         m_scene_weather = state.scene.weather;
         if (state.weather != nullptr) {
+            if (s.weather_seconds) state.weather->set_time(*s.weather_seconds);
             state.weather->update(m_weather, 0.0, state.camera.position, state.scene_generation);
             state.weather->set_ground(s.ground);
         }

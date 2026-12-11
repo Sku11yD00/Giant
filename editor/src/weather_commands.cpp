@@ -9,6 +9,7 @@
 #include "giant/core/assert.h"
 #include "giant/world/weather.h"
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <string>
@@ -45,6 +46,7 @@ Json weather_json(const Weather& w) {
             {"precipitation", w.precipitation},
             {"temperature", w.temperature},
             {"storms", w.storms},
+            {"changes", w.changes},
             {"wetness", w.wetness},
             {"snow_cover", w.snow_cover}};
 }
@@ -89,6 +91,14 @@ void register_weather_commands(ai::CommandRegistry& registry, EditorState& state
                                                 "sleet between; warm melts lying snow. Default 10.")},
                 {"storms", number(0, 1, "Thunderstorms standing round the horizon (towers, anvils, rain "
                                         "shafts, lightning), out to 120 km at most (the 12 nearest): 0 none, 1 many. Default 0.")},
+                {"changes", number(0, 1, "How much the weather changes on its own: 0 it stays as set; above, "
+                                         "it wanders from these values in spells of about 2 hours "
+                                         "(clearer, cloudier, rain, storms; snow when cold) and back, small "
+                                         "swings low; at 1 up to four steps wetter (fair to storm) or two drier. Default 0.")},
+                {"weather_seconds", number(0, 1e9, "Puts the weather's clock here (a changing weather's spells "
+                                                   "and the storms' lives and lightning follow it), to jump "
+                                                   "ahead. View state (game saves keep it): given alone it "
+                                                   "changes nothing else and is not an undo step.")},
                 {"wetness", number(0, 1, "How wet the ground is, now and as the scene starts (then it wets and dries "
                                          "with the weather).")},
                 {"snow_cover", number(0, 1, "How much snow lies, now and as the scene starts (then it falls and "
@@ -96,6 +106,11 @@ void register_weather_commands(ai::CommandRegistry& registry, EditorState& state
                 {"over_seconds", number(0, 3600, "Blend the view into it over this long. Default 0.")}}}},
          false,
          [&state](const Json& args, CommandContext& context) {
+             if (args.size() == 1 && args.contains("weather_seconds")) { // the clock alone: view state
+                 if (state.weather == nullptr) return CommandResult::failure("no weather view");
+                 state.weather->set_time(args["weather_seconds"].get<double>());
+                 return CommandResult::success({{"weather_seconds", state.weather->time()}});
+             }
              Weather w = state.scene.weather.value_or(Weather{});
              if (args.contains("preset")) {
                  const std::optional<Weather> p = world::weather_preset(args["preset"].get<std::string>());
@@ -116,6 +131,7 @@ void register_weather_commands(ai::CommandRegistry& registry, EditorState& state
              field("precipitation", w.precipitation);
              field("temperature", w.temperature);
              field("storms", w.storms);
+             field("changes", w.changes);
              field("wetness", w.wetness);
              field("snow_cover", w.snow_cover);
              if (const auto bad = world::check_weather(w)) return CommandResult::failure(*bad);
@@ -124,6 +140,7 @@ void register_weather_commands(ai::CommandRegistry& registry, EditorState& state
              if (state.saves != nullptr) state.saves->drop_weather(); // a loaded game's gives way
              if (state.weather != nullptr) {
                  state.weather->transition(args.value("over_seconds", 0.0));
+                 if (args.contains("weather_seconds")) state.weather->set_time(args["weather_seconds"].get<double>());
                  // The ground's start values given: the ground is there now
                  // (a preset's alone only say how a new scene starts).
                  // Only the values given: the other stays where the
@@ -161,7 +178,7 @@ void register_weather_commands(ai::CommandRegistry& registry, EditorState& state
         {"get_weather",
          "The scene's weather (null: none, the flat sky), what the view shows now (mid-blend it differs), "
          "how far a blend has come (1: done), what is falling (rain, snow), the ground now (wetness, "
-         "snow_cover), the wind near the ground that swaying materials move in (velocity m/s, speed, gustiness 0 to 1: half the clouds' wind, gustier the harder it blows), the thunderstorms nearest the camera (x, z, distance, radius, base, top, anvil metres, strength 0 to 1), the presets, and what the last frame drew (sky: the sky, clouds, their shadows, "
+         "snow_cover), the wind near the ground that swaying materials move in (velocity m/s, speed, gustiness 0 to 1: half the clouds' wind, gustier the harder it blows), the thunderstorms nearest the camera (x, z, distance, radius, base, top, anvil metres, strength 0 to 1), how hard one overhead rains (storm_rain), a changing weather's state (changing: seconds on the weather's clock, level now and home level on the ladder 0 clear, 1 fair, 2 cloudy, 3 overcast, 4 rain, 5 storm, spell seconds), the presets, and what the last frame drew (sky: the sky, clouds, their shadows, "
          "falling rain or snow, wet or snowy surfaces, the cover map).",
          Json{{"type", "object"}, {"additionalProperties", false}, {"properties", Json::object()}},
          true,
@@ -180,6 +197,16 @@ void register_weather_commands(ai::CommandRegistry& registry, EditorState& state
              if (state.weather != nullptr) {
                  out["shown"] = state.weather->shown() ? weather_json(*state.weather->shown()) : Json(nullptr);
                  out["progress"] = state.weather->progress();
+                 out["storm_rain"] = state.weather->storm_rain();
+                 if (const auto& base = state.weather->unchanged()) {
+                     const float c = std::clamp(base->changes, 0.0f, 1.0f);
+                     const world::Weather wandered = world::changing_weather(*base, state.weather->time());
+                     out["changing"] = {
+                         {"seconds", state.weather->time()},
+                         {"home_level", world::weather_level(*base)},
+                         {"level", world::weather_level(wandered)},
+                         {"spell_seconds", c > 0.0f ? world::k_spell : 0.0}};
+                 }
                  const DVec3 o = state.weather->cloud_offset();
                  out["cloud_offset"] = {o.x, o.z};
                  const world::Ground g = state.weather->ground();
