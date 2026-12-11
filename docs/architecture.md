@@ -1825,7 +1825,7 @@ cut into tiles, one per world cell, kept in `Scene::terrain`:
   top, worked out, not read) and by the sky (darker low down), and by the
   lightning from inside (each strike at a hashed spot in the core's lower
   two thirds, its glow falling off as a Gaussian about a third of the core
-  wide); rain under its base in streaky curtains (2D noise drawn straight
+  wide, stretched up and down and broken up by the billows); rain under its base in streaky curtains (2D noise drawn straight
   down), blown downwind as they fall, ragged at the core's edge and
   evaporating before the ground. A storm's cloud takes out 0.012 a metre (the layer's 0.05): its
   sunlit skin is deeper than a short step, so far towers are not speckled.

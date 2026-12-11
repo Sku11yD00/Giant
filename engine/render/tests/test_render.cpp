@@ -8189,6 +8189,6 @@ GIANT_TEST("render: d3d12 a thunderstorm far off stands grey against a clear sky
     if (dark.size() == usize{k_w} * k_h * 4 && lit.size() == dark.size()) {
         const u32 mx = k_w / 2, my = k_h / 2;
         std::printf("storm at night: middle %d without lightning, %d with\n", at(dark, mx, my, 1), at(lit, mx, my, 1));
-        GIANT_CHECK(at(lit, mx, my, 1) > at(dark, mx, my, 1) + 20);
+        GIANT_CHECK(at(lit, mx, my, 1) > at(dark, mx, my, 1) + 8);
     }
 }
