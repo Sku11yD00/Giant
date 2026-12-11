@@ -1600,11 +1600,10 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
         color = under_sky(sky, color, view_dir, eye_distance, pixel, through);
     }
     color = apply_dust(extras, f, color, view_dir, eye_distance, through);
-    if (shadow_view_on) {
-        color = shadow_seen / max(f.exposure, 1e-6); // (as written, whatever the exposure)
-        through = 0.0; // (no reflection over it)
-    }
     Shaded o = lit_output(color);
+    if (shadow_view_on) {
+        o.radiance = float4(shadow_seen, 0.0); // (as written: no exposure, bloom or tone curve)
+    }
     if (scatter_strength > 0.0) {
         o.subsurface = float4(min(spread_light * through, float3(60000.0, 60000.0, 60000.0)), scatter);
     }
