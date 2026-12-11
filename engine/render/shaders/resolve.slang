@@ -757,6 +757,8 @@ static const uint k_view_lighting = 5;
 static const uint k_view_diffuse = 7;  // the lit view's diffuse light alone (DebugView::diffuse_light)
 static const uint k_view_specular = 8; // its mirrored light alone (highlights, the sky's and the voxels' reflections)
 static const uint k_view_bounce = 9;   // the bounce light that reached each surface, on plain white, none where it is not trusted
+static const uint k_view_shadow_search = 10; // how the sun's soft edge was found (DebugView::shadow_search)
+static const uint k_view_shadow_filter = 11; // how it was filtered (DebugView::shadow_filter)
 static const uint k_view_far_woods = 6; // (lit, the far field tinted by what it met: DebugView::far_woods)
 
 // --- Reflections -----------------------------------------------------------
@@ -1395,6 +1397,7 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
     // (Nor the soft edge for an edge pixel's other surfaces, a share of a pixel each: in a wood,
     // where most pixels are edges and most shadows are edge, they cost as much again.)
     float sun = sun_visibility(extras.shadows, world, sun_side, f.sun_direction.xyz, pixel_size * shown_pixels(f), !leaf && own);
+    const float3 shadow_seen = f.debug_view == k_view_shadow_filter ? g_shadow_filter : g_shadow_search; // (this lookup's)
     if (sun > 0.0) {
         sun *= hair_shade(extras, f.sun_direction.xyz, world); // a head's own hair on its face, on the ground
     }
@@ -1591,11 +1594,16 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
     if (f.debug_view == k_view_bounce) {
         color = k_lighting_albedo * bounce.rgb * bounce.w;
     }
+    const bool shadow_view_on = f.debug_view == k_view_shadow_search || f.debug_view == k_view_shadow_filter;
     float through = 1.0; // of the reflection, which reflect.slang adds over the fog and clouds
     if (sky_on) {
         color = under_sky(sky, color, view_dir, eye_distance, pixel, through);
     }
     color = apply_dust(extras, f, color, view_dir, eye_distance, through);
+    if (shadow_view_on) {
+        color = shadow_seen / max(f.exposure, 1e-6); // (as written, whatever the exposure)
+        through = 0.0; // (no reflection over it)
+    }
     Shaded o = lit_output(color);
     if (scatter_strength > 0.0) {
         o.subsurface = float4(min(spread_light * through, float3(60000.0, 60000.0, 60000.0)), scatter);

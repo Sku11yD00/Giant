@@ -581,6 +581,11 @@ float3 shadow_lean(Shadows s, ByteAddressBuffer levels, ByteAddressBuffer table,
 // the wider filters are asked for (the current view only). Returns the
 // softened light. (One way out and one filter in a loop: this is inlined
 // wherever the sun is looked up.)
+// What the last shadow_soften of this pixel found (DebugView::shadow_search and
+// shadow_filter: resolve.slang shows them; nothing else reads them).
+static float3 g_shadow_search = float3(0.0, 0.0, 0.0);
+static float3 g_shadow_filter = float3(0.0, 0.0, 0.0);
+
 float shadow_soften(Shadows s, ByteAddressBuffer levels, ByteAddressBuffer table, ByteAddressBuffer atlas,
                     ShadowView view, ShadowAt own, ShadowAt search, float3 world, float3 n, float tangent, float hard,
                     bool ask, float most, float least) {
@@ -601,6 +606,10 @@ float shadow_soften(Shadows s, ByteAddressBuffer levels, ByteAddressBuffer table
     const float grown = clamp(s.grow, 0.0, 1.0) * 2.0 / 3.0;
     const float width = weight > 0.0 ? min(gap / weight * s.soft, most) * saturate(weight * 4.0) : 0.0;
     const float wide = log2(max(width / ((3.0 - 3.0 * grown) * s.texel), 1e-6));
+    if (least < 0.0) {
+        g_shadow_search = float3(sqrt(saturate(width * 4.0)), saturate(weight), (float(own.level) + 1.0) * 0.125);
+        g_shadow_filter = float3(0.0, 0.0, hard);
+    }
     if (wide > float(own.level) && width > least) {
         const uint lower = min(uint(wide), search.level - 1);
         const float between = lower >= search.level - 1 ? 0.0 : wide - float(lower);
@@ -699,6 +708,10 @@ float shadow_soften(Shadows s, ByteAddressBuffer levels, ByteAddressBuffer table
             } else {
                 sharp = lit;
             }
+        }
+        if (least < 0.0) {
+            g_shadow_filter.x = (float(upper) + 1.0) * 0.125;
+            g_shadow_filter.y = settled ? 1.0 : 0.0;
         }
         if (!settled) {
             result = min(sharp, lerp(soft, wider, lower == upper ? 1.0 : between));
