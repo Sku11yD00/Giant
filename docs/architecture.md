@@ -1802,7 +1802,7 @@ cut into tiles, one per world cell, kept in `Scene::terrain`:
   `thunderheads` 0.9 on a fair day): `world::storm_cells` puts at most one
   on each 24 km square of the clouds' frame (so the wind carries them),
   with a chance of storms x 0.35, out to 120 km; each lives 90 min of the
-  weather's clock (builds over the first third, its top rising to 9-13 km
+  weather's clock (builds over the first third, core 3.5-6 km, its top rising to 9-13 km
   and its anvil spreading to 2.5-4 core radii, rains itself out over the
   last quarter, then another may build), the 12 nearest drawn
   (`render::Sky::storms`, after the SkyParams as `GpuStormCell`s); when

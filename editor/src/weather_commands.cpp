@@ -9,6 +9,8 @@
 #include "giant/core/assert.h"
 #include "giant/world/weather.h"
 
+#include <array>
+#include <cmath>
 #include <string>
 
 namespace giant::editor {
@@ -159,7 +161,7 @@ void register_weather_commands(ai::CommandRegistry& registry, EditorState& state
         {"get_weather",
          "The scene's weather (null: none, the flat sky), what the view shows now (mid-blend it differs), "
          "how far a blend has come (1: done), what is falling (rain, snow), the ground now (wetness, "
-         "snow_cover), the wind near the ground that swaying materials move in (velocity m/s, speed, gustiness 0 to 1: half the clouds' wind, gustier the harder it blows), the presets, and what the last frame drew (sky: the sky, clouds, their shadows, "
+         "snow_cover), the wind near the ground that swaying materials move in (velocity m/s, speed, gustiness 0 to 1: half the clouds' wind, gustier the harder it blows), the thunderstorms nearest the camera (x, z, distance, radius, base, top, anvil metres, strength 0 to 1), the presets, and what the last frame drew (sky: the sky, clouds, their shadows, "
          "falling rain or snow, wet or snowy surfaces, the cover map).",
          Json{{"type", "object"}, {"additionalProperties", false}, {"properties", Json::object()}},
          true,
@@ -186,6 +188,27 @@ void register_weather_commands(ai::CommandRegistry& registry, EditorState& state
                  out["wind"] = {{"velocity", {wind.velocity.x, wind.velocity.y, wind.velocity.z}},
                                 {"speed", length(wind.velocity)},
                                 {"gustiness", wind.gustiness}};
+                 // The thunderstorms nearest the camera now (as the sky draws them).
+                 Json storms = Json::array();
+                 if (state.weather->shown()) {
+                     std::array<world::StormCell, world::k_storm_cells> cells{};
+                     const std::size_t n =
+                         world::storm_cells(*state.weather->shown(), state.camera.position.x, state.camera.position.z,
+                                            state.weather->storm_offset(), state.weather->time(), cells);
+                     for (std::size_t i = 0; i < n; ++i) {
+                         const world::StormCell& c = cells[i];
+                         storms.push_back({{"x", c.x},
+                                           {"z", c.z},
+                                           {"distance", std::hypot(c.x - state.camera.position.x,
+                                                                   c.z - state.camera.position.z)},
+                                           {"radius", c.radius},
+                                           {"base", c.base},
+                                           {"top", c.top},
+                                           {"anvil", c.anvil},
+                                           {"strength", c.strength}});
+                     }
+                 }
+                 out["storms"] = std::move(storms);
              }
              const render::RenderStats& s = state.scene_stats;
              out["sky"] = {{"on", s.sky},

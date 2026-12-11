@@ -522,7 +522,7 @@ static const float k_storm_steps = 40.0;      // along the ray through one storm
 // tower kilometres thick is shut all the same.
 static const float k_storm_extinction = 0.012;
 static const float k_storm_billow_metres = 1800.0; // the towers' cauliflower
-static const float k_storm_rain = 0.0006;     // per metre: the rain shaft's light taken out at its heart
+static const float k_storm_rain = 0.001;      // per metre: the rain shaft's light taken out at its heart
 static const uint k_storm_fine_steps = 32u;   // short steps from where a ray first meets a storm's cloud
 // The lightning's light inside a storm: this many times the sky's light from
 // above, or k_lightning_least at night (some 8 moons).
@@ -582,7 +582,7 @@ float storm_cloud(Sky s, Storm c, float3 p, float y, float2 lean, out float rain
     storm_reach(c, hn, spread);
     const float d_anvil = length(p.xz - c.xz - lean * spread);
     const float x = saturate((d_anvil - c.radius * 0.6) / max(c.anvil - c.radius * 0.6, 1.0)); // 0 at the tower, 1 at its edge
-    const float under = lerp(0.6, 0.86, x * x) - 0.08 * lumps;
+    const float under = lerp(0.5, 0.84, x * x) - 0.08 * lumps;
     const float over = lerp(0.99, 0.9, x) + 0.03 * (lumps - 0.5);
     const float anvil = saturate((1.0 - d_anvil / (c.anvil * (0.8 + 0.4 * lumps))) * 3.0) *
                         smoothstep(under, under + 0.05, hn) * (1.0 - smoothstep(over - 0.04, over, hn)) * lerp(1.0, 0.55, x);
@@ -710,10 +710,10 @@ float4 march_storm(Sky s, Storm c, float3 dir, float scene, float jitter, float3
                 in_light = s.sun_light * cloud_sun_scatter(storm_tau_to_sun(s, c, p, y, lean), phases) + ambient * 0.33;
                 // (From the strike's own place, dimming through the cloud round it.)
                 const float3 q = float3(p.x, y, p.z) - c.flash_at;
-                in_light += flash_light * exp(-length(q) / max(c.radius * 0.45, 800.0));
+                in_light += flash_light * exp(-length(q) / max(c.radius * 0.3, 600.0));
             } else {
                 // The rain's grey: the light under the storm.
-                in_light = above * 0.55 + below * 0.25 + s.sun_light * 0.03 + flash_light * 0.05;
+                in_light = above * 0.4 + below * 0.2 + s.sun_light * 0.02 + flash_light * 0.05;
             }
             const float step_t = exp(-sigma * step);
             light += transmittance * in_light * (1.0 - step_t);

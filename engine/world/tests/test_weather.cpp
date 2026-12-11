@@ -198,7 +198,7 @@ GIANT_TEST("weather: thunderstorms stand round the horizon, carried by the wind,
         GIANT_CHECK(d >= last && d <= k_storm_reach);
         last = d;
         GIANT_CHECK(c.strength > 0.0f && c.strength <= 1.0f);
-        GIANT_CHECK(c.top > c.base && c.anvil >= c.radius && c.radius >= 2500.0f);
+        GIANT_CHECK(c.top > c.base && c.anvil >= c.radius && c.radius >= 3500.0f);
         GIANT_CHECK(c.flash >= 0.0f && c.flash <= 1.0f);
     }
     // The same again (no state); the wind carries them all alike.

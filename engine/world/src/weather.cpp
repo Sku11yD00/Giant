@@ -360,7 +360,7 @@ std::size_t storm_cells(const Weather& w, double x, double z, const DVec3& cloud
             const float size = static_cast<float>(storm_unit(i, j, life, 5));
             c.x = lx + ox;
             c.z = lz + oz;
-            c.radius = 2500.0f + 2500.0f * size;
+            c.radius = 3500.0f + 2500.0f * size;
             c.base = base;
             const float tallest = 9000.0f + 4000.0f * static_cast<float>(storm_unit(i, j, life, 6));
             c.top = base + (tallest - base) * (0.35f + 0.65f * smooth01(0.0f, 0.35f, u));
