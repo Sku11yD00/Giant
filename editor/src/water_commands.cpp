@@ -218,7 +218,7 @@ void register_water_commands(ai::CommandRegistry& registry, EditorState& state) 
         {"create_water",
          "Adds a body of water: a lake (`level` inside its `outline`), a river (a strip down its `path`, "
          "its width and level given at each point, flowing `flow` m/s from the first point on) or the sea "
-         "(`level` everywhere; the shore is where the ground rises over it). Water never moves the ground: "
+         "(`level` everywhere; the shore is where the ground rises over it). Making water moves no ground (only stomped water that runs fast cuts its bed, simulating): "
          "carve its bed with sculpt_terrain. Simulating, dynamic entities lighter than the water they "
          "displace (1000 kg a cubic metre) float, heavier ones sink, one of the default mass (made at "
          "water's density) hangs, and a river carries them; the player wades, then swims. `color`, "
@@ -351,7 +351,7 @@ void register_water_commands(ai::CommandRegistry& registry, EditorState& state) 
          "metres; depth and speed by Manning's rule), and with `lakes` (default true) a lake "
          "(\"<name> lake 1\", ...) in each basin it fills on the way that covers 100 square metres or "
          "more and is 0.25 m deep or more (as many as the scene has room for; `lakes_skipped` counts the "
-         "rest). Water never moves the ground: carve a bed with sculpt_terrain first if wanted. Returns "
+         "rest). Making water moves no ground (only stomped water that runs fast cuts its bed, simulating): carve a bed with sculpt_terrain first if wanted. Returns "
          "the water made and the `radius` used. Undoable.",
          Json{{"type", "object"},
               {"additionalProperties", false},
