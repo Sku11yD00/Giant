@@ -658,6 +658,7 @@ void write_wind(Json& material, const Material& m) {
         skin["transmission"] = s.transmission;
         if (!s.detail_normal.empty()) skin["detail_normal"] = s.detail_normal;
         skin["detail_tiling"] = s.detail_tiling;
+        if (s.detail_strength != 1.0f) skin["detail_strength"] = s.detail_strength;
         if (s.detail_green_down) skin["detail_green_down"] = true;
         material["skin"] = std::move(skin);
     }
@@ -1921,6 +1922,7 @@ void read_skin(Reader& r, const std::string& path, std::optional<SkinLook>& out,
         sr.number("transmission", s.transmission, 0, 1);
         sr.string("detail_normal", s.detail_normal, false, k_max_mesh_path_bytes);
         sr.number("detail_tiling", s.detail_tiling, 1, 256);
+        sr.number("detail_strength", s.detail_strength, 0, 1);
         sr.boolean("detail_green_down", s.detail_green_down);
         sr.finish();
         if (sr.ok()) out = std::move(s);

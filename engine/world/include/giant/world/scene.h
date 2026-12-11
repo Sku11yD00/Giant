@@ -229,7 +229,10 @@ std::optional<Surface> surface_from_string(std::string_view name);
 // sun or a shadow-casting lamp passes through its thin parts (ears,
 // fingers); `detail_normal` (an image file, as MaterialMaps' paths; empty:
 // none) is a fine normal map (pores, wrinkles) over the uvs times
-// `detail_tiling` (1 to 256), on top of the material's own.
+// `detail_tiling` (1 to 256), on top of the material's own, its bumps
+// `detail_strength` (0 to 1) as deep as the map's. Seen so close that the
+// map's texels grow past a pixel (a giant's skin), finer copies of it fade
+// in below, so the skin never turns soft however large it is drawn.
 struct SkinLook {
     float scatter = 0.012f;
     float strength = 1.0f;
@@ -238,6 +241,7 @@ struct SkinLook {
     float transmission = 1.0f;
     std::string detail_normal;
     float detail_tiling = 16.0f;
+    float detail_strength = 1.0f;
     bool detail_green_down = false; // the detail map is DirectX-authored
     bool operator==(const SkinLook&) const = default;
 };

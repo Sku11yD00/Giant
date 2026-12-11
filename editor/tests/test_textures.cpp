@@ -596,6 +596,22 @@ GIANT_TEST("textures: skin looks go to the renderer, one per skin material; thei
     const world::EntityId tinted_id = scene.add(tinted);
     scene_frame(scene, *renderer, meshes, frame);
     GIANT_CHECK(frame.materials.size() == 4 && frame.skin_looks.size() == 2);
+    {
+        // Shallower detail alone is a look of its own (and carries its strength).
+        world::Scene depths;
+        depths.add(face);
+        world::Entity shallow = face;
+        shallow.material.skin->detail_strength = 0.4f;
+        shallow.transform.position = {2.0, 0.0, 0.0};
+        depths.add(shallow);
+        SceneFrame depth_frame;
+        depth_frame.textures = &textures;
+        scene_frame(depths, *renderer, meshes, depth_frame);
+        GIANT_CHECK(depth_frame.materials.size() == 2 && depth_frame.skin_looks.size() == 2);
+        usize shallow_looks = 0;
+        for (const render::SkinLook& l : depth_frame.skin_looks) shallow_looks += l.detail_strength == 0.4f ? 1 : 0;
+        GIANT_CHECK(shallow_looks == 1);
+    }
     // Unused, its material is not skin for the renderer (skin's pass would
     // run for it); used again, it is.
     const auto skin_materials = [&] {
@@ -921,9 +937,11 @@ GIANT_TEST("textures: set_entity takes maps, refuses missing files, and get_text
     GIANT_CHECK(skinned.ok && skinned.value["skin"]["scatter"].get<float>() == 0.02f &&
                 skinned.value["skin"]["lobe_roughness"][1].get<float>() == 1.5f &&
                 skinned.value["skin"]["transmission"].get<float>() == 1.0f);
-    const auto detail = run("set_entity", {{"id", id}, {"skin", {{"detail_normal", albedo}, {"detail_tiling", 8}}}});
+    const auto detail = run("set_entity", {{"id", id}, {"skin", {{"detail_normal", albedo}, {"detail_tiling", 8}, {"detail_strength", 0.4}}}});
     GIANT_CHECK(detail.ok && detail.value["skin"]["detail_normal"] == albedo &&
-                detail.value["skin"]["scatter"].get<float>() == 0.02f);
+                detail.value["skin"]["scatter"].get<float>() == 0.02f &&
+                detail.value["skin"]["detail_strength"].get<float>() == 0.4f);
+    GIANT_CHECK(!run("set_entity", {{"id", id}, {"skin", {{"detail_strength", 2}}}}).ok);
     const auto no_file = run("set_entity", {{"id", id}, {"skin", {{"detail_normal", (dir / "none.png").generic_string()}}}});
     GIANT_CHECK(!no_file.ok && no_file.error.find("none.png") != std::string::npos);
     GIANT_CHECK(!run("set_entity", {{"id", id}, {"skin", {{"scatter", 0.5}}}}).ok);

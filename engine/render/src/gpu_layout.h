@@ -639,7 +639,7 @@ struct SkinLook {
     u32 detail_normal;  // a texture's read descriptor (rhi::k_no_descriptor: none)
     float detail_tiling;
     u32 wrinkles; // byte offset of its SkinWrinkles in the looks' buffer (0xFFFFFFFF: none)
-    u32 pad0;
+    float detail_strength; // 0 to 1
     u32 pad1;
     u32 pad2;
 };
