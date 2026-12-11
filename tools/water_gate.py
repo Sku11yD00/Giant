@@ -371,7 +371,7 @@ def main() -> int:
             print(f"water_gate: the {leg_name} leg over the {body.lower()} at {over} of {len(stops)} stops")
             if over < share * len(stops):
                 failures.append(f"the {leg_name} leg is over the {body.lower()} at only {over} of {len(stops)} stops")
-        tool("set_weather", {"preset": "fair", "wetness": 0, "snow_cover": 0})
+        tool("set_weather", {"preset": "fair", "wetness": 0, "snow_cover": 0, "ice": 0})
         world_folder = os.path.join(folder.name, "valley")
         saved = tool("save_world", {"folder": world_folder})
         print(f"water_gate: saved {saved['cells']} cells")

@@ -1306,11 +1306,12 @@ void EditorPanels::draw_weather() {
     // The ground's start values: setting one puts the ground there now.
     slider("Ground wet", "wetness", w->wetness, 0.0f, 1.0f);
     slider("Snow lying", "snow_cover", w->snow_cover, 0.0f, 1.0f);
+    slider("Ice", "ice", w->ice, 0.0f, 1.0f);
     if (m_state.weather != nullptr) {
         const world::Ground g = m_state.weather->ground();
         const world::Falling f = world::falling(m_state.weather->shown() ? *m_state.weather->shown() : *w);
-        ImGui::TextDisabled("Now: ground %.0f%% wet, %.0f%% snow; falling: rain %.2f, snow %.2f", g.wetness * 100.0f,
-                            g.snow_cover * 100.0f, f.rain, f.snow);
+        ImGui::TextDisabled("Now: ground %.0f%% wet, %.0f%% snow, %.0f%% ice; falling: rain %.2f, snow %.2f",
+                            g.wetness * 100.0f, g.snow_cover * 100.0f, g.ice * 100.0f, f.rain, f.snow);
     }
     if (ImGui::Button("Clear weather")) {
         run("clear_weather");

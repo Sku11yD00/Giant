@@ -768,22 +768,28 @@ float4 ps_main(WaterVaryings i) : SV_Target {
         const float bed_down = bed_z >= 1.0e37 ? 1.0e6 : max(bed_z - view_z, 0.0) * (distance / view_z) * max(-v.y, 0.0);
         // How deep the ice has reached (k_ice_reach at half, everywhere at 1),
         // its edge ragged over a metre or so.
-        const float reach = sky.ice >= 0.999 ? 1.0e7 : k_ice_reach * sky.ice / (1.0 - sky.ice);
+        const float reach = sky.ice >= 0.99999 ? 1.0e7 : k_ice_reach * sky.ice / (1.0 - sky.ice);
         const float ragged = weather_noise(at, 4.0, 51u) * 0.7 + weather_noise(at, 1.0, 52u) * 0.3;
         const float edge = (reach - bed_down) / (0.3 * reach + 0.2) + (ragged - 0.5) * 1.5;
         frozen = saturate(edge * 4.0) * saturate(1.0 - speed / k_ice_still) * saturate(1.0 - rapids * 4.0);
         if (frozen > 0.0) {
             const float3 flat = normalize(float3(-lean.x, 1.0, -lean.y));
             n = normalize(lerp(n, flat, frozen));
-            const float drifts = weather_noise(at, 3.2, 53u);
-            snowed = saturate(sky.snow_cover * 1.4 - drifts * 0.4) * frozen;
+            // (As on the ground: none with snowy surfaces off, none under shelter.)
+            if ((sky.weather_flags & 2u) != 0u && sky.snow_cover > 0.0) {
+                const float drifts = weather_noise(at, 3.2, 53u);
+                snowed = saturate(sky.snow_cover * 1.4 - drifts * 0.4) * frozen * open_sky(sky, p, float3(0.0, 1.0, 0.0));
+            }
         }
     }
     // Seen from below: the eye under the surface as it lies here (a crest
     // seen from a trough is seen from above).
     if (dot(v, float3(-lean.x, 1.0, -lean.y)) > 0.0) {
         const bool screen_on = have && (e.reflect_on & 2u) != 0u;
-        return float4(shade_below(f, screen_on, sky_on, sky, look, n, p, distance, v, footprint, depth, light), 1.0);
+        // (Under ice: little of the light above comes through it.)
+        return float4(shade_below(f, screen_on, sky_on, sky, look, n, p, distance, v, footprint, depth, light) *
+                          (1.0 - 0.8 * frozen),
+                      1.0);
     }
     const float n_dot_v = saturate(dot(n, -v));
     // Fresnel (Schlick), n 1.33.
@@ -837,6 +843,7 @@ float4 ps_main(WaterVaryings i) : SV_Target {
         const float bed_footprint = bed_distance * 2.0 / max(f.p11 * f.height, 1e-6) /
                                     max(abs(bed_point.y) / max(bed_distance, 1e-6), 0.05);
         gather = lerp(1.0, caustic(bed_point.xz, bed_under, bed_footprint, scale, l), caustic_weight(f, sun));
+        gather = lerp(gather, 1.0, frozen); // (no waves on ice to gather it)
     }
     // The water's own colour, lit by the sun and the sky (as a rough
     // surface would be lit under the surface), where its depth hides what is under it.
@@ -986,6 +993,7 @@ float4 ps_main(WaterVaryings i) : SV_Target {
     // on into the water), a mirror where no snow lies, the sun's glint a
     // little spread; `hidden`: how much it hides what lies under it.
     float hidden = 0.0;
+    float mirror_share = fresnel; // how much of the mirror shows (the water's, the ice's where frozen)
     if (frozen > 0.0) {
         const float3 albedo = lerp(k_ice_albedo, k_ice_snow, snowed / max(frozen, 1e-4));
         float3 ice_light = albedo * (sky_up + f.sun_light.rgb * (saturate(dot(n, l)) * sun * 0.31830989));
@@ -997,6 +1005,7 @@ float4 ps_main(WaterVaryings i) : SV_Target {
         const float3 ice_glint = f.sun_light.rgb * (water_highlight(n, -v, l, n_dot_v, 0.08) * ice_fresnel * sun);
         ice_light = ice_light * (1.0 - ice_fresnel) + mirrored * ice_fresnel + ice_glint;
         own = lerp(own, ice_light, frozen);
+        mirror_share = lerp(fresnel, ice_fresnel, frozen);
         hidden = frozen * lerp(0.75, 1.0, snowed / max(frozen, 1e-4));
     }
     // The air in front of it, as shading puts it over the scene; `through`:
@@ -1019,10 +1028,10 @@ float4 ps_main(WaterVaryings i) : SV_Target {
     // What lies under it already holds the air in front of it (and the
     // little more to the bed): that air's light taken off, the rest dimmed
     // by the water.
-    color += max(seen - air, float3(0.0, 0.0, 0.0)) * transmitted * ((1.0 - fresnel) * (1.0 - foam) * gather * (1.0 - hidden));
+    color += max(seen - air, float3(0.0, 0.0, 0.0)) * transmitted * ((1.0 - mirror_share) * (1.0 - foam) * gather * (1.0 - hidden));
     // The screen's reflection over the mirror's (it holds its own air, as reflect.slang's).
     if (trust > 0.0) {
-        color += (light.Load(int3(hit_px, 0)).rgb - traced) * (fresnel * (1.0 - foam) * through * trust * (1.0 - snowed));
+        color += (light.Load(int3(hit_px, 0)).rgb - traced) * (mirror_share * (1.0 - foam) * through * trust);
     }
     color = min(max(color, float3(0.0, 0.0, 0.0)), float3(60000.0, 60000.0, 60000.0));
     return float4(color, 1.0);

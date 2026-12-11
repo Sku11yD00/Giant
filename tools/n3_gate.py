@@ -312,7 +312,7 @@ def main() -> int:
 
         path = flight_path(STOPS, ground)
         # Fair weather, the ground dry; saved with the world.
-        tool("set_weather", {"preset": "fair", "wetness": 0, "snow_cover": 0})
+        tool("set_weather", {"preset": "fair", "wetness": 0, "snow_cover": 0, "ice": 0})
         world_folder = os.path.join(folder.name, "valley")
         saved = tool("save_world", {"folder": world_folder})
         print(f"n3_gate: saved {saved['cells']} cells, {saved.get('chunks_written', 0)} far ground chunks; "

@@ -213,6 +213,7 @@ GIANT_TEST("weather state: the ground wets in rain, snows over in the cold, and 
     const render::Sky sky = weather_sky(f.state.scene.lighting, f.weather.shown(), f.weather.cloud_offset(),
                                         f.weather.ground(), f.weather.time());
     GIANT_CHECK(sky.snow > 0.0f && sky.rain == 0.0f && sky.snow_cover == 1.0f && sky.time > 599.0);
+    GIANT_CHECK(std::fabs(sky.ice - 0.25f) < 0.01f && sky.blown == 0.0f); // (the snow preset's wind lifts none)
     GIANT_CHECK(sky.wind.x > 0.0f); // the preset's wind blows east
     // No weather: no ground.
     GIANT_CHECK(f.run("clear_weather").ok);
