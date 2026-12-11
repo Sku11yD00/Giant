@@ -15,6 +15,8 @@
 #include <cstdio>
 #include <memory>
 #include <optional>
+#include <utility>
+#include <vector>
 
 using namespace giant;
 using namespace giant::editor;
@@ -344,7 +346,6 @@ GIANT_TEST("water carve: a giant's crater in a running river comes to rest (the 
     GIANT_CHECK(st.wake.carved() > 10.0); // (cut while it may be)
     // Nothing more is cut once the allowance is spent, however long it is kept awake.
     const double carved = st.wake.carved();
-    st.still_seconds = 600.0f;
     WaterWake::Settings s = st.wake.settings();
     s.still_seconds = 600.0f;
     st.wake.set_settings(s);

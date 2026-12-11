@@ -2163,6 +2163,52 @@ cut into tiles, one per world cell, kept in `Scene::terrain`:
   `weather_cover`. Not yet: ripples, splashes, drips, wet voxel colours for
   GI, snow depth (it is a coat, not a volume).
 
+## The ground recipe (living-ground plan, piece 9a)
+
+The authored ground can be made by a recipe (`world::GroundRecipe`,
+`engine/world/include/giant/world/ground_recipe.h`, kept in `Scene::recipe`
+and in a world's index, key `ground_recipe`): an ordered list of steps,
+none of which changes a file, so a height map can be swapped, a step
+moved, turned off or given other numbers, and the ground follows.
+
+- **Steps.** `import` lays a height map over a rectangle and replaces what
+  the steps before left there; `stamp` adds the map instead; `noise`
+  (fractal, rolling or ridged, the same on every machine), `terrace`,
+  `raise` and `flatten` shape what lies under them. Each has a `strength`,
+  may lie inside an `outline` (a polygon on the ground) and fades in over
+  `falloff` metres from its edge. A step is a pure function of a place and
+  the height under it (`recipe_step_height`), so the recipe's ground at any
+  point is known without its neighbours (`recipe_height`).
+- **The ground follows by the difference.** `set_ground_recipe` takes the
+  whole list. Each height in reach becomes `height + (recipe as it is -
+  recipe as it was)` there, so what was sculpted by hand on top of the
+  recipe keeps its shape. Only tiles touching the area of the steps that
+  differ are made again (`recipe_changed_area`: the steps between those
+  the two lists start with and end with alike, so a step put in the middle
+  or a name changed costs only its own ground), and the steps both lists
+  start with are worked out once a sample. The editor remembers the maps
+  the ground was last made with, so a map saved again from another tool
+  moves the ground by what changed in it (give the same list again). An
+  import step makes tiles where its rectangle has none; the others shape
+  the tiles there are. One undo step puts back the tiles, the list and the
+  maps remembered.
+- **The same on every machine.** `ground_recipe.cpp` is built with no
+  fused multiply-adds (`-ffp-contract=off`), and a test holds the noise to
+  fixed numbers, so ground made on one processor is the ground worked out
+  on another.
+- **Limits for now.** The work is done between frames on the main thread
+  under the caps of the other terrain commands (4096 tiles a command) and
+  its own (`k_max_recipe_work`: heights taken through steps, a few seconds
+  at the worst); every map is read again each command. In an open
+  streamed world a changed step must lie in a rectangle or an outline
+  whose ground is all loaded (a step lying everywhere can be named but
+  not changed there); baking a recipe over ground that is not loaded
+  comes with the streamed bake on worker threads (piece 9b), as do 16-bit
+  PNG and EXR maps. The maps the ground was made with are remembered only
+  while the editor runs: a map saved again while its scene was closed is
+  taken as the one the ground was made with (nothing moves), and one
+  whose file is gone leaves its step out of "the recipe as it was".
+
 ## Physics (N4 part 1)
 
 `giant::sim` holds the physics world (`sim/physics.h`), Jolt underneath
@@ -5498,7 +5544,7 @@ in about 80 s. Thin water is still judged for that half minute because a
 shallow hollow trickling full looks the same; one still filling over a
 sill when the window sleeps is left as a lake rising to the river's
 level (LakesFilling). Found with it on a GPU: a giant's crater (10 m
-across its middle, 4 m deep) in a running river never slept, because the
+in radius, 4 m deep) in a running river never slept, because the
 river cut it for ever and its walls slid after the cutting. The bed is
 now cut only as long as cutting may hold the window awake
 (`k_carve_awake`, 60 s) until it is struck again, and ground creeping
