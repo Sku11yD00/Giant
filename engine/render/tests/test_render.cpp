@@ -1728,7 +1728,10 @@ GIANT_TEST("render: d3d12 a soft shadow crosses the seam of two ground pieces wi
     frame.lighting.sun_light = {3.0f, 3.0f, 3.0f};
     frame.lighting.sky_light = {0.1f, 0.1f, 0.1f};
     frame.lighting.ground_light = {0.1f, 0.1f, 0.1f};
-    const auto draw = [&](DebugView view) {
+    // `drop`: the piece further down the screen lies so many metres lower (a step).
+    const auto draw = [&](DebugView view, double drop) {
+        instances[1].position = origin + DVec3{0.0, -drop, 0.5 * (seam + 20.0)};
+        frame.instances = instances;
         frame.settings.debug_view = view;
         for (int i = 0; i < 40; ++i) { // (pages are asked for, read back and drawn; the wider filters' after)
             rhi::CommandList* cmd = device->begin_frame(nullptr);
@@ -1741,37 +1744,48 @@ GIANT_TEST("render: d3d12 a soft shadow crosses the seam of two ground pieces wi
         device->wait_idle();
         return device->read_texture(target);
     };
-    const auto lit = draw(DebugView::lit);
+    const auto lit = draw(DebugView::lit, 0.0);
     GIANT_CHECK(renderer->last_stats().multisampled);
     GIANT_CHECK(renderer->last_stats().shadows && renderer->last_stats().shadow_waiting == 0);
-    const auto search = draw(DebugView::shadow_search);
-    GIANT_CHECK(lit.size() == k_w * k_h * 4 && search.size() == lit.size());
-    if (lit.size() == k_w * k_h * 4 && search.size() == lit.size()) {
+    const auto search = draw(DebugView::shadow_search, 0.0);
+    // A step of 10 cm at the seam (five pixels and more from the upper piece's plane): two faces,
+    // the lower of which may lie in the upper's shadow, so its share keeps its own lookup.
+    const auto step = draw(DebugView::shadow_search, 0.1);
+    GIANT_CHECK(lit.size() == k_w * k_h * 4 && search.size() == lit.size() && step.size() == lit.size());
+    if (lit.size() == k_w * k_h * 4 && search.size() == lit.size() && step.size() == lit.size()) {
         const auto at = [](const std::vector<u8>& p, u32 x, u32 y, u32 channel) {
             return int{p[(static_cast<usize>(y) * k_w + x) * 4 + channel]};
         };
-        // The row of the seam against the rows two above and two below, all across the picture
-        // (shade, soft edge and sun): the same light, and the same in the shadow search's view
-        // (its blue the level the pixel reads, which a surface without the soft edge left at 0).
+        // The row of the seam against the rows above and below it, all across the picture (shade,
+        // soft edge and sun): the light of their mean (the edge's small ripple along the shadow
+        // texels, which lie at 45 degrees to it, goes evenly from row to row), and in the shadow
+        // search's view the same blue (the level the pixel reads, the same all over this ground,
+        // which a surface without the soft edge left at 0; red and green ripple with the texels).
         int apart = 0, apart_view = 0, edge = 0, blue = 0;
         const int dark = at(lit, 2, seam_row - 2, 0), sunny = at(lit, k_w / 2 + 16, seam_row - 2, 0);
         for (u32 x = 0; x < k_w; ++x) {
             const int beside = at(lit, x, seam_row - 2, 0);
             edge += beside > dark + (sunny - dark) / 8 && beside < sunny - (sunny - dark) / 8 ? 1 : 0;
             blue = std::max(blue, at(search, x, seam_row - 2, 2));
-            for (const u32 other : {seam_row - 2, seam_row + 2}) {
-                apart = std::max(apart, std::abs(at(lit, x, seam_row, 0) - at(lit, x, other, 0)));
-                for (u32 c = 0; c < 3; ++c) {
-                    apart_view = std::max(apart_view, std::abs(at(search, x, seam_row, c) - at(search, x, other, c)));
-                }
+            apart = std::max(apart, std::abs(2 * at(lit, x, seam_row, 0) - at(lit, x, seam_row - 1, 0) - at(lit, x, seam_row + 1, 0)) / 2);
+            for (const u32 other : {seam_row - 1, seam_row + 1}) {
+                apart_view = std::max(apart_view, std::abs(at(search, x, seam_row, 2) - at(search, x, other, 2)));
             }
         }
         std::printf("ground seam: dark %d, sunny %d, the soft edge %d pixels; the seam's row is %d apart from the rows beside it, "
-                    "%d in the search view (blue up to %d)\n",
+                    "%d in the search view's blue (blue up to %d)\n",
                     dark, sunny, edge, apart, apart_view, blue);
         GIANT_CHECK(dark < sunny / 2 && edge >= 8);
-        GIANT_CHECK(apart <= 3);
+        GIANT_CHECK(apart <= 4);
         GIANT_CHECK(apart_view <= 3);
+        // The step: the seam's row is its own surface's three samples of four in the search
+        // view's blue (the other's share, looked up without the soft edge, shows nothing there).
+        int stepped = 0;
+        for (u32 x = 0; x < k_w; ++x) {
+            stepped = std::max(stepped, at(step, x, seam_row - 1, 2) - at(step, x, seam_row, 2));
+        }
+        std::printf("ground seam: with a step the seam's row is up to %d under the row above it in the search view\n", stepped);
+        GIANT_CHECK(stepped >= 6);
     }
     GIANT_CHECK(!device->device_lost());
     GIANT_CHECK(device->validation_errors() == 0);

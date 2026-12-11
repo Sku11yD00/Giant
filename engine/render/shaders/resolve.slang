@@ -1116,22 +1116,27 @@ void eye_colors(Eye o, inout float3 base, inout float rough, inout float metal) 
 static const float k_far_shade_voxel = 48.0;
 
 // The sun's shadow on a pixel's own surface, for the pixel's other surfaces that are the same
-// face going on: right by it and facing as it does (two ground tiles, two pieces of one floor:
-// each an instance, so multisampling's sorting keeps them apart). They take it for theirs. Their
+// face going on: right by it, facing as it does and in its plane to a few pixels (two ground
+// tiles, two pieces of one floor: each an instance, so multisampling's sorting keeps them apart;
+// not a crate's top over the floor, a step or a kerb, whose lower face may lie in the upper's
+// shadow), and neither of them hair. They take it for theirs. Their
 // own lookup is without the soft edge (shade_surface), so along such a seam a share of every
 // pixel was shadowed hard where the ground on both sides was shadowed soft: a line one pixel
 // thin, darker or lighter than the soft shade it crossed (the owner's machine, 2026-12-11).
 struct SunLent {
     float3 n;    // the own surface's normal, towards the eye
+    float3 world; // and where it is, from the camera
     float sun;   // sun_visibility's answer for it
     float3 seen; // and what the shadow debug views show of that lookup
     bool on;     // there is one to take (the own surface is drawn, lit by pages and no leaf)
 };
-static const float k_same_face = 0.9; // normals this alike (their dot): one face going on
+static const float k_same_face = 0.9;       // normals this alike (their dot): one face going on,
+static const float k_same_face_pixels = 3.0; // this near the own surface's plane, in the pixel's sizes there
 
 SunLent no_sun_lent() {
     SunLent l;
     l.n = float3(0.0, 1.0, 0.0);
+    l.world = float3(0.0, 0.0, 0.0);
     l.sun = 1.0;
     l.seen = float3(0.0, 0.0, 0.0);
     l.on = false;
@@ -1422,7 +1427,8 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
     // (Nor the soft edge for an edge pixel's other surfaces, a share of a pixel each: in a wood,
     // where most pixels are edges and most shadows are edge, they cost as much again.)
     // (Unless it is the own surface going on, SunLent: then the own surface's answer is its.)
-    const bool same_face = !own && screen && !leaf && sun_lent.on && dot(surface_n, sun_lent.n) > k_same_face;
+    const bool same_face = !own && screen && !leaf && !lobes.hair && sun_lent.on && dot(surface_n, sun_lent.n) > k_same_face &&
+                           abs(dot(world - sun_lent.world, sun_lent.n)) <= k_same_face_pixels * pixel_size;
     float sun = sun_lent.sun;
     float3 shadow_seen = sun_lent.seen;
     if (!same_face) {
@@ -1431,9 +1437,10 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
     }
     if (own) {
         sun_lent.n = surface_n;
+        sun_lent.world = world;
         sun_lent.sun = sun;
         sun_lent.seen = shadow_seen;
-        sun_lent.on = !leaf;
+        sun_lent.on = !leaf && !lobes.hair;
     }
     if (sun > 0.0) {
         sun *= hair_shade(extras, f.sun_direction.xyz, world); // a head's own hair on its face, on the ground

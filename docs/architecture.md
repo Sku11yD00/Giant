@@ -942,8 +942,9 @@ an offline cooker can use it without a device.
   lie right by the own surface (a crease), trace no voxel
   reflection cone and ask for no texture detail, and look their sun
   shadow up without the soft edge; one that is the own surface going on
-  (right by it and facing as it does: the seam of two ground meshes or
-  two pieces of one floor) takes the own surface's shadow for its own
+  (right by it, facing as it does and in its plane to three pixels: the
+  seam of two ground meshes or two pieces of one floor, not a step or a
+  crate's top over the floor; never hair) takes the own surface's shadow for its own
   (`SunLent`), or a soft shadow crossing the seam showed it as a line
   one pixel thin; the ground behind an edge gets
   its layers from `terrain.slang`, which fills the pixel's texel for it
