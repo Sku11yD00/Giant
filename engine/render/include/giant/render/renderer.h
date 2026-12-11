@@ -744,6 +744,12 @@ enum class DebugView : u32 {
     diffuse_light,  // the lit view's diffuse light alone (sun, lamps, sky and bounce on the surface's colour)
     specular_light, // its mirrored light alone: highlights and reflections
     bounce_light,   // the bounce light that reached each surface, on plain white; none where it is not trusted
+    shadow_search,  // how the sun's soft edge was found (shadow_soften): red the edge's width (full at
+                    // 0.25 m, by its square root), green how much of a caster the search's texels held,
+                    // blue the point's own level (an eighth a level)
+    shadow_filter,  // how it was filtered: red the widest filter's level (an eighth a level; none where
+                    // the point's own filter stood), green 1 where the wide filter settled it (all dark
+                    // or all lit), blue the point's own filter's answer
 };
 
 struct RenderSettings {
