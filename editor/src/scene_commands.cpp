@@ -950,6 +950,7 @@ Json render_settings_json(const EditorState& state) {
             {"wet_surfaces", state.render_settings.wet_surfaces},
             {"wind_distance", state.render_settings.wind_distance},
             {"grow_pixels", state.render_settings.grow_pixels},
+            {"diag_shadow_search_error", state.render_settings.diag_shadow_search_error},
             {"supersampling", state.render_settings.supersampling},
             {"multisampling", state.render_settings.multisampling},
             {"multisampling_surfaces", state.render_settings.multisampling_surfaces},
@@ -2509,6 +2510,8 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
                                              "shadows). At 0.5 the thinnest thing is a pixel wide, so far "
                                              "trunks, railings and their shadows do not blink in and out as "
                                              "the camera moves. 0: off. Default 0.5.")},
+                {"diag_shadow_search_error", number(0.01, 1000, "TEST: detail error in texels of the sun shadow level "
+                                                                "soft edges measure distances on. Default 0.25.")},
                 {"supersampling", number(1, 2, "The frame is drawn this many times the viewport's size each way and "
                                                "averaged down, so each pixel is the mean of several looks at the "
                                                "scene (four at 2): the edges of small far things (a forest's trees "
@@ -2614,6 +2617,7 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
              r.weather_cover = args.value("weather_cover", r.weather_cover);
              r.wind_distance = args.value("wind_distance", r.wind_distance);
              r.grow_pixels = args.value("grow_pixels", r.grow_pixels);
+             r.diag_shadow_search_error = args.value("diag_shadow_search_error", r.diag_shadow_search_error);
              r.supersampling = args.value("supersampling", r.supersampling);
              r.multisampling = args.value("multisampling", r.multisampling);
              r.multisampling_surfaces = args.value("multisampling_surfaces", r.multisampling_surfaces);

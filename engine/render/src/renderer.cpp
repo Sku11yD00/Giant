@@ -178,6 +178,14 @@ void set_bounds(float* out, const Vec3& center, float radius) { set4(out, center
 float wind_value(float v) { return std::isfinite(v) ? std::clamp(v, 0.0f, 4.0f) : 0.0f; }
 
 // RenderSettings::grow_pixels as used: 0 to 2, 0 if it is no number.
+// RenderSettings::diag_shadow_search_error as used.
+float search_error_of(const RenderSettings& s) {
+    return std::isfinite(s.diag_shadow_search_error) ? std::clamp(s.diag_shadow_search_error, 0.01f, 1000.0f) : 0.25f;
+}
+
+// The texel of the level soft edges search (shadow_pages.slang: half of k_shadow_soft_reach).
+constexpr double k_shadow_search_texel = 0.25;
+
 float grow_of(const RenderSettings& s) { return std::isfinite(s.grow_pixels) ? std::clamp(s.grow_pixels, 0.0f, 2.0f) : 0.0f; }
 
 // RenderSettings::air_dust as used: 0 to 0.01, 0 if it is no number.
@@ -3278,6 +3286,12 @@ void Renderer::plan_shadows(const FrameInput& frame, bool on) {
         m_shadow_grow = grow;
         m_shadows->invalidate_all();
     }
+    // Nor are pages drawn with another detail error kept (a setting changed: rare).
+    if (const float detail = lod_error_of(frame.settings) + 1024.0f * search_error_of(frame.settings);
+        detail != m_shadow_detail) {
+        m_shadow_detail = detail;
+        m_shadows->invalidate_all();
+    }
     // Only what is drawn as a mesh casts (not the instances left to the
     // voxel world, nor those whose mesh is not ready).
     // Nor does glass cast (one made glass, or solid again, changes here: its pages are drawn again).
@@ -3613,6 +3627,14 @@ void Renderer::draw_shadows(rhi::CommandList& cmd, FrameData& data, const FrameI
         k.grow[1] = 0.0f;
         k.grow[2] = 0.0f;
         k.threshold = lod_error_of(frame.settings); // (texels: supersampling is the view's alone)
+        // The level soft edges read casters' distances on (shadow_pages.slang shadow_search_level:
+        // the first with texels of a quarter of a metre) is drawn finer. A crown's single outer
+        // leaves, merged away or moved at the view's error of these wide texels, were missing from
+        // it, so their shadows found nothing far before them and stayed razor sharp beside the
+        // soft ones of the leaves about them (the owner's PC, 2026-12-11).
+        if (texel >= k_shadow_search_texel * 0.99 && texel < k_shadow_search_texel * 1.98) {
+            k.threshold = std::min(k.threshold, search_error_of(frame.settings));
+        }
         // Camera-relative world to the window's clip space: x right, y
         // down the texel rows, depth 0.5 - (z - anchor) / range (larger:
         // nearer the sun; from a fixed anchor, so cached pages stay right

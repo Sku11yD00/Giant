@@ -1006,6 +1006,10 @@ struct RenderSettings {
     // scale); depths are as they were. 0: off. Skinned meshes and the ground
     // do not grow. (docs/architecture.md, "Growing".)
     float grow_pixels = 0.5f;
+    // TEST (to settle and remove before merge): the detail error, in texels,
+    // of the sun's shadow level that soft edges measure casters' distances
+    // on (see Renderer::draw_shadow_pages). No coarser than lod_error_pixels.
+    float diag_shadow_search_error = 0.25f;
     // Supersampling: the frame is drawn this many times the target's size
     // each way (1 to 2; 1: off) and averaged down into it, so a pixel is
     // the mean of several looks at the scene (four at 2), not one. An edge
@@ -2327,6 +2331,7 @@ private:
     rhi::PipelineHandle m_shadow_mesh_cut; // cut-out materials' shadows
     rhi::PipelineHandle m_shadow_vertex_cut;
     u64 m_shadow_cut_outs = 0xcbf29ce484222325ull; // the frame's cut-out materials, hashed (a change redraws all pages)
+    float m_shadow_detail = -1.0f; // the detail errors the shadow pages were drawn with, summed (-1: none yet)
     float m_shadow_grow = -1.0f; // RenderSettings::grow_pixels the shadow pages were drawn with (-1: none yet)
     // Meshes added lately: a new mesh is drawn from its coarsest groups until the finer ones are
     // loaded, and a shadow page drawn meanwhile holds the coarse shape (a terrain tile made again
