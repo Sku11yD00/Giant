@@ -83,9 +83,11 @@ void register_nav_commands(ai::CommandRegistry& registry, EditorState& state) {
         {"get_nav",
          "The walkable map: tiles built (64 m cells, 128 x 128 samples 0.5 m apart), being built, stale "
          "(waiting to be built again after what they were built from changed), built ever, searches "
-         "running, and the settings (max_slope_degrees, step_height, clearance, agent_radius). With "
+         "running, and the settings (max_slope_degrees, step_height, clearance, agent_radius, wade_depth: "
+         "water that deep over the ground is swum at five times the cost of walking, so paths go round "
+         "it where they can; shallower is waded). With "
          "`point` (world metres [x, y, z]): its tile built now if it is not (or is stale), and whether "
-         "one can stand there (`walkable`), the height one stands at (`height`, null: no ground) and how "
+         "one can stand there (`walkable`; `deep`: by swimming), the height one stands at (`height`, null: no ground) and how "
          "many of the tile's samples are walkable.",
          Json{{"type", "object"},
               {"additionalProperties", false},
@@ -105,7 +107,8 @@ void register_nav_commands(ai::CommandRegistry& registry, EditorState& state) {
                           {{"max_slope_degrees", s.max_slope_degrees},
                            {"step_height", s.step_height},
                            {"clearance", s.clearance},
-                           {"agent_radius", s.agent_radius}}}};
+                           {"agent_radius", s.agent_radius},
+                           {"wade_depth", s.wade_depth}}}};
              if (args.contains("point")) {
                  const DVec3 p = point_of(args["point"]);
                  const world::CellCoord cell = world::cell_of(p);
@@ -113,6 +116,7 @@ void register_nav_commands(ai::CommandRegistry& registry, EditorState& state) {
                  const nav::NavMap::Sample at = nav.map().at(p.x, p.z);
                  out["point"] = {{"cell", Json::array({cell.x, cell.z})},
                                  {"walkable", at.walkable},
+                                 {"deep", at.deep},
                                  {"height", std::isfinite(at.height) ? Json(at.height) : Json(nullptr)},
                                  {"tile_walkable", tile != nullptr ? tile->walkable_count : 0}};
              }

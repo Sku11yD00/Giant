@@ -27,7 +27,16 @@ public:
     // the next update (0: at once), from what shows then.
     void transition(double seconds);
 
+    // What the view shows: the scene's weather (blended while a transition
+    // runs), wandered by world::changing_weather when it changes on its
+    // own, with the rain of a thunderstorm overhead (storm_rain) added.
     const std::optional<world::Weather>& shown() const { return m_shown; }
+    // The same before the wander and a storm's rain (what a transition
+    // starts from).
+    const std::optional<world::Weather>& unchanged() const { return m_base; }
+    // How hard a thunderstorm over the camera rains (0 to 1; shown's
+    // precipitation is at least this).
+    float storm_rain() const { return m_storm_rain; }
     // 1: not blending.
     double progress() const;
     // Seconds left of a blend under way (0: none).
@@ -49,6 +58,9 @@ public:
     void set_ground(const world::Ground& ground);
     // Seconds the weather has been shown (what falls moves with it).
     double time() const { return m_time; }
+    // Puts the weather's clock there (a changing weather's spells and the
+    // storms' lives and lightning follow it), from the next update.
+    void set_time(double seconds);
     // The wind near the ground under the shown weather (without one, the
     // default weather's light breeze), its gusts and clocks moved on:
     // what sways moves in it (FrameInput::wind).
@@ -57,6 +69,8 @@ public:
 private:
     std::optional<world::Weather> m_target; // the scene's, as last seen
     std::optional<world::Weather> m_shown;
+    std::optional<world::Weather> m_base; // m_shown before the wander and a storm's rain
+    float m_storm_rain = 0.0f;
     std::optional<world::Weather> m_from;
     double m_pending = 0.0; // seconds the next change takes
     bool m_requested = false; // transition() called since the last update

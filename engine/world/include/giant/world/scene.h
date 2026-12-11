@@ -601,6 +601,11 @@ struct Weather {
     // rain under them, lightning), the 12 nearest out to 120 km; 0 none, 1 one in
     // about every third 24 km square (weather.h storm_cells).
     float storms = 0.0f;
+    // 0 to 1: how much the weather changes on its own (weather.h
+    // changing_weather): 0 it stays as set; above, it wanders from these
+    // values towards clearer or wetter spells and back (rain, storms; snow
+    // when cold), longer spells and smaller swings the lower it is.
+    float changes = 0.0f;
     // The ground as the scene starts (what has fallen before): 0 to 1. The
     // editor then wets, dries, covers and melts it as the weather goes on.
     float wetness = 0.0f;
@@ -1005,6 +1010,8 @@ std::string save_scene(const Scene& scene);
 // and the weather.
 std::string save_cell_damage(const CellDamage& damage, const Terrain::Heights* ground = nullptr);
 std::string save_weather(const Weather& weather);
+// Bodies of water on their own (a game save's: the lakes play left), as a scene's "water".
+std::string save_water(std::span<const Water> water);
 
 struct LoadError {
     std::string message; // what is wrong and where, for people and the AI
@@ -1017,6 +1024,7 @@ std::optional<LoadError> load_scene(std::string_view text, Scene& out);
 std::optional<LoadError> load_cell_damage(std::string_view text, CellCoord cell, CellDamage& out,
                                           std::optional<Terrain::Heights>* ground = nullptr);
 std::optional<LoadError> load_weather(std::string_view text, Weather& out);
+std::optional<LoadError> load_water(std::string_view text, std::vector<Water>& out);
 
 // --- Worlds streamed by cell ----------------------------------------------------
 //

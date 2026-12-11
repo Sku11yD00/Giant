@@ -75,6 +75,8 @@ class LakesFilling {
     Settings m_settings;
     std::vector<Lake> m_lakes;
     u64 m_scene = 0;
+    u64 m_run = 0; // PhysicsState::runs() its lakes rise in
+    bool m_run_known = false; // (not yet: the first lakes added take the run they are first updated in)
     usize m_next = 0; // whose turn it is
     double m_since_write = 0.0;
     u64 m_writes = 0;

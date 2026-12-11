@@ -2,6 +2,8 @@
 // applied over frames.
 #include "game_saves.h"
 
+#include "far_ground.h"
+
 #include "people_state.h"
 
 #include "physics_state.h"
@@ -37,6 +39,26 @@ namespace {
 
 save::CellKey key_of(world::CellCoord c) { return {c.x, c.z}; }
 
+constexpr usize k_water_name_most = 256; // a water's name as a scene loads it (world::load_water)
+// `list[at]` under a name no other in the list has (its own, or that with a number after it).
+void free_name(std::vector<world::Water>& list, usize at) {
+    const auto taken = [&](const std::string& name) {
+        for (usize i = 0; i < list.size(); ++i) {
+            if (i != at && list[i].name == name) return true;
+        }
+        return false;
+    };
+    if (!taken(list[at].name)) return;
+    for (u32 n = 2; n < 1000; ++n) {
+        std::string name = list[at].name + " " + std::to_string(n);
+        if (!taken(name)) {
+            list[at].name = std::move(name);
+            return;
+        }
+    }
+    list[at].name.clear(); // (dropped by the caller)
+}
+
 std::string camera_text(const EditorCamera& c, bool playing) {
     const Json j = {{"position", {c.position.x, c.position.y, c.position.z}},
                     {"yaw_degrees", c.yaw_degrees},
@@ -46,11 +68,12 @@ std::string camera_text(const EditorCamera& c, bool playing) {
     return j.dump(1) + "\n";
 }
 
-std::string weather_text(const std::optional<world::Weather>& shown, const world::Ground& ground) {
+std::string weather_text(const std::optional<world::Weather>& shown, const world::Ground& ground, double seconds) {
     Json j = Json::object();
     j["weather"] = shown ? Json::parse(world::save_weather(*shown)) : Json(nullptr);
     j["wetness"] = ground.wetness;
     j["snow_cover"] = ground.snow_cover;
+    j["seconds"] = seconds; // the weather's clock (a changing weather's spell, the storms' lives)
     return j.dump(1) + "\n";
 }
 
@@ -185,7 +208,9 @@ struct GameSaves::Sections {
     bool playing = false;
     bool has_weather = false; // the section was there
     std::optional<world::Weather> weather;
+    std::vector<world::Water> water; // the lakes play left
     world::Ground ground;
+    std::optional<double> weather_seconds; // the weather's clock (older saves: none)
     std::optional<SavedPlayer> player;
     std::optional<std::pair<double, i32>> time; // the clock's hours and day
     bool has_bodies = false;
@@ -288,7 +313,26 @@ std::string GameSaves::save_to(EditorState& state, const std::string& slot, bool
     sections["camera"] = camera_text(eyes, playing);
     // The weather it is going to (a blend under way saved as where it ends), and the ground now.
     const std::optional<world::Weather>& target = weather() != nullptr ? *weather() : state.scene.weather;
-    sections["weather"] = weather_text(target, state.weather != nullptr ? state.weather->ground() : world::Ground{});
+    sections["weather"] = weather_text(target, state.weather != nullptr ? state.weather->ground() : world::Ground{},
+                                       state.weather != nullptr ? state.weather->time() : 0.0);
+    // The lakes play left where the ground was struck (as they stand: one still filling is
+    // saved as full as it is), with a loaded game's not left again yet.
+    {
+        // (Always written, as the people are: a slot saved over would keep its old lakes. A
+        // lake left since with a waiting one's name takes a free one; no more than a scene holds,
+        // no name longer than one loads.)
+        std::vector<world::Water> left = m_water_waiting;
+        const bool ours_out = state.physics == nullptr || !state.physics->simulating() || state.physics->runs() != m_water_run;
+        if (ours_out) left.insert(left.end(), m_water_ours.begin(), m_water_ours.end());
+        if (state.physics != nullptr) {
+            const std::vector<world::Water>& now = state.physics->water_left();
+            left.insert(left.end(), now.begin(), now.end());
+        }
+        for (usize i = 1; i < left.size(); ++i) free_name(left, i);
+        std::erase_if(left, [](const world::Water& w) { return w.name.empty() || w.name.size() > k_water_name_most; });
+        if (left.size() > world::k_max_waters) left.resize(world::k_max_waters);
+        sections["water"] = world::save_water(left);
+    }
     // The time of day play reached.
     if (state.clock != nullptr) {
         const world::Clock& c = state.clock->shown();
@@ -766,11 +810,18 @@ std::string GameSaves::begin_load(EditorState& state, const std::string& slot, b
                     return fail(file + ": a bad ground");
                 p->sections.ground = {static_cast<float>(wet), static_cast<float>(snow)};
                 p->sections.has_weather = true;
+                if (j.contains("seconds")) {
+                    double clock = 0.0;
+                    if (!finite_in(j["seconds"], 0.0, 1e9, clock)) return fail(file + ": a bad weather clock");
+                    p->sections.weather_seconds = clock;
+                }
                 if (j.contains("weather") && !j["weather"].is_null()) {
                     world::Weather w;
                     if (const auto e = world::load_weather(j["weather"].dump(), w)) return fail(file + ": " + e->message);
                     p->sections.weather = w;
                 }
+            } else if (name == "water") {
+                if (const auto e = world::load_water(*text, p->sections.water)) return fail(file + ": " + e->message);
             } else if (name == "clock") {
                 double hours = 0.0, day = 0.0;
                 if (!only_keys(j, {"hours", "day"}) || !j.contains("hours") || !finite_in(j["hours"], 0.0, 24.0, hours) ||
@@ -1105,9 +1156,21 @@ void GameSaves::forget_base(const fs::path& slot) {
 }
 
 void GameSaves::clear_ground(EditorState& state) {
+    if (state.physics != nullptr) {
+        std::vector<std::string> names;
+        names.reserve(m_water_ours.size());
+        for (const world::Water& w : m_water_ours) names.push_back(w.name);
+        state.physics->take_left(state.scene, names, true);
+    }
+    m_water_waiting.clear();
+    m_water_ours.clear();
+    m_water_ground = 0;
+    if (state.far_ground != nullptr) state.far_ground->clear_game_ground();
     if (state.physics != nullptr) state.physics->clear_game_ground(state.scene);
     m_ground_waiting.clear();
     m_waiting_from.reset();
+    // (The lakes on it: with their craters. Before the game's ground goes, which says whose
+    // tiles they lie on.)
 }
 
 void GameSaves::close(EditorState& state) {
@@ -1280,11 +1343,14 @@ void GameSaves::finish_load(EditorState& state) {
         state.camera.pitch_degrees = s.camera->pitch_degrees;
         state.camera.vertical_fov_degrees = s.camera->vertical_fov_degrees;
     }
+    m_water_waiting = s.water;
+    m_water_ground = 0;
     if (s.has_weather) {
         m_weather_on = true;
         m_weather = s.weather;
         m_scene_weather = state.scene.weather;
         if (state.weather != nullptr) {
+            if (s.weather_seconds) state.weather->set_time(*s.weather_seconds);
             state.weather->update(m_weather, 0.0, state.camera.position, state.scene_generation);
             state.weather->set_ground(s.ground);
         }
@@ -1626,7 +1692,20 @@ void GameSaves::update(EditorState& state, double seconds) {
         ++m_status.applied;
     }
     press_waiting(state, tiles);
+    // After a world save: a cell whose tile is in and no longer the game's (its author changed
+    // it since, so the game's ground there was dropped) is the world's in the far ground too.
+    if (m_far_check && state.far_ground != nullptr && state.physics != nullptr && state.far_ground->game_cells() != 0) {
+        // (One the simulation dented since is the dents' layer's: the game's still under them.)
+        const std::vector<world::CellCoord> ours = state.physics->game_ground().ours_tiles(state.scene.terrain);
+        const std::vector<world::CellCoord> dented = state.physics->ground().ours_tiles(state.scene.terrain);
+        state.far_ground->keep_game_ground([&](world::CellCoord cell) {
+            return state.scene.terrain.find(cell) == nullptr || m_ground_waiting.count(key_of(cell)) != 0 ||
+                   std::ranges::find(ours, cell) != ours.end() || std::ranges::find(dented, cell) != dented.end();
+        });
+    }
+    m_far_check = false;
     if (m_applying.empty() && m_sections != nullptr) finish_load(state);
+    leave_waiting(state);
     place_bodies(state);
     place_walkers(state);
     place_ragdolls(state);
@@ -1656,6 +1735,8 @@ void GameSaves::apply_ground(EditorState& state, world::CellCoord cell, world::T
         ++m_status.skipped; // (a forced load of a world with other samples)
         return;
     }
+    // (Seen from afar too, before its tile is in and where its chunk draws its mesh.)
+    if (state.far_ground != nullptr) state.far_ground->set_game_ground(cell, heights, static_cast<u32>(n));
     if (state.scene.terrain.find(cell) == nullptr) {
         m_ground_waiting[key_of(cell)] = std::move(heights);
         return;
@@ -1681,6 +1762,94 @@ void GameSaves::press_waiting(EditorState& state, usize& budget) {
     }
     // (Past the last: the next look starts at the first. No key stands for that: every key is a cell.)
     m_waiting_from = it != m_ground_waiting.end() ? std::optional<save::CellKey>(it->first) : std::nullopt;
+}
+
+// A loaded game's lakes left in the scene again, as the simulation left them (so stopping
+// takes them out and a save in between does not hold them as the world's): each once the
+// simulation runs, the load's cells are all applied and none of the save's ground under it
+// still waits for its tile (a lake before its crater would lie on the ground as authored).
+// Those left wait again when the run they were left in is over: stopping took them out with
+// what else the simulation left, and the game's craters stay. Looked at when the ground
+// waiting changes, not each frame.
+void GameSaves::leave_waiting(EditorState& state) {
+    if (m_water_waiting.empty() && m_water_ours.empty()) return;
+    const bool running = state.physics != nullptr && state.physics->simulating();
+    if (!m_water_ours.empty() && (!running || state.physics->runs() != m_water_run)) {
+        // (What that run left is out of the scene first: one still there under its name is its
+        // author's own since, changed while it ran, and is not left a second time beside it.)
+        if (state.physics != nullptr) state.physics->restore_ground(state.scene);
+        for (world::Water& w : m_water_ours) {
+            const auto is = [&](const world::Water& o) { return o.name == w.name; };
+            if (std::ranges::none_of(state.scene.water, is)) m_water_waiting.push_back(std::move(w));
+        }
+        m_water_ours.clear();
+        m_water_ground = 0;
+    }
+    if (m_water_waiting.empty() || !running || !m_applying.empty() || m_sections != nullptr) return;
+    // (Looked at again when the ground waiting, the scene's waters or the run change: a lake
+    // waiting for room or a free name is left once there is one.)
+    const usize mark = m_ground_waiting.size() + 1;
+    if (m_water_ground == mark && m_water_count == state.scene.water.size() && m_water_run == state.physics->runs()) return;
+    // (A run before's lakes still in the scene, stopped and started with no frame between: out first.)
+    state.physics->restore_ground(state.scene);
+    m_water_ground = mark;
+    // (Stopped and started since the last look, with no frame between: what was left then is out.)
+    m_water_run = state.physics->runs();
+    std::vector<world::Water> ready;
+    std::erase_if(m_water_waiting, [&](world::Water& lake) {
+        // Every cell its shore's box touches (a shore's points may step over one).
+        if (!lake.outline.empty() && !m_ground_waiting.empty()) {
+            double x0 = lake.outline[0].x, x1 = x0, z0 = lake.outline[0].z, z1 = z0;
+            for (const world::WaterPoint& p : lake.outline) {
+                x0 = std::min<double>(x0, p.x), x1 = std::max<double>(x1, p.x);
+                z0 = std::min<double>(z0, p.z), z1 = std::max<double>(z1, p.z);
+            }
+            const world::CellCoord lo = world::cell_of(DVec3{x0, 0.0, z0}), hi = world::cell_of(DVec3{x1, 0.0, z1});
+            // (A hostile save's lake over thousands of cells: by the cells waiting instead.)
+            if ((static_cast<i64>(hi.x) - lo.x + 1) * (static_cast<i64>(hi.z) - lo.z + 1) > 64) {
+                for (const auto& [key, heights] : m_ground_waiting) {
+                    if (key.x >= lo.x && key.x <= hi.x && key.z >= lo.z && key.z <= hi.z) return false;
+                }
+            } else {
+                for (i32 z = lo.z; z <= hi.z; ++z) {
+                    for (i32 x = lo.x; x <= hi.x; ++x) {
+                        if (m_ground_waiting.count(key_of(world::CellCoord{x, z})) != 0) return false;
+                    }
+                }
+            }
+        }
+        // A name the scene has by now (the world's water, or a lake play left meanwhile): a
+        // free one; none to be had, or the scene full: it waits on (and is saved still).
+        const auto taken = [&](const std::string& name) {
+            const auto is = [&](const world::Water& w) { return w.name == name; };
+            return std::ranges::any_of(state.scene.water, is) || std::ranges::any_of(ready, is);
+        };
+        if (state.scene.water.size() + ready.size() >= world::k_max_waters) return false;
+        if (taken(lake.name)) {
+            std::string name;
+            for (u32 n = 2; n < 1000; ++n) {
+                name = lake.name + " " + std::to_string(n);
+                if (!taken(name)) break;
+                name.clear();
+            }
+            if (name.empty() || name.size() > k_water_name_most) return false;
+            lake.name = std::move(name);
+        }
+        ready.push_back(std::move(lake));
+        return true;
+    });
+    m_water_count = state.scene.water.size() + ready.size();
+    if (ready.empty()) return;
+    m_water_ours.insert(m_water_ours.end(), ready.begin(), ready.end());
+    state.physics->leave_water(state.scene, std::move(ready));
+    // (Not left after all, while a GroundAsSaved has the simulation's water out: waiting again.)
+    std::erase_if(m_water_ours, [&](world::Water& lake) {
+        const auto is = [&](const world::Water& w) { return w.name == lake.name; };
+        if (std::ranges::any_of(state.physics->water_left(), is)) return false;
+        m_water_waiting.push_back(std::move(lake));
+        m_water_ground = 0;
+        return true;
+    });
 }
 
 void GameSaves::follow(EditorState& state) {

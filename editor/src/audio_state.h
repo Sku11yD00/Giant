@@ -42,6 +42,9 @@ struct WaterHeard {
     bool under = false;
     float depth = 0.0f;
 };
+// Water running white at a place (the water that moves: WaterWake::rush) heard with the
+// rivers: `loud` by 1 over its distance from the listener (2 m at least), from where it is.
+void hear_rush(WaterHeard& heard, const DVec3& listener, const DVec3& at, float loud);
 // The water at a place (x, z) and the ground's height there (none: no terrain).
 using WaterLookup = std::function<std::optional<world::WaterHere>(double x, double z)>;
 using GroundLookup = std::function<std::optional<double>(double x, double z)>;

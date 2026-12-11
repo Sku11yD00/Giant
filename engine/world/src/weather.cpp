@@ -143,6 +143,7 @@ Weather blend(const Weather& a, const Weather& b, float t) {
     w.precipitation = lerp(a.precipitation, b.precipitation, t);
     w.temperature = lerp(a.temperature, b.temperature, t);
     w.storms = lerp(a.storms, b.storms, t);
+    w.changes = lerp(a.changes, b.changes, t);
     // The ground's starting state is the target's: the editor carries the
     // ground on from what it is, not from a blend of starts.
     w.wetness = b.wetness;
@@ -166,6 +167,7 @@ std::optional<std::string> check_weather(const Weather& w) {
     if (!in(w.temperature, -50, 50)) return "temperature is -50 to 50 degrees";
     if (!in(w.wetness, 0, 1) || !in(w.snow_cover, 0, 1)) return "wetness and snow_cover are 0 to 1";
     if (!in(w.storms, 0, 1)) return "storms is 0 to 1";
+    if (!in(w.changes, 0, 1)) return "changes is 0 to 1";
     return std::nullopt;
 }
 
@@ -414,6 +416,140 @@ std::size_t storm_cells(const Weather& w, double x, double z, const DVec3& cloud
         if (c.strength > 0.01f) out[kept++] = c;
     }
     return kept;
+}
+
+namespace {
+
+// The ladder changing_weather walks: clear, fair, cloudy, overcast, rain,
+// storm (the presets', smoothed so each step changes a little of each).
+struct Rung {
+    float cover, density, base, thickness, wind, haze, fog, precipitation, storms, cooler;
+};
+constexpr std::array<Rung, 6> k_ladder = {{
+    {0.08f, 0.40f, 1500.0f, 1200.0f, 4.0f, 0.6f, 0.00f, 0.00f, 0.00f, 0.0f},  // clear (a few wisps: never an empty sky for hours)
+    {0.30f, 0.45f, 1500.0f, 1200.0f, 8.0f, 1.0f, 0.00f, 0.00f, 0.05f, 0.0f},  // fair
+    {0.60f, 0.60f, 1500.0f, 2000.0f, 12.0f, 1.5f, 0.00f, 0.00f, 0.15f, 1.0f}, // cloudy
+    {0.95f, 0.70f, 900.0f, 1500.0f, 12.0f, 2.5f, 0.02f, 0.00f, 0.10f, 2.0f},  // overcast
+    {0.97f, 0.75f, 800.0f, 2500.0f, 12.0f, 2.5f, 0.04f, 0.45f, 0.30f, 3.0f},  // rain
+    {1.00f, 1.00f, 700.0f, 7000.0f, 22.0f, 3.0f, 0.05f, 1.00f, 0.80f, 4.0f},  // storm
+}};
+
+Rung rung_at(float level) {
+    const float l = std::clamp(level, 0.0f, static_cast<float>(k_ladder.size() - 1));
+    const std::size_t i = std::min(static_cast<std::size_t>(l), k_ladder.size() - 2);
+    const float t = l - static_cast<float>(i);
+    const Rung& a = k_ladder[i];
+    const Rung& b = k_ladder[i + 1];
+    return {lerp(a.cover, b.cover, t),         lerp(a.density, b.density, t), lerp(a.base, b.base, t),
+            lerp(a.thickness, b.thickness, t), lerp(a.wind, b.wind, t),       lerp(a.haze, b.haze, t),
+            lerp(a.fog, b.fog, t),             lerp(a.precipitation, b.precipitation, t),
+            lerp(a.storms, b.storms, t),       lerp(a.cooler, b.cooler, t)};
+}
+
+// -1 to 1: spell `k`'s value (salted) at its start, turning into the
+// next one's all through the spell (`u`: 0 to 1 through it), so a front
+// takes a spell to come in.
+float spell_value(i64 k, float u, u64 salt) {
+    const float a = static_cast<float>(storm_unit(k, 0, 0, salt) * 2.0 - 1.0);
+    const float b = static_cast<float>(storm_unit(k + 1, 0, 0, salt) * 2.0 - 1.0);
+    return lerp(a, b, smooth01(0.0f, 1.0f, u));
+}
+
+// A slow wander, -1 to 1: each spell's own swing, and a slower one over
+// four spells (whole wet or dry days).
+float wander(double spells, u64 salt) {
+    const double k = std::floor(spells);
+    const double slow = spells / 4.0;
+    const double ks = std::floor(slow);
+    // (Widened and clipped: two summed spells rarely reach the ends.)
+    const float v = 0.65f * spell_value(static_cast<i64>(k), static_cast<float>(spells - k), salt) +
+                    0.35f * spell_value(static_cast<i64>(ks), static_cast<float>(slow - ks), salt + 1);
+    return std::clamp(1.5f * v, -1.0f, 1.0f);
+}
+
+} // namespace
+
+float weather_level(const Weather& w) {
+    // From the cover (0 to 3) and, as something starts to fall, from the
+    // precipitation (3 to 5), passing from one to the other smoothly.
+    const float c = std::isfinite(w.cloud_cover) ? std::clamp(w.cloud_cover, 0.0f, 1.0f) : 0.0f;
+    float by_cover = 3.0f;
+    for (std::size_t i = 0; i + 1 < 4; ++i) {
+        if (c <= k_ladder[i + 1].cover) {
+            by_cover = std::max(static_cast<float>(i) + (c - k_ladder[i].cover) /
+                                                            (k_ladder[i + 1].cover - k_ladder[i].cover),
+                                0.0f);
+            break;
+        }
+    }
+    const float p = std::isfinite(w.precipitation) ? std::clamp(w.precipitation, 0.0f, 1.0f) : 0.0f;
+    const float by_fall = p <= 0.45f ? 3.0f + p / 0.45f : 4.0f + (p - 0.45f) / 0.55f;
+    return std::max(by_cover, lerp(by_cover, by_fall, smooth01(0.0f, 0.05f, p)));
+}
+
+Weather changing_weather(const Weather& w, double seconds) {
+    const float changes = std::isfinite(w.changes) ? std::clamp(w.changes, 0.0f, 1.0f) : 0.0f;
+    if (changes <= 0.0f || !std::isfinite(seconds)) return w;
+    // (The spells' clock does not depend on `changes`: a change to it
+    // swings further or less, never to another spell.)
+    const double spells = std::max(seconds, 0.0) / k_spell;
+    const float home = weather_level(w);
+    // Further towards wet than dry (the ladder's wet half is longer: fair
+    // to rain is three steps, fair to clear one).
+    const float swing = wander(spells, 20);
+    const float level = std::clamp(home + (swing > 0.0f ? 4.0f : 2.0f) * changes * swing, 0.0f, 5.0f);
+    const Rung from = rung_at(home);
+    const Rung to = rung_at(level);
+    Weather o = w;
+    // The weather's own values moved by the ladder's steps between, kept in range.
+    o.cloud_cover = std::clamp(w.cloud_cover + to.cover - from.cover, 0.0f, 1.0f);
+    o.cloud_density = std::clamp(w.cloud_density + to.density - from.density, 0.0f, 1.0f);
+    o.cloud_base = std::clamp(w.cloud_base + to.base - from.base, 100.0f, 10000.0f);
+    o.cloud_thickness = std::clamp(w.cloud_thickness + to.thickness - from.thickness, 100.0f, 10000.0f);
+    o.wind_speed = std::clamp(w.wind_speed + to.wind - from.wind, 0.0f, 200.0f);
+    o.haze = std::clamp(w.haze + to.haze - from.haze, 0.0f, 10.0f);
+    o.fog_density = std::clamp(w.fog_density + to.fog - from.fog, 0.0f, 1.0f);
+    o.precipitation = std::clamp(w.precipitation + to.precipitation - from.precipitation, 0.0f, 1.0f);
+    o.storms = std::clamp(w.storms + to.storms - from.storms, 0.0f, 1.0f);
+    o.temperature = std::clamp(w.temperature - (to.cooler - from.cooler), -50.0f, 50.0f);
+    // The wind veers and backs a little as the spells change.
+    o.wind_direction_degrees =
+        std::fmod(w.wind_direction_degrees + 40.0f * changes * wander(spells, 30) + 360.0f, 360.0f);
+    return o;
+}
+
+float storm_rain(const Weather& w, double x, double z, const DVec3& cloud_offset, double seconds) {
+    std::array<StormCell, k_storm_cells> cells{}; // (as the sky's list: the same fades)
+    const std::size_t n = storm_cells(w, x, z, cloud_offset, seconds, cells);
+    float rain = 0.0f;
+    for (std::size_t i = 0; i < n; ++i) {
+        const StormCell& c = cells[i];
+        const float d = static_cast<float>(std::hypot(c.x - x, c.z - z));
+        rain = std::max(rain, c.strength * (1.0f - smooth01(0.5f * c.radius, c.radius, d)));
+    }
+    return rain;
+}
+
+SnowHaze snow_haze(const Weather& w, float snow_cover) {
+    const float snow = falling(w).snow;
+    const float wind = std::isfinite(w.wind_speed) ? std::clamp(w.wind_speed, 0.0f, 200.0f) : 0.0f;
+    const float cover = std::isfinite(snow_cover) ? std::clamp(snow_cover, 0.0f, 1.0f) : 0.0f;
+    const float base = std::isfinite(w.cloud_base) ? std::clamp(w.cloud_base, 100.0f, 10000.0f) : 1500.0f;
+    // Falling: flakes in the air, more of them seen the harder the wind
+    // drives them (sight about 3 / density).
+    const float falling_snow = snow * (0.0015f + 0.0008f * std::min(wind, 25.0f));
+    const float fall_falloff = std::log(2.0f) / (0.5f * base);
+    // Blown off the ground: a drift tens of metres deep in a gale, of dry
+    // snow only (a thawing cover sticks). (The fog thins with height above
+    // 0, not above the ground: a drift kept this deep still shows on hills.)
+    const float t = std::isfinite(w.temperature) ? w.temperature : 10.0f;
+    const float blown = cover * smooth01(7.0f, 20.0f, wind) * std::clamp(-t / 3.0f, 0.0f, 1.0f) * 0.012f;
+    const float blown_falloff = std::log(2.0f) / 60.0f;
+    SnowHaze h;
+    h.density = falling_snow + blown;
+    // (Keeping the depth straight up: harmonic, not a density-weighted rate.)
+    h.falloff = h.density > 0.0f ? h.density / (falling_snow / fall_falloff + blown / blown_falloff) : 0.0f;
+    return h;
 }
 
 } // namespace giant::world

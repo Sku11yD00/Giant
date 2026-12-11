@@ -1505,6 +1505,28 @@ cut into tiles, one per world cell, kept in `Scene::terrain`:
   level-1 chunk's distance, so a chunk near the camera has all of its
   tiles; a chunk with an unsaved tile keeps all of its tiles loaded, so
   near edits always draw in full (the chunk files are the saved ground).
+- **A game's ground in the far ground (water piece 7b).** A loaded game's
+  ground (the craters a save holds: `GameSaves::apply_ground`) is given to
+  `FarGround::set_game_ground` cell by cell, whether its tile is in the
+  scene or still waited for. The far ground keeps each cell's 4 x 4
+  level-1 samples and shows them over the chunk's own (level 2: the one
+  corner in four cells that is a level-2 point), only where the world has
+  ground, from the next update; a chunk shown changed keeps its heights as
+  its file has them (`m_file`), so a read, a world save or
+  `clear_game_ground` (the game closed) puts the right ground back. A
+  crater is seen from afar before its tile streams in, and where its chunk
+  draws its mesh. Chunks are shown changed once a load's cells have stopped
+  coming for 4 updates (cells come 8 a frame: a chunk would be meshed, and
+  the far trees round it made, many times over), and a chunk with none of
+  the game's cells is neither walked nor copied. After a world save
+  `GameSaves` drops the cells whose tile is in and no longer the game's (its
+  author changed it since). Known: a tile streaming in while many still
+  wait to be pressed (8 a frame) can show its ground as authored for a few
+  frames between the far crater and the pressed one. Not shown: craters narrower than the 16 m between a
+  chunk's samples (they show when their full tile draws), lakes left in
+  them (water is drawn only for the scene's own), and what the simulation
+  dents after the load (its tile is in and keeps its chunk's tiles drawn
+  in full, as an edit's).
 - **Known limits, next parts.** The far ground shows edits only once
   saved (a chunk far enough to draw coarse shows its file). Level 2 takes
   only every other cell's corner, so ground narrower than 128 m (a lone
@@ -1833,9 +1855,35 @@ cut into tiles, one per world cell, kept in `Scene::terrain`:
   night vision too (SkyParams::night). The layer's march notes its light where the ray first nears a
   storm's core: the layer's clouds before that are laid in front of the
   storms, the rest behind them.
-  No fade with distance (the air in front does that). Not yet: the
-  lightning lighting the ground, storms' shadows, rain on the ground under
-  a near one.
+  No fade with distance (the air in front does that). Under a storm's core
+  it rains on the camera (`world::storm_rain`: its strength under the
+  middle, none past the core; the 12 nearest as the sky lists them; WeatherState raises the shown weather's
+  precipitation to it, so falling rain, wet ground and sound follow). Not
+  yet: the lightning lighting the ground, storms' shadows.
+- **Weather that changes on its own** (`Weather::changes`, 0 to 1;
+  `world::changing_weather`). The weather set is the middle of a ladder
+  clear, fair, cloudy, overcast, rain, storm (`weather_level` says where a
+  weather stands, from its cover or, when something falls, its
+  precipitation). By the weather's clock it wanders up and down that
+  ladder in spells of 2 h (`k_spell`, the same whatever `changes` is,
+  so moving it swings further or less but never jumps to another spell),
+  each turning into the next all through it (a PC look at 45 min spells
+  held for half of each went from sun to full rain in 15 min), plus a
+  slower swing over four spells; the reach is 4 x changes levels towards
+  wet and 2 x changes towards dry (from fair at 1: rain about 15% of the
+  time, near clear about a quarter, at most ~1.3 levels in 15 min). The
+  clear rung keeps a few wisps (cover 0.08).
+  `weather_level` passes smoothly from cover to precipitation as rain
+  starts, so a little rain never jumps the ladder. The
+  weather's own values move by the ladder's steps between its home and
+  the level now (cover, density, base, thickness, wind, haze, fog,
+  precipitation, storms, a few degrees cooler when wet), so its character
+  stays: a cold weather snows where a warm one rains. The wind veers up to
+  40 x changes degrees. A pure function of the weather's clock, which game
+  saves keep (the weather section's `seconds`); `set_weather
+  weather_seconds` alone jumps the clock (no undo step). The one ground
+  (wetness) follows what falls where the camera is, a storm's rain too. WeatherState applies it
+  after a transition's blend, so a change of weather blends the homes.
 - **Physical sky (photoreal part 1).** With `RenderSettings::physical_sky`
   (default on), the sky passes add three tables, without history, all
   inside the "sky" timing (the last two every frame):
@@ -5390,6 +5438,39 @@ water (what a cell loses its neighbour downstream gains in the same
 pass); banks above the water are only undercut through the slide; one
 `carry` for all ground.
 
+**How it looks and sounds (piece 6).** The moving water carries what the
+ground gives it: `WaterWake::mud()` (0 to 1) goes to a half with a dent
+struck in the window and up with every cubic metre that slides or is cut
+(all of it at 4 m^3), and settles by half in 8 s while ground still
+moves, in 1.5 s once it rests; the window does not sleep with more than
+a twentieth left (`settled()`), so the scene's water drawn again
+changes little to the eye (mud delays sleep for seconds only: once
+carving alone has kept a window awake as long as it may, nothing more is
+stirred in). With more than a hundredth, and room for one more
+look, the editor gives the window a look of its own for the frame
+(`WaterWake::look_for_frame`, `muddied`: the scene's water's look, more
+turbid and toward wet earth's colour, after the scene's looks; the voxel
+world keeps the scene's). Water falling is white as fast water is:
+`water_sim_mesh.slang` whitens a corner from a surface sloping 1 in 4,
+all of it by 1 in 1, where it runs 0.5 m/s and more (over a hole's lip,
+down a breach; not a film standing on a steep bank), beside the 2 to
+6 m/s it had. And it is heard: `WaterWake::rush()` is where the surface
+last read runs fast (2 m/s and more over the speed the water there was
+woken at, corner by corner, which is heard as the river already) and how
+much of it does (20 m^2 as loud as 1, 3 at most; none once no surface
+has been read for over a second and three updates, and such a window
+does not count as still either: it does not sleep on a surface it has
+not seen),
+and `hear_rush` (audio_state.h) adds it to the rivers heard, by 1 over
+its distance from where it is. Measured: a crater 12 m wide struck in a
+lake is all mud while its walls slide and under a tenth about 26 s after
+the dent. Not yet: mud is one value for the window (not a cloud that drifts
+downstream) and the camera under the window sees the scene's water;
+water white only for falling slowly is not heard; no spray or splash
+particles from the water that moves; the mesh's white water has no test
+(it is made on the GPU), and none of it has been seen or heard on a real
+GPU and speakers.
+
 ## Navigation
 
 `giant/nav/nav.h` says where people can walk and finds the way. The
@@ -5437,6 +5518,40 @@ calls like the search. A kit or mesh change looks at the entities using
 it again, 256 a frame; a new scene drops every tile. The `find_path`
 command builds what it needs now (bounded), rebuilding a stale tile its
 path crosses and searching again (`stale` says one was left).
+Water (water piece 7c): a sample with water `wade_depth` (1.2 m: the
+physics swims from 1.3 m) or more
+over the ground is `deep` (`build_tile`'s `waters`, `world::water_at` a
+body at a time over the samples its box covers: lakes, rivers, the sea;
+hidden bodies are not there): walkable by swimming whatever the bed's
+slope, with no step too high between two deep samples (a steep bank under
+water is swum over; the height stays the bed's; a deck stood on over it
+is not deep; a bank too steep at the waterline is still a wall, so a
+lake with such banks all round is not entered or left; what floats or
+stands in deep water is in the way, or stood on, by where a swimmer is,
+`wade_depth` under the surface, not by the bed). A step into a deep
+sample costs `k_swim_cost` (5) times its length, and a path is pulled
+straight only along a line all dry or all deep, so found paths go round a
+pond or a crater that filled since, cross a river where the way round is
+over five times longer, and reach an end in the water (a follower after
+a swimming player, a walker a lake rose round). `NavState` compares the
+scene's water each update (it is not tracked) and keeps a box and a stamp
+a body: its kind, name, whether it shows, its level in steps of 0.2 m,
+its ground to the metre, its shore to 2 m and a river's path as it is, so
+a lake rising millimetres a write (`LakesFilling`) builds the tiles under
+it again as a step is passed, not each write; a tile's inputs hold the
+stamps of the bodies reaching its cell, and its job a copy of those.
+Limits: the map can be up to a level step (0.2 m) behind a lake that
+stopped rising; a walker already on its way is not sent round a lake
+that appears ahead (only searches not yet answered are run again);
+a walker steered faster than about 4.8 m/s is taken for stuck while it
+swims (the physics swims at 1.6 m/s; followers' 4 m/s passes);
+people on the town's routes (`PeopleTravel`) and striding giants do not
+ask the map and go through water as before; the swim cost and
+`wade_depth` are one size's (a grown walker pays them in water it could
+wade); the water moving in a window (a stomp's splash, until it sleeps
+and leaves a lake) is not in the map; a bridge high over a bed is an
+obstacle, as before.
+
 Dynamic bodies, swinging things, animated meshes, cloth and decals are not
 in the map: what moves is avoided by what walks, not by the map. Known
 limits: scatter trunks count only where the scatter is placed (within its

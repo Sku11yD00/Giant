@@ -395,6 +395,27 @@ void PhysicsState::leave_water(world::Scene& scene, std::vector<world::Water> la
     }
 }
 
+usize PhysicsState::take_left(world::Scene& scene, std::span<const std::string> names, bool on_game_ground) {
+    notice_scene(scene);
+    usize gone = 0;
+    const std::vector<world::CellCoord> tiles =
+        on_game_ground && !m_water_left.empty() ? m_game_ground.ours_tiles(scene.terrain) : std::vector<world::CellCoord>{};
+    const auto on_tiles = [&](const world::Water& left) {
+        return std::ranges::any_of(left.outline, [&](const world::WaterPoint& p) {
+            return std::ranges::find(tiles, world::cell_of(DVec3{p.x, 0.0, p.z})) != tiles.end();
+        });
+    };
+    std::erase_if(m_water_left, [&](const world::Water& left) {
+        if (std::ranges::find(names, left.name) == names.end() && !on_tiles(left)) return false;
+        // (As lift_water takes them: the physics follows the scene's water.)
+        const auto it = std::ranges::find(scene.water, left);
+        if (it != scene.water.end()) scene.water.erase(it);
+        ++gone;
+        return true;
+    });
+    return gone;
+}
+
 bool PhysicsState::raise_left(world::Scene& scene, const std::string& name, float level,
                               std::vector<world::WaterPoint> outline, bool wake) {
     notice_scene(scene);

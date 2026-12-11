@@ -33,8 +33,8 @@ void WeatherState::update(const std::optional<world::Weather>& target, double se
     // A change, or a command asking again (the same weather at once ends a blend).
     if (!(target == m_target) || m_requested) {
         m_target = target;
-        if (m_pending > 0.0 && m_shown && target) {
-            m_from = m_shown;
+        if (m_pending > 0.0 && m_base && target) {
+            m_from = m_base;
             m_duration = m_pending;
             m_elapsed = 0.0;
         } else {
@@ -48,6 +48,8 @@ void WeatherState::update(const std::optional<world::Weather>& target, double se
     if (!m_target) {
         m_wind.advance(world::ground_wind(world::Weather{}), seconds);
         m_shown.reset();
+        m_base.reset();
+        m_storm_rain = 0.0f;
         m_from.reset();
         m_duration = 0.0;
         m_tile = 0.0;
@@ -69,6 +71,9 @@ void WeatherState::update(const std::optional<world::Weather>& target, double se
     } else {
         m_shown = m_target;
     }
+    m_base = m_shown;
+    // Changing on its own, by the weather's clock.
+    m_shown = world::changing_weather(*m_base, m_time + seconds); // (the clock as it is after this update)
     // The pattern under the camera is at (camera - offset) / tile: a new
     // tile rescales the offset about the camera so that stays where it is.
     const double tile = cloud_tile_metres(*m_shown);
@@ -81,6 +86,9 @@ void WeatherState::update(const std::optional<world::Weather>& target, double se
     m_offset = m_offset + DVec3{wind.x, 0.0, wind.z} * seconds; // doubles: exact for centuries of wind
     m_storm_offset = m_storm_offset + DVec3{wind.x, 0.0, wind.z} * seconds;
     m_time += seconds;
+    // A thunderstorm overhead rains on the camera (its own rain over the weather's).
+    m_storm_rain = world::storm_rain(*m_shown, camera.x, camera.z, m_storm_offset, m_time);
+    if (m_storm_rain > m_shown->precipitation) m_shown->precipitation = m_storm_rain;
     m_wind.advance(world::ground_wind(*m_shown), seconds);
     // The ground starts from the scene's start values when weather first
     // shows or the scene is replaced; after that it goes on under what is
@@ -92,6 +100,10 @@ void WeatherState::update(const std::optional<world::Weather>& target, double se
         m_ground = world::weather_ground(m_ground, *m_shown, seconds);
     }
     m_scene = scene;
+}
+
+void WeatherState::set_time(double seconds) {
+    if (std::isfinite(seconds)) m_time = std::clamp(seconds, 0.0, 1e9);
 }
 
 void WeatherState::set_ground(const world::Ground& ground) {
@@ -131,9 +143,19 @@ render::Sky weather_sky(const world::Lighting& lighting, const std::optional<wor
     sky.cloud_tile = static_cast<float>(cloud_tile_metres(w));
     sky.cloud_offset = cloud_offset;
     // fog_density 1: things 150 m away mostly hidden (a few optical depths).
-    sky.fog_density = w.fog_density * 0.02f;
-    sky.fog_falloff = std::log(2.0f) / std::max(w.fog_height, 1.0f);
+    const float fog = w.fog_density * 0.02f;
+    const float fog_falloff = std::log(2.0f) / std::max(w.fog_height, 1.0f);
     const world::Falling f = world::falling(w);
+    // Snow in the air hides what is far (world::snow_haze: falling snow,
+    // thicker in wind, and snow blown off the ground in a gale), laid into
+    // the one fog: densities add, and the falloff keeps the sum of their
+    // depths straight up (a density-weighted rate let a low layer's steep
+    // one squash all the rest down to its height).
+    const world::SnowHaze snow = world::snow_haze(w, ground.snow_cover);
+    sky.fog_density = fog + snow.density;
+    sky.fog_falloff = sky.fog_density > 0.0f
+                          ? sky.fog_density / (fog / fog_falloff + (snow.density > 0.0f ? snow.density / snow.falloff : 0.0f))
+                          : fog_falloff;
     sky.rain = f.rain;
     sky.snow = f.snow;
     sky.wind = world::wind_velocity(w);

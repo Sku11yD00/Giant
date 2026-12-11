@@ -64,6 +64,17 @@ struct Falling {
 };
 Falling falling(const Weather& w);
 
+// How snow in the air hides what is far, as fog: falling snow (heavy snow
+// about 1.5 km of sight, a blizzard's gale under 200 m), filling the air
+// up to the clouds, and dry snow blown off the ground (`snow_cover` 0 to 1,
+// below 0 degrees) when the wind passes 7 m/s, low over it (halving every
+// 60 m). Falloff: the one that keeps the parts' total depth straight up.
+struct SnowHaze {
+    float density = 0.0f; // optical depth a metre at height 0
+    float falloff = 0.0f; // per metre up (its height to halve: ln 2 / falloff)
+};
+SnowHaze snow_haze(const Weather& w, float snow_cover);
+
 // The ground under the weather: how wet it is and how much snow lies, 0 to 1.
 struct Ground {
     float wetness = 0.0f;
@@ -109,5 +120,26 @@ inline constexpr std::size_t k_storm_cells = 12;  // the renderer draws this man
 // the weather's clock (their lives and their lightning).
 std::size_t storm_cells(const Weather& w, double x, double z, const DVec3& cloud_offset, double seconds,
                         std::span<StormCell> out);
+
+// Weather that changes on its own (Weather::changes above 0): `seconds`
+// into the weather's clock, the weather `w` has wandered to. Spells of
+// k_spell seconds follow one another on a ladder from clear through fair,
+// cloudy, overcast and rain to a storm, each turning into the next all
+// through it (clear to overcast takes the best part of an hour or more),
+// with a slower swing over four spells; `w` is where the ladder is centred
+// (its own character is kept: a cold weather's rain is snow), and the swings
+// reach 4 x changes levels wetter and 2 x changes drier (at 1: fair to a
+// storm, or to clear). The same clock gives the
+// same weather. `w` itself where changes is 0.
+Weather changing_weather(const Weather& w, double seconds);
+inline constexpr double k_spell = 7200.0; // seconds
+// Where a weather stands on that ladder: 0 clear, 1 fair, 2 cloudy, 3
+// overcast, 4 rain, 5 storm (fractions between).
+float weather_level(const Weather& w);
+
+// How hard it rains (0 to 1, as precipitation) at (x, z) under the
+// thunderstorms of `w` (storm_cells' arguments): a storm's full strength
+// under the middle of its core, none outside it.
+float storm_rain(const Weather& w, double x, double z, const DVec3& cloud_offset, double seconds);
 
 } // namespace giant::world

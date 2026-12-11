@@ -802,6 +802,7 @@ Json weather_json(const Weather& w) {
         {"precipitation", w.precipitation},
         {"temperature", w.temperature},
         {"storms", w.storms},
+        {"changes", w.changes},
         {"wetness", w.wetness},
         {"snow_cover", w.snow_cover},
     };
@@ -1863,6 +1864,7 @@ void read_weather(const Json& json, std::optional<Weather>& out, std::string& er
     r.number("precipitation", w.precipitation, 0, 1);
     r.number("temperature", w.temperature, -50, 50);
     r.number("storms", w.storms, 0, 1);
+    r.number("changes", w.changes, 0, 1);
     r.number("wetness", w.wetness, 0, 1);
     r.number("snow_cover", w.snow_cover, 0, 1);
     r.finish();
@@ -3836,6 +3838,27 @@ std::optional<LoadError> load_weather(std::string_view text, Weather& out) {
     read_weather(json, w, error);
     if (!error.empty() || !w) return LoadError{error.empty() ? std::string("no weather") : std::move(error)};
     out = *w;
+    return std::nullopt;
+}
+
+std::string save_water(std::span<const Water> water) {
+    Json out = Json::object();
+    out["water"] = water_json(water);
+    return out.dump(1) + "\n";
+}
+
+std::optional<LoadError> load_water(std::string_view text, std::vector<Water>& out) {
+    Json json;
+    if (auto bad = parse(text, json)) return bad;
+    std::string error;
+    std::vector<Water> water;
+    {
+        Reader root(json, "", error);
+        read_water(root, water, error);
+        root.finish();
+    }
+    if (!error.empty()) return LoadError{std::move(error)};
+    out = std::move(water);
     return std::nullopt;
 }
 
