@@ -5497,7 +5497,12 @@ all the ground round a corner keeps the window awake only half a minute
 in about 80 s. Thin water is still judged for that half minute because a
 shallow hollow trickling full looks the same; one still filling over a
 sill when the window sleeps is left as a lake rising to the river's
-level (LakesFilling).
+level (LakesFilling). Found with it on a GPU: a giant's crater (10 m
+across its middle, 4 m deep) in a running river never slept, because the
+river cut it for ever and its walls slid after the cutting. The bed is
+now cut only as long as cutting may hold the window awake
+(`k_carve_awake`, 60 s) until it is struck again: such a crater sleeps in
+under two minutes.
 
 ## Navigation
 

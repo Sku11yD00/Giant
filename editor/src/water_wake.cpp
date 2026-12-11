@@ -1260,7 +1260,10 @@ double WaterWake::carve(u32 border) {
     const usize corners = static_cast<usize>(m_across) * m_down;
     const bool read = m_across >= 2 && m_down >= 2 && m_level.size() == corners && m_wet.size() == corners &&
                       m_flow_x.size() == corners && m_flow_z.size() == corners && m_corner_spacing > 0.0f;
-    if (!m_settings.carve || !read || m_free_box.i1 < m_free_box.i0) {
+    // (Once cutting has held the window awake as long as it may, k_carve_awake, the bed is cut
+    // no more until it is struck again: a river that would cut for ever, a giant's crater in
+    // its bed, keeps the walls sliding and the water moving and never lets the window sleep.)
+    if (!m_settings.carve || !read || m_free_box.i1 < m_free_box.i0 || m_carve_held >= k_carve_awake) {
         m_carve_rest = true;
         return 0.0;
     }

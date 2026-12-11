@@ -328,3 +328,26 @@ GIANT_TEST("water carve: a hollow by a river still trickling full when the windo
     GIANT_CHECK(to > river - 0.1);
     GIANT_CHECK(to < river + 0.02);
 }
+
+GIANT_TEST("water carve: a giant's crater in a running river comes to rest (the bed is cut only as long as cutting may "
+           "hold the window awake)") {
+    // A blow 10 m in radius and 4 m deep in a 2 m/s river: the river cut such a crater for ever, its
+    // walls slid after the cutting and the window never slept (found by the stomp gate on a GPU).
+    Stage st(Stage::Setup{true, 5.0f, 64, 1}, 2.0f, 0.3f, 10.0, 4.0f);
+    double t = 0.0;
+    for (; t < 300.0 && !st.wake.settled(); t += 1.0) {
+        st.run(1.0);
+    }
+    std::printf("[info] water carve: a giant's crater in a 2 m/s river: still after %.0f s (%.1f m^3 carved, %.1f slid)\n",
+                t, st.wake.carved(), st.wake.slumped());
+    GIANT_CHECK(t < 180.0);
+    GIANT_CHECK(st.wake.carved() > 10.0); // (cut while it may be)
+    // Nothing more is cut once the allowance is spent, however long it is kept awake.
+    const double carved = st.wake.carved();
+    st.still_seconds = 600.0f;
+    WaterWake::Settings s = st.wake.settings();
+    s.still_seconds = 600.0f;
+    st.wake.set_settings(s);
+    st.run(20.0);
+    GIANT_CHECK(st.wake.carved() == carved);
+}
