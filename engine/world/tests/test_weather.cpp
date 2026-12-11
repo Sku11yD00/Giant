@@ -316,6 +316,7 @@ GIANT_TEST("weather: snow in the air hides the distance, a blizzard most, and a 
     GIANT_CHECK(snowing.density > 0.001f && snowing.density < 0.004f); // about a kilometre or two of sight
     GIANT_CHECK(blizzard.density > 0.015f);                             // under 200 m
     GIANT_CHECK(blizzard.falloff > 0.0f && snowing.falloff > 0.0f);
+    GIANT_CHECK(std::log(2.0f) / blizzard.falloff > 100.0f); // the low drift does not squash the falling snow down
     // Rain is not snow.
     GIANT_CHECK(snow_haze(*weather_preset("rain"), 0.0f).density == 0.0f);
     // A gale over lying snow, nothing falling: a low drift.
@@ -323,6 +324,8 @@ GIANT_TEST("weather: snow in the air hides the distance, a blizzard most, and a 
     gale.wind_speed = 22.0f;
     gale.temperature = -10.0f;
     const SnowHaze drift = snow_haze(gale, 1.0f);
-    GIANT_CHECK(drift.density > 0.01f && std::log(2.0f) / drift.falloff < 20.0f);
+    GIANT_CHECK(drift.density > 0.01f && std::log(2.0f) / drift.falloff < 80.0f);
     GIANT_CHECK(snow_haze(gale, 0.0f).density == 0.0f);
+    gale.temperature = 3.0f; // thawing snow sticks
+    GIANT_CHECK(snow_haze(gale, 1.0f).density == 0.0f);
 }

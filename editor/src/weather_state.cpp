@@ -148,11 +148,13 @@ render::Sky weather_sky(const world::Lighting& lighting, const std::optional<wor
     const world::Falling f = world::falling(w);
     // Snow in the air hides what is far (world::snow_haze: falling snow,
     // thicker in wind, and snow blown off the ground in a gale), laid into
-    // the one fog: densities add, the falloff is theirs weighted by density.
+    // the one fog: densities add, and the falloff keeps the sum of their
+    // depths straight up (a density-weighted rate let a low layer's steep
+    // one squash all the rest down to its height).
     const world::SnowHaze snow = world::snow_haze(w, ground.snow_cover);
     sky.fog_density = fog + snow.density;
     sky.fog_falloff = sky.fog_density > 0.0f
-                          ? (fog * fog_falloff + snow.density * snow.falloff) / sky.fog_density
+                          ? sky.fog_density / (fog / fog_falloff + (snow.density > 0.0f ? snow.density / snow.falloff : 0.0f))
                           : fog_falloff;
     sky.rain = f.rain;
     sky.snow = f.snow;
