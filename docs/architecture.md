@@ -8819,6 +8819,9 @@ the view, so every mesh casts at the detail its shadow texels need.
   `draw_shadows`); coarser levels go by their own texels. A far page
   of those levels so draws no finer than the view does, and keeps no
   fine groups loaded.
+  Where the widest filter finds all dark the pixel is dark, whatever
+  its own filter says: a gap only the fine levels draw used to stand
+  cut out along that filter's texels (pale diamonds in a tree's shade).
   Two debug views show what the soft edge did at each pixel
   (`DebugView::shadow_search`: the edge's width, how much of a caster
   the search held, the point's own level; `shadow_filter`: the widest

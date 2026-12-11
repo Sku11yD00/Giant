@@ -701,8 +701,14 @@ float shadow_soften(Shadows s, ByteAddressBuffer levels, ByteAddressBuffer table
             }
             if (turn == 0) {
                 wider = lit;
-                // All dark or all lit as the point's own filter, whose texels lie inside it: so is all between.
-                settled = (lit <= 0.0 && hard <= 0.0) || (lit >= 1.0 && hard >= 1.0);
+                // All lit as the point's own filter, whose texels lie inside it: so is all between.
+                // All dark, whatever the point's own filter says: a gap in a crown that only the fine
+                // levels draw (the wide filter's hold casters grown by their coarser texels) is no
+                // sun fleck at this width. It used to stand as lit as the own filter had it, cut out
+                // along that filter's texels: pale stair-stepped diamonds 20 cm across in a tree's
+                // shade, with the settled dark all round them (the owner's PC, 2026-12-11,
+                // DebugView::shadow_filter).
+                settled = lit <= 0.0 || (lit >= 1.0 && hard >= 1.0);
             } else if (turn == 1) {
                 soft = lit;
             } else {
@@ -713,8 +719,10 @@ float shadow_soften(Shadows s, ByteAddressBuffer levels, ByteAddressBuffer table
             g_shadow_filter.x = (float(upper) + 1.0) * 0.125;
             g_shadow_filter.y = settled ? 1.0 : 0.0;
         }
-        if (!settled) {
-            result = min(sharp, lerp(soft, wider, lower == upper ? 1.0 : between));
+        if (!settled || wider <= 0.0) {
+            // (The narrower filter no brighter than four times the wider: it goes dark with it, with
+            // no step where the wider settles.)
+            result = settled ? 0.0 : min(sharp, lerp(min(soft, wider * 4.0), wider, lower == upper ? 1.0 : between));
             if (least > 0.0) {
                 result = lerp(hard, result, saturate((width - least) / least));
             }
