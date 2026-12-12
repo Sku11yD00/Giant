@@ -1,5 +1,6 @@
 // The ground recipe: steps that make the ground from height maps, their areas and fades.
 #include "giant/world/ground_recipe.h"
+#include "giant/world/recipe_water.h"
 #include "giant/world/scene.h"
 
 #include "giant_test.h"
@@ -201,7 +202,7 @@ GIANT_TEST("ground recipe: steps out of their limits are refused") {
     s.kind = RecipeStepKind::terrace;
     s.amount = 0.0f;
     GIANT_CHECK(check_recipe_step(s).has_value());
-    for (const char* name : {"import", "stamp", "noise", "terrace", "raise", "flatten"}) {
+    for (const char* name : {"import", "stamp", "noise", "terrace", "raise", "flatten", "river", "path"}) {
         const auto kind = recipe_step_kind_of(name);
         GIANT_CHECK(kind.has_value() && std::string(recipe_step_kind_name(*kind)) == name);
     }
@@ -310,4 +311,345 @@ GIANT_TEST("ground recipe: steps are alike by what their kind takes; a change is
     GIANT_CHECK(gone.first + gone.last == 1 && recipe_changed_area(GroundRecipe{{a, a}}, GroundRecipe{{a}}).everywhere);
     after.steps[0].name = "named";
     GIANT_CHECK(recipe_changed_area(after, after).nowhere());
+}
+
+namespace {
+
+// Ground falling 2% along x (40 m at x = 0, 20 m at x = 1000), with a 6 m hump at x = 300 and a
+// 5 m dip at x = 600; the map is ramp()'s, given as `maps` for its first step.
+GroundRecipe valley() {
+    GroundRecipe r;
+    RecipeStep slope;
+    slope.kind = RecipeStepKind::import;
+    slope.file = "ramp.pgm";
+    slope.from = {0.0, -500.0};
+    slope.to = {1000.0, 500.0};
+    slope.low = 40.0f;
+    slope.high = 20.0f;
+    r.steps.push_back(slope);
+    RecipeStep hump;
+    hump.kind = RecipeStepKind::raise;
+    hump.amount = 6.0f;
+    hump.outline = square(270.0, -500.0, 330.0, 500.0);
+    hump.falloff = 25.0f;
+    r.steps.push_back(hump);
+    RecipeStep dip = hump;
+    dip.amount = -5.0f;
+    dip.outline = square(570.0, -500.0, 630.0, 500.0);
+    r.steps.push_back(dip);
+    return r;
+}
+
+const HeightMap g_ramp = ramp();
+const HeightMap* const g_valley_maps[] = {&g_ramp, nullptr, nullptr, nullptr};
+
+RecipeStep river_step(std::vector<RecipePathPoint> path) {
+    RecipeStep s;
+    s.kind = RecipeStepKind::river;
+    s.amount = 1.0f;
+    s.falloff = 10.0f;
+    s.path = std::move(path);
+    return s;
+}
+
+} // namespace
+
+GIANT_TEST("ground recipe: a river's water never runs uphill, cuts through a hump and pools in a dip") {
+    GroundRecipe r = valley();
+    const usize under = r.steps.size();
+    r.steps.push_back(river_step({{50.0, 0.0, 8.0f}, {450.0, 0.0, 8.0f}, {950.0, 0.0, 8.0f}}));
+    GIANT_CHECK(!check_recipe_step(r.steps.back()).has_value());
+    const RecipePrepared p = prepare_recipe(r, g_valley_maps);
+    const RecipeChannel& c = p.channels[under];
+    GIANT_CHECK(c.samples.size() > 850 && c.samples.size() < 950);
+    for (usize i = 1; i < c.samples.size(); ++i) {
+        GIANT_CHECK(c.samples[i].level <= c.samples[i - 1].level);
+        GIANT_CHECK(c.samples[i].bed < c.samples[i].level);
+        GIANT_CHECK(c.samples[i].along > c.samples[i - 1].along);
+    }
+    // The ground under it is what the steps before leave.
+    GroundRecipe before = r;
+    before.steps.pop_back();
+    GIANT_CHECK(near(c.samples[400].ground, recipe_height(before, g_valley_maps, c.samples[400].x, c.samples[400].z), 1e-3f));
+    // Over the hump the channel is cut well under the ground beside it; at the dip the water stands
+    // over the ground (a pool), with the ground under it left as it was.
+    const float hump_ground = recipe_height(before, g_valley_maps, 300.0, 0.0);
+    const float hump_bed = recipe_height(r, g_valley_maps, 300.0, 0.0);
+    GIANT_CHECK(hump_bed < hump_ground - 3.0f);
+    const auto sample_at = [&](double x) {
+        usize best = 0;
+        for (usize i = 0; i < c.samples.size(); ++i) {
+            if (std::abs(c.samples[i].x - x) < std::abs(c.samples[best].x - x)) best = i;
+        }
+        return c.samples[best];
+    };
+    GIANT_CHECK(sample_at(600.0).level > sample_at(600.0).ground);
+    bool pooled = false;
+    for (double x = 590.0; x <= 620.0; x += 1.0) pooled = pooled || (sample_at(x).type == ChannelType::pool && sample_at(x).level > sample_at(x).ground);
+    GIANT_CHECK(pooled);
+    // Upstream of the hump the ground falls 2%: a plane bed; the water is the ground's less a little.
+    GIANT_CHECK(sample_at(150.0).type == ChannelType::plane_bed);
+    GIANT_CHECK(sample_at(150.0).level < sample_at(150.0).ground && sample_at(150.0).level > sample_at(150.0).ground - 1.0f);
+    // Across: the middle deepest, its edge a little over the water, and past the falloff the ground as it was.
+    const float middle = recipe_height(r, g_valley_maps, 150.0, 0.0);
+    const float edge = recipe_height(r, g_valley_maps, 150.0, 3.9);
+    GIANT_CHECK(middle < edge);
+    GIANT_CHECK(near(recipe_height(r, g_valley_maps, 150.0, 30.0), recipe_height(before, g_valley_maps, 150.0, 30.0)));
+    // The same every time, and prepared or not.
+    GIANT_CHECK(near(recipe_height(r, g_valley_maps, 321.5, 1.25, 0.0f, &p), recipe_height(r, g_valley_maps, 321.5, 1.25)));
+    // Its area: the spline's box and its reach.
+    const RecipeArea a = recipe_step_area(r.steps.back());
+    GIANT_CHECK(!a.everywhere && a.x0 <= 50.0 - 14.0 && a.x1 >= 950.0 + 14.0 && a.z0 <= -14.0 && a.z1 >= 14.0 && a.z1 < 40.0);
+}
+
+GIANT_TEST("ground recipe: a river's stretches are classed by their fall, steps and falls carved to match") {
+    GIANT_CHECK(channel_type_of(0.0) == ChannelType::pool);
+    GIANT_CHECK(channel_type_of(0.01) == ChannelType::pool_riffle);
+    GIANT_CHECK(channel_type_of(0.02) == ChannelType::plane_bed);
+    GIANT_CHECK(channel_type_of(0.05) == ChannelType::step_pool);
+    GIANT_CHECK(channel_type_of(0.2) == ChannelType::cascade);
+    GIANT_CHECK(channel_type_of(0.9) == ChannelType::falls);
+    GIANT_CHECK(std::string(channel_type_name(ChannelType::step_pool)) == "step_pool");
+    // A slope of 5% (step-pool) running into a 10 m cliff, then flat ground.
+    GroundRecipe r;
+    RecipeStep slope;
+    slope.kind = RecipeStepKind::import;
+    slope.file = "ramp.pgm";
+    slope.from = {0.0, -100.0};
+    slope.to = {200.0, 100.0};
+    slope.low = 20.0f; // map black on the left: x = 0 lowest
+    slope.high = 10.0f;
+    r.steps.push_back(slope);
+    RecipeStep cliff;
+    cliff.kind = RecipeStepKind::flatten;
+    cliff.height = 0.0f;
+    cliff.outline = square(200.0, -100.0, 400.0, 100.0);
+    r.steps.push_back(cliff);
+    r.steps.push_back(river_step({{5.0, 0.0, 4.0f}, {395.0, 0.0, 4.0f}}));
+    const HeightMap map = ramp();
+    const HeightMap* maps[] = {&map, nullptr, nullptr};
+    const RecipePrepared p = prepare_recipe(r, maps);
+    const RecipeChannel& c = p.channels[2];
+    bool step_pool = false, falls = false;
+    for (const RecipeChannel::Stretch& s : c.stretches) {
+        step_pool = step_pool || s.type == ChannelType::step_pool;
+        falls = falls || s.type == ChannelType::falls;
+        GIANT_CHECK(s.to > s.from);
+    }
+    GIANT_CHECK(step_pool && falls);
+    // The stretches cover the river once, in order.
+    GIANT_CHECK(c.stretches.front().from == 0 && c.stretches.back().to == c.samples.size());
+    for (usize k = 1; k < c.stretches.size(); ++k) GIANT_CHECK(c.stretches[k].from == c.stretches[k - 1].to);
+    // In the step-pool stretch the bed holds level along each step and drops at its lip.
+    usize level_runs = 0;
+    for (const RecipeChannel::Stretch& s : c.stretches) {
+        if (s.type != ChannelType::step_pool) continue;
+        for (usize i = s.from + 1; i < s.to; ++i) level_runs += std::abs(c.samples[i].bed - c.samples[i - 1].bed) < 0.02f ? usize{1} : usize{0};
+    }
+    GIANT_CHECK(level_runs > 10);
+    // Below the fall, a plunge pool deeper than the flat bed further on.
+    usize foot = 0;
+    for (const RecipeChannel::Stretch& s : c.stretches) {
+        if (s.type == ChannelType::falls) foot = s.to;
+    }
+    GIANT_CHECK(foot > 0 && foot + 60 < c.samples.size());
+    GIANT_CHECK(c.samples[foot + 1].bed < c.samples[foot + 50].bed - 0.5f);
+}
+
+GIANT_TEST("ground recipe: a path keeps a gentle level, cut into rises and built over dips, flat across") {
+    GroundRecipe r = valley();
+    RecipeStep path;
+    path.kind = RecipeStepKind::path;
+    path.amount = 0.05f;
+    path.falloff = 6.0f;
+    path.path = {{50.0, 10.0, 4.0f}, {950.0, 10.0, 4.0f}};
+    r.steps.push_back(path);
+    GIANT_CHECK(!check_recipe_step(path).has_value());
+    const RecipePrepared p = prepare_recipe(r, g_valley_maps);
+    const RecipeChannel& c = p.channels.back();
+    for (usize i = 1; i < c.samples.size(); ++i) {
+        const double run = c.samples[i].along - c.samples[i - 1].along;
+        GIANT_CHECK(std::abs(c.samples[i].level - c.samples[i - 1].level) <= 0.05 * run + 1e-4);
+    }
+    GroundRecipe before = r;
+    before.steps.pop_back();
+    // Over the hump it is cut in, over the dip built up; across it is level but for its crown.
+    GIANT_CHECK(recipe_height(r, g_valley_maps, 300.0, 10.0, 0.0f, &p) < recipe_height(before, g_valley_maps, 300.0, 10.0) - 1.0f);
+    GIANT_CHECK(recipe_height(r, g_valley_maps, 600.0, 10.0, 0.0f, &p) > recipe_height(before, g_valley_maps, 600.0, 10.0) + 1.0f);
+    GIANT_CHECK(std::abs(recipe_height(r, g_valley_maps, 150.0, 10.0, 0.0f, &p) - recipe_height(r, g_valley_maps, 150.0, 11.9, 0.0f, &p)) < 0.05f);
+    GIANT_CHECK(near(recipe_height(r, g_valley_maps, 150.0, 20.5, 0.0f, &p), recipe_height(before, g_valley_maps, 150.0, 20.5)));
+}
+
+GIANT_TEST("ground recipe: rivers and paths are checked, saved, alike by their spline, and change all they read") {
+    RecipeStep river = river_step({{0.0, 0.0, 6.0f}, {100.0, 0.0, 6.0f}});
+    GIANT_CHECK(!check_recipe_step(river).has_value());
+    RecipeStep bad = river;
+    bad.path.resize(1);
+    GIANT_CHECK(check_recipe_step(bad).has_value());
+    bad = river;
+    bad.path[0].width = 0.1f;
+    GIANT_CHECK(check_recipe_step(bad).has_value());
+    bad = river;
+    bad.outline = square(0, 0, 10, 10);
+    GIANT_CHECK(check_recipe_step(bad).has_value());
+    bad = river;
+    bad.amount = 0.0f;
+    GIANT_CHECK(check_recipe_step(bad).has_value());
+    bad = river;
+    bad.path[1] = {0.0, 0.5, 6.0f}; // under a metre long
+    GIANT_CHECK(check_recipe_step(bad).has_value());
+    RecipeStep raise;
+    raise.path = river.path; // only rivers and paths take one
+    GIANT_CHECK(check_recipe_step(raise).has_value());
+    // Alike by spline and depth.
+    RecipeStep moved = river;
+    moved.path[1].z = 5.0;
+    GIANT_CHECK(!recipe_steps_alike(river, moved));
+    moved = river;
+    moved.name = "beck";
+    GIANT_CHECK(recipe_steps_alike(river, moved));
+    // Saved.
+    Scene scene;
+    scene.recipe.steps = {river};
+    RecipeStep path = river;
+    path.kind = RecipeStepKind::path;
+    path.amount = 0.1f;
+    scene.recipe.steps.push_back(path);
+    Scene loaded;
+    GIANT_CHECK(!load_scene(save_scene(scene), loaded).has_value());
+    GIANT_CHECK(loaded.recipe == scene.recipe);
+    // A raise changed under one end of the river: the whole river's ground may move.
+    GroundRecipe a, b;
+    RecipeStep bump;
+    bump.kind = RecipeStepKind::raise;
+    bump.outline = square(0, -5, 10, 5);
+    a.steps = {bump, river};
+    b = a;
+    b.steps[0].amount = 3.0f;
+    const RecipeArea changed = recipe_changed_area(a, b);
+    GIANT_CHECK(!changed.everywhere && changed.x1 >= 100.0);
+    // A change far from it leaves it be.
+    b = a;
+    b.steps[0].outline = square(500, 500, 510, 510);
+    a.steps[0].outline = square(500, 500, 510, 520);
+    GIANT_CHECK(recipe_changed_area(a, b).x1 <= 510.0);
+}
+
+GIANT_TEST("ground recipe: a river's seed counts; a long diagonal river is cheap to look up; low banks are built up") {
+    RecipeStep a = river_step({{0.0, 0.0, 6.0f}, {100.0, 0.0, 6.0f}});
+    RecipeStep b = a;
+    b.seed = 9;
+    GIANT_CHECK(!recipe_steps_alike(a, b));
+    RecipeStep pa = a, pb = b;
+    pa.kind = pb.kind = RecipeStepKind::path;
+    pa.amount = pb.amount = 0.1f;
+    GIANT_CHECK(recipe_steps_alike(pa, pb)); // a path has no seed
+    // 46 km on the diagonal, half a metre wide: its look-up holds a square per sample at most.
+    GroundRecipe r;
+    r.steps.push_back(river_step({{0.0, 0.0, 0.5f}, {32000.0, 32000.0, 0.5f}}));
+    r.steps.back().falloff = 0.0f;
+    GIANT_CHECK(!check_recipe_step(r.steps.back()).has_value());
+    const RecipePrepared p = prepare_recipe(r, {});
+    GIANT_CHECK(p.channels[0].squares.size() == p.channels[0].samples.size() && p.channels[0].samples.size() > 45000);
+    // Flat ground at 10 m with its middle 2 m lower across a river running down a 1% slope:
+    // where the ground beside it is lower than its edge, the bank is built up to the edge.
+    GroundRecipe tilt;
+    RecipeStep ground;
+    ground.kind = RecipeStepKind::import;
+    ground.file = "ramp.pgm";
+    ground.from = {0.0, -100.0};
+    ground.to = {400.0, 100.0};
+    ground.low = 14.0f;
+    ground.high = 10.0f;
+    tilt.steps.push_back(ground);
+    RecipeStep side;
+    side.kind = RecipeStepKind::raise;
+    side.amount = -3.0f;
+    side.outline = square(0.0, 5.0, 400.0, 100.0); // the left bank low
+    tilt.steps.push_back(side);
+    RecipeStep river = river_step({{10.0, 0.0, 6.0f}, {390.0, 0.0, 6.0f}});
+    river.falloff = 6.0f;
+    tilt.steps.push_back(river);
+    const HeightMap map = ramp();
+    const HeightMap* maps[] = {&map, nullptr, nullptr};
+    const RecipePrepared tp = prepare_recipe(tilt, maps);
+    const RecipeChannel& c = tp.channels[2];
+    const float water = c.samples[200].level;
+    GroundRecipe bare = tilt;
+    bare.steps.pop_back();
+    const double x = c.samples[200].x;
+    GIANT_CHECK(recipe_height(bare, maps, x, 6.0) < water); // the low bank, under the water
+    GIANT_CHECK(recipe_height(tilt, maps, x, 3.5, 0.0f, &tp) > water); // built up at the channel's edge
+    GIANT_CHECK(near(recipe_height(tilt, maps, x, 20.0, 0.0f, &tp), recipe_height(bare, maps, x, 20.0)));
+}
+
+namespace {
+
+// A recipe of one river step "beck" whose channel is the pool samples given, laid over `terrain`.
+std::vector<Water> pool_water(const Terrain& terrain, std::vector<RecipeChannel::Sample> samples,
+                              std::vector<std::string>& left_out) {
+    GroundRecipe recipe;
+    RecipeStep step;
+    step.kind = RecipeStepKind::river;
+    step.name = "beck";
+    recipe.steps.push_back(step);
+    RecipePrepared prepared;
+    prepared.channels.resize(1);
+    prepared.channels[0].samples = std::move(samples);
+    return recipe_waters(recipe, prepared, terrain, {}, &left_out);
+}
+
+std::vector<RecipeChannel::Sample> pool_along_x(double x0, double x1, double z, float level0, float level1) {
+    std::vector<RecipeChannel::Sample> out;
+    for (double x = x0; x <= x1; x += 1.0) {
+        RecipeChannel::Sample s;
+        s.x = x;
+        s.z = z;
+        s.along = x - x0;
+        s.width = 4.0f;
+        const float t = static_cast<float>((x - x0) / (x1 - x0));
+        s.level = level0 + (level1 - level0) * t;
+        s.bed = s.level - 1.0f;
+        s.ground = s.level + 0.4f;
+        s.type = ChannelType::pool;
+        s.pool = 1.0f;
+        out.push_back(s);
+    }
+    return out;
+}
+
+} // namespace
+
+GIANT_TEST("recipe water: a pool's lake stands at its lowest level, not over its banks") {
+    // A bowl over one 64 m tile: flat at 0 within 15 m of (32, 32), rising a metre a metre past that.
+    Terrain t;
+    const u32 n = t.samples();
+    Terrain::Heights h(static_cast<usize>(n) * n);
+    for (u32 j = 0; j < n; ++j) {
+        for (u32 i = 0; i < n; ++i) {
+            const double x = i * t.spacing() - 32.0, z = j * t.spacing() - 32.0;
+            h[static_cast<usize>(j) * n + i] = static_cast<float>(std::max(0.0, std::sqrt(x * x + z * z) - 15.0));
+        }
+    }
+    t.set({0, 0}, h);
+    std::vector<std::string> left_out;
+    const std::vector<Water> w = pool_water(t, pool_along_x(20.0, 44.0, 32.0, 1.5f, 0.5f), left_out);
+    GIANT_CHECK(left_out.empty());
+    GIANT_CHECK(w.size() == 1);
+    if (w.size() != 1) return;
+    GIANT_CHECK(w[0].kind == WaterKind::lake && w[0].name == "beck pool 1");
+    GIANT_CHECK(w[0].level == 0.5f);
+    for (const WaterPoint& p : w[0].outline) GIANT_CHECK(std::sqrt((p.x - 32) * (p.x - 32) + (p.z - 32) * (p.z - 32)) < 16.5);
+}
+
+GIANT_TEST("recipe water: a pool whose water would reach missing ground or a shallow one is left out, with why") {
+    // Flat ground at 0 over one tile: water at 1 m spreads to its edge.
+    Terrain t;
+    t.set({0, 0}, Terrain::Heights(static_cast<usize>(t.samples()) * t.samples(), 0.0f));
+    std::vector<std::string> left_out;
+    GIANT_CHECK(pool_water(t, pool_along_x(20.0, 44.0, 32.0, 1.0f, 1.0f), left_out).empty());
+    GIANT_CHECK(left_out.size() == 1 && left_out[0].find("beck pool 1: its basin does not close") == 0);
+    left_out.clear();
+    GIANT_CHECK(pool_water(t, pool_along_x(20.0, 44.0, 32.0, 0.1f, 0.1f), left_out).empty());
+    GIANT_CHECK(left_out.size() == 1 && left_out[0] == "beck pool 1: too shallow for a lake");
 }
