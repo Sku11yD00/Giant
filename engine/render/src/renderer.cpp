@@ -3549,6 +3549,7 @@ const Renderer::CellLook* Renderer::cell_look(const FrameInput& frame, const Cel
     look.meshes_version = 0;
     look.mesh_count = look.material_count = 0;
     look.most_radius = 0.0;
+    look.most_top = 0.0f;
     look.kept_as_mesh = false;
     look.finite = true;
     look.holes.clear(); // (its room kept)
@@ -3595,6 +3596,9 @@ const Renderer::CellLook* Renderer::cell_look(const FrameInput& frame, const Cel
             look.kept.push_back(i - cell.first);
         } else {
             look.most_radius = std::max(look.most_radius, r);
+            const float top = m_meshes[in.mesh].top *
+                              std::max({std::fabs(in.scale.x), std::fabs(in.scale.y), std::fabs(in.scale.z)});
+            look.most_top = std::isfinite(top) ? std::max(look.most_top, top) : look.most_top;
             // (A sphere of no size or none (NaN): never wholly past, so never the voxel world's by cell.)
             look.kept_as_mesh = look.kept_as_mesh || in.moves || !(r >= 0.0);
             look.lo = {std::min(look.lo.x, centre.x - r), std::min(look.lo.y, centre.y - r), std::min(look.lo.z, centre.z - r)};
@@ -3695,6 +3699,24 @@ void Renderer::sway_shadows(const FrameInput& frame) {
     m_sway_grid.assign(static_cast<usize>(side * side), SwayBox{0, {}, {}, -1.0f});
     m_sway_boxes.clear(); // a vector: keeps its room from frame to frame
     const float distance = frame.settings.wind_distance;
+    // A box that sways by `reach`, into its centre's square.
+    const auto add = [&](const DVec3& lo, const DVec3& hi, float reach) {
+        const i64 sx = static_cast<i64>(std::floor(0.5 * (lo.x + hi.x) / k_square));
+        const i64 sz = static_cast<i64>(std::floor(0.5 * (lo.z + hi.z) / k_square));
+        if (grid && sx >= cx && sx < cx + side && sz >= cz && sz < cz + side) {
+            SwayBox& box = m_sway_grid[static_cast<usize>((sz - cz) * side + (sx - cx))];
+            if (box.reach < 0.0f) {
+                box = {0, lo, hi, reach};
+            } else {
+                box.min = {std::min(box.min.x, lo.x), std::min(box.min.y, lo.y), std::min(box.min.z, lo.z)};
+                box.max = {std::max(box.max.x, hi.x), std::max(box.max.y, hi.y), std::max(box.max.z, hi.z)};
+                box.reach = std::max(box.reach, reach);
+            }
+            return;
+        }
+        const u64 key = (static_cast<u64>(sx) << 32) ^ (static_cast<u64>(sz) & 0xFFFF'FFFFu);
+        m_sway_boxes.push_back({key, lo, hi, reach});
+    };
     const auto one = [&](u32 i) {
         const Instance& in = frame.instances[i];
         const usize m = std::min<usize>(in.material, material_limit);
@@ -3722,22 +3744,7 @@ void Renderer::sway_shadows(const FrameInput& frame) {
         const Vec3 c = rotate(in.rotation, Vec3{b.center.x * in.scale.x, b.center.y * in.scale.y, b.center.z * in.scale.z});
         const double r = static_cast<double>(b.radius) * static_cast<double>(scale);
         const DVec3 centre = in.position + DVec3{c.x, c.y, c.z};
-        const DVec3 lo = centre - DVec3{r, r, r}, hi = centre + DVec3{r, r, r};
-        const i64 sx = static_cast<i64>(std::floor(centre.x / k_square));
-        const i64 sz = static_cast<i64>(std::floor(centre.z / k_square));
-        if (grid && sx >= cx && sx < cx + side && sz >= cz && sz < cz + side) {
-            SwayBox& box = m_sway_grid[static_cast<usize>((sz - cz) * side + (sx - cx))];
-            if (box.reach < 0.0f) {
-                box = {0, lo, hi, reach};
-            } else {
-                box.min = {std::min(box.min.x, lo.x), std::min(box.min.y, lo.y), std::min(box.min.z, lo.z)};
-                box.max = {std::max(box.max.x, hi.x), std::max(box.max.y, hi.y), std::max(box.max.z, hi.z)};
-                box.reach = std::max(box.reach, reach);
-            }
-            return;
-        }
-        const u64 key = (static_cast<u64>(sx) << 32) ^ (static_cast<u64>(sz) & 0xFFFF'FFFFu);
-        m_sway_boxes.push_back({key, lo, hi, reach});
+        add(centre - DVec3{r, r, r}, centre + DVec3{r, r, r}, reach);
     };
     // (A cell wholly past the wind's distance, or of materials that do not sway, has none that sways.)
     each_valid(
@@ -3747,6 +3754,31 @@ void Renderer::sway_shadows(const FrameInput& frame) {
                 sways = sways || m_material_sways[std::min<usize>(c.look->materials[k], material_limit)] != 0;
             }
             if (!sways || !(nearest2(c.look->at_lo, c.look->at_hi, eye) < wind_distance * wind_distance)) {
+                return;
+            }
+            // A cell drawn whole, wholly near enough that none fades, all of whose materials sway and
+            // none of whose meshes is skinned: by its squares' boxes (CellLook::squares, round its
+            // instances' spheres), as tall as its tallest sways (its kept ones one by one).
+            const CellLook& look = *c.look;
+            bool all_sway = look.material_count > 0;
+            for (u32 k = 0; all_sway && k < look.material_count; ++k) {
+                all_sway = m_material_sways[std::min<usize>(look.materials[k], material_limit)] != 0;
+            }
+            for (u32 k = 0; all_sway && k < look.mesh_count; ++k) {
+                all_sway = m_meshes[look.meshes[k]].skin == nullptr && m_meshes[look.meshes[k]].top > 0.0f;
+            }
+            const double unfaded = wind_distance * 2.0 / 3.0;
+            if (grid && all_sway && look.usable && c.drawn + look.holes.size() == look.count &&
+                farthest2(look.at_lo, look.at_hi, eye) <= unfaded * unfaded) {
+                float reach = 0.0f;
+                for (u32 k = 0; k < look.material_count; ++k) {
+                    const auto& lean = m_material_lean[std::min<usize>(look.materials[k], material_limit)];
+                    reach = std::max(reach, lean.first * look.most_top + lean.second);
+                }
+                for (const CellLook::Square& q : look.squares) {
+                    if (q.lo.x <= q.hi.x) add(q.lo, q.hi, reach);
+                }
+                for (const u32 r : look.kept) one(look.first + r);
                 return;
             }
             for (u32 s = c.at; s < c.at + c.drawn; ++s) one(m_valid[s]);

@@ -2565,6 +2565,7 @@ private:
         std::array<u32, k_kept> materials{};
         u32 mesh_count = 0, material_count = 0;
         double most_radius = 0.0; // the largest of its spheres (as the far field judges them)
+        float most_top = 0.0f;    // the tallest of its meshes' tops times their largest scale (not kept ones': wind)
         bool kept_as_mesh = false; // one moves (or its sphere is no number): never left to the voxel world
         bool finite = true;        // every instance's place and sphere finite (else not usable)
         std::vector<u32> holes; // its instances with no mesh (k_no_mesh: never drawn), from its first
