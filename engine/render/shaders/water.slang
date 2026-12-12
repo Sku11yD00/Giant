@@ -102,6 +102,8 @@ static const float k_ice_still = 0.8;          // metres a second: running water
 static const float k_ice_f0 = 0.018;           // reflectance seen straight down (n 1.31)
 static const float3 k_ice_albedo = float3(0.07, 0.09, 0.11); // clear ice over dark water (most light lost into it: black ice)
 static const float3 k_ice_snow = float3(0.88, 0.91, 0.97);   // snow lying on it (as on the ground)
+static const float k_ice_sky = 0.72;        // share of the open sky's light it sees in its hollow
+static const float k_ice_banks = 0.09;      // share of the sun's light on snowed banks they give back to it
 static const float k_caustic_fade = 10.0;    // metres of depth over which caustics blur away (e-folding)
 static const float k_caustic_ripples = 3.0;  // the waves' curvature taken this many times: they stand for many finer ripples, which focus more
 static const float k_water_cone = 0.05;      // the voxel cone's width (tangent) for the mirror (trace_reflection widens it to a sixth of its distance)
@@ -996,9 +998,13 @@ float4 ps_main(WaterVaryings i) : SV_Target {
     float mirror_share = fresnel; // how much of the mirror shows (the water's, the ice's where frozen)
     if (frozen > 0.0) {
         const float3 albedo = lerp(k_ice_albedo, k_ice_snow, snowed / max(frozen, 1e-4));
-        // (The sky's light a little shut out, as the ground's beside it in its hollow:
-        // the open sky's whole read snow on ice bluer than the snow on its banks.)
-        float3 ice_light = albedo * (sky_up * 0.8 + f.sun_light.rgb * (saturate(dot(n, l)) * sun * 0.31830989));
+        // (The sky's light a little shut out by the hollow it lies in, and the light its
+        // snowed banks give back of the sun in its place: in shadow the ground beside it
+        // has that from the voxels' bounce, which the water pass does not trace (that cost
+        // a quarter more). With the sky's alone, shaded snow on ice read bluer and darker
+        // than shaded snow on its banks: PC ice1, 52/77/89 against 65/84/85 at 16:00.)
+        const float3 banks = k_ice_snow * f.sun_light.rgb * (saturate(f.sun_direction.y) * sky.snow_cover * k_ice_banks * 0.31830989);
+        float3 ice_light = albedo * (sky_up * k_ice_sky + banks + f.sun_light.rgb * (saturate(dot(n, l)) * sun * 0.31830989));
         if (have) {
             ice_light += albedo * lamp_diffuse(e, f, i.position.xy, p, own_view_z, n);
         }
