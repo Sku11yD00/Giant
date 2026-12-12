@@ -645,9 +645,11 @@ float storm_tau_to_sun(Sky s, Storm c, float3 p, float y, float2 lean, float lum
     // In the anvil, at its own density there rather than the tower's (storm_cloud: thinning
     // out to its lip, fading out over its outer part): light gets through its thin outer
     // reaches, so its rim glows round a darker middle (checked against a model of the march
-    // before the PC: no arc where storm_reach's circle ends, no line along the lip).
-    const float thin_out = x > 0.0 ? lerp(1.0, 0.2, x * x) *
-                                         (0.3 + 0.7 * saturate((1.0 - length(q) / max(c.anvil * (0.8 + 0.4 * lumps), 1.0)) * 1.5))
+    // before the PC: no arc where storm_reach's circle ends, no line along the lip). Thinned
+    // faster than storm_cloud's own lip (sqrt, down to a tenth) so its sunlit side reads cream,
+    // not grey (PC polish5: the rim was a pale grey sheen).
+    const float thin_out = x > 0.0 ? lerp(1.0, 0.1, sqrt(x)) *
+                                         (0.15 + 0.85 * saturate((1.0 - length(q) / max(c.anvil * (0.8 + 0.4 * lumps), 1.0)) * 1.5))
                                    : 1.0;
     // (At least a few hundred metres of it above: a rim's underside is not lit as if outside.)
     return max(min(side, up), min(up, 400.0)) * 0.5 * k_storm_extinction * thin_out * smoothstep(0.0, 0.3, c.strength);
