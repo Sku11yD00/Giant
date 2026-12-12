@@ -1557,7 +1557,7 @@ cut into tiles, one per world cell, kept in `Scene::terrain`:
   triangles (256 at 64 samples) however far. An undo step holds copies of the tiles a command changed
   (before and after), and a scene swap's undo side the whole terrain. One
   material for all of it (changing it rebuilds every cell with ground,
-  once); painted layers and erosion come later. Like lighting, a changed
+  once); painted layers come later (erosion is a ground recipe step). Like lighting, a changed
   terrain material does not count as an unsaved cell.
 - **Terrain editor (N3 part 5).** Brushes (`engine/world/include/giant/world/terrain_brush.h`):
   a round brush of a radius, full strength inside `radius * (1 - falloff)`
@@ -2268,6 +2268,31 @@ moved, turned off or given other numbers, and the ground follows.
   built). A call that changes neither the steps nor the ground makes no
   water and so reports no `water_left_out`; hand sculpting under a river
   does not remake its water until the recipe next changes.
+- **Rain (piece 12).** An `erode` step wears the ground inside its outline
+  (at most 512 m across each way): `amount` drops a square metre (0.05
+  to 4) fall where `seed` puts them on a 1 m grid over the outline's box,
+  and each runs downhill for up to 32 steps (after Beyer 2015: a little
+  inertia, soil taken where it speeds up, at most what it fell and 0.5 m
+  a step, from the samples less than 2 m from the corner it left, and
+  laid down where it slows or climbs;
+  what it still carries when it dries out stays where it stopped, and
+  what runs off the grid leaves with it). `prepare_recipe` works it out
+  once from the ground the steps before leave, as a grid of what changed
+  (`RecipeChannel::change`), which the step adds, bilinearly, faded in
+  over its falloff; like a river it reads all its area (its grid, 3 m
+  past the outline's box: `recipe_step_reads`), so a change anywhere
+  there moves all of it. A command works out only the rivers, paths and
+  erode steps whose area reaches the tiles it makes again, those a later
+  one it works out reads, and every river of the new list (their water),
+  and reads at each place only the steps whose area reaches it. Drops are placed by an integer hash
+  and worked with + - * / and sqrt alone, so the same seed wears the same
+  ground everywhere. Its cost, the grid's heights through the steps before
+  and every drop's steps, counts in `k_max_recipe_work` (the most rain
+  over the largest outline is about 2.5 s in a release build, and a
+  command works it out for the recipe as it was and as it is). At 1 drop a
+  square metre a slope of rolling hills loses about 0.15 m on average,
+  gullies up to about 1.7 m, and about four fifths of it is laid down
+  again below.
 - **The ground follows by the difference.** `set_ground_recipe` takes the
   whole list. Each height in reach becomes `height + (recipe as it is -
   recipe as it was)` there, so what was sculpted by hand on top of the
@@ -2289,7 +2314,8 @@ moved, turned off or given other numbers, and the ground follows.
 - **In the editor.** The Scene panel's "Ground recipe" lists the steps:
   turn one off, move it, change its numbers (the ground is made again when
   a number is let go, not each frame), keep it round the camera, add
-  noise, terraces, raises, flattening or a height map. Outlines of other
+  noise, terraces, raises, flattening, rain (256 m round the camera) or a
+  height map. Outlines of other
   shapes and exact rectangles are set over MCP.
 - **The same on every machine.** `ground_recipe.cpp` is built with no
   fused multiply-adds (`-ffp-contract=off`), and a test holds the noise to
@@ -2310,8 +2336,8 @@ moved, turned off or given other numbers, and the ground follows.
   changes meanwhile.
 - **Limits for now.** The work is done between frames on the main thread
   under the caps of the other terrain commands (4096 tiles a command) and
-  its own (`k_max_recipe_work`: heights taken through steps, a few seconds
-  at the worst); every map is read again each command. Ground
+  its own (`k_max_recipe_work`: heights taken through steps and drops'
+  steps, about 10 s in a release build at the worst); every map is read again each command. Ground
   brought in for a change is read and changed between frames like any
   other; a very large world is changed a region at a time (4096 cells). Maps are
   .r16, .raw, .pgm and .png (8 or 16 bits, `texture::decode_grey16`; a

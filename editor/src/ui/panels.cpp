@@ -858,6 +858,14 @@ void EditorPanels::draw_ground_recipe() {
                 ImGui::Text("Along %u points", static_cast<unsigned>(s.path.size()));
                 number("Steepest grade", "amount", s.amount, 0.005f, 0.01f, 1.0f, "%.3f");
                 break;
+            case world::RecipeStepKind::erode:
+                number("Rain (drops a square metre)", "amount", s.amount, 0.01f, 0.05f, 4.0f, "%.2f");
+                if (ImGui::SmallButton("Other drops")) {
+                    ai::Json list = all();
+                    list[i]["seed"] = (s.seed * 1664525u + 1013904223u) & world::k_max_recipe_seed;
+                    set(std::move(list));
+                }
+                break;
             }
             const bool along_path = s.kind == world::RecipeStepKind::river || s.kind == world::RecipeStepKind::path;
             if (along_path) {
@@ -865,7 +873,8 @@ void EditorPanels::draw_ground_recipe() {
             } else if (!s.outline.empty()) {
                 ImGui::Text("Inside an outline of %u points", static_cast<unsigned>(s.outline.size()));
                 ImGui::SameLine();
-                if (ImGui::SmallButton("Everywhere")) {
+                // (Rain falls only inside an outline: an erode step keeps its own.)
+                if (s.kind != world::RecipeStepKind::erode && ImGui::SmallButton("Everywhere")) {
                     ai::Json list = all();
                     list[i].erase("outline");
                     set(std::move(list));
@@ -892,6 +901,13 @@ void EditorPanels::draw_ground_recipe() {
     if (ImGui::SmallButton("+ Terrace")) add({{"kind", "terrace"}, {"amount", 4.0}});
     ImGui::SameLine();
     if (ImGui::SmallButton("+ Raise")) add({{"kind", "raise"}, {"amount", 1.0}});
+    ImGui::SameLine();
+    if (ImGui::SmallButton("+ Erode")) {
+        // Rain over 256 m round the camera, as a start.
+        const DVec3 c = m_state.camera.position;
+        add({{"kind", "erode"}, {"amount", 1.0}, {"falloff", 16.0},
+             {"outline", {{c.x - 128.0, c.z - 128.0}, {c.x + 128.0, c.z - 128.0}, {c.x + 128.0, c.z + 128.0}, {c.x - 128.0, c.z + 128.0}}}});
+    }
     ImGui::SameLine();
     if (ImGui::SmallButton("+ Flatten")) {
         // To the ground under the camera, as a start.
