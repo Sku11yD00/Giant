@@ -3549,7 +3549,7 @@ const Renderer::CellLook* Renderer::cell_look(const FrameInput& frame, const Cel
     look.meshes_version = 0;
     look.mesh_count = look.material_count = 0;
     look.most_radius = 0.0;
-    look.most_top = 0.0f;
+    look.most_scale = 0.0f;
     look.kept_as_mesh = false;
     look.finite = true;
     look.holes.clear(); // (its room kept)
@@ -3596,9 +3596,8 @@ const Renderer::CellLook* Renderer::cell_look(const FrameInput& frame, const Cel
             look.kept.push_back(i - cell.first);
         } else {
             look.most_radius = std::max(look.most_radius, r);
-            const float top = m_meshes[in.mesh].top *
-                              std::max({std::fabs(in.scale.x), std::fabs(in.scale.y), std::fabs(in.scale.z)});
-            look.most_top = std::isfinite(top) ? std::max(look.most_top, top) : look.most_top;
+            const float scale = std::max({std::fabs(in.scale.x), std::fabs(in.scale.y), std::fabs(in.scale.z)});
+            look.most_scale = std::isfinite(scale) ? std::max(look.most_scale, scale) : look.most_scale;
             // (A sphere of no size or none (NaN): never wholly past, so never the voxel world's by cell.)
             look.kept_as_mesh = look.kept_as_mesh || in.moves || !(r >= 0.0);
             look.lo = {std::min(look.lo.x, centre.x - r), std::min(look.lo.y, centre.y - r), std::min(look.lo.z, centre.z - r)};
@@ -3737,8 +3736,8 @@ void Renderer::sway_shadows(const FrameInput& frame) {
         const float fade = std::clamp((distance - away) / (distance / 3.0f), 0.0f, 1.0f);
         const float scale = std::max({std::fabs(in.scale.x), std::fabs(in.scale.y), std::fabs(in.scale.z)});
         const float reach = (m_material_lean[m].first * mesh.top * scale + m_material_lean[m].second) * fade;
-        if (!(reach > 0.0f)) {
-            return;
+        if (!(reach > 0.0f) || !std::isfinite(reach)) {
+            return; // (a reach of no size, or none: a box of inf would hide its square's others)
         }
         const geometry::Sphere& b = mesh.data->bounds;
         const Vec3 c = rotate(in.rotation, Vec3{b.center.x * in.scale.x, b.center.y * in.scale.y, b.center.z * in.scale.z});
@@ -3770,16 +3769,22 @@ void Renderer::sway_shadows(const FrameInput& frame) {
             const double unfaded = wind_distance * 2.0 / 3.0;
             if (grid && all_sway && look.usable && c.drawn + look.holes.size() == look.count &&
                 farthest2(look.at_lo, look.at_hi, eye) <= unfaded * unfaded) {
+                // (The tallest of its meshes as they are now, at its largest scale: a mesh made again under
+                // its id with the same sphere may stand taller than when the look was made.)
+                float top = 0.0f;
+                for (u32 k = 0; k < look.mesh_count; ++k) top = std::max(top, m_meshes[look.meshes[k]].top);
                 float reach = 0.0f;
                 for (u32 k = 0; k < look.material_count; ++k) {
                     const auto& lean = m_material_lean[std::min<usize>(look.materials[k], material_limit)];
-                    reach = std::max(reach, lean.first * look.most_top + lean.second);
+                    reach = std::max(reach, lean.first * top * look.most_scale + lean.second);
                 }
-                for (const CellLook::Square& q : look.squares) {
-                    if (q.lo.x <= q.hi.x) add(q.lo, q.hi, reach);
+                if (std::isfinite(reach)) {
+                    for (const CellLook::Square& q : look.squares) {
+                        if (q.lo.x <= q.hi.x && reach > 0.0f) add(q.lo, q.hi, reach);
+                    }
+                    for (const u32 r : look.kept) one(look.first + r);
+                    return;
                 }
-                for (const u32 r : look.kept) one(look.first + r);
-                return;
             }
             for (u32 s = c.at; s < c.at + c.drawn; ++s) one(m_valid[s]);
         },

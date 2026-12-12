@@ -734,6 +734,30 @@ float shadow_soften(Shadows s, ByteAddressBuffer levels, ByteAddressBuffer table
                             single = one && lit >= 0.0;
                             if (single) {
                                 over = 1.0;
+                                // Over the last quarter of the step, into what the next step begins with: the
+                                // tent half as wide in texels from the level one coarser, its lookup as that
+                                // step's (so no line where the width passes a level). Ungrown here, each by its
+                                // own texels.
+                                // (Not into the search's level below: that step is the wider level's own
+                                // tent, as wide as this one's at its end.)
+                                const float into = upper + 1 < search.level ? saturate((between - 0.75) * 4.0) : 0.0;
+                                if (into > 0.0) {
+                                    ShadowAt next = shadow_at(s, levels, table, view, level - 1, world, n, tangent, push, 12.0);
+                                    next.depth += 3.0 * next.lv.texel_size * s.depth_scale;
+                                    if (ask && next.inside) {
+                                        shadow_request(s, level - 1, next.slot);
+                                    }
+                                    const bool next_room = all(next.uv >= float2(k_shadow_tent_fine, k_shadow_tent_fine)) &&
+                                                           all(next.uv < float2(k_shadow_window - k_shadow_tent_fine, k_shadow_window - k_shadow_tent_fine));
+                                    const float other = next.inside && next_room && next.drawn ? shadow_tent12(next, table, atlas, radius * 0.5) : -1.0;
+                                    if (other >= 0.0) {
+                                        const float g2 = grown * 3.0 / (radius * 0.5);
+                                        const float a1 = 1.0 - saturate((1.0 - lit - g) / (1.0 - g));
+                                        const float a2 = 1.0 - saturate((1.0 - other - g2) / (1.0 - g2));
+                                        lit = lerp(a1, a2, into);
+                                        g = 0.0; // (ungrown above)
+                                    }
+                                }
                             }
                         }
                     }
