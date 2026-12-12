@@ -609,7 +609,7 @@ float storm_cloud(Sky s, Storm c, float3 p, float y, float2 lean, out float rain
 // The metres of storm cloud towards the sun from a point in it (out
 // through its side or its top, whichever first): its optical depth at
 // about the cloud's mean density, no reads.
-float storm_tau_to_sun(Sky s, Storm c, float3 p, float y, float2 lean) {
+float storm_tau_to_sun(Sky s, Storm c, float3 p, float y, float2 lean, float lumps) {
     const float hn = saturate((y - c.base) / (c.top - c.base));
     float spread;
     const float core_reach = storm_reach(c, hn, spread);
@@ -628,6 +628,12 @@ float storm_tau_to_sun(Sky s, Storm c, float3 p, float y, float2 lean) {
         const float b = dot(q, d);
         const float k = b * b - a * (dot(q, q) - reach * reach);
         side = k > 0.0 ? max((-b + sqrt(k)) / a, 0.0) : 0.0;
+        // (Its edge thins out over the outer part of its reach (storm_cloud's fade, by its
+        // lumps there): from a point in that thinning the cloud on to the edge is thinner
+        // still, its depth about half this point's density along the way, not the mean's.)
+        const float edge = reach * (0.8 + 0.4 * lumps);
+        const float thinning = saturate((1.0 - length(q) / max(edge, 1.0)) * 1.5);
+        side *= 0.2 + 0.8 * thinning;
     }
     // Up through the cloud over it: to the anvil's own top there (sinking
     // out to its edge, as storm_cloud's `over`), not the tower's: the
@@ -734,7 +740,7 @@ float4 march_storm(Sky s, Storm c, float3 dir, float scene, float jitter, float3
                 // Dark below, bright where the sun meets its top; the
                 // lightning lights it from inside.
                 const float3 ambient = lerp(below * 0.5 + above * 0.3, above, hn) * lerp(0.45, 1.0, hn);
-                in_light = s.sun_light * cloud_sun_scatter(storm_tau_to_sun(s, c, p, y, lean), phases) + ambient * 0.33;
+                in_light = s.sun_light * cloud_sun_scatter(storm_tau_to_sun(s, c, p, y, lean, lumps), phases) + ambient * 0.33;
                 // (From the strike's own place, dimming through the cloud round it.)
                 // (Stretched up and down along the channel, broken up by the billows: not a round disc.)
                 const float3 q = (float3(p.x, y, p.z) - c.flash_at) * float3(1.0, 0.45, 1.0);
