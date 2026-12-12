@@ -1005,7 +1005,7 @@ float4 ps_main(WaterVaryings i) : SV_Target {
         // than shaded snow on its banks: PC ice1, 52/77/89 against 65/84/85 at 16:00.)
         // (Under a cloud's shadow the banks lie in it too.)
         const float3 banks = k_ice_snow * f.sun_light.rgb *
-                             (saturate(f.sun_direction.y) * saturate(sky.snow_cover) * cloud_shadow(sky, p) * k_ice_banks * 0.31830989);
+                             (saturate(f.sun_direction.y) * ((sky.weather_flags & 2u) != 0u ? saturate(sky.snow_cover) : 0.0) * cloud_shadow(sky, p) * k_ice_banks * 0.31830989);
         float3 ice_light = albedo * (sky_up * k_ice_sky + banks + f.sun_light.rgb * (saturate(dot(n, l)) * sun * 0.31830989));
         if (have) {
             ice_light += albedo * lamp_diffuse(e, f, i.position.xy, p, own_view_z, n);
