@@ -8,6 +8,7 @@ giant_module(world
   src/terrain_brush.cpp
   src/height_map.cpp
   src/ground_recipe.cpp
+  src/recipe_water.cpp
   src/scatter.cpp
   src/weather.cpp
   src/wind.cpp

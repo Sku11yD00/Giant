@@ -853,6 +853,7 @@ struct Water {
     float turbidity = 0.1f;           // 0 clear to 1 muddy: how much light it scatters back
     float waves = 1.0f;               // 0 still to 4: how high the wind raises its waves
     bool visible = true;              // hidden: not there (not drawn, nothing floats)
+    bool from_recipe = false;         // made by the ground recipe's rivers (made again when it changes)
     bool operator==(const Water&) const = default;
 };
 

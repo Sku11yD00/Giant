@@ -12,6 +12,18 @@
 // lies everywhere unless it has an outline (a polygon on the ground);
 // import and stamp lie in their rectangle, cut by the outline if there is
 // one. `falloff` metres inside the area's edge the step fades in.
+//
+// Rivers and paths follow a spline (`path`, points with a width each)
+// and read the ground the steps before them leave along it. A river's
+// water level never runs uphill (the best level that only falls, so it
+// cuts through rises and fills dips as pools); each stretch is classed by
+// how steeply its level falls (Montgomery and Buffington's channel types:
+// pool-riffle, plane-bed, step-pool, cascade, and falls where it drops),
+// and its bed is carved to match: pools and riffles, steps with plunge
+// pools, a rough boulder bed, a pool at the foot of a fall. A path keeps
+// a smoothed level along it, flat across, cut into slopes and built up
+// over dips. Both fade into the ground over `falloff` metres past their
+// edge, and only lower the ground beside them (a path also raises it).
 #pragma once
 
 #include "giant/core/types.h"
@@ -19,6 +31,7 @@
 #include "giant/world/terrain_brush.h"
 
 #include <optional>
+#include <utility>
 #include <span>
 #include <string>
 #include <string_view>
@@ -26,7 +39,7 @@
 
 namespace giant::world {
 
-enum class RecipeStepKind : u8 { import, stamp, noise, terrace, raise, flatten };
+enum class RecipeStepKind : u8 { import, stamp, noise, terrace, raise, flatten, river, path };
 const char* recipe_step_kind_name(RecipeStepKind kind);
 std::optional<RecipeStepKind> recipe_step_kind_of(std::string_view name);
 
@@ -37,6 +50,17 @@ constexpr float k_max_recipe_wavelength = 65536.0f; // metres
 constexpr u32 k_max_recipe_octaves = 8;
 constexpr usize k_max_recipe_name = 128;        // bytes
 constexpr u32 k_max_recipe_seed = 2147483647u;
+constexpr usize k_max_recipe_path = 1024;        // spline points of a river or path
+constexpr double k_max_recipe_path_length = 65536.0; // metres along it
+constexpr float k_max_recipe_path_width = 512.0f; // metres
+
+// A point of a river's or path's spline, and its width there (metres, across).
+struct RecipePathPoint {
+    double x = 0.0;
+    double z = 0.0;
+    float width = 8.0f;
+    bool operator==(const RecipePathPoint&) const = default;
+};
 
 struct RecipeStep {
     std::string name; // the author's, shown in the editor (may be empty)
@@ -73,6 +97,13 @@ struct RecipeStep {
     bool ridged = false;
     float sharpness = 0.8f;
     float height = 0.0f;
+
+    // river, path: the spline through `path` (upstream first for a river), 2 or more points.
+    // river: `amount` metres of water over its bed (default 1). path: `amount` the steepest grade
+    // it keeps, rise over run (0.01 to 1; it runs in the ground's own grade where that is gentler).
+    std::vector<RecipePathPoint> path;
+    // river: whether it carries water (recipe_water.h makes it); not part of the ground it makes.
+    bool water = true;
 
     // The same name, the same ground (recipe_steps_alike) and, with a map, the same mark.
     bool operator==(const RecipeStep& other) const;
@@ -118,12 +149,64 @@ RecipeArea recipe_changed_area(const GroundRecipe& before, const GroundRecipe& a
 // none, or whose file could not be read: such a step leaves the ground alone).
 using RecipeMaps = std::span<const HeightMap* const>;
 
+// How a stretch of river runs, by how steeply its water falls (Montgomery and Buffington 1997).
+enum class ChannelType : u8 { pool, pool_riffle, plane_bed, step_pool, cascade, falls };
+const char* channel_type_name(ChannelType type);
+// The class of a stretch falling `slope` (rise over run): pool (still water, a lake in a dip)
+// under 0.1%, pool-riffle under 1.5%, plane-bed under 3%, step-pool under 7.5%, cascade beyond;
+// falls where it drops more steeply than 1 in 2.
+ChannelType channel_type_of(double slope);
+
+// A river or path worked out along its spline from the ground the steps before it leave
+// (prepare_recipe): samples about a metre apart, upstream first.
+struct RecipeChannel {
+    struct Sample {
+        double x = 0.0, z = 0.0;
+        double along = 0.0;   // metres from the first point
+        float width = 0.0f;
+        float ground = 0.0f;  // the ground the steps before leave at the middle
+        float level = 0.0f;   // river: its water; path: its surface
+        float bed = 0.0f;     // river: its bed at the middle; path: its surface
+        ChannelType type = ChannelType::plane_bed;
+        float pool = 0.0f;    // river: how much it is a pool here (0 to 1, blended over a width)
+    };
+    std::vector<Sample> samples;
+    // Stretches of one type: [from, to) sample indices.
+    struct Stretch {
+        usize from = 0, to = 0;
+        ChannelType type = ChannelType::plane_bed;
+        double slope = 0.0; // its water's fall over its length
+    };
+    std::vector<Stretch> stretches;
+    double reach = 0.0; // half the widest width and the falloff: how far from the middle it acts
+    // Samples by square of `bin` metres (the reach at least), for finding the spline near a place:
+    // (the square's key, the sample), sorted, so only squares holding samples take room.
+    double bin = 1.0;
+    std::vector<std::pair<u64, u32>> squares;
+};
+
+// What a recipe's rivers and paths need, worked out once for many heights: `channels[i]` for a river
+// or path at `steps[i]`, empty for the other steps.
+struct RecipePrepared {
+    std::vector<RecipeChannel> channels;
+};
+// Works out every river and path (each sample reading the steps before it: about
+// recipe_step_samples x its index heights through steps).
+RecipePrepared prepare_recipe(const GroundRecipe& recipe, RecipeMaps maps);
+// How many samples a river's or path's spline has (0 for other steps and those turned off).
+usize recipe_step_samples(const RecipeStep& step);
+
 // How much of a step is taken at a place: 0 outside its area, `strength` well inside.
 float recipe_step_weight(const RecipeStep& step, double x, double z);
-// The height a step leaves at a place where the steps before it left `h`.
-float recipe_step_height(const RecipeStep& step, const HeightMap* map, double x, double z, float h);
-// The recipe's ground at a place, from `base` (the height under the first step).
-float recipe_height(const GroundRecipe& recipe, RecipeMaps maps, double x, double z, float base = 0.0f);
+// The height a step leaves at a place where the steps before it left `h`. A river or path needs its
+// channel (prepare_recipe's; without one it leaves the ground alone).
+float recipe_step_height(const RecipeStep& step, const HeightMap* map, double x, double z, float h,
+                         const RecipeChannel* channel = nullptr);
+// The recipe's ground at a place, from `base` (the height under the first step; prepare_recipe
+// works its rivers and paths out from 0). Without `prepared`, it is worked out for this call: give
+// it for more than a few heights of a recipe with rivers or paths.
+float recipe_height(const GroundRecipe& recipe, RecipeMaps maps, double x, double z, float base = 0.0f,
+                    const RecipePrepared* prepared = nullptr);
 
 // Smooth noise, -1 to 1, the same for the same place and seed on every machine (the file is
 // built with no fused multiply-adds, which would differ between processors).

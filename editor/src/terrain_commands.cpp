@@ -13,6 +13,7 @@
 #include "giant/core/text.h"
 #include "giant/texture/texture.h"
 #include "giant/world/ground_recipe.h"
+#include "giant/world/recipe_water.h"
 #include "giant/world/height_map.h"
 #include "giant/world/terrain_brush.h"
 
@@ -939,7 +940,16 @@ void register_terrain_commands(ai::CommandRegistry& registry, EditorState& state
          "`low`, `high` (and are given back with `made_with`, the editor's mark of the map the ground "
          "was made with: leave it as read); noise takes `amount` (metres either side), `wavelength`, `octaves`, `seed`, "
          "`ridged`; terrace takes `amount` (metres a step) and `sharpness` 0 to 1; raise takes "
-         "`amount`; flatten takes `height`. An import step makes tiles where its rectangle has none; "
+         "`amount`; flatten takes `height`; river and path take `path` (2 or more {x, z, width} points along a "
+         "spline, upstream first for a river; no outline) and `amount` (river: metres of water over its bed, "
+         "default 1; path: its steepest grade, rise over run, 0.01 to 1), and read the ground the steps before "
+         "them leave along it: a river's water never runs uphill (it cuts through rises and pools in dips), "
+         "each stretch classed by its fall (pool-riffle, plane-bed, step-pool, cascade, falls) and its bed carved "
+         "to match, low banks built up to keep its water in where it runs (where it pools, the ground is only cut); a path is flat across, cut into rises and built over dips; "
+         "both fade out over `falloff` past their edge, and a change under any of a river's or path's length "
+         "moves all of it. A river carries water unless `water` is false: river bodies at its levels and a lake "
+         "over each pool, marked from_recipe and made again whenever the recipe changes (`water` in the result "
+         "names them). An import step makes tiles where its rectangle has none; "
          "every other step shapes the tiles there are. In an open world, ground the changed steps "
          "reach that is not loaded is brought in first: the command then fails with \"loading "
          "ground\", and the same steps given again once get_world shows it loaded are taken (at "
@@ -1038,6 +1048,14 @@ void register_terrain_commands(ai::CommandRegistry& registry, EditorState& state
                      if (was != then.end() && !same_map(was->second.get(), new_maps[i])) {
                          area.add(world::recipe_step_area(recipe.steps[i]));
                      }
+                 }
+                 // A river or path reads the ground along all of it: where the change reaches it, all
+                 // of it may move (recipe_changed_area does the same for changed steps).
+                 for (usize i = first; i < recipe.steps.size(); ++i) {
+                     const world::RecipeStepKind k = recipe.steps[i].kind;
+                     if (k != world::RecipeStepKind::river && k != world::RecipeStepKind::path) continue;
+                     const world::RecipeArea its = world::recipe_step_area(recipe.steps[i]);
+                     if (!area.nowhere() && !its.nowhere() && area.touches(its.x0, its.z0, its.x1, its.z1)) area.add(its);
                  }
              }
              const bool streamed = state.world != nullptr && state.world->active(state.scene_generation);
@@ -1186,6 +1204,11 @@ void register_terrain_commands(ai::CommandRegistry& registry, EditorState& state
                  };
                  usize work = 0;
                  for (usize i = 0; i < recipe.steps.size(); ++i) work += reaching(new_areas[i]) * n * n;
+                 // A river or path reads the steps before it all along its spline, in both lists.
+                 if (!cells.empty()) {
+                     for (usize i = 0; i < recipe.steps.size(); ++i) work += world::recipe_step_samples(recipe.steps[i]) * i;
+                     for (usize i = 0; i < old.steps.size(); ++i) work += world::recipe_step_samples(old.steps[i]) * i;
+                 }
                  for (usize i = first; i < old.steps.size(); ++i) work += reaching(old_areas[i]) * n * n;
                  if (work > k_max_recipe_work) {
                      return CommandResult::failure(
@@ -1194,13 +1217,31 @@ void register_terrain_commands(ai::CommandRegistry& registry, EditorState& state
                          "steps that lie everywhere an outline");
                  }
              }
+             // Rivers and paths, worked out along their splines once for all the heights.
+             const world::RecipePrepared old_prepared = cells.empty() ? world::RecipePrepared{} : world::prepare_recipe(old, old_maps);
+             const world::RecipePrepared new_prepared = cells.empty() ? world::RecipePrepared{} : world::prepare_recipe(recipe, new_maps);
+             // A river given downstream first: its ground rises along it, so its water lies as one flat pool.
+             std::vector<std::string> rising;
+             for (usize i = 0; i < new_prepared.channels.size(); ++i) {
+                 const world::RecipeChannel& ch = new_prepared.channels[i];
+                 if (recipe.steps[i].kind == world::RecipeStepKind::river && ch.samples.size() >= 2 &&
+                     ch.samples.back().ground > ch.samples.front().ground + 0.5f) {
+                     rising.push_back("steps[" + std::to_string(i) + "]");
+                 }
+             }
+             const auto channel = [](const world::RecipePrepared& p, usize i) {
+                 return i < p.channels.size() && !p.channels[i].samples.empty() ? &p.channels[i] : nullptr;
+             };
              std::sort(cells.begin(), cells.end(), [](CellCoord a, CellCoord b) { return a.z != b.z ? a.z < b.z : a.x < b.x; });
              std::shared_ptr<const TileStates> before = std::make_shared<const TileStates>(snapshot(t, cells));
              // The steps both lists start with give one height; from it, each list's own.
-             const auto rest = [first](const world::GroundRecipe& r, const std::vector<const world::HeightMap*>& maps,
-                                       const std::vector<world::RecipeArea>& areas, double x, double z, float h) {
+             const auto rest = [first, &channel](const world::GroundRecipe& r, const std::vector<const world::HeightMap*>& maps,
+                                                 const world::RecipePrepared& prepared,
+                                                 const std::vector<world::RecipeArea>& areas, double x, double z, float h) {
                  for (usize i = first; i < r.steps.size(); ++i) {
-                     if (areas[i].touches(x, z, x, z)) h = world::recipe_step_height(r.steps[i], maps[i], x, z, h);
+                     if (areas[i].touches(x, z, x, z)) {
+                         h = world::recipe_step_height(r.steps[i], maps[i], x, z, h, channel(prepared, i));
+                     }
                  }
                  return h;
              };
@@ -1217,13 +1258,14 @@ void register_terrain_commands(ai::CommandRegistry& registry, EditorState& state
                          float under = 0.0f;
                          for (usize k = 0; k < first; ++k) {
                              if (new_areas[k].touches(x, z, x, z)) {
-                                 under = world::recipe_step_height(recipe.steps[k], new_maps[k], x, z, under);
+                                 under = world::recipe_step_height(recipe.steps[k], new_maps[k], x, z, under,
+                                                                   channel(new_prepared, k));
                              }
                          }
-                         const float to = rest(recipe, new_maps, new_areas, x, z, under);
+                         const float to = rest(recipe, new_maps, new_prepared, new_areas, x, z, under);
                          float& h = heights[j * n + i];
                          const float next =
-                             was == nullptr ? to : h + (to - rest(old, old_maps, old_areas, x, z, under));
+                             was == nullptr ? to : h + (to - rest(old, old_maps, old_prepared, old_areas, x, z, under));
                          const float held = std::clamp(next, -world::k_max_terrain_height, world::k_max_terrain_height);
                          if (held != h) {
                              h = held;
@@ -1236,7 +1278,12 @@ void register_terrain_commands(ai::CommandRegistry& registry, EditorState& state
                      changed.push_back(c);
                  }
              }
-             const auto warn_unseen = [&unseen](Json& out) {
+             const auto warn_unseen = [&unseen, &rising](Json& out) {
+                 if (!rising.empty()) {
+                     out["rivers_running_uphill"] = rising;
+                     out["warning_rivers"] = "the ground at these rivers' last points is higher than at their first: a "
+                                             "river's path goes upstream first, or its water stands as one pool";
+                 }
                  if (unseen.empty()) return;
                  out["maps_changed_unseen"] = unseen;
                  out["warning"] = "these maps changed (or went) while the scene was closed, so the difference between "
@@ -1247,16 +1294,68 @@ void register_terrain_commands(ai::CommandRegistry& registry, EditorState& state
              // bookkeeping): no undo step; the maps read are those the ground was made with.
              bool same_steps = old.steps.size() == recipe.steps.size();
              for (usize i = 0; same_steps && i < recipe.steps.size(); ++i) {
-                 same_steps = old.steps[i].name == recipe.steps[i].name &&
+                 same_steps = old.steps[i].name == recipe.steps[i].name && old.steps[i].water == recipe.steps[i].water &&
                               world::recipe_steps_alike(old.steps[i], recipe.steps[i]);
              }
-             if (same_steps && changed.empty()) {
+             // The water the recipe's rivers carry, made again over the ground as it now is when the
+             // recipe or the ground changed (the scene's other water kept as it is, and where they
+             // come out the same, the list too).
+             std::vector<world::Water> waters_after = state.scene.water;
+             std::vector<std::string> water_left_out;
+             bool waters_cut = false;
+             if (!same_steps || !changed.empty()) {
+                 const bool rivers = std::any_of(recipe.steps.begin(), recipe.steps.end(), [](const world::RecipeStep& s) {
+                     return s.kind == world::RecipeStepKind::river && s.water;
+                 });
+                 std::vector<world::Water> mine, theirs;
+                 std::vector<std::string> taken;
+                 for (const world::Water& w : state.scene.water) {
+                     if (w.from_recipe) {
+                         mine.push_back(w);
+                     } else {
+                         theirs.push_back(w);
+                         taken.push_back(w.name);
+                     }
+                 }
+                 std::vector<world::Water> made;
+                 if (rivers) {
+                     const world::RecipePrepared fresh =
+                         new_prepared.channels.empty() ? world::prepare_recipe(recipe, new_maps) : world::RecipePrepared{};
+                     made = world::recipe_waters(recipe, new_prepared.channels.empty() ? fresh : new_prepared, t, taken,
+                                                 &water_left_out);
+                 }
+                 if (made != mine) {
+                     waters_after = std::move(theirs);
+                     for (world::Water& w : made) {
+                         if (waters_after.size() >= world::k_max_waters) {
+                             waters_cut = true;
+                             break;
+                         }
+                         waters_after.push_back(std::move(w));
+                     }
+                 }
+             }
+             const bool waters_change = waters_after != state.scene.water;
+             const auto recipe_water_json = [&state, &water_left_out, &waters_cut](Json& out) {
+                 Json names = Json::array();
+                 for (const world::Water& w : state.scene.water) {
+                     if (w.from_recipe) names.push_back(w.name);
+                 }
+                 out["water"] = std::move(names);
+                 if (waters_cut) {
+                     out["warning_water"] = "the scene has room for " + std::to_string(world::k_max_waters) +
+                                            " bodies of water: some of the rivers' water was left out";
+                 }
+                 if (!water_left_out.empty()) out["water_left_out"] = water_left_out;
+             };
+             if (same_steps && changed.empty() && !waters_change) {
                  state.scene.recipe = recipe;
                  for (auto& [file, map] : now) files->scenes[generation][file] = map;
                  Json out = {{"tiles_changed", 0},
                              {"tiles_made", 0},
                              {"steps", recipe.steps.size()},
                              {"area", recipe_area_json(area)}};
+                 recipe_water_json(out);
                  warn_unseen(out);
                  return CommandResult::success(std::move(out));
              }
@@ -1284,18 +1383,23 @@ void register_terrain_commands(ai::CommandRegistry& registry, EditorState& state
                      if (map != nullptr) kept[file] = map; else kept.erase(file);
                  }
              };
+             auto water_was = std::make_shared<const std::vector<world::Water>>(state.scene.water);
+             auto water_is = std::make_shared<const std::vector<world::Water>>(std::move(waters_after));
              state.scene.recipe = recipe;
+             if (waters_change) state.scene.water = *water_is;
              remember(*maps_now);
              context.record(scene_change(
                  state,
-                 [&state, before, was, maps_then, remember] {
+                 [&state, before, was, maps_then, remember, water_was, waters_change] {
                      put_back(state.scene.terrain, *before);
                      state.scene.recipe = *was;
+                     if (waters_change) state.scene.water = *water_was;
                      remember(*maps_then);
                  },
-                 [&state, after, is, maps_now, remember] {
+                 [&state, after, is, maps_now, remember, water_is, waters_change] {
                      put_back(state.scene.terrain, *after);
                      state.scene.recipe = *is;
+                     if (waters_change) state.scene.water = *water_is;
                      remember(*maps_now);
                  }));
              Json out = {{"tiles_changed", changed.size() - added},
@@ -1303,6 +1407,7 @@ void register_terrain_commands(ai::CommandRegistry& registry, EditorState& state
                          {"steps", recipe.steps.size()},
                          {"area", recipe_area_json(area)}};
              out["heights"] = height_range(t, changed);
+             recipe_water_json(out);
              warn_unseen(out);
              return CommandResult::success(std::move(out));
          }});

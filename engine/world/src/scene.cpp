@@ -835,6 +835,7 @@ Json water_json(std::span<const Water> waters) {
             o["path"] = std::move(points);
         }
         if (!w.visible) o["visible"] = false;
+        if (w.from_recipe) o["from_recipe"] = true;
         list.push_back(std::move(o));
     }
     return list;
@@ -1007,6 +1008,16 @@ Json recipe_json(const GroundRecipe& recipe) {
         case RecipeStepKind::flatten:
             step["height"] = s.height;
             break;
+        case RecipeStepKind::river:
+        case RecipeStepKind::path: {
+            Json points = Json::array();
+            for (const RecipePathPoint& p : s.path) points.push_back({{"x", p.x}, {"z", p.z}, {"width", p.width}});
+            step["path"] = std::move(points);
+            step["amount"] = s.amount;
+            if (s.kind == RecipeStepKind::river) step["seed"] = s.seed;
+            if (s.kind == RecipeStepKind::river && !s.water) step["water"] = false;
+            break;
+        }
         }
         out.push_back(std::move(step));
     }
@@ -1755,6 +1766,7 @@ void read_water(Reader& root, std::vector<Water>& out, std::string& error) {
         r.number("turbidity", w.turbidity, 0, 1);
         r.number("waves", w.waves, 0, 4);
         r.boolean("visible", w.visible);
+        r.boolean("from_recipe", w.from_recipe);
         if (const Json* outline = r.get("outline", false); outline != nullptr && r.ok()) {
             if (!outline->is_array() || outline->size() > k_max_water_points) {
                 r.fail("outline", "must be an array of at most " + std::to_string(k_max_water_points) + " [x, z] points");
@@ -3291,7 +3303,7 @@ void read_recipe(Reader& root, GroundRecipe& out, std::string& error) {
         if (!r.ok()) return;
         const std::optional<RecipeStepKind> known = recipe_step_kind_of(kind);
         if (!known) {
-            r.fail("kind", "must be import, stamp, noise, terrace, raise or flatten");
+            r.fail("kind", "must be import, stamp, noise, terrace, raise, flatten, river or path");
             return;
         }
         s.kind = *known;
@@ -3366,6 +3378,36 @@ void read_recipe(Reader& root, GroundRecipe& out, std::string& error) {
         case RecipeStepKind::flatten:
             r.number("height", s.height, -10000.0, 10000.0);
             break;
+        case RecipeStepKind::river:
+        case RecipeStepKind::path: {
+            if (s.kind == RecipeStepKind::path) s.amount = 0.1f; // (a grade of 1 in 10 unless given)
+            if (s.kind == RecipeStepKind::river) {
+                i32 seed = static_cast<i32>(s.seed);
+                r.integer("seed", seed, 0, 2147483647);
+                s.seed = static_cast<u32>(seed);
+                r.boolean("water", s.water);
+            }
+            r.number("amount", s.amount, -10000.0, 10000.0);
+            const Json* points = r.get("path", true);
+            if (points == nullptr || !r.ok()) return;
+            if (!points->is_array() || points->size() > k_max_recipe_path) {
+                r.fail("path", "must be an array of at most " + std::to_string(k_max_recipe_path) + " points");
+                return;
+            }
+            for (usize k = 0; k < points->size() && error.empty(); ++k) {
+                Reader pr((*points)[k], path + ".path[" + std::to_string(k) + "]", error);
+                RecipePathPoint along;
+                pr.get("x", true);
+                pr.get("z", true);
+                pr.number("x", along.x, -1.0e7, 1.0e7);
+                pr.number("z", along.z, -1.0e7, 1.0e7);
+                pr.number("width", along.width, 0.5, k_max_recipe_path_width);
+                pr.finish();
+                s.path.push_back(along);
+            }
+            if (!error.empty()) return;
+            break;
+        }
         }
         r.finish();
         if (error.empty()) {
