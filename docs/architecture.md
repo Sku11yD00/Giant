@@ -4248,9 +4248,11 @@ Riding and orders (part 11; `RideState`, editor/src/ride_state.h; `ride`,
 `dismount`, `get_ride`; `OrderState`, editor/src/order_state.h; `order`,
 `get_orders`). Riding: the player is set on her shoulder and carried
 there. The seat is one more kinematic body, a level slab over the shoulder
-joint (a little in toward her neck, its middle over the top of the bone
-capsules there as the file has them at rest, 0.9 of her upper arm's length
-across), sent each frame after the animation to where the pose has the
+joint (a little in toward her neck, its middle over the top of every bone
+capsule that rises from below the joint to under it as the file has them
+at rest: her upper arm's, her collar's and her chest's, which on a
+Character Creator rig is one ball rising over the round of the shoulder;
+0.9 of her upper arm's length across), sent each frame after the animation to where the pose has the
 joint and turned only as she turns on her feet, so who rides stands level
 whatever her arm does; the player is carried on it as a palm carries them
 (`PlayState::carry_on`) and it is named as hers like a limb. A shoulder

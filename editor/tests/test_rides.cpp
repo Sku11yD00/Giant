@@ -31,26 +31,23 @@ using ai::Json;
 
 namespace {
 
-std::string figure_file() {
+// `bytes` written to the ride tests' folder as `name`: its path.
+std::string written(const char* name, const std::vector<u8>& bytes) {
     const std::filesystem::path dir = std::filesystem::temp_directory_path() / "giant_ride_tests";
     std::filesystem::create_directories(dir);
-    const std::filesystem::path path = dir / "reacher.glb";
-    const std::vector<u8> bytes = geometry::testing::skinned_reacher();
+    const std::filesystem::path path = dir / name;
     std::ofstream(path, std::ios::binary).write(reinterpret_cast<const char*>(bytes.data()),
                                                 static_cast<std::streamsize>(bytes.size()));
     return path.generic_string();
 }
 
+std::string figure_file() { return written("reacher.glb", geometry::testing::skinned_reacher()); }
+
 // A Character Creator rig's proportions and names: arms short for her height.
-std::string creator_file() {
-    const std::filesystem::path dir = std::filesystem::temp_directory_path() / "giant_ride_tests";
-    std::filesystem::create_directories(dir);
-    const std::filesystem::path path = dir / "creator.glb";
-    const std::vector<u8> bytes = geometry::testing::skinned_creator_reacher();
-    std::ofstream(path, std::ios::binary).write(reinterpret_cast<const char*>(bytes.data()),
-                                                static_cast<std::streamsize>(bytes.size()));
-    return path.generic_string();
-}
+std::string creator_file() { return written("creator.glb", geometry::testing::skinned_creator_reacher()); }
+
+// The same, her chest's bone capsule rising over the round of her shoulders.
+std::string chested_file() { return written("creator chested.glb", geometry::testing::skinned_creator_chested()); }
 
 constexpr double k_frame = 1.0 / 60.0;
 
@@ -572,4 +569,41 @@ GIANT_TEST("orders: a Character Creator giant grown beside the player comes off 
     GIANT_CHECK(offered.ok);
     if (!offered.ok) GIANT_CHECK(offered.error == "");
     GIANT_CHECK(f.until(30.0, [&] { return f.hands.find(id) != nullptr && f.hands.find(id)->stage == HandState::Stage::offered; }));
+}
+
+GIANT_TEST("rides: a Character Creator giant's seat stands over her chest's capsule, which rises over her shoulder") {
+    // Her limbs are bodies at this size. The seat was set clear of her upper arm's and collar's
+    // capsules only: it stood within her chest's, which pushed the player up and aside as they
+    // were lifted onto it (with a chest's ball bigger, as the owner's character's is, off it).
+    Fixture f;
+    f.file = chested_file();
+    const world::EntityId id = f.figure(0.0, 0.0, false);
+    f.frame();
+    f.simulate();
+    GIANT_CHECK(f.growth.grow(f.state.scene, id, 12.0f, 0.0).empty());
+    f.frames(0.5);
+    f.start_play({0.0, 2.0, 8.0});
+    GIANT_CHECK(f.limbs.stats().bodies > 0);
+    // She comes, takes them in her hand, and sets them on her shoulder.
+    GIANT_CHECK(f.run("order", {{"id", id}, {"order", "pick_up"}}).ok);
+    GIANT_CHECK(f.until(60.0, [&] { return f.order_state(id) == "done" || f.order_state(id) == "failed"; }));
+    GIANT_CHECK(f.order_state(id) == "done");
+    const ai::CommandResult asked = f.run("ride", {{"id", id}});
+    GIANT_CHECK(asked.ok);
+    if (!asked.ok) std::fprintf(stderr, "    %s\n", asked.error.c_str());
+    GIANT_CHECK(f.until(30.0, [&] { return f.rides.riding() == nullptr || f.rides.riding()->stage == RideState::Stage::riding; }));
+    // Nothing of hers stands up through the seat: from just over it, down, the seat is met first.
+    const RideState::Ride* seated = f.rides.riding();
+    GIANT_CHECK(seated != nullptr);
+    if (seated == nullptr) return;
+    sim::PhysicsWorld::RayFilter hers;
+    hers.accept = [&](sim::BodyId body, u64) { return f.physics.stand_in(body) == id; };
+    const auto met = f.physics.world().raycast(seated->seat_at + DVec3{0.0, 0.5, 0.0}, {0.0f, -1.0f, 0.0f}, 2.0, hers);
+    GIANT_CHECK(met.has_value() && met->body == seated->seat);
+    f.frames(3.0);
+    const RideState::Ride* ride = f.rides.riding();
+    GIANT_CHECK(ride != nullptr && ride->stage == RideState::Stage::riding);
+    if (ride == nullptr) return;
+    GIANT_CHECK(f.player().carrier == ride->seat && f.player().ground == ride->seat &&
+                apart(f.player().position, ride->seat_at) < 0.3);
 }

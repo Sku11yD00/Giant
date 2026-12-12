@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <limits>
 #include <utility>
 
 namespace giant::editor {
@@ -35,14 +36,34 @@ DVec3 plus(const DVec3& p, const Vec3& v) {
     return p + DVec3{static_cast<double>(v.x), static_cast<double>(v.y), static_cast<double>(v.z)};
 }
 
+// The seat's middle in model space: a little in from the shoulder joint, toward her neck, and
+// `rise` above it (over the round of her shoulder).
+Vec3 seat_middle(const RideState::Ride& r, const std::vector<Mat4>& model, float rise) {
+    const Vec3 shoulder = place_of(model[r.joints.upper_arm[r.side]]);
+    const Vec3 other = place_of(model[r.joints.upper_arm[1 - r.side]]);
+    return shoulder + (other - shoulder) * 0.08f + Vec3{0.0f, rise, 0.0f};
+}
+
+// The highest a capsule (`a` to `b`, `radius`) reaches over a level square (`half` to each side
+// of `middle`, in x and z); lower than anything (-inf) where it lies beside the square.
+float top_over(const Vec3& a, const Vec3& b, float radius, const Vec3& middle, float half) {
+    constexpr int k_steps = 16;
+    float top = -std::numeric_limits<float>::infinity();
+    for (int i = 0; i <= k_steps; ++i) {
+        const Vec3 p = a + (b - a) * (static_cast<float>(i) / k_steps);
+        const float dx = p.x - std::clamp(p.x, middle.x - half, middle.x + half);
+        const float dz = p.z - std::clamp(p.z, middle.z - half, middle.z + half);
+        const float d2 = dx * dx + dz * dz;
+        if (d2 < radius * radius) top = std::max(top, p.y + std::sqrt(radius * radius - d2));
+    }
+    return top;
+}
+
 // The seat over a shoulder as a pose has it: its middle (world), how it is turned (level: about
 // +y only) and half its sizes. False: no place.
 bool seat_of(const RideState::Ride& r, const std::vector<Mat4>& model, const world::Transform& root, DVec3& middle,
              Quat& turn, Vec3& half) {
-    const Vec3 shoulder = place_of(model[r.joints.upper_arm[r.side]]);
-    const Vec3 other = place_of(model[r.joints.upper_arm[1 - r.side]]);
-    // (A little in from the joint, toward her neck, and above it: over the round of her shoulder.)
-    const Vec3 at = shoulder + (other - shoulder) * 0.08f + Vec3{0.0f, r.rise, 0.0f};
+    const Vec3 at = seat_middle(r, model, r.rise);
     const Vec3 offset = rotate(root.rotation, Vec3{at.x * root.scale.x, at.y * root.scale.y, at.z * root.scale.z});
     middle = plus(root.position, offset);
     const Vec3 ahead = rotate(root.rotation, Vec3{0.0f, 0.0f, 1.0f});
@@ -84,22 +105,22 @@ std::string RideState::prepare(const Around& around, Ride& to) const {
     anim::model_matrices(skeleton, skeleton.rest, to.rest);
     to.upper_arm = length(place_of(to.rest[to.joints.forearm[to.side]]) - place_of(to.rest[to.joints.upper_arm[to.side]]));
     if (!(to.upper_arm > 1e-5f)) return name + " has no shoulders to ride on";
-    // The seat clear of the flesh of her shoulder: over the top of the bone capsules there (her
-    // upper arm's and what it hangs from), as they stand at rest.
+    // The seat clear of the flesh under it: over the top of every bone capsule that rises from
+    // below her shoulder joint to under the seat, as they stand at rest (her upper arm's, her
+    // collar's, and her chest's: a Character Creator rig's shoulder is skinned to a twist bone
+    // of the arm, and its chest is one ball that rises over the round of the shoulder). One
+    // above the joint (her neck, her head) stands beside the seat, not under it.
     const u32 arm = to.joints.upper_arm[to.side];
-    const i32 parent = skeleton.parents[arm];
-    const u32 collar = parent >= 0 ? static_cast<u32>(parent) : arm;
     const float joint_y = place_of(to.rest[arm]).y;
+    const Vec3 middle = seat_middle(to, to.rest, 0.0f);
+    const float wide = 0.45f * to.upper_arm;
     float top = joint_y + 0.3f * to.upper_arm;
     for (const anim::BoneCapsule& c : file->capsules) {
-        if ((c.joint != arm && c.joint != collar) || c.joint >= to.rest.size()) continue;
-        // (Its end at the shoulder: the nearer of the two to the joint.)
+        if (c.joint >= to.rest.size()) continue;
         const Vec3 ea = pose::apply(to.rest[c.joint], c.a), eb = pose::apply(to.rest[c.joint], c.b);
-        const Vec3 at = place_of(to.rest[arm]);
-        const Vec3 tip = length_squared(ea - at) < length_squared(eb - at) ? ea : eb;
-        top = std::max(top, tip.y + c.radius * pose::stretch(to.rest[c.joint]));
+        if (std::min(ea.y, eb.y) > joint_y) continue;
+        top = std::max(top, top_over(ea, eb, c.radius * pose::stretch(to.rest[c.joint]), middle, wide));
     }
-    const float wide = 0.45f * to.upper_arm;
     to.rise = std::min(top - joint_y, 1.5f * to.upper_arm) + 0.15f * wide;
     return {};
 }
