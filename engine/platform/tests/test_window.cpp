@@ -55,6 +55,28 @@ GIANT_TEST("platform: a window asked to fill its screen, and back, goes on with 
     GIANT_CHECK(window != nullptr && window->fullscreen());
 }
 
+GIANT_TEST("platform: a background window is made unable to take the focus") {
+    WindowDesc desc;
+    desc.width = 320;
+    desc.height = 200;
+    desc.hidden = true;
+    auto usual = Window::create(desc);
+    GIANT_CHECK(usual != nullptr && usual->focusable());
+    usual.reset();
+    desc.background = true;
+    auto window = Window::create(desc);
+    GIANT_CHECK(window != nullptr);
+    if (window == nullptr) {
+        return;
+    }
+    GIANT_CHECK(!window->focusable());
+    GIANT_CHECK(!SDL_GetHintBoolean(SDL_HINT_WINDOW_ACTIVATE_WHEN_RAISED, true)); // (SDL's own raising)
+    window->request_size(400, 300);
+    GIANT_CHECK(window->poll_events());
+    GIANT_CHECK(window->pixel_width() == 400 && window->pixel_height() == 300 && !window->focusable());
+    // (Whether it stays under the others is the desktop's: seen on Windows, not here.)
+}
+
 GIANT_TEST("platform: windows can be opened and closed repeatedly") {
     for (int i = 0; i < 3; ++i) {
         WindowDesc desc;

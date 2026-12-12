@@ -21,6 +21,11 @@ struct WindowDesc {
     u32 height = 900;
     bool resizable = true;
     bool hidden = false; // for tests and headless runs
+    // Shown and drawn as any window, but it never takes the keyboard's focus, and it opens under
+    // the other windows (on Windows) and stays there when sized: test runs on someone's machine
+    // beside their own work. It has no taskbar button there: minimised, it is lost to the person
+    // (and the editor idles while minimised). request_restore would make it the active window.
+    bool background = false;
     bool fullscreen = false; // borderless, over the whole of its screen at the desktop's own resolution
 };
 
@@ -102,6 +107,8 @@ public:
     // size then is not the size it has as a plain window.)
     bool fullscreen() const;
     bool maximized() const;
+    // Whether it can take the keyboard's focus (not a WindowDesc::background window).
+    bool focusable() const;
     void request_minimize();
     void request_restore();
 

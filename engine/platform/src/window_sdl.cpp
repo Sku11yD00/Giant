@@ -4,6 +4,16 @@
 
 #include <SDL3/SDL.h>
 
+#if defined(_WIN32)
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
+
 #include <array>
 #include <string>
 
@@ -41,11 +51,20 @@ std::unique_ptr<Window> Window::create(const WindowDesc& desc) {
     if (desc.resizable) {
         flags |= SDL_WINDOW_RESIZABLE;
     }
-    if (desc.hidden) {
+    // A background window is made hidden and shown once it is put under the others (below).
+    if (desc.hidden || desc.background) {
         flags |= SDL_WINDOW_HIDDEN;
     }
     if (desc.fullscreen) {
         flags |= SDL_WINDOW_FULLSCREEN;
+    }
+    if (desc.background) {
+        // (On Windows: WS_EX_NOACTIVATE, so it is shown and sized without being made the active
+        // window. SDL sizes it without changing its place among the windows, and shows such a
+        // window without changing it either. Its own raising, after a message box, would make it
+        // the foreground window unless told not to: for the whole program, which has this one window.)
+        flags |= SDL_WINDOW_NOT_FOCUSABLE;
+        SDL_SetHint(SDL_HINT_WINDOW_ACTIVATE_WHEN_RAISED, "0");
     }
 
     auto impl = std::make_unique<Impl>();
@@ -55,6 +74,17 @@ std::unique_ptr<Window> Window::create(const WindowDesc& desc) {
         log_error("platform", std::string("could not create window: ") + SDL_GetError());
         SDL_QuitSubSystem(SDL_INIT_VIDEO);
         return nullptr;
+    }
+
+    if (desc.background && !desc.hidden) {
+#if defined(_WIN32)
+        // Windows puts a new window over all the others, active or not: under them instead, then shown.
+        if (HWND hwnd = static_cast<HWND>(SDL_GetPointerProperty(SDL_GetWindowProperties(impl->window),
+                                                                 SDL_PROP_WINDOW_WIN32_HWND_POINTER, nullptr))) {
+            SetWindowPos(hwnd, HWND_BOTTOM, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        }
+#endif
+        SDL_ShowWindow(impl->window);
     }
 
     auto window = std::make_unique<Window>(ConstructKey{}, std::move(impl));
@@ -94,6 +124,8 @@ bool Window::request_fullscreen(bool on) {
 bool Window::fullscreen() const { return (SDL_GetWindowFlags(m_impl->window) & SDL_WINDOW_FULLSCREEN) != 0; }
 
 bool Window::maximized() const { return (SDL_GetWindowFlags(m_impl->window) & SDL_WINDOW_MAXIMIZED) != 0; }
+
+bool Window::focusable() const { return (SDL_GetWindowFlags(m_impl->window) & SDL_WINDOW_NOT_FOCUSABLE) == 0; }
 
 void Window::request_size(u32 width, u32 height) {
     SDL_SetWindowSize(m_impl->window, static_cast<int>(width), static_cast<int>(height));

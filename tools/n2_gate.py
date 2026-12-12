@@ -228,6 +228,9 @@ def set_resolution(editor, width, height):
                                     "height": max(240, round(height / scale))})
     editor.hover(5)
     window = editor.tool("get_engine_info")["window"]
+    if window.get("background"):
+        print("(the window is a background one: never focused, so Windows may give it less time than "
+              "a window in front; the budgets were set in front)")
     return window["pixel_width"], window["pixel_height"]
 
 
