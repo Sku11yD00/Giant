@@ -16,11 +16,14 @@ namespace giant::world {
 
 namespace {
 
-constexpr const char* k_kind_names[] = {"import", "stamp", "noise", "terrace", "raise", "flatten", "river", "path"};
+constexpr const char* k_kind_names[] = {"import", "stamp", "noise", "terrace", "raise", "flatten", "river", "path", "erode"};
 constexpr const char* k_channel_names[] = {"pool", "pool_riffle", "plane_bed", "step_pool", "cascade", "falls"};
 
 bool takes_map(RecipeStepKind kind) { return kind == RecipeStepKind::import || kind == RecipeStepKind::stamp; }
 bool takes_path(RecipeStepKind kind) { return kind == RecipeStepKind::river || kind == RecipeStepKind::path; }
+// Steps that read the ground the steps before leave over all their area (so a change anywhere under
+// them may move all of it).
+bool reads_ground(RecipeStepKind kind) { return takes_path(kind) || kind == RecipeStepKind::erode; }
 
 constexpr double k_path_step = 1.0;      // metres between a spline's samples
 constexpr float k_river_freeboard = 0.4f; // metres a river's water lies under the ground its level follows
@@ -225,6 +228,20 @@ std::optional<std::string> check_recipe_step(const RecipeStep& step) {
     } else if (!step.path.empty()) {
         return "only a river or a path takes a path";
     }
+    if (step.kind == RecipeStepKind::erode) {
+        if (step.outline.size() < 3) return "an erode step needs an outline (the rain falls inside it)";
+        double x0 = step.outline[0].x, z0 = step.outline[0].z, x1 = x0, z1 = z0;
+        for (const GroundPoint& p : step.outline) {
+            x0 = std::min(x0, p.x), z0 = std::min(z0, p.z), x1 = std::max(x1, p.x), z1 = std::max(z1, p.z);
+        }
+        if (x1 - x0 > k_max_recipe_erode_side || z1 - z0 > k_max_recipe_erode_side) {
+            return "an erode step's outline must span at most " + std::to_string(static_cast<int>(k_max_recipe_erode_side)) +
+                   " metres each way";
+        }
+        if (!(step.amount >= 0.05f && step.amount <= 4.0f)) {
+            return "an erode step's amount (drops a square metre) must be 0.05 to 4";
+        }
+    }
     if (step.kind == RecipeStepKind::terrace) {
         if (!(step.amount >= 0.05f)) return "a terrace's amount (its step's height) must be 0.05 metres or more";
         if (!(step.sharpness >= 0.0f && step.sharpness <= 1.0f)) return "sharpness must be 0 to 1";
@@ -319,6 +336,8 @@ bool recipe_steps_alike(const RecipeStep& a, const RecipeStep& b) {
         return a.amount == b.amount && a.path == b.path && a.seed == b.seed;
     case RecipeStepKind::path:
         return a.amount == b.amount && a.path == b.path;
+    case RecipeStepKind::erode:
+        return a.amount == b.amount && a.seed == b.seed;
     }
     return false;
 }
@@ -350,13 +369,14 @@ RecipeArea recipe_changed_area(const GroundRecipe& before, const GroundRecipe& a
     RecipeArea area = k_nowhere;
     for (usize i = change.first; i + change.last < before.steps.size(); ++i) area.add(recipe_step_area(before.steps[i]));
     for (usize i = change.first; i + change.last < after.steps.size(); ++i) area.add(recipe_step_area(after.steps[i]));
-    // A river or path among those both end with reads the ground along its whole length: where the
-    // change reaches it, all of it may change (and so on for those after it).
+    // A river, path or erode step among those both end with reads the ground all over it: where
+    // the change reaches what it reads, all its area may change (and so on for those after it).
     for (usize k = change.last; k-- > 0;) {
         const RecipeStep& step = after.steps[after.steps.size() - 1 - k];
-        if (!takes_path(step.kind)) continue;
-        const RecipeArea its = recipe_step_area(step);
-        if (!area.nowhere() && !its.nowhere() && area.touches(its.x0, its.z0, its.x1, its.z1)) area.add(its);
+        const RecipeArea reads = recipe_step_reads(step);
+        if (!area.nowhere() && !reads.nowhere() && area.touches(reads.x0, reads.z0, reads.x1, reads.z1)) {
+            area.add(recipe_step_area(step));
+        }
     }
     return area;
 }
@@ -677,19 +697,243 @@ float channel_height(const RecipeStep& step, const RecipeChannel& c, double x, d
     return h + static_cast<float>(to - here) * step.strength;
 }
 
+// Rain wearing the ground (an erode step): drops that run downhill, take soil where they speed up
+// and lay it down where they slow, after Beyer's "Implementation of a method for hydraulic erosion"
+// (2015). Every number is worked with + - * / and sqrt alone, the drops placed by a counter hash,
+// so the same ground comes out on every machine.
+constexpr double k_erode_spacing = 1.0;   // metres between the grid's samples
+constexpr int k_drop_steps = 32;          // the most steps a drop runs
+constexpr int k_drop_radius = 2;          // samples round a drop it wears
+constexpr double k_drop_inertia = 0.05;   // how much a drop keeps its way
+constexpr double k_drop_capacity = 1.0;   // soil a drop can carry, for its fall, speed and water
+constexpr double k_drop_least_capacity = 0.01;
+constexpr double k_drop_erode = 0.1;      // of what it could still carry, taken a step
+constexpr double k_drop_deposit = 0.3;    // of what it carries over that, laid down a step
+constexpr double k_drop_evaporate = 0.02; // of its water lost a step
+constexpr double k_drop_gravity = 4.0;
+constexpr double k_drop_most_cut = 0.5;   // metres a drop takes a step at most (so it never digs a pit)
+
+u32 drop_hash(u32 seed, u32 n) {
+    u32 h = seed * 0x9E3779B9u ^ (n + 0x7F4A7C15u) * 0x85EBCA6Bu;
+    h ^= h >> 16;
+    h *= 0x7FEB352Du;
+    h ^= h >> 15;
+    h *= 0x846CA68Bu;
+    h ^= h >> 16;
+    return h;
+}
+
+double drop_unit(u32 seed, u32 n) { return static_cast<double>(drop_hash(seed, n) >> 8) / 16777216.0; }
+
+struct ErodeGrid {
+    double x0 = 0.0, z0 = 0.0;
+    u32 width = 0, height = 0;
+    usize size() const { return static_cast<usize>(width) * height; }
+};
+
+// The grid an erode step works on: its outline's box and the drop's reach round it.
+ErodeGrid erode_grid(const RecipeStep& step) {
+    ErodeGrid g;
+    if (step.outline.size() < 3) return g;
+    double x0 = step.outline[0].x, z0 = step.outline[0].z, x1 = x0, z1 = z0;
+    for (const GroundPoint& p : step.outline) {
+        x0 = std::min(x0, p.x), z0 = std::min(z0, p.z), x1 = std::max(x1, p.x), z1 = std::max(z1, p.z);
+    }
+    if (!(x1 - x0 <= k_max_recipe_erode_side && z1 - z0 <= k_max_recipe_erode_side)) return g;
+    const double pad = static_cast<double>(k_drop_radius + 1) * k_erode_spacing;
+    g.x0 = std::floor((x0 - pad) / k_erode_spacing) * k_erode_spacing;
+    g.z0 = std::floor((z0 - pad) / k_erode_spacing) * k_erode_spacing;
+    g.width = static_cast<u32>(std::ceil((x1 + pad - g.x0) / k_erode_spacing)) + 1;
+    g.height = static_cast<u32>(std::ceil((z1 + pad - g.z0) / k_erode_spacing)) + 1;
+    return g;
+}
+
+usize erode_drops(const RecipeStep& step, usize inside) {
+    return static_cast<usize>(std::llround(static_cast<double>(step.amount) * static_cast<double>(inside) *
+                                           k_erode_spacing * k_erode_spacing));
+}
+
+// Rains `drops` drops on the samples listed in `inside` of heights `h` (width x height), wearing it.
+void rain_on(std::vector<double>& h, u32 width, u32 height, const std::vector<u32>& inside, usize drops, u32 seed) {
+    struct Touch {
+        i32 di, dj;
+        double weight;
+    };
+    std::vector<Touch> brush;
+    double total = 0.0;
+    for (i32 dj = -k_drop_radius; dj <= k_drop_radius; ++dj) {
+        for (i32 di = -k_drop_radius; di <= k_drop_radius; ++di) {
+            const double w = static_cast<double>(k_drop_radius) - std::sqrt(static_cast<double>(di * di + dj * dj));
+            if (w > 0.0) {
+                brush.push_back({di, dj, w});
+                total += w;
+            }
+        }
+    }
+    for (Touch& b : brush) b.weight /= total;
+    const auto at = [&](u32 i, u32 j) -> double& { return h[static_cast<usize>(j) * width + i]; };
+    // The height at a place and its slope (bilinear over the cell it is in).
+    const auto ground = [&](double x, double z, double& gx, double& gz) {
+        const u32 i = static_cast<u32>(x), j = static_cast<u32>(z);
+        const double u = x - static_cast<double>(i), v = z - static_cast<double>(j);
+        const double a = at(i, j), b = at(i + 1, j), c = at(i, j + 1), d = at(i + 1, j + 1);
+        gx = (b - a) * (1.0 - v) + (d - c) * v;
+        gz = (c - a) * (1.0 - u) + (d - b) * u;
+        return a * (1.0 - u) * (1.0 - v) + b * u * (1.0 - v) + c * (1.0 - u) * v + d * u * v;
+    };
+    const double right = static_cast<double>(width) - 1.0, far = static_cast<double>(height) - 1.0;
+    for (usize n = 0; n < drops && !inside.empty(); ++n) {
+        const u32 k = static_cast<u32>(n);
+        const u32 cell = inside[drop_hash(seed, 3 * k) % inside.size()];
+        double x = static_cast<double>(cell % width) + drop_unit(seed, 3 * k + 1) - 0.5;
+        double z = static_cast<double>(cell / width) + drop_unit(seed, 3 * k + 2) - 0.5;
+        if (!(x >= 0.0 && x < right && z >= 0.0 && z < far)) continue;
+        double dx = 0.0, dz = 0.0, speed = 1.0, water = 1.0, soil = 0.0;
+        // Soil laid at the corners of the cell (i, j) by how near (u, v) each is.
+        const auto lay = [&](u32 i, u32 j, double u, double v, double amount) {
+            at(i, j) += amount * (1.0 - u) * (1.0 - v);
+            at(i + 1, j) += amount * u * (1.0 - v);
+            at(i, j + 1) += amount * (1.0 - u) * v;
+            at(i + 1, j + 1) += amount * u * v;
+        };
+        bool gone = false;
+        for (int life = 0; life < k_drop_steps; ++life) {
+            const u32 i = static_cast<u32>(x), j = static_cast<u32>(z);
+            const double u = x - static_cast<double>(i), v = z - static_cast<double>(j);
+            double gx = 0.0, gz = 0.0;
+            const double here = ground(x, z, gx, gz);
+            dx = dx * k_drop_inertia - gx * (1.0 - k_drop_inertia);
+            dz = dz * k_drop_inertia - gz * (1.0 - k_drop_inertia);
+            const double length = std::sqrt(dx * dx + dz * dz);
+            if (!(length > 1.0e-9)) break;
+            dx /= length;
+            dz /= length;
+            x += dx;
+            z += dz;
+            if (!(x >= 0.0 && x < right && z >= 0.0 && z < far)) {
+                gone = true; // (its soil leaves the grid with it)
+                break;
+            }
+            double nx = 0.0, nz = 0.0;
+            const double fall = ground(x, z, nx, nz) - here; // negative downhill
+            const double capacity = std::max(-fall * speed * water * k_drop_capacity, k_drop_least_capacity);
+            if (soil > capacity || fall > 0.0) {
+                // Laid down at the corners of the cell it left, by how near each is.
+                const double laid = fall > 0.0 ? std::min(fall, soil) : (soil - capacity) * k_drop_deposit;
+                soil -= laid;
+                lay(i, j, u, v, laid);
+            } else {
+                // Taken from round the place it left, never more than it fell.
+                // (Past the grid's edge nothing is taken: the drop carries only what it took.)
+                const double taken = std::min({(capacity - soil) * k_drop_erode, -fall, k_drop_most_cut});
+                for (const Touch& b : brush) {
+                    const i64 bi = static_cast<i64>(i) + b.di, bj = static_cast<i64>(j) + b.dj;
+                    if (bi < 0 || bj < 0 || bi >= static_cast<i64>(width) || bj >= static_cast<i64>(height)) continue;
+                    at(static_cast<u32>(bi), static_cast<u32>(bj)) -= taken * b.weight;
+                    soil += taken * b.weight;
+                }
+            }
+            speed = std::sqrt(std::max(speed * speed - fall * k_drop_gravity, 0.0));
+            water *= 1.0 - k_drop_evaporate;
+        }
+        // A drop that dries out or comes to rest on the grid lays what it still carries there.
+        if (!gone && soil > 0.0) {
+            const u32 i = std::min(static_cast<u32>(x), width - 2), j = std::min(static_cast<u32>(z), height - 2);
+            lay(i, j, std::min(x - static_cast<double>(i), 1.0), std::min(z - static_cast<double>(j), 1.0), soil);
+        }
+    }
+}
+
+// The change an erode step makes to the ground `before(x, z)` gives (the steps before it).
+template <typename Before>
+RecipeChannel::Change worn_ground(const RecipeStep& step, const Before& before) {
+    RecipeChannel::Change out;
+    const ErodeGrid g = erode_grid(step);
+    if (g.size() == 0) return out;
+    std::vector<double> h(g.size());
+    std::vector<u32> inside;
+    for (u32 j = 0; j < g.height; ++j) {
+        for (u32 i = 0; i < g.width; ++i) {
+            const double x = g.x0 + static_cast<double>(i) * k_erode_spacing, z = g.z0 + static_cast<double>(j) * k_erode_spacing;
+            h[static_cast<usize>(j) * g.width + i] = static_cast<double>(before(x, z));
+            if (recipe_step_weight(step, x, z) > 0.0f) inside.push_back(j * g.width + i);
+        }
+    }
+    const std::vector<double> was = h;
+    rain_on(h, g.width, g.height, inside, erode_drops(step, inside.size()), step.seed);
+    out.x0 = g.x0;
+    out.z0 = g.z0;
+    out.width = g.width;
+    out.height = g.height;
+    out.metres.resize(g.size());
+    for (usize k = 0; k < g.size(); ++k) out.metres[k] = static_cast<float>(h[k] - was[k]);
+    return out;
+}
+
+// What an erode step's grid says the rain did at a place (bilinear; 0 off it).
+float worn_at(const RecipeChannel::Change& c, double x, double z) {
+    if (c.metres.empty()) return 0.0f;
+    const double fx = (x - c.x0) / k_erode_spacing, fz = (z - c.z0) / k_erode_spacing;
+    if (!(fx >= 0.0 && fz >= 0.0 && fx <= static_cast<double>(c.width - 1) && fz <= static_cast<double>(c.height - 1))) {
+        return 0.0f;
+    }
+    const u32 i = std::min(static_cast<u32>(fx), c.width - 2), j = std::min(static_cast<u32>(fz), c.height - 2);
+    const double u = fx - static_cast<double>(i), v = fz - static_cast<double>(j);
+    const auto m = [&](u32 a, u32 b) { return static_cast<double>(c.metres[static_cast<usize>(b) * c.width + a]); };
+    return static_cast<float>(m(i, j) * (1.0 - u) * (1.0 - v) + m(i + 1, j) * u * (1.0 - v) + m(i, j + 1) * (1.0 - u) * v +
+                              m(i + 1, j + 1) * u * v);
+}
+
 } // namespace
 
 usize recipe_step_samples(const RecipeStep& step) {
-    if (!takes_path(step.kind) || !step.enabled || !(step.strength > 0.0f)) return 0;
+    if (!reads_ground(step.kind) || !step.enabled || !(step.strength > 0.0f)) return 0;
+    if (step.kind == RecipeStepKind::erode) return erode_grid(step).size();
     return spline_of(step.path).size();
 }
 
-RecipePrepared prepare_recipe(const GroundRecipe& recipe, RecipeMaps maps) {
+RecipeArea recipe_step_reads(const RecipeStep& step) {
+    if (!reads_ground(step.kind)) return k_nowhere;
+    const RecipeArea area = recipe_step_area(step);
+    if (step.kind != RecipeStepKind::erode || area.nowhere()) return area;
+    // (Drops run over the whole grid, past the outline's box.)
+    const ErodeGrid g = erode_grid(step);
+    if (g.size() == 0) return area;
+    return {false, g.x0, g.z0, g.x0 + static_cast<double>(g.width - 1) * k_erode_spacing,
+            g.z0 + static_cast<double>(g.height - 1) * k_erode_spacing};
+}
+
+usize recipe_step_rain(const RecipeStep& step) {
+    if (step.kind != RecipeStepKind::erode || !step.enabled || !(step.strength > 0.0f)) return 0;
+    // (Drops fall only inside the outline: the box is the most.)
+    return erode_drops(step, erode_grid(step).size()) * static_cast<usize>(k_drop_steps);
+}
+
+RecipePrepared prepare_recipe(const GroundRecipe& recipe, RecipeMaps maps, std::span<const u8> only) {
     RecipePrepared out;
     out.channels.resize(recipe.steps.size());
+    // Each step's area, so a place reads only the steps that reach it.
+    std::vector<RecipeArea> areas;
+    areas.reserve(recipe.steps.size());
+    for (const RecipeStep& s : recipe.steps) areas.push_back(recipe_step_area(s));
+    // The ground the steps before `i` leave at (x, z).
+    const auto ground_before = [&](usize i, double x, double z) {
+        float g = 0.0f;
+        for (usize k = 0; k < i; ++k) {
+            if (!areas[k].touches(x, z, x, z)) continue;
+            g = recipe_step_height(recipe.steps[k], k < maps.size() ? maps[k] : nullptr, x, z, g,
+                                   out.channels[k].empty() ? nullptr : &out.channels[k]);
+        }
+        return g;
+    };
     for (usize i = 0; i < recipe.steps.size(); ++i) {
         const RecipeStep& step = recipe.steps[i];
-        if (!takes_path(step.kind) || !step.enabled || !(step.strength > 0.0f)) continue;
+        if (!reads_ground(step.kind) || !step.enabled || !(step.strength > 0.0f)) continue;
+        if (!only.empty() && (i >= only.size() || only[i] == 0)) continue;
+        if (step.kind == RecipeStepKind::erode) {
+            out.channels[i].change = worn_ground(step, [&](double x, double z) { return ground_before(i, x, z); });
+            continue;
+        }
         const std::vector<SplinePoint> spline = spline_of(step.path);
         if (spline.size() < 2) continue;
         RecipeChannel& c = out.channels[i];
@@ -697,11 +941,7 @@ RecipePrepared prepare_recipe(const GroundRecipe& recipe, RecipeMaps maps) {
         float widest = 0.0f;
         for (const SplinePoint& p : spline) {
             // The ground the steps before leave here (their rivers and paths too).
-            float g = 0.0f;
-            for (usize k = 0; k < i; ++k) {
-                g = recipe_step_height(recipe.steps[k], k < maps.size() ? maps[k] : nullptr, p.x, p.z, g,
-                                       out.channels[k].samples.empty() ? nullptr : &out.channels[k]);
-            }
+            const float g = ground_before(i, p.x, p.z);
             RecipeChannel::Sample sample;
             sample.x = p.x;
             sample.z = p.z;
@@ -726,6 +966,7 @@ float recipe_step_height(const RecipeStep& step, const HeightMap* map, double x,
     }
     const float weight = recipe_step_weight(step, x, z);
     if (!(weight > 0.0f)) return h;
+    if (step.kind == RecipeStepKind::erode) return channel == nullptr ? h : h + worn_at(channel->change, x, z) * weight;
     float to = h;
     switch (step.kind) {
     case RecipeStepKind::import:
@@ -769,6 +1010,7 @@ float recipe_step_height(const RecipeStep& step, const HeightMap* map, double x,
         break;
     case RecipeStepKind::river:
     case RecipeStepKind::path:
+    case RecipeStepKind::erode:
         break;
     }
     return h + (to - h) * weight;
@@ -784,7 +1026,7 @@ float recipe_height(const GroundRecipe& recipe, RecipeMaps maps, double x, doubl
     float h = base;
     for (usize i = 0; i < recipe.steps.size(); ++i) {
         const RecipeChannel* channel =
-            i < prepared->channels.size() && !prepared->channels[i].samples.empty() ? &prepared->channels[i] : nullptr;
+            i < prepared->channels.size() && !prepared->channels[i].empty() ? &prepared->channels[i] : nullptr;
         h = recipe_step_height(recipe.steps[i], i < maps.size() ? maps[i] : nullptr, x, z, h, channel);
     }
     return h;

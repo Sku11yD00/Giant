@@ -206,7 +206,7 @@ GIANT_TEST("ground recipe: steps out of their limits are refused") {
         const auto kind = recipe_step_kind_of(name);
         GIANT_CHECK(kind.has_value() && std::string(recipe_step_kind_name(*kind)) == name);
     }
-    GIANT_CHECK(!recipe_step_kind_of("erode").has_value());
+    GIANT_CHECK(!recipe_step_kind_of("weather").has_value());
 }
 
 GIANT_TEST("ground recipe: a scene and a world's index keep the recipe as text, each step with what its kind takes") {
@@ -652,4 +652,125 @@ GIANT_TEST("recipe water: a pool whose water would reach missing ground or a sha
     left_out.clear();
     GIANT_CHECK(pool_water(t, pool_along_x(20.0, 44.0, 32.0, 0.1f, 0.1f), left_out).empty());
     GIANT_CHECK(left_out.size() == 1 && left_out[0] == "beck pool 1: too shallow for a lake");
+}
+
+namespace {
+
+// Rolling hills (noise 20 m either side, 120 m across) and rain over [0, 160] squared.
+GroundRecipe rained_hills(float drops = 1.0f, u32 seed = 7) {
+    GroundRecipe recipe;
+    RecipeStep hills;
+    hills.kind = RecipeStepKind::noise;
+    hills.amount = 20.0f;
+    hills.wavelength = 120.0f;
+    hills.octaves = 3;
+    recipe.steps.push_back(hills);
+    RecipeStep rain;
+    rain.kind = RecipeStepKind::erode;
+    rain.amount = drops;
+    rain.seed = seed;
+    rain.falloff = 8.0f;
+    rain.outline = {{0, 0}, {160, 0}, {160, 160}, {0, 160}};
+    recipe.steps.push_back(rain);
+    return recipe;
+}
+
+} // namespace
+
+GIANT_TEST("ground recipe: rain wears gullies into slopes and lays soil below, inside its outline only") {
+    const GroundRecipe recipe = rained_hills();
+    GroundRecipe dry = recipe;
+    dry.steps.pop_back();
+    const RecipePrepared prepared = prepare_recipe(recipe, {});
+    const RecipeChannel& worn = prepared.channels[1];
+    GIANT_CHECK(!worn.empty() && worn.samples.empty() && worn.change.width >= 161 && worn.change.height >= 161);
+    double cut = 0.0, laid = 0.0, deepest = 0.0, cut_height = 0.0, laid_height = 0.0;
+    for (double z = 0.0; z <= 160.0; z += 1.0) {
+        for (double x = 0.0; x <= 160.0; x += 1.0) {
+            const double d = static_cast<double>(recipe_height(recipe, {}, x, z, 0.0f, &prepared)) -
+                             static_cast<double>(recipe_height(dry, {}, x, z));
+            const double under = static_cast<double>(recipe_height(dry, {}, x, z));
+            if (d < 0.0) cut -= d, cut_height -= d * under;
+            if (d > 0.0) laid += d, laid_height += d * under;
+            deepest = std::max(deepest, -d);
+        }
+    }
+    // It wears the ground: gullies tens of centimetres deep, soil laid down, never more laid than cut.
+    GIANT_CHECK(deepest > 0.2 && deepest < 20.0);
+    GIANT_CHECK(cut > 50.0 && laid > 0.5 * cut && laid <= cut * 1.001);
+    // Soil is laid lower down than it was taken from.
+    GIANT_CHECK(laid_height / laid < cut_height / cut - 1.0);
+    // Outside its outline the ground is the hills'.
+    for (const auto& [x, z] : {std::pair{-10.0, 80.0}, std::pair{170.0, 80.0}, std::pair{80.0, -5.0}, std::pair{80.0, 300.0}}) {
+        GIANT_CHECK(recipe_height(recipe, {}, x, z, 0.0f, &prepared) == recipe_height(dry, {}, x, z));
+    }
+    // The same drops every time; another seed, other drops; more rain, more worn.
+    const RecipePrepared again = prepare_recipe(recipe, {});
+    GIANT_CHECK(again.channels[1].change.metres == worn.change.metres);
+    GIANT_CHECK(prepare_recipe(rained_hills(1.0f, 8), {}).channels[1].change.metres != worn.change.metres);
+    double more = 0.0;
+    const RecipePrepared wetter = prepare_recipe(rained_hills(3.0f), {});
+    for (const float m : wetter.channels[1].change.metres) more += m < 0.0f ? -static_cast<double>(m) : 0.0;
+    GIANT_CHECK(more > cut * 1.5);
+    // Without its worked-out grid, the step leaves the ground alone.
+    GIANT_CHECK(recipe_step_height(recipe.steps[1], nullptr, 80.0, 80.0, 3.0f) == 3.0f);
+}
+
+GIANT_TEST("ground recipe: erode steps are checked, saved, alike by their rain, and change all they read") {
+    GroundRecipe recipe = rained_hills();
+    GIANT_CHECK(!check_recipe_step(recipe.steps[1]).has_value());
+    RecipeStep bad = recipe.steps[1];
+    bad.outline.clear();
+    GIANT_CHECK(check_recipe_step(bad).has_value()); // rain falls inside an outline
+    bad = recipe.steps[1];
+    bad.outline = {{0, 0}, {1100, 0}, {0, 100}};
+    GIANT_CHECK(check_recipe_step(bad).has_value()); // over 1024 m across
+    bad = recipe.steps[1];
+    bad.amount = 5.0f;
+    GIANT_CHECK(check_recipe_step(bad).has_value());
+    // Saved and read back the same.
+    GroundRecipe loaded;
+    GIANT_CHECK(!load_ground_recipe(save_ground_recipe(recipe), loaded).has_value());
+    GIANT_CHECK(loaded == recipe);
+    // Alike by amount and seed; a name does not count.
+    RecipeStep other = recipe.steps[1];
+    other.name = "wet";
+    GIANT_CHECK(recipe_steps_alike(other, recipe.steps[1]));
+    other.seed = 9;
+    GIANT_CHECK(!recipe_steps_alike(other, recipe.steps[1]));
+    // A change to the hills under part of it moves all it reads (it is the same step in both).
+    GroundRecipe changed = recipe;
+    RecipeStep bump;
+    bump.kind = RecipeStepKind::raise;
+    bump.amount = 2.0f;
+    bump.outline = {{10, 10}, {20, 10}, {20, 20}, {10, 20}};
+    changed.steps.insert(changed.steps.begin() + 1, bump);
+    const RecipeArea area = recipe_changed_area(recipe, changed);
+    GIANT_CHECK(!area.everywhere && area.x0 <= 0.0 && area.x1 >= 160.0 && area.z0 <= 0.0 && area.z1 >= 160.0);
+    // A change just past its outline, where its drops still run, moves all of it too.
+    GroundRecipe beside = recipe;
+    bump.outline = {{162, 10}, {164, 10}, {164, 20}, {162, 20}};
+    beside.steps.insert(beside.steps.begin() + 1, bump);
+    const RecipeArea ring = recipe_changed_area(recipe, beside);
+    GIANT_CHECK(!ring.everywhere && ring.x0 <= 0.0 && ring.z0 <= 0.0);
+    const RecipeArea reads = recipe_step_reads(recipe.steps[1]);
+    GIANT_CHECK(reads.x0 < 0.0 && reads.x1 > 160.0 && reads.z1 > 160.0);
+    // Its cost: the grid it reads and its drops' steps.
+    GIANT_CHECK(recipe_step_samples(recipe.steps[1]) >= 161 * 161);
+    GIANT_CHECK(recipe_step_rain(recipe.steps[1]) >= 161 * 161 * 32);
+}
+
+GIANT_TEST("ground recipe: rain wears the same ground on every machine") {
+    // Fixed numbers (as the noise's are): a compiler or processor that worked the drops out
+    // otherwise would make other ground from the same recipe.
+    const RecipePrepared p = prepare_recipe(rained_hills(), {});
+    const RecipeChannel::Change& c = p.channels[1].change;
+    GIANT_CHECK(c.width == 167 && c.height == 167);
+    double sum = 0.0, abs_sum = 0.0;
+    for (const float v : c.metres) sum += static_cast<double>(v), abs_sum += std::abs(static_cast<double>(v));
+    GIANT_CHECK_NEAR(sum, -697.284860, 1.0e-2);
+    GIANT_CHECK_NEAR(abs_sum, 7938.817235, 1.0e-2);
+    GIANT_CHECK_NEAR(static_cast<double>(c.metres[5000]), -0.384838, 1.0e-4);
+    GIANT_CHECK_NEAR(static_cast<double>(c.metres[12345]), -0.052105, 1.0e-4);
+    GIANT_CHECK_NEAR(static_cast<double>(c.metres[20000]), 1.051329, 1.0e-4);
 }

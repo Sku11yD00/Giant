@@ -1042,6 +1042,10 @@ Json recipe_json(const GroundRecipe& recipe) {
             if (s.kind == RecipeStepKind::river && !s.water) step["water"] = false;
             break;
         }
+        case RecipeStepKind::erode:
+            step["amount"] = s.amount;
+            step["seed"] = s.seed;
+            break;
         }
         out.push_back(std::move(step));
     }
@@ -3396,7 +3400,7 @@ void read_recipe(Reader& root, GroundRecipe& out, std::string& error) {
         if (!r.ok()) return;
         const std::optional<RecipeStepKind> known = recipe_step_kind_of(kind);
         if (!known) {
-            r.fail("kind", "must be import, stamp, noise, terrace, raise, flatten, river or path");
+            r.fail("kind", "must be import, stamp, noise, terrace, raise, flatten, river, path or erode");
             return;
         }
         s.kind = *known;
@@ -3499,6 +3503,13 @@ void read_recipe(Reader& root, GroundRecipe& out, std::string& error) {
                 s.path.push_back(along);
             }
             if (!error.empty()) return;
+            break;
+        }
+        case RecipeStepKind::erode: {
+            i32 seed = static_cast<i32>(s.seed);
+            r.number("amount", s.amount, 0.05, 4.0);
+            r.integer("seed", seed, 0, 2147483647);
+            s.seed = static_cast<u32>(seed);
             break;
         }
         }
