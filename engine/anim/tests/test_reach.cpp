@@ -84,6 +84,56 @@ Skeleton person(Names names = Names::mixamo, bool fingers = true, bool hung = fa
     return s;
 }
 
+// A Character Creator woman (1.69 m) as its rig stands at rest, in an A pose: its joints'
+// model-space places (CC_Base_Hip over CC_Base_Pelvis, twist and share bones by the arm and leg
+// joints, its shoulders a little behind its hips), and arms short for its height (0.22 and 0.21).
+Skeleton creator() {
+    struct At {
+        std::string name;
+        i32 parent;
+        Vec3 at;
+    };
+    std::vector<At> joints = {
+        {"CC_Base_BoneRoot", -1, {0.0f, 0.0f, 0.0f}},
+        {"CC_Base_Hip", 0, {0.0f, 0.948f, 0.0f}},
+        {"CC_Base_Pelvis", 1, {0.0f, 0.948f, 0.0f}},
+        {"CC_Base_Waist", 1, {0.0f, 1.04f, -0.01f}},
+        {"CC_Base_Spine02", 3, {0.0f, 1.25f, -0.02f}},
+        {"CC_Base_Head", 4, {0.0f, 1.483f, -0.018f}},
+    };
+    for (int side = 0; side < 2; ++side) {
+        const float x = side == 0 ? 1.0f : -1.0f;
+        const auto name = [&](const char* part) { return std::string("CC_Base_") + (side == 0 ? "L_" : "R_") + part; };
+        const auto add = [&](const char* part, i32 parent, const Vec3& at) {
+            joints.push_back({name(part), parent, at});
+            return static_cast<i32>(joints.size() - 1);
+        };
+        const i32 clavicle = add("Clavicle", 4, {0.048f * x, 1.346f, -0.024f});
+        const i32 upper = add("Upperarm", clavicle, {0.146f * x, 1.344f, -0.047f});
+        add("UpperarmTwist01", upper, {0.146f * x, 1.344f, -0.047f});
+        const i32 fore = add("Forearm", upper, {0.339f * x, 1.24f, -0.042f});
+        add("ElbowShareBone", upper, {0.339f * x, 1.24f, -0.042f});
+        add("ForearmTwist01", fore, {0.339f * x, 1.24f, -0.042f});
+        const i32 hand = add("Hand", fore, {0.521f * x, 1.136f, -0.037f});
+        add("Index1", hand, {0.589f * x, 1.098f, -0.009f});
+        add("Pinky1", hand, {0.582f * x, 1.097f, -0.062f});
+        const i32 thigh = add("Thigh", 2, {0.091f * x, 0.92f, -0.011f});
+        add("ThighTwist01", thigh, {0.091f * x, 0.92f, -0.011f});
+        const i32 calf = add("Calf", thigh, {0.08f * x, 0.486f, -0.013f});
+        add("CalfTwist01", calf, {0.08f * x, 0.486f, -0.013f});
+        const i32 foot = add("Foot", calf, {0.072f * x, 0.052f, -0.027f});
+        add("ToeBase", foot, {0.085f * x, 0.017f, 0.099f});
+    }
+    Skeleton s;
+    for (const At& j : joints) {
+        s.names.push_back(j.name);
+        s.parents.push_back(j.parent);
+        s.rest.push_back(JointTransform{j.parent >= 0 ? j.at - joints[static_cast<usize>(j.parent)].at : j.at});
+        s.inverse_bind.push_back(Mat4{});
+    }
+    return s;
+}
+
 // The way a hand's palm faces and its fingers point, from its joints.
 struct Palm {
     Vec3 faces{};
@@ -323,4 +373,38 @@ GIANT_TEST("reach: far out of reach is reached toward, a rig without the joints 
     local = s.rest;
     apply_reach(s, legless, standing, local, model);
     GIANT_CHECK(local[j.hips].translation == s.rest[j.hips].translation);
+}
+
+GIANT_TEST("reach: a Character Creator rig, arms short for its height, lays its hand on the ground straight before it") {
+    const Skeleton s = creator();
+    GIANT_CHECK(validate(s).empty());
+    const ReachJoints j = find_reach_joints(s);
+    const auto named = [&](u32 joint) { return joint < s.size() ? s.names[joint] : std::string(); };
+    // Its own joints, not the twist and share bones beside them, nor the pelvis under its hips.
+    GIANT_CHECK(named(j.hips) == "CC_Base_Hip");
+    GIANT_CHECK(named(j.upper_arm[0]) == "CC_Base_L_Upperarm" && named(j.forearm[0]) == "CC_Base_L_Forearm" &&
+                named(j.hand[0]) == "CC_Base_L_Hand");
+    GIANT_CHECK(named(j.thigh[1]) == "CC_Base_R_Thigh" && named(j.calf[1]) == "CC_Base_R_Calf" &&
+                named(j.foot[1]) == "CC_Base_R_Foot");
+    GIANT_CHECK(j.arm(0) && j.arm(1) && j.legs() && j.palm(0) && j.palm(1));
+    std::vector<Mat4> rest(s.size());
+    model_matrices(s, s.rest, rest);
+    const float arm = length(place(rest[j.forearm[0]]) - place(rest[j.upper_arm[0]])) +
+                      length(place(rest[j.hand[0]]) - place(rest[j.forearm[0]]));
+    // Its wrist on the ground before its middle (where one it faces stands), a step out: it reaches
+    // (bowed as far as level, crouched), its feet where they stood.
+    for (const float z : {0.15f, 0.25f, 0.35f}) {
+        for (usize side = 0; side < 2; ++side) {
+            const Vec3 on_ground{0.0f, 0.02f, z};
+            ReachGoal goal = plan_reach(s, j, rest, side, on_ground, {0.0f, 0.0f, 1.0f});
+            GIANT_CHECK(goal.lean <= k_most_lean && goal.drop <= k_most_crouch * 0.87f + 1e-3f);
+            GIANT_CHECK(reach_left(s, j, rest, goal) <= 0.05f * arm);
+            goal.weight = 1.0f;
+            std::vector<JointTransform> local = s.rest;
+            std::vector<Mat4> model(s.size());
+            apply_reach(s, j, goal, local, model);
+            GIANT_CHECK(length(place(model[j.hand[side]]) - on_ground) <= 0.05f * arm);
+            for (usize f = 0; f < 2; ++f) GIANT_CHECK(close_to(place(model[j.foot[f]]), place(rest[j.foot[f]]), 3e-3f));
+        }
+    }
 }

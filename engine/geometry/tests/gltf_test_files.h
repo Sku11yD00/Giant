@@ -599,4 +599,38 @@ inline constexpr PersonJoint k_reacher[] = {
 };
 inline std::vector<u8> skinned_reacher() { return skinned_figure(k_reacher, sizeof(k_reacher) / sizeof(k_reacher[0])); }
 
+// A Character Creator woman (1.69 m) as her rig stands at rest, in an A pose:
+// CC_Base_ names, her hips' joint over her pelvis', her shoulders a little
+// behind her hips, and arms short for her height (0.22 and 0.21 m) with
+// hands 7.5 cm to the knuckles. The same clips (play none: they are the
+// person's).
+inline constexpr PersonJoint k_creator_reacher[] = {
+    {"CC_Base_Hip", -1, {0.0f, 0.948f, 0.0f}, {0.0f, 1.04f, -0.01f}, 0.12f},
+    {"CC_Base_Pelvis", 0, {0.0f, 0.947f, 0.0f}, {0.0f, 0.85f, 0.0f}, 0.12f},
+    {"CC_Base_Waist", 0, {0.0f, 1.04f, -0.01f}, {0.0f, 1.25f, -0.02f}, 0.11f},
+    {"CC_Base_Spine02", 2, {0.0f, 1.25f, -0.02f}, {0.0f, 1.45f, -0.02f}, 0.11f},
+    {"CC_Base_Head", 3, {0.0f, 1.483f, -0.018f}, {0.0f, 1.69f, -0.018f}, 0.09f},
+    {"CC_Base_L_Clavicle", 3, {0.048f, 1.346f, -0.024f}, {0.146f, 1.344f, -0.047f}, 0.04f},
+    {"CC_Base_L_Upperarm", 5, {0.146f, 1.344f, -0.047f}, {0.339f, 1.24f, -0.042f}, 0.04f},
+    {"CC_Base_L_Forearm", 6, {0.339f, 1.24f, -0.042f}, {0.521f, 1.136f, -0.037f}, 0.035f},
+    {"CC_Base_L_Hand", 7, {0.521f, 1.136f, -0.037f}, {0.585f, 1.098f, -0.035f}, 0.02f},
+    {"CC_Base_L_Index1", 8, {0.589f, 1.098f, -0.009f}, {0.630f, 1.07f, -0.009f}, 0.008f},
+    {"CC_Base_L_Pinky1", 8, {0.582f, 1.097f, -0.062f}, {0.610f, 1.08f, -0.062f}, 0.008f},
+    {"CC_Base_R_Clavicle", 3, {-0.048f, 1.346f, -0.024f}, {-0.146f, 1.344f, -0.047f}, 0.04f},
+    {"CC_Base_R_Upperarm", 11, {-0.146f, 1.344f, -0.047f}, {-0.339f, 1.24f, -0.042f}, 0.04f},
+    {"CC_Base_R_Forearm", 12, {-0.339f, 1.24f, -0.042f}, {-0.521f, 1.136f, -0.037f}, 0.035f},
+    {"CC_Base_R_Hand", 13, {-0.521f, 1.136f, -0.037f}, {-0.585f, 1.098f, -0.035f}, 0.02f},
+    {"CC_Base_R_Index1", 14, {-0.589f, 1.098f, -0.009f}, {-0.630f, 1.07f, -0.009f}, 0.008f},
+    {"CC_Base_R_Pinky1", 14, {-0.582f, 1.097f, -0.062f}, {-0.610f, 1.08f, -0.062f}, 0.008f},
+    {"CC_Base_L_Thigh", 1, {0.091f, 0.92f, -0.011f}, {0.080f, 0.486f, -0.013f}, 0.07f},
+    {"CC_Base_L_Calf", 17, {0.080f, 0.486f, -0.013f}, {0.072f, 0.052f, -0.027f}, 0.055f},
+    {"CC_Base_L_Foot", 18, {0.072f, 0.052f, -0.027f}, {0.085f, 0.017f, 0.099f}, 0.04f},
+    {"CC_Base_R_Thigh", 1, {-0.091f, 0.92f, -0.011f}, {-0.080f, 0.486f, -0.013f}, 0.07f},
+    {"CC_Base_R_Calf", 20, {-0.080f, 0.486f, -0.013f}, {-0.072f, 0.052f, -0.027f}, 0.055f},
+    {"CC_Base_R_Foot", 21, {-0.072f, 0.052f, -0.027f}, {-0.085f, 0.017f, 0.099f}, 0.04f},
+};
+inline std::vector<u8> skinned_creator_reacher() {
+    return skinned_figure(k_creator_reacher, sizeof(k_creator_reacher) / sizeof(k_creator_reacher[0]));
+}
+
 } // namespace giant::geometry::testing

@@ -4031,8 +4031,10 @@ its chest, with no clip of any of it. The reach is worked out from the
 skeleton alone, over whatever its clips or its matcher give: the joints
 are found by the usual rigs' names (`find_reach_joints`: Mixamo, Unreal,
 Character Creator), `plan_reach` chooses how far the hips come down and
-the trunk tips so the hand can lie at its goal (the bow first, to 1.4
-rad, then the crouch, to 0.72 of the legs), and `apply_reach` moves the
+the trunk tips so the hand can lie at its goal (the bow first, to level,
+then the crouch, to 0.72 of the legs: a Character Creator woman's arms
+are short for her height, and at an 80 degree bow her shoulder stays an
+arm's length over the ground), and `apply_reach` moves the
 hips, bends each leg so its foot stays where it stood (two-bone solves
 with a pole: knees forward, the hips let down further if the legs would
 not reach), bends the arm (its elbow out and back), and turns the hand
@@ -4273,7 +4275,11 @@ hand's reach from the player at the size it has (there within 0.69 of it;
 never nearer than its own radius, theirs and half a metre; aimed short by
 0.3 m a size, since a walker stops a quarter of a metre a size short of
 where it is sent; its reach is worked out once an order,
-`HandState::reach_of`, and kept as metres a scale), turns to face them, lays its hand by them and takes them (`pick_up`), sets
+`HandState::reach_of`, and kept as metres a scale; it is how near and
+how far straight before it its wrist is laid. One nearer the player than
+its hand can be laid by them, its wrist a hand's length and a little short
+of them and no nearer its feet than that reach's near end, as one grown
+beside them, backs off to past that), turns to face them, lays its hand by them and takes them (`pick_up`), sets
 them on its shoulder (`ride`), or takes them off it into its hand and lays
 the hand down (`put_down`, with `withdraw`). A hand that falls short has it
 come 0.08 of its reach nearer (0.2 at the least) and try again; a player
