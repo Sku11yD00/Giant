@@ -79,6 +79,9 @@ public:
         float nearer = 0.6f;     // of its reach: how near it comes
         bool reach_known = false;
         double reach_unit = 0.0; // metres its hand reaches for each time the scale it is drawn at (0: no arm)
+        double near_unit = 0.0;  // and how near it lays one (nearer: under itself)
+        double hand_unit = 0.0;  // its hand's length
+        bool stood = false;      // it was where it was brought at its last look (it keeps there a little nearer)
         u32 stalls = 0;          // times it stopped short of where it was sent, the player where they were
         double busy_for = 0.0;   // seconds not walking (what the give-up counts)
     };

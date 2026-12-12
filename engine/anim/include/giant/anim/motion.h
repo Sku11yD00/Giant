@@ -31,7 +31,6 @@
 
 namespace giant::anim {
 
-inline constexpr u32 k_no_joint = ~u32{0};
 inline constexpr u32 k_no_frame = ~u32{0};
 inline constexpr usize k_motion_horizons = 3;
 inline constexpr usize k_motion_features = 27;
@@ -55,7 +54,8 @@ struct MotionJoints {
 
 // The joints by their names as the usual rigs have them ("Hips" or
 // "pelvis"; "LeftFoot", "foot_l", "L_Foot"; any prefix up to a ':' or '|'
-// ignored, case and punctuation too). k_no_joint for one not found.
+// ignored, case and punctuation too; Character Creator's "CC_Base_Hip",
+// "CC_Base_L_Foot", "CC_Base_R_Foot"). k_no_joint for one not found.
 MotionJoints find_motion_joints(const Skeleton& skeleton);
 
 struct MotionClip {
@@ -67,6 +67,25 @@ struct MotionClip {
 // joint within `tolerance` metres of where it started. A clip of no
 // length does.
 bool clip_loops(const Skeleton& skeleton, const Clip& clip, const MotionJoints& joints, float tolerance = 0.03f);
+
+// A clip that walks in place (exported so, as Character Creator's and
+// Mixamo's "in place" motions are: its hips stay over one spot while its
+// feet step) given the travel its feet show, so the matcher can tell it
+// from standing. The foot planted (the lower, the same on two frames
+// running) slides back under a walk in place as fast as the walk goes:
+// that speed, the clip's mean, is added to the translation of the joint
+// the hips hang from at the top (the hips, if they are a root), so all of
+// the rig goes with them and the clip still loops (keyed anew, linear,
+// at the key times it had, or 60 a second if it had fewer than two, cubic
+// ones, or ones not from 0 to the clip's end). Left alone, and the
+// velocity 0: a clip shorter than half a second, one whose hips already go
+// a quarter of that way or more, one whose planted feet go slower than a
+// sixth of the hips' rest height a second (an idle's shuffle), one whose
+// feet are seen planted from one frame to the next fewer than 5 times, or one
+// whose planted feet slide less than 0.7 of their way one way (a turn or a
+// pivot on the spot). Returns the velocity added,
+// metres a second in model space (level).
+Vec3 travel_in_place(const Skeleton& skeleton, Clip& clip, const MotionJoints& joints);
 
 struct MotionSettings {
     float frame_rate = 30.0f;                                                  // 10 to 120

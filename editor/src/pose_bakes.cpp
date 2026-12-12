@@ -81,10 +81,10 @@ void PoseBakes::clear() {
 void PoseBakes::make(Figure& figure) {
     const MeshLibrary::Skinned& skinned = *figure.skinned;
     std::vector<const geometry::SkinnedClusterMesh*> sources;
-    if (skinned.parts.empty()) {
-        sources.push_back(&skinned.clusters);
+    if (skinned.parts().empty()) {
+        sources.push_back(&skinned.clusters());
     } else {
-        for (const geometry::SkinnedClusterMesh& part : skinned.parts) sources.push_back(&part);
+        for (const geometry::SkinnedClusterMesh& part : skinned.parts()) sources.push_back(&part);
     }
     // Each part at bind, in the shape it rests in (its morph targets at their rest weights).
     std::vector<std::vector<geometry::Vertex>> vertices(sources.size());

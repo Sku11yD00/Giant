@@ -253,10 +253,13 @@ Scene::Identity& Scene::Identity::operator=(const Identity&) {
 
 Scene::Scene(const Scene& other)
     : lighting(other.lighting), kits(other.kits), terrain(other.terrain), scatter(other.scatter), recipe(other.recipe),
-      weather(other.weather), clock(other.clock), player_start(other.player_start), key_binds(other.key_binds), water(other.water), places(other.places),
+      weather(other.weather), clock(other.clock), player_start(other.player_start), key_binds(other.key_binds),
+      water(other.water), places(other.places),
       person_looks(other.person_looks), people(other.people), next_person_id(other.next_person_id),
       routines(other.routines), behaviours(other.behaviours), routes(other.routes),
-      particle_looks(other.particle_looks), effects(other.effects), m_entities(other.m_entities),
+      particle_looks(other.particle_looks), effects(other.effects),
+      m_character_animations(other.m_character_animations),
+      m_character_animations_stamp(other.m_character_animations_stamp), m_entities(other.m_entities),
       m_index(other.m_index),
       m_next_id(other.m_next_id), m_damage(other.m_damage), m_kept_kits(other.m_kept_kits),
       m_game(other.m_game), m_game_kits(other.m_game_kits), m_damage_edits(other.m_damage_edits) {}
@@ -264,11 +267,13 @@ Scene::Scene(const Scene& other)
 Scene::Scene(Scene&& other) noexcept
     : lighting(other.lighting), kits(std::move(other.kits)), terrain(std::move(other.terrain)),
       scatter(std::move(other.scatter)), recipe(std::move(other.recipe)), weather(other.weather), clock(other.clock), player_start(other.player_start),
-      key_binds(std::move(other.key_binds)), water(std::move(other.water)), places(std::move(other.places)), person_looks(std::move(other.person_looks)),
+      key_binds(std::move(other.key_binds)),
+      water(std::move(other.water)), places(std::move(other.places)), person_looks(std::move(other.person_looks)),
       people(std::move(other.people)), next_person_id(other.next_person_id),
       routines(std::move(other.routines)), behaviours(std::move(other.behaviours)), routes(std::move(other.routes)),
       particle_looks(std::move(other.particle_looks)),
-      effects(std::move(other.effects)), m_entities(std::move(other.m_entities)),
+      effects(std::move(other.effects)), m_character_animations(std::move(other.m_character_animations)),
+      m_character_animations_stamp(other.m_character_animations_stamp), m_entities(std::move(other.m_entities)),
       m_index(std::move(other.m_index)), m_next_id(other.m_next_id), m_damage(std::move(other.m_damage)),
       m_kept_kits(std::move(other.m_kept_kits)), m_game(std::move(other.m_game)),
       m_game_kits(std::move(other.m_game_kits)), m_damage_edits(other.m_damage_edits) {
@@ -277,6 +282,15 @@ Scene::Scene(Scene&& other) noexcept
     other.m_kept_kits.clear();
     other.m_game.clear();
     other.m_game_kits.clear();
+    other.m_character_animations.clear();
+    other.m_character_animations_stamp = 0;
+}
+
+void Scene::set_character_animations(std::vector<CharacterAnimations> list) {
+    // (Scenes are loaded on other threads too: one count for them all.)
+    static std::atomic<u64> stamps{0};
+    m_character_animations = std::move(list);
+    m_character_animations_stamp = stamps.fetch_add(1, std::memory_order_relaxed) + 1;
 }
 
 Scene& Scene::operator=(const Scene& other) {
@@ -297,6 +311,10 @@ Scene& Scene::operator=(Scene&& other) noexcept {
         clock = other.clock;
         player_start = other.player_start;
         key_binds = std::move(other.key_binds);
+        m_character_animations = std::move(other.m_character_animations);
+        m_character_animations_stamp = other.m_character_animations_stamp;
+        other.m_character_animations.clear();
+        other.m_character_animations_stamp = 0;
         water = std::move(other.water);
         places = std::move(other.places);
         person_looks = std::move(other.person_looks);
@@ -659,6 +677,7 @@ void write_wind(Json& material, const Material& m) {
         skin["transmission"] = s.transmission;
         if (!s.detail_normal.empty()) skin["detail_normal"] = s.detail_normal;
         skin["detail_tiling"] = s.detail_tiling;
+        if (s.detail_strength != 1.0f) skin["detail_strength"] = s.detail_strength;
         if (s.detail_green_down) skin["detail_green_down"] = true;
         material["skin"] = std::move(skin);
     }
@@ -918,6 +937,12 @@ Json key_binds_json(const std::vector<KeyBind>& binds) {
     return list;
 }
 
+Json character_animations_json(const std::vector<CharacterAnimations>& list) {
+    Json out = Json::array();
+    for (const CharacterAnimations& c : list) out.push_back({{"mesh", c.mesh}, {"files", c.files}});
+    return out;
+}
+
 Json clock_json(const Clock& c) {
     return {
         {"on", c.on},
@@ -1029,6 +1054,16 @@ Json scatter_json(std::span<const ScatterLayer> layers) {
         if (l.area) {
             layer["area"] = {{"from", Json::array({l.area->from_x, l.area->from_z})},
                              {"to", Json::array({l.area->to_x, l.area->to_z})}};
+        }
+        if (!l.outline.empty()) {
+            Json outline = Json::array();
+            for (const GroundPoint& p : l.outline) outline.push_back(Json::array({p.x, p.z}));
+            layer["outline"] = std::move(outline);
+        }
+        if (!l.avoid.empty()) {
+            Json avoid = Json::array();
+            for (const ScatterAvoid& a : l.avoid) avoid.push_back({{"layer", a.layer}, {"distance", a.distance}});
+            layer["avoid"] = std::move(avoid);
         }
         Json items = Json::array();
         for (const ScatterItem& i : l.items) {
@@ -1354,6 +1389,32 @@ Json damage_json(CellDamage damage) {
 
 } // namespace
 
+std::string character_animations_problem(const std::vector<CharacterAnimations>& list) {
+    if (list.size() > k_max_animated_characters) {
+        return "more than " + std::to_string(k_max_animated_characters) + " characters";
+    }
+    for (usize i = 0; i < list.size(); ++i) {
+        const CharacterAnimations& c = list[i];
+        if (c.mesh.empty() || c.mesh.size() > k_max_mesh_path_bytes) {
+            return "a character's mesh must be 1 to " + std::to_string(k_max_mesh_path_bytes) + " bytes";
+        }
+        if (i > 0 && !(list[i - 1].mesh < c.mesh)) return c.mesh + " is listed twice";
+        if (c.files.empty() || c.files.size() > k_max_character_animation_files) {
+            return c.mesh + " must have 1 to " + std::to_string(k_max_character_animation_files) + " animation files";
+        }
+        for (usize f = 0; f < c.files.size(); ++f) {
+            if (c.files[f].empty() || c.files[f].size() > k_max_mesh_path_bytes) {
+                return c.mesh + ": an animation file's path must be 1 to " + std::to_string(k_max_mesh_path_bytes) + " bytes";
+            }
+            if (std::find(c.files.begin(), c.files.begin() + static_cast<std::ptrdiff_t>(f), c.files[f]) !=
+                c.files.begin() + static_cast<std::ptrdiff_t>(f)) {
+                return c.mesh + ": " + c.files[f] + " is listed twice";
+            }
+        }
+    }
+    return {};
+}
+
 std::string key_bind_problem(const KeyBind& bind) {
     const auto word = [](char ch) { return (ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9') || ch == '_'; };
     if (bind.key.empty() || bind.key.size() > 16 || !std::all_of(bind.key.begin(), bind.key.end(), word)) {
@@ -1396,6 +1457,9 @@ std::string save_scene(const Scene& scene) {
     }
     if (!scene.key_binds.empty()) {
         out["key_binds"] = key_binds_json(scene.key_binds);
+    }
+    if (!scene.character_animations().empty()) {
+        out["character_animations"] = character_animations_json(scene.character_animations());
     }
     if (!scene.water.empty()) {
         out["water"] = water_json(scene.water);
@@ -1704,6 +1768,46 @@ void read_key_binds(Reader& root, std::vector<KeyBind>& out, std::string& error)
     out = std::move(binds);
 }
 
+void read_character_animations(Reader& root, std::vector<CharacterAnimations>& out, std::string& error) {
+    const Json* list = root.get("character_animations", false);
+    if (list == nullptr || !root.ok()) return;
+    if (!list->is_array() || list->size() > k_max_animated_characters) {
+        root.fail("character_animations",
+                  "must be an array of at most " + std::to_string(k_max_animated_characters) + " characters");
+        return;
+    }
+    std::vector<CharacterAnimations> read;
+    for (usize i = 0; i < list->size() && error.empty(); ++i) {
+        Reader r((*list)[i], "character_animations[" + std::to_string(i) + "]", error);
+        CharacterAnimations c;
+        r.string("mesh", c.mesh, true, k_max_mesh_path_bytes);
+        if (const Json* files = r.get("files", true); files != nullptr && r.ok()) {
+            if (!files->is_array()) {
+                r.fail("files", "must be an array of paths");
+            } else {
+                for (const Json& f : *files) {
+                    if (!f.is_string()) {
+                        r.fail("files", "must be an array of paths");
+                        break;
+                    }
+                    c.files.push_back(f.get<std::string>());
+                }
+            }
+        }
+        r.finish();
+        if (!r.ok()) return;
+        read.push_back(std::move(c));
+    }
+    if (!error.empty()) return;
+    // (By mesh, as the editor keeps them, whatever order a file by hand has.)
+    std::sort(read.begin(), read.end(), [](const CharacterAnimations& a, const CharacterAnimations& b) { return a.mesh < b.mesh; });
+    if (const std::string problem = character_animations_problem(read); !problem.empty()) {
+        root.fail("character_animations", problem);
+        return;
+    }
+    out = std::move(read);
+}
+
 void read_clock(const Json& json, Clock& c, std::string& error) {
     Reader r(json, "clock", error);
     r.boolean("on", c.on);
@@ -1979,6 +2083,7 @@ void read_skin(Reader& r, const std::string& path, std::optional<SkinLook>& out,
         sr.number("transmission", s.transmission, 0, 1);
         sr.string("detail_normal", s.detail_normal, false, k_max_mesh_path_bytes);
         sr.number("detail_tiling", s.detail_tiling, 1, 256);
+        sr.number("detail_strength", s.detail_strength, 0, 1);
         sr.boolean("detail_green_down", s.detail_green_down);
         sr.finish();
         if (sr.ok()) out = std::move(s);
@@ -3158,6 +3263,33 @@ void read_scatter_layer(const Json& json, const std::string& path, ScatterLayer&
         ar.finish();
         l.area = area;
     }
+    if (const Json* outline = r.get("outline", false); outline != nullptr && r.ok()) {
+        if (!outline->is_array() || outline->size() > k_max_scatter_outline) {
+            r.fail("outline", "must be an array of at most " + std::to_string(k_max_scatter_outline) + " points");
+        } else {
+            for (const Json& p : *outline) {
+                GroundPoint point;
+                if (!read_pair(p, 1e8, point.x, point.z)) {
+                    r.fail("outline", "points must be [x, z], within 1e8 metres");
+                    break;
+                }
+                l.outline.push_back(point);
+            }
+        }
+    }
+    if (const Json* avoid = r.get("avoid", false); avoid != nullptr && r.ok()) {
+        if (!avoid->is_array() || avoid->size() > k_max_scatter_avoid) {
+            r.fail("avoid", "must be an array of at most " + std::to_string(k_max_scatter_avoid) + " rules");
+        }
+        for (usize k = 0; r.ok() && error.empty() && k < avoid->size(); ++k) {
+            Reader ar((*avoid)[k], path + ".avoid[" + std::to_string(k) + "]", error);
+            ScatterAvoid a;
+            ar.string("layer", a.layer, true, k_max_name_bytes);
+            ar.number("distance", a.distance, 0.01, k_max_scatter_avoid_distance);
+            ar.finish();
+            l.avoid.push_back(std::move(a));
+        }
+    }
     if (const Json* items = r.get("items", true); items != nullptr && r.ok()) {
         if (!items->is_array() || items->size() > k_max_scatter_items) {
             r.fail("items", "must be an array of 1 to " + std::to_string(k_max_scatter_items) + " items");
@@ -3361,6 +3493,9 @@ void read_scatter(Reader& root, const std::vector<Kit>& kits, std::vector<Scatte
         }
         if (error.empty()) out.push_back(std::move(layer));
     }
+    if (error.empty()) {
+        if (const auto bad = check_scatter_layers(out)) error = "scatter: " + *bad;
+    }
 }
 
 // Calls `take` with each entity of the "entities" array, read strictly;
@@ -3431,6 +3566,9 @@ std::optional<LoadError> load_scene(std::string_view text, Scene& out) {
         read_player_start(*start, scene.player_start, error);
     }
     read_key_binds(root, scene.key_binds, error);
+    std::vector<CharacterAnimations> animated;
+    read_character_animations(root, animated, error);
+    if (!animated.empty()) scene.set_character_animations(std::move(animated));
     read_kits(root, scene.kits, error);
     read_scatter(root, scene.kits, scene.scatter, error);
     read_recipe(root, scene.recipe, error);
@@ -3574,6 +3712,9 @@ std::string save_world_index(const WorldIndex& world) {
     if (!world.key_binds.empty()) {
         out["key_binds"] = key_binds_json(world.key_binds);
     }
+    if (!world.character_animations.empty()) {
+        out["character_animations"] = character_animations_json(world.character_animations);
+    }
     if (!world.water.empty()) {
         out["water"] = water_json(world.water);
     }
@@ -3654,6 +3795,7 @@ std::optional<LoadError> load_world_index(std::string_view text, WorldIndex& out
         read_player_start(*start, world.player_start, error);
     }
     read_key_binds(root, world.key_binds, error);
+    read_character_animations(root, world.character_animations, error);
     read_kits(root, world.kits, error);
     read_scatter(root, world.kits, world.scatter, error);
     read_recipe(root, world.recipe, error);

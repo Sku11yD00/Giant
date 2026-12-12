@@ -42,7 +42,7 @@ const char* k_json = R"({
                 "Custom Shader": {
                   "Shader Name": "RLSkin",
                   "Image": {"MicroNormal": {"Texture Path": "textures/pores.png"}},
-                  "Variable": {"MicroNormal Tiling": 25, "Skin Color": [255, 200, 180], "Odd": "text"}
+                  "Variable": {"MicroNormal Tiling": 25, "MicroNormal Strength": 0.4, "Skin Color": [255, 200, 180], "Odd": "text"}
                 },
                 "Subsurface Scatter": {"Falloff": [255, 94, 66], "Radius": 1.5}
               },
@@ -115,7 +115,7 @@ GIANT_TEST("character creator: the export's JSON is read by material: its maps, 
     GIANT_CHECK(skin.base_color == "textures/body_Diffuse.png" && skin.normal == "textures/body_Normal.png");
     GIANT_CHECK(skin.roughness == "textures/body_Roughness.png" && skin.metallic == "textures/body_Metallic.png");
     GIANT_CHECK(skin.occlusion == "textures/body_AO.png" && skin.opacity.empty() && skin.micro_normal == "textures/pores.png");
-    GIANT_CHECK(skin.number("MicroNormal Tiling", 0.0) == 25.0 && skin.number("Odd", -1.0) == -1.0 && skin.numbers.size() == 1);
+    GIANT_CHECK(skin.number("MicroNormal Tiling", 0.0) == 25.0 && skin.number("Odd", -1.0) == -1.0 && skin.numbers.size() == 2);
     GIANT_CHECK(skin.scatter_radius && *skin.scatter_radius == 1.5);
     const auto shader = [&](const char* name) {
         const auto at = cc->materials.find(name);
@@ -171,6 +171,7 @@ GIANT_TEST("character creator: skin, eyes, teeth, tongue and hair take the engin
     GIANT_CHECK(body.skin.has_value() && !body.eye && !body.hair_cards);
     if (body.skin) {
         GIANT_CHECK(body.skin->detail_normal == folder.at("pores.png") && body.skin->detail_tiling == 25.0f);
+        GIANT_CHECK(std::abs(body.skin->detail_strength - 0.4f) < 1e-6f); // (Character Creator's MicroNormal Strength)
         GIANT_CHECK(std::abs(body.skin->scatter - 0.015f) < 1e-6f);
     }
     GIANT_CHECK(warnings.size() == 1 && warned(warnings, "body_Metallic.png") && warned(warnings, "Std_Skin_Body"));
@@ -178,7 +179,8 @@ GIANT_TEST("character creator: skin, eyes, teeth, tongue and hair take the engin
     // Nails are skin with nothing more said.
     world::Material nails;
     apply_cc_material(of("Std_Nails"), "Std_Nails", folder.name, false, false, nails, warnings);
-    GIANT_CHECK(nails.skin.has_value() && nails.skin->detail_normal.empty() && nails.skin->detail_tiling == 20.0f && warnings.empty());
+    GIANT_CHECK(nails.skin.has_value() && nails.skin->detail_normal.empty() && nails.skin->detail_tiling == 20.0f &&
+                nails.skin->detail_strength == 1.0f && warnings.empty());
 
     // The cornea with a colour map is the eye; the eyeball under it is then not drawn.
     world::Material cornea;
@@ -473,7 +475,7 @@ GIANT_TEST("character creator: a face's wrinkles come in with the mesh: each rul
     GIANT_CHECK(face.rules.size() == 1 && warned(mesh.warnings, "4 of the face's 5 wrinkle rules were left out"));
     if (face.rules.size() != 1) return;
     const FaceWrinkles::Rule& rule = face.rules[0];
-    const auto& morphs = mesh.skinned->clusters.morphs;
+    const auto& morphs = mesh.skinned->clusters().morphs;
     GIANT_CHECK(rule.name == "head_wm1_normal_head_wm1_browRaiseInner_L" && rule.set == 0 && rule.weight == 0.25f &&
                 rule.shapes.size() == 1 && rule.shapes[0] < morphs.size() && morphs[rule.shapes[0]].name == "Brow_Raise_In_L");
     const usize n = FaceWrinkles::k_grid;

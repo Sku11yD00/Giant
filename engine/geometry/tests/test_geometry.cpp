@@ -2037,3 +2037,30 @@ GIANT_TEST("geometry: a pose's reach makes the cut finer, never coarser") {
     }
     GIANT_CHECK(finer_somewhere);
 }
+
+GIANT_TEST("gltf: a file of animations alone gives the nodes they move and those above as a skeleton") {
+    const std::filesystem::path dir = std::filesystem::temp_directory_path() / "giant_gltf_tests";
+    std::filesystem::create_directories(dir);
+    const std::filesystem::path path = dir / "arm motion.glb";
+    const auto write = [&path](const std::vector<u8>& bytes) {
+        std::ofstream(path, std::ios::binary).write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+    };
+    write(arm_motion("wave"));
+    // As a mesh it has nothing to draw; for its animations it gives the shoulder (above the two
+    // moved), the elbow and the hand, parents first, and its clip.
+    GIANT_CHECK(!import_gltf_file(path).ok());
+    const ImportResult r = import_gltf_animations(path);
+    if (!r.ok()) std::fprintf(stderr, "    %s\n", r.error.c_str());
+    GIANT_CHECK(r.ok() && r.skinned.has_value() && r.mesh.indices.empty());
+    if (!r.ok() || !r.skinned) return;
+    const anim::Skeleton& s = r.skinned->skeleton;
+    GIANT_CHECK(s.names == std::vector<std::string>({"shoulder", "elbow", "hand"}) && anim::validate(s).empty());
+    GIANT_CHECK(s.parents == std::vector<i32>({-1, 0, 1}));
+    GIANT_CHECK(r.skinned->clips.size() == 1 && r.skinned->clips[0].name == "wave" && r.skinned->clips[0].channels.size() == 2);
+
+    // A skinned file read for its animations is read whole, its skin's skeleton and clips.
+    write(skinned_arm());
+    const ImportResult whole = import_gltf_animations(path);
+    GIANT_CHECK(whole.ok() && whole.skinned.has_value() && whole.skinned->clips.size() == 3);
+    std::filesystem::remove(path);
+}

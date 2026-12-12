@@ -1606,9 +1606,24 @@ cut into tiles, one per world cell, kept in `Scene::terrain`:
   inside it (no two closer than spacing x (1 - jitter)), each square's
   numbers from a hash of the seed and the square, so a point is the same
   whichever cell asks and cells share none. Points are kept by density, a
-  value-noise clump mask, the area, and the ground's height and slope
-  (normal from heights a sample either side); each gets an item by weight,
-  a turn about up, a scale, and a tilt towards the normal (`align`).
+  value-noise clump mask, the area, an outline (even-odd polygon), and the
+  ground's height and slope (normal from heights a sample either side);
+  each gets an item by weight, a turn about up, a scale, and a tilt
+  towards the normal (`align`). Avoid rules (Terrain3D Scatter's overlap
+  rules) drop a layer's points within a distance of an earlier layer's:
+  for each rule the cell gathers that layer's points within its distance
+  round it (at most 32 m, so they come from the neighbours' tiles it
+  reads anyway) into a grid of bins that distance wide (or the avoided
+  layer's spacing, if wider: a tiny distance makes no huge grid), and each
+  candidate looks at the 3x3 bins round it in each grid. An avoided layer
+  must come earlier and avoid nothing itself (`check_scatter_layers`), so
+  the order of placing never matters and no rule chains; one rule a
+  layer, a distance at most 4 of the avoided layer's spacings, so a
+  candidate looks at about 150 points a rule at worst (8 rules). A hidden
+  layer is still avoided (hiding one moves nothing else). The rules read
+  the avoided layer's points as its rules place them, so where a cell is
+  cut short by the instance budget, the ground round its dropped points
+  stays bare.
   `scatter_cell` reads only the cell's tile and its neighbours', so the
   editor's `ScatterPlacer` (`editor/src/scatter_placer.h`) copies those 9
   tiles to a worker job (2 workers) and swaps a cell's points in whole
@@ -2816,7 +2831,15 @@ simulation share one definition and none of it needs a GPU.
   face a third, two thirds and a whole second on. All are in the
   character's space: its root is the hips' place on the ground and their
   facing, averaged over a quarter second either side (hips sway with each
-  step), so clips must carry root motion. Looping clips go round (the next
+  step), so clips must carry root motion. A walk exported in place (hips
+  over one spot, as Character Creator's and Mixamo's "in place" motions
+  are) is given it when its file is read or added to a character
+  (`anim::travel_in_place`): the mean speed its planted foot slides back,
+  added to the joint the hips hang from at the top (at that joint's own key
+  times if they run over the whole clip, else 60 a second), so it still
+  loops; an idle's shuffle, a clip that travels already, a turn or pivot on
+  the spot (its planted feet slide less than 0.7 of their way one way) and
+  one with its feet seen planted under 5 times are left alone. Looping clips go round (the next
   round moved on and turned by what one round does, so a walk in a circle
   loops too); one-off clips cannot be jumped into within their last second.
   Each group of numbers is divided by how much it spreads and multiplied by
@@ -2825,7 +2848,10 @@ simulation share one definition and none of it needs a GPU.
   already lie further off than the best found; it allocates nothing.
   Measured: 180,000 frames (100 minutes of clips) searched in about
   0.26 ms, built in 0.1 s; building belongs on a job. `find_motion_joints`
-  finds the hips and feet by the usual rig names, `clip_loops` tells a
+  finds the hips and feet by the usual rig names (Mixamo's, Unreal's,
+  Character Creator's `CC_Base_Hip`, `CC_Base_L_Foot`: its prefix is
+  taken off first, and its `CC_Base_Pelvis` under the hips is not
+  them), `clip_loops` tells a
   loop from a one-off clip. A search takes how much the pose counts
   beside the way ahead (0 for a first frame, when no pose shows yet).
 - **The matcher** (`matcher.h`, C7b). `MotionMatcher` keeps one frame
@@ -2932,6 +2958,60 @@ runs it holds ufbx's scene, then the .glb, then the glTF read, one after
 the other (each freed before the next grows), so its peak is the largest
 of them beside what is already made, not their sum (not measured on a
 full Character Creator export yet).
+
+**Animations in files of their own** (`add_animations`). A character is
+made once and its animations over time: Character Creator's "FBX Options:
+Motion" export writes a skeleton and its clip with no mesh. Such a file is
+read by the same importer as the character (`import_fbx_animations`,
+`import_gltf_animations`: a file with no skinned mesh gives its bones, or
+the nodes its animations move and those above them, and its clips), so
+both are in metres with Y up. `anim::map_joints_by_name` matches the
+file's joints to the character's by name, once a file (the first of a
+name the file has twice is used, the rest left out and counted), and
+`anim::retarget` makes each clip the character's as retargeting usually
+goes: the file's rotations on her own build. Every joint's translation and
+scale but the hips' are her rest's (keyed ones dropped: a walk from a rig
+with longer bones does not stretch her limbs); the hips' keyed translation
+is scaled by her rest hips height over the file's (in each one's hips'
+parent units; 1 when either is not usable), so the stride fits her legs.
+A joint the clip leaves unturned is held at the file's rest rotation where
+hers differs; rest rotations that differ between rigs (an A pose against a
+T pose) are not made alike, the turns are applied as they come. A file
+from her own rig gives exactly her own clips (the same rest). Channels of
+joints she lacks are dropped and counted. A file is taken only as an
+animation of her rig: its hips and feet (`find_motion_joints`) named as
+hers, or at least half the joints its clips move named as hers; otherwise
+it is refused (a shared "Armature" alone would have every bone dropped),
+and so is a file that gives no clip at all. The scene keeps, by the
+character's mesh path, the list of its animation files
+(`Scene::character_animations`, saved as `character_animations` in scene
+and world files, sorted by mesh; set only by `set_character_animations`,
+which stamps the list with a number no list had before, so a copy of the
+scene has the same stamp and any change, an undo or a scene loaded a new
+one). `MeshLibrary` follows that list (after a command, a scene loaded, an
+undo: the main loop compares the stamp each frame, one integer): a loaded
+character whose list changed gets a new `Skinned` with its own clips and
+then each file's (`Skinned::clip_files` says which file each came from);
+one imported later gets them as it is built. The new `Skinned` copies only
+the skeleton side (skeleton, clips, capsules, rest matrices) and shares
+the body (`SkinnedBody`: clusters and parts, with their morph targets) and
+the face's wrinkles with the old, so adding a walk does not hold a
+character's geometry twice. Entities animating it pick the new one up as
+they do a reload, and motion matching's databases, kept per `Skinned` and
+list of clips, are built again. Added clip names are stable: a clip keeps
+its own name unless her own clips or an earlier file's have it, then it
+takes its file's ("walk (walk_02)", numbered on only if that is taken
+too), and `Skinned::find_clip` finds an added clip by that file-qualified
+name always (the list only grows at its end, so adding a file never
+renames a clip, and taking one off may give a later clip its plain name
+back while the qualified one still finds it). Each file is read once and
+kept for the session once it has given a character clips, named by a list
+or not, so undo and redo read nothing; a file refused, or read for a
+command that failed, is let go. It is read again by `import_mesh`'s
+`reload` of it or of its character (and every other character listing it
+is given its clips anew). Reading is a load-time step on the thread that
+asks: the main thread, for the first `add_animations` of a file, a scene
+loaded with it, and a reload (as an import is), never per frame.
 
 **Character Creator characters** (`editor/src/cc_character.h`). Reallusion
 Character Creator's FBX export writes `<name>.fbx`, `<name>.json` and a
@@ -3255,6 +3335,38 @@ in the tangent frame turned to it, over the material's own normal map
 (skin pixels rebuild uvs and tangents even without material textures);
 streaming's feedback asks for it the tiling's levels finer than the
 material's maps.
+
+Skin at giant sizes. A giant's skin is a person's drawn hundreds of times
+larger: her pores grow with her, and a camera near her shin sees the
+detail map's texels (and her own normal map's) wider than a pixel, which
+plain filtering shows as soft blobs over a grid. Two things keep it sharp,
+in `resolve.slang`, costing nothing at a person's size and usual distances:
+- `skin_detail` bends by `detail_strength` (0 to 1, Character Creator's
+  MicroNormal Strength) of the map's slopes; where the map's texels are
+  wider than a pixel, finer copies of it fade in below it (at most 3, each
+  4 times finer, turned by the golden angle and shifted so they do not line
+  up, and 0.6 as deep): a copy comes in from nothing as the one above's
+  texels pass a pixel to whole as its own reach one, so there are bumps
+  about a pixel wide at any size and none finer (nothing to sparkle without
+  TAA; specular AA's quad change sees them). The copies add the map's
+  bumps less its mean slope (its smallest level, read once), so a map that
+  leans as a whole is not leant again; a map without smaller levels gets
+  no copies. The copies' slopes are turned back into the surface's frame
+  (kept along u and up the image, -v: a mirrored frame, so undoing the
+  turn is turning the same way again). The map's first reading is smooth
+  too where its texels pass a pixel (below). Cost up close: up to four
+  more reads a skin pixel (three copies and the mean), and the smooth
+  reads; none farther off. Copies stop where the map's texels over the
+  uvs times the copy's scale pass 2^21, past which a float uv no longer
+  steps them (a high tiling on a big map gets fewer). Streaming a sharper
+  level in changes the texels a pixel at once, so a copy's fade can step
+  in one frame up close (not a flicker: once).
+- `bent_normal` reads a skin material's own normal map through a cubic
+  B-spline (`sample_smooth`, four bilinear reads of its largest level)
+  where its texels are wider than a pixel (fully from two pixels a texel),
+  so her body's shape shows no texel grid up close.
+What these do not give: a giant's silhouette is still her mesh's triangles
+(smooth outlines and true relief up close are a later piece).
 
 Eyes (C5a). A material with an eye look (`render::EyeLook`,
 `FrameInput::eye_looks`, `Material::eye_look`; an eye is never skin) is a
@@ -3942,8 +4054,10 @@ its chest, with no clip of any of it. The reach is worked out from the
 skeleton alone, over whatever its clips or its matcher give: the joints
 are found by the usual rigs' names (`find_reach_joints`: Mixamo, Unreal,
 Character Creator), `plan_reach` chooses how far the hips come down and
-the trunk tips so the hand can lie at its goal (the bow first, to 1.4
-rad, then the crouch, to 0.72 of the legs), and `apply_reach` moves the
+the trunk tips so the hand can lie at its goal (the bow first, to level,
+then the crouch, to 0.72 of the legs: a Character Creator woman's arms
+are short for her height, and at an 80 degree bow her shoulder stays an
+arm's length over the ground), and `apply_reach` moves the
 hips, bends each leg so its foot stays where it stood (two-bone solves
 with a pole: knees forward, the hips let down further if the legs would
 not reach), bends the arm (its elbow out and back), and turns the hand
@@ -4152,9 +4266,12 @@ Riding and orders (part 11; `RideState`, editor/src/ride_state.h; `ride`,
 `dismount`, `get_ride`; `OrderState`, editor/src/order_state.h; `order`,
 `get_orders`). Riding: the player is set on her shoulder and carried
 there. The seat is one more kinematic body, a level slab over the shoulder
-joint (a little in toward her neck, its middle over the top of the bone
-capsules there as the file has them at rest, 0.9 of her upper arm's length
-across), sent each frame after the animation to where the pose has the
+joint (a little in toward her neck, its middle over the top of every bone
+capsule that rises from below the joint to under it as the file has them
+at rest: her upper arm's, her collar's and her chest's, which on a
+Character Creator rig is one ball rising over the round of the shoulder;
+her own upper arm's and collar's however they lie, never her neck's, her
+head's or what hangs from them; 0.9 of her upper arm's length across), sent each frame after the animation to where the pose has the
 joint and turned only as she turns on her feet, so who rides stands level
 whatever her arm does; the player is carried on it as a palm carries them
 (`PlayState::carry_on`) and it is named as hers like a limb. A shoulder
@@ -4184,7 +4301,14 @@ hand's reach from the player at the size it has (there within 0.69 of it;
 never nearer than its own radius, theirs and half a metre; aimed short by
 0.3 m a size, since a walker stops a quarter of a metre a size short of
 where it is sent; its reach is worked out once an order,
-`HandState::reach_of`, and kept as metres a scale), turns to face them, lays its hand by them and takes them (`pick_up`), sets
+`HandState::reach_of`, and kept as metres a scale; it is how near and
+how far straight before it its wrist is laid. One nearer the player than
+its hand can be laid by them, its wrist a hand's length and a little short
+of them and no nearer its feet than that reach's near end, as one grown
+beside them, backs off to past that; once there it stays until 0.9 of
+that, so it does not step back and forth; one whose band, so measured,
+is narrower than its stop is short fails at once: it cannot lay a hand by
+the player), turns to face them, lays its hand by them and takes them (`pick_up`), sets
 them on its shoulder (`ride`), or takes them off it into its hand and lays
 the hand down (`put_down`, with `withdraw`). A hand that falls short has it
 come 0.08 of its reach nearer (0.2 at the least) and try again; a player

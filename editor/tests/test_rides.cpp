@@ -31,15 +31,23 @@ using ai::Json;
 
 namespace {
 
-std::string figure_file() {
+// `bytes` written to the ride tests' folder as `name`: its path.
+std::string written(const char* name, const std::vector<u8>& bytes) {
     const std::filesystem::path dir = std::filesystem::temp_directory_path() / "giant_ride_tests";
     std::filesystem::create_directories(dir);
-    const std::filesystem::path path = dir / "reacher.glb";
-    const std::vector<u8> bytes = geometry::testing::skinned_reacher();
+    const std::filesystem::path path = dir / name;
     std::ofstream(path, std::ios::binary).write(reinterpret_cast<const char*>(bytes.data()),
                                                 static_cast<std::streamsize>(bytes.size()));
     return path.generic_string();
 }
+
+std::string figure_file() { return written("reacher.glb", geometry::testing::skinned_reacher()); }
+
+// A Character Creator rig's proportions and names: arms short for her height.
+std::string creator_file() { return written("creator.glb", geometry::testing::skinned_creator_reacher()); }
+
+// The same, her chest's bone capsule rising over the round of her shoulders.
+std::string chested_file() { return written("creator chested.glb", geometry::testing::skinned_creator_chested()); }
 
 constexpr double k_frame = 1.0 / 60.0;
 
@@ -182,7 +190,7 @@ GIANT_TEST("rides: from her hand the player is set on her shoulder, carried as s
     GIANT_CHECK(f.growth.grow(f.state.scene, id, 20.0f, 0.0).empty());
     f.frames(0.5);
     GIANT_CHECK(has(text_of(f.run("ride", {{"id", id}})), "nobody plays"));
-    const float reach = f.hands.reach_of(f.around(), id).value_or(0.0f);
+    const float reach = f.hands.reach_of(f.around(), id).value_or(HandState::Reach{}).far;
     GIANT_CHECK(reach > 5.0f);
     f.start_play({0.0, 2.0, 0.6 * static_cast<double>(reach)});
     GIANT_CHECK(has(text_of(f.run("ride", {{"id", 999}})), "no entity") && has(text_of(f.run("ride", {{"id", id}})), "not on"));
@@ -349,13 +357,15 @@ GIANT_TEST("orders: come, ride, go, put down and pick up are worked through; one
     GIANT_CHECK(has(text_of(f.run("order", {{"id", id}, {"order", "dance"}})), "must be one of"));
     GIANT_CHECK(has(text_of(f.run("order", {{"id", id}, {"order", "put_down"}})), "holds nobody"));
     GIANT_CHECK(has(text_of(f.run("order", {{"id", id}, {"order", "none"}})), "no order"));
-    // Come: she walks to within her reach, faces the player and stays.
+    // Come: she walks to within her reach, faces the player and stays: no nearer than her hand
+    // (laid a hand's length and a little short of them) and no further than it reaches.
     ai::CommandResult r = f.run("order", {{"id", id}, {"order", "come"}});
     GIANT_CHECK(r.ok && r.value["order"] == "come" && r.value["state"] == "walking");
     GIANT_CHECK(f.until(60.0, [&] { return f.order_state(id) == "staying"; }));
-    const float reach = f.hands.reach_of(f.around(), id).value_or(0.0f);
+    const HandState::Reach reach = f.hands.reach_of(f.around(), id).value_or(HandState::Reach{});
     const double gap = std::hypot(f.feet(id).x - f.player().position.x, f.feet(id).z - f.player().position.z);
-    GIANT_CHECK(gap < 0.75 * static_cast<double>(reach) && gap > 0.2 * static_cast<double>(reach));
+    GIANT_CHECK(gap < static_cast<double>(reach.far) &&
+                gap >= static_cast<double>(reach.near + reach.hand + HandState::short_of_player(f.around())));
     r = f.run("get_orders");
     GIANT_CHECK(r.ok && r.value["orders"].size() == 1 && r.value["orders"][0]["state"] == "staying" && r.value["max"] == 16);
     // Ride: picked up and set on her shoulder.
@@ -533,4 +543,89 @@ GIANT_TEST("orders: gone, stopped or dropped mid-way; what was being done for on
     GIANT_CHECK(f.run("delete_entities", {{"ids", {id}}}).ok);
     f.frames(0.2);
     GIANT_CHECK(f.rides.riding() == nullptr && f.play.carrier() == sim::k_no_body && f.orders.orders().empty());
+}
+
+GIANT_TEST("orders: a giant whose hand is laid from her feet out, grown beside the player, backs off a hand's length") {
+    // Her hand reaches the ground at her toes (`near` 0): she still stands no nearer than her
+    // hand, which is laid short of them, and once there stays, a little nearer or not.
+    Fixture f;
+    const world::EntityId id = f.figure();
+    f.frame();
+    f.simulate();
+    GIANT_CHECK(f.growth.grow(f.state.scene, id, 20.0f, 0.0).empty());
+    f.frames(0.5);
+    f.start_play({0.0, 2.0, 1.5});
+    const std::optional<HandState::Reach> reach = f.hands.reach_of(f.around(), id);
+    GIANT_CHECK(reach.has_value() && reach->near == 0.0f && reach->hand > 0.0f);
+    const double least = reach ? static_cast<double>(reach->hand + HandState::short_of_player(f.around())) : 0.0;
+    GIANT_CHECK(std::hypot(f.feet(id).x - f.player().position.x, f.feet(id).z - f.player().position.z) < least);
+    GIANT_CHECK(f.run("order", {{"id", id}, {"order", "come"}}).ok);
+    GIANT_CHECK(f.until(60.0, [&] { return f.order_state(id) == "staying" || f.order_state(id) == "failed"; }));
+    GIANT_CHECK(f.order_state(id) == "staying");
+    GIANT_CHECK(std::hypot(f.feet(id).x - f.player().position.x, f.feet(id).z - f.player().position.z) >= least);
+}
+
+GIANT_TEST("orders: a Character Creator giant grown beside the player comes off to where her hand reaches, and lays it by them") {
+    Fixture f;
+    const ai::CommandResult made = f.run("create_entity", {{"shape", "mesh"}, {"mesh", creator_file()}, {"position", {0.0, 0.0, 0.0}},
+                                                           {"body", "none"}});
+    GIANT_CHECK(made.ok);
+    const world::EntityId id = made.ok ? made.value["id"].get<world::EntityId>() : 0;
+    f.frame();
+    f.simulate();
+    GIANT_CHECK(f.growth.grow(f.state.scene, id, 12.0f, 0.0).empty());
+    f.frames(0.5);
+    // The player just before her toes: nearer than her hand can be laid by them.
+    f.start_play({0.0, 2.0, 2.0});
+    const std::optional<HandState::Reach> reach = f.hands.reach_of(f.around(), id);
+    GIANT_CHECK(reach.has_value() && reach->near > 0.0f && reach->far > 3.0f * reach->near);
+    const double least = reach ? static_cast<double>(reach->near + reach->hand + HandState::short_of_player(f.around())) : 0.0;
+    GIANT_CHECK(std::hypot(f.feet(id).x - f.player().position.x, f.feet(id).z - f.player().position.z) < least);
+    GIANT_CHECK(f.run("order", {{"id", id}, {"order", "come"}}).ok);
+    GIANT_CHECK(f.until(60.0, [&] { return f.order_state(id) == "staying" || f.order_state(id) == "failed"; }));
+    GIANT_CHECK(f.order_state(id) == "staying");
+    const double gap = std::hypot(f.feet(id).x - f.player().position.x, f.feet(id).z - f.player().position.z);
+    GIANT_CHECK(gap >= least);
+    // Where she stays, her hand lies by them.
+    const ai::CommandResult offered = f.run("offer_hand", {{"id", id}});
+    GIANT_CHECK(offered.ok);
+    if (!offered.ok) GIANT_CHECK(offered.error == "");
+    GIANT_CHECK(f.until(30.0, [&] { return f.hands.find(id) != nullptr && f.hands.find(id)->stage == HandState::Stage::offered; }));
+}
+
+GIANT_TEST("rides: a Character Creator giant's seat stands over her chest's capsule, which rises over her shoulder") {
+    // Her limbs are bodies at this size. The seat was set clear of her upper arm's and collar's
+    // capsules only: it stood within her chest's, which pushed the player up and aside as they
+    // were lifted onto it (with a chest's ball bigger, as the owner's character's is, off it).
+    Fixture f;
+    f.file = chested_file();
+    const world::EntityId id = f.figure(0.0, 0.0, false);
+    f.frame();
+    f.simulate();
+    GIANT_CHECK(f.growth.grow(f.state.scene, id, 12.0f, 0.0).empty());
+    f.frames(0.5);
+    f.start_play({0.0, 2.0, 8.0});
+    GIANT_CHECK(f.limbs.stats().bodies > 0);
+    // She comes, takes them in her hand, and sets them on her shoulder.
+    GIANT_CHECK(f.run("order", {{"id", id}, {"order", "pick_up"}}).ok);
+    GIANT_CHECK(f.until(60.0, [&] { return f.order_state(id) == "done" || f.order_state(id) == "failed"; }));
+    GIANT_CHECK(f.order_state(id) == "done");
+    const ai::CommandResult asked = f.run("ride", {{"id", id}});
+    GIANT_CHECK(asked.ok);
+    if (!asked.ok) std::fprintf(stderr, "    %s\n", asked.error.c_str());
+    GIANT_CHECK(f.until(30.0, [&] { return f.rides.riding() == nullptr || f.rides.riding()->stage == RideState::Stage::riding; }));
+    // Nothing of hers stands up through the seat: from just over it, down, the seat is met first.
+    const RideState::Ride* seated = f.rides.riding();
+    GIANT_CHECK(seated != nullptr);
+    if (seated == nullptr) return;
+    sim::PhysicsWorld::RayFilter hers;
+    hers.accept = [&](sim::BodyId body, u64) { return f.physics.stand_in(body) == id; };
+    const auto met = f.physics.world().raycast(seated->seat_at + DVec3{0.0, 0.5, 0.0}, {0.0f, -1.0f, 0.0f}, 2.0, hers);
+    GIANT_CHECK(met.has_value() && met->body == seated->seat);
+    f.frames(3.0);
+    const RideState::Ride* ride = f.rides.riding();
+    GIANT_CHECK(ride != nullptr && ride->stage == RideState::Stage::riding);
+    if (ride == nullptr) return;
+    GIANT_CHECK(f.player().carrier == ride->seat && f.player().ground == ride->seat &&
+                apart(f.player().position, ride->seat_at) < 0.3);
 }

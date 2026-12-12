@@ -252,6 +252,105 @@ Connections:  {
 )fbx";
 }
 
+// The strip's skeleton alone, as Character Creator's "Motion" export writes
+// a character's animation (centimetres, Z up, no mesh): "Root", "Tip" 100 cm
+// along X under it and "Prop" 30 cm along X under that (the strip has no
+// prop). One animation stack, "Reach" (a second long): Tip slides from 100 to
+// 150 cm along X.
+inline std::string strip_motion_fbx() {
+    return R"fbx(; FBX 7.4.0 project file
+FBXHeaderExtension:  {
+	FBXHeaderVersion: 1003
+	FBXVersion: 7400
+	Creator: "Giant test"
+}
+GlobalSettings:  {
+	Version: 1000
+	Properties70:  {
+		P: "UpAxis", "int", "Integer", "",2
+		P: "UpAxisSign", "int", "Integer", "",1
+		P: "FrontAxis", "int", "Integer", "",1
+		P: "FrontAxisSign", "int", "Integer", "",-1
+		P: "CoordAxis", "int", "Integer", "",0
+		P: "CoordAxisSign", "int", "Integer", "",1
+		P: "UnitScaleFactor", "double", "Number", "",1
+	}
+}
+Objects:  {
+	NodeAttribute: 700, "NodeAttribute::", "LimbNode" {
+		TypeFlags: "Skeleton"
+	}
+	NodeAttribute: 701, "NodeAttribute::", "LimbNode" {
+		TypeFlags: "Skeleton"
+	}
+	NodeAttribute: 702, "NodeAttribute::", "LimbNode" {
+		TypeFlags: "Skeleton"
+	}
+	Model: 201, "Model::Root", "LimbNode" {
+		Version: 232
+	}
+	Model: 202, "Model::Tip", "LimbNode" {
+		Version: 232
+		Properties70:  {
+			P: "Lcl Translation", "Lcl Translation", "", "A",100,0,0
+		}
+	}
+	Model: 203, "Model::Prop", "LimbNode" {
+		Version: 232
+		Properties70:  {
+			P: "Lcl Translation", "Lcl Translation", "", "A",30,0,0
+		}
+	}
+	AnimationStack: 600, "AnimStack::Reach", "" {
+		Properties70:  {
+			P: "LocalStop", "KTime", "Time", "",46186158000
+			P: "ReferenceStop", "KTime", "Time", "",46186158000
+		}
+	}
+	AnimationLayer: 601, "AnimLayer::Base", "" {
+	}
+	AnimationCurveNode: 602, "AnimCurveNode::T", "" {
+		Properties70:  {
+			P: "d|X", "Number", "", "A",100
+			P: "d|Y", "Number", "", "A",0
+			P: "d|Z", "Number", "", "A",0
+		}
+	}
+	AnimationCurve: 603, "AnimCurve::", "" {
+		Default: 100
+		KeyVer: 4008
+		KeyTime: *2 {
+			a: 0,46186158000
+		}
+		KeyValueFloat: *2 {
+			a: 100,150
+		}
+		KeyAttrFlags: *1 {
+			a: 4
+		}
+		KeyAttrDataFloat: *4 {
+			a: 0,0,0,0
+		}
+		KeyAttrRefCount: *1 {
+			a: 2
+		}
+	}
+}
+Connections:  {
+	C: "OO",201,0
+	C: "OO",202,201
+	C: "OO",203,202
+	C: "OO",700,201
+	C: "OO",701,202
+	C: "OO",702,203
+	C: "OO",601,600
+	C: "OO",602,601
+	C: "OP",602,202, "Lcl Translation"
+	C: "OP",603,602, "d|X"
+}
+)fbx";
+}
+
 // `text` with its first `from` replaced by `to` (unchanged if it is not there).
 inline std::string fbx_with(std::string text, const std::string& from, const std::string& to) {
     const auto at = text.find(from);

@@ -154,7 +154,7 @@ GIANT_TEST("pose bakes: a figure is cut down to the triangles asked for, from th
     GIANT_CHECK(mesh != nullptr && mesh->skinned != nullptr && mesh->triangles == 144);
     if (mesh == nullptr || mesh->skinned == nullptr) return;
     // (Its clusters hold more than its original triangles: the coarser levels too.)
-    GIANT_CHECK(mesh->skinned->clusters.mesh.indices.size() / 3 > mesh->triangles);
+    GIANT_CHECK(mesh->skinned->clusters().mesh.indices.size() / 3 > mesh->triangles);
     std::string error;
     const u32 whole = f.poses->want(person, "", 0.0f, 3000, error);
     const u32 small = f.poses->want(person, "", 0.0f, 64, error);

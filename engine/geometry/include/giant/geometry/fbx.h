@@ -45,6 +45,13 @@ inline constexpr u64 k_max_fbx_morph_values = 8 * k_max_import_vertices;
 // Reads an .fbx file (at most k_max_import_file_bytes).
 ImportResult import_fbx_file(const std::filesystem::path& path);
 
+// Reads an .fbx for its animations (to add them to a character imported
+// from another file): as import_fbx_file, but a file with no skinned mesh
+// (Character Creator's "Motion" export: a skeleton and its clips) gives its
+// bones as the skeleton (`skinned`, its mesh empty; `mesh` empty too) and
+// the clips that move them (as gltf.h's import_gltf_animations).
+ImportResult import_fbx_animations(const std::filesystem::path& path);
+
 // Reads an .fbx from memory: images it names are listed, none looked for.
 ImportResult import_fbx_memory(std::span<const u8> data);
 

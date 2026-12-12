@@ -7,7 +7,8 @@ import tempfile
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from sandbox import (ALWAYS_OK, FOREST_FROM, GROW_BY, HALF, HER_START, HOUSES_A_SIDE, HOUSE_SPACING,  # noqa: E402
                      PICK_UP_FROM, PLAYER_START, POND, SIZES, SQUARE, STREET_HALF, TOWN_RADIUS, crates,
-                     forest_areas, grove_areas, houses, hud_screen, key_plan, lanterns, note_for, Notes, NOTE_SECONDS, parse, rest_clip, stalls,
+                     forest_areas, grove_areas, houses, hud_screen, key_plan, lanterns, note_for, Notes, NOTE_SECONDS, parse,
+                     place_characters, rest_clip, stalls,
                      townsfolk, tree_kit, tree_reach, TREE_REACH, TREES)
 
 # What a key may not be (the player's own) and what a key may run (as key_binds.cpp has them).
@@ -147,17 +148,51 @@ def main():
         check(got["editor"] == "editor" and got["character"] == mine.replace("\\", "/") and got["figure"] is None
               and got["check"] and got["clock"] == 6.0 and got["options"] == ["--hidden", "--backend", "null"],
               f"the command line: {got}")
+        check(got["animations"] == [], "no animation files unless given")
+        idle, walk = os.path.join(folder, "idle.fbx"), os.path.join(folder, "walk.fbx")
+        for path in (idle, walk):
+            open(path, "wb").close()
+        moves = parse(["sandbox.py", "editor", "--character", mine, "--animations", idle, walk, "--check",
+                       "--animations", idle, "--hidden"])
+        check(moves["animations"] == [idle.replace("\\", "/"), walk.replace("\\", "/")] and moves["check"]
+              and moves["options"] == ["--hidden"], f"--animations takes the files up to the next option, each once: {moves}")
         fast = parse(["sandbox.py", "editor", "--clock", "20"])
         check(fast["clock"] == 20.0 and fast["options"] == [], f"--clock 20: {fast}")
         for wrong in (["sandbox.py"], ["sandbox.py", "--check"], ["sandbox.py", "editor", "--character"],
                       ["sandbox.py", "editor", "--figure", os.path.join(folder, "none.glb")],
                       ["sandbox.py", "editor", "--clock"], ["sandbox.py", "editor", "--clock", "fast"],
-                      ["sandbox.py", "editor", "--clock", "-1"]):
+                      ["sandbox.py", "editor", "--clock", "-1"],
+                      ["sandbox.py", "editor", "--character", mine, "--animations"],
+                      ["sandbox.py", "editor", "--character", mine, "--animations", "--check"],
+                      ["sandbox.py", "editor", "--character", mine, "--animations", os.path.join(folder, "none.fbx")],
+                      ["sandbox.py", "editor", "--animations", idle]):
             try:
                 parse(wrong)
                 check(False, f"{wrong} should be refused")
             except SystemExit:
                 pass
+
+        # Her animation files' clips are added to her before she is placed (and her clips listed).
+        calls = []
+
+        def tool(name, args):
+            calls.append((name, args))
+            if name == "add_animations":
+                return {"added": [{"file": args["files"][0], "clips": ["Walk"], "warnings": ["3 channels left out"]}]}
+            if name == "list_animations":
+                return {"clips": [{"name": "Walk"}]}
+            return {"id": len(calls)}
+
+        _, _, said = place_characters(tool, 0.0, mine, None, folder, [walk])
+        names = [name for name, _ in calls]
+        check("add_animations" in names and calls[names.index("add_animations")][1] == {"path": mine, "files": [walk]},
+              f"add_animations is called with her file and the animation files: {calls[:3]}")
+        her_made = [i for i, (name, args) in enumerate(calls) if name == "create_entity" and args.get("name") == "Giantess"]
+        check(her_made and names.index("add_animations") < her_made[0], "before she is placed")
+        check(any("3 channels left out" in note for note in said), "its warnings are told")
+        calls.clear()
+        place_characters(tool, 0.0, mine, None, folder)
+        check("add_animations" not in [name for name, _ in calls], "no add_animations without animation files")
 
     for failure in failures:
         print(f"test_sandbox: FAIL: {failure}", file=sys.stderr)

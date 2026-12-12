@@ -121,6 +121,10 @@ inline ai::Json skin_schema() {
                                                  "material's own normal map; \"\" for none (the default)."}}},
               {"detail_tiling", number(1, 256, "How many times the detail map repeats across the uvs. "
                                                "Default 16.")},
+              {"detail_strength", number(0, 1, "How deep the detail map's bumps are, of the map's own "
+                                                "(Character Creator's MicroNormal Strength). Seen so close "
+                                                "its texels grow past a pixel (a giant's skin), finer copies "
+                                                "fade in below. Default 1.")},
               {"detail_green_down", {{"type", "boolean"},
                                      {"description", "The detail map was made for DirectX. Default false."}}}}},
             {"description",
@@ -146,6 +150,7 @@ inline std::string apply_skin(const ai::Json& json, std::optional<world::SkinLoo
     s.lobe_mix = json.value("lobe_mix", s.lobe_mix);
     s.transmission = json.value("transmission", s.transmission);
     s.detail_tiling = json.value("detail_tiling", s.detail_tiling);
+    s.detail_strength = json.value("detail_strength", s.detail_strength);
     s.detail_green_down = json.value("detail_green_down", s.detail_green_down);
     if (const auto detail = json.find("detail_normal"); detail != json.end()) {
         const std::string given = detail->get<std::string>();
@@ -174,7 +179,8 @@ inline ai::Json skin_json(const world::SkinLook& s) {
                   {"lobe_roughness", ai::Json::array({s.lobe_roughness[0], s.lobe_roughness[1]})},
                   {"lobe_mix", s.lobe_mix},
                   {"transmission", s.transmission},
-                  {"detail_tiling", s.detail_tiling}};
+                  {"detail_tiling", s.detail_tiling},
+                  {"detail_strength", s.detail_strength}};
     if (!s.detail_normal.empty()) j["detail_normal"] = s.detail_normal;
     if (s.detail_green_down) j["detail_green_down"] = true;
     return j;

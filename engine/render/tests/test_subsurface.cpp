@@ -69,6 +69,7 @@ GIANT_TEST("subsurface: a skin look for the GPU keeps its values in range, its d
     GIANT_CHECK(plain.scatter == 0.012f && plain.strength == 1.0f && plain.lobe_mix == 0.15f);
     GIANT_CHECK(plain.lobe_roughness[0] == 0.75f && plain.lobe_roughness[1] == 1.3f);
     GIANT_CHECK(plain.transmission == 1.0f && plain.detail_normal == 7u && plain.detail_tiling == 16.0f);
+    GIANT_CHECK(plain.detail_strength == 1.0f);
     look.scatter = 500.0f; // (a giant's goes to 100)
     look.strength = -1.0f;
     look.lobe_roughness[0] = 0.0f;
@@ -76,16 +77,20 @@ GIANT_TEST("subsurface: a skin look for the GPU keeps its values in range, its d
     look.lobe_mix = 2.0f;
     look.transmission = 3.0f;
     look.detail_tiling = 0.0f;
+    look.detail_strength = -2.0f;
     const gpu::SkinLook kept = to_gpu(look, rhi::k_no_descriptor);
     GIANT_CHECK(kept.scatter == 100.0f && kept.strength == 0.0f && kept.lobe_mix == 1.0f);
     GIANT_CHECK(kept.lobe_roughness[0] == 0.1f && kept.lobe_roughness[1] == 4.0f);
     GIANT_CHECK(kept.transmission == 1.0f && kept.detail_tiling == 1.0f && kept.detail_normal == rhi::k_no_descriptor);
+    GIANT_CHECK(kept.detail_strength == 0.0f);
     const float nan = std::numeric_limits<float>::quiet_NaN();
     look.scatter = nan;
     look.transmission = nan;
     look.detail_tiling = std::numeric_limits<float>::infinity();
+    look.detail_strength = nan;
     const gpu::SkinLook fixed = to_gpu(look, 3u);
     GIANT_CHECK(fixed.scatter == 0.012f && fixed.transmission == 1.0f && fixed.detail_tiling == 16.0f);
+    GIANT_CHECK(fixed.detail_strength == 1.0f);
     look.transmission = -0.5f;
     look.detail_tiling = 1000.0f;
     const gpu::SkinLook low = to_gpu(look, 3u);

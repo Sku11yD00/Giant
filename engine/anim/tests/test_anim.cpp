@@ -9,6 +9,7 @@
 #include <cmath>
 #include <numbers>
 #include <string>
+#include <vector>
 
 using namespace giant;
 using namespace giant::anim;
@@ -496,4 +497,171 @@ GIANT_TEST("anim: the player's morph weights rest, play, fade and blend as the p
     player.evaluate_morphs(clips, scratch, few);
     player.evaluate_morphs(clips, scratch, many);
     GIANT_CHECK(few[0] == 0.1f && many[2] == 0.7f && many[3] == 0.0f && many[4] == 0.0f);
+}
+
+GIANT_TEST("anim: a clip of another file's skeleton is joined to a character's by joint name") {
+    // The character: a root, a hip and two feet. The clip's file: the same rig with its joints in
+    // another order, a joint the character lacks ("prop"), and a foot posed lower at rest.
+    Skeleton character;
+    character.names = {"root", "hip", "foot_l", "foot_r"};
+    character.parents = {-1, 0, 1, 1};
+    character.rest = {JointTransform{}, JointTransform{{0.0f, 1.0f, 0.0f}}, JointTransform{{0.1f, -1.0f, 0.0f}},
+                      JointTransform{{-0.1f, -1.0f, 0.0f}}};
+    character.inverse_bind.resize(4);
+    Skeleton file;
+    file.names = {"root", "prop", "hip", "foot_r", "foot_l"};
+    file.parents = {-1, 0, 0, 2, 2};
+    file.rest = {JointTransform{}, JointTransform{}, JointTransform{{0.0f, 1.0f, 0.0f}},
+                 JointTransform{{-0.1f, -0.9f, 0.0f}}, JointTransform{{0.1f, -1.0f, 0.0f}}};
+    file.inverse_bind.resize(5);
+
+    Clip clip;
+    clip.name = "walk";
+    clip.duration = 1.0f;
+    Channel hip;
+    hip.joint = 2;
+    hip.path = Path::translation;
+    hip.times = {0.0f, 1.0f};
+    hip.values = {{0.0f, 1.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 1.5f, 0.0f}};
+    Channel prop = hip;
+    prop.joint = 1;
+    Channel left = hip;
+    left.joint = 4;
+    left.values = {{0.1f, -1.0f, 0.0f, 0.0f}, {0.1f, -0.8f, 0.0f, 0.0f}};
+    Channel smile;
+    smile.joint = 0;
+    smile.path = Path::morph;
+    smile.times = {0.0f};
+    smile.values = {{1.0f, 0.0f, 0.0f, 0.0f}};
+    clip.channels = {hip, prop, left, smile};
+
+    const Retargeted made = retarget_by_name(clip, file, character);
+    GIANT_CHECK(map_joints_by_name(file, character).shared == 4); // all but the prop
+    GIANT_CHECK(made.dropped == 2); // the prop's channel, and the morph weight with no target to go to
+    GIANT_CHECK(made.clip.name == "walk" && made.clip.duration == 1.0f);
+    GIANT_CHECK(validate(made.clip, character).empty());
+    std::vector<JointTransform> pose(character.size());
+    sample(character, made.clip, 1.0f, pose);
+    GIANT_CHECK(near(pose[1].translation, {0.0f, 1.0f, 1.5f})); // the hip, moved by its name (the same height)
+    // The feet keep the character's own build: the left foot's keyed translation and the right
+    // foot's lower rest in the file are not hers.
+    GIANT_CHECK(near(pose[2].translation, {0.1f, -1.0f, 0.0f}));
+    GIANT_CHECK(near(pose[3].translation, {-0.1f, -1.0f, 0.0f}));
+
+    // The morph weight goes to a target that is there.
+    const std::vector<u32> morphs = {3};
+    const Retargeted with_morphs = retarget_by_name(clip, file, character, morphs);
+    GIANT_CHECK(with_morphs.dropped == 1);
+    GIANT_CHECK(validate(with_morphs.clip, character, 4).empty());
+
+    // A rig with no name in common has nothing to give.
+    Skeleton other = file;
+    other.names = {"a", "b", "c", "d", "e"};
+    const Retargeted none = retarget_by_name(clip, other, character);
+    GIANT_CHECK(map_joints_by_name(other, character).shared == 0);
+    GIANT_CHECK(none.dropped == 4);
+}
+
+namespace {
+
+// Hips `leg` metres up, over two legs of that length (each a thigh at the hips, its foot `leg` below).
+Skeleton legs(float leg) {
+    Skeleton s;
+    s.names = {"root", "Hips", "LeftUpLeg", "LeftFoot", "RightUpLeg", "RightFoot"};
+    s.parents = {-1, 0, 1, 2, 1, 4};
+    s.rest = {JointTransform{}, JointTransform{{0.0f, leg, 0.0f}}, JointTransform{{0.1f, 0.0f, 0.0f}},
+              JointTransform{{0.0f, -leg, 0.0f}}, JointTransform{{-0.1f, 0.0f, 0.0f}}, JointTransform{{0.0f, -leg, 0.0f}}};
+    s.inverse_bind.resize(s.names.size());
+    return s;
+}
+
+} // namespace
+
+GIANT_TEST("anim: a clip from a rig of other proportions turns her joints and keeps her bone lengths, her hips' travel to her height") {
+    // The file's rig has legs of 1 m; hers of 1.5 m. Its walk keys every joint's translation (as
+    // exports do), the shin longer still, and the hips 2 m forward.
+    const Skeleton file = legs(1.0f);
+    const Skeleton her = legs(1.5f);
+    Clip walk;
+    walk.name = "walk";
+    walk.duration = 1.0f;
+    Channel hips;
+    hips.joint = 1;
+    hips.path = Path::translation;
+    hips.times = {0.0f, 1.0f};
+    hips.values = {{0.0f, 1.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 2.0f, 0.0f}};
+    Channel shin = hips;
+    shin.joint = 3;
+    shin.values = {{0.0f, -1.2f, 0.0f, 0.0f}, {0.0f, -1.2f, 0.0f, 0.0f}};
+    Channel grow = hips;
+    grow.joint = 2;
+    grow.path = Path::scale;
+    grow.values = {{2.0f, 2.0f, 2.0f, 0.0f}, {2.0f, 2.0f, 2.0f, 0.0f}};
+    Channel bend;
+    bend.joint = 2;
+    bend.path = Path::rotation;
+    bend.times = {0.0f, 1.0f};
+    const float s = std::sqrt(0.5f);
+    bend.values = {{0.0f, 0.0f, 0.0f, 1.0f}, {s, 0.0f, 0.0f, s}};
+    walk.channels = {hips, shin, grow, bend};
+
+    const JointMap map = map_joints_by_name(file, her);
+    GIANT_CHECK(map.hips == 1 && std::fabs(map.hips_scale - 1.5f) < 1e-5f);
+    const Retargeted made = retarget(walk, file, her, map);
+    GIANT_CHECK(made.dropped == 0 && validate(made.clip, her).empty());
+    std::vector<JointTransform> pose(her.size());
+    sample(her, made.clip, 1.0f, pose);
+    // Her shin keeps its 1.5 m and her thigh its scale; the thigh is turned as the file turns it.
+    GIANT_CHECK(near(pose[3].translation, {0.0f, -1.5f, 0.0f}));
+    GIANT_CHECK(near(pose[2].scale, {1.0f, 1.0f, 1.0f}));
+    GIANT_CHECK(std::fabs(pose[2].rotation.x - s) < 1e-5f && std::fabs(pose[2].rotation.w - s) < 1e-5f);
+    // Her hips travel 3 m, at her height (1.5 m), where the file's went 2 m at 1 m.
+    GIANT_CHECK(near(pose[1].translation, {0.0f, 1.5f, 3.0f}));
+    sample(her, made.clip, 0.0f, pose);
+    GIANT_CHECK(near(pose[1].translation, {0.0f, 1.5f, 0.0f}));
+
+    // A file of the same rig (her own walk exported apart) gives the same as her own clip.
+    Clip own = walk;
+    own.channels = {hips, bend};
+    const Retargeted same = retarget_by_name(own, her, her);
+    std::vector<JointTransform> mine(her.size());
+    sample(her, own, 1.0f, mine);
+    sample(her, same.clip, 1.0f, pose);
+    for (usize j = 0; j < her.size(); ++j) {
+        GIANT_CHECK(near(pose[j].translation, mine[j].translation) && near(Vec3{pose[j].rotation.x, pose[j].rotation.y, pose[j].rotation.z}, Vec3{mine[j].rotation.x, mine[j].rotation.y, mine[j].rotation.z}));
+    }
+
+    // Hips with no height to go by (at the root's level): the travel as the file has it.
+    Skeleton flat = file;
+    flat.rest[1].translation = {0.0f, 0.0f, 0.0f};
+    GIANT_CHECK(map_joints_by_name(flat, her).hips_scale == 1.0f && map_joints_by_name(file, flat).hips_scale == 1.0f);
+}
+
+GIANT_TEST("anim: a joint name twice in an animation file: the first is used, the rest left out and counted") {
+    Skeleton her = legs(1.0f);
+    Skeleton file = her;
+    file.names.push_back("LeftUpLeg"); // a second "LeftUpLeg", under the right foot
+    file.parents.push_back(5);
+    file.rest.push_back(JointTransform{});
+    file.inverse_bind.emplace_back();
+    Clip clip;
+    clip.name = "kick";
+    clip.duration = 1.0f;
+    Channel first;
+    first.joint = 2;
+    first.path = Path::rotation;
+    first.times = {0.0f};
+    const float s = std::sqrt(0.5f);
+    first.values = {{s, 0.0f, 0.0f, s}};
+    Channel second = first;
+    second.joint = 6;
+    second.values = {{0.0f, s, 0.0f, s}};
+    clip.channels = {first, second};
+    const JointMap map = map_joints_by_name(file, her);
+    GIANT_CHECK(map.duplicates == 1 && map.shared == 6 && map.joint_in_to[2] == 2 && map.joint_in_to[6] == k_no_joint);
+    const Retargeted made = retarget(clip, file, her, map);
+    GIANT_CHECK(made.dropped == 1 && validate(made.clip, her).empty());
+    std::vector<JointTransform> pose(her.size());
+    sample(her, made.clip, 0.0f, pose);
+    GIANT_CHECK(std::fabs(pose[2].rotation.x - s) < 1e-5f && std::fabs(pose[2].rotation.y) < 1e-5f);
 }
