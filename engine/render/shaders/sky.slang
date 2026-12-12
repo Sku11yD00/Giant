@@ -642,8 +642,15 @@ float storm_tau_to_sun(Sky s, Storm c, float3 p, float y, float2 lean, float lum
     const float x = saturate((length(q) - c.radius * 0.6) / max(c.anvil - c.radius * 0.6, 1.0));
     const float top_here = c.base + (c.top - c.base) * lerp(0.99, 0.9, x);
     const float up = s.sun_direction.y > 1e-3 ? max(top_here - y, 0.0) / s.sun_direction.y : 3.0e5;
+    // In the anvil, at its own density there rather than the tower's (storm_cloud: thinning
+    // out to its lip, fading out over its outer part): light gets through its thin outer
+    // reaches, so its rim glows round a darker middle (checked against a model of the march
+    // before the PC: no arc where storm_reach's circle ends, no line along the lip).
+    const float thin_out = x > 0.0 ? lerp(1.0, 0.2, x * x) *
+                                         (0.3 + 0.7 * saturate((1.0 - length(q) / max(c.anvil * (0.8 + 0.4 * lumps), 1.0)) * 1.5))
+                                   : 1.0;
     // (At least a few hundred metres of it above: a rim's underside is not lit as if outside.)
-    return max(min(side, up), min(up, 400.0)) * 0.5 * k_storm_extinction * smoothstep(0.0, 0.3, c.strength);
+    return max(min(side, up), min(up, 400.0)) * 0.5 * k_storm_extinction * thin_out * smoothstep(0.0, 0.3, c.strength);
 }
 
 // Where a camera ray `dir` is within `bound` metres of the vertical line
