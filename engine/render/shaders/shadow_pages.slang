@@ -168,6 +168,25 @@ float shadow_filter(Shadows s, ByteAddressBuffer table, ByteAddressBuffer atlas,
     return weight > 0.0 ? lit / weight : 1.0;
 }
 
+// The 2 x 2 bilinear texel test about `uv` (4 taps): for a share of an
+// edge pixel's other surfaces, where the 3 x 3's softness does not show.
+float shadow_bilinear(ByteAddressBuffer table, ByteAddressBuffer atlas, uint level_at, ShadowLevel lv, float2 uv, float depth) {
+    const float2 start = uv - 0.5;
+    const int2 base = int2(floor(start));
+    const float2 f = start - floor(start);
+    float lit = 0.0;
+    float weight = 0.0;
+    [unroll] for (uint k = 0; k < 4; ++k) {
+        const int2 d = int2(k & 1u, k >> 1u);
+        const float w = (d.x != 0 ? f.x : 1.0 - f.x) * (d.y != 0 ? f.y : 1.0 - f.y);
+        float valid;
+        const float v = shadow_tap(table, atlas, level_at, lv, base + d, depth, 0.0, valid);
+        lit += v * w * valid;
+        weight += w * valid;
+    }
+    return weight > 0.0 ? lit / weight : 1.0;
+}
+
 // shadow_filter's answer for all that casts (returned) and, from the same
 // taps, for what casts from no further than `reach` alone (`near`; see
 // shadow_tap): the point's own filter and its sharp one (shadow_soften's
@@ -918,7 +937,8 @@ float sun_in_air(Shadows s, float3 world, float size) {
 // `old_first`: the previous view's page on a level is taken before the
 // current's (while the current view is being drawn, and as the one faded
 // from); else the current's first, the previous standing in.
-float sun_visibility_from(Shadows s, float3 world, float3 n, float3 l, float pixel_size, bool soften, bool old_first) {
+float sun_visibility_from(Shadows s, float3 world, float3 n, float3 l, float pixel_size, bool soften, bool old_first,
+                          bool full = true) {
     ByteAddressBuffer levels = read_buffer(s.levels);
     ByteAddressBuffer table = read_buffer(s.table);
     ByteAddressBuffer atlas = read_buffer(s.atlas);
@@ -1001,8 +1021,10 @@ float sun_visibility_from(Shadows s, float3 world, float3 n, float3 l, float pix
             const float reach = max(s.texel / s.soft, margin) * s.depth_scale;
             lit = shadow_filter_near(s, table, atlas, own.level, own.level_at, own.lv, own.uv, own.slot, own.depth, !previous,
                                      reach, near_lit);
-        } else {
+        } else if (full) {
             lit = shadow_filter(s, table, atlas, own.level, own.level_at, own.lv, own.uv, own.slot, own.depth, !previous);
+        } else {
+            lit = shadow_bilinear(table, atlas, own.level_at, own.lv, own.uv, own.depth);
         }
         if (soft_here) {
             const float push = own.lv.texel_size * 1.5;
@@ -1053,7 +1075,8 @@ float sun_visibility_from(Shadows s, float3 world, float3 n, float3 l, float pix
     return lit;
 }
 
-float sun_visibility(Shadows s, float3 world, float3 n, float3 l, float pixel_size, bool soften = true) {
+// `full`: the 3 x 3 filter (else 2 x 2, with no soft edge: an edge pixel's other surfaces).
+float sun_visibility(Shadows s, float3 world, float3 n, float3 l, float pixel_size, bool soften = true, bool full = true) {
     g_shadow_search = float3(0.0, 0.0, 0.0); // (this lookup's alone)
     g_shadow_filter = float3(0.0, 0.0, 0.0);
     if (s.level_count == 0u) {
@@ -1067,7 +1090,7 @@ float sun_visibility(Shadows s, float3 world, float3 n, float3 l, float pixel_si
     [loop] for (uint turn = 0; turn < (both ? 2u : 1u); ++turn) {
         const bool old_first = s.prev_on != 0u && s.current_weight < 1.0 && turn == 0u;
         const float share = !both ? 1.0 : turn == 0u ? 1.0 - s.current_weight : s.current_weight;
-        lit += share * sun_visibility_from(s, world, n, l, pixel_size, soften, old_first);
+        lit += share * sun_visibility_from(s, world, n, l, pixel_size, soften && full, old_first, full);
     }
     return lit;
 }

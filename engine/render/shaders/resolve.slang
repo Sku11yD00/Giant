@@ -1330,8 +1330,8 @@ SunLent no_sun_lent() {
 // hemisphere's colours). `screen`: the screen's one-a-pixel images are of
 // it or of something right by it (ambient occlusion, contact shadows,
 // characters' occlusion).
-// `lent`, `lendable`: the bounce light the pixel's own surface found, where that is a leaf
-// (a material with `canopy`): the pixel's other leaves take it for theirs.
+// `lent`, `lendable`: the bounce light the pixel's own surface found: the pixel's other
+// surfaces take it for theirs.
 // `sun_lent`: the sun's shadow the pixel's own surface found (SunLent).
 Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, float normal_change, bool spread,
                      bool own, bool screen, inout float4 lent, inout bool lendable, inout SunLent sun_lent) {
@@ -1609,7 +1609,10 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
     float sun = sun_lent.sun;
     float3 shadow_seen = sun_lent.seen;
     if (!same_face) {
-        sun = sun_visibility(extras.shadows, s.shadow_world, sun_side, f.sun_direction.xyz, pixel_size * shown_pixels(f), !leaf && own);
+        // (An edge pixel's other surfaces, a share of a pixel each: 4 taps, not 16. Under trees most
+        // pixels are edges: the owner's PC at 4K, 2026-12-12, multisampling a third of the shading pass.)
+        sun = sun_visibility(extras.shadows, s.shadow_world, sun_side, f.sun_direction.xyz, pixel_size * shown_pixels(f), !leaf && own,
+                             own || lobes.hair);
         shadow_seen = f.debug_view == k_view_shadow_filter ? g_shadow_filter : g_shadow_search; // (this lookup's)
     }
     if (own) {
@@ -1702,7 +1705,9 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
     if (extras.gi_on != 0) {
         // (One leaf's bounce light does for the others in its pixel: it changes over metres,
         // and the leaves of a crown are lit as one rounded mass.)
-        if (!own && leaf && lendable) {
+        // (Nor the own surface's for an edge pixel's others, a share of a pixel each: bounce light
+        // changes over metres, and a wrong share at a silhouette is a pixel's quarter of it.)
+        if (!own && lendable) {
             bounce = lent;
         } else {
             bounce = voxel_bounce(w, write_buffer(extras.gi_light), world, surface_n);
@@ -1710,7 +1715,7 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
     }
     if (own) {
         lent = bounce;
-        lendable = leaf && extras.gi_on != 0;
+        lendable = extras.gi_on != 0;
     }
     // Reflections: the voxel cone along the mirror direction, and the
     // screen's weight for reflect.slang.
