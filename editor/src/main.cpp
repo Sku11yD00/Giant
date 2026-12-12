@@ -1320,6 +1320,8 @@ int run(const Options& options) {
         }
         mark(editor::FramePhase::physics);
         animation.set_view(editor::to_view(state.camera), window->pixel_height()); // animation LOD by screen size
+        // (Those posed for skin relief alone only while it runs: it needs GPU culling.)
+        animation.skin_relief = state.render_settings.skin_relief && state.render_settings.gpu_culling;
         // Matched characters walk as their walkers are steered (the rest stand).
         for (const auto& [id, walker] : walkers.walkers()) {
             if (walker.phase == editor::WalkerState::Phase::walking) {

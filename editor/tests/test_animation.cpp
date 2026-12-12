@@ -115,6 +115,7 @@ struct Fixture {
     // A frame as main runs one: the animation follows, then the scene is drawn.
     // (Without a renderer, the scene's changes go to the animation directly.)
     void frame_step(double seconds) {
+        animation->skin_relief = state.render_settings.skin_relief && state.render_settings.gpu_culling; // (as main)
         if (renderer == nullptr) {
             animation->update(state.scene, *meshes, state.scene.take_changes(), seconds);
             return;
@@ -2173,7 +2174,10 @@ GIANT_TEST("skin relief: a Character Creator character standing with nothing to 
         }));
     }
     GIANT_CHECK(drawn == 2);
-    // The renderer runs relief's passes for it (data.relief: skin looks with levels, GPU culling).
+    // What relief needs of it is above: posed copies whose vertices carry relief words, and skin
+    // the renderer refines (one-sided, not cut out, not glass, levels). The renderer's own say
+    // (data.relief) is seen only as its passes running, so that is taken with and without the
+    // setting: they run for this frame's skin only when it is on.
     render::FrameInput input;
     input.view.position = {0.0, 1.0, 1.0};
     input.instances = f.frame.instances;
@@ -2185,11 +2189,18 @@ GIANT_TEST("skin relief: a Character Creator character standing with nothing to 
         for (const rhi::GpuTiming& t : f.device->gpu_timings()) n += t.name == std::string("skin relief") ? 1u : 0u;
         return n;
     };
-    for (int i = 0; i < 3; ++i) {
-        rhi::CommandList* cmd = f.device->begin_frame(nullptr);
-        f.renderer->render(*cmd, f.target, input);
-        f.device->end_frame();
-    }
+    const auto render_frames = [&] {
+        for (int i = 0; i < 3; ++i) {
+            rhi::CommandList* cmd = f.device->begin_frame(nullptr);
+            f.renderer->render(*cmd, f.target, input);
+            f.device->end_frame();
+        }
+    };
+    input.settings.skin_relief = false;
+    render_frames();
+    GIANT_CHECK(relief_passes() == 0);
+    input.settings.skin_relief = true;
+    render_frames();
     GIANT_CHECK(relief_passes() >= 1);
     // Its looks without relief (the entity's and the head part's own, levels 0): it stands in
     // the file's rest-pose mesh again, as any skinned file with nothing to play.
@@ -2210,6 +2221,150 @@ GIANT_TEST("skin relief: a Character Creator character standing with nothing to 
         if (i.mesh != render::k_no_mesh) GIANT_CHECK(i.mesh == mesh->parts[0].id || i.mesh == mesh->parts[1].id);
     }
     std::filesystem::remove_all(dir, ec);
+}
+
+namespace {
+
+// The arm's entity given skin with relief (levels 5, the default), as a Character Creator
+// import's skin has it: draws_skin_relief.
+void give_relief_skin(Fixture& f, world::EntityId id) {
+    world::Entity* e = f.state.scene.modify(id);
+    GIANT_CHECK(e != nullptr);
+    if (e != nullptr) e->material.skin = world::SkinLook{};
+}
+
+} // namespace
+
+GIANT_TEST("skin relief: one posed for relief alone stands in the file's mesh again when relief is off, or far") {
+    Fixture f;
+    const world::EntityId arm = f.add_arm();
+    give_relief_skin(f, arm);
+    const MeshLibrary::Mesh* mesh = f.meshes->find(f.arm);
+    GIANT_CHECK(mesh != nullptr && mesh->skinned != nullptr && mesh->skinned->rest_radius > 0.0f);
+    if (mesh == nullptr || mesh->skinned == nullptr) return;
+    GIANT_CHECK(AnimationState::draws_skin_relief(*f.state.scene.find(arm), *mesh));
+    f.frame_step(0.0);
+    const AnimationState::Animated* posed = f.animation->find(arm);
+    GIANT_CHECK(posed != nullptr && f.animation->relief_wanted(arm) && posed->player.main().clip == anim::k_no_clip);
+    // Relief off (the setting, or GPU culling, which it needs): not posed for it.
+    GIANT_CHECK(f.run("set_render_settings", {{"skin_relief", false}}).ok);
+    f.frame_step(0.0);
+    GIANT_CHECK(f.animation->find(arm) == nullptr && !f.animation->relief_wanted(arm) && f.animation->frozen() == 0 &&
+                f.animation->waiting() == 0);
+    GIANT_CHECK(f.get(arm)["why"].get<std::string>().find("relief does not run or it is too far") != std::string::npos);
+    GIANT_CHECK(f.run("set_render_settings", {{"skin_relief", true}, {"gpu_culling", false}}).ok);
+    f.frame_step(0.0);
+    GIANT_CHECK(f.animation->find(arm) == nullptr);
+    GIANT_CHECK(f.run("set_render_settings", {{"gpu_culling", true}}).ok);
+    f.frame_step(0.0);
+    GIANT_CHECK(f.animation->find(arm) != nullptr);
+    // By its size on screen (its rest sphere's radius), with room between coming and going.
+    render::View view;
+    view.vertical_fov_degrees = 60.0f;
+    const double per_unit = 0.5 / std::tan(30.0 * 0.017453292519943295) * 1080.0;
+    const double r = mesh->skinned->rest_radius;
+    const auto at_pixels = [&](double px) {
+        view.position = {0.0, 0.0, r + r * per_unit / px};
+        f.animation->set_view(view, 1080);
+        f.frame_step(1.0 / 60.0);
+        return f.animation->find(arm) != nullptr;
+    };
+    GIANT_CHECK(at_pixels(400.0));
+    GIANT_CHECK(at_pixels(AnimationState::k_relief_far_pixels * 1.1)); // (between: as it was)
+    GIANT_CHECK(!at_pixels(AnimationState::k_relief_far_pixels * 0.9));
+    GIANT_CHECK(!f.animation->relief_wanted(arm) && f.animation->frozen() == 0);
+    GIANT_CHECK(!at_pixels(AnimationState::k_relief_near_pixels * 0.9)); // (between: as it was)
+    GIANT_CHECK(at_pixels(AnimationState::k_relief_near_pixels * 1.1));
+    // One with a clip is animated however far (relief has nothing to do with it).
+    GIANT_CHECK(f.run("set_animation", {{"id", arm}, {"clip", "bend"}}).ok);
+    GIANT_CHECK(at_pixels(5.0));
+}
+
+GIANT_TEST("skin relief: one with a clip to play takes a place ahead of those posed for relief alone") {
+    Fixture f;
+    f.animation->max_animated = 2;
+    const world::EntityId first = f.add_arm(0.0);
+    const world::EntityId second = f.add_arm(2.0);
+    give_relief_skin(f, first);
+    give_relief_skin(f, second);
+    f.frame_step(0.0);
+    GIANT_CHECK(f.animation->find(first) != nullptr && f.animation->find(second) != nullptr);
+    // A later one with nothing but relief waits; one with a clip takes the highest id's place.
+    const world::EntityId standing = f.add_arm(4.0);
+    give_relief_skin(f, standing);
+    f.frame_step(0.0);
+    GIANT_CHECK(f.animation->find(standing) == nullptr && f.animation->frozen() == 1);
+    GIANT_CHECK(f.get(standing)["why"].get<std::string>().find("those with something to play first") != std::string::npos);
+    const world::EntityId player = f.add_arm(6.0);
+    GIANT_CHECK(f.run("set_animation", {{"id", player}, {"clip", "bend"}}).ok);
+    f.frame_step(1.0 / 60.0);
+    const AnimationState::Animated* playing = f.animation->find(player);
+    GIANT_CHECK(playing != nullptr && playing->player.main().clip != anim::k_no_clip);
+    GIANT_CHECK(f.animation->find(first) != nullptr && f.animation->find(second) == nullptr &&
+                f.animation->animated() == 2 && f.animation->frozen() == 2);
+    // Those posed for relief do not take places from each other, nor from it.
+    for (int i = 0; i < 3; ++i) f.frame_step(1.0 / 60.0);
+    GIANT_CHECK(f.animation->find(player) == playing && f.animation->find(first) != nullptr &&
+                f.animation->find(second) == nullptr && f.animation->find(standing) == nullptr);
+    // A place let go goes to one posed for relief, the lowest id waiting.
+    GIANT_CHECK(f.run("delete_entities", {{"ids", {first}}}).ok);
+    f.frame_step(1.0 / 60.0);
+    GIANT_CHECK(f.animation->find(second) != nullptr && f.animation->find(standing) == nullptr);
+}
+
+GIANT_TEST("skin relief: one whose clip goes, or whose file cannot be matched, stays posed for its skin") {
+    Fixture f;
+    const world::EntityId arm = f.add_arm();
+    give_relief_skin(f, arm);
+    GIANT_CHECK(f.run("set_animation", {{"id", arm}, {"clip", "bend"}}).ok);
+    f.frame_step(1.0 / 60.0);
+    const AnimationState::Animated* a = f.animation->find(arm);
+    GIANT_CHECK(a != nullptr && a->player.main().clip != anim::k_no_clip);
+    GIANT_CHECK(f.run("set_animation", {{"id", arm}, {"clip", ""}}).ok);
+    f.frame_step(1.0 / 60.0);
+    GIANT_CHECK(f.animation->find(arm) == a && a->player.main().clip == anim::k_no_clip); // the same copy, at rest
+    // Matched among its clips, which this file cannot be (no hips or feet): kept, not dropped
+    // and wanted again with each change.
+    f.animation->hold_builds(true);
+    GIANT_CHECK(f.run("set_animation", {{"id", arm}, {"clip", ""}, {"matched", {"*"}}}).ok);
+    f.animation->finish_motions();
+    f.frame_step(0.1);
+    f.frame_step(0.1);
+    GIANT_CHECK(f.animation->find(arm) == a && std::string(AnimationState::motion_state(*a)) == "problem" &&
+                !a->matching);
+    GIANT_CHECK(f.animation->frozen() == 0 && f.animation->waiting() == 0);
+    f.frame_step(0.1);
+    GIANT_CHECK(f.animation->find(arm) == a);
+    // Without relief skin, as before: no place.
+    world::Entity* e = f.state.scene.modify(arm);
+    if (e != nullptr) e->material.skin.reset();
+    f.frame_step(0.1);
+    GIANT_CHECK(f.animation->find(arm) == nullptr && f.animation->frozen() == 0);
+}
+
+GIANT_TEST("skin relief: skin the renderer does not refine (two-sided, cut out, glass) does not pose one") {
+    Fixture f;
+    const world::EntityId arm = f.add_arm();
+    give_relief_skin(f, arm);
+    const MeshLibrary::Mesh* mesh = f.meshes->find(f.arm);
+    GIANT_CHECK(mesh != nullptr);
+    if (mesh == nullptr) return;
+    world::Entity e = *f.state.scene.find(arm);
+    GIANT_CHECK(AnimationState::draws_skin_relief(e, *mesh));
+    e.material.two_sided = true;
+    GIANT_CHECK(!AnimationState::draws_skin_relief(e, *mesh));
+    e.material.two_sided = false;
+    e.material.alpha_cutoff = 0.5f;
+    GIANT_CHECK(!AnimationState::draws_skin_relief(e, *mesh));
+    e.material.alpha_cutoff = 0.0f;
+    e.material.glass = true;
+    GIANT_CHECK(!AnimationState::draws_skin_relief(e, *mesh));
+    e.material.glass = false;
+    e.material.skin->relief_levels = 0;
+    GIANT_CHECK(!AnimationState::draws_skin_relief(e, *mesh));
+    f.state.scene.modify(arm)->material.two_sided = true;
+    f.frame_step(0.0);
+    GIANT_CHECK(f.animation->find(arm) == nullptr);
 }
 
 namespace {
