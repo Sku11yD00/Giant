@@ -537,3 +537,76 @@ GIANT_TEST("motion: a run in the set does not make the way ahead or the hips' sp
     // The other groups are scaled by all of their spread: the feet's, which a run spreads wider.
     GIANT_CHECK(runs.db.scale[k_motion_foot_velocities + 2] < 0.6f * walks.db.scale[k_motion_foot_velocities + 2]);
 }
+
+namespace {
+
+// A Character Creator rig's hips and feet under its root joint ("CC_Base_BoneRoot", which moves
+// nothing), walking in place: each foot planted for half the round sliding back from `reach`
+// before the hips to `reach` behind, then lifted 0.15 m as it swings forward (one round a
+// `seconds`; the left planted first). Its planted feet slide back at 4 reach / seconds.
+struct InPlace {
+    Skeleton skeleton;
+    Clip clip;
+    InPlace(float reach, float seconds) {
+        skeleton.names = {"CC_Base_BoneRoot", "CC_Base_Hip", "CC_Base_L_Foot", "CC_Base_R_Foot"};
+        skeleton.parents = {-1, 0, 1, 1};
+        skeleton.rest = {JointTransform{}, JointTransform{{0.0f, 1.0f, 0.0f}}, JointTransform{{0.1f, -1.0f, 0.0f}},
+                         JointTransform{{-0.1f, -1.0f, 0.0f}}};
+        skeleton.inverse_bind = std::vector<Mat4>(4);
+        clip.name = "walk in place";
+        clip.duration = seconds;
+        for (u32 side = 0; side < 2; ++side) {
+            Channel foot = channel(2 + side, Path::translation);
+            for (int i = 0; i <= 64; ++i) {
+                const float u = static_cast<float>(i) / 64.0f;
+                const float w = std::fmod(u + 0.5f * static_cast<float>(side), 1.0f);
+                const float s = 2.0f * w - 1.0f;
+                const float z = w < 0.5f ? reach * (1.0f - 4.0f * w) : -reach * std::cos(std::numbers::pi_v<float> * s);
+                const float y = w < 0.5f ? -1.0f : -1.0f + 0.15f * std::sin(std::numbers::pi_v<float> * s);
+                foot.times.push_back(u * seconds);
+                foot.values.push_back({side == 0 ? 0.1f : -0.1f, y, z, 0.0f});
+            }
+            clip.channels.push_back(foot);
+        }
+    }
+};
+
+} // namespace
+
+GIANT_TEST("motion: a walk exported in place is given the travel its planted feet show; it still loops, and reads as walking") {
+    InPlace walk(0.25f, 1.0f);
+    const MotionJoints joints = find_motion_joints(walk.skeleton);
+    GIANT_CHECK(joints.found() && clip_loops(walk.skeleton, walk.clip, joints));
+    const Vec3 v = travel_in_place(walk.skeleton, walk.clip, joints);
+    GIANT_CHECK(near(v.z, 1.0f, 0.05f) && near(v.x, 0.0f, 1e-3f) && v.y == 0.0f);
+    // The rig's root goes (all of it with the hips): a loop still, seen from its root.
+    GIANT_CHECK(walk.clip.channels.size() == 3 && walk.clip.channels.back().joint == 0 &&
+                walk.clip.channels.back().path == Path::translation);
+    GIANT_CHECK(validate(walk.clip, walk.skeleton).empty() && clip_loops(walk.skeleton, walk.clip, joints));
+    std::vector<JointTransform> local(4);
+    std::vector<Mat4> model(4);
+    sample(walk.skeleton, walk.clip, 1.0f, local);
+    model_matrices(walk.skeleton, local, model);
+    GIANT_CHECK(near(model[1].m[14], 1.0f, 0.05f) && near(model[1].m[13], 1.0f, 1e-4f));
+    // Matched, it goes as fast as its feet slide.
+    const std::vector<Clip> clips{walk.clip};
+    const MotionClip chosen[] = {{0, true}};
+    MotionDatabase db;
+    GIANT_CHECK(build_motion_database(walk.skeleton, clips, chosen, joints, {}, db).empty());
+    GIANT_CHECK(near(db.raw(10, k_motion_hips_velocity + 2), 1.0f, 0.05f));
+    // Its travel is not given twice.
+    GIANT_CHECK(travel_in_place(walk.skeleton, walk.clip, joints) == Vec3{});
+
+    // Left alone: an idle (its feet hardly shift), a clip that travels already, a short one, one
+    // whose feet are not named.
+    const Skeleton biped_rig = biped();
+    const MotionJoints biped_joints = find_motion_joints(biped_rig);
+    for (Clip c : {idle(), go("walk", 1.4f, 1.0f), stride("walk", 1.4f, 1.0f, 0.39f, 0.16f)}) {
+        const Clip before = c;
+        GIANT_CHECK(travel_in_place(biped_rig, c, biped_joints) == Vec3{});
+        GIANT_CHECK(c.channels.size() == before.channels.size() && c.channels[0].values == before.channels[0].values);
+    }
+    InPlace brief(0.1f, 0.4f);
+    GIANT_CHECK(travel_in_place(brief.skeleton, brief.clip, joints) == Vec3{});
+    GIANT_CHECK(travel_in_place(walk.skeleton, walk.clip, MotionJoints{}) == Vec3{});
+}

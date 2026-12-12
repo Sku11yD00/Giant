@@ -68,6 +68,22 @@ struct MotionClip {
 // length does.
 bool clip_loops(const Skeleton& skeleton, const Clip& clip, const MotionJoints& joints, float tolerance = 0.03f);
 
+// A clip that walks in place (exported so, as Character Creator's and
+// Mixamo's "in place" motions are: its hips stay over one spot while its
+// feet step) given the travel its feet show, so the matcher can tell it
+// from standing. The foot planted (the lower, the same on two frames
+// running) slides back under a walk in place as fast as the walk goes:
+// that speed, the clip's mean, is added to the translation of the joint
+// the hips hang from at the top (the hips, if they are a root), so all of
+// the rig goes with them and the clip still loops (keyed anew, linear,
+// at the key times it had, or 60 a second if it had fewer than two or
+// cubic ones). Left alone, and the velocity 0: a clip shorter
+// than half a second, one whose hips already go a quarter of that way or
+// more, or one whose planted feet go slower than a sixth of the hips'
+// rest height a second (an idle's shuffle). Returns the velocity added,
+// metres a second in model space (level).
+Vec3 travel_in_place(const Skeleton& skeleton, Clip& clip, const MotionJoints& joints);
+
 struct MotionSettings {
     float frame_rate = 30.0f;                                                  // 10 to 120
     std::array<float, k_motion_horizons> horizons{1.0f / 3.0f, 2.0f / 3.0f, 1.0f}; // seconds ahead, rising, to 2

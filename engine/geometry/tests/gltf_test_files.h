@@ -633,4 +633,93 @@ inline std::vector<u8> skinned_creator_reacher() {
     return skinned_figure(k_creator_reacher, sizeof(k_creator_reacher) / sizeof(k_creator_reacher[0]));
 }
 
+// The same woman with her chest as Character Creator rigs skin it: one
+// broad block on CC_Base_Spine02 (0.34 m across and deep, forward of her
+// spine, up to her collar), whose bone capsule rises over the round of her
+// shoulders, where her upper arms' and collars' do not reach; her head a
+// little narrower.
+inline std::vector<u8> skinned_creator_chested() {
+    std::vector<PersonJoint> joints(std::begin(k_creator_reacher), std::end(k_creator_reacher));
+    joints[3] = {"CC_Base_Spine02", 2, {0.0f, 1.22f, 0.04f}, {0.0f, 1.40f, 0.04f}, 0.17f};
+    joints[4].thick = 0.075f; // (her head narrower than the shoulder's seat is far from her middle)
+    return skinned_figure(joints.data(), joints.size());
+}
+
+// The Character Creator woman's legs alone, walking in place as her rig's
+// "Motion" exports of a walk often are: an animation file (no mesh, no
+// skin) of her hips, pelvis, thighs, calves and feet as k_creator_reacher
+// has them, and one clip "walk" (1 s, a loop) whose hips stay where they
+// are while her legs (turned about x at the thigh and the knee) step: each
+// foot 0.12 m up planted for half the round, sliding back from 0.25 m
+// before her to 0.25 m behind (1 m/s, the speed she would walk), then
+// lifted 0.12 m more as it swings forward again (the left planted first).
+inline std::vector<u8> creator_walk_in_place() {
+    const int legs[] = {0, 1, 17, 18, 19, 20, 21, 22}; // (k_creator_reacher's)
+    constexpr int keys = 32;
+    constexpr float pi = 3.14159265f;
+    constexpr float thigh = 0.434f, calf = 0.434f, hip_y = 0.92f;
+    std::vector<float> times;
+    std::vector<float> turns[4]; // left thigh, left calf, right thigh, right calf
+    for (int i = 0; i <= keys; ++i) {
+        const float u = static_cast<float>(i) / keys;
+        times.push_back(u);
+        for (int side = 0; side < 2; ++side) {
+            const float w = std::fmod(u + 0.5f * static_cast<float>(side), 1.0f);
+            float z = 0.0f, y = 0.12f;
+            if (w < 0.5f) {
+                z = 0.25f * (1.0f - 4.0f * w);
+            } else {
+                z = -0.25f * std::cos(pi * (2.0f * w - 1.0f));
+                y += 0.12f * std::sin(pi * (2.0f * w - 1.0f));
+            }
+            // Two bones to the foot: the knee bent back by `bend`, the thigh forward of the line to the foot.
+            const float down = hip_y - y;
+            const float d2 = down * down + z * z;
+            const float bend = std::acos(std::clamp((d2 - thigh * thigh - calf * calf) / (2.0f * thigh * calf), -1.0f, 1.0f));
+            const float forward = std::atan2(z, down) + std::atan2(calf * std::sin(bend), thigh + calf * std::cos(bend));
+            const float angles[2] = {-forward, bend}; // (about x: a thigh turned by -a sends its foot forward)
+            for (int k = 0; k < 2; ++k) {
+                turns[2 * side + k].insert(turns[2 * side + k].end(),
+                                           {std::sin(0.5f * angles[k]), 0.0f, 0.0f, std::cos(0.5f * angles[k])});
+            }
+        }
+    }
+    std::vector<u8> bin;
+    append(bin, times);
+    for (const auto& t : turns) append(bin, t);
+    const auto n = [](usize i) { return std::to_string(i); };
+    const usize time_bytes = times.size() * 4;
+    const usize turn_bytes = turns[0].size() * 4;
+    std::string nodes;
+    for (usize j = 0; j < std::size(legs); ++j) {
+        const PersonJoint& p = k_creator_reacher[legs[j]];
+        float local[3];
+        for (int a = 0; a < 3; ++a) local[a] = p.at[a] - (p.parent >= 0 ? k_creator_reacher[p.parent].at[a] : 0.0f);
+        std::string children;
+        for (usize c = 0; c < std::size(legs); ++c) {
+            if (k_creator_reacher[legs[c]].parent == legs[j]) children += (children.empty() ? "" : ",") + n(c);
+        }
+        nodes += std::string(j ? "," : "") + R"({"name":")" + p.name + R"(","translation":[)" + std::to_string(local[0]) +
+                 "," + std::to_string(local[1]) + "," + std::to_string(local[2]) + "]" +
+                 (children.empty() ? "" : R"(,"children":[)" + children + "]") + "}";
+    }
+    // Thighs and calves: nodes 2, 3 (left) and 5, 6 (right).
+    const usize turned[4] = {2, 3, 5, 6};
+    std::string samplers, channels, views = R"({"buffer":0,"byteLength":)" + n(time_bytes) + "}",
+                                        accessors = R"({"bufferView":0,"componentType":5126,"count":)" + n(times.size()) +
+                                                    R"(,"type":"SCALAR","min":[0],"max":[1]})";
+    for (usize k = 0; k < 4; ++k) {
+        samplers += std::string(k ? "," : "") + R"({"input":0,"output":)" + n(k + 1) + "}";
+        channels += std::string(k ? "," : "") + R"({"sampler":)" + n(k) + R"(,"target":{"node":)" + n(turned[k]) +
+                    R"(,"path":"rotation"}})";
+        views += R"(,{"buffer":0,"byteOffset":)" + n(time_bytes + k * turn_bytes) + R"(,"byteLength":)" + n(turn_bytes) + "}";
+        accessors += R"(,{"bufferView":)" + n(k + 1) + R"(,"componentType":5126,"count":)" + n(times.size()) + R"(,"type":"VEC4"})";
+    }
+    const std::string json = R"({"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]}],"nodes":[)" + nodes +
+                             R"(],"animations":[{"name":"walk","samplers":[)" + samplers + R"(],"channels":[)" + channels +
+                             R"(]}],"buffers":[{"byteLength":)" + n(bin.size()) + R"(}],"bufferViews":[)" + views +
+                             R"(],"accessors":[)" + accessors + "]}";
+    return make_glb(json, bin);
+}
+
 } // namespace giant::geometry::testing

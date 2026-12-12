@@ -2484,3 +2484,40 @@ GIANT_TEST("character animations: Character Creator's rig is matched and puts it
     frames(1.0);
     GIANT_CHECK(footfalls.count() == 1 && !footfalls.recent().empty() && footfalls.recent().front().left);
 }
+
+GIANT_TEST("character animations: a walk exported in place walks her when matched: it is given the travel its feet show") {
+    // A Character Creator woman given a walk whose hips stay put (as her rig's motion exports often
+    // are). Read as it was, it went nowhere: matched and sent walking she kept to her idle, glided
+    // with her feet still, and put none down.
+    Fixture f;
+    f.arm = written("creator.glb", geometry::testing::skinned_creator_reacher());
+    const std::string motion = written("creator walk in place.glb", geometry::testing::creator_walk_in_place());
+    const world::EntityId id = f.add_arm();
+    const auto added = f.run("add_animations", {{"path", f.arm}, {"files", {motion}}});
+    GIANT_CHECK(added.ok && added.value["added"][0]["clips"] == Json({"walk"}));
+    GIANT_CHECK(f.run("set_animation", {{"id", id}, {"clip", "idle"}, {"matched", {"idle", "walk"}}}).ok);
+    f.animation->finish_motions();
+    f.frame_step(1.0 / 30.0);
+    Json a = f.get(id);
+    GIANT_CHECK(a["matching"]["state"] == "matching" && a["matching"]["clip"] == "idle");
+    // It still loops (all of her goes with the hips).
+    GIANT_CHECK(a["matching"]["clips"].size() == 2 && a["matching"]["clips"][1]["clip"] == "walk" &&
+                a["matching"]["clips"][1]["loop"].get<bool>());
+    go(f, id, 1.0f, 1.0);
+    a = f.get(id);
+    GIANT_CHECK(a["matching"]["clip"] == "walk");
+    GIANT_CHECK(near(a["matching"]["root_motion"]["along"].get<double>(), 1.0, 0.15));
+    // Its feet step: one lifted, then the other, as it walks.
+    const AnimationState::Animated* her = f.animation->find(id);
+    const MeshLibrary::Skinned& s = *f.meshes->find(f.arm)->skinned;
+    const anim::MotionJoints feet = anim::find_motion_joints(s.skeleton);
+    GIANT_CHECK(her != nullptr && feet.found());
+    if (her == nullptr || !feet.found()) return;
+    float left = 0.0f, right = 0.0f;
+    for (int i = 0; i < 30; ++i) {
+        go(f, id, 1.0f, 1.0 / 30.0);
+        left = std::max(left, her->model[feet.left_foot].column(3).y);
+        right = std::max(right, her->model[feet.right_foot].column(3).y);
+    }
+    GIANT_CHECK(left > 0.12f && right > 0.12f);
+}

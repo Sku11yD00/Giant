@@ -339,6 +339,7 @@ void MeshLibrary::add_animation_clips(Skinned& skinned, const std::vector<std::s
     std::set<std::string> taken;
     for (const anim::Clip& c : skinned.clips) taken.insert(c.name);
     const std::vector<geometry::MorphTarget>& targets = skinned.clusters().morphs;
+    const anim::MotionJoints joints = anim::find_motion_joints(skinned.skeleton);
     report.clear();
     std::vector<u32> morphs;
     for (const std::string& file : files) {
@@ -386,6 +387,8 @@ void MeshLibrary::add_animation_clips(Skinned& skinned, const std::vector<std::s
             }
             taken.insert(name);
             made.clip.name = name;
+            // (A walk exported in place given the travel its feet show: the matcher walks her with it.)
+            anim::travel_in_place(skinned.skeleton, made.clip, joints);
             added.dropped += made.dropped;
             added.clips.push_back(name);
             skinned.clips.push_back(std::move(made.clip));
@@ -856,6 +859,10 @@ MeshLibrary::Loaded MeshLibrary::import(const std::string& path, Mesh* replace) 
         skinned->body = std::move(body);
         skinned->skeleton = std::move(imported.skinned->skeleton);
         skinned->clips = std::move(imported.skinned->clips);
+        {
+            const anim::MotionJoints joints = anim::find_motion_joints(skinned->skeleton);
+            for (anim::Clip& clip : skinned->clips) anim::travel_in_place(skinned->skeleton, clip, joints);
+        }
         skinned->joint_radius = std::move(imported.skinned->joint_radius);
         skinned->capsules = std::move(imported.skinned->capsules);
         for (const anim::BoneCapsule& c : skinned->capsules) {

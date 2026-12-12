@@ -2816,7 +2816,12 @@ simulation share one definition and none of it needs a GPU.
   face a third, two thirds and a whole second on. All are in the
   character's space: its root is the hips' place on the ground and their
   facing, averaged over a quarter second either side (hips sway with each
-  step), so clips must carry root motion. Looping clips go round (the next
+  step), so clips must carry root motion. A walk exported in place (hips
+  over one spot, as Character Creator's and Mixamo's "in place" motions
+  are) is given it when its file is read or added to a character
+  (`anim::travel_in_place`): the mean speed its planted foot slides back,
+  added to the joint the hips hang from at the top, so it still loops; an
+  idle's shuffle, or a clip that travels already, is left alone. Looping clips go round (the next
   round moved on and turned by what one round does, so a walk in a circle
   loops too); one-off clips cannot be jumped into within their last second.
   Each group of numbers is divided by how much it spreads and multiplied by
