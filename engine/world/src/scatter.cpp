@@ -455,14 +455,31 @@ std::optional<std::string> check_scatter_layers(std::span<const ScatterLayer> la
         }
         return std::nullopt;
     };
+    // The avoided layer's own reach adds to how far past a cell the ground is read.
+    const auto reach = [&](usize i, const std::string& name, double from) -> std::optional<std::string> {
+        for (const ScatterLayer& other : layers) {
+            if (other.name != name) continue;
+            const double total = from + scatter_layer_reach(other);
+            if (total > static_cast<double>(k_max_scatter_graph_reach)) {
+                return "layer \"" + layers[i].name + "\" reads points of \"" + name + "\" whose own graph looks further: " +
+                       std::to_string(total) + " m past a cell in all, at most " +
+                       std::to_string(static_cast<int>(k_max_scatter_graph_reach));
+            }
+        }
+        return std::nullopt;
+    };
     for (usize i = 0; i < layers.size(); ++i) {
         for (const ScatterAvoid& a : layers[i].avoid) {
             if (auto bad = check(i, a.layer, a.distance)) return bad;
+            if (auto bad = reach(i, a.layer, static_cast<double>(a.distance))) return bad;
         }
         if (!layers[i].graph) continue;
-        for (const ScatterNode& n : layers[i].graph->nodes) {
-            if (n.op != ScatterOp::avoid_layer) continue;
+        const std::vector<double> need = scatter_graph_reach(*layers[i].graph);
+        for (usize k = 0; k < layers[i].graph->nodes.size(); ++k) {
+            const ScatterNode& n = layers[i].graph->nodes[k];
+            if (n.op != ScatterOp::avoid_layer || need[k] < 0.0) continue;
             if (auto bad = check(i, n.layer, n.distance)) return "node \"" + n.id + "\": " + *bad;
+            if (auto bad = reach(i, n.layer, need[k] + static_cast<double>(n.distance))) return "node \"" + n.id + "\": " + *bad;
         }
     }
     return std::nullopt;

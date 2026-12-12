@@ -25,7 +25,9 @@
 //   transform   scale x `scale_min`..`scale_max`; turn `yaw_min`..`yaw_max` degrees (replaces the
 //               random turn); `align` 0 upright to 1 along the slope (-1: the item's); `sink`
 //               metres more into the ground; `seed`
-//   prune       drops a point with a stronger one within `distance` (`by`: random, larger, denser)
+//   prune       drops a point with a stronger one within `distance` (`by`: random, larger, denser),
+//               dropped or not, so it thins more than "points `distance` apart" (no chain runs
+//               across the world: each point is decided by its neighbours alone)
 //   subtract    drops its first input's points within `distance` of its second input's
 //   avoid_layer drops points within `distance` of layer `layer`'s (listed before, avoiding nothing)
 //   items       gives each point one of `items` (the layer's items, by index), by their weights; `seed`
@@ -55,15 +57,19 @@ std::optional<usize> scatter_graph_output(const ScatterGraph& graph);
 
 // Metres past the cell each node's points are needed (-1: the node does not
 // lead to the output, and is not worked out).
-std::vector<float> scatter_graph_reach(const ScatterGraph& graph);
+std::vector<double> scatter_graph_reach(const ScatterGraph& graph);
 
 // Why a graph cannot be used by a layer of `items` items (ids, wires,
-// ranges, reach), or none. Not whether avoid_layer's layer is there
+// ranges, reach, and caps on the points each node may hold and the pairs
+// prune and subtract may look at, so no allowed graph takes long), or none. Not whether avoid_layer's layer is there
 // (check_scatter_layers looks at the layers together).
 std::optional<std::string> check_scatter_graph(const ScatterGraph& graph, usize items);
 
 // Whether a layer keeps clear of other layers (avoid rules, avoid_layer nodes).
 bool scatter_layer_avoids_others(const ScatterLayer& layer);
+// Metres past a cell the layer's placements read other points from (its
+// avoid rules, its graph's reach and avoid_layer distances).
+double scatter_layer_reach(const ScatterLayer& layer);
 // The closest spacing of its points: the layer's, or its graph's finest sample.
 float scatter_layer_spacing(const ScatterLayer& layer);
 
@@ -75,8 +81,13 @@ struct ScatterNodeStats {
     u64 points = 0;
     double ms = 0.0;
 };
-std::vector<ScatterNodeStats> inspect_scatter_graph(std::span<const ScatterLayer> layers, usize index,
-                                                    const Terrain& terrain, CellCoord cell);
+// `placed`: the cell's placements. Nothing for a cell with no tile.
+struct ScatterGraphInspection {
+    std::vector<ScatterNodeStats> nodes;
+    u64 placed = 0;
+};
+ScatterGraphInspection inspect_scatter_graph(std::span<const ScatterLayer> layers, usize index, const Terrain& terrain,
+                                             CellCoord cell);
 
 // A graph as the text of its JSON (as a scene saves it), and back: what is
 // wrong with the text, or none.

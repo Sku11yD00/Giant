@@ -32,8 +32,11 @@ constexpr std::array<OpName, 14> k_ops{{{ScatterOp::sample, "sample"},
                                         {ScatterOp::items, "items"},
                                         {ScatterOp::merge, "merge"}}};
 
-// A sample node's candidates, all told, at most (over the cell and its reach).
-constexpr double k_max_graph_candidates = 1u << 19;
+// Points a node may hold, at most (over the cell and its reach), and all the nodes together: a
+// point on its way is 72 bytes, so a cell's graph holds 75 MB at worst.
+constexpr double k_max_graph_points = 1u << 19, k_max_graph_all_points = 1u << 20;
+// Pairs of points a prune or subtract may look at in a cell (about 40 ms on one core).
+constexpr double k_max_graph_pairs = 1u << 29;
 
 std::optional<usize> find_node(const ScatterGraph& g, const std::string& id, usize before) {
     for (usize i = 0; i < before && i < g.nodes.size(); ++i) {
@@ -45,8 +48,8 @@ std::optional<usize> find_node(const ScatterGraph& g, const std::string& id, usi
 // How far past a node's own need its input `k` must reach.
 double input_reach(const ScatterNode& n, usize k) {
     switch (n.op) {
-    case ScatterOp::prune: return n.distance;
-    case ScatterOp::subtract: return k == 1 ? n.distance : 0.0;
+    case ScatterOp::prune: return static_cast<double>(n.distance);
+    case ScatterOp::subtract: return k == 1 ? static_cast<double>(n.distance) : 0.0;
     default: return 0.0;
     }
 }
@@ -88,18 +91,18 @@ std::optional<usize> scatter_graph_output(const ScatterGraph& g) {
     return find_node(g, g.output, g.nodes.size());
 }
 
-std::vector<float> scatter_graph_reach(const ScatterGraph& g) {
-    std::vector<float> need(g.nodes.size(), -1.0f);
+std::vector<double> scatter_graph_reach(const ScatterGraph& g) {
+    std::vector<double> need(g.nodes.size(), -1.0);
     const std::optional<usize> out = scatter_graph_output(g);
     if (!out) return need;
-    need[*out] = 0.0f;
+    need[*out] = 0.0;
     for (usize n = *out + 1; n-- > 0;) {
-        if (need[n] < 0.0f) continue;
+        if (need[n] < 0.0) continue;
         const ScatterNode& node = g.nodes[n];
         for (usize k = 0; k < node.inputs.size(); ++k) {
             const std::optional<usize> in = find_node(g, node.inputs[k], n);
             if (!in) continue;
-            need[*in] = std::max(need[*in], need[n] + static_cast<float>(input_reach(node, k)));
+            need[*in] = std::max(need[*in], need[n] + input_reach(node, k));
         }
     }
     return need;
@@ -124,8 +127,12 @@ std::optional<std::string> check_scatter_graph(const ScatterGraph& g, usize item
                                                                               std::to_string(most)) +
                    " input" + (most == 1 ? "" : "s");
         }
-        for (const std::string& in : n.inputs) {
+        for (usize k = 0; k < n.inputs.size(); ++k) {
+            const std::string& in = n.inputs[k];
             if (!find_node(g, in, i)) return at + "input \"" + in + "\" is not a node listed before it";
+            for (usize j = 0; j < k; ++j) {
+                if (n.inputs[j] == in) return at + "takes \"" + in + "\" twice (its points would be there twice)";
+            }
         }
         switch (n.op) {
         case ScatterOp::sample:
@@ -210,26 +217,53 @@ std::optional<std::string> check_scatter_graph(const ScatterGraph& g, usize item
         }
     }
     if (!scatter_graph_output(g)) return "its output \"" + g.output + "\" is not a node";
-    const std::vector<float> need = scatter_graph_reach(g);
-    double candidates = 0.0;
+    const std::vector<double> need = scatter_graph_reach(g);
+    // The most points each node can hold (over the cell and its reach): a sample's candidates, a
+    // merge's inputs added up, anything else its input's. Each node, and all of them together, are
+    // held to a cap, and so is the work of prune and subtract (pairs of points looked at).
+    std::vector<double> most(g.nodes.size(), 0.0);
+    double all = 0.0;
     for (usize i = 0; i < g.nodes.size(); ++i) {
         const ScatterNode& n = g.nodes[i];
-        if (need[i] < 0.0f) continue;
-        const float reach = need[i] + (n.op == ScatterOp::avoid_layer ? n.distance : 0.0f);
-        if (reach > k_max_scatter_graph_reach) {
+        if (need[i] < 0.0) continue;
+        const double reach = need[i] + (n.op == ScatterOp::avoid_layer ? static_cast<double>(n.distance) : 0.0);
+        if (reach > static_cast<double>(k_max_scatter_graph_reach)) {
             return "node \"" + n.id + "\" needs points " + std::to_string(reach) +
                    " m past a cell (prune, subtract and avoid_layer distances added up along the wires): at most " +
                    std::to_string(static_cast<int>(k_max_scatter_graph_reach));
         }
+        const auto input = [&](usize k) { return *find_node(g, n.inputs[k], i); };
+        const auto area = [&](usize k) {
+            const double side = k_cell_size + 2.0 * need[input(k)];
+            return side * side;
+        };
+        const double d2 = static_cast<double>(n.distance) * static_cast<double>(n.distance) * k_pi;
+        double pairs = 0.0;
         if (n.op == ScatterOp::sample) {
-            const double side = (k_cell_size + 2.0 * need[i]) / n.spacing + 3.0;
-            candidates += side * side;
+            const double side = (k_cell_size + 2.0 * need[i]) / static_cast<double>(n.spacing) + 3.0;
+            most[i] = side * side;
+        } else if (n.op == ScatterOp::merge) {
+            for (usize k = 0; k < n.inputs.size(); ++k) most[i] += most[input(k)];
+        } else {
+            most[i] = most[input(0)];
+            if (n.op == ScatterOp::prune) pairs = most[i] * most[i] * d2 / area(0);
+            if (n.op == ScatterOp::subtract) pairs = most[i] * most[input(1)] * d2 / area(1);
+        }
+        all += most[i];
+        if (most[i] > k_max_graph_points) {
+            return "node \"" + n.id + "\" may hold about " + std::to_string(static_cast<u64>(most[i])) +
+                   " points a cell with its reach: at most " + std::to_string(static_cast<u64>(k_max_graph_points)) +
+                   " (wider spacing, fewer merged, or shorter prune and subtract distances)";
+        }
+        if (pairs > k_max_graph_pairs) {
+            return "node \"" + n.id + "\" would look at about " + std::to_string(static_cast<u64>(pairs)) +
+                   " pairs of points a cell: at most " + std::to_string(static_cast<u64>(k_max_graph_pairs)) +
+                   " (a shorter distance, or fewer points before it)";
         }
     }
-    if (candidates > k_max_graph_candidates) {
-        return "its sample nodes make about " + std::to_string(static_cast<u64>(candidates)) +
-               " points a cell with their reach: at most " + std::to_string(static_cast<u64>(k_max_graph_candidates)) +
-               " (wider spacing, or shorter prune and subtract distances)";
+    if (all > k_max_graph_all_points) {
+        return "its nodes may hold about " + std::to_string(static_cast<u64>(all)) + " points a cell together: at most " +
+               std::to_string(static_cast<u64>(k_max_graph_all_points));
     }
     return std::nullopt;
 }
@@ -241,6 +275,18 @@ bool scatter_layer_avoids_others(const ScatterLayer& layer) {
         if (n.op == ScatterOp::avoid_layer) return true;
     }
     return false;
+}
+
+double scatter_layer_reach(const ScatterLayer& layer) {
+    double reach = 0.0;
+    for (const ScatterAvoid& a : layer.avoid) reach = std::max(reach, static_cast<double>(a.distance));
+    if (!layer.graph) return reach;
+    const std::vector<double> need = scatter_graph_reach(*layer.graph);
+    for (usize i = 0; i < need.size(); ++i) {
+        const ScatterNode& n = layer.graph->nodes[i];
+        if (need[i] >= 0.0) reach = std::max(reach, need[i] + (n.op == ScatterOp::avoid_layer ? static_cast<double>(n.distance) : 0.0));
+    }
+    return reach;
 }
 
 float scatter_layer_spacing(const ScatterLayer& layer) {
@@ -379,12 +425,12 @@ void scatter_detail::graph_placements(std::span<const ScatterLayer> layers, usiz
     const ScatterGraph& g = *layer.graph;
     const std::optional<usize> output = scatter_graph_output(g);
     if (!output) return;
-    const std::vector<float> need = scatter_graph_reach(g);
+    const std::vector<double> need = scatter_graph_reach(g);
     // Each node's inputs (indices), and how many nodes still read each one's points.
     std::vector<std::vector<usize>> inputs(g.nodes.size());
     std::vector<u32> readers(g.nodes.size(), 0);
     for (usize n = 0; n <= *output; ++n) {
-        if (need[n] < 0.0f) continue;
+        if (need[n] < 0.0) continue;
         for (const std::string& id : g.nodes[n].inputs) {
             const std::optional<usize> in = find_node(g, id, n);
             if (!in) return; // check_scatter_graph refuses this
@@ -394,9 +440,14 @@ void scatter_detail::graph_placements(std::span<const ScatterLayer> layers, usiz
     }
     if (stats != nullptr) {
         stats->clear();
-        for (usize n = 0; n < g.nodes.size(); ++n) stats->push_back({g.nodes[n].id, need[n] >= 0.0f, 0, 0.0});
+        for (usize n = 0; n < g.nodes.size(); ++n) stats->push_back({g.nodes[n].id, need[n] >= 0.0, 0, 0.0});
     }
     std::vector<Pts> made(g.nodes.size());
+    struct Avoided {
+        bool made = false;
+        std::vector<GroundXZ> points;
+    };
+    std::vector<Avoided> avoided(index); // by the earlier layer avoided
     // The points of input `k` of node `n`: moved out when `n` is its last reader.
     const auto take = [&](usize n, usize k) -> Pts {
         const usize in = inputs[n][k];
@@ -404,7 +455,7 @@ void scatter_detail::graph_placements(std::span<const ScatterLayer> layers, usiz
     };
     const u32 layer_seed = static_cast<u32>(mix(u64{layer.seed}));
     for (usize n = 0; n <= *output; ++n) {
-        if (need[n] < 0.0f) continue;
+        if (need[n] < 0.0) continue;
         const ScatterNode& node = g.nodes[n];
         const auto started = std::chrono::steady_clock::now();
         const u64 salt = salt_of(node);
@@ -414,7 +465,7 @@ void scatter_detail::graph_placements(std::span<const ScatterLayer> layers, usiz
             const Box region = box.grown(need[n]);
             const double s = node.spacing;
             const double jitter = std::clamp(static_cast<double>(node.jitter), 0.0, 1.0);
-            const u32 seed = static_cast<u32>(mix(u64{layer_seed} << 32 | node.seed));
+            const u32 seed = static_cast<u32>(mix(u64{layer_seed} << 32 | node.seed) ^ salt);
             const i64 gx0 = static_cast<i64>(std::floor(region.x0 / s)) - 1, gx1 = static_cast<i64>(std::floor(region.x1 / s)) + 1;
             const i64 gz0 = static_cast<i64>(std::floor(region.z0 / s)) - 1, gz1 = static_cast<i64>(std::floor(region.z1 / s)) + 1;
             for (i64 gz = gz0; gz <= gz1; ++gz) {
@@ -503,16 +554,21 @@ void scatter_detail::graph_placements(std::span<const ScatterLayer> layers, usiz
                        : node.by == ScatterPruneBy::denser ? static_cast<double>(p.density)
                                                            : 0.0;
             };
-            // Stronger: a bigger key, then a bigger hash, then where it stands (never a tie but itself).
-            const auto stronger = [&](const Pt& a, const Pt& b) {
+            // Point j is stronger than k: a bigger key, then a bigger hash, then where it stands, then the
+            // earlier (the same point twice: the first is kept).
+            const auto stronger = [&](usize j, usize k) {
+                const Pt& a = pts[j];
+                const Pt& b = pts[k];
                 const double ka = key(a), kb = key(b);
                 if (ka != kb) return ka > kb;
                 if (a.hash != b.hash) return a.hash > b.hash;
-                return a.x != b.x ? a.x > b.x : a.z > b.z;
+                if (a.x != b.x) return a.x > b.x;
+                if (a.z != b.z) return a.z > b.z;
+                return j < k;
             };
             std::vector<u8> drop(pts.size(), 0);
             for (usize k = 0; k < pts.size(); ++k) {
-                drop[k] = near.any(pts[k].x, pts[k].z, [&](u32 j) { return j != k && stronger(pts[j], pts[k]); }) ? 1 : 0;
+                drop[k] = near.any(pts[k].x, pts[k].z, [&](u32 j) { return j != k && stronger(j, k); }) ? 1 : 0;
             }
             usize kept = 0;
             for (usize k = 0; k < pts.size(); ++k) {
@@ -534,9 +590,20 @@ void scatter_detail::graph_placements(std::span<const ScatterLayer> layers, usiz
             usize other = 0;
             while (other < index && layers[other].name != node.layer) ++other;
             if (other >= index || scatter_layer_avoids_others(layers[other])) break; // check_scatter_layers refuses
-            std::vector<GroundXZ> at;
-            layer_points_in(layers, other, terrain, box.grown(need[n] + node.distance), at);
-            const Near near(at, node.distance);
+            // That layer's points, worked out once for all the nodes avoiding it (as far as the farthest looks).
+            Avoided& seen = avoided[other];
+            if (!seen.made) {
+                double far = 0.0;
+                for (usize m = 0; m <= *output; ++m) {
+                    const ScatterNode& o = g.nodes[m];
+                    if (need[m] >= 0.0 && o.op == ScatterOp::avoid_layer && o.layer == node.layer) {
+                        far = std::max(far, need[m] + static_cast<double>(o.distance));
+                    }
+                }
+                layer_points_in(layers, other, terrain, box.grown(far), seen.points);
+                seen.made = true;
+            }
+            const Near near(seen.points, node.distance);
             keep_if(pts, [&](const Pt& p) { return !near.any(p.x, p.z, [](u32) { return true; }); });
             break;
         }
@@ -569,15 +636,16 @@ void scatter_detail::graph_placements(std::span<const ScatterLayer> layers, usiz
     }
 }
 
-std::vector<ScatterNodeStats> inspect_scatter_graph(std::span<const ScatterLayer> layers, usize index,
-                                                    const Terrain& terrain, CellCoord cell) {
-    std::vector<ScatterNodeStats> stats;
-    if (index >= layers.size() || !layers[index].graph) return stats;
+ScatterGraphInspection inspect_scatter_graph(std::span<const ScatterLayer> layers, usize index, const Terrain& terrain,
+                                             CellCoord cell) {
+    ScatterGraphInspection out;
+    if (index >= layers.size() || !layers[index].graph || terrain.find(cell) == nullptr) return out;
     std::vector<Placement> placed;
     graph_placements(layers, index, terrain,
                      Box{cell.x * k_cell_size, cell.z * k_cell_size, (cell.x + 1) * k_cell_size, (cell.z + 1) * k_cell_size},
-                     placed, &stats);
-    return stats;
+                     placed, &out.nodes);
+    for (const Placement& p : placed) out.placed += cell_of({p.x, 0.0, p.z}) == cell ? 1u : 0u;
+    return out;
 }
 
 } // namespace giant::world

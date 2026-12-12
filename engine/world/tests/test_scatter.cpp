@@ -714,7 +714,9 @@ GIANT_TEST("scatter graph: noise and density thin into clumps; inspect says what
     named[0].graph->output = "d";
     const usize kept = points(named[0], t, {0, 0}).size();
     GIANT_CHECK(kept > 4096 / 5 && kept < 4096 * 4 / 5);
-    const std::vector<ScatterNodeStats> stats = inspect_scatter_graph(named, 0, t, {0, 0});
+    const ScatterGraphInspection seen = inspect_scatter_graph(named, 0, t, {0, 0});
+    const std::vector<ScatterNodeStats>& stats = seen.nodes;
+    GIANT_CHECK(seen.placed == kept);
     GIANT_CHECK(stats.size() == 4 && stats[0].points == 4096 && stats[2].points == kept);
     GIANT_CHECK(stats[0].used && !stats[3].used && stats[3].points == 0);
 }
@@ -754,19 +756,48 @@ GIANT_TEST("scatter graph: checks ids, wires, ranges, items and reach") {
     GIANT_CHECK(bad({s, p1, p2}));
     p2.distance = 18.0f;
     GIANT_CHECK(!bad({s, p1, p2}));
-    const std::vector<float> reach = scatter_graph_reach(ScatterGraph{{s, p1, p2}, ""});
-    GIANT_CHECK(reach[0] == 48.0f && reach[1] == 18.0f && reach[2] == 0.0f);
-    // Too many candidates: a quarter-metre grid 48 m past the cell twice over.
+    const std::vector<double> reach = scatter_graph_reach(ScatterGraph{{s, p1, p2}, ""});
+    GIANT_CHECK(reach[0] == 48.0 && reach[1] == 18.0 && reach[2] == 0.0);
+    // Too many points: a quarter-metre grid 16 m past the cell, twice over.
     ScatterNode fine = node("f", ScatterOp::sample);
     fine.spacing = 0.25f;
     ScatterNode fine2 = fine;
     fine2.id = "f2";
     ScatterNode join = node("m", ScatterOp::merge, {"f", "f2"});
-    ScatterNode wide = node("w", ScatterOp::prune, {"m"});
-    wide.distance = 32.0f;
-    ScatterNode wider = node("w2", ScatterOp::prune, {"w"});
-    wider.distance = 16.0f;
-    GIANT_CHECK(bad({fine, fine2, join, wide, wider}));
+    ScatterNode wide = node("w", ScatterOp::subtract, {"m", "f"});
+    wide.distance = 0.1f;
+    GIANT_CHECK(!bad({fine, fine2, node("m", ScatterOp::merge, {"f"}), node("w", ScatterOp::prune, {"m"})}));
+    wide.inputs = {"m", "m"};
+    GIANT_CHECK(bad({fine, fine2, join, wide})); // an input twice
+    ScatterNode far = node("p", ScatterOp::prune, {"w"});
+    far.distance = 16.0f;
+    wide.inputs = {"m", "f"};
+    GIANT_CHECK(bad({fine, fine2, join, wide, far})); // 2 x 384^2 points in the merge
+    // Merges feeding merges multiply: refused long before memory runs out.
+    ScatterNode coarse = node("c", ScatterOp::sample);
+    coarse.spacing = 1.0f;
+    std::vector<ScatterNode> fan{coarse};
+    for (int k = 0; k < 6; ++k) {
+        const std::string prev = fan.back().id;
+        std::vector<std::string> ins;
+        for (int j = 0; j < 8; ++j) {
+            ScatterNode copy = node("t", ScatterOp::transform, {prev});
+            copy.id = "t" + std::to_string(k) + "_" + std::to_string(j);
+            fan.push_back(copy);
+            ins.push_back(copy.id);
+        }
+        ScatterNode m = node("m", ScatterOp::merge, ins);
+        m.id = "m" + std::to_string(k);
+        fan.push_back(m);
+    }
+    GIANT_CHECK(bad(fan));
+    // A prune looking at too many pairs: a half-metre grid pruned 30 m apart (8 m is fine).
+    coarse.spacing = 0.5f;
+    ScatterNode thin = node("p", ScatterOp::prune, {"c"});
+    thin.distance = 30.0f;
+    GIANT_CHECK(bad({coarse, thin}));
+    thin.distance = 8.0f;
+    GIANT_CHECK(!bad({coarse, thin}));
     // A graph layer gives area, outline and avoid as nodes.
     ScatterLayer l = graphed({s});
     l.area = ScatterArea{0, 0, 1, 1};
@@ -811,4 +842,52 @@ GIANT_TEST("scatter graph: saved and loaded as text, strictly; its canopy stands
     std::vector<ScatterLayer> layers{l};
     std::vector<std::vector<ScatterShape>> shapes{{ScatterShape{}, ScatterShape{2.0f, 6.0f, {}, 1.0f}}};
     GIANT_CHECK(scatter_canopy(layers, shapes, t, {0, 0}).points == points(l, t, {0, 0}).size());
+}
+
+GIANT_TEST("scatter graph: two samples differ by id; the same point twice is pruned to one") {
+    const Terrain t = flat(0, 0, 0, 0);
+    ScatterNode a = node("grass", ScatterOp::sample);
+    ScatterNode b = node("flowers", ScatterOp::sample);
+    ScatterNode m = node("m", ScatterOp::merge, {"grass", "flowers"});
+    ScatterNode p = node("p", ScatterOp::prune, {"m"});
+    p.distance = 0.5f;
+    const std::vector<ScatterPoint> both = points(graphed({a, b, m}), t, {0, 0});
+    GIANT_CHECK(both.size() == 512 && closest(both, both, true) > 1e-6);
+    // The same sample through two transforms that change nothing: every point twice, pruned to once.
+    ScatterNode t1 = node("t1", ScatterOp::transform, {"grass"});
+    ScatterNode t2 = node("t2", ScatterOp::transform, {"grass"});
+    t2.seed = t1.seed;
+    ScatterNode twice = node("m", ScatterOp::merge, {"t1", "t2"});
+    std::vector<ScatterNode> nodes{a, t1, t2, twice, p};
+    const std::vector<ScatterPoint> pruned = points(graphed(nodes), t, {0, 0});
+    GIANT_CHECK(pruned.size() == 256);
+}
+
+GIANT_TEST("scatter graph: avoiding a graph layer counts its own reach; avoid_layer reads it once") {
+    const Terrain t = flat(-1, -1, 1, 1);
+    ScatterNode s = node("s", ScatterOp::sample);
+    s.spacing = 8.0f;
+    ScatterNode p = node("p", ScatterOp::prune, {"s"});
+    p.distance = 20.0f;
+    ScatterLayer trees = graphed({s, p}, "trees");
+    ScatterNode g = node("g", ScatterOp::sample);
+    g.spacing = 1.0f;
+    ScatterNode a1 = node("a1", ScatterOp::avoid_layer, {"g"});
+    a1.layer = "trees";
+    a1.distance = 30.0f;
+    std::vector<ScatterLayer> layers{trees, graphed({g, a1}, "grass")};
+    GIANT_CHECK(check_scatter_layers(layers).has_value()); // 30 + 20 > 48
+    layers[1].graph->nodes[1].distance = 4.0f;
+    ScatterNode a2 = a1;
+    a2.id = "a2";
+    a2.inputs = {"a1"};
+    a2.distance = 2.0f;
+    layers[1].graph->nodes.push_back(a2);
+    GIANT_CHECK(!check_scatter_layers(layers).has_value());
+    GIANT_CHECK(closest(cells_points(layers, 0, t, -1, -1, 1, 1), cells_points(layers, 1, t, 0, 0, 0, 0), false) >= 4.0);
+    // A rule layer avoiding it the same.
+    ScatterLayer moss = rocks(1.0f);
+    moss.name = "moss";
+    moss.avoid = {{"trees", 30.0f}};
+    GIANT_CHECK(check_scatter_layers(std::vector<ScatterLayer>{trees, moss}).has_value());
 }

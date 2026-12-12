@@ -587,13 +587,12 @@ void register_scatter_commands(ai::CommandRegistry& registry, EditorState& state
              if (!it->graph) return CommandResult::failure("layer \"" + name + "\" has no graph (set_scatter_layer graph)");
              const usize index = static_cast<usize>(it - layers.begin());
              const world::CellCoord cell = world::cell_of({args["point"][0].get<double>(), 0.0, args["point"][1].get<double>()});
+             const world::ScatterGraphInspection seen = world::inspect_scatter_graph(layers, index, state.scene.terrain, cell);
              Json nodes = Json::array();
-             for (const world::ScatterNodeStats& s : world::inspect_scatter_graph(layers, index, state.scene.terrain, cell)) {
+             for (const world::ScatterNodeStats& s : seen.nodes) {
                  nodes.push_back({{"id", s.id}, {"used", s.used}, {"points", s.points}, {"ms", s.ms}});
              }
-             std::vector<world::ScatterPoint> placed;
-             world::scatter_cell(layers, static_cast<u32>(index), state.scene.terrain, cell, placed);
-             return CommandResult::success({{"cell", {cell.x, cell.z}}, {"nodes", std::move(nodes)}, {"placed", placed.size()}});
+             return CommandResult::success({{"cell", {cell.x, cell.z}}, {"nodes", std::move(nodes)}, {"placed", seen.placed}});
          }});
 
     add(registry,
