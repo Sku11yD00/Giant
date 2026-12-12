@@ -63,7 +63,9 @@ std::vector<double> scatter_graph_reach(const ScatterGraph& graph);
 // ranges, reach, and caps on the points each node may hold and the pairs
 // prune and subtract may look at, so no allowed graph takes long), or none. Not whether avoid_layer's layer is there
 // (check_scatter_layers looks at the layers together).
-std::optional<std::string> check_scatter_graph(const ScatterGraph& graph, usize items);
+// `margin`: metres more round the cell it is worked out over (a layer
+// avoiding this one reads its points that far past its own cell).
+std::optional<std::string> check_scatter_graph(const ScatterGraph& graph, usize items, double margin = 0.0);
 
 // Whether a layer keeps clear of other layers (avoid rules, avoid_layer nodes).
 bool scatter_layer_avoids_others(const ScatterLayer& layer);

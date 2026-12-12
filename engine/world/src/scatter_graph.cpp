@@ -35,7 +35,7 @@ constexpr std::array<OpName, 14> k_ops{{{ScatterOp::sample, "sample"},
 // Points a node may hold, at most (over the cell and its reach), and all the nodes together: a
 // point on its way is 72 bytes, so a cell's graph holds 75 MB at worst.
 constexpr double k_max_graph_points = 1u << 19, k_max_graph_all_points = 1u << 20;
-// Pairs of points a prune or subtract may look at in a cell (about 40 ms on one core).
+// Pairs of points a prune or subtract may look at in a cell (60 to 90 ms on one core at worst).
 constexpr double k_max_graph_pairs = 1u << 29;
 
 std::optional<usize> find_node(const ScatterGraph& g, const std::string& id, usize before) {
@@ -108,7 +108,7 @@ std::vector<double> scatter_graph_reach(const ScatterGraph& g) {
     return need;
 }
 
-std::optional<std::string> check_scatter_graph(const ScatterGraph& g, usize items) {
+std::optional<std::string> check_scatter_graph(const ScatterGraph& g, usize items, double margin) {
     if (g.nodes.empty() || g.nodes.size() > k_max_scatter_nodes) {
         return "a graph has 1 to " + std::to_string(k_max_scatter_nodes) + " nodes";
     }
@@ -234,13 +234,13 @@ std::optional<std::string> check_scatter_graph(const ScatterGraph& g, usize item
         }
         const auto input = [&](usize k) { return *find_node(g, n.inputs[k], i); };
         const auto area = [&](usize k) {
-            const double side = k_cell_size + 2.0 * need[input(k)];
+            const double side = k_cell_size + 2.0 * (need[input(k)] + margin);
             return side * side;
         };
         const double d2 = static_cast<double>(n.distance) * static_cast<double>(n.distance) * k_pi;
         double pairs = 0.0;
         if (n.op == ScatterOp::sample) {
-            const double side = (k_cell_size + 2.0 * need[i]) / static_cast<double>(n.spacing) + 3.0;
+            const double side = (k_cell_size + 2.0 * (need[i] + margin)) / static_cast<double>(n.spacing) + 3.0;
             most[i] = side * side;
         } else if (n.op == ScatterOp::merge) {
             for (usize k = 0; k < n.inputs.size(); ++k) most[i] += most[input(k)];

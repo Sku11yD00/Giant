@@ -891,3 +891,33 @@ GIANT_TEST("scatter graph: avoiding a graph layer counts its own reach; avoid_la
     moss.avoid = {{"trees", 30.0f}};
     GIANT_CHECK(check_scatter_layers(std::vector<ScatterLayer>{trees, moss}).has_value());
 }
+
+GIANT_TEST("scatter graph: a layer avoiding a heavy graph layer is refused when that graph would be too big round it") {
+    // Seven quarter-metre samples merged: fine in its own cell, too heavy 48 m round one.
+    std::vector<ScatterNode> heavy;
+    std::vector<std::string> ids;
+    for (int k = 0; k < 7; ++k) {
+        ScatterNode s = node("s", ScatterOp::sample);
+        s.id = "s" + std::to_string(k);
+        s.spacing = 0.25f;
+        s.seed = static_cast<u32>(k);
+        heavy.push_back(s);
+        ids.push_back(s.id);
+    }
+    heavy.push_back(node("m", ScatterOp::merge, ids));
+    ScatterLayer dense = graphed(heavy, "heavy");
+    GIANT_CHECK(!check_scatter_layer(dense).has_value());
+    ScatterNode s = node("s", ScatterOp::sample);
+    s.spacing = 16.0f;
+    ScatterNode a = node("a", ScatterOp::avoid_layer, {"s"});
+    a.layer = "heavy";
+    a.distance = 1.0f;
+    ScatterNode p = node("p", ScatterOp::prune, {"a"});
+    p.distance = 32.0f;
+    ScatterNode q = node("q", ScatterOp::prune, {"p"});
+    q.distance = 15.0f;
+    std::vector<ScatterLayer> layers{dense, graphed({s, a, p, q}, "light")};
+    GIANT_CHECK(check_scatter_layers(layers).has_value());
+    layers[1].graph->nodes.resize(2); // only 1 m past the cell: fine
+    GIANT_CHECK(!check_scatter_layers(layers).has_value());
+}

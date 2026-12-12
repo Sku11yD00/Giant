@@ -465,6 +465,13 @@ std::optional<std::string> check_scatter_layers(std::span<const ScatterLayer> la
                        std::to_string(total) + " m past a cell in all, at most " +
                        std::to_string(static_cast<int>(k_max_scatter_graph_reach));
             }
+            // Its graph is worked out over the cell grown by `from`: held to the same caps there.
+            if (other.graph) {
+                if (auto bad = check_scatter_graph(*other.graph, other.items.size(), from)) {
+                    return "layer \"" + layers[i].name + "\" reads points of \"" + name + "\" " + std::to_string(from) +
+                           " m past a cell, and that layer's graph is too heavy over so wide a ground: " + *bad;
+                }
+            }
         }
         return std::nullopt;
     };
