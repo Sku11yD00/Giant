@@ -39,7 +39,7 @@
 
 namespace giant::world {
 
-enum class RecipeStepKind : u8 { import, stamp, noise, terrace, raise, flatten, river, path };
+enum class RecipeStepKind : u8 { import, stamp, noise, terrace, raise, flatten, river, path, erode };
 const char* recipe_step_kind_name(RecipeStepKind kind);
 std::optional<RecipeStepKind> recipe_step_kind_of(std::string_view name);
 
@@ -53,6 +53,7 @@ constexpr u32 k_max_recipe_seed = 2147483647u;
 constexpr usize k_max_recipe_path = 1024;        // spline points of a river or path
 constexpr double k_max_recipe_path_length = 65536.0; // metres along it
 constexpr float k_max_recipe_path_width = 512.0f; // metres
+constexpr double k_max_recipe_erode_side = 512.0; // metres: the most an erode step's outline spans each way
 
 // A point of a river's or path's spline, and its width there (metres, across).
 struct RecipePathPoint {
@@ -90,6 +91,9 @@ struct RecipeStep {
     // edge), `sharpness` 0 (a gentle wave) to 1 (flat treads, sheer risers).
     // raise: `amount` metres up (down if negative).
     // flatten: to `height` metres.
+    // erode: rain wears the ground inside the outline: `amount` drops a square metre (0.05 to 4;
+    // each carries soil from where it runs fast and leaves it where it slows), placed as `seed`
+    // has them, so gullies cut into slopes and fans of soil gather below them.
     float amount = 1.0f;
     float wavelength = 64.0f;
     u32 octaves = 4;
@@ -133,6 +137,9 @@ struct RecipeArea {
 // Where a step can change the ground (its rectangle or its outline's box; a step turned off: nowhere,
 // an empty rectangle with everywhere false).
 RecipeArea recipe_step_area(const RecipeStep& step);
+// Where a step reads the ground the steps before it leave (a river, path or erode step: a change
+// there may move all of its area), or nowhere.
+RecipeArea recipe_step_reads(const RecipeStep& step);
 // How two recipes differ: the `first` steps of both are alike, and so are the `last` steps of both
 // (never counting a step twice); the steps between, in either, are what changed.
 struct RecipeChange {
@@ -158,7 +165,7 @@ const char* channel_type_name(ChannelType type);
 ChannelType channel_type_of(double slope);
 
 // A river or path worked out along its spline from the ground the steps before it leave
-// (prepare_recipe): samples about a metre apart, upstream first.
+// (prepare_recipe): samples about a metre apart, upstream first. An erode step's worn ground.
 struct RecipeChannel {
     struct Sample {
         double x = 0.0, z = 0.0;
@@ -171,6 +178,16 @@ struct RecipeChannel {
         float pool = 0.0f;    // river: how much it is a pool here (0 to 1, blended over a width)
     };
     std::vector<Sample> samples;
+    // erode: what the rain did to the ground the steps before left, metres up (down where
+    // negative), on a grid a metre apart from (x0, z0); none past it.
+    struct Change {
+        double x0 = 0.0, z0 = 0.0;
+        u32 width = 0, height = 0;
+        std::vector<float> metres;
+    };
+    Change change;
+    // Nothing worked out (a step turned off, or not a river, path or erode).
+    bool empty() const { return samples.empty() && change.metres.empty(); }
     // Stretches of one type: [from, to) sample indices.
     struct Stretch {
         usize from = 0, to = 0;
@@ -185,25 +202,30 @@ struct RecipeChannel {
     std::vector<std::pair<u64, u32>> squares;
 };
 
-// What a recipe's rivers and paths need, worked out once for many heights: `channels[i]` for a river
-// or path at `steps[i]`, empty for the other steps.
+// What a recipe's rivers, paths and erode steps need, worked out once for many heights: `channels[i]`
+// for one at `steps[i]`, empty for the other steps.
 struct RecipePrepared {
     std::vector<RecipeChannel> channels;
 };
-// Works out every river and path (each sample reading the steps before it: about
-// recipe_step_samples x its index heights through steps).
-RecipePrepared prepare_recipe(const GroundRecipe& recipe, RecipeMaps maps);
-// How many samples a river's or path's spline has (0 for other steps and those turned off).
+// Works out every river, path and erode step (each sample reading the steps before it whose area
+// reaches it: at most recipe_step_samples x its index heights through steps, and recipe_step_rain
+// the drops' work); with `only`, just the steps it marks (the others are left empty, and leave the
+// ground alone).
+RecipePrepared prepare_recipe(const GroundRecipe& recipe, RecipeMaps maps, std::span<const u8> only = {});
+// How many samples a river's or path's spline, or an erode step's grid, has (0 for other steps and
+// those turned off).
 usize recipe_step_samples(const RecipeStep& step);
+// An erode step's drops times the most steps each runs (0 for other steps and those turned off).
+usize recipe_step_rain(const RecipeStep& step);
 
 // How much of a step is taken at a place: 0 outside its area, `strength` well inside.
 float recipe_step_weight(const RecipeStep& step, double x, double z);
-// The height a step leaves at a place where the steps before it left `h`. A river or path needs its
-// channel (prepare_recipe's; without one it leaves the ground alone).
+// The height a step leaves at a place where the steps before it left `h`. A river, path or erode step
+// needs its channel (prepare_recipe's; without one it leaves the ground alone).
 float recipe_step_height(const RecipeStep& step, const HeightMap* map, double x, double z, float h,
                          const RecipeChannel* channel = nullptr);
 // The recipe's ground at a place, from `base` (the height under the first step; prepare_recipe
-// works its rivers and paths out from 0). Without `prepared`, it is worked out for this call: give
+// works its rivers, paths and erode steps out from 0). Without `prepared`, it is worked out for this call: give
 // it for more than a few heights of a recipe with rivers or paths.
 float recipe_height(const GroundRecipe& recipe, RecipeMaps maps, double x, double z, float base = 0.0f,
                     const RecipePrepared* prepared = nullptr);

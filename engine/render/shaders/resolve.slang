@@ -37,6 +37,7 @@
 #include "sky_common.slang"
 #include "shading_extras.slang"
 #include "sample_groups.slang"
+#include "relief.slang"
 
 struct ResolvePush {
     float4 background; // linear; where nothing was drawn
@@ -63,6 +64,8 @@ struct ResolvePush {
     uint extras_offset;
     uint behind;       // ps_glass: read descriptors of the light behind the glass and the scene's depth
     uint depth;
+    uint relief_patches;   // skin relief's patches and refined triangles (relief.slang)
+    uint relief_triangles;
 };
 ConstantBuffer<ResolvePush> push : register(b0);
 
@@ -150,6 +153,7 @@ float2 uv_step(float4 there, float2 uv_here, float2 uv0, float2 uv1, float2 uv2,
 // What a pixel shows, rebuilt from the visibility buffer.
 struct Hit {
     float3 world;  // camera-relative
+    float3 shadow_world; // where shadows are looked up: world, but skin relief's flat triangle under it
     float3 n;      // unit
     float2 uv;     // the mesh's texture coordinates here
     float2 uv_dx;  // and their change to the next pixel right and down (ray
@@ -172,6 +176,7 @@ struct Hit {
 Hit no_hit() {
     Hit h;
     h.world = float3(0.0, 0.0, 0.0);
+    h.shadow_world = h.world;
     h.n = float3(0.0, 1.0, 0.0);
     h.uv = float2(0.0, 0.0);
     h.uv_dx = float2(0.0, 0.0);
@@ -192,19 +197,81 @@ Hit no_hit() {
     return h;
 }
 
-Hit surface_at(Frame f, float4 position, uint2 vis) {
+Hit surface_at(Frame f, Extras e, float4 position, uint2 vis) {
     const uint2 entry = read_buffer(push.visible).Load2(push.visible_offset + (vis.x - 1) * 8);
     const Instance inst = load_instance(read_buffer(push.instances), push.instance_offset + entry.x * k_instance_bytes);
     const MeshEntry mesh = load_mesh(read_buffer(push.meshes), push.mesh_offset + inst.mesh * k_mesh_bytes);
-    const Cluster cluster = load_cluster(read_buffer_nonuniform(mesh.clusters), entry.y);
+    const Cluster cluster = load_cluster(read_buffer_nonuniform(mesh.clusters), entry.y & ~k_relief_refined);
     // Drawn this frame, so its group is loaded (residency only changes
     // between frames).
     ByteAddressBuffer pool = read_buffer(f.pool);
     const uint geometry = group_offset(mesh, cluster.group);
-    const uint3 corners = cluster_triangle(pool, geometry, cluster, vis.y);
-    float3 a = to_world(inst, cluster_position(pool, geometry, cluster, corners.x));
-    float3 b = to_world(inst, cluster_position(pool, geometry, cluster, corners.y));
-    float3 c = to_world(inst, cluster_position(pool, geometry, cluster, corners.z));
+    const uint material_at = push.material_offset + min(inst.material, push.material_count) * k_material_bytes;
+    // The triangle's corners (mesh space): the cluster's own, or skin relief's refined triangle,
+    // worked out from its patch as vs_relief did (with where each lies on the flat triangle).
+    float3 pa;
+    float3 pb;
+    float3 pc;
+    float3 n0;
+    float3 n1;
+    float3 n2;
+    float2 uv0;
+    float2 uv1;
+    float2 uv2;
+    float4 t0;
+    float4 t1;
+    float4 t2;
+    float3 flat0 = float3(0.0, 0.0, 0.0);
+    float3 flat1 = float3(0.0, 0.0, 0.0);
+    float3 flat2 = float3(0.0, 0.0, 0.0);
+    const bool relief = (vis.y & k_relief_refined) != 0u;
+    if (relief) {
+        const ReliefTriangle rt = relief_triangle(push.relief_patches, push.relief_triangles, vis.y & ~k_relief_refined);
+        const uint3 corners = cluster_triangle(pool, geometry, cluster, rt.triangle);
+        const ReliefCorner c0 = relief_corner(pool, geometry, cluster, corners.x);
+        const ReliefCorner c1 = relief_corner(pool, geometry, cluster, corners.y);
+        const ReliefCorner c2 = relief_corner(pool, geometry, cluster, corners.z);
+        const ReliefLook look =
+            relief_look(read_buffer(push.materials), material_at, e.skin_looks, e.skin_looks_offset, e.skin_look_count);
+        float3 at0;
+        float3 at1;
+        float3 at2;
+        const ReliefVertex v0 = relief_point(c0, c1, c2, rt.segments, rt.n, relief_grid_point(rt.n, rt.local, 0u), look, at0);
+        const ReliefVertex v1 = relief_point(c0, c1, c2, rt.segments, rt.n, relief_grid_point(rt.n, rt.local, 1u), look, at1);
+        const ReliefVertex v2 = relief_point(c0, c1, c2, rt.segments, rt.n, relief_grid_point(rt.n, rt.local, 2u), look, at2);
+        pa = v0.p;
+        pb = v1.p;
+        pc = v2.p;
+        n0 = v0.n;
+        n1 = v1.n;
+        n2 = v2.n;
+        uv0 = v0.uv;
+        uv1 = v1.uv;
+        uv2 = v2.uv;
+        t0 = v0.t;
+        t1 = v1.t;
+        t2 = v2.t;
+        flat0 = c0.p * at0.x + c1.p * at0.y + c2.p * at0.z;
+        flat1 = c0.p * at1.x + c1.p * at1.y + c2.p * at1.z;
+        flat2 = c0.p * at2.x + c1.p * at2.y + c2.p * at2.z;
+    } else {
+        const uint3 corners = cluster_triangle(pool, geometry, cluster, vis.y);
+        pa = cluster_position(pool, geometry, cluster, corners.x);
+        pb = cluster_position(pool, geometry, cluster, corners.y);
+        pc = cluster_position(pool, geometry, cluster, corners.z);
+        n0 = cluster_normal(pool, geometry, cluster, corners.x);
+        n1 = cluster_normal(pool, geometry, cluster, corners.y);
+        n2 = cluster_normal(pool, geometry, cluster, corners.z);
+        uv0 = cluster_uv(pool, geometry, cluster, corners.x);
+        uv1 = cluster_uv(pool, geometry, cluster, corners.y);
+        uv2 = cluster_uv(pool, geometry, cluster, corners.z);
+        t0 = cluster_tangent(pool, geometry, cluster, corners.x);
+        t1 = cluster_tangent(pool, geometry, cluster, corners.y);
+        t2 = cluster_tangent(pool, geometry, cluster, corners.z);
+    }
+    float3 a = to_world(inst, pa);
+    float3 b = to_world(inst, pb);
+    float3 c = to_world(inst, pc);
     // Moved by the wind as raster.slang drew them (the normals are left
     // as they rest: the bend is gentle).
     const Swayer sway = swayer_of(f, inst, mesh);
@@ -220,9 +287,6 @@ Hit surface_at(Frame f, float4 position, uint2 vis) {
     const float3 eye = eye_of(f);
     const float4 here = plane_barycentrics(dir, a - eye, b - eye, c - eye);
     const float3 w = on_triangle(here.xyz);
-    const float3 n0 = cluster_normal(pool, geometry, cluster, corners.x);
-    const float3 n1 = cluster_normal(pool, geometry, cluster, corners.y);
-    const float3 n2 = cluster_normal(pool, geometry, cluster, corners.z);
     const float3 object_normal = n0 * w.x + n1 * w.y + n2 * w.z;
     Hit h = no_hit();
     h.n = safe_normalize(to_world_normal(inst, object_normal), float3(0.0, 1.0, 0.0));
@@ -235,11 +299,13 @@ Hit surface_at(Frame f, float4 position, uint2 vis) {
     const float3 corner_sum = to_world_normal(inst, n0 + n1 + n2);
     h.face_n = safe_normalize(dot(face, corner_sum) < 0.0 ? -face : face, h.n);
     h.world = a * w.x + b * w.y + c * w.z;
+    // Shadows are looked up on the flat skin under relief: the sun's and lamps' depths hold that,
+    // not the relief (whose own shade comes from contact shadows and ambient occlusion).
+    h.shadow_world = relief ? to_world(inst, flat0 * w.x + flat1 * w.y + flat2 * w.z) : h.world;
     // The material's textures (the CPU keeps the index in range): the
     // texture coordinates and their footprint only for a material with
     // any, the tangent frame only for one with a normal map (skin's
     // detail normals, an eye's cornea and hair cards' strands need both).
-    const uint material_at = push.material_offset + min(inst.material, push.material_count) * k_material_bytes;
     h.textures = read_buffer(push.materials).Load4(material_at + 32);
     h.flags = read_buffer(push.materials).Load(material_at + 48);
     const bool skin = (h.flags & (k_material_skin | k_material_eye | k_material_hair_cards)) != 0u;
@@ -247,9 +313,6 @@ Hit surface_at(Frame f, float4 position, uint2 vis) {
         // How far the uv moves to the neighbouring pixels: their rays met
         // with this triangle's plane (unclamped, so the footprint stays
         // right at its edges).
-        const float2 uv0 = cluster_uv(pool, geometry, cluster, corners.x);
-        const float2 uv1 = cluster_uv(pool, geometry, cluster, corners.y);
-        const float2 uv2 = cluster_uv(pool, geometry, cluster, corners.z);
         h.uv = uv0 * w.x + uv1 * w.y + uv2 * w.z;
         const float2 uv_here = uv0 * here.x + uv1 * here.y + uv2 * here.z;
         h.uv_dx = uv_step(plane_barycentrics(dir + f.ray_x.xyz * (2.0 / f.width), a - eye, b - eye, c - eye), uv_here, uv0, uv1, uv2,
@@ -260,9 +323,7 @@ Hit surface_at(Frame f, float4 position, uint2 vis) {
     if (h.textures.y != k_no_texture || skin) {
         // The tangent turns with the mesh (not as a normal does); a
         // mirroring instance flips the bitangent.
-        const float4 t0 = cluster_tangent(pool, geometry, cluster, corners.x);
-        const float3 object_tangent = t0.xyz * w.x + cluster_tangent(pool, geometry, cluster, corners.y).xyz * w.y +
-                                      cluster_tangent(pool, geometry, cluster, corners.z).xyz * w.z;
+        const float3 object_tangent = t0.xyz * w.x + t1.xyz * w.y + t2.xyz * w.z;
         const float3 world_tangent = float3(dot(inst.model[0].xyz, object_tangent),
                                             dot(inst.model[1].xyz, object_tangent),
                                             dot(inst.model[2].xyz, object_tangent));
@@ -271,7 +332,7 @@ Hit surface_at(Frame f, float4 position, uint2 vis) {
     }
     h.instance = entry.x;
     h.material = inst.material;
-    h.cluster = entry.y;
+    h.cluster = entry.y & ~k_relief_refined;
     h.level = cluster.level;
     h.center = to_world(inst, mesh.bounds.xyz);
     h.radius = mesh.bounds.w * inst.max_scale;
@@ -648,8 +709,10 @@ float3 shade(Extras e, Frame f, float3 world, float3 n, float3 base, float rough
 // tiles where they have them. `skin_through`: skin's light through thin
 // parts (x how much, y mm of the profile per metre; x 0: none), from
 // shadowed lights only (the others' tiles do not say how thick it is).
-float3 local_lighting(Extras e, Frame f, float2 position, float3 world, float3 n, float3 surface_n, float3 base,
-                      float rough, float metal, float variance, Lobes lobes, float2 skin_through,
+// `shadow_world`: where its shadows and thickness are looked up (skin relief's flat point;
+// else `world`).
+float3 local_lighting(Extras e, Frame f, float2 position, float3 world, float3 shadow_world, float3 n, float3 surface_n,
+                      float3 base, float rough, float metal, float variance, Lobes lobes, float2 skin_through,
                       out float3 diffuse_part) {
     float3 sum = float3(0.0, 0.0, 0.0);
     diffuse_part = sum;
@@ -700,7 +763,7 @@ float3 local_lighting(Extras e, Frame f, float2 position, float3 world, float3 n
                 continue;
             }
             if (shadowed) {
-                falloff *= light_shadow(e.local, b, light, world, hair_shadow_side(surface_n, l));
+                falloff *= light_shadow(e.local, b, light, shadow_world, hair_shadow_side(surface_n, l));
                 if (falloff <= 0.0) {
                     continue;
                 }
@@ -712,7 +775,7 @@ float3 local_lighting(Extras e, Frame f, float2 position, float3 world, float3 n
             continue;
         }
         if (through) {
-            const float thickness = light_thickness(e.local, b, light, world, surface_n);
+            const float thickness = light_thickness(e.local, b, light, shadow_world, surface_n);
             const float3 t = through_skin(diffuse_color, n, l, light.color, thickness, skin_through.y) *
                              (falloff * skin_through.x);
             sum += t;
@@ -722,7 +785,7 @@ float3 local_lighting(Extras e, Frame f, float2 position, float3 world, float3 n
             continue;
         }
         if (light.shadow != 0u && e.local.atlas_on != 0u) {
-            falloff *= light_shadow(e.local, b, light, world, surface_n);
+            falloff *= light_shadow(e.local, b, light, shadow_world, surface_n);
             if (falloff <= 0.0) {
                 continue;
             }
@@ -873,7 +936,7 @@ Shaded lit_output(float3 color) {
     return o;
 }
 
-static const uint k_skin_look_bytes = 48; // gpu::SkinLook
+static const uint k_skin_look_bytes = 64; // gpu::SkinLook
 static const float k_skin_reach_mm = 8.1664; // src/subsurface.h's skin_profile_reach_mm: the look's scatter
 
 // Skin's look for a material's flags (the CPU keeps the index in range of
@@ -1546,7 +1609,7 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
     float sun = sun_lent.sun;
     float3 shadow_seen = sun_lent.seen;
     if (!same_face) {
-        sun = sun_visibility(extras.shadows, world, sun_side, f.sun_direction.xyz, pixel_size * shown_pixels(f), !leaf && own);
+        sun = sun_visibility(extras.shadows, s.shadow_world, sun_side, f.sun_direction.xyz, pixel_size * shown_pixels(f), !leaf && own);
         shadow_seen = f.debug_view == k_view_shadow_filter ? g_shadow_filter : g_shadow_search; // (this lookup's)
     }
     if (own) {
@@ -1711,13 +1774,13 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
     float3 diffuse_lamps;
     float3 color = shade(extras, f, world, n, base, rough, metal, emissive, variance, sun, bounce, cone, cone_weight,
                          occlusion, bend, bounced, lobes, spec_weight, spec_light, diffuse_sun);
-    color += local_lighting(extras, f, position.xy, world, n, surface_n, base, rough, metal, variance, lobes,
+    color += local_lighting(extras, f, position.xy, world, s.shadow_world, n, surface_n, base, rough, metal, variance, lobes,
                             skin_through, diffuse_lamps);
     if (skin_through.x > 0.0 && clouds > 0.0 && dot(n, f.sun_direction.xyz) < 0.3 &&
         any(f.sun_light.rgb > float3(0.0, 0.0, 0.0))) {
         // The sun through skin's thin parts (dimmed by the clouds; the
         // pages say how much is in the way, the skin's own and any other).
-        const float thickness = sun_thickness(extras.shadows, world, surface_n, pixel_size * shown_pixels(f));
+        const float thickness = sun_thickness(extras.shadows, s.shadow_world, surface_n, pixel_size * shown_pixels(f));
         const float3 t = through_skin(base * (1.0 - saturate(metal)), n, f.sun_direction.xyz, f.sun_light.rgb,
                                       thickness, skin_through.y) *
                          (skin_through.x * clouds);
@@ -1745,7 +1808,7 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
                                 : saturate(-dot(n, f.sun_direction.xyz));
         if (back > 0.0) {
             const float shine = leaf ? leaf_shine
-                                     : sun_visibility(extras.shadows, world, -surface_n, f.sun_direction.xyz, pixel_size * shown_pixels(f)) * clouds;
+                                     : sun_visibility(extras.shadows, s.shadow_world, -surface_n, f.sun_direction.xyz, pixel_size * shown_pixels(f)) * clouds;
             color += base * ((1.0 - saturate(metal)) * translucency * back * shine / k_pi) * f.sun_light.rgb;
         }
     }
@@ -1824,7 +1887,7 @@ Shaded shade_pixel(float4 position, bool spread) {
     const Extras extras = load_extras(push.extras, push.extras_offset);
     Hit s = no_hit();
     if (vis.x != 0u) {
-        s = surface_at(f, position, vis);
+        s = surface_at(f, extras, position, vis);
         s.shading_n = skin_detail(extras, s, skin_wrinkle_normal(extras, s, bent_normal(s)));
     }
     // Every pixel of the quad reaches this, drawn or not. The shading
@@ -1882,7 +1945,7 @@ Shaded shade_pixel(float4 position, bool spread) {
             h = no_hit();
             beside = false;
             if (v.x != 0u) {
-                h = surface_at(f, through, v);
+                h = surface_at(f, extras, through, v);
                 h.shading_n = skin_detail(extras, h, skin_wrinkle_normal(extras, h, bent_normal(h)));
                 beside = vis.x != 0u && abs(length(h.world) - own_far) <= max(0.25, 0.01 * own_far);
             }
@@ -2006,7 +2069,7 @@ float4 ps_glass(float4 position : SV_Position) : SV_Target {
     }
     const Frame f = load_frame(push.frame, push.frame_offset);
     const Extras extras = load_extras(push.extras, push.extras_offset);
-    Hit s = surface_at(f, position, vis);
+    Hit s = surface_at(f, extras, position, vis);
     const float3 from_eye = s.world - eye_of(f);
     const float distance = length(from_eye);
     const float glass_z = depth_ahead(f, s.world);

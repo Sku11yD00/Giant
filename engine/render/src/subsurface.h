@@ -52,8 +52,9 @@ std::array<float, 3> skin_transmittance(float mm);
 
 // A skin look for the GPU, its values kept in range (and non-finite ones
 // taken as the defaults); `detail`: its detail normal map's read
-// descriptor (rhi::k_no_descriptor: none).
-gpu::SkinLook to_gpu(const SkinLook& look, u32 detail);
+// descriptor (rhi::k_no_descriptor: none); `displacement` its relief's
+// displacement map's.
+gpu::SkinLook to_gpu(const SkinLook& look, u32 detail, u32 displacement = rhi::k_no_descriptor);
 
 // An eye look for the GPU, its values kept in range (non-finite ones
 // taken as the defaults).

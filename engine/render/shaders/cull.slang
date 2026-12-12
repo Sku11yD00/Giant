@@ -21,7 +21,7 @@ static const uint k_slot_triangles = 6;
 static const uint k_slot_instances = 7;
 static const uint k_slot_range = 60; // base and count of the clusters a raster pass draws
 static const uint k_slot_requests = 62; // streaming requests this frame
-static const uint k_counter_slots = 64;
+static const uint k_counter_slots = 96; // (relief_build.slang's from 64)
 
 static const uint k_overflow_queue = 1;
 static const uint k_overflow_visible = 2;
@@ -58,11 +58,35 @@ struct CullPush {
     uint request_capacity;
     uint usage;              // streaming: per global group, the last frame that used it
     uint request_counters;   // whose counters count the requests (a mirror's view adds to the frame's own list)
+    uint relief_reach;       // read descriptor: skin relief's reach per material (relief_reach)
+    uint relief_reach_offset;
+    uint relief_reach_count; // materials before the default (0: no table, no relief in this view)
+    uint pad0;
     uint pad1;
 };
 ConstantBuffer<CullPush> push : register(b0);
 
 RWByteAddressBuffer counters() { return write_buffer(push.counters); }
+
+// Skin relief (relief.slang): how far past a sphere of `radius` (mesh units)
+// round some of an instance's skinned skin the refined surface can reach,
+// metres; 0 without relief. Rounding moves a point of an edge L long at most
+// k_relief_round * L / 2 (t(1 - t) <= 1/4 of each end's |dot(edge, normal)|
+// <= L), and no edge inside the sphere is longer than its width; the
+// displacement at most its whole depth (the map's rise over the corners'
+// lies within -1 to 1). (As wind_reach grows a swaying thing's bounds.)
+static const float k_cull_relief_round = 0.75; // relief.slang's k_relief_round
+float relief_reach(Instance inst, float radius) {
+    if (push.relief_reach_count == 0u) {
+        return 0.0;
+    }
+    const float depth = asfloat(read_buffer(push.relief_reach).Load(
+        push.relief_reach_offset + min(inst.material, push.relief_reach_count) * 4u));
+    if (!(depth >= 0.0)) {
+        return 0.0;
+    }
+    return (k_cull_relief_round * radius + depth) * inst.max_scale;
+}
 
 uint counter(uint slot) { return counters().Load(slot * 4); }
 
@@ -111,7 +135,7 @@ void emit_roots(uint instance, MeshEntry mesh) {
 
 // Zeroes every counter at the start of the frame.
 [shader("compute")]
-[numthreads(64, 1, 1)]
+[numthreads(128, 1, 1)]
 void cs_reset(uint3 id : SV_DispatchThreadID) {
     if (id.x < k_counter_slots) {
         counters().Store(id.x * 4, 0u);
@@ -167,7 +191,9 @@ void cs_instances(uint3 id : SV_DispatchThreadID) {
     const float3 c = to_world(inst, mesh.bounds.xyz);
     // Swaying things reach past their bounds by up to this.
     // (And everything by the furthest a vertex in it is drawn from its place: grown.)
-    const float r0 = mesh.bounds.w * inst.max_scale + wind_reach(f, swayer_of(f, inst, mesh));
+    // (Skin relief: its rounding and displacement past them, relief_reach.)
+    const float r0 = mesh.bounds.w * inst.max_scale + wind_reach(f, swayer_of(f, inst, mesh)) +
+                     relief_reach(inst, mesh.bounds.w);
     const float r = r0 + grow_reach(f, c, r0);
     if (push.pass == 0 && !sphere_in_frustum(f, c, r)) {
         return;
@@ -215,7 +241,7 @@ void test_cluster(Frame f, uint instance, Instance inst, MeshEntry mesh, uint in
         }
     }
     const float3 centre = to_world(inst, c.bounds.xyz);
-    const float radius0 = c.bounds.w * inst.max_scale + reach;
+    const float radius0 = c.bounds.w * inst.max_scale + reach + relief_reach(inst, c.bounds.w);
     const float radius = radius0 + grow_reach(f, centre, radius0);
     if (!sphere_in_frustum(f, centre, radius)) {
         return;
@@ -297,7 +323,8 @@ void cs_retest(uint3 id : SV_DispatchThreadID) {
     const MeshEntry mesh = mesh_of(inst);
     const Cluster c = load_cluster(read_buffer_nonuniform(mesh.clusters), entry.y);
     const float3 centre = to_world(inst, c.bounds.xyz);
-    const float radius0 = c.bounds.w * inst.max_scale + wind_reach(f, swayer_of(f, inst, mesh));
+    const float radius0 = c.bounds.w * inst.max_scale + wind_reach(f, swayer_of(f, inst, mesh)) +
+                          relief_reach(inst, c.bounds.w);
     const float radius = radius0 + grow_reach(f, centre, radius0);
     if (!occluded(f, read_buffer(push.hzb), centre, radius, false)) {
         append_visible(entry.x, entry.y, c.triangle_count);

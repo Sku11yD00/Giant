@@ -679,6 +679,9 @@ void write_wind(Json& material, const Material& m) {
         skin["detail_tiling"] = s.detail_tiling;
         if (s.detail_strength != 1.0f) skin["detail_strength"] = s.detail_strength;
         if (s.detail_green_down) skin["detail_green_down"] = true;
+        if (!s.displacement.empty()) skin["displacement"] = s.displacement;
+        if (s.displacement_depth != 0.0f) skin["displacement_depth"] = s.displacement_depth;
+        if (s.relief_levels != 5) skin["relief_levels"] = s.relief_levels;
         material["skin"] = std::move(skin);
     }
     if (m.eye) {
@@ -1042,6 +1045,10 @@ Json recipe_json(const GroundRecipe& recipe) {
             if (s.kind == RecipeStepKind::river && !s.water) step["water"] = false;
             break;
         }
+        case RecipeStepKind::erode:
+            step["amount"] = s.amount;
+            step["seed"] = s.seed;
+            break;
         }
         out.push_back(std::move(step));
     }
@@ -2097,6 +2104,11 @@ void read_skin(Reader& r, const std::string& path, std::optional<SkinLook>& out,
         sr.number("detail_tiling", s.detail_tiling, 1, 256);
         sr.number("detail_strength", s.detail_strength, 0, 1);
         sr.boolean("detail_green_down", s.detail_green_down);
+        sr.string("displacement", s.displacement, false, k_max_mesh_path_bytes);
+        sr.number("displacement_depth", s.displacement_depth, 0, 0.05);
+        i32 levels = static_cast<i32>(s.relief_levels);
+        sr.integer("relief_levels", levels, 0, 6);
+        s.relief_levels = static_cast<u32>(levels);
         sr.finish();
         if (sr.ok()) out = std::move(s);
     }
@@ -3396,7 +3408,7 @@ void read_recipe(Reader& root, GroundRecipe& out, std::string& error) {
         if (!r.ok()) return;
         const std::optional<RecipeStepKind> known = recipe_step_kind_of(kind);
         if (!known) {
-            r.fail("kind", "must be import, stamp, noise, terrace, raise, flatten, river or path");
+            r.fail("kind", "must be import, stamp, noise, terrace, raise, flatten, river, path or erode");
             return;
         }
         s.kind = *known;
@@ -3499,6 +3511,13 @@ void read_recipe(Reader& root, GroundRecipe& out, std::string& error) {
                 s.path.push_back(along);
             }
             if (!error.empty()) return;
+            break;
+        }
+        case RecipeStepKind::erode: {
+            i32 seed = static_cast<i32>(s.seed);
+            r.number("amount", s.amount, 0.05, 4.0);
+            r.integer("seed", seed, 0, 2147483647);
+            s.seed = static_cast<u32>(seed);
             break;
         }
         }

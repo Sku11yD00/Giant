@@ -97,6 +97,24 @@ GIANT_TEST("subsurface: a skin look for the GPU keeps its values in range, its d
     GIANT_CHECK(low.transmission == 0.0f && low.detail_tiling == 256.0f);
 }
 
+GIANT_TEST("subsurface: a skin look's relief for the GPU: its map's descriptor, depth and levels in range") {
+    SkinLook look;
+    const gpu::SkinLook plain = to_gpu(look, 7u);
+    GIANT_CHECK(plain.displacement == rhi::k_no_descriptor && plain.displacement_depth == 0.0f && plain.relief_levels == 5);
+    look.displacement_depth = 0.002f;
+    look.relief_levels = 3;
+    const gpu::SkinLook mapped = to_gpu(look, 7u, 9u);
+    GIANT_CHECK(mapped.displacement == 9u && mapped.displacement_depth == 0.002f && mapped.relief_levels == 3);
+    look.displacement_depth = 5.0f;
+    look.relief_levels = 40;
+    const gpu::SkinLook high = to_gpu(look, 7u, 9u);
+    GIANT_CHECK(high.displacement_depth == 1.0f && high.relief_levels == 6);
+    look.displacement_depth = -1.0f;
+    GIANT_CHECK(to_gpu(look, 7u, 9u).displacement_depth == 0.0f);
+    look.displacement_depth = std::numeric_limits<float>::quiet_NaN();
+    GIANT_CHECK(to_gpu(look, 7u, 9u).displacement_depth == 0.0f);
+}
+
 GIANT_TEST("hair cards: a look for the GPU keeps its values in range, the defaults for what is not a number") {
     HairCardLook look;
     const gpu::HairCardLook plain = to_gpu(look);
