@@ -850,8 +850,19 @@ void EditorPanels::draw_ground_recipe() {
             case world::RecipeStepKind::flatten:
                 number("Height (m)", "height", s.height, 0.1f, -10000.0f, 10000.0f, "%.1f");
                 break;
+            case world::RecipeStepKind::river:
+                ImGui::Text("Along %u points", static_cast<unsigned>(s.path.size()));
+                number("Water depth (m)", "amount", s.amount, 0.05f, 0.1f, 50.0f, "%.2f");
+                break;
+            case world::RecipeStepKind::path:
+                ImGui::Text("Along %u points", static_cast<unsigned>(s.path.size()));
+                number("Steepest grade", "amount", s.amount, 0.005f, 0.01f, 1.0f, "%.3f");
+                break;
             }
-            if (!s.outline.empty()) {
+            const bool along_path = s.kind == world::RecipeStepKind::river || s.kind == world::RecipeStepKind::path;
+            if (along_path) {
+                // (A river or path lies along its spline: no outline.)
+            } else if (!s.outline.empty()) {
                 ImGui::Text("Inside an outline of %u points", static_cast<unsigned>(s.outline.size()));
                 ImGui::SameLine();
                 if (ImGui::SmallButton("Everywhere")) {

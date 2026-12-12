@@ -76,6 +76,7 @@ Json water_json(const Water& w) {
               {"turbidity", w.turbidity},
               {"waves", w.waves},
               {"visible", w.visible}};
+    if (w.from_recipe) j["from_recipe"] = true; // (made by the ground recipe's rivers: made again when it changes)
     Json outline = Json::array();
     for (const world::WaterPoint& p : w.outline) outline.push_back(Json::array({p.x, p.z}));
     j["outline"] = std::move(outline);
