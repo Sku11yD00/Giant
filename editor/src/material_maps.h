@@ -126,7 +126,23 @@ inline ai::Json skin_schema() {
                                                 "its texels grow past a pixel (a giant's skin), finer copies "
                                                 "fade in below. Default 1.")},
               {"detail_green_down", {{"type", "boolean"},
-                                     {"description", "The detail map was made for DirectX. Default false."}}}}},
+                                     {"description", "The detail map was made for DirectX. Default false."}}},
+              {"displacement", {{"type", "string"},
+                                {"maxLength", world::k_max_mesh_path_bytes},
+                                {"description", "Skin relief's height map over the mesh's uvs (red: 0 low, 1 "
+                                                "high; Character Creator's Displacement channel): near the "
+                                                "camera an animated character's triangles are cut finer and "
+                                                "pushed out by it; \"\" for none (the default: rounded "
+                                                "alone)."}}},
+              {"displacement_depth", number(0, 0.05, "Metres the displacement map's whole range spans at "
+                                                     "the character's own size (a giant's grows with her). "
+                                                     "Default 0 (none).")},
+              {"relief_levels", {{"type", "integer"},
+                                 {"minimum", 0},
+                                 {"maximum", 6},
+                                 {"description", "How finely skin relief may cut each triangle edge near "
+                                                 "the camera: up to 2^levels pieces (0: no relief; render "
+                                                 "setting skin_relief turns it off for all). Default 5."}}}}},
             {"description",
              "Skin (characters): its light spreads under the surface and passes through thin parts, "
              "with a two-lobe highlight (render setting subsurface_scattering spreads it). Fields "
@@ -152,6 +168,8 @@ inline std::string apply_skin(const ai::Json& json, std::optional<world::SkinLoo
     s.detail_tiling = json.value("detail_tiling", s.detail_tiling);
     s.detail_strength = json.value("detail_strength", s.detail_strength);
     s.detail_green_down = json.value("detail_green_down", s.detail_green_down);
+    s.displacement_depth = json.value("displacement_depth", s.displacement_depth);
+    s.relief_levels = json.value("relief_levels", s.relief_levels);
     if (const auto detail = json.find("detail_normal"); detail != json.end()) {
         const std::string given = detail->get<std::string>();
         if (given.empty()) {
@@ -169,6 +187,23 @@ inline std::string apply_skin(const ai::Json& json, std::optional<world::SkinLoo
             s.detail_normal = path;
         }
     }
+    if (const auto map = json.find("displacement"); map != json.end()) {
+        const std::string given = map->get<std::string>();
+        if (given.empty()) {
+            s.displacement.clear();
+        } else {
+            const std::string path = MeshLibrary::normalize(given);
+            std::string file = path;
+            u32 image = 0;
+            TextureLibrary::split_image_ref(path, file, image);
+            std::error_code ec;
+            const std::u8string utf8(file.begin(), file.end());
+            if (!std::filesystem::is_regular_file(std::filesystem::path(utf8), ec)) {
+                return "skin.displacement: no file " + path;
+            }
+            s.displacement = path;
+        }
+    }
     skin = std::move(s);
     return {};
 }
@@ -180,7 +215,10 @@ inline ai::Json skin_json(const world::SkinLook& s) {
                   {"lobe_mix", s.lobe_mix},
                   {"transmission", s.transmission},
                   {"detail_tiling", s.detail_tiling},
-                  {"detail_strength", s.detail_strength}};
+                  {"detail_strength", s.detail_strength},
+                  {"displacement_depth", s.displacement_depth},
+                  {"relief_levels", s.relief_levels}};
+    if (!s.displacement.empty()) j["displacement"] = s.displacement;
     if (!s.detail_normal.empty()) j["detail_normal"] = s.detail_normal;
     if (s.detail_green_down) j["detail_green_down"] = true;
     return j;

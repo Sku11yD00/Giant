@@ -2388,6 +2388,15 @@ void EditorPanels::draw_engine(const FrameInfo& frame) {
         if (ImGui::Checkbox("Skin light spreads under its surface", &skin)) {
             run("set_render_settings", {{"subsurface_scattering", skin}});
         }
+        bool relief = r.skin_relief;
+        if (ImGui::Checkbox("Skin relief near the camera", &relief)) {
+            run("set_render_settings", {{"skin_relief", relief}});
+        }
+        if (ImGui::IsItemHovered()) {
+            ImGui::SetTooltip("Animated characters' skin cut finer and pushed out by its\n"
+                              "displacement map where it is close: a giant's outline and\n"
+                              "pores keep their depth.");
+        }
         bool water = r.water;
         if (ImGui::Checkbox("Water", &water)) {
             run("set_render_settings", {{"water", water}});

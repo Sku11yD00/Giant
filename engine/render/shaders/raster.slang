@@ -15,6 +15,7 @@
 // pixels where the base colour's alpha is under the material's cutoff are
 // dropped. Opaque materials keep pixel shaders without discard (early depth).
 #include "common.slang"
+#include "relief.slang"
 
 struct RasterPush {
     uint frame;
@@ -41,6 +42,14 @@ struct RasterPush {
     uint material_offset;
     uint material_count;
     uint local_size; // local light shadow tiles: their side (0: sun pages); the tile's first word is shadow_table_offset
+    // Skin relief (vs_relief): patches, refined triangles, the counters holding this pass's first and
+    // count (gpu::k_slot_relief_first), and the skin looks.
+    uint relief_patches;
+    uint relief_triangles;
+    uint relief_counters;
+    uint skin_looks;
+    uint skin_looks_offset;
+    uint skin_look_count;
 };
 ConstantBuffer<RasterPush> push : register(b0);
 
@@ -94,10 +103,12 @@ Drawn drawn_cluster_flat(uint id) {
     const uint2 e = read_buffer(push.visible).Load2(push.visible_offset + d.entry * 8);
     d.inst = load_instance(read_buffer(push.instances), push.instance_offset + e.x * k_instance_bytes);
     d.mesh = load_mesh(read_buffer(push.meshes), push.mesh_offset + d.inst.mesh * k_mesh_bytes);
-    d.cluster = load_cluster(read_buffer_nonuniform(d.mesh.clusters), e.y);
+    d.cluster = load_cluster(read_buffer_nonuniform(d.mesh.clusters), e.y & ~k_relief_refined);
     d.base = group_offset(d.mesh, d.cluster.group);
-    // Never not resident (culling checks it); combined without a branch.
-    d.valid = (uint(d.valid) & uint(d.base != k_not_resident) & uint(drawn_kind(d.inst))) != 0;
+    // Never not resident (culling checks it); combined without a branch. An entry drawn as
+    // skin relief is not drawn plain (vs_relief draws it).
+    d.valid = (uint(d.valid) & uint(d.base != k_not_resident) & uint(drawn_kind(d.inst)) &
+               uint((e.y & k_relief_refined) == 0u)) != 0;
     return d;
 }
 
@@ -113,9 +124,10 @@ Drawn drawn_cluster(uint id) {
     const uint2 e = read_buffer(push.visible).Load2(push.visible_offset + d.entry * 8);
     d.inst = load_instance(read_buffer(push.instances), push.instance_offset + e.x * k_instance_bytes);
     d.mesh = load_mesh(read_buffer(push.meshes), push.mesh_offset + d.inst.mesh * k_mesh_bytes);
-    d.cluster = load_cluster(read_buffer_nonuniform(d.mesh.clusters), e.y);
+    d.cluster = load_cluster(read_buffer_nonuniform(d.mesh.clusters), e.y & ~k_relief_refined);
     d.base = group_offset(d.mesh, d.cluster.group);
-    d.valid = d.base != k_not_resident && drawn_kind(d.inst); // resident: culling checks it
+    // (Resident: culling checks it. Drawn as skin relief: by vs_relief instead.)
+    d.valid = d.base != k_not_resident && drawn_kind(d.inst) && (e.y & k_relief_refined) == 0u;
     return d;
 }
 
@@ -252,6 +264,44 @@ VsOut vs_main(uint vertex_id : SV_VertexID, uint instance_id : SV_InstanceID) {
     const uint local = corner == 0 ? corners.x : corner == 1 ? corners.y : corners.z;
     o.position = clip_position(f, d, swayer_of(f, d.inst, d.mesh), local);
     o.vis = uint2(d.entry + 1, triangle);
+    return o;
+}
+
+// Skin relief's refined triangles (relief.slang), this pass's: three
+// vertices each, worked out from the patch's corners. Skinned meshes never
+// sway nor grow. The visibility buffer holds the plain entry and the
+// refined triangle (k_relief_refined and its index).
+[shader("vertex")]
+VsOut vs_relief(uint vertex_id : SV_VertexID) {
+    VsOut o;
+    o.position = float4(0.0, 0.0, 0.0, 1.0);
+    o.vis = uint2(0, 0);
+    const uint2 drawn = read_buffer(push.relief_counters).Load2(77u * 4u); // gpu::k_slot_relief_first
+    const uint nth = vertex_id / 3u;
+    if (nth >= drawn.y) {
+        return o;
+    }
+    const uint index = drawn.x + nth;
+    const ReliefTriangle rt = relief_triangle(push.relief_patches, push.relief_triangles, index);
+    if (!rt.valid) {
+        return o;
+    }
+    const uint2 e = read_buffer(push.visible).Load2(push.visible_offset + rt.entry * 8u);
+    const Instance inst = load_instance(read_buffer(push.instances), push.instance_offset + e.x * k_instance_bytes);
+    const MeshEntry mesh = load_mesh(read_buffer(push.meshes), push.mesh_offset + inst.mesh * k_mesh_bytes);
+    const Cluster cluster = load_cluster(read_buffer_nonuniform(mesh.clusters), e.y & ~k_relief_refined);
+    const uint base = group_offset(mesh, cluster.group);
+    const Frame f = load_frame(push.frame, push.frame_offset);
+    ByteAddressBuffer pool = read_buffer(f.pool);
+    const uint3 corners = cluster_triangle(pool, base, cluster, rt.triangle);
+    const ReliefLook look = relief_look(read_buffer(push.materials), material_at(inst), push.skin_looks,
+                                        push.skin_looks_offset, push.skin_look_count);
+    float3 at;
+    const ReliefVertex v = relief_point(relief_corner(pool, base, cluster, corners.x), relief_corner(pool, base, cluster, corners.y),
+                                        relief_corner(pool, base, cluster, corners.z), rt.segments, rt.n,
+                                        relief_grid_point(rt.n, rt.local, vertex_id % 3u), look, at);
+    o.position = transform(f.view_proj[0], f.view_proj[1], f.view_proj[2], f.view_proj[3], float4(to_world(inst, v.p), 1.0));
+    o.vis = uint2(rt.entry + 1u, k_relief_refined | index);
     return o;
 }
 

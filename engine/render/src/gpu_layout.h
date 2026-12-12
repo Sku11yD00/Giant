@@ -252,7 +252,27 @@ inline constexpr u32 k_max_tree_levels = 24;
 inline constexpr u32 k_level_slots_per_pass = k_max_tree_levels + 1;
 inline constexpr u32 k_slot_range = 60; // base, count of the current raster pass
 inline constexpr u32 k_slot_requests = 62; // streaming requests this frame
-inline constexpr u32 k_counter_slots = 64;
+// Skin relief (relief_build.slang; the main view's counters alone): the
+// triangles the frame's skin takes at each budget step (both passes); the
+// step chosen (k_relief_no_step: none); refined triangles and patches
+// taken (may pass the room by a little: past it, none is written; slots
+// within it a cluster took and did not fit are marked unused); candidate
+// clusters this raster pass (and whether they overflowed: no relief); the
+// first refined triangle this raster pass draws and how many; clusters
+// drawn as relief, and left plain for want of room (second pass only);
+// steps whose need wrapped.
+inline constexpr u32 k_slot_relief_need = 64; // 8 slots
+inline constexpr u32 k_slot_relief_step = 72;
+inline constexpr u32 k_slot_relief_triangles = 73;
+inline constexpr u32 k_slot_relief_patches = 74;
+inline constexpr u32 k_slot_relief_candidates = 75;
+inline constexpr u32 k_slot_relief_candidate_overflow = 76;
+inline constexpr u32 k_slot_relief_first = 77; // first, then count
+inline constexpr u32 k_slot_relief_clusters = 79;
+inline constexpr u32 k_slot_relief_plain = 80;
+inline constexpr u32 k_slot_relief_need_wrapped = 81; // bit k: step k's need passed 2^32
+inline constexpr u32 k_counter_slots = 96;
+static_assert(k_slot_relief_need + 8 <= k_slot_relief_step && k_slot_relief_need_wrapped < k_counter_slots);
 inline constexpr u32 k_counter_bytes = k_counter_slots * 4;
 static_assert(k_slot_levels + 2 * k_level_slots_per_pass <= k_slot_range);
 
@@ -270,7 +290,10 @@ inline constexpr u32 k_args_traverse = 0;
 inline constexpr u32 k_args_instances = 16;
 inline constexpr u32 k_args_retest = 32;
 inline constexpr u32 k_args_raster = 48; // mesh dispatch (12 bytes), then a draw at +16
-inline constexpr u32 k_args_bytes = 96;
+inline constexpr u32 k_args_relief_pick = 96;    // dispatch: a thread per entry of the raster pass
+inline constexpr u32 k_args_relief_groups = 112; // dispatch: a group per candidate cluster
+inline constexpr u32 k_args_relief_draw = 128;   // draw: three vertices per refined triangle
+inline constexpr u32 k_args_bytes = 144;
 
 struct CullPush {
     u32 frame;
@@ -408,8 +431,52 @@ struct RasterPush {
     // Local light shadow tiles (ps_shadow): their side in texels (0: sun
     // pages); the tile's first word is shadow_table_offset.
     u32 local_size;
+    // Skin relief (vs_relief): the frame's patches and refined triangles,
+    // the counters holding this pass's first and count, the skin looks.
+    u32 relief_patches;
+    u32 relief_triangles;
+    u32 relief_counters;
+    u32 skin_looks;
+    u32 skin_looks_offset;
+    u32 skin_look_count;
 };
-static_assert(sizeof(RasterPush) == 80);
+static_assert(sizeof(RasterPush) == 104);
+
+// relief_build.slang's ReliefPush.
+struct ReliefPush {
+    u32 frame;
+    u32 frame_offset;
+    u32 instances;
+    u32 instance_offset;
+    u32 meshes;
+    u32 mesh_offset;
+    u32 materials;
+    u32 material_offset;
+    u32 material_count;
+    u32 skin_looks;
+    u32 skin_looks_offset;
+    u32 skin_look_count;
+    u32 counters;   // write descriptors from here on: the main view's culling counters
+    u32 visible;    // its visible list (entries drawn as relief are marked)
+    u32 candidates; // u32 visible-list entry each
+    u32 patches;    // ReliefPatch each
+    u32 triangles;  // u32 each (src/relief.h's relief_triangle_word)
+    u32 args;
+    u32 pass;       // raster pass 0 or 1
+    u32 mode;       // cs_step: 0 begin, 1 candidates listed, 2 pick the step, 3 the draw's arguments
+    u32 capacity;   // refined triangles (and patches)
+    u32 candidate_capacity;
+    u32 pad0;
+    u32 pad1;
+};
+static_assert(sizeof(ReliefPush) == 96);
+
+// A patch: an original triangle refined (src/relief.h's words).
+struct ReliefPatch {
+    u32 entry;    // relief_patch_word: visible-list entry, triangle in its cluster
+    u32 segments; // relief_segments_word
+};
+static_assert(sizeof(ReliefPatch) == 8);
 
 // shadow_clear.slang's ClearPush: zeroes shadow pages (a list of physical
 // pages) or a run of words.
@@ -446,8 +513,10 @@ struct ResolvePush {
     u32 extras_offset;
     u32 behind; // ps_glass: read descriptors of the light behind the glass and the scene's depth
     u32 depth;
+    u32 relief_patches;   // skin relief's patches and refined triangles (k_no_descriptor: none)
+    u32 relief_triangles;
 };
-static_assert(sizeof(ResolvePush) == 108);
+static_assert(sizeof(ResolvePush) == 116);
 
 // The rest of what shading needs, in the frame's transient memory.
 struct ResolveExtras {
@@ -642,9 +711,16 @@ struct SkinLook {
     float detail_strength; // 0 to 1
     u32 pad1;
     u32 pad2;
+    // Skin relief (relief.slang): the displacement map (read descriptor;
+    // rhi::k_no_descriptor: none), mesh units its whole range spans, and
+    // the most levels an edge is cut (0: no relief).
+    u32 displacement;
+    float displacement_depth;
+    u32 relief_levels;
+    u32 pad3;
 };
-static_assert(sizeof(SkinLook) == 48);
-inline constexpr u32 k_skin_look_bytes = 48; // resolve.slang's
+static_assert(sizeof(SkinLook) == 64);
+inline constexpr u32 k_skin_look_bytes = 64; // resolve.slang's and relief.slang's
 
 // A face's expression wrinkles (render::SkinWrinkles), after the looks in
 // their buffer: the sets' maps (read descriptors; k_no_descriptor: none),

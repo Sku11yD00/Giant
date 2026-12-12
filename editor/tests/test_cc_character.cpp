@@ -37,7 +37,8 @@ const char* k_json = R"({
                   "Normal": {"Texture Path": "textures\\body_Normal.png"},
                   "Roughness": {"Texture Path": "textures/body_Roughness.png"},
                   "Metallic": {"Texture Path": "textures/body_Metallic.png"},
-                  "AO": {"Texture Path": "textures/body_AO.png"}
+                  "AO": {"Texture Path": "textures/body_AO.png"},
+                  "Displacement": {"Texture Path": "textures/body_Displacement.png", "Strength": 50}
                 },
                 "Custom Shader": {
                   "Shader Name": "RLSkin",
@@ -51,7 +52,8 @@ const char* k_json = R"({
           },
           "CC_Base_Eye": {
             "Materials": {
-              "Std_Eye_L": {"Textures": {"Base Color": {"Texture Path": "textures/eye.png"}},
+              "Std_Eye_L": {"Textures": {"Base Color": {"Texture Path": "textures/eye.png"},
+                                         "Displacement": {"Texture Path": "textures/eye_Displacement.png"}},
                             "Custom Shader": {"Shader Name": "RLEye", "Variable": {"Iris UV Radius": 0.16}}},
               "Std_Cornea_L": {"Textures": {"Base Color": {"Texture Path": "textures/eye.png"}},
                                "Custom Shader": {"Shader Name": "RLEye", "Variable": {"Iris UV Radius": 0.16, "Limbus Dark Scale": 8}}},
@@ -117,6 +119,11 @@ GIANT_TEST("character creator: the export's JSON is read by material: its maps, 
     GIANT_CHECK(skin.occlusion == "textures/body_AO.png" && skin.opacity.empty() && skin.micro_normal == "textures/pores.png");
     GIANT_CHECK(skin.number("MicroNormal Tiling", 0.0) == 25.0 && skin.number("Odd", -1.0) == -1.0 && skin.numbers.size() == 2);
     GIANT_CHECK(skin.scatter_radius && *skin.scatter_radius == 1.5);
+    GIANT_CHECK(skin.displacement == "textures/body_Displacement.png" && skin.displacement_strength == 50.0);
+    // A game's files take skin's displacement maps along, and no other's (only skin's relief reads one).
+    const std::vector<std::string> images = cc_image_names(*cc);
+    GIANT_CHECK(std::find(images.begin(), images.end(), "textures/body_Displacement.png") != images.end());
+    GIANT_CHECK(std::find(images.begin(), images.end(), "textures/eye_Displacement.png") == images.end());
     const auto shader = [&](const char* name) {
         const auto at = cc->materials.find(name);
         return at == cc->materials.end() ? CcShader::plain : at->second.shader;
@@ -146,7 +153,7 @@ GIANT_TEST("character creator: the export's JSON is read by material: its maps, 
 GIANT_TEST("character creator: skin, eyes, teeth, tongue and hair take the engine's looks; shells the eye's look gives are not drawn") {
     const Folder folder("giant_cc_looks");
     for (const char* file : {"body_Normal.png", "body_Roughness.png", "body_AO.png", "pores.png", "eye.png", "hair.png",
-                             "hair_Opacity.png", "lash.png", "lash_Opacity.png"}) {
+                             "hair_Opacity.png", "lash.png", "lash_Opacity.png", "body_Displacement.png"}) {
         folder.put(file);
     }
     std::string error;
@@ -173,6 +180,9 @@ GIANT_TEST("character creator: skin, eyes, teeth, tongue and hair take the engin
         GIANT_CHECK(body.skin->detail_normal == folder.at("pores.png") && body.skin->detail_tiling == 25.0f);
         GIANT_CHECK(std::abs(body.skin->detail_strength - 0.4f) < 1e-6f); // (Character Creator's MicroNormal Strength)
         GIANT_CHECK(std::abs(body.skin->scatter - 0.015f) < 1e-6f);
+        // Skin relief's heights: the Displacement channel, its Strength (50 of 100) of 2 mm.
+        GIANT_CHECK(body.skin->displacement == folder.at("body_Displacement.png"));
+        GIANT_CHECK(std::abs(body.skin->displacement_depth - 0.001f) < 1e-7f && body.skin->relief_levels == 5);
     }
     GIANT_CHECK(warnings.size() == 1 && warned(warnings, "body_Metallic.png") && warned(warnings, "Std_Skin_Body"));
     warnings.clear();
@@ -180,7 +190,8 @@ GIANT_TEST("character creator: skin, eyes, teeth, tongue and hair take the engin
     world::Material nails;
     apply_cc_material(of("Std_Nails"), "Std_Nails", folder.name, false, false, nails, warnings);
     GIANT_CHECK(nails.skin.has_value() && nails.skin->detail_normal.empty() && nails.skin->detail_tiling == 20.0f &&
-                nails.skin->detail_strength == 1.0f && warnings.empty());
+                nails.skin->detail_strength == 1.0f && nails.skin->displacement.empty() &&
+                nails.skin->displacement_depth == 0.0f && warnings.empty());
 
     // The cornea with a colour map is the eye; the eyeball under it is then not drawn.
     world::Material cornea;

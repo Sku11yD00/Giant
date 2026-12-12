@@ -70,11 +70,12 @@ struct SceneFrame {
     std::vector<render::Material> materials;
     // Skin materials' looks (render::Material::skin_look; at most
     // render::k_max_skin_looks, later skin materials draw as plain until the
-    // table is made again), and each look's detail normal map's texture
-    // (TextureLibrary ref, k_no_ref for none).
+    // table is made again), and each look's detail normal map's and
+    // displacement map's textures (TextureLibrary refs, k_no_ref for none).
     std::vector<render::SkinLook> skin_looks;
     std::vector<u32> skin_detail;
-    std::vector<u32> skin_key; // each look's ten key words (MaterialKey bits 19 to 27, then 52)
+    std::vector<u32> skin_displacement;
+    std::vector<u32> skin_key; // each look's key words (k_skin_key_words: MaterialKey bits 19 to 27, then 52 to 55)
     // Faces with expression wrinkles (FaceWrinkles): an animated entity whose mesh has them
     // takes a slot (at most render::k_max_skin_wrinkles; later ones show none), its head's
     // skin look names it, and pose_faces fills its grid from the entity's pose each frame.
@@ -177,8 +178,8 @@ struct SceneFrame {
     u64 textures_version = ~u64{0};
     // Each material's maps' refs, by address, within one scene_frame call.
     std::unordered_map<const world::MaterialMaps*, std::array<u32, 4>> maps_seen;
-    // Each skin's detail map's ref, by address, the same way.
-    std::unordered_map<const world::SkinLook*, u32> skin_seen;
+    // Each skin's detail map's and displacement map's refs, by address, the same way.
+    std::unordered_map<const world::SkinLook*, std::array<u32, 2>> skin_seen;
     // A skin material found the looks full (the table is made again when
     // an unused material holds one, freeing it).
     bool skin_refused = false;
@@ -190,8 +191,9 @@ struct SceneFrame {
         // then two-sided, translucency, alpha cutoff and canopy; then skin:
         // 1 when it is, its seven values and its detail map's ref; then an
         // eye: 1 when it is, and its twelve values; then hair cards: 1
-        // when it is, and their ten values; then skin's detail strength.
-        u32 bits[53];
+        // when it is, and their ten values; then skin's detail strength;
+        // then skin relief's displacement map's ref, its depth and levels.
+        u32 bits[56];
         bool operator==(const MaterialKey&) const = default;
     };
     struct MaterialHash {

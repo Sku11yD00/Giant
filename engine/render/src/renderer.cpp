@@ -25,6 +25,7 @@
 #include "skin_lod.h"
 #include "smaa.h"
 #include "streaming.h"
+#include "relief.h"
 #include "subsurface.h"
 #include "voxel_light.h"
 #include "voxel_scene.h"
@@ -64,6 +65,7 @@ constexpr u32 k_queue_capacity = 1u << 19;    // (instance, node) items per tree
 constexpr u32 k_most_queue = 1u << 23;        // and at most (64 MiB a queue)
 constexpr u32 k_visible_capacity = 1u << 20;  // clusters drawn per frame, at least
 constexpr u32 k_most_visible = 1u << 22;      // and at most
+static_assert(k_most_visible <= k_relief_most_entries); // (skin relief's patches name visible-list entries in 22 bits)
 constexpr u32 k_occluded_capacity = 1u << 18; // clusters retested in the second pass
 // The instances live in the InstanceStore, uploaded in chunks
 // (k_max_instances: renderer.h).
@@ -274,6 +276,7 @@ struct Renderer::FrameData {
     u32 kinds = 1;                  // bit k: a material of gpu::material_kind k (each kind is a visibility pass)
     bool skin = false;              // a skin material this frame (with its looks)
     bool spread = false;            // one whose look spreads its light (strength over 0)
+    bool relief = false;            // skin relief's lists made and drawn this frame (main view, GPU culling)
     rhi::TransientMemory skin_looks; // gpu::SkinLook each
     u32 skin_look_count = 0;
     rhi::TransientMemory eye_looks; // gpu::EyeLook each
@@ -384,9 +387,12 @@ Renderer::~Renderer() {
           m_air_light_pass, m_sky_ambient_pass, m_skin, m_histogram_clear, m_histogram, m_bloom_down, m_bloom_up, m_post,
           m_ao_gtao, m_ao_denoise, m_contact_pass, m_occlusion_pass, m_terrain_pass, m_water_copy, m_water, m_particle_prepare, m_particle_draw, m_particle_composite,
           m_resolve_spread, m_resolve_direct_spread, m_subsurface_pass, m_hair_pose, m_hair_shadow_front,
-          m_hair_shadow_sums, m_hair_light_pass, m_hair_front, m_hair_draw, m_hair_composite, m_hair_depth_pass}) {
+          m_hair_shadow_sums, m_hair_light_pass, m_hair_front, m_hair_draw, m_hair_composite, m_hair_depth_pass,
+          m_relief_step, m_relief_pick, m_relief_need, m_relief_emit, m_raster_relief[0], m_raster_relief[1],
+          m_raster_relief[2]}) {
         m_device.destroy(p);
     }
+    for (const rhi::BufferHandle b : {m_relief_patches, m_relief_triangles, m_relief_candidates}) m_device.destroy(b);
     for (const rhi::TextureHandle t : m_subsurface) m_device.destroy(t);
     m_device.destroy(m_water_light);
     for (const rhi::TextureHandle t : {m_glass_vis, m_glass_depth, m_glass_light}) m_device.destroy(t);
@@ -463,6 +469,64 @@ Renderer::~Renderer() {
     for (const rhi::BufferHandle b : {m_shadow_atlas, m_shadow_requests, m_shadow_readback[0], m_shadow_readback[1],
                                       m_shadow_readback[2], m_local_atlas}) {
         m_device.destroy(b);
+    }
+}
+
+void Renderer::init_relief(const rhi::GraphicsPipelineDesc& raster) {
+    // Skin relief: its passes, its draw at one, four and eight samples (the plain clusters'
+    // target, depth and pixel shader) and its lists, all made here (rule 9). Any of it
+    // refused: no relief, the rest as before.
+    const auto compute = [this](rhi::ShaderCode code, const char* name) {
+        rhi::ComputePipelineDesc desc;
+        desc.compute = code;
+        desc.name = name;
+        return m_device.create_pipeline(desc);
+    };
+    m_relief_step = compute(shaders::relief_step_cs(), "skin relief: steps");
+    m_relief_pick = compute(shaders::relief_pick_cs(), "skin relief: candidates");
+    m_relief_need = compute(shaders::relief_need_cs(), "skin relief: need");
+    m_relief_emit = compute(shaders::relief_emit_cs(), "skin relief: list");
+    static constexpr std::array<u32, 3> k_samples{1u, 4u, 8u};
+    static constexpr std::array<const char*, 3> k_names{"skin relief to visibility", "skin relief to visibility, four samples",
+                                                       "skin relief to visibility, eight samples"};
+    for (usize i = 0; i < k_samples.size(); ++i) {
+        rhi::GraphicsPipelineDesc d = raster;
+        d.vertex = shaders::raster_relief_vs();
+        d.pixel = shaders::raster_ps();
+        d.cull = rhi::CullMode::back;
+        d.samples = k_samples[i];
+        d.name = k_names[i];
+        m_raster_relief[i] = m_device.create_pipeline(d);
+    }
+    m_relief_capacity = std::clamp(m_desc.relief_triangles, 4096u, k_relief_most_patches);
+    const auto make = [this](u64 size, const char* name) {
+        rhi::BufferDesc desc;
+        desc.size = size;
+        desc.usage = rhi::BufferUsage::shader_read | rhi::BufferUsage::shader_write;
+        desc.name = name;
+        return m_device.create_buffer(desc);
+    };
+    m_relief_patches = make(u64{m_relief_capacity} * sizeof(gpu::ReliefPatch), "skin relief: patches");
+    m_relief_triangles = make(u64{m_relief_capacity} * 4, "skin relief: triangles");
+    // (After the candidates: the last frame's need at each step, relief_build.slang's history.)
+    {
+        // (Zeroed: the first frame has no last frame's need.)
+        const std::vector<u8> zeros(usize{k_relief_candidates + k_relief_steps} * 4, 0);
+        rhi::BufferDesc desc;
+        desc.size = zeros.size();
+        desc.usage = rhi::BufferUsage::shader_read | rhi::BufferUsage::shader_write;
+        desc.name = "skin relief: candidates";
+        m_relief_candidates = m_device.create_buffer(desc, zeros);
+    }
+    const bool ready = m_relief_step.valid() && m_relief_pick.valid() && m_relief_need.valid() &&
+                       m_relief_emit.valid() && m_raster_relief[0].valid() && m_relief_patches.valid() &&
+                       m_relief_triangles.valid() && m_relief_candidates.valid();
+    if (!ready) {
+        log_warning("render", "skin relief's pipelines or lists failed; skin drawn without it");
+        for (rhi::PipelineHandle& p : m_raster_relief) {
+            m_device.destroy(p);
+            p = {};
+        }
     }
 }
 
@@ -649,6 +713,7 @@ bool Renderer::init() {
         m_hzb_first_samples = m_device.create_pipeline(first);
         m_samples_ready = m_samples_ready && m_sort_samples.valid() && m_hzb_first_samples.valid();
     }
+    init_relief(raster);
     if (!m_samples_ready) {
         log_warning("render", "multisampling's pipelines failed; drawing without it");
     } else if (!m_samples8_ready) {
@@ -1896,6 +1961,7 @@ void Renderer::read_texture_feedback() {
             note_wanted(id, value - 1);
         }
         note_wanted(m.detail, value - 1 + m.detail_levels);
+        note_wanted(m.displacement, value - 1);
     }
 }
 
@@ -2271,6 +2337,11 @@ void Renderer::read_stats_slot(u32 slot) {
     s.instances = counters[gpu::k_slot_instances];
     s.occluded_instances = counters[gpu::k_slot_occluded_instances];
     s.occluded_clusters = counters[gpu::k_slot_occluded_clusters];
+    s.relief_triangles = std::min(counters[gpu::k_slot_relief_triangles], m_relief_capacity); // (listed: a few may be unused slots)
+    s.relief_clusters = counters[gpu::k_slot_relief_clusters];
+    s.relief_plain = counters[gpu::k_slot_relief_plain];
+    s.relief_step = s.relief_clusters + s.relief_plain > 0 ? std::min(counters[gpu::k_slot_relief_step], k_relief_no_step)
+                                                           : k_relief_no_step;
     m_request_count = counters[gpu::k_slot_requests];
     // A full retest list costs time only (the geometry is drawn at once);
     // a full queue or visible list drops geometry.
@@ -2684,6 +2755,10 @@ void Renderer::raster(rhi::CommandList& cmd, const FrameData& data, u32 pass, bo
         cmd.barrier(m_cull.args, rhi::ResourceState::indirect_argument);
         cmd.barrier(m_cull.counters, rhi::ResourceState::shader_read);
         cmd.barrier(m_cull.visible, rhi::ResourceState::shader_read);
+        if (data.relief) {
+            cmd.barrier(m_relief_patches, rhi::ResourceState::shader_read);
+            cmd.barrier(m_relief_triangles, rhi::ResourceState::shader_read);
+        }
     }
     cmd.begin_timing("raster");
     rhi::RenderPassDesc desc;
@@ -2698,6 +2773,9 @@ void Renderer::raster(rhi::CommandList& cmd, const FrameData& data, u32 pass, bo
             : (m_multisampled ? (eight ? m_raster_vertex_samples8 : m_raster_vertex_samples) : m_raster_vertex);
     if (gpu || data.entry_count > 0) {
         draw_kinds(cmd, data, pipelines, data.frame, gpu ? &m_cull : nullptr);
+    }
+    if (gpu && data.relief) {
+        draw_relief(cmd, data);
     }
     cmd.end_render_pass();
     // Glass: the same clusters' glass into its own visibility buffer and depth (the nearest glass in
@@ -2782,6 +2860,99 @@ void Renderer::draw_kind(rhi::CommandList& cmd, const FrameData& data, rhi::Pipe
         cmd.draw(k_vertices_per_cluster, data.entry_count);
     }
     ++m_stats.draws;
+}
+
+void Renderer::build_relief(rhi::CommandList& cmd, const FrameData& data, u32 pass) {
+    // relief_build.slang's passes for this raster pass (its order there): after culling
+    // listed the pass's clusters, before they are drawn.
+    CullBuffers& c = m_cull;
+    cmd.begin_timing("skin relief");
+    gpu::ReliefPush p{};
+    p.frame = data.frame.descriptor;
+    p.frame_offset = data.frame.offset;
+    p.instances = data.instances.descriptor;
+    p.instance_offset = data.instances.offset;
+    p.meshes = data.meshes.descriptor;
+    p.mesh_offset = data.meshes.offset;
+    p.materials = data.materials.descriptor;
+    p.material_offset = data.materials.offset;
+    p.material_count = data.material_count;
+    p.skin_looks = data.skin_looks.descriptor;
+    p.skin_looks_offset = data.skin_looks.offset;
+    p.skin_look_count = data.skin_look_count;
+    p.counters = m_device.write_descriptor(c.counters);
+    p.visible = m_device.write_descriptor(c.visible);
+    p.candidates = m_device.write_descriptor(m_relief_candidates);
+    p.patches = m_device.write_descriptor(m_relief_patches);
+    p.triangles = m_device.write_descriptor(m_relief_triangles);
+    p.args = m_device.write_descriptor(c.args);
+    p.pass = pass;
+    p.capacity = m_relief_capacity;
+    p.candidate_capacity = k_relief_candidates;
+    // Every list ready for (more) writes: a repeat is a UAV barrier, so the last
+    // dispatch's writes land.
+    const auto writes = [&](bool with_args) {
+        cull_barriers(cmd, c, with_args);
+        for (const rhi::BufferHandle b : {m_relief_candidates, m_relief_patches, m_relief_triangles}) {
+            cmd.barrier(b, rhi::ResourceState::shader_write);
+        }
+    };
+    const auto step = [&](u32 mode) {
+        writes(true);
+        p.mode = mode;
+        cmd.set_pipeline(m_relief_step);
+        cmd.push(p);
+        cmd.dispatch(1);
+    };
+    const auto wide = [&](rhi::PipelineHandle pipeline, u32 args) {
+        writes(false);
+        cmd.barrier(c.args, rhi::ResourceState::indirect_argument);
+        cmd.set_pipeline(pipeline);
+        cmd.push(p);
+        cmd.dispatch_indirect(c.args, args);
+    };
+    step(0);
+    wide(m_relief_pick, gpu::k_args_relief_pick);
+    step(1);
+    wide(m_relief_need, gpu::k_args_relief_groups); // (the second pass's kept for the next frame's step)
+    if (pass == 0) step(2);
+    wide(m_relief_emit, gpu::k_args_relief_groups);
+    step(3);
+    cmd.end_timing();
+}
+
+void Renderer::draw_relief(rhi::CommandList& cmd, const FrameData& data) {
+    // In the raster pass's render pass, after its plain clusters (raster() makes the
+    // lists readable before it): the pass's refined triangles.
+    const usize which = !m_multisampled ? 0 : m_sample_count == 8 ? 2 : 1;
+    cmd.set_pipeline(m_raster_relief[which]);
+    gpu::RasterPush push{};
+    push.frame = data.frame.descriptor;
+    push.frame_offset = data.frame.offset;
+    push.instances = data.instances.descriptor;
+    push.instance_offset = data.instances.offset;
+    push.meshes = data.meshes.descriptor;
+    push.mesh_offset = data.meshes.offset;
+    push.visible = m_device.read_descriptor(m_cull.visible);
+    push.visible_offset = 0;
+    push.materials = data.materials.descriptor;
+    push.material_offset = data.materials.offset;
+    push.material_count = data.material_count;
+    push.relief_patches = m_device.read_descriptor(m_relief_patches);
+    push.relief_triangles = m_device.read_descriptor(m_relief_triangles);
+    push.relief_counters = m_device.read_descriptor(m_cull.counters);
+    push.skin_looks = data.skin_looks.descriptor;
+    push.skin_looks_offset = data.skin_looks.offset;
+    push.skin_look_count = data.skin_look_count;
+    cmd.push(push);
+    cmd.draw_indirect(m_cull.args, gpu::k_args_relief_draw);
+    ++m_stats.draws;
+}
+
+bool Renderer::relief_ready() const {
+    const usize which = !m_multisampled ? 0 : m_sample_count == 8 ? 2 : 1;
+    return m_raster_relief[which].valid() && m_relief_patches.valid() && m_relief_triangles.valid() &&
+           m_relief_candidates.valid();
 }
 
 void Renderer::build_hzb(rhi::CommandList& cmd) {
@@ -3018,6 +3189,7 @@ void Renderer::cull_on_gpu(rhi::CommandList& cmd, const FrameData& data) {
     const gpu::CullPush base = cull_push(c, data, data.frame, true);
     cull_first_pass(cmd, c, data, base);
     cmd.end_timing();
+    if (data.relief) build_relief(cmd, data, 0);
     raster(cmd, data, 0, true);
 
     if (data.occlusion) {
@@ -3042,6 +3214,7 @@ void Renderer::cull_on_gpu(rhi::CommandList& cmd, const FrameData& data) {
         cull_walk(cmd, c, base, data, 1);
         cull_prepare(cmd, c, base, 1, 1, 0, c.visible_capacity, gpu::k_args_raster);
         cmd.end_timing();
+        if (data.relief) build_relief(cmd, data, 1);
         raster(cmd, data, 1, true);
         // For the next frame's first pass.
         build_hzb(cmd);
@@ -3955,6 +4128,8 @@ bool Renderer::shade_mirror(rhi::CommandList& cmd, const FrameData& data, const 
     cmd.set_scissor(m_mirror_box[0], m_mirror_box[1], m_mirror_box[2], m_mirror_box[3]);
     cmd.set_pipeline(m_resolve_direct);
     gpu::ResolvePush p = push;
+    p.relief_patches = rhi::k_no_descriptor; // (a mirror's view draws no relief)
+    p.relief_triangles = rhi::k_no_descriptor;
     p.frame = m_mirror_frame.descriptor;
     p.frame_offset = m_mirror_frame.offset;
     p.visible = m_device.read_descriptor(m_mirror_cull.visible);
@@ -4766,6 +4941,7 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
         // Skin's detail normals, tiled: finer by the tiling's levels.
         TextureId detail = k_no_texture;
         u32 detail_levels = 0;
+        TextureId displacement = k_no_texture; // skin relief's, over the mesh's own uvs
         if ((m_gpu_materials.back().flags & gpu::k_material_skin) != 0u) {
             const gpu::SkinLook g = to_gpu(frame.skin_looks[m.skin_look], rhi::k_no_descriptor);
             // (Only one it can sample: a linear texture.)
@@ -4773,17 +4949,22 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
                 detail = frame.skin_looks[m.skin_look].detail_normal;
             }
             detail_levels = static_cast<u32>(std::ceil(std::log2(g.detail_tiling)));
+            if (frame.settings.skin_relief && g.relief_levels > 0 &&
+                texture_descriptor(frame.skin_looks[m.skin_look].displacement, false) != rhi::k_no_descriptor) {
+                displacement = frame.skin_looks[m.skin_look].displacement;
+            }
         }
-        if (m.terrain || (detail == k_no_texture &&
+        if (m.terrain || (detail == k_no_texture && displacement == k_no_texture &&
                           std::all_of(ids.begin(), ids.end(), [](TextureId id) { return id == k_no_texture; }))) {
             continue; // (ground: the layers' textures are wanted below)
         }
         if (i < k_feedback_materials) {
-            m_feedback_now.push_back({static_cast<u32>(i), ids, detail, detail_levels});
+            m_feedback_now.push_back({static_cast<u32>(i), ids, detail, detail_levels, displacement});
             m_feedback_count = static_cast<u32>(i + 1);
         } else {
             for (const TextureId id : ids) note_wanted(id, k_sharpest);
             note_wanted(detail, k_sharpest);
+            note_wanted(displacement, k_sharpest);
         }
     }
     m_gpu_materials.push_back(to_gpu(Material{}, texture_descriptor, 0, 0, 0));
@@ -4805,6 +4986,7 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     if (!m_glass_in_view) data.kinds &= ~(1u << gpu::k_material_kind_glass);
     // Skin looks (only with skin to use them).
     data.skin_look_count = 0;
+    bool relief_looks = false; // a look with relief
     if (data.skin) {
         const usize looks = std::min<usize>(frame.skin_looks.size(), k_max_skin_looks);
         // Faces' wrinkles after the looks, each once (only those a look names, with a whole grid).
@@ -4834,7 +5016,9 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
         } else {
             for (usize i = 0; i < looks; ++i) {
                 const SkinLook& look = frame.skin_looks[i];
-                gpu::SkinLook g = to_gpu(look, texture_descriptor(look.detail_normal, false));
+                gpu::SkinLook g = to_gpu(look, texture_descriptor(look.detail_normal, false),
+                                         texture_descriptor(look.displacement, false));
+                relief_looks = relief_looks || g.relief_levels > 0;
                 if (look.wrinkles < faces && m_wrinkle_at[look.wrinkles] < 0xFFFFFFFEu) g.wrinkles = m_wrinkle_at[look.wrinkles];
                 std::memcpy(data.skin_looks.data + i * sizeof(gpu::SkinLook), &g, sizeof(g));
             }
@@ -5206,6 +5390,8 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     mark(CpuSection::light);
 
     if (gpu && !m_valid.empty()) {
+        // Skin relief: skin to refine, and room to (its lists and the draw at this many samples).
+        data.relief = settings.skin_relief && relief_looks && data.skin && data.skin_look_count > 0 && relief_ready();
         cull_on_gpu(cmd, data); // counts its raster passes in m_stats.draws
         // A mirror's view: culled and drawn here, so what it asks of streaming goes with the
         // view's own (shaded later, with the frame).
@@ -5559,6 +5745,9 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
         push.visible = data.entries.data != nullptr ? data.entries.descriptor : data.frame.descriptor;
         push.visible_offset = data.entries.offset;
     }
+    // Skin relief's refined triangles (the visibility buffer names them; none without it).
+    push.relief_patches = data.relief ? m_device.read_descriptor(m_relief_patches) : rhi::k_no_descriptor;
+    push.relief_triangles = data.relief ? m_device.read_descriptor(m_relief_triangles) : rhi::k_no_descriptor;
     push.vis = m_device.read_descriptor(m_vis);
     push.materials = data.materials.descriptor;
     push.material_offset = data.materials.offset;

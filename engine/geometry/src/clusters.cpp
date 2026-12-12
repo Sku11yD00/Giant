@@ -314,6 +314,62 @@ ClusterMesh build_clusters(const TriangleMesh& source, std::span<const u8> locke
     return out;
 }
 
+namespace {
+
+// The relief words (mesh.h's k_relief_*) of a skinned mesh's vertices: by
+// place (bit for bit), a place whose vertices differ in their normal,
+// weights or morphs is fixed and flat, one whose vertices differ in their
+// uvs alone fixed; and so is every place on an edge of the original
+// triangles (depth 0) that is not shared by exactly two of them (the open
+// border, or more than two faces).
+std::vector<u32> relief_words(const ClusterMesh& mesh, std::span<const SkinWeights> weights,
+                              std::span<const MorphTarget> morphs) {
+    const usize n = mesh.vertices.size();
+    std::vector<u32> place(n);
+    meshopt_generatePositionRemap(place.data(), &mesh.vertices[0].position.x, n, sizeof(Vertex));
+    const std::vector<u64> moved = morphs.empty() ? std::vector<u64>(n, 0) : morph_keys(n, morphs).all;
+    std::vector<u32> pins(n, 0); // by place: its first vertex
+    for (usize i = 0; i < n; ++i) {
+        const usize r = place[i];
+        const Vertex& a = mesh.vertices[i];
+        const Vertex& b = mesh.vertices[r];
+        const bool same_shape = pack_octahedral(a.normal) == pack_octahedral(b.normal) && weights[i] == weights[r] &&
+                                moved[i] == moved[r];
+        if (!same_shape) {
+            pins[r] |= k_relief_fixed | k_relief_flat;
+        } else if (!(a.uv == b.uv)) {
+            pins[r] |= k_relief_fixed;
+        }
+    }
+    std::vector<u64> edges;
+    for (const Cluster& c : mesh.clusters) {
+        if (mesh.groups[c.group].depth != 0) continue;
+        for (u32 t = 0; t < c.triangle_count; ++t) {
+            const u32* tri = &mesh.indices[c.first_index + t * 3];
+            for (u32 e = 0; e < 3; ++e) {
+                const u64 p = place[tri[e]];
+                const u64 q = place[tri[(e + 1) % 3]];
+                if (p != q) edges.push_back(std::min(p, q) << 32 | std::max(p, q));
+            }
+        }
+    }
+    std::sort(edges.begin(), edges.end());
+    for (usize i = 0; i < edges.size();) {
+        usize j = i;
+        while (j < edges.size() && edges[j] == edges[i]) ++j;
+        if (j - i != 2) {
+            pins[edges[i] >> 32] |= k_relief_fixed | k_relief_flat;
+            pins[edges[i] & 0xFFFF'FFFFu] |= k_relief_fixed | k_relief_flat;
+        }
+        i = j;
+    }
+    std::vector<u32> words(n);
+    for (usize i = 0; i < n; ++i) words[i] = k_relief_vertex | pins[place[i]];
+    return words;
+}
+
+} // namespace
+
 SkinnedClusterMesh build_skinned_clusters(const SkinnedTriangleMesh& source, bool levels, std::span<const u8> locked) {
     SkinnedClusterMesh out;
     if (source.weights.size() != source.mesh.vertices.size()) {
@@ -323,6 +379,8 @@ SkinnedClusterMesh build_skinned_clusters(const SkinnedTriangleMesh& source, boo
     if (out.mesh.empty()) {
         out.weights.clear();
         out.morphs.clear();
+    } else {
+        out.mesh.grow = relief_words(out.mesh, out.weights, out.morphs);
     }
     return out;
 }

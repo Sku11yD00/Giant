@@ -16,6 +16,9 @@ using ai::Json;
 
 constexpr u64 k_max_cc_json_bytes = u64{16} << 20;
 constexpr usize k_max_cc_materials = 4096;
+// The depth a Character Creator displacement map's whole range spans at Strength 100, metres:
+// a person's pores and fine wrinkles (its own scale is not in the export; a guess to tune).
+constexpr double k_cc_displacement_metres = 0.002;
 
 std::filesystem::path from_utf8(const std::string& text) {
     return std::filesystem::path(std::u8string(text.begin(), text.end()));
@@ -48,6 +51,9 @@ std::string inside(const Json* texture) {
     return path;
 }
 
+// A material Character Creator names as skin (drawn as skin whatever its plain shader says).
+bool skin_name(std::string_view name) { return name.starts_with("Std_Skin_") || name.starts_with("Ga_Skin_"); }
+
 CcShader shader_of(std::string_view name) {
     if (name == "RLSkin" || name == "RLHead") return CcShader::skin;
     if (name == "RLEye") return CcShader::eye;
@@ -74,6 +80,13 @@ CcMaterial read_material(const Json& m) {
         out.metallic = inside(member(*textures, "Metallic"));
         out.occlusion = inside(member(*textures, "AO"));
         out.opacity = inside(member(*textures, "Opacity"));
+        if (const Json* displacement = member(*textures, "Displacement")) {
+            out.displacement = inside(displacement);
+            if (const Json* strength = member(*displacement, "Strength"); strength != nullptr && strength->is_number() &&
+                                                                         std::isfinite(strength->get<double>())) {
+                out.displacement_strength = std::clamp(strength->get<double>(), 0.0, 100.0);
+            }
+        }
     }
     if (const Json* custom = member(m, "Custom Shader")) {
         if (const Json* name = member(*custom, "Shader Name"); name != nullptr && name->is_string()) {
@@ -274,6 +287,12 @@ std::vector<std::string> cc_image_names(const CcCharacter& character) {
         for (const std::string* image : {&m.base_color, &m.normal, &m.roughness, &m.metallic, &m.occlusion, &m.opacity, &m.micro_normal}) {
             if (!image->empty() && std::find(names.begin(), names.end(), *image) == names.end()) names.push_back(*image);
         }
+        // (A displacement map only where it is used: skin's relief, as apply_cc_material makes skin.)
+        const bool skin = m.shader == CcShader::skin ||
+                          (m.shader == CcShader::plain && skin_name(name));
+        if (skin && !m.displacement.empty() && std::find(names.begin(), names.end(), m.displacement) == names.end()) {
+            names.push_back(m.displacement);
+        }
         if (m.wrinkles) {
             for (u32 set = 0; set < 3; ++set) {
                 for (const std::string* image : {&m.wrinkles->normal[set], &m.wrinkles->roughness[set], &m.wrinkles->base_color[set]}) {
@@ -371,11 +390,17 @@ CcPart apply_cc_material(const CcMaterial& cc, std::string_view name, const std:
         skin.detail_strength = unit(cc.number("MicroNormal Strength", 1.0), 0.0, 1.0);
         if (cc.scatter_radius) skin.scatter = unit(*cc.scatter_radius * 0.01, 0.0005, 0.1); // (centimetres)
         skin.strength = strength;
+        // Skin relief's heights: Character Creator's Displacement channel, its Strength (0 to
+        // 100) of k_cc_displacement_metres.
+        skin.displacement = file(cc.displacement);
+        if (!skin.displacement.empty()) {
+            skin.displacement_depth = static_cast<float>(k_cc_displacement_metres * cc.displacement_strength / 100.0);
+        }
         material.metallic = 0.0f;
         material.eye.reset();
         material.skin = skin;
     };
-    const bool skin_named = name.starts_with("Std_Skin_") || name.starts_with("Ga_Skin_");
+    const bool skin_named = skin_name(name);
     switch (cc.shader == CcShader::plain && skin_named ? CcShader::skin : cc.shader) {
     case CcShader::skin:
         solid();

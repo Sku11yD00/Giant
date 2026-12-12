@@ -72,8 +72,10 @@ struct ClusterNode {
 struct ClusterMesh {
     std::vector<Vertex> vertices; // shared by every level
     // The way each vertex grows where it is drawn thinner than a pixel
-    // (mesh.h's pack_grow), one per vertex; empty: none grow (skinned
-    // meshes, whose normals turn with the pose; the ground).
+    // (mesh.h's pack_grow), one per vertex; empty: none grow (the ground).
+    // A skinned mesh's vertices never grow (their normals turn with the
+    // pose): theirs hold how skin relief may move them (mesh.h's
+    // k_relief_vertex and its pins).
     std::vector<u32> grow;
     std::vector<u32> indices;     // per cluster, into vertices
     std::vector<Cluster> clusters;
@@ -137,6 +139,8 @@ ClusterMesh build_piece_clusters(const TriangleMesh& mesh, u32 piece_triangles);
 // coarser clusters draw). That holds while the cut uses these bind-space
 // bounds: a renderer widening or refitting them for the pose must treat
 // the roots the same way.
+// Every vertex's grow word holds its relief pins (mesh.h's k_relief_*):
+// seams and open borders found by place over the original triangles.
 struct SkinnedClusterMesh {
     ClusterMesh mesh;
     std::vector<SkinWeights> weights;

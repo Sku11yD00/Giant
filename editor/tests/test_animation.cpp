@@ -658,6 +658,11 @@ GIANT_TEST("character light: capsules of characters near the camera, where they 
                 settings.value["last_frame"].contains("subsurface_scattering"));
     GIANT_CHECK(f.run("set_render_settings", {{"subsurface_scattering", false}}).ok);
     GIANT_CHECK(!f.state.render_settings.subsurface_scattering);
+    // Skin relief, the same way.
+    GIANT_CHECK(settings.value["skin_relief"] == true && settings.value["last_frame"]["skin_relief"].contains("triangles") &&
+                settings.value["last_frame"]["skin_relief"].contains("step"));
+    GIANT_CHECK(f.run("set_render_settings", {{"skin_relief", false}}).value["skin_relief"] == false &&
+                !f.state.render_settings.skin_relief);
 }
 
 GIANT_TEST("hit zones: a skinned arm's bones have capsules, named by zone, posed as drawn; bullets report them") {

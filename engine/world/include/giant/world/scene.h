@@ -234,6 +234,14 @@ std::optional<Surface> surface_from_string(std::string_view name);
 // `detail_strength` (0 to 1) as deep as the map's. Seen so close that the
 // map's texels grow past a pixel (a giant's skin), finer copies of it fade
 // in below, so the skin never turns soft however large it is drawn.
+// Relief (skinned characters near the camera; architecture.md, "Skin
+// relief"): their triangles are cut finer where their edges pass a few
+// pixels on screen, each edge into at most 2^`relief_levels` (0 to 6; 0:
+// none), and the new points pushed out along the normal by `displacement`
+// (an image file, red the height; empty: none, the triangles rounded alone)
+// over the mesh's uvs, its whole range `displacement_depth` metres (0 to
+// 0.05; a person's pores and wrinkles a millimetre or two) at the
+// character's own size (a giant's grows with her).
 struct SkinLook {
     float scatter = 0.012f;
     float strength = 1.0f;
@@ -244,6 +252,9 @@ struct SkinLook {
     float detail_tiling = 16.0f;
     float detail_strength = 1.0f;
     bool detail_green_down = false; // the detail map is DirectX-authored
+    std::string displacement;
+    float displacement_depth = 0.0f;
+    u32 relief_levels = 5;
     bool operator==(const SkinLook&) const = default;
 };
 

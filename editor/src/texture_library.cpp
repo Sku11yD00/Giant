@@ -312,6 +312,13 @@ TextureLibrary::Ref TextureLibrary::request(const world::SkinLook& skin) {
     return request(key);
 }
 
+TextureLibrary::Ref TextureLibrary::request_displacement(const world::SkinLook& skin) {
+    Key key;
+    key.path = skin.displacement;
+    key.slot = Slot::occlusion; // (one linear channel, red)
+    return request(key);
+}
+
 std::array<TextureLibrary::Ref, 4> TextureLibrary::request(const world::MaterialMaps& maps) {
     const bool green_down = maps.normal_green_down && !maps.normal.empty();
     const auto key = [](const std::string& path, Slot slot, bool down) {

@@ -21,7 +21,7 @@ static const uint k_slot_triangles = 6;
 static const uint k_slot_instances = 7;
 static const uint k_slot_range = 60; // base and count of the clusters a raster pass draws
 static const uint k_slot_requests = 62; // streaming requests this frame
-static const uint k_counter_slots = 64;
+static const uint k_counter_slots = 96; // (relief_build.slang's from 64)
 
 static const uint k_overflow_queue = 1;
 static const uint k_overflow_visible = 2;
@@ -111,7 +111,7 @@ void emit_roots(uint instance, MeshEntry mesh) {
 
 // Zeroes every counter at the start of the frame.
 [shader("compute")]
-[numthreads(64, 1, 1)]
+[numthreads(128, 1, 1)]
 void cs_reset(uint3 id : SV_DispatchThreadID) {
     if (id.x < k_counter_slots) {
         counters().Store(id.x * 4, 0u);

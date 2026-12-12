@@ -17,6 +17,9 @@ namespace giant::editor {
 
 namespace {
 
+// SceneFrame::skin_key's words a look: MaterialKey bits 19 to 27, then 52 to 55.
+constexpr usize k_skin_key_words = 13;
+
 // Unique in the process: a renderer handed cells by another SceneFrame
 // never takes one version for another.
 u64 new_version() {
@@ -141,14 +144,22 @@ u32 material_index(const world::Material& m, SceneFrame& out, bool textured = fa
     std::memcpy(&key.bits[17], &w.alpha_cutoff, 4);
     std::memcpy(&key.bits[18], &w.canopy, 4);
     u32 detail = TextureLibrary::k_no_ref;
+    u32 displacement = TextureLibrary::k_no_ref;
     if (m.skin && !m.eye && !terrain) {
         const world::SkinLook& s = *m.skin;
-        // Its detail map, as the material's own maps are asked for (only
-        // drawn on something with uvs).
-        if (out.textures != nullptr && textured && !s.detail_normal.empty()) {
+        // Its detail and displacement maps, as the material's own maps are
+        // asked for (only drawn on something with uvs; displacement only
+        // with relief to push).
+        if (out.textures != nullptr && textured && (!s.detail_normal.empty() || !s.displacement.empty())) {
             const auto [seen, added] = out.skin_seen.try_emplace(&s);
-            if (added) seen->second = out.textures->request(s);
-            detail = seen->second;
+            if (added) {
+                seen->second[0] = s.detail_normal.empty() ? TextureLibrary::k_no_ref : out.textures->request(s);
+                seen->second[1] = s.displacement.empty() || s.relief_levels == 0 || s.displacement_depth <= 0.0f
+                                      ? TextureLibrary::k_no_ref
+                                      : out.textures->request_displacement(s);
+            }
+            detail = seen->second[0];
+            displacement = seen->second[1];
         }
         key.bits[19] = 1u | (textured && face != k_no_face ? (face + 1u) << 8 : 0u); // (a face's skin is its own look)
         const float skin[7] = {skin_scatter(s), s.strength, s.lobe_roughness[0], s.lobe_roughness[1],
@@ -156,6 +167,9 @@ u32 material_index(const world::Material& m, SceneFrame& out, bool textured = fa
         std::memcpy(&key.bits[20], skin, sizeof(skin));
         key.bits[27] = detail;
         std::memcpy(&key.bits[52], &s.detail_strength, 4);
+        key.bits[53] = displacement;
+        std::memcpy(&key.bits[54], &s.displacement_depth, 4);
+        key.bits[55] = s.relief_levels;
         key.bits[14] |= skin_sized ? 4u : 0u;
     }
     if (m.eye && !terrain) {
@@ -199,8 +213,8 @@ u32 material_index(const world::Material& m, SceneFrame& out, bool textured = fa
         u32 look_index = render::k_no_skin_look;
         if (key.bits[19] != 0u) {
             for (usize l = 0; l < out.skin_looks.size(); ++l) {
-                if (std::memcmp(&out.skin_key[l * 10], &key.bits[19], 9 * sizeof(u32)) == 0 &&
-                    out.skin_key[l * 10 + 9] == key.bits[52]) {
+                if (std::memcmp(&out.skin_key[l * k_skin_key_words], &key.bits[19], 9 * sizeof(u32)) == 0 &&
+                    std::memcmp(&out.skin_key[l * k_skin_key_words + 9], &key.bits[52], 4 * sizeof(u32)) == 0) {
                     look_index = static_cast<u32>(l);
                     break;
                 }
@@ -214,7 +228,7 @@ u32 material_index(const world::Material& m, SceneFrame& out, bool textured = fa
         } else if (key.bits[19] != 0u && out.skin_looks.size() < render::k_max_skin_looks) {
             const world::SkinLook& s = *m.skin;
             out.skin_key.insert(out.skin_key.end(), &key.bits[19], &key.bits[28]);
-            out.skin_key.push_back(key.bits[52]);
+            out.skin_key.insert(out.skin_key.end(), &key.bits[52], &key.bits[56]);
             render::SkinLook look;
             look.scatter = skin_scatter(s);
             look.strength = s.strength;
@@ -225,10 +239,14 @@ u32 material_index(const world::Material& m, SceneFrame& out, bool textured = fa
             look.detail_tiling = s.detail_tiling;
             look.detail_strength = s.detail_strength;
             look.detail_normal = out.textures != nullptr ? out.textures->id(detail) : render::k_no_texture;
+            look.displacement = out.textures != nullptr ? out.textures->id(displacement) : render::k_no_texture;
+            look.displacement_depth = s.displacement_depth;
+            look.relief_levels = s.relief_levels;
             look.wrinkles = (key.bits[19] >> 8) != 0u ? (key.bits[19] >> 8) - 1u : render::k_no_skin_wrinkles;
             r.skin_look = static_cast<u32>(out.skin_looks.size());
             out.skin_looks.push_back(look);
             out.skin_detail.push_back(detail);
+            out.skin_displacement.push_back(displacement);
         }
         // An eye: looks alike shared the same way.
         if (key.bits[28] != 0u) {
@@ -1037,6 +1055,7 @@ void start_over(const world::Scene& scene, const TerrainMeshes* terrain, const F
     out.materials.clear();
     out.skin_looks.clear();
     out.skin_detail.clear();
+    out.skin_displacement.clear();
     out.skin_key.clear();
     out.skin_refused = false;
     out.faces.clear();
@@ -1683,6 +1702,9 @@ void scene_frame(world::Scene& scene, const render::Renderer& renderer, const Me
             if (look < out.skin_detail.size() && out.skin_detail[look] != TextureLibrary::k_no_ref) {
                 used.push_back(out.skin_detail[look]);
             }
+            if (look < out.skin_displacement.size() && out.skin_displacement[look] != TextureLibrary::k_no_ref) {
+                used.push_back(out.skin_displacement[look]);
+            }
         }
         for (const SceneFrame::Face& face : out.faces) {
             if (face.entity == 0) continue;
@@ -1722,6 +1744,7 @@ void scene_frame(world::Scene& scene, const render::Renderer& renderer, const Me
         }
         for (usize i = 0; i < out.skin_looks.size(); ++i) {
             out.skin_looks[i].detail_normal = out.textures->id(out.skin_detail[i]);
+            out.skin_looks[i].displacement = out.textures->id(out.skin_displacement[i]);
         }
     }
     if (!layout && out.cells_rebuilt == 0) {

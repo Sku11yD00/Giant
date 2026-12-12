@@ -3365,8 +3365,79 @@ in `resolve.slang`, costing nothing at a person's size and usual distances:
   B-spline (`sample_smooth`, four bilinear reads of its largest level)
   where its texels are wider than a pixel (fully from two pixels a texel),
   so her body's shape shows no texel grid up close.
-What these do not give: a giant's silhouette is still her mesh's triangles
-(smooth outlines and true relief up close are a later piece).
+What these do not give (alone): a giant's silhouette is her mesh's
+triangles; skin relief (below) gives it shape up close.
+
+Skin relief. Near the camera a skinned character's skin triangles are
+cut finer, rounded and pushed out by a height map, so her outline and
+her pores have real depth however large she is drawn (`SkinLook`'s
+`relief_levels`, 0 to 6, default 5; `displacement`, a linear map whose
+red is the height over the mesh's uvs, and `displacement_depth`, mesh
+units its whole range spans; `RenderSettings::skin_relief`, default on;
+`RendererDesc::relief_triangles`, default 2^18). Only opaque one-sided
+skin of a skinned mesh, in the main view, with GPU culling; mirrors,
+shadows and CPU culling draw the triangles as they are.
+- Which vertices may move: `build_skinned_clusters` gives each vertex a
+  relief word in the mesh's otherwise empty grow word (`geometry/mesh.h`
+  `k_relief_*`): refinable; `fixed` (never displaced) where vertices at
+  one place differ in uv, normal, weights or morphs (uv seams, hard
+  edges, part borders) or lie on an open border; `flat` (never rounded)
+  where the normal, weights or morphs differ or the border is open. Two
+  sides of a seam then put the same points on it whatever their maps.
+- Each edge is cut by its own length on screen alone
+  (`src/relief.h`'s `relief_segments`: 4 pixels a segment at budget step
+  0, at most 2^levels; an edge wholly outside one frustum plane, by its
+  length and the displacement's reach, is not cut), so the two triangles
+  that share it cut it alike. A triangle is a patch of N x N small
+  triangles, N its edges' most; grid points on an edge cut fewer times
+  slide to that edge's own points (triangles there fold to nothing, none
+  turns over: `relief_spot`, tested for every cut up to 12). Points on an
+  edge are worked out from its two ends in one order (by their positions'
+  bits) and corners never move: no cracks between triangles, clusters or
+  meshes' parts of one look. Points are rounded toward the corners'
+  normals (Phong tessellation, 0.75) unless a corner is flat, then pushed
+  along the interpolated normal by the map less the corners' own heights
+  (the mesh's shape is the map's mean already), times the share of
+  corners not fixed; the map's level from the segment's length in uv.
+- The frame's lists (`relief_build.slang`, before each raster pass of
+  the main view, after culling listed its clusters; GPU timing "skin
+  relief"): skin clusters with relief whose bounding sphere spans more
+  than 4 pixels are candidates (65,536 a pass); each pass counts the
+  triangles every candidate takes at each of 8 budget steps (each 2^(1/2)
+  coarser), and the first picks the first step that fits 7/8 of the
+  budget and whose whole need last frame (both passes, kept after the
+  candidates' list; a budget count, not an image) fitted all of it, for
+  every cluster of the frame alike (so the budget never refines one
+  cluster beside a coarser one); each candidate with an edge cut lists
+  a patch per triangle and its small triangles (room taken only when
+  both fit, so every listed triangle is written), and is marked in the
+  visible list (bit 31 of its cluster word), so the plain draws skip it.
+  The second pass uses the first's step and the room left.
+- Drawn by `raster.slang`'s `vs_relief` (a draw of three vertices a small
+  triangle, after the pass's clusters, into the same visibility buffer):
+  its triangle word is bit 31 and the small triangle's index, which
+  `resolve.slang`'s `surface_at` works out again (no vertex is stored).
+  Shading takes the displaced point and normal; the sun's and lamps'
+  shadows and light through thin parts are looked up at the flat point
+  (shadow pages hold the plain triangles), so relief shades itself
+  through contact shadows and ambient occlusion only.
+- Limits: past the budget in the second pass (the frame after a cut,
+  when last frame's depth hid what this one sees), or past the
+  candidates in it, a cluster is drawn plain
+  (`last_frame.skin_relief.plain`), which can open a thin crack beside a
+  refined neighbour for that frame (the next frame's step makes room); past
+  the candidates in the first pass, no relief that frame. Culling is by
+  the plain clusters' bounds, so relief bulging past a cluster at the
+  screen's edge can be cut a frame. Looks with different levels meet only
+  at pinned borders (straight edges, cut differently: a T-junction).
+- Cost (RTX 3060, by estimate; not measured): nothing without skin in
+  reach. With a giant's skin filling a 1440p screen up close, the build
+  passes are a few dispatches over at most a few thousand clusters
+  (under 0.1 ms); the draw is at most `relief_triangles` small triangles
+  (2^18: 0.3 to 0.6 ms, each vertex re-evaluating its patch); shading
+  rebuilds three refined corners a relief pixel (three map reads more:
+  about 0.3 ms full screen). Lists: 12 bytes a triangle at the budget
+  (3 MiB) and 256 KiB of candidates, made at init.
 
 Eyes (C5a). A material with an eye look (`render::EyeLook`,
 `FrameInput::eye_looks`, `Material::eye_look`; an eye is never skin) is a
@@ -9643,6 +9714,14 @@ reflections are as sharp moving as standing still.
 Frame pacing counts as much as the average (AGENTS.md rule 9). Performance
 gates check the 99th percentile frame and count hitches (frames half again
 over the target frame time). Where it stands:
+
+- Not measured yet: skin relief ("skin relief" in the GPU's timings for
+  its lists; its draw is part of "raster"). Free without a skinned skin
+  look within a few metres of the camera at a person's size (hundreds of
+  metres of a giant). Capped at `RendererDesc::relief_triangles` small
+  triangles a frame (2^18), coarser alike past it. By estimate up to
+  about 1 ms on the mainstream card with a giant's skin filling the
+  screen (see Animation, "Skin relief"). To be timed there.
 
 - Known wait (voxel bricks prepared on workers): once a frame
   `VoxelScene::update` takes the scene's lock whole to apply the frame's
