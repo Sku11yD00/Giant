@@ -1,4 +1,7 @@
 #include "giant/world/scatter.h"
+#include "giant/world/scatter_graph.h"
+
+#include "scatter_internal.h"
 
 #include <algorithm>
 #include <array>
@@ -8,39 +11,7 @@ namespace giant::world {
 
 namespace {
 
-constexpr double k_pi = 3.14159265358979323846;
-
-u64 mix(u64 x) { // splitmix64's finaliser
-    x += 0x9E3779B97F4A7C15ull;
-    x = (x ^ (x >> 30)) * 0xBF58476D1CE4E5B9ull;
-    x = (x ^ (x >> 27)) * 0x94D049BB133111EBull;
-    return x ^ (x >> 31);
-}
-
-// A hash of a grid point: the same for the same seed, point and use.
-u64 point_hash(u32 seed, i64 gx, i64 gz, u64 use) {
-    return mix(mix(mix(u64{seed} ^ (use << 32)) ^ static_cast<u64>(gx)) ^ static_cast<u64>(gz));
-}
-
-// [0, 1) from a hash's top 53 bits.
-double unit(u64 h) { return static_cast<double>(h >> 11) * (1.0 / 9007199254740992.0); }
-
-double smoothstep(double a, double b, double v) {
-    const double t = std::clamp((v - a) / (b - a), 0.0, 1.0);
-    return t * t * (3.0 - 2.0 * t);
-}
-
-// Smooth value noise in [0, 1), `size` metres between its lattice points.
-double clump_noise(u32 seed, double x, double z, double size) {
-    const double fx = x / size, fz = z / size;
-    const double x0 = std::floor(fx), z0 = std::floor(fz);
-    const auto gx = static_cast<i64>(x0), gz = static_cast<i64>(z0);
-    const double tx = smoothstep(0.0, 1.0, fx - x0), tz = smoothstep(0.0, 1.0, fz - z0);
-    const auto at = [&](i64 i, i64 j) { return unit(point_hash(seed, gx + i, gz + j, 7)); };
-    const double a = at(0, 0) + (at(1, 0) - at(0, 0)) * tx;
-    const double b = at(0, 1) + (at(1, 1) - at(0, 1)) * tx;
-    return a + (b - a) * tz;
-}
+using namespace scatter_detail;
 
 // The grid squares (spacing a side) a cell overlaps, on one axis.
 struct Span {
@@ -71,23 +42,20 @@ std::optional<Vec3> ground_normal(const Terrain& terrain, double x, double z, do
 }
 
 usize scatter_candidates(const ScatterLayer& layer, CellCoord cell) {
-    if (!(layer.spacing >= k_min_scatter_spacing)) return 0;
-    const Span x = squares(cell.x, layer.spacing), z = squares(cell.z, layer.spacing);
-    return static_cast<usize>(x.last - x.first + 1) * static_cast<usize>(z.last - z.first + 1);
+    const auto count = [&](float spacing) -> usize {
+        if (!(spacing >= k_min_scatter_spacing)) return 0;
+        const Span x = squares(cell.x, spacing), z = squares(cell.z, spacing);
+        return static_cast<usize>(x.last - x.first + 1) * static_cast<usize>(z.last - z.first + 1);
+    };
+    if (!layer.graph) return count(layer.spacing);
+    usize sum = 0; // each sample node's, over the cell
+    for (const ScatterNode& n : layer.graph->nodes) {
+        if (n.op == ScatterOp::sample) sum += count(n.spacing);
+    }
+    return sum;
 }
 
 namespace {
-
-// Whether (x, z) is inside a polygon (even-odd; on an edge counts as either).
-bool inside_outline(const std::vector<GroundPoint>& outline, double x, double z) {
-    bool in = false;
-    for (usize a = 0, b = outline.size() - 1; a < outline.size(); b = a++) {
-        const GroundPoint& p = outline[a];
-        const GroundPoint& q = outline[b];
-        if ((p.z > z) != (q.z > z) && x < (q.x - p.x) * (z - p.z) / (q.z - p.z) + p.x) in = !in;
-    }
-    return in;
-}
 
 // Calls `each(x, z, ground, normal, item, h4, h5)` for every point of the layer whose square
 // lies over [x0, x1] x [z0, z1] and that its own rules keep (density, clumps, area, outline,
@@ -194,61 +162,92 @@ struct Avoided {
     }
 };
 
+} // namespace
+
+void scatter_detail::layer_points_in(std::span<const ScatterLayer> layers, usize index, const Terrain& terrain,
+                                     const Box& box, std::vector<GroundXZ>& out) {
+    const ScatterLayer& layer = layers[index];
+    if (layer.graph) {
+        std::vector<Placement> placed;
+        graph_placements(layers, index, terrain, box, placed);
+        for (const Placement& p : placed) out.push_back({p.x, p.z});
+        return;
+    }
+    for_points(
+        layer, terrain, box.x0, box.z0, box.x1, box.z1,
+        [&](double x, double z, double, const Vec3&, u32, u64, u64) { out.push_back({x, z}); }, true);
+}
+
+namespace {
+
 // A hidden layer is avoided all the same (hiding one to look under it moves nothing else).
 Avoided avoided_near(std::span<const ScatterLayer> layers, usize index, const Terrain& terrain, CellCoord cell) {
     Avoided out;
     const ScatterLayer& layer = layers[index];
+    std::vector<GroundXZ> near;
     for (const ScatterAvoid& a : layer.avoid) {
         // Only a layer before this one that avoids nothing itself (check_scatter_layers keeps it so).
         usize other = 0;
         while (other < index && layers[other].name != a.layer) ++other;
-        if (other >= index || !layers[other].avoid.empty() || !(a.distance > 0.0f)) continue;
+        if (other >= index || scatter_layer_avoids_others(layers[other]) || !(a.distance > 0.0f)) continue;
         const double d = a.distance;
         AvoidGrid g;
         // Bins at least the distance wide (the 3x3 look-up holds), and at least the avoided layer's
         // spacing (a tiny distance makes no huge grid: at most about 260 a side).
-        g.bin = std::max(d, static_cast<double>(layers[other].spacing));
+        g.bin = std::max(d, static_cast<double>(scatter_layer_spacing(layers[other])));
         g.d2 = d * d;
         g.x0 = cell.x * k_cell_size - d;
         g.z0 = cell.z * k_cell_size - d;
         g.side = static_cast<i64>(std::ceil((k_cell_size + 2.0 * d) / g.bin)) + 1;
         g.head.assign(static_cast<usize>(g.side * g.side), 0);
-        for_points(
-            layers[other], terrain, cell.x * k_cell_size - d, cell.z * k_cell_size - d, (cell.x + 1) * k_cell_size + d,
-            (cell.z + 1) * k_cell_size + d,
-            [&](double x, double z, double, const Vec3&, u32, u64, u64) {
-                const i64 bx = std::clamp<i64>(static_cast<i64>(std::floor((x - g.x0) / g.bin)), 0, g.side - 1);
-                const i64 bz = std::clamp<i64>(static_cast<i64>(std::floor((z - g.z0) / g.bin)), 0, g.side - 1);
-                u32& head = g.head[static_cast<usize>(bz * g.side + bx)];
-                g.points.push_back({x, z, head});
-                head = static_cast<u32>(g.points.size());
-            },
-            true);
+        near.clear();
+        layer_points_in(layers, other, terrain,
+                        Box{cell.x * k_cell_size, cell.z * k_cell_size, (cell.x + 1) * k_cell_size,
+                            (cell.z + 1) * k_cell_size}
+                            .grown(d),
+                        near);
+        for (const GroundXZ& p : near) {
+            const i64 bx = std::clamp<i64>(static_cast<i64>(std::floor((p.x - g.x0) / g.bin)), 0, g.side - 1);
+            const i64 bz = std::clamp<i64>(static_cast<i64>(std::floor((p.z - g.z0) / g.bin)), 0, g.side - 1);
+            u32& head = g.head[static_cast<usize>(bz * g.side + bx)];
+            g.points.push_back({p.x, p.z, head});
+            head = static_cast<u32>(g.points.size());
+        }
         if (!g.points.empty()) out.grids.push_back(std::move(g));
     }
     return out;
 }
 
-// Calls `each(x, z, ground, normal, item, h4, h5)` for every placement of layer `index` in the
-// cell, in a fixed order: its own rules, and none within its avoid rules' distances of the layers
-// it avoids. scatter_cell and scatter_canopy walk the same points.
+float scale_of(const ScatterItem& item, u64 h4) {
+    return item.scale_min + (item.scale_max - item.scale_min) * static_cast<float>(unit(h4));
+}
+
+// Calls `each(placement)` for every placement of layer `index` in the cell, in a fixed order: its
+// graph's, or its own rules' with none within its avoid rules' distances of the layers it avoids.
+// scatter_cell and scatter_canopy walk the same points.
 template <typename Each>
 void for_placements(std::span<const ScatterLayer> layers, usize index, const Terrain& terrain, CellCoord cell,
                     const Each& each) {
     const ScatterLayer& layer = layers[index];
     if (!layer.visible || layer.items.empty()) return;
+    const Box box{cell.x * k_cell_size, cell.z * k_cell_size, (cell.x + 1) * k_cell_size, (cell.z + 1) * k_cell_size};
+    if (layer.graph) {
+        std::vector<Placement> placed;
+        graph_placements(layers, index, terrain, box, placed);
+        for (const Placement& p : placed) {
+            if (cell_of({p.x, 0.0, p.z}) == cell) each(p); // not another cell's
+        }
+        return;
+    }
     const Avoided avoided = avoided_near(layers, index, terrain, cell);
-    for_points(layer, terrain, cell.x * k_cell_size, cell.z * k_cell_size, (cell.x + 1) * k_cell_size,
-               (cell.z + 1) * k_cell_size,
+    for_points(layer, terrain, box.x0, box.z0, box.x1, box.z1,
                [&](double x, double z, double ground, const Vec3& normal, u32 item, u64 h4, u64 h5) {
                    if (!(cell_of({x, 0.0, z}) == cell)) return; // another cell's
                    if (avoided.near(x, z)) return;
-                   each(x, z, ground, normal, item, h4, h5);
+                   const ScatterItem& it = layer.items[item];
+                   each(Placement{x, z, ground, normal, item, scale_of(it, h4),
+                                  static_cast<float>(unit(h5) * 2.0 * k_pi), it.align, it.sink});
                });
-}
-
-float scale_of(const ScatterItem& item, u64 h4) {
-    return item.scale_min + (item.scale_max - item.scale_min) * static_cast<float>(unit(h4));
 }
 
 } // namespace
@@ -256,22 +255,21 @@ float scale_of(const ScatterItem& item, u64 h4) {
 void scatter_cell(std::span<const ScatterLayer> layers, u32 layer_index, const Terrain& terrain, CellCoord cell,
                   std::vector<ScatterPoint>& out) {
     if (terrain.find(cell) == nullptr || layer_index >= layers.size()) return;
-    const ScatterLayer& layer = layers[layer_index];
-    for_placements(layers, layer_index, terrain, cell, [&](double x, double z, double ground, const Vec3& normal, u32 index, u64 h4, u64 h5) {
-        const ScatterItem& item = layer.items[index];
-        const float scale = scale_of(item, h4);
-        const Quat yaw = quat_from_axis_angle({0.0f, 1.0f, 0.0f}, static_cast<float>(unit(h5) * 2.0 * k_pi));
+    for_placements(layers, layer_index, terrain, cell, [&](const Placement& at) {
+        const float scale = at.scale;
+        const Quat yaw = quat_from_axis_angle({0.0f, 1.0f, 0.0f}, at.yaw);
         Quat tilt{};
+        const Vec3& normal = at.normal;
         const Vec3 axis{normal.z, 0.0f, -normal.x}; // up x normal
         const float sine = std::sqrt(axis.x * axis.x + axis.z * axis.z);
-        if (item.align > 0.0f && sine > 1e-6f) {
-            const float angle = std::atan2(sine, normal.y) * item.align;
+        if (at.align > 0.0f && sine > 1e-6f) {
+            const float angle = std::atan2(sine, normal.y) * at.align;
             tilt = quat_from_axis_angle({axis.x / sine, 0.0f, axis.z / sine}, angle);
         }
         ScatterPoint p;
         p.layer = layer_index;
-        p.item = index;
-        p.transform.position = {x, ground - static_cast<double>(item.sink * scale), z};
+        p.item = at.item;
+        p.transform.position = {at.x, at.ground - static_cast<double>(at.sink * scale), at.z};
         p.transform.rotation = normalize(tilt * yaw);
         p.transform.scale = {scale, scale, scale};
         out.push_back(p);
@@ -290,14 +288,13 @@ Canopy scatter_canopy(std::span<const ScatterLayer> layers, std::span<const std:
     const double square_area = k_canopy_square * k_canopy_square;
     const i32 last = static_cast<i32>(k_canopy_columns) - 1;
     for (usize l = 0; l < layers.size() && l < shapes.size(); ++l) {
-        const ScatterLayer& layer = layers[l];
         const std::vector<ScatterShape>& of = shapes[l];
-        for_placements(layers, l, terrain, cell, [&](double x, double z, double ground, const Vec3&, u32 index, u64 h4, u64) {
-            if (index >= of.size()) return;
-            const ScatterItem& item = layer.items[index];
-            const ScatterShape& shape = of[index];
-            const double scale = static_cast<double>(scale_of(item, h4));
-            const double height = (static_cast<double>(shape.height) - static_cast<double>(item.sink)) * scale;
+        for_placements(layers, l, terrain, cell, [&](const Placement& at) {
+            if (at.item >= of.size()) return;
+            const ScatterShape& shape = of[at.item];
+            const double x = at.x, z = at.z, ground = at.ground;
+            const double scale = static_cast<double>(at.scale);
+            const double height = (static_cast<double>(shape.height) - static_cast<double>(at.sink)) * scale;
             const double radius = static_cast<double>(shape.radius) * scale;
             if (!(height >= k_canopy_min_height) || !(radius > 0.0) || !(shape.coverage > 0.0f)) return;
             if (!std::isfinite(height) || !std::isfinite(radius)) return;
@@ -383,6 +380,13 @@ std::optional<std::string> check_scatter_layer(const ScatterLayer& l) {
             return "an outline's points are within 1e8 metres";
         }
     }
+    if (l.graph) {
+        if (l.area || !l.outline.empty() || !l.avoid.empty()) {
+            return "a layer with a graph places by its nodes: give its area, outline and avoid rules as area, "
+                   "outline and avoid_layer nodes";
+        }
+        if (auto bad = check_scatter_graph(*l.graph, l.items.size())) return "its graph: " + *bad;
+    }
     if (l.avoid.size() > k_max_scatter_avoid) return "a layer avoids at most " + std::to_string(k_max_scatter_avoid) + " others";
     for (const ScatterAvoid& a : l.avoid) {
         if (a.layer.empty() || a.layer.size() > k_max_name_bytes) return "an avoid rule names a layer (1 to 128 bytes)";
@@ -429,26 +433,60 @@ std::optional<std::string> check_scatter_layer(const ScatterLayer& l) {
 }
 
 std::optional<std::string> check_scatter_layers(std::span<const ScatterLayer> layers) {
+    // Layer `i` keeps `distance` from layer `name`'s points.
+    const auto check = [&](usize i, const std::string& name, float distance) -> std::optional<std::string> {
+        usize other = 0;
+        while (other < layers.size() && layers[other].name != name) ++other;
+        if (other == layers.size()) {
+            return "layer \"" + layers[i].name + "\" avoids \"" + name + "\", which is not a layer";
+        }
+        if (other >= i) {
+            return "layer \"" + layers[i].name + "\" avoids \"" + name +
+                   "\", which does not come before it: a layer avoids only those before it";
+        }
+        if (distance > k_scatter_avoid_reach * scatter_layer_spacing(layers[other])) {
+            return "layer \"" + layers[i].name + "\" avoids \"" + name + "\" by " + std::to_string(distance) +
+                   " m: at most " + std::to_string(static_cast<int>(k_scatter_avoid_reach)) +
+                   " times that layer's spacing (keeps each point's look-up short)";
+        }
+        if (scatter_layer_avoids_others(layers[other])) {
+            return "layer \"" + layers[i].name + "\" avoids \"" + name +
+                   "\", which avoids others itself: a layer avoided must avoid nothing";
+        }
+        return std::nullopt;
+    };
+    // The avoided layer's own reach adds to how far past a cell the ground is read.
+    const auto reach = [&](usize i, const std::string& name, double from) -> std::optional<std::string> {
+        for (const ScatterLayer& other : layers) {
+            if (other.name != name) continue;
+            const double total = from + scatter_layer_reach(other);
+            if (total > static_cast<double>(k_max_scatter_graph_reach)) {
+                return "layer \"" + layers[i].name + "\" reads points of \"" + name + "\" whose own graph looks further: " +
+                       std::to_string(total) + " m past a cell in all, at most " +
+                       std::to_string(static_cast<int>(k_max_scatter_graph_reach));
+            }
+            // Its graph is worked out over the cell grown by `from`: held to the same caps there.
+            if (other.graph) {
+                if (auto bad = check_scatter_graph(*other.graph, other.items.size(), from)) {
+                    return "layer \"" + layers[i].name + "\" reads points of \"" + name + "\" " + std::to_string(from) +
+                           " m past a cell, and that layer's graph is too heavy over so wide a ground: " + *bad;
+                }
+            }
+        }
+        return std::nullopt;
+    };
     for (usize i = 0; i < layers.size(); ++i) {
         for (const ScatterAvoid& a : layers[i].avoid) {
-            usize other = 0;
-            while (other < layers.size() && layers[other].name != a.layer) ++other;
-            if (other == layers.size()) {
-                return "layer \"" + layers[i].name + "\" avoids \"" + a.layer + "\", which is not a layer";
-            }
-            if (other > i) {
-                return "layer \"" + layers[i].name + "\" avoids \"" + a.layer +
-                       "\", which comes after it: a layer avoids only those before it";
-            }
-            if (a.distance > k_scatter_avoid_reach * layers[other].spacing) {
-                return "layer \"" + layers[i].name + "\" avoids \"" + a.layer + "\" by " + std::to_string(a.distance) +
-                       " m: at most " + std::to_string(static_cast<int>(k_scatter_avoid_reach)) +
-                       " times that layer's spacing (keeps each point's look-up short)";
-            }
-            if (!layers[other].avoid.empty()) {
-                return "layer \"" + layers[i].name + "\" avoids \"" + a.layer +
-                       "\", which avoids others itself: a layer avoided must avoid nothing";
-            }
+            if (auto bad = check(i, a.layer, a.distance)) return bad;
+            if (auto bad = reach(i, a.layer, static_cast<double>(a.distance))) return bad;
+        }
+        if (!layers[i].graph) continue;
+        const std::vector<double> need = scatter_graph_reach(*layers[i].graph);
+        for (usize k = 0; k < layers[i].graph->nodes.size(); ++k) {
+            const ScatterNode& n = layers[i].graph->nodes[k];
+            if (n.op != ScatterOp::avoid_layer || need[k] < 0.0) continue;
+            if (auto bad = check(i, n.layer, n.distance)) return "node \"" + n.id + "\": " + *bad;
+            if (auto bad = reach(i, n.layer, need[k] + static_cast<double>(n.distance))) return "node \"" + n.id + "\": " + *bad;
         }
     }
     return std::nullopt;

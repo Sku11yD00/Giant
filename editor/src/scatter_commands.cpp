@@ -10,6 +10,7 @@
 
 #include "giant/core/assert.h"
 #include "giant/world/scatter.h"
+#include "giant/world/scatter_graph.h"
 
 #include <algorithm>
 #include <cmath>
@@ -96,6 +97,71 @@ Json item_schema() {
                                         "Null or left out: it never falls."}}}}}};
 }
 
+// A scatter graph: nodes wired by id (world/scatter_graph.h).
+Json graph_schema() {
+    Json node = {
+        {"type", "object"},
+        {"additionalProperties", false},
+        {"required", {"id", "op"}},
+        {"properties",
+         {{"id", {{"type", "string"}, {"minLength", 1}, {"maxLength", world::k_max_name_bytes},
+                  {"description", "Unique in the graph; other nodes name it in their inputs."}}},
+          {"op", {{"enum", {"sample", "noise", "keep", "density", "height", "slope", "area", "outline", "transform",
+                            "prune", "subtract", "avoid_layer", "items", "merge"}}}},
+          {"inputs", {{"type", "array"},
+                      {"items", {{"type", "string"}}},
+                      {"maxItems", world::k_max_scatter_node_inputs},
+                      {"description", "Ids of nodes listed before it whose points it takes: none for sample, two for "
+                                      "subtract (from, by), 1 to 8 for merge, one for the rest."}}},
+          {"seed", {{"type", "integer"}, {"minimum", 0}, {"maximum", 4294967295.0}}},
+          {"spacing", number(world::k_min_scatter_spacing, world::k_max_scatter_spacing, "sample: metres between points, about.")},
+          {"jitter", number(0, 1, "sample: 0 an even grid, 1 anywhere in its square. Default 0.9.")},
+          {"size", number(1, 100000, "noise: metres across its clumps. Default 32.")},
+          {"amount", number(0, 1, "noise: how far it thins outside the clumps. Default 1.")},
+          {"share", number(0, 1, "keep: the chance a point of density 1 is kept. Default 1.")},
+          {"min", number(-10000, 10000, "density (0 to 1), height (metres) or slope (degrees): the least kept.")},
+          {"max", number(-10000, 10000, "density, height or slope: the most kept.")},
+          {"from", pair(-1e8, 1e8, "area: [x, z] a corner.")},
+          {"to", pair(-1e8, 1e8, "area: [x, z] the opposite corner.")},
+          {"outline", {{"type", "array"},
+                       {"items", pair(-1e8, 1e8, "[x, z] metres.")},
+                       {"minItems", 3},
+                       {"maxItems", world::k_max_scatter_outline},
+                       {"description", "outline: the polygon's points."}}},
+          {"outside", {{"type", "boolean"}, {"description", "area, outline: keep the points outside instead."}}},
+          {"scale", pair(0.0001, 10000, "transform: [min, max] the scale is multiplied by. Default [1, 1].")},
+          {"yaw", pair(-360, 360, "transform: [min, max] degrees about up (replaces the random turn). Default [0, 360].")},
+          {"align", number(-1, 1, "transform: 0 upright to 1 along the slope; -1 (default) the item's.")},
+          {"sink", number(-1000, 1000, "transform: metres more into the ground, at scale 1. Default 0.")},
+          {"distance", number(0.01, world::k_max_scatter_avoid_distance, "prune, subtract, avoid_layer: metres. Default 2.")},
+          {"by", {{"enum", {"random", "larger", "denser"}},
+                  {"description", "prune: which of two too close is kept. Default random."}}},
+          {"layer", {{"type", "string"}, {"description", "avoid_layer: a layer listed before this one that avoids nothing."}}},
+          {"items", {{"type", "array"},
+                     {"items", {{"type", "integer"}, {"minimum", 0}, {"maximum", world::k_max_scatter_items - 1}}},
+                     {"minItems", 1},
+                     {"maxItems", world::k_max_scatter_items},
+                     {"description", "items: the layer's items (indices from 0) to pick from, by their weights."}}}}}};
+    return {{"type", {"object", "null"}},
+            {"additionalProperties", false},
+            {"required", {"nodes"}},
+            {"properties",
+             {{"nodes", {{"type", "array"}, {"items", std::move(node)}, {"minItems", 1},
+                         {"maxItems", world::k_max_scatter_nodes}}},
+              {"output", {{"type", "string"}, {"description", "The node whose points are placed. Default: the last."}}}}},
+            {"description",
+             "Places the layer's points by a graph of nodes, like Unreal's PCG, instead of its own rules "
+             "(spacing to slope are then unused; give area, outline and avoid as nodes). Each node takes its inputs' "
+             "points: sample makes them (spacing, jitter, seed); noise lowers their density in clumps (size, amount); "
+             "keep keeps a point by chance, its density x share; density, height and slope keep those min to max; "
+             "area and outline keep those inside (or outside); transform scales, turns, leans and sinks them; prune "
+             "drops any with a stronger one within distance (by random, larger or denser); subtract drops its first "
+             "input's within distance of its second's; avoid_layer drops those within distance of an earlier layer's; "
+             "items picks among some of the layer's items (else all, by weight); merge joins its inputs. The same "
+             "every time, cell by cell, with no seam at cells' edges; distances added along the wires reach 48 m at "
+             "most. Null: the layer's own rules again. inspect_scatter_graph shows what each node did."}};
+}
+
 // Every field a layer has (all optional on set; name and items needed on add).
 Json layer_properties() {
     return {
@@ -142,6 +208,7 @@ Json layer_properties() {
         {"seed", {{"type", "integer"}, {"minimum", 0}, {"maximum", 4294967295.0},
                   {"description", "Another seed, other points. Default 1."}}},
         {"visible", {{"type", "boolean"}}},
+        {"graph", graph_schema()},
     };
 }
 
@@ -240,6 +307,15 @@ std::string apply_layer(const Json& args, ScatterLayer& l, EditorState& state) {
             l.avoid.push_back({a["layer"].get<std::string>(), a["distance"].get<float>()});
         }
     }
+    if (args.contains("graph")) {
+        if (args["graph"].is_null()) {
+            l.graph.reset();
+        } else {
+            world::ScatterGraph graph;
+            if (const auto bad = world::read_scatter_graph_text(args["graph"].dump(), graph)) return *bad;
+            l.graph = std::move(graph);
+        }
+    }
     l.seed = args.value("seed", l.seed);
     l.visible = args.value("visible", l.visible);
     if (const auto bad = world::check_scatter_layer(l)) return *bad;
@@ -302,6 +378,7 @@ Json layer_json(const ScatterLayer& l) {
     Json avoid = Json::array();
     for (const world::ScatterAvoid& a : l.avoid) avoid.push_back({{"layer", a.layer}, {"distance", a.distance}});
     out["avoid"] = std::move(avoid);
+    out["graph"] = l.graph ? Json::parse(world::scatter_graph_text(*l.graph)) : Json(nullptr);
     return out;
 }
 
@@ -409,6 +486,11 @@ void register_scatter_commands(ai::CommandRegistry& registry, EditorState& state
                      for (world::ScatterAvoid& a : l.avoid) {
                          if (a.layer == name) a.layer = changed.name;
                      }
+                     if (l.graph) {
+                         for (world::ScatterNode& n : l.graph->nodes) {
+                             if (n.op == world::ScatterOp::avoid_layer && n.layer == name) n.layer = changed.name;
+                         }
+                     }
                  }
              }
              if (const auto bad = world::check_scatter_layers(after)) return CommandResult::failure(*bad);
@@ -435,6 +517,12 @@ void register_scatter_commands(ai::CommandRegistry& registry, EditorState& state
                      if (a.layer == name) {
                          return CommandResult::failure("layer \"" + l.name + "\" avoids \"" + name +
                                                        "\": take that rule out first (set_scatter_layer avoid)");
+                     }
+                 }
+                 for (const world::ScatterNode& n : l.graph ? l.graph->nodes : std::vector<world::ScatterNode>{}) {
+                     if (n.op == world::ScatterOp::avoid_layer && n.layer == name) {
+                         return CommandResult::failure("layer \"" + l.name + "\"'s graph node \"" + n.id +
+                                                       "\" avoids \"" + name + "\": take that node out first");
                      }
                  }
              }
@@ -476,6 +564,35 @@ void register_scatter_commands(ai::CommandRegistry& registry, EditorState& state
              }
              if (state.far_scatter != nullptr) out["far"] = far_json(*state.far_scatter);
              return CommandResult::success(std::move(out));
+         }});
+
+    add(registry,
+        {"inspect_scatter_graph",
+         "What each node of a scatter layer's graph does in the cell holding `point` ([x, z]): its points (over the "
+         "cell and as far past it as later nodes look) and the milliseconds it took, worked out now on this thread. "
+         "Nodes that do not lead to the output are listed with `used` false and nothing done. `placed`: the "
+         "placements the graph gives the cell.",
+         Json{{"type", "object"},
+              {"additionalProperties", false},
+              {"required", {"layer", "point"}},
+              {"properties",
+               {{"layer", {{"type", "string"}, {"minLength", 1}, {"maxLength", world::k_max_name_bytes}}},
+                {"point", pair(-1e8, 1e8, "[x, z] metres: a place in the cell to look at.")}}}},
+         true,
+         [&state](const Json& args, CommandContext&) {
+             const Layers& layers = state.scene.scatter;
+             const std::string name = args["layer"].get<std::string>();
+             const auto it = std::find_if(layers.begin(), layers.end(), [&](const ScatterLayer& l) { return l.name == name; });
+             if (it == layers.end()) return CommandResult::failure("no scatter layer named \"" + name + "\"");
+             if (!it->graph) return CommandResult::failure("layer \"" + name + "\" has no graph (set_scatter_layer graph)");
+             const usize index = static_cast<usize>(it - layers.begin());
+             const world::CellCoord cell = world::cell_of({args["point"][0].get<double>(), 0.0, args["point"][1].get<double>()});
+             const world::ScatterGraphInspection seen = world::inspect_scatter_graph(layers, index, state.scene.terrain, cell);
+             Json nodes = Json::array();
+             for (const world::ScatterNodeStats& s : seen.nodes) {
+                 nodes.push_back({{"id", s.id}, {"used", s.used}, {"points", s.points}, {"ms", s.ms}});
+             }
+             return CommandResult::success({{"cell", {cell.x, cell.z}}, {"nodes", std::move(nodes)}, {"placed", seen.placed}});
          }});
 
     add(registry,

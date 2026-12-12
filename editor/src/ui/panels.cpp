@@ -14,6 +14,7 @@
 #include "giant/sim/swing.h"
 #include "giant/world/ground_recipe.h"
 #include "giant/world/people.h"
+#include "giant/world/scatter_graph.h"
 #include "giant/world/scene.h"
 #include "giant/world/water.h"
 #include "giant/world/effects.h"
@@ -388,6 +389,11 @@ void EditorPanels::draw_scatter() {
         };
         bool visible = l.visible;
         if (ImGui::Checkbox(name.c_str(), &visible)) set("visible", visible);
+        if (l.graph) { // its nodes say where (set_scatter_layer graph; inspect_scatter_graph)
+            ImGui::TextDisabled("Placed by a graph of %zu nodes", l.graph->nodes.size());
+            ImGui::PopID();
+            continue;
+        }
         // Layers that avoid this one keep it at least a quarter of their distance apart.
         float fewest = world::k_min_scatter_spacing;
         for (const world::ScatterLayer& other : m_state.scene.scatter) {
@@ -412,7 +418,9 @@ void EditorPanels::draw_scatter() {
             const world::ScatterAvoid& a = l.avoid[k];
             float most = world::k_max_scatter_avoid_distance;
             for (const world::ScatterLayer& other : m_state.scene.scatter) {
-                if (other.name == a.layer) most = std::min(most, world::k_scatter_avoid_reach * other.spacing);
+                if (other.name == a.layer) {
+                    most = std::min(most, world::k_scatter_avoid_reach * world::scatter_layer_spacing(other));
+                }
             }
             float distance = a.distance;
             ImGui::PushID(static_cast<int>(k));
