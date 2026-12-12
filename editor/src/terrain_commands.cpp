@@ -940,8 +940,10 @@ void register_terrain_commands(ai::CommandRegistry& registry, EditorState& state
          "was made with: leave it as read); noise takes `amount` (metres either side), `wavelength`, `octaves`, `seed`, "
          "`ridged`; terrace takes `amount` (metres a step) and `sharpness` 0 to 1; raise takes "
          "`amount`; flatten takes `height`. An import step makes tiles where its rectangle has none; "
-         "every other step shapes the tiles there are. In an open world a step must lie in a "
-         "rectangle or an outline whose ground is loaded. Undoable.",
+         "every other step shapes the tiles there are. In an open world, ground the changed steps "
+         "reach that is not loaded is brought in first: the command then fails with \"loading "
+         "ground\", and the same steps given again once get_world shows it loaded are taken (at "
+         "most 4096 cells of ground a command at 64 samples a tile; 1024 at 128). Undoable.",
          Json{{"type", "object"},
               {"additionalProperties", false},
               {"required", {"steps"}},
@@ -954,6 +956,16 @@ void register_terrain_commands(ai::CommandRegistry& registry, EditorState& state
                                   "but for what the steps had added)."}}}}}},
          false,
          [&state, files = std::make_shared<RecipeFiles>()](const Json& args, CommandContext& context) {
+             // Ground asked for by an earlier call is let go unless this one asks again ("loading
+             // ground"): whatever else it ends in, the ask is over.
+             bool asking = false;
+             struct LetGo {
+                 EditorState& state;
+                 const bool& asking;
+                 ~LetGo() {
+                     if (!asking && state.world != nullptr && state.world->active(state.scene_generation)) state.world->bring({});
+                 }
+             } let_go{state, asking};
              Terrain& t = state.scene.terrain;
              world::GroundRecipe recipe;
              if (const auto bad = world::load_ground_recipe(args["steps"].dump(), recipe)) {
@@ -1029,25 +1041,84 @@ void register_terrain_commands(ai::CommandRegistry& registry, EditorState& state
                  }
              }
              const bool streamed = state.world != nullptr && state.world->active(state.scene_generation);
-             if (streamed && area.everywhere) {
-                 return CommandResult::failure(
-                     "a step that lies everywhere would change ground the open world has not loaded: give "
-                     "each changed step an outline (import and stamp steps lie in their rectangle)");
-             }
              if (streamed && !area.nowhere()) {
                  // Ground in the world's files that is not loaded would be left as it was: every
-                 // cell the area reaches, its far edge too (a step's edge is its own, and on a
-                 // cell's edge it is the next cell's first samples).
-                 const CellCoord lo = world::cell_of({area.x0, 0.0, area.z0});
-                 const CellCoord hi = world::cell_of({area.x1, 0.0, area.z1});
-                 const double reach = (static_cast<double>(hi.x) - lo.x + 1.0) * (static_cast<double>(hi.z) - lo.z + 1.0);
-                 if (reach > static_cast<double>(k_max_tiles_per_command)) {
-                     return CommandResult::failure(
-                         "the changed steps reach over " + std::to_string(k_max_tiles_per_command) +
-                         " cells of 64 m in an open world: change steps nearer each other, or fewer at once");
+                 // cell of ground the area reaches (its far edge too: a step's edge is its own,
+                 // and on a cell's edge it is the next cell's first samples) must be in the
+                 // scene. What is not is asked for (WorldStreaming::bring), and the caller
+                 // gives the list again once it is in.
+                 // A cell's samples lie from its corner to one spacing short of the next cell's.
+                 // (The world's tiles: an undo may have put back tiles of another size for now.)
+                 const usize side = state.world->ground_samples().value_or(t.samples());
+                 const double spacing_here = world::k_cell_size / static_cast<double>(side);
+                 std::vector<CellCoord> reach;
+                 for (const CellCoord c : state.world->ground_cells()) {
+                     if (area.touches(c.x * world::k_cell_size, c.z * world::k_cell_size,
+                                      (c.x + 1) * world::k_cell_size - spacing_here,
+                                      (c.z + 1) * world::k_cell_size - spacing_here)) {
+                         reach.push_back(c);
+                     }
                  }
-                 if (auto refused = ground_not_loaded(state, cells_in(Area{lo, hi}))) {
-                     return CommandResult::failure(*refused);
+                 std::sort(reach.begin(), reach.end(),
+                           [](CellCoord a, CellCoord b) { return a.z != b.z ? a.z < b.z : a.x < b.x; });
+                 // Bringing in more than the command could then change would be loaded for nothing.
+                 const usize most = std::min(k_max_samples_per_command / (side * side),
+                                             k_max_terrain_samples / (side * side));
+                 if (reach.size() > most) {
+                     return CommandResult::failure(
+                         "the changed steps reach " + std::to_string(reach.size()) + " cells of the open world's ground; at most " +
+                         std::to_string(most) + " a command: give steps that lie everywhere an outline, and change "
+                         "the world a region at a time");
+                 }
+                 usize missing = 0, absent = 0;
+                 for (const CellCoord c : reach) {
+                     absent += t.find(c) == nullptr ? usize{1} : usize{0};
+                     if (!state.world->ground_on_disk(c)) continue;
+                     if (!state.world->ground_coming(c)) {
+                         return CommandResult::failure("cell [" + std::to_string(c.x) + ", " + std::to_string(c.z) +
+                                                       "] has ground in the open world that could not be read: "
+                                                       "the steps reaching it cannot be changed");
+                     }
+                     ++missing;
+                 }
+                 if ((t.size() + absent) * side * side > k_max_terrain_samples) {
+                     return CommandResult::failure("the ground the changed steps reach would make the terrain " +
+                                                   std::to_string(t.size() + absent) + " tiles; at most " +
+                                                   std::to_string(k_max_terrain_samples / (side * side)) +
+                                                   ": move the camera nearer the change, or change less at once");
+                 }
+                 // The work the change will be (as k_max_recipe_work counts it, from the steps both
+                 // lists start with alike): too much, and loading would be for nothing.
+                 if (missing > 0) {
+                     const world::RecipeChange alike = world::recipe_change(old, recipe);
+                     usize work = 0;
+                     const auto count = [&](const world::GroundRecipe& r, usize from) {
+                         for (usize k = from; k < r.steps.size(); ++k) {
+                             const world::RecipeArea a = world::recipe_step_area(r.steps[k]);
+                             for (const CellCoord c : reach) {
+                                 if (a.touches(c.x * world::k_cell_size, c.z * world::k_cell_size,
+                                               (c.x + 1) * world::k_cell_size - spacing_here,
+                                               (c.z + 1) * world::k_cell_size - spacing_here)) {
+                                     work += side * side;
+                                 }
+                             }
+                         }
+                     };
+                     count(recipe, 0);
+                     count(old, alike.first);
+                     if (work > k_max_recipe_work) {
+                         return CommandResult::failure(
+                             "the change is " + std::to_string(work) + " heights through steps over the ground it "
+                             "reaches; at most " + std::to_string(k_max_recipe_work) + " a command: change fewer steps "
+                             "at once, or give steps that lie everywhere an outline");
+                     }
+                 }
+                 if (missing > 0) {
+                     state.world->bring(std::move(reach));
+                     asking = true;
+                     return CommandResult::failure(
+                         "loading ground: " + std::to_string(missing) + " cells the changed steps reach are being "
+                         "brought in (get_world shows loading); give the same steps again when they are loaded");
                  }
              }
              const usize n = t.samples();

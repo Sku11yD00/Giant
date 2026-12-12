@@ -280,6 +280,7 @@ void WorldStreaming::close() {
     m_loaded.clear();
     m_wanted.clear();
     m_touched.clear();
+    m_brought.clear();
     m_folder.clear();
     m_generation = 0;
     m_index = {};
@@ -389,6 +390,7 @@ void WorldStreaming::restore(const Memo& memo, world::Scene& scene) {
     ++m_epoch; // reads in flight were for the bookkeeping replaced here
     m_ready.clear();
     m_touched.clear();
+    m_brought.clear();
     // Which cells have a file, and what they hold, is as it is now (origins
     // too); the memo says only which of them that scene holds in full.
     // A cell whose file was written since (by a save the memo does not
@@ -587,6 +589,7 @@ bool WorldStreaming::unload(world::Scene& scene, const DVec3& camera, const Scen
     std::vector<world::EntityId> gone;
     std::vector<CellCoord> far;
     for (const CellCoord coord : m_loaded) {
+        if (m_brought.contains(coord)) continue; // (asked for: stays)
         const bool ground = m_cells[coord].saved_tile || scene.terrain.find(coord) != nullptr;
         if (load_distance(camera, coord, ground) <= limit) continue;
         // One holding something seen from farther stays while the camera is that near.
@@ -667,6 +670,11 @@ bool WorldStreaming::unload(world::Scene& scene, const DVec3& camera, const Scen
         if (it != m_cells.end() && it->second.state == State::on_disk) {
             m_touched.push_back(coord);
         }
+    }
+    // And those asked for (bring).
+    for (const CellCoord coord : m_brought) {
+        const auto it = m_cells.find(coord);
+        if (it != m_cells.end() && it->second.state == State::on_disk) m_touched.push_back(coord);
     }
     return more;
 }
@@ -1318,6 +1326,13 @@ bool WorldStreaming::write_far(const world::Scene& scene,
 }
 
 bool WorldStreaming::all_loaded() const { return m_loaded.size() == m_cells.size(); }
+
+void WorldStreaming::bring(std::vector<CellCoord> cells) {
+    m_brought.clear();
+    for (const CellCoord c : cells) {
+        if (m_cells.contains(c)) m_brought.insert(c);
+    }
+}
 
 u32 WorldStreaming::unsaved_cells(const world::Scene& scene) const {
     std::unordered_map<CellCoord, std::vector<const Entity*>, world::CellCoordHash> members;

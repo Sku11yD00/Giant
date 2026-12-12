@@ -2214,14 +2214,25 @@ moved, turned off or given other numbers, and the ground follows.
   fused multiply-adds (`-ffp-contract=off`), and a test holds the noise to
   fixed numbers, so ground made on one processor is the ground worked out
   on another.
+- **An open world.** Ground in the world's files that the changed steps
+  reach and that is not loaded is brought in first
+  (`WorldStreaming::bring`: read before the near cells, whatever the
+  distance, and kept while asked for): `set_ground_recipe` then changes
+  nothing and fails with "loading ground", and the same steps given again
+  once it is in are taken (the Scene panel gives them again by itself).
+  The changed tiles stay loaded as unsaved edits until the world is saved.
+  At most 4096 cells of ground a command at 64 samples a tile (1024 at
+  128), and no more work than the command may then do: both are checked
+  before anything is loaded. A call that ends any other way lets go of
+  what an earlier one asked for; the panel gives the steps again only once
+  the ground asked for is in, and drops them if the scene or its recipe
+  changes meanwhile.
 - **Limits for now.** The work is done between frames on the main thread
   under the caps of the other terrain commands (4096 tiles a command) and
   its own (`k_max_recipe_work`: heights taken through steps, a few seconds
-  at the worst); every map is read again each command. In an open
-  streamed world a changed step must lie in a rectangle or an outline
-  whose ground is all loaded (a step lying everywhere can be named but
-  not changed there); baking a recipe over ground that is not loaded
-  comes with the streamed bake on worker threads (piece 9c). Maps are
+  at the worst); every map is read again each command. Ground
+  brought in for a change is read and changed between frames like any
+  other; a very large world is changed a region at a time (4096 cells). Maps are
   .r16, .raw, .pgm and .png (8 or 16 bits, `texture::decode_grey16`; a
   colour image's grey); EXR is not read yet. The maps the ground was made with are remembered only
   while the editor runs: a map saved again while its scene was closed is
