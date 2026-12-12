@@ -9,7 +9,9 @@
 
 #include "giant/core/png.h"
 #include "giant/world/ground_recipe.h"
+#include "giant/world/water.h"
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <filesystem>
@@ -298,4 +300,154 @@ GIANT_TEST("ground recipe commands: a map changed while the scene was closed is 
     Fixture::write(tif, 1, 2, 3, 4);
     const ai::CommandResult ending = g.run("import_height_map", {{"file", tif.generic_string()}, {"from", {0, 0}}, {"to", {8, 8}}});
     GIANT_CHECK(!ending.ok && ending.error.find("height maps are .png") != std::string::npos);
+}
+
+GIANT_TEST("ground recipe commands: a river carves its bed, keeps hand sculpting, and follows a change under it") {
+    Fixture f;
+    // Ground falling 2% along x over 128 m: 20 m at x = 0, about 17.4 m at x = 128.
+    const std::string slope = f.map("river", 0, 65535, 0, 65535);
+    const Json ground = {{"kind", "import"}, {"file", slope}, {"from", {0, 0}}, {"to", {128, 64}}, {"low", 20}, {"high", 17.44}};
+    GIANT_CHECK(f.run("set_ground_recipe", {{"steps", {ground}}}).ok);
+    const double before = f.at(64, 32);
+    Json river = {{"kind", "river"},
+                  {"path", {{{"x", 4}, {"z", 32}, {"width", 6}}, {{"x", 124}, {"z", 32}, {"width", 6}}}},
+                  {"amount", 1},
+                  {"falloff", 4}};
+    ai::CommandResult r = f.run("set_ground_recipe", {{"steps", {ground, river}}});
+    GIANT_CHECK(r.ok);
+    GIANT_CHECK(f.at(64, 32) < before - 1.0);    // its bed
+    GIANT_CHECK(near(f.at(64, 50), 20.0 - 2.56 * 0.5)); // beside it, past the falloff: as it was
+    // Read back with its spline.
+    r = f.run("get_ground_recipe");
+    GIANT_CHECK(r.ok && r.value["steps"][1]["kind"] == "river" && r.value["steps"][1]["path"].size() == 2);
+    // Hand sculpting on the bank is kept when the river moves.
+    GIANT_CHECK(f.run("sculpt_terrain", {{"op", "raise"}, {"points", {{100, 10}}}, {"radius", 2}, {"strength", 1}}).ok);
+    const double sculpted = f.at(100, 10);
+    river["path"][1]["z"] = 40;
+    GIANT_CHECK(f.run("set_ground_recipe", {{"steps", {ground, river}}}).ok);
+    GIANT_CHECK(near(f.at(100, 10), sculpted));
+    // A change of the ground under one end reaches the whole river (its water reads all of it): undone, all back.
+    const double mid = f.at(64, 34);
+    Json raised = ground;
+    raised["low"] = 25;
+    GIANT_CHECK(f.run("set_ground_recipe", {{"steps", {raised, river}}}).ok);
+    GIANT_CHECK(f.at(64, 34) > mid + 1.0);
+    GIANT_CHECK(f.run("undo").ok && near(f.at(64, 34), mid));
+    // Given downstream first: a warning.
+    Json reversed = river;
+    reversed["path"] = {river["path"][1], river["path"][0]};
+    r = f.run("set_ground_recipe", {{"steps", {ground, reversed}}});
+    GIANT_CHECK(r.ok && r.value.contains("rivers_running_uphill") && r.value["rivers_running_uphill"][0] == "steps[1]");
+    GIANT_CHECK(f.run("undo").ok);
+    // Refused: a river with an outline, or one point.
+    Json bad = river;
+    bad["outline"] = {{0, 0}, {10, 0}, {10, 10}};
+    GIANT_CHECK(!f.run("set_ground_recipe", {{"steps", {ground, bad}}}).ok);
+    bad = river;
+    bad["path"] = {{{"x", 4}, {"z", 32}, {"width", 6}}};
+    GIANT_CHECK(!f.run("set_ground_recipe", {{"steps", {ground, bad}}}).ok);
+}
+
+GIANT_TEST("ground recipe commands: a river carries water at its levels, a pool becomes a lake; undone, the water goes") {
+    Fixture f;
+    // Ground falling 2% along x over 256 m, with a dip 4 m deep at x = 128.
+    const std::string slope = f.map("water", 0, 65535, 0, 65535);
+    const Json ground = {{"kind", "import"}, {"file", slope}, {"from", {0, 0}}, {"to", {256, 128}}, {"low", 20}, {"high", 14.88}};
+    const Json dip = {{"kind", "raise"}, {"amount", -4}, {"outline", {{116, 0}, {140, 0}, {140, 128}, {116, 128}}}, {"falloff", 8}};
+    world::Water mere; // the scene's own water, not the recipe's
+    mere.name = "mere";
+    mere.level = 5.0f;
+    mere.outline = {{300, 300}, {310, 300}, {310, 310}};
+    f.state.scene.water.push_back(mere);
+    Json river = {{"kind", "river"},
+                  {"name", "beck"},
+                  {"path", {{{"x", 4}, {"z", 64}, {"width", 6}}, {{"x", 252}, {"z", 64}, {"width", 6}}}},
+                  {"falloff", 6}};
+    ai::CommandResult r = f.run("set_ground_recipe", {{"steps", {ground, dip, river}}});
+    GIANT_CHECK(r.ok);
+    const std::vector<world::Water>& w = f.state.scene.water;
+    usize rivers = 0, lakes = 0;
+    for (const world::Water& b : w) {
+        if (!b.from_recipe) continue;
+        if (b.kind == world::WaterKind::river) {
+            ++rivers;
+            GIANT_CHECK(b.name.rfind("beck", 0) == 0 && b.flow > 0.2f);
+            for (usize i = 1; i < b.path.size(); ++i) GIANT_CHECK(b.path[i].level <= b.path[i - 1].level);
+            // Its water lies under the ground beside its channel.
+            const world::RiverPoint& p = b.path[b.path.size() / 2];
+            GIANT_CHECK(p.level < f.at(p.x, p.z + 8.0));
+        } else {
+            ++lakes;
+            GIANT_CHECK(b.name == "beck pool 1" && b.outline.size() >= 6);
+        }
+    }
+    GIANT_CHECK(rivers >= 1 && lakes == 1);
+    GIANT_CHECK(r.value["water"].size() == rivers + lakes);
+    GIANT_CHECK(w.front().name == "mere" && !w.front().from_recipe); // other water kept
+    // Saved with the scene, marked as the recipe's.
+    world::Scene loaded;
+    GIANT_CHECK(!world::load_scene(world::save_scene(f.state.scene), loaded).has_value());
+    GIANT_CHECK(loaded.water == f.state.scene.water);
+    // Water off: the recipe's water goes, the ground stays; undone, it comes back.
+    Json dry = river;
+    dry["water"] = false;
+    const double bed = f.at(60, 64);
+    GIANT_CHECK(f.run("set_ground_recipe", {{"steps", {ground, dip, dry}}}).ok);
+    GIANT_CHECK(f.state.scene.water.size() == 1 && near(f.at(60, 64), bed));
+    GIANT_CHECK(f.run("undo").ok && f.state.scene.water.size() == 1 + rivers + lakes);
+    // No river: none of the recipe's water left.
+    GIANT_CHECK(f.run("set_ground_recipe", {{"steps", {ground, dip}}}).ok);
+    GIANT_CHECK(f.state.scene.water.size() == 1);
+    GIANT_CHECK(f.run("undo").ok && f.state.scene.water.size() == 1 + rivers + lakes);
+}
+
+GIANT_TEST("ground recipe commands: rivers' water has names of its own, lakes round bends, falls from lip to foot") {
+    Fixture f;
+    // A 5% slope (20 m at x = 0 to 7.2 m at x = 256), a 6 m cliff at x = 128, a dip on the flat below.
+    const std::string slope = f.map("falls", 0, 65535, 0, 65535);
+    const Json ground = {{"kind", "import"}, {"file", slope}, {"from", {0, 0}}, {"to", {256, 256}}, {"low", 20}, {"high", 7.2}};
+    const Json cliff = {{"kind", "raise"}, {"amount", -6}, {"outline", {{128, 0}, {256, 0}, {256, 256}, {128, 256}}}};
+    const Json dip = {{"kind", "raise"}, {"amount", -5}, {"outline", {{150, 100}, {230, 100}, {230, 230}, {150, 230}}}, {"falloff", 10}};
+    world::Water beck; // the scene's own water, named as a river step is
+    beck.name = "beck";
+    beck.level = 1.0f;
+    beck.outline = {{500, 500}, {510, 500}, {510, 510}};
+    f.state.scene.water.push_back(beck);
+    // Two river steps named alike; the second bends through the dip.
+    const Json straight = {{"kind", "river"}, {"name", "beck"}, {"falloff", 4},
+                           {"path", {{{"x", 4}, {"z", 40}, {"width", 4}}, {{"x", 252}, {"z", 40}, {"width", 4}}}}};
+    const Json bend = {{"kind", "river"}, {"name", "beck"}, {"falloff", 4},
+                       {"path", {{{"x", 140}, {"z", 120}, {"width", 4}}, {{"x", 200}, {"z", 130}, {"width", 4}},
+                                 {{"x", 210}, {"z", 180}, {"width", 4}}, {{"x", 160}, {"z", 200}, {"width", 4}}}}};
+    ai::CommandResult r = f.run("set_ground_recipe", {{"steps", {ground, cliff, dip, straight, bend}}});
+    GIANT_CHECK(r.ok);
+    std::vector<std::string> names;
+    for (const world::Water& w : f.state.scene.water) {
+        GIANT_CHECK(std::find(names.begin(), names.end(), w.name) == names.end());
+        names.push_back(w.name);
+        if (w.kind == world::WaterKind::lake && w.from_recipe) GIANT_CHECK(!world::shore_crosses_itself(w.outline));
+    }
+    GIANT_CHECK(std::count_if(f.state.scene.water.begin(), f.state.scene.water.end(), [](const world::Water& w) {
+                    return w.from_recipe && w.kind == world::WaterKind::lake;
+                }) >= 1);
+    GIANT_CHECK(std::find(names.begin(), names.end(), "beck (2)") != names.end());
+    world::Scene loaded;
+    GIANT_CHECK(!world::load_scene(world::save_scene(f.state.scene), loaded).has_value());
+    // The straight river's fall: two of its points a metre or so apart, one at the lip, one at the foot.
+    bool fall = false;
+    for (const world::Water& w : f.state.scene.water) {
+        if (!w.from_recipe || w.kind != world::WaterKind::river) continue;
+        for (usize i = 1; i < w.path.size(); ++i) {
+            const double run = std::hypot(w.path[i].x - w.path[i - 1].x, w.path[i].z - w.path[i - 1].z);
+            if (w.path[i - 1].level - w.path[i].level > 3.0f) fall = fall || run < 6.0;
+        }
+    }
+    GIANT_CHECK(fall);
+    // The same list again after other water came: no change, no undo step.
+    world::Water mere = beck;
+    mere.name = "mere";
+    f.state.scene.water.push_back(mere);
+    const std::vector<world::Water> now = f.state.scene.water;
+    GIANT_CHECK(f.run("set_ground_recipe", {{"steps", {ground, cliff, dip, straight, bend}}}).ok);
+    GIANT_CHECK(f.state.scene.water == now);
 }

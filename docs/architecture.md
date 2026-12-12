@@ -2208,6 +2208,66 @@ moved, turned off or given other numbers, and the ground follows.
   `falloff` metres from its edge. A step is a pure function of a place and
   the height under it (`recipe_step_height`), so the recipe's ground at any
   point is known without its neighbours (`recipe_height`).
+- **Rivers and paths (piece 11).** A `river` or `path` step follows a
+  centripetal Catmull-Rom spline through its `path` points (each with a
+  width), sampled a metre apart, and reads the ground the steps before it
+  leave at each sample (`prepare_recipe`, once a command, into a
+  `RecipeChannel` with its samples binned for the nearest-point look-up;
+  then each height is still a function of its place and the height under
+  it). A river's water is the best least-squares level that never rises
+  downstream (pool-adjacent-violators), 0.4 m under the ground it follows,
+  so it cuts through humps and stands in dips as pools. Each sample is
+  classed by its water's fall over five widths (Montgomery and Buffington:
+  pool under 0.1%, pool-riffle under 1.5%, plane-bed under 3%, step-pool
+  under 7.5%, cascade beyond, falls where it drops more than 1 in 2 over a
+  width), stretches shorter than a width taken into the one before, and
+  its bed carved to match: pools 1.5 depths deep, pools and riffles every
+  six widths, steps every two and a half widths each level to its lip with
+  a pool scoured below, a cascade's boulder bed (its `seed`'s noise), a
+  plunge pool below a fall as deep as half the drop (at most three depths).
+  Beds are blended over a width either side where one class meets another
+  (not at a fall). Across, the bed rises as a parabola to an edge 0.3 m over
+  the water; past the edge the ground is brought to the edge, fading out
+  over the falloff (at most 256 m): where the river runs, low banks are
+  built up so its water stays in its channel; where it pools (blended over
+  a width), the ground is only cut and the water stands over it as a lake.
+  Where two bends come close, a river takes the lowest of what each makes
+  (no seam). Lengths are square roots and the pool-riffle wave a smoothed
+  triangle, so the shape is the same on every machine (no hypot or cos). A path's level is the ground
+  averaged over two widths either side (its widest; 5 m at least), held to its steepest grade both ways, flat
+  across with a 2% crown, cut and built to over its falloff. Because a
+  river or path reads all its length, a change anywhere under its area
+  makes its whole area change (`recipe_changed_area`, and the editor for
+  maps that changed).
+- **The water a river carries (piece 11b).** `recipe_waters`
+  (`engine/world/include/giant/world/recipe_water.h`) makes, from each
+  river step's channel and the ground as the recipe has just left it, a
+  river body for each run between pools (points a width apart, at its
+  levels, as wide as the parabola of its channel is at the water, its
+  speed by Manning's rule from its mean depth and fall, n 0.035 or 0.07
+  weighted by length, 0.035 or 0.07 where it has steps or boulders, its
+  fall leaving falls out; the water look's foam already follows a level
+  falling faster than 2 cm a metre). A body keeps every sample where the
+  class changes, so a fall runs from its lip to its foot over a metre, and
+  it stops where there is no ground and begins again past it; runs reach
+  the pools' first and last samples (no dry slit). Each pool 0.25 m deep
+  or more gets a lake at its lowest (last) level, since a pool's level
+  still falls a little along it and its banks stand only the 0.4 m
+  freeboard over it: the basin that level fills from the pool's deepest
+  sample left off the walls (hydrology's flood and `basin_outline`, round
+  bends and the dip's ends too), looked for over the whole tiles at least
+  256 m round the pool (16 M samples at most), with the river's channel
+  outside the pool walled off so the water does not run down it. A lake
+  is left out, with its reason in `water_left_out`, when it is too
+  shallow, too big to look at, has no sample off the walls, spreads to
+  the edge of the ground looked at or onto missing ground, or its shore
+  crosses itself. They carry `Water::from_recipe` and are made again when
+  the recipe or its ground changes, in the same undo step; where they come
+  out the same the list is left alone (order and all), and other water is
+  kept. A river below full strength carries none (its banks are not all
+  built). A call that changes neither the steps nor the ground makes no
+  water and so reports no `water_left_out`; hand sculpting under a river
+  does not remake its water until the recipe next changes.
 - **The ground follows by the difference.** `set_ground_recipe` takes the
   whole list. Each height in reach becomes `height + (recipe as it is -
   recipe as it was)` there, so what was sculpted by hand on top of the
@@ -9642,7 +9702,14 @@ reflections are as sharp moving as standing still.
 
 Frame pacing counts as much as the average (AGENTS.md rule 9). Performance
 gates check the 99th percentile frame and count hitches (frames half again
-over the target frame time). Where it stands:
+over the target frame time). They run in a visible window (a `--hidden` one
+idles between frames); with `--background` after the editor's path the
+window is drawn and timed as usual but never takes the keyboard's focus
+(`SDL_WINDOW_NOT_FOCUSABLE`), and on Windows it opens under the other
+windows and stays there when the gate sizes it, so a gate can run on
+someone's machine beside their own work (it has no taskbar button there,
+so it is left alone rather than minimised; the gates print when their
+window is such a one, as Windows may give it less time than one in front). Where it stands:
 
 - Known wait (voxel bricks prepared on workers): once a frame
   `VoxelScene::update` takes the scene's lock whole to apply the frame's
