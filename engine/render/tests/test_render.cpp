@@ -1728,9 +1728,13 @@ GIANT_TEST("render: d3d12 a soft shadow crosses the seam of two ground pieces wi
     frame.lighting.sun_light = {3.0f, 3.0f, 3.0f};
     frame.lighting.sky_light = {0.1f, 0.1f, 0.1f};
     frame.lighting.ground_light = {0.1f, 0.1f, 0.1f};
-    // `drop`: the piece further down the screen lies so many metres lower (a step).
+    // `drop`: the piece further down the screen lies so many metres lower (a step), reaching a
+    // metre under the upper one (or the eye would see past the step's edge to the background
+    // between the two: a step seen from above shows its lower face from right under the edge).
     const auto draw = [&](DebugView view, double drop) {
-        instances[1].position = origin + DVec3{0.0, -drop, 0.5 * (seam + 20.0)};
+        const double from = drop > 0.0 ? seam - 1.0 : seam;
+        instances[1].position = origin + DVec3{0.0, -drop, 0.5 * (from + 20.0)};
+        instances[1].scale = {40.0f, 1.0f, static_cast<float>(20.0 - from)};
         frame.instances = instances;
         frame.settings.debug_view = view;
         for (int i = 0; i < 40; ++i) { // (pages are asked for, read back and drawn; the wider filters' after)
