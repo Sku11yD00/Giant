@@ -2,7 +2,7 @@
 // scene and panels every frame. Everything it can do is a command (editor_commands.h),
 // and --mcp lets Claude Code or another MCP client run those commands.
 //
-//   giant_editor [--frames N] [--backend null|d3d12] [--software] [--hidden]
+//   giant_editor [--frames N] [--backend null|d3d12] [--software] [--hidden] [--background]
 //                [--debug-layer] [--require-validation] [--no-vsync] [--mcp]
 //                [--scripts path/to/Scripts.dll] [--allow-mods-scripts-by-command]
 //                [--allow-scripts-by-command] [--chat-asks]
@@ -10,6 +10,9 @@
 //
 // With game.json beside it (a folder made by package_game) the program is
 // that game without being told: see take_packaged_game.
+// --background shows the window as usual (drawn and timed as any) but it never takes the
+// keyboard's focus or comes to the front, sized by set_window_size or not: gates and test runs
+// on someone's machine beside their own work. Input from the keyboard does not reach it.
 // --require-validation fails the run if the GPU validation layer is not
 // actually running (CI uses it so "no validation errors" means something).
 // --mcp speaks MCP over stdin/stdout (logs go to stderr); the editor closes
@@ -135,6 +138,7 @@ struct Options {
     rhi::Backend backend = rhi::default_backend();
     bool software = false;
     bool hidden = false;
+    bool background = false; // shown, but never focused or brought to the front (test runs beside someone's work)
     bool debug_layer = false;
     bool require_validation = false;
     bool vsync = true;
@@ -197,6 +201,8 @@ bool parse_options(const std::vector<std::string>& argv, Options& out) {
             out.software = true;
         } else if (arg == "--hidden") {
             out.hidden = true;
+        } else if (arg == "--background") {
+            out.background = true;
         } else if (arg == "--debug-layer") {
             out.debug_layer = true;
         } else if (arg == "--require-validation") {
@@ -469,6 +475,7 @@ int run(const Options& options) {
     platform::WindowDesc window_desc;
     window_desc.title = options.game.empty() ? "Giant Editor" : options.game_name.empty() ? "Giant" : options.game_name;
     window_desc.hidden = options.hidden;
+    window_desc.background = options.background;
     // A game: the person's settings as it last kept them, read before the window is made (its mode and
     // size, vsync) and handed to the menus once they are there.
     editor::GameMenus::Settings kept;

@@ -21,6 +21,9 @@ struct WindowDesc {
     u32 height = 900;
     bool resizable = true;
     bool hidden = false; // for tests and headless runs
+    // Shown and drawn as any window, but it never takes the keyboard's focus or comes to the front,
+    // when it opens or later (sized, raised): test runs on someone's machine beside their own work.
+    bool background = false;
     bool fullscreen = false; // borderless, over the whole of its screen at the desktop's own resolution
 };
 
@@ -102,6 +105,8 @@ public:
     // size then is not the size it has as a plain window.)
     bool fullscreen() const;
     bool maximized() const;
+    // Whether it can take the keyboard's focus (not a WindowDesc::background window).
+    bool focusable() const;
     void request_minimize();
     void request_restore();
 

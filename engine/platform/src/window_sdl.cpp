@@ -47,6 +47,13 @@ std::unique_ptr<Window> Window::create(const WindowDesc& desc) {
     if (desc.fullscreen) {
         flags |= SDL_WINDOW_FULLSCREEN;
     }
+    if (desc.background) {
+        // (On Windows a window that cannot be focused is shown, sized and raised without being
+        // made the active one; the hints say the same to SDL's own showing and raising.)
+        flags |= SDL_WINDOW_NOT_FOCUSABLE;
+        SDL_SetHint(SDL_HINT_WINDOW_ACTIVATE_WHEN_SHOWN, "0");
+        SDL_SetHint(SDL_HINT_WINDOW_ACTIVATE_WHEN_RAISED, "0");
+    }
 
     auto impl = std::make_unique<Impl>();
     impl->window = SDL_CreateWindow(desc.title.c_str(), static_cast<int>(desc.width),
@@ -94,6 +101,8 @@ bool Window::request_fullscreen(bool on) {
 bool Window::fullscreen() const { return (SDL_GetWindowFlags(m_impl->window) & SDL_WINDOW_FULLSCREEN) != 0; }
 
 bool Window::maximized() const { return (SDL_GetWindowFlags(m_impl->window) & SDL_WINDOW_MAXIMIZED) != 0; }
+
+bool Window::focusable() const { return (SDL_GetWindowFlags(m_impl->window) & SDL_WINDOW_NOT_FOCUSABLE) == 0; }
 
 void Window::request_size(u32 width, u32 height) {
     SDL_SetWindowSize(m_impl->window, static_cast<int>(width), static_cast<int>(height));

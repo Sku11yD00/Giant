@@ -9518,7 +9518,11 @@ reflections are as sharp moving as standing still.
 
 Frame pacing counts as much as the average (AGENTS.md rule 9). Performance
 gates check the 99th percentile frame and count hitches (frames half again
-over the target frame time). Where it stands:
+over the target frame time). They run in a visible window (a `--hidden` one
+idles between frames); with `--background` after the editor's path the
+window is drawn and timed as usual but never takes the keyboard's focus or
+comes to the front, even when the gate sizes it (`SDL_WINDOW_NOT_FOCUSABLE`),
+so a gate can run on someone's machine beside their own work. Where it stands:
 
 - Known wait (voxel bricks prepared on workers): once a frame
   `VoxelScene::update` takes the scene's lock whole to apply the frame's

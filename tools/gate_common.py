@@ -3,7 +3,9 @@ editor over MCP, flying the camera along a path and timing the frames.
 
 Gates run on a real GPU (the owner's PC), in a visible window (not
 --hidden, which idles between frames). Each stop of a flight is two
-commands, a frame each.
+commands, a frame each. Options after the editor's path go to it: with
+--background the window is drawn and timed as usual but never takes the
+focus or comes to the front, so a gate can run beside someone's work.
 
 A flight with hitches prints where the main thread's time went in them
 (their phases, from get_engine_info's phases_since). With
