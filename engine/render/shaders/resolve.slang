@@ -1115,6 +1115,34 @@ void eye_colors(Eye o, inout float3 base, inout float rough, inout float metal) 
 // Voxels up to this size (metres) cast the far field's shadows at full strength; larger, less.
 static const float k_far_shade_voxel = 48.0;
 
+// The sun's shadow on a pixel's own surface, for the pixel's other surfaces that are the same
+// face going on: right by it, facing as it does and in its plane to a few pixels (two ground
+// tiles, two pieces of one floor: each an instance, so multisampling's sorting keeps them apart;
+// not a crate's top over the floor, a step or a kerb, whose lower face may lie in the upper's
+// shadow), and neither of them hair. They take it for theirs. Their
+// own lookup is without the soft edge (shade_surface), so along such a seam a share of every
+// pixel was shadowed hard where the ground on both sides was shadowed soft: a line one pixel
+// thin, darker or lighter than the soft shade it crossed (the owner's machine, 2026-12-11).
+struct SunLent {
+    float3 n;    // the own surface's normal, towards the eye
+    float3 world; // and where it is, from the camera
+    float sun;   // sun_visibility's answer for it
+    float3 seen; // and what the shadow debug views show of that lookup
+    bool on;     // there is one to take (the own surface is drawn, lit by pages and no leaf)
+};
+static const float k_same_face = 0.9;       // normals this alike (their dot): one face going on,
+static const float k_same_face_pixels = 3.0; // this near the own surface's plane, in the pixel's sizes there
+
+SunLent no_sun_lent() {
+    SunLent l;
+    l.n = float3(0.0, 1.0, 0.0);
+    l.world = float3(0.0, 0.0, 0.0);
+    l.sun = 1.0;
+    l.seen = float3(0.0, 0.0, 0.0);
+    l.on = false;
+    return l;
+}
+
 // `spread`: skin's diffuse light goes to Shaded::subsurface (for
 // subsurface.slang to spread) instead of radiance.
 // What one surface in a pixel shows: `vis` its triangle (x 0: nothing
@@ -1127,8 +1155,9 @@ static const float k_far_shade_voxel = 48.0;
 // characters' occlusion).
 // `lent`, `lendable`: the bounce light the pixel's own surface found, where that is a leaf
 // (a material with `canopy`): the pixel's other leaves take it for theirs.
+// `sun_lent`: the sun's shadow the pixel's own surface found (SunLent).
 Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, float normal_change, bool spread,
-                     bool own, bool screen, inout float4 lent, inout bool lendable) {
+                     bool own, bool screen, inout float4 lent, inout bool lendable, inout SunLent sun_lent) {
     const uint2 pixel = uint2(position.xy);
     const bool hit = vis.x != 0;
     float variance = normal_change;
@@ -1397,8 +1426,22 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
                                        : leaf_away ? -surface_n : surface_n;
     // (Nor the soft edge for an edge pixel's other surfaces, a share of a pixel each: in a wood,
     // where most pixels are edges and most shadows are edge, they cost as much again.)
-    float sun = sun_visibility(extras.shadows, world, sun_side, f.sun_direction.xyz, pixel_size * shown_pixels(f), !leaf && own);
-    const float3 shadow_seen = f.debug_view == k_view_shadow_filter ? g_shadow_filter : g_shadow_search; // (this lookup's)
+    // (Unless it is the own surface going on, SunLent: then the own surface's answer is its.)
+    const bool same_face = !own && screen && !leaf && !lobes.hair && sun_lent.on && dot(surface_n, sun_lent.n) > k_same_face &&
+                           abs(dot(world - sun_lent.world, sun_lent.n)) <= k_same_face_pixels * pixel_size;
+    float sun = sun_lent.sun;
+    float3 shadow_seen = sun_lent.seen;
+    if (!same_face) {
+        sun = sun_visibility(extras.shadows, world, sun_side, f.sun_direction.xyz, pixel_size * shown_pixels(f), !leaf && own);
+        shadow_seen = f.debug_view == k_view_shadow_filter ? g_shadow_filter : g_shadow_search; // (this lookup's)
+    }
+    if (own) {
+        sun_lent.n = surface_n;
+        sun_lent.world = world;
+        sun_lent.sun = sun;
+        sun_lent.seen = shadow_seen;
+        sun_lent.on = !leaf && !lobes.hair;
+    }
     if (sun > 0.0) {
         sun *= hair_shade(extras, f.sun_direction.xyz, world); // a head's own hair on its face, on the ground
     }
@@ -1715,6 +1758,7 @@ Shaded shade_pixel(float4 position, bool spread) {
     float share = float(group_own_samples(groups)) / float(max(listed, 1u));
     float4 lent = float4(0.0, 0.0, 0.0, 0.0);
     bool lendable = false;
+    SunLent sun_lent = no_sun_lent();
     [loop] for (uint turn = 0u; turn < surfaces; ++turn) {
         if (turn != 0u) {
             Texture2DMS<uint2> samples = read_texture_ms_uint2(extras.sample_vis);
@@ -1733,7 +1777,7 @@ Shaded shade_pixel(float4 position, bool spread) {
             share = float(group_samples(groups, turn - 1u)) / float(listed);
         }
         const bool own = turn == 0u;
-        const Shaded shaded = shade_surface(f, extras, through, v, h, change, own && spread && groups == 0u, own, beside, lent, lendable);
+        const Shaded shaded = shade_surface(f, extras, through, v, h, change, own && spread && groups == 0u, own, beside, lent, lendable, sun_lent);
         if (groups != 0u) {
             const float weight = mix_in(m, f, shaded.radiance, share);
             if (own) {
@@ -1916,7 +1960,8 @@ float4 ps_glass(float4 position : SV_Position) : SV_Target {
     }
     float4 lent = float4(0.0, 0.0, 0.0, 0.0);
     bool lendable = false;
-    const Shaded own = shade_surface(f, extras, position, vis, s, 0.0, false, true, false, lent, lendable);
+    SunLent sun_lent = no_sun_lent();
+    const Shaded own = shade_surface(f, extras, position, vis, s, 0.0, false, true, false, lent, lendable, sun_lent);
     const float3 shown = own.radiance.rgb + max(through - air, float3(0.0, 0.0, 0.0)) * tint * (1.0 - fresnel);
     return float4(min(shown, float3(60000.0, 60000.0, 60000.0)), 1.0);
 }
