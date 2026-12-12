@@ -11,8 +11,9 @@
 // With game.json beside it (a folder made by package_game) the program is
 // that game without being told: see take_packaged_game.
 // --background shows the window as usual (drawn and timed as any) but it never takes the
-// keyboard's focus or comes to the front, sized by set_window_size or not: gates and test runs
-// on someone's machine beside their own work. Input from the keyboard does not reach it.
+// keyboard's focus, and on Windows it opens under the other windows and stays there when
+// set_window_size sizes it: gates and test runs on someone's machine beside their own work.
+// Input from the keyboard does not reach it.
 // --require-validation fails the run if the GPU validation layer is not
 // actually running (CI uses it so "no validation errors" means something).
 // --mcp speaks MCP over stdin/stdout (logs go to stderr); the editor closes

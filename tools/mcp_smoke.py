@@ -110,6 +110,8 @@ def build_scene(tool, call, check):
         call("ping")  # let a frame render the scene
     info = tool("get_engine_info")
     check(info["last_frame"]["scene_instances"] == 3, f"3 instances drawn, got {info['last_frame']}")
+    check(info["window"]["background"] is ("--background" in sys.argv[2:]),
+          f"the window says whether it was opened with --background, got {info['window']}")
     check(info["last_frame"]["scene_draws"] == 3, "one raster pass, multisampling's sorting and one shading pass")
     gpu_passes = [p["name"] for p in info["gpu"]["passes"]]
     check(all(name in gpu_passes for name in ("raster", "shading", "UI")),
