@@ -2200,6 +2200,16 @@ moved, turned off or given other numbers, and the ground follows.
   import step makes tiles where its rectangle has none; the others shape
   the tiles there are. One undo step puts back the tiles, the list and the
   maps remembered.
+- **Maps noticed across sessions.** A step with a map keeps the mark
+  (`height_map_mark`, `made_with`) of the map its ground was made with. A
+  scene opened again whose map no longer has that mark gets a warning from
+  `set_ground_recipe` (`maps_changed_unseen`): the old map is gone, so the
+  ground there is left as it made it and follows the new one from then on.
+- **In the editor.** The Scene panel's "Ground recipe" lists the steps:
+  turn one off, move it, change its numbers (the ground is made again when
+  a number is let go, not each frame), keep it round the camera, add
+  noise, terraces, raises, flattening or a height map. Outlines of other
+  shapes and exact rectangles are set over MCP.
 - **The same on every machine.** `ground_recipe.cpp` is built with no
   fused multiply-adds (`-ffp-contract=off`), and a test holds the noise to
   fixed numbers, so ground made on one processor is the ground worked out
@@ -2211,11 +2221,12 @@ moved, turned off or given other numbers, and the ground follows.
   streamed world a changed step must lie in a rectangle or an outline
   whose ground is all loaded (a step lying everywhere can be named but
   not changed there); baking a recipe over ground that is not loaded
-  comes with the streamed bake on worker threads (piece 9b), as do 16-bit
-  PNG and EXR maps. The maps the ground was made with are remembered only
+  comes with the streamed bake on worker threads (piece 9c). Maps are
+  .r16, .raw, .pgm and .png (8 or 16 bits, `texture::decode_grey16`; a
+  colour image's grey); EXR is not read yet. The maps the ground was made with are remembered only
   while the editor runs: a map saved again while its scene was closed is
-  taken as the one the ground was made with (nothing moves), and one
-  whose file is gone leaves its step out of "the recipe as it was".
+  noticed by its mark but cannot be followed (see above), and one whose
+  file is gone leaves its step out of "the recipe as it was".
 
 ## Physics (N4 part 1)
 

@@ -22,6 +22,10 @@ struct HeightMap {
     float at(double u, double v) const;
 };
 
+// Tells one map's contents from another's (its size and every level; never 0): what a ground
+// recipe keeps to know whether the ground was made with this map (RecipeStep::made_with).
+u64 height_map_mark(const HeightMap& map);
+
 constexpr u32 k_max_height_map_side = 16384;
 
 // Reads `bytes` as the format `extension` names (".r16", ".raw", ".pgm";

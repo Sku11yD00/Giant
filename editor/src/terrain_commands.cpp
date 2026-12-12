@@ -11,6 +11,7 @@
 #include "giant/core/assert.h"
 #include "giant/core/log.h"
 #include "giant/core/text.h"
+#include "giant/texture/texture.h"
 #include "giant/world/ground_recipe.h"
 #include "giant/world/height_map.h"
 #include "giant/world/terrain_brush.h"
@@ -440,6 +441,31 @@ std::optional<std::vector<u8>> read_bytes(const std::filesystem::path& path, std
     return bytes;
 }
 
+// A height map file: .r16, .raw and .pgm (world::read_height_map), and .png (8 or 16 bits; a
+// colour image's grey).
+std::optional<std::string> read_height_map_file(const std::filesystem::path& path, world::HeightMap& map) {
+    std::string error;
+    const auto bytes = read_bytes(path, error);
+    if (!bytes) return error;
+    std::string extension = path_to_utf8(path.extension());
+    for (char& c : extension) c = c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c;
+    if (extension != ".png" && extension != ".r16" && extension != ".raw" && extension != ".pgm") {
+        return path_to_utf8(path) + ": height maps are .png (8 or 16 bit), .r16 or .raw (16-bit, square) or .pgm files";
+    }
+    if (extension == ".png") {
+        texture::Grey16 image;
+        if (!texture::decode_grey16(*bytes, image, error)) return path_to_utf8(path) + ": " + error;
+        if (image.width < 2 || image.height < 2) return path_to_utf8(path) + ": a height map is 2 samples a side or more";
+        map.width = image.width;
+        map.height = image.height;
+        map.values.resize(image.levels.size());
+        for (usize i = 0; i < image.levels.size(); ++i) map.values[i] = static_cast<float>(image.levels[i]) / 65535.0f;
+        return std::nullopt;
+    }
+    if (auto bad = world::read_height_map(*bytes, extension, map)) return path_to_utf8(path) + ": " + *bad;
+    return std::nullopt;
+}
+
 // The height maps the ground was last made with, by the file the recipe
 // names: the recipe as it was is worked out with these, so a map changed on
 // disk moves the ground by the difference.
@@ -451,11 +477,9 @@ struct RecipeFiles {
 
 std::shared_ptr<const world::HeightMap> read_recipe_map(const std::string& name, std::string& error) {
     const std::filesystem::path path(std::u8string(name.begin(), name.end()));
-    const auto bytes = read_bytes(path, error);
-    if (!bytes) return nullptr;
     auto map = std::make_shared<world::HeightMap>();
-    if (auto bad = world::read_height_map(*bytes, path_to_utf8(path.extension()), *map)) {
-        error = path_to_utf8(path) + ": " + *bad;
+    if (auto bad = read_height_map_file(path, *map)) {
+        error = *bad;
         return nullptr;
     }
     return map;
@@ -800,7 +824,8 @@ void register_terrain_commands(ai::CommandRegistry& registry, EditorState& state
          "first row at `from`'s z, its first column at `from`'s x): a tile for every 64 m cell the "
          "area touches (replacing tiles there; samples outside the area keep their height, or the "
          "image's edge on new tiles), black at `low` and white at `high` metres. Files: .r16 or "
-         ".raw (16-bit little-endian, square: World Machine, Gaea) and .pgm (8 or 16 bit), relative "
+         ".raw (16-bit little-endian, square: World Machine, Gaea), .pgm (8 or 16 bit) and .png (8 or "
+         "16 bit; a colour image's grey), relative "
          "to the editor's working folder. The terrain's spacing; at most 4096 tiles. Undoable.",
          Json{{"type", "object"},
               {"additionalProperties", false},
@@ -817,12 +842,8 @@ void register_terrain_commands(ai::CommandRegistry& registry, EditorState& state
              const std::string name = args["file"].get<std::string>();
              const std::filesystem::path path(std::u8string(name.begin(), name.end()));
              std::string error;
-             const auto bytes = read_bytes(path, error);
-             if (!bytes) return CommandResult::failure(error);
              world::HeightMap map;
-             if (auto bad = world::read_height_map(*bytes, path_to_utf8(path.extension()), map)) {
-                 return CommandResult::failure(path_to_utf8(path) + ": " + *bad);
-             }
+             if (auto bad = read_height_map_file(path, map)) return CommandResult::failure(*bad);
              const std::optional<Area> area = area_of(args["from"], args["to"], error);
              if (!area) return CommandResult::failure(error);
              const double fx = args["from"][0].get<double>(), fz = args["from"][1].get<double>();
@@ -914,8 +935,9 @@ void register_terrain_commands(ai::CommandRegistry& registry, EditorState& state
          "laid over [from, to], replacing what the steps before left; stamp: the same, added; noise; "
          "terrace; raise; flatten), and optionally `name`, `enabled`, `strength` 0 to 1, `outline` "
          "(3 or more [x, z] points: the step lies inside them) and `falloff` (metres over which it "
-         "fades in from its edge). import and stamp take `file` (.r16, .raw, .pgm), `from`, `to`, "
-         "`low`, `high`; noise takes `amount` (metres either side), `wavelength`, `octaves`, `seed`, "
+         "fades in from its edge). import and stamp take `file` (.r16, .raw, .pgm, .png), `from`, `to`, "
+         "`low`, `high` (and are given back with `made_with`, the editor's mark of the map the ground "
+         "was made with: leave it as read); noise takes `amount` (metres either side), `wavelength`, `octaves`, `seed`, "
          "`ridged`; terrace takes `amount` (metres a step) and `sharpness` 0 to 1; raise takes "
          "`amount`; flatten takes `height`. An import step makes tiles where its rectangle has none; "
          "every other step shapes the tiles there are. In an open world a step must lie in a "
@@ -947,7 +969,8 @@ void register_terrain_commands(ai::CommandRegistry& registry, EditorState& state
              Maps now;
              std::vector<const world::HeightMap*> new_maps(recipe.steps.size(), nullptr);
              for (usize i = 0; i < recipe.steps.size(); ++i) {
-                 const world::RecipeStep& s = recipe.steps[i];
+                 world::RecipeStep& s = recipe.steps[i];
+                 s.made_with = 0; // (the editor's to say, whatever was sent; a step turned off has made no ground)
                  if (!takes_map(s) || !s.enabled) continue;
                  auto found = now.find(s.file);
                  if (found == now.end()) {
@@ -957,10 +980,12 @@ void register_terrain_commands(ai::CommandRegistry& registry, EditorState& state
                      found = now.emplace(s.file, std::move(map)).first;
                  }
                  new_maps[i] = found->second.get();
+                 recipe.steps[i].made_with = world::height_map_mark(*found->second);
              }
              // The maps the ground was made with: remembered, or (a scene just
              // opened) the file as it is now; a file gone since left its step out.
              Maps then;
+             std::vector<std::string> unseen; // maps changed while the scene was closed
              std::vector<const world::HeightMap*> old_maps(old.steps.size(), nullptr);
              for (usize i = 0; i < old.steps.size(); ++i) {
                  const world::RecipeStep& s = old.steps[i];
@@ -970,11 +995,17 @@ void register_terrain_commands(ai::CommandRegistry& registry, EditorState& state
                      std::shared_ptr<const world::HeightMap> map;
                      if (kept_maps != nullptr && kept_maps->contains(s.file)) {
                          map = kept_maps->at(s.file);
-                     } else if (const auto read = now.find(s.file); read != now.end()) {
-                         map = read->second;
                      } else {
-                         std::string ignored;
-                         map = read_recipe_map(s.file, ignored);
+                         if (const auto read = now.find(s.file); read != now.end()) {
+                             map = read->second;
+                         } else {
+                             std::string ignored;
+                             map = read_recipe_map(s.file, ignored);
+                         }
+                         // (The map the ground was made with is gone: only its mark is left.)
+                         if (s.made_with != 0 && (map == nullptr || world::height_map_mark(*map) != s.made_with)) {
+                             unseen.push_back(s.file);
+                         }
                      }
                      found = then.emplace(s.file, std::move(map)).first;
                  }
@@ -1134,15 +1165,32 @@ void register_terrain_commands(ai::CommandRegistry& registry, EditorState& state
                      changed.push_back(c);
                  }
              }
-             const bool differs = !(old == recipe);
-             if (!differs && changed.empty()) {
-                 // (The same list and ground: the maps read are those the ground was made with.)
-                 for (auto& [file, map] : now) files->scenes[generation][file] = map;
-                 return CommandResult::success({{"tiles_changed", 0},
-                                                {"tiles_made", 0},
-                                                {"steps", recipe.steps.size()},
-                                                {"area", recipe_area_json(area)}});
+             const auto warn_unseen = [&unseen](Json& out) {
+                 if (unseen.empty()) return;
+                 out["maps_changed_unseen"] = unseen;
+                 out["warning"] = "these maps changed (or went) while the scene was closed, so the difference between "
+                                  "the map the ground was made with and the map now cannot be worked out: this call "
+                                  "took the map as it is now for the one the ground was made with";
+             };
+             // The same steps and ground (at most the maps' marks differ, which are the editor's
+             // bookkeeping): no undo step; the maps read are those the ground was made with.
+             bool same_steps = old.steps.size() == recipe.steps.size();
+             for (usize i = 0; same_steps && i < recipe.steps.size(); ++i) {
+                 same_steps = old.steps[i].name == recipe.steps[i].name &&
+                              world::recipe_steps_alike(old.steps[i], recipe.steps[i]);
              }
+             if (same_steps && changed.empty()) {
+                 state.scene.recipe = recipe;
+                 for (auto& [file, map] : now) files->scenes[generation][file] = map;
+                 Json out = {{"tiles_changed", 0},
+                             {"tiles_made", 0},
+                             {"steps", recipe.steps.size()},
+                             {"area", recipe_area_json(area)}};
+                 warn_unseen(out);
+                 return CommandResult::success(std::move(out));
+             }
+             // (Undone, a map not seen as the ground was made is not remembered: asked again, it is told again.)
+             for (const std::string& file : unseen) then[file] = nullptr;
              // (Only the tiles changed are kept for undo.)
              TileStates changed_before;
              for (const TileState& s : *before) {
@@ -1184,6 +1232,7 @@ void register_terrain_commands(ai::CommandRegistry& registry, EditorState& state
                          {"steps", recipe.steps.size()},
                          {"area", recipe_area_json(area)}};
              out["heights"] = height_range(t, changed);
+             warn_unseen(out);
              return CommandResult::success(std::move(out));
          }});
 
