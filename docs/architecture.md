@@ -3256,6 +3256,38 @@ in the tangent frame turned to it, over the material's own normal map
 streaming's feedback asks for it the tiling's levels finer than the
 material's maps.
 
+Skin at giant sizes. A giant's skin is a person's drawn hundreds of times
+larger: her pores grow with her, and a camera near her shin sees the
+detail map's texels (and her own normal map's) wider than a pixel, which
+plain filtering shows as soft blobs over a grid. Two things keep it sharp,
+in `resolve.slang`, costing nothing at a person's size and usual distances:
+- `skin_detail` bends by `detail_strength` (0 to 1, Character Creator's
+  MicroNormal Strength) of the map's slopes; where the map's texels are
+  wider than a pixel, finer copies of it fade in below it (at most 3, each
+  4 times finer, turned by the golden angle and shifted so they do not line
+  up, and 0.6 as deep): a copy comes in from nothing as the one above's
+  texels pass a pixel to whole as its own reach one, so there are bumps
+  about a pixel wide at any size and none finer (nothing to sparkle without
+  TAA; specular AA's quad change sees them). The copies add the map's
+  bumps less its mean slope (its smallest level, read once), so a map that
+  leans as a whole is not leant again; a map without smaller levels gets
+  no copies. The copies' slopes are turned back into the surface's frame
+  (kept along u and up the image, -v: a mirrored frame, so undoing the
+  turn is turning the same way again). The map's first reading is smooth
+  too where its texels pass a pixel (below). Cost up close: up to four
+  more reads a skin pixel (three copies and the mean), and the smooth
+  reads; none farther off. Copies stop where the map's texels over the
+  uvs times the copy's scale pass 2^21, past which a float uv no longer
+  steps them (a high tiling on a big map gets fewer). Streaming a sharper
+  level in changes the texels a pixel at once, so a copy's fade can step
+  in one frame up close (not a flicker: once).
+- `bent_normal` reads a skin material's own normal map through a cubic
+  B-spline (`sample_smooth`, four bilinear reads of its largest level)
+  where its texels are wider than a pixel (fully from two pixels a texel),
+  so her body's shape shows no texel grid up close.
+What these do not give: a giant's silhouette is still her mesh's triangles
+(smooth outlines and true relief up close are a later piece).
+
 Eyes (C5a). A material with an eye look (`render::EyeLook`,
 `FrameInput::eye_looks`, `Material::eye_look`; an eye is never skin) is a
 mesh with uvs whose iris is centred at uv (0.5, 0.5): uv-based, so it

@@ -155,6 +155,7 @@ u32 material_index(const world::Material& m, SceneFrame& out, bool textured = fa
                                s.lobe_mix,  s.transmission, s.detail_tiling};
         std::memcpy(&key.bits[20], skin, sizeof(skin));
         key.bits[27] = detail;
+        std::memcpy(&key.bits[52], &s.detail_strength, 4);
         key.bits[14] |= skin_sized ? 4u : 0u;
     }
     if (m.eye && !terrain) {
@@ -198,7 +199,8 @@ u32 material_index(const world::Material& m, SceneFrame& out, bool textured = fa
         u32 look_index = render::k_no_skin_look;
         if (key.bits[19] != 0u) {
             for (usize l = 0; l < out.skin_looks.size(); ++l) {
-                if (std::memcmp(&out.skin_key[l * 9], &key.bits[19], 9 * sizeof(u32)) == 0) {
+                if (std::memcmp(&out.skin_key[l * 10], &key.bits[19], 9 * sizeof(u32)) == 0 &&
+                    out.skin_key[l * 10 + 9] == key.bits[52]) {
                     look_index = static_cast<u32>(l);
                     break;
                 }
@@ -212,6 +214,7 @@ u32 material_index(const world::Material& m, SceneFrame& out, bool textured = fa
         } else if (key.bits[19] != 0u && out.skin_looks.size() < render::k_max_skin_looks) {
             const world::SkinLook& s = *m.skin;
             out.skin_key.insert(out.skin_key.end(), &key.bits[19], &key.bits[28]);
+            out.skin_key.push_back(key.bits[52]);
             render::SkinLook look;
             look.scatter = skin_scatter(s);
             look.strength = s.strength;
@@ -220,6 +223,7 @@ u32 material_index(const world::Material& m, SceneFrame& out, bool textured = fa
             look.lobe_mix = s.lobe_mix;
             look.transmission = s.transmission;
             look.detail_tiling = s.detail_tiling;
+            look.detail_strength = s.detail_strength;
             look.detail_normal = out.textures != nullptr ? out.textures->id(detail) : render::k_no_texture;
             look.wrinkles = (key.bits[19] >> 8) != 0u ? (key.bits[19] >> 8) - 1u : render::k_no_skin_wrinkles;
             r.skin_look = static_cast<u32>(out.skin_looks.size());

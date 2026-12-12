@@ -1365,6 +1365,7 @@ GIANT_TEST("world: skin saves and loads, only when set, and is checked") {
     skin.transmission = 0.5f;
     skin.detail_normal = "maps/pores.png";
     skin.detail_tiling = 32.0f;
+    skin.detail_strength = 0.4f;
     skin.detail_green_down = true;
     face.material.skin = skin;
     scene.add(face);
@@ -1389,9 +1390,12 @@ GIANT_TEST("world: skin saves and loads, only when set, and is checked") {
                             sparse)
                      .has_value());
     GIANT_CHECK(sparse.find(1) && sparse.find(1)->material.skin && sparse.find(1)->material.skin->scatter == 0.03f &&
-                sparse.find(1)->material.skin->transmission == 1.0f && sparse.find(1)->material.skin->detail_tiling == 16.0f);
+                sparse.find(1)->material.skin->transmission == 1.0f && sparse.find(1)->material.skin->detail_tiling == 16.0f &&
+                sparse.find(1)->material.skin->detail_strength == 1.0f);
+    // (Full strength, the default, is left out of the file: scenes saved before it read the same.)
+    GIANT_CHECK(save_scene(sparse).find("detail_strength") == std::string::npos);
     for (const char* bad_skin : {R"({"scatter": 0.5})", R"({"lobe_roughness": [0.05, 1]})", R"({"lobe_roughness": [1]})",
-                                 R"({"transmission": 2})", R"({"detail_tiling": 0.5})", R"({"glow": 1})"}) {
+                                 R"({"transmission": 2})", R"({"detail_tiling": 0.5})", R"({"detail_strength": 1.5})", R"({"glow": 1})"}) {
         Scene bad;
         const std::string json = std::string(R"({"format": "giant-scene", "version": 1, "entities": [{"id": 1, "material": {"skin": )") +
                                  bad_skin + "}}]}";
