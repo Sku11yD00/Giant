@@ -1,0 +1,18 @@
+﻿=== ice1b_run1 2:25:13 PM
+foreground: Idle (pid 0)
+gpu user: FLCGame-Win64-Shipping pid 42080 37.6%
+hide_run4: focus handed back 0 times
+hide_run: editor/game window had the foreground in 0 checks
+=== ice1b_run1 done 2:27:05 PM
+=== ice3_run2 2:27:05 PM
+foreground: Idle (pid 0)
+gpu user: FLCGame-Win64-Shipping pid 42080 39%
+hide_run4: focus handed back 0 times
+hide_run: editor/game window had the foreground in 0 checks
+=== ice3_run2 done 2:28:04 PM
+=== ice1b_run3 2:28:04 PM
+foreground: Idle (pid 0)
+gpu user: FLCGame-Win64-Shipping pid 42080 44.6%
+hide_run4: focus handed back 0 times
+hide_run: editor/game window had the foreground in 0 checks
+=== ice1b_run3 done 2:29:02 PM
