@@ -11,9 +11,11 @@
 #pragma once
 
 #include "more_workers.h"
+#include "scatter_world.h"
 
 #include "giant/core/jobs.h"
 #include "giant/world/scatter.h"
+#include "giant/world/scatter_graph.h"
 #include "giant/world/scene.h"
 
 #include <deque>
@@ -66,6 +68,8 @@ public:
     std::vector<world::CellCoord> take_changed();
     // Every cell with placements.
     std::vector<world::CellCoord> cells() const;
+    // The world the graphs read, as the placer has it (far scatter reads it too).
+    const ScatterWorld& world() const { return m_world; }
     // Blocks until every cell is placed (tests and tools; never in a frame).
     // `changes` as for update (what the terrain changed since the last update).
     void finish(const world::Scene& scene, const world::TerrainChanges& changes);
@@ -121,6 +125,9 @@ private:
     double farthest2() const; // of the cells placed (squared; -1: none)
 
     std::shared_ptr<const Layers> m_layers = std::make_shared<const Layers>();
+    // What of the world the layers' graphs look at (rivers, paths, lakes, places), made on a worker.
+    ScatterWorld m_world;
+    u64 m_world_serial = 0; // its serial as last looked at
     u64 m_layers_serial = 1;
     u64 m_terrain = 0; // the terrain's identity, as last seen
     u64 m_serial = 0;

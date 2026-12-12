@@ -74,6 +74,10 @@ u64 ScatterPlacer::key_of(const world::Terrain& terrain, world::CellCoord cell) 
             h = mix(h, v);
         }
     }
+    // Where the world the graphs read changed near the cell (what a cell reads lies within the reach
+    // the changes were grown by).
+    const double x0 = cell.x * world::k_cell_size, z0 = cell.z * world::k_cell_size;
+    h = mix(h, m_world.stamp(x0, z0, x0 + world::k_cell_size, z0 + world::k_cell_size));
     return h == 0 ? 1 : h;
 }
 
@@ -145,6 +149,17 @@ void ScatterPlacer::update(const world::Scene& scene, const world::TerrainChange
         ++m_layers_serial;
         all = true;
     }
+    // The world the graphs look at (made on a worker): where it changed, the cells near are placed again.
+    m_world.update(scene);
+    std::vector<world::ScatterArea> world_areas;
+    if (m_world.serial() != m_world_serial) {
+        if (auto areas = m_world.changed_since(m_world_serial)) {
+            world_areas = std::move(*areas);
+        } else {
+            all = true;
+        }
+        m_world_serial = m_world.serial();
+    }
     const world::CellCoord camera_cell = world::cell_of({camera.x, 0.0, camera.z});
     const bool moved = !(camera_cell == m_camera_cell) || radius != m_radius;
     m_camera_cell = camera_cell;
@@ -175,6 +190,27 @@ void ScatterPlacer::update(const world::Scene& scene, const world::TerrainChange
         m_queue.assign(queue.begin(), queue.end());
     } else {
         for (const world::CellCoord c : changes.tiles) want_around(c);
+        // The cells touching where the world changed (their keys take its stamp) and in range: the
+        // area clipped to the camera's square, or every tile when that holds more cells than there are.
+        for (const world::ScatterArea& a : world_areas) {
+            const world::CellCoord lo = world::cell_of({std::max(a.from_x, camera.x - radius), 0.0, std::max(a.from_z, camera.z - radius)});
+            const world::CellCoord hi = world::cell_of({std::min(a.to_x, camera.x + radius), 0.0, std::min(a.to_z, camera.z + radius)});
+            if (hi.x < lo.x || hi.z < lo.z) continue;
+            const world::CellCoord alo = world::cell_of({a.from_x, 0.0, a.from_z}), ahi = world::cell_of({a.to_x, 0.0, a.to_z});
+            const double cells = (double(hi.x) - lo.x + 1.0) * (double(hi.z) - lo.z + 1.0);
+            if (cells > double(terrain.tiles().size())) {
+                for (const auto& [cell, heights] : terrain.tiles()) {
+                    if (cell.x >= alo.x && cell.x <= ahi.x && cell.z >= alo.z && cell.z <= ahi.z && in_range(cell)) want(cell);
+                }
+                continue;
+            }
+            for (i64 z = lo.z; z <= hi.z; ++z) {
+                for (i64 x = lo.x; x <= hi.x; ++x) {
+                    const world::CellCoord c{static_cast<i32>(x), static_cast<i32>(z)};
+                    if (in_range(c) && terrain.find(c) != nullptr) want(c);
+                }
+            }
+        }
     }
 
     // Finished placements swap in whole, within the instance budget.
@@ -345,7 +381,7 @@ void ScatterPlacer::update(const world::Scene& scene, const world::TerrainChange
         JobSystem* const more = m_more.next(more_workers, m_jobs.worker_count());
         JobSystem& jobs = more != nullptr ? *more : m_jobs;
         jobs.submit(more != nullptr ? m_more.group() : m_jobs_done,
-                    [this, cell, serial, key, layers = m_layers, ground = std::move(ground),
+                    [this, cell, serial, key, layers = m_layers, features = m_world.features(), ground = std::move(ground),
                      weights = std::move(weights), first_item = std::move(first_item)]() mutable {
             Result r;
             r.cell = cell;
@@ -354,7 +390,7 @@ void ScatterPlacer::update(const world::Scene& scene, const world::TerrainChange
             r.placed.layers = layers;
             for (usize k = 0; k < layers->size() && !r.capped; ++k) {
                 const usize from = r.placed.points.size();
-                world::scatter_cell(*layers, static_cast<u32>(k), ground, cell, r.placed.points);
+                world::scatter_cell(*layers, static_cast<u32>(k), ground, cell, r.placed.points, features.get());
                 for (usize n = from; n < r.placed.points.size(); ++n) {
                     const world::ScatterPoint& p = r.placed.points[n];
                     const u32 w8 = weights[first_item[p.layer] + p.item];
@@ -379,6 +415,7 @@ void ScatterPlacer::finish(const world::Scene& scene, const world::TerrainChange
     const usize budget = instances_per_frame;
     looks_per_frame = cells_in_flight = std::numeric_limits<u32>::max();
     instances_per_frame = std::numeric_limits<usize>::max();
+    m_world.finish(scene);
     update(scene, changes);
     for (;;) {
         m_jobs.wait(m_jobs_done);

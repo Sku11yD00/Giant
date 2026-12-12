@@ -107,7 +107,8 @@ Json graph_schema() {
          {{"id", {{"type", "string"}, {"minLength", 1}, {"maxLength", world::k_max_name_bytes},
                   {"description", "Unique in the graph; other nodes name it in their inputs."}}},
           {"op", {{"enum", {"sample", "noise", "keep", "density", "height", "slope", "area", "outline", "transform",
-                            "prune", "subtract", "avoid_layer", "items", "merge"}}}},
+                            "prune", "subtract", "avoid_layer", "items", "merge", "distance_to", "along",
+                            "around"}}}},
           {"inputs", {{"type", "array"},
                       {"items", {{"type", "string"}}},
                       {"maxItems", world::k_max_scatter_node_inputs},
@@ -119,8 +120,23 @@ Json graph_schema() {
           {"size", number(1, 100000, "noise: metres across its clumps. Default 32.")},
           {"amount", number(0, 1, "noise: how far it thins outside the clumps. Default 1.")},
           {"share", number(0, 1, "keep: the chance a point of density 1 is kept. Default 1.")},
-          {"min", number(-10000, 10000, "density (0 to 1), height (metres) or slope (degrees): the least kept.")},
-          {"max", number(-10000, 10000, "density, height or slope: the most kept.")},
+          {"min", number(-10000, 10000, "density (0 to 1), height (metres), slope (degrees) or distance_to (metres from "
+                                        "the edge, -256 to 256, negative inside): the least kept; around: the nearest "
+                                        "a point is to the place.")},
+          {"max", number(-10000, 10000, "density, height, slope or distance_to: the most kept (distance_to 256: and "
+                                        "anything further); around: the furthest.")},
+          {"feature", {{"enum", {"water", "rivers", "paths", "places"}},
+                  {"description", "distance_to, along: what of the world it looks at: water (lakes, the water's rivers, "
+                                  "the sea where the ground is under it), rivers (the recipe's and the water's), paths "
+                                  "(the recipe's), places (distance_to only)."}}},
+          {"match", {{"type", "string"},
+                     {"maxLength", world::k_max_name_bytes},
+                     {"description", "distance_to, along: only the water body or recipe step of this name (distance_to "
+                                     "places: this tag); around: the places' tag."}}},
+          {"fade", number(0, 256, "distance_to: metres inside min and max over which the density fades to 0. Default 0.")},
+          {"offset", number(-256, 256, "along: metres out from the line's edge (middle: from its middle). Default 0.")},
+          {"sides", {{"enum", {"both", "left", "right", "middle"}}, {"description", "along: default both."}}},
+          {"count", {{"type", "integer"}, {"minimum", 1}, {"maximum", 256}, {"description", "around: points a place."}}},
           {"from", pair(-1e8, 1e8, "area: [x, z] a corner.")},
           {"to", pair(-1e8, 1e8, "area: [x, z] the opposite corner.")},
           {"outline", {{"type", "array"},
@@ -157,7 +173,10 @@ Json graph_schema() {
              "area and outline keep those inside (or outside); transform scales, turns, leans and sinks them; prune "
              "drops any with a stronger one within distance (by random, larger or denser); subtract drops its first "
              "input's within distance of its second's; avoid_layer drops those within distance of an earlier layer's; "
-             "items picks among some of the layer's items (else all, by weight); merge joins its inputs. The same "
+             "items picks among some of the layer's items (else all, by weight); merge joins its inputs; distance_to "
+             "keeps those min to max metres from water, rivers, paths or places (fade thins near the ends); along makes "
+             "points down rivers, paths and shores (offset out from the edge, sides); around makes count points round "
+             "each place of a tag. The same "
              "every time, cell by cell, with no seam at cells' edges; distances added along the wires reach 48 m at "
              "most. Null: the layer's own rules again. inspect_scatter_graph shows what each node did."}};
 }
@@ -587,7 +606,14 @@ void register_scatter_commands(ai::CommandRegistry& registry, EditorState& state
              if (!it->graph) return CommandResult::failure("layer \"" + name + "\" has no graph (set_scatter_layer graph)");
              const usize index = static_cast<usize>(it - layers.begin());
              const world::CellCoord cell = world::cell_of({args["point"][0].get<double>(), 0.0, args["point"][1].get<double>()});
-             const world::ScatterGraphInspection seen = world::inspect_scatter_graph(layers, index, state.scene.terrain, cell);
+             // The placer's features when they are the world as it is now, else made here.
+             ScatterWorld::Features features = state.scatter != nullptr ? state.scatter->world().current(state.scene) : nullptr;
+             if (features == nullptr) {
+                 features = std::make_shared<const world::ScatterFeatures>(
+                     world::make_scatter_features(world::scatter_feature_inputs(state.scene, layers)));
+             }
+             const world::ScatterGraphInspection seen =
+                 world::inspect_scatter_graph(layers, index, state.scene.terrain, cell, features.get());
              Json nodes = Json::array();
              for (const world::ScatterNodeStats& s : seen.nodes) {
                  nodes.push_back({{"id", s.id}, {"used", s.used}, {"points", s.points}, {"ms", s.ms}});

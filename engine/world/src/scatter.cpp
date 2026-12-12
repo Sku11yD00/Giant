@@ -165,11 +165,11 @@ struct Avoided {
 } // namespace
 
 void scatter_detail::layer_points_in(std::span<const ScatterLayer> layers, usize index, const Terrain& terrain,
-                                     const Box& box, std::vector<GroundXZ>& out) {
+                                     const Box& box, std::vector<GroundXZ>& out, const ScatterFeatures* features) {
     const ScatterLayer& layer = layers[index];
     if (layer.graph) {
         std::vector<Placement> placed;
-        graph_placements(layers, index, terrain, box, placed);
+        graph_placements(layers, index, terrain, box, placed, features);
         for (const Placement& p : placed) out.push_back({p.x, p.z});
         return;
     }
@@ -181,7 +181,8 @@ void scatter_detail::layer_points_in(std::span<const ScatterLayer> layers, usize
 namespace {
 
 // A hidden layer is avoided all the same (hiding one to look under it moves nothing else).
-Avoided avoided_near(std::span<const ScatterLayer> layers, usize index, const Terrain& terrain, CellCoord cell) {
+Avoided avoided_near(std::span<const ScatterLayer> layers, usize index, const Terrain& terrain, CellCoord cell,
+                     const ScatterFeatures* features) {
     Avoided out;
     const ScatterLayer& layer = layers[index];
     std::vector<GroundXZ> near;
@@ -205,7 +206,7 @@ Avoided avoided_near(std::span<const ScatterLayer> layers, usize index, const Te
                         Box{cell.x * k_cell_size, cell.z * k_cell_size, (cell.x + 1) * k_cell_size,
                             (cell.z + 1) * k_cell_size}
                             .grown(d),
-                        near);
+                        near, features);
         for (const GroundXZ& p : near) {
             const i64 bx = std::clamp<i64>(static_cast<i64>(std::floor((p.x - g.x0) / g.bin)), 0, g.side - 1);
             const i64 bz = std::clamp<i64>(static_cast<i64>(std::floor((p.z - g.z0) / g.bin)), 0, g.side - 1);
@@ -227,19 +228,19 @@ float scale_of(const ScatterItem& item, u64 h4) {
 // scatter_cell and scatter_canopy walk the same points.
 template <typename Each>
 void for_placements(std::span<const ScatterLayer> layers, usize index, const Terrain& terrain, CellCoord cell,
-                    const Each& each) {
+                    const ScatterFeatures* features, const Each& each) {
     const ScatterLayer& layer = layers[index];
     if (!layer.visible || layer.items.empty()) return;
     const Box box{cell.x * k_cell_size, cell.z * k_cell_size, (cell.x + 1) * k_cell_size, (cell.z + 1) * k_cell_size};
     if (layer.graph) {
         std::vector<Placement> placed;
-        graph_placements(layers, index, terrain, box, placed);
+        graph_placements(layers, index, terrain, box, placed, features);
         for (const Placement& p : placed) {
             if (cell_of({p.x, 0.0, p.z}) == cell) each(p); // not another cell's
         }
         return;
     }
-    const Avoided avoided = avoided_near(layers, index, terrain, cell);
+    const Avoided avoided = avoided_near(layers, index, terrain, cell, features);
     for_points(layer, terrain, box.x0, box.z0, box.x1, box.z1,
                [&](double x, double z, double ground, const Vec3& normal, u32 item, u64 h4, u64 h5) {
                    if (!(cell_of({x, 0.0, z}) == cell)) return; // another cell's
@@ -253,9 +254,9 @@ void for_placements(std::span<const ScatterLayer> layers, usize index, const Ter
 } // namespace
 
 void scatter_cell(std::span<const ScatterLayer> layers, u32 layer_index, const Terrain& terrain, CellCoord cell,
-                  std::vector<ScatterPoint>& out) {
+                  std::vector<ScatterPoint>& out, const ScatterFeatures* features) {
     if (terrain.find(cell) == nullptr || layer_index >= layers.size()) return;
-    for_placements(layers, layer_index, terrain, cell, [&](const Placement& at) {
+    for_placements(layers, layer_index, terrain, cell, features, [&](const Placement& at) {
         const float scale = at.scale;
         const Quat yaw = quat_from_axis_angle({0.0f, 1.0f, 0.0f}, at.yaw);
         Quat tilt{};
@@ -277,7 +278,7 @@ void scatter_cell(std::span<const ScatterLayer> layers, u32 layer_index, const T
 }
 
 Canopy scatter_canopy(std::span<const ScatterLayer> layers, std::span<const std::vector<ScatterShape>> shapes,
-                      const Terrain& terrain, CellCoord cell) {
+                      const Terrain& terrain, CellCoord cell, const ScatterFeatures* features) {
     Canopy out;
     struct Sum {
         double cover = 0.0, ground = 0.0, height = 0.0;
@@ -289,7 +290,7 @@ Canopy scatter_canopy(std::span<const ScatterLayer> layers, std::span<const std:
     const i32 last = static_cast<i32>(k_canopy_columns) - 1;
     for (usize l = 0; l < layers.size() && l < shapes.size(); ++l) {
         const std::vector<ScatterShape>& of = shapes[l];
-        for_placements(layers, l, terrain, cell, [&](const Placement& at) {
+        for_placements(layers, l, terrain, cell, features, [&](const Placement& at) {
             if (at.item >= of.size()) return;
             const ScatterShape& shape = of[at.item];
             const double x = at.x, z = at.z, ground = at.ground;
