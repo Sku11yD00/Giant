@@ -38,7 +38,7 @@ ScatterLayer rocks(float spacing = 4.0f) {
 
 std::vector<ScatterPoint> points(const ScatterLayer& l, const Terrain& t, CellCoord c) {
     std::vector<ScatterPoint> out;
-    scatter_cell(l, 0, t, c, out);
+    scatter_cell(std::span<const ScatterLayer>(&l, 1), 0, t, c, out);
     return out;
 }
 
@@ -331,4 +331,158 @@ GIANT_TEST("scatter: a cell's canopy stands for the points scatter_cell places, 
     coarse.set({0, 0}, Terrain::Heights(32 * 32, 7.0f));
     const Canopy far_cell = scatter_canopy(layers, shapes, coarse, {5, 3});
     GIANT_CHECK(far_cell.points == 64 && std::fabs(far_cell.columns[20].ground - 7.0f) < 1e-4f);
+}
+
+GIANT_TEST("scatter: an outline keeps a layer inside it, with or without an area") {
+    const Terrain t = flat(0, 0, 0, 0);
+    ScatterLayer l = rocks(1.0f);
+    // A triangle with its corners at (0, 0), (64, 0) and (0, 64): half the cell.
+    l.outline = {{0.0, 0.0}, {64.0, 0.0}, {0.0, 64.0}};
+    GIANT_CHECK(!check_scatter_layer(l).has_value());
+    const std::vector<ScatterPoint> p = points(l, t, {0, 0});
+    GIANT_CHECK(p.size() > 64 * 64 * 45 / 100 && p.size() < 64 * 64 * 55 / 100);
+    for (const ScatterPoint& a : p) GIANT_CHECK(a.transform.position.x + a.transform.position.z <= 64.0 + 1e-9);
+    // With an area too: inside both.
+    l.area = ScatterArea{0.0, 0.0, 32.0, 64.0};
+    for (const ScatterPoint& a : points(l, t, {0, 0})) {
+        GIANT_CHECK(a.transform.position.x <= 32.0 && a.transform.position.x + a.transform.position.z <= 64.0 + 1e-9);
+    }
+    // Checked: 3 or more points, finite; none at all is everywhere.
+    ScatterLayer bad = rocks();
+    bad.outline = {{0.0, 0.0}, {1.0, 1.0}};
+    GIANT_CHECK(check_scatter_layer(bad).has_value());
+    bad.outline = {{0.0, 0.0}, {1.0, 1.0}, {std::nan(""), 0.0}};
+    GIANT_CHECK(check_scatter_layer(bad).has_value());
+    bad.outline.clear();
+    GIANT_CHECK(!check_scatter_layer(bad).has_value() && points(bad, t, {0, 0}).size() == 16 * 16);
+}
+
+GIANT_TEST("scatter: a layer keeps its distance from the points of layers it avoids, across cell edges") {
+    const Terrain t = flat(-1, -1, 1, 1);
+    ScatterLayer trees = rocks(10.0f);
+    trees.name = "trees";
+    ScatterLayer bushes = rocks(1.5f);
+    bushes.name = "bushes";
+    bushes.seed = 9;
+    std::vector<ScatterLayer> layers{trees, bushes};
+    const auto cell_points = [&](usize layer, CellCoord c) {
+        std::vector<ScatterPoint> out;
+        scatter_cell(layers, static_cast<u32>(layer), t, c, out);
+        return out;
+    };
+    const usize all = cell_points(1, {0, 0}).size();
+    layers[1].avoid = {{"trees", 3.0f}};
+    GIANT_CHECK(!check_scatter_layers(layers).has_value());
+    // Every tree near the cell, its neighbours' too.
+    std::vector<ScatterPoint> near_trees;
+    for (i32 z = -1; z <= 1; ++z) {
+        for (i32 x = -1; x <= 1; ++x) {
+            const std::vector<ScatterPoint> p = cell_points(0, {x, z});
+            near_trees.insert(near_trees.end(), p.begin(), p.end());
+        }
+    }
+    GIANT_CHECK(!near_trees.empty());
+    const std::vector<ScatterPoint> kept = cell_points(1, {0, 0});
+    // About pi 3^2 = 28 m2 cleared round each of ~41 trees a cell: about 0.28 of the cell.
+    GIANT_CHECK(kept.size() < all * 80 / 100 && kept.size() > all * 60 / 100);
+    usize at_edge = 0;
+    for (const ScatterPoint& b : kept) {
+        GIANT_CHECK(b.layer == 1);
+        for (const ScatterPoint& a : near_trees) {
+            const double d = std::hypot(a.transform.position.x - b.transform.position.x,
+                                        a.transform.position.z - b.transform.position.z);
+            GIANT_CHECK(d >= 3.0);
+        }
+        const double x = b.transform.position.x, z = b.transform.position.z;
+        at_edge += x < 3.0 || z < 3.0 || x > 61.0 || z > 61.0 ? 1 : 0;
+    }
+    GIANT_CHECK(at_edge > 0);
+    // The same every time; the trees themselves are not moved; a hidden layer is still kept clear of
+    // (hiding the trees to look under them leaves the bushes where they were).
+    GIANT_CHECK(same(kept, cell_points(1, {0, 0})));
+    GIANT_CHECK(same(cell_points(0, {0, 0}), points(trees, t, {0, 0})));
+    layers[0].visible = false;
+    GIANT_CHECK(same(cell_points(1, {0, 0}), kept));
+    layers[0].visible = true;
+    // Rules of different distances each keep their own: a fine layer close by, the trees far off.
+    ScatterLayer pebbles = rocks(0.5f);
+    pebbles.name = "pebbles";
+    pebbles.seed = 4;
+    ScatterLayer ferns = rocks(1.0f);
+    ferns.name = "ferns";
+    ferns.avoid = {{"pebbles", 0.3f}, {"trees", 6.0f}}; // pebbles' bins their 0.5 m spacing, wider than 0.3
+    const std::vector<ScatterLayer> mixed{trees, pebbles, ferns};
+    GIANT_CHECK(!check_scatter_layers(mixed).has_value());
+    std::vector<ScatterPoint> fern_points, pebble_points;
+    scatter_cell(mixed, 2, t, {0, 0}, fern_points);
+    for (i32 z = -1; z <= 1; ++z) {
+        for (i32 x = -1; x <= 1; ++x) scatter_cell(mixed, 1, t, {x, z}, pebble_points);
+    }
+    GIANT_CHECK(!fern_points.empty());
+    for (const ScatterPoint& f : fern_points) {
+        for (const ScatterPoint& a : near_trees) {
+            GIANT_CHECK(std::hypot(a.transform.position.x - f.transform.position.x, a.transform.position.z - f.transform.position.z) >= 6.0);
+        }
+        for (const ScatterPoint& p : pebble_points) {
+            GIANT_CHECK(std::hypot(p.transform.position.x - f.transform.position.x, p.transform.position.z - f.transform.position.z) >= 0.3 - 1e-6);
+        }
+    }
+    // The canopy stands for the same points (shapes tall enough to count, whatever their scale).
+    const ScatterShape tall{0.5f, 10.0f, {0.2f, 0.6f, 0.1f}, 1.0f};
+    const std::vector<std::vector<ScatterShape>> shapes{{tall, tall}, {tall, tall}};
+    const Canopy c = scatter_canopy(layers, shapes, t, {0, 0});
+    GIANT_CHECK(c.points == cell_points(0, {0, 0}).size() + kept.size());
+}
+
+GIANT_TEST("scatter: avoid rules name earlier layers that avoid nothing, and are saved") {
+    ScatterLayer a = rocks();
+    a.name = "a";
+    ScatterLayer b = rocks();
+    b.name = "b";
+    ScatterLayer c = rocks();
+    c.name = "c";
+    b.avoid = {{"a", 2.0f}};
+    GIANT_CHECK(!check_scatter_layer(b).has_value());
+    GIANT_CHECK(!check_scatter_layers(std::vector<ScatterLayer>{a, b}).has_value());
+    GIANT_CHECK(check_scatter_layers(std::vector<ScatterLayer>{b, a}).has_value()); // after it
+    GIANT_CHECK(check_scatter_layers(std::vector<ScatterLayer>{b}).has_value());    // not a layer
+    c.avoid = {{"b", 1.0f}};
+    GIANT_CHECK(check_scatter_layers(std::vector<ScatterLayer>{a, b, c}).has_value()); // b avoids others
+    ScatterLayer far = b;
+    far.avoid = {{"a", 17.0f}}; // over four of a's 4 m spacings
+    GIANT_CHECK(!check_scatter_layer(far).has_value() && check_scatter_layers(std::vector<ScatterLayer>{a, far}).has_value());
+    far.avoid = {{"a", 16.0f}};
+    GIANT_CHECK(!check_scatter_layers(std::vector<ScatterLayer>{a, far}).has_value());
+    ScatterLayer bad = b;
+    bad.avoid = {{"b", 1.0f}};
+    GIANT_CHECK(check_scatter_layer(bad).has_value()); // itself
+    bad.avoid = {{"a", 0.0f}};
+    GIANT_CHECK(check_scatter_layer(bad).has_value());
+    bad.avoid = {{"a", 33.0f}};
+    GIANT_CHECK(check_scatter_layer(bad).has_value());
+    bad.avoid = std::vector<ScatterAvoid>(9, ScatterAvoid{"a", 1.0f});
+    GIANT_CHECK(check_scatter_layer(bad).has_value());
+    bad.avoid = {{"a", 1.0f}, {"a", 2.0f}}; // one rule a layer
+    GIANT_CHECK(check_scatter_layer(bad).has_value());
+
+    Scene scene;
+    b.outline = {{0.0, 0.0}, {10.5, 0.0}, {0.0, -7.25}};
+    scene.scatter = {a, b};
+    Scene loaded;
+    const std::string text = save_scene(scene);
+    GIANT_CHECK(!load_scene(text, loaded).has_value());
+    GIANT_CHECK(loaded.scatter == scene.scatter);
+    WorldIndex world;
+    world.scatter = scene.scatter;
+    WorldIndex back;
+    GIANT_CHECK(!load_world_index(save_world_index(world), back).has_value());
+    GIANT_CHECK(back.scatter == world.scatter);
+    // Strict: a rule naming no layer, or a layer after it, fails to load.
+    std::string missing = text;
+    missing.replace(missing.find("\"layer\": \"a\""), 12, "\"layer\": \"z\"");
+    Scene failed;
+    GIANT_CHECK(load_scene(missing, failed).has_value());
+    Scene swapped = scene;
+    std::swap(swapped.scatter[0], swapped.scatter[1]);
+    GIANT_CHECK(load_scene(save_scene(swapped), failed).has_value());
 }

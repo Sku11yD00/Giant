@@ -78,12 +78,25 @@ usize scatter_candidates(const ScatterLayer& layer, CellCoord cell) {
 
 namespace {
 
-// Calls `each(x, z, ground, normal, item, h4, h5)` for every placement of the layer in the cell, in a
-// fixed order (the item's index, and two hashes for what varies from one to the next). scatter_cell
-// and scatter_canopy walk the same points.
+// Whether (x, z) is inside a polygon (even-odd; on an edge counts as either).
+bool inside_outline(const std::vector<GroundPoint>& outline, double x, double z) {
+    bool in = false;
+    for (usize a = 0, b = outline.size() - 1; a < outline.size(); b = a++) {
+        const GroundPoint& p = outline[a];
+        const GroundPoint& q = outline[b];
+        if ((p.z > z) != (q.z > z) && x < (q.x - p.x) * (z - p.z) / (q.z - p.z) + p.x) in = !in;
+    }
+    return in;
+}
+
+// Calls `each(x, z, ground, normal, item, h4, h5)` for every point of the layer whose square
+// lies over [x0, x1] x [z0, z1] and that its own rules keep (density, clumps, area, outline,
+// ground), in a fixed order (the item's index, and two hashes for what varies from one to the
+// next); `each` decides which of them it takes. Not the layer's avoid rules.
 template <typename Each>
-void for_placements(const ScatterLayer& layer, const Terrain& terrain, CellCoord cell, const Each& each) {
-    if (!layer.visible || layer.items.empty()) return;
+void for_points(const ScatterLayer& layer, const Terrain& terrain, double x0, double z0, double x1, double z1,
+                const Each& each, bool hidden_too = false) {
+    if ((!layer.visible && !hidden_too) || layer.items.empty()) return;
     if (!(layer.spacing >= k_min_scatter_spacing) || !(layer.density > 0.0f)) return;
     double total_weight = 0.0;
     for (const ScatterItem& item : layer.items) total_weight += std::max(0.0f, item.weight);
@@ -93,11 +106,20 @@ void for_placements(const ScatterLayer& layer, const Terrain& terrain, CellCoord
     const double step = terrain.spacing();
     const double min_cos = std::cos(static_cast<double>(layer.slope_max) * k_pi / 180.0) - 1e-9;
     const double max_cos = std::cos(static_cast<double>(layer.slope_min) * k_pi / 180.0) + 1e-9;
-    const Span xs = squares(cell.x, s), zs = squares(cell.z, s);
-    // One square more each side: a point on a square's edge can round into
-    // the next cell (cell_of below keeps only this cell's).
-    for (i64 gz = zs.first - 1; gz <= zs.last + 1; ++gz) {
-        for (i64 gx = xs.first - 1; gx <= xs.last + 1; ++gx) {
+    const bool outlined = layer.outline.size() >= 3;
+    double ox0 = 0.0, oz0 = 0.0, ox1 = 0.0, oz1 = 0.0; // the outline's bounds, looked at first
+    if (outlined) {
+        ox0 = ox1 = layer.outline[0].x;
+        oz0 = oz1 = layer.outline[0].z;
+        for (const GroundPoint& p : layer.outline) {
+            ox0 = std::min(ox0, p.x), ox1 = std::max(ox1, p.x), oz0 = std::min(oz0, p.z), oz1 = std::max(oz1, p.z);
+        }
+    }
+    // One square more each side: a point on a square's edge can round into the next.
+    const i64 gx0 = static_cast<i64>(std::floor(x0 / s)) - 1, gx1 = static_cast<i64>(std::floor(x1 / s)) + 1;
+    const i64 gz0 = static_cast<i64>(std::floor(z0 / s)) - 1, gz1 = static_cast<i64>(std::floor(z1 / s)) + 1;
+    for (i64 gz = gz0; gz <= gz1; ++gz) {
+        for (i64 gx = gx0; gx <= gx1; ++gx) {
             const u64 h0 = point_hash(layer.seed, gx, gz, 0);
             const u64 h1 = mix(h0);
             const u64 h2 = mix(h1);
@@ -106,11 +128,12 @@ void for_placements(const ScatterLayer& layer, const Terrain& terrain, CellCoord
             const u64 h5 = mix(h4);
             const double x = (static_cast<double>(gx) + 0.5 + (unit(h0) - 0.5) * jitter) * s;
             const double z = (static_cast<double>(gz) + 0.5 + (unit(h1) - 0.5) * jitter) * s;
-            if (!(cell_of({x, 0.0, z}) == cell)) continue; // another cell's
+            if (x < x0 || x > x1 || z < z0 || z > z1) continue;
             if (layer.area && (x < layer.area->from_x || x > layer.area->to_x || z < layer.area->from_z ||
                                z > layer.area->to_z)) {
                 continue;
             }
+            if (outlined && (x < ox0 || x > ox1 || z < oz0 || z > oz1 || !inside_outline(layer.outline, x, z))) continue;
             double keep = layer.density;
             if (layer.clump_size > 0.0f && layer.clumping > 0.0f) {
                 const double n = smoothstep(0.35, 0.65, clump_noise(layer.seed, x, z, layer.clump_size));
@@ -133,16 +156,108 @@ void for_placements(const ScatterLayer& layer, const Terrain& terrain, CellCoord
     }
 }
 
+// The points of one avoided layer near a cell, binned in squares as wide as the distance kept
+// from them over the cell and that distance round it, so a candidate looks at the 3x3 squares
+// round it only.
+struct AvoidGrid {
+    double x0 = 0.0, z0 = 0.0, bin = 1.0, d2 = 0.0;
+    i64 side = 0;
+    std::vector<u32> head; // per bin: the first point's index + 1 (0: none)
+    struct Point {
+        double x, z;
+        u32 next; // + 1
+    };
+    std::vector<Point> points;
+    bool near(double x, double z) const {
+        const i64 bx = static_cast<i64>(std::floor((x - x0) / bin)), bz = static_cast<i64>(std::floor((z - z0) / bin));
+        for (i64 j = std::max<i64>(bz - 1, 0); j <= std::min<i64>(bz + 1, side - 1); ++j) {
+            for (i64 i = std::max<i64>(bx - 1, 0); i <= std::min<i64>(bx + 1, side - 1); ++i) {
+                for (u32 k = head[static_cast<usize>(j * side + i)]; k != 0; k = points[k - 1].next) {
+                    const Point& p = points[k - 1];
+                    const double dx = p.x - x, dz = p.z - z;
+                    if (dx * dx + dz * dz < d2) return true;
+                }
+            }
+        }
+        return false;
+    }
+};
+
+// What a layer keeps clear of near a cell: a grid for each of its avoid rules.
+struct Avoided {
+    std::vector<AvoidGrid> grids;
+    bool near(double x, double z) const {
+        for (const AvoidGrid& g : grids) {
+            if (g.near(x, z)) return true;
+        }
+        return false;
+    }
+};
+
+// A hidden layer is avoided all the same (hiding one to look under it moves nothing else).
+Avoided avoided_near(std::span<const ScatterLayer> layers, usize index, const Terrain& terrain, CellCoord cell) {
+    Avoided out;
+    const ScatterLayer& layer = layers[index];
+    for (const ScatterAvoid& a : layer.avoid) {
+        // Only a layer before this one that avoids nothing itself (check_scatter_layers keeps it so).
+        usize other = 0;
+        while (other < index && layers[other].name != a.layer) ++other;
+        if (other >= index || !layers[other].avoid.empty() || !(a.distance > 0.0f)) continue;
+        const double d = a.distance;
+        AvoidGrid g;
+        // Bins at least the distance wide (the 3x3 look-up holds), and at least the avoided layer's
+        // spacing (a tiny distance makes no huge grid: at most about 260 a side).
+        g.bin = std::max(d, static_cast<double>(layers[other].spacing));
+        g.d2 = d * d;
+        g.x0 = cell.x * k_cell_size - d;
+        g.z0 = cell.z * k_cell_size - d;
+        g.side = static_cast<i64>(std::ceil((k_cell_size + 2.0 * d) / g.bin)) + 1;
+        g.head.assign(static_cast<usize>(g.side * g.side), 0);
+        for_points(
+            layers[other], terrain, cell.x * k_cell_size - d, cell.z * k_cell_size - d, (cell.x + 1) * k_cell_size + d,
+            (cell.z + 1) * k_cell_size + d,
+            [&](double x, double z, double, const Vec3&, u32, u64, u64) {
+                const i64 bx = std::clamp<i64>(static_cast<i64>(std::floor((x - g.x0) / g.bin)), 0, g.side - 1);
+                const i64 bz = std::clamp<i64>(static_cast<i64>(std::floor((z - g.z0) / g.bin)), 0, g.side - 1);
+                u32& head = g.head[static_cast<usize>(bz * g.side + bx)];
+                g.points.push_back({x, z, head});
+                head = static_cast<u32>(g.points.size());
+            },
+            true);
+        if (!g.points.empty()) out.grids.push_back(std::move(g));
+    }
+    return out;
+}
+
+// Calls `each(x, z, ground, normal, item, h4, h5)` for every placement of layer `index` in the
+// cell, in a fixed order: its own rules, and none within its avoid rules' distances of the layers
+// it avoids. scatter_cell and scatter_canopy walk the same points.
+template <typename Each>
+void for_placements(std::span<const ScatterLayer> layers, usize index, const Terrain& terrain, CellCoord cell,
+                    const Each& each) {
+    const ScatterLayer& layer = layers[index];
+    if (!layer.visible || layer.items.empty()) return;
+    const Avoided avoided = avoided_near(layers, index, terrain, cell);
+    for_points(layer, terrain, cell.x * k_cell_size, cell.z * k_cell_size, (cell.x + 1) * k_cell_size,
+               (cell.z + 1) * k_cell_size,
+               [&](double x, double z, double ground, const Vec3& normal, u32 item, u64 h4, u64 h5) {
+                   if (!(cell_of({x, 0.0, z}) == cell)) return; // another cell's
+                   if (avoided.near(x, z)) return;
+                   each(x, z, ground, normal, item, h4, h5);
+               });
+}
+
 float scale_of(const ScatterItem& item, u64 h4) {
     return item.scale_min + (item.scale_max - item.scale_min) * static_cast<float>(unit(h4));
 }
 
 } // namespace
 
-void scatter_cell(const ScatterLayer& layer, u32 layer_index, const Terrain& terrain, CellCoord cell,
+void scatter_cell(std::span<const ScatterLayer> layers, u32 layer_index, const Terrain& terrain, CellCoord cell,
                   std::vector<ScatterPoint>& out) {
-    if (terrain.find(cell) == nullptr) return;
-    for_placements(layer, terrain, cell, [&](double x, double z, double ground, const Vec3& normal, u32 index, u64 h4, u64 h5) {
+    if (terrain.find(cell) == nullptr || layer_index >= layers.size()) return;
+    const ScatterLayer& layer = layers[layer_index];
+    for_placements(layers, layer_index, terrain, cell, [&](double x, double z, double ground, const Vec3& normal, u32 index, u64 h4, u64 h5) {
         const ScatterItem& item = layer.items[index];
         const float scale = scale_of(item, h4);
         const Quat yaw = quat_from_axis_angle({0.0f, 1.0f, 0.0f}, static_cast<float>(unit(h5) * 2.0 * k_pi));
@@ -177,7 +292,7 @@ Canopy scatter_canopy(std::span<const ScatterLayer> layers, std::span<const std:
     for (usize l = 0; l < layers.size() && l < shapes.size(); ++l) {
         const ScatterLayer& layer = layers[l];
         const std::vector<ScatterShape>& of = shapes[l];
-        for_placements(layer, terrain, cell, [&](double x, double z, double ground, const Vec3&, u32 index, u64 h4, u64) {
+        for_placements(layers, l, terrain, cell, [&](double x, double z, double ground, const Vec3&, u32 index, u64 h4, u64) {
             if (index >= of.size()) return;
             const ScatterItem& item = layer.items[index];
             const ScatterShape& shape = of[index];
@@ -260,6 +375,23 @@ std::optional<std::string> check_scatter_layer(const ScatterLayer& l) {
         }
         if (a.from_x > a.to_x || a.from_z > a.to_z) return "an area's `from` is its lowest x and z";
     }
+    if (!l.outline.empty() && (l.outline.size() < 3 || l.outline.size() > k_max_scatter_outline)) {
+        return "an outline is 3 to " + std::to_string(k_max_scatter_outline) + " points (or none)";
+    }
+    for (const GroundPoint& p : l.outline) {
+        if (!std::isfinite(p.x) || !std::isfinite(p.z) || std::fabs(p.x) > 1e8 || std::fabs(p.z) > 1e8) {
+            return "an outline's points are within 1e8 metres";
+        }
+    }
+    if (l.avoid.size() > k_max_scatter_avoid) return "a layer avoids at most " + std::to_string(k_max_scatter_avoid) + " others";
+    for (const ScatterAvoid& a : l.avoid) {
+        if (a.layer.empty() || a.layer.size() > k_max_name_bytes) return "an avoid rule names a layer (1 to 128 bytes)";
+        if (!range(a.distance, 0.01f, k_max_scatter_avoid_distance)) return "an avoid rule's distance is 0.01 to 32 metres";
+        if (a.layer == l.name) return "a layer cannot avoid itself (its spacing and jitter keep its points apart)";
+        if (std::count_if(l.avoid.begin(), l.avoid.end(), [&](const ScatterAvoid& b) { return b.layer == a.layer; }) > 1) {
+            return "a layer avoids \"" + a.layer + "\" twice: one rule a layer";
+        }
+    }
     for (const ScatterItem& i : l.items) {
         if (i.shape == Shape::decal || i.shape == Shape::cloth) return "items are cube, sphere, plane, mesh or kit";
         if (i.shape == Shape::mesh && (i.mesh.empty() || i.mesh.size() > k_max_mesh_path_bytes)) {
@@ -291,6 +423,32 @@ std::optional<std::string> check_scatter_layer(const ScatterLayer& l) {
         if (!colour(m.base_color, 1.0f) || !range(m.roughness, 0, 1) || !range(m.metallic, 0, 1) ||
             !colour(m.emissive, 1000.0f)) {
             return "an item's material: base_color, roughness, metallic 0 to 1; emissive 0 to 1000";
+        }
+    }
+    return std::nullopt;
+}
+
+std::optional<std::string> check_scatter_layers(std::span<const ScatterLayer> layers) {
+    for (usize i = 0; i < layers.size(); ++i) {
+        for (const ScatterAvoid& a : layers[i].avoid) {
+            usize other = 0;
+            while (other < layers.size() && layers[other].name != a.layer) ++other;
+            if (other == layers.size()) {
+                return "layer \"" + layers[i].name + "\" avoids \"" + a.layer + "\", which is not a layer";
+            }
+            if (other > i) {
+                return "layer \"" + layers[i].name + "\" avoids \"" + a.layer +
+                       "\", which comes after it: a layer avoids only those before it";
+            }
+            if (a.distance > k_scatter_avoid_reach * layers[other].spacing) {
+                return "layer \"" + layers[i].name + "\" avoids \"" + a.layer + "\" by " + std::to_string(a.distance) +
+                       " m: at most " + std::to_string(static_cast<int>(k_scatter_avoid_reach)) +
+                       " times that layer's spacing (keeps each point's look-up short)";
+            }
+            if (!layers[other].avoid.empty()) {
+                return "layer \"" + layers[i].name + "\" avoids \"" + a.layer +
+                       "\", which avoids others itself: a layer avoided must avoid nothing";
+            }
         }
     }
     return std::nullopt;
