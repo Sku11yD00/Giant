@@ -1,0 +1,6 @@
+Mean 8-bit sRGB from the 1600x900 shots. The same boxes are used for every shot of one time and view (shown in sample_boxes.jpg).
+The boxes are flat, sunlit and unshadowed. They were picked automatically on the "normal" shot (brightest, lowest-variance patch).
+  h10 bank:  ice (580,462)-(640,486)  bank (850,560)-(910,580)
+  h16 bank:  ice (480,454)-(540,478)  bank (1050,604)-(1110,624)
+  h10 air30: ice (650,370)-(700,410)  bank (360,260)-(400,300)
+  h16 air30: ice (830,370)-(880,410)  bank (410,288)-(450,328)
