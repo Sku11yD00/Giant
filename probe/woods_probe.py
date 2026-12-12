@@ -12,6 +12,7 @@ all on, measured next to it, so drift cancels). Pictures are saved as
 screenshots/woods_<place>_<view>.png next to the editor.
 """
 import sys
+import tempfile
 
 from gate_common import Editor, describe, frame_stats
 from n2_gate import set_resolution, settle
@@ -23,6 +24,8 @@ PLACES = {
     "edge": ((0.0, 1.7, 135.0), (0.0, 2.0, 60.0)),
     "floor": ((-40.0, 1.7, -170.0), (-36.0, 0.0, -164.0)),
     "west": ((-170.0, 1.7, 20.0), (-230.0, 6.0, 40.0)),
+    # Looking down at the ground under the crowns, as in the owner's pictures of the shadows.
+    "down": ((10.0, 1.7, 200.0), (12.0, 0.0, 203.0)),
 }
 CHANGES = (
     ("multisampling off", {"multisampling": False}),
@@ -30,6 +33,7 @@ CHANGES = (
     ("gi off", {"gi": False}),
     ("sun shadows off", {"shadows": False}),
     ("softness 0", {"shadow_softness": 0.0}),
+    ("softness 1", {"shadow_softness": 1.0}),
     ("reflections off", {"reflections": False, "screen_space_reflections": False}),
     ("ao off", {"ambient_occlusion": False}),
     ("contact shadows off", {"contact_shadows": False}),
@@ -40,6 +44,40 @@ CHANGES = (
 def shading(editor):
     passes = editor.gpu_passes(30)
     return passes.get("shading"), passes
+
+
+def walk(editor, town_h):
+    """Stands at points 4 m apart along a line through the wood at eye height, looking along it: the shading
+    pass's time at each, and pictures where it is most."""
+    tool = editor.tool
+    xs = [(-60.0 + 4.0 * k, 150.0 + 3.0 * k) for k in range(31)]
+    points = [(x, z) for x, z in xs] + [(x, z + 2.0) for x, z in xs]
+    heights = tool("get_terrain", {"points": [list(p) for p in points]})["heights"]
+    rows = []
+    for k, (x, z) in enumerate(xs):
+        position = [x, heights[k] + 1.7, z]
+        look_at = [x + 4.0, heights[len(xs) + k] + 1.6, z + 5.0]
+        tool("set_camera", {"position": position, "look_at": look_at})
+        editor.hover(25)
+        ms, passes = shading(editor)
+        frame = editor.last_frame()
+        rows.append((ms or 0.0, k, position, look_at, frame.get("multisampled"), frame.get("samples"),
+                     passes.get("shadows"), passes.get("gi")))
+        print(f"woods_probe: walk {k} at ({x:.0f}, {z:.0f}): shading {ms if ms is None else round(ms, 2)} ms, "
+              f"multisampled {frame.get('multisampled')}, samples {frame.get('samples')}, "
+              f"shadows {passes.get('shadows')}, frame {frame.get('frame_ms', frame.get('ms'))}")
+    rows.sort(key=lambda r: -r[0])
+    for rank, (ms, k, position, look_at, *_rest) in enumerate(rows[:2]):
+        tool("set_camera", {"position": position, "look_at": look_at})
+        editor.hover(25)
+        print(f"woods_probe: walk most {rank}: point {k}, shading {ms:.2f} ms")
+        tool("capture_screenshot", {"max_width": 3840, "file_name": f"woods_walk{rank}_lit"})
+        for view in ("lighting", "shadow_filter"):
+            tool("set_render_settings", {"debug_view": view})
+            editor.hover(20)
+            tool("capture_screenshot", {"max_width": 3840, "file_name": f"woods_walk{rank}_{view}"})
+        tool("set_render_settings", {"debug_view": "lit"})
+        editor.hover(10)
 
 
 def main() -> int:
@@ -59,11 +97,16 @@ def main() -> int:
         width, height = set_resolution(editor, *size)
         print(f"woods_probe: {width}x{height} pixels")
         town_h = sandbox.build_town(tool)
+        with tempfile.TemporaryDirectory() as folder:
+            _, _, notes = sandbox.place_characters(tool, town_h, None, None, folder)
+        for note in notes:
+            print(f"woods_probe: {note}")
         base = tool("get_render_settings")
         print("woods_probe: settings: " + ", ".join(
             f"{k} {base.get(k)}" for k in ("lod_error_pixels", "multisampling", "multisampling_surfaces",
                                           "multisampling_samples", "shadow_softness", "gi", "shadows",
                                           "supersampling", "grow_pixels")))
+        walk(editor, town_h)
         for name, (at, look) in PLACES.items():
             heights = tool("get_terrain", {"points": [[at[0], at[2]], [look[0], look[2]]]})["heights"]
             position = [at[0], heights[0] + at[1], at[2]]
@@ -98,8 +141,13 @@ def main() -> int:
                 tool("set_render_settings", change)
                 editor.hover(20)
                 off, _ = shading(editor)
-                if label == "softness 0":
-                    tool("capture_screenshot", {"max_width": 3840, "file_name": f"woods_{name}_softness0"})
+                if label.startswith("softness"):
+                    tag = label.replace(" ", "")
+                    tool("capture_screenshot", {"max_width": 3840, "file_name": f"woods_{name}_{tag}"})
+                    tool("set_render_settings", {"debug_view": "lighting"})
+                    editor.hover(20)
+                    tool("capture_screenshot", {"max_width": 3840, "file_name": f"woods_{name}_{tag}_lighting"})
+                    tool("set_render_settings", {"debug_view": "lit"})
                 if label == "multisampling off":
                     tool("capture_screenshot", {"max_width": 3840, "file_name": f"woods_{name}_nomsaa"})
                 tool("set_render_settings", undo)
