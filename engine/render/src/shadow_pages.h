@@ -266,8 +266,9 @@ public:
     // this error (mesh space): at the next track(), the pages under the mesh's casters on the
     // levels that draw finer than that (by `threshold`, the LOD error in texels: detail_texel)
     // are drawn again. Pages drawn before held the coarser shape, and nothing else redraws them
-    // while nothing moves (sway() does, in wind).
-    void finer(MeshId mesh, float error, float threshold);
+    // while nothing moves (sway() does, in wind). Only pages drawn in the last `within` frames
+    // (the groups went then: a page drawn while they showed holds them), ~0: all.
+    void finer(MeshId mesh, float error, float threshold, u64 within = ~u64{0});
     // What the last track() found changed, for other shadows to follow
     // (local lights' shadows): boxes round casters that came, went or
     // moved (world space), or everything (too many to list).
@@ -380,17 +381,26 @@ private:
     };
     std::vector<MeshSeen> m_mesh_seen;
     std::vector<u8> m_mesh_stale; // scratch, by MeshId (3: finer groups came, m_mesh_finer)
-    std::vector<std::pair<MeshId, float>> m_finer; // finer() since track() last looked
+    struct Finer {
+        MeshId mesh = 0;
+        float error = 0.0f;
+        u64 within = 0;
+    };
+    std::vector<Finer> m_finer; // finer() since track() last looked
     float m_finer_threshold = 1.0f;
     std::vector<float> m_mesh_finer; // scratch, by MeshId: the largest error finer() gave
+    std::vector<u64> m_mesh_within;  // scratch, by MeshId: the most frames back finer() gave
     struct FinerBox {
         DVec3 min;
         DVec3 max;
         u32 levels = 0; // from the finest
+        u64 within = 0; // pages drawn in this many frames back
     };
     std::unordered_map<u64, FinerBox> m_finer_boxes; // scratch (track)
     // The levels from the finest whose casters draw groups an error this big (world) stood in for.
     u32 finer_levels(double error) const;
+    // Whether a world box's pages (grown as casters are) reach the level's window.
+    bool in_windows(const DVec3& min, const DVec3& max, u32 level) const;
     bool m_meshes_version_changed = false; // this track() call (scratch)
     static constexpr MeshId k_max_seen_mesh = 1u << 22; // ids noted in m_mesh_seen
     ShadowStats m_stats;

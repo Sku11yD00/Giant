@@ -8933,10 +8933,15 @@ the view, so every mesh casts at the detail its shadow texels need.
   stood in for them (`GeometryStreamer::take_shown`), and the pages under
   those meshes' casters are drawn again on the levels whose detail error
   (the LOD threshold times `detail_texel`) is no larger than that error
-  times the instance's scale: the levels that draw the new groups
+  times the instance's scale: the levels that may draw the new groups
+  (the soft levels' far pages go by the view's coarser error and may not)
   (`Renderer::follow_shown_groups`, `ShadowPages::finer`). A mesh's first
-  groups redraw every level. Skinned meshes are left out: they are posed
-  again for new groups, and their shadows follow the pose.
+  groups redraw every level. Groups that were shown before, evicted and
+  loaded again redraw only pages drawn since they went (older pages hold
+  them), and casters off the windows of those levels (far trees) redraw
+  nothing. Many squares at once redraw every page on those levels and
+  tell local lights everything changed. Skinned meshes are left out: they
+  are posed again for new groups, and their shadows follow the pose.
 - A new sun direction (taken up in steps of a quarter of a degree, so
   time of day redraws now and then, not every frame) or depth anchor
   starts a new view (lights part L1b): light space turns about the

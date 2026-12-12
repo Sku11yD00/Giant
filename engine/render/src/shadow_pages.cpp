@@ -815,13 +815,39 @@ void ShadowPages::forget_mesh(MeshId mesh) {
     }
 }
 
-void ShadowPages::finer(MeshId mesh, float error, float threshold) {
+void ShadowPages::finer(MeshId mesh, float error, float threshold, u64 within) {
     // (A mesh no caster has used yet has no pages to redraw: its casters are new when they come.)
     if (mesh >= m_mesh_seen.size() || !m_mesh_seen[mesh].known || !(error > 0.0f) || !(threshold > 0.0f)) {
         return;
     }
-    m_finer.emplace_back(mesh, error);
+    m_finer.push_back({mesh, error, within});
     m_finer_threshold = threshold;
+}
+
+bool ShadowPages::in_windows(const DVec3& min, const DVec3& max, u32 level) const {
+    if (level >= m_desc.levels || level >= m_window.size()) {
+        return false;
+    }
+    double lx0 = std::numeric_limits<double>::infinity(), ly0 = lx0;
+    double lx1 = -lx0, ly1 = -lx0;
+    for (u32 corner = 0; corner < 8; ++corner) {
+        const DVec3 l = to_light({corner & 1 ? max.x : min.x, corner & 2 ? max.y : min.y, corner & 4 ? max.z : min.z});
+        lx0 = std::min(lx0, l.x);
+        ly0 = std::min(ly0, l.y);
+        lx1 = std::max(lx1, l.x);
+        ly1 = std::max(ly1, l.y);
+    }
+    if (!std::isfinite(lx0) || !std::isfinite(ly0) || !std::isfinite(lx1) || !std::isfinite(ly1)) {
+        return true; // (for_pages_under says so: everything is redrawn)
+    }
+    const double size = page_size(level);
+    const double past = k_grown_texels * texel_size(level);
+    const Window& w = m_window[level];
+    const double x0 = double(w.x) * size;
+    const double y0 = double(w.y) * size;
+    const double x1 = x0 + size * double(k_pages_per_axis);
+    const double y1 = y0 + size * double(k_pages_per_axis);
+    return lx1 + past >= x0 && lx0 - past < x1 && ly1 + past >= y0 && ly0 - past < y1;
 }
 
 u32 ShadowPages::finer_levels(double error) const {
@@ -878,10 +904,12 @@ void ShadowPages::track(std::span<const Instance> instances, std::span<const Cel
     // Finer groups came (casters whose mesh changed otherwise are redrawn whole anyway).
     if (!m_finer.empty()) {
         m_mesh_finer.assign(m_mesh_seen.size(), -1.0f);
-        for (const auto& [id, error] : m_finer) {
-            if (id < m_mesh_stale.size() && (m_mesh_stale[id] == 0 || m_mesh_stale[id] == 3)) {
-                m_mesh_stale[id] = 3;
-                m_mesh_finer[id] = std::max(m_mesh_finer[id], error);
+        m_mesh_within.assign(m_mesh_seen.size(), 0);
+        for (const Finer& f : m_finer) {
+            if (f.mesh < m_mesh_stale.size() && (m_mesh_stale[f.mesh] == 0 || m_mesh_stale[f.mesh] == 3)) {
+                m_mesh_stale[f.mesh] = 3;
+                m_mesh_finer[f.mesh] = std::max(m_mesh_finer[f.mesh], f.error);
+                m_mesh_within[f.mesh] = std::max(m_mesh_within[f.mesh], f.within);
                 stale_any = true;
             }
         }
@@ -950,24 +978,31 @@ void ShadowPages::track(std::span<const Instance> instances, std::span<const Cel
     auto& finer_boxes = m_finer_boxes;
     finer_boxes.clear();
     u32 finer_all = 0; // past the limit: every page on this many levels from the finest
-    const auto dirty_finer = [&](const Caster& c, const Instance& in, float error) {
+    u64 finer_all_within = 0;
+    const auto dirty_finer = [&](const Caster& c, const Instance& in, float error, u64 within) {
         if (!c.live || !c.casts) {
             return;
         }
         const double scale = std::max({std::abs(double(in.scale.x)), std::abs(double(in.scale.y)),
                                         std::abs(double(in.scale.z))});
         const u32 levels = finer_levels(double(error) * scale);
-        if (levels == 0 || levels <= finer_all) {
-            return;
+        if (levels == 0 || (levels <= finer_all && within <= finer_all_within) ||
+            !in_windows(c.min, c.max, levels - 1)) {
+            return; // (nothing to redraw, or off the windows of the levels it would: a far tree)
         }
-        const auto [it, added] = finer_boxes.try_emplace(key_of(c, finer_boxes.size()), FinerBox{c.min, c.max, levels});
+        const auto [it, added] =
+            finer_boxes.try_emplace(key_of(c, finer_boxes.size()), FinerBox{c.min, c.max, levels, within});
         if (!added) {
             FinerBox& b = it->second;
             b.min = {std::min(b.min.x, c.min.x), std::min(b.min.y, c.min.y), std::min(b.min.z, c.min.z)};
             b.max = {std::max(b.max.x, c.max.x), std::max(b.max.y, c.max.y), std::max(b.max.z, c.max.z)};
             b.levels = std::max(b.levels, levels);
+            b.within = std::max(b.within, within);
         } else if (finer_boxes.size() > limit) {
-            for (const auto& [k, b] : finer_boxes) finer_all = std::max(finer_all, b.levels);
+            for (const auto& [k, b] : finer_boxes) {
+                finer_all = std::max(finer_all, b.levels);
+                finer_all_within = std::max(finer_all_within, b.within);
+            }
             finer_boxes.clear();
         }
     };
@@ -1025,7 +1060,7 @@ void ShadowPages::track(std::span<const Instance> instances, std::span<const Cel
                 dirty(c);
                 c.casts = cast;
             }
-            dirty_finer(c, in, m_mesh_finer[in.mesh]);
+            dirty_finer(c, in, m_mesh_finer[in.mesh], m_mesh_within[in.mesh]);
             continue;
         }
         if (!moved && !stale(in.mesh)) {
@@ -1068,18 +1103,26 @@ void ShadowPages::track(std::span<const Instance> instances, std::span<const Cel
     for (const auto& [key, box] : boxes) {
         invalidate(box.first, box.second);
     }
-    // (Local lights' shadows follow these too: changed_boxes. Past the limit they are not told:
-    // a lamp's faces near such a crowd keep their coarser casters.)
+    // (Local lights' shadows follow these too: changed_boxes, or past the limit changed_all.)
     if (finer_all > 0) {
+        m_track_all = true;
+    }
+    // (Pages drawn more than `within` frames back held the groups: kept.)
+    const auto since = [this](u64 within) { return m_frame > within ? m_frame - within : 0; };
+    if (finer_all > 0) {
+        const u64 from = since(finer_all_within);
         for (u32 level = 0; level < std::min(finer_all, m_desc.levels); ++level) {
             for (u32 slot = 0; slot < k_slots; ++slot) {
-                if (Page& p = page(level, slot); p.physical != k_no_page) mark_dirty(p);
+                if (Page& p = page(level, slot); p.physical != k_no_page && p.drawn_at >= from) mark_dirty(p);
             }
         }
     }
     for (const auto& [key, b] : finer_boxes) {
-        if (b.levels > finer_all) {
-            invalidate(b.min, b.max, 0, b.levels);
+        const u64 from = since(b.within);
+        if (!for_pages_under(b.min, b.max, b.levels, [&](Page& p) {
+                if (p.drawn_at >= from) mark_dirty(p);
+            })) {
+            invalidate_all();
         }
         // (A box of its own keeps to itself here too.)
         const u64 at = key >> 63 != 0 ? ((u64{1} << 63) | boxes.size()) : key;

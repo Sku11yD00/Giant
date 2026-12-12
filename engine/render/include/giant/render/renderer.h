@@ -2365,7 +2365,6 @@ private:
     // after its pages were drawn kept the merged crown's shadow while no wind redrew them). The
     // pages under the mesh's casters, on the levels fine enough to have drawn the groups, are
     // drawn again (ShadowPages::finer).
-    std::vector<std::pair<MeshId, float>> m_shown_groups; // GeometryStreamer::take_shown
     void follow_shown_groups(bool shadows_on);
     rhi::PipelineHandle m_shadow_clear_pages;
     rhi::PipelineHandle m_shadow_clear_words;

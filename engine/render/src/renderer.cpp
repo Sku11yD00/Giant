@@ -1521,13 +1521,18 @@ MeshId Renderer::add(geometry::ClusterMesh data, const std::vector<geometry::Ski
 // Groups of meshes came to show: the pages that drew what stood in for them are drawn again.
 // (Skinned meshes are posed again for them, and their shadows follow the pose.)
 void Renderer::follow_shown_groups(bool shadows_on) {
-    m_streamer->take_shown(m_shown_groups);
+    const std::vector<GeometryStreamer::Shown>& shown = m_streamer->take_shown();
     if (!shadows_on) {
         return; // (all is drawn again when shadows return)
     }
-    for (const auto& [id, error] : m_shown_groups) {
-        if (id < m_meshes.size() && m_meshes[id].live && m_meshes[id].skin == nullptr) {
-            m_shadows->finer(id, error, m_shadow_detail); // (lod_error_of the frame's settings)
+    // (The streamer's frame numbers, as update was given them this frame.)
+    const u64 now = m_device.frames_completed() + 1;
+    for (const GeometryStreamer::Shown& g : shown) {
+        if (g.mesh < m_meshes.size() && m_meshes[g.mesh].live && m_meshes[g.mesh].skin == nullptr) {
+            // Pages drawn before the groups last went held them: only those drawn since (and a
+            // frame or two more, for the clocks' step) are redrawn.
+            const u64 within = g.since == 0 || g.since > now ? ~u64{0} : now - g.since + 2;
+            m_shadows->finer(g.mesh, g.error, m_shadow_detail, within); // (lod_error_of the frame's settings)
         }
     }
 }

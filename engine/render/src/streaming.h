@@ -177,9 +177,16 @@ public:
     // The meshes whose groups came to show since the last call, each with the largest error of
     // what stood in for them (their replacements': ClusterGroup::simplified, mesh space;
     // geometry::k_terminal_error for a mesh's first groups). Whatever was drawn from such a mesh
-    // meanwhile (a cached shadow page) is coarser than it now can be wherever that error showed.
-    // Pairs of mesh and error.
-    void take_shown(std::vector<std::pair<u32, float>>& out);
+    // meanwhile (a cached shadow page) is coarser than it now can be wherever that error showed,
+    // but only if drawn since `since`: the update's frame number the newly shown groups last
+    // stopped showing (evicted), or 0 where one of them never showed (drawn from any time).
+    // Valid until the next call.
+    struct Shown {
+        u32 mesh = 0;
+        float error = 0.0f;
+        u32 since = 0;
+    };
+    const std::vector<Shown>& take_shown();
     rhi::BufferHandle residency_table(u32 mesh) const;
     u32 group_base(u32 mesh) const;
 
@@ -226,6 +233,8 @@ private:
         u32 held_until = 0;         // update count: the floor stays this low until then
         u32 shown_version = 0;
         float came = -1.0f;         // largest error of groups come to show since take_shown (-1: none)
+        u32 came_since = 0;         // the earliest of their hidden_at (take_shown's `since`)
+        std::vector<u32> hidden_at; // per group: the frame number it last stopped showing (0: never shown)
         std::vector<u64> pool_unit; // per loaded group: first unit in the pool
         std::vector<u32> last_used; // frame number
         std::vector<u32> loaded_children;
@@ -246,12 +255,12 @@ private:
 
     u64 units_of(const MeshState& m, u32 group) const;
     bool load(rhi::CommandList& cmd, MeshState& m, u32 mesh, u32 group, u32 frame_number, bool& pool_writable);
-    void evict(MeshState& m, u32 group);
+    void evict(MeshState& m, u32 group, u32 frame_number);
     bool start(u32 mesh, MeshState m, bool posed); // its own state, on m.lay
     static bool shows(const MeshState& m, u32 group) {
         return m.resident[group] != 0 && (m.lay->root[group] != 0 || m.lay->depth[group] >= m.floor);
     }
-    void came_to_show(MeshState& m, u32 group);
+    void came_to_show(MeshState& m, u32 group); // (m in m_meshes)
     void set_floor(MeshState& m, u32 floor);
     void move_floors(u32 frame_number);
     bool make_room(u64 units, u32 frame_number);
@@ -283,6 +292,7 @@ private:
     std::map<u32, u32> m_free_groups;
     std::vector<MeshState> m_meshes;
     std::vector<u32> m_came; // meshes with MeshState::came set, for take_shown
+    std::vector<Shown> m_shown_out;
     std::vector<Request> m_wanted;
     StreamingStats m_stats;
     u32 m_culls_since_usage = 0;

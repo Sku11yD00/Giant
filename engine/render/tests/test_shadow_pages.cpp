@@ -1160,7 +1160,7 @@ GIANT_TEST("shadow pages: finer groups of a mesh coming to show redraw its pages
     instances[1].position = b;
     instances[1].mesh = 2;
     instances[1].scale = {2.0f, 2.0f, 2.0f};
-    const std::vector<CellRange> cells{{0, 2, 1}};
+    std::vector<CellRange> cells{{0, 2, 1}};
     Requests r(s);
     for (u32 level = 0; level < s.levels(); ++level) {
         r.ask(s, level, a);
@@ -1221,6 +1221,27 @@ GIANT_TEST("shadow pages: finer groups of a mesh coming to show redraw its pages
     s.finer(1, geometry::k_terminal_error, threshold);
     GIANT_CHECK(levels_of(settle()) == (1u << s.levels()) - 1u);
     GIANT_CHECK(settle().empty());
+    // Groups that showed when the pages were drawn, went and came back: pages drawn before they
+    // went held them, and are kept.
+    for (int i = 0; i < 5; ++i) GIANT_CHECK(settle().empty());
+    s.finer(1, geometry::k_terminal_error, threshold, 3);
+    GIANT_CHECK(settle().empty());
+    s.finer(1, geometry::k_terminal_error, threshold, 100);
+    GIANT_CHECK(!settle().empty());
+    GIANT_CHECK(settle().empty());
+    // A caster off the windows of the levels it would redraw: nothing (a far tree).
+    instances[0].position = {3000.0, 0.0, 2.5};
+    ++cells[0].version;
+    settle();
+    GIANT_CHECK(settle().empty());
+    s.finer(1, float(between), threshold);
+    GIANT_CHECK(settle().empty());
+    GIANT_CHECK(s.changed_boxes().empty() && !s.changed_all());
+    instances[0].position = a;
+    ++cells[0].version;
+    settle();
+    while (!settle().empty()) {
+    }
     // A mesh no caster uses, and bad numbers: nothing.
     s.finer(7, geometry::k_terminal_error, threshold);
     s.finer(1, -1.0f, threshold);

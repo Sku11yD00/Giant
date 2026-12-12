@@ -252,6 +252,7 @@ bool GeometryStreamer::start(u32 mesh, MeshState m, bool posed) {
     const usize groups = m.lay->depth.size();
     m.resident.assign(groups, 0);
     m.shown.assign(groups, 0);
+    m.hidden_at.assign(groups, 0);
     // A posed mesh starts coarsest: views that want more ask for it.
     m.posed = posed;
     m.floor = posed ? m.lay->coarsest : 0;
@@ -360,21 +361,26 @@ u32 GeometryStreamer::shown_version(u32 mesh) const {
     return mesh < m_meshes.size() ? m_meshes[mesh].shown_version : 0;
 }
 
-void GeometryStreamer::take_shown(std::vector<std::pair<u32, float>>& out) {
-    out.clear();
+const std::vector<GeometryStreamer::Shown>& GeometryStreamer::take_shown() {
+    m_shown_out.clear();
     for (const u32 mesh : m_came) {
         if (mesh < m_meshes.size() && m_meshes[mesh].came >= 0.0f) {
-            out.emplace_back(mesh, m_meshes[mesh].came);
-            m_meshes[mesh].came = -1.0f;
+            MeshState& m = m_meshes[mesh];
+            m_shown_out.push_back({mesh, m.came, m.came_since});
+            m.came = -1.0f;
         }
     }
     m_came.clear();
+    return m_shown_out;
 }
 
 void GeometryStreamer::came_to_show(MeshState& m, u32 group) {
+    const u32 hidden = group < m.hidden_at.size() ? m.hidden_at[group] : 0;
     if (m.came < 0.0f) {
         m_came.push_back(static_cast<u32>(&m - m_meshes.data()));
+        m.came_since = hidden;
     }
+    m.came_since = std::min(m.came_since, hidden);
     // (NaN counts as never replaced: what stood in is unknown.)
     const float e = m.lay->error[group];
     m.came = std::max(m.came, e >= 0.0f ? e : geometry::k_terminal_error);
@@ -511,11 +517,14 @@ bool GeometryStreamer::load(rhi::CommandList& cmd, MeshState& m, u32 mesh, u32 g
     return true;
 }
 
-void GeometryStreamer::evict(MeshState& m, u32 group) {
+void GeometryStreamer::evict(MeshState& m, u32 group, u32 frame_number) {
     GIANT_ASSERT(m.resident[group] != 0 && m.lay->root[group] == 0 && m.loaded_children[group] == 0,
                  "evicting a group that must stay");
     m_alloc.free(m.pool_unit[group], units_of(m, group));
     m.resident[group] = 0;
+    if (m.shown[group] != 0) {
+        m.hidden_at[group] = std::max(frame_number, 1u); // (0: never shown)
+    }
     m.shown[group] = 0;
     --m_stats.resident_groups;
     m.pool_unit[group] = k_no_unit;
@@ -559,7 +568,7 @@ bool GeometryStreamer::make_room(u64 units, u32 frame_number) {
         MeshState& m = m_meshes[c.mesh];
         if (!m.live || c.group >= m.resident.size() || !evictable(m, c.group, frame_number)) continue;
         freed += units_of(m, c.group);
-        evict(m, c.group);
+        evict(m, c.group, frame_number);
         for (const u32 p : m.lay->links.parents_of(c.group)) {
             if (evictable(m, p, frame_number)) {
                 m_candidates.push_back({frame_number - m.last_used[p], c.mesh, p});
