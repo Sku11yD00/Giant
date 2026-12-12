@@ -2831,7 +2831,15 @@ simulation share one definition and none of it needs a GPU.
   face a third, two thirds and a whole second on. All are in the
   character's space: its root is the hips' place on the ground and their
   facing, averaged over a quarter second either side (hips sway with each
-  step), so clips must carry root motion. Looping clips go round (the next
+  step), so clips must carry root motion. A walk exported in place (hips
+  over one spot, as Character Creator's and Mixamo's "in place" motions
+  are) is given it when its file is read or added to a character
+  (`anim::travel_in_place`): the mean speed its planted foot slides back,
+  added to the joint the hips hang from at the top (at that joint's own key
+  times if they run over the whole clip, else 60 a second), so it still
+  loops; an idle's shuffle, a clip that travels already, a turn or pivot on
+  the spot (its planted feet slide less than 0.7 of their way one way) and
+  one with its feet seen planted under 5 times are left alone. Looping clips go round (the next
   round moved on and turned by what one round does, so a walk in a circle
   loops too); one-off clips cannot be jumped into within their last second.
   Each group of numbers is divided by how much it spreads and multiplied by
@@ -2840,7 +2848,10 @@ simulation share one definition and none of it needs a GPU.
   already lie further off than the best found; it allocates nothing.
   Measured: 180,000 frames (100 minutes of clips) searched in about
   0.26 ms, built in 0.1 s; building belongs on a job. `find_motion_joints`
-  finds the hips and feet by the usual rig names, `clip_loops` tells a
+  finds the hips and feet by the usual rig names (Mixamo's, Unreal's,
+  Character Creator's `CC_Base_Hip`, `CC_Base_L_Foot`: its prefix is
+  taken off first, and its `CC_Base_Pelvis` under the hips is not
+  them), `clip_loops` tells a
   loop from a one-off clip. A search takes how much the pose counts
   beside the way ahead (0 for a first frame, when no pose shows yet).
 - **The matcher** (`matcher.h`, C7b). `MotionMatcher` keeps one frame
@@ -2947,6 +2958,60 @@ runs it holds ufbx's scene, then the .glb, then the glTF read, one after
 the other (each freed before the next grows), so its peak is the largest
 of them beside what is already made, not their sum (not measured on a
 full Character Creator export yet).
+
+**Animations in files of their own** (`add_animations`). A character is
+made once and its animations over time: Character Creator's "FBX Options:
+Motion" export writes a skeleton and its clip with no mesh. Such a file is
+read by the same importer as the character (`import_fbx_animations`,
+`import_gltf_animations`: a file with no skinned mesh gives its bones, or
+the nodes its animations move and those above them, and its clips), so
+both are in metres with Y up. `anim::map_joints_by_name` matches the
+file's joints to the character's by name, once a file (the first of a
+name the file has twice is used, the rest left out and counted), and
+`anim::retarget` makes each clip the character's as retargeting usually
+goes: the file's rotations on her own build. Every joint's translation and
+scale but the hips' are her rest's (keyed ones dropped: a walk from a rig
+with longer bones does not stretch her limbs); the hips' keyed translation
+is scaled by her rest hips height over the file's (in each one's hips'
+parent units; 1 when either is not usable), so the stride fits her legs.
+A joint the clip leaves unturned is held at the file's rest rotation where
+hers differs; rest rotations that differ between rigs (an A pose against a
+T pose) are not made alike, the turns are applied as they come. A file
+from her own rig gives exactly her own clips (the same rest). Channels of
+joints she lacks are dropped and counted. A file is taken only as an
+animation of her rig: its hips and feet (`find_motion_joints`) named as
+hers, or at least half the joints its clips move named as hers; otherwise
+it is refused (a shared "Armature" alone would have every bone dropped),
+and so is a file that gives no clip at all. The scene keeps, by the
+character's mesh path, the list of its animation files
+(`Scene::character_animations`, saved as `character_animations` in scene
+and world files, sorted by mesh; set only by `set_character_animations`,
+which stamps the list with a number no list had before, so a copy of the
+scene has the same stamp and any change, an undo or a scene loaded a new
+one). `MeshLibrary` follows that list (after a command, a scene loaded, an
+undo: the main loop compares the stamp each frame, one integer): a loaded
+character whose list changed gets a new `Skinned` with its own clips and
+then each file's (`Skinned::clip_files` says which file each came from);
+one imported later gets them as it is built. The new `Skinned` copies only
+the skeleton side (skeleton, clips, capsules, rest matrices) and shares
+the body (`SkinnedBody`: clusters and parts, with their morph targets) and
+the face's wrinkles with the old, so adding a walk does not hold a
+character's geometry twice. Entities animating it pick the new one up as
+they do a reload, and motion matching's databases, kept per `Skinned` and
+list of clips, are built again. Added clip names are stable: a clip keeps
+its own name unless her own clips or an earlier file's have it, then it
+takes its file's ("walk (walk_02)", numbered on only if that is taken
+too), and `Skinned::find_clip` finds an added clip by that file-qualified
+name always (the list only grows at its end, so adding a file never
+renames a clip, and taking one off may give a later clip its plain name
+back while the qualified one still finds it). Each file is read once and
+kept for the session once it has given a character clips, named by a list
+or not, so undo and redo read nothing; a file refused, or read for a
+command that failed, is let go. It is read again by `import_mesh`'s
+`reload` of it or of its character (and every other character listing it
+is given its clips anew). Reading is a load-time step on the thread that
+asks: the main thread, for the first `add_animations` of a file, a scene
+loaded with it, and a reload (as an import is), never per frame.
 
 **Character Creator characters** (`editor/src/cc_character.h`). Reallusion
 Character Creator's FBX export writes `<name>.fbx`, `<name>.json` and a
@@ -3989,8 +4054,10 @@ its chest, with no clip of any of it. The reach is worked out from the
 skeleton alone, over whatever its clips or its matcher give: the joints
 are found by the usual rigs' names (`find_reach_joints`: Mixamo, Unreal,
 Character Creator), `plan_reach` chooses how far the hips come down and
-the trunk tips so the hand can lie at its goal (the bow first, to 1.4
-rad, then the crouch, to 0.72 of the legs), and `apply_reach` moves the
+the trunk tips so the hand can lie at its goal (the bow first, to level,
+then the crouch, to 0.72 of the legs: a Character Creator woman's arms
+are short for her height, and at an 80 degree bow her shoulder stays an
+arm's length over the ground), and `apply_reach` moves the
 hips, bends each leg so its foot stays where it stood (two-bone solves
 with a pole: knees forward, the hips let down further if the legs would
 not reach), bends the arm (its elbow out and back), and turns the hand
@@ -4199,9 +4266,12 @@ Riding and orders (part 11; `RideState`, editor/src/ride_state.h; `ride`,
 `dismount`, `get_ride`; `OrderState`, editor/src/order_state.h; `order`,
 `get_orders`). Riding: the player is set on her shoulder and carried
 there. The seat is one more kinematic body, a level slab over the shoulder
-joint (a little in toward her neck, its middle over the top of the bone
-capsules there as the file has them at rest, 0.9 of her upper arm's length
-across), sent each frame after the animation to where the pose has the
+joint (a little in toward her neck, its middle over the top of every bone
+capsule that rises from below the joint to under it as the file has them
+at rest: her upper arm's, her collar's and her chest's, which on a
+Character Creator rig is one ball rising over the round of the shoulder;
+her own upper arm's and collar's however they lie, never her neck's, her
+head's or what hangs from them; 0.9 of her upper arm's length across), sent each frame after the animation to where the pose has the
 joint and turned only as she turns on her feet, so who rides stands level
 whatever her arm does; the player is carried on it as a palm carries them
 (`PlayState::carry_on`) and it is named as hers like a limb. A shoulder
@@ -4231,7 +4301,14 @@ hand's reach from the player at the size it has (there within 0.69 of it;
 never nearer than its own radius, theirs and half a metre; aimed short by
 0.3 m a size, since a walker stops a quarter of a metre a size short of
 where it is sent; its reach is worked out once an order,
-`HandState::reach_of`, and kept as metres a scale), turns to face them, lays its hand by them and takes them (`pick_up`), sets
+`HandState::reach_of`, and kept as metres a scale; it is how near and
+how far straight before it its wrist is laid. One nearer the player than
+its hand can be laid by them, its wrist a hand's length and a little short
+of them and no nearer its feet than that reach's near end, as one grown
+beside them, backs off to past that; once there it stays until 0.9 of
+that, so it does not step back and forth; one whose band, so measured,
+is narrower than its stop is short fails at once: it cannot lay a hand by
+the player), turns to face them, lays its hand by them and takes them (`pick_up`), sets
 them on its shoulder (`ride`), or takes them off it into its hand and lays
 the hand down (`put_down`, with `withdraw`). A hand that falls short has it
 come 0.08 of its reach nearer (0.2 at the least) and try again; a player

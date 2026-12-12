@@ -1658,3 +1658,66 @@ GIANT_TEST("world: a player start saves and loads with a scene and a world, only
     GIANT_CHECK(!load_scene(R"({"format": "giant-scene", "version": 1, "player_start": {"position": [4, 5, 6]}})", plain).has_value());
     GIANT_CHECK(plain.player_start && plain.player_start->position == DVec3(4.0, 5.0, 6.0) && plain.player_start->yaw_degrees == 0.0f);
 }
+
+GIANT_TEST("world: characters' animation files save and load by character, sorted, and are checked") {
+    Scene scene;
+    GIANT_CHECK(!contains(save_scene(scene), "character_animations"));
+    scene.set_character_animations({{"people/Hero.fbx", {"people/Hero walk.fbx", "people/Hero idle.fbx"}},
+                                    {"people/Zed.glb", {"moves/wave.glb"}}});
+    GIANT_CHECK(character_animations_problem(scene.character_animations()).empty());
+    const std::string text = save_scene(scene);
+    GIANT_CHECK(contains(text, "\"character_animations\"") && contains(text, "Hero walk.fbx"));
+    Scene loaded;
+    GIANT_CHECK(!load_scene(text, loaded).has_value() && loaded.character_animations() == scene.character_animations());
+    GIANT_CHECK(save_scene(loaded) == text);
+    const Scene copy = scene;
+    GIANT_CHECK(copy.character_animations() == scene.character_animations());
+    Scene moved = std::move(loaded);
+    GIANT_CHECK(moved.character_animations() == scene.character_animations());
+    // The world's index, the same.
+    WorldIndex world;
+    world.character_animations = scene.character_animations();
+    WorldIndex back;
+    GIANT_CHECK(!load_world_index(save_world_index(world), back).has_value() &&
+                back.character_animations == world.character_animations);
+    // A file written by hand out of order is read sorted by character (the files' own order kept).
+    const std::string head = R"({"format": "giant-scene", "version": 1, "character_animations": )";
+    Scene read;
+    GIANT_CHECK(!load_scene(head + R"([{"mesh": "b.glb", "files": ["y.glb", "x.glb"]}, {"mesh": "a.glb", "files": ["z.glb"]}]})", read)
+                     .has_value());
+    GIANT_CHECK(read.character_animations() ==
+                (std::vector<CharacterAnimations>{{"a.glb", {"z.glb"}}, {"b.glb", {"y.glb", "x.glb"}}}));
+    // Refused: a character twice, a file twice, none, a path that is not text, keys it does not know.
+    for (const char* bad : {R"([{"mesh": "a.glb", "files": ["x.glb"]}, {"mesh": "a.glb", "files": ["y.glb"]}]})",
+                            R"([{"mesh": "a.glb", "files": ["x.glb", "x.glb"]}]})", R"([{"mesh": "a.glb", "files": []}]})",
+                            R"([{"mesh": "a.glb"}]})", R"([{"mesh": "", "files": ["x.glb"]}]})",
+                            R"([{"mesh": "a.glb", "files": [3]}]})", R"([{"mesh": "a.glb", "files": ["x.glb"], "speed": 2}]})",
+                            R"({"mesh": "a.glb"}})"}) {
+        Scene refused;
+        GIANT_CHECK(load_scene(head + bad, refused).has_value());
+    }
+}
+
+GIANT_TEST("world: a scene's list of characters' animation files is stamped anew whenever it is set") {
+    // What the editor's mesh library follows each frame by its stamp: a new one with every change
+    // (an undo putting an old list back, a loaded scene), the same one in a copy.
+    Scene scene;
+    GIANT_CHECK(scene.character_animations_stamp() == 0);
+    scene.set_character_animations({{"a.glb", {"x.glb"}}});
+    const u64 first = scene.character_animations_stamp();
+    GIANT_CHECK(first != 0);
+    const Scene copy = scene;
+    GIANT_CHECK(copy.character_animations_stamp() == first);
+    scene.set_character_animations({});
+    const u64 emptied = scene.character_animations_stamp();
+    GIANT_CHECK(emptied != first && emptied != 0 && scene.character_animations().empty());
+    scene.set_character_animations(copy.character_animations()); // the same list put back: still a new stamp
+    GIANT_CHECK(scene.character_animations_stamp() != first && scene.character_animations_stamp() != emptied);
+    Scene loaded;
+    GIANT_CHECK(!load_scene(save_scene(scene), loaded).has_value());
+    GIANT_CHECK(loaded.character_animations() == scene.character_animations() &&
+                loaded.character_animations_stamp() != scene.character_animations_stamp() && loaded.character_animations_stamp() != 0);
+    Scene moved = std::move(loaded);
+    GIANT_CHECK(moved.character_animations().size() == 1 && loaded.character_animations_stamp() == 0 &&
+                loaded.character_animations().empty());
+}

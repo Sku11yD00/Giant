@@ -4,6 +4,8 @@
 #include <cctype>
 #include <cmath>
 #include <initializer_list>
+#include <limits>
+#include <string_view>
 
 namespace giant::anim {
 
@@ -207,10 +209,17 @@ MotionJoints find_motion_joints(const Skeleton& skeleton) {
     const auto is_any = [](const std::string& name, std::initializer_list<const char*> of) {
         return std::any_of(of.begin(), of.end(), [&](const char* n) { return name == n; });
     };
+    // Character Creator names every joint "CC_Base_..." and its hips "CC_Base_Hip", with a
+    // "CC_Base_Pelvis" under them: that one is not the hips.
+    constexpr std::string_view k_character_creator = "ccbase";
     for (usize i = 0; i < skeleton.names.size() && i < skeleton.size(); ++i) {
-        const std::string name = plain(skeleton.names[i]);
+        std::string name = plain(skeleton.names[i]);
+        const bool character_creator = name.starts_with(k_character_creator);
+        if (character_creator) name.erase(0, k_character_creator.size());
         const u32 j = static_cast<u32>(i);
-        if (joints.hips == k_no_joint && is_any(name, {"hips", "pelvis", "hip"})) joints.hips = j;
+        if (character_creator ? name == "hip" : is_any(name, {"hips", "pelvis", "hip"})) {
+            if (joints.hips == k_no_joint) joints.hips = j;
+        }
         if (joints.left_foot == k_no_joint && is_any(name, {"leftfoot", "footl", "lfoot", "footleft"})) {
             joints.left_foot = j;
         }
@@ -249,6 +258,108 @@ bool clip_loops(const Skeleton& skeleton, const Clip& clip, const MotionJoints& 
         if (!(length(pa - pb) <= tolerance)) return false;
     }
     return true;
+}
+
+Vec3 travel_in_place(const Skeleton& skeleton, Clip& clip, const MotionJoints& joints) {
+    constexpr float k_rate = 30.0f;       // frames a second the feet are read at
+    constexpr float k_keys_rate = 60.0f;  // a second, for hips keyed anew
+    constexpr float k_least_seconds = 0.5f;
+    constexpr float k_hips_share = 0.25f; // hips going this much of the feet's way already travel
+    constexpr float k_least_speed = 1.0f / 6.0f; // of the hips' rest height, a second
+    constexpr float k_ground = 0.03f;     // of the hips' rest height: a foot this near the ground stands
+    constexpr usize k_least_planted = 5;  // frames a foot is seen planted, fewer: too few to tell
+    constexpr float k_one_way = 0.7f;     // of how far its planted feet slide, how far one way (a turn on the spot slides round)
+    const usize n = skeleton.size();
+    if (!joints_in(joints, n) || !validate(skeleton).empty() || !validate(clip, skeleton, k_any_morphs).empty() ||
+        !(clip.duration >= k_least_seconds)) {
+        return {};
+    }
+    std::vector<JointTransform> local(n);
+    std::vector<Mat4> model(n);
+    model_matrices(skeleton, skeleton.rest, model);
+    const float tall = place_of(model[joints.hips]).y -
+                       std::min(place_of(model[joints.left_foot]).y, place_of(model[joints.right_foot]).y);
+    if (!(tall > 0.0f)) return {};
+
+    // The foot planted each frame (the lower, near the ground: within k_ground of her hips' height
+    // over the lowest either foot comes), and how it slides from one frame to the next.
+    const usize frames = static_cast<usize>(std::floor(clip.duration * k_rate)) + 1;
+    const float dt = clip.duration / static_cast<float>(frames - 1);
+    std::vector<Vec3> left(frames), right(frames);
+    Vec3 hips_first{}, hips_last{};
+    float ground = std::numeric_limits<float>::max();
+    for (usize i = 0; i < frames; ++i) {
+        sample(skeleton, clip, std::min(static_cast<float>(i) * dt, clip.duration), local);
+        model_matrices(skeleton, local, model);
+        left[i] = place_of(model[joints.left_foot]);
+        right[i] = place_of(model[joints.right_foot]);
+        ground = std::min({ground, left[i].y, right[i].y});
+        if (i == 0) hips_first = place_of(model[joints.hips]);
+        if (i + 1 == frames) hips_last = place_of(model[joints.hips]);
+    }
+    const auto planted_at = [&](usize i) -> const Vec3* {
+        const Vec3& foot = left[i].y <= right[i].y ? left[i] : right[i];
+        return foot.y <= ground + k_ground * tall ? &foot : nullptr;
+    };
+    Vec3 slid{};
+    float slid_far = 0.0f; // each frame's slide, whichever way
+    usize planted = 0;
+    for (usize i = 1; i < frames; ++i) {
+        const Vec3* before = planted_at(i - 1);
+        const Vec3* now = planted_at(i);
+        if (before == nullptr || now == nullptr || (before == &left[i - 1]) != (now == &left[i])) continue;
+        const Vec3 step{now->x - before->x, 0.0f, now->z - before->z};
+        slid = slid + step;
+        slid_far += length(step);
+        ++planted;
+    }
+    if (planted < k_least_planted || !(length(slid) > k_one_way * slid_far)) return {};
+    const Vec3 velocity = slid * (-1.0f / (static_cast<float>(planted) * dt));
+    const float speed = length(velocity);
+    const float hips_speed = std::hypot(hips_last.x - hips_first.x, hips_last.z - hips_first.z) / clip.duration;
+    if (!std::isfinite(speed) || speed < k_least_speed * tall || hips_speed >= k_hips_share * speed) return {};
+
+    // The travel added to the joint the hips hang from at the top (the hips, if they are a root):
+    // all of the rig goes, whatever else hangs there. In its parent's space, at its own key times if
+    // they run over all of the clip (else keyed anew).
+    u32 top = joints.hips;
+    while (skeleton.parents[top] >= 0) top = static_cast<u32>(skeleton.parents[top]);
+    std::vector<float> times;
+    usize at = clip.channels.size();
+    for (usize c = 0; c < clip.channels.size(); ++c) {
+        const Channel& ch = clip.channels[c];
+        if (ch.joint != top || ch.path != Path::translation) continue;
+        at = c;
+        if (ch.interpolation == Interpolation::linear) times = ch.times;
+    }
+    const float near_ends = 1e-4f * clip.duration;
+    if (times.size() < 2 || !(times.front() <= near_ends) || !(times.back() >= clip.duration - near_ends)) {
+        times.clear();
+        const usize keys = static_cast<usize>(std::ceil(clip.duration * k_keys_rate)) + 1;
+        for (usize k = 0; k < keys; ++k) {
+            times.push_back(clip.duration * static_cast<float>(k) / static_cast<float>(keys - 1));
+        }
+    }
+    Channel moved;
+    moved.joint = top;
+    moved.path = Path::translation;
+    moved.interpolation = Interpolation::linear;
+    moved.values.reserve(times.size());
+    const Mat4 into = affine_inverse(skeleton.root);
+    for (const float t : times) {
+        sample(skeleton, clip, t, local);
+        const Vec3 travel = velocity * t;
+        const Vec4 d = into * Vec4{travel.x, 0.0f, travel.z, 0.0f};
+        const Vec3 p = local[top].translation;
+        moved.values.push_back({p.x + d.x, p.y + d.y, p.z + d.z, 0.0f});
+    }
+    moved.times = std::move(times);
+    if (at < clip.channels.size()) {
+        clip.channels[at] = std::move(moved);
+    } else {
+        clip.channels.push_back(std::move(moved));
+    }
+    return velocity;
 }
 
 const MotionRange& MotionDatabase::range_of(u32 f) const {

@@ -112,7 +112,8 @@ public:
         float hand_long = 0.0f;
         float hand_wide = 0.0f;
         float hand_thick = 0.0f;
-        float reach_model = 0.0f;
+        float reach_model = 0.0f;   // straight before it, from its feet: how far its hand is laid
+        float near_model = 0.0f;    // and how near (nearer: under itself)
         anim::ReachGoal from;       // the move under way began here
         anim::ReachGoal shown;      // as last given to the animation
         float moved = 1.0f;         // 0 to 1 of the move
@@ -159,9 +160,17 @@ public:
     // Where `id` stands and is drawn now (a body's or a walker's pose, its size on top). False:
     // not in, or of no size.
     static bool stands(const Around& around, world::EntityId id, world::Transform& root, float& size);
-    // How far from its feet, over level ground, `id` lays a hand at the size it has now, metres
-    // (a hand of its own out: that one's). None: it has no arm to reach with.
-    std::optional<float> reach_of(const Around& around, world::EntityId id) const;
+    // How near and how far from its feet, over level ground straight before it, `id` lays a hand
+    // at the size it has now, metres (a hand of its own out: that one's), and its hand's length.
+    // None: it has no arm to reach with.
+    struct Reach {
+        float near = 0.0f; // nearer, its wrist would go under itself (0: at its feet)
+        float far = 0.0f;
+        float hand = 0.0f; // wrist to fingertips
+    };
+    std::optional<Reach> reach_of(const Around& around, world::EntityId id) const;
+    // Metres short of the player its fingertips stop when its hand is laid by them (offer_to_player).
+    static float short_of_player(const Around& around);
     // The hand taken back (one holding someone: put_down first).
     std::string withdraw(const Around& around, world::EntityId id);
 
