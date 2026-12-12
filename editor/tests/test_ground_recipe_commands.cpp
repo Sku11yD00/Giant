@@ -451,3 +451,63 @@ GIANT_TEST("ground recipe commands: rivers' water has names of its own, lakes ro
     GIANT_CHECK(f.run("set_ground_recipe", {{"steps", {ground, cliff, dip, straight, bend}}}).ok);
     GIANT_CHECK(f.state.scene.water == now);
 }
+
+GIANT_TEST("ground recipe commands: rain wears the ground inside its outline, leaves the rest alone, and is undone") {
+    Fixture f;
+    // A 5% slope (20 m at x = 0 to 7.2 m at x = 256) with hills on it.
+    const std::string slope = f.map("rain", 0, 65535, 0, 65535);
+    const Json ground = {{"kind", "import"}, {"file", slope}, {"from", {0, 0}}, {"to", {256, 256}}, {"low", 20}, {"high", 7.2}};
+    const Json hills = {{"kind", "noise"}, {"amount", 6}, {"wavelength", 48}};
+    GIANT_CHECK(f.run("set_ground_recipe", {{"steps", {ground, hills}}}).ok);
+    // Sculpted by hand far from the rain.
+    GIANT_CHECK(f.run("sculpt_terrain", {{"op", "raise"}, {"points", {{200, 200}}}, {"radius", 4}, {"strength", 2}}).ok);
+    const double mound = f.at(200, 200), outside = f.at(150, 64);
+    std::vector<double> before;
+    for (double x = 40.0; x <= 120.0; x += 2.0) before.push_back(f.at(x, 64.0));
+    const Json rain = {{"kind", "erode"}, {"amount", 2}, {"seed", 3}, {"falloff", 4},
+                       {"outline", {{32, 32}, {128, 32}, {128, 96}, {32, 96}}}};
+    ai::CommandResult r = f.run("set_ground_recipe", {{"steps", {ground, hills, rain}}});
+    GIANT_CHECK(r.ok && r.value["tiles_changed"].get<int>() >= 1);
+    double moved = 0.0;
+    usize k = 0;
+    for (double x = 40.0; x <= 120.0; x += 2.0) moved = std::max(moved, std::abs(f.at(x, 64.0) - before[k++]));
+    GIANT_CHECK(moved > 0.05);
+    GIANT_CHECK(near(f.at(150, 64), outside) && near(f.at(200, 200), mound));
+    // Read back as given.
+    const ai::CommandResult got = f.run("get_ground_recipe");
+    GIANT_CHECK(got.ok && got.value["steps"][2]["kind"] == "erode" && got.value["steps"][2]["seed"] == 3);
+    // Refused: rain with no outline.
+    Json bad = rain;
+    bad.erase("outline");
+    GIANT_CHECK(!f.run("set_ground_recipe", {{"steps", {ground, hills, bad}}}).ok);
+    // Undone, the ground is as before.
+    GIANT_CHECK(f.run("undo").ok);
+    k = 0;
+    for (double x = 40.0; x <= 120.0; x += 2.0) GIANT_CHECK(near(f.at(x, 64.0), before[k++]));
+}
+
+GIANT_TEST("ground recipe commands: hand sculpting under rain is kept when the rain changes; too much rain is refused") {
+    Fixture f;
+    GIANT_CHECK(f.run("create_terrain", {{"from", {0, 0}}, {"to", {7, 7}}, {"samples", 16}, {"height", 0}}).ok);
+    const Json hills = {{"kind", "noise"}, {"amount", 8}, {"wavelength", 64}};
+    Json rain = {{"kind", "erode"}, {"amount", 2}, {"seed", 3}, {"outline", {{0, 0}, {128, 0}, {128, 128}, {0, 128}}}};
+    GIANT_CHECK(f.run("set_ground_recipe", {{"steps", {hills, rain}}}).ok);
+    GIANT_CHECK(f.run("sculpt_terrain", {{"op", "raise"}, {"points", {{60, 60}}}, {"radius", 8}, {"strength", 2}}).ok);
+    const double sculpted = f.at(60, 60);
+    const world::GroundRecipe was = f.state.scene.recipe;
+    rain["seed"] = 4;
+    GIANT_CHECK(f.run("set_ground_recipe", {{"steps", {hills, rain}}}).ok);
+    const world::GroundRecipe now = f.state.scene.recipe;
+    const double expected = sculpted + static_cast<double>(world::recipe_height(now, {}, 60, 60)) -
+                            static_cast<double>(world::recipe_height(was, {}, 60, 60));
+    GIANT_CHECK(std::abs(f.at(60, 60) - expected) < 1.0e-3);
+    GIANT_CHECK(std::abs(expected - sculpted) > 1.0e-4); // (the rain did move it)
+    // Four steps of the most rain over 500 m each are more work than a command may do.
+    Json heavy = Json::array({hills});
+    for (int k = 0; k < 4; ++k) {
+        heavy.push_back({{"kind", "erode"}, {"amount", 4}, {"seed", k}, {"outline", {{0, 0}, {500, 0}, {500, 500}, {0, 500}}}});
+    }
+    const ai::CommandResult r = f.run("set_ground_recipe", {{"steps", heavy}});
+    GIANT_CHECK(!r.ok && r.error.find("heights through steps") != std::string::npos);
+    GIANT_CHECK(f.state.scene.recipe == now);
+}
