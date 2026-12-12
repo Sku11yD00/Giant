@@ -323,9 +323,16 @@ struct CullPush {
     u32 request_capacity;
     u32 usage;
     u32 request_counters; // whose counters count the streaming requests (the lists' own, or the frame's for a mirror's view)
-    u32 pad;
+    // Skin relief's reach past a cluster's bounds (cull.slang's relief_reach): read descriptor
+    // of a float per material, the default last (below 0: no relief; else the displacement's
+    // depth, mesh units); count 0: no table (no relief in this view).
+    u32 relief_reach;
+    u32 relief_reach_offset;
+    u32 relief_reach_count;
+    u32 pad0;
+    u32 pad1;
 };
-static_assert(sizeof(CullPush) == 112);
+static_assert(sizeof(CullPush) == 128);
 
 // skin.slang's SkinPush: poses one skinned mesh.
 struct SkinPush {

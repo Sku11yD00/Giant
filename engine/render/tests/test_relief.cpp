@@ -4,6 +4,8 @@
 // the words the GPU keeps.
 #include "relief.h"
 
+#include "giant/geometry/mesh.h"
+
 #include "giant_test.h"
 
 #include <algorithm>
@@ -147,12 +149,42 @@ GIANT_TEST("relief: two triangles sharing an edge put the same points on it, wha
 
 GIANT_TEST("relief: the frame's budget step is the first that fits") {
     const std::array<u32, 8> need{900, 500, 300, 200, 100, 50, 25, 10};
-    GIANT_CHECK(relief_pick_step(need, 1000) == 0);
-    GIANT_CHECK(relief_pick_step(need, 900) == 0);
-    GIANT_CHECK(relief_pick_step(need, 899) == 1);
-    GIANT_CHECK(relief_pick_step(need, 120) == 4);
-    GIANT_CHECK(relief_pick_step(need, 9) == k_relief_no_step);
-    GIANT_CHECK(relief_pick_step({}, 100) == k_relief_no_step);
+    const std::array<u32, 8> none{};
+    // The first pass's need is grown by half (room for the second pass's).
+    GIANT_CHECK(relief_pick_step(need, none, 1350) == 0);
+    GIANT_CHECK(relief_pick_step(need, none, 1349) == 1);
+    GIANT_CHECK(relief_pick_step(need, none, 750) == 1);
+    GIANT_CHECK(relief_pick_step(need, none, 180) == 4);
+    GIANT_CHECK(relief_pick_step(need, none, 14) == k_relief_no_step);
+    GIANT_CHECK(relief_pick_step({}, none, 100) == k_relief_no_step);
+    // Last frame's whole need, where it is larger, rules: a second pass that took much
+    // (a view just uncovered) keeps its room next frame.
+    const std::array<u32, 8> last{2000, 1200, 700, 400, 150, 60, 30, 12};
+    GIANT_CHECK(relief_pick_step(need, last, 1350) == 1);
+    GIANT_CHECK(relief_pick_step(need, last, 700) == 2);
+    GIANT_CHECK(relief_pick_step(need, last, 160) == 4);
+    GIANT_CHECK(relief_pick_step(need, {}, 1350) == 0); // (none kept: nothing)
+}
+
+GIANT_TEST("relief: the expected need grows the first pass's, never wraps, and keeps last frame's") {
+    GIANT_CHECK(relief_expected_need(0, 0) == 0);
+    GIANT_CHECK(relief_expected_need(100, 0) == 150);
+    GIANT_CHECK(relief_expected_need(101, 0) == 152); // (rounded up)
+    GIANT_CHECK(relief_expected_need(100, 400) == 400);
+    GIANT_CHECK(relief_expected_need(0xFFFF'FFFFu, 0) == 0xFFFF'FFFFu);
+    GIANT_CHECK(relief_expected_need(3'000'000'000u, 5) == 0xFFFF'FFFFu);
+}
+
+GIANT_TEST("relief: an edge is pinned (never cut) only when both its ends are fixed and flat") {
+    using geometry::k_relief_fixed;
+    using geometry::k_relief_flat;
+    using geometry::k_relief_vertex;
+    const u32 pinned = k_relief_vertex | k_relief_fixed | k_relief_flat;
+    GIANT_CHECK(relief_edge_pinned(pinned, pinned));
+    GIANT_CHECK(!relief_edge_pinned(pinned, k_relief_vertex)); // (an edge from a border inward)
+    GIANT_CHECK(!relief_edge_pinned(pinned, k_relief_vertex | k_relief_fixed)); // (a uv seam's end is rounded)
+    GIANT_CHECK(!relief_edge_pinned(k_relief_vertex | k_relief_fixed, k_relief_vertex | k_relief_fixed));
+    GIANT_CHECK(!relief_edge_pinned(k_relief_vertex | k_relief_flat, pinned));
 }
 
 GIANT_TEST("relief: patches and refined triangles pack into the GPU's words") {

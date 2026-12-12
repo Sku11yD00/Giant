@@ -54,6 +54,18 @@ std::string inside(const Json* texture) {
 // A material Character Creator names as skin (drawn as skin whatever its plain shader says).
 bool skin_name(std::string_view name) { return name.starts_with("Std_Skin_") || name.starts_with("Ga_Skin_"); }
 
+// The shader a material is drawn with: its own, but skin for a plain one named as skin.
+CcShader drawn_as(CcShader shader, std::string_view name) {
+    return shader == CcShader::plain && skin_name(name) ? CcShader::skin : shader;
+}
+
+// Whether a material drawn with `shader` (drawn_as) takes a skin look, and with it skin
+// relief's displacement map: apply_cc_material's cases that call skin_of. cc_image_names
+// asks the same, so a game's files hold every map a look reads.
+bool takes_skin_look(CcShader shader) {
+    return shader == CcShader::skin || shader == CcShader::flesh || shader == CcShader::tongue;
+}
+
 CcShader shader_of(std::string_view name) {
     if (name == "RLSkin" || name == "RLHead") return CcShader::skin;
     if (name == "RLEye") return CcShader::eye;
@@ -287,10 +299,8 @@ std::vector<std::string> cc_image_names(const CcCharacter& character) {
         for (const std::string* image : {&m.base_color, &m.normal, &m.roughness, &m.metallic, &m.occlusion, &m.opacity, &m.micro_normal}) {
             if (!image->empty() && std::find(names.begin(), names.end(), *image) == names.end()) names.push_back(*image);
         }
-        // (A displacement map only where it is used: skin's relief, as apply_cc_material makes skin.)
-        const bool skin = m.shader == CcShader::skin ||
-                          (m.shader == CcShader::plain && skin_name(name));
-        if (skin && !m.displacement.empty() && std::find(names.begin(), names.end(), m.displacement) == names.end()) {
+        // (A displacement map only where it is used: a skin look's relief.)
+        if (takes_skin_look(drawn_as(m.shader, name)) && !m.displacement.empty() && std::find(names.begin(), names.end(), m.displacement) == names.end()) {
             names.push_back(m.displacement);
         }
         if (m.wrinkles) {
@@ -400,8 +410,7 @@ CcPart apply_cc_material(const CcMaterial& cc, std::string_view name, const std:
         material.eye.reset();
         material.skin = skin;
     };
-    const bool skin_named = skin_name(name);
-    switch (cc.shader == CcShader::plain && skin_named ? CcShader::skin : cc.shader) {
+    switch (drawn_as(cc.shader, name)) {
     case CcShader::skin:
         solid();
         skin_of(cc.number("MicroNormal Tiling", 20.0), 1.0f);

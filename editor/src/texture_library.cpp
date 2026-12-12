@@ -315,7 +315,11 @@ TextureLibrary::Ref TextureLibrary::request(const world::SkinLook& skin) {
 TextureLibrary::Ref TextureLibrary::request_displacement(const world::SkinLook& skin) {
     Key key;
     key.path = skin.displacement;
-    key.slot = Slot::occlusion; // (one linear channel, red)
+    // (One linear channel, red, read from an 8-bit image and cooked as a mask (BC4: 8 bits a
+    // block's ends, steps between): at most 256 heights across displacement_depth. At a
+    // giant's scale a few millimetres are drawn centimetres deep, so a smooth slope in the
+    // map can show as terraces of depth / 255 up close; a 16-bit format would hold it.)
+    key.slot = Slot::occlusion;
     return request(key);
 }
 

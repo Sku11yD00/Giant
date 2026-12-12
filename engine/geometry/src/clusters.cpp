@@ -322,6 +322,10 @@ namespace {
 // uvs alone fixed; and so is every place on an edge of the original
 // triangles (depth 0) that is not shared by exactly two of them (the open
 // border, or more than two faces).
+// Places match bit for bit: two vertices a hair apart (a seam the exporter
+// welded inexactly) are two places, each on an open border, so both are
+// pinned fixed and flat. That is safe (no crack: neither moves; the seam is
+// only not rounded or displaced), and costs nothing where seams are exact.
 std::vector<u32> relief_words(const ClusterMesh& mesh, std::span<const SkinWeights> weights,
                               std::span<const MorphTarget> morphs) {
     const usize n = mesh.vertices.size();

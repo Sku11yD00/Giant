@@ -3376,7 +3376,12 @@ red is the height over the mesh's uvs, and `displacement_depth`, mesh
 units its whole range spans; `RenderSettings::skin_relief`, default on;
 `RendererDesc::relief_triangles`, default 2^18). Only opaque one-sided
 skin of a skinned mesh, in the main view, with GPU culling; mirrors,
-shadows and CPU culling draw the triangles as they are.
+shadows and CPU culling draw the triangles as they are. Rounding is on
+by default (levels 5, even with no map), so existing skinned scenes'
+close-up silhouettes change (rounder, by up to 3/8 of an edge between
+differing normals): to draw a look as before, set its `relief_levels` to
+0 (`set_entity`'s `skin`), or turn relief off for the whole view
+(`set_render_settings` `skin_relief` false, or the panel's toggle).
 - Which vertices may move: `build_skinned_clusters` gives each vertex a
   relief word in the mesh's otherwise empty grow word (`geometry/mesh.h`
   `k_relief_*`): refinable; `fixed` (never displaced) where vertices at
@@ -3384,17 +3389,24 @@ shadows and CPU culling draw the triangles as they are.
   edges, part borders) or lie on an open border; `flat` (never rounded)
   where the normal, weights or morphs differ or the border is open. Two
   sides of a seam then put the same points on it whatever their maps.
+  Places match bit for bit, so a seam welded inexactly (two places a
+  hair apart) is two open borders, pinned: safe, only not rounded.
 - Each edge is cut by its own length on screen alone
   (`src/relief.h`'s `relief_segments`: 4 pixels a segment at budget step
   0, at most 2^levels; an edge wholly outside one frustum plane, by its
-  length and the displacement's reach, is not cut), so the two triangles
-  that share it cut it alike. A triangle is a patch of N x N small
+  rounding's reach (3/8 of its length) and the displacement's, is not
+  cut; an edge both of whose ends are fixed and flat, a pinned border, is
+  never cut: `relief_edge_pinned`), so the two triangles that share it
+  cut it alike. A triangle is a patch of N x N small
   triangles, N its edges' most; grid points on an edge cut fewer times
   slide to that edge's own points (triangles there fold to nothing, none
   turns over: `relief_spot`, tested for every cut up to 12). Points on an
   edge are worked out from its two ends in one order (by their positions'
   bits) and corners never move: no cracks between triangles, clusters or
-  meshes' parts of one look. Points are rounded toward the corners'
+  meshes' parts of one look (an edge's points are reached through one
+  call, and their positions, `vs_relief`'s and the plain draw's
+  `world_at` / `clip_at`, are `precise`, so no shader contracts them
+  differently). Points are rounded toward the corners'
   normals (Phong tessellation, 0.75) unless a corner is flat, then pushed
   along the interpolated normal by the map less the corners' own heights
   (the mesh's shape is the map's mean already), times the share of
@@ -3404,9 +3416,10 @@ shadows and CPU culling draw the triangles as they are.
   relief"): skin clusters with relief whose bounding sphere spans more
   than 4 pixels are candidates (65,536 a pass); each pass counts the
   triangles every candidate takes at each of 8 budget steps (each 2^(1/2)
-  coarser), and the first picks the first step that fits 7/8 of the
-  budget and whose whole need last frame (both passes, kept after the
-  candidates' list; a budget count, not an image) fitted all of it, for
+  coarser), and the first picks the first step whose expected need fits
+  the budget: the larger of its own need times 1.5 (room for the second
+  pass) and the whole need last frame (both passes, kept after the
+  candidates' list; a budget count, not an image; `relief_expected_need`), for
   every cluster of the frame alike (so the budget never refines one
   cluster beside a coarser one); each candidate with an edge cut lists
   a patch per triangle and its small triangles (room taken only when
@@ -3426,10 +3439,13 @@ shadows and CPU culling draw the triangles as they are.
   candidates in it, a cluster is drawn plain
   (`last_frame.skin_relief.plain`), which can open a thin crack beside a
   refined neighbour for that frame (the next frame's step makes room); past
-  the candidates in the first pass, no relief that frame. Culling is by
-  the plain clusters' bounds, so relief bulging past a cluster at the
-  screen's edge can be cut a frame. Looks with different levels meet only
-  at pinned borders (straight edges, cut differently: a T-junction).
+  the candidates in the first pass, no relief that frame. Culling grows a
+  relief material's bounds (`cull.slang`'s `relief_reach`, from a float
+  per material the renderer sends in the main view alone) by rounding's
+  most (3/4 of the radius) and the displacement's depth, both times the
+  instance's scale, so relief bulging past a cluster is not culled. Looks
+  with different levels meet only at pinned borders, which are never cut
+  (straight on both sides: no T-junction).
 - Cost (RTX 3060, by estimate; not measured): nothing without skin in
   reach. With a giant's skin filling a 1440p screen up close, the build
   passes are a few dispatches over at most a few thousand clusters

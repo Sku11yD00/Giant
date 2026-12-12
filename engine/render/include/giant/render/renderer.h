@@ -2635,6 +2635,7 @@ private:
     std::vector<gpu::MeshEntry> m_table; // the mesh table
     std::vector<gpu::Material> m_gpu_materials;
     std::vector<gpu::MaterialWind> m_gpu_wind; // per material, the default last
+    std::vector<float> m_gpu_relief_reach;     // skin relief's per material, the default last (FrameData::relief_reach)
     std::vector<u8> m_material_sways;          // per material (the default last): 1 if it sways
     struct SwayBox {
         u64 square = 0; // the 32 m square of its centre

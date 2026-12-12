@@ -17,6 +17,8 @@
 //     skin cluster alike (relief_pick_step), so a budget too small for the
 //     view makes everything coarser, never some clusters refined beside
 //     others that are not.
+//   - An edge both of whose ends are pinned (fixed and flat: a material's
+//     or part's border) is never cut (relief_edge_pinned).
 #pragma once
 #include "giant/core/math.h"
 #include "giant/core/types.h"
@@ -33,10 +35,12 @@ inline constexpr float k_relief_pixels = 4.0f;
 // Budget steps (step k: k_relief_pixels * 2^(k/2)); k_relief_no_step: no relief this frame.
 inline constexpr u32 k_relief_steps = 8;
 inline constexpr u32 k_relief_no_step = k_relief_steps;
-// How much of the budget the first raster pass may take: the second pass
-// (what the first found hidden behind last frame's depth) refines with the
-// same step and needs room of its own.
-inline constexpr float k_relief_first_share = 0.875f;
+// The first raster pass's need is counted this many times over when the
+// frame's step is picked: the second pass (what the first found hidden
+// behind last frame's depth) refines with the same step and needs room of
+// its own, and past the room its clusters are drawn plain beside refined
+// ones (a crack for a frame).
+inline constexpr float k_relief_first_growth = 1.5f;
 // The rounding of a refined triangle toward its corners' normals (Phong
 // tessellation's shape factor, Boubekeur and Alexa 2008).
 inline constexpr float k_relief_round = 0.75f;
@@ -80,9 +84,21 @@ struct ReliefSpot {
 };
 ReliefSpot relief_spot(ReliefPoint p, u32 n, const std::array<u32, 3>& segments);
 
-// The first budget step whose triangles fit `room`; k_relief_no_step when
-// none does. `need[k]`: the triangles the view's skin takes at step k.
-u32 relief_pick_step(std::span<const u32> need, u32 room);
+// What a frame is expected to take at a step: the larger of its first
+// pass's need grown by k_relief_first_growth and last frame's whole need
+// (both passes), saturating at 2^32 - 1.
+u32 relief_expected_need(u32 first, u32 last);
+
+// The first budget step whose expected need (relief_expected_need) fits
+// `capacity`; k_relief_no_step when none does. `first[k]`: the triangles the
+// first pass's skin takes at step k; `last[k]`: last frame's whole need
+// there (missing: 0).
+u32 relief_pick_step(std::span<const u32> first, std::span<const u32> last, u32 capacity);
+
+// Whether an edge whose ends have these relief words (geometry's
+// k_relief_*) is pinned: both ends fixed and flat, so it never moves and is
+// never cut (no T-junction against a neighbour with another look).
+bool relief_edge_pinned(u32 word_a, u32 word_b);
 
 // A patch and a refined triangle as the GPU keeps them (gpu_layout.h):
 // the patch's visible-list entry (22 bits) and triangle in its cluster

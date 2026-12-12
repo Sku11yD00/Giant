@@ -1,5 +1,7 @@
 #include "relief.h"
 
+#include "giant/geometry/mesh.h"
+
 #include <algorithm>
 #include <cmath>
 
@@ -73,11 +75,22 @@ ReliefSpot relief_spot(ReliefPoint p, u32 n, const std::array<u32, 3>& segments)
     return s;
 }
 
-u32 relief_pick_step(std::span<const u32> need, u32 room) {
-    for (u32 k = 0; k < std::min<usize>(need.size(), k_relief_steps); ++k) {
-        if (need[k] <= room) return k;
+u32 relief_expected_need(u32 first, u32 last) {
+    const float grown = static_cast<float>(first) * k_relief_first_growth;
+    const u32 scaled = grown >= 4294967040.0f ? 0xFFFF'FFFFu : static_cast<u32>(std::ceil(grown));
+    return std::max(scaled, last);
+}
+
+u32 relief_pick_step(std::span<const u32> first, std::span<const u32> last, u32 capacity) {
+    for (u32 k = 0; k < std::min<usize>(first.size(), k_relief_steps); ++k) {
+        if (relief_expected_need(first[k], k < last.size() ? last[k] : 0u) <= capacity) return k;
     }
     return k_relief_no_step;
+}
+
+bool relief_edge_pinned(u32 word_a, u32 word_b) {
+    constexpr u32 pin = geometry::k_relief_fixed | geometry::k_relief_flat;
+    return (word_a & word_b & pin) == pin;
 }
 
 u32 relief_patch_word(u32 entry, u32 triangle) { return (entry & (k_relief_most_entries - 1)) | ((triangle & 127u) << 22); }

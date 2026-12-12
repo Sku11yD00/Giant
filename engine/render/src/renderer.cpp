@@ -277,6 +277,7 @@ struct Renderer::FrameData {
     bool skin = false;              // a skin material this frame (with its looks)
     bool spread = false;            // one whose look spreads its light (strength over 0)
     bool relief = false;            // skin relief's lists made and drawn this frame (main view, GPU culling)
+    rhi::TransientMemory relief_reach; // with relief: a float per material, the default last (gpu::CullPush::relief_reach)
     rhi::TransientMemory skin_looks; // gpu::SkinLook each
     u32 skin_look_count = 0;
     rhi::TransientMemory eye_looks; // gpu::EyeLook each
@@ -3186,7 +3187,14 @@ void Renderer::cull_on_gpu(rhi::CommandList& cmd, const FrameData& data) {
     CullBuffers& c = m_cull;
     // Timed apart from the raster passes and HZB builds between them.
     cmd.begin_timing("culling");
-    const gpu::CullPush base = cull_push(c, data, data.frame, true);
+    gpu::CullPush base = cull_push(c, data, data.frame, true);
+    // Skin relief's surface past its clusters' bounds (the main view's alone: shadows and
+    // mirrors draw the plain triangles).
+    if (data.relief && data.relief_reach.data != nullptr) {
+        base.relief_reach = data.relief_reach.descriptor;
+        base.relief_reach_offset = data.relief_reach.offset;
+        base.relief_reach_count = data.material_count;
+    }
     cull_first_pass(cmd, c, data, base);
     cmd.end_timing();
     if (data.relief) build_relief(cmd, data, 0);
@@ -5392,6 +5400,29 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     if (gpu && !m_valid.empty()) {
         // Skin relief: skin to refine, and room to (its lists and the draw at this many samples).
         data.relief = settings.skin_relief && relief_looks && data.skin && data.skin_look_count > 0 && relief_ready();
+        data.relief_reach = {};
+        if (data.relief) {
+            // Each material's relief reach for culling (cull.slang's relief_reach): what
+            // relief.slang's relief_look gives it, -1 for none.
+            m_gpu_relief_reach.clear();
+            for (const gpu::Material& m : m_gpu_materials) {
+                float reach = -1.0f;
+                const u32 look = (m.flags >> gpu::k_material_look_shift) & 255u;
+                const u32 not_relief = gpu::k_material_two_sided | gpu::k_material_cut_out | gpu::k_material_glass;
+                if ((m.flags & gpu::k_material_skin) != 0u && (m.flags & not_relief) == 0u && look >= 1u &&
+                    look <= data.skin_look_count && look <= frame.skin_looks.size()) {
+                    const SkinLook& sl = frame.skin_looks[look - 1u];
+                    const gpu::SkinLook g = to_gpu(sl, rhi::k_no_descriptor, texture_descriptor(sl.displacement, false));
+                    if (g.relief_levels > 0u) {
+                        reach = g.displacement != rhi::k_no_descriptor && std::isfinite(g.displacement_depth)
+                                    ? std::fabs(g.displacement_depth)
+                                    : 0.0f;
+                    }
+                }
+                m_gpu_relief_reach.push_back(reach);
+            }
+            data.relief_reach = cmd.upload(bytes_of(m_gpu_relief_reach));
+        }
         cull_on_gpu(cmd, data); // counts its raster passes in m_stats.draws
         // A mirror's view: culled and drawn here, so what it asks of streaming goes with the
         // view's own (shaded later, with the frame).

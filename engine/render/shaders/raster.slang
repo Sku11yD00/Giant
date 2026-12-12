@@ -142,21 +142,35 @@ Drawn drawn_cluster(uint id) {
 // plane), so a floor does not rise under what stands on it. (In a shadow
 // map a face the sun grazes is in effect a little nearer the sun for
 // having slid across it: architecture.md, "Growing".)
+//
+// A mesh point's place and its clip position are `precise` (world_at,
+// clip_at), shared with vs_relief: a refined triangle's corner (and a point
+// of an edge cut once) is the plain vertex's own position, so it lands on
+// the same bits as the plain triangle beside it (skinned meshes neither sway
+// nor grow, and adding their zero offsets changes no bit).
+float3 world_at(Instance inst, float3 p) {
+    precise const float3 r = to_world(inst, p);
+    return r;
+}
+float4 clip_at(Frame f, float3 world) {
+    precise const float4 r = transform(f.view_proj[0], f.view_proj[1], f.view_proj[2], f.view_proj[3], float4(world, 1.0));
+    return r;
+}
 float4 clip_position(Frame f, Drawn d, Swayer w, uint local_vertex) {
-    const float3 p = to_world(d.inst, cluster_position(read_buffer(f.pool), d.base, d.cluster, local_vertex));
+    const float3 p = world_at(d.inst, cluster_position(read_buffer(f.pool), d.base, d.cluster, local_vertex));
     const float3 swayed = p + wind_offset(f, w, p);
-    const float4 clip = transform(f.view_proj[0], f.view_proj[1], f.view_proj[2], f.view_proj[3], float4(swayed, 1.0));
+    const float4 clip = clip_at(f, swayed);
     const float3 out_by = grown(d.inst, cluster_grow(read_buffer(f.pool), d.base, d.cluster, local_vertex),
                                 grow_by(f, depth_ahead(f, swayed)));
-    const float4 moved = transform(f.view_proj[0], f.view_proj[1], f.view_proj[2], f.view_proj[3],
-                                   float4(swayed + out_by, 1.0));
+    const float4 moved = clip_at(f, swayed + out_by);
     return float4(moved.xy, clip.zw);
 }
 
 // A lamp's shadow face (local_size set): whether the cluster is inside the
 // face. A light's faces share one culling (the box round its reach), so
 // each face drops here what lies in the others (sun pages: culled per
-// level already, always).
+// level already, always). (No skin relief reach here, unlike culling's
+// relief_reach: shadow faces draw the plain triangles.)
 // Branch-free (as drawn_cluster_flat: a known 0 count could have the
 // compiler copy SetMeshOutputCounts into two arms).
 uint in_face(Frame f, Drawn d) {
@@ -300,7 +314,8 @@ VsOut vs_relief(uint vertex_id : SV_VertexID) {
     const ReliefVertex v = relief_point(relief_corner(pool, base, cluster, corners.x), relief_corner(pool, base, cluster, corners.y),
                                         relief_corner(pool, base, cluster, corners.z), rt.segments, rt.n,
                                         relief_grid_point(rt.n, rt.local, vertex_id % 3u), look, at);
-    o.position = transform(f.view_proj[0], f.view_proj[1], f.view_proj[2], f.view_proj[3], float4(to_world(inst, v.p), 1.0));
+    // (Through clip_position's own world_at and clip_at: a corner lands where the plain vertex does.)
+    o.position = clip_at(f, world_at(inst, v.p));
     o.vis = uint2(rt.entry + 1u, k_relief_refined | index);
     return o;
 }

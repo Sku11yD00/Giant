@@ -240,6 +240,9 @@ u32 material_index(const world::Material& m, SceneFrame& out, bool textured = fa
             look.detail_strength = s.detail_strength;
             look.detail_normal = out.textures != nullptr ? out.textures->id(detail) : render::k_no_texture;
             look.displacement = out.textures != nullptr ? out.textures->id(displacement) : render::k_no_texture;
+            // (Mesh units, taken as metres: FBX and glTF imports convert to them, so a CC
+            // export's millimetres of pores stay millimetres. A mesh made in other units would
+            // be displaced by that many of its own.)
             look.displacement_depth = s.displacement_depth;
             look.relief_levels = s.relief_levels;
             look.wrinkles = (key.bits[19] >> 8) != 0u ? (key.bits[19] >> 8) - 1u : render::k_no_skin_wrinkles;

@@ -124,6 +124,20 @@ GIANT_TEST("character creator: the export's JSON is read by material: its maps, 
     const std::vector<std::string> images = cc_image_names(*cc);
     GIANT_CHECK(std::find(images.begin(), images.end(), "textures/body_Displacement.png") != images.end());
     GIANT_CHECK(std::find(images.begin(), images.end(), "textures/eye_Displacement.png") == images.end());
+    // Flesh and a tongue take a skin look too (with its relief): their maps go along as well.
+    {
+        CcCharacter mouth;
+        mouth.materials["Std_Gums"].shader = CcShader::flesh;
+        mouth.materials["Std_Gums"].displacement = "textures/gums_Displacement.png";
+        mouth.materials["Std_Tongue"].shader = CcShader::tongue;
+        mouth.materials["Std_Tongue"].displacement = "textures/tongue_Displacement.png";
+        mouth.materials["Std_Upper_Teeth"].shader = CcShader::teeth;
+        mouth.materials["Std_Upper_Teeth"].displacement = "textures/teeth_Displacement.png";
+        const std::vector<std::string> named = cc_image_names(mouth);
+        GIANT_CHECK(std::find(named.begin(), named.end(), "textures/gums_Displacement.png") != named.end());
+        GIANT_CHECK(std::find(named.begin(), named.end(), "textures/tongue_Displacement.png") != named.end());
+        GIANT_CHECK(std::find(named.begin(), named.end(), "textures/teeth_Displacement.png") == named.end());
+    }
     const auto shader = [&](const char* name) {
         const auto at = cc->materials.find(name);
         return at == cc->materials.end() ? CcShader::plain : at->second.shader;

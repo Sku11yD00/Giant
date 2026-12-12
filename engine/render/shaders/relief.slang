@@ -77,12 +77,24 @@ uint relief_segments(float pixels, uint step, uint levels) {
     return uint(ceil(s));
 }
 
+// Whether an edge whose ends have these relief words is pinned: both ends
+// fixed and flat (a material's or part's border, a hard edge, an open
+// border) never move, so the edge stays straight; it is not cut at all,
+// so a neighbour across it with another look (other levels, or no relief)
+// meets the same straight edge with no T-junction. (relief.h's
+// relief_edge_pinned.)
+bool relief_edge_pinned(uint word_a, uint word_b) {
+    const uint pin = k_relief_fixed | k_relief_flat;
+    return (word_a & word_b & pin) == pin;
+}
+
 // An edge's segments at budget step `step` (camera-relative ends): from
 // its length on screen; 1 when wholly outside one side of the view, past
-// how far relief could take it (`reach`). The same either way round.
+// how far relief could take it (`reach`, and rounding's most along an edge:
+// k_relief_round / 2 of its length). The same either way round.
 uint relief_edge_segments(Frame f, float3 a, float3 b, float reach, uint step, uint levels) {
     const float len = length(b - a);
-    const float margin = 0.25 * len + reach;
+    const float margin = 0.5 * k_relief_round * len + reach;
     [unroll] for (uint p = 0; p < 5; ++p) {
         if (dot(f.planes[p].xyz, a) + f.planes[p].w < -margin && dot(f.planes[p].xyz, b) + f.planes[p].w < -margin) {
             return 1u;
@@ -186,7 +198,10 @@ float3 relief_on_plane(ReliefCorner c, float3 p) { return p - c.n * dot(p - c.p,
 
 float relief_free(ReliefCorner c, uint pin) { return (c.word & pin) != 0u ? 0.0 : 1.0; }
 
-// Point `m` of the `segments` of the edge x to y.
+// Point `m` of the `segments` of the edge x to y. Its position is `precise`
+// (no multiply-add contracted in one shader or call site and not another):
+// the two triangles sharing the edge reach the same bits, as the CPU's
+// arithmetic would.
 ReliefVertex relief_edge_point(ReliefCorner x, ReliefCorner y, uint m, uint segments, ReliefLook look) {
     const bool kept = relief_before(x, y);
     const ReliefCorner a = kept ? x : y;
@@ -196,44 +211,50 @@ ReliefVertex relief_edge_point(ReliefCorner x, ReliefCorner y, uint m, uint segm
     if (q >= segments) return relief_as_vertex(b);
     const float t = float(q) / float(segments);
     ReliefVertex v;
-    float3 p = a.p + (b.p - a.p) * t;
-    v.n = safe_normalize(a.n + (b.n - a.n) * t, a.n);
+    precise float3 p = a.p + (b.p - a.p) * t;
+    precise const float3 n = safe_normalize(a.n + (b.n - a.n) * t, a.n);
+    v.n = n;
     v.uv = a.uv + (b.uv - a.uv) * t;
     v.t = float4(a.t.xyz + (b.t.xyz - a.t.xyz) * t, a.t.w);
     const float fa = relief_free(a, k_relief_flat);
-    const float round = fa + (relief_free(b, k_relief_flat) - fa) * t;
-    const float3 pa = relief_on_plane(a, p);
-    const float3 rounded = pa + (relief_on_plane(b, p) - pa) * t;
+    precise const float round = fa + (relief_free(b, k_relief_flat) - fa) * t;
+    precise const float3 pa = relief_on_plane(a, p);
+    precise const float3 rounded = pa + (relief_on_plane(b, p) - pa) * t;
     p += (rounded - p) * (k_relief_round * round);
     const float da = relief_free(a, k_relief_fixed);
-    const float free = da + (relief_free(b, k_relief_fixed) - da) * t;
+    precise const float free = da + (relief_free(b, k_relief_fixed) - da) * t;
     if (look.map != k_relief_no_texture && look.depth != 0.0 && free > 0.0) {
         const float lod = relief_lod(look.map, a.uv, b.uv, segments);
         const float ha = relief_height(look.map, a.uv, lod);
-        const float rise = relief_height(look.map, v.uv, lod) - (ha + (relief_height(look.map, b.uv, lod) - ha) * t);
-        p += v.n * (rise * look.depth * free);
+        precise const float rise =
+            relief_height(look.map, v.uv, lod) - (ha + (relief_height(look.map, b.uv, lod) - ha) * t);
+        p += n * (rise * look.depth * free);
     }
     v.p = p;
     return v;
 }
 
 // A point inside the patch, at weights `w` of its corners (`lod`: the map's level there).
+// (`precise` as relief_edge_point: every vertex shader that reaches it reaches the same bits.)
 ReliefVertex relief_inner_point(ReliefCorner c0, ReliefCorner c1, ReliefCorner c2, float3 w, float lod, ReliefLook look) {
     ReliefVertex v;
-    float3 p = c0.p * w.x + c1.p * w.y + c2.p * w.z;
-    v.n = safe_normalize(c0.n * w.x + c1.n * w.y + c2.n * w.z, c0.n);
+    precise float3 p = c0.p * w.x + c1.p * w.y + c2.p * w.z;
+    precise const float3 n = safe_normalize(c0.n * w.x + c1.n * w.y + c2.n * w.z, c0.n);
+    v.n = n;
     v.uv = c0.uv * w.x + c1.uv * w.y + c2.uv * w.z;
     v.t = float4(c0.t.xyz * w.x + c1.t.xyz * w.y + c2.t.xyz * w.z, c0.t.w);
-    const float round = relief_free(c0, k_relief_flat) * w.x + relief_free(c1, k_relief_flat) * w.y +
-                        relief_free(c2, k_relief_flat) * w.z;
-    const float3 rounded = relief_on_plane(c0, p) * w.x + relief_on_plane(c1, p) * w.y + relief_on_plane(c2, p) * w.z;
+    precise const float round = relief_free(c0, k_relief_flat) * w.x + relief_free(c1, k_relief_flat) * w.y +
+                                relief_free(c2, k_relief_flat) * w.z;
+    precise const float3 rounded =
+        relief_on_plane(c0, p) * w.x + relief_on_plane(c1, p) * w.y + relief_on_plane(c2, p) * w.z;
     p += (rounded - p) * (k_relief_round * round);
-    const float free = relief_free(c0, k_relief_fixed) * w.x + relief_free(c1, k_relief_fixed) * w.y +
-                       relief_free(c2, k_relief_fixed) * w.z;
+    precise const float free = relief_free(c0, k_relief_fixed) * w.x + relief_free(c1, k_relief_fixed) * w.y +
+                               relief_free(c2, k_relief_fixed) * w.z;
     if (look.map != k_relief_no_texture && look.depth != 0.0 && free > 0.0) {
         const float base = relief_height(look.map, c0.uv, lod) * w.x + relief_height(look.map, c1.uv, lod) * w.y +
                            relief_height(look.map, c2.uv, lod) * w.z;
-        p += v.n * ((relief_height(look.map, v.uv, lod) - base) * look.depth * free);
+        precise const float rise = relief_height(look.map, v.uv, lod) - base;
+        p += n * (rise * look.depth * free);
     }
     v.p = p;
     return v;
@@ -250,23 +271,18 @@ ReliefVertex relief_point(ReliefCorner c0, ReliefCorner c1, ReliefCorner c2, uin
     if (g.x == n) { at = float3(1.0, 0.0, 0.0); return relief_as_vertex(c0); }
     if (g.y == n) { at = float3(0.0, 1.0, 0.0); return relief_as_vertex(c1); }
     if (g.z == n) { at = float3(0.0, 0.0, 1.0); return relief_as_vertex(c2); }
-    if (g.z == 0u) {
-        const uint m = relief_snap(g.y, n, segments.x);
-        const float t = float(m) / float(segments.x);
-        at = float3(1.0 - t, t, 0.0);
-        return relief_edge_point(c0, c1, m, segments.x, look);
-    }
-    if (g.x == 0u) {
-        const uint m = relief_snap(g.z, n, segments.y);
-        const float t = float(m) / float(segments.y);
-        at = float3(0.0, 1.0 - t, t);
-        return relief_edge_point(c1, c2, m, segments.y, look);
-    }
-    if (g.y == 0u) {
-        const uint m = relief_snap(g.x, n, segments.z);
-        const float t = float(m) / float(segments.z);
-        at = float3(t, 0.0, 1.0 - t);
-        return relief_edge_point(c2, c0, m, segments.z, look);
+    // On an edge: its ends, how far along and its segments picked here, then one call, so
+    // the compiler has one body to contract alike (never three copies that might differ).
+    if (g.x == 0u || g.y == 0u || g.z == 0u) {
+        const uint e = g.z == 0u ? 0u : (g.x == 0u ? 1u : 2u);
+        const ReliefCorner x = e == 0u ? c0 : (e == 1u ? c1 : c2);
+        const ReliefCorner y = e == 0u ? c1 : (e == 1u ? c2 : c0);
+        const uint along = e == 0u ? g.y : (e == 1u ? g.z : g.x);
+        const uint seg = e == 0u ? segments.x : (e == 1u ? segments.y : segments.z);
+        const uint m = relief_snap(along, n, seg);
+        const float t = float(m) / float(seg);
+        at = e == 0u ? float3(1.0 - t, t, 0.0) : (e == 1u ? float3(0.0, 1.0 - t, t) : float3(t, 0.0, 1.0 - t));
+        return relief_edge_point(x, y, m, seg, look);
     }
     at = float3(g) / float(n);
     float lod = 0.0;

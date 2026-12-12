@@ -11,8 +11,9 @@
 //               (both passes: the frame's whole need, kept for the next)
 //   cs_step 2   (first pass) the first step that fits the budget, for the
 //               whole frame: every edge is cut alike, so nothing cracks;
-//               it also fits the whole of the last frame's need (what the
-//               second pass found then), so the second pass has room
+//               the need it fits is the larger of last frame's whole (what
+//               the second pass found then too) and this pass's grown by
+//               half, so the second pass has room
 //   cs_emit     a group per candidate: its triangles' edges cut at the
 //               frame's step; if any edge is cut, its patches and refined
 //               triangles are listed and its visible-list entry marked (its
@@ -37,7 +38,15 @@ static const uint k_slot_relief_need_wrapped = 81;
 static const uint k_args_relief_pick = 96;
 static const uint k_args_relief_groups = 112;
 static const uint k_args_relief_draw = 128;
-static const float k_relief_first_share = 0.875; // src/relief.h
+static const float k_relief_first_growth = 1.5; // src/relief.h
+
+// relief.h's relief_expected_need: what the frame is expected to take at a
+// step, from its first pass's need and last frame's whole (saturating).
+uint relief_expected_need(uint first, uint last) {
+    const float grown = float(first) * k_relief_first_growth;
+    const uint scaled = grown >= 4294967040.0 ? 0xFFFFFFFFu : uint(ceil(grown));
+    return max(scaled, last);
+}
 
 struct ReliefPush {
     uint frame;
@@ -121,12 +130,15 @@ void cs_step(uint3 id : SV_DispatchThreadID) {
     }
     if (push.mode == 2u) {
         // (Candidates left out: no step at all, so no cluster is refined beside one that is not.)
+        // The first step whose expected whole need fits: the larger of last frame's (both
+        // passes) and this first pass's grown by k_relief_first_growth, so the second pass
+        // (what this frame's depth shows that last frame's hid) rarely runs out of room;
+        // when it does, its clusters are drawn plain (relief_plain) for that frame.
         uint step = k_relief_no_step;
         if (counter(k_slot_relief_candidate_overflow) == 0u) {
-            const uint room = uint(float(push.capacity) * k_relief_first_share);
             RWByteAddressBuffer history = write_buffer(push.candidates);
             for (uint k = 0u; k < k_relief_steps; ++k) {
-                if (need_at(k) <= room && history.Load(history_at(k)) <= push.capacity) {
+                if (relief_expected_need(need_at(k), history.Load(history_at(k))) <= push.capacity) {
                     step = k;
                     break;
                 }
@@ -174,6 +186,10 @@ void cs_pick(uint3 group : SV_GroupID, uint tid : SV_GroupIndex) {
     const MeshEntry mesh = load_mesh(read_buffer(push.meshes), push.mesh_offset + inst.mesh * k_mesh_bytes);
     const Cluster c = load_cluster(read_buffer_nonuniform(mesh.clusters), entry.y & ~k_relief_refined);
     const uint base = group_offset(mesh, c.group);
+    // Refinable or not is read from the cluster's vertex 0 alone: build_skinned_clusters gives
+    // every vertex of a skinned mesh its relief word (k_relief_vertex) and a skinned mesh
+    // grows none, while other meshes' grow words are never taken for one (relief_refinable),
+    // so a cluster is refinable whole or not at all (whole meshes are skinned or not).
     if (base == k_not_resident || c.vertex_count == 0u ||
         !relief_refinable(read_buffer(f.pool).Load(cluster_vertex_at(base, c, 0u) + 28u))) {
         return; // (not a skinned mesh's)
@@ -226,21 +242,36 @@ ReliefCluster candidate(uint3 group) {
     return r;
 }
 
-// Triangle t's corners in the pool, camera-relative.
-void corners_of(ReliefCluster r, uint t, out float3 a, out float3 b, out float3 c) {
+// Triangle t's corners in the pool, camera-relative, and which of its edges
+// (0: a to b, 1: b to c, 2: c to a) are pinned (relief_edge_pinned).
+struct ReliefCorners {
+    float3 a;
+    float3 b;
+    float3 c;
+    bool3 pinned;
+};
+
+ReliefCorners corners_of(ReliefCluster r, uint t) {
     ByteAddressBuffer pool = read_buffer(load_frame(push.frame, push.frame_offset).pool);
     const uint3 i = cluster_triangle(pool, r.base, r.cluster, t);
-    a = to_world(r.inst, cluster_position(pool, r.base, r.cluster, i.x));
-    b = to_world(r.inst, cluster_position(pool, r.base, r.cluster, i.y));
-    c = to_world(r.inst, cluster_position(pool, r.base, r.cluster, i.z));
+    ReliefCorners o;
+    o.a = to_world(r.inst, cluster_position(pool, r.base, r.cluster, i.x));
+    o.b = to_world(r.inst, cluster_position(pool, r.base, r.cluster, i.y));
+    o.c = to_world(r.inst, cluster_position(pool, r.base, r.cluster, i.z));
+    const uint3 w = uint3(pool.Load(cluster_vertex_at(r.base, r.cluster, i.x) + 28u),
+                          pool.Load(cluster_vertex_at(r.base, r.cluster, i.y) + 28u),
+                          pool.Load(cluster_vertex_at(r.base, r.cluster, i.z) + 28u));
+    o.pinned = bool3(relief_edge_pinned(w.x, w.y), relief_edge_pinned(w.y, w.z), relief_edge_pinned(w.z, w.x));
+    return o;
 }
 
-// Its edges' segments at `step` (relief.h's relief_segments, through relief_edge_segments).
-uint3 segments_of(Frame f, ReliefCluster r, float3 a, float3 b, float3 c, uint step) {
+// Its edges' segments at `step` (relief.h's relief_segments, through relief_edge_segments;
+// a pinned edge: 1).
+uint3 segments_of(Frame f, ReliefCluster r, ReliefCorners t, uint step) {
     const float reach = abs(r.look.depth) * r.inst.max_scale;
-    return uint3(relief_edge_segments(f, a, b, reach, step, r.look.levels),
-                 relief_edge_segments(f, b, c, reach, step, r.look.levels),
-                 relief_edge_segments(f, c, a, reach, step, r.look.levels));
+    return uint3(t.pinned.x ? 1u : relief_edge_segments(f, t.a, t.b, reach, step, r.look.levels),
+                 t.pinned.y ? 1u : relief_edge_segments(f, t.b, t.c, reach, step, r.look.levels),
+                 t.pinned.z ? 1u : relief_edge_segments(f, t.c, t.a, reach, step, r.look.levels));
 }
 
 groupshared uint g_need[k_relief_steps];
@@ -260,12 +291,9 @@ void cs_need(uint3 group : SV_GroupID, uint tid : SV_GroupIndex) {
     GroupMemoryBarrierWithGroupSync();
     if (tid < r.cluster.triangle_count) {
         const Frame f = load_frame(push.frame, push.frame_offset);
-        float3 a;
-        float3 b;
-        float3 c;
-        corners_of(r, tid, a, b, c);
+        const ReliefCorners t = corners_of(r, tid);
         for (uint k = 0u; k < k_relief_steps; ++k) {
-            const uint3 s = segments_of(f, r, a, b, c, k);
+            const uint3 s = segments_of(f, r, t, k);
             const uint n = max(s.x, max(s.y, s.z));
             uint ignored;
             InterlockedAdd(g_need[k], n * n, ignored);
@@ -302,11 +330,7 @@ void cs_emit(uint3 group : SV_GroupID, uint tid : SV_GroupIndex) {
     uint n = 0u;
     if (tid < count) {
         const Frame f = load_frame(push.frame, push.frame_offset);
-        float3 a;
-        float3 b;
-        float3 c;
-        corners_of(r, tid, a, b, c);
-        s = segments_of(f, r, a, b, c, step);
+        s = segments_of(f, r, corners_of(r, tid), step);
         n = max(s.x, max(s.y, s.z));
         if (n > 1u) {
             uint ignored;

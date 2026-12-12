@@ -614,18 +614,42 @@ GIANT_TEST("textures: skin looks go to the renderer, one per skin material; thei
     }
     {
         // Relief: a displacement map (asked for as one channel), its depth and levels make a
-        // look of their own; without depth or levels the map is not asked for.
-        world::Scene reliefs;
-        reliefs.add(face);
+        // look of their own; without depth or levels the map is not asked for (each of those
+        // alone in a scene first: the library's keys outlive a scene, so a scene that asks
+        // for the map would hide one that wrongly asks too).
+        const auto map_asked = [&] {
+            usize n = 0;
+            for (const TextureLibrary::Entry& e : textures.entries()) {
+                n += e.key.path == pores && e.key.slot == TextureLibrary::Slot::occlusion ? 1u : 0u;
+            }
+            return n;
+        };
+        GIANT_CHECK(map_asked() == 0);
         world::Entity deep = face;
         deep.material.skin->displacement = pores;
         deep.material.skin->displacement_depth = 0.002f;
         deep.material.skin->relief_levels = 3;
         deep.transform.position = {2.0, 0.0, 0.0};
-        reliefs.add(deep);
         world::Entity flat = deep;
         flat.material.skin->displacement_depth = 0.0f;
         flat.transform.position = {4.0, 0.0, 0.0};
+        world::Entity level = deep;
+        level.material.skin->relief_levels = 0;
+        level.transform.position = {6.0, 0.0, 0.0};
+        for (const world::Entity& unasked : {flat, level}) {
+            world::Scene alone;
+            alone.add(unasked);
+            SceneFrame alone_frame;
+            alone_frame.textures = &textures;
+            scene_frame(alone, *renderer, meshes, alone_frame);
+            textures.finish();
+            scene_frame(alone, *renderer, meshes, alone_frame);
+            GIANT_CHECK(alone_frame.skin_looks.size() == 1 && alone_frame.skin_looks[0].displacement == render::k_no_texture);
+            GIANT_CHECK(map_asked() == 0);
+        }
+        world::Scene reliefs;
+        reliefs.add(face);
+        reliefs.add(deep);
         reliefs.add(flat);
         SceneFrame relief_frame;
         relief_frame.textures = &textures;
@@ -640,11 +664,7 @@ GIANT_TEST("textures: skin looks go to the renderer, one per skin material; thei
             GIANT_CHECK(l.displacement_depth == 0.002f && l.relief_levels == 3 && renderer->texture(l.displacement) != nullptr);
         }
         GIANT_CHECK(displaced == 1);
-        usize one_channel = 0;
-        for (const TextureLibrary::Entry& e : textures.entries()) {
-            one_channel += e.key.path == pores && e.key.slot == TextureLibrary::Slot::occlusion ? 1u : 0u;
-        }
-        GIANT_CHECK(one_channel == 1);
+        GIANT_CHECK(map_asked() == 1);
     }
     // Unused, its material is not skin for the renderer (skin's pass would
     // run for it); used again, it is.
