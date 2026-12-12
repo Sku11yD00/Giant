@@ -1,0 +1,36 @@
+[info] editor: the main thread runs a step ahead of the worker threads
+[info] platform: window created (1600x900 pixels, video driver windows)
+[info] rhi: device: d3d12 on NVIDIA GeForce RTX 5090, mesh shaders yes, shader model 6.6 yes
+[info] editor: renderer ready
+[info] audio: playing on wasapi
+[info] editor: commands ready
+[info] editor: MCP server listening on stdin/stdout
+[info] editor: first frame drawn
+[info] editor: frame time 101.340616 ms
+[info] editor: frame time 22.467618 ms
+[info] editor: frame time 12.840045 ms
+[info] editor: frame time 9.376723 ms
+[info] editor: frame time 8.848293 ms
+[info] editor: frame time 9.974446 ms
+[info] editor: frame time 20.131506 ms
+[info] editor: rendered 2670 frames
+forest_gate: NVIDIA GeForce RTX 5090 (d3d12)
+(the window is a background one: never focused, so Windows may give it less time than a window in front; the budgets were set in front)
+forest_gate: 1920x1080 pixels
+forest_gate: the rules place 10074276 trees on 14.99 km2
+forest_gate: loaded: 262144 trees placed (524288 instances, 96 cells, 2523 cut short or left out), 3748 far tiles standing for 9810306 trees from 360.99861495579177 m off; the far field begins at 314.7437809598527 m; 102103 of the instances placed are past that and shown as voxels; 16121 voxel bricks
+forest_gate: 1 hitches (over 25.0 ms); the phase most over its typical time in each: render 1
+  median ms over typical: render +21.2, end_frame +0.7, scene +0.5
+  by the flight's leg (by the stop the frames were read at: the frame of a leg's last read is counted with the next): low 1
+  inside render, most over: render/store 1
+  the main thread neither working nor waiting at a frame's begin or end (preempted, blocked on a lock or the disk, or waiting on the GPU elsewhere) over 5 ms in 1 of the 1, worst 6.5 ms; a typical frame's CPU time 8.4 ms
+forest_gate: frame time over the flight (1230 frames sampled): average 9.14 ms, 99th percentile 14.93 ms, worst 31.29 ms, 1 hitches
+forest_gate: the main thread's work in a typical frame: 8.26 ms (60 fps leaves 16.7 ms for it and the GPU together); the parts that take most, in ms: render 6.74, render/instances 2.50, render/shadow_plan 2.45, render/voxels 0.82, scatter 0.54, render/store 0.48, end_frame 0.38, scene 0.24
+forest_gate: flying low: average 9.31 ms, 99th percentile 15.00 ms, worst 31.29 ms, 1 hitches; at most 3 groups of far tiles building, 981064 voxel work; never under 3747 tiles
+forest_gate: flying climb: average 8.80 ms, 99th percentile 13.63 ms, worst 17.11 ms, 0 hitches; at most 1 groups of far tiles building, 971563 voxel work; never under 3748 tiles
+forest_gate: behind when the flight ended: 68882 voxel work, 0 bricks to light, 0 shadow pages
+forest_gate: at the end: 262144 trees placed (524288 instances), 3748 far tiles standing for 9809990 trees; the far field begins at 615.1624132881867 m, 384212 of the instances placed past that and shown as voxels
+forest_gate: pictures saved: screenshots/forest_gate_high.png, screenshots/forest_gate_low.png
+forest_gate: GPU time at the end 6.94 ms (streaming 0.00, voxels 0.00, gi 0.95, culling 0.16, raster 0.46, HZB 0.07, shadows 0.20, multisampling 0.03, ambient occlusion 0.51, contact shadows 0.02, shading 4.37, screen reflections 0.05, post 0.07, anti-aliasing 0.03, UI 0.01 ms)
+forest_gate: bounce light: 256 bricks lit a frame of 256 allowed; its time fitted as 0.81 ms however few and 0.0007 ms a brick; 0 waiting
+forest_gate: PASS

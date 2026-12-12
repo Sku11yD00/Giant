@@ -1,0 +1,52 @@
+samples 2270 every ~0.1 s (max gap 0.13 s)
+foreground apps: {'opera.exe': 2270}
+samples with giant_editor foreground: 0
+samples with an editor window above the foreground window: 0
+(z index of foreground window, z indices of editor windows): {'(53, [411])': 1455}
+every 50th sample:
+{"t": 1797074768.54, "fg": "opera.exe", "fgt": "(365) Road tripping from the second worst place yo", "fgi": 53, "eds": [], "ed_fg": false, "ed_above": false}
+{"t": 1797074773.57, "fg": "opera.exe", "fgt": "(365) Road tripping from the second worst place yo", "fgi": 53, "eds": [{"i": 411, "vis": true, "min": false, "title": "Giant Editor", "pid": 17912, "mine": true}], "ed_fg": false, "ed_above": false}
+{"t": 1797074778.59, "fg": "opera.exe", "fgt": "(365) Road tripping from the second worst place yo", "fgi": 53, "eds": [{"i": 411, "vis": true, "min": false, "title": "Giant Editor", "pid": 17912, "mine": true}], "ed_fg": false, "ed_above": false}
+{"t": 1797074783.61, "fg": "opera.exe", "fgt": "(365) Road tripping from the second worst place yo", "fgi": 53, "eds": [{"i": 411, "vis": true, "min": false, "title": "Giant Editor", "pid": 17912, "mine": true}], "ed_fg": false, "ed_above": false}
+{"t": 1797074788.63, "fg": "opera.exe", "fgt": "(365) Road tripping from the second worst place yo", "fgi": 53, "eds": [{"i": 411, "vis": true, "min": false, "title": "Giant Editor", "pid": 17912, "mine": true}], "ed_fg": false, "ed_above": false}
+{"t": 1797074793.65, "fg": "opera.exe", "fgt": "(365) Road tripping from the second worst place yo", "fgi": 53, "eds": [{"i": 411, "vis": true, "min": false, "title": "Giant Editor", "pid": 17912, "mine": true}], "ed_fg": false, "ed_above": false}
+{"t": 1797074798.68, "fg": "opera.exe", "fgt": "(365) Road tripping from the second worst place yo", "fgi": 53, "eds": [{"i": 411, "vis": true, "min": false, "title": "Giant Editor", "pid": 17912, "mine": true}], "ed_fg": false, "ed_above": false}
+{"t": 1797074803.7, "fg": "opera.exe", "fgt": "(365) Road tripping from the second worst place yo", "fgi": 53, "eds": [{"i": 411, "vis": true, "min": false, "title": "Giant Editor", "pid": 17912, "mine": true}], "ed_fg": false, "ed_above": false}
+{"t": 1797074808.73, "fg": "opera.exe", "fgt": "(365) Road tripping from the second worst place yo", "fgi": 53, "eds": [{"i": 411, "vis": true, "min": false, "title": "Giant Editor", "pid": 17912, "mine": true}], "ed_fg": false, "ed_above": false}
+{"t": 1797074813.75, "fg": "opera.exe", "fgt": "(365) Road tripping from the second worst place yo", "fgi": 53, "eds": [{"i": 411, "vis": true, "min": false, "title": "Giant Editor", "pid": 17912, "mine": true}], "ed_fg": false, "ed_above": false}
+{"t": 1797074818.76, "fg": "opera.exe", "fgt": "(365) Road tripping from the second worst place yo", "fgi": 53, "eds": [{"i": 411, "vis": true, "min": false, "title": "Giant Editor", "pid": 17912, "mine": true}], "ed_fg": false, "ed_above": false}
+{"t": 1797074823.78, "fg": "opera.exe", "fgt": "(365) Road tripping from the second worst place yo", "fgi": 53, "eds": [{"i": 411, "vis": true, "min": false, "title": "Giant Editor", "pid": 17912, "mine": true}], "ed_fg": false, "ed_above": false}
+{"t": 1797074828.8, "fg": "opera.exe", "fgt": "(365) Road tripping from the second worst place yo", "fgi": 53, "eds": [{"i": 411, "vis": true, "min": false, "title": "Giant Editor", "pid": 17912, "mine": true}], "ed_fg": false, "ed_above": false}
+{"t": 1797074833.82, "fg": "opera.exe", "fgt": "(365) Road tripping from the second worst place yo", "fgi": 53, "eds": [{"i": 411, "vis": true, "min": false, "title": "Giant Editor", "pid": 17912, "mine": true}], "ed_fg": false, "ed_above": false}
+{"t": 1797074838.84, "fg": "opera.exe", "fgt": "(365) Road tripping from the second worst place yo", "fgi": 53, "eds": [{"i": 411, "vis": true, "min": false, "title": "Giant Editor", "pid": 17912, "mine": true}], "ed_fg": false, "ed_above": false}
+{"t": 1797074843.86, "fg": "opera.exe", "fgt": "(365) Road tripping from the second worst place yo", "fgi": 53, "eds": [{"i": 411, "vis": true, "min": false, "title": "Giant Editor", "pid": 17912, "mine": true}], "ed_fg": false, "ed_above": false}
+{"t": 1797074848.88, "fg": "opera.exe", "fgt": "(365) Road tripping from the second worst place yo", "fgi": 53, "eds": [{"i": 411, "vis": true, "min": false, "title": "Giant Editor", "pid": 17912, "mine": true}], "ed_fg": false, "ed_above": false}
+{"t": 1797074853.9, "fg": "opera.exe", "fgt": "(365) Road tripping from the second worst place yo", "fgi": 53, "eds": [{"i": 411, "vis": true, "min": false, "title": "Giant Editor", "pid": 17912, "mine": true}], "ed_fg": false, "ed_above": false}
+{"t": 1797074858.92, "fg": "opera.exe", "fgt": "(365) Road tripping from the second worst place yo", "fgi": 53, "eds": [{"i": 411, "vis": true, "min": false, "title": "Giant Editor", "pid": 17912, "mine": true}], "ed_fg": false, "ed_above": false}
+{"t": 1797074863.94, "fg": "opera.exe", "fgt": "(365) Road tripping from the second worst place yo", "fgi": 53, "eds": [{"i": 411, "vis": true, "min": false, "title": "Giant Editor", "pid": 17912, "mine": true}], "ed_fg": false, "ed_above": false}
+{"t": 1797074868.96, "fg": "opera.exe", "fgt": "(365) Road tripping from the second worst place yo", "fgi": 53, "eds": [{"i": 411, "vis": true, "min": false, "title": "Giant Editor", "pid": 17912, "mine": true}], "ed_fg": false, "ed_above": false}
+{"t": 1797074874.0, "fg": "opera.exe", "fgt": "(365) Road tripping from the second worst place yo", "fgi": 53, "eds": [{"i": 411, "vis": true, "min": false, "title": "Giant Editor", "pid": 17912, "mine": true}], "ed_fg": false, "ed_above": false}
+{"t": 1797074879.02, "fg": "opera.exe", "fgt": "(365) Road tripping from the second worst place yo", "fgi": 53, "eds": [], "ed_fg": false, "ed_above": false}
+{"t": 1797074884.04, "fg": "opera.exe", "fgt": "(365) Road tripping from the second worst place yo", "fgi": 53, "eds": [], "ed_fg": false, "ed_above": false}
+{"t": 1797074889.06, "fg": "opera.exe", "fgt": "(365) Road tripping from the second worst place yo", "fgi": 53, "eds": [], "ed_fg": false, "ed_above": false}
+{"t": 1797074894.08, "fg": "opera.exe", "fgt": "(365) Road tripping from the second worst place yo", "fgi": 53, "eds": [], "ed_fg": false, "ed_above": false}
+{"t": 1797074899.1, "fg": "opera.exe", "fgt": "(365) Road tripping from the second worst place yo", "fgi": 53, "eds": [], "ed_fg": false, "ed_above": false}
+{"t": 1797074904.12, "fg": "opera.exe", "fgt": "(365) Road tripping from the second worst place yo", "fgi": 53, "eds": [], "ed_fg": false, "ed_above": false}
+{"t": 1797074909.13, "fg": "opera.exe", "fgt": "(365) Road tripping from the second worst place yo", "fgi": 53, "eds": [], "ed_fg": false, "ed_above": false}
+{"t": 1797074914.15, "fg": "opera.exe", "fgt": "(365) Road tripping from the second worst place yo", "fgi": 53, "eds": [], "ed_fg": false, "ed_above": false}
+{"t": 1797074919.17, "fg": "opera.exe", "fgt": "(365) Road tripping from the second worst place yo", "fgi": 53, "eds": [], "ed_fg": false, "ed_above": false}
+{"t": 1797074924.19, "fg": "opera.exe", "fgt": "(365) Road tripping from the second worst place yo", "fgi": 55, "eds": [], "ed_fg": false, "ed_above": false}
+{"t": 1797074929.21, "fg": "opera.exe", "fgt": "(365) Road tripping from the second worst place yo", "fgi": 55, "eds": [], "ed_fg": false, "ed_above": false}
+{"t": 1797074934.23, "fg": "opera.exe", "fgt": "(365) Road tripping from the second worst place yo", "fgi": 55, "eds": [], "ed_fg": false, "ed_above": false}
+{"t": 1797074939.25, "fg": "opera.exe", "fgt": "(365) Road tripping from the second worst place yo", "fgi": 53, "eds": [], "ed_fg": false, "ed_above": false}
+{"t": 1797074944.27, "fg": "opera.exe", "fgt": "(365) Road tripping from the second worst place yo", "fgi": 53, "eds": [], "ed_fg": false, "ed_above": false}
+{"t": 1797074949.29, "fg": "opera.exe", "fgt": "(365) Road tripping from the second worst place yo", "fgi": 53, "eds": [], "ed_fg": false, "ed_above": false}
+{"t": 1797074954.31, "fg": "opera.exe", "fgt": "(365) Road tripping from the second worst place yo", "fgi": 53, "eds": [], "ed_fg": false, "ed_above": false}
+{"t": 1797074959.35, "fg": "opera.exe", "fgt": "(365) Road tripping from the second worst place yo", "fgi": 53, "eds": [{"i": 411, "vis": true, "min": false, "title": "Giant Editor", "pid": 48844, "mine": true}], "ed_fg": false, "ed_above": false}
+{"t": 1797074964.38, "fg": "opera.exe", "fgt": "(365) Road tripping from the second worst place yo", "fgi": 53, "eds": [{"i": 411, "vis": true, "min": false, "title": "Giant Editor", "pid": 48844, "mine": true}], "ed_fg": false, "ed_above": false}
+{"t": 1797074969.4, "fg": "opera.exe", "fgt": "(365) Road tripping from the second worst place yo", "fgi": 53, "eds": [{"i": 411, "vis": true, "min": false, "title": "Giant Editor", "pid": 48844, "mine": true}], "ed_fg": false, "ed_above": false}
+{"t": 1797074974.42, "fg": "opera.exe", "fgt": "(365) Road tripping from the second worst place yo", "fgi": 53, "eds": [{"i": 411, "vis": true, "min": false, "title": "Giant Editor", "pid": 48844, "mine": true}], "ed_fg": false, "ed_above": false}
+{"t": 1797074979.44, "fg": "opera.exe", "fgt": "(365) Road tripping from the second worst place yo", "fgi": 53, "eds": [{"i": 411, "vis": true, "min": false, "title": "Giant Editor", "pid": 48844, "mine": true}], "ed_fg": false, "ed_above": false}
+{"t": 1797074984.46, "fg": "opera.exe", "fgt": "(365) Road tripping from the second worst place yo", "fgi": 53, "eds": [{"i": 411, "vis": true, "min": false, "title": "Giant Editor", "pid": 48844, "mine": true}], "ed_fg": false, "ed_above": false}
+{"t": 1797074989.48, "fg": "opera.exe", "fgt": "(365) Road tripping from the second worst place yo", "fgi": 53, "eds": [{"i": 411, "vis": true, "min": false, "title": "Giant Editor", "pid": 48844, "mine": true}], "ed_fg": false, "ed_above": false}
+{"t": 1797074994.52, "fg": "opera.exe", "fgt": "(365) Road tripping from the second worst place yo", "fgi": 53, "eds": [{"i": 411, "vis": true, "min": false, "title": "Giant Editor", "pid": 48844, "mine": true}], "ed_fg": false, "ed_above": false}
