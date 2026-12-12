@@ -996,9 +996,25 @@ float4 ps_main(WaterVaryings i) : SV_Target {
     float mirror_share = fresnel; // how much of the mirror shows (the water's, the ice's where frozen)
     if (frozen > 0.0) {
         const float3 albedo = lerp(k_ice_albedo, k_ice_snow, snowed / max(frozen, 1e-4));
-        // (The sky's light a little shut out, as the ground's beside it in its hollow:
-        // the open sky's whole read snow on ice bluer than the snow on its banks.)
-        float3 ice_light = albedo * (sky_up * 0.8 + f.sun_light.rgb * (saturate(dot(n, l)) * sun * 0.31830989));
+        // Its light from all round as the ground's beside it: the voxel world's bounce (the
+        // sunlit snow and banks round it, the sky they leave open) in the sky's place where
+        // it is found (the open sky's whole read snow on ice bluer than the snow on its banks).
+        float3 around = sky_up;
+        if (have && e.gi_on != 0u) {
+            VoxelWorld w;
+            w.pool = e.voxel_pool;
+            w.table = e.voxel_table;
+            w.levels = e.voxel_levels;
+            w.levels_offset = e.voxel_levels_offset;
+            w.level_count = e.voxel_level_count;
+            w.bricks_per_axis = e.voxel_bricks_per_axis;
+            w.stand_ins = k_no_water;
+            w.lamps = e.gi_lamps;
+            w.lamps_on = e.gi_lamps_on;
+            const float4 bounce = voxel_bounce(w, write_buffer(e.gi_light), p, float3(0.0, 1.0, 0.0));
+            around = lerp(sky_up, bounce.rgb, bounce.w);
+        }
+        float3 ice_light = albedo * (around + f.sun_light.rgb * (saturate(dot(n, l)) * sun * 0.31830989));
         if (have) {
             ice_light += albedo * lamp_diffuse(e, f, i.position.xy, p, own_view_z, n);
         }

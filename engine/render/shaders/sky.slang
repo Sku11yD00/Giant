@@ -612,8 +612,17 @@ float storm_cloud(Sky s, Storm c, float3 p, float y, float2 lean, out float rain
 float storm_tau_to_sun(Sky s, Storm c, float3 p, float y, float2 lean) {
     const float hn = saturate((y - c.base) / (c.top - c.base));
     float spread;
-    const float reach = storm_reach(c, hn, spread);
+    const float core_reach = storm_reach(c, hn, spread);
     const float2 q = p.xz - c.xz - lean * spread;
+    // Out through the side: to the tower's edge at this height, or, in the anvil (out past
+    // the tower's middle), to the anvil's own edge: its underside reaches out there at every
+    // height it has (storm_cloud), and storm_reach's narrower circle (the anvil's spread
+    // only near its top) put a lower point of it outside, sunlit: a bright line along its lip.
+    // (In the anvil: out past the tower's middle and at or over its underside there, as
+    // storm_cloud's `under`, less its lumps; the tower's sunlit sides below keep theirs.)
+    const float x = saturate((length(q) - c.radius * 0.6) / max(c.anvil - c.radius * 0.6, 1.0));
+    const bool in_anvil = x > 0.0 && hn > lerp(0.5, 0.84, x * x) - 0.08;
+    const float reach = max(core_reach, in_anvil ? c.anvil : 0.0);
     const float2 d = s.sun_direction.xz;
     const float a = dot(d, d);
     float side = 3.0e5;
@@ -626,7 +635,6 @@ float storm_tau_to_sun(Sky s, Storm c, float3 p, float y, float2 lean) {
     // out to its edge, as storm_cloud's `over`), not the tower's: the
     // underside out under the anvil, thinner above, is lit through it,
     // fading out from the tower, not dark up to a bright line at its lip.
-    const float x = saturate((length(q) - c.radius * 0.6) / max(c.anvil - c.radius * 0.6, 1.0));
     const float top_here = c.base + (c.top - c.base) * lerp(0.99, 0.9, x);
     const float up = s.sun_direction.y > 1e-3 ? max(top_here - y, 0.0) / s.sun_direction.y : 3.0e5;
     // (At least a few hundred metres of it above: a rim's underside is not lit as if outside.)
