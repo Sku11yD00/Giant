@@ -84,7 +84,7 @@ GIANT_TEST("scatter placer: cells with ground are placed as the rules say, again
     const ScatterStats s = p.stats();
     GIANT_CHECK(s.cells == 16 && s.points == 16 * 64 && s.building == 0 && s.placed == 16);
     std::vector<world::ScatterPoint> expected;
-    world::scatter_cell(scene.scatter[0], 0, scene.terrain, {2, 1}, expected);
+    world::scatter_cell(scene.scatter, 0, scene.terrain, {2, 1}, expected);
     const ScatterPlacer::Cell* cell = p.find({2, 1});
     GIANT_CHECK(cell != nullptr && cell->points.size() == expected.size());
     GIANT_CHECK(cell->points[5].transform == expected[5].transform);
@@ -951,4 +951,50 @@ GIANT_TEST("keep_damage: what simulating broke stays through stopping, undo take
     GIANT_CHECK(!run("keep_damage").ok && !run("clear_damage").ok && scene.damage_in(held) != nullptr);
     scene.clear_game_damage();
     GIANT_CHECK(run("get_physics").value["kept"]["game"]["cells"] == 0);
+}
+
+GIANT_TEST("scatter commands: outlines and avoid rules, placed in the placer, renamed with their layer") {
+    Fixture f;
+    GIANT_CHECK(f.run("create_terrain", {{"from", {0, 0}}, {"to", {127, 63}}, {"samples", 16}, {"height", 1}}).ok);
+    ai::CommandResult r = f.run("add_scatter_layer", {{"name", "trees"}, {"items", {{{"shape", "cube"}}}}, {"spacing", 8}});
+    GIANT_CHECK(r.ok && r.value["outline"].empty() && r.value["avoid"].empty());
+    r = f.run("add_scatter_layer", {{"name", "bushes"},
+                                    {"items", {{{"shape", "sphere"}}}},
+                                    {"spacing", 1.5},
+                                    {"outline", {{0, 0}, {128, 0}, {0, 64}}},
+                                    {"avoid", {{{"layer", "trees"}, {"distance", 2.5}}}}});
+    GIANT_CHECK(r.ok && r.value["outline"].size() == 3 && r.value["avoid"][0]["layer"] == "trees" &&
+                r.value["avoid"][0]["distance"] == 2.5);
+    f.scatter.finish(f.state.scene, f.state.scene.terrain.take_changes());
+    // What the placer drew keeps the rules: bushes inside the outline and 2.5 m from every tree.
+    std::vector<DVec3> trees, bushes;
+    for (const CellCoord c : f.scatter.cells()) {
+        const ScatterPlacer::Cell* cell = f.scatter.find(c);
+        for (const world::ScatterPoint& p : cell->points) (p.layer == 0 ? trees : bushes).push_back(p.transform.position);
+    }
+    GIANT_CHECK(!trees.empty() && !bushes.empty());
+    for (const DVec3& b : bushes) {
+        GIANT_CHECK(b.x / 128.0 + b.z / 64.0 <= 1.0 + 1e-9);
+        for (const DVec3& t : trees) GIANT_CHECK(std::hypot(b.x - t.x, b.z - t.z) >= 2.5);
+    }
+    // A rule naming no layer, a later layer, or itself; a layer avoided by another is not removed.
+    GIANT_CHECK(!f.run("set_scatter_layer", {{"name", "bushes"}, {"avoid", {{{"layer", "rocks"}, {"distance", 1}}}}}).ok);
+    GIANT_CHECK(!f.run("set_scatter_layer", {{"name", "bushes"}, {"avoid", {{{"layer", "bushes"}, {"distance", 1}}}}}).ok);
+    GIANT_CHECK(!f.run("set_scatter_layer", {{"name", "trees"}, {"avoid", {{{"layer", "bushes"}, {"distance", 1}}}}}).ok);
+    GIANT_CHECK(!f.run("set_scatter_layer", {{"name", "bushes"}, {"outline", {{0, 0}, {1, 1}}}}).ok);
+    GIANT_CHECK(!f.run("remove_scatter_layer", {{"name", "trees"}}).ok);
+    GIANT_CHECK(f.state.scene.scatter.size() == 2 && f.state.scene.scatter[1].avoid.size() == 1);
+    // A layer that avoids others cannot be avoided.
+    GIANT_CHECK(!f.run("add_scatter_layer", {{"name", "grass"},
+                                             {"items", {{{"shape", "plane"}}}},
+                                             {"avoid", {{{"layer", "bushes"}, {"distance", 1}}}}})
+                     .ok);
+    // Renamed: the rule follows, and undo takes both back.
+    GIANT_CHECK(f.run("set_scatter_layer", {{"name", "trees"}, {"new_name", "oaks"}}).ok);
+    GIANT_CHECK(f.state.scene.scatter[1].avoid[0].layer == "oaks");
+    GIANT_CHECK(f.run("undo").ok && f.state.scene.scatter[0].name == "trees" && f.state.scene.scatter[1].avoid[0].layer == "trees");
+    // The rules cleared: the layer can go.
+    GIANT_CHECK(f.run("set_scatter_layer", {{"name", "bushes"}, {"avoid", Json::array()}, {"outline", Json::array()}}).ok);
+    GIANT_CHECK(f.state.scene.scatter[1].avoid.empty() && f.state.scene.scatter[1].outline.empty());
+    GIANT_CHECK(f.run("remove_scatter_layer", {{"name", "trees"}}).ok);
 }

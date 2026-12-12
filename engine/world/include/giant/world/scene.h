@@ -493,6 +493,19 @@ struct ScatterArea {
     bool operator==(const ScatterArea&) const = default;
 };
 
+// A rule that keeps a layer's points away from another's: none within `distance` metres (on the
+// ground, x and z) of a point of `layer`, which must come before it in the list and avoid nothing
+// itself (so each layer is worked out from the rules alone, in one pass).
+struct ScatterAvoid {
+    std::string layer;
+    float distance = 2.0f;
+    bool operator==(const ScatterAvoid&) const = default;
+};
+constexpr usize k_max_scatter_avoid = 8;
+constexpr float k_max_scatter_avoid_distance = 32.0f; // metres: within the cells round a cell
+constexpr float k_scatter_avoid_reach = 4.0f; // an avoid distance is at most this many of the avoided layer's spacings
+constexpr usize k_max_scatter_outline = 256;          // points
+
 constexpr float k_min_scatter_spacing = 0.25f; // metres
 constexpr float k_max_scatter_spacing = 1000.0f;
 constexpr usize k_max_scatter_items = 64;
@@ -514,6 +527,8 @@ struct ScatterLayer {
     float slope_min = 0.0f;
     float slope_max = 90.0f;
     std::optional<ScatterArea> area; // none: wherever there is ground
+    std::vector<GroundPoint> outline; // none, or 3 or more points: only inside them (and the area)
+    std::vector<ScatterAvoid> avoid;  // keeps clear of earlier layers' points
     u32 seed = 1;
     bool visible = true;
     bool operator==(const ScatterLayer&) const = default;

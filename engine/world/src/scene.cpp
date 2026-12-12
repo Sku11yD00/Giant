@@ -1030,6 +1030,16 @@ Json scatter_json(std::span<const ScatterLayer> layers) {
             layer["area"] = {{"from", Json::array({l.area->from_x, l.area->from_z})},
                              {"to", Json::array({l.area->to_x, l.area->to_z})}};
         }
+        if (!l.outline.empty()) {
+            Json outline = Json::array();
+            for (const GroundPoint& p : l.outline) outline.push_back(Json::array({p.x, p.z}));
+            layer["outline"] = std::move(outline);
+        }
+        if (!l.avoid.empty()) {
+            Json avoid = Json::array();
+            for (const ScatterAvoid& a : l.avoid) avoid.push_back({{"layer", a.layer}, {"distance", a.distance}});
+            layer["avoid"] = std::move(avoid);
+        }
         Json items = Json::array();
         for (const ScatterItem& i : l.items) {
             Json item = {{"shape", to_string(i.shape)}};
@@ -3158,6 +3168,33 @@ void read_scatter_layer(const Json& json, const std::string& path, ScatterLayer&
         ar.finish();
         l.area = area;
     }
+    if (const Json* outline = r.get("outline", false); outline != nullptr && r.ok()) {
+        if (!outline->is_array() || outline->size() > k_max_scatter_outline) {
+            r.fail("outline", "must be an array of at most " + std::to_string(k_max_scatter_outline) + " points");
+        } else {
+            for (const Json& p : *outline) {
+                GroundPoint point;
+                if (!read_pair(p, 1e8, point.x, point.z)) {
+                    r.fail("outline", "points must be [x, z], within 1e8 metres");
+                    break;
+                }
+                l.outline.push_back(point);
+            }
+        }
+    }
+    if (const Json* avoid = r.get("avoid", false); avoid != nullptr && r.ok()) {
+        if (!avoid->is_array() || avoid->size() > k_max_scatter_avoid) {
+            r.fail("avoid", "must be an array of at most " + std::to_string(k_max_scatter_avoid) + " rules");
+        }
+        for (usize k = 0; r.ok() && error.empty() && k < avoid->size(); ++k) {
+            Reader ar((*avoid)[k], path + ".avoid[" + std::to_string(k) + "]", error);
+            ScatterAvoid a;
+            ar.string("layer", a.layer, true, k_max_name_bytes);
+            ar.number("distance", a.distance, 0.01, k_max_scatter_avoid_distance);
+            ar.finish();
+            l.avoid.push_back(std::move(a));
+        }
+    }
     if (const Json* items = r.get("items", true); items != nullptr && r.ok()) {
         if (!items->is_array() || items->size() > k_max_scatter_items) {
             r.fail("items", "must be an array of 1 to " + std::to_string(k_max_scatter_items) + " items");
@@ -3360,6 +3397,9 @@ void read_scatter(Reader& root, const std::vector<Kit>& kits, std::vector<Scatte
             }
         }
         if (error.empty()) out.push_back(std::move(layer));
+    }
+    if (error.empty()) {
+        if (const auto bad = check_scatter_layers(out)) error = "scatter: " + *bad;
     }
 }
 

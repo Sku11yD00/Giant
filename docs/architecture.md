@@ -1600,9 +1600,24 @@ cut into tiles, one per world cell, kept in `Scene::terrain`:
   inside it (no two closer than spacing x (1 - jitter)), each square's
   numbers from a hash of the seed and the square, so a point is the same
   whichever cell asks and cells share none. Points are kept by density, a
-  value-noise clump mask, the area, and the ground's height and slope
-  (normal from heights a sample either side); each gets an item by weight,
-  a turn about up, a scale, and a tilt towards the normal (`align`).
+  value-noise clump mask, the area, an outline (even-odd polygon), and the
+  ground's height and slope (normal from heights a sample either side);
+  each gets an item by weight, a turn about up, a scale, and a tilt
+  towards the normal (`align`). Avoid rules (Terrain3D Scatter's overlap
+  rules) drop a layer's points within a distance of an earlier layer's:
+  for each rule the cell gathers that layer's points within its distance
+  round it (at most 32 m, so they come from the neighbours' tiles it
+  reads anyway) into a grid of bins that distance wide (or the avoided
+  layer's spacing, if wider: a tiny distance makes no huge grid), and each
+  candidate looks at the 3x3 bins round it in each grid. An avoided layer
+  must come earlier and avoid nothing itself (`check_scatter_layers`), so
+  the order of placing never matters and no rule chains; one rule a
+  layer, a distance at most 4 of the avoided layer's spacings, so a
+  candidate looks at about 150 points a rule at worst (8 rules). A hidden
+  layer is still avoided (hiding one moves nothing else). The rules read
+  the avoided layer's points as its rules place them, so where a cell is
+  cut short by the instance budget, the ground round its dropped points
+  stays bare.
   `scatter_cell` reads only the cell's tile and its neighbours', so the
   editor's `ScatterPlacer` (`editor/src/scatter_placer.h`) copies those 9
   tiles to a worker job (2 workers) and swaps a cell's points in whole

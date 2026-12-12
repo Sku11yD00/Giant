@@ -121,6 +121,24 @@ Json layer_properties() {
                    {{"from", pair(-1e8, 1e8, "[x, z] metres: a corner.")},
                     {"to", pair(-1e8, 1e8, "[x, z] metres: the opposite corner.")}}},
                   {"description", "Only within this rectangle (null: wherever there is ground)."}}},
+        {"outline", {{"type", "array"},
+                     {"items", pair(-1e8, 1e8, "[x, z] metres.")},
+                     {"maxItems", world::k_max_scatter_outline},
+                     {"description", "Only inside this outline: 3 or more [x, z] points (a polygon; [] for none). "
+                                     "Works with `area` (inside both)."}}},
+        {"avoid", {{"type", "array"},
+                   {"maxItems", world::k_max_scatter_avoid},
+                   {"items", {{"type", "object"},
+                              {"additionalProperties", false},
+                              {"required", {"layer", "distance"}},
+                              {"properties",
+                               {{"layer", {{"type", "string"}, {"minLength", 1}, {"maxLength", world::k_max_name_bytes}}},
+                                {"distance", number(0.01, world::k_max_scatter_avoid_distance,
+                                                    "Metres from that layer's points none of this layer's stand within.")}}}}},
+                   {"description", "Keeps clear of other layers' points, like Terrain3D Scatter's overlap rules: e.g. "
+                                   "bushes [{\"layer\": \"trees\", \"distance\": 3}] grow no nearer than 3 m to a tree. "
+                                   "A layer avoids only layers listed before it that avoid nothing themselves "
+                                   "(replaces the list; [] for none)."}}},
         {"seed", {{"type", "integer"}, {"minimum", 0}, {"maximum", 4294967295.0},
                   {"description", "Another seed, other points. Default 1."}}},
         {"visible", {{"type", "boolean"}}},
@@ -212,6 +230,16 @@ std::string apply_layer(const Json& args, ScatterLayer& l, EditorState& state) {
             l.area = world::ScatterArea{std::min(x0, x1), std::min(z0, z1), std::max(x0, x1), std::max(z0, z1)};
         }
     }
+    if (args.contains("outline")) {
+        l.outline.clear();
+        for (const Json& p : args["outline"]) l.outline.push_back({p[0].get<double>(), p[1].get<double>()});
+    }
+    if (args.contains("avoid")) {
+        l.avoid.clear();
+        for (const Json& a : args["avoid"]) {
+            l.avoid.push_back({a["layer"].get<std::string>(), a["distance"].get<float>()});
+        }
+    }
     l.seed = args.value("seed", l.seed);
     l.visible = args.value("visible", l.visible);
     if (const auto bad = world::check_scatter_layer(l)) return *bad;
@@ -268,6 +296,12 @@ Json layer_json(const ScatterLayer& l) {
                 {"visible", l.visible}};
     out["area"] = l.area ? Json{{"from", {l.area->from_x, l.area->from_z}}, {"to", {l.area->to_x, l.area->to_z}}}
                          : Json(nullptr);
+    Json outline = Json::array();
+    for (const world::GroundPoint& p : l.outline) outline.push_back({p.x, p.z});
+    out["outline"] = std::move(outline);
+    Json avoid = Json::array();
+    for (const world::ScatterAvoid& a : l.avoid) avoid.push_back({{"layer", a.layer}, {"distance", a.distance}});
+    out["avoid"] = std::move(avoid);
     return out;
 }
 
@@ -307,7 +341,8 @@ void register_scatter_commands(ai::CommandRegistry& registry, EditorState& state
         {"add_scatter_layer",
          "Adds a scatter layer: things strewn over the ground by rules (forests, rocks, bushes, grass), "
          "like Unreal's PCG. Points about `spacing` apart (a jittered grid) are kept by density, clumps, "
-         "`area`, and the ground's height and slope there; each gets an item (a built-in shape, a mesh or "
+         "`area`, `outline`, the ground's height and slope there, and `avoid` (distances kept from earlier "
+         "layers' points); each gets an item (a built-in shape, a mesh or "
          "a kit, picked by weight), a random turn about up, a scale in its range, and stands upright or "
          "along the slope. Placements are worked out from the rules and the terrain (not saved: the same "
          "every time), cell by cell on a worker thread, again wherever the ground or the layer changes; "
@@ -328,6 +363,9 @@ void register_scatter_commands(ai::CommandRegistry& registry, EditorState& state
              }
              ScatterLayer layer;
              if (std::string bad = apply_layer(args, layer, state); !bad.empty()) return CommandResult::failure(bad);
+             Layers after = layers;
+             after.push_back(layer);
+             if (const auto bad = world::check_scatter_layers(after)) return CommandResult::failure(*bad);
              Layers before = layers;
              layers.push_back(layer);
              record(state, context, std::move(before), layers);
@@ -338,8 +376,9 @@ void register_scatter_commands(ai::CommandRegistry& registry, EditorState& state
     set_props["new_name"] = {{"type", "string"}, {"minLength", 1}, {"maxLength", world::k_max_name_bytes}};
     add(registry,
         {"set_scatter_layer",
-         "Changes a scatter layer (by name): only the fields given (items replaces the list; area null "
-         "scatters wherever there is ground; new_name renames it). Its placements follow. Undoable.",
+         "Changes a scatter layer (by name): only the fields given (items, outline and avoid replace their "
+         "lists; area null scatters wherever there is ground; new_name renames it, and other layers' avoid "
+         "rules follow the new name). Its placements follow, and those of layers that avoid it. Undoable.",
          Json{{"type", "object"}, {"additionalProperties", false}, {"required", {"name"}}, {"properties", set_props}},
          false,
          [&state](const Json& args, CommandContext& context) {
@@ -361,15 +400,27 @@ void register_scatter_commands(ai::CommandRegistry& registry, EditorState& state
              if (std::string bad = apply_layer(fields, changed, state); !bad.empty()) {
                  return CommandResult::failure(bad);
              }
+             Layers after = layers;
+             for (ScatterLayer& l : after) {
+                 if (l.name == name) {
+                     l = changed;
+                 } else if (changed.name != name) {
+                     // Rules that avoid it follow its new name.
+                     for (world::ScatterAvoid& a : l.avoid) {
+                         if (a.layer == name) a.layer = changed.name;
+                     }
+                 }
+             }
+             if (const auto bad = world::check_scatter_layers(after)) return CommandResult::failure(*bad);
              Layers before = layers;
-             *layer = changed;
+             layers = after;
              record(state, context, std::move(before), layers);
              return CommandResult::success(layer_json(changed));
          }});
 
     add(registry,
         {"remove_scatter_layer",
-         "Removes a scatter layer (by name) and everything it placed. Undoable.",
+         "Removes a scatter layer (by name) and everything it placed; refused while another layer avoids it. Undoable.",
          Json{{"type", "object"},
               {"additionalProperties", false},
               {"required", {"name"}},
@@ -379,6 +430,14 @@ void register_scatter_commands(ai::CommandRegistry& registry, EditorState& state
              Layers& layers = state.scene.scatter;
              const std::string name = args["name"].get<std::string>();
              if (find(layers, name) == nullptr) return CommandResult::failure("no scatter layer named \"" + name + "\"");
+             for (const ScatterLayer& l : layers) {
+                 for (const world::ScatterAvoid& a : l.avoid) {
+                     if (a.layer == name) {
+                         return CommandResult::failure("layer \"" + l.name + "\" avoids \"" + name +
+                                                       "\": take that rule out first (set_scatter_layer avoid)");
+                     }
+                 }
+             }
              Layers before = layers;
              std::erase_if(layers, [&](const ScatterLayer& l) { return l.name == name; });
              record(state, context, std::move(before), layers);

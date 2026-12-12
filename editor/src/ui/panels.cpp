@@ -388,16 +388,44 @@ void EditorPanels::draw_scatter() {
         };
         bool visible = l.visible;
         if (ImGui::Checkbox(name.c_str(), &visible)) set("visible", visible);
+        // Layers that avoid this one keep it at least a quarter of their distance apart.
+        float fewest = world::k_min_scatter_spacing;
+        for (const world::ScatterLayer& other : m_state.scene.scatter) {
+            for (const world::ScatterAvoid& a : other.avoid) {
+                if (a.layer == name) fewest = std::max(fewest, a.distance / world::k_scatter_avoid_reach);
+            }
+        }
         float spacing = l.spacing;
-        if (ImGui::SliderFloat("Spacing (m)", &spacing, 1.0f, 64.0f, "%.2f",
+        if (ImGui::SliderFloat("Spacing (m)", &spacing, std::max(1.0f, fewest), 64.0f, "%.2f",
                                ImGuiSliderFlags_Logarithmic)) {
-            set("spacing", std::clamp(spacing, world::k_min_scatter_spacing, world::k_max_scatter_spacing));
+            set("spacing", std::clamp(spacing, fewest, world::k_max_scatter_spacing));
         }
         float density = l.density;
         if (ImGui::SliderFloat("Density", &density, 0.0f, 1.0f, "%.2f")) set("density", std::clamp(density, 0.0f, 1.0f));
         float slope = l.slope_max;
         if (ImGui::SliderFloat("Steepest (deg)", &slope, l.slope_min, 90.0f, "%.0f")) {
             set("slope_max", std::clamp(slope, l.slope_min, 90.0f));
+        }
+        if (!l.outline.empty()) ImGui::TextDisabled("Inside an outline of %zu points", l.outline.size());
+        // Its avoid rules' distances (set_scatter_layer's avoid adds or takes them out).
+        for (usize k = 0; k < l.avoid.size(); ++k) {
+            const world::ScatterAvoid& a = l.avoid[k];
+            float most = world::k_max_scatter_avoid_distance;
+            for (const world::ScatterLayer& other : m_state.scene.scatter) {
+                if (other.name == a.layer) most = std::min(most, world::k_scatter_avoid_reach * other.spacing);
+            }
+            float distance = a.distance;
+            ImGui::PushID(static_cast<int>(k));
+            const std::string label = "Clear of " + a.layer + " (m)";
+            if (ImGui::SliderFloat(label.c_str(), &distance, 0.01f, std::max(most, 0.01f), "%.2f")) {
+                ai::Json rules = ai::Json::array();
+                for (usize n = 0; n < l.avoid.size(); ++n) {
+                    rules.push_back({{"layer", l.avoid[n].layer},
+                                     {"distance", n == k ? std::clamp(distance, 0.01f, std::max(most, 0.01f)) : l.avoid[n].distance}});
+                }
+                set("avoid", std::move(rules));
+            }
+            ImGui::PopID();
         }
         ImGui::PopID();
     }
