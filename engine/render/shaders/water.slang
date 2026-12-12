@@ -96,6 +96,12 @@ static const float k_scatter_per_turbidity = 1.5; // metres^-1 of scattering at 
 static const float k_refraction_reach = 4.0; // metres through the water the bend is worked out over, at most
 static const float k_foam_depth = 0.6;       // metres of water at which shore foam fades out entirely (it shows from about 0.5 m, on the highest crests)
 static const float k_foam_albedo = 0.8;
+// Ice (the sky's Sky::ice): still water freezes over out from the shallows.
+static const float k_ice_reach = 1.5;          // metres deep the ice has reached at half frozen (Sky::ice 0.5)
+static const float k_ice_still = 0.8;          // metres a second: running water this fast stays open
+static const float k_ice_f0 = 0.018;           // reflectance seen straight down (n 1.31)
+static const float3 k_ice_albedo = float3(0.07, 0.09, 0.11); // clear ice over dark water (most light lost into it: black ice)
+static const float3 k_ice_snow = float3(0.88, 0.91, 0.97);   // snow lying on it (as on the ground)
 static const float k_caustic_fade = 10.0;    // metres of depth over which caustics blur away (e-folding)
 static const float k_caustic_ripples = 3.0;  // the waves' curvature taken this many times: they stand for many finer ripples, which focus more
 static const float k_water_cone = 0.05;      // the voxel cone's width (tangent) for the mirror (trace_reflection widens it to a sixth of its distance)
@@ -750,11 +756,40 @@ float4 ps_main(WaterVaryings i) : SV_Target {
     if (any(lean != float2(0.0, 0.0))) {
         n = normalize(n / max(n.y, 1e-3) - float3(lean.x, 0.0, lean.y));
     }
+    // Ice: still water frozen over, out from the shallows (where the bed
+    // is near) as Sky::ice grows, all of it at 1; never the sea, nor water
+    // running faster than k_ice_still. Over it the surface lies flat (no
+    // waves, no rain rings), snow lies in drifts on it as on the ground.
+    float frozen = 0.0;
+    float snowed = 0.0;
+    if (sky_on && sky.ice > 0.0 && push.sea_on == 0u) {
+        const float view_z = max(-dot(f.view_rows[2].xyz, p), 1e-6);
+        const float bed_z = scene_scale(f, depth, pixel);
+        const float bed_down = bed_z >= 1.0e37 ? 1.0e6 : max(bed_z - view_z, 0.0) * (distance / view_z) * max(-v.y, 0.0);
+        // How deep the ice has reached (k_ice_reach at half, everywhere at 1),
+        // its edge ragged over a metre or so.
+        const float reach = sky.ice >= 0.99999 ? 1.0e7 : k_ice_reach * sky.ice / (1.0 - sky.ice);
+        const float ragged = weather_noise(at, 4.0, 51u) * 0.7 + weather_noise(at, 1.0, 52u) * 0.3;
+        const float edge = (reach - bed_down) / (0.3 * reach + 0.2) + (ragged - 0.5) * 1.5;
+        frozen = saturate(edge * 4.0) * saturate(1.0 - speed / k_ice_still) * saturate(1.0 - rapids * 4.0);
+        if (frozen > 0.0) {
+            const float3 flat = normalize(float3(-lean.x, 1.0, -lean.y));
+            n = normalize(lerp(n, flat, frozen));
+            // (As on the ground: none with snowy surfaces off, none under shelter.)
+            if ((sky.weather_flags & 2u) != 0u && sky.snow_cover > 0.0) {
+                const float drifts = weather_noise(at, 3.2, 53u);
+                snowed = saturate(sky.snow_cover * 1.4 - drifts * 0.4) * frozen * open_sky(sky, p, float3(0.0, 1.0, 0.0));
+            }
+        }
+    }
     // Seen from below: the eye under the surface as it lies here (a crest
     // seen from a trough is seen from above).
     if (dot(v, float3(-lean.x, 1.0, -lean.y)) > 0.0) {
         const bool screen_on = have && (e.reflect_on & 2u) != 0u;
-        return float4(shade_below(f, screen_on, sky_on, sky, look, n, p, distance, v, footprint, depth, light), 1.0);
+        // (Under ice: little of the light above comes through it.)
+        return float4(shade_below(f, screen_on, sky_on, sky, look, n, p, distance, v, footprint, depth, light) *
+                          (1.0 - 0.8 * frozen),
+                      1.0);
     }
     const float n_dot_v = saturate(dot(n, -v));
     // Fresnel (Schlick), n 1.33.
@@ -808,6 +843,7 @@ float4 ps_main(WaterVaryings i) : SV_Target {
         const float bed_footprint = bed_distance * 2.0 / max(f.p11 * f.height, 1e-6) /
                                     max(abs(bed_point.y) / max(bed_distance, 1e-6), 0.05);
         gather = lerp(1.0, caustic(bed_point.xz, bed_under, bed_footprint, scale, l), caustic_weight(f, sun));
+        gather = lerp(gather, 1.0, frozen); // (no waves on ice to gather it)
     }
     // The water's own colour, lit by the sun and the sky (as a rough
     // surface would be lit under the surface), where its depth hides what is under it.
@@ -844,7 +880,7 @@ float4 ps_main(WaterVaryings i) : SV_Target {
     }
     const float caps = whitecap_foam(push.whitecaps, push.whitecap_z, crest, look.waves, footprint, at, sky_on, sky.wind,
                                      push.rain_clock);
-    const float foam = max(max(max(shore_foam, white), surf_foam), caps);
+    const float foam = max(max(max(shore_foam, white), surf_foam), caps) * (1.0 - frozen);
     // The screen's ray and the voxel cone, unless foam hides the mirror
     // (water reflects at least a fiftieth even seen straight down: no cut-off by angle).
     const bool mirror_shows = foam < 0.95;
@@ -952,7 +988,28 @@ float4 ps_main(WaterVaryings i) : SV_Target {
         }
     }
     // The water's own light (all but what comes from under it).
-    const float3 own = lerp(deep * (1.0 - fresnel) + mirrored * fresnel + glint + lamps, foam_light, foam);
+    float3 own = lerp(deep * (1.0 - fresnel) + mirrored * fresnel + glint + lamps, foam_light, foam);
+    // Ice over it: lit as a rough surface (clear ice darker: the light goes
+    // on into the water), a mirror where no snow lies, the sun's glint a
+    // little spread; `hidden`: how much it hides what lies under it.
+    float hidden = 0.0;
+    float mirror_share = fresnel; // how much of the mirror shows (the water's, the ice's where frozen)
+    if (frozen > 0.0) {
+        const float3 albedo = lerp(k_ice_albedo, k_ice_snow, snowed / max(frozen, 1e-4));
+        // (The sky's light a little shut out, as the ground's beside it in its hollow:
+        // the open sky's whole read snow on ice bluer than the snow on its banks.)
+        float3 ice_light = albedo * (sky_up * 0.8 + f.sun_light.rgb * (saturate(dot(n, l)) * sun * 0.31830989));
+        if (have) {
+            ice_light += albedo * lamp_diffuse(e, f, i.position.xy, p, own_view_z, n);
+        }
+        const float bare = 1.0 - snowed / max(frozen, 1e-4);
+        const float ice_fresnel = (k_ice_f0 + (1.0 - k_ice_f0) * pow(1.0 - n_dot_v, 5.0)) * bare;
+        const float3 ice_glint = f.sun_light.rgb * (water_highlight(n, -v, l, n_dot_v, 0.08) * ice_fresnel * sun);
+        ice_light = ice_light * (1.0 - ice_fresnel) + mirrored * ice_fresnel + ice_glint;
+        own = lerp(own, ice_light, frozen);
+        mirror_share = lerp(fresnel, ice_fresnel, frozen);
+        hidden = frozen * lerp(0.55, 1.0, snowed / max(frozen, 1e-4));
+    }
     // The air in front of it, as shading puts it over the scene; `through`:
     // how much of the water's own light comes through it.
     // `air`: the air's own light, the same over nothing (it is linear in
@@ -973,10 +1030,10 @@ float4 ps_main(WaterVaryings i) : SV_Target {
     // What lies under it already holds the air in front of it (and the
     // little more to the bed): that air's light taken off, the rest dimmed
     // by the water.
-    color += max(seen - air, float3(0.0, 0.0, 0.0)) * transmitted * ((1.0 - fresnel) * (1.0 - foam) * gather);
+    color += max(seen - air, float3(0.0, 0.0, 0.0)) * transmitted * ((1.0 - mirror_share) * (1.0 - foam) * gather * (1.0 - hidden));
     // The screen's reflection over the mirror's (it holds its own air, as reflect.slang's).
     if (trust > 0.0) {
-        color += (light.Load(int3(hit_px, 0)).rgb - traced) * (fresnel * (1.0 - foam) * through * trust);
+        color += (light.Load(int3(hit_px, 0)).rgb - traced) * (mirror_share * (1.0 - foam) * through * trust);
     }
     color = min(max(color, float3(0.0, 0.0, 0.0)), float3(60000.0, 60000.0, 60000.0));
     return float4(color, 1.0);

@@ -8,10 +8,13 @@
 #include "../people_travel.h"
 #include "../clock_state.h"
 #include "../weather_state.h"
+#include "../world_streaming.h"
 
 #include "giant/core/log.h"
 #include "giant/sim/swing.h"
+#include "giant/world/ground_recipe.h"
 #include "giant/world/people.h"
+#include "giant/world/scene.h"
 #include "giant/world/water.h"
 #include "giant/world/effects.h"
 #include "../effects_state.h"
@@ -363,6 +366,7 @@ void EditorPanels::draw_scene_settings() {
         draw_clock();
         draw_terrain_brush();
         draw_terrain_layers();
+        draw_ground_recipe();
         draw_scatter();
         draw_water();
         draw_effects();
@@ -629,6 +633,249 @@ void EditorPanels::draw_terrain_layers() {
         set(std::move(list));
     }
     ImGui::EndDisabled();
+}
+
+void EditorPanels::draw_ground_recipe() {
+    ImGui::SeparatorText("Ground recipe");
+    ImGui::PushID("ground recipe"); // (its steps' buttons are not the terrain layers')
+    // A number let go of in a way its widget never saw (its step gone, the panel hidden): dropped.
+    if (m_recipe_step >= 0 && (ImGui::GetFrameCount() - m_recipe_frame > 1 ||
+                               m_recipe_step >= static_cast<int>(m_state.scene.recipe.steps.size()))) {
+        m_recipe_step = -1;
+        m_recipe_key.clear();
+    }
+    // A copy: an edit replaces the scene's recipe at once, mid-draw.
+    const world::GroundRecipe recipe = m_state.scene.recipe;
+    // All steps as set_ground_recipe takes them (it takes the whole list).
+    const auto all = [&recipe] { return ai::Json::parse(world::save_ground_recipe(recipe)); };
+    // In an open world the ground the steps reach may have to be loaded first: the command says
+    // so ("loading ground") and the same steps are given again, a few times a second, until taken.
+    const auto give = [this](const ai::Json& list) {
+        const ai::CommandResult result = m_commands.execute("set_ground_recipe", {{"steps", list}}, {0, true});
+        if (result.ok) {
+            m_recipe_waiting = nullptr;
+        } else if (result.error.rfind("loading ground", 0) == 0) {
+            if (m_recipe_waiting.is_null()) {
+                m_recipe_waiting_scene = m_state.scene_generation;
+                m_recipe_waiting_on = m_state.scene.recipe;
+            }
+            m_recipe_waiting = list;
+        } else {
+            m_recipe_waiting = nullptr;
+            log_warning("editor", "set_ground_recipe: " + result.error);
+        }
+    };
+    const auto set = [&give](ai::Json list) { give(list); };
+    const auto give_up = [this] {
+        m_recipe_waiting = nullptr;
+        if (m_state.world != nullptr && m_state.world->active(m_state.scene_generation)) m_state.world->bring({});
+    };
+    // Steps waiting for their ground are dropped once the scene, or its recipe, is no longer what
+    // they were made from (another scene, an undo, a command from elsewhere): given late, they
+    // would undo what came since.
+    if (!m_recipe_waiting.is_null() &&
+        (m_recipe_waiting_scene != m_state.scene_generation || !(m_recipe_waiting_on == m_state.scene.recipe))) {
+        give_up();
+    }
+    if (!m_recipe_waiting.is_null()) {
+        ImGui::TextDisabled("Loading the ground the steps reach...");
+        ImGui::SameLine();
+        if (ImGui::SmallButton("Give up")) {
+            give_up();
+        } else if (ImGui::GetFrameCount() % 20 == 0) {
+            // Given again only once the ground asked for is in (each try reads the maps again).
+            bool coming = false;
+            if (m_state.world != nullptr && m_state.world->active(m_state.scene_generation)) {
+                for (const world::CellCoord c : m_state.world->brought()) coming = coming || m_state.world->ground_coming(c);
+            }
+            if (!coming) {
+                const ai::Json again = m_recipe_waiting;
+                give(again);
+            }
+        }
+    }
+    if (recipe.steps.empty()) {
+        ImGui::TextDisabled("No steps: the ground is as sculpted. Steps shape it without changing a file.");
+    }
+    for (usize i = 0; i < recipe.steps.size(); ++i) {
+        const world::RecipeStep& s = recipe.steps[i];
+        ImGui::PushID(static_cast<int>(i));
+        bool enabled = s.enabled;
+        if (ImGui::Checkbox("##on", &enabled)) {
+            ai::Json list = all();
+            if (enabled) list[i].erase("enabled"); else list[i]["enabled"] = false;
+            set(std::move(list));
+        }
+        ImGui::SameLine();
+        const bool open = ImGui::TreeNode("step", "%u %s%s%s", static_cast<unsigned>(i + 1),
+                                          world::recipe_step_kind_name(s.kind), s.name.empty() ? "" : ": ", s.name.c_str());
+        ImGui::SameLine();
+        ImGui::BeginDisabled(i == 0);
+        if (ImGui::SmallButton("Up")) {
+            ai::Json list = all();
+            std::swap(list[i], list[i - 1]);
+            set(std::move(list));
+        }
+        ImGui::EndDisabled();
+        ImGui::SameLine();
+        ImGui::BeginDisabled(i + 1 == recipe.steps.size());
+        if (ImGui::SmallButton("Down")) {
+            ai::Json list = all();
+            std::swap(list[i], list[i + 1]);
+            set(std::move(list));
+        }
+        ImGui::EndDisabled();
+        ImGui::SameLine();
+        if (ImGui::SmallButton("Remove")) {
+            ai::Json list = all();
+            list.erase(list.begin() + static_cast<std::ptrdiff_t>(i));
+            set(std::move(list));
+        }
+        if (open) {
+            // A number: dragged freely, and the ground made again when it is let go.
+            const auto number = [&](const char* label, const char* key, float value, float speed, float low, float high,
+                                    const char* format) {
+                if (m_recipe_step == static_cast<int>(i) && m_recipe_key == key && m_recipe_from != value) {
+                    m_recipe_step = -1; // (the list changed under the hand: this is another step, or another number)
+                    m_recipe_key.clear();
+                }
+                const bool mine = m_recipe_step == static_cast<int>(i) && m_recipe_key == key;
+                float v = mine ? m_recipe_value : value;
+                if (ImGui::DragFloat(label, &v, speed, low, high, format, ImGuiSliderFlags_AlwaysClamp)) {
+                    m_recipe_step = static_cast<int>(i);
+                    m_recipe_key = key;
+                    m_recipe_value = v;
+                    m_recipe_from = value;
+                }
+                if (m_recipe_step == static_cast<int>(i) && m_recipe_key == key &&
+                    (ImGui::IsItemActive() || ImGui::IsItemDeactivated())) {
+                    m_recipe_frame = ImGui::GetFrameCount();
+                }
+                if (ImGui::IsItemDeactivated() && m_recipe_step == static_cast<int>(i) && m_recipe_key == key) {
+                    ai::Json list = all();
+                    list[i][key] = std::clamp(m_recipe_value, low, high);
+                    m_recipe_step = -1;
+                    m_recipe_key.clear();
+                    if (m_recipe_value != value) set(std::move(list));
+                }
+            };
+            number("Strength", "strength", s.strength, 0.01f, 0.0f, 1.0f, "%.2f");
+            number("Falloff (m)", "falloff", s.falloff, 0.5f, 0.0f, world::k_max_recipe_falloff, "%.1f");
+            switch (s.kind) {
+            case world::RecipeStepKind::import:
+            case world::RecipeStepKind::stamp:
+                ImGui::TextWrapped("Map: %s", s.file.c_str());
+                ImGui::Text("From %.0f, %.0f to %.0f, %.0f m", s.from.x, s.from.z, s.to.x, s.to.z);
+                number("Black at (m)", "low", s.low, 0.5f, -10000.0f, 10000.0f, "%.1f");
+                number("White at (m)", "high", s.high, 0.5f, -10000.0f, 10000.0f, "%.1f");
+                if (ImGui::SmallButton("Read the map again")) set(all());
+                break;
+            case world::RecipeStepKind::noise: {
+                number("Height (m)", "amount", s.amount, 0.1f, -10000.0f, 10000.0f, "%.1f");
+                number("Size (m)", "wavelength", s.wavelength, 1.0f, 0.5f, world::k_max_recipe_wavelength, "%.1f");
+                if (m_recipe_step == static_cast<int>(i) && m_recipe_key == "octaves" &&
+                    m_recipe_from != static_cast<float>(s.octaves)) {
+                    m_recipe_step = -1;
+                    m_recipe_key.clear();
+                }
+                const bool held = m_recipe_step == static_cast<int>(i) && m_recipe_key == "octaves";
+                int octaves = held ? static_cast<int>(m_recipe_value) : static_cast<int>(s.octaves);
+                if (ImGui::SliderInt("Layers", &octaves, 1, static_cast<int>(world::k_max_recipe_octaves))) {
+                    m_recipe_step = static_cast<int>(i);
+                    m_recipe_key = "octaves";
+                    m_recipe_value = static_cast<float>(octaves);
+                    m_recipe_from = static_cast<float>(s.octaves);
+                }
+                if (m_recipe_step == static_cast<int>(i) && m_recipe_key == "octaves" &&
+                    (ImGui::IsItemActive() || ImGui::IsItemDeactivated())) {
+                    m_recipe_frame = ImGui::GetFrameCount();
+                }
+                if (ImGui::IsItemDeactivated() && m_recipe_step == static_cast<int>(i) && m_recipe_key == "octaves") {
+                    const int to = std::clamp(static_cast<int>(m_recipe_value), 1, static_cast<int>(world::k_max_recipe_octaves));
+                    ai::Json list = all();
+                    list[i]["octaves"] = to;
+                    m_recipe_step = -1;
+                    m_recipe_key.clear();
+                    if (to != static_cast<int>(s.octaves)) set(std::move(list));
+                }
+                bool ridged = s.ridged;
+                if (ImGui::Checkbox("Ridged", &ridged)) {
+                    ai::Json list = all();
+                    list[i]["ridged"] = ridged;
+                    set(std::move(list));
+                }
+                ImGui::SameLine();
+                if (ImGui::SmallButton("Another seed")) {
+                    ai::Json list = all();
+                    list[i]["seed"] = (s.seed * 1664525u + 1013904223u) & world::k_max_recipe_seed;
+                    set(std::move(list));
+                }
+                break;
+            }
+            case world::RecipeStepKind::terrace:
+                number("Step height (m)", "amount", s.amount, 0.1f, 0.05f, 10000.0f, "%.2f");
+                number("Sharpness", "sharpness", s.sharpness, 0.01f, 0.0f, 1.0f, "%.2f");
+                break;
+            case world::RecipeStepKind::raise:
+                number("Raise (m)", "amount", s.amount, 0.1f, -10000.0f, 10000.0f, "%.1f");
+                break;
+            case world::RecipeStepKind::flatten:
+                number("Height (m)", "height", s.height, 0.1f, -10000.0f, 10000.0f, "%.1f");
+                break;
+            }
+            if (!s.outline.empty()) {
+                ImGui::Text("Inside an outline of %u points", static_cast<unsigned>(s.outline.size()));
+                ImGui::SameLine();
+                if (ImGui::SmallButton("Everywhere")) {
+                    ai::Json list = all();
+                    list[i].erase("outline");
+                    set(std::move(list));
+                }
+            } else if (ImGui::SmallButton("Only round the camera (128 m)")) {
+                const DVec3 c = m_state.camera.position;
+                ai::Json list = all();
+                list[i]["outline"] = {{c.x - 64.0, c.z - 64.0}, {c.x + 64.0, c.z - 64.0}, {c.x + 64.0, c.z + 64.0}, {c.x - 64.0, c.z + 64.0}};
+                if (!(s.falloff > 0.0f)) list[i]["falloff"] = 16.0;
+                set(std::move(list));
+            }
+            ImGui::TreePop();
+        }
+        ImGui::PopID();
+    }
+    ImGui::BeginDisabled(recipe.steps.size() >= world::k_max_recipe_steps);
+    const auto add = [&](ai::Json step) {
+        ai::Json list = all();
+        list.push_back(std::move(step));
+        set(std::move(list));
+    };
+    if (ImGui::SmallButton("+ Noise")) add({{"kind", "noise"}, {"amount", 4.0}, {"wavelength", 96.0}});
+    ImGui::SameLine();
+    if (ImGui::SmallButton("+ Terrace")) add({{"kind", "terrace"}, {"amount", 4.0}});
+    ImGui::SameLine();
+    if (ImGui::SmallButton("+ Raise")) add({{"kind", "raise"}, {"amount", 1.0}});
+    ImGui::SameLine();
+    if (ImGui::SmallButton("+ Flatten")) {
+        // To the ground under the camera, as a start.
+        const DVec3 c = m_state.camera.position;
+        add({{"kind", "flatten"}, {"height", m_state.scene.terrain.height_at(c.x, c.z).value_or(0.0)}});
+    }
+    // A height map, laid over the square of 1 km the camera stands in the middle of (the
+    // numbers are the step's own after; set_ground_recipe over MCP places it exactly).
+    ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x * 0.55f);
+    ImGui::InputTextWithHint("##map", "height map file (.png, .r16, .raw, .pgm)", m_recipe_file.data(), m_recipe_file.size());
+    ImGui::SameLine();
+    ImGui::BeginDisabled(m_recipe_file[0] == '\0');
+    const auto map = [&](const char* kind) {
+        const DVec3 c = m_state.camera.position;
+        add({{"kind", kind}, {"file", std::string(m_recipe_file.data())},
+             {"from", {c.x - 512.0, c.z - 512.0}}, {"to", {c.x + 512.0, c.z + 512.0}}});
+    };
+    if (ImGui::SmallButton("+ Import")) map("import");
+    ImGui::SameLine();
+    if (ImGui::SmallButton("+ Stamp")) map("stamp");
+    ImGui::EndDisabled();
+    ImGui::EndDisabled();
+    ImGui::PopID();
 }
 
 void EditorPanels::create_ahead(ai::Json args) {
@@ -1306,11 +1553,12 @@ void EditorPanels::draw_weather() {
     // The ground's start values: setting one puts the ground there now.
     slider("Ground wet", "wetness", w->wetness, 0.0f, 1.0f);
     slider("Snow lying", "snow_cover", w->snow_cover, 0.0f, 1.0f);
+    slider("Ice", "ice", w->ice, 0.0f, 1.0f);
     if (m_state.weather != nullptr) {
         const world::Ground g = m_state.weather->ground();
         const world::Falling f = world::falling(m_state.weather->shown() ? *m_state.weather->shown() : *w);
-        ImGui::TextDisabled("Now: ground %.0f%% wet, %.0f%% snow; falling: rain %.2f, snow %.2f", g.wetness * 100.0f,
-                            g.snow_cover * 100.0f, f.rain, f.snow);
+        ImGui::TextDisabled("Now: ground %.0f%% wet, %.0f%% snow, %.0f%% ice; falling: rain %.2f, snow %.2f",
+                            g.wetness * 100.0f, g.snow_cover * 100.0f, g.ice * 100.0f, f.rain, f.snow);
     }
     if (ImGui::Button("Clear weather")) {
         run("clear_weather");

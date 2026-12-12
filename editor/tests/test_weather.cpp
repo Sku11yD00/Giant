@@ -193,6 +193,13 @@ GIANT_TEST("weather state: the ground wets in rain, snows over in the cold, and 
     const Json got = f.run("get_weather").value;
     GIANT_CHECK(got["falling"]["snow"].get<float>() > 0.0f && got["falling"]["rain"].get<float>() == 0.0f);
     GIANT_CHECK(got["ground"]["snow_cover"].get<float>() == 1.0f);
+    // The snow preset's ice: out from the shores; set, it is there now.
+    GIANT_CHECK(std::fabs(f.weather.ground().ice - 0.7f) < 1e-3f);
+    GIANT_CHECK(f.run("set_weather", {{"ice", 0.25}}).ok);
+    f.weather.update(f.state.scene.weather, 0.1, {}, 99);
+    GIANT_CHECK(std::fabs(f.weather.ground().ice - 0.25f) < 0.01f && f.weather.ground().snow_cover == 1.0f);
+    GIANT_CHECK(std::fabs(f.run("get_weather").value["ground"]["ice"].get<float>() - 0.25f) < 0.01f);
+    GIANT_CHECK(!f.run("set_weather", {{"ice", 2}}).ok);
     // One ground value given leaves the other where the weather took it.
     GIANT_CHECK(f.run("set_weather", {{"snow_cover", 0.3}}).ok);
     f.weather.update(f.state.scene.weather, 0.1, {}, 99);
@@ -206,6 +213,7 @@ GIANT_TEST("weather state: the ground wets in rain, snows over in the cold, and 
     const render::Sky sky = weather_sky(f.state.scene.lighting, f.weather.shown(), f.weather.cloud_offset(),
                                         f.weather.ground(), f.weather.time());
     GIANT_CHECK(sky.snow > 0.0f && sky.rain == 0.0f && sky.snow_cover == 1.0f && sky.time > 599.0);
+    GIANT_CHECK(std::fabs(sky.ice - 0.25f) < 0.01f && sky.blown == 0.0f); // (the snow preset's wind lifts none)
     GIANT_CHECK(sky.wind.x > 0.0f); // the preset's wind blows east
     // No weather: no ground.
     GIANT_CHECK(f.run("clear_weather").ok);

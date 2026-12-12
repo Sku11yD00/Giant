@@ -13,6 +13,7 @@
 #include "giant/world/damage.h"
 #include "giant/world/effects.h"
 #include "giant/world/material_maps.h"
+#include "giant/world/ground_recipe.h"
 #include "giant/world/terrain.h"
 
 #include <optional>
@@ -610,6 +611,7 @@ struct Weather {
     // editor then wets, dries, covers and melts it as the weather goes on.
     float wetness = 0.0f;
     float snow_cover = 0.0f;
+    float ice = 0.0f; // still water frozen over (0 open, 1 all of it)
     bool operator==(const Weather&) const = default;
 };
 
@@ -910,6 +912,9 @@ public:
     // What is strewn over the ground (scatter.h), by name, in order (not
     // tracked: compare).
     std::vector<ScatterLayer> scatter;
+    // How the ground is made from height maps (ground_recipe.h): steps in order (not tracked:
+    // compare). The terrain's tiles hold what it made, with what was shaped by hand on top.
+    GroundRecipe recipe;
     // None: the flat sky of `lighting` (not tracked: compare).
     std::optional<Weather> weather;
     // The time of day the scene starts at (not tracked: compare).
@@ -1013,9 +1018,15 @@ std::string save_weather(const Weather& weather);
 // Bodies of water on their own (a game save's: the lakes play left), as a scene's "water".
 std::string save_water(std::span<const Water> water);
 
+// A ground recipe's steps on their own, as a scene's "ground_recipe" (the editor's commands take
+// and give them so).
+std::string save_ground_recipe(const GroundRecipe& recipe);
+
 struct LoadError {
     std::string message; // what is wrong and where, for people and the AI
 };
+// Strict, like load_scene; `out` is replaced only on success.
+std::optional<LoadError> load_ground_recipe(std::string_view text, GroundRecipe& out);
 // Replaces `out` only on success. Unknown keys are errors (typos must not
 // silently drop data); missing optional keys take their defaults.
 std::optional<LoadError> load_scene(std::string_view text, Scene& out);
@@ -1039,6 +1050,7 @@ struct WorldIndex {
     Lighting lighting;
     std::vector<Kit> kits;
     std::vector<ScatterLayer> scatter;
+    GroundRecipe recipe;
     std::optional<Weather> weather;
     Clock clock;
     std::optional<PlayerStart> player_start;

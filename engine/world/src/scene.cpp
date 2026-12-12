@@ -252,7 +252,7 @@ Scene::Identity& Scene::Identity::operator=(const Identity&) {
 }
 
 Scene::Scene(const Scene& other)
-    : lighting(other.lighting), kits(other.kits), terrain(other.terrain), scatter(other.scatter),
+    : lighting(other.lighting), kits(other.kits), terrain(other.terrain), scatter(other.scatter), recipe(other.recipe),
       weather(other.weather), clock(other.clock), player_start(other.player_start), key_binds(other.key_binds), water(other.water), places(other.places),
       person_looks(other.person_looks), people(other.people), next_person_id(other.next_person_id),
       routines(other.routines), behaviours(other.behaviours), routes(other.routes),
@@ -263,7 +263,7 @@ Scene::Scene(const Scene& other)
 
 Scene::Scene(Scene&& other) noexcept
     : lighting(other.lighting), kits(std::move(other.kits)), terrain(std::move(other.terrain)),
-      scatter(std::move(other.scatter)), weather(other.weather), clock(other.clock), player_start(other.player_start),
+      scatter(std::move(other.scatter)), recipe(std::move(other.recipe)), weather(other.weather), clock(other.clock), player_start(other.player_start),
       key_binds(std::move(other.key_binds)), water(std::move(other.water)), places(std::move(other.places)), person_looks(std::move(other.person_looks)),
       people(std::move(other.people)), next_person_id(other.next_person_id),
       routines(std::move(other.routines)), behaviours(std::move(other.behaviours)), routes(std::move(other.routes)),
@@ -292,6 +292,7 @@ Scene& Scene::operator=(Scene&& other) noexcept {
         kits = std::move(other.kits);
         terrain = std::move(other.terrain);
         scatter = std::move(other.scatter);
+        recipe = std::move(other.recipe);
         weather = other.weather;
         clock = other.clock;
         player_start = other.player_start;
@@ -805,6 +806,7 @@ Json weather_json(const Weather& w) {
         {"changes", w.changes},
         {"wetness", w.wetness},
         {"snow_cover", w.snow_cover},
+        {"ice", w.ice},
     };
 }
 
@@ -954,6 +956,58 @@ Json kits_json(std::span<const Kit> kits) {
         if (k.breakable) kit["breakable"] = true;
         if (k.strength != 0.0f) kit["strength"] = k.strength;
         out.push_back(std::move(kit));
+    }
+    return out;
+}
+
+// The ground recipe's steps: each with only what its kind takes.
+Json recipe_json(const GroundRecipe& recipe) {
+    Json out = Json::array();
+    const RecipeStep none;
+    for (const RecipeStep& s : recipe.steps) {
+        Json step = {{"kind", recipe_step_kind_name(s.kind)}};
+        if (!s.name.empty()) step["name"] = s.name;
+        if (!s.enabled) step["enabled"] = false;
+        if (s.strength != none.strength) step["strength"] = s.strength;
+        if (s.falloff != none.falloff) step["falloff"] = s.falloff;
+        if (!s.outline.empty()) {
+            Json outline = Json::array();
+            for (const GroundPoint& p : s.outline) outline.push_back(Json::array({p.x, p.z}));
+            step["outline"] = std::move(outline);
+        }
+        switch (s.kind) {
+        case RecipeStepKind::import:
+        case RecipeStepKind::stamp:
+            step["file"] = s.file;
+            step["from"] = Json::array({s.from.x, s.from.z});
+            step["to"] = Json::array({s.to.x, s.to.z});
+            step["low"] = s.low;
+            step["high"] = s.high;
+            if (s.made_with != 0) {
+                char mark[17];
+                std::snprintf(mark, sizeof(mark), "%016llx", static_cast<unsigned long long>(s.made_with));
+                step["made_with"] = mark;
+            }
+            break;
+        case RecipeStepKind::noise:
+            step["amount"] = s.amount;
+            step["wavelength"] = s.wavelength;
+            step["octaves"] = s.octaves;
+            step["seed"] = s.seed;
+            if (s.ridged) step["ridged"] = true;
+            break;
+        case RecipeStepKind::terrace:
+            step["amount"] = s.amount;
+            step["sharpness"] = s.sharpness;
+            break;
+        case RecipeStepKind::raise:
+            step["amount"] = s.amount;
+            break;
+        case RecipeStepKind::flatten:
+            step["height"] = s.height;
+            break;
+        }
+        out.push_back(std::move(step));
     }
     return out;
 }
@@ -1327,6 +1381,9 @@ std::string save_scene(const Scene& scene) {
     }
     if (!scene.scatter.empty()) {
         out["scatter"] = scatter_json(scene.scatter);
+    }
+    if (!scene.recipe.steps.empty()) {
+        out["ground_recipe"] = recipe_json(scene.recipe);
     }
     if (scene.weather) {
         out["weather"] = weather_json(*scene.weather);
@@ -1867,6 +1924,7 @@ void read_weather(const Json& json, std::optional<Weather>& out, std::string& er
     r.number("changes", w.changes, 0, 1);
     r.number("wetness", w.wetness, 0, 1);
     r.number("snow_cover", w.snow_cover, 0, 1);
+    r.number("ice", w.ice, 0, 1);
     r.finish();
     if (error.empty()) out = w;
 }
@@ -3172,6 +3230,112 @@ void read_scatter_layer(const Json& json, const std::string& path, ScatterLayer&
     }
 }
 
+bool read_ground_point(const Json& json, GroundPoint& out) {
+    if (!json.is_array() || json.size() != 2 || !json[0].is_number() || !json[1].is_number()) return false;
+    out = {json[0].get<double>(), json[1].get<double>()};
+    return true;
+}
+
+void read_recipe(Reader& root, GroundRecipe& out, std::string& error) {
+    const Json* steps = root.get("ground_recipe", false);
+    if (steps == nullptr || !root.ok()) return;
+    if (!steps->is_array() || steps->size() > k_max_recipe_steps) {
+        root.fail("ground_recipe", "must be an array of at most " + std::to_string(k_max_recipe_steps) + " steps");
+        return;
+    }
+    for (usize i = 0; i < steps->size() && error.empty(); ++i) {
+        const std::string path = "ground_recipe[" + std::to_string(i) + "]";
+        Reader r((*steps)[i], path, error);
+        RecipeStep s;
+        std::string kind;
+        r.string("kind", kind, true, 16);
+        if (!r.ok()) return;
+        const std::optional<RecipeStepKind> known = recipe_step_kind_of(kind);
+        if (!known) {
+            r.fail("kind", "must be import, stamp, noise, terrace, raise or flatten");
+            return;
+        }
+        s.kind = *known;
+        r.string("name", s.name, false, 128);
+        r.boolean("enabled", s.enabled);
+        r.number("strength", s.strength, 0.0, 1.0);
+        r.number("falloff", s.falloff, 0.0, k_max_recipe_falloff);
+        if (const Json* outline = r.get("outline", false); outline != nullptr && r.ok()) {
+            if (!outline->is_array() || outline->size() > k_max_recipe_outline) {
+                r.fail("outline", "must be an array of at most " + std::to_string(k_max_recipe_outline) + " points");
+                return;
+            }
+            for (const Json& p : *outline) {
+                GroundPoint point;
+                if (!read_ground_point(p, point)) {
+                    r.fail("outline", "points must be [x, z]");
+                    return;
+                }
+                s.outline.push_back(point);
+            }
+        }
+        const auto point = [&](const char* key, GroundPoint& to) {
+            if (const Json* p = r.get(key, true); p != nullptr && r.ok() && !read_ground_point(*p, to)) {
+                r.fail(key, "must be [x, z]");
+            }
+        };
+        switch (s.kind) {
+        case RecipeStepKind::import:
+        case RecipeStepKind::stamp:
+            r.string("file", s.file, true, 1024);
+            point("from", s.from);
+            point("to", s.to);
+            r.number("low", s.low, -10000.0, 10000.0);
+            r.number("high", s.high, -10000.0, 10000.0);
+            {
+                std::string mark;
+                r.string("made_with", mark, false, 16);
+                if (r.ok() && !mark.empty()) {
+                    u64 value = 0;
+                    bool hex = mark.size() == 16;
+                    for (const char c : mark) {
+                        const int digit = c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : -1;
+                        hex = hex && digit >= 0;
+                        value = value * 16 + static_cast<u64>(digit >= 0 ? digit : 0);
+                    }
+                    if (!hex) {
+                        r.fail("made_with", "must be 16 hex digits (the editor writes it)");
+                    } else {
+                        s.made_with = value;
+                    }
+                }
+            }
+            break;
+        case RecipeStepKind::noise: {
+            i32 octaves = static_cast<i32>(s.octaves), seed = static_cast<i32>(s.seed);
+            r.number("amount", s.amount, -10000.0, 10000.0);
+            r.number("wavelength", s.wavelength, 0.5, k_max_recipe_wavelength);
+            r.integer("octaves", octaves, 1, static_cast<i32>(k_max_recipe_octaves));
+            r.integer("seed", seed, 0, 2147483647);
+            r.boolean("ridged", s.ridged);
+            s.octaves = static_cast<u32>(octaves);
+            s.seed = static_cast<u32>(seed);
+            break;
+        }
+        case RecipeStepKind::terrace:
+            r.number("amount", s.amount, 0.05, 10000.0);
+            r.number("sharpness", s.sharpness, 0.0, 1.0);
+            break;
+        case RecipeStepKind::raise:
+            r.number("amount", s.amount, -10000.0, 10000.0);
+            break;
+        case RecipeStepKind::flatten:
+            r.number("height", s.height, -10000.0, 10000.0);
+            break;
+        }
+        r.finish();
+        if (error.empty()) {
+            if (const auto bad = check_recipe_step(s)) error = path + ": " + *bad;
+        }
+        if (error.empty()) out.steps.push_back(std::move(s));
+    }
+}
+
 // After read_kits: a kit item names one of `kits`.
 void read_scatter(Reader& root, const std::vector<Kit>& kits, std::vector<ScatterLayer>& out, std::string& error) {
     const Json* layers = root.get("scatter", false);
@@ -3223,6 +3387,25 @@ void read_entities(Reader& root, std::string& error, Take take) {
 
 } // namespace
 
+std::string save_ground_recipe(const GroundRecipe& recipe) { return recipe_json(recipe).dump(2) + "\n"; }
+
+std::optional<LoadError> load_ground_recipe(std::string_view text, GroundRecipe& out) {
+    Json json;
+    if (auto bad = parse(text, json)) {
+        return bad;
+    }
+    std::string error;
+    const Json wrapped = {{"ground_recipe", std::move(json)}};
+    Reader root(wrapped, "", error);
+    GroundRecipe recipe;
+    read_recipe(root, recipe, error);
+    if (!error.empty()) {
+        return LoadError{error};
+    }
+    out = std::move(recipe);
+    return std::nullopt;
+}
+
 std::optional<LoadError> load_scene(std::string_view text, Scene& out) {
     Json json;
     if (auto bad = parse(text, json)) {
@@ -3250,6 +3433,7 @@ std::optional<LoadError> load_scene(std::string_view text, Scene& out) {
     read_key_binds(root, scene.key_binds, error);
     read_kits(root, scene.kits, error);
     read_scatter(root, scene.kits, scene.scatter, error);
+    read_recipe(root, scene.recipe, error);
     read_water(root, scene.water, error);
     read_people(root, scene.places, scene.person_looks, scene.routines, scene.people, scene.next_person_id, error);
     read_behaviours(root, scene.behaviours, scene.people, error);
@@ -3375,6 +3559,9 @@ std::string save_world_index(const WorldIndex& world) {
     if (!world.scatter.empty()) {
         out["scatter"] = scatter_json(world.scatter);
     }
+    if (!world.recipe.steps.empty()) {
+        out["ground_recipe"] = recipe_json(world.recipe);
+    }
     if (world.weather) {
         out["weather"] = weather_json(*world.weather);
     }
@@ -3469,6 +3656,7 @@ std::optional<LoadError> load_world_index(std::string_view text, WorldIndex& out
     read_key_binds(root, world.key_binds, error);
     read_kits(root, world.kits, error);
     read_scatter(root, world.kits, world.scatter, error);
+    read_recipe(root, world.recipe, error);
     read_water(root, world.water, error);
     read_people(root, world.places, world.person_looks, world.routines, world.people, world.next_person_id, error);
     read_behaviours(root, world.behaviours, world.people, error);

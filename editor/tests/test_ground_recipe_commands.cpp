@@ -1,0 +1,301 @@
+// The ground recipe's commands: the ground follows the steps by the
+// difference, so what was shaped by hand on top is kept.
+#include "../src/editor_commands.h"
+#include "../src/mesh_library.h"
+#include "../src/terrain_meshes.h"
+#include "../src/world_streaming.h"
+
+#include "giant_test.h"
+
+#include "giant/core/png.h"
+#include "giant/world/ground_recipe.h"
+
+#include <chrono>
+#include <cmath>
+#include <filesystem>
+#include <fstream>
+#include <string>
+#include <system_error>
+#include <utility>
+#include <vector>
+
+using namespace giant;
+using namespace giant::editor;
+using ai::Json;
+using world::CellCoord;
+using world::Terrain;
+
+namespace {
+
+struct Fixture {
+    ai::CommandRegistry commands;
+    MeshLibrary meshes{nullptr};
+    TerrainMeshes terrain{nullptr};
+    WorldStreaming world;
+    EditorState state;
+    std::vector<std::filesystem::path> files;
+    Fixture() {
+        state.meshes = &meshes;
+        state.terrain_meshes = &terrain;
+        state.world = &world;
+        register_scene_commands(commands, state);
+        register_terrain_commands(commands, state);
+    }
+    ~Fixture() {
+        std::error_code ignored;
+        for (const auto& f : files) std::filesystem::remove(f, ignored);
+    }
+    ai::CommandResult run(const char* name, const Json& args = Json::object()) {
+        return commands.execute(name, args, {});
+    }
+    // A 2 x 2 map, 16 bits: the grey of each corner, 0 to 65535.
+    std::string map(const char* name, u16 a, u16 b, u16 c, u16 d) {
+        const std::filesystem::path file =
+            std::filesystem::temp_directory_path() /
+            (std::string("giant_recipe_") + name + "_" +
+             std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + ".r16");
+        write(file, a, b, c, d);
+        files.push_back(file);
+        return file.generic_string();
+    }
+    static void write(const std::filesystem::path& file, u16 a, u16 b, u16 c, u16 d) {
+        std::ofstream out(file, std::ios::binary | std::ios::trunc);
+        for (const u16 v : {a, b, c, d}) {
+            const char bytes[] = {static_cast<char>(v & 0xFF), static_cast<char>(v >> 8)};
+            out.write(bytes, 2);
+        }
+    }
+    double at(double x, double z) const { return state.scene.terrain.height_at(x, z).value(); }
+};
+
+Json import_step(const std::string& file, double to, double low, double high) {
+    return {{"kind", "import"}, {"file", file}, {"from", {0, 0}}, {"to", {to, to}}, {"low", low}, {"high", high}};
+}
+
+bool near(double a, double b) { return std::fabs(a - b) < 1e-3; }
+
+} // namespace
+
+GIANT_TEST("ground recipe commands: an import step makes the ground; later steps shape it; all undone in one step") {
+    Fixture f;
+    GIANT_CHECK(f.run("create_terrain", {{"from", {0, 0}}, {"to", {1, 1}}, {"samples", 16}, {"height", 0}}).ok);
+    GIANT_CHECK(f.run("remove_terrain", {{"from", {0, 0}}, {"to", {1, 1}}}).ok); // (16 samples a tile, no tiles)
+    const std::string white = f.map("white", 65535, 65535, 65535, 65535);
+    Json steps = Json::array({import_step(white, 128, 0, 20)});
+    ai::CommandResult r = f.run("set_ground_recipe", {{"steps", steps}});
+    GIANT_CHECK(r.ok && r.value["tiles_made"] == 4 && r.value["tiles_changed"] == 0);
+    const Terrain& t = f.state.scene.terrain;
+    GIANT_CHECK(t.size() == 4 && near(f.at(10, 10), 20.0) && near(f.at(100, 100), 20.0));
+    // A raise inside an outline, fading in over 8 m: only the tile it lies in is made again.
+    const u64 far_version = t.version({1, 1});
+    steps.push_back({{"kind", "raise"}, {"name", "mound"}, {"amount", 5}, {"falloff", 8},
+                     {"outline", {{8, 8}, {56, 8}, {56, 56}, {8, 56}}}});
+    r = f.run("set_ground_recipe", {{"steps", steps}});
+    GIANT_CHECK(r.ok && r.value["tiles_changed"] == 1 && r.value["tiles_made"] == 0);
+    GIANT_CHECK(near(f.at(32, 32), 25.0) && near(f.at(4, 4), 20.0) && f.at(12, 32) > 20.5 && f.at(12, 32) < 24.5);
+    GIANT_CHECK(t.version({1, 1}) == far_version);
+    const ai::CommandResult got = f.run("get_ground_recipe");
+    GIANT_CHECK(got.ok && got.value["steps"].size() == 2 && got.value["steps"][1]["name"] == "mound");
+    GIANT_CHECK(got.value["areas"][0]["to"][0] == 128.0 && got.value["areas"][1]["from"][0] == 8.0);
+    // Undone, the mound and its step are gone; redone, back.
+    GIANT_CHECK(f.run("undo").ok && near(f.at(32, 32), 20.0) && f.state.scene.recipe.steps.size() == 1);
+    GIANT_CHECK(f.run("redo").ok && near(f.at(32, 32), 25.0) && f.state.scene.recipe.steps.size() == 2);
+    // The same list again changes nothing and is no undo step.
+    r = f.run("set_ground_recipe", {{"steps", steps}});
+    GIANT_CHECK(r.ok && r.value["tiles_changed"] == 0);
+    GIANT_CHECK(f.run("undo").ok && f.state.scene.recipe.steps.size() == 1);
+    GIANT_CHECK(f.run("undo").ok && t.size() == 0 && f.state.scene.recipe.steps.empty());
+}
+
+GIANT_TEST("ground recipe commands: ground sculpted by hand keeps its shape when a step under it changes") {
+    Fixture f;
+    GIANT_CHECK(f.run("create_terrain", {{"from", {0, 0}}, {"to", {63, 63}}, {"samples", 16}, {"height", 3}}).ok);
+    Json steps = Json::array({{{"kind", "raise"}, {"amount", 10}}});
+    GIANT_CHECK(f.run("set_ground_recipe", {{"steps", steps}}).ok && near(f.at(32, 32), 13.0)); // on what was there
+    // A dip by hand at one sample.
+    {
+        Terrain& t = f.state.scene.terrain;
+        (*t.modify({0, 0}))[8 * 16 + 8] -= 4.0f;
+    }
+    GIANT_CHECK(near(f.at(32, 32), 9.0));
+    steps[0]["amount"] = 25;
+    GIANT_CHECK(f.run("set_ground_recipe", {{"steps", steps}}).ok);
+    GIANT_CHECK(near(f.at(32, 32), 24.0) && near(f.at(8, 8), 28.0)); // the dip is still 4 m deep
+    // Turned off, the step's ground goes and the dip stays; the list emptied leaves the same.
+    steps[0]["enabled"] = false;
+    GIANT_CHECK(f.run("set_ground_recipe", {{"steps", steps}}).ok && near(f.at(32, 32), -1.0) && near(f.at(8, 8), 3.0));
+    GIANT_CHECK(f.run("set_ground_recipe", {{"steps", Json::array()}}).ok && near(f.at(32, 32), -1.0));
+    // A terrace under a stamp: the steps the lists share are worked out once, the rest from there.
+    const std::string ramp = f.map("ramp", 0, 65535, 0, 65535);
+    steps = Json::array({{{"kind", "stamp"}, {"file", ramp}, {"from", {0, 0}}, {"to", {60, 60}}, {"low", 0}, {"high", 30}},
+                         {{"kind", "terrace"}, {"amount", 10}, {"sharpness", 1}}});
+    GIANT_CHECK(f.run("set_ground_recipe", {{"steps", steps}}).ok);
+    const double stepped = f.at(20, 40); // the recipe's 10 m tread there (from y = 0), on the hand's ground
+    steps[1]["amount"] = 5;
+    GIANT_CHECK(f.run("set_ground_recipe", {{"steps", steps}}).ok);
+    world::RecipeStep terrace;
+    terrace.kind = world::RecipeStepKind::terrace;
+    terrace.sharpness = 1.0f;
+    terrace.amount = 10.0f;
+    const float ten = world::recipe_step_height(terrace, nullptr, 20, 40, 10.0f); // the stamp gives 10 m at x = 20
+    terrace.amount = 5.0f;
+    const float five = world::recipe_step_height(terrace, nullptr, 20, 40, 10.0f);
+    GIANT_CHECK(near(f.at(20, 40) - stepped, static_cast<double>(five - ten)));
+}
+
+GIANT_TEST("ground recipe commands: a map changed on disk moves the ground by the difference, and is undone") {
+    Fixture f;
+    GIANT_CHECK(f.run("create_terrain", {{"from", {0, 0}}, {"to", {127, 63}}, {"samples", 16}, {"height", 0}}).ok);
+    const std::string file = f.map("swap", 0, 0, 0, 0);
+    const Json steps = Json::array({import_step(file, 56, 0, 40), {{"kind", "raise"}, {"amount", 2}}});
+    GIANT_CHECK(f.run("set_ground_recipe", {{"steps", steps}}).ok && near(f.at(20, 20), 2.0));
+    (*f.state.scene.terrain.modify({0, 0}))[5 * 16 + 5] += 1.0f; // by hand, at (20, 20)
+    const u64 beside = f.state.scene.terrain.version({1, 0});
+    Fixture::write(f.files.back(), 32768, 32768, 32768, 32768); // the artist saves the map again: mid grey
+    const ai::CommandResult r = f.run("set_ground_recipe", {{"steps", steps}});
+    GIANT_CHECK(r.ok && r.value["tiles_changed"] == 1 && f.state.scene.terrain.version({1, 0}) == beside);
+    GIANT_CHECK(std::fabs(f.at(20, 20) - 23.0) < 0.01 && std::fabs(f.at(40, 40) - 22.0) < 0.01);
+    GIANT_CHECK(near(f.at(62, 62), 2.0)); // outside the map's rectangle
+    // Undone: the ground of the old map, and the old map is what the next change starts from.
+    GIANT_CHECK(f.run("undo").ok && near(f.at(20, 20), 3.0));
+    GIANT_CHECK(f.run("set_ground_recipe", {{"steps", steps}}).ok && std::fabs(f.at(20, 20) - 23.0) < 0.01);
+}
+
+GIANT_TEST("ground recipe commands: bad steps, missing maps and work past the caps are refused, changing nothing") {
+    Fixture f;
+    GIANT_CHECK(f.run("create_terrain", {{"from", {0, 0}}, {"to", {63, 63}}, {"samples", 16}, {"height", 1}}).ok);
+    const u64 version = f.state.scene.terrain.version({0, 0});
+    const auto refused = [&](Json steps) {
+        const ai::CommandResult r = f.run("set_ground_recipe", {{"steps", std::move(steps)}});
+        return !r.ok && f.state.scene.recipe.steps.empty() && f.state.scene.terrain.version({0, 0}) == version &&
+               f.state.scene.terrain.size() == 1;
+    };
+    GIANT_CHECK(refused(Json::array({{{"kind", "melt"}}})));
+    GIANT_CHECK(refused(Json::array({{{"kind", "raise"}, {"amount", 1}, {"file", "x.r16"}}}))); // not a raise's
+    GIANT_CHECK(refused(Json::array({{{"kind", "raise"}, {"amount", 1}, {"outline", {{0, 0}, {1, 1}}}}})));
+    GIANT_CHECK(refused(Json::array({import_step("no/such/map.r16", 64, 0, 10)})));
+    const std::string white = f.map("big", 65535, 65535, 65535, 65535);
+    GIANT_CHECK(refused(Json::array({import_step(white, 64.0 * 5000, 0, 10)}))); // over 4096 tiles a command
+    // A step turned off needs no file.
+    Json off = import_step("no/such/map.r16", 64, 0, 10);
+    off["enabled"] = false;
+    GIANT_CHECK(f.run("set_ground_recipe", {{"steps", Json::array({off})}}).ok && near(f.at(5, 5), 1.0));
+    GIANT_CHECK(f.state.scene.terrain.version({0, 0}) == version && f.state.scene.recipe.steps.size() == 1);
+}
+
+GIANT_TEST("ground recipe commands: a name, or a step put in the middle, makes again only the ground that differs") {
+    Fixture f;
+    GIANT_CHECK(f.run("create_terrain", {{"from", {0, 0}}, {"to", {127, 63}}, {"samples", 16}, {"height", 0}}).ok);
+    Json steps = Json::array({{{"kind", "raise"}, {"amount", 4}},
+                              {{"kind", "terrace"}, {"amount", 3}, {"sharpness", 1}}});
+    GIANT_CHECK(f.run("set_ground_recipe", {{"steps", steps}}).ok);
+    const Terrain& t = f.state.scene.terrain;
+    const u64 left = t.version({0, 0}), right = t.version({1, 0});
+    const double level = f.at(100, 30);
+    // A name alone: the list is kept (one undo step), no tile is made again.
+    steps[0]["name"] = "plateau";
+    ai::CommandResult r = f.run("set_ground_recipe", {{"steps", steps}});
+    GIANT_CHECK(r.ok && r.value["tiles_changed"] == 0 && r.value["area"].is_null());
+    GIANT_CHECK(f.state.scene.recipe.steps[0].name == "plateau" && t.version({0, 0}) == left);
+    // A mound put between the two, in the left tile: the terrace after it follows there, and only there.
+    steps.insert(steps.begin() + 1, Json{{"kind", "raise"}, {"amount", 6},
+                                         {"outline", {{8, 8}, {40, 8}, {40, 40}, {8, 40}}}});
+    r = f.run("set_ground_recipe", {{"steps", steps}});
+    GIANT_CHECK(r.ok && r.value["tiles_changed"] == 1 && t.version({1, 0}) == right && t.version({0, 0}) != left);
+    GIANT_CHECK(near(f.at(100, 30), level) && near(f.at(60, 60), level));
+    world::RecipeStep terrace;
+    terrace.kind = world::RecipeStepKind::terrace;
+    terrace.amount = 3.0f;
+    terrace.sharpness = 1.0f;
+    GIANT_CHECK(near(f.at(24, 24), world::recipe_step_height(terrace, nullptr, 24, 24, 10.0f)));
+    // Taken out again (and the first step's name with it, in one undo step): as before.
+    GIANT_CHECK(f.run("undo").ok && near(f.at(24, 24), level) && f.state.scene.recipe.steps.size() == 2);
+    GIANT_CHECK(f.run("undo").ok && f.state.scene.recipe.steps[0].name.empty());
+}
+
+GIANT_TEST("ground recipe commands: a scene come back to by undo still knows the maps its ground was made with") {
+    Fixture f;
+    GIANT_CHECK(f.run("create_terrain", {{"from", {0, 0}}, {"to", {63, 63}}, {"samples", 16}, {"height", 0}}).ok);
+    const std::string file = f.map("kept", 0, 0, 0, 0);
+    const Json steps = Json::array({import_step(file, 56, 0, 40)});
+    GIANT_CHECK(f.run("set_ground_recipe", {{"steps", steps}}).ok && near(f.at(20, 20), 0.0));
+    Fixture::write(f.files.back(), 32768, 32768, 32768, 32768);
+    GIANT_CHECK(f.run("set_ground_recipe", {{"steps", steps}}).ok && std::fabs(f.at(20, 20) - 20.0) < 0.01);
+    // Another scene uses the recipe too; back by undo, and the map's change undone.
+    GIANT_CHECK(f.run("new_scene").ok);
+    GIANT_CHECK(f.run("create_terrain", {{"from", {0, 0}}, {"to", {63, 63}}, {"samples", 16}, {"height", 0}}).ok);
+    GIANT_CHECK(f.run("set_ground_recipe", {{"steps", steps}}).ok);
+    GIANT_CHECK(f.run("undo").ok && f.run("undo").ok && f.run("undo").ok); // the recipe, the terrain, the new scene
+    GIANT_CHECK(std::fabs(f.at(20, 20) - 20.0) < 0.01);
+    GIANT_CHECK(f.run("undo").ok && near(f.at(20, 20), 0.0)); // the ground of the black map
+    GIANT_CHECK(f.run("set_ground_recipe", {{"steps", steps}}).ok && std::fabs(f.at(20, 20) - 20.0) < 0.01);
+}
+
+GIANT_TEST("ground recipe commands: a PNG is a height map too, for a step and for import_height_map") {
+    Fixture f;
+    GIANT_CHECK(f.run("create_terrain", {{"from", {0, 0}}, {"to", {63, 63}}, {"samples", 16}, {"height", 0}}).ok);
+    const std::filesystem::path file =
+        std::filesystem::temp_directory_path() /
+        ("giant_recipe_png_" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + ".PNG");
+    f.files.push_back(file);
+    {
+        // 2 x 2: black on the first row, white on the second.
+        const std::vector<u8> rgba = {0, 0, 0, 255, 0, 0, 0, 255, 255, 255, 255, 255, 255, 255, 255, 255};
+        const std::string png = encode_png_rgba(2, 2, rgba);
+        std::ofstream out(file, std::ios::binary);
+        out.write(png.data(), static_cast<std::streamsize>(png.size()));
+    }
+    const Json steps = Json::array({import_step(file.generic_string(), 60, -10, 30)});
+    GIANT_CHECK(f.run("set_ground_recipe", {{"steps", steps}}).ok);
+    GIANT_CHECK(near(f.at(20, 0), -10.0) && near(f.at(20, 60), 30.0) && near(f.at(20, 30), 10.0));
+    GIANT_CHECK(f.run("undo").ok && near(f.at(20, 30), 0.0));
+    const ai::CommandResult r = f.run("import_height_map", {{"file", file.generic_string()}, {"from", {0, 0}},
+                                                            {"to", {60, 60}}, {"low", 0}, {"high", 8}});
+    GIANT_CHECK(r.ok && r.value["width"] == 2 && near(f.at(20, 30), 4.0));
+    // Not a PNG under the name: refused with the file's name.
+    {
+        std::ofstream out(file, std::ios::binary | std::ios::trunc);
+        out << "not an image";
+    }
+    const ai::CommandResult bad = f.run("set_ground_recipe", {{"steps", steps}});
+    GIANT_CHECK(!bad.ok && bad.error.find("giant_recipe_png_") != std::string::npos);
+}
+
+GIANT_TEST("ground recipe commands: a map changed while the scene was closed is noticed by its mark") {
+    Fixture f;
+    GIANT_CHECK(f.run("create_terrain", {{"from", {0, 0}}, {"to", {63, 63}}, {"samples", 16}, {"height", 0}}).ok);
+    const std::string file = f.map("mark", 0, 0, 0, 0);
+    GIANT_CHECK(f.run("set_ground_recipe", {{"steps", Json::array({import_step(file, 56, 0, 40)})}}).ok);
+    const Json kept = f.run("get_ground_recipe").value["steps"];
+    GIANT_CHECK(kept[0]["made_with"].is_string() && kept[0]["made_with"].get<std::string>().size() == 16);
+    // Saved, closed and opened again (another editor: nothing remembered); the map saved again meanwhile.
+    const std::string text = world::save_scene(f.state.scene);
+    Fixture g;
+    GIANT_CHECK(!world::load_scene(text, g.state.scene).has_value());
+    GIANT_CHECK(g.state.scene.recipe.steps[0].made_with == f.state.scene.recipe.steps[0].made_with);
+    {
+        Fixture h; // (a third editor: the map as it was is nothing to say, and no undo step)
+        GIANT_CHECK(!world::load_scene(text, h.state.scene).has_value());
+        const ai::CommandResult same = h.run("set_ground_recipe", {{"steps", kept}});
+        GIANT_CHECK(same.ok && !same.value.contains("warning") && !h.run("undo").ok);
+    }
+    Fixture::write(f.files.back(), 32768, 32768, 32768, 32768);
+    const ai::CommandResult r = g.run("set_ground_recipe", {{"steps", kept}});
+    GIANT_CHECK(r.ok && r.value.contains("maps_changed_unseen") && r.value.contains("warning"));
+    GIANT_CHECK(r.value.contains("maps_changed_unseen") && r.value.at("maps_changed_unseen").size() == 1);
+    GIANT_CHECK(near(g.state.scene.terrain.height_at(20, 20).value(), 0.0)); // left as the old map made it
+    GIANT_CHECK(g.state.scene.recipe.steps[0].made_with != f.state.scene.recipe.steps[0].made_with);
+    // Told once: from here on the map as it is now is the one the ground goes by.
+    const ai::CommandResult again = g.run("set_ground_recipe", {{"steps", kept}});
+    GIANT_CHECK(again.ok && !again.value.contains("warning"));
+    // A step turned off has made no ground: no mark, whatever was sent.
+    Json off = kept;
+    off[0]["enabled"] = false;
+    GIANT_CHECK(g.run("set_ground_recipe", {{"steps", off}}).ok && g.state.scene.recipe.steps[0].made_with == 0);
+    // A file that is there but of no kind read: refused by its ending.
+    const std::filesystem::path tif = std::filesystem::path(file).replace_extension(".tif");
+    g.files.push_back(tif);
+    Fixture::write(tif, 1, 2, 3, 4);
+    const ai::CommandResult ending = g.run("import_height_map", {{"file", tif.generic_string()}, {"from", {0, 0}}, {"to", {8, 8}}});
+    GIANT_CHECK(!ending.ok && ending.error.find("height maps are .png") != std::string::npos);
+}

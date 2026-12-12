@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
+#include <span>
 #include <string>
 #include <utility>
 #include <vector>
@@ -665,4 +666,76 @@ GIANT_TEST("texture: colour summaries are exact at any cutoff up to 512 texels, 
     Cooked big;
     GIANT_CHECK(cook(spread, {}, big, error));
     GIANT_CHECK(std::abs(summarize_color(big).coverage_at(0.5f) - summarize_color(big, 1024).coverage_at(0.5f)) < 0.03f);
+}
+
+namespace {
+
+// A 16-bit grey PNG, its rows stored unpacked (the smallest writer that makes a true one).
+std::vector<u8> grey16_png(u32 width, u32 height, const std::vector<u16>& levels) {
+    const auto crc = [](const std::vector<u8>& bytes, usize from) {
+        u32 c = 0xFFFFFFFFu;
+        for (usize i = from; i < bytes.size(); ++i) {
+            c ^= bytes[i];
+            for (int k = 0; k < 8; ++k) c = (c >> 1) ^ (0xEDB88320u & (0u - (c & 1u)));
+        }
+        return ~c;
+    };
+    std::vector<u8> out = {0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n'};
+    const auto be32 = [](std::vector<u8>& to, u32 v) {
+        for (int shift = 24; shift >= 0; shift -= 8) to.push_back(static_cast<u8>(v >> shift));
+    };
+    const auto chunk = [&](const char* type, const std::vector<u8>& data) {
+        be32(out, static_cast<u32>(data.size()));
+        const usize from = out.size();
+        out.insert(out.end(), type, type + 4);
+        out.insert(out.end(), data.begin(), data.end());
+        be32(out, crc(out, from));
+    };
+    std::vector<u8> header;
+    be32(header, width);
+    be32(header, height);
+    header.insert(header.end(), {16, 0, 0, 0, 0}); // 16 bits, grey, deflate, no filter set, not interlaced
+    chunk("IHDR", header);
+    std::vector<u8> raw;
+    for (u32 y = 0; y < height; ++y) {
+        raw.push_back(0); // filter: none
+        for (u32 x = 0; x < width; ++x) {
+            raw.push_back(static_cast<u8>(levels[usize{y} * width + x] >> 8));
+            raw.push_back(static_cast<u8>(levels[usize{y} * width + x] & 0xFF));
+        }
+    }
+    GIANT_CHECK(raw.size() < 65536);
+    std::vector<u8> packed = {0x78, 0x01, 0x01}; // zlib, one stored block, the last
+    const u16 n = static_cast<u16>(raw.size());
+    packed.insert(packed.end(), {static_cast<u8>(n & 0xFF), static_cast<u8>(n >> 8), static_cast<u8>(~n & 0xFF),
+                                 static_cast<u8>((~n >> 8) & 0xFF)});
+    packed.insert(packed.end(), raw.begin(), raw.end());
+    u32 a = 1, b = 0;
+    for (const u8 v : raw) {
+        a = (a + v) % 65521u;
+        b = (b + a) % 65521u;
+    }
+    be32(packed, (b << 16) | a);
+    chunk("IDAT", packed);
+    chunk("IEND", {});
+    return out;
+}
+
+} // namespace
+
+GIANT_TEST("texture: a 16-bit grey PNG keeps all its levels; an 8-bit one is spread over them") {
+    const std::vector<u16> levels = {0, 1, 255, 256, 32768, 65534, 65535, 12345, 4660};
+    const std::vector<u8> png = grey16_png(3, 3, levels);
+    Grey16 out;
+    std::string error;
+    GIANT_CHECK(decode_grey16(png, out, error));
+    GIANT_CHECK(out.width == 3 && out.height == 3 && out.levels == levels);
+    // An 8-bit colour image: its grey, 0 to 65535.
+    const std::vector<u8> rgba = {0, 0, 0, 255, 255, 255, 255, 255, 128, 128, 128, 255, 51, 51, 51, 255};
+    const std::string small = encode_png_rgba(2, 2, rgba);
+    GIANT_CHECK(decode_grey16(std::span<const u8>(reinterpret_cast<const u8*>(small.data()), small.size()), out, error));
+    GIANT_CHECK(out.levels == (std::vector<u16>{0, 65535, 128 * 257, 51 * 257}));
+    const u8 junk[] = {1, 2, 3, 4, 5, 6, 7, 8};
+    GIANT_CHECK(!decode_grey16(junk, out, error) && out.levels.empty() && !error.empty());
+    GIANT_CHECK(!decode_grey16({}, out, error));
 }

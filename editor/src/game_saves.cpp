@@ -73,6 +73,7 @@ std::string weather_text(const std::optional<world::Weather>& shown, const world
     j["weather"] = shown ? Json::parse(world::save_weather(*shown)) : Json(nullptr);
     j["wetness"] = ground.wetness;
     j["snow_cover"] = ground.snow_cover;
+    j["ice"] = ground.ice;
     j["seconds"] = seconds; // the weather's clock (a changing weather's spell, the storms' lives)
     return j.dump(1) + "\n";
 }
@@ -804,11 +805,12 @@ std::string GameSaves::begin_load(EditorState& state, const std::string& slot, b
                 p->sections.camera = c;
                 p->sections.playing = j.value("playing", false);
             } else if (name == "weather") {
-                double wet = 0.0, snow = 0.0;
+                double wet = 0.0, snow = 0.0, ice = 0.0;
                 if (!finite_in(j.value("wetness", Json(0.0)), 0.0, 1.0, wet) ||
-                    !finite_in(j.value("snow_cover", Json(0.0)), 0.0, 1.0, snow))
+                    !finite_in(j.value("snow_cover", Json(0.0)), 0.0, 1.0, snow) ||
+                    !finite_in(j.value("ice", Json(0.0)), 0.0, 1.0, ice))
                     return fail(file + ": a bad ground");
-                p->sections.ground = {static_cast<float>(wet), static_cast<float>(snow)};
+                p->sections.ground = {static_cast<float>(wet), static_cast<float>(snow), static_cast<float>(ice)};
                 p->sections.has_weather = true;
                 if (j.contains("seconds")) {
                     double clock = 0.0;

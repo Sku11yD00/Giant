@@ -11,6 +11,8 @@
 #include "giant/ai/commands.h"
 #include "giant/core/log_history.h"
 
+#include "giant/world/ground_recipe.h"
+
 #include <array>
 #include <string>
 
@@ -40,6 +42,7 @@ private:
     void draw_clock();
     void draw_terrain_brush(); // the viewport brush's settings (EditorState::brush)
     void draw_terrain_layers(); // the ground's layers (set_terrain_layers)
+    void draw_ground_recipe();  // the ground recipe's steps (set_ground_recipe)
     void draw_scatter();       // the scatter layers' main settings
     void draw_water();         // the lakes, rivers and sea: level, waves, shown
     void draw_effects();       // effects running, and buttons playing each once
@@ -72,6 +75,18 @@ private:
     bool m_show_demo = false;
     bool m_layout_built = false;
     bool m_reset_layout = false;
+
+    // The ground recipe's number being dragged (the ground is made again when it is let go, not
+    // each frame: a step may lie everywhere), and the file typed for a new import step.
+    int m_recipe_step = -1;
+    std::string m_recipe_key;
+    float m_recipe_value = 0.0f;
+    float m_recipe_from = 0.0f; // what the number was when taken hold of (another since: not this step's)
+    int m_recipe_frame = 0; // the last frame its widget was held
+    std::array<char, 512> m_recipe_file{};
+    ai::Json m_recipe_waiting; // steps given while their ground was still loading (an open world): given again until taken
+    u64 m_recipe_waiting_scene = 0;      // the scene they were given for (scene_generation)
+    world::GroundRecipe m_recipe_waiting_on; // the recipe they were made from: changed since, they are dropped
 
     int m_log_level = 1; // index into trace, info, warning, error
     bool m_log_follow = true;

@@ -57,8 +57,8 @@ constexpr float k_slump_still = 0.002f;
 // (A slow river down steep ground wants a great deal: 1 in 20, 1 m deep at 0.5 m/s is 0.45.)
 constexpr double k_rough_least = 0.01, k_rough_most = 1.0;
 // Ground cut or built on faster than this (m/s) is still to be seen: not asleep yet (as
-// k_slump_still a pass); carving alone keeps a window awake k_carve_awake seconds after the last
-// dent at most, so a river that never stops cutting does not hold its window for ever.
+// k_slump_still a pass); the bed is cut for k_carve_awake seconds of cutting after the last
+// dent at most and then no more, so a river that would cut for ever does not hold its window.
 constexpr float k_carve_still = 0.016f;
 constexpr double k_carve_awake = 60.0;
 // A shore is traced this near the squares' sides (of a square's side).
@@ -1265,6 +1265,7 @@ double WaterWake::carve(u32 border) {
     // its bed, keeps the walls sliding and the water moving and never lets the window sleep.)
     if (!m_settings.carve || !read || m_free_box.i1 < m_free_box.i0 || m_carve_held >= k_carve_awake) {
         m_carve_rest = true;
+        m_carve_seen = false;
         return 0.0;
     }
     if (m_read == m_carve_read) {

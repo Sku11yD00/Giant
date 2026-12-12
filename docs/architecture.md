@@ -2136,7 +2136,15 @@ cut into tiles, one per world cell, kept in `Scene::terrain`:
   agrees) from the scene's start values when weather first shows or the
   scene is replaced; the editor's `WeatherState` carries it on each frame
   under the shown weather (view state, like the blend), and set_weather's
-  `wetness`/`snow_cover` put it somewhere at once. The renderer's `Sky` takes what falls, the wind,
+  `wetness`/`snow_cover`/`ice` put it somewhere at once. Ice (`Ground::ice`)
+  grows at a steady rate below 0 degrees (an hour to all at -10, ten at -1)
+  and thaws above (two hours at 10); water.slang freezes still water out
+  from the shallows as it grows (`k_ice_reach` metres deep at half, all
+  of it at 1; never the sea nor water running over 0.8 m/s): flat, lit as
+  a rough surface (dark clear ice where no snow lies, a faint mirror; the
+  ground's snow in drifts over it), hiding most of what lies under it.
+  Ice is a look only: nothing walks on it and the water sim does not
+  know it. The renderer's `Sky` takes what falls, the wind,
   the ground and a time. In the sky passes a cover map (256^2, a metre a
   texel round the camera, r32) marches the voxel world straight down per
   column (from 800 m above, or the coarsest window's top, to the finest
@@ -2168,6 +2176,74 @@ cut into tiles, one per world cell, kept in `Scene::terrain`:
   where sheltered: no particles, no history. Settings `precipitation`, `wet_surfaces`,
   `weather_cover`. Not yet: ripples, splashes, drips, wet voxel colours for
   GI, snow depth (it is a coat, not a volume).
+
+## The ground recipe (living-ground plan, piece 9a)
+
+The authored ground can be made by a recipe (`world::GroundRecipe`,
+`engine/world/include/giant/world/ground_recipe.h`, kept in `Scene::recipe`
+and in a world's index, key `ground_recipe`): an ordered list of steps,
+none of which changes a file, so a height map can be swapped, a step
+moved, turned off or given other numbers, and the ground follows.
+
+- **Steps.** `import` lays a height map over a rectangle and replaces what
+  the steps before left there; `stamp` adds the map instead; `noise`
+  (fractal, rolling or ridged, the same on every machine), `terrace`,
+  `raise` and `flatten` shape what lies under them. Each has a `strength`,
+  may lie inside an `outline` (a polygon on the ground) and fades in over
+  `falloff` metres from its edge. A step is a pure function of a place and
+  the height under it (`recipe_step_height`), so the recipe's ground at any
+  point is known without its neighbours (`recipe_height`).
+- **The ground follows by the difference.** `set_ground_recipe` takes the
+  whole list. Each height in reach becomes `height + (recipe as it is -
+  recipe as it was)` there, so what was sculpted by hand on top of the
+  recipe keeps its shape. Only tiles touching the area of the steps that
+  differ are made again (`recipe_changed_area`: the steps between those
+  the two lists start with and end with alike, so a step put in the middle
+  or a name changed costs only its own ground), and the steps both lists
+  start with are worked out once a sample. The editor remembers the maps
+  the ground was last made with, so a map saved again from another tool
+  moves the ground by what changed in it (give the same list again). An
+  import step makes tiles where its rectangle has none; the others shape
+  the tiles there are. One undo step puts back the tiles, the list and the
+  maps remembered.
+- **Maps noticed across sessions.** A step with a map keeps the mark
+  (`height_map_mark`, `made_with`) of the map its ground was made with. A
+  scene opened again whose map no longer has that mark gets a warning from
+  `set_ground_recipe` (`maps_changed_unseen`): the old map is gone, so the
+  ground there is left as it made it and follows the new one from then on.
+- **In the editor.** The Scene panel's "Ground recipe" lists the steps:
+  turn one off, move it, change its numbers (the ground is made again when
+  a number is let go, not each frame), keep it round the camera, add
+  noise, terraces, raises, flattening or a height map. Outlines of other
+  shapes and exact rectangles are set over MCP.
+- **The same on every machine.** `ground_recipe.cpp` is built with no
+  fused multiply-adds (`-ffp-contract=off`), and a test holds the noise to
+  fixed numbers, so ground made on one processor is the ground worked out
+  on another.
+- **An open world.** Ground in the world's files that the changed steps
+  reach and that is not loaded is brought in first
+  (`WorldStreaming::bring`: read before the near cells, whatever the
+  distance, and kept while asked for): `set_ground_recipe` then changes
+  nothing and fails with "loading ground", and the same steps given again
+  once it is in are taken (the Scene panel gives them again by itself).
+  The changed tiles stay loaded as unsaved edits until the world is saved.
+  At most 4096 cells of ground a command at 64 samples a tile (1024 at
+  128), and no more work than the command may then do: both are checked
+  before anything is loaded. A call that ends any other way lets go of
+  what an earlier one asked for; the panel gives the steps again only once
+  the ground asked for is in, and drops them if the scene or its recipe
+  changes meanwhile.
+- **Limits for now.** The work is done between frames on the main thread
+  under the caps of the other terrain commands (4096 tiles a command) and
+  its own (`k_max_recipe_work`: heights taken through steps, a few seconds
+  at the worst); every map is read again each command. Ground
+  brought in for a change is read and changed between frames like any
+  other; a very large world is changed a region at a time (4096 cells). Maps are
+  .r16, .raw, .pgm and .png (8 or 16 bits, `texture::decode_grey16`; a
+  colour image's grey); EXR is not read yet. The maps the ground was made with are remembered only
+  while the editor runs: a map saved again while its scene was closed is
+  noticed by its mark but cannot be followed (see above), and one whose
+  file is gone leaves its step out of "the recipe as it was".
 
 ## Physics (N4 part 1)
 
@@ -5504,7 +5580,7 @@ in about 80 s. Thin water is still judged for that half minute because a
 shallow hollow trickling full looks the same; one still filling over a
 sill when the window sleeps is left as a lake rising to the river's
 level (LakesFilling). Found with it on a GPU: a giant's crater (10 m
-across its middle, 4 m deep) in a running river never slept, because the
+in radius, 4 m deep) in a running river never slept, because the
 river cut it for ever and its walls slid after the cutting. The bed is
 now cut only as long as cutting may hold the window awake
 (`k_carve_awake`, 60 s) until it is struck again, and ground creeping

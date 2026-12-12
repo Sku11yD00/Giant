@@ -11,6 +11,8 @@
 #include "giant/core/assert.h"
 #include "giant/core/log.h"
 #include "giant/core/text.h"
+#include "giant/texture/texture.h"
+#include "giant/world/ground_recipe.h"
 #include "giant/world/height_map.h"
 #include "giant/world/terrain_brush.h"
 
@@ -22,8 +24,11 @@
 #include <limits>
 #include <memory>
 #include <optional>
+#include <string>
+#include <unordered_map>
 #include <unordered_set>
 #include <utility>
+#include <vector>
 
 namespace giant::editor {
 
@@ -44,6 +49,9 @@ constexpr usize k_max_samples_per_command = 4096 * 64 * 64;
 // much again) until terrain streams with the world.
 constexpr usize k_max_terrain_samples = 4 * k_max_samples_per_command;
 constexpr usize k_max_points = 4096;
+// Heights one set_ground_recipe may take through steps (each sample once a step that reaches its
+// tile, in the list as it was and as it is): a few seconds' work at the worst.
+constexpr usize k_max_recipe_work = 8 * k_max_samples_per_command;
 
 // Every terrain edit is made to the ground as authored: dents pressed in
 // while simulating are lifted for it (and its snapshots), and put back
@@ -433,6 +441,66 @@ std::optional<std::vector<u8>> read_bytes(const std::filesystem::path& path, std
     return bytes;
 }
 
+// A height map file: .r16, .raw and .pgm (world::read_height_map), and .png (8 or 16 bits; a
+// colour image's grey).
+std::optional<std::string> read_height_map_file(const std::filesystem::path& path, world::HeightMap& map) {
+    std::string error;
+    const auto bytes = read_bytes(path, error);
+    if (!bytes) return error;
+    std::string extension = path_to_utf8(path.extension());
+    for (char& c : extension) c = c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c;
+    if (extension != ".png" && extension != ".r16" && extension != ".raw" && extension != ".pgm") {
+        return path_to_utf8(path) + ": height maps are .png (8 or 16 bit), .r16 or .raw (16-bit, square) or .pgm files";
+    }
+    if (extension == ".png") {
+        texture::Grey16 image;
+        if (!texture::decode_grey16(*bytes, image, error)) return path_to_utf8(path) + ": " + error;
+        if (image.width < 2 || image.height < 2) return path_to_utf8(path) + ": a height map is 2 samples a side or more";
+        map.width = image.width;
+        map.height = image.height;
+        map.values.resize(image.levels.size());
+        for (usize i = 0; i < image.levels.size(); ++i) map.values[i] = static_cast<float>(image.levels[i]) / 65535.0f;
+        return std::nullopt;
+    }
+    if (auto bad = world::read_height_map(*bytes, extension, map)) return path_to_utf8(path) + ": " + *bad;
+    return std::nullopt;
+}
+
+// The height maps the ground was last made with, by the file the recipe
+// names: the recipe as it was is worked out with these, so a map changed on
+// disk moves the ground by the difference.
+// Forgotten with the scene: kept by the scene's generation, so a scene come back to by undo has its own.
+using RecipeMapFiles = std::unordered_map<std::string, std::shared_ptr<const world::HeightMap>>;
+struct RecipeFiles {
+    std::unordered_map<u64, RecipeMapFiles> scenes;
+};
+
+std::shared_ptr<const world::HeightMap> read_recipe_map(const std::string& name, std::string& error) {
+    const std::filesystem::path path(std::u8string(name.begin(), name.end()));
+    auto map = std::make_shared<world::HeightMap>();
+    if (auto bad = read_height_map_file(path, *map)) {
+        error = *bad;
+        return nullptr;
+    }
+    return map;
+}
+
+bool takes_map(const world::RecipeStep& s) {
+    return s.kind == world::RecipeStepKind::import || s.kind == world::RecipeStepKind::stamp;
+}
+
+bool same_map(const world::HeightMap* a, const world::HeightMap* b) {
+    if (a == b) return true;
+    if (a == nullptr || b == nullptr) return false;
+    return a->width == b->width && a->height == b->height && a->values == b->values;
+}
+
+Json recipe_area_json(const world::RecipeArea& a) {
+    if (a.everywhere) return "everywhere";
+    if (a.nowhere()) return nullptr;
+    return {{"from", Json::array({a.x0, a.z0})}, {"to", Json::array({a.x1, a.z1})}};
+}
+
 } // namespace
 
 void register_terrain_commands(ai::CommandRegistry& registry, EditorState& state) {
@@ -756,7 +824,8 @@ void register_terrain_commands(ai::CommandRegistry& registry, EditorState& state
          "first row at `from`'s z, its first column at `from`'s x): a tile for every 64 m cell the "
          "area touches (replacing tiles there; samples outside the area keep their height, or the "
          "image's edge on new tiles), black at `low` and white at `high` metres. Files: .r16 or "
-         ".raw (16-bit little-endian, square: World Machine, Gaea) and .pgm (8 or 16 bit), relative "
+         ".raw (16-bit little-endian, square: World Machine, Gaea), .pgm (8 or 16 bit) and .png (8 or "
+         "16 bit; a colour image's grey), relative "
          "to the editor's working folder. The terrain's spacing; at most 4096 tiles. Undoable.",
          Json{{"type", "object"},
               {"additionalProperties", false},
@@ -773,12 +842,8 @@ void register_terrain_commands(ai::CommandRegistry& registry, EditorState& state
              const std::string name = args["file"].get<std::string>();
              const std::filesystem::path path(std::u8string(name.begin(), name.end()));
              std::string error;
-             const auto bytes = read_bytes(path, error);
-             if (!bytes) return CommandResult::failure(error);
              world::HeightMap map;
-             if (auto bad = world::read_height_map(*bytes, path_to_utf8(path.extension()), map)) {
-                 return CommandResult::failure(path_to_utf8(path) + ": " + *bad);
-             }
+             if (auto bad = read_height_map_file(path, map)) return CommandResult::failure(*bad);
              const std::optional<Area> area = area_of(args["from"], args["to"], error);
              if (!area) return CommandResult::failure(error);
              const double fx = args["from"][0].get<double>(), fz = args["from"][1].get<double>();
@@ -844,6 +909,401 @@ void register_terrain_commands(ai::CommandRegistry& registry, EditorState& state
                          {"first_cell", cell_json(area->first)},
                          {"last_cell", cell_json(area->last)}};
              out["heights"] = height_range(t, cells);
+             return CommandResult::success(std::move(out));
+         }});
+
+    add(registry, state,
+        {"get_ground_recipe",
+         "The ground recipe (set_ground_recipe): its steps in order, and where each can change the "
+         "ground (`areas`: \"everywhere\", a rectangle [from, to] in metres, or null for a step turned off).",
+         Json{{"type", "object"}, {"additionalProperties", false}, {"properties", Json::object()}},
+         true,
+         [&state](const Json&, CommandContext&) {
+             const world::GroundRecipe& recipe = state.scene.recipe;
+             Json areas = Json::array();
+             for (const world::RecipeStep& s : recipe.steps) areas.push_back(recipe_area_json(world::recipe_step_area(s)));
+             return CommandResult::success(
+                 {{"steps", Json::parse(world::save_ground_recipe(recipe))}, {"areas", std::move(areas)}});
+         }});
+
+    add(registry, state,
+        {"set_ground_recipe",
+         "Sets the ground recipe: the ordered steps that make the ground from height maps and rules, "
+         "none of which changes a file. Give the whole list each time (get_ground_recipe reads it); "
+         "the ground follows only where the list, or a map's file, differs from before, and by the "
+         "difference: what was sculpted by hand on top stays. Each step: `kind` (import: a height map "
+         "laid over [from, to], replacing what the steps before left; stamp: the same, added; noise; "
+         "terrace; raise; flatten), and optionally `name`, `enabled`, `strength` 0 to 1, `outline` "
+         "(3 or more [x, z] points: the step lies inside them) and `falloff` (metres over which it "
+         "fades in from its edge). import and stamp take `file` (.r16, .raw, .pgm, .png), `from`, `to`, "
+         "`low`, `high` (and are given back with `made_with`, the editor's mark of the map the ground "
+         "was made with: leave it as read); noise takes `amount` (metres either side), `wavelength`, `octaves`, `seed`, "
+         "`ridged`; terrace takes `amount` (metres a step) and `sharpness` 0 to 1; raise takes "
+         "`amount`; flatten takes `height`. An import step makes tiles where its rectangle has none; "
+         "every other step shapes the tiles there are. In an open world, ground the changed steps "
+         "reach that is not loaded is brought in first: the command then fails with \"loading "
+         "ground\", and the same steps given again once get_world shows it loaded are taken (at "
+         "most 4096 cells of ground a command at 64 samples a tile; 1024 at 128). Undoable.",
+         Json{{"type", "object"},
+              {"additionalProperties", false},
+              {"required", {"steps"}},
+              {"properties",
+               {{"steps",
+                 {{"type", "array"},
+                  {"maxItems", world::k_max_recipe_steps},
+                  {"items", {{"type", "object"}}},
+                  {"description", "The steps, first to last. [] for no recipe (the ground stays as it is "
+                                  "but for what the steps had added)."}}}}}},
+         false,
+         [&state, files = std::make_shared<RecipeFiles>()](const Json& args, CommandContext& context) {
+             // Ground asked for by an earlier call is let go unless this one asks again ("loading
+             // ground"): whatever else it ends in, the ask is over.
+             bool asking = false;
+             struct LetGo {
+                 EditorState& state;
+                 const bool& asking;
+                 ~LetGo() {
+                     if (!asking && state.world != nullptr && state.world->active(state.scene_generation)) state.world->bring({});
+                 }
+             } let_go{state, asking};
+             Terrain& t = state.scene.terrain;
+             world::GroundRecipe recipe;
+             if (const auto bad = world::load_ground_recipe(args["steps"].dump(), recipe)) {
+                 return CommandResult::failure(bad->message);
+             }
+             const u64 generation = state.scene_generation;
+             // (Looked up, not made: a command refused remembers nothing.)
+             const RecipeMapFiles* const kept_maps =
+                 files->scenes.contains(generation) ? &files->scenes.at(generation) : nullptr;
+             const world::GroundRecipe& old = state.scene.recipe;
+             // The maps as they are now, each file read once; a step turned off needs none.
+             using Maps = RecipeMapFiles;
+             Maps now;
+             std::vector<const world::HeightMap*> new_maps(recipe.steps.size(), nullptr);
+             for (usize i = 0; i < recipe.steps.size(); ++i) {
+                 world::RecipeStep& s = recipe.steps[i];
+                 s.made_with = 0; // (the editor's to say, whatever was sent; a step turned off has made no ground)
+                 if (!takes_map(s) || !s.enabled) continue;
+                 auto found = now.find(s.file);
+                 if (found == now.end()) {
+                     std::string error;
+                     auto map = read_recipe_map(s.file, error);
+                     if (map == nullptr) return CommandResult::failure("steps[" + std::to_string(i) + "]: " + error);
+                     found = now.emplace(s.file, std::move(map)).first;
+                 }
+                 new_maps[i] = found->second.get();
+                 recipe.steps[i].made_with = world::height_map_mark(*found->second);
+             }
+             // The maps the ground was made with: remembered, or (a scene just
+             // opened) the file as it is now; a file gone since left its step out.
+             Maps then;
+             std::vector<std::string> unseen; // maps changed while the scene was closed
+             std::vector<const world::HeightMap*> old_maps(old.steps.size(), nullptr);
+             for (usize i = 0; i < old.steps.size(); ++i) {
+                 const world::RecipeStep& s = old.steps[i];
+                 if (!takes_map(s) || !s.enabled) continue;
+                 auto found = then.find(s.file);
+                 if (found == then.end()) {
+                     std::shared_ptr<const world::HeightMap> map;
+                     if (kept_maps != nullptr && kept_maps->contains(s.file)) {
+                         map = kept_maps->at(s.file);
+                     } else {
+                         if (const auto read = now.find(s.file); read != now.end()) {
+                             map = read->second;
+                         } else {
+                             std::string ignored;
+                             map = read_recipe_map(s.file, ignored);
+                         }
+                         // (The map the ground was made with is gone: only its mark is left.)
+                         if (s.made_with != 0 && (map == nullptr || world::height_map_mark(*map) != s.made_with)) {
+                             unseen.push_back(s.file);
+                         }
+                     }
+                     found = then.emplace(s.file, std::move(map)).first;
+                 }
+                 old_maps[i] = found->second.get();
+             }
+             // Where the ground can differ: the steps that differ, and those whose file does.
+             world::RecipeArea area = world::recipe_changed_area(old, recipe);
+             usize first = 0; // the steps before it are alike, maps and all
+             {
+                 const usize shared = std::min(old.steps.size(), recipe.steps.size());
+                 while (first < shared && world::recipe_steps_alike(old.steps[first], recipe.steps[first]) &&
+                        same_map(old_maps[first], new_maps[first])) {
+                     ++first;
+                 }
+                 for (usize i = 0; i < recipe.steps.size(); ++i) {
+                     if (new_maps[i] == nullptr) continue;
+                     const auto was = then.find(recipe.steps[i].file);
+                     if (was != then.end() && !same_map(was->second.get(), new_maps[i])) {
+                         area.add(world::recipe_step_area(recipe.steps[i]));
+                     }
+                 }
+             }
+             const bool streamed = state.world != nullptr && state.world->active(state.scene_generation);
+             if (streamed && !area.nowhere()) {
+                 // Ground in the world's files that is not loaded would be left as it was: every
+                 // cell of ground the area reaches (its far edge too: a step's edge is its own,
+                 // and on a cell's edge it is the next cell's first samples) must be in the
+                 // scene. What is not is asked for (WorldStreaming::bring), and the caller
+                 // gives the list again once it is in.
+                 // A cell's samples lie from its corner to one spacing short of the next cell's.
+                 // (The world's tiles: an undo may have put back tiles of another size for now.)
+                 const usize side = state.world->ground_samples().value_or(t.samples());
+                 const double spacing_here = world::k_cell_size / static_cast<double>(side);
+                 std::vector<CellCoord> reach;
+                 for (const CellCoord c : state.world->ground_cells()) {
+                     if (area.touches(c.x * world::k_cell_size, c.z * world::k_cell_size,
+                                      (c.x + 1) * world::k_cell_size - spacing_here,
+                                      (c.z + 1) * world::k_cell_size - spacing_here)) {
+                         reach.push_back(c);
+                     }
+                 }
+                 std::sort(reach.begin(), reach.end(),
+                           [](CellCoord a, CellCoord b) { return a.z != b.z ? a.z < b.z : a.x < b.x; });
+                 // Bringing in more than the command could then change would be loaded for nothing.
+                 const usize most = std::min(k_max_samples_per_command / (side * side),
+                                             k_max_terrain_samples / (side * side));
+                 if (reach.size() > most) {
+                     return CommandResult::failure(
+                         "the changed steps reach " + std::to_string(reach.size()) + " cells of the open world's ground; at most " +
+                         std::to_string(most) + " a command: give steps that lie everywhere an outline, and change "
+                         "the world a region at a time");
+                 }
+                 usize missing = 0, absent = 0;
+                 for (const CellCoord c : reach) {
+                     absent += t.find(c) == nullptr ? usize{1} : usize{0};
+                     if (!state.world->ground_on_disk(c)) continue;
+                     if (!state.world->ground_coming(c)) {
+                         return CommandResult::failure("cell [" + std::to_string(c.x) + ", " + std::to_string(c.z) +
+                                                       "] has ground in the open world that could not be read: "
+                                                       "the steps reaching it cannot be changed");
+                     }
+                     ++missing;
+                 }
+                 if ((t.size() + absent) * side * side > k_max_terrain_samples) {
+                     return CommandResult::failure("the ground the changed steps reach would make the terrain " +
+                                                   std::to_string(t.size() + absent) + " tiles; at most " +
+                                                   std::to_string(k_max_terrain_samples / (side * side)) +
+                                                   ": move the camera nearer the change, or change less at once");
+                 }
+                 // The work the change will be (as k_max_recipe_work counts it, from the steps both
+                 // lists start with alike): too much, and loading would be for nothing.
+                 if (missing > 0) {
+                     const world::RecipeChange alike = world::recipe_change(old, recipe);
+                     usize work = 0;
+                     const auto count = [&](const world::GroundRecipe& r, usize from) {
+                         for (usize k = from; k < r.steps.size(); ++k) {
+                             const world::RecipeArea a = world::recipe_step_area(r.steps[k]);
+                             for (const CellCoord c : reach) {
+                                 if (a.touches(c.x * world::k_cell_size, c.z * world::k_cell_size,
+                                               (c.x + 1) * world::k_cell_size - spacing_here,
+                                               (c.z + 1) * world::k_cell_size - spacing_here)) {
+                                     work += side * side;
+                                 }
+                             }
+                         }
+                     };
+                     count(recipe, 0);
+                     count(old, alike.first);
+                     if (work > k_max_recipe_work) {
+                         return CommandResult::failure(
+                             "the change is " + std::to_string(work) + " heights through steps over the ground it "
+                             "reaches; at most " + std::to_string(k_max_recipe_work) + " a command: change fewer steps "
+                             "at once, or give steps that lie everywhere an outline");
+                     }
+                 }
+                 if (missing > 0) {
+                     state.world->bring(std::move(reach));
+                     asking = true;
+                     return CommandResult::failure(
+                         "loading ground: " + std::to_string(missing) + " cells the changed steps reach are being "
+                         "brought in (get_world shows loading); give the same steps again when they are loaded");
+                 }
+             }
+             const usize n = t.samples();
+             const double spacing = t.spacing();
+             const double size = world::k_cell_size;
+             std::vector<CellCoord> cells;
+             if (!area.nowhere()) {
+                 for (const auto& [cell, heights] : t.tiles()) {
+                     if (area.touches(cell.x * size, cell.z * size, cell.x * size + size - spacing,
+                                      cell.z * size + size - spacing)) {
+                         cells.push_back(cell);
+                     }
+                 }
+             }
+             usize added = 0;
+             if (!area.nowhere()) {
+                 std::unordered_set<CellCoord, world::CellCoordHash> made;
+                 for (usize i = first; i < recipe.steps.size(); ++i) {
+                     const world::RecipeStep& s = recipe.steps[i];
+                     if (s.kind != world::RecipeStepKind::import || !s.enabled || !(s.strength > 0.0f)) continue;
+                     const world::RecipeArea a = world::recipe_step_area(s);
+                     if (a.everywhere || a.nowhere()) continue;
+                     const Json from = Json::array({a.x0, a.z0}), to = Json::array({a.x1, a.z1});
+                     std::string error;
+                     const std::optional<Area> tiles = area_of(from, to, error);
+                     if (!tiles) return CommandResult::failure("steps[" + std::to_string(i) + "]: " + error);
+                     for (const CellCoord c : cells_in(*tiles)) {
+                         if (t.find(c) != nullptr || !area.touches(c.x * size, c.z * size, c.x * size + size - spacing,
+                                                                   c.z * size + size - spacing)) {
+                             continue;
+                         }
+                         if (made.insert(c).second) cells.push_back(c);
+                     }
+                     if (made.size() > k_max_tiles_per_command) {
+                         return CommandResult::failure("the import steps would make over " +
+                                                       std::to_string(k_max_tiles_per_command) +
+                                                       " tiles in one command: add them a few at a time");
+                     }
+                 }
+                 added = made.size();
+             }
+             if (cells.size() * n * n > k_max_samples_per_command) {
+                 return CommandResult::failure("the change reaches " + std::to_string(cells.size() * n * n) +
+                                               " heights; at most " + std::to_string(k_max_samples_per_command) +
+                                               " a command: change fewer steps at once, or give them outlines");
+             }
+             if ((t.size() + added) * n * n > k_max_terrain_samples) {
+                 return CommandResult::failure("the terrain would hold " + std::to_string(t.size() + added) +
+                                               " tiles; at most " + std::to_string(k_max_terrain_samples / (n * n)));
+             }
+             if (auto refused = ground_not_loaded(state, cells)) return CommandResult::failure(*refused);
+             // Where each step lies, so a sample asks only the steps that reach it; and the work
+             // in all (a height through a step), so one command is a bounded wait.
+             std::vector<world::RecipeArea> old_areas, new_areas;
+             for (const world::RecipeStep& s : old.steps) old_areas.push_back(world::recipe_step_area(s));
+             for (const world::RecipeStep& s : recipe.steps) new_areas.push_back(world::recipe_step_area(s));
+             {
+                 const auto reaching = [&cells, size, spacing](const world::RecipeArea& a) {
+                     usize count = 0;
+                     for (const CellCoord c : cells) {
+                         count += a.touches(c.x * size, c.z * size, c.x * size + size - spacing, c.z * size + size - spacing)
+                                      ? usize{1} : usize{0};
+                     }
+                     return count;
+                 };
+                 usize work = 0;
+                 for (usize i = 0; i < recipe.steps.size(); ++i) work += reaching(new_areas[i]) * n * n;
+                 for (usize i = first; i < old.steps.size(); ++i) work += reaching(old_areas[i]) * n * n;
+                 if (work > k_max_recipe_work) {
+                     return CommandResult::failure(
+                         "the change is " + std::to_string(work) + " heights through steps; at most " +
+                         std::to_string(k_max_recipe_work) + " a command: change fewer steps at once, or give "
+                         "steps that lie everywhere an outline");
+                 }
+             }
+             std::sort(cells.begin(), cells.end(), [](CellCoord a, CellCoord b) { return a.z != b.z ? a.z < b.z : a.x < b.x; });
+             std::shared_ptr<const TileStates> before = std::make_shared<const TileStates>(snapshot(t, cells));
+             // The steps both lists start with give one height; from it, each list's own.
+             const auto rest = [first](const world::GroundRecipe& r, const std::vector<const world::HeightMap*>& maps,
+                                       const std::vector<world::RecipeArea>& areas, double x, double z, float h) {
+                 for (usize i = first; i < r.steps.size(); ++i) {
+                     if (areas[i].touches(x, z, x, z)) h = world::recipe_step_height(r.steps[i], maps[i], x, z, h);
+                 }
+                 return h;
+             };
+             std::vector<CellCoord> changed;
+             for (const CellCoord c : cells) {
+                 const Terrain::Heights* was = t.find(c);
+                 Terrain::Heights heights = was != nullptr ? *was : Terrain::Heights(n * n, 0.0f);
+                 bool moved = was == nullptr;
+                 for (usize j = 0; j < n; ++j) {
+                     for (usize i = 0; i < n; ++i) {
+                         const double x = c.x * size + static_cast<double>(i) * spacing;
+                         const double z = c.z * size + static_cast<double>(j) * spacing;
+                         if (was != nullptr && !area.touches(x, z, x, z)) continue;
+                         float under = 0.0f;
+                         for (usize k = 0; k < first; ++k) {
+                             if (new_areas[k].touches(x, z, x, z)) {
+                                 under = world::recipe_step_height(recipe.steps[k], new_maps[k], x, z, under);
+                             }
+                         }
+                         const float to = rest(recipe, new_maps, new_areas, x, z, under);
+                         float& h = heights[j * n + i];
+                         const float next =
+                             was == nullptr ? to : h + (to - rest(old, old_maps, old_areas, x, z, under));
+                         const float held = std::clamp(next, -world::k_max_terrain_height, world::k_max_terrain_height);
+                         if (held != h) {
+                             h = held;
+                             moved = true;
+                         }
+                     }
+                 }
+                 if (moved) {
+                     t.set(c, std::move(heights));
+                     changed.push_back(c);
+                 }
+             }
+             const auto warn_unseen = [&unseen](Json& out) {
+                 if (unseen.empty()) return;
+                 out["maps_changed_unseen"] = unseen;
+                 out["warning"] = "these maps changed (or went) while the scene was closed, so the difference between "
+                                  "the map the ground was made with and the map now cannot be worked out: this call "
+                                  "took the map as it is now for the one the ground was made with";
+             };
+             // The same steps and ground (at most the maps' marks differ, which are the editor's
+             // bookkeeping): no undo step; the maps read are those the ground was made with.
+             bool same_steps = old.steps.size() == recipe.steps.size();
+             for (usize i = 0; same_steps && i < recipe.steps.size(); ++i) {
+                 same_steps = old.steps[i].name == recipe.steps[i].name &&
+                              world::recipe_steps_alike(old.steps[i], recipe.steps[i]);
+             }
+             if (same_steps && changed.empty()) {
+                 state.scene.recipe = recipe;
+                 for (auto& [file, map] : now) files->scenes[generation][file] = map;
+                 Json out = {{"tiles_changed", 0},
+                             {"tiles_made", 0},
+                             {"steps", recipe.steps.size()},
+                             {"area", recipe_area_json(area)}};
+                 warn_unseen(out);
+                 return CommandResult::success(std::move(out));
+             }
+             // (Undone, a map not seen as the ground was made is not remembered: asked again, it is told again.)
+             for (const std::string& file : unseen) then[file] = nullptr;
+             // (Only the tiles changed are kept for undo.)
+             TileStates changed_before;
+             for (const TileState& s : *before) {
+                 if (std::binary_search(changed.begin(), changed.end(), s.cell,
+                                        [](CellCoord a, CellCoord b) { return a.z != b.z ? a.z < b.z : a.x < b.x; })) {
+                     changed_before.push_back(s);
+                 }
+             }
+             before = std::make_shared<const TileStates>(std::move(changed_before));
+             auto after = std::make_shared<const TileStates>(snapshot(t, changed));
+             auto was = std::make_shared<const world::GroundRecipe>(old);
+             auto is = std::make_shared<const world::GroundRecipe>(recipe);
+             auto maps_then = std::make_shared<const Maps>(std::move(then));
+             auto maps_now = std::make_shared<const Maps>(std::move(now));
+             // The files remembered go with the ground they made: a map of the other
+             // side's that this side does not name is as it was on that side.
+             const auto remember = [files, generation](const Maps& maps) {
+                 Maps& kept = files->scenes[generation];
+                 for (const auto& [file, map] : maps) {
+                     if (map != nullptr) kept[file] = map; else kept.erase(file);
+                 }
+             };
+             state.scene.recipe = recipe;
+             remember(*maps_now);
+             context.record(scene_change(
+                 state,
+                 [&state, before, was, maps_then, remember] {
+                     put_back(state.scene.terrain, *before);
+                     state.scene.recipe = *was;
+                     remember(*maps_then);
+                 },
+                 [&state, after, is, maps_now, remember] {
+                     put_back(state.scene.terrain, *after);
+                     state.scene.recipe = *is;
+                     remember(*maps_now);
+                 }));
+             Json out = {{"tiles_changed", changed.size() - added},
+                         {"tiles_made", added},
+                         {"steps", recipe.steps.size()},
+                         {"area", recipe_area_json(area)}};
+             out["heights"] = height_range(t, changed);
+             warn_unseen(out);
              return CommandResult::success(std::move(out));
          }});
 

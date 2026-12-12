@@ -157,6 +157,36 @@ bool decode_image(std::span<const u8> file, Image& out, std::string& error) {
     return true;
 }
 
+bool decode_grey16(std::span<const u8> file, Grey16& out, std::string& error) {
+    out = {};
+    if (file.empty() || file.size() > static_cast<usize>(INT_MAX)) {
+        error = "an image file is 1 byte to 2 GiB";
+        return false;
+    }
+    const int length = static_cast<int>(file.size());
+    int w = 0;
+    int h = 0;
+    int channels = 0;
+    if (stbi_info_from_memory(file.data(), length, &w, &h, &channels) == 0) {
+        error = std::string("not a PNG, JPEG, TGA or BMP image this reads: ") + stbi_failure_reason();
+        return false;
+    }
+    if (w <= 0 || h <= 0 || w > 16384 || h > 16384) {
+        error = "an image is 1 to 16384 texels a side";
+        return false;
+    }
+    stbi_us* levels = stbi_load_16_from_memory(file.data(), length, &w, &h, &channels, 1);
+    if (levels == nullptr) {
+        error = std::string("the image could not be decoded: ") + stbi_failure_reason();
+        return false;
+    }
+    out.width = static_cast<u32>(w);
+    out.height = static_cast<u32>(h);
+    out.levels.assign(levels, levels + usize{out.width} * out.height);
+    stbi_image_free(levels);
+    return true;
+}
+
 bool cook(const Image& image, const CookOptions& options, Cooked& out, std::string& error) {
     out = {};
     const std::vector<Image> levels = make_mips(image, options, error);

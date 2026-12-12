@@ -64,6 +64,16 @@ struct Image {
 // reason in `error` if the file cannot be read.
 bool decode_image(std::span<const u8> file, Image& out, std::string& error);
 
+// One channel at 16 bits, rows top to bottom: a height map from a PNG (an
+// 8-bit file's levels are spread over 0 to 65535; a colour file's grey).
+struct Grey16 {
+    u32 width = 0;
+    u32 height = 0;
+    std::vector<u16> levels; // width * height
+};
+// Like decode_image, keeping 16 bits.
+bool decode_grey16(std::span<const u8> file, Grey16& out, std::string& error);
+
 struct CookOptions {
     Kind kind = Kind::color;
     // Colour only: BC1 instead of BC7, half the memory; alpha is dropped.

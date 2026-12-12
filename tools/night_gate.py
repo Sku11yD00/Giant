@@ -183,7 +183,7 @@ def main() -> int:
         path = flight_path(STOPS, ground)
         # Night, fair weather, the ground damp; saved with the world.
         tool("set_time", NIGHT)
-        tool("set_weather", {"preset": "fair", "wetness": 0.5, "snow_cover": 0})
+        tool("set_weather", {"preset": "fair", "wetness": 0.5, "snow_cover": 0, "ice": 0})
         world_folder = os.path.join(folder.name, "valley")
         saved = tool("save_world", {"folder": world_folder})
         print(f"night_gate: saved {saved['cells']} cells with {lamps} lamps; town at {town_h:.1f} m")
