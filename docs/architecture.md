@@ -2130,7 +2130,15 @@ cut into tiles, one per world cell, kept in `Scene::terrain`:
   agrees) from the scene's start values when weather first shows or the
   scene is replaced; the editor's `WeatherState` carries it on each frame
   under the shown weather (view state, like the blend), and set_weather's
-  `wetness`/`snow_cover` put it somewhere at once. The renderer's `Sky` takes what falls, the wind,
+  `wetness`/`snow_cover`/`ice` put it somewhere at once. Ice (`Ground::ice`)
+  grows at a steady rate below 0 degrees (an hour to all at -10, ten at -1)
+  and thaws above (two hours at 10); water.slang freezes still water out
+  from the shallows as it grows (`k_ice_reach` metres deep at half, all
+  of it at 1; never the sea nor water running over 0.8 m/s): flat, lit as
+  a rough surface (dark clear ice where no snow lies, a faint mirror; the
+  ground's snow in drifts over it), hiding most of what lies under it.
+  Ice is a look only: nothing walks on it and the water sim does not
+  know it. The renderer's `Sky` takes what falls, the wind,
   the ground and a time. In the sky passes a cover map (256^2, a metre a
   texel round the camera, r32) marches the voxel world straight down per
   column (from 800 m above, or the coarsest window's top, to the finest

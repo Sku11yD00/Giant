@@ -746,7 +746,9 @@ struct SkyParams {
     u32 weather_flags;     // bit 0: falling; bit 1: wet and snowy surfaces; bit 2: the cover map
     float place[2];        // the camera's x, z wrapped at k_weather_wrap metres (patterns on the ground)
     float pixel_angle;     // radians a pixel spans (vertically)
-    u32 atmosphere;        // bit 0: light scattered many times; bit 1: the air over the view; bit 2: sky_ambient
+    u32 atmosphere;        // bit 0: light scattered many times; bit 1: the air over the view; bit 2: sky_ambient;
+                           // bits 8-15: snow blown off the ground (Sky::blown, 0 to 255);
+                           // bits 16-31: still water frozen over (Sky::ice, 0 to 65535)
     // The voxel world, for the cover map (voxel_march.slang's VoxelWorld).
     u32 voxel_pool;
     u32 voxel_table;

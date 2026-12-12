@@ -94,7 +94,7 @@ void WeatherState::update(const std::optional<world::Weather>& target, double se
     // shows or the scene is replaced; after that it goes on under what is
     // shown (a new weather blends in over a dry or wet ground as it is).
     if (!m_ground_on || scene != m_scene) {
-        m_ground = {m_target->wetness, m_target->snow_cover};
+        m_ground = {m_target->wetness, m_target->snow_cover, m_target->ice};
         m_ground_on = true;
     } else {
         m_ground = world::weather_ground(m_ground, *m_shown, seconds);
@@ -108,7 +108,8 @@ void WeatherState::set_time(double seconds) {
 
 void WeatherState::set_ground(const world::Ground& ground) {
     m_ground = {std::clamp(std::isfinite(ground.wetness) ? ground.wetness : 0.0f, 0.0f, 1.0f),
-                std::clamp(std::isfinite(ground.snow_cover) ? ground.snow_cover : 0.0f, 0.0f, 1.0f)};
+                std::clamp(std::isfinite(ground.snow_cover) ? ground.snow_cover : 0.0f, 0.0f, 1.0f),
+                std::clamp(std::isfinite(ground.ice) ? ground.ice : 0.0f, 0.0f, 1.0f)};
     m_ground_on = true;
 }
 
@@ -153,6 +154,7 @@ render::Sky weather_sky(const world::Lighting& lighting, const std::optional<wor
     // one squash all the rest down to its height).
     const world::SnowHaze snow = world::snow_haze(w, ground.snow_cover);
     sky.fog_density = fog + snow.density;
+    sky.blown = snow.blown;
     sky.fog_falloff = sky.fog_density > 0.0f
                           ? sky.fog_density / (fog / fog_falloff + (snow.density > 0.0f ? snow.density / snow.falloff : 0.0f))
                           : fog_falloff;
@@ -161,6 +163,7 @@ render::Sky weather_sky(const world::Lighting& lighting, const std::optional<wor
     sky.wind = world::wind_velocity(w);
     sky.wetness = ground.wetness;
     sky.snow_cover = ground.snow_cover;
+    sky.ice = ground.ice;
     sky.time = time;
     return sky;
 }

@@ -157,6 +157,7 @@ GIANT_TEST("game saves: what simulating broke is saved beside the world and show
         frame();
         state.camera.position = {40.0, 3.0, 20.0};
         state.camera.yaw_degrees = 33.0f;
+        weather.set_ground({0.3f, 0.0f, 0.6f}); // (ice kept too)
         r = run("save_game", {{"slot", "one"}, {"wait", true}});
         GIANT_CHECK(r.ok && r.value["saves"] == 1 && r.value["error"] == "" && r.value["base_slot"] == "one");
         const u64 cells = r.value["cells"].get<u64>();
@@ -183,6 +184,7 @@ GIANT_TEST("game saves: what simulating broke is saved beside the world and show
         GIANT_CHECK(r.value["kept"]["pieces_down"] == 2 && r.value["kept"]["trees_down"] == felled);
         GIANT_CHECK(r.value["kept"]["cells"] == 1 && r.value["kept"]["game"]["cells"] == cells);
         GIANT_CHECK(weather.shown() && *weather.shown() == *world::weather_preset("rain"));
+        GIANT_CHECK(std::fabs(weather.ground().ice - 0.6f) < 0.01f);
         GIANT_CHECK(!run("keep_damage").ok); // the game's is not the world's
         // Saved again, nothing changed: only the sections are written.
         r = run("save_game", {{"slot", "one"}, {"wait", true}});

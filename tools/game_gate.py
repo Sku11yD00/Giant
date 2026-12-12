@@ -436,7 +436,7 @@ def main() -> int:
         info = tool("get_engine_info")
         print(f"game_gate: {info['adapter']} ({info['backend']})")
         build_valley(tool)
-        tool("set_weather", {"preset": "fair", "wetness": 0, "snow_cover": 0})
+        tool("set_weather", {"preset": "fair", "wetness": 0, "snow_cover": 0, "ice": 0})
         # Where the game begins: a point over the bank, looking towards the town.
         start_ground = tool("get_terrain", {"points": [list(GAME_START)]})["heights"][0]
         if start_ground is None:
