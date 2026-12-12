@@ -266,8 +266,12 @@ ReachGoal plan_reach(const Skeleton& skeleton, const ReachJoints& joints, std::s
     // As little as will do: each lean tried with the least crouch that brings the shoulder within reach.
     float best = 1e30f;
     const float most_drop = k_most_crouch * legs;
-    for (int step = 0; step <= 12; ++step) {
-        const float lean = k_most_lean * static_cast<float>(step) / 12.0f;
+    // (Leans a twelfth of 1.4 rad apart and costed by 1.4, as before the bow went on to level, so the
+    // leans tried for a rig that reached then are tried and weighed alike; past 1.4 the steps run on to
+    // k_most_lean.)
+    constexpr float k_lean_scale = 1.4f;
+    for (int step = 0;; ++step) {
+        const float lean = std::min(k_lean_scale * static_cast<float>(step) / 12.0f, k_most_lean);
         const float c = std::cos(lean), s = std::sin(lean);
         // (Tipped about x through the hips: y toward z. Its hips go back a third of how far its shoulders go forward.)
         const Vec3 tipped{up.x, up.y * c - up.z * s, up.y * s + up.z * c};
@@ -283,13 +287,14 @@ ReachGoal plan_reach(const Skeleton& skeleton, const ReachJoints& joints, std::s
             drop = std::clamp(at.y - hand.y, 0.0f, most_drop);
         }
         const float left = std::max(length(Vec3{hand.x - at.x, hand.y - (at.y - drop), hand.z - at.z}) - reach, 0.0f);
-        const float cost = lean / k_most_lean + (most_drop > 0.0f ? 1.5f * drop / most_drop : 0.0f) + 100.0f * left / std::max(arm, 1e-3f);
+        const float cost = lean / k_lean_scale + (most_drop > 0.0f ? 1.5f * drop / most_drop : 0.0f) + 100.0f * left / std::max(arm, 1e-3f);
         if (cost < best) {
             best = cost;
             goal.lean = lean;
             goal.drop = drop;
             goal.back = back;
         }
+        if (lean >= k_most_lean) break;
     }
     return goal;
 }

@@ -267,6 +267,8 @@ Vec3 travel_in_place(const Skeleton& skeleton, Clip& clip, const MotionJoints& j
     constexpr float k_hips_share = 0.25f; // hips going this much of the feet's way already travel
     constexpr float k_least_speed = 1.0f / 6.0f; // of the hips' rest height, a second
     constexpr float k_ground = 0.03f;     // of the hips' rest height: a foot this near the ground stands
+    constexpr usize k_least_planted = 5;  // frames a foot is seen planted, fewer: too few to tell
+    constexpr float k_one_way = 0.7f;     // of how far its planted feet slide, how far one way (a turn on the spot slides round)
     const usize n = skeleton.size();
     if (!joints_in(joints, n) || !validate(skeleton).empty() || !validate(clip, skeleton, k_any_morphs).empty() ||
         !(clip.duration >= k_least_seconds)) {
@@ -300,22 +302,26 @@ Vec3 travel_in_place(const Skeleton& skeleton, Clip& clip, const MotionJoints& j
         return foot.y <= ground + k_ground * tall ? &foot : nullptr;
     };
     Vec3 slid{};
+    float slid_far = 0.0f; // each frame's slide, whichever way
     usize planted = 0;
     for (usize i = 1; i < frames; ++i) {
         const Vec3* before = planted_at(i - 1);
         const Vec3* now = planted_at(i);
         if (before == nullptr || now == nullptr || (before == &left[i - 1]) != (now == &left[i])) continue;
-        slid = slid + Vec3{now->x - before->x, 0.0f, now->z - before->z};
+        const Vec3 step{now->x - before->x, 0.0f, now->z - before->z};
+        slid = slid + step;
+        slid_far += length(step);
         ++planted;
     }
-    if (planted == 0) return {};
+    if (planted < k_least_planted || !(length(slid) > k_one_way * slid_far)) return {};
     const Vec3 velocity = slid * (-1.0f / (static_cast<float>(planted) * dt));
     const float speed = length(velocity);
     const float hips_speed = std::hypot(hips_last.x - hips_first.x, hips_last.z - hips_first.z) / clip.duration;
     if (!std::isfinite(speed) || speed < k_least_speed * tall || hips_speed >= k_hips_share * speed) return {};
 
     // The travel added to the joint the hips hang from at the top (the hips, if they are a root):
-    // all of the rig goes, whatever else hangs there. Keyed anew, in its parent's space.
+    // all of the rig goes, whatever else hangs there. In its parent's space, at its own key times if
+    // they run over all of the clip (else keyed anew).
     u32 top = joints.hips;
     while (skeleton.parents[top] >= 0) top = static_cast<u32>(skeleton.parents[top]);
     std::vector<float> times;
@@ -326,7 +332,8 @@ Vec3 travel_in_place(const Skeleton& skeleton, Clip& clip, const MotionJoints& j
         at = c;
         if (ch.interpolation == Interpolation::linear) times = ch.times;
     }
-    if (times.size() < 2) {
+    const float near_ends = 1e-4f * clip.duration;
+    if (times.size() < 2 || !(times.front() <= near_ends) || !(times.back() >= clip.duration - near_ends)) {
         times.clear();
         const usize keys = static_cast<usize>(std::ceil(clip.duration * k_keys_rate)) + 1;
         for (usize k = 0; k < keys; ++k) {

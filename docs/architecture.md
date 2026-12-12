@@ -2820,8 +2820,11 @@ simulation share one definition and none of it needs a GPU.
   over one spot, as Character Creator's and Mixamo's "in place" motions
   are) is given it when its file is read or added to a character
   (`anim::travel_in_place`): the mean speed its planted foot slides back,
-  added to the joint the hips hang from at the top, so it still loops; an
-  idle's shuffle, or a clip that travels already, is left alone. Looping clips go round (the next
+  added to the joint the hips hang from at the top (at that joint's own key
+  times if they run over the whole clip, else 60 a second), so it still
+  loops; an idle's shuffle, a clip that travels already, a turn or pivot on
+  the spot (its planted feet slide less than 0.7 of their way one way) and
+  one with its feet seen planted under 5 times are left alone. Looping clips go round (the next
   round moved on and turned by what one round does, so a walk in a circle
   loops too); one-off clips cannot be jumped into within their last second.
   Each group of numbers is divided by how much it spreads and multiplied by
@@ -4252,7 +4255,8 @@ joint (a little in toward her neck, its middle over the top of every bone
 capsule that rises from below the joint to under it as the file has them
 at rest: her upper arm's, her collar's and her chest's, which on a
 Character Creator rig is one ball rising over the round of the shoulder;
-0.9 of her upper arm's length across), sent each frame after the animation to where the pose has the
+her own upper arm's and collar's however they lie, never her neck's, her
+head's or what hangs from them; 0.9 of her upper arm's length across), sent each frame after the animation to where the pose has the
 joint and turned only as she turns on her feet, so who rides stands level
 whatever her arm does; the player is carried on it as a palm carries them
 (`PlayState::carry_on`) and it is named as hers like a limb. A shoulder
@@ -4286,7 +4290,10 @@ where it is sent; its reach is worked out once an order,
 how far straight before it its wrist is laid. One nearer the player than
 its hand can be laid by them, its wrist a hand's length and a little short
 of them and no nearer its feet than that reach's near end, as one grown
-beside them, backs off to past that), turns to face them, lays its hand by them and takes them (`pick_up`), sets
+beside them, backs off to past that; once there it stays until 0.9 of
+that, so it does not step back and forth; one whose band, so measured,
+is narrower than its stop is short fails at once: it cannot lay a hand by
+the player), turns to face them, lays its hand by them and takes them (`pick_up`), sets
 them on its shoulder (`ride`), or takes them off it into its hand and lays
 the hand down (`put_down`, with `withdraw`). A hand that falls short has it
 come 0.08 of its reach nearer (0.2 at the least) and try again; a player

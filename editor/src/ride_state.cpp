@@ -8,6 +8,7 @@
 #include "walker_state.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstdio>
 #include <limits>
@@ -108,17 +109,29 @@ std::string RideState::prepare(const Around& around, Ride& to) const {
     // The seat clear of the flesh under it: over the top of every bone capsule that rises from
     // below her shoulder joint to under the seat, as they stand at rest (her upper arm's, her
     // collar's, and her chest's: a Character Creator rig's shoulder is skinned to a twist bone
-    // of the arm, and its chest is one ball that rises over the round of the shoulder). One
-    // above the joint (her neck, her head) stands beside the seat, not under it.
+    // of the arm, and its chest is one ball that rises over the round of the shoulder). Her own
+    // upper arm's and the joint it hangs from (her collar) count however they lie. One above the
+    // joint, and her neck and head and what hangs from them (a neck based low, beside the seat,
+    // would lift it), stand beside the seat, not under it.
     const u32 arm = to.joints.upper_arm[to.side];
+    const i32 collar = skeleton.parents[arm];
     const float joint_y = place_of(to.rest[arm]).y;
     const Vec3 middle = seat_middle(to, to.rest, 0.0f);
     const float wide = 0.45f * to.upper_arm;
+    const auto by_neck = [&skeleton](u32 joint) {
+        for (i32 j = static_cast<i32>(joint); j >= 0; j = skeleton.parents[static_cast<usize>(j)]) {
+            std::string lower = skeleton.names[static_cast<usize>(j)];
+            for (char& ch : lower) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+            if (lower.find("neck") != std::string::npos || lower.find("head") != std::string::npos) return true;
+        }
+        return false;
+    };
     float top = joint_y + 0.3f * to.upper_arm;
     for (const anim::BoneCapsule& c : file->capsules) {
         if (c.joint >= to.rest.size()) continue;
         const Vec3 ea = pose::apply(to.rest[c.joint], c.a), eb = pose::apply(to.rest[c.joint], c.b);
-        if (std::min(ea.y, eb.y) > joint_y) continue;
+        const bool own = c.joint == arm || static_cast<i32>(c.joint) == collar;
+        if (!own && (std::min(ea.y, eb.y) > joint_y || by_neck(c.joint))) continue;
         top = std::max(top, top_over(ea, eb, c.radius * pose::stretch(to.rest[c.joint]), middle, wide));
     }
     to.rise = std::min(top - joint_y, 1.5f * to.upper_arm) + 0.15f * wide;

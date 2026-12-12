@@ -610,3 +610,52 @@ GIANT_TEST("motion: a walk exported in place is given the travel its planted fee
     GIANT_CHECK(travel_in_place(brief.skeleton, brief.clip, joints) == Vec3{});
     GIANT_CHECK(travel_in_place(walk.skeleton, walk.clip, MotionJoints{}) == Vec3{});
 }
+
+GIANT_TEST("motion: a walk in place whose root joint has a short translation channel of its own is keyed over all of it") {
+    // Its root joint keyed only over the clip's first fifth: its key times are not the travel's.
+    InPlace walk(0.25f, 1.0f);
+    Channel root = channel(0, Path::translation);
+    root.times = {0.0f, 0.2f};
+    root.values = {{0.0f, 0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f, 0.0f}};
+    walk.clip.channels.push_back(root);
+    const MotionJoints joints = find_motion_joints(walk.skeleton);
+    const Vec3 v = travel_in_place(walk.skeleton, walk.clip, joints);
+    GIANT_CHECK(near(v.z, 1.0f, 0.05f));
+    GIANT_CHECK(walk.clip.channels.size() == 3 && walk.clip.channels.back().joint == 0);
+    const Channel& moved = walk.clip.channels.back();
+    GIANT_CHECK(moved.times.size() == 61 && moved.times.front() == 0.0f && moved.times.back() == 1.0f);
+    GIANT_CHECK(validate(walk.clip, walk.skeleton).empty() && clip_loops(walk.skeleton, walk.clip, joints));
+    // It goes all the clip's length, not just its first fifth.
+    std::vector<JointTransform> local(4);
+    std::vector<Mat4> model(4);
+    for (const float t : {0.5f, 1.0f}) {
+        sample(walk.skeleton, walk.clip, t, local);
+        model_matrices(walk.skeleton, local, model);
+        GIANT_CHECK(near(model[1].m[14], v.z * t, 0.02f));
+    }
+}
+
+GIANT_TEST("motion: a turn on the spot, its planted foot swept round, is given no travel") {
+    // Its hips turn half round over a second; the left foot, turned with them, stays down and sweeps a
+    // half circle 0.15 m round them (0.3 m from where it began: fast enough to read as a walk, were it
+    // one way), the right held up.
+    InPlace turning(0.25f, 1.0f);
+    turning.clip.name = "turn in place";
+    turning.clip.channels.clear();
+    turning.skeleton.rest[2].translation = {0.15f, -1.0f, 0.0f};
+    Channel facing = channel(1, Path::rotation);
+    Channel lifted = channel(3, Path::translation);
+    for (int i = 0; i <= 32; ++i) {
+        const float t = static_cast<float>(i) / 32.0f;
+        facing.times.push_back(t);
+        facing.values.push_back(q4(quat_from_axis_angle({0.0f, 1.0f, 0.0f}, std::numbers::pi_v<float> * t)));
+        lifted.times.push_back(t);
+        lifted.values.push_back({-0.15f, -0.85f, 0.0f, 0.0f});
+    }
+    turning.clip.channels = {facing, lifted};
+    const MotionJoints joints = find_motion_joints(turning.skeleton);
+    GIANT_CHECK(joints.found());
+    const Clip before = turning.clip;
+    GIANT_CHECK(travel_in_place(turning.skeleton, turning.clip, joints) == Vec3{});
+    GIANT_CHECK(turning.clip.channels.size() == before.channels.size());
+}

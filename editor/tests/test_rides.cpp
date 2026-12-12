@@ -357,13 +357,15 @@ GIANT_TEST("orders: come, ride, go, put down and pick up are worked through; one
     GIANT_CHECK(has(text_of(f.run("order", {{"id", id}, {"order", "dance"}})), "must be one of"));
     GIANT_CHECK(has(text_of(f.run("order", {{"id", id}, {"order", "put_down"}})), "holds nobody"));
     GIANT_CHECK(has(text_of(f.run("order", {{"id", id}, {"order", "none"}})), "no order"));
-    // Come: she walks to within her reach, faces the player and stays.
+    // Come: she walks to within her reach, faces the player and stays: no nearer than her hand
+    // (laid a hand's length and a little short of them) and no further than it reaches.
     ai::CommandResult r = f.run("order", {{"id", id}, {"order", "come"}});
     GIANT_CHECK(r.ok && r.value["order"] == "come" && r.value["state"] == "walking");
     GIANT_CHECK(f.until(60.0, [&] { return f.order_state(id) == "staying"; }));
-    const float reach = f.hands.reach_of(f.around(), id).value_or(HandState::Reach{}).far;
+    const HandState::Reach reach = f.hands.reach_of(f.around(), id).value_or(HandState::Reach{});
     const double gap = std::hypot(f.feet(id).x - f.player().position.x, f.feet(id).z - f.player().position.z);
-    GIANT_CHECK(gap < 0.75 * static_cast<double>(reach) && gap > 0.2 * static_cast<double>(reach));
+    GIANT_CHECK(gap < static_cast<double>(reach.far) &&
+                gap >= static_cast<double>(reach.near + reach.hand + HandState::short_of_player(f.around())));
     r = f.run("get_orders");
     GIANT_CHECK(r.ok && r.value["orders"].size() == 1 && r.value["orders"][0]["state"] == "staying" && r.value["max"] == 16);
     // Ride: picked up and set on her shoulder.
@@ -541,6 +543,26 @@ GIANT_TEST("orders: gone, stopped or dropped mid-way; what was being done for on
     GIANT_CHECK(f.run("delete_entities", {{"ids", {id}}}).ok);
     f.frames(0.2);
     GIANT_CHECK(f.rides.riding() == nullptr && f.play.carrier() == sim::k_no_body && f.orders.orders().empty());
+}
+
+GIANT_TEST("orders: a giant whose hand is laid from her feet out, grown beside the player, backs off a hand's length") {
+    // Her hand reaches the ground at her toes (`near` 0): she still stands no nearer than her
+    // hand, which is laid short of them, and once there stays, a little nearer or not.
+    Fixture f;
+    const world::EntityId id = f.figure();
+    f.frame();
+    f.simulate();
+    GIANT_CHECK(f.growth.grow(f.state.scene, id, 20.0f, 0.0).empty());
+    f.frames(0.5);
+    f.start_play({0.0, 2.0, 1.5});
+    const std::optional<HandState::Reach> reach = f.hands.reach_of(f.around(), id);
+    GIANT_CHECK(reach.has_value() && reach->near == 0.0f && reach->hand > 0.0f);
+    const double least = reach ? static_cast<double>(reach->hand + HandState::short_of_player(f.around())) : 0.0;
+    GIANT_CHECK(std::hypot(f.feet(id).x - f.player().position.x, f.feet(id).z - f.player().position.z) < least);
+    GIANT_CHECK(f.run("order", {{"id", id}, {"order", "come"}}).ok);
+    GIANT_CHECK(f.until(60.0, [&] { return f.order_state(id) == "staying" || f.order_state(id) == "failed"; }));
+    GIANT_CHECK(f.order_state(id) == "staying");
+    GIANT_CHECK(std::hypot(f.feet(id).x - f.player().position.x, f.feet(id).z - f.player().position.z) >= least);
 }
 
 GIANT_TEST("orders: a Character Creator giant grown beside the player comes off to where her hand reaches, and lays it by them") {

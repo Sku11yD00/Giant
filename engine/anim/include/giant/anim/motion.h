@@ -76,11 +76,14 @@ bool clip_loops(const Skeleton& skeleton, const Clip& clip, const MotionJoints& 
 // that speed, the clip's mean, is added to the translation of the joint
 // the hips hang from at the top (the hips, if they are a root), so all of
 // the rig goes with them and the clip still loops (keyed anew, linear,
-// at the key times it had, or 60 a second if it had fewer than two or
-// cubic ones). Left alone, and the velocity 0: a clip shorter
-// than half a second, one whose hips already go a quarter of that way or
-// more, or one whose planted feet go slower than a sixth of the hips'
-// rest height a second (an idle's shuffle). Returns the velocity added,
+// at the key times it had, or 60 a second if it had fewer than two, cubic
+// ones, or ones not from 0 to the clip's end). Left alone, and the
+// velocity 0: a clip shorter than half a second, one whose hips already go
+// a quarter of that way or more, one whose planted feet go slower than a
+// sixth of the hips' rest height a second (an idle's shuffle), one whose
+// feet are seen planted from one frame to the next fewer than 5 times, or one
+// whose planted feet slide less than 0.7 of their way one way (a turn or a
+// pivot on the spot). Returns the velocity added,
 // metres a second in model space (level).
 Vec3 travel_in_place(const Skeleton& skeleton, Clip& clip, const MotionJoints& joints);
 

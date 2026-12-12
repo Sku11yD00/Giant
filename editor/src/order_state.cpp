@@ -197,13 +197,26 @@ bool OrderState::approach(const Around& around, Order& o, const DVec3& player) {
     const double walks_at = walkers.size_of ? static_cast<double>(walkers.size_of(o.entity)) : 1.0;
     const double slack = 0.3 * std::max(walks_at, 1.0);
     // No nearer than its hand is laid by them: its wrist lies a hand's length and a little short of
-    // them, and nearer than `near_unit` it would go under its own feet.
-    const double least = o.reach_unit > 0.0 && o.near_unit > 0.0
-                             ? (o.near_unit + o.hand_unit) * scale + static_cast<double>(HandState::short_of_player(a))
-                             : 0.0;
+    // them, and nearer than `near_unit` it would go under its own feet (0: at its feet). And no
+    // further, on the same footing: its wrist at the far end of its reach.
+    const double short_of = static_cast<double>(HandState::short_of_player(a));
+    const double least = o.reach_unit > 0.0 ? (o.near_unit + o.hand_unit) * scale + short_of : 0.0;
+    const double furthest = o.reach_unit > 0.0 ? (o.reach_unit + o.hand_unit) * scale + short_of : most;
+    if (least > 0.0 && least + slack >= furthest) {
+        const auto metres = [](double m) {
+            const long tenths = std::lround(m * 10.0);
+            return std::to_string(tenths / 10) + "." + std::to_string(tenths % 10);
+        };
+        fail(o, "it cannot lay a hand by the player: it would stand " + metres(least) + " to " + metres(furthest) +
+                    " m from them, too narrow to stop in");
+        return false;
+    }
     // (Never so near that it stands on them; far enough past the least to stop there.)
     o.within = std::max(static_cast<double>(o.nearer) * most, std::min(room, most));
     if (least > 0.0) o.within = std::max(o.within, least + slack);
+    // (Standing there already, it is there a little nearer than the least still, so that it does not
+    // step back and forth; walking, it comes to the least.)
+    const double near_enough = o.stood ? 0.9 * least : least;
     double dx = feet.x - player.x, dz = feet.z - player.z;
     o.apart = std::hypot(dx, dz);
     const WalkerState::Walker* w = walkers.find(o.entity);
@@ -214,9 +227,10 @@ bool OrderState::approach(const Around& around, Order& o, const DVec3& player) {
         if (o.apart > 1e-3) static_cast<void>(walkers.face(o.entity, static_cast<float>(std::atan2(-dx, -dz))));
         o.sent = false;
         o.stalls = 0;
+        o.stood = true;
         return true;
     };
-    if (o.apart <= 1.15 * o.within && o.apart >= least) return there();
+    if (o.apart <= 1.15 * o.within && o.apart >= near_enough) return there();
     if (o.sent && w != nullptr && w->phase == WalkerState::Phase::failed) {
         fail(o, w->reason.empty() ? "it found no way to the player" : w->reason);
         return false;
@@ -227,8 +241,8 @@ bool OrderState::approach(const Around& around, Order& o, const DVec3& player) {
         if (stopped && moved <= most / 6.0 && ++o.stalls >= 3) {
             // It stopped short of where it was sent, three times over, the player where they were: as
             // near as it gets. Near enough to reach is there; else it cannot be done.
-            if (o.apart <= most && o.apart >= least) return there();
-            fail(o, "it gets no " + std::string(o.apart < least ? "further from" : "nearer") + " the player than " +
+            if (o.apart <= furthest && o.apart >= near_enough) return there();
+            fail(o, "it gets no " + std::string(o.apart < near_enough ? "further from" : "nearer") + " the player than " +
                         std::to_string(static_cast<int>(o.apart + 0.5)) + " m");
             return false;
         }
@@ -251,6 +265,7 @@ bool OrderState::approach(const Around& around, Order& o, const DVec3& player) {
             return false;
         }
         o.sent = true;
+        o.stood = false;
         o.sent_for = player;
         o.next = o.age + k_again_seconds;
     }
