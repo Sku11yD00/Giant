@@ -2638,6 +2638,8 @@ private:
         float reach = 0.0f;
     };
     std::vector<SwayBox> m_sway_boxes; // this frame's swaying instances near the camera (scratch)
+    std::vector<SwayBox> m_sway_grid;  // the squares round the camera (scratch; reach < 0: none)
+    std::vector<std::pair<float, float>> m_material_lean; // per material: sway reach per metre of height, and at 0 (scratch)
     std::vector<bool> m_used;            // meshes drawn this frame
     RenderStats m_stats;
     CpuSectionMs m_cpu_ms{};
