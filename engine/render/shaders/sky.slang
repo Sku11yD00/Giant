@@ -609,11 +609,18 @@ float storm_cloud(Sky s, Storm c, float3 p, float y, float2 lean, out float rain
 // The metres of storm cloud towards the sun from a point in it (out
 // through its side or its top, whichever first): its optical depth at
 // about the cloud's mean density, no reads.
-float storm_tau_to_sun(Sky s, Storm c, float3 p, float y, float2 lean) {
+float storm_tau_to_sun(Sky s, Storm c, float3 p, float y, float2 lean, float lumps) {
     const float hn = saturate((y - c.base) / (c.top - c.base));
     float spread;
-    const float reach = storm_reach(c, hn, spread);
+    const float core_reach = storm_reach(c, hn, spread);
     const float2 q = p.xz - c.xz - lean * spread;
+    // Out through the side: to the tower's edge at this height, or to the anvil's where it
+    // reaches farther: its underside rises outwards (storm_cloud's `under`, less its lumps
+    // at most), so at this height it reaches out to where the underside comes down to it.
+    // (storm_reach's circle widens to the anvil only near its top: a lower point of the
+    // anvil lay outside it, lit as if at its edge, a bright line along its lip.)
+    const float x_edge = sqrt(saturate((hn + 0.08 - 0.5) / 0.34));
+    const float reach = max(core_reach, c.radius * 0.6 + x_edge * max(c.anvil - c.radius * 0.6, 0.0));
     const float2 d = s.sun_direction.xz;
     const float a = dot(d, d);
     float side = 3.0e5;
@@ -621,6 +628,12 @@ float storm_tau_to_sun(Sky s, Storm c, float3 p, float y, float2 lean) {
         const float b = dot(q, d);
         const float k = b * b - a * (dot(q, q) - reach * reach);
         side = k > 0.0 ? max((-b + sqrt(k)) / a, 0.0) : 0.0;
+        // (Its edge thins out over the outer part of its reach (storm_cloud's fade, by its
+        // lumps there): from a point in that thinning the cloud on to the edge is thinner
+        // still, its depth about half this point's density along the way, not the mean's.)
+        const float edge = reach * (0.8 + 0.4 * lumps);
+        const float thinning = saturate((1.0 - length(q) / max(edge, 1.0)) * 1.5);
+        side *= 0.2 + 0.8 * thinning;
     }
     // Up through the cloud over it: to the anvil's own top there (sinking
     // out to its edge, as storm_cloud's `over`), not the tower's: the
@@ -629,8 +642,17 @@ float storm_tau_to_sun(Sky s, Storm c, float3 p, float y, float2 lean) {
     const float x = saturate((length(q) - c.radius * 0.6) / max(c.anvil - c.radius * 0.6, 1.0));
     const float top_here = c.base + (c.top - c.base) * lerp(0.99, 0.9, x);
     const float up = s.sun_direction.y > 1e-3 ? max(top_here - y, 0.0) / s.sun_direction.y : 3.0e5;
+    // In the anvil, at its own density there rather than the tower's (storm_cloud: thinning
+    // out to its lip, fading out over its outer part): light gets through its thin outer
+    // reaches, so its rim glows round a darker middle (checked against a model of the march
+    // before the PC: no arc where storm_reach's circle ends, no line along the lip). Thinned
+    // faster than storm_cloud's own lip (sqrt, down to a tenth) so its sunlit side reads cream,
+    // not grey (PC polish5: the rim was a pale grey sheen).
+    const float thin_out = x > 0.0 ? lerp(1.0, 0.1, sqrt(x)) *
+                                         (0.15 + 0.85 * saturate((1.0 - length(q) / max(c.anvil * (0.8 + 0.4 * lumps), 1.0)) * 1.5))
+                                   : 1.0;
     // (At least a few hundred metres of it above: a rim's underside is not lit as if outside.)
-    return max(min(side, up), min(up, 400.0)) * 0.5 * k_storm_extinction * smoothstep(0.0, 0.3, c.strength);
+    return max(min(side, up), min(up, 400.0)) * 0.5 * k_storm_extinction * thin_out * smoothstep(0.0, 0.3, c.strength);
 }
 
 // Where a camera ray `dir` is within `bound` metres of the vertical line
@@ -727,7 +749,7 @@ float4 march_storm(Sky s, Storm c, float3 dir, float scene, float jitter, float3
                 // Dark below, bright where the sun meets its top; the
                 // lightning lights it from inside.
                 const float3 ambient = lerp(below * 0.5 + above * 0.3, above, hn) * lerp(0.45, 1.0, hn);
-                in_light = s.sun_light * cloud_sun_scatter(storm_tau_to_sun(s, c, p, y, lean), phases) + ambient * 0.33;
+                in_light = s.sun_light * cloud_sun_scatter(storm_tau_to_sun(s, c, p, y, lean, lumps), phases) + ambient * 0.33;
                 // (From the strike's own place, dimming through the cloud round it.)
                 // (Stretched up and down along the channel, broken up by the billows: not a round disc.)
                 const float3 q = (float3(p.x, y, p.z) - c.flash_at) * float3(1.0, 0.45, 1.0);
