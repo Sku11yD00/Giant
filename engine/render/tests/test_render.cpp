@@ -935,9 +935,13 @@ GIANT_TEST("render: shadow pages are drawn again as a new mesh's detail comes to
     GIANT_CHECK(st.shadow_drawn == 1);
     GIANT_CHECK(st.resident_groups < st.total_groups); // drawn from the coarse groups
     const u32 coarse = st.resident_groups;
-    // Nothing new shows: the page is kept.
-    st = s.draw(frame);
-    GIANT_CHECK(st.shadow_drawn == 0);
+    // Nothing new shows: the page is kept, however long (past any age a new mesh is watched for:
+    // a tree's leaves can come long after its pages were drawn).
+    u32 kept = 0;
+    for (u32 i = 0; i < 300; ++i) {
+        kept += s.draw(frame).shadow_drawn == 0 ? 1u : 0u;
+    }
+    GIANT_CHECK(kept == 300);
     // The finer groups are asked for, as culling would (the null device
     // runs no culling shader), and come to show over the next frames.
     const geometry::ClusterMesh* data = s.renderer->mesh(ball.mesh);
@@ -948,6 +952,7 @@ GIANT_TEST("render: shadow pages are drawn again as a new mesh's detail comes to
     u32 again = 0;
     for (u32 i = 0; i < 60; ++i) {
         s.renderer->geometry_streamer().want(ball.mesh, groups);
+        pages.request(bits); // (still asked for by shading: a dirty page nothing asks for waits)
         st = s.draw(frame);
         again += st.shadow_drawn;
     }

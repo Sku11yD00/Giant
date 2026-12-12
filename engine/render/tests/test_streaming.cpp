@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <numeric>
 #include <random>
+#include <utility>
 #include <vector>
 
 using namespace giant;
@@ -141,6 +142,80 @@ GIANT_TEST("streaming: the coarsest level loads first, then what is asked for") 
     b.streamer->want(7, bad);
     b.step();
     GIANT_CHECK(b.streamer->stats().loaded == 0);
+}
+
+GIANT_TEST("streaming: groups coming to show are reported once, with the error of what stood in") {
+    Bench b(64ull << 20);
+    GIANT_CHECK(b.streamer->init());
+    GIANT_CHECK(b.add(0));
+    GIANT_CHECK(b.streamer->take_shown().empty()); // nothing loaded yet
+    b.step();
+    // The first groups: nothing finer stood in for them, and they never showed before.
+    {
+        const std::vector<GeometryStreamer::Shown>& shown = b.streamer->take_shown();
+        GIANT_CHECK(shown.size() == 1 && shown[0].mesh == 0 && shown[0].error == geometry::k_terminal_error &&
+                    shown[0].since == 0);
+    }
+    GIANT_CHECK(b.streamer->take_shown().empty()); // taken once
+    b.step();
+    GIANT_CHECK(b.streamer->take_shown().empty()); // nothing new came
+    // One finest group asked for: it and its missing ancestors come; the largest error that stood
+    // in for them is reported.
+    u32 finest = 0;
+    while (b.mesh.groups[finest].depth != 0) ++finest;
+    const std::vector<u8> before = b.streamer->resident(0);
+    const u32 one[] = {finest};
+    b.streamer->want(0, one);
+    b.step();
+    float largest = -1.0f;
+    const std::vector<u8>& after = b.streamer->resident(0);
+    for (u32 g = 0; g < after.size(); ++g) {
+        if (after[g] != 0 && before[g] == 0) largest = std::max(largest, b.mesh.groups[g].simplified.error);
+    }
+    GIANT_CHECK(largest > 0.0f && largest < geometry::k_terminal_error);
+    const std::vector<GeometryStreamer::Shown>& shown = b.streamer->take_shown();
+    GIANT_CHECK(shown.size() == 1 && shown[0].mesh == 0 && shown[0].error == largest && shown[0].since == 0);
+}
+
+GIANT_TEST("streaming: groups shown again after eviction say when they went") {
+    // A pool with room for the coarsest level and about half the rest (as below).
+    Bench probe(64ull << 20);
+    GIANT_CHECK(probe.streamer->init() && probe.add(0));
+    probe.step();
+    const u64 roots_bytes = probe.streamer->stats().used_bytes;
+    probe.streamer->want(0, probe.all_groups());
+    probe.step();
+    const u64 all_bytes = probe.streamer->stats().used_bytes;
+    Bench b(2 * roots_bytes + (all_bytes - roots_bytes) / 2);
+    GIANT_CHECK(b.streamer->init() && b.add(0) && b.add(1));
+    b.step();
+    for (int i = 0; i < 4; ++i) {
+        b.streamer->want(0, b.all_groups());
+        b.streamer->touch(0, b.all_groups(), b.frame + 1);
+        b.step();
+    }
+    (void)b.streamer->take_shown();
+    // Mesh 1 takes the room of mesh 0's unused detail.
+    u32 first_evicted = 0;
+    for (u32 i = 0; i < GeometryStreamer::k_keep_frames + 40; ++i) {
+        b.streamer->want(1, b.all_groups());
+        b.streamer->touch(1, b.all_groups(), b.frame + 1);
+        b.step();
+        if (first_evicted == 0 && b.streamer->stats().evicted > 0) first_evicted = b.frame;
+    }
+    GIANT_CHECK(first_evicted > 0);
+    (void)b.streamer->take_shown();
+    // Mesh 1 removed, mesh 0's detail asked for again: it comes back, reported as gone since
+    // the frame it was first evicted at the earliest.
+    b.streamer->remove(1);
+    b.streamer->want(0, b.all_groups());
+    b.step();
+    const std::vector<GeometryStreamer::Shown>& shown = b.streamer->take_shown();
+    GIANT_CHECK(shown.size() == 1 && shown[0].mesh == 0);
+    if (shown.size() == 1) {
+        GIANT_CHECK(shown[0].since >= first_evicted && shown[0].since < b.frame);
+        GIANT_CHECK(shown[0].error > 0.0f && shown[0].error < geometry::k_terminal_error);
+    }
 }
 
 GIANT_TEST("streaming: the per-frame budget spreads loading over frames") {

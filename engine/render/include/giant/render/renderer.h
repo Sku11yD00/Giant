@@ -2359,19 +2359,13 @@ private:
     u64 m_shadow_cut_outs = 0xcbf29ce484222325ull; // the frame's cut-out materials, hashed (a change redraws all pages)
     float m_shadow_detail = -1.0f; // RenderSettings::lod_error_pixels the shadow pages were drawn with (-1: none yet)
     float m_shadow_grow = -1.0f; // RenderSettings::grow_pixels the shadow pages were drawn with (-1: none yet)
-    // Meshes added lately: a new mesh is drawn from its coarsest groups until the finer ones are
-    // loaded, and a shadow page drawn meanwhile holds the coarse shape (a terrain tile made again
-    // with a channel carved in it cast the uncarved ground's shadow on the bed). While a mesh is
-    // young, groups of it coming to show redraw the pages under its casters.
-    struct YoungMesh {
-        MeshId id = k_no_mesh;
-        u32 shown = 0;  // GeometryStreamer::shown_version when last looked
-        u32 frames = 0; // since it was added
-    };
-    static constexpr u32 k_young_frames = 240;
-    std::vector<YoungMesh> m_young_meshes;
-    u64 m_shadow_restreams = 0; // added to the meshes' version for ShadowPages::track
-    void follow_young_meshes();
+    // Groups that came to show (a mesh's first ones, or finer ones loaded later): a shadow page
+    // drawn meanwhile holds the coarser shape that stood in (a terrain tile made again with a
+    // channel carved in it cast the uncarved ground's shadow on the bed; a tree's leaves loaded
+    // after its pages were drawn kept the merged crown's shadow while no wind redrew them). The
+    // pages under the mesh's casters, on the levels fine enough to have drawn the groups, are
+    // drawn again (ShadowPages::finer).
+    void follow_shown_groups(bool shadows_on);
     rhi::PipelineHandle m_shadow_clear_pages;
     rhi::PipelineHandle m_shadow_clear_words;
     std::vector<u8> m_casts; // per frame instance: drawn as a mesh, so it casts

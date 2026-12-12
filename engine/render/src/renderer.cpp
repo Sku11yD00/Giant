@@ -1089,7 +1089,6 @@ MeshId Renderer::add_mesh(std::shared_ptr<PreparedMesh> prepared) {
     mesh.top = prepared->top;
     mesh.data = std::move(prepared->data);
     mesh.live = true;
-    m_young_meshes.push_back({id, m_streamer->shown_version(id), 0});
     if (id == m_meshes.size()) {
         m_meshes.push_back(std::move(mesh));
     } else {
@@ -1506,9 +1505,6 @@ MeshId Renderer::add(geometry::ClusterMesh data, const std::vector<geometry::Ski
     }
     mesh.data = std::make_shared<const geometry::ClusterMesh>(std::move(data));
     mesh.live = true;
-    if (mesh.skin == nullptr) {
-        m_young_meshes.push_back({id, m_streamer->shown_version(id), 0});
-    }
     if (mesh.skin != nullptr) {
         m_skinned.push_back(id);
     }
@@ -1522,25 +1518,23 @@ MeshId Renderer::add(geometry::ClusterMesh data, const std::vector<geometry::Ski
     return id;
 }
 
-// Finer groups of a mesh added lately came to show: the pages under its casters are drawn again
-// (ShadowPages::forget_mesh: as if it were another mesh under the id).
-void Renderer::follow_young_meshes() {
-    usize kept = 0;
-    for (YoungMesh y : m_young_meshes) {
-        if (y.id >= m_meshes.size() || !m_meshes[y.id].live) {
-            continue;
-        }
-        const u32 shown = m_streamer->shown_version(y.id);
-        if (shown != y.shown) {
-            y.shown = shown;
-            m_shadows->forget_mesh(y.id);
-            ++m_shadow_restreams;
-        }
-        if (++y.frames <= k_young_frames) {
-            m_young_meshes[kept++] = y;
+// Groups of meshes came to show: the pages that drew what stood in for them are drawn again.
+// (Skinned meshes are posed again for them, and their shadows follow the pose.)
+void Renderer::follow_shown_groups(bool shadows_on) {
+    const std::vector<GeometryStreamer::Shown>& shown = m_streamer->take_shown();
+    if (!shadows_on) {
+        return; // (all is drawn again when shadows return)
+    }
+    // (The streamer's frame numbers, as update was given them this frame.)
+    const u64 now = m_device.frames_completed() + 1;
+    for (const GeometryStreamer::Shown& g : shown) {
+        if (g.mesh < m_meshes.size() && m_meshes[g.mesh].live && m_meshes[g.mesh].skin == nullptr) {
+            // Pages drawn before the groups last went held them: only those drawn since (and a
+            // frame or two more, for the clocks' step) are redrawn.
+            const u64 within = g.since == 0 || g.since > now ? ~u64{0} : now - g.since + 2;
+            m_shadows->finer(g.mesh, g.error, m_shadow_detail, within); // (lod_error_of the frame's settings)
         }
     }
-    m_young_meshes.resize(kept);
 }
 
 void Renderer::remove_mesh(MeshId id) {
@@ -3262,7 +3256,7 @@ void Renderer::plan_shadows(const FrameInput& frame, bool on) {
         for (u64& tag : m_shadow_readback_frame) {
             tag = ~u64{0};
         }
-        m_young_meshes.clear(); // (all is drawn again when shadows return)
+        follow_shown_groups(false);
         return;
     }
     m_shadows->begin_frame(frame.view.position, frame.lighting.sun_direction);
@@ -3320,8 +3314,8 @@ void Renderer::plan_shadows(const FrameInput& frame, bool on) {
             }
         },
         one);
-    follow_young_meshes();
-    m_shadows->track(frame.instances, frame.cells, m_casts, m_meshes_version + m_shadow_restreams,
+    follow_shown_groups(true);
+    m_shadows->track(frame.instances, frame.cells, m_casts, m_meshes_version,
                      [this](MeshId id) { return mesh(id); });
     sway_shadows(frame);
     // The newest requests the GPU is done with, taken once.

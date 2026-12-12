@@ -7,6 +7,7 @@
 #include "shadow_pages.h"
 
 #include <cmath>
+#include <limits>
 #include <vector>
 
 using namespace giant;
@@ -1143,6 +1144,109 @@ GIANT_TEST("shadow pages: meshes coming and going redraw only the casters whose 
     second = nullptr;
     ++version;
     GIANT_CHECK(!settle().empty());
+    GIANT_CHECK(settle().empty());
+}
+
+GIANT_TEST("shadow pages: finer groups of a mesh coming to show redraw its pages on the levels that draw them") {
+    const geometry::ClusterMesh cube = geometry::build_clusters(geometry::make_cube());
+    const ShadowPages::MeshLookup meshes = [&](MeshId id) { return id == 1 || id == 2 ? &cube : nullptr; };
+    ShadowPages s;
+    const DVec3 camera{0.0, 0.0, 0.0};
+    const DVec3 a{3.5, 0.0, 2.5};
+    const DVec3 b{-3.5, 0.0, -2.5};
+    std::vector<Instance> instances(2);
+    instances[0].position = a;
+    instances[0].mesh = 1;
+    instances[1].position = b;
+    instances[1].mesh = 2;
+    instances[1].scale = {2.0f, 2.0f, 2.0f};
+    std::vector<CellRange> cells{{0, 2, 1}};
+    Requests r(s);
+    for (u32 level = 0; level < s.levels(); ++level) {
+        r.ask(s, level, a);
+        r.ask(s, level, b);
+    }
+    const auto settle = [&] {
+        s.begin_frame(camera, k_up_sun);
+        s.track(instances, cells, {}, 1, meshes);
+        s.request(r.bits);
+        return s.plan(1024);
+    };
+    // The levels drawn, as a bit each, and whether any page drawn was under b's caster alone.
+    const auto levels_of = [&](const std::vector<ShadowPages::Draw>& drawn) {
+        u32 bits = 0;
+        for (const ShadowPages::Draw& d : drawn) bits |= 1u << d.level;
+        return bits;
+    };
+    GIANT_CHECK(!settle().empty());
+    GIANT_CHECK(settle().empty());
+    const float threshold = 2.0f;
+    // The error a level's casters are drawn by: what stood in for a group with an error over it
+    // is replaced there.
+    const auto detail = [&](u32 level) {
+        return double(threshold) * ShadowPages::detail_texel(s.texel_size(level), double(threshold));
+    };
+    GIANT_CHECK(s.levels() >= 4);
+    // An error under the finest level's: nothing to redraw.
+    s.finer(1, float(0.5 * detail(0)), threshold);
+    GIANT_CHECK(settle().empty());
+    // Between the third and fourth levels' (with any level alike in detail to the third): the
+    // pages of mesh 1's caster on those levels only.
+    u32 third = 2;
+    while (third + 1 < s.levels() && detail(third + 1) <= detail(2)) ++third;
+    GIANT_CHECK(third + 1 < s.levels());
+    const double between = 0.5 * (detail(third) + detail(third + 1));
+    s.finer(1, float(between), threshold);
+    std::vector<ShadowPages::Draw> drawn = settle();
+    GIANT_CHECK(!drawn.empty());
+    GIANT_CHECK(levels_of(drawn) == (1u << (third + 1)) - 1u);
+    for (const ShadowPages::Draw& d : drawn) {
+        // (Pages under b only stay: b's mesh had no groups come.)
+        const DVec3 l = s.to_light(b);
+        const double size = s.page_size(d.level);
+        const bool under_b = d.page_x == i32(std::floor(l.x / size)) && d.page_y == i32(std::floor(l.y / size));
+        const DVec3 la = s.to_light(a);
+        const bool under_a = d.page_x == i32(std::floor(la.x / size)) && d.page_y == i32(std::floor(la.y / size));
+        GIANT_CHECK(!under_b || under_a);
+    }
+    GIANT_CHECK(settle().empty());
+    // The same error for mesh 2, drawn twice as big: its error is twice as big in the world too.
+    u32 doubled = 0;
+    while (doubled < s.levels() && detail(doubled) <= 2.0 * between) ++doubled;
+    s.finer(2, float(between), threshold);
+    drawn = settle();
+    GIANT_CHECK(levels_of(drawn) == (doubled >= 32 ? ~0u : (1u << doubled) - 1u));
+    GIANT_CHECK(settle().empty());
+    // A mesh's first groups (nothing finer stood in): every level.
+    s.finer(1, geometry::k_terminal_error, threshold);
+    GIANT_CHECK(levels_of(settle()) == (1u << s.levels()) - 1u);
+    GIANT_CHECK(settle().empty());
+    // Groups that showed when the pages were drawn, went and came back: pages drawn before they
+    // went held them, and are kept.
+    for (int i = 0; i < 5; ++i) GIANT_CHECK(settle().empty());
+    s.finer(1, geometry::k_terminal_error, threshold, 3);
+    GIANT_CHECK(settle().empty());
+    s.finer(1, geometry::k_terminal_error, threshold, 100);
+    GIANT_CHECK(!settle().empty());
+    GIANT_CHECK(settle().empty());
+    // A caster off the windows of the levels it would redraw: nothing (a far tree).
+    instances[0].position = {3000.0, 0.0, 2.5};
+    ++cells[0].version;
+    settle();
+    GIANT_CHECK(settle().empty());
+    s.finer(1, float(between), threshold);
+    GIANT_CHECK(settle().empty());
+    GIANT_CHECK(s.changed_boxes().empty() && !s.changed_all());
+    instances[0].position = a;
+    ++cells[0].version;
+    settle();
+    while (!settle().empty()) {
+    }
+    // A mesh no caster uses, and bad numbers: nothing.
+    s.finer(7, geometry::k_terminal_error, threshold);
+    s.finer(1, -1.0f, threshold);
+    s.finer(1, std::numeric_limits<float>::quiet_NaN(), threshold);
+    s.finer(1, 1.0f, 0.0f);
     GIANT_CHECK(settle().empty());
 }
 
