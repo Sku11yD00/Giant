@@ -195,7 +195,7 @@ GIANT_TEST("relief: patches and refined triangles pack into the GPU's words") {
     const u32 cut = relief_segments_word({64, 1, 17});
     GIANT_CHECK((cut & 63u) == 63 && ((cut >> 6) & 63u) == 0 && ((cut >> 12) & 63u) == 16);
     // A patch's most triangles (64^2) fit its 12 bits; the most patches its 20.
-    GIANT_CHECK((1u << (2 * k_relief_most_levels)) <= 4096);
+    static_assert((1u << (2 * k_relief_most_levels)) <= 4096);
     const u32 t = relief_triangle_word(k_relief_most_patches - 1, 4095);
     GIANT_CHECK((t >> 12) == k_relief_most_patches - 1 && (t & 0xFFFu) == 4095);
 }
