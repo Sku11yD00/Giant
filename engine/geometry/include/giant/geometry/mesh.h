@@ -82,6 +82,20 @@ Vec3 unpack_grow(u32 packed);
 // mesh drawn in parts: a corner where two parts meet must grow one way in
 // both); none is returned for them.
 std::vector<u32> grow_directions(std::span<const Vertex> vertices, std::span<const Vertex> with = {});
+
+// Skin relief (the renderer's subdivision and displacement near the camera,
+// architecture.md "Skin relief"). A skinned mesh's vertices never grow (their
+// normals turn with the pose), so their grow word (length 0) says instead
+// how relief may move them: k_relief_vertex marks one of a skinned mesh;
+// k_relief_fixed, it is not displaced (a seam: another vertex at its place
+// has other uvs, normal, weights or morphs, so a displacement map read
+// either side could part them; or the mesh's open border, where another
+// part with its own map meets it); k_relief_flat, it is not rounded either
+// (its normal, weights or morphs differ there, or the border). A word with
+// no k_relief_vertex (every other mesh's) is never refined.
+inline constexpr u32 k_relief_vertex = 1;
+inline constexpr u32 k_relief_fixed = 2;
+inline constexpr u32 k_relief_flat = 4;
 Vertex unpack_vertex(const PackedVertex& packed);
 
 struct TriangleMesh {

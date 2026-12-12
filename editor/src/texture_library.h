@@ -135,6 +135,8 @@ public:
     std::array<Ref, 4> request(const world::MaterialMaps& maps);
     // Skin's detail normal map (k_no_ref for none).
     Ref request(const world::SkinLook& skin);
+    // Skin relief's displacement map (heights in red, cooked as one channel; k_no_ref for none).
+    Ref request_displacement(const world::SkinLook& skin);
     // Its renderer id once ready and uploaded; k_no_texture before (or on
     // failure, once unloaded, or without a renderer).
     render::TextureId id(Ref ref) const;

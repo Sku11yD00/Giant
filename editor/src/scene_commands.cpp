@@ -924,6 +924,7 @@ Json render_settings_json(const EditorState& state) {
             {"character_occlusion", state.render_settings.character_occlusion},
             {"gi_characters", state.render_settings.gi_characters},
             {"subsurface_scattering", state.render_settings.subsurface_scattering},
+            {"skin_relief", state.render_settings.skin_relief},
             {"local_lights", state.render_settings.local_lights},
             {"local_shadows", state.render_settings.local_shadows},
             {"local_shadow_faces_per_frame", state.render_settings.local_shadow_faces_per_frame},
@@ -1017,6 +1018,8 @@ Json render_settings_json(const EditorState& state) {
               {"ambient_occlusion", s.ambient_occlusion},
               {"contact_shadows", s.contact_shadows},
               {"subsurface_scattering", s.subsurface_scattering},
+              {"skin_relief", {{"triangles", s.relief_triangles}, {"clusters", s.relief_clusters},
+                               {"plain", s.relief_plain}, {"step", s.relief_step}}},
               {"occluders", s.occluders},
               {"water", {{"triangles", s.water_triangles}, {"dropped", s.water_dropped}, {"overflow", s.water_overflow},
                          {"broken_lakes", state.water_broken_lakes}, {"underwater", s.underwater},
@@ -1221,9 +1224,22 @@ world::KitPiece piece_from(const Entity& e) {
 // drawing them would (built-in shapes, and meshes whose file has uvs).
 void request_scene_textures(EditorState& state) {
     if (state.textures == nullptr) return;
+    // Skin's own maps: its detail normals, and its displacement when it has relief to push
+    // (as scene_render's material_index asks).
+    const auto skin_maps = [](const world::Material& m) {
+        return m.skin && !m.eye &&
+               (!m.skin->detail_normal.empty() ||
+                (!m.skin->displacement.empty() && m.skin->relief_levels > 0 && m.skin->displacement_depth > 0.0f));
+    };
+    const auto ask_skin = [&](const world::SkinLook& s) {
+        if (!s.detail_normal.empty()) state.textures->request(s);
+        if (!s.displacement.empty() && s.relief_levels > 0 && s.displacement_depth > 0.0f) {
+            state.textures->request_displacement(s);
+        }
+    };
     const auto ask = [&](world::Shape shape, const std::string& mesh, const world::Material& m) {
         // An eye is never skin too, so its skin (only code can set both) asks for nothing.
-        const bool detail = m.skin && !m.eye && !m.skin->detail_normal.empty();
+        const bool detail = skin_maps(m);
         if (m.maps.empty() && !detail) return;
         bool uvs = shape == world::Shape::cube || shape == world::Shape::sphere || shape == world::Shape::plane;
         if (shape == world::Shape::mesh && state.meshes != nullptr) {
@@ -1232,7 +1248,7 @@ void request_scene_textures(EditorState& state) {
         }
         if (!uvs) return;
         if (!m.maps.empty()) state.textures->request(m.maps);
-        if (detail) state.textures->request(*m.skin);
+        if (detail) ask_skin(*m.skin);
     };
     // The other parts of a mesh drawn in parts: the file's looks (entities and placed kits' pieces).
     // (`looks`: an entity's own for the parts it names, in place of the file's.)
@@ -1250,7 +1266,7 @@ void request_scene_textures(EditorState& state) {
             if (look == nullptr) continue;
             if (found->parts[p].hidden && look == &*found->parts[p].material) continue; // not drawn
             if (!look->maps.empty()) state.textures->request(look->maps);
-            if (look->skin && !look->eye && !look->skin->detail_normal.empty()) state.textures->request(*look->skin);
+            if (skin_maps(*look)) ask_skin(*look->skin);
         }
     };
     for (const Entity& e : state.scene.entities()) {
@@ -2390,6 +2406,13 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
          "its own after shading, red furthest (default on; lit views; last_frame.subsurface_scattering: it "
          "ran); off, skin takes its light where it lands (its two-lobe highlight and light through thin "
          "parts stay). "
+         "skin_relief: animated characters' skin near the camera is cut finer where its triangle edges pass "
+         "4 pixels on screen, rounded and pushed out by its displacement map (set_entity's skin "
+         "displacement, displacement_depth, relief_levels), so a giant's outline and pores keep real depth "
+         "(default on; GPU culling, the main view; at most 262144 refined triangles a frame, past that "
+         "every edge is cut coarser alike; last_frame.skin_relief: refined triangles, clusters drawn as "
+         "relief, clusters left plain for want of room, and the budget step used, each 2^(1/2) coarser, "
+         "8: none). "
          "gi_characters: characters in the bounce light (default on; with gi): their bodies (the same capsules) "
          "shade the voxel world's light from the sun, so the ground in a character's shadow bounces none, hide "
          "their share of its sky, and send on the sunlight that falls on them in their colour, so a sunlit "
@@ -2499,6 +2522,7 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
                 {"character_occlusion", {{"type", "boolean"}}},
                 {"gi_characters", {{"type", "boolean"}}},
                 {"subsurface_scattering", {{"type", "boolean"}}},
+                {"skin_relief", {{"type", "boolean"}}},
                 {"local_lights", {{"type", "boolean"}}},
                 {"local_shadows", {{"type", "boolean"}}},
                 {"local_shadow_faces_per_frame", {{"type", "integer"}, {"minimum", 1}, {"maximum", 384},
@@ -2608,6 +2632,7 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
              r.character_occlusion = args.value("character_occlusion", r.character_occlusion);
              r.gi_characters = args.value("gi_characters", r.gi_characters);
              r.subsurface_scattering = args.value("subsurface_scattering", r.subsurface_scattering);
+             r.skin_relief = args.value("skin_relief", r.skin_relief);
              r.local_lights = args.value("local_lights", r.local_lights);
              r.local_shadows = args.value("local_shadows", r.local_shadows);
              r.local_shadow_faces_per_frame = args.value("local_shadow_faces_per_frame", r.local_shadow_faces_per_frame);

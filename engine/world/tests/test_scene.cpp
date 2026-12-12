@@ -1367,6 +1367,9 @@ GIANT_TEST("world: skin saves and loads, only when set, and is checked") {
     skin.detail_tiling = 32.0f;
     skin.detail_strength = 0.4f;
     skin.detail_green_down = true;
+    skin.displacement = "maps/heights.png";
+    skin.displacement_depth = 0.002f;
+    skin.relief_levels = 3;
     face.material.skin = skin;
     scene.add(face);
     scene.add(named("Rock"));
@@ -1392,10 +1395,16 @@ GIANT_TEST("world: skin saves and loads, only when set, and is checked") {
     GIANT_CHECK(sparse.find(1) && sparse.find(1)->material.skin && sparse.find(1)->material.skin->scatter == 0.03f &&
                 sparse.find(1)->material.skin->transmission == 1.0f && sparse.find(1)->material.skin->detail_tiling == 16.0f &&
                 sparse.find(1)->material.skin->detail_strength == 1.0f);
-    // (Full strength, the default, is left out of the file: scenes saved before it read the same.)
-    GIANT_CHECK(save_scene(sparse).find("detail_strength") == std::string::npos);
+    GIANT_CHECK(sparse.find(1)->material.skin->displacement.empty() &&
+                sparse.find(1)->material.skin->displacement_depth == 0.0f && sparse.find(1)->material.skin->relief_levels == 5);
+    // (Full strength, the default, is left out of the file: scenes saved before it read the same; so is relief's.)
+    const std::string sparse_text = save_scene(sparse);
+    GIANT_CHECK(sparse_text.find("detail_strength") == std::string::npos);
+    GIANT_CHECK(sparse_text.find("displacement") == std::string::npos && sparse_text.find("relief_levels") == std::string::npos);
     for (const char* bad_skin : {R"({"scatter": 0.5})", R"({"lobe_roughness": [0.05, 1]})", R"({"lobe_roughness": [1]})",
-                                 R"({"transmission": 2})", R"({"detail_tiling": 0.5})", R"({"detail_strength": 1.5})", R"({"glow": 1})"}) {
+                                 R"({"transmission": 2})", R"({"detail_tiling": 0.5})", R"({"detail_strength": 1.5})", R"({"glow": 1})",
+                                 R"({"displacement_depth": 0.5})", R"({"displacement_depth": -0.001})", R"({"relief_levels": 7})",
+                                 R"({"relief_levels": 2.5})", R"({"displacement": 3})"}) {
         Scene bad;
         const std::string json = std::string(R"({"format": "giant-scene", "version": 1, "entities": [{"id": 1, "material": {"skin": )") +
                                  bad_skin + "}}]}";

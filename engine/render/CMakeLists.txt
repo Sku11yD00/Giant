@@ -22,6 +22,7 @@ giant_module(render
     src/brdf.cpp
     src/water.cpp
     src/subsurface.cpp
+    src/relief.cpp
     src/water_sim.cpp
   DEPENDS core rhi geometry voxel
 )
@@ -33,11 +34,16 @@ giant_shaders(render
     shaders/cull.slang:cs_traverse:compute:cull_traverse_cs
     shaders/cull.slang:cs_retest:compute:cull_retest_cs
     shaders/skin.slang:cs_skin:compute:skin_cs
+    shaders/relief_build.slang:cs_step:compute:relief_step_cs
+    shaders/relief_build.slang:cs_pick:compute:relief_pick_cs
+    shaders/relief_build.slang:cs_need:compute:relief_need_cs
+    shaders/relief_build.slang:cs_emit:compute:relief_emit_cs
     shaders/hzb.slang:cs_first:compute:hzb_first_cs
     shaders/hzb.slang:cs_first_samples:compute:hzb_first_samples_cs
     shaders/hzb.slang:cs_down:compute:hzb_down_cs
     shaders/raster.slang:ms_main:mesh:raster_ms
     shaders/raster.slang:vs_main:vertex:raster_vs
+    shaders/raster.slang:vs_relief:vertex:raster_relief_vs
     shaders/raster.slang:ps_main:pixel:raster_ps
     shaders/raster.slang:ps_shadow:pixel:raster_shadow_ps
     shaders/raster.slang:ms_cut:mesh:raster_cut_ms
@@ -147,6 +153,7 @@ giant_module_tests(render
     tests/test_exposure.cpp
     tests/test_brdf.cpp
     tests/test_subsurface.cpp
+    tests/test_relief.cpp
     tests/test_water_sim.cpp
 )
 if(GIANT_BUILD_TESTS)

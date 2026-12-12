@@ -266,7 +266,7 @@ void cs_terrain(uint3 id : SV_DispatchThreadID) {
     const Instance inst = load_instance(read_buffer(push.instances), push.instance_offset + entry.x * k_instance_bytes);
     // The triangle (resolve.slang's surface_at; the ground does not sway).
     const MeshEntry mesh = load_mesh(read_buffer(push.meshes), push.mesh_offset + inst.mesh * k_mesh_bytes);
-    const Cluster cluster = load_cluster(read_buffer_nonuniform(mesh.clusters), entry.y);
+    const Cluster cluster = load_cluster(read_buffer_nonuniform(mesh.clusters), entry.y & 0x7FFFFFFFu); // (the ground is never skin relief)
     ByteAddressBuffer pool = read_buffer(f.pool);
     const uint geometry = group_offset(mesh, cluster.group);
     const uint3 corners = cluster_triangle(pool, geometry, cluster, vis.y);

@@ -1292,3 +1292,163 @@ GIANT_TEST("skin: how far morphs move a vertex, posed, is bounded by their weigh
     const float huge = morph_reach(broken, spheres, std::vector<float>{1.0f, 0.0f}, most);
     GIANT_CHECK(huge >= 1e30f && std::isfinite(huge));
 }
+
+namespace {
+
+// A coarse skinned ball (1 m wide), one joint: its flat facets are long on
+// screen up close, so skin relief cuts and rounds them.
+geometry::SkinnedClusterMesh coarse_ball() {
+    geometry::SkinnedTriangleMesh m;
+    m.mesh = geometry::make_sphere(12, 6);
+    geometry::SkinWeights w;
+    w.weights = {255, 0, 0, 0};
+    m.weights.assign(m.mesh.vertices.size(), w);
+    return geometry::build_skinned_clusters(m, false);
+}
+
+} // namespace
+
+GIANT_TEST("skin: relief's passes run for skin with relief, with GPU culling and the setting on (null device)") {
+    NullScene s;
+    if (s.renderer == nullptr) return;
+    const MeshId id = s.renderer->add_skinned_mesh(coarse_ball(), 1);
+    GIANT_CHECK(id != k_no_mesh);
+    GIANT_CHECK(s.renderer->set_pose(id, std::array<Mat4, 1>{}, coarse_ball().mesh.bounds));
+    std::vector<Instance> instances(1);
+    instances[0].mesh = id;
+    instances[0].position = {0.0, 0.0, -1.5};
+    std::vector<Material> materials(1);
+    materials[0].skin_look = 0;
+    std::vector<SkinLook> looks(1);
+    FrameInput frame;
+    frame.instances = instances;
+    frame.materials = materials;
+    frame.skin_looks = looks;
+    const auto passes = [&s] {
+        u32 n = 0;
+        for (const rhi::GpuTiming& t : s.device->gpu_timings()) n += t.name == std::string("skin relief") ? 1u : 0u;
+        return n;
+    };
+    for (int i = 0; i < 3; ++i) s.draw(frame);
+    GIANT_CHECK(passes() >= 1); // (a pass for each raster pass: two with occlusion culling)
+    // The setting off, no levels, no look, or CPU culling: none.
+    frame.settings.skin_relief = false;
+    s.draw(frame);
+    GIANT_CHECK(passes() == 0);
+    frame.settings.skin_relief = true;
+    looks[0].relief_levels = 0;
+    s.draw(frame);
+    GIANT_CHECK(passes() == 0);
+    looks[0].relief_levels = 5;
+    materials[0].skin_look = k_no_skin_look;
+    s.draw(frame);
+    GIANT_CHECK(passes() == 0);
+    materials[0].skin_look = 0;
+    frame.settings.gpu_culling = false;
+    s.draw(frame);
+    GIANT_CHECK(passes() == 0);
+    frame.settings.gpu_culling = true;
+    s.draw(frame);
+    GIANT_CHECK(passes() >= 1);
+    GIANT_CHECK(!s.device->device_lost());
+}
+
+GIANT_TEST("skin: d3d12 relief rounds a coarse skinned ball up close, with no holes") {
+    rhi::DeviceDesc desc;
+    desc.backend = rhi::Backend::d3d12;
+    desc.software_adapter = true;
+    desc.debug_layer = true;
+    auto device = rhi::create_device(desc);
+    if (device == nullptr) {
+        return; // not on Windows
+    }
+    auto renderer = Renderer::create(*device);
+    GIANT_CHECK(renderer != nullptr);
+    if (renderer == nullptr) {
+        return;
+    }
+    constexpr u32 k_w = 96, k_h = 64;
+    rhi::TextureDesc target_desc;
+    target_desc.width = k_w;
+    target_desc.height = k_h;
+    target_desc.format = rhi::Format::rgba8_srgb;
+    target_desc.usage = rhi::TextureUsage::render_target;
+    const rhi::TextureHandle target = device->create_texture(target_desc);
+    const auto render = [&](FrameInput& frame, int frames) {
+        for (int i = 0; i < frames; ++i) {
+            rhi::CommandList* cmd = device->begin_frame(nullptr);
+            GIANT_CHECK(cmd != nullptr);
+            if (cmd != nullptr) {
+                renderer->render(*cmd, target, frame);
+                device->end_frame();
+            }
+        }
+        device->wait_idle();
+        return device->read_texture(target);
+    };
+    const auto green = [&](const std::vector<u8>& p, u32 x, u32 y) {
+        const usize i = (static_cast<usize>(y) * k_w + x) * 4;
+        return p.size() == k_w * k_h * 4 && p[i + 1] > 100 && p[i + 2] < 60;
+    };
+    const MeshId id = renderer->add_skinned_mesh(coarse_ball(), 1);
+    GIANT_CHECK(id != k_no_mesh);
+    GIANT_CHECK(renderer->set_pose(id, std::array<Mat4, 1>{}, coarse_ball().mesh.bounds));
+    const DVec3 origin{-30'000.0, 50.0, 90'000.0};
+    std::vector<Instance> instances(1);
+    instances[0].mesh = id;
+    instances[0].position = origin;
+    std::vector<Material> materials(1);
+    materials[0].base_color = {0.0f, 0.0f, 0.0f};
+    materials[0].emissive = {0.0f, 0.8f, 0.0f};
+    materials[0].skin_look = 0;
+    std::vector<SkinLook> looks(1);
+    FrameInput frame;
+    frame.settings.auto_exposure = false;
+    frame.settings.bloom = false;
+    frame.settings.shadows = false;
+    frame.settings.gi = false;
+    frame.settings.antialiasing = false;
+    frame.settings.multisampling = false;
+    frame.settings.subsurface_scattering = false;
+    frame.view.position = origin + DVec3{0.0, 0.0, 1.1};
+    frame.view.vertical_fov_degrees = 60.0f;
+    frame.instances = instances;
+    frame.materials = materials;
+    frame.skin_looks = looks;
+    frame.lighting.background = {0.0f, 0.0f, 1.0f};
+    const auto covered = [&](const std::vector<u8>& p) {
+        u32 n = 0;
+        for (u32 y = 0; y < k_h; ++y) {
+            for (u32 x = 0; x < k_w; ++x) n += green(p, x, y) ? 1u : 0u;
+        }
+        return n;
+    };
+    // No hole within the ball's middle (every pixel within 0.35 of its radius on screen).
+    const auto whole = [&](const std::vector<u8>& p) {
+        for (u32 y = 0; y < k_h; ++y) {
+            for (u32 x = 0; x < k_w; ++x) {
+                const float dx = static_cast<float>(x) + 0.5f - k_w * 0.5f;
+                const float dy = static_cast<float>(y) + 0.5f - k_h * 0.5f;
+                if (dx * dx + dy * dy < 14.0f * 14.0f && !green(p, x, y)) return false;
+            }
+        }
+        return true;
+    };
+    for (const bool mesh_shaders : {false, true}) {
+        frame.settings.mesh_shaders = mesh_shaders;
+        frame.settings.skin_relief = false;
+        const auto plain = render(frame, 6);
+        frame.settings.skin_relief = true;
+        const auto relief = render(frame, 6);
+        const RenderStats stats = renderer->last_stats();
+        GIANT_CHECK(stats.relief_clusters > 0 && stats.relief_triangles > 0 && stats.relief_plain == 0);
+        GIANT_CHECK(stats.relief_step == 0);
+        GIANT_CHECK(whole(plain) && whole(relief));
+        // Rounded toward the sphere its corners lie on: wider than the flat facets.
+        GIANT_CHECK(covered(relief) > covered(plain));
+        GIANT_CHECK(!green(relief, 1, 1));
+    }
+    GIANT_CHECK(!device->device_lost());
+    GIANT_CHECK(device->validation_errors() == 0);
+    device->destroy(target);
+}
