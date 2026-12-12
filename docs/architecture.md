@@ -1624,6 +1624,33 @@ cut into tiles, one per world cell, kept in `Scene::terrain`:
   the avoided layer's points as its rules place them, so where a cell is
   cut short by the instance budget, the ground round its dropped points
   stays bare.
+  **Scatter graphs (PCG piece 1).** A layer may carry a `graph`
+  (`engine/world/include/giant/world/scatter_graph.h`), like Unreal's PCG:
+  up to 64 nodes wired by id, each listed after the nodes it reads, so the
+  list is already in the order they run and no cycle can be written.
+  `sample` makes points from the same global hashed grid as a layer's
+  rules; filters (`keep`, `density`, `height`, `slope`, `area`,
+  `outline`), `noise`, `transform`, `prune`, `subtract`, `avoid_layer`,
+  `items` and `merge` pass them on; the `output` node's (default: the
+  last) are the layer's placements, through the same `for_placements` as
+  a layer of rules, so the placer, the far canopy, trees that fall and
+  avoid rules all take them unchanged. A point carries its own hash, and
+  every random choice mixes it with the node's id and seed (inserting a
+  node changes no other node's choices). Seams: `scatter_graph_reach`
+  walks back from the output adding each `prune` distance (to its input)
+  and `subtract` distance (to its second input), so each node is worked
+  out over the cell grown by what the nodes after it look at, and a point
+  near the edge sees every neighbour any cell would; prune drops a point
+  with any stronger one in reach (not greedy, so no chain runs across the
+  world). The reach plus `avoid_layer` distances is held to 48 m (inside
+  the 9 tiles the placer copies) and the candidates of all sample nodes,
+  reach included, to 2^19 a cell. Ground is read at most once a point,
+  only when a node or the output needs it. Graph layers and rule layers
+  may avoid each other under the same rules (an avoided layer avoids
+  nothing; its spacing is its graph's finest sample). Saved as JSON with
+  only each op's fields, read strictly. `inspect_scatter_graph` runs one
+  cell on the main thread with per-node counts and times (a tool, never
+  in a frame).
   `scatter_cell` reads only the cell's tile and its neighbours', so the
   editor's `ScatterPlacer` (`editor/src/scatter_placer.h`) copies those 9
   tiles to a worker job (2 workers) and swaps a cell's points in whole

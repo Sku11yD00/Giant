@@ -3,6 +3,7 @@
 #include "giant/world/far_ground.h"
 #include "giant/world/mods.h"
 #include "giant/world/scatter.h"
+#include "giant/world/scatter_graph.h"
 #include "giant/world/people.h"
 #include "giant/world/routes.h"
 #include "giant/world/water.h"
@@ -1055,6 +1056,74 @@ Json recipe_json(const GroundRecipe& recipe) {
     return out;
 }
 
+// A scatter graph as JSON: each node's id, op, inputs and only the fields its op uses.
+Json scatter_graph_json(const ScatterGraph& g) {
+    Json nodes = Json::array();
+    for (const ScatterNode& n : g.nodes) {
+        Json j = {{"id", n.id}, {"op", to_string(n.op)}};
+        if (!n.inputs.empty()) j["inputs"] = n.inputs;
+        switch (n.op) {
+        case ScatterOp::sample:
+            j["spacing"] = n.spacing;
+            j["jitter"] = n.jitter;
+            j["seed"] = n.seed;
+            break;
+        case ScatterOp::noise:
+            j["size"] = n.size;
+            j["amount"] = n.amount;
+            j["seed"] = n.seed;
+            break;
+        case ScatterOp::keep:
+            j["share"] = n.share;
+            j["seed"] = n.seed;
+            break;
+        case ScatterOp::density:
+        case ScatterOp::height:
+        case ScatterOp::slope:
+            j["min"] = n.min;
+            j["max"] = n.max;
+            break;
+        case ScatterOp::area:
+            j["from"] = Json::array({n.area.from_x, n.area.from_z});
+            j["to"] = Json::array({n.area.to_x, n.area.to_z});
+            j["outside"] = n.outside;
+            break;
+        case ScatterOp::outline: {
+            Json outline = Json::array();
+            for (const GroundPoint& p : n.outline) outline.push_back(Json::array({p.x, p.z}));
+            j["outline"] = std::move(outline);
+            j["outside"] = n.outside;
+            break;
+        }
+        case ScatterOp::transform:
+            j["scale"] = Json::array({n.scale_min, n.scale_max});
+            j["yaw"] = Json::array({n.yaw_min, n.yaw_max});
+            j["align"] = n.align;
+            j["sink"] = n.sink;
+            j["seed"] = n.seed;
+            break;
+        case ScatterOp::prune:
+            j["distance"] = n.distance;
+            j["by"] = to_string(n.by);
+            break;
+        case ScatterOp::subtract: j["distance"] = n.distance; break;
+        case ScatterOp::avoid_layer:
+            j["layer"] = n.layer;
+            j["distance"] = n.distance;
+            break;
+        case ScatterOp::items:
+            j["items"] = n.items;
+            j["seed"] = n.seed;
+            break;
+        case ScatterOp::merge: break;
+        }
+        nodes.push_back(std::move(j));
+    }
+    Json out = {{"nodes", std::move(nodes)}};
+    if (!g.output.empty()) out["output"] = g.output;
+    return out;
+}
+
 Json scatter_json(std::span<const ScatterLayer> layers) {
     Json out = Json::array();
     const ScatterLayer none;
@@ -1083,6 +1152,7 @@ Json scatter_json(std::span<const ScatterLayer> layers) {
             for (const ScatterAvoid& a : l.avoid) avoid.push_back({{"layer", a.layer}, {"distance", a.distance}});
             layer["avoid"] = std::move(avoid);
         }
+        if (l.graph) layer["graph"] = scatter_graph_json(*l.graph);
         Json items = Json::array();
         for (const ScatterItem& i : l.items) {
             Json item = {{"shape", to_string(i.shape)}};
@@ -3256,6 +3326,173 @@ bool read_pair(const Json& v, double limit, double& a, double& b) {
     return std::isfinite(a) && std::isfinite(b) && std::fabs(a) <= limit && std::fabs(b) <= limit;
 }
 
+// A scatter graph from JSON (scatter_graph_json's), read strictly: each node only the keys its op uses.
+void read_scatter_graph(const Json& json, const std::string& path, ScatterGraph& g, std::string& error) {
+    Reader r(json, path, error);
+    r.string("output", g.output, false, k_max_name_bytes);
+    const Json* nodes = r.get("nodes", true);
+    if (nodes != nullptr && r.ok() && (!nodes->is_array() || nodes->size() > k_max_scatter_nodes)) {
+        r.fail("nodes", "must be an array of 1 to " + std::to_string(k_max_scatter_nodes) + " nodes");
+    }
+    for (usize k = 0; nodes != nullptr && r.ok() && k < nodes->size(); ++k) {
+        const std::string at = path + ".nodes[" + std::to_string(k) + "]";
+        Reader nr((*nodes)[k], at, error);
+        ScatterNode n;
+        nr.string("id", n.id, true, k_max_name_bytes);
+        std::string op;
+        nr.string("op", op, true, 32);
+        if (nr.ok()) {
+            if (const auto parsed = scatter_op_from_string(op)) {
+                n.op = *parsed;
+            } else {
+                nr.fail("op", "must be sample, noise, keep, density, height, slope, area, outline, transform, prune, "
+                              "subtract, avoid_layer, items or merge");
+            }
+        }
+        if (const Json* in = nr.get("inputs", false); in != nullptr && nr.ok()) {
+            if (!in->is_array() || in->size() > k_max_scatter_node_inputs) {
+                nr.fail("inputs", "must be an array of at most " + std::to_string(k_max_scatter_node_inputs) + " node ids");
+            }
+            for (usize i = 0; nr.ok() && i < in->size(); ++i) {
+                const Json& id = (*in)[i];
+                if (!id.is_string() || id.get<std::string>().empty() || id.get<std::string>().size() > k_max_name_bytes) {
+                    nr.fail("inputs", "must hold node ids (1 to 128 bytes)");
+                } else {
+                    n.inputs.push_back(id.get<std::string>());
+                }
+            }
+        }
+        const auto seed = [&] {
+            if (const Json* v = nr.get("seed", false); v != nullptr && nr.ok()) {
+                if (!v->is_number_unsigned() || v->get<u64>() > 0xFFFF'FFFFull) {
+                    nr.fail("seed", "must be a whole number from 0 to 4294967295");
+                } else {
+                    n.seed = static_cast<u32>(v->get<u64>());
+                }
+            }
+        };
+        const auto pair = [&](const char* key, float& lo, float& hi, double limit) {
+            if (const Json* v = nr.get(key, false); v != nullptr && nr.ok()) {
+                double a = 0.0, b = 0.0;
+                if (!read_pair(*v, limit, a, b)) {
+                    nr.fail(key, "must be [min, max]");
+                } else {
+                    lo = static_cast<float>(a);
+                    hi = static_cast<float>(b);
+                }
+            }
+        };
+        switch (n.op) {
+        case ScatterOp::sample:
+            nr.number("spacing", n.spacing, k_min_scatter_spacing, k_max_scatter_spacing);
+            nr.number("jitter", n.jitter, 0, 1);
+            seed();
+            break;
+        case ScatterOp::noise:
+            nr.number("size", n.size, 1, 100000);
+            nr.number("amount", n.amount, 0, 1);
+            seed();
+            break;
+        case ScatterOp::keep:
+            nr.number("share", n.share, 0, 1);
+            seed();
+            break;
+        case ScatterOp::density:
+            n.min = 0.0f;
+            n.max = 1.0f;
+            nr.number("min", n.min, 0, 1);
+            nr.number("max", n.max, 0, 1);
+            break;
+        case ScatterOp::height:
+            n.min = -k_max_terrain_height;
+            n.max = k_max_terrain_height;
+            nr.number("min", n.min, -k_max_terrain_height, k_max_terrain_height);
+            nr.number("max", n.max, -k_max_terrain_height, k_max_terrain_height);
+            break;
+        case ScatterOp::slope:
+            n.min = 0.0f;
+            n.max = 90.0f;
+            nr.number("min", n.min, 0, 90);
+            nr.number("max", n.max, 0, 90);
+            break;
+        case ScatterOp::area: {
+            const Json* from = nr.get("from", true);
+            const Json* to = nr.get("to", true);
+            if (nr.ok() && (!read_pair(*from, 1e8, n.area.from_x, n.area.from_z) ||
+                            !read_pair(*to, 1e8, n.area.to_x, n.area.to_z))) {
+                nr.fail("", "from and to must be [x, z], within 1e8 metres");
+            }
+            if (nr.ok()) { // either corner first
+                const ScatterArea a = n.area;
+                n.area = {std::min(a.from_x, a.to_x), std::min(a.from_z, a.to_z), std::max(a.from_x, a.to_x),
+                          std::max(a.from_z, a.to_z)};
+            }
+            nr.boolean("outside", n.outside);
+            break;
+        }
+        case ScatterOp::outline:
+            if (const Json* o = nr.get("outline", true); o != nullptr && nr.ok()) {
+                if (!o->is_array() || o->size() > k_max_scatter_outline) {
+                    nr.fail("outline", "must be an array of 3 to " + std::to_string(k_max_scatter_outline) + " points");
+                }
+                for (usize i = 0; nr.ok() && i < o->size(); ++i) {
+                    GroundPoint p;
+                    if (!read_pair((*o)[i], 1e8, p.x, p.z)) {
+                        nr.fail("outline", "points must be [x, z], within 1e8 metres");
+                    } else {
+                        n.outline.push_back(p);
+                    }
+                }
+            }
+            nr.boolean("outside", n.outside);
+            break;
+        case ScatterOp::transform:
+            pair("scale", n.scale_min, n.scale_max, 1e4);
+            pair("yaw", n.yaw_min, n.yaw_max, 360);
+            nr.number("align", n.align, -1, 1);
+            nr.number("sink", n.sink, -1000, 1000);
+            seed();
+            break;
+        case ScatterOp::prune:
+            nr.number("distance", n.distance, 0.01, k_max_scatter_avoid_distance);
+            if (const Json* by = nr.get("by", false); by != nullptr && nr.ok()) {
+                const auto parsed = by->is_string() ? scatter_prune_by_from_string(by->get<std::string>()) : std::nullopt;
+                if (!parsed) {
+                    nr.fail("by", "must be random, larger or denser");
+                } else {
+                    n.by = *parsed;
+                }
+            }
+            break;
+        case ScatterOp::subtract: nr.number("distance", n.distance, 0.01, k_max_scatter_avoid_distance); break;
+        case ScatterOp::avoid_layer:
+            nr.string("layer", n.layer, true, k_max_name_bytes);
+            nr.number("distance", n.distance, 0.01, k_max_scatter_avoid_distance);
+            break;
+        case ScatterOp::items:
+            if (const Json* list = nr.get("items", true); list != nullptr && nr.ok()) {
+                if (!list->is_array() || list->size() > k_max_scatter_items) {
+                    nr.fail("items", "must be an array of 1 to " + std::to_string(k_max_scatter_items) + " item indices");
+                }
+                for (usize i = 0; nr.ok() && i < list->size(); ++i) {
+                    const Json& v = (*list)[i];
+                    if (!v.is_number_unsigned() || v.get<u64>() >= k_max_scatter_items) {
+                        nr.fail("items", "must hold the layer's item indices (0 to 63)");
+                    } else {
+                        n.items.push_back(static_cast<u32>(v.get<u64>()));
+                    }
+                }
+            }
+            seed();
+            break;
+        case ScatterOp::merge: break;
+        }
+        nr.finish();
+        g.nodes.push_back(std::move(n));
+    }
+    r.finish();
+}
+
 void read_scatter_layer(const Json& json, const std::string& path, ScatterLayer& l, std::string& error) {
     Reader r(json, path, error);
     r.string("name", l.name, true, k_max_name_bytes);
@@ -3313,6 +3550,11 @@ void read_scatter_layer(const Json& json, const std::string& path, ScatterLayer&
             ar.finish();
             l.avoid.push_back(std::move(a));
         }
+    }
+    if (const Json* graph = r.get("graph", false); graph != nullptr && r.ok() && !graph->is_null()) {
+        ScatterGraph g;
+        read_scatter_graph(*graph, path + ".graph", g, error);
+        l.graph = std::move(g);
     }
     if (const Json* items = r.get("items", true); items != nullptr && r.ok()) {
         if (!items->is_array() || items->size() > k_max_scatter_items) {
@@ -4250,6 +4492,19 @@ std::optional<LoadError> load_water(std::string_view text, std::vector<Water>& o
     }
     if (!error.empty()) return LoadError{std::move(error)};
     out = std::move(water);
+    return std::nullopt;
+}
+
+std::string scatter_graph_text(const ScatterGraph& graph) { return scatter_graph_json(graph).dump(); }
+
+std::optional<std::string> read_scatter_graph_text(std::string_view text, ScatterGraph& out) {
+    Json json;
+    if (auto bad = parse(text, json)) return bad->message;
+    std::string error;
+    ScatterGraph graph;
+    read_scatter_graph(json, "graph", graph, error);
+    if (!error.empty()) return error;
+    out = std::move(graph);
     return std::nullopt;
 }
 

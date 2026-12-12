@@ -998,3 +998,43 @@ GIANT_TEST("scatter commands: outlines and avoid rules, placed in the placer, re
     GIANT_CHECK(f.state.scene.scatter[1].avoid.empty() && f.state.scene.scatter[1].outline.empty());
     GIANT_CHECK(f.run("remove_scatter_layer", {{"name", "trees"}}).ok);
 }
+
+GIANT_TEST("scatter graph commands: a graph layer placed on workers, inspected, renamed with, undone") {
+    Fixture f;
+    GIANT_CHECK(f.run("create_terrain", {{"from", {0, 0}}, {"to", {127, 63}}, {"samples", 16}, {"height", 1}}).ok);
+    GIANT_CHECK(f.run("add_scatter_layer", {{"name", "trees"}, {"items", {{{"shape", "cube"}}}}, {"spacing", 10}}).ok);
+    const Json graph = {{"nodes",
+                         {{{"id", "s"}, {"op", "sample"}, {"spacing", 2}},
+                          {{"id", "clear"}, {"op", "avoid_layer"}, {"inputs", {"s"}}, {"layer", "trees"}, {"distance", 3}},
+                          {{"id", "lean"}, {"op", "transform"}, {"inputs", {"clear"}}, {"scale", {0.5, 1.5}}, {"align", 1}},
+                          {{"id", "pick"}, {"op", "items"}, {"inputs", {"lean"}}, {"items", {1}}}}}};
+    ai::CommandResult r = f.run("add_scatter_layer",
+                                {{"name", "rocks"}, {"items", {{{"shape", "sphere"}}, {{"shape", "cube"}}}}, {"graph", graph}});
+    GIANT_CHECK(r.ok && r.value["graph"]["nodes"].size() == 4 && r.value["graph"]["nodes"][1]["layer"] == "trees");
+    f.scatter.finish(f.state.scene, f.state.scene.terrain.take_changes());
+    r = f.run("get_scatter");
+    GIANT_CHECK(r.ok && r.value["building"] == 0 && r.value["layers"][1]["points"].get<u64>() > 500);
+    // Every rock is item 1, clear of the trees.
+    for (const CellCoord c : f.scatter.cells()) {
+        for (const world::ScatterPoint& p : f.scatter.find(c)->points) GIANT_CHECK(p.layer == 0 || p.item == 1);
+    }
+    r = f.run("inspect_scatter_graph", {{"layer", "rocks"}, {"point", {10, 10}}});
+    GIANT_CHECK(r.ok && r.value["nodes"].size() == 4 && r.value["nodes"][0]["points"].get<u64>() > 900);
+    GIANT_CHECK(r.value["placed"].get<u64>() > 0 && r.value["placed"].get<u64>() < 1024);
+    GIANT_CHECK(!f.run("inspect_scatter_graph", {{"layer", "trees"}, {"point", {10, 10}}}).ok); // no graph
+    // Renaming the layer it avoids carries its node along; removing that layer is refused.
+    GIANT_CHECK(f.run("set_scatter_layer", {{"name", "trees"}, {"new_name", "oaks"}}).ok);
+    GIANT_CHECK(f.state.scene.scatter[1].graph->nodes[1].layer == "oaks");
+    GIANT_CHECK(!f.run("remove_scatter_layer", {{"name", "oaks"}}).ok);
+    // Bad graphs change nothing: an input after it, an item not there, area beside a graph.
+    Json later = graph;
+    later["nodes"][0]["inputs"] = {"pick"};
+    GIANT_CHECK(!f.run("set_scatter_layer", {{"name", "rocks"}, {"graph", later}}).ok);
+    Json missing = graph;
+    missing["nodes"][3]["items"] = {5};
+    GIANT_CHECK(!f.run("set_scatter_layer", {{"name", "rocks"}, {"graph", missing}}).ok);
+    GIANT_CHECK(!f.run("set_scatter_layer", {{"name", "rocks"}, {"area", {{"from", {0, 0}}, {"to", {1, 1}}}}}).ok);
+    // Null: the layer's own rules again; undone, the graph is back.
+    GIANT_CHECK(f.run("set_scatter_layer", {{"name", "rocks"}, {"graph", nullptr}}).ok && !f.state.scene.scatter[1].graph);
+    GIANT_CHECK(f.run("undo").ok && f.state.scene.scatter[1].graph.has_value());
+}

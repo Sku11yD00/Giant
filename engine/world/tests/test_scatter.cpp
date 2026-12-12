@@ -1,5 +1,6 @@
 // Scatter: placements by rule over the ground, cell by cell, the same every time.
 #include "giant/world/scatter.h"
+#include "giant/world/scatter_graph.h"
 
 #include "giant_test.h"
 
@@ -485,4 +486,329 @@ GIANT_TEST("scatter: avoid rules name earlier layers that avoid nothing, and are
     Scene swapped = scene;
     std::swap(swapped.scatter[0], swapped.scatter[1]);
     GIANT_CHECK(load_scene(save_scene(swapped), failed).has_value());
+}
+
+// --- Scatter graphs (world/scatter_graph.h) ---
+
+namespace {
+
+ScatterNode node(const char* id, ScatterOp op, std::vector<std::string> inputs = {}) {
+    ScatterNode n;
+    n.id = id;
+    n.op = op;
+    n.inputs = std::move(inputs);
+    if (op == ScatterOp::height) {
+        n.min = -10000.0f;
+        n.max = 10000.0f;
+    }
+    if (op == ScatterOp::slope) {
+        n.min = 0.0f;
+        n.max = 90.0f;
+    }
+    return n;
+}
+
+ScatterLayer graphed(std::vector<ScatterNode> nodes, const char* name = "g") {
+    ScatterLayer l = rocks();
+    l.name = name;
+    l.graph = ScatterGraph{std::move(nodes), ""};
+    return l;
+}
+
+// Every placement of layer `index` over cells x0..x1, z0..z1.
+std::vector<ScatterPoint> cells_points(const std::vector<ScatterLayer>& layers, usize index, const Terrain& t, i32 x0,
+                                       i32 z0, i32 x1, i32 z1) {
+    std::vector<ScatterPoint> out;
+    for (i32 z = z0; z <= z1; ++z) {
+        for (i32 x = x0; x <= x1; ++x) scatter_cell(layers, static_cast<u32>(index), t, {x, z}, out);
+    }
+    return out;
+}
+
+double closest(const std::vector<ScatterPoint>& a, const std::vector<ScatterPoint>& b, bool same_set) {
+    double best = 1e30;
+    for (usize i = 0; i < a.size(); ++i) {
+        for (usize j = same_set ? i + 1 : 0; j < b.size(); ++j) {
+            best = std::min(best, std::hypot(a[i].transform.position.x - b[j].transform.position.x,
+                                             a[i].transform.position.z - b[j].transform.position.z));
+        }
+    }
+    return best;
+}
+
+} // namespace
+
+GIANT_TEST("scatter graph: sample, keep and filters place the same points every time, on the ground") {
+    const Terrain t = flat(-1, -1, 1, 1, 3.0f);
+    ScatterNode s = node("s", ScatterOp::sample);
+    s.spacing = 2.0f;
+    ScatterNode k = node("k", ScatterOp::keep, {"s"});
+    k.share = 0.5f;
+    ScatterNode a = node("a", ScatterOp::area, {"k"});
+    a.area = {0.0, 0.0, 32.0, 64.0};
+    const ScatterLayer l = graphed({s, k, a});
+    GIANT_CHECK(!check_scatter_layer(l).has_value());
+    const std::vector<ScatterPoint> p = points(l, t, {0, 0});
+    GIANT_CHECK(same(p, points(l, t, {0, 0})));
+    // Half the cell's 1024 points by area, about half of those kept.
+    GIANT_CHECK(p.size() > 200 && p.size() < 320);
+    for (const ScatterPoint& q : p) {
+        GIANT_CHECK(q.transform.position.x <= 32.0 && q.transform.position.y == 3.0);
+        GIANT_CHECK(cell_of(q.transform.position) == (CellCoord{0, 0}));
+    }
+    GIANT_CHECK(scatter_candidates(l, {0, 0}) == 33 * 33);
+    // `outside` keeps the other half.
+    ScatterLayer other = l;
+    other.graph->nodes[2].outside = true;
+    for (const ScatterPoint& q : points(other, t, {0, 0})) GIANT_CHECK(q.transform.position.x > 32.0);
+    // The layer's seed moves every point.
+    ScatterLayer reseeded = l;
+    reseeded.seed = 2;
+    GIANT_CHECK(!same(p, points(reseeded, t, {0, 0})));
+}
+
+GIANT_TEST("scatter graph: prune keeps points apart across cell edges, the same whichever cell asks") {
+    const Terrain t = flat(-2, -2, 2, 2);
+    ScatterNode s = node("s", ScatterOp::sample);
+    s.spacing = 1.0f;
+    ScatterNode p = node("p", ScatterOp::prune, {"s"});
+    p.distance = 3.0f;
+    const std::vector<ScatterLayer> layers{graphed({s, p})};
+    const std::vector<ScatterPoint> all = cells_points(layers, 0, t, -1, -1, 1, 1);
+    GIANT_CHECK(all.size() > 300); // 9 cells of 64 m, one a few square metres
+    GIANT_CHECK(closest(all, all, true) >= 3.0);
+    // Pruned the same from inside out: one cell alone gives the same points as in the whole.
+    std::vector<ScatterPoint> one;
+    scatter_cell(layers, 0, t, {0, 0}, one);
+    usize found = 0;
+    for (const ScatterPoint& a : one) {
+        for (const ScatterPoint& b : all) found += a.transform == b.transform ? usize{1} : usize{0};
+    }
+    GIANT_CHECK(found == one.size());
+    // By larger: of two too close, the bigger stays.
+    ScatterNode grow = node("t", ScatterOp::transform, {"s"});
+    grow.scale_min = 1.0f;
+    grow.scale_max = 4.0f;
+    ScatterNode big = node("p", ScatterOp::prune, {"t"});
+    big.distance = 3.0f;
+    big.by = ScatterPruneBy::larger;
+    const std::vector<ScatterLayer> sized{graphed({s, grow, big})};
+    const std::vector<ScatterPoint> kept = cells_points(sized, 0, t, 0, 0, 0, 0);
+    double mean = 0.0;
+    for (const ScatterPoint& a : kept) mean += a.transform.scale.x;
+    mean /= static_cast<double>(kept.size());
+    GIANT_CHECK(mean > 2.5 * 1.25); // picked from 1x to 4x times the items' 0.5 to 2 (cubes) or 1
+}
+
+GIANT_TEST("scatter graph: subtract, items and merge make a forest with a clearing round each tree") {
+    const Terrain t = flat(-1, -1, 1, 1);
+    ScatterNode trees = node("trees", ScatterOp::sample);
+    trees.spacing = 12.0f;
+    trees.seed = 4;
+    ScatterNode tree_items = node("tree_items", ScatterOp::items, {"trees"});
+    tree_items.items = {0};
+    ScatterNode bushes = node("bushes", ScatterOp::sample);
+    bushes.spacing = 1.5f;
+    ScatterNode clear = node("clear", ScatterOp::subtract, {"bushes", "trees"});
+    clear.distance = 2.5f;
+    ScatterNode bush_items = node("bush_items", ScatterOp::items, {"clear"});
+    bush_items.items = {1};
+    ScatterNode all = node("all", ScatterOp::merge, {"tree_items", "bush_items"});
+    const std::vector<ScatterLayer> layers{graphed({trees, tree_items, bushes, clear, bush_items, all})};
+    GIANT_CHECK(!check_scatter_layers(layers).has_value() && !check_scatter_layer(layers[0]).has_value());
+    const std::vector<ScatterPoint> p = cells_points(layers, 0, t, -1, -1, 1, 1);
+    std::vector<ScatterPoint> tree_points, bush_points;
+    for (const ScatterPoint& q : p) (q.item == 0 ? tree_points : bush_points).push_back(q);
+    GIANT_CHECK(tree_points.size() > 200 && bush_points.size() > 10000);
+    GIANT_CHECK(closest(tree_points, bush_points, false) >= 2.5);
+    // A cell's own: trees first (merge keeps its inputs' order).
+    std::vector<ScatterPoint> one;
+    scatter_cell(layers, 0, t, {0, 0}, one);
+    bool trees_done = false;
+    for (const ScatterPoint& q : one) {
+        if (q.item == 1) trees_done = true;
+        GIANT_CHECK(!(trees_done && q.item == 0));
+    }
+}
+
+GIANT_TEST("scatter graph: avoid_layer and a layer's avoid rule see each other's points") {
+    const Terrain t = flat(-1, -1, 1, 1);
+    ScatterLayer trees = rocks(10.0f);
+    trees.name = "trees";
+    ScatterNode s = node("s", ScatterOp::sample);
+    s.spacing = 1.0f;
+    ScatterNode a = node("a", ScatterOp::avoid_layer, {"s"});
+    a.layer = "trees";
+    a.distance = 4.0f;
+    ScatterLayer grass = graphed({s, a}, "grass");
+    std::vector<ScatterLayer> layers{trees, grass};
+    GIANT_CHECK(!check_scatter_layers(layers).has_value());
+    GIANT_CHECK(closest(cells_points(layers, 0, t, -1, -1, 1, 1), cells_points(layers, 1, t, 0, 0, 0, 0), false) >= 4.0);
+    // A layer of rules avoids a graph's points the same way.
+    ScatterNode rs = node("s", ScatterOp::sample);
+    rs.spacing = 8.0f;
+    ScatterLayer stones = graphed({rs}, "stones");
+    ScatterLayer moss = rocks(1.0f);
+    moss.name = "moss";
+    moss.avoid = {{"stones", 2.0f}};
+    std::vector<ScatterLayer> both{stones, moss};
+    GIANT_CHECK(!check_scatter_layers(both).has_value());
+    GIANT_CHECK(closest(cells_points(both, 0, t, -1, -1, 1, 1), cells_points(both, 1, t, 0, 0, 0, 0), false) >= 2.0);
+    // Refused: a layer not there, after it, one avoiding others itself, or too far for its spacing.
+    std::vector<ScatterLayer> bad{grass, trees};
+    GIANT_CHECK(check_scatter_layers(bad).has_value());
+    layers[1].graph->nodes[1].layer = "none";
+    GIANT_CHECK(check_scatter_layers(layers).has_value());
+    std::vector<ScatterLayer> chain{trees, grass, moss};
+    chain[2].avoid = {{"grass", 2.0f}};
+    GIANT_CHECK(check_scatter_layers(chain).has_value());
+    std::vector<ScatterLayer> far{stones, moss};
+    far[1].avoid = {{"stones", 32.0f}}; // 4 x 8 m: allowed
+    GIANT_CHECK(!check_scatter_layers(far).has_value());
+    far[0].graph->nodes[0].spacing = 4.0f;
+    GIANT_CHECK(check_scatter_layers(far).has_value());
+}
+
+GIANT_TEST("scatter graph: transform turns, scales, leans and sinks; filters read height and slope") {
+    Terrain t = flat(0, 0, 0, 0, 10.0f);
+    ScatterNode s = node("s", ScatterOp::sample);
+    s.spacing = 8.0f;
+    ScatterNode tr = node("t", ScatterOp::transform, {"s"});
+    tr.scale_min = tr.scale_max = 2.0f;
+    tr.yaw_min = tr.yaw_max = 90.0f;
+    tr.sink = 0.5f;
+    ScatterLayer l = graphed({s, tr});
+    l.items = {rocks().items[0]}; // scale 1, no sink
+    const std::vector<ScatterPoint> p = points(l, t, {0, 0});
+    GIANT_CHECK(p.size() == 64);
+    for (const ScatterPoint& q : p) {
+        GIANT_CHECK(q.transform.scale.x == 2.0f);
+        GIANT_CHECK(std::fabs(q.transform.position.y - (10.0 - 1.0)) < 1e-6); // 0.5 m at scale 2
+        const Vec3 forward = rotate(q.transform.rotation, Vec3{0.0f, 0.0f, 1.0f});
+        GIANT_CHECK(std::fabs(forward.x - 1.0f) < 1e-4f); // a quarter turn about up
+    }
+    ScatterNode high = node("h", ScatterOp::height, {"s"});
+    high.min = 20.0f;
+    GIANT_CHECK(points(graphed({s, high}), t, {0, 0}).empty());
+    ScatterNode steep = node("sl", ScatterOp::slope, {"s"});
+    steep.min = 10.0f;
+    GIANT_CHECK(points(graphed({s, steep}), t, {0, 0}).empty());
+    steep.min = 0.0f;
+    GIANT_CHECK(points(graphed({s, steep}), t, {0, 0}).size() == 64);
+}
+
+GIANT_TEST("scatter graph: noise and density thin into clumps; inspect says what each node did") {
+    const Terrain t = flat(0, 0, 0, 0);
+    ScatterNode s = node("s", ScatterOp::sample);
+    s.spacing = 1.0f;
+    ScatterNode n = node("n", ScatterOp::noise, {"s"});
+    n.size = 16.0f;
+    ScatterNode d = node("d", ScatterOp::density, {"n"});
+    d.min = 0.5f;
+    d.max = 1.0f;
+    ScatterNode unused = node("unused", ScatterOp::sample);
+    const std::vector<ScatterLayer> layers{graphed({s, n, d, unused}, "clumps")};
+    // The output is the last node unless named: here the unused sample, not wired to the rest.
+    GIANT_CHECK(points(layers[0], t, {0, 0}).size() == 256);
+    std::vector<ScatterLayer> named = layers;
+    named[0].graph->output = "d";
+    const usize kept = points(named[0], t, {0, 0}).size();
+    GIANT_CHECK(kept > 4096 / 5 && kept < 4096 * 4 / 5);
+    const std::vector<ScatterNodeStats> stats = inspect_scatter_graph(named, 0, t, {0, 0});
+    GIANT_CHECK(stats.size() == 4 && stats[0].points == 4096 && stats[2].points == kept);
+    GIANT_CHECK(stats[0].used && !stats[3].used && stats[3].points == 0);
+}
+
+GIANT_TEST("scatter graph: checks ids, wires, ranges, items and reach") {
+    ScatterNode s = node("s", ScatterOp::sample);
+    const auto bad = [&](std::vector<ScatterNode> nodes, std::string output = "") {
+        ScatterLayer l = graphed(std::move(nodes));
+        l.graph->output = std::move(output);
+        return check_scatter_layer(l).has_value();
+    };
+    GIANT_CHECK(!bad({s}));
+    GIANT_CHECK(bad({}));                                            // no nodes
+    GIANT_CHECK(bad({s, s}));                                        // an id twice
+    GIANT_CHECK(bad({node("k", ScatterOp::keep, {"s"}), s}));        // an input after it
+    GIANT_CHECK(bad({s, node("k", ScatterOp::keep, {"k"})}));        // itself
+    GIANT_CHECK(bad({s, node("k", ScatterOp::keep)}));               // no input
+    GIANT_CHECK(bad({s, node("x", ScatterOp::subtract, {"s"})}));    // subtract takes two
+    GIANT_CHECK(bad({s}, "nowhere"));                                // output not a node
+    ScatterNode items = node("i", ScatterOp::items, {"s"});
+    items.items = {2}; // rocks() has two items
+    GIANT_CHECK(bad({s, items}));
+    items.items = {1, 1};
+    GIANT_CHECK(bad({s, items}));
+    items.items = {1, 0};
+    GIANT_CHECK(!bad({s, items}));
+    ScatterNode tr = node("t", ScatterOp::transform, {"s"});
+    tr.align = 0.5f;
+    GIANT_CHECK(!bad({s, tr}));
+    tr.align = -0.5f;
+    GIANT_CHECK(bad({s, tr}));
+    // Reach: prunes of 30 m and 20 m one after another look 50 m past the cell.
+    ScatterNode p1 = node("p1", ScatterOp::prune, {"s"});
+    p1.distance = 30.0f;
+    ScatterNode p2 = node("p2", ScatterOp::prune, {"p1"});
+    p2.distance = 20.0f;
+    GIANT_CHECK(bad({s, p1, p2}));
+    p2.distance = 18.0f;
+    GIANT_CHECK(!bad({s, p1, p2}));
+    const std::vector<float> reach = scatter_graph_reach(ScatterGraph{{s, p1, p2}, ""});
+    GIANT_CHECK(reach[0] == 48.0f && reach[1] == 18.0f && reach[2] == 0.0f);
+    // Too many candidates: a quarter-metre grid 48 m past the cell twice over.
+    ScatterNode fine = node("f", ScatterOp::sample);
+    fine.spacing = 0.25f;
+    ScatterNode fine2 = fine;
+    fine2.id = "f2";
+    ScatterNode join = node("m", ScatterOp::merge, {"f", "f2"});
+    ScatterNode wide = node("w", ScatterOp::prune, {"m"});
+    wide.distance = 32.0f;
+    ScatterNode wider = node("w2", ScatterOp::prune, {"w"});
+    wider.distance = 16.0f;
+    GIANT_CHECK(bad({fine, fine2, join, wide, wider}));
+    // A graph layer gives area, outline and avoid as nodes.
+    ScatterLayer l = graphed({s});
+    l.area = ScatterArea{0, 0, 1, 1};
+    GIANT_CHECK(check_scatter_layer(l).has_value());
+}
+
+GIANT_TEST("scatter graph: saved and loaded as text, strictly; its canopy stands for it from afar") {
+    ScatterNode s = node("s", ScatterOp::sample);
+    s.spacing = 3.0f;
+    s.seed = 77;
+    ScatterNode o = node("o", ScatterOp::outline, {"s"});
+    o.outline = {{0.0, 0.0}, {64.0, 0.0}, {0.0, 64.0}};
+    o.outside = true;
+    ScatterNode tr = node("t", ScatterOp::transform, {"o"});
+    tr.scale_min = 0.5f;
+    tr.yaw_min = -45.0f;
+    tr.yaw_max = 45.0f;
+    tr.align = 1.0f;
+    ScatterNode p = node("p", ScatterOp::prune, {"t"});
+    p.by = ScatterPruneBy::denser;
+    ScatterNode h = node("h", ScatterOp::height, {"p"});
+    h.min = -5.0f;
+    ScatterNode i = node("i", ScatterOp::items, {"h"});
+    i.items = {1};
+    ScatterLayer l = graphed({s, o, tr, p, h, i});
+    l.graph->output = "i";
+    Scene scene;
+    scene.scatter = {l};
+    Scene loaded;
+    const std::string text = save_scene(scene);
+    GIANT_CHECK(!load_scene(text, loaded).has_value());
+    GIANT_CHECK(loaded.scatter == scene.scatter);
+    ScatterGraph back;
+    GIANT_CHECK(!read_scatter_graph_text(scatter_graph_text(*l.graph), back).has_value() && back == *l.graph);
+    // Strict: a key its op does not use, or an unknown op.
+    GIANT_CHECK(read_scatter_graph_text(R"({"nodes": [{"id": "s", "op": "sample", "share": 1}]})", back).has_value());
+    GIANT_CHECK(read_scatter_graph_text(R"({"nodes": [{"id": "s", "op": "scatter"}]})", back).has_value());
+    GIANT_CHECK(!read_scatter_graph_text(R"({"nodes": [{"id": "s", "op": "slope", "max": 30}]})", back).has_value() &&
+                back.nodes[0].min == 0.0f && back.nodes[0].max == 30.0f);
+    // The far canopy walks the same placements.
+    const Terrain t = flat(0, 0, 0, 0);
+    std::vector<ScatterLayer> layers{l};
+    std::vector<std::vector<ScatterShape>> shapes{{ScatterShape{}, ScatterShape{2.0f, 6.0f, {}, 1.0f}}};
+    GIANT_CHECK(scatter_canopy(layers, shapes, t, {0, 0}).points == points(l, t, {0, 0}).size());
 }

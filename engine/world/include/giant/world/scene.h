@@ -526,6 +526,66 @@ constexpr float k_max_scatter_spacing = 1000.0f;
 constexpr usize k_max_scatter_items = 64;
 constexpr usize k_max_scatter_layers = 64;
 
+// A scatter graph (like Unreal's PCG graphs): nodes that make points, thin
+// them, move them and give them items, wired by name. Each node takes the
+// points of the nodes named in `inputs` (all listed before it) and hands
+// on its own; the `output` node's points are the layer's placements. See
+// giant/world/scatter_graph.h for what each node does.
+enum class ScatterOp : u8 {
+    sample,      // points about `spacing` apart (a jittered grid) over the ground; no inputs
+    noise,       // density x clumps of a noise `size` metres across, `amount` of the way
+    keep,        // keeps a point by chance: its density x `share`
+    density,     // keeps points whose density is `min` to `max`
+    height,      // keeps points on ground `min` to `max` metres high
+    slope,       // keeps points on ground `min` to `max` degrees steep
+    area,        // keeps points inside (or with `outside`, outside) `area`
+    outline,     // keeps points inside (or outside) `outline`
+    transform,   // scale x `scale_min`..`scale_max`, turn `yaw_min`..`yaw_max`, `align`, `sink`
+    prune,       // drops points within `distance` of a stronger one (`by`)
+    subtract,    // drops the first input's points within `distance` of the second's
+    avoid_layer, // drops points within `distance` of `layer`'s (an earlier layer avoiding nothing)
+    items,       // gives each point one of `items` (indices into the layer's items), by weight
+    merge,       // all its inputs' points, in order
+};
+enum class ScatterPruneBy : u8 { random, larger, denser };
+struct ScatterNode {
+    std::string id; // unique in the graph
+    ScatterOp op = ScatterOp::sample;
+    std::vector<std::string> inputs;
+    u32 seed = 1;
+    float spacing = 4.0f; // sample
+    float jitter = 0.9f;  // sample
+    float size = 32.0f;   // noise: metres across
+    float amount = 1.0f;  // noise: 0 to 1
+    float share = 1.0f;   // keep: 0 to 1
+    float min = 0.0f;     // density, height, slope
+    float max = 1.0f;
+    ScatterArea area;                 // area
+    std::vector<GroundPoint> outline; // outline
+    bool outside = false;             // area, outline: keep those outside instead
+    float scale_min = 1.0f;           // transform: multiplies the item's scale
+    float scale_max = 1.0f;
+    float yaw_min = 0.0f; // transform: degrees about up
+    float yaw_max = 360.0f;
+    float align = -1.0f; // transform: 0 upright to 1 along the slope; -1 the item's
+    float sink = 0.0f;   // transform: metres more into the ground (at scale 1)
+    float distance = 2.0f;                      // prune, subtract, avoid_layer
+    ScatterPruneBy by = ScatterPruneBy::random; // prune
+    std::string layer;                          // avoid_layer
+    std::vector<u32> items;                     // items: the layer's items' indices
+    bool operator==(const ScatterNode&) const = default;
+};
+struct ScatterGraph {
+    std::vector<ScatterNode> nodes;
+    std::string output; // a node's id; empty: the last node
+    bool operator==(const ScatterGraph&) const = default;
+};
+constexpr usize k_max_scatter_nodes = 64;
+constexpr usize k_max_scatter_node_inputs = 8;
+// Metres past a cell a graph may read points from (prune, subtract and
+// avoid_layer distances added up along the wires): within the cells round it.
+constexpr float k_max_scatter_graph_reach = 48.0f;
+
 struct ScatterLayer {
     std::string name; // unique in the scene
     std::vector<ScatterItem> items;
@@ -544,6 +604,10 @@ struct ScatterLayer {
     std::optional<ScatterArea> area; // none: wherever there is ground
     std::vector<GroundPoint> outline; // none, or 3 or more points: only inside them (and the area)
     std::vector<ScatterAvoid> avoid;  // keeps clear of earlier layers' points
+    // A graph places the points instead of the rules above (spacing to
+    // avoid are then not used; area, outline and avoid must be left out:
+    // they are nodes of the graph).
+    std::optional<ScatterGraph> graph;
     u32 seed = 1;
     bool visible = true;
     bool operator==(const ScatterLayer&) const = default;

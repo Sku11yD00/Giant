@@ -10,6 +10,7 @@ giant_module(world
   src/ground_recipe.cpp
   src/recipe_water.cpp
   src/scatter.cpp
+  src/scatter_graph.cpp
   src/weather.cpp
   src/wind.cpp
   src/water.cpp
