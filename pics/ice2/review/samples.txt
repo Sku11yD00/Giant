@@ -1,0 +1,7 @@
+ice1 vs ice2 mean 8-bit sRGB, sampled on the 1280x720 JPGs in pics/ice1/pr and pics/ice2/pr.
+The ice1 PNG folder in Downloads was removed before this run, so both builds were sampled from the pushed JPGs.
+Sunlit boxes are the ice1 boxes scaled by 0.8.
+Shade boxes (h16) are the same in both builds, shown in sample_boxes_h16.jpg:
+  red = sunlit ice, cyan = sunlit bank, magenta = shaded ice, green = shaded bank
+  bank view:  sun ice (384,363)-(432,382), sun bank (840,483)-(888,499), shade ice (768,346)-(792,362), shade bank (906,454)-(930,470)
+  air30 view: sun ice (664,296)-(704,328), sun bank (328,230)-(360,262), shade ice (640,407)-(664,423), shade bank (318,473)-(338,489)
