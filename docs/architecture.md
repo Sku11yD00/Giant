@@ -3442,7 +3442,16 @@ in `resolve.slang`, costing nothing at a person's size and usual distances:
   turn is turning the same way again). The map's first reading is smooth
   too where its texels pass a pixel (below). Cost up close: up to four
   more reads a skin pixel (three copies and the mean), and the smooth
-  reads; none farther off. Copies stop where the map's texels over the
+  reads (eight in all, from one read); none farther off. The copies'
+  places and weights are worked out before any read, so the reads go out
+  together (one wait on memory, not one a copy, in a shader too large to
+  hide many); a copy is read bilinearly at its own level (log2 of its
+  texels a pixel, level 0 while they are wider: what anisotropic
+  filtering gives there too) rather than through the pixel's gradients,
+  and one faded in less than 1/16 is not read (under 4% of the map's
+  slopes). A multisampled edge pixel's other surfaces (a share of the
+  pixel) read the detail map and skin's own normal map plainly, once
+  each. Copies stop where the map's texels over the
   uvs times the copy's scale pass 2^21, past which a float uv no longer
   steps them (a high tiling on a big map gets fewer). Streaming a sharper
   level in changes the texels a pixel at once, so a copy's fade can step

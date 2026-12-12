@@ -401,13 +401,15 @@ float2 sharp_slopes(Texture2D<float4> map, float2 uv, float2 dx, float2 dy, floa
 // (x and y in R and G, z rebuilt; in the frame of the tangent, made
 // perpendicular to the normal, and the bitangent its sign gives). Skin
 // seen so close that the map's texels are wider than a pixel (a giant's,
-// up close) reads it smoothly (sample_smooth) in place of bilinearly.
-float3 bent_normal(Hit s) {
+// up close) reads it smoothly (sample_smooth) in place of bilinearly, but
+// for `edge`, one of a multisampled edge pixel's other surfaces (a share
+// of one pixel: plainly, one read).
+float3 bent_normal(Hit s, bool edge) {
     if (s.textures.y == k_no_texture) {
         return s.n;
     }
     float2 xy;
-    if ((s.flags & k_material_skin) != 0u) {
+    if ((s.flags & k_material_skin) != 0u && !edge) {
         Texture2D<float4> map = read_texture_nonuniform(s.textures.y);
         uint w;
         uint h;
@@ -964,15 +966,36 @@ uint skin_look_at(Extras e, uint flags) {
 // to sparkle). The copies add the map's bumps less its mean slope (its
 // smallest level's), so a map that leans as a whole is not leant again. At a person's size and usual distances the map's texels are
 // far under a pixel and no copy is read: one read, as before.
+//
+// Cost up close (the giant case, the map's texels under half a pixel and
+// all three copies in): the map's smooth read (sample_smooth: four
+// bilinear reads of its largest level), its mean (one read of its 1x1
+// level, always in cache) and a bilinear read a copy, eight in all, none
+// waiting on another (the copies' places and weights are worked out first,
+// so the reads go out together: one wait on memory, not one a copy). A copy
+// is read at its own level (log2 of its texels a pixel, level 0 while they
+// are wider than one: what anisotropic filtering gives there too) rather
+// than through the pixel's gradients, and one faded in less than
+// k_detail_least_fade is left out (it would bend the normal by under 4% of
+// the map's slopes). `edge`: one of a multisampled edge pixel's other
+// surfaces, a share of one pixel: the map plainly, no copies (one read).
 static const uint k_detail_layers = 3;          // finer copies at most (64 times finer than the map)
 static const float k_detail_layer_step = 4.0;   // each copy's uvs: the one above's times this (two mip levels)
 static const float k_detail_layer_depth = 0.6;  // each copy's bumps: this deep of the one above's
 static const float2 k_detail_layer_turn = float2(-0.7374, 0.6755); // cos, sin of the golden angle (2.4 radians)
 static const float k_detail_uv_steps = 2097152.0; // 2^21: texels across the uvs a float uv still steps
+static const float k_detail_least_fade = 0.0625; // a copy faded in less than this is not read
+
+// `bump` (x, y along the tangent frame turned to `n`, z along `n`) as a normal.
+float3 detail_bent(Hit s, float3 n, float3 bump) {
+    const float3 t = safe_normalize(s.tangent.xyz - n * dot(n, s.tangent.xyz), float3(1.0, 0.0, 0.0));
+    const float3 b = cross(n, t) * s.tangent.w;
+    return safe_normalize(t * bump.x + b * bump.y + n * bump.z, n);
+}
 
 float2 turned(float2 v, float2 by) { return float2(v.x * by.x - v.y * by.y, v.x * by.y + v.y * by.x); }
 
-float3 skin_detail(Extras e, Hit s, float3 n) {
+float3 skin_detail(Extras e, Hit s, float3 n, bool edge) {
     const uint at = skin_look_at(e, s.flags);
     if (at == 0xFFFFFFFFu) {
         return n;
@@ -994,39 +1017,56 @@ float3 skin_detail(Extras e, Hit s, float3 n) {
     uint levels;
     map.GetDimensions(0u, w, h, levels);
     const float2 size = float2(max(w, 1u), max(h, 1u));
-    float texels = texels_per_pixel(dx, dy, size);
-    const float2 xy = sharp_slopes(map, uv, dx, dy, size, texels);
+    const float own_texels = texels_per_pixel(dx, dy, size);
+    if (edge || !(own_texels < 1.0)) {
+        // (Its texels a pixel or finer, or a share of an edge pixel: the map as any normal map.)
+        const float2 xy = map.SampleGrad(wrap, uv, dx, dy).rg * 2.0 - 1.0;
+        return detail_bent(s, n, float3(xy * strength, sqrt(saturate(1.0 - dot(xy, xy)))));
+    }
+    // Up close. Each copy's place and weight first (0: not read), then every read at once.
+    const SamplerState filtered = get_sampler(k_sampler_linear_wrap);
+    const float finest = k_detail_uv_steps / (tiling * max(size.x, size.y));
+    float2 places[k_detail_layers];
+    float2 turns[k_detail_layers];
+    float weights[k_detail_layers];
+    float lods[k_detail_layers];
+    {
+        float scale = 1.0;
+        float depth = strength;
+        float2 turn = float2(1.0, 0.0);
+        float texels = own_texels;
+        bool on = levels > 1u; // (copies only of a map with its smaller levels: its smallest is its mean)
+        [unroll] for (uint layer = 0u; layer < k_detail_layers; ++layer) {
+            // (A copy as fine as a float uv can step: the map's texels over the uvs, times its scale, within 2^21.)
+            on = on && texels < 1.0 && scale * k_detail_layer_step <= finest;
+            const float fade = saturate(-log2(texels) / log2(k_detail_layer_step));
+            scale *= k_detail_layer_step;
+            texels *= k_detail_layer_step;
+            depth *= k_detail_layer_depth;
+            turn = turned(turn, k_detail_layer_turn);
+            places[layer] = turned(uv * scale, turn) + float2(0.37, 0.61) * float(layer + 1u);
+            turns[layer] = turn;
+            weights[layer] = on && fade >= k_detail_least_fade ? depth * fade : 0.0;
+            lods[layer] = max(log2(texels), 0.0);
+        }
+    }
+    const float2 xy = sharp_slopes(map, uv, dx, dy, size, own_texels);
     // (Strength flattens the map's slopes: its own z kept under them.)
     float3 bump = float3(xy * strength, sqrt(saturate(1.0 - dot(xy, xy))));
-    // Copies only of a map with its smaller levels (its smallest, read
-    // once, is its mean), and only as fine as a float uv can step (the
-    // map's texels over the uvs, times the copy's scale, within 2^21).
-    const float2 mean = texels < 1.0 && levels > 1u ? map.SampleLevel(wrap, uv, float(levels - 1u)).rg * 2.0 - 1.0
-                                                    : float2(0.0, 0.0);
-    const uint copies = levels > 1u ? k_detail_layers : 0u;
-    const float finest = k_detail_uv_steps / (tiling * max(size.x, size.y));
-    float scale = 1.0;
-    float depth = strength;
-    float2 turn = float2(1.0, 0.0);
-    for (uint layer = 0u; layer < copies && texels < 1.0 && scale * k_detail_layer_step <= finest; ++layer) {
-        const float fade = saturate(-log2(texels) / log2(k_detail_layer_step));
-        scale *= k_detail_layer_step;
-        texels *= k_detail_layer_step;
-        depth *= k_detail_layer_depth;
-        turn = turned(turn, k_detail_layer_turn);
-        const float2 shift = float2(0.37, 0.61) * float(layer + 1u);
-        const float2 fine = map.SampleGrad(wrap, turned(uv * scale, turn) + shift, turned(dx * scale, turn),
-                                           turned(dy * scale, turn))
-                                .rg * 2.0 - 1.0 - mean;
-        // The copy's slopes back in the surface's frame. (The copy is the
-        // map turned by `turn` in (u, v); its slopes are kept along u and
-        // up the image, -v, a mirrored frame, in which undoing that turn is
-        // turning the same way again.)
-        bump.xy += turned(fine, turn) * (depth * fade);
+    if (weights[0] > 0.0) {
+        const float2 mean = map.SampleLevel(wrap, uv, float(levels - 1u)).rg * 2.0 - 1.0;
+        [unroll] for (uint layer = 0u; layer < k_detail_layers; ++layer) {
+            if (weights[layer] > 0.0) {
+                const float2 fine = map.SampleLevel(filtered, places[layer], lods[layer]).rg * 2.0 - 1.0 - mean;
+                // The copy's slopes back in the surface's frame. (The copy is the
+                // map turned by `turn` in (u, v); its slopes are kept along u and
+                // up the image, -v, a mirrored frame, in which undoing that turn is
+                // turning the same way again.)
+                bump.xy += turned(fine, turns[layer]) * weights[layer];
+            }
+        }
     }
-    const float3 t = safe_normalize(s.tangent.xyz - n * dot(n, s.tangent.xyz), float3(1.0, 0.0, 0.0));
-    const float3 b = cross(n, t) * s.tangent.w;
-    return safe_normalize(t * bump.x + b * bump.y + n * bump.z, n);
+    return detail_bent(s, n, bump);
 }
 
 // A face's expression wrinkles (gpu::SkinWrinkles and its grid, after the
@@ -1888,7 +1928,7 @@ Shaded shade_pixel(float4 position, bool spread) {
     Hit s = no_hit();
     if (vis.x != 0u) {
         s = surface_at(f, extras, position, vis);
-        s.shading_n = skin_detail(extras, s, skin_wrinkle_normal(extras, s, bent_normal(s)));
+        s.shading_n = skin_detail(extras, s, skin_wrinkle_normal(extras, s, bent_normal(s, false)), false);
     }
     // Every pixel of the quad reaches this, drawn or not. The shading
     // normal's change: a normal map's bumps widen the highlight too.
@@ -1946,7 +1986,8 @@ Shaded shade_pixel(float4 position, bool spread) {
             beside = false;
             if (v.x != 0u) {
                 h = surface_at(f, extras, through, v);
-                h.shading_n = skin_detail(extras, h, skin_wrinkle_normal(extras, h, bent_normal(h)));
+                // (A share of the pixel: its skin's detail and normal map read plainly, once each.)
+                h.shading_n = skin_detail(extras, h, skin_wrinkle_normal(extras, h, bent_normal(h, true)), true);
                 beside = vis.x != 0u && abs(length(h.world) - own_far) <= max(0.25, 0.01 * own_far);
             }
             // (The own surface's change of normal stands in on the same instance.)
@@ -2079,7 +2120,7 @@ float4 ps_glass(float4 position : SV_Position) : SV_Target {
     if (d > 0.0 && f.near_plane / d <= glass_z) {
         return behind;
     }
-    s.shading_n = bent_normal(s);
+    s.shading_n = bent_normal(s, false);
     ByteAddressBuffer materials = read_buffer(push.materials);
     const uint material_at = push.material_offset + min(s.material, push.material_count) * k_material_bytes;
     const float4 base_roughness = load4(materials, material_at);
