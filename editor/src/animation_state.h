@@ -328,11 +328,18 @@ public:
     // frames), "matching", "command" (a command plays meanwhile) or
     // "problem" (the file cannot be matched: Motion::problem).
     static const char* motion_state(const Animated& a);
+    // Whether the entity draws skin with relief on `mesh` (a skinned file): its own look
+    // (the first part's, or the whole file's) or any other part's, the entity's PartLook
+    // or the file's. Skin relief refines only a skinned mesh's posed copy (the file's
+    // rest-pose mesh has no relief words: architecture.md, "Skin relief"), so such an
+    // entity is animated even with nothing to play: posed once, in its rest pose.
+    static bool draws_skin_relief(const world::Entity& e, const MeshLibrary::Mesh& mesh);
 
 private:
     // The skinned file an entity draws, or null.
     static const MeshLibrary::Mesh* skinned_mesh(const world::Entity& e, const MeshLibrary& meshes);
-    // Whether the entity should animate now (a skinned mesh with something to play).
+    // Whether the entity should animate now (a skinned mesh with something to play, or
+    // skin relief to draw: draws_skin_relief).
     bool wants(const world::Entity& e, const MeshLibrary& meshes) const;
     // `changed`: the entity itself changed (a refusal is tried again).
     void follow(const world::Scene& scene, const MeshLibrary& meshes, world::EntityId id, bool changed);

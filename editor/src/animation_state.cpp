@@ -262,7 +262,25 @@ bool AnimationState::wants(const world::Entity& e, const MeshLibrary& meshes) co
             return true;
         }
     }
-    return !e.animation.clip.empty() && mesh->skinned->find_clip(e.animation.clip) != anim::k_no_clip;
+    if (!e.animation.clip.empty() && mesh->skinned->find_clip(e.animation.clip) != anim::k_no_clip) return true;
+    return draws_skin_relief(e, *mesh);
+}
+
+bool AnimationState::draws_skin_relief(const world::Entity& e, const MeshLibrary::Mesh& mesh) {
+    // (As scene_render's material_index takes a look: skin that is not an eye.)
+    const auto relief = [](const world::Material& m) {
+        return m.skin.has_value() && !m.eye.has_value() && m.skin->relief_levels > 0;
+    };
+    if (relief(e.material)) return true;
+    for (usize p = 1; p < mesh.parts.size(); ++p) {
+        const MeshLibrary::Part& part = mesh.parts[p];
+        const world::PartLook* own = nullptr;
+        for (const world::PartLook& named : e.parts) {
+            if (named.name == part.name) own = &named;
+        }
+        if (own != nullptr ? relief(own->material) : !part.hidden && part.material && relief(*part.material)) return true;
+    }
+    return false;
 }
 
 void AnimationState::follow(const world::Scene& scene, const MeshLibrary& meshes, world::EntityId id,

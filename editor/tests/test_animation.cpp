@@ -2093,7 +2093,16 @@ GIANT_TEST("expression wrinkles: an animated Character Creator face takes a slot
     GIANT_CHECK(f.frame.faces.size() == 2 && f.frame.faces[0].entity == third && f.frame.faces[1].entity == other);
 
     // One that stops being animated is drawn from the file's mesh again, plain: its slot is given
-    // up, and no look drawn names it.
+    // up, and no look drawn names it. (Its skin without relief: with it, it would stand posed.)
+    {
+        world::Entity* e = f.state.scene.modify(other);
+        world::Material head = *mesh->parts[1].material;
+        GIANT_CHECK(e->material.skin.has_value() && head.skin.has_value());
+        if (!e->material.skin.has_value() || !head.skin.has_value()) return;
+        e->material.skin->relief_levels = 0;
+        head.skin->relief_levels = 0;
+        e->parts = {world::PartLook{mesh->parts[1].name, head}};
+    }
     GIANT_CHECK(f.run("set_animation", {{"id", other}, {"clip", ""}}).ok);
     f.frame_step(1.0 / 60.0);
     pose();
@@ -2109,6 +2118,97 @@ GIANT_TEST("expression wrinkles: an animated Character Creator face takes a slot
         }
     }
     GIANT_CHECK(named == 1);
+    std::filesystem::remove_all(dir, ec);
+}
+
+GIANT_TEST("skin relief: a Character Creator character standing with nothing to play is drawn posed, so relief can refine her skin") {
+    // The editor's path to skin relief, as a real import has it: Character Creator skin parts
+    // (RLSkin, relief_levels 5 by default) on an entity create_entity made, no clip saved. Relief
+    // refines only a skinned mesh's posed vertices (relief_build.slang's cs_pick reads the relief
+    // word build_skinned_clusters gives each one); the file's rest-pose parts carry grow
+    // directions there instead, so drawn from them nothing was ever refined.
+    Fixture f(true);
+    if (f.renderer == nullptr) return;
+    const std::filesystem::path dir = std::filesystem::temp_directory_path() / "giant_relief_editor";
+    std::error_code ec;
+    std::filesystem::remove_all(dir, ec);
+    std::filesystem::create_directories(dir / "textures");
+    { std::ofstream(dir / "Hero.fbx", std::ios::binary) << testing::face_fbx(); }
+    { std::ofstream(dir / "Hero.json", std::ios::binary) << testing::k_face_json; }
+    f.arm = (dir / "Hero.fbx").generic_string();
+    const world::EntityId hero = f.add_arm();
+    const MeshLibrary::Mesh* mesh = f.meshes->find(f.arm);
+    GIANT_CHECK(mesh != nullptr && mesh->skinned != nullptr && mesh->parts.size() == 2 &&
+                mesh->skin_sources.size() == 2);
+    if (mesh == nullptr || mesh->skinned == nullptr || mesh->parts.size() != 2 || mesh->skin_sources.size() != 2) return;
+    const world::Entity* e = f.state.scene.find(hero);
+    GIANT_CHECK(e != nullptr && e->animation.clip.empty() && e->material.skin.has_value() &&
+                e->material.skin->relief_levels == 5);
+    GIANT_CHECK(AnimationState::draws_skin_relief(*e, *mesh));
+    for (int i = 0; i < 8 && !f.get(hero).value("drawn", false); ++i) f.frame_step(0.0);
+    f.frame_step(0.0); // the cell drawn again with its copies
+    const AnimationState::Animated* a = f.animation->find(hero);
+    GIANT_CHECK(a != nullptr && a->drawn && a->part_copies.size() == 1 && a->player.main().clip == anim::k_no_clip);
+    if (a == nullptr || a->part_copies.size() != 1) return;
+    // Both parts drawn from their posed copies (in the rest pose), as skin with relief: opaque,
+    // one-sided, a look with levels; every vertex there refinable (k_relief_vertex).
+    const std::array<render::MeshId, 2> copies{a->copy, a->part_copies[0]};
+    u32 drawn = 0;
+    for (const render::Instance& i : f.frame.instances) {
+        if (i.mesh == render::k_no_mesh) continue;
+        ++drawn;
+        GIANT_CHECK(i.mesh == copies[0] || i.mesh == copies[1]);
+        GIANT_CHECK(i.mesh != mesh->parts[0].id && i.mesh != mesh->parts[1].id);
+        GIANT_CHECK(f.renderer->skinned(i.mesh));
+        const render::Material& m = f.frame.materials[i.material];
+        GIANT_CHECK(!m.two_sided && m.alpha_cutoff == 0.0f && !m.glass);
+        GIANT_CHECK(m.skin_look < f.frame.skin_looks.size());
+        if (m.skin_look >= f.frame.skin_looks.size()) continue;
+        GIANT_CHECK(f.frame.skin_looks[m.skin_look].relief_levels == 5);
+        const geometry::ClusterMesh* geometry = f.renderer->mesh(i.mesh);
+        GIANT_CHECK(geometry != nullptr && geometry->grow.size() == geometry->vertices.size());
+        if (geometry == nullptr) continue;
+        GIANT_CHECK(std::all_of(geometry->grow.begin(), geometry->grow.end(), [](u32 w) {
+            return (w & geometry::k_relief_vertex) != 0u && (w >> 24) == 0u;
+        }));
+    }
+    GIANT_CHECK(drawn == 2);
+    // The renderer runs relief's passes for it (data.relief: skin looks with levels, GPU culling).
+    render::FrameInput input;
+    input.view.position = {0.0, 1.0, 1.0};
+    input.instances = f.frame.instances;
+    input.cells = f.frame.cells;
+    input.materials = f.frame.materials;
+    input.skin_looks = f.frame.skin_looks;
+    const auto relief_passes = [&] {
+        u32 n = 0;
+        for (const rhi::GpuTiming& t : f.device->gpu_timings()) n += t.name == std::string("skin relief") ? 1u : 0u;
+        return n;
+    };
+    for (int i = 0; i < 3; ++i) {
+        rhi::CommandList* cmd = f.device->begin_frame(nullptr);
+        f.renderer->render(*cmd, f.target, input);
+        f.device->end_frame();
+    }
+    GIANT_CHECK(relief_passes() >= 1);
+    // Its looks without relief (the entity's and the head part's own, levels 0): it stands in
+    // the file's rest-pose mesh again, as any skinned file with nothing to play.
+    world::Material flat = e->material;
+    flat.skin->relief_levels = 0;
+    world::Material head = *mesh->parts[1].material;
+    GIANT_CHECK(head.skin.has_value());
+    if (!head.skin.has_value()) return;
+    head.skin->relief_levels = 0;
+    world::Entity* changed = f.state.scene.modify(hero);
+    changed->material = flat;
+    changed->parts = {world::PartLook{mesh->parts[1].name, head}};
+    GIANT_CHECK(!AnimationState::draws_skin_relief(*changed, *mesh));
+    f.frame_step(0.0);
+    f.frame_step(0.0);
+    GIANT_CHECK(f.animation->find(hero) == nullptr);
+    for (const render::Instance& i : f.frame.instances) {
+        if (i.mesh != render::k_no_mesh) GIANT_CHECK(i.mesh == mesh->parts[0].id || i.mesh == mesh->parts[1].id);
+    }
     std::filesystem::remove_all(dir, ec);
 }
 

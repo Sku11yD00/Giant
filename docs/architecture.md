@@ -3462,7 +3462,15 @@ red is the height over the mesh's uvs, and `displacement_depth`, mesh
 units its whole range spans; `RenderSettings::skin_relief`, default on;
 `RendererDesc::relief_triangles`, default 2^18). Only opaque one-sided
 skin of a skinned mesh, in the main view, with GPU culling; mirrors,
-shadows and CPU culling draw the triangles as they are. Rounding is on
+shadows and CPU culling draw the triangles as they are. In the editor a
+skinned file's entity with nothing to play is drawn from the file's
+rest-pose meshes, which are not skinned (their grow words hold growth
+directions, not relief words), so an entity whose look or any part's
+look is skin with `relief_levels` above 0 is animated all the same
+(`AnimationState::draws_skin_relief`): a posed copy in its rest pose,
+posed once, counted in `max_animated` (past it, it stands in the file's
+mesh without relief), drawn as skinned meshes are (no far field, no
+bounce light from it in the voxel world). Rounding is on
 by default (levels 5, even with no map), so existing skinned scenes'
 close-up silhouettes change (rounder, by up to 3/8 of an edge between
 differing normals): to draw a look as before, set its `relief_levels` to

@@ -174,6 +174,9 @@ Json animation_json(const EditorState& state, world::EntityId id) {
             out["why"] = error;
         } else if (const std::string refused = state.animation->refused(id); !refused.empty()) {
             out["why"] = refused;
+        } else if (e->visible && AnimationState::draws_skin_relief(*e, *mesh)) {
+            out["why"] = "waiting for a place (at most " + std::to_string(state.animation->max_animated) +
+                         " animate at once; its skin's relief is drawn on a posed copy): it stands in its rest pose";
         } else if (const std::string problem = state.animation->motion_problem(*e, *state.meshes);
                    e->visible && !e->animation.matched.empty() && problem.empty()) {
             out["why"] = "waiting for a place (at most " + std::to_string(state.animation->max_animated) +
