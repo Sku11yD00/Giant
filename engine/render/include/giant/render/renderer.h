@@ -208,6 +208,7 @@ struct SkinLook {
     float transmission = 1.0f; // 0 to 1
     TextureId detail_normal = k_no_texture;
     float detail_tiling = 16.0f; // 1 to 256
+    float detail_strength = 1.0f; // 0 to 1: how deep its bumps are, of the map's
     // Its expression wrinkles (FrameInput::skin_wrinkles; k_no_skin_wrinkles: none).
     u32 wrinkles = 0xFFFFFFFFu;
 };

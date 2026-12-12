@@ -367,6 +367,8 @@ CcPart apply_cc_material(const CcMaterial& cc, std::string_view name, const std:
         world::SkinLook skin;
         skin.detail_normal = file(cc.micro_normal);
         skin.detail_tiling = unit(tiling, 1.0, 256.0);
+        // (Character Creator's own depth for its fine normals: 0.4 on a face, 0.8 on a body.)
+        skin.detail_strength = unit(cc.number("MicroNormal Strength", 1.0), 0.0, 1.0);
         if (cc.scatter_radius) skin.scatter = unit(*cc.scatter_radius * 0.01, 0.0005, 0.1); // (centimetres)
         skin.strength = strength;
         material.metallic = 0.0f;

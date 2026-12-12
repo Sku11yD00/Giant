@@ -1487,8 +1487,43 @@ ImportedMaterial read_material(const cgltf_data& data, const cgltf_material& m, 
     return out;
 }
 
+// A file of animations with no skinned mesh (a skeleton and its clips): its skeleton is its skin's
+// (one no mesh uses), else every node its animations move and every node above them.
+bool import_animations_alone(const cgltf_data& data, Importer& importer, ImportResult& result) {
+    if (data.skins_count > 1) return importer.fail("the file has more than one skin; export one character per file");
+    cgltf_skin made{};
+    std::vector<cgltf_node*> nodes;
+    const cgltf_skin* skin = data.skins_count == 1 ? &data.skins[0] : nullptr;
+    if (skin == nullptr) {
+        std::unordered_set<const cgltf_node*> seen;
+        for (cgltf_size a = 0; a < data.animations_count; ++a) {
+            const cgltf_animation& animation = data.animations[a];
+            for (cgltf_size c = 0; c < animation.channels_count; ++c) {
+                // (Parents after their children here: build_skeleton orders them.)
+                for (cgltf_node* n = animation.channels[c].target_node; n != nullptr && seen.insert(n).second; n = n->parent) {
+                    nodes.push_back(n);
+                    if (nodes.size() > anim::k_max_joints) return importer.fail("the skeleton has more than 1024 joints");
+                }
+            }
+        }
+        if (nodes.empty()) return importer.fail("the file has no skeleton: no skin, and no node is animated");
+        made.joints = nodes.data();
+        made.joints_count = nodes.size();
+        skin = &made;
+    }
+    SkinnedImport& out = result.skinned.emplace();
+    std::unordered_map<const cgltf_node*, u32> joint_of;
+    std::vector<u16> skin_joints;
+    std::string error;
+    if (!build_skeleton(*skin, out.skeleton, joint_of, skin_joints, error)) return importer.fail(error);
+    if (!read_clips(data, out.skeleton, joint_of, importer, 0, out.clips)) return false;
+    out.joint_radius.assign(out.skeleton.size(), 0.0f);
+    return true;
+}
+
+// `animations_only`: as import_gltf_animations.
 ImportResult import(std::span<const u8> bytes, const std::string& path_utf8, bool allow_files,
-                    u64 morph_values = k_max_import_vertices) {
+                    u64 morph_values = k_max_import_vertices, bool animations_only = false) {
     ImportResult result;
     FileContext context;
     context.allow_files = allow_files;
@@ -1574,6 +1609,10 @@ ImportResult import(std::span<const u8> bytes, const std::string& path_utf8, boo
         skin = node->skin;
     }
     Importer importer(result, morph_values);
+    if (animations_only && skin == nullptr) {
+        if (!import_animations_alone(*data, importer, result)) result.skinned.reset();
+        return result;
+    }
     if (skin != nullptr) {
         if (!import_skinned(*data, *skin, shown, importer, result)) {
             result.mesh = {};
@@ -1665,17 +1704,27 @@ bool read_gltf_bytes(const std::filesystem::path& path, std::vector<u8>& bytes, 
 
 } // namespace
 
-ImportResult import_gltf_bytes(std::span<const u8> bytes, const std::string& path_utf8, bool allow_files, u64 morph_values) {
-    return import(bytes, path_utf8, allow_files, morph_values);
+ImportResult import_gltf_bytes(std::span<const u8> bytes, const std::string& path_utf8, bool allow_files, u64 morph_values,
+                               bool animations_only) {
+    return import(bytes, path_utf8, allow_files, morph_values, animations_only);
 }
 
-ImportResult import_gltf_file(const std::filesystem::path& path) {
+namespace {
+
+// `animations_only`: as import_gltf_animations.
+ImportResult import_gltf_path(const std::filesystem::path& path, bool animations_only) {
     std::vector<u8> bytes;
     std::string full;
     ImportResult result;
     if (!read_gltf_bytes(path, bytes, full, result.error)) return result;
-    return import(bytes, full, true);
+    return import(bytes, full, true, k_max_import_vertices, animations_only);
 }
+
+} // namespace
+
+ImportResult import_gltf_file(const std::filesystem::path& path) { return import_gltf_path(path, false); }
+
+ImportResult import_gltf_animations(const std::filesystem::path& path) { return import_gltf_path(path, true); }
 
 bool read_gltf_image(const std::filesystem::path& path, u32 index, std::vector<u8>& out, std::string& error) {
     out.clear();

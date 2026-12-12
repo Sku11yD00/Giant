@@ -8,6 +8,7 @@
 #include "../people_travel.h"
 #include "../clock_state.h"
 #include "../weather_state.h"
+#include "../world_streaming.h"
 
 #include "giant/core/log.h"
 #include "giant/sim/swing.h"
@@ -387,16 +388,44 @@ void EditorPanels::draw_scatter() {
         };
         bool visible = l.visible;
         if (ImGui::Checkbox(name.c_str(), &visible)) set("visible", visible);
+        // Layers that avoid this one keep it at least a quarter of their distance apart.
+        float fewest = world::k_min_scatter_spacing;
+        for (const world::ScatterLayer& other : m_state.scene.scatter) {
+            for (const world::ScatterAvoid& a : other.avoid) {
+                if (a.layer == name) fewest = std::max(fewest, a.distance / world::k_scatter_avoid_reach);
+            }
+        }
         float spacing = l.spacing;
-        if (ImGui::SliderFloat("Spacing (m)", &spacing, 1.0f, 64.0f, "%.2f",
+        if (ImGui::SliderFloat("Spacing (m)", &spacing, std::max(1.0f, fewest), 64.0f, "%.2f",
                                ImGuiSliderFlags_Logarithmic)) {
-            set("spacing", std::clamp(spacing, world::k_min_scatter_spacing, world::k_max_scatter_spacing));
+            set("spacing", std::clamp(spacing, fewest, world::k_max_scatter_spacing));
         }
         float density = l.density;
         if (ImGui::SliderFloat("Density", &density, 0.0f, 1.0f, "%.2f")) set("density", std::clamp(density, 0.0f, 1.0f));
         float slope = l.slope_max;
         if (ImGui::SliderFloat("Steepest (deg)", &slope, l.slope_min, 90.0f, "%.0f")) {
             set("slope_max", std::clamp(slope, l.slope_min, 90.0f));
+        }
+        if (!l.outline.empty()) ImGui::TextDisabled("Inside an outline of %zu points", l.outline.size());
+        // Its avoid rules' distances (set_scatter_layer's avoid adds or takes them out).
+        for (usize k = 0; k < l.avoid.size(); ++k) {
+            const world::ScatterAvoid& a = l.avoid[k];
+            float most = world::k_max_scatter_avoid_distance;
+            for (const world::ScatterLayer& other : m_state.scene.scatter) {
+                if (other.name == a.layer) most = std::min(most, world::k_scatter_avoid_reach * other.spacing);
+            }
+            float distance = a.distance;
+            ImGui::PushID(static_cast<int>(k));
+            const std::string label = "Clear of " + a.layer + " (m)";
+            if (ImGui::SliderFloat(label.c_str(), &distance, 0.01f, std::max(most, 0.01f), "%.2f")) {
+                ai::Json rules = ai::Json::array();
+                for (usize n = 0; n < l.avoid.size(); ++n) {
+                    rules.push_back({{"layer", l.avoid[n].layer},
+                                     {"distance", n == k ? std::clamp(distance, 0.01f, std::max(most, 0.01f)) : l.avoid[n].distance}});
+                }
+                set("avoid", std::move(rules));
+            }
+            ImGui::PopID();
         }
         ImGui::PopID();
     }
@@ -647,7 +676,52 @@ void EditorPanels::draw_ground_recipe() {
     const world::GroundRecipe recipe = m_state.scene.recipe;
     // All steps as set_ground_recipe takes them (it takes the whole list).
     const auto all = [&recipe] { return ai::Json::parse(world::save_ground_recipe(recipe)); };
-    const auto set = [this](ai::Json list) { run("set_ground_recipe", {{"steps", std::move(list)}}); };
+    // In an open world the ground the steps reach may have to be loaded first: the command says
+    // so ("loading ground") and the same steps are given again, a few times a second, until taken.
+    const auto give = [this](const ai::Json& list) {
+        const ai::CommandResult result = m_commands.execute("set_ground_recipe", {{"steps", list}}, {0, true});
+        if (result.ok) {
+            m_recipe_waiting = nullptr;
+        } else if (result.error.rfind("loading ground", 0) == 0) {
+            if (m_recipe_waiting.is_null()) {
+                m_recipe_waiting_scene = m_state.scene_generation;
+                m_recipe_waiting_on = m_state.scene.recipe;
+            }
+            m_recipe_waiting = list;
+        } else {
+            m_recipe_waiting = nullptr;
+            log_warning("editor", "set_ground_recipe: " + result.error);
+        }
+    };
+    const auto set = [&give](ai::Json list) { give(list); };
+    const auto give_up = [this] {
+        m_recipe_waiting = nullptr;
+        if (m_state.world != nullptr && m_state.world->active(m_state.scene_generation)) m_state.world->bring({});
+    };
+    // Steps waiting for their ground are dropped once the scene, or its recipe, is no longer what
+    // they were made from (another scene, an undo, a command from elsewhere): given late, they
+    // would undo what came since.
+    if (!m_recipe_waiting.is_null() &&
+        (m_recipe_waiting_scene != m_state.scene_generation || !(m_recipe_waiting_on == m_state.scene.recipe))) {
+        give_up();
+    }
+    if (!m_recipe_waiting.is_null()) {
+        ImGui::TextDisabled("Loading the ground the steps reach...");
+        ImGui::SameLine();
+        if (ImGui::SmallButton("Give up")) {
+            give_up();
+        } else if (ImGui::GetFrameCount() % 20 == 0) {
+            // Given again only once the ground asked for is in (each try reads the maps again).
+            bool coming = false;
+            if (m_state.world != nullptr && m_state.world->active(m_state.scene_generation)) {
+                for (const world::CellCoord c : m_state.world->brought()) coming = coming || m_state.world->ground_coming(c);
+            }
+            if (!coming) {
+                const ai::Json again = m_recipe_waiting;
+                give(again);
+            }
+        }
+    }
     if (recipe.steps.empty()) {
         ImGui::TextDisabled("No steps: the ground is as sculpted. Steps shape it without changing a file.");
     }

@@ -235,6 +235,7 @@ std::optional<std::string> WorldStreaming::open(const std::filesystem::path& fol
     base.clock = index.clock;
     base.player_start = index.player_start;
     base.key_binds = index.key_binds;
+    base.set_character_animations(index.character_animations);
     base.water = index.water;
     base.recipe = index.recipe;
     base.places = index.places;
@@ -280,6 +281,7 @@ void WorldStreaming::close() {
     m_loaded.clear();
     m_wanted.clear();
     m_touched.clear();
+    m_brought.clear();
     m_folder.clear();
     m_generation = 0;
     m_index = {};
@@ -389,6 +391,7 @@ void WorldStreaming::restore(const Memo& memo, world::Scene& scene) {
     ++m_epoch; // reads in flight were for the bookkeeping replaced here
     m_ready.clear();
     m_touched.clear();
+    m_brought.clear();
     // Which cells have a file, and what they hold, is as it is now (origins
     // too); the memo says only which of them that scene holds in full.
     // A cell whose file was written since (by a save the memo does not
@@ -587,6 +590,7 @@ bool WorldStreaming::unload(world::Scene& scene, const DVec3& camera, const Scen
     std::vector<world::EntityId> gone;
     std::vector<CellCoord> far;
     for (const CellCoord coord : m_loaded) {
+        if (m_brought.contains(coord)) continue; // (asked for: stays)
         const bool ground = m_cells[coord].saved_tile || scene.terrain.find(coord) != nullptr;
         if (load_distance(camera, coord, ground) <= limit) continue;
         // One holding something seen from farther stays while the camera is that near.
@@ -667,6 +671,11 @@ bool WorldStreaming::unload(world::Scene& scene, const DVec3& camera, const Scen
         if (it != m_cells.end() && it->second.state == State::on_disk) {
             m_touched.push_back(coord);
         }
+    }
+    // And those asked for (bring).
+    for (const CellCoord coord : m_brought) {
+        const auto it = m_cells.find(coord);
+        if (it != m_cells.end() && it->second.state == State::on_disk) m_touched.push_back(coord);
     }
     return more;
 }
@@ -790,6 +799,7 @@ WorldStreaming::Saved WorldStreaming::create(const std::filesystem::path& folder
     m_index.clock = scene.clock;
     m_index.player_start = scene.player_start;
     m_index.key_binds = scene.key_binds;
+    m_index.character_animations = scene.character_animations();
     m_index.water = scene.water;
     m_index.recipe = scene.recipe;
     m_index.places = scene.places;
@@ -1152,6 +1162,7 @@ WorldStreaming::Saved WorldStreaming::write(const world::Scene& scene, std::vect
     m_index.clock = scene.clock;
     m_index.player_start = scene.player_start;
     m_index.key_binds = scene.key_binds;
+    m_index.character_animations = scene.character_animations();
     m_index.water = scene.water;
     m_index.recipe = scene.recipe;
     m_index.places = std::move(owned.places);
@@ -1319,6 +1330,13 @@ bool WorldStreaming::write_far(const world::Scene& scene,
 
 bool WorldStreaming::all_loaded() const { return m_loaded.size() == m_cells.size(); }
 
+void WorldStreaming::bring(std::vector<CellCoord> cells) {
+    m_brought.clear();
+    for (const CellCoord c : cells) {
+        if (m_cells.contains(c)) m_brought.insert(c);
+    }
+}
+
 u32 WorldStreaming::unsaved_cells(const world::Scene& scene) const {
     std::unordered_map<CellCoord, std::vector<const Entity*>, world::CellCoordHash> members;
     for (const Entity& e : scene.entities()) {
@@ -1366,7 +1384,7 @@ bool WorldStreaming::unsaved_settings(const world::Scene& scene) const {
     }
     return !(scene.lighting == m_index.lighting) ||
            !(scene.scatter == m_index.scatter) || !(scene.recipe == m_index.recipe) || !(scene.weather == m_index.weather) ||
-           !(scene.clock == m_index.clock) || !(scene.player_start == m_index.player_start) || !(scene.key_binds == m_index.key_binds) || !(scene.water == m_index.water) || !same_people_things ||
+           !(scene.clock == m_index.clock) || !(scene.player_start == m_index.player_start) || !(scene.key_binds == m_index.key_binds) || !(scene.character_animations() == m_index.character_animations) || !(scene.water == m_index.water) || !same_people_things ||
            scene.next_person_id != m_index.next_person_id ||
            !(scene.routes == m_index.routes) ||
            !(scene.particle_looks == m_index.particle_looks) || !(scene.effects == m_index.effects);

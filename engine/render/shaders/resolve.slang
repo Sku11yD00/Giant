@@ -290,14 +290,72 @@ float4 material_sample(uint descriptor, Hit s) {
         .SampleGrad(get_sampler(k_sampler_anisotropic_wrap), s.uv, s.uv_dx, s.uv_dy);
 }
 
+// A texture at `uv` through a smooth cubic B-spline over its largest
+// level's texels (Sigg and Hadwiger, GPU Gems 2 ch. 20: four bilinear
+// reads), for a map seen so close its texels are wider than a pixel:
+// plain bilinear filtering shows the texel grid there as creases.
+float4 sample_smooth(Texture2D<float4> t, float2 uv, float2 size) {
+    const SamplerState wrap = get_sampler(k_sampler_linear_wrap);
+    const float2 p = uv * size - 0.5;
+    const float2 i = floor(p);
+    const float2 f = p - i;
+    const float2 f2 = f * f;
+    const float2 f3 = f2 * f;
+    const float2 w0 = (1.0 - 3.0 * f + 3.0 * f2 - f3) / 6.0;
+    const float2 w1 = (4.0 - 6.0 * f2 + 3.0 * f3) / 6.0;
+    const float2 w2 = (1.0 + 3.0 * f + 3.0 * f2 - 3.0 * f3) / 6.0;
+    const float2 w3 = f3 / 6.0;
+    const float2 g0 = w0 + w1;
+    const float2 g1 = w2 + w3;
+    // (Texel centres at i + 0.5: the reads between each pair of texels.)
+    const float2 a = (i - 0.5 + w1 / g0) / size;
+    const float2 b = (i + 1.5 + w3 / g1) / size;
+    return g0.y * (g0.x * t.SampleLevel(wrap, float2(a.x, a.y), 0.0) + g1.x * t.SampleLevel(wrap, float2(b.x, a.y), 0.0)) +
+           g1.y * (g0.x * t.SampleLevel(wrap, float2(a.x, b.y), 0.0) + g1.x * t.SampleLevel(wrap, float2(b.x, b.y), 0.0));
+}
+
+// Texels of a `size` texture a pixel spans at uv steps `dx`, `dy` (the
+// longer way: under 1, its texels are wider than a pixel).
+float texels_per_pixel(float2 dx, float2 dy, float2 size) {
+    return max(length(dx * size), length(dy * size));
+}
+
+// A normal map's slopes (R and G, -1 to 1) at `uv`, filtered over the
+// pixel's footprint (`dx`, `dy`), but where its texels are wider than a
+// pixel (`texels` a pixel, of a `size` texture, under 1) through
+// sample_smooth: fully from two pixels a texel, bilinear down to one.
+float2 sharp_slopes(Texture2D<float4> map, float2 uv, float2 dx, float2 dy, float2 size, float texels) {
+    const float smooth = saturate(2.0 * (1.0 - texels));
+    float2 xy = float2(0.0, 0.0);
+    if (smooth < 1.0) {
+        xy = map.SampleGrad(get_sampler(k_sampler_anisotropic_wrap), uv, dx, dy).rg;
+    }
+    if (smooth > 0.0) {
+        xy = lerp(xy, sample_smooth(map, uv, size).rg, smooth);
+    }
+    return xy * 2.0 - 1.0;
+}
+
 // The shading normal: the surface's bent by the material's normal map
 // (x and y in R and G, z rebuilt; in the frame of the tangent, made
-// perpendicular to the normal, and the bitangent its sign gives).
+// perpendicular to the normal, and the bitangent its sign gives). Skin
+// seen so close that the map's texels are wider than a pixel (a giant's,
+// up close) reads it smoothly (sample_smooth) in place of bilinearly.
 float3 bent_normal(Hit s) {
     if (s.textures.y == k_no_texture) {
         return s.n;
     }
-    const float2 xy = material_sample(s.textures.y, s).rg * 2.0 - 1.0;
+    float2 xy;
+    if ((s.flags & k_material_skin) != 0u) {
+        Texture2D<float4> map = read_texture_nonuniform(s.textures.y);
+        uint w;
+        uint h;
+        map.GetDimensions(w, h);
+        const float2 size = float2(max(w, 1u), max(h, 1u));
+        xy = sharp_slopes(map, s.uv, s.uv_dx, s.uv_dy, size, texels_per_pixel(s.uv_dx, s.uv_dy, size));
+    } else {
+        xy = material_sample(s.textures.y, s).rg * 2.0 - 1.0;
+    }
     const float z = sqrt(saturate(1.0 - dot(xy, xy)));
     const float3 t = safe_normalize(s.tangent.xyz - s.n * dot(s.n, s.tangent.xyz), float3(1.0, 0.0, 0.0));
     const float3 b = cross(s.n, t) * s.tangent.w;
@@ -829,27 +887,83 @@ uint skin_look_at(Extras e, uint flags) {
 }
 
 // Skin's detail normals (gpu::SkinLook::detail_normal) over the shading
-// normal `n`: the map's bumps, at the look's tiling of the uvs, in the
-// tangent frame turned to `n` (so they ride on the material's own normal
-// map's).
+// normal `n`: the map's bumps, at the look's tiling of the uvs and its
+// detail_strength deep, in the tangent frame turned to `n` (so they ride
+// on the material's own normal map's).
+//
+// Seen so close that the map's texels are wider than a pixel (a giant's
+// skin: she grows, her pores with her, and the camera comes near), finer
+// copies of the map fade in below it, each k_detail_layer_step times
+// finer, turned and shifted so they do not line up, and shallower: a copy
+// comes in from nothing, as the one above's texels pass a pixel, to whole,
+// as its own reach a pixel. So there are always bumps about a pixel wide,
+// whatever her size and however near the camera, and none finer (nothing
+// to sparkle). The copies add the map's bumps less its mean slope (its
+// smallest level's), so a map that leans as a whole is not leant again. At a person's size and usual distances the map's texels are
+// far under a pixel and no copy is read: one read, as before.
+static const uint k_detail_layers = 3;          // finer copies at most (64 times finer than the map)
+static const float k_detail_layer_step = 4.0;   // each copy's uvs: the one above's times this (two mip levels)
+static const float k_detail_layer_depth = 0.6;  // each copy's bumps: this deep of the one above's
+static const float2 k_detail_layer_turn = float2(-0.7374, 0.6755); // cos, sin of the golden angle (2.4 radians)
+static const float k_detail_uv_steps = 2097152.0; // 2^21: texels across the uvs a float uv still steps
+
+float2 turned(float2 v, float2 by) { return float2(v.x * by.x - v.y * by.y, v.x * by.y + v.y * by.x); }
+
 float3 skin_detail(Extras e, Hit s, float3 n) {
     const uint at = skin_look_at(e, s.flags);
     if (at == 0xFFFFFFFFu) {
         return n;
     }
-    const uint2 d = read_buffer(e.skin_looks).Load2(at + 24);
-    if (d.x == k_no_texture) {
+    ByteAddressBuffer looks = read_buffer(e.skin_looks);
+    const uint2 d = looks.Load2(at + 24);
+    const float strength = asfloat(looks.Load(at + 36));
+    if (d.x == k_no_texture || !(strength > 0.0)) {
         return n;
     }
+    Texture2D<float4> map = read_texture_nonuniform(d.x);
+    const SamplerState wrap = get_sampler(k_sampler_anisotropic_wrap);
     const float tiling = asfloat(d.y);
-    const float2 xy = read_texture_nonuniform(d.x)
-                          .SampleGrad(get_sampler(k_sampler_anisotropic_wrap), s.uv * tiling, s.uv_dx * tiling,
-                                      s.uv_dy * tiling)
-                          .rg * 2.0 - 1.0;
-    const float z = sqrt(saturate(1.0 - dot(xy, xy)));
+    const float2 uv = s.uv * tiling;
+    const float2 dx = s.uv_dx * tiling;
+    const float2 dy = s.uv_dy * tiling;
+    uint w;
+    uint h;
+    uint levels;
+    map.GetDimensions(0u, w, h, levels);
+    const float2 size = float2(max(w, 1u), max(h, 1u));
+    float texels = texels_per_pixel(dx, dy, size);
+    const float2 xy = sharp_slopes(map, uv, dx, dy, size, texels);
+    // (Strength flattens the map's slopes: its own z kept under them.)
+    float3 bump = float3(xy * strength, sqrt(saturate(1.0 - dot(xy, xy))));
+    // Copies only of a map with its smaller levels (its smallest, read
+    // once, is its mean), and only as fine as a float uv can step (the
+    // map's texels over the uvs, times the copy's scale, within 2^21).
+    const float2 mean = texels < 1.0 && levels > 1u ? map.SampleLevel(wrap, uv, float(levels - 1u)).rg * 2.0 - 1.0
+                                                    : float2(0.0, 0.0);
+    const uint copies = levels > 1u ? k_detail_layers : 0u;
+    const float finest = k_detail_uv_steps / (tiling * max(size.x, size.y));
+    float scale = 1.0;
+    float depth = strength;
+    float2 turn = float2(1.0, 0.0);
+    for (uint layer = 0u; layer < copies && texels < 1.0 && scale * k_detail_layer_step <= finest; ++layer) {
+        const float fade = saturate(-log2(texels) / log2(k_detail_layer_step));
+        scale *= k_detail_layer_step;
+        texels *= k_detail_layer_step;
+        depth *= k_detail_layer_depth;
+        turn = turned(turn, k_detail_layer_turn);
+        const float2 shift = float2(0.37, 0.61) * float(layer + 1u);
+        const float2 fine = map.SampleGrad(wrap, turned(uv * scale, turn) + shift, turned(dx * scale, turn),
+                                           turned(dy * scale, turn))
+                                .rg * 2.0 - 1.0 - mean;
+        // The copy's slopes back in the surface's frame. (The copy is the
+        // map turned by `turn` in (u, v); its slopes are kept along u and
+        // up the image, -v, a mirrored frame, in which undoing that turn is
+        // turning the same way again.)
+        bump.xy += turned(fine, turn) * (depth * fade);
+    }
     const float3 t = safe_normalize(s.tangent.xyz - n * dot(n, s.tangent.xyz), float3(1.0, 0.0, 0.0));
     const float3 b = cross(n, t) * s.tangent.w;
-    return safe_normalize(t * xy.x + b * xy.y + n * z, n);
+    return safe_normalize(t * bump.x + b * bump.y + n * bump.z, n);
 }
 
 // A face's expression wrinkles (gpu::SkinWrinkles and its grid, after the
@@ -1115,6 +1229,34 @@ void eye_colors(Eye o, inout float3 base, inout float rough, inout float metal) 
 // Voxels up to this size (metres) cast the far field's shadows at full strength; larger, less.
 static const float k_far_shade_voxel = 48.0;
 
+// The sun's shadow on a pixel's own surface, for the pixel's other surfaces that are the same
+// face going on: right by it, facing as it does and in its plane to a few pixels (two ground
+// tiles, two pieces of one floor: each an instance, so multisampling's sorting keeps them apart;
+// not a crate's top over the floor, a step or a kerb, whose lower face may lie in the upper's
+// shadow), and neither of them hair. They take it for theirs. Their
+// own lookup is without the soft edge (shade_surface), so along such a seam a share of every
+// pixel was shadowed hard where the ground on both sides was shadowed soft: a line one pixel
+// thin, darker or lighter than the soft shade it crossed (the owner's machine, 2026-12-11).
+struct SunLent {
+    float3 n;    // the own surface's normal, towards the eye
+    float3 world; // and where it is, from the camera
+    float sun;   // sun_visibility's answer for it
+    float3 seen; // and what the shadow debug views show of that lookup
+    bool on;     // there is one to take (the own surface is drawn, lit by pages and no leaf)
+};
+static const float k_same_face = 0.9;       // normals this alike (their dot): one face going on,
+static const float k_same_face_pixels = 3.0; // this near the own surface's plane, in the pixel's sizes there
+
+SunLent no_sun_lent() {
+    SunLent l;
+    l.n = float3(0.0, 1.0, 0.0);
+    l.world = float3(0.0, 0.0, 0.0);
+    l.sun = 1.0;
+    l.seen = float3(0.0, 0.0, 0.0);
+    l.on = false;
+    return l;
+}
+
 // `spread`: skin's diffuse light goes to Shaded::subsurface (for
 // subsurface.slang to spread) instead of radiance.
 // What one surface in a pixel shows: `vis` its triangle (x 0: nothing
@@ -1127,8 +1269,9 @@ static const float k_far_shade_voxel = 48.0;
 // characters' occlusion).
 // `lent`, `lendable`: the bounce light the pixel's own surface found, where that is a leaf
 // (a material with `canopy`): the pixel's other leaves take it for theirs.
+// `sun_lent`: the sun's shadow the pixel's own surface found (SunLent).
 Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, float normal_change, bool spread,
-                     bool own, bool screen, inout float4 lent, inout bool lendable) {
+                     bool own, bool screen, inout float4 lent, inout bool lendable, inout SunLent sun_lent) {
     const uint2 pixel = uint2(position.xy);
     const bool hit = vis.x != 0;
     float variance = normal_change;
@@ -1397,8 +1540,22 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
                                        : leaf_away ? -surface_n : surface_n;
     // (Nor the soft edge for an edge pixel's other surfaces, a share of a pixel each: in a wood,
     // where most pixels are edges and most shadows are edge, they cost as much again.)
-    float sun = sun_visibility(extras.shadows, world, sun_side, f.sun_direction.xyz, pixel_size * shown_pixels(f), !leaf && own);
-    const float3 shadow_seen = f.debug_view == k_view_shadow_filter ? g_shadow_filter : g_shadow_search; // (this lookup's)
+    // (Unless it is the own surface going on, SunLent: then the own surface's answer is its.)
+    const bool same_face = !own && screen && !leaf && !lobes.hair && sun_lent.on && dot(surface_n, sun_lent.n) > k_same_face &&
+                           abs(dot(world - sun_lent.world, sun_lent.n)) <= k_same_face_pixels * pixel_size;
+    float sun = sun_lent.sun;
+    float3 shadow_seen = sun_lent.seen;
+    if (!same_face) {
+        sun = sun_visibility(extras.shadows, world, sun_side, f.sun_direction.xyz, pixel_size * shown_pixels(f), !leaf && own);
+        shadow_seen = f.debug_view == k_view_shadow_filter ? g_shadow_filter : g_shadow_search; // (this lookup's)
+    }
+    if (own) {
+        sun_lent.n = surface_n;
+        sun_lent.world = world;
+        sun_lent.sun = sun;
+        sun_lent.seen = shadow_seen;
+        sun_lent.on = !leaf && !lobes.hair;
+    }
     if (sun > 0.0) {
         sun *= hair_shade(extras, f.sun_direction.xyz, world); // a head's own hair on its face, on the ground
     }
@@ -1715,6 +1872,7 @@ Shaded shade_pixel(float4 position, bool spread) {
     float share = float(group_own_samples(groups)) / float(max(listed, 1u));
     float4 lent = float4(0.0, 0.0, 0.0, 0.0);
     bool lendable = false;
+    SunLent sun_lent = no_sun_lent();
     [loop] for (uint turn = 0u; turn < surfaces; ++turn) {
         if (turn != 0u) {
             Texture2DMS<uint2> samples = read_texture_ms_uint2(extras.sample_vis);
@@ -1733,7 +1891,7 @@ Shaded shade_pixel(float4 position, bool spread) {
             share = float(group_samples(groups, turn - 1u)) / float(listed);
         }
         const bool own = turn == 0u;
-        const Shaded shaded = shade_surface(f, extras, through, v, h, change, own && spread && groups == 0u, own, beside, lent, lendable);
+        const Shaded shaded = shade_surface(f, extras, through, v, h, change, own && spread && groups == 0u, own, beside, lent, lendable, sun_lent);
         if (groups != 0u) {
             const float weight = mix_in(m, f, shaded.radiance, share);
             if (own) {
@@ -1916,7 +2074,8 @@ float4 ps_glass(float4 position : SV_Position) : SV_Target {
     }
     float4 lent = float4(0.0, 0.0, 0.0, 0.0);
     bool lendable = false;
-    const Shaded own = shade_surface(f, extras, position, vis, s, 0.0, false, true, false, lent, lendable);
+    SunLent sun_lent = no_sun_lent();
+    const Shaded own = shade_surface(f, extras, position, vis, s, 0.0, false, true, false, lent, lendable, sun_lent);
     const float3 shown = own.radiance.rgb + max(through - air, float3(0.0, 0.0, 0.0)) * tint * (1.0 - fresnel);
     return float4(min(shown, float3(60000.0, 60000.0, 60000.0)), 1.0);
 }

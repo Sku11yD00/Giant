@@ -278,8 +278,11 @@ struct FbxMorphCurve {
 
 class Converter {
 public:
-    Converter(const ufbx_scene& scene, ImportResult& result, bool look, std::filesystem::path folder, std::string stem)
-        : m_scene(scene), m_result(result), m_look(look), m_folder(std::move(folder)), m_stem(std::move(stem)) {}
+    // `animations_only`: a file of no skinned mesh still gives its skeleton (its bones) and clips.
+    Converter(const ufbx_scene& scene, ImportResult& result, bool look, std::filesystem::path folder, std::string stem,
+              bool animations_only = false)
+        : m_scene(scene), m_result(result), m_look(look), m_animations_only(animations_only), m_folder(std::move(folder)),
+          m_stem(std::move(stem)) {}
 
     // Writes the scene out: the .glb's JSON (m_json) and buffer (take_bin). False with m_result.error set.
     bool run() {
@@ -370,6 +373,17 @@ private:
                 joint = static_cast<i32>(m_joints.size());
                 m_joints.push_back(cluster.bone_node);
                 m_bind.push_back(cluster.bind_to_world);
+            }
+        }
+        // A file of animations alone (Character Creator's "Motion" export: the skeleton and its
+        // clips, no mesh): its bones are the joints, bound where they stand.
+        if (m_joints.empty() && m_animations_only) {
+            for (usize i = 0; i < m_scene.nodes.count; ++i) {
+                const ufbx_node* bone = m_scene.nodes.data[i];
+                if (bone->bone == nullptr || bone->is_root || m_joint_of[bone->typed_id] >= 0) continue;
+                m_joint_of[bone->typed_id] = static_cast<i32>(m_joints.size());
+                m_joints.push_back(bone);
+                m_bind.push_back(finite(bone->node_to_world) ? bone->node_to_world : ufbx_identity_matrix);
             }
         }
         // Every node above a bone is a joint too (none skinned to it), up to the scene's root: the
@@ -1092,6 +1106,7 @@ private:
     const ufbx_scene& m_scene;
     ImportResult& m_result;
     bool m_look;
+    bool m_animations_only;
     std::filesystem::path m_folder;
     std::string m_stem; // the file's name without ".fbx", UTF-8
     Glb m_glb;
@@ -1218,7 +1233,9 @@ void add_material_maps(const std::vector<FbxMaterialMaps>& maps, const std::vect
 }
 
 // `owned`: the vector `bytes` are in, when it is the import's to free as soon as ufbx has read it.
-ImportResult import(std::span<const u8> bytes, const std::string& path_utf8, bool from_file, std::vector<u8>* owned = nullptr) {
+// `animations_only`: as import_fbx_animations.
+ImportResult import(std::span<const u8> bytes, const std::string& path_utf8, bool from_file, std::vector<u8>* owned = nullptr,
+                    bool animations_only = false) {
     ImportResult result;
     std::string json;
     std::vector<u8> bin;
@@ -1255,7 +1272,7 @@ ImportResult import(std::span<const u8> bytes, const std::string& path_utf8, boo
             const std::u8string name = file.stem().u8string();
             stem.assign(name.begin(), name.end());
         }
-        Converter converter(*scene, result, from_file, folder, stem);
+        Converter converter(*scene, result, from_file, folder, stem, animations_only);
         if (!converter.run()) {
             if (result.error.empty()) result.error = "the file could not be read";
             return result;
@@ -1272,7 +1289,7 @@ ImportResult import(std::span<const u8> bytes, const std::string& path_utf8, boo
     std::vector<u8>().swap(bin);
     std::string().swap(json);
     std::vector<std::string> warnings = std::move(result.warnings);
-    result = import_gltf_bytes(glb, path_utf8, from_file, k_max_fbx_morph_values);
+    result = import_gltf_bytes(glb, path_utf8, from_file, k_max_fbx_morph_values, animations_only);
     std::vector<u8>().swap(glb);
     result.warnings.insert(result.warnings.begin(), warnings.begin(), warnings.end());
     if (result.ok() && result.skinned && !curves.empty()) add_morph_curves(curves, clips, result);
@@ -1288,7 +1305,9 @@ bool is_fbx_path(const std::filesystem::path& path) {
            (extension[2] == u8'b' || extension[2] == u8'B') && (extension[3] == u8'x' || extension[3] == u8'X');
 }
 
-ImportResult import_fbx_file(const std::filesystem::path& path) {
+namespace {
+
+ImportResult import_fbx_path(const std::filesystem::path& path, bool animations_only) {
     ImportResult result;
     std::ifstream file(path, std::ios::binary | std::ios::ate);
     if (!file) {
@@ -1310,8 +1329,14 @@ ImportResult import_fbx_file(const std::filesystem::path& path) {
     std::filesystem::path full = std::filesystem::absolute(path, ec);
     if (ec) full = path;
     const std::u8string utf8 = full.u8string();
-    return import(bytes, std::string(utf8.begin(), utf8.end()), true, &bytes);
+    return import(bytes, std::string(utf8.begin(), utf8.end()), true, &bytes, animations_only);
 }
+
+} // namespace
+
+ImportResult import_fbx_file(const std::filesystem::path& path) { return import_fbx_path(path, false); }
+
+ImportResult import_fbx_animations(const std::filesystem::path& path) { return import_fbx_path(path, true); }
 
 bool fbx_image_names(const std::filesystem::path& path, std::vector<std::string>& names) {
     names.clear();

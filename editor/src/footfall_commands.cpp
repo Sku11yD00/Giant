@@ -66,7 +66,7 @@ void register_footfall_commands(ai::CommandRegistry& registry, EditorState& stat
          "impact: within 0.3 m for each time its size, with half its weight landing, times `force`, default "
          "1, 60 m at most: breakable kits' pieces come loose, trees snap, characters under it are dropped as "
          "ragdolls, never the one whose step it is, the people hear it) and, from 5 times, throws up dust. A "
-         "foot is put down when its joint (LeftFoot, RightFoot) comes down and slows to a stop after being lifted, "
+         "foot is put down when its joint (LeftFoot, RightFoot, CC_Base_L_Foot...) comes down and slows to a stop after being lifted, "
          "whatever moves it; a walker with no such joints (a plain shape) puts one down every 0.7 m for each "
          "time its size. `per_frame` (default 1, to 4) are worked a frame; up to 32 wait, more are dropped. "
          "A print is pressed only by a foot two of the terrain's spacings wide, at most one each "

@@ -362,3 +362,52 @@ GIANT_TEST("fbx: the image files a file names are listed for packing, and a file
     GIANT_CHECK(!fbx_image_names(dir / "none.fbx", names) && names.empty());
     std::filesystem::remove_all(dir, ec);
 }
+
+GIANT_TEST("fbx: a file of a skeleton and its clips alone gives them for a character's animations, in metres") {
+    // As Character Creator's "Motion" export: bones and a clip, no mesh. Read as a character's file it is
+    // refused (nothing to draw); read for its animations it gives its bones and clips.
+    const std::filesystem::path dir = std::filesystem::temp_directory_path() / "giant_fbx_tests";
+    std::filesystem::create_directories(dir);
+    const std::filesystem::path motion = dir / "strip motion.fbx";
+    std::ofstream(motion, std::ios::binary) << strip_motion_fbx();
+    GIANT_CHECK(!import_fbx_file(motion).ok());
+    const ImportResult r = import_fbx_animations(motion);
+    if (!r.ok()) std::fprintf(stderr, "    %s\n", r.error.c_str());
+    GIANT_CHECK(r.ok() && r.skinned.has_value() && r.mesh.indices.empty());
+    if (!r.ok() || !r.skinned) return;
+    const anim::Skeleton& skeleton = r.skinned->skeleton;
+    GIANT_CHECK(skeleton.size() == 3 && anim::validate(skeleton).empty() && r.skinned->mesh.mesh.indices.empty());
+    const auto joint = [&skeleton](const char* name) {
+        const auto at = std::find(skeleton.names.begin(), skeleton.names.end(), name);
+        return at == skeleton.names.end() ? -1 : static_cast<int>(at - skeleton.names.begin());
+    };
+    const int root = joint("Root"), tip = joint("Tip"), prop = joint("Prop");
+    GIANT_CHECK(root >= 0 && tip >= 0 && prop >= 0);
+    if (root < 0 || tip < 0 || prop < 0) return;
+    GIANT_CHECK(skeleton.parents[static_cast<usize>(tip)] == root && skeleton.parents[static_cast<usize>(prop)] == tip);
+    // The same units and axes as the character's own file: Tip a metre along X at rest, as the strip's.
+    GIANT_CHECK(close3(skeleton.rest[static_cast<usize>(tip)].translation, {1, 0, 0}));
+    GIANT_CHECK(close3(skeleton.rest[static_cast<usize>(prop)].translation, {0.3f, 0, 0}));
+    GIANT_CHECK(r.skinned->clips.size() == 1);
+    if (r.skinned->clips.size() != 1) return;
+    const anim::Clip& reach = r.skinned->clips[0];
+    GIANT_CHECK(reach.name == "Reach" && std::fabs(reach.duration - 1.0f) < 1e-3f && anim::validate(reach, skeleton).empty());
+    std::vector<anim::JointTransform> local(skeleton.size());
+    anim::sample(skeleton, reach, 1.0f, local);
+    GIANT_CHECK(close3(local[static_cast<usize>(tip)].translation, {1.5f, 0, 0}, 1e-3f));
+
+    // Joined to the strip's skeleton (read as a character), by name: the two joints it has; the Tip's
+    // slide is a translation of a joint not the hips, so the strip keeps its own metre (anim::retarget).
+    const ImportResult character = import_fbx_memory(bytes_of(skinned_strip_fbx()));
+    GIANT_CHECK(character.ok() && character.skinned.has_value());
+    if (!character.ok() || !character.skinned) return;
+    const anim::Skeleton& strip = character.skinned->skeleton;
+    GIANT_CHECK(anim::map_joints_by_name(skeleton, strip).shared == 2);
+    const anim::Retargeted made = anim::retarget_by_name(reach, skeleton, strip);
+    GIANT_CHECK(anim::validate(made.clip, strip).empty());
+    std::vector<anim::JointTransform> posed(strip.size());
+    anim::sample(strip, made.clip, 1.0f, posed);
+    GIANT_CHECK(close3(posed[1].translation, {1, 0, 0}, 1e-3f));
+    GIANT_CHECK(close3(strip.rest[1].translation, {1, 0, 0}));
+    std::filesystem::remove(motion);
+}

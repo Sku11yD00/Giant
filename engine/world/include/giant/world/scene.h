@@ -230,7 +230,10 @@ std::optional<Surface> surface_from_string(std::string_view name);
 // sun or a shadow-casting lamp passes through its thin parts (ears,
 // fingers); `detail_normal` (an image file, as MaterialMaps' paths; empty:
 // none) is a fine normal map (pores, wrinkles) over the uvs times
-// `detail_tiling` (1 to 256), on top of the material's own.
+// `detail_tiling` (1 to 256), on top of the material's own, its bumps
+// `detail_strength` (0 to 1) as deep as the map's. Seen so close that the
+// map's texels grow past a pixel (a giant's skin), finer copies of it fade
+// in below, so the skin never turns soft however large it is drawn.
 struct SkinLook {
     float scatter = 0.012f;
     float strength = 1.0f;
@@ -239,6 +242,7 @@ struct SkinLook {
     float transmission = 1.0f;
     std::string detail_normal;
     float detail_tiling = 16.0f;
+    float detail_strength = 1.0f;
     bool detail_green_down = false; // the detail map is DirectX-authored
     bool operator==(const SkinLook&) const = default;
 };
@@ -493,6 +497,19 @@ struct ScatterArea {
     bool operator==(const ScatterArea&) const = default;
 };
 
+// A rule that keeps a layer's points away from another's: none within `distance` metres (on the
+// ground, x and z) of a point of `layer`, which must come before it in the list and avoid nothing
+// itself (so each layer is worked out from the rules alone, in one pass).
+struct ScatterAvoid {
+    std::string layer;
+    float distance = 2.0f;
+    bool operator==(const ScatterAvoid&) const = default;
+};
+constexpr usize k_max_scatter_avoid = 8;
+constexpr float k_max_scatter_avoid_distance = 32.0f; // metres: within the cells round a cell
+constexpr float k_scatter_avoid_reach = 4.0f; // an avoid distance is at most this many of the avoided layer's spacings
+constexpr usize k_max_scatter_outline = 256;          // points
+
 constexpr float k_min_scatter_spacing = 0.25f; // metres
 constexpr float k_max_scatter_spacing = 1000.0f;
 constexpr usize k_max_scatter_items = 64;
@@ -514,6 +531,8 @@ struct ScatterLayer {
     float slope_min = 0.0f;
     float slope_max = 90.0f;
     std::optional<ScatterArea> area; // none: wherever there is ground
+    std::vector<GroundPoint> outline; // none, or 3 or more points: only inside them (and the area)
+    std::vector<ScatterAvoid> avoid;  // keeps clear of earlier layers' points
     u32 seed = 1;
     bool visible = true;
     bool operator==(const ScatterLayer&) const = default;
@@ -580,6 +599,24 @@ inline constexpr usize k_max_key_bind_args = 2048; // bytes of `args`
 // most k_max_key_bind_args bytes. (Whether the key and command exist, the
 // command is one a key may run and takes the args, is for who runs it.)
 std::string key_bind_problem(const KeyBind& bind);
+
+// A character's animations made after it, in files of their own (Character
+// Creator's "Motion" export, a walk from elsewhere): each file's clips are
+// added to the character's, joint by joint by name (the editor's
+// add_animations). `mesh` is the character's skinned file, as Entity::mesh
+// names it; `files` the animation files, each once, in the order added.
+struct CharacterAnimations {
+    std::string mesh;
+    std::vector<std::string> files;
+    bool operator==(const CharacterAnimations&) const = default;
+};
+inline constexpr usize k_max_animated_characters = 1024;  // characters with files of animations, in a scene
+inline constexpr usize k_max_character_animation_files = 256; // files a character
+// What is wrong with a scene's list (empty: nothing): each a character
+// once, sorted by `mesh`, its paths 1 to k_max_mesh_path_bytes, its files 1
+// to k_max_character_animation_files, each once. (Whether the files are
+// there and hold clips is for whoever reads them.)
+std::string character_animations_problem(const std::vector<CharacterAnimations>& list);
 
 // The weather (weather.h for presets, blending and the light it gives):
 // clouds, wind, fog and haze. A scene with none keeps the flat sky colours
@@ -924,6 +961,14 @@ public:
     // Keys that run commands while playing, by key (sorted), one a key, at
     // most k_max_key_binds (not tracked: compare).
     std::vector<KeyBind> key_binds;
+    // Characters' animations in files of their own, by mesh (sorted), each
+    // once. Changed only by set_character_animations, which gives the list
+    // a stamp no list has had before (copies keep theirs; an empty list
+    // never set has 0): equal stamps, the same list, so one who follows it
+    // compares stamps, not lists, each frame.
+    const std::vector<CharacterAnimations>& character_animations() const { return m_character_animations; }
+    void set_character_animations(std::vector<CharacterAnimations> list);
+    u64 character_animations_stamp() const { return m_character_animations_stamp; }
     // Lakes, rivers and the sea (water.h), by name, in order (not tracked: compare).
     std::vector<Water> water;
     // The people who live here (people.h), their looks and the places they
@@ -996,6 +1041,8 @@ private:
         u64 value = 0;
     };
 
+    std::vector<CharacterAnimations> m_character_animations;
+    u64 m_character_animations_stamp = 0;
     std::vector<Entity> m_entities;
     std::unordered_map<EntityId, usize> m_index; // id -> place in m_entities
     EntityId m_next_id = 1;
@@ -1055,6 +1102,7 @@ struct WorldIndex {
     Clock clock;
     std::optional<PlayerStart> player_start;
     std::vector<KeyBind> key_binds;
+    std::vector<CharacterAnimations> character_animations;
     std::vector<Water> water;
     std::vector<Place> places;
     std::vector<PersonLook> person_looks;

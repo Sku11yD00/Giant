@@ -145,18 +145,35 @@ anim::ReachGoal hold_goal(const HandState::Hand& h) {
     return g;
 }
 
-// How far over level ground before it (model units, from its feet) its hand can be laid.
-float reach_over_ground(const HandState::Hand& h) {
+// How near and how far over level ground straight before it (model units, from its feet, along
+// its middle: where a player it faces stands) its hand can be laid: the first and the last of 48
+// steps out that it reaches. Nearer than `near` its hand would go under itself; none reached: 0, 0.
+struct Band {
+    float near = 0.0f;
+    float far = 0.0f;
+};
+Band reach_over_ground(const HandState::Hand& h) {
     const Vec3 shoulder = place_of(h.rest[h.joints.upper_arm[h.side]]);
     const float most = 2.0f * h.arm + shoulder.y;
-    float reach = 0.0f;
-    for (int i = 1; i <= 24; ++i) {
-        const float z = most * static_cast<float>(i) / 24.0f;
-        const Vec3 at{shoulder.x, 0.5f * h.hand_thick, z};
+    Band band;
+    bool any = false;
+    for (int i = 0; i <= 48; ++i) {
+        const float z = most * static_cast<float>(i) / 48.0f;
+        const Vec3 at{0.0f, 0.5f * h.hand_thick, z};
         const anim::ReachGoal g = anim::plan_reach(*h.skeleton, h.joints, h.rest, h.side, at, {0.0f, 0.0f, 1.0f});
-        if (anim::reach_left(*h.skeleton, h.joints, h.rest, g) <= k_short * h.arm) reach = z;
+        if (anim::reach_left(*h.skeleton, h.joints, h.rest, g) > k_short * h.arm) continue;
+        if (!any) band.near = z;
+        band.far = z;
+        any = true;
     }
-    return reach;
+    return band;
+}
+
+// Its band as the hand keeps it.
+void measure_reach(HandState::Hand& h) {
+    const Band band = reach_over_ground(h);
+    h.near_model = band.near;
+    h.reach_model = band.far;
 }
 
 bool on_palm(const HandState::Around& around, const HandState::Hand& h) {
@@ -282,7 +299,7 @@ std::string HandState::offer(const Around& around, world::EntityId id, DVec3 to,
     h.side = s;
     if (existing == m_hands.end()) {
         measure(h);
-        h.reach_model = reach_over_ground(h);
+        measure_reach(h);
     }
     const float scale = std::fabs(root.scale.y);
     if (tips) {
@@ -348,7 +365,7 @@ std::string HandState::offer_to_player(const Around& around, world::EntityId id,
         if (!hit) return "there is no ground under the player";
         to = hit->point;
     }
-    return offer(around, id, to, true, around.play->settings().body.radius + 0.15f, side, seconds);
+    return offer(around, id, to, true, short_of_player(around), side, seconds);
 }
 
 std::vector<HandState::Saved> HandState::saved() const {
@@ -401,7 +418,7 @@ HandState::Restored HandState::restore_now(const Around& around, const Saved& fr
     measure(h);
     h.to = from.to;
     h.seconds = std::isfinite(from.seconds) ? std::clamp(from.seconds, k_least_seconds, k_most_seconds) : 1.5f;
-    h.reach_model = reach_over_ground(h);
+    measure_reach(h);
     h.reach = h.reach_model * std::fabs(root.scale.y);
     h.stage = from.held ? Stage::holding : Stage::offered;
     h.shown = from.held ? hold_goal(h) : ground_goal(h, root);
@@ -590,7 +607,7 @@ std::string HandState::hold(const Around& around, world::EntityId id, bool high,
     if (!h.joints.arm(s)) return name + " has no such arm to reach with";
     h.side = s;
     measure(h);
-    h.reach_model = reach_over_ground(h);
+    measure_reach(h);
     h.reach = h.reach_model * std::fabs(root.scale.y);
     h.seconds = seconds > 0.0f ? std::clamp(seconds, k_least_seconds, k_most_seconds)
                                : std::clamp(1.2f * std::sqrt(std::max(h.size, 1.0f)), k_least_seconds, k_most_seconds);
@@ -624,19 +641,25 @@ bool HandState::stands(const Around& around, world::EntityId id, world::Transfor
     return root_of(around, id, root, size);
 }
 
-std::optional<float> HandState::reach_of(const Around& around, world::EntityId id) const {
+std::optional<HandState::Reach> HandState::reach_of(const Around& around, world::EntityId id) const {
     world::Transform root;
     float size = 1.0f;
     if (!root_of(around, id, root, size)) return std::nullopt;
     const float scale = std::fabs(root.scale.y);
-    if (const auto it = m_hands.find(id); it != m_hands.end()) return it->second.reach_model * scale;
+    const auto sized = [scale](const Hand& h) { return Reach{h.near_model * scale, h.reach_model * scale, h.hand_long * scale}; };
+    if (const auto it = m_hands.find(id); it != m_hands.end()) return sized(it->second);
     Hand h;
     h.entity = id;
     if (!prepare(around, h).empty()) return std::nullopt;
     h.side = h.joints.arm(1) ? 1u : 0u;
     if (!h.joints.arm(h.side)) return std::nullopt;
     measure(h);
-    return reach_over_ground(h) * scale;
+    measure_reach(h);
+    return sized(h);
+}
+
+float HandState::short_of_player(const Around& around) {
+    return (around.play != nullptr ? around.play->settings().body.radius : 0.3f) + 0.15f;
 }
 
 std::string HandState::withdraw(const Around& around, world::EntityId id) {

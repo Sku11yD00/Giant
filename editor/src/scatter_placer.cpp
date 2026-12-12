@@ -354,7 +354,7 @@ void ScatterPlacer::update(const world::Scene& scene, const world::TerrainChange
             r.placed.layers = layers;
             for (usize k = 0; k < layers->size() && !r.capped; ++k) {
                 const usize from = r.placed.points.size();
-                world::scatter_cell((*layers)[k], static_cast<u32>(k), ground, cell, r.placed.points);
+                world::scatter_cell(*layers, static_cast<u32>(k), ground, cell, r.placed.points);
                 for (usize n = from; n < r.placed.points.size(); ++n) {
                     const world::ScatterPoint& p = r.placed.points[n];
                     const u32 w8 = weights[first_item[p.layer] + p.item];

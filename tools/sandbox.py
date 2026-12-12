@@ -2,7 +2,8 @@
 """The sample sandbox: a small town to walk in beside a giantess, every
 growth system at work, on keys.
 
-    python sandbox.py <path to giant_editor> [--character FILE] [--figure FILE]
+    python sandbox.py <path to giant_editor> [--character FILE]
+                      [--animations FILE...] [--figure FILE]
                       [--clock SPEED] [--check] [editor options...]
 
 The editor opens, builds the town by commands (as any game would: nothing
@@ -50,6 +51,12 @@ Creator's) as the giantess; it is read from where it is and never copied.
 Its hair, skin and face then follow her size too. It needs clips (an
 idle, a walk) for her steps to land: one with none glides and her steps
 do nothing. Without it a plain stand-in person is made (gate_person.py).
+`--animations FILE...`: animation files made apart from your character
+(Character Creator's "Motion" FBX export of an idle and a walk; .fbx, .glb
+or .gltf of the same skeleton, no mesh needed), their clips added to
+hers before she is placed (`add_animations`), so a new animation needs no
+new export of the character. One or more files after it, up to the next
+option; it can be given again. Needs --character.
 `--figure FILE`: the body drawn as yours in third person (default: the
 stand-in).
 
@@ -241,14 +248,25 @@ class Notes:
 
 
 def parse(argv):
-    """(editor, character, figure, clock, check, editor options) from the command line."""
+    """(editor, character, animations, figure, clock, check, editor options) from the command line."""
     if len(argv) < 2 or argv[1].startswith("--"):
         raise SystemExit(__doc__)
-    out = {"editor": argv[1], "character": None, "figure": None, "check": False, "clock": 6.0, "options": []}
+    out = {"editor": argv[1], "character": None, "animations": [], "figure": None, "check": False, "clock": 6.0,
+           "options": []}
     rest = argv[2:]
     while rest:
         arg = rest.pop(0)
-        if arg in ("--character", "--figure"):
+        if arg == "--animations":
+            if not rest or rest[0].startswith("--"):
+                raise SystemExit("--animations wants one or more files")
+            while rest and not rest[0].startswith("--"):
+                path = os.path.abspath(rest.pop(0))
+                if not os.path.isfile(path):
+                    raise SystemExit(f"--animations: no file at {path}")
+                path = path.replace("\\", "/")
+                if path not in out["animations"]:
+                    out["animations"].append(path)
+        elif arg in ("--character", "--figure"):
             if not rest:
                 raise SystemExit(f"{arg} wants a file")
             path = os.path.abspath(rest.pop(0))
@@ -266,6 +284,8 @@ def parse(argv):
             out["check"] = True
         else:
             out["options"].append(arg)
+    if out["animations"] and out["character"] is None:
+        raise SystemExit("--animations wants --character: the files' clips are added to her")
     return out
 
 
@@ -372,9 +392,15 @@ def build_town(tool, clock=6.0):
     return town_h
 
 
-def place_characters(tool, town_h, character, figure, folder):
-    """Her, the player's figure and the townsfolk. Returns (her id, figure id, notes to print)."""
+def place_characters(tool, town_h, character, figure, folder, animations=()):
+    """Her, the player's figure and the townsfolk (her clips first given `animations`' files, if any).
+    Returns (her id, figure id, notes to print)."""
     notes = []
+    if character and animations:
+        added = tool("add_animations", {"path": character, "files": list(animations)})
+        for a in added.get("added", []):
+            for warning in a.get("warnings", []):
+                notes.append(f"{os.path.basename(a['file'])}: {warning}")
     stand_in = os.path.join(folder, "person.glb").replace("\\", "/")
     write_person(stand_in, detail=1.0)
 
@@ -598,7 +624,8 @@ def main():
     try:
         with tempfile.TemporaryDirectory() as folder:
             town_h = build_town(editor.tool, wanted["clock"])
-            her, body, notes = place_characters(editor.tool, town_h, wanted["character"], wanted["figure"], folder)
+            her, body, notes = place_characters(editor.tool, town_h, wanted["character"], wanted["figure"], folder,
+                                                wanted["animations"])
             plan = key_plan(her)
             begin_play(editor.tool, town_h, her, body, plan)
             for note in notes:

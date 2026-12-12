@@ -74,7 +74,10 @@ struct ReachGoal {
 // `model`: the pose it starts from (its clips', or rest). A hand it cannot
 // reach even so is reached toward. The goal's weight is 0: its user
 // brings it in.
-inline constexpr float k_most_lean = 1.4f;     // radians
+// (Its back as far as level: a rig whose arms are short for its height, as
+// Character Creator's can be, has its shoulder an arm's length over the
+// ground still at 80 degrees and a deep crouch, and lays no hand before it.)
+inline constexpr float k_most_lean = 1.5708f;  // radians
 inline constexpr float k_most_crouch = 0.72f;  // of the legs' length
 ReachGoal plan_reach(const Skeleton& skeleton, const ReachJoints& joints, std::span<const Mat4> model, usize side,
                      const Vec3& hand, const Vec3& fingers);

@@ -2,8 +2,9 @@
 // grass), like Unreal's PCG. A layer says what to place (items, each a
 // shape, mesh or kit, picked by weight) and where: points about `spacing`
 // apart (a jittered grid, so no two are closer than spacing * (1 - jitter)),
-// kept by density, a clumping noise, an area, and the ground's height and
-// slope there. Placements are not saved: they are worked out from the
+// kept by density, a clumping noise, an area, an outline, the ground's
+// height and slope there, and room from earlier layers' points (avoid:
+// grass not under rocks, bushes a few metres from trees). Placements are not saved: they are worked out from the
 // rules and the terrain, cell by cell (k_cell_size), the same every time,
 // so a cell is made again when its ground or the rules change, and a
 // streamed world scatters only the ground it has loaded.
@@ -36,12 +37,14 @@ struct ScatterPoint {
 // The points the grid has in a cell: at most this many a layer.
 usize scatter_candidates(const ScatterLayer& layer, CellCoord cell);
 
-// Appends the layer's placements in `cell` (layer index `layer_index`),
-// in a fixed order. The same rules, seed and ground there give the same
-// placements, whatever else the terrain holds: it reads the ground within
-// a few samples of the cell (its tile and the neighbours'). Nothing for a
-// layer with no items, not visible, or a cell with no tile.
-void scatter_cell(const ScatterLayer& layer, u32 layer_index, const Terrain& terrain, CellCoord cell,
+// Appends the placements of `layers[layer_index]` in `cell`, in a fixed
+// order. The same rules, seed and ground there give the same placements,
+// whatever else the terrain holds: it reads the ground within a few samples
+// of the cell, or within the farthest avoid rule's distance when it avoids
+// other layers (whose points it works out there too): its tile and the
+// neighbours'. Nothing for a layer with no items, not visible, or a cell
+// with no tile.
+void scatter_cell(std::span<const ScatterLayer> layers, u32 layer_index, const Terrain& terrain, CellCoord cell,
                   std::vector<ScatterPoint>& out);
 
 // --- Far scatter: a cell's placements as one block, with no point kept ---
@@ -94,5 +97,8 @@ std::optional<Vec3> ground_normal(const Terrain& terrain, double x, double z, do
 
 // Why a layer cannot be used (names, spacing, items, ranges), or none.
 std::optional<std::string> check_scatter_layer(const ScatterLayer& layer);
+// Why a scene's layers cannot be used together (an avoid rule naming no layer, a later one, or one
+// that avoids others itself), or none.
+std::optional<std::string> check_scatter_layers(std::span<const ScatterLayer> layers);
 
 } // namespace giant::world

@@ -153,6 +153,13 @@ struct ImportResult {
 // .glb file.
 ImportResult import_gltf_file(const std::filesystem::path& path);
 
+// Reads a .gltf or .glb for its animations (to add them to a character
+// imported from another file, by joint name): as import_gltf_file when a
+// shown mesh is skinned; else the file's skeleton and clips alone
+// (`skinned` with an empty mesh, and `mesh` empty): its skin's joints (a
+// skin no mesh uses; more than one is refused), else every node its
+// animations move and every node above them. No triangles are needed.
+ImportResult import_gltf_animations(const std::filesystem::path& path);
 // Reads a .glb, or a .gltf whose buffers are embedded data URIs.
 ImportResult import_gltf_memory(std::span<const u8> data);
 
