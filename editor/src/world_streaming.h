@@ -186,6 +186,16 @@ public:
     // placement, say).
     bool all_loaded() const;
 
+    // Cells an edit needs in the scene whatever the distance (a ground recipe changed over ground
+    // far from the camera): read before the near ones, and kept loaded while asked for. Replaces
+    // what was asked before; none: no more. Cells with no file are let be. View state: never
+    // written, and forgotten when the world closes or another scene takes its place.
+    // (Read before the near cells: while many are coming, near ones wait their turn.)
+    void bring(std::vector<world::CellCoord> cells);
+    const std::unordered_set<world::CellCoord, world::CellCoordHash>& brought() const { return m_brought; }
+    // The cells whose file holds a terrain tile.
+    const std::unordered_set<world::CellCoord, world::CellCoordHash>& ground_cells() const { return m_ground; }
+
     // Blocks until reads in flight are parsed (tests; save does it too).
     void finish_reads();
 
@@ -323,6 +333,7 @@ private:
     std::unordered_set<world::CellCoord, world::CellCoordHash> m_loaded;
     std::vector<world::CellCoord> m_wanted;  // near cells to read, the next at the back
     std::vector<world::CellCoord> m_touched; // cells to read whatever the distance
+    std::unordered_set<world::CellCoord, world::CellCoordHash> m_brought; // bring()'s
     world::CellCoord m_wanted_at{};
     double m_wanted_radius = -1.0;
     bool m_wanted_stale = true;
