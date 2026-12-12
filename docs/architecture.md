@@ -5850,6 +5850,29 @@ particles from the water that moves; the mesh's white water has no test
 (it is made on the GPU), and none of it has been seen or heard on a real
 GPU and speakers.
 
+**The valley gate (the recipe's showcase).** `tools/valley_gate.py` makes a
+valley two kilometres square with one `set_ground_recipe` call and no hand
+sculpting: a 16-bit height map it writes (`.r16`, a texel every 2 m: a
+valley falling east, a basin half way down, a shelf below it and a steep
+fall) imported, rolling noise, ridged hills along the north, terraces on a
+south slope, rain over 512 m of the north slope, a river down the floor
+(it falls into the basin, stands there as lakes, the basin's reaching back
+through the cut it makes in the shelf, and steps down the fall) and a road along the south side. Scatter rules alone
+place stones along the river's banks and the basin's shore, trees kept 14 m
+off the stones and 8 m off a hidden layer along the road (overlap rules),
+and bushes. It times the recipe (8 s at most, 20 s on CI's null device: about 2 s in
+a release build), checks no river runs uphill, the
+water is made (river bodies and a lake at least 1 m deep, all marked
+`from_recipe`, nothing left out), the bed carved under the map and the
+road flat across, then flies down the river low and climbs to 400 m
+looking back up the valley, held to the gates' frame times, with no water
+dropped, no lake broken and the lake mirrored at some stop over it. Every
+scatter cell is placed before the flight (the ground is no wider than the
+scatter's reach), and the overlap rules are not checked, only that each
+layer has things. It saves three
+pictures (`valley_gate_river`, `valley_gate_lake`, `valley_gate_high`).
+On CI's null device it flies half the stops and checks all but the speed.
+
 **The stomp gate (piece 8).** `tools/stomp_gate.py` strikes rivers on a
 real GPU and times the water that moves from each blow until it sleeps:
 a calm river struck in its bed, again beside that while it moves, on its

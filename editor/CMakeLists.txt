@@ -178,6 +178,8 @@ if(GIANT_BUILD_TESTS)
     add_test(NAME forest_gate_checks COMMAND Python3::Interpreter ${PROJECT_SOURCE_DIR}/tools/test_forest_gate.py)
     # The stomp gate's own arithmetic: its ground and its checks of the water (no editor).
     add_test(NAME stomp_gate_checks COMMAND Python3::Interpreter ${PROJECT_SOURCE_DIR}/tools/test_stomp_gate.py)
+    # The valley gate's own arithmetic: its height map, its recipe, its flight and its checks (no editor).
+    add_test(NAME valley_gate_checks COMMAND Python3::Interpreter ${PROJECT_SOURCE_DIR}/tools/test_valley_gate.py)
     # The N2 gate's scene and flight, on the null device (the software
     # renderer would take hours): everything but the speed. Optimised builds
     # only: a debug or sanitizer build takes most of an hour over it.
@@ -234,6 +236,11 @@ if(GIANT_BUILD_TESTS)
         COMMAND Python3::Interpreter ${PROJECT_SOURCE_DIR}/tools/forest_gate.py
                 $<TARGET_FILE:giant_editor> --hidden --backend null)
       set_tests_properties(editor_forest_gate PROPERTIES TIMEOUT 1800 ENVIRONMENT "${gate_env}")
+      # The valley gate (living ground): a valley made by the ground recipe alone, flown down its river.
+      add_test(NAME editor_valley_gate
+        COMMAND Python3::Interpreter ${PROJECT_SOURCE_DIR}/tools/valley_gate.py
+                $<TARGET_FILE:giant_editor> --hidden --backend null)
+      set_tests_properties(editor_valley_gate PROPERTIES TIMEOUT 1200 ENVIRONMENT "${gate_env}")
       # The game gate (standalone game part 5): the valley packaged as a game, that game begun, run through, saved and taken up again.
       add_test(NAME editor_game_gate
         COMMAND Python3::Interpreter ${PROJECT_SOURCE_DIR}/tools/game_gate.py
