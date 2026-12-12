@@ -815,6 +815,26 @@ void ShadowPages::forget_mesh(MeshId mesh) {
     }
 }
 
+void ShadowPages::finer(MeshId mesh, float error, float threshold) {
+    // (A mesh no caster has used yet has no pages to redraw: its casters are new when they come.)
+    if (mesh >= m_mesh_seen.size() || !m_mesh_seen[mesh].known || !(error > 0.0f) || !(threshold > 0.0f)) {
+        return;
+    }
+    m_finer.emplace_back(mesh, error);
+    m_finer_threshold = threshold;
+}
+
+u32 ShadowPages::finer_levels(double error) const {
+    // A level draws a group's clusters where its replacement's error covers more than the
+    // threshold's texels (projected_error in common.slang, by detail_texel's texel).
+    const double t = double(m_finer_threshold);
+    u32 n = 0;
+    while (n < m_desc.levels && t * detail_texel(texel_size(n), t) <= error) {
+        ++n;
+    }
+    return n;
+}
+
 // Dirtied boxes are gathered in squares this many metres wide.
 constexpr double k_dirty_square = 32.0;
 
@@ -827,9 +847,11 @@ void ShadowPages::track(std::span<const Instance> instances, std::span<const Cel
     // used (terrain tiles stream in all the time; most meshes stay put).
     bool stale_any = false;
     m_meshes_version_changed = meshes_version != m_meshes_version;
+    if (m_meshes_version_changed || !m_finer.empty()) {
+        m_mesh_stale.assign(m_mesh_seen.size(), 0);
+    }
     if (m_meshes_version_changed) {
         m_meshes_version = meshes_version;
-        m_mesh_stale.assign(m_mesh_seen.size(), 0);
         for (MeshId id = 0; id < m_mesh_seen.size(); ++id) {
             MeshSeen& seen = m_mesh_seen[id];
             if (!seen.known) {
@@ -853,6 +875,18 @@ void ShadowPages::track(std::span<const Instance> instances, std::span<const Cel
             }
         }
     }
+    // Finer groups came (casters whose mesh changed otherwise are redrawn whole anyway).
+    if (!m_finer.empty()) {
+        m_mesh_finer.assign(m_mesh_seen.size(), -1.0f);
+        for (const auto& [id, error] : m_finer) {
+            if (id < m_mesh_stale.size() && (m_mesh_stale[id] == 0 || m_mesh_stale[id] == 3)) {
+                m_mesh_stale[id] = 3;
+                m_mesh_finer[id] = std::max(m_mesh_finer[id], error);
+                stale_any = true;
+            }
+        }
+        m_finer.clear();
+    }
     // k_no_mesh never has one; ids past any real table are looked at again
     // on every mesh change.
     const bool remeshed = m_meshes_version_changed;
@@ -871,7 +905,7 @@ void ShadowPages::track(std::span<const Instance> instances, std::span<const Cel
         for (const CellRange& c : m_changed_cells) {
             std::fill_n(m_look.begin() + c.first, c.count, u8{1});
         }
-        if (m_meshes_version_changed) {
+        if (stale_any) {
             for (size_t i = 0; i < m_casters.size(); ++i) {
                 if (stale(m_casters[i].instance.mesh)) {
                     m_look[i] = 1;
@@ -901,21 +935,47 @@ void ShadowPages::track(std::span<const Instance> instances, std::span<const Cel
     auto& boxes = m_boxes;
     boxes.clear();
     bool all = false;
+    // A box wider than a square keeps to itself (merged, it would
+    // widen the square's); the rest share their centre's square.
+    const auto key_of = [](const Caster& c, size_t count) {
+        if (c.max.x - c.min.x > k_dirty_square || c.max.z - c.min.z > k_dirty_square) {
+            return (u64{1} << 63) | count;
+        }
+        const auto at = [](double v) {
+            return static_cast<u64>(static_cast<u32>(static_cast<i32>(std::floor(v / k_dirty_square))));
+        };
+        return (at(0.5 * (c.min.x + c.max.x)) | at(0.5 * (c.min.z + c.max.z)) << 32) & ~(u64{1} << 63);
+    };
+    // Casters whose meshes' finer groups came: their boxes on the finest levels only (finer_levels).
+    auto& finer_boxes = m_finer_boxes;
+    finer_boxes.clear();
+    u32 finer_all = 0; // past the limit: every page on this many levels from the finest
+    const auto dirty_finer = [&](const Caster& c, const Instance& in, float error) {
+        if (!c.live || !c.casts) {
+            return;
+        }
+        const double scale = std::max({std::abs(double(in.scale.x)), std::abs(double(in.scale.y)),
+                                        std::abs(double(in.scale.z))});
+        const u32 levels = finer_levels(double(error) * scale);
+        if (levels == 0 || levels <= finer_all) {
+            return;
+        }
+        const auto [it, added] = finer_boxes.try_emplace(key_of(c, finer_boxes.size()), FinerBox{c.min, c.max, levels});
+        if (!added) {
+            FinerBox& b = it->second;
+            b.min = {std::min(b.min.x, c.min.x), std::min(b.min.y, c.min.y), std::min(b.min.z, c.min.z)};
+            b.max = {std::max(b.max.x, c.max.x), std::max(b.max.y, c.max.y), std::max(b.max.z, c.max.z)};
+            b.levels = std::max(b.levels, levels);
+        } else if (finer_boxes.size() > limit) {
+            for (const auto& [k, b] : finer_boxes) finer_all = std::max(finer_all, b.levels);
+            finer_boxes.clear();
+        }
+    };
     const auto dirty = [&](const Caster& c) {
         if (!c.live || !c.casts || all) {
             return;
         }
-        // A box wider than a square keeps to itself (merged, it would
-        // widen the square's); the rest share their centre's square.
-        u64 key = 0;
-        if (c.max.x - c.min.x > k_dirty_square || c.max.z - c.min.z > k_dirty_square) {
-            key = (u64{1} << 63) | boxes.size();
-        } else {
-            const auto at = [](double v) {
-                return static_cast<u64>(static_cast<u32>(static_cast<i32>(std::floor(v / k_dirty_square))));
-            };
-            key = (at(0.5 * (c.min.x + c.max.x)) | at(0.5 * (c.min.z + c.max.z)) << 32) & ~(u64{1} << 63);
-        }
+        const u64 key = key_of(c, boxes.size());
         const auto [it, added] = boxes.try_emplace(key, c.min, c.max);
         if (!added) {
             DVec3& lo = it->second.first;
@@ -958,6 +1018,16 @@ void ShadowPages::track(std::span<const Instance> instances, std::span<const Cel
         const bool moved = !(in.position == was.position && in.rotation == was.rotation && in.scale == was.scale &&
                              in.mesh == was.mesh);
         const bool cast = casting(i);
+        if (!moved && stale_any && in.mesh < m_mesh_stale.size() && m_mesh_stale[in.mesh] == 3) {
+            c.instance = in;
+            if (cast != c.casts) {
+                c.casts = true;
+                dirty(c);
+                c.casts = cast;
+            }
+            dirty_finer(c, in, m_mesh_finer[in.mesh]);
+            continue;
+        }
         if (!moved && !stale(in.mesh)) {
             c.instance = in; // the material may differ: shadows do not care
             if (cast != c.casts) {
@@ -997,6 +1067,29 @@ void ShadowPages::track(std::span<const Instance> instances, std::span<const Cel
     }
     for (const auto& [key, box] : boxes) {
         invalidate(box.first, box.second);
+    }
+    // (Local lights' shadows follow these too: changed_boxes. Past the limit they are not told:
+    // a lamp's faces near such a crowd keep their coarser casters.)
+    if (finer_all > 0) {
+        for (u32 level = 0; level < std::min(finer_all, m_desc.levels); ++level) {
+            for (u32 slot = 0; slot < k_slots; ++slot) {
+                if (Page& p = page(level, slot); p.physical != k_no_page) mark_dirty(p);
+            }
+        }
+    }
+    for (const auto& [key, b] : finer_boxes) {
+        if (b.levels > finer_all) {
+            invalidate(b.min, b.max, 0, b.levels);
+        }
+        // (A box of its own keeps to itself here too.)
+        const u64 at = key >> 63 != 0 ? ((u64{1} << 63) | boxes.size()) : key;
+        const auto [it, added] = boxes.try_emplace(at, b.min, b.max);
+        if (!added) {
+            DVec3& lo = it->second.first;
+            DVec3& hi = it->second.second;
+            lo = {std::min(lo.x, b.min.x), std::min(lo.y, b.min.y), std::min(lo.z, b.min.z)};
+            hi = {std::max(hi.x, b.max.x), std::max(hi.y, b.max.y), std::max(hi.z, b.max.z)};
+        }
     }
 }
 

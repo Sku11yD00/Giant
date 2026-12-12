@@ -8925,11 +8925,18 @@ the view, so every mesh casts at the detail its shadow texels need.
   box keeps its own), and many squares at once (over max(256, an eighth
   of the instances)) dirty everything. The copy is kept by index, so removing an instance
   early in the list reads as all the rest moving (everything is redrawn).
-  A mesh made in play shows its coarsest groups first, and a page drawn
-  from those would be kept: for its first 240 frames (`k_young_frames`)
-  the renderer watches the streamer's `shown_version` of each new mesh
-  and has the pages under its casters drawn again whenever finer groups
-  come to show (`Renderer::follow_young_meshes`, `ShadowPages::forget_mesh`).
+  A mesh shows its coarsest groups first and loads finer ones as they
+  are asked for, and a page drawn meanwhile would keep the coarser shape
+  (a tree's leaves loaded after its pages were drawn kept the merged
+  crown's shadow while no wind redrew them). So the streamer reports the
+  meshes whose groups came to show, each with the largest error of what
+  stood in for them (`GeometryStreamer::take_shown`), and the pages under
+  those meshes' casters are drawn again on the levels whose detail error
+  (the LOD threshold times `detail_texel`) is no larger than that error
+  times the instance's scale: the levels that draw the new groups
+  (`Renderer::follow_shown_groups`, `ShadowPages::finer`). A mesh's first
+  groups redraw every level. Skinned meshes are left out: they are posed
+  again for new groups, and their shadows follow the pose.
 - A new sun direction (taken up in steps of a quarter of a degree, so
   time of day redraws now and then, not every frame) or depth anchor
   starts a new view (lights part L1b): light space turns about the

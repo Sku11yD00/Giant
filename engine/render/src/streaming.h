@@ -40,6 +40,7 @@
 #include <map>
 #include <memory>
 #include <span>
+#include <utility>
 #include <vector>
 
 namespace giant::render {
@@ -136,6 +137,7 @@ public:
         std::vector<u64> blob_offsets; // per group, plus the end: bytes into blob
         geometry::GroupLinks links;
         std::vector<u32> depth;
+        std::vector<float> error; // per group: its simplified replacement's (drawn while it does not show)
         std::vector<u8> root;
         u32 coarsest = 0; // the deepest group's depth
     };
@@ -172,6 +174,12 @@ public:
     // Changes whenever one of a mesh's groups starts showing (loaded, or
     // the floor lowered): a posed mesh's new groups hold the bind pose then.
     u32 shown_version(u32 mesh) const;
+    // The meshes whose groups came to show since the last call, each with the largest error of
+    // what stood in for them (their replacements': ClusterGroup::simplified, mesh space;
+    // geometry::k_terminal_error for a mesh's first groups). Whatever was drawn from such a mesh
+    // meanwhile (a cached shadow page) is coarser than it now can be wherever that error showed.
+    // Pairs of mesh and error.
+    void take_shown(std::vector<std::pair<u32, float>>& out);
     rhi::BufferHandle residency_table(u32 mesh) const;
     u32 group_base(u32 mesh) const;
 
@@ -217,6 +225,7 @@ private:
         u32 aim = 0;
         u32 held_until = 0;         // update count: the floor stays this low until then
         u32 shown_version = 0;
+        float came = -1.0f;         // largest error of groups come to show since take_shown (-1: none)
         std::vector<u64> pool_unit; // per loaded group: first unit in the pool
         std::vector<u32> last_used; // frame number
         std::vector<u32> loaded_children;
@@ -242,6 +251,7 @@ private:
     static bool shows(const MeshState& m, u32 group) {
         return m.resident[group] != 0 && (m.lay->root[group] != 0 || m.lay->depth[group] >= m.floor);
     }
+    void came_to_show(MeshState& m, u32 group);
     void set_floor(MeshState& m, u32 floor);
     void move_floors(u32 frame_number);
     bool make_room(u64 units, u32 frame_number);
@@ -272,6 +282,7 @@ private:
     // usage buffer.
     std::map<u32, u32> m_free_groups;
     std::vector<MeshState> m_meshes;
+    std::vector<u32> m_came; // meshes with MeshState::came set, for take_shown
     std::vector<Request> m_wanted;
     StreamingStats m_stats;
     u32 m_culls_since_usage = 0;

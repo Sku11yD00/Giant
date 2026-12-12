@@ -226,9 +226,11 @@ std::shared_ptr<const GeometryStreamer::Layout> GeometryStreamer::lay_out(const 
     L.blob_offsets.push_back(L.blob.size());
     L.links = geometry::link_groups(data);
     L.depth.resize(groups);
+    L.error.resize(groups);
     L.root.resize(groups);
     for (u32 g = 0; g < groups; ++g) {
         L.depth[g] = data.groups[g].depth;
+        L.error[g] = data.groups[g].simplified.error;
         L.root[g] = geometry::is_root_group(data.groups[g]) ? 1 : 0;
     }
     for (u32 g = 0; g < groups; ++g) {
@@ -358,6 +360,26 @@ u32 GeometryStreamer::shown_version(u32 mesh) const {
     return mesh < m_meshes.size() ? m_meshes[mesh].shown_version : 0;
 }
 
+void GeometryStreamer::take_shown(std::vector<std::pair<u32, float>>& out) {
+    out.clear();
+    for (const u32 mesh : m_came) {
+        if (mesh < m_meshes.size() && m_meshes[mesh].came >= 0.0f) {
+            out.emplace_back(mesh, m_meshes[mesh].came);
+            m_meshes[mesh].came = -1.0f;
+        }
+    }
+    m_came.clear();
+}
+
+void GeometryStreamer::came_to_show(MeshState& m, u32 group) {
+    if (m.came < 0.0f) {
+        m_came.push_back(static_cast<u32>(&m - m_meshes.data()));
+    }
+    // (NaN counts as never replaced: what stood in is unknown.)
+    const float e = m.lay->error[group];
+    m.came = std::max(m.came, e >= 0.0f ? e : geometry::k_terminal_error);
+}
+
 void GeometryStreamer::set_floor(MeshState& m, u32 floor) {
     if (floor == m.floor) {
         return;
@@ -367,7 +389,11 @@ void GeometryStreamer::set_floor(MeshState& m, u32 floor) {
     }
     m.floor = floor;
     for (u32 g = 0; g < m.shown.size(); ++g) {
-        m.shown[g] = shows(m, g) ? 1 : 0;
+        const u8 shown = shows(m, g) ? 1 : 0;
+        if (shown > m.shown[g]) {
+            came_to_show(m, g);
+        }
+        m.shown[g] = shown;
     }
     m.table_dirty = true;
 }
@@ -471,6 +497,9 @@ bool GeometryStreamer::load(rhi::CommandList& cmd, MeshState& m, u32 mesh, u32 g
     m.resident[group] = 1;
     m.shown[group] = shows(m, group) ? 1 : 0;
     m.shown_version += m.shown[group];
+    if (m.shown[group] != 0) {
+        came_to_show(m, group);
+    }
     ++m_stats.resident_groups;
     m.pool_unit[group] = at;
     m.last_used[group] = frame_number;

@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <numeric>
 #include <random>
+#include <utility>
 #include <vector>
 
 using namespace giant;
@@ -141,6 +142,41 @@ GIANT_TEST("streaming: the coarsest level loads first, then what is asked for") 
     b.streamer->want(7, bad);
     b.step();
     GIANT_CHECK(b.streamer->stats().loaded == 0);
+}
+
+GIANT_TEST("streaming: groups coming to show are reported once, with the error of what stood in") {
+    Bench b(64ull << 20);
+    GIANT_CHECK(b.streamer->init());
+    GIANT_CHECK(b.add(0));
+    std::vector<std::pair<u32, float>> shown;
+    b.streamer->take_shown(shown);
+    GIANT_CHECK(shown.empty()); // nothing loaded yet
+    b.step();
+    // The first groups: nothing finer stood in for them.
+    b.streamer->take_shown(shown);
+    GIANT_CHECK(shown.size() == 1 && shown[0].first == 0 && shown[0].second == geometry::k_terminal_error);
+    b.streamer->take_shown(shown);
+    GIANT_CHECK(shown.empty()); // taken once
+    b.step();
+    b.streamer->take_shown(shown);
+    GIANT_CHECK(shown.empty()); // nothing new came
+    // One finest group asked for: it and its missing ancestors come; the largest error that stood
+    // in for them is reported.
+    u32 finest = 0;
+    while (b.mesh.groups[finest].depth != 0) ++finest;
+    const std::vector<u8> before = b.streamer->resident(0);
+    const u32 one[] = {finest};
+    b.streamer->want(0, one);
+    b.step();
+    float largest = -1.0f;
+    const std::vector<u8>& after = b.streamer->resident(0);
+    for (u32 g = 0; g < after.size(); ++g) {
+        if (after[g] != 0 && before[g] == 0) largest = std::max(largest, b.mesh.groups[g].simplified.error);
+    }
+    GIANT_CHECK(largest > 0.0f);
+    b.streamer->take_shown(shown);
+    GIANT_CHECK(shown.size() == 1 && shown[0].first == 0 && shown[0].second == largest);
+    GIANT_CHECK(largest < geometry::k_terminal_error);
 }
 
 GIANT_TEST("streaming: the per-frame budget spreads loading over frames") {

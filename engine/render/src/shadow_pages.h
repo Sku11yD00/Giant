@@ -262,6 +262,12 @@ public:
     // bounds (a terrain tile made again with other heights), so the casters that use the id are
     // redrawn at the next mesh change track() sees.
     void forget_mesh(MeshId mesh);
+    // Groups of a mesh came to show (GeometryStreamer::take_shown), and what stood in for them had
+    // this error (mesh space): at the next track(), the pages under the mesh's casters on the
+    // levels that draw finer than that (by `threshold`, the LOD error in texels: detail_texel)
+    // are drawn again. Pages drawn before held the coarser shape, and nothing else redraws them
+    // while nothing moves (sway() does, in wind).
+    void finer(MeshId mesh, float error, float threshold);
     // What the last track() found changed, for other shadows to follow
     // (local lights' shadows): boxes round casters that came, went or
     // moved (world space), or everything (too many to list).
@@ -373,7 +379,18 @@ private:
         bool remade = false; // forget_mesh since track() last looked
     };
     std::vector<MeshSeen> m_mesh_seen;
-    std::vector<u8> m_mesh_stale; // scratch, by MeshId
+    std::vector<u8> m_mesh_stale; // scratch, by MeshId (3: finer groups came, m_mesh_finer)
+    std::vector<std::pair<MeshId, float>> m_finer; // finer() since track() last looked
+    float m_finer_threshold = 1.0f;
+    std::vector<float> m_mesh_finer; // scratch, by MeshId: the largest error finer() gave
+    struct FinerBox {
+        DVec3 min;
+        DVec3 max;
+        u32 levels = 0; // from the finest
+    };
+    std::unordered_map<u64, FinerBox> m_finer_boxes; // scratch (track)
+    // The levels from the finest whose casters draw groups an error this big (world) stood in for.
+    u32 finer_levels(double error) const;
     bool m_meshes_version_changed = false; // this track() call (scratch)
     static constexpr MeshId k_max_seen_mesh = 1u << 22; // ids noted in m_mesh_seen
     ShadowStats m_stats;
