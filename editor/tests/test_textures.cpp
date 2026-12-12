@@ -612,6 +612,60 @@ GIANT_TEST("textures: skin looks go to the renderer, one per skin material; thei
         for (const render::SkinLook& l : depth_frame.skin_looks) shallow_looks += l.detail_strength == 0.4f ? 1 : 0;
         GIANT_CHECK(shallow_looks == 1);
     }
+    {
+        // Relief: a displacement map (asked for as one channel), its depth and levels make a
+        // look of their own; without depth or levels the map is not asked for (each of those
+        // alone in a scene first: the library's keys outlive a scene, so a scene that asks
+        // for the map would hide one that wrongly asks too).
+        const auto map_asked = [&] {
+            usize n = 0;
+            for (const TextureLibrary::Entry& e : textures.entries()) {
+                n += e.key.path == pores && e.key.slot == TextureLibrary::Slot::occlusion ? 1u : 0u;
+            }
+            return n;
+        };
+        GIANT_CHECK(map_asked() == 0);
+        world::Entity deep = face;
+        deep.material.skin->displacement = pores;
+        deep.material.skin->displacement_depth = 0.002f;
+        deep.material.skin->relief_levels = 3;
+        deep.transform.position = {2.0, 0.0, 0.0};
+        world::Entity flat = deep;
+        flat.material.skin->displacement_depth = 0.0f;
+        flat.transform.position = {4.0, 0.0, 0.0};
+        world::Entity level = deep;
+        level.material.skin->relief_levels = 0;
+        level.transform.position = {6.0, 0.0, 0.0};
+        for (const world::Entity& unasked : {flat, level}) {
+            world::Scene alone;
+            alone.add(unasked);
+            SceneFrame alone_frame;
+            alone_frame.textures = &textures;
+            scene_frame(alone, *renderer, meshes, alone_frame);
+            textures.finish();
+            scene_frame(alone, *renderer, meshes, alone_frame);
+            GIANT_CHECK(alone_frame.skin_looks.size() == 1 && alone_frame.skin_looks[0].displacement == render::k_no_texture);
+            GIANT_CHECK(map_asked() == 0);
+        }
+        world::Scene reliefs;
+        reliefs.add(face);
+        reliefs.add(deep);
+        reliefs.add(flat);
+        SceneFrame relief_frame;
+        relief_frame.textures = &textures;
+        scene_frame(reliefs, *renderer, meshes, relief_frame);
+        textures.finish();
+        scene_frame(reliefs, *renderer, meshes, relief_frame);
+        GIANT_CHECK(relief_frame.skin_looks.size() == 3);
+        usize displaced = 0;
+        for (const render::SkinLook& l : relief_frame.skin_looks) {
+            if (l.displacement == render::k_no_texture) continue;
+            ++displaced;
+            GIANT_CHECK(l.displacement_depth == 0.002f && l.relief_levels == 3 && renderer->texture(l.displacement) != nullptr);
+        }
+        GIANT_CHECK(displaced == 1);
+        GIANT_CHECK(map_asked() == 1);
+    }
     // Unused, its material is not skin for the renderer (skin's pass would
     // run for it); used again, it is.
     const auto skin_materials = [&] {
@@ -942,6 +996,17 @@ GIANT_TEST("textures: set_entity takes maps, refuses missing files, and get_text
                 detail.value["skin"]["scatter"].get<float>() == 0.02f &&
                 detail.value["skin"]["detail_strength"].get<float>() == 0.4f);
     GIANT_CHECK(!run("set_entity", {{"id", id}, {"skin", {{"detail_strength", 2}}}}).ok);
+    // Relief: its height map, depth and levels; read back; checked.
+    const auto relief = run("set_entity", {{"id", id}, {"skin", {{"displacement", albedo}, {"displacement_depth", 0.002}, {"relief_levels", 3}}}});
+    GIANT_CHECK(relief.ok && relief.value["skin"]["displacement"] == albedo &&
+                relief.value["skin"]["displacement_depth"].get<float>() == 0.002f &&
+                relief.value["skin"]["relief_levels"].get<u32>() == 3 && relief.value["skin"]["detail_strength"].get<float>() == 0.4f);
+    GIANT_CHECK(!run("set_entity", {{"id", id}, {"skin", {{"displacement_depth", 0.1}}}}).ok);
+    GIANT_CHECK(!run("set_entity", {{"id", id}, {"skin", {{"relief_levels", 7}}}}).ok);
+    GIANT_CHECK(!run("set_entity", {{"id", id}, {"skin", {{"displacement", (dir / "none.png").generic_string()}}}}).ok);
+    const auto unmapped = run("set_entity", {{"id", id}, {"skin", {{"displacement", ""}}}});
+    GIANT_CHECK(unmapped.ok && !unmapped.value["skin"].contains("displacement") &&
+                state.scene.find(id)->material.skin->relief_levels == 3);
     const auto no_file = run("set_entity", {{"id", id}, {"skin", {{"detail_normal", (dir / "none.png").generic_string()}}}});
     GIANT_CHECK(!no_file.ok && no_file.error.find("none.png") != std::string::npos);
     GIANT_CHECK(!run("set_entity", {{"id", id}, {"skin", {{"scatter", 0.5}}}}).ok);

@@ -1,5 +1,7 @@
 #include "subsurface.h"
 
+#include "relief.h"
+
 #include <algorithm>
 #include <cmath>
 #include <numbers>
@@ -49,7 +51,7 @@ std::array<float, 3> skin_transmittance(float mm) {
     return out;
 }
 
-gpu::SkinLook to_gpu(const SkinLook& look, u32 detail) {
+gpu::SkinLook to_gpu(const SkinLook& look, u32 detail, u32 displacement) {
     gpu::SkinLook out{};
     out.scatter = finite_in(look.scatter, 0.0005f, 100.0f, 0.012f);
     out.strength = finite_in(look.strength, 0.0f, 1.0f, 1.0f);
@@ -61,6 +63,9 @@ gpu::SkinLook to_gpu(const SkinLook& look, u32 detail) {
     out.detail_tiling = finite_in(look.detail_tiling, 1.0f, 256.0f, 16.0f);
     out.detail_strength = finite_in(look.detail_strength, 0.0f, 1.0f, 1.0f);
     out.wrinkles = 0xFFFFFFFFu; // (the renderer places them)
+    out.displacement = displacement;
+    out.displacement_depth = finite_in(look.displacement_depth, 0.0f, 1.0f, 0.0f);
+    out.relief_levels = std::min(look.relief_levels, k_relief_most_levels);
     return out;
 }
 

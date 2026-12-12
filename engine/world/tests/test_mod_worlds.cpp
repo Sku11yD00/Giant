@@ -473,6 +473,7 @@ GIANT_TEST("mod worlds: a mod's own files are named from its folder, and never f
     mod.person_looks[1].parts[0].material.maps.normal = "mod:art/coat_n.png";
     mod.person_looks[1].parts[0].material.skin = SkinLook{};
     mod.person_looks[1].parts[0].material.skin->detail_normal = "mod:art/pores.png";
+    mod.person_looks[1].parts[0].material.skin->displacement = "mod:art/heights.png";
     mod.person_looks[1].material.skin = SkinLook{};
     mod.person_looks[1].material.skin->detail_normal = "shared/pores.png";
     mod.person_looks[1].material.maps.roughness_metal = "mod:art/captain_rm.png";
@@ -485,6 +486,9 @@ GIANT_TEST("mod worlds: a mod's own files are named from its folder, and never f
     GIANT_CHECK(refused && refused->find("person_looks[1].parts[0].material.maps.normal") != std::string::npos);
     const auto load_refused = load_mod_world(save_mod_world(wrong), back);
     GIANT_CHECK(load_refused && load_refused->message.find("person_looks[1].parts[0]") != std::string::npos && back == mod);
+    wrong = mod;
+    wrong.person_looks[1].parts[0].material.skin->displacement = "mod:../heights.png";
+    GIANT_CHECK(check_mod_files(wrong).value_or("").find("person_looks[1].parts[0].material.skin.displacement") == 0);
     wrong = mod;
     wrong.person_looks[0].hair.file = "mod:";
     GIANT_CHECK(check_mod_files(wrong).value_or("").find("person_looks[0].hair.file") != std::string::npos);
@@ -513,6 +517,7 @@ GIANT_TEST("mod worlds: a mod's own files are named from its folder, and never f
                 resolved.person_looks[0].material.maps.normal.empty() && resolved.person_looks[1].mesh == "shared/captain.glb" &&
                 resolved.person_looks[1].parts[0].material.maps.normal == "worlds/valley/mods/guards/art/coat_n.png" &&
                 resolved.person_looks[1].parts[0].material.skin->detail_normal == "worlds/valley/mods/guards/art/pores.png" &&
+                resolved.person_looks[1].parts[0].material.skin->displacement == "worlds/valley/mods/guards/art/heights.png" &&
                 resolved.person_looks[1].material.skin->detail_normal == "shared/pores.png" &&
                 resolved.person_looks[1].material.maps.roughness_metal == "worlds/valley/mods/guards/art/captain_rm.png" && !has_mod_own_files(resolved));
     ModWorld bare = mod; // (no folder: a path from where the game runs)

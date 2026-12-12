@@ -825,7 +825,8 @@ bool each_mod_file(World& world, const Each& each) {
                each(m.maps.roughness_metal, where + "maps.roughness_metal") && each(m.maps.occlusion, where + "maps.occlusion") &&
                each(m.maps.roughness, where + "maps.roughness") && each(m.maps.metallic, where + "maps.metallic") &&
                each(m.maps.opacity, where + "maps.opacity") &&
-               (!m.skin || each(m.skin->detail_normal, where + "skin.detail_normal"));
+               (!m.skin || (each(m.skin->detail_normal, where + "skin.detail_normal") &&
+                            each(m.skin->displacement, where + "skin.displacement")));
     };
     for (usize i = 0; i < world.person_looks.size(); ++i) {
         auto& look = world.person_looks[i];

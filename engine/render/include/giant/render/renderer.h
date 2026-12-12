@@ -200,6 +200,15 @@ inline constexpr u32 k_max_skin_looks = 255;
 // linear normal map (pores, fine wrinkles) over the mesh's uvs times
 // `detail_tiling`, bending the shading normal on top of the material's own
 // normal map (an unknown, removed or sRGB texture: none).
+// Relief (RenderSettings::skin_relief; architecture.md, "Skin relief"):
+// near the camera a skinned mesh's triangles with this skin are cut finer
+// where their edges pass a few pixels on screen, each edge into at most
+// 2^`relief_levels` segments (0 to 6; 0: no relief), rounded toward their
+// corners' normals, and their new points pushed along the normal by
+// `displacement` (a linear map over the mesh's uvs, red: height 0 to 1;
+// k_no_texture: rounding alone) times `displacement_depth` (mesh units the
+// map's whole range spans, 0 to 1: a person's skin a millimetre or two).
+// Only opaque one-sided skin.
 struct SkinLook {
     float scatter = 0.012f;   // metres (0.0005 to 100: a person's is 0.1 at most, a giant's that times her size)
     float strength = 1.0f;    // 0 to 1
@@ -209,6 +218,9 @@ struct SkinLook {
     TextureId detail_normal = k_no_texture;
     float detail_tiling = 16.0f; // 1 to 256
     float detail_strength = 1.0f; // 0 to 1: how deep its bumps are, of the map's
+    TextureId displacement = k_no_texture;
+    float displacement_depth = 0.0f; // mesh units (0 to 1)
+    u32 relief_levels = 5;           // 0 to 6
     // Its expression wrinkles (FrameInput::skin_wrinkles; k_no_skin_wrinkles: none).
     u32 wrinkles = 0xFFFFFFFFu;
 };
@@ -897,6 +909,11 @@ struct RenderSettings {
     // Off, skin takes its light where it lands (its two-lobe highlight
     // stays).
     bool subsurface_scattering = true;
+    // Skin relief (SkinLook's relief_levels and displacement; GPU culling
+    // only, the main view): skinned skin near the camera cut finer, rounded
+    // and displaced, within RendererDesc::relief_triangles a frame. Off:
+    // its triangles as they are.
+    bool skin_relief = true;
     // Characters in the light (lit views, FrameInput::occluders): their
     // bodies shut the sky's and bounced light out round them (a person
     // standing on the ground darkens it round their feet) and give back
@@ -1488,6 +1505,13 @@ struct RenderStats {
     u32 hair_segments = 0;        // and those strands' pieces (two triangles each, a pass)
     u32 hair_left_out = 0;        // draws not drawn: unknown or not yet uploaded grooms, bad numbers, past k_max_hair_draws or the frame's strands
     u32 hair_draws = 0;           // draw calls and dispatches the hair took
+    // Skin relief (from the GPU, a frame or two late): refined triangles drawn, clusters drawn
+    // as relief and left plain for want of room, and the budget step used (each 2^(1/2)
+    // coarser on screen; 8: none: no relief drawn, none fitted, or too many candidates).
+    u32 relief_triangles = 0;
+    u32 relief_clusters = 0;
+    u32 relief_plain = 0;
+    u32 relief_step = 8;
     u32 lights = 0;             // local lights shaded this frame (in view, near enough)
     bool light_overflow = false; // too many: the furthest were left out of some clusters or of the frame
     u32 light_lamps = 0;         // lamps the lights stand for (far lamps merged: each counted)
@@ -1560,6 +1584,10 @@ struct RendererDesc {
     // far from the camera (6 of its ranges) a quarter of that. Made on the
     // first frame with a shadowed light.
     u32 local_shadow_tiles = 192;
+    // Skin relief's refined triangles a frame (RenderSettings::skin_relief),
+    // 4096 to 2^20: 12 bytes each, made at init. Past what the view's skin
+    // takes at full detail, every edge is cut coarser alike.
+    u32 relief_triangles = 1u << 18;
 };
 
 // Where render()'s CPU time goes (Renderer::last_cpu_ms), for finding what
@@ -1976,6 +2004,11 @@ private:
                      const Vec3& background); // the voxel debug view, in place of shading
     void select_on_cpu(const FrameInput& frame, const Mat4& view_proj, u32 height, u32 frame_number);
     void cull_on_gpu(rhi::CommandList& cmd, const FrameData& data);
+    // Skin relief's lists for a raster pass of the main view (relief_build.slang).
+    void build_relief(rhi::CommandList& cmd, const FrameData& data, u32 pass);
+    void draw_relief(rhi::CommandList& cmd, const FrameData& data);
+    void init_relief(const rhi::GraphicsPipelineDesc& raster);
+    bool relief_ready() const; // its lists, and its draw at this many samples
     // GPU culling's steps, into `c` (the view's lists, or the shadow pages').
     gpu::CullPush cull_push(const CullBuffers& c, const FrameData& data, const rhi::TransientMemory& frame,
                             bool streaming_requests);
@@ -2124,6 +2157,12 @@ private:
     bool m_samples_ready = false; // those pipelines were made
     rhi::PipelineHandle m_resolve;
     rhi::PipelineHandle m_skin; // skin.slang
+    // Skin relief (relief_build.slang's passes; vs_relief at one, four and eight samples) and its
+    // lists, made at init (RendererDesc::relief_triangles).
+    rhi::PipelineHandle m_relief_step, m_relief_pick, m_relief_need, m_relief_emit;
+    std::array<rhi::PipelineHandle, 3> m_raster_relief{};
+    rhi::BufferHandle m_relief_patches, m_relief_triangles, m_relief_candidates;
+    u32 m_relief_capacity = 0;
     u32 m_posed = 0;            // skinned meshes posed this frame
     u32 m_posed_clusters = 0;   // clusters the pose pass went over this frame
     std::vector<MeshId> m_skinned; // the skinned meshes live
@@ -2505,6 +2544,7 @@ private:
         std::array<TextureId, 4> textures{};
         TextureId detail = k_no_texture; // skin's detail normals
         u32 detail_levels = 0;           // finer than the uvs' by its tiling
+        TextureId displacement = k_no_texture; // skin relief's, over the uvs
     };
     std::vector<FeedbackMaterial> m_feedback_materials[3];
     std::vector<FeedbackMaterial> m_feedback_now; // this frame's (moved into its slot)
@@ -2595,6 +2635,7 @@ private:
     std::vector<gpu::MeshEntry> m_table; // the mesh table
     std::vector<gpu::Material> m_gpu_materials;
     std::vector<gpu::MaterialWind> m_gpu_wind; // per material, the default last
+    std::vector<float> m_gpu_relief_reach;     // skin relief's per material, the default last (FrameData::relief_reach)
     std::vector<u8> m_material_sways;          // per material (the default last): 1 if it sways
     struct SwayBox {
         u64 square = 0; // the 32 m square of its centre

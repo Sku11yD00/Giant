@@ -659,7 +659,74 @@ GIANT_TEST("geometry: the way a vertex grows: out from every face at its place, 
     skinned.mesh = make_cube();
     skinned.weights.assign(skinned.mesh.vertices.size(), SkinWeights{{0, 0, 0, 0}, {255, 0, 0, 0}});
     const SkinnedClusterMesh posed = build_skinned_clusters(skinned);
-    GIANT_CHECK(!posed.mesh.empty() && posed.mesh.grow.empty());
+    GIANT_CHECK(!posed.mesh.empty() && posed.mesh.grow.size() == posed.mesh.vertices.size());
+    for (const u32 g : posed.mesh.grow) GIANT_CHECK((g >> 24) == 0 && unpack_grow(g) == Vec3{}); // (relief words: none grows)
+}
+
+GIANT_TEST("geometry: skin relief pins: uv seams fixed, hard edges, other weights and open borders flat too") {
+    // A smooth sphere: its seam column has other uvs alone (fixed, still round), its poles
+    // too; everything else free. Closed: no border.
+    SkinnedTriangleMesh ball;
+    ball.mesh = make_sphere(16, 8);
+    ball.weights.assign(ball.mesh.vertices.size(), SkinWeights{{0, 0, 0, 0}, {255, 0, 0, 0}});
+    const auto words_of = [](const SkinnedClusterMesh& m) {
+        GIANT_CHECK(m.mesh.grow.size() == m.mesh.vertices.size());
+        return m.mesh.grow;
+    };
+    const auto at_seam = [](const Vertex& v) {
+        return std::abs(v.position.z) < 1e-6f && v.position.x >= 0.0f; // (the column at phi 0)
+    };
+    const auto at_pole = [](const Vertex& v) { return std::abs(std::abs(v.position.y) - 0.5f) < 1e-6f; };
+    for (const bool levels : {false, true}) {
+        const SkinnedClusterMesh out = build_skinned_clusters(ball, levels);
+        const std::vector<u32> words = words_of(out);
+        usize fixed = 0;
+        for (usize v = 0; v < words.size(); ++v) {
+            const Vertex& x = out.mesh.vertices[v];
+            GIANT_CHECK((words[v] & k_relief_vertex) != 0 && (words[v] & k_relief_flat) == 0);
+            const bool pinned = at_seam(x) || at_pole(x);
+            GIANT_CHECK(((words[v] & k_relief_fixed) != 0) == pinned);
+            fixed += pinned ? 1 : 0;
+        }
+        GIANT_CHECK(fixed > 8 && fixed < words.size() / 2);
+    }
+    // Its top cap cut away: the ring round the hole is an open border (fixed and flat).
+    SkinnedTriangleMesh cut = ball;
+    cut.mesh.indices.clear();
+    for (usize t = 0; t < ball.mesh.indices.size(); t += 3) {
+        const u32* tri = &ball.mesh.indices[t];
+        if (ball.mesh.vertices[tri[0]].uv.v < 0.2f || ball.mesh.vertices[tri[1]].uv.v < 0.2f ||
+            ball.mesh.vertices[tri[2]].uv.v < 0.2f) {
+            continue; // (rows 0 and 1: v 0 and 0.125)
+        }
+        cut.mesh.indices.insert(cut.mesh.indices.end(), tri, tri + 3);
+    }
+    const SkinnedClusterMesh open = build_skinned_clusters(cut);
+    const std::vector<u32> open_words = words_of(open);
+    for (usize v = 0; v < open_words.size(); ++v) {
+        const bool rim = std::abs(open.mesh.vertices[v].uv.v - 0.25f) < 1e-6f;
+        GIANT_CHECK(((open_words[v] & k_relief_flat) != 0) == rim);
+        if (rim) GIANT_CHECK((open_words[v] & k_relief_fixed) != 0);
+    }
+    // A hard edge (a cube's faces meet with their own normals) and corners at one place
+    // with other weights: fixed and flat.
+    SkinnedTriangleMesh cube;
+    cube.mesh = make_cube();
+    cube.weights.assign(cube.mesh.vertices.size(), SkinWeights{{0, 0, 0, 0}, {255, 0, 0, 0}});
+    for (const u32 w : words_of(build_skinned_clusters(cube))) {
+        GIANT_CHECK(w == (k_relief_vertex | k_relief_fixed | k_relief_flat));
+    }
+    SkinnedTriangleMesh other = ball;
+    for (usize v = 0; v < other.mesh.vertices.size(); ++v) {
+        if (at_seam(other.mesh.vertices[v]) && other.mesh.vertices[v].uv.u > 0.5f) other.weights[v].joints[0] = 1;
+    }
+    const SkinnedClusterMesh torn = build_skinned_clusters(other);
+    const std::vector<u32> torn_words = words_of(torn);
+    for (usize v = 0; v < torn_words.size(); ++v) {
+        const Vertex& x = torn.mesh.vertices[v];
+        if (at_seam(x) && !at_pole(x)) GIANT_CHECK((torn_words[v] & k_relief_flat) != 0);
+        if (!at_seam(x) && !at_pole(x)) GIANT_CHECK(torn_words[v] == k_relief_vertex);
+    }
 }
 
 GIANT_TEST("geometry: tangents follow the uvs; mirrored uv seams split, kept tangents stay") {

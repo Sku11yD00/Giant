@@ -56,6 +56,10 @@ struct CcMaterial {
     // Image files, as the JSON names them (from its folder, '/'; "" for none).
     std::string base_color, normal, roughness, metallic, occlusion, opacity;
     std::string micro_normal; // the skin's (teeth's, tongue's) fine normal map
+    // "Textures"."Displacement" (exports with Bake Normal to Displacement): its height map, and
+    // its "Strength" (0 to 100; 100 when the file gives none).
+    std::string displacement;
+    double displacement_strength = 100.0;
     // The shader's numbers by their names in the file ("MicroNormal Tiling",
     // "Iris UV Radius"): the finite ones.
     std::map<std::string, double, std::less<>> numbers;
