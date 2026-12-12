@@ -1003,7 +1003,9 @@ float4 ps_main(WaterVaryings i) : SV_Target {
         // has that from the voxels' bounce, which the water pass does not trace (that cost
         // a quarter more). With the sky's alone, shaded snow on ice read bluer and darker
         // than shaded snow on its banks: PC ice1, 52/77/89 against 65/84/85 at 16:00.)
-        const float3 banks = k_ice_snow * f.sun_light.rgb * (saturate(f.sun_direction.y) * sky.snow_cover * k_ice_banks * 0.31830989);
+        // (Under a cloud's shadow the banks lie in it too.)
+        const float3 banks = k_ice_snow * f.sun_light.rgb *
+                             (saturate(f.sun_direction.y) * saturate(sky.snow_cover) * cloud_shadow(sky, p) * k_ice_banks * 0.31830989);
         float3 ice_light = albedo * (sky_up * k_ice_sky + banks + f.sun_light.rgb * (saturate(dot(n, l)) * sun * 0.31830989));
         if (have) {
             ice_light += albedo * lamp_diffuse(e, f, i.position.xy, p, own_view_z, n);
