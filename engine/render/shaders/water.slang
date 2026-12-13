@@ -106,8 +106,8 @@ static const float k_ice_sky = 0.85;        // share of the open sky's light it 
 static const float k_ice_banks = 0.15;      // share of the sun's light on snowed banks they give back to it
 static const float k_caustic_fade = 10.0;    // metres of depth over which caustics blur away (e-folding)
 static const float k_caustic_ripples = 3.0;  // the waves' curvature taken this many times: they stand for many finer ripples, which focus more
-static const float k_empty_bend_full = 0.99939; // cos 2 degrees: the cone starts where the mirrored view saw nothing (ps_main)
-static const float k_empty_bend_none = 0.99619; // cos 5 degrees: from here on it starts at the surface again
+static const float k_empty_bend_full = 0.99756; // cos 4 degrees: the cone starts where the mirrored view saw nothing (ps_main)
+static const float k_empty_bend_none = 0.99027; // cos 8 degrees: from here on it starts at the surface again
 static const float k_water_cone = 0.05;      // the voxel cone's width (tangent) for the mirror (trace_reflection widens it to a sixth of its distance)
 static const uint k_seen_step = 8;           // one water pixel in this many each way is counted (Renderer::water_seen)
 static const float k_planar_ray = 20.0;      // metres along the mirror direction at which the mirrored view is looked up (what a wave's lean moves the image by)
@@ -960,8 +960,9 @@ float4 ps_main(WaterVaryings i) : SV_Target {
             // texels round it, nothing it could draw lies on the ray (out to planar_far from the
             // mirrored eye; whole things are culled by their bounds, so none is cut short). The
             // cone, along the waves' mirror direction, starts that far out only where the two
-            // directions are within a couple of degrees, fading to none by five, and by how much
-            // the point is on the plane: no seam where either changes.
+            // directions are within four degrees (the cone's own samples are about ten across),
+            // fading to none by eight, and by how much the point is on the plane: no seam where
+            // either changes.
             const float3 r_flat = reflect(v, e.planar_plane.xyz);
             const float bend = saturate((dot(r_up, r_flat) - k_empty_bend_none) / (k_empty_bend_full - k_empty_bend_none));
             if (r_flat.y > 0.0 && bend > 0.0 && e.planar_far > 0.0) {
@@ -975,15 +976,22 @@ float4 ps_main(WaterVaryings i) : SV_Target {
                         Texture2D<float> image_depth = read_texture_float(e.planar_depth);
                         uint image_w, image_h;
                         image_depth.GetDimensions(image_w, image_h);
-                        const int2 corner = int2(floor(flat_uv * float2(image_w, image_h) - 0.5));
-                        bool empty = true;
+                        const float2 size = float2(image_w, image_h);
+                        const float2 at_texel = flat_uv * size - 0.5;
+                        const int2 corner = int2(floor(at_texel));
+                        const float2 part = at_texel - float2(corner);
+                        const int2 first = int2(floor(e.planar_box.xy * size));
+                        const int2 last = int2(floor(e.planar_box.zw * size));
+                        // (The empty texels' bilinear share, squared: no seam a texel out from what
+                        // the view drew, where the cone's wide samples gave a soft edge.)
+                        float empty = 0.0;
                         for (int tap = 0; tap < 4; ++tap) {
-                            const int2 texel = clamp(corner + int2(tap & 1, tap >> 1), int2(0, 0), int2(image_w - 1, image_h - 1));
-                            empty = empty && !(image_depth.Load(int3(texel, 0)) > 0.0);
+                            const int2 step = int2(tap & 1, tap >> 1);
+                            const int2 texel = clamp(corner + step, first, last);
+                            const float weight = (step.x != 0 ? part.x : 1.0 - part.x) * (step.y != 0 ? part.y : 1.0 - part.y);
+                            empty += image_depth.Load(int3(texel, 0)) > 0.0 ? 0.0 : weight;
                         }
-                        if (empty) {
-                            empty_to = 0.9 * max(e.planar_far - length(p - mirrored_eye), 0.0) * bend * on_plane;
-                        }
+                        empty_to = 0.9 * max(e.planar_far - length(p - mirrored_eye), 0.0) * bend * on_plane * empty * empty;
                     }
                 }
             }
