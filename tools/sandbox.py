@@ -3,7 +3,7 @@
 growth system at work, on keys.
 
     python sandbox.py <path to giant_editor> [--character FILE]
-                      [--animations FILE...] [--figure FILE]
+                      [--animations FILE...] [--figure FILE] [--mannequin]
                       [--clock SPEED] [--check] [editor options...]
 
 The editor opens, builds the town by commands (as any game would: nothing
@@ -60,13 +60,15 @@ option; it can be given again. Needs --character.
 The character and animations given are remembered (sandbox_last.json,
 beside this script): run with neither and the last ones are used again,
 while their files are still there. `--mannequin`: the stand-in this time
-(what is remembered is kept).
+(what is remembered is kept). `--check` neither reads nor writes it.
+`--animations` alone adds its files to the remembered character's.
 `--figure FILE`: the body drawn as yours in third person (default: the
 stand-in).
 
 The script stays connected while you play (it keeps her size on screen):
 close the editor's window to end it. Nothing is saved: a size, a hand, a
-ride and the keys' targets belong to this run.
+ride and the keys' targets belong to this run (only the character and
+animations given are remembered, as above).
 
 `--check` (no window needed: add --hidden --backend null): builds the
 same town, presses every key through `press_key` and checks what each
@@ -291,8 +293,6 @@ def parse(argv):
             out["mannequin"] = True
         else:
             out["options"].append(arg)
-    if out["animations"] and out["character"] is None:
-        raise SystemExit("--animations wants --character: the files' clips are added to her")
     return out
 
 
@@ -302,6 +302,8 @@ LAST = os.path.join(os.path.dirname(os.path.abspath(__file__)), "sandbox_last.js
 def remembered(wanted, last=LAST):
     """`wanted` with the character and animations of the last run that gave one, when this one gives none (not
     --mannequin, not --check) and those files are all still there; and what is given now remembered."""
+    if wanted["check"]:
+        return wanted
     if wanted["character"] is not None:
         try:
             with open(last, "w", encoding="utf-8") as f:
@@ -309,7 +311,7 @@ def remembered(wanted, last=LAST):
         except OSError:
             pass  # (a folder it may not write to: nothing remembered)
         return wanted
-    if wanted["mannequin"] or wanted["check"]:
+    if wanted["mannequin"]:
         return wanted
     try:
         with open(last, encoding="utf-8") as f:
@@ -323,7 +325,8 @@ def remembered(wanted, last=LAST):
         print(f"sandbox: the character used last ({character}) or one of its animations is gone: the stand-in")
         return wanted
     print(f"sandbox: your character from last time: {character} (--mannequin for the stand-in)")
-    return dict(wanted, character=character, animations=animations)
+    # (Animation files given now are added to hers.)
+    return dict(wanted, character=character, animations=animations + [a for a in wanted["animations"] if a not in animations])
 
 
 def rest_clip(names):
@@ -657,6 +660,8 @@ def check(editor, her, body, plan, town_h):
 
 def main():
     wanted = remembered(parse(sys.argv))
+    if wanted["animations"] and wanted["character"] is None:
+        raise SystemExit("--animations wants --character (given now or last time): the files' clips are added to her")
     editor = Editor(wanted["editor"], wanted["options"], "sandbox", timeout=7 * 24 * 3600)
     try:
         with tempfile.TemporaryDirectory() as folder:

@@ -167,6 +167,16 @@ def main():
         check(remembered(parse(["sandbox.py", "editor", "--mannequin"]), last)["character"] is None,
               "--mannequin: the stand-in")
         check(remembered(parse(["sandbox.py", "editor", "--check"]), last)["character"] is None, "--check: as given")
+        other = os.path.join(folder, "other.glb")
+        open(other, "wb").close()
+        remembered(parse(["sandbox.py", "editor", "--character", other, "--check"]), last)
+        check(remembered(parse(["sandbox.py", "editor"]), last)["character"] == given["character"],
+              "--check with a character remembers nothing")
+        more = os.path.join(folder, "run.fbx")
+        open(more, "wb").close()
+        added = remembered(parse(["sandbox.py", "editor", "--animations", more, walk]), last)
+        check(added["character"] == given["character"] and added["animations"] == given["animations"] + [more.replace("\\", "/")],
+              f"--animations alone: added to the remembered character's: {added}")
         check(remembered(parse(["sandbox.py", "editor"]), os.path.join(folder, "none.json"))["character"] is None,
               "nothing remembered: the stand-in")
         with open(last, "w", encoding="utf-8") as f:
@@ -183,8 +193,7 @@ def main():
                       ["sandbox.py", "editor", "--clock", "-1"],
                       ["sandbox.py", "editor", "--character", mine, "--animations"],
                       ["sandbox.py", "editor", "--character", mine, "--animations", "--check"],
-                      ["sandbox.py", "editor", "--character", mine, "--animations", os.path.join(folder, "none.fbx")],
-                      ["sandbox.py", "editor", "--animations", idle]):
+                      ["sandbox.py", "editor", "--character", mine, "--animations", os.path.join(folder, "none.fbx")]):
             try:
                 parse(wrong)
                 check(False, f"{wrong} should be refused")

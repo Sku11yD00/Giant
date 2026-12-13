@@ -8798,7 +8798,11 @@ and load, settings), which also route the real mouse and keys to screens.
   kept from the stand-in person); the clock runs an hour every three minutes
   from late afternoon, so dusk comes after about ten. She stands
   across the square from the player (`--character FILE`: any rigged
-  file, read where it is; else `gate_person.py`'s stand-in, also the
+  file, read where it is, remembered with its `--animations` in
+  `tools/sandbox_last.json` beside the script, git-ignored, so a run
+  that names none uses them again while their files are there:
+  `--mannequin` the stand-in for one run, `--check` neither reads nor
+  writes it; else `gate_person.py`'s stand-in, also the
   townsfolk's look and the player's figure, `--figure FILE` for
   another), her clips motion matched (standing in her idle, or her
   first clip, until they are read; a file with no clips stands in its
@@ -8819,7 +8823,7 @@ and load, settings), which also route the real mouse and keys to screens.
   of reach, an order's or a hand's `why`, a refused key's own error; shown for
   eight seconds from when it comes up or a key is pressed: `Notes`); a command refused there (her
   entity gone with another scene) is passed over, and only the editor
-  closing ends it. Nothing is packaged or saved: a size, a hand, a ride
+  closing ends it. Nothing else is packaged or saved: a size, a hand, a ride
   and the figure are a run's own, and the keys name her by an entity id
   that only this scene has. `--check` builds the same town on any
   device, presses every key through `press_key` and follows each
