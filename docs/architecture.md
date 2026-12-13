@@ -956,7 +956,8 @@ an offline cooker can use it without a device.
   Leaves made as triangles of their own (a two-sided material with
   `canopy`: "Trees made from rules") are sorted apart, for by the rule
   above each leaf is a surface and a crown's every pixel an edge of
-  three: samples of one such instance within 2% in depth of its first
+  three (and hair on cards with them, layer on layer of cut-out cards:
+  "Hair on cards"): samples of one such instance within 2% in depth of its first
   are one surface (shown by the triangle most of them see, at its
   depth), a pixel whose own surface is a leaf lists one other at
   most, and one whose own surface is no leaf lists one leaf among its
@@ -3805,8 +3806,17 @@ cut-out edges against anything else are multisampling's, so thin tips
 over a face or the sky fade by their share of a pixel with no blending
 over frames; a card's edge over another card of the same head, a few
 millimetres behind, is one surface to `samples.slang` (as a leaf over
-its neighbour is) and shaded once, so edges inside the hair are as
-sharp as the cut-out. Each eye of a headset draws it as it draws any
+its neighbour is: samples of one hair-card instance within 2% of the
+distance of each other, shown by the card most of them see) and shaded
+once, so edges inside the hair are as sharp as the cut-out; a pixel whose
+own surface is hair lists one other surface at most, and any other pixel
+one hair surface among its others
+(`RenderSettings::multisampling_hair_layers`, on as it comes). Before
+that was so (the rule for one surface's depths running on, half a
+percent, held only for a head seen from afar) nearly every pixel of a
+hairstyle was an edge of three hair surfaces, each shaded in full: 12 ms
+of shading at 4K with a giant's hair over half the screen, the owner's
+RTX 5090, 2026-12-13. Off, to compare: the layers shaded apart. Each eye of a headset draws it as it draws any
 mesh; nothing in it reads the pixel's place or the frame's number. The
 ambient light is the plain material's (no strand lobe for the sky's
 light yet), cards cast the shadows their cut-outs do (no softening for
