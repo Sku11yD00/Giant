@@ -693,14 +693,19 @@ struct KeyBind {
     std::string key;
     std::string command;
     std::string args = "{}";
+    // What it does, in the player's words ("she grows"): how the pause menu's Controls page lists it
+    // (empty: it is not listed there).
+    std::string label;
     bool operator==(const KeyBind&) const = default;
 };
 inline constexpr usize k_max_key_binds = 64;
 inline constexpr usize k_max_key_bind_args = 2048; // bytes of `args`
+inline constexpr usize k_max_key_bind_label = 80;  // bytes of `label`
 // What is wrong with one (empty: nothing): a key of 1 to 16 lower-case
 // letters, digits and underscores; a command of 1 to 64 letters, digits and
 // underscores beginning with a letter; args the text of a JSON object of at
-// most k_max_key_bind_args bytes. (Whether the key and command exist, the
+// most k_max_key_bind_args bytes; a label of at most k_max_key_bind_label
+// bytes with no control characters. (Whether the key and command exist, the
 // command is one a key may run and takes the args, is for who runs it.)
 std::string key_bind_problem(const KeyBind& bind);
 

@@ -19,6 +19,11 @@ Entity named(const char* name, Shape shape = Shape::cube) {
     return e;
 }
 bool contains(const std::string& text, const char* part) { return text.find(part) != std::string::npos; }
+usize count(const std::string& text, const char* part) {
+    usize n = 0;
+    for (usize at = text.find(part); at != std::string::npos; at = text.find(part, at + 1)) ++n;
+    return n;
+}
 } // namespace
 
 GIANT_TEST("world: entities get stable, never reused ids") {
@@ -1579,9 +1584,10 @@ GIANT_TEST("world: hair cards save and load with entities, scatter items and kit
 GIANT_TEST("world: key binds save and load with a scene and a world, only when there are some, and are checked") {
     Scene scene;
     GIANT_CHECK(!contains(save_scene(scene), "key_binds"));
-    scene.key_binds = {{"f1", "get_scene", "{}"}, {"g", "grow", R"({"id":3,"to":20.5})"}};
+    scene.key_binds = {{"f1", "get_scene", "{}", ""}, {"g", "grow", R"({"id":3,"to":20.5})", "she grows"}};
     const std::string text = save_scene(scene);
-    GIANT_CHECK(contains(text, "key_binds") && contains(text, "\"to\": 20.5"));
+    GIANT_CHECK(contains(text, "key_binds") && contains(text, "\"to\": 20.5") && contains(text, "\"label\": \"she grows\""));
+    GIANT_CHECK(count(text, "\"label\"") == 1); // (none written for a bind with none)
     Scene loaded;
     GIANT_CHECK(!load_scene(text, loaded).has_value() && loaded.key_binds == scene.key_binds);
     GIANT_CHECK(save_scene(loaded) == text);
@@ -1604,10 +1610,11 @@ GIANT_TEST("world: key binds save and load with a scene and a world, only when t
     for (const char* bad : {R"({})", R"([{}])", R"([{"key": "g"}])", R"([{"command": "grow"}])", R"([{"key": "G", "command": "grow"}])",
                             R"([{"key": "", "command": "grow"}])", R"([{"key": "g", "command": "1grow"}])",
                             R"([{"key": "g", "command": "grow now"}])", R"([{"key": "g", "command": "grow", "args": [1]}])",
-                            R"([{"key": "g", "command": "grow", "held": true}])",
+                            R"([{"key": "g", "command": "grow", "held": true}])", R"([{"key": "g", "command": "grow", "label": 1}])",
+                            R"([{"key": "g", "command": "grow", "label": "two\nlines"}])",
                             R"([{"key": "g", "command": "grow"}, {"key": "g", "command": "speak"}])"}) {
         Scene refused;
-        refused.key_binds = {{"k", "kept", "{}"}};
+        refused.key_binds = {{"k", "kept", "{}", ""}};
         const auto error =
             load_scene(std::string(R"({"format": "giant-scene", "version": 1, "key_binds": )") + bad + "}", refused);
         GIANT_CHECK(error.has_value() && contains(error->message, "key_binds"));
@@ -1625,10 +1632,13 @@ GIANT_TEST("world: key binds save and load with a scene and a world, only when t
     GIANT_CHECK(!load_scene(R"({"format": "giant-scene", "version": 1, "key_binds": [{"key": "g", "command": "grow"}, {"key": "f1", "command": "speak"}]})", sorted).has_value());
     GIANT_CHECK(sorted.key_binds.size() == 2 && sorted.key_binds[0].key == "f1" && sorted.key_binds[1].key == "g");
     // What is wrong with one.
-    GIANT_CHECK(key_bind_problem({"g", "grow", "{}"}).empty() && key_bind_problem({"left_shift", "set_footfalls", R"({"sound":1})"}).empty());
-    GIANT_CHECK(!key_bind_problem({"g", "grow", "[]"}).empty() && !key_bind_problem({"g", "", "{}"}).empty());
-    GIANT_CHECK(!key_bind_problem({"g", "grow", "{nonsense"}).empty() && !key_bind_problem({"g", "grow", ""}).empty());
-    GIANT_CHECK(!key_bind_problem({"a_key_name_too_long", "grow", "{}"}).empty() && !key_bind_problem({"g", "_grow", "{}"}).empty());
+    GIANT_CHECK(key_bind_problem({"g", "grow", "{}", ""}).empty() && key_bind_problem({"left_shift", "set_footfalls", R"({"sound":1})", ""}).empty());
+    GIANT_CHECK(!key_bind_problem({"g", "grow", "[]", ""}).empty() && !key_bind_problem({"g", "", "{}", ""}).empty());
+    GIANT_CHECK(!key_bind_problem({"g", "grow", "{nonsense", ""}).empty() && !key_bind_problem({"g", "grow", "", ""}).empty());
+    GIANT_CHECK(!key_bind_problem({"a_key_name_too_long", "grow", "{}", ""}).empty() && !key_bind_problem({"g", "_grow", "{}", ""}).empty());
+    GIANT_CHECK(key_bind_problem({"g", "grow", "{}", "she grows by half again"}).empty());
+    GIANT_CHECK(!key_bind_problem({"g", "grow", "{}", std::string(k_max_key_bind_label + 1, 'x')}).empty() &&
+                !key_bind_problem({"g", "grow", "{}", "tab\there"}).empty());
 }
 
 GIANT_TEST("world: a player start saves and loads with a scene and a world, only when set, and is checked") {

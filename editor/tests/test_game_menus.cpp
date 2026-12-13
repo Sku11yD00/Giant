@@ -327,6 +327,59 @@ GIANT_TEST("game menus: Esc pauses play; buttons by mouse, keys and MCP; saves m
     std::filesystem::remove_all(folder, ec);
 }
 
+GIANT_TEST("game menus: the Controls page lists the player's keys and the world's labelled binds, by key, and goes back") {
+    const std::filesystem::path folder = fresh_folder();
+    {
+        Stage stage(folder, false);
+        GIANT_CHECK(stage.device != nullptr);
+        if (stage.device == nullptr) return;
+        GameMenus& menus = *stage.menus;
+        GameUi& game_ui = *stage.game_ui;
+        GIANT_CHECK(game_ui.screen("menu.controls") != nullptr);
+        // Two labelled binds and one without (not listed); kept by key whatever order they came in.
+        stage.state.scene.key_binds = {{"g", "grow", "{}", "she grows"}, {"page_up", "set_player_view", "{}", "the camera further"},
+                                       {"t", "speak", "{}", ""}};
+        GIANT_CHECK(stage.run("play", {{"on", true}}).ok);
+        stage.frame();
+        stage.input.push_back(key(platform::Key::escape));
+        stage.frame();
+        stage.frame();
+        GIANT_CHECK(menus.menu() == GameMenus::Menu::pause && game_ui.screen("menu.pause")->shown("controls"));
+        GIANT_CHECK(stage.run("ui_click", {{"screen", "menu.pause"}, {"id", "controls"}}).ok);
+        stage.frame();
+        GIANT_CHECK(menus.menu() == GameMenus::Menu::controls && menus.paused() && game_ui.values.truthy("menu.controls"));
+        GIANT_CHECK(game_ui.values.truthy("controls.0.shown") && game_ui.values.truthy("controls.1.shown") &&
+                    !game_ui.values.truthy("controls.2.shown") && !game_ui.values.truthy("controls.more"));
+        const Json listed = stage.run("get_menu").value["controls"];
+        const usize own = GameMenus::player_controls().size();
+        GIANT_CHECK(listed.size() == own + 2 && listed[own]["keys"] == "G" && listed[own]["what"] == "she grows" &&
+                    listed[own + 1]["keys"] == "Page Up" && listed[own + 1]["bound"] == true && !listed[0].contains("bound"));
+        // Esc goes back to the pause menu, as Back does.
+        stage.input.push_back(key(platform::Key::escape));
+        stage.frame();
+        GIANT_CHECK(menus.menu() == GameMenus::Menu::pause);
+        GIANT_CHECK(stage.run("open_menu", {{"menu", "controls"}}).value["menu"] == "controls");
+        stage.frame(); // (laid out: its Back shown)
+        GIANT_CHECK(stage.run("ui_click", {{"screen", "menu.controls"}, {"id", "back"}}).ok);
+        stage.frame();
+        GIANT_CHECK(menus.menu() == GameMenus::Menu::pause);
+        // More than the page holds: the rest counted.
+        stage.state.scene.key_binds.clear();
+        for (usize i = 0; i < GameMenus::k_control_rows + 3; ++i) {
+            stage.state.scene.key_binds.push_back({"k" + std::to_string(i), "speak", "{}", "speaks " + std::to_string(i)});
+        }
+        menus.open(GameMenus::Menu::controls);
+        GIANT_CHECK(game_ui.values.truthy("controls." + std::to_string(GameMenus::k_control_rows - 1) + ".shown") &&
+                    game_ui.values.truthy("controls.more"));
+    }
+    // Names as a player reads them.
+    GIANT_CHECK(GameMenus::key_shown("g") == "G" && GameMenus::key_shown("f1") == "F1" && GameMenus::key_shown("f12") == "F12" &&
+                GameMenus::key_shown("page_down") == "Page Down" && GameMenus::key_shown("left_bracket") == "Left Bracket" &&
+                GameMenus::key_shown("1") == "1" && GameMenus::key_shown("tab") == "Tab");
+    std::error_code ec;
+    std::filesystem::remove_all(folder, ec);
+}
+
 GIANT_TEST("game menus: a new game begins at the world's player start, the main menu standing over the view from it") {
     const std::filesystem::path folder = fresh_folder();
     {

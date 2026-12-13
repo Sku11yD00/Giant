@@ -82,8 +82,8 @@ GIANT_TEST("key binds: every key has a name that finds it again, and the player'
         const Key k = static_cast<Key>(i);
         const std::string_view name = key_name(k);
         GIANT_CHECK(!name.empty() && name.size() <= 16 && key_from_name(name) == k);
-        GIANT_CHECK(world::key_bind_problem({std::string(name), "grow", "{}"}).empty());
-        GIANT_CHECK(key_bind_refusal({std::string(name), "grow", "{}"}).empty() == !key_kept_from_binds(k));
+        GIANT_CHECK(world::key_bind_problem({std::string(name), "grow", "{}", ""}).empty());
+        GIANT_CHECK(key_bind_refusal({std::string(name), "grow", "{}", ""}).empty() == !key_kept_from_binds(k));
     }
     GIANT_CHECK(key_name(Key::unknown).empty() && key_name(Key::count).empty());
     GIANT_CHECK(!key_from_name("") && !key_from_name("G") && !key_from_name("n1") && !key_from_name("f13"));
@@ -103,12 +103,12 @@ GIANT_TEST("key binds: every key has a name that finds it again, and the player'
                            "clear_weather", "set_entity", "", "grow "}) {
         GIANT_CHECK(!key_may_run(no));
     }
-    GIANT_CHECK(!key_bind_refusal({"g", "save_scene", "{}"}).empty() && !key_bind_refusal({"f13", "grow", "{}"}).empty());
+    GIANT_CHECK(!key_bind_refusal({"g", "save_scene", "{}", ""}).empty() && !key_bind_refusal({"f13", "grow", "{}", ""}).empty());
     for (const std::string_view name : key_commands()) GIANT_CHECK(key_may_run(name));
     // Nor with args that have a command do all its work at once, or that are no object.
-    GIANT_CHECK(key_bind_refusal({"g", "save_game", R"({"name":"quick"})"}).empty());
+    GIANT_CHECK(key_bind_refusal({"g", "save_game", R"({"name":"quick"})", ""}).empty());
     for (const char* args : {R"({"name":"quick","wait":true})", R"({"force":false})", R"({"resolve":true})", "[]", "{nonsense"}) {
-        GIANT_CHECK(!key_bind_refusal({"g", "save_game", args}).empty());
+        GIANT_CHECK(!key_bind_refusal({"g", "save_game", args, ""}).empty());
     }
 }
 
@@ -126,13 +126,20 @@ GIANT_TEST("key bind commands: a key is bound, replaced, read, unbound and undon
     r = f.run("get_key_binds");
     GIANT_CHECK(r.value["binds"].size() == 3 && r.value["binds"][0]["key"] == "1" && r.value["binds"][1]["key"] == "f1" &&
                 r.value["binds"][2]["key"] == "g" && r.value["binds"][1]["args"] == Json::object());
-    GIANT_CHECK((f.state.scene.key_binds[1] == world::KeyBind{"f1", "speak", "{}"}));
+    GIANT_CHECK((f.state.scene.key_binds[1] == world::KeyBind{"f1", "speak", "{}", ""}));
     // Bound again: replaced, one undo step; bound as it is: no step at all.
     GIANT_CHECK(f.run("bind_key", {{"key", "g"}, {"command", "grow"}, {"args", {{"by", 5}}}}).ok);
     GIANT_CHECK(f.state.scene.key_binds.size() == 3 && f.state.scene.key_binds[2].args == R"({"by":5})");
     const usize steps = f.commands.undo_names().size();
     GIANT_CHECK(f.run("bind_key", {{"key", "g"}, {"command", "grow"}, {"args", {{"by", 5}}}}).ok && f.commands.undo_names().size() == steps);
     GIANT_CHECK(f.run("undo").ok && f.state.scene.key_binds[2].args == R"({"by":2})");
+    // A label, said by get_key_binds; too long, or on two lines, refused.
+    r = f.run("bind_key", {{"key", "g"}, {"command", "grow"}, {"args", {{"by", 2}}}, {"label", "she grows"}});
+    GIANT_CHECK(r.ok && r.value["binds"][2]["label"] == "she grows" && !r.value["binds"][0].contains("label"));
+    GIANT_CHECK(f.state.scene.key_binds[2].label == "she grows");
+    GIANT_CHECK(!f.run("bind_key", {{"key", "g"}, {"command", "grow"}, {"label", std::string(81, 'x')}}).ok);
+    GIANT_CHECK(!f.run("bind_key", {{"key", "g"}, {"command", "grow"}, {"label", "two\nlines"}}).ok);
+    GIANT_CHECK(f.run("undo").ok && f.state.scene.key_binds[2].label.empty());
     GIANT_CHECK(f.run("redo").ok && f.state.scene.key_binds[2].args == R"({"by":5})");
     // Refused, and nothing changed: no such key, the player's own, no such command, one no key may run, args the command does not take.
     const std::vector<world::KeyBind> before = f.state.scene.key_binds;
@@ -185,7 +192,7 @@ GIANT_TEST("key bind commands: a key a file bound in another order is replaced, 
         {"key": "g", "command": "grow", "args": {"by": 1}}, {"key": "f1", "command": "speak"}]})", f.state.scene).has_value());
     GIANT_CHECK(f.state.scene.key_binds.size() == 2 && f.state.scene.key_binds[0].key == "f1"); // (by key, once loaded)
     // (And one put there out of order by code.)
-    f.state.scene.key_binds = {{"g", "grow", R"({"by":1})"}, {"f1", "speak", "{}"}};
+    f.state.scene.key_binds = {{"g", "grow", R"({"by":1})", ""}, {"f1", "speak", "{}", ""}};
     GIANT_CHECK(f.run("bind_key", {{"key", "g"}, {"command", "grow"}, {"args", {{"by", 3}}}}).ok);
     GIANT_CHECK(f.state.scene.key_binds.size() == 2 && f.state.scene.key_binds[0].key == "f1" && f.state.scene.key_binds[1].args == R"({"by":3})");
     world::Scene loaded;
@@ -231,7 +238,7 @@ GIANT_TEST("key binds: a bound key's command runs once a press, off the undo his
     GIANT_CHECK(f.press({Fixture::key(Key::x)}) == 0 && f.spoken == 2);
     f.menu = false;
     // A command that is gone by the press, and args it no longer takes: said, nothing run.
-    f.state.scene.key_binds = {{"j", "ride", "{}"}, {"k", "grow", R"({"by":"much"})"}, {"z", "grow", "{nonsense"}};
+    f.state.scene.key_binds = {{"j", "ride", "{}", ""}, {"k", "grow", R"({"by":"much"})", ""}, {"z", "grow", "{nonsense", ""}};
     GIANT_CHECK(f.press({Fixture::key(Key::j)}) == 1 && !f.keys.last()->ok && f.keys.last()->error.find("unknown command") != std::string::npos);
     GIANT_CHECK(f.press({Fixture::key(Key::k)}) == 1 && !f.keys.last()->ok && f.grown == 40.0);
     GIANT_CHECK(f.press({Fixture::key(Key::z)}) == 1 && !f.keys.last()->ok && f.grown == 40.0);

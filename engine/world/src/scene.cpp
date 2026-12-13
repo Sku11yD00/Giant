@@ -937,6 +937,7 @@ Json key_binds_json(const std::vector<KeyBind>& binds) {
         // (Text that is no object is kept out of the file: it would not load.)
         Json args = Json::parse(b.args, nullptr, false);
         if (args.is_object() && !args.empty()) one["args"] = std::move(args);
+        if (!b.label.empty()) one["label"] = b.label;
         list.push_back(std::move(one));
     }
     return list;
@@ -1541,6 +1542,10 @@ std::string key_bind_problem(const KeyBind& bind) {
     if (bind.args.size() > k_max_key_bind_args || !Json::parse(bind.args, nullptr, false).is_object()) {
         return "args must be an object of at most " + std::to_string(k_max_key_bind_args) + " bytes";
     }
+    if (bind.label.size() > k_max_key_bind_label ||
+        std::any_of(bind.label.begin(), bind.label.end(), [](char ch) { return static_cast<unsigned char>(ch) < 0x20 || ch == 0x7f; })) {
+        return "label must be at most " + std::to_string(k_max_key_bind_label) + " bytes of text on one line";
+    }
     return {};
 }
 
@@ -1854,6 +1859,7 @@ void read_key_binds(Reader& root, std::vector<KeyBind>& out, std::string& error)
         KeyBind b;
         r.string("key", b.key, true, 16);
         r.string("command", b.command, true, 64);
+        r.string("label", b.label, false, k_max_key_bind_label);
         if (const Json* args = r.get("args", false); args != nullptr && r.ok()) {
             if (!args->is_object()) {
                 r.fail("args", "must be an object");

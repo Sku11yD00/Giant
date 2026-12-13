@@ -56,7 +56,7 @@ struct EditorState;
 
 class GameMenus {
 public:
-    enum class Menu : u8 { none, pause, saves, settings, main, loading };
+    enum class Menu : u8 { none, pause, saves, settings, main, loading, controls };
     static const char* to_string(Menu menu);
 
     // Its screens loaded on `state.game_ui` (none: nothing shown).
@@ -168,6 +168,19 @@ public:
     bool reading() const { return m_reading; }
     void wait();
     static constexpr usize k_rows = 8;
+
+    // The Controls page (pause menu and main menu): the player's own keys, then the keys the world
+    // binds that have a label (world::KeyBind::label), by key, k_control_rows at most (the rest
+    // counted under them). `keys` as the player reads them ("G", "Page Up", "F1").
+    struct Control {
+        std::string keys, what;
+    };
+    static const std::vector<Control>& player_controls();
+    // The world's labelled binds as the page lists them now (all of them, past k_control_rows too).
+    std::vector<Control> bound_controls() const;
+    static constexpr usize k_control_rows = 24;
+    // A key's name as binds keep it ("page_up") as the player reads it ("Page Up").
+    static std::string key_shown(std::string_view name);
 
     // The values the menus' screens show (menu.*, saves.*, slot.N.*,
     // settings.*) set again: done as they change, and after MCP sets values.
