@@ -1402,7 +1402,16 @@ GIANT_TEST("voxel scene: small instances are stand-ins, held once built; big one
         GIANT_CHECK(b.voxels->holds_all(0, 1, {}, {}, all) && !b.voxels->holds_all(0, 2, {}, {}, all) &&
                     b.voxels->holds_all(0, 2, second, {}, all) && b.voxels->holds_all(0, 2, {}, second, all) &&
                     !b.voxels->holds_all(0, 3, second, {}, all));
+        // In two steps (a far cell's square): the box round the copies, then the bricks under it.
+        const std::array<u32, 1> first{0};
+        const std::array<u32, 2> both{0, 1};
+        DVec3 lo{}, hi{};
+        GIANT_CHECK(!b.voxels->stand_ins_box(both, lo, hi)); // (the big one is no stand-in)
+        GIANT_CHECK(b.voxels->stand_ins_box(first, lo, hi) && lo.x < 0.3 && hi.x > 0.3);
+        GIANT_CHECK(b.voxels->holds_these_in(first, lo, hi, all) == b.voxels->holds_these(first, all));
+        GIANT_CHECK(b.voxels->holds_these_in(first, lo, hi, all));
     }
+    const u64 stamp = b.voxels->copies_stamp();
     u32 packed = 0;
     GIANT_CHECK(b.voxel_at({0.8, 1.1, 0.2}, packed) && b.stand_in);   // the small cube's +X face
     GIANT_CHECK(b.voxel_at({-3.8, 2.1, -5.2}, packed) && !b.stand_in); // the big one's
@@ -1410,6 +1419,14 @@ GIANT_TEST("voxel scene: small instances are stand-ins, held once built; big one
     b.instances[0].position = {1.3, 1.1, 0.2};
     b.step(0.0f);
     GIANT_CHECK(!b.voxels->holds(0));
+    GIANT_CHECK(b.voxels->copies_stamp() != stamp); // (a box worked out before is not to be used again)
+    {
+        // While its bricks are built again: not held, by the two steps either (whatever box is asked).
+        VoxelScene::Seen seen;
+        const std::array<u32, 1> first{0};
+        DVec3 lo{}, hi{};
+        GIANT_CHECK(b.voxels->stand_ins_box(first, lo, hi) && !b.voxels->holds_these_in(first, lo, hi, seen));
+    }
     {
         VoxelScene::Seen seen;
         GIANT_CHECK(!b.voxels->holds(0, seen) && !b.voxels->holds(0, seen));

@@ -236,6 +236,14 @@ public:
     bool holds_all(u32 first, u32 count, std::span<const u32> holes, std::span<const u32> kept, Seen& seen) const;
     // The same of the instances listed: each held as it is, and the bricks under them all asked once.
     bool holds_these(std::span<const u32> indices, Seen& seen) const;
+    // The same in two steps, for a list asked again frame after frame (a far cell's square): the box
+    // round their copies, false where one is no stand-in or has no box (then none is held); and, while
+    // copies_stamp() is what it was then, holds_these with that box: each one's waits (cheap, and
+    // none looked at where nothing waits) and the bricks under the box, with no copy read.
+    // copies_stamp(): moves whenever a copy, a copy's stand-in or the copies' count changes.
+    u64 copies_stamp() const { return m_copies_stamp; }
+    bool stand_ins_box(std::span<const u32> indices, DVec3& lo, DVec3& hi) const;
+    bool holds_these_in(std::span<const u32> indices, const DVec3& lo, const DVec3& hi, Seen& seen) const;
 
     // Pool brick `index`'s level and brick; false when it holds none.
     bool pool_brick(u32 index, u32& level, voxel::BrickCoord& brick) const;
@@ -722,6 +730,7 @@ private:
     u64 m_next_own_region = 0; // keys for boxes too big to share one
     std::vector<u32> m_changed; // by copy: how many regions wait on it
     u32 m_changed_count = 0;    // copies some region waits on
+    u64 m_copies_stamp = 1;     // copies_stamp()
 
     // What the bricks are built from.
     std::vector<Copy> m_copies;

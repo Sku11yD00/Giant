@@ -2684,6 +2684,7 @@ private:
         std::array<geometry::Sphere, k_kept> bounds{}; // each mesh's when looked at (another: looked at again)
         std::array<u32, k_kept> materials{};
         u32 mesh_count = 0, material_count = 0;
+        u16 pairs = 0; // bit mesh * k_kept + material: drawn together by an instance not kept
         double most_radius = 0.0; // the largest of its spheres (as the far field judges them)
         float most_scale = 0.0f;  // its instances' largest scale (not kept ones': wind, by its meshes' tallest top)
         bool kept_as_mesh = false; // one moves (or its sphere is no number): never left to the voxel world
@@ -2697,10 +2698,27 @@ private:
         static constexpr u32 k_squares = 4;
         struct Square {
             DVec3 lo{}, hi{};
+            DVec3 at_lo{}, at_hi{}; // round its instances' places
+            // The box round its instances' copies in the voxel world (VoxelScene::stand_ins_box) as of
+            // `stand_ins_stamp` (0: not worked out), and whether there is one: a square wholly past the
+            // distance is asked of the voxel world every frame, with the same instances.
+            u64 stand_ins_stamp = 0;
+            bool stand_ins = false;
+            DVec3 stand_ins_lo{}, stand_ins_hi{};
         };
         std::array<Square, k_squares * k_squares> squares{};
         std::vector<u8> square; // each instance's, from its first (holes' and kept ones': unused)
+        // Each instance's sphere as the far field judges it (left_to_voxels), from its first (holes' and
+        // kept ones': unused), while the cell is across the distance (split_places; empty else: only the
+        // ring of cells at the far field's edge keeps them): a square across it measures its instances by
+        // these, not by reading each instance and its mesh again frame after frame.
+        struct Place {
+            DVec3 centre{};
+            double radius = 0.0;
+        };
+        std::vector<Place> places;
     };
+    void split_places(const FrameInput& frame, const CellRange& cell, CellLook& look); // CellLook::places
     std::vector<CellLook> m_cell_looks; // by the cell's place in FrameInput::cells
     // Last frame's looks by their cell's version, moved to the cell's place this frame: the cells'
     // order changes as cells come and go, and every look after one that came or went was worked
