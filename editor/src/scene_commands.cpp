@@ -15,6 +15,7 @@
 #include "giant/core/text.h"
 
 #include <algorithm>
+#include <memory>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
@@ -32,6 +33,12 @@ using world::Entity;
 using world::EntityId;
 
 constexpr usize k_max_batch = 10'000;
+
+// set_entity's newest undo step: its merge group and the entity it redoes to.
+struct SetEntityStep {
+    u64 group = 0;
+    Entity after;
+};
 
 void add(ai::CommandRegistry& registry, ai::CommandDesc desc) {
     const bool added = registry.add(std::move(desc));
@@ -1711,7 +1718,11 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
               {"required", {"id"}},
               {"properties", set_properties}},
          false,
-         [&state](const Json& args, CommandContext& context) {
+         // A drag (the move handles, a Details field) runs this every frame in
+         // one merge group: the runs joining the step's change for the same
+         // entity update what it redoes to, instead of adding one a frame.
+         [&state, step = std::make_shared<std::shared_ptr<SetEntityStep>>()](const Json& args,
+                                                                            CommandContext& context) {
              const EntityId id = args["id"].get<EntityId>();
              const Entity* found = state.scene.find(id);
              if (found == nullptr) {
@@ -1730,13 +1741,20 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
                  return CommandResult::failure(error);
              }
              *state.scene.modify(id) = after;
+             std::shared_ptr<SetEntityStep>& last = *step;
+             if (context.merging() && last != nullptr && last->group == context.merge_group() &&
+                 last->after.id == id) {
+                 last->after = after; // (the step's undo still puts back where the drag began)
+                 return CommandResult::success(entity_json(after));
+             }
              const auto set = [&state](const Entity& value) {
                  if (Entity* target = state.scene.modify(value.id)) {
                      *target = value;
                  }
              };
-             context.record(
-                 scene_change(state, [set, before] { set(before); }, [set, after] { set(after); }));
+             last = std::make_shared<SetEntityStep>(SetEntityStep{context.merge_group(), after});
+             context.record(scene_change(state, [set, before] { set(before); },
+                                         [set, made = last] { set(made->after); }));
              return CommandResult::success(entity_json(after));
          }});
 

@@ -38,19 +38,6 @@ Json triple(double limit, const char* description) {
 DVec3 dvec3(const Json& j) { return {j[0].get<double>(), j[1].get<double>(), j[2].get<double>()}; }
 Json json(const DVec3& v) { return Json::array({v.x, v.y, v.z}); }
 
-// How far from an entity the camera stands to see all of it (focus_entity): its largest size, with room.
-double focus_distance(const world::Entity& e, const MeshLibrary* meshes) {
-    Vec3 size{1.0f, 1.0f, 1.0f};
-    if (e.shape == world::Shape::mesh && meshes != nullptr) {
-        if (const MeshLibrary::Mesh* m = meshes->find(e.mesh); m != nullptr && m->box_min.x <= m->box_max.x) {
-            size = m->box_max - m->box_min;
-        }
-    }
-    const float largest = std::max({std::abs(size.x * e.transform.scale.x), std::abs(size.y * e.transform.scale.y),
-                                    std::abs(size.z * e.transform.scale.z)});
-    return std::max(1.0, static_cast<double>(largest) * 1.6 + 0.5);
-}
-
 } // namespace
 
 void register_viewport_commands(ai::CommandRegistry& registry, EditorState& state) {
@@ -74,7 +61,7 @@ void register_viewport_commands(ai::CommandRegistry& registry, EditorState& stat
         {"pick_entity",
          "The visible entity under a point of the view (x and y in the window's points from its top left, as a mouse "
          "click), or along a ray (origin and direction). Built-in shapes are met by their form, imported meshes by "
-         "their coarsest triangles, kits by their pieces; the ground is not picked. Selects what it finds unless select "
+         "their coarsest triangles, kits by their pieces, where the scene puts them (not as simulated, swung, grown or posed); the ground is not picked, nor a shape the ray starts inside. Selects what it finds unless select "
          "is false (nothing found: nothing selected). Returns hit, the entity, the point and the distance.",
          Json{{"type", "object"},
               {"additionalProperties", false},
@@ -127,8 +114,11 @@ void register_viewport_commands(ai::CommandRegistry& registry, EditorState& stat
              const Entity* e = state.scene.find(id);
              if (e == nullptr) return CommandResult::failure("no entity with id " + std::to_string(id));
              const Vec3 forward = rotate(quat_from_euler({state.camera.pitch_degrees, state.camera.yaw_degrees, 0.0f}), Vec3{0.0f, 0.0f, -1.0f});
-             const double back = focus_distance(*e, state.meshes);
-             state.camera.position = e->transform.position - DVec3{forward.x * back, forward.y * back, forward.z * back};
+             // Far enough that the ball holding all of it fits the view, with room.
+             const Reach reach = entity_reach(state.scene, state.meshes, *e);
+             const double half_fov = static_cast<double>(degrees_to_radians(state.camera.vertical_fov_degrees)) * 0.5;
+             const double back = std::max(1.0, reach.radius / std::max(std::sin(half_fov), 0.1) * 1.15 + 0.25);
+             state.camera.position = reach.centre - DVec3{forward.x * back, forward.y * back, forward.z * back};
              return CommandResult::success({{"position", json(state.camera.position)}});
          }});
 
@@ -183,6 +173,7 @@ void register_viewport_commands(ai::CommandRegistry& registry, EditorState& stat
                      for (const Entity& c : *created) {
                          if (state.scene.find(c.id) == nullptr) state.scene.add(c);
                      }
+                     if (state.scene.find(created->back().id) != nullptr) state.selected = created->back().id;
                  }));
              return CommandResult::success({{"ids", std::move(ids)}});
          }});

@@ -5,8 +5,12 @@
 #include "../src/viewport_pick.h"
 
 #include "giant_test.h"
+#include "gltf_test_files.h"
 
 #include <cmath>
+#include <filesystem>
+#include <fstream>
+#include <random>
 
 using namespace giant;
 using namespace giant::editor;
@@ -37,6 +41,28 @@ struct Fixture {
 };
 
 Ray ahead() { return {{0.0, 1.0, 10.0}, {0.0f, 0.0f, -1.0f}}; }
+
+// A model of one triangle, (0,0,0) (2,0,0) (0,2,0), facing +Z: its box's upper right half is empty.
+std::string triangle_file() {
+    using namespace geometry::testing;
+    std::vector<u8> bin;
+    append(bin, std::vector<float>{0, 0, 0, 2, 0, 0, 0, 2, 0});
+    append(bin, std::vector<u32>{0, 1, 2});
+    const std::string json =
+        R"({"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]}],"nodes":[{"mesh":0}],)"
+        R"("meshes":[{"primitives":[{"attributes":{"POSITION":0},"indices":1}]}],)"
+        R"("buffers":[{"byteLength":48}],)"
+        R"("bufferViews":[{"buffer":0,"byteOffset":0,"byteLength":36},{"buffer":0,"byteOffset":36,"byteLength":12}],)"
+        R"("accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3","min":[0,0,0],"max":[2,2,0]},)"
+        R"({"bufferView":1,"componentType":5125,"count":3,"type":"SCALAR"}]})";
+    const std::vector<u8> bytes = make_glb(json, bin);
+    static const std::string own = "giant_pick_tests_" + std::to_string(std::random_device{}());
+    const std::filesystem::path dir = std::filesystem::temp_directory_path() / own;
+    std::filesystem::create_directories(dir);
+    const std::filesystem::path path = dir / "triangle.glb";
+    std::ofstream(path, std::ios::binary).write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+    return path.generic_string();
+}
 
 } // namespace
 
@@ -183,4 +209,133 @@ GIANT_TEST("viewport handles: the view and projection put what is ahead in the m
     GIANT_CHECK(ahead.z > 0.0f); // in front
     GIANT_CHECK(screen({-10.0f, 0.0f, -2.0f}).x > 0.1f); // north (-Z) is on the right looking west
     GIANT_CHECK(screen({-10.0f, 2.0f, 0.0f}).y > 0.1f);  // up is up
+}
+
+GIANT_TEST("viewport pick: an imported model by its triangles, not its box; shapes not from inside") {
+    Fixture f;
+    const std::string file = triangle_file();
+    const MeshLibrary::Loaded loaded = f.meshes.load(file);
+    GIANT_CHECK(loaded.mesh != nullptr);
+    if (loaded.mesh == nullptr) return;
+    GIANT_CHECK(loaded.mesh->pick_triangles.size() == 3);
+    GIANT_CHECK_NEAR(loaded.mesh->box_max.x, 2.0f, 1e-5f);
+    GIANT_CHECK_NEAR(loaded.mesh->box_min.y, 0.0f, 1e-5f);
+    const world::EntityId model = f.make({{"shape", "mesh"}, {"mesh", file}, {"position", at(0, 0, 0)}});
+    const world::EntityId behind = f.make({{"shape", "cube"}, {"position", at(1.5, 1.5, -5)}});
+    // Through the triangle: the model; through its box's empty half: what is behind.
+    std::optional<PickHit> hit = pick(f.state.scene, &f.meshes, Ray{{0.4, 0.4, 10.0}, {0.0f, 0.0f, -1.0f}});
+    GIANT_CHECK(hit && hit->entity == model);
+    GIANT_CHECK_NEAR(hit->distance, 10.0, 1e-4);
+    hit = pick(f.state.scene, &f.meshes, Ray{{1.5, 1.5, 10.0}, {0.0f, 0.0f, -1.0f}});
+    GIANT_CHECK(hit && hit->entity == behind);
+    // Scaled and moved, far from the origin.
+    GIANT_CHECK(f.run("set_entity", {{"id", model}, {"position", at(9000, 0, 0)}, {"scale", at(3, 3, 3)}}).ok);
+    hit = pick(f.state.scene, &f.meshes, Ray{{9004.5, 1.0, 10.0}, {0.0f, 0.0f, -1.0f}});
+    GIANT_CHECK(hit && hit->entity == model);
+    GIANT_CHECK(!pick(f.state.scene, &f.meshes, Ray{{9004.5, 4.0, 10.0}, {0.0f, 0.0f, -1.0f}}));
+    GIANT_CHECK(!pick(f.state.scene, nullptr, Ray{{9004.5, 1.0, 10.0}, {0.0f, 0.0f, -1.0f}})); // no models: not met
+
+    // A kit of the model: its piece is met by its triangles too.
+    const world::EntityId piece = f.make({{"shape", "mesh"}, {"mesh", file}, {"position", at(0, 0, 0)}});
+    GIANT_CHECK(f.run("create_kit", {{"name", "tri"}, {"from_entities", {piece}}}).ok);
+    const world::EntityId kit = f.make({{"kit", "tri"}, {"shape", "kit"}, {"position", at(-100, 0, 0)}});
+    const world::Kit* k = f.state.scene.find_kit("tri");
+    GIANT_CHECK(k != nullptr);
+    if (k == nullptr) return;
+    const DVec3 base = f.state.scene.find(kit)->transform.position + k->pieces.front().transform.position;
+    hit = pick(f.state.scene, &f.meshes, Ray{{base.x + 0.4, base.y + 0.4, 10.0}, {0.0f, 0.0f, -1.0f}});
+    GIANT_CHECK(hit && hit->entity == kit);
+    GIANT_CHECK(!pick(f.state.scene, &f.meshes, Ray{{base.x + 1.6, base.y + 1.6, 10.0}, {0.0f, 0.0f, -1.0f}}));
+
+    // A camera inside a cube or a sphere sees through it to what is beyond.
+    Fixture g;
+    g.make({{"shape", "cube"}, {"position", at(0, 1, 10)}, {"scale", at(4, 4, 4)}});
+    g.make({{"shape", "sphere"}, {"position", at(0, 1, 10)}, {"scale", at(3, 3, 3)}});
+    const world::EntityId beyond = g.make({{"shape", "cube"}, {"position", at(0, 1, 0)}});
+    hit = pick(g.state.scene, &g.meshes, ahead());
+    GIANT_CHECK(hit && hit->entity == beyond);
+}
+
+GIANT_TEST("viewport pick: cloth by its sheet, a kit as drawn when stretched and turned") {
+    Fixture f;
+    // A 1 m wide, 1.5 m long sheet hung at y = 2: met 1 m down, not 0.3 m above.
+    const world::EntityId cloth = f.make({{"shape", "cloth"}, {"position", at(0, 2, 0)}});
+    GIANT_CHECK(f.state.scene.find(cloth)->cloth.height > 1.2f);
+    std::optional<PickHit> hit = pick(f.state.scene, &f.meshes, Ray{{0.0, 1.0, 10.0}, {0.0f, 0.0f, -1.0f}});
+    GIANT_CHECK(hit && hit->entity == cloth);
+    GIANT_CHECK(!pick(f.state.scene, &f.meshes, Ray{{0.0, 2.3, 10.0}, {0.0f, 0.0f, -1.0f}}));
+
+    // A kit stretched 3 times along X with a piece 1 m along X turned a quarter: the
+    // piece is drawn at 3 m (the kit's stretch moves it), 1 m across (not stretched along its own X).
+    Fixture g;
+    const world::EntityId p = g.make({{"shape", "cube"}, {"position", at(1, 0, 0)}, {"rotation", {{"yaw", 90.0}}}, {"scale", at(1, 1, 0.2)}});
+    GIANT_CHECK(g.run("create_kit", {{"name", "k"}, {"from_entities", {p}}}).ok);
+    const world::EntityId placed = g.make({{"kit", "k"}, {"shape", "kit"}, {"position", at(0, 0, 0)}, {"scale", at(3, 1, 1)}});
+    const world::Kit* k = g.state.scene.find_kit("k");
+    GIANT_CHECK(k != nullptr);
+    if (k == nullptr) return;
+    // Renderer: the piece centre at 3 * piece x, its size (3 * 1, 1, 0.2) along its own axes, turned: 0.2 m along world X, 3 m along Z.
+    const double centre = 3.0 * k->pieces.front().transform.position.x;
+    const double middle = k->pieces.front().transform.position.z;
+    const auto down = [](double x, double z) { return Ray{{x, 20.0, z}, {0.0f, -1.0f, 0.0f}}; };
+    hit = pick(g.state.scene, &g.meshes, down(centre, middle + 1.3));
+    GIANT_CHECK(hit && hit->entity == placed);
+    GIANT_CHECK(!pick(g.state.scene, &g.meshes, down(centre + 0.3, middle)));
+}
+
+GIANT_TEST("viewport commands: a drag of set_entity is one undo step holding one change") {
+    Fixture f;
+    const world::EntityId box = f.make({{"shape", "cube"}, {"position", at(0, 0, 0)}});
+    const u64 changes = f.commands.changes();
+    ai::ExecuteOptions drag{0x6a00000000000001ull, true};
+    for (int i = 1; i <= 50; ++i) {
+        GIANT_CHECK(f.commands.execute("set_entity", {{"id", box}, {"position", at(i * 0.1, 0, 0)}}, drag).ok);
+    }
+    GIANT_CHECK(f.commands.changes() == changes + 50); // each frame of it still tells views
+    GIANT_CHECK_NEAR(f.state.scene.find(box)->transform.position.x, 5.0, 1e-9);
+    GIANT_CHECK(f.commands.undo_history().back().command == "set_entity");
+    GIANT_CHECK(f.commands.undo());
+    GIANT_CHECK(f.state.scene.find(box)->transform.position.x == 0.0);
+    GIANT_CHECK(f.commands.undo_history().back().command == "create_entity");
+    GIANT_CHECK(f.commands.redo());
+    GIANT_CHECK_NEAR(f.state.scene.find(box)->transform.position.x, 5.0, 1e-9);
+    // A new drag after it is a new step.
+    GIANT_CHECK(f.commands.execute("set_entity", {{"id", box}, {"position", at(7, 0, 0)}}, {0x6a00000000000002ull, true}).ok);
+    GIANT_CHECK(f.commands.undo());
+    GIANT_CHECK_NEAR(f.state.scene.find(box)->transform.position.x, 5.0, 1e-9);
+}
+
+GIANT_TEST("viewport commands: a person's entity is not copied, redo selects the copy") {
+    Fixture f;
+    const world::EntityId box = f.make({{"shape", "cube"}, {"position", at(3, 0, 0)}});
+    ai::CommandResult r = f.run("duplicate_entities", {{"ids", {box}}});
+    GIANT_CHECK(r.ok);
+    const world::EntityId copy = r.value["ids"][0].get<world::EntityId>();
+    GIANT_CHECK(f.run("select_entity", {{"id", box}}).ok);
+    GIANT_CHECK(f.commands.undo());
+    GIANT_CHECK(f.commands.redo());
+    GIANT_CHECK(f.state.selected == copy);
+    world::Entity person;
+    person.person = 7;
+    person.shape = world::Shape::cube;
+    const world::EntityId stands = f.state.scene.add(person);
+    if (stands != 0) GIANT_CHECK(!f.run("duplicate_entities", {{"ids", {stands}}}).ok);
+}
+
+GIANT_TEST("viewport handles: the click ray and the handles' projection agree away from the middle") {
+    EditorCamera camera;
+    camera.position = {500.0, 20.0, -300.0};
+    camera.yaw_degrees = 35.0f;
+    camera.pitch_degrees = -20.0f;
+    const float w = 1920.0f, h = 1080.0f;
+    const Mat4 vp = handle_projection(camera, w / h) * handle_view(camera);
+    for (const auto& [x, y] : {std::pair{100.0f, 80.0f}, std::pair{1800.0f, 1000.0f}, std::pair{1500.0f, 200.0f}}) {
+        const Vec3 d = camera_ray(camera, x, y, w, h);
+        const Vec3 p = d * 25.0f; // camera-relative
+        const Vec4 c = vp * Vec4{p.x, p.y, p.z, 1.0f};
+        const float sx = (c.x / c.w * 0.5f + 0.5f) * w;
+        const float sy = (0.5f - c.y / c.w * 0.5f) * h;
+        GIANT_CHECK_NEAR(sx, x, 0.5f);
+        GIANT_CHECK_NEAR(sy, y, 0.5f);
+    }
 }

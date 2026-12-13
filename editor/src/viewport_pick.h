@@ -1,9 +1,13 @@
 // Picking in the viewport: the ray under the pointer, and the entity it meets
 // first. Built-in shapes by their own form (a 1 m cube, a 1 m wide sphere, a
 // 1 m square), imported meshes by their coarsest triangles (kept at import:
-// MeshLibrary::Mesh::pick_triangles), kits by their pieces. A box round each
-// rejects most entities before any triangle is tried. Plain functions: the
-// pick_entity command and the panels' click both use them.
+// MeshLibrary::Mesh::pick_triangles), kits by their pieces, cloth by its
+// sheet's settings. A ball round each rejects most entities before any shape
+// is tried, and nothing farther than the nearest hit so far is tried. Shapes
+// are met where the ray enters them (a camera inside a cube sees through it).
+// Entities are met where the scene puts them: not as simulated, swung, grown or
+// posed (a skinned mesh by its rest pose). Plain functions: the pick_entity
+// command and the viewport's click both use them.
 #pragma once
 
 #include "editor_commands.h"
@@ -31,12 +35,19 @@ struct PickHit {
 };
 
 // The first visible entity the ray meets within max_distance (none: nullopt).
-// `meshes` may be null (imported meshes are then picked by their box).
+// `meshes` may be null: imported meshes are then not met.
 std::optional<PickHit> pick(const world::Scene& scene, const MeshLibrary* meshes, const Ray& ray,
                             double max_distance = 1e6);
 
+// A ball holding all of an entity as the scene puts it (focus_entity frames it).
+struct Reach {
+    DVec3 centre;
+    double radius = 0.0;
+};
+Reach entity_reach(const world::Scene& scene, const MeshLibrary* meshes, const world::Entity& e);
+
 // The distance along a ray (in the shape's own space, any length) where it
-// meets a 1 m cube centred on the origin, a 1 m wide sphere, or a box.
+// meets a box (0 when it starts inside), or a triangle (either face).
 std::optional<float> ray_box(const Vec3& origin, const Vec3& direction, const Vec3& lo, const Vec3& hi);
 std::optional<float> ray_triangle(const Vec3& origin, const Vec3& direction, const Vec3& a, const Vec3& b, const Vec3& c);
 

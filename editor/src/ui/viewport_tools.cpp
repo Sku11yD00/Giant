@@ -1,6 +1,5 @@
 #include "viewport_tools.h"
 
-#include "../physics_state.h"
 #include "../play_state.h"
 #include "../viewport_pick.h"
 
@@ -17,13 +16,23 @@ namespace {
 
 constexpr u64 k_drag_groups = 0x6a00000000000000ull; // the handles' undo groups (one a drag)
 
-// What may be moved by the handles: an entity that is not a person's.
-const world::Entity* handled(const EditorState& state) {
+// The picked entity, if the handles may move it (not a person's: set_person moves those).
+const world::Entity* movable_selection(const EditorState& state) {
     const world::Entity* e = state.scene.find(state.selected);
     return e != nullptr && e->person == 0 ? e : nullptr;
 }
 
 bool playing(const EditorState& state) { return state.play != nullptr && state.play->playing(); }
+
+// Whether the pointer is over the viewport itself, not a panel or the strip.
+// (Not io.WantCaptureMouse: the handles set that for the next frame while the
+// pointer is over them. The dock space's central node lets the pointer
+// through, so no window is hovered there.)
+bool over_viewport() { return !ImGui::IsWindowHovered(ImGuiHoveredFlags_AnyWindow) && !ImGui::IsAnyItemActive(); }
+
+// A key for the viewport: wherever the keyboard focus is, unless a focused
+// item (a text field) takes that key itself.
+bool viewport_key(ImGuiKeyChord key) { return ImGui::Shortcut(key, ImGuiInputFlags_RouteGlobal); }
 
 } // namespace
 
@@ -44,7 +53,7 @@ void ViewportTools::draw(float view_min_x, float view_min_y, float view_max_x, f
     // A click in the viewport (pressed and let go there, not moved, not on the handles) picks what is under it.
     const ImGuiIO& io = ImGui::GetIO();
     const ImVec2 mouse = io.MousePos;
-    const bool in_view = mouse.x >= view_min_x && mouse.y >= view_min_y && mouse.x < view_max_x && mouse.y < view_max_y && !io.WantCaptureMouse;
+    const bool in_view = mouse.x >= view_min_x && mouse.y >= view_min_y && mouse.x < view_max_x && mouse.y < view_max_y && over_viewport();
     if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
         m_pressed_in_view = in_view && !m_state.brush.enabled;
         m_pressed_on_handles = ImGuizmo::IsOver() || ImGuizmo::IsUsing();
@@ -63,23 +72,22 @@ void ViewportTools::keys() {
     // Not while typing in a field, and not while flying (WASD, Q and E move the camera with the right button held).
     const ImGuiIO& io = ImGui::GetIO();
     if (io.WantTextInput || ImGui::IsMouseDown(ImGuiMouseButton_Right)) return;
-    const bool panel_has_keys = ImGui::IsWindowFocused(ImGuiFocusedFlags_AnyWindow);
-    if (panel_has_keys && io.WantCaptureKeyboard) return;
-    if (!io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_W, false)) m_handles = Handles::move;
-    if (!io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_E, false)) m_handles = Handles::turn;
-    if (!io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_R, false)) m_handles = Handles::size;
-    const world::Entity* e = handled(m_state);
+    if (viewport_key(ImGuiKey_W)) m_handles = Handles::move;
+    if (viewport_key(ImGuiKey_E)) m_handles = Handles::turn;
+    if (viewport_key(ImGuiKey_R)) m_handles = Handles::size;
+    const world::Entity* e = movable_selection(m_state);
     if (e == nullptr) return;
-    if (ImGui::IsKeyPressed(ImGuiKey_F, false)) run("focus_entity", {{"id", e->id}});
-    if (ImGui::IsKeyPressed(ImGuiKey_Delete, false)) {
-        run("delete_entities", {{"ids", {e->id}}});
-    } else if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_D, false)) {
-        run("duplicate_entities", {{"ids", {e->id}}, {"offset", {1.0, 0.0, 0.0}}});
+    const world::EntityId id = e->id;
+    if (viewport_key(ImGuiKey_F)) run("focus_entity", {{"id", id}});
+    if (viewport_key(ImGuiKey_Delete)) {
+        run("delete_entities", {{"ids", {id}}});
+    } else if (viewport_key(ImGuiMod_Ctrl | ImGuiKey_D)) {
+        run("duplicate_entities", {{"ids", {id}}, {"offset", {1.0, 0.0, 0.0}}});
     }
 }
 
 void ViewportTools::draw_handles() {
-    const world::Entity* e = handled(m_state);
+    const world::Entity* e = movable_selection(m_state);
     if (e == nullptr || m_state.brush.enabled) {
         m_dragging = false;
         return;
@@ -92,8 +100,9 @@ void ViewportTools::draw_handles() {
     ImGuizmo::SetDrawlist(ImGui::GetBackgroundDrawList());
     ImGuizmo::SetOrthographic(false);
     ImGuizmo::SetRect(0.0f, 0.0f, width, height);
-    // (Taken only where the pointer is over the viewport, not a panel, unless a drag goes on.)
-    ImGuizmo::Enable(!io.WantCaptureMouse || ImGuizmo::IsUsing());
+    // Taken only where the pointer is over the viewport, not a panel, and not
+    // while flying (the camera then moves under a drag), unless a drag goes on.
+    ImGuizmo::Enable(ImGuizmo::IsUsing() || (over_viewport() && !ImGui::IsMouseDown(ImGuiMouseButton_Right)));
 
     const Mat4 view = handle_view(m_state.camera);
     const Mat4 projection = handle_projection(m_state.camera, width / height);
@@ -159,7 +168,7 @@ void ViewportTools::draw_strip(float x, float y) {
         } else {
             ImGui::DragFloat("##step", &m_snap_size, 0.01f, 0.01f, 10.0f, "%.2f");
         }
-        if (handled(m_state) == nullptr) {
+        if (movable_selection(m_state) == nullptr) {
             ImGui::SameLine();
             ImGui::TextDisabled("Click something to pick it");
         }

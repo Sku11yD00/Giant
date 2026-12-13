@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <string_view>
+#include <unordered_map>
 
 namespace giant::editor {
 
@@ -37,52 +39,194 @@ std::optional<float> ray_sphere(const Vec3& o, const Vec3& v, float radius) {
 }
 
 constexpr Vec3 k_half{0.5f, 0.5f, 0.5f};
+constexpr float k_cloth_depth = 0.02f; // how thick a sheet of cloth is to a click
 
-// Where a built-in shape or an imported mesh meets the ray (its own space).
-std::optional<float> hit_shape(world::Shape shape, const std::string& mesh, const MeshLibrary* meshes, const LocalRay& r) {
-    switch (shape) {
-    case world::Shape::sphere: return ray_sphere(r.origin, r.direction, 0.5f);
-    case world::Shape::plane: return ray_box(r.origin, r.direction, {-0.5f, -0.01f, -0.5f}, {0.5f, 0.01f, 0.5f});
-    case world::Shape::mesh: {
-        const MeshLibrary::Mesh* m = meshes != nullptr ? meshes->find(mesh) : nullptr;
-        if (m == nullptr || !(m->box_min.x <= m->box_max.x)) return std::nullopt; // not imported: nothing to meet
-        if (!ray_box(r.origin, r.direction, m->box_min, m->box_max)) return std::nullopt;
-        if (m->pick_triangles.empty()) return ray_box(r.origin, r.direction, m->box_min, m->box_max);
-        std::optional<float> best;
-        for (usize i = 0; i + 2 < m->pick_triangles.size(); i += 3) {
-            const std::optional<float> t = ray_triangle(r.origin, r.direction, m->pick_triangles[i], m->pick_triangles[i + 1], m->pick_triangles[i + 2]);
-            if (t && (!best || *t < *best)) best = t;
-        }
-        // (The coarsest triangles may miss what the drawn ones cover: then its box.)
-        return best ? best : ray_box(r.origin, r.direction, m->box_min, m->box_max);
-    }
-    case world::Shape::kit: return std::nullopt; // (pieces: pick)
-    case world::Shape::cube:
-    case world::Shape::decal:
-    case world::Shape::cloth: return ray_box(r.origin, r.direction, -k_half, k_half);
-    }
-    return std::nullopt;
+// A convex shape is met where the ray enters it; from inside, it is not met
+// (as a camera inside a cube sees through its walls).
+std::optional<float> enter_box(const LocalRay& r, const Vec3& lo, const Vec3& hi) {
+    const std::optional<float> t = ray_box(r.origin, r.direction, lo, hi);
+    return t && *t > 0.0f ? t : std::nullopt;
 }
 
-std::optional<float> hit_entity(const world::Scene& scene, const world::Entity& e, const MeshLibrary* meshes, const Ray& ray) {
-    const std::optional<LocalRay> r = to_local(ray, e.transform.position, e.transform.rotation, e.transform.scale);
-    if (!r) return std::nullopt;
-    if (e.shape != world::Shape::kit) return hit_shape(e.shape, e.mesh, meshes, *r);
-    const world::Kit* kit = scene.find_kit(e.kit);
-    if (kit == nullptr) return std::nullopt;
-    // Each piece, in the kit's space (the local ray is a ray there: its parameter is still metres).
+// The local box of a cloth sheet: hung from the origin, `width` across and `height` down (cloth.cpp).
+void cloth_box(const world::ClothSettings& c, Vec3& lo, Vec3& hi) {
+    lo = {-c.width * 0.5f, -c.height, -k_cloth_depth * 0.5f};
+    hi = {c.width * 0.5f, 0.0f, k_cloth_depth * 0.5f};
+}
+
+const MeshLibrary::Mesh* imported(const std::string& mesh, const MeshLibrary* meshes) {
+    // (Entity and kit piece paths are kept normalised: no path work per entity.)
+    const MeshLibrary::Mesh* m = meshes != nullptr ? meshes->find_normalized(mesh) : nullptr;
+    return m != nullptr && m->box_min.x <= m->box_max.x ? m : nullptr;
+}
+
+// Where a built-in shape or an imported mesh meets the ray (its own space),
+// no farther than `limit` (metres: the nearest hit so far).
+std::optional<float> hit_shape(world::Shape shape, const std::string& mesh, const world::ClothSettings& cloth,
+                               const MeshLibrary* meshes, const LocalRay& r, float limit) {
+    std::optional<float> t;
+    switch (shape) {
+    case world::Shape::sphere: {
+        t = ray_sphere(r.origin, r.direction, 0.5f);
+        if (t && *t <= 0.0f) t.reset(); // from inside
+        break;
+    }
+    case world::Shape::plane: t = enter_box(r, {-0.5f, -0.01f, -0.5f}, {0.5f, 0.01f, 0.5f}); break;
+    case world::Shape::mesh: {
+        const MeshLibrary::Mesh* m = imported(mesh, meshes);
+        if (m == nullptr) return std::nullopt; // not imported: nothing to meet
+        if (m->pick_triangles.empty()) { // too many to keep (over k_max_pick_triangles): its box
+            t = enter_box(r, m->box_min, m->box_max);
+            break;
+        }
+        // The box first (from inside too: a camera in a house meets its walls), then the triangles.
+        const std::optional<float> box = ray_box(r.origin, r.direction, m->box_min, m->box_max);
+        if (!box || *box > limit) return std::nullopt;
+        for (usize i = 0; i + 2 < m->pick_triangles.size(); i += 3) {
+            const std::optional<float> h = ray_triangle(r.origin, r.direction, m->pick_triangles[i], m->pick_triangles[i + 1], m->pick_triangles[i + 2]);
+            if (h && (!t || *h < *t)) t = h;
+        }
+        break; // (all missed: a miss, so a click through a doorway or branches finds what is behind)
+    }
+    case world::Shape::cloth: {
+        Vec3 lo, hi;
+        cloth_box(cloth, lo, hi);
+        t = enter_box(r, lo, hi);
+        break;
+    }
+    case world::Shape::kit: return std::nullopt; // (pieces: hit_entity)
+    case world::Shape::cube:
+    case world::Shape::decal: t = enter_box(r, -k_half, k_half); break;
+    }
+    return t && *t <= limit ? t : std::nullopt;
+}
+
+// How far a shape reaches from its origin, in its own space (unscaled).
+float shape_reach(world::Shape shape, const std::string& mesh, const world::ClothSettings& cloth, const MeshLibrary* meshes) {
+    const auto corner = [](const Vec3& lo, const Vec3& hi) {
+        return length(Vec3{std::max(std::abs(lo.x), std::abs(hi.x)), std::max(std::abs(lo.y), std::abs(hi.y)),
+                           std::max(std::abs(lo.z), std::abs(hi.z))});
+    };
+    switch (shape) {
+    case world::Shape::sphere: return 0.5f;
+    case world::Shape::mesh: {
+        const MeshLibrary::Mesh* m = imported(mesh, meshes);
+        return m != nullptr ? corner(m->box_min, m->box_max) : 0.0f;
+    }
+    case world::Shape::cloth: {
+        Vec3 lo, hi;
+        cloth_box(cloth, lo, hi);
+        return corner(lo, hi);
+    }
+    case world::Shape::kit: return 0.0f;
+    case world::Shape::cube:
+    case world::Shape::plane:
+    case world::Shape::decal: return corner(-k_half, k_half);
+    }
+    return 0.0f;
+}
+
+float largest(const Vec3& v) { return std::max({std::abs(v.x), std::abs(v.y), std::abs(v.z)}); }
+
+// A piece placed in the world as the renderer places it (scene_render.cpp's
+// place(): the kit's scale applies to the piece's position and multiplies its
+// scale; the turns compose).
+world::Transform placed(const world::Transform& kit, const world::Transform& piece) {
+    world::Transform out;
+    const Vec3 scaled{static_cast<float>(piece.position.x) * kit.scale.x, static_cast<float>(piece.position.y) * kit.scale.y,
+                      static_cast<float>(piece.position.z) * kit.scale.z};
+    const Vec3 offset = rotate(kit.rotation, scaled);
+    out.position = kit.position + DVec3{offset.x, offset.y, offset.z};
+    out.rotation = normalize(kit.rotation * piece.rotation);
+    out.scale = {kit.scale.x * piece.scale.x, kit.scale.y * piece.scale.y, kit.scale.z * piece.scale.z};
+    return out;
+}
+
+// The kits by name, each with how far its pieces reach (before the entity's
+// scale): built once a pick, not once an entity.
+struct KitInfo {
+    const world::Kit* kit = nullptr;
+    float reach = 0.0f;
+};
+
+KitInfo kit_info(const world::Scene& scene, const MeshLibrary* meshes, const std::string& name,
+                 std::unordered_map<std::string_view, KitInfo>& cache) {
+    if (const auto found = cache.find(name); found != cache.end()) return found->second;
+    KitInfo info;
+    info.kit = scene.find_kit(name);
+    if (info.kit != nullptr) {
+        for (const world::KitPiece& p : info.kit->pieces) {
+            const Vec3 at{static_cast<float>(p.transform.position.x), static_cast<float>(p.transform.position.y),
+                          static_cast<float>(p.transform.position.z)};
+            const float r = shape_reach(p.shape, p.mesh, world::ClothSettings{}, meshes) * largest(p.transform.scale);
+            info.reach = std::max(info.reach, length(at) + r);
+        }
+    }
+    cache.emplace(info.kit != nullptr ? std::string_view{info.kit->name} : std::string_view{name}, info);
+    return info;
+}
+
+// Whether a ball round an entity can hold a hit nearer than `limit`.
+bool may_hit(const Ray& ray, const DVec3& centre, double reach, double limit) {
+    const DVec3 d = centre - ray.origin;
+    const double along = d.x * ray.direction.x + d.y * ray.direction.y + d.z * ray.direction.z;
+    if (along + reach < 0.0 || along - reach > limit) return false; // behind, or beyond the nearest so far
+    const double off = d.x * d.x + d.y * d.y + d.z * d.z - along * along;
+    return off <= reach * reach;
+}
+
+std::optional<float> hit_entity(const world::Scene& scene, const world::Entity& e, const MeshLibrary* meshes, const Ray& ray,
+                                double limit, std::unordered_map<std::string_view, KitInfo>& kits) {
+    const float lim = static_cast<float>(std::min(limit, 1e30));
+    if (e.shape != world::Shape::kit) {
+        // Cloth is sized by its own settings: its scale is unused (as drawn).
+        const Vec3 scale = e.shape == world::Shape::cloth ? Vec3{1.0f, 1.0f, 1.0f} : e.transform.scale;
+        const float reach = shape_reach(e.shape, e.mesh, e.cloth, meshes) * largest(scale);
+        if (reach <= 0.0f || !may_hit(ray, e.transform.position, static_cast<double>(reach), limit)) return std::nullopt;
+        const std::optional<LocalRay> r = to_local(ray, e.transform.position, e.transform.rotation, scale);
+        return r ? hit_shape(e.shape, e.mesh, e.cloth, meshes, *r, lim) : std::nullopt;
+    }
+    const KitInfo info = kit_info(scene, meshes, e.kit, kits);
+    if (info.kit == nullptr ||
+        !may_hit(ray, e.transform.position, static_cast<double>(info.reach * largest(e.transform.scale)), limit)) {
+        return std::nullopt;
+    }
     std::optional<float> best;
-    const Ray in_kit{DVec3{r->origin.x, r->origin.y, r->origin.z}, r->direction};
-    for (const world::KitPiece& piece : kit->pieces) {
-        const std::optional<LocalRay> p = to_local(in_kit, piece.transform.position, piece.transform.rotation, piece.transform.scale);
+    for (const world::KitPiece& piece : info.kit->pieces) {
+        const world::Transform t = placed(e.transform, piece.transform);
+        const std::optional<LocalRay> p = to_local(ray, t.position, t.rotation, t.scale);
         if (!p) continue;
-        const std::optional<float> t = hit_shape(piece.shape, piece.mesh, meshes, *p);
-        if (t && (!best || *t < *best)) best = t;
+        const std::optional<float> h = hit_shape(piece.shape, piece.mesh, world::ClothSettings{}, meshes, *p, best ? *best : lim);
+        if (h && (!best || *h < *best)) best = h;
     }
     return best;
 }
 
 } // namespace
+
+Reach entity_reach(const world::Scene& scene, const MeshLibrary* meshes, const world::Entity& e) {
+    const world::Transform& t = e.transform;
+    if (e.shape == world::Shape::kit) {
+        std::unordered_map<std::string_view, KitInfo> kits;
+        const KitInfo info = kit_info(scene, meshes, e.kit, kits);
+        return {t.position, static_cast<double>(std::max(info.reach, 0.5f) * largest(t.scale))};
+    }
+    Vec3 lo = -k_half, hi = k_half;
+    Vec3 scale = t.scale;
+    if (e.shape == world::Shape::mesh) {
+        if (const MeshLibrary::Mesh* m = imported(e.mesh, meshes)) {
+            lo = m->box_min;
+            hi = m->box_max;
+        }
+    } else if (e.shape == world::Shape::cloth) {
+        cloth_box(e.cloth, lo, hi);
+        scale = {1.0f, 1.0f, 1.0f};
+    }
+    const Vec3 mid = (lo + hi) * 0.5f;
+    const Vec3 offset = rotate(t.rotation, Vec3{mid.x * scale.x, mid.y * scale.y, mid.z * scale.z});
+    const Vec3 half = (hi - lo) * 0.5f;
+    return {t.position + DVec3{offset.x, offset.y, offset.z}, static_cast<double>(length(half) * largest(scale))};
+}
 
 std::optional<float> ray_box(const Vec3& o, const Vec3& v, const Vec3& lo, const Vec3& hi) {
     float near = 0.0f;
@@ -127,14 +271,14 @@ std::optional<float> ray_triangle(const Vec3& o, const Vec3& v, const Vec3& a, c
 
 std::optional<PickHit> pick(const world::Scene& scene, const MeshLibrary* meshes, const Ray& ray, double max_distance) {
     std::optional<PickHit> best;
+    std::unordered_map<std::string_view, KitInfo> kits;
     for (const world::Entity& e : scene.entities()) {
         if (!e.visible) continue;
-        const std::optional<float> t = hit_entity(scene, e, meshes, ray);
-        if (!t || static_cast<double>(*t) > max_distance) continue;
-        if (!best || static_cast<double>(*t) < best->distance) {
-            const double d = static_cast<double>(*t);
-            best = PickHit{e.id, d, ray.origin + DVec3{ray.direction.x * d, ray.direction.y * d, ray.direction.z * d}};
-        }
+        const double limit = best ? best->distance : max_distance;
+        const std::optional<float> t = hit_entity(scene, e, meshes, ray, limit, kits);
+        if (!t || static_cast<double>(*t) > limit) continue;
+        const double d = static_cast<double>(*t);
+        best = PickHit{e.id, d, ray.origin + DVec3{ray.direction.x * d, ray.direction.y * d, ray.direction.z * d}};
     }
     return best;
 }
