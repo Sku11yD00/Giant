@@ -23,9 +23,12 @@
 #include "giant/world/weather.h"
 
 #include <imgui.h>
-#include <imgui_internal.h> // DockBuilder, for the first-run layout
+#include <imgui_internal.h> // DockBuilder (the layouts), settings handlers
+
+#include "giant/core/assert.h"
 
 #include <algorithm>
+#include <cfloat>
 #include <cstdio>
 #include <cstring>
 #include <initializer_list>
@@ -38,7 +41,13 @@ namespace giant::editor {
 
 namespace {
 
-constexpr const char* k_scene = "Scene";
+constexpr const char* k_outliner = "Outliner";
+constexpr const char* k_details = "Details";
+constexpr const char* k_lighting = "Lighting";
+constexpr const char* k_terrain = "Terrain";
+constexpr const char* k_scatter = "Scatter";
+constexpr const char* k_water = "Water";
+constexpr const char* k_effects = "Effects";
 constexpr const char* k_people = "People";
 constexpr const char* k_chat = "Chat";
 constexpr const char* k_log = "Log";
@@ -75,7 +84,88 @@ bool contains_ignoring_case(const std::string& text, const std::string& needle) 
 } // namespace
 
 EditorPanels::EditorPanels(ai::CommandRegistry& commands, EditorState& state, const LogHistory& log)
-    : m_commands(commands), m_state(state), m_log(log) {}
+    : m_commands(commands), m_state(state), m_log(log) {
+    // Every panel, in one list (editor_layout.h): a new one is one more line here (or an add_panel from
+    // its own file), and it is in the Window menu, the layouts and list_panels/show_panel by itself.
+    EditorLayout& layout = m_state.layout;
+    const auto add = [&layout](const char* name, const char* menu, DockSlot slot, const char* about, std::function<void()> draw,
+                               bool open = true) {
+        PanelSpec spec;
+        spec.name = name;
+        spec.menu = menu;
+        spec.slot = slot;
+        spec.about = about;
+        spec.open = open;
+        spec.draw = std::move(draw);
+        const bool added = layout.add_panel(std::move(spec));
+        GIANT_ASSERT(added, "two panels of one name");
+    };
+    add(k_outliner, "Scene", DockSlot::left, "Everything in the scene: pick one to edit it.", [this] { draw_outliner(); });
+    add(k_details, "Scene", DockSlot::right, "The picked thing's settings.", [this] { draw_properties(); });
+    add(k_lighting, "World", DockSlot::left_bottom, "Sun, sky, weather and the time of day.", [this] {
+        draw_lighting();
+        draw_weather();
+        draw_clock();
+    });
+    add(k_terrain, "World", DockSlot::left_bottom, "The ground: brush, layers and the ground recipe.", [this] {
+        draw_terrain_brush();
+        draw_terrain_layers();
+        draw_ground_recipe();
+    });
+    add(k_scatter, "World", DockSlot::left_bottom, "Plants and rocks spread over the ground.", [this] { draw_scatter(); });
+    add(k_water, "World", DockSlot::left_bottom, "Lakes, rivers and the sea.", [this] { draw_water(); });
+    add(k_effects, "World", DockSlot::left_bottom, "Effects running, and buttons to play each once.", [this] { draw_effects(); });
+    add(k_people, "World", DockSlot::right_bottom, "The people: who they are, what they do and why.", [this] { draw_people(); });
+    add(k_chat, "Tools", DockSlot::right_bottom, "Talk with Claude, who can drive the editor.", [this] { draw_chat(); });
+    add(k_commands, "Tools", DockSlot::right_bottom, "Undo history and every command.", [this] { draw_commands(); });
+    add(k_log, "Debug", DockSlot::bottom, "Messages, warnings and errors.", [this] { draw_log(); });
+    add(k_engine, "Debug", DockSlot::bottom, "Frame times, GPU passes and counts.", [this] { draw_engine(m_frame); });
+    // (Not every frame: whenever it is next looked at, the chat's box takes the keys only when asked.)
+    layout.find(k_chat)->hidden = [this] { m_chat_focus = false; };
+
+    layout.add_preset({"Big viewport", "Only the outliner and the details: the most room for the scene.", {k_outliner, k_details}});
+    layout.add_preset({"World building",
+                       "The ground, plants, water and light beside the scene.",
+                       {k_outliner, k_details, k_lighting, k_terrain, k_scatter, k_water, k_log}});
+    layout.add_preset({"Debug", "The log, commands and engine numbers.", {k_outliner, k_details, k_log, k_commands, k_engine}});
+    for (Placeable& p : default_placeables()) (void)layout.add_placeable(std::move(p));
+
+    // Which panels are open, the layout and the UI's size, kept in the layout's file.
+    if (ImGui::GetCurrentContext() != nullptr) {
+        ImGuiSettingsHandler handler;
+        handler.TypeName = "GiantEditor";
+        handler.TypeHash = ImHashStr("GiantEditor");
+        handler.UserData = this;
+        handler.ReadOpenFn = [](ImGuiContext*, ImGuiSettingsHandler* h, const char* name) -> void* {
+            return std::strcmp(name, "Layout") == 0 ? h->UserData : nullptr;
+        };
+        handler.ReadLineFn = [](ImGuiContext*, ImGuiSettingsHandler*, void* entry, const char* line) {
+            auto* self = static_cast<EditorPanels*>(entry);
+            self->m_state.layout.read_setting_line(line);
+            self->m_settings_read = true;
+        };
+        handler.WriteAllFn = [](ImGuiContext*, ImGuiSettingsHandler* h, ImGuiTextBuffer* out) {
+            const auto* self = static_cast<const EditorPanels*>(h->UserData);
+            out->appendf("[%s][Layout]\n", h->TypeName);
+            for (const std::string& line : self->m_state.layout.settings_lines()) out->appendf("%s\n", line.c_str());
+            out->append("\n");
+        };
+        ImGui::AddSettingsHandler(&handler);
+    }
+}
+
+u64 EditorPanels::layout_signature() const {
+    // (No allocation: a hash of what is kept.)
+    u64 h = 1469598103934665603ull;
+    const auto mix = [&h](u64 v) { h = (h ^ v) * 1099511628211ull; };
+    for (const PanelSpec& p : m_state.layout.panels()) mix(p.open ? 1u : 2u);
+    float scale = m_state.layout.ui_scale_setting();
+    u32 bits = 0;
+    std::memcpy(&bits, &scale, sizeof bits);
+    mix(bits);
+    mix(std::hash<std::string>{}(m_state.layout.preset()));
+    return h;
+}
 
 void EditorPanels::run(const char* command, const ai::Json& args, u64 merge_group) {
     const ai::CommandResult result = m_commands.execute(command, args, {merge_group, true});
@@ -89,16 +179,18 @@ u64 EditorPanels::edit_group() const {
 }
 
 void EditorPanels::draw(const FrameInfo& frame) {
+    m_frame = frame;
+    EditorLayout& layout = m_state.layout;
+    // The bars first: the dock space fills what they leave.
+    draw_menu_bar();
+    draw_toolbar();
+    draw_status_bar();
     const ImGuiID dockspace =
         ImGui::DockSpaceOverViewport(0, nullptr, ImGuiDockNodeFlags_PassthruCentralNode);
-    if (m_reset_layout) {
-        m_reset_layout = false;
+    if (const std::optional<std::string> preset = layout.take_dock_request()) {
         build_default_layout(dockspace);
-    } else if (!m_layout_built) {
-        const ImGuiDockNode* node = ImGui::DockBuilderGetNode(dockspace);
-        if (node == nullptr || node->IsLeafNode()) {
-            build_default_layout(dockspace); // first run, or no saved layout
-        }
+    } else if (!m_layout_built && !m_settings_read) {
+        build_default_layout(dockspace); // first run, or a layout from before these panels
     }
     m_layout_built = true;
 
@@ -110,15 +202,26 @@ void EditorPanels::draw(const FrameInfo& frame) {
         ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_Z, ImGuiInputFlags_RouteGlobal)) {
         run("redo");
     }
+    if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_S, ImGuiInputFlags_RouteGlobal)) {
+        save();
+    }
 
-    draw_menu_bar();
-    if (m_show_scene) draw_scene_settings();
-    if (m_show_people) draw_people();
-    if (m_show_chat) draw_chat();
-    if (m_show_log) draw_log();
-    if (m_show_commands) draw_commands();
-    if (m_show_engine) draw_engine(frame);
+    for (PanelSpec& panel : layout.panels()) {
+        if (!panel.open) continue;
+        if (ImGui::Begin(panel.name.c_str(), &panel.open, panel.window_flags)) {
+            if (panel.draw) panel.draw();
+        } else if (panel.hidden) {
+            panel.hidden();
+        }
+        ImGui::End();
+    }
     if (m_show_demo) ImGui::ShowDemoWindow(&m_show_demo);
+    // Open panels, the layout and the UI's size are kept with the layout.
+    const u64 kept = layout_signature();
+    if (kept != m_kept_signature) {
+        m_kept_signature = kept;
+        ImGui::MarkIniSettingsDirty();
+    }
     draw_questions();
 
     if (!ImGui::IsAnyItemActive()) {
@@ -285,22 +388,55 @@ void EditorPanels::draw_chat_request(const ChatGate::Request& request) {
 }
 
 void EditorPanels::build_default_layout(unsigned int dockspace_id) {
+    // Columns left and right of the viewport, a strip under it; each column parts in two (top and
+    // bottom) only where both halves have an open panel, so no empty space is left.
+    const auto any_open = [this](DockSlot slot) {
+        for (const PanelSpec& p : m_state.layout.panels()) {
+            if (p.open && p.slot == slot) return true;
+        }
+        return false;
+    };
     ImGui::DockBuilderRemoveNode(dockspace_id);
     ImGui::DockBuilderAddNode(dockspace_id, ImGuiDockNodeFlags_DockSpace);
     ImGui::DockBuilderSetNodeSize(dockspace_id, ImGui::GetMainViewport()->WorkSize);
     ImGuiID center = dockspace_id;
-    const ImGuiID left = ImGui::DockBuilderSplitNode(center, ImGuiDir_Left, 0.22f, nullptr, &center);
-    const ImGuiID right =
-        ImGui::DockBuilderSplitNode(center, ImGuiDir_Right, 0.28f, nullptr, &center);
-    const ImGuiID bottom =
-        ImGui::DockBuilderSplitNode(center, ImGuiDir_Down, 0.3f, nullptr, &center);
-    ImGui::DockBuilderDockWindow(k_scene, left);
-    ImGui::DockBuilderDockWindow(k_engine, left);
-    ImGui::DockBuilderDockWindow(k_commands, right);
-    ImGui::DockBuilderDockWindow(k_people, right);
-    ImGui::DockBuilderDockWindow(k_chat, right);
-    ImGui::DockBuilderDockWindow(k_log, bottom);
+    ImGuiID slots[6] = {};
+    if (any_open(DockSlot::left) || any_open(DockSlot::left_bottom)) {
+        const ImGuiID left = ImGui::DockBuilderSplitNode(center, ImGuiDir_Left, 0.2f, nullptr, &center);
+        slots[static_cast<int>(DockSlot::left)] = left;
+        slots[static_cast<int>(DockSlot::left_bottom)] = left;
+        if (any_open(DockSlot::left) && any_open(DockSlot::left_bottom)) {
+            ImGuiID top = left;
+            slots[static_cast<int>(DockSlot::left_bottom)] = ImGui::DockBuilderSplitNode(left, ImGuiDir_Down, 0.55f, nullptr, &top);
+            slots[static_cast<int>(DockSlot::left)] = top;
+        }
+    }
+    if (any_open(DockSlot::right) || any_open(DockSlot::right_bottom)) {
+        const ImGuiID right = ImGui::DockBuilderSplitNode(center, ImGuiDir_Right, 0.26f, nullptr, &center);
+        slots[static_cast<int>(DockSlot::right)] = right;
+        slots[static_cast<int>(DockSlot::right_bottom)] = right;
+        if (any_open(DockSlot::right) && any_open(DockSlot::right_bottom)) {
+            ImGuiID top = right;
+            slots[static_cast<int>(DockSlot::right_bottom)] = ImGui::DockBuilderSplitNode(right, ImGuiDir_Down, 0.45f, nullptr, &top);
+            slots[static_cast<int>(DockSlot::right)] = top;
+        }
+    }
+    if (any_open(DockSlot::bottom)) {
+        slots[static_cast<int>(DockSlot::bottom)] = ImGui::DockBuilderSplitNode(center, ImGuiDir_Down, 0.26f, nullptr, &center);
+    }
+    for (const PanelSpec& p : m_state.layout.panels()) {
+        const ImGuiID node = slots[static_cast<int>(p.slot)];
+        if (node != 0) ImGui::DockBuilderDockWindow(p.name.c_str(), node);
+    }
     ImGui::DockBuilderFinish(dockspace_id);
+}
+
+void EditorPanels::save() {
+    if (m_state.world != nullptr && m_state.world->is_open()) {
+        run("save_world");
+    } else {
+        m_save_as = true; // no world yet: asks for a folder to make one in (the toolbar's popup)
+    }
 }
 
 void EditorPanels::draw_menu_bar() {
@@ -308,6 +444,13 @@ void EditorPanels::draw_menu_bar() {
         return;
     }
     if (ImGui::BeginMenu("File")) {
+        if (ImGui::MenuItem("New scene")) {
+            run("new_scene");
+        }
+        if (ImGui::MenuItem("Save", "Ctrl+S")) {
+            save();
+        }
+        ImGui::Separator();
         if (ImGui::MenuItem("Quit")) {
             run("quit_editor");
         }
@@ -322,31 +465,48 @@ void EditorPanels::draw_menu_bar() {
         }
         ImGui::EndMenu();
     }
-    if (m_state.physics != nullptr) {
-        // A play button: dynamic entities fall while on, and go back when off.
-        bool on = m_state.physics->simulating();
-        if (ImGui::MenuItem(on ? "Stop simulating" : "Simulate", nullptr, on)) {
-            run("simulate", {{"on", !on}});
+    EditorLayout& layout = m_state.layout;
+    if (ImGui::BeginMenu("Window")) {
+        for (const std::string& menu : layout.menus()) {
+            ImGui::SeparatorText(menu.c_str());
+            for (PanelSpec& p : layout.panels()) {
+                if (p.menu != menu) continue;
+                bool open = p.open;
+                if (ImGui::MenuItem(p.name.c_str(), nullptr, &open)) {
+                    run("show_panel", {{"name", p.name}, {"open", open}});
+                }
+                if (!p.about.empty()) ImGui::SetItemTooltip("%s", p.about.c_str());
+            }
         }
-    }
-    if (m_state.play != nullptr) {
-        // Walk the scene as the player (Esc stops).
-        const bool playing = m_state.play->playing();
-        if (ImGui::MenuItem(playing ? "Stop playing (Esc)" : "Play", nullptr, playing)) {
-            run("play", {{"on", !playing}});
-        }
-    }
-    if (ImGui::BeginMenu("View")) {
-        ImGui::MenuItem(k_scene, nullptr, &m_show_scene);
-        ImGui::MenuItem(k_people, nullptr, &m_show_people);
-        ImGui::MenuItem(k_chat, nullptr, &m_show_chat);
-        ImGui::MenuItem(k_log, nullptr, &m_show_log);
-        ImGui::MenuItem(k_commands, nullptr, &m_show_commands);
-        ImGui::MenuItem(k_engine, nullptr, &m_show_engine);
         ImGui::Separator();
-        if (ImGui::MenuItem("Reset layout")) {
-            m_reset_layout = true; // applied at the start of the next frame
+        if (ImGui::BeginMenu("Layout")) {
+            for (const LayoutPreset& preset : layout.presets()) {
+                if (ImGui::MenuItem(preset.name.c_str(), nullptr, layout.preset() == preset.name)) {
+                    run("set_editor_layout", {{"preset", preset.name}});
+                }
+                if (!preset.about.empty()) ImGui::SetItemTooltip("%s", preset.about.c_str());
+            }
+            ImGui::Separator();
+            if (ImGui::MenuItem("Put panels back in place")) {
+                layout.request_dock(layout.preset()); // the open panels, docked again
+            }
+            ImGui::EndMenu();
         }
+        if (ImGui::BeginMenu("UI size")) {
+            const float setting = layout.ui_scale_setting();
+            if (ImGui::MenuItem("Automatic (by screen size)", nullptr, setting == 0.0f)) {
+                run("set_editor_layout", {{"ui_scale", 0.0}});
+            }
+            for (const float s : {0.75f, 1.0f, 1.25f, 1.5f, 1.75f, 2.0f, 2.5f, 3.0f}) {
+                char label[16];
+                std::snprintf(label, sizeof label, "%d%%", static_cast<int>(s * 100.0f + 0.5f));
+                if (ImGui::MenuItem(label, nullptr, setting == s)) {
+                    run("set_editor_layout", {{"ui_scale", s}});
+                }
+            }
+            ImGui::EndMenu();
+        }
+        ImGui::Separator();
         ImGui::MenuItem("UI demo (for developers)", nullptr, &m_show_demo);
         ImGui::EndMenu();
     }
@@ -354,29 +514,185 @@ void EditorPanels::draw_menu_bar() {
 }
 
 namespace {
-ai::Json triple_json(const float v[3]) { return ai::Json::array({v[0], v[1], v[2]}); }
-ai::Json triple_json(const Vec3& v) { return ai::Json::array({v.x, v.y, v.z}); }
+
+// A toolbar button: highlighted while `on`.
+bool tool_button(const char* label, bool on, const char* tip, const ImVec4* tint = nullptr) {
+    int pushed = 0;
+    if (on) {
+        ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_HeaderActive));
+        ++pushed;
+    } else if (tint != nullptr) {
+        ImGui::PushStyleColor(ImGuiCol_Button, *tint);
+        ++pushed;
+    }
+    const bool pressed = ImGui::Button(label);
+    ImGui::PopStyleColor(pushed);
+    if (tip != nullptr) ImGui::SetItemTooltip("%s", tip);
+    return pressed;
+}
+
+void toolbar_gap() {
+    ImGui::SameLine(0.0f, ImGui::GetStyle().ItemSpacing.x * 3.0f);
+}
+
 } // namespace
 
-void EditorPanels::draw_scene_settings() {
-    if (ImGui::Begin(k_scene, &m_show_scene)) {
-        draw_outliner();
-        draw_properties();
-        draw_lighting();
-        draw_weather();
-        draw_clock();
-        draw_terrain_brush();
-        draw_terrain_layers();
-        draw_ground_recipe();
-        draw_scatter();
-        draw_water();
-        draw_effects();
+// The strip under the menus: what is used most, one click away.
+void EditorPanels::draw_toolbar() {
+    const ImGuiStyle& style = ImGui::GetStyle();
+    const float height = ImGui::GetFrameHeight() + style.WindowPadding.y * 1.2f;
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(style.WindowPadding.x, style.WindowPadding.y * 0.6f));
+    const bool shown = ImGui::BeginViewportSideBar("##toolbar", ImGui::GetMainViewport(), ImGuiDir_Up, height,
+                                                   ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoSavedSettings);
+    ImGui::PopStyleVar();
+    if (shown) {
+        ImGui::BeginDisabled(!m_commands.can_undo());
+        if (tool_button("Undo", false, "Undo (Ctrl+Z)")) run("undo");
+        ImGui::EndDisabled();
+        ImGui::SameLine();
+        ImGui::BeginDisabled(!m_commands.can_redo());
+        if (tool_button("Redo", false, "Redo (Ctrl+Y)")) run("redo");
+        ImGui::EndDisabled();
+        toolbar_gap();
+        const bool world_open = m_state.world != nullptr && m_state.world->is_open();
+        if (tool_button("Save", false, world_open ? "Save the world (Ctrl+S)" : "Save the scene as a new world (Ctrl+S)")) save();
+        toolbar_gap();
+        if (tool_button("+ Add", false, "Put something in front of the camera")) ImGui::OpenPopup("add");
+        draw_add_menu();
+        toolbar_gap();
+        const ImVec4 go(0.16f, 0.42f, 0.22f, 1.0f);
+        if (m_state.play != nullptr) {
+            const bool playing = m_state.play->playing();
+            if (tool_button(playing ? "Stop" : "Play", playing, playing ? "Stop playing (Esc)" : "Walk the scene as the player",
+                            playing ? nullptr : &go)) {
+                run("play", {{"on", !playing}});
+            }
+            ImGui::SameLine();
+        }
+        if (m_state.physics != nullptr) {
+            const bool on = m_state.physics->simulating();
+            if (tool_button(on ? "Stop simulating" : "Simulate", on, "Things fall and move; stopping puts them back")) {
+                run("simulate", {{"on", !on}});
+            }
+        }
+        // The layout, at the right.
+        EditorLayout& layout = m_state.layout;
+        const float combo = ImGui::CalcTextSize("World building").x + ImGui::GetFrameHeight() + style.FramePadding.x * 2.0f;
+        const float label = ImGui::CalcTextSize("Layout").x + style.ItemInnerSpacing.x;
+        ImGui::SameLine(std::max(ImGui::GetCursorPosX(), ImGui::GetContentRegionMax().x - combo - label));
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextDisabled("Layout");
+        ImGui::SameLine(0.0f, style.ItemInnerSpacing.x);
+        ImGui::SetNextItemWidth(combo);
+        if (ImGui::BeginCombo("##layout", layout.preset().c_str())) {
+            for (const LayoutPreset& preset : layout.presets()) {
+                if (ImGui::Selectable(preset.name.c_str(), layout.preset() == preset.name)) {
+                    run("set_editor_layout", {{"preset", preset.name}});
+                }
+                if (!preset.about.empty()) ImGui::SetItemTooltip("%s", preset.about.c_str());
+            }
+            ImGui::EndCombo();
+        }
+        draw_save_as();
     }
     ImGui::End();
 }
 
+// The Add menu: everything placeable (editor_layout.h) by group, the scene's kits, and a model by its file.
+void EditorPanels::draw_add_menu() {
+    if (!ImGui::BeginPopup("add")) return;
+    const EditorLayout& layout = m_state.layout;
+    for (const std::string& group : layout.placeable_groups()) {
+        ImGui::SeparatorText(group.c_str());
+        for (const Placeable& p : layout.placeables()) {
+            if (p.group == group && ImGui::MenuItem(p.name.c_str())) create_ahead(p.args);
+        }
+    }
+    if (!m_state.scene.kits.empty()) {
+        ImGui::SeparatorText("Kits");
+        for (const world::Kit& kit : m_state.scene.kits) {
+            ImGui::PushID(kit.name.c_str());
+            if (ImGui::MenuItem(kit.name.c_str())) create_ahead({{"kit", kit.name}});
+            ImGui::PopID();
+        }
+    }
+    ImGui::SeparatorText("Model from a file");
+    ImGui::SetNextItemWidth(ImGui::GetFontSize() * 18.0f);
+    const bool entered = ImGui::InputTextWithHint("##mesh_path", "assets/model.glb or .fbx", m_import_path.data(), m_import_path.size(),
+                                                  ImGuiInputTextFlags_EnterReturnsTrue);
+    ImGui::SameLine();
+    ImGui::BeginDisabled(m_import_path[0] == '\0');
+    if (ImGui::Button("Add") || (entered && m_import_path[0] != '\0')) {
+        create_ahead({{"mesh", std::string(m_import_path.data())}});
+        ImGui::CloseCurrentPopup();
+    }
+    ImGui::EndDisabled();
+    ImGui::EndPopup();
+}
+
+// Saving with no world open: a folder to make a new world in (save_world with folder).
+void EditorPanels::draw_save_as() {
+    if (m_save_as) {
+        m_save_as = false;
+        ImGui::OpenPopup("Save as a new world");
+    }
+    if (ImGui::BeginPopupModal("Save as a new world", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+        ImGui::TextUnformatted("The scene becomes a world, saved in its own folder.");
+        ImGui::SetNextItemWidth(ImGui::GetFontSize() * 24.0f);
+        if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
+        const bool entered = ImGui::InputTextWithHint("##folder", "worlds/my_world", m_world_folder.data(), m_world_folder.size(),
+                                                      ImGuiInputTextFlags_EnterReturnsTrue);
+        ImGui::BeginDisabled(m_world_folder[0] == '\0');
+        if (ImGui::Button("Save") || (entered && m_world_folder[0] != '\0')) {
+            run("save_world", {{"folder", std::string(m_world_folder.data())}});
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::EndDisabled();
+        ImGui::SameLine();
+        if (ImGui::Button("Cancel") || ImGui::IsKeyPressed(ImGuiKey_Escape)) ImGui::CloseCurrentPopup();
+        ImGui::EndPopup();
+    }
+}
+
+// The strip at the bottom: what is picked, how big the scene is, whether the world is saved, the frame time.
+void EditorPanels::draw_status_bar() {
+    const float height = ImGui::GetFrameHeight();
+    if (ImGui::BeginViewportSideBar("##status", ImGui::GetMainViewport(), ImGuiDir_Down, height,
+                                    ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_MenuBar)) {
+        if (ImGui::BeginMenuBar()) {
+            const world::Entity* picked = m_state.scene.find(m_state.selected);
+            if (picked != nullptr) {
+                ImGui::Text("Picked: %s", picked->name.empty() ? "(unnamed)" : picked->name.c_str());
+            } else {
+                ImGui::TextDisabled("Nothing picked");
+            }
+            ImGui::Separator();
+            ImGui::TextDisabled("%zu things", m_state.scene.entities().size());
+            if (m_state.world != nullptr && m_state.world->is_open()) {
+                ImGui::Separator();
+                const u32 unsaved = m_state.world->unsaved_cells(m_state.scene);
+                if (unsaved > 0 || m_state.world->unsaved_settings(m_state.scene)) {
+                    ImGui::TextColored(level_color(LogLevel::warning), "Unsaved changes (Ctrl+S)");
+                } else {
+                    ImGui::TextDisabled("Saved");
+                }
+            }
+            char ms[32];
+            std::snprintf(ms, sizeof ms, "%.2f ms", static_cast<double>(m_frame.frame_ms));
+            ImGui::SameLine(std::max(ImGui::GetCursorPosX(), ImGui::GetContentRegionMax().x - ImGui::CalcTextSize(ms).x));
+            ImGui::TextDisabled("%s", ms);
+            ImGui::EndMenuBar();
+        }
+    }
+    ImGui::End();
+}
+
+namespace {
+ai::Json triple_json(const float v[3]) { return ai::Json::array({v[0], v[1], v[2]}); }
+ai::Json triple_json(const Vec3& v) { return ai::Json::array({v.x, v.y, v.z}); }
+} // namespace
+
 void EditorPanels::draw_scatter() {
-    ImGui::SeparatorText("Scatter");
     if (m_state.scene.scatter.empty()) {
         ImGui::TextDisabled("No layers (add_scatter_layer adds one).");
         return;
@@ -440,7 +756,6 @@ void EditorPanels::draw_scatter() {
 }
 
 void EditorPanels::draw_water() {
-    ImGui::SeparatorText("Water");
     if (m_state.scene.water.empty()) {
         ImGui::TextDisabled("No water (create_water adds a lake, a river or the sea).");
         return;
@@ -477,7 +792,6 @@ void EditorPanels::draw_water() {
 }
 
 void EditorPanels::draw_effects() {
-    ImGui::SeparatorText("Effects");
     if (m_state.effects != nullptr) {
         const EffectsState::Stats& st = m_state.effects->stats();
         ImGui::TextDisabled("%u running, %u particles born, %u cut, %u far", st.running, st.born, st.cut, st.far);
@@ -957,99 +1271,15 @@ void EditorPanels::create_ahead(ai::Json args) {
 }
 
 void EditorPanels::draw_outliner() {
-    ImGui::SeparatorText("Entities");
-    for (const auto& [label, shape] : {std::pair{"+ Cube", "cube"}, std::pair{"+ Sphere", "sphere"},
-                                       std::pair{"+ Plane", "plane"}}) {
-        if (ImGui::SmallButton(label)) {
-            create_ahead({{"shape", shape}});
-        }
-        ImGui::SameLine();
-    }
-    if (ImGui::SmallButton("+ Decal")) {
-        // A dark 2 m splat reaching half a metre up and down.
-        create_ahead({{"shape", "decal"},
-                      {"scale", {2.0, 1.0, 2.0}},
-                      {"base_color", {0.05, 0.04, 0.03}},
-                      {"roughness", 0.9},
-                      {"decal", {{"shape", "splat"}}}});
-    }
-    ImGui::SameLine();
-    if (ImGui::SmallButton("+ Cloth")) {
-        // A red banner hanging from its top edge.
-        create_ahead({{"shape", "cloth"}, {"base_color", {0.6, 0.08, 0.06}}, {"roughness", 0.8}});
-    }
-    ImGui::SameLine();
-    if (ImGui::SmallButton("+ Lantern")) {
-        // A lantern hanging half a metre below its hook, swinging in the wind.
-        create_ahead({{"shape", "cube"},
-                      {"scale", {0.25, 0.35, 0.25}},
-                      {"base_color", {0.2, 0.15, 0.08}},
-                      {"metallic", 1.0},
-                      {"roughness", 0.5},
-                      {"emissive", {2.0, 1.4, 0.6}},
-                      {"swing", {{"on", true}, {"length", 0.5}, {"weight", 1.5}}},
-                      {"lamp",
-                       {{"on", true},
-                        {"intensity", 2.0},
-                        {"range", 8.0},
-                        {"source_radius", 0.08},
-                        {"shadows", true},
-                        {"shadow_near", 0.25}}}}); // (past its own box)
-    }
-    ImGui::SameLine();
-    if (ImGui::SmallButton("+ Lamp")) {
-        // A glowing bulb giving warm light all round.
-        create_ahead({{"shape", "sphere"},
-                      {"scale", {0.15, 0.15, 0.15}},
-                      {"emissive", {4.0, 3.2, 2.2}},
-                      {"body", "none"},
-                      {"lamp", {{"on", true}}}});
-    }
-    ImGui::SameLine();
-    if (ImGui::SmallButton("+ Mirror")) {
-        // A wall mirror: a thin slab of mirror glass, its front face the mirror.
-        create_ahead({{"shape", "cube"},
-                      {"scale", {1.2, 1.8, 0.04}},
-                      {"base_color", {0.92, 0.92, 0.92}},
-                      {"metallic", 1.0},
-                      {"roughness", 0.03},
-                      {"mirror", {{"on", true}, {"offset", {0.0, 0.0, 0.5}}}}});
-    }
-    ImGui::SameLine();
-    if (ImGui::SmallButton("+ Hair")) {
-        // A head of brown hair to the shoulders (put hair on a character in its own settings).
-        create_ahead({{"shape", "sphere"},
-                      {"scale", {0.18, 0.22, 0.2}},
-                      {"base_color", {0.8, 0.6, 0.5}},
-                      {"hair", {{"on", true}, {"strands", 40000}, {"top", 0.55}, {"length", 0.3}, {"clump", 0.2}, {"melanin", 0.6}}}});
-    }
-    ImGui::SameLine();
+    // (Adding is the toolbar's + Add.)
+    ImGui::SetNextItemWidth(-FLT_MIN);
+    ImGui::InputTextWithHint("##outliner_filter", "Search the scene", m_outliner_filter.data(), m_outliner_filter.size());
     ImGui::BeginDisabled(m_state.scene.find(m_state.selected) == nullptr);
     if (ImGui::SmallButton("Delete")) {
         run("delete_entities", {{"ids", {m_state.selected}}});
     }
     ImGui::EndDisabled();
-    // An imported mesh: a glTF or GLB path from the working folder.
-    ImGui::SetNextItemWidth(-ImGui::CalcTextSize("+ Mesh").x - ImGui::GetStyle().FramePadding.x * 4);
-    const bool entered = ImGui::InputTextWithHint("##mesh_path", "assets/model.glb or .fbx", m_import_path.data(),
-                                                  m_import_path.size(), ImGuiInputTextFlags_EnterReturnsTrue);
     ImGui::SameLine();
-    if ((ImGui::SmallButton("+ Mesh") || entered) && m_import_path[0] != '\0') {
-        create_ahead({{"mesh", std::string(m_import_path.data())}});
-    }
-
-    // Kits: place one ahead of the camera, or turn the selection into one.
-    if (!m_state.scene.kits.empty()) {
-        ImGui::TextDisabled("Kits:");
-        for (const world::Kit& kit : m_state.scene.kits) {
-            ImGui::SameLine();
-            ImGui::PushID(kit.name.c_str());
-            if (ImGui::SmallButton(("+ " + kit.name).c_str())) {
-                create_ahead({{"kit", kit.name}});
-            }
-            ImGui::PopID();
-        }
-    }
     {
         const world::Entity* selected = m_state.scene.find(m_state.selected);
         ImGui::BeginDisabled(selected == nullptr || selected->shape == world::Shape::kit);
@@ -1063,12 +1293,29 @@ void EditorPanels::draw_outliner() {
     }
 
     const auto& entities = m_state.scene.entities();
-    if (ImGui::BeginChild("outliner", ImVec2(0, 160), ImGuiChildFlags_Borders)) {
+    // Those the search finds, worked out again only when the search, the scene or its size changed
+    // (an open world may hold a great many: not every frame).
+    const std::string filter = m_outliner_filter.data();
+    if (filter != m_outliner_rows_filter || entities.size() != m_outliner_rows_of || m_state.scene_generation != m_outliner_rows_scene) {
+        m_outliner_rows_filter = filter;
+        m_outliner_rows_of = entities.size();
+        m_outliner_rows_scene = m_state.scene_generation;
+        m_outliner_rows.clear();
+        if (!filter.empty()) {
+            for (usize i = 0; i < entities.size(); ++i) {
+                if (contains_ignoring_case(entities[i].name, filter)) m_outliner_rows.push_back(static_cast<u32>(i));
+            }
+        }
+    }
+    const usize shown = filter.empty() ? entities.size() : m_outliner_rows.size();
+    if (ImGui::BeginChild("outliner", ImVec2(0, 0), ImGuiChildFlags_Borders)) {
         ImGuiListClipper clipper;
-        clipper.Begin(static_cast<int>(entities.size()));
+        clipper.Begin(static_cast<int>(shown));
         while (clipper.Step()) {
             for (int i = clipper.DisplayStart; i < clipper.DisplayEnd; ++i) {
-                const world::Entity& e = entities[static_cast<usize>(i)];
+                const usize at = filter.empty() ? static_cast<usize>(i) : m_outliner_rows[static_cast<usize>(i)];
+                if (at >= entities.size()) continue; // (an entity removed since the search)
+                const world::Entity& e = entities[at];
                 ImGui::PushID(static_cast<int>(e.id));
                 const std::string label = e.name.empty() ? "(unnamed)" : e.name;
                 if (ImGui::Selectable(label.c_str(), e.id == m_state.selected)) {
@@ -1082,7 +1329,9 @@ void EditorPanels::draw_outliner() {
             }
         }
         if (entities.empty()) {
-            ImGui::TextDisabled("Empty scene. Add a shape above, or ask the AI to build one.");
+            ImGui::TextDisabled("Empty scene. Use + Add in the toolbar, or ask Claude in the Chat to build one.");
+        } else if (shown == 0) {
+            ImGui::TextDisabled("Nothing is called that.");
         }
     }
     ImGui::EndChild();
@@ -1091,9 +1340,9 @@ void EditorPanels::draw_outliner() {
 void EditorPanels::draw_properties() {
     const world::Entity* e = m_state.scene.find(m_state.selected);
     if (e == nullptr) {
+        ImGui::TextDisabled("Nothing picked. Pick something in the Outliner to see its settings here.");
         return;
     }
-    ImGui::SeparatorText("Selected");
     const ai::Json id = e->id;
     const auto set = [this, &id](const char* field, ai::Json value) {
         run("set_entity", {{"id", id}, {field, std::move(value)}}, edit_group());
@@ -1661,10 +1910,6 @@ void EditorPanels::draw_clock() {
 }
 
 void EditorPanels::draw_people() {
-    if (!ImGui::Begin(k_people, &m_show_people)) {
-        ImGui::End();
-        return;
-    }
     const world::Scene& scene = m_state.scene;
     ImGui::SetNextItemWidth(180.0f);
     if (ImGui::InputTextWithHint("##people_filter", "name, look, home, routine, behaviour or id", m_people_filter_buffer.data(),
@@ -1793,7 +2038,6 @@ void EditorPanels::draw_people() {
         }
         ImGui::EndDisabled();
     }
-    ImGui::End();
 }
 
 namespace {
@@ -1809,11 +2053,6 @@ void claude_says(const std::string& text) {
 // and clearing are the chat's commands; the lines are read (get_chat) only
 // when the conversation changed.
 void EditorPanels::draw_chat() {
-    if (!ImGui::Begin(k_chat, &m_show_chat)) {
-        m_chat_focus = false; // (not for whenever the panel is next looked at)
-        ImGui::End();
-        return;
-    }
     static constexpr const char* k_still_working = "Claude is still working on your last message. Wait for it to finish, or press Stop.";
     const usize writing_before = m_chat.writing().size();
     m_chat_grew = m_chat.update(m_commands, m_state) || m_chat.writing().size() != writing_before || m_chat_grew;
@@ -1982,11 +2221,10 @@ void EditorPanels::draw_chat() {
         }
         m_chat_focus = true;
     }
-    ImGui::End();
 }
 
 void EditorPanels::draw_log() {
-    if (ImGui::Begin(k_log, &m_show_log)) {
+    {
         ImGui::SetNextItemWidth(110.0f);
         ImGui::Combo("##level", &m_log_level, k_levels, IM_ARRAYSIZE(k_levels));
         ImGui::SameLine();
@@ -2029,11 +2267,10 @@ void EditorPanels::draw_log() {
         }
         ImGui::EndChild();
     }
-    ImGui::End();
 }
 
 void EditorPanels::draw_commands() {
-    if (ImGui::Begin(k_commands, &m_show_commands)) {
+    {
         ImGui::SeparatorText("History");
         if (ImGui::Button("Undo")) {
             run("undo");
@@ -2077,11 +2314,10 @@ void EditorPanels::draw_commands() {
             ImGui::EndTable();
         }
     }
-    ImGui::End();
 }
 
 void EditorPanels::draw_engine(const FrameInfo& frame) {
-    if (ImGui::Begin(k_engine, &m_show_engine)) {
+    {
         const rhi::AdapterInfo& adapter = m_state.device->adapter();
         ImGui::SeparatorText("Graphics");
         ImGui::Text("Backend: %s", rhi::to_string(m_state.device->backend()));
@@ -2459,7 +2695,6 @@ void EditorPanels::draw_engine(const FrameInfo& frame) {
             }
         }
     }
-    ImGui::End();
 }
 
 } // namespace giant::editor

@@ -1,0 +1,163 @@
+// The editor window's list of panels, Add-menu things and layouts
+// (editor_layout.h), and its commands: list_panels, show_panel,
+// set_editor_layout.
+#include "../src/editor_commands.h"
+#include "../src/editor_layout.h"
+#include "../src/mesh_library.h"
+
+#include "giant_test.h"
+
+#include <cmath>
+#include <cstdio>
+#include <string>
+
+using namespace giant;
+using namespace giant::editor;
+using ai::Json;
+
+namespace {
+
+PanelSpec panel(const char* name, const char* menu, DockSlot slot, bool open = true) {
+    PanelSpec p;
+    p.name = name;
+    p.menu = menu;
+    p.slot = slot;
+    p.open = open;
+    return p;
+}
+
+struct Fixture {
+    ai::CommandRegistry commands;
+    MeshLibrary meshes{nullptr};
+    EditorState state;
+    Fixture() {
+        state.meshes = &meshes;
+        register_scene_commands(commands, state);
+        register_layout_commands(commands, state);
+        state.layout.add_panel(panel("Outliner", "Scene", DockSlot::left));
+        state.layout.add_panel(panel("Details", "Scene", DockSlot::right));
+        state.layout.add_panel(panel("Log", "Debug", DockSlot::bottom));
+        state.layout.add_panel(panel("Engine", "Debug", DockSlot::bottom, false));
+        state.layout.add_preset({"Big viewport", "Only the outliner and details.", {"Outliner", "Details"}});
+    }
+    ai::CommandResult run(const char* name, const Json& args = Json::object()) { return commands.execute(name, args, {}); }
+};
+
+} // namespace
+
+GIANT_TEST("editor layout: panels are added once by name, grouped by menu in the order added") {
+    EditorLayout layout;
+    GIANT_CHECK(layout.add_panel(panel("Outliner", "Scene", DockSlot::left)));
+    GIANT_CHECK(!layout.add_panel(panel("Outliner", "World", DockSlot::right))); // taken
+    GIANT_CHECK(!layout.add_panel(panel("", "World", DockSlot::right)));
+    GIANT_CHECK(layout.add_panel(panel("Lighting", "World", DockSlot::left_bottom)));
+    GIANT_CHECK(layout.add_panel(panel("Details", "Scene", DockSlot::right)));
+    PanelSpec no_menu = panel("Mine", "", DockSlot::floating);
+    GIANT_CHECK(layout.add_panel(no_menu));
+    GIANT_CHECK(layout.find("Mine") != nullptr && layout.find("Mine")->menu == "Tools");
+    GIANT_CHECK((layout.menus() == std::vector<std::string>{"Scene", "World", "Tools"}));
+    GIANT_CHECK(layout.find("Nope") == nullptr);
+    GIANT_CHECK(layout.set_open("Lighting", false) && !layout.find("Lighting")->open);
+    GIANT_CHECK(!layout.set_open("Nope", true));
+}
+
+GIANT_TEST("editor layout: a preset opens its panels, closes the rest and asks for its docking once") {
+    Fixture f;
+    EditorLayout& layout = f.state.layout;
+    GIANT_CHECK(!layout.take_dock_request());
+    GIANT_CHECK(layout.apply_preset("Big viewport"));
+    GIANT_CHECK(layout.find("Outliner")->open && layout.find("Details")->open);
+    GIANT_CHECK(!layout.find("Log")->open && !layout.find("Engine")->open);
+    GIANT_CHECK(layout.preset() == "Big viewport");
+    GIANT_CHECK(layout.take_dock_request() == std::optional<std::string>("Big viewport"));
+    GIANT_CHECK(!layout.take_dock_request());
+    // Default: those open as they were added (Engine was added closed).
+    GIANT_CHECK(layout.apply_preset("Default"));
+    GIANT_CHECK(layout.find("Log")->open && !layout.find("Engine")->open);
+    GIANT_CHECK(!layout.apply_preset("Nope"));
+    GIANT_CHECK(layout.preset() == "Default");
+}
+
+GIANT_TEST("editor layout: the UI's size is automatic by the window's height, or set") {
+    GIANT_CHECK(EditorLayout::auto_ui_scale(1080.0f) == 1.0f);
+    GIANT_CHECK(EditorLayout::auto_ui_scale(720.0f) == 1.0f); // never smaller than the base
+    GIANT_CHECK_NEAR(EditorLayout::auto_ui_scale(2160.0f), 1.8f, 1e-6f); // 4K at 100%
+    GIANT_CHECK_NEAR(EditorLayout::auto_ui_scale(1440.0f), 1.2f, 1e-6f);
+    GIANT_CHECK(EditorLayout::auto_ui_scale(100000.0f) == 2.5f);
+    GIANT_CHECK(EditorLayout::auto_ui_scale(0.0f) == 1.0f && EditorLayout::auto_ui_scale(NAN) == 1.0f);
+    // In twentieths: a window being resized does not change it every pixel.
+    GIANT_CHECK(EditorLayout::auto_ui_scale(1500.0f) == EditorLayout::auto_ui_scale(1505.0f));
+    EditorLayout layout;
+    GIANT_CHECK(layout.ui_scale(2160.0f) == EditorLayout::auto_ui_scale(2160.0f));
+    GIANT_CHECK(layout.set_ui_scale_setting(1.5f) && layout.ui_scale(2160.0f) == 1.5f);
+    GIANT_CHECK(!layout.set_ui_scale_setting(0.2f) && !layout.set_ui_scale_setting(9.0f) && !layout.set_ui_scale_setting(NAN));
+    GIANT_CHECK(layout.ui_scale_setting() == 1.5f);
+    GIANT_CHECK(layout.set_ui_scale_setting(0.0f) && layout.ui_scale(1080.0f) == 1.0f);
+}
+
+GIANT_TEST("editor layout: open panels, the preset and the UI's size are kept and read back; bad lines are ignored") {
+    Fixture f;
+    f.state.layout.set_open("Log", false);
+    f.state.layout.set_open("Engine", true);
+    (void)f.state.layout.set_ui_scale_setting(1.25f);
+    (void)f.state.layout.apply_preset("Big viewport");
+    f.state.layout.set_open("Engine", true);
+    const std::vector<std::string> lines = f.state.layout.settings_lines();
+
+    Fixture g;
+    for (const std::string& line : lines) g.state.layout.read_setting_line(line);
+    GIANT_CHECK(g.state.layout.find("Outliner")->open && g.state.layout.find("Details")->open);
+    GIANT_CHECK(g.state.layout.find("Engine")->open && !g.state.layout.find("Log")->open);
+    GIANT_CHECK(g.state.layout.preset() == "Big viewport");
+    GIANT_CHECK(g.state.layout.ui_scale_setting() == 1.25f);
+    GIANT_CHECK(!g.state.layout.take_dock_request()); // the saved docking is ImGui's own: not rebuilt
+
+    g.state.layout.read_setting_line("UiScale=banana");
+    g.state.layout.read_setting_line("UiScale=99");
+    g.state.layout.read_setting_line("Preset=Nope");
+    g.state.layout.read_setting_line("no equals sign");
+    g.state.layout.read_setting_line("Unknown=1");
+    GIANT_CHECK(g.state.layout.ui_scale_setting() == 1.25f && g.state.layout.preset() == "Big viewport");
+    g.state.layout.read_setting_line("Open= Log , Nope,");
+    GIANT_CHECK(g.state.layout.find("Log")->open && !g.state.layout.find("Outliner")->open);
+}
+
+GIANT_TEST("layout commands: list, show and hide a panel, pick a layout and the UI's size") {
+    Fixture f;
+    ai::CommandResult r = f.run("list_panels");
+    GIANT_CHECK(r.ok && r.value["panels"].size() == 4 && r.value["panels"][0]["name"] == "Outliner");
+    GIANT_CHECK(r.value["panels"][3]["open"] == false && r.value["panels"][2]["slot"] == "bottom");
+    GIANT_CHECK(r.value["presets"].size() == 2 && r.value["preset"] == "Default");
+
+    r = f.run("show_panel", {{"name", "Engine"}});
+    GIANT_CHECK(r.ok && f.state.layout.find("Engine")->open);
+    r = f.run("show_panel", {{"name", "Engine"}, {"open", false}});
+    GIANT_CHECK(r.ok && !f.state.layout.find("Engine")->open);
+    r = f.run("show_panel", {{"name", "Nope"}});
+    GIANT_CHECK(!r.ok);
+
+    r = f.run("set_editor_layout", {{"preset", "Big viewport"}, {"ui_scale", 2.0}});
+    GIANT_CHECK(r.ok && r.value["preset"] == "Big viewport" && f.state.layout.ui_scale_setting() == 2.0f);
+    GIANT_CHECK(!f.state.layout.find("Log")->open);
+    r = f.run("set_editor_layout", {{"ui_scale", 0.3}});
+    GIANT_CHECK(!r.ok && f.state.layout.ui_scale_setting() == 2.0f);
+    r = f.run("set_editor_layout", {{"preset", "Nope"}});
+    GIANT_CHECK(!r.ok && f.state.layout.preset() == "Big viewport");
+    // View state: nothing to undo.
+    GIANT_CHECK(!f.commands.can_undo());
+}
+
+GIANT_TEST("editor layout: everything the Add menu places is an entity the scene accepts") {
+    Fixture f;
+    for (const Placeable& p : default_placeables()) GIANT_CHECK(f.state.layout.add_placeable(p));
+    GIANT_CHECK(!f.state.layout.add_placeable(default_placeables().front())); // taken
+    GIANT_CHECK(f.state.layout.placeable_groups().front() == "Shapes");
+    for (const Placeable& p : f.state.layout.placeables()) {
+        Json args = p.args;
+        args["position"] = Json::array({0.0, 1.0, 0.0});
+        const ai::CommandResult r = f.run("create_entity", args);
+        if (!r.ok) std::fprintf(stderr, "%s: %s\n", p.name.c_str(), r.error.c_str());
+        GIANT_CHECK(r.ok);
+    }
+    GIANT_CHECK(f.state.scene.entities().size() == default_placeables().size());
+}
