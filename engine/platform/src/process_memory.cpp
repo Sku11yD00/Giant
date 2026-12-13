@@ -12,7 +12,6 @@
 #include <psapi.h>
 #else
 #include <cstdio>
-#include <unistd.h>
 #endif
 
 namespace giant::platform {
@@ -29,17 +28,30 @@ ProcessMemory process_memory() {
         out.known = true;
     }
 #else
-    // statm: size resident shared text lib data dt, in pages.
-    if (std::FILE* file = std::fopen("/proc/self/statm", "r")) {
-        unsigned long long size = 0, resident = 0, shared = 0;
-        if (std::fscanf(file, "%llu %llu %llu", &size, &resident, &shared) == 3) {
-            const long page = sysconf(_SC_PAGESIZE);
-            const u64 bytes = page > 0 ? static_cast<u64>(page) : 4096u;
-            out.resident = resident * bytes;
-            out.private_bytes = (resident > shared ? resident - shared : 0) * bytes;
-            out.known = true;
+    // status: VmRSS (in RAM), RssAnon (the program's own memory in RAM) and
+    // VmSwap (its own paged out), in kB. Memory never touched counts nowhere.
+    if (std::FILE* file = std::fopen("/proc/self/status", "r")) {
+        char line[256];
+        u64 rss = 0, anon = 0, swap = 0;
+        bool have_rss = false, have_anon = false;
+        while (std::fgets(line, sizeof(line), file) != nullptr) {
+            unsigned long long kb = 0;
+            if (std::sscanf(line, "VmRSS: %llu", &kb) == 1) {
+                rss = kb * 1024;
+                have_rss = true;
+            } else if (std::sscanf(line, "RssAnon: %llu", &kb) == 1) {
+                anon = kb * 1024;
+                have_anon = true;
+            } else if (std::sscanf(line, "VmSwap: %llu", &kb) == 1) {
+                swap = kb * 1024;
+            }
         }
         std::fclose(file);
+        if (have_rss && have_anon) {
+            out.resident = rss;
+            out.private_bytes = anon + swap;
+            out.known = true;
+        }
     }
 #endif
     return out;

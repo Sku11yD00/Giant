@@ -1,6 +1,7 @@
 // Private: keeps resource names for as long as the device lives.
 #pragma once
 
+#include "giant/core/log.h"
 #include "giant/core/types.h"
 #include "giant/rhi/rhi.h"
 
@@ -30,6 +31,11 @@ public:
         auto it = m_names.find(text);
         if (it == m_names.end()) {
             if (m_names.size() >= k_max_names) {
+                if (!m_full_logged) {
+                    m_full_logged = true;
+                    log_warning("rhi", "over 4096 different GPU resource names: the rest are kept as \"(more names)\" "
+                                       "(give resources names from a fixed set)");
+                }
                 it = m_names.emplace("(more names)").first;
             } else {
                 it = m_names.emplace(text).first;
@@ -43,8 +49,9 @@ private:
         using is_transparent = void;
         usize operator()(std::string_view s) const { return std::hash<std::string_view>{}(s); }
     };
-    std::mutex m_mutex;
+    std::mutex m_mutex; // protects m_names and m_full_logged (the device is one thread's, but names are cheap to guard)
     std::unordered_set<std::string, Hash, std::equal_to<>> m_names;
+    bool m_full_logged = false;
 };
 
 // Device::live_resources for a backend's pools of records with a `desc`

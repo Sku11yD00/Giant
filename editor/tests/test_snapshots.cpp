@@ -85,6 +85,35 @@ GIANT_TEST("snapshots: rows that grow at every step come first; churn, falls and
     GIANT_CHECK(compare_live(std::vector<const LiveSnapshot*>{all[0]}, options).empty());
 }
 
+GIANT_TEST("snapshots: a leak on most repeats is marked apart; what grows by design never is") {
+    LiveSnapshots kept;
+    // most: flat once, never falls; cache: grows every step but by design; dips: grows but once falls.
+    const std::array<std::array<u64, 5>, 3> counts = {{{1, 2, 2, 3, 4}, {1, 2, 3, 4, 5}, {1, 3, 2, 4, 6}}};
+    for (usize step = 0; step < 5; ++step) {
+        std::vector<LiveRow> rows;
+        LiveReport report(rows, "g");
+        report.add("most", counts[0][step]);
+        report.add_by_design("cache", counts[1][step]);
+        report.add("dips", counts[2][step]);
+        kept.add(snapshot_of(std::move(rows)));
+    }
+    std::vector<const LiveSnapshot*> all;
+    for (const LiveSnapshot& s : kept.all()) {
+        all.push_back(&s);
+    }
+    const std::vector<LiveChange> changes = compare_live(all, {});
+    const LiveChange* most = change_of(changes, "g", "most");
+    const LiveChange* cache = change_of(changes, "g", "cache");
+    const LiveChange* dips = change_of(changes, "g", "dips");
+    GIANT_CHECK(most != nullptr && !most->grew_every_step && most->grew_most_steps && most->may_leak);
+    GIANT_CHECK(cache != nullptr && !cache->grew_every_step && !cache->grew_most_steps && !cache->may_leak);
+    GIANT_CHECK(dips != nullptr && !dips->grew_every_step && !dips->grew_most_steps);
+    GIANT_CHECK(changes[0].name == "most"); // marked ones first
+    // With three, "most steps" is not said (one step of two is no pattern).
+    const std::vector<LiveChange> three = compare_live(std::vector<const LiveSnapshot*>{all[0], all[1], all[2]}, {});
+    GIANT_CHECK(change_of(three, "g", "most") != nullptr && !change_of(three, "g", "most")->grew_most_steps);
+}
+
 GIANT_TEST("snapshots: rows of the same name are summed, a row only in some snapshots counts as 0 elsewhere, 32 kept") {
     LiveSnapshots kept;
     const LiveSnapshot& first = kept.add(snapshot_of({{"g", "x", 1, 10}, {"g", "x", 2, 20}}));
@@ -136,6 +165,12 @@ GIANT_TEST("snapshots: the commands find GPU buffers made and never let go, and 
         const std::string name = "forgotten " + std::string("buffer"); // (a name that dies: the device keeps it)
         kept_desc.name = name.c_str();
         leaked.push_back(device->create_buffer(kept_desc));
+        // And one named apart each time (an entity's own name): only the sum of all buffers shows it.
+        rhi::BufferDesc apart_desc;
+        apart_desc.size = 64;
+        const std::string apart = "entity " + std::to_string(step);
+        apart_desc.name = apart.c_str();
+        leaked.push_back(device->create_buffer(apart_desc));
         rhi::BufferDesc churn;
         churn.size = 1 << 20;
         churn.name = "scratch";
@@ -145,9 +180,9 @@ GIANT_TEST("snapshots: the commands find GPU buffers made and never let go, and 
     const ai::CommandResult listed = commands.execute("list_snapshots");
     GIANT_CHECK(listed.ok && listed.value["snapshots"].size() == 4 && listed.value["snapshots"][3]["label"] == "step 3");
 
-    const ai::CommandResult r = commands.execute("compare_snapshots", {{"last", 4}, {"min_bytes", 0}});
-    GIANT_CHECK(r.ok && r.value["snapshots"] == Json::array({1, 2, 3, 4}));
-    GIANT_CHECK(r.value["grew_every_step"] == 2);
+    const ai::CommandResult r = commands.execute("compare_snapshots", {{"min_bytes", 0}}); // (all kept, by default)
+    GIANT_CHECK(r.ok && r.value["snapshots"] == Json::array({1, 2, 3, 4}) && !r.value.contains("note"));
+    GIANT_CHECK(r.value["grew_every_step"] == 3);
     std::map<std::string, Json> by_name;
     for (const Json& c : r.value["changes"]) {
         by_name[c["group"].get<std::string>() + "/" + c["name"].get<std::string>()] = c;
@@ -158,13 +193,26 @@ GIANT_TEST("snapshots: the commands find GPU buffers made and never let go, and 
                 forgotten["bytes_change"] == 768);
     GIANT_CHECK(by_name.count("scripts/unloaded assemblies still held") == 1 &&
                 by_name["scripts/unloaded assemblies still held"]["grew_every_step"] == true);
+    GIANT_CHECK(by_name.count("gpu/all buffers") == 1 && by_name["gpu/all buffers"]["grew_every_step"] == true &&
+                by_name["gpu/all buffers"]["counts"] == Json::array({0, 2, 4, 6}));
+    GIANT_CHECK(by_name.count("gpu buffers/entity 1") == 1 && by_name["gpu buffers/entity 1"]["grew_every_step"] == false);
     GIANT_CHECK(by_name.count("gpu buffers/scratch") == 0); // made and let go each time
     GIANT_CHECK(by_name.count("totals/scripts heap") == 1 && by_name["totals/scripts heap"]["grew_every_step"] == false);
-    // The two likely leaks come first.
-    GIANT_CHECK(r.value["changes"][0]["grew_every_step"] == true && r.value["changes"][1]["grew_every_step"] == true);
+    // The likely leaks come first.
+    for (usize i = 0; i < 3; ++i) {
+        GIANT_CHECK(r.value["changes"][i]["grew_every_step"] == true);
+    }
 
     GIANT_CHECK(!commands.execute("compare_snapshots", {{"ids", {1, 99}}}).ok);
-    GIANT_CHECK(commands.execute("compare_snapshots", {{"ids", {4, 1}}}).ok); // any order asked
+    GIANT_CHECK(!commands.execute("compare_snapshots", {{"ids", {2, 2}}}).ok); // one snapshot twice is one
+    // Any order asked is taken oldest first: the leak still grows.
+    const ai::CommandResult backwards = commands.execute("compare_snapshots", {{"ids", {4, 2, 1, 3}}, {"min_bytes", 0}});
+    GIANT_CHECK(backwards.ok && backwards.value["snapshots"] == Json::array({1, 2, 3, 4}) &&
+                backwards.value["grew_every_step"] == 3);
+    // Two: said that nothing can be marked.
+    const ai::CommandResult two = commands.execute("compare_snapshots", {{"last", 2}});
+    GIANT_CHECK(two.ok && two.value["snapshots"] == Json::array({3, 4}) && two.value.contains("note") &&
+                two.value["grew_every_step"] == 0);
     GIANT_CHECK(commands.execute("clear_snapshots").value["cleared"] == 4);
     GIANT_CHECK(commands.execute("list_snapshots").value["snapshots"].empty());
     GIANT_CHECK(commands.execute("take_snapshot").value["id"] == 5); // ids are never reused

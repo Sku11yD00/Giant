@@ -27,6 +27,8 @@ if(GIANT_DOTNET)
     COMMAND ${GIANT_DOTNET} build --nologo -v quiet -c Release --artifacts-path ${CMAKE_BINARY_DIR}/managed-obj-second
             -p:DefineConstants=SECOND -o ${managed}/tests/ReloadTests2
             ${CMAKE_CURRENT_SOURCE_DIR}/tests/managed/ReloadTests/ReloadTests.csproj
+    COMMAND ${dotnet_build} -o ${managed}/tests/PinTests
+            ${CMAKE_CURRENT_SOURCE_DIR}/tests/managed/PinTests/PinTests.csproj
     COMMAND ${dotnet_build} -o ${managed}/chat
             ${PROJECT_SOURCE_DIR}/scripts/Giant.Chat/Giant.Chat.csproj
     COMMAND ${dotnet_build} -o ${managed}/tests/ChatTests

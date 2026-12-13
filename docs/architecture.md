@@ -9564,25 +9564,38 @@ lines snapshots up, in the spirit of Unity's Memory Profiler diff:
   groups them by name and kind (bytes: buffer sizes and `texture_bytes`,
   the driver's padding not counted); `live_pipelines()`; and
   `video_memory()` (DXGI `QueryVideoMemoryInfo`, what the driver counts
-  for the program). A `BufferDesc`/`TextureDesc` name is the caller's
+  for the program, and its budget). All buffers and all textures are rows
+  too: a leak of resources each named apart (a cell's, an entity's) only
+  shows in the sum. Mesh geometry lives in the shared cluster pool, a
+  buffer of fixed size, so `Renderer::live_counts()` (meshes, skinned
+  copies, textures) is added as well. A `BufferDesc`/`TextureDesc` name is the caller's
   pointer, which may die with a `std::string`: the device now keeps its
   own copy of each different name (`rhi/src/labels.h`, at most 4096,
   then "(more names)"), so `describe()` hands out names that stay good too.
 - The program's memory: `platform::process_memory()` (Windows: working
-  set and private bytes, `K32GetProcessMemoryInfo`; Linux: `/proc/self/statm`).
+  set and private bytes, `K32GetProcessMemoryInfo`; Linux: `/proc/self/status`
+  RssAnon + VmSwap, so memory never touched counts on Linux only once used).
 - C# scripts: `ScriptHost::memory()` (managed `MemoryReport`: GC heap,
-  committed bytes, collections, assemblies loaded, and unloaded
-  assemblies still alive after the reload's collections: something, a
-  static, an event handler, a thread, holds the old scripts). Never starts .NET.
+  committed bytes, bytes allocated, assemblies loaded, and unloaded
+  assemblies not gone: every `ScriptSet.Unload` registers a weak
+  reference, so a context something holds, a static, an event handler, a
+  thread, shows on every path, failed loads too). .NET's numbers are the
+  whole process's (the scripts, Giant.Scripting, the chat). Never starts .NET.
 - The editor's systems add rows through `report_live(LiveReport&)`
   (meshes, textures, physics, effects, people; container bytes are their
-  elements' own size, not what those point to), plus the scene's lists
-  and the undo steps.
+  elements' own size, not what those point to; hair, nav, animation's
+  copies), plus the scene's lists and the undo steps. What grows by design
+  (caches kept for the session, the capped undo steps, the streamed pool)
+  is added with `add_by_design`/`cache`: shown, never marked.
 
 The method: take a snapshot, repeat one action several times taking a
 snapshot after each, compare them all. A row that grew at every step and
-never fell (`grew_every_step`) is the likely leak; churn (made and let
-go) does not show, and `totals` move with everything so are never marked.
+never fell (`grew_every_step`) is the likely leak; with four or more,
+`grew_most_steps` (never fell, grew at all steps but one) catches a leak
+on most repeats. Churn (made and let go) does not show, and `totals` move
+with everything so are never marked. Two snapshots can mark nothing: the
+command says so. Between the first and last, `managed_allocated_bytes_per_frame`
+checks the C# side of rule 9.
 Taking a snapshot walks every resource and makes JSON: it is a tool, not
 something for every frame (rule 9).
 

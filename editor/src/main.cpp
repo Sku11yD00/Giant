@@ -348,8 +348,10 @@ public:
             report.add("unloaded assemblies still held", memory.lingering_sets);
             report.add("scripts running", memory.scripts);
             editor::LiveReport totals = report.group(editor::k_live_totals);
-            totals.add("scripts heap", 0, memory.heap_bytes);
-            totals.add("scripts memory held from the OS", 0, memory.committed_bytes);
+            // (.NET's numbers are the whole process's: the scripts, Giant.Scripting and the chat.)
+            totals.add("managed heap (all .NET)", 0, memory.heap_bytes);
+            totals.add("managed memory held from the OS (all .NET, as of its last collection)", 0, memory.committed_bytes);
+            totals.add(editor::k_managed_allocated, 0, memory.allocated_bytes);
         };
     }
     ~ScriptRunner() { m_state.report_scripts = nullptr; }
@@ -611,6 +613,7 @@ int run(const Options& options) {
     // The asset browser's list of files (looked at on a worker of its own when the Assets panel is open).
     editor::AssetScanner assets(editor::default_asset_types());
     state.assets = &assets;
+    state.renderer = renderer.get();
     // Cooked material textures are kept beside the working folder's assets
     // between sessions (cooking a 4K map takes seconds; reading it back, not).
     editor::TextureLibrary textures(renderer.get(), "giant_cache/textures"); // after the renderer: released first

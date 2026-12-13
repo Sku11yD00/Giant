@@ -35,7 +35,7 @@ void TextureLibrary::report_live(LiveReport& report) const {
     report.add("textures failed", failed);
     report.add("textures unloaded", unloaded);
     report.add("textures cooking", cooking);
-    report.container("texture names", m_lookup);
+    report.cache("texture names", m_lookup); // (every spelling asked for, kept)
 }
 
 namespace {

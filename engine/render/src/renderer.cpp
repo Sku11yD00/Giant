@@ -1670,6 +1670,14 @@ void Renderer::follow_shown_groups(bool shadows_on) {
     }
 }
 
+Renderer::LiveCounts Renderer::live_counts() const {
+    LiveCounts out;
+    out.meshes = static_cast<u32>(m_meshes.size() - std::min(m_free_meshes.size(), m_meshes.size()));
+    out.skinned = static_cast<u32>(m_skinned.size());
+    out.textures = static_cast<u32>(m_textures.size() - std::min(m_free_textures.size(), m_textures.size()));
+    return out;
+}
+
 void Renderer::remove_mesh(MeshId id) {
     if (id >= m_meshes.size() || std::find(m_builtin.begin(), m_builtin.end(), id) != m_builtin.end()) {
         return;

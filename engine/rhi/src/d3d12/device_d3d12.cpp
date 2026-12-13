@@ -794,7 +794,7 @@ bool D3D12Device::init(const DeviceDesc& desc) {
     m_info.name = narrow(adapter_desc.Description);
     m_info.software = (adapter_desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) != 0;
     m_info.dedicated_video_memory = adapter_desc.DedicatedVideoMemory;
-    adapter.As(&m_adapter3); // (live_memory; none on very old DXGI: 0 then)
+    adapter.As(&m_adapter3); // (video_memory; none on very old DXGI: 0 then)
 
     D3D12_FEATURE_DATA_SHADER_MODEL shader_model{D3D_SHADER_MODEL_6_6};
     if (SUCCEEDED(m_device->CheckFeatureSupport(D3D12_FEATURE_SHADER_MODEL, &shader_model,

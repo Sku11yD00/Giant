@@ -470,6 +470,8 @@ struct EditorState {
     bool scripts_unload_requested = false;
     u32 scripts_running = 0;         // updated by the main loop
     bool dotnet_available = true;    // false once starting .NET failed
+    // The renderer, read only (take_snapshot's counts). Null in tests.
+    const render::Renderer* renderer = nullptr;
     // Adds the C# scripts' memory to a snapshot (take_snapshot), if .NET has
     // started (never starts it). Set by the main loop; empty in tests.
     std::function<void(LiveReport&)> report_scripts;

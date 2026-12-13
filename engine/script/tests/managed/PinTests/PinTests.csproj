@@ -1,0 +1,6 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- A script that keeps its own assembly alive after unloading: the leak the memory report must see. -->
+  <ItemGroup>
+    <ProjectReference Include="../../../../../scripts/Giant.Scripting/Giant.Scripting.csproj" Private="false" />
+  </ItemGroup>
+</Project>

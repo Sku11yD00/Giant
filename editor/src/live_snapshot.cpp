@@ -19,6 +19,7 @@ const LiveSnapshot& LiveSnapshots::add(LiveSnapshot snapshot) {
         } else {
             rows[it->second].count += row.count;
             rows[it->second].bytes += row.bytes;
+            rows[it->second].may_leak = rows[it->second].may_leak && row.may_leak;
         }
     }
     snapshot.rows = std::move(rows);
@@ -72,31 +73,39 @@ std::vector<LiveChange> compare_live(std::span<const LiveSnapshot* const> snapsh
             }
             all[it->second].counts[i] += row.count;
             all[it->second].bytes[i] += row.bytes;
+            all[it->second].may_leak = all[it->second].may_leak && row.may_leak;
         }
     }
     for (LiveChange& change : all) {
         change.count_change = difference(change.counts.back(), change.counts.front());
         change.bytes_change = difference(change.bytes.back(), change.bytes.front());
-        if (n >= 3 && change.group != k_live_totals) {
-            bool every = true;
-            for (usize i = 1; i < n && every; ++i) {
+        if (n >= 3 && change.may_leak && change.group != k_live_totals) {
+            usize rises = 0;
+            bool fell_ever = false;
+            for (usize i = 1; i < n; ++i) {
                 const bool fell = change.counts[i] < change.counts[i - 1] || change.bytes[i] < change.bytes[i - 1];
                 const bool rose = change.counts[i] > change.counts[i - 1] || change.bytes[i] > change.bytes[i - 1];
-                every = rose && !fell;
+                fell_ever = fell_ever || fell;
+                rises += rose && !fell ? 1 : 0;
             }
-            change.grew_every_step = every;
+            change.grew_every_step = !fell_ever && rises == n - 1;
+            change.grew_most_steps = !fell_ever && n >= 4 && rises == n - 2;
         }
         const bool big = magnitude(change.bytes_change) >= std::max<u64>(options.min_bytes, 1) ||
                          magnitude(change.count_change) >= std::max<u64>(options.min_count, 1);
         const bool fell = change.bytes_change < 0 || change.count_change < 0;
         const bool rose = change.bytes_change > 0 || change.count_change > 0;
-        if ((change.grew_every_step || big) && (rose || fell) && !(options.rising_only && !rose)) {
+        if ((change.grew_every_step || change.grew_most_steps || big) && (rose || fell) &&
+            !(options.rising_only && !rose)) {
             out.push_back(std::move(change));
         }
     }
     std::stable_sort(out.begin(), out.end(), [](const LiveChange& a, const LiveChange& b) {
         if (a.grew_every_step != b.grew_every_step) {
             return a.grew_every_step;
+        }
+        if (a.grew_most_steps != b.grew_most_steps) {
+            return a.grew_most_steps;
         }
         if (magnitude(a.bytes_change) != magnitude(b.bytes_change)) {
             return magnitude(a.bytes_change) > magnitude(b.bytes_change);

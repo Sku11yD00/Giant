@@ -171,7 +171,7 @@ struct BufferDesc {
     u64 size = 0; // bytes, a multiple of 4
     BufferUsage usage = BufferUsage::shader_read;
     Memory memory = Memory::gpu;
-    const char* name = "buffer"; // shows in GPU debuggers and errors
+    const char* name = "buffer"; // shows in GPU debuggers, errors and take_snapshot (from a fixed set: the device keeps a copy of each, 4096 at most)
 };
 
 struct TextureDesc {
@@ -179,7 +179,7 @@ struct TextureDesc {
     u32 height = 0;
     Format format = Format::rgba8_srgb;
     TextureUsage usage = TextureUsage::sampled;
-    const char* name = "texture";
+    const char* name = "texture"; // as BufferDesc::name
     // Mip levels (1 to the full chain, each half the last, rounded down, at
     // least 1) and array layers (1 to 2048). Both above 1 only for sampled
     // textures; block-compressed ones are sampled only, their size a

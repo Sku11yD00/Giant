@@ -55,7 +55,7 @@ internal struct NativeManagedMemory
     public int Gen1;
     public int Gen2;
     public int Sets;            // script assemblies loaded (the loaded one and those added)
-    public int Lingering;       // unloaded ones something still holds, so their memory stays
+    public int Lingering;       // unloaded ones not gone yet: something still holds them (normal unloads collect first)
     public int Scripts;         // scripts running
 }
 
@@ -409,9 +409,20 @@ public static unsafe class NativeHost
         return running;
     }
 
-    // Unloaded script sets that were still held after LetGo's collections
-    // (their memory stays until the holder lets go); pruned as they go.
+    // Every script set's context once unloaded (ScriptSet.Unload, on every
+    // path: also those that fail), pruned as they go. One still alive is
+    // held by something (or, after a failed load, not yet collected): its
+    // memory stays. Weak: the list keeps nothing alive.
     private static readonly List<WeakReference> s_lingering = new();
+
+    internal static void Unloaded(WeakReference context)
+    {
+        if (s_lingering.Count >= 64)
+        {
+            s_lingering.RemoveAll(weak => !weak.IsAlive); // (those gone: the list stays small over many reloads)
+        }
+        s_lingering.Add(context);
+    }
 
     /// <summary>The scripts' memory, for take_snapshot (no collection is forced).</summary>
     [UnmanagedCallersOnly]
@@ -628,17 +639,6 @@ public static unsafe class NativeHost
             // Something (a static, an event handler, a thread) still holds
             // the old scripts; their memory stays until that lets go.
             Log(2, "the previous scripts are still referenced and could not be unloaded");
-            if (one != null && one.IsAlive)
-            {
-                s_lingering.Add(one);
-            }
-            for (int i = 0; several != null && i < several.Count; i++)
-            {
-                if (several[i].IsAlive)
-                {
-                    s_lingering.Add(several[i]);
-                }
-            }
         }
     }
 
@@ -810,6 +810,10 @@ internal sealed class ScriptSet
         var weak = new WeakReference(_context);
         _context?.Unload();
         _context = null;
+        if (weak.IsAlive)
+        {
+            NativeHost.Unloaded(weak); // (MemoryReport's lingering: until it is really gone)
+        }
         return weak;
     }
 

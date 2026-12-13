@@ -19,6 +19,8 @@ namespace giant::editor {
 // The group of totals (the program's memory, all GPU resources...): they
 // move with everything, so compare_live never calls them leaks.
 inline constexpr std::string_view k_live_totals = "totals";
+// The totals row of bytes .NET allocated since it started (rises; compare_snapshots gives it a frame).
+inline constexpr std::string_view k_managed_allocated = "managed allocated since start (all .NET)";
 
 // One thing counted: `count` of them alive, holding about `bytes`.
 struct LiveRow {
@@ -26,6 +28,9 @@ struct LiveRow {
     std::string name;
     u64 count = 0;
     u64 bytes = 0;
+    // False for what grows by design (caches kept for the session, lists
+    // with a cap such as the undo steps): compare_live never calls it a leak.
+    bool may_leak = true;
 };
 
 // What a system adds to a snapshot (its report_live). Bytes of containers
@@ -36,7 +41,15 @@ public:
     explicit LiveReport(std::vector<LiveRow>& rows, std::string_view group = {}) : m_rows(rows), m_group(group) {}
 
     void add(std::string_view name, u64 count, u64 bytes = 0) {
-        m_rows.push_back({std::string(m_group), std::string(name), count, bytes});
+        m_rows.push_back({std::string(m_group), std::string(name), count, bytes, m_group != k_live_totals});
+    }
+    // What grows by design: shown, never called a leak.
+    void add_by_design(std::string_view name, u64 count, u64 bytes = 0) {
+        m_rows.push_back({std::string(m_group), std::string(name), count, bytes, false});
+    }
+    template <typename C>
+    void cache(std::string_view name, const C& c) {
+        add_by_design(name, c.size(), container_bytes(c));
     }
     // A vector (or anything with capacity()) or a node container.
     template <typename C>
@@ -98,6 +111,10 @@ struct LiveChange {
     // With three or more snapshots: it grew (count or bytes, and neither
     // fell) from each one to the next. The likely leaks.
     bool grew_every_step = false;
+    // With four or more: it never fell and grew at all but one step (a leak
+    // on most repeats, not all). Worth a look.
+    bool grew_most_steps = false;
+    bool may_leak = true; // as the rows say (LiveRow::may_leak): false, never marked
 };
 
 struct LiveCompareOptions {
@@ -107,7 +124,8 @@ struct LiveCompareOptions {
 };
 
 // The rows that changed between the first and the last snapshot, or grew
-// at every step. Order: those that grew at every step first, then by the
+// at every or most steps. Order: those that grew at every step first, then
+// those at most steps, then by the
 // size of the change in bytes, then in count; ties by group and name.
 std::vector<LiveChange> compare_live(std::span<const LiveSnapshot* const> snapshots, const LiveCompareOptions& options);
 

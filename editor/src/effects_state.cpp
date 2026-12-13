@@ -10,7 +10,7 @@ namespace giant::editor {
 void EffectsState::report_live(LiveReport& report) const {
     report.container("particle bursts", m_bursts);
     report.container("particle styles", m_styles);
-    report.container("particle style names", m_style_index);
+    report.cache("particle style names", m_style_index); // (removed looks' kept, by design)
     report.container("effect runners", m_runners);
     report.container("spawned effects", m_spawned);
     report.container("effect lights", m_lights);
