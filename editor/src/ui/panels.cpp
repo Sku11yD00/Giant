@@ -1900,17 +1900,21 @@ void EditorPanels::draw_look() {
     if (ImGui::Checkbox("HDR output", &hdr)) {
         run("set_render_settings", {{"hdr_output", hdr}});
     }
-    const rhi::DisplayInfo& screen = m_state.display;
-    ImGui::SameLine();
-    if (m_state.scene_stats.hdr) {
-        ImGui::TextColored(ImVec4(0.4f, 1.0f, 0.5f, 1.0f), "on, up to %.0f nits", m_state.scene_stats.hdr_peak_nits);
-    } else if (r.hdr_output && !screen.hdr_capable) {
-        ImGui::TextDisabled("(turn on Use HDR in Windows' display settings)");
-    }
     if (ImGui::IsItemHovered()) {
         ImGui::SetTooltip("HDR10 output where this window's screen is in HDR mode.\n"
                           "The picture is as on an SDR screen up to the middle tones;\n"
                           "highlights (sun, sky, lamps, fire) go on up to the screen's peak.");
+    }
+    const rhi::DisplayInfo& screen = m_state.display;
+    if (m_state.scene_stats.hdr) {
+        ImGui::SameLine();
+        ImGui::TextColored(ImVec4(0.4f, 1.0f, 0.5f, 1.0f), "on, up to %.0f nits", m_state.scene_stats.hdr_peak_nits);
+    } else if (r.hdr_output && !screen.hdr_capable) {
+        ImGui::SameLine();
+        ImGui::TextDisabled("(turn on Use HDR in Windows' display settings)");
+    } else if (r.hdr_output) {
+        ImGui::SameLine();
+        ImGui::TextDisabled("(the screen refused HDR10: showing SDR)");
     }
     ImGui::BeginDisabled(!r.hdr_output);
     float paper = r.hdr_paper_white_nits;

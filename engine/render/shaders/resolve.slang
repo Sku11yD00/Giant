@@ -1657,7 +1657,7 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
             dust_along(extras, f, view_dir, 3.0e38, trans, scatter);
             const float3 exposed = scatter * f.exposure;
             return plain_output(push.background.rgb * trans +
-                                tone_map_frame(f, exposed));
+                                tone_map_screen(f, exposed));
         }
         return plain_output(push.background.rgb);
     }
@@ -2194,7 +2194,7 @@ Shaded shade_pixel(float4 position, bool spread) {
     // Some of it shown as it is: the lit part exposed and tone mapped
     // here, and the pixel left alone by what follows.
     const float3 exposed = light * f.exposure;
-    return plain_output(m.plain + tone_map_frame(f, exposed) * m.lit_share);
+    return plain_output(m.plain + tone_map_screen(f, exposed) * m.lit_share);
 }
 
 struct Output {

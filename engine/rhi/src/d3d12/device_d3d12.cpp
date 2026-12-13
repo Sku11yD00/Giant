@@ -354,6 +354,8 @@ public:
     bool hdr_wanted = false;
     bool hdr_on = false;   // the back buffers are HDR10 now
     DisplayInfo screen{};  // the screen the window is most on, as last looked at
+    HMONITOR monitor = nullptr;      // that screen's (looked at again only when it changes or the factory is stale)
+    HMONITOR refused_on = nullptr;   // a screen whose HDR mode the swap chain could not present to (tried once)
     std::array<TextureHandle, k_max_back_buffers> textures{};
     u32 buffer_count = 0;
     u32 current = 0;
@@ -2266,74 +2268,82 @@ std::unique_ptr<SwapChain> D3D12Device::create_swap_chain(const SwapChainDesc& d
 }
 
 void D3D12SwapChain::look_at_screen() {
-    // A factory made before the screens changed (HDR switched on in
-    // Windows, a screen plugged in) keeps telling of them as they were.
-    if (!device->m_factory->IsCurrent()) {
-        ComPtr<IDXGIFactory6> fresh;
-        if (SUCCEEDED(CreateDXGIFactory2(device->m_factory_flags, IID_PPV_ARGS(&fresh)))) {
-            device->m_factory = std::move(fresh);
-        }
-    }
-    RECT window_rect{};
-    if (window == nullptr || !GetWindowRect(window, &window_rect)) {
+    if (window == nullptr) {
         return;
     }
-    // The screen the window covers most (any adapter's: a laptop's screen
-    // may hang off the other GPU).
-    long best_area = -1;
-    DXGI_OUTPUT_DESC1 best{};
+    // Cheap most times: the window's screen, by the monitor it is most on.
+    // The outputs are walked only when that changed or the factory went
+    // stale (HDR switched on in Windows, a screen plugged in: a factory
+    // made before keeps telling of the screens as they were).
+    const HMONITOR now_on = MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST);
+    const bool fresh = device->m_factory->IsCurrent() != FALSE;
+    if (fresh && now_on == monitor && monitor != nullptr) {
+        return;
+    }
+    if (!fresh) {
+        ComPtr<IDXGIFactory6> remade;
+        if (SUCCEEDED(CreateDXGIFactory2(device->m_factory_flags, IID_PPV_ARGS(&remade)))) {
+            device->m_factory = std::move(remade);
+        }
+        refused_on = nullptr; // (the screen's mode may have changed: worth trying again)
+    }
+    monitor = now_on;
+    // That screen's output, on any adapter (a laptop's may hang off the other GPU).
     ComPtr<IDXGIAdapter1> adapter;
     for (UINT a = 0; device->m_factory->EnumAdapters1(a, &adapter) != DXGI_ERROR_NOT_FOUND; ++a) {
         ComPtr<IDXGIOutput> output;
         for (UINT o = 0; adapter->EnumOutputs(o, &output) != DXGI_ERROR_NOT_FOUND; ++o) {
             ComPtr<IDXGIOutput6> output6;
             DXGI_OUTPUT_DESC1 desc{};
-            if (FAILED(output.As(&output6)) || FAILED(output6->GetDesc1(&desc))) {
+            if (FAILED(output.As(&output6)) || FAILED(output6->GetDesc1(&desc)) || desc.Monitor != now_on) {
                 continue;
             }
-            const RECT& r = desc.DesktopCoordinates;
-            const long w = std::max(0L, std::min(window_rect.right, r.right) - std::max(window_rect.left, r.left));
-            const long h = std::max(0L, std::min(window_rect.bottom, r.bottom) - std::max(window_rect.top, r.top));
-            if (w * h > best_area) {
-                best_area = w * h;
-                best = desc;
-            }
+            screen.hdr_capable = desc.ColorSpace == DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020;
+            screen.peak_nits = desc.MaxLuminance;
+            screen.full_frame_nits = desc.MaxFullFrameLuminance;
+            return;
         }
     }
-    if (best_area < 0) {
-        return; // no screen found: keep what was known
-    }
-    screen.hdr_capable = best.ColorSpace == DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020;
-    screen.peak_nits = best.MaxLuminance;
-    screen.full_frame_nits = best.MaxFullFrameLuminance;
+    // (Not found: what was known is kept.)
 }
 
 bool D3D12SwapChain::match_buffers() {
-    const bool want = hdr_wanted && screen.hdr_capable;
+    const bool want = hdr_wanted && screen.hdr_capable && refused_on != monitor;
     if (want == hdr_on && valid) {
-        return false;
-    }
-    UINT support = 0;
-    const DXGI_COLOR_SPACE_TYPE space =
-        want ? DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020 : DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709;
-    if (want && (FAILED(swap_chain->CheckColorSpaceSupport(space, &support)) ||
-                 (support & DXGI_SWAP_CHAIN_COLOR_SPACE_SUPPORT_FLAG_PRESENT) == 0)) {
-        log_warning("rhi", "d3d12: the screen is in HDR mode but the swap chain cannot show HDR10; staying SDR");
         return false;
     }
     device->wait_idle();
     if (device->device_lost()) {
         return false;
     }
-    release_buffers();
     const UINT flags = allow_tearing ? DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING : 0;
-    const DXGI_FORMAT format = want ? DXGI_FORMAT_R10G10B10A2_UNORM : k_swap_chain_format;
-    hdr_on = want;
-    valid = device->check_gpu(swap_chain->ResizeBuffers(buffer_count, 0, 0, format, flags), "ResizeBuffers (HDR)") &&
-            acquire_buffers();
+    const auto make = [&](bool hdr) {
+        release_buffers();
+        hdr_on = hdr;
+        // (The size kept: the window's own may have changed, and is the next resize's.)
+        if (!device->check_gpu(swap_chain->ResizeBuffers(buffer_count, m_width, m_height,
+                                                         hdr ? DXGI_FORMAT_R10G10B10A2_UNORM : k_swap_chain_format, flags),
+                               "ResizeBuffers (HDR)")) {
+            return false;
+        }
+        return acquire_buffers();
+    };
+    valid = make(want);
+    if (valid && want) {
+        // Asked only once the buffers are 10-bit: DXGI answers for the format they are.
+        UINT support = 0;
+        if (FAILED(swap_chain->CheckColorSpaceSupport(DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020, &support)) ||
+            (support & DXGI_SWAP_CHAIN_COLOR_SPACE_SUPPORT_FLAG_PRESENT) == 0) {
+            log_warning("rhi", "d3d12: the screen is in HDR mode but the swap chain cannot show HDR10 there; SDR");
+            refused_on = monitor; // not tried again on this screen until the screens change
+            valid = make(false);
+        }
+    }
     if (valid) {
-        device->check_gpu(swap_chain->SetColorSpace1(space), "SetColorSpace1");
-        log_info("rhi", want ? "d3d12: HDR10 output on" : "d3d12: SDR output");
+        device->check_gpu(swap_chain->SetColorSpace1(hdr_on ? DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020
+                                                            : DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709),
+                          "SetColorSpace1");
+        log_info("rhi", hdr_on ? "d3d12: HDR10 output on" : "d3d12: SDR output");
     } else {
         log_error("rhi", "d3d12: switching the back buffers for HDR failed; frames are skipped until the next "
                          "successful resize");

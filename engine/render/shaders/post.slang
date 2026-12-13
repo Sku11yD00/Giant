@@ -194,6 +194,6 @@ float4 ps_main(float4 position : SV_Position) : SV_Target {
         }
     }
     light *= f.exposure;
-    const float3 shown = tone_map_to_display(f, light);
+    const float3 shown = display_output(f, tone_map_screen(f, light));
     return float4(shown, 1.0);
 }

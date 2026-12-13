@@ -2077,10 +2077,35 @@ Mat4 Renderer::view_projection(const View& view, float aspect) {
 }
 
 bool Renderer::ensure_targets(u32 width, u32 height, bool super, bool hdr) {
-    if (m_super.valid() == super && m_targets_hdr == hdr && m_depth.valid() && m_vis.valid() && m_hzb.valid() && m_color.valid() && m_edges.valid() &&
-        m_weights.valid() && m_radiance.valid() && m_gloss.valid() && m_fallback.valid() && m_scene.valid() &&
-        m_width == width && m_height == height) {
+    const bool kept = m_super.valid() == super && m_depth.valid() && m_vis.valid() && m_hzb.valid() && m_color.valid() &&
+                      m_edges.valid() && m_weights.valid() && m_radiance.valid() && m_gloss.valid() &&
+                      m_fallback.valid() && m_scene.valid() && m_width == width && m_height == height;
+    if (kept && m_targets_hdr == hdr) {
         return true;
+    }
+    if (kept) {
+        // Only the screen's kind changed (HDR switched, or a screenshot's
+        // sRGB target): the two images that take the target's format alone
+        // are made again; the rest, and what was learnt (exposure,
+        // occlusion), stay.
+        rhi::TextureDesc desc;
+        desc.width = width;
+        desc.height = height;
+        desc.format = hdr ? rhi::Format::rgb10a2_unorm : rhi::Format::rgba8_srgb;
+        desc.usage = rhi::TextureUsage::render_target | rhi::TextureUsage::sampled;
+        m_device.destroy(m_color);
+        desc.name = "shaded image";
+        m_color = m_device.create_texture(desc);
+        if (super) {
+            m_device.destroy(m_super);
+            desc.name = "supersampled image";
+            m_super = m_device.create_texture(desc);
+        }
+        m_targets_hdr = hdr;
+        if (m_color.valid() && (!super || m_super.valid())) {
+            return true;
+        }
+        // (Out of memory: everything made again below.)
     }
     m_device.destroy(m_depth);
     m_device.destroy(m_vis);
@@ -7490,6 +7515,7 @@ void Renderer::smaa(rhi::CommandList& cmd, rhi::TextureHandle target, const Vec3
     push.weights = m_device.read_descriptor(m_weights);
     push.area = m_device.read_descriptor(m_smaa_area);
     push.search = m_device.read_descriptor(m_smaa_search);
+    push.hdr_white = m_hdr ? 1.0f / std::max(hdr10_encode({1.0f, 1.0f, 1.0f}, m_display.paper).y, 1e-3f) : 0.0f;
     // Each pass reads the one before. The first two clear to zero: the
     // edges pass skips pixels without an edge, and zero means "none".
     const auto pass = [&](rhi::PipelineHandle pipeline, rhi::TextureHandle out, rhi::Color clear) {
@@ -7527,6 +7553,7 @@ void Renderer::shrink(rhi::CommandList& cmd, rhi::TextureHandle target, const Ve
     push.size[0] = static_cast<float>(m_width);
     push.size[1] = static_cast<float>(m_height);
     push.color = m_device.read_descriptor(m_super);
+    push.hdr = m_hdr ? 1u : 0u;
     cmd.barrier(m_super, rhi::ResourceState::shader_read);
     rhi::RenderPassDesc desc;
     // Every pixel is written; the clear keeps the target's contents defined

@@ -6022,9 +6022,27 @@ GIANT_TEST("render: d3d12 HDR10 output keeps the SDR picture's middle and carrie
     frame.settings.hdr_peak_nits = 600.0f;
     const auto ball600 = hdr10_nits(w.draw(frame, 2), WarpScene::k_w, cx, cy);
     GIANT_CHECK(ball600[1] > 300.0f && ball600[1] <= 600.0f * 1.02f && w.renderer->last_stats().hdr_peak_nits == 600.0f);
-    // Exposure check and the voxel view (a debug view) draw into it without trouble.
+    frame.settings.hdr_peak_nits = 0.0f;
+    // Supersampling averages the light, not the PQ code: the ground stays as bright.
+    frame.settings.supersampling = 2.0f;
+    const auto ground_super = hdr10_nits(w.draw(frame, 2), WarpScene::k_w, 2, 2);
+    std::printf("HDR10 supersampled: ground %.1f nits\n", ground_super[1]);
+    GIANT_CHECK(std::abs(ground_super[1] - ground[1]) < 0.05f * ground[1] + 1.0f);
+    frame.settings.supersampling = 1.0f;
+    // A coloured highlight keeps its hue: a red lamp stays red, not pink.
+    materials[1].emissive = {200.0f, 40.0f, 10.0f};
+    const auto red = hdr10_nits(w.draw(frame, 2), WarpScene::k_w, cx, cy);
+    std::printf("HDR10 red ball: %.0f %.0f %.0f nits\n", red[0], red[1], red[2]);
+    GIANT_CHECK(red[0] > 400.0f && red[0] > 2.0f * red[1] && red[1] > red[2]);
+    materials[1].emissive = {200.0f, 200.0f, 200.0f};
+    // The exposure check and the voxel view (debug views) draw into it without trouble.
     frame.settings.tone_mapper = ToneMapper::exposure_bands;
     w.draw(frame, 1);
+    frame.settings.tone_mapper = ToneMapper::pbr_neutral;
+    frame.settings.voxel_world = true;
+    frame.settings.debug_view = DebugView::voxels;
+    w.draw(frame, 2);
+    GIANT_CHECK(w.renderer->last_stats().hdr);
     GIANT_CHECK(!w.device->device_lost());
     GIANT_CHECK(w.device->validation_errors() == 0);
 }

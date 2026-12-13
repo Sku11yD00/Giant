@@ -26,6 +26,17 @@ float3 pq_encode(float3 nits) {
     return pow((c1 + c2 * y) / (1.0 + c3 * y), float3(m2, m2, m2));
 }
 
+// The PQ signal (0 to 1) back to absolute light, nits.
+float3 pq_decode(float3 signal) {
+    const float m1 = 0.1593017578125;
+    const float m2 = 78.84375;
+    const float c1 = 0.8359375;
+    const float c2 = 18.8515625;
+    const float c3 = 18.6875;
+    const float3 p = pow(saturate(signal), float3(1.0 / m2, 1.0 / m2, 1.0 / m2));
+    return 10000.0 * pow(max(p - c1, float3(0.0, 0.0, 0.0)) / (c2 - c3 * p), float3(1.0 / m1, 1.0 / m1, 1.0 / m1));
+}
+
 // Linear Rec.709 light where 1 is the paper white (`paper_nits`) to what
 // an HDR10 back buffer holds.
 float3 hdr10_encode(float3 linear709, float paper_nits) {
