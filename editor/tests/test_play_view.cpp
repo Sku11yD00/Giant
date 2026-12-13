@@ -115,6 +115,29 @@ GIANT_TEST("play view: third person stands the camera behind and over the eyes, 
     f.play.set_view_distance(std::nanf(""));
     GIANT_CHECK(f.play.view_distance() == PlayState::k_max_view_distance);
     GIANT_CHECK(f.run("set_player_view", {{"distance", 1}, {"zoom", 0.1}}).value["view_distance"] == 1.0);
+    // The mouse wheel: a notch away nearer, towards further back, within what it may be; in first person nothing.
+    {
+        platform::InputEvent wheel;
+        wheel.type = platform::InputEvent::Type::mouse_wheel;
+        GIANT_CHECK(f.run("set_player_view", {{"distance", 12}}).ok);
+        wheel.y = 1.0f;
+        f.play.handle_input({wheel}, false);
+        GIANT_CHECK(std::fabs(f.play.view_distance() - 12.0f / PlayState::k_wheel_step) < 1e-3f);
+        wheel.y = -2.0f;
+        f.play.handle_input({wheel}, false);
+        GIANT_CHECK(std::fabs(f.play.view_distance() - 12.0f * PlayState::k_wheel_step) < 1e-3f);
+        wheel.y = -1000.0f;
+        for (int i = 0; i < 10; ++i) f.play.handle_input({wheel}, false);
+        GIANT_CHECK(f.play.view_distance() == PlayState::k_max_view_distance);
+        wheel.y = 1000.0f;
+        for (int i = 0; i < 10; ++i) f.play.handle_input({wheel}, false);
+        GIANT_CHECK(f.play.view_distance() == PlayState::k_min_view_distance);
+        f.play.set_view(PlayState::View::first);
+        wheel.y = -3.0f;
+        f.play.handle_input({wheel}, false);
+        GIANT_CHECK(f.play.view_distance() == PlayState::k_min_view_distance);
+        f.play.set_view(PlayState::View::third);
+    }
     // A long boom over flat ground looking a little up: still over the ground, all the way out.
     GIANT_CHECK(f.run("set_player_view", {{"distance", 150}}).ok);
     f.play.look(90.0f, 5.0f);
