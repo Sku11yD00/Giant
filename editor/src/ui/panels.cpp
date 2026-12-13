@@ -1598,8 +1598,8 @@ void EditorPanels::draw_look() {
                            r.tone_mapper == render::ToneMapper::reinhard_luminance;
     ImGui::BeginDisabled(!has_white);
     float white = r.tone_white;
-    if (ImGui::SliderFloat("White point", &white, 0.1f, 64.0f, "%.2f", ImGuiSliderFlags_Logarithmic)) {
-        run("set_render_settings", {{"tone_white", std::clamp(white, 0.1f, 64.0f)}});
+    if (ImGui::SliderFloat("White point", &white, 0.5f, 64.0f, "%.2f", ImGuiSliderFlags_Logarithmic)) {
+        run("set_render_settings", {{"tone_white", std::clamp(white, 0.5f, 64.0f)}});
     }
     ImGui::EndDisabled();
     float contrast = r.tone_contrast;
@@ -1611,7 +1611,7 @@ void EditorPanels::draw_look() {
         run("set_render_settings", {{"tone_saturation", std::clamp(saturation, 0.0f, 2.0f)}});
     }
     float compensation = r.exposure_compensation;
-    if (ImGui::SliderFloat("Exposure compensation", &compensation, -5.0f, 5.0f, "%.2f stops")) {
+    if (ImGui::SliderFloat("Exposure compensation", &compensation, -10.0f, 10.0f, "%.2f stops")) {
         run("set_render_settings", {{"exposure_compensation", std::clamp(compensation, -10.0f, 10.0f)}});
     }
     bool bloom = r.bloom;
@@ -1625,6 +1625,7 @@ void EditorPanels::draw_look() {
         run("set_render_settings", {{"bloom_strength", std::clamp(bloom_strength, 0.0f, 1.0f)}});
     }
     ImGui::EndDisabled();
+    ImGui::TextDisabled("The look is a view setting: Reset look, not Ctrl+Z, undoes it.");
     if (ImGui::Button("Reset look")) {
         run("set_render_settings", {{"tone_mapper", "pbr_neutral"},
                                     {"tone_white", 6.0},

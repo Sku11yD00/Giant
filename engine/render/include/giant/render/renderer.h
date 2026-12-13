@@ -1037,7 +1037,7 @@ struct RenderSettings {
     ToneMapper tone_mapper = ToneMapper::pbr_neutral;
     // The tone mapper's look (lit views; changed freely while the game
     // runs). tone_white: the exposed light that comes out white with ACES,
-    // Filmic, Lottes and both Reinhards (0.1 to 64; the others have their
+    // Filmic, Lottes and both Reinhards (0.5 to 64; the others have their
     // own).
     // tone_contrast: stops from middle grey scaled before the curve (0.5
     // to 2; 1: none). tone_saturation: colour after it (0 grey to 2; 1:

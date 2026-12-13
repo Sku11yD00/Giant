@@ -4928,7 +4928,7 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     const auto in_range = [](float v, float lo, float hi, float fallback) {
         return v >= lo && v <= hi ? v : (v < lo ? lo : (v > hi ? hi : fallback));
     };
-    k.tone[0] = in_range(settings.tone_white, 0.1f, 64.0f, 6.0f);
+    k.tone[0] = in_range(settings.tone_white, 0.5f, 64.0f, 6.0f);
     k.tone[1] = in_range(settings.tone_contrast, 0.5f, 2.0f, 1.0f);
     k.tone[2] = in_range(settings.tone_saturation, 0.0f, 2.0f, 1.0f);
     k.exposure = update_exposure(frame, lit_view);

@@ -283,7 +283,7 @@ GIANT_TEST("editor: render settings are view state") {
     const auto look = f.run("set_render_settings", {{"tone_white", 11.2}, {"tone_contrast", 1.25}, {"tone_saturation", 0.5}});
     GIANT_CHECK(look.ok && std::abs(rs.tone_white - 11.2f) < 1e-5f && rs.tone_contrast == 1.25f &&
                 rs.tone_saturation == 0.5f);
-    GIANT_CHECK(!f.run("set_render_settings", {{"tone_white", 0}}).ok);
+    GIANT_CHECK(!f.run("set_render_settings", {{"tone_white", 0.3}}).ok);
     GIANT_CHECK(!f.run("set_render_settings", {{"tone_contrast", 3}}).ok);
     GIANT_CHECK(!f.run("set_render_settings", {{"tone_saturation", -1}}).ok && rs.tone_saturation == 0.5f);
     GIANT_CHECK(f.run("set_render_settings", {{"tone_white", 6}, {"tone_contrast", 1}, {"tone_saturation", 1}}).ok);

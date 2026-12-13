@@ -18,6 +18,7 @@
 #include <cmath>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <optional>
 #include <sstream>
 
@@ -2556,10 +2557,9 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
                 {"bloom", {{"type", "boolean"}}},
                 {"bloom_strength", number(0, 1, "Share of each pixel's light spread round. Default 0.04.")},
                 {"night_vision", number(0, 1, "How much light too dim for colour (moon, stars) goes a cool grey, as eyes see in the dark. Default 1; 0 off.")},
-                {"tone_mapper", {{"enum", {"pbr_neutral", "agx", "agx_punchy", "agx_golden", "aces", "aces_fast", "filmic", "gran_turismo",
-                                            "lottes", "reinhard", "reinhard_luminance", "unreal_classic", "linear",
-                                            "exposure_bands"}}}},
-                {"tone_white", number(0.1, 64, "Exposed light that comes out white with aces, filmic, lottes and both reinhards. Default 6.")},
+                {"tone_mapper", {{"enum", std::vector<std::string>(std::begin(render::k_tone_mapper_names),
+                                                                  std::end(render::k_tone_mapper_names))}}},
+                {"tone_white", number(0.5, 64, "Exposed light that comes out white with aces, filmic, lottes and both reinhards. Default 6.")},
                 {"tone_contrast", number(0.5, 2, "Contrast around middle grey before the tone mapper. Default 1: none.")},
                 {"tone_saturation", number(0, 2, "Colour after the tone mapper. Default 1; 0 grey.")},
                 {"clouds", {{"type", "boolean"}}},
@@ -2672,9 +2672,12 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
              r.night_vision = args.value("night_vision", r.night_vision);
              if (args.contains("tone_mapper")) {
                  const std::string name = args["tone_mapper"].get<std::string>();
-                 for (u32 i = 0; i < render::k_tone_mapper_count; ++i) {
-                     if (name == render::k_tone_mapper_names[i]) r.tone_mapper = static_cast<render::ToneMapper>(i);
+                 const auto* const names = std::begin(render::k_tone_mapper_names);
+                 const auto* const found = std::find(names, std::end(render::k_tone_mapper_names), name);
+                 if (found == std::end(render::k_tone_mapper_names)) {
+                     return CommandResult::failure("unknown tone_mapper: " + name);
                  }
+                 r.tone_mapper = static_cast<render::ToneMapper>(found - names);
              }
              r.tone_white = args.value("tone_white", r.tone_white);
              r.tone_contrast = args.value("tone_contrast", r.tone_contrast);

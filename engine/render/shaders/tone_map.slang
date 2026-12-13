@@ -71,9 +71,10 @@ float3 tone_map_agx(float3 color, uint look = 0u) {
     return pow(max(v, float3(0.0, 0.0, 0.0)), float3(2.2, 2.2, 2.2));
 }
 
-// Reinhard, extended: `white` (exposed light) comes out as white.
+// Reinhard, extended (Reinhard et al. 2002): `white` (exposed light)
+// comes out as white.
 float3 tone_map_reinhard(float3 color, float white) {
-    return (white * color + color) / (color * white + white);
+    return color * (1.0 + color / (white * white)) / (1.0 + color);
 }
 
 // Filmic: John Hable's curve (Uncharted 2), with Godot's exposure bias of
@@ -89,7 +90,7 @@ float3 hable(float3 x) {
 }
 
 float3 tone_map_filmic(float3 color, float white) {
-    return hable(2.0 * color) / hable(float3(white, white, white));
+    return hable(2.0 * color) / hable(float3(2.0 * white, 2.0 * white, 2.0 * white));
 }
 
 // ACES: Stephen Hill's fit of the reference rendering and output
@@ -112,8 +113,10 @@ float3 tone_map_aces(float3 color, float white) {
 }
 
 // ACES, the quick fit (Krzysztof Narkowicz's): the one most games used
-// for years; a little more contrast and saturation than the full fit.
+// for years; a little more contrast and saturation than the full fit. The
+// input scaled by 0.6 first, as he gives it, so it is as bright as ACES.
 float3 tone_map_aces_fast(float3 x) {
+    x *= 0.6;
     return (x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14);
 }
 
@@ -147,7 +150,7 @@ float3 tone_map_lottes(float3 x, float white) {
     const float d = 0.977;
     const float mid_in = 0.18;
     const float mid_out = 0.267;
-    const float hdr_max = max(white, 0.5);
+    const float hdr_max = white; // (at least 0.5: tone_map_by)
     const float ad_max = pow(hdr_max, a * d);
     const float ad_mid = pow(mid_in, a * d);
     const float b = (-pow(mid_in, a) + pow(hdr_max, a) * mid_out) / ((ad_max - ad_mid) * mid_out);
@@ -212,40 +215,42 @@ static const uint k_tone_exposure_bands = 13u;
 // grey, before the curve; 1: none), tone.z saturation (after it; 1: none,
 // 0: grey). The exposure check takes no look.
 float3 tone_map_by(uint mapper, float4 tone, float3 color) {
-    color = max(color, float3(0.0, 0.0, 0.0));
-    if (mapper == k_tone_exposure_bands) {
+    const float3 k_most = float3(65504.0, 65504.0, 65504.0);
+    color = clamp(color, float3(0.0, 0.0, 0.0), k_most); // (no curve meets inf / inf)
+    [branch] if (mapper == k_tone_exposure_bands) {
         return exposure_bands(color);
     }
-    if (tone.y != 1.0) {
+    [branch] if (tone.y != 1.0) {
         // Stops from middle grey scaled: darks darker and lights lighter,
         // middle grey where it was.
-        color = 0.18 * pow(color * (1.0 / 0.18), float3(tone.y, tone.y, tone.y));
+        color = min(0.18 * pow(color * (1.0 / 0.18), float3(tone.y, tone.y, tone.y)), k_most);
     }
-    const float white = max(tone.x, 1e-3);
+    const float white = max(tone.x, 0.5); // (renderer.cpp keeps it 0.5 to 64)
     float3 shown;
-    if (mapper == k_tone_agx) {
+    // A uniform branch (one curve a frame), never flattened into all of them.
+    [branch] if (mapper == k_tone_agx) {
         shown = tone_map_agx(color);
-    } else if (mapper == k_tone_agx_punchy) {
+    } else [branch] if (mapper == k_tone_agx_punchy) {
         shown = tone_map_agx(color, 1u);
-    } else if (mapper == k_tone_agx_golden) {
+    } else [branch] if (mapper == k_tone_agx_golden) {
         shown = tone_map_agx(color, 2u);
-    } else if (mapper == k_tone_aces) {
+    } else [branch] if (mapper == k_tone_aces) {
         shown = tone_map_aces(color, white);
-    } else if (mapper == k_tone_aces_fast) {
+    } else [branch] if (mapper == k_tone_aces_fast) {
         shown = tone_map_aces_fast(color);
-    } else if (mapper == k_tone_filmic) {
+    } else [branch] if (mapper == k_tone_filmic) {
         shown = tone_map_filmic(color, white);
-    } else if (mapper == k_tone_gran_turismo) {
+    } else [branch] if (mapper == k_tone_gran_turismo) {
         shown = tone_map_gran_turismo(color);
-    } else if (mapper == k_tone_lottes) {
+    } else [branch] if (mapper == k_tone_lottes) {
         shown = tone_map_lottes(color, white);
-    } else if (mapper == k_tone_reinhard) {
+    } else [branch] if (mapper == k_tone_reinhard) {
         shown = tone_map_reinhard(color, white);
-    } else if (mapper == k_tone_reinhard_luminance) {
+    } else [branch] if (mapper == k_tone_reinhard_luminance) {
         shown = tone_map_reinhard_luminance(color, white);
-    } else if (mapper == k_tone_unreal_classic) {
+    } else [branch] if (mapper == k_tone_unreal_classic) {
         shown = tone_map_unreal_classic(color);
-    } else if (mapper == k_tone_linear) {
+    } else [branch] if (mapper == k_tone_linear) {
         shown = color;
     } else {
         shown = tone_map(color);

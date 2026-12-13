@@ -5749,6 +5749,21 @@ GIANT_TEST("render: d3d12 bloom spreads a bright light round it; AgX keeps grey 
     frame.settings.tone_contrast = 1.5f;
     const auto contrast_ground = WarpScene::px(w.draw(frame, 2), 2, 2);
     GIANT_CHECK(contrast_ground[1] != aces_ground[1]);
+    frame.settings.tone_contrast = 0.75f;
+    const auto soft_ground = WarpScene::px(w.draw(frame, 2), 2, 2);
+    GIANT_CHECK(soft_ground[1] != aces_ground[1] && soft_ground[1] != contrast_ground[1]);
+    frame.settings.tone_contrast = 1.0f;
+    // AgX golden tints grey warm; saturation 0 takes the tint out again.
+    frame.settings.tone_mapper = ToneMapper::agx_golden;
+    const auto golden = WarpScene::px(w.draw(frame, 2), 2, 2);
+    frame.settings.tone_saturation = 0.0f;
+    const auto golden_grey = WarpScene::px(w.draw(frame, 2), 2, 2);
+    std::printf("AgX golden: ground %d %d %d, saturation 0: %d %d %d\n", golden[0], golden[1], golden[2],
+                golden_grey[0], golden_grey[1], golden_grey[2]);
+    GIANT_CHECK(golden[0] > golden[2] + 3);
+    GIANT_CHECK(std::abs(golden_grey[0] - golden_grey[2]) <= 2 && std::abs(golden_grey[0] - golden_grey[1]) <= 2);
+    frame.settings.tone_saturation = 1.0f;
+    frame.settings.tone_mapper = ToneMapper::aces;
     frame.settings.tone_contrast = NAN;
     frame.settings.tone_white = NAN;
     frame.settings.tone_saturation = NAN;
