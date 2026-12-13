@@ -32,7 +32,7 @@ std::vector<Mat4> rest() { return at_points({{0, 1, 0}, {0, 1.5f, 0}, {0, 1.5f, 
 Vec3 point(const Mat4& m) { return {m.m[12], m.m[13], m.m[14]}; }
 } // namespace
 
-GIANT_TEST("jiggle: soft joints by name, each with what hangs under it, reach a share of its bone") {
+GIANT_TEST("jiggle: soft joints by name, each with what hangs under it, reach a share of the body's height") {
     GIANT_CHECK(jiggle_joint_name("CC_Base_L_Breast") && jiggle_joint_name("R_Glute") && jiggle_joint_name("belly_jiggle"));
     GIANT_CHECK(!jiggle_joint_name("CC_Base_Spine02") && !jiggle_joint_name("CC_Base_L_Thigh") && !jiggle_joint_name("Button"));
     const anim::Skeleton s = body();
@@ -40,7 +40,7 @@ GIANT_TEST("jiggle: soft joints by name, each with what hangs under it, reach a 
     const std::vector<JiggleJoint> j = jiggle_joints(s, r);
     GIANT_CHECK(j.size() == 1 && j[0].joint == 2);
     GIANT_CHECK((j[0].moved == std::vector<u32>{2, 3}));
-    GIANT_CHECK(std::fabs(j[0].reach - 0.1f * k_jiggle_reach) < 1e-6f);
+    GIANT_CHECK(std::fabs(j[0].reach - 0.6f * k_jiggle_reach) < 1e-6f); // (joints from 0.9 m to 1.5 m)
 }
 
 GIANT_TEST("jiggle: the body moving leaves the soft part behind, it springs back and comes to rest") {
@@ -56,7 +56,7 @@ GIANT_TEST("jiggle: the body moving leaves the soft part behind, it springs back
     at.position.y += 0.02;
     m = rest();
     jiggle_step(set, j, st, at, m, 1.0 / 60.0);
-    GIANT_CHECK(point(m[2]).y < 1.5f && point(m[2]).y > 1.5f - 0.1f * k_jiggle_reach - 1e-6f);
+    GIANT_CHECK(point(m[2]).y < 1.5f && point(m[2]).y > 1.5f - j[0].reach - 1e-6f);
     GIANT_CHECK(std::fabs((point(m[3]).y - point(m[2]).y)) < 1e-6f && point(m[1]) == Vec3(0, 1.5f, 0));
     GIANT_CHECK(point(m[4]) == Vec3(0.1f, 0.9f, 0)); // not under it: not moved
     // It springs back past where it belongs (it bounces), then comes to rest there.
@@ -109,7 +109,7 @@ GIANT_TEST("jiggle: a giant's soft parts swing slower and as far for her size; g
     const double t1 = swing(1.0f, 0.01, most1);
     const double t100 = swing(100.0f, 1.0, most100);
     GIANT_CHECK(t1 > 0.0 && t100 > 0.0 && std::fabs(t100 / t1 - 10.0) < 1.0);
-    GIANT_CHECK(most1 <= 0.1 * k_jiggle_reach + 1e-5 && most100 <= 100.0 * 0.1 * k_jiggle_reach + 1e-3);
+    GIANT_CHECK(most1 <= j[0].reach + 1e-5 && most100 <= 100.0 * j[0].reach + 1e-3);
     // Growing from 1 to 50 times in a frame, or a jump of a kilometre: nothing springs.
     std::vector<JiggleState> st;
     world::Transform at;

@@ -8,7 +8,8 @@
 //
 // Size: a giant's soft parts swing slower, as a pendulum's do, by the square root of her size
 // (a hundred times a person's: a tenth as often), and as far for her size: the most a joint
-// strays is a share of its bone (k_jiggle_reach), times her scale. Growing itself shakes
+// strays is a share of the body's height (k_jiggle_reach: a soft part's own bone may be a couple of
+// centimetres, as a CC breast's is), times her scale. Growing itself shakes
 // nothing (the body's motion is taken at the size it is now). A jump of more than
 // k_jiggle_teleport times that in a frame (a teleport, a reset) starts it at rest again.
 #pragma once
@@ -35,7 +36,7 @@ struct JiggleSettings {
     float amount = 1.0f;  // how far it strays, times k_jiggle_reach of its bone (0 to 3)
 };
 
-inline constexpr float k_jiggle_reach = 0.5f;     // of the bone from its parent
+inline constexpr float k_jiggle_reach = 0.018f;   // of the body's height (its joints at rest, top to bottom): 3 cm of 1.7 m
 inline constexpr float k_jiggle_teleport = 20.0f; // times the most it strays, in a frame
 inline constexpr double k_jiggle_step = 1.0 / 240.0;
 
@@ -51,7 +52,7 @@ inline bool jiggle_joint_name(std::string_view name) {
 
 struct JiggleJoint {
     u32 joint = 0;
-    float reach = 0.0f;      // model units: k_jiggle_reach of its bone at rest
+    float reach = 0.0f;      // model units: k_jiggle_reach of the body's height
     std::vector<u32> moved;  // it and every joint under it
 };
 
@@ -61,6 +62,15 @@ inline std::vector<JiggleJoint> jiggle_joints(const anim::Skeleton& s, std::span
     const usize n = s.size();
     if (rest_model.size() != n) return out;
     std::vector<i32> soft_above(n, -1); // the soft joint each is under (or is), -1 none
+    float low = 0.0f, high = 0.0f;
+    for (usize j = 0; j < n; ++j) {
+        const float y = rest_model[j].m[13];
+        if (!std::isfinite(y)) continue;
+        low = j == 0 ? y : std::min(low, y);
+        high = j == 0 ? y : std::max(high, y);
+    }
+    const float reach = (high - low) * k_jiggle_reach;
+    if (!(reach > 0.0f) || !std::isfinite(reach)) return out;
     for (usize j = 0; j < n; ++j) {
         const i32 p = s.parents[j];
         if (p >= 0 && soft_above[static_cast<usize>(p)] >= 0) {
@@ -69,14 +79,8 @@ inline std::vector<JiggleJoint> jiggle_joints(const anim::Skeleton& s, std::span
             continue;
         }
         if (!jiggle_joint_name(s.names[j])) continue;
-        const Vec3 at{rest_model[j].m[12], rest_model[j].m[13], rest_model[j].m[14]};
-        const Vec3 from = p >= 0 ? Vec3{rest_model[static_cast<usize>(p)].m[12], rest_model[static_cast<usize>(p)].m[13],
-                                        rest_model[static_cast<usize>(p)].m[14]}
-                                 : at;
-        const float bone = length(at - from);
-        if (!(bone > 0.0f) || !std::isfinite(bone)) continue;
         soft_above[j] = static_cast<i32>(out.size());
-        out.push_back({static_cast<u32>(j), bone * k_jiggle_reach, {static_cast<u32>(j)}});
+        out.push_back({static_cast<u32>(j), reach, {static_cast<u32>(j)}});
     }
     return out;
 }
@@ -97,7 +101,7 @@ inline void jiggle_step(const JiggleSettings& settings, std::span<const JiggleJo
     state.resize(joints.size());
     const float size = std::max({std::fabs(at.scale.x), std::fabs(at.scale.y), std::fabs(at.scale.z)});
     if (!settings.on || !(size > 0.0f) || !std::isfinite(size)) {
-        for (JiggleState& st : state) st.known = false;
+        for (JiggleState& st : state) st = {}; // (none out: as the clip has it)
         return;
     }
     const float hz = std::clamp(std::isfinite(settings.hz) ? settings.hz : 2.2f, 0.5f, 8.0f);

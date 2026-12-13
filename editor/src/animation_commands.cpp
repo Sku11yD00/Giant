@@ -682,8 +682,8 @@ void register_animation_commands(ai::CommandRegistry& registry, EditorState& sta
     add(registry,
         {"set_jiggle",
          "Sets jiggle (get_jiggle): `on`, `hz` 0.5 to 8 (default 2.2), `damping` 0.05 to 1 (default 0.2: "
-         "1 does not bounce), `amount` 0 to 3 (default 1: how far a soft part strays, times 0.5 of its "
-         "bone, at the character's size). View state, not saved. Returns get_jiggle.",
+         "1 does not bounce), `amount` 0 to 3 (default 1: how far a soft part strays, times 1.8% of the body's "
+         "height, 3 cm on a 1.7 m one, at the character's size). View state, not saved. Returns get_jiggle.",
          Json{{"type", "object"},
               {"additionalProperties", false},
               {"properties",
