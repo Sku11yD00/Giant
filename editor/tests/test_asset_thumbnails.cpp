@@ -5,6 +5,7 @@
 #include "gltf_test_files.h"
 
 #include <chrono>
+#include <limits>
 #include <filesystem>
 #include <fstream>
 #include <random>
@@ -103,7 +104,21 @@ GIANT_TEST("thumbnails: a model is drawn filling the middle, lit, on nothing; a 
     AssetEntry a{"assets/oak.glb", 7, 0, 0, 10, 5};
     AssetEntry b = a;
     b.modified = 6;
-    GIANT_CHECK(thumbnail_file_name(a) != thumbnail_file_name(b) && thumbnail_file_name(a) == thumbnail_file_name(a));
+    GIANT_CHECK(Thumbnails::key("/p", a) != Thumbnails::key("/p", b) && Thumbnails::key("/p", a) == Thumbnails::key("/p", a));
+    GIANT_CHECK(Thumbnails::key("/p", a) != Thumbnails::key("/q", a)); // another project's asset of that name
+    GIANT_CHECK(thumbnail_file_name(0x1234) == "0000000000001234.thumb");
+
+    // A tall thin thing fills the picture's height (its outline is fitted, not a ball round it).
+    geometry::TriangleMesh pole = cube();
+    for (geometry::Vertex& v : pole.vertices) v.position.y *= 20.0f;
+    const Thumbnail tall = draw_mesh_thumbnail(pole, {}, 64);
+    GIANT_CHECK(texel(tall, 32, 2)[3] > 0 && texel(tall, 32, 61)[3] > 0);
+    // Left out (glass): nothing drawn; not a number anywhere: nothing drawn, nothing breaks.
+    GIANT_CHECK(texel(draw_mesh_thumbnail(cube(), std::vector<Vec3>(12, Vec3{-1.0f, 0.0f, 0.0f}), 32), 16, 16)[3] == 0);
+    geometry::TriangleMesh bad_mesh = cube();
+    bad_mesh.vertices[0].position.x = std::numeric_limits<float>::quiet_NaN();
+    bad_mesh.vertices[1].position.x = std::numeric_limits<float>::infinity();
+    (void)draw_mesh_thumbnail(bad_mesh, {}, 32);
 }
 
 GIANT_TEST("thumbnails: made on the worker for models and images, kept on disk and read back, none for other kinds") {
@@ -119,19 +134,19 @@ GIANT_TEST("thumbnails: made on the worker for models and images, kept on disk a
     {
         Thumbnails thumbs(nullptr, cache);
         GIANT_CHECK(thumbs.has_maker("model") && thumbs.has_maker("texture") && !thumbs.has_maker("sound"));
-        GIANT_CHECK(thumbs.get(dir, quad, "model") == 0); // not yet: asked for
-        GIANT_CHECK(thumbs.get(dir, flag, "texture") == 0);
-        GIANT_CHECK(thumbs.get(dir, broken, "model") == 0);
-        GIANT_CHECK(thumbs.get(dir, sound, "sound") == 0); // no maker: never asked
+        GIANT_CHECK(thumbs.get(dir, quad, "model").texture == 0); // not yet: asked for
+        GIANT_CHECK(thumbs.get(dir, flag, "texture").texture == 0);
+        GIANT_CHECK(thumbs.get(dir, broken, "model").texture == 0);
+        GIANT_CHECK(thumbs.get(dir, sound, "sound").texture == 0); // no maker: never asked
         GIANT_CHECK(!thumbs.add_maker("sound", [](const std::filesystem::path&, std::string&) { return std::optional<Thumbnail>{}; }));
         thumbs.finish();
         GIANT_CHECK(thumbs.made() == 2);
-        const Thumbnail* q = thumbs.picture(quad);
+        const Thumbnail* q = thumbs.picture(dir, quad);
         GIANT_CHECK(q != nullptr && q->side == k_thumbnail_side && texel(*q, 64, 64)[3] == 255);
-        const Thumbnail* f = thumbs.picture(flag);
+        const Thumbnail* f = thumbs.picture(dir, flag);
         GIANT_CHECK(f != nullptr && texel(*f, 10, 64)[0] > 200 && texel(*f, 118, 64)[2] > 200);
-        GIANT_CHECK(thumbs.picture(broken) == nullptr && thumbs.picture(sound) == nullptr);
-        GIANT_CHECK(std::filesystem::exists(cache / thumbnail_file_name(quad)));
+        GIANT_CHECK(thumbs.picture(dir, broken) == nullptr && thumbs.picture(dir, sound) == nullptr);
+        GIANT_CHECK(std::filesystem::exists(cache / thumbnail_file_name(Thumbnails::key(dir, quad))));
     }
     {
         // The next session reads them back: none made again.
@@ -139,7 +154,7 @@ GIANT_TEST("thumbnails: made on the worker for models and images, kept on disk a
         (void)thumbs.get(dir, quad, "model");
         (void)thumbs.get(dir, flag, "texture");
         thumbs.finish();
-        GIANT_CHECK(thumbs.made() == 0 && thumbs.from_disk() == 2 && thumbs.picture(quad) != nullptr);
+        GIANT_CHECK(thumbs.made() == 0 && thumbs.from_disk() == 2 && thumbs.picture(dir, quad) != nullptr);
     }
     {
         // Many asked for at once: only the newest k_max_wanted are kept waiting; a forgotten one is asked again when seen.
@@ -151,5 +166,49 @@ GIANT_TEST("thumbnails: made on the worker for models and images, kept on disk a
         thumbs.finish(); // (none can be read: all fail, nothing hangs)
         GIANT_CHECK(thumbs.made() == 0);
     }
+    std::filesystem::remove_all(dir);
+}
+
+GIANT_TEST("thumbnails: written into the GPU sheet a few a frame, once a frame; the least lately drawn gives its place") {
+    rhi::DeviceDesc desc;
+    desc.backend = rhi::Backend::null;
+    auto device = rhi::create_device(desc);
+    const std::filesystem::path dir = test_folder();
+    write(dir / "flag.tga", tga(8, 4));
+    Thumbnails thumbs(device.get(), {});
+    // Every picture is the one file under many names (as many versions of it): one picture each.
+    const auto entry = [](usize i) { return AssetEntry{"flag.tga", 0, 0, 1, 66, static_cast<i64>(i)}; };
+    const auto frame = [&](usize first, usize count) {
+        thumbs.new_frame();
+        usize shown = 0;
+        for (usize i = first; i < first + count; ++i) {
+            // (get reads the path as given; the files differ only by their time here)
+            shown += thumbs.get(dir, entry(i), "texture").texture != 0 ? 1u : 0u;
+        }
+        rhi::CommandList* cmd = device->begin_frame(nullptr);
+        GIANT_CHECK(cmd != nullptr);
+        thumbs.upload();
+        thumbs.upload(); // (a screenshot's second pass: writes nothing more)
+        if (cmd != nullptr) thumbs.after_draw(*cmd);
+        device->end_frame();
+        return shown;
+    };
+    (void)frame(0, 20);
+    thumbs.finish();
+    (void)frame(0, 20);
+    GIANT_CHECK(thumbs.resident() == Thumbnails::k_uploads_a_frame);
+    for (int i = 0; i < 4; ++i) (void)frame(0, 20);
+    GIANT_CHECK(thumbs.resident() == 20 && frame(0, 20) == 20);
+    const ThumbnailRef r = thumbs.get(dir, entry(3), "texture");
+    GIANT_CHECK(r.texture != 0 && r.v1 > r.v0 && r.v1 - r.v0 == 1.0f / static_cast<float>(Thumbnails::k_slots_per_page));
+    // A whole sheet more, never shown with the first ones: the first give their places.
+    const usize slots = static_cast<usize>(Thumbnails::k_pages) * Thumbnails::k_slots_per_page;
+    for (usize start = 100; start < 100 + slots; start += 200) {
+        (void)frame(start, 200);
+        thumbs.finish();
+        for (int i = 0; i < 30; ++i) (void)frame(start, 200);
+    }
+    GIANT_CHECK(thumbs.resident() <= slots);
+    GIANT_CHECK(thumbs.get(dir, entry(100 + slots - 1), "texture").texture != 0);
     std::filesystem::remove_all(dir);
 }

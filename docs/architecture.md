@@ -9347,19 +9347,29 @@ the editor then.
 Tiles show a 128-texel picture of the asset where its kind has a maker
 (`Thumbnails::add_maker`, asset_thumbnails.h): models are drawn by a small
 software rasteriser on the thumbnails' own worker (imported as the editor
-would, each triangle its material's base colour, a three-quarter view from
-the front, right and above, a key light and the sky, drawn at twice the size
-and averaged down), images are shrunk keeping their shape. A picture is made
-only when its tile is in sight, the newest asked first (at most 256 waiting;
-the oldest asked are forgotten and asked again when seen), and kept on disk
-in giant_cache/thumbnails, one file per version of an asset (its path, size
-and time hashed), so the next session reads it back instead of drawing it.
-Finished pictures become GPU textures inside the frame, at most 8 a frame
-(512 KB), with their initial texels (recorded, not waited for); at most 512
-stay on the GPU (32 MB), the least lately drawn leaving first (never one
-drawn this frame or the last). Files over 512 MB, and ones that cannot be
-read (an FBX or glTF the importer refuses, a broken image), keep their
-kind's badge. A fresh layout shows the Assets tab under the viewport.
+would; each triangle its material's base colour times its colour map's
+average, glass and other see-through shells left out; a three-quarter view
+from the front, right and above with its outline fitted to the picture; a
+key light and the sky; drawn at twice the size and averaged down), images
+are shrunk keeping their shape. The worker runs a step behind the engine's
+other threads (`defer_this_thread`). A picture is made only when its tile is
+in sight, the newest asked first (at most 256 waiting; the oldest asked are
+forgotten and asked again when seen), and kept on disk in
+giant_cache/thumbnails, one file per version of an asset (its project
+folder, path, size and time hashed; written beside and renamed), so the next
+session reads it back; the cache is cut back to 192 MB, oldest first, when
+it passes 256 MB.
+
+On the GPU the pictures share a sheet of four pages, each one picture wide
+and 128 tall (8 MB a page, made the first time it is needed with no texels,
+so nothing waits). A finished picture is written into a free slot with
+`write_texture` inside the frame, at most 8 a frame, once a frame (a
+screenshot's second pass writes none); a full sheet gives the least lately
+drawn picture's slot (never one drawn this frame or the last). No texture is
+made or freed while browsing. Files over 64 MB, and ones that cannot be read
+(an FBX or glTF the importer refuses, a broken image), keep their kind's
+badge. A fresh layout shows the first panel of each place in front (the
+Assets tab under the viewport).
 
 ## Window events (known limit)
 

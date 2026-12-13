@@ -1119,6 +1119,7 @@ int run(const Options& options) {
         for (const rhi::UiDrawList& l : ui->frame().lists) ui_lists.push_back(l);
         cmd.draw_ui(target, rhi::UiFrame{ui_lists, state.render_settings.hdr_paper_white_nits});
         ui->after_draw(cmd);
+        thumbnails.after_draw(cmd);
         cmd.end_timing();
         mark(editor::FramePhase::ui_draw);
     };
@@ -1256,6 +1257,7 @@ int run(const Options& options) {
         }
         // Build the UI first: what it changes shows in this frame.
         (void)assets.poll(); // a finished look at the files, swapped in
+        thumbnails.new_frame();
         ui->set_ui_scale(state.layout.settled_ui_scale(static_cast<float>(window->point_height()), std::chrono::duration<double>(clock::now().time_since_epoch()).count()));
         ui->begin_frame(delta, input);
         // A menu over play takes the mouse and keys (Esc opens the pause menu).

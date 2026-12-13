@@ -275,12 +275,12 @@ void AssetBrowser::draw_tiles(const AssetAnswer& answer) {
                     draw->AddRect(at, ImVec2(at.x + side, at.y + side), ImGui::GetColorU32(ImGuiCol_NavCursor), round, 0, 2.0f);
                 }
                 // Its picture (made on a worker, the first time it is in sight), else the kind's badge, big, in the middle.
-                const rhi::TextureId picture =
-                    m_state.thumbnails != nullptr ? m_state.thumbnails->get(index.root, e, type.name) : rhi::TextureId{0};
-                if (picture != 0) {
+                const ThumbnailRef picture =
+                    m_state.thumbnails != nullptr ? m_state.thumbnails->get(index.root, e, type.name) : ThumbnailRef{};
+                if (picture.texture != 0) {
                     const float pad = side * 0.04f;
-                    draw->AddImage(ImTextureRef(static_cast<ImTextureID>(picture)), ImVec2(at.x + pad, at.y + pad),
-                                   ImVec2(at.x + side - pad, at.y + side - pad));
+                    draw->AddImage(ImTextureRef(static_cast<ImTextureID>(picture.texture)), ImVec2(at.x + pad, at.y + pad),
+                                   ImVec2(at.x + side - pad, at.y + side - pad), ImVec2(0.0f, picture.v0), ImVec2(1.0f, picture.v1));
                 } else {
                     const float big = ImGui::GetFontSize() * std::clamp(m_tile_size * 0.35f, 1.2f, 3.0f);
                     const ImVec2 badge = ImGui::GetFont()->CalcTextSizeA(big, FLT_MAX, 0.0f, type.badge.c_str());

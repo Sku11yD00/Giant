@@ -2,6 +2,7 @@
 
 #include "giant/core/log.h"
 #include "giant/core/text.h"
+#include "giant/core/thread_time.h"
 #include "giant/geometry/fbx.h"
 #include "giant/geometry/gltf.h"
 #include "giant/texture/texture.h"
@@ -45,19 +46,24 @@ Thumbnail draw_mesh_thumbnail(const geometry::TriangleMesh& mesh, const std::vec
     out.rgba.assign(static_cast<usize>(side) * side * 4, 0);
     if (mesh.vertices.empty() || mesh.indices.size() < 3 || side == 0) return out;
 
-    // Fit a ball round it: the camera looks at its middle from the front, right and above.
-    Vec3 lo = mesh.vertices[0].position, hi = lo;
-    for (const geometry::Vertex& v : mesh.vertices) {
-        lo = {std::min(lo.x, v.position.x), std::min(lo.y, v.position.y), std::min(lo.z, v.position.z)};
-        hi = {std::max(hi.x, v.position.x), std::max(hi.y, v.position.y), std::max(hi.z, v.position.z)};
-    }
-    const Vec3 middle = (lo + hi) * 0.5f;
-    const float radius = std::max(length(hi - lo) * 0.5f, 1e-6f);
+    // Seen from the front, right and above; its outline as seen fitted to the picture.
     const Vec3 forward = normalize_or_zero(Vec3{-0.62f, -0.42f, -0.66f}); // where the camera looks
     const Vec3 right = normalize_or_zero(cross(forward, Vec3{0.0f, 1.0f, 0.0f}));
     const Vec3 up = cross(right, forward);
     const Vec3 light = normalize_or_zero(Vec3{0.45f, 0.8f, 0.4f});
-    const float scale = static_cast<float>(big) * 0.5f / (radius * 1.02f);
+    float x_lo = 1e30f, x_hi = -1e30f, y_lo = 1e30f, y_hi = -1e30f;
+    for (const geometry::Vertex& v : mesh.vertices) {
+        const float x = dot(v.position, right), y = dot(v.position, up);
+        if (!std::isfinite(x) || !std::isfinite(y)) continue;
+        x_lo = std::min(x_lo, x);
+        x_hi = std::max(x_hi, x);
+        y_lo = std::min(y_lo, y);
+        y_hi = std::max(y_hi, y);
+    }
+    if (!(x_lo <= x_hi) || !(y_lo <= y_hi)) return out;
+    const float extent = std::max({x_hi - x_lo, y_hi - y_lo, 1e-6f});
+    const float scale = static_cast<float>(big) * 0.94f / extent;
+    const float cx = (x_lo + x_hi) * 0.5f, cy = (y_lo + y_hi) * 0.5f;
 
     // Each corner on the picture (orthographic): x right, y down, depth along the view.
     struct Projected {
@@ -65,9 +71,9 @@ Thumbnail draw_mesh_thumbnail(const geometry::TriangleMesh& mesh, const std::vec
     };
     std::vector<Projected> points(mesh.vertices.size());
     for (usize i = 0; i < mesh.vertices.size(); ++i) {
-        const Vec3 p = mesh.vertices[i].position - middle;
-        points[i] = {static_cast<float>(big) * 0.5f + dot(p, right) * scale, static_cast<float>(big) * 0.5f - dot(p, up) * scale,
-                     dot(p, forward)};
+        const Vec3 p = mesh.vertices[i].position;
+        points[i] = {static_cast<float>(big) * 0.5f + (dot(p, right) - cx) * scale,
+                     static_cast<float>(big) * 0.5f - (dot(p, up) - cy) * scale, dot(p, forward)};
     }
     std::vector<float> depth(static_cast<usize>(big) * big, 1e30f);
     std::vector<Vec3> color(static_cast<usize>(big) * big);
@@ -76,13 +82,15 @@ Thumbnail draw_mesh_thumbnail(const geometry::TriangleMesh& mesh, const std::vec
         const u32 ia = mesh.indices[t * 3], ib = mesh.indices[t * 3 + 1], ic = mesh.indices[t * 3 + 2];
         if (ia >= points.size() || ib >= points.size() || ic >= points.size()) continue;
         const Projected a = points[ia], b = points[ib], c = points[ic];
+        if (!std::isfinite(a.x + a.y + a.depth + b.x + b.y + b.depth + c.x + c.y + c.depth)) continue;
+        const Vec3 base = t < triangle_colors.size() ? triangle_colors[t] : Vec3{0.62f, 0.62f, 0.62f};
+        if (base.x < 0.0f) continue; // left out (glass, clear shells)
         const float area = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
         if (std::abs(area) < 1e-12f) continue;
         // Its face, lit from both sides (a model's inside shows through gaps).
         const Vec3 pa = mesh.vertices[ia].position, pb = mesh.vertices[ib].position, pc = mesh.vertices[ic].position;
         Vec3 n = normalize_or_zero(cross(pb - pa, pc - pa));
         if (dot(n, forward) > 0.0f) n = -n;
-        const Vec3 base = t < triangle_colors.size() ? triangle_colors[t] : Vec3{0.62f, 0.62f, 0.62f};
         const float lit = std::max(dot(n, light), 0.0f) * 0.85f + (0.5f + 0.5f * n.y) * 0.35f + 0.08f;
         const Vec3 shade = base * lit;
         const int x0 = std::max(0, static_cast<int>(std::floor(std::min({a.x, b.x, c.x}))));
@@ -164,6 +172,43 @@ Thumbnail shrink_image(u32 width, u32 height, const std::vector<u8>& rgba, u32 s
     return out;
 }
 
+namespace {
+
+float decode_srgb(u8 v) {
+    const float f = static_cast<float>(v) / 255.0f;
+    return f <= 0.04045f ? f / 12.92f : std::pow((f + 0.055f) / 1.055f, 2.4f);
+}
+
+// A colour map's average colour (linear), from the file's own image or one beside it.
+std::optional<Vec3> average_color(const std::filesystem::path& model, const geometry::ImportedImage& image) {
+    std::vector<u8> bytes;
+    std::string error;
+    if (image.embedded >= 0) {
+        if (!geometry::read_gltf_image(model, static_cast<u32>(image.embedded), bytes, error)) return std::nullopt;
+    } else {
+        std::optional<std::vector<u8>> read = read_file(model.parent_path() / path_from_utf8(image.path));
+        if (!read) return std::nullopt;
+        bytes = std::move(*read);
+    }
+    texture::Image decoded;
+    if (!texture::decode_image(bytes, decoded, error) || decoded.rgba.empty()) return std::nullopt;
+    // (Every 8th texel each way: plenty for an average.)
+    double sum[3] = {0.0, 0.0, 0.0};
+    usize n = 0;
+    for (u32 y = 0; y < decoded.height; y += 8) {
+        for (u32 x = 0; x < decoded.width; x += 8) {
+            const u8* p = &decoded.rgba[(static_cast<usize>(y) * decoded.width + x) * 4];
+            for (int c = 0; c < 3; ++c) sum[c] += decode_srgb(p[c]);
+            ++n;
+        }
+    }
+    if (n == 0) return std::nullopt;
+    const double k = 1.0 / static_cast<double>(n);
+    return Vec3{static_cast<float>(sum[0] * k), static_cast<float>(sum[1] * k), static_cast<float>(sum[2] * k)};
+}
+
+} // namespace
+
 std::optional<Thumbnail> model_thumbnail(const std::filesystem::path& file, std::string& error) {
     const std::string ext = ascii_lower(path_to_utf8(file.extension()));
     const geometry::ImportResult imported = ext == ".fbx" ? geometry::import_fbx_file(file) : geometry::import_gltf_file(file);
@@ -171,11 +216,26 @@ std::optional<Thumbnail> model_thumbnail(const std::filesystem::path& file, std:
         error = imported.error;
         return std::nullopt;
     }
-    // Each triangle its material's colour (as written: the base colour factor, linear).
+    // Each material's colour: its base colour times its colour map's average (a few maps read, small ones
+    // first is not known: the first 8), glass and other see-through shells left out.
+    std::vector<Vec3> material_colors;
+    usize maps_read = 0;
+    for (const geometry::ImportedMaterial& m : imported.materials) {
+        Vec3 c = m.base_color;
+        if (m.blended) {
+            material_colors.push_back({-1.0f, 0.0f, 0.0f});
+            continue;
+        }
+        if (!m.base_color_image.empty() && maps_read < 8) {
+            ++maps_read;
+            if (const std::optional<Vec3> average = average_color(file, m.base_color_image)) c = {c.x * average->x, c.y * average->y, c.z * average->z};
+        }
+        material_colors.push_back(c);
+    }
     std::vector<Vec3> colors;
     colors.reserve(imported.triangle_materials.size());
     for (const u16 m : imported.triangle_materials) {
-        colors.push_back(m < imported.materials.size() ? imported.materials[m].base_color : Vec3{0.8f, 0.8f, 0.8f});
+        colors.push_back(m < material_colors.size() ? material_colors[m] : Vec3{0.8f, 0.8f, 0.8f});
     }
     return draw_mesh_thumbnail(imported.mesh, colors, k_thumbnail_side);
 }
@@ -191,11 +251,9 @@ std::optional<Thumbnail> texture_thumbnail(const std::filesystem::path& file, st
     return shrink_image(image.width, image.height, image.rgba, k_thumbnail_side);
 }
 
-std::string thumbnail_file_name(const AssetEntry& entry) {
-    u64 h = fnv1a(entry.path);
-    h = fnv1a(std::to_string(entry.bytes) + ":" + std::to_string(entry.modified), h);
+std::string thumbnail_file_name(u64 key) {
     char out[32];
-    std::snprintf(out, sizeof out, "%016llx.thumb", static_cast<unsigned long long>(h));
+    std::snprintf(out, sizeof out, "%016llx.thumb", static_cast<unsigned long long>(key));
     return out;
 }
 
@@ -219,19 +277,50 @@ std::optional<Thumbnail> read_thumbnail_file(std::span<const u8> bytes) {
     return t;
 }
 
+u64 Thumbnails::key(const std::filesystem::path& root, const AssetEntry& entry) {
+    u64 h = fnv1a(path_to_utf8(root));
+    h = fnv1a("|" + entry.path, h);
+    h = fnv1a("|" + std::to_string(entry.bytes) + ":" + std::to_string(entry.modified), h);
+    return h != 0 ? h : 1; // (0 marks a free slot)
+}
+
 Thumbnails::Thumbnails(rhi::Device* device, std::filesystem::path cache)
     : m_device(device), m_cache(std::move(cache)), m_jobs(std::make_unique<JobSystem>(1)) {
     (void)add_maker("model", model_thumbnail);
     (void)add_maker("texture", texture_thumbnail);
+    m_slots.assign(static_cast<usize>(k_pages) * k_slots_per_page, 0);
+    if (!m_cache.empty()) {
+        // The disk cache cut back to 3/4 of its most, oldest first (on the worker).
+        m_jobs->submit(m_group, [cache = m_cache] {
+            (void)defer_this_thread();
+            std::error_code error;
+            std::vector<std::pair<std::filesystem::file_time_type, std::filesystem::path>> files;
+            u64 total = 0;
+            for (std::filesystem::directory_iterator it(cache, error), end; !error && it != end; it.increment(error)) {
+                std::error_code e;
+                if (it->path().extension() != ".thumb") continue;
+                const u64 bytes = static_cast<u64>(it->file_size(e));
+                if (e) continue;
+                total += bytes;
+                files.emplace_back(it->last_write_time(e), it->path());
+            }
+            if (total <= k_cache_bytes) return;
+            std::sort(files.begin(), files.end());
+            for (const auto& [when, file] : files) {
+                if (total <= k_cache_bytes / 4 * 3) break;
+                std::error_code e;
+                const u64 bytes = static_cast<u64>(std::filesystem::file_size(file, e));
+                if (!e && std::filesystem::remove(file, e)) total -= bytes;
+            }
+        });
+    }
 }
 
 Thumbnails::~Thumbnails() {
     m_stop.store(true);
     m_jobs->wait(m_group);
     if (m_device != nullptr) {
-        for (auto& [key, e] : m_entries) {
-            if (e.texture.valid()) m_device->destroy(e.texture);
-        }
+        for (const rhi::TextureHandle page : m_pages) m_device->destroy(page);
     }
 }
 
@@ -241,30 +330,34 @@ bool Thumbnails::add_maker(const std::string& type, Maker maker) {
     return true;
 }
 
-rhi::TextureId Thumbnails::get(const std::filesystem::path& root, const AssetEntry& entry, const std::string& type) {
+ThumbnailRef Thumbnails::get(const std::filesystem::path& root, const AssetEntry& entry, const std::string& type) {
     const auto maker = m_makers.find(type);
-    if (maker == m_makers.end() || entry.bytes > k_max_file_bytes) return 0;
+    if (maker == m_makers.end() || entry.bytes > k_max_file_bytes) return {};
     m_asked = true;
-    const std::string key = thumbnail_file_name(entry);
-    auto [it, fresh] = m_entries.try_emplace(key);
+    const u64 k = key(root, entry);
+    auto [it, fresh] = m_entries.try_emplace(k);
     Entry& e = it->second;
     e.used = m_frame;
     if (fresh) {
-        const std::lock_guard lock(m_mutex);
-        m_wanted.push_back({key, root / path_from_utf8(entry.path), type});
-        if (m_wanted.size() > k_max_wanted) {
-            // The oldest asked for (scrolled past long ago) are forgotten: asked again when seen again.
-            m_entries.erase(m_wanted.front().key);
-            m_wanted.pop_front();
+        {
+            const std::lock_guard lock(m_mutex);
+            m_wanted.push_back({k, root / path_from_utf8(entry.path), type});
+            if (m_wanted.size() > k_max_wanted) {
+                // The oldest asked for (scrolled past long ago) are forgotten: asked again when seen again.
+                m_entries.erase(m_wanted.front().key);
+                m_wanted.pop_front();
+            }
         }
+        if (!m_working.exchange(true)) m_jobs->submit(m_group, [this] { work(); });
     }
-    if (fresh && !m_working.exchange(true)) {
-        m_jobs->submit(m_group, [this] { work(); });
-    }
-    return e.state == State::uploaded ? rhi::ui_texture_id(e.texture) : 0;
+    if (e.state != State::uploaded) return {};
+    const u32 page = e.slot / k_slots_per_page, row = e.slot % k_slots_per_page;
+    return {rhi::ui_texture_id(m_pages[page]), static_cast<float>(row) / static_cast<float>(k_slots_per_page),
+            static_cast<float>(row + 1) / static_cast<float>(k_slots_per_page)};
 }
 
 void Thumbnails::work() {
+    (void)defer_this_thread(); // (behind the frame's threads and streaming: nobody waits for a picture)
     for (;;) {
         Job job;
         {
@@ -278,24 +371,32 @@ void Thumbnails::work() {
         }
         Done done{job.key, std::nullopt};
         try {
-            const std::filesystem::path cached = m_cache.empty() ? std::filesystem::path{} : m_cache / job.key;
+            const std::filesystem::path cached = m_cache.empty() ? std::filesystem::path{} : m_cache / thumbnail_file_name(job.key);
             if (!cached.empty()) {
                 if (const std::optional<std::vector<u8>> bytes = read_file(cached)) {
                     done.picture = read_thumbnail_file(*bytes);
+                    if (done.picture && done.picture->side != k_thumbnail_side) done.picture.reset();
                     if (done.picture) m_from_disk.fetch_add(1);
                 }
             }
             if (!done.picture) {
                 std::string error;
                 done.picture = m_makers.at(job.type)(job.file, error);
+                if (done.picture && done.picture->side != k_thumbnail_side) done.picture.reset();
                 if (done.picture) {
                     m_made.fetch_add(1);
                     if (!cached.empty()) {
                         std::error_code dir_error;
                         std::filesystem::create_directories(m_cache, dir_error);
+                        // Written beside, then renamed: a picture half written is never read back.
+                        const std::filesystem::path part = cached.string() + ".part";
                         const std::vector<u8> bytes = thumbnail_file(*done.picture);
-                        std::ofstream(cached, std::ios::binary)
-                            .write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+                        {
+                            std::ofstream out(part, std::ios::binary);
+                            out.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+                        }
+                        std::error_code rename_error;
+                        std::filesystem::rename(part, cached, rename_error);
                     }
                 }
             }
@@ -307,12 +408,11 @@ void Thumbnails::work() {
     }
 }
 
-void Thumbnails::take_done(usize limit) {
+void Thumbnails::take_done() {
     std::vector<Done> done;
     {
         const std::lock_guard lock(m_mutex);
-        done = std::move(m_done);
-        m_done.clear();
+        done.swap(m_done);
     }
     for (Done& d : done) {
         const auto it = m_entries.find(d.key);
@@ -325,59 +425,106 @@ void Thumbnails::take_done(usize limit) {
         it->second.state = State::ready;
         m_ready.push_back(d.key);
     }
-    // To the GPU, the oldest finished first, a few a frame.
-    usize uploaded = 0;
-    while (!m_ready.empty() && uploaded < limit) {
-        const std::string key = m_ready.front();
-        m_ready.erase(m_ready.begin());
-        const auto it = m_entries.find(key);
-        if (it == m_entries.end() || it->second.state != State::ready) continue;
-        Entry& e = it->second;
-        if (m_device == nullptr) continue; // (kept as texels: tests)
-        rhi::TextureDesc desc;
-        desc.width = e.picture.side;
-        desc.height = e.picture.side;
-        desc.format = rhi::Format::rgba8_unorm; // (as the UI draws: its bytes shown as they are, sRGB-encoded)
-        desc.usage = rhi::TextureUsage::sampled;
-        desc.name = "thumbnail";
-        e.texture = m_device->create_texture(desc, e.picture.rgba); // (inside the frame: recorded, not waited for)
-        if (!e.texture.valid()) {
-            e.state = State::failed;
-            continue;
-        }
-        e.picture = {};
-        e.state = State::uploaded;
-        ++m_resident;
-        ++uploaded;
+    forget_stale();
+}
+
+std::optional<u32> Thumbnails::free_slot() {
+    for (u32 s = 0; s < m_slots.size(); ++s) {
+        if (m_slots[s] == 0) return s;
     }
-    // Past the most kept: the least lately drawn go (none drawn this frame or the last).
-    if (m_resident > k_max_resident) {
-        std::vector<std::pair<u64, std::string>> by_use;
-        for (const auto& [key, e] : m_entries) {
-            if (e.state == State::uploaded && e.used + 1 < m_frame) by_use.emplace_back(e.used, key);
-        }
-        std::sort(by_use.begin(), by_use.end());
-        for (usize i = 0; i < by_use.size() && m_resident > k_max_resident; ++i) {
-            const auto it = m_entries.find(by_use[i].second);
-            m_device->destroy(it->second.texture); // (kept until the GPU is done with it)
-            m_entries.erase(it);                   // asked again when seen again: read back from disk
+    // None free: the least lately drawn's (never one drawn this frame or the last).
+    u64 oldest_used = ~u64{0};
+    std::optional<u32> oldest;
+    for (u32 s = 0; s < m_slots.size(); ++s) {
+        const auto it = m_entries.find(m_slots[s]);
+        if (it == m_entries.end()) { // (its entry gone: the slot is free)
+            m_slots[s] = 0;
             --m_resident;
+            return s;
+        }
+        if (it->second.used + 1 < m_frame && it->second.used < oldest_used) {
+            oldest_used = it->second.used;
+            oldest = s;
+        }
+    }
+    if (oldest) {
+        m_entries.erase(m_slots[*oldest]); // asked again when seen again: read back from disk
+        m_slots[*oldest] = 0;
+        --m_resident;
+    }
+    return oldest;
+}
+
+void Thumbnails::forget_stale() {
+    // Pictures that failed, and versions of files long out of sight, are not kept forever.
+    if (m_entries.size() < 4 * m_slots.size() + k_max_wanted) return;
+    for (auto it = m_entries.begin(); it != m_entries.end();) {
+        const bool stale = (it->second.state == State::failed || it->second.state == State::ready) && it->second.used + 600 < m_frame;
+        if (stale) {
+            std::erase(m_ready, it->first);
+            it = m_entries.erase(it);
+        } else {
+            ++it;
         }
     }
 }
 
 void Thumbnails::upload() {
-    take_done(k_uploads_a_frame);
-    ++m_frame;
+    take_done();
+    if (m_device == nullptr || m_uploaded_frame == m_frame) return; // (once a frame: a screenshot's pass writes nothing)
+    m_uploaded_frame = m_frame;
+    usize written = 0;
+    while (!m_ready.empty() && written < k_uploads_a_frame) {
+        const u64 k = m_ready.front();
+        const auto it = m_entries.find(k);
+        if (it == m_entries.end() || it->second.state != State::ready) {
+            m_ready.pop_front();
+            continue;
+        }
+        const std::optional<u32> slot = free_slot();
+        if (!slot) break; // every slot is in sight: the rest wait
+        const u32 page = *slot / k_slots_per_page, row = *slot % k_slots_per_page;
+        while (m_pages.size() <= page) {
+            // A page made the first time it is needed (no texels: nothing waits), kept until the end.
+            rhi::TextureDesc desc;
+            desc.width = k_thumbnail_side;
+            desc.height = k_thumbnail_side * k_slots_per_page;
+            desc.format = rhi::Format::rgba8_unorm; // (as the UI draws: its bytes shown as they are, sRGB-encoded)
+            desc.usage = rhi::TextureUsage::sampled;
+            desc.name = "asset pictures";
+            m_pages.push_back(m_device->create_texture(desc));
+        }
+        Entry& e = it->second;
+        if (!m_pages[page].valid() ||
+            !m_device->write_texture(m_pages[page], 0, row * k_thumbnail_side, e.picture.rgba)) {
+            if (!m_upload_failed) log_warning("editor", "asset pictures could not be written to the GPU");
+            m_upload_failed = true;
+            break; // (kept ready: tried again next frame)
+        }
+        m_ready.pop_front();
+        m_slots[*slot] = k;
+        e.slot = *slot;
+        e.picture = {};
+        e.state = State::uploaded;
+        ++m_resident;
+        ++written;
+    }
+}
+
+void Thumbnails::after_draw(rhi::CommandList& cmd) {
+    // Drawing moved them to shader_read; write_texture takes a page in its common state (next frame).
+    for (const rhi::TextureHandle page : m_pages) {
+        if (page.valid()) cmd.barrier(page, rhi::ResourceState::common);
+    }
 }
 
 void Thumbnails::finish() {
     m_jobs->wait(m_group);
-    take_done(~usize{0});
+    take_done();
 }
 
-const Thumbnail* Thumbnails::picture(const AssetEntry& entry) const {
-    const auto it = m_entries.find(thumbnail_file_name(entry));
+const Thumbnail* Thumbnails::picture(const std::filesystem::path& root, const AssetEntry& entry) const {
+    const auto it = m_entries.find(key(root, entry));
     return it != m_entries.end() && it->second.state == State::ready ? &it->second.picture : nullptr;
 }
 
