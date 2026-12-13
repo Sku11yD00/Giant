@@ -24,7 +24,8 @@ inline Vec3 terminator_point(const Vec3& p, const std::array<Vec3, 3>& c, const 
 }
 
 // Phong tessellation's point for the same (each corner's tangent plane, below or above it):
-// relief.slang's rounding moves a refined point k_relief_round of the way to it.
+// skin relief's rounding of the surface the view draws moves a refined point k_relief_round of
+// the way to it (relief.slang).
 inline Vec3 phong_point(const Vec3& p, const std::array<Vec3, 3>& c, const std::array<Vec3, 3>& n,
                         const std::array<float, 3>& w) {
     Vec3 out{};

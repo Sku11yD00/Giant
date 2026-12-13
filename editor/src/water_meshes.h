@@ -88,6 +88,7 @@ private:
         std::vector<render::WaterVertex> vertices; // look 0 (set when put together)
         std::vector<u32> indices;                  // into `vertices`
         bool broken = false;
+        std::vector<u8> still; // its points still in a lake at its ends (rivers; empty: none)
     };
     void assemble();
     std::vector<Body> m_bodies; // as the scene has them
