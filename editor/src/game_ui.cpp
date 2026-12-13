@@ -58,7 +58,11 @@ void GameUi::say(std::string speaker, std::shared_ptr<const audio::LipSync> sync
     if (sync == nullptr || sync->lines.empty()) return;
     if (!speaker.empty()) std::erase_if(m_spoken, [&](const Spoken& s) { return s.speaker == speaker; });
     if (m_spoken.size() >= k_max_spoken) m_spoken.erase(m_spoken.begin());
-    if (speaker.size() > audio::k_max_speaker_bytes) speaker.resize(audio::k_max_speaker_bytes);
+    if (speaker.size() > audio::k_max_speaker_bytes) {
+        usize n = audio::k_max_speaker_bytes;
+        while (n > 0 && (static_cast<u8>(speaker[n]) & 0xC0) == 0x80) --n; // (not inside a letter)
+        speaker.resize(n);
+    }
     const float r = std::isfinite(rate) && rate > 0.0f ? std::clamp(rate, 0.1f, 4.0f) : 1.0f;
     m_spoken.push_back({std::move(speaker), std::move(sync), r, 0.0});
 }
@@ -367,7 +371,7 @@ void GameUi::update(const EditorState& state, double seconds, float width, float
         ui::TextStyle line_style;
         line_style.size = 30.0f * s * size;
         line_style.align = ui::Align::center;
-        line_style.wrap = 1400.0f * s;
+        line_style.wrap = std::max(1.0f, std::min(1400.0f * s, width - 64.0f * s)); // (never past the screen's sides)
         line_style.shadow = std::max(1.0f, 2.0f * s);
         const std::vector<ShownLine> lines = subtitle_lines();
         const float pad_x = 16.0f * s, pad_y = 6.0f * s, gap = 8.0f * s;
@@ -388,7 +392,7 @@ void GameUi::update(const EditorState& state, double seconds, float width, float
     ui::TextStyle style;
     style.size = 26.0f * s;
     style.align = ui::Align::center;
-    style.wrap = 1200.0f * s;
+    style.wrap = std::max(1.0f, std::min(1200.0f * s, width - 64.0f * s));
     const float pad_x = 18.0f * s, pad_y = 8.0f * s, gap = 16.0f * s;
     for (auto it = m_toasts.rbegin(); it != m_toasts.rend(); ++it) {
         const float fade = static_cast<float>(std::clamp(it->left / 0.5, 0.0, 1.0));

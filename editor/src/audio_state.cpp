@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <filesystem>
 #include <fstream>
 #include <iterator>
 
@@ -356,7 +357,11 @@ std::string AudioState::load(const std::string& name, const std::string& path) {
     m_paths[name] = path;
     // Its lip sync beside it, if any (a bad one is said, and the sound still loads).
     const std::string sync_path = audio::lipsync_path_for(path);
-    if (std::ifstream file(sync_path, std::ios::binary); file) {
+    std::error_code size_error;
+    const auto sync_bytes = std::filesystem::file_size(sync_path, size_error);
+    if (!size_error && sync_bytes > 16u * 1024u * 1024u) {
+        log_warning("audio", sync_path + ": over 16 MB, not read (600 s of lip sync is under 9 MB)");
+    } else if (std::ifstream file(sync_path, std::ios::binary); file) {
         const std::string text((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
         std::string error;
         if (auto sync = audio::load_lipsync(text, error)) {

@@ -917,6 +917,17 @@ void AnimationState::fill(const world::Scene& scene, const MeshLibrary& meshes) 
     }
 }
 
+void AnimationState::advance_speech(double seconds) {
+    if (!(seconds > 0.0)) return;
+    for (const auto& [id, a] : m_animated) {
+        if (a->speech != nullptr) { // a line said: its lips move on with its sound, paused or not
+            a->speech_seconds += seconds * static_cast<double>(a->speech_rate);
+            if (a->speech_seconds >= a->speech->seconds()) a->speech.reset();
+            a->changed = true;
+        }
+    }
+}
+
 void AnimationState::advance(double seconds) {
     if (seconds <= 0.0) return;
     for (const auto& [id, a] : m_animated) {
@@ -925,11 +936,6 @@ void AnimationState::advance(double seconds) {
         a->jiggle_seconds += seconds;
         if (a->rise_left > 0.0f && !a->held_pose) { // fading from the pose it was let go with
             a->rise_left = std::max(0.0f, a->rise_left - static_cast<float>(seconds));
-            a->changed = true;
-        }
-        if (a->speech != nullptr) { // a line said: its lips move on with its sound, whatever plays
-            a->speech_seconds += seconds * static_cast<double>(a->speech_rate);
-            if (a->speech_seconds >= a->speech->seconds()) a->speech.reset();
             a->changed = true;
         }
         if (a->fresh) continue; // started this update: from its start
@@ -1206,6 +1212,7 @@ void AnimationState::run(const world::Scene& scene, const MeshLibrary& meshes, c
         }
     }
     const bool moves = !m_paused && seconds > 0.0;
+    advance_speech(seconds); // (the voice plays on while animation is paused)
     if (moves) advance(seconds);
     if (by_frame) lod(scene); // (screen sizes: once a frame)
     pose(by_frame ? (moves ? Timed::frame : Timed::still) : Timed::none);

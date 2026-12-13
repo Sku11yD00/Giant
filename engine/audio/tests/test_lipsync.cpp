@@ -5,6 +5,7 @@
 
 #include "giant_test.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <random>
@@ -186,4 +187,45 @@ GIANT_TEST("lipsync: the file saves and loads exactly; bad ones are refused with
     GIANT_CHECK(lipsync_path_for("voices/guard.line1.wav") == "voices/guard.line1.lipsync");
     GIANT_CHECK(lipsync_path_for("voices.d/line") == "voices.d/line.lipsync");
     GIANT_CHECK(viseme_from_string("oh") == Viseme::oh && !viseme_from_string("ee"));
+}
+
+GIANT_TEST("lipsync: odd input still bakes a file that loads (many lines on a short sound, broken text, noise alone, the last instant)") {
+    // More sentences than frames: the extra ones join the last line that has a frame.
+    Sound tiny;
+    add_vowel(tiny.samples, 0.1f, 760.0f, 1300.0f);
+    std::string many;
+    for (int i = 0; i < 30; ++i) many += "Hi. ";
+    const LipSync crowded = bake_lipsync(tiny, many, "\xC3\xA9\xC3\xA9");
+    std::string error;
+    GIANT_CHECK(!crowded.lines.empty() && crowded.lines.size() <= crowded.frames.size());
+    GIANT_CHECK(load_lipsync(save_lipsync(crowded), error).has_value());
+    // Text that is not UTF-8 (no letter starts in it) still splits and ends.
+    const LipSync broken = bake_lipsync(tiny, std::string(300, '\x80'));
+    GIANT_CHECK(!broken.lines.empty());
+    // A speaker cut at 128 bytes is cut between letters, so the file still saves.
+    std::string name;
+    for (int i = 0; i < 100; ++i) name += "\xC3\xA9";
+    const LipSync named = bake_lipsync(tiny, "Hi.", name);
+    GIANT_CHECK(named.speaker.size() <= k_max_speaker_bytes && named.speaker.size() % 2 == 0);
+    GIANT_CHECK(load_lipsync(save_lipsync(named), error).has_value());
+    // Faint hiss alone (-60 dBFS) is not speech: the mouth stays shut.
+    Sound noise;
+    std::mt19937 random(7);
+    std::uniform_real_distribution<float> spread(-0.001f, 0.001f);
+    noise.samples.resize(k_sample_rate);
+    for (float& x : noise.samples) x = spread(random);
+    const LipSync hush = bake_lipsync(noise, "");
+    float most = 0.0f;
+    for (const auto& f : hush.frames) {
+        for (usize v = 1; v < k_viseme_count; ++v) most = std::max(most, f[v] / 255.0f);
+    }
+    GIANT_CHECK(most < 0.05f);
+    // Every frame count, sampled just before its end, stays inside.
+    for (usize n = 1; n < 2000; ++n) {
+        LipSync s;
+        s.frames.resize(n);
+        (void)sample_visemes(s, std::nextafter(s.seconds(), 0.0));
+    }
+    // A format that is not text is refused, not thrown.
+    GIANT_CHECK(!load_lipsync(R"({"format": 5})", error).has_value());
 }

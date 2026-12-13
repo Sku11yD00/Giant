@@ -18,17 +18,18 @@ struct Entry {
 // Character Creator's own viseme shapes (CC3+, CC4, CC5 heads).
 constexpr Entry k_character_creator[] = {
     {Viseme::mbp, "V_Explosive", 1.0f}, {Viseme::fv, "V_Dental_Lip", 1.0f},
-    {Viseme::ss, "V_Wide", 0.5f},       {Viseme::ss, "V_Tight", 0.2f},
+    {Viseme::ss, "V_Wide", 0.4f},       {Viseme::ss, "V_Tight", 0.4f},
+    {Viseme::ss, "V_Lip_Open", 0.4f},   {Viseme::ch, "V_Lip_Open", 0.3f},
     {Viseme::ch, "V_Affricate", 1.0f},  {Viseme::aa, "V_Open", 1.0f},
     {Viseme::e, "V_Wide", 0.8f},        {Viseme::e, "V_Open", 0.35f},
     {Viseme::ih, "V_Wide", 1.0f},       {Viseme::ih, "V_Open", 0.15f},
     {Viseme::oh, "V_Tight_O", 1.0f},    {Viseme::oh, "V_Open", 0.3f},
-    {Viseme::ou, "V_Tight", 1.0f},      {Viseme::ou, "V_Tight_O", 0.4f},
+    {Viseme::ou, "V_Tight_O", 1.0f},    {Viseme::ou, "V_Tight", 0.3f},
 };
 
 // ARKit's blend shapes (both sides where it has two).
 constexpr Entry k_arkit[] = {
-    {Viseme::mbp, "mouthClose", 0.3f},       {Viseme::mbp, "mouthPressLeft", 0.6f},
+    {Viseme::mbp, "mouthPressLeft", 0.6f},
     {Viseme::mbp, "mouthPressRight", 0.6f},  {Viseme::mbp, "mouthRollLower", 0.25f},
     {Viseme::fv, "mouthRollLower", 0.6f},    {Viseme::fv, "mouthUpperUpLeft", 0.25f},
     {Viseme::fv, "mouthUpperUpRight", 0.25f}, {Viseme::fv, "jawOpen", 0.08f},

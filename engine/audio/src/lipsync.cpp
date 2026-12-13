@@ -9,6 +9,14 @@ namespace giant::audio {
 
 namespace {
 
+// At most `bytes` of `text`, cut at a UTF-8 character's start (never inside a letter).
+std::string_view utf8_prefix(std::string_view text, usize bytes) {
+    if (text.size() <= bytes) return text;
+    while (bytes > 0 && (static_cast<u8>(text[bytes]) & 0xC0u) == 0x80u) --bytes;
+    return text.substr(0, bytes);
+}
+
+
 using Json = nlohmann::json;
 
 constexpr float k_pi = 3.14159265358979f;
@@ -23,6 +31,7 @@ constexpr usize k_window = k_hop * 3;                       // 30 ms
 constexpr usize k_low_window = k_window / k_decimate;       // 480 at 16 kHz
 constexpr int k_order = 12;                                 // linear prediction
 constexpr float k_silent_db = -38.0f;                       // under the line's loud frames
+constexpr float k_quietest_voice = 0.001f;                  // RMS (-60 dBFS): quieter frames are silence
 constexpr float k_lead_seconds = 0.03f;                     // lips move this far ahead of the sound
 
 // A vowel's mouth by its formants (Hz) as this analysis reads them: adult
@@ -242,6 +251,11 @@ std::vector<std::string> split_lines(std::string_view text) {
             if (cut == std::string::npos) {
                 next = middle;
                 while (next > 0 && (static_cast<u8>(part[next]) & 0xC0u) == 0x80u) --next;
+                if (next == 0) { // (no character start before the middle: the next after it, else the middle)
+                    next = middle;
+                    while (next < part.size() && (static_cast<u8>(part[next]) & 0xC0u) == 0x80u) ++next;
+                    if (next == part.size()) next = middle;
+                }
                 cut = next;
             }
             std::string second = part.substr(next);
@@ -251,7 +265,7 @@ std::vector<std::string> split_lines(std::string_view text) {
         }
     }
     for (std::string& line : out) {
-        if (line.size() > k_max_subtitle_bytes) line.resize(k_max_subtitle_bytes);
+        if (line.size() > k_max_subtitle_bytes) line.resize(utf8_prefix(line, k_max_subtitle_bytes).size());
     }
     if (out.size() > k_max_subtitle_lines) out.resize(k_max_subtitle_lines);
     return out;
@@ -273,7 +287,7 @@ std::optional<Viseme> viseme_from_string(std::string_view name) {
 
 LipSync bake_lipsync(const Sound& sound, std::string_view text, std::string_view speaker) {
     LipSync out;
-    out.speaker = std::string(speaker.substr(0, k_max_speaker_bytes));
+    out.speaker = std::string(utf8_prefix(speaker, k_max_speaker_bytes));
     const usize length = std::min(sound.samples.size(), static_cast<usize>(k_max_line_seconds * k_sample_rate));
     const std::span<const float> samples(sound.samples.data(), length);
     const usize count = (length + k_hop - 1) / k_hop;
@@ -311,9 +325,10 @@ LipSync bake_lipsync(const Sound& sound, std::string_view text, std::string_view
     // recording reads as a loud one.
     std::vector<float> sorted = rms;
     std::sort(sorted.begin(), sorted.end());
-    const float reference = std::max(sorted[std::min(sorted.size() - 1, sorted.size() * 95 / 100)], 1e-5f);
+    // (Frames under -60 dBFS are silence, so a line of room tone or hiss alone stays shut.)
+    const float reference = std::max(sorted[std::min(sorted.size() - 1, sorted.size() * 95 / 100)], k_quietest_voice);
     for (usize f = 0; f < count; ++f) {
-        reads[f].db = rms[f] > 1e-7f ? 20.0f * std::log10(rms[f] / reference) : -120.0f;
+        reads[f].db = rms[f] >= k_quietest_voice ? 20.0f * std::log10(rms[f] / reference) : -120.0f;
     }
     const auto silent = [&](usize f) { return reads[f].db < k_silent_db; };
 
@@ -352,7 +367,8 @@ LipSync bake_lipsync(const Sound& sound, std::string_view text, std::string_view
             v[static_cast<usize>(p.shape)] = near;
             total += near;
         }
-        const float scale = (0.35f + 0.65f * open) / std::max(total, 1e-6f);
+        // (A frame far from every vowel opens less: the nearness is not scaled up past a floor.)
+        const float scale = (0.35f + 0.65f * open) / std::max(total, 0.25f);
         for (usize i = 0; i < k_viseme_count; ++i) w[i] = v[i] * scale;
     }
     // Lips pressed shut in a short silence before a sudden start (m, b, p).
@@ -390,7 +406,7 @@ LipSync bake_lipsync(const Sound& sound, std::string_view text, std::string_view
     }
 
     // Subtitles: the lines spread over the spoken stretches by their length.
-    const std::vector<std::string> lines = split_lines(text);
+    std::vector<std::string> lines = split_lines(text);
     if (!lines.empty()) {
         // Spoken time, frame by frame (pauses under 0.3 s count as spoken).
         std::vector<bool> spoken(count);
@@ -414,8 +430,16 @@ LipSync bake_lipsync(const Sound& sound, std::string_view text, std::string_view
         for (const std::string& l : lines) chars += std::max<usize>(l.size(), 1);
         // Where each line starts in spoken time, moved to a pause (a silent frame) within 0.6 s.
         std::vector<usize> starts;
+        std::vector<std::string> kept; // (a line with no frame of its own left joins the one before)
         usize before = 0;
-        for (const std::string& l : lines) {
+        for (std::string& l : lines) {
+            if (!starts.empty() && starts.back() + 1 >= count) {
+                std::string& joined = kept.back();
+                joined += ' ';
+                joined += l;
+                if (joined.size() > k_max_subtitle_bytes) joined.resize(utf8_prefix(joined, k_max_subtitle_bytes).size());
+                continue;
+            }
             const usize at = std::min(spoken_frames.size() - 1, before * spoken_frames.size() / chars);
             usize frame = spoken_frames[at];
             if (!starts.empty()) {
@@ -429,7 +453,9 @@ LipSync bake_lipsync(const Sound& sound, std::string_view text, std::string_view
             if (!starts.empty()) frame = std::max(frame, starts.back() + 1);
             starts.push_back(std::min(frame, count - 1));
             before += std::max<usize>(l.size(), 1);
+            kept.push_back(std::move(l));
         }
+        lines = std::move(kept);
         const usize last = spoken_frames.back() + 1;
         for (usize i = 0; i < lines.size(); ++i) {
             SubtitleLine line;
@@ -449,7 +475,7 @@ std::array<float, k_viseme_count> sample_visemes(const LipSync& sync, double sec
     std::array<float, k_viseme_count> out{};
     if (sync.frames.empty() || !(seconds >= 0.0) || seconds >= sync.seconds()) return out;
     const double at = seconds * k_lipsync_rate;
-    const usize i = static_cast<usize>(at);
+    const usize i = std::min(static_cast<usize>(at), sync.frames.size() - 1); // (rounding can reach the end)
     const usize j = std::min(i + 1, sync.frames.size() - 1);
     const float t = static_cast<float>(at - static_cast<double>(i));
     for (usize v = 0; v < k_viseme_count; ++v) {
@@ -486,8 +512,8 @@ std::optional<LipSync> load_lipsync(std::string_view text, std::string& error) {
         return std::nullopt;
     };
     if (j.is_discarded() || !j.is_object()) return fail("not JSON");
-    if (j.value("format", std::string{}) != "giant-lipsync") return fail("format is not giant-lipsync");
-    if (!j.contains("version") || !j["version"].is_number_integer() || j["version"].get<int>() != 1) return fail("version must be 1");
+    if (!j.contains("format") || !j["format"].is_string() || j["format"].get<std::string>() != "giant-lipsync") return fail("format is not giant-lipsync");
+    if (!j.contains("version") || !j["version"].is_number_integer() || j["version"].get<i64>() != 1) return fail("version must be 1");
     if (!j.contains("rate") || !j["rate"].is_number_integer() || j["rate"].get<i64>() != k_lipsync_rate) return fail("rate must be 100");
     if (!j.contains("visemes") || !j["visemes"].is_array() || j["visemes"].size() != k_viseme_count) return fail("visemes must list the 10 shapes");
     for (usize i = 0; i < k_viseme_count; ++i) {

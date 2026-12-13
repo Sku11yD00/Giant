@@ -447,6 +447,7 @@ private:
     Animated* animate_now(const world::Scene& scene, const MeshLibrary& meshes, world::EntityId id,
                           std::string& error);
     void fill(const world::Scene& scene, const MeshLibrary& meshes);
+    void advance_speech(double seconds);
     void advance(double seconds);
     void lod(const world::Scene& scene); // each one's screen size and pose interval
     // The frame's update (by_frame), or follow_now (seconds 0).

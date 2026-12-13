@@ -18,6 +18,7 @@
 
 #include <algorithm>
 #include <array>
+#include <filesystem>
 #include <fstream>
 #include <memory>
 #include <cmath>
@@ -331,16 +332,32 @@ void register_audio_commands(ai::CommandRegistry& registry, EditorState& state) 
                  audio::bake_lipsync(*sound, args.value("text", std::string{}), args.value("speaker", std::string{}));
              const std::string out_path = audio::lipsync_path_for(path);
              {
-                 std::ofstream file(out_path, std::ios::binary | std::ios::trunc);
+                 // (Written beside it, then moved over it: a failed write leaves the old file whole.)
                  const std::string text = audio::save_lipsync(sync);
-                 if (!file || !file.write(text.data(), static_cast<std::streamsize>(text.size()))) {
+                 const std::string temp = out_path + ".writing";
+                 {
+                     std::ofstream file(temp, std::ios::binary | std::ios::trunc);
+                     if (!file || !file.write(text.data(), static_cast<std::streamsize>(text.size())) || !file.flush()) {
+                         return CommandResult::failure("could not write " + out_path);
+                     }
+                 }
+                 std::error_code moved;
+                 std::filesystem::rename(temp, out_path, moved);
+                 if (moved) {
+                     std::filesystem::remove(temp, moved);
                      return CommandResult::failure("could not write " + out_path);
                  }
              }
              if (state.audio != nullptr) {
                  const auto shared = std::make_shared<const audio::LipSync>(sync);
+                 const auto same_file = [](const std::string& a, const std::string& b) {
+                     std::error_code e1, e2;
+                     if (a == b) return true;
+                     const auto ca = std::filesystem::weakly_canonical(a, e1), cb = std::filesystem::weakly_canonical(b, e2);
+                     return !e1 && !e2 && !ca.empty() && ca == cb;
+                 };
                  for (const std::string& name : state.audio->names()) {
-                     if (state.audio->path_of(name) == path) state.audio->set_lipsync(name, shared);
+                     if (same_file(state.audio->path_of(name), path)) state.audio->set_lipsync(name, shared);
                  }
              }
              Json lines = Json::array();
