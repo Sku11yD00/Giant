@@ -2,10 +2,13 @@
 
 #include "scatter_internal.h"
 
+#include <algorithm>
 #include <array>
+#include <bit>
 #include <chrono>
 #include <cmath>
 #include <limits>
+#include <unordered_map>
 
 namespace giant::world {
 
@@ -17,7 +20,7 @@ struct OpName {
     ScatterOp op;
     const char* name;
 };
-constexpr std::array<OpName, 14> k_ops{{{ScatterOp::sample, "sample"},
+constexpr std::array<OpName, 17> k_ops{{{ScatterOp::sample, "sample"},
                                         {ScatterOp::noise, "noise"},
                                         {ScatterOp::keep, "keep"},
                                         {ScatterOp::density, "density"},
@@ -30,7 +33,15 @@ constexpr std::array<OpName, 14> k_ops{{{ScatterOp::sample, "sample"},
                                         {ScatterOp::subtract, "subtract"},
                                         {ScatterOp::avoid_layer, "avoid_layer"},
                                         {ScatterOp::items, "items"},
-                                        {ScatterOp::merge, "merge"}}};
+                                        {ScatterOp::merge, "merge"},
+                                        {ScatterOp::distance_to, "distance_to"},
+                                        {ScatterOp::along, "along"},
+                                        {ScatterOp::around, "around"}}};
+
+// Metres within which distance_to looks for the world's things (further: far).
+constexpr double k_far = 256.0;
+// Points an along or around node makes at most (more: the cell is cut short).
+constexpr usize k_max_world_points = 1u << 16;
 
 // Points a node may hold, at most (over the cell and its reach), and all the nodes together: a
 // point on its way is 72 bytes, so a cell's graph holds 75 MB at worst.
@@ -85,6 +96,38 @@ std::optional<ScatterPruneBy> scatter_prune_by_from_string(std::string_view text
     return std::nullopt;
 }
 
+const char* to_string(ScatterFeature feature) {
+    switch (feature) {
+    case ScatterFeature::rivers: return "rivers";
+    case ScatterFeature::paths: return "paths";
+    case ScatterFeature::places: return "places";
+    default: return "water";
+    }
+}
+
+std::optional<ScatterFeature> scatter_feature_from_string(std::string_view text) {
+    for (const ScatterFeature f : {ScatterFeature::water, ScatterFeature::rivers, ScatterFeature::paths, ScatterFeature::places}) {
+        if (text == to_string(f)) return f;
+    }
+    return std::nullopt;
+}
+
+const char* to_string(ScatterSides sides) {
+    switch (sides) {
+    case ScatterSides::left: return "left";
+    case ScatterSides::right: return "right";
+    case ScatterSides::middle: return "middle";
+    default: return "both";
+    }
+}
+
+std::optional<ScatterSides> scatter_sides_from_string(std::string_view text) {
+    for (const ScatterSides v : {ScatterSides::both, ScatterSides::left, ScatterSides::right, ScatterSides::middle}) {
+        if (text == to_string(v)) return v;
+    }
+    return std::nullopt;
+}
+
 std::optional<usize> scatter_graph_output(const ScatterGraph& g) {
     if (g.nodes.empty()) return std::nullopt;
     if (g.output.empty()) return g.nodes.size() - 1;
@@ -119,7 +162,7 @@ std::optional<std::string> check_scatter_graph(const ScatterGraph& g, usize item
         if (n.id.empty() || n.id.size() > k_max_name_bytes) return "a node's id is 1 to 128 bytes";
         if (find_node(g, n.id, i)) return "node id \"" + n.id + "\" is used twice";
         usize least = 1, most = 1;
-        if (n.op == ScatterOp::sample) least = most = 0;
+        if (n.op == ScatterOp::sample || n.op == ScatterOp::along || n.op == ScatterOp::around) least = most = 0;
         if (n.op == ScatterOp::subtract) least = most = 2;
         if (n.op == ScatterOp::merge) most = k_max_scatter_node_inputs;
         if (n.inputs.size() < least || n.inputs.size() > most) {
@@ -214,6 +257,29 @@ std::optional<std::string> check_scatter_graph(const ScatterGraph& g, usize item
             }
             break;
         case ScatterOp::merge: break;
+        case ScatterOp::distance_to:
+            if (!range(n.min, -static_cast<float>(k_far), static_cast<float>(k_far)) ||
+                !range(n.max, -static_cast<float>(k_far), static_cast<float>(k_far)) || n.min > n.max) {
+                return at + "min and max are -256 to 256 metres, min first (max 256: and anything further)";
+            }
+            if (!range(n.fade, 0.0f, static_cast<float>(k_far))) return at + "fade is 0 to 256 metres";
+            if (n.match.size() > k_max_name_bytes) return at + "match is at most 128 bytes";
+            break;
+        case ScatterOp::along:
+            if (n.to == ScatterFeature::places) return at + "follows water, rivers or paths (places are points: around)";
+            if (!range(n.spacing, k_min_scatter_spacing, k_max_scatter_spacing)) return at + "spacing is 0.25 to 1000 metres";
+            if (!range(n.jitter, 0.0f, 1.0f)) return at + "jitter is 0 to 1";
+            if (!range(n.offset, -static_cast<float>(k_far), static_cast<float>(k_far))) return at + "offset is -256 to 256 metres";
+            if (n.match.size() > k_max_name_bytes) return at + "match is at most 128 bytes";
+            break;
+        case ScatterOp::around:
+            if (n.to != ScatterFeature::places) return at + "goes round places";
+            if (n.match.empty() || n.match.size() > k_max_tag_bytes) return at + "match is a place tag (1 to 32 bytes)";
+            if (n.count < 1 || n.count > 256) return at + "count is 1 to 256 points a place";
+            if (!range(n.min, 0.0f, static_cast<float>(k_far)) || !range(n.max, 0.0f, static_cast<float>(k_far)) || n.min > n.max) {
+                return at + "min and max are 0 to 256 metres from the place, min first";
+            }
+            break;
         }
     }
     if (!scatter_graph_output(g)) return "its output \"" + g.output + "\" is not a node";
@@ -242,6 +308,8 @@ std::optional<std::string> check_scatter_graph(const ScatterGraph& g, usize item
         if (n.op == ScatterOp::sample) {
             const double side = (k_cell_size + 2.0 * (need[i] + margin)) / static_cast<double>(n.spacing) + 3.0;
             most[i] = side * side;
+        } else if (n.op == ScatterOp::along || n.op == ScatterOp::around) {
+            most[i] = static_cast<double>(k_max_world_points); // as many as they may make
         } else if (n.op == ScatterOp::merge) {
             for (usize k = 0; k < n.inputs.size(); ++k) most[i] += most[input(k)];
         } else {
@@ -297,6 +365,414 @@ float scatter_layer_spacing(const ScatterLayer& layer) {
     }
     return finest;
 }
+
+
+namespace {
+
+u64 name_hash(std::string_view name) {
+    u64 h = 0xCBF29CE484222325ull; // FNV-1a
+    for (const char c : name) h = (h ^ static_cast<u8>(c)) * 0x100000001B3ull;
+    return h;
+}
+
+// The kinds of the world the layers' graphs look at.
+struct Wanted {
+    bool water = false, rivers = false, paths = false, places = false;
+};
+bool world_node(const ScatterNode& n) {
+    return n.op == ScatterOp::distance_to || n.op == ScatterOp::along || n.op == ScatterOp::around;
+}
+Wanted wanted_by(std::span<const ScatterLayer> layers) {
+    Wanted w;
+    for (const ScatterLayer& l : layers) {
+        if (!l.graph) continue;
+        for (const ScatterNode& n : l.graph->nodes) {
+            if (!world_node(n)) continue;
+            w.water = w.water || n.to == ScatterFeature::water;
+            w.rivers = w.rivers || n.to == ScatterFeature::rivers;
+            w.paths = w.paths || n.to == ScatterFeature::paths;
+            w.places = w.places || n.to == ScatterFeature::places;
+        }
+    }
+    return w;
+}
+bool takes(const Wanted& w, const Water& body) {
+    return body.visible && (w.water || (w.rivers && body.kind == WaterKind::river));
+}
+bool takes(const Wanted& w, const RecipeStep& step) {
+    return step.enabled && ((w.rivers && step.kind == RecipeStepKind::river) || (w.paths && step.kind == RecipeStepKind::path));
+}
+
+// What the nodes read of each: alike when these are.
+bool same_shape(const Water& a, const Water& b) {
+    if (a.name != b.name || a.kind != b.kind || a.outline != b.outline || a.path.size() != b.path.size()) return false;
+    for (usize k = 0; k < a.path.size(); ++k) {
+        const RiverPoint &p = a.path[k], &q = b.path[k];
+        if (p.x != q.x || p.z != q.z || p.width != q.width) return false;
+    }
+    return a.kind != WaterKind::sea || a.level == b.level; // (the sea is all level)
+}
+bool same_shape(const RecipeStep& a, const RecipeStep& b) { return a.name == b.name && a.kind == b.kind && a.path == b.path; }
+bool same_shape(const Place& a, const Place& b) {
+    return a.name == b.name && a.position.x == b.position.x && a.position.z == b.position.z && a.radius == b.radius &&
+           a.tags == b.tags;
+}
+
+// A box round each, its widths included (a spline bends a little past its points).
+ScatterArea box_of(const Water& w) {
+    ScatterArea a{1e300, 1e300, -1e300, -1e300};
+    const auto add = [&](double x, double z, double h) {
+        a.from_x = std::min(a.from_x, x - h), a.to_x = std::max(a.to_x, x + h);
+        a.from_z = std::min(a.from_z, z - h), a.to_z = std::max(a.to_z, z + h);
+    };
+    if (w.kind == WaterKind::sea) return {-1e9, -1e9, 1e9, 1e9};
+    for (const WaterPoint& p : w.outline) add(p.x, p.z, 0.0);
+    for (const RiverPoint& p : w.path) add(p.x, p.z, p.width * 0.5);
+    return a;
+}
+ScatterArea box_of(const RecipeStep& s) {
+    ScatterArea a{1e300, 1e300, -1e300, -1e300};
+    for (const RecipePathPoint& p : s.path) {
+        const double h = p.width * 0.5 + 16.0;
+        a.from_x = std::min(a.from_x, p.x - h), a.to_x = std::max(a.to_x, p.x + h);
+        a.from_z = std::min(a.from_z, p.z - h), a.to_z = std::max(a.to_z, p.z + h);
+    }
+    return a;
+}
+ScatterArea box_of(const Place& p) {
+    return {p.position.x - p.radius, p.position.z - p.radius, p.position.x + p.radius, p.position.z + p.radius};
+}
+
+// Boxes of what differs between two lists, matched by name (and, among those alike in name, order).
+template <typename T>
+void changes_of(const std::vector<T>& before, const std::vector<T>& after, std::vector<ScatterArea>& out) {
+    const auto key = [](const std::vector<T>& list, usize i) {
+        usize nth = 0;
+        for (usize k = 0; k < i; ++k) nth += list[k].name == list[i].name ? 1u : 0u;
+        return std::pair<const std::string&, usize>{list[i].name, nth};
+    };
+    const auto find = [&](const std::vector<T>& list, const std::pair<const std::string&, usize>& want) -> const T* {
+        usize nth = 0;
+        for (const T& t : list) {
+            if (t.name == want.first && nth++ == want.second) return &t;
+        }
+        return nullptr;
+    };
+    // (Quadratic in a list's length only when names repeat; the lists are what graphs look at.)
+    for (usize i = 0; i < before.size(); ++i) {
+        const T* now = find(after, key(before, i));
+        if (now == nullptr || !same_shape(before[i], *now)) {
+            out.push_back(box_of(before[i]));
+            if (now != nullptr) out.push_back(box_of(*now));
+        }
+    }
+    for (usize i = 0; i < after.size(); ++i) {
+        if (find(before, key(after, i)) == nullptr) out.push_back(box_of(after[i]));
+    }
+}
+
+u64 square_key(i64 x, i64 z) { return (static_cast<u64>(static_cast<u32>(x)) << 32) | static_cast<u32>(z); }
+i64 square_of(double v) { return static_cast<i64>(std::floor(v / k_feature_bin)); }
+
+// Calls `each(index)` for each entry of `squares` in the squares over [x0, x1] x [z0, z1] (an entry
+// in several squares more than once).
+template <typename Each>
+void each_in(const std::vector<std::pair<u64, u32>>& squares, double x0, double z0, double x1, double z1, const Each& each) {
+    if (squares.empty()) return;
+    for (i64 j = square_of(z0); j <= square_of(z1); ++j) {
+        for (i64 i = square_of(x0); i <= square_of(x1); ++i) {
+            const u64 k = square_key(i, j);
+            auto it = std::lower_bound(squares.begin(), squares.end(), std::pair<u64, u32>{k, 0});
+            for (; it != squares.end() && it->first == k; ++it) each(it->second);
+        }
+    }
+}
+
+} // namespace
+
+ScatterFeatureInputs scatter_feature_inputs(const std::vector<Water>& water, const GroundRecipe& recipe,
+                                            const std::vector<Place>& places, std::span<const ScatterLayer> layers) {
+    ScatterFeatureInputs out;
+    const Wanted w = wanted_by(layers);
+    for (const Water& body : water) {
+        if (takes(w, body)) out.water.push_back(body);
+    }
+    for (const RecipeStep& step : recipe.steps) {
+        if (takes(w, step)) out.lines.push_back(step);
+    }
+    if (w.places) out.places = places;
+    return out;
+}
+
+ScatterFeatureInputs scatter_feature_inputs(const Scene& scene, std::span<const ScatterLayer> layers) {
+    return scatter_feature_inputs(scene.water, scene.recipe, scene.places, layers);
+}
+
+bool scatter_world_changed(const ScatterFeatureInputs& seen, const Scene& scene, std::span<const ScatterLayer> layers) {
+    const Wanted w = wanted_by(layers);
+    usize k = 0;
+    for (const Water& body : scene.water) {
+        if (!takes(w, body)) continue;
+        if (k >= seen.water.size() || !same_shape(body, seen.water[k++])) return true;
+    }
+    if (k != seen.water.size()) return true;
+    k = 0;
+    for (const RecipeStep& step : scene.recipe.steps) {
+        if (!takes(w, step)) continue;
+        if (k >= seen.lines.size() || !same_shape(step, seen.lines[k++])) return true;
+    }
+    if (k != seen.lines.size()) return true;
+    if (!w.places) return !seen.places.empty();
+    if (scene.places.size() != seen.places.size()) return true;
+    for (usize i = 0; i < scene.places.size(); ++i) {
+        if (!same_shape(scene.places[i], seen.places[i])) return true;
+    }
+    return false;
+}
+
+std::vector<ScatterArea> scatter_world_changes(const ScatterFeatureInputs& before, const ScatterFeatureInputs& after) {
+    std::vector<ScatterArea> out;
+    changes_of(before.water, after.water, out);
+    changes_of(before.lines, after.lines, out);
+    changes_of(before.places, after.places, out);
+    return out;
+}
+
+double scatter_world_reach(std::span<const ScatterLayer> layers) {
+    double reach = 0.0, past = 0.0;
+    for (const ScatterLayer& l : layers) {
+        past = std::max(past, scatter_layer_reach(l));
+        if (!l.graph) continue;
+        for (const ScatterNode& n : l.graph->nodes) {
+            if (n.op == ScatterOp::distance_to) reach = std::max(reach, std::min(k_far, static_cast<double>(std::max(std::fabs(n.min), std::fabs(n.max)) + n.fade)));
+            if (n.op == ScatterOp::along) reach = std::max(reach, std::fabs(static_cast<double>(n.offset)) + n.spacing);
+            if (n.op == ScatterOp::around) reach = std::max(reach, static_cast<double>(n.max));
+        }
+    }
+    return reach + past + k_max_scatter_graph_reach;
+}
+
+ScatterFeatures make_scatter_features(const ScatterFeatureInputs& in) {
+    ScatterFeatures out;
+    std::unordered_map<u64, u64> named; // lines made so far of each name and kind
+    const auto finish = [&](ScatterLine& line) {
+        if (line.samples.size() < 2) return;
+        line.x0 = line.x1 = line.samples[0].x;
+        line.z0 = line.z1 = line.samples[0].z;
+        for (const ScatterLine::Sample& p : line.samples) {
+            const double h = p.half;
+            line.widest = std::max(line.widest, p.half);
+            line.x0 = std::min(line.x0, p.x - h), line.x1 = std::max(line.x1, p.x + h);
+            line.z0 = std::min(line.z0, p.z - h), line.z1 = std::max(line.z1, p.z + h);
+        }
+        // By name, kind and which of that name it is (not where it lies: a filling lake's shore moves,
+        // its rows should not reshuffle).
+        const u64 base = mix(name_hash(line.name) ^ mix(static_cast<u64>(line.kind) + (line.recipe ? 8u : 0u)));
+        line.seed = mix(base ^ mix(named[base]++ + 0x9E37u));
+        if (line.lake) {
+            const usize n = static_cast<usize>((line.z1 - line.z0) / k_lake_row) + 1;
+            line.rows.resize(n);
+            for (usize k = 0; k + 1 < line.samples.size(); ++k) {
+                const double za = line.samples[k].z, zb = line.samples[k + 1].z;
+                const usize r0 = static_cast<usize>((std::min(za, zb) - line.z0) / k_lake_row);
+                const usize r1 = std::min(n - 1, static_cast<usize>((std::max(za, zb) - line.z0) / k_lake_row));
+                for (usize r = r0; r <= r1; ++r) line.rows[r].push_back(static_cast<u32>(k));
+            }
+        }
+        out.lines.push_back(std::move(line));
+    };
+    for (const Water& body : in.water) {
+        if (body.kind == WaterKind::sea) {
+            out.seas.push_back(body.level);
+            continue;
+        }
+        ScatterLine line;
+        line.kind = body.kind == WaterKind::river ? ScatterFeature::rivers : ScatterFeature::water;
+        line.lake = body.kind == WaterKind::lake;
+        line.name = body.name;
+        double along = 0.0;
+        const auto add = [&](double x, double z, float half) {
+            if (!line.samples.empty()) along += std::hypot(x - line.samples.back().x, z - line.samples.back().z);
+            line.samples.push_back({x, z, along, half});
+        };
+        if (line.lake) {
+            for (const WaterPoint& p : body.outline) add(p.x, p.z, 0.0f);
+            if (!body.outline.empty()) add(body.outline[0].x, body.outline[0].z, 0.0f); // closed
+        } else {
+            for (const RiverPoint& p : body.path) add(p.x, p.z, p.width * 0.5f);
+        }
+        finish(line);
+    }
+    for (const RecipeStep& step : in.lines) {
+        ScatterLine line;
+        line.kind = step.kind == RecipeStepKind::river ? ScatterFeature::rivers : ScatterFeature::paths;
+        line.recipe = true;
+        line.name = step.name;
+        for (const RecipePathSample& p : recipe_path_spline(step.path)) line.samples.push_back({p.x, p.z, p.along, p.width * 0.5f});
+        finish(line);
+    }
+    for (u32 l = 0; l < out.lines.size(); ++l) {
+        const ScatterLine& line = out.lines[l];
+        for (u32 k = 0; k + 1 < line.samples.size(); ++k) {
+            const ScatterLine::Sample &a = line.samples[k], &b = line.samples[k + 1];
+            const double h = std::max(a.half, b.half);
+            const u32 id = static_cast<u32>(out.stretches.size());
+            out.stretches.push_back({l, k});
+            for (i64 j = square_of(std::min(a.z, b.z) - h); j <= square_of(std::max(a.z, b.z) + h); ++j) {
+                for (i64 i = square_of(std::min(a.x, b.x) - h); i <= square_of(std::max(a.x, b.x) + h); ++i) {
+                    out.stretch_squares.push_back({square_key(i, j), id});
+                }
+            }
+        }
+    }
+    out.places = in.places;
+    for (u32 k = 0; k < out.places.size(); ++k) {
+        const Place& p = out.places[k];
+        for (i64 j = square_of(p.position.z - p.radius); j <= square_of(p.position.z + p.radius); ++j) {
+            for (i64 i = square_of(p.position.x - p.radius); i <= square_of(p.position.x + p.radius); ++i) {
+                out.place_squares.push_back({square_key(i, j), k});
+            }
+        }
+    }
+    std::sort(out.stretch_squares.begin(), out.stretch_squares.end());
+    std::sort(out.place_squares.begin(), out.place_squares.end());
+    return out;
+}
+
+bool in_lake(const ScatterLine& lake, double x, double z) {
+    if (!lake.lake || x < lake.x0 || x > lake.x1 || z < lake.z0 || z > lake.z1 || lake.rows.empty()) return false;
+    const usize r = std::min(lake.rows.size() - 1, static_cast<usize>((z - lake.z0) / k_lake_row));
+    bool in = false;
+    for (const u32 k : lake.rows[r]) { // even-odd, as inside_outline
+        const ScatterLine::Sample &p = lake.samples[k + 1], &q = lake.samples[k];
+        if ((p.z > z) != (q.z > z) && x < (q.x - p.x) * (z - p.z) / (q.z - p.z) + p.x) in = !in;
+    }
+    return in;
+}
+
+namespace {
+
+// Whether line `l` is one a node looking at `to` (named `match`, if any) sees.
+bool sees(const ScatterLine& l, ScatterFeature to, const std::string& match) {
+    if (!match.empty() && l.name != match) return false;
+    switch (to) {
+    case ScatterFeature::water: return !l.recipe; // lakes and the water's rivers
+    case ScatterFeature::rivers: return l.kind == ScatterFeature::rivers;
+    case ScatterFeature::paths: return l.kind == ScatterFeature::paths;
+    default: return false;
+    }
+}
+
+// The stretches a node sees near a box, found by the features' squares, each once (by line, then
+// along it).
+std::vector<u32> stretches_near(const ScatterFeatures& f, ScatterFeature to, const std::string& match, const Box& b) {
+    std::vector<u32> ids;
+    each_in(f.stretch_squares, b.x0, b.z0, b.x1, b.z1, [&](u32 id) {
+        const auto [l, k] = f.stretches[id];
+        if (!sees(f.lines[l], to, match)) return;
+        const ScatterLine::Sample &a = f.lines[l].samples[k], &c = f.lines[l].samples[k + 1];
+        const double h = std::max(a.half, c.half);
+        if (std::max(a.x, c.x) + h < b.x0 || std::min(a.x, c.x) - h > b.x1 || std::max(a.z, c.z) + h < b.z0 ||
+            std::min(a.z, c.z) - h > b.z1) {
+            return;
+        }
+        ids.push_back(id);
+    });
+    std::sort(ids.begin(), ids.end());
+    ids.erase(std::unique(ids.begin(), ids.end()), ids.end());
+    return ids;
+}
+
+// The stretches near a box binned finely, for "how far is the nearest edge": rings of bins are
+// looked at outward from the place until none nearer can be found.
+class NearLines {
+public:
+    NearLines(const ScatterFeatures& f, ScatterFeature to, const std::string& match, const Box& box, double reach)
+        : m_f(f), m_box(box.grown(reach)), m_reach(reach) {
+        const std::vector<u32> near = stretches_near(f, to, match, m_box);
+        for (const u32 id : near) {
+            const auto [l, k] = f.stretches[id];
+            m_widest = std::max(m_widest, static_cast<double>(std::max(f.lines[l].samples[k].half, f.lines[l].samples[k + 1].half)));
+        }
+        // A few rings of bins reach as far as an edge can be found.
+        m_bin = std::clamp((reach + m_widest) / 4.0, 2.0, 64.0);
+        m_sx = static_cast<i64>((m_box.x1 - m_box.x0) / m_bin) + 1;
+        m_sz = static_cast<i64>((m_box.z1 - m_box.z0) / m_bin) + 1;
+        m_head.assign(static_cast<usize>(m_sx * m_sz), 0);
+        for (const u32 id : near) {
+            const auto [l, k] = f.stretches[id];
+            const ScatterLine::Sample &a = f.lines[l].samples[k], &b = f.lines[l].samples[k + 1];
+            const double h = std::max(a.half, b.half);
+            for (i64 j = bin(std::min(a.z, b.z) - h, m_box.z0, m_sz); j <= bin(std::max(a.z, b.z) + h, m_box.z0, m_sz); ++j) {
+                for (i64 i = bin(std::min(a.x, b.x) - h, m_box.x0, m_sx); i <= bin(std::max(a.x, b.x) + h, m_box.x0, m_sx); ++i) {
+                    u32& head = m_head[static_cast<usize>(j * m_sx + i)];
+                    m_links.push_back({id, head});
+                    head = static_cast<u32>(m_links.size());
+                }
+            }
+        }
+        for (const ScatterLine& l : f.lines) {
+            if (l.lake && sees(l, to, match) && l.x1 >= m_box.x0 && l.x0 <= m_box.x1 && l.z1 >= m_box.z0 && l.z0 <= m_box.z1) {
+                m_lakes.push_back(&l);
+            }
+        }
+    }
+    // Metres from (x, z) to the nearest edge (negative inside a strip), or infinity past the reach.
+    double distance(double x, double z) const {
+        double best = std::numeric_limits<double>::infinity();
+        if (m_links.empty()) return best;
+        const i64 bx = bin(x, m_box.x0, m_sx), bz = bin(z, m_box.z0, m_sz);
+        const i64 rings = static_cast<i64>(std::ceil((m_reach + m_widest) / m_bin)) + 1;
+        for (i64 r = 0; r <= rings; ++r) {
+            for (i64 j = bz - r; j <= bz + r; ++j) {
+                if (j < 0 || j >= m_sz) continue;
+                const bool edge_row = j == bz - r || j == bz + r;
+                for (i64 i = bx - r; i <= bx + r; i += edge_row ? 1 : 2 * r) {
+                    if (i >= 0 && i < m_sx) best = std::min(best, in_bin(i, j, x, z));
+                    if (r == 0) break;
+                }
+            }
+            // Anything in a ring further out is at least r bins away, less its half width.
+            if (best <= static_cast<double>(r) * m_bin - m_widest) break;
+        }
+        return best <= m_reach ? best : std::numeric_limits<double>::infinity();
+    }
+    bool in_a_lake(double x, double z) const {
+        for (const ScatterLine* l : m_lakes) {
+            if (in_lake(*l, x, z)) return true;
+        }
+        return false;
+    }
+
+private:
+    double in_bin(i64 i, i64 j, double x, double z) const {
+        double best = std::numeric_limits<double>::infinity();
+        for (u32 k = m_head[static_cast<usize>(j * m_sx + i)]; k != 0; k = m_links[k - 1].next) {
+            const auto [l, s] = m_f.stretches[m_links[k - 1].stretch];
+            const ScatterLine::Sample &a = m_f.lines[l].samples[s], &b = m_f.lines[l].samples[s + 1];
+            const double dx = b.x - a.x, dz = b.z - a.z, len2 = dx * dx + dz * dz;
+            const double t = len2 > 0.0 ? std::clamp(((x - a.x) * dx + (z - a.z) * dz) / len2, 0.0, 1.0) : 0.0;
+            best = std::min(best, std::hypot(x - (a.x + dx * t), z - (a.z + dz * t)) - (a.half + (b.half - a.half) * t));
+        }
+        return best;
+    }
+    struct Link {
+        u32 stretch; // the features' stretch
+        u32 next;    // + 1
+    };
+    i64 bin(double v, double v0, i64 side) const {
+        return std::clamp<i64>(static_cast<i64>(std::floor((v - v0) / m_bin)), 0, side - 1);
+    }
+    const ScatterFeatures& m_f;
+    Box m_box;
+    double m_reach = 0.0, m_bin = 1.0, m_widest = 0.0;
+    i64 m_sx = 0, m_sz = 0;
+    std::vector<u32> m_head;
+    std::vector<Link> m_links;
+    std::vector<const ScatterLine*> m_lakes;
+};
+
+} // namespace
 
 namespace {
 
@@ -419,7 +895,8 @@ u32 pick_item(const std::vector<ScatterItem>& items, std::span<const u32> only, 
 } // namespace
 
 void scatter_detail::graph_placements(std::span<const ScatterLayer> layers, usize index, const Terrain& terrain,
-                                      const Box& box, std::vector<Placement>& out, std::vector<ScatterNodeStats>* stats) {
+                                      const Box& box, std::vector<Placement>& out, const ScatterFeatures* features,
+                                      std::vector<ScatterNodeStats>* stats) {
     const ScatterLayer& layer = layers[index];
     if (!layer.graph || layer.items.empty()) return;
     const ScatterGraph& g = *layer.graph;
@@ -479,7 +956,7 @@ void scatter_detail::graph_placements(std::span<const ScatterLayer> layers, usiz
                     const u64 h2 = mix(h1);
                     p.yaw = static_cast<float>(unit(h2) * 2.0 * k_pi);
                     p.hash = mix(h2);
-                    pts.push_back(p);
+                    pts.push_back(p); // (check_scatter_graph holds a sample under the cap)
                 }
             }
             break;
@@ -600,7 +1077,7 @@ void scatter_detail::graph_placements(std::span<const ScatterLayer> layers, usiz
                         far = std::max(far, need[m] + static_cast<double>(o.distance));
                     }
                 }
-                layer_points_in(layers, other, terrain, box.grown(far), seen.points);
+                layer_points_in(layers, other, terrain, box.grown(far), seen.points, features);
                 seen.made = true;
             }
             const Near near(seen.points, node.distance);
@@ -611,6 +1088,145 @@ void scatter_detail::graph_placements(std::span<const ScatterLayer> layers, usiz
             pts = take(n, 0);
             for (Pt& p : pts) p.item = static_cast<i32>(pick_item(layer.items, node.items, chance(p.hash, salt)));
             break;
+        case ScatterOp::distance_to: {
+            pts = take(n, 0);
+            const double lo = node.min, hi = node.max, fade = node.fade;
+            const bool open_hi = hi >= k_far, open_lo = lo <= -k_far; // and anything further (deeper)
+            const double reach =
+                std::min(k_far, std::max(1.0, std::max(open_lo ? 0.0 : std::fabs(lo), open_hi ? 0.0 : std::fabs(hi)) + fade));
+            const Box region = box.grown(need[n]);
+            std::optional<NearLines> lines;
+            std::vector<const Place*> places;
+            if (features != nullptr && node.to != ScatterFeature::places) {
+                lines.emplace(*features, node.to, node.match, region, reach);
+            } else if (features != nullptr) {
+                const Box near = region.grown(reach);
+                each_in(features->place_squares, near.x0, near.z0, near.x1, near.z1, [&](u32 k) {
+                    const Place& pl = features->places[k];
+                    if (node.match.empty() || std::find(pl.tags.begin(), pl.tags.end(), node.match) != pl.tags.end()) {
+                        places.push_back(&pl);
+                    }
+                });
+                std::sort(places.begin(), places.end());
+                places.erase(std::unique(places.begin(), places.end()), places.end());
+            }
+            const bool water = node.to == ScatterFeature::water && features != nullptr;
+            const double inf = std::numeric_limits<double>::infinity();
+            keep_if(pts, [&](Pt& p) {
+                double d = inf;
+                if (lines) d = lines->distance(p.x, p.z);
+                for (const Place* pl : places) d = std::min(d, std::hypot(p.x - pl->position.x, p.z - pl->position.z) - pl->radius);
+                if (!(d <= reach)) d = inf;
+                if (water) {
+                    // In a lake: as far in as from its shore (deeper than the reach: as deep as can be).
+                    if (lines && lines->in_a_lake(p.x, p.z)) d = std::isfinite(d) ? -std::fabs(d) : -inf;
+                    // Under the sea: in it, at least a metre.
+                    if (!features->seas.empty() && on_ground(p, terrain)) {
+                        for (const float level : features->seas) {
+                            if (p.ground < level) d = std::min(d, -1.0);
+                        }
+                    }
+                }
+                if (d == inf ? !open_hi : d == -inf ? !open_lo : (d < lo || d > hi)) return false;
+                if (fade > 0.0) {
+                    const double from = std::min(open_lo ? inf : d - lo, open_hi ? inf : hi - d);
+                    if (std::isfinite(from)) p.density *= static_cast<float>(smoothstep(0.0, 1.0, from / fade));
+                }
+                return true;
+            });
+            break;
+        }
+        case ScatterOp::along: {
+            if (features == nullptr) break;
+            const Box region = box.grown(need[n]);
+            const double step = node.spacing, jitter = node.jitter, offset = node.offset;
+            std::vector<int> sides;
+            if (node.sides == ScatterSides::both || node.sides == ScatterSides::left) sides.push_back(1);
+            if (node.sides == ScatterSides::both || node.sides == ScatterSides::right) sides.push_back(-1);
+            if (node.sides == ScatterSides::middle) sides.push_back(0);
+            // Stretches near the region (an edge is at most their half width off them; a point at most
+            // `offset` past that, and a stretch's points as much as a spacing along), by line.
+            const std::vector<u32> near = stretches_near(*features, node.to, node.match, region.grown(std::fabs(offset) + step));
+            bool full = false;
+            for (usize first = 0; first < near.size() && !full;) {
+                const u32 l = features->stretches[near[first]].first;
+                usize end = first;
+                while (end < near.size() && features->stretches[near[end]].first == l) ++end;
+                const ScatterLine& line = features->lines[l];
+                const usize last = line.samples.size() - 1;
+                // Its stretches as metres along it (those next to each other joined).
+                std::vector<std::pair<double, double>> runs;
+                for (usize k = first; k < end; ++k) {
+                    const u32 s = features->stretches[near[k]].second;
+                    const double a0 = line.samples[s].along, a1 = line.samples[s + 1].along;
+                    if (!runs.empty() && a0 <= runs.back().second) {
+                        runs.back().second = std::max(runs.back().second, a1);
+                    } else {
+                        runs.push_back({a0, a1});
+                    }
+                }
+                first = end;
+                usize j = 0; // the stretch [j, j + 1] the point lies on
+                for (const auto& [a0, a1] : runs) {
+                    for (i64 k = static_cast<i64>(std::floor(a0 / step)); k <= static_cast<i64>(std::floor(a1 / step)) && !full; ++k) {
+                        for (usize side = 0; side < sides.size(); ++side) {
+                            const u64 h = mix(line.seed ^ mix(static_cast<u64>(k) * 4 + static_cast<u64>(side)) ^ salt);
+                            const double at = (static_cast<double>(k) + 0.5 + (unit(h) - 0.5) * jitter) * step;
+                            if (at < a0 || at >= a1) continue;
+                            while (j > 0 && line.samples[j].along > at) --j;
+                            while (j + 1 < last && line.samples[j + 1].along <= at) ++j;
+                            const ScatterLine::Sample& a = line.samples[j];
+                            const ScatterLine::Sample& b = line.samples[j + 1];
+                            const double len = b.along - a.along;
+                            const double t = len > 0.0 ? std::clamp((at - a.along) / len, 0.0, 1.0) : 0.0;
+                            const double dx = b.x - a.x, dz = b.z - a.z, dl = std::hypot(dx, dz);
+                            const double tx = dl > 0.0 ? dx / dl : 0.0, tz = dl > 0.0 ? dz / dl : 1.0;
+                            const double half = a.half + (b.half - a.half) * t;
+                            const double out_by = sides[side] == 0 ? offset : sides[side] * (half + offset);
+                            Pt p;
+                            p.x = a.x + dx * t + tz * out_by; // left of the way it runs: (tz, -tx)
+                            p.z = a.z + dz * t - tx * out_by;
+                            if (!region.holds(p.x, p.z)) continue;
+                            p.yaw = static_cast<float>(std::atan2(tx, tz));
+                            p.hash = mix(h);
+                            pts.push_back(p);
+                            full = pts.size() >= k_max_world_points;
+                            if (full) break;
+                        }
+                    }
+                }
+            }
+            break;
+        }
+        case ScatterOp::around: {
+            if (features == nullptr) break;
+            const Box region = box.grown(need[n]);
+            const double r0 = node.min, r1 = node.max;
+            const Box near = region.grown(r1);
+            std::vector<u32> found;
+            each_in(features->place_squares, near.x0, near.z0, near.x1, near.z1, [&](u32 k) { found.push_back(k); });
+            std::sort(found.begin(), found.end());
+            found.erase(std::unique(found.begin(), found.end()), found.end());
+            for (const u32 at : found) {
+                const Place& pl = features->places[at];
+                if (!near.holds(pl.position.x, pl.position.z)) continue;
+                if (std::find(pl.tags.begin(), pl.tags.end(), node.match) == pl.tags.end()) continue;
+                const u64 ph = name_hash(pl.name);
+                for (u32 k = 0; k < node.count && pts.size() < k_max_world_points; ++k) {
+                    const u64 h = mix(ph ^ mix(u64{k} + 1) ^ salt);
+                    const double turn = unit(h) * 2.0 * k_pi;
+                    const double r = std::sqrt(r0 * r0 + (r1 * r1 - r0 * r0) * unit(mix(h))); // even over the ring
+                    Pt p;
+                    p.x = pl.position.x + std::cos(turn) * r;
+                    p.z = pl.position.z + std::sin(turn) * r;
+                    if (!region.holds(p.x, p.z)) continue;
+                    p.yaw = static_cast<float>(unit(mix(mix(h))) * 2.0 * k_pi);
+                    p.hash = mix(mix(mix(h)));
+                    pts.push_back(p);
+                }
+            }
+            break;
+        }
         case ScatterOp::merge:
             for (usize k = 0; k < inputs[n].size(); ++k) {
                 Pts more = take(n, k);
@@ -637,13 +1253,13 @@ void scatter_detail::graph_placements(std::span<const ScatterLayer> layers, usiz
 }
 
 ScatterGraphInspection inspect_scatter_graph(std::span<const ScatterLayer> layers, usize index, const Terrain& terrain,
-                                             CellCoord cell) {
+                                             CellCoord cell, const ScatterFeatures* features) {
     ScatterGraphInspection out;
     if (index >= layers.size() || !layers[index].graph || terrain.find(cell) == nullptr) return out;
     std::vector<Placement> placed;
     graph_placements(layers, index, terrain,
                      Box{cell.x * k_cell_size, cell.z * k_cell_size, (cell.x + 1) * k_cell_size, (cell.z + 1) * k_cell_size},
-                     placed, &out.nodes);
+                     placed, features, &out.nodes);
     for (const Placement& p : placed) out.placed += cell_of({p.x, 0.0, p.z}) == cell ? 1u : 0u;
     return out;
 }

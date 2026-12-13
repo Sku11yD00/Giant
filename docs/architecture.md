@@ -1651,6 +1651,38 @@ cut into tiles, one per world cell, kept in `Scene::terrain`:
   only each op's fields, read strictly. `inspect_scatter_graph` runs one
   cell on the main thread with per-node counts and times (a tool, never
   in a frame).
+  **World-aware nodes (PCG piece 2).** `distance_to`, `along` and
+  `around` read the world: lakes and the water's rivers and seas, the
+  ground recipe's rivers and paths (their Catmull-Rom splines, the same
+  `recipe_path_spline` the recipe carves) and people's places.
+  `scatter_feature_inputs` copies from the scene only the kinds some graph
+  names (nothing when none does). The editor's `ScatterWorld`
+  (`editor/src/scatter_world.h`, owned by the placer, read by far scatter)
+  asks each frame whether that world changed (`scatter_world_changed`, no
+  copy, a lake's level ignored so a stomp's filling lake costs nothing)
+  and, when it did, copies it and makes `ScatterFeatures` on its own
+  worker (lines as samples about a metre apart with half-widths and
+  boxes, a global 32 m square index, places indexed the same, lakes cut
+  into 8 m rows for an inside test), swapping them in when made. Each
+  swap marks the 64 m cells within `scatter_world_reach` of what changed
+  with its serial (the reach the layers have at the swap, if they reach
+  further than when the making started); a cell's (or far group's) key
+  takes `stamp()`, the newest mark on the cells its box overlaps, so only
+  cells near a change are placed again (all when the kinds looked at
+  change or a change covers more than 2^16 cells). The placer looks at
+  the marked cells within its radius, or at all of them when it missed
+  more than the 256 changes kept (only changed keys are placed again).
+  Workers only read the features, through a `shared_ptr<const>`.
+  `distance_to` ring-searches fine bins of the stretches near the cell and
+  measures from the edge (negative inside; deep inside a lake is -inf, so
+  `min` -256 holds it); the sea's water is where the ground is under it.
+  `along` walks only the stretches whose box nears the cell and puts point
+  k at (k + 0.5 + jitter) x spacing metres down the line, so a row is the
+  same whichever cell asks; `around` rings each place of a tag. `along`
+  and `around` stop at 2^16 points a node, and the caps count them so.
+  Limits: until new features swap in, cells keep the old ones (a frame or
+  more); a lake's level change alone does not re-place; the marks are
+  kept for the session (at most 2^20 cells, then all change once).
   `scatter_cell` reads only the cell's tile and its neighbours', so the
   editor's `ScatterPlacer` (`editor/src/scatter_placer.h`) copies those 9
   tiles to a worker job (2 workers) and swaps a cell's points in whole

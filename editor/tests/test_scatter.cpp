@@ -1038,3 +1038,158 @@ GIANT_TEST("scatter graph commands: a graph layer placed on workers, inspected, 
     GIANT_CHECK(f.run("set_scatter_layer", {{"name", "rocks"}, {"graph", nullptr}}).ok && !f.state.scene.scatter[1].graph);
     GIANT_CHECK(f.run("undo").ok && f.state.scene.scatter[1].graph.has_value());
 }
+
+GIANT_TEST("scatter placer: a graph reading the world is placed again when a path it looks at moves") {
+    world::Scene scene;
+    flat(scene.terrain, 0, 0, 1, 0);
+    world::ScatterLayer l = stones();
+    world::ScatterNode a;
+    a.id = "a";
+    a.op = world::ScatterOp::along;
+    a.to = world::ScatterFeature::paths;
+    a.spacing = 4.0f;
+    a.jitter = 0.0f;
+    a.sides = world::ScatterSides::middle;
+    l.graph = world::ScatterGraph{{a}, ""};
+    scene.scatter = {l};
+    world::RecipeStep road;
+    road.kind = world::RecipeStepKind::path;
+    road.path = {{0.0, 20.0, 4.0f}, {128.0, 20.0, 4.0f}};
+    scene.recipe.steps = {road};
+    ScatterPlacer p;
+    p.camera = {64.0, 0.0, 32.0};
+    place(p, scene);
+    GIANT_CHECK(points_in(p, {0, 0}) == 16 && points_in(p, {1, 0}) == 16);
+    for (const world::ScatterPoint& q : p.find({0, 0})->points) GIANT_CHECK(std::fabs(q.transform.position.z - 20.0) < 1e-9);
+    // The road moves: its rows follow.
+    scene.recipe.steps[0].path = {{0.0, 40.0, 4.0f}, {128.0, 40.0, 4.0f}};
+    place(p, scene);
+    for (const world::ScatterPoint& q : p.find({0, 0})->points) GIANT_CHECK(std::fabs(q.transform.position.z - 40.0) < 1e-9);
+    // Turned off: none.
+    scene.recipe.steps[0].enabled = false;
+    place(p, scene);
+    GIANT_CHECK(points_in(p, {0, 0}) == 0);
+}
+
+GIANT_TEST("scatter placer: where the world changes only the cells near it are placed again; a lake's level alone places none") {
+    world::Scene scene;
+    flat(scene.terrain, 0, 0, 7, 0);
+    world::ScatterLayer l = stones();
+    world::ScatterNode a;
+    a.id = "a";
+    a.op = world::ScatterOp::along;
+    a.to = world::ScatterFeature::paths;
+    a.spacing = 4.0f;
+    a.jitter = 0.0f;
+    a.sides = world::ScatterSides::middle;
+    world::ScatterNode s;
+    s.id = "s";
+    s.op = world::ScatterOp::sample;
+    world::ScatterNode wet;
+    wet.id = "w";
+    wet.op = world::ScatterOp::distance_to;
+    wet.inputs = {"s"};
+    wet.to = world::ScatterFeature::water;
+    wet.min = 1.0f;
+    wet.max = 10.0f; // (a reach of 10 m: 256 would reach every cell here)
+    world::ScatterNode m;
+    m.id = "m";
+    m.op = world::ScatterOp::merge;
+    m.inputs = {"a", "w"};
+    l.graph = world::ScatterGraph{{a, s, wet, m}, ""};
+    scene.scatter = {l};
+    world::RecipeStep west, east;
+    west.kind = east.kind = world::RecipeStepKind::path;
+    west.name = "west";
+    east.name = "east";
+    west.path = {{0.0, 20.0, 4.0f}, {60.0, 20.0, 4.0f}};
+    east.path = {{450.0, 20.0, 4.0f}, {510.0, 20.0, 4.0f}};
+    scene.recipe.steps = {west, east};
+    world::Water pond;
+    pond.name = "pond";
+    pond.kind = world::WaterKind::lake;
+    pond.level = 1.0f;
+    pond.outline = {{200.0, 10.0}, {240.0, 10.0}, {240.0, 50.0}, {200.0, 50.0}};
+    scene.water = {pond};
+    ScatterPlacer p;
+    p.camera = {256.0, 0.0, 32.0};
+    place(p, scene);
+    GIANT_CHECK(p.find({0, 0}) != nullptr && p.find({3, 0}) != nullptr && p.find({7, 0}) != nullptr);
+    const u64 placed = p.stats().placed;
+    const world::ScatterPoint* const east_before = p.find({7, 0})->points.data(); // (a cell placed again has new points)
+    // The west road moves: its cells are placed again, the east's are not.
+    scene.recipe.steps[0].path = {{0.0, 40.0, 4.0f}, {60.0, 40.0, 4.0f}};
+    place(p, scene);
+    const u64 again = p.stats().placed - placed;
+    GIANT_CHECK(again >= 1 && again <= 3); // (cells 0 and 1, and the one the reach past them touches)
+    GIANT_CHECK(p.find({7, 0})->points.data() == east_before);
+    bool moved = false;
+    for (const world::ScatterPoint& q : p.find({0, 0})->points) moved = moved || std::fabs(q.transform.position.z - 40.0) < 1e-9;
+    GIANT_CHECK(moved);
+    // The pond fills (its level rises, as after a stomp): nothing is placed again.
+    const u64 before_fill = p.stats().placed;
+    scene.water[0].level = 2.5f;
+    place(p, scene);
+    GIANT_CHECK(p.stats().placed == before_fill);
+    // Its shore moves: only the cells near it.
+    scene.water[0].outline[1].x = 250.0;
+    place(p, scene);
+    GIANT_CHECK(p.stats().placed > before_fill && p.stats().placed - before_fill <= 4);
+    GIANT_CHECK(p.find({7, 0})->points.data() == east_before);
+}
+
+GIANT_TEST("scatter graph commands: area and world nodes are set by command") {
+    Fixture f;
+    GIANT_CHECK(f.run("create_terrain", {{"from", {0, 0}}, {"to", {63, 63}}, {"samples", 16}, {"height", 1}}).ok);
+    const Json graph = {{"nodes",
+                         {{{"id", "s"}, {"op", "sample"}, {"spacing", 2}},
+                          {{"id", "in"}, {"op", "area"}, {"inputs", {"s"}}, {"from", {0, 0}}, {"to", {20, 20}}},
+                          {{"id", "dry"}, {"op", "distance_to"}, {"inputs", {"in"}}, {"feature", "water"}, {"min", 1}},
+                          {{"id", "row"}, {"op", "along"}, {"feature", "paths"}, {"spacing", 3}, {"sides", "left"}},
+                          {{"id", "m"}, {"op", "merge"}, {"inputs", {"dry", "row"}}}}}};
+    ai::CommandResult r =
+        f.run("add_scatter_layer", {{"name", "rocks"}, {"items", {{{"shape", "sphere"}}}}, {"graph", graph}});
+    GIANT_CHECK(r.ok && r.value["graph"]["nodes"][1]["to"][0] == 20.0 && r.value["graph"]["nodes"][2]["feature"] == "water");
+    GIANT_CHECK(f.state.scene.scatter[0].graph->nodes[3].to == world::ScatterFeature::paths);
+    r = f.run("inspect_scatter_graph", {{"layer", "rocks"}, {"point", {5, 5}}});
+    GIANT_CHECK(r.ok && r.value["nodes"][1]["points"].get<u64>() == 100 && r.value["placed"].get<u64>() == 100);
+    Json bad = graph;
+    bad["nodes"][2]["feature"] = "clouds";
+    GIANT_CHECK(!f.run("set_scatter_layer", {{"name", "rocks"}, {"graph", bad}}).ok);
+}
+
+GIANT_TEST("scatter placer: a layer reaching further while the world is being made again leaves no cell stale") {
+    world::Scene scene;
+    flat(scene.terrain, 0, 0, 9, 0);
+    world::ScatterNode s;
+    s.id = "s";
+    s.op = world::ScatterOp::sample;
+    s.spacing = 8.0f;
+    world::ScatterNode wet;
+    wet.id = "w";
+    wet.op = world::ScatterOp::distance_to;
+    wet.inputs = {"s"};
+    wet.to = world::ScatterFeature::water;
+    wet.min = 0.0f;
+    wet.max = 10.0f;
+    world::ScatterLayer l = stones();
+    l.graph = world::ScatterGraph{{s, wet}, ""};
+    scene.scatter = {l};
+    world::Water pond;
+    pond.name = "pond";
+    pond.kind = world::WaterKind::lake;
+    pond.outline = {{300.0, 10.0}, {340.0, 10.0}, {340.0, 50.0}, {300.0, 50.0}};
+    scene.water = {pond};
+    ScatterPlacer p;
+    p.camera = {320.0, 0.0, 32.0};
+    place(p, scene);
+    // The pond moves (made again on the worker) and, before that is in, the layer reaches 200 m.
+    scene.water[0].outline = {{100.0, 10.0}, {140.0, 10.0}, {140.0, 50.0}, {100.0, 50.0}};
+    p.update(scene, scene.terrain.take_changes());
+    scene.scatter[0].graph->nodes[1].max = 200.0f;
+    place(p, scene);
+    ScatterPlacer fresh;
+    fresh.camera = p.camera;
+    place(fresh, scene);
+    for (i32 x = 0; x <= 9; ++x) GIANT_CHECK(points_in(p, {x, 0}) == points_in(fresh, {x, 0}));
+}

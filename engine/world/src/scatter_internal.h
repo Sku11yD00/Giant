@@ -90,11 +90,12 @@ struct GroundXZ {
 // rules or graph; hidden or not). For a layer avoided by others, which
 // avoids nothing itself: its placements. In scatter.cpp.
 void layer_points_in(std::span<const ScatterLayer> layers, usize index, const Terrain& terrain, const Box& box,
-                     std::vector<GroundXZ>& out);
+                     std::vector<GroundXZ>& out, const ScatterFeatures* features);
 
 // Appends the placements of `layers[index]`'s graph standing in `box`, in a
 // fixed order; with `stats`, what each node did. In scatter_graph.cpp.
 void graph_placements(std::span<const ScatterLayer> layers, usize index, const Terrain& terrain, const Box& box,
-                      std::vector<Placement>& out, std::vector<ScatterNodeStats>* stats = nullptr);
+                      std::vector<Placement>& out, const ScatterFeatures* features,
+                      std::vector<ScatterNodeStats>* stats = nullptr);
 
 } // namespace giant::world::scatter_detail

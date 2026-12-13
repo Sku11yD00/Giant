@@ -36,6 +36,7 @@
 #include "giant/core/jobs.h"
 #include "giant/render/renderer.h"
 #include "giant/world/scatter.h"
+#include "giant/world/scatter_graph.h"
 
 #include <deque>
 #include <limits>
@@ -166,6 +167,7 @@ private:
               bool edge);
     // True if it copied the scene's own tiles for the thread (the costly kind: one a frame in play).
     bool start(const world::Scene& scene, const FarGround* far_ground, world::CellCoord group);
+    u64 group_key(u64 hash, world::CellCoord group) const;
     void let_go(world::CellCoord group, Group& g, u64 cells);
     void hand(world::CellCoord cell, const world::Canopy& canopy);
     void take_results();
@@ -175,6 +177,7 @@ private:
     render::Renderer* m_renderer;
     ScatterShapeMaker m_maker;
     std::shared_ptr<const std::vector<world::ScatterLayer>> m_layers = std::make_shared<const std::vector<world::ScatterLayer>>();
+    const ScatterWorld* m_world = nullptr; // the placer's, as last updated with
     std::shared_ptr<const ScatterShapes> m_shapes = std::make_shared<const ScatterShapes>();
     u64 m_inputs = 1;      // another whenever the layers or shapes change
     u64 m_terrain = 0;     // the scene's terrain's identity, as last seen

@@ -546,8 +546,18 @@ enum class ScatterOp : u8 {
     avoid_layer, // drops points within `distance` of `layer`'s (an earlier layer avoiding nothing)
     items,       // gives each point one of `items` (indices into the layer's items), by weight
     merge,       // all its inputs' points, in order
+    distance_to, // keeps points `min` to `max` metres from the world's `to` (water, a path), fading over `fade`
+    along,       // points every `spacing` metres along the world's `to` lines, `offset` out from their edge; no inputs
+    around,      // `count` points `min` to `max` metres round each place tagged `match`; no inputs
 };
 enum class ScatterPruneBy : u8 { random, larger, denser };
+// What in the world a distance_to, along or around node looks at (see scatter_graph.h's ScatterFeatures):
+// water (lakes' shores, rivers' banks, the sea where the ground is under it), rivers (the recipe's and
+// the water's), paths (the recipe's), places (people's places, by tag).
+enum class ScatterFeature : u8 { water, rivers, paths, places };
+// Which side of a line along puts its points: both, left or right (looking downstream, or from a
+// path's first point), or on its middle.
+enum class ScatterSides : u8 { both, left, right, middle };
 struct ScatterNode {
     std::string id; // unique in the graph
     ScatterOp op = ScatterOp::sample;
@@ -573,6 +583,12 @@ struct ScatterNode {
     ScatterPruneBy by = ScatterPruneBy::random; // prune
     std::string layer;                          // avoid_layer
     std::vector<u32> items;                     // items: the layer's items' indices
+    ScatterFeature to = ScatterFeature::water;  // distance_to, along, around (places)
+    std::string match;                          // distance_to, along: a name (empty: all); around: a tag
+    float fade = 0.0f;                          // distance_to: metres inside min and max the density fades over
+    float offset = 0.0f;                        // along: metres out from the line's edge (middle: from its middle)
+    ScatterSides sides = ScatterSides::both;    // along
+    u32 count = 8;                              // around: points round each place
     bool operator==(const ScatterNode&) const = default;
 };
 struct ScatterGraph {
