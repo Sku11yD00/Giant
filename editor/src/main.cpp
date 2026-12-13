@@ -1110,6 +1110,7 @@ int run(const Options& options) {
     };
     editor::ViewportCamera viewport_camera;
     bool was_playing = false;
+    bool ui_captured = false; // the panels' mouse and keys are play's (not while a menu pauses play in the editor)
     editor::FrameInfo frame_info;
     auto last_frame = std::chrono::steady_clock::now();
 
@@ -1202,11 +1203,17 @@ int run(const Options& options) {
         mark(editor::FramePhase::scripts);
 
         // Playing: the mouse and keys are the player's (the panels get
-        // only releases, so nothing they hold sticks).
+        // only releases, so nothing they hold sticks). Paused in the editor
+        // (a menu over play, not a game's own window), the panels are the
+        // user's again, so settings can be changed while the game stands
+        // still; resuming takes them back (and drops the panels' focus).
         if (play.playing() != was_playing) {
             was_playing = play.playing();
-            ui->set_captured(was_playing);
             viewport_camera.reset(); // keys held when play started or stopped never arrive
+        }
+        if (const bool captured = play.playing() && !(menus.paused() && !state.game_mode); captured != ui_captured) {
+            ui_captured = captured;
+            ui->set_captured(captured);
         }
         // Build the UI first: what it changes shows in this frame.
         ui->begin_frame(delta, input);
@@ -1215,7 +1222,20 @@ int run(const Options& options) {
                                            ? static_cast<float>(window->pixel_width()) /
                                                  static_cast<float>(window->point_width())
                                            : 1.0f;
-        const bool menu_took = menus.update(input, pixels_per_point);
+        // (Panels free under a pause menu: a click or key a panel takes is not the menu's too, but Esc
+        // always resumes.)
+        std::vector<platform::InputEvent> menu_input;
+        const bool panels_free = play.playing() && !ui_captured;
+        if (panels_free) {
+            const bool panel_mouse = ui->wants_mouse();
+            const bool panel_keys = ui->wants_keyboard();
+            for (const platform::InputEvent& e : input) {
+                if (panel_mouse && e.type == platform::InputEvent::Type::mouse_button) continue;
+                if (panel_keys && e.type == platform::InputEvent::Type::key && e.key != platform::Key::escape) continue;
+                menu_input.push_back(e);
+            }
+        }
+        const bool menu_took = menus.update(panels_free ? menu_input : input, pixels_per_point);
         // While a menu is open over play, the game stands still.
         float game_delta = static_cast<float>(menus.game_seconds(delta));
         if (!play.playing()) key_binds.drop_waiting();
