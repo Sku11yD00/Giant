@@ -318,6 +318,16 @@ public static unsafe class NativeHost
         return (status == 0, text);
     }
 
+    // Engine state (and Engine.Args' one buffer) belongs to the main thread.
+    internal static void CheckMainThread(string what)
+    {
+        if (Environment.CurrentManagedThreadId != s_mainThread)
+        {
+            throw new InvalidOperationException(
+                what + " must be called from the engine's main thread (OnStart, OnUpdate or OnStop); hand results back with await");
+        }
+    }
+
     // Engine.Call's way in: nothing is allocated; `reply` is the host's buffer, good until the next call.
     internal static bool ExecuteUtf8(ReadOnlySpan<byte> command, ReadOnlySpan<byte> argsJson, out ReadOnlySpan<byte> reply)
     {
@@ -326,11 +336,7 @@ public static unsafe class NativeHost
             reply = "the script host is not initialised"u8;
             return false;
         }
-        if (Environment.CurrentManagedThreadId != s_mainThread)
-        {
-            throw new InvalidOperationException(
-                "Engine.Call must be called from the engine's main thread (OnStart, OnUpdate or OnStop)");
-        }
+        CheckMainThread("Engine.Call");
         byte* text = null;
         int length = 0;
         int status;

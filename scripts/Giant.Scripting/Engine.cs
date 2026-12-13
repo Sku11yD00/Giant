@@ -84,13 +84,16 @@ public static class Engine
 
     private static CommandReply Run(Command command, ReadOnlySpan<byte> json)
     {
-        int call = ++FastCalls.Calls;
+        NativeHost.CheckMainThread("Engine.Call");
+        ++FastCalls.Calls; // (earlier replies are gone from here on)
         bool ok = NativeHost.ExecuteUtf8(command.Utf8, json, out ReadOnlySpan<byte> reply);
+        // Stamped after: a command that ran scripts' calls inside it still leaves this answer the latest.
+        int call = ++FastCalls.Calls;
         if (!ok)
         {
             throw new CommandFailedException(command.Name, System.Text.Encoding.UTF8.GetString(reply));
         }
-        return new CommandReply(reply, FastCalls.Calls == call ? call : -1);
+        return new CommandReply(reply, call);
     }
 
     /// <summary>Writes an info line to the engine log.</summary>

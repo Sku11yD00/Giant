@@ -131,7 +131,9 @@ int native_execute_utf8(const char* name, std::int32_t name_length, const char* 
     } else {
         result = (*g_commands)(n, a);
     }
-    g_reply.assign(result.text); // (into the kept buffer: no new block once it is big enough)
+    // (Kept until the next call, for the script to read in place. Native memory: the command itself
+    // still allocates its parsed arguments and answer; only the scripts' garbage collector is spared.)
+    g_reply.swap(result.text);
     *reply = g_reply.data();
     *reply_length = static_cast<std::int32_t>(std::min<usize>(g_reply.size(), 0x7fffffff));
     return result.ok ? 0 : 1;

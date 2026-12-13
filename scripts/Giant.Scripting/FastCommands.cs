@@ -149,6 +149,10 @@ public ref struct CommandArgs
     internal readonly ReadOnlySpan<byte> Finish()
     {
         Utf8JsonWriter w = Writer;
+        if (w.CurrentDepth == 0 && w.BytesCommitted + w.BytesPending > 0)
+        {
+            throw new InvalidOperationException("these command arguments were already sent: open new ones with Engine.Args()");
+        }
         if (w.CurrentDepth != 1)
         {
             throw new InvalidOperationException("an object or list in these command arguments was not closed");
@@ -177,27 +181,19 @@ public readonly ref struct CommandReply
 {
     private readonly int _call;
 
+    private readonly ReadOnlySpan<byte> _json;
+
     internal CommandReply(ReadOnlySpan<byte> json, int call)
     {
-        Json = json;
+        _json = json;
         _call = call;
     }
 
-    /// <summary>The answer's JSON (UTF-8).</summary>
-    public ReadOnlySpan<byte> Json { get; }
+    /// <summary>The answer's JSON (UTF-8; good until the next command call).</summary>
+    public ReadOnlySpan<byte> Json => FastCalls.Live(_json, _call);
 
     /// <summary>The answer as a whole, to look into.</summary>
-    public JsonPart Root
-    {
-        get
-        {
-            if (_call != FastCalls.Calls)
-            {
-                throw new InvalidOperationException("a command was called since this reply: its answer is gone");
-            }
-            return new JsonPart(Json);
-        }
-    }
+    public JsonPart Root => new(Json, _call);
 
     /// <summary>A part of the answer by name (<c>reply["position"u8]</c>).</summary>
     public JsonPart this[ReadOnlySpan<byte> name] => Root[name];
@@ -206,9 +202,17 @@ public readonly ref struct CommandReply
 /// <summary>A part of a command's answer (a value, object or list), read in place.</summary>
 public readonly ref struct JsonPart
 {
-    private readonly ReadOnlySpan<byte> _json; // exactly this value's JSON (empty: missing)
+    private readonly ReadOnlySpan<byte> _raw; // exactly this value's JSON (empty: missing)
+    private readonly int _call;               // the call whose answer it is (read after another: refused)
 
-    internal JsonPart(ReadOnlySpan<byte> json) => _json = json;
+    internal JsonPart(ReadOnlySpan<byte> json, int call)
+    {
+        _raw = json;
+        _call = call;
+    }
+
+    // The bytes, checked to be the latest answer's (the engine reuses its buffer).
+    private ReadOnlySpan<byte> _json => FastCalls.Live(_raw, _call);
 
     /// <summary>False when the answer had no such part.</summary>
     public bool Exists => !_json.IsEmpty;
@@ -237,7 +241,7 @@ public readonly ref struct JsonPart
                 if (match)
                 {
                     (int start, int length) = ValueOf(ref reader);
-                    return new JsonPart(_json.Slice(start, length));
+                    return new JsonPart(_json.Slice(start, length), _call);
                 }
                 reader.Skip();
             }
@@ -264,7 +268,7 @@ public readonly ref struct JsonPart
                 if (i == index)
                 {
                     (int start, int length) = ValueOf(ref reader);
-                    return new JsonPart(_json.Slice(start, length));
+                    return new JsonPart(_json.Slice(start, length), _call);
                 }
                 reader.Skip();
             }
@@ -340,10 +344,63 @@ public readonly ref struct JsonPart
     /// <summary>A <c>[x, y, z]</c> list as a world position in full precision (far from the origin, a float vector would round).</summary>
     public WorldPosition Position() => new(this[0].Number(), this[1].Number(), this[2].Number());
 
-    /// <summary>A <c>[x, y, z, w]</c> list as a rotation (missing: no turn).</summary>
-    public Quaternion Rotation() =>
+    /// <summary>A <c>[x, y, z, w]</c> list as a quaternion (anything else: <paramref name="fallback"/>, else no turn).
+    /// Entities' rotations are <c>{pitch, yaw, roll}</c> degrees instead: read those with <c>["yaw"u8].Number()</c>.</summary>
+    public Quaternion Rotation(Quaternion? fallback = null) =>
         Count == 4 ? new((float)this[0].Number(), (float)this[1].Number(), (float)this[2].Number(), (float)this[3].Number(1.0))
-                   : Quaternion.Identity;
+                   : fallback ?? Quaternion.Identity;
+
+    /// <summary>The items of this list, one pass (<c>foreach (JsonPart item in part.Items)</c>; none if it is not a list).</summary>
+    public ItemsOf Items => new(_json, _call);
+
+    /// <summary>Walks a list's items in one pass, allocating nothing.</summary>
+    public ref struct ItemsOf
+    {
+        private readonly ReadOnlySpan<byte> _list;
+        private readonly int _call;
+        private Utf8JsonReader _reader;
+        private bool _started;
+
+        internal ItemsOf(ReadOnlySpan<byte> list, int call)
+        {
+            _list = list;
+            _call = call;
+            _reader = new Utf8JsonReader(list);
+            _started = false;
+            Current = default;
+        }
+
+        /// <summary>For foreach.</summary>
+        public readonly ItemsOf GetEnumerator() => this;
+
+        /// <summary>The item now.</summary>
+        public JsonPart Current { get; private set; }
+
+        /// <summary>To the next item; false at the end.</summary>
+        public bool MoveNext()
+        {
+            ReadOnlySpan<byte> list = FastCalls.Live(_list, _call);
+            if (list.IsEmpty)
+            {
+                return false;
+            }
+            if (!_started)
+            {
+                _started = true;
+                if (!_reader.Read() || _reader.TokenType != JsonTokenType.StartArray)
+                {
+                    return false;
+                }
+            }
+            if (!_reader.Read() || _reader.TokenType == JsonTokenType.EndArray)
+            {
+                return false;
+            }
+            (int start, int length) = ValueOf(ref _reader);
+            Current = new JsonPart(list.Slice(start, length), _call);
+            return true;
+        }
+    }
 
     /// <summary>Whether this is text equal to <paramref name="utf8"/> (compares in place).</summary>
     public bool TextIs(ReadOnlySpan<byte> utf8)
@@ -379,7 +436,6 @@ internal static class FastCalls
 {
     private static readonly ArrayBufferWriter<byte> s_buffer = new(4096);
     private static readonly Utf8JsonWriter s_writer = new(s_buffer, new JsonWriterOptions { SkipValidation = false });
-    private static bool s_open;
 
     // Bumped as arguments open and close, so old ones refuse to write.
     internal static int Version { get; private set; }
@@ -389,24 +445,22 @@ internal static class FastCalls
 
     internal static ReadOnlySpan<byte> Written => s_buffer.WrittenSpan;
 
+    // Opening new arguments ends any still open (they refuse to write, as if disposed).
     internal static CommandArgs Open()
     {
-        if (s_open)
-        {
-            throw new InvalidOperationException("command arguments are already open: dispose those first (one at a time)");
-        }
-        s_open = true;
+        NativeHost.CheckMainThread("Engine.Args");
         ++Version;
         s_buffer.ResetWrittenCount();
         s_writer.Reset(s_buffer);
         return new CommandArgs(s_writer, Version);
     }
 
-    internal static void Close()
-    {
-        s_open = false;
-        ++Version;
-    }
+    internal static void Close() => ++Version;
+
+    internal static ReadOnlySpan<byte> Live(ReadOnlySpan<byte> json, int call) =>
+        call == Calls || json.IsEmpty // (a missing part has nothing to read)
+            ? json
+            : throw new InvalidOperationException("a command was called since this reply: its answer is gone (read what you need first)");
 
     internal static void Finite(double value)
     {

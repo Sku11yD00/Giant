@@ -254,15 +254,57 @@ public static class FastCaller
         string twice = "allowed";
         using (CommandArgs first = Engine.Args())
         {
+            using CommandArgs second = Engine.Args(); // (opening new ones ends the old)
             try
             {
-                using CommandArgs second = Engine.Args();
+                first.Number("x"u8, 1L);
             }
             catch (InvalidOperationException)
             {
                 twice = "refused";
             }
         }
-        Engine.Execute("record", new { what = "fast", allocated, sum, all, failed, stale, twice });
+        // A part kept past the next call (whose answer is bigger) is refused, not read from freed memory.
+        string part = "read";
+        {
+            using CommandArgs small = Engine.Args();
+            small.Number("v"u8, 1L);
+            JsonPart v = Engine.Call(Echo, small)["v"u8];
+            using CommandArgs big = Engine.Args();
+            big.Text("pad"u8, new string('x', 10000));
+            Engine.Call(Echo, big);
+            try
+            {
+                _ = v.Number();
+            }
+            catch (InvalidOperationException)
+            {
+                part = "refused";
+            }
+        }
+        // Arguments sent twice are refused; a list walks in one pass.
+        string again = "sent";
+        double walked = 0.0;
+        {
+            using CommandArgs list = Engine.Args();
+            list.BeginList("l"u8);
+            list.Item(1.0);
+            list.Item(2.0);
+            list.Item(4.0);
+            list.EndList();
+            foreach (JsonPart item in Engine.Call(Echo, list)["l"u8].Items)
+            {
+                walked += item.Number();
+            }
+            try
+            {
+                Engine.Call(Echo, list);
+            }
+            catch (InvalidOperationException)
+            {
+                again = "refused";
+            }
+        }
+        Engine.Execute("record", new { what = "fast", allocated, sum, all, failed, stale, twice, part, again, walked });
     }
 }

@@ -42,32 +42,49 @@ every frame, use `Engine.Call`: the arguments are written straight into a
 buffer the engine keeps, and the answer is read where the engine left it.
 
 ```csharp
-private static readonly Command GetEntity = new("get_entity"); // named once
+private static readonly Command GetCamera = new("get_camera");   // named once
+private static readonly Command SetEntity = new("set_entity");
 
 public override void OnUpdate(float deltaSeconds)
 {
+    WorldPosition eye;
+    double yaw;
+    {
+        CommandReply camera = Engine.Call(GetCamera);
+        eye = camera["position"u8].Position();      // [x, y, z], double precision
+        yaw = camera["yaw"u8].Number();             // degrees
+    }                                               // (read before the next call)
     using CommandArgs a = Engine.Args();
-    a.Number("id"u8, _door);
-    CommandReply door = Engine.Call(GetEntity, a);
-    WorldPosition at = door["position"u8].Position(); // [x, y, z], double precision
-    bool open = door["name"u8].TextIs("open door"u8);
+    a.Number("id"u8, _lantern);
+    a.Position("position"u8, new WorldPosition(eye.X, eye.Y - 0.5, eye.Z));
+    Engine.Call(SetEntity, a);
 }
 ```
 
 - Name commands once with `new Command("...")` in a `static readonly`
   field, and argument names as UTF-8 literals (`"id"u8`).
 - Arguments: `Number`, `Bool`, `Text`, `Position` (a world position in
-  double precision), `Vector` (`[x, y, z]`, float), `Rotation`
-  (`[x, y, z, w]`), and `BeginObject`/`EndObject`, `BeginList`/`Item`/
+  double precision), `Vector` (`[x, y, z]`, float), `Rotation` (a quaternion
+  `[x, y, z, w]`; entities take `{pitch, yaw, roll}` degrees: write those
+  with `BeginObject`), and `BeginObject`/`EndObject`, `BeginList`/`Item`/
   `EndList` for nested ones. One set of arguments is open at a time;
-  dispose it (`using`) after the call. NaN or infinity throws.
+  dispose it (`using`) after the call; send it once. NaN or infinity throws.
 - The answer: `reply["name"u8]` (and `[i]` for a list item) finds a part;
   read it with `Number`, `Whole`, `Id`, `Bool`, `Position`, `Vector`, `Rotation`,
   `TextIs` or `Count` (all allocate nothing), or `Text()` (allocates a
   string). A missing part reads as the fallback you give. The answer is
-  good until the next command call: reading it after another call throws.
+  good until the next command call: reading it (or any part of it) after
+  another call throws.
 - A failed command throws `CommandFailedException` (that path allocates).
 - The same commands and rules as `Execute`: only the way in and out differs.
+  Only the script's side is garbage-free: the engine still parses and
+  checks each command, so prefer commands with small answers every frame
+  (`get_entity` answers some 25 fields; while simulating, an entity's
+  live place is under `simulated`, not `position`).
+- Opening new arguments ends any still open (they refuse to write), and
+  only the main thread may open them.
+- `foreach (JsonPart item in reply["list"u8].Items)` walks a list in one
+  pass; `part[i]` and `Count` each read the list from its start.
 
 Rules the host enforces:
 
