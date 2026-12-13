@@ -4877,12 +4877,16 @@ GIANT_TEST("render: d3d12 multisampled, a hairstyle's layers of cards are one su
     u32 apart_changed = 0;
     u32 layers_changed = 0;
     int looks_apart = 0; // the layers as one surface against every layer shaded apart
+    usize looks_at = 0;
     int hair = 0;
     int floor_seen = 255;
     for (usize i = 0; i < apart_two.size(); ++i) {
         apart_changed += std::abs(apart_two[i] - apart_four[i]) > 3 ? 1u : 0u;
         layers_changed += std::abs(layers_two[i] - layers_four[i]) > 3 ? 1u : 0u;
-        looks_apart = std::max(looks_apart, std::abs(layers_four[i] - apart_four[i]));
+        if (std::abs(layers_four[i] - apart_four[i]) > looks_apart) {
+            looks_apart = std::abs(layers_four[i] - apart_four[i]);
+            looks_at = i;
+        }
         hair = std::max(hair, apart_four[i]);
         floor_seen = std::min(floor_seen, apart_four[i]);
     }
@@ -4891,6 +4895,9 @@ GIANT_TEST("render: d3d12 multisampled, a hairstyle's layers of cards are one su
                 "against %d); in layers: %u (the crossing %d against %d); layers against apart, four shaded: %d at most\n",
                 hair, floor_seen, apart_changed, apart_two[crossing], apart_four[crossing], layers_changed,
                 layers_two[crossing], layers_four[crossing], looks_apart);
+    std::printf("    most apart at pixel %u, %u: apart %d %d, in layers %d %d (two, four)\n", static_cast<u32>(looks_at % k_w),
+                static_cast<u32>(looks_at / k_w), apart_two[looks_at], apart_four[looks_at], layers_two[looks_at],
+                layers_four[looks_at]);
     GIANT_CHECK(hair > 40 && floor_seen < hair / 2);
     // Apart, the crossing holds three surfaces: two shaded leave the lower card's sample or the
     // floor's out, and the picture is another than with all of them (as for plain sheets).
