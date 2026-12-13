@@ -1710,7 +1710,16 @@ cut into tiles, one per world cell, kept in `Scene::terrain`:
   `FoliageGroundSync` sends the tiles within the largest reach (plus a
   tile) of the camera when their version changes, the crushed ones
   (`PhysicsState::take_crushed`) among them, and drops tiles two tiles
-  behind. Limits: generated foliage casts no sun shadow yet (the shadow
+  behind. A kind's two-sided material is shaded as blades
+  (`gpu::k_material_blades`, set by the renderer): at multisampled edges
+  blades of one material and any instances within 6% in depth are one
+  surface (`samples.slang`), and a blade takes the leaves' one shadow
+  lookup on its side towards the sun (soft-edged on a pixel's own
+  surface, like the ground beside it) and no screen reflection
+  (`resolve.slang`); without it a field's every pixel was an edge of
+  three blades, shaded three times over (5 to 10 ms at 4K on the owner's
+  5090). Blades still get ambient occlusion from the screen, and
+  contact shadows on faces towards the sun. Limits: generated foliage casts no sun shadow yet (the shadow
   cache plans from CPU instances), mirrors see only what the main view
   grew, at most 16 kinds and `RendererDesc::foliage_instances` (65,536)
   a frame (`last_frame.foliage.wanted` past `grown` says how many were
