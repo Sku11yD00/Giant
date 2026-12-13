@@ -44,6 +44,7 @@ giant_shaders(render
     shaders/raster.slang:ms_main:mesh:raster_ms
     shaders/raster.slang:vs_main:vertex:raster_vs
     shaders/raster.slang:vs_relief:vertex:raster_relief_vs
+    shaders/raster.slang:vs_relief_shadow:vertex:raster_relief_shadow_vs
     shaders/raster.slang:ps_main:pixel:raster_ps
     shaders/raster.slang:ps_shadow:pixel:raster_shadow_ps
     shaders/raster.slang:ms_cut:mesh:raster_cut_ms
