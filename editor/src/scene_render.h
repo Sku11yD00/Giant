@@ -95,7 +95,10 @@ struct SceneFrame {
     // Hair card materials' looks (render::Material::hair_card_look), shared
     // and capped the same way.
     std::vector<render::HairCardLook> hair_card_looks;
-    std::vector<u32> hair_card_key; // each look's ten key words (MaterialKey bits 42 to 51)
+    std::vector<std::array<u32, 3>> hair_card_maps; // each look's flow, root and ID maps (TextureLibrary refs)
+    // Each look's key words: MaterialKey bits 42 to 51, then the k_hair_key_more_words from 56.
+    static constexpr usize k_hair_key_more_words = 31;
+    std::vector<u32> hair_card_key;
     std::vector<render::Decal> decals;
     std::vector<render::LocalLight> lights; // the lamps entities and kit pieces carry (world::Lamp)
     std::vector<render::Reflector> reflectors; // the mirrors entities carry (world::Mirror)
@@ -180,6 +183,8 @@ struct SceneFrame {
     std::unordered_map<const world::MaterialMaps*, std::array<u32, 4>> maps_seen;
     // Each skin's detail map's and displacement map's refs, by address, the same way.
     std::unordered_map<const world::SkinLook*, std::array<u32, 2>> skin_seen;
+    // Each hair card look's maps' refs (flow, root, ID), by address, the same way.
+    std::unordered_map<const world::HairCardLook*, std::array<u32, 3>> hair_seen;
     // A skin material found the looks full (the table is made again when
     // an unused material holds one, freeing it).
     bool skin_refused = false;
@@ -192,8 +197,9 @@ struct SceneFrame {
         // 1 when it is, its seven values and its detail map's ref; then an
         // eye: 1 when it is, and its twelve values; then hair cards: 1
         // when it is, and their ten values; then skin's detail strength;
-        // then skin relief's displacement map's ref, its depth and levels.
-        u32 bits[56];
+        // then skin relief's displacement map's ref, its depth and levels;
+        // then hair cards' Character Creator numbers and their maps' refs.
+        u32 bits[56 + k_hair_key_more_words];
         bool operator==(const MaterialKey&) const = default;
     };
     struct MaterialHash {

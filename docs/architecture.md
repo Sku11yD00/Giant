@@ -3190,7 +3190,32 @@ parts):
   layers by their names or the JSON's "Node Type" (Hair, Eyelash, Brow,
   Beard): hair on cards, cut out by the opacity image at a low cutoff
   (0.3, the plain layers 0.2: they are painted to be blended, and
-  nothing is), from both sides.
+  nothing is), from both sides. `RLHair` also brings its own look
+  ("Custom Shader": "Image" and "Variable"): "Hair Flow Map", "Hair Root
+  Map" and "Hair ID Map" as the look's maps (TangentMapFlipGreen:
+  `flow_green_down`); "Specular Strength" as `shine`, "Secondary
+  Specular Strength" as `second_shine`, "Transmission Strength" times
+  two as `backlight` (Character Creator's usual 0.2 is the engine's
+  0.4), "AO Map Occlude All Lighting" as `depth_shade`, "BlackColor
+  Reflection Offset Z" and "WhiteColor Reflection Offset Z" as the ID
+  shifts, "Hair Roughness Map Strength" by its square root as the
+  roughness (as the public Blender importer reads it), "Diffuse
+  Strength" on the colour; "ActiveChangeHairColor" as `recolor`,
+  "UseRootTipColor" as `root_tip`, "RootColor" and "TipColor" (bytes,
+  taken as linear, as that importer does) times "RootColorStrength" and
+  "TipColorStrength" (swapped by "InvertRootTip"), and the two dyes from
+  "_1st"/"_2nd Dye Color", "Dye Strength", "Dye Distribution from
+  Grayscale" (bytes of the ID map), "Mask 1st/2nd Dye by RootMap" and
+  "Invert 1st/2nd Dye RootMap Mask". A root map makes `root_darkness`
+  0 (its roots are painted). The one CC5 export seen has "change hair
+  colour" off on every hair, so its hair shows its colour map as
+  painted, turned by its flow map, varied and shifted by its ID map,
+  with its own shine. Not read: "TangentVectorColor" (always red, the
+  tangent), the reflection offsets' X and Y, "Hair Specular Map
+  Strength" and the "Specular" and "Hair Specular Mask Map" images,
+  "RootTipBlendMode", "BaseColorMapStrength", the dyes' blend modes and
+  "add Specular", and "VertexGrayToColor" and "VertexColorStrength" (the
+  engine's meshes keep no vertex colours).
 The character's own look, its first part, is its skin with the most
 triangles, never hair, so an entity given the file is skin where the
 file's is (`take_file_look`). An entity's own `parts` still override any
@@ -3216,8 +3241,7 @@ count). Not read yet: each
 map's "Strength", the materials' "Diffuse Color", the sclera's own image
 and brightness, the masks that vary roughness and scatter over the face,
 the cavity and specular masks, the teeth and tongue's gradient occlusion
-and masks, hair's root, ID and flow maps (the hair look's own strands
-stand in), the dye and tint numbers. The expression wrinkle maps are
+and masks, hair's vertex colour tint and specular maps. The expression wrinkle maps are
 "Expression wrinkles" below.
 Two meshes of one character that share a material's name draw alike (the
 JSON is read by material name).
@@ -3681,7 +3705,7 @@ out by the base colour map's alpha (`alpha_cutoff`, `two_sided`), drawn
 with every other mesh in the visibility buffer (clusters, LOD, culling,
 shadows, the voxel world, skinning: nothing of its own, no pass, no
 sorting, no blending) and lit as hair in `resolve.slang`: `hair_cards`
-reads the look (`gpu::HairCardLook`, 48 bytes, uploaded only on frames
+reads the look (`gpu::HairCardLook`, 192 bytes, uploaded only on frames
 with such materials; the flags carry `k_material_hair_cards` and the
 look's index in the bits skin uses) and `hair_light` takes GGX's and
 Lambert's place for the sun and the lamps. The strands run along the
@@ -3721,6 +3745,59 @@ ambient light is the plain material's (no strand lobe for the sky's
 light yet), cards cast the shadows their cut-outs do (no softening for
 thin hair), and flat cards want bent normals or a normal map, as any
 highlight does.
+
+A look may carry Character Creator's own hair maps
+(`HairCardLook::flow_map`, `root_map`, `id_map`: image files over the
+mesh's uvs; `render::HairCardLook`'s texture ids; the look's buffer, now
+192 bytes, carries their read descriptors), and its colours and dyes
+below; scene files and MCP write them only when set, so other hair
+saves as it did. The flow map is cooked as a
+kind of its own (`texture::Kind::flow`, `TextureLibrary::Slot::flow`:
+linear BC5, red and green as slopes; `flow_green_down` flips green as a
+DirectX normal map's): never made unit, and its coarser levels average
+it weighted by where the strands are (the material's opacity image, else
+its colour map's alpha), so it shortens where strands cross and what
+lies between them in the map (Character Creator paints it near white,
+which as slopes is a diagonal) is no direction and never pulls the
+strands' way off at a distance. It is read in the normal maps' frame: red
+along the tangent, green along the bitangent (the one `bent_normal`
+uses, up the image), the way it points its own (`flip` is the card's).
+Its direction takes the card's own place for both highlights wherever
+it is over a quarter long, the card's making up the rest below.
+Character Creator writes strands running down its images with green 0
+and TangentMapFlipGreen 1, which comes out as the card's own way on
+straight cards (checked on the CC5 export's hair: all but a few in ten thousand of the covered texels
+of its main hairstyle's map is within 15 degrees of it), and follows the
+strands where they curl. The root and ID maps are cooked as masks
+(linear, BC4, red). The root map is how far along its strand a texel is
+in the uvs' place (`root_darkness`, the colours, the dyes); the ID map
+numbers the strands in the hash's place: lightness and the highlights'
+place vary by `variation` with it, and the highlights also move by
+`id_shift_dark` (ID 0) to `id_shift_light` (ID 1) on top of `shift`. Its
+coarser levels average neighbouring strands' IDs, which are no strand's:
+the lightness streaks fade by themselves there (the average is the
+middle), and the ID shifts and dyes go by how far the map's texels are
+the pixel's own (a strand being a few texels wide: full while a pixel
+spans two texels at most, none from four): far off every strand takes the middle of the two shifts,
+and a dye shows by the share of evenly spread IDs its range covers
+rather than by whatever range the average falls in. With `recolor` (0: off, and the colour rows of the look are
+not even read) the colour map's lightness against a mid grey (0.18,
+capped at three times) is coloured from `root_color` to `tip_color` by
+`root_tip`, then up to two dyes (`world::HairDye`) on the strands whose
+ID lies in their range (rising from `from` to `peak`, falling to `to`),
+each kept toward one end of the strands by the root map as its
+`root_mask` and `root_mask_invert` say. That colour model is ours: it
+stands for Character Creator's, whose shader is not public. Each map is
+one more texture read on a hair pixel, through the pixel's own uv
+footprint (no new derivatives; the ID map also asks its size), so a
+Character Creator hair pixel reads three textures more than other hair,
+and does a few dozen more instructions with `recolor` (and seven more
+loads of the look); a look without maps or `recolor` shades exactly as
+before, its only cost the look's third load widened to 16 bytes and a
+fourth of 16. The maps are
+asked for by the scene frame as skin's detail maps are (only on things
+with uvs) and streamed at the base colour's level (texture feedback),
+and are part of what makes two hair looks the same (MaterialKey).
 
 A character file's hairstyle comes in as hair cards by itself. The glTF
 importer keeps each material's `alphaMode`, `alphaCutoff` and

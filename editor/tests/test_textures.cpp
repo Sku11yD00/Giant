@@ -522,6 +522,85 @@ GIANT_TEST("textures: a mesh's material draws its maps once they are ready; a fi
     GIANT_CHECK(frame.materials.size() == 3);
 }
 
+GIANT_TEST("textures: hair cards' Character Creator maps are asked for (the flow map linear slopes weighted by the "
+           "opacity map; root and ID maps one linear channel) and go to the renderer with the look") {
+    rhi::DeviceDesc desc;
+    desc.backend = rhi::Backend::null;
+    auto device = rhi::create_device(desc);
+    auto renderer = render::Renderer::create(*device);
+    GIANT_CHECK(renderer != nullptr);
+    if (renderer == nullptr) return;
+    const std::filesystem::path dir = fresh_dir("giant_hair_maps_scene");
+    const std::string flow = write_png(dir / "flow.png", 16, 16, 128, 0, 128);
+    const std::string root = write_png(dir / "root.png", 16, 16, 100, 100, 100);
+    const std::string id = write_png(dir / "id.png", 16, 16, 30, 30, 30);
+    MeshLibrary meshes(renderer.get());
+    TextureLibrary textures(renderer.get(), {});
+    SceneFrame frame;
+    frame.textures = &textures;
+    world::Scene scene;
+    const std::string opacity = write_png(dir / "opacity.png", 16, 16, 255, 255, 255);
+    world::Entity hair;
+    hair.shape = world::Shape::plane;
+    hair.material.maps.opacity = opacity; // (no colour map: not drawn, but what weighs the flow)
+    world::HairCardLook look;
+    look.flow_map = flow;
+    look.flow_green_down = true;
+    look.root_map = root;
+    look.id_map = id;
+    look.recolor = 1.0f;
+    look.dyes[1].strength = 0.5f;
+    hair.material.hair_cards = look;
+    scene.add(hair);
+    world::Entity plain = hair; // the same numbers without the maps: a look of its own
+    plain.material.hair_cards->flow_map.clear();
+    plain.material.hair_cards->root_map.clear();
+    plain.material.hair_cards->id_map.clear();
+    plain.transform.position = {2.0, 0.0, 0.0};
+    scene.add(plain);
+    world::Entity dyed = hair; // another dye: a look of its own too
+    dyed.material.hair_cards->dyes[1].strength = 0.25f;
+    dyed.transform.position = {4.0, 0.0, 0.0};
+    scene.add(dyed);
+    scene_frame(scene, *renderer, meshes, frame);
+    GIANT_CHECK(frame.hair_card_looks.size() == 3);
+    // Asked for once each, by its kind (the flow map with what says where its strands are).
+    GIANT_CHECK(textures.entries().size() == 3);
+    for (const TextureLibrary::Entry& e : textures.entries()) {
+        if (e.key.path == flow) {
+            GIANT_CHECK(e.key.slot == TextureLibrary::Slot::flow && e.key.green_down && e.key.second == opacity && e.key.grey == 1);
+        } else {
+            GIANT_CHECK(e.key.slot == TextureLibrary::Slot::occlusion && (e.key.path == root || e.key.path == id));
+        }
+    }
+    GIANT_CHECK(!frame.hair_card_looks.empty() && frame.hair_card_looks[0].flow_map == render::k_no_texture); // cooking
+    textures.finish();
+    scene_frame(scene, *renderer, meshes, frame);
+    usize mapped = 0;
+    for (const render::HairCardLook& l : frame.hair_card_looks) {
+        GIANT_CHECK(l.recolor == 1.0f);
+        if (l.flow_map == render::k_no_texture) {
+            GIANT_CHECK(l.root_map == render::k_no_texture && l.id_map == render::k_no_texture);
+            continue;
+        }
+        ++mapped;
+        GIANT_CHECK(renderer->texture(l.flow_map) != nullptr && renderer->texture(l.root_map) != nullptr &&
+                    renderer->texture(l.id_map) != nullptr && l.root_map != l.id_map);
+        GIANT_CHECK(l.dyes[1].strength == 0.5f || l.dyes[1].strength == 0.25f);
+    }
+    GIANT_CHECK(mapped == 2);
+    // A colour map that is its own opacity image: its alpha says where the strands are; with no
+    // opacity image, the colour map's alpha too; with neither, nothing (all of it).
+    world::MaterialMaps maps;
+    maps.base_color = opacity;
+    maps.opacity = opacity;
+    const auto flow_key = [&](const world::MaterialMaps& m) { return textures.entry(textures.request(look, m)[0])->key; };
+    GIANT_CHECK(flow_key(maps).second == opacity && flow_key(maps).grey == 2);
+    maps.opacity.clear();
+    GIANT_CHECK(flow_key(maps).second == opacity && flow_key(maps).grey == 2);
+    GIANT_CHECK(flow_key(world::MaterialMaps{}).second.empty() && flow_key(world::MaterialMaps{}).grey == 0);
+}
+
 GIANT_TEST("textures: skin looks go to the renderer, one per skin material; their detail maps cooked as normal maps") {
     rhi::DeviceDesc desc;
     desc.backend = rhi::Backend::null;
@@ -1058,6 +1137,45 @@ GIANT_TEST("textures: set_entity takes maps, refuses missing files, and get_text
     GIANT_CHECK(commands.undo());
     GIANT_CHECK(state.scene.find(id)->material.hair_cards && !state.scene.find(id)->material.eye &&
                 state.scene.find(id)->material.hair_cards->backlight == 0.75f);
+    // Character Creator's maps, ID shifts, colours and dyes: read back as given, only when set; a missing
+    // map or a dye's peak out of its range refused; undoable.
+    GIANT_CHECK(!more.value["hair_cards"].contains("flow_map") && !more.value["hair_cards"].contains("dyes"));
+    const Json cc_look = {{"flow_map", albedo},
+                          {"flow_green_down", true},
+                          {"root_map", albedo},
+                          {"id_map", albedo},
+                          {"id_shift_dark", -0.125},
+                          {"id_shift_light", 0.25},
+                          {"recolor", 1.0},
+                          {"root_tip", 0.5},
+                          {"root_color", {0.25, 0.125, 0.0625}},
+                          {"tip_color", {0.5, 0.25, 0.125}},
+                          {"dyes", Json::array({Json{{"color", {0.0, 1.0, 0.0}}, {"strength", 0.5}, {"from", 0.25},
+                                                     {"peak", 0.5}, {"to", 0.75}, {"root_mask", 0.5},
+                                                     {"root_mask_invert", 0.25}}})}};
+    const auto cc_cards = run("set_entity", {{"id", id}, {"hair_cards", cc_look}});
+    GIANT_CHECK(cc_cards.ok);
+    if (cc_cards.ok) {
+        const Json& h = cc_cards.value["hair_cards"];
+        GIANT_CHECK(h["flow_map"] == albedo && h["flow_green_down"] == true && h["root_map"] == albedo && h["id_map"] == albedo &&
+                    h["id_shift_dark"].get<float>() == -0.125f && h["id_shift_light"].get<float>() == 0.25f &&
+                    h["recolor"].get<float>() == 1.0f && h["root_tip"].get<float>() == 0.5f &&
+                    h["root_color"][1].get<float>() == 0.125f && h["tip_color"][2].get<float>() == 0.125f &&
+                    h["backlight"].get<float>() == 0.75f);
+        GIANT_CHECK(h["dyes"].size() == 2 && h["dyes"][0]["peak"].get<float>() == 0.5f &&
+                    h["dyes"][0]["root_mask_invert"].get<float>() == 0.25f && h["dyes"][1]["strength"].get<float>() == 0.0f);
+        // What it reads back, given again, is the same look.
+        const world::HairCardLook before = *state.scene.find(id)->material.hair_cards;
+        GIANT_CHECK(run("set_entity", {{"id", id}, {"hair_cards", h}}).ok && *state.scene.find(id)->material.hair_cards == before);
+    }
+    GIANT_CHECK(!run("set_entity", {{"id", id}, {"hair_cards", {{"flow_map", (dir / "none.png").generic_string()}}}}).ok);
+    GIANT_CHECK(!run("set_entity", {{"id", id}, {"hair_cards", {{"id_shift_dark", 0.75}}}}).ok);
+    GIANT_CHECK(!run("set_entity", {{"id", id}, {"hair_cards", {{"dyes", Json::array({Json{{"from", 0.5}, {"peak", 0.25}}})}}}}).ok);
+    GIANT_CHECK(state.scene.find(id)->material.hair_cards->flow_map == albedo);
+    const auto unflowed = run("set_entity", {{"id", id}, {"hair_cards", {{"flow_map", ""}, {"dyes", Json::array()}}}});
+    GIANT_CHECK(unflowed.ok && !unflowed.value["hair_cards"].contains("flow_map") && !unflowed.value["hair_cards"].contains("dyes") &&
+                unflowed.value["hair_cards"]["id_map"] == albedo);
+    GIANT_CHECK(commands.undo() && state.scene.find(id)->material.hair_cards->flow_map == albedo);
     const auto all = run("set_entity", {{"id", id}, {"skin", {{"scatter", 0.02}}}, {"eye", {{"bulge", 0.5}}}, {"hair_cards", {{"shine", 1.5}}}});
     GIANT_CHECK(all.ok && all.value.contains("hair_cards") && !all.value.contains("skin") && !all.value.contains("eye"));
     const auto cards_off = run("set_entity", {{"id", id}, {"hair_cards", {{"on", false}}}});
@@ -1747,6 +1865,13 @@ GIANT_TEST("textures: grey roughness and metalness images cook as one; an opacit
     for (usize i = 0; i < 8; ++i) color.rgba[i * 4 + 3] = 200;
     TextureLibrary::take_opacity(color, metal);
     GIANT_CHECK(color.rgba[3] == 0 && color.rgba[3 * 4 + 3] == 157 && color.rgba[3 * 4] == 90);
+    // Or another image's alpha (a flow map weighted by its colour map's).
+    texture::Image flow = rough;
+    for (usize i = 0; i < 8; ++i) flow.rgba[i * 4 + 3] = 255;
+    texture::Image covered = rough;
+    for (usize i = 0; i < 8; ++i) covered.rgba[i * 4 + 3] = i < 4 ? u8{0} : u8{255};
+    TextureLibrary::take_coverage(flow, covered, true);
+    GIANT_CHECK(flow.rgba[3] == 0 && flow.rgba[5 * 4 + 3] == 255 && flow.rgba[5 * 4] == rough.rgba[5 * 4]);
 
     // Through the library: a material's maps ask for one texture of the two images.
     const std::filesystem::path dir = fresh_dir("giant_texture_grey");

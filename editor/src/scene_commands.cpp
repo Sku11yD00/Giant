@@ -1237,10 +1237,16 @@ void request_scene_textures(EditorState& state) {
             state.textures->request_displacement(s);
         }
     };
+    // Hair cards' own maps (Character Creator's flow, root and ID maps), the same way.
+    const auto hair_maps = [](const world::Material& m) {
+        return m.hair_cards && !m.skin && !m.eye &&
+               (!m.hair_cards->flow_map.empty() || !m.hair_cards->root_map.empty() || !m.hair_cards->id_map.empty());
+    };
     const auto ask = [&](world::Shape shape, const std::string& mesh, const world::Material& m) {
         // An eye is never skin too, so its skin (only code can set both) asks for nothing.
         const bool detail = skin_maps(m);
-        if (m.maps.empty() && !detail) return;
+        const bool hair = hair_maps(m);
+        if (m.maps.empty() && !detail && !hair) return;
         bool uvs = shape == world::Shape::cube || shape == world::Shape::sphere || shape == world::Shape::plane;
         if (shape == world::Shape::mesh && state.meshes != nullptr) {
             const MeshLibrary::Mesh* found = state.meshes->find_normalized(mesh);
@@ -1249,6 +1255,7 @@ void request_scene_textures(EditorState& state) {
         if (!uvs) return;
         if (!m.maps.empty()) state.textures->request(m.maps);
         if (detail) ask_skin(*m.skin);
+        if (hair) state.textures->request(*m.hair_cards, m.maps);
     };
     // The other parts of a mesh drawn in parts: the file's looks (entities and placed kits' pieces).
     // (`looks`: an entity's own for the parts it names, in place of the file's.)
@@ -1267,6 +1274,7 @@ void request_scene_textures(EditorState& state) {
             if (found->parts[p].hidden && look == &*found->parts[p].material) continue; // not drawn
             if (!look->maps.empty()) state.textures->request(look->maps);
             if (skin_maps(*look)) ask_skin(*look->skin);
+            if (hair_maps(*look)) state.textures->request(*look->hair_cards, look->maps);
         }
     };
     for (const Entity& e : state.scene.entities()) {

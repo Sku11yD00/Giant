@@ -181,6 +181,36 @@ struct HairCardLook {
     float depth_shade = 0.5f;   // 0 to 1
     bool along_u = false;
     bool flip = false;
+    // Character Creator's hair maps (linear, over the mesh's uvs; k_no_texture: none, and the
+    // uvs and hashed strands above stand in; each is one more texture read on a hair pixel):
+    // `flow_map` each texel's strand direction (R along +u, G up the image, as a normal map's
+    // slopes) for both highlights; `root_map` (R) how far along its strand a texel is, 0 at the
+    // root, in the uvs' place; `id_map` (R) each strand's own number, in the hash's place: its
+    // lightness and highlights vary by it, moved by `id_shift_dark` (ID 0) to `id_shift_light`
+    // (ID 1), -0.5 to 0.5, on top of `shift`.
+    TextureId flow_map = k_no_texture;
+    TextureId root_map = k_no_texture;
+    TextureId id_map = k_no_texture;
+    float id_shift_dark = 0.0f;
+    float id_shift_light = 0.0f;
+    // `recolor` (0 to 1; 0: the colour map as it is, and no cost) of the colour gives way to one
+    // made from its lightness: `root_tip` (0 to 1) of `root_color` at the roots blending to
+    // `tip_color` at the tips (linear), and over it each dye on the strands whose ID lies in its
+    // range (Dye: by the ID map alone; none without one).
+    float recolor = 0.0f;
+    float root_tip = 1.0f;
+    Vec3 root_color{0.14f, 0.07f, 0.045f};
+    Vec3 tip_color{0.33f, 0.18f, 0.12f};
+    struct Dye {
+        Vec3 color{1.0f, 1.0f, 1.0f};
+        float strength = 0.0f; // 0 to 1
+        float from = 0.1f;     // IDs from..to (0 to 1), wholly at peak
+        float peak = 0.2f;
+        float to = 0.3f;
+        float root_mask = 0.0f;        // 0 to 1: that much of it fades out toward the roots
+        float root_mask_invert = 0.0f; // 0 to 1: toward the tips instead
+    };
+    Dye dyes[2];
 };
 
 inline constexpr u32 k_no_skin_look = ~0u;
@@ -2539,6 +2569,7 @@ private:
         TextureId detail = k_no_texture; // skin's detail normals
         u32 detail_levels = 0;           // finer than the uvs' by its tiling
         TextureId displacement = k_no_texture; // skin relief's, over the uvs
+        std::array<TextureId, 3> hair{k_no_texture, k_no_texture, k_no_texture}; // hair cards' flow, root, ID maps
     };
     std::vector<FeedbackMaterial> m_feedback_materials[3];
     std::vector<FeedbackMaterial> m_feedback_now; // this frame's (moved into its slot)

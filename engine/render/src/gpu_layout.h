@@ -683,10 +683,34 @@ struct HairCardLook {
     float depth_shade;
     float along_u; // 1: the strands run along u
     float flip;    // 1: the roots are at 1
-    float pad[2];
+    float id_shift_dark;
+    float id_shift_light;
+    u32 flow_map; // read descriptors (rhi::k_no_descriptor: none)
+    u32 root_map;
+    u32 id_map;
+    float recolor; // 0: the colour rows below are not read
+    float root_color[3];
+    float root_tip;
+    float tip_color[3];
+    float pad;
+    struct Dye {
+        float color[3];
+        float strength;
+        float from; // from <= peak <= to
+        float peak;
+        float to;
+        float root_mask;
+        float root_mask_invert;
+        float pad[3];
+    };
+    Dye dyes[2];
 };
-static_assert(sizeof(HairCardLook) == 48);
-inline constexpr u32 k_hair_card_look_bytes = 48; // resolve.slang's
+static_assert(sizeof(HairCardLook::Dye) == 48);
+static_assert(offsetof(HairCardLook, along_u) == 32 && offsetof(HairCardLook, flow_map) == 48 &&
+              offsetof(HairCardLook, root_color) == 64 && offsetof(HairCardLook, tip_color) == 80 &&
+              offsetof(HairCardLook, dyes) == 96);
+static_assert(sizeof(HairCardLook) == 192);
+inline constexpr u32 k_hair_card_look_bytes = 192; // resolve.slang's
 
 // An eye look (render::EyeLook, cleaned): resolve.slang's eye_surface.
 struct EyeLook {

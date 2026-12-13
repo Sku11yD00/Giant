@@ -300,6 +300,34 @@ struct EyeLook {
 // ones take less of the lights too, by `depth_shade` (0 to 1). Cheaper
 // than strands by far and the same at every distance: for crowds and
 // open worlds.
+// A hair card look may carry Character Creator's own hair maps (image
+// files over the mesh's uvs, linear; "" for none, then the cards' uvs and
+// the hashed strands above stand in): `flow_map`, each texel's strand
+// direction in the normal maps' frame (red along +u, green up the image;
+// `flow_green_down`: down), which turns both highlights; `root_map`, grey
+// from a strand's root (0) to its tip (1), which takes the uvs' place for
+// how far along the strand a texel is; `id_map`, grey, each strand's own
+// number, which takes the hash's place: a strand's lightness and its
+// highlights' place vary by it, and the highlights move by `id_shift_dark`
+// for 0 to `id_shift_light` for 1 (each -0.5 to 0.5) on top of `shift`.
+// `recolor` (0 to 1) of the colour map gives way to a colour made from
+// its lightness: `root_tip` (0 to 1) of a blend from `root_color` at the
+// roots to `tip_color` at the tips (linear, 0 to 1; the root map's), and
+// over it up to two dyes (HairDye) on the strands whose ID falls in their
+// range. Character Creator's hair imports with these (cc_character.h).
+struct HairDye {
+    Vec3 color{1.0f, 1.0f, 1.0f}; // linear, 0 to 1
+    float strength = 0.0f;        // 0 to 1 (0: none)
+    // The strands it dyes: IDs from `from` to `to` (0 to 1), wholly at `peak`.
+    float from = 0.1f;
+    float peak = 0.2f;
+    float to = 0.3f;
+    // How much it is kept to one end of the strands by the root map: `root_mask` (0 to 1) of it
+    // fades from the tips (none at the roots); `root_mask_invert` (0 to 1) turns that toward the roots.
+    float root_mask = 0.0f;
+    float root_mask_invert = 0.0f;
+    bool operator==(const HairDye&) const = default;
+};
 struct HairCardLook {
     float shine = 1.0f;
     float second_shine = 0.6f;
@@ -311,6 +339,17 @@ struct HairCardLook {
     float depth_shade = 0.5f;
     bool along_u = false;
     bool flip = false;
+    std::string flow_map;
+    bool flow_green_down = false;
+    std::string root_map;
+    std::string id_map;
+    float id_shift_dark = 0.0f;
+    float id_shift_light = 0.0f;
+    float recolor = 0.0f;
+    float root_tip = 1.0f;
+    Vec3 root_color{0.14f, 0.07f, 0.045f};
+    Vec3 tip_color{0.33f, 0.18f, 0.12f};
+    HairDye dyes[2];
     bool operator==(const HairCardLook&) const = default;
 };
 

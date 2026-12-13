@@ -30,6 +30,7 @@ rhi::Format format_for(const CookOptions& options) {
     case Kind::normal: return rhi::Format::bc5_unorm;
     case Kind::roughness_metal: return rhi::Format::bc5_unorm;
     case Kind::mask: return rhi::Format::bc4_unorm;
+    case Kind::flow: return rhi::Format::bc5_unorm;
     }
     return rhi::Format::unknown;
 }
@@ -75,7 +76,8 @@ bool cooks_to(Kind kind, rhi::Format format) {
     switch (kind) {
     case Kind::color: return format == rhi::Format::bc7_srgb || format == rhi::Format::bc1_srgb;
     case Kind::normal:
-    case Kind::roughness_metal: return format == rhi::Format::bc5_unorm;
+    case Kind::roughness_metal:
+    case Kind::flow: return format == rhi::Format::bc5_unorm;
     case Kind::mask: return format == rhi::Format::bc4_unorm;
     }
     return false;
@@ -351,7 +353,7 @@ bool read_file(std::span<const u8> file, Cooked& out, std::string& error) {
         return false;
     }
     const u32 kind = get32(h + 8);
-    if (kind > static_cast<u32>(Kind::mask)) {
+    if (kind > static_cast<u32>(Kind::flow)) {
         error = "a .gtex texture of an unknown kind";
         return false;
     }

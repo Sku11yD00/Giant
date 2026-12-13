@@ -19,6 +19,10 @@ namespace {
 
 // SceneFrame::skin_key's words a look: MaterialKey bits 19 to 27, then 52 to 55.
 constexpr usize k_skin_key_words = 13;
+// A hair card look's key words: MaterialKey bits 42 to 51, then from k_hair_key_more on
+// (SceneFrame::k_hair_key_more_words of them: Character Creator's numbers and maps).
+constexpr usize k_hair_key_more = 56;
+constexpr usize k_hair_key_words = 10 + SceneFrame::k_hair_key_more_words;
 
 // Unique in the process: a renderer handed cells by another SceneFrame
 // never takes one version for another.
@@ -180,12 +184,31 @@ u32 material_index(const world::Material& m, SceneFrame& out, bool textured = fa
                                e.painted ? 1.0f : 0.0f, e.cornea_roughness, e.bulge, e.shade};
         std::memcpy(&key.bits[29], eye, sizeof(eye));
     }
+    std::array<u32, 3> hair_maps{TextureLibrary::k_no_ref, TextureLibrary::k_no_ref, TextureLibrary::k_no_ref};
     if (m.hair_cards && !m.skin && !m.eye && !terrain) {
         const world::HairCardLook& h = *m.hair_cards;
+        // Its own maps, as skin's are asked for (only drawn on something with uvs).
+        if (out.textures != nullptr && textured && (!h.flow_map.empty() || !h.root_map.empty() || !h.id_map.empty())) {
+            const auto [seen, added] = out.hair_seen.try_emplace(&h);
+            if (added) seen->second = out.textures->request(h, m.maps);
+            hair_maps = seen->second;
+        }
         key.bits[41] = 1u;
         const float cards[10] = {h.shine,   h.second_shine, h.shift,       h.backlight,          h.root_darkness,
                                  h.strands, h.variation,    h.depth_shade, h.along_u ? 1.0f : 0.0f, h.flip ? 1.0f : 0.0f};
         std::memcpy(&key.bits[42], cards, sizeof(cards));
+        const world::HairDye& d0 = h.dyes[0];
+        const world::HairDye& d1 = h.dyes[1];
+        const float more[24] = {h.id_shift_dark, h.id_shift_light, h.recolor,       h.root_tip,     h.root_color.x,
+                                h.root_color.y,  h.root_color.z,   h.tip_color.x,   h.tip_color.y,  h.tip_color.z,
+                                d0.color.x,      d0.color.y,       d0.color.z,      d0.strength,    d0.from,
+                                d0.peak,         d0.to,            d0.root_mask,    d0.root_mask_invert, d1.color.x,
+                                d1.color.y,      d1.color.z,       d1.strength,     d1.from};
+        const float tail[4] = {d1.peak, d1.to, d1.root_mask, d1.root_mask_invert};
+        static_assert(SceneFrame::k_hair_key_more_words == 24 + 4 + 3);
+        std::memcpy(&key.bits[k_hair_key_more], more, sizeof(more));
+        std::memcpy(&key.bits[k_hair_key_more + 24], tail, sizeof(tail));
+        std::copy(hair_maps.begin(), hair_maps.end(), key.bits + k_hair_key_more + 28);
     }
     // Glass (the look's own; never the ground's).
     const bool glass = m.glass && !terrain;
@@ -281,7 +304,9 @@ u32 material_index(const world::Material& m, SceneFrame& out, bool textured = fa
         // Hair cards: looks alike shared the same way.
         if (key.bits[41] != 0u) {
             for (usize l = 0; l < out.hair_card_looks.size() && r.hair_card_look == render::k_no_hair_card_look; ++l) {
-                if (std::memcmp(&out.hair_card_key[l * 10], &key.bits[42], 10 * sizeof(u32)) == 0) {
+                const u32* known = &out.hair_card_key[l * k_hair_key_words];
+                if (std::memcmp(known, &key.bits[42], 10 * sizeof(u32)) == 0 &&
+                    std::memcmp(known + 10, &key.bits[k_hair_key_more], SceneFrame::k_hair_key_more_words * sizeof(u32)) == 0) {
                     r.hair_card_look = static_cast<u32>(l);
                 }
             }
@@ -291,6 +316,8 @@ u32 material_index(const world::Material& m, SceneFrame& out, bool textured = fa
             } else if (r.hair_card_look == render::k_no_hair_card_look) {
                 const world::HairCardLook& h = *m.hair_cards;
                 out.hair_card_key.insert(out.hair_card_key.end(), &key.bits[42], &key.bits[52]);
+                out.hair_card_key.insert(out.hair_card_key.end(), &key.bits[k_hair_key_more],
+                                         &key.bits[k_hair_key_more + SceneFrame::k_hair_key_more_words]);
                 render::HairCardLook look;
                 look.shine = h.shine;
                 look.second_shine = h.second_shine;
@@ -302,8 +329,31 @@ u32 material_index(const world::Material& m, SceneFrame& out, bool textured = fa
                 look.depth_shade = h.depth_shade;
                 look.along_u = h.along_u;
                 look.flip = h.flip;
+                if (out.textures != nullptr) {
+                    look.flow_map = out.textures->id(hair_maps[0]);
+                    look.root_map = out.textures->id(hair_maps[1]);
+                    look.id_map = out.textures->id(hair_maps[2]);
+                }
+                look.id_shift_dark = h.id_shift_dark;
+                look.id_shift_light = h.id_shift_light;
+                look.recolor = h.recolor;
+                look.root_tip = h.root_tip;
+                look.root_color = h.root_color;
+                look.tip_color = h.tip_color;
+                for (usize i = 0; i < 2; ++i) {
+                    const world::HairDye& from = h.dyes[i];
+                    render::HairCardLook::Dye& to = look.dyes[i];
+                    to.color = from.color;
+                    to.strength = from.strength;
+                    to.from = from.from;
+                    to.peak = from.peak;
+                    to.to = from.to;
+                    to.root_mask = from.root_mask;
+                    to.root_mask_invert = from.root_mask_invert;
+                }
                 r.hair_card_look = static_cast<u32>(out.hair_card_looks.size());
                 out.hair_card_looks.push_back(look);
+                out.hair_card_maps.push_back(hair_maps);
             }
         }
         if (out.textures != nullptr) set_textures(r, refs, *out.textures, w.alpha_cutoff);
@@ -1067,6 +1117,7 @@ void start_over(const world::Scene& scene, const TerrainMeshes* terrain, const F
     out.eye_key.clear();
     out.eye_refused = false;
     out.hair_card_looks.clear();
+    out.hair_card_maps.clear();
     out.hair_card_key.clear();
     out.hair_cards_refused = false;
     out.material_textures.clear();
@@ -1435,6 +1486,7 @@ void scene_frame(world::Scene& scene, const render::Renderer& renderer, const Me
     out.cells_rebuilt = 0;
     out.maps_seen.clear(); // the scene may have changed since: its materials' addresses with it
     out.skin_seen.clear();
+    out.hair_seen.clear();
     out.poses = poses;
     out.swings = swings;
     out.walkers = walkers;
@@ -1708,6 +1760,12 @@ void scene_frame(world::Scene& scene, const render::Renderer& renderer, const Me
             if (look < out.skin_displacement.size() && out.skin_displacement[look] != TextureLibrary::k_no_ref) {
                 used.push_back(out.skin_displacement[look]);
             }
+            const u32 hair = out.material_kind[i].hair_card_look;
+            if (hair < out.hair_card_maps.size()) {
+                for (const u32 ref : out.hair_card_maps[hair]) {
+                    if (ref != TextureLibrary::k_no_ref) used.push_back(ref);
+                }
+            }
         }
         for (const SceneFrame::Face& face : out.faces) {
             if (face.entity == 0) continue;
@@ -1748,6 +1806,11 @@ void scene_frame(world::Scene& scene, const render::Renderer& renderer, const Me
         for (usize i = 0; i < out.skin_looks.size(); ++i) {
             out.skin_looks[i].detail_normal = out.textures->id(out.skin_detail[i]);
             out.skin_looks[i].displacement = out.textures->id(out.skin_displacement[i]);
+        }
+        for (usize i = 0; i < out.hair_card_looks.size(); ++i) {
+            out.hair_card_looks[i].flow_map = out.textures->id(out.hair_card_maps[i][0]);
+            out.hair_card_looks[i].root_map = out.textures->id(out.hair_card_maps[i][1]);
+            out.hair_card_looks[i].id_map = out.textures->id(out.hair_card_maps[i][2]);
         }
     }
     if (!layout && out.cells_rebuilt == 0) {

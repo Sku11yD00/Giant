@@ -555,6 +555,9 @@ GIANT_TEST("mod worlds: a mod's kits are added or take the place of the world's,
     mod.kits[1].pieces[1].mesh = "mod:art/spare.glb";
     mod.kits[1].pieces[1].material.skin = SkinLook{};
     mod.kits[1].pieces[1].material.skin->detail_normal = "mod:art/grain.png";
+    mod.kits[1].pieces[0].material.hair_cards = HairCardLook{};
+    mod.kits[1].pieces[0].material.hair_cards->flow_map = "mod:art/flow.png";
+    mod.kits[1].pieces[0].material.hair_cards->id_map = "shared/id.png";
     ModWorld back;
     GIANT_CHECK(!mod.empty() && !load_mod_world(save_mod_world(mod), back) && back == mod && has_mod_own_files(mod));
     GIANT_CHECK(load_error(R"(,"kits":[{"name":"a","pieces":[]}])").find("kits[0].pieces") != std::string::npos);
@@ -569,13 +572,18 @@ GIANT_TEST("mod worlds: a mod's kits are added or take the place of the world's,
     wrong.kits[1].pieces[1].material.skin->detail_normal = "mod:../grain.png";
     GIANT_CHECK(check_mod_files(wrong).value_or("").find("kits[1].pieces[1].material.skin.detail_normal") == 0);
     wrong = mod;
+    wrong.kits[1].pieces[0].material.hair_cards->root_map = "mod:../root.png";
+    GIANT_CHECK(check_mod_files(wrong).value_or("").find("kits[1].pieces[0].material.hair_cards.root_map") == 0);
+    wrong = mod;
     wrong.kits[1].pieces[1].mesh = "c:/spare.glb";
     GIANT_CHECK(check_mod_files(wrong).value_or("").find("kits[1].pieces[1].mesh") == 0);
     ModWorld resolved = mod;
     GIANT_CHECK(!resolve_mod_files(resolved, "w/mods/forts") && resolved.kits[1].pieces[0].mesh == "w/mods/forts/art/tower.glb" &&
                 resolved.kits[1].pieces[0].material.maps.base_color == "w/mods/forts/art/tower.png" && resolved.kits[0] == mod.kits[0] &&
                 resolved.kits[1].pieces[1].mesh == "w/mods/forts/art/spare.glb" &&
-                resolved.kits[1].pieces[1].material.skin->detail_normal == "w/mods/forts/art/grain.png");
+                resolved.kits[1].pieces[1].material.skin->detail_normal == "w/mods/forts/art/grain.png" &&
+                resolved.kits[1].pieces[0].material.hair_cards->flow_map == "w/mods/forts/art/flow.png" &&
+                resolved.kits[1].pieces[0].material.hair_cards->id_map == "shared/id.png");
     // Laid over the world: the house replaced whole, the watchtower added, the shed as it was.
     World w;
     const World before = w;

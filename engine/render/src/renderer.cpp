@@ -1955,6 +1955,9 @@ void Renderer::read_texture_feedback() {
         for (const TextureId id : m.textures) {
             note_wanted(id, value - 1);
         }
+        for (const TextureId id : m.hair) {
+            note_wanted(id, value - 1);
+        }
         note_wanted(m.detail, value - 1 + m.detail_levels);
         note_wanted(m.displacement, value - 1);
     }
@@ -5040,15 +5043,24 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
                 displacement = frame.skin_looks[m.skin_look].displacement;
             }
         }
+        // Hair cards' own maps (Character Creator's flow, root and ID maps): over the same uvs
+        // as the base colour, so wanted as sharp as it.
+        std::array<TextureId, 3> hair{k_no_texture, k_no_texture, k_no_texture};
+        if ((m_gpu_materials.back().flags & gpu::k_material_hair_cards) != 0u) {
+            const HairCardLook& look = frame.hair_card_looks[m.hair_card_look];
+            hair = {look.flow_map, look.root_map, look.id_map};
+        }
         if (m.terrain || (detail == k_no_texture && displacement == k_no_texture &&
-                          std::all_of(ids.begin(), ids.end(), [](TextureId id) { return id == k_no_texture; }))) {
+                          std::all_of(ids.begin(), ids.end(), [](TextureId id) { return id == k_no_texture; }) &&
+                          std::all_of(hair.begin(), hair.end(), [](TextureId id) { return id == k_no_texture; }))) {
             continue; // (ground: the layers' textures are wanted below)
         }
         if (i < k_feedback_materials) {
-            m_feedback_now.push_back({static_cast<u32>(i), ids, detail, detail_levels, displacement});
+            m_feedback_now.push_back({static_cast<u32>(i), ids, detail, detail_levels, displacement, hair});
             m_feedback_count = static_cast<u32>(i + 1);
         } else {
             for (const TextureId id : ids) note_wanted(id, k_sharpest);
+            for (const TextureId id : hair) note_wanted(id, k_sharpest);
             note_wanted(detail, k_sharpest);
             note_wanted(displacement, k_sharpest);
         }
@@ -5154,7 +5166,10 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
         data.hair_card_looks = cmd.allocate(static_cast<u32>(looks * sizeof(gpu::HairCardLook)));
         if (data.hair_card_looks.data != nullptr) {
             for (usize i = 0; i < looks; ++i) {
-                const gpu::HairCardLook g = to_gpu(frame.hair_card_looks[i]);
+                const HairCardLook& look = frame.hair_card_looks[i];
+                const gpu::HairCardLook g =
+                    to_gpu(look, texture_descriptor(look.flow_map, false), texture_descriptor(look.root_map, false),
+                           texture_descriptor(look.id_map, false));
                 std::memcpy(data.hair_card_looks.data + i * sizeof(gpu::HairCardLook), &g, sizeof(g));
             }
             data.hair_card_look_count = static_cast<u32>(looks);

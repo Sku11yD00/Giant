@@ -7175,6 +7175,143 @@ GIANT_TEST("render: d3d12 hair cards: a highlight across the strands and not alo
     device->destroy(target);
 }
 
+GIANT_TEST("render: d3d12 hair cards from Character Creator's maps: the flow map turns the highlight, the root map "
+           "places the roots, the ID map's strands take a dye") {
+    rhi::DeviceDesc desc;
+    desc.backend = rhi::Backend::d3d12;
+    desc.software_adapter = true;
+    desc.debug_layer = true;
+    auto device = rhi::create_device(desc);
+    if (device == nullptr) return; // not on Windows
+    auto renderer = Renderer::create(*device);
+    GIANT_CHECK(renderer != nullptr);
+    if (renderer == nullptr) return;
+    constexpr u32 k_w = 64, k_h = 64;
+    rhi::TextureDesc target_desc;
+    target_desc.width = k_w;
+    target_desc.height = k_h;
+    target_desc.format = rhi::Format::rgba8_srgb;
+    target_desc.usage = rhi::TextureUsage::render_target;
+    const rhi::TextureHandle target = device->create_texture(target_desc);
+    // One linear texel colour over a 4 by 4 map.
+    const auto solid = [&](u8 r, u8 g, u8 b) {
+        std::vector<u8> texels(64);
+        for (usize i = 0; i < 16; ++i) {
+            texels[i * 4] = r;
+            texels[i * 4 + 1] = g;
+            texels[i * 4 + 2] = b;
+            texels[i * 4 + 3] = 255;
+        }
+        return renderer->add_texture(material_desc(4, 4, rhi::Format::rgba8_unorm), texels);
+    };
+    const TextureId flow_u = solid(255, 128, 128); // the strands along +u
+    const TextureId flow_v = solid(128, 255, 128); // along the bitangent, as the card's own
+    const TextureId roots = solid(0, 0, 0);        // every texel a root
+    const TextureId tips = solid(255, 255, 255);   // every texel a tip
+    const TextureId middle = solid(128, 128, 128); // every strand ID 0.5
+    GIANT_CHECK(flow_u != k_no_texture && flow_v != k_no_texture && roots != k_no_texture && middle != k_no_texture);
+    // A 1 m square as one card (its uvs 0 to 1), seen from 0.5 m straight above.
+    std::vector<Instance> instances(1);
+    instances[0].mesh = renderer->builtin(BuiltinMesh::plane);
+    instances[0].position = DVec3{300.0, 0.0, 0.0};
+    std::vector<Material> materials(1);
+    materials[0].base_color = {0.5f, 0.5f, 0.5f};
+    materials[0].roughness = 0.4f;
+    materials[0].hair_card_look = 0;
+    std::vector<HairCardLook> looks(1);
+    looks[0].shine = 4.0f;
+    looks[0].second_shine = 0.0f;
+    looks[0].shift = 0.0f;
+    looks[0].backlight = 0.0f;
+    looks[0].root_darkness = 0.0f;
+    looks[0].variation = 0.0f;
+    FrameInput frame;
+    frame.settings.auto_exposure = false;
+    frame.settings.bloom = false;
+    frame.settings.shadows = false;
+    frame.settings.gi = false;
+    frame.settings.physical_sky = false;
+    frame.settings.reflections = false;
+    frame.settings.screen_space_reflections = false;
+    frame.settings.antialiasing = false;
+    frame.settings.ambient_occlusion = false;
+    frame.settings.contact_shadows = false;
+    frame.view.position = {300.0, 0.5, 0.0};
+    frame.view.orientation = quat_from_axis_angle({1.0f, 0.0f, 0.0f}, -1.5707963f);
+    frame.lighting.background = {0.0f, 0.0f, 0.0f};
+    frame.lighting.sun_light = {3.0f, 3.0f, 3.0f};
+    frame.lighting.sky_light = {0.0f, 0.0f, 0.0f};
+    frame.lighting.ground_light = {0.0f, 0.0f, 0.0f};
+    const auto draw = [&](Vec3 sun) {
+        frame.lighting.sun_direction = normalize_or_zero(sun);
+        frame.instances = instances;
+        frame.materials = materials;
+        frame.hair_card_looks = looks;
+        for (int i = 0; i < 4; ++i) {
+            rhi::CommandList* cmd = device->begin_frame(nullptr);
+            GIANT_CHECK(cmd != nullptr);
+            if (cmd != nullptr) {
+                renderer->render(*cmd, target, frame);
+                device->end_frame();
+            }
+        }
+        device->wait_idle();
+        return device->read_texture(target);
+    };
+    // The middle pixel's channel (-1: no image), and its three summed.
+    const auto channel = [](const std::vector<u8>& image, u32 c) {
+        const usize i = (static_cast<usize>(32) * k_w + 32) * 4 + c;
+        return i < image.size() ? static_cast<int>(image[i]) : -1;
+    };
+    const auto sum = [&](const std::vector<u8>& image) { return channel(image, 0) + channel(image, 1) + channel(image, 2); };
+    const Vec3 over_x{1.0f, 1.0f, 0.0f};
+    const Vec3 over_z{0.0f, 1.0f, 1.0f};
+    const Vec3 above{0.0f, 1.0f, 0.0f};
+    // The flow map turns the band: along u it lies as `along_u` lays it, along the bitangent as the card's own.
+    const int card_x = sum(draw(over_x));
+    const int card_z = sum(draw(over_z));
+    looks[0].flow_map = flow_u;
+    const int u_x = sum(draw(over_x));
+    const int u_z = sum(draw(over_z));
+    looks[0].flow_map = flow_v;
+    const int v_x = sum(draw(over_x));
+    const int v_z = sum(draw(over_z));
+    looks[0].flow_map = k_no_texture;
+    // The root map in the uvs' place: all roots, darkened whole; all tips, not at all.
+    looks[0].shine = 0.0f;
+    looks[0].root_darkness = 1.0f;
+    looks[0].root_map = roots;
+    const int at_roots = sum(draw(above));
+    looks[0].root_map = tips;
+    const int at_tips = sum(draw(above));
+    looks[0].root_darkness = 0.0f;
+    // Recoloured: red at the roots, blue at the tips; then a green dye on strands of ID 0.5.
+    looks[0].recolor = 1.0f;
+    looks[0].root_color = {1.0f, 0.0f, 0.0f};
+    looks[0].tip_color = {0.0f, 0.0f, 1.0f};
+    looks[0].root_map = roots;
+    const std::vector<u8> red = draw(above);
+    looks[0].id_map = middle;
+    looks[0].dyes[0].color = {0.0f, 1.0f, 0.0f};
+    looks[0].dyes[0].strength = 1.0f;
+    looks[0].dyes[0].from = 0.25f;
+    looks[0].dyes[0].peak = 0.5f;
+    looks[0].dyes[0].to = 0.75f;
+    const std::vector<u8> green = draw(above);
+    std::printf("    hair card maps: card %d %d, flow along u %d %d, along v %d %d; roots %d, tips %d; "
+                "red %d %d %d, dyed %d %d %d\n",
+                card_x, card_z, u_x, u_z, v_x, v_z, at_roots, at_tips, channel(red, 0), channel(red, 1), channel(red, 2),
+                channel(green, 0), channel(green, 1), channel(green, 2));
+    GIANT_CHECK(card_x >= 0 && std::abs(card_x - card_z) > 60);
+    GIANT_CHECK(std::abs(u_x - u_z) > 60 && (u_x > u_z) != (card_x > card_z));
+    GIANT_CHECK(std::abs(v_x - v_z) > 60 && (v_x > v_z) == (card_x > card_z));
+    GIANT_CHECK(at_roots >= 0 && at_roots < 12 && at_tips > 100);
+    GIANT_CHECK(channel(red, 0) > channel(red, 2) + 60 && channel(red, 1) < 30);
+    GIANT_CHECK(channel(green, 1) > channel(green, 0) + 60 && channel(green, 1) > channel(green, 2) + 60);
+    GIANT_CHECK(!device->device_lost() && device->validation_errors() == 0);
+    device->destroy(target);
+}
+
 GIANT_TEST("render: d3d12 terrain layers: grass on the level, rock on the steep, snow up high") {
     rhi::DeviceDesc desc;
     desc.backend = rhi::Backend::d3d12;
