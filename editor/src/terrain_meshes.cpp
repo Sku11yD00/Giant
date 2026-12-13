@@ -63,6 +63,17 @@ TileSurface tile_surface(const TileHeights& in) {
     const auto ground = [&](u32 i, u32 j) { return !std::isnan(h(i + 1, j + 1)); }; // vertex (i, j)
     out.mesh.vertices.resize(usize{row} * row);
     out.edge.resize(usize{row} * row);
+    // Which edge vertices are locked: with skirts, every (n / 8)th (corners included), so far
+    // levels thin the edges too (each locked one hangs a skirt; a neighbour drawn at another level
+    // may leave a sliver no wider than its error, under a pixel, and the skirts fill it). Every
+    // one locked kept a 64-sample tile at 1,280 triangles at its farthest, 1,024 of them skirt;
+    // now about 100. Without skirts every edge vertex is locked, so tiles meet exactly.
+    const u32 stride = in.skirt > 0.0f ? std::max(1u, n / 8) : 1u;
+    const auto locked = [&](u32 i, u32 j) {
+        const bool x_edge = i == 0 || i == n;
+        const bool z_edge = j == 0 || j == n;
+        return (x_edge && j % stride == 0) || (z_edge && i % stride == 0) || (x_edge && j == n) || (z_edge && i == n);
+    };
     for (u32 j = 0; j <= n; ++j) {
         for (u32 i = 0; i <= n; ++i) {
             const usize v = usize{j} * row + i;
@@ -71,7 +82,7 @@ TileSurface tile_surface(const TileHeights& in) {
             const float dz = slope(h(i + 1, j), y, h(i + 1, j + 2), s);
             out.mesh.vertices[v].position = {static_cast<float>(i) * s, y, static_cast<float>(j) * s};
             out.mesh.vertices[v].normal = normalize_or_zero(Vec3{-dx, 1.0f, -dz}); // y is 1: never zero
-            out.edge[v] = (i == 0 || j == 0 || i == n || j == n) ? 1 : 0;
+            out.edge[v] = locked(i, j) ? 1 : 0;
         }
     }
     out.mesh.indices.reserve(usize{n} * n * 6);
@@ -98,7 +109,7 @@ TileSurface tile_surface(const TileHeights& in) {
             geometry::Vertex bottom = out.mesh.vertices[v];
             bottom.position.y -= in.skirt;
             out.mesh.vertices.push_back(bottom);
-            out.edge.push_back(1);
+            out.edge.push_back(out.edge[v]); // (locked under a locked top: the wall thins with its edge)
             return static_cast<u32>(out.mesh.vertices.size() - 1);
         };
         const auto edge = [&](u32 i0, u32 j0, u32 di, u32 dj) {

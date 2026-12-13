@@ -1378,7 +1378,14 @@ cut into tiles, one per world cell, kept in `Scene::terrain`:
   job makes the triangles and normals and runs `geometry::build_clusters`
   with the tile's edge vertices locked (`meshopt_SimplifyVertex_Lock`),
   so every level of detail keeps the edge and tiles drawn at different
-  detail meet without cracks. Finished meshes are uploaded a few a frame
+  detail meet without cracks. With skirts (the editor's tiles and far
+  ground chunks) only every (samples / 8)th edge vertex is locked, corners
+  included, and the skirt under it: far levels thin the edges and walls
+  too, and where neighbours at different levels meet, the sliver between
+  them (no wider than the coarser one's error, under a pixel) falls on
+  the skirts. Locking every one kept a 64-sample tile at 1,280 triangles
+  at its farthest (1,024 of them skirt, ~2.3 million for the tiles in a
+  1,536 m load radius); now about 95. Finished meshes are uploaded a few a frame
   (`uploads_per_frame`, and for at most `upload_ms_per_frame` after the
   first: handing one to the renderer makes its tables and buffers on this
   thread, 0.3 to 0.5 ms a tile, and eight arriving together were the

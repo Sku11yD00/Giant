@@ -148,6 +148,60 @@ GIANT_TEST("terrain meshes: edge vertices survive every level of detail") {
     GIANT_CHECK(coarse < coarse_locked);
 }
 
+GIANT_TEST("terrain meshes: with skirts a far tile thins to about a hundred triangles, its edges meeting at locked points") {
+    Terrain t; // 64 samples
+    const CellCoord a{3, -2};
+    const CellCoord b{4, -2};
+    t.set(a, hills_tile(t, a));
+    t.set(b, hills_tile(t, b));
+    TileHeights ha = tile_heights(t, a);
+    TileHeights hb = tile_heights(t, b);
+    ha.skirt = hb.skirt = 8.0f;
+    const TileSurface sa = tile_surface(ha);
+    const TileSurface sb = tile_surface(hb);
+    const u32 row = 65;
+    // Every 8th edge sample locked (corners too), the same on both sides of the shared edge,
+    // and the skirt's bottom under each.
+    usize top = 0;
+    for (u32 j = 0; j < row; ++j) {
+        GIANT_CHECK((sa.edge[j * row + 64] != 0) == (j % 8 == 0));
+        GIANT_CHECK(sa.edge[j * row + 64] == sb.edge[j * row]);
+    }
+    for (usize v = 0; v < usize{row} * row; ++v) top += sa.edge[v] != 0;
+    GIANT_CHECK(top == 4u * 8u);
+    usize bottom = 0;
+    for (usize v = usize{row} * row; v < sa.edge.size(); ++v) bottom += sa.edge[v] != 0;
+    GIANT_CHECK(bottom == 4u * 9u); // (each side's own skirt: corners under both)
+    // The locked points survive every level, and the farthest is small.
+    const geometry::ClusterMesh m = geometry::build_clusters(sa.mesh, sa.edge, geometry::Growing{false, {}});
+    usize farthest = 0;
+    for (const geometry::Cluster& cl : m.clusters) {
+        if (m.groups[cl.group].depth + 1 == m.levels) farthest += cl.triangle_count;
+    }
+    std::printf("    farthest level: %zu triangles (of %u)\n", farthest, m.source_triangles);
+    GIANT_CHECK(farthest <= 200);
+    // (The skirt's bottom may thin further: it only has to hang below the edge.)
+    std::set<float> tops;
+    for (u32 j = 0; j < row; j += 8) tops.insert(sa.mesh.vertices[j * row + 64].position.y);
+    for (u32 depth = 0; depth < m.levels; ++depth) {
+        std::set<float> seen;
+        for (const geometry::Cluster& cl : m.clusters) {
+            if (m.groups[cl.group].depth != depth) continue;
+            for (u32 k = 0; k < cl.triangle_count * 3; ++k) {
+                const geometry::Vertex& v = m.vertices[m.indices[cl.first_index + k]];
+                if (v.position.x == 64.0f && std::fmod(v.position.z, 8.0f) == 0.0f && tops.contains(v.position.y)) seen.insert(v.position.y);
+            }
+        }
+        GIANT_CHECK(seen == tops); // each of the far edge's 9 locked points
+    }
+    // Without skirts every edge vertex stays locked (tiles meet exactly).
+    ha.skirt = 0.0f;
+    const TileSurface bare = tile_surface(ha);
+    usize locked = 0;
+    for (u8 e : bare.edge) locked += e != 0;
+    GIANT_CHECK(locked == 4u * 64u);
+}
+
 GIANT_TEST("terrain meshes: a loading screen's extra workers build the same meshes") {
     Terrain t;
     t.set_samples(8);
