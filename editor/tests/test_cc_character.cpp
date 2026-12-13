@@ -7,6 +7,8 @@
 #include "giant_test.h"
 
 #include <algorithm>
+#include <array>
+#include <cmath>
 #include <filesystem>
 #include <fstream>
 #include <string>
@@ -273,6 +275,141 @@ GIANT_TEST("character creator: skin, eyes, teeth, tongue and hair take the engin
     part = apply_cc_material(of("Shirt"), "Shirt", folder.name, false, false, shirt, warnings);
     GIANT_CHECK(!part.cut_out && !part.hidden && shirt.alpha_cutoff == 0.0f && shirt.maps.empty() && !shirt.skin);
     GIANT_CHECK(warnings.empty());
+}
+
+// RLHair as a Character Creator 5 export writes it (the keys are the export's; the numbers made up).
+const char* k_hair_json = R"({
+  "Doll": {
+    "Object": {
+      "Doll": {
+        "Meshes": {
+          "Long_Hair": {
+            "Materials": {
+              "Hair_Transparency": {
+                "Node Type": "Hair", "Two Side": true,
+                "Textures": {
+                  "Base Color": {"Texture Path": "./textures/hair_Diffuse.png"},
+                  "Opacity": {"Texture Path": "./textures/hair_Opacity.png"},
+                  "Roughness": {"Texture Path": "./textures/hair_roughness.png"},
+                  "AO": {"Texture Path": "./textures/hair_ao.png"}
+                },
+                "Custom Shader": {
+                  "Shader Name": "RLHair",
+                  "Image": {
+                    "Hair Root Map": {"Texture Path": "./textures/hair_Hair Root Map.png"},
+                    "Hair ID Map": {"Texture Path": "./textures/hair_Hair ID Map.png"},
+                    "Hair Flow Map": {"Texture Path": "./textures/hair_Hair Flow Map.png"}
+                  },
+                  "Variable": {
+                    "TangentVectorColor": [255.0, 0.0, 0.0], "TangentMapFlipGreen": 1.0,
+                    "AO Map Occlude All Lighting": 0.75, "Diffuse Strength": 0.9,
+                    "Hair Roughness Map Strength": 0.64, "Hair Specular Map Strength": 0.5,
+                    "Specular Strength": 1.25, "Secondary Specular Strength": 0.5, "Transmission Strength": 0.1,
+                    "VertexGrayToColor": [20.0, 10.0, 5.0], "VertexColorStrength": 0.5,
+                    "ActiveChangeHairColor": 1.0, "BaseColorMapStrength": 1.0,
+                    "RootColor": [51.0, 102.0, 204.0], "TipColor": [255.0, 0.0, 0.0],
+                    "RootTipBlendMode": 0.0, "UseRootTipColor": 0.5,
+                    "RootColorStrength": 1.0, "TipColorStrength": 0.5, "InvertRootTip": 0.0,
+                    "_1st Dye Color": [0.0, 255.0, 0.0], "_1st Dye Strength": 0.25,
+                    "_1st Dye Distribution from Grayscale": [204.0, 51.0, 102.0], "_1st BlendMode": 0.0,
+                    "Mask 1st Dye by RootMap": 0.5, "Invert 1st Dye RootMap Mask": 0.25, "_1st Dye add Specular": 0.0,
+                    "_2nd Dye Color": [0.0, 0.0, 255.0], "_2nd Dye Strength": 3.0,
+                    "_2nd Dye Distribution from Grayscale": [0.0, 25.5, 51.0],
+                    "Mask 2nd Dye by RootMap": 0.0, "Invert 2nd Dye RootMap Mask": 0.0,
+                    "BlackColor Reflection Offset X": 0.5, "BlackColor Reflection Offset Z": -0.125,
+                    "WhiteColor Reflection Offset Z": 0.75, "padding c5w": 0.0
+                  }
+                }
+              },
+              "Hair_Plain": {
+                "Textures": {"Base Color": {"Texture Path": "./textures/hair_Diffuse.png"}},
+                "Custom Shader": {"Shader Name": "RLHair",
+                                  "Image": {"Hair Flow Map": {"Texture Path": "../outside/flow.png"}},
+                                  "Variable": {"InvertRootTip": 1.0, "RootColor": [255.0, 0.0, 0.0], "TipColor": [0.0, 0.0, 255.0],
+                                               "Invert 1st Dye RootMap Mask": 0.25}}
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+})";
+
+GIANT_TEST("character creator: hair takes its own maps and numbers: flow, root and ID maps, shine, light through it, "
+           "root to tip colours and dyes") {
+    const Folder folder("giant_cc_hair");
+    for (const char* file : {"hair_Diffuse.png", "hair_Opacity.png", "hair_roughness.png", "hair_ao.png", "hair_Hair Root Map.png",
+                             "hair_Hair ID Map.png", "hair_Hair Flow Map.png"}) {
+        folder.put(file);
+    }
+    std::string error;
+    const std::optional<CcCharacter> cc = read_cc_character(k_hair_json, error);
+    GIANT_CHECK(cc.has_value() && error.empty());
+    if (!cc) return;
+    const CcMaterial* read = cc->find("Hair_Transparency");
+    GIANT_CHECK(read != nullptr && read->shader == CcShader::hair && read->hair_node);
+    if (read == nullptr) return;
+    GIANT_CHECK(read->hair_flow == "textures/hair_Hair Flow Map.png" && read->hair_root == "textures/hair_Hair Root Map.png" &&
+                read->hair_id == "textures/hair_Hair ID Map.png");
+    GIANT_CHECK(read->triple("RootColor", {}) == (std::array<double, 3>{51.0, 102.0, 204.0}) &&
+                read->triple("Nothing", {1.0, 2.0, 3.0}) == (std::array<double, 3>{1.0, 2.0, 3.0}) &&
+                read->number("Specular Strength", 0.0) == 1.25);
+    // A flow map outside the folder is no map at all.
+    GIANT_CHECK(cc->find("Hair_Plain") != nullptr && cc->find("Hair_Plain")->hair_flow.empty());
+    // A game's package takes hair's own maps along.
+    const std::vector<std::string> images = cc_image_names(*cc);
+    for (const char* named : {"textures/hair_Hair Flow Map.png", "textures/hair_Hair Root Map.png", "textures/hair_Hair ID Map.png"}) {
+        GIANT_CHECK(std::find(images.begin(), images.end(), named) != images.end());
+    }
+
+    std::vector<std::string> warnings;
+    world::Material hair;
+    const CcPart part = apply_cc_material(*read, "Hair_Transparency", folder.name, false, true, hair, warnings);
+    GIANT_CHECK(part.cut_out && hair.hair_cards.has_value() && hair.two_sided && warnings.empty());
+    if (!hair.hair_cards) return;
+    const world::HairCardLook& h = *hair.hair_cards;
+    GIANT_CHECK(h.flow_map == folder.at("hair_Hair Flow Map.png") && h.flow_green_down &&
+                h.root_map == folder.at("hair_Hair Root Map.png") && h.id_map == folder.at("hair_Hair ID Map.png"));
+    // Its shine, as Character Creator's: specular, secondary, transmission (twice, the engine's scale), occlusion.
+    GIANT_CHECK(h.shine == 1.25f && h.second_shine == 0.5f && std::abs(h.backlight - 0.2f) < 1e-6f && h.depth_shade == 0.75f);
+    GIANT_CHECK(h.id_shift_dark == -0.125f && h.id_shift_light == 0.5f); // (the light's 0.75 within range)
+    GIANT_CHECK(h.root_darkness == 0.0f); // (its roots are painted)
+    // Colours in bytes, by their strengths; "change hair colour" on.
+    GIANT_CHECK(h.recolor == 1.0f && h.root_tip == 0.5f);
+    GIANT_CHECK(std::abs(h.root_color.x - 0.2f) < 1e-6f && std::abs(h.root_color.y - 0.4f) < 1e-6f &&
+                std::abs(h.root_color.z - 0.8f) < 1e-6f);
+    GIANT_CHECK(std::abs(h.tip_color.x - 0.5f) < 1e-6f && h.tip_color.y == 0.0f && h.tip_color.z == 0.0f);
+    // A dye's range in order, in the ID map's 0 to 1; its strength in range.
+    const world::HairDye& first = h.dyes[0];
+    GIANT_CHECK((first.color == Vec3{0.0f, 1.0f, 0.0f}) && first.strength == 0.25f && std::abs(first.from - 0.2f) < 1e-6f &&
+                std::abs(first.peak - 0.4f) < 1e-6f && std::abs(first.to - 0.8f) < 1e-6f && first.root_mask == 0.5f &&
+                first.root_mask_invert == 0.25f);
+    GIANT_CHECK(h.dyes[1].strength == 1.0f && h.dyes[1].from == 0.0f && std::abs(h.dyes[1].to - 0.2f) < 1e-6f);
+    // The roughness map's strength by its square root; the colour by its diffuse strength.
+    GIANT_CHECK(std::abs(hair.roughness - 0.8f) < 1e-6f && std::abs(hair.base_color.x - 0.9f) < 1e-6f);
+    // Saved and loaded as the look it is.
+    world::Scene scene;
+    world::Entity e;
+    e.name = "Hair";
+    e.material = hair;
+    scene.add(e);
+    world::Scene loaded;
+    GIANT_CHECK(!world::load_scene(world::save_scene(scene), loaded).has_value());
+    GIANT_CHECK(loaded.find(1) != nullptr && loaded.find(1)->material.hair_cards == hair.hair_cards);
+
+    // Without the maps or the numbers: the engine's own look, but for the root to tip colours read the
+    // other way round (InvertRootTip) and the flow map left out (outside the folder).
+    world::Material plain;
+    apply_cc_material(*cc->find("Hair_Plain"), "Hair_Plain", folder.name, false, true, plain, warnings);
+    GIANT_CHECK(plain.hair_cards.has_value());
+    if (!plain.hair_cards) return;
+    world::HairCardLook expected;
+    expected.root_color = {0.0f, 0.0f, 1.0f};
+    expected.tip_color = {1.0f, 0.0f, 0.0f};
+    expected.dyes[0].root_mask_invert = 0.75f;
+    expected.dyes[1].root_mask_invert = 1.0f;
+    GIANT_CHECK(*plain.hair_cards == expected && plain.hair_cards->flow_map.empty() && !plain.hair_cards->flow_green_down);
 }
 
 GIANT_TEST("character creator: an FBX with the export's JSON beside it comes in with its skin and the JSON's maps") {

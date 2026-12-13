@@ -30,6 +30,7 @@ texture::Kind kind_of(TextureLibrary::Slot slot) {
     case TextureLibrary::Slot::normal: return texture::Kind::normal;
     case TextureLibrary::Slot::roughness_metal: return texture::Kind::roughness_metal;
     case TextureLibrary::Slot::occlusion: return texture::Kind::mask;
+    case TextureLibrary::Slot::flow: return texture::Kind::flow;
     }
     return texture::Kind::color;
 }
@@ -62,10 +63,10 @@ bool load_image(const std::string& path, texture::Image& out, std::string& error
     return texture::decode_image(bytes, out, error);
 }
 
-// The red of `from` where texel (x, y) of an image `width` by `height` lies (the same place on
-// the surface in both; blended between texels when the sizes differ).
-u8 grey_at(const texture::Image& from, u32 x, u32 y, u32 width, u32 height) {
-    if (from.width == width && from.height == height) return from.rgba[(static_cast<usize>(y) * width + x) * 4];
+// The red (or `channel`) of `from` where texel (x, y) of an image `width` by `height` lies (the
+// same place on the surface in both; blended between texels when the sizes differ).
+u8 grey_at(const texture::Image& from, u32 x, u32 y, u32 width, u32 height, u32 channel = 0) {
+    if (from.width == width && from.height == height) return from.rgba[(static_cast<usize>(y) * width + x) * 4 + channel];
     const float u = (static_cast<float>(x) + 0.5f) / static_cast<float>(width) * static_cast<float>(from.width) - 0.5f;
     const float v = (static_cast<float>(y) + 0.5f) / static_cast<float>(height) * static_cast<float>(from.height) - 0.5f;
     const float fx = std::clamp(u, 0.0f, static_cast<float>(from.width - 1));
@@ -73,7 +74,7 @@ u8 grey_at(const texture::Image& from, u32 x, u32 y, u32 width, u32 height) {
     const u32 x0 = static_cast<u32>(fx), y0 = static_cast<u32>(fy);
     const u32 x1 = std::min(x0 + 1, from.width - 1), y1 = std::min(y0 + 1, from.height - 1);
     const float tx = fx - static_cast<float>(x0), ty = fy - static_cast<float>(y0);
-    const auto at = [&](u32 px, u32 py) { return static_cast<float>(from.rgba[(static_cast<usize>(py) * from.width + px) * 4]); };
+    const auto at = [&](u32 px, u32 py) { return static_cast<float>(from.rgba[(static_cast<usize>(py) * from.width + px) * 4 + channel]); };
     const float value = (at(x0, y0) * (1.0f - tx) + at(x1, y0) * tx) * (1.0f - ty) + (at(x0, y1) * (1.0f - tx) + at(x1, y1) * tx) * ty;
     return static_cast<u8>(std::clamp(value + 0.5f, 0.0f, 255.0f));
 }
@@ -184,6 +185,7 @@ const char* TextureLibrary::to_string(Slot slot) {
     case Slot::normal: return "normal";
     case Slot::roughness_metal: return "roughness_metal";
     case Slot::occlusion: return "occlusion";
+    case Slot::flow: return "flow";
     }
     return "base_color";
 }
@@ -214,11 +216,16 @@ void TextureLibrary::pack_grey(texture::Image& image, bool is_metal, const textu
 }
 
 void TextureLibrary::take_opacity(texture::Image& image, const texture::Image& opacity) {
-    if (!whole(image) || !whole(opacity)) return;
+    take_coverage(image, opacity, false);
+}
+
+void TextureLibrary::take_coverage(texture::Image& image, const texture::Image& cover, bool of_alpha) {
+    if (!whole(image) || !whole(cover)) return;
+    const u32 channel = of_alpha ? 3u : 0u;
     for (u32 y = 0; y < image.height; ++y) {
         for (u32 x = 0; x < image.width; ++x) {
             u8& alpha = image.rgba[(static_cast<usize>(y) * image.width + x) * 4 + 3];
-            alpha = static_cast<u8>((static_cast<u32>(alpha) * grey_at(opacity, x, y, image.width, image.height) + 127) / 255);
+            alpha = static_cast<u8>((static_cast<u32>(alpha) * grey_at(cover, x, y, image.width, image.height, channel) + 127) / 255);
         }
     }
 }
@@ -321,6 +328,22 @@ TextureLibrary::Ref TextureLibrary::request_displacement(const world::SkinLook& 
     // map can show as terraces of depth / 255 up close; a 16-bit format would hold it.)
     key.slot = Slot::occlusion;
     return request(key);
+}
+
+std::array<TextureLibrary::Ref, 3> TextureLibrary::request(const world::HairCardLook& hair, const world::MaterialMaps& maps) {
+    // (A direction, not a colour: never sRGB, and never made unit, so its coarser levels
+    // shorten where strands cross; averaged only where there are strands, as what lies between
+    // them in such a map is no direction.)
+    Key flow(hair.flow_map, Slot::flow, hair.flow_green_down);
+    if (!hair.flow_map.empty()) {
+        // (An opacity image that is the colour map itself: its own alpha, as the colour's cook takes it.)
+        const bool opacity = !maps.opacity.empty() && maps.opacity != maps.base_color;
+        flow.second = opacity ? maps.opacity : maps.base_color;
+        flow.grey = flow.second.empty() ? u8{0} : opacity ? u8{1} : u8{2};
+    }
+    const Key root(hair.root_map, Slot::occlusion);
+    const Key id(hair.id_map, Slot::occlusion);
+    return {request(flow), request(root), request(id)};
 }
 
 std::array<TextureLibrary::Ref, 4> TextureLibrary::request(const world::MaterialMaps& maps) {
@@ -470,6 +493,15 @@ void TextureLibrary::cook_into(const Key& key, u32 max_side, Done& result) {
                         take_opacity(image, opacity);
                     } else {
                         done->warning = "opacity map " + key.second + " left out: " + why;
+                    }
+                }
+                if (key.slot == Slot::flow && !key.second.empty()) {
+                    texture::Image cover;
+                    std::string why;
+                    if (load_image(key.second, cover, why)) {
+                        take_coverage(image, cover, key.grey == 2);
+                    } else {
+                        done->warning = "strands' coverage " + key.second + " left out (the flow averaged everywhere): " + why;
                     }
                 }
                 if (key.slot == Slot::roughness_metal && key.grey != 0) {
