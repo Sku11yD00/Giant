@@ -527,6 +527,56 @@ GIANT_TEST("texture: .gtex levels are compressed and read alone") {
     GIANT_CHECK(levels(damaged, cooked.desc, 0, 2, out)); // the others still read alone
     GIANT_CHECK(!levels(bytes.substr(0, bytes.size() / 2), cooked.desc, 0, mips, out));
     GIANT_CHECK(!levels(bytes.substr(0, 40), cooked.desc, 0, 1, out));
+
+    // A table whose lengths wrap round to the right total is refused, never read past the file.
+    std::vector<u8> wrapped = file;
+    const auto put64 = [&](usize at, u64 v) {
+        for (u32 i = 0; i < 8; ++i) wrapped[at + i] = static_cast<u8>(v >> (i * 8));
+    };
+    const auto get64 = [&](usize at) {
+        u64 v = 0;
+        for (u32 i = 0; i < 8; ++i) v |= static_cast<u64>(file[at + i]) << (i * 8);
+        return v;
+    };
+    const u64 first = get64(k_file_header_bytes);
+    const u64 second = get64(k_file_header_bytes + 8);
+    put64(k_file_header_bytes, first + (u64{1} << 63));
+    put64(k_file_header_bytes + 8, second + (u64{1} << 63));
+    Cooked refused;
+    GIANT_CHECK(!read_file(wrapped, refused, error) && refused.contents.empty());
+    GIANT_CHECK(!levels(std::string(wrapped.begin(), wrapped.end()), cooked.desc, 2, 3, out)); // skipped lengths checked too
+    // A header that claims a huge texture over a few bytes asks for no memory: its frames do not fit.
+    std::vector<u8> huge = file;
+    for (u32 i = 0; i < 4; ++i) huge[16 + i] = static_cast<u8>(16384u >> (i * 8));
+    GIANT_CHECK(!read_file(huge, refused, error));
+}
+
+GIANT_TEST("texture: a .gtex of several layers reads back, and its first layer's levels alone") {
+    Cooked layered;
+    layered.kind = Kind::mask;
+    layered.desc.width = 16;
+    layered.desc.height = 16;
+    layered.desc.format = rhi::Format::bc4_unorm;
+    layered.desc.mips = 3; // 16, 8, 4
+    layered.desc.layers = 3;
+    layered.desc.array = true;
+    layered.contents.resize(static_cast<usize>(rhi::texture_bytes(layered.desc)));
+    u32 seed = 7;
+    for (u8& b : layered.contents) {
+        seed = seed * 1664525u + 1013904223u;
+        b = static_cast<u8>(seed >> 24);
+    }
+    const std::vector<u8> file = write_file(layered);
+    GIANT_CHECK(!file.empty());
+    Cooked back;
+    std::string error;
+    GIANT_CHECK(read_file(file, back, error) && back.contents == layered.contents && back.desc.layers == 3);
+    std::istringstream in(std::string(file.begin(), file.end()));
+    std::vector<u8> out;
+    GIANT_CHECK(read_file_levels(in, layered.desc, 1, 3, out, error));
+    const u64 a = level_offset(layered.desc, 0, 1);
+    const u64 b = level_offset(layered.desc, 0, 3);
+    GIANT_CHECK(out.size() == b - a && std::equal(out.begin(), out.end(), layered.contents.begin() + static_cast<std::ptrdiff_t>(a)));
 }
 
 GIANT_TEST("texture: roughness and metallic stay apart when they do not move together") {

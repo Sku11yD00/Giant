@@ -6,6 +6,7 @@
 #include <bc7enc.h>
 #include <rgbcx.h>
 #include <stb_image.h>
+#define ZSTD_STATIC_LINKING_ONLY // (ZSTD_getFrameHeader: zstd is linked in, never a shared library)
 #include <zstd.h>
 
 #include <algorithm>
@@ -13,6 +14,7 @@
 #include <climits>
 #include <cstring>
 #include <istream>
+#include <memory>
 #include <mutex>
 
 namespace giant::texture {
@@ -375,6 +377,10 @@ bool parse_header(std::span<const u8> file, Cooked& t, u64& bytes, std::string& 
         return false;
     }
     bytes = get64(h + 40);
+    if (bytes == 0) {
+        error = "a .gtex texture without contents";
+        return false;
+    }
     if (const char* problem = rhi::texture_contents_problem(t.desc, bytes)) {
         error = std::string("a .gtex texture rhi refuses: ") + problem;
         return false;
@@ -382,15 +388,26 @@ bool parse_header(std::span<const u8> file, Cooked& t, u64& bytes, std::string& 
     return true;
 }
 
-// One level's compressed bytes back into `out` (exactly its size), or false.
-bool unpack_level(std::span<const u8> packed, std::span<u8> out) {
-    const unsigned long long size = ZSTD_getFrameContentSize(packed.data(), packed.size());
-    if (size == ZSTD_CONTENTSIZE_ERROR || size == ZSTD_CONTENTSIZE_UNKNOWN || size != out.size() ||
-        ZSTD_findFrameCompressedSize(packed.data(), packed.size()) != packed.size()) {
+// Whether `packed` is exactly one zstd frame of `size` bytes once
+// decompressed, carrying its checksum (looked at, not decompressed).
+bool level_frame_fits(std::span<const u8> packed, u64 size) {
+    ZSTD_frameHeader header{};
+    if (packed.size() > ZSTD_compressBound(static_cast<size_t>(size)) ||
+        ZSTD_getFrameHeader(&header, packed.data(), packed.size()) != 0 || header.frameType != ZSTD_frame ||
+        header.frameContentSize != size || header.checksumFlag == 0) {
         return false;
     }
-    const size_t got = ZSTD_decompress(out.data(), out.size(), packed.data(), packed.size());
-    return ZSTD_isError(got) == 0 && got == out.size(); // (each frame carries its own checksum, checked here)
+    return ZSTD_findFrameCompressedSize(packed.data(), packed.size()) == packed.size();
+}
+
+// One level's compressed bytes back into `out` (exactly its size), its
+// checksum checked, or false. One decompression context per thread, kept.
+bool unpack_level(std::span<const u8> packed, std::span<u8> out) {
+    if (!level_frame_fits(packed, out.size())) return false;
+    thread_local const std::unique_ptr<ZSTD_DCtx, size_t (*)(ZSTD_DCtx*)> context(ZSTD_createDCtx(), &ZSTD_freeDCtx);
+    if (context == nullptr) return false;
+    const size_t got = ZSTD_decompressDCtx(context.get(), out.data(), out.size(), packed.data(), packed.size());
+    return ZSTD_isError(got) == 0 && got == out.size();
 }
 
 } // namespace
@@ -457,10 +474,25 @@ bool read_file(std::span<const u8> file, Cooked& out, std::string& error) {
         error = "a .gtex texture cut short";
         return false;
     }
+    // Every level's frame looked at before anything is made: a small or
+    // broken file never asks for the memory its header claims.
+    const u64 body = file.size() - k_file_header_bytes - table;
     u64 packed_total = 0;
-    for (u64 i = 0; i < levels; ++i) packed_total += get64(file.data() + k_file_header_bytes + 8 * i);
-    if (packed_total != file.size() - k_file_header_bytes - table) {
-        error = "a .gtex texture cut short or with extra bytes";
+    for (u64 i = 0; i < levels; ++i) {
+        const u64 packed = get64(file.data() + k_file_header_bytes + 8 * i);
+        if (packed > body - packed_total) {
+            error = "a .gtex texture cut short";
+            return false;
+        }
+        const usize from = static_cast<usize>(k_file_header_bytes + table + packed_total);
+        if (!level_frame_fits(file.subspan(from, static_cast<usize>(packed)), level_size(t.desc, static_cast<u32>(i % t.desc.mips)))) {
+            error = "a .gtex texture whose level " + std::to_string(i) + " does not decompress";
+            return false;
+        }
+        packed_total += packed;
+    }
+    if (packed_total != body) {
+        error = "a .gtex texture with extra bytes";
         return false;
     }
     t.contents.resize(static_cast<usize>(bytes));
@@ -515,7 +547,14 @@ bool read_file_levels(std::istream& in, const rhi::TextureDesc& desc, u32 first_
         return false;
     }
     u64 at = k_file_header_bytes + u64{8} * desc.layers * desc.mips;
-    for (u32 m = 0; m < first_mip; ++m) at += get64(table.data() + usize{8} * m);
+    for (u32 m = 0; m < first_mip; ++m) {
+        const u64 length = get64(table.data() + usize{8} * m);
+        if (length > ZSTD_compressBound(static_cast<size_t>(level_size(desc, m)))) {
+            error = "a .gtex texture whose level table is broken";
+            return false;
+        }
+        at += length; // (bounded: no wrap)
+    }
     u64 total = 0;
     for (u32 m = first_mip; m < end_mip; ++m) total += level_size(desc, m);
     out.resize(static_cast<usize>(total));
@@ -530,6 +569,8 @@ bool read_file_levels(std::istream& in, const rhi::TextureDesc& desc, u32 first_
             out.clear();
             return false;
         }
+        // (A level the table points at wrongly but of the same size passes its own checksum: the
+        // whole-file hash is read_file's. Tail levels are a few bytes; the cache is the engine's own.)
         packed.resize(static_cast<usize>(length));
         in.read(reinterpret_cast<char*>(packed.data()), static_cast<std::streamsize>(packed.size()));
         if (!in || !unpack_level(packed, std::span<u8>(out).subspan(static_cast<usize>(to), static_cast<usize>(size)))) {

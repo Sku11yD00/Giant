@@ -19,7 +19,7 @@ pinned to an exact version and listed here before it is used.
 | [DXC](https://github.com/microsoft/DirectXShaderCompiler) | 1.9.2609.5 (NuGet, SHA-256 pinned) | University of Illinois/NCSA (BSD-style) | build time: Slang's DXIL back end, Windows | N1 part 1 |
 | [stb_image](https://github.com/nothings/stb) | 2.30 (`f58f558`, SHA-256 pinned) | public domain or MIT | texture (decodes PNG, JPEG, TGA, BMP for the cooker) | photoreal part 3a-3 |
 | [bc7enc_rdo](https://github.com/richgel999/bc7enc_rdo) (rgbcx, bc7enc, bc7decomp only) | `b943862` (SHA-256 pinned) | MIT or public domain | texture (BC1, BC4, BC5, BC7 block encoding; decoding in tests) | photoreal part 3a-3 |
-| [zstd](https://github.com/facebook/zstd) (library sources only, no assembly) | 1.5.7 (`ac66b19`) | BSD | texture (.gtex levels compressed on disk) | smaller texture files |
+| [zstd](https://github.com/facebook/zstd) (library sources only, no assembly) | 1.5.7 (`f8745da`) | BSD (dual BSD or GPLv2; used under BSD) | texture (.gtex levels compressed on disk) | smaller texture files |
 
 The editor's chat with Claude (`scripts/Giant.Chat`, C#; the editor only,
 never part of a game) takes these from NuGet, pinned by exact version and

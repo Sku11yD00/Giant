@@ -164,7 +164,8 @@ u64 level_offset(const rhi::TextureDesc& desc, u32 layer, u32 mip);
 // of the header, the level table and the contents; reserved bytes zero),
 // then a table of each level's compressed length (u64, layer by layer, mip
 // by mip), then the levels in that order, each its own zstd frame with its
-// own checksum: about half the size of the blocks, and a level reads alone
+// own checksum: up to about half the size of the blocks (1.9x smaller on 2K
+// PBR materials, less on noisy ones), and a level reads alone
 // (read_file_levels).
 // Empty if the texture is not one read_file would take back (a format the
 // file does not know, contents that do not fit the description).

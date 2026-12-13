@@ -108,7 +108,7 @@ add_library(third_party::meshoptimizer ALIAS meshoptimizer_lib)
 # legacy and dictionary-builder parts.
 FetchContent_Declare(zstd
   GIT_REPOSITORY https://github.com/facebook/zstd.git
-  # Shallow clone of the release tag (commit ac66b19e6bd6b83238bf008eecc1298105298532).
+  # Shallow clone of the release tag (commit f8745da6ff1ad1e7bab384bd1f9d742439278e99).
   GIT_TAG v1.5.7
   GIT_SHALLOW TRUE
   SOURCE_SUBDIR no-cmake
@@ -118,7 +118,7 @@ file(GLOB zstd_sources ${zstd_SOURCE_DIR}/lib/common/*.c ${zstd_SOURCE_DIR}/lib/
      ${zstd_SOURCE_DIR}/lib/decompress/*.c)
 add_library(zstd_lib STATIC ${zstd_sources})
 target_include_directories(zstd_lib SYSTEM PUBLIC ${zstd_SOURCE_DIR}/lib)
-target_compile_definitions(zstd_lib PRIVATE ZSTD_DISABLE_ASM=1 ZSTD_MULTITHREAD=0 XXH_NAMESPACE=ZSTD_)
+target_compile_definitions(zstd_lib PRIVATE ZSTD_DISABLE_ASM=1 XXH_NAMESPACE=ZSTD_) # (single-threaded: ZSTD_MULTITHREAD left undefined)
 set_target_properties(zstd_lib PROPERTIES POSITION_INDEPENDENT_CODE ON)
 add_library(third_party::zstd ALIAS zstd_lib)
 

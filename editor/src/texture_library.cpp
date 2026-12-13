@@ -9,8 +9,10 @@
 #include "giant/texture/texture.h"
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cstdio>
+#include <cstring>
 #include <exception>
 #include <fstream>
 #include <functional>
@@ -265,7 +267,31 @@ usize TextureLibrary::KeyHash::operator()(const Key& k) const {
 
 TextureLibrary::TextureLibrary(render::Renderer* renderer, std::filesystem::path cache, u32 workers)
     : m_renderer(renderer), m_cache(std::move(cache)), m_workers(std::max(workers, 1u)),
-      m_jobs(std::make_unique<JobSystem>(m_workers)) {}
+      m_jobs(std::make_unique<JobSystem>(m_workers)) {
+    // Files of another .gtex version are never read again (their names hash the version): they go,
+    // on a worker, so an engine update does not leave the old cache behind.
+    if (!m_cache.empty()) {
+        m_jobs->submit(m_group, [this] {
+            std::error_code ec;
+            std::filesystem::directory_iterator it(m_cache, ec), end;
+            for (; !ec && it != end && !m_stopping.load(std::memory_order_relaxed); it.increment(ec)) {
+                if (it->path().extension() != ".gtex") continue;
+                std::array<char, 8> head{};
+                {
+                    std::ifstream in(it->path(), std::ios::binary);
+                    in.read(head.data(), static_cast<std::streamsize>(head.size()));
+                    if (!in) continue;
+                }
+                u32 version = 0;
+                for (u32 i = 0; i < 4; ++i) version |= static_cast<u32>(static_cast<u8>(head[4 + i])) << (i * 8);
+                if (std::memcmp(head.data(), "GTEX", 4) == 0 && version != texture::k_file_version) {
+                    std::error_code ignored;
+                    std::filesystem::remove(it->path(), ignored);
+                }
+            }
+        });
+    }
+}
 
 TextureLibrary::~TextureLibrary() {
     m_stopping.store(true, std::memory_order_relaxed); // jobs not yet begun return at once

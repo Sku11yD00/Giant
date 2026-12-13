@@ -260,7 +260,8 @@ an offline cooker can use it without a device.
   header (kind, format, size, mips, layers, contents length, and a hash of
   header, level table and contents), a table of each level's compressed
   length, then each level as its own zstd frame (level 9, with a checksum):
-  about half the size of the blocks (1.9x smaller on 2K PBR materials;
+  up to about half the size of the blocks (1.9x smaller on 2K PBR
+  materials, 1.1-1.2x on noise-like ones;
   the spike that measured it found neural compression would need frame
   blending, so it is not used). `read_file` gives `create_texture` the
   contents in rhi's layout, and `read_file_levels` reads and decompresses
