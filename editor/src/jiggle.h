@@ -35,7 +35,7 @@ struct JiggleSettings {
     float amount = 1.0f;  // how far it strays, times k_jiggle_reach of its bone (0 to 3)
 };
 
-inline constexpr float k_jiggle_reach = 0.3f;     // of the bone from its parent
+inline constexpr float k_jiggle_reach = 0.5f;     // of the bone from its parent
 inline constexpr float k_jiggle_teleport = 20.0f; // times the most it strays, in a frame
 inline constexpr double k_jiggle_step = 1.0 / 240.0;
 

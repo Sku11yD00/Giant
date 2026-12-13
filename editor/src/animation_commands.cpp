@@ -651,8 +651,16 @@ void register_animation_commands(ai::CommandRegistry& registry, EditorState& sta
             for (const auto& [id, copy] : state.animation->copies()) {
                 const AnimationState::Animated* a = state.animation->find(id);
                 if (a == nullptr || a->jiggles.empty()) continue;
+                // Each soft joint, the most it strays and how far it is out now (metres, at its size).
                 Json joints = Json::array();
-                for (const JiggleJoint& jj : a->jiggles) joints.push_back(a->skinned->skeleton.names[jj.joint]);
+                for (usize i = 0; i < a->jiggles.size(); ++i) {
+                    const JiggleJoint& jj = a->jiggles[i];
+                    const float size = std::max({std::fabs(a->at.scale.x), std::fabs(a->at.scale.y), std::fabs(a->at.scale.z)});
+                    const float out = i < a->jiggle.size() ? length(a->jiggle[i].offset) : 0.0f;
+                    joints.push_back({{"joint", a->skinned->skeleton.names[jj.joint]},
+                                      {"reach", jj.reach * size * j.amount},
+                                      {"out", out}});
+                }
                 soft.push_back({{"id", id}, {"joints", joints}});
             }
         }
@@ -674,7 +682,7 @@ void register_animation_commands(ai::CommandRegistry& registry, EditorState& sta
     add(registry,
         {"set_jiggle",
          "Sets jiggle (get_jiggle): `on`, `hz` 0.5 to 8 (default 2.2), `damping` 0.05 to 1 (default 0.2: "
-         "1 does not bounce), `amount` 0 to 3 (default 1: how far a soft part strays, times 0.3 of its "
+         "1 does not bounce), `amount` 0 to 3 (default 1: how far a soft part strays, times 0.5 of its "
          "bone, at the character's size). View state, not saved. Returns get_jiggle.",
          Json{{"type", "object"},
               {"additionalProperties", false},
