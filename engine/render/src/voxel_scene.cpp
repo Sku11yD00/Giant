@@ -569,6 +569,7 @@ void VoxelScene::set_copy(u32 index, const Instance& in, std::span<const Materia
     m_copy_mesh[index] = in.mesh;
     m_copy_material[index] = in.material;
     fill_copy(m_copies[index], in, materials, in.moves ? nullptr : mesh_cache(in.mesh, meshes));
+    ++m_copies_stamp;
 }
 
 void VoxelScene::fill_copy(Copy& c, const Instance& in, std::span<const Material> materials,
@@ -617,6 +618,7 @@ void VoxelScene::set_stand_in_radius(float radius) {
         any = any || stand_in != c.stand_in;
         c.stand_in = stand_in;
     }
+    m_copies_stamp += any ? 1u : 0u;
     if (any && m_clipmap.placed()) {
         request_rebuild();
     }
@@ -796,6 +798,7 @@ bool VoxelScene::take_bulk(std::span<const Instance> instances, std::span<const 
             }
             if (m_copies.size() < end) {
                 m_copies.resize(end);
+                ++m_copies_stamp;
                 m_copy_mesh.resize(end, k_no_mesh);
                 m_copy_material.resize(end, 0);
             }
@@ -838,6 +841,7 @@ bool VoxelScene::take_bulk(std::span<const Instance> instances, std::span<const 
             } else {
                 fill(0, to - from);
             }
+            ++m_copies_stamp;
             for (u32 i = from; i < to; ++i) {
                 grid_insert(i);
                 widen(b.now, m_copies[i].box);
@@ -1544,6 +1548,7 @@ void VoxelScene::change(u32 index, const Instance& in, std::span<const Material>
         queue_old(m_copies[index].box); // its bricks there are built again
     } else {
         m_copies.resize(usize{index} + 1);
+        ++m_copies_stamp;
         m_copy_mesh.resize(m_copies.size(), k_no_mesh);
         m_copy_material.resize(m_copies.size(), 0);
     }
@@ -1558,6 +1563,7 @@ void VoxelScene::copy_all(std::span<const Instance> instances, std::span<const M
                           const MeshLookup& meshes) {
     m_copies.resize(instances.size());
     m_copy_mesh.resize(instances.size(), k_no_mesh);
+    ++m_copies_stamp;
     m_copy_material.resize(instances.size(), 0);
     for (u32 i = 0; i < instances.size(); ++i) {
         set_copy(i, instances[i], materials, meshes);
@@ -1577,6 +1583,7 @@ void VoxelScene::remove_range(u32 first, u32 count) {
         queue_old(m_copies[i].box);
     }
     m_copies.erase(m_copies.begin() + first, m_copies.begin() + first + count);
+    ++m_copies_stamp; // (the copies after them move down)
     m_copy_mesh.erase(m_copy_mesh.begin() + first, m_copy_mesh.begin() + first + count);
     m_copy_material.erase(m_copy_material.begin() + first, m_copy_material.begin() + first + count);
     grid_rebuild();
@@ -3597,6 +3604,39 @@ bool VoxelScene::holds_these(std::span<const u32> indices, Seen& seen) const {
         all.min = {std::min(all.min.x, b.min.x), std::min(all.min.y, b.min.y), std::min(all.min.z, b.min.z)};
         all.max = {std::max(all.max.x, b.max.x), std::max(all.max.y, b.max.y), std::max(all.max.z, b.max.z)};
     }
+    return !all.empty() && bricks_there(all, seen);
+}
+
+bool VoxelScene::stand_ins_box(std::span<const u32> indices, DVec3& lo, DVec3& hi) const {
+    Box all;
+    for (const u32 i : indices) {
+        if (i >= m_copies.size() || !m_copies[i].stand_in || m_copies[i].box.empty()) {
+            return false;
+        }
+        const Box& b = m_copies[i].box;
+        all.min = {std::min(all.min.x, b.min.x), std::min(all.min.y, b.min.y), std::min(all.min.z, b.min.z)};
+        all.max = {std::max(all.max.x, b.max.x), std::max(all.max.y, b.max.y), std::max(all.max.z, b.max.z)};
+    }
+    lo = all.min;
+    hi = all.max;
+    return !all.empty();
+}
+
+bool VoxelScene::holds_these_in(std::span<const u32> indices, const DVec3& lo, const DVec3& hi, Seen& seen) const {
+    // (As held_as_it_is, but for what stand_ins_box saw of the copies.)
+    if (!m_clipmap.placed() || m_rebuild_again) {
+        return false;
+    }
+    if (!m_owed.empty() || m_changed_count != 0) {
+        for (const u32 i : indices) {
+            if (m_owed.has(i) || (i < m_changed.size() && m_changed[i] != 0)) {
+                return false;
+            }
+        }
+    }
+    Box all;
+    all.min = lo;
+    all.max = hi;
     return !all.empty() && bricks_there(all, seen);
 }
 
