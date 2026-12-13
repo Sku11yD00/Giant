@@ -2218,6 +2218,10 @@ void EditorPanels::draw_engine(const FrameInfo& frame) {
         if (ImGui::SliderInt("Surfaces shaded on an edge", &surfaces, 2, 4)) {
             run("set_render_settings", {{"multisampling_surfaces", surfaces}});
         }
+        bool hair_layers = r.multisampling_hair_layers;
+        if (ImGui::Checkbox("Hair cards in layers (one surface)", &hair_layers)) {
+            run("set_render_settings", {{"multisampling_hair_layers", hair_layers}});
+        }
         bool gpu = r.gpu_culling;
         if (ImGui::Checkbox("GPU culling", &gpu)) {
             run("set_render_settings", {{"gpu_culling", gpu}});

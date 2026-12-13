@@ -4757,6 +4757,154 @@ GIANT_TEST("render: d3d12 multisampled, a pixel that holds three surfaces shows 
     device->destroy(target);
 }
 
+GIANT_TEST("render: d3d12 multisampled, a hairstyle's layers of cards are one surface: a pixel of hair shades one other at most") {
+    rhi::DeviceDesc desc;
+    desc.backend = rhi::Backend::d3d12;
+    desc.software_adapter = true;
+    desc.debug_layer = true;
+    auto device = rhi::create_device(desc);
+    if (device == nullptr) return; // not on Windows
+    auto renderer = Renderer::create(*device);
+    GIANT_CHECK(renderer != nullptr);
+    if (renderer == nullptr) return;
+    constexpr u32 k_w = 96, k_h = 96;
+    rhi::TextureDesc target_desc;
+    target_desc.width = k_w;
+    target_desc.height = k_h;
+    target_desc.format = rhi::Format::rgba8_srgb;
+    target_desc.usage = rhi::TextureUsage::render_target;
+    const rhi::TextureHandle target = device->create_texture(target_desc);
+    // The three-surfaces test's place (from 10 m straight above, the crossing at pixel 56, 48),
+    // but both sheets are cards of one hair instance, the lower 10 cm under the upper (1% of the
+    // distance: further apart than one surface's depths run on, nearer than a hairstyle's layers),
+    // over a dark floor. In the crossing the upper card has two samples (0 and 2), the lower one (3),
+    // the floor one (1). Apart, the lower card's sample is not taken for the upper card's by the
+    // depths running on: the upper sample's slope across the screen is the floor's step to the
+    // right (pixel 57 sees the floor there), which carries it 2.3% of the depth past the lower card,
+    // not onto it (the rule takes half a percent).
+    FrameInput frame;
+    const float pixel = static_cast<float>(2.0 * 10.0 * std::tan(0.5 * double(frame.view.vertical_fov_degrees) * 3.14159265358979 / 180.0) / k_h);
+    geometry::TriangleMesh cards;
+    const auto card = [&](float x0, float x1, float z0, float z1, float y) {
+        const u32 first = static_cast<u32>(cards.vertices.size());
+        const Vec3 up{0.0f, 1.0f, 0.0f};
+        cards.vertices.push_back({{x0, y, z1}, up, {0.0f, 1.0f}});
+        cards.vertices.push_back({{x1, y, z1}, up, {1.0f, 1.0f}});
+        cards.vertices.push_back({{x1, y, z0}, up, {1.0f, 0.0f}});
+        cards.vertices.push_back({{x0, y, z0}, up, {0.0f, 0.0f}});
+        for (const u32 i : {0u, 1u, 2u, 0u, 2u, 3u}) {
+            cards.indices.push_back(first + i);
+        }
+    };
+    card(pixel * 8.5f - 1.0f, pixel * 8.5f, -2.0f, 2.0f, 0.0f);
+    card(-1.0f, 3.0f, pixel * 0.5f, pixel * 0.5f + 4.0f, -0.1f);
+    geometry::generate_tangents(cards);
+    std::vector<Instance> instances(2);
+    instances[0].mesh = renderer->add_mesh(geometry::build_clusters(cards));
+    GIANT_CHECK(instances[0].mesh != k_no_mesh);
+    instances[0].position = DVec3{300.0, 0.0, 0.0};
+    instances[1].mesh = renderer->builtin(BuiltinMesh::plane);
+    instances[1].scale = {200.0f, 1.0f, 200.0f};
+    instances[1].position = {300.0, -1.0, 0.0};
+    instances[1].material = 1;
+    std::vector<Material> materials(2);
+    materials[0].base_color = {0.5f, 0.5f, 0.5f};
+    materials[0].roughness = 0.9f;
+    materials[0].hair_card_look = 0;
+    materials[1].base_color = {0.05f, 0.05f, 0.05f};
+    materials[1].roughness = 0.9f;
+    // Lit alike wherever they are (no highlights, no strands apart, no darker roots).
+    std::vector<HairCardLook> looks(1);
+    looks[0].shine = 0.0f;
+    looks[0].second_shine = 0.0f;
+    looks[0].backlight = 0.0f;
+    looks[0].root_darkness = 0.0f;
+    looks[0].variation = 0.0f;
+    looks[0].depth_shade = 0.0f;
+    frame.settings.auto_exposure = false;
+    frame.settings.bloom = false;
+    frame.settings.shadows = false;
+    frame.settings.gi = false;
+    frame.settings.physical_sky = false;
+    frame.settings.reflections = false;
+    frame.settings.screen_space_reflections = false;
+    frame.settings.antialiasing = false;
+    frame.settings.ambient_occlusion = false;
+    frame.settings.contact_shadows = false;
+    frame.settings.voxel_far_field = false;
+    frame.settings.grow_pixels = 0.0f;
+    frame.view.position = {300.0, 10.0, 0.0};
+    frame.view.orientation = quat_from_axis_angle({1.0f, 0.0f, 0.0f}, -1.5707963f);
+    frame.materials = materials;
+    frame.instances = instances;
+    frame.hair_card_looks = looks;
+    frame.lighting.background = {0.0f, 0.0f, 0.0f};
+    frame.lighting.sun_direction = {0.0f, 1.0f, 0.0f};
+    frame.lighting.sun_light = {2.0f, 2.0f, 2.0f}; // (hair's diffuse light wraps: two thirds of a sheet's from straight above)
+    frame.lighting.sky_light = {0.5f, 0.5f, 0.5f};
+    frame.lighting.ground_light = {0.5f, 0.5f, 0.5f};
+    // The picture's green, with so many of an edge pixel's surfaces shaded and the hair in layers or not.
+    const auto draw = [&](u32 surfaces, bool layers) {
+        frame.settings.multisampling_surfaces = surfaces;
+        frame.settings.multisampling_hair_layers = layers;
+        int quiet = 0;
+        for (int i = 0; i < 64 && (i < 3 || quiet < 4); ++i) {
+            rhi::CommandList* cmd = device->begin_frame(nullptr);
+            GIANT_CHECK(cmd != nullptr);
+            if (cmd != nullptr) {
+                renderer->render(*cmd, target, frame);
+                device->end_frame();
+            }
+            const RenderStats& st = renderer->last_stats();
+            quiet = st.streamed_in == 0 && st.waiting == 0 ? quiet + 1 : 0;
+        }
+        device->wait_idle();
+        GIANT_CHECK(renderer->last_stats().multisampled);
+        const std::vector<u8> image = device->read_texture(target);
+        std::vector<int> green(usize{k_w} * k_h, 0);
+        GIANT_CHECK(image.size() == green.size() * 4);
+        if (image.size() != green.size() * 4) return green;
+        for (usize i = 0; i < green.size(); ++i) {
+            green[i] = image[i * 4 + 1];
+        }
+        return green;
+    };
+    GIANT_CHECK(RenderSettings{}.multisampling_hair_layers);
+    const std::vector<int> apart_two = draw(2, false);
+    const std::vector<int> apart_four = draw(4, false);
+    const std::vector<int> layers_two = draw(2, true);
+    const std::vector<int> layers_four = draw(4, true);
+    u32 apart_changed = 0;
+    u32 layers_changed = 0;
+    int looks_apart = 0; // the layers as one surface against every layer shaded apart
+    int hair = 0;
+    int floor_seen = 255;
+    for (usize i = 0; i < apart_two.size(); ++i) {
+        apart_changed += std::abs(apart_two[i] - apart_four[i]) > 3 ? 1u : 0u;
+        layers_changed += std::abs(layers_two[i] - layers_four[i]) > 3 ? 1u : 0u;
+        looks_apart = std::max(looks_apart, std::abs(layers_four[i] - apart_four[i]));
+        hair = std::max(hair, apart_four[i]);
+        floor_seen = std::min(floor_seen, apart_four[i]);
+    }
+    const usize crossing = usize{48} * k_w + 56;
+    std::printf("    hair %d bright, the floor %d; apart: %u pixels differ between two and four surfaces (the crossing %d "
+                "against %d); in layers: %u (the crossing %d against %d); layers against apart, four shaded: %d at most\n",
+                hair, floor_seen, apart_changed, apart_two[crossing], apart_four[crossing], layers_changed,
+                layers_two[crossing], layers_four[crossing], looks_apart);
+    GIANT_CHECK(hair > 40 && floor_seen < hair / 2);
+    // Apart, the crossing holds three surfaces: two shaded leave the lower card's sample or the
+    // floor's out, and the picture is another than with all of them (as for plain sheets).
+    GIANT_CHECK(apart_changed >= 1);
+    // In layers the two cards are one surface: no pixel holds more than two, so two shaded is the
+    // whole picture.
+    GIANT_CHECK(layers_changed == 0);
+    // And it is the picture every layer shaded apart gives, the layers being lit alike: the
+    // hair's edge over the floor as smooth as before.
+    GIANT_CHECK(looks_apart <= 3);
+    GIANT_CHECK(!device->device_lost() && device->validation_errors() == 0);
+    device->destroy(target);
+}
+
 GIANT_TEST("render: lamp shadows are drawn once, again when a caster near moves, a few faces a frame (null device)") {
     NullScene s(false);
     if (s.renderer == nullptr) return;

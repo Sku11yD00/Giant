@@ -401,13 +401,15 @@ struct SamplesPush {
     u32 visible;
     u32 visible_offset;
     u32 surfaces;
-    u32 instances;       // the instance buffer and the materials, to tell a leaf's samples
+    u32 instances;       // the instance buffer and the materials, to tell a leaf's or a hair card's samples
     u32 instance_offset;
     u32 materials;
     u32 material_offset;
     u32 material_count;
-    u32 leaves;          // 1: leaves are told
+    u32 layered;         // what is told as layers (one surface near in depth): k_layered_leaves, k_layered_hair
 };
+inline constexpr u32 k_layered_leaves = 1; // leaves made as triangles (two-sided, with canopy)
+inline constexpr u32 k_layered_hair = 2;   // hair on cards (RenderSettings::multisampling_hair_layers)
 static_assert(sizeof(SamplesPush) == 44);
 
 struct RasterPush {
