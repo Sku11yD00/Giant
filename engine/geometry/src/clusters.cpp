@@ -223,7 +223,7 @@ ClusterMesh build(const TriangleMesh& source, std::span<const u8> locked, const 
     // Every level indexes the one vertex array, unmoved (skinned meshes'
     // weights stay each vertex's own): nothing may move vertices.
     GIANT_ASSERT(!config.simplify_dilate_borders, "simplification must not move vertices");
-    if (weights != nullptr || !locked.empty()) {
+    if (weights != nullptr || std::any_of(locked.begin(), locked.end(), [](u8 l) { return l != 0; })) {
         // (Sloppy simplification ignores the seams' protection, and drops triangles between locked
         // corners: a terrain tile's far levels lost whole spans of the skirt walls.)
         config.simplify_fallback_sloppy = false;

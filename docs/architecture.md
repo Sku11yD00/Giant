@@ -1381,11 +1381,15 @@ cut into tiles, one per world cell, kept in `Scene::terrain`:
   detail meet without cracks. With skirts (the editor's tiles and far
   ground chunks) only every (samples / 8)th edge vertex is locked, corners
   included: far levels thin the edges too, and where neighbours drawn at
-  different levels meet, the sliver between them (about the sum of their
-  errors: a few pixels at most) falls on the skirts. A skirt's bottom has
+  different levels meet, the sliver between them (a few times the sum of
+  their errors on smooth ground, more on very rough ground) falls on the
+  skirts. A skirt's bottom has
   corners only under the locked tops (at the span's lowest top less the
-  skirt depth), all locked, each span's tops fanned down to them, so the
-  wall shrinks with its edge but never folds away; a span with a hole at
+  skirt depth), all locked; the span's tops fan from its first top and a
+  quad joins the first and last tops to the bottoms, so no edge joins an
+  unlocked top to a bottom: the simplifier only slides tops along the
+  edge, and the wall follows its edge but never folds away (nor does the
+  ground dip into it on rough terrain); a span with a hole at
   an edge sample keeps a quad under each step with ground, its tops
   locked. Sloppy simplification is off for any mesh with locked vertices
   (it dropped triangles between locked corners). Locking every edge

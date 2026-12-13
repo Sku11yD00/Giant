@@ -164,14 +164,16 @@ GIANT_TEST("terrain meshes: with skirts a far tile thins to under two hundred tr
     // and the skirt's bottom under each.
     usize top = 0;
     for (u32 j = 0; j < row; ++j) {
-        GIANT_CHECK((sa.edge[j * row + 64] != 0) == (j % 8 == 0));
+        GIANT_CHECK((sa.edge[j * row + 64] == 1) == (j % 8 == 0));
         GIANT_CHECK(sa.edge[j * row + 64] == sb.edge[j * row]);
     }
-    for (usize v = 0; v < usize{row} * row; ++v) top += sa.edge[v] != 0;
+    for (usize v = 0; v < usize{row} * row; ++v) top += sa.edge[v] == 1;
     GIANT_CHECK(top == 4u * 8u);
     usize bottom = 0;
-    for (usize v = usize{row} * row; v < sa.edge.size(); ++v) bottom += sa.edge[v] != 0;
-    GIANT_CHECK(bottom == 4u * 8u * 2u); // (two under each span: each its own height)
+    for (usize v = usize{row} * row; v < sa.edge.size(); ++v) bottom += sa.edge[v] == 1;
+    // (Two bottoms under each span, each at its own height.)
+    GIANT_CHECK(sa.mesh.vertices.size() == usize{row} * row + 4u * 8u * 2u);
+    GIANT_CHECK(bottom == 4u * 8u * 2u);
     // The locked points survive every level, and the farthest is small.
     const geometry::ClusterMesh m = geometry::build_clusters(sa.mesh, sa.edge, geometry::Growing{false, {}});
     usize farthest = 0;
@@ -222,6 +224,35 @@ GIANT_TEST("terrain meshes: with skirts a far tile thins to under two hundred tr
         GIANT_CHECK(out > 0.9 * wall_out && in > 0.9 * wall_in); // (the tops thin; the bottom stays)
         GIANT_CHECK(std::fabs(ground - 64.0 * 64.0) < 1.0);
     }
+    // On rough ground (2 m noise sample to sample) no level mixes ground and wall in one
+    // triangle: the ground never dips into its skirt, and the walls stay whole.
+    {
+        TileHeights rough = tile_heights(t, a);
+        rough.skirt = 8.0f;
+        u32 seed = 12345;
+        for (float& y : rough.heights) {
+            seed = seed * 1664525u + 1013904223u;
+            y += 4.0f * (static_cast<float>(seed >> 8) / 16777216.0f - 0.5f);
+        }
+        const TileSurface sr = tile_surface(rough);
+        const geometry::ClusterMesh mr = geometry::build_clusters(sr.mesh, sr.edge, geometry::Growing{false, {}});
+        std::set<std::tuple<float, float, float>> bottoms;
+        for (usize v = usize{row} * row; v < sr.mesh.vertices.size(); ++v) {
+            const Vec3 p = sr.mesh.vertices[v].position;
+            bottoms.insert({p.x, p.y, p.z});
+        }
+        bool mixed = false;
+        for (const geometry::Cluster& cl : mr.clusters) {
+            for (u32 k = 0; k < cl.triangle_count * 3; k += 3) {
+                const Vec3 p0 = mr.vertices[mr.indices[cl.first_index + k]].position;
+                const Vec3 p1 = mr.vertices[mr.indices[cl.first_index + k + 1]].position;
+                const Vec3 p2 = mr.vertices[mr.indices[cl.first_index + k + 2]].position;
+                if (std::fabs(cross(p1 - p0, p2 - p0).y) < 1e-4f) continue; // (a wall's)
+                for (const Vec3& p : {p0, p1, p2}) mixed = mixed || bottoms.contains({p.x, p.y, p.z});
+            }
+        }
+        GIANT_CHECK(!mixed);
+    }
     // A hole on the edge: the span it is in keeps a wall under each step that has ground, its
     // tops locked, so the hole's outline is the same from both tiles.
     {
@@ -230,7 +261,7 @@ GIANT_TEST("terrain meshes: with skirts a far tile thins to under two hundred tr
         const u32 side = 64 + 3;
         holed.heights[(1 + 10) * side + (1 + 64)] = std::numeric_limits<float>::quiet_NaN(); // edge vertex (64, 10)
         const TileSurface sh = tile_surface(holed);
-        for (u32 j = 8; j <= 16; ++j) GIANT_CHECK(sh.edge[j * row + 64] == (j == 10 ? 0 : 1));
+        for (u32 j = 8; j <= 16; ++j) GIANT_CHECK((sh.edge[j * row + 64] == 1) == (j != 10));
         GIANT_CHECK(sh.edge[20 * row + 64] == 0 && sh.edge[24 * row + 64] == 1); // (other spans as before)
     }
     // Without skirts every edge vertex stays locked (tiles meet exactly).

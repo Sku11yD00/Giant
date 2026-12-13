@@ -65,7 +65,7 @@ TileSurface tile_surface(const TileHeights& in) {
     out.edge.resize(usize{row} * row);
     // Which edge vertices are locked: with skirts, every (n / 8)th (corners included), so far
     // levels thin the edges too; where neighbours drawn at different levels meet, the sliver
-    // between them (about the sum of their errors: a few pixels at most) falls on the skirts.
+    // between them (a few times the sum of their errors) falls on the skirts.
     // Every one locked kept a 64-sample tile at 1,280 triangles at its farthest, 1,024 of them
     // skirt. Without skirts every edge vertex is locked, so tiles meet exactly.
     const u32 stride = in.skirt > 0.0f ? std::max(1u, n / 8) : 1u;
@@ -104,10 +104,9 @@ TileSurface tile_surface(const TileHeights& in) {
     if (in.skirt > 0.0f) {
         // A wall hanging from each edge, seen from both sides, to fill the
         // gaps where a coarser or finer tile meets this one. Its bottom has
-        // corners only under the locked tops (every stride-th), all locked,
-        // each span's tops fanned to them: as far levels drop the tops
-        // between, the fans shrink with them but the wall can never fold
-        // away. (Bottoms under every top, unlocked, folded up into the tops
+        // corners only under the locked tops (every stride-th), all locked:
+        // as far levels drop the tops between, the wall's top follows them
+        // but the wall can never fold away. (Bottoms under every top, unlocked, folded up into the tops
         // at no cost to the simplifier, and the walls vanished.) A span
         // with no ground at some top keeps a bottom under each top it has,
         // its tops locked too, so a hole's outline is the same either side.
@@ -134,11 +133,16 @@ TileSurface tile_surface(const TileHeights& in) {
                 }
                 if (whole) {
                     // (Straight below the span's lowest top, so every top stays above the bottom.)
+                    // The tops between fan from the first, so no edge joins one to a bottom: the
+                    // simplifier can only slide it along the edge, never down into the wall (on
+                    // rough ground it did, and the ground dipped into the skirt). The fan covers
+                    // where the edge rises over the line from first to last top, the quad under
+                    // that line the rest.
                     const u32 b0 = bottom_at(top_of(first), lowest - in.skirt);
                     const u32 b1 = bottom_at(top_of(last), lowest - in.skirt);
-                    const u32 middle = (first + last) / 2;
-                    for (u32 k = first; k < last; ++k) both_ways(top_of(k), top_of(k + 1), k < middle ? b0 : b1);
-                    both_ways(top_of(middle), b0, b1);
+                    both_ways(top_of(first), b0, b1);
+                    both_ways(top_of(first), b1, top_of(last));
+                    for (u32 k = first + 1; k < last; ++k) both_ways(top_of(first), top_of(k), top_of(k + 1));
                     continue;
                 }
                 // A hole in the span: a quad under each grounded step, every corner locked.
