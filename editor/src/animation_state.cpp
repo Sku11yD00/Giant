@@ -698,6 +698,45 @@ bool AnimationState::kick_jiggle(world::EntityId id, JiggleKick kick) {
     a.jiggle_kick.up = std::clamp(a.jiggle_kick.up + kick.up, -4.0f, 4.0f);
     a.changed = true;
     return true;
+std::string AnimationState::speak(const world::Scene& scene, const MeshLibrary& meshes, world::EntityId id,
+                                  std::shared_ptr<const audio::LipSync> sync, float rate, LipRig* rig) {
+    if (sync == nullptr) return "no lip sync";
+    const world::Entity* e = scene.find(id);
+    if (e == nullptr) return "no entity " + std::to_string(id);
+    const MeshLibrary::Mesh* mesh = skinned_mesh(*e, meshes);
+    if (mesh == nullptr) return "entity " + std::to_string(id) + " does not draw a skinned mesh (or is hidden)";
+    LipRig found = LipRig::none;
+    std::vector<LipShape> shapes = lip_shapes(mesh->skinned->clusters().morphs, &found);
+    if (rig != nullptr) *rig = found;
+    if (shapes.empty()) {
+        return mesh->path + " has no mouth shapes (Character Creator's V_Open, V_Wide ... or ARKit's jawOpen, mouthFunnel ...)";
+    }
+    std::string error;
+    Animated* a = animate_now(scene, meshes, id, error);
+    if (a == nullptr) return error;
+    m_commanded.insert(id);
+    m_wanted.insert(id);
+    a->lips = std::move(shapes);
+    a->rig = found;
+    a->lips_found = true;
+    a->speech = std::move(sync);
+    a->speech_seconds = 0.0;
+    a->speech_rate = std::isfinite(rate) && rate > 0.0f ? std::clamp(rate, 0.1f, 4.0f) : 1.0f;
+    a->dirty = true;
+    return {};
+}
+
+bool AnimationState::speaking(world::EntityId id) const {
+    const auto it = m_animated.find(id);
+    return it != m_animated.end() && it->second->speech != nullptr;
+}
+
+void AnimationState::stop_speech() {
+    for (const auto& [id, a] : m_animated) {
+        if (a->speech == nullptr) continue;
+        a->speech.reset();
+        a->dirty = true;
+    }
 }
 
 std::string AnimationState::hold_pose(const world::Scene& scene, const MeshLibrary& meshes, world::EntityId id) {
@@ -886,6 +925,11 @@ void AnimationState::advance(double seconds) {
         a->jiggle_seconds += seconds;
         if (a->rise_left > 0.0f && !a->held_pose) { // fading from the pose it was let go with
             a->rise_left = std::max(0.0f, a->rise_left - static_cast<float>(seconds));
+            a->changed = true;
+        }
+        if (a->speech != nullptr) { // a line said: its lips move on with its sound, whatever plays
+            a->speech_seconds += seconds * static_cast<double>(a->speech_rate);
+            if (a->speech_seconds >= a->speech->seconds()) a->speech.reset();
             a->changed = true;
         }
         if (a->fresh) continue; // started this update: from its start
@@ -1078,6 +1122,7 @@ void AnimationState::pose(Timed timed) {
                                           kick);
                     }
                     if (jiggles && jiggle_out(a.soft)) a.jiggling = true; // (kicked or swinging now: posed again)
+                    if (a.speech != nullptr) apply_lips(a.lips, audio::sample_visemes(*a.speech, a.speech_seconds), a.morphs);
                 }
             }
         });

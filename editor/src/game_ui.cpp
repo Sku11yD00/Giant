@@ -54,6 +54,27 @@ GameUi::~GameUi() {
     if (m_device != nullptr && m_atlas.valid()) m_device->destroy(m_atlas);
 }
 
+void GameUi::say(std::string speaker, std::shared_ptr<const audio::LipSync> sync, float rate) {
+    if (sync == nullptr || sync->lines.empty()) return;
+    if (!speaker.empty()) std::erase_if(m_spoken, [&](const Spoken& s) { return s.speaker == speaker; });
+    if (m_spoken.size() >= k_max_spoken) m_spoken.erase(m_spoken.begin());
+    if (speaker.size() > audio::k_max_speaker_bytes) speaker.resize(audio::k_max_speaker_bytes);
+    const float r = std::isfinite(rate) && rate > 0.0f ? std::clamp(rate, 0.1f, 4.0f) : 1.0f;
+    m_spoken.push_back({std::move(speaker), std::move(sync), r, 0.0});
+}
+
+std::vector<GameUi::ShownLine> GameUi::subtitle_lines() const {
+    std::vector<ShownLine> out;
+    for (const Spoken& s : m_spoken) {
+        if (const audio::SubtitleLine* line = audio::subtitle_at(*s.sync, s.seconds)) {
+            out.push_back({s.speaker.empty() ? s.sync->speaker : s.speaker, line->text});
+        }
+    }
+    return out;
+}
+
+void GameUi::stop_speech() { m_spoken.clear(); }
+
 void GameUi::toast(std::string text, double seconds) {
     if (text.size() > k_max_toast_bytes) {
         usize n = k_max_toast_bytes;
@@ -291,6 +312,8 @@ void GameUi::update(const EditorState& state, double seconds, float width, float
     }
     for (Toast& t : m_toasts) t.left -= seconds;
     std::erase_if(m_toasts, [](const Toast& t) { return t.left <= 0.0; });
+    for (Spoken& sp : m_spoken) sp.seconds += seconds * static_cast<double>(sp.rate);
+    std::erase_if(m_spoken, [](const Spoken& sp) { return sp.sync->lines.empty() || sp.seconds >= sp.sync->lines.back().end; });
 
     const float setting = std::isfinite(ui_scale) ? std::clamp(ui_scale, 0.5f, 2.0f) : 1.0f;
     m_scale = std::isfinite(height) ? std::clamp(height / k_lines * setting, 0.25f, 8.0f) : 1.0f;
@@ -336,13 +359,37 @@ void GameUi::update(const EditorState& state, double seconds, float width, float
         loaded->screen->draw(m_canvas, *m_font, values, s, image, markers.compass_marks());
     }
 
-    // Toasts: bottom centre, newest lowest, on a dark band (wrapped at 1200 units).
+    // Subtitles: bottom centre, under the toasts, newest lowest: "Speaker: line"
+    // (wrapped at 1400 units) on a dark band.
+    float bottom = height - 70.0f * s;
+    if (subtitles.on) {
+        const float size = std::isfinite(subtitles.size) ? std::clamp(subtitles.size, 0.5f, 2.0f) : 1.0f;
+        ui::TextStyle line_style;
+        line_style.size = 30.0f * s * size;
+        line_style.align = ui::Align::center;
+        line_style.wrap = 1400.0f * s;
+        line_style.shadow = std::max(1.0f, 2.0f * s);
+        const std::vector<ShownLine> lines = subtitle_lines();
+        const float pad_x = 16.0f * s, pad_y = 6.0f * s, gap = 8.0f * s;
+        for (auto it = lines.rbegin(); it != lines.rend(); ++it) {
+            const std::string shown = subtitles.speaker_names && !it->speaker.empty() ? it->speaker + ": " + it->text : it->text;
+            const ui::Vec2 size_px = ui::measure(*m_font, shown, line_style);
+            const float y = bottom - size_px.y;
+            m_canvas.rect({cx - 0.5f * size_px.x - pad_x, y - pad_y, size_px.x + 2.0f * pad_x, size_px.y + 2.0f * pad_y},
+                          ui::rgba(8, 10, 12, 150));
+            line_style.color = ui::rgba(255, 255, 255, 255);
+            m_canvas.text({cx - 0.5f * line_style.wrap, y}, shown, line_style);
+            bottom = y - 2.0f * pad_y - gap;
+        }
+    }
+    bottom = std::min(bottom, height - 130.0f * s);
+
+    // Toasts: bottom centre over the subtitles, newest lowest, on a dark band (wrapped at 1200 units).
     ui::TextStyle style;
     style.size = 26.0f * s;
     style.align = ui::Align::center;
     style.wrap = 1200.0f * s;
     const float pad_x = 18.0f * s, pad_y = 8.0f * s, gap = 16.0f * s;
-    float bottom = height - 130.0f * s;
     for (auto it = m_toasts.rbegin(); it != m_toasts.rend(); ++it) {
         const float fade = static_cast<float>(std::clamp(it->left / 0.5, 0.0, 1.0));
         const ui::Vec2 size = ui::measure(*m_font, it->text, style);

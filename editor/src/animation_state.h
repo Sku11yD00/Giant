@@ -47,6 +47,7 @@
 #pragma once
 
 #include "jiggle.h"
+#include "lip_shapes.h"
 #include "mesh_library.h"
 
 #include "giant/anim/matcher.h"
@@ -164,6 +165,16 @@ public:
     // sprung), swinging them from its next pose; near ones only (those that jiggle). Only on one
     // animated now (false: not). View state.
     bool kick_jiggle(world::EntityId id, JiggleKick kick);
+    // Its lips move with a line being said (audio::LipSync, from its start,
+    // `rate` times as fast: its voice's rate), the mouth shapes laid over its
+    // morph weights (lip_shapes.h) until the line ends; a new line replaces
+    // it. Made animated now if it can be, as set_morphs. An error (and
+    // nothing changes) if its face has no mouth shapes of either set; `rig`:
+    // the set found. View state, as play.
+    std::string speak(const world::Scene& scene, const MeshLibrary& meshes, world::EntityId id,
+                      std::shared_ptr<const audio::LipSync> sync, float rate, LipRig* rig = nullptr);
+    bool speaking(world::EntityId id) const;
+    void stop_speech(); // every face's (stop_sounds)
 
     // A pose from outside held on the entity (a ragdoll's bones) instead
     // of what its clips or its matcher give: `hold_pose` makes it animated
@@ -283,6 +294,15 @@ public:
         std::vector<float> held;      // set_morphs' weights
         std::vector<u8> holding;      // per target: held
         std::vector<float> sent_morphs;
+        // A line being said (speak): its lip sync, how far into it (its
+        // sound's time) and how fast that moves; the face's mouth shapes
+        // (found at its first line).
+        std::shared_ptr<const audio::LipSync> speech;
+        double speech_seconds = 0.0;
+        float speech_rate = 1.0f;
+        std::vector<LipShape> lips;
+        LipRig rig = LipRig::none;
+        bool lips_found = false;
         // Matching: its clips' database (building, or built), the matcher
         // posing it once that is ready (and no command plays), where it
         // should be going and the time the matcher is yet to be moved on.
