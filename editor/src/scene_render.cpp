@@ -125,6 +125,16 @@ u32 face_slot(SceneFrame& out, world::EntityId entity, const std::shared_ptr<con
     return free_slot;
 }
 
+// The slot of an entity's skin glow (k_no_face when they are all taken: no glow).
+u32 glow_slot(SceneFrame& out, world::EntityId entity) {
+    for (usize i = 0; i < out.glow_entities.size(); ++i) {
+        if (out.glow_entities[i] == entity) return static_cast<u32>(i);
+    }
+    if (out.glow_entities.size() >= render::k_max_skin_glows) return k_no_face;
+    out.glow_entities.push_back(entity);
+    return static_cast<u32>(out.glow_entities.size() - 1);
+}
+
 // A look's scatter within what the renderer takes (so looks it would draw alike are one).
 float skin_scatter(const world::SkinLook& s) { return std::clamp(s.scatter, 0.0005f, 100.0f); }
 
@@ -133,7 +143,7 @@ float skin_scatter(const world::SkinLook& s) { return std::clamp(s.scatter, 0.00
 // keep the look's own.)
 u32 material_index(const world::Material& m, SceneFrame& out, bool textured = false, bool terrain = false,
                    const world::Material* wind = nullptr, const world::Material* surface = nullptr,
-                   u32 face = k_no_face, bool skin_sized = false) {
+                   u32 face = k_no_face, bool skin_sized = false, u32 glow = k_no_face) {
     const world::Material& bends = wind != nullptr ? *wind : m;
     const world::Material& w = surface != nullptr ? *surface : m;
     SceneFrame::MaterialKey key{};
@@ -165,7 +175,8 @@ u32 material_index(const world::Material& m, SceneFrame& out, bool textured = fa
             detail = seen->second[0];
             displacement = seen->second[1];
         }
-        key.bits[19] = 1u | (textured && face != k_no_face ? (face + 1u) << 8 : 0u); // (a face's skin is its own look)
+        key.bits[19] = 1u | (textured && face != k_no_face ? (face + 1u) << 8 : 0u) | // (a face's skin is its own look,
+                       (glow != k_no_face ? (glow + 1u) << 16 : 0u);                 // and a glowing one's)
         const float skin[7] = {skin_scatter(s), s.strength, s.lobe_roughness[0], s.lobe_roughness[1],
                                s.lobe_mix,  s.transmission, s.detail_tiling};
         std::memcpy(&key.bits[20], skin, sizeof(skin));
@@ -268,7 +279,10 @@ u32 material_index(const world::Material& m, SceneFrame& out, bool textured = fa
             // be displaced by that many of its own.)
             look.displacement_depth = s.displacement_depth;
             look.relief_levels = s.relief_levels;
-            look.wrinkles = (key.bits[19] >> 8) != 0u ? (key.bits[19] >> 8) - 1u : render::k_no_skin_wrinkles;
+            const u32 face_bits = (key.bits[19] >> 8) & 255u;
+            const u32 glow_bits = (key.bits[19] >> 16) & 255u;
+            look.wrinkles = face_bits != 0u ? face_bits - 1u : render::k_no_skin_wrinkles;
+            look.glow = glow_bits != 0u ? glow_bits - 1u : render::k_no_skin_glow;
             r.skin_look = static_cast<u32>(out.skin_looks.size());
             out.skin_looks.push_back(look);
             out.skin_detail.push_back(detail);
@@ -541,6 +555,11 @@ void emit(world::Shape shape, const std::string& mesh_path, const world::Transfo
                            ? face_slot(out, entity, file->skinned->wrinkles)
                            : k_no_face;
             };
+            // An animated character's skin can glow (a growth pulse): its skin looks are its own.
+            const auto glow_of = [&](const world::Material& used) {
+                return posed && entity != 0 && file->has_uvs && used.skin.has_value() && !used.eye ? glow_slot(out, entity)
+                                                                                                 : k_no_face;
+            };
             // The others keep what files do not say (how it sways, its sides and cut-out) from
             // the entity, so the whole thing moves as one.
             // A part the entity names (`looks`) takes that look whole, but for how it bends.
@@ -551,9 +570,10 @@ void emit(world::Shape shape, const std::string& mesh_path, const world::Transfo
                 }
             }
             if (p == 0) {
-                i.material = material_index(m, out, file->has_uvs, false, nullptr, nullptr, face_of(m), skin_sized);
+                i.material = material_index(m, out, file->has_uvs, false, nullptr, nullptr, face_of(m), skin_sized, glow_of(m));
             } else if (own_look != nullptr) {
-                i.material = material_index(*own_look, out, file->has_uvs, false, &m, nullptr, face_of(*own_look), skin_sized);
+                i.material = material_index(*own_look, out, file->has_uvs, false, &m, nullptr, face_of(*own_look), skin_sized,
+                                            glow_of(*own_look));
             } else if (part.hidden) {
                 continue; // a clear shell: nothing is blended
             } else {
@@ -562,7 +582,7 @@ void emit(world::Shape shape, const std::string& mesh_path, const world::Transfo
                 const bool entitys = part.surface_on(m, surface);
                 const world::Material& used = part.material ? *part.material : plain;
                 i.material = material_index(used, out, file->has_uvs, false, &m, entitys ? &surface : nullptr, face_of(used),
-                                            skin_sized);
+                                            skin_sized, glow_of(used));
             }
             cell.instances.push_back(i);
         }
@@ -1113,6 +1133,7 @@ void start_over(const world::Scene& scene, const TerrainMeshes* terrain, const F
     out.skin_refused = false;
     out.faces.clear();
     out.skin_wrinkles.clear();
+    out.glow_entities.clear();
     out.eye_looks.clear();
     out.eye_key.clear();
     out.eye_refused = false;

@@ -633,6 +633,25 @@ std::string AnimationState::set_morphs(const world::Scene& scene, const MeshLibr
     return {};
 }
 
+bool AnimationState::set_swell(world::EntityId id, std::span<const std::pair<std::string_view, float>> swell) {
+    const auto it = m_animated.find(id);
+    if (it == m_animated.end() || it->second->skinned == nullptr) return false;
+    Animated& a = *it->second;
+    const std::vector<std::string>& names = a.skinned->skeleton.names;
+    m_swell_scratch.clear();
+    for (const auto& [name, factor] : swell) {
+        if (!std::isfinite(factor) || factor == 1.0f) continue;
+        const auto at = std::find(names.begin(), names.end(), name);
+        if (at != names.end()) {
+            m_swell_scratch.emplace_back(static_cast<u32>(at - names.begin()), std::clamp(factor, 0.25f, 4.0f));
+        }
+    }
+    if (m_swell_scratch == a.swell) return true;
+    a.swell.assign(m_swell_scratch.begin(), m_swell_scratch.end());
+    a.dirty = true;
+    return true;
+}
+
 std::string AnimationState::hold_pose(const world::Scene& scene, const MeshLibrary& meshes, world::EntityId id) {
     const world::Entity* e = scene.find(id);
     if (e == nullptr) return "no entity " + std::to_string(id);
@@ -946,6 +965,9 @@ void AnimationState::pose(Timed timed) {
                 if (!a.held_pose && a.rise_left > 0.0f && a.rise_from.size() == a.local.size()) {
                     const float t = 1.0f - a.rise_left / a.rise_seconds;
                     anim::blend(a.rise_from, a.local, t * t * (3.0f - 2.0f * t), a.local); // eased at both ends
+                }
+                for (const auto& [joint, factor] : a.swell) {
+                    if (!a.held_pose && joint < a.local.size()) a.local[joint].scale = a.local[joint].scale * factor;
                 }
                 if (!a.held_pose) {
                     if (a.reaching) {

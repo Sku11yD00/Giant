@@ -64,6 +64,7 @@
 #include <set>
 #include <span>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -148,6 +149,13 @@ public:
     static constexpr float k_max_morph_set = 10.0f;
     std::string set_morphs(const world::Scene& scene, const MeshLibrary& meshes, world::EntityId id,
                            std::span<const std::pair<std::string, std::optional<float>>> weights, bool release_all);
+
+    // Soft parts swelled over the pose (a growth pulse: breasts and thighs filling out, then
+    // settling): each named joint's scale times its factor (1: as posed; within 0.25 to 4),
+    // whatever plays or holds it but a pose held from outside. Joints its file has none of are
+    // passed over (another rig has other joints); none: as posed. Only on one animated now
+    // (false: not); posed again at once when it changed. View state.
+    bool set_swell(world::EntityId id, std::span<const std::pair<std::string_view, float>> swell);
 
     // A pose from outside held on the entity (a ragdoll's bones) instead
     // of what its clips or its matcher give: `hold_pose` makes it animated
@@ -281,6 +289,8 @@ public:
         bool held_pose = false;
         std::vector<Mat4> given;
         std::optional<DVec3> drawn_at; // where its origin is drawn while held, when told
+        // Joints swelled over its pose (set_swell): joint, factor.
+        std::vector<std::pair<u32, float>> swell;
         // A reach over its pose (set_reach).
         bool reaching = false;
         anim::ReachJoints reach_joints;
@@ -436,6 +446,7 @@ private:
     void drop_copy(const geometry::SkinnedClusterMesh& clusters, render::MeshId copy);
     void drop_copies(Animated& a);
     std::vector<world::EntityId> m_redraw;
+    std::vector<std::pair<u32, float>> m_swell_scratch; // set_swell's
     std::vector<Animated*> m_work; // scratch
     std::vector<Animated*> m_due;  // scratch
     bool m_view_set = false;

@@ -7,13 +7,13 @@ import tempfile
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from sandbox import (ALWAYS_OK, FOREST_FROM, GROW_BY, HALF, HER_START, HOUSES_A_SIDE, HOUSE_SPACING,  # noqa: E402
                      PICK_UP_FROM, PLAYER_START, POND, SIZES, SQUARE, STREET_HALF, TOWN_RADIUS, crates,
-                     forest_areas, grove_areas, houses, hud_screen, key_plan, lanterns, note_for, Notes, NOTE_SECONDS, parse,
+                     forest_areas, grove_areas, houses, hud_screen, key_plan, lanterns, note_for, Notes, NOTE_SECONDS, parse, set_pulse_voices, voice_files,
                      place_characters, rest_clip, stalls,
                      townsfolk, tree_kit, tree_reach, TREE_REACH, TREES)
 
 # What a key may not be (the player's own) and what a key may run (as key_binds.cpp has them).
 PLAYERS_KEYS = {"w", "a", "s", "d", "c", "space", "escape", "shift"}
-KEY_COMMANDS = {"grow", "stop_growth", "order", "ride", "dismount", "follow", "stop_following", "offer_hand", "pick_up",
+KEY_COMMANDS = {"grow", "stop_growth", "growth_pulse", "order", "ride", "dismount", "follow", "stop_following", "offer_hand", "pick_up",
                 "put_down", "withdraw_hand", "speak", "set_player_view", "ui_set_values"}
 
 
@@ -193,6 +193,23 @@ def main():
         calls.clear()
         place_characters(tool, 0.0, mine, None, folder)
         check("add_animations" not in [name for name, _ in calls], "no add_animations without animation files")
+
+        # Her pulse voices: those given, else the WAV files in the settings folder, loaded and handed on.
+        laughs = os.path.join(folder, "laughs")
+        os.makedirs(laughs)
+        for name in ("Laugh_2.wav", "Laugh_1.WAV", "notes.txt"):
+            open(os.path.join(laughs, name), "wb").close()
+        found = voice_files(None, laughs)
+        check([os.path.basename(f) for f in found] == ["Laugh_1.WAV", "Laugh_2.wav"], f"the folder's WAV files in order: {found}")
+        check(voice_files(None, os.path.join(folder, "none")) == [] and voice_files([idle], laughs) == [idle],
+              "none without the folder; those given win")
+        voiced = parse(["sandbox.py", "editor", "--pulse-voices", found[0], found[1], "--check"])
+        check(voiced["voices"] == [f.replace("\\", "/") for f in found] and voiced["check"], f"--pulse-voices: {voiced}")
+        check(parse(["sandbox.py", "editor"])["voices"] is None, "no --pulse-voices: the folder's")
+        calls.clear()
+        loaded = set_pulse_voices(tool, found, said)
+        check(loaded == ["pulse_voice_1", "pulse_voice_2"] and calls[-1] == ("set_growth_pulse", {"voices": loaded}),
+              f"each loaded as a sound and handed to the pulses: {calls}")
 
     for failure in failures:
         print(f"test_sandbox: FAIL: {failure}", file=sys.stderr)

@@ -2,6 +2,7 @@
 // their size where everything else puts them, by the same share each
 // moment; stopping the simulation puts them back.
 #include "../src/editor_commands.h"
+#include "../src/growth_pulse.h"
 #include "../src/growth_state.h"
 #include "../src/mesh_library.h"
 #include "../src/physics_state.h"
@@ -16,6 +17,8 @@
 #include <cmath>
 #include <limits>
 #include <memory>
+#include <string_view>
+#include <utility>
 #include <vector>
 
 using namespace giant;
@@ -27,11 +30,13 @@ namespace {
 struct Fixture {
     PhysicsState physics;
     GrowthState growth;
+    GrowthPulses pulses;
     ai::CommandRegistry commands;
     EditorState state;
     Fixture() {
         state.physics = &physics;
         state.growth = &growth;
+        state.pulses = &pulses;
         register_scene_commands(commands, state);
         register_physics_commands(commands, state);
         register_growth_commands(commands, state);
@@ -331,4 +336,93 @@ GIANT_TEST("growth: one growing is moved in place at its size (no cell built aga
     GIANT_CHECK(f.run("step_physics", {{"seconds", 0.1}}).ok);
     draw();
     GIANT_CHECK(in_place() && instance(a).scale.y == 1.8f && !instance(a).moves);
+}
+
+GIANT_TEST("growth pulses: one pulse's shape: a quick wash, a band climbing her, a swell that settles, all gone at its end") {
+    const GrowthPulses::Now start = GrowthPulses::shape(0.0, 3.0);
+    GIANT_CHECK(start.pulses == 1 && start.glow == 0.0f && start.swell == 0.0f && start.band_at == 0.0f);
+    const GrowthPulses::Now high = GrowthPulses::shape(0.2, 3.0);
+    GIANT_CHECK(high.glow == 1.0f && high.light == high.glow && high.swell > 0.5f && high.band > 0.9f && near(high.band_at, 0.2 / 0.9));
+    const GrowthPulses::Now later = GrowthPulses::shape(1.5, 3.0);
+    GIANT_CHECK(later.glow < 0.3f && later.glow > 0.0f && later.core > later.glow && later.band == 0.0f && later.swell < 0.1f);
+    const GrowthPulses::Now ended = GrowthPulses::shape(3.0, 3.0);
+    GIANT_CHECK(ended.pulses == 0 && ended.glow == 0.0f && ended.core == 0.0f);
+    GIANT_CHECK(GrowthPulses::shape(2.95, 3.0).glow < 0.02f); // (faded to nothing at its end)
+    // A longer pulse is the same shape stretched.
+    GIANT_CHECK(near(GrowthPulses::shape(0.4, 6.0).glow, high.glow) && near(GrowthPulses::shape(3.0, 6.0).core, later.core));
+    GIANT_CHECK(GrowthPulses::shape(std::numeric_limits<double>::quiet_NaN(), 3.0).pulses == 0 && GrowthPulses::shape(1.0, 0.0).pulses == 0);
+    // Breasts most, then thighs, the rest less; nothing without a swell.
+    std::vector<std::pair<std::string_view, float>> factors;
+    GrowthPulses::swell_factors(0.2f, factors);
+    const auto factor = [&](std::string_view name) {
+        for (const auto& [n, f] : factors) {
+            if (n == name) return f;
+        }
+        return 1.0f;
+    };
+    GIANT_CHECK(near(factor("CC_Base_L_Breast"), 1.2) && near(factor("CC_Base_R_ThighTwist01"), 1.09) && factor("CC_Base_Head") == 1.0f);
+    GrowthPulses::swell_factors(0.0f, factors);
+    GIANT_CHECK(factors.empty());
+}
+
+GIANT_TEST("growth pulses: each surges her a step bigger, they stack, beat, and end; voices at random, never twice running") {
+    Fixture f;
+    const world::EntityId a = f.person(0.0, 0.0);
+    GIANT_CHECK(!f.run("growth_pulse", {{"id", a}}).ok); // not simulating
+    GIANT_CHECK(f.run("simulate", {{"on", true}}).ok);
+    GIANT_CHECK(!f.run("growth_pulse", {{"id", 999999}}).ok);
+    auto r = f.run("growth_pulse", {{"id", a}});
+    GIANT_CHECK(r.ok && near(r.value["to"].get<float>(), 1.12) && r.value["pulses"] == 1 && r.value["growing"].get<bool>());
+    // A press while it surges goes on from where it is heading.
+    GIANT_CHECK(f.run("step_physics", {{"seconds", 0.1}}).ok);
+    r = f.run("growth_pulse", {{"id", a}});
+    GIANT_CHECK(r.ok && near(r.value["to"].get<float>(), 1.12 * 1.12) && r.value["pulses"] == 2);
+    GIANT_CHECK(f.run("step_physics", {{"seconds", 1.0}}).ok);
+    GIANT_CHECK(near(f.growth.size(a), 1.12 * 1.12, 1e-3));
+    r = f.run("get_growth_pulses");
+    GIANT_CHECK(r.ok && r.value["count"] == 2 && r.value["pulsing"].size() == 1 && r.value["pulsing"][0]["pulses"] == 2);
+    GIANT_CHECK(r.value["pulsing"][0]["glow"].get<float>() > 0.0f && r.value["pulsing"][0]["glow"].get<float>() <= GrowthPulses::k_most_glow);
+    // Two starts, then sparkles, each as strong as its glow then.
+    std::vector<GrowthPulses::Beat> beats;
+    f.pulses.take(beats);
+    GIANT_CHECK(beats.size() > 4 && beats[0].kind == GrowthPulses::BeatKind::start && beats[1].kind == GrowthPulses::BeatKind::start);
+    GIANT_CHECK(std::all_of(beats.begin() + 2, beats.end(), [](const GrowthPulses::Beat& b) {
+        return b.kind == GrowthPulses::BeatKind::sparkle && b.share > 0.0f && b.share <= 1.0f;
+    }));
+    f.pulses.take(beats);
+    GIANT_CHECK(beats.empty()); // (taken once)
+    GIANT_CHECK(f.run("step_physics", {{"seconds", 2.5}}).ok);
+    GIANT_CHECK(f.pulses.pulsing().empty() && f.run("get_growth_pulses").value["pulsing"].empty());
+    GIANT_CHECK(near(f.growth.size(a), 1.12 * 1.12, 1e-3)); // (she keeps her size)
+
+    // At most k_most_pulses on her at once.
+    for (usize i = 0; i < GrowthPulses::k_most_pulses + 3; ++i) GIANT_CHECK(f.run("growth_pulse", {{"id", a}}).ok);
+    GIANT_CHECK(f.pulses.pulsing().at(a).pulses == GrowthPulses::k_most_pulses);
+    GIANT_CHECK(f.pulses.pulsing().at(a).swell <= GrowthPulses::k_most_swell);
+
+    // How they look: set and kept in range.
+    r = f.run("set_growth_pulse", {{"by", 1.5}, {"glow", 7}, {"color", {0.2, 0.9, 0.1}}, {"voices", {"a", "b", "c"}}});
+    GIANT_CHECK(r.ok && r.value["by"] == 1.5f && r.value["glow"] == 7.0f && r.value["voices"].size() == 3);
+    GIANT_CHECK(!f.run("set_growth_pulse", {{"by", 9}}).ok);
+    GIANT_CHECK(f.pulses.look().color.y == 0.9f);
+    // Her voice: one at random each pulse, never the same twice running, every one in time.
+    f.pulses.take(beats);
+    std::vector<i32> picked;
+    for (int i = 0; i < 40; ++i) {
+        GIANT_CHECK(f.run("growth_pulse", {{"id", a}}).ok);
+        f.pulses.take(beats);
+        for (const GrowthPulses::Beat& b : beats) {
+            if (b.kind == GrowthPulses::BeatKind::start) picked.push_back(b.voice);
+        }
+        GIANT_CHECK(f.run("stop_growth", {{"id", a}, {"reset", true}}).ok); // (she stays in range)
+    }
+    GIANT_CHECK(picked.size() == 40);
+    bool twice = false;
+    for (usize i = 1; i < picked.size(); ++i) twice = twice || picked[i] == picked[i - 1];
+    GIANT_CHECK(!twice && std::all_of(picked.begin(), picked.end(), [](i32 v) { return v >= 0 && v < 3; }));
+    for (i32 v = 0; v < 3; ++v) GIANT_CHECK(std::find(picked.begin(), picked.end(), v) != picked.end());
+    // Stopping the simulation ends them.
+    GIANT_CHECK(f.run("simulate", {{"on", false}}).ok);
+    f.pulses.update(f.state.scene, false, f.physics.runs(), 0.016);
+    GIANT_CHECK(f.pulses.pulsing().empty());
 }

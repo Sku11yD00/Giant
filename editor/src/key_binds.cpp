@@ -72,7 +72,7 @@ bool key_kept_from_binds(Key key) {
 namespace {
 
 constexpr std::string_view k_key_commands[] = {
-    "grow", "stop_growth", "order", "ride", "dismount", "follow", "stop_following", "offer_hand", "pick_up",
+    "grow", "stop_growth", "growth_pulse", "order", "ride", "dismount", "follow", "stop_following", "offer_hand", "pick_up",
     "put_down", "withdraw_hand", "speak", "play_sound", "stop_sounds", "walk_to", "stop_walker", "play_animation",
     "blend_animations", "set_morphs", "set_footfalls", "set_limbs", "ragdoll_entity", "get_up", "stop_ragdoll",
     "impact", "fire", "dent_ground", "spawn_effect", "push_cloth", "push_swing", "make_noise", "carry_player",

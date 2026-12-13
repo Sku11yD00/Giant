@@ -181,6 +181,29 @@ GIANT_TEST("audio mixer: played slower a sound is lower and longer by as much; a
     GIANT_CHECK(std::fabs(step.samples.front()) < 0.05f && std::fabs(step.samples.back()) < 0.01f);
 }
 
+GIANT_TEST("audio: a growth pulse is 3 s, peak 1, its weight low but with a high crackle and ring, louder early than late") {
+    const Sound pulse = synth_growth_pulse();
+    GIANT_CHECK(pulse.samples.size() == k_sample_rate * 3);
+    float top = 0.0f, low = 0.0f;
+    double all = 0.0, lows = 0.0, first = 0.0, last = 0.0;
+    const float a = 1.0f - std::exp(-2.0f * 3.14159265f * 300.0f / static_cast<float>(k_sample_rate));
+    for (usize i = 0; i < pulse.samples.size(); ++i) {
+        const float x = pulse.samples[i];
+        GIANT_CHECK(std::isfinite(x));
+        top = std::max(top, std::fabs(x));
+        low += a * (x - low);
+        all += static_cast<double>(x) * x;
+        lows += static_cast<double>(low) * low;
+        if (i < k_sample_rate) first += static_cast<double>(x) * x;
+        if (i >= 2 * k_sample_rate) last += static_cast<double>(x) * x;
+    }
+    GIANT_CHECK(std::fabs(top - 1.0f) < 1e-3f && lows > 0.4 * all && lows < 0.97 * all);
+    GIANT_CHECK(first > 10.0 * last && last > 0.0);
+    GIANT_CHECK(std::fabs(pulse.samples.front()) < 0.05f && std::fabs(pulse.samples.back()) < 0.01f);
+    // The same seed, the same sound; another, another.
+    GIANT_CHECK(synth_growth_pulse().samples == pulse.samples && synth_growth_pulse(7).samples != pulse.samples);
+}
+
 GIANT_TEST("audio mixer: past k_max_voices the quietest go; the limiter keeps it under 1; stop_all") {
     Mixer m;
     const SoundId tone = m.add_sound(synth_tone(200.0f, 2.0f, 0.5f));

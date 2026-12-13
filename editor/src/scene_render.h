@@ -89,6 +89,11 @@ struct SceneFrame {
     };
     std::vector<Face> faces;
     std::vector<render::SkinWrinkles> skin_wrinkles; // the renderer's, one a face (pose_faces)
+    // Animated characters whose skin can glow (a growth pulse): each takes a slot (at most
+    // render::k_max_skin_glows; later ones show none), its skin looks name it, and the game
+    // fills skin_glows, one a slot (strength 0: none), each frame before the renderer takes it.
+    std::vector<world::EntityId> glow_entities;
+    std::vector<render::SkinGlow> skin_glows;
     // Eye materials' looks (render::Material::eye_look), shared and capped
     // the same way.
     std::vector<render::EyeLook> eye_looks;

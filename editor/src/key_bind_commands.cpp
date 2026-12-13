@@ -69,7 +69,7 @@ void register_key_bind_commands(ai::CommandRegistry& registry, EditorState& stat
          "`left`, `right`, `up`, `down`, `comma`, `period`, `slash`, `semicolon`, `apostrophe`, `minus`, "
          "`equals`, `left_bracket`, `right_bracket`, `backslash`, `grave`. Not the player's own (w a s d, "
          "space, c, shift, escape) and not a modifier. `command` is one of what a game does as it is played: "
-         "grow, stop_growth, order, ride, dismount, follow, stop_following, offer_hand, pick_up, put_down, "
+         "grow, stop_growth, growth_pulse, order, ride, dismount, follow, stop_following, offer_hand, pick_up, put_down, "
          "withdraw_hand, speak, play_sound, stop_sounds, walk_to, stop_walker, play_animation, blend_animations, "
          "set_morphs, set_footfalls, set_limbs, ragdoll_entity, get_up, stop_ragdoll, impact, fire, dent_ground, "
          "spawn_effect, push_cloth, push_swing, make_noise, carry_player, show_toast, ui_set_values, ui_fade, "

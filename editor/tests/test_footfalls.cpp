@@ -281,8 +281,10 @@ GIANT_TEST("footfalls: each is heard, lower and louder by its size, and shakes t
     GIANT_CHECK(AudioState::size_rate(1.0f) == 1.0f && std::fabs(AudioState::size_rate(10.0f) - 0.631f) < 0.001f);
     GIANT_CHECK(AudioState::size_rate(1000.0f) == 0.4f && AudioState::size_rate(0.0f) == 1.0f && AudioState::size_rate(std::nanf("")) == 1.0f);
     GIANT_CHECK(AudioState::size_rate(0.5f) > 1.1f && AudioState::size_rate(1e-9f) == audio::k_max_rate);
-    GIANT_CHECK(AudioState::voice_rate(1.0f) == 1.0f && std::fabs(AudioState::voice_rate(10.0f) - 0.708f) < 0.001f);
-    GIANT_CHECK(AudioState::voice_rate(1000.0f) == 0.5f && AudioState::voice_rate(-1.0f) == 1.0f);
+    // (Her voice rises as she grows huge, the owner's choice; a negative pitch deepens it.)
+    GIANT_CHECK(AudioState::voice_rate(1.0f) == 1.0f && std::fabs(AudioState::voice_rate(10.0f) - 1.175f) < 0.001f);
+    GIANT_CHECK(AudioState::voice_rate(1000.0f) == 1.5f && AudioState::voice_rate(-1.0f) == 1.0f);
+    GIANT_CHECK(std::fabs(AudioState::voice_rate(10.0f, -0.15f) - 0.708f) < 0.001f && AudioState::voice_rate(1000.0f, -0.15f) == 0.5f);
     const FootfallState::Settings defaults;
     const float person = FootfallState::blow(defaults, 1.0f).impulse, ten = FootfallState::blow(defaults, 10.0f).impulse;
     GIANT_CHECK(std::fabs(AudioState::footfall_loudness(person) - 0.207f) < 0.01f);
@@ -424,7 +426,7 @@ GIANT_TEST("footfalls: each is heard, lower and louder by its size, and shakes t
     // Her voice: from over her, slowed and louder by how much she has grown (as her footfalls: 50 times).
     r = f.run("speak", {{"id", g}, {"sound", "tone"}, {"loudness", 0.5}});
     GIANT_CHECK(r.ok && r.value["size"] == 50.0 && r.value["rate"] == AudioState::voice_rate(50.0f));
-    GIANT_CHECK(std::fabs(r.value["rate"].get<double>() - 0.556) < 0.001);
+    GIANT_CHECK(std::fabs(r.value["rate"].get<double>() - 1.315) < 0.001);
     GIANT_CHECK(std::fabs(r.value["loudness"].get<double>() - 25.0) < 0.01 && r.value["taps"].size() >= 1);
     GIANT_CHECK(r.value["at"][1].get<double>() > 100.0 && audio.last().has_value());
     // A line made for her size: at the rate given.

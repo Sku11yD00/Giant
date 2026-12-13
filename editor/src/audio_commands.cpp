@@ -209,12 +209,12 @@ void register_audio_commands(ai::CommandRegistry& registry, EditorState& state) 
         {"speak",
          "An entity's voice at its size (giant-scale characters, part 13): `sound` is played from its mouth "
          "(1.55 m over its origin, a character's feet, for each time the scene's height scale and how much "
-         "it has grown: grow) as something grown that much would sound: slower and lower by its size to the "
-         "power -0.15 (0.71 of the rate, half an octave down, at ten times; half at most, from a hundred "
-         "times: slower, a line is not understood; `rate` puts another in its place) and louder by its size "
+         "it has grown: grow) played at its size to the power of the voice pitch (set_growth_pulse's voice_pitch, "
+         "default 0.07: higher and quicker as it grows huge, 1.17 of the rate at ten times, 1.5 at most; a "
+         "negative one deepens it, 0.5 at least; `rate` puts another in its place) and louder by its size "
          "(1000 times at most), then heard as play_sound has it: late by its distance, echoed and muffled "
          "by the world. Its size is how much it has grown (as its footfalls': one only placed large "
-         "sounds as a person). A sound is slowed whole (its pace with its pitch); nothing is said for it: "
+         "sounds as a person). A sound is sped or slowed whole (its pace with its pitch); nothing is said for it: "
          "the game picks the sound. Not undoable, nothing is saved. Returns `at` (the mouth), `size`, "
          "`rate`, `loudness` (at 1 m, as played) and how it is heard, as play_sound.",
          Json{{"type", "object"},
@@ -255,7 +255,7 @@ void register_audio_commands(ai::CommandRegistry& registry, EditorState& state) 
              Json out = heard_json(heard, mouth, state.audio->listener());
              out["at"] = dvec(mouth);
              out["size"] = size;
-             out["rate"] = args.contains("rate") ? p->rate : AudioState::voice_rate(size);
+             out["rate"] = args.contains("rate") ? p->rate : AudioState::voice_rate(size, state.audio->voice_pitch);
              out["loudness"] = p->loudness * AudioState::voice_gain(size);
              out["device"] = state.audio->device();
              return CommandResult::success(std::move(out));

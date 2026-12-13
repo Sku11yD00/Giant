@@ -1003,6 +1003,64 @@ uint skin_look_at(Extras e, uint flags) {
     return e.skin_looks_offset + (look - 1u) * k_skin_look_bytes;
 }
 
+// A glow over skin (gpu::SkinGlow, render::SkinGlow): where its look names one
+// (0xFFFFFFFF: none), and the light it gives off at a pixel.
+static const uint k_skin_glow_look = 40; // gpu::SkinLook::glow
+float glow_hash(float2 p) {
+    p = frac(p * float2(123.34, 456.21));
+    p += dot(p, p + 45.32);
+    return frac(p.x * p.y);
+}
+float glow_noise(float2 p) {
+    const float2 i = floor(p);
+    const float2 f = frac(p);
+    const float2 u = f * f * (3.0 - 2.0 * f);
+    return lerp(lerp(glow_hash(i), glow_hash(i + float2(1.0, 0.0)), u.x),
+                lerp(glow_hash(i + float2(0.0, 1.0)), glow_hash(i + float2(1.0, 1.0)), u.x), u.y);
+}
+// Thin winding lines over the uvs (a noise's middle contour, its field bent by another
+// noise), drifting with `flow`; `footprint`: the pixel's size in uv. Lines thinner than a
+// pixel would sparkle, so far off they fade into their average.
+float glow_lines(float2 uv, float scale, float flow, float footprint) {
+    float2 p = uv * scale;
+    p += float2(glow_noise(p * 0.5 + flow * 0.15), glow_noise(p * 0.5 + float2(17.3, 5.1) - flow * 0.15)) * 1.5;
+    const float v = glow_noise(p + float2(flow * 0.3, 0.0));
+    const float pixel = footprint * scale;
+    const float line = 1.0 - smoothstep(0.0, 0.035 + pixel * 0.75, abs(v - 0.5));
+    return lerp(line, 0.12, saturate(pixel * 2.0 - 0.5));
+}
+float3 skin_glow(Extras e, uint look_at, Hit s, float3 world, float3 n, float3 to_eye) {
+    ByteAddressBuffer b = read_buffer(e.skin_looks);
+    const uint w = b.Load(look_at + k_skin_glow_look);
+    if (w == 0xFFFFFFFFu) {
+        return float3(0.0, 0.0, 0.0);
+    }
+    const uint at = e.skin_looks_offset + w;
+    const float4 color = asfloat(b.Load4(at));
+    const float4 shares = asfloat(b.Load4(at + 16)); // even, rim, lines, line scale
+    const float4 band = asfloat(b.Load4(at + 32));   // flow, band, band at, band width
+    const float4 feet = asfloat(b.Load4(at + 48));   // xyz, height
+    const float4 core = asfloat(b.Load4(at + 64));   // xyz, radius
+    const float core_strength = asfloat(b.Load(at + 80));
+    const float facing = saturate(abs(dot(n, to_eye)));
+    const float rim = (1.0 - facing) * (1.0 - facing) * (1.0 - facing);
+    float glow = shares.x + shares.y * rim;
+    if (shares.z > 0.0) {
+        const float footprint = max(length(s.uv_dx), length(s.uv_dy));
+        glow += shares.z * glow_lines(s.uv, shares.w, band.x, footprint);
+    }
+    if (band.y > 0.0) {
+        const float h = (world.y - feet.y) / max(feet.w, 1e-3);
+        const float d = (h - band.z) / max(band.w, 1e-3);
+        glow += band.y * exp(-d * d);
+    }
+    if (core.w > 0.0) {
+        const float3 to_core = world - core.xyz;
+        glow += core_strength * exp(-dot(to_core, to_core) / (core.w * core.w));
+    }
+    return color.rgb * glow;
+}
+
 // Skin's detail normals (gpu::SkinLook::detail_normal) over the shading
 // normal `n`: the map's bumps, at the look's tiling of the uvs and its
 // detail_strength deep, in the tangent frame turned to `n` (so they ride
@@ -1732,6 +1790,7 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
         scatter = sized ? clamp(a.x * s.scale, 0.0005, 100.0) : a.x;
         scatter_strength = spread ? saturate(a.y) : 0.0;
         skin_through = float2(b.y, k_skin_reach_mm / max(scatter, 1e-4));
+        emissive += skin_glow(extras, skin_at, s, world, n, safe_normalize(-from_eye, n));
     }
     hair_cards(extras, s, n, occlusion, lobes, base, metal);
     const float canopy = asfloat(materials.Load(material_at + 60));
