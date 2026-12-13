@@ -153,6 +153,64 @@ GIANT_TEST("rhi: the null device runs frames on a swap chain") {
     GIANT_CHECK(swap_chain->width() == 800 && swap_chain->height() == 600);
     back = device->describe(swap_chain->current_texture());
     GIANT_CHECK(back != nullptr && back->width == 800 && back->height == 600);
+
+    // HDR output: the null device's pretend screen is HDR, so asking makes
+    // HDR10 back buffers (the same size), drawn into as any.
+    GIANT_CHECK(!swap_chain->hdr_requested() && !swap_chain->hdr());
+    GIANT_CHECK(swap_chain->display().hdr_capable && swap_chain->display().peak_nits > 0.0f);
+    swap_chain->set_hdr(true);
+    GIANT_CHECK(swap_chain->hdr_requested() && swap_chain->hdr());
+    back = device->describe(swap_chain->current_texture());
+    GIANT_CHECK(back != nullptr && back->format == Format::rgb10a2_unorm && back->width == 800 && back->height == 600);
+    {
+        CommandList* cmd = device->begin_frame(swap_chain.get());
+        GIANT_CHECK(cmd != nullptr);
+        if (cmd != nullptr) {
+            RenderPassDesc hdr_pass;
+            hdr_pass.colors[0] = {swap_chain->current_texture(), LoadOp::clear, {0.5f, 0.5f, 0.5f, 1.0f}};
+            cmd->begin_render_pass(hdr_pass);
+            cmd->end_render_pass();
+            cmd->draw_ui(swap_chain->current_texture(), UiFrame{}); // (nothing to draw: allowed into HDR10)
+            device->end_frame();
+        }
+    }
+    swap_chain->resize(640, 360);
+    back = device->describe(swap_chain->current_texture());
+    GIANT_CHECK(back != nullptr && back->format == Format::rgb10a2_unorm && back->width == 640);
+    swap_chain->set_hdr(false);
+    back = device->describe(swap_chain->current_texture());
+    GIANT_CHECK(!swap_chain->hdr() && back != nullptr && back->format == Format::rgba8_srgb && back->width == 640);
+}
+
+GIANT_TEST("rhi: an HDR10 target clears to its 10-bit channels") {
+    auto device = null_device();
+    GIANT_CHECK(device != nullptr);
+    if (device == nullptr) {
+        return;
+    }
+    TextureDesc desc;
+    desc.width = 4;
+    desc.height = 4;
+    desc.format = Format::rgb10a2_unorm;
+    desc.usage = TextureUsage::render_target;
+    const TextureHandle t = device->create_texture(desc);
+    GIANT_CHECK(t.valid() && bytes_per_pixel(Format::rgb10a2_unorm) == 4);
+    CommandList* cmd = device->begin_frame(nullptr);
+    GIANT_CHECK(cmd != nullptr);
+    if (cmd == nullptr) {
+        return;
+    }
+    RenderPassDesc pass;
+    pass.colors[0] = {t, LoadOp::clear, {1.0f, 0.5f, 0.0f, 1.0f}};
+    cmd->begin_render_pass(pass);
+    cmd->end_render_pass();
+    device->end_frame();
+    const std::vector<u8> pixels = device->read_texture(t);
+    GIANT_CHECK(pixels.size() == 4u * 4u * 4u);
+    u32 v = 0;
+    std::memcpy(&v, pixels.data(), 4);
+    GIANT_CHECK((v & 1023u) == 1023u && ((v >> 10u) & 1023u) == 512u && ((v >> 20u) & 1023u) == 0u && (v >> 30u) == 3u);
+    device->destroy(t);
 }
 
 GIANT_TEST("rhi: the null device reads back what it cleared") {

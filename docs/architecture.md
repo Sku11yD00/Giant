@@ -2251,6 +2251,41 @@ cut into tiles, one per world cell, kept in `Scene::terrain`:
     and are not built in yet. The look is view state, as all render
     settings are (not saved with the scene yet; not undoable: the panel's
     Reset look restores it).
+  - **HDR output** (`hdr_output`, default on). The swap chain
+    (`rhi::SwapChainDesc::hdr`, `SwapChain::set_hdr`) makes HDR10 back
+    buffers (`Format::rgb10a2_unorm`, BT.2020 colour, the SMPTE ST 2084
+    "PQ" curve, `DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020`) when the
+    screen the window covers most is in HDR mode (Windows' "Use HDR"),
+    sRGB as before elsewhere. `refresh_display` (the editor: once a
+    second) looks again, with a fresh DXGI factory when the screens
+    changed, so moving the window or switching HDR in Windows follows;
+    the back buffers are made again only when what they should be
+    changes. `DisplayInfo` gives the screen's peak and full-frame nits.
+    The renderer draws HDR whenever its target is rgb10a2_unorm: the
+    shaded and supersampled images take that format too (made with the
+    frame's targets), and post, SMAA's blend, supersampling's shrink and
+    the voxel view each have an HDR10 twin pipeline made at init (rule
+    9: switching makes none). SMAA works on the PQ signal as it does on
+    sRGB's (both perceptual). The picture (`tone_map.slang`
+    `hdr_extend`): the tone mapped image as on an SDR screen up to the
+    middle of its curve (so turning HDR on does not brighten the
+    picture), and where the curve rolls the highlights off they go over
+    to the exposed light itself, held under the peak by PBR Neutral's
+    shoulder reaching it, the channels scaled alike (hue kept). White
+    paper (SDR white, background and debug views, the hair and dust
+    composited as they are, and the UI) shows at
+    `hdr_paper_white_nits` (80 to 1000, default 200); the peak is
+    `hdr_peak_nits` (400 to 10000) or, at 0 (default), the screen's own
+    (`FrameInput::display_peak_nits`), 1000 when it does not say. The UI
+    (`rhi` `ui.slang`, its own HDR10 pipeline) turns its gamma-space
+    colour into light at the paper white and PQ encodes it, blending
+    there. Frame constants carry the screen (`display`: HDR, paper white,
+    peak over it). Costs: the curve's extension is a few ALU ops in post's
+    one full-screen pass; HDR10 back buffers are the same 4 bytes a
+    pixel as sRGB ones. Screenshots (an rgba8 target) stay SDR.
+    `last_frame.hdr` (on, peak and paper white used, the screen's HDR
+    mode and nits). The editor's Look section has the switch, the paper
+    white and the peak.
 
   `RenderStats` (`last_frame.exposure` over MCP) gives the multiplier
   used, whether a measurement has come back and the scene's brightness in

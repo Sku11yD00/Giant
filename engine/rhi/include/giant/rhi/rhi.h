@@ -103,6 +103,7 @@ enum class Format {
     rgba8_unorm,   // gamma-space colour as stored (UI)
     rgba8_srgb,    // colour in linear space, stored sRGB-encoded
     rgba16_float,  // HDR colour
+    rgb10a2_unorm, // the HDR10 screen: 10-bit PQ (SMPTE ST 2084) encoded BT.2020 colour, 2-bit alpha
     rgba32_float,  // sums that outgrow 16-bit floats (render target, blendable)
     r32_float,
     r32_uint,
@@ -345,6 +346,9 @@ struct UiDrawList {
 
 struct UiFrame {
     std::span<const UiDrawList> lists; // drawn in order
+    // Into an rgb10a2_unorm (HDR10) target: how bright the UI's white is,
+    // nits (the game's paper white). Ignored for rgba8 targets.
+    float paper_white_nits = 200.0f;
 };
 
 // --- Recording ---------------------------------------------------------------
@@ -503,6 +507,17 @@ struct SwapChainDesc {
     u32 height = 0;
     u32 buffer_count = 3; // 2 or 3
     bool vsync = true;
+    // HDR output where the screen the window is on is in HDR mode
+    // (Windows' "Use HDR"): back buffers are then rgb10a2_unorm HDR10.
+    // Elsewhere, or when the screen cannot, rgba8_srgb as without.
+    bool hdr = false;
+};
+
+// What the screen the swap chain is on can show (SwapChain::display).
+struct DisplayInfo {
+    bool hdr_capable = false; // in HDR mode and able to take HDR10
+    float peak_nits = 0.0f;   // its brightest (EDID); 0: not known
+    float full_frame_nits = 0.0f; // the brightest it holds over the whole screen; 0: not known
 };
 
 // Destroy every swap chain before the device that created it.
@@ -511,12 +526,26 @@ public:
     virtual ~SwapChain() = default;
     virtual u32 width() const = 0;
     virtual u32 height() const = 0;
-    // The back buffer to draw into this frame (rgba8_srgb render target);
-    // valid between begin_frame and end_frame.
+    // The back buffer to draw into this frame (an rgba8_srgb render target,
+    // or rgb10a2_unorm while hdr()); valid between begin_frame and end_frame.
     virtual TextureHandle current_texture() const = 0;
     // Waits for the GPU and resizes the back buffers. A zero size (minimised
     // window) is ignored. Not inside a frame.
     virtual void resize(u32 width, u32 height) = 0;
+    // HDR output: asked for (SwapChainDesc::hdr, set_hdr), and on now (the
+    // screen can show it and the back buffers are HDR10).
+    virtual bool hdr_requested() const { return false; }
+    virtual bool hdr() const { return false; }
+    // Asks for HDR output or not. When that changes what the back buffers
+    // are, waits for the GPU and makes them again (as resize). Not inside
+    // a frame. Cheap when nothing changes.
+    virtual void set_hdr(bool /*on*/) {}
+    // Looks again at the screen the window is on (it may have moved, or
+    // HDR been switched on or off in Windows) and switches the back
+    // buffers to suit: call it now and then (once a second), outside a
+    // frame. True when they changed.
+    virtual bool refresh_display() { return false; }
+    virtual DisplayInfo display() const { return {}; }
 };
 
 class Device {

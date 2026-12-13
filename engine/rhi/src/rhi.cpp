@@ -60,6 +60,7 @@ u32 bytes_per_pixel(Format format) {
     case Format::unknown: return 0;
     case Format::rgba8_unorm:
     case Format::rgba8_srgb:
+    case Format::rgb10a2_unorm:
     case Format::r32_float:
     case Format::r32_uint:
     case Format::depth32_float: return 4;

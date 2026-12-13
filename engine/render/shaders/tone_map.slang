@@ -6,6 +6,7 @@
 // game runs makes no pipeline and costs nothing.
 #pragma once
 #include "common.slang"
+#include "giant/display.slang"
 
 // Khronos PBR Neutral tone mapping.
 float3 tone_map(float3 color) {
@@ -264,3 +265,41 @@ float3 tone_map_by(uint mapper, float4 tone, float3 color) {
 }
 
 float3 tone_map_frame(Frame f, float3 color) { return tone_map_by(f.tone_mapper, f.tone, color); }
+
+// HDR output: the tone mapped image (`shown`, 0 to 1, its curve and look)
+// given the screen's range above the paper white, `peak` times it: up to
+// the middle of the curve nothing changes (so turning HDR on does not
+// brighten the picture), and as the curve rolls the highlights off they
+// go over to the exposed light itself (`exposed`), held under the peak by
+// a soft shoulder (PBR Neutral's, reaching `peak` instead of 1). Colours
+// keep their hue: the shoulder scales all three channels alike.
+float3 hdr_extend(float3 exposed, float3 shown, float peak) {
+    if (peak <= 1.0) {
+        return shown;
+    }
+    const float start = 0.8;
+    const float most = max(exposed.r, max(exposed.g, exposed.b));
+    float3 held = exposed;
+    if (most > start) {
+        const float d = peak - start;
+        held = exposed * ((peak - d * d / (most + d - start)) / most);
+    }
+    const float t = smoothstep(0.5, 1.0, max(shown.r, max(shown.g, shown.b)));
+    return lerp(shown, max(shown, held), t);
+}
+
+// What the target takes: sRGB targets the colour as it is (the view
+// encodes it); an HDR10 target its PQ signal, the paper white at f.display.y nits.
+float3 display_output(Frame f, float3 shown) {
+    return f.display.x > 0.0 ? hdr10_encode(shown, f.display.y) : shown;
+}
+
+// The exposed light all the way to the target: tone mapped, extended into
+// the screen's range when it is HDR (not the exposure check), encoded.
+float3 tone_map_to_display(Frame f, float3 exposed) {
+    float3 shown = tone_map_frame(f, exposed);
+    if (f.display.x > 0.0 && f.tone_mapper != k_tone_exposure_bands) {
+        shown = hdr_extend(clamp(exposed, float3(0.0, 0.0, 0.0), float3(65504.0, 65504.0, 65504.0)), shown, f.display.z);
+    }
+    return display_output(f, shown);
+}

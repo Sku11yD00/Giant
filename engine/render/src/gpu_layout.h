@@ -59,8 +59,12 @@ struct FrameConstants {
     float grow[4];
     // The tone mapper's look: white point, contrast, saturation (w unused).
     float tone[4];
+    // The screen (tone_map.slang display_output): x 1 for an HDR10 target
+    // (0: sRGB), y the paper white (nits), z the brightest shown over the
+    // paper white (1 or more), w unused.
+    float display[4];
 };
-static_assert(sizeof(FrameConstants) == 544);
+static_assert(sizeof(FrameConstants) == 560);
 inline constexpr float k_no_sea = -1.0e30f;
 
 // 64 bytes, kept on the GPU from frame to frame (InstanceStore). The

@@ -77,6 +77,15 @@ std::vector<u8> encode_clear(Format format, const Color& color, float depth) {
         std::memcpy(px.data(), v, 8);
         break;
     }
+    case Format::rgb10a2_unorm: {
+        const auto bits = [](float v, float most) {
+            return static_cast<u32>(std::lround(std::clamp(std::isfinite(v) ? v : 0.0f, 0.0f, 1.0f) * most));
+        };
+        const u32 v = bits(color.r, 1023.0f) | (bits(color.g, 1023.0f) << 10u) | (bits(color.b, 1023.0f) << 20u) |
+                      (bits(color.a, 3.0f) << 30u);
+        std::memcpy(px.data(), &v, 4);
+        break;
+    }
     case Format::rgba16_float:
     case Format::rgba32_float:
     case Format::bc1_unorm: // (never targets: sampled only)
@@ -115,11 +124,17 @@ public:
     u32 height() const override { return m_height; }
     TextureHandle current_texture() const override { return m_texture; }
     void resize(u32 width, u32 height) override;
+    // A pretend HDR screen of 1000 nits, so HDR output is followed in tests.
+    bool hdr_requested() const override { return m_hdr; }
+    bool hdr() const override { return m_hdr; }
+    void set_hdr(bool on) override;
+    DisplayInfo display() const override { return {true, 1000.0f, 600.0f}; }
 
 private:
     void make_texture();
     NullDevice& m_device;
     TextureHandle m_texture;
+    bool m_hdr = false;
     u32 m_width;
     u32 m_height;
 };
@@ -197,8 +212,9 @@ public:
 
     std::unique_ptr<SwapChain> create_swap_chain(const SwapChainDesc& desc) override {
         GIANT_ASSERT(desc.buffer_count >= 2 && desc.buffer_count <= 3, "2 or 3 back buffers");
-        return std::make_unique<NullSwapChain>(*this, std::max(desc.width, 1u),
-                                               std::max(desc.height, 1u));
+        auto sc = std::make_unique<NullSwapChain>(*this, std::max(desc.width, 1u), std::max(desc.height, 1u));
+        sc->set_hdr(desc.hdr);
+        return sc;
     }
 
     BufferHandle create_buffer(const BufferDesc& desc, std::span<const u8> initial) override {
@@ -484,10 +500,20 @@ void NullSwapChain::make_texture() {
     TextureDesc desc;
     desc.width = m_width;
     desc.height = m_height;
-    desc.format = Format::rgba8_srgb;
+    desc.format = m_hdr ? Format::rgb10a2_unorm : Format::rgba8_srgb;
     desc.usage = TextureUsage::render_target;
     desc.name = "back buffer";
     m_texture = m_device.create_texture(desc, {});
+}
+
+void NullSwapChain::set_hdr(bool on) {
+    GIANT_ASSERT(!m_device.recording(), "set_hdr inside a frame");
+    if (on == m_hdr) {
+        return;
+    }
+    m_device.destroy(m_texture);
+    m_hdr = on;
+    make_texture();
 }
 
 void NullSwapChain::resize(u32 width, u32 height) {
@@ -810,8 +836,9 @@ void NullCommandList::draw_ui(TextureHandle target, const UiFrame& ui) {
     GIANT_ASSERT(!m_in_pass, "draw_ui opens its own pass");
     NullTexture* t = m_device.texture(target);
     GIANT_ASSERT(t != nullptr && has(t->desc.usage, TextureUsage::render_target) &&
-                     (t->desc.format == Format::rgba8_unorm || t->desc.format == Format::rgba8_srgb),
-                 "draw_ui needs a live rgba8 render target");
+                     (t->desc.format == Format::rgba8_unorm || t->desc.format == Format::rgba8_srgb ||
+                      t->desc.format == Format::rgb10a2_unorm),
+                 "draw_ui needs a live rgba8 or rgb10a2 render target");
     u64 index_total = 0;
     u64 vertex_total = 0;
     for (const UiDrawList& list : ui.lists) {

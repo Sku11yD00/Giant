@@ -179,7 +179,8 @@ float4 ps_main(float4 position : SV_Position) : SV_Target {
     const int2 pixel = int2(position.xy);
     const float4 c = read_texture(push.source).Load(int3(pixel, 0));
     if (c.a <= 0.0) {
-        return float4(c.rgb, 1.0); // the background and debug views, as they are
+        // The background and debug views, as they are (encoded for an HDR screen).
+        return float4(display_output(load_frame(push.frame, push.frame_offset), c.rgb), 1.0);
     }
     const Frame f = load_frame(push.frame, push.frame_offset);
     float3 light = max(c.rgb, float3(0.0, 0.0, 0.0));
@@ -193,6 +194,6 @@ float4 ps_main(float4 position : SV_Position) : SV_Target {
         }
     }
     light *= f.exposure;
-    const float3 shown = tone_map_frame(f, light);
+    const float3 shown = tone_map_to_display(f, light);
     return float4(shown, 1.0);
 }
