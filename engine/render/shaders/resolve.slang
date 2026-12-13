@@ -153,7 +153,8 @@ float2 uv_step(float4 there, float2 uv_here, float2 uv0, float2 uv1, float2 uv2,
 // What a pixel shows, rebuilt from the visibility buffer.
 struct Hit {
     float3 world;  // camera-relative
-    float3 shadow_world; // where shadows are looked up: world, but skin relief's flat triangle under it
+    float3 shadow_world; // where shadows are looked up: world, but skin relief's flat triangle under it, and
+                         // skin's lifted to the curved surface its corners' normals describe (terminator_point)
     float3 n;      // unit
     float2 uv;     // the mesh's texture coordinates here
     float2 uv_dx;  // and their change to the next pixel right and down (ray
@@ -207,6 +208,9 @@ Hit no_hit() {
 // looked up at moves out to the curved surface the corners' normals describe: each corner's
 // tangent plane through the point, blended by the barycentrics (`w`). Nothing moves on a flat
 // triangle or where the surface bends inward; the most it moves is a share of the triangle.
+// (So on convex skin a contact shadow starts that much off the surface: a few centimetres on a
+// giant's metre-wide triangles, under a millimetre on a person's. Contact shadows, which are
+// looked up on screen, still draw the touch itself.)
 float3 terminator_point(float3 p, float3 a, float3 b, float3 c, float3 na, float3 nb, float3 nc, float3 w) {
     const float da = min(0.0, dot(p - a, na));
     const float db = min(0.0, dot(p - b, nb));
@@ -758,7 +762,7 @@ float3 shade(Extras e, Frame f, float3 world, float3 n, float3 base, float rough
 // parts (x how much, y mm of the profile per metre; x 0: none), from
 // shadowed lights only (the others' tiles do not say how thick it is).
 // `shadow_world`: where its shadows and thickness are looked up (skin relief's flat point;
-// else `world`).
+// else `world`; skin's lifted by terminator_point).
 float3 local_lighting(Extras e, Frame f, float2 position, float3 world, float3 shadow_world, float3 n, float3 surface_n,
                       float3 base, float rough, float metal, float variance, Lobes lobes, float2 skin_through,
                       out float3 diffuse_part) {
@@ -1714,17 +1718,20 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
     // (Unless it is the own surface going on, SunLent: then the own surface's answer is its.)
     const bool same_face = !own && screen && !leaf && !lobes.hair && sun_lent.on && dot(surface_n, sun_lent.n) > k_same_face &&
                            abs(dot(world - sun_lent.world, sun_lent.n)) <= k_same_face_pixels * pixel_size;
+    // Skin slanted far from the sun takes more depth slack: lit past where the sun leaves it
+    // (its light wraps, and spreads under it), a slant the usual slack runs out on shades it
+    // in streaks a shadow texel wide and stretched along the slant, and a giant's sharp
+    // shadows show them (at a hundred times a person's size, teeth a metre apart under her
+    // breasts, the owner's PC, 2026-12-12). By the instance's size, from the usual 4 at three
+    // times a person's to 16 at thirty and over: a person keeps the usual slack, and with it
+    // thin shadows where the sun grazes (fingers on a cheek, an arm against the side).
+    const float skin_grows = saturate(log2(max(s.scale, 1.0) / 3.0) / log2(10.0));
+    const float steepest = (material_flags & k_material_skin) != 0u ? lerp(4.0, 16.0, skin_grows) : 4.0;
     float sun = sun_lent.sun;
     float3 shadow_seen = sun_lent.seen;
     if (!same_face) {
         // (An edge pixel's other surfaces, a share of a pixel each: 4 taps, not 16. Under trees most
         // pixels are edges: the owner's PC at 4K, 2026-12-12, multisampling a third of the shading pass.)
-        // Skin slanted far from the sun takes more depth slack: lit past where the sun leaves it
-        // (its light wraps, and spreads under it), a slant the usual slack runs out on shades it
-        // in streaks a shadow texel wide and stretched along the slant, and a giant's sharp
-        // shadows show them (at a hundred times a person's size, teeth a metre apart under her
-        // breasts, the owner's PC, 2026-12-12).
-        const float steepest = (material_flags & k_material_skin) != 0u ? 16.0 : 4.0;
         sun = sun_visibility(extras.shadows, s.shadow_world, sun_side, f.sun_direction.xyz, pixel_size * shown_pixels(f), !leaf && own,
                              own || lobes.hair, steepest);
         shadow_seen = f.debug_view == k_view_shadow_filter ? g_shadow_filter : g_shadow_search; // (this lookup's)
@@ -1927,7 +1934,8 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
                                 : saturate(-dot(n, f.sun_direction.xyz));
         if (back > 0.0) {
             const float shine = leaf ? leaf_shine
-                                     : sun_visibility(extras.shadows, s.shadow_world, -surface_n, f.sun_direction.xyz, pixel_size * shown_pixels(f)) * clouds;
+                                     : sun_visibility(extras.shadows, s.shadow_world, -surface_n, f.sun_direction.xyz, pixel_size * shown_pixels(f),
+                                                      true, true, steepest) * clouds;
             color += base * ((1.0 - saturate(metal)) * translucency * back * shine / k_pi) * f.sun_light.rgb;
         }
     }
