@@ -75,6 +75,10 @@ struct NativeApi {
     int (*execute)(const char* name, const char* args, char** reply);
     void (*log)(int level, const char* text);
     void (*free_string)(char* text);
+    // The garbage-free path (Engine.Call): name and arguments as UTF-8 with
+    // lengths; the reply stays in the host's buffer until the next call.
+    int (*execute_utf8)(const char* name, std::int32_t name_length, const char* args, std::int32_t args_length,
+                        const char** reply, std::int32_t* reply_length);
 };
 
 // An event as the managed side reads it (NativePersonEvent in NativeHost.cs).
@@ -111,6 +115,25 @@ int native_execute(const char* name, const char* args, char** reply) {
         result = (*g_commands)(name != nullptr ? name : "", args != nullptr ? args : "{}");
     }
     *reply = copy_string(result.text);
+    return result.ok ? 0 : 1;
+}
+
+// The last reply of execute_utf8 (main thread only; reused, so a frame's calls allocate nothing once it has grown).
+std::string g_reply;
+
+int native_execute_utf8(const char* name, std::int32_t name_length, const char* args, std::int32_t args_length,
+                        const char** reply, std::int32_t* reply_length) {
+    const std::string_view n(name != nullptr && name_length > 0 ? name : "", name != nullptr && name_length > 0 ? static_cast<usize>(name_length) : 0);
+    const std::string_view a = args != nullptr && args_length > 0 ? std::string_view(args, static_cast<usize>(args_length)) : std::string_view("{}");
+    CommandReply result;
+    if (g_commands == nullptr || !*g_commands) {
+        result = {false, "scripts cannot run commands right now"};
+    } else {
+        result = (*g_commands)(n, a);
+    }
+    g_reply.assign(result.text); // (into the kept buffer: no new block once it is big enough)
+    *reply = g_reply.data();
+    *reply_length = static_cast<std::int32_t>(std::min<usize>(g_reply.size(), 0x7fffffff));
     return result.ok ? 0 : 1;
 }
 
@@ -355,7 +378,7 @@ std::unique_ptr<ScriptHost> ScriptHost::create(const ScriptHostDesc& desc) {
     }
 
     api->commands = desc.commands;
-    api->native = {&native_execute, &native_log, &native_free_string};
+    api->native = {&native_execute, &native_log, &native_free_string, &native_execute_utf8};
     if (api->initialize(&api->native, static_cast<int>(sizeof(NativeApi))) != 0) {
         log_error("script", "Giant.Scripting.dll does not match this engine build");
         return nullptr;

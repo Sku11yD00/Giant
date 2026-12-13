@@ -24,6 +24,10 @@ internal unsafe struct NativeApi
 
     // Frees a string from Execute.
     public delegate* unmanaged<byte*, void> FreeString;
+
+    // The garbage-free path: name and arguments as UTF-8 with lengths; the
+    // reply stays in the host's buffer until the next call.
+    public delegate* unmanaged<byte*, int, byte*, int, byte**, int*, int> ExecuteUtf8;
 }
 
 /// <summary>An event as the native side hands it over (NativePersonEvent in script_host.cpp).</summary>
@@ -312,6 +316,31 @@ public static unsafe class NativeHost
             s_api.FreeString(reply);
         }
         return (status == 0, text);
+    }
+
+    // Engine.Call's way in: nothing is allocated; `reply` is the host's buffer, good until the next call.
+    internal static bool ExecuteUtf8(ReadOnlySpan<byte> command, ReadOnlySpan<byte> argsJson, out ReadOnlySpan<byte> reply)
+    {
+        if (s_api.ExecuteUtf8 == null)
+        {
+            reply = "the script host is not initialised"u8;
+            return false;
+        }
+        if (Environment.CurrentManagedThreadId != s_mainThread)
+        {
+            throw new InvalidOperationException(
+                "Engine.Call must be called from the engine's main thread (OnStart, OnUpdate or OnStop)");
+        }
+        byte* text = null;
+        int length = 0;
+        int status;
+        fixed (byte* name = command)
+        fixed (byte* args = argsJson)
+        {
+            status = s_api.ExecuteUtf8(name, command.Length, args, argsJson.Length, &text, &length);
+        }
+        reply = text != null && length > 0 ? new ReadOnlySpan<byte>(text, length) : ReadOnlySpan<byte>.Empty;
+        return status == 0;
     }
 
     internal static void Log(int level, string text)

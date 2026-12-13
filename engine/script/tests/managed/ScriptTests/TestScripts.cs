@@ -23,6 +23,7 @@ public sealed class Talker : Script
         {
             Engine.Execute("record", new { what = "failed", error = e.Error });
         }
+        FastCaller.Run();
         Engine.Log("talker started");
     }
 
@@ -185,5 +186,83 @@ public sealed class Fragile : Script
             throw new InvalidOperationException("fragile broke on purpose");
         }
         Engine.Execute("record", new { what = "fragile", person = e.Person, length = e.Behaviour.Length });
+    }
+}
+
+/// <summary>Calls through the garbage-free path; the C++ test checks it allocated nothing.</summary>
+public static class FastCaller
+{
+    private static readonly Command Echo = new("echo");
+    private static readonly Command Fails = new("always_fails");
+
+    private static double Once(int i, out System.Numerics.Vector3 position, out bool flag, out bool named)
+    {
+        using CommandArgs a = Engine.Args();
+        a.Number("id"u8, (long)i);
+        a.Vector("position"u8, new System.Numerics.Vector3(1.5f, -2f, i));
+        a.Text("name"u8, "gate");
+        a.Bool("open"u8, true);
+        a.Position("far"u8, new WorldPosition(123456789.125, 0, -1));
+        a.BeginList("list"u8);
+        a.Item(0.25);
+        a.Item(7L);
+        a.EndList();
+        CommandReply reply = Engine.Call(Echo, a);
+        position = reply["position"u8].Vector();
+        flag = reply["open"u8].Bool();
+        named = reply["far"u8].Position() == new WorldPosition(123456789.125, 0, -1) && reply["name"u8].TextIs("gate"u8) && reply["list"u8].Count == 2 && reply["list"u8][1].Whole() == 7;
+        return reply["id"u8].Number(-1.0);
+    }
+
+    public static void Run()
+    {
+        for (int i = 0; i < 50; ++i) // (warm: the first calls compile and size the buffers)
+        {
+            Once(i, out _, out _, out _);
+        }
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        double sum = 0.0;
+        bool all = true;
+        for (int i = 0; i < 1000; ++i)
+        {
+            sum += Once(i, out System.Numerics.Vector3 p, out bool flag, out bool named);
+            all &= p.X == 1.5f && p.Y == -2f && p.Z == i && flag && named;
+        }
+        long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+        string failed = "no exception";
+        try
+        {
+            Engine.Call(Fails);
+        }
+        catch (CommandFailedException e)
+        {
+            failed = e.Error;
+        }
+        string stale = "read";
+        {
+            CommandReply old = Engine.Call(Echo);
+            Engine.Call(Echo);
+            try
+            {
+                _ = old["x"u8].Exists;
+            }
+            catch (InvalidOperationException)
+            {
+                stale = "refused";
+            }
+        }
+        string twice = "allowed";
+        using (CommandArgs first = Engine.Args())
+        {
+            try
+            {
+                using CommandArgs second = Engine.Args();
+            }
+            catch (InvalidOperationException)
+            {
+                twice = "refused";
+            }
+        }
+        Engine.Execute("record", new { what = "fast", allocated, sum, all, failed, stale, twice });
     }
 }
