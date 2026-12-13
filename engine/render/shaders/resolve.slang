@@ -2482,12 +2482,15 @@ void cs_bounce(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID, uint i
                     continue;
                 }
                 const float4 got = gs_bounce_light[i];
+                if (got.w <= 0.0) {
+                    continue; // (it saw nothing: the pixel looks for itself, a window's edge may lie between)
+                }
                 sum += got.rgb * got.w;
                 trust += got.w;
                 count += 1.0;
             }
             if (count > 0.0) {
-                const float4 bounce = float4(trust > 1e-6 ? sum / trust : float3(0.0, 0.0, 0.0), trust / count);
+                const float4 bounce = float4(sum / trust, trust / count);
                 target[pixel] = float4(min(bounce.rgb, float3(60000.0, 60000.0, 60000.0)), bounce.w);
             } else {
                 // No point fits: queued, so the group's lookups run packed in as few waves as can be.
