@@ -20,21 +20,12 @@ constexpr float k_least_pool_depth = 0.25f;
 // How far along the channel from a pool's end its walls are looked at for where a river must run
 // to (a channel's half width reaches no further, short of one over 400 m wide).
 constexpr double k_wall_look = 200.0;
-// A pool's lake is walled off from the river's channel only where the river's water stands off the
-// lake's level by more than this: where the river runs level with the lake (as it often does into
-// and out of a pool), the lake spreads round it and the river is laid over it at the same level, so
-// no dry ground is left between them (a wall there would cut a dry ring round the river inside the
-// lake).
-constexpr float k_level_with_lake = 0.05f;
 constexpr float k_level_step = 0.1f; // metres of fall between a river's points at most (river_bodies)
-// Whether channel sample `m` walls off the lake at `level` over the pool of samples [from, to): every
-// sample but those of the channel next to the pool (within k_wall_look of it, not the river's own
-// ends, nor another pool's) standing level with the lake.
-bool walls_lake(const std::vector<RecipeChannel::Sample>& s, usize m, usize from, usize to, float level) {
-    if (m >= from && m < to) return false; // (the pool's own)
-    if (m == 0 || m + 1 == s.size() || s[m].type == ChannelType::pool) return true;
-    const double off = m < from ? s[from].along - s[m].along : s[m].along - s[to - 1].along;
-    return !(off <= k_wall_look && std::fabs(s[m].level - level) <= k_level_with_lake);
+// Whether channel sample `m` walls off the lake over the pool of samples [from, to): every sample
+// but the pool's own and those standing level with its lake (`level`, from level_with_lake: the lake
+// spreads round the river there, and a wall would leave a dry ring round it inside the lake).
+bool walls_lake(const std::vector<usize>& level, usize m, usize from, usize to) {
+    return !(m >= from && m < to) && level[m] != from;
 }
 constexpr u64 k_most_pool_samples = u64{16} << 20; // ~64 MB of heights at most for one pool's basin
 
@@ -142,8 +133,8 @@ void river_bodies(const std::vector<RecipeChannel::Sample>& s, usize from, usize
 // traces a basin's. Left out, with the reason in `why`, when it is too shallow, too big to look
 // at, has no sample of its own off the walls, spreads to the edge of the ground looked at or onto
 // missing ground, or its shore crosses itself.
-std::optional<Water> pool_lake(const std::vector<RecipeChannel::Sample>& s, usize from, usize to, const Terrain& terrain,
-                               std::string& why) {
+std::optional<Water> pool_lake(const std::vector<RecipeChannel::Sample>& s, const std::vector<usize>& level_with,
+                               usize from, usize to, const Terrain& terrain, std::string& why) {
     const float level = s[to - 1].level; // never rising: the last is the lowest
     double x0 = s[from].x, z0 = s[from].z, x1 = x0, z1 = z0;
     float depth = 0.0f;
@@ -177,7 +168,7 @@ std::optional<Water> pool_lake(const std::vector<RecipeChannel::Sample>& s, usiz
     double walled_at = -1.0e30;
     for (usize m = 0; m < s.size(); ++m) {
         if (m >= from && m < to) continue;
-        if (!walls_lake(s, m, from, to, level)) continue;
+        if (!walls_lake(level_with, m, from, to)) continue;
         const double half = 0.5 * static_cast<double>(s[m].width) + grid.spacing;
         const bool beside = m + 1 == from || m == to || m + 1 == s.size() || m == 0;
         if (!beside && s[m].along - walled_at < std::max(grid.spacing, 0.5 * half) &&
@@ -277,6 +268,7 @@ std::vector<Water> recipe_waters(const GroundRecipe& recipe, const RecipePrepare
         const std::vector<RecipeChannel::Sample>& s = c.samples;
         // Each pool's lake first (the rivers either side reach into it only if it is made), kept at
         // its first sample; pool_start gives a pool's first sample from any of its samples.
+        const std::vector<usize> level_with = level_with_lake(s);
         std::vector<std::optional<Water>> lakes(s.size());
         std::vector<std::string> why_not(s.size());
         std::vector<usize> pool_start(s.size(), 0);
@@ -285,7 +277,7 @@ std::vector<Water> recipe_waters(const GroundRecipe& recipe, const RecipePrepare
             while (j < s.size() && (s[j].type == ChannelType::pool) == (s[i].type == ChannelType::pool)) ++j;
             if (s[i].type == ChannelType::pool) {
                 for (usize m = i; m < j; ++m) pool_start[m] = i;
-                lakes[i] = pool_lake(s, i, j, terrain, why_not[i]);
+                lakes[i] = pool_lake(s, level_with, i, j, terrain, why_not[i]);
                 if (lakes[i]) {
                     lakes[i]->name = label + " pool"; // (checked with a name; named when kept, below)
                     if (const auto bad = check_water(*lakes[i])) {
@@ -316,11 +308,11 @@ std::vector<Water> recipe_waters(const GroundRecipe& recipe, const RecipePrepare
                 // Whether pool sample `m` lies in (or within two samples of) the wall of the
                 // channel's samples from `edge` on, going `way` (1 downstream, -1 up), for a lake
                 // at `lake` (none where the river runs level with it).
-                const auto walled = [&](usize m, usize edge, int way, usize pool_from, usize pool_to, float lake) {
+                const auto walled = [&](usize m, usize edge, int way, usize pool_from, usize pool_to) {
                     for (usize e = edge; e < s.size() && s[e].type != ChannelType::pool;
                          e = static_cast<usize>(static_cast<i64>(e) + way)) {
                         if (std::fabs(s[e].along - s[edge].along) > k_wall_look) break;
-                        if (!walls_lake(s, e, pool_from, pool_to, lake)) {
+                        if (!walls_lake(level_with, e, pool_from, pool_to)) {
                             if (way < 0 && e == 0) break;
                             continue;
                         }
@@ -341,13 +333,13 @@ std::vector<Water> recipe_waters(const GroundRecipe& recipe, const RecipePrepare
                 usize from = run_from, to = run_to;
                 if (lake_before) {
                     while (from > 0 && s[from - 1].type == ChannelType::pool &&
-                           walled(from, i, 1, before_from, i, s[run_from].level)) {
+                           walled(from, i, 1, before_from, i)) {
                         --from;
                     }
                 }
                 if (lake_ahead) {
                     while (to + 1 < s.size() && s[to + 1].type == ChannelType::pool &&
-                           walled(to, j - 1, -1, j, after_to, lake_after)) {
+                           walled(to, j - 1, -1, j, after_to)) {
                         ++to;
                     }
                 }
@@ -357,11 +349,11 @@ std::vector<Water> recipe_waters(const GroundRecipe& recipe, const RecipePrepare
                 usize wide_to = 0, wide_from = s.size();
                 if (lake_before) {
                     wide_to = run_from + 1;
-                    while (wide_to <= run_to && !walls_lake(s, wide_to, before_from, i, s[run_from].level)) ++wide_to;
+                    while (wide_to <= run_to && !walls_lake(level_with, wide_to, before_from, i)) ++wide_to;
                 }
                 if (lake_ahead) {
                     wide_from = run_to;
-                    while (wide_from > run_from && !walls_lake(s, wide_from - 1, j, after_to, lake_after)) --wide_from;
+                    while (wide_from > run_from && !walls_lake(level_with, wide_from - 1, j, after_to)) --wide_from;
                 }
                 river_bodies(s, from, to, run_from, run_to, lake_after, wide_to, wide_from, terrain, bodies);
                 for (Water& w : bodies) {
