@@ -153,7 +153,9 @@ public:
     // Soft parts swelled over the pose (a growth pulse: breasts and thighs filling out, then
     // settling): each named joint's scale times its factor (1: as posed; within 0.25 to 4),
     // whatever plays or holds it but a pose held from outside. Joints its file has none of are
-    // passed over (another rig has other joints); none: as posed. Only on one animated now
+    // passed over (another rig has other joints); none: as posed. (Names are looked up again only
+    // when their storage or the rig changes: give names that last, as GrowthPulses::swell_joints'.)
+    // Only on one animated now
     // (false: not); posed again at once when it changed. View state.
     bool set_swell(world::EntityId id, std::span<const std::pair<std::string_view, float>> swell);
 
@@ -289,8 +291,13 @@ public:
         bool held_pose = false;
         std::vector<Mat4> given;
         std::optional<DVec3> drawn_at; // where its origin is drawn while held, when told
-        // Joints swelled over its pose (set_swell): joint, factor.
+        // Joints swelled over its pose (set_swell): joint, factor; and the names last looked up
+        // in its rig (k_no_joint: none such), kept while it draws the same file and is asked
+        // for the same names (so a swell that changes each frame looks nothing up).
         std::vector<std::pair<u32, float>> swell;
+        const void* swell_rig = nullptr;
+        std::vector<std::string_view> swell_names;
+        std::vector<u32> swell_found;
         // A reach over its pose (set_reach).
         bool reaching = false;
         anim::ReachJoints reach_joints;

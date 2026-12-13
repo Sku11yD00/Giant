@@ -141,11 +141,11 @@ public:
     // and slower: its footfalls are played at size_rate (size to the power -0.2: 0.63 at ten times,
     // held at k_least_size_rate from a hundred times, where the thud is still at 30 Hz and over: what
     // ordinary speakers play), its voice at voice_rate (size to the power `pitch`, within
-    // k_least_voice_rate and k_most_voice_rate). The owner's choice (2026-12-13): her voice rises
-    // as she grows huge (k_voice_pitch 0.07: 1.17 at ten times, 1.38 at a hundred, 1.5 from 330);
-    // a negative `pitch` deepens it instead (-0.15: 0.71 at ten times, half from a hundred).
+    // k_least_voice_rate and k_most_voice_rate): k_voice_pitch deepens it (0.71 at ten times, half
+    // from a hundred: a voice slowed more is not understood); a game may raise it instead (the
+    // sample sandbox, the owner's choice of 2026-12-13: 0.07, 1.17 at ten times, 1.5 from 330).
     static constexpr float k_least_size_rate = 0.4f, k_least_voice_rate = 0.5f, k_most_voice_rate = 1.5f;
-    static constexpr float k_voice_pitch = 0.07f;
+    static constexpr float k_voice_pitch = -0.15f;
     static float size_rate(float size);
     static float voice_rate(float size, float pitch = k_voice_pitch);
     // What speak's voices follow (-0.5 to 0.5; set_growth_pulse's voice_pitch).

@@ -754,6 +754,7 @@ struct SkinLook {
     u32 pad3;
 };
 static_assert(sizeof(SkinLook) == 64);
+static_assert(offsetof(SkinLook, glow) == 40); // resolve.slang's k_skin_glow_look
 inline constexpr u32 k_skin_look_bytes = 64; // resolve.slang's and relief.slang's
 
 // A face's expression wrinkles (render::SkinWrinkles), after the looks in

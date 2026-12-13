@@ -116,6 +116,13 @@ public:
     // `swell` (a share) as each joint's factor, for AnimationState::set_swell.
     static void swell_factors(float swell, std::vector<std::pair<std::string_view, float>>& out);
 
+    // Those that have pulsed in this scene and run (k_max_pulsing at most; pulse refuses more):
+    // their skin is drawn able to glow (their skin looks their own: SceneFrame::glow_wanted),
+    // the rest share theirs. take_redraw: those whose cells must be built again since (they
+    // began to glow, or stopped being able to: another scene or run).
+    const std::set<world::EntityId>& glowing() const { return m_glowing; }
+    std::vector<world::EntityId> take_redraw();
+
     // Those pulse_world has put a swell on (to let go of once their pulses end).
     std::set<world::EntityId> swelled;
 
@@ -134,6 +141,8 @@ private:
     std::map<world::EntityId, std::vector<Pulse>> m_pulses;
     std::map<world::EntityId, Now> m_now;
     std::map<world::EntityId, double> m_flow;
+    std::set<world::EntityId> m_glowing;
+    std::vector<world::EntityId> m_redraw;
     std::vector<Beat> m_beats;
     u64 m_scene = 0;
     u64 m_run = 0;

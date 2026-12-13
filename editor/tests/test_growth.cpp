@@ -426,3 +426,35 @@ GIANT_TEST("growth pulses: each surges her a step bigger, they stack, beat, and 
     f.pulses.update(f.state.scene, false, f.physics.runs(), 0.016);
     GIANT_CHECK(f.pulses.pulsing().empty());
 }
+
+GIANT_TEST("growth pulses: the glow goes to her slot only, with her feet and height, and a light at her middle") {
+    Fixture f;
+    const world::EntityId a = f.person(10.0, 0.0);
+    const world::EntityId b = f.person(20.0, 0.0);
+    GIANT_CHECK(f.run("simulate", {{"on", true}}).ok);
+    std::vector<render::SkinGlow> glows;
+    std::vector<render::LocalLight> lights;
+    const std::vector<world::EntityId> slots = {b, a, 999};
+    editor::pulse_glows(f.state, slots, glows, lights);
+    GIANT_CHECK(glows.size() == 3 && glows[0].strength == 0.0f && glows[1].strength == 0.0f && lights.empty());
+    GIANT_CHECK(f.run("growth_pulse", {{"id", a}}).ok);
+    GIANT_CHECK(f.pulses.glowing().contains(a) && !f.pulses.glowing().contains(b));
+    const std::vector<world::EntityId> redraw = f.pulses.take_redraw();
+    GIANT_CHECK(redraw == std::vector<world::EntityId>{a} && f.pulses.take_redraw().empty()); // (once: it can glow from now)
+    GIANT_CHECK(f.run("step_physics", {{"seconds", 0.2}}).ok);
+    f.growth.place(f.state.scene, {}, nullptr);
+    editor::pulse_glows(f.state, slots, glows, lights);
+    GIANT_CHECK(glows[0].strength == 0.0f && glows[2].strength == 0.0f && glows[1].strength == f.pulses.look().glow);
+    const render::SkinGlow& g = glows[1];
+    GIANT_CHECK(g.rim > 0.0f && g.band > 0.0f && g.band_at > 0.0f && g.band_at < 1.0f && g.feet.x == 10.0);
+    // Her height as drawn: the person's 1.8 m scale, times her size now.
+    GIANT_CHECK(near(g.height, 1.7 * 1.8 * f.growth.size(a), 1e-3) && g.core_at.y > g.feet.y && g.core_at.y < g.feet.y + g.height);
+    GIANT_CHECK(lights.size() == 1 && lights[0].intensity > 0.0f && lights[0].range <= 300.0f && lights[0].position.x == 10.0);
+    // A new run: none can glow, and each that could is drawn again.
+    GIANT_CHECK(f.run("simulate", {{"on", false}}).ok && f.run("simulate", {{"on", true}}).ok);
+    f.pulses.update(f.state.scene, true, f.physics.runs(), 0.016);
+    GIANT_CHECK(f.pulses.glowing().empty() && f.pulses.take_redraw() == std::vector<world::EntityId>{a});
+    std::vector<GrowthPulses::Beat> beats;
+    f.pulses.take(beats);
+    GIANT_CHECK(beats.empty()); // (what the last run's pulse set off is not heard in this one)
+}

@@ -638,13 +638,25 @@ bool AnimationState::set_swell(world::EntityId id, std::span<const std::pair<std
     if (it == m_animated.end() || it->second->skinned == nullptr) return false;
     Animated& a = *it->second;
     const std::vector<std::string>& names = a.skinned->skeleton.names;
-    m_swell_scratch.clear();
-    for (const auto& [name, factor] : swell) {
-        if (!std::isfinite(factor) || factor == 1.0f) continue;
-        const auto at = std::find(names.begin(), names.end(), name);
-        if (at != names.end()) {
-            m_swell_scratch.emplace_back(static_cast<u32>(at - names.begin()), std::clamp(factor, 0.25f, 4.0f));
+    bool same = a.swell_rig == a.skinned.get() && a.swell_names.size() == swell.size();
+    for (usize i = 0; same && i < swell.size(); ++i) {
+        same = a.swell_names[i].data() == swell[i].first.data() && a.swell_names[i].size() == swell[i].first.size();
+    }
+    if (!same) {
+        a.swell_rig = a.skinned.get();
+        a.swell_names.clear();
+        a.swell_found.clear();
+        for (const auto& [name, factor] : swell) {
+            const auto at = std::find(names.begin(), names.end(), name);
+            a.swell_names.push_back(name);
+            a.swell_found.push_back(at != names.end() ? static_cast<u32>(at - names.begin()) : anim::k_no_joint);
         }
+    }
+    m_swell_scratch.clear();
+    for (usize i = 0; i < swell.size(); ++i) {
+        const float factor = swell[i].second;
+        if (!std::isfinite(factor) || factor == 1.0f || a.swell_found[i] == anim::k_no_joint) continue;
+        m_swell_scratch.emplace_back(a.swell_found[i], std::clamp(factor, 0.25f, 4.0f));
     }
     if (m_swell_scratch == a.swell) return true;
     a.swell.assign(m_swell_scratch.begin(), m_swell_scratch.end());

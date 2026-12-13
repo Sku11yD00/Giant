@@ -80,12 +80,13 @@ std::string GrowthPulses::pulse(const world::Scene& scene, GrowthState& growth, 
         m_scene = scene.identity();
         m_run = run;
     }
-    if (!m_pulses.contains(id) && m_pulses.size() >= k_max_pulsing) return "too many pulsing";
+    if (!m_glowing.contains(id) && m_glowing.size() >= k_max_pulsing) return "too many have pulsed (16 a run)";
     // From where the last pulse is heading (a press while it surges is one more step on top).
     const GrowthState::Growth* g = growth.find(id);
     const float heading = g != nullptr ? (g->growing() ? g->to : g->size) : 1.0f;
     const float to = std::clamp(heading * m_look.by, GrowthState::k_least_size, GrowthState::k_most_size);
     if (std::string error = growth.grow(scene, id, to, m_look.surge_seconds, false, true); !error.empty()) return error;
+    if (m_glowing.insert(id).second) m_redraw.push_back(id); // (drawn able to glow from now)
     std::vector<Pulse>& pulses = m_pulses[id];
     if (pulses.size() >= k_most_pulses) pulses.erase(pulses.begin()); // (the oldest makes way)
     Pulse p;
@@ -141,7 +142,8 @@ void GrowthPulses::update(const world::Scene& scene, bool simulating, u64 run, d
 }
 
 void GrowthPulses::add_up() {
-    m_now.clear();
+    // (In place: an entity's entry is made once, as it starts, and dropped as it ends.)
+    std::erase_if(m_now, [this](const auto& now) { return !m_pulses.contains(now.first); });
     for (const auto& [id, pulses] : m_pulses) {
         Now sum;
         double youngest = 1.0e30;
@@ -174,6 +176,15 @@ void GrowthPulses::clear() {
     m_pulses.clear();
     m_now.clear();
     m_flow.clear();
+    m_beats.clear(); // (what a pulse set off in a run gone is not heard in the next)
+    m_redraw.insert(m_redraw.end(), m_glowing.begin(), m_glowing.end());
+    m_glowing.clear();
+}
+
+std::vector<world::EntityId> GrowthPulses::take_redraw() {
+    std::vector<world::EntityId> out;
+    out.swap(m_redraw);
+    return out;
 }
 
 void GrowthPulses::beat(const Beat& b) {

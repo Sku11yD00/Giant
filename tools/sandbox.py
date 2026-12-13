@@ -108,6 +108,7 @@ PLAYER_START = (0.0, 36.0)
 POND = (52.0, 30.0, 16.0)  # x, z, radius
 SIZES = (1, 3, 10, 30, 100)
 GROW_BY = 1.5
+VOICE_PITCH = 0.07       # her voice's rate is her size to this power: higher as she grows huge
 ALWAYS_OK = ("1", "2", "3", "4", "5", "n", "x", "r", "f", "t", "v", "page_up", "page_down", "l", "k")
 PICK_UP_FROM = 10        # the size on a key from which her palm holds a person (it does from HOLDS_FROM)
 HOLDS_FROM = 8.1         # the stand-in's palm is longer and wider than a person from here
@@ -474,7 +475,8 @@ def set_pulse_voices(tool, files, notes):
             names.append(f"pulse_voice_{i + 1}")
         except RuntimeError as problem:
             notes.append(f"{os.path.basename(path)}: not loaded ({problem})")
-    tool("set_growth_pulse", {"voices": names})
+    # Her voice rises as she grows huge (the owner's choice; the engine's own deepens it).
+    tool("set_growth_pulse", {"voices": names, "voice_pitch": VOICE_PITCH})
     return names
 
 

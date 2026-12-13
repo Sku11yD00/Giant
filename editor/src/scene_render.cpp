@@ -125,14 +125,22 @@ u32 face_slot(SceneFrame& out, world::EntityId entity, const std::shared_ptr<con
     return free_slot;
 }
 
-// The slot of an entity's skin glow (k_no_face when they are all taken: no glow).
+// The slot of an entity's skin glow (k_no_face: not wanted, or they are all taken: no glow).
+// A slot whose entity is no longer wanted is free (that one was redrawn without it).
 u32 glow_slot(SceneFrame& out, world::EntityId entity) {
+    if (out.glow_wanted == nullptr || !out.glow_wanted->contains(entity)) return k_no_face;
+    u32 free_slot = k_no_face;
     for (usize i = 0; i < out.glow_entities.size(); ++i) {
         if (out.glow_entities[i] == entity) return static_cast<u32>(i);
+        if (free_slot == k_no_face && !out.glow_wanted->contains(out.glow_entities[i])) free_slot = static_cast<u32>(i);
     }
-    if (out.glow_entities.size() >= render::k_max_skin_glows) return k_no_face;
-    out.glow_entities.push_back(entity);
-    return static_cast<u32>(out.glow_entities.size() - 1);
+    if (free_slot == k_no_face) {
+        if (out.glow_entities.size() >= render::k_max_skin_glows) return k_no_face;
+        free_slot = static_cast<u32>(out.glow_entities.size());
+        out.glow_entities.push_back(0);
+    }
+    out.glow_entities[free_slot] = entity;
+    return free_slot;
 }
 
 // A look's scatter within what the renderer takes (so looks it would draw alike are one).

@@ -928,6 +928,9 @@ int run(const Options& options) {
         redraw.insert(redraw.end(), walker_redraw.begin(), walker_redraw.end());
         const std::vector<world::EntityId> ragdoll_redraw = ragdolls.take_redraw();
         redraw.insert(redraw.end(), ragdoll_redraw.begin(), ragdoll_redraw.end());
+        const std::vector<world::EntityId> glow_redraw = pulses.take_redraw(); // (able to glow from now, or no longer)
+        redraw.insert(redraw.end(), glow_redraw.begin(), glow_redraw.end());
+        scene_frame.glow_wanted = &pulses.glowing();
         // Only drawn elsewhere: moved in place where they can be.
         std::vector<world::EntityId> moved = physics.take_redraw();
         const std::vector<world::EntityId> swung = swing.take_moved();
@@ -1417,7 +1420,6 @@ int run(const Options& options) {
         particle_seconds += game_delta; // (a frame not drawn: carried to the next)
         effects.update(state.scene, state.camera.position, game_delta,
                        [&state](double x, double z) { return state.scene.terrain.height_at(x, z); });
-        editor::pulse_world(state); // the pulses' sparkles, stones and dust (after the effects' update), sound, shake, swell
         {
             const sim::PhysicsWorld& pw = physics.world();
             weather_effects.update(
@@ -1429,6 +1431,8 @@ int run(const Options& options) {
                 },
                 [&pw](const DVec3& p) { return editor::WeatherEffects::sheltered_in(pw, p); });
         }
+        // The pulses' sparkles, stones and dust (after the weather's: they never take its share), sound, shake, swell.
+        editor::pulse_world(state);
         mark(editor::FramePhase::effects);
         nav.update(state.scene); // tiles taken and started, searches moved on (bounded)
         mark(editor::FramePhase::nav);

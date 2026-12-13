@@ -208,7 +208,7 @@ def main():
         check(parse(["sandbox.py", "editor"])["voices"] is None, "no --pulse-voices: the folder's")
         calls.clear()
         loaded = set_pulse_voices(tool, found, said)
-        check(loaded == ["pulse_voice_1", "pulse_voice_2"] and calls[-1] == ("set_growth_pulse", {"voices": loaded}),
+        check(loaded == ["pulse_voice_1", "pulse_voice_2"] and calls[-1] == ("set_growth_pulse", {"voices": loaded, "voice_pitch": 0.07}),
               f"each loaded as a sound and handed to the pulses: {calls}")
 
     for failure in failures:

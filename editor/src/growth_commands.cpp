@@ -171,7 +171,11 @@ void pulse_world(EditorState& state) {
         // Her voice (a laugh, a moan), from her mouth, at her voice's pitch for her size.
         if (state.audio != nullptr && beat.voice >= 0 && static_cast<usize>(beat.voice) < look.voices.size() && look.voice > 0.0f) {
             if (const std::optional<audio::SoundId> sound = state.audio->find(look.voices[static_cast<usize>(beat.voice)])) {
-                (void)state.audio->speak(state.scene, state.physics, *sound, body->at(0.91f), size, look.voice, audio::EchoSettings{});
+                audio::EchoSettings echoes; // (as a knock's: few, near, no bending; a pulse a press costs the frame little)
+                echoes.rays = 16;
+                echoes.max_distance = 300.0;
+                echoes.diffract = false;
+                (void)state.audio->speak(state.scene, state.physics, *sound, body->at(0.91f), size, look.voice, echoes);
             }
         }
         if (state.play != nullptr && state.play->playing() && state.footfalls != nullptr && look.shake > 0.0f) {
@@ -236,7 +240,7 @@ void pulse_glows(const EditorState& state, std::span<const world::EntityId> glow
         l.color = look.color;
         const float scale = body->height / k_person_height;
         l.intensity = 6.0f * n.light * look.light * scale * scale;
-        l.range = std::clamp(5.0f * body->height, 1.0f, 1000.0f);
+        l.range = std::clamp(5.0f * body->height, 1.0f, 300.0f); // (no shadow: kept to what is round her)
         l.source_radius = std::clamp(0.12f * body->height, 0.05f, 10.0f);
         lights.push_back(l);
     }
@@ -389,7 +393,7 @@ void register_growth_commands(ai::CommandRegistry& registry, EditorState& state)
          "height, a share; thighs and arms less), and times as many or as strong: `sparkles`, `debris`, "
          "`light`, `sound`, `shake` (0: none); `voices` (sounds of her voice, load_sound's names: one at random "
          "as each pulse starts, never twice running), `voice` (its loudness) and `voice_pitch` (her voice's "
-         "pitch by her size, speak's too: 0.07 rises as she grows huge, negative deepens). View state. "
+         "pitch by her size, speak's too: -0.15 deepens it, 0.07 rises as she grows huge). View state. "
          "Returns them all, as get_growth_pulses.",
          Json{{"type", "object"},
               {"additionalProperties", false},
@@ -408,7 +412,7 @@ void register_growth_commands(ai::CommandRegistry& registry, EditorState& state)
                 {"voices", {{"type", "array"}, {"maxItems", 32}, {"items", {{"type", "string"}}},
                             {"description", "Sounds (load_sound's names) of her voice: one at random as each pulse starts, never the same twice running. Empty: none."}}},
                 {"voice", number(0, 4, "Her voice's loudness, times a person's (her size on top).")},
-                {"voice_pitch", number(-0.5, 0.5, "Her voice's pitch by her size (speak's too): its rate is her size to this power (0.07: higher as she grows huge; negative: deeper).")}}}},
+                {"voice_pitch", number(-0.5, 0.5, "Her voice's pitch by her size (speak's too): its rate is her size to this power (default -0.15: deeper; 0.07: higher as she grows huge).")}}}},
          false,
          [&state](const Json& args, CommandContext&) {
              if (state.pulses == nullptr) return CommandResult::failure("growth pulses are not available");

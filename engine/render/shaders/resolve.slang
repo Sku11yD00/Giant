@@ -1025,9 +1025,12 @@ float glow_lines(float2 uv, float scale, float flow, float footprint) {
     float2 p = uv * scale;
     p += float2(glow_noise(p * 0.5 + flow * 0.15), glow_noise(p * 0.5 + float2(17.3, 5.1) - flow * 0.15)) * 1.5;
     const float v = glow_noise(p + float2(flow * 0.3, 0.0));
-    const float pixel = footprint * scale;
-    const float line = 1.0 - smoothstep(0.0, 0.035 + pixel * 0.75, abs(v - 0.5));
-    return lerp(line, 0.12, saturate(pixel * 2.0 - 0.5));
+    // (The bent field changes about three times as fast as the uvs: a pixel spans that much of it.)
+    const float pixel = footprint * scale * 3.0;
+    const float width = 0.035 + pixel * 0.5;
+    const float line = 1.0 - smoothstep(0.0, width, abs(v - 0.5));
+    // Further, faded into what it averages to (a line's share of the field) before it is under a pixel.
+    return lerp(line, min(width * 1.2, 1.0), saturate((pixel - 0.1) * 4.0));
 }
 float3 skin_glow(Extras e, uint look_at, Hit s, float3 world, float3 n, float3 to_eye) {
     ByteAddressBuffer b = read_buffer(e.skin_looks);
