@@ -179,7 +179,9 @@ their state:
   enum fields (by name: a renamed or removed name leaves the field's
   default; enums inside collections start fresh), and arrays, `List`,
   `HashSet`, `Dictionary`, `Queue` and `Stack` of the others (sets and
-  dictionaries only with the default or a built-in `StringComparer`). A
+  dictionaries only with the default comparer or `StringComparer`'s
+  `Ordinal`, `OrdinalIgnoreCase`, `InvariantCulture` or
+  `InvariantCultureIgnoreCase`). A
   field holding the script assembly's own classes, structs or
   delegates (or a collection of them) starts as the new build makes it:
   carrying it would keep the old build loaded. The log says which.
