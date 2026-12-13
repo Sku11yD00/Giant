@@ -783,7 +783,10 @@ struct HairDraw {
 // nearest few in view; the id must stay the same from frame to frame, as
 // the shadows are kept by it and drawn again only when the light or what
 // is near it changes); without, it lights through walls.
-enum class LightKind : u8 { point, spot };
+// point: all round; spot: a cone; rect: a glowing panel (a window, a TV, a
+// softbox, a strip light) facing `direction`, lit by its whole face (its
+// highlights are its shape, its light soft from a broad one), not a point.
+enum class LightKind : u8 { point, spot, rect };
 struct LocalLight {
     DVec3 position{};
     Vec3 color{1.0f, 1.0f, 1.0f}; // linear
@@ -793,7 +796,14 @@ struct LocalLight {
     Vec3 direction{0.0f, -1.0f, 0.0f}; // spot: where it points (normalized here)
     float inner_angle = 0.4f;   // spot: full light inside this half angle, radians
     float outer_angle = 0.6f;   // spot: none outside this (at most 89 degrees)
-    float source_radius = 0.05f; // metres
+    float source_radius = 0.05f; // metres (point and spot)
+    // rect: its size, metres (0.01 to 100), and its width's way (made square
+    // to `direction`; any other when along it). `intensity` is straight out
+    // of its face, as a point light's (so it lights the same seen from far:
+    // the face's brightness is intensity over its area); none behind it.
+    float width = 1.0f;
+    float height = 1.0f;
+    Vec3 right{1.0f, 0.0f, 0.0f};
     u32 shadow_id = 0;          // nonzero: casts shadows (unique among the frame's lights)
     float shadow_near = 0.1f;   // metres: nothing nearer the light than this casts (its own lamp's shade)
 };

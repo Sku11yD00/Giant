@@ -13,6 +13,7 @@ pinned to an exact version and listed here before it is used.
 | [cgltf](https://github.com/jkuhlmann/cgltf) | 1.15 (`360db1a`) | MIT | geometry (glTF 2.0 import) | N1 part 2 |
 | [ufbx](https://github.com/ufbx/ufbx) | 0.21.2 (`6bdef5f`) | MIT or public domain | geometry (FBX import) | Character Creator import |
 | [SMAA](https://github.com/iryoku/smaa) area and search textures | `71c806a` | MIT | render (edge anti-aliasing; the shader is our own port) | N1 part 6 |
+| [three.js](https://github.com/mrdoob/three.js) `RectAreaLightTexturesLib.js` (the LTC fits of [selfshadow/ltc_code](https://github.com/selfshadow/ltc_code)) | r187 (`7e89746`, SHA-256 pinned) | MIT | render (rect lights' LTC table; the shading is our own) | looks part 3 |
 | [Slang](https://github.com/shader-slang/slang) compiler | 2026.19 (release binaries, SHA-256 pinned) | Apache 2.0 with LLVM exception | build time: compiles shaders | N1 part 1 |
 | [Jolt Physics](https://github.com/jrouwe/JoltPhysics) | 5.6.0 (`e77f175`) | MIT | sim (rigid bodies, collision, raycasts; double precision) | N4 part 1 |
 | [DXC](https://github.com/microsoft/DirectXShaderCompiler) | 1.9.2609.5 (NuGet, SHA-256 pinned) | University of Illinois/NCSA (BSD-style) | build time: Slang's DXIL back end, Windows | N1 part 1 |

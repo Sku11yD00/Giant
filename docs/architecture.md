@@ -726,7 +726,19 @@ an offline cooker can use it without a device.
   d is colour x intensity / d^2 in the sun's relative units, eased to
   nothing at `range` by a windowed falloff (`(1 - (d/range)^4)^2`), with
   the source's radius added to d^2 so close surfaces never flare, and its
-  highlights widened by that radius (Karis 2013). Like
+  highlights widened by that radius (Karis 2013). Rects (`LightKind::rect`:
+  a window, a TV, a softbox) are panels `width` x `height` facing
+  `direction`, `intensity` straight out of the face (so seen from far they
+  light as a point light of it, Lambert: none behind); surfaces are lit by
+  the whole face with linearly transformed cosines (Heitz et al. 2016):
+  the four corners carried into the space where the GGX lobe is a cosine
+  and integrated edge by edge in closed form, the horizon clipped by
+  Hill's sphere fit, the lobe's transform and Fresnel split from the LTC
+  table (`src/ltc.h`, 64 x 64, three.js's copy of the fits, MIT; 128 KiB
+  after the BRDF table in the same buffer). Diffuse uses the same
+  integral with no transform. A rect's shadow is a point light's cube
+  from its middle; hair, water, particles, fog and the voxel light take it
+  as a point with a Lambert lobe (`light_cone`). Like
   decals, they are binned on the CPU each frame (never late): the view is
   cut into 16 x 9 screen tiles by 24 depth slices spaced evenly in log
   depth from 0.5 m to 4096 m, each light's bounding sphere (a spot's is

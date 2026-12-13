@@ -114,8 +114,11 @@ struct SwingSettings {
 // scaled and turned with it; for cloth, whose scale is unused, in metres), or a spot shining down its own -Y. Its light
 // at 1 m is colour x intensity, in the sun's units (the default sun is 3),
 // fading to nothing at `range`. With `shadows` it casts them (the nearest few
-// lamps in view); without, it lights through walls.
-enum class LampKind : u8 { point, spot };
+// lamps in view); without, it lights through walls. A rect is a glowing
+// panel (a window, a TV, a softbox) `width` along its own X by `height`
+// along its own Z (scaled with it), shining down its own -Y like a spot:
+// lit by its whole face, its highlights its shape.
+enum class LampKind : u8 { point, spot, rect };
 const char* to_string(LampKind kind);
 std::optional<LampKind> lamp_kind_from_string(std::string_view name);
 constexpr float k_max_lamp_intensity = 1e6f;
@@ -129,7 +132,9 @@ struct Lamp {
     Vec3 offset{};                // metres, -100 to 100 each
     float inner_degrees = 30.0f;  // spot: full light inside this, 0 to 89
     float outer_degrees = 45.0f;  // spot: none outside this, 0.1 to 89
-    float source_radius = 0.05f;  // metres, 0 to 10: the bulb's size
+    float source_radius = 0.05f;  // metres, 0 to 10: the bulb's size (point and spot)
+    float width = 1.0f;           // rect: metres, 0.01 to 100, along its own X (before its scale)
+    float height = 1.0f;          // rect: metres, 0.01 to 100, along its own Z (before its scale)
     bool shadows = false;         // casts shadows (the nearest few in view)
     float shadow_near = 0.1f;     // metres, 0.01 to 10: nothing nearer the light casts (its own shade)
     bool operator==(const Lamp&) const = default;

@@ -22,6 +22,20 @@ Vec3 spot_direction(const LocalLight& light) {
     return len > 1e-6f ? d * (1.0f / len) : Vec3{0.0f, -1.0f, 0.0f};
 }
 
+// A rect's width's way, square to its facing `d` (any such where `right` is
+// along it or not given).
+Vec3 rect_right(const LocalLight& light, const Vec3& d) {
+    Vec3 r = finite(light.right) ? light.right - d * dot(light.right, d) : Vec3{};
+    float len = length(r);
+    if (!(len > 1e-4f)) {
+        r = std::abs(d.y) < 0.9f ? cross(Vec3{0.0f, 1.0f, 0.0f}, d) : cross(d, Vec3{1.0f, 0.0f, 0.0f});
+        len = length(r);
+    }
+    return r * (1.0f / len);
+}
+
+float rect_size(float metres) { return std::isfinite(metres) ? std::clamp(metres, 0.01f, 100.0f) : 1.0f; }
+
 float outer_angle(const LocalLight& light) {
     return std::isfinite(light.outer_angle) ? std::clamp(light.outer_angle, 0.001f, k_max_outer) : k_max_outer;
 }
@@ -51,6 +65,7 @@ float ground_light(float range, float source) {
 // (cone^2 in the shading, ramping in cos from outer to inner) over the
 // sphere, all of it landing near, seen from far.
 float spot_share(const LocalLight& l) {
+    if (l.kind == LightKind::rect) return 0.5f; // (cos over its half: half a full-half cone's)
     if (l.kind != LightKind::spot) return 1.0f;
     const float outer = outer_angle(l);
     const float inner = std::isfinite(l.inner_angle) ? std::clamp(l.inner_angle, 0.0f, outer) : 0.0f;
@@ -86,7 +101,22 @@ gpu::Light to_gpu(const LocalLight& light, const DVec3& camera) {
     out.color[2] = std::min(std::max(c.z, 0.0f) * intensity, k_max_light);
     out.source_radius =
         std::isfinite(light.source_radius) ? std::clamp(light.source_radius, 0.0f, out.range * 0.5f) : 0.0f;
-    if (light.kind == LightKind::spot) {
+    if (light.kind == LightKind::rect) {
+        const Vec3 d = spot_direction(light);
+        out.direction[0] = d.x;
+        out.direction[1] = d.y;
+        out.direction[2] = d.z;
+        out.spot_scale = 0.0f;
+        out.spot_offset = 1.0f;
+        const Vec3 r = rect_right(light, d);
+        out.right[0] = r.x;
+        out.right[1] = r.y;
+        out.right[2] = r.z;
+        out.half_width = rect_size(light.width) * 0.5f;
+        out.half_height = rect_size(light.height) * 0.5f;
+        // (What stands in for its size where it is lit as a point: hair, water, particles, fog.)
+        out.source_radius = std::min(std::sqrt(out.half_width * out.half_height), out.range * 0.5f);
+    } else if (light.kind == LightKind::spot) {
         const Vec3 d = spot_direction(light);
         out.direction[0] = d.x;
         out.direction[1] = d.y;

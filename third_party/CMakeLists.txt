@@ -309,6 +309,33 @@ add_library(smaa_textures INTERFACE)
 target_include_directories(smaa_textures SYSTEM INTERFACE ${smaa_dir})
 add_library(third_party::smaa ALIAS smaa_textures)
 
+# The rect lights' LTC tables (Heitz, Dupuy, Hill and Neubelt 2016, "Real-Time
+# Polygonal-Light Shading with Linearly Transformed Cosines"; fitted by
+# selfshadow/ltc_code), as three.js ships them (MIT licence): one file,
+# pinned by commit and hash, its two 64 x 64 x 4 arrays written out as a
+# C++ header here (the shading is our own: engine/render/shaders/lights.slang).
+set(ltc_commit 7e89746a687bb88271253698fa108b1dd59825d0) # three.js r187
+set(ltc_dir ${CMAKE_BINARY_DIR}/_deps/ltc-${ltc_commit})
+file(DOWNLOAD https://raw.githubusercontent.com/mrdoob/three.js/${ltc_commit}/examples/jsm/lights/RectAreaLightTexturesLib.js
+     ${ltc_dir}/RectAreaLightTexturesLib.js
+     EXPECTED_HASH SHA256=6dd4043bb052594357a5eeff13dc0519f0a80b100b97ec80c12808f887897bc1 TLS_VERIFY ON)
+if(NOT EXISTS ${ltc_dir}/ltc_tables.h)
+  file(READ ${ltc_dir}/RectAreaLightTexturesLib.js ltc_js)
+  set(ltc_header "// Generated from three.js r187's RectAreaLightTexturesLib.js (MIT licence).\n#pragma once\n")
+  foreach(table 1 2)
+    string(REGEX MATCH "LTC_MAT_${table} = \\[([^]]*)\\]" ltc_found "${ltc_js}")
+    if(NOT ltc_found)
+      message(FATAL_ERROR "LTC_MAT_${table} not found in RectAreaLightTexturesLib.js")
+    endif()
+    string(APPEND ltc_header "inline constexpr double k_ltc_mat_${table}[] = {${CMAKE_MATCH_1}};\n")
+  endforeach()
+  file(WRITE ${ltc_dir}/ltc_tables.h.tmp "${ltc_header}")
+  file(RENAME ${ltc_dir}/ltc_tables.h.tmp ${ltc_dir}/ltc_tables.h)
+endif()
+add_library(ltc_tables INTERFACE)
+target_include_directories(ltc_tables SYSTEM INTERFACE ${ltc_dir})
+add_library(third_party::ltc ALIAS ltc_tables)
+
 # stb_image: PNG, JPEG, TGA and BMP decoding for the texture cooker (public
 # domain or MIT, you choose; v2.30). One header, pinned by commit and hash;
 # the implementation is compiled here, outside our warning flags, with only

@@ -440,11 +440,17 @@ void put_lamp(render::LocalLight& out, const world::Lamp& lamp, const world::Tra
     out.color = lamp.color;
     out.intensity = lamp.intensity;
     out.range = lamp.range;
-    out.kind = lamp.kind == world::LampKind::spot ? render::LightKind::spot : render::LightKind::point;
+    out.kind = lamp.kind == world::LampKind::spot   ? render::LightKind::spot
+               : lamp.kind == world::LampKind::rect ? render::LightKind::rect
+                                                    : render::LightKind::point;
     out.direction = rotate(t.rotation, {0.0f, -1.0f, 0.0f});
     out.inner_angle = lamp.inner_degrees * k_radians;
     out.outer_angle = lamp.outer_degrees * k_radians;
     out.source_radius = lamp.source_radius;
+    // A rect: its own X by its own Z, scaled with it.
+    out.right = rotate(t.rotation, {1.0f, 0.0f, 0.0f});
+    out.width = lamp.width * std::abs(s.x);
+    out.height = lamp.height * std::abs(s.z);
     out.shadow_id = shadow_id;
     out.shadow_near = lamp.shadow_near;
 }

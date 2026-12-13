@@ -4046,6 +4046,120 @@ GIANT_TEST("render: d3d12 a lamp lights the floor round it, fading to nothing at
     device->destroy(target);
 }
 
+GIANT_TEST("render: d3d12 a rect lamp lights the floor along its length, none behind it, and shows its shape in a gloss") {
+    rhi::DeviceDesc desc;
+    desc.backend = rhi::Backend::d3d12;
+    desc.software_adapter = true;
+    desc.debug_layer = true;
+    auto device = rhi::create_device(desc);
+    if (device == nullptr) return; // not on Windows
+    auto renderer = Renderer::create(*device);
+    GIANT_CHECK(renderer != nullptr);
+    if (renderer == nullptr) return;
+    constexpr u32 k_w = 128, k_h = 128;
+    rhi::TextureDesc target_desc;
+    target_desc.width = k_w;
+    target_desc.height = k_h;
+    target_desc.format = rhi::Format::rgba8_srgb;
+    target_desc.usage = rhi::TextureUsage::render_target;
+    const rhi::TextureHandle target = device->create_texture(target_desc);
+    // The camera 10 m above a dark floor looking straight down (60 degree
+    // view: some 9 cm a pixel, +x to the right of the image).
+    std::vector<Instance> instances(1);
+    instances[0].mesh = renderer->builtin(BuiltinMesh::plane);
+    instances[0].position = DVec3{300.0, 0.0, 0.0};
+    instances[0].scale = {40.0f, 1.0f, 40.0f};
+    std::vector<Material> materials(1);
+    materials[0].base_color = {0.8f, 0.8f, 0.8f};
+    materials[0].roughness = 0.9f;
+    std::vector<LocalLight> lights(1);
+    lights[0].position = {300.0, 1.0, 0.0};
+    lights[0].range = 6.0f;
+    lights[0].intensity = 3.0f;
+    FrameInput frame;
+    frame.settings.auto_exposure = false;
+    frame.settings.bloom = false;
+    frame.settings.shadows = false;
+    frame.settings.gi = false;
+    frame.settings.physical_sky = false;
+    frame.settings.reflections = false;
+    frame.settings.screen_space_reflections = false;
+    frame.settings.antialiasing = false;
+    frame.settings.ambient_occlusion = false;
+    frame.settings.contact_shadows = false;
+    frame.view.position = {300.0, 10.0, 0.0};
+    frame.view.orientation = quat_from_axis_angle({1.0f, 0.0f, 0.0f}, -1.5707963f);
+    frame.instances = instances;
+    frame.materials = materials;
+    frame.lights = lights;
+    frame.lighting.background = {0.0f, 0.0f, 0.0f};
+    frame.lighting.sun_direction = {0.0f, 1.0f, 0.0f};
+    frame.lighting.sun_light = {0.0f, 0.0f, 0.0f};
+    frame.lighting.sky_light = {0.0f, 0.0f, 0.0f};
+    frame.lighting.ground_light = {0.0f, 0.0f, 0.0f};
+    const auto draw = [&] {
+        int quiet = 0;
+        for (int i = 0; i < 64 && (i < 3 || quiet < 4); ++i) {
+            rhi::CommandList* cmd = device->begin_frame(nullptr);
+            GIANT_CHECK(cmd != nullptr);
+            if (cmd != nullptr) {
+                renderer->render(*cmd, target, frame);
+                device->end_frame();
+            }
+            const RenderStats& st = renderer->last_stats();
+            quiet = st.streamed_in == 0 && st.waiting == 0 ? quiet + 1 : 0;
+        }
+        GIANT_CHECK(renderer->last_stats().lights == 1);
+        device->wait_idle();
+        return device->read_texture(target);
+    };
+    const auto green = [](const std::vector<u8>& image, u32 x) {
+        const usize i = (static_cast<usize>(k_h / 2) * k_w + x) * 4;
+        return i + 3 < image.size() ? static_cast<int>(image[i + 1]) : -1;
+    };
+    // Columns (9 cm a pixel, +x to the right): 64 under the lamp, 77 some
+    // 1.2 m out along x. A point lamp first, then a 3 m x 0.3 m panel along
+    // x facing the floor, as bright straight out of its face.
+    const std::vector<u8> point = draw();
+    lights[0].kind = LightKind::rect;
+    lights[0].direction = {0.0f, -1.0f, 0.0f};
+    lights[0].right = {1.0f, 0.0f, 0.0f};
+    lights[0].width = 3.0f;
+    lights[0].height = 0.3f;
+    const std::vector<u8> panel = draw();
+    // Across it (along z) it is narrow: it falls off much as a point's.
+    lights[0].right = {0.0f, 0.0f, 1.0f};
+    const std::vector<u8> across = draw();
+    // Turned to face up, away from the floor: nothing.
+    lights[0].direction = {0.0f, 1.0f, 0.0f};
+    const std::vector<u8> away = draw();
+    std::printf("    point: under %d, 1.2 m out %d; panel along: %d, %d; across: %d, %d; facing away: %d\n", green(point, 64),
+                green(point, 77), green(panel, 64), green(panel, 77), green(across, 64), green(across, 77),
+                green(away, 64));
+    GIANT_CHECK(green(panel, 64) > 40 && green(across, 64) > 40);
+    // Along its length the floor stays lit further out than a point's does.
+    GIANT_CHECK(green(panel, 77) * green(point, 64) > green(point, 77) * green(panel, 64) * 3 / 2);
+    GIANT_CHECK(green(panel, 77) > green(across, 77) + 5);
+    GIANT_CHECK(green(away, 64) >= 0 && green(away, 64) <= 2 && green(away, 77) <= 2);
+    // A glossy floor seen from straight above: the panel's highlight is
+    // long along x, short along z (its shape, not a round point's).
+    materials[0].roughness = 0.15f;
+    materials[0].base_color = {0.05f, 0.05f, 0.05f};
+    lights[0].direction = {0.0f, -1.0f, 0.0f};
+    lights[0].right = {1.0f, 0.0f, 0.0f};
+    lights[0].position = {300.0, 2.0, 0.0};
+    const std::vector<u8> gloss = draw();
+    const auto at = [&](u32 x, u32 y) {
+        const usize i = (static_cast<usize>(y) * k_w + x) * 4;
+        return i + 3 < gloss.size() ? static_cast<int>(gloss[i + 1]) : -1;
+    };
+    std::printf("    gloss: middle %d, 0.6 m along %d, 0.6 m across %d\n", at(64, 64), at(71, 64), at(64, 71));
+    GIANT_CHECK(at(64, 64) > 40);
+    GIANT_CHECK(at(71, 64) > at(64, 71) + 15);
+    GIANT_CHECK(!device->device_lost() && device->validation_errors() == 0);
+    device->destroy(target);
+}
+
 GIANT_TEST("render: d3d12 a rod a fifth of a pixel wide is on every row wherever it stands; ungrown it drops out") {
     rhi::DeviceDesc desc;
     desc.backend = rhi::Backend::d3d12;

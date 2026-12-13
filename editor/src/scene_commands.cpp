@@ -166,6 +166,8 @@ Json entity_json(const Entity& e) {
                      {"inner_degrees", l.inner_degrees},
                      {"outer_degrees", l.outer_degrees},
                      {"source_radius", l.source_radius},
+                     {"width", l.width},
+                     {"height", l.height},
                      {"shadows", l.shadows},
                      {"shadow_near", l.shadow_near}};
     }
@@ -349,9 +351,12 @@ Json entity_properties() {
           {"properties",
            {{"on", {{"type", "boolean"}, {"description", "It gives light. Default off."}}},
             {"kind",
-             {{"enum", {"point", "spot"}},
+             {{"enum", {"point", "spot", "rect"}},
               {"description", "point shines all round (a bulb, a lantern; the default); spot shines down the "
-                              "entity's own -y in a cone (a street light, a torch: rotate the entity to aim it)."}}},
+                              "entity's own -y in a cone (a street light, a torch: rotate the entity to aim it); "
+                              "rect is a glowing panel width x height facing the entity's own -y (a window, a TV, "
+                              "a softbox, a strip light): lit by its whole face, soft from a broad one, its "
+                              "highlights its shape."}}},
             {"color", triple(0, 1, "Linear RGB. Default a warm lamp [1, 0.8, 0.55].")},
             {"intensity", number(0, world::k_max_lamp_intensity,
                                  "Its light 1 m away, in the sun's units (the default sun is 3): 1 to 5 a lamp or "
@@ -362,7 +367,9 @@ Json entity_properties() {
             {"inner_degrees", number(0, 89, "Spot: full light within this angle of its axis. Default 30.")},
             {"outer_degrees", number(0.1, 89, "Spot: no light past this angle (a soft edge between). Default 45.")},
             {"source_radius", number(0, 10, "Metres: the bulb's size (bigger is softer close by, with broader "
-                                            "highlights). Default 0.05.")},
+                                            "highlights; point and spot). Default 0.05.")},
+            {"width", number(0.01, 100, "Rect: metres along the entity's own x (scaled with it). Default 1.")},
+            {"height", number(0.01, 100, "Rect: metres along the entity's own z (scaled with it). Default 1.")},
             {"shadows", {{"type", "boolean"},
                          {"description", "It casts shadows (the nearest 128 lamps in view that cast do; a "
                                          "point lamp costs six times a spot). Default off."}}},
@@ -709,6 +716,8 @@ std::string apply_fields(const Json& args, Entity& e, EditorState& state) {
         e.lamp.inner_degrees = l.value("inner_degrees", e.lamp.inner_degrees);
         e.lamp.outer_degrees = l.value("outer_degrees", e.lamp.outer_degrees);
         e.lamp.source_radius = l.value("source_radius", e.lamp.source_radius);
+        e.lamp.width = l.value("width", e.lamp.width);
+        e.lamp.height = l.value("height", e.lamp.height);
         e.lamp.shadows = l.value("shadows", e.lamp.shadows);
         e.lamp.shadow_near = l.value("shadow_near", e.lamp.shadow_near);
     }

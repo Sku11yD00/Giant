@@ -101,6 +101,8 @@ void VoxelLamps::list(std::span<const LocalLight> lights, std::span<const gpu::L
         if (l.kind == LightKind::spot) {
             const float outer = std::isfinite(l.outer_angle) ? std::clamp(l.outer_angle, 0.001f, 1.5533f) : 1.5533f;
             share = 1.0f - std::cos(outer);
+        } else if (l.kind == LightKind::rect) {
+            share = 0.5f; // (cos over its half)
         }
         const float sent = l.intensity * share;
         lamp.sent = {std::min(std::max(l.color.x, 0.0f) * sent, 1e9f), std::min(std::max(l.color.y, 0.0f) * sent, 1e9f),
