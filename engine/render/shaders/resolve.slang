@@ -1511,6 +1511,61 @@ SunLent no_sun_lent() {
     return l;
 }
 
+// Bounce light at half size (RenderSettings::half_size_bounce). cs_bounce works out each 2 x 2
+// pixels' at its first (top left) pixel's surface, as shade_surface would there, and keeps
+// where (its distance and normal); a pixel takes the nearest of those (by their distance on
+// screen: its own block's, and the next ones' halfway) that show its own surface: within a few
+// centimetres of its plane, or a percent of the distance, and facing alike (a leaf's, any way
+// towards the viewer: a crown is lit as one mass). Bounce light changes over metres: the light is
+// the pixel's own but at an even pixel's surface, and a pixel among other surfaces (an edge, a
+// crown's gaps) that no nearest one matches works its own out. No frame is blended with another.
+static bool g_bounce_half = false; // (shade_pixel's own pixels: the main view's frame alone)
+static const float k_bounce_plane = 0.05;    // metres off the plane a match may lie, at the least
+static const float k_bounce_plane_far = 0.01; // of the distance, beyond
+static const float k_bounce_facing = 0.7;    // the normals' dot a match needs (a leaf's: 0)
+
+bool bounce_at_half(Extras e, Frame f, uint2 pixel, float3 world, float3 n, bool leaf, out float4 bounce) {
+    bounce = float4(0.0, 0.0, 0.0, 0.0);
+    Texture2D<float4> light = read_texture(e.bounce);
+    Texture2D<uint2> where = read_texture_uint2(e.bounce_where);
+    const int2 last = int2((uint(f.width) + 1u) / 2u, (uint(f.height) + 1u) / 2u) - 1;
+    const int2 home = int2(pixel >> 1u);
+    const int2 odd = int2(pixel & 1u);
+    const float own_far = length(world);
+    const float slack = max(k_bounce_plane, k_bounce_plane_far * own_far);
+    const float facing = leaf ? 0.0 : k_bounce_facing;
+    float4 sum = float4(0.0, 0.0, 0.0, 0.0);
+    float weight = 0.0;
+    // (An even pixel is its block's first: that one alone. An odd one lies halfway to the next.)
+    [unroll] for (uint k = 0; k < 4; ++k) {
+        const int2 step = int2(int(k & 1u), int(k >> 1u));
+        if (any(step > odd)) {
+            continue;
+        }
+        const int2 at = min(home + step, last);
+        const uint2 got = where.Load(int3(at, 0));
+        if (got.x == 0u) {
+            continue; // nothing drawn there
+        }
+        const float far = asfloat(got.x);
+        const float3 sn = unpack_vertex_normal(got.y);
+        const float2 p = float2(at * 2) + 0.5;
+        const float2 ndc = float2((p.x / f.width) * 2.0 - 1.0, 1.0 - (p.y / f.height) * 2.0);
+        const float3 there = normalize(f.ray_x.xyz * ndc.x + f.ray_y.xyz * ndc.y + f.ray_z.xyz) * far;
+        if (abs(dot(there - world, n)) > slack || dot(sn, n) < facing || abs(far - own_far) > 0.1 * own_far) {
+            continue;
+        }
+        // (Halfway: the two, or four, alike.)
+        sum += light.Load(int3(at, 0));
+        weight += 1.0;
+    }
+    if (weight <= 0.0) {
+        return false;
+    }
+    bounce = sum / weight;
+    return true;
+}
+
 // `spread`: skin's diffuse light goes to Shaded::subsurface (for
 // subsurface.slang to spread) instead of radiance.
 // What one surface in a pixel shows: `vis` its triangle (x 0: nothing
@@ -1909,7 +1964,8 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
         // changes over metres, and a wrong share at a silhouette is a pixel's quarter of it.)
         if (!own && lendable) {
             bounce = lent;
-        } else {
+        } else if (!(own && g_bounce_half && extras.bounce_on != 0u &&
+                     bounce_at_half(extras, f, pixel, world, surface_n, leaf, bounce))) {
             bounce = voxel_bounce(w, write_buffer(extras.gi_light), world, surface_n);
         }
     }
@@ -2087,6 +2143,7 @@ float mix_in(inout Mixed m, Frame f, float4 radiance, float share) {
 }
 
 Shaded shade_pixel(float4 position, bool spread) {
+    g_bounce_half = true;
     const uint2 pixel = uint2(position.xy);
     const uint2 vis = read_texture_uint2(push.vis).Load(int3(int2(pixel), 0));
     const Frame f = load_frame(push.frame, push.frame_offset);
@@ -2349,4 +2406,51 @@ float4 ps_glass(float4 position : SV_Position) : SV_Target {
     const Shaded own = shade_surface(f, extras, position, vis, s, 0.0, false, true, false, lent, lendable, sun_lent);
     const float3 shown = own.radiance.rgb + max(through - air, float3(0.0, 0.0, 0.0)) * tint * (1.0 - fresnel);
     return float4(min(shown, float3(60000.0, 60000.0, 60000.0)), 1.0);
+}
+
+// Bounce light at half size (RenderSettings::half_size_bounce; bounce_at_half takes it up): for
+// each 2 x 2 pixels, the bounce light at its first pixel's surface, as shade_surface works it
+// out there (the surface's own normal, turned to the viewer on a two-sided material seen from
+// behind), and where (its distance, packed normal: 0 where nothing is drawn). Shading's own push:
+// `behind` and `depth` (ps_glass's) hold its two targets here.
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void cs_bounce(uint3 id : SV_DispatchThreadID) {
+    const Frame f = load_frame(push.frame, push.frame_offset);
+    const uint2 full = uint2(uint(f.width), uint(f.height));
+    if (any(id.xy >= (full + 1u) / 2u)) {
+        return;
+    }
+    RWTexture2D<float4> light_out = write_texture(push.behind);
+    RWTexture2D<uint2> where_out = write_texture_uint2(push.depth);
+    const uint2 pixel = id.xy * 2u;
+    const uint2 vis = read_texture_uint2(push.vis).Load(int3(int2(pixel), 0));
+    if (vis.x == 0u) {
+        light_out[id.xy] = float4(0.0, 0.0, 0.0, 0.0);
+        where_out[id.xy] = uint2(0u, 0u);
+        return;
+    }
+    const Extras extras = load_extras(push.extras, push.extras_offset);
+    const Hit s = surface_at(f, extras, float4(float2(pixel) + 0.5, 0.5, 1.0), vis);
+    ByteAddressBuffer materials = read_buffer(push.materials);
+    const uint material_at = push.material_offset + min(s.material, push.material_count) * k_material_bytes;
+    const uint material_flags = materials.Load(material_at + 48);
+    float3 n = s.n;
+    if ((material_flags & k_material_two_sided) != 0u && dot(s.face_n, s.world - eye_of(f)) > 0.0) {
+        n = -n;
+    }
+    VoxelWorld w;
+    w.pool = extras.voxel_pool;
+    w.table = extras.voxel_table;
+    w.levels = extras.voxel_levels;
+    w.levels_offset = extras.voxel_levels_offset;
+    w.level_count = extras.voxel_level_count;
+    w.bricks_per_axis = extras.voxel_bricks_per_axis;
+    w.stand_ins = 1u;
+    w.lamps = extras.gi_lamps;
+    w.lamps_on = extras.gi_on != 0u ? extras.gi_lamps_on : 0u;
+    const float4 bounce = voxel_bounce(w, write_buffer(extras.gi_light), s.world, n);
+    light_out[id.xy] = float4(min(bounce.rgb, float3(60000.0, 60000.0, 60000.0)), bounce.w);
+    // (A distance of 0 is "nothing": the eye's own point is never drawn.)
+    where_out[id.xy] = uint2(asuint(max(length(s.world), 1e-6)), pack_vertex_normal(n));
 }

@@ -918,6 +918,7 @@ Json render_settings_json(const EditorState& state) {
             {"glossy_reflections", state.render_settings.glossy_reflections},
             {"ambient_occlusion", state.render_settings.ambient_occlusion},
             {"ambient_occlusion_radius", state.render_settings.ambient_occlusion_radius},
+            {"half_size_bounce", state.render_settings.half_size_bounce},
             {"contact_shadows", state.render_settings.contact_shadows},
             {"contact_shadow_length", state.render_settings.contact_shadow_length},
             {"shadow_softness", state.render_settings.shadow_softness},
@@ -1018,6 +1019,7 @@ Json render_settings_json(const EditorState& state) {
                 {"bodies", s.gi_bodies}}},
               {"reflections", {{"voxel", s.reflections}, {"screen", s.screen_reflections}, {"glossy", s.glossy_reflections}}},
               {"ambient_occlusion", s.ambient_occlusion},
+              {"half_size_bounce", s.half_size_bounce},
               {"contact_shadows", s.contact_shadows},
               {"subsurface_scattering", s.subsurface_scattering},
               {"skin_relief", {{"triangles", s.relief_triangles}, {"clusters", s.relief_clusters},
@@ -2407,6 +2409,9 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
          "ambient_occlusion: creases, corners and contact darken the ambient light and reflections, found "
          "in this frame's depth out to ambient_occlusion_radius metres (default 1), and the ambient light "
          "comes from the open direction there (default on; lit views; last_frame.ambient_occlusion). "
+         "half_size_bounce: the bounce light (gi) worked out once for each 2 x 2 pixels in a pass of its own and "
+         "taken up by the pixels round it that show the same surface; any other works its own out (default on; "
+         "lit views with gi; last_frame.half_size_bounce). "
          "contact_shadows: the small shadows the sun's shadow maps are too coarse for (a cup on a table, "
          "the crease under a rock), from this frame's depth marched towards the sun for "
          "contact_shadow_length metres (default 0.3, never past 48 pixels; default on; lit views; "
@@ -2530,6 +2535,7 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
                 {"glossy_reflections", {{"type", "boolean"}}},
                 {"ambient_occlusion", {{"type", "boolean"}}},
                 {"ambient_occlusion_radius", number(0.1, 4, "Metres creases and contact are looked for out to. Default 1.")},
+                {"half_size_bounce", {{"type", "boolean"}}},
                 {"contact_shadows", {{"type", "boolean"}}},
                 {"contact_shadow_length", number(0.05, 2, "Metres contact shadows are looked for towards the sun. Default 0.3.")},
                 {"shadow_softness", number(0, 4, "How soft the sun's shadows get with distance from what casts them. 1: the real sun; 0.5: the default; 0: hard.")},
@@ -2642,6 +2648,7 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
              r.glossy_reflections = args.value("glossy_reflections", r.glossy_reflections);
              r.ambient_occlusion = args.value("ambient_occlusion", r.ambient_occlusion);
              r.ambient_occlusion_radius = args.value("ambient_occlusion_radius", r.ambient_occlusion_radius);
+             r.half_size_bounce = args.value("half_size_bounce", r.half_size_bounce);
              r.contact_shadows = args.value("contact_shadows", r.contact_shadows);
              r.contact_shadow_length = args.value("contact_shadow_length", r.contact_shadow_length);
              r.shadow_softness = args.value("shadow_softness", r.shadow_softness);
