@@ -220,6 +220,16 @@ void EditorPanels::draw(const FrameInfo& frame) {
         }
         ImGui::End();
     }
+    // A fresh layout: each place shows its first panel's tab (Assets, not the Log, under the viewport).
+    if (!m_front_tabs.empty()) {
+        std::erase_if(m_front_tabs, [](const std::string& name) {
+            const ImGuiWindow* w = ImGui::FindWindowByName(name.c_str());
+            if (w == nullptr || w->DockNode == nullptr) return false; // not docked yet: next frame
+            ImGui::SetWindowFocus(name.c_str());
+            return true;
+        });
+        if (m_front_tabs.empty()) ImGui::SetWindowFocus(nullptr); // (the keys stay the viewport's)
+    }
     if (m_show_demo) ImGui::ShowDemoWindow(&m_show_demo);
     // Open panels, the layout and the UI's size are kept with the layout.
     const u64 kept = layout_signature();
@@ -429,9 +439,18 @@ void EditorPanels::build_default_layout(unsigned int dockspace_id) {
     if (any_open(DockSlot::bottom)) {
         slots[static_cast<int>(DockSlot::bottom)] = ImGui::DockBuilderSplitNode(center, ImGuiDir_Down, 0.26f, nullptr, &center);
     }
+    bool front_chosen[6] = {};
+    m_front_tabs.clear();
     for (const PanelSpec& p : m_state.layout.panels()) {
         const ImGuiID node = slots[static_cast<int>(p.slot)];
-        if (node != 0) ImGui::DockBuilderDockWindow(p.name.c_str(), node);
+        if (node == 0) continue;
+        ImGui::DockBuilderDockWindow(p.name.c_str(), node);
+        // Each place shows its first open panel's tab (in the order added: Assets before Log under the viewport).
+        bool& chosen = front_chosen[static_cast<int>(p.slot)];
+        if (p.open && !chosen) {
+            chosen = true;
+            m_front_tabs.push_back(p.name); // (brought forward once the windows are docked: draw())
+        }
     }
     ImGui::DockBuilderFinish(dockspace_id);
 }

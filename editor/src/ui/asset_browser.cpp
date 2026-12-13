@@ -1,5 +1,6 @@
 #include "asset_browser.h"
 
+#include "../asset_thumbnails.h"
 #include "../viewport_pick.h"
 
 #include "giant/core/log.h"
@@ -273,11 +274,19 @@ void AssetBrowser::draw_tiles(const AssetAnswer& answer) {
                 if (selected == e.path) {
                     draw->AddRect(at, ImVec2(at.x + side, at.y + side), ImGui::GetColorU32(ImGuiCol_NavCursor), round, 0, 2.0f);
                 }
-                // The kind's badge, big, in the middle (thumbnails replace it: piece 4).
-                const float big = ImGui::GetFontSize() * std::clamp(m_tile_size * 0.35f, 1.2f, 3.0f);
-                const ImVec2 badge = ImGui::GetFont()->CalcTextSizeA(big, FLT_MAX, 0.0f, type.badge.c_str());
-                draw->AddText(ImGui::GetFont(), big, ImVec2(at.x + (side - badge.x) * 0.5f, at.y + (side - badge.y) * 0.5f),
-                              0xe0ffffffu, type.badge.c_str());
+                // Its picture (made on a worker, the first time it is in sight), else the kind's badge, big, in the middle.
+                const rhi::TextureId picture =
+                    m_state.thumbnails != nullptr ? m_state.thumbnails->get(index.root, e, type.name) : rhi::TextureId{0};
+                if (picture != 0) {
+                    const float pad = side * 0.04f;
+                    draw->AddImage(ImTextureRef(static_cast<ImTextureID>(picture)), ImVec2(at.x + pad, at.y + pad),
+                                   ImVec2(at.x + side - pad, at.y + side - pad));
+                } else {
+                    const float big = ImGui::GetFontSize() * std::clamp(m_tile_size * 0.35f, 1.2f, 3.0f);
+                    const ImVec2 badge = ImGui::GetFont()->CalcTextSizeA(big, FLT_MAX, 0.0f, type.badge.c_str());
+                    draw->AddText(ImGui::GetFont(), big, ImVec2(at.x + (side - badge.x) * 0.5f, at.y + (side - badge.y) * 0.5f),
+                                  0xe0ffffffu, type.badge.c_str());
+                }
                 // The name under it, cut to the tile.
                 const std::string_view name = e.name();
                 const ImVec4 clip(at.x, at.y + side, at.x + side, at.y + side + label);

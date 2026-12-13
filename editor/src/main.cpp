@@ -32,6 +32,7 @@
 #include "mcp_pump.h"
 #include "mesh_library.h"
 #include "asset_index.h"
+#include "asset_thumbnails.h"
 #include "texture_library.h"
 #include "scene_render.h"
 #include "effects_state.h"
@@ -572,6 +573,9 @@ int run(const Options& options) {
     // Cooked material textures are kept beside the working folder's assets
     // between sessions (cooking a 4K map takes seconds; reading it back, not).
     editor::TextureLibrary textures(renderer.get(), "giant_cache/textures"); // after the renderer: released first
+    // The asset browser's tile pictures, kept beside the textures' cache (after the device: released first).
+    editor::Thumbnails thumbnails(device.get(), "giant_cache/thumbnails");
+    state.thumbnails = &thumbnails;
     state.textures = &textures;
     editor::WorldStreaming world_streaming;
     // A giant's cell loads, and stays, as far as she is seen from.
@@ -1108,6 +1112,7 @@ int run(const Options& options) {
         }
         state.scene_stats = renderer->last_stats();
         cmd.begin_timing("UI");
+        thumbnails.upload();   // pictures finished on its worker, a few a frame
         ui->upload_textures(); // the font's new glyphs, before they are drawn
         ui_lists.clear();
         if (game_ui.shown()) ui_lists.push_back(game_ui.list()); // under the panels
