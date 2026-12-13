@@ -133,6 +133,7 @@ public:
             return true;
         }
     };
+    static constexpr usize k_max_pick_triangles = 20000;
     static constexpr usize k_max_parts = 32; // a file with more materials is drawn whole, with one look
     static constexpr usize k_max_wrinkle_triangles = 400000; // a head with more comes in without expression wrinkles
     // A part of at least this many triangles with a quarter of its corners
@@ -146,6 +147,11 @@ public:
         u32 clusters = 0;
         u32 levels = 0;
         u32 coarsest_triangles = 0; // drawn when the whole mesh is tiny
+        // Its box in its own space (min above max: no vertices), and its coarsest triangles (three
+        // corners each; none past k_max_pick_triangles): what picking in the viewport tries (viewport_pick.h).
+        Vec3 box_min{1.0f, 1.0f, 1.0f};
+        Vec3 box_max{-1.0f, -1.0f, -1.0f};
+        std::vector<Vec3> pick_triangles;
         float import_seconds = 0.0f;
         std::vector<std::string> warnings;
         bool has_uvs = false; // the file has texture coordinates (material maps draw only then)

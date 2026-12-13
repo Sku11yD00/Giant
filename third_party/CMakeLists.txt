@@ -56,6 +56,20 @@ target_include_directories(imgui_lib SYSTEM PUBLIC ${imgui_SOURCE_DIR})
 target_compile_definitions(imgui_lib PUBLIC "ImDrawIdx=unsigned int")
 set_target_properties(imgui_lib PROPERTIES POSITION_INDEPENDENT_CODE ON)
 add_library(third_party::imgui ALIAS imgui_lib)
+# ImGuizmo (MIT): the editor's move, turn and size handles over the viewport.
+# Only ImGuizmo.cpp; the repository's other widgets are not built.
+FetchContent_Declare(imguizmo
+  GIT_REPOSITORY https://github.com/CedricGuillemet/ImGuizmo.git
+  GIT_TAG 5b473bc30438dc128520b90b688745bca85c4a91
+  # (Its own CMakeLists builds every widget and an example: a folder without one is named, so none runs.)
+  SOURCE_SUBDIR no-cmake-here
+)
+FetchContent_MakeAvailable(imguizmo)
+add_library(imguizmo_lib STATIC ${imguizmo_SOURCE_DIR}/src/ImGuizmo.cpp)
+target_include_directories(imguizmo_lib SYSTEM PUBLIC ${imguizmo_SOURCE_DIR}/src)
+target_link_libraries(imguizmo_lib PUBLIC imgui_lib)
+set_target_properties(imguizmo_lib PROPERTIES POSITION_INDEPENDENT_CODE ON)
+add_library(third_party::imguizmo ALIAS imguizmo_lib)
 # stb_truetype and stb_rect_pack (public domain / MIT), as ImGui ships them:
 # the game UI's fonts (engine/ui). Header only; one source file there
 # compiles them, static. Its default font, Roboto Medium (Apache 2.0), comes
