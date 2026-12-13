@@ -4,6 +4,7 @@
 
 #include "giant_test.h"
 
+#include <algorithm>
 #include <cmath>
 #include <string>
 
