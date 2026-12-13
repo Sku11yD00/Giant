@@ -4805,7 +4805,9 @@ GIANT_TEST("render: d3d12 multisampled, a hairstyle's layers of cards are one su
     instances[0].position = DVec3{300.0, 0.0, 0.0};
     instances[1].mesh = renderer->builtin(BuiltinMesh::plane);
     instances[1].scale = {200.0f, 1.0f, 200.0f};
-    instances[1].position = {300.0, -1.0, 0.0};
+    // (Its middle, where its two triangles meet, well off the picture: under the crossing it split
+    // pixel 47, 48's floor in two surfaces, and a pixel of hair shades one other at most.)
+    instances[1].position = {330.0, -1.0, 30.0};
     instances[1].material = 1;
     std::vector<Material> materials(2);
     materials[0].base_color = {0.5f, 0.5f, 0.5f};
