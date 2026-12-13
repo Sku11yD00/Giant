@@ -10,6 +10,7 @@
 // command and the viewport's click both use them.
 #pragma once
 
+#include "asset_index.h"
 #include "editor_commands.h"
 #include "mesh_library.h"
 #include "terrain_brush_tool.h"
@@ -43,12 +44,23 @@ std::optional<PickHit> pick(const world::Scene& scene, const MeshLibrary* meshes
 // entity it meets and the ground (the terrain) within max_distance; else the
 // level y = 0 if the ray goes down to it within 2 km; else `fallback`
 // metres ahead. `entity` 0 for the ground.
+// `in_air`: nothing met (the level or the point ahead). A ray starting
+// under the ground does not meet it where it starts.
 struct DropHit {
     DVec3 point;
     world::EntityId entity = 0;
+    bool in_air = false;
 };
-DropHit drop_point(const world::Scene& scene, const MeshLibrary* meshes, const Ray& ray, double max_distance = 20000.0,
+DropHit drop_point(const world::Scene& scene, const MeshLibrary* meshes, const Ray& ray, double max_distance = 5000.0,
                    double fallback = 10.0);
+// What an asset dropped there lands on (AssetType::drop's AssetDrop): the
+// entity's name, and why its look cannot be painted if it cannot (a
+// person's, a kit's, a decal's or cloth's, a mesh with no uvs).
+AssetDrop drop_target(const world::Scene& scene, const MeshLibrary* meshes, const DropHit& hit);
+// Both, and what dropping that asset there does (the viewport's drop and
+// the plan_asset_drop command share it); `where` (if given) gets the target.
+AssetUse plan_asset_drop(const world::Scene& scene, const MeshLibrary* meshes, const AssetType& type, const std::string& path,
+                         const Ray& ray, AssetDrop* where = nullptr);
 
 // A ball holding all of an entity as the scene puts it (focus_entity frames it).
 struct Reach {

@@ -213,18 +213,54 @@ DropHit drop_point(const world::Scene& scene, const MeshLibrary* meshes, const R
     const DVec3 d{ray.direction.x, ray.direction.y, ray.direction.z};
     const auto along = [&](double s) { return DVec3{ray.origin.x + d.x * s, ray.origin.y + d.y * s, ray.origin.z + d.z * s}; };
     const std::optional<PickHit> hit = pick(scene, meshes, ray, max_distance);
-    // The ground only nearer than the thing met (its march is the dearer of the two).
+    // The ground only nearer than the thing met (its march is the dearer of the two), and not where the ray
+    // starts (a camera under the ground).
     const double ground_reach = hit ? hit->distance : max_distance;
     if (const std::optional<DVec3> ground = terrain_ray_hit(scene.terrain, ray.origin, ray.direction, ground_reach)) {
         const DVec3 g = *ground - ray.origin;
-        if (!hit || std::sqrt(g.x * g.x + g.y * g.y + g.z * g.z) < hit->distance) return {*ground, 0};
+        const double distance = std::sqrt(g.x * g.x + g.y * g.y + g.z * g.z);
+        if (distance > 1e-3 && (!hit || distance < hit->distance)) return {*ground, 0, false};
     }
-    if (hit) return {hit->point, hit->entity};
+    if (hit) return {hit->point, hit->entity, false};
     if (d.y < -1e-6) {
         const double s = -ray.origin.y / d.y;
-        if (s >= 0.0 && s <= 2000.0) return {along(s), 0};
+        if (s >= 0.0 && s <= 2000.0) return {along(s), 0, !scene.terrain.empty()}; // (with no ground at all, the level is the floor)
     }
-    return {along(fallback), 0};
+    return {along(fallback), 0, true};
+}
+
+AssetDrop drop_target(const world::Scene& scene, const MeshLibrary* meshes, const DropHit& hit) {
+    AssetDrop drop;
+    drop.point = hit.point;
+    drop.entity = hit.entity;
+    drop.in_air = hit.in_air;
+    const world::Entity* e = scene.find(hit.entity);
+    if (e == nullptr) {
+        drop.entity = 0;
+        return drop;
+    }
+    drop.entity_name = e->name.empty() ? world::to_string(e->shape) : e->name;
+    drop.packed_map = !e->material.maps.roughness_metal.empty();
+    if (e->person != 0) {
+        drop.unpaintable = drop.entity_name + " is a person: set_person_look changes how people look";
+    } else if (e->shape == world::Shape::kit) {
+        drop.unpaintable = drop.entity_name + "'s pieces have their own looks (paint the kit's pieces)";
+    } else if (e->shape == world::Shape::decal || e->shape == world::Shape::cloth) {
+        drop.unpaintable = std::string("A ") + world::to_string(e->shape) + " draws no maps";
+    } else if (e->shape == world::Shape::mesh) {
+        const MeshLibrary::Mesh* m = meshes != nullptr ? meshes->find_normalized(e->mesh) : nullptr;
+        if (m != nullptr && !m->has_uvs) drop.unpaintable = drop.entity_name + "'s file has no uvs: maps cannot show on it";
+        drop.in_parts = m != nullptr && !m->parts.empty();
+    }
+    return drop;
+}
+
+AssetUse plan_asset_drop(const world::Scene& scene, const MeshLibrary* meshes, const AssetType& type, const std::string& path,
+                         const Ray& ray, AssetDrop* where) {
+    const AssetDrop drop = drop_target(scene, meshes, drop_point(scene, meshes, ray));
+    AssetUse use = asset_drop(type, path, drop);
+    if (where != nullptr) *where = drop;
+    return use;
 }
 
 std::optional<WindowPoint> project_to_window(const EditorCamera& camera, const DVec3& point, float width, float height) {

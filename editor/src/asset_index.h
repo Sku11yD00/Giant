@@ -37,6 +37,7 @@ struct AssetUse {
     std::string command;
     ai::Json args;
     std::string label;
+    bool caution = false; // it can be done, but likely not what was meant (nothing under the pointer)
 };
 
 // Where an asset dragged over the viewport would land: the first thing (or
@@ -44,8 +45,12 @@ struct AssetUse {
 struct AssetDrop {
     DVec3 point;             // where the pointer's ray meets it
     u64 entity = 0;          // the entity it meets (0: the ground, or nothing near)
+    bool in_air = false;     // nothing under the pointer: a point ahead of the camera
     std::string entity_name; // its name, or its shape's
-    bool paintable = false;  // the entity draws a look of its own (a kit's pieces have theirs)
+    // Why its look cannot be painted (a person, a kit, a mesh with no uvs...); "" when it can.
+    std::string unpaintable;
+    bool packed_map = false; // it has a packed roughness-metal map (separate ones are read only without it)
+    bool in_parts = false;   // a mesh drawn in parts: maps given to it go on its main part
 };
 
 struct AssetType {
@@ -151,10 +156,18 @@ AssetIndex scan_assets(const std::filesystem::path& root, const AssetTypes& type
 std::optional<AssetUse> asset_use(const AssetType& type, const std::string& path, const DVec3& ahead);
 // What dropping it there does (the label says why not, with no command).
 AssetUse asset_drop(const AssetType& type, const std::string& path, const AssetDrop& drop);
-// Which of a material's maps (maps_schema) an image is for, by its file name's
-// usual words: "normal" (_normal, _nrm, _n), "roughness", "metallic",
-// "occlusion" (_ao), "opacity" (_alpha, _mask), else "base_color".
-std::string_view texture_map_for(std::string_view file_name);
+// Which of a material's maps (maps_schema) an image is for, by its file
+// name's words read from the end (sizes and variants like _4k, _1001, _gl
+// skipped; the first known word decides): "base_color" (_albedo, _diff, or
+// none known), "normal" (_nrm, _nor; green_down for DirectX ones: _dx),
+// "roughness_metal" (packed: _arm, _orm), "roughness", "metallic",
+// "occlusion" (_ao), "opacity" (_alpha, _mask), or "" for maps no material
+// takes (height, displacement, specular, gloss, emissive...).
+struct TextureMap {
+    std::string_view map;
+    bool green_down = false;
+};
+TextureMap texture_map_for(std::string_view file_name);
 
 // A search's result, with the list it indexes (kept alive by it).
 struct AssetAnswer {

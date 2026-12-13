@@ -50,14 +50,19 @@ private:
     bool m_pressed_on_handles = false;
     // The drop under the pointer, found again only when the pointer, the camera, the asset or the scene moved.
     struct DropLook {
-        float x = -1.0f, y = -1.0f;
+        float x = -1.0f, y = -1.0f, width = 0.0f, height = 0.0f;
         DVec3 camera{};
         float yaw = 0.0f, pitch = 0.0f, fov = 0.0f;
-        u64 changes = ~u64{0};
+        u64 changes = 0, scene = 0, meshes = 0;
         std::string path;
         AssetDrop where;
         AssetUse use;
         bool valid = false;
+        bool same_place(const DropLook& o) const {
+            return x == o.x && y == o.y && width == o.width && height == o.height && camera == o.camera && yaw == o.yaw &&
+                   pitch == o.pitch && fov == o.fov && changes == o.changes && scene == o.scene && meshes == o.meshes &&
+                   path == o.path;
+        }
     };
     DropLook m_drop;
 };

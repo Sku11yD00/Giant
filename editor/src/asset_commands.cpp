@@ -1,9 +1,11 @@
 // The asset browser's commands (rule 7): what kinds of asset there are, the
 // assets under a folder (by words and kind), and a fresh look at the files.
 // Double-clicking one runs its kind's command (a model: create_entity; a
-// world: open_world); show_assets sets what the Assets panel shows.
+// world: open_world); show_assets sets what the Assets panel shows;
+// plan_asset_drop says what dropping one in the viewport would do.
 #include "asset_index.h"
 #include "editor_commands.h"
+#include "viewport_pick.h"
 
 #include "giant/core/assert.h"
 
@@ -29,7 +31,8 @@ void register_asset_commands(ai::CommandRegistry& registry, EditorState& state) 
     add(registry,
         {"list_asset_types",
          "The kinds of asset the browser knows: name (what list_assets' type takes), label, file endings, and the "
-         "command double-clicking one runs (empty: none; create_entity places a model, open_world opens a world).",
+         "command double-clicking one runs (empty: none; create_entity places a model, open_world opens a world), and "
+         "whether one can be dropped in the viewport (drops; plan_asset_drop).",
          Json{{"type", "object"}, {"additionalProperties", false}},
          true,
          [&state](const Json&, CommandContext&) {
@@ -40,9 +43,74 @@ void register_asset_commands(ai::CommandRegistry& registry, EditorState& state) 
                                   {"label", t.label},
                                   {"extensions", t.extensions},
                                   {"command", t.command},
+                                  {"drops", static_cast<bool>(t.drop)},
                                   {"about", t.about}});
              }
              return CommandResult::success({{"types", std::move(types)}});
+         }});
+
+    add(registry,
+        {"plan_asset_drop",
+         "What dragging an asset from the Assets panel and letting go over the viewport would do, changing nothing: "
+         "where it lands (the nearer of the first thing and the ground under a point of the view, x and y in the "
+         "window's points from its top left, or along a ray: origin and direction; nothing met: in_air) and the "
+         "command that does it with its arguments (run it to drop it: a model is create_entity standing there, a "
+         "texture set_entity painting the thing as the map its file name says), or why it cannot (can false, label). "
+         "type defaults to the kind its file ending says.",
+         Json{{"type", "object"},
+              {"additionalProperties", false},
+              {"required", {"path"}},
+              {"properties",
+               {{"path", {{"type", "string"}, {"minLength", 1}, {"maxLength", 1023}}},
+                {"type", {{"type", "string"}, {"minLength", 1}, {"maxLength", 63}}},
+                {"x", {{"type", "number"}, {"minimum", -100000}, {"maximum", 100000}}},
+                {"y", {{"type", "number"}, {"minimum", -100000}, {"maximum", 100000}}},
+                {"origin", {{"type", "array"}, {"items", {{"type", "number"}, {"minimum", -1e8}, {"maximum", 1e8}}}, {"minItems", 3}, {"maxItems", 3}}},
+                {"direction", {{"type", "array"}, {"items", {{"type", "number"}, {"minimum", -1e6}, {"maximum", 1e6}}}, {"minItems", 3}, {"maxItems", 3}}}}}},
+         true,
+         [&state](const Json& args, CommandContext&) {
+             if (state.assets == nullptr) return CommandResult::failure("no asset browser here");
+             const std::string path = args["path"].get<std::string>();
+             const AssetTypes& types = state.assets->types();
+             const AssetType* type = nullptr;
+             if (args.contains("type")) {
+                 type = types.find(args["type"].get<std::string>());
+                 if (type == nullptr) return CommandResult::failure("no asset type '" + args["type"].get<std::string>() + "'");
+             } else if (const std::optional<u32> t = types.for_file(path.substr(path.find_last_of('/') + 1))) {
+                 type = &types.all()[*t];
+             } else {
+                 return CommandResult::failure("no asset kind has this file ending: give type");
+             }
+             Ray ray;
+             if (args.contains("origin") || args.contains("direction")) {
+                 if (!args.contains("origin") || !args.contains("direction")) {
+                     return CommandResult::failure("give origin and direction together");
+                 }
+                 const Json& o = args["origin"];
+                 const Json& d = args["direction"];
+                 const Vec3 dir = normalize_or_zero(Vec3{d[0].get<float>(), d[1].get<float>(), d[2].get<float>()});
+                 if (dir == Vec3{}) return CommandResult::failure("direction is zero");
+                 ray = {{o[0].get<double>(), o[1].get<double>(), o[2].get<double>()}, dir};
+             } else if (args.contains("x") && args.contains("y")) {
+                 if (state.window == nullptr || state.window->point_width() == 0 || state.window->point_height() == 0) {
+                     return CommandResult::failure("no window: give origin and direction");
+                 }
+                 ray = {state.camera.position, camera_ray(state.camera, args["x"].get<float>(), args["y"].get<float>(),
+                                                          static_cast<float>(state.window->point_width()),
+                                                          static_cast<float>(state.window->point_height()))};
+             } else {
+                 return CommandResult::failure("give x and y, or origin and direction");
+             }
+             AssetDrop where;
+             const AssetUse use = plan_asset_drop(state.scene, state.meshes, *type, path, ray, &where);
+             Json out{{"can", !use.command.empty()}, {"label", use.label}, {"caution", use.caution},
+                      {"type", type->name}, {"point", Json::array({where.point.x, where.point.y, where.point.z})},
+                      {"entity", where.entity}, {"in_air", where.in_air}};
+             if (!use.command.empty()) {
+                 out["command"] = use.command;
+                 out["args"] = use.args;
+             }
+             return CommandResult::success(std::move(out));
          }});
 
     add(registry,

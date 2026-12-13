@@ -85,11 +85,18 @@ AssetTypes default_asset_types() {
     model.args = [](const std::string& path, const DVec3& ahead) {
         return ai::Json{{"shape", "mesh"}, {"mesh", path}, {"position", ai::Json::array({ahead.x, ahead.y, ahead.z})}};
     };
-    // Dropped: stood where the pointer meets the ground or a thing (its origin there: models are made standing on it).
+    // Dropped: standing where the pointer meets the ground or a thing (its lowest point there).
     model.drop = [](const std::string& path, const AssetDrop& drop) {
-        return AssetUse{"create_entity",
-                        ai::Json{{"shape", "mesh"}, {"mesh", path}, {"position", ai::Json::array({drop.point.x, drop.point.y, drop.point.z})}},
-                        drop.entity != 0 ? "Place on " + drop.entity_name : "Place here"};
+        AssetUse use{"create_entity",
+                     ai::Json{{"shape", "mesh"}, {"mesh", path}, {"position", ai::Json::array({drop.point.x, drop.point.y, drop.point.z})},
+                              {"stand", true}},
+                     drop.entity != 0 ? "Place on " + drop.entity_name : "Place here"};
+        if (drop.in_air) {
+            use.args.erase("stand");
+            use.label = "Place in the air ahead (nothing under the pointer)";
+            use.caution = true;
+        }
+        return use;
     };
     types.add(std::move(model));
     AssetType texture{"texture", "Texture", "IMG", {".png", ".jpg", ".jpeg", ".tga", ".bmp"}, 0xff4fae5b,
@@ -97,15 +104,27 @@ AssetTypes default_asset_types() {
     // Dropped on a thing: its map of the kind the file's name says (a colour map shows as painted).
     texture.drop = [](const std::string& path, const AssetDrop& drop) {
         if (drop.entity == 0) return AssetUse{"", {}, "Drop it onto a thing to paint it"};
-        if (!drop.paintable) return AssetUse{"", {}, drop.entity_name + " has no look of its own to paint"};
-        const std::string_view map = texture_map_for(std::string_view(path).substr(path.find_last_of('/') + 1));
-        ai::Json args{{"id", drop.entity}, {"maps", {{std::string(map), path}}}};
+        if (!drop.unpaintable.empty()) return AssetUse{"", {}, drop.unpaintable};
+        const TextureMap guess = texture_map_for(std::string_view(path).substr(path.find_last_of('/') + 1));
+        if (guess.map.empty()) {
+            return AssetUse{"", {}, "Not a map a material takes (height, specular, gloss and emissive images are not)"};
+        }
+        const std::string map(guess.map);
+        ai::Json args{{"id", drop.entity}, {"maps", {{map, path}}}};
+        std::string what = map == "base_color" ? "colour" : map == "roughness_metal" ? "packed roughness-metal" : map;
         // The plain value the map multiplies, made 1 so it shows as painted.
         if (map == "base_color") args["base_color"] = ai::Json::array({1.0, 1.0, 1.0});
-        if (map == "roughness") args["roughness"] = 1.0;
-        if (map == "metallic") args["metallic"] = 1.0;
-        const std::string what = map == "base_color" ? "colour" : std::string(map);
-        return AssetUse{"set_entity", std::move(args), "Paint onto " + drop.entity_name + " (" + what + " map)"};
+        if (map == "roughness" || map == "roughness_metal") args["roughness"] = 1.0;
+        if (map == "metallic" || map == "roughness_metal") args["metallic"] = 1.0;
+        if (map == "normal") args["maps"]["normal_green_down"] = guess.green_down; // (never kept from the last one)
+        // A separate roughness or metal map is read only without a packed one: it takes that one's place.
+        if ((map == "roughness" || map == "metallic") && drop.packed_map) {
+            args["maps"]["roughness_metal"] = "";
+            what += ", in place of its packed one";
+        }
+        std::string label = "Paint onto " + drop.entity_name + " (" + what + " map";
+        label += drop.in_parts ? ", its main part)" : ")";
+        return AssetUse{"set_entity", std::move(args), std::move(label)};
     };
     types.add(std::move(texture));
     types.add({"sound", "Sound", "SND", {".wav"}, 0xff3cb8e0, "A sound (WAV).", "", "", "", nullptr, nullptr});
@@ -124,47 +143,70 @@ std::optional<AssetUse> asset_use(const AssetType& type, const std::string& path
 }
 
 AssetUse asset_drop(const AssetType& type, const std::string& path, const AssetDrop& drop) {
-    if (!type.drop) return {"", {}, "A " + ascii_lower(type.label) + " is not put in the world"};
+    if (!type.drop) return {"", {}, type.label + " files are not dropped in the world"};
     return type.drop(path, drop);
 }
 
-std::string_view texture_map_for(std::string_view file_name) {
+TextureMap texture_map_for(std::string_view file_name) {
     std::string n = ascii_lower(file_name);
     if (const usize dot = n.find_last_of('.'); dot != std::string::npos) n.resize(dot);
-    // The words, split at _ - . and spaces: "rock_wall_Nrm" is rock, wall, nrm.
-    std::vector<std::string_view> words;
+    // The words, split at _ - . and spaces: "Rock_Wall_Nrm_4K" is rock, wall, nrm, 4k.
+    std::vector<std::string> words;
     usize at = 0;
     while (at <= n.size()) {
         const usize end = std::min(n.find_first_of("_-. ", at), n.size());
-        if (end > at) words.emplace_back(std::string_view(n).substr(at, end - at));
+        if (end > at) words.emplace_back(n.substr(at, end - at));
         at = end + 1;
     }
-    const auto has = [&words](std::initializer_list<std::string_view> any) {
-        // (One-letter words only as the last: "m_crate" is no metal map.)
-        return std::any_of(words.begin(), words.end(), [&any](std::string_view w) {
-            return w.size() > 1 && std::find(any.begin(), any.end(), w) != any.end();
-        });
+    // Sizes, numbers and variants say nothing of the map (_4k, _2048, _1001, _v2, _gl); DirectX does.
+    bool directx = false;
+    const auto noise = [&directx](const std::string& w) {
+        if (w == "dx" || w == "directx") return directx = true;
+        if (w == "gl" || w == "opengl" || w == "ogl") return true;
+        const usize digits = static_cast<usize>(std::count_if(w.begin(), w.end(), [](char c) { return c >= '0' && c <= '9'; }));
+        if (digits == w.size()) return true;                                                      // 02, 1001, 2048
+        if (digits + 1 == w.size() && (w.back() == 'k' || w.front() == 'v' || w.front() == 'x')) return true; // 4k, v2, x2
+        return false;
     };
-    // The last word first ("albedo_normal" is a normal map), then any.
-    const auto last_is = [&words](std::initializer_list<std::string_view> any) {
-        return !words.empty() && std::find(any.begin(), any.end(), words.back()) != any.end();
+    while (!words.empty() && noise(words.back())) words.pop_back();
+    struct Word {
+        std::string_view word;
+        std::string_view map;
     };
-    static constexpr std::initializer_list<std::string_view> normal{"normal", "normals", "nrm", "nor", "norm", "n", "normalgl", "normaldx"};
-    static constexpr std::initializer_list<std::string_view> roughness{"roughness", "rough", "rgh", "r"};
-    static constexpr std::initializer_list<std::string_view> metallic{"metallic", "metalness", "metal", "mtl", "m"};
-    static constexpr std::initializer_list<std::string_view> occlusion{"ao", "occlusion", "ambientocclusion", "occ"};
-    static constexpr std::initializer_list<std::string_view> opacity{"opacity", "alpha", "mask", "transparency"};
-    static constexpr std::initializer_list<std::string_view> colour{"albedo", "basecolor", "base", "color", "colour", "diffuse", "diff", "col", "d"};
-    if (last_is(colour)) return "base_color"; // "metal_plate_albedo"
-    for (const bool only_last : {true, false}) {
-        const auto any = [&](std::initializer_list<std::string_view> w) { return only_last ? last_is(w) : has(w); };
-        if (any(normal)) return "normal";
-        if (any(roughness)) return "roughness";
-        if (any(metallic)) return "metallic";
-        if (any(occlusion)) return "occlusion";
-        if (any(opacity)) return "opacity";
+    static constexpr Word k_words[] = {
+        {"albedo", "base_color"}, {"basecolor", "base_color"}, {"basecolour", "base_color"}, {"color", "base_color"},
+        {"colour", "base_color"}, {"col", "base_color"}, {"diffuse", "base_color"}, {"diff", "base_color"},
+        {"d", "base_color"}, {"c", "base_color"},
+        {"normal", "normal"}, {"normals", "normal"}, {"normalgl", "normal"}, {"normaldx", "normal"}, {"nrm", "normal"},
+        {"nor", "normal"}, {"norm", "normal"}, {"n", "normal"},
+        {"arm", "roughness_metal"}, {"orm", "roughness_metal"}, {"rma", "roughness_metal"},
+        {"occlusionroughnessmetallic", "roughness_metal"}, {"metallicroughness", "roughness_metal"},
+        {"roughnessmetallic", "roughness_metal"},
+        {"roughness", "roughness"}, {"rgh", "roughness"}, {"r", "roughness"},
+        {"metallic", "metallic"}, {"metalness", "metallic"}, {"mtl", "metallic"}, {"m", "metallic"},
+        {"ao", "occlusion"}, {"occlusion", "occlusion"}, {"ambientocclusion", "occlusion"}, {"occ", "occlusion"},
+        {"opacity", "opacity"}, {"alpha", "opacity"}, {"mask", "opacity"}, {"transparency", "opacity"},
+        // Maps no material here takes.
+        {"height", ""}, {"disp", ""}, {"displacement", ""}, {"bump", ""}, {"parallax", ""}, {"gloss", ""},
+        {"glossiness", ""}, {"smoothness", ""}, {"metallicsmoothness", ""}, {"maskmap", ""}, {"specular", ""},
+        {"spec", ""}, {"cavity", ""}, {"emissive", ""}, {"emission", ""}, {"translucency", ""}, {"sss", ""},
+        {"curvature", ""}, {"id", ""},
+    };
+    // The last word decides (suffixes name maps: "metal_plate_diff" is a colour map, "metal_plate" a picture
+    // of one). Its colour with its alpha in it ("wood_diffuse_alpha") is still the colour map.
+    if (words.empty()) return {"base_color", false};
+    const auto map_of = [](std::string_view w) -> std::optional<std::string_view> {
+        for (const Word& k : k_words) {
+            if (k.word == w) return k.map;
+        }
+        return std::nullopt;
+    };
+    const std::optional<std::string_view> last = map_of(words.back());
+    if (!last) return {"base_color", false};
+    if (*last == "opacity" && words.size() > 1 && map_of(words[words.size() - 2]) == std::optional<std::string_view>("base_color")) {
+        return {"base_color", false};
     }
-    return "base_color";
+    return {*last, *last == "normal" && (directx || words.back() == "normaldx")};
 }
 
 bool skipped_folder(std::string_view name) {

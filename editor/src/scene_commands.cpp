@@ -844,6 +844,35 @@ std::string apply_fields(const Json& args, Entity& e, EditorState& state) {
     return {};
 }
 
+// How far up an entity goes for its lowest point to be at its position's
+// height, as it is turned and sized: a mesh by its file's box (its corners
+// turned), a cube or sphere by its form; others (planes, kits, decals,
+// cloth hanging from its origin) not at all.
+double standing_lift(const Entity& e, const EditorState& state) {
+    Vec3 lo{0.0f, 0.0f, 0.0f}, hi{0.0f, 0.0f, 0.0f};
+    if (e.shape == world::Shape::mesh) {
+        const MeshLibrary::Mesh* m = state.meshes != nullptr ? state.meshes->find_normalized(e.mesh) : nullptr;
+        if (m == nullptr || m->box_min.x > m->box_max.x) return 0.0;
+        lo = m->box_min;
+        hi = m->box_max;
+    } else if (e.shape == world::Shape::cube || e.shape == world::Shape::sphere) {
+        lo = {-0.5f, -0.5f, -0.5f};
+        hi = {0.5f, 0.5f, 0.5f};
+    } else {
+        return 0.0;
+    }
+    float lowest = 0.0f;
+    bool first = true;
+    for (int c = 0; c < 8; ++c) {
+        const Vec3 corner{(c & 1) ? hi.x : lo.x, (c & 2) ? hi.y : lo.y, (c & 4) ? hi.z : lo.z};
+        const Vec3 sized{corner.x * e.transform.scale.x, corner.y * e.transform.scale.y, corner.z * e.transform.scale.z};
+        const float y = rotate(e.transform.rotation, sized).y;
+        lowest = first ? y : std::min(lowest, y);
+        first = false;
+    }
+    return -static_cast<double>(lowest);
+}
+
 // An entity from create arguments, or what is wrong with them.
 std::string new_entity(const Json& args, EditorState& state, Entity& out) {
     out = Entity{};
@@ -1648,19 +1677,26 @@ ai::Change scene_change(EditorState& state, std::function<void()> undo,
 
 void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) {
     const Json properties = entity_properties();
+    Json create_properties = properties;
+    create_properties["stand"] = {{"type", "boolean"},
+                                  {"description", "Lift it so its lowest point rests at position's height. Default false."}};
 
     add(registry,
         {"create_entity",
          "Adds one entity (a shape with a transform and material) to the scene and returns it "
          "with its id. Every field is optional. Undoable. For many entities use "
-         "create_entities.",
-         Json{{"type", "object"}, {"additionalProperties", false}, {"properties", properties}},
+         "create_entities. stand true lifts it so its lowest point rests at position's height (dropped on the "
+         "ground or a thing: a mesh by its file's box, a built-in shape by its form, scaled).",
+         Json{{"type", "object"}, {"additionalProperties", false}, {"properties", create_properties}},
          false,
          [&state](const Json& args, CommandContext& context) {
              Entity e;
-             if (std::string error = new_entity(args, state, e); !error.empty()) {
+             Json fields = args;
+             fields.erase("stand");
+             if (std::string error = new_entity(fields, state, e); !error.empty()) {
                  return CommandResult::failure(error);
              }
+             if (args.value("stand", false)) e.transform.position.y += standing_lift(e, state);
              const EntityId id = state.scene.add(e);
              if (id == 0) {
                  return CommandResult::failure(k_ids_exhausted);

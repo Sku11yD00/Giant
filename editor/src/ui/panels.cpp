@@ -226,15 +226,32 @@ void EditorPanels::draw(const FrameInfo& frame) {
         std::erase_if(m_shown_tabs, [&name](const ShownTab& t) { return t.name == name; });
         m_shown_tabs.push_back({std::move(name), m_frame_number + 60, 0});
     }
+    // Brings a panel's tab to the front of its place (true once it is). Only where the keyboard focus is in that
+    // place does the focus move with it (a tab bar keeps the focused window's tab chosen); elsewhere the tab is
+    // chosen without taking the focus from what is being typed in or dragged. A floating panel is raised.
     const auto in_front = [](const std::string& name) {
         ImGuiWindow* w = ImGui::FindWindowByName(name.c_str());
-        if (w == nullptr || w->DockNode == nullptr || w->DockNode->TabBar == nullptr) return false;
-        if (w->DockNode->TabBar->SelectedTabId == w->TabId) return true;
-        w->DockNode->TabBar->NextSelectedTabId = w->TabId;
-        // (A tab bar keeps the focused window's tab chosen: the focus moves to this one if it was in the same place.)
+        if (w == nullptr) return false;
         const ImGuiContext& g = *ImGui::GetCurrentContext();
-        if (g.NavWindow != nullptr && g.NavWindow->RootWindow != nullptr && g.NavWindow->RootWindow->DockNode == w->DockNode) {
-            ImGui::FocusWindow(w);
+        if (w->DockNode == nullptr) {
+            if (!w->WasActive) return false;
+            if (g.ActiveId == 0) ImGui::FocusWindow(w);
+            return g.ActiveId == 0;
+        }
+        ImGuiTabBar* bar = w->DockNode->TabBar;
+        if (bar == nullptr) return false;
+        if (bar->SelectedTabId == w->TabId) return true;
+        const bool focus_here = g.NavWindow != nullptr && g.NavWindow->RootWindow != nullptr &&
+                                g.NavWindow->RootWindow->DockNode == w->DockNode;
+        if (focus_here) {
+            // (Not mid-drag or mid-typing: the focus moves to it, which would end that.)
+            if (g.ActiveId == 0) {
+                bar->NextSelectedTabId = w->TabId;
+                ImGui::FocusWindow(w);
+            }
+        } else {
+            bar->SelectedTabId = w->TabId;
+            w->DockNode->SelectedTabId = w->TabId;
         }
         return false;
     };
