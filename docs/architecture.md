@@ -2715,8 +2715,14 @@ along walls, walking up steps, sticking to the floor going down them and
 sliding off slopes over its limit. Jolt keeps the speed it was asked for,
 not the one it got, so the character keeps both: how it really moved (a
 wall stops it) and its own speed up or down (so a step up is never taken
-for a leap). A kinematic body inside it lets rays and falling things meet
-it. `PhysicsWorld::clear` keeps characters, made again where they were.
+for a leap). Walking up a slope it can stand on that also leans sideways (a giant's
+instep), it is asked a little further into the slope across (by the
+contact's normal; not on a jump's step, not down a slope): Jolt takes
+the part into the slope off, and what is left is the way it was asked
+over the ground, so it is not turned off along the slope (nor is that
+drift fed back by the speed measured). No speed up or down is added: it
+stays on bumpy ground and over crests as before. A kinematic
+body inside it lets rays and falling things meet it. `PhysicsWorld::clear` keeps characters, made again where they were.
 
 Play mode in the editor (`editor/src/play_state.h`) puts one on what is
 under the camera, turns simulating on and puts the camera at its eyes,
@@ -4595,7 +4601,18 @@ measured (no such town in a test yet; a layer of their own that is not
 tested against fixed bodies is the answer if it shows). Nothing while not
 simulating. Nothing view-dependent (a headset changes nothing). View
 state: not saved (they follow from the scene, the poses and the sizes).
-Left open: the bodies are capsules, not her skin (a hand's width off at
+Her feet are not capsules: each foot (`find_reach_joints`) gets a convex
+hull fitted at import to the skin its joint and its toes carry, and the
+shin's below the ankle within a fifth of the foot's size round it (a
+heel's underside is often the shin's twist joints'; a skirt's hem is not
+taken) (`anim::fit_hull`: the farthest vertex along 64 directions, in the foot
+joint's bind space), turned and scaled with the foot joint, standing for
+the capsules of the foot and its toes. So her sole is flat, her toes are
+solid to their tips (a capsule ran short of them and round over them) and
+her instep is a slope the player stands on and climbs onto, not a curve
+they slide off. One hull body a foot, the same cost as a capsule. Toes
+that bend ride the foot's hull as it is.
+Left open: the other bodies are capsules, not her skin (a hand's width off at
 her waist, round where she is flat), and trail the drawn pose by a step;
 a giant with a body of its own (`fixed`, `dynamic`) keeps that and gets no
 limbs; a limb swung fast through the player pushes them out by the
@@ -8822,7 +8839,11 @@ and load, settings), which also route the real mouse and keys to screens.
   kept from the stand-in person); the clock runs an hour every three minutes
   from late afternoon, so dusk comes after about ten. She stands
   across the square from the player (`--character FILE`: any rigged
-  file, read where it is; else `gate_person.py`'s stand-in, also the
+  file, read where it is, remembered with its `--animations` in
+  `tools/sandbox_last.json` beside the script, git-ignored, so a run
+  that names none uses them again while their files are there:
+  `--mannequin` the stand-in for one run, `--check` neither reads nor
+  writes it; else `gate_person.py`'s stand-in, also the
   townsfolk's look and the player's figure, `--figure FILE` for
   another), her clips motion matched (standing in her idle, or her
   first clip, until they are read; a file with no clips stands in its
@@ -8843,7 +8864,7 @@ and load, settings), which also route the real mouse and keys to screens.
   of reach, an order's or a hand's `why`, a refused key's own error; shown for
   eight seconds from when it comes up or a key is pressed: `Notes`); a command refused there (her
   entity gone with another scene) is passed over, and only the editor
-  closing ends it. Nothing is packaged or saved: a size, a hand, a ride
+  closing ends it. Nothing else is packaged or saved: a size, a hand, a ride
   and the figure are a run's own, and the keys name her by an entity id
   that only this scene has. `--check` builds the same town on any
   device, presses every key through `press_key` and follows each
@@ -9038,6 +9059,38 @@ Known limits: one font, no scripts beyond Latin (no CJK, Arabic or
 Cyrillic yet: the atlas would grow, or glyphs be made on demand on a
 job); no colour emoji; text shaping is per character (no ligatures or
 GPOS beyond Basic Latin's kerning).
+
+## The editor's window (editor UI plan, piece 1)
+
+- **One list of panels** (`editor/src/editor_layout.h`, `EditorState::layout`):
+  each panel is a `PanelSpec` (name, Window-menu group, a line on what it is
+  for, the slot it docks in: left, left_bottom, right, right_bottom, bottom or
+  floating, and a draw function for its contents). The panels draw every open
+  spec in its own window, the Window menu lists them by group, the layouts
+  (`LayoutPreset`: Default, Big viewport, World building, Debug) open and dock
+  them, and `list_panels`, `show_panel` and `set_editor_layout` drive the same
+  list. A new feature is one `add_panel` call. The toolbar's + Add places
+  `Placeable`s (create_entity arguments by group) the same way.
+- **Kept with the layout**: the open panels, the layout picked and the UI's
+  size are a `[GiantEditor][Layout]` section of ImGui's layout file. A file
+  without it is from before these panels: the Default layout is docked anew.
+- **Sharp at any size**: the ImGui layer supports
+  `ImGuiBackendFlags_RendererHasTextures`, so ImGui rasterizes Roboto Medium
+  (built into the engine, `ui::default_font_ttf`) at the size and pixel
+  density it is drawn at. Its textures are made empty (nothing waits) and
+  what ImGui changed is copied inside the frame that draws it
+  (`ImGuiLayer::upload_textures`, staged; usually a few kilobytes, a whole
+  atlas only when the UI's size changes); after the UI is drawn its textures
+  go back to their common state so the next frame can write them. The UI's
+  size is automatic (the window's height in points over 1200, 1 to 2.5, in
+  twentieths: 1.8 on a 4K screen at 100%; followed once a resize has held
+  still 0.3 s) or set (0.5 to 3).
+- **Unsaved changes** in the status bar come from `CommandRegistry::changes()`
+  (each command that recorded a change, each undo and redo) against the count
+  when the world was opened or last saved (`WorldStreaming::saves`), not the
+  world's own diff, which costs too much each frame. The Outliner's search
+  is redone when the search, the scene's size or that count change, at most
+  four times a second.
 
 ## Window events (known limit)
 
@@ -9679,7 +9732,21 @@ the view, so every mesh casts at the detail its shadow texels need.
   box as before, a texel of the coarsest tier wider.
   `last_frame.shadows.giants` and `giant_joints_moved` count them. CPU:
   one ball a joint and four compares each frame she is posed (some
-  0.1 ms for 300 joints); no GPU work added. At load: which joints
+  0.1 ms for 300 joints); no GPU work added. The pages her joints dirty
+  are marked hers (`invalidate(..., giant)`, the frame of her move; her
+  whole box too, where she was and where she is, when she is taken
+  whole): past the frame's budget `plan` draws up to
+  `giant_shadow_pages_per_frame` (96) more of them, of those drawn before
+  and dirtied by her within 30 frames, finest levels first, longest dirty
+  first within a level. With the
+  budget alone a walking giant left 50-80 pages waiting, about 300 while
+  she grew (64 a frame), so her shadow near the camera was drawn piece
+  by piece frames apart and showed seams that moved with her
+  (`last_frame.shadows.giant`: those drawn past the budget). GPU: up to
+  that many more pages a frame, only while she moves; they sit on the
+  fine levels near the camera, and a level's pages are rasterized in one
+  rectangle round all of them, so a budget page far from her on the same
+  level widens what is drawn (not yet measured on a mainstream card). At load: which joints
   share triangles is found on the thread that adds the mesh, over every
   triangle of every level (see the frame budget's known gaps).
 - Not yet: finer geometry streaming in does not redraw the pages it falls
@@ -10080,7 +10147,20 @@ reflections are as sharp moving as standing still.
   neither the screen's ray nor the voxel cone is traced for the pixel;
   where none does (its sky, or past its reach) the water's own sky, the
   screen's ray and the cone stand as before, so far hills still show;
-  between, the image lies over them by its share. Not for rivers (their
+  between, the image lies over them by its share. The cone need not
+  look where the view saw nothing: along the still surface's mirror
+  direction (a ray running on from the mirrored eye through the point)
+  the four texels round it are looked up again, and the cone starts at
+  0.9 of the reach the view had left past the point
+  (`trace_reflection`'s `start`) times the empty texels' bilinear share
+  squared, by how close the waves' mirror direction is to the still one
+  (all within 4 degrees, inside the cone's own sample width; none from
+  8) and by how much the point is on the plane, so no seam where any of
+  them changes. Its first metres, a voxel or less a step through the water's
+  own bricks, were most of a lake's water pass (4K valley, RTX 5090:
+  3.6 ms, 1.7 of it the cone). Known limit: the cone no longer catches
+  what the view left out within its reach (a mesh still streaming, a
+  thing thinner than the image's texels). Not for rivers (their
   surfaces slope) nor from under water (the surface reflects on its
   upper side). Known limits: the image is that of still water at the
   reflector's level (high swell shifts it against the waves); one

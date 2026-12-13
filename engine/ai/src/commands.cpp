@@ -212,6 +212,9 @@ CommandResult CommandRegistry::execute(std::string_view name, const Json& args_i
         roll_back();
         return result;
     }
+    if (!context.changes().empty()) {
+        ++m_changes; // (recorded in the history or not)
+    }
     if (!context.changes().empty() && options.record_history) {
         if (merge_group != 0 && !m_undo.empty() && m_redo.empty() &&
             m_undo.back().merge_group == merge_group && m_undo.back().what.command == command_name) {
@@ -243,6 +246,7 @@ bool CommandRegistry::undo() {
     }
     m_redo.push_back(std::move(m_undo.back()));
     m_undo.pop_back();
+    ++m_changes;
     return true;
 }
 
@@ -256,6 +260,7 @@ bool CommandRegistry::redo() {
     }
     m_undo.push_back(std::move(m_redo.back()));
     m_redo.pop_back();
+    ++m_changes;
     return true;
 }
 

@@ -119,6 +119,12 @@ public:
     CommandResult execute(std::string_view name, const Json& args = Json::object(),
                           ExecuteOptions options = {});
 
+    // Counts the changes made: each successful command that recorded a change
+    // (kept in the history or not), and each undo and redo. View state (the
+    // camera, panels) records none. A number views compare to tell cheaply
+    // whether anything changed since they last looked.
+    u64 changes() const { return m_changes; }
+
     bool can_undo() const { return !m_undo.empty(); }
     bool can_redo() const { return !m_redo.empty(); }
     // Undoes or redoes the newest entry. False if there is nothing to do (or
@@ -148,6 +154,7 @@ private:
 
     std::vector<CommandDesc> m_commands;
     std::deque<Entry> m_undo; // newest at the back
+    u64 m_changes = 0;
     std::deque<Entry> m_redo; // next to redo at the back
     bool m_running = false;   // a command is executing (no nesting)
 };

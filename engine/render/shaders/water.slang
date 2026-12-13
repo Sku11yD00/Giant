@@ -106,6 +106,8 @@ static const float k_ice_sky = 0.85;        // share of the open sky's light it 
 static const float k_ice_banks = 0.15;      // share of the sun's light on snowed banks they give back to it
 static const float k_caustic_fade = 10.0;    // metres of depth over which caustics blur away (e-folding)
 static const float k_caustic_ripples = 3.0;  // the waves' curvature taken this many times: they stand for many finer ripples, which focus more
+static const float k_empty_bend_full = 0.99756; // cos 4 degrees: the cone starts where the mirrored view saw nothing (ps_main)
+static const float k_empty_bend_none = 0.99027; // cos 8 degrees: from here on it starts at the surface again
 static const float k_water_cone = 0.05;      // the voxel cone's width (tangent) for the mirror (trace_reflection widens it to a sixth of its distance)
 static const uint k_seen_step = 8;           // one water pixel in this many each way is counted (Renderer::water_seen)
 static const float k_planar_ray = 20.0;      // metres along the mirror direction at which the mirrored view is looked up (what a wave's lean moves the image by)
@@ -909,6 +911,11 @@ float4 ps_main(WaterVaryings i) : SV_Target {
     }
     float planar = 0.0;
     float3 planar_light = float3(0.0, 0.0, 0.0);
+    // How far along the mirror direction the mirrored view saw nothing (it drew the world out to
+    // planar_far from the mirrored eye, which the ray from here runs on from): the voxel cone
+    // need only look past it. (The costliest part of the cone is its first metres, a voxel or
+    // less a step; on a lake mirroring the sky that was most of the water pass.)
+    float empty_to = 0.0;
     if (mirror_shows && have && e.planar_on == 2u) {
         const float off = dot(e.planar_plane.xyz, p) + e.planar_plane.w;
         const float3 q = p - e.planar_center;
@@ -948,6 +955,46 @@ float4 ps_main(WaterVaryings i) : SV_Target {
                     planar_light = min(sum / drawn, float3(60000.0, 60000.0, 60000.0));
                 }
             }
+            // What the view saw along the still surface's mirror direction: that ray runs on
+            // from the mirrored eye through this point, so where the view drew nothing in the
+            // texels round it, nothing it could draw lies on the ray (out to planar_far from the
+            // mirrored eye; whole things are culled by their bounds, so none is cut short). The
+            // cone, along the waves' mirror direction, starts that far out only where the two
+            // directions are within four degrees (the cone's own samples are about ten across),
+            // fading to none by eight, and by how much the point is on the plane: no seam where
+            // either changes.
+            const float3 r_flat = reflect(v, e.planar_plane.xyz);
+            const float bend = saturate((dot(r_up, r_flat) - k_empty_bend_none) / (k_empty_bend_full - k_empty_bend_none));
+            if (r_flat.y > 0.0 && bend > 0.0 && e.planar_far > 0.0) {
+                const float3 flat_along = p + r_flat * k_planar_ray;
+                const float3 flat_under =
+                    flat_along - e.planar_plane.xyz * (2.0 * (dot(e.planar_plane.xyz, flat_along) + e.planar_plane.w));
+                const float4 flat_clip = to_clip(f, flat_under);
+                if (flat_clip.w > 1e-4) {
+                    const float2 flat_uv = float2(0.5 - 0.5 * flat_clip.x / flat_clip.w, 0.5 - 0.5 * flat_clip.y / flat_clip.w);
+                    if (all(flat_uv >= e.planar_box.xy) && all(flat_uv <= e.planar_box.zw)) {
+                        Texture2D<float> image_depth = read_texture_float(e.planar_depth);
+                        uint image_w, image_h;
+                        image_depth.GetDimensions(image_w, image_h);
+                        const float2 size = float2(image_w, image_h);
+                        const float2 at_texel = flat_uv * size - 0.5;
+                        const int2 corner = int2(floor(at_texel));
+                        const float2 part = at_texel - float2(corner);
+                        const int2 first = int2(floor(e.planar_box.xy * size));
+                        const int2 last = int2(floor(e.planar_box.zw * size));
+                        // (The empty texels' bilinear share, squared: no seam a texel out from what
+                        // the view drew, where the cone's wide samples gave a soft edge.)
+                        float empty = 0.0;
+                        for (int tap = 0; tap < 4; ++tap) {
+                            const int2 step = int2(tap & 1, tap >> 1);
+                            const int2 texel = clamp(corner + step, first, last);
+                            const float weight = (step.x != 0 ? part.x : 1.0 - part.x) * (step.y != 0 ? part.y : 1.0 - part.y);
+                            empty += image_depth.Load(int3(texel, 0)) > 0.0 ? 0.0 : weight;
+                        }
+                        empty_to = 0.9 * max(e.planar_far - length(p - mirrored_eye), 0.0) * bend * on_plane * empty * empty;
+                    }
+                }
+            }
         }
     }
     int2 hit_px = int2(0, 0);
@@ -968,7 +1015,8 @@ float4 ps_main(WaterVaryings i) : SV_Target {
         w.stand_ins = k_no_water; // everything reflects but the water's own voxels (a river's upstream)
         w.lamps = e.gi_lamps;
         w.lamps_on = e.gi_lamps_on;
-        const float4 cone = trace_reflection(w, write_buffer(e.gi_light), f, p, float3(0.0, 1.0, 0.0), r_up, k_water_cone);
+        const float4 cone = trace_reflection(w, write_buffer(e.gi_light), f, p, float3(0.0, 1.0, 0.0), r_up, k_water_cone,
+                                             empty_to);
         mirrored = cone.rgb + (1.0 - cone.a) * mirrored;
     }
     // The mirrored view's image over both: planar of it, the rest the sky's

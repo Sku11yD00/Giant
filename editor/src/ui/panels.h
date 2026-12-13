@@ -1,7 +1,10 @@
-// The editor's panels: menu bar, scene settings, log, commands and history,
-// engine info. Every change goes through a command (AGENTS.md rule 7), so
-// what a person does here is what the AI can do over MCP, and both share one
-// undo history. Panel visibility and layout are view state, not commands.
+// The editor's window: the menu bar, the toolbar, the status bar and the
+// panels (outliner, details, lighting, terrain, scatter, water, effects,
+// people, chat, commands, log, engine), each registered once in
+// EditorState::layout (editor_layout.h) and drawn from there. Every change
+// goes through a command (AGENTS.md rule 7), so what a person does here is
+// what the AI can do over MCP, and both share one undo history. Which panels
+// are open, the layout and the UI's size are view state.
 #pragma once
 
 #include "../chat.h"
@@ -35,7 +38,12 @@ public:
 
 private:
     void draw_menu_bar();
-    void draw_scene_settings(); // the Scene panel: outliner, properties, lighting
+    void draw_toolbar();    // undo, redo, save, + Add, play, simulate, the layout
+    void draw_add_menu();   // the toolbar's + Add (EditorLayout::placeables, the kits, a model file)
+    void draw_save_as();    // saving with no world open: a folder to make one in
+    void draw_status_bar(); // what is picked, how many things, saved or not, the frame time
+    void save();            // Ctrl+S: the open world, or asks for a folder to make one
+    u64 layout_signature() const; // changes when what is kept of the layout changes
     void draw_outliner();
     void create_ahead(ai::Json args); // create_entity 5 m in front of the camera, selected
     void draw_properties();
@@ -69,17 +77,26 @@ private:
     EditorState& m_state;
     const LogHistory& m_log;
 
-    bool m_show_scene = true;
-    bool m_show_people = true;
-    bool m_show_chat = true;
-    bool m_show_log = true;
-    bool m_show_commands = true;
-    bool m_show_engine = true;
+    FrameInfo m_frame; // this frame's (the Engine panel and the status bar show it)
     std::vector<ShownPass> m_gpu_rows; // the Engine panel's GPU pass rows (steady_passes)
     u64 m_gpu_rows_frame = 0;
     bool m_show_demo = false;
     bool m_layout_built = false;
-    bool m_reset_layout = false;
+    u64 m_kept_signature = 0;
+    bool m_save_as = false;
+    std::array<char, 1024> m_world_folder{}; // "Save as a new world"'s folder
+    std::array<char, 128> m_outliner_filter{}; // the Outliner's search
+    std::vector<world::EntityId> m_outliner_rows; // the entities it finds
+    double m_outliner_rows_at = -1.0;             // when (ImGui's clock)
+    std::string m_outliner_rows_filter;        // what they were found for
+    usize m_outliner_rows_of = 0;
+    u64 m_outliner_rows_scene = 0;
+    u64 m_outliner_rows_changes = 0;
+    // What the status bar's "Unsaved changes" is counted from: the commands' changes as the world was
+    // last opened or saved.
+    u64 m_world_session = 0;
+    u64 m_world_saves = 0;
+    u64 m_changes_at_save = 0;
 
     // The ground recipe's number being dragged (the ground is made again when it is let go, not
     // each frame: a step may lie everywhere), and the file typed for a new import step.

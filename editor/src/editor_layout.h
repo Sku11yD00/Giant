@@ -1,0 +1,131 @@
+// What the editor's window is made of: its panels, the things the Add menu
+// places, the layouts to pick from and how big the UI is drawn. A plain list
+// that the panels (ui/panels.cpp) draw from, so a new feature adds itself
+// with one `add_panel` or `add_placeable` call and shows up in the menus, the
+// layouts and the commands (list_panels, show_panel, set_editor_layout)
+// without other code changing. Which panels are open, the layout and the
+// UI's size are view state: not undoable, kept between runs with the panel
+// layout. No ImGui here, so tests can drive it.
+#pragma once
+
+#include "giant/ai/commands.h"
+#include "giant/core/types.h"
+
+#include <functional>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace giant::editor {
+
+// Where a panel docks in the built-in layouts: the four corners round the
+// viewport, the strip under it, or floating over it.
+enum class DockSlot : u8 { left, left_bottom, right, right_bottom, bottom, floating };
+
+struct PanelSpec {
+    std::string name;  // its title and its name in commands; unique
+    std::string menu;  // its group in the Window menu ("Scene", "World", "Tools", "Debug")
+    std::string about; // one line: what it is for (the menu's tooltip, list_panels)
+    DockSlot slot = DockSlot::right;
+    bool open = true;  // open now (and, as added, open in the Default layout)
+    int window_flags = 0; // ImGuiWindowFlags for its window
+    // Draws its contents inside its window (begun and ended for it).
+    std::function<void()> draw;
+    // Optional: called instead while its window is open but not shown (a
+    // tab behind another, or collapsed).
+    std::function<void()> hidden;
+};
+
+// Something the Add menu places in front of the camera: create_entity's
+// arguments (position left out), in a group of the menu.
+struct Placeable {
+    std::string name;  // "Cube", "Lantern"
+    std::string group; // "Shapes", "Lights"
+    ai::Json args;
+};
+
+// A layout: the panels it shows. Picking one opens those, closes the rest
+// and docks them in their slots.
+struct LayoutPreset {
+    std::string name;
+    std::string about;
+    std::vector<std::string> panels; // empty: those open as added (Default)
+};
+
+class EditorLayout {
+public:
+    EditorLayout();
+
+    // False (nothing added) if the name is empty or taken.
+    bool add_panel(PanelSpec spec);
+    bool add_placeable(Placeable placeable);
+    bool add_preset(LayoutPreset preset);
+
+    const std::vector<PanelSpec>& panels() const { return m_panels; }
+    std::vector<PanelSpec>& panels() { return m_panels; }
+    const std::vector<Placeable>& placeables() const { return m_placeables; }
+    const std::vector<LayoutPreset>& presets() const { return m_presets; }
+    // The menu groups, in the order first added.
+    std::vector<std::string> menus() const;
+    std::vector<std::string> placeable_groups() const;
+
+    PanelSpec* find(std::string_view name);
+    const PanelSpec* find(std::string_view name) const;
+    // False if there is no such panel.
+    bool set_open(std::string_view name, bool open);
+
+    // Opens the preset's panels and closes the others; its docking is built
+    // at the next frame (take_dock_request). False if there is no such preset.
+    bool apply_preset(std::string_view name);
+    // The layout asked for since the last call (docking to build), once.
+    std::optional<std::string> take_dock_request();
+    void request_dock(std::string name) { m_dock_request = std::move(name); }
+    const std::string& preset() const { return m_preset; } // the last one picked
+
+    // The UI's size: 0 is automatic (by the window's height in points), else
+    // the scale itself (0.5 to 3).
+    float ui_scale_setting() const { return m_ui_scale; }
+    bool set_ui_scale_setting(float scale); // false if out of range
+    // What the UI is drawn at in a window `points_high` points high.
+    float ui_scale(float points_high) const;
+    static float auto_ui_scale(float points_high);
+    // The same while the window is resized: the height followed only once it
+    // has held still for k_resize_settle_seconds (`now`, seconds), so the
+    // font is not made again at each step of a drag.
+    float settled_ui_scale(float points_high, double now);
+    static constexpr double k_resize_settle_seconds = 0.3;
+    static constexpr float k_min_ui_scale = 0.5f;
+    static constexpr float k_max_ui_scale = 3.0f;
+
+    // Kept between runs (in the panel layout's file): one "key=value" line
+    // each. Unknown keys and bad values are ignored.
+    std::vector<std::string> settings_lines() const;
+    void read_setting_line(std::string_view line);
+    // Whether a kept line was read (a layout file from before this list has none).
+    bool settings_read() const { return m_settings_read; }
+
+    // What list_panels says.
+    ai::Json to_json() const;
+
+private:
+    std::vector<PanelSpec> m_panels;
+    std::vector<Placeable> m_placeables;
+    std::vector<LayoutPreset> m_presets;
+    std::vector<std::string> m_default_open; // the panels open as added (the Default layout)
+    std::optional<std::string> m_dock_request;
+    std::string m_preset = "Default";
+    float m_ui_scale = 0.0f;
+    bool m_settings_read = false;
+    float m_settled_high = 0.0f; // the window height the UI follows (settled_ui_scale)
+    float m_seen_high = 0.0f;    // the height last seen, and since when
+    double m_seen_since = 0.0;
+};
+
+const char* dock_slot_name(DockSlot slot);
+
+// The things the Add menu places by default (shapes, lights, decals, cloth,
+// a mirror, hair): every one a create_entity the scene accepts.
+std::vector<Placeable> default_placeables();
+
+} // namespace giant::editor
