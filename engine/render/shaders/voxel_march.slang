@@ -203,8 +203,10 @@ float enter_woods(float3 p, float3 dir, float3 inv_dir, float3 lo, float3 hi, bo
     // is a row of crowns against what is behind, not a box's wall (seen from up high the far woods
     // were a field of boxes and steps, the owner's PC, 2026-12-12). (From a wood's voxel next to it,
     // between its crowns, it stays the band: no holes down a flat wood's voxels' faces.)
-    const float dip = side && walls && outside && carved && top <= hi.y + 1e-3 * (hi.x - lo.x) ? max(band_dip, top - lo.y)
-                                                                                              : band_dip;
+    // (Twice the band at most: deeper, crowns k_crown_size apart would stand as spires.)
+    const float dip = side && walls && outside && carved && top <= hi.y + 1e-3 * (hi.x - lo.x)
+                          ? max(band_dip, min(top - lo.y, 2.0 * k_crown_dip))
+                          : band_dip;
     const float band = top - dip; // (under it: solid)
     if (!carved || at.y <= band) {
         if (wall) {
