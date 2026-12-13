@@ -3551,6 +3551,7 @@ const Renderer::CellLook* Renderer::cell_look(const FrameInput& frame, const Cel
     look.most_radius = 0.0;
     look.most_scale = 0.0f;
     look.kept_as_mesh = false;
+    look.pairs = 0;
     look.finite = true;
     look.holes.clear(); // (its room kept)
     look.kept.clear();
@@ -3579,6 +3580,7 @@ const Renderer::CellLook* Renderer::cell_look(const FrameInput& frame, const Cel
             look.bounds[k] = m->bounds;
             ++look.mesh_count;
         }
+        const u32 mesh_slot = k;
         k = 0;
         while (k < look.material_count && look.materials[k] != in.material) ++k;
         if (k == look.material_count) {
@@ -3586,6 +3588,7 @@ const Renderer::CellLook* Renderer::cell_look(const FrameInput& frame, const Cel
             look.materials[k] = in.material;
             ++look.material_count;
         }
+        if (!in.always_mesh) look.pairs |= static_cast<u16>(1u << (mesh_slot * CellLook::k_kept + k));
         // As the far field judges it (left_to_voxels): the mesh's sphere at the largest scale.
         const geometry::Sphere& b = m->bounds;
         const Vec3 c = rotate(in.rotation, Vec3{b.center.x * in.scale.x, b.center.y * in.scale.y, b.center.z * in.scale.z});
@@ -3790,19 +3793,25 @@ void Renderer::sway_shadows(const FrameInput& frame) {
             const CellLook& look = *c.look;
             // (It used to need all of a cell's materials to sway and all its meshes to have a top: a wood's
             // trunks do not, so every tree near the camera was read one by one, every frame.)
-            bool by_square = look.mesh_count > 0;
+            // (Its kept ones, a cell's ground tile among them, go one by one: their meshes and materials,
+            // a tile's top hundreds of metres up, are not the squares'. CellLook::pairs: which of its meshes
+            // its other instances draw with which of its materials.)
+            bool by_square = look.pairs != 0;
             for (u32 k = 0; by_square && k < look.mesh_count; ++k) {
-                by_square = m_meshes[look.meshes[k]].skin == nullptr;
+                const bool used = (look.pairs >> (k * CellLook::k_kept) & 0xFu) != 0;
+                by_square = !used || m_meshes[look.meshes[k]].skin == nullptr;
             }
             if (grid && by_square && look.usable && c.drawn + look.holes.size() == look.count) {
-                // (The tallest of its meshes as they are now, at its largest scale: a mesh made again under
-                // its id with the same sphere may stand taller than when the look was made.)
-                float top = 0.0f;
-                for (u32 k = 0; k < look.mesh_count; ++k) top = std::max(top, m_meshes[look.meshes[k]].top);
+                // (Each mesh's top as it is now, at the largest scale: a mesh made again under its id with
+                // the same sphere may stand taller than when the look was made.)
                 float reach = 0.0f;
-                for (u32 k = 0; k < look.material_count; ++k) {
-                    const auto& lean = m_material_lean[std::min<usize>(look.materials[k], material_limit)];
-                    reach = std::max(reach, lean.first * top * look.most_scale + lean.second);
+                for (u32 k = 0; k < look.mesh_count; ++k) {
+                    const float top = m_meshes[look.meshes[k]].top;
+                    for (u32 j = 0; j < look.material_count; ++j) {
+                        if ((look.pairs >> (k * CellLook::k_kept + j) & 1u) == 0) continue;
+                        const auto& lean = m_material_lean[std::min<usize>(look.materials[j], material_limit)];
+                        reach = std::max(reach, lean.first * top * look.most_scale + lean.second);
+                    }
                 }
                 if (std::isfinite(reach)) {
                     for (const CellLook::Square& q : look.squares) {

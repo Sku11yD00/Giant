@@ -2564,6 +2564,7 @@ private:
         std::array<geometry::Sphere, k_kept> bounds{}; // each mesh's when looked at (another: looked at again)
         std::array<u32, k_kept> materials{};
         u32 mesh_count = 0, material_count = 0;
+        u16 pairs = 0; // bit mesh * k_kept + material: drawn together by an instance not kept
         double most_radius = 0.0; // the largest of its spheres (as the far field judges them)
         float most_scale = 0.0f;  // its instances' largest scale (not kept ones': wind, by its meshes' tallest top)
         bool kept_as_mesh = false; // one moves (or its sphere is no number): never left to the voxel world
