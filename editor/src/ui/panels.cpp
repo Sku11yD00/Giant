@@ -2342,7 +2342,9 @@ void EditorPanels::draw_engine(const FrameInfo& frame) {
         // GPU timestamps of the newest finished frame (a frame or two back).
         ImGui::Text("GPU time: %.2f ms", static_cast<double>(m_state.device->gpu_frame_ms()));
         if (ImGui::BeginTable("gpu passes", 2, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit)) {
-            for (const rhi::GpuTiming& pass : editor::gpu_passes(*m_state.device)) {
+            // (Rows that hold still while passes run in some frames only: steady_passes.h.)
+            editor::steady_passes(m_gpu_rows, editor::gpu_passes(*m_state.device), ++m_gpu_rows_frame, 600);
+            for (const editor::ShownPass& pass : m_gpu_rows) {
                 ImGui::TableNextRow();
                 ImGui::TableNextColumn();
                 ImGui::TextUnformatted(pass.name.c_str());
