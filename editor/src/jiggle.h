@@ -1,17 +1,23 @@
-// Jiggle: the soft parts of an animated character (breasts, and buttocks, belly or any joint a
-// rig adds for it) lag behind the body and spring back, bouncing as it walks, turns, jumps and
-// lands. A joint is soft by its name (jiggle_joint_name: CC's CC_Base_L_Breast and CC_Base_R_Breast,
-// and any joint named for it); each is a point on a damped spring towards where the clip puts it,
-// which the body's motion through the world (its place and turn, and the clip's own motion) pulls
-// away and the spring brings back. The offset moves that joint and every joint under it, so its
-// skin follows (AnimationState's pose, between the clip's joints and the skin matrices).
+// Jiggle: the soft parts of an animated character (breasts, buttocks, belly, thighs) lag behind
+// the body and spring back, bouncing as it starts, stops, turns, jumps and lands. Two kinds:
+// - soft joints, by name (geometry::soft_joint_name: CC's CC_Base_L_Breast and CC_Base_R_Breast,
+//   and any joint named for a soft part): the offset moves that joint and every joint under it,
+//   so its skin follows (AnimationState's pose, between the clip's joints and the skin matrices);
+// - soft parts without joints (geometry::add_soft_parts: buttocks, belly and thighs, made as
+//   morphs at import): a point at the part's middle, carried by its anchor joint, springs, and its
+//   offset taken back into bind space sets the part's three morph weights.
+// Each is a point on a damped spring towards where the pose puts it, driven by how the body's
+// motion through the world (its place and turn, and the clip's own motion) speeds up and slows
+// down: moving at a steady speed it sits where the pose puts it; a start, a stop, a turn or a
+// landing swings it, and the spring brings it back.
 //
-// Size: a giant's soft parts swing slower, as a pendulum's do, by the square root of her size
-// (a hundred times a person's: a tenth as often), and as far for her size: the most a joint
-// strays is a share of the body's height (k_jiggle_reach: a soft part's own bone may be a couple of
-// centimetres, as a CC breast's is), times her scale. Growing itself shakes
-// nothing (the body's motion is taken at the size it is now). A jump of more than
-// k_jiggle_teleport times that in a frame (a teleport, a reset) starts it at rest again.
+// Size: a giant's soft parts swing slower, as a pendulum's do, by the square root of her height
+// (a hundred times a person's: a tenth as often), and as far for her size: the most a part strays
+// is a share of the body's height (k_jiggle_reach for a soft joint: its own bone may be a couple
+// of centimetres, as a CC breast's is), times her scale. Growing itself shakes nothing (the body's
+// motion is taken at the size it is now). Moving faster than k_jiggle_teleport_speed heights a
+// second (a teleport, a reset) starts it at rest again. A character posed less often than every
+// k_jiggle_most_interval seconds (small on screen) does not jiggle.
 #pragma once
 
 #include "pose_math.h"
@@ -23,11 +29,8 @@
 #include "giant/world/scene.h"
 
 #include <algorithm>
-#include <cctype>
 #include <cmath>
 #include <span>
-#include <string>
-#include <string_view>
 #include <vector>
 
 namespace giant::editor {
@@ -36,22 +39,16 @@ struct JiggleSettings {
     bool on = true;
     float hz = 2.2f;      // how often a person-sized one swings, a second (0.5 to 8)
     float damping = 0.2f; // of what stops it at once (0.05 to 1: 1 no bounce)
-    float amount = 1.0f;  // how far it strays, times k_jiggle_reach of its bone (0 to 3)
+    float amount = 1.0f;  // how far it strays, times its reach (k_jiggle_reach of the body's height, a soft joint's) (0 to 3)
 };
 
-inline constexpr float k_jiggle_reach = 0.018f;   // of the body's height (its joints at rest, top to bottom): 3 cm of 1.7 m
-inline constexpr float k_jiggle_teleport = 20.0f; // times the most it strays, in a frame
-inline constexpr double k_jiggle_step = 1.0 / 240.0;
+inline constexpr float k_jiggle_reach = 0.018f;          // of the body's height (its joints at rest, top to bottom): 3 cm of 1.7 m
+inline constexpr float k_jiggle_person = 1.7f;           // metres: the height `hz` is for
+inline constexpr float k_jiggle_teleport_speed = 60.0f;  // body heights a second: faster is a jump, not motion
+inline constexpr double k_jiggle_step = 1.0 / 240.0;     // the longest sub-step
+inline constexpr double k_jiggle_most_interval = 1.0 / 15.0; // posed less often (small on screen): no jiggle
 
-// Whether a joint's name is a soft part's.
-inline bool jiggle_joint_name(std::string_view name) {
-    std::string low(name);
-    std::transform(low.begin(), low.end(), low.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-    for (const char* part : {"breast", "boob", "bust", "glute", "buttock", "butt_", "_butt", "belly", "jiggle"}) {
-        if (low.find(part) != std::string::npos) return true;
-    }
-    return false;
-}
+inline bool jiggle_joint_name(std::string_view name) { return geometry::soft_joint_name(name) != geometry::SoftKind::none; }
 
 struct JiggleJoint {
     u32 joint = 0;
@@ -66,11 +63,13 @@ inline std::vector<JiggleJoint> jiggle_joints(const anim::Skeleton& s, std::span
     if (rest_model.size() != n) return out;
     std::vector<i32> soft_above(n, -1); // the soft joint each is under (or is), -1 none
     float low = 0.0f, high = 0.0f;
+    bool any = false;
     for (usize j = 0; j < n; ++j) {
         const float y = rest_model[j].m[13];
         if (!std::isfinite(y)) continue;
-        low = j == 0 ? y : std::min(low, y);
-        high = j == 0 ? y : std::max(high, y);
+        low = any ? std::min(low, y) : y;
+        high = any ? std::max(high, y) : y;
+        any = true;
     }
     const float reach = (high - low) * k_jiggle_reach;
     if (!(reach > 0.0f) || !std::isfinite(reach)) return out;
@@ -90,34 +89,45 @@ inline std::vector<JiggleJoint> jiggle_joints(const anim::Skeleton& s, std::span
 
 struct JiggleState {
     bool known = false;
-    Vec3 offset{};  // world metres: where it is from where the clip puts it
-    Vec3 velocity{};
-    DVec3 was_at{}; // the body's place, turn and the joint in model space, last step
+    Vec3 offset{};   // world metres: where it is from where the pose puts it
+    Vec3 velocity{}; // how fast that offset changes, metres a second
+    Vec3 carried{};  // how fast the pose's point moved through the world over the last step
+    DVec3 was_at{};  // the body's place, turn and the point in model space, last step
     Quat was_turn{};
     Vec3 was_model{};
 };
 
-// One soft point's spring: `here` where the clip puts it (model space) this step, for a body drawn
-// at `at`. Returns its offset from there in model space (the body's turn and size undone), or
-// false while it is at rest there (or was just started or jumped: a teleport).
-inline bool jiggle_point(const JiggleSettings& settings, float reach, float pace, JiggleState& st, const world::Transform& at,
-                         const Vec3& here, double seconds, Vec3& offset) {
+// One soft point's spring: `here` where the pose puts it (model space) this step, `seconds` after
+// the last, for a body drawn at `at`; `reach` the most it strays at amount 1 and `height` the
+// body's height, model units. Returns its offset from there in model space (the body's turn and
+// size undone), or false while it is at rest there (or was just started or jumped: a teleport).
+// No time passed (a pose asked for again within a frame): it stays as it is.
+inline bool jiggle_point(const JiggleSettings& settings, float reach, float height, float pace, JiggleState& st,
+                         const world::Transform& at, const Vec3& here, double seconds, Vec3& offset) {
     const float size = std::max({std::fabs(at.scale.x), std::fabs(at.scale.y), std::fabs(at.scale.z)});
-    if (!settings.on || !(size > 0.0f) || !std::isfinite(size)) {
-        st = {}; // (none out: as the clip has it)
+    const float tall = height * size; // metres
+    if (!settings.on || !(size > 0.0f) || !std::isfinite(size) || !(tall > 0.0f) || !std::isfinite(tall)) {
+        st = {}; // (none out: as the pose has it)
         return false;
     }
     const float hz = std::clamp(std::isfinite(settings.hz) ? settings.hz : 2.2f, 0.5f, 8.0f) * (std::isfinite(pace) ? pace : 1.0f);
     const float zeta = std::clamp(std::isfinite(settings.damping) ? settings.damping : 0.2f, 0.05f, 1.0f);
     const float amount = std::clamp(std::isfinite(settings.amount) ? settings.amount : 1.0f, 0.0f, 3.0f);
-    const float omega = 6.2831853f * hz / std::sqrt(size);
+    const float omega = 6.2831853f * hz / std::sqrt(tall / k_jiggle_person);
     const auto scaled = [&at](const Vec3& v) { return Vec3{v.x * at.scale.x, v.y * at.scale.y, v.z * at.scale.z}; };
     const float most = reach * size * amount;
-    if (!st.known || !(seconds > 0.0) || !(most > 0.0f)) {
-        st = {true, {}, {}, at.position, at.rotation, here};
+    const auto out = [&]() {
+        if (st.offset == Vec3{}) return false;
+        const Vec3 back = rotate(conjugate(at.rotation), st.offset);
+        offset = {back.x / at.scale.x, back.y / at.scale.y, back.z / at.scale.z};
+        return std::isfinite(offset.x) && std::isfinite(offset.y) && std::isfinite(offset.z);
+    };
+    if (st.known && !(seconds > 0.0)) return out();
+    if (!st.known || !(most > 0.0f)) {
+        st = {true, {}, {}, {}, at.position, at.rotation, here};
         return false;
     }
-    // How far the clip's point moved through the world since the last step, at today's size.
+    // How fast the pose's point moved through the world since the last step, at today's size.
     const Vec3 now = rotate(at.rotation, scaled(here));
     const Vec3 then = rotate(st.was_turn, scaled(st.was_model));
     const DVec3 d = at.position - st.was_at;
@@ -125,37 +135,48 @@ inline bool jiggle_point(const JiggleSettings& settings, float reach, float pace
     st.was_at = at.position;
     st.was_turn = at.rotation;
     st.was_model = here;
-    if (!(length(moved) <= most * k_jiggle_teleport)) {
+    const Vec3 carried = moved / static_cast<float>(seconds);
+    if (!(length(carried) <= k_jiggle_teleport_speed * tall)) {
         st.offset = {};
         st.velocity = {};
+        st.carried = {};
         return false;
     }
-    // The soft part stays where it was as the body moves under it, then springs back.
+    // The soft part keeps going as it was while the body under it speeds up or slows down (it is
+    // left behind, or runs on), then springs back: the change of the body's speed, spread over the
+    // sub-steps, against the offset's. Sub-steps short enough for the spring to stay stable.
+    const Vec3 change = carried - st.carried;
+    st.carried = carried;
     const double wanted = std::min(seconds, 0.25);
-    const int steps = std::clamp(static_cast<int>(std::ceil(wanted / k_jiggle_step)), 1, 64);
+    const int steps = std::clamp(static_cast<int>(std::ceil(std::max(wanted / k_jiggle_step, wanted * omega / 0.5))), 1, 256);
     const float dt = static_cast<float>(wanted / steps);
-    const Vec3 pull = moved * (1.0f / static_cast<float>(steps));
+    const Vec3 kick = change * (1.0f / static_cast<float>(steps));
     for (int k = 0; k < steps; ++k) {
-        st.offset -= pull;
+        st.velocity -= kick;
         const Vec3 accel = st.offset * (-omega * omega) - st.velocity * (2.0f * zeta * omega);
         st.velocity += accel * dt;
         st.offset += st.velocity * dt;
         if (const float far = length(st.offset); far > most) {
-            const Vec3 out = st.offset / far;
-            st.offset = out * most;
-            const float going = dot(st.velocity, out);
-            if (going > 0.0f) st.velocity -= out * going; // held at the most, not bounced off it
+            const Vec3 o = st.offset / far;
+            st.offset = o * most;
+            const float going = dot(st.velocity, o);
+            if (going > 0.0f) st.velocity -= o * going; // held at the most, not bounced off it
         }
     }
     if (length(st.offset) < most * 1e-4f && length(st.velocity) < most * omega * 1e-4f) {
         st.offset = {};
-        st.velocity = {}; // at rest: the clip's pose itself (an unchanged pose is not sent again)
+        st.velocity = {}; // at rest: the pose itself (an unchanged pose is not sent again)
         return false;
     }
-    // Into model space: the body's turn and size undone.
-    const Vec3 back = rotate(conjugate(at.rotation), st.offset);
-    offset = {back.x / at.scale.x, back.y / at.scale.y, back.z / at.scale.z};
-    return std::isfinite(offset.x) && std::isfinite(offset.y) && std::isfinite(offset.z);
+    return out();
+}
+
+// Whether any of these springs is out (still to come to rest: the character is posed again).
+inline bool jiggle_out(std::span<const JiggleState> state) {
+    for (const JiggleState& st : state) {
+        if (st.offset != Vec3{} || st.velocity != Vec3{}) return true;
+    }
+    return false;
 }
 
 // Moves the soft joints of `model` (model-space joint matrices) by `seconds` of springing,
@@ -168,7 +189,7 @@ inline void jiggle_step(const JiggleSettings& settings, std::span<const JiggleJo
         if (jj.joint >= model.size()) continue;
         const Vec3 here{model[jj.joint].m[12], model[jj.joint].m[13], model[jj.joint].m[14]};
         Vec3 off{};
-        if (!jiggle_point(settings, jj.reach, 1.0f, state[i], at, here, seconds, off)) continue;
+        if (!jiggle_point(settings, jj.reach, jj.reach / k_jiggle_reach, 1.0f, state[i], at, here, seconds, off)) continue;
         for (const u32 m : jj.moved) {
             if (m >= model.size()) continue;
             model[m].m[12] += off.x;
@@ -178,35 +199,38 @@ inline void jiggle_step(const JiggleSettings& settings, std::span<const JiggleJo
     }
 }
 
-// Springs the soft parts without bones (geometry::add_soft_parts: buttocks, belly, thighs): each
+// Springs the soft parts without joints (geometry::add_soft_parts: buttocks, belly, thighs): each
 // part's middle rides its anchor joint in `model`; its offset, taken into bind space by the
-// anchor's skin matrix (as its skin is carried), sets its three morphs' weights in `morphs`.
-// `state` is kept from call to call (sized here); `tall`: the body's height (model units).
+// anchor's skin matrix, sets its three morphs' weights in `morphs` (but not those `held`, non-zero:
+// set_morphs' own). `state` is kept from call to call (sized here).
 inline void jiggle_soft_parts(const JiggleSettings& settings, const anim::Skeleton& skeleton,
                               std::span<const geometry::SoftPart> parts, std::vector<JiggleState>& state,
                               const world::Transform& at, std::span<const Mat4> model, std::span<float> morphs,
-                              double seconds) {
+                              std::span<const u8> held, double seconds) {
     state.resize(parts.size());
     for (usize i = 0; i < parts.size(); ++i) {
         const geometry::SoftPart& part = parts[i];
         if (part.anchor >= model.size() || part.anchor >= skeleton.inverse_bind.size()) continue;
         bool room = true;
         for (const u32 m : part.morph) room = room && m < morphs.size();
-        if (!room || !(part.unit > 0.0f)) continue;
+        if (!room || !(part.unit > 0.0f) || !(part.reach > 0.0f)) continue;
         // Its middle as the anchor carries it, and the anchor's skin matrix (bind to model).
         const Mat4 skin = model[part.anchor] * skeleton.inverse_bind[part.anchor];
         const Vec3 here = pose::apply(skin, part.middle);
         Vec3 off{};
-        // (Its reach, of the body's height, is in model units: as unit is, of the same height at bind.)
-        const bool moving = jiggle_point(settings, part.unit, part.pace, state[i], at, here, seconds, off);
+        // (Its unit is its reach at amount 1, model units, of the body's height at bind.)
+        const bool moving = jiggle_point(settings, part.unit, part.unit / part.reach, part.pace, state[i], at, here, seconds, off);
         Vec3 bind{};
         if (moving) {
             const Mat4 back = anim::affine_inverse(skin);
             bind = pose::apply(back, off) - pose::apply(back, Vec3{});
         }
-        const float most = 3.0f; // (amount at most 3: the part's unit is its reach at 1)
         const float w[3] = {bind.x / part.unit, bind.y / part.unit, bind.z / part.unit};
-        for (usize k = 0; k < 3; ++k) morphs[part.morph[k]] = std::isfinite(w[k]) ? std::clamp(w[k], -most, most) : 0.0f;
+        for (usize k = 0; k < 3; ++k) {
+            const u32 m = part.morph[k];
+            if (m < held.size() && held[m] != 0) continue;
+            morphs[m] = std::isfinite(w[k]) ? std::clamp(w[k], -3.0f, 3.0f) : 0.0f; // (amount at most 3)
+        }
     }
 }
 

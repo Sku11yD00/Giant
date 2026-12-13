@@ -19,9 +19,13 @@
 // by the hips, the spine under the arms, or a thigh above its knee moves
 // (not a hand that hangs beside a thigh at rest, not the arms).
 //
+// A rig's own soft joints for a part (soft_joint_name: glutes, a belly)
+// stand for it: it gets no morphs (the jiggle springs those joints). The
+// skin of soft joints (breasts) and what hangs under them is never moved.
+//
 // Morph names begin "soft:" ("soft:glute_l:x"); a mesh with too few morph
 // slots left (k_max_morph_targets) gets the parts that fit, in the order
-// buttocks, belly, thighs.
+// buttocks, belly, thighs, both sides of a pair or neither.
 #pragma once
 
 #include "giant/anim/reach.h"
@@ -32,9 +36,17 @@
 
 #include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace giant::geometry {
+
+// Which soft part a joint is named for (a rig's own soft joints, sprung as joints: the jiggle):
+// its name's words (split at anything not a letter, and at a lower letter before a capital),
+// any one a part's word, or ending in one after "left"/"right"/"l"/"r" ("LeftBreast").
+// "CC_Base_L_Breast", "R_Glute", "belly_jiggle" are; "Breastplate", "Button", "Robust" not.
+enum class SoftKind : u8 { none, breast, glute, belly, other };
+SoftKind soft_joint_name(std::string_view name);
 
 struct SoftPart {
     std::string name;        // "glute_l", "glute_r", "belly", "thigh_l", "thigh_r"

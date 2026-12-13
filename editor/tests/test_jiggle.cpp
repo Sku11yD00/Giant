@@ -34,7 +34,9 @@ Vec3 point(const Mat4& m) { return {m.m[12], m.m[13], m.m[14]}; }
 
 GIANT_TEST("jiggle: soft joints by name, each with what hangs under it, reach a share of the body's height") {
     GIANT_CHECK(jiggle_joint_name("CC_Base_L_Breast") && jiggle_joint_name("R_Glute") && jiggle_joint_name("belly_jiggle"));
+    GIANT_CHECK(jiggle_joint_name("LeftBreast") && jiggle_joint_name("Butt_L") && jiggle_joint_name("DEF-breast.R"));
     GIANT_CHECK(!jiggle_joint_name("CC_Base_Spine02") && !jiggle_joint_name("CC_Base_L_Thigh") && !jiggle_joint_name("Button"));
+    GIANT_CHECK(!jiggle_joint_name("Breastplate") && !jiggle_joint_name("RobustArm") && !jiggle_joint_name("L_Button_01"));
     const anim::Skeleton s = body();
     const std::vector<Mat4> r = rest();
     const std::vector<JiggleJoint> j = jiggle_joints(s, r);
@@ -136,6 +138,7 @@ GIANT_TEST("jiggle: a soft part without bones springs by its morphs, carried by 
     part.anchor = 0;
     part.middle = {0.1f, 0.9f, -0.1f};
     part.unit = 0.02f;
+    part.reach = 0.012f; // (of a body 0.02 / 0.012 = 1.67 m tall)
     part.pace = 1.0f;
     part.morph[0] = 1;
     part.morph[1] = 2;
@@ -147,23 +150,89 @@ GIANT_TEST("jiggle: a soft part without bones springs by its morphs, carried by 
     std::vector<float> morphs(4, 0.0f);
     std::vector<JiggleState> st;
     world::Transform at;
-    jiggle_soft_parts({}, s, parts, st, at, model, morphs, 0.0);
+    jiggle_soft_parts({}, s, parts, st, at, model, morphs, {}, 0.0);
     GIANT_CHECK(morphs == std::vector<float>(4, 0.0f));
     // The body moves 1 cm along x in a frame: the part lags, against it, in the world.
     at.position.x += 0.01;
-    jiggle_soft_parts({}, s, parts, st, at, model, morphs, 1.0 / 60.0);
+    jiggle_soft_parts({}, s, parts, st, at, model, morphs, {}, 1.0 / 60.0);
     GIANT_CHECK(morphs[0] == 0.0f); // (not one of its own)
     const Vec3 bind{morphs[1] * part.unit, morphs[2] * part.unit, morphs[3] * part.unit};
     const Vec3 moved = pose::apply(hips, bind) - pose::apply(hips, Vec3{});
     GIANT_CHECK(moved.x < -1e-4f && std::fabs(moved.y) < 1e-5f && std::fabs(moved.z) < 1e-5f);
     GIANT_CHECK(length(bind) <= part.unit + 1e-6f); // (no further than its reach: its unit)
+    // A weight held by set_morphs is kept.
+    std::vector<u8> held(4, 0);
+    held[2] = 1;
+    morphs[2] = 0.5f;
+    at.position.y += 0.01;
+    jiggle_soft_parts({}, s, parts, st, at, model, morphs, held, 1.0 / 60.0);
+    GIANT_CHECK(morphs[2] == 0.5f && morphs[1] != 0.0f);
+    morphs[2] = 0.0f;
     // It springs back and rests at no weight.
-    for (int f = 0; f < 900; ++f) jiggle_soft_parts({}, s, parts, st, at, model, morphs, 1.0 / 60.0);
+    for (int f = 0; f < 900; ++f) jiggle_soft_parts({}, s, parts, st, at, model, morphs, {}, 1.0 / 60.0);
     GIANT_CHECK(morphs == std::vector<float>(4, 0.0f));
     // Off: none.
     JiggleSettings off;
     off.on = false;
     at.position.x += 0.01;
-    jiggle_soft_parts(off, s, parts, st, at, model, morphs, 1.0 / 60.0);
+    jiggle_soft_parts(off, s, parts, st, at, model, morphs, {}, 1.0 / 60.0);
     GIANT_CHECK(morphs == std::vector<float>(4, 0.0f));
+}
+
+GIANT_TEST("jiggle: moving at a steady speed, walking or running, it sits where the pose puts it; a stop swings it") {
+    const anim::Skeleton s = body();
+    const std::vector<JiggleJoint> j = jiggle_joints(s, rest());
+    std::vector<JiggleState> st;
+    world::Transform at;
+    std::vector<Mat4> m = rest();
+    jiggle_step({}, j, st, at, m, 0.0);
+    // Walking 1.4 m/s along z for 5 s: once under way, no lag at all.
+    for (int f = 0; f < 300; ++f) {
+        at.position.z += 1.4 / 60.0;
+        m = rest();
+        jiggle_step({}, j, st, at, m, 1.0 / 60.0);
+    }
+    GIANT_CHECK(length(point(m[2]) - Vec3(0, 1.5f, 0.1f)) < 1e-4f);
+    // A stop: it runs on, ahead, then comes back.
+    m = rest();
+    jiggle_step({}, j, st, at, m, 1.0 / 60.0);
+    float ahead = 0.0f;
+    for (int f = 0; f < 30; ++f) {
+        m = rest();
+        jiggle_step({}, j, st, at, m, 1.0 / 60.0);
+        ahead = std::max(ahead, point(m[2]).z - 0.1f);
+    }
+    GIANT_CHECK(ahead > 0.3f * j[0].reach);
+}
+
+GIANT_TEST("jiggle: a pose asked again with no time passed keeps the swing; tiny and quick it settles; held morphs are kept") {
+    const anim::Skeleton s = body();
+    const std::vector<JiggleJoint> j = jiggle_joints(s, rest());
+    std::vector<JiggleState> st;
+    world::Transform at;
+    std::vector<Mat4> m = rest();
+    jiggle_step({}, j, st, at, m, 0.0);
+    at.position.y += 0.02;
+    m = rest();
+    jiggle_step({}, j, st, at, m, 1.0 / 60.0);
+    const Vec3 swung = point(m[2]);
+    GIANT_CHECK(swung.y < 1.5f);
+    m = rest();
+    jiggle_step({}, j, st, at, m, 0.0); // (a command's pose within the frame)
+    GIANT_CHECK(point(m[2]) == swung);
+    // A doll-sized body (a hundredth) at the quickest swing, damped all the way: it comes to rest.
+    JiggleSettings quick;
+    quick.hz = 8.0f;
+    quick.damping = 1.0f;
+    std::vector<JiggleState> small;
+    world::Transform doll;
+    doll.scale = {0.01f, 0.01f, 0.01f};
+    m = rest();
+    jiggle_step(quick, j, small, doll, m, 0.0);
+    doll.position.y += 0.0002;
+    for (int f = 0; f < 120; ++f) {
+        m = rest();
+        jiggle_step(quick, j, small, doll, m, 1.0 / 60.0);
+    }
+    GIANT_CHECK(!jiggle_out(small) && point(m[2]) == Vec3(0, 1.5f, 0.1f));
 }

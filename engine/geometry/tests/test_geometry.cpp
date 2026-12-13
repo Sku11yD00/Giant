@@ -2137,8 +2137,9 @@ GIANT_TEST("soft parts: a woman's buttocks, belly and thighs get three morphs ea
     GIANT_CHECK(woman.ok() && woman.skinned.has_value());
     if (!woman.ok() || !woman.skinned) return;
     const SkinnedImport& s = *woman.skinned;
-    // (Her thighs are boxes with corners only at hip and knee, where a thigh's flesh is still: no thighs.)
-    std::vector<std::string> names{"glute_l", "glute_r", "belly"};
+    // (Her thighs are boxes with corners only at hip and knee, where a thigh's flesh is still, and
+    // her belly has no corner within its middle's reach: no thighs, no belly.)
+    std::vector<std::string> names{"glute_l", "glute_r"};
     GIANT_CHECK(s.soft_parts.size() == names.size());
     const auto find = [&s](const std::string& name) -> const SoftPart* {
         for (const SoftPart& p : s.soft_parts) {
@@ -2193,11 +2194,30 @@ GIANT_TEST("soft parts: a woman's buttocks, belly and thighs get three morphs ea
         Vertex v{};
         v.position = {side == 0 ? 0.13f : -0.13f, 0.72f, -0.012f}; // (out to its side, near halfway)
         fleshed.mesh.vertices.push_back(v);
-        fleshed.weights.push_back(fleshed.weights.front());
+        SkinWeights w{};
+        w.joints[0] = static_cast<u16>(rj.thigh[side]);
+        w.weights[0] = 255;
+        fleshed.weights.push_back(w);
         dominant.push_back(static_cast<u16>(rj.thigh[side]));
     }
+    {
+        // Her belly: skin before her hips, a little over them.
+        Vertex v{};
+        v.position = {0.0f, 1.03f, 0.1f};
+        fleshed.mesh.vertices.push_back(v);
+        SkinWeights w{};
+        w.joints[0] = static_cast<u16>(rj.hips);
+        w.weights[0] = 255;
+        fleshed.weights.push_back(w);
+        dominant.push_back(static_cast<u16>(rj.hips));
+    }
     const std::vector<SoftPart> parts = add_soft_parts(s.skeleton, dominant, fleshed);
-    GIANT_CHECK(parts.size() == 5 && parts[3].name == "thigh_l" && parts[4].name == "thigh_r");
+    GIANT_CHECK(parts.size() == 5 && parts[2].name == "belly" && parts[3].name == "thigh_l" && parts[4].name == "thigh_r");
+    if (parts.size() == 5) {
+        bool moved = false;
+        for (const MorphDelta& d : fleshed.morphs[parts[2].morph[2]].deltas) moved = moved || d.vertex == first_new + 2;
+        GIANT_CHECK(moved);
+    }
     for (usize side = 0; side < 2 && parts.size() == 5; ++side) {
         const SoftPart& thigh = parts[3 + side];
         GIANT_CHECK(thigh.anchor == rj.thigh[side]);
@@ -2209,6 +2229,14 @@ GIANT_TEST("soft parts: a woman's buttocks, belly and thighs get three morphs ea
             other = other || d.vertex == first_new + (1 - side);
         }
         GIANT_CHECK(own && !other);
+    }
+    // Short of morph slots: both sides of a pair or neither (507 of 512 taken: room for the belly alone).
+    {
+        SkinnedTriangleMesh full = fleshed;
+        std::erase_if(full.morphs, [](const MorphTarget& t) { return t.name.rfind("soft:", 0) == 0; });
+        while (full.morphs.size() < 507) full.morphs.emplace_back().name = "face#" + std::to_string(full.morphs.size());
+        const std::vector<SoftPart> some = add_soft_parts(s.skeleton, dominant, full);
+        GIANT_CHECK(some.size() == 1 && some[0].name == "belly" && full.morphs.size() == 510);
     }
     // Read again: the same (and the rest pose unmoved: the morphs rest at 0).
     const ImportResult again = import_gltf_memory(testing::skinned_creator_reacher());
