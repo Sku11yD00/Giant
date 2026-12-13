@@ -176,6 +176,16 @@ void AnimationState::set_view(const render::View& view, u32 height_pixels) {
 void AnimationState::lod(const world::Scene& scene) {
     for (const auto& [id, a] : m_animated) {
         const world::Entity* e = scene.find(id);
+        if (e != nullptr) {
+            const world::Transform was = a->at;
+            a->at = drawn_transform(*e); // (where its soft parts spring from: jiggle)
+            if (a->drawn_at) a->at.position = *a->drawn_at;
+            // A body with soft parts moved or turned (carried, put, walked by no clip): posed, so they swing.
+            if (jiggle_settings.on && (!a->jiggles.empty() || (a->skinned != nullptr && !a->skinned->soft_parts.empty())) &&
+                (a->at.position != was.position || !(a->at.rotation == was.rotation))) {
+                a->changed = true;
+            }
+        }
         if (!m_view_set || e == nullptr) {
             a->interval = 0.0;
             a->pixels = 0.0f;
@@ -847,6 +857,7 @@ void AnimationState::advance(double seconds) {
     for (const auto& [id, a] : m_animated) {
         a->since_pose += seconds;
         a->since_model += seconds;
+        a->jiggle_seconds += seconds;
         if (a->rise_left > 0.0f && !a->held_pose) { // fading from the pose it was let go with
             a->rise_left = std::max(0.0f, a->rise_left - static_cast<float>(seconds));
             a->changed = true;
@@ -863,6 +874,7 @@ void AnimationState::advance(double seconds) {
             if (!a->matching) a->player.advance(static_cast<float>(own), a->skinned->clips);
             continue;
         }
+        if (a->jiggling) a->changed = true;
         if (a->matching) {
             a->match_seconds += own; // the matcher is moved on when it is posed
             a->changed = true;
@@ -988,6 +1000,27 @@ void AnimationState::pose(Timed timed) {
                         anim::model_matrices(s.skeleton, a.local, a.model);
                     }
                 }
+                // Jiggle (jiggle.h) only for one posed often (near: not small on screen) and its own pose;
+                // held (a ragdoll) or far, its springs start again at rest.
+                const bool jiggles = !a.held_pose && a.interval <= k_jiggle_most_interval;
+                if (!jiggles) {
+                    a.jiggle.clear();
+                    a.soft.clear();
+                }
+                if (jiggles) {
+                    // The soft parts spring after the body: its breasts, and any joint named for one.
+                    if (!a.jiggles_found) {
+                        a.jiggles_found = true;
+                        std::vector<Mat4> rest(s.skeleton.size());
+                        anim::model_matrices(s.skeleton, s.skeleton.rest, rest);
+                        a.jiggles = jiggle_joints(s.skeleton, rest);
+                    }
+                    if (!a.jiggles.empty()) jiggle_step(jiggle_settings, a.jiggles, a.jiggle, a.at, a.model, a.jiggle_seconds);
+                }
+                const double sprung = a.jiggle_seconds; // (the soft parts' morphs spring by it too, below)
+                a.jiggle_seconds = 0.0;
+                // Posed again while a spring is out, until it comes to rest (a clip that ended, a body moved).
+                a.jiggling = jiggle_out(a.jiggle) || jiggle_out(a.soft);
                 anim::skin_matrices(s.skeleton, a.model, a.skin);
                 const anim::Bounds b = anim::pose_bounds(a.model, a.skin, s.joint_radius);
                 a.bounds = {b.center, b.radius};
@@ -1000,6 +1033,10 @@ void AnimationState::pose(Timed timed) {
                         a.morphs[t] = !std::isnan(a.morphs[t]) ? std::clamp(a.morphs[t], -render::k_max_morph_weight,
                                                                                render::k_max_morph_weight)
                                                                  : 0.0f;
+                    }
+                    // Its soft parts without bones spring by their morphs (jiggle.h), over the clip's.
+                    if (jiggles && !s.soft_parts.empty()) {
+                        jiggle_soft_parts(jiggle_settings, s.skeleton, s.soft_parts, a.soft, a.at, a.model, a.morphs, a.holding, sprung);
                     }
                 }
             }
