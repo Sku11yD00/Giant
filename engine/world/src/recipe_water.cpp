@@ -34,9 +34,10 @@ bool rough(ChannelType t) { return t == ChannelType::step_pool || t == ChannelTy
 // sample where the class changes and the one before it, so a fall runs from its lip to its foot;
 // split where there is no ground under it. Its speed by Manning's rule, from the mean depth of its
 // channel (two thirds of the middle's, a parabola) and its fall leaving falls out, n weighted by
-// length (rough where steps or boulders).
-void river_bodies(const std::vector<RecipeChannel::Sample>& s, usize from, usize to, const Terrain& terrain,
-                  std::vector<Water>& out) {
+// length (rough where steps or boulders), over [run_from, run_to] alone (the samples past them are
+// the pools' either side, which it reaches into so it meets their lakes).
+void river_bodies(const std::vector<RecipeChannel::Sample>& s, usize from, usize to, usize run_from, usize run_to,
+                  const Terrain& terrain, std::vector<Water>& out) {
     const double length = s[to].along - s[from].along;
     const double spacing =
         std::max({4.0, static_cast<double>(s[from].width), length / static_cast<double>(k_max_water_points - 64)});
@@ -60,7 +61,8 @@ void river_bodies(const std::vector<RecipeChannel::Sample>& s, usize from, usize
     double next = s[from].along;
     bool gap = false; // the sample before had no ground under it
     for (usize m = from; m <= to; ++m) {
-        if (m > from) {
+        const bool running = m >= run_from && m <= run_to;
+        if (m > from && m > run_from && running) {
             const double d = s[m].along - s[m - 1].along;
             if (s[m].type != ChannelType::falls && s[m - 1].type != ChannelType::falls) {
                 run += d;
@@ -80,8 +82,10 @@ void river_bodies(const std::vector<RecipeChannel::Sample>& s, usize from, usize
         const RiverPoint p{s[m].x, s[m].z, water_width(s[m]), s[m].level};
         if (!w.path.empty() && w.path.back().x == p.x && w.path.back().z == p.z) continue;
         w.path.push_back(p);
-        depth += static_cast<double>(s[m].level - s[m].bed);
-        ++depths;
+        if (running) {
+            depth += static_cast<double>(s[m].level - s[m].bed);
+            ++depths;
+        }
         next = s[m].along + spacing;
     }
     finish();
@@ -230,9 +234,25 @@ std::vector<Water> recipe_waters(const GroundRecipe& recipe, const RecipePrepare
             usize j = i + 1;
             while (j < s.size() && (s[j].type == ChannelType::pool) == pool) ++j;
             if (!pool) {
-                // From the pool before's last sample to the pool after's first: no dry slit between.
+                // From the pool before's last sample to the pool after's first, and on into each pool
+                // past where its lake is walled off from the channel (the wall's reach, a disk of half
+                // the channel's width and a sample round each sample outside the pool, and the shore
+                // traced half a sample in, with a sample to spare): the river's surface laid over the
+                // lake's edge, so no dry slit between (water is drawn with no depth of its own: where
+                // two bodies overlap one shows, no flicker).
+                const usize run_from = i > 0 ? i - 1 : i, run_to = j < s.size() ? j : j - 1;
+                const auto reach = [&](usize m) { return 0.5 * static_cast<double>(s[m].width) + 3.0 * terrain.spacing(); };
+                usize from = run_from, to = run_to;
+                while (from > 0 && s[from - 1].type == ChannelType::pool &&
+                       s[run_from].along - s[from - 1].along <= reach(i)) {
+                    --from;
+                }
+                while (to + 1 < s.size() && s[to + 1].type == ChannelType::pool &&
+                       s[to + 1].along - s[run_to].along <= reach(run_to > 0 ? run_to - 1 : run_to)) {
+                    ++to;
+                }
                 std::vector<Water> bodies;
-                river_bodies(s, i > 0 ? i - 1 : i, j < s.size() ? j : j - 1, terrain, bodies);
+                river_bodies(s, from, to, run_from, run_to, terrain, bodies);
                 for (Water& w : bodies) {
                     w.name = name_of(runs == 0 ? label : label + " " + std::to_string(runs + 1));
                     ++runs;

@@ -2,6 +2,7 @@
 #include "giant/world/ground_recipe.h"
 #include "giant/world/recipe_water.h"
 #include "giant/world/scene.h"
+#include "giant/world/water.h"
 
 #include "giant_test.h"
 
@@ -640,6 +641,54 @@ GIANT_TEST("recipe water: a pool's lake stands at its lowest level, not over its
     GIANT_CHECK(w[0].kind == WaterKind::lake && w[0].name == "beck pool 1");
     GIANT_CHECK(w[0].level == 0.5f);
     for (const WaterPoint& p : w[0].outline) GIANT_CHECK(std::sqrt((p.x - 32) * (p.x - 32) + (p.z - 32) * (p.z - 32)) < 16.5);
+}
+
+GIANT_TEST("recipe water: a river runs on into the lakes either side of it, no dry strip where they meet") {
+    // The bowl of the test before (flat at 0 within 15 m of (32, 32)); a river running down to it along
+    // z = 32, a pool across it (x 20 to 44, its lake at 0.5 m) and the river running on below. The lake
+    // is walled off from the channel either side of the pool, so the river must reach over that.
+    Terrain t;
+    const u32 n = t.samples();
+    Terrain::Heights h(static_cast<usize>(n) * n);
+    for (u32 j = 0; j < n; ++j) {
+        for (u32 i = 0; i < n; ++i) {
+            const double x = i * t.spacing() - 32.0, z = j * t.spacing() - 32.0;
+            h[static_cast<usize>(j) * n + i] = static_cast<float>(std::max(0.0, std::sqrt(x * x + z * z) - 15.0));
+        }
+    }
+    t.set({0, 0}, h);
+    std::vector<RecipeChannel::Sample> s;
+    for (double x = 2.0; x <= 62.0; x += 1.0) {
+        RecipeChannel::Sample c;
+        c.x = x;
+        c.z = 32.0;
+        c.along = x - 2.0;
+        c.width = 4.0f;
+        const bool pool = x >= 20.0 && x <= 44.0;
+        c.level = x < 20.0 ? 1.5f + 0.05f * static_cast<float>(20.0 - x)
+                           : (pool ? 1.5f - static_cast<float>(x - 20.0) / 24.0f : 0.5f - 0.05f * static_cast<float>(x - 44.0));
+        c.bed = c.level - 1.0f;
+        c.ground = c.level + 0.4f;
+        c.type = pool ? ChannelType::pool : ChannelType::plane_bed;
+        c.pool = pool ? 1.0f : 0.0f;
+        s.push_back(c);
+    }
+    std::vector<std::string> left_out;
+    const std::vector<Water> w = pool_water(t, s, left_out);
+    GIANT_CHECK(left_out.empty());
+    usize lakes = 0, rivers = 0;
+    for (const Water& b : w) (b.kind == WaterKind::lake ? lakes : rivers) += 1;
+    GIANT_CHECK(lakes == 1 && rivers == 2);
+    // Water all along its middle and either side of it, from its first sample to its last.
+    for (double x = 2.0; x <= 62.0; x += 0.25) {
+        for (const double z : {31.0, 32.0, 33.0}) GIANT_CHECK(water_at(w, x, z));
+    }
+    // The rivers reach into the pool past where its lake begins and ends, but no further than they must.
+    for (const Water& b : w) {
+        if (b.kind != WaterKind::river) continue;
+        if (b.path.front().x < 20.0) GIANT_CHECK(b.path.back().x > 20.0 && b.path.back().x <= 20.0 + 2.0 + 3.0 * t.spacing() + 1e-9);
+        if (b.path.back().x > 44.0) GIANT_CHECK(b.path.front().x < 44.0 && b.path.front().x >= 44.0 - 2.0 - 3.0 * t.spacing() - 1e-9);
+    }
 }
 
 GIANT_TEST("recipe water: a pool whose water would reach missing ground or a shallow one is left out, with why") {

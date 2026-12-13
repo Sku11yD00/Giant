@@ -46,6 +46,9 @@ GIANT_TEST("water: a lake is inside its shore, a river along its path, the sea e
     GIANT_CHECK(!water_at(waters, 50.0, 111.0));
     GIANT_CHECK(water_at(waters, 99.0, 114.0)); // wide at its end
     GIANT_CHECK(!water_at(waters, 1.0, 106.0)); // narrow at its start
+    // Its ends cut square across, as it is drawn: none past its first or last point, even within its width.
+    GIANT_CHECK(water_at(waters, 0.5, 100.0) && !water_at(waters, -2.0, 100.0) && !water_at(waters, -0.1, 103.0));
+    GIANT_CHECK(water_at(waters, 99.5, 110.0) && !water_at(waters, 102.0, 100.0) && !water_at(waters, 100.5, 110.0));
     // The sea is everywhere; a lake over it still wins where it is higher.
     Water sea;
     sea.name = "sea";

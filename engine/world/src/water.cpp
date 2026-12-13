@@ -189,7 +189,10 @@ std::optional<WaterHere> water_part_at(const Water& w, usize segment, double x, 
     const double dx = b.x - a.x, dz = b.z - a.z;
     const double len2 = dx * dx + dz * dz;
     if (!(len2 > 0.0)) return std::nullopt;
-    const double t = std::clamp(((x - a.x) * dx + (z - a.z) * dz) / len2, 0.0, 1.0);
+    const double along = ((x - a.x) * dx + (z - a.z) * dz) / len2;
+    // A river's ends are cut square across, as it is drawn (src/water_meshes.cpp): no water past them.
+    if ((segment == 0 && along < 0.0) || (segment + 2 == w.path.size() && along > 1.0)) return std::nullopt;
+    const double t = std::clamp(along, 0.0, 1.0);
     const double px = a.x + dx * t - x, pz = a.z + dz * t - z;
     const double half = 0.5 * (a.width + (b.width - a.width) * t);
     if (!(half > 0.0)) return std::nullopt; // (unchecked data: no width, no water)

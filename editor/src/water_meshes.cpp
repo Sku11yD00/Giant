@@ -321,31 +321,80 @@ void WaterMeshes::update(std::span<const world::Water> water) {
                                 static_cast<float>(tx) * w.flow, static_cast<float>(tz) * w.flow,
                                 static_cast<float>(tx * slope), static_cast<float>(tz * slope)};
                 }
-                // Each stretch its own four corners, so its rapids stay on it
-                // (where its surface falls steeply; a waterfall all white).
+                // How white each stretch runs: where its surface falls steeply (a
+                // waterfall all white).
+                std::vector<float> stretch_rapids(n > 0 ? n - 1 : 0);
                 for (usize p = 0; p + 1 < n; ++p) {
                     const world::RiverPoint& a = w.path[p];
                     const world::RiverPoint& c = w.path[p + 1];
                     const double run = std::hypot(c.x - a.x, c.z - a.z);
                     const double drop = std::fabs(static_cast<double>(c.level) - a.level);
                     const double fall = drop > 0.0 ? (run > 1e-6 ? drop / run : k_slope_most) : 0.0;
-                    const float rapids =
+                    stretch_rapids[p] =
                         static_cast<float>(std::clamp((fall - k_rapids_from) / (k_rapids_full - k_rapids_from), 0.0, 1.0));
+                }
+                // At a point, the whiter of the stretches either side: a stretch
+                // calmer than its neighbour fades from that white to its own over
+                // its point's width (4 m at least, half its run at most), so the
+                // white thins out below rapids and gathers above them instead of
+                // starting at a line across the river. A rapid stays all white.
+                const auto point_rapids = [&](usize q) {
+                    float most = 0.0f;
+                    if (q > 0) most = std::max(most, stretch_rapids[q - 1]);
+                    if (q + 1 < n) most = std::max(most, stretch_rapids[q]);
+                    return most;
+                };
+                const auto lerp_bank = [](const Bank& a, const Bank& c, double t) {
+                    const auto l = [t](double x, double y) { return x + (y - x) * t; };
+                    const auto lf = [t](float x, float y) { return x + (y - x) * static_cast<float>(t); };
+                    return Bank{l(a.lx, c.lx), l(a.lz, c.lz), l(a.rx, c.rx), l(a.rz, c.rz), l(a.tx, c.tx), l(a.tz, c.tz),
+                                lf(a.fx, c.fx), lf(a.fz, c.fz), lf(a.slope_x, c.slope_x), lf(a.slope_z, c.slope_z)};
+                };
+                // Each stretch its own corners (its slope its own where it is a
+                // waterfall): two across at each end, and where its white fades,
+                // two more a fade's length in.
+                for (usize p = 0; p + 1 < n; ++p) {
                     double own = 0.0;
                     const bool sheer = !stretch_slope(p, own) && own != 0.0; // a waterfall: its own, the steepest
-                    const u32 first = static_cast<u32>(b.vertices.size());
-                    for (const usize q : {p, p + 1}) {
-                        const Bank& k = banks[q];
-                        const float level = w.path[q].level;
-                        for (const bool left : {true, false}) {
-                            render::WaterVertex v = vertex(left ? k.lx : k.rx, level, left ? k.lz : k.rz, k.fx, k.fz);
-                            v.rapids = rapids;
-                            v.slope_x = sheer ? static_cast<float>(k.tx * own) : k.slope_x;
-                            v.slope_z = sheer ? static_cast<float>(k.tz * own) : k.slope_z;
-                            b.vertices.push_back(v);
+                    const double run = std::hypot(w.path[p + 1].x - w.path[p].x, w.path[p + 1].z - w.path[p].z);
+                    const float mine = stretch_rapids[p];
+                    struct Across {
+                        double t;    // along the stretch, 0 to 1
+                        float rapids;
+                    };
+                    std::vector<Across> cuts{{0.0, sheer ? mine : point_rapids(p)}};
+                    const auto fade_t = [&](usize q) {
+                        const double fade = std::max(4.0, static_cast<double>(w.path[q].width));
+                        return run > 1e-6 ? std::min(fade, 0.5 * run) / run : 0.0;
+                    };
+                    if (!sheer && cuts[0].rapids != mine) cuts.push_back({fade_t(p), mine});
+                    const float last = sheer ? mine : point_rapids(p + 1);
+                    if (!sheer && last != mine) {
+                        const double t = 1.0 - fade_t(p + 1);
+                        if (t > cuts.back().t) {
+                            cuts.push_back({t, mine});
+                        } else {
+                            cuts.back().rapids = mine; // (a short stretch: its middle its own)
                         }
                     }
-                    b.indices.insert(b.indices.end(), {first, first + 2, first + 1, first + 1, first + 2, first + 3});
+                    if (cuts.back().t < 1.0) cuts.push_back({1.0, last});
+                    for (usize k = 0; k + 1 < cuts.size(); ++k) {
+                        const u32 first = static_cast<u32>(b.vertices.size());
+                        for (const Across& cut : {cuts[k], cuts[k + 1]}) {
+                            const Bank bank = lerp_bank(banks[p], banks[p + 1], cut.t);
+                            const float level =
+                                w.path[p].level + (w.path[p + 1].level - w.path[p].level) * static_cast<float>(cut.t);
+                            for (const bool left : {true, false}) {
+                                render::WaterVertex v =
+                                    vertex(left ? bank.lx : bank.rx, level, left ? bank.lz : bank.rz, bank.fx, bank.fz);
+                                v.rapids = cut.rapids;
+                                v.slope_x = sheer ? static_cast<float>(bank.tx * own) : bank.slope_x;
+                                v.slope_z = sheer ? static_cast<float>(bank.tz * own) : bank.slope_z;
+                                b.vertices.push_back(v);
+                            }
+                        }
+                        b.indices.insert(b.indices.end(), {first, first + 2, first + 1, first + 1, first + 2, first + 3});
+                    }
                 }
             }
             bodies.push_back(std::move(b));

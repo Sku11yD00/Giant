@@ -247,36 +247,75 @@ GIANT_TEST("water meshes: the camera's water is the highest over its place, with
     GIANT_CHECK(!camera_water(std::vector<world::Water>{pond}, {5.0, 1.0, 5.0}).on);
 }
 
-GIANT_TEST("water meshes: a river foams in rapids where it falls steeply, calm where level") {
+GIANT_TEST("water meshes: a river foams in rapids where it falls steeply, calm where level, the white fading") {
     world::Water r;
     r.name = "river";
     r.kind = world::WaterKind::river;
-    // Level for 100 m, then 3 m down in 20 m (0.15 a metre), then level again.
+    // Level for 100 m, then 3 m down in 20 m (0.15 a metre), then level again; 8 m wide.
     r.path = {{0.0, 0.0, 8.0f, 10.0f}, {100.0, 0.0, 8.0f, 10.0f}, {120.0, 0.0, 8.0f, 7.0f}, {220.0, 0.0, 8.0f, 7.0f}};
     WaterMeshes m;
     const std::vector<world::Water> water{r};
     m.update(water);
     const auto v = m.vertices();
-    GIANT_CHECK(v.size() == 12);
-    if (v.size() != 12) return;
-    // Its stretches in order, four corners each: only the steep one's in rapids.
-    for (usize i = 0; i < 12; ++i) GIANT_CHECK(v[i].rapids == (i >= 4 && i < 8 ? 1.0f : 0.0f));
+    // The level stretches cut where their white fades (a width, 8 m, from the chute), the chute whole:
+    // 2 + 1 + 2 quads of four corners.
+    GIANT_CHECK(v.size() == 20);
+    if (v.size() != 20) return;
+    const auto rapids_at = [&](double x) {
+        float most = -1.0f;
+        for (const render::WaterVertex& c : v) {
+            if (std::fabs(c.position.x - x) < 1e-3) most = std::max(most, c.rapids);
+        }
+        return most;
+    };
+    const auto least_at = [&](double x) {
+        float least = 2.0f;
+        for (const render::WaterVertex& c : v) {
+            if (std::fabs(c.position.x - x) < 1e-3) least = std::min(least, c.rapids);
+        }
+        return least;
+    };
+    // Calm far from the chute, all white on it, fading over 8 m either side, and no line where one
+    // quad meets the next: corners at one place agree.
+    GIANT_CHECK(rapids_at(0.0) == 0.0f && rapids_at(92.0) == 0.0f && least_at(92.0) == 0.0f);
+    GIANT_CHECK(rapids_at(100.0) == 1.0f && least_at(100.0) == 1.0f && least_at(120.0) == 1.0f);
+    GIANT_CHECK(rapids_at(128.0) == 0.0f && rapids_at(220.0) == 0.0f);
+    for (const render::WaterVertex& a : v) {
+        for (const render::WaterVertex& b : v) {
+            if (std::fabs(a.position.x - b.position.x) < 1e-4 && std::fabs(a.position.z - b.position.z) < 1e-4) GIANT_CHECK(a.rapids == b.rapids);
+        }
+    }
     // Each point's slope its stretches' averaged: the chute's ends half of its 0.15.
-    GIANT_CHECK(std::fabs(v[4].slope_x - -0.075f) < 1e-6f && std::fabs(v[7].slope_x - -0.075f) < 1e-6f && v[0].slope_x == 0.0f);
-    // A waterfall (two points at one place, 3 m apart in level): all white, its slope the most.
+    GIANT_CHECK(least_at(100.0) == 1.0f);
+    for (const render::WaterVertex& c : v) {
+        if (std::fabs(c.position.x - 100.0) < 1e-3 || std::fabs(c.position.x - 120.0) < 1e-3) GIANT_CHECK(std::fabs(c.slope_x - -0.075f) < 1e-6f);
+        if (std::fabs(c.position.x) < 1e-3) GIANT_CHECK(c.slope_x == 0.0f);
+    }
+    // A waterfall (two points at one place, 3 m apart in level): all white, its slope the most; the
+    // level water either side white where it meets it, fading over 8 m.
     r.path = {{0.0, 0.0, 8.0f, 10.0f}, {100.0, 0.0, 8.0f, 10.0f}, {100.0, 0.0, 8.0f, 7.0f}, {200.0, 0.0, 8.0f, 7.0f}};
     const std::vector<world::Water> fall{r};
     m.update(fall);
-    GIANT_CHECK(m.vertices()[4].rapids == 1.0f && m.vertices()[0].rapids == 0.0f && m.vertices()[8].rapids == 0.0f);
-    // The fall lit as the steepest (falling along +x); beside it, the level stretches' own (level).
-    GIANT_CHECK(m.vertices()[4].slope_x == -10.0f && m.vertices()[7].slope_x == -10.0f && m.vertices()[1].slope_x == 0.0f);
-    r.path = {{0.0, 0.0, 8.0f, 10.0f}, {100.0, 0.0, 8.0f, 10.0f}, {120.0, 0.0, 8.0f, 7.0f}, {220.0, 0.0, 8.0f, 7.0f}};
+    const auto f = m.vertices();
+    usize sheer = 0;
+    for (const render::WaterVertex& c : f) {
+        if (c.slope_x == -10.0f) {
+            ++sheer;
+            GIANT_CHECK(c.rapids == 1.0f && std::fabs(c.position.x - 100.0) < 1e-6);
+        }
+        if (std::fabs(c.position.x) < 1e-6 || std::fabs(c.position.x - 200.0) < 1e-6 || std::fabs(c.position.x - 92.0) < 1e-6 ||
+            std::fabs(c.position.x - 108.0) < 1e-6) {
+            GIANT_CHECK(c.rapids == 0.0f && c.slope_x == 0.0f);
+        }
+    }
+    GIANT_CHECK(sheer == 4);
     // A gentler fall (0.06 a metre): half.
-    r.path[2].level = 8.8f;
-    r.path[3].level = 8.8f;
+    r.path = {{0.0, 0.0, 8.0f, 10.0f}, {100.0, 0.0, 8.0f, 10.0f}, {120.0, 0.0, 8.0f, 8.8f}, {220.0, 0.0, 8.0f, 8.8f}};
     const std::vector<world::Water> gentle{r};
     m.update(gentle);
-    GIANT_CHECK(std::fabs(m.vertices()[4].rapids - 0.5f) < 0.01f);
+    float most = 0.0f;
+    for (const render::WaterVertex& c : m.vertices()) most = std::max(most, c.rapids);
+    GIANT_CHECK(std::fabs(most - 0.5f) < 0.01f);
 }
 
 GIANT_TEST("water meshes: a cut leaves a rectangle out of lakes and rivers, the rest of their area kept") {
