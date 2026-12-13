@@ -2,6 +2,7 @@
 #include "giant/world/ground_recipe.h"
 #include "giant/world/recipe_water.h"
 #include "giant/world/scene.h"
+#include "giant/world/water.h"
 
 #include "giant_test.h"
 
@@ -640,6 +641,177 @@ GIANT_TEST("recipe water: a pool's lake stands at its lowest level, not over its
     GIANT_CHECK(w[0].kind == WaterKind::lake && w[0].name == "beck pool 1");
     GIANT_CHECK(w[0].level == 0.5f);
     for (const WaterPoint& p : w[0].outline) GIANT_CHECK(std::sqrt((p.x - 32) * (p.x - 32) + (p.z - 32) * (p.z - 32)) < 16.5);
+}
+
+GIANT_TEST("recipe water: a river runs on into the lakes either side of it, no dry strip where they meet") {
+    // The bowl of the test before (flat at 0 within 15 m of (32, 32)); a river running down to it along
+    // z = 32, a pool across it (x 20 to 44, its lake at 0.5 m) and the river running on below. The lake
+    // is walled off from the channel either side of the pool, so the river must reach over that.
+    Terrain t;
+    const u32 n = t.samples();
+    Terrain::Heights h(static_cast<usize>(n) * n);
+    for (u32 j = 0; j < n; ++j) {
+        for (u32 i = 0; i < n; ++i) {
+            const double x = i * t.spacing() - 32.0, z = j * t.spacing() - 32.0;
+            h[static_cast<usize>(j) * n + i] = static_cast<float>(std::max(0.0, std::sqrt(x * x + z * z) - 15.0));
+        }
+    }
+    t.set({0, 0}, h);
+    std::vector<RecipeChannel::Sample> s;
+    for (double x = 2.0; x <= 62.0; x += 1.0) {
+        RecipeChannel::Sample c;
+        c.x = x;
+        c.z = 32.0;
+        c.along = x - 2.0;
+        c.width = 4.0f;
+        const bool pool = x >= 20.0 && x <= 44.0;
+        c.level = x < 20.0 ? 1.5f + 0.05f * static_cast<float>(20.0 - x)
+                           : (pool ? 1.5f - static_cast<float>(x - 20.0) / 24.0f : 0.5f - 0.1f * static_cast<float>(x - 44.0));
+        c.bed = c.level - 1.0f;
+        c.ground = c.level + 0.4f;
+        c.type = pool ? ChannelType::pool : ChannelType::plane_bed;
+        c.pool = pool ? 1.0f : 0.0f;
+        s.push_back(c);
+    }
+    std::vector<std::string> left_out;
+    const std::vector<Water> w = pool_water(t, s, left_out);
+    GIANT_CHECK(left_out.empty());
+    usize lakes = 0, rivers = 0;
+    for (const Water& b : w) (b.kind == WaterKind::lake ? lakes : rivers) += 1;
+    GIANT_CHECK(lakes == 1 && rivers == 2);
+    // Water all along its middle and either side of it, from its first sample to its last, and right
+    // across the water's width where the river meets the lake (no dry notch beside it).
+    for (double x = 2.0; x <= 62.0; x += 0.25) {
+        for (const double z : {31.0, 32.0, 33.0}) GIANT_CHECK(water_at(w, x, z));
+    }
+    for (const double x0 : {20.0, 44.0}) {
+        for (double x = x0 - 1.0; x <= x0 + 1.0; x += 0.25) {
+            for (double z = 30.25; z <= 33.75; z += 0.25) GIANT_CHECK(water_at(w, x, z));
+        }
+    }
+    // The rivers reach into the pool until clear of its walls (pool_lake's: half the width and a sample
+    // round the samples outside the pool, at x 19 and 45) by two samples more, and no further; the one
+    // below meets the lake at its level (the pool's last, 0.5 m), with the lake's waves.
+    const double clear = 2.0 + 3.0 * t.spacing();
+    for (const Water& b : w) {
+        if (b.kind != WaterKind::river) continue;
+        GIANT_CHECK(b.waves == 0.5f);
+        if (b.path.front().x < 20.0) {
+            GIANT_CHECK(b.path.back().x - 19.0 > clear && b.path.back().x - 1.0 - 19.0 <= clear);
+            // Into the pool below, falling to the lake's level at its end, as wide as the walls reach.
+            GIANT_CHECK(b.path.back().level == 0.5f && b.path.back().width >= 4.0f + 6.0f * static_cast<float>(t.spacing()));
+            for (const RiverPoint& p : b.path) GIANT_CHECK(p.x <= 20.0 || (p.level <= 1.5f && p.level >= 0.5f));
+        }
+        if (b.path.back().x > 44.0) {
+            GIANT_CHECK(45.0 - b.path.front().x > clear && 45.0 - b.path.front().x - 1.0 <= clear);
+            for (const RiverPoint& p : b.path) {
+                if (p.x < 44.0) GIANT_CHECK(p.level == 0.5f && p.width >= 4.0f + 6.0f * static_cast<float>(t.spacing()));
+                if (p.x == 44.0) GIANT_CHECK(p.level == 0.5f);
+            }
+        }
+    }
+    // Its flow is the running stretches' own (to the pool's first and last samples): the same however
+    // deep the pool's bed lies inside them.
+    std::vector<RecipeChannel::Sample> deep = s;
+    for (RecipeChannel::Sample& c : deep) {
+        if (c.type == ChannelType::pool && c.x > 20.0 && c.x < 44.0) c.bed = c.level - 3.0f;
+    }
+    const std::vector<Water> w2 = pool_water(t, deep, left_out);
+    GIANT_CHECK(left_out.empty() && w2.size() == w.size());
+    for (usize k = 0; k < w.size() && k < w2.size(); ++k) {
+        if (w[k].kind == WaterKind::river) GIANT_CHECK(w2[k].flow == w[k].flow);
+    }
+}
+
+GIANT_TEST("recipe water: where a river runs level with a lake, the lake spreads round it, no dry ring beside it") {
+    // The bowl of the tests before (flat at 0 within 15 m of (32, 32)), a pool across it (x 20 to 40,
+    // its lake at 0.5 m) and the river below it running level with the lake to x 47, then falling.
+    Terrain t;
+    const u32 n = t.samples();
+    Terrain::Heights h(static_cast<usize>(n) * n);
+    for (u32 j = 0; j < n; ++j) {
+        for (u32 i = 0; i < n; ++i) {
+            const double x = i * t.spacing() - 32.0, z = j * t.spacing() - 32.0;
+            h[static_cast<usize>(j) * n + i] = static_cast<float>(std::max(0.0, std::sqrt(x * x + z * z) - 15.0));
+        }
+    }
+    t.set({0, 0}, h);
+    std::vector<RecipeChannel::Sample> s;
+    for (double x = 2.0; x <= 62.0; x += 1.0) {
+        RecipeChannel::Sample c;
+        c.x = x;
+        c.z = 32.0;
+        c.along = x - 2.0;
+        c.width = 4.0f;
+        const bool pool = x >= 20.0 && x <= 40.0;
+        c.level = x < 20.0 ? 1.5f + 0.05f * static_cast<float>(20.0 - x)
+                           : (pool ? 1.5f - static_cast<float>(x - 20.0) / 20.0f
+                                   : (x <= 47.0 ? 0.5f : 0.5f - 0.1f * static_cast<float>(x - 47.0)));
+        c.bed = c.level - 1.0f;
+        c.ground = c.level + 0.4f;
+        c.type = pool ? ChannelType::pool : ChannelType::plane_bed;
+        c.pool = pool ? 1.0f : 0.0f;
+        s.push_back(c);
+    }
+    std::vector<std::string> left_out;
+    const std::vector<Water> w = pool_water(t, s, left_out);
+    GIANT_CHECK(left_out.empty());
+    // Beside the level stretch (its water 1.75 m either side of its middle there), water at the lake's
+    // level (the lake, or the river laid as wide as the walls reach): where a wall round it would have
+    // cut the lake off, half the width and a sample from the river's middle.
+    for (double x = 41.0; x <= 46.0; x += 0.5) {
+        for (const double z : {29.25, 29.75, 34.25, 34.75}) {
+            const auto here = water_at(w, x, z);
+            GIANT_CHECK(here && here->level == 0.5f);
+        }
+    }
+    // The river laid as wide as the walls reach along the level stretch (the walls' disks: half the width
+    // and a sample, the river's half width and three), as wide as its water where it falls away.
+    const float wide = 4.0f + 6.0f * static_cast<float>(t.spacing());
+    usize level_points = 0;
+    for (const Water& b : w) {
+        if (b.kind != WaterKind::river || b.path.front().x < 30.0) continue;
+        for (const RiverPoint& p : b.path) {
+            if (p.x >= 40.0 && p.x <= 47.0) {
+                GIANT_CHECK(p.width >= wide && p.level == 0.5f);
+                ++level_points;
+            }
+            if (p.x >= 48.0) GIANT_CHECK(p.width < 4.0f);
+        }
+    }
+    GIANT_CHECK(level_points >= 2);
+}
+
+GIANT_TEST("recipe water: a river reaches no further into a pool whose lake could not be made, nor widens there") {
+    // Flat ground at 0: the pool's water at 1 m spreads to the edge, so its lake is left out.
+    Terrain t;
+    t.set({0, 0}, Terrain::Heights(static_cast<usize>(t.samples()) * t.samples(), 0.0f));
+    std::vector<RecipeChannel::Sample> s;
+    for (double x = 2.0; x <= 62.0; x += 1.0) {
+        RecipeChannel::Sample c;
+        c.x = x;
+        c.z = 32.0;
+        c.along = x - 2.0;
+        c.width = 4.0f;
+        const bool pool = x >= 20.0 && x <= 44.0;
+        c.level = x < 20.0 ? 1.0f + 0.1f * static_cast<float>(20.0 - x) : (pool ? 1.0f : 1.0f - 0.1f * static_cast<float>(x - 44.0));
+        c.bed = c.level - 1.0f;
+        c.ground = c.level + 0.4f;
+        c.type = pool ? ChannelType::pool : ChannelType::plane_bed;
+        c.pool = pool ? 1.0f : 0.0f;
+        s.push_back(c);
+    }
+    std::vector<std::string> left_out;
+    const std::vector<Water> w = pool_water(t, s, left_out);
+    GIANT_CHECK(left_out.size() == 1 && left_out[0].find("beck pool 1: its basin does not close") == 0);
+    GIANT_CHECK(w.size() == 2);
+    for (const Water& b : w) {
+        GIANT_CHECK(b.kind == WaterKind::river);
+        // To the pool's first and last samples, as before, as wide as its water.
+        if (b.path.front().x < 20.0) GIANT_CHECK(b.path.back().x == 20.0);
+        if (b.path.back().x > 44.0) GIANT_CHECK(b.path.front().x == 44.0);
+        for (const RiverPoint& p : b.path) GIANT_CHECK(p.width < 4.0f);
+    }
 }
 
 GIANT_TEST("recipe water: a pool whose water would reach missing ground or a shallow one is left out, with why") {

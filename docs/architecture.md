@@ -2339,16 +2339,36 @@ moved, turned off or given other numbers, and the ground follows.
   weighted by length, 0.035 or 0.07 where it has steps or boulders, its
   fall leaving falls out; the water look's foam already follows a level
   falling faster than 2 cm a metre). A body keeps every sample where the
-  class changes, so a fall runs from its lip to its foot over a metre, and
+  class changes, so a fall runs from its lip to its foot over a metre,
+  and one wherever its level has fallen 10 cm since the last (more if the
+  body would pass half its 4096 points by fall) (drawn
+  straight between points, a bending fall would stand off its banks), and
   it stops where there is no ground and begins again past it; runs reach
-  the pools' first and last samples (no dry slit). Each pool 0.25 m deep
+  the pools' first and last samples and, where the pool's lake was made,
+  on into it until clear of
+  its lake's walls (below) by two terrain samples more, measured straight
+  so bends and a widening channel are followed: the river's surface is
+  laid over the lake's edge (no dry strip between; water has no depth of
+  its own, so one of the two shows, no flicker), its points in the pool
+  upstream at the lake's level, in the pool downstream falling to its
+  lake's level at its end, as wide there, and along the running samples
+  next to the pool that stand level with its lake, as the walls reach
+  across (the channel's width and six samples, so no dry notch beside it
+  where the lake spreads wider than the river's water), its waves 0.5 as the lake's, and its speed
+  from the running stretch alone (the drawn river stills where it lies in
+  the lake, below). Each pool 0.25 m deep
   or more gets a lake at its lowest (last) level, since a pool's level
   still falls a little along it and its banks stand only the 0.4 m
   freeboard over it: the basin that level fills from the pool's deepest
   sample left off the walls (hydrology's flood and `basin_outline`, round
   bends and the dip's ends too), looked for over the whole tiles at least
   256 m round the pool (16 M samples at most), with the river's channel
-  outside the pool walled off so the water does not run down it. A lake
+  outside the pool walled off so the water does not run down it, where
+  the river's level is more than 5 cm off the lake's (where it runs level
+  with it, within 200 m of the pool, the lake spreads round it: a wall
+  there would leave a dry ring round the river inside the lake; the
+  river's own first and last samples and other pools are always walled).
+  A lake
   is left out, with its reason in `water_left_out`, when it is too
   shallow, too big to look at, has no sample off the walls, spreads to
   the edge of the ground looked at or onto missing ground, or its shore
@@ -5121,8 +5141,12 @@ shore is cut into triangles at its level by ear clipping (a shore that
 crosses itself is not drawn, counted in the stats panel and
 `last_frame.water.broken_lakes`), a river is a strip down its path (each
 point's width and level, widened at bends so each stretch keeps its
-width, at most doubled; square ends, where the physics' stretches are
-rounded), a sea is handed over as its level and look (the renderer
+width, at most doubled; square ends, as physics' `water_at` has them: no
+water past a river's first or last point, and past a point inside it the
+stretch beyond has the water at its own width, the stretch before only
+in the wedge outside a bend; where a river's end points lie
+in a lake at its level, within 0.25 m, their flow is 0, so it fades out
+over the stretch that crosses the shore), a sea is handed over as its level and look (the renderer
 draws its rings, W5a). The pass draws over itself in order, so bodies go
 lowest first (a
 river by its highest point, so at a river's mouth the river shows over
@@ -5183,12 +5207,17 @@ says when some of the view was under.
 Running water (W4a): each vertex carries its flow (m/s), its rapids
 (`WaterVertex::rapids`, 0 to 1) and its surface's slope (`slope_x`,
 `slope_z`, rise a metre, at most 10, snorm16 on the GPU). The editor
-gives each river stretch its own four corners and its own rapids, from
+gives each river stretch its own corners and its own rapids, from
 how steeply its surface falls (none under 2 cm a metre, the most from
-10 cm, a waterfall's two points at one place too), and each point its
+10 cm, a waterfall's two points at one place too); where a stretch's
+neighbour is whiter, the white fades from the neighbour's to its own over
+the point's width (4 m at least, half the stretch at most), cut across
+there, so white water thins out instead of starting at a line (a waterfall
+stays one quad, all its own), and each point its
 stretches' own slopes averaged, so the lighting leans smoothly where the
-geometry folds (a waterfall's corners its own, the steepest: 10). Four
-corners a stretch: the vertex cap (2^18) holds 65,536 stretches. The waves on running water are carried downstream as a
+geometry folds (a waterfall's corners its own, the steepest: 10). Two
+corners a cut, four cuts at most a stretch: the vertex cap (2^18) holds
+32,768 stretches at worst (65,536 where none fades). The waves on running water are carried downstream as a
 flow map's two phases would carry a texture: the wave sum taken where
 the water was up to a second ago and a second ahead, from two starts
 half of `k_water_flow_period` (2 s) apart, each faded out as it starts

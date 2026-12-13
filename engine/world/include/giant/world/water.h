@@ -53,7 +53,8 @@ std::optional<WaterHere> water_at(std::span<const Water> waters, double x, doubl
 // are (physics): a lake's shore or the sea (`segment` not looked at), or a
 // river's stretch from path point `segment` to the next. `nearness` is a
 // river's distance from its middle over its half width there (0 to 1):
-// water_at takes the nearest stretch. Hidden: none.
+// water_at takes the nearest stretch. A river ends square across at its first
+// and last points, as it is drawn (none past them). Hidden: none.
 std::optional<WaterHere> water_part_at(const Water& water, usize segment, double x, double z, double& nearness);
 
 // The ground a body covers, x and z (a sea: everywhere, false).
