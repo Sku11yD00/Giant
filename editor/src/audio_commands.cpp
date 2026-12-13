@@ -335,11 +335,15 @@ void register_audio_commands(ai::CommandRegistry& registry, EditorState& state) 
                  // (Written beside it, then moved over it: a failed write leaves the old file whole.)
                  const std::string text = audio::save_lipsync(sync);
                  const std::string temp = out_path + ".writing";
+                 bool written = false;
                  {
                      std::ofstream file(temp, std::ios::binary | std::ios::trunc);
-                     if (!file || !file.write(text.data(), static_cast<std::streamsize>(text.size())) || !file.flush()) {
-                         return CommandResult::failure("could not write " + out_path);
-                     }
+                     written = file && file.write(text.data(), static_cast<std::streamsize>(text.size())) && file.flush();
+                 }
+                 if (!written) {
+                     std::error_code ignored;
+                     std::filesystem::remove(temp, ignored);
+                     return CommandResult::failure("could not write " + out_path);
                  }
                  std::error_code moved;
                  std::filesystem::rename(temp, out_path, moved);
