@@ -1422,7 +1422,8 @@ GIANT_TEST("water render: d3d12 still water mirrors a glowing post by the mirror
                 device->end_frame();
             }
             const RenderStats& st = renderer->last_stats();
-            quiet = st.streamed_in == 0 && st.waiting == 0 ? quiet + 1 : 0;
+            // (With GI on, the voxel world built and lit too.)
+            quiet = st.streamed_in == 0 && st.waiting == 0 && st.voxel_pending == 0 && st.gi_waiting == 0 ? quiet + 1 : 0;
         }
         device->wait_idle();
         return device->read_texture(target);
@@ -1477,16 +1478,23 @@ GIANT_TEST("water render: d3d12 still water mirrors a glowing post by the mirror
     frame.settings.screen_space_reflections = false;
     const std::vector<u8> under_sky = draw();
     GIANT_CHECK(renderer->last_stats().planar_water && reds(under_sky, 34, 47) >= 12 && reds(under_sky, 0, 32) == 0);
-    // Where the mirrored view drew nothing, the voxel cone only looks past its reach: the post,
-    // past a reach of 30 m, shows by the cone as much with water's mirror as without (the
-    // screen's reflections off).
+    // Where the mirrored view drew nothing along the still surface's mirror direction, the voxel
+    // cone starts out where the view's reach ends: what lies past it still shows by the cone as
+    // much with water's mirror as without. The post red and lit (the voxels hold no glow), past
+    // a reach of 30 m; the screen's reflections off. (A guard: how red the cone's post comes out
+    // on the software adapter is printed, not asked.)
+    materials[1].base_color = {0.9f, 0.0f, 0.0f};
+    materials[1].emissive = {0.0f, 0.0f, 0.0f};
+    frame.materials = materials;
+    frame.lighting.sky_light = {3.0f, 3.0f, 3.0f};
     frame.settings.planar_water_far = 30.0f;
     frame.settings.gi = true;
     frame.settings.reflections = true;
-    const std::vector<u8> cone_mirror = draw();
-    GIANT_CHECK(renderer->last_stats().planar_water);
     frame.settings.planar_water = false;
     const std::vector<u8> cone_only = draw();
+    frame.settings.planar_water = true;
+    const std::vector<u8> cone_mirror = draw();
+    GIANT_CHECK(renderer->last_stats().planar_water && renderer->last_stats().gi);
     std::printf("    past its reach, by the voxel cone: %u red water pixels with water's mirror, %u without\n",
                 reds(cone_mirror, 32, 64), reds(cone_only, 32, 64));
     GIANT_CHECK(reds(cone_mirror, 34, 47) + 4 >= reds(cone_only, 34, 47));

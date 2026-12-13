@@ -9979,7 +9979,19 @@ reflections are as sharp moving as standing still.
   neither the screen's ray nor the voxel cone is traced for the pixel;
   where none does (its sky, or past its reach) the water's own sky, the
   screen's ray and the cone stand as before, so far hills still show;
-  between, the image lies over them by its share. Not for rivers (their
+  between, the image lies over them by its share. The cone need not
+  look where the view saw nothing: along the still surface's mirror
+  direction (a ray running on from the mirrored eye through the point)
+  the four texels round it are looked up again, and where all are empty
+  the cone starts at 0.9 of the reach the view had left past the point
+  (`trace_reflection`'s `start`), by how close the waves' mirror
+  direction is to the still one (all within 2 degrees, none from 5) and
+  by how much the point is on the plane, so no seam where either
+  changes. Its first metres, a voxel or less a step through the water's
+  own bricks, were most of a lake's water pass (4K valley, RTX 5090:
+  3.6 ms, 1.7 of it the cone). Known limit: the cone no longer catches
+  what the view left out within its reach (a mesh still streaming, a
+  thing thinner than the image's texels). Not for rivers (their
   surfaces slope) nor from under water (the surface reflects on its
   upper side). Known limits: the image is that of still water at the
   reflector's level (high swell shifts it against the waves); one
