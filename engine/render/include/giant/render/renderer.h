@@ -2074,7 +2074,7 @@ public:
     const RenderStats& last_stats() const { return m_stats; }
     // What it holds now, for finding leaks (the editor's take_snapshot):
     // meshes added and not removed (their geometry is in the shared cluster
-    // pool, which no GPU buffer row shows), skinned copies, textures.
+    // pool, which no GPU buffer row shows), skinned meshes (copies too), textures.
     struct LiveCounts {
         u32 meshes = 0;
         u32 skinned = 0;

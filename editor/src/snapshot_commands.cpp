@@ -103,7 +103,7 @@ LiveSnapshot gather(EditorState& state, const ai::CommandRegistry& registry, std
         const render::Renderer::LiveCounts r = state.renderer->live_counts();
         LiveReport renderer = report.group("renderer");
         renderer.add("meshes", r.meshes);
-        renderer.add("skinned copies", r.skinned);
+        renderer.add("skinned meshes", r.skinned);
         renderer.add("textures", r.textures);
         // (Streams with the view: shown, never called a leak.)
         renderer.add_by_design("cluster pool used", 0, state.scene_stats.pool_used_bytes);

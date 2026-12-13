@@ -612,7 +612,7 @@ public static unsafe class NativeHost
     }
 
     // Lets the collectible contexts go, so a rebuilt assembly can load.
-    private static void LetGo(WeakReference? one, List<WeakReference>? several)
+    internal static void LetGo(WeakReference? one, List<WeakReference>? several)
     {
         static bool Alive(WeakReference? one, List<WeakReference>? several)
         {
@@ -704,7 +704,9 @@ internal sealed class ScriptSet
         }
         catch
         {
-            set.Unload(); // (what was loaded of it goes: nothing of it runs)
+            // (What was loaded of it goes: nothing of it runs. Collected now, so a failed load is not
+            // counted as held by MemoryReport.)
+            NativeHost.LetGo(set.Unload(), null);
             throw;
         }
         return set;

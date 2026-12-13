@@ -45,8 +45,9 @@ struct ManagedMemory {
     u64 allocated_bytes = 0;  // allocated since .NET started (rises: take differences)
     std::array<u32, 3> collections{}; // collections of each generation since start
     u32 sets = 0;             // script assemblies loaded
-    // Unloaded assemblies something still holds (a static, an event
-    // handler, a thread): their code and objects stay. A leak to fix.
+    // Unloaded assemblies not gone: something still holds them (a static,
+    // an event handler, a thread), so their code and objects stay. A leak to
+    // fix. (Every unload, failed loads too, collects before this is asked.)
     u32 lingering_sets = 0;
     u32 scripts = 0;          // scripts running
 };

@@ -9568,7 +9568,7 @@ lines snapshots up, in the spirit of Unity's Memory Profiler diff:
   too: a leak of resources each named apart (a cell's, an entity's) only
   shows in the sum. Mesh geometry lives in the shared cluster pool, a
   buffer of fixed size, so `Renderer::live_counts()` (meshes, skinned
-  copies, textures) is added as well. A `BufferDesc`/`TextureDesc` name is the caller's
+  meshes, textures) is added as well. A `BufferDesc`/`TextureDesc` name is the caller's
   pointer, which may die with a `std::string`: the device now keeps its
   own copy of each different name (`rhi/src/labels.h`, at most 4096,
   then "(more names)"), so `describe()` hands out names that stay good too.
