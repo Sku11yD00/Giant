@@ -961,6 +961,7 @@ Json render_settings_json(const EditorState& state) {
             {"multisampling", state.render_settings.multisampling},
             {"multisampling_surfaces", state.render_settings.multisampling_surfaces},
             {"multisampling_samples", state.render_settings.multisampling_samples},
+            {"multisampling_hair_layers", state.render_settings.multisampling_hair_layers},
             {"wind_shadow_pages_per_frame", state.render_settings.wind_shadow_pages_per_frame},
             {"giant_shadow_pages_per_frame", state.render_settings.giant_shadow_pages_per_frame},
             {"weather_cover", state.render_settings.weather_cover},
@@ -2601,6 +2602,13 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
                                   "crossing a pixel fades in by that many steps, so with 8 thin far things "
                                   "change half as much from frame to frame; 8 takes twice the memory and "
                                   "raster work for the samples. Default 4."}}},
+                {"multisampling_hair_layers",
+                 {{"type", "boolean"},
+                  {"description", "Hair on cards in layers, as leaves are: a hairstyle's cards near each other in depth are one "
+                                  "surface to multisampling, and a pixel of hair shades one other surface at most. The hair's "
+                                  "edge against a face or the sky stays smooth; strands over strands are as sharp as the "
+                                  "cut-out. Off: every layer an edge pixel sees is shaded apart (up to multisampling_surfaces), "
+                                  "dearer where hair fills the screen. Default on."}}},
                 {"wind_shadow_pages_per_frame",
                  {{"type", "integer"}, {"minimum", 0}, {"maximum", 4096},
                   {"description", "Shadow pages under swaying things drawn again a frame at most, so their "
@@ -2696,6 +2704,7 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
              r.multisampling = args.value("multisampling", r.multisampling);
              r.multisampling_surfaces = args.value("multisampling_surfaces", r.multisampling_surfaces);
              r.multisampling_samples = args.value("multisampling_samples", r.multisampling_samples);
+             r.multisampling_hair_layers = args.value("multisampling_hair_layers", r.multisampling_hair_layers);
              r.wind_shadow_pages_per_frame = args.value("wind_shadow_pages_per_frame", r.wind_shadow_pages_per_frame);
              r.giant_shadow_pages_per_frame = args.value("giant_shadow_pages_per_frame", r.giant_shadow_pages_per_frame);
              return CommandResult::success(render_settings_json(state));
