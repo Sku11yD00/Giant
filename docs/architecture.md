@@ -2314,7 +2314,10 @@ moved, turned off or given other numbers, and the ground follows.
   so bends and a widening channel are followed: the river's surface is
   laid over the lake's edge (no dry strip between; water has no depth of
   its own, so one of the two shows, no flicker), its points in the pool
-  upstream at the lake's level, its waves 0.5 as the lake's, and its speed
+  upstream at the lake's level, in the pool downstream falling to its
+  lake's level at its end, as wide there as the walls reach across (the
+  channel's width and six samples, so no dry notch beside it where the
+  lake spreads wider than the river's water), its waves 0.5 as the lake's, and its speed
   from the running stretch alone (the drawn river stills where it lies in
   the lake, below). Each pool 0.25 m deep
   or more gets a lake at its lowest (last) level, since a pool's level

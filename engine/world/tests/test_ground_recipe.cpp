@@ -679,9 +679,15 @@ GIANT_TEST("recipe water: a river runs on into the lakes either side of it, no d
     usize lakes = 0, rivers = 0;
     for (const Water& b : w) (b.kind == WaterKind::lake ? lakes : rivers) += 1;
     GIANT_CHECK(lakes == 1 && rivers == 2);
-    // Water all along its middle and either side of it, from its first sample to its last.
+    // Water all along its middle and either side of it, from its first sample to its last, and right
+    // across the water's width where the river meets the lake (no dry notch beside it).
     for (double x = 2.0; x <= 62.0; x += 0.25) {
         for (const double z : {31.0, 32.0, 33.0}) GIANT_CHECK(water_at(w, x, z));
+    }
+    for (const double x0 : {20.0, 44.0}) {
+        for (double x = x0 - 1.0; x <= x0 + 1.0; x += 0.25) {
+            for (double z = 30.25; z <= 33.75; z += 0.25) GIANT_CHECK(water_at(w, x, z));
+        }
     }
     // The rivers reach into the pool until clear of its walls (pool_lake's: half the width and a sample
     // round the samples outside the pool, at x 19 and 45) by two samples more, and no further; the one
@@ -690,11 +696,17 @@ GIANT_TEST("recipe water: a river runs on into the lakes either side of it, no d
     for (const Water& b : w) {
         if (b.kind != WaterKind::river) continue;
         GIANT_CHECK(b.waves == 0.5f);
-        if (b.path.front().x < 20.0) GIANT_CHECK(b.path.back().x - 19.0 > clear && b.path.back().x - 1.0 - 19.0 <= clear);
+        if (b.path.front().x < 20.0) {
+            GIANT_CHECK(b.path.back().x - 19.0 > clear && b.path.back().x - 1.0 - 19.0 <= clear);
+            // Into the pool below, falling to the lake's level at its end, as wide as the walls reach.
+            GIANT_CHECK(b.path.back().level == 0.5f && b.path.back().width >= 4.0f + 6.0f * static_cast<float>(t.spacing()));
+            for (const RiverPoint& p : b.path) GIANT_CHECK(p.x <= 20.0 || (p.level <= 1.5f && p.level >= 0.5f));
+        }
         if (b.path.back().x > 44.0) {
             GIANT_CHECK(45.0 - b.path.front().x > clear && 45.0 - b.path.front().x - 1.0 <= clear);
             for (const RiverPoint& p : b.path) {
-                if (p.x <= 44.0) GIANT_CHECK(p.level == 0.5f);
+                if (p.x < 44.0) GIANT_CHECK(p.level == 0.5f && p.width >= 4.0f + 6.0f * static_cast<float>(t.spacing()));
+                if (p.x == 44.0) GIANT_CHECK(p.level == 0.5f);
             }
         }
     }
