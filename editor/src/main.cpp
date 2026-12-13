@@ -31,6 +31,7 @@
 #include "lakes_filling.h"
 #include "mcp_pump.h"
 #include "mesh_library.h"
+#include "asset_index.h"
 #include "texture_library.h"
 #include "scene_render.h"
 #include "effects_state.h"
@@ -561,6 +562,9 @@ int run(const Options& options) {
         // (A folder whose name is not text: package_game says the program is not there.)
     }
     state.meshes = &meshes;
+    // The asset browser's list of files (looked at on a worker of its own when the Assets panel is open).
+    editor::AssetScanner assets(editor::default_asset_types());
+    state.assets = &assets;
     // Cooked material textures are kept beside the working folder's assets
     // between sessions (cooking a 4K map takes seconds; reading it back, not).
     editor::TextureLibrary textures(renderer.get(), "giant_cache/textures"); // after the renderer: released first
@@ -1232,6 +1236,7 @@ int run(const Options& options) {
             ui->set_captured(captured);
         }
         // Build the UI first: what it changes shows in this frame.
+        (void)assets.poll(); // a finished look at the files, swapped in
         ui->set_ui_scale(state.layout.settled_ui_scale(static_cast<float>(window->point_height()), std::chrono::duration<double>(clock::now().time_since_epoch()).count()));
         ui->begin_frame(delta, input);
         // A menu over play takes the mouse and keys (Esc opens the pause menu).

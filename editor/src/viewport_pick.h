@@ -59,6 +59,8 @@ namespace giant::editor {
 // relative to the camera (rule 3): an entity's, back to a transform, and an
 // OpenGL-style perspective with a far plane (the handles need only where
 // things fall on the screen).
+// The point `metres` ahead of the camera, where new things are put (+ Add, the asset browser).
+DVec3 ahead_of_camera(const EditorCamera& camera, double metres);
 Mat4 handle_matrix(const world::Transform& transform, const DVec3& camera);
 world::Transform transform_from_handle(const Mat4& m, const DVec3& camera);
 Mat4 handle_view(const EditorCamera& camera);
