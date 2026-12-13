@@ -714,6 +714,31 @@ void write_wind(Json& material, const Material& m) {
         hair["depth_shade"] = h.depth_shade;
         if (h.along_u) hair["along_u"] = true;
         if (h.flip) hair["flip"] = true;
+        // (Character Creator's maps and colours: only when set, so other hair saves as before.)
+        const HairCardLook d;
+        if (!h.flow_map.empty()) hair["flow_map"] = h.flow_map;
+        if (h.flow_green_down) hair["flow_green_down"] = true;
+        if (!h.root_map.empty()) hair["root_map"] = h.root_map;
+        if (!h.id_map.empty()) hair["id_map"] = h.id_map;
+        if (h.id_shift_dark != d.id_shift_dark) hair["id_shift_dark"] = h.id_shift_dark;
+        if (h.id_shift_light != d.id_shift_light) hair["id_shift_light"] = h.id_shift_light;
+        if (h.recolor != d.recolor) hair["recolor"] = h.recolor;
+        if (h.root_tip != d.root_tip) hair["root_tip"] = h.root_tip;
+        if (h.root_color != d.root_color) hair["root_color"] = vec3_json(h.root_color);
+        if (h.tip_color != d.tip_color) hair["tip_color"] = vec3_json(h.tip_color);
+        if (h.dyes[0] != d.dyes[0] || h.dyes[1] != d.dyes[1]) {
+            Json dyes = Json::array();
+            for (const HairDye& dye : h.dyes) {
+                dyes.push_back({{"color", vec3_json(dye.color)},
+                                {"strength", dye.strength},
+                                {"from", dye.from},
+                                {"peak", dye.peak},
+                                {"to", dye.to},
+                                {"root_mask", dye.root_mask},
+                                {"root_mask_invert", dye.root_mask_invert}});
+            }
+            hair["dyes"] = std::move(dyes);
+        }
         material["hair_cards"] = std::move(hair);
     }
 }
@@ -2258,6 +2283,37 @@ void read_hair_cards(Reader& r, const std::string& path, Material& material, std
         hr.number("depth_shade", h.depth_shade, 0, 1);
         hr.boolean("along_u", h.along_u);
         hr.boolean("flip", h.flip);
+        hr.string("flow_map", h.flow_map, false, k_max_mesh_path_bytes);
+        hr.boolean("flow_green_down", h.flow_green_down);
+        hr.string("root_map", h.root_map, false, k_max_mesh_path_bytes);
+        hr.string("id_map", h.id_map, false, k_max_mesh_path_bytes);
+        hr.number("id_shift_dark", h.id_shift_dark, -0.5, 0.5);
+        hr.number("id_shift_light", h.id_shift_light, -0.5, 0.5);
+        hr.number("recolor", h.recolor, 0, 1);
+        hr.number("root_tip", h.root_tip, 0, 1);
+        hr.vec3("root_color", h.root_color, 0, 1);
+        hr.vec3("tip_color", h.tip_color, 0, 1);
+        if (const Json* dyes = hr.get("dyes", false); dyes != nullptr && hr.ok()) {
+            if (!dyes->is_array() || dyes->size() > 2) {
+                hr.fail("dyes", "must be a list of at most two dyes");
+            } else {
+                for (usize i = 0; i < dyes->size() && hr.ok(); ++i) {
+                    Reader dr((*dyes)[i], hr.path() + ".dyes[" + std::to_string(i) + "]", error);
+                    HairDye& dye = h.dyes[i];
+                    dr.vec3("color", dye.color, 0, 1);
+                    dr.number("strength", dye.strength, 0, 1);
+                    dr.number("from", dye.from, 0, 1);
+                    dr.number("peak", dye.peak, 0, 1);
+                    dr.number("to", dye.to, 0, 1);
+                    dr.number("root_mask", dye.root_mask, 0, 1);
+                    dr.number("root_mask_invert", dye.root_mask_invert, 0, 1);
+                    dr.finish();
+                    if (dr.ok() && !(dye.from <= dye.peak && dye.peak <= dye.to)) {
+                        dr.fail("peak", "must lie from `from` to `to`");
+                    }
+                }
+            }
+        }
         hr.finish();
         if (hr.ok()) material.hair_cards = h;
     }

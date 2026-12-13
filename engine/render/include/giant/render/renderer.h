@@ -181,6 +181,36 @@ struct HairCardLook {
     float depth_shade = 0.5f;   // 0 to 1
     bool along_u = false;
     bool flip = false;
+    // Character Creator's hair maps (linear, over the mesh's uvs; k_no_texture: none, and the
+    // uvs and hashed strands above stand in; each is one more texture read on a hair pixel):
+    // `flow_map` each texel's strand direction (R along +u, G up the image, as a normal map's
+    // slopes) for both highlights; `root_map` (R) how far along its strand a texel is, 0 at the
+    // root, in the uvs' place; `id_map` (R) each strand's own number, in the hash's place: its
+    // lightness and highlights vary by it, moved by `id_shift_dark` (ID 0) to `id_shift_light`
+    // (ID 1), -0.5 to 0.5, on top of `shift`.
+    TextureId flow_map = k_no_texture;
+    TextureId root_map = k_no_texture;
+    TextureId id_map = k_no_texture;
+    float id_shift_dark = 0.0f;
+    float id_shift_light = 0.0f;
+    // `recolor` (0 to 1; 0: the colour map as it is, and no cost) of the colour gives way to one
+    // made from its lightness: `root_tip` (0 to 1) of `root_color` at the roots blending to
+    // `tip_color` at the tips (linear), and over it each dye on the strands whose ID lies in its
+    // range (Dye: by the ID map alone; none without one).
+    float recolor = 0.0f;
+    float root_tip = 1.0f;
+    Vec3 root_color{0.14f, 0.07f, 0.045f};
+    Vec3 tip_color{0.33f, 0.18f, 0.12f};
+    struct Dye {
+        Vec3 color{1.0f, 1.0f, 1.0f};
+        float strength = 0.0f; // 0 to 1
+        float from = 0.1f;     // IDs from..to (0 to 1), wholly at peak
+        float peak = 0.2f;
+        float to = 0.3f;
+        float root_mask = 0.0f;        // 0 to 1: that much of it fades out toward the roots
+        float root_mask_invert = 0.0f; // 0 to 1: toward the tips instead
+    };
+    Dye dyes[2];
 };
 
 inline constexpr u32 k_no_skin_look = ~0u;
@@ -1086,6 +1116,11 @@ struct RenderSettings {
     // shadow_pages_per_frame), so their shadows sway too.
     float wind_distance = 150.0f;
     u32 wind_shadow_pages_per_frame = 32;
+    // Pages under a giant whose joints moved (she walks, turns, grows) drawn
+    // past shadow_pages_per_frame a frame at most, finest levels (nearest the
+    // camera) first: her shadow kept up with her near the player, not drawn
+    // a piece at a time from several moments. 0: none past the budget.
+    u32 giant_shadow_pages_per_frame = 96;
     // Growing: every mesh vertex is drawn this many pixels further out
     // across the screen (texels, in the sun's shadow pages), along the way
     // its mesh says it grows (geometry's grow_directions). At a half, the
@@ -1494,6 +1529,7 @@ struct RenderStats {
     u32 shadow_capacity = 0;  // the pool, pages
     u32 shadow_drawn = 0;     // pages drawn this frame
     u32 shadow_swayed = 0;    // of them, drawn again for what sways on them (RenderSettings::wind_shadow_pages_per_frame)
+    u32 shadow_giant = 0;     // of them, under a giant that moved, past the budget (RenderSettings::giant_shadow_pages_per_frame)
     // A sun step under way: the view before it is still held (shown first until the new one is
     // whole, then faded from), and how much of the new one shows (1 with no step under way).
     bool shadow_previous = false;
@@ -2628,6 +2664,7 @@ private:
         TextureId detail = k_no_texture; // skin's detail normals
         u32 detail_levels = 0;           // finer than the uvs' by its tiling
         TextureId displacement = k_no_texture; // skin relief's, over the uvs
+        std::array<TextureId, 3> hair{k_no_texture, k_no_texture, k_no_texture}; // hair cards' flow, root, ID maps
     };
     std::vector<FeedbackMaterial> m_feedback_materials[3];
     std::vector<FeedbackMaterial> m_feedback_now; // this frame's (moved into its slot)
@@ -2653,6 +2690,7 @@ private:
         std::array<geometry::Sphere, k_kept> bounds{}; // each mesh's when looked at (another: looked at again)
         std::array<u32, k_kept> materials{};
         u32 mesh_count = 0, material_count = 0;
+        u16 pairs = 0; // bit mesh * k_kept + material: drawn together by an instance not kept
         double most_radius = 0.0; // the largest of its spheres (as the far field judges them)
         float most_scale = 0.0f;  // its instances' largest scale (not kept ones': wind, by its meshes' tallest top)
         bool kept_as_mesh = false; // one moves (or its sphere is no number): never left to the voxel world
@@ -2666,10 +2704,27 @@ private:
         static constexpr u32 k_squares = 4;
         struct Square {
             DVec3 lo{}, hi{};
+            DVec3 at_lo{}, at_hi{}; // round its instances' places
+            // The box round its instances' copies in the voxel world (VoxelScene::stand_ins_box) as of
+            // `stand_ins_stamp` (0: not worked out), and whether there is one: a square wholly past the
+            // distance is asked of the voxel world every frame, with the same instances.
+            u64 stand_ins_stamp = 0;
+            bool stand_ins = false;
+            DVec3 stand_ins_lo{}, stand_ins_hi{};
         };
         std::array<Square, k_squares * k_squares> squares{};
         std::vector<u8> square; // each instance's, from its first (holes' and kept ones': unused)
+        // Each instance's sphere as the far field judges it (left_to_voxels), from its first (holes' and
+        // kept ones': unused), while the cell is across the distance (split_places; empty else: only the
+        // ring of cells at the far field's edge keeps them): a square across it measures its instances by
+        // these, not by reading each instance and its mesh again frame after frame.
+        struct Place {
+            DVec3 centre{};
+            double radius = 0.0;
+        };
+        std::vector<Place> places;
     };
+    void split_places(const FrameInput& frame, const CellRange& cell, CellLook& look); // CellLook::places
     std::vector<CellLook> m_cell_looks; // by the cell's place in FrameInput::cells
     // Last frame's looks by their cell's version, moved to the cell's place this frame: the cells'
     // order changes as cells come and go, and every look after one that came or went was worked

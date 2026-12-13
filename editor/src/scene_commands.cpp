@@ -962,6 +962,7 @@ Json render_settings_json(const EditorState& state) {
             {"multisampling_surfaces", state.render_settings.multisampling_surfaces},
             {"multisampling_samples", state.render_settings.multisampling_samples},
             {"wind_shadow_pages_per_frame", state.render_settings.wind_shadow_pages_per_frame},
+            {"giant_shadow_pages_per_frame", state.render_settings.giant_shadow_pages_per_frame},
             {"weather_cover", state.render_settings.weather_cover},
             {"last_frame",
              {{"instances", s.instances}, {"draws", s.draws}, {"post_draws", s.post_draws}, {"multisampled", s.multisampled}, {"samples", s.samples},
@@ -1008,7 +1009,7 @@ Json render_settings_json(const EditorState& state) {
               {"far_field", {{"on", s.far_field}, {"culled", s.far_culled}}},
               {"shadows",
                {{"on", s.shadows}, {"pages", s.shadow_pages}, {"capacity", s.shadow_capacity},
-                {"drawn", s.shadow_drawn}, {"swayed", s.shadow_swayed}, {"waiting", s.shadow_waiting}, {"behind", s.shadow_behind}, {"missing", s.shadow_missing},
+                {"drawn", s.shadow_drawn}, {"swayed", s.shadow_swayed}, {"giant", s.shadow_giant}, {"waiting", s.shadow_waiting}, {"behind", s.shadow_behind}, {"missing", s.shadow_missing},
                 {"draws", s.shadow_draws}, {"giants", s.shadow_skin_tracked}, {"giant_joints_moved", s.shadow_skin_moved},
                 {"soft_reach", s.shadow_soft_reach},
                 {"previous", s.shadow_previous}, {"current_weight", s.shadow_current_weight}}},
@@ -1241,10 +1242,16 @@ void request_scene_textures(EditorState& state) {
             state.textures->request_displacement(s);
         }
     };
+    // Hair cards' own maps (Character Creator's flow, root and ID maps), the same way.
+    const auto hair_maps = [](const world::Material& m) {
+        return m.hair_cards && !m.skin && !m.eye &&
+               (!m.hair_cards->flow_map.empty() || !m.hair_cards->root_map.empty() || !m.hair_cards->id_map.empty());
+    };
     const auto ask = [&](world::Shape shape, const std::string& mesh, const world::Material& m) {
         // An eye is never skin too, so its skin (only code can set both) asks for nothing.
         const bool detail = skin_maps(m);
-        if (m.maps.empty() && !detail) return;
+        const bool hair = hair_maps(m);
+        if (m.maps.empty() && !detail && !hair) return;
         bool uvs = shape == world::Shape::cube || shape == world::Shape::sphere || shape == world::Shape::plane;
         if (shape == world::Shape::mesh && state.meshes != nullptr) {
             const MeshLibrary::Mesh* found = state.meshes->find_normalized(mesh);
@@ -1253,6 +1260,7 @@ void request_scene_textures(EditorState& state) {
         if (!uvs) return;
         if (!m.maps.empty()) state.textures->request(m.maps);
         if (detail) ask_skin(*m.skin);
+        if (hair) state.textures->request(*m.hair_cards, m.maps);
     };
     // The other parts of a mesh drawn in parts: the file's looks (entities and placed kits' pieces).
     // (`looks`: an entity's own for the parts it names, in place of the file's.)
@@ -1271,6 +1279,7 @@ void request_scene_textures(EditorState& state) {
             if (found->parts[p].hidden && look == &*found->parts[p].material) continue; // not drawn
             if (!look->maps.empty()) state.textures->request(look->maps);
             if (skin_maps(*look)) ask_skin(*look->skin);
+            if (hair_maps(*look)) state.textures->request(*look->hair_cards, look->maps);
         }
     };
     for (const Entity& e : state.scene.entities()) {
@@ -2595,7 +2604,13 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
                 {"wind_shadow_pages_per_frame",
                  {{"type", "integer"}, {"minimum", 0}, {"maximum", 4096},
                   {"description", "Shadow pages under swaying things drawn again a frame at most, so their "
-                                  "shadows sway too (besides shadow_pages_per_frame). Default 32."}}}}}},
+                                  "shadows sway too (besides shadow_pages_per_frame). Default 32."}}},
+                {"giant_shadow_pages_per_frame",
+                 {{"type", "integer"}, {"minimum", 0}, {"maximum", 4096},
+                  {"description", "Shadow pages under a giant whose joints moved (walking, turning, growing) "
+                                  "drawn past shadow_pages_per_frame a frame at most, finest levels (nearest "
+                                  "the camera) first, so her shadow keeps up with her near the player. 0: "
+                                  "none past the budget. Default 96."}}}}}},
          false,
          [&state](const Json& args, CommandContext&) {
              render::RenderSettings& r = state.render_settings;
@@ -2682,6 +2697,7 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
              r.multisampling_surfaces = args.value("multisampling_surfaces", r.multisampling_surfaces);
              r.multisampling_samples = args.value("multisampling_samples", r.multisampling_samples);
              r.wind_shadow_pages_per_frame = args.value("wind_shadow_pages_per_frame", r.wind_shadow_pages_per_frame);
+             r.giant_shadow_pages_per_frame = args.value("giant_shadow_pages_per_frame", r.giant_shadow_pages_per_frame);
              return CommandResult::success(render_settings_json(state));
          }});
 

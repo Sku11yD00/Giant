@@ -189,7 +189,21 @@ std::optional<WaterHere> water_part_at(const Water& w, usize segment, double x, 
     const double dx = b.x - a.x, dz = b.z - a.z;
     const double len2 = dx * dx + dz * dz;
     if (!(len2 > 0.0)) return std::nullopt;
-    const double t = std::clamp(((x - a.x) * dx + (z - a.z) * dz) / len2, 0.0, 1.0);
+    const double along = ((x - a.x) * dx + (z - a.z) * dz) / len2;
+    // A river's ends are cut square across, as it is drawn (src/water_meshes.cpp): no water past them.
+    if ((segment == 0 && along < 0.0) || (segment + 2 == w.path.size() && along > 1.0)) return std::nullopt;
+    // Past a point inside the river: the stretch beyond it has it where it runs on past the point
+    // (at its own width: where the width changes there, not this stretch's rounded past it); this
+    // one only in the wedge outside a bend that neither reaches straight across.
+    const auto past = [&](usize from, usize to) {
+        const RiverPoint& c = w.path[from];
+        const RiverPoint& e = w.path[to];
+        const double ex = e.x - c.x, ez = e.z - c.z;
+        return (x - c.x) * ex + (z - c.z) * ez >= 0.0 && ex * ex + ez * ez > 0.0;
+    };
+    if (along > 1.0 && past(segment + 1, segment + 2)) return std::nullopt;
+    if (along < 0.0 && past(segment, segment - 1)) return std::nullopt;
+    const double t = std::clamp(along, 0.0, 1.0);
     const double px = a.x + dx * t - x, pz = a.z + dz * t - z;
     const double half = 0.5 * (a.width + (b.width - a.width) * t);
     if (!(half > 0.0)) return std::nullopt; // (unchecked data: no width, no water)

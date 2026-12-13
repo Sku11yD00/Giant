@@ -1090,10 +1090,12 @@ int run(const Options& options) {
         }
         state.scene_stats = renderer->last_stats();
         cmd.begin_timing("UI");
+        ui->upload_textures(); // the font's new glyphs, before they are drawn
         ui_lists.clear();
         if (game_ui.shown()) ui_lists.push_back(game_ui.list()); // under the panels
         for (const rhi::UiDrawList& l : ui->frame().lists) ui_lists.push_back(l);
         cmd.draw_ui(target, rhi::UiFrame{ui_lists});
+        ui->after_draw(cmd);
         cmd.end_timing();
         mark(editor::FramePhase::ui_draw);
     };
@@ -1230,6 +1232,7 @@ int run(const Options& options) {
             ui->set_captured(captured);
         }
         // Build the UI first: what it changes shows in this frame.
+        ui->set_ui_scale(state.layout.settled_ui_scale(static_cast<float>(window->point_height()), std::chrono::duration<double>(clock::now().time_since_epoch()).count()));
         ui->begin_frame(delta, input);
         // A menu over play takes the mouse and keys (Esc opens the pause menu).
         const float pixels_per_point = window->point_width() > 0

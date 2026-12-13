@@ -9,6 +9,7 @@
 #include "giant/rhi/rhi.h"
 #include "giant/world/scene.h"
 #include "chat.h"
+#include "editor_layout.h"
 #include "mods.h"
 
 #include <algorithm>
@@ -259,6 +260,8 @@ struct EditorState {
     EditorCamera camera;
     BrushSettings brush;
     world::EntityId selected = 0; // in the outliner; view state
+    // The editor window's panels, Add menu, layouts and UI size (editor_layout.h): view state.
+    EditorLayout layout;
     // Imported meshes; set by main (and tests). Entities with shape mesh
     // name a file in it.
     MeshLibrary* meshes = nullptr;
@@ -517,6 +520,8 @@ void register_chat_commands(ai::CommandRegistry& registry, EditorState& state);
 void register_script_commands(ai::CommandRegistry& registry, EditorState& state);
 // The mod commands (mods_commands.cpp).
 void register_mod_commands(ai::CommandRegistry& registry, EditorState& state);
+// list_panels, show_panel, set_editor_layout (editor_layout.h).
+void register_layout_commands(ai::CommandRegistry& registry, EditorState& state);
 // The person's answer to EditorState::mods_scripts_request, given in the editor's window (the panels'
 // button) and on purpose by no command: a command may come from an AI or a script. Allows the scripts
 // of the mod and world the request named, or not; the request is gone either way. What to tell the person.

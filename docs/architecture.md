@@ -2339,16 +2339,36 @@ moved, turned off or given other numbers, and the ground follows.
   weighted by length, 0.035 or 0.07 where it has steps or boulders, its
   fall leaving falls out; the water look's foam already follows a level
   falling faster than 2 cm a metre). A body keeps every sample where the
-  class changes, so a fall runs from its lip to its foot over a metre, and
+  class changes, so a fall runs from its lip to its foot over a metre,
+  and one wherever its level has fallen 10 cm since the last (more if the
+  body would pass half its 4096 points by fall) (drawn
+  straight between points, a bending fall would stand off its banks), and
   it stops where there is no ground and begins again past it; runs reach
-  the pools' first and last samples (no dry slit). Each pool 0.25 m deep
+  the pools' first and last samples and, where the pool's lake was made,
+  on into it until clear of
+  its lake's walls (below) by two terrain samples more, measured straight
+  so bends and a widening channel are followed: the river's surface is
+  laid over the lake's edge (no dry strip between; water has no depth of
+  its own, so one of the two shows, no flicker), its points in the pool
+  upstream at the lake's level, in the pool downstream falling to its
+  lake's level at its end, as wide there, and along the running samples
+  next to the pool that stand level with its lake, as the walls reach
+  across (the channel's width and six samples, so no dry notch beside it
+  where the lake spreads wider than the river's water), its waves 0.5 as the lake's, and its speed
+  from the running stretch alone (the drawn river stills where it lies in
+  the lake, below). Each pool 0.25 m deep
   or more gets a lake at its lowest (last) level, since a pool's level
   still falls a little along it and its banks stand only the 0.4 m
   freeboard over it: the basin that level fills from the pool's deepest
   sample left off the walls (hydrology's flood and `basin_outline`, round
   bends and the dip's ends too), looked for over the whole tiles at least
   256 m round the pool (16 M samples at most), with the river's channel
-  outside the pool walled off so the water does not run down it. A lake
+  outside the pool walled off so the water does not run down it, where
+  the river's level is more than 5 cm off the lake's (where it runs level
+  with it, within 200 m of the pool, the lake spreads round it: a wall
+  there would leave a dry ring round the river inside the lake; the
+  river's own first and last samples and other pools are always walled).
+  A lake
   is left out, with its reason in `water_left_out`, when it is too
   shallow, too big to look at, has no sample off the walls, spreads to
   the edge of the ground looked at or onto missing ground, or its shore
@@ -2671,8 +2691,14 @@ along walls, walking up steps, sticking to the floor going down them and
 sliding off slopes over its limit. Jolt keeps the speed it was asked for,
 not the one it got, so the character keeps both: how it really moved (a
 wall stops it) and its own speed up or down (so a step up is never taken
-for a leap). A kinematic body inside it lets rays and falling things meet
-it. `PhysicsWorld::clear` keeps characters, made again where they were.
+for a leap). Walking up a slope it can stand on that also leans sideways (a giant's
+instep), it is asked a little further into the slope across (by the
+contact's normal; not on a jump's step, not down a slope): Jolt takes
+the part into the slope off, and what is left is the way it was asked
+over the ground, so it is not turned off along the slope (nor is that
+drift fed back by the speed measured). No speed up or down is added: it
+stays on bumpy ground and over crests as before. A kinematic
+body inside it lets rays and falling things meet it. `PhysicsWorld::clear` keeps characters, made again where they were.
 
 Play mode in the editor (`editor/src/play_state.h`) puts one on what is
 under the camera, turns simulating on and puts the camera at its eyes,
@@ -3222,7 +3248,32 @@ parts):
   layers by their names or the JSON's "Node Type" (Hair, Eyelash, Brow,
   Beard): hair on cards, cut out by the opacity image at a low cutoff
   (0.3, the plain layers 0.2: they are painted to be blended, and
-  nothing is), from both sides.
+  nothing is), from both sides. `RLHair` also brings its own look
+  ("Custom Shader": "Image" and "Variable"): "Hair Flow Map", "Hair Root
+  Map" and "Hair ID Map" as the look's maps (TangentMapFlipGreen:
+  `flow_green_down`); "Specular Strength" as `shine`, "Secondary
+  Specular Strength" as `second_shine`, "Transmission Strength" times
+  two as `backlight` (Character Creator's usual 0.2 is the engine's
+  0.4), "AO Map Occlude All Lighting" as `depth_shade`, "BlackColor
+  Reflection Offset Z" and "WhiteColor Reflection Offset Z" as the ID
+  shifts, "Hair Roughness Map Strength" by its square root as the
+  roughness (as the public Blender importer reads it), "Diffuse
+  Strength" on the colour; "ActiveChangeHairColor" as `recolor`,
+  "UseRootTipColor" as `root_tip`, "RootColor" and "TipColor" (bytes,
+  taken as linear, as that importer does) times "RootColorStrength" and
+  "TipColorStrength" (swapped by "InvertRootTip"), and the two dyes from
+  "_1st"/"_2nd Dye Color", "Dye Strength", "Dye Distribution from
+  Grayscale" (bytes of the ID map), "Mask 1st/2nd Dye by RootMap" and
+  "Invert 1st/2nd Dye RootMap Mask". A root map makes `root_darkness`
+  0 (its roots are painted). The one CC5 export seen has "change hair
+  colour" off on every hair, so its hair shows its colour map as
+  painted, turned by its flow map, varied and shifted by its ID map,
+  with its own shine. Not read: "TangentVectorColor" (always red, the
+  tangent), the reflection offsets' X and Y, "Hair Specular Map
+  Strength" and the "Specular" and "Hair Specular Mask Map" images,
+  "RootTipBlendMode", "BaseColorMapStrength", the dyes' blend modes and
+  "add Specular", and "VertexGrayToColor" and "VertexColorStrength" (the
+  engine's meshes keep no vertex colours).
 The character's own look, its first part, is its skin with the most
 triangles, never hair, so an entity given the file is skin where the
 file's is (`take_file_look`). An entity's own `parts` still override any
@@ -3248,8 +3299,7 @@ count). Not read yet: each
 map's "Strength", the materials' "Diffuse Color", the sclera's own image
 and brightness, the masks that vary roughness and scatter over the face,
 the cavity and specular masks, the teeth and tongue's gradient occlusion
-and masks, hair's root, ID and flow maps (the hair look's own strands
-stand in), the dye and tint numbers. The expression wrinkle maps are
+and masks, hair's vertex colour tint and specular maps. The expression wrinkle maps are
 "Expression wrinkles" below.
 Two meshes of one character that share a material's name draw alike (the
 JSON is read by material name).
@@ -3713,7 +3763,7 @@ out by the base colour map's alpha (`alpha_cutoff`, `two_sided`), drawn
 with every other mesh in the visibility buffer (clusters, LOD, culling,
 shadows, the voxel world, skinning: nothing of its own, no pass, no
 sorting, no blending) and lit as hair in `resolve.slang`: `hair_cards`
-reads the look (`gpu::HairCardLook`, 48 bytes, uploaded only on frames
+reads the look (`gpu::HairCardLook`, 192 bytes, uploaded only on frames
 with such materials; the flags carry `k_material_hair_cards` and the
 look's index in the bits skin uses) and `hair_light` takes GGX's and
 Lambert's place for the sun and the lamps. The strands run along the
@@ -3753,6 +3803,59 @@ ambient light is the plain material's (no strand lobe for the sky's
 light yet), cards cast the shadows their cut-outs do (no softening for
 thin hair), and flat cards want bent normals or a normal map, as any
 highlight does.
+
+A look may carry Character Creator's own hair maps
+(`HairCardLook::flow_map`, `root_map`, `id_map`: image files over the
+mesh's uvs; `render::HairCardLook`'s texture ids; the look's buffer, now
+192 bytes, carries their read descriptors), and its colours and dyes
+below; scene files and MCP write them only when set, so other hair
+saves as it did. The flow map is cooked as a
+kind of its own (`texture::Kind::flow`, `TextureLibrary::Slot::flow`:
+linear BC5, red and green as slopes; `flow_green_down` flips green as a
+DirectX normal map's): never made unit, and its coarser levels average
+it weighted by where the strands are (the material's opacity image, else
+its colour map's alpha), so it shortens where strands cross and what
+lies between them in the map (Character Creator paints it near white,
+which as slopes is a diagonal) is no direction and never pulls the
+strands' way off at a distance. It is read in the normal maps' frame: red
+along the tangent, green along the bitangent (the one `bent_normal`
+uses, up the image), the way it points its own (`flip` is the card's).
+Its direction takes the card's own place for both highlights wherever
+it is over a quarter long, the card's making up the rest below.
+Character Creator writes strands running down its images with green 0
+and TangentMapFlipGreen 1, which comes out as the card's own way on
+straight cards (checked on the CC5 export's hair: all but a few in ten thousand of the covered texels
+of its main hairstyle's map is within 15 degrees of it), and follows the
+strands where they curl. The root and ID maps are cooked as masks
+(linear, BC4, red). The root map is how far along its strand a texel is
+in the uvs' place (`root_darkness`, the colours, the dyes); the ID map
+numbers the strands in the hash's place: lightness and the highlights'
+place vary by `variation` with it, and the highlights also move by
+`id_shift_dark` (ID 0) to `id_shift_light` (ID 1) on top of `shift`. Its
+coarser levels average neighbouring strands' IDs, which are no strand's:
+the lightness streaks fade by themselves there (the average is the
+middle), and the ID shifts and dyes go by how far the map's texels are
+the pixel's own (a strand being a few texels wide: full while a pixel
+spans two texels at most, none from four): far off every strand takes the middle of the two shifts,
+and a dye shows by the share of evenly spread IDs its range covers
+rather than by whatever range the average falls in. With `recolor` (0: off, and the colour rows of the look are
+not even read) the colour map's lightness against a mid grey (0.18,
+capped at three times) is coloured from `root_color` to `tip_color` by
+`root_tip`, then up to two dyes (`world::HairDye`) on the strands whose
+ID lies in their range (rising from `from` to `peak`, falling to `to`),
+each kept toward one end of the strands by the root map as its
+`root_mask` and `root_mask_invert` say. That colour model is ours: it
+stands for Character Creator's, whose shader is not public. Each map is
+one more texture read on a hair pixel, through the pixel's own uv
+footprint (no new derivatives; the ID map also asks its size), so a
+Character Creator hair pixel reads three textures more than other hair,
+and does a few dozen more instructions with `recolor` (and seven more
+loads of the look); a look without maps or `recolor` shades exactly as
+before, its only cost the look's third load widened to 16 bytes and a
+fourth of 16. The maps are
+asked for by the scene frame as skin's detail maps are (only on things
+with uvs) and streamed at the base colour's level (texture feedback),
+and are part of what makes two hair looks the same (MaterialKey).
 
 A character file's hairstyle comes in as hair cards by itself. The glTF
 importer keeps each material's `alphaMode`, `alphaCutoff` and
@@ -4474,7 +4577,18 @@ measured (no such town in a test yet; a layer of their own that is not
 tested against fixed bodies is the answer if it shows). Nothing while not
 simulating. Nothing view-dependent (a headset changes nothing). View
 state: not saved (they follow from the scene, the poses and the sizes).
-Left open: the bodies are capsules, not her skin (a hand's width off at
+Her feet are not capsules: each foot (`find_reach_joints`) gets a convex
+hull fitted at import to the skin its joint and its toes carry, and the
+shin's below the ankle within a fifth of the foot's size round it (a
+heel's underside is often the shin's twist joints'; a skirt's hem is not
+taken) (`anim::fit_hull`: the farthest vertex along 64 directions, in the foot
+joint's bind space), turned and scaled with the foot joint, standing for
+the capsules of the foot and its toes. So her sole is flat, her toes are
+solid to their tips (a capsule ran short of them and round over them) and
+her instep is a slope the player stands on and climbs onto, not a curve
+they slide off. One hull body a foot, the same cost as a capsule. Toes
+that bend ride the foot's hull as it is.
+Left open: the other bodies are capsules, not her skin (a hand's width off at
 her waist, round where she is flat), and trail the drawn pose by a step;
 a giant with a body of its own (`fixed`, `dynamic`) keeps that and gets no
 limbs; a limb swung fast through the player pushes them out by the
@@ -5121,8 +5235,12 @@ shore is cut into triangles at its level by ear clipping (a shore that
 crosses itself is not drawn, counted in the stats panel and
 `last_frame.water.broken_lakes`), a river is a strip down its path (each
 point's width and level, widened at bends so each stretch keeps its
-width, at most doubled; square ends, where the physics' stretches are
-rounded), a sea is handed over as its level and look (the renderer
+width, at most doubled; square ends, as physics' `water_at` has them: no
+water past a river's first or last point, and past a point inside it the
+stretch beyond has the water at its own width, the stretch before only
+in the wedge outside a bend; where a river's end points lie
+in a lake at its level, within 0.25 m, their flow is 0, so it fades out
+over the stretch that crosses the shore), a sea is handed over as its level and look (the renderer
 draws its rings, W5a). The pass draws over itself in order, so bodies go
 lowest first (a
 river by its highest point, so at a river's mouth the river shows over
@@ -5183,12 +5301,17 @@ says when some of the view was under.
 Running water (W4a): each vertex carries its flow (m/s), its rapids
 (`WaterVertex::rapids`, 0 to 1) and its surface's slope (`slope_x`,
 `slope_z`, rise a metre, at most 10, snorm16 on the GPU). The editor
-gives each river stretch its own four corners and its own rapids, from
+gives each river stretch its own corners and its own rapids, from
 how steeply its surface falls (none under 2 cm a metre, the most from
-10 cm, a waterfall's two points at one place too), and each point its
+10 cm, a waterfall's two points at one place too); where a stretch's
+neighbour is whiter, the white fades from the neighbour's to its own over
+the point's width (4 m at least, half the stretch at most), cut across
+there, so white water thins out instead of starting at a line (a waterfall
+stays one quad, all its own), and each point its
 stretches' own slopes averaged, so the lighting leans smoothly where the
-geometry folds (a waterfall's corners its own, the steepest: 10). Four
-corners a stretch: the vertex cap (2^18) holds 65,536 stretches. The waves on running water are carried downstream as a
+geometry folds (a waterfall's corners its own, the steepest: 10). Two
+corners a cut, four cuts at most a stretch: the vertex cap (2^18) holds
+32,768 stretches at worst (65,536 where none fades). The waves on running water are carried downstream as a
 flow map's two phases would carry a texture: the wave sum taken where
 the water was up to a second ago and a second ahead, from two starts
 half of `k_water_flow_period` (2 s) apart, each faded out as it starts
@@ -8695,7 +8818,11 @@ and load, settings), which also route the real mouse and keys to screens.
   kept from the stand-in person); the clock runs an hour every three minutes
   from late afternoon, so dusk comes after about ten. She stands
   across the square from the player (`--character FILE`: any rigged
-  file, read where it is; else `gate_person.py`'s stand-in, also the
+  file, read where it is, remembered with its `--animations` in
+  `tools/sandbox_last.json` beside the script, git-ignored, so a run
+  that names none uses them again while their files are there:
+  `--mannequin` the stand-in for one run, `--check` neither reads nor
+  writes it; else `gate_person.py`'s stand-in, also the
   townsfolk's look and the player's figure, `--figure FILE` for
   another), her clips motion matched (standing in her idle, or her
   first clip, until they are read; a file with no clips stands in its
@@ -8716,7 +8843,7 @@ and load, settings), which also route the real mouse and keys to screens.
   of reach, an order's or a hand's `why`, a refused key's own error; shown for
   eight seconds from when it comes up or a key is pressed: `Notes`); a command refused there (her
   entity gone with another scene) is passed over, and only the editor
-  closing ends it. Nothing is packaged or saved: a size, a hand, a ride
+  closing ends it. Nothing else is packaged or saved: a size, a hand, a ride
   and the figure are a run's own, and the keys name her by an entity id
   that only this scene has. `--check` builds the same town on any
   device, presses every key through `press_key` and follows each
@@ -8911,6 +9038,38 @@ Known limits: one font, no scripts beyond Latin (no CJK, Arabic or
 Cyrillic yet: the atlas would grow, or glyphs be made on demand on a
 job); no colour emoji; text shaping is per character (no ligatures or
 GPOS beyond Basic Latin's kerning).
+
+## The editor's window (editor UI plan, piece 1)
+
+- **One list of panels** (`editor/src/editor_layout.h`, `EditorState::layout`):
+  each panel is a `PanelSpec` (name, Window-menu group, a line on what it is
+  for, the slot it docks in: left, left_bottom, right, right_bottom, bottom or
+  floating, and a draw function for its contents). The panels draw every open
+  spec in its own window, the Window menu lists them by group, the layouts
+  (`LayoutPreset`: Default, Big viewport, World building, Debug) open and dock
+  them, and `list_panels`, `show_panel` and `set_editor_layout` drive the same
+  list. A new feature is one `add_panel` call. The toolbar's + Add places
+  `Placeable`s (create_entity arguments by group) the same way.
+- **Kept with the layout**: the open panels, the layout picked and the UI's
+  size are a `[GiantEditor][Layout]` section of ImGui's layout file. A file
+  without it is from before these panels: the Default layout is docked anew.
+- **Sharp at any size**: the ImGui layer supports
+  `ImGuiBackendFlags_RendererHasTextures`, so ImGui rasterizes Roboto Medium
+  (built into the engine, `ui::default_font_ttf`) at the size and pixel
+  density it is drawn at. Its textures are made empty (nothing waits) and
+  what ImGui changed is copied inside the frame that draws it
+  (`ImGuiLayer::upload_textures`, staged; usually a few kilobytes, a whole
+  atlas only when the UI's size changes); after the UI is drawn its textures
+  go back to their common state so the next frame can write them. The UI's
+  size is automatic (the window's height in points over 1200, 1 to 2.5, in
+  twentieths: 1.8 on a 4K screen at 100%; followed once a resize has held
+  still 0.3 s) or set (0.5 to 3).
+- **Unsaved changes** in the status bar come from `CommandRegistry::changes()`
+  (each command that recorded a change, each undo and redo) against the count
+  when the world was opened or last saved (`WorldStreaming::saves`), not the
+  world's own diff, which costs too much each frame. The Outliner's search
+  is redone when the search, the scene's size or that count change, at most
+  four times a second.
 
 ## Window events (known limit)
 
@@ -9552,7 +9711,21 @@ the view, so every mesh casts at the detail its shadow texels need.
   box as before, a texel of the coarsest tier wider.
   `last_frame.shadows.giants` and `giant_joints_moved` count them. CPU:
   one ball a joint and four compares each frame she is posed (some
-  0.1 ms for 300 joints); no GPU work added. At load: which joints
+  0.1 ms for 300 joints); no GPU work added. The pages her joints dirty
+  are marked hers (`invalidate(..., giant)`, the frame of her move; her
+  whole box too, where she was and where she is, when she is taken
+  whole): past the frame's budget `plan` draws up to
+  `giant_shadow_pages_per_frame` (96) more of them, of those drawn before
+  and dirtied by her within 30 frames, finest levels first, longest dirty
+  first within a level. With the
+  budget alone a walking giant left 50-80 pages waiting, about 300 while
+  she grew (64 a frame), so her shadow near the camera was drawn piece
+  by piece frames apart and showed seams that moved with her
+  (`last_frame.shadows.giant`: those drawn past the budget). GPU: up to
+  that many more pages a frame, only while she moves; they sit on the
+  fine levels near the camera, and a level's pages are rasterized in one
+  rectangle round all of them, so a budget page far from her on the same
+  level widens what is drawn (not yet measured on a mainstream card). At load: which joints
   share triangles is found on the thread that adds the mesh, over every
   triangle of every level (see the frame budget's known gaps).
 - Not yet: finer geometry streaming in does not redraw the pages it falls
@@ -9953,7 +10126,20 @@ reflections are as sharp moving as standing still.
   neither the screen's ray nor the voxel cone is traced for the pixel;
   where none does (its sky, or past its reach) the water's own sky, the
   screen's ray and the cone stand as before, so far hills still show;
-  between, the image lies over them by its share. Not for rivers (their
+  between, the image lies over them by its share. The cone need not
+  look where the view saw nothing: along the still surface's mirror
+  direction (a ray running on from the mirrored eye through the point)
+  the four texels round it are looked up again, and the cone starts at
+  0.9 of the reach the view had left past the point
+  (`trace_reflection`'s `start`) times the empty texels' bilinear share
+  squared, by how close the waves' mirror direction is to the still one
+  (all within 4 degrees, inside the cone's own sample width; none from
+  8) and by how much the point is on the plane, so no seam where any of
+  them changes. Its first metres, a voxel or less a step through the water's
+  own bricks, were most of a lake's water pass (4K valley, RTX 5090:
+  3.6 ms, 1.7 of it the cone). Known limit: the cone no longer catches
+  what the view left out within its reach (a mesh still streaming, a
+  thing thinner than the image's texels). Not for rivers (their
   surfaces slope) nor from under water (the surface reflects on its
   upper side). Known limits: the image is that of still water at the
   reflector's level (high swell shifts it against the waves); one
