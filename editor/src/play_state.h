@@ -143,6 +143,9 @@ public:
     static constexpr float k_view_clear = 0.3f; // metres the camera keeps from the face of what stops it
     static constexpr float k_view_clear_most = 1.5f; // and at most this far short of it along its line (met at a shallow angle)
     static constexpr float k_view_rise = 0.5f, k_view_floor = 0.5f;
+    // The mouse wheel in third person (handle_input): a notch rolled away brings the camera this
+    // share nearer, towards you takes it as far back again.
+    static constexpr float k_wheel_step = 1.2f;
     void set_view_distance(float metres);
     float view_distance() const { return m_view_distance; }
     // Metres of its boom the camera is out by now (0: at the eyes).

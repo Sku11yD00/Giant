@@ -2585,6 +2585,7 @@ void Renderer::track_skin_shadows(const FrameInput& frame) {
         // could not take it, what is drawn is not what the matrices say: by the box then):
         // joint by joint.
         const SkinShape& shape = *skin.shape;
+        const bool giant = box.any && box.instances == 1 && box.radius >= k_skin_ball_radius;
         const bool big = box.any && box.instances == 1 && box.radius >= k_skin_ball_radius && skin.posed == skin.version &&
                          skin.joints <= k_skin_ball_joints && shape.joint_spheres.size() == usize{skin.joints} * 4 &&
                          shape.beside_first.size() == usize{skin.joints} + 1 &&
@@ -2621,7 +2622,7 @@ void Renderer::track_skin_shadows(const FrameInput& frame) {
                                               shape.beside, k_skin_ball_boxes, m_skin_before, m_skin_dirty);
                 std::pair<DVec3, DVec3> all{DVec3{1e300, 1e300, 1e300}, DVec3{-1e300, -1e300, -1e300}};
                 for (const auto& [lo, hi] : m_skin_dirty) {
-                    m_shadows->invalidate(lo, hi, first, count);
+                    m_shadows->invalidate(lo, hi, first, count, true);
                     all.first = DVec3{std::min(all.first.x, lo.x), std::min(all.first.y, lo.y), std::min(all.first.z, lo.z)};
                     all.second = DVec3{std::max(all.second.x, hi.x), std::max(all.second.y, hi.y), std::max(all.second.z, hi.z)};
                 }
@@ -2644,12 +2645,14 @@ void Renderer::track_skin_shadows(const FrameInput& frame) {
         } else {
             if (skin.shadow_known) {
                 const DVec3 past{skin.shadow_past, skin.shadow_past, skin.shadow_past};
-                m_shadows->invalidate(skin.shadow_min - past, skin.shadow_max + past);
+                // (A giant's whole box, where she was and where she is: hers too, past the budget;
+                // by her size alone, so a frame the pool could not take her pose counts.)
+                m_shadows->invalidate(skin.shadow_min - past, skin.shadow_max + past, 0, m_shadows->levels(), giant);
                 m_local_changed.emplace_back(skin.shadow_min - past, skin.shadow_max + past);
             }
             skin.shadow_past = 0.0;
             if (box.any) {
-                m_shadows->invalidate(box.min, box.max);
+                m_shadows->invalidate(box.min, box.max, 0, m_shadows->levels(), giant);
                 m_local_changed.emplace_back(box.min, box.max);
             }
             // From here on joint by joint, if it is one for that.
@@ -4061,7 +4064,8 @@ void Renderer::draw_shadows(rhi::CommandList& cmd, FrameData& data, const FrameI
     const SceneInstancesOnly scene_only(data);
     const u32 budget = std::clamp<u32>(frame.settings.shadow_pages_per_frame, 1u, 4096u);
     const u32 sway_budget = std::min<u32>(frame.settings.wind_shadow_pages_per_frame, 4096u);
-    const std::vector<ShadowPages::Draw> draws = m_shadows->plan(budget, sway_budget);
+    const u32 giant_budget = std::min<u32>(frame.settings.giant_shadow_pages_per_frame, 4096u);
+    const std::vector<ShadowPages::Draw> draws = m_shadows->plan(budget, sway_budget, giant_budget);
     // The table and levels as they are now, drawn pages marked: shading and
     // the page raster read them.
     // (The previous view's after the current's: shading falls back on it.)
@@ -7519,6 +7523,7 @@ void Renderer::copy_streaming_stats() {
     m_stats.shadow_capacity = sh.capacity;
     m_stats.shadow_drawn = m_shadows_on ? sh.drawn : 0u;
     m_stats.shadow_swayed = m_shadows_on ? sh.swayed : 0u;
+    m_stats.shadow_giant = m_shadows_on ? sh.giant : 0u;
     m_stats.shadow_previous = m_shadows_on && m_shadows->has_previous();
     m_stats.shadow_current_weight = m_shadows_on ? m_shadows->current_weight() : 1.0f;
     m_stats.shadow_skin_tracked = m_shadows_on ? m_skin_tracked : 0u;
