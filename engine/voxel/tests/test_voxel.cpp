@@ -802,6 +802,13 @@ GIANT_TEST("voxel: a block of small things fills voxels by its cover, as stand-i
     brick = b.build();
     GIANT_CHECK(cut_voxel(brick.voxels[voxel_index(0, 0, 0)]) && cut_top(brick.voxels[voxel_index(0, 0, 0)]) == 1.0f &&
                 cut_voxel(brick.voxels[voxel_index(0, 1, 0)]) && cut_top(brick.voxels[voxel_index(0, 1, 0)]) < 1.0f);
+    // A low crown under another crown's voxel (two trees on a slope): whole, no gap between them.
+    b.reset(8.0f, 7);
+    b.set_canopy(true);
+    b.add_triangle({1.0f, 1.0f, 1.0f}, {1.0f, 4.0f, 1.0f}, {7.0f, 1.0f, 1.0f}, green, true);
+    b.add_triangle({1.0f, 9.0f, 1.0f}, {1.0f, 13.0f, 1.0f}, {7.0f, 9.0f, 1.0f}, green, true);
+    brick = b.build();
+    GIANT_CHECK(cut_top(brick.voxels[voxel_index(0, 0, 0)]) == 1.0f && cut_top(brick.voxels[voxel_index(0, 1, 0)]) < 1.0f);
     b.reset(8.0f, 7);
     b.add_triangle({1.0f, 1.0f, 1.0f}, {1.0f, 7.0f, 1.0f}, {7.0f, 1.0f, 1.0f}, green, true);
     GIANT_CHECK(!cut_voxel(b.build().voxels[voxel_index(0, 0, 0)])); // (reset: not leafy)

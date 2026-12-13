@@ -382,7 +382,7 @@ u32 BrickBuilder::add_triangle(const Vec3& a, const Vec3& b, const Vec3& c, cons
 }
 
 u32 BrickBuilder::add_point(const Vec3& at, u32 triangles, float area, const Vec3& normals, const Vec3& color,
-                            bool stand_in, float coverage, bool ground) {
+                            bool stand_in, float coverage, bool ground, float top) {
     if (!(coverage > 0.0f) || triangles == 0 || m_water) {
         return 0; // also NaN
     }
@@ -410,7 +410,9 @@ u32 BrickBuilder::add_point(const Vec3& at, u32 triangles, float area, const Vec
     part.normal += (facing ? normals : Vec3{}) * coverage;
     part.weight += coverage * n;
     if (stand_in && m_canopy) {
-        sum.canopy_top = std::max(sum.canopy_top, at.y);
+        // (Its top, not its middle: a crown added as a point reaches half its height over it. Past
+        // the voxel's top: whole.)
+        sum.canopy_top = std::max(sum.canopy_top, std::isfinite(top) ? std::max(top, at.y) : at.y);
         sum.canopy += coverage * n;
         sum.bare += m_bare ? coverage * n : 0.0f;
         if (m_leaves) {
@@ -564,7 +566,13 @@ Brick BrickBuilder::build() const {
                                                                    : color;
                 // (Up to the crowns' highest point in it, the march carving crowns under that.)
                 const float y0v = static_cast<float>((i / k_brick_edge) % k_brick_edge) * m_voxel_size;
-                const float high = std::isfinite(sum.canopy_top) && sum.canopy_top > -1e29f
+                // (Whole under more crowns in the voxel over it: a wood's top is its top voxel's alone,
+                // the march takes a slab under 1 for the wood's top and carves it, and a gap between
+                // the two would let a low ray through.)
+                const u32 up = i + k_brick_edge;
+                const bool crowned_over = (i / k_brick_edge) % k_brick_edge + 1 < k_brick_edge && m_sums[up].touched &&
+                                          m_sums[up].canopy > 0.0f;
+                const float high = !crowned_over && std::isfinite(sum.canopy_top) && sum.canopy_top > -1e29f
                                        ? std::clamp((sum.canopy_top - y0v) / m_voxel_size, 1.0f / 16.0f, 1.0f)
                                        : 1.0f;
                 brick.set(i, pack_cut_voxel(crown * k_leaf_voxel_shade, 0.0f, high < 31.0f / 32.0f ? high : 1.0f), true);

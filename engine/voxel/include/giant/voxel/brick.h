@@ -14,6 +14,7 @@
 #include "giant/core/types.h"
 
 #include <array>
+#include <limits>
 
 namespace giant::voxel {
 
@@ -166,8 +167,10 @@ public:
     // the sum of their unit `normals` (its facing; zero: +Y), `color` and `coverage` as
     // add_triangle's. One voxel looked at, not every triangle's. `ground`: the terrain's (a far
     // tile in a coarse voxel); a point never lies flat across a voxel (above).
+    // `top`: the highest point of what it stands for (a leafy crown's: Sum::canopy_top; NaN: `at`).
     u32 add_point(const Vec3& at, u32 triangles, float area, const Vec3& normals, const Vec3& color,
-                  bool stand_in = false, float coverage = 1.0f, bool ground = false);
+                  bool stand_in = false, float coverage = 1.0f, bool ground = false,
+                  float top = std::numeric_limits<float>::quiet_NaN());
     // Stand-in triangles added from now on are a tree's leafy crown (or not): a voxel they fill
     // most of is a far wood's (a cut voxel, whole), shaded as the far woods are, not by its own
     // light and facing (voxel_march.slang, resolve.slang).
