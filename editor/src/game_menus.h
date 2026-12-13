@@ -40,6 +40,7 @@
 #include "giant/core/math.h"
 #include "giant/core/types.h"
 #include "giant/platform/input.h"
+#include "giant/world/scene.h"
 
 #include <chrono>
 #include <memory>
@@ -240,6 +241,7 @@ private:
     std::shared_ptr<Keeper> m_keeper = std::make_shared<Keeper>();
     void write_later();
     std::vector<Slot> m_slots;
+    std::vector<world::KeyBind> m_controls_shown; // the binds the Controls page shows (while it is open)
     std::string m_message;
     bool m_was_playing = false;
     // A load begun from the menus, until it is in or has failed (a game then plays it, or says why not).

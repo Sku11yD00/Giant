@@ -354,6 +354,11 @@ GIANT_TEST("game menus: the Controls page lists the player's keys and the world'
         const usize own = GameMenus::player_controls().size();
         GIANT_CHECK(listed.size() == own + 2 && listed[own]["keys"] == "G" && listed[own]["what"] == "she grows" &&
                     listed[own + 1]["keys"] == "Page Up" && listed[own + 1]["bound"] == true && !listed[0].contains("bound"));
+        // Followed while it is open: a bind that does not run (no such key) is not listed.
+        stage.state.scene.key_binds.push_back({"h", "grow", "{}", "she shrinks"});
+        stage.state.scene.key_binds.push_back({"zz", "grow", "{}", "nothing"});
+        stage.frame();
+        GIANT_CHECK(game_ui.values.truthy("controls.2.shown") && !game_ui.values.truthy("controls.3.shown"));
         // Esc goes back to the pause menu, as Back does.
         stage.input.push_back(key(platform::Key::escape));
         stage.frame();
@@ -365,9 +370,10 @@ GIANT_TEST("game menus: the Controls page lists the player's keys and the world'
         GIANT_CHECK(menus.menu() == GameMenus::Menu::pause);
         // More than the page holds: the rest counted.
         stage.state.scene.key_binds.clear();
-        for (usize i = 0; i < GameMenus::k_control_rows + 3; ++i) {
-            stage.state.scene.key_binds.push_back({"k" + std::to_string(i), "speak", "{}", "speaks " + std::to_string(i)});
-        }
+        const std::vector<std::string> keys = {"b", "e", "f", "g", "h", "i", "j", "k", "l", "m", "n", "o", "p", "q",
+                                               "r", "t", "u", "v", "x", "y", "z", "f1", "f2", "f3", "f4", "f5", "f6"};
+        GIANT_CHECK(keys.size() == GameMenus::k_control_rows + 3);
+        for (const std::string& k : keys) stage.state.scene.key_binds.push_back({k, "speak", "{}", "speaks " + k});
         menus.open(GameMenus::Menu::controls);
         GIANT_CHECK(game_ui.values.truthy("controls." + std::to_string(GameMenus::k_control_rows - 1) + ".shown") &&
                     game_ui.values.truthy("controls.more"));

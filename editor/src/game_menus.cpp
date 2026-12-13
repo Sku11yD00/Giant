@@ -3,6 +3,7 @@
 #include "editor_commands.h"
 #include "far_ground.h"
 #include "game_saves.h"
+#include "key_binds.h"
 #include "game_ui.h"
 #include "play_state.h"
 #include "pose_bakes.h"
@@ -200,7 +201,7 @@ Json control_row(const std::string& keys, const std::string& what, const std::st
                 {"gap", 16},
                 {"children",
                  {{{"type", "text"}, {"text", keys}, {"size", {190, 28}}, {"font_size", 21}, {"color", "#ffd27a"}},
-                  {{"type", "text"}, {"text", what}, {"size", {470, 28}}, {"font_size", 21}}}}};
+                  {{"type", "text"}, {"text", what}, {"size", {470, 0}}, {"font_size", 21}, {"wrap", true}}}}};
     if (!shown_by.empty()) row["visible"] = shown_by;
     return row;
 }
@@ -229,7 +230,11 @@ Json controls_screen() {
                           {{{"type", "panel"}, {"layout", "column"}, {"gap", 4}, {"children", std::move(own)}},
                            {{"type", "panel"}, {"layout", "column"}, {"gap", 4}, {"children", std::move(bound)}}}}},
                         {{"type", "panel"}, {"size", {0, 8}}},
-                        button("back", "Back")});
+                        [] {
+                            Json back = button("back", "Back");
+                            back["anchor"] = {0.5, 0};
+                            return back;
+                        }()});
 }
 
 std::string when(i64 unix_seconds) {
@@ -294,7 +299,7 @@ const std::vector<GameMenus::Control>& GameMenus::player_controls() {
         {"Space", "jump (held in water: swim up)"},
         {"C", "held in water: swim down"},
         {"Mouse wheel", "third person: the camera nearer / further"},
-        {"Esc", "this menu (again: back to the game)"},
+        {"Esc", "the pause menu (in a menu: back)"},
     };
     return list;
 }
@@ -319,7 +324,8 @@ std::string GameMenus::key_shown(std::string_view name) {
 std::vector<GameMenus::Control> GameMenus::bound_controls() const {
     std::vector<Control> out;
     for (const world::KeyBind& b : m_state.scene.key_binds) {
-        if (!b.label.empty()) out.push_back({key_shown(b.key), b.label}); // (by key, as the scene keeps them)
+        // (Not one a file had that does not run: key_bind_refusal.)
+        if (!b.label.empty() && key_bind_refusal(b).empty()) out.push_back({key_shown(b.key), b.label}); // (by key, as the scene keeps them)
     }
     return out;
 }
@@ -591,6 +597,7 @@ void GameMenus::show_values() {
     // The Controls page: the world's labelled keys as they are when it opens (and as values are set again).
     {
         const std::vector<Control> bound = m_menu == Menu::controls ? bound_controls() : std::vector<Control>{};
+        m_controls_shown = m_menu == Menu::controls ? m_state.scene.key_binds : std::vector<world::KeyBind>{};
         v.set("controls.title", std::string(bound.empty() ? "" : "This game"));
         for (usize i = 0; i < k_control_rows; ++i) {
             const std::string n = "controls." + std::to_string(i);
@@ -971,6 +978,8 @@ bool GameMenus::update(const std::vector<platform::InputEvent>& events, float pi
     // Only drawn menus pause the game and take the input (the game UI hidden: Esc stops play).
     const bool can_show = ui != nullptr && ui->showing(m_state);
     if (!can_show && m_menu != Menu::none && playing) close();
+    // The Controls page follows the binds while it is open (bind_key, undo, a load).
+    if (m_menu == Menu::controls && m_state.scene.key_binds != m_controls_shown) show_values();
     // Esc in play: the pause menu.
     if (playing && play->take_escape() && m_menu == Menu::none) {
         if (can_show) open(Menu::pause);

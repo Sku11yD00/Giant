@@ -133,6 +133,7 @@ GIANT_TEST("key bind commands: a key is bound, replaced, read, unbound and undon
     const usize steps = f.commands.undo_names().size();
     GIANT_CHECK(f.run("bind_key", {{"key", "g"}, {"command", "grow"}, {"args", {{"by", 5}}}}).ok && f.commands.undo_names().size() == steps);
     GIANT_CHECK(f.run("undo").ok && f.state.scene.key_binds[2].args == R"({"by":2})");
+    GIANT_CHECK(f.run("redo").ok && f.state.scene.key_binds[2].args == R"({"by":5})");
     // A label, said by get_key_binds; too long, or on two lines, refused.
     r = f.run("bind_key", {{"key", "g"}, {"command", "grow"}, {"args", {{"by", 2}}}, {"label", "she grows"}});
     GIANT_CHECK(r.ok && r.value["binds"][2]["label"] == "she grows" && !r.value["binds"][0].contains("label"));
@@ -140,7 +141,6 @@ GIANT_TEST("key bind commands: a key is bound, replaced, read, unbound and undon
     GIANT_CHECK(!f.run("bind_key", {{"key", "g"}, {"command", "grow"}, {"label", std::string(81, 'x')}}).ok);
     GIANT_CHECK(!f.run("bind_key", {{"key", "g"}, {"command", "grow"}, {"label", "two\nlines"}}).ok);
     GIANT_CHECK(f.run("undo").ok && f.state.scene.key_binds[2].label.empty());
-    GIANT_CHECK(f.run("redo").ok && f.state.scene.key_binds[2].args == R"({"by":5})");
     // Refused, and nothing changed: no such key, the player's own, no such command, one no key may run, args the command does not take.
     const std::vector<world::KeyBind> before = f.state.scene.key_binds;
     GIANT_CHECK(!f.run("bind_key", {{"key", "f13"}, {"command", "speak"}}).ok);
