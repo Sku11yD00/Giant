@@ -7306,7 +7306,9 @@ GIANT_TEST("render: d3d12 hair cards from Character Creator's maps: the flow map
     GIANT_CHECK(std::abs(u_x - u_z) > 60 && (u_x > u_z) != (card_x > card_z));
     GIANT_CHECK(std::abs(v_x - v_z) > 60 && (v_x > v_z) == (card_x > card_z));
     GIANT_CHECK(at_roots >= 0 && at_roots < 12 && at_tips > 100);
-    GIANT_CHECK(channel(red, 0) > channel(red, 2) + 60 && channel(red, 1) < 30);
+    // (The highlight straight back to the eye adds the same grey to every channel: red over it,
+    // no blue from the tips.)
+    GIANT_CHECK(channel(red, 0) > channel(red, 2) + 60 && std::abs(channel(red, 1) - channel(red, 2)) <= 12);
     GIANT_CHECK(channel(green, 1) > channel(green, 0) + 60 && channel(green, 1) > channel(green, 2) + 60);
     GIANT_CHECK(!device->device_lost() && device->validation_errors() == 0);
     device->destroy(target);
