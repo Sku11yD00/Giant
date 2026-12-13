@@ -1477,6 +1477,19 @@ GIANT_TEST("water render: d3d12 still water mirrors a glowing post by the mirror
     frame.settings.screen_space_reflections = false;
     const std::vector<u8> under_sky = draw();
     GIANT_CHECK(renderer->last_stats().planar_water && reds(under_sky, 34, 47) >= 12 && reds(under_sky, 0, 32) == 0);
+    // Where the mirrored view drew nothing, the voxel cone only looks past its reach: the post,
+    // past a reach of 30 m, shows by the cone as much with water's mirror as without (the
+    // screen's reflections off).
+    frame.settings.planar_water_far = 30.0f;
+    frame.settings.gi = true;
+    frame.settings.reflections = true;
+    const std::vector<u8> cone_mirror = draw();
+    GIANT_CHECK(renderer->last_stats().planar_water);
+    frame.settings.planar_water = false;
+    const std::vector<u8> cone_only = draw();
+    std::printf("    past its reach, by the voxel cone: %u red water pixels with water's mirror, %u without\n",
+                reds(cone_mirror, 32, 64), reds(cone_only, 32, 64));
+    GIANT_CHECK(reds(cone_mirror, 34, 47) + 4 >= reds(cone_only, 34, 47));
     GIANT_CHECK(!device->device_lost() && device->validation_errors() == 0);
     device->destroy(target);
 }

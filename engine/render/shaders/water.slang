@@ -909,6 +909,11 @@ float4 ps_main(WaterVaryings i) : SV_Target {
     }
     float planar = 0.0;
     float3 planar_light = float3(0.0, 0.0, 0.0);
+    // How far along the mirror direction the mirrored view saw nothing (it drew the world out to
+    // planar_far from the mirrored eye, which the ray from here runs on from): the voxel cone
+    // need only look past it. (The costliest part of the cone is its first metres, a voxel or
+    // less a step; on a lake mirroring the sky that was most of the water pass.)
+    float empty_to = 0.0;
     if (mirror_shows && have && e.planar_on == 2u) {
         const float off = dot(e.planar_plane.xyz, p) + e.planar_plane.w;
         const float3 q = p - e.planar_center;
@@ -921,7 +926,8 @@ float4 ps_main(WaterVaryings i) : SV_Target {
             const float3 under = along - e.planar_plane.xyz * (2.0 * (dot(e.planar_plane.xyz, along) + e.planar_plane.w));
             const float4 clip = to_clip(f, under);
             if (clip.w > 1e-4) {
-                const float2 uv = clamp(float2(0.5 - 0.5 * clip.x / clip.w, 0.5 - 0.5 * clip.y / clip.w), e.planar_box.xy, e.planar_box.zw);
+                const float2 unclamped = float2(0.5 - 0.5 * clip.x / clip.w, 0.5 - 0.5 * clip.y / clip.w);
+                const float2 uv = clamp(unclamped, e.planar_box.xy, e.planar_box.zw);
                 Texture2D<float4> image = read_texture(e.planar);
                 Texture2D<float> image_depth = read_texture_float(e.planar_depth);
                 uint image_w, image_h;
@@ -946,6 +952,10 @@ float4 ps_main(WaterVaryings i) : SV_Target {
                 if (drawn > 1e-4) {
                     planar = e.planar_fade * on_plane * drawn;
                     planar_light = min(sum / drawn, float3(60000.0, 60000.0, 60000.0));
+                } else if (all(unclamped == uv) && on_plane >= 1.0 && e.planar_far > 0.0) {
+                    // (Nothing in the four texels round the place, inside what the view drew, with
+                    // the point on the mirror's plane: a tenth kept back for the waves' bend.)
+                    empty_to = 0.9 * max(e.planar_far - length(p - mirrored_eye), 0.0);
                 }
             }
         }
@@ -968,7 +978,8 @@ float4 ps_main(WaterVaryings i) : SV_Target {
         w.stand_ins = k_no_water; // everything reflects but the water's own voxels (a river's upstream)
         w.lamps = e.gi_lamps;
         w.lamps_on = e.gi_lamps_on;
-        const float4 cone = trace_reflection(w, write_buffer(e.gi_light), f, p, float3(0.0, 1.0, 0.0), r_up, k_water_cone);
+        const float4 cone = trace_reflection(w, write_buffer(e.gi_light), f, p, float3(0.0, 1.0, 0.0), r_up, k_water_cone,
+                                             empty_to);
         mirrored = cone.rgb + (1.0 - cone.a) * mirrored;
     }
     // The mirrored view's image over both: planar of it, the rest the sky's
