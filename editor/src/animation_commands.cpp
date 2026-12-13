@@ -644,6 +644,56 @@ void register_animation_commands(ai::CommandRegistry& registry, EditorState& sta
              return CommandResult::success(summary_json(*state.animation));
          }});
 
+    const auto jiggle_json = [&state] {
+        const JiggleSettings& j = state.animation->jiggle_settings;
+        Json soft = Json::array();
+        if (state.meshes != nullptr) {
+            for (const auto& [id, copy] : state.animation->copies()) {
+                const AnimationState::Animated* a = state.animation->find(id);
+                if (a == nullptr || a->jiggles.empty()) continue;
+                Json joints = Json::array();
+                for (const JiggleJoint& jj : a->jiggles) joints.push_back(a->skinned->skeleton.names[jj.joint]);
+                soft.push_back({{"id", id}, {"joints", joints}});
+            }
+        }
+        return Json{{"on", j.on}, {"hz", j.hz}, {"damping", j.damping}, {"amount", j.amount}, {"characters", soft}};
+    };
+    add(registry,
+        {"get_jiggle",
+         "Reports jiggle: the soft parts of animated characters (breasts, and any joint named for "
+         "buttocks, belly or jiggle) lagging behind the body and springing back as it moves. `on`, "
+         "`hz` (how often a person-sized one swings; a giant's slower by the square root of her size), "
+         "`damping`, `amount`, and `characters`: each animated one with soft joints and which.",
+         Json{{"type", "object"}, {"additionalProperties", false}, {"properties", Json::object()}},
+         true,
+         [&state, jiggle_json](const Json&, CommandContext&) {
+             if (state.animation == nullptr) return no_animation();
+             return CommandResult::success(jiggle_json());
+         }});
+
+    add(registry,
+        {"set_jiggle",
+         "Sets jiggle (get_jiggle): `on`, `hz` 0.5 to 8 (default 2.2), `damping` 0.05 to 1 (default 0.2: "
+         "1 does not bounce), `amount` 0 to 3 (default 1: how far a soft part strays, times 0.3 of its "
+         "bone, at the character's size). View state, not saved. Returns get_jiggle.",
+         Json{{"type", "object"},
+              {"additionalProperties", false},
+              {"properties",
+               {{"on", {{"type", "boolean"}}},
+                {"hz", {{"type", "number"}, {"minimum", 0.5}, {"maximum", 8}}},
+                {"damping", {{"type", "number"}, {"minimum", 0.05}, {"maximum", 1}}},
+                {"amount", {{"type", "number"}, {"minimum", 0}, {"maximum", 3}}}}}},
+         false,
+         [&state, jiggle_json](const Json& args, CommandContext&) {
+             if (state.animation == nullptr) return no_animation();
+             JiggleSettings& j = state.animation->jiggle_settings;
+             if (args.contains("on")) j.on = args["on"].get<bool>();
+             if (args.contains("hz")) j.hz = args["hz"].get<float>();
+             if (args.contains("damping")) j.damping = args["damping"].get<float>();
+             if (args.contains("amount")) j.amount = args["amount"].get<float>();
+             return CommandResult::success(jiggle_json());
+         }});
+
     add(registry,
         {"get_animation",
          "Reports animation: with `id`, that entity's saved animation and what plays now (the main clip "

@@ -46,6 +46,7 @@
 // matched clips' morph channels do not play).
 #pragma once
 
+#include "jiggle.h"
 #include "mesh_library.h"
 
 #include "giant/anim/matcher.h"
@@ -290,6 +291,13 @@ public:
         std::vector<anim::JointTransform> rise_from;
         float rise_left = 0.0f;
         float rise_seconds = 0.0f;
+        // Jiggle (jiggle.h): its soft joints (found at its first pose), how each springs, where
+        // the body is drawn (lod, each frame) and the seconds since it last sprang.
+        bool jiggles_found = false;
+        std::vector<JiggleJoint> jiggles;
+        std::vector<JiggleState> jiggle;
+        world::Transform at{};
+        double jiggle_seconds = 0.0;
         u64 poses = 0;         // handed to the renderer
         u64 pose_serial = 0;   // when it last changed (as skinned()'s serials: never the same twice)
     };
@@ -336,6 +344,8 @@ public:
     // animated even with nothing to play while relief can reach it (relief_wanted):
     // posed once, in its rest pose.
     static bool draws_skin_relief(const world::Entity& e, const MeshLibrary::Mesh& mesh);
+    // The soft parts' jiggle (jiggle.h; get_jiggle, set_jiggle): view state, not saved.
+    JiggleSettings jiggle_settings;
     // Whether skin relief runs (RenderSettings::skin_relief, with GPU culling): set each
     // frame before update, as main does. Off, no one is posed for relief alone.
     bool skin_relief = true;

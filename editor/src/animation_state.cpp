@@ -176,6 +176,10 @@ void AnimationState::set_view(const render::View& view, u32 height_pixels) {
 void AnimationState::lod(const world::Scene& scene) {
     for (const auto& [id, a] : m_animated) {
         const world::Entity* e = scene.find(id);
+        if (e != nullptr) {
+            a->at = drawn_transform(*e); // (where its soft parts spring from: jiggle)
+            if (a->drawn_at) a->at.position = *a->drawn_at;
+        }
         if (!m_view_set || e == nullptr) {
             a->interval = 0.0;
             a->pixels = 0.0f;
@@ -816,6 +820,7 @@ void AnimationState::advance(double seconds) {
     for (const auto& [id, a] : m_animated) {
         a->since_pose += seconds;
         a->since_model += seconds;
+        a->jiggle_seconds += seconds;
         if (a->rise_left > 0.0f && !a->held_pose) { // fading from the pose it was let go with
             a->rise_left = std::max(0.0f, a->rise_left - static_cast<float>(seconds));
             a->changed = true;
@@ -954,6 +959,17 @@ void AnimationState::pose(Timed timed) {
                         anim::model_matrices(s.skeleton, a.local, a.model);
                     }
                 }
+                if (!a.held_pose) {
+                    // The soft parts spring after the body (jiggle.h): its breasts, and any joint named for it.
+                    if (!a.jiggles_found) {
+                        a.jiggles_found = true;
+                        std::vector<Mat4> rest(s.skeleton.size());
+                        anim::model_matrices(s.skeleton, s.skeleton.rest, rest);
+                        a.jiggles = jiggle_joints(s.skeleton, rest);
+                    }
+                    if (!a.jiggles.empty()) jiggle_step(jiggle_settings, a.jiggles, a.jiggle, a.at, a.model, a.jiggle_seconds);
+                }
+                a.jiggle_seconds = 0.0;
                 anim::skin_matrices(s.skeleton, a.model, a.skin);
                 const anim::Bounds b = anim::pose_bounds(a.model, a.skin, s.joint_radius);
                 a.bounds = {b.center, b.radius};
