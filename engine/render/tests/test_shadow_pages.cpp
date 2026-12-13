@@ -1568,3 +1568,45 @@ GIANT_TEST("shadow pages: the levels the soft edges read together draw their cas
     // No number, no change.
     GIANT_CHECK_NEAR(ShadowPages::detail_texel(0.25, 0.0), 0.25, 1e-12);
 }
+
+GIANT_TEST("shadow pages: pages a giant's move dirtied are drawn past the budget, finest levels first") {
+    ShadowPages s;
+    const DVec3 camera{0.0, 2.0, 0.0};
+    s.begin_frame(camera, k_up_sun);
+    const DVec3 a{-3.5, 0.0, -3.5};
+    const DVec3 b{3.5, 0.0, 3.5};
+    Requests r(s);
+    for (u32 level : {0u, 2u, 6u}) {
+        r.ask(s, level, a);
+        r.ask(s, level, b);
+    }
+    s.request(r.bits);
+    GIANT_CHECK(s.plan(64).size() == 6);
+    const DVec3 tall{0.1, 50.0, 0.1};
+    // Her joints moved at a (levels 0-2), something else at b: one page a
+    // frame by the budget, and of hers at most one more, the finest.
+    s.begin_frame(camera, k_up_sun);
+    s.invalidate(a - tall, a + tall, 0, 3, true);
+    s.invalidate(b - tall, b + tall, 0, 3);
+    s.request(r.bits);
+    std::vector<ShadowPages::Draw> draws = s.plan(1, 0, 1);
+    GIANT_CHECK(draws.size() == 2);
+    GIANT_CHECK(s.stats().giant == 1 && s.stats().drawn == 2 && s.stats().waiting == 2);
+    GIANT_CHECK(has(s.entry_at(0, a), ShadowPages::k_draw_bit));
+    // The budget takes the coarse pages next (hers or b's: both dirty as
+    // long), so nothing of hers is left past it; then b's last page.
+    s.begin_frame(camera, k_up_sun);
+    s.request(r.bits);
+    GIANT_CHECK(s.plan(1, 0, 8).size() == 1 && s.stats().giant == 0 && s.stats().waiting == 1);
+    s.begin_frame(camera, k_up_sun);
+    s.request(r.bits);
+    GIANT_CHECK(s.plan(1, 0, 8).size() == 1 && s.stats().giant == 0 && s.stats().waiting == 0);
+    // Without a giant budget (the default) her pages wait like any other.
+    s.begin_frame(camera, k_up_sun);
+    s.invalidate(a - tall, a + tall, 0, 3, true);
+    s.request(r.bits);
+    GIANT_CHECK(s.plan(1).size() == 1 && s.stats().giant == 0 && s.stats().waiting == 1);
+    s.begin_frame(camera, k_up_sun);
+    s.request(r.bits);
+    GIANT_CHECK(s.plan(1, 0, 8).size() == 1 && s.stats().waiting == 0);
+}

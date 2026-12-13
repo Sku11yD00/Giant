@@ -89,6 +89,7 @@ struct ShadowStats {
     u32 behind = 0;
     u32 missing = 0;     // pages asked for that found no room (pool full of pages in use)
     u32 swayed = 0;      // of drawn, pages drawn again for what sways on them (plan's sway budget)
+    u32 giant = 0;       // of drawn, pages under a giant that moved drawn past the budget (plan's giant budget)
 };
 
 // Each level's window (its minimum page).
@@ -177,8 +178,9 @@ public:
     // under it (on every level) are drawn again.
     void invalidate(const DVec3& min, const DVec3& max);
     // The same on `count` levels from `first` only (for what is known to have moved
-    // less than shows on the others).
-    void invalidate(const DVec3& min, const DVec3& max, u32 first, u32 count);
+    // less than shows on the others). `giant`: a giant's joints moved there (her
+    // pages may be drawn past the budget: plan's giant budget).
+    void invalidate(const DVec3& min, const DVec3& max, u32 first, u32 count, bool giant = false);
     void invalidate_all();
     // Something in this world box sways in the wind this frame, by up to
     // `reach` metres: its pages on the levels fine enough to show that (a
@@ -188,9 +190,12 @@ public:
     void sway(const DVec3& min, const DVec3& max, float reach);
 
     // What to draw this frame, at most `budget` pages (at least one if any
-    // wait), and besides those at most `sway_budget` drawn pages again for
-    // what sways on them: marks them drawn. Call once a frame, after the
-    // requests.
+    // wait); then, of those still waiting that a giant's move dirtied, at
+    // most `giant_budget` more, finest levels first (nearest the camera:
+    // where her shadow's pieces drawn at different moments would show),
+    // the longest dirty first within a level; and besides those at most
+    // `sway_budget` drawn pages again for what sways on them: marks them
+    // drawn. Call once a frame, after the requests.
     struct Draw {
         u32 level = 0;
         u32 slot = 0;
@@ -198,7 +203,7 @@ public:
         i32 page_x = 0; // absolute page coordinate in the level's grid
         i32 page_y = 0;
     };
-    std::vector<Draw> plan(u32 budget, u32 sway_budget = 0);
+    std::vector<Draw> plan(u32 budget, u32 sway_budget = 0, u32 giant_budget = 0);
 
     // For the GPU: levels() * k_slots table entries (k_no_page, or the
     // physical page with flags), and per level its window; then, where
@@ -289,6 +294,7 @@ private:
         u64 sways = ~u64{0}; // the frame something swaying was last on it
         u64 since = 0;       // the frame it was given room
         u64 cover = ~u64{0}; // the frame it was last one of the cover pages (ShadowDesc::cover)
+        bool giant = false;  // dirty (also) for a giant's move
     };
     struct Window {
         i32 x = 0;

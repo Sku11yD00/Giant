@@ -518,6 +518,7 @@ void ShadowPages::allocate(std::span<const u32> indices, bool asked) {
         p.draw = false;
         p.used = m_frame;
         p.since = m_frame;
+        p.giant = false;
         mark_dirty(p);
     }
 }
@@ -578,12 +579,17 @@ void ShadowPages::invalidate(const DVec3& min, const DVec3& max) {
     }
 }
 
-void ShadowPages::invalidate(const DVec3& min, const DVec3& max, u32 first, u32 count) {
+void ShadowPages::invalidate(const DVec3& min, const DVec3& max, u32 first, u32 count, bool giant) {
     if (!m_placed || count == 0 || first >= m_desc.levels || !(min.x <= max.x && min.y <= max.y && min.z <= max.z)) {
         return;
     }
     const u32 end = count >= m_desc.levels - first ? m_desc.levels : first + count;
-    if (!for_pages_under(min, max, end, [this](Page& p) { mark_dirty(p); }, first)) {
+    if (!for_pages_under(min, max, end,
+                         [this, giant](Page& p) {
+                             mark_dirty(p);
+                             p.giant = p.giant || giant;
+                         },
+                         first)) {
         invalidate_all();
     }
 }
@@ -610,7 +616,7 @@ void ShadowPages::invalidate_all() {
     }
 }
 
-std::vector<ShadowPages::Draw> ShadowPages::plan(u32 budget, u32 sway_budget) {
+std::vector<ShadowPages::Draw> ShadowPages::plan(u32 budget, u32 sway_budget, u32 giant_budget) {
     // Drawn pages only if shading asked for them lately (the rest stay
     // dirty, drawn once asked for again); pages not drawn (new, or after a
     // new sun or depth anchor) always, so coarse fallbacks come back.
@@ -650,7 +656,7 @@ std::vector<ShadowPages::Draw> ShadowPages::plan(u32 budget, u32 sway_budget) {
         }
         return a < b;
     };
-    const size_t count = std::min<size_t>(m_waiting.size(), std::max<u32>(budget, 1u));
+    size_t count = std::min<size_t>(m_waiting.size(), std::max<u32>(budget, 1u));
     std::partial_sort(m_waiting.begin(), m_waiting.begin() + std::ptrdiff_t(count), m_waiting.end(), order);
     std::vector<Draw> out;
     out.reserve(count + sway_budget);
@@ -658,10 +664,39 @@ std::vector<ShadowPages::Draw> ShadowPages::plan(u32 budget, u32 sway_budget) {
         const u32 i = m_waiting[k];
         Page& p = m_pages[i];
         p.dirty = false;
+        p.giant = false;
         p.drawn = true;
         p.draw = true;
         p.drawn_at = m_frame;
         out.push_back({i / k_slots, i % k_slots, p.physical, p.x, p.y});
+    }
+    // Then, past the budget, pages a giant's move dirtied: finest levels first, longest dirty first.
+    m_stats.giant = 0;
+    if (giant_budget > 0 && count < m_waiting.size()) {
+        const auto mid = std::stable_partition(m_waiting.begin() + std::ptrdiff_t(count), m_waiting.end(),
+                                               [this](u32 i) { return m_pages[i].giant && m_pages[i].drawn; });
+        const size_t hers = size_t(mid - (m_waiting.begin() + std::ptrdiff_t(count)));
+        const size_t more = std::min<size_t>(hers, giant_budget);
+        std::partial_sort(m_waiting.begin() + std::ptrdiff_t(count), m_waiting.begin() + std::ptrdiff_t(count + more), mid,
+                          [this](u32 a, u32 b) {
+                              const u32 la = a / k_slots;
+                              const u32 lb = b / k_slots;
+                              if (la != lb) return la < lb;
+                              const Page& pa = m_pages[a];
+                              const Page& pb = m_pages[b];
+                              return pa.dirty_since != pb.dirty_since ? pa.dirty_since < pb.dirty_since : a < b;
+                          });
+        for (size_t k = count; k < count + more; ++k) {
+            const u32 i = m_waiting[k];
+            Page& p = m_pages[i];
+            p.dirty = false;
+            p.giant = false;
+            p.draw = true;
+            p.drawn_at = m_frame;
+            out.push_back({i / k_slots, i % k_slots, p.physical, p.x, p.y});
+        }
+        m_stats.giant = u32(more);
+        count += more;
     }
     m_stats.drawn = u32(count);
     m_stats.waiting = u32(m_waiting.size() - count);
@@ -721,6 +756,7 @@ std::vector<ShadowPages::Draw> ShadowPages::plan(u32 budget, u32 sway_budget) {
                 if (p.dirty_since + k_behind_frames < m_frame && m_stats.behind > 0) --m_stats.behind;
             }
             p.dirty = false;
+            p.giant = false;
             p.draw = true;
             p.drawn_at = m_frame;
             out.push_back({i / k_slots, i % k_slots, p.physical, p.x, p.y});

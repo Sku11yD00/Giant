@@ -9655,7 +9655,15 @@ the view, so every mesh casts at the detail its shadow texels need.
   box as before, a texel of the coarsest tier wider.
   `last_frame.shadows.giants` and `giant_joints_moved` count them. CPU:
   one ball a joint and four compares each frame she is posed (some
-  0.1 ms for 300 joints); no GPU work added. At load: which joints
+  0.1 ms for 300 joints); no GPU work added. The pages her joints dirty
+  are marked hers (`invalidate(..., giant)`): past the frame's budget
+  `plan` draws up to `giant_shadow_pages_per_frame` (96) more of them,
+  finest levels first, longest dirty first within a level. With the
+  budget alone a walking giant left 50-80 pages waiting, about 300 while
+  she grew (64 a frame), so her shadow near the camera was drawn piece
+  by piece frames apart and showed seams that moved with her
+  (`last_frame.shadows.giant`: those drawn past the budget). GPU: up to
+  that many more pages a frame, only while she moves. At load: which joints
   share triangles is found on the thread that adds the mesh, over every
   triangle of every level (see the frame budget's known gaps).
 - Not yet: finer geometry streaming in does not redraw the pages it falls
