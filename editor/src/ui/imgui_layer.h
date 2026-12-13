@@ -16,7 +16,6 @@ namespace giant::editor {
 
 class ImGuiLayer {
 public:
-    // Null (and logged) if the font texture cannot be created.
     // `ini_path` stores the panel layout; null keeps it in memory only.
     static std::unique_ptr<ImGuiLayer> create(platform::Window& window, rhi::Device& device,
                                               const char* ini_path);
@@ -32,6 +31,20 @@ public:
     void end_frame();
     // The UI built by the last end_frame, in pixels.
     rhi::UiFrame frame() const { return {m_lists}; }
+    // Inside a device frame, before the UI is drawn: copies what ImGui made or
+    // changed in its textures (the font's glyphs, rasterized at the size and
+    // pixel density they are drawn at) to the GPU, staged (nothing waits).
+    void upload_textures();
+    // After the UI is drawn in that frame: its textures back to their common
+    // state, so the next frame can write to them.
+    void after_draw(rhi::CommandList& cmd);
+
+    // How big the panels are drawn (1: the base size; text stays sharp at any
+    // size). Taken at the next begin_frame. Clamped to 0.5 to 3.
+    void set_ui_scale(float scale);
+    static constexpr float k_min_scale = 0.5f;
+    static constexpr float k_max_scale = 3.0f;
+    float ui_scale() const { return m_scale; }
 
     // True when the UI wants the keyboard (a text field has focus), so
     // shortcuts and game input should leave it alone.
@@ -56,7 +69,24 @@ private:
     ImGuiContext* m_context = nullptr;
     bool m_captured = false;
     bool m_drop_focus = false;
-    rhi::TextureHandle m_font_texture;
+    float m_scale = 1.0f;         // asked for (set_ui_scale)
+    float m_scale_applied = 0.0f; // the style's now
+    bool m_create_failed = false; // logged once
+
+    // ImGui's textures on the GPU, and their rows still to copy there.
+    struct UiTexture {
+        void* data = nullptr; // ImTextureData
+        rhi::TextureHandle texture;
+    };
+    struct PendingRows {
+        rhi::TextureHandle texture;
+        u32 first_row = 0;
+        std::vector<u8> rows; // whole rows, rgba8
+    };
+    std::vector<UiTexture> m_textures;
+    std::vector<PendingRows> m_pending; // oldest first
+    void take_texture_requests(); // after ImGui::Render
+    void apply_style();
 
     // Converted draw data; m_lists views into the other three.
     std::vector<rhi::UiVertex> m_vertices;

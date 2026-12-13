@@ -828,7 +828,9 @@ WorldStreaming::Saved WorldStreaming::save(const world::Scene& scene, std::vecto
         return {"the world's scene was replaced outside undo; streaming stopped: open the world again"};
     }
     finish_reads();
-    return write(scene, std::move(meshes));
+    Saved saved = write(scene, std::move(meshes));
+    if (saved.error.empty()) ++m_saves;
+    return saved;
 }
 
 namespace {
