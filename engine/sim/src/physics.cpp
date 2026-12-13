@@ -1554,6 +1554,9 @@ struct PhysicsWorld::Impl {
         // On ground it can walk, gravity presses it into the ground and no more: none of it along a
         // slope, down which it would creep (a giant's instep) while standing still.
         JPH::Vec3 pull = gravity;
+        float lift = 0.0f; // of out's height: what follows the slope walked on (not its own up or down)
+        JPH::Vec3 slope = JPH::Vec3::sZero();
+        const float cos_walkable = std::cos(JPH::DegreesToRadians(c.desc.max_slope_degrees));
         if (cv.GetGroundState() == JPH::CharacterVirtual::EGroundState::OnGround && towards_ground) {
             // (By the surface it stands on, not the contact's normal: on a box's edge that leans
             // towards it, and pressing into it would hold it there; it rolls off as before.)
@@ -1561,12 +1564,23 @@ struct PhysicsWorld::Impl {
             const JPH::BodyLockRead lock(system.GetBodyLockInterface(), cv.GetGroundBodyID());
             if (lock.Succeeded()) {
                 const JPH::Vec3 surface = lock.GetBody().GetWorldSpaceSurfaceNormal(cv.GetGroundSubShapeID(), cv.GetGroundPosition());
-                if (surface.GetY() > 0.0f && surface.Dot(contact) > 0.995f) pull = surface * gravity.Dot(surface);
+                if (surface.GetY() > 0.0f && surface.Dot(contact) > 0.995f) {
+                    pull = surface * gravity.Dot(surface);
+                    slope = surface;
+                }
             }
             // Walking: its speed over the ground, carried along with it.
             const JPH::Vec3 ground_flat(ground.GetX(), 0.0f, ground.GetZ());
             const JPH::Vec3 over = JPH::Vec3(v.GetX(), 0.0f, v.GetZ()) - ground_flat;
-            out = ground + approach(over, want, c.input.acceleration * dt);
+            const JPH::Vec3 walk = approach(over, want, c.input.acceleration * dt);
+            out = ground + walk;
+            // Up or down the slope as it walks, its way over the ground kept: a walk asked straight
+            // up a slope that leans sideways (her instep) is not turned off along it, as the
+            // character would be if it pushed into the slope and slid.
+            if (slope.GetY() >= cos_walkable) {
+                lift = -walk.Dot(slope) / slope.GetY();
+                out += up * lift;
+            }
             if (c.jump_wait > 0.0f) {
                 out += up * c.jump_speed;
                 c.jump_wait = 0.0f;
@@ -1585,7 +1599,7 @@ struct PhysicsWorld::Impl {
         out += pull * dt;
         // A fall's speed has an end (air): no endless speed-up into a world still empty.
         out.SetY(std::clamp(out.GetY(), -k_max_character_speed, k_max_character_speed));
-        c.vertical = out.GetY();
+        c.vertical = out.GetY() - lift;
         cv.SetLinearVelocity(out);
         JPH::CharacterVirtual::ExtendedUpdateSettings update;
         update.mStickToFloorStepDown = JPH::Vec3(0.0f, -std::max(c.desc.step_height, 0.05f), 0.0f);

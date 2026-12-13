@@ -915,3 +915,27 @@ GIANT_TEST("character: rolls off a box's edge it stands on past; climbing, no va
     const auto [climbing, climb_mantled] = up_stairs(true);
     GIANT_CHECK(!plain_mantled && !climb_mantled && plain > 2.0 && std::fabs(climbing - plain) < 0.3);
 }
+
+GIANT_TEST("character: walking straight up a slope that also leans sideways goes straight up it, not off along it") {
+    JobSystem jobs(2);
+    PhysicsWorld physics(jobs);
+    physics.add(ground());
+    // A wide 25 degree slab rising along +x, rolled 12 degrees so it also falls away along +z (her instep,
+    // seen walking up from her toes); the walk starts a little past its middle.
+    BodyDesc d = box({}, {20.0f, 0.5f, 20.0f}, Motion::fixed);
+    d.rotation = normalize(quat_from_axis_angle({1.0f, 0.0f, 0.0f}, -12.0f * std::numbers::pi_v<float> / 180.0f) *
+                           quat_from_axis_angle({0.0f, 0.0f, 1.0f}, 25.0f * std::numbers::pi_v<float> / 180.0f));
+    d.position = {20.0, 0.5, 0.0};
+    physics.add(d);
+    CharacterDesc desc;
+    desc.position = {22.0, 6.0, 0.0}; // dropped onto it
+    const CharacterId walker = physics.add_character(desc);
+    run(physics, 1.5);
+    const CharacterState was = state(physics, walker);
+    GIANT_CHECK(was.on_ground && !was.on_steep);
+    physics.set_character_input(walker, {{2.0f, 0.0f, 0.0f}});
+    run(physics, 3.0);
+    const CharacterState s = state(physics, walker);
+    GIANT_CHECK(s.on_ground && s.position.x > was.position.x + 4.0 && s.position.y > was.position.y + 1.5);
+    GIANT_CHECK(std::fabs(s.position.z - was.position.z) < 0.2); // (it slid off along the slope some 1.5 m before)
+}

@@ -429,24 +429,34 @@ float percentile(std::vector<float>& values, float share) {
 } // namespace
 
 BoneHull fit_hull(const Skeleton& skeleton, std::span<const Vec3> bind_positions, std::span<const u16> dominant, u32 joint,
-                  usize min_vertices) {
+                  u32 leg, usize min_vertices) {
     BoneHull out;
     out.joint = joint;
     const usize n = skeleton.size();
     if (joint >= n || skeleton.inverse_bind.size() != n || skeleton.parents.size() != n || dominant.size() != bind_positions.size()) {
         return out;
     }
-    // The joint and every joint under it (parents come before their children).
-    std::vector<bool> under(n, false);
-    under[joint] = true;
-    for (usize j = joint + 1; j < n; ++j) {
-        const i32 p = skeleton.parents[j];
-        under[j] = p >= 0 && static_cast<usize>(p) < j && under[static_cast<usize>(p)];
-    }
+    // The joint and every joint under it (parents come before their children); and the leg's.
+    const auto subtree = [&](u32 top) {
+        std::vector<bool> under(n, false);
+        if (top >= n) return under;
+        under[top] = true;
+        for (usize j = top + 1; j < n; ++j) {
+            const i32 p = skeleton.parents[j];
+            under[j] = p >= 0 && static_cast<usize>(p) < j && under[static_cast<usize>(p)];
+        }
+        return under;
+    };
+    const std::vector<bool> under = subtree(joint);
+    const std::vector<bool> in_leg = subtree(leg);
     const Mat4& to_joint = skeleton.inverse_bind[joint];
+    // (The joint's height when bound: a heel's underside is often moved most by the shin's twist joints.)
+    const float ankle = affine_inverse(to_joint).at(1, 3);
     std::vector<Vec3> local;
     for (usize v = 0; v < bind_positions.size(); ++v) {
-        if (dominant[v] < n && under[dominant[v]] && finite(bind_positions[v])) local.push_back(transform_point(to_joint, bind_positions[v]));
+        if (dominant[v] >= n || !finite(bind_positions[v])) continue;
+        const bool take = under[dominant[v]] || (in_leg[dominant[v]] && bind_positions[v].y <= ankle);
+        if (take) local.push_back(transform_point(to_joint, bind_positions[v]));
     }
     if (local.size() < std::max<usize>(min_vertices, 4)) return out;
     // The farthest along each of k_hull_directions ways (a Fibonacci sphere), each point once.
