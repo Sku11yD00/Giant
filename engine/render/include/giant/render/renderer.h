@@ -2565,6 +2565,7 @@ private:
         std::array<u32, k_kept> materials{};
         u32 mesh_count = 0, material_count = 0;
         double most_radius = 0.0; // the largest of its spheres (as the far field judges them)
+        float most_scale = 0.0f;  // its instances' largest scale (not kept ones': wind, by its meshes' tallest top)
         bool kept_as_mesh = false; // one moves (or its sphere is no number): never left to the voxel world
         bool finite = true;        // every instance's place and sphere finite (else not usable)
         std::vector<u32> holes; // its instances with no mesh (k_no_mesh: never drawn), from its first
@@ -2638,6 +2639,8 @@ private:
         float reach = 0.0f;
     };
     std::vector<SwayBox> m_sway_boxes; // this frame's swaying instances near the camera (scratch)
+    std::vector<SwayBox> m_sway_grid;  // the squares round the camera (scratch; reach < 0: none)
+    std::vector<std::pair<float, float>> m_material_lean; // per material: sway reach per metre of height, and at 0 (scratch)
     std::vector<bool> m_used;            // meshes drawn this frame
     RenderStats m_stats;
     CpuSectionMs m_cpu_ms{};

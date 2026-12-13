@@ -168,6 +168,73 @@ float shadow_filter(Shadows s, ByteAddressBuffer table, ByteAddressBuffer atlas,
     return weight > 0.0 ? lit / weight : 1.0;
 }
 
+// The 2 x 2 bilinear texel test about `uv` (4 taps): for a share of an
+// edge pixel's other surfaces, where the 3 x 3's softness does not show.
+float shadow_bilinear(ByteAddressBuffer table, ByteAddressBuffer atlas, uint level_at, ShadowLevel lv, float2 uv, float depth) {
+    const float2 start = uv - 0.5;
+    const int2 base = int2(floor(start));
+    const float2 f = start - floor(start);
+    float lit = 0.0;
+    float weight = 0.0;
+    [unroll] for (uint k = 0; k < 4; ++k) {
+        const int2 d = int2(k & 1u, k >> 1u);
+        const float w = (d.x != 0 ? f.x : 1.0 - f.x) * (d.y != 0 ? f.y : 1.0 - f.y);
+        float valid;
+        const float v = shadow_tap(table, atlas, level_at, lv, base + d, depth, 0.0, valid);
+        lit += v * w * valid;
+        weight += w * valid;
+    }
+    return weight > 0.0 ? lit / weight : 1.0;
+}
+
+// shadow_filter's answer for all that casts (returned) and, from the same
+// taps, for what casts from no further than `reach` alone (`near`; see
+// shadow_tap): the point's own filter and its sharp one (shadow_soften's
+// `sharp`) for the price of one.
+float shadow_filter_near(Shadows s, ByteAddressBuffer table, ByteAddressBuffer atlas, uint level, uint level_at,
+                         ShadowLevel lv, float2 uv, uint slot, float depth, bool ask, float reach, out float near) {
+    const float2 start = uv - 0.5;
+    const int2 base = int2(floor(start)) - int2(1, 1);
+    const float2 f = start - floor(start);
+    float lit = 0.0;
+    float close = 0.0;
+    float weight = 0.0;
+    [unroll] for (int j = 0; j < 4; ++j) {
+        const float wy = j == 0 ? 1.0 - f.y : j == 3 ? f.y : 1.0;
+        [unroll] for (int i = 0; i < 4; ++i) {
+            const float wx = i == 0 ? 1.0 - f.x : i == 3 ? f.x : 1.0;
+            const int2 texel = base + int2(i, j);
+            float valid = 0.0;
+            float v = 1.0, v_near = 1.0;
+            if (all(texel >= int2(0, 0)) && all(texel < int2(k_shadow_window, k_shadow_window))) {
+                const uint entry = table.Load(level_at + shadow_slot(lv, texel) * 4);
+                if (entry != k_shadow_no_page && (entry & k_shadow_drawn_bit) != 0u) {
+                    valid = 1.0;
+                    const uint2 local = uint2(texel) % k_shadow_texels;
+                    const uint index = (entry & 0xFFFFu) * (k_shadow_texels * k_shadow_texels) + local.y * k_shadow_texels + local.x;
+                    const float stored = asfloat(atlas.Load(index * 4));
+                    if (stored > depth) {
+                        v = 0.0;
+                        v_near = saturate((stored - depth) / reach - 1.0);
+                    }
+                }
+            }
+            const float w = wx * wy * valid;
+            lit += v * w;
+            close += v_near * w;
+            weight += w;
+            if (ask) {
+                const uint tap_slot = shadow_slot(lv, texel);
+                if (tap_slot != slot && i != 1 && i != 2 && j != 1 && j != 2) {
+                    shadow_request(s, level, tap_slot);
+                }
+            }
+        }
+    }
+    near = weight > 0.0 ? close / weight : 1.0;
+    return weight > 0.0 ? lit / weight : 1.0;
+}
+
 // A view of the sun's (the current, or the one before it that stands in
 // while the current's pages are drawn): its axes, and where its levels
 // start in the levels and the table.
@@ -588,7 +655,7 @@ static float3 g_shadow_filter = float3(0.0, 0.0, 0.0);
 
 float shadow_soften(Shadows s, ByteAddressBuffer levels, ByteAddressBuffer table, ByteAddressBuffer atlas,
                     ShadowView view, ShadowAt own, ShadowAt search, float3 world, float3 n, float tangent, float hard,
-                    bool ask, float most, float least) {
+                    bool ask, float most, float least, float near_lit = -1.0) {
     float result = hard;
     // How far before the point what the search's texels hold is, metres
     // (bilinear; what is within the level's margin is the ground itself).
@@ -622,17 +689,27 @@ float shadow_soften(Shadows s, ByteAddressBuffer levels, ByteAddressBuffer table
         float sharp = 1.0;
         bool settled = false;
         bool had = false; // the wider filter was read
-        const float over = lower == upper ? 1.0 : saturate(between * 4.0);
+        float over = lower == upper ? 1.0 : saturate(between * 4.0);
+        // One wide filter for both levels where it can be (`single`): the wider level's tent from two
+        // levels finer, its radius narrowed to the width between the two (half of it at the lower
+        // level's), not the two levels' filters blended by `between`: half the taps where shadows are
+        // soft, which is most of the ground under trees (the owner's PC at 4K, 2026-12-12: the soft
+        // edge was a third of the shading pass there).
+        bool single = false;
         [loop] for (uint turn = 0; turn < 3; ++turn) {
             const uint level = turn == 0 ? upper : turn == 1 ? lower : own.level;
             // (A level that is the point's own is `hard`; the lower one is
             // the wider one where the width falls on a level.)
-            const bool skip = settled || (turn < 2 && level <= own.level) || (turn == 1 && lower == upper) ||
+            const bool skip = settled || (turn < 2 && level <= own.level) || (turn == 1 && (lower == upper || single)) ||
                               (turn == 2 && hard >= 1.0);
             if (skip) {
-                if (turn == 1 && lower == upper) {
+                if (turn == 1 && (lower == upper || single)) {
                     soft = wider;
                 }
+                continue;
+            }
+            if (turn == 2 && near_lit >= 0.0) {
+                sharp = near_lit; // (from the point's own filter's taps: shadow_filter_near)
                 continue;
             }
             ShadowAt a = own;
@@ -665,10 +742,42 @@ float shadow_soften(Shadows s, ByteAddressBuffer levels, ByteAddressBuffer table
                         const bool room = all(finer.uv >= float2(k_shadow_tent_fine, k_shadow_tent_fine)) &&
                                           all(finer.uv < float2(k_shadow_window - k_shadow_tent_fine, k_shadow_window - k_shadow_tent_fine));
                         if (finer.inside && room && finer.drawn) {
-                            lit = shadow_tent12(finer, table, atlas, k_shadow_tent_fine);
+                            // (`single`: the wider of two levels, the lower one finer than it and coarser
+                            // than the point's own, with the width between them.)
+                            const bool one = turn == 0 && lower != upper && lower > own.level;
+                            const float radius = one ? k_shadow_tent_fine * exp2(between - 1.0) : k_shadow_tent_fine;
+                            lit = shadow_tent12(finer, table, atlas, radius);
                             // (Casters grow `grow` of each level's texel: a third of the 3 x 3's weight on
                             // a texel at its middle, 1 / radius of a tent's.)
-                            g = grown * 3.0 / k_shadow_tent_fine;
+                            g = grown * 3.0 / radius;
+                            single = one && lit >= 0.0;
+                            if (single) {
+                                over = 1.0;
+                                // Over the last quarter of the step, into what the next step begins with: the
+                                // tent half as wide in texels from the level one coarser, its lookup as that
+                                // step's (so no line where the width passes a level). Ungrown here, each by its
+                                // own texels.
+                                // (Not into the search's level below: that step is the wider level's own
+                                // tent, as wide as this one's at its end.)
+                                const float into = upper + 1 < search.level ? saturate((between - 0.75) * 4.0) : 0.0;
+                                if (into > 0.0) {
+                                    ShadowAt next = shadow_at(s, levels, table, view, level - 1, world, n, tangent, push, 12.0);
+                                    next.depth += 3.0 * next.lv.texel_size * s.depth_scale;
+                                    if (ask && next.inside) {
+                                        shadow_request(s, level - 1, next.slot);
+                                    }
+                                    const bool next_room = all(next.uv >= float2(k_shadow_tent_fine, k_shadow_tent_fine)) &&
+                                                           all(next.uv < float2(k_shadow_window - k_shadow_tent_fine, k_shadow_window - k_shadow_tent_fine));
+                                    const float other = next.inside && next_room && next.drawn ? shadow_tent12(next, table, atlas, radius * 0.5) : -1.0;
+                                    if (other >= 0.0) {
+                                        const float g2 = grown * 3.0 / (radius * 0.5);
+                                        const float a1 = 1.0 - saturate((1.0 - lit - g) / (1.0 - g));
+                                        const float a2 = 1.0 - saturate((1.0 - other - g2) / (1.0 - g2));
+                                        lit = lerp(a1, a2, into);
+                                        g = 0.0; // (ungrown above)
+                                    }
+                                }
+                            }
                         }
                     }
                     if (lit < 0.0) {
@@ -729,7 +838,7 @@ float shadow_soften(Shadows s, ByteAddressBuffer levels, ByteAddressBuffer table
             // (The narrower filter no brighter than four times the wider, where the wider was read
             // and weighs: it goes dark with it, with no step where the wider settles.)
             const float narrow = lerp(soft, min(soft, wider * 4.0), had && least < 0.0 ? over : 0.0);
-            result = settled ? 0.0 : min(sharp, lerp(narrow, wider, lower == upper ? 1.0 : between));
+            result = settled ? 0.0 : min(sharp, lerp(narrow, wider, lower == upper || single ? 1.0 : between));
             if (least > 0.0) {
                 result = lerp(hard, result, saturate((width - least) / least));
             }
@@ -828,7 +937,8 @@ float sun_in_air(Shadows s, float3 world, float size) {
 // `old_first`: the previous view's page on a level is taken before the
 // current's (while the current view is being drawn, and as the one faded
 // from); else the current's first, the previous standing in.
-float sun_visibility_from(Shadows s, float3 world, float3 n, float3 l, float pixel_size, bool soften, bool old_first) {
+float sun_visibility_from(Shadows s, float3 world, float3 n, float3 l, float pixel_size, bool soften, bool old_first,
+                          bool full = true) {
     ByteAddressBuffer levels = read_buffer(s.levels);
     ByteAddressBuffer table = read_buffer(s.table);
     ByteAddressBuffer atlas = read_buffer(s.atlas);
@@ -897,9 +1007,26 @@ float sun_visibility_from(Shadows s, float3 world, float3 n, float3 l, float pix
     }
     float lit = 1.0;
     if (found) {
-        lit = shadow_filter(s, table, atlas, own.level, own.level_at, own.lv, own.uv, own.slot, own.depth, !previous);
         const uint search = shadow_search_level(s, count);
-        if (soften && s.soft > 0.0 && n_dot_l > 0.0 && search > own.level) {
+        const bool soft_here = soften && s.soft > 0.0 && n_dot_l > 0.0 && search > own.level;
+        // What casts from near enough to keep a sharp edge (shadow_soften's `sharp`): as far along the
+        // light as an edge under a texel of the finest level is cast from, the same in metres at every
+        // level (it used to be a texel of the point's own level: 4 to 16 times as far a few steps off,
+        // where whole lower crowns kept sharp blocky shadows inside their soft shade, the owner's PC,
+        // 2026-12-12), and at least as far as the wider filters' margin (what is nearer than that
+        // they do not see). From the own filter's taps (one filter, not two).
+        float near_lit = -1.0;
+        if (soft_here) {
+            const float margin = s.texel * exp2(float(search) - 1.0) * (1.0 + 3.0 * tangent);
+            const float reach = max(s.texel / s.soft, margin) * s.depth_scale;
+            lit = shadow_filter_near(s, table, atlas, own.level, own.level_at, own.lv, own.uv, own.slot, own.depth, !previous,
+                                     reach, near_lit);
+        } else if (full) {
+            lit = shadow_filter(s, table, atlas, own.level, own.level_at, own.lv, own.uv, own.slot, own.depth, !previous);
+        } else {
+            lit = shadow_bilinear(table, atlas, own.level_at, own.lv, own.uv, own.depth);
+        }
+        if (soft_here) {
             const float push = own.lv.texel_size * 1.5;
             ShadowAt far_at = shadow_at(s, levels, table, current, search, world, n, tangent, push, 3.0);
             // (Asked for in the current view whichever stands in, so it is
@@ -918,7 +1045,7 @@ float sun_visibility_from(Shadows s, float3 world, float3 n, float3 l, float pix
                     from = world_before;
                 }
                 lit = shadow_soften(s, levels, table, atlas, use, own, far_at, from, n, tangent, lit, !previous,
-                                    k_shadow_soft_reach, -1.0);
+                                    k_shadow_soft_reach, -1.0, near_lit);
             }
         }
         // Under a giant: her edge, from far above (see k_shadow_soft_most).
@@ -948,7 +1075,8 @@ float sun_visibility_from(Shadows s, float3 world, float3 n, float3 l, float pix
     return lit;
 }
 
-float sun_visibility(Shadows s, float3 world, float3 n, float3 l, float pixel_size, bool soften = true) {
+// `full`: the 3 x 3 filter (else 2 x 2, with no soft edge: an edge pixel's other surfaces).
+float sun_visibility(Shadows s, float3 world, float3 n, float3 l, float pixel_size, bool soften = true, bool full = true) {
     g_shadow_search = float3(0.0, 0.0, 0.0); // (this lookup's alone)
     g_shadow_filter = float3(0.0, 0.0, 0.0);
     if (s.level_count == 0u) {
@@ -962,7 +1090,7 @@ float sun_visibility(Shadows s, float3 world, float3 n, float3 l, float pixel_si
     [loop] for (uint turn = 0; turn < (both ? 2u : 1u); ++turn) {
         const bool old_first = s.prev_on != 0u && s.current_weight < 1.0 && turn == 0u;
         const float share = !both ? 1.0 : turn == 0u ? 1.0 - s.current_weight : s.current_weight;
-        lit += share * sun_visibility_from(s, world, n, l, pixel_size, soften, old_first);
+        lit += share * sun_visibility_from(s, world, n, l, pixel_size, soften && full, old_first, full);
     }
     return lit;
 }

@@ -3549,6 +3549,7 @@ const Renderer::CellLook* Renderer::cell_look(const FrameInput& frame, const Cel
     look.meshes_version = 0;
     look.mesh_count = look.material_count = 0;
     look.most_radius = 0.0;
+    look.most_scale = 0.0f;
     look.kept_as_mesh = false;
     look.finite = true;
     look.holes.clear(); // (its room kept)
@@ -3595,6 +3596,8 @@ const Renderer::CellLook* Renderer::cell_look(const FrameInput& frame, const Cel
             look.kept.push_back(i - cell.first);
         } else {
             look.most_radius = std::max(look.most_radius, r);
+            const float scale = std::max({std::fabs(in.scale.x), std::fabs(in.scale.y), std::fabs(in.scale.z)});
+            look.most_scale = std::isfinite(scale) ? std::max(look.most_scale, scale) : look.most_scale;
             // (A sphere of no size or none (NaN): never wholly past, so never the voxel world's by cell.)
             look.kept_as_mesh = look.kept_as_mesh || in.moves || !(r >= 0.0);
             look.lo = {std::min(look.lo.x, centre.x - r), std::min(look.lo.y, centre.y - r), std::min(look.lo.z, centre.z - r)};
@@ -3653,47 +3656,94 @@ double nearest2(const DVec3& lo, const DVec3& hi, const DVec3& p) {
 
 // What sways near the camera, gathered in 32 m squares (a few boxes for a
 // forest): the shadow pages under it are drawn again in turn.
+// (Tens of thousands of instances sway near the camera in a wood: each is a few multiplies here.
+// How far one sways is its material's lean per metre of height times its height, plus its
+// flutter's shake (max_sway_offset is that line), so a material's two numbers are found once a
+// frame; the squares round the camera are a grid, filled as the instances come, with no sort.)
 void Renderer::sway_shadows(const FrameInput& frame) {
-    if (!(frame.settings.wind_distance > 0.0f) || frame.settings.wind_shadow_pages_per_frame == 0) {
+    if (!(frame.settings.wind_distance > 0.0f) || !std::isfinite(frame.settings.wind_distance) ||
+        frame.settings.wind_shadow_pages_per_frame == 0) {
         return;
     }
     const usize material_limit = std::min<usize>(frame.materials.size(), k_max_materials);
     m_material_sways.assign(material_limit + 1, 0);
+    m_material_lean.assign(material_limit + 1, {0.0f, 0.0f});
+    WindState wind = frame.wind;
+    wind.velocity.y = 0.0f;
+    wind.gustiness = std::isfinite(wind.gustiness) ? std::clamp(wind.gustiness, 0.0f, 1.0f) : 0.0f;
     bool any = false;
     for (usize i = 0; i < material_limit; ++i) {
         const gpu::MaterialWind w = wind_of(frame.materials[i]);
-        m_material_sways[i] = (w.sway > 0.0f || w.flutter > 0.0f) ? u8{1} : u8{0};
-        any = any || m_material_sways[i] != 0;
+        if (!(w.sway > 0.0f || w.flutter > 0.0f)) continue;
+        // (wind_reach's max_sway_offset at heights of 1 and 2 m: its slope and where it starts.)
+        const float one = max_sway_offset(wind, 1.0f, w.sway, w.flutter);
+        const float two = max_sway_offset(wind, 2.0f, w.sway, w.flutter);
+        m_material_sways[i] = 1;
+        m_material_lean[i] = {two - one, one - (two - one)};
+        any = true;
     }
     if (!any) {
         return;
     }
     constexpr double k_square = 32.0;
-    m_sway_boxes.clear(); // a vector: keeps its room from frame to frame
     const double wind_distance = static_cast<double>(frame.settings.wind_distance);
+    const DVec3& eye = frame.view.position;
+    // The grid of squares round the camera's (centres a little past the distance, as a mesh's
+    // centre may lie off its place: those past it take the list, sorted as before).
+    const i64 half = static_cast<i64>(std::ceil(wind_distance / k_square)) + 2;
+    const bool grid = half <= 32 && std::isfinite(eye.x) && std::isfinite(eye.z);
+    const i64 side = grid ? 2 * half + 1 : 0;
+    const i64 cx = grid ? static_cast<i64>(std::floor(eye.x / k_square)) - half : 0;
+    const i64 cz = grid ? static_cast<i64>(std::floor(eye.z / k_square)) - half : 0;
+    m_sway_grid.assign(static_cast<usize>(side * side), SwayBox{0, {}, {}, -1.0f});
+    m_sway_boxes.clear(); // a vector: keeps its room from frame to frame
+    const float distance = frame.settings.wind_distance;
+    // A box that sways by `reach`, into its centre's square.
+    const auto add = [&](const DVec3& lo, const DVec3& hi, float reach) {
+        const i64 sx = static_cast<i64>(std::floor(0.5 * (lo.x + hi.x) / k_square));
+        const i64 sz = static_cast<i64>(std::floor(0.5 * (lo.z + hi.z) / k_square));
+        if (grid && sx >= cx && sx < cx + side && sz >= cz && sz < cz + side) {
+            SwayBox& box = m_sway_grid[static_cast<usize>((sz - cz) * side + (sx - cx))];
+            if (box.reach < 0.0f) {
+                box = {0, lo, hi, reach};
+            } else {
+                box.min = {std::min(box.min.x, lo.x), std::min(box.min.y, lo.y), std::min(box.min.z, lo.z)};
+                box.max = {std::max(box.max.x, hi.x), std::max(box.max.y, hi.y), std::max(box.max.z, hi.z)};
+                box.reach = std::max(box.reach, reach);
+            }
+            return;
+        }
+        const u64 key = (static_cast<u64>(sx) << 32) ^ (static_cast<u64>(sz) & 0xFFFF'FFFFu);
+        m_sway_boxes.push_back({key, lo, hi, reach});
+    };
     const auto one = [&](u32 i) {
         const Instance& in = frame.instances[i];
-        if (m_material_sways[std::min<usize>(in.material, material_limit)] == 0) {
+        const usize m = std::min<usize>(in.material, material_limit);
+        if (m_material_sways[m] == 0) {
             return;
         }
         const Mesh& mesh = m_meshes[in.mesh];
-        if (mesh.skin != nullptr) {
+        if (mesh.skin != nullptr || !(mesh.top > 0.0f)) {
             return;
         }
-        const float reach = wind_reach(frame, in, mesh.top);
-        if (!(reach > 0.0f)) {
+        // (wind_reach, by the material's line.)
+        const DVec3 rel = in.position - eye;
+        const double away2 = rel.x * rel.x + rel.y * rel.y + rel.z * rel.z;
+        if (!(away2 < wind_distance * wind_distance)) {
             return;
+        }
+        const float away = static_cast<float>(std::sqrt(away2));
+        const float fade = std::clamp((distance - away) / (distance / 3.0f), 0.0f, 1.0f);
+        const float scale = std::max({std::fabs(in.scale.x), std::fabs(in.scale.y), std::fabs(in.scale.z)});
+        const float reach = (m_material_lean[m].first * mesh.top * scale + m_material_lean[m].second) * fade;
+        if (!(reach > 0.0f) || !std::isfinite(reach)) {
+            return; // (a reach of no size, or none: a box of inf would hide its square's others)
         }
         const geometry::Sphere& b = mesh.data->bounds;
         const Vec3 c = rotate(in.rotation, Vec3{b.center.x * in.scale.x, b.center.y * in.scale.y, b.center.z * in.scale.z});
-        const double r = static_cast<double>(b.radius) *
-                         std::max({std::fabs(in.scale.x), std::fabs(in.scale.y), std::fabs(in.scale.z)});
+        const double r = static_cast<double>(b.radius) * static_cast<double>(scale);
         const DVec3 centre = in.position + DVec3{c.x, c.y, c.z};
-        const DVec3 lo = centre - DVec3{r, r, r}, hi = centre + DVec3{r, r, r};
-        const i64 sx = static_cast<i64>(std::floor(centre.x / k_square));
-        const i64 sz = static_cast<i64>(std::floor(centre.z / k_square));
-        const u64 key = (static_cast<u64>(sx) << 32) ^ (static_cast<u64>(sz) & 0xFFFF'FFFFu);
-        m_sway_boxes.push_back({key, lo, hi, reach});
+        add(centre - DVec3{r, r, r}, centre + DVec3{r, r, r}, reach);
     };
     // (A cell wholly past the wind's distance, or of materials that do not sway, has none that sways.)
     each_valid(
@@ -3702,13 +3752,47 @@ void Renderer::sway_shadows(const FrameInput& frame) {
             for (u32 k = 0; k < c.look->material_count; ++k) {
                 sways = sways || m_material_sways[std::min<usize>(c.look->materials[k], material_limit)] != 0;
             }
-            if (!sways || !(nearest2(c.look->at_lo, c.look->at_hi, frame.view.position) < wind_distance * wind_distance)) {
+            if (!sways || !(nearest2(c.look->at_lo, c.look->at_hi, eye) < wind_distance * wind_distance)) {
                 return;
+            }
+            // A cell drawn whole, wholly near enough that none fades, all of whose materials sway and
+            // none of whose meshes is skinned: by its squares' boxes (CellLook::squares, round its
+            // instances' spheres), as tall as its tallest sways (its kept ones one by one).
+            const CellLook& look = *c.look;
+            bool all_sway = look.material_count > 0;
+            for (u32 k = 0; all_sway && k < look.material_count; ++k) {
+                all_sway = m_material_sways[std::min<usize>(look.materials[k], material_limit)] != 0;
+            }
+            for (u32 k = 0; all_sway && k < look.mesh_count; ++k) {
+                all_sway = m_meshes[look.meshes[k]].skin == nullptr && m_meshes[look.meshes[k]].top > 0.0f;
+            }
+            const double unfaded = wind_distance * 2.0 / 3.0;
+            if (grid && all_sway && look.usable && c.drawn + look.holes.size() == look.count &&
+                farthest2(look.at_lo, look.at_hi, eye) <= unfaded * unfaded) {
+                // (The tallest of its meshes as they are now, at its largest scale: a mesh made again under
+                // its id with the same sphere may stand taller than when the look was made.)
+                float top = 0.0f;
+                for (u32 k = 0; k < look.mesh_count; ++k) top = std::max(top, m_meshes[look.meshes[k]].top);
+                float reach = 0.0f;
+                for (u32 k = 0; k < look.material_count; ++k) {
+                    const auto& lean = m_material_lean[std::min<usize>(look.materials[k], material_limit)];
+                    reach = std::max(reach, lean.first * top * look.most_scale + lean.second);
+                }
+                if (std::isfinite(reach)) {
+                    for (const CellLook::Square& q : look.squares) {
+                        if (q.lo.x <= q.hi.x && reach > 0.0f) add(q.lo, q.hi, reach);
+                    }
+                    for (const u32 r : look.kept) one(look.first + r);
+                    return;
+                }
             }
             for (u32 s = c.at; s < c.at + c.drawn; ++s) one(m_valid[s]);
         },
         one);
-    // One box per square: sorted by square, then merged.
+    for (const SwayBox& box : m_sway_grid) {
+        if (box.reach > 0.0f) m_shadows->sway(box.min, box.max, box.reach);
+    }
+    // The rest (no grid, or off it): one box per square, sorted by square, then merged.
     std::sort(m_sway_boxes.begin(), m_sway_boxes.end(),
               [](const SwayBox& a, const SwayBox& b) { return a.square < b.square; });
     for (usize i = 0; i < m_sway_boxes.size();) {
