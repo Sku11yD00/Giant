@@ -302,21 +302,30 @@ float3 ltc_edge(float3 v1, float3 v2) {
     return cross(v1, v2) * theta_sintheta;
 }
 
-// What a rect sends a point at `world` with normal `n`, seen from `v`
-// through a lobe whose inverse transform is `m` (LtcFit::m; (1, 0, 0, 1) the
-// identity for Lambert): the form factor, 0 to 1 (times the panel's
-// brightness, the light). The caller has the point in front of the panel.
-float ltc_rect(LocalLight light, float3 world, float3 n, float3 v, float4 m) {
-    // The lobe's frame: x towards the view in the surface's plane.
+// The surface's frame for the LTC (a pixel's, the same for every rect):
+// x towards the view in the surface's plane, z its normal.
+float3x3 ltc_frame(float3 n, float3 v) {
     float3 t1 = v - n * dot(v, n);
     const float t1_len = length(t1);
     t1 = t1_len > 1e-5 ? t1 / t1_len : (abs(n.y) < 0.9 ? normalize(cross(float3(0.0, 1.0, 0.0), n))
                                                      : normalize(cross(n, float3(1.0, 0.0, 0.0))));
     const float3 t2 = -cross(n, t1); // (mirrored, as the fits were made: it keeps the winding's sign)
-    const float3x3 frame = float3x3(t1, t2, n);
-    // (The table's four are the matrix's columns' x and z: m.x, m.y the first column's.)
+    return float3x3(t1, t2, n);
+}
+
+// World space to the lobe's cosine space: the frame, then the fit's inverse
+// transform (`m`: LtcFit::m; the table's four are the matrix's columns' x
+// and z, m.x and m.y the first column's).
+float3x3 ltc_to_lobe(float3x3 frame, float4 m) {
     const float3x3 m_inv = float3x3(m.x, 0.0, m.z, 0.0, 1.0, 0.0, m.y, 0.0, m.w);
-    const float3x3 to_lobe = mul(m_inv, frame);
+    return mul(m_inv, frame);
+}
+
+// What a rect sends a point at `world` through a lobe (`to_lobe`:
+// ltc_to_lobe's, or ltc_frame's alone for Lambert): the form factor, 0 to 1
+// (times the panel's brightness, the light). The caller has the point in
+// front of the panel.
+float ltc_rect(LocalLight light, float3 world, float3x3 to_lobe) {
     // The corners, counter-clockwise seen from in front.
     const float3 up = cross(light.direction, light.right);
     const float3 w = light.right * light.half_width;

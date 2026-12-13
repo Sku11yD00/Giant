@@ -16,6 +16,25 @@ bool finite(const Vec3& v) { return std::isfinite(v.x) && std::isfinite(v.y) && 
 
 float clamped_range(float range) { return std::isfinite(range) ? std::clamp(range, 0.01f, 1000.0f) : 0.01f; }
 
+float rect_size(float metres) { return std::isfinite(metres) ? std::clamp(metres, 0.01f, 100.0f) : 1.0f; }
+
+// A light's reach: a rect's at least its own size across (its light is cut
+// off by distance from its middle: a long strip must light all along it).
+float light_range(const LocalLight& light) {
+    const float range = clamped_range(light.range);
+    if (light.kind != LightKind::rect) return range;
+    const float w = rect_size(light.width), h = rect_size(light.height);
+    return std::min(std::max(range, std::sqrt(w * w + h * h)), 1000.0f);
+}
+
+// The source's size as the shading softens with it (a rect: its stand-in where lit as a point).
+float light_source(const LocalLight& light, float range) {
+    if (light.kind == LightKind::rect) {
+        return std::min(0.5f * std::sqrt(rect_size(light.width) * rect_size(light.height)), range * 0.5f);
+    }
+    return std::isfinite(light.source_radius) ? std::clamp(light.source_radius, 0.0f, range * 0.5f) : 0.0f;
+}
+
 Vec3 spot_direction(const LocalLight& light) {
     const Vec3 d = light.direction;
     const float len = finite(d) ? length(d) : 0.0f;
@@ -33,8 +52,6 @@ Vec3 rect_right(const LocalLight& light, const Vec3& d) {
     }
     return r * (1.0f / len);
 }
-
-float rect_size(float metres) { return std::isfinite(metres) ? std::clamp(metres, 0.01f, 100.0f) : 1.0f; }
 
 float outer_angle(const LocalLight& light) {
     return std::isfinite(light.outer_angle) ? std::clamp(light.outer_angle, 0.001f, k_max_outer) : k_max_outer;
@@ -74,6 +91,8 @@ float spot_share(const LocalLight& l) {
 
 } // namespace
 
+float light_reach(const LocalLight& light) { return light_range(light); }
+
 float light_slice_scale() {
     return static_cast<float>(k_light_slices) / std::log2(k_light_far / k_light_near);
 }
@@ -92,15 +111,14 @@ gpu::Light to_gpu(const LocalLight& light, const DVec3& camera) {
     out.position[0] = t.x;
     out.position[1] = t.y;
     out.position[2] = t.z;
-    out.range = clamped_range(light.range);
+    out.range = light_range(light);
     const float intensity = std::isfinite(light.intensity) ? std::max(light.intensity, 0.0f) : 0.0f;
     const Vec3 c = finite(light.color) ? light.color : Vec3{};
     // (Kept finite: an overflow would turn the pixel's light to NaN.)
     out.color[0] = std::min(std::max(c.x, 0.0f) * intensity, k_max_light);
     out.color[1] = std::min(std::max(c.y, 0.0f) * intensity, k_max_light);
     out.color[2] = std::min(std::max(c.z, 0.0f) * intensity, k_max_light);
-    out.source_radius =
-        std::isfinite(light.source_radius) ? std::clamp(light.source_radius, 0.0f, out.range * 0.5f) : 0.0f;
+    out.source_radius = light_source(light, out.range);
     if (light.kind == LightKind::rect) {
         const Vec3 d = spot_direction(light);
         out.direction[0] = d.x;
@@ -114,8 +132,6 @@ gpu::Light to_gpu(const LocalLight& light, const DVec3& camera) {
         out.right[2] = r.z;
         out.half_width = rect_size(light.width) * 0.5f;
         out.half_height = rect_size(light.height) * 0.5f;
-        // (What stands in for its size where it is lit as a point: hair, water, particles, fog.)
-        out.source_radius = std::min(std::sqrt(out.half_width * out.half_height), out.range * 0.5f);
     } else if (light.kind == LightKind::spot) {
         const Vec3 d = spot_direction(light);
         out.direction[0] = d.x;
@@ -138,7 +154,7 @@ gpu::Light to_gpu(const LocalLight& light, const DVec3& camera) {
 
 void light_bounds(const LocalLight& light, const DVec3& camera, Vec3& center, float& radius) {
     const Vec3 t = to_camera_relative(light.position, camera);
-    const float range = clamped_range(light.range);
+    const float range = light_range(light);
     center = t;
     radius = range;
     if (light.kind != LightKind::spot) {
@@ -264,9 +280,8 @@ void bin_lights(std::span<const LocalLight> lights, const View& view, float aspe
             weights.push_back(w);
             centre = centre + l.position * w;
             weight += w;
-            const float range = clamped_range(l.range);
-            const float source = std::isfinite(l.source_radius) ? std::clamp(l.source_radius, 0.0f, range * 0.5f) : 0.0f;
-            ground += w * double(ground_light(range, source));
+            const float range = light_range(l);
+            ground += w * double(ground_light(range, light_source(l, range)));
         }
         const float peak = std::max({total.x, total.y, total.z});
         if (!(weight > 0.0) || !(peak > 0.0f) || !std::isfinite(peak)) continue;
@@ -283,7 +298,7 @@ void bin_lights(std::span<const LocalLight> lights, const View& view, float aspe
         for (const u32 i : g.lamps) {
             const LocalLight& l = lights[i];
             middle = middle + l.position;
-            least = std::min(least, double(clamped_range(l.range)));
+            least = std::min(least, double(light_range(l)));
             clear = std::max(clear, double(std::isfinite(l.shadow_near) ? std::clamp(l.shadow_near, 0.0f, 1000.0f) : 0.1f));
             if (l.shadow_id != 0 && (caster == 0 || l.shadow_id < caster)) caster = l.shadow_id;
         }
@@ -297,7 +312,7 @@ void bin_lights(std::span<const LocalLight> lights, const View& view, float aspe
         for (usize k = 0; k < g.lamps.size(); ++k) {
             const LocalLight& l = lights[g.lamps[k]];
             const double d = length(l.position - centre);
-            reach = std::max(reach, d + double(clamped_range(l.range)));
+            reach = std::max(reach, d + double(light_range(l)));
             spread += d * d * weights[k];
         }
         LocalLight m;

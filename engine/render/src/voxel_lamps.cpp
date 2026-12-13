@@ -18,8 +18,6 @@ bool usable(const LocalLight& l) {
            std::max({l.color.x, l.color.y, l.color.z}) > 0.0f;
 }
 
-float clamped_lamp_range(float range) { return std::isfinite(range) ? std::clamp(range, 0.01f, 1000.0f) : 0.01f; }
-
 // Grid g's cells are k_voxel_lamp_cell * 2^g across.
 double cell_size(u32 g) { return k_voxel_lamp_cell * static_cast<double>(u64{1} << g); }
 i64 cell_of(double v, double size) { return static_cast<i64>(std::floor(v / size)); }
@@ -108,7 +106,7 @@ void VoxelLamps::list(std::span<const LocalLight> lights, std::span<const gpu::L
         lamp.sent = {std::min(std::max(l.color.x, 0.0f) * sent, 1e9f), std::min(std::max(l.color.y, 0.0f) * sent, 1e9f),
                      std::min(std::max(l.color.z, 0.0f) * sent, 1e9f)};
         lamp.position = l.position;
-        lamp.range = clamped_lamp_range(l.range);
+        lamp.range = light_reach(l);
         const u32 at = static_cast<u32>(m_lamps.size());
         m_lamps.push_back(lamp);
         for (u32 g = 0; g < k_voxel_lamp_grids; ++g) {

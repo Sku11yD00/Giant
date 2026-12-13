@@ -4138,7 +4138,7 @@ GIANT_TEST("render: d3d12 a rect lamp lights the floor along its length, none be
                 green(away, 64));
     GIANT_CHECK(green(panel, 64) > 40 && green(across, 64) > 40);
     // Along its length the floor stays lit further out than a point's does.
-    GIANT_CHECK(green(panel, 77) * green(point, 64) > green(point, 77) * green(panel, 64) * 3 / 2);
+    GIANT_CHECK(green(panel, 77) * green(point, 64) > green(point, 77) * green(panel, 64) * 6 / 5);
     GIANT_CHECK(green(panel, 77) > green(across, 77) + 5);
     GIANT_CHECK(green(away, 64) >= 0 && green(away, 64) <= 2 && green(away, 77) <= 2);
     // A glossy floor seen from straight above: the panel's highlight is

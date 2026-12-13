@@ -368,11 +368,14 @@ Json entity_properties() {
             {"outer_degrees", number(0.1, 89, "Spot: no light past this angle (a soft edge between). Default 45.")},
             {"source_radius", number(0, 10, "Metres: the bulb's size (bigger is softer close by, with broader "
                                             "highlights; point and spot). Default 0.05.")},
-            {"width", number(0.01, 100, "Rect: metres along the entity's own x (scaled with it). Default 1.")},
-            {"height", number(0.01, 100, "Rect: metres along the entity's own z (scaled with it). Default 1.")},
+            {"width", number(0.01, 100, "Rect: metres along the entity's own x (scaled with it, at most 100 m; "
+                                        "plain metres for cloth). Its light reaches at least its own size "
+                                        "across, whatever the range. Default 1.")},
+            {"height", number(0.01, 100, "Rect: metres along the entity's own z (scaled with it, at most 100 m; "
+                                         "plain metres for cloth). Default 1.")},
             {"shadows", {{"type", "boolean"},
                          {"description", "It casts shadows (the nearest 128 lamps in view that cast do; a "
-                                         "point lamp costs six times a spot). Default off."}}},
+                                         "point or rect lamp costs six times a spot). Default off."}}},
             {"shadow_near", number(0.01, 10, "Metres from the light within which nothing casts (so its own "
                                              "lantern glass or shade does not darken everything). Default 0.1.")}}},
           {"description", "A light it carries (a lamp, a lantern, a street light, a window's glow), drawn in the "

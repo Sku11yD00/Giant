@@ -1673,7 +1673,7 @@ void EditorPanels::draw_properties() {
                                  {"height", std::max(static_cast<double>(std::clamp(size[1], 0.01f, 100.0f)), 0.01)}});
                 }
                 if (ImGui::IsItemHovered()) {
-                    ImGui::SetTooltip("Width along the entity's own X, height along its own Z (scaled with it).\n"
+                    ImGui::SetTooltip("Width along the entity's own X, height along its own Z (scaled with it; plain metres on cloth).\n"
                                       "It shines down its own -Y: rotate the entity to aim it.");
                 }
             } else {

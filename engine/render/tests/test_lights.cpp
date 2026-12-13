@@ -286,6 +286,16 @@ GIANT_TEST("lights: a rect's GPU record: its half sizes, its width's way square 
     g = to_gpu(l, {});
     GIANT_CHECK(std::isfinite(g.right[0] + g.right[1] + g.right[2]));
     GIANT_CHECK(g.half_width == 0.5f && g.half_height == 50.0f);
+    // A long strip lights all along it: its reach is at least its size across.
+    l.width = 30.0f;
+    l.height = 0.2f;
+    l.range = 5.0f;
+    g = to_gpu(l, {});
+    GIANT_CHECK(g.range >= 30.0f && g.range < 30.1f);
+    Vec3 c;
+    float r = 0.0f;
+    light_bounds(l, {}, c, r);
+    GIANT_CHECK(r >= 30.0f);
     // Points and spots are not rects.
     l.kind = LightKind::point;
     GIANT_CHECK(to_gpu(l, {}).half_width == 0.0f);

@@ -788,6 +788,11 @@ float3 local_lighting(Extras e, Frame f, float2 position, float3 world, float3 s
     const float n_dot_v = max(dot(n, v), 1e-4);
     const float2 ab = dfg_lookup(e, n_dot_v, sqrt(alpha));
     const float3 energy = 1.0 + f0 * (1.0 / max(ab.x + ab.y, 0.05) - 1.0);
+    // Rects' lobe (lights.slang's LTC): the pixel's, made at its first rect.
+    bool ltc_ready = false;
+    float3x3 ltc_diffuse = float3x3(1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0);
+    float3x3 ltc_specular = ltc_diffuse;
+    float3 ltc_colour = float3(0.0, 0.0, 0.0);
     [loop] for (uint i = 0; i < listed.y; ++i) {
         const uint index = b.Load(e.local.entries + (listed.x + i) * 4u);
         const LocalLight light = load_light(b, e.local.lights + index * k_light_bytes);
@@ -851,13 +856,19 @@ float3 local_lighting(Extras e, Frame f, float2 position, float3 world, float3 s
             if (reach <= 0.0 || e.dfg_size < 2u) {
                 continue;
             }
-            const LtcFit fit = ltc_lookup(read_buffer(e.dfg), e.dfg_size * e.dfg_size * 8u, sqrt(alpha), n_dot_v);
-            const float spread = ltc_rect(light, world, n, v, float4(1.0, 0.0, 0.0, 1.0));
-            const float shine = ltc_rect(light, world, n, v, fit.m);
+            if (!ltc_ready) {
+                ltc_ready = true;
+                const LtcFit fit = ltc_lookup(read_buffer(e.dfg), e.dfg_size * e.dfg_size * 8u, sqrt(alpha), n_dot_v);
+                ltc_diffuse = ltc_frame(n, v);
+                ltc_specular = ltc_to_lobe(ltc_diffuse, fit.m);
+                ltc_colour = (f0 * fit.fresnel.x + (1.0 - f0) * fit.fresnel.y) * energy;
+            }
+            const float spread = ltc_rect(light, world, ltc_diffuse);
+            const float shine = ltc_rect(light, world, ltc_specular);
             // The face's brightness: the light's intensity (straight out) over its area.
             const float3 face = light.color * (reach / max(4.0 * light.half_width * light.half_height, 1e-8));
             const float3 diffuse = (1.0 - f_schlick(f0, n_dot_v)) * diffuse_color * spread;
-            const float3 specular = (f0 * fit.fresnel.x + (1.0 - f0) * fit.fresnel.y) * energy * shine;
+            const float3 specular = ltc_colour * shine;
             sum += (diffuse + specular) * face;
             diffuse_part += diffuse * face;
             continue;
