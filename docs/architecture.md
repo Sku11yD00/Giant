@@ -2307,7 +2307,9 @@ moved, turned off or given other numbers, and the ground follows.
   weighted by length, 0.035 or 0.07 where it has steps or boulders, its
   fall leaving falls out; the water look's foam already follows a level
   falling faster than 2 cm a metre). A body keeps every sample where the
-  class changes, so a fall runs from its lip to its foot over a metre, and
+  class changes, so a fall runs from its lip to its foot over a metre,
+  and one wherever its level has fallen 10 cm since the last (drawn
+  straight between points, a bending fall would stand off its banks), and
   it stops where there is no ground and begins again past it; runs reach
   the pools' first and last samples and on into each pool until clear of
   its lake's walls (below) by two terrain samples more, measured straight
@@ -2315,9 +2317,10 @@ moved, turned off or given other numbers, and the ground follows.
   laid over the lake's edge (no dry strip between; water has no depth of
   its own, so one of the two shows, no flicker), its points in the pool
   upstream at the lake's level, in the pool downstream falling to its
-  lake's level at its end, as wide there as the walls reach across (the
-  channel's width and six samples, so no dry notch beside it where the
-  lake spreads wider than the river's water), its waves 0.5 as the lake's, and its speed
+  lake's level at its end, as wide there, and along the running samples
+  next to the pool that stand level with its lake, as the walls reach
+  across (the channel's width and six samples, so no dry notch beside it
+  where the lake spreads wider than the river's water), its waves 0.5 as the lake's, and its speed
   from the running stretch alone (the drawn river stills where it lies in
   the lake, below). Each pool 0.25 m deep
   or more gets a lake at its lowest (last) level, since a pool's level
@@ -2326,7 +2329,10 @@ moved, turned off or given other numbers, and the ground follows.
   sample left off the walls (hydrology's flood and `basin_outline`, round
   bends and the dip's ends too), looked for over the whole tiles at least
   256 m round the pool (16 M samples at most), with the river's channel
-  outside the pool walled off so the water does not run down it. A lake
+  outside the pool walled off so the water does not run down it, where
+  the river's level is more than 5 cm off the lake's (where it runs level
+  with it, the lake spreads round it: a wall there would leave a dry ring
+  round the river inside the lake). A lake
   is left out, with its reason in `water_left_out`, when it is too
   shallow, too big to look at, has no sample off the walls, spreads to
   the edge of the ground looked at or onto missing ground, or its shore
@@ -5100,7 +5106,9 @@ crosses itself is not drawn, counted in the stats panel and
 `last_frame.water.broken_lakes`), a river is a strip down its path (each
 point's width and level, widened at bends so each stretch keeps its
 width, at most doubled; square ends, as physics' `water_at` has them: no
-water past a river's first or last point; where a river's end points lie
+water past a river's first or last point, and past a point inside it the
+stretch beyond has the water at its own width, the stretch before only
+in the wedge outside a bend; where a river's end points lie
 in a lake at its level, within 0.25 m, their flow is 0, so it fades out
 over the stretch that crosses the shore), a sea is handed over as its level and look (the renderer
 draws its rings, W5a). The pass draws over itself in order, so bodies go

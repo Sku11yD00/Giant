@@ -723,6 +723,55 @@ GIANT_TEST("recipe water: a river runs on into the lakes either side of it, no d
     }
 }
 
+GIANT_TEST("recipe water: where a river runs level with a lake, the lake spreads round it, no dry ring beside it") {
+    // The bowl of the tests before (flat at 0 within 15 m of (32, 32)), a pool across it (x 20 to 40,
+    // its lake at 0.5 m) and the river below it running level with the lake to x 47, then falling.
+    Terrain t;
+    const u32 n = t.samples();
+    Terrain::Heights h(static_cast<usize>(n) * n);
+    for (u32 j = 0; j < n; ++j) {
+        for (u32 i = 0; i < n; ++i) {
+            const double x = i * t.spacing() - 32.0, z = j * t.spacing() - 32.0;
+            h[static_cast<usize>(j) * n + i] = static_cast<float>(std::max(0.0, std::sqrt(x * x + z * z) - 15.0));
+        }
+    }
+    t.set({0, 0}, h);
+    std::vector<RecipeChannel::Sample> s;
+    for (double x = 2.0; x <= 62.0; x += 1.0) {
+        RecipeChannel::Sample c;
+        c.x = x;
+        c.z = 32.0;
+        c.along = x - 2.0;
+        c.width = 4.0f;
+        const bool pool = x >= 20.0 && x <= 40.0;
+        c.level = x < 20.0 ? 1.5f + 0.05f * static_cast<float>(20.0 - x)
+                           : (pool ? 1.5f - static_cast<float>(x - 20.0) / 20.0f
+                                   : (x <= 47.0 ? 0.5f : 0.5f - 0.1f * static_cast<float>(x - 47.0)));
+        c.bed = c.level - 1.0f;
+        c.ground = c.level + 0.4f;
+        c.type = pool ? ChannelType::pool : ChannelType::plane_bed;
+        c.pool = pool ? 1.0f : 0.0f;
+        s.push_back(c);
+    }
+    std::vector<std::string> left_out;
+    const std::vector<Water> w = pool_water(t, s, left_out);
+    GIANT_CHECK(left_out.empty());
+    // Beside the level stretch (its water 1.75 m either side of its middle there), water at the lake's
+    // level (the lake, or the river laid as wide as the walls reach): where a wall round it would have
+    // cut the lake off, half the width and a sample from the river's middle.
+    for (double x = 41.0; x <= 46.0; x += 0.5) {
+        for (const double z : {29.25, 29.75, 34.25, 34.75}) {
+            const auto here = water_at(w, x, z);
+            GIANT_CHECK(here && here->level == 0.5f);
+        }
+    }
+    // Where it falls away below, the lake is walled off: none beside the river past x 50.
+    for (double x = 50.0; x <= 56.0; x += 1.0) {
+        const auto here = water_at(w, x, 35.0);
+        GIANT_CHECK(!here);
+    }
+}
+
 GIANT_TEST("recipe water: a pool whose water would reach missing ground or a shallow one is left out, with why") {
     // Flat ground at 0 over one tile: water at 1 m spreads to its edge.
     Terrain t;
