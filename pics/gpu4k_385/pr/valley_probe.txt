@@ -1,0 +1,122 @@
+valley_probe: NVIDIA GeForce RTX 5090 3840x2054
+defaults: multisampling=True, gi=True, reflections=True, screen_space_reflections=True, glossy_reflections=True, shadows=True, shadow_softness=0.5, ambient_occlusion=True, contact_shadows=True, planar_water=True, water=True, physical_sky=True, air_light=True, character_occlusion=True, wind_distance=150.0, grow_pixels=0.5
+
+== river: camera [419.1, 38.1, 55.3]; triangles 1810214, instances drawn 19069, multisampled True, planar water False, lights 0
+all on: frame 9.11, shading 6.09, gi 0.52, water 0.78, shadows 0.11, raster 0.23, culling 0.13, multisampling 0.10, screen reflections 0.15, post 0.20
+  every pass: frame 9.11, shading 6.09, water 0.78, gi 0.52, raster 0.23, post 0.20, HZB 0.16, ambient occlusion 0.15, screen reflections 0.15, culling 0.13, shadows 0.11, multisampling 0.10, anti-aliasing 0.09, contact shadows 0.08
+  off multisampling       : frame 7.05 (-2.06), shading 4.31 (-1.78), gi 0.56, water 0.77, shadows 0.09, raster 0.12, culling 0.13, multisampling 0.00, screen reflections 0.15, post 0.20
+  off gi                  : frame 6.52 (-2.59), shading 4.49 (-1.59), gi 0.00, water 0.38, shadows 0.11, raster 0.23, culling 0.13, multisampling 0.10, screen reflections 0.15, post 0.19
+  off reflections         : frame 8.05 (-1.06), shading 5.69 (-0.40), gi 0.54, water 0.25, shadows 0.11, raster 0.23, culling 0.13, multisampling 0.10, screen reflections 0.00, post 0.19
+  off screen reflections  : frame 8.44 (-0.68), shading 5.68 (-0.40), gi 0.53, water 0.61, shadows 0.10, raster 0.23, culling 0.13, multisampling 0.10, screen reflections 0.00, post 0.19
+  off glossy              : frame 9.24 (+0.13), shading 6.30 (+0.22), gi 0.56, water 0.77, shadows 0.11, raster 0.23, culling 0.13, multisampling 0.10, screen reflections 0.06, post 0.20
+  off sun shadows         : frame 7.51 (-1.61), shading 4.54 (-1.54), gi 0.55, water 0.66, shadows 0.00, raster 0.23, culling 0.13, multisampling 0.10, screen reflections 0.15, post 0.19
+  off shadow softness 0   : frame 9.11 (-0.00), shading 5.89 (-0.20), gi 0.55, water 0.77, shadows 0.11, raster 0.23, culling 0.13, multisampling 0.10, screen reflections 0.15, post 0.20
+  off ambient occlusion   : frame 8.78 (-0.33), shading 5.83 (-0.25), gi 0.56, water 0.77, shadows 0.11, raster 0.23, culling 0.13, multisampling 0.10, screen reflections 0.15, post 0.20
+  off contact shadows     : frame 9.10 (-0.01), shading 6.03 (-0.05), gi 0.56, water 0.77, shadows 0.10, raster 0.23, culling 0.13, multisampling 0.10, screen reflections 0.15, post 0.20
+  off planar water        : frame 9.10 (-0.01), shading 6.10 (+0.02), gi 0.56, water 0.79, shadows 0.11, raster 0.23, culling 0.13, multisampling 0.10, screen reflections 0.15, post 0.20
+  off water               : frame 8.23 (-0.88), shading 6.10 (+0.02), gi 0.55, water 0.00, shadows 0.11, raster 0.23, culling 0.13, multisampling 0.10, screen reflections 0.15, post 0.19
+  off physical sky        : frame 9.24 (+0.12), shading 6.13 (+0.05), gi 0.54, water 0.78, shadows 0.10, raster 0.23, culling 0.13, multisampling 0.10, screen reflections 0.15, post 0.20
+  off air light           : frame 9.20 (+0.08), shading 6.09 (+0.00), gi 0.55, water 0.79, shadows 0.11, raster 0.23, culling 0.13, multisampling 0.10, screen reflections 0.15, post 0.20
+  off character occlusion : frame 9.30 (+0.18), shading 6.13 (+0.04), gi 0.57, water 0.80, shadows 0.11, raster 0.23, culling 0.13, multisampling 0.10, screen reflections 0.15, post 0.20
+  off wind                : frame 9.04 (-0.07), shading 5.98 (-0.10), gi 0.55, water 0.76, shadows 0.00, raster 0.23, culling 0.13, multisampling 0.10, screen reflections 0.15, post 0.20
+  off grow pixels 0       : frame 9.21 (+0.10), shading 6.14 (+0.06), gi 0.54, water 0.77, shadows 0.11, raster 0.23, culling 0.13, multisampling 0.10, screen reflections 0.15, post 0.20
+  view lighting       : frame 8.30, shading 6.10
+  view diffuse_light  : frame 8.14, shading 6.11
+  view specular_light : frame 8.13, shading 6.11
+  view bounce_light   : frame 8.32, shading 6.10
+
+== lake: camera [-118.5, 42.0, -41.8]; triangles 2643093, instances drawn 28608, multisampled True, planar water True, lights 0
+all on: frame 10.58, shading 5.54, gi 0.56, water 2.71, shadows 0.00, raster 0.23, culling 0.15, multisampling 0.10, screen reflections 0.15, post 0.20
+  every pass: frame 10.58, shading 5.54, water 2.71, gi 0.56, mirror 0.42, raster 0.23, post 0.20, HZB 0.16, culling 0.15, screen reflections 0.15, ambient occlusion 0.15, multisampling 0.10, anti-aliasing 0.09, contact shadows 0.08
+  off multisampling       : frame 9.38 (-1.21), shading 4.23 (-1.31), gi 0.56, water 2.71, shadows 0.00, raster 0.13, culling 0.15, multisampling 0.00, screen reflections 0.15, post 0.20
+  off gi                  : frame 8.15 (-2.44), shading 4.13 (-1.41), gi 0.00, water 1.92, shadows 0.00, raster 0.23, culling 0.15, multisampling 0.10, screen reflections 0.15, post 0.20
+  off reflections         : frame 9.02 (-1.57), shading 5.29 (-0.25), gi 0.56, water 1.11, shadows 0.00, raster 0.23, culling 0.15, multisampling 0.10, screen reflections 0.00, post 0.19
+  off screen reflections  : frame 9.91 (-0.67), shading 5.31 (-0.23), gi 0.56, water 1.97, shadows 0.00, raster 0.23, culling 0.15, multisampling 0.10, screen reflections 0.00, post 0.20
+  off glossy              : frame 10.54 (-0.04), shading 5.57 (+0.03), gi 0.56, water 2.73, shadows 0.00, raster 0.23, culling 0.15, multisampling 0.10, screen reflections 0.06, post 0.20
+  off sun shadows         : frame 8.96 (-1.62), shading 4.18 (-1.36), gi 0.56, water 2.14, shadows 0.00, raster 0.23, culling 0.15, multisampling 0.10, screen reflections 0.15, post 0.20
+  off shadow softness 0   : frame 10.69 (+0.11), shading 5.40 (-0.14), gi 0.57, water 2.61, shadows 0.00, raster 0.23, culling 0.15, multisampling 0.10, screen reflections 0.15, post 0.20
+  off ambient occlusion   : frame 10.61 (+0.02), shading 5.31 (-0.23), gi 0.56, water 2.73, shadows 0.00, raster 0.23, culling 0.15, multisampling 0.10, screen reflections 0.15, post 0.20
+  off contact shadows     : frame 10.45 (-0.14), shading 5.49 (-0.05), gi 0.53, water 2.70, shadows 0.00, raster 0.23, culling 0.15, multisampling 0.10, screen reflections 0.15, post 0.20
+  off planar water        : frame 11.63 (+1.05), shading 5.63 (+0.09), gi 0.56, water 3.69, shadows 0.00, raster 0.23, culling 0.15, multisampling 0.10, screen reflections 0.15, post 0.20
+  off water               : frame 7.86 (-2.73), shading 5.59 (+0.05), gi 0.57, water 0.00, shadows 0.00, raster 0.23, culling 0.15, multisampling 0.10, screen reflections 0.15, post 0.19
+  off physical sky        : frame 11.17 (+0.58), shading 6.08 (+0.54), gi 0.55, water 2.72, shadows 0.00, raster 0.23, culling 0.15, multisampling 0.10, screen reflections 0.15, post 0.20
+  off air light           : frame 11.03 (+0.45), shading 5.59 (+0.05), gi 0.57, water 2.71, shadows 0.00, raster 0.23, culling 0.15, multisampling 0.10, screen reflections 0.15, post 0.20
+  off character occlusion : frame 10.83 (+0.25), shading 5.53 (-0.01), gi 0.56, water 2.72, shadows 0.00, raster 0.23, culling 0.15, multisampling 0.10, screen reflections 0.15, post 0.20
+  off wind                : frame 11.29 (+0.71), shading 6.19 (+0.64), gi 0.55, water 2.72, shadows 0.00, raster 0.23, culling 0.15, multisampling 0.10, screen reflections 0.15, post 0.20
+  off grow pixels 0       : frame 10.60 (+0.02), shading 5.55 (+0.01), gi 0.56, water 2.72, shadows 0.00, raster 0.23, culling 0.15, multisampling 0.10, screen reflections 0.15, post 0.20
+  view lighting       : frame 7.85, shading 5.60
+  view diffuse_light  : frame 7.82, shading 5.56
+  view specular_light : frame 7.85, shading 5.59
+  view bounce_light   : frame 7.82, shading 5.55
+
+== upstream: camera [-419.7, 59.0, -74.4]; triangles 3663241, instances drawn 38838, multisampled True, planar water False, lights 0
+all on: frame 9.48, shading 5.78, gi 0.58, water 1.15, shadows 0.13, raster 0.28, culling 0.16, multisampling 0.11, screen reflections 0.15, post 0.20
+  every pass: frame 9.48, shading 5.78, water 1.15, gi 0.58, raster 0.28, post 0.20, ambient occlusion 0.16, HZB 0.16, culling 0.16, screen reflections 0.15, shadows 0.13, multisampling 0.11, anti-aliasing 0.09, contact shadows 0.08
+  off multisampling       : frame 7.58 (-1.90), shading 4.20 (-1.59), gi 0.57, water 1.15, shadows 0.12, raster 0.17, culling 0.15, multisampling 0.00, screen reflections 0.15, post 0.20
+  off gi                  : frame 6.77 (-2.71), shading 4.34 (-1.44), gi 0.00, water 0.65, shadows 0.13, raster 0.28, culling 0.16, multisampling 0.11, screen reflections 0.15, post 0.20
+  off reflections         : frame 8.07 (-1.41), shading 5.39 (-0.40), gi 0.58, water 0.33, shadows 0.13, raster 0.28, culling 0.15, multisampling 0.11, screen reflections 0.00, post 0.19
+  off screen reflections  : frame 8.66 (-0.82), shading 5.41 (-0.37), gi 0.58, water 0.86, shadows 0.13, raster 0.28, culling 0.15, multisampling 0.11, screen reflections 0.00, post 0.20
+  off glossy              : frame 9.28 (-0.20), shading 5.71 (-0.08), gi 0.58, water 1.15, shadows 0.13, raster 0.28, culling 0.16, multisampling 0.11, screen reflections 0.06, post 0.20
+  off sun shadows         : frame 7.58 (-1.90), shading 4.23 (-1.55), gi 0.58, water 0.97, shadows 0.00, raster 0.28, culling 0.16, multisampling 0.10, screen reflections 0.15, post 0.20
+  off shadow softness 0   : frame 9.19 (-0.29), shading 5.50 (-0.28), gi 0.58, water 1.12, shadows 0.13, raster 0.28, culling 0.16, multisampling 0.11, screen reflections 0.15, post 0.20
+  off ambient occlusion   : frame 9.12 (-0.36), shading 5.47 (-0.31), gi 0.58, water 1.15, shadows 0.13, raster 0.28, culling 0.15, multisampling 0.11, screen reflections 0.15, post 0.20
+  off contact shadows     : frame 9.32 (-0.16), shading 5.89 (+0.10), gi 0.58, water 1.14, shadows 0.13, raster 0.28, culling 0.16, multisampling 0.11, screen reflections 0.15, post 0.20
+  off planar water        : frame 9.49 (+0.01), shading 5.73 (-0.05), gi 0.58, water 1.14, shadows 0.13, raster 0.28, culling 0.16, multisampling 0.11, screen reflections 0.15, post 0.20
+  off water               : frame 8.19 (-1.29), shading 5.73 (-0.05), gi 0.58, water 0.00, shadows 0.13, raster 0.28, culling 0.15, multisampling 0.11, screen reflections 0.15, post 0.19
+  off physical sky        : frame 9.41 (-0.07), shading 5.71 (-0.08), gi 0.58, water 1.15, shadows 0.13, raster 0.28, culling 0.16, multisampling 0.11, screen reflections 0.15, post 0.20
+  off air light           : frame 9.43 (-0.05), shading 5.73 (-0.06), gi 0.58, water 1.15, shadows 0.13, raster 0.28, culling 0.16, multisampling 0.11, screen reflections 0.15, post 0.20
+  off character occlusion : frame 9.37 (-0.11), shading 5.72 (-0.07), gi 0.58, water 1.15, shadows 0.13, raster 0.28, culling 0.15, multisampling 0.11, screen reflections 0.15, post 0.20
+  off wind                : frame 9.20 (-0.28), shading 5.62 (-0.16), gi 0.58, water 1.15, shadows 0.00, raster 0.28, culling 0.15, multisampling 0.10, screen reflections 0.15, post 0.20
+  off grow pixels 0       : frame 9.44 (-0.04), shading 5.71 (-0.07), gi 0.58, water 1.15, shadows 0.13, raster 0.28, culling 0.15, multisampling 0.11, screen reflections 0.15, post 0.20
+  view lighting       : frame 8.21, shading 5.71
+  view diffuse_light  : frame 7.86, shading 5.67
+  view specular_light : frame 8.17, shading 5.69
+  view bounce_light   : frame 8.24, shading 5.72
+
+== high: camera [1000.0, 400.0, 78.3]; triangles 14590905, instances drawn 171559, multisampled True, planar water False, lights 0
+all on: frame 8.80, shading 6.31, gi 0.51, water 0.21, shadows 0.00, raster 0.59, culling 0.22, multisampling 0.11, screen reflections 0.15, post 0.19
+  every pass: frame 8.80, shading 6.31, raster 0.59, gi 0.51, culling 0.22, water 0.21, post 0.19, HZB 0.16, screen reflections 0.15, multisampling 0.11, anti-aliasing 0.10, ambient occlusion 0.09, contact shadows 0.06
+  off multisampling       : frame 6.22 (-2.58), shading 3.92 (-2.39), gi 0.51, water 0.21, shadows 0.00, raster 0.41, culling 0.22, multisampling 0.00, screen reflections 0.15, post 0.19
+  off gi                  : frame 6.64 (-2.16), shading 4.59 (-1.72), gi 0.00, water 0.14, shadows 0.00, raster 0.69, culling 0.22, multisampling 0.11, screen reflections 0.15, post 0.19
+  off reflections         : frame 8.32 (-0.48), shading 5.96 (-0.34), gi 0.50, water 0.11, shadows 0.00, raster 0.58, culling 0.22, multisampling 0.11, screen reflections 0.00, post 0.19
+  off screen reflections  : frame 8.57 (-0.22), shading 5.99 (-0.32), gi 0.50, water 0.19, shadows 0.00, raster 0.59, culling 0.22, multisampling 0.11, screen reflections 0.00, post 0.19
+  off glossy              : frame 9.04 (+0.24), shading 6.35 (+0.04), gi 0.50, water 0.21, shadows 0.00, raster 0.58, culling 0.22, multisampling 0.11, screen reflections 0.06, post 0.19
+  off sun shadows         : frame 7.79 (-1.01), shading 5.01 (-1.29), gi 0.51, water 0.18, shadows 0.00, raster 0.59, culling 0.22, multisampling 0.11, screen reflections 0.15, post 0.19
+  off shadow softness 0   : frame 9.19 (+0.39), shading 6.38 (+0.07), gi 0.50, water 0.21, shadows 0.00, raster 0.59, culling 0.22, multisampling 0.11, screen reflections 0.15, post 0.19
+  off ambient occlusion   : frame 8.63 (-0.17), shading 6.09 (-0.21), gi 0.51, water 0.21, shadows 0.00, raster 0.59, culling 0.22, multisampling 0.11, screen reflections 0.15, post 0.19
+  off contact shadows     : frame 8.63 (-0.16), shading 6.28 (-0.02), gi 0.50, water 0.21, shadows 0.00, raster 0.59, culling 0.22, multisampling 0.11, screen reflections 0.15, post 0.19
+  off planar water        : frame 9.16 (+0.36), shading 6.34 (+0.04), gi 0.50, water 0.21, shadows 0.00, raster 0.59, culling 0.22, multisampling 0.11, screen reflections 0.15, post 0.19
+  off water               : frame 8.88 (+0.08), shading 6.33 (+0.03), gi 0.50, water 0.00, shadows 0.00, raster 0.59, culling 0.22, multisampling 0.11, screen reflections 0.15, post 0.19
+  off physical sky        : frame 9.13 (+0.33), shading 6.36 (+0.05), gi 0.50, water 0.21, shadows 0.00, raster 0.59, culling 0.22, multisampling 0.11, screen reflections 0.15, post 0.19
+  off air light           : frame 9.15 (+0.35), shading 6.39 (+0.08), gi 0.50, water 0.21, shadows 0.00, raster 0.59, culling 0.22, multisampling 0.11, screen reflections 0.15, post 0.19
+  off character occlusion : frame 9.13 (+0.34), shading 6.35 (+0.05), gi 0.50, water 0.21, shadows 0.00, raster 0.59, culling 0.22, multisampling 0.11, screen reflections 0.15, post 0.19
+  off wind                : frame 9.15 (+0.36), shading 6.36 (+0.05), gi 0.51, water 0.21, shadows 0.00, raster 0.59, culling 0.22, multisampling 0.11, screen reflections 0.15, post 0.19
+  off grow pixels 0       : frame 8.88 (+0.09), shading 6.44 (+0.13), gi 0.51, water 0.21, shadows 0.00, raster 0.56, culling 0.22, multisampling 0.11, screen reflections 0.15, post 0.19
+  view lighting       : frame 8.94, shading 6.32
+  view diffuse_light  : frame 8.77, shading 6.42
+  view specular_light : frame 8.78, shading 6.36
+  view bounce_light   : frame 8.89, shading 6.32
+
+== shore: camera [-120.0, 25.1, 67.3]; triangles 2170886, instances drawn 22626, multisampled True, planar water False, lights 0
+all on: frame 9.55, shading 5.42, gi 0.58, water 1.74, shadows 0.00, raster 0.24, culling 0.14, multisampling 0.10, screen reflections 0.15, post 0.21
+  every pass: frame 9.55, shading 5.42, water 1.74, gi 0.58, raster 0.24, ambient occlusion 0.21, post 0.21, HZB 0.16, screen reflections 0.15, culling 0.14, contact shadows 0.10, multisampling 0.10, anti-aliasing 0.07
+  off multisampling       : frame 8.01 (-1.54), shading 4.16 (-1.26), gi 0.58, water 1.74, shadows 0.00, raster 0.13, culling 0.14, multisampling 0.00, screen reflections 0.15, post 0.21
+  off gi                  : frame 7.70 (-1.84), shading 4.11 (-1.31), gi 0.00, water 1.75, shadows 0.00, raster 0.24, culling 0.14, multisampling 0.10, screen reflections 0.15, post 0.21
+  off reflections         : frame 8.14 (-1.41), shading 5.17 (-0.25), gi 0.58, water 0.73, shadows 0.00, raster 0.25, culling 0.14, multisampling 0.10, screen reflections 0.00, post 0.20
+  off screen reflections  : frame 8.16 (-1.39), shading 5.16 (-0.25), gi 0.59, water 0.75, shadows 0.00, raster 0.24, culling 0.14, multisampling 0.10, screen reflections 0.00, post 0.20
+  off glossy              : frame 9.62 (+0.07), shading 5.39 (-0.03), gi 0.59, water 1.79, shadows 0.00, raster 0.24, culling 0.14, multisampling 0.10, screen reflections 0.06, post 0.21
+  off sun shadows         : frame 7.72 (-1.82), shading 4.02 (-1.40), gi 0.59, water 1.36, shadows 0.00, raster 0.24, culling 0.14, multisampling 0.10, screen reflections 0.15, post 0.21
+  off shadow softness 0   : frame 9.39 (-0.15), shading 5.24 (-0.18), gi 0.59, water 1.70, shadows 0.00, raster 0.24, culling 0.14, multisampling 0.10, screen reflections 0.15, post 0.21
+  off ambient occlusion   : frame 8.86 (-0.69), shading 5.16 (-0.26), gi 0.58, water 1.74, shadows 0.00, raster 0.24, culling 0.14, multisampling 0.10, screen reflections 0.15, post 0.21
+  off contact shadows     : frame 9.45 (-0.09), shading 5.34 (-0.08), gi 0.58, water 1.77, shadows 0.00, raster 0.24, culling 0.14, multisampling 0.10, screen reflections 0.15, post 0.21
+  off planar water        : frame 9.59 (+0.04), shading 5.40 (-0.02), gi 0.58, water 1.76, shadows 0.00, raster 0.24, culling 0.14, multisampling 0.10, screen reflections 0.15, post 0.21
+  off water               : frame 7.79 (-1.76), shading 5.37 (-0.05), gi 0.58, water 0.00, shadows 0.00, raster 0.25, culling 0.14, multisampling 0.10, screen reflections 0.15, post 0.19
+  off physical sky        : frame 9.61 (+0.06), shading 5.39 (-0.02), gi 0.57, water 1.75, shadows 0.00, raster 0.24, culling 0.14, multisampling 0.10, screen reflections 0.15, post 0.21
+  off air light           : frame 9.70 (+0.15), shading 5.40 (-0.02), gi 0.59, water 1.81, shadows 0.00, raster 0.24, culling 0.14, multisampling 0.10, screen reflections 0.15, post 0.21
+  off character occlusion : frame 9.61 (+0.06), shading 5.46 (+0.04), gi 0.58, water 1.71, shadows 0.00, raster 0.24, culling 0.14, multisampling 0.10, screen reflections 0.15, post 0.21
+  off wind                : frame 9.52 (-0.03), shading 5.35 (-0.07), gi 0.58, water 1.75, shadows 0.00, raster 0.24, culling 0.14, multisampling 0.10, screen reflections 0.15, post 0.21
+  off grow pixels 0       : frame 9.58 (+0.04), shading 5.42 (+0.00), gi 0.58, water 1.73, shadows 0.00, raster 0.24, culling 0.14, multisampling 0.10, screen reflections 0.15, post 0.21
+  view lighting       : frame 7.74, shading 5.36
+  view diffuse_light  : frame 7.73, shading 5.37
+  view specular_light : frame 7.72, shading 5.38
+  view bounce_light   : frame 7.76, shading 5.37
