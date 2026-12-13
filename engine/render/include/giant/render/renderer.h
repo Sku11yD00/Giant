@@ -1118,6 +1118,11 @@ struct RenderSettings {
     // shadow_pages_per_frame), so their shadows sway too.
     float wind_distance = 150.0f;
     u32 wind_shadow_pages_per_frame = 32;
+    // Pages under a giant whose joints moved (she walks, turns, grows) drawn
+    // past shadow_pages_per_frame a frame at most, finest levels (nearest the
+    // camera) first: her shadow kept up with her near the player, not drawn
+    // a piece at a time from several moments. 0: none past the budget.
+    u32 giant_shadow_pages_per_frame = 96;
     // Growing: every mesh vertex is drawn this many pixels further out
     // across the screen (texels, in the sun's shadow pages), along the way
     // its mesh says it grows (geometry's grow_directions). At a half, the
@@ -1535,6 +1540,7 @@ struct RenderStats {
     u32 shadow_capacity = 0;  // the pool, pages
     u32 shadow_drawn = 0;     // pages drawn this frame
     u32 shadow_swayed = 0;    // of them, drawn again for what sways on them (RenderSettings::wind_shadow_pages_per_frame)
+    u32 shadow_giant = 0;     // of them, under a giant that moved, past the budget (RenderSettings::giant_shadow_pages_per_frame)
     // A sun step under way: the view before it is still held (shown first until the new one is
     // whole, then faded from), and how much of the new one shows (1 with no step under way).
     bool shadow_previous = false;

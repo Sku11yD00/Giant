@@ -7,7 +7,7 @@ import tempfile
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from sandbox import (ALWAYS_OK, FOREST_FROM, GROW_BY, HALF, HER_START, HOUSES_A_SIDE, HOUSE_SPACING,  # noqa: E402
                      PICK_UP_FROM, PLAYER_START, POND, SIZES, SQUARE, STREET_HALF, TOWN_RADIUS, crates,
-                     forest_areas, grove_areas, houses, hud_screen, key_plan, lanterns, note_for, Notes, NOTE_SECONDS, parse,
+                     forest_areas, grove_areas, houses, hud_screen, key_plan, lanterns, note_for, Notes, NOTE_SECONDS, parse, remembered,
                      place_characters, rest_clip, stalls,
                      townsfolk, tree_kit, tree_reach, TREE_REACH, TREES)
 
@@ -156,6 +156,35 @@ def main():
                        "--animations", idle, "--hidden"])
         check(moves["animations"] == [idle.replace("\\", "/"), walk.replace("\\", "/")] and moves["check"]
               and moves["options"] == ["--hidden"], f"--animations takes the files up to the next option, each once: {moves}")
+        # The character given is remembered beside it and used again when none is given; not with --mannequin or
+        # --check, nor once its files are gone.
+        last = os.path.join(folder, "last.json")
+        given = parse(["sandbox.py", "editor", "--character", mine, "--animations", idle, walk])
+        check(remembered(given, last) == given and os.path.isfile(last), "a character given is remembered")
+        again = remembered(parse(["sandbox.py", "editor"]), last)
+        check(again["character"] == given["character"] and again["animations"] == given["animations"],
+              f"none given: the last one again: {again}")
+        check(remembered(parse(["sandbox.py", "editor", "--mannequin"]), last)["character"] is None,
+              "--mannequin: the stand-in")
+        check(remembered(parse(["sandbox.py", "editor", "--check"]), last)["character"] is None, "--check: as given")
+        other = os.path.join(folder, "other.glb")
+        open(other, "wb").close()
+        remembered(parse(["sandbox.py", "editor", "--character", other, "--check"]), last)
+        check(remembered(parse(["sandbox.py", "editor"]), last)["character"] == given["character"],
+              "--check with a character remembers nothing")
+        more = os.path.join(folder, "run.fbx")
+        open(more, "wb").close()
+        added = remembered(parse(["sandbox.py", "editor", "--animations", more, walk]), last)
+        check(added["character"] == given["character"] and added["animations"] == given["animations"] + [more.replace("\\", "/")],
+              f"--animations alone: added to the remembered character's: {added}")
+        check(remembered(parse(["sandbox.py", "editor"]), os.path.join(folder, "none.json"))["character"] is None,
+              "nothing remembered: the stand-in")
+        with open(last, "w", encoding="utf-8") as f:
+            f.write('{"character": "' + os.path.join(folder, "gone.fbx").replace("\\", "/") + '", "animations": []}')
+        check(remembered(parse(["sandbox.py", "editor"]), last)["character"] is None, "its file gone: the stand-in")
+        with open(last, "w", encoding="utf-8") as f:
+            f.write("not json")
+        check(remembered(parse(["sandbox.py", "editor"]), last)["character"] is None, "a broken file: the stand-in")
         fast = parse(["sandbox.py", "editor", "--clock", "20"])
         check(fast["clock"] == 20.0 and fast["options"] == [], f"--clock 20: {fast}")
         for wrong in (["sandbox.py"], ["sandbox.py", "--check"], ["sandbox.py", "editor", "--character"],
@@ -164,8 +193,7 @@ def main():
                       ["sandbox.py", "editor", "--clock", "-1"],
                       ["sandbox.py", "editor", "--character", mine, "--animations"],
                       ["sandbox.py", "editor", "--character", mine, "--animations", "--check"],
-                      ["sandbox.py", "editor", "--character", mine, "--animations", os.path.join(folder, "none.fbx")],
-                      ["sandbox.py", "editor", "--animations", idle]):
+                      ["sandbox.py", "editor", "--character", mine, "--animations", os.path.join(folder, "none.fbx")]):
             try:
                 parse(wrong)
                 check(False, f"{wrong} should be refused")
