@@ -7,6 +7,7 @@
 #include "../chat.h"
 #include "../editor_commands.h"
 #include "../people_list.h"
+#include "../steady_passes.h"
 
 #include "giant/ai/commands.h"
 #include "giant/core/log_history.h"
@@ -15,6 +16,7 @@
 
 #include <array>
 #include <string>
+#include <vector>
 
 namespace giant::editor {
 
@@ -72,6 +74,8 @@ private:
     bool m_show_log = true;
     bool m_show_commands = true;
     bool m_show_engine = true;
+    std::vector<ShownPass> m_gpu_rows; // the Engine panel's GPU pass rows (steady_passes)
+    u64 m_gpu_rows_frame = 0;
     bool m_show_demo = false;
     bool m_layout_built = false;
     bool m_reset_layout = false;
