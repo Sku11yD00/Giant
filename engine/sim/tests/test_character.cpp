@@ -788,3 +788,72 @@ GIANT_TEST("character: growing a little at a time beside a wall it is pushed off
     GIANT_CHECK(s.position.x > 1.5 - static_cast<double>(now.radius) - 0.3);
     GIANT_CHECK(s.on_ground && std::fabs(s.velocity.x) < 0.05f);
 }
+
+GIANT_TEST("character: stands still on a slope it can walk, kinematic or fixed; no creeping down it") {
+    JobSystem jobs(2);
+    PhysicsWorld physics(jobs);
+    physics.add(ground());
+    // 34 degree ramps (as a giant's instep), one fixed, one kinematic (her foot as a body), rising along +x.
+    const auto ramp = [&](double z, Motion motion) {
+        const double a = 34.0 * std::numbers::pi / 180.0;
+        BodyDesc d = box({}, {5.0f, 0.5f, 3.0f}, motion);
+        const float h = static_cast<float>(a * 0.5);
+        d.rotation = {0.0f, 0.0f, std::sin(h), std::cos(h)};
+        d.position = {1.0 + 5.0 * std::cos(a) + 0.5 * std::sin(a), 5.0 * std::sin(a) - 0.5 * std::cos(a), z};
+        return physics.add(d);
+    };
+    ramp(0.0, Motion::fixed);
+    ramp(20.0, Motion::kinematic);
+    CharacterDesc desc;
+    std::vector<CharacterId> on;
+    for (const double z : {0.0, 20.0}) {
+        desc.position = {4.0, 3.0, z}; // dropped onto it halfway up
+        on.push_back(physics.add_character(desc));
+    }
+    run(physics, 1.0);
+    std::vector<CharacterState> was;
+    for (const CharacterId c : on) was.push_back(state(physics, c));
+    run(physics, 5.0);
+    for (usize i = 0; i < on.size(); ++i) {
+        const CharacterState s = state(physics, on[i]);
+        GIANT_CHECK(was[i].on_ground && s.on_ground && !s.on_steep);
+        GIANT_CHECK(std::fabs(s.position.x - was[i].position.x) < 0.03 && std::fabs(s.position.y - was[i].position.y) < 0.03);
+    }
+}
+
+GIANT_TEST("character: climbing, gets up onto a ledge too high to step, its face low and its top a walkable slope") {
+    JobSystem jobs(2);
+    PhysicsWorld physics(jobs);
+    physics.add(ground());
+    // A 1.2 m face at x = 2 (a giant's toes), its top rising back at 34 degrees from there (her instep).
+    physics.add(box({4.0, 0.6, 0.0}, {2.0f, 0.6f, 3.0f}));
+    const double a = 34.0 * std::numbers::pi / 180.0;
+    BodyDesc top = box({}, {4.0f, 0.5f, 3.0f});
+    const float h = static_cast<float>(a * 0.5);
+    top.rotation = {0.0f, 0.0f, std::sin(h), std::cos(h)};
+    top.position = {2.0 + 4.0 * std::cos(a) + 0.5 * std::sin(a), 1.2 + 4.0 * std::sin(a) - 0.5 * std::cos(a), 0.0};
+    const BodyId slope = physics.add(top);
+    CharacterDesc desc;
+    desc.position = {0.0, 0.0, 0.0};
+    const CharacterId walker = physics.add_character(desc);
+    run(physics, 0.3);
+    // Not climbing: stopped at the face.
+    physics.set_character_input(walker, {{1.5f, 0.0f, 0.0f}});
+    run(physics, 2.0);
+    CharacterState s = state(physics, walker);
+    GIANT_CHECK(s.position.y < 0.1 && s.position.x < 1.75);
+    // Climbing: up onto it, then walking on up the slope.
+    CharacterInput in{{1.5f, 0.0f, 0.0f}};
+    in.climb = true;
+    physics.set_character_input(walker, in);
+    bool up = false;
+    for (int i = 0; i < 3 * 60 && !up; ++i) {
+        physics.step(1.0 / 60.0);
+        s = state(physics, walker);
+        up = s.on_ground && !s.climbing && !s.mantling && s.position.y > 1.15 && s.position.x > 2.0;
+    }
+    GIANT_CHECK(up && s.ground == slope);
+    run(physics, 1.0);
+    s = state(physics, walker);
+    GIANT_CHECK(s.on_ground && s.position.y > 1.5);
+}

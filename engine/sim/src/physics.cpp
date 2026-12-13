@@ -1336,6 +1336,29 @@ struct PhysicsWorld::Impl {
             // (A jump asked for is a jump, not a push off a wall just met.)
             if (!c.input.climb || c.climb_wait > 0.0f || c.jump_wait > 0.0f || want.LengthSq() < 0.25f) return false;
             const JPH::Vec3 dir = want.Normalized();
+            // A ledge too high to step onto and low enough to reach over (a giant's toes, a wall to
+            // the waist), its top ground it can stand on, even sloping back (her instep): pulled up
+            // onto it at once, as onto a wall's top climbed (its face may be too low for the chest
+            // to hold, and its top a slope it can walk, which is no wall).
+            if (const std::optional<Hit> face = look(feet + up * (c.desc.step_height + 0.05f), dir, r + 0.35f);
+                face && !face->dynamic && std::fabs(face->normal.y) < steep) {
+                const float past = face->distance + r + 0.05f;
+                const std::optional<Hit> ledge = look(feet + up * (h + 0.1f) + dir * past, -up, h + 0.1f - c.desc.step_height);
+                if (ledge && !ledge->dynamic && ledge->normal.y >= steep && ledge->point.y > feet.GetY() + c.desc.step_height &&
+                    ledge->point.y < feet.GetY() + h + 0.05) {
+                    // (Raised as far as its round foot stands off a slope there.)
+                    const float lift = r / std::max(ledge->normal.y, steep) - r;
+                    const JPH::RVec3 to = to_jolt(ledge->point) + up * (lift + 0.02f);
+                    const JPH::RVec3 risen(feet.GetX(), to.GetY(), feet.GetZ());
+                    if (clear_at(c, risen) && clear_at(c, (risen + to) * 0.5) && clear_at(c, to)) {
+                        c.climbing = true;
+                        c.wall = face->body;
+                        c.wall_normal = from_jolt(-dir);
+                        start_mantle(c, feet, to, *ledge);
+                        return climb_step(c, dt);
+                    }
+                }
+            }
             // (Or its head, where what it walks into leans out over it and stops it there first:
             // the underside of a giant's limb. It holds on by its chest all the same, below, which
             // reaches a quarter metre further: an overhang whose face at chest height is further
@@ -1382,7 +1405,7 @@ struct PhysicsWorld::Impl {
             const JPH::RVec3 above = feet + up * (h + 0.6f) - n * (r + 0.4f);
             const std::optional<Hit> ledge = look(above, -up, h + 0.6f);
             if (ledge && ledge->normal.y >= steep && ledge->point.y > feet.GetY() + 0.3) {
-                const JPH::RVec3 to = to_jolt(ledge->point) + up * 0.02f;
+                const JPH::RVec3 to = to_jolt(ledge->point) + up * (r / std::max(ledge->normal.y, steep) - r + 0.02f);
                 // Room on the way: risen beside the wall, halfway over, and there.
                 const JPH::RVec3 risen(feet.GetX(), to.GetY(), feet.GetZ());
                 if (clear_at(c, risen) && clear_at(c, (risen + to) * 0.5) && clear_at(c, to)) {
@@ -1522,7 +1545,12 @@ struct PhysicsWorld::Impl {
         // given: walking up a slope rises without leaving it.
         const bool towards_ground = c.vertical - ground.GetY() < 0.1f;
         JPH::Vec3 out;
+        // On ground it can walk, gravity presses it into the ground and no more: none of it along a
+        // slope, down which it would creep (a giant's instep) while standing still.
+        JPH::Vec3 pull = gravity;
         if (cv.GetGroundState() == JPH::CharacterVirtual::EGroundState::OnGround && towards_ground) {
+            const JPH::Vec3 normal = cv.GetGroundNormal();
+            if (normal.GetY() > 0.0f) pull = normal * gravity.Dot(normal);
             // Walking: its speed over the ground, carried along with it.
             const JPH::Vec3 ground_flat(ground.GetX(), 0.0f, ground.GetZ());
             const JPH::Vec3 over = JPH::Vec3(v.GetX(), 0.0f, v.GetZ()) - ground_flat;
@@ -1542,7 +1570,7 @@ struct PhysicsWorld::Impl {
             out = approach(flat, want, c.input.air_acceleration * dt) + up * vy;
             c.jump_wait = std::max(0.0f, c.jump_wait - dt);
         }
-        out += gravity * dt;
+        out += pull * dt;
         // A fall's speed has an end (air): no endless speed-up into a world still empty.
         out.SetY(std::clamp(out.GetY(), -k_max_character_speed, k_max_character_speed));
         c.vertical = out.GetY();
