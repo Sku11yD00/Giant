@@ -3555,7 +3555,7 @@ const Renderer::CellLook* Renderer::cell_look(const FrameInput& frame, const Cel
     look.holes.clear(); // (its room kept)
     look.kept.clear();
     look.square.assign(cell.count, 0);
-    look.places.assign(cell.count, {});
+    look.places = {}; // (worked out again when split: split_places)
     m_look_spheres.clear();
     constexpr double inf = std::numeric_limits<double>::infinity();
     look.lo = look.at_lo = {inf, inf, inf};
@@ -3604,7 +3604,6 @@ const Renderer::CellLook* Renderer::cell_look(const FrameInput& frame, const Cel
             look.lo = {std::min(look.lo.x, centre.x - r), std::min(look.lo.y, centre.y - r), std::min(look.lo.z, centre.z - r)};
             look.hi = {std::max(look.hi.x, centre.x + r), std::max(look.hi.y, centre.y + r), std::max(look.hi.z, centre.z + r)};
             m_look_spheres.push_back({i - cell.first, centre, r});
-            look.places[i - cell.first] = {centre, r};
         }
         // (A place or sphere not finite leaves the boxes wrong: `finite` then makes the look unusable, and
         // the cell is looked at one by one.)
@@ -3618,6 +3617,8 @@ const Renderer::CellLook* Renderer::cell_look(const FrameInput& frame, const Cel
     for (CellLook::Square& q : look.squares) {
         q.lo = {inf, inf, inf};
         q.hi = {-inf, -inf, -inf};
+        q.at_lo = {inf, inf, inf};
+        q.at_hi = {-inf, -inf, -inf};
         q.stand_ins_stamp = 0;
     }
     if (look.usable) {
@@ -3634,9 +3635,31 @@ const Renderer::CellLook* Renderer::cell_look(const FrameInput& frame, const Cel
             const double r = b.radius;
             q.lo = {std::min(q.lo.x, c.x - r), std::min(q.lo.y, c.y - r), std::min(q.lo.z, c.z - r)};
             q.hi = {std::max(q.hi.x, c.x + r), std::max(q.hi.y, c.y + r), std::max(q.hi.z, c.z + r)};
+            q.at_lo = {std::min(q.at_lo.x, at.x), std::min(q.at_lo.y, at.y), std::min(q.at_lo.z, at.z)};
+            q.at_hi = {std::max(q.at_hi.x, at.x), std::max(q.at_hi.y, at.y), std::max(q.at_hi.z, at.z)};
         }
     }
     return look.usable ? &look : nullptr;
+}
+
+void Renderer::split_places(const FrameInput& frame, const CellRange& cell, CellLook& look) {
+    if (look.places.size() == cell.count) return;
+    look.places.assign(cell.count, {});
+    usize kept = 0;
+    for (u32 r = 0; r < cell.count; ++r) {
+        if (kept < look.kept.size() && look.kept[kept] == r) {
+            ++kept;
+            continue;
+        }
+        const Instance& in = frame.instances[cell.first + r];
+        if (in.mesh == k_no_mesh) continue;
+        const geometry::ClusterMesh* m = mesh(in.mesh);
+        if (m == nullptr) continue; // (not so in a usable look)
+        // (As cell_look and left_to_voxels work it out.)
+        const geometry::Sphere& b = m->bounds;
+        const Vec3 c = rotate(in.rotation, Vec3{b.center.x * in.scale.x, b.center.y * in.scale.y, b.center.z * in.scale.z});
+        look.places[r] = {in.position + DVec3{c.x, c.y, c.z}, static_cast<double>(stand_in_radius_of(*m, in.scale))};
+    }
 }
 
 namespace {
@@ -3760,9 +3783,10 @@ void Renderer::sway_shadows(const FrameInput& frame) {
             }
             // A cell drawn whole, all of whose materials sway and none of whose meshes is skinned: by its
             // squares' boxes (CellLook::squares, round its instances' spheres), as tall as its tallest
-            // sways, faded as its square's nearest point would be (no less than any of its instances': a
-            // square in the outer third of the wind's distance has its pages drawn again a little more
-            // than one by one would, not each of its instances read every frame); its kept ones one by one.
+            // sways, faded as an instance at the nearest point of the box round its places would be (no
+            // less than any of its instances', which fade by their places: a square in the outer third of
+            // the wind's distance has its pages drawn again a little more than one by one would, not each
+            // of its instances read every frame); its kept ones one by one.
             const CellLook& look = *c.look;
             bool all_sway = look.material_count > 0;
             for (u32 k = 0; all_sway && k < look.material_count; ++k) {
@@ -3784,7 +3808,7 @@ void Renderer::sway_shadows(const FrameInput& frame) {
                 if (std::isfinite(reach)) {
                     for (const CellLook::Square& q : look.squares) {
                         if (!(q.lo.x <= q.hi.x) || !(reach > 0.0f)) continue;
-                        const float away = static_cast<float>(std::sqrt(nearest2(q.lo, q.hi, eye)));
+                        const float away = static_cast<float>(std::sqrt(nearest2(q.at_lo, q.at_hi, eye)));
                         const float fade = std::clamp((distance - away) / (distance / 3.0f), 0.0f, 1.0f);
                         if (fade > 0.0f) add(q.lo, q.hi, reach * fade);
                     }
@@ -4747,6 +4771,9 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
                 may_go = !(look->materials[k] < frame.materials.size() && frame.materials[look->materials[k]].glass);
             }
             const bool past = !whole && may_go && nearest2(look->lo, look->hi, frame.view.position) > past_from * past_from;
+            if (!(!whole && may_go && !past) && !m_cell_looks[ci].places.empty()) {
+                m_cell_looks[ci].places = {}; // (no longer across the distance)
+            }
             if (past) {
                 ++m_cells_past;
                 if (past_cell(c, *look)) ++m_cells_held;
@@ -4771,6 +4798,7 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
                 // Each instance: 0 a hole, 1 drawn (a kept one, or within the distance), 2 past it (the voxel
                 // world's where it holds their square). Those of a square across the distance are measured one by one, but
                 // asked of the voxel world with the rest of their square, once (a square not held: drawn as meshes).
+                split_places(frame, c, m_cell_looks[ci]);
                 m_split_marks.assign(c.count, 1);
                 for (const u32 h : look->holes) m_split_marks[h] = 0;
                 usize kept = 0;

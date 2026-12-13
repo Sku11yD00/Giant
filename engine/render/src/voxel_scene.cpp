@@ -1583,6 +1583,7 @@ void VoxelScene::remove_range(u32 first, u32 count) {
         queue_old(m_copies[i].box);
     }
     m_copies.erase(m_copies.begin() + first, m_copies.begin() + first + count);
+    ++m_copies_stamp; // (the copies after them move down)
     m_copy_mesh.erase(m_copy_mesh.begin() + first, m_copy_mesh.begin() + first + count);
     m_copy_material.erase(m_copy_material.begin() + first, m_copy_material.begin() + first + count);
     grid_rebuild();
