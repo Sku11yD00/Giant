@@ -47,6 +47,7 @@ usize scatter_candidates(const ScatterLayer& layer, CellCoord cell) {
         const Span x = squares(cell.x, spacing), z = squares(cell.z, spacing);
         return static_cast<usize>(x.last - x.first + 1) * static_cast<usize>(z.last - z.first + 1);
     };
+    if (layer.dense) return 0; // grown on the GPU, not placed
     if (!layer.graph) return count(layer.spacing);
     usize sum = 0; // each sample node's, over the cell
     for (const ScatterNode& n : layer.graph->nodes) {
@@ -64,7 +65,7 @@ namespace {
 template <typename Each>
 void for_points(const ScatterLayer& layer, const Terrain& terrain, double x0, double z0, double x1, double z1,
                 const Each& each, bool hidden_too = false) {
-    if ((!layer.visible && !hidden_too) || layer.items.empty()) return;
+    if ((!layer.visible && !hidden_too) || layer.dense || layer.items.empty()) return; // (dense: the GPU grows it)
     if (!(layer.spacing >= k_min_scatter_spacing) || !(layer.density > 0.0f)) return;
     double total_weight = 0.0;
     for (const ScatterItem& item : layer.items) total_weight += std::max(0.0f, item.weight);
@@ -165,11 +166,11 @@ struct Avoided {
 } // namespace
 
 void scatter_detail::layer_points_in(std::span<const ScatterLayer> layers, usize index, const Terrain& terrain,
-                                     const Box& box, std::vector<GroundXZ>& out) {
+                                     const Box& box, std::vector<GroundXZ>& out, const ScatterFeatures* features) {
     const ScatterLayer& layer = layers[index];
     if (layer.graph) {
         std::vector<Placement> placed;
-        graph_placements(layers, index, terrain, box, placed);
+        graph_placements(layers, index, terrain, box, placed, features);
         for (const Placement& p : placed) out.push_back({p.x, p.z});
         return;
     }
@@ -181,7 +182,8 @@ void scatter_detail::layer_points_in(std::span<const ScatterLayer> layers, usize
 namespace {
 
 // A hidden layer is avoided all the same (hiding one to look under it moves nothing else).
-Avoided avoided_near(std::span<const ScatterLayer> layers, usize index, const Terrain& terrain, CellCoord cell) {
+Avoided avoided_near(std::span<const ScatterLayer> layers, usize index, const Terrain& terrain, CellCoord cell,
+                     const ScatterFeatures* features) {
     Avoided out;
     const ScatterLayer& layer = layers[index];
     std::vector<GroundXZ> near;
@@ -205,7 +207,7 @@ Avoided avoided_near(std::span<const ScatterLayer> layers, usize index, const Te
                         Box{cell.x * k_cell_size, cell.z * k_cell_size, (cell.x + 1) * k_cell_size,
                             (cell.z + 1) * k_cell_size}
                             .grown(d),
-                        near);
+                        near, features);
         for (const GroundXZ& p : near) {
             const i64 bx = std::clamp<i64>(static_cast<i64>(std::floor((p.x - g.x0) / g.bin)), 0, g.side - 1);
             const i64 bz = std::clamp<i64>(static_cast<i64>(std::floor((p.z - g.z0) / g.bin)), 0, g.side - 1);
@@ -227,19 +229,19 @@ float scale_of(const ScatterItem& item, u64 h4) {
 // scatter_cell and scatter_canopy walk the same points.
 template <typename Each>
 void for_placements(std::span<const ScatterLayer> layers, usize index, const Terrain& terrain, CellCoord cell,
-                    const Each& each) {
+                    const ScatterFeatures* features, const Each& each) {
     const ScatterLayer& layer = layers[index];
-    if (!layer.visible || layer.items.empty()) return;
+    if (!layer.visible || layer.dense || layer.items.empty()) return;
     const Box box{cell.x * k_cell_size, cell.z * k_cell_size, (cell.x + 1) * k_cell_size, (cell.z + 1) * k_cell_size};
     if (layer.graph) {
         std::vector<Placement> placed;
-        graph_placements(layers, index, terrain, box, placed);
+        graph_placements(layers, index, terrain, box, placed, features);
         for (const Placement& p : placed) {
             if (cell_of({p.x, 0.0, p.z}) == cell) each(p); // not another cell's
         }
         return;
     }
-    const Avoided avoided = avoided_near(layers, index, terrain, cell);
+    const Avoided avoided = avoided_near(layers, index, terrain, cell, features);
     for_points(layer, terrain, box.x0, box.z0, box.x1, box.z1,
                [&](double x, double z, double ground, const Vec3& normal, u32 item, u64 h4, u64 h5) {
                    if (!(cell_of({x, 0.0, z}) == cell)) return; // another cell's
@@ -253,9 +255,9 @@ void for_placements(std::span<const ScatterLayer> layers, usize index, const Ter
 } // namespace
 
 void scatter_cell(std::span<const ScatterLayer> layers, u32 layer_index, const Terrain& terrain, CellCoord cell,
-                  std::vector<ScatterPoint>& out) {
+                  std::vector<ScatterPoint>& out, const ScatterFeatures* features) {
     if (terrain.find(cell) == nullptr || layer_index >= layers.size()) return;
-    for_placements(layers, layer_index, terrain, cell, [&](const Placement& at) {
+    for_placements(layers, layer_index, terrain, cell, features, [&](const Placement& at) {
         const float scale = at.scale;
         const Quat yaw = quat_from_axis_angle({0.0f, 1.0f, 0.0f}, at.yaw);
         Quat tilt{};
@@ -277,7 +279,7 @@ void scatter_cell(std::span<const ScatterLayer> layers, u32 layer_index, const T
 }
 
 Canopy scatter_canopy(std::span<const ScatterLayer> layers, std::span<const std::vector<ScatterShape>> shapes,
-                      const Terrain& terrain, CellCoord cell) {
+                      const Terrain& terrain, CellCoord cell, const ScatterFeatures* features) {
     Canopy out;
     struct Sum {
         double cover = 0.0, ground = 0.0, height = 0.0;
@@ -289,7 +291,7 @@ Canopy scatter_canopy(std::span<const ScatterLayer> layers, std::span<const std:
     const i32 last = static_cast<i32>(k_canopy_columns) - 1;
     for (usize l = 0; l < layers.size() && l < shapes.size(); ++l) {
         const std::vector<ScatterShape>& of = shapes[l];
-        for_placements(layers, l, terrain, cell, [&](const Placement& at) {
+        for_placements(layers, l, terrain, cell, features, [&](const Placement& at) {
             if (at.item >= of.size()) return;
             const ScatterShape& shape = of[at.item];
             const double x = at.x, z = at.z, ground = at.ground;
@@ -387,6 +389,15 @@ std::optional<std::string> check_scatter_layer(const ScatterLayer& l) {
         }
         if (auto bad = check_scatter_graph(*l.graph, l.items.size())) return "its graph: " + *bad;
     }
+    if (l.dense) {
+        if (l.graph || l.area || !l.outline.empty() || !l.avoid.empty()) {
+            return "a dense layer grows about the camera by its own rules: no graph, area, outline or avoid";
+        }
+        if (!range(l.reach, k_min_dense_reach, k_max_dense_reach)) return "a dense layer's reach is 1 to 256 metres";
+        for (const ScatterItem& i : l.items) {
+            if (i.shape == Shape::kit || i.tree) return "a dense layer's items are meshes or built-in shapes (no kits or trees)";
+        }
+    }
     if (l.avoid.size() > k_max_scatter_avoid) return "a layer avoids at most " + std::to_string(k_max_scatter_avoid) + " others";
     for (const ScatterAvoid& a : l.avoid) {
         if (a.layer.empty() || a.layer.size() > k_max_name_bytes) return "an avoid rule names a layer (1 to 128 bytes)";
@@ -440,6 +451,11 @@ std::optional<std::string> check_scatter_layers(std::span<const ScatterLayer> la
         if (other == layers.size()) {
             return "layer \"" + layers[i].name + "\" avoids \"" + name + "\", which is not a layer";
         }
+        if (layers[other].dense) {
+            return "layer \"" + layers[i].name + "\" avoids \"" + name +
+                   "\", which is dense: dense layers grow on the GPU and have no points to keep clear of";
+        }
+
         if (other >= i) {
             return "layer \"" + layers[i].name + "\" avoids \"" + name +
                    "\", which does not come before it: a layer avoids only those before it";
@@ -490,6 +506,31 @@ std::optional<std::string> check_scatter_layers(std::span<const ScatterLayer> la
         }
     }
     return std::nullopt;
+}
+
+namespace {
+ScatterLayer blank_dense(const ScatterLayer& l) {
+    ScatterLayer b;
+    b.name = l.name;
+    b.dense = true;
+    return b;
+}
+} // namespace
+
+std::vector<ScatterLayer> placed_layers(std::span<const ScatterLayer> layers) {
+    std::vector<ScatterLayer> out;
+    out.reserve(layers.size());
+    for (const ScatterLayer& l : layers) out.push_back(l.dense ? blank_dense(l) : l);
+    return out;
+}
+
+bool same_placed_layers(std::span<const ScatterLayer> layers, std::span<const ScatterLayer> placed) {
+    if (layers.size() != placed.size()) return false;
+    for (usize i = 0; i < layers.size(); ++i) {
+        const ScatterLayer& l = layers[i];
+        if (l.dense ? !(placed[i].dense && placed[i].name == l.name) : !(l == placed[i])) return false;
+    }
+    return true;
 }
 
 } // namespace giant::world

@@ -520,6 +520,11 @@ constexpr usize k_max_scatter_avoid = 8;
 constexpr float k_max_scatter_avoid_distance = 32.0f; // metres: within the cells round a cell
 constexpr float k_scatter_avoid_reach = 4.0f; // an avoid distance is at most this many of the avoided layer's spacings
 constexpr usize k_max_scatter_outline = 256;          // points
+// Dense layers (ScatterLayer::dense): items drawn over all of them (the
+// renderer's foliage kinds), and how far one grows from the camera.
+constexpr usize k_max_dense_scatter_kinds = 16;
+constexpr float k_min_dense_reach = 1.0f;
+constexpr float k_max_dense_reach = 256.0f;
 
 constexpr float k_min_scatter_spacing = 0.25f; // metres
 constexpr float k_max_scatter_spacing = 1000.0f;
@@ -546,8 +551,18 @@ enum class ScatterOp : u8 {
     avoid_layer, // drops points within `distance` of `layer`'s (an earlier layer avoiding nothing)
     items,       // gives each point one of `items` (indices into the layer's items), by weight
     merge,       // all its inputs' points, in order
+    distance_to, // keeps points `min` to `max` metres from the world's `to` (water, a path), fading over `fade`
+    along,       // points every `spacing` metres along the world's `to` lines, `offset` out from their edge; no inputs
+    around,      // `count` points `min` to `max` metres round each place tagged `match`; no inputs
 };
 enum class ScatterPruneBy : u8 { random, larger, denser };
+// What in the world a distance_to, along or around node looks at (see scatter_graph.h's ScatterFeatures):
+// water (lakes' shores, rivers' banks, the sea where the ground is under it), rivers (the recipe's and
+// the water's), paths (the recipe's), places (people's places, by tag).
+enum class ScatterFeature : u8 { water, rivers, paths, places };
+// Which side of a line along puts its points: both, left or right (looking downstream, or from a
+// path's first point), or on its middle.
+enum class ScatterSides : u8 { both, left, right, middle };
 struct ScatterNode {
     std::string id; // unique in the graph
     ScatterOp op = ScatterOp::sample;
@@ -573,6 +588,12 @@ struct ScatterNode {
     ScatterPruneBy by = ScatterPruneBy::random; // prune
     std::string layer;                          // avoid_layer
     std::vector<u32> items;                     // items: the layer's items' indices
+    ScatterFeature to = ScatterFeature::water;  // distance_to, along, around (places)
+    std::string match;                          // distance_to, along: a name (empty: all); around: a tag
+    float fade = 0.0f;                          // distance_to: metres inside min and max the density fades over
+    float offset = 0.0f;                        // along: metres out from the line's edge (middle: from its middle)
+    ScatterSides sides = ScatterSides::both;    // along
+    u32 count = 8;                              // around: points round each place
     bool operator==(const ScatterNode&) const = default;
 };
 struct ScatterGraph {
@@ -608,6 +629,14 @@ struct ScatterLayer {
     // avoid are then not used; area, outline and avoid must be left out:
     // they are nodes of the graph).
     std::optional<ScatterGraph> graph;
+    // Dense: grass, twigs, pebbles. Not placed per cell but grown by the
+    // GPU each frame within `reach` metres of the camera (thinned out over
+    // its last third), bent by stomps and torn out by deep ones. Its items
+    // are meshes or built-in shapes (no kits or trees); it has no area,
+    // outline, avoid rules or graph, and no layer avoids it. At most
+    // k_max_dense_scatter_kinds items over all dense layers are drawn.
+    bool dense = false;
+    float reach = 40.0f; // dense only: k_min_dense_reach to k_max_dense_reach metres
     u32 seed = 1;
     bool visible = true;
     bool operator==(const ScatterLayer&) const = default;

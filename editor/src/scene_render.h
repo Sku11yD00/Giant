@@ -8,6 +8,7 @@
 #include "giant/render/renderer.h"
 #include "giant/sim/forest.h"
 #include "giant/sim/scene_physics.h"
+#include "giant/world/crush_map.h"
 #include "giant/world/scene.h"
 
 #include <algorithm>
@@ -204,6 +205,10 @@ struct SceneFrame {
     // Materials nothing uses stay in the table (they come back when used
     // again) until more than this many, and more than the used ones.
     usize compact_unused_over = 256;
+    // Dense scatter layers' items as the GPU's foliage kinds (FrameInput::foliage), made
+    // each frame; each kind holds one user of its material (foliage_held, last frame's).
+    std::vector<render::FoliageKind> foliage;
+    std::vector<u32> foliage_held;
     std::vector<u32> scratch;
     std::vector<u32> piece_counts; // scratch: instances each piece of a moved kit draws
 
@@ -384,6 +389,31 @@ private:
     u64 m_identity = 0;
     double m_tile_size = 0.0;
     u32 m_samples = 0;
+    usize m_sent = 0;
+};
+
+// Keeps the renderer's GPU foliage ground (Renderer::set_foliage_heights,
+// set_foliage_crush) the terrain's and the stomps': once a frame, the tiles
+// within `reach` metres (and a tile more) of `around` whose heights are new
+// or changed, the crushed tiles among them (`crushed`: CrushMap tiles
+// changed since last frame, PhysicsState::take_crushed), and those tiles
+// left two tiles behind taken away. Reach 0: all taken away. Crush only
+// with the terrain on world cells (its tiles k_cell_size square).
+class FoliageGroundSync {
+public:
+    void update(const world::Terrain& terrain, const world::CrushMap& crush, std::span<const world::CellCoord> crushed,
+                const DVec3& around, double reach, render::Renderer& renderer);
+    usize tiles() const { return m_heights.size(); } // tiles whose heights it gave
+    usize sent() const { return m_sent; }             // heights and crush tiles handed over by the last update
+
+private:
+    void drop(render::Renderer& renderer);
+
+    u64 m_identity = 0;
+    double m_tile_size = 0.0;
+    u32 m_samples = 0;
+    std::unordered_map<world::CellCoord, u64, world::CellCoordHash> m_heights; // given: their version
+    std::unordered_set<world::CellCoord, world::CellCoordHash> m_crush;         // given
     usize m_sent = 0;
 };
 

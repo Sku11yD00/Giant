@@ -11,13 +11,13 @@
 
 namespace giant::render {
 
-usize TerrainPaintStore::KeyHash::operator()(const Key& k) const { return terrain_paint_hash(k.x, k.z); }
+usize GroundTileStore::KeyHash::operator()(const Key& k) const { return terrain_paint_hash(k.x, k.z); }
 
-TerrainPaintStore::~TerrainPaintStore() {
+GroundTileStore::~GroundTileStore() {
     if (m_pool.valid()) m_device.destroy(m_pool);
 }
 
-void TerrainPaintStore::set_grid(double tile_size, u32 samples) {
+void GroundTileStore::set_grid(double tile_size, u32 samples) {
     if (tile_size == m_tile_size && samples == m_samples) return;
     clear();
     if (m_pool.valid()) m_device.destroy(m_pool); // blocks of another size
@@ -28,7 +28,7 @@ void TerrainPaintStore::set_grid(double tile_size, u32 samples) {
     m_samples = samples;
 }
 
-bool TerrainPaintStore::set(i32 x, i32 z, std::vector<u8> weights) {
+bool GroundTileStore::set(i32 x, i32 z, std::vector<u8> weights) {
     if (m_samples == 0) return false;
     const Key key{x, z};
     if (weights.empty()) {
@@ -53,7 +53,7 @@ bool TerrainPaintStore::set(i32 x, i32 z, std::vector<u8> weights) {
     return true;
 }
 
-void TerrainPaintStore::clear() {
+void GroundTileStore::clear() {
     for (const auto& [key, tile] : m_tiles) {
         if (tile.block != ~0u) m_free.push_back(tile.block);
     }
@@ -64,7 +64,7 @@ void TerrainPaintStore::clear() {
     m_full = false;
 }
 
-bool TerrainPaintStore::grow(rhi::CommandList& cmd, u32 blocks) {
+bool GroundTileStore::grow(rhi::CommandList& cmd, u32 blocks) {
     const u64 bytes = block_bytes();
     const u32 most = static_cast<u32>(std::max<u64>(1, m_max_pool_bytes / bytes));
     if (blocks > most) return false;
@@ -72,7 +72,7 @@ bool TerrainPaintStore::grow(rhi::CommandList& cmd, u32 blocks) {
     rhi::BufferDesc desc;
     desc.size = u64{cap} * bytes;
     desc.usage = rhi::BufferUsage::shader_read;
-    desc.name = "terrain paint";
+    desc.name = m_name;
     const rhi::BufferHandle grown = m_device.create_buffer(desc);
     if (!grown.valid()) return false;
     if (m_pool.valid()) {
@@ -87,7 +87,7 @@ bool TerrainPaintStore::grow(rhi::CommandList& cmd, u32 blocks) {
     return true;
 }
 
-bool TerrainPaintStore::update(rhi::CommandList& cmd, u64 budget, bool table, Frame& out) {
+bool GroundTileStore::update(rhi::CommandList& cmd, u64 budget, bool table, Frame& out) {
     out = {};
     const u64 bytes = block_bytes();
     if (!m_waiting.empty() && m_samples != 0) {
@@ -103,8 +103,8 @@ bool TerrainPaintStore::update(rhi::CommandList& cmd, u64 budget, bool table, Fr
                 if (!m_full && m_free.empty() && !grow(cmd, m_blocks + 1)) {
                     m_full = true;
                     if (!m_full_logged) {
-                        log_warning("render", "terrain paint: out of room for " + std::to_string(m_tiles.size()) +
-                                                  " painted tiles; the rest draw unpainted");
+                        log_warning("render", std::string(m_name) + ": out of room for " + std::to_string(m_tiles.size()) +
+                                                  " tiles; the rest are left out");
                         m_full_logged = true;
                     }
                 }

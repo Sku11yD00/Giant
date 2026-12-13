@@ -32,6 +32,20 @@
 //   avoid_layer drops points within `distance` of layer `layer`'s (listed before, avoiding nothing)
 //   items       gives each point one of `items` (the layer's items, by index), by their weights; `seed`
 //   merge       its inputs' points, one after another (1 to 8 inputs)
+//
+// Nodes that look at the world (ScatterFeatures, gathered from the scene):
+//   distance_to keeps points `min` to `max` metres from `to` (`match`: only the water or recipe step of
+//               that name; places: that tag), measured from the edge (negative inside: in the water,
+//               on the path); their density fades to 0 over `fade` metres inside either end. Things
+//               further than 256 m count as far: kept by max 256 (deep inside, by min -256). A lake's
+//               water is inside its shore; the sea's where the ground is under it (-1, or deeper by
+//               the shore of nothing: kept by min -256 only when no lake or river is nearer).
+//   along       points every `spacing` metres (`jitter` along) down `to`'s lines (rivers, paths, and
+//               for water, lakes' shores too), `offset` metres out from the edge on `sides` (both,
+//               left, right; middle: `offset` from the middle line), turned to face along it; `seed`
+//   around      `count` points `min` to `max` metres round each place tagged `match`; `seed`
+// along and around stop at 2^16 points a node (a cell that dense with lines or places is cut
+// short, and is then the same whichever cell asks no more).
 #pragma once
 
 #include "giant/core/types.h"
@@ -51,6 +65,71 @@ const char* to_string(ScatterOp op);
 std::optional<ScatterOp> scatter_op_from_string(std::string_view text);
 const char* to_string(ScatterPruneBy by);
 std::optional<ScatterPruneBy> scatter_prune_by_from_string(std::string_view text);
+const char* to_string(ScatterFeature feature);
+std::optional<ScatterFeature> scatter_feature_from_string(std::string_view text);
+const char* to_string(ScatterSides sides);
+std::optional<ScatterSides> scatter_sides_from_string(std::string_view text);
+
+// What of the world the layers' graphs look at, as the scene has it: only the
+// kinds some graph names, hidden or not (empty when none does). The editor
+// gathers it again only when scatter_world_changed says so, and turns it into
+// ScatterFeatures on a worker.
+struct ScatterFeatureInputs {
+    std::vector<Water> water;
+    std::vector<RecipeStep> lines; // the recipe's rivers and paths that are turned on
+    std::vector<Place> places;
+    bool operator==(const ScatterFeatureInputs&) const = default;
+    bool empty() const { return water.empty() && lines.empty() && places.empty(); }
+};
+ScatterFeatureInputs scatter_feature_inputs(const Scene& scene, std::span<const ScatterLayer> layers);
+ScatterFeatureInputs scatter_feature_inputs(const std::vector<Water>& water, const GroundRecipe& recipe,
+                                            const std::vector<Place>& places, std::span<const ScatterLayer> layers);
+
+// Whether the scene's world differs from `seen` (gathered by scatter_feature_inputs for these
+// layers) where the nodes read it: the shapes, names and tags of what they look at, not a lake's
+// level or the water's colour. Allocates nothing: cheap to ask each frame.
+bool scatter_world_changed(const ScatterFeatureInputs& seen, const Scene& scene, std::span<const ScatterLayer> layers);
+// Where two gatherings differ: a box round each body of water, line or place added, gone or changed
+// (its old and its new place).
+std::vector<ScatterArea> scatter_world_changes(const ScatterFeatureInputs& before, const ScatterFeatureInputs& after);
+// How far from a change in the world the layers' placements can change (metres): the world nodes'
+// reach (distance_to's, along's offset and spacing, around's radius) plus how far past a cell the
+// layers read points.
+double scatter_world_reach(std::span<const ScatterLayer> layers);
+
+// The world's lines (rivers, paths, lakes' shores) as samples (recipe splines about a metre apart,
+// water as drawn), and its places, with the indexes the nodes look things up by; never changed
+// once made, so many cells read it at once.
+struct ScatterLine {
+    ScatterFeature kind = ScatterFeature::water; // water (a lake's shore), rivers (the water's or the recipe's) or paths
+    bool recipe = false;                         // a recipe step's (else a body of water's)
+    bool lake = false;                           // a lake's shore (closed: its last sample is its first)
+    std::string name;
+    u64 seed = 0; // its name and where it starts, hashed (two lines alike in name differ)
+    struct Sample {
+        double x = 0.0, z = 0.0, along = 0.0;
+        float half = 0.0f; // half the width: its edge is this far from the middle
+    };
+    std::vector<Sample> samples;
+    double x0 = 0.0, z0 = 0.0, x1 = 0.0, z1 = 0.0; // its box, widths included
+    float widest = 0.0f;                         // its largest half width
+    // A lake's shore's edges by rows of k_lake_row metres (z), for "is this place in it".
+    std::vector<std::vector<u32>> rows;
+};
+inline constexpr double k_feature_bin = 32.0; // metres a side of the squares lines and places are found by
+inline constexpr double k_lake_row = 8.0;
+struct ScatterFeatures {
+    std::vector<ScatterLine> lines;
+    std::vector<Place> places;
+    std::vector<float> seas; // the seas' levels
+    // Each line's stretch (line, first sample) and each place, by the squares their boxes cover:
+    // (square key, index), sorted.
+    std::vector<std::pair<u32, u32>> stretches;
+    std::vector<std::pair<u64, u32>> stretch_squares, place_squares;
+};
+ScatterFeatures make_scatter_features(const ScatterFeatureInputs& inputs);
+// Whether (x, z) is in a lake's water: inside its shore.
+bool in_lake(const ScatterLine& lake, double x, double z);
 
 // The node a graph hands on as the layer's points (none: the graph has no nodes).
 std::optional<usize> scatter_graph_output(const ScatterGraph& graph);
@@ -89,7 +168,7 @@ struct ScatterGraphInspection {
     u64 placed = 0;
 };
 ScatterGraphInspection inspect_scatter_graph(std::span<const ScatterLayer> layers, usize index, const Terrain& terrain,
-                                             CellCoord cell);
+                                             CellCoord cell, const ScatterFeatures* features = nullptr);
 
 // A graph as the text of its JSON (as a scene saves it), and back: what is
 // wrong with the text, or none.

@@ -14,6 +14,7 @@
 #include "giant/core/types.h"
 
 #include <array>
+#include <limits>
 
 namespace giant::voxel {
 
@@ -166,8 +167,10 @@ public:
     // the sum of their unit `normals` (its facing; zero: +Y), `color` and `coverage` as
     // add_triangle's. One voxel looked at, not every triangle's. `ground`: the terrain's (a far
     // tile in a coarse voxel); a point never lies flat across a voxel (above).
+    // `top`: the highest point of what it stands for (a leafy crown's: Sum::canopy_top; NaN: `at`).
     u32 add_point(const Vec3& at, u32 triangles, float area, const Vec3& normals, const Vec3& color,
-                  bool stand_in = false, float coverage = 1.0f, bool ground = false);
+                  bool stand_in = false, float coverage = 1.0f, bool ground = false,
+                  float top = std::numeric_limits<float>::quiet_NaN());
     // Stand-in triangles added from now on are a tree's leafy crown (or not): a voxel they fill
     // most of is a far wood's (a cut voxel, whole), shaded as the far woods are, not by its own
     // light and facing (voxel_march.slang, resolve.slang).
@@ -210,6 +213,10 @@ private:
         float bare = 0.0f;   // of it, bare wood's (set_canopy)
         float leaves = 0.0f; // of it, leaves' made as triangles, and their colour's sum
         Vec3 leaf_color{};
+        // The highest point of leafy crowns' triangles in the voxel (set_canopy; metres in the brick):
+        // a coarse voxel of crowns is a slab up to it, not a cube (seen from up high, a far wood of
+        // whole voxels was a field of boxes and steps, the owner's PC, 2026-12-12).
+        float canopy_top = -1e30f;
         // Of `own`'s and `stand`'s normals, solid downward faces' (undersides: build), the highest one's height at
         // the voxel's middle, and the highest ground's and lying floor's there (metres in the brick).
         Vec3 under{};

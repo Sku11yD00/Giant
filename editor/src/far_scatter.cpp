@@ -351,7 +351,7 @@ void FarScatter::look(const world::Scene& scene, const ScatterPlacer& placer, co
         if ((g.held | g.ready) != 0) let_go(group, g, g.held | g.ready);
         return;
     }
-    const u64 key = mix(hash ^ mix(m_inputs));
+    const u64 key = group_key(hash, group);
     if (key != g.key && g.serial == 0) {
         g.current = 0; // (what is held shows on until its new one comes)
     }
@@ -359,6 +359,18 @@ void FarScatter::look(const world::Scene& scene, const ScatterPlacer& placer, co
         g.queued = true;
         m_queue.push_back(group);
     }
+}
+
+// What a group's canopies are made from: its ground, the layers and shapes, and where the world the
+// graphs read changed near it.
+u64 FarScatter::group_key(u64 hash, world::CellCoord group) const {
+    u64 key = hash ^ mix(m_inputs);
+    if (m_world != nullptr) {
+        const double side = k_group * world::k_cell_size;
+        const double x0 = group.x * side, z0 = group.z * side;
+        key ^= mix(m_world->stamp(x0, z0, x0 + side, z0 + side) + 0x3C6EF372u);
+    }
+    return mix(key);
 }
 
 bool FarScatter::start(const world::Scene& scene, const FarGround* far_ground, world::CellCoord group) {
@@ -371,7 +383,7 @@ bool FarScatter::start(const world::Scene& scene, const FarGround* far_ground, w
     u64 hash = 0;
     const world::Terrain* from = source(scene, far_ground, group, hash, &g);
     if (from == nullptr || g.wanted == 0) return false;
-    const u64 key = mix(hash ^ mix(m_inputs));
+    const u64 key = group_key(hash, group);
     if (key != g.key) g.current = 0;
     const u64 cells = g.wanted & ~g.current;
     if (cells == 0) return false;
@@ -388,7 +400,7 @@ bool FarScatter::start(const world::Scene& scene, const FarGround* far_ground, w
     }
     g.serial = ++m_serial;
     ++m_in_flight;
-    m_jobs.submit(m_jobs_done, [this, group, key, cells, serial = g.serial, ground, layers = m_layers, shapes = m_shapes] {
+    m_jobs.submit(m_jobs_done, [this, group, key, cells, serial = g.serial, ground, layers = m_layers, features = m_world->features(), shapes = m_shapes] {
         Result r;
         r.group = group;
         r.serial = serial;
@@ -396,7 +408,7 @@ bool FarScatter::start(const world::Scene& scene, const FarGround* far_ground, w
         r.cells = cells;
         for (u64 bits = cells; bits != 0; bits &= bits - 1) {
             const u32 bit = static_cast<u32>(std::countr_zero(bits));
-            world::Canopy canopy = world::scatter_canopy(*layers, *shapes, *ground, cell_at(group, bit));
+            world::Canopy canopy = world::scatter_canopy(*layers, *shapes, *ground, cell_at(group, bit), features.get());
             if (!canopy.empty()) r.canopies.emplace_back(bit, canopy);
         }
         const std::lock_guard lock(m_mutex);
@@ -476,8 +488,11 @@ void FarScatter::update(const world::Scene& scene, const ScatterPlacer& placer, 
         m_terrain = scene.terrain.identity();
         drop_all();
     }
-    if (*m_layers != scene.scatter) {
-        m_layers = std::make_shared<const std::vector<world::ScatterLayer>>(scene.scatter);
+    // The world the graphs read is the placer's (made on its worker); where it changed, a group's key
+    // takes its stamp.
+    m_world = &placer.world();
+    if (!world::same_placed_layers(scene.scatter, *m_layers)) {
+        m_layers = std::make_shared<const std::vector<world::ScatterLayer>>(world::placed_layers(scene.scatter));
         ++m_inputs;
         m_shape_wait = 0;
         m_shape_tries = 0;

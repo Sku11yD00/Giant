@@ -886,6 +886,12 @@ float worn_at(const RecipeChannel::Change& c, double x, double z) {
 
 } // namespace
 
+std::vector<RecipePathSample> recipe_path_spline(const std::vector<RecipePathPoint>& path) {
+    std::vector<RecipePathSample> out;
+    for (const SplinePoint& p : spline_of(path)) out.push_back({p.x, p.z, p.along, p.width});
+    return out;
+}
+
 usize recipe_step_samples(const RecipeStep& step) {
     if (!reads_ground(step.kind) || !step.enabled || !(step.strength > 0.0f)) return 0;
     if (step.kind == RecipeStepKind::erode) return erode_grid(step).size();

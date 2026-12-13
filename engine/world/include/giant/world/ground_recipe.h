@@ -212,6 +212,13 @@ struct RecipePrepared {
 // the drops' work); with `only`, just the steps it marks (the others are left empty, and leave the
 // ground alone).
 RecipePrepared prepare_recipe(const GroundRecipe& recipe, RecipeMaps maps, std::span<const u8> only = {});
+// The spline a river or path follows (centripetal Catmull-Rom through its points), about a metre
+// apart: where, metres along it, and its width there.
+struct RecipePathSample {
+    double x = 0.0, z = 0.0, along = 0.0;
+    float width = 0.0f;
+};
+std::vector<RecipePathSample> recipe_path_spline(const std::vector<RecipePathPoint>& path);
 // How many samples a river's or path's spline, or an erode step's grid, has (0 for other steps and
 // those turned off).
 usize recipe_step_samples(const RecipeStep& step);

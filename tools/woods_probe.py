@@ -11,6 +11,7 @@ the shading pass's time with one setting changed at a time (each against
 all on, measured next to it, so drift cancels). Pictures are saved as
 screenshots/woods_<place>_<view>.png next to the editor.
 """
+import os
 import sys
 import tempfile
 
@@ -26,7 +27,14 @@ PLACES = {
     "west": ((-170.0, 1.7, 20.0), (-230.0, 6.0, 40.0)),
     # Looking down at the ground under the crowns, as in the owner's pictures of the shadows.
     "down": ((10.0, 1.7, 200.0), (12.0, 0.0, 203.0)),
+    # From up high (a giant's eyes, or the player on her), out over the woods to the far field.
+    "high": ((0.0, 28.0, 150.0), (0.0, 22.0, 700.0)),
+    "high_west": ((-120.0, 32.0, 0.0), (-700.0, 24.0, 40.0)),
 }
+# WOODS_PLACES=high,high_west: only those places; WOODS_QUICK=1: no walk and no settings changed one by one.
+if os.environ.get("WOODS_PLACES"):
+    PLACES = {k: v for k, v in PLACES.items() if k in os.environ["WOODS_PLACES"].split(",")}
+QUICK = os.environ.get("WOODS_QUICK") == "1"
 CHANGES = (
     ("multisampling off", {"multisampling": False}),
     ("surfaces 2", {"multisampling_surfaces": 2}),
@@ -106,7 +114,8 @@ def main() -> int:
             f"{k} {base.get(k)}" for k in ("lod_error_pixels", "multisampling", "multisampling_surfaces",
                                           "multisampling_samples", "shadow_softness", "gi", "shadows",
                                           "supersampling", "grow_pixels")))
-        walk(editor, town_h)
+        if not QUICK:
+            walk(editor, town_h)
         for name, (at, look) in PLACES.items():
             heights = tool("get_terrain", {"points": [[at[0], at[2]], [look[0], look[2]]]})["heights"]
             position = [at[0], heights[0] + at[1], at[2]]
@@ -129,13 +138,13 @@ def main() -> int:
                   + f"; triangles {frame.get('triangles')}, multisampled {frame.get('multisampled')}, "
                     f"samples {frame.get('samples')}, overflow {frame.get('overflow')}")
             tool("capture_screenshot", {"max_width": 3840, "file_name": f"woods_{name}_lit"})
-            for view in ("lighting", "shadow_search", "shadow_filter"):
+            for view in ("lighting", "shadow_search", "shadow_filter", "far_woods"):
                 tool("set_render_settings", {"debug_view": view})
                 editor.hover(20)
                 tool("capture_screenshot", {"max_width": 3840, "file_name": f"woods_{name}_{view}"})
             tool("set_render_settings", {"debug_view": "lit"})
             editor.hover(20)
-            for label, change in CHANGES:
+            for label, change in (() if QUICK else CHANGES):
                 on, _ = shading(editor)
                 undo = {key: base.get(key) for key in change}
                 tool("set_render_settings", change)

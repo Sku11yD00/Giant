@@ -2341,9 +2341,11 @@ void VoxelScene::Build::build_voxels() {
                                  (1.0f - std::clamp(item.canopy, 0.0f, 1.0f));
             const float inside = std::nextafter(edge, 0.0f);
             const Vec3 at = place(mesh.bounds.center);
+            // (Its top: a leafy crown's voxel ends there, BrickBuilder::Sum::canopy_top.)
+            const float reach = mesh.bounds.radius * std::max({std::fabs(item.scale.x), std::fabs(item.scale.y), std::fabs(item.scale.z)});
             builder.add_point({std::clamp(at.x, 0.0f, inside), std::clamp(at.y, 0.0f, inside), std::clamp(at.z, 0.0f, inside)},
                               chosen.triangles, chosen.area * s * s, normals, item.color, stands, item.coverage,
-                              item.ground);
+                              item.ground, at.y + reach);
             continue;
         }
         // Leafy crowns face out from the middle, as resolve.slang bends them.

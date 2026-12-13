@@ -4,6 +4,7 @@
 
 #include "giant_test.h"
 
+#include <algorithm>
 #include <cmath>
 #include <string>
 
@@ -920,4 +921,276 @@ GIANT_TEST("scatter graph: a layer avoiding a heavy graph layer is refused when 
     GIANT_CHECK(check_scatter_layers(layers).has_value());
     layers[1].graph->nodes.resize(2); // only 1 m past the cell: fine
     GIANT_CHECK(!check_scatter_layers(layers).has_value());
+}
+
+// --- Graph nodes that look at the world (piece 2) ---
+
+namespace {
+
+RecipeStep straight_path(double z, float width, const char* name = "road") {
+    RecipeStep s;
+    s.name = name;
+    s.kind = RecipeStepKind::path;
+    s.path = {{-64.0, z, width}, {128.0, z, width}};
+    return s;
+}
+
+ScatterFeatures features_for(const std::vector<ScatterLayer>& layers, std::vector<Water> water, GroundRecipe recipe,
+                             std::vector<Place> places = {}) {
+    return make_scatter_features(scatter_feature_inputs(water, recipe, places, layers));
+}
+
+std::vector<ScatterPoint> cells_with(const std::vector<ScatterLayer>& layers, const Terrain& t, i32 x0, i32 z0, i32 x1,
+                                     i32 z1, const ScatterFeatures& f) {
+    std::vector<ScatterPoint> out;
+    for (i32 z = z0; z <= z1; ++z) {
+        for (i32 x = x0; x <= x1; ++x) scatter_cell(layers, 0, t, {x, z}, out, &f);
+    }
+    return out;
+}
+
+} // namespace
+
+GIANT_TEST("scatter graph: distance_to keeps points off a path and fades them near it") {
+    const Terrain t = flat(0, 0, 0, 0);
+    ScatterNode s = node("s", ScatterOp::sample);
+    s.spacing = 1.0f;
+    ScatterNode d = node("d", ScatterOp::distance_to, {"s"});
+    d.to = ScatterFeature::paths;
+    d.min = 3.0f;
+    d.max = 256.0f;
+    const std::vector<ScatterLayer> layers{graphed({s, d})};
+    GroundRecipe recipe;
+    recipe.steps = {straight_path(32.0, 4.0f)};
+    const ScatterFeatures f = features_for(layers, {}, recipe);
+    GIANT_CHECK(f.lines.size() == 1 && f.lines[0].samples.size() > 150);
+    const std::vector<ScatterPoint> p = cells_with(layers, t, 0, 0, 0, 0, f);
+    GIANT_CHECK(p.size() > 3000 && p.size() < 4096);
+    for (const ScatterPoint& q : p) GIANT_CHECK(std::fabs(q.transform.position.z - 32.0) >= 2.0 + 3.0 - 1e-6);
+    // Without the world, nothing is near: max 256 keeps all of them.
+    GIANT_CHECK(cells_with(layers, t, 0, 0, 0, 0, ScatterFeatures{}).size() == 4096);
+    // Fading over 10 m then keeping by density: fewer near the road than far from it.
+    std::vector<ScatterLayer> faded = layers;
+    faded[0].graph->nodes[1].fade = 10.0f;
+    faded[0].graph->nodes.push_back(node("k", ScatterOp::keep, {"d"}));
+    usize near = 0, far = 0;
+    for (const ScatterPoint& q : cells_with(faded, t, 0, 0, 0, 0, f)) {
+        const double from = std::fabs(q.transform.position.z - 32.0) - 2.0;
+        near += from < 8.0 ? 1u : 0u;
+        far += from >= 20.0 && from < 25.0 ? 1u : 0u;
+    }
+    GIANT_CHECK(near < far); // 5 m of each side near (3-8 m, faded) against 5 m far (20-25 m, whole)
+    // Only on the path: negative distances.
+    std::vector<ScatterLayer> on = layers;
+    on[0].graph->nodes[1].min = -256.0f;
+    on[0].graph->nodes[1].max = 0.0f;
+    for (const ScatterPoint& q : cells_with(on, t, 0, 0, 0, 0, f)) GIANT_CHECK(std::fabs(q.transform.position.z - 32.0) <= 2.0 + 1e-6);
+    // A path of another name is not seen.
+    on[0].graph->nodes[1].match = "trail";
+    GIANT_CHECK(cells_with(on, t, 0, 0, 0, 0, f).empty());
+}
+
+GIANT_TEST("scatter graph: along plants rows beside a path, facing along it, the same whichever cell asks") {
+    const Terrain t = flat(-1, -1, 1, 1);
+    ScatterNode a = node("a", ScatterOp::along);
+    a.to = ScatterFeature::paths;
+    a.spacing = 5.0f;
+    a.jitter = 0.0f;
+    a.offset = 2.0f;
+    const std::vector<ScatterLayer> layers{graphed({a})};
+    GroundRecipe recipe;
+    recipe.steps = {straight_path(32.0, 4.0f)};
+    const ScatterFeatures f = features_for(layers, {}, recipe);
+    // Every cell the road crosses (x -1..1 at z 32): rows 4 m either side of its middle.
+    const std::vector<ScatterPoint> p = cells_with(layers, t, -1, -1, 1, 1, f);
+    GIANT_CHECK(p.size() >= 2 * (192 / 5) - 4 && p.size() <= 2 * (192 / 5) + 2);
+    for (const ScatterPoint& q : p) {
+        GIANT_CHECK(std::fabs(std::fabs(q.transform.position.z - 32.0) - 4.0) < 1e-6);
+        const Vec3 forward = rotate(q.transform.rotation, Vec3{0.0f, 0.0f, 1.0f});
+        GIANT_CHECK(std::fabs(forward.x - 1.0f) < 1e-3f); // the road runs toward +x
+    }
+    // Spaced as asked along a row, across cell edges.
+    std::vector<double> left;
+    for (const ScatterPoint& q : p) {
+        if (q.transform.position.z < 32.0) left.push_back(q.transform.position.x);
+    }
+    std::sort(left.begin(), left.end());
+    for (usize k = 1; k < left.size(); ++k) GIANT_CHECK(std::fabs(left[k] - left[k - 1] - 5.0) < 1e-6);
+    // One side only.
+    std::vector<ScatterLayer> one = layers;
+    one[0].graph->nodes[0].sides = ScatterSides::right;
+    for (const ScatterPoint& q : cells_with(one, t, -1, -1, 1, 1, f)) GIANT_CHECK(q.transform.position.z > 32.0);
+}
+
+GIANT_TEST("scatter graph: around rings places of a tag; water reads lakes and the sea") {
+    const Terrain t = flat(0, 0, 0, 0);
+    ScatterNode r = node("r", ScatterOp::around);
+    r.to = ScatterFeature::places;
+    r.match = "home";
+    r.count = 12;
+    r.min = 3.0f;
+    r.max = 6.0f;
+    const std::vector<ScatterLayer> layers{graphed({r})};
+    Place home{"house_1", {20.0, 0.0, 20.0}, 2.0f, 0.0f, {"home"}};
+    Place work{"mill", {40.0, 0.0, 40.0}, 2.0f, 0.0f, {"work"}};
+    const ScatterFeatures f = features_for(layers, {}, {}, {home, work});
+    const std::vector<ScatterPoint> p = cells_with(layers, t, 0, 0, 0, 0, f);
+    GIANT_CHECK(p.size() == 12);
+    for (const ScatterPoint& q : p) {
+        const double d = std::hypot(q.transform.position.x - 20.0, q.transform.position.z - 20.0);
+        GIANT_CHECK(d >= 3.0 - 1e-9 && d <= 6.0 + 1e-9);
+    }
+    // A lake whose water stands over the ground: points inside its shore are in the water.
+    ScatterNode s = node("s", ScatterOp::sample);
+    s.spacing = 2.0f;
+    ScatterNode wet = node("w", ScatterOp::distance_to, {"s"});
+    wet.to = ScatterFeature::water;
+    wet.min = -256.0f;
+    wet.max = -0.001f;
+    const std::vector<ScatterLayer> lake_layers{graphed({s, wet})};
+    Water lake;
+    lake.name = "pond";
+    lake.kind = WaterKind::lake;
+    lake.level = 1.0f;
+    lake.outline = {{10.0, 10.0}, {30.0, 10.0}, {30.0, 30.0}, {10.0, 30.0}};
+    const ScatterFeatures lf = features_for(lake_layers, {lake}, {});
+    const std::vector<ScatterPoint> in = cells_with(lake_layers, t, 0, 0, 0, 0, lf);
+    GIANT_CHECK(in.size() > 80 && in.size() <= 121);
+    for (const ScatterPoint& q : in) {
+        GIANT_CHECK(q.transform.position.x >= 10.0 && q.transform.position.x <= 30.0 && q.transform.position.z >= 10.0 &&
+                    q.transform.position.z <= 30.0);
+    }
+    // The sea over all the ground: everything is in it.
+    Water sea;
+    sea.name = "sea";
+    sea.kind = WaterKind::sea;
+    sea.level = 0.5f;
+    GIANT_CHECK(cells_with(lake_layers, t, 0, 0, 0, 0, features_for(lake_layers, {sea}, {})).size() == 1024);
+}
+
+GIANT_TEST("scatter graph: the world is gathered only for what graphs look at; world nodes load, save and check") {
+    GroundRecipe recipe;
+    recipe.steps = {straight_path(0.0, 4.0f)};
+    Water lake;
+    lake.name = "pond";
+    lake.kind = WaterKind::lake;
+    lake.outline = {{0, 0}, {1, 0}, {0, 1}};
+    const std::vector<ScatterLayer> none{rocks()};
+    GIANT_CHECK(scatter_feature_inputs({lake}, recipe, {}, none).empty());
+    ScatterNode d = node("d", ScatterOp::distance_to, {"s"});
+    d.to = ScatterFeature::paths;
+    d.max = 10.0f;
+    const std::vector<ScatterLayer> paths{graphed({node("s", ScatterOp::sample), d})};
+    const ScatterFeatureInputs in = scatter_feature_inputs({lake}, recipe, {}, paths);
+    GIANT_CHECK(in.lines.size() == 1 && in.water.empty() && in.places.empty());
+    // Saved and loaded.
+    ScatterNode a = node("a", ScatterOp::along);
+    a.to = ScatterFeature::rivers;
+    a.match = "brook";
+    a.offset = -1.5f;
+    a.sides = ScatterSides::middle;
+    ScatterNode r = node("r", ScatterOp::around);
+    r.to = ScatterFeature::places;
+    r.match = "home";
+    r.count = 5;
+    r.min = 1.0f;
+    r.max = 9.0f;
+    ScatterNode m = node("m", ScatterOp::merge, {"a", "r", "d"});
+    ScatterLayer l = graphed({node("s", ScatterOp::sample), d, a, r, m});
+    l.graph->nodes[1].fade = 2.0f;
+    GIANT_CHECK(!check_scatter_layer(l).has_value());
+    Scene scene;
+    scene.scatter = {l};
+    Scene loaded;
+    GIANT_CHECK(!load_scene(save_scene(scene), loaded).has_value() && loaded.scatter == scene.scatter);
+    // Checked: along places, around anything but places, a tag-less around, a far distance.
+    ScatterLayer bad = l;
+    bad.graph->nodes[2].to = ScatterFeature::places;
+    GIANT_CHECK(check_scatter_layer(bad).has_value());
+    bad = l;
+    bad.graph->nodes[3].to = ScatterFeature::water;
+    GIANT_CHECK(check_scatter_layer(bad).has_value());
+    bad = l;
+    bad.graph->nodes[3].match.clear();
+    GIANT_CHECK(check_scatter_layer(bad).has_value());
+    bad = l;
+    bad.graph->nodes[1].max = 300.0f;
+    GIANT_CHECK(check_scatter_layer(bad).has_value());
+}
+
+GIANT_TEST("scatter graph: a lake's inside follows its shore (an L), deep water reads as far in, and canopies see the world") {
+    const Terrain t = flat(0, 0, 0, 0);
+    // An L: the square 0..40 less its top-right quarter.
+    Water lake;
+    lake.name = "ell";
+    lake.kind = WaterKind::lake;
+    lake.outline = {{0.0, 0.0}, {40.0, 0.0}, {40.0, 20.0}, {20.0, 20.0}, {20.0, 40.0}, {0.0, 40.0}};
+    ScatterNode s = node("s", ScatterOp::sample);
+    s.spacing = 2.0f;
+    ScatterNode wet = node("w", ScatterOp::distance_to, {"s"});
+    wet.to = ScatterFeature::water;
+    wet.min = -256.0f;
+    wet.max = -0.001f;
+    const std::vector<ScatterLayer> layers{graphed({s, wet})};
+    const ScatterFeatures f = features_for(layers, {lake}, {});
+    GIANT_CHECK(f.lines.size() == 1 && in_lake(f.lines[0], 10.0, 10.0) && in_lake(f.lines[0], 30.0, 10.0) &&
+                in_lake(f.lines[0], 10.0, 30.0) && !in_lake(f.lines[0], 30.0, 30.0) && !in_lake(f.lines[0], 50.0, 10.0));
+    const std::vector<ScatterPoint> in = cells_with(layers, t, 0, 0, 0, 0, f);
+    GIANT_CHECK(!in.empty());
+    for (const ScatterPoint& q : in) GIANT_CHECK(!(q.transform.position.x > 20.5 && q.transform.position.z > 20.5));
+    // A lake far wider than the reach: its middle is past every edge looked for, and still in the water.
+    Water wide;
+    wide.name = "wide";
+    wide.kind = WaterKind::lake;
+    wide.outline = {{-400.0, -400.0}, {400.0, -400.0}, {400.0, 400.0}, {-400.0, 400.0}};
+    GIANT_CHECK(cells_with(layers, t, 0, 0, 0, 0, features_for(layers, {wide}, {})).size() == 1024);
+    std::vector<ScatterLayer> dry = layers;
+    dry[0].graph->nodes[1].min = 0.0f;
+    dry[0].graph->nodes[1].max = 256.0f;
+    GIANT_CHECK(cells_with(dry, t, 0, 0, 0, 0, features_for(dry, {wide}, {})).empty());
+    // Inspecting a graph that reads the world: the node's counts and the points placed, as placed.
+    const ScatterGraphInspection seen = inspect_scatter_graph(layers, 0, t, {0, 0}, &f);
+    GIANT_CHECK(seen.nodes.size() == 2 && seen.nodes[1].points < seen.nodes[0].points && seen.placed == in.size());
+    // Far canopies stand for the same points: fewer where the world keeps them out.
+    std::vector<ScatterLayer> trees = dry;
+    for (ScatterItem& item : trees[0].items) item.scale_min = item.scale_max = 4.0f;
+    const std::vector<std::vector<ScatterShape>> shapes{
+        std::vector<ScatterShape>(trees[0].items.size(), ScatterShape{0.5f, 0.5f, {0.2f, 0.6f, 0.1f}, 1.0f})};
+    const Canopy bare = scatter_canopy(trees, shapes, t, {0, 0});
+    const Canopy shored = scatter_canopy(trees, shapes, t, {0, 0}, &f);
+    GIANT_CHECK(bare.points == 1024 && shored.points == 1024 - in.size());
+}
+
+GIANT_TEST("scatter graph: along and around are held to the caps by what they may make") {
+    ScatterNode a = node("a", ScatterOp::along);
+    a.to = ScatterFeature::paths;
+    GIANT_CHECK(!check_scatter_layer(graphed({a})).has_value());
+    // Eight rows merged, three times over: past the points a node may hold.
+    std::vector<ScatterNode> nodes;
+    std::vector<std::string> merges;
+    for (int m = 0; m < 3; ++m) {
+        std::vector<std::string> rows;
+        for (int k = 0; k < 8; ++k) {
+            ScatterNode r = a;
+            r.id = "a" + std::to_string(m) + std::to_string(k);
+            rows.push_back(r.id);
+            nodes.push_back(r);
+        }
+        ScatterNode mg = node("", ScatterOp::merge, rows);
+        mg.id = "m" + std::to_string(m);
+        merges.push_back(mg.id);
+        nodes.push_back(mg);
+    }
+    nodes.push_back(node("all", ScatterOp::merge, merges));
+    GIANT_CHECK(check_scatter_layer(graphed(nodes)).has_value());
+    // Rings round places pruned: the pairs are counted.
+    ScatterNode r = node("r", ScatterOp::around);
+    r.to = ScatterFeature::places;
+    r.match = "home";
+    r.count = 64;
+    r.max = 8.0f;
+    ScatterNode p = node("p", ScatterOp::prune, {"r"});
+    p.distance = 1.0f;
+    const std::optional<std::string> pruned = check_scatter_layer(graphed({r, p}));
+    GIANT_CHECK(!pruned.has_value() || pruned->find("pairs") != std::string::npos);
 }

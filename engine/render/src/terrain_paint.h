@@ -1,8 +1,9 @@
-// Painted terrain layers on the GPU (photoreal part 5c-2): each ground
-// tile's paint (Renderer::set_terrain_paint, k_terrain_paint_channels bytes
-// a sample) in one pool buffer, a block a tile, and each frame a small
-// table from tile to block (open addressing, terrain.slang's paint_block),
-// so terrain.slang finds a sample's weights by its tile. Tiles changed are
+// Data a ground tile has on the GPU, a block of `sample_bytes` a sample:
+// painted terrain layers (photoreal part 5c-2: Renderer::set_terrain_paint,
+// k_terrain_paint_channels bytes a sample) and the GPU foliage's ground
+// heights and crush (PCG piece 3). Each in one pool buffer, a block a
+// tile, and each frame a small table from tile to block (open addressing,
+// terrain.slang's paint_block), so a shader finds a sample by its tile. Tiles changed are
 // uploaded whole, within a byte budget a frame (at least one): a tile not
 // uploaded yet draws as it was (or unpainted).
 #pragma once
@@ -15,14 +16,15 @@
 
 namespace giant::render {
 
-class TerrainPaintStore {
+class GroundTileStore {
 public:
     // At most `max_pool_bytes` of tiles (32-bit offsets in the shader: under 4 GiB).
-    explicit TerrainPaintStore(rhi::Device& device, u64 max_pool_bytes = u64{1} << 30)
-        : m_device(device), m_max_pool_bytes(max_pool_bytes) {}
-    ~TerrainPaintStore();
-    TerrainPaintStore(const TerrainPaintStore&) = delete;
-    TerrainPaintStore& operator=(const TerrainPaintStore&) = delete;
+    explicit GroundTileStore(rhi::Device& device, u64 max_pool_bytes = u64{1} << 30,
+                             u32 sample_bytes = k_terrain_paint_channels, const char* name = "terrain paint")
+        : m_device(device), m_max_pool_bytes(max_pool_bytes), m_sample_bytes(sample_bytes), m_name(name) {}
+    ~GroundTileStore();
+    GroundTileStore(const GroundTileStore&) = delete;
+    GroundTileStore& operator=(const GroundTileStore&) = delete;
 
     void set_grid(double tile_size, u32 samples); // a change drops all paint
     double tile_size() const { return m_tile_size; }
@@ -59,11 +61,13 @@ private:
         bool shown = false;   // its block holds weights it had (it is in the table)
         bool waiting = false; // `weights` not uploaded yet (in m_waiting)
     };
-    u64 block_bytes() const { return u64{m_samples} * m_samples * k_terrain_paint_channels; }
+    u64 block_bytes() const { return u64{m_samples} * m_samples * m_sample_bytes; }
     bool grow(rhi::CommandList& cmd, u32 blocks);
 
     rhi::Device& m_device;
     u64 m_max_pool_bytes;
+    u32 m_sample_bytes;
+    const char* m_name;
     double m_tile_size = 0.0;
     u32 m_samples = 0;
     std::unordered_map<Key, Tile, KeyHash> m_tiles;

@@ -1652,6 +1652,70 @@ cut into tiles, one per world cell, kept in `Scene::terrain`:
   only each op's fields, read strictly. `inspect_scatter_graph` runs one
   cell on the main thread with per-node counts and times (a tool, never
   in a frame).
+  **World-aware nodes (PCG piece 2).** `distance_to`, `along` and
+  `around` read the world: lakes and the water's rivers and seas, the
+  ground recipe's rivers and paths (their Catmull-Rom splines, the same
+  `recipe_path_spline` the recipe carves) and people's places.
+  `scatter_feature_inputs` copies from the scene only the kinds some graph
+  names (nothing when none does). The editor's `ScatterWorld`
+  (`editor/src/scatter_world.h`, owned by the placer, read by far scatter)
+  asks each frame whether that world changed (`scatter_world_changed`, no
+  copy, a lake's level ignored so a stomp's filling lake costs nothing)
+  and, when it did, copies it and makes `ScatterFeatures` on its own
+  worker (lines as samples about a metre apart with half-widths and
+  boxes, a global 32 m square index, places indexed the same, lakes cut
+  into 8 m rows for an inside test), swapping them in when made. Each
+  swap marks the 64 m cells within `scatter_world_reach` of what changed
+  with its serial (the reach the layers have at the swap, if they reach
+  further than when the making started); a cell's (or far group's) key
+  takes `stamp()`, the newest mark on the cells its box overlaps, so only
+  cells near a change are placed again (all when the kinds looked at
+  change or a change covers more than 2^16 cells). The placer looks at
+  the marked cells within its radius, or at all of them when it missed
+  more than the 256 changes kept (only changed keys are placed again).
+  Workers only read the features, through a `shared_ptr<const>`.
+  `distance_to` ring-searches fine bins of the stretches near the cell and
+  measures from the edge (negative inside; deep inside a lake is -inf, so
+  `min` -256 holds it); the sea's water is where the ground is under it.
+  `along` walks only the stretches whose box nears the cell and puts point
+  k at (k + 0.5 + jitter) x spacing metres down the line, so a row is the
+  same whichever cell asks; `around` rings each place of a tag. `along`
+  and `around` stop at 2^16 points a node, and the caps count them so.
+  Limits: until new features swap in, cells keep the old ones (a frame or
+  more); a lake's level change alone does not re-place; the marks are
+  kept for the session (at most 2^20 cells, then all change once).
+
+  **Dense GPU foliage (PCG piece 3).** A layer marked `dense` is not
+  placed per cell: each visible item becomes a `render::FoliageKind`
+  (`SceneFrame::foliage`, its material held one user a kind), and the
+  renderer grows it every frame round the camera. `foliage.slang`'s
+  `cs_grow` runs a thread per point of the kind's world-fixed grid within
+  its reach (`spacing` apart, at most 1024 a side), takes it by integer
+  hashes of (seed, i, j) alone (density, value-noise clumps, a fade over
+  the last third of the reach that grows the kept ones by 1/sqrt of the
+  keep share, at most twice), reads the ground's height and normal from
+  the heights store and the crush store, tests the main view's frustum,
+  and appends a 64-byte instance with an atomic counter into room the
+  `InstanceStore` keeps after the scene's instances (anchored at the
+  camera, their not-drawn bits set until the shader clears them), so
+  culling, raster, shading and wind take them like any other instance.
+  `render/src/foliage.h` is its CPU twin, tested. The ground reaches the
+  GPU through two `GroundTileStore`s (the terrain paint store,
+  generalised: 4-byte samples, hash table of tiles): heights on the
+  terrain's grid, and crush texels 0.25 m apart. `world::CrushMap`
+  (`world/crush_map.h`) is fed by `PhysicsState::dent` (craters and
+  footfalls): a texel holds the clock tick it stands up again at (ticks
+  of 0.25 s, wrapping at 65535; 90 s to stand) and a gone bit where the
+  dent lowered the ground 0.12 m or more; `stand` lets tiles go once all
+  is up and none gone; stopping the simulation clears it. The editor's
+  `FoliageGroundSync` sends the tiles within the largest reach (plus a
+  tile) of the camera when their version changes, the crushed ones
+  (`PhysicsState::take_crushed`) among them, and drops tiles two tiles
+  behind. Limits: generated foliage casts no sun shadow yet (the shadow
+  cache plans from CPU instances), mirrors see only what the main view
+  grew, at most 16 kinds and `RendererDesc::foliage_instances` (65,536)
+  a frame (`last_frame.foliage.wanted` past `grown` says how many were
+  left out), and crush follows the terrain only on 64 m tiles.
   `scatter_cell` reads only the cell's tile and its neighbours', so the
   editor's `ScatterPlacer` (`editor/src/scatter_placer.h`) copies those 9
   tiles to a worker job (2 workers) and swaps a cell's points in whole

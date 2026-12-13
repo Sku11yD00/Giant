@@ -271,8 +271,11 @@ inline constexpr u32 k_slot_relief_first = 77; // first, then count
 inline constexpr u32 k_slot_relief_clusters = 79;
 inline constexpr u32 k_slot_relief_plain = 80;
 inline constexpr u32 k_slot_relief_need_wrapped = 81; // bit k: step k's need passed 2^32
+// GPU foliage's instances asked for this frame (written in finish_cull: its own counter's, or 0).
+inline constexpr u32 k_slot_foliage = 82;
 inline constexpr u32 k_counter_slots = 96;
-static_assert(k_slot_relief_need + 8 <= k_slot_relief_step && k_slot_relief_need_wrapped < k_counter_slots);
+static_assert(k_slot_relief_need + 8 <= k_slot_relief_step && k_slot_relief_need_wrapped < k_slot_foliage &&
+              k_slot_foliage < k_counter_slots);
 inline constexpr u32 k_counter_bytes = k_counter_slots * 4;
 static_assert(k_slot_levels + 2 * k_level_slots_per_pass <= k_slot_range);
 
@@ -1010,7 +1013,7 @@ struct TerrainPush {
     u32 sample_vis;    // and the multisampled visibility buffer
     float camera_y;
     float camera_xz[2]; // modulo 4096 m (terrain.slang's k_macro_period)
-    // Painted layers (TerrainPaintStore): the table (a 16-byte header of
+    // Painted layers (GroundTileStore): the table (a 16-byte header of
     // the painted tiles' bounds, then 16-byte entries, paint_mask + 1 of
     // them) and pool; none: paint_pool k_no_descriptor.
     u32 paint_table;
@@ -1415,5 +1418,67 @@ struct WaterMeshPush {
     u32 pad;
 };
 static_assert(sizeof(WaterMeshPush) == 80);
+
+// foliage.slang's Grow: a kind's grow parameters, 256 bytes a kind in an uploaded table.
+struct FoliageGrow {
+    u32 frame = 0;
+    u32 frame_offset = 0;
+    u32 instances = 0;
+    u32 first = 0;
+    u32 capacity = 0;
+    u32 anchor = 0;
+    u32 counter = 0;
+    u32 meshes = 0;
+    u32 mesh_offset = 0;
+    u32 mesh = 0;
+    u32 material = 0;
+    u32 seed = 0;
+    float spacing = 0.0f;
+    float density = 0.0f;
+    float jitter = 0.0f;
+    float scale_min = 0.0f;
+    float scale_max = 0.0f;
+    float height_min = 0.0f;
+    float height_max = 0.0f;
+    float slope_min = 0.0f;
+    float slope_max = 0.0f;
+    float align = 0.0f;
+    float sink = 0.0f;
+    float clump_size = 0.0f;
+    float clumping = 0.0f;
+    float reach = 0.0f;
+    i32 i0 = 0;
+    i32 j0 = 0;
+    u32 side = 0;
+    float base_x = 0.0f;
+    float base_z = 0.0f;
+    i32 knot_x = 0;
+    i32 knot_z = 0;
+    float knot_offset_x = 0.0f;
+    float knot_offset_z = 0.0f;
+    float eye_y = 0.0f;
+    u32 heights_table = 0;
+    u32 heights_table_offset = 0;
+    u32 heights_mask = 0;
+    u32 heights_pool = 0;
+    u32 heights_samples = 0;
+    float heights_spacing = 0.0f;
+    u32 crush_table = 0;
+    u32 crush_table_offset = 0;
+    u32 crush_mask = 0;
+    u32 crush_pool = 0;
+    float crush_texel = 0.0f;
+    u32 crush_now = 0;
+    i32 tile_x = 0;
+    i32 tile_z = 0;
+    float origin_x = 0.0f;
+    float origin_z = 0.0f;
+    u32 pad[12] = {};
+};
+static_assert(sizeof(FoliageGrow) == 256);
+struct FoliagePush {
+    u32 params = 0;
+    u32 params_offset = 0;
+};
 
 } // namespace giant::render::gpu

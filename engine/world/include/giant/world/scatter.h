@@ -27,6 +27,10 @@ namespace giant::world {
 // The layer types (ScatterItem, ScatterArea, ScatterLayer) are in scene.h,
 // which holds a scene's layers.
 
+// What of the world graphs' distance_to, along and around nodes read
+// (scatter_graph.h); none: they see nothing (no water, paths or places).
+struct ScatterFeatures;
+
 // One placement: the layer's item (an index) and where it stands.
 struct ScatterPoint {
     u32 layer = 0;
@@ -45,7 +49,7 @@ usize scatter_candidates(const ScatterLayer& layer, CellCoord cell);
 // neighbours'. Nothing for a layer with no items, not visible, or a cell
 // with no tile.
 void scatter_cell(std::span<const ScatterLayer> layers, u32 layer_index, const Terrain& terrain, CellCoord cell,
-                  std::vector<ScatterPoint>& out);
+                  std::vector<ScatterPoint>& out, const ScatterFeatures* features = nullptr);
 
 // --- Far scatter: a cell's placements as one block, with no point kept ---
 //
@@ -89,7 +93,7 @@ struct Canopy {
 // at the cell's edge). Reads the ground like scatter_cell, but needs no
 // tile at the cell itself (coarse ground has other tiles).
 Canopy scatter_canopy(std::span<const ScatterLayer> layers, std::span<const std::vector<ScatterShape>> shapes,
-                      const Terrain& terrain, CellCoord cell);
+                      const Terrain& terrain, CellCoord cell, const ScatterFeatures* features = nullptr);
 
 // The ground's unit normal at (x, z), from heights `step` metres either
 // side (none where there is no ground).
@@ -100,5 +104,12 @@ std::optional<std::string> check_scatter_layer(const ScatterLayer& layer);
 // Why a scene's layers cannot be used together (an avoid rule naming no layer, a later one, or one
 // that avoids others itself), or none.
 std::optional<std::string> check_scatter_layers(std::span<const ScatterLayer> layers);
+
+// The layers as placing them sees them: each dense layer (grown on the GPU, never placed)
+// blanked to its name alone, at its place in the list (points name layers by index), so
+// changing one places nothing again.
+std::vector<ScatterLayer> placed_layers(std::span<const ScatterLayer> layers);
+// Whether `layers` place what `placed` (made by placed_layers) does: without copying them.
+bool same_placed_layers(std::span<const ScatterLayer> layers, std::span<const ScatterLayer> placed);
 
 } // namespace giant::world
