@@ -1554,7 +1554,6 @@ struct PhysicsWorld::Impl {
         // On ground it can walk, gravity presses it into the ground and no more: none of it along a
         // slope, down which it would creep (a giant's instep) while standing still.
         JPH::Vec3 pull = gravity;
-        float lift = 0.0f; // of out's height: what follows the slope walked on (not its own up or down)
         JPH::Vec3 slope = JPH::Vec3::sZero();
         const float cos_walkable = std::cos(JPH::DegreesToRadians(c.desc.max_slope_degrees));
         if (cv.GetGroundState() == JPH::CharacterVirtual::EGroundState::OnGround && towards_ground) {
@@ -1578,12 +1577,13 @@ struct PhysicsWorld::Impl {
                 out += up * c.jump_speed;
                 c.jump_wait = 0.0f;
             } else if (slope.GetY() >= cos_walkable && walk.Dot(slope) < 0.0f) {
-                // Up a slope as it walks, its way over the ground kept: a walk asked straight up a
-                // slope that leans sideways (her instep) is not turned off along it, as it would be
-                // pushing into the slope and sliding. (Down one it leaves the slope and is stuck back
-                // to it; a jump is its own.)
-                lift = std::min(-walk.Dot(slope) / slope.GetY(), 0.5f * k_max_character_speed);
-                out += up * lift;
+                // Up a slope that also leans sideways (her instep): pushed into it, Jolt takes off the
+                // part into the slope, and with it some of the way asked, turning it off along the slope
+                // (and its speed measured so turns the next ask). Asked a little further into the slope
+                // across, so what is left is the way asked over the ground.
+                const JPH::Vec3 across(slope.GetX(), 0.0f, slope.GetZ());
+                const float more = walk.Dot(slope) / (slope.GetY() * slope.GetY());
+                out += across * std::max(more, -1.0f * walk.Length() / std::max(across.Length(), 1e-6f));
             }
         } else {
             // In the air: its own speed up or down, slowed where something
@@ -1599,7 +1599,7 @@ struct PhysicsWorld::Impl {
         out += pull * dt;
         // A fall's speed has an end (air): no endless speed-up into a world still empty.
         out.SetY(std::clamp(out.GetY(), -k_max_character_speed, k_max_character_speed));
-        c.vertical = out.GetY() - lift;
+        c.vertical = out.GetY();
         cv.SetLinearVelocity(out);
         JPH::CharacterVirtual::ExtendedUpdateSettings update;
         update.mStickToFloorStepDown = JPH::Vec3(0.0f, -std::max(c.desc.step_height, 0.05f), 0.0f);
@@ -1607,12 +1607,6 @@ struct PhysicsWorld::Impl {
         const JPH::RVec3 from = cv.GetPosition();
         cv.ExtendedUpdate(dt, gravity, update, system.GetDefaultBroadPhaseLayerFilter(layers::moving),
                           system.GetDefaultLayerFilter(layers::moving), {}, {}, temp);
-        // Lifted up a slope past its crest (onto flatter ground, a bump's top): as far over the
-        // ground as the lift took it, at most; back onto it, not off into the air.
-        if (lift > 0.0f && !cv.IsSupported()) {
-            cv.StickToFloor(JPH::Vec3(0.0f, -(lift * dt * 1.5f + 0.01f), 0.0f), system.GetDefaultBroadPhaseLayerFilter(layers::moving),
-                            system.GetDefaultLayerFilter(layers::moving), {}, {}, temp);
-        }
         c.velocity = from_jolt(JPH::Vec3(cv.GetPosition() - from) / dt);
     }
 

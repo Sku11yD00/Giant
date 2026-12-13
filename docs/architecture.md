@@ -2671,12 +2671,13 @@ along walls, walking up steps, sticking to the floor going down them and
 sliding off slopes over its limit. Jolt keeps the speed it was asked for,
 not the one it got, so the character keeps both: how it really moved (a
 wall stops it) and its own speed up or down (so a step up is never taken
-for a leap). Walking up a slope it can stand on, its speed is lifted onto
-the slope (by the contact's normal; not on a jump's step, and not down a
-slope, where it is stuck to the floor as it goes), so it walks the way it
-was asked and is not turned off along a slope that also leans sideways (a
-giant's instep); past a crest it is stuck back to the ground by as far as
-the lift took it. The lift is not its own speed up or down. A kinematic
+for a leap). Walking up a slope it can stand on that also leans sideways (a giant's
+instep), it is asked a little further into the slope across (by the
+contact's normal; not on a jump's step, not down a slope): Jolt takes
+the part into the slope off, and what is left is the way it was asked
+over the ground, so it is not turned off along the slope (nor is that
+drift fed back by the speed measured). No speed up or down is added: it
+stays on bumpy ground and over crests as before. A kinematic
 body inside it lets rays and falling things meet it. `PhysicsWorld::clear` keeps characters, made again where they were.
 
 Play mode in the editor (`editor/src/play_state.h`) puts one on what is

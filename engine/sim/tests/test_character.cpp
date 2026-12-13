@@ -955,7 +955,7 @@ GIANT_TEST("character: walking up a slope it stays on the ground over the crest 
     ramp.rotation = {0.0f, 0.0f, std::sin(h), std::cos(h)};
     ramp.position = {3.0 * std::cos(a) - 0.25 * std::sin(a), 3.0 * std::sin(a) - 0.25 * std::cos(a), 0.0};
     physics.add(ramp);
-    physics.add(box({6.0 * std::cos(a) + 4.0, 3.0 * std::sin(a) - 0.25, 0.0}, {4.0f, 0.25f, 4.0f}, Motion::fixed));
+    physics.add(box({6.0 * std::cos(a) + 3.9, 6.0 * std::sin(a) - 0.25, 0.0}, {4.0f, 0.25f, 4.0f}, Motion::fixed));
     CharacterDesc desc;
     desc.position = {-2.0, 0.0, 0.0};
     const CharacterId walker = physics.add_character(desc);
@@ -993,7 +993,7 @@ GIANT_TEST("character: walking up a slope it stays on the ground over the crest 
     const double flat = rise({-6.0, 0.0, 0.0}, {-4.0f, 0.0f, 0.0f});
     const double down = rise({5.0 * std::cos(a), 5.0 * std::sin(a) + 0.1, 0.0}, {-4.0f, 0.0f, 0.0f});
     GIANT_CHECK(flat > 1.0 && down > 0.8 * flat);
-    // Bumpy ground (1 m samples, hills and a hand's bumps), run across fast: on it, as before the lift.
+    // Bumpy ground (1 m samples, hills and a hand's bumps), run across fast: on it throughout.
     BodyDesc bumpy;
     bumpy.position = {0.0, 0.0, 200.0};
     HeightShape hf;
@@ -1016,5 +1016,5 @@ GIANT_TEST("character: walking up a slope it stays on the ground over the crest 
         physics.step(1.0 / 60.0);
         if (!state(physics, walker).on_ground) ++airborne;
     }
-    GIANT_CHECK(airborne < 25); // (17 before the lift; 39 with it lifting down slopes too and no sticking)
+    GIANT_CHECK(airborne < 5); // (a vertical lift onto the slope instead left it in the air 75 steps here)
 }
