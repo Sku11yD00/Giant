@@ -119,7 +119,34 @@ GIANT_TEST("editor layout: open panels, the preset and the UI's size are kept an
     g.state.layout.read_setting_line("Unknown=1");
     GIANT_CHECK(g.state.layout.ui_scale_setting() == 1.25f && g.state.layout.preset() == "Big viewport");
     g.state.layout.read_setting_line("Open= Log , Nope,");
+    g.state.layout.read_setting_line("Closed=Outliner");
     GIANT_CHECK(g.state.layout.find("Log")->open && !g.state.layout.find("Outliner")->open);
+    GIANT_CHECK(g.state.layout.settings_read());
+    GIANT_CHECK(!Fixture().state.layout.settings_read());
+}
+
+GIANT_TEST("editor layout: a panel added since the kept settings were written keeps its own default") {
+    Fixture f;
+    (void)f.state.layout.apply_preset("Big viewport");
+    const std::vector<std::string> lines = f.state.layout.settings_lines();
+    Fixture g;
+    PanelSpec added = panel("Asset browser", "Tools", DockSlot::bottom);
+    GIANT_CHECK(g.state.layout.add_panel(added));
+    for (const std::string& line : lines) g.state.layout.read_setting_line(line);
+    GIANT_CHECK(g.state.layout.find("Asset browser")->open); // new: open, as it was added
+    GIANT_CHECK(!g.state.layout.find("Log")->open);           // closed when the settings were kept
+    GIANT_CHECK(g.state.layout.find("Outliner")->open);
+}
+
+GIANT_TEST("editor layout: the automatic UI size follows a resized window once it has held still") {
+    EditorLayout layout;
+    GIANT_CHECK(layout.settled_ui_scale(1080.0f, 10.0) == 1.0f); // the first height at once
+    GIANT_CHECK(layout.settled_ui_scale(2160.0f, 10.1) == 1.0f); // being resized
+    GIANT_CHECK(layout.settled_ui_scale(1800.0f, 10.2) == 1.0f);
+    GIANT_CHECK(layout.settled_ui_scale(2160.0f, 10.3) == 1.0f);
+    GIANT_CHECK(layout.settled_ui_scale(2160.0f, 10.3 + EditorLayout::k_resize_settle_seconds) == EditorLayout::auto_ui_scale(2160.0f));
+    (void)layout.set_ui_scale_setting(2.0f);
+    GIANT_CHECK(layout.settled_ui_scale(1080.0f, 20.0) == 2.0f); // set: the window's height does not matter
 }
 
 GIANT_TEST("layout commands: list, show and hide a panel, pick a layout and the UI's size") {
@@ -143,6 +170,14 @@ GIANT_TEST("layout commands: list, show and hide a panel, pick a layout and the 
     GIANT_CHECK(!r.ok && f.state.layout.ui_scale_setting() == 2.0f);
     r = f.run("set_editor_layout", {{"preset", "Nope"}});
     GIANT_CHECK(!r.ok && f.state.layout.preset() == "Big viewport");
+    // Refused as a whole: a good size with a bad layout changes nothing.
+    r = f.run("set_editor_layout", {{"preset", "Nope"}, {"ui_scale", 1.5}});
+    GIANT_CHECK(!r.ok && f.state.layout.ui_scale_setting() == 2.0f);
+    // Docked again as they are: nothing opened or closed.
+    (void)f.state.layout.take_dock_request();
+    f.state.layout.set_open("Log", true);
+    r = f.run("set_editor_layout", {{"redock", true}});
+    GIANT_CHECK(r.ok && f.state.layout.find("Log")->open && f.state.layout.take_dock_request() == std::optional<std::string>("Big viewport"));
     // View state: nothing to undo.
     GIANT_CHECK(!f.commands.can_undo());
 }

@@ -8,8 +8,8 @@ namespace giant::editor {
 
 namespace {
 
-constexpr float k_min_scale = 0.5f;
-constexpr float k_max_scale = 3.0f;
+constexpr float k_min_scale = EditorLayout::k_min_ui_scale;
+constexpr float k_max_scale = EditorLayout::k_max_ui_scale;
 
 template <typename T>
 bool has_name(const std::vector<T>& list, std::string_view name) {
@@ -131,6 +131,17 @@ float EditorLayout::ui_scale(float points_high) const {
     return m_ui_scale > 0.0f ? m_ui_scale : auto_ui_scale(points_high);
 }
 
+float EditorLayout::settled_ui_scale(float points_high, double now) {
+    if (points_high != m_seen_high) {
+        m_seen_high = points_high;
+        m_seen_since = now;
+    }
+    if (m_settled_high <= 0.0f || now - m_seen_since >= k_resize_settle_seconds) {
+        m_settled_high = points_high; // (the first height is taken at once)
+    }
+    return ui_scale(m_settled_high);
+}
+
 std::vector<std::string> EditorLayout::settings_lines() const {
     std::string open;
     for (const PanelSpec& p : m_panels) {
@@ -141,7 +152,13 @@ std::vector<std::string> EditorLayout::settings_lines() const {
     char scale[32];
     const auto [end, ec] = std::to_chars(scale, scale + sizeof(scale), m_ui_scale);
     (void)ec;
-    return {"Open=" + open, "Preset=" + m_preset, "UiScale=" + std::string(scale, end)};
+    std::string closed;
+    for (const PanelSpec& p : m_panels) {
+        if (p.open) continue;
+        if (!closed.empty()) closed += ',';
+        closed += p.name;
+    }
+    return {"Open=" + open, "Closed=" + closed, "Preset=" + m_preset, "UiScale=" + std::string(scale, end)};
 }
 
 void EditorLayout::read_setting_line(std::string_view line) {
@@ -149,17 +166,17 @@ void EditorLayout::read_setting_line(std::string_view line) {
     if (eq == std::string_view::npos) return;
     const std::string_view key = trim(line.substr(0, eq));
     const std::string_view value = trim(line.substr(eq + 1));
-    if (key == "Open") {
-        // Panels named open; panels not named closed. Panels added since the
-        // file was written (unknown to it) keep their own default.
-        std::vector<std::string_view> names;
+    m_settings_read = true;
+    if (key == "Open" || key == "Closed") {
+        // The panels named are opened (or closed); panels named in neither list (added since the file was
+        // written) keep their own default, so a new feature's panel shows up.
+        const bool open = key == "Open";
         for (usize at = 0; at <= value.size();) {
             const usize comma = std::min(value.find(',', at), value.size());
-            if (comma > at) names.push_back(trim(value.substr(at, comma - at)));
+            if (comma > at) {
+                if (PanelSpec* p = find(trim(value.substr(at, comma - at)))) p->open = open;
+            }
             at = comma + 1;
-        }
-        for (PanelSpec& p : m_panels) {
-            p.open = std::find(names.begin(), names.end(), std::string_view(p.name)) != names.end();
         }
     } else if (key == "Preset") {
         if (has_name(m_presets, value)) m_preset = std::string(value);

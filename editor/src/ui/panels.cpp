@@ -135,19 +135,17 @@ EditorPanels::EditorPanels(ai::CommandRegistry& commands, EditorState& state, co
         ImGuiSettingsHandler handler;
         handler.TypeName = "GiantEditor";
         handler.TypeHash = ImHashStr("GiantEditor");
-        handler.UserData = this;
+        // (The layout, not the panels: ImGui writes the file as its context is destroyed, after the panels.)
+        handler.UserData = &layout;
         handler.ReadOpenFn = [](ImGuiContext*, ImGuiSettingsHandler* h, const char* name) -> void* {
             return std::strcmp(name, "Layout") == 0 ? h->UserData : nullptr;
         };
         handler.ReadLineFn = [](ImGuiContext*, ImGuiSettingsHandler*, void* entry, const char* line) {
-            auto* self = static_cast<EditorPanels*>(entry);
-            self->m_state.layout.read_setting_line(line);
-            self->m_settings_read = true;
+            static_cast<EditorLayout*>(entry)->read_setting_line(line);
         };
         handler.WriteAllFn = [](ImGuiContext*, ImGuiSettingsHandler* h, ImGuiTextBuffer* out) {
-            const auto* self = static_cast<const EditorPanels*>(h->UserData);
             out->appendf("[%s][Layout]\n", h->TypeName);
-            for (const std::string& line : self->m_state.layout.settings_lines()) out->appendf("%s\n", line.c_str());
+            for (const std::string& line : static_cast<const EditorLayout*>(h->UserData)->settings_lines()) out->appendf("%s\n", line.c_str());
             out->append("\n");
         };
         ImGui::AddSettingsHandler(&handler);
@@ -189,7 +187,7 @@ void EditorPanels::draw(const FrameInfo& frame) {
         ImGui::DockSpaceOverViewport(0, nullptr, ImGuiDockNodeFlags_PassthruCentralNode);
     if (const std::optional<std::string> preset = layout.take_dock_request()) {
         build_default_layout(dockspace);
-    } else if (!m_layout_built && !m_settings_read) {
+    } else if (!m_layout_built && !layout.settings_read()) {
         build_default_layout(dockspace); // first run, or a layout from before these panels
     }
     m_layout_built = true;
@@ -488,7 +486,7 @@ void EditorPanels::draw_menu_bar() {
             }
             ImGui::Separator();
             if (ImGui::MenuItem("Put panels back in place")) {
-                layout.request_dock(layout.preset()); // the open panels, docked again
+                run("set_editor_layout", {{"redock", true}}); // the open panels, docked again
             }
             ImGui::EndMenu();
         }
@@ -670,8 +668,15 @@ void EditorPanels::draw_status_bar() {
             ImGui::TextDisabled("%zu things", m_state.scene.entities().size());
             if (m_state.world != nullptr && m_state.world->is_open()) {
                 ImGui::Separator();
-                const u32 unsaved = m_state.world->unsaved_cells(m_state.scene);
-                if (unsaved > 0 || m_state.world->unsaved_settings(m_state.scene)) {
+                // Changes made since the world was opened or last saved (not the world's own diff of every
+                // cell, which costs too much to make each frame; an edit undone again still counts).
+                const WorldStreaming& w = *m_state.world;
+                if (w.session() != m_world_session || w.saves() != m_world_saves) {
+                    m_world_session = w.session();
+                    m_world_saves = w.saves();
+                    m_changes_at_save = m_commands.changes();
+                }
+                if (m_commands.changes() != m_changes_at_save) {
                     ImGui::TextColored(level_color(LogLevel::warning), "Unsaved changes (Ctrl+S)");
                 } else {
                     ImGui::TextDisabled("Saved");
@@ -1296,14 +1301,21 @@ void EditorPanels::draw_outliner() {
     // Those the search finds, worked out again only when the search, the scene or its size changed
     // (an open world may hold a great many: not every frame).
     const std::string filter = m_outliner_filter.data();
-    if (filter != m_outliner_rows_filter || entities.size() != m_outliner_rows_of || m_state.scene_generation != m_outliner_rows_scene) {
+    // (A rename, or one gone and another come in one step, is a change: commands' count. Cells streamed
+    // in or out change the size.)
+    // (At most four times a second for those: cells streaming in change the size each frame.)
+    const bool other = entities.size() != m_outliner_rows_of || m_state.scene_generation != m_outliner_rows_scene ||
+                       m_commands.changes() != m_outliner_rows_changes;
+    if (filter != m_outliner_rows_filter || (other && ImGui::GetTime() - m_outliner_rows_at >= 0.25)) {
+        m_outliner_rows_at = ImGui::GetTime();
         m_outliner_rows_filter = filter;
         m_outliner_rows_of = entities.size();
         m_outliner_rows_scene = m_state.scene_generation;
+        m_outliner_rows_changes = m_commands.changes();
         m_outliner_rows.clear();
         if (!filter.empty()) {
             for (usize i = 0; i < entities.size(); ++i) {
-                if (contains_ignoring_case(entities[i].name, filter)) m_outliner_rows.push_back(static_cast<u32>(i));
+                if (contains_ignoring_case(entities[i].name, filter)) m_outliner_rows.push_back(entities[i].id);
             }
         }
     }
@@ -1313,9 +1325,9 @@ void EditorPanels::draw_outliner() {
         clipper.Begin(static_cast<int>(shown));
         while (clipper.Step()) {
             for (int i = clipper.DisplayStart; i < clipper.DisplayEnd; ++i) {
-                const usize at = filter.empty() ? static_cast<usize>(i) : m_outliner_rows[static_cast<usize>(i)];
-                if (at >= entities.size()) continue; // (an entity removed since the search)
-                const world::Entity& e = entities[at];
+                const world::Entity* found = filter.empty() ? &entities[static_cast<usize>(i)] : m_state.scene.find(m_outliner_rows[static_cast<usize>(i)]);
+                if (found == nullptr) continue; // (removed since the search)
+                const world::Entity& e = *found;
                 ImGui::PushID(static_cast<int>(e.id));
                 const std::string label = e.name.empty() ? "(unnamed)" : e.name;
                 if (ImGui::Selectable(label.c_str(), e.id == m_state.selected)) {

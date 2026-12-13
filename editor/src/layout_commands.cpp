@@ -50,18 +50,31 @@ void register_layout_commands(ai::CommandRegistry& registry, EditorState& state)
         {"set_editor_layout",
          "Picks a layout of the editor's panels (preset: list_panels names them; the panels it shows open, the rest "
          "close, and they dock in their places) and how big the UI is drawn (ui_scale 0.5 to 3; 0 is automatic, by the "
-         "window's height). View state, kept between runs: not undoable.",
+         "window's height). redock true docks the open panels in their places again, as they are. View state, kept "
+         "between runs: not undoable. Nothing changes if any argument is refused.",
          Json::parse(R"({"type": "object", "additionalProperties": false,
              "properties": {"preset": {"type": "string", "minLength": 1, "maxLength": 128},
-                            "ui_scale": {"type": "number", "minimum": 0, "maximum": 3}}})"),
+                            "ui_scale": {"type": "number", "minimum": 0, "maximum": 3},
+                            "redock": {"type": "boolean"}}})"),
          false,
          [&state](const Json& args, CommandContext&) {
-             if (args.contains("ui_scale") && !state.layout.set_ui_scale_setting(args["ui_scale"].get<float>())) {
+             EditorLayout& layout = state.layout;
+             // Every argument checked before any is taken.
+             if (args.contains("preset")) {
+                 const std::string name = args["preset"].get<std::string>();
+                 bool known = false;
+                 for (const LayoutPreset& p : layout.presets()) known = known || p.name == name;
+                 if (!known) return CommandResult::failure("no layout named " + name + " (list_panels)");
+             }
+             const float before = layout.ui_scale_setting();
+             if (args.contains("ui_scale") && !layout.set_ui_scale_setting(args["ui_scale"].get<float>())) {
                  return CommandResult::failure("ui_scale is 0 (automatic) or 0.5 to 3");
              }
-             if (args.contains("preset") && !state.layout.apply_preset(args["preset"].get<std::string>())) {
-                 return CommandResult::failure("no layout named " + args["preset"].get<std::string>() + " (list_panels)");
+             if (args.contains("preset") && !layout.apply_preset(args["preset"].get<std::string>())) {
+                 (void)layout.set_ui_scale_setting(before); // (checked above: not reached)
+                 return CommandResult::failure("no such layout");
              }
+             if (args.value("redock", false)) layout.request_dock(layout.preset());
              return CommandResult::success({{"preset", state.layout.preset()}, {"ui_scale", state.layout.ui_scale_setting()}});
          }});
 }

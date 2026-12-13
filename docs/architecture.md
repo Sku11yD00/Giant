@@ -8895,10 +8895,19 @@ GPOS beyond Basic Latin's kerning).
   `ImGuiBackendFlags_RendererHasTextures`, so ImGui rasterizes Roboto Medium
   (built into the engine, `ui::default_font_ttf`) at the size and pixel
   density it is drawn at. Its textures are made empty (nothing waits) and
-  their rows copied inside a frame (`ImGuiLayer::upload_textures`, at most
-  1 MiB a frame, the rest in the frames after). The UI's size is automatic
-  (the window's height in points over 1200, 1 to 2.5, in twentieths: 1.8 on
-  a 4K screen at 100%) or set (0.5 to 3).
+  what ImGui changed is copied inside the frame that draws it
+  (`ImGuiLayer::upload_textures`, staged; usually a few kilobytes, a whole
+  atlas only when the UI's size changes); after the UI is drawn its textures
+  go back to their common state so the next frame can write them. The UI's
+  size is automatic (the window's height in points over 1200, 1 to 2.5, in
+  twentieths: 1.8 on a 4K screen at 100%; followed once a resize has held
+  still 0.3 s) or set (0.5 to 3).
+- **Unsaved changes** in the status bar come from `CommandRegistry::changes()`
+  (each command that recorded a change, each undo and redo) against the count
+  when the world was opened or last saved (`WorldStreaming::saves`), not the
+  world's own diff, which costs too much each frame. The Outliner's search
+  is redone when the search, the scene's size or that count change, at most
+  four times a second.
 
 ## Window events (known limit)
 

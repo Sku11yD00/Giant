@@ -195,7 +195,7 @@ void ImGuiLayer::apply_style() {
 }
 
 void ImGuiLayer::set_ui_scale(float scale) {
-    m_scale = std::isfinite(scale) ? std::clamp(scale, 0.5f, 4.0f) : 1.0f;
+    m_scale = std::isfinite(scale) ? std::clamp(scale, k_min_scale, k_max_scale) : 1.0f;
 }
 
 ImGuiLayer::ImGuiLayer(ConstructKey, platform::Window& window, rhi::Device& device)
@@ -247,13 +247,8 @@ void ImGuiLayer::take_texture_requests() {
         const auto held = std::find_if(m_textures.begin(), m_textures.end(), [tex](const UiTexture& t) { return t.data == tex; });
         const auto copy_rows = [this, tex](rhi::TextureHandle texture, int first, int count) {
             const usize row = static_cast<usize>(tex->Width) * 4;
-            const usize most = std::max<usize>(1, k_upload_bytes / row); // rows a piece: pieces spread over frames
-            for (int y = first; y < first + count;) {
-                const int n = std::min<int>(first + count - y, static_cast<int>(most));
-                const u8* from = static_cast<const u8*>(tex->GetPixelsAt(0, y));
-                m_pending.push_back({texture, static_cast<u32>(y), std::vector<u8>(from, from + row * static_cast<usize>(n))});
-                y += n;
-            }
+            const u8* from = static_cast<const u8*>(tex->GetPixelsAt(0, first));
+            m_pending.push_back({texture, static_cast<u32>(first), std::vector<u8>(from, from + row * static_cast<usize>(count))});
         };
         if (tex->Status == ImTextureStatus_WantDestroy) {
             if (held != m_textures.end()) {
@@ -274,7 +269,8 @@ void ImGuiLayer::take_texture_requests() {
             // Made empty (nothing waits), its contents copied inside a frame (upload_textures).
             const rhi::TextureHandle texture = m_device.create_texture(desc);
             if (!texture.valid()) {
-                log_error("editor", "could not create a UI texture"); // its draws are skipped; asked again next frame
+                if (!m_create_failed) log_error("editor", "could not create a UI texture"); // its draws are skipped; asked again next frame
+                m_create_failed = true;
                 continue;
             }
             m_textures.push_back({tex, texture});
@@ -291,16 +287,20 @@ void ImGuiLayer::take_texture_requests() {
 }
 
 void ImGuiLayer::upload_textures() {
-    usize sent = 0;
-    usize done = 0;
-    for (; done < m_pending.size() && (done == 0 || sent + m_pending[done].rows.size() <= k_upload_bytes); ++done) {
-        const PendingRows& p = m_pending[done];
-        if (!m_device.write_texture(p.texture, 0, p.first_row, p.rows)) {
-            break; // (logged by the device) tried again next frame
-        }
-        sent += p.rows.size();
+    // All of it: what ImGui changed is drawn this frame (a new glyph, or an atlas made anew as it grew).
+    // Usually a few kilobytes; a whole atlas only when the UI's size changed (asked for, or a resize that
+    // settled), and staged without waiting either way.
+    for (const PendingRows& p : m_pending) {
+        (void)m_device.write_texture(p.texture, 0, p.first_row, p.rows); // (a refusal is logged by the device)
     }
-    m_pending.erase(m_pending.begin(), m_pending.begin() + static_cast<std::ptrdiff_t>(done));
+    m_pending.clear();
+}
+
+void ImGuiLayer::after_draw(rhi::CommandList& cmd) {
+    // Drawing moved them to shader_read; write_texture takes a texture in its common state (next frame).
+    for (const UiTexture& t : m_textures) {
+        cmd.barrier(t.texture, rhi::ResourceState::common);
+    }
 }
 
 void ImGuiLayer::begin_frame(float delta_seconds, const std::vector<InputEvent>& input) {

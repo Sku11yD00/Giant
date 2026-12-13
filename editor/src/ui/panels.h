@@ -78,15 +78,21 @@ private:
     FrameInfo m_frame; // this frame's (the Engine panel and the status bar show it)
     bool m_show_demo = false;
     bool m_layout_built = false;
-    bool m_settings_read = false; // the layout's file held our settings (else its docking is from before these panels)
     u64 m_kept_signature = 0;
     bool m_save_as = false;
     std::array<char, 1024> m_world_folder{}; // "Save as a new world"'s folder
     std::array<char, 128> m_outliner_filter{}; // the Outliner's search
-    std::vector<u32> m_outliner_rows;          // the entities it finds (their places in the scene's list)
+    std::vector<world::EntityId> m_outliner_rows; // the entities it finds
+    double m_outliner_rows_at = -1.0;             // when (ImGui's clock)
     std::string m_outliner_rows_filter;        // what they were found for
     usize m_outliner_rows_of = 0;
     u64 m_outliner_rows_scene = 0;
+    u64 m_outliner_rows_changes = 0;
+    // What the status bar's "Unsaved changes" is counted from: the commands' changes as the world was
+    // last opened or saved.
+    u64 m_world_session = 0;
+    u64 m_world_saves = 0;
+    u64 m_changes_at_save = 0;
 
     // The ground recipe's number being dragged (the ground is made again when it is let go, not
     // each frame: a step may lie everywhere), and the file typed for a new import step.

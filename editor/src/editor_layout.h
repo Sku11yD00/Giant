@@ -90,11 +90,20 @@ public:
     // What the UI is drawn at in a window `points_high` points high.
     float ui_scale(float points_high) const;
     static float auto_ui_scale(float points_high);
+    // The same while the window is resized: the height followed only once it
+    // has held still for k_resize_settle_seconds (`now`, seconds), so the
+    // font is not made again at each step of a drag.
+    float settled_ui_scale(float points_high, double now);
+    static constexpr double k_resize_settle_seconds = 0.3;
+    static constexpr float k_min_ui_scale = 0.5f;
+    static constexpr float k_max_ui_scale = 3.0f;
 
     // Kept between runs (in the panel layout's file): one "key=value" line
     // each. Unknown keys and bad values are ignored.
     std::vector<std::string> settings_lines() const;
     void read_setting_line(std::string_view line);
+    // Whether a kept line was read (a layout file from before this list has none).
+    bool settings_read() const { return m_settings_read; }
 
     // What list_panels says.
     ai::Json to_json() const;
@@ -107,6 +116,10 @@ private:
     std::optional<std::string> m_dock_request;
     std::string m_preset = "Default";
     float m_ui_scale = 0.0f;
+    bool m_settings_read = false;
+    float m_settled_high = 0.0f; // the window height the UI follows (settled_ui_scale)
+    float m_seen_high = 0.0f;    // the height last seen, and since when
+    double m_seen_since = 0.0;
 };
 
 const char* dock_slot_name(DockSlot slot);

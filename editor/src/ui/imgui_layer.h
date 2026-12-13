@@ -33,14 +33,17 @@ public:
     rhi::UiFrame frame() const { return {m_lists}; }
     // Inside a device frame, before the UI is drawn: copies what ImGui made or
     // changed in its textures (the font's glyphs, rasterized at the size and
-    // pixel density they are drawn at) to the GPU. At most k_upload_bytes a
-    // frame; the rest goes in the frames after (rule 9).
+    // pixel density they are drawn at) to the GPU, staged (nothing waits).
     void upload_textures();
-    static constexpr usize k_upload_bytes = 1u << 20;
+    // After the UI is drawn in that frame: its textures back to their common
+    // state, so the next frame can write to them.
+    void after_draw(rhi::CommandList& cmd);
 
     // How big the panels are drawn (1: the base size; text stays sharp at any
-    // size). Taken at the next begin_frame. Clamped to 0.5 to 4.
+    // size). Taken at the next begin_frame. Clamped to 0.5 to 3.
     void set_ui_scale(float scale);
+    static constexpr float k_min_scale = 0.5f;
+    static constexpr float k_max_scale = 3.0f;
     float ui_scale() const { return m_scale; }
 
     // True when the UI wants the keyboard (a text field has focus), so
@@ -68,6 +71,7 @@ private:
     bool m_drop_focus = false;
     float m_scale = 1.0f;         // asked for (set_ui_scale)
     float m_scale_applied = 0.0f; // the style's now
+    bool m_create_failed = false; // logged once
 
     // ImGui's textures on the GPU, and their rows still to copy there.
     struct UiTexture {
