@@ -2691,8 +2691,14 @@ along walls, walking up steps, sticking to the floor going down them and
 sliding off slopes over its limit. Jolt keeps the speed it was asked for,
 not the one it got, so the character keeps both: how it really moved (a
 wall stops it) and its own speed up or down (so a step up is never taken
-for a leap). A kinematic body inside it lets rays and falling things meet
-it. `PhysicsWorld::clear` keeps characters, made again where they were.
+for a leap). Walking up a slope it can stand on that also leans sideways (a giant's
+instep), it is asked a little further into the slope across (by the
+contact's normal; not on a jump's step, not down a slope): Jolt takes
+the part into the slope off, and what is left is the way it was asked
+over the ground, so it is not turned off along the slope (nor is that
+drift fed back by the speed measured). No speed up or down is added: it
+stays on bumpy ground and over crests as before. A kinematic
+body inside it lets rays and falling things meet it. `PhysicsWorld::clear` keeps characters, made again where they were.
 
 Play mode in the editor (`editor/src/play_state.h`) puts one on what is
 under the camera, turns simulating on and puts the camera at its eyes,
@@ -4571,7 +4577,18 @@ measured (no such town in a test yet; a layer of their own that is not
 tested against fixed bodies is the answer if it shows). Nothing while not
 simulating. Nothing view-dependent (a headset changes nothing). View
 state: not saved (they follow from the scene, the poses and the sizes).
-Left open: the bodies are capsules, not her skin (a hand's width off at
+Her feet are not capsules: each foot (`find_reach_joints`) gets a convex
+hull fitted at import to the skin its joint and its toes carry, and the
+shin's below the ankle within a fifth of the foot's size round it (a
+heel's underside is often the shin's twist joints'; a skirt's hem is not
+taken) (`anim::fit_hull`: the farthest vertex along 64 directions, in the foot
+joint's bind space), turned and scaled with the foot joint, standing for
+the capsules of the foot and its toes. So her sole is flat, her toes are
+solid to their tips (a capsule ran short of them and round over them) and
+her instep is a slope the player stands on and climbs onto, not a curve
+they slide off. One hull body a foot, the same cost as a capsule. Toes
+that bend ride the foot's hull as it is.
+Left open: the other bodies are capsules, not her skin (a hand's width off at
 her waist, round where she is flat), and trail the drawn pose by a step;
 a giant with a body of its own (`fixed`, `dynamic`) keeps that and gets no
 limbs; a limb swung fast through the player pushes them out by the
