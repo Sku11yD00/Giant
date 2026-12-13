@@ -1,0 +1,6 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Scripts the reload test loads: built twice, the second with SECOND defined (a rebuilt version). -->
+  <ItemGroup>
+    <ProjectReference Include="../../../../../scripts/Giant.Scripting/Giant.Scripting.csproj" Private="false" />
+  </ItemGroup>
+</Project>

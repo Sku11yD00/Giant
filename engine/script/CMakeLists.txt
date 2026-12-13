@@ -22,6 +22,11 @@ if(GIANT_DOTNET)
             ${PROJECT_SOURCE_DIR}/scripts/samples/HelloGiant/HelloGiant.csproj
     COMMAND ${dotnet_build} -o ${managed}/tests/ScriptTests
             ${CMAKE_CURRENT_SOURCE_DIR}/tests/managed/ScriptTests/ScriptTests.csproj
+    COMMAND ${dotnet_build} -o ${managed}/tests/ReloadTests1
+            ${CMAKE_CURRENT_SOURCE_DIR}/tests/managed/ReloadTests/ReloadTests.csproj
+    COMMAND ${GIANT_DOTNET} build --nologo -v quiet -c Release --artifacts-path ${CMAKE_BINARY_DIR}/managed-obj-second
+            -p:DefineConstants=SECOND -o ${managed}/tests/ReloadTests2
+            ${CMAKE_CURRENT_SOURCE_DIR}/tests/managed/ReloadTests/ReloadTests.csproj
     COMMAND ${dotnet_build} -o ${managed}/chat
             ${PROJECT_SOURCE_DIR}/scripts/Giant.Chat/Giant.Chat.csproj
     COMMAND ${dotnet_build} -o ${managed}/tests/ChatTests

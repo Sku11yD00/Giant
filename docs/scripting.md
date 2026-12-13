@@ -167,12 +167,37 @@ person at the machine has allowed that mod's scripts in the editor's
 window. `load_scripts` and
 `unload_scripts` leave them alone; `get_scripts` lists them under `mods`.
 
-Reloading: rebuild the assembly (`dotnet build`) and load it again. The old
-scripts get `OnStop`, their load context is unloaded, and the new ones start.
-The file is read into memory, so it can be rebuilt while it runs. If
-something still holds on to the old scripts (a static field in another
-assembly, an event handler, a running thread), the log warns that they could
-not be unloaded; their memory stays in use until that reference goes.
+Reloading: rebuild the assembly (`dotnet build`) and load the same file
+again (`load_scripts`, or Reload in the Engine panel). The scripts keep
+their state:
+
+- Each script whose class is in the new build too gets the old one's
+  instance fields (its bases' too, auto-properties included), matched by
+  name, and `OnReload` instead of `OnStart`; the old one gets no `OnStop`.
+- Fields of plain kinds are carried: numbers, text, `bool`, `decimal`,
+  times, `Guid`, `System.Numerics` vectors and matrices, `WorldPosition`,
+  enums (by name: a renamed or removed name leaves the field's default),
+  and arrays, `List`, `HashSet`, `Dictionary`, `Queue` and `Stack` of
+  those. A field holding the script assembly's own classes, structs or
+  delegates (or a collection of them) starts as the new build makes it:
+  carrying it would keep the old build loaded. The log says which.
+- A field whose type changed, or that is new, keeps the new build's
+  value; a field gone is dropped. Static fields start fresh.
+- `[FreshOnReload]` on a field (or auto-property) leaves it as the new
+  build makes it; on a script class, that script restarts (`OnStop`,
+  then `OnStart`).
+- Classes the new build dropped get `OnStop`; new classes get `OnStart`.
+- Awaits the old scripts had pending are dropped.
+- If the new build cannot load, nothing changes: the old scripts run on,
+  and the log says why.
+
+`load_scripts` with `"fresh": true` (Restart in the Engine panel) instead
+gives every old script `OnStop`, unloads, and starts the new ones fresh.
+Another file than the loaded one always loads fresh. The file is read
+into memory, so it can be rebuilt while it runs. If something still holds
+on to the old scripts (a static field in another assembly, an event
+handler, a running thread), the log warns that they could not be
+unloaded; their memory stays in use until that reference goes.
 
 A script that throws is logged with its stack trace and stopped; the other
 scripts and the editor keep running.

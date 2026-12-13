@@ -104,6 +104,81 @@ public static unsafe class NativeHost
     }
 
     /// <summary>
+    /// Loads the assembly again keeping its scripts' state (see ScriptHost::reload_scripts);
+    /// another file than the loaded one loads as LoadScripts. 0 on success, otherwise logged
+    /// (a build that cannot load leaves the running scripts as they are).
+    /// </summary>
+    [UnmanagedCallersOnly]
+    public static int ReloadScripts(byte* pathUtf8)
+    {
+        if (s_busy)
+        {
+            Log(3, "scripts cannot load scripts while they run");
+            return 1;
+        }
+        string path = Marshal.PtrToStringUTF8((IntPtr)pathUtf8) ?? "";
+        ScriptSet? fresh = null;
+        try
+        {
+            string full = Path.GetFullPath(path);
+            if (s_scripts == null || s_scripts.FullPath != full)
+            {
+                UnloadCurrent();
+                s_scripts = ScriptSet.Load(path);
+                RunScripts(s_scripts, static (scripts, _) => scripts.Start(), 0f);
+                return 0;
+            }
+            // The new build first: if it cannot load, the running scripts run on.
+            fresh = ScriptSet.Load(full);
+        }
+        catch (Exception e)
+        {
+            Log(3, "could not load scripts: " + e);
+            return 1;
+        }
+        try
+        {
+            ReplaceKeepingState(fresh);
+            return 0;
+        }
+        catch (Exception e)
+        {
+            Log(3, "could not reload scripts: " + e);
+            TryUnloadCurrent();
+            return 1;
+        }
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)] // no references to the old scripts left in the caller's frame
+    private static void ReplaceKeepingState(ScriptSet fresh)
+    {
+        ScriptSet old = s_scripts!;
+        s_scripts = null; // (nothing reaches a half-replaced set)
+        CarriedState carried = CarriedState.Capture(old, fresh);
+        // Classes the new build no longer has stop as on unload; the others just go (their state moves on).
+        WeakReference context;
+        try
+        {
+            RunScripts(old, (stopping, _) =>
+            {
+                stopping.StopScripts(script => !carried.Kept(script));
+                stopping.Context.Drain();
+            }, 0f);
+        }
+        finally
+        {
+            old.Context.Close(); // (awaits still pending in the old scripts are dropped)
+            context = old.Unload();
+        }
+        old = null!;
+        s_scripts = fresh;
+        carried.Restore(fresh);
+        RunScripts(fresh, (starting, _) => starting.StartAfterReload(carried), 0f);
+        Log(1, carried.Summary);
+        LetGo(context, null);
+    }
+
+    /// <summary>
     /// Loads a script assembly beside those loaded (a mod's scripts) and starts
     /// its scripts; 0 on success, otherwise logged (the others run on).
     /// </summary>
@@ -516,6 +591,11 @@ internal sealed class ScriptSet
 
     public int RunningCount => _scripts.Count - _stopped.Count;
 
+    // The assembly's full path (what a reload compares).
+    public string FullPath { get; private set; } = "";
+
+    public IReadOnlyList<Script> Scripts => _scripts;
+
     public static ScriptSet Load(string path)
     {
         var set = new ScriptSet();
@@ -535,6 +615,7 @@ internal sealed class ScriptSet
     private void LoadInto(string path)
     {
         string full = Path.GetFullPath(path);
+        FullPath = full;
         _context = new ScriptLoadContext(full);
         // From bytes, so the file stays free to be rebuilt while it runs.
         using var stream = new MemoryStream(File.ReadAllBytes(full));
@@ -577,6 +658,35 @@ internal sealed class ScriptSet
 
     public void StopScripts() => Each("OnStop", static (s, _) => s.OnStop(), 0f);
 
+    // OnStop for those `which` picks (a reload: the classes the new build dropped).
+    public void StopScripts(Func<Script, bool> which)
+    {
+        foreach (Script script in _scripts)
+        {
+            if (_stopped.Contains(script) || !which(script))
+            {
+                continue;
+            }
+            Run("OnStop", script, static (s, _) => s.OnStop(), 0f);
+        }
+    }
+
+    // After a reload: OnReload for those whose state was carried over, OnStart for the rest.
+    public void StartAfterReload(CarriedState carried)
+    {
+        foreach (Script script in _scripts)
+        {
+            if (carried.Kept(script))
+            {
+                Run("OnReload", script, static (s, _) => s.OnReload(), 0f);
+            }
+            else
+            {
+                Run("OnStart", script, static (s, _) => s.OnStart(), 0f);
+            }
+        }
+    }
+
     [MethodImpl(MethodImplOptions.NoInlining)]
     public WeakReference Unload()
     {
@@ -596,16 +706,21 @@ internal sealed class ScriptSet
             {
                 continue;
             }
-            try
-            {
-                action(script, value);
-            }
-            catch (Exception e)
-            {
-                // One broken script must not take the others (or the editor) down.
-                _stopped.Add(script);
-                NativeHost.Log(3, $"{script.GetType().FullName}.{what} threw, script stopped: {e}");
-            }
+            Run(what, script, action, value);
+        }
+    }
+
+    private void Run(string what, Script script, Action<Script, float> action, float value)
+    {
+        try
+        {
+            action(script, value);
+        }
+        catch (Exception e)
+        {
+            // One broken script must not take the others (or the editor) down.
+            _stopped.Add(script);
+            NativeHost.Log(3, $"{script.GetType().FullName}.{what} threw, script stopped: {e}");
         }
     }
 }

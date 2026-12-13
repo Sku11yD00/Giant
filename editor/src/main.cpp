@@ -347,7 +347,15 @@ public:
             m_state.scripts_to_load.clear();
             if (start()) {
                 const std::filesystem::path file(std::u8string(path.begin(), path.end()));
-                m_state.scripts_loaded = m_host->load_scripts(file) ? path : std::string();
+                // (The loaded file again: a rebuild, reloaded keeping state unless asked fresh. If it cannot
+                // load, the running scripts run on and stay listed.)
+                const bool keep = !m_state.scripts_fresh && path == m_state.scripts_loaded;
+                m_state.scripts_fresh = false;
+                if (keep) {
+                    (void)m_host->reload_scripts(file);
+                } else {
+                    m_state.scripts_loaded = m_host->load_scripts(file) ? path : std::string();
+                }
                 if (m_state.mods_scripts_loaded.empty()) {
                     // (Scripts hear of what happens from when they are loaded; beside mods' scripts, what those have yet to hear too.)
                     m_events_told = m_state.routines != nullptr ? m_state.routines->changes() : 0;
