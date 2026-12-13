@@ -118,7 +118,7 @@ int native_execute(const char* name, const char* args, char** reply) {
     return result.ok ? 0 : 1;
 }
 
-// The last reply of execute_utf8 (main thread only; reused, so a frame's calls allocate nothing once it has grown).
+// The last reply of execute_utf8 (main thread only), kept for the script to read in place until the next call.
 std::string g_reply;
 
 int native_execute_utf8(const char* name, std::int32_t name_length, const char* args, std::int32_t args_length,

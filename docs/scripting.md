@@ -67,7 +67,7 @@ public override void OnUpdate(float deltaSeconds)
   double precision), `Vector` (`[x, y, z]`, float), `Rotation` (a quaternion
   `[x, y, z, w]`; entities take `{pitch, yaw, roll}` degrees: write those
   with `BeginObject`), and `BeginObject`/`EndObject`, `BeginList`/`Item`/
-  `EndList` for nested ones. One set of arguments is open at a time;
+  `EndList` for nested ones. Opening new arguments ends the old;
   dispose it (`using`) after the call; send it once. NaN or infinity throws.
 - The answer: `reply["name"u8]` (and `[i]` for a list item) finds a part;
   read it with `Number`, `Whole`, `Id`, `Bool`, `Position`, `Vector`, `Rotation`,
@@ -84,7 +84,9 @@ public override void OnUpdate(float deltaSeconds)
 - Opening new arguments ends any still open (they refuse to write), and
   only the main thread may open them.
 - `foreach (JsonPart item in reply["list"u8].Items)` walks a list in one
-  pass; `part[i]` and `Count` each read the list from its start.
+  pass; `part[i]` and `Count` each read the list from its start. Read
+  what you need from it before calling another command (a call inside the
+  loop ends the answer it walks).
 
 Rules the host enforces:
 

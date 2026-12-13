@@ -58,7 +58,7 @@ public static class Engine
     /// <summary>
     /// Opens arguments for <see cref="Call(Command, in CommandArgs)"/>, written
     /// straight into a buffer the engine keeps. Dispose them after the call
-    /// (<c>using var a = Engine.Args();</c>). One may be open at a time.
+    /// (<c>using var a = Engine.Args();</c>). Opening new ones ends any still open.
     /// </summary>
     public static CommandArgs Args() => FastCalls.Open();
 

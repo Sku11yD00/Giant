@@ -35,7 +35,7 @@ public sealed class Command
 /// <summary>
 /// A command's arguments, written straight into a buffer the engine keeps
 /// (no objects, no strings): <c>using var a = Engine.Args(); a.Number("id"u8, id);</c>.
-/// One may be open at a time; dispose it (a <c>using</c>) once the call is made.
+/// Opening new ones ends these; dispose it (a <c>using</c>) once the call is made.
 /// Names are UTF-8 literals (<c>"id"u8</c>) so they cost nothing.
 /// </summary>
 public ref struct CommandArgs
