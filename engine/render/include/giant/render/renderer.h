@@ -2577,9 +2577,23 @@ private:
         static constexpr u32 k_squares = 4;
         struct Square {
             DVec3 lo{}, hi{};
+            // The box round its instances' copies in the voxel world (VoxelScene::stand_ins_box) as of
+            // `stand_ins_stamp` (0: not worked out), and whether there is one: a square wholly past the
+            // distance is asked of the voxel world every frame, with the same instances.
+            u64 stand_ins_stamp = 0;
+            bool stand_ins = false;
+            DVec3 stand_ins_lo{}, stand_ins_hi{};
         };
         std::array<Square, k_squares * k_squares> squares{};
         std::vector<u8> square; // each instance's, from its first (holes' and kept ones': unused)
+        // Each instance's sphere as the far field judges it (left_to_voxels), from its first (holes' and
+        // kept ones': unused): a square across the distance measures its instances by these, not by
+        // reading each instance and its mesh again.
+        struct Place {
+            DVec3 centre{};
+            double radius = 0.0;
+        };
+        std::vector<Place> places;
     };
     std::vector<CellLook> m_cell_looks; // by the cell's place in FrameInput::cells
     // Last frame's looks by their cell's version, moved to the cell's place this frame: the cells'

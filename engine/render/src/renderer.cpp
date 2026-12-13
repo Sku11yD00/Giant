@@ -3555,6 +3555,7 @@ const Renderer::CellLook* Renderer::cell_look(const FrameInput& frame, const Cel
     look.holes.clear(); // (its room kept)
     look.kept.clear();
     look.square.assign(cell.count, 0);
+    look.places.assign(cell.count, {});
     m_look_spheres.clear();
     constexpr double inf = std::numeric_limits<double>::infinity();
     look.lo = look.at_lo = {inf, inf, inf};
@@ -3603,6 +3604,7 @@ const Renderer::CellLook* Renderer::cell_look(const FrameInput& frame, const Cel
             look.lo = {std::min(look.lo.x, centre.x - r), std::min(look.lo.y, centre.y - r), std::min(look.lo.z, centre.z - r)};
             look.hi = {std::max(look.hi.x, centre.x + r), std::max(look.hi.y, centre.y + r), std::max(look.hi.z, centre.z + r)};
             m_look_spheres.push_back({i - cell.first, centre, r});
+            look.places[i - cell.first] = {centre, r};
         }
         // (A place or sphere not finite leaves the boxes wrong: `finite` then makes the look unusable, and
         // the cell is looked at one by one.)
@@ -3616,6 +3618,7 @@ const Renderer::CellLook* Renderer::cell_look(const FrameInput& frame, const Cel
     for (CellLook::Square& q : look.squares) {
         q.lo = {inf, inf, inf};
         q.hi = {-inf, -inf, -inf};
+        q.stand_ins_stamp = 0;
     }
     if (look.usable) {
         constexpr double n = static_cast<double>(CellLook::k_squares);
@@ -3755,9 +3758,11 @@ void Renderer::sway_shadows(const FrameInput& frame) {
             if (!sways || !(nearest2(c.look->at_lo, c.look->at_hi, eye) < wind_distance * wind_distance)) {
                 return;
             }
-            // A cell drawn whole, wholly near enough that none fades, all of whose materials sway and
-            // none of whose meshes is skinned: by its squares' boxes (CellLook::squares, round its
-            // instances' spheres), as tall as its tallest sways (its kept ones one by one).
+            // A cell drawn whole, all of whose materials sway and none of whose meshes is skinned: by its
+            // squares' boxes (CellLook::squares, round its instances' spheres), as tall as its tallest
+            // sways, faded as its square's nearest point would be (no less than any of its instances': a
+            // square in the outer third of the wind's distance has its pages drawn again a little more
+            // than one by one would, not each of its instances read every frame); its kept ones one by one.
             const CellLook& look = *c.look;
             bool all_sway = look.material_count > 0;
             for (u32 k = 0; all_sway && k < look.material_count; ++k) {
@@ -3766,9 +3771,7 @@ void Renderer::sway_shadows(const FrameInput& frame) {
             for (u32 k = 0; all_sway && k < look.mesh_count; ++k) {
                 all_sway = m_meshes[look.meshes[k]].skin == nullptr && m_meshes[look.meshes[k]].top > 0.0f;
             }
-            const double unfaded = wind_distance * 2.0 / 3.0;
-            if (grid && all_sway && look.usable && c.drawn + look.holes.size() == look.count &&
-                farthest2(look.at_lo, look.at_hi, eye) <= unfaded * unfaded) {
+            if (grid && all_sway && look.usable && c.drawn + look.holes.size() == look.count) {
                 // (The tallest of its meshes as they are now, at its largest scale: a mesh made again under
                 // its id with the same sphere may stand taller than when the look was made.)
                 float top = 0.0f;
@@ -3780,7 +3783,10 @@ void Renderer::sway_shadows(const FrameInput& frame) {
                 }
                 if (std::isfinite(reach)) {
                     for (const CellLook::Square& q : look.squares) {
-                        if (q.lo.x <= q.hi.x && reach > 0.0f) add(q.lo, q.hi, reach);
+                        if (!(q.lo.x <= q.hi.x) || !(reach > 0.0f)) continue;
+                        const float away = static_cast<float>(std::sqrt(nearest2(q.lo, q.hi, eye)));
+                        const float fade = std::clamp((distance - away) / (distance / 3.0f), 0.0f, 1.0f);
+                        if (fade > 0.0f) add(q.lo, q.hi, reach * fade);
                     }
                     for (const u32 r : look.kept) one(look.first + r);
                     return;
@@ -4779,13 +4785,9 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
                     if (state[k] == 0) {
                         // (As left_to_voxels measures it; the cell's look says the rest: small enough, still,
                         // no glass, no always mesh but those kept apart.)
-                        const Instance& in = frame.instances[c.first + r];
-                        const geometry::ClusterMesh* m = mesh(in.mesh);
-                        const geometry::Sphere& bounds = m->bounds;
-                        const Vec3 o = rotate(in.rotation, Vec3{bounds.center.x * in.scale.x, bounds.center.y * in.scale.y,
-                                                                bounds.center.z * in.scale.z});
-                        const DVec3 centre = in.position + DVec3{o.x, o.y, o.z};
-                        gone = length(centre - frame.view.position) - stand_in_radius_of(*m, in.scale) > far_distance;
+                        // (Its sphere as cell_look worked it out, the same way.)
+                        const CellLook::Place& p = look->places[r];
+                        gone = length(p.centre - frame.view.position) - p.radius > far_distance;
                     }
                     if (gone) {
                         m_split_marks[r] = 2;
@@ -4793,8 +4795,23 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
                     }
                 }
                 std::array<bool, squares> held{};
+                CellLook& mine = m_cell_looks[ci]; // (`look`, to keep what its squares' copies come to)
                 for (u32 k = 0; k < squares; ++k) {
-                    held[k] = !m_square_lists[k].empty() && m_voxels->holds_these(m_square_lists[k], holds_seen);
+                    if (m_square_lists[k].empty()) continue;
+                    if (state[k] != 2) {
+                        held[k] = m_voxels->holds_these(m_square_lists[k], holds_seen);
+                        continue;
+                    }
+                    // Wholly past: the same instances as last frame (all the square's), so the box round
+                    // their copies stands while the copies do.
+                    CellLook::Square& q = mine.squares[k];
+                    const u64 stamp = m_voxels->copies_stamp();
+                    if (q.stand_ins_stamp != stamp) {
+                        q.stand_ins = m_voxels->stand_ins_box(m_square_lists[k], q.stand_ins_lo, q.stand_ins_hi);
+                        q.stand_ins_stamp = stamp;
+                    }
+                    held[k] = q.stand_ins &&
+                              m_voxels->holds_these_in(m_square_lists[k], q.stand_ins_lo, q.stand_ins_hi, holds_seen);
                 }
                 // (Those drawn are one drawn cell with the cell's look: what it says of the cell holds for any
                 // of its instances.)
