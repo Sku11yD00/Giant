@@ -159,6 +159,10 @@ public:
     // Only on one animated now
     // (false: not); posed again at once when it changed. View state.
     bool set_swell(world::EntityId id, std::span<const std::pair<std::string_view, float>> swell);
+    // A throb through its soft parts (a growth pulse: jiggle.h's JiggleKick, added to any not yet
+    // sprung), swinging them from its next pose; near ones only (those that jiggle). Only on one
+    // animated now (false: not). View state.
+    bool kick_jiggle(world::EntityId id, JiggleKick kick);
 
     // A pose from outside held on the entity (a ragdoll's bones) instead
     // of what its clips or its matcher give: `hold_pose` makes it animated
@@ -317,6 +321,7 @@ public:
         bool jiggling = false;         // a spring still out at its last pose: posed again
         world::Transform at{};
         double jiggle_seconds = 0.0;
+        JiggleKick jiggle_kick{}; // kick_jiggle's, for its next pose
         u64 poses = 0;         // handed to the renderer
         u64 pose_serial = 0;   // when it last changed (as skinned()'s serials: never the same twice)
     };

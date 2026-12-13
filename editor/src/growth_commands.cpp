@@ -64,7 +64,7 @@ Json pulse_look_json(const EditorState& state, const GrowthPulses& pulses) {
     return Json{{"by", l.by},           {"surge_seconds", l.surge_seconds}, {"seconds", l.seconds},
                 {"color", Json::array({l.color.x, l.color.y, l.color.z})},  {"glow", l.glow},
                 {"swell", l.swell},     {"sparkles", l.sparkles},           {"debris", l.debris},
-                {"light", l.light},     {"sound", l.sound},                 {"shake", l.shake},
+                {"light", l.light},     {"sound", l.sound},                 {"shake", l.shake}, {"jiggle", l.jiggle},
                 {"voices", l.voices},   {"voice", l.voice},
                 {"voice_pitch", state.audio != nullptr ? state.audio->voice_pitch : 0.0f},
                 {"count", pulses.count()}, {"pulsing", std::move(list)}};
@@ -143,6 +143,8 @@ void pulse_world(EditorState& state) {
             }
         }
         if (beat.kind != GrowthPulses::BeatKind::start) continue;
+        // A throb through her soft parts: up, and out from her middle (they swing on as she swells).
+        if (state.animation != nullptr && look.jiggle > 0.0f) (void)state.animation->kick_jiggle(beat.id, {0.6f * look.jiggle, 0.9f * look.jiggle});
         // Stones and dust jumping at her feet.
         if (state.effects != nullptr && look.debris > 0.0f) {
             render::ParticleBurst stones;
@@ -171,11 +173,9 @@ void pulse_world(EditorState& state) {
         // Her voice (a laugh, a moan), from her mouth, at her voice's pitch for her size.
         if (state.audio != nullptr && beat.voice >= 0 && static_cast<usize>(beat.voice) < look.voices.size() && look.voice > 0.0f) {
             if (const std::optional<audio::SoundId> sound = state.audio->find(look.voices[static_cast<usize>(beat.voice)])) {
-                audio::EchoSettings echoes; // (as a knock's: few, near, no bending; a pulse a press costs the frame little)
-                echoes.rays = 16;
-                echoes.max_distance = 300.0;
-                echoes.diffract = false;
-                (void)state.audio->speak(state.scene, state.physics, *sound, body->at(0.91f), size, look.voice, echoes);
+                // (Echoes by her size: a person's few and near; huge, off hills kilometres away, and over ridges.)
+                (void)state.audio->speak(state.scene, state.physics, *sound, body->at(0.91f), size, look.voice,
+                                         AudioState::voice_echoes(size));
             }
         }
         if (state.play != nullptr && state.play->playing() && state.footfalls != nullptr && look.shake > 0.0f) {
@@ -409,6 +409,7 @@ void register_growth_commands(ai::CommandRegistry& registry, EditorState& state)
                 {"light", number(0, 4, "Times as bright.")},
                 {"sound", number(0, 4, "Times as loud.")},
                 {"shake", number(0, 4, "Times the view's shake.")},
+                {"jiggle", number(0, 3, "Times the throb through her soft parts (breasts, buttocks, belly, thighs) as a pulse starts.")},
                 {"voices", {{"type", "array"}, {"maxItems", 32}, {"items", {{"type", "string"}}},
                             {"description", "Sounds (load_sound's names) of her voice: one at random as each pulse starts, never the same twice running. Empty: none."}}},
                 {"voice", number(0, 4, "Her voice's loudness, times a person's (her size on top).")},
@@ -430,6 +431,7 @@ void register_growth_commands(ai::CommandRegistry& registry, EditorState& state)
              take("light", l.light);
              take("sound", l.sound);
              take("shake", l.shake);
+             take("jiggle", l.jiggle);
              if (args.contains("color")) l.color = {args["color"][0].get<float>(), args["color"][1].get<float>(), args["color"][2].get<float>()};
              take("voice", l.voice);
              if (args.contains("voices")) {

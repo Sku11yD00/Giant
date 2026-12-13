@@ -42,6 +42,13 @@ struct JiggleSettings {
     float amount = 1.0f;  // how far it strays, times its reach (k_jiggle_reach of the body's height, a soft joint's) (0 to 3)
 };
 
+// A throb that sets the soft parts swinging (a growth pulse): `out` from the body's upright middle
+// line, `up`, in reaches (1: about its reach).
+struct JiggleKick {
+    float out = 0.0f;
+    float up = 0.0f;
+};
+
 inline constexpr float k_jiggle_reach = 0.018f;          // of the body's height (its joints at rest, top to bottom): 3 cm of 1.7 m
 inline constexpr float k_jiggle_person = 1.7f;           // metres: the height `hz` is for
 inline constexpr float k_jiggle_teleport_speed = 60.0f;  // body heights a second: faster is a jump, not motion
@@ -113,8 +120,10 @@ struct JiggleState {
 // body's height, model units. Returns its offset from there in model space (the body's turn and
 // size undone), or false while it is at rest there (or was just started or jumped: a teleport).
 // No time passed (a pose asked for again within a frame): it stays as it is.
+// `throb` (a growth pulse's kick: model axes, in reaches) sets it swinging at once: a kick of 1
+// throws it about its reach (velocity reach x its spring's own pace), at any size.
 inline bool jiggle_point(const JiggleSettings& settings, float reach, float height, float pace, JiggleState& st,
-                         const world::Transform& at, const Vec3& here, double seconds, Vec3& offset) {
+                         const world::Transform& at, const Vec3& here, double seconds, Vec3& offset, const Vec3& throb = {}) {
     const float size = std::max({std::fabs(at.scale.x), std::fabs(at.scale.y), std::fabs(at.scale.z)});
     const float tall = height * size; // metres
     if (!settings.on || !(size > 0.0f) || !std::isfinite(size) || !(tall > 0.0f) || !std::isfinite(tall)) {
@@ -133,11 +142,14 @@ inline bool jiggle_point(const JiggleSettings& settings, float reach, float heig
         offset = {back.x / at.scale.x, back.y / at.scale.y, back.z / at.scale.z};
         return std::isfinite(offset.x) && std::isfinite(offset.y) && std::isfinite(offset.z);
     };
-    if (st.known && !(seconds > 0.0)) return out();
+    const bool kicked = throb != Vec3{} && std::isfinite(throb.x) && std::isfinite(throb.y) && std::isfinite(throb.z) && most > 0.0f;
     if (!st.known || !(most > 0.0f)) {
         st = {true, {}, {}, {}, at.position, at.rotation, here, size};
-        return false;
+        if (!kicked) return false;
+        seconds = 0.0; // (started here: kicked, it swings from the next step)
     }
+    if (kicked) st.velocity += rotate(at.rotation, throb) * (most * omega);
+    if (!(seconds > 0.0)) return out();
     // How fast the pose's point moved through the world since the last step, at today's size.
     const Vec3 now = rotate(at.rotation, scaled(here));
     const Vec3 then = rotate(st.was_turn, scaled(st.was_model));
@@ -193,6 +205,17 @@ inline bool jiggle_point(const JiggleSettings& settings, float reach, float heig
     return out();
 }
 
+// A throb's kick for a soft point at `here` (model space, the body standing on its origin):
+// `kick.up` up, `kick.out` out from the body's upright middle line (breasts and belly forward, the
+// buttocks back, the thighs to the sides), in reaches.
+inline Vec3 jiggle_kick_at(const Vec3& here, JiggleKick kick) {
+    if (kick.out == 0.0f && kick.up == 0.0f) return {};
+    Vec3 out{here.x, 0.0f, here.z};
+    const float far = length(out);
+    out = far > 1e-6f && std::isfinite(far) ? out / far : Vec3{};
+    return out * kick.out + Vec3{0.0f, kick.up, 0.0f};
+}
+
 // Whether any of these springs is out (still to come to rest: the character is posed again).
 inline bool jiggle_out(std::span<const JiggleState> state) {
     for (const JiggleState& st : state) {
@@ -203,15 +226,19 @@ inline bool jiggle_out(std::span<const JiggleState> state) {
 
 // Moves the soft joints of `model` (model-space joint matrices) by `seconds` of springing,
 // for a body drawn at `at`. `state` is kept from call to call (sized here).
+// `kick` (jiggle_kick_at): a growth pulse's throb, in reaches.
 inline void jiggle_step(const JiggleSettings& settings, std::span<const JiggleJoint> joints, std::vector<JiggleState>& state,
-                        const world::Transform& at, std::span<Mat4> model, double seconds) {
+                        const world::Transform& at, std::span<Mat4> model, double seconds, JiggleKick kick = {}) {
     state.resize(joints.size());
     for (usize i = 0; i < joints.size(); ++i) {
         const JiggleJoint& jj = joints[i];
         if (jj.joint >= model.size()) continue;
         const Vec3 here{model[jj.joint].m[12], model[jj.joint].m[13], model[jj.joint].m[14]};
         Vec3 off{};
-        if (!jiggle_point(settings, jj.reach, jj.reach / k_jiggle_reach, 1.0f, state[i], at, here, seconds, off)) continue;
+        if (!jiggle_point(settings, jj.reach, jj.reach / k_jiggle_reach, 1.0f, state[i], at, here, seconds, off,
+                          jiggle_kick_at(here, kick))) {
+            continue;
+        }
         for (const u32 m : jj.moved) {
             if (m >= model.size()) continue;
             model[m].m[12] += off.x;
@@ -228,7 +255,7 @@ inline void jiggle_step(const JiggleSettings& settings, std::span<const JiggleJo
 inline void jiggle_soft_parts(const JiggleSettings& settings, const anim::Skeleton& skeleton,
                               std::span<const geometry::SoftPart> parts, std::vector<JiggleState>& state,
                               const world::Transform& at, std::span<const Mat4> model, std::span<float> morphs,
-                              std::span<const u8> held, double seconds) {
+                              std::span<const u8> held, double seconds, JiggleKick kick = {}) {
     state.resize(parts.size());
     for (usize i = 0; i < parts.size(); ++i) {
         const geometry::SoftPart& part = parts[i];
@@ -241,7 +268,8 @@ inline void jiggle_soft_parts(const JiggleSettings& settings, const anim::Skelet
         const Vec3 here = pose::apply(skin, part.middle);
         Vec3 off{};
         // (Its unit is its reach at amount 1, model units, of the body's height at bind.)
-        const bool moving = jiggle_point(settings, part.unit, part.unit / part.reach, part.pace, state[i], at, here, seconds, off);
+        const bool moving = jiggle_point(settings, part.unit, part.unit / part.reach, part.pace, state[i], at, here, seconds, off,
+                                         jiggle_kick_at(here, kick));
         Vec3 bind{};
         if (moving) {
             const Mat4 back = anim::affine_inverse(skin);

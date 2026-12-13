@@ -174,6 +174,11 @@ public:
     audio::Heard speak(const world::Scene& scene, const PhysicsState* physics, audio::SoundId sound, const DVec3& at,
                        float size, float loudness, const audio::EchoSettings& settings, float rate = 0.0f);
     static float voice_gain(float size);
+    // How far a voice's echoes are looked for, by the speaker's size: a person's as a knock's (16
+    // rays within 300 m, no bending: cheap); from 3 times a person up to 100 times, more rays (to 96)
+    // and farther surfaces (300 m times size^0.75, at most 8 km: a giantess's laugh comes back off
+    // hills kilometres away, seconds late), bent over ridges from 10 times (it carries past them).
+    static audio::EchoSettings voice_echoes(float size);
     // A growth pulse (GrowthPulses) of something `size` times a person, from `at` (her middle):
     // the growth_pulse sound at pulse_rate (size to the power -0.1, from k_least_pulse_rate: a
     // giant's lower and longer, but kept near the pulse it goes with), as loud at 1 m as

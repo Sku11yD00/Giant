@@ -54,6 +54,7 @@ public:
         float light = 1.0f;         // times as bright (0 to 4)
         float sound = 1.0f;         // times as loud (0 to 4)
         float shake = 1.0f;         // times the view's shake (0 to 4)
+        float jiggle = 1.0f;        // the throb through her soft parts as it starts, times (0 to 3)
         // Her voice as each pulse starts: one of these sounds (AudioState's names; k_most_voices),
         // picked at random, never the same twice running; `voice` times a person's loudness (0 to 4).
         std::vector<std::string> voices;

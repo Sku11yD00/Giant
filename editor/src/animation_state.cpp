@@ -674,6 +674,17 @@ bool AnimationState::set_swell(world::EntityId id, std::span<const std::pair<std
     return true;
 }
 
+bool AnimationState::kick_jiggle(world::EntityId id, JiggleKick kick) {
+    const auto it = m_animated.find(id);
+    if (it == m_animated.end() || it->second->skinned == nullptr) return false;
+    if (!std::isfinite(kick.out) || !std::isfinite(kick.up)) return true;
+    Animated& a = *it->second;
+    a.jiggle_kick.out = std::clamp(a.jiggle_kick.out + kick.out, -4.0f, 4.0f);
+    a.jiggle_kick.up = std::clamp(a.jiggle_kick.up + kick.up, -4.0f, 4.0f);
+    a.changed = true;
+    return true;
+}
+
 std::string AnimationState::hold_pose(const world::Scene& scene, const MeshLibrary& meshes, world::EntityId id) {
     const world::Entity* e = scene.find(id);
     if (e == nullptr) return "no entity " + std::to_string(id);
@@ -1015,10 +1026,14 @@ void AnimationState::pose(Timed timed) {
                         anim::model_matrices(s.skeleton, s.skeleton.rest, rest);
                         a.jiggles = jiggle_joints(s.skeleton, rest);
                     }
-                    if (!a.jiggles.empty()) jiggle_step(jiggle_settings, a.jiggles, a.jiggle, a.at, a.model, a.jiggle_seconds);
+                    if (!a.jiggles.empty()) {
+                        jiggle_step(jiggle_settings, a.jiggles, a.jiggle, a.at, a.model, a.jiggle_seconds, a.jiggle_kick);
+                    }
                 }
                 const double sprung = a.jiggle_seconds; // (the soft parts' morphs spring by it too, below)
                 a.jiggle_seconds = 0.0;
+                const JiggleKick kick = jiggles ? a.jiggle_kick : JiggleKick{}; // (taken: theirs too)
+                a.jiggle_kick = {};
                 // Posed again while a spring is out, until it comes to rest (a clip that ended, a body moved).
                 a.jiggling = jiggle_out(a.jiggle) || jiggle_out(a.soft);
                 anim::skin_matrices(s.skeleton, a.model, a.skin);
@@ -1036,8 +1051,10 @@ void AnimationState::pose(Timed timed) {
                     }
                     // Its soft parts without bones spring by their morphs (jiggle.h), over the clip's.
                     if (jiggles && !s.soft_parts.empty()) {
-                        jiggle_soft_parts(jiggle_settings, s.skeleton, s.soft_parts, a.soft, a.at, a.model, a.morphs, a.holding, sprung);
+                        jiggle_soft_parts(jiggle_settings, s.skeleton, s.soft_parts, a.soft, a.at, a.model, a.morphs, a.holding, sprung,
+                                          kick);
                     }
+                    if (jiggles && jiggle_out(a.soft)) a.jiggling = true; // (kicked or swinging now: posed again)
                 }
             }
         });

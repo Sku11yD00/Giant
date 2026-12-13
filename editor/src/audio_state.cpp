@@ -431,6 +431,16 @@ float AudioState::voice_gain(float size) {
     return std::clamp(size, 0.01f, 1000.0f);
 }
 
+audio::EchoSettings AudioState::voice_echoes(float size) {
+    audio::EchoSettings echoes;
+    const float big = std::isfinite(size) ? std::clamp(size, 0.01f, 1000.0f) : 1.0f;
+    const float t = std::clamp(std::log(big / 3.0f) / std::log(100.0f / 3.0f), 0.0f, 1.0f); // 3x to 100x
+    echoes.rays = 16 + static_cast<u32>(std::lround(80.0f * t));
+    echoes.max_distance = std::clamp(300.0 * std::pow(static_cast<double>(big), 0.75), 300.0, 8000.0);
+    echoes.diffract = big >= 10.0f;
+    return echoes;
+}
+
 bool AudioState::footfall(const world::Scene& scene, const PhysicsState* physics, const DVec3& at, float size, float impulse,
                           float gain) {
     if (!std::isfinite(gain) || gain <= 0.0f) return false;

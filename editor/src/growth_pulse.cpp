@@ -35,6 +35,7 @@ void GrowthPulses::set_look(const Look& look) {
                within(look.color.z, 0.0f, 1.0f, d.color.z)};
     l.glow = within(look.glow, 0.0f, 100.0f, d.glow);
     l.swell = within(look.swell, 0.0f, 1.0f, d.swell);
+    l.jiggle = within(look.jiggle, 0.0f, 3.0f, d.jiggle);
     l.sparkles = within(look.sparkles, 0.0f, 4.0f, d.sparkles);
     l.debris = within(look.debris, 0.0f, 4.0f, d.debris);
     l.light = within(look.light, 0.0f, 4.0f, d.light);
