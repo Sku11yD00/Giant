@@ -227,3 +227,82 @@ GIANT_TEST("asset commands: rename and move with undo, new folders, favourites a
     GIANT_CHECK(!f.run("import_assets", {{"files", {"relative/x.png"}}}).ok);
     fs::remove_all(outside);
 }
+
+GIANT_TEST("asset commands: device names, the editor's own files, case-only renames, changed files and failed moves") {
+    InFolder f("guards");
+    write(f.dir / "assets" / "Rock.png", "png");
+    // Names Windows keeps for devices, with or without an ending, any case.
+    GIANT_CHECK(!f.run("rename_asset", {{"path", "assets/Rock.png"}, {"to", "assets/con.png"}}).ok);
+    GIANT_CHECK(!f.run("make_asset_folder", {{"path", "assets/LPT3"}}).ok);
+    GIANT_CHECK(!f.run("make_asset_folder", {{"path", "Aux/x"}}).ok);
+    GIANT_CHECK(f.run("make_asset_folder", {{"path", "assets/console"}}).ok); // (only the whole name)
+    // The editor's own files stay put.
+    write(f.dir / "giant_cache" / "textures" / "a.bin", "x");
+    GIANT_CHECK(!f.run("rename_asset", {{"path", "giant_cache"}, {"to", "cache2"}}).ok);
+    GIANT_CHECK(!f.run("rename_asset", {{"path", "assets/Rock.png"}, {"to", "giant_cache/Rock.png"}}).ok);
+    GIANT_CHECK(f.run("set_asset_favorite", {{"paths", {"assets/Rock.png"}}}).ok && fs::exists(f.dir / "giant_assets.json"));
+    GIANT_CHECK(!f.run("rename_asset", {{"path", "giant_assets.json"}, {"to", "notes.json"}}).ok);
+
+    // A rename that only changes case goes through (on Windows the old name answers to the new).
+    ai::CommandResult r = f.run("rename_asset", {{"path", "assets/Rock.png"}, {"to", "assets/rock"}});
+    GIANT_CHECK(r.ok && r.value["path"] == "assets/rock.png");
+    GIANT_CHECK(fs::exists(f.dir / "assets" / "rock.png") && !fs::exists(f.dir / "assets" / "rock.png.giant-rename"));
+    GIANT_CHECK(f.state.asset_notes->favorite("assets/rock.png"));
+
+    // Undo leaves alone a different file made at the new name since.
+    GIANT_CHECK(f.run("rename_asset", {{"path", "assets/rock.png"}, {"to", "assets/stone.png"}}).ok);
+    fs::remove(f.dir / "assets" / "stone.png");
+    write(f.dir / "assets" / "stone.png", "a different, longer file");
+    GIANT_CHECK(f.run("undo").ok);
+    GIANT_CHECK(fs::exists(f.dir / "assets" / "stone.png") && !fs::exists(f.dir / "assets" / "rock.png"));
+    GIANT_CHECK(read(f.dir / "assets" / "stone.png") == "a different, longer file");
+
+    // A move that fails leaves no folders behind for it.
+    write(f.dir / "assets" / "a.png", "a");
+    write(f.dir / "assets" / "b.png", "b");
+    GIANT_CHECK(!f.run("rename_asset", {{"path", "assets/missing.png"}, {"to", "new/deep/a.png"}}).ok);
+    GIANT_CHECK(!fs::exists(f.dir / "new"));
+
+    // Notes that cannot be read are set aside, not written over.
+    write(f.dir / "giant_assets.json", "{ not json");
+    std::string error;
+    const AssetNotes notes = load_asset_notes(f.dir / "giant_assets.json", &error);
+    GIANT_CHECK(!error.empty() && notes.favorites.empty());
+    GIANT_CHECK(read(f.dir / "giant_assets.json.bad") == "{ not json" && !fs::exists(f.dir / "giant_assets.json"));
+}
+
+GIANT_TEST("asset import: the panel shows the folder imported into, whatever it was filtering by") {
+    InFolder f("import_view");
+    f.state.asset_view.query.search = "nothing-matches-this";
+    f.state.asset_view.query.favorites = true;
+    const fs::path outside = fresh_dir("drop_view");
+    write(outside / "crate.glb", "glb");
+    const ai::CommandResult r = f.run("import_assets", {{"files", {path_to_utf8(outside / "crate.glb")}}, {"folder", "props"}, {"wait", true}});
+    GIANT_CHECK(r.ok && fs::exists(f.dir / "props" / "crate.glb"));
+    GIANT_CHECK(f.state.asset_view.query.folder == "props" && f.state.asset_view.query.search.empty() && !f.state.asset_view.query.favorites);
+    GIANT_CHECK(f.state.asset_view.selected == "props/crate.glb");
+    fs::remove_all(outside);
+}
+
+GIANT_TEST("asset actions: a tool adds a right-click command for some kinds in one add; {path} becomes the asset") {
+    AssetTypes types = default_asset_types();
+    GIANT_CHECK(types.add_action({"Make a collision mesh", "make_collision", {{"mesh", "{path}"}, {"parts", {"{path}", 2}}}, {"model"}}));
+    GIANT_CHECK(!types.add_action({"Make a collision mesh", "other", Json::object(), {}})); // label taken
+    GIANT_CHECK(!types.add_action({"", "x", Json::object(), {}}));
+    GIANT_CHECK(!types.add_action({"No command", "", Json::object(), {}}));
+    GIANT_CHECK(types.add_action({"Send to the AI", "chat_about", Json::object(), {}}));
+    const AssetAction& a = types.actions()[0];
+    GIANT_CHECK(a.for_kind("model") && !a.for_kind("texture") && types.actions()[1].for_kind("texture"));
+    const Json args = action_args(a, "assets/oak.glb");
+    GIANT_CHECK(args["mesh"] == "assets/oak.glb" && args["parts"][0] == "assets/oak.glb" && args["parts"][1] == 2);
+
+    // list_asset_types shows them (the AI sees what the menu offers).
+    AssetScanner scanner(std::move(types));
+    EditorState state;
+    state.assets = &scanner;
+    ai::CommandRegistry commands;
+    register_asset_commands(commands, state);
+    const ai::CommandResult r = commands.execute("list_asset_types", Json::object(), {});
+    GIANT_CHECK(r.ok && r.value["actions"].size() == 2 && r.value["actions"][0]["command"] == "make_collision");
+    scanner.finish();
+}

@@ -1,11 +1,13 @@
 #include "asset_files.h"
 
 #include "asset_index.h"
+#include "asset_notes.h"
 
 #include "giant/ai/commands.h"
 #include "giant/core/text.h"
 #include "giant/core/thread_time.h"
 
+#include <algorithm>
 #include <fstream>
 #include <sstream>
 #include <system_error>
@@ -17,20 +19,25 @@ namespace fs = std::filesystem;
 namespace {
 
 usize rename_one(std::string& path, const std::string& from, const std::string& to) {
-    if (path == from) {
-        path = to;
-        return 1;
+    std::optional<std::string> r = renamed_path(path, from, to);
+    if (!r) return 0;
+    path = std::move(*r);
+    return 1;
+}
+
+// Whether a look names it (read only: an entity is copied and sent again only when it does).
+bool names_in(const world::MaterialMaps& m, const std::string& from) {
+    for (const std::string* p : {&m.base_color, &m.normal, &m.roughness_metal, &m.occlusion, &m.roughness, &m.metallic, &m.opacity}) {
+        if (renamed_path(*p, from, from)) return true;
     }
-    if (path.size() > from.size() && path.compare(0, from.size(), from) == 0 && path[from.size()] == '/') {
-        path = to + path.substr(from.size());
-        return 1;
-    }
-    // A file inside a glTF ("rock.glb#image2") follows its file.
-    if (path.size() > from.size() && path.compare(0, from.size(), from) == 0 && path[from.size()] == '#') {
-        path = to + path.substr(from.size());
-        return 1;
-    }
-    return 0;
+    return false;
+}
+bool names_in(const world::Material& m, const std::string& from) {
+    return names_in(m.maps, from) || (m.skin && (renamed_path(m.skin->detail_normal, from, from) || renamed_path(m.skin->displacement, from, from)));
+}
+bool names_in(const world::Entity& e, const std::string& from) {
+    if (renamed_path(e.mesh, from, from) || renamed_path(e.hair.file, from, from) || names_in(e.material, from)) return true;
+    return std::any_of(e.parts.begin(), e.parts.end(), [&from](const world::PartLook& p) { return names_in(p.material, from); });
 }
 
 usize rename_maps(world::MaterialMaps& m, const std::string& from, const std::string& to) {
@@ -65,7 +72,8 @@ usize rename_asset_paths(world::Scene& scene, const std::string& from, const std
     ids.reserve(scene.entities().size());
     for (const world::Entity& e : scene.entities()) ids.push_back(e.id);
     for (const world::EntityId id : ids) {
-        // Only those that name it are modified (a modified entity is sent to the renderer again).
+        // Only those that name it are copied and modified (a modified entity is sent to the renderer again).
+        if (!names_in(*scene.find(id), from)) continue;
         world::Entity copy = *scene.find(id);
         usize here = rename_one(copy.mesh, from, to);
         here += rename_material(copy.material, from, to);
@@ -101,6 +109,7 @@ usize rename_asset_paths(world::Scene& scene, const std::string& from, const std
     }
     if (in_animations > 0) scene.set_character_animations(std::move(animations));
     n += in_animations;
+    for (world::RecipeStep& step : scene.recipe.steps) n += rename_one(step.file, from, to); // height maps
     for (world::TerrainLayer& layer : scene.terrain.material.layers) {
         n += rename_maps(layer.maps, from, to);
         n += rename_one(layer.relief_map, from, to);
@@ -124,7 +133,9 @@ fs::path free_path(const fs::path& wanted) {
 namespace {
 
 // `p` under `root` (both made absolute and plain): its relative UTF-8 path with forward slashes, or none.
-std::optional<std::string> under(const fs::path& p, const fs::path& root) {
+} // namespace
+
+std::optional<std::string> path_under(const fs::path& p, const fs::path& root) {
     std::error_code ec;
     const fs::path a = fs::weakly_canonical(p, ec);
     if (ec) return std::nullopt;
@@ -138,10 +149,15 @@ std::optional<std::string> under(const fs::path& p, const fs::path& root) {
     return s;
 }
 
+namespace {
+
+std::optional<std::string> under(const fs::path& p, const fs::path& root) { return path_under(p, root); }
+
 struct Copier {
     const fs::path& root;
     ImportLimits limits;
     const std::atomic<bool>* stop;
+    std::atomic<usize>* progress; // files copied so far (may be null)
     ImportReport report;
     usize files = 0;
     u64 bytes = 0;
@@ -167,9 +183,12 @@ struct Copier {
         }
         fs::create_directories(to.parent_path(), ec);
         fs::path part = to;
-        part += ".part";
+        part += ".giant-part";
         fs::copy_file(from, part, fs::copy_options::overwrite_existing, ec);
-        if (!ec) fs::rename(part, to, ec);
+        // (Taken meanwhile, or the same name in another case on Windows: beside it, never over it.)
+        fs::path into = to;
+        if (!ec && fs::exists(into)) into = free_path(into);
+        if (!ec) fs::rename(part, into, ec);
         if (ec) {
             fs::remove(part, ec);
             report.failed.push_back(path_to_utf8(from) + ": " + ec.message());
@@ -177,7 +196,8 @@ struct Copier {
         }
         ++files;
         bytes += size;
-        if (const auto rel = under(to, root)) report.copied.push_back(*rel);
+        if (progress != nullptr) progress->fetch_add(1);
+        if (const auto rel = under(into, root)) report.copied.push_back(*rel);
         return true;
     }
 
@@ -207,9 +227,12 @@ struct Copier {
                         plain.push_back(uri[i]);
                     }
                 }
-                const fs::path src = from.parent_path() / path_from_utf8(plain);
-                const fs::path dst = to.parent_path() / path_from_utf8(plain);
+                const fs::path rel = path_from_utf8(plain);
+                if (rel.has_root_name() || rel.has_root_directory()) continue; // ("\\x.bin" on Windows: a drive's root)
+                const fs::path src = from.parent_path() / rel;
+                const fs::path dst = to.parent_path() / rel;
                 std::error_code ec;
+                if (!under(dst, to.parent_path()) || !under(src, from.parent_path())) continue;
                 if (fs::is_regular_file(src, ec) && !fs::exists(dst, ec)) file(src, dst);
             }
         }
@@ -235,8 +258,9 @@ struct Copier {
 } // namespace
 
 ImportReport import_files(const std::vector<fs::path>& files, const fs::path& root, const std::string& folder,
-                          ImportLimits limits, const std::atomic<bool>* stop) {
-    Copier copier{root, limits, stop, {}, 0, 0};
+                          ImportLimits limits, const std::atomic<bool>* stop, std::atomic<usize>* progress) {
+    Copier copier{root, limits, stop, progress, {}, 0, 0};
+    copier.report.folder = folder;
     const fs::path into = folder.empty() ? root : root / path_from_utf8(folder);
     for (const fs::path& source : files) {
         if (copier.stopped()) break;
@@ -248,6 +272,11 @@ ImportReport import_files(const std::vector<fs::path>& files, const fs::path& ro
         }
         if (const auto here = under(source, root)) {
             copier.report.already.push_back(*here);
+            continue;
+        }
+        // A folder holding the working folder (or where it goes) would be copied into its own copy, again and again.
+        if (fs::is_directory(st) && (under(root, source) || under(into, source))) {
+            copier.report.failed.push_back(path_to_utf8(source) + ": holds the working folder, so it cannot be copied into it");
             continue;
         }
         const fs::path to = free_path(into / source.filename());
@@ -275,7 +304,8 @@ void AssetImporter::import(std::vector<fs::path> files, fs::path root, std::stri
         defer_this_thread();
         ImportReport report;
         try {
-            report = import_files(files, root, folder, {}, &m_stop);
+            m_progress.store(0);
+            report = import_files(files, root, folder, {}, &m_stop, &m_progress);
         } catch (const std::exception& e) {
             report.failed.push_back(std::string("import: ") + e.what());
         }

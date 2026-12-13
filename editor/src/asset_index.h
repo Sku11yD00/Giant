@@ -75,10 +75,26 @@ struct AssetType {
     std::function<AssetUse(const std::string& path, const AssetDrop& drop)> drop;
 };
 
+// A command on the Assets panel's right-click menu, for assets of some kinds: a tool or plugin adds its own
+// with one add_action (before the scanner is made). Each string "{path}" in args becomes the asset's path.
+struct AssetAction {
+    std::string label;              // "Make a collision mesh": its menu item, unique
+    std::string command;            // a registered command
+    ai::Json args = ai::Json::object();
+    std::vector<std::string> kinds; // AssetType names it is for; empty: every kind
+    bool for_kind(std::string_view kind) const;
+};
+
+// `args` with each string "{path}" in it (at any depth) replaced by `path`.
+ai::Json action_args(const AssetAction& action, const std::string& path);
+
 class AssetTypes {
 public:
     // False (adding nothing) for a name or a file ending already taken.
     bool add(AssetType type);
+    // False (adding nothing) for no label or command, or a label taken.
+    bool add_action(AssetAction action);
+    const std::vector<AssetAction>& actions() const { return m_actions; }
     const std::vector<AssetType>& all() const { return m_types; }
     const AssetType* find(std::string_view name) const;
     // Its index in all() for a file's name (any case), or none.
@@ -86,6 +102,7 @@ public:
 
 private:
     std::vector<AssetType> m_types;
+    std::vector<AssetAction> m_actions;
 };
 
 // Models (placed: create_entity), textures, sounds, scripts, worlds (opened:

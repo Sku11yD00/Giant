@@ -43,6 +43,10 @@ struct AssetNotes {
     bool operator==(const AssetNotes&) const = default;
 };
 
+// `path` renamed when `from` became `to`: itself, a path under it as a folder ("from/x"), or a file inside
+// it ("from#image2"); none when it is none of those ("from_other" is not under "from").
+std::optional<std::string> renamed_path(const std::string& path, const std::string& from, const std::string& to);
+
 // A tag as kept: lower case, spaces as '-', letters, digits, '-' and '_'
 // only, at most k_max_tag_bytes ("Big Rocks" is "big-rocks"); "" if nothing is left.
 std::string clean_tag(std::string_view tag);

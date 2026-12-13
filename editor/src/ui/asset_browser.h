@@ -47,6 +47,10 @@ private:
     void draw_list(const AssetAnswer& answer);
     void context_menu(const AssetEntry& entry, const AssetType& type);
     void folder_menu(const std::string& folder);
+    // New folder, Show in Explorer, Look again: a folder row's menu and the empty space's.
+    void here_menu_items(const std::string& folder);
+    // The picked asset is among those shown now.
+    bool selection_shown() const;
     // Accepts an asset dragged onto the last item (a folder row): moved there (rename_asset).
     void move_target(const std::string& folder);
     // The rename, new folder and tags boxes (popups of the panel's own).
@@ -59,6 +63,8 @@ private:
     void use(const AssetEntry& entry, const AssetType& type);
     void show(const ai::Json& args);
     void run(const char* command, const ai::Json& args = ai::Json::object());
+    // The same, and its result (the rename and new folder boxes say why one was refused).
+    ai::CommandResult try_run(const char* command, const ai::Json& args);
 
     ai::CommandRegistry& m_commands;
     EditorState& m_state;
@@ -82,6 +88,8 @@ private:
     std::array<char, 256> m_name{};  // the rename and new folder boxes
     std::array<char, 64> m_tag{};    // a tag to add
     bool m_open_rename = false, m_open_new_folder = false, m_open_tags = false;
+    bool m_select_stem = false;      // the rename box picks the name's stem on its first frame
+    std::string m_popup_error;       // why the rename or new folder was refused (the box stays open)
     u64 m_rows_version = ~u64{0};
     bool m_rows_stale = true;
 };

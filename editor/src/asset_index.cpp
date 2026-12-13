@@ -59,6 +59,32 @@ bool AssetTypes::add(AssetType type) {
     return true;
 }
 
+bool AssetAction::for_kind(std::string_view kind) const {
+    return kinds.empty() || std::find(kinds.begin(), kinds.end(), kind) != kinds.end();
+}
+
+ai::Json action_args(const AssetAction& action, const std::string& path) {
+    ai::Json out = action.args;
+    const auto fill = [&path](auto& self, ai::Json& j) -> void {
+        if (j.is_string()) {
+            if (j.get<std::string>() == "{path}") j = path;
+        } else if (j.is_structured()) {
+            for (ai::Json& child : j) self(self, child);
+        }
+    };
+    fill(fill, out);
+    return out;
+}
+
+bool AssetTypes::add_action(AssetAction action) {
+    if (action.label.empty() || action.command.empty() || !action.args.is_object()) return false;
+    for (const AssetAction& a : m_actions) {
+        if (a.label == action.label) return false;
+    }
+    m_actions.push_back(std::move(action));
+    return true;
+}
+
 const AssetType* AssetTypes::find(std::string_view name) const {
     for (const AssetType& t : m_types) {
         if (t.name == name) return &t;

@@ -32,7 +32,8 @@ void register_asset_commands(ai::CommandRegistry& registry, EditorState& state) 
         {"list_asset_types",
          "The kinds of asset the browser knows: name (what list_assets' type takes), label, file endings, and the "
          "command double-clicking one runs (empty: none; create_entity places a model, open_world opens a world), and "
-         "whether one can be dropped in the viewport (drops; plan_asset_drop).",
+         "whether one can be dropped in the viewport (drops; plan_asset_drop). actions: the commands tools added to "
+         "the panel's right-click menu (\"{path}\" in args is the asset's path).",
          Json{{"type", "object"}, {"additionalProperties", false}},
          true,
          [&state](const Json&, CommandContext&) {
@@ -46,7 +47,11 @@ void register_asset_commands(ai::CommandRegistry& registry, EditorState& state) 
                                   {"drops", static_cast<bool>(t.drop)},
                                   {"about", t.about}});
              }
-             return CommandResult::success({{"types", std::move(types)}});
+             Json actions = Json::array();
+             for (const AssetAction& a : state.assets->types().actions()) {
+                 actions.push_back({{"label", a.label}, {"command", a.command}, {"args", a.args}, {"kinds", a.kinds}});
+             }
+             return CommandResult::success({{"types", std::move(types)}, {"actions", std::move(actions)}});
          }});
 
     add(registry,

@@ -35,7 +35,12 @@ struct ImportLimits {
     u64 bytes = 16ull << 30; // 16 GB
 };
 
+// `p` under `root` (both made plain and absolute, links followed): its path from root with forward slashes
+// ("" for root itself), or none when it is not under it.
+std::optional<std::string> path_under(const std::filesystem::path& p, const std::filesystem::path& root);
+
 struct ImportReport {
+    std::string folder;                  // where they were copied (as assets name folders)
     std::vector<std::string> copied;     // paths under the working folder, as assets name them
     std::vector<std::string> already;    // dropped files already under the working folder (not copied)
     std::vector<std::string> failed;     // "file: why"
@@ -44,7 +49,8 @@ struct ImportReport {
 
 // Copies `files` (absolute; files or folders) into `folder` (relative to `root`, which exists).
 ImportReport import_files(const std::vector<std::filesystem::path>& files, const std::filesystem::path& root,
-                          const std::string& folder, ImportLimits limits = {}, const std::atomic<bool>* stop = nullptr);
+                          const std::string& folder, ImportLimits limits = {}, const std::atomic<bool>* stop = nullptr,
+                          std::atomic<usize>* progress = nullptr);
 
 class AssetImporter {
 public:
@@ -56,6 +62,8 @@ public:
     // Queues a copy (on the worker, in order).
     void import(std::vector<std::filesystem::path> files, std::filesystem::path root, std::string folder);
     bool busy() const { return m_running.load() > 0; }
+    // Files the copy now running has copied (for the panel's "Copying..." line).
+    usize copied_so_far() const { return m_progress.load(); }
     // Blocks until every copy queued so far is done (scripts and tests).
     void finish();
     // Main thread, once a frame: a finished copy's report, oldest first.
@@ -65,6 +73,7 @@ private:
     std::mutex m_mutex;
     std::vector<ImportReport> m_done;
     std::atomic<i64> m_running{0};
+    std::atomic<usize> m_progress{0};
     std::atomic<bool> m_stop{false};
     WaitGroup m_group;
     std::unique_ptr<JobSystem> m_jobs; // last: destroyed first

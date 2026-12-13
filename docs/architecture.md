@@ -9563,6 +9563,27 @@ renames back. Worlds not open keep the old names (said in its description).
 SDL_OpenURL) finish the panel's menus. A renamed mesh is imported again
 under its new name the next time it is drawn (as any mesh first used).
 
+Safeguards: names Windows keeps for devices (CON, NUL, COM1...) are refused;
+the editor's own files (giant_cache, giant_assets.json, the layout) and the
+open world's folder stay put; a rename that only changes case goes through a
+name of its own first (Windows sees both as one file); links that lead out
+of the working folder are refused; folders made for a move that fails are
+removed again; undo and redo move a file back only if it is still the one
+renamed (size and time), never a new file made at that name since. A
+giant_assets.json that cannot be read is kept aside as .bad, not written
+over. Cells of the open world not loaded keep the old names too.
+
+The panel says "Copying... N files" while a drop is copied, then shows the
+folder it went into with every filter cleared. The rename box picks the name
+without its ending (as Explorer) and stays open saying why a name is refused.
+The list view has a star column; right-clicking empty space offers New
+folder, Show in Explorer and Look again; F2 renames only an asset in sight.
+
+A tool or plugin adds its own right-click command for some kinds of asset in
+one call, `AssetTypes::add_action({label, command, args, kinds})`, "{path}"
+in args becoming the asset's path; `list_asset_types` lists them, so the AI
+sees what the menu offers.
+
 ## Window events (known limit)
 
 `Window::poll_events` drains SDL's single, process-wide event queue and drops

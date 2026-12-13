@@ -23,25 +23,21 @@ std::vector<std::pair<std::string, usize>> AssetNotes::all_tags() const {
     return {count.begin(), count.end()};
 }
 
-namespace {
-
-// `path` itself or a path under it as a folder: what it becomes, or none.
-std::optional<std::string> renamed(const std::string& path, const std::string& from, const std::string& to) {
+std::optional<std::string> renamed_path(const std::string& path, const std::string& from, const std::string& to) {
+    if (from.empty()) return std::nullopt;
     if (path == from) return to;
-    if (path.size() > from.size() && path.compare(0, from.size(), from) == 0 && path[from.size()] == '/') {
+    if (path.size() > from.size() && path.compare(0, from.size(), from) == 0 && (path[from.size()] == '/' || path[from.size()] == '#')) {
         return to + path.substr(from.size());
     }
     return std::nullopt;
 }
 
-} // namespace
-
 void AssetNotes::rename(const std::string& from, const std::string& to) {
     std::set<std::string> fav;
-    for (const std::string& p : favorites) fav.insert(renamed(p, from, to).value_or(p));
+    for (const std::string& p : favorites) fav.insert(renamed_path(p, from, to).value_or(p));
     favorites = std::move(fav);
     std::map<std::string, std::vector<std::string>> tagged;
-    for (auto& [p, list] : tags) tagged[renamed(p, from, to).value_or(p)] = std::move(list);
+    for (auto& [p, list] : tags) tagged[renamed_path(p, from, to).value_or(p)] = std::move(list);
     tags = std::move(tagged);
 }
 
@@ -114,7 +110,17 @@ AssetNotes load_asset_notes(const std::filesystem::path& file, std::string* erro
     text << in.rdbuf();
     const ai::Json json = ai::Json::parse(text.str(), nullptr, false);
     std::string bad = json.is_discarded() ? "not JSON" : notes.read_json(json);
-    if (!bad.empty() && error != nullptr) *error = path_to_utf8(file) + ": " + bad;
+    if (!bad.empty()) {
+        // Kept aside, not written over by the next save: whoever broke it may want it back.
+        in.close();
+        std::filesystem::path aside = file;
+        aside += ".bad";
+        std::filesystem::remove(aside, ec);
+        std::filesystem::rename(file, aside, ec);
+        bad += ec ? " (could not set it aside: " + ec.message() + ")" : " (kept as " + path_to_utf8(aside.filename()) + "; starting afresh)";
+        notes = AssetNotes{};
+        if (error != nullptr) *error = path_to_utf8(file) + ": " + bad;
+    }
     return notes;
 }
 

@@ -7,6 +7,7 @@
 #include "asset_files.h"
 #include "asset_notes.h"
 #include "editor_commands.h"
+#include "world_streaming.h"
 
 #include "giant/core/assert.h"
 #include "giant/core/log.h"
@@ -38,6 +39,29 @@ std::optional<fs::path> working_folder() {
     return root;
 }
 
+// CON, PRN, AUX, NUL, COM1-9 and LPT1-9 (with any ending): Windows will not make a file of that name.
+bool reserved_name(std::string_view part) {
+    const std::string stem = ascii_lower(part.substr(0, std::min(part.find('.'), part.size())));
+    if (stem == "con" || stem == "prn" || stem == "aux" || stem == "nul") return true;
+    return stem.size() == 4 && (stem.starts_with("com") || stem.starts_with("lpt")) && stem[3] >= '1' && stem[3] <= '9';
+}
+
+// The editor's own files and the open world's folder: renaming them under the editor would break it.
+std::string kept_path(const EditorState& state, const fs::path& root, const std::string& p) {
+    const std::string top = ascii_lower(p.substr(0, std::min(p.find('/'), p.size())));
+    if (top == "giant_cache" || top == "giant_assets.json" || top.starts_with("giant_assets.json.") || top == "giant_editor_layout.ini") {
+        return "'" + p + "' is the editor's own; it cannot be renamed or moved here";
+    }
+    if (state.world != nullptr && state.world->is_open()) {
+        std::error_code ec;
+        const fs::path world = fs::weakly_canonical(state.world->folder(), ec);
+        const fs::path here = fs::weakly_canonical(root / path_from_utf8(p), ec);
+        // The world's folder, anything in it, or a folder holding it.
+        if (!ec && (path_under(here, world).has_value() || path_under(world, here).has_value())) return "'" + p + "' holds the open world; save it elsewhere or close it first";
+    }
+    return {};
+}
+
 // What is wrong with an asset path as assets name them (relative, forward slashes, inside the working
 // folder), or "".
 std::string bad_asset_path(const std::string& p) {
@@ -52,6 +76,7 @@ std::string bad_asset_path(const std::string& p) {
         const std::string_view part = std::string_view(p).substr(at, end - at);
         if (part.empty() || part == "." || part == "..") return "'" + p + "' has an empty, . or .. part";
         if (part.back() == ' ' || part.back() == '.') return "'" + p + "': a name may not end in a space or a dot";
+        if (reserved_name(part)) return "'" + p + "': " + std::string(part) + " is a name Windows keeps for devices";
         for (const char c : part) {
             if (c == '<' || c == '>' || c == '"' || c == '|' || c == '?' || c == '*' || static_cast<unsigned char>(c) < 32) {
                 return "'" + p + "' has a character Windows refuses in a name";
@@ -83,10 +108,16 @@ Json report_json(const ImportReport& r) {
 // A finished copy: said in the log, the list looked at again, the first file copied picked in the panel.
 void finish_import(EditorState& state, const ImportReport& r) {
     if (!r.copied.empty()) {
-        log_info("editor", "imported " + std::to_string(r.copied.size()) + " file" + (r.copied.size() == 1 ? "" : "s") + " (" + r.copied.front() +
+        log_info("editor", "imported " + std::to_string(r.copied.size()) + " file" + (r.copied.size() == 1 ? "" : "s") + " into " +
+                               (r.folder.empty() ? std::string("the working folder") : r.folder) + " (" + r.copied.front() +
                                (r.copied.size() > 1 ? ", ..." : "") + ")");
+        // Shown where they went, whatever the panel was filtering by (a search would hide them).
+        AssetQuery shown;
+        shown.folder = r.folder;
+        state.asset_view.query = shown;
         state.asset_view.selected = r.copied.front();
     } else if (!r.already.empty()) {
+        state.asset_view.query = AssetQuery{};
         state.asset_view.selected = r.already.front(); // already here: shown, not copied
     }
     for (const std::string& f : r.failed) log_warning("editor", "import: " + f);
@@ -94,9 +125,35 @@ void finish_import(EditorState& state, const ImportReport& r) {
     look_again(state);
 }
 
+// Which file or folder a path held when it was renamed: undo and redo move it back only if it is still that
+// one (a file of the same name made since is left alone). Renaming keeps a file's size and time.
+struct FileStamp {
+    bool folder = false;
+    uintmax_t size = 0;
+    fs::file_time_type time{};
+    bool operator==(const FileStamp&) const = default;
+};
+
+std::optional<FileStamp> stamp_of(const fs::path& p) {
+    std::error_code ec;
+    const fs::file_status st = fs::status(p, ec);
+    if (ec || !fs::exists(st)) return std::nullopt;
+    FileStamp s;
+    s.folder = fs::is_directory(st);
+    if (!s.folder) {
+        s.size = fs::file_size(p, ec);
+        if (ec) return std::nullopt;
+        s.time = fs::last_write_time(p, ec);
+        if (ec) return std::nullopt;
+    }
+    return s;
+}
+
 // Renames on disk, and everything the open world and the notes name with it (when the world is still the
-// one it was done in). False (and why) if the disk would not.
-bool move_asset(EditorState& state, u64 generation, const std::string& from, const std::string& to, std::string* why) {
+// one it was done in). `expect`: what must be at `from` (undo, redo). False (and why) if it is not, or the
+// disk would not. `references`: how many the open world's names changed.
+bool move_asset(EditorState& state, u64 generation, const std::string& from, const std::string& to, const std::optional<FileStamp>& expect,
+                usize* references, std::string* why) {
     const std::optional<fs::path> root = working_folder();
     if (!root) {
         *why = "the working folder cannot be read";
@@ -105,27 +162,63 @@ bool move_asset(EditorState& state, u64 generation, const std::string& from, con
     std::error_code ec;
     const fs::path src = *root / path_from_utf8(from);
     const fs::path dst = *root / path_from_utf8(to);
-    if (!fs::exists(src, ec)) {
+    // Links followed: both must still be in the working folder (a linked folder could lead anywhere).
+    if (const std::optional<std::string> at = path_under(src, *root); !at || ascii_lower(*at) != ascii_lower(from)) {
+        *why = "'" + from + "' is not in the working folder (a link leads out of it)";
+        return false;
+    }
+    if (!path_under(dst.parent_path(), *root).has_value()) {
+        *why = "'" + to + "' would not be in the working folder (a link leads out of it)";
+        return false;
+    }
+    const std::optional<FileStamp> was = stamp_of(src);
+    if (!was) {
         *why = "'" + from + "' is not there";
         return false;
     }
-    if (fs::exists(dst, ec)) {
+    if (expect && !(*was == *expect)) {
+        *why = "'" + from + "' has changed since (another file of that name?); left as it is";
+        return false;
+    }
+    // "Rock.glb" to "rock.glb" on Windows: the same file answers to both names, so it goes through a
+    // name of its own first.
+    const bool case_only = ascii_lower(from) == ascii_lower(to);
+    if (!case_only && fs::exists(dst, ec)) {
         *why = "'" + to + "' is there already";
         return false;
     }
+    // The folders made for it, removed again if the rename fails.
+    std::vector<fs::path> made;
+    for (fs::path up = dst.parent_path(); !up.empty() && up != *root && !fs::exists(up, ec); up = up.parent_path()) made.push_back(up);
     fs::create_directories(dst.parent_path(), ec);
-    fs::rename(src, dst, ec);
+    if (case_only) {
+        fs::path step = src;
+        step += ".giant-rename";
+        fs::rename(src, step, ec);
+        if (!ec) {
+            fs::rename(step, dst, ec);
+            if (ec) {
+                std::error_code back;
+                fs::rename(step, src, back);
+            }
+        }
+    } else {
+        fs::rename(src, dst, ec);
+    }
     if (ec) {
         *why = "could not rename: " + ec.message();
+        for (const fs::path& d : made) { // deepest first
+            std::error_code e;
+            fs::remove(d, e); // (only if empty)
+        }
         return false;
     }
-    if (state.scene_generation == generation) (void)rename_asset_paths(state.scene, from, to);
+    *references = state.scene_generation == generation ? rename_asset_paths(state.scene, from, to) : 0;
     AssetNotes notes = *state.asset_notes;
     notes.rename(from, to);
     if (!(notes == *state.asset_notes)) set_notes(state, std::move(notes));
     const auto follow = [&from, &to](std::string& p) {
-        if (p == from) p = to;
-        else if (p.size() > from.size() && p.compare(0, from.size(), from) == 0 && p[from.size()] == '/') p = to + p.substr(from.size());
+        if (const std::optional<std::string> r = renamed_path(p, from, to)) p = *r;
     };
     follow(state.asset_view.selected);
     follow(state.asset_view.query.folder);
@@ -202,7 +295,8 @@ void register_asset_file_commands(ai::CommandRegistry& registry, EditorState& st
          "Renames or moves an asset (a file, or a folder and all in it) under the working folder: path and to as "
          "assets name them (\"assets/rock.glb\" to \"assets/stones/boulder.glb\"; a name given without the file's "
          "ending keeps it). The open world's references (meshes, maps, animations) and the asset's favourite and "
-         "tags follow it. Undoable. Worlds not open still name the old path.",
+         "tags follow it. Undoable. Worlds not open, and cells of the open world not loaded now, still name the "
+         "old path. The editor's own files (giant_cache, giant_assets.json) and the open world's folder stay put.",
          Json{{"type", "object"},
               {"additionalProperties", false},
               {"required", {"path", "to"}},
@@ -221,23 +315,27 @@ void register_asset_file_commands(ai::CommandRegistry& registry, EditorState& st
              // "boulder" for "rock.glb": "boulder.glb".
              if (fs::is_regular_file(src, ec) && path_from_utf8(to).extension().empty()) to += path_to_utf8(src.extension());
              if (to == from) return CommandResult::failure("it has that name already");
+             if (std::string bad = bad_asset_path(to); !bad.empty()) return CommandResult::failure(bad);
              if (to.size() > from.size() && to.compare(0, from.size(), from) == 0 && to[from.size()] == '/') {
                  return CommandResult::failure("a folder cannot go inside itself");
              }
-             const usize names = [&] {
-                 world::Scene probe = state.scene; // (counted on a copy: nothing changes before the disk does)
-                 return rename_asset_paths(probe, from, to);
-             }();
+             for (const std::string& p : {from, to}) {
+                 if (std::string kept = kept_path(state, *root, p); !kept.empty()) return CommandResult::failure(kept);
+             }
              const u64 generation = state.scene_generation;
+             const std::optional<FileStamp> stamp = stamp_of(src);
+             usize names = 0;
              std::string why;
-             if (!move_asset(state, generation, from, to, &why)) return CommandResult::failure(why);
-             context.record({[&state, generation, from, to] {
+             if (!move_asset(state, generation, from, to, std::nullopt, &names, &why)) return CommandResult::failure(why);
+             context.record({[&state, generation, from, to, stamp] {
+                                 usize n = 0;
                                  std::string why_not;
-                                 if (!move_asset(state, generation, to, from, &why_not)) log_warning("editor", "undo rename: " + why_not);
+                                 if (!move_asset(state, generation, to, from, stamp, &n, &why_not)) log_warning("editor", "undo rename: " + why_not);
                              },
-                             [&state, generation, from, to] {
+                             [&state, generation, from, to, stamp] {
+                                 usize n = 0;
                                  std::string why_not;
-                                 if (!move_asset(state, generation, from, to, &why_not)) log_warning("editor", "redo rename: " + why_not);
+                                 if (!move_asset(state, generation, from, to, stamp, &n, &why_not)) log_warning("editor", "redo rename: " + why_not);
                              }});
              return CommandResult::success({{"path", to}, {"references", names}});
          }});
@@ -256,7 +354,9 @@ void register_asset_file_commands(ai::CommandRegistry& registry, EditorState& st
              if (std::string bad = bad_asset_path(path); !bad.empty()) return CommandResult::failure(bad);
              const std::optional<fs::path> root = working_folder();
              if (!root) return CommandResult::failure("the working folder cannot be read");
+             if (std::string kept = kept_path(state, *root, path); !kept.empty()) return CommandResult::failure(kept);
              const fs::path dir = *root / path_from_utf8(path);
+             if (!path_under(dir.parent_path(), *root).has_value()) return CommandResult::failure("'" + path + "' would not be in the working folder");
              std::error_code ec;
              if (fs::exists(dir, ec)) return CommandResult::failure("'" + path + "' is there already");
              fs::create_directories(dir, ec);

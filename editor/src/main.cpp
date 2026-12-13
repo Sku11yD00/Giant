@@ -1234,8 +1234,17 @@ int run(const Options& options) {
         // Files dropped on the window from Explorer: copied into the folder the Assets panel shows (import_assets).
         {
             ai::Json dropped = ai::Json::array();
+            usize left_out = 0;
             for (const platform::InputEvent& e : input) {
-                if (e.type == platform::InputEvent::Type::file_dropped && dropped.size() < 1000) dropped.push_back(e.text);
+                if (e.type != platform::InputEvent::Type::file_dropped) continue;
+                if (dropped.size() < 1000) {
+                    dropped.push_back(e.text);
+                } else {
+                    ++left_out;
+                }
+            }
+            if (left_out > 0) {
+                log_warning("editor", "dropped files: " + std::to_string(left_out) + " left out (1,000 at once; drop their folder instead)");
             }
             if (!dropped.empty()) {
                 const ai::CommandResult r = commands.execute("import_assets", {{"files", std::move(dropped)}}, {});
