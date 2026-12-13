@@ -28,7 +28,9 @@ bool playing(const EditorState& state) { return state.play != nullptr && state.p
 // (Not io.WantCaptureMouse: the handles set that for the next frame while the
 // pointer is over them. The dock space's central node lets the pointer
 // through, so no window is hovered there.)
-bool over_viewport() { return !ImGui::IsWindowHovered(ImGuiHoveredFlags_AnyWindow) && !ImGui::IsAnyItemActive(); }
+// Never while a menu or popup is open: the click that closes it is not a pick.
+bool any_popup() { return ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel); }
+bool over_viewport() { return !ImGui::IsWindowHovered(ImGuiHoveredFlags_AnyWindow) && !ImGui::IsAnyItemActive() && !any_popup(); }
 
 // A key for the viewport: wherever the keyboard focus is, unless a focused
 // item (a text field) takes that key itself.
@@ -71,7 +73,7 @@ void ViewportTools::draw(float view_min_x, float view_min_y, float view_max_x, f
 void ViewportTools::keys() {
     // Not while typing in a field, and not while flying (WASD, Q and E move the camera with the right button held).
     const ImGuiIO& io = ImGui::GetIO();
-    if (io.WantTextInput || ImGui::IsMouseDown(ImGuiMouseButton_Right)) return;
+    if (io.WantTextInput || ImGui::IsMouseDown(ImGuiMouseButton_Right) || any_popup()) return;
     if (viewport_key(ImGuiKey_W)) m_handles = Handles::move;
     if (viewport_key(ImGuiKey_E)) m_handles = Handles::turn;
     if (viewport_key(ImGuiKey_R)) m_handles = Handles::size;

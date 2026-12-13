@@ -1,5 +1,7 @@
 #include "viewport_pick.h"
 
+#include "giant/sim/cloth.h"
+
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -49,7 +51,8 @@ std::optional<float> enter_box(const LocalRay& r, const Vec3& lo, const Vec3& hi
 }
 
 // The local box of a cloth sheet: hung from the origin, `width` across and `height` down (cloth.cpp).
-void cloth_box(const world::ClothSettings& c, Vec3& lo, Vec3& hi) {
+void cloth_box(const world::ClothSettings& settings, Vec3& lo, Vec3& hi) {
+    const world::ClothSettings c = sim::clean(settings); // (as simulated and drawn)
     lo = {-c.width * 0.5f, -c.height, -k_cloth_depth * 0.5f};
     hi = {c.width * 0.5f, 0.0f, k_cloth_depth * 0.5f};
 }
@@ -276,7 +279,7 @@ std::optional<PickHit> pick(const world::Scene& scene, const MeshLibrary* meshes
         if (!e.visible) continue;
         const double limit = best ? best->distance : max_distance;
         const std::optional<float> t = hit_entity(scene, e, meshes, ray, limit, kits);
-        if (!t || static_cast<double>(*t) > limit) continue;
+        if (!t || static_cast<double>(*t) > limit || (best && static_cast<double>(*t) >= limit)) continue; // (a tie: the first)
         const double d = static_cast<double>(*t);
         best = PickHit{e.id, d, ray.origin + DVec3{ray.direction.x * d, ray.direction.y * d, ray.direction.z * d}};
     }
