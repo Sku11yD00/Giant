@@ -572,6 +572,7 @@ int run(const Options& options) {
     editor::TerrainMeshes terrain_meshes(renderer.get()); // after the renderer: released first
     state.terrain_meshes = &terrain_meshes;
     editor::TerrainPaintSync terrain_paint; // the tiles' paint, handed to the renderer
+    editor::FoliageGroundSync foliage_ground; // the ground (and stomps) GPU foliage grows on
     terrain_meshes.skirt_depth = 8.0f; // hides the gaps where the far ground's chunks meet the tiles
     // The ground near the camera pushed up by its layers' relief images (after the ground's
     // meshes, which it draws in place of: released first).
@@ -984,6 +985,19 @@ int run(const Options& options) {
         input.eye_looks = scene_frame.eye_looks;
         input.hair_card_looks = scene_frame.hair_card_looks;
         input.terrain_layers = scene_frame.terrain_layers;
+        {
+            // GPU foliage (dense scatter layers): its ground about the camera, and what stomps did there.
+            double reach = 0.0;
+            if (input.settings.foliage) {
+                for (const render::FoliageKind& f : scene_frame.foliage) reach = std::max(reach, static_cast<double>(f.reach));
+                reach = std::min(reach * std::clamp(static_cast<double>(input.settings.foliage_distance), 0.25, 2.0),
+                                 static_cast<double>(render::k_max_foliage_reach));
+            }
+            const std::vector<world::CellCoord> crushed = physics.take_crushed();
+            foliage_ground.update(state.scene.terrain, physics.crush(), crushed, state.camera.position, reach, *renderer);
+            input.foliage = scene_frame.foliage;
+            input.crush_now = physics.crush().now();
+        }
         input.decals = scene_frame.decals;
         wet_decals.clear();
         physics.wet().decals(physics.world(), wet_decals);

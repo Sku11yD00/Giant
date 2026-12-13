@@ -520,6 +520,11 @@ constexpr usize k_max_scatter_avoid = 8;
 constexpr float k_max_scatter_avoid_distance = 32.0f; // metres: within the cells round a cell
 constexpr float k_scatter_avoid_reach = 4.0f; // an avoid distance is at most this many of the avoided layer's spacings
 constexpr usize k_max_scatter_outline = 256;          // points
+// Dense layers (ScatterLayer::dense): items drawn over all of them (the
+// renderer's foliage kinds), and how far one grows from the camera.
+constexpr usize k_max_dense_scatter_kinds = 16;
+constexpr float k_min_dense_reach = 1.0f;
+constexpr float k_max_dense_reach = 256.0f;
 
 constexpr float k_min_scatter_spacing = 0.25f; // metres
 constexpr float k_max_scatter_spacing = 1000.0f;
@@ -624,6 +629,14 @@ struct ScatterLayer {
     // avoid are then not used; area, outline and avoid must be left out:
     // they are nodes of the graph).
     std::optional<ScatterGraph> graph;
+    // Dense: grass, twigs, pebbles. Not placed per cell but grown by the
+    // GPU each frame within `reach` metres of the camera (thinned out over
+    // its last third), bent by stomps and torn out by deep ones. Its items
+    // are meshes or built-in shapes (no kits or trees); it has no area,
+    // outline, avoid rules or graph, and no layer avoids it. At most
+    // k_max_dense_scatter_kinds items over all dense layers are drawn.
+    bool dense = false;
+    float reach = 40.0f; // dense only: k_min_dense_reach to k_max_dense_reach metres
     u32 seed = 1;
     bool visible = true;
     bool operator==(const ScatterLayer&) const = default;

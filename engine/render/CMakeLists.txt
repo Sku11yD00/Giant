@@ -24,6 +24,7 @@ giant_module(render
     src/subsurface.cpp
     src/relief.cpp
     src/water_sim.cpp
+    src/foliage.cpp
   DEPENDS core rhi geometry voxel
 )
 giant_shaders(render
@@ -120,6 +121,7 @@ giant_shaders(render
     shaders/ao.slang:cs_contact:compute:ao_contact_cs
     shaders/occluders.slang:cs_occlusion:compute:occlusion_cs
     shaders/terrain.slang:cs_terrain:compute:terrain_cs
+    shaders/foliage.slang:cs_grow:compute:foliage_grow_cs
     shaders/subsurface.slang:cs_spread:compute:subsurface_cs
     shaders/post.slang:cs_histogram_clear:compute:histogram_clear_cs
     shaders/post.slang:cs_histogram:compute:histogram_cs
@@ -149,6 +151,7 @@ giant_module_tests(render
     tests/test_voxel_bodies.cpp
     tests/test_voxel_lamps.cpp
     tests/test_instance_store.cpp
+    tests/test_foliage.cpp
     tests/test_skin.cpp
     tests/test_exposure.cpp
     tests/test_brdf.cpp

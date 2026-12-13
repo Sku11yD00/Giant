@@ -311,6 +311,10 @@ struct Renderer::FrameData {
     rhi::TransientMemory instances;
     rhi::TransientMemory meshes;
     u32 instance_count = 0;
+    // The scene's alone, without the GPU foliage after them: shadow and mirror views cull
+    // these (foliage is grown for the main view's frustum only, and the shadow cache keeps
+    // pages it could not keep up to date).
+    u32 scene_instance_count = 0;
     u32 tree_levels = 0; // deepest LOD tree of any mesh drawn
     bool occlusion = false;
     bool use_mesh_shaders = false;
@@ -386,7 +390,7 @@ Renderer::~Renderer() {
           m_shadow_clear_pages, m_shadow_clear_words, m_light_clear, m_light_voxels, m_sky_view_pass,
           m_cloud_map_pass, m_cloud_shadow_pass, m_cloud_stir_pass, m_clouds_pass, m_cover_pass, m_sky_multi_pass, m_sky_aerial_pass,
           m_air_light_pass, m_sky_ambient_pass, m_skin, m_histogram_clear, m_histogram, m_bloom_down, m_bloom_up, m_post,
-          m_ao_gtao, m_ao_denoise, m_contact_pass, m_occlusion_pass, m_terrain_pass, m_water_copy, m_water, m_particle_prepare, m_particle_draw, m_particle_composite,
+          m_ao_gtao, m_ao_denoise, m_contact_pass, m_occlusion_pass, m_terrain_pass, m_foliage_grow, m_water_copy, m_water, m_particle_prepare, m_particle_draw, m_particle_composite,
           m_resolve_spread, m_resolve_direct_spread, m_subsurface_pass, m_hair_pose, m_hair_shadow_front,
           m_hair_shadow_sums, m_hair_light_pass, m_hair_front, m_hair_draw, m_hair_composite, m_hair_depth_pass,
           m_relief_step, m_relief_pick, m_relief_need, m_relief_emit, m_raster_relief[0], m_raster_relief[1],
@@ -415,6 +419,7 @@ Renderer::~Renderer() {
     m_device.destroy(m_occlusion);
     m_device.destroy(m_terrain_surface);
     m_device.destroy(m_terrain_normal);
+    m_device.destroy(m_foliage_counter);
     for (const rhi::TextureHandle t : m_bloom_downs) {
         m_device.destroy(t);
     }
@@ -538,7 +543,9 @@ bool Renderer::init() {
     }
     m_voxels = std::make_unique<VoxelScene>(m_device, m_desc.voxel_clipmap, m_desc.voxel_bricks);
     m_store = std::make_unique<InstanceStore>(m_device);
-    m_paint = std::make_unique<TerrainPaintStore>(m_device);
+    m_paint = std::make_unique<GroundTileStore>(m_device);
+    m_foliage_heights = std::make_unique<GroundTileStore>(m_device, u64{1} << 28, 4, "foliage heights");
+    m_foliage_crush = std::make_unique<GroundTileStore>(m_device, u64{1} << 28, 4, "foliage crush");
     m_particles = std::make_unique<ParticleRing>();
     m_water_sim = std::make_unique<WaterSim>(m_device); // its pipelines and window at load, never mid-game
     m_grooms = std::make_unique<Grooms>();
@@ -601,6 +608,7 @@ bool Renderer::init() {
     m_occlusion_pass = compute(shaders::occlusion_cs(), "character occlusion");
     m_particle_prepare = compute(shaders::particles_prepare_cs(), "particles: light each");
     m_terrain_pass = compute(shaders::terrain_cs(), "terrain layers");
+    m_foliage_grow = compute(shaders::foliage_grow_cs(), "foliage: grow");
     m_subsurface_pass = compute(shaders::subsurface_cs(), "subsurface scattering");
     {
         const SubsurfaceKernel kernel = subsurface_kernel();
@@ -915,7 +923,7 @@ bool Renderer::init() {
           m_reflect, m_resolve_direct, m_shadow_vertex, m_shadow_clear_pages, m_shadow_clear_words, m_light_clear,
           m_light_voxels, m_sky_view_pass, m_cloud_map_pass, m_cloud_shadow_pass, m_cloud_stir_pass, m_clouds_pass, m_cover_pass,
           m_sky_multi_pass, m_sky_aerial_pass, m_air_light_pass, m_sky_ambient_pass, m_skin, m_histogram_clear, m_histogram,
-          m_bloom_down, m_bloom_up, m_post, m_ao_gtao, m_ao_denoise, m_contact_pass, m_occlusion_pass, m_terrain_pass, m_water_copy,
+          m_bloom_down, m_bloom_up, m_post, m_ao_gtao, m_ao_denoise, m_contact_pass, m_occlusion_pass, m_terrain_pass, m_foliage_grow, m_water_copy,
           m_water, m_particle_prepare, m_particle_draw, m_particle_composite, m_resolve_spread,
           m_resolve_direct_spread, m_subsurface_pass, m_hair_pose, m_hair_shadow_front, m_hair_shadow_sums,
           m_hair_light_pass, m_hair_front, m_hair_draw, m_hair_composite, m_hair_depth_pass, m_glass}) {
@@ -1733,6 +1741,34 @@ usize Renderer::terrain_paint_tiles() const { return m_paint->tiles(); }
 
 usize Renderer::terrain_paint_waiting() const { return m_paint->waiting(); }
 
+void Renderer::set_foliage_ground_grid(double tile_size, u32 samples) {
+    if (!(tile_size > 0.0) || !std::isfinite(tile_size) || samples == 0 || samples > 4096) {
+        log_warning("render", "set_foliage_ground_grid: tiles must be over 0 m and 1 to 4096 samples a side");
+        return;
+    }
+    m_foliage_heights->set_grid(tile_size, samples);
+    m_foliage_crush->set_grid(tile_size, k_foliage_crush_side);
+}
+
+bool Renderer::set_foliage_heights(i32 tile_x, i32 tile_z, std::vector<float> heights) {
+    std::vector<u8> bytes(heights.size() * 4);
+    if (!heights.empty()) std::memcpy(bytes.data(), heights.data(), bytes.size());
+    return m_foliage_heights->set(tile_x, tile_z, std::move(bytes));
+}
+
+bool Renderer::set_foliage_crush(i32 tile_x, i32 tile_z, std::vector<u32> texels) {
+    std::vector<u8> bytes(texels.size() * 4);
+    if (!texels.empty()) std::memcpy(bytes.data(), texels.data(), bytes.size());
+    return m_foliage_crush->set(tile_x, tile_z, std::move(bytes));
+}
+
+void Renderer::clear_foliage_ground() {
+    m_foliage_heights->clear();
+    m_foliage_crush->clear();
+}
+
+usize Renderer::foliage_ground_waiting() const { return m_foliage_heights->waiting() + m_foliage_crush->waiting(); }
+
 const rhi::TextureDesc* Renderer::texture(TextureId id) const {
     const TextureSlot* t = texture_slot(id);
     return t != nullptr ? &t->desc : nullptr;
@@ -2334,6 +2370,8 @@ void Renderer::read_stats_slot(u32 slot) {
     s.occluded_clusters = counters[gpu::k_slot_occluded_clusters];
     s.relief_triangles = std::min(counters[gpu::k_slot_relief_triangles], m_relief_capacity); // (listed: a few may be unused slots)
     s.relief_clusters = counters[gpu::k_slot_relief_clusters];
+    s.foliage_wanted = counters[gpu::k_slot_foliage];
+    s.foliage_grown = std::min(s.foliage_wanted, m_desc.foliage_instances);
     s.relief_plain = counters[gpu::k_slot_relief_plain];
     s.relief_step = s.relief_clusters + s.relief_plain > 0 ? std::min(counters[gpu::k_slot_relief_step], k_relief_no_step)
                                                            : k_relief_no_step;
@@ -2385,6 +2423,9 @@ void Renderer::read_gpu_stats() {
         m_stats.local_shadow_tiles = cpu.local_shadow_tiles;
         m_stats.local_shadow_small = cpu.local_shadow_small;
         m_stats.local_shadow_no_room = cpu.local_shadow_no_room;
+        m_stats.foliage_kinds = cpu.foliage_kinds;
+        m_stats.foliage_ground_waiting = cpu.foliage_ground_waiting;
+        m_stats.foliage_thin = cpu.foliage_thin;
         particle_stats();
         m_stats.particles_drawn = cpu.particles_drawn;
         m_stats.hair_grooms = cpu.hair_grooms;
@@ -3177,6 +3218,144 @@ void Renderer::cull_walk(rhi::CommandList& cmd, const CullBuffers& c, const gpu:
     }
 }
 
+// GPU foliage (foliage.slang): the ground's heights and crush uploaded within the budget (every frame,
+// grown or not), then a dispatch a kind writes what grows into the instance buffer's room after the
+// scene's (their not-drawn bits cleared), before culling.
+void Renderer::grow_foliage(rhi::CommandList& cmd, const FrameData& data, const FrameInput& frame, float distance) {
+    const bool growing = m_foliage_grown > 0 && data.instances.buffer.valid();
+    const u64 budget = std::max<u64>(m_desc.foliage_ground_bytes_per_frame, 1);
+    GroundTileStore::Frame heights, crush;
+    const bool have_heights = m_foliage_heights->update(cmd, budget, growing, heights);
+    const bool have_crush = m_foliage_crush->update(cmd, budget, growing, crush);
+    m_stats.foliage_ground_waiting = static_cast<u32>(foliage_ground_waiting());
+    m_stats.foliage_kinds = 0;
+    if (!growing || !have_heights) return;
+    if (!m_foliage_counter.valid()) {
+        rhi::BufferDesc desc;
+        desc.size = 16;
+        desc.usage = rhi::BufferUsage::shader_read | rhi::BufferUsage::shader_write;
+        desc.name = "foliage counter";
+        m_foliage_counter = m_device.create_buffer(desc);
+        if (!m_foliage_counter.valid()) return;
+    }
+    const DVec3 eye = frame.view.position;
+    const double tile = m_foliage_heights->tile_size();
+    const double tx = std::clamp(std::floor(eye.x / tile), -2147483648.0, 2147483647.0);
+    const double tz = std::clamp(std::floor(eye.z / tile), -2147483648.0, 2147483647.0);
+    // Asking for more than its room (counted on the GPU, a few frames late): thinned alike over
+    // all kinds, so which are left out does not hang on the order the GPU happens to run in.
+    if (m_foliage_thin_wait > 0) {
+        --m_foliage_thin_wait;
+    } else if (m_gpu_stats.from_gpu) {
+        const float room = static_cast<float>(m_foliage_grown);
+        const float wanted = static_cast<float>(m_gpu_stats.foliage_wanted); // (at the share then)
+        float next = m_foliage_thin;
+        if (wanted > 0.95f * room) {
+            next = m_foliage_thin * std::max(0.5f, 0.9f * room / wanted);
+        } else if (m_foliage_thin < 1.0f && wanted < 0.75f * room) {
+            next = m_foliage_thin * std::min(1.1f, 0.85f * room / std::max(wanted, 1.0f));
+        }
+        next = std::clamp(next, 1.0f / 64.0f, 1.0f);
+        if (next != m_foliage_thin) {
+            m_foliage_thin = next;
+            m_foliage_thin_wait = 6; // (the readback is up to three frames behind)
+        }
+    }
+    const float cover = std::min(1.4f, 1.0f / std::sqrt(m_foliage_thin)); // (what is left grown to cover)
+    m_stats.foliage_thin = m_foliage_thin;
+    const u32 material_count = data.material_count;
+    std::vector<gpu::FoliageGrow> table;
+    table.reserve(m_foliage_kinds.size());
+    for (const FoliageKind& f : m_foliage_kinds) {
+        gpu::FoliageGrow g;
+        const double s = std::max(f.spacing, k_min_foliage_spacing);
+        // (At most 1024 points a side: the reach held to 512 spacings.)
+        const double reach = std::min(std::clamp(static_cast<double>(f.reach) * distance, 0.0, double{k_max_foliage_reach}), 512.0 * s);
+        const double i0 = std::floor((eye.x - reach) / s), i1 = std::floor((eye.x + reach) / s);
+        const double j0 = std::floor((eye.z - reach) / s), j1 = std::floor((eye.z + reach) / s);
+        if (!(std::fabs(i0) < 2.0e9 && std::fabs(i1) < 2.0e9 && std::fabs(j0) < 2.0e9 && std::fabs(j1) < 2.0e9)) continue;
+        g.frame = data.frame.descriptor;
+        g.frame_offset = data.frame.offset;
+        g.instances = m_device.write_descriptor(data.instances.buffer);
+        g.first = m_store->generated_first();
+        g.capacity = m_foliage_grown;
+        g.anchor = m_store->generated_anchor();
+        g.counter = m_device.write_descriptor(m_foliage_counter);
+        g.meshes = data.meshes.descriptor;
+        g.mesh_offset = data.meshes.offset;
+        g.mesh = f.mesh;
+        g.material = f.material < material_count ? f.material : material_count; // the default, last
+        g.seed = f.seed;
+        g.spacing = static_cast<float>(s);
+        g.density = std::clamp(f.density, 0.0f, 1.0f) * m_foliage_thin;
+        g.jitter = std::clamp(f.jitter, 0.0f, 1.0f);
+        g.scale_min = std::max(0.0f, std::min(f.scale_min, f.scale_max)) * cover;
+        g.scale_max = std::max(f.scale_min, f.scale_max) * cover;
+        g.height_min = f.height_min;
+        g.height_max = f.height_max;
+        g.slope_min = std::cos(degrees_to_radians(std::clamp(f.slope_min, 0.0f, 90.0f)));
+        g.slope_max = std::cos(degrees_to_radians(std::clamp(f.slope_max, 0.0f, 90.0f)));
+        g.align = std::clamp(f.align, 0.0f, 1.0f);
+        g.sink = std::isfinite(f.sink) ? f.sink : 0.0f;
+        g.clump_size = std::isfinite(f.clump_size) && f.clump_size > 0.0f ? f.clump_size : 0.0f;
+        g.clumping = std::clamp(f.clumping, 0.0f, 1.0f);
+        g.reach = static_cast<float>(reach);
+        g.i0 = static_cast<i32>(i0);
+        g.j0 = static_cast<i32>(j0);
+        g.side = static_cast<u32>(std::max(i1 - i0, j1 - j0)) + 1;
+        g.base_x = static_cast<float>(i0 * s - eye.x);
+        g.base_z = static_cast<float>(j0 * s - eye.z);
+        if (g.clump_size > 0.0f) {
+            const double size = g.clump_size;
+            const double kx = std::clamp(std::floor(eye.x / size), -2.0e9, 2.0e9), kz = std::clamp(std::floor(eye.z / size), -2.0e9, 2.0e9);
+            g.knot_x = static_cast<i32>(kx);
+            g.knot_z = static_cast<i32>(kz);
+            g.knot_offset_x = static_cast<float>(eye.x - kx * size);
+            g.knot_offset_z = static_cast<float>(eye.z - kz * size);
+        }
+        g.eye_y = static_cast<float>(eye.y);
+        g.heights_table = heights.table.descriptor;
+        g.heights_table_offset = heights.table.offset;
+        g.heights_mask = heights.table_mask;
+        g.heights_pool = m_device.read_descriptor(heights.pool);
+        g.heights_samples = m_foliage_heights->samples();
+        g.heights_spacing = static_cast<float>(tile / m_foliage_heights->samples());
+        g.crush_pool = rhi::k_no_descriptor;
+        if (have_crush) {
+            g.crush_table = crush.table.descriptor;
+            g.crush_table_offset = crush.table.offset;
+            g.crush_mask = crush.table_mask;
+            g.crush_pool = m_device.read_descriptor(crush.pool);
+        }
+        g.crush_texel = static_cast<float>(tile / k_foliage_crush_side);
+        g.crush_now = frame.crush_now;
+        g.tile_x = static_cast<i32>(tx);
+        g.tile_z = static_cast<i32>(tz);
+        g.origin_x = static_cast<float>(eye.x - tx * tile);
+        g.origin_z = static_cast<float>(eye.z - tz * tile);
+        table.push_back(g);
+    }
+    if (table.empty()) return;
+    const rhi::TransientMemory params = cmd.upload_array<gpu::FoliageGrow>(table);
+    const u32 zero[4] = {};
+    const rhi::TransientMemory cleared = cmd.upload_array<u32>(zero);
+    if (params.data == nullptr || cleared.data == nullptr) return;
+    cmd.begin_timing("foliage");
+    cmd.barrier(m_foliage_counter, rhi::ResourceState::copy_dest);
+    cmd.copy_buffer(m_foliage_counter, 0, cleared.buffer, cleared.offset, 16);
+    cmd.barrier(m_foliage_counter, rhi::ResourceState::shader_write);
+    cmd.barrier(data.instances.buffer, rhi::ResourceState::shader_write);
+    cmd.set_pipeline(m_foliage_grow);
+    for (usize k = 0; k < table.size(); ++k) {
+        gpu::FoliagePush p{params.descriptor, static_cast<u32>(params.offset + k * sizeof(gpu::FoliageGrow))};
+        cmd.push(p);
+        cmd.dispatch(groups_of(table[k].side * table[k].side, 64)); // (kinds take slots by an atomic: no waits between)
+    }
+    cmd.barrier(data.instances.buffer, rhi::ResourceState::shader_read);
+    cmd.end_timing();
+    m_stats.foliage_kinds = static_cast<u32>(table.size());
+}
+
 void Renderer::cull_on_gpu(rhi::CommandList& cmd, const FrameData& data) {
     CullBuffers& c = m_cull;
     // Timed apart from the raster passes and HZB builds between them.
@@ -3230,6 +3409,18 @@ void Renderer::finish_cull(rhi::CommandList& cmd) {
     CullBuffers& c = m_cull;
     const u64 frame_index = m_device.frames_completed();
     const u32 slot = static_cast<u32>(frame_index % 3);
+    // (GPU foliage's count: its counter's when it grew this frame, else 0.)
+    const u32 zero[4] = {};
+    const rhi::TransientMemory none = m_stats.foliage_kinds > 0 ? rhi::TransientMemory{} : cmd.upload_array<u32>(zero);
+    if (m_stats.foliage_kinds > 0 || none.data != nullptr) {
+        cmd.barrier(c.counters, rhi::ResourceState::copy_dest);
+        if (m_stats.foliage_kinds > 0) {
+            cmd.barrier(m_foliage_counter, rhi::ResourceState::copy_source);
+            cmd.copy_buffer(c.counters, u64{gpu::k_slot_foliage} * 4, m_foliage_counter, 0, 4);
+        } else {
+            cmd.copy_buffer(c.counters, u64{gpu::k_slot_foliage} * 4, none.buffer, none.offset, 4);
+        }
+    }
     cmd.barrier(c.counters, rhi::ResourceState::copy_source);
     cmd.copy_buffer(c.readback[slot], 0, c.counters, 0, gpu::k_counter_bytes);
     c.readback_frame[slot] = frame_index;
@@ -3294,10 +3485,24 @@ bool Renderer::ensure_local_atlas() {
     return true;
 }
 
+namespace {
+// Culls the scene's instances alone while it lives (FrameData::scene_instance_count).
+template <typename Data>
+struct SceneInstancesOnly {
+    Data& data;
+    u32 was;
+    explicit SceneInstancesOnly(Data& d) : data(d), was(d.instance_count) { d.instance_count = d.scene_instance_count; }
+    ~SceneInstancesOnly() { data.instance_count = was; }
+    SceneInstancesOnly(const SceneInstancesOnly&) = delete;
+    SceneInstancesOnly& operator=(const SceneInstancesOnly&) = delete;
+};
+} // namespace
+
 void Renderer::draw_local_shadows(rhi::CommandList& cmd, FrameData& data, const FrameInput& frame,
                                   const gpu::FrameConstants& base) {
     const std::vector<LocalShadows::Face>& faces = m_local_shadows->draws();
     if (faces.empty()) return;
+    const SceneInstancesOnly scene_only(data);
     cmd.begin_timing("lamp shadows");
     // The tiles drawn again start empty (as pages of the sun's clear: four
     // 128 x 128 pages a large face, one a small).
@@ -3342,6 +3547,7 @@ void Renderer::draw_local_shadows(rhi::CommandList& cmd, FrameData& data, const 
     };
     const auto constants = [&](const LocalShadows::Face& f) {
         gpu::FrameConstants k = base;
+        k.instance_count = data.instance_count; // (the scene's: SceneInstancesOnly)
         k.threshold = lod_error_of(frame.settings); // (texels: supersampling is the view's alone)
         const Mat4 m = LocalShadows::face_matrix(f, frame.view.position);
         std::memcpy(k.view_proj, m.m, sizeof(k.view_proj));
@@ -3811,6 +4017,7 @@ void Renderer::sway_shadows(const FrameInput& frame) {
 
 void Renderer::draw_shadows(rhi::CommandList& cmd, FrameData& data, const FrameInput& frame,
                             const gpu::FrameConstants& base) {
+    const SceneInstancesOnly scene_only(data);
     const u32 budget = std::clamp<u32>(frame.settings.shadow_pages_per_frame, 1u, 4096u);
     const u32 sway_budget = std::min<u32>(frame.settings.wind_shadow_pages_per_frame, 4096u);
     const std::vector<ShadowPages::Draw> draws = m_shadows->plan(budget, sway_budget);
@@ -3889,6 +4096,7 @@ void Renderer::draw_shadows(rhi::CommandList& cmd, FrameData& data, const FrameI
         const double ox = double(wx) * page - camera_light.x;
         const double oy = double(wy) * page - camera_light.y;
         gpu::FrameConstants k = base;
+        k.instance_count = data.instance_count; // (the scene's: SceneInstancesOnly)
         // Casters grow by the same share of a texel as the view's of a
         // pixel: a trunk thinner than a texel still casts onto one.
         k.grow[0] = float(texel) * grow_of(frame.settings);
@@ -4098,8 +4306,10 @@ float mirror_reach(const RenderSettings& settings, bool water) {
 }
 } // namespace
 
-bool Renderer::raster_mirror(rhi::CommandList& cmd, const FrameData& data, const FrameInput& frame,
+bool Renderer::raster_mirror(rhi::CommandList& cmd, const FrameData& all, const FrameInput& frame,
                              const gpu::FrameConstants& base) {
+    FrameData data = all;
+    data.instance_count = all.scene_instance_count; // (no foliage: grown for the main view)
     const MirrorView& m = *m_mirror;
     mirror_scissor(m, m_mirror_targets[m_mirror_set].width, m_mirror_targets[m_mirror_set].height, m_mirror_box);
     if (!m.on || data.instance_count == 0 || m_mirror_box[2] == 0 || m_mirror_box[3] == 0) {
@@ -4108,6 +4318,7 @@ bool Renderer::raster_mirror(rhi::CommandList& cmd, const FrameData& data, const
     // The frame's constants for the mirrored camera: positions stay relative to the frame's
     // camera, so its eye goes with them (the rays' w: common.slang's eye_of).
     gpu::FrameConstants k = base;
+    k.instance_count = data.instance_count;
     std::memcpy(k.view_proj, m.view_proj.m, sizeof(k.view_proj));
     const Mat4 view = view_from_orientation(m.view.orientation);
     float view_rows[12];
@@ -4817,7 +5028,20 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     } else {
         for (u32 i = 0; i < instance_count; ++i) one(i);
     }
-    if (gpu && !ensure_cull_buffers(m_cull, static_cast<u32>(m_valid.size()))) {
+    // GPU foliage (the lit main view, with GPU culling, over ground given): its kinds whose meshes are
+    // ready, and room for what it grows after the scene's instances.
+    m_foliage_kinds.clear();
+    if (gpu && lit_view && settings.foliage && m_desc.foliage_instances > 0 && m_foliage_heights->tiles() > 0) {
+        for (const FoliageKind& f : frame.foliage.first(std::min<usize>(frame.foliage.size(), k_max_foliage_kinds))) {
+            const bool sane = std::isfinite(f.spacing) && std::isfinite(f.reach) && f.reach > 0.0f &&
+                              std::isfinite(f.scale_min) && std::isfinite(f.scale_max) && f.scale_max > 0.0f;
+            if (sane && mesh(f.mesh) != nullptr && !skinned(f.mesh) && m_streamer->ready(f.mesh)) {
+                m_foliage_kinds.push_back(f);
+            }
+        }
+    }
+    m_foliage_grown = m_foliage_kinds.empty() ? 0u : m_desc.foliage_instances;
+    if (gpu && !ensure_cull_buffers(m_cull, static_cast<u32>(m_valid.size()) + m_foliage_grown)) {
         m_valid.clear(); // out of memory: draw nothing
         m_drawn_cells.clear();
         m_valid_alone.clear();
@@ -4825,7 +5049,7 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     mark(CpuSection::instances);
     // Sun shadows: the lit view, with GPU culling (pages are drawn with it).
     plan_shadows(frame, settings.shadows && gpu && lit_view &&
-                            ensure_shadow_buffers(static_cast<u32>(m_valid.size())));
+                            ensure_shadow_buffers(static_cast<u32>(m_valid.size()) + m_foliage_grown));
     track_skin_shadows(frame);
     mark(CpuSection::shadow_plan);
 
@@ -4833,12 +5057,13 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     // the store may grow, which moves its not-drawn bits).
     const u32 material_count = static_cast<u32>(std::min<usize>(frame.materials.size(), k_max_materials));
     bool stored = false;
-    if (!m_valid.empty()) {
+    if (!m_valid.empty() || m_foliage_grown > 0) {
         stored = m_store->update(cmd, frame.instances.first(instance_count),
                                  instance_count == frame.instances.size() ? frame.cells
                                                                           : std::span<const CellRange>{},
-                                 material_count, frame.view.position, m_valid);
+                                 material_count, frame.view.position, m_valid, m_foliage_grown);
         if (!stored) {
+            m_foliage_grown = 0;
             m_valid.clear(); // out of memory: draw nothing
             m_drawn_cells.clear();
             m_valid_alone.clear();
@@ -4939,7 +5164,7 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     k.hzb_height = m_hzb_height;
     k.hzb_mips = m_hzb_mips;
     // Culling walks every instance, skipping those not drawn (InstanceStore).
-    k.instance_count = stored ? instance_count : 0;
+    k.instance_count = stored ? instance_count + m_foliage_grown : 0; // (the GPU's own after the scene's)
     k.skip_offset = m_store->skip_offset();
     k.occlusion = occlusion ? 1u : 0u;
     k.pool = m_device.read_descriptor(m_streamer->pool());
@@ -4985,6 +5210,7 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     FrameData data;
     data.frame = cmd.upload(bytes_of_one(k));
     data.instance_count = k.instance_count;
+    data.scene_instance_count = stored ? instance_count : 0;
     if (stored) {
         data.instances.buffer = m_store->buffer();
         data.instances.descriptor = m_device.read_descriptor(m_store->buffer());
@@ -5425,6 +5651,7 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
             for (u32 m = 0; m < c.look->mesh_count; ++m) used[c.look->meshes[m]] = true;
         },
         [&](u32 i) { used[frame.instances[i].mesh] = true; });
+    for (const FoliageKind& f : m_foliage_kinds) used[f.mesh] = true; // (its LOD tree is walked too)
     for (usize id = 0; id < m_meshes.size(); ++id) {
         const Mesh& m = m_meshes[id];
         if (!m.live) {
@@ -5475,7 +5702,7 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     }
     mark(CpuSection::light);
 
-    if (gpu && !m_valid.empty()) {
+    if (gpu && (!m_valid.empty() || (m_foliage_grown > 0 && data.instance_count > 0))) { // (foliage alone too)
         // Skin relief: skin to refine, and room to (its lists and the draw at this many samples).
         data.relief = settings.skin_relief && relief_looks && data.skin && data.skin_look_count > 0 && relief_ready();
         data.relief_reach = {};
@@ -5501,14 +5728,18 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
             }
             data.relief_reach = cmd.upload(bytes_of(m_gpu_relief_reach));
         }
+        grow_foliage(cmd, data, frame, std::clamp(settings.foliage_distance, 0.25f, 2.0f));
         cull_on_gpu(cmd, data); // counts its raster passes in m_stats.draws
         // A mirror's view: culled and drawn here, so what it asks of streaming goes with the
         // view's own (shaded later, with the frame).
         m_mirror_drawn = m_mirror->on && raster_mirror(cmd, data, frame, k);
         finish_cull(cmd);
-        const u32 draws = m_stats.draws;
+        const RenderStats cpu = m_stats;
         m_stats = m_gpu_stats;
-        m_stats.draws = draws;
+        m_stats.draws = cpu.draws;
+        m_stats.foliage_kinds = cpu.foliage_kinds; // (this frame's: the CPU knows them)
+        m_stats.foliage_ground_waiting = cpu.foliage_ground_waiting;
+        m_stats.foliage_thin = cpu.foliage_thin;
         particle_stats(); // (the CPU's: the GPU's counts never hold them)
         m_stats.from_gpu = true;
     } else {
@@ -5554,7 +5785,7 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
         draw_local_shadows(cmd, data, frame, k);
     }
     mark(CpuSection::shadows);
-    if (data.occlusion && !m_valid.empty()) {
+    if (data.occlusion && data.instance_count > 0) { // (foliage alone builds it too)
         m_hzb_valid = true;
         m_hzb_camera = frame.view.position;
         std::memcpy(m_hzb_view_rows, view_rows, sizeof(view_rows));
@@ -5725,7 +5956,7 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     // is terrain (its own pass: in resolve it slowed every pixel).
     const bool terrain = lit_view && data.terrain_count > 0 && m_terrain_ready;
     // Painted tiles uploaded every frame (within the budget), whatever is drawn.
-    TerrainPaintStore::Frame paint;
+    GroundTileStore::Frame paint;
     const bool painted = m_paint->update(cmd, std::max<u64>(m_desc.terrain_paint_bytes_per_frame, 1), terrain, paint);
     if (terrain) {
         cmd.begin_timing("terrain");
