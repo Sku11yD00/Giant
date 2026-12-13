@@ -237,36 +237,61 @@ GIANT_TEST("jiggle: a pose asked again with no time passed keeps the swing; tiny
     GIANT_CHECK(!jiggle_out(small) && point(m[2]) == Vec3(0, 1.5f, 0.1f));
 }
 
-GIANT_TEST("jiggle: a pose that jumps (a clip cut without a blend) barely kicks; a real stop is still felt") {
+GIANT_TEST("jiggle: a pose that jumps (a clip cut without a blend) barely kicks, near or posed less often; a real stop is still felt") {
     const anim::Skeleton s = body();
     const std::vector<JiggleJoint> j = jiggle_joints(s, rest());
-    for (const float size : {1.0f, 30.0f}) {
+    // The chest and breast cut 2 cm down and 1 cm back in one step (a walk cut to an idle: 3% of this body's
+    // height) and held there, at 60 and 30 poses a second, at her size and a giant's.
+    for (const double step : {1.0 / 60.0, 1.0 / 30.0}) {
+        for (const float size : {1.0f, 30.0f}) {
+            std::vector<JiggleState> st;
+            world::Transform at;
+            at.scale = Vec3{size, size, size};
+            std::vector<Mat4> m = rest();
+            jiggle_step({}, j, st, at, m, 0.0);
+            for (int f = 0; f < 30; ++f) {
+                m = rest();
+                jiggle_step({}, j, st, at, m, step);
+            }
+            const auto cut = [] {
+                std::vector<Mat4> c = rest();
+                for (usize k = 1; k <= 3; ++k) {
+                    c[k].m[13] -= 0.02f;
+                    c[k].m[14] -= 0.01f;
+                }
+                return c;
+            };
+            float most = 0.0f;
+            for (int f = 0; f < 60; ++f) {
+                m = cut();
+                const Vec3 posed = point(m[2]);
+                jiggle_step({}, j, st, at, m, step);
+                most = std::max(most, length(point(m[2]) - posed));
+            }
+            GIANT_CHECK(most < 0.1f * j[0].reach); // (model units)
+        }
+    }
+    // Walking at 30 times her size and shrunk to her own at a step: no long push out to its reach.
+    {
         std::vector<JiggleState> st;
         world::Transform at;
-        at.scale = Vec3{size, size, size};
+        at.scale = Vec3{30.0f, 30.0f, 30.0f};
         std::vector<Mat4> m = rest();
         jiggle_step({}, j, st, at, m, 0.0);
-        for (int f = 0; f < 60; ++f) {
+        for (int f = 0; f < 600; ++f) {
+            at.position.z += 0.8 * 0.6 * 30.0 / 60.0; // 0.8 heights a second
             m = rest();
             jiggle_step({}, j, st, at, m, 1.0 / 60.0);
         }
-        // The chest and breast cut 5 cm down and 3 cm back in one frame (as a walk cut to an idle) and held there.
-        const auto cut = [] {
-            std::vector<Mat4> c = rest();
-            for (usize k = 1; k <= 3; ++k) {
-                c[k].m[13] -= 0.05f;
-                c[k].m[14] -= 0.03f;
-            }
-            return c;
-        };
-        float most = 0.0f;
+        at.scale = Vec3{1.0f, 1.0f, 1.0f};
+        int held = 0;
         for (int f = 0; f < 120; ++f) {
-            m = cut();
-            const Vec3 posed = point(m[2]);
+            at.position.z += 0.8 * 0.6 / 60.0;
+            m = rest();
             jiggle_step({}, j, st, at, m, 1.0 / 60.0);
-            most = std::max(most, length(point(m[2]) - posed));
+            if (length(point(m[2]) - Vec3(0, 1.5f, 0.1f)) > 0.9f * j[0].reach) ++held;
         }
-        GIANT_CHECK(most < 0.25f * j[0].reach); // (model units: no more than a quarter of its reach)
+        GIANT_CHECK(held < 10);
     }
     // Walking 1.4 m/s and stopping dead: the stop still swings it well out (spread over a few steps).
     std::vector<JiggleState> st;

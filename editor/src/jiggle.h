@@ -49,6 +49,12 @@ inline constexpr float k_jiggle_teleport_speed = 60.0f;  // body heights a secon
 // down (about 2 g for a person: a run's bounce, a landing). A pose that jumps (one clip cut to
 // another without a blend) would otherwise kick every part out to its reach at once.
 inline constexpr float k_jiggle_most_accel = 12.0f;
+// Body heights a second: a soft part's point moving through the body faster than this in a step is
+// a pose that cut (a torso's soft parts move through it at about 0.15 in a walk, 0.6 in a run's
+// bounce): that step its pose's own move is left out, only the body's counted. A cut of 2.5% of
+// the body's height is caught posed 30 times a second (60: 1.25%); one too small or too slow to
+// be told from motion is held to a share of its reach by k_jiggle_most_accel.
+inline constexpr float k_jiggle_cut_speed = 0.75f;
 inline constexpr double k_jiggle_step = 1.0 / 240.0;     // the longest sub-step
 inline constexpr double k_jiggle_most_interval = 1.0 / 15.0; // posed less often (small on screen): no jiggle
 
@@ -99,6 +105,7 @@ struct JiggleState {
     DVec3 was_at{};  // the body's place, turn and the point in model space, last step
     Quat was_turn{};
     Vec3 was_model{};
+    float was_size = 0.0f; // the body's size then (carried is at it)
 };
 
 // One soft point's spring: `here` where the pose puts it (model space) this step, `seconds` after
@@ -128,14 +135,18 @@ inline bool jiggle_point(const JiggleSettings& settings, float reach, float heig
     };
     if (st.known && !(seconds > 0.0)) return out();
     if (!st.known || !(most > 0.0f)) {
-        st = {true, {}, {}, {}, at.position, at.rotation, here};
+        st = {true, {}, {}, {}, at.position, at.rotation, here, size};
         return false;
     }
     // How fast the pose's point moved through the world since the last step, at today's size.
     const Vec3 now = rotate(at.rotation, scaled(here));
     const Vec3 then = rotate(st.was_turn, scaled(st.was_model));
     const DVec3 d = at.position - st.was_at;
-    const Vec3 moved = Vec3{static_cast<float>(d.x), static_cast<float>(d.y), static_cast<float>(d.z)} + now - then;
+    // A pose that cut (a clip begun without a blend, a snap): the point moved through the body faster
+    // than a torso's soft part ever is (k_jiggle_cut_speed): the body's own move alone this step.
+    const Vec3 kept = rotate(at.rotation, scaled(st.was_model));
+    const bool cut = length(now - kept) > k_jiggle_cut_speed * tall * static_cast<float>(seconds);
+    const Vec3 moved = Vec3{static_cast<float>(d.x), static_cast<float>(d.y), static_cast<float>(d.z)} + (cut ? kept : now) - then;
     st.was_at = at.position;
     st.was_turn = at.rotation;
     st.was_model = here;
@@ -151,12 +162,14 @@ inline bool jiggle_point(const JiggleSettings& settings, float reach, float heig
     // sub-steps, against the offset's. Sub-steps short enough for the spring to stay stable.
     // At most k_jiggle_most_accel: the rest of a change is taken over the next steps (a real stop
     // is all felt, spread out), and a jump of the pose and its end the step after cancel out.
+    if (st.was_size > 0.0f && st.was_size != size) st.carried = st.carried * (size / st.was_size); // (a size step: as it is now)
+    st.was_size = size;
+    const double wanted = std::min(seconds, 0.25);
     Vec3 change = carried - st.carried;
-    if (const float most_change = k_jiggle_most_accel * tall * static_cast<float>(seconds), big = length(change); big > most_change) {
+    if (const float most_change = k_jiggle_most_accel * tall * static_cast<float>(wanted), big = length(change); big > most_change) {
         change = change * (most_change / big);
     }
     st.carried += change;
-    const double wanted = std::min(seconds, 0.25);
     const int steps = std::clamp(static_cast<int>(std::ceil(std::max(wanted / k_jiggle_step, wanted * omega / 0.5))), 1, 256);
     const float dt = static_cast<float>(wanted / steps);
     const Vec3 kick = change * (1.0f / static_cast<float>(steps));
