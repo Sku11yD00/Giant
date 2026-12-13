@@ -45,6 +45,10 @@ struct JiggleSettings {
 inline constexpr float k_jiggle_reach = 0.018f;          // of the body's height (its joints at rest, top to bottom): 3 cm of 1.7 m
 inline constexpr float k_jiggle_person = 1.7f;           // metres: the height `hz` is for
 inline constexpr float k_jiggle_teleport_speed = 60.0f;  // body heights a second: faster is a jump, not motion
+// Body heights a second squared: the most the body under a soft part is taken to speed up or slow
+// down (about 2 g for a person: a run's bounce, a landing). A pose that jumps (one clip cut to
+// another without a blend) would otherwise kick every part out to its reach at once.
+inline constexpr float k_jiggle_most_accel = 12.0f;
 inline constexpr double k_jiggle_step = 1.0 / 240.0;     // the longest sub-step
 inline constexpr double k_jiggle_most_interval = 1.0 / 15.0; // posed less often (small on screen): no jiggle
 
@@ -145,8 +149,13 @@ inline bool jiggle_point(const JiggleSettings& settings, float reach, float heig
     // The soft part keeps going as it was while the body under it speeds up or slows down (it is
     // left behind, or runs on), then springs back: the change of the body's speed, spread over the
     // sub-steps, against the offset's. Sub-steps short enough for the spring to stay stable.
-    const Vec3 change = carried - st.carried;
-    st.carried = carried;
+    // At most k_jiggle_most_accel: the rest of a change is taken over the next steps (a real stop
+    // is all felt, spread out), and a jump of the pose and its end the step after cancel out.
+    Vec3 change = carried - st.carried;
+    if (const float most_change = k_jiggle_most_accel * tall * static_cast<float>(seconds), big = length(change); big > most_change) {
+        change = change * (most_change / big);
+    }
+    st.carried += change;
     const double wanted = std::min(seconds, 0.25);
     const int steps = std::clamp(static_cast<int>(std::ceil(std::max(wanted / k_jiggle_step, wanted * omega / 0.5))), 1, 256);
     const float dt = static_cast<float>(wanted / steps);

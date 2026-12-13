@@ -236,3 +236,53 @@ GIANT_TEST("jiggle: a pose asked again with no time passed keeps the swing; tiny
     }
     GIANT_CHECK(!jiggle_out(small) && point(m[2]) == Vec3(0, 1.5f, 0.1f));
 }
+
+GIANT_TEST("jiggle: a pose that jumps (a clip cut without a blend) barely kicks; a real stop is still felt") {
+    const anim::Skeleton s = body();
+    const std::vector<JiggleJoint> j = jiggle_joints(s, rest());
+    for (const float size : {1.0f, 30.0f}) {
+        std::vector<JiggleState> st;
+        world::Transform at;
+        at.scale = Vec3{size, size, size};
+        std::vector<Mat4> m = rest();
+        jiggle_step({}, j, st, at, m, 0.0);
+        for (int f = 0; f < 60; ++f) {
+            m = rest();
+            jiggle_step({}, j, st, at, m, 1.0 / 60.0);
+        }
+        // The chest and breast cut 5 cm down and 3 cm back in one frame (as a walk cut to an idle) and held there.
+        const auto cut = [] {
+            std::vector<Mat4> c = rest();
+            for (usize k = 1; k <= 3; ++k) {
+                c[k].m[13] -= 0.05f;
+                c[k].m[14] -= 0.03f;
+            }
+            return c;
+        };
+        float most = 0.0f;
+        for (int f = 0; f < 120; ++f) {
+            m = cut();
+            const Vec3 posed = point(m[2]);
+            jiggle_step({}, j, st, at, m, 1.0 / 60.0);
+            most = std::max(most, length(point(m[2]) - posed));
+        }
+        GIANT_CHECK(most < 0.25f * j[0].reach); // (model units: no more than a quarter of its reach)
+    }
+    // Walking 1.4 m/s and stopping dead: the stop still swings it well out (spread over a few steps).
+    std::vector<JiggleState> st;
+    world::Transform at;
+    std::vector<Mat4> m = rest();
+    jiggle_step({}, j, st, at, m, 0.0);
+    for (int f = 0; f < 300; ++f) {
+        at.position.z += 1.4 / 60.0;
+        m = rest();
+        jiggle_step({}, j, st, at, m, 1.0 / 60.0);
+    }
+    float ahead = 0.0f;
+    for (int f = 0; f < 40; ++f) {
+        m = rest();
+        jiggle_step({}, j, st, at, m, 1.0 / 60.0);
+        ahead = std::max(ahead, point(m[2]).z - 0.1f);
+    }
+    GIANT_CHECK(ahead > 0.5f * j[0].reach);
+}
