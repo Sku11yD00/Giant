@@ -391,7 +391,7 @@ bool parse_header(std::span<const u8> file, Cooked& t, u64& bytes, std::string& 
 // Whether `packed` is exactly one zstd frame of `size` bytes once
 // decompressed, carrying its checksum (looked at, not decompressed).
 bool level_frame_fits(std::span<const u8> packed, u64 size) {
-    ZSTD_frameHeader header{};
+    ZSTD_FrameHeader header{};
     if (packed.size() > ZSTD_compressBound(static_cast<size_t>(size)) ||
         ZSTD_getFrameHeader(&header, packed.data(), packed.size()) != 0 || header.frameType != ZSTD_frame ||
         header.frameContentSize != size || header.checksumFlag == 0) {
@@ -474,8 +474,9 @@ bool read_file(std::span<const u8> file, Cooked& out, std::string& error) {
         error = "a .gtex texture cut short";
         return false;
     }
-    // Every level's frame looked at before anything is made: a small or
-    // broken file never asks for the memory its header claims.
+    // Every level's frame looked at before anything is made: a cut-short or
+    // broken file asks for no memory (a crafted one of the right frames
+    // still can, up to zstd's own ratio; the cache is the engine's own).
     const u64 body = file.size() - k_file_header_bytes - table;
     u64 packed_total = 0;
     for (u64 i = 0; i < levels; ++i) {

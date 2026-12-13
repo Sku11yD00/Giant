@@ -547,8 +547,13 @@ GIANT_TEST("texture: .gtex levels are compressed and read alone") {
     GIANT_CHECK(!levels(std::string(wrapped.begin(), wrapped.end()), cooked.desc, 2, 3, out)); // skipped lengths checked too
     // A header that claims a huge texture over a few bytes asks for no memory: its frames do not fit.
     std::vector<u8> huge = file;
+    rhi::TextureDesc wide = cooked.desc;
+    wide.width = 16384;
+    const u64 wide_bytes = rhi::texture_bytes(wide);
     for (u32 i = 0; i < 4; ++i) huge[16 + i] = static_cast<u8>(16384u >> (i * 8));
-    GIANT_CHECK(!read_file(huge, refused, error));
+    for (u32 i = 0; i < 8; ++i) huge[40 + i] = static_cast<u8>(wide_bytes >> (i * 8));
+    error.clear();
+    GIANT_CHECK(!read_file(huge, refused, error) && error.find("does not decompress") != std::string::npos);
 }
 
 GIANT_TEST("texture: a .gtex of several layers reads back, and its first layer's levels alone") {
