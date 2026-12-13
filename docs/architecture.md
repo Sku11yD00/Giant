@@ -9552,6 +9552,40 @@ keyboard focus moves with it only when it was in that place (a tab bar keeps
 the focused window's tab chosen) and nothing is being typed in or dragged;
 elsewhere the tab is chosen without taking the focus.
 
+## Finding leaks: live-object snapshots
+
+Something made on every load, stomp or reload and never let go does not
+show in a frame time; it shows hours later as a full card or a stutter
+when the OS starts paging. `take_snapshot` (editor/src/live_snapshot.h,
+snapshot_commands.cpp) records what is alive now and `compare_snapshots`
+lines snapshots up, in the spirit of Unity's Memory Profiler diff:
+
+- GPU: `Device::live_resources()` walks the buffer and texture pools and
+  groups them by name and kind (bytes: buffer sizes and `texture_bytes`,
+  the driver's padding not counted); `live_pipelines()`; and
+  `video_memory()` (DXGI `QueryVideoMemoryInfo`, what the driver counts
+  for the program). A `BufferDesc`/`TextureDesc` name is the caller's
+  pointer, which may die with a `std::string`: the device now keeps its
+  own copy of each different name (`rhi/src/labels.h`, at most 4096,
+  then "(more names)"), so `describe()` hands out names that stay good too.
+- The program's memory: `platform::process_memory()` (Windows: working
+  set and private bytes, `K32GetProcessMemoryInfo`; Linux: `/proc/self/statm`).
+- C# scripts: `ScriptHost::memory()` (managed `MemoryReport`: GC heap,
+  committed bytes, collections, assemblies loaded, and unloaded
+  assemblies still alive after the reload's collections: something, a
+  static, an event handler, a thread, holds the old scripts). Never starts .NET.
+- The editor's systems add rows through `report_live(LiveReport&)`
+  (meshes, textures, physics, effects, people; container bytes are their
+  elements' own size, not what those point to), plus the scene's lists
+  and the undo steps.
+
+The method: take a snapshot, repeat one action several times taking a
+snapshot after each, compare them all. A row that grew at every step and
+never fell (`grew_every_step`) is the likely leak; churn (made and let
+go) does not show, and `totals` move with everything so are never marked.
+Taking a snapshot walks every resource and makes JSON: it is a tool, not
+something for every frame (rule 9).
+
 ## Window events (known limit)
 
 `Window::poll_events` drains SDL's single, process-wide event queue and drops

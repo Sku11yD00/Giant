@@ -417,6 +417,24 @@ struct DeviceCounts {
     u64 frame_waits = 0; // d3d12: frames sent to the GPU only once the frame before was done there (all but the first)
 };
 
+// Live buffers or textures of one name (Device::live_resources). `bytes`:
+// buffer sizes, or texture_bytes of the textures (the driver's alignment
+// and padding not counted).
+struct LiveResourceGroup {
+    const char* name = ""; // the device's copy: good while it lives
+    bool texture = false;
+    u32 count = 0;
+    u64 bytes = 0;
+};
+
+// The program's use of the GPU's own memory as the driver counts it (all of
+// it: resources, heaps, the driver's own), and the budget Windows gives the
+// program now. Zeros where unknown (the null device).
+struct VideoMemory {
+    u64 used = 0;
+    u64 budget = 0;
+};
+
 // GPU time of one CommandList::begin_timing scope.
 struct GpuTiming {
     std::string name;
@@ -627,6 +645,13 @@ public:
     virtual void end_frame() = 0;
     virtual const FrameStats& last_frame_stats() const = 0;
     virtual DeviceCounts counts() const { return {}; } // (the null device keeps none)
+    // The buffers and textures alive now (made, not yet destroyed; the back
+    // buffers too), one group per name and kind, and the pipelines. For
+    // finding what keeps growing (take_snapshot); walks every resource, so
+    // not for every frame.
+    virtual std::vector<LiveResourceGroup> live_resources() const = 0;
+    virtual usize live_pipelines() const = 0;
+    virtual VideoMemory video_memory() const { return {}; }
 
     // GPU times of the newest frame the GPU has finished (usually two
     // frames back; never waited for): each begin_timing scope in the order

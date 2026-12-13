@@ -50,6 +50,11 @@ GIANT_TEST("script host: C# scripts run commands, survive a crash and unload") {
     live_host = host.get();
     GIANT_CHECK(host->load_scripts(scripts));
     GIANT_CHECK(host->running_scripts() == 8); // all but the abstract one
+    {
+        const ManagedMemory memory = host->memory();
+        GIANT_CHECK(memory.known && memory.sets == 1 && memory.scripts == 8 && memory.lingering_sets == 0);
+        GIANT_CHECK(memory.heap_bytes > 0 && memory.allocated_bytes >= memory.heap_bytes / 2);
+    }
 
     const auto has = [&calls](const std::string& needle) {
         for (const auto& call : calls) {

@@ -1,9 +1,20 @@
 #include "effects_state.h"
 
+#include "live_snapshot.h"
+
 #include <algorithm>
 #include <cmath>
 
 namespace giant::editor {
+
+void EffectsState::report_live(LiveReport& report) const {
+    report.container("particle bursts", m_bursts);
+    report.container("particle styles", m_styles);
+    report.container("particle style names", m_style_index);
+    report.container("effect runners", m_runners);
+    report.container("spawned effects", m_spawned);
+    report.container("effect lights", m_lights);
+}
 
 namespace {
 

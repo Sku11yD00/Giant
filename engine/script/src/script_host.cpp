@@ -81,6 +81,20 @@ struct NativeApi {
                         const char** reply, std::int32_t* reply_length);
 };
 
+// What MemoryReport fills (NativeManagedMemory in NativeHost.cs).
+struct NativeManagedMemory {
+    std::int64_t heap_bytes;
+    std::int64_t committed_bytes;
+    std::int64_t allocated_bytes;
+    std::int32_t gen0;
+    std::int32_t gen1;
+    std::int32_t gen2;
+    std::int32_t sets;
+    std::int32_t lingering;
+    std::int32_t scripts;
+};
+static_assert(sizeof(NativeManagedMemory) == 48, "NativeManagedMemory must match NativeHost.cs");
+
 // An event as the managed side reads it (NativePersonEvent in NativeHost.cs).
 struct NativePersonEvent {
     u64 person;
@@ -271,6 +285,7 @@ struct ScriptHost::Api {
     int (*unload_added_scripts)() = nullptr;
     int (*running_script_count)() = nullptr;
     int (*person_events)(const NativePersonEvent* events, int count, int size) = nullptr;
+    int (*memory_report)(NativeManagedMemory* report, int size) = nullptr;
     // What person_events hands over: made once, and grown to the most ever told at a time.
     std::vector<NativePersonEvent> events;
     std::string names;
@@ -375,6 +390,7 @@ std::unique_ptr<ScriptHost> ScriptHost::create(const ScriptHostDesc& desc) {
     get(GIANT_NAME("UnloadAddedScripts"), api->unload_added_scripts);
     get(GIANT_NAME("RunningScriptCount"), api->running_script_count);
     get(GIANT_NAME("PersonEvents"), api->person_events);
+    get(GIANT_NAME("MemoryReport"), api->memory_report);
 #undef GIANT_NAME
     if (!ok) {
         log_error("script", "Giant.Scripting.dll does not match this engine build");
@@ -470,6 +486,24 @@ void* ScriptHost::function(const std::filesystem::path& assembly, std::string_vi
 
 u32 ScriptHost::running_scripts() const {
     return static_cast<u32>(std::max(m_api->running_script_count(), 0));
+}
+
+ManagedMemory ScriptHost::memory() const {
+    NativeManagedMemory native{};
+    if (m_api->memory_report(&native, static_cast<int>(sizeof(native))) != 0) {
+        return {};
+    }
+    ManagedMemory out;
+    out.known = true;
+    out.heap_bytes = static_cast<u64>(std::max<std::int64_t>(native.heap_bytes, 0));
+    out.committed_bytes = static_cast<u64>(std::max<std::int64_t>(native.committed_bytes, 0));
+    out.allocated_bytes = static_cast<u64>(std::max<std::int64_t>(native.allocated_bytes, 0));
+    out.collections = {static_cast<u32>(std::max(native.gen0, 0)), static_cast<u32>(std::max(native.gen1, 0)),
+                       static_cast<u32>(std::max(native.gen2, 0))};
+    out.sets = static_cast<u32>(std::max(native.sets, 0));
+    out.lingering_sets = static_cast<u32>(std::max(native.lingering, 0));
+    out.scripts = static_cast<u32>(std::max(native.scripts, 0));
+    return out;
 }
 
 } // namespace giant::script

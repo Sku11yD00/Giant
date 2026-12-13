@@ -1,6 +1,7 @@
 #include "people_state.h"
 
 #include "animation_state.h"
+#include "live_snapshot.h"
 #include "mesh_library.h"
 #include "people_routines.h"
 #include "ragdoll_state.h"
@@ -21,6 +22,13 @@
 #include <vector>
 
 namespace giant::editor {
+
+void PeopleState::report_live(LiveReport& report) const {
+    report.container("people with entities", m_held);
+    report.container("people looks", m_looks);
+    report.container("people made again", m_again);
+    report.container("people far", m_far);
+}
 
 namespace {
 

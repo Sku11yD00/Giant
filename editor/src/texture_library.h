@@ -42,6 +42,8 @@
 
 namespace giant::editor {
 
+class LiveReport;
+
 class TextureLibrary {
 public:
     // What a file is to a material, which decides how it is cooked.
@@ -180,6 +182,8 @@ public:
     // Textures waiting to cook, cooking, waiting to upload, or having
     // finer levels read.
     usize pending() const;
+    // Its counts, for take_snapshot (live_snapshot.h): textures known, on the GPU (and their bytes there), failed.
+    void report_live(LiveReport& report) const;
     // Waits until nothing is waiting, cooking or being read (starting what
     // waits), without uploading (tests).
     void wait_cooked();

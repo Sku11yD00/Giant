@@ -29,6 +29,7 @@
 #include "chat_bridge.h"
 #include "editor_commands.h"
 #include "lakes_filling.h"
+#include "live_snapshot.h"
 #include "mcp_pump.h"
 #include "mesh_library.h"
 #include "asset_index.h"
@@ -333,7 +334,27 @@ std::filesystem::path settings_folder() {
 class ScriptRunner {
 public:
     ScriptRunner(ai::CommandRegistry& commands, editor::EditorState& state)
-        : m_commands(commands), m_state(state) {}
+        : m_commands(commands), m_state(state) {
+        // take_snapshot's scripts rows: only once .NET runs (a snapshot never starts it).
+        m_state.report_scripts = [this](editor::LiveReport& report) {
+            if (m_host == nullptr) {
+                return;
+            }
+            const script::ManagedMemory memory = m_host->memory();
+            if (!memory.known) {
+                return;
+            }
+            report.add("assemblies loaded", memory.sets);
+            report.add("unloaded assemblies still held", memory.lingering_sets);
+            report.add("scripts running", memory.scripts);
+            editor::LiveReport totals = report.group(editor::k_live_totals);
+            totals.add("scripts heap", 0, memory.heap_bytes);
+            totals.add("scripts memory held from the OS", 0, memory.committed_bytes);
+        };
+    }
+    ~ScriptRunner() { m_state.report_scripts = nullptr; }
+    ScriptRunner(const ScriptRunner&) = delete;
+    ScriptRunner& operator=(const ScriptRunner&) = delete;
 
     void update(float delta_seconds) {
         if (m_state.scripts_unload_requested) {

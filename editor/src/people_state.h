@@ -45,6 +45,8 @@
 
 namespace giant::editor {
 
+class LiveReport;
+
 class AnimationState;
 class MeshLibrary;
 class PeopleRoutines;
@@ -165,6 +167,9 @@ public:
     // The entity made for `person` of `look`, standing at `at` (not added to a scene).
     static world::Entity entity_for(const world::Person& person, const world::PersonLook& look,
                                     const PeopleTravel::Where& at, double ground);
+
+    // Its counts, for take_snapshot (live_snapshot.h).
+    void report_live(LiveReport& report) const;
 
 private:
     void take_up(world::Scene& scene);

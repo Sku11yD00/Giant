@@ -44,6 +44,21 @@ internal unsafe struct NativePersonEvent
     public double Seconds;
 }
 
+// What MemoryReport fills (NativeManagedMemory in script_host.cpp).
+[StructLayout(LayoutKind.Sequential)]
+internal struct NativeManagedMemory
+{
+    public long HeapBytes;      // objects alive as of the last collection, plus those made since
+    public long CommittedBytes; // memory the collector holds from the OS, as of its last collection (0 before the first)
+    public long AllocatedBytes; // allocated since .NET started (a rising count: take differences)
+    public int Gen0;            // collections since start
+    public int Gen1;
+    public int Gen2;
+    public int Sets;            // script assemblies loaded (the loaded one and those added)
+    public int Lingering;       // unloaded ones something still holds, so their memory stays
+    public int Scripts;         // scripts running
+}
+
 /// <summary>
 /// The entry points the native script host calls (engine use only; scripts
 /// never call these). Everything runs on the engine's main thread, and
@@ -394,6 +409,49 @@ public static unsafe class NativeHost
         return running;
     }
 
+    // Unloaded script sets that were still held after LetGo's collections
+    // (their memory stays until the holder lets go); pruned as they go.
+    private static readonly List<WeakReference> s_lingering = new();
+
+    /// <summary>The scripts' memory, for take_snapshot (no collection is forced).</summary>
+    [UnmanagedCallersOnly]
+    public static int MemoryReport(void* report, int size)
+    {
+        if (size != sizeof(NativeManagedMemory))
+        {
+            return 1; // engine and API built from different sources
+        }
+        try
+        {
+            s_lingering.RemoveAll(weak => !weak.IsAlive);
+            GCMemoryInfo info = GC.GetGCMemoryInfo();
+            int sets = (s_scripts != null ? 1 : 0) + s_added.Count;
+            int scripts = s_scripts?.RunningCount ?? 0;
+            for (int i = 0; i < s_added.Count; i++)
+            {
+                scripts += s_added[i].RunningCount;
+            }
+            *(NativeManagedMemory*)report = new NativeManagedMemory
+            {
+                HeapBytes = GC.GetTotalMemory(false),
+                CommittedBytes = info.TotalCommittedBytes,
+                AllocatedBytes = GC.GetTotalAllocatedBytes(false),
+                Gen0 = GC.CollectionCount(0),
+                Gen1 = GC.CollectionCount(1),
+                Gen2 = GC.CollectionCount(2),
+                Sets = sets,
+                Lingering = s_lingering.Count,
+                Scripts = scripts,
+            };
+            return 0;
+        }
+        catch (Exception e)
+        {
+            Log(3, "memory report failed: " + e.Message);
+            return 1;
+        }
+    }
+
     internal static (bool Ok, string Reply) Execute(string command, string argsJson)
     {
         if (s_api.Execute == null)
@@ -570,6 +628,17 @@ public static unsafe class NativeHost
             // Something (a static, an event handler, a thread) still holds
             // the old scripts; their memory stays until that lets go.
             Log(2, "the previous scripts are still referenced and could not be unloaded");
+            if (one != null && one.IsAlive)
+            {
+                s_lingering.Add(one);
+            }
+            for (int i = 0; several != null && i < several.Count; i++)
+            {
+                if (several[i].IsAlive)
+                {
+                    s_lingering.Add(several[i]);
+                }
+            }
         }
     }
 
