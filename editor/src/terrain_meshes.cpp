@@ -64,10 +64,10 @@ TileSurface tile_surface(const TileHeights& in) {
     out.mesh.vertices.resize(usize{row} * row);
     out.edge.resize(usize{row} * row);
     // Which edge vertices are locked: with skirts, every (n / 8)th (corners included), so far
-    // levels thin the edges too (each locked one hangs a skirt; a neighbour drawn at another level
-    // may leave a sliver no wider than its error, under a pixel, and the skirts fill it). Every
-    // one locked kept a 64-sample tile at 1,280 triangles at its farthest, 1,024 of them skirt;
-    // now about 100. Without skirts every edge vertex is locked, so tiles meet exactly.
+    // levels thin the edges too; where neighbours drawn at different levels meet, the sliver
+    // between them (about the sum of their errors: a few pixels at most) falls on the skirts.
+    // Every one locked kept a 64-sample tile at 1,280 triangles at its farthest, 1,024 of them
+    // skirt. Without skirts every edge vertex is locked, so tiles meet exactly.
     const u32 stride = in.skirt > 0.0f ? std::max(1u, n / 8) : 1u;
     const auto locked = [&](u32 i, u32 j) {
         const bool x_edge = i == 0 || i == n;
@@ -103,35 +103,54 @@ TileSurface tile_surface(const TileHeights& in) {
     }
     if (in.skirt > 0.0f) {
         // A wall hanging from each edge, seen from both sides, to fill the
-        // gaps where a coarser or finer tile meets this one.
-        const auto add = [&](u32 i, u32 j) {
-            const usize v = usize{j} * row + i;
+        // gaps where a coarser or finer tile meets this one. Its bottom has
+        // corners only under the locked tops (every stride-th), all locked,
+        // each span's tops fanned to them: as far levels drop the tops
+        // between, the fans shrink with them but the wall can never fold
+        // away. (Bottoms under every top, unlocked, folded up into the tops
+        // at no cost to the simplifier, and the walls vanished.) A span
+        // with no ground at some top keeps a bottom under each top it has,
+        // its tops locked too, so a hole's outline is the same either side.
+        const auto bottom_at = [&](u32 v, float y) {
             geometry::Vertex bottom = out.mesh.vertices[v];
-            bottom.position.y -= in.skirt;
+            bottom.position.y = y;
             out.mesh.vertices.push_back(bottom);
-            out.edge.push_back(out.edge[v]); // (locked under a locked top: the wall thins with its edge)
+            out.edge.push_back(1);
             return static_cast<u32>(out.mesh.vertices.size() - 1);
         };
+        const auto both_ways = [&](u32 a, u32 b, u32 c) {
+            out.mesh.indices.insert(out.mesh.indices.end(), {a, b, c, a, c, b});
+        };
         const auto edge = [&](u32 i0, u32 j0, u32 di, u32 dj) {
-            u32 prev_top = 0;
-            u32 prev_bottom = 0;
-            bool prev = false;
-            for (u32 k = 0; k <= n; ++k) {
-                const u32 i = i0 + k * di;
-                const u32 j = j0 + k * dj;
-                if (!ground(i, j)) {
-                    prev = false;
+            const auto top_of = [&](u32 k) { return (j0 + k * dj) * row + (i0 + k * di); };
+            const auto has = [&](u32 k) { return ground(i0 + k * di, j0 + k * dj); };
+            for (u32 first = 0; first < n; first += stride) {
+                const u32 last = std::min(first + stride, n);
+                bool whole = true;
+                float lowest = std::numeric_limits<float>::max();
+                for (u32 k = first; k <= last; ++k) {
+                    whole = whole && has(k);
+                    if (has(k)) lowest = std::min(lowest, out.mesh.vertices[top_of(k)].position.y);
+                }
+                if (whole) {
+                    // (Straight below the span's lowest top, so every top stays above the bottom.)
+                    const u32 b0 = bottom_at(top_of(first), lowest - in.skirt);
+                    const u32 b1 = bottom_at(top_of(last), lowest - in.skirt);
+                    const u32 middle = (first + last) / 2;
+                    for (u32 k = first; k < last; ++k) both_ways(top_of(k), top_of(k + 1), k < middle ? b0 : b1);
+                    both_ways(top_of(middle), b0, b1);
                     continue;
                 }
-                const u32 top = j * row + i;
-                const u32 bottom = add(i, j);
-                if (prev) {
-                    out.mesh.indices.insert(out.mesh.indices.end(), {prev_top, prev_bottom, bottom, prev_top, bottom, top,
-                                                                     prev_top, bottom, prev_bottom, prev_top, top, bottom});
+                // A hole in the span: a quad under each grounded step, every corner locked.
+                for (u32 k = first; k < last; ++k) {
+                    if (!has(k) || !has(k + 1)) continue;
+                    const u32 t0 = top_of(k), t1 = top_of(k + 1);
+                    out.edge[t0] = out.edge[t1] = 1;
+                    const u32 b0 = bottom_at(t0, out.mesh.vertices[t0].position.y - in.skirt);
+                    const u32 b1 = bottom_at(t1, out.mesh.vertices[t1].position.y - in.skirt);
+                    both_ways(t0, b0, b1);
+                    both_ways(t0, b1, t1);
                 }
-                prev_top = top;
-                prev_bottom = bottom;
-                prev = true;
             }
         };
         edge(0, 0, 1, 0); // z = 0

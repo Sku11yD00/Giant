@@ -44,9 +44,10 @@ TileHeights tile_heights(const world::Terrain& terrain, world::CellCoord cell);
 // square (split as world::Terrain::height_at; none with a corner where
 // there is no ground), a wall ("skirt") down from each edge if
 // heights.skirt, and which edge vertices to lock: all of them without a
-// skirt; with one, every (samples / 8)th (corners too) and the skirt under
-// them, so far levels thin the edges (the skirts fill the slivers where
-// neighbours at different levels meet).
+// skirt; with one, every (samples / 8)th (corners too) and the skirt's
+// bottom corners, which sit only under those, so far levels thin the edges
+// while the walls stay whole (they fill the slivers where neighbours at
+// different levels meet).
 struct TileSurface {
     geometry::TriangleMesh mesh;
     std::vector<u8> edge;
