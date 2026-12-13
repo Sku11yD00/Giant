@@ -197,6 +197,22 @@ Hit no_hit() {
     return h;
 }
 
+// The shadow terminator (Hanika, "Hacking the shadow terminator", Ray Tracing Gems II, ch. 4).
+// Skin is lit by its corners' smoothed normals, but the sun's shadow pages hold its flat
+// triangles, so where the light grazes a curve (under a breast, along a flank) each facet's
+// shadow on the next shows: a jagged edge, a step a triangle. A person's triangles are under a
+// shadow texel and their push hides it; a giant's are metres across, many texels, and it shows
+// (the owner's PC, 2026-12-12: from about ten times a person's size). The point the shadows are
+// looked up at moves out to the curved surface the corners' normals describe: each corner's
+// tangent plane through the point, blended by the barycentrics (`w`). Nothing moves on a flat
+// triangle or where the surface bends inward; the most it moves is a share of the triangle.
+float3 terminator_point(float3 p, float3 a, float3 b, float3 c, float3 na, float3 nb, float3 nc, float3 w) {
+    const float da = min(0.0, dot(p - a, na));
+    const float db = min(0.0, dot(p - b, nb));
+    const float dc = min(0.0, dot(p - c, nc));
+    return p - (na * (da * w.x) + nb * (db * w.y) + nc * (dc * w.z));
+}
+
 Hit surface_at(Frame f, Extras e, float4 position, uint2 vis) {
     const uint2 entry = read_buffer(push.visible).Load2(push.visible_offset + (vis.x - 1) * 8);
     const Instance inst = load_instance(read_buffer(push.instances), push.instance_offset + entry.x * k_instance_bytes);
@@ -225,6 +241,11 @@ Hit surface_at(Frame f, Extras e, float4 position, uint2 vis) {
     float3 flat1 = float3(0.0, 0.0, 0.0);
     float3 flat2 = float3(0.0, 0.0, 0.0);
     const bool relief = (vis.y & k_relief_refined) != 0u;
+    // (Relief's: the cluster's own triangle under the refined one, its corners' normals, and where
+    // each refined corner lies on it, for the shadow terminator.)
+    float3 flat_corners[3] = { float3(0.0, 0.0, 0.0), float3(0.0, 0.0, 0.0), float3(0.0, 0.0, 0.0) };
+    float3 flat_normals[3] = { float3(0.0, 1.0, 0.0), float3(0.0, 1.0, 0.0), float3(0.0, 1.0, 0.0) };
+    float3 flat_at[3] = { float3(1.0, 0.0, 0.0), float3(0.0, 1.0, 0.0), float3(0.0, 0.0, 1.0) };
     if (relief) {
         const ReliefTriangle rt = relief_triangle(push.relief_patches, push.relief_triangles, vis.y & ~k_relief_refined);
         const uint3 corners = cluster_triangle(pool, geometry, cluster, rt.triangle);
@@ -251,6 +272,15 @@ Hit surface_at(Frame f, Extras e, float4 position, uint2 vis) {
         t0 = v0.t;
         t1 = v1.t;
         t2 = v2.t;
+        flat_corners[0] = c0.p;
+        flat_corners[1] = c1.p;
+        flat_corners[2] = c2.p;
+        flat_normals[0] = c0.n;
+        flat_normals[1] = c1.n;
+        flat_normals[2] = c2.n;
+        flat_at[0] = at0;
+        flat_at[1] = at1;
+        flat_at[2] = at2;
         flat0 = c0.p * at0.x + c1.p * at0.y + c2.p * at0.z;
         flat1 = c0.p * at1.x + c1.p * at1.y + c2.p * at1.z;
         flat2 = c0.p * at2.x + c1.p * at2.y + c2.p * at2.z;
@@ -308,6 +338,21 @@ Hit surface_at(Frame f, Extras e, float4 position, uint2 vis) {
     // detail normals, an eye's cornea and hair cards' strands need both).
     h.textures = read_buffer(push.materials).Load4(material_at + 32);
     h.flags = read_buffer(push.materials).Load(material_at + 48);
+    // Skin's shadows from the curved surface, not its facets (terminator_point).
+    if ((h.flags & k_material_skin) != 0u) {
+        if (relief) {
+            const float3 at = flat_at[0] * w.x + flat_at[1] * w.y + flat_at[2] * w.z;
+            h.shadow_world = terminator_point(h.shadow_world, to_world(inst, flat_corners[0]), to_world(inst, flat_corners[1]),
+                                              to_world(inst, flat_corners[2]),
+                                              safe_normalize(to_world_normal(inst, flat_normals[0]), h.n),
+                                              safe_normalize(to_world_normal(inst, flat_normals[1]), h.n),
+                                              safe_normalize(to_world_normal(inst, flat_normals[2]), h.n), at);
+        } else {
+            h.shadow_world = terminator_point(h.shadow_world, a, b, c, safe_normalize(to_world_normal(inst, n0), h.n),
+                                              safe_normalize(to_world_normal(inst, n1), h.n),
+                                              safe_normalize(to_world_normal(inst, n2), h.n), w);
+        }
+    }
     const bool skin = (h.flags & (k_material_skin | k_material_eye | k_material_hair_cards)) != 0u;
     if (any(h.textures != k_no_texture) || skin) {
         // How far the uv moves to the neighbouring pixels: their rays met
