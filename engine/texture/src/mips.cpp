@@ -171,7 +171,7 @@ std::vector<Image> make_mips(const Image& image, const CookOptions& options, std
         return {};
     }
     if (options.kind != Kind::color && options.kind != Kind::normal && options.kind != Kind::roughness_metal &&
-        options.kind != Kind::mask) {
+        options.kind != Kind::mask && options.kind != Kind::flow) {
         error = "unknown texture kind";
         return {};
     }
@@ -233,6 +233,20 @@ std::vector<Image> make_mips(const Image& image, const CookOptions& options, std
     case Kind::mask:
         source = Plane(image.width, image.height, 1);
         for (usize i = 0; i < source.v.size(); ++i) source.v[i] = to_unit(image.rgba[i * 4 + options.mask_channel]);
+        break;
+    case Kind::flow:
+        // The direction weighted by alpha, and the alpha: smaller levels average where there is something.
+        source = Plane(image.width, image.height, 3);
+        for (u32 y = 0; y < image.height; ++y) {
+            for (u32 x = 0; x < image.width; ++x) {
+                const u8* t = &image.rgba[(usize{y} * image.width + x) * 4];
+                float* p = source.at(x, y);
+                const float a = to_unit(t[3]);
+                p[0] = (to_unit(t[0]) * 2.0f - 1.0f) * a;
+                p[1] = (to_unit(t[1]) * 2.0f - 1.0f) * (options.flip_green ? -1.0f : 1.0f) * a;
+                p[2] = a;
+            }
+        }
         break;
     }
 
@@ -335,6 +349,22 @@ std::vector<Image> make_mips(const Image& image, const CookOptions& options, std
                     t[0] = t[1] = t[2] = to_u8(p[0]);
                     t[3] = 255;
                     break;
+                case Kind::flow: {
+                    // (Below half an 8-bit step of alpha: nothing there.)
+                    const float a = p[2];
+                    float fx = a > 1.0f / 512.0f ? p[0] / a : 0.0f;
+                    float fy = a > 1.0f / 512.0f ? p[1] / a : 0.0f;
+                    const float len = std::sqrt(fx * fx + fy * fy);
+                    if (len > 1.0f) {
+                        fx /= len;
+                        fy /= len;
+                    }
+                    t[0] = to_u8(fx * 0.5f + 0.5f);
+                    t[1] = to_u8(fy * 0.5f + 0.5f);
+                    t[2] = 0;
+                    t[3] = 255;
+                    break;
+                }
                 }
             }
         }

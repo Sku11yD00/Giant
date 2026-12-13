@@ -50,6 +50,11 @@ enum class Kind : u8 {
     normal,
     roughness_metal,
     mask,
+    // A direction in the image (hair's flow map): red and green as slopes, -1 to 1, as a normal
+    // map's (flip_green turns green), averaged in smaller levels by the image's alpha and never
+    // made unit again, so where directions disagree it shortens and where nothing is (alpha 0) it
+    // is none (0, 0). BC5, linear.
+    flow,
 };
 
 // RGBA8, rows top to bottom.

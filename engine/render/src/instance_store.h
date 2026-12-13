@@ -8,8 +8,11 @@
 // load_instance). Without cells, everything is uploaded each frame, from
 // one anchor at the camera.
 //
-// The buffer: instances (64 bytes each, in FrameInput order), then the
-// anchors, then the not-drawn bits.
+// The buffer: instances (64 bytes each, in FrameInput order), then room
+// for `generated` more the GPU writes each frame (GPU foliage: PCG piece
+// 3; camera-relative from an anchor slot of their own at 0, not drawn until
+// the GPU clears their bits), then
+// the anchors, then the not-drawn bits.
 #pragma once
 
 #include "giant/render/renderer.h"
@@ -31,9 +34,13 @@ public:
     // the indices of the instances drawn this frame, ascending. False when
     // out of memory (then nothing should be drawn).
     bool update(rhi::CommandList& cmd, std::span<const Instance> instances, std::span<const CellRange> cells,
-                u32 material_count, const DVec3& camera, std::span<const u32> drawn);
+                u32 material_count, const DVec3& camera, std::span<const u32> drawn, u32 generated = 0);
 
     rhi::BufferHandle buffer() const { return m_buffer; }
+    // The GPU's own instances (update's `generated`): from index generated_first(), their
+    // anchor's byte offset generated_anchor() (camera-relative 0).
+    u32 generated_first() const { return m_generated_first; }
+    u32 generated_anchor() const { return m_generated_anchor; }
     u32 skip_offset() const { return m_skip_offset; }
     u32 uploaded() const { return m_uploaded; } // instances uploaded by the last update
 
@@ -60,6 +67,8 @@ private:
     std::vector<DVec3> m_anchors;      // per anchor slot, as uploaded
     u32 m_material_count = ~0u;
     u32 m_uploaded = 0;
+    u32 m_generated_first = 0;
+    u32 m_generated_anchor = 0;
     std::vector<u8> m_scratch;
     std::vector<u32> m_bits;
     std::vector<float> m_anchor_data;

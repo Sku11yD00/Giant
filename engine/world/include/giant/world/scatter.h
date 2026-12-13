@@ -105,4 +105,11 @@ std::optional<std::string> check_scatter_layer(const ScatterLayer& layer);
 // that avoids others itself), or none.
 std::optional<std::string> check_scatter_layers(std::span<const ScatterLayer> layers);
 
+// The layers as placing them sees them: each dense layer (grown on the GPU, never placed)
+// blanked to its name alone, at its place in the list (points name layers by index), so
+// changing one places nothing again.
+std::vector<ScatterLayer> placed_layers(std::span<const ScatterLayer> layers);
+// Whether `layers` place what `placed` (made by placed_layers) does: without copying them.
+bool same_placed_layers(std::span<const ScatterLayer> layers, std::span<const ScatterLayer> placed);
+
 } // namespace giant::world

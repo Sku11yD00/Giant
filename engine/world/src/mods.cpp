@@ -826,7 +826,10 @@ bool each_mod_file(World& world, const Each& each) {
                each(m.maps.roughness, where + "maps.roughness") && each(m.maps.metallic, where + "maps.metallic") &&
                each(m.maps.opacity, where + "maps.opacity") &&
                (!m.skin || (each(m.skin->detail_normal, where + "skin.detail_normal") &&
-                            each(m.skin->displacement, where + "skin.displacement")));
+                            each(m.skin->displacement, where + "skin.displacement"))) &&
+               (!m.hair_cards || (each(m.hair_cards->flow_map, where + "hair_cards.flow_map") &&
+                                  each(m.hair_cards->root_map, where + "hair_cards.root_map") &&
+                                  each(m.hair_cards->id_map, where + "hair_cards.id_map")));
     };
     for (usize i = 0; i < world.person_looks.size(); ++i) {
         auto& look = world.person_looks[i];

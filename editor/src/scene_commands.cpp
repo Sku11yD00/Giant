@@ -922,6 +922,8 @@ Json render_settings_json(const EditorState& state) {
             {"contact_shadows", state.render_settings.contact_shadows},
             {"contact_shadow_length", state.render_settings.contact_shadow_length},
             {"shadow_softness", state.render_settings.shadow_softness},
+            {"foliage", state.render_settings.foliage},
+            {"foliage_distance", state.render_settings.foliage_distance},
             {"character_occlusion", state.render_settings.character_occlusion},
             {"gi_characters", state.render_settings.gi_characters},
             {"subsurface_scattering", state.render_settings.subsurface_scattering},
@@ -1025,6 +1027,8 @@ Json render_settings_json(const EditorState& state) {
               {"skin_relief", {{"triangles", s.relief_triangles}, {"clusters", s.relief_clusters},
                                {"plain", s.relief_plain}, {"step", s.relief_step}}},
               {"occluders", s.occluders},
+              {"foliage", {{"kinds", s.foliage_kinds}, {"grown", s.foliage_grown}, {"wanted", s.foliage_wanted},
+                           {"ground_waiting", s.foliage_ground_waiting}}},
               {"water", {{"triangles", s.water_triangles}, {"dropped", s.water_dropped}, {"overflow", s.water_overflow},
                          {"broken_lakes", state.water_broken_lakes}, {"underwater", s.underwater},
                          {"swell", state.water_swell},
@@ -1241,10 +1245,16 @@ void request_scene_textures(EditorState& state) {
             state.textures->request_displacement(s);
         }
     };
+    // Hair cards' own maps (Character Creator's flow, root and ID maps), the same way.
+    const auto hair_maps = [](const world::Material& m) {
+        return m.hair_cards && !m.skin && !m.eye &&
+               (!m.hair_cards->flow_map.empty() || !m.hair_cards->root_map.empty() || !m.hair_cards->id_map.empty());
+    };
     const auto ask = [&](world::Shape shape, const std::string& mesh, const world::Material& m) {
         // An eye is never skin too, so its skin (only code can set both) asks for nothing.
         const bool detail = skin_maps(m);
-        if (m.maps.empty() && !detail) return;
+        const bool hair = hair_maps(m);
+        if (m.maps.empty() && !detail && !hair) return;
         bool uvs = shape == world::Shape::cube || shape == world::Shape::sphere || shape == world::Shape::plane;
         if (shape == world::Shape::mesh && state.meshes != nullptr) {
             const MeshLibrary::Mesh* found = state.meshes->find_normalized(mesh);
@@ -1253,6 +1263,7 @@ void request_scene_textures(EditorState& state) {
         if (!uvs) return;
         if (!m.maps.empty()) state.textures->request(m.maps);
         if (detail) ask_skin(*m.skin);
+        if (hair) state.textures->request(*m.hair_cards, m.maps);
     };
     // The other parts of a mesh drawn in parts: the file's looks (entities and placed kits' pieces).
     // (`looks`: an entity's own for the parts it names, in place of the file's.)
@@ -1271,6 +1282,7 @@ void request_scene_textures(EditorState& state) {
             if (found->parts[p].hidden && look == &*found->parts[p].material) continue; // not drawn
             if (!look->maps.empty()) state.textures->request(look->maps);
             if (skin_maps(*look)) ask_skin(*look->skin);
+            if (hair_maps(*look)) state.textures->request(*look->hair_cards, look->maps);
         }
     };
     for (const Entity& e : state.scene.entities()) {
@@ -2530,6 +2542,8 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
                 {"contact_shadows", {{"type", "boolean"}}},
                 {"contact_shadow_length", number(0.05, 2, "Metres contact shadows are looked for towards the sun. Default 0.3.")},
                 {"shadow_softness", number(0, 4, "How soft the sun's shadows get with distance from what casts them. 1: the real sun; 0.5: the default; 0: hard.")},
+                {"foliage", {{"type", "boolean"}, {"description", "Dense scatter layers (grass, twigs, pebbles) grown by the GPU about the camera. Default on."}}},
+                {"foliage_distance", number(0.25, 2, "Times each dense layer's reach it grows out to. Default 1.")},
                 {"character_occlusion", {{"type", "boolean"}}},
                 {"gi_characters", {{"type", "boolean"}}},
                 {"subsurface_scattering", {{"type", "boolean"}}},
@@ -2644,6 +2658,8 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
              r.contact_shadows = args.value("contact_shadows", r.contact_shadows);
              r.contact_shadow_length = args.value("contact_shadow_length", r.contact_shadow_length);
              r.shadow_softness = args.value("shadow_softness", r.shadow_softness);
+             r.foliage = args.value("foliage", r.foliage);
+             r.foliage_distance = args.value("foliage_distance", r.foliage_distance);
              r.character_occlusion = args.value("character_occlusion", r.character_occlusion);
              r.gi_characters = args.value("gi_characters", r.gi_characters);
              r.subsurface_scattering = args.value("subsurface_scattering", r.subsurface_scattering);

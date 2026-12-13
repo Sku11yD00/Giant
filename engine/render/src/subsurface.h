@@ -60,7 +60,9 @@ gpu::SkinLook to_gpu(const SkinLook& look, u32 detail, u32 displacement = rhi::k
 // taken as the defaults).
 gpu::EyeLook to_gpu(const EyeLook& look);
 
-// A hair card look for the GPU, the same way.
-gpu::HairCardLook to_gpu(const HairCardLook& look);
+// A hair card look for the GPU, the same way; `flow`, `root`, `id`: its maps' read
+// descriptors (rhi::k_no_descriptor: none). A dye's range is put in order.
+gpu::HairCardLook to_gpu(const HairCardLook& look, u32 flow = rhi::k_no_descriptor, u32 root = rhi::k_no_descriptor,
+                         u32 id = rhi::k_no_descriptor);
 
 } // namespace giant::render

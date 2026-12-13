@@ -230,6 +230,7 @@ void PhysicsState::notice_scene(const world::Scene& scene) {
     m_recent.clear();
     m_wet.clear(); // (its bodies' ids made again)
     m_ground.forget(); // another scene's ground
+    m_crush.clear(m_crushed);
     m_water_left.clear(); // (and the water left on it)
     m_rivers_run.clear();
     m_water_lifted = false;
@@ -331,6 +332,7 @@ void PhysicsState::restore_ground(world::Scene& scene) {
     if (!m_restore_ground) return;
     m_restore_ground = false;
     m_ground.restore(scene.terrain);
+    m_crush.clear(m_crushed); // (the foliage stands whole again with the ground)
     lift_water(scene); // (the water left on the dented ground goes with it)
     m_water_left.clear();
     m_rivers_run.clear();
@@ -484,11 +486,20 @@ void PhysicsState::put_back_water(world::Scene& scene) {
     });
 }
 
+namespace {
+void sort_cells(std::vector<world::CellCoord>& cells) {
+    std::sort(cells.begin(), cells.end(), [](world::CellCoord a, world::CellCoord b) { return a.z != b.z ? a.z < b.z : a.x < b.x; });
+    cells.erase(std::unique(cells.begin(), cells.end()), cells.end());
+}
+} // namespace
+
 usize PhysicsState::dent(world::Scene& scene, const world::Dent& dent, const DVec3& at) {
     notice_scene(scene);
     restore_ground(scene); // (stopped and started again since: that first)
     std::vector<world::CellCoord> changed;
     m_ground.dent(scene.terrain, dent, at.x, at.z, changed);
+    m_crush.press(dent, at.x, at.z, m_crushed); // (foliage bends where the ground did not change too)
+    if (m_crushed.size() > 4 * world::k_max_crush_tiles) sort_cells(m_crushed); // (nobody taking them: kept short)
     if (!changed.empty()) {
         if (m_dents.size() == k_dents_kept) {
             m_dents.erase(m_dents.begin());
@@ -503,6 +514,13 @@ usize PhysicsState::dent(world::Scene& scene, const world::Dent& dent, const DVe
                     0.4f * r);
     }
     return changed.size();
+}
+
+std::vector<world::CellCoord> PhysicsState::take_crushed() {
+    std::vector<world::CellCoord> out;
+    out.swap(m_crushed);
+    sort_cells(out);
+    return out;
 }
 
 usize PhysicsState::wear_ground(world::Scene& scene, double x, double z, float spacing, u32 cells,
@@ -773,6 +791,7 @@ void PhysicsState::update(world::Scene& scene, const world::SceneChanges& change
     sync_water(scene); // (simulating or not: the water is heard while editing too)
     if (!m_on) return;
     after_step(m_physics.step(seconds));
+    m_crush.stand(static_cast<float>(seconds), m_crushed);
     m_bodies.update_poses();
     m_forest.after_step();
     m_ballistics.step(seconds);

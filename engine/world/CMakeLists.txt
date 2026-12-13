@@ -5,6 +5,7 @@ giant_module(world
     src/terrain.cpp
     src/far_ground.cpp
   src/ground_damage.cpp
+  src/crush_map.cpp
   src/terrain_brush.cpp
   src/height_map.cpp
   src/ground_recipe.cpp
@@ -30,6 +31,7 @@ giant_module_tests(world
     tests/test_terrain.cpp
     tests/test_ground_recipe.cpp
     tests/test_scatter.cpp
+    tests/test_crush_map.cpp
     tests/test_weather.cpp
     tests/test_clock.cpp
     tests/test_water.cpp

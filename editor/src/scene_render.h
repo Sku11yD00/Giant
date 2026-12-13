@@ -8,6 +8,7 @@
 #include "giant/render/renderer.h"
 #include "giant/sim/forest.h"
 #include "giant/sim/scene_physics.h"
+#include "giant/world/crush_map.h"
 #include "giant/world/scene.h"
 
 #include <algorithm>
@@ -95,7 +96,10 @@ struct SceneFrame {
     // Hair card materials' looks (render::Material::hair_card_look), shared
     // and capped the same way.
     std::vector<render::HairCardLook> hair_card_looks;
-    std::vector<u32> hair_card_key; // each look's ten key words (MaterialKey bits 42 to 51)
+    std::vector<std::array<u32, 3>> hair_card_maps; // each look's flow, root and ID maps (TextureLibrary refs)
+    // Each look's key words: MaterialKey bits 42 to 51, then the k_hair_key_more_words from 56.
+    static constexpr usize k_hair_key_more_words = 31;
+    std::vector<u32> hair_card_key;
     std::vector<render::Decal> decals;
     std::vector<render::LocalLight> lights; // the lamps entities and kit pieces carry (world::Lamp)
     std::vector<render::Reflector> reflectors; // the mirrors entities carry (world::Mirror)
@@ -180,6 +184,8 @@ struct SceneFrame {
     std::unordered_map<const world::MaterialMaps*, std::array<u32, 4>> maps_seen;
     // Each skin's detail map's and displacement map's refs, by address, the same way.
     std::unordered_map<const world::SkinLook*, std::array<u32, 2>> skin_seen;
+    // Each hair card look's maps' refs (flow, root, ID), by address, the same way.
+    std::unordered_map<const world::HairCardLook*, std::array<u32, 3>> hair_seen;
     // A skin material found the looks full (the table is made again when
     // an unused material holds one, freeing it).
     bool skin_refused = false;
@@ -192,8 +198,9 @@ struct SceneFrame {
         // 1 when it is, its seven values and its detail map's ref; then an
         // eye: 1 when it is, and its twelve values; then hair cards: 1
         // when it is, and their ten values; then skin's detail strength;
-        // then skin relief's displacement map's ref, its depth and levels.
-        u32 bits[56];
+        // then skin relief's displacement map's ref, its depth and levels;
+        // then hair cards' Character Creator numbers and their maps' refs.
+        u32 bits[56 + k_hair_key_more_words];
         bool operator==(const MaterialKey&) const = default;
     };
     struct MaterialHash {
@@ -204,6 +211,10 @@ struct SceneFrame {
     // Materials nothing uses stay in the table (they come back when used
     // again) until more than this many, and more than the used ones.
     usize compact_unused_over = 256;
+    // Dense scatter layers' items as the GPU's foliage kinds (FrameInput::foliage), made
+    // each frame; each kind holds one user of its material (foliage_held, last frame's).
+    std::vector<render::FoliageKind> foliage;
+    std::vector<u32> foliage_held;
     std::vector<u32> scratch;
     std::vector<u32> piece_counts; // scratch: instances each piece of a moved kit draws
 
@@ -384,6 +395,31 @@ private:
     u64 m_identity = 0;
     double m_tile_size = 0.0;
     u32 m_samples = 0;
+    usize m_sent = 0;
+};
+
+// Keeps the renderer's GPU foliage ground (Renderer::set_foliage_heights,
+// set_foliage_crush) the terrain's and the stomps': once a frame, the tiles
+// within `reach` metres (and a tile more) of `around` whose heights are new
+// or changed, the crushed tiles among them (`crushed`: CrushMap tiles
+// changed since last frame, PhysicsState::take_crushed), and those tiles
+// left two tiles behind taken away. Reach 0: all taken away. Crush only
+// with the terrain on world cells (its tiles k_cell_size square).
+class FoliageGroundSync {
+public:
+    void update(const world::Terrain& terrain, const world::CrushMap& crush, std::span<const world::CellCoord> crushed,
+                const DVec3& around, double reach, render::Renderer& renderer);
+    usize tiles() const { return m_heights.size(); } // tiles whose heights it gave
+    usize sent() const { return m_sent; }             // heights and crush tiles handed over by the last update
+
+private:
+    void drop(render::Renderer& renderer);
+
+    u64 m_identity = 0;
+    double m_tile_size = 0.0;
+    u32 m_samples = 0;
+    std::unordered_map<world::CellCoord, u64, world::CellCoordHash> m_heights; // given: their version
+    std::unordered_set<world::CellCoord, world::CellCoordHash> m_crush;         // given
     usize m_sent = 0;
 };
 

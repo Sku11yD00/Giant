@@ -308,6 +308,7 @@ GIANT_TEST("texture: cooks each kind into blocks that decode close to their mips
         {Kind::normal, false, rhi::Format::bc5_unorm, 2, 4.5, 16},
         {Kind::roughness_metal, false, rhi::Format::bc5_unorm, 2, 4.5, 16},
         {Kind::mask, false, rhi::Format::bc4_unorm, 1, 5.0, 16},
+        {Kind::flow, false, rhi::Format::bc5_unorm, 2, 4.5, 16},
     };
     const Image image = smooth_image(24, 20);
     for (const Case& c : cases) {
@@ -507,6 +508,50 @@ GIANT_TEST("texture: a mask keeps the channel it is asked for") {
     }
     options.mask_channel = 4;
     GIANT_CHECK(make_mips(image, options, error).empty());
+}
+
+GIANT_TEST("texture: a flow map keeps its slopes unnormalised, averages them where its alpha says, and is none "
+           "where nothing is") {
+    // Left half: strands down the image (green 0) on alpha 255; right half: what lies between
+    // them, a white that is no direction, on alpha 0.
+    const Image image = filled(8, 8, [](u32 x, u32, u8* t) {
+        const bool strand = x < 4;
+        t[0] = strand ? 128 : 224;
+        t[1] = strand ? 0 : 224;
+        t[2] = strand ? 128 : 224;
+        t[3] = strand ? 255 : 0;
+    });
+    CookOptions options;
+    options.kind = Kind::flow;
+    std::string error;
+    auto mips = make_mips(image, options, error);
+    GIANT_CHECK(mips.size() >= 2);
+    if (mips.size() < 2) return;
+    // The strand's texel as it is (red 0.5: none across; green -1); between them none at all.
+    GIANT_CHECK(at(mips[0], 0, 0)[0] == 128 && at(mips[0], 0, 0)[1] == 0 && at(mips[0], 7, 0)[0] == 128 &&
+                at(mips[0], 7, 0)[1] == 128);
+    // Smaller: the texels by the white keep the strands' way (not pulled toward it).
+    GIANT_CHECK(at(mips[1], 1, 0)[0] == 128 && at(mips[1], 1, 0)[1] <= 2);
+    // Green flipped (a map whose green points down the image): the other way.
+    options.flip_green = true;
+    mips = make_mips(image, options, error);
+    GIANT_CHECK(!mips.empty() && at(mips[0], 0, 0)[1] == 255);
+    // Two directions that disagree shorten their average rather than turn it.
+    const Image crossed = filled(8, 8, [](u32 x, u32, u8* t) {
+        t[0] = x % 2 == 0 ? 255 : 128; // along +u, and along the image's green
+        t[1] = x % 2 == 0 ? 128 : 255;
+        t[2] = 0;
+        t[3] = 255;
+    });
+    options.flip_green = false;
+    mips = make_mips(crossed, options, error);
+    GIANT_CHECK(mips.size() >= 2);
+    if (mips.size() >= 2) {
+        const u8* t = at(mips[1], 0, 0);
+        const float fx = static_cast<float>(t[0]) / 127.5f - 1.0f;
+        const float fy = static_cast<float>(t[1]) / 127.5f - 1.0f;
+        GIANT_CHECK(std::abs(fx - fy) < 0.02f && std::sqrt(fx * fx + fy * fy) < 0.75f);
+    }
 }
 
 GIANT_TEST("texture: blocks decode as D3D lays them out") {

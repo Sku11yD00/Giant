@@ -491,8 +491,8 @@ void FarScatter::update(const world::Scene& scene, const ScatterPlacer& placer, 
     // The world the graphs read is the placer's (made on its worker); where it changed, a group's key
     // takes its stamp.
     m_world = &placer.world();
-    if (*m_layers != scene.scatter) {
-        m_layers = std::make_shared<const std::vector<world::ScatterLayer>>(scene.scatter);
+    if (!world::same_placed_layers(scene.scatter, *m_layers)) {
+        m_layers = std::make_shared<const std::vector<world::ScatterLayer>>(world::placed_layers(scene.scatter));
         ++m_inputs;
         m_shape_wait = 0;
         m_shape_tries = 0;

@@ -300,6 +300,34 @@ struct EyeLook {
 // ones take less of the lights too, by `depth_shade` (0 to 1). Cheaper
 // than strands by far and the same at every distance: for crowds and
 // open worlds.
+// A hair card look may carry Character Creator's own hair maps (image
+// files over the mesh's uvs, linear; "" for none, then the cards' uvs and
+// the hashed strands above stand in): `flow_map`, each texel's strand
+// direction in the normal maps' frame (red along +u, green up the image;
+// `flow_green_down`: down), which turns both highlights; `root_map`, grey
+// from a strand's root (0) to its tip (1), which takes the uvs' place for
+// how far along the strand a texel is; `id_map`, grey, each strand's own
+// number, which takes the hash's place: a strand's lightness and its
+// highlights' place vary by it, and the highlights move by `id_shift_dark`
+// for 0 to `id_shift_light` for 1 (each -0.5 to 0.5) on top of `shift`.
+// `recolor` (0 to 1) of the colour map gives way to a colour made from
+// its lightness: `root_tip` (0 to 1) of a blend from `root_color` at the
+// roots to `tip_color` at the tips (linear, 0 to 1; the root map's), and
+// over it up to two dyes (HairDye) on the strands whose ID falls in their
+// range. Character Creator's hair imports with these (cc_character.h).
+struct HairDye {
+    Vec3 color{1.0f, 1.0f, 1.0f}; // linear, 0 to 1
+    float strength = 0.0f;        // 0 to 1 (0: none)
+    // The strands it dyes: IDs from `from` to `to` (0 to 1), wholly at `peak`.
+    float from = 0.1f;
+    float peak = 0.2f;
+    float to = 0.3f;
+    // How much it is kept to one end of the strands by the root map: `root_mask` (0 to 1) of it
+    // fades from the tips (none at the roots); `root_mask_invert` (0 to 1) turns that toward the roots.
+    float root_mask = 0.0f;
+    float root_mask_invert = 0.0f;
+    bool operator==(const HairDye&) const = default;
+};
 struct HairCardLook {
     float shine = 1.0f;
     float second_shine = 0.6f;
@@ -311,6 +339,17 @@ struct HairCardLook {
     float depth_shade = 0.5f;
     bool along_u = false;
     bool flip = false;
+    std::string flow_map;
+    bool flow_green_down = false;
+    std::string root_map;
+    std::string id_map;
+    float id_shift_dark = 0.0f;
+    float id_shift_light = 0.0f;
+    float recolor = 0.0f;
+    float root_tip = 1.0f;
+    Vec3 root_color{0.14f, 0.07f, 0.045f};
+    Vec3 tip_color{0.33f, 0.18f, 0.12f};
+    HairDye dyes[2];
     bool operator==(const HairCardLook&) const = default;
 };
 
@@ -520,6 +559,11 @@ constexpr usize k_max_scatter_avoid = 8;
 constexpr float k_max_scatter_avoid_distance = 32.0f; // metres: within the cells round a cell
 constexpr float k_scatter_avoid_reach = 4.0f; // an avoid distance is at most this many of the avoided layer's spacings
 constexpr usize k_max_scatter_outline = 256;          // points
+// Dense layers (ScatterLayer::dense): items drawn over all of them (the
+// renderer's foliage kinds), and how far one grows from the camera.
+constexpr usize k_max_dense_scatter_kinds = 16;
+constexpr float k_min_dense_reach = 1.0f;
+constexpr float k_max_dense_reach = 256.0f;
 
 constexpr float k_min_scatter_spacing = 0.25f; // metres
 constexpr float k_max_scatter_spacing = 1000.0f;
@@ -624,6 +668,14 @@ struct ScatterLayer {
     // avoid are then not used; area, outline and avoid must be left out:
     // they are nodes of the graph).
     std::optional<ScatterGraph> graph;
+    // Dense: grass, twigs, pebbles. Not placed per cell but grown by the
+    // GPU each frame within `reach` metres of the camera (thinned out over
+    // its last third), bent by stomps and torn out by deep ones. Its items
+    // are meshes or built-in shapes (no kits or trees); it has no area,
+    // outline, avoid rules or graph, and no layer avoids it. At most
+    // k_max_dense_scatter_kinds items over all dense layers are drawn.
+    bool dense = false;
+    float reach = 40.0f; // dense only: k_min_dense_reach to k_max_dense_reach metres
     u32 seed = 1;
     bool visible = true;
     bool operator==(const ScatterLayer&) const = default;

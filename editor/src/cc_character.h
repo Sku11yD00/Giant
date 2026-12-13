@@ -10,6 +10,7 @@
 #include "giant/core/types.h"
 #include "giant/world/scene.h"
 
+#include <array>
 #include <filesystem>
 #include <map>
 #include <optional>
@@ -60,14 +61,19 @@ struct CcMaterial {
     // its "Strength" (0 to 100; 100 when the file gives none).
     std::string displacement;
     double displacement_strength = 100.0;
+    // Hair's own maps ("Custom Shader"."Image": "Hair Flow Map", "Hair Root Map", "Hair ID Map").
+    std::string hair_flow, hair_root, hair_id;
     // The shader's numbers by their names in the file ("MicroNormal Tiling",
     // "Iris UV Radius"): the finite ones.
     std::map<std::string, double, std::less<>> numbers;
+    // And its triples ("RootColor": [26, 13, 8], colours in bytes): the finite ones.
+    std::map<std::string, std::array<double, 3>, std::less<>> triples;
     std::optional<double> scatter_radius; // "Subsurface Scatter"."Radius", centimetres
     bool two_sided = false;
     std::optional<CcWrinkles> wrinkles; // a head's ("Wrinkle"), when it has rules and a map
     bool hair_node = false; // "Node Type" says hair, a lash, a brow or a beard (their scalp and base layers too)
     double number(std::string_view name, double otherwise) const;
+    std::array<double, 3> triple(std::string_view name, std::array<double, 3> otherwise) const;
 };
 
 struct CcCharacter {

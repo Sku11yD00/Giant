@@ -402,9 +402,18 @@ void EditorPanels::draw_scatter() {
             }
         }
         float spacing = l.spacing;
-        if (ImGui::SliderFloat("Spacing (m)", &spacing, std::max(1.0f, fewest), 64.0f, "%.2f",
-                               ImGuiSliderFlags_Logarithmic)) {
+        // (A dense layer, grass and pebbles grown by the GPU, stands far closer.)
+        if (ImGui::SliderFloat("Spacing (m)", &spacing, l.dense ? fewest : std::max(1.0f, fewest), l.dense ? 8.0f : 64.0f,
+                               "%.2f", ImGuiSliderFlags_Logarithmic)) {
             set("spacing", std::clamp(spacing, fewest, world::k_max_scatter_spacing));
+        }
+        if (l.dense) {
+            ImGui::TextDisabled("Dense: grown by the GPU round the camera");
+            float reach = l.reach;
+            if (ImGui::SliderFloat("Reach (m)", &reach, world::k_min_dense_reach, world::k_max_dense_reach, "%.0f",
+                                   ImGuiSliderFlags_Logarithmic)) {
+                set("reach", std::clamp(reach, world::k_min_dense_reach, world::k_max_dense_reach));
+            }
         }
         float density = l.density;
         if (ImGui::SliderFloat("Density", &density, 0.0f, 1.0f, "%.2f")) set("density", std::clamp(density, 0.0f, 1.0f));
@@ -2160,7 +2169,9 @@ void EditorPanels::draw_engine(const FrameInfo& frame) {
         // GPU timestamps of the newest finished frame (a frame or two back).
         ImGui::Text("GPU time: %.2f ms", static_cast<double>(m_state.device->gpu_frame_ms()));
         if (ImGui::BeginTable("gpu passes", 2, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit)) {
-            for (const rhi::GpuTiming& pass : editor::gpu_passes(*m_state.device)) {
+            // (Rows that hold still while passes run in some frames only: steady_passes.h.)
+            editor::steady_passes(m_gpu_rows, editor::gpu_passes(*m_state.device), ++m_gpu_rows_frame, 600);
+            for (const editor::ShownPass& pass : m_gpu_rows) {
                 ImGui::TableNextRow();
                 ImGui::TableNextColumn();
                 ImGui::TextUnformatted(pass.name.c_str());

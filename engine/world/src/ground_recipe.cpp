@@ -403,6 +403,29 @@ float recipe_noise(double x, double z, u32 seed) {
     return static_cast<float>(near + (far - near) * v);
 }
 
+std::vector<usize> level_with_lake(const std::vector<RecipeChannel::Sample>& s) {
+    const usize n = s.size();
+    std::vector<usize> out(n, n);
+    for (usize i = 0; i < n;) {
+        usize j = i + 1;
+        while (j < n && (s[j].type == ChannelType::pool) == (s[i].type == ChannelType::pool)) ++j;
+        if (s[i].type == ChannelType::pool) {
+            const float lake = s[j - 1].level;
+            const auto level = [&](usize m, usize end) {
+                return m > 0 && m + 1 < n && s[m].type != ChannelType::pool &&
+                       std::abs(s[m].along - s[end].along) <= k_lake_level_reach &&
+                       std::abs(s[m].level - lake) <= k_level_with_lake;
+            };
+            for (usize m = i; m > 0 && level(m - 1, i); --m) out[m - 1] = i;
+            for (usize m = j; m < n && level(m, j - 1); ++m) {
+                if (out[m] == n) out[m] = i; // (one level with the pool upstream too keeps that one)
+            }
+        }
+        i = j;
+    }
+    return out;
+}
+
 const char* channel_type_name(ChannelType type) { return k_channel_names[static_cast<usize>(type)]; }
 
 ChannelType channel_type_of(double slope) {

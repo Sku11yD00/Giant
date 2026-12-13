@@ -143,8 +143,8 @@ void ScatterPlacer::update(const world::Scene& scene, const world::TerrainChange
             kits = mix(kits, kit == nullptr ? 0 : kit->pieces.size() + 1);
         }
     }
-    if (!(scene.scatter == *m_layers) || kits != m_kits) {
-        m_layers = std::make_shared<const Layers>(scene.scatter);
+    if (!world::same_placed_layers(scene.scatter, *m_layers) || kits != m_kits) {
+        m_layers = std::make_shared<const Layers>(world::placed_layers(scene.scatter)); // (dense layers blanked)
         m_kits = kits;
         ++m_layers_serial;
         all = true;
@@ -319,7 +319,7 @@ void ScatterPlacer::update(const world::Scene& scene, const world::TerrainChange
     // Look at the cells wanted: start a placement where the key changed.
     std::optional<double> farthest; // of the cells placed, when the budget is full (worked out once)
     bool any = false;
-    for (const world::ScatterLayer& l : *m_layers) any = any || (l.visible && !l.items.empty());
+    for (const world::ScatterLayer& l : *m_layers) any = any || (l.visible && !l.dense && !l.items.empty());
     for (u32 looked = 0; looked < looks_per_frame && !m_queue.empty() && m_in_flight < cells_in_flight; ++looked) {
         const world::CellCoord cell = m_queue.front();
         m_queue.pop_front();

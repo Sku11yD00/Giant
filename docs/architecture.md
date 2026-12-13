@@ -1683,6 +1683,38 @@ cut into tiles, one per world cell, kept in `Scene::terrain`:
   Limits: until new features swap in, cells keep the old ones (a frame or
   more); a lake's level change alone does not re-place; the marks are
   kept for the session (at most 2^20 cells, then all change once).
+
+  **Dense GPU foliage (PCG piece 3).** A layer marked `dense` is not
+  placed per cell: each visible item becomes a `render::FoliageKind`
+  (`SceneFrame::foliage`, its material held one user a kind), and the
+  renderer grows it every frame round the camera. `foliage.slang`'s
+  `cs_grow` runs a thread per point of the kind's world-fixed grid within
+  its reach (`spacing` apart, at most 1024 a side), takes it by integer
+  hashes of (seed, i, j) alone (density, value-noise clumps, a fade over
+  the last third of the reach that grows the kept ones by 1/sqrt of the
+  keep share, at most twice), reads the ground's height and normal from
+  the heights store and the crush store, tests the main view's frustum,
+  and appends a 64-byte instance with an atomic counter into room the
+  `InstanceStore` keeps after the scene's instances (anchored at the
+  camera, their not-drawn bits set until the shader clears them), so
+  culling, raster, shading and wind take them like any other instance.
+  `render/src/foliage.h` is its CPU twin, tested. The ground reaches the
+  GPU through two `GroundTileStore`s (the terrain paint store,
+  generalised: 4-byte samples, hash table of tiles): heights on the
+  terrain's grid, and crush texels 0.25 m apart. `world::CrushMap`
+  (`world/crush_map.h`) is fed by `PhysicsState::dent` (craters and
+  footfalls): a texel holds the clock tick it stands up again at (ticks
+  of 0.25 s, wrapping at 65535; 90 s to stand) and a gone bit where the
+  dent lowered the ground 0.12 m or more; `stand` lets tiles go once all
+  is up and none gone; stopping the simulation clears it. The editor's
+  `FoliageGroundSync` sends the tiles within the largest reach (plus a
+  tile) of the camera when their version changes, the crushed ones
+  (`PhysicsState::take_crushed`) among them, and drops tiles two tiles
+  behind. Limits: generated foliage casts no sun shadow yet (the shadow
+  cache plans from CPU instances), mirrors see only what the main view
+  grew, at most 16 kinds and `RendererDesc::foliage_instances` (65,536)
+  a frame (`last_frame.foliage.wanted` past `grown` says how many were
+  left out), and crush follows the terrain only on 64 m tiles.
   `scatter_cell` reads only the cell's tile and its neighbours', so the
   editor's `ScatterPlacer` (`editor/src/scatter_placer.h`) copies those 9
   tiles to a worker job (2 workers) and swaps a cell's points in whole
@@ -2331,16 +2363,36 @@ moved, turned off or given other numbers, and the ground follows.
   weighted by length, 0.035 or 0.07 where it has steps or boulders, its
   fall leaving falls out; the water look's foam already follows a level
   falling faster than 2 cm a metre). A body keeps every sample where the
-  class changes, so a fall runs from its lip to its foot over a metre, and
+  class changes, so a fall runs from its lip to its foot over a metre,
+  and one wherever its level has fallen 10 cm since the last (more if the
+  body would pass half its 4096 points by fall) (drawn
+  straight between points, a bending fall would stand off its banks), and
   it stops where there is no ground and begins again past it; runs reach
-  the pools' first and last samples (no dry slit). Each pool 0.25 m deep
+  the pools' first and last samples and, where the pool's lake was made,
+  on into it until clear of
+  its lake's walls (below) by two terrain samples more, measured straight
+  so bends and a widening channel are followed: the river's surface is
+  laid over the lake's edge (no dry strip between; water has no depth of
+  its own, so one of the two shows, no flicker), its points in the pool
+  upstream at the lake's level, in the pool downstream falling to its
+  lake's level at its end, as wide there, and along the running samples
+  next to the pool that stand level with its lake, as the walls reach
+  across (the channel's width and six samples, so no dry notch beside it
+  where the lake spreads wider than the river's water), its waves 0.5 as the lake's, and its speed
+  from the running stretch alone (the drawn river stills where it lies in
+  the lake, below). Each pool 0.25 m deep
   or more gets a lake at its lowest (last) level, since a pool's level
   still falls a little along it and its banks stand only the 0.4 m
   freeboard over it: the basin that level fills from the pool's deepest
   sample left off the walls (hydrology's flood and `basin_outline`, round
   bends and the dip's ends too), looked for over the whole tiles at least
   256 m round the pool (16 M samples at most), with the river's channel
-  outside the pool walled off so the water does not run down it. A lake
+  outside the pool walled off so the water does not run down it, where
+  the river's level is more than 5 cm off the lake's (where it runs level
+  with it, within 200 m of the pool, the lake spreads round it: a wall
+  there would leave a dry ring round the river inside the lake; the
+  river's own first and last samples and other pools are always walled).
+  A lake
   is left out, with its reason in `water_left_out`, when it is too
   shallow, too big to look at, has no sample off the walls, spreads to
   the edge of the ground looked at or onto missing ground, or its shore
@@ -3214,7 +3266,32 @@ parts):
   layers by their names or the JSON's "Node Type" (Hair, Eyelash, Brow,
   Beard): hair on cards, cut out by the opacity image at a low cutoff
   (0.3, the plain layers 0.2: they are painted to be blended, and
-  nothing is), from both sides.
+  nothing is), from both sides. `RLHair` also brings its own look
+  ("Custom Shader": "Image" and "Variable"): "Hair Flow Map", "Hair Root
+  Map" and "Hair ID Map" as the look's maps (TangentMapFlipGreen:
+  `flow_green_down`); "Specular Strength" as `shine`, "Secondary
+  Specular Strength" as `second_shine`, "Transmission Strength" times
+  two as `backlight` (Character Creator's usual 0.2 is the engine's
+  0.4), "AO Map Occlude All Lighting" as `depth_shade`, "BlackColor
+  Reflection Offset Z" and "WhiteColor Reflection Offset Z" as the ID
+  shifts, "Hair Roughness Map Strength" by its square root as the
+  roughness (as the public Blender importer reads it), "Diffuse
+  Strength" on the colour; "ActiveChangeHairColor" as `recolor`,
+  "UseRootTipColor" as `root_tip`, "RootColor" and "TipColor" (bytes,
+  taken as linear, as that importer does) times "RootColorStrength" and
+  "TipColorStrength" (swapped by "InvertRootTip"), and the two dyes from
+  "_1st"/"_2nd Dye Color", "Dye Strength", "Dye Distribution from
+  Grayscale" (bytes of the ID map), "Mask 1st/2nd Dye by RootMap" and
+  "Invert 1st/2nd Dye RootMap Mask". A root map makes `root_darkness`
+  0 (its roots are painted). The one CC5 export seen has "change hair
+  colour" off on every hair, so its hair shows its colour map as
+  painted, turned by its flow map, varied and shifted by its ID map,
+  with its own shine. Not read: "TangentVectorColor" (always red, the
+  tangent), the reflection offsets' X and Y, "Hair Specular Map
+  Strength" and the "Specular" and "Hair Specular Mask Map" images,
+  "RootTipBlendMode", "BaseColorMapStrength", the dyes' blend modes and
+  "add Specular", and "VertexGrayToColor" and "VertexColorStrength" (the
+  engine's meshes keep no vertex colours).
 The character's own look, its first part, is its skin with the most
 triangles, never hair, so an entity given the file is skin where the
 file's is (`take_file_look`). An entity's own `parts` still override any
@@ -3240,8 +3317,7 @@ count). Not read yet: each
 map's "Strength", the materials' "Diffuse Color", the sclera's own image
 and brightness, the masks that vary roughness and scatter over the face,
 the cavity and specular masks, the teeth and tongue's gradient occlusion
-and masks, hair's root, ID and flow maps (the hair look's own strands
-stand in), the dye and tint numbers. The expression wrinkle maps are
+and masks, hair's vertex colour tint and specular maps. The expression wrinkle maps are
 "Expression wrinkles" below.
 Two meshes of one character that share a material's name draw alike (the
 JSON is read by material name).
@@ -3705,7 +3781,7 @@ out by the base colour map's alpha (`alpha_cutoff`, `two_sided`), drawn
 with every other mesh in the visibility buffer (clusters, LOD, culling,
 shadows, the voxel world, skinning: nothing of its own, no pass, no
 sorting, no blending) and lit as hair in `resolve.slang`: `hair_cards`
-reads the look (`gpu::HairCardLook`, 48 bytes, uploaded only on frames
+reads the look (`gpu::HairCardLook`, 192 bytes, uploaded only on frames
 with such materials; the flags carry `k_material_hair_cards` and the
 look's index in the bits skin uses) and `hair_light` takes GGX's and
 Lambert's place for the sun and the lamps. The strands run along the
@@ -3745,6 +3821,59 @@ ambient light is the plain material's (no strand lobe for the sky's
 light yet), cards cast the shadows their cut-outs do (no softening for
 thin hair), and flat cards want bent normals or a normal map, as any
 highlight does.
+
+A look may carry Character Creator's own hair maps
+(`HairCardLook::flow_map`, `root_map`, `id_map`: image files over the
+mesh's uvs; `render::HairCardLook`'s texture ids; the look's buffer, now
+192 bytes, carries their read descriptors), and its colours and dyes
+below; scene files and MCP write them only when set, so other hair
+saves as it did. The flow map is cooked as a
+kind of its own (`texture::Kind::flow`, `TextureLibrary::Slot::flow`:
+linear BC5, red and green as slopes; `flow_green_down` flips green as a
+DirectX normal map's): never made unit, and its coarser levels average
+it weighted by where the strands are (the material's opacity image, else
+its colour map's alpha), so it shortens where strands cross and what
+lies between them in the map (Character Creator paints it near white,
+which as slopes is a diagonal) is no direction and never pulls the
+strands' way off at a distance. It is read in the normal maps' frame: red
+along the tangent, green along the bitangent (the one `bent_normal`
+uses, up the image), the way it points its own (`flip` is the card's).
+Its direction takes the card's own place for both highlights wherever
+it is over a quarter long, the card's making up the rest below.
+Character Creator writes strands running down its images with green 0
+and TangentMapFlipGreen 1, which comes out as the card's own way on
+straight cards (checked on the CC5 export's hair: all but a few in ten thousand of the covered texels
+of its main hairstyle's map is within 15 degrees of it), and follows the
+strands where they curl. The root and ID maps are cooked as masks
+(linear, BC4, red). The root map is how far along its strand a texel is
+in the uvs' place (`root_darkness`, the colours, the dyes); the ID map
+numbers the strands in the hash's place: lightness and the highlights'
+place vary by `variation` with it, and the highlights also move by
+`id_shift_dark` (ID 0) to `id_shift_light` (ID 1) on top of `shift`. Its
+coarser levels average neighbouring strands' IDs, which are no strand's:
+the lightness streaks fade by themselves there (the average is the
+middle), and the ID shifts and dyes go by how far the map's texels are
+the pixel's own (a strand being a few texels wide: full while a pixel
+spans two texels at most, none from four): far off every strand takes the middle of the two shifts,
+and a dye shows by the share of evenly spread IDs its range covers
+rather than by whatever range the average falls in. With `recolor` (0: off, and the colour rows of the look are
+not even read) the colour map's lightness against a mid grey (0.18,
+capped at three times) is coloured from `root_color` to `tip_color` by
+`root_tip`, then up to two dyes (`world::HairDye`) on the strands whose
+ID lies in their range (rising from `from` to `peak`, falling to `to`),
+each kept toward one end of the strands by the root map as its
+`root_mask` and `root_mask_invert` say. That colour model is ours: it
+stands for Character Creator's, whose shader is not public. Each map is
+one more texture read on a hair pixel, through the pixel's own uv
+footprint (no new derivatives; the ID map also asks its size), so a
+Character Creator hair pixel reads three textures more than other hair,
+and does a few dozen more instructions with `recolor` (and seven more
+loads of the look); a look without maps or `recolor` shades exactly as
+before, its only cost the look's third load widened to 16 bytes and a
+fourth of 16. The maps are
+asked for by the scene frame as skin's detail maps are (only on things
+with uvs) and streamed at the base colour's level (texture feedback),
+and are part of what makes two hair looks the same (MaterialKey).
 
 A character file's hairstyle comes in as hair cards by itself. The glTF
 importer keeps each material's `alphaMode`, `alphaCutoff` and
@@ -5113,8 +5242,12 @@ shore is cut into triangles at its level by ear clipping (a shore that
 crosses itself is not drawn, counted in the stats panel and
 `last_frame.water.broken_lakes`), a river is a strip down its path (each
 point's width and level, widened at bends so each stretch keeps its
-width, at most doubled; square ends, where the physics' stretches are
-rounded), a sea is handed over as its level and look (the renderer
+width, at most doubled; square ends, as physics' `water_at` has them: no
+water past a river's first or last point, and past a point inside it the
+stretch beyond has the water at its own width, the stretch before only
+in the wedge outside a bend; where a river's end points lie
+in a lake at its level, within 0.25 m, their flow is 0, so it fades out
+over the stretch that crosses the shore), a sea is handed over as its level and look (the renderer
 draws its rings, W5a). The pass draws over itself in order, so bodies go
 lowest first (a
 river by its highest point, so at a river's mouth the river shows over
@@ -5175,12 +5308,17 @@ says when some of the view was under.
 Running water (W4a): each vertex carries its flow (m/s), its rapids
 (`WaterVertex::rapids`, 0 to 1) and its surface's slope (`slope_x`,
 `slope_z`, rise a metre, at most 10, snorm16 on the GPU). The editor
-gives each river stretch its own four corners and its own rapids, from
+gives each river stretch its own corners and its own rapids, from
 how steeply its surface falls (none under 2 cm a metre, the most from
-10 cm, a waterfall's two points at one place too), and each point its
+10 cm, a waterfall's two points at one place too); where a stretch's
+neighbour is whiter, the white fades from the neighbour's to its own over
+the point's width (4 m at least, half the stretch at most), cut across
+there, so white water thins out instead of starting at a line (a waterfall
+stays one quad, all its own), and each point its
 stretches' own slopes averaged, so the lighting leans smoothly where the
-geometry folds (a waterfall's corners its own, the steepest: 10). Four
-corners a stretch: the vertex cap (2^18) holds 65,536 stretches. The waves on running water are carried downstream as a
+geometry folds (a waterfall's corners its own, the steepest: 10). Two
+corners a cut, four cuts at most a stretch: the vertex cap (2^18) holds
+32,768 stretches at worst (65,536 where none fades). The waves on running water are carried downstream as a
 flow map's two phases would carry a texture: the wave sum taken where
 the water was up to a second ago and a second ahead, from two starts
 half of `k_water_flow_period` (2 s) apart, each faded out as it starts

@@ -67,7 +67,7 @@ bool InstanceStore::ensure(u32 instances, u32 cells, bool& fresh) {
     }
     rhi::BufferDesc desc;
     desc.size = size;
-    desc.usage = rhi::BufferUsage::shader_read;
+    desc.usage = rhi::BufferUsage::shader_read | rhi::BufferUsage::shader_write; // (GPU foliage writes its own)
     desc.name = "instances";
     const rhi::BufferHandle grown = m_device.create_buffer(desc);
     if (!grown.valid()) {
@@ -109,9 +109,10 @@ bool InstanceStore::upload(rhi::CommandList& cmd, std::span<const Instance> inst
 
 bool InstanceStore::update(rhi::CommandList& cmd, std::span<const Instance> instances,
                            std::span<const CellRange> cells, u32 material_count, const DVec3& camera,
-                           std::span<const u32> drawn) {
+                           std::span<const u32> drawn, u32 generated) {
     m_uploaded = 0;
     const u32 n = static_cast<u32>(instances.size());
+    const u32 room = n + generated; // (the GPU's own after the scene's)
     // Without (usable) cells: one cell of everything, anchored at the
     // camera and uploaded every frame.
     const CellRange whole{0, n, 0};
@@ -172,7 +173,7 @@ bool InstanceStore::update(rhi::CommandList& cmd, std::span<const Instance> inst
             }
         }
         bool fresh = false;
-        if (!ensure(n, m_slot_count, fresh)) {
+        if (!ensure(room, m_slot_count + 1, fresh)) {
             log_error("render", "out of GPU memory for " + std::to_string(n) + " instances");
             m_seen.clear();
             return false;
@@ -184,7 +185,7 @@ bool InstanceStore::update(rhi::CommandList& cmd, std::span<const Instance> inst
         m_slot_count = count;
         m_free_slots.clear();
         bool fresh = false;
-        if (!ensure(n, count, fresh)) {
+        if (!ensure(room, count + 1, fresh)) {
             log_error("render", "out of GPU memory for " + std::to_string(n) + " instances");
             m_seen.clear();
             return false;
@@ -224,28 +225,31 @@ bool InstanceStore::update(rhi::CommandList& cmd, std::span<const Instance> inst
     if (!usable) {
         m_seen.clear();
     }
-    // Every anchor, camera-relative (positions get their precision here).
-    m_anchor_data.assign(usize{m_slot_count} * 4, 0.0f);
+    // Every anchor, camera-relative (positions get their precision here), and the GPU's own
+    // instances' after them (at the camera: 0).
+    m_anchor_data.assign(usize{m_slot_count + 1} * 4, 0.0f);
     for (u32 slot = 0; slot < m_slot_count; ++slot) {
         const Vec3 a = to_camera_relative(m_anchors[slot], camera);
         m_anchor_data[slot * 4 + 0] = a.x;
         m_anchor_data[slot * 4 + 1] = a.y;
         m_anchor_data[slot * 4 + 2] = a.z;
     }
-    // Not drawn: every bit set but those of `drawn`.
-    m_bits.assign((n + 31) / 32 + 1, ~0u);
+    // Not drawn: every bit set but those of `drawn` (the GPU's own too: it clears those it fills).
+    m_bits.assign((room + 31) / 32 + 1, ~0u);
     for (const u32 i : drawn) {
         if (i < n) {
             m_bits[i >> 5] &= ~(1u << (i & 31u));
         }
     }
+    m_generated_first = n;
+    m_generated_anchor = m_anchor_offset + m_slot_count * 16;
     const rhi::TransientMemory anchors = cmd.upload_array<float>(m_anchor_data);
     const rhi::TransientMemory bits = cmd.upload_array<u32>(m_bits);
     if (anchors.data == nullptr || bits.data == nullptr) {
         m_seen.clear();
         return false;
     }
-    cmd.copy_buffer(m_buffer, m_anchor_offset, anchors.buffer, anchors.offset, u64{m_slot_count} * 16);
+    cmd.copy_buffer(m_buffer, m_anchor_offset, anchors.buffer, anchors.offset, u64{m_slot_count + 1} * 16);
     const u64 bit_bytes = std::min<u64>(u64{m_bits.size()} * 4, u64{(m_instance_capacity + 31) / 32} * 4);
     cmd.copy_buffer(m_buffer, m_skip_offset, bits.buffer, bits.offset, bit_bytes);
     cmd.barrier(m_buffer, rhi::ResourceState::shader_read);
