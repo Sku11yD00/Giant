@@ -2370,13 +2370,16 @@ float4 ps_glass(float4 position : SV_Position) : SV_Target {
 // of its waves in flight, the lookups' reads one after another cost a fraction (the owner's PC at
 // 4K, 2026-12-13: bounce light was 2.3 to 2.9 ms of the woods' shading).
 // Shading's own push: `behind` holds the target (rgba16_float: the light and its trust).
-static const float k_bounce_near = 0.1;    // metres apart a point may be at the least
-static const float k_bounce_far = 0.004;   // of the distance, beyond
+static const float k_bounce_near = 0.15;   // metres apart a point may be at the least (a near voxel is 0.25)
+static const float k_bounce_far = 0.006;   // of the distance, beyond
 static const float k_bounce_facing = 0.7;  // the normals' dot (a leaf's: k_bounce_leaf)
 static const float k_bounce_leaf = 0.5;
 
 groupshared float4 gs_bounce_light[25];
 groupshared float4 gs_bounce_at[25]; // xyz the point (camera-relative), w its normal packed (0: nothing)
+groupshared uint gs_bounce_misses;  // pixels no point fits, queued
+groupshared float4 gs_bounce_miss_at[64];
+groupshared uint gs_bounce_miss_pixel[64];
 
 // What shade_surface's lookup works with at a pixel: the point, its normal, whether it is a leaf
 // (two-sided with `canopy`). False where nothing is drawn.
@@ -2441,48 +2444,67 @@ void cs_bounce(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID, uint i
         gs_bounce_light[index] = light;
         gs_bounce_at[index] = where;
     }
+    if (index == 0u) {
+        gs_bounce_misses = 0u;
+    }
     GroupMemoryBarrierWithGroupSync();
     const uint2 pixel = first + thread.xy;
-    float3 world;
-    float3 n;
-    bool leaf;
-    if (!bounce_surface(f, extras, pixel, world, n, leaf)) {
-        return;
-    }
-    // Its nearest points: its own (an even pixel), else the two or four halfway about it.
     const uint2 home = thread.xy >> 1u;
     const uint2 odd = thread.xy & 1u;
-    const float most = max(k_bounce_near, k_bounce_far * length(world));
-    const float facing = leaf ? k_bounce_leaf : k_bounce_facing;
-    float3 sum = float3(0.0, 0.0, 0.0);
-    float trust = 0.0;
-    float count = 0.0;
-    [unroll] for (uint k = 0; k < 4; ++k) {
-        const uint2 step = uint2(k & 1u, k >> 1u);
-        if (any(step > odd)) {
-            continue;
-        }
-        const uint i = (home.y + step.y) * 5u + home.x + step.x;
-        const float4 at = gs_bounce_at[i];
-        if (asuint(at.w) == 0u) {
-            continue;
-        }
-        const float3 an = unpack_vertex_normal(asuint(at.w));
-        if (dot(an, n) < facing || length(at.xyz - world) > most) {
-            continue;
-        }
-        // (The light by its trust: a point with none lends none.)
-        const float4 got = gs_bounce_light[i];
-        sum += got.rgb * got.w;
-        trust += got.w;
-        count += 1.0;
-    }
-    float4 bounce;
-    if (count > 0.0) {
-        bounce = float4(trust > 1e-6 ? sum / trust : float3(0.0, 0.0, 0.0), trust / count);
-    } else {
-        bounce = voxel_bounce(w, write_buffer(extras.gi_light), world, n);
-    }
     RWTexture2D<float4> target = write_texture(push.behind);
-    target[pixel] = float4(min(bounce.rgb, float3(60000.0, 60000.0, 60000.0)), bounce.w);
+    const bool on_screen = all(pixel < uint2(uint(f.width), uint(f.height)));
+    if (on_screen && !any(odd != 0u)) {
+        // An even pixel is its own point: nothing to look up again.
+        const uint i = home.y * 5u + home.x;
+        if (asuint(gs_bounce_at[i].w) != 0u) {
+            const float4 own = gs_bounce_light[i];
+            target[pixel] = float4(min(own.rgb, float3(60000.0, 60000.0, 60000.0)), own.w);
+        }
+    } else if (on_screen) {
+        float3 world;
+        float3 n;
+        bool leaf;
+        if (bounce_surface(f, extras, pixel, world, n, leaf)) {
+            // The four points about it, those close enough and facing the same way, by their trust.
+            const float most = max(k_bounce_near, k_bounce_far * length(world));
+            const float facing = leaf ? k_bounce_leaf : k_bounce_facing;
+            float3 sum = float3(0.0, 0.0, 0.0);
+            float trust = 0.0;
+            float count = 0.0;
+            [unroll] for (uint k = 0; k < 4; ++k) {
+                const uint i = (home.y + (k >> 1u)) * 5u + home.x + (k & 1u);
+                const float4 at = gs_bounce_at[i];
+                if (asuint(at.w) == 0u) {
+                    continue;
+                }
+                const float3 an = unpack_vertex_normal(asuint(at.w));
+                if (dot(an, n) < facing || length(at.xyz - world) > most) {
+                    continue;
+                }
+                const float4 got = gs_bounce_light[i];
+                sum += got.rgb * got.w;
+                trust += got.w;
+                count += 1.0;
+            }
+            if (count > 0.0) {
+                const float4 bounce = float4(trust > 1e-6 ? sum / trust : float3(0.0, 0.0, 0.0), trust / count);
+                target[pixel] = float4(min(bounce.rgb, float3(60000.0, 60000.0, 60000.0)), bounce.w);
+            } else {
+                // No point fits: queued, so the group's lookups run packed in as few waves as can be.
+                uint slot;
+                InterlockedAdd(gs_bounce_misses, 1u, slot);
+                gs_bounce_miss_at[slot] = float4(world, asfloat(pack_vertex_normal(n) | 1u));
+                gs_bounce_miss_pixel[slot] = index;
+            }
+        }
+    }
+    GroupMemoryBarrierWithGroupSync();
+    if (index < gs_bounce_misses) {
+        const float4 at = gs_bounce_miss_at[index];
+        const uint who = gs_bounce_miss_pixel[index];
+        const float4 bounce = voxel_bounce(w, write_buffer(extras.gi_light), at.xyz, unpack_vertex_normal(asuint(at.w)));
+        const uint2 to = first + uint2(who % 8u, who / 8u);
+        target[to] = float4(min(bounce.rgb, float3(60000.0, 60000.0, 60000.0)), bounce.w);
+    }
 }
+
