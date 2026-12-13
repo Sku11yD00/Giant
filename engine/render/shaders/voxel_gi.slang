@@ -557,8 +557,10 @@ static const float k_smooth_step = 1.25; // voxels a blended step
 // surface's plane, coarse ones further out holding the foot of what
 // stands on it too. rgb: the light the voxels gave; a: how much of the
 // cone they filled (the rest, the caller's sky or hemisphere).
+// `start`: metres along `dir` known empty (the water pass: what the mirrored view drew nothing
+// along); the cone begins there, or at its own first step if that is further.
 float4 trace_reflection(VoxelWorld w, RWByteAddressBuffer light, Frame f, float3 p, float3 n, float3 dir,
-                        float cone_tan) {
+                        float cone_tan, float start = 0.0) {
     ByteAddressBuffer levels = read_buffer(w.levels);
     ByteAddressBuffer pool = read_buffer(w.pool);
     ByteAddressBuffer table = read_buffer(w.table);
@@ -579,7 +581,7 @@ float4 trace_reflection(VoxelWorld w, RWByteAddressBuffer light, Frame f, float3
     const float4 ground = float4(n, dot(n, p) + 0.5 * own);
     float3 color = float3(0.0, 0.0, 0.0);
     float a = 0.0;
-    float t = 1.5 * own;
+    float t = max(1.5 * own, start);
     // The top of the filled bricks of every window it samples: a ray rising
     // past it has nothing left to meet (the sky, over open sea, at once);
     // but for the sea's surface above it, seen from under it.
