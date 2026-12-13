@@ -3469,7 +3469,24 @@ in `resolve.slang`, costing nothing at a person's size and usual distances:
   turn is turning the same way again). The map's first reading is smooth
   too where its texels pass a pixel (below). Cost up close: up to four
   more reads a skin pixel (three copies and the mean), and the smooth
-  reads; none farther off. Copies stop where the map's texels over the
+  reads (eight in all, from one read); none farther off. The copies'
+  places, levels and weights are worked out before any read, and every
+  copy and the mean is read whatever its weight (one not in weighs 0), so
+  the reads go out together with no branch round them (one wait on
+  memory, not one a copy, in a shader too large to hide many). A copy's
+  weight comes in from 0 at 1/16 of the way to its first texel a pixel,
+  so nothing pops. A copy is read bilinearly at a level of its own rather
+  than through the pixel's gradients with anisotropic filtering: by its
+  footprint's shorter axis, the longer counting at most twice as much
+  (level 0 while its texels are wider than a pixel). That is at most 2
+  texels a pixel along the longer axis (the shorter axis's level alone
+  would be up to 8 and sparkle, with nothing in time to smooth it; the
+  longer axis's would blur a copy at grazing angles): a level sharper
+  than the longer axis at grazing angles, the same seen square on. A
+  multisampled edge pixel's other surfaces (a share of the pixel) read
+  skin's own normal map and the detail map itself plainly (one read in
+  place of the smooth read's four), and its copies and mean as any pixel,
+  so where skin meets skin the band is as bumpy as either side. Copies stop where the map's texels over the
   uvs times the copy's scale pass 2^21, past which a float uv no longer
   steps them (a high tiling on a big map gets fewer). Streaming a sharper
   level in changes the texels a pixel at once, so a copy's fade can step
@@ -3489,7 +3506,25 @@ red is the height over the mesh's uvs, and `displacement_depth`, mesh
 units its whole range spans; `RenderSettings::skin_relief`, default on;
 `RendererDesc::relief_triangles`, default 2^18). Only opaque one-sided
 skin of a skinned mesh, in the main view, with GPU culling; mirrors,
-shadows and CPU culling draw the triangles as they are. Rounding is on
+shadows and CPU culling draw the triangles as they are. In the editor a
+skinned file's entity with nothing to play is drawn from the file's
+rest-pose meshes, which are not skinned (their grow words hold growth
+directions, not relief words), so an entity whose look or any part's
+look is skin relief refines (`relief_levels` above 0; one-sided, not cut
+out, not glass: `AnimationState::draws_skin_relief`) is animated all the
+same while relief can reach it (`relief_wanted`): relief on, with GPU
+culling (main hands the setting over each frame), and near, from when
+its rest sphere's radius reaches 150 pixels on screen until it is under
+100 (`k_relief_near_pixels`, `k_relief_far_pixels`: between them it keeps
+what it had, so it does not flip from frame to frame). Then it is a
+posed copy in its rest pose, posed once, drawn as skinned meshes are (no
+far field, no bounce light from it in the voxel world); farther, or with
+relief off, it stands in the file's mesh again, which has both. It counts
+in `max_animated`, but those with something to play come first: each
+takes the place of one posed for relief alone (the highest id first)
+when none is free, and a free place goes to them before any waiting for
+relief. One whose clip goes, or whose file turns out not to be matchable,
+keeps its copy while relief wants it. Rounding is on
 by default (levels 5, even with no map), so existing skinned scenes'
 close-up silhouettes change (rounder, by up to 3/8 of an edge between
 differing normals): to draw a look as before, set its `relief_levels` to

@@ -328,12 +328,48 @@ public:
     // frames), "matching", "command" (a command plays meanwhile) or
     // "problem" (the file cannot be matched: Motion::problem).
     static const char* motion_state(const Animated& a);
+    // Whether the entity draws skin with relief on `mesh` (a skinned file): its own look
+    // (the first part's, or the whole file's) or any other part's, the entity's PartLook
+    // or the file's; as the renderer takes skin for relief (one-sided, not cut out, not
+    // glass). Skin relief refines only a skinned mesh's posed copy (the file's rest-pose
+    // mesh has no relief words: architecture.md, "Skin relief"), so such an entity is
+    // animated even with nothing to play while relief can reach it (relief_wanted):
+    // posed once, in its rest pose.
+    static bool draws_skin_relief(const world::Entity& e, const MeshLibrary::Mesh& mesh);
+    // Whether skin relief runs (RenderSettings::skin_relief, with GPU culling): set each
+    // frame before update, as main does. Off, no one is posed for relief alone.
+    bool skin_relief = true;
+    // A character with skin relief and nothing to play is posed for it only near: from when
+    // its rest sphere's radius (Skinned::rest_radius, round its origin, at the size it is
+    // drawn) reaches k_relief_near_pixels on screen until it is under k_relief_far_pixels
+    // (between them it keeps what it had, so it does not flip from frame to frame). Further,
+    // it stands in the file's mesh (which the far field and voxel GI bounce take too).
+    // Never set_view (tests): near.
+    static constexpr float k_relief_near_pixels = 150.0f;
+    static constexpr float k_relief_far_pixels = 100.0f;
+    // Whether the entity is wanted for its skin's relief now (draws_skin_relief, visible,
+    // relief on and near). Those with something to play come first for places: one only
+    // posed for relief gives its place up to one of them (max_animated).
+    bool relief_wanted(world::EntityId id) const;
 
 private:
     // The skinned file an entity draws, or null.
     static const MeshLibrary::Mesh* skinned_mesh(const world::Entity& e, const MeshLibrary& meshes);
-    // Whether the entity should animate now (a skinned mesh with something to play).
+    // Whether the entity has something to play (a skinned mesh with a clip, matching, or
+    // a command's play, held pose or reach).
+    bool plays(const world::Entity& e, const MeshLibrary& meshes) const;
+    // Whether the entity should animate now: plays, or its skin's relief (relief_wanted).
     bool wants(const world::Entity& e, const MeshLibrary& meshes) const;
+    // Wanted (m_wanted) if it wants to be, else let go of (its copy dropped).
+    void want_or_stop(const world::Scene& scene, const MeshLibrary& meshes, world::EntityId id);
+    // Its size on screen: pixels of a sphere's radius `r` at `centre` (the view's).
+    float pixels_at(const DVec3& centre, double r) const;
+    // Where the entity is drawn (one grown: by `grown`).
+    const world::Transform& drawn_transform(const world::Entity& e) const;
+    // Whether it is near enough for relief, having been (`was`) or not.
+    bool relief_near(const world::Entity& e, const MeshLibrary::Mesh& mesh, bool was) const;
+    // Each frame: those with relief skin wanted or let go of as the view and skin_relief have them.
+    void follow_relief(const world::Scene& scene, const MeshLibrary& meshes);
     // `changed`: the entity itself changed (a refusal is tried again).
     void follow(const world::Scene& scene, const MeshLibrary& meshes, world::EntityId id, bool changed);
     void follow_all(const world::Scene& scene, const MeshLibrary& meshes);
@@ -381,6 +417,14 @@ private:
     std::set<world::EntityId> m_commanded; // playing by command (kept wanted)
     std::set<world::EntityId> m_held;      // posed from outside (kept wanted)
     std::set<world::EntityId> m_reaching;  // reaching (kept wanted)
+    // Visible entities drawing skin with relief on a skinned file (draws_skin_relief): near
+    // (relief_near, as last told) and wanted for it (relief_wanted).
+    struct ReliefSkin {
+        bool near = false;
+        bool wanted = false;
+    };
+    std::unordered_map<world::EntityId, ReliefSkin> m_relief;
+    std::vector<world::EntityId> m_relief_scratch;
     std::map<world::EntityId, std::unique_ptr<Animated>> m_animated;
     std::unordered_map<world::EntityId, render::MeshId> m_copies;
     // Per skinned file (as copied), its live copies in the renderer: without

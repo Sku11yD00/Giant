@@ -124,8 +124,12 @@ void AnimationState::match() {
         }
         if (ready && !m->problem.empty() && !m_commanded.contains(id) && !m_held.contains(id) &&
             !m_reaching.contains(id) && (a->saved.clip.empty() || a->skinned->find_clip(a->saved.clip) == anim::k_no_clip)) {
-            m_unmatched.push_back(id); // nothing to play after all: its place goes to another
-            continue;
+            // Nothing to play after all: its place goes to another, unless its skin's relief
+            // keeps it (wanted all the same: it stands posed at rest).
+            if (!relief_wanted(id)) {
+                m_unmatched.push_back(id);
+                continue;
+            }
         }
         const bool can = ready && m->problem.empty() && !a->by_command;
         if (can == a->matching) continue;
@@ -178,23 +182,60 @@ void AnimationState::lod(const world::Scene& scene) {
             continue;
         }
         // (At the size it is drawn: one grown is posed as often as its size on screen asks.)
-        const world::Transform* at = &e->transform;
-        if (grown != nullptr) {
-            if (const auto big = grown->find(id); big != grown->end()) at = &big->second;
-        }
-        const world::Transform& t = *at;
+        const world::Transform& t = drawn_transform(*e);
         const float s = std::max({std::fabs(t.scale.x), std::fabs(t.scale.y), std::fabs(t.scale.z)});
         const Vec3 c = rotate(t.rotation, Vec3{a->bounds.center.x * t.scale.x, a->bounds.center.y * t.scale.y,
                                                a->bounds.center.z * t.scale.z});
         const DVec3 centre = (a->drawn_at ? *a->drawn_at : t.position) + DVec3{c.x, c.y, c.z};
-        const double r = static_cast<double>(a->bounds.radius * s);
-        const double d = std::max(length(centre - m_eye) - r, 0.1);
-        a->pixels = static_cast<float>(r / d) * m_pixels_per_unit;
+        a->pixels = pixels_at(centre, static_cast<double>(a->bounds.radius * s));
         const double was = a->interval;
         a->interval = pose_interval(a->pixels);
         // Come in from every frame: its next pose from its own phase.
         if (was <= 0.0 && a->interval > 0.0) a->since_pose = phase_of(id) * a->interval;
     }
+}
+
+float AnimationState::pixels_at(const DVec3& centre, double r) const {
+    const double d = std::max(length(centre - m_eye) - r, 0.1);
+    return static_cast<float>(r / d) * m_pixels_per_unit;
+}
+
+const world::Transform& AnimationState::drawn_transform(const world::Entity& e) const {
+    if (grown != nullptr) {
+        if (const auto big = grown->find(e.id); big != grown->end()) return big->second;
+    }
+    return e.transform;
+}
+
+bool AnimationState::relief_near(const world::Entity& e, const MeshLibrary::Mesh& mesh, bool was) const {
+    if (!m_view_set) return true;
+    // (Its rest sphere round its origin: as lod's pose sphere, at the size it is drawn, before
+    // any pose; a frame's difference is within the hysteresis.)
+    const world::Transform& t = drawn_transform(e);
+    const float s = std::max({std::fabs(t.scale.x), std::fabs(t.scale.y), std::fabs(t.scale.z)});
+    const float pixels = pixels_at(t.position, static_cast<double>(mesh.skinned->rest_radius * s));
+    return pixels >= (was ? k_relief_far_pixels : k_relief_near_pixels); // (NaN: not near)
+}
+
+bool AnimationState::relief_wanted(world::EntityId id) const {
+    const auto it = m_relief.find(id);
+    return it != m_relief.end() && it->second.wanted;
+}
+
+void AnimationState::follow_relief(const world::Scene& scene, const MeshLibrary& meshes) {
+    m_relief_scratch.clear();
+    for (auto& [id, r] : m_relief) {
+        const world::Entity* e = scene.find(id);
+        const MeshLibrary::Mesh* mesh = e != nullptr ? skinned_mesh(*e, meshes) : nullptr;
+        if (mesh == nullptr) continue; // (follow lets it go with the change that did it)
+        r.near = relief_near(*e, *mesh, r.near);
+        const bool wanted = skin_relief && r.near;
+        if (wanted == r.wanted) continue;
+        r.wanted = wanted;
+        m_relief_scratch.push_back(id);
+    }
+    std::sort(m_relief_scratch.begin(), m_relief_scratch.end()); // (the same order every run)
+    for (const world::EntityId id : m_relief_scratch) want_or_stop(scene, meshes, id);
 }
 
 AnimationState::~AnimationState() {
@@ -251,6 +292,10 @@ const MeshLibrary::Mesh* AnimationState::skinned_mesh(const world::Entity& e, co
 }
 
 bool AnimationState::wants(const world::Entity& e, const MeshLibrary& meshes) const {
+    return plays(e, meshes) || (relief_wanted(e.id) && skinned_mesh(e, meshes) != nullptr);
+}
+
+bool AnimationState::plays(const world::Entity& e, const MeshLibrary& meshes) const {
     const MeshLibrary::Mesh* mesh = skinned_mesh(e, meshes);
     if (mesh == nullptr) return false;
     if (m_commanded.contains(e.id) || m_held.contains(e.id) || m_reaching.contains(e.id)) return true;
@@ -263,6 +308,26 @@ bool AnimationState::wants(const world::Entity& e, const MeshLibrary& meshes) co
         }
     }
     return !e.animation.clip.empty() && mesh->skinned->find_clip(e.animation.clip) != anim::k_no_clip;
+}
+
+bool AnimationState::draws_skin_relief(const world::Entity& e, const MeshLibrary::Mesh& mesh) {
+    // (As scene_render's material_index takes a look: skin that is not an eye; and as the
+    // renderer refines it: not two-sided, cut out or glass. A cutoff counts as cut out here
+    // whether or not its base colour map has come: relief is not wanted for it either way.)
+    const auto relief = [](const world::Material& m) {
+        return m.skin.has_value() && !m.eye.has_value() && m.skin->relief_levels > 0 && !m.two_sided &&
+               !(m.alpha_cutoff > 0.0f) && !m.glass;
+    };
+    if (relief(e.material)) return true;
+    for (usize p = 1; p < mesh.parts.size(); ++p) {
+        const MeshLibrary::Part& part = mesh.parts[p];
+        const world::PartLook* own = nullptr;
+        for (const world::PartLook& named : e.parts) {
+            if (named.name == part.name) own = &named;
+        }
+        if (own != nullptr ? relief(own->material) : !part.hidden && part.material && relief(*part.material)) return true;
+    }
+    return false;
 }
 
 void AnimationState::follow(const world::Scene& scene, const MeshLibrary& meshes, world::EntityId id,
@@ -297,6 +362,20 @@ void AnimationState::follow(const world::Scene& scene, const MeshLibrary& meshes
             play_saved(a, a.posed ? k_saved_fade_seconds : 0.0f);
         }
     }
+    // Skin relief's: one with relief skin is wanted for it while near and relief runs.
+    const MeshLibrary::Mesh* mesh = e != nullptr ? skinned_mesh(*e, meshes) : nullptr;
+    if (mesh != nullptr && draws_skin_relief(*e, *mesh)) {
+        ReliefSkin& r = m_relief[id];
+        r.near = relief_near(*e, *mesh, r.near);
+        r.wanted = skin_relief && r.near;
+    } else {
+        m_relief.erase(id);
+    }
+    want_or_stop(scene, meshes, id);
+}
+
+void AnimationState::want_or_stop(const world::Scene& scene, const MeshLibrary& meshes, world::EntityId id) {
+    const world::Entity* e = scene.find(id);
     if (e != nullptr && wants(*e, meshes) && !m_refused.contains(id)) {
         m_wanted.insert(id);
         return;
@@ -673,26 +752,58 @@ void AnimationState::clear_reach(const world::Scene& scene, const MeshLibrary& m
 }
 
 void AnimationState::fill(const world::Scene& scene, const MeshLibrary& meshes) {
-    if (m_animated.size() >= max_animated || m_wanted.size() <= m_animated.size()) return;
+    if (m_wanted.size() <= m_animated.size()) return;
     u32 made = 0;
     std::vector<world::EntityId> failed;
-    for (const world::EntityId id : m_wanted) {
-        if (m_animated.size() >= max_animated || made >= copies_per_frame) break;
-        if (m_animated.contains(id) || m_refused.contains(id)) continue;
-        // (Wanted while its database was built, which then could not be: not started to be stopped again.)
-        const world::Entity* e = scene.find(id);
-        if (e == nullptr || !wants(*e, meshes)) {
-            failed.push_back(id);
-            continue;
-        }
+    // Started (a copy made), counted by what went up: a mesh in parts is a copy a part.
+    const auto start_one = [&](world::EntityId id) {
         std::string error;
         const Animated* started = start(scene, meshes, id, error);
         if (started == nullptr) {
             log_warning("editor", "animation: " + error);
             failed.push_back(id); // tried again when the entity changes
         }
-        // Counted by what went up: a mesh in parts is a copy a part.
         made += 1 + (started != nullptr ? static_cast<u32>(started->part_copies.size()) : 0u);
+    };
+    // (Wanted while its database was built, which then could not be: not started to be stopped again.)
+    const auto wanted_now = [&](world::EntityId id) -> const world::Entity* {
+        const world::Entity* e = scene.find(id);
+        return e != nullptr && wants(*e, meshes) ? e : nullptr;
+    };
+    if (m_animated.size() >= max_animated) {
+        // Full: those with something to play waiting take the places of those posed for relief
+        // alone (the highest ids give theirs first), a few a frame.
+        std::vector<world::EntityId>& giving = m_relief_scratch;
+        giving.clear();
+        for (const auto& [id, r] : m_relief) {
+            const world::Entity* e = r.wanted && m_animated.contains(id) ? scene.find(id) : nullptr;
+            if (e != nullptr && !plays(*e, meshes)) giving.push_back(id);
+        }
+        if (giving.empty()) return;
+        std::sort(giving.begin(), giving.end());
+        for (const world::EntityId id : m_wanted) {
+            if (giving.empty() || made >= copies_per_frame) break;
+            if (m_animated.contains(id) || m_refused.contains(id)) continue;
+            const world::Entity* e = wanted_now(id);
+            if (e == nullptr || !plays(*e, meshes)) continue;
+            stop(giving.back()); // (still wanted: it stands in the file's mesh, frozen)
+            giving.pop_back();
+            start_one(id);
+        }
+    } else {
+        // Those with something to play first, then those posed for relief alone; each by id.
+        for (const bool playing : {true, false}) {
+            for (const world::EntityId id : m_wanted) {
+                if (m_animated.size() >= max_animated || made >= copies_per_frame) break;
+                if (m_animated.contains(id) || m_refused.contains(id)) continue;
+                const world::Entity* e = wanted_now(id);
+                if (e == nullptr) {
+                    if (playing) failed.push_back(id);
+                    continue;
+                }
+                if (plays(*e, meshes) == playing) start_one(id);
+            }
+        }
     }
     for (const world::EntityId id : failed) {
         m_wanted.erase(id);
@@ -915,6 +1026,7 @@ void AnimationState::run(const world::Scene& scene, const MeshLibrary& meshes, c
         for (const auto& [id, a] : m_animated) ids.push_back(id);
         for (const world::EntityId id : ids) stop(id);
         m_wanted.clear();
+        m_relief.clear();
         m_motions.clear(); // (those kept for what they could not do)
         m_refused.clear();
         m_skinned.clear();
@@ -927,6 +1039,7 @@ void AnimationState::run(const world::Scene& scene, const MeshLibrary& meshes, c
     } else {
         for (const world::EntityId id : changed.ids) follow(scene, meshes, id, true);
     }
+    if (by_frame) follow_relief(scene, meshes); // (as the view and skin_relief have it this frame)
     fill(scene, meshes);
     match();
     if (by_frame) {

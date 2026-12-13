@@ -180,11 +180,19 @@ Json animation_json(const EditorState& state, world::EntityId id) {
                          " animate at once): it stands in its rest pose";
         } else if (e->visible && !problem.empty() &&
                    (e->animation.clip.empty() || mesh->skinned->find_clip(e->animation.clip) == anim::k_no_clip)) {
-            out["why"] = mesh->path + " cannot be matched (" + problem +
-                         ") and has no clip to play instead: it stands in its rest pose";
+            out["why"] = mesh->path + " cannot be matched (" + problem + ") and has no clip to play instead: it " +
+                         (state.animation->relief_wanted(id) ? "waits for a place to stand posed for its skin's relief"
+                                                             : "stands in its rest pose");
+        } else if (state.animation->relief_wanted(id)) {
+            out["why"] = "waiting for a place (at most " + std::to_string(state.animation->max_animated) +
+                         " animate at once, those with something to play first; its skin's relief is drawn on a "
+                         "posed copy): it stands in its rest pose";
         } else if (const bool matchable = !e->animation.matched.empty() && problem.empty();
                    !matchable && e->animation.clip.empty()) {
-            out["why"] = "nothing to play: it stands in its rest pose";
+            out["why"] = e->visible && AnimationState::draws_skin_relief(*e, *mesh)
+                             ? "nothing to play, and its skin's relief does not run or it is too far for it to "
+                               "matter: it stands in its rest pose"
+                             : "nothing to play: it stands in its rest pose";
         } else if (!matchable && mesh->skinned->find_clip(e->animation.clip) == anim::k_no_clip) {
             out["why"] = mesh->path + " has no clip named \"" + e->animation.clip + "\": it stands in its rest pose";
         } else if (!e->visible) {
