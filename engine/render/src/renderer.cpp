@@ -2585,6 +2585,7 @@ void Renderer::track_skin_shadows(const FrameInput& frame) {
         // could not take it, what is drawn is not what the matrices say: by the box then):
         // joint by joint.
         const SkinShape& shape = *skin.shape;
+        const bool giant = box.any && box.instances == 1 && box.radius >= k_skin_ball_radius;
         const bool big = box.any && box.instances == 1 && box.radius >= k_skin_ball_radius && skin.posed == skin.version &&
                          skin.joints <= k_skin_ball_joints && shape.joint_spheres.size() == usize{skin.joints} * 4 &&
                          shape.beside_first.size() == usize{skin.joints} + 1 &&
@@ -2644,13 +2645,14 @@ void Renderer::track_skin_shadows(const FrameInput& frame) {
         } else {
             if (skin.shadow_known) {
                 const DVec3 past{skin.shadow_past, skin.shadow_past, skin.shadow_past};
-                // (A giant's whole box: hers too, past the budget.)
-                m_shadows->invalidate(skin.shadow_min - past, skin.shadow_max + past, 0, m_shadows->levels(), big);
+                // (A giant's whole box, where she was and where she is: hers too, past the budget;
+                // by her size alone, so a frame the pool could not take her pose counts.)
+                m_shadows->invalidate(skin.shadow_min - past, skin.shadow_max + past, 0, m_shadows->levels(), giant);
                 m_local_changed.emplace_back(skin.shadow_min - past, skin.shadow_max + past);
             }
             skin.shadow_past = 0.0;
             if (box.any) {
-                m_shadows->invalidate(box.min, box.max);
+                m_shadows->invalidate(box.min, box.max, 0, m_shadows->levels(), giant);
                 m_local_changed.emplace_back(box.min, box.max);
             }
             // From here on joint by joint, if it is one for that.

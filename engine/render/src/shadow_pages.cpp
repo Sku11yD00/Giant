@@ -518,7 +518,7 @@ void ShadowPages::allocate(std::span<const u32> indices, bool asked) {
         p.draw = false;
         p.used = m_frame;
         p.since = m_frame;
-        p.giant = false;
+        p.giant = ~u64{0};
         mark_dirty(p);
     }
 }
@@ -587,7 +587,7 @@ void ShadowPages::invalidate(const DVec3& min, const DVec3& max, u32 first, u32 
     if (!for_pages_under(min, max, end,
                          [this, giant](Page& p) {
                              mark_dirty(p);
-                             p.giant = p.giant || giant;
+                             if (giant) p.giant = m_frame;
                          },
                          first)) {
         invalidate_all();
@@ -659,22 +659,25 @@ std::vector<ShadowPages::Draw> ShadowPages::plan(u32 budget, u32 sway_budget, u3
     size_t count = std::min<size_t>(m_waiting.size(), std::max<u32>(budget, 1u));
     std::partial_sort(m_waiting.begin(), m_waiting.begin() + std::ptrdiff_t(count), m_waiting.end(), order);
     std::vector<Draw> out;
-    out.reserve(count + sway_budget);
+    out.reserve(count + std::min<size_t>(giant_budget, m_waiting.size() - count) + sway_budget);
     for (size_t k = 0; k < count; ++k) {
         const u32 i = m_waiting[k];
         Page& p = m_pages[i];
         p.dirty = false;
-        p.giant = false;
+        p.giant = ~u64{0};
         p.drawn = true;
         p.draw = true;
         p.drawn_at = m_frame;
         out.push_back({i / k_slots, i % k_slots, p.physical, p.x, p.y});
     }
-    // Then, past the budget, pages a giant's move dirtied: finest levels first, longest dirty first.
+    // Then, past the budget, pages a giant's move dirtied lately (drawn before: never drawn ones
+    // went first above): finest levels first, longest dirty first.
     m_stats.giant = 0;
     if (giant_budget > 0 && count < m_waiting.size()) {
-        const auto mid = std::stable_partition(m_waiting.begin() + std::ptrdiff_t(count), m_waiting.end(),
-                                               [this](u32 i) { return m_pages[i].giant && m_pages[i].drawn; });
+        const auto mid = std::partition(m_waiting.begin() + std::ptrdiff_t(count), m_waiting.end(), [this](u32 i) {
+            const Page& p = m_pages[i];
+            return p.drawn && p.giant != ~u64{0} && p.giant + k_recent_frames >= m_frame;
+        });
         const size_t hers = size_t(mid - (m_waiting.begin() + std::ptrdiff_t(count)));
         const size_t more = std::min<size_t>(hers, giant_budget);
         std::partial_sort(m_waiting.begin() + std::ptrdiff_t(count), m_waiting.begin() + std::ptrdiff_t(count + more), mid,
@@ -690,7 +693,7 @@ std::vector<ShadowPages::Draw> ShadowPages::plan(u32 budget, u32 sway_budget, u3
             const u32 i = m_waiting[k];
             Page& p = m_pages[i];
             p.dirty = false;
-            p.giant = false;
+            p.giant = ~u64{0};
             p.draw = true;
             p.drawn_at = m_frame;
             out.push_back({i / k_slots, i % k_slots, p.physical, p.x, p.y});
@@ -756,7 +759,7 @@ std::vector<ShadowPages::Draw> ShadowPages::plan(u32 budget, u32 sway_budget, u3
                 if (p.dirty_since + k_behind_frames < m_frame && m_stats.behind > 0) --m_stats.behind;
             }
             p.dirty = false;
-            p.giant = false;
+            p.giant = ~u64{0};
             p.draw = true;
             p.drawn_at = m_frame;
             out.push_back({i / k_slots, i % k_slots, p.physical, p.x, p.y});

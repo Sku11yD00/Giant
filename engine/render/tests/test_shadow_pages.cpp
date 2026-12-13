@@ -1575,38 +1575,71 @@ GIANT_TEST("shadow pages: pages a giant's move dirtied are drawn past the budget
     s.begin_frame(camera, k_up_sun);
     const DVec3 a{-3.5, 0.0, -3.5};
     const DVec3 b{3.5, 0.0, 3.5};
+    const DVec3 tall{0.1, 50.0, 0.1};
     Requests r(s);
     for (u32 level : {0u, 2u, 6u}) {
         r.ask(s, level, a);
         r.ask(s, level, b);
     }
+    // Never drawn pages are not hers to draw past the budget (they go first
+    // in it, coarse ones first).
     s.request(r.bits);
-    GIANT_CHECK(s.plan(64).size() == 6);
-    const DVec3 tall{0.1, 50.0, 0.1};
-    // Her joints moved at a (levels 0-2), something else at b: one page a
-    // frame by the budget, and of hers at most one more, the finest.
+    s.invalidate(a - tall, a + tall, 0, 3, true);
+    GIANT_CHECK(s.plan(1, 0, 8).size() == 1 && s.stats().giant == 0);
+    s.begin_frame(camera, k_up_sun);
+    s.request(r.bits);
+    s.plan(64);
+    GIANT_CHECK(s.stats().waiting == 0);
+    // b's pages dirty a frame before hers: the budget takes b's first (the
+    // longest dirty, the coarse one), and only hers go past it, finest
+    // first.
+    s.begin_frame(camera, k_up_sun);
+    s.invalidate(b - tall, b + tall, 0, 3);
+    s.request(r.bits);
+    s.plan(0, 0, 0); // one page: b's level 2
+    GIANT_CHECK(has(s.entry_at(2, b), ShadowPages::k_draw_bit));
     s.begin_frame(camera, k_up_sun);
     s.invalidate(a - tall, a + tall, 0, 3, true);
-    s.invalidate(b - tall, b + tall, 0, 3);
     s.request(r.bits);
     std::vector<ShadowPages::Draw> draws = s.plan(1, 0, 1);
     GIANT_CHECK(draws.size() == 2);
-    GIANT_CHECK(s.stats().giant == 1 && s.stats().drawn == 2 && s.stats().waiting == 2);
-    GIANT_CHECK(has(s.entry_at(0, a), ShadowPages::k_draw_bit));
-    // The budget takes the coarse pages next (hers or b's: both dirty as
-    // long), so nothing of hers is left past it; then b's last page.
+    GIANT_CHECK(s.stats().giant == 1 && s.stats().drawn == 2 && s.stats().waiting == 1);
+    GIANT_CHECK(has(s.entry_at(0, b), ShadowPages::k_draw_bit)); // the budget's
+    GIANT_CHECK(has(s.entry_at(0, a), ShadowPages::k_draw_bit)); // hers, the finest
+    GIANT_CHECK(!has(s.entry_at(2, a), ShadowPages::k_draw_bit));
+    // The budget takes her waiting page (the longest dirty); past it, of a
+    // large giant budget, only her new one: b's wait.
     s.begin_frame(camera, k_up_sun);
+    s.invalidate(b - tall, b + tall, 0, 3);
+    s.invalidate(a - tall, a + tall, 0, 1, true);
     s.request(r.bits);
-    GIANT_CHECK(s.plan(1, 0, 8).size() == 1 && s.stats().giant == 0 && s.stats().waiting == 1);
+    s.plan(1, 0, 100);
+    GIANT_CHECK(s.stats().giant == 1 && s.stats().waiting == 2);
+    GIANT_CHECK(has(s.entry_at(2, a), ShadowPages::k_draw_bit) && has(s.entry_at(0, a), ShadowPages::k_draw_bit));
+    GIANT_CHECK(!has(s.entry_at(0, b), ShadowPages::k_draw_bit) && !has(s.entry_at(2, b), ShadowPages::k_draw_bit));
+    // A page dirtied by her and by something else is hers.
     s.begin_frame(camera, k_up_sun);
+    s.invalidate(a - tall, a + tall, 0, 1);
+    s.invalidate(a - tall, a + tall, 0, 1, true);
     s.request(r.bits);
-    GIANT_CHECK(s.plan(1, 0, 8).size() == 1 && s.stats().giant == 0 && s.stats().waiting == 0);
+    s.plan(1, 0, 8);
+    GIANT_CHECK(s.stats().giant == 1 && s.stats().waiting == 1 && has(s.entry_at(0, a), ShadowPages::k_draw_bit));
     // Without a giant budget (the default) her pages wait like any other.
+    s.begin_frame(camera, k_up_sun);
+    s.request(r.bits);
+    s.plan(64);
     s.begin_frame(camera, k_up_sun);
     s.invalidate(a - tall, a + tall, 0, 3, true);
     s.request(r.bits);
     GIANT_CHECK(s.plan(1).size() == 1 && s.stats().giant == 0 && s.stats().waiting == 1);
+    // Her move long past (shading stopped asking): no longer hers.
+    for (int f = 0; f < 40; ++f) {
+        s.begin_frame(camera, k_up_sun);
+        s.plan(0, 0, 0);
+    }
     s.begin_frame(camera, k_up_sun);
+    s.invalidate(b - tall, b + tall, 0, 1);
     s.request(r.bits);
-    GIANT_CHECK(s.plan(1, 0, 8).size() == 1 && s.stats().waiting == 0);
+    s.plan(1, 0, 8);
+    GIANT_CHECK(s.stats().giant == 0);
 }

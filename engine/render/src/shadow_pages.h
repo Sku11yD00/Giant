@@ -190,8 +190,9 @@ public:
     void sway(const DVec3& min, const DVec3& max, float reach);
 
     // What to draw this frame, at most `budget` pages (at least one if any
-    // wait); then, of those still waiting that a giant's move dirtied, at
-    // most `giant_budget` more, finest levels first (nearest the camera:
+    // wait); then, of those still waiting that a giant's move dirtied
+    // lately (within k_recent_frames) and that were drawn before (never
+    // drawn ones go first in the budget anyway), at most `giant_budget` more, finest levels first (nearest the camera:
     // where her shadow's pieces drawn at different moments would show),
     // the longest dirty first within a level; and besides those at most
     // `sway_budget` drawn pages again for what sways on them: marks them
@@ -294,7 +295,7 @@ private:
         u64 sways = ~u64{0}; // the frame something swaying was last on it
         u64 since = 0;       // the frame it was given room
         u64 cover = ~u64{0}; // the frame it was last one of the cover pages (ShadowDesc::cover)
-        bool giant = false;  // dirty (also) for a giant's move
+        u64 giant = ~u64{0}; // the frame a giant's move last dirtied it (~0: none since drawn)
     };
     struct Window {
         i32 x = 0;
