@@ -57,6 +57,10 @@ or .gltf of the same skeleton, no mesh needed), their clips added to
 hers before she is placed (`add_animations`), so a new animation needs no
 new export of the character. One or more files after it, up to the next
 option; it can be given again. Needs --character.
+The character and animations given are remembered (sandbox_last.json,
+beside this script): run with neither and the last ones are used again,
+while their files are still there. `--mannequin`: the stand-in this time
+(what is remembered is kept).
 `--figure FILE`: the body drawn as yours in third person (default: the
 stand-in).
 
@@ -68,6 +72,7 @@ ride and the keys' targets belong to this run.
 same town, presses every key through `press_key` and checks what each
 did, then closes. The automated test of this script.
 """
+import json
 import math
 import os
 import sys
@@ -252,7 +257,7 @@ def parse(argv):
     if len(argv) < 2 or argv[1].startswith("--"):
         raise SystemExit(__doc__)
     out = {"editor": argv[1], "character": None, "animations": [], "figure": None, "check": False, "clock": 6.0,
-           "options": []}
+           "options": [], "mannequin": False}
     rest = argv[2:]
     while rest:
         arg = rest.pop(0)
@@ -282,11 +287,43 @@ def parse(argv):
                 raise SystemExit("--clock wants game seconds a real second, 0 to 86400 (6: a day in four hours)")
         elif arg == "--check":
             out["check"] = True
+        elif arg == "--mannequin":
+            out["mannequin"] = True
         else:
             out["options"].append(arg)
     if out["animations"] and out["character"] is None:
         raise SystemExit("--animations wants --character: the files' clips are added to her")
     return out
+
+
+LAST = os.path.join(os.path.dirname(os.path.abspath(__file__)), "sandbox_last.json")
+
+
+def remembered(wanted, last=LAST):
+    """`wanted` with the character and animations of the last run that gave one, when this one gives none (not
+    --mannequin, not --check) and those files are all still there; and what is given now remembered."""
+    if wanted["character"] is not None:
+        try:
+            with open(last, "w", encoding="utf-8") as f:
+                json.dump({"character": wanted["character"], "animations": wanted["animations"]}, f, indent=1)
+        except OSError:
+            pass  # (a folder it may not write to: nothing remembered)
+        return wanted
+    if wanted["mannequin"] or wanted["check"]:
+        return wanted
+    try:
+        with open(last, encoding="utf-8") as f:
+            kept = json.load(f)
+        character, animations = kept["character"], list(kept.get("animations", []))
+    except (OSError, ValueError, KeyError, TypeError):
+        return wanted
+    if not isinstance(character, str) or not all(isinstance(a, str) for a in animations):
+        return wanted
+    if not os.path.isfile(character) or not all(os.path.isfile(a) for a in animations):
+        print(f"sandbox: the character used last ({character}) or one of its animations is gone: the stand-in")
+        return wanted
+    print(f"sandbox: your character from last time: {character} (--mannequin for the stand-in)")
+    return dict(wanted, character=character, animations=animations)
 
 
 def rest_clip(names):
@@ -619,7 +656,7 @@ def check(editor, her, body, plan, town_h):
 
 
 def main():
-    wanted = parse(sys.argv)
+    wanted = remembered(parse(sys.argv))
     editor = Editor(wanted["editor"], wanted["options"], "sandbox", timeout=7 * 24 * 3600)
     try:
         with tempfile.TemporaryDirectory() as folder:
