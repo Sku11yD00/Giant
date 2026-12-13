@@ -363,6 +363,11 @@ u32 BrickBuilder::add_triangle(const Vec3& a, const Vec3& b, const Vec3& c, cons
             cover = std::isfinite(area) ? std::min(area / (s * s), 1.41421356f) : 1.0f;
         }
         add(hit[k], color, normal, coverage, cover, stand_in, ground && !stand_in);
+        if (stand_in && m_canopy && !m_water) {
+            const float y0v = static_cast<float>((hit[k] / k_brick_edge) % k_brick_edge) * s;
+            Sum& sum = m_sums[hit[k]];
+            sum.canopy_top = std::max(sum.canopy_top, std::clamp(std::max({a.y, b.y, c.y}), y0v, y0v + s));
+        }
         if (underside) {
             Sum& sum = m_sums[hit[k]];
             (stand_in ? sum.under_stand : sum.under) += normal * coverage;
@@ -405,6 +410,7 @@ u32 BrickBuilder::add_point(const Vec3& at, u32 triangles, float area, const Vec
     part.normal += (facing ? normals : Vec3{}) * coverage;
     part.weight += coverage * n;
     if (stand_in && m_canopy) {
+        sum.canopy_top = std::max(sum.canopy_top, at.y);
         sum.canopy += coverage * n;
         sum.bare += m_bare ? coverage * n : 0.0f;
         if (m_leaves) {
@@ -556,7 +562,12 @@ Brick BrickBuilder::build() const {
                 const Vec3 crown = sum.leaves > 0.0f               ? sum.leaf_color / sum.leaves
                                    : bare && m_brick_leaves > 0.0f ? m_brick_leaf_color / m_brick_leaves
                                                                    : color;
-                brick.set(i, pack_cut_voxel(crown * k_leaf_voxel_shade, 0.0f, 1.0f), true);
+                // (Up to the crowns' highest point in it, the march carving crowns under that.)
+                const float y0v = static_cast<float>((i / k_brick_edge) % k_brick_edge) * m_voxel_size;
+                const float high = std::isfinite(sum.canopy_top) && sum.canopy_top > -1e29f
+                                       ? std::clamp((sum.canopy_top - y0v) / m_voxel_size, 1.0f / 16.0f, 1.0f)
+                                       : 1.0f;
+                brick.set(i, pack_cut_voxel(crown * k_leaf_voxel_shade, 0.0f, high < 31.0f / 32.0f ? high : 1.0f), true);
             } else {
                 // (Opposite faces in one voxel, a thin wall, cancel: +Y.) A stand-in's voxel is its
                 // own alone, the ground in it left out: where its underside is buried, what it

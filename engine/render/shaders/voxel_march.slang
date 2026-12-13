@@ -185,7 +185,7 @@ float4 wall_of_leaves(float3 world, float3 off) {
 // on its risers, not flat panels), xyz the wall's normal there (only with `walls`: else -2); w 0 to 1: on a crown carved in
 // the band, how high on it (0 between crowns, 1 on a top), xyz the crown's normal there; w -1:
 // the slab's flat top (not carved). `shift`: camera-relative to world (y for the walls).
-float enter_woods(float3 p, float3 dir, float3 inv_dir, float3 lo, float3 hi, bool carved, float top, float dip,
+float enter_woods(float3 p, float3 dir, float3 inv_dir, float3 lo, float3 hi, bool carved, float top, float band_dip,
                   float3 shift, bool walls, out float4 woods) {
     const float t_in = enter_distance(p, inv_dir, lo, hi);
     const float3 at = p + dir * max(t_in, 0.0);
@@ -197,6 +197,11 @@ float enter_woods(float3 p, float3 dir, float3 inv_dir, float3 lo, float3 hi, bo
     if (t_in < 0.0) {
         return t_in;
     }
+    // Come in through a side face (the view's, `walls`): the crowns carved down to the slab's floor,
+    // not the band alone, so where a wood steps up a voxel (a slope, a taller stand) its riser is a
+    // row of crowns against what is behind, not a box's wall (seen from up high the far woods were a
+    // field of boxes and steps, the owner's PC, 2026-12-12).
+    const float dip = side && walls && carved ? max(band_dip, top - lo.y) : band_dip;
     const float band = top - dip; // (under it: solid)
     if (!carved || at.y <= band) {
         if (wall) {

@@ -210,6 +210,10 @@ private:
         float bare = 0.0f;   // of it, bare wood's (set_canopy)
         float leaves = 0.0f; // of it, leaves' made as triangles, and their colour's sum
         Vec3 leaf_color{};
+        // The highest point of leafy crowns' triangles in the voxel (set_canopy; metres in the brick):
+        // a coarse voxel of crowns is a slab up to it, not a cube (seen from up high, a far wood of
+        // whole voxels was a field of boxes and steps, the owner's PC, 2026-12-12).
+        float canopy_top = -1e30f;
         // Of `own`'s and `stand`'s normals, solid downward faces' (undersides: build), the highest one's height at
         // the voxel's middle, and the highest ground's and lying floor's there (metres in the brick).
         Vec3 under{};
