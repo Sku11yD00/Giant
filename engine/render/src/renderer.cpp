@@ -3781,21 +3781,20 @@ void Renderer::sway_shadows(const FrameInput& frame) {
             if (!sways || !(nearest2(c.look->at_lo, c.look->at_hi, eye) < wind_distance * wind_distance)) {
                 return;
             }
-            // A cell drawn whole, all of whose materials sway and none of whose meshes is skinned: by its
-            // squares' boxes (CellLook::squares, round its instances' spheres), as tall as its tallest
-            // sways, faded as an instance at the nearest point of the box round its places would be (no
+            // A cell drawn whole, none of whose meshes is skinned: by its squares' boxes (CellLook::squares,
+            // round its instances' spheres: those that do not sway, a tree's trunk among its crowns, widen
+            // them a little), its tallest mesh leaning as its material that leans most would, faded as an instance at the nearest point of the box round its places would be (no
             // less than any of its instances', which fade by their places: a square in the outer third of
             // the wind's distance has its pages drawn again a little more than one by one would, not each
             // of its instances read every frame); its kept ones one by one.
             const CellLook& look = *c.look;
-            bool all_sway = look.material_count > 0;
-            for (u32 k = 0; all_sway && k < look.material_count; ++k) {
-                all_sway = m_material_sways[std::min<usize>(look.materials[k], material_limit)] != 0;
+            // (It used to need all of a cell's materials to sway and all its meshes to have a top: a wood's
+            // trunks do not, so every tree near the camera was read one by one, every frame.)
+            bool by_square = look.mesh_count > 0;
+            for (u32 k = 0; by_square && k < look.mesh_count; ++k) {
+                by_square = m_meshes[look.meshes[k]].skin == nullptr;
             }
-            for (u32 k = 0; all_sway && k < look.mesh_count; ++k) {
-                all_sway = m_meshes[look.meshes[k]].skin == nullptr && m_meshes[look.meshes[k]].top > 0.0f;
-            }
-            if (grid && all_sway && look.usable && c.drawn + look.holes.size() == look.count) {
+            if (grid && by_square && look.usable && c.drawn + look.holes.size() == look.count) {
                 // (The tallest of its meshes as they are now, at its largest scale: a mesh made again under
                 // its id with the same sphere may stand taller than when the look was made.)
                 float top = 0.0f;
