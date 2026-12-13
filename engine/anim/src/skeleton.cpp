@@ -450,13 +450,34 @@ BoneHull fit_hull(const Skeleton& skeleton, std::span<const Vec3> bind_positions
     const std::vector<bool> under = subtree(joint);
     const std::vector<bool> in_leg = subtree(leg);
     const Mat4& to_joint = skeleton.inverse_bind[joint];
-    // (The joint's height when bound: a heel's underside is often moved most by the shin's twist joints.)
-    const float ankle = affine_inverse(to_joint).at(1, 3);
     std::vector<Vec3> local;
     for (usize v = 0; v < bind_positions.size(); ++v) {
-        if (dominant[v] >= n || !finite(bind_positions[v])) continue;
-        const bool take = under[dominant[v]] || (in_leg[dominant[v]] && bind_positions[v].y <= ankle);
-        if (take) local.push_back(transform_point(to_joint, bind_positions[v]));
+        if (dominant[v] < n && under[dominant[v]] && finite(bind_positions[v])) local.push_back(transform_point(to_joint, bind_positions[v]));
+    }
+    // The leg's own vertices past the joint (away from the leg's top: under the ankle, however the
+    // rig is turned) and within the part's own box and a fifth of its size round it: a heel's
+    // underside is often moved most by the shin's twist joints. (Not a long skirt's hem.)
+    if (leg < n && !under[leg] && local.size() >= 4) {
+        Vec3 lo = local[0], hi = local[0];
+        for (const Vec3& p : local) {
+            lo = {std::min(lo.x, p.x), std::min(lo.y, p.y), std::min(lo.z, p.z)};
+            hi = {std::max(hi.x, p.x), std::max(hi.y, p.y), std::max(hi.z, p.z)};
+        }
+        const float margin = 0.2f * std::max({hi.x - lo.x, hi.y - lo.y, hi.z - lo.z});
+        const auto place = [](const Mat4& m) { return Vec3{m.at(0, 3), m.at(1, 3), m.at(2, 3)}; };
+        const Vec3 at = place(affine_inverse(to_joint));
+        const Vec3 down = normalize_or_zero(at - place(affine_inverse(skeleton.inverse_bind[leg])));
+        if (down != Vec3{} && margin > 0.0f) {
+            for (usize v = 0; v < bind_positions.size(); ++v) {
+                if (dominant[v] >= n || under[dominant[v]] || !in_leg[dominant[v]] || !finite(bind_positions[v])) continue;
+                if (dot(bind_positions[v] - at, down) < 0.0f) continue;
+                const Vec3 p = transform_point(to_joint, bind_positions[v]);
+                if (p.x >= lo.x - margin && p.x <= hi.x + margin && p.y >= lo.y - margin && p.y <= hi.y + margin &&
+                    p.z >= lo.z - margin && p.z <= hi.z + margin) {
+                    local.push_back(p);
+                }
+            }
+        }
     }
     if (local.size() < std::max<usize>(min_vertices, 4)) return out;
     // The farthest along each of k_hull_directions ways (a Fibonacci sphere), each point once.

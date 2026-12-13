@@ -1566,7 +1566,7 @@ struct PhysicsWorld::Impl {
                 const JPH::Vec3 surface = lock.GetBody().GetWorldSpaceSurfaceNormal(cv.GetGroundSubShapeID(), cv.GetGroundPosition());
                 if (surface.GetY() > 0.0f && surface.Dot(contact) > 0.995f) {
                     pull = surface * gravity.Dot(surface);
-                    slope = surface;
+                    slope = contact; // (what Jolt tests its support by)
                 }
             }
             // Walking: its speed over the ground, carried along with it.
@@ -1574,16 +1574,16 @@ struct PhysicsWorld::Impl {
             const JPH::Vec3 over = JPH::Vec3(v.GetX(), 0.0f, v.GetZ()) - ground_flat;
             const JPH::Vec3 walk = approach(over, want, c.input.acceleration * dt);
             out = ground + walk;
-            // Up or down the slope as it walks, its way over the ground kept: a walk asked straight
-            // up a slope that leans sideways (her instep) is not turned off along it, as the
-            // character would be if it pushed into the slope and slid.
-            if (slope.GetY() >= cos_walkable) {
-                lift = -walk.Dot(slope) / slope.GetY();
-                out += up * lift;
-            }
             if (c.jump_wait > 0.0f) {
                 out += up * c.jump_speed;
                 c.jump_wait = 0.0f;
+            } else if (slope.GetY() >= cos_walkable && walk.Dot(slope) < 0.0f) {
+                // Up a slope as it walks, its way over the ground kept: a walk asked straight up a
+                // slope that leans sideways (her instep) is not turned off along it, as it would be
+                // pushing into the slope and sliding. (Down one it leaves the slope and is stuck back
+                // to it; a jump is its own.)
+                lift = std::min(-walk.Dot(slope) / slope.GetY(), 0.5f * k_max_character_speed);
+                out += up * lift;
             }
         } else {
             // In the air: its own speed up or down, slowed where something
@@ -1607,6 +1607,12 @@ struct PhysicsWorld::Impl {
         const JPH::RVec3 from = cv.GetPosition();
         cv.ExtendedUpdate(dt, gravity, update, system.GetDefaultBroadPhaseLayerFilter(layers::moving),
                           system.GetDefaultLayerFilter(layers::moving), {}, {}, temp);
+        // Lifted up a slope past its crest (onto flatter ground, a bump's top): as far over the
+        // ground as the lift took it, at most; back onto it, not off into the air.
+        if (lift > 0.0f && !cv.IsSupported()) {
+            cv.StickToFloor(JPH::Vec3(0.0f, -(lift * dt * 1.5f + 0.01f), 0.0f), system.GetDefaultBroadPhaseLayerFilter(layers::moving),
+                            system.GetDefaultLayerFilter(layers::moving), {}, {}, temp);
+        }
         c.velocity = from_jolt(JPH::Vec3(cv.GetPosition() - from) / dt);
     }
 

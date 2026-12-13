@@ -417,10 +417,13 @@ GIANT_TEST("anim: a part's hull holds the vertices it and the joints under it mo
     }
     points.push_back({0.0f, 0.5f, 0.0f});
     dominant.push_back(0);
-    // The shoulder's too, one just under the elbow (as a heel moved most by the shin) and one far over it.
-    points.push_back({0.1f, 0.9f, 0.1f});
+    // The shoulder's too: past the elbow (away from the shoulder, as a heel past the ankle, moved most by the
+    // shin) and beside its box; past it but far out (a skirt's hem); and on the shoulder's side, by the box.
+    points.push_back({0.28f, 1.1f, 0.0f});
     dominant.push_back(0);
-    points.push_back({0.0f, 1.6f, 0.0f});
+    points.push_back({1.5f, 1.1f, 0.0f});
+    dominant.push_back(0);
+    points.push_back({0.28f, 0.97f, 0.0f});
     dominant.push_back(0);
     const BoneHull elbow = fit_hull(s, points, dominant, 1);
     GIANT_CHECK(elbow.joint == 1 && elbow.points.size() >= 8 && elbow.points.size() <= k_hull_directions);
@@ -432,14 +435,14 @@ GIANT_TEST("anim: a part's hull holds the vertices it and the joints under it mo
     }
     GIANT_CHECK(std::fabs(lo.x + 0.2f) < 1e-4f && std::fabs(hi.x - 0.2f) < 1e-4f && std::fabs(lo.y) < 1e-4f && std::fabs(hi.y - 0.2f) < 1e-4f &&
                 std::fabs(lo.z + 0.3f) < 1e-4f && std::fabs(hi.z - 0.3f) < 1e-4f);
-    // With the shoulder as its leg: its vertices no higher than the elbow too (0.5 and 0.9 m up), not the one over it.
+    // With the shoulder as its leg: only the one past the elbow beside its box.
     const BoneHull heeled = fit_hull(s, points, dominant, 1, 0);
-    float low = 1e9f, high = -1e9f;
+    Vec3 hlo{1e9f, 1e9f, 1e9f}, hhi{-1e9f, -1e9f, -1e9f};
     for (const Vec3& p : heeled.points) {
-        low = std::min(low, p.y);
-        high = std::max(high, p.y);
+        hlo = {std::min(hlo.x, p.x), std::min(hlo.y, p.y), std::min(hlo.z, p.z)};
+        hhi = {std::max(hhi.x, p.x), std::max(hhi.y, p.y), std::max(hhi.z, p.z)};
     }
-    GIANT_CHECK(!heeled.points.empty() && std::fabs(low + 0.5f) < 1e-4f && std::fabs(high - 0.2f) < 1e-4f);
+    GIANT_CHECK(!heeled.points.empty() && std::fabs(hhi.x - 0.28f) < 1e-4f && std::fabs(hlo.y) < 1e-4f && std::fabs(hhi.y - 0.2f) < 1e-4f);
     // The shoulder's holds the elbow's too (under it), and its own point below.
     const BoneHull shoulder = fit_hull(s, points, dominant, 0);
     float lowest = 1e9f;

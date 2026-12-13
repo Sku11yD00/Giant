@@ -254,7 +254,7 @@ void LimbState::update(const Around& around) {
         std::array<u32, 2> hull_feet{anim::k_no_reach_joint, anim::k_no_reach_joint};
         for (usize i = 0; i < her.limbs.size(); ++i) {
             Limb& limb = her.limbs[i];
-            // A foot's hull (anim::fit_hull: flat under, toes in), turned as the foot is; it stands for the
+            // A foot's hull (anim::fit_hull: flat under, toes and heel in), turned as the foot is; it stands for the
             // capsules of the foot and its toes. (The hulls come first, then the capsules.)
             const bool is_hull = i < sk.hulls.size();
             const anim::BoneHull* hull = is_hull ? &sk.hulls[i] : nullptr;

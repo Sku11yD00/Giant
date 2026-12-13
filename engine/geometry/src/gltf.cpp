@@ -1387,7 +1387,7 @@ bool import_skinned(const cgltf_data& data, const cgltf_skin& skin, const std::v
         for (usize side = 0; side < 2; ++side) {
             const u32 foot = joints.foot[side];
             if (foot == anim::k_no_reach_joint) continue;
-            anim::BoneHull hull = anim::fit_hull(skeleton, bind, dominant, foot, joints.thigh[side]);
+            anim::BoneHull hull = anim::fit_hull(skeleton, bind, dominant, foot, joints.calf[side]);
             if (!hull.points.empty()) out.hulls.push_back(std::move(hull));
         }
     }

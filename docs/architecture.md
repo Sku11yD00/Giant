@@ -2671,8 +2671,13 @@ along walls, walking up steps, sticking to the floor going down them and
 sliding off slopes over its limit. Jolt keeps the speed it was asked for,
 not the one it got, so the character keeps both: how it really moved (a
 wall stops it) and its own speed up or down (so a step up is never taken
-for a leap). A kinematic body inside it lets rays and falling things meet
-it. `PhysicsWorld::clear` keeps characters, made again where they were.
+for a leap). Walking up a slope it can stand on, its speed is lifted onto
+the slope (by the contact's normal; not on a jump's step, and not down a
+slope, where it is stuck to the floor as it goes), so it walks the way it
+was asked and is not turned off along a slope that also leans sideways (a
+giant's instep); past a crest it is stuck back to the ground by as far as
+the lift took it. The lift is not its own speed up or down. A kinematic
+body inside it lets rays and falling things meet it. `PhysicsWorld::clear` keeps characters, made again where they were.
 
 Play mode in the editor (`editor/src/play_state.h`) puts one on what is
 under the camera, turns simulating on and puts the camera at its eyes,
@@ -4475,8 +4480,10 @@ tested against fixed bodies is the answer if it shows). Nothing while not
 simulating. Nothing view-dependent (a headset changes nothing). View
 state: not saved (they follow from the scene, the poses and the sizes).
 Her feet are not capsules: each foot (`find_reach_joints`) gets a convex
-hull fitted at import to the skin its joint and its toes carry
-(`anim::fit_hull`: the farthest vertex along 64 directions, in the foot
+hull fitted at import to the skin its joint and its toes carry, and the
+shin's below the ankle within a fifth of the foot's size round it (a
+heel's underside is often the shin's twist joints'; a skirt's hem is not
+taken) (`anim::fit_hull`: the farthest vertex along 64 directions, in the foot
 joint's bind space), turned and scaled with the foot joint, standing for
 the capsules of the foot and its toes. So her sole is flat, her toes are
 solid to their tips (a capsule ran short of them and round over them) and

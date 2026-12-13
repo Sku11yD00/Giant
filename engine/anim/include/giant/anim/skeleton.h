@@ -185,10 +185,11 @@ struct BoneHull {
     bool operator==(const BoneHull&) const = default;
 };
 inline constexpr usize k_hull_directions = 64;
-// With `leg` (a joint above it, the thigh): the vertices of the leg's other joints that lie no
-// higher than `joint` when bound (y up) too, as a heel's underside is often moved most by the
-// shin's twist joints. None (no points) when fewer than `min_vertices` are taken, or they lie in
-// a plane.
+// With `leg` (a joint above it, the shin): the vertices of the leg's other joints that lie past
+// `joint` when bound, away from `leg` (under the ankle), and within the part's own box and a fifth
+// of its size round it, as a heel's underside is often moved most by the shin's twist joints (a
+// long skirt's hem is not taken). None (no points) when fewer than `min_vertices` are taken, or
+// they lie in a plane.
 BoneHull fit_hull(const Skeleton& skeleton, std::span<const Vec3> bind_positions, std::span<const u16> dominant, u32 joint,
                   u32 leg = ~u32{0}, usize min_vertices = 8);
 
