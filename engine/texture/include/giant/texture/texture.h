@@ -35,6 +35,7 @@
 #include "giant/rhi/rhi.h"
 
 #include <array>
+#include <iosfwd>
 #include <span>
 #include <string>
 #include <vector>
@@ -159,18 +160,29 @@ ColorSummary summarize_color(const Cooked& texture, u32 max_side = 512);
 u64 level_offset(const rhi::TextureDesc& desc, u32 layer, u32 mip);
 
 // The .gtex file: a 64-byte header (magic "GTEX", version, kind, format,
-// size, mips, layers, flags, contents length, and a hash of the header and
-// contents; reserved bytes zero), then the contents as rhi lays them out,
-// so a level can be read from its offset.
+// size, mips, layers, flags, contents length once decompressed, and a hash
+// of the header, the level table and the contents; reserved bytes zero),
+// then a table of each level's compressed length (u64, layer by layer, mip
+// by mip), then the levels in that order, each its own zstd frame with its
+// own checksum: about half the size of the blocks, and a level reads alone
+// (read_file_levels).
 // Empty if the texture is not one read_file would take back (a format the
 // file does not know, contents that do not fit the description).
 std::vector<u8> write_file(const Cooked& texture);
 // False with a reason if the file is not a .gtex this engine reads, is cut
-// short, fails its hash, pairs a kind with a format cooking never gives it,
-// or describes a texture rhi would refuse.
+// short, fails its hash or a level's checksum, pairs a kind with a format
+// cooking never gives it, or describes a texture rhi would refuse.
 bool read_file(std::span<const u8> file, Cooked& out, std::string& error);
+// The levels [first_mip, end_mip) of the first layer, as rhi lays them out
+// (from level_offset(desc, 0, first_mip) on), read and decompressed alone
+// from a .gtex file's stream: what streaming finer levels in needs. `desc`
+// is what the file must describe (from read_file earlier). Each level is
+// checked by its checksum; the whole file's hash only by read_file. False
+// (and `out` empty) with a reason otherwise.
+bool read_file_levels(std::istream& in, const rhi::TextureDesc& desc, u32 first_mip, u32 end_mip, std::vector<u8>& out,
+                      std::string& error);
 
 inline constexpr u32 k_file_header_bytes = 64;
-inline constexpr u32 k_file_version = 2; // 2: colour levels keep their alpha coverage
+inline constexpr u32 k_file_version = 3; // 2: colour levels keep their alpha coverage; 3: levels zstd-compressed
 
 } // namespace giant::texture

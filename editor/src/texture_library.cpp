@@ -836,19 +836,16 @@ void TextureLibrary::stream() {
                         done->error = "its levels are not all kept";
                     }
                 } else {
-                    // The .gtex as cooked: its header, then the contents.
-                    std::error_code ec;
-                    const auto size = std::filesystem::file_size(file, ec);
+                    // The .gtex as cooked: only these levels read and decompressed.
                     std::ifstream in(file, std::ios::binary);
-                    if (ec || !in || size != texture::k_file_header_bytes + rhi::texture_bytes(desc)) {
-                        done->error = "its cooked file changed or is gone";
+                    std::string why;
+                    if (!in) {
+                        done->error = "its cooked file is gone";
+                    } else if (texture::read_file_levels(in, desc, to, from, done->bytes, why) &&
+                               done->bytes.size() == end - begin) {
+                        done->ok = true;
                     } else {
-                        done->bytes.resize(static_cast<usize>(end - begin));
-                        in.seekg(static_cast<std::streamoff>(texture::k_file_header_bytes + begin));
-                        in.read(reinterpret_cast<char*>(done->bytes.data()),
-                                static_cast<std::streamsize>(done->bytes.size()));
-                        done->ok = static_cast<bool>(in);
-                        if (!done->ok) done->error = "its cooked file is cut short";
+                        done->error = "its cooked file changed: " + why;
                     }
                 }
             } catch (const std::exception& ex) {
@@ -951,15 +948,9 @@ void TextureLibrary::make_whole(Ref ref) {
     if (e.contents != nullptr && e.contents->size() == size) {
         all = *e.contents;
     } else if (!e.file.empty()) {
-        std::error_code ec;
-        const auto file_size = std::filesystem::file_size(e.file, ec);
         std::ifstream in(e.file, std::ios::binary);
-        if (!ec && in && file_size == texture::k_file_header_bytes + size) {
-            read.resize(static_cast<usize>(size));
-            in.seekg(static_cast<std::streamoff>(texture::k_file_header_bytes));
-            in.read(reinterpret_cast<char*>(read.data()), static_cast<std::streamsize>(read.size()));
-            if (in) all = read;
-        }
+        std::string why;
+        if (in && texture::read_file_levels(in, e.desc, 0, e.desc.mips, read, why) && read.size() == size) all = read;
     }
     const render::TextureId id = all.empty() ? render::k_no_texture : m_renderer->add_texture(e.desc, all, 0);
     if (id == render::k_no_texture) {

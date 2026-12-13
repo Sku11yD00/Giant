@@ -6,10 +6,13 @@
 #include <bc7enc.h>
 #include <rgbcx.h>
 #include <stb_image.h>
+#include <zstd.h>
 
 #include <algorithm>
+#include <array>
 #include <climits>
 #include <cstring>
+#include <istream>
 #include <mutex>
 
 namespace giant::texture {
@@ -312,37 +315,20 @@ u64 level_offset(const rhi::TextureDesc& desc, u32 layer, u32 mip) {
     return layer_bytes * layer + within;
 }
 
-// The bytes the hash covers: the header up to the hash, then the contents.
+// The bytes the hash covers: the header up to the hash, the level table,
+// then the contents as they are once decompressed.
 constexpr u32 k_hashed_header_bytes = 48;
+constexpr int k_zstd_level = 9; // (19 saves 3% more for 15x the time)
 
-std::vector<u8> write_file(const Cooked& texture) {
-    u32 code = 0;
-    for (const FileFormat& f : k_file_formats) {
-        if (f.format == texture.desc.format) code = f.code;
-    }
-    if (code == 0 || !cooks_to(texture.kind, texture.desc.format) || rhi::texture_desc_problem(texture.desc) != nullptr || texture.contents.empty() ||
-        rhi::texture_contents_problem(texture.desc, texture.contents.size()) != nullptr) {
-        return {};
-    }
-    std::vector<u8> file(k_file_header_bytes + texture.contents.size(), 0);
-    u8* h = file.data();
-    std::memcpy(h, k_magic, 4);
-    put32(h + 4, k_file_version);
-    put32(h + 8, static_cast<u32>(texture.kind));
-    put32(h + 12, code);
-    put32(h + 16, texture.desc.width);
-    put32(h + 20, texture.desc.height);
-    put32(h + 24, texture.desc.mips);
-    put32(h + 28, texture.desc.layers);
-    put32(h + 32, texture.desc.array ? 1u : 0u);
-    put64(h + 40, texture.contents.size());
-    std::memcpy(file.data() + k_file_header_bytes, texture.contents.data(), texture.contents.size());
-    put64(h + 48, hash_bytes(texture.contents, hash_bytes(std::span<const u8>(h, k_hashed_header_bytes))));
-    return file;
+namespace {
+
+// A level's place in the contents: (layer, mip) in rhi's order, layer by layer.
+u64 level_size(const rhi::TextureDesc& desc, u32 mip) {
+    return rhi::level_bytes(desc.format, std::max(1u, desc.width >> mip), std::max(1u, desc.height >> mip));
 }
 
-bool read_file(std::span<const u8> file, Cooked& out, std::string& error) {
-    out = {};
+// The header's fields, checked; `bytes` is the contents' size once decompressed.
+bool parse_header(std::span<const u8> file, Cooked& t, u64& bytes, std::string& error) {
     if (file.size() < k_file_header_bytes || std::memcmp(file.data(), k_magic, 4) != 0) {
         error = "not a .gtex texture";
         return false;
@@ -374,7 +360,7 @@ bool read_file(std::span<const u8> file, Cooked& out, std::string& error) {
         error = "a .gtex texture with reserved header bytes set";
         return false;
     }
-    Cooked t;
+    t = {};
     t.kind = static_cast<Kind>(kind);
     t.desc.width = get32(h + 16);
     t.desc.height = get32(h + 20);
@@ -388,22 +374,171 @@ bool read_file(std::span<const u8> file, Cooked& out, std::string& error) {
         error = std::string("a .gtex texture rhi refuses: ") + problem;
         return false;
     }
-    const u64 bytes = get64(h + 40);
-    if (bytes == 0 || bytes != file.size() - k_file_header_bytes) {
-        error = "a .gtex texture cut short or with extra bytes";
-        return false;
-    }
+    bytes = get64(h + 40);
     if (const char* problem = rhi::texture_contents_problem(t.desc, bytes)) {
         error = std::string("a .gtex texture rhi refuses: ") + problem;
         return false;
     }
-    const std::span<const u8> contents = file.subspan(k_file_header_bytes);
-    if (hash_bytes(contents, hash_bytes(file.first(k_hashed_header_bytes))) != get64(h + 48)) {
+    return true;
+}
+
+// One level's compressed bytes back into `out` (exactly its size), or false.
+bool unpack_level(std::span<const u8> packed, std::span<u8> out) {
+    const unsigned long long size = ZSTD_getFrameContentSize(packed.data(), packed.size());
+    if (size == ZSTD_CONTENTSIZE_ERROR || size == ZSTD_CONTENTSIZE_UNKNOWN || size != out.size() ||
+        ZSTD_findFrameCompressedSize(packed.data(), packed.size()) != packed.size()) {
+        return false;
+    }
+    const size_t got = ZSTD_decompress(out.data(), out.size(), packed.data(), packed.size());
+    return ZSTD_isError(got) == 0 && got == out.size(); // (each frame carries its own checksum, checked here)
+}
+
+} // namespace
+
+std::vector<u8> write_file(const Cooked& texture) {
+    u32 code = 0;
+    for (const FileFormat& f : k_file_formats) {
+        if (f.format == texture.desc.format) code = f.code;
+    }
+    if (code == 0 || !cooks_to(texture.kind, texture.desc.format) || rhi::texture_desc_problem(texture.desc) != nullptr || texture.contents.empty() ||
+        rhi::texture_contents_problem(texture.desc, texture.contents.size()) != nullptr) {
+        return {};
+    }
+    const u32 levels = texture.desc.layers * texture.desc.mips;
+    const usize table = usize{8} * levels;
+    std::vector<u8> file(k_file_header_bytes + table, 0);
+    u8* h = file.data();
+    std::memcpy(h, k_magic, 4);
+    put32(h + 4, k_file_version);
+    put32(h + 8, static_cast<u32>(texture.kind));
+    put32(h + 12, code);
+    put32(h + 16, texture.desc.width);
+    put32(h + 20, texture.desc.height);
+    put32(h + 24, texture.desc.mips);
+    put32(h + 28, texture.desc.layers);
+    put32(h + 32, texture.desc.array ? 1u : 0u);
+    put64(h + 40, texture.contents.size());
+    // Each level its own zstd frame (with its checksum), so a level reads alone.
+    ZSTD_CCtx* context = ZSTD_createCCtx();
+    if (context == nullptr) return {};
+    ZSTD_CCtx_setParameter(context, ZSTD_c_compressionLevel, k_zstd_level);
+    ZSTD_CCtx_setParameter(context, ZSTD_c_checksumFlag, 1);
+    ZSTD_CCtx_setParameter(context, ZSTD_c_contentSizeFlag, 1);
+    u64 at = 0;
+    bool ok = true;
+    for (u32 i = 0; i < levels && ok; ++i) {
+        const u64 size = level_size(texture.desc, i % texture.desc.mips);
+        const usize before = file.size();
+        file.resize(before + ZSTD_compressBound(static_cast<size_t>(size)));
+        const size_t packed = ZSTD_compress2(context, file.data() + before, file.size() - before, texture.contents.data() + at,
+                                             static_cast<size_t>(size));
+        ok = ZSTD_isError(packed) == 0;
+        file.resize(ok ? before + packed : before);
+        put64(file.data() + k_file_header_bytes + usize{8} * i, ok ? packed : 0);
+        at += size;
+    }
+    ZSTD_freeCCtx(context);
+    if (!ok) return {};
+    h = file.data();
+    const u64 header_hash = hash_bytes(std::span<const u8>(file).subspan(k_file_header_bytes, table),
+                                       hash_bytes(std::span<const u8>(h, k_hashed_header_bytes)));
+    put64(h + 48, hash_bytes(texture.contents, header_hash));
+    return file;
+}
+
+bool read_file(std::span<const u8> file, Cooked& out, std::string& error) {
+    out = {};
+    Cooked t;
+    u64 bytes = 0;
+    if (!parse_header(file, t, bytes, error)) return false;
+    const u64 levels = u64{t.desc.layers} * t.desc.mips;
+    const u64 table = 8 * levels;
+    if (file.size() < k_file_header_bytes + table) {
+        error = "a .gtex texture cut short";
+        return false;
+    }
+    u64 packed_total = 0;
+    for (u64 i = 0; i < levels; ++i) packed_total += get64(file.data() + k_file_header_bytes + 8 * i);
+    if (packed_total != file.size() - k_file_header_bytes - table) {
+        error = "a .gtex texture cut short or with extra bytes";
+        return false;
+    }
+    t.contents.resize(static_cast<usize>(bytes));
+    u64 from = k_file_header_bytes + table;
+    u64 to = 0;
+    for (u64 i = 0; i < levels; ++i) {
+        const u64 packed = get64(file.data() + k_file_header_bytes + 8 * i);
+        const u64 size = level_size(t.desc, static_cast<u32>(i % t.desc.mips));
+        if (to + size > bytes || !unpack_level(file.subspan(static_cast<usize>(from), static_cast<usize>(packed)),
+                                               std::span<u8>(t.contents).subspan(static_cast<usize>(to), static_cast<usize>(size)))) {
+            error = "a .gtex texture whose level " + std::to_string(i) + " does not decompress";
+            return false;
+        }
+        from += packed;
+        to += size;
+    }
+    const u64 header_hash = hash_bytes(file.subspan(k_file_header_bytes, static_cast<usize>(table)),
+                                       hash_bytes(file.first(k_hashed_header_bytes)));
+    if (to != bytes || hash_bytes(t.contents, header_hash) != get64(file.data() + 48)) {
         error = "a .gtex texture whose header or contents fail their hash";
         return false;
     }
-    t.contents.assign(contents.begin(), contents.end());
     out = std::move(t);
+    return true;
+}
+
+bool read_file_levels(std::istream& in, const rhi::TextureDesc& desc, u32 first_mip, u32 end_mip, std::vector<u8>& out,
+                      std::string& error) {
+    out.clear();
+    std::array<u8, k_file_header_bytes> head{};
+    in.seekg(0);
+    in.read(reinterpret_cast<char*>(head.data()), static_cast<std::streamsize>(head.size()));
+    Cooked t;
+    u64 bytes = 0;
+    if (!in || !parse_header(head, t, bytes, error)) {
+        if (!in) error = "a .gtex texture cut short";
+        return false;
+    }
+    if (t.desc.width != desc.width || t.desc.height != desc.height || t.desc.format != desc.format ||
+        t.desc.mips != desc.mips || t.desc.layers != desc.layers) {
+        error = "a .gtex texture other than the one expected";
+        return false;
+    }
+    if (first_mip > end_mip || end_mip > desc.mips) {
+        error = "levels past the texture's";
+        return false;
+    }
+    std::vector<u8> table(usize{8} * desc.mips); // (the first layer's levels come first)
+    in.read(reinterpret_cast<char*>(table.data()), static_cast<std::streamsize>(table.size()));
+    if (!in) {
+        error = "a .gtex texture cut short";
+        return false;
+    }
+    u64 at = k_file_header_bytes + u64{8} * desc.layers * desc.mips;
+    for (u32 m = 0; m < first_mip; ++m) at += get64(table.data() + usize{8} * m);
+    u64 total = 0;
+    for (u32 m = first_mip; m < end_mip; ++m) total += level_size(desc, m);
+    out.resize(static_cast<usize>(total));
+    std::vector<u8> packed;
+    u64 to = 0;
+    in.seekg(static_cast<std::streamoff>(at));
+    for (u32 m = first_mip; m < end_mip; ++m) {
+        const u64 size = level_size(desc, m);
+        const u64 length = get64(table.data() + usize{8} * m);
+        if (length > ZSTD_compressBound(static_cast<size_t>(size))) {
+            error = "a .gtex texture whose level table is broken";
+            out.clear();
+            return false;
+        }
+        packed.resize(static_cast<usize>(length));
+        in.read(reinterpret_cast<char*>(packed.data()), static_cast<std::streamsize>(packed.size()));
+        if (!in || !unpack_level(packed, std::span<u8>(out).subspan(static_cast<usize>(to), static_cast<usize>(size)))) {
+            error = in ? "a .gtex texture whose level " + std::to_string(m) + " does not decompress" : "a .gtex texture cut short";
+            out.clear();
+            return false;
+        }
+        to += size;
+    }
     return true;
 }
 

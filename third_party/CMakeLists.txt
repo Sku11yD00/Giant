@@ -102,6 +102,26 @@ target_include_directories(meshoptimizer_lib SYSTEM PUBLIC
 set_target_properties(meshoptimizer_lib PROPERTIES POSITION_INDEPENDENT_CODE ON)
 add_library(third_party::meshoptimizer ALIAS meshoptimizer_lib)
 
+# zstd: the compression of cooked .gtex texture levels (BSD licence). Its
+# library sources only, compiled here outside our warning flags, without its
+# hand-written assembly (one portable build everywhere) and without the
+# legacy and dictionary-builder parts.
+FetchContent_Declare(zstd
+  GIT_REPOSITORY https://github.com/facebook/zstd.git
+  # Shallow clone of the release tag (commit ac66b19e6bd6b83238bf008eecc1298105298532).
+  GIT_TAG v1.5.7
+  GIT_SHALLOW TRUE
+  SOURCE_SUBDIR no-cmake
+)
+FetchContent_MakeAvailable(zstd)
+file(GLOB zstd_sources ${zstd_SOURCE_DIR}/lib/common/*.c ${zstd_SOURCE_DIR}/lib/compress/*.c
+     ${zstd_SOURCE_DIR}/lib/decompress/*.c)
+add_library(zstd_lib STATIC ${zstd_sources})
+target_include_directories(zstd_lib SYSTEM PUBLIC ${zstd_SOURCE_DIR}/lib)
+target_compile_definitions(zstd_lib PRIVATE ZSTD_DISABLE_ASM=1 ZSTD_MULTITHREAD=0 XXH_NAMESPACE=ZSTD_)
+set_target_properties(zstd_lib PROPERTIES POSITION_INDEPENDENT_CODE ON)
+add_library(third_party::zstd ALIAS zstd_lib)
+
 # cgltf: glTF 2.0 reader for mesh import (MIT licence), one header. The
 # implementation is compiled here, outside our warning flags.
 FetchContent_Declare(cgltf
