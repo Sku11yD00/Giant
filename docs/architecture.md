@@ -9179,28 +9179,35 @@ flying.
 
 ## The asset browser (editor UI plan, piece 3)
 
-The Assets panel shows the files under the working folder (paths as
+The Assets panel shows the files under the working folder (UTF-8 paths, as
 entities and materials name them) as coloured tiles or a list: folders on
-the left (those holding assets), a search box (every word in the path), a
-kind filter, sub-folders on or off. Kinds of asset are one list
-(`AssetTypes`, asset_index.h): a name, file endings, a colour, a badge and
-what double-clicking does (place: `create_entity` with the model ahead of
-the camera; open: `open_world`). A new kind is one `add`. A folder holding
-world.json is one asset, a world. Build trees, caches, saves and dot
-folders are not looked into.
+the left (those holding assets), a search box (every word in the path, any
+case), a kind filter, sub-folders on or off. What it shows is
+`EditorState::asset_view`, which `show_assets` sets too (rule 7: the AI can
+"show the rocks folder"). Kinds of asset are one list (`AssetTypes`,
+asset_index.h): a name, file endings, a colour, a badge, a marker file that
+makes a folder one asset (a world: world.json), and the command
+double-clicking one runs with its arguments (a model: `create_entity` ahead
+of the camera; a world: `open_world`). A new kind is one `add` (data, no
+switch to extend); `AssetScanner::add_type` takes more until the first look.
+Build trees, caches, saves, dot folders, links and junctions are not looked
+into; at most 200,000 assets and 50,000 folders.
 
-The files are walked on a worker of the scanner's own (`AssetScanner`),
-never on the main thread (rule 9): the panel asks for a look when it opens
-and every 15 s while open, a look that finds the same files is not swapped
-in, and the old list is freed on the worker. The panel redoes its query only
-when the list, folder, words or kind change, and draws only the rows in
-sight (ImGuiListClipper). Commands: `list_asset_types`, `list_assets`
-(folder, below, search, type, offset, limit) and `rescan_assets` (wait:
-for scripts and tests). At most 200,000 assets are listed.
+Nothing heavy runs on the main thread (rule 9): the files are walked on a
+worker of the scanner's own (when the panel opens, every 30 s while it is
+open, and on `rescan_assets`); a look that finds the same files is not
+swapped in, only the newest asked for runs, and old lists are freed on a
+worker. Searches run on a second worker (`ask`), each answer carrying the
+list it indexes, so the panel draws the last answer until the next lands.
+The tiles, the list and the folder tree draw only the rows in sight
+(ImGuiListClipper). Commands: `list_asset_types`, `list_assets` (folder,
+below, search, type, offset, limit; it starts a first look if none was
+asked), `rescan_assets` (wait: for scripts and tests; the editor pauses) and
+`show_assets`.
 
 Known limit: placing a model imports it on the main thread the first time
-(as + Add's "Model from a file" does); a big model pauses the editor then.
-Thumbnails are piece 4.
+(as + Add's "Model from a file" does, "Frame budget"); a big model pauses
+the editor then. Thumbnails are piece 4.
 
 ## Window events (known limit)
 

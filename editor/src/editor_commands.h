@@ -8,6 +8,7 @@
 #include "giant/render/renderer.h"
 #include "giant/rhi/rhi.h"
 #include "giant/world/scene.h"
+#include "asset_index.h"
 #include "chat.h"
 #include "editor_layout.h"
 #include "mods.h"
@@ -49,7 +50,6 @@ struct BrushSettings {
 };
 
 class MeshLibrary;
-class AssetScanner;
 class TextureLibrary;
 class TerrainMeshes;
 class GroundRelief;
@@ -269,6 +269,8 @@ struct EditorState {
     // The asset browser's list of files under the working folder (asset_index.h);
     // set by main (and tests). Null: list_assets is refused.
     AssetScanner* assets = nullptr;
+    // What the Assets panel shows (show_assets): view state.
+    AssetView asset_view;
     // Material textures cooked from image files (get_textures); set by main
     // (and tests). Null: materials draw their plain values.
     TextureLibrary* textures = nullptr;

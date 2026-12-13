@@ -1,7 +1,7 @@
 // The asset browser's commands (rule 7): what kinds of asset there are, the
 // assets under a folder (by words and kind), and a fresh look at the files.
-// Placing a model is create_entity with its path; opening a world is
-// open_world: the browser runs those.
+// Double-clicking one runs its kind's command (a model: create_entity; a
+// world: open_world); show_assets sets what the Assets panel shows.
 #include "asset_index.h"
 #include "editor_commands.h"
 
@@ -23,22 +23,13 @@ void add(ai::CommandRegistry& registry, ai::CommandDesc desc) {
     GIANT_ASSERT(added, "asset command could not be registered");
 }
 
-const char* action_name(AssetAction a) {
-    switch (a) {
-    case AssetAction::none: return "none";
-    case AssetAction::place: return "place";
-    case AssetAction::open: return "open";
-    }
-    return "none";
-}
-
 } // namespace
 
 void register_asset_commands(ai::CommandRegistry& registry, EditorState& state) {
     add(registry,
         {"list_asset_types",
-         "The kinds of asset the browser knows: name (what list_assets' type takes), label, file endings, and what "
-         "double-clicking one does (place: create_entity with its mesh; open: open_world).",
+         "The kinds of asset the browser knows: name (what list_assets' type takes), label, file endings, and the "
+         "command double-clicking one runs (empty: none; create_entity places a model, open_world opens a world).",
          Json{{"type", "object"}, {"additionalProperties", false}},
          true,
          [&state](const Json&, CommandContext&) {
@@ -48,7 +39,7 @@ void register_asset_commands(ai::CommandRegistry& registry, EditorState& state) 
                  types.push_back({{"name", t.name},
                                   {"label", t.label},
                                   {"extensions", t.extensions},
-                                  {"action", action_name(t.action)},
+                                  {"command", t.command},
                                   {"about", t.about}});
              }
              return CommandResult::success({{"types", std::move(types)}});
@@ -72,6 +63,11 @@ void register_asset_commands(ai::CommandRegistry& registry, EditorState& state) 
          true,
          [&state](const Json& args, CommandContext&) {
              if (state.assets == nullptr) return CommandResult::failure("no asset browser here");
+             if (!state.assets->asked()) { // (no look at the files yet: one starts, rescan_assets waits for it)
+                 std::error_code error;
+                 const std::filesystem::path root = std::filesystem::current_path(error);
+                 if (!error) state.assets->rescan(root);
+             }
              const AssetIndex& index = state.assets->index();
              AssetQuery q;
              q.folder = args.value("folder", std::string{});
@@ -91,7 +87,7 @@ void register_asset_commands(ai::CommandRegistry& registry, EditorState& state) 
              Json assets = Json::array();
              for (usize i = offset; i < found.size() && i < offset + limit; ++i) {
                  const AssetEntry& e = index.entries[found[i]];
-                 assets.push_back({{"path", e.path}, {"name", e.name}, {"type", index.types[e.type].name}, {"bytes", e.bytes}});
+                 assets.push_back({{"path", e.path}, {"name", std::string(e.name())}, {"type", index.types[e.type].name}, {"bytes", e.bytes}});
              }
              Json folders = Json::array();
              if (folder) {
@@ -103,6 +99,7 @@ void register_asset_commands(ai::CommandRegistry& registry, EditorState& state) 
                                             {"assets", std::move(assets)},
                                             {"folders", std::move(folders)},
                                             {"scanning", state.assets->scanning()},
+                                            {"scanned", state.assets->version() > 0},
                                             {"truncated", index.truncated}});
          }});
 
@@ -120,14 +117,53 @@ void register_asset_commands(ai::CommandRegistry& registry, EditorState& state) 
              const std::filesystem::path root = std::filesystem::current_path(error);
              if (error) return CommandResult::failure("the working folder cannot be read: " + error.message());
              state.assets->rescan(root);
-             if (args.value("wait", false)) {
-                 state.assets->finish();
-                 state.assets->poll();
-             }
+             if (args.value("wait", false)) state.assets->finish();
              const AssetIndex& index = state.assets->index();
              return CommandResult::success({{"scanning", state.assets->scanning()},
                                             {"assets", index.entries.size()},
                                             {"folders", index.folders.size()}});
+         }});
+
+    add(registry,
+        {"show_assets",
+         "Sets what the Assets panel shows and opens it: a folder (\"\" the working folder), sub-folders' assets too "
+         "or not, search words, a kind (list_asset_types; \"\" any), and the asset picked there (its path). Fields "
+         "left out stay as they are. View state: not undoable.",
+         Json{{"type", "object"},
+              {"additionalProperties", false},
+              {"properties",
+               {{"folder", {{"type", "string"}, {"maxLength", 1024}}},
+                {"below", {{"type", "boolean"}}},
+                {"search", {{"type", "string"}, {"maxLength", 255}}},
+                {"type", {{"type", "string"}, {"maxLength", 64}}},
+                {"select", {{"type", "string"}, {"maxLength", 1024}}}}}},
+         false,
+         [&state](const Json& args, CommandContext&) {
+             if (state.assets == nullptr) return CommandResult::failure("no asset browser here");
+             AssetView view = state.asset_view;
+             if (args.contains("folder")) {
+                 view.query.folder = args["folder"].get<std::string>();
+                 while (!view.query.folder.empty() && view.query.folder.back() == '/') view.query.folder.pop_back();
+                 if (state.assets->version() > 0 && !state.assets->index().find_folder(view.query.folder)) {
+                     return CommandResult::failure("no folder '" + view.query.folder + "' among the assets");
+                 }
+             }
+             if (args.contains("type")) {
+                 view.query.type = args["type"].get<std::string>();
+                 if (!view.query.type.empty() && state.assets->types().find(view.query.type) == nullptr) {
+                     return CommandResult::failure("no asset type '" + view.query.type + "'; list_asset_types lists them");
+                 }
+             }
+             if (args.contains("below")) view.query.below = args["below"].get<bool>();
+             if (args.contains("search")) view.query.search = args["search"].get<std::string>();
+             if (args.contains("select")) view.selected = args["select"].get<std::string>();
+             state.asset_view = std::move(view);
+             (void)state.layout.set_open("Assets", true);
+             return CommandResult::success({{"folder", state.asset_view.query.folder},
+                                            {"below", state.asset_view.query.below},
+                                            {"search", state.asset_view.query.search},
+                                            {"type", state.asset_view.query.type},
+                                            {"selected", state.asset_view.selected}});
          }});
 }
 

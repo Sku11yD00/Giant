@@ -1,12 +1,12 @@
 // The Assets panel (editor UI plan, piece 3): the files under the working
 // folder as tiles, like Unreal's Content Browser and Godot's FileSystem dock.
 // Folders on the left, a search box and a kind filter on top, tiles (or a
-// list) on the right, each coloured by its kind (AssetTypes). Double-click a
-// model to place it ahead of the camera (create_entity), a world to open it
-// (open_world); right-click for the same and to copy its path. What it shows
-// comes from the AssetScanner's last look (a worker's): the panel only asks
-// it questions, redone when the list, the folder, the words or the kind
-// change, never every frame.
+// list) on the right, each coloured by its kind (AssetTypes). Double-click
+// one to run its kind's command (a model: placed ahead of the camera; a
+// world: opened); right-click for the same and to copy its path. What it
+// shows is EditorState::asset_view (show_assets sets it too); the search runs
+// on the scanner's worker (AssetScanner::ask) whenever the view or the list
+// changes, never on the main thread, and only the rows in sight are drawn.
 #pragma once
 
 #include "../asset_index.h"
@@ -16,6 +16,7 @@
 
 #include <array>
 #include <string>
+#include <unordered_set>
 #include <vector>
 
 namespace giant::editor {
@@ -27,35 +28,32 @@ public:
     // Inside the Assets panel's window.
     void draw();
 
-    // Double-click's action on one asset (by the command it runs).
-    void use(const AssetEntry& entry, const AssetType& type);
-
 private:
     void draw_bar(const AssetIndex& index);
-    void draw_folders(const AssetIndex& index, u32 folder);
-    void draw_tiles(const AssetIndex& index);
-    void draw_list(const AssetIndex& index);
+    void draw_folders(const AssetIndex& index);
+    void draw_tiles(const AssetAnswer& answer);
+    void draw_list(const AssetAnswer& answer);
     void context_menu(const AssetEntry& entry, const AssetType& type);
-    void refresh(const AssetIndex& index);
+    void use(const AssetEntry& entry, const AssetType& type);
+    void show(const ai::Json& args);
     void run(const char* command, const ai::Json& args = ai::Json::object());
 
     ai::CommandRegistry& m_commands;
     EditorState& m_state;
-    std::string m_folder;                // "" the working folder
-    bool m_below = true;                 // sub-folders' assets too
-    std::array<char, 256> m_search{};
-    std::string m_type;                  // "" any
+    std::array<char, 256> m_search{};    // the box (show_assets' search is copied in when it differs)
     bool m_tiles = true;
     float m_tile_size = 5.5f;            // in font heights
-    std::string m_selected;              // its path
 
-    // The query's result, kept until what it depends on changes.
-    std::vector<u32> m_shown;
-    u64 m_shown_version = ~u64{0};
-    std::string m_shown_folder, m_shown_search, m_shown_type;
-    bool m_shown_below = true;
+    AssetQuery m_asked;                  // the newest search asked for
+    u64 m_asked_version = ~u64{0};       // and the list it was asked of
     bool m_scanned = false;              // a first look asked for
     double m_next_look = 0.0;            // when to look at the files again (while open)
+
+    // The folder tree's rows in sight (opened folders' children), redone when the list or an opening changes.
+    std::unordered_set<std::string> m_open_folders{""};
+    std::vector<u32> m_folder_rows;
+    u64 m_rows_version = ~u64{0};
+    bool m_rows_stale = true;
 };
 
 } // namespace giant::editor
