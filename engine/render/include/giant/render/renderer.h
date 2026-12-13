@@ -2393,8 +2393,6 @@ private:
     u32 m_shadow_draws = 0; // this frame
     rhi::PipelineHandle m_shadow_mesh; // invalid without mesh shaders
     rhi::PipelineHandle m_shadow_vertex;
-    rhi::PipelineHandle m_shadow_relief; // skin relief's refined triangles to the sun's pages
-    bool m_shadow_relief_casts = false;  // the sun's pages were drawn with relief's triangles (a change redraws them)
     rhi::PipelineHandle m_shadow_mesh_cut; // cut-out materials' shadows
     rhi::PipelineHandle m_shadow_vertex_cut;
     u64 m_shadow_cut_outs = 0xcbf29ce484222325ull; // the frame's cut-out materials, hashed (a change redraws all pages)

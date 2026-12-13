@@ -293,8 +293,7 @@ inline constexpr u32 k_args_raster = 48; // mesh dispatch (12 bytes), then a dra
 inline constexpr u32 k_args_relief_pick = 96;    // dispatch: a thread per entry of the raster pass
 inline constexpr u32 k_args_relief_groups = 112; // dispatch: a group per candidate cluster
 inline constexpr u32 k_args_relief_draw = 128;   // draw: three vertices per refined triangle
-inline constexpr u32 k_args_relief_all = 144;    // draw: the same, all of the frame's so far (the sun's pages)
-inline constexpr u32 k_args_bytes = 160;
+inline constexpr u32 k_args_bytes = 144;
 
 struct CullPush {
     u32 frame;

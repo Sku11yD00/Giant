@@ -390,7 +390,7 @@ Renderer::~Renderer() {
           m_resolve_spread, m_resolve_direct_spread, m_subsurface_pass, m_hair_pose, m_hair_shadow_front,
           m_hair_shadow_sums, m_hair_light_pass, m_hair_front, m_hair_draw, m_hair_composite, m_hair_depth_pass,
           m_relief_step, m_relief_pick, m_relief_need, m_relief_emit, m_raster_relief[0], m_raster_relief[1],
-          m_raster_relief[2], m_shadow_relief}) {
+          m_raster_relief[2]}) {
         m_device.destroy(p);
     }
     for (const rhi::BufferHandle b : {m_relief_patches, m_relief_triangles, m_relief_candidates}) m_device.destroy(b);
@@ -729,15 +729,6 @@ bool Renderer::init() {
     shadow.cull = rhi::CullMode::none;
     shadow.name = "clusters to shadow pages (vertex)";
     m_shadow_vertex = m_device.create_pipeline(shadow);
-    {
-        rhi::GraphicsPipelineDesc d = shadow;
-        d.vertex = shaders::raster_relief_shadow_vs();
-        d.name = "skin relief to shadow pages";
-        m_shadow_relief = m_device.create_pipeline(d);
-        if (!m_shadow_relief.valid()) {
-            log_warning("render", "skin relief's shadow pipeline failed; the sun's pages hold the plain triangles alone");
-        }
-    }
     rhi::GraphicsPipelineDesc shadow_cut = shadow;
     shadow_cut.vertex = shaders::raster_cut_vs();
     shadow_cut.pixel = shaders::raster_shadow_cut_ps();
@@ -3473,12 +3464,6 @@ void Renderer::plan_shadows(const FrameInput& frame, bool on) {
         m_shadows->invalidate_all();
         m_local_shadows->invalidate_all();
     }
-    // Skin relief's rounded triangles cast onto the sun's pages (draw_shadows): turned on or off,
-    // the pages drawn with or without them are drawn again.
-    if (const bool relief_casts = frame.settings.skin_relief && m_shadow_relief.valid(); relief_casts != m_shadow_relief_casts) {
-        m_shadow_relief_casts = relief_casts;
-        m_shadows->invalidate_all();
-    }
     // Casters grow by a share of a texel (grow_pixels): pages drawn with
     // another share are drawn again (a setting changed: rare).
     if (const float grow = grow_of(frame.settings); grow != m_shadow_grow) {
@@ -3881,23 +3866,6 @@ void Renderer::draw_shadows(rhi::CommandList& cmd, FrameData& data, const FrameI
     const double range = m_shadows->desc().depth_range;
     const DVec3 camera_light = m_shadows->to_light(frame.view.position);
     const double depth_offset = m_shadows->depth_offset(frame.view.position);
-    // Skin relief's refined triangles cast too (vs_relief_shadow): the main view's lists of them
-    // as its raster passes left them (the counters' copy for the stats and a mirror's culling,
-    // which adds its streaming requests, used them since). They are the view's, refined by how
-    // near the camera each patch is: a page keeps the relief it was drawn with until it is drawn
-    // again (her moving, or relief turned on or off: plan_shadows).
-    //   Only levels whose texels are fine enough for the rounding to show, from the largest
-    // skinned instance's size (k_relief_shadow_share of its ball): a person's skin rounds under a
-    // millimetre between corners, a giant's by tens of centimetres. A person casts none of it.
-    constexpr double k_relief_shadow_share = 0.004;
-    const bool relief = data.relief && m_shadow_relief.valid();
-    if (relief) {
-        cmd.barrier(m_cull.args, rhi::ResourceState::indirect_argument);
-        cmd.barrier(m_cull.counters, rhi::ResourceState::shader_read);
-        cmd.barrier(m_cull.visible, rhi::ResourceState::shader_read);
-        cmd.barrier(m_relief_patches, rhi::ResourceState::shader_read);
-        cmd.barrier(m_relief_triangles, rhi::ResourceState::shader_read);
-    }
     for (u32 level = 0; level < m_shadows->levels() && data.instance_count > 0; ++level) {
         i32 x0 = std::numeric_limits<i32>::max(), y0 = x0;
         i32 x1 = std::numeric_limits<i32>::min(), y1 = x1;
@@ -4038,23 +4006,6 @@ void Renderer::draw_shadows(rhi::CommandList& cmd, FrameData& data, const FrameI
             } else {
                 cmd.draw_indirect(c.args, gpu::k_args_raster + 16);
             }
-            ++m_shadow_draws;
-        }
-        if (relief && texel <= m_skin_largest * k_relief_shadow_share) {
-            // (Over the plain triangles of the same clusters, which the shadow culling drew: the
-            // nearer of the two to the sun is kept, so the rounded surface's outline casts.)
-            cmd.set_pipeline(m_shadow_relief);
-            gpu::RasterPush rr = r;
-            rr.visible = m_device.read_descriptor(m_cull.visible);
-            rr.visible_offset = 0;
-            rr.relief_patches = m_device.read_descriptor(m_relief_patches);
-            rr.relief_triangles = m_device.read_descriptor(m_relief_triangles);
-            rr.relief_counters = m_device.read_descriptor(m_cull.counters);
-            rr.skin_looks = data.skin_looks.descriptor;
-            rr.skin_looks_offset = data.skin_looks.offset;
-            rr.skin_look_count = data.skin_look_count;
-            cmd.push(rr);
-            cmd.draw_indirect(m_cull.args, gpu::k_args_relief_all);
             ++m_shadow_draws;
         }
         cmd.end_render_pass();

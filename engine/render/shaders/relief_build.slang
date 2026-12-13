@@ -38,7 +38,6 @@ static const uint k_slot_relief_need_wrapped = 81;
 static const uint k_args_relief_pick = 96;
 static const uint k_args_relief_groups = 112;
 static const uint k_args_relief_draw = 128;
-static const uint k_args_relief_all = 144;
 static const float k_relief_first_growth = 1.5; // src/relief.h
 
 // relief.h's relief_expected_need: what the frame is expected to take at a
@@ -153,7 +152,6 @@ void cs_step(uint3 id : SV_DispatchThreadID) {
     const uint count = end > first ? end - first : 0u;
     counters().Store((k_slot_relief_first + 1u) * 4u, count);
     args.Store4(k_args_relief_draw, uint4(count * 3u, 1u, 0u, 0u));
-    args.Store4(k_args_relief_all, uint4(end * 3u, 1u, 0u, 0u)); // (both passes' so far: raster.slang's vs_relief_shadow)
     RWByteAddressBuffer history = write_buffer(push.candidates);
     for (uint k = 0u; k < k_relief_steps; ++k) {
         history.Store(history_at(k), need_at(k));

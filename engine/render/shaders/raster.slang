@@ -285,10 +285,17 @@ VsOut vs_main(uint vertex_id : SV_VertexID, uint instance_id : SV_InstanceID) {
 // vertices each, worked out from the patch's corners. Skinned meshes never
 // sway nor grow. The visibility buffer holds the plain entry and the
 // refined triangle (k_relief_refined and its index).
-VsOut relief_vertex(uint index, uint corner, bool displaced) {
+[shader("vertex")]
+VsOut vs_relief(uint vertex_id : SV_VertexID) {
     VsOut o;
     o.position = float4(0.0, 0.0, 0.0, 1.0);
     o.vis = uint2(0, 0);
+    const uint2 drawn = read_buffer(push.relief_counters).Load2(77u * 4u); // gpu::k_slot_relief_first
+    const uint nth = vertex_id / 3u;
+    if (nth >= drawn.y) {
+        return o;
+    }
+    const uint index = drawn.x + nth;
     const ReliefTriangle rt = relief_triangle(push.relief_patches, push.relief_triangles, index);
     if (!rt.valid) {
         return o;
@@ -301,53 +308,16 @@ VsOut relief_vertex(uint index, uint corner, bool displaced) {
     const Frame f = load_frame(push.frame, push.frame_offset);
     ByteAddressBuffer pool = read_buffer(f.pool);
     const uint3 corners = cluster_triangle(pool, base, cluster, rt.triangle);
-    ReliefLook look = relief_look(read_buffer(push.materials), material_at(inst), push.skin_looks,
-                                  push.skin_looks_offset, push.skin_look_count);
-    if (!displaced) look.map = k_relief_no_texture;
+    const ReliefLook look = relief_look(read_buffer(push.materials), material_at(inst), push.skin_looks,
+                                        push.skin_looks_offset, push.skin_look_count);
     float3 at;
     const ReliefVertex v = relief_point(relief_corner(pool, base, cluster, corners.x), relief_corner(pool, base, cluster, corners.y),
                                         relief_corner(pool, base, cluster, corners.z), rt.segments, rt.n,
-                                        relief_grid_point(rt.n, rt.local, corner), look, at);
+                                        relief_grid_point(rt.n, rt.local, vertex_id % 3u), look, at);
     // (Through clip_position's own world_at and clip_at: a corner lands where the plain vertex does.)
     o.position = clip_at(f, world_at(inst, v.p));
     o.vis = uint2(rt.entry + 1u, k_relief_refined | index);
     return o;
-}
-
-[shader("vertex")]
-VsOut vs_relief(uint vertex_id : SV_VertexID) {
-    const uint2 drawn = read_buffer(push.relief_counters).Load2(77u * 4u); // gpu::k_slot_relief_first
-    const uint nth = vertex_id / 3u;
-    if (nth >= drawn.y) {
-        VsOut o;
-        o.position = float4(0.0, 0.0, 0.0, 1.0);
-        o.vis = uint2(0, 0);
-        return o;
-    }
-    return relief_vertex(drawn.x + nth, vertex_id % 3u, true);
-}
-
-// The same refined triangles cast the sun's shadow (ps_shadow): all of the frame's, both raster
-// passes' (the list from 0 to gpu::k_slot_relief_triangles, at most its capacity; drawn by
-// gpu::k_args_relief_all). A giant's plain triangles are metres across, and their outline in the
-// shadow pages is a polygon where the view shows her rounded: the shadow a breast throws on her
-// ribs had a corner at each of them. Rounded only, without the displacement map: shading looks
-// its shadows up on the flat triangle lifted to the curved surface (resolve.slang's
-// terminator_point, at least as far out as relief's rounding), never on the map's bumps, which
-// would shade the skin facing the sun with specks of its own.
-[shader("vertex")]
-VsOut vs_relief_shadow(uint vertex_id : SV_VertexID) {
-    uint bytes;
-    read_buffer(push.relief_triangles).GetDimensions(bytes);
-    const uint listed = min(read_buffer(push.relief_counters).Load(73u * 4u), bytes / 4u); // gpu::k_slot_relief_triangles
-    const uint nth = vertex_id / 3u;
-    if (nth >= listed) {
-        VsOut o;
-        o.position = float4(0.0, 0.0, 0.0, 1.0);
-        o.vis = uint2(0, 0);
-        return o;
-    }
-    return relief_vertex(nth, vertex_id % 3u, false);
 }
 
 // The vertex shader for cut-out materials: the same, with uvs.
