@@ -50,6 +50,7 @@ public:
         normal,          // tangent-space normal map, BC5
         roughness_metal, // glTF metallic-roughness (G, B), BC5, widened by `normal`'s detail
         occlusion,       // glTF occlusion (R), BC4
+        flow,            // a direction in the image (hair's flow map: R, G as slopes), BC5, weighted by `second`'s coverage
     };
     static const char* to_string(Slot slot);
 
@@ -64,7 +65,8 @@ public:
         // `path` is the roughness image and `second` the metalness one ("" for none); 2,
         // `path` is the metalness image and there is no roughness one. 0: a packed image.
         u8 grey = 0;
-        std::string second; // roughness_metal: the metalness image; base_color: an opacity image (grey) that becomes its alpha
+        std::string second; // roughness_metal: the metalness image; base_color: an opacity image (grey) that becomes its alpha;
+                        // flow: what says where strands are (grey 1: an opacity image; 2: a colour image's alpha)
         Key() = default;
         Key(std::string path_, Slot slot_, bool green_down_ = false, std::string normal_ = {})
             : path(std::move(path_)), slot(slot_), green_down(green_down_), normal(std::move(normal_)) {}
@@ -137,6 +139,11 @@ public:
     Ref request(const world::SkinLook& skin);
     // Skin relief's displacement map (heights in red, cooked as one channel; k_no_ref for none).
     Ref request_displacement(const world::SkinLook& skin);
+    // Hair cards' own maps: the flow map (linear slopes, its green flipped by flow_green_down,
+    // averaged in smaller levels only where `maps` says strands are: its opacity image, else its
+    // colour image's alpha), the root and ID maps (linear, red, one channel each); k_no_ref for
+    // each it does not have.
+    std::array<Ref, 3> request(const world::HairCardLook& hair, const world::MaterialMaps& maps);
     // Its renderer id once ready and uploaded; k_no_texture before (or on
     // failure, once unloaded, or without a renderer).
     render::TextureId id(Ref ref) const;
@@ -201,6 +208,8 @@ public:
     static void pack_grey(texture::Image& image, bool is_metal, const texture::Image* metal, bool named);
     // A colour image's alpha made its own times a grey opacity image's (white: there; any size).
     static void take_opacity(texture::Image& image, const texture::Image& opacity);
+    // The same with another image's alpha (`of_alpha`) or red.
+    static void take_coverage(texture::Image& image, const texture::Image& cover, bool of_alpha);
 
 private:
     struct Done;

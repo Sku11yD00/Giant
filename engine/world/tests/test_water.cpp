@@ -46,6 +46,20 @@ GIANT_TEST("water: a lake is inside its shore, a river along its path, the sea e
     GIANT_CHECK(!water_at(waters, 50.0, 111.0));
     GIANT_CHECK(water_at(waters, 99.0, 114.0)); // wide at its end
     GIANT_CHECK(!water_at(waters, 1.0, 106.0)); // narrow at its start
+    // Its ends cut square across, as it is drawn: none past its first or last point, even within its width.
+    GIANT_CHECK(water_at(waters, 0.5, 100.0) && !water_at(waters, -2.0, 100.0) && !water_at(waters, -0.1, 103.0));
+    GIANT_CHECK(water_at(waters, 99.5, 110.0) && !water_at(waters, 102.0, 100.0) && !water_at(waters, 100.5, 110.0));
+    // Where it narrows at a point inside it, past the point it is as narrow as the stretch beyond (as
+    // drawn), not the wide stretch's width rounded on past the point; outside a bend, the wedge between
+    // the two stretches is water.
+    Water narrows = river();
+    narrows.path = {{0.0, 0.0, 10.0f, 5.0f}, {50.0, 0.0, 10.0f, 5.0f}, {52.0, 0.0, 2.0f, 5.0f}, {100.0, 0.0, 2.0f, 5.0f}};
+    const std::vector<Water> n{narrows};
+    GIANT_CHECK(water_at(n, 49.0, 4.5) && !water_at(n, 53.0, 3.5) && water_at(n, 53.0, 0.5));
+    Water bend = river();
+    bend.path = {{0.0, 0.0, 10.0f, 5.0f}, {50.0, 0.0, 10.0f, 5.0f}, {50.0, 50.0, 10.0f, 5.0f}};
+    const std::vector<Water> b{bend};
+    GIANT_CHECK(water_at(b, 52.0, -2.0) && water_at(b, 53.0, 3.0) && !water_at(b, 56.0, -4.0));
     // The sea is everywhere; a lake over it still wins where it is higher.
     Water sea;
     sea.name = "sea";

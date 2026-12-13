@@ -4,6 +4,7 @@
 #include "giant_test.h"
 
 #include <cmath>
+#include <cstdio>
 #include <limits>
 #include <string>
 #include <vector>
@@ -1574,6 +1575,71 @@ GIANT_TEST("world: hair cards save and load with entities, scatter items and kit
     GIANT_CHECK(!load_scene(save_scene(both), one).has_value());
     GIANT_CHECK(one.find(1) && one.find(1)->material.skin && !one.find(1)->material.hair_cards);
     GIANT_CHECK(one.find(2) && one.find(2)->material.eye && !one.find(2)->material.hair_cards);
+}
+
+GIANT_TEST("world: hair cards keep Character Creator's maps, ID shifts, root to tip colours and dyes, written only "
+           "when set and checked on load") {
+    // A plain look writes none of them (so other hair saves as before).
+    Scene plain;
+    Entity bare = named("Hair");
+    bare.material.hair_cards = HairCardLook{};
+    plain.add(bare);
+    const std::string plain_text = save_scene(plain);
+    for (const char* key : {"flow_map", "flow_green_down", "root_map", "id_map", "id_shift_dark", "id_shift_light", "recolor",
+                            "root_tip", "root_color", "tip_color", "dyes"}) {
+        GIANT_CHECK(plain_text.find(std::string("\"") + key + "\"") == std::string::npos);
+    }
+    Scene scene;
+    Entity hair = named("Hair");
+    HairCardLook look;
+    look.flow_map = "hair/flow.png";
+    look.flow_green_down = true;
+    look.root_map = "hair/root.png";
+    look.id_map = "hair/id.png";
+    look.id_shift_dark = 0.125f;
+    look.id_shift_light = -0.25f;
+    look.recolor = 1.0f;
+    look.root_tip = 0.5f;
+    look.root_color = {0.1f, 0.05f, 0.025f};
+    look.tip_color = {0.25f, 0.125f, 0.0625f};
+    look.dyes[0].color = {0.75f, 0.5f, 0.25f};
+    look.dyes[0].strength = 0.5f;
+    look.dyes[0].from = 0.25f;
+    look.dyes[0].peak = 0.5f;
+    look.dyes[0].to = 0.75f;
+    look.dyes[0].root_mask = 0.875f;
+    look.dyes[0].root_mask_invert = 0.125f;
+    look.dyes[1].strength = 0.25f;
+    hair.material.hair_cards = look;
+    scene.add(hair);
+    const std::string text = save_scene(scene);
+    Scene loaded;
+    GIANT_CHECK(!load_scene(text, loaded).has_value());
+    GIANT_CHECK(loaded.find(1) && loaded.find(1)->material.hair_cards == look);
+    GIANT_CHECK(save_scene(loaded) == text);
+    // One dye given: the second keeps its default (none).
+    Scene one_dye;
+    GIANT_CHECK(!load_scene(R"({"format": "giant-scene", "version": 1, "entities": [{"id": 1, "material": {"hair_cards": )"
+                            R"({"dyes": [{"strength": 1, "from": 0, "peak": 0.5, "to": 1}]}}}]})",
+                            one_dye)
+                     .has_value());
+    const Entity* e = one_dye.find(1);
+    GIANT_CHECK(e != nullptr && e->material.hair_cards && e->material.hair_cards->dyes[0].strength == 1.0f &&
+                e->material.hair_cards->dyes[0].peak == 0.5f && e->material.hair_cards->dyes[1] == HairDye{});
+    for (const char* bad_look :
+         {R"({"id_shift_dark": 0.75})", R"({"id_shift_light": -0.6})", R"({"recolor": 2})", R"({"root_tip": -0.5})",
+          R"({"root_color": [2, 0, 0]})", R"({"tip_color": [0, 0]})", R"({"flow_map": 3})", R"({"flow_green_down": 1})",
+          R"({"dyes": {}})", R"({"dyes": [{}, {}, {}]})", R"({"dyes": [{"strength": 2}]})",
+          R"({"dyes": [{"from": 0.5, "peak": 0.25, "to": 0.75}]})", R"({"dyes": [{"hue": 1}]})",
+          R"({"dyes": [{"root_mask_invert": 1.5}]})"}) {
+        Scene bad;
+        const std::string json =
+            std::string(R"({"format": "giant-scene", "version": 1, "entities": [{"id": 1, "material": {"hair_cards": )") +
+            bad_look + "}}]}";
+        const auto error = load_scene(json, bad);
+        GIANT_CHECK(error.has_value() && contains(error->message, "hair_cards"));
+        if (!error.has_value()) std::printf("    loaded: %s\n", bad_look);
+    }
 }
 
 GIANT_TEST("world: key binds save and load with a scene and a world, only when there are some, and are checked") {

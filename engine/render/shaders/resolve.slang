@@ -154,7 +154,8 @@ float2 uv_step(float4 there, float2 uv_here, float2 uv0, float2 uv1, float2 uv2,
 // What a pixel shows, rebuilt from the visibility buffer.
 struct Hit {
     float3 world;  // camera-relative
-    float3 shadow_world; // where shadows are looked up: world, but skin relief's flat triangle under it
+    float3 shadow_world; // where shadows are looked up: world, but skin relief's flat triangle under it, and
+                         // skin's lifted to the curved surface its corners' normals describe (terminator_point)
     float3 n;      // unit
     float2 uv;     // the mesh's texture coordinates here
     float2 uv_dx;  // and their change to the next pixel right and down (ray
@@ -208,6 +209,9 @@ Hit no_hit() {
 // looked up at moves out to the curved surface the corners' normals describe: each corner's
 // tangent plane through the point, blended by the barycentrics (`w`). Nothing moves on a flat
 // triangle or where the surface bends inward; the most it moves is a share of the triangle.
+// (So on convex skin a contact shadow starts that much off the surface: a few centimetres on a
+// giant's metre-wide triangles, under a millimetre on a person's. Contact shadows, which are
+// looked up on screen, still draw the touch itself.)
 float3 terminator_point(float3 p, float3 a, float3 b, float3 c, float3 na, float3 nb, float3 nc, float3 w) {
     const float da = min(0.0, dot(p - a, na));
     const float db = min(0.0, dot(p - b, nb));
@@ -497,7 +501,9 @@ void apply_textures(Hit s, inout float3 base, inout float rough, inout float met
 static const float k_max_anisotropy = 16.0;
 
 void texture_feedback(Extras e, Frame f, Hit s, uint2 pixel) {
-    if (s.material >= e.feedback_materials || (all(s.textures == k_no_texture) && (s.flags & k_material_skin) == 0u)) {
+    // (Skin's detail maps and hair cards' own maps are asked for by it too.)
+    if (s.material >= e.feedback_materials ||
+        (all(s.textures == k_no_texture) && (s.flags & (k_material_skin | k_material_hair_cards)) == 0u)) {
         return;
     }
     if (((pixel.x & 3u) | ((pixel.y & 3u) << 2u)) != (f.frame_number & 15u)) {
@@ -759,7 +765,7 @@ float3 shade(Extras e, Frame f, float3 world, float3 n, float3 base, float rough
 // parts (x how much, y mm of the profile per metre; x 0: none), from
 // shadowed lights only (the others' tiles do not say how thick it is).
 // `shadow_world`: where its shadows and thickness are looked up (skin relief's flat point;
-// else `world`).
+// else `world`; skin's lifted by terminator_point).
 float3 local_lighting(Extras e, Frame f, float2 position, float3 world, float3 shadow_world, float3 n, float3 surface_n,
                       float3 base, float rough, float metal, float variance, Lobes lobes, float2 skin_through,
                       out float3 diffuse_part) {
@@ -1242,7 +1248,27 @@ float3 through_skin(float3 base, float3 n, float3 l, float3 light, float thickne
     return skin_transmittance(thickness * mm_per_metre) * base * (saturate(0.3 - dot(n, l)) / k_pi) * light;
 }
 
-static const uint k_hair_card_look_bytes = 48; // gpu::HairCardLook
+static const uint k_hair_card_look_bytes = 192; // gpu::HairCardLook
+
+// A hair dye (gpu::HairCardLook::Dye at `at`) on a strand of ID `id` (0 to 1) `along` its
+// length (0 the root): its colour, and how much of it shows (rising over its range up to its
+// peak and falling past it, by its strength, kept to one end by the root map as it says).
+// `sharp` (0 to 1): how far the ID map's texels are a pixel's own; where they blur together
+// (its coarser levels average neighbouring strands' IDs, which are no strand's) it shows as
+// much as it covers of evenly spread IDs instead, so far hair keeps the dye's share and does
+// not take on whatever dye the average falls in.
+float4 hair_dye(ByteAddressBuffer looks, uint at, float id, float along, float sharp) {
+    const float4 c = asfloat(looks.Load4(at));      // colour, strength
+    const float4 r = asfloat(looks.Load4(at + 16)); // from, peak, to, root mask
+    const float invert = asfloat(looks.Load(at + 32));
+    // (A side of no width is a step: the peak's own ID always takes it whole.)
+    const float rise = saturate((id - r.x) / max(r.y - r.x, 1e-4) + (r.y - r.x < 1e-4 ? 1.0 : 0.0));
+    const float fall = saturate((r.z - id) / max(r.z - r.y, 1e-4) + (r.z - r.y < 1e-4 ? 1.0 : 0.0));
+    const float in_range = id <= r.y ? rise : fall;
+    const float share = 0.5 * (r.z - r.x);
+    const float end = lerp(along, 1.0 - along, invert);
+    return float4(c.rgb, saturate(c.w * lerp(share, in_range, sharp) * lerp(1.0, end, r.w)));
+}
 
 // Hair on cards (Material::hair_card_look, gpu::HairCardLook): the
 // strands' direction and highlights for hair_light, and the hair's colour
@@ -1251,6 +1277,13 @@ static const uint k_hair_card_look_bytes = 48; // gpu::HairCardLook
 // neighbours' (a smooth step from strand to strand; fading out from where
 // a strand is four pixels wide to two, so far hair does not shimmer), and
 // the deep strands (`depth`: the occlusion map, white on top) dimmer.
+// Character Creator's maps, where the look has them (one texture read
+// each, through the pixel's own uv footprint): the flow map turns the
+// strands' direction texel by texel, the root map says how far along its
+// strand a texel is, the ID map numbers the strands in the hash's place
+// (its mips fade the streaks far off) and moves their highlights by the
+// look's ID shifts; and with `recolor` the colour map's lightness is
+// coloured root to tip and dyed by ID.
 // Off (`flags` not hair cards, or no such look): `k` and `base` as they were.
 void hair_cards(Extras e, Hit s, float3 n, float depth, inout Lobes k, inout float3 base, inout float metal) {
     const uint look = (s.flags >> k_material_look_shift) & 255u;
@@ -1261,14 +1294,25 @@ void hair_cards(Extras e, Hit s, float3 n, float depth, inout Lobes k, inout flo
     const uint at = e.hair_card_looks_offset + (look - 1u) * k_hair_card_look_bytes;
     const float4 a = asfloat(looks.Load4(at));      // shine, second_shine, shift, backlight
     const float4 b = asfloat(looks.Load4(at + 16)); // root_darkness, strands, variation, depth_shade
-    const float2 c = asfloat(looks.Load2(at + 32)); // along_u, flip
+    const float4 c = asfloat(looks.Load4(at + 32)); // along_u, flip, id_shift_dark, id_shift_light
+    const uint4 maps = looks.Load4(at + 48);        // flow, root and ID maps' descriptors, recolor
+    const float recolor = asfloat(maps.w);
     const bool along_u = c.x > 0.5;
     const bool flip = c.y > 0.5;
     // The strands' direction: the tangent runs along +u, the bitangent
     // along +v (by the mesh's own normal: `n` may be the other side's),
     // laid in the shaded surface.
     const float3 t = safe_normalize(s.tangent.xyz - s.n * dot(s.n, s.tangent.xyz), float3(1.0, 0.0, 0.0));
-    const float3 tips = (along_u ? t : cross(s.n, t) * s.tangent.w) * (flip ? -1.0 : 1.0);
+    const float3 b_axis = cross(s.n, t) * s.tangent.w;
+    float3 tips = (along_u ? t : b_axis) * (flip ? -1.0 : 1.0);
+    if (maps.x != k_no_texture) {
+        // The flow map's direction in the normal maps' frame (red along the tangent, green the
+        // bitangent), the way it points its own (smooth round a curl; `flip` is the card's);
+        // where it says little (between strands, or strands crossing in its coarser levels:
+        // it is cooked unnormalised) the card's own way makes up the rest.
+        const float2 flow = material_sample(maps.x, s).rg * 2.0 - 1.0;
+        tips = t * flow.x + b_axis * flow.y + tips * (1.0 - saturate(length(flow) * 4.0));
+    }
     k.hair = true;
     // (With no tangent to go by, any way in the surface.)
     const float3 strand = safe_normalize(tips - n * dot(n, tips),
@@ -1277,27 +1321,66 @@ void hair_cards(Extras e, Hit s, float3 n, float depth, inout Lobes k, inout flo
     metal = 0.0;
     float along = along_u ? s.uv.x : s.uv.y;
     along = saturate(flip ? 1.0 - along : along);
-    const float across = (along_u ? s.uv.y : s.uv.x) * b.y;
-    const float step_x = abs(along_u ? s.uv_dx.y : s.uv_dx.x);
-    const float step_y = abs(along_u ? s.uv_dy.y : s.uv_dy.x);
-    const float pixels = 1.0 / max(max(step_x, step_y) * b.y, 1e-6); // a strand's width
-    const float cell = floor(across);
-    const float w = smoothstep(0.0, 1.0, across - cell);
-    const uint c0 = uint(int(cell) & 0xFFFF);
-    const uint c1 = (c0 + 1u) & 0xFFFFu;
-    const uint seed = 0x9E3779B9u; // (strand 0's hash would be 0 without)
-    const float lightness = lerp(hash01(c0 * 2u + seed), hash01(c1 * 2u + seed), w) - 0.5;
-    const float moved = lerp(hash01(c0 * 2u + 1u + seed), hash01(c1 * 2u + 1u + seed), w) - 0.5;
-    const float vary = b.z * saturate(pixels * 0.5 - 1.0);
+    if (maps.y != k_no_texture) {
+        along = material_sample(maps.y, s).r;
+    }
+    float lightness;
+    float moved;
+    float vary;
+    float id = -1.0;    // (none: no dye takes)
+    float sharp = 0.0;  // how far the ID map's texels are the pixel's own (hair_dye)
+    if (maps.z != k_no_texture) {
+        Texture2D<float4> ids = read_texture_nonuniform(maps.z);
+        uint w;
+        uint h;
+        ids.GetDimensions(w, h);
+        id = ids.SampleGrad(get_sampler(k_sampler_anisotropic_wrap), s.uv, s.uv_dx, s.uv_dy).r;
+        // (A strand is a few of its texels wide: full while a pixel spans two texels at most,
+        // none from four, where its coarser levels blend strands.)
+        sharp = saturate(2.0 - 0.5 * texels_per_pixel(s.uv_dx, s.uv_dy, float2(max(w, 1u), max(h, 1u))));
+        lightness = id - 0.5; // (its average far off is the middle: the streaks fade by themselves)
+        moved = id - 0.5;
+        vary = b.z;
+    } else {
+        const float across = (along_u ? s.uv.y : s.uv.x) * b.y;
+        const float step_x = abs(along_u ? s.uv_dx.y : s.uv_dx.x);
+        const float step_y = abs(along_u ? s.uv_dy.y : s.uv_dy.x);
+        const float pixels = 1.0 / max(max(step_x, step_y) * b.y, 1e-6); // a strand's width
+        const float cell = floor(across);
+        const float w = smoothstep(0.0, 1.0, across - cell);
+        const uint c0 = uint(int(cell) & 0xFFFF);
+        const uint c1 = (c0 + 1u) & 0xFFFFu;
+        const uint seed = 0x9E3779B9u; // (strand 0's hash would be 0 without)
+        lightness = lerp(hash01(c0 * 2u + seed), hash01(c1 * 2u + seed), w) - 0.5;
+        moved = lerp(hash01(c0 * 2u + 1u + seed), hash01(c1 * 2u + 1u + seed), w) - 0.5;
+        vary = b.z * saturate(pixels * 0.5 - 1.0);
+    }
+    if (recolor > 0.0) {
+        // Coloured from the map's lightness against a mid grey: root to tip, then the dyes.
+        const float4 root = asfloat(looks.Load4(at + 64)); // root colour, root_tip
+        const float3 tip = asfloat(looks.Load3(at + 80));
+        const float lit = min(luminance(base) / 0.18, 3.0);
+        float3 dyed = lerp(base, lerp(root.rgb, tip, along) * lit, root.w);
+        if (id >= 0.0) {
+            const float4 first = hair_dye(looks, at + 96, id, along, sharp);
+            const float4 second = hair_dye(looks, at + 144, id, along, sharp);
+            dyed = lerp(dyed, first.rgb * lit, first.a);
+            dyed = lerp(dyed, second.rgb * lit, second.a);
+        }
+        base = lerp(base, dyed, recolor);
+    }
     const float dim = lerp(1.0, saturate(depth), b.w);
     base *= (1.0 - b.x * (1.0 - smoothstep(0.0, 0.5, along))) * (1.0 + vary * lightness) * dim;
     k.card = float2(a.x, a.y) * dim;
     // The white highlight toward the roots, the coloured toward the tips
     // (as on real hair), leant along the mesh's own outward side: seen
-    // from behind they keep their places.
+    // from behind they keep their places. With an ID map each strand's
+    // own shift on top (Character Creator's dark to light IDs').
+    // (Far off, where the map's IDs blur, the middle of the two for all.)
+    const float own = maps.z != k_no_texture ? lerp(0.5 * (c.z + c.w), lerp(c.z, c.w, id), sharp) : 0.0;
     const float3 out_n = dot(n, s.n) < 0.0 ? -n : n;
-    k.strand = safe_normalize(strand + out_n * (vary * 0.2 * moved - a.z), strand);
-    k.strand2 = safe_normalize(strand + out_n * (vary * 0.2 * moved + a.z), strand);
+    k.strand = safe_normalize(strand + out_n * (vary * 0.2 * moved + own - a.z), strand);
+    k.strand2 = safe_normalize(strand + out_n * (vary * 0.2 * moved + own + a.z), strand);
 }
 
 static const uint k_eye_look_bytes = 48; // gpu::EyeLook
@@ -1719,17 +1802,20 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
     // (Unless it is the own surface going on, SunLent: then the own surface's answer is its.)
     const bool same_face = !own && screen && !leaf && !lobes.hair && sun_lent.on && dot(surface_n, sun_lent.n) > k_same_face &&
                            abs(dot(world - sun_lent.world, sun_lent.n)) <= k_same_face_pixels * pixel_size;
+    // Skin slanted far from the sun takes more depth slack: lit past where the sun leaves it
+    // (its light wraps, and spreads under it), a slant the usual slack runs out on shades it
+    // in streaks a shadow texel wide and stretched along the slant, and a giant's sharp
+    // shadows show them (at a hundred times a person's size, teeth a metre apart under her
+    // breasts, the owner's PC, 2026-12-12). By the instance's size, from the usual 4 at three
+    // times a person's to 16 at thirty and over: a person keeps the usual slack, and with it
+    // thin shadows where the sun grazes (fingers on a cheek, an arm against the side).
+    const float skin_grows = saturate(log2(max(s.scale, 1.0) / 3.0) / log2(10.0));
+    const float steepest = (material_flags & k_material_skin) != 0u ? lerp(4.0, 16.0, skin_grows) : 4.0;
     float sun = sun_lent.sun;
     float3 shadow_seen = sun_lent.seen;
     if (!same_face) {
         // (An edge pixel's other surfaces, a share of a pixel each: 4 taps, not 16. Under trees most
         // pixels are edges: the owner's PC at 4K, 2026-12-12, multisampling a third of the shading pass.)
-        // Skin slanted far from the sun takes more depth slack: lit past where the sun leaves it
-        // (its light wraps, and spreads under it), a slant the usual slack runs out on shades it
-        // in streaks a shadow texel wide and stretched along the slant, and a giant's sharp
-        // shadows show them (at a hundred times a person's size, teeth a metre apart under her
-        // breasts, the owner's PC, 2026-12-12).
-        const float steepest = (material_flags & k_material_skin) != 0u ? 16.0 : 4.0;
         sun = sun_visibility(extras.shadows, s.shadow_world, sun_side, f.sun_direction.xyz, pixel_size * shown_pixels(f), (!leaf || blade) && own,
                              own || lobes.hair, steepest);
         shadow_seen = f.debug_view == k_view_shadow_filter ? g_shadow_filter : g_shadow_search; // (this lookup's)
@@ -1932,7 +2018,8 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
                                 : saturate(-dot(n, f.sun_direction.xyz));
         if (back > 0.0) {
             const float shine = leaf ? leaf_shine
-                                     : sun_visibility(extras.shadows, s.shadow_world, -surface_n, f.sun_direction.xyz, pixel_size * shown_pixels(f)) * clouds;
+                                     : sun_visibility(extras.shadows, s.shadow_world, -surface_n, f.sun_direction.xyz, pixel_size * shown_pixels(f),
+                                                      true, true, steepest) * clouds;
             color += base * ((1.0 - saturate(metal)) * translucency * back * shine / k_pi) * f.sun_light.rgb;
         }
     }

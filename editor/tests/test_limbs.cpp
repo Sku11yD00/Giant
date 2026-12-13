@@ -397,3 +397,44 @@ GIANT_TEST("limbs: a limb turning slowly is followed all the way round, and a po
     f.frames(0.2);
     GIANT_CHECK(on_arm());
 }
+
+GIANT_TEST("limbs: her foot is a hull as flat as her sole and her instep: the player stands on it to the toes and climbs onto it") {
+    Fixture f;
+    const world::EntityId id = f.figure();
+    f.simulate();
+    GIANT_CHECK(f.growth.grow(f.state.scene, id, 25.0f, 0.0).empty());
+    f.frames(0.3);
+    // Her left foot's box runs from her heel (z = 0) to her toes (z = 3.75), its top 2.25 m up, x 1.5 to 3.5:
+    // straight down onto it before her shin, to the toe tip and side to side, the top is met flat (a
+    // capsule's would fall away round its end and sides), and it is hers.
+    for (const double z : {2.7, 3.6}) {
+        for (const double x : {1.7, 2.5, 3.3}) {
+            const auto hit = f.under(x, z, 10.0);
+            GIANT_CHECK(hit.has_value() && f.limbs.owner(hit->body) == id && std::fabs(hit->point.y - 2.25) < 0.1);
+        }
+    }
+    // Past its toes, nothing of her: the ground.
+    const auto past = f.under(2.5, 4.3, 10.0);
+    GIANT_CHECK(past.has_value() && f.limbs.owner(past->body) == 0);
+    // Put on its toes, the player stands there.
+    f.start_play({60.0, 1.7, 0.0});
+    GIANT_CHECK(f.play.put_at({2.5, 3.0, 3.3}));
+    f.frames(1.0);
+    sim::CharacterState p = f.player();
+    GIANT_CHECK(p.on_ground && f.limbs.owner(p.ground) == id && p.position.y > 2.1 && p.position.y < 2.6);
+    // From before her toes, walking at them climbing: up the toes and onto her foot, standing on it.
+    GIANT_CHECK(f.play.put_at({2.5, 0.0, 8.0}));
+    f.frames(0.5);
+    PlayerInput walk;
+    walk.forward = 1.0f;
+    walk.climb = true;
+    f.play.look(0.0f, 0.0f);
+    f.play.set_input(walk);
+    bool stood = false;
+    for (int i = 0; i < 600 && !stood; ++i) {
+        f.frame();
+        p = f.player();
+        stood = p.on_ground && !p.climbing && f.limbs.owner(p.ground) == id && p.position.y > 2.1;
+    }
+    GIANT_CHECK(stood);
+}

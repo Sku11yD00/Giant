@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <set>
 #include <string>
 
@@ -16,6 +17,16 @@ constexpr double k_manning_n = 0.035; // a natural stream
 constexpr double k_rough_n = 0.07;    // steps, boulders
 constexpr double k_pool_margin = 256.0; // metres round a pool its basin is looked for
 constexpr float k_least_pool_depth = 0.25f;
+// How far along the channel from a pool's end its walls are looked at for where a river must run
+// to (a channel's half width reaches no further, short of one over 400 m wide).
+constexpr double k_wall_look = 200.0;
+constexpr float k_level_step = 0.1f; // metres of fall between a river's points at most (river_bodies)
+// Whether channel sample `m` walls off the lake over the pool of samples [from, to): every sample
+// but the pool's own and those standing level with its lake (`level`, from level_with_lake: the lake
+// spreads round the river there, and a wall would leave a dry ring round it inside the lake).
+bool walls_lake(const std::vector<usize>& level, usize m, usize from, usize to) {
+    return !(m >= from && m < to) && level[m] != from;
+}
 constexpr u64 k_most_pool_samples = u64{16} << 20; // ~64 MB of heights at most for one pool's basin
 
 double planar(double dx, double dz) { return std::sqrt(dx * dx + dz * dz); }
@@ -34,15 +45,21 @@ bool rough(ChannelType t) { return t == ChannelType::step_pool || t == ChannelTy
 // sample where the class changes and the one before it, so a fall runs from its lip to its foot;
 // split where there is no ground under it. Its speed by Manning's rule, from the mean depth of its
 // channel (two thirds of the middle's, a parabola) and its fall leaving falls out, n weighted by
-// length (rough where steps or boulders).
-void river_bodies(const std::vector<RecipeChannel::Sample>& s, usize from, usize to, const Terrain& terrain,
-                  std::vector<Water>& out) {
+// length (rough where steps or boulders), over [run_from, run_to] alone (the samples past them are
+// the pools' either side, which it reaches into so it meets their lakes).
+void river_bodies(const std::vector<RecipeChannel::Sample>& s, usize from, usize to, usize run_from, usize run_to,
+                  float lake_after, usize wide_to, usize wide_from, const Terrain& terrain, std::vector<Water>& out) {
     const double length = s[to].along - s[from].along;
-    const double spacing =
-        std::max({4.0, static_cast<double>(s[from].width), length / static_cast<double>(k_max_water_points - 64)});
+    // Half the points at most kept by distance and half by fall, so a body keeps within
+    // k_max_water_points (with the samples where the class changes).
+    const double half_points = 0.5 * static_cast<double>(k_max_water_points - 64);
+    const double spacing = std::max({4.0, static_cast<double>(s[from].width), length / half_points});
+    const double fall_step =
+        std::max(static_cast<double>(k_level_step), std::fabs(static_cast<double>(s[from].level - s[to].level)) / half_points);
     Water w;
     w.kind = WaterKind::river;
     w.from_recipe = true;
+    w.waves = 0.5f; // as its lakes' (pool_lake), so where it runs into one the two look alike
     double depth = 0.0, run = 0.0, drop = 0.0, n_sum = 0.0;
     usize depths = 0;
     const auto finish = [&] {
@@ -60,7 +77,8 @@ void river_bodies(const std::vector<RecipeChannel::Sample>& s, usize from, usize
     double next = s[from].along;
     bool gap = false; // the sample before had no ground under it
     for (usize m = from; m <= to; ++m) {
-        if (m > from) {
+        const bool running = m >= run_from && m <= run_to;
+        if (m > from && m > run_from && running) {
             const double d = s[m].along - s[m - 1].along;
             if (s[m].type != ChannelType::falls && s[m - 1].type != ChannelType::falls) {
                 run += d;
@@ -75,13 +93,35 @@ void river_bodies(const std::vector<RecipeChannel::Sample>& s, usize from, usize
             continue;
         }
         const bool change = (m > from && s[m].type != s[m - 1].type) || (m < to && s[m].type != s[m + 1].type);
-        if (!(gap || m == from || m == to || change || s[m].along >= next)) continue;
+        // A point too where the level has fallen k_level_step since the last (the surface is drawn
+        // straight between points, so over a fall that bends it would stand off the banks).
+        const bool falls = !w.path.empty() && std::fabs(static_cast<double>(s[m].level - w.path.back().level)) >= fall_step;
+        const bool edge = m + 1 == wide_to || m == wide_to || m + 1 == wide_from || m == wide_from;
+        if (!(gap || m == from || m == to || change || falls || edge || s[m].along >= next)) continue;
         gap = false;
-        const RiverPoint p{s[m].x, s[m].z, water_width(s[m]), s[m].level};
+        // Into the pools either side (and where it runs level with their lakes, wide_to and
+        // wide_from), the river covers the walls' reach across (the lake is walled off a disk of
+        // half the channel's width and a sample round each sample outside the pool off its level;
+        // the river is only as wide as its water, so a lake spreading wider there would leave dry
+        // notches beside it), and meets the lakes flat: the pool upstream at its
+        // lake's level (its last sample's; a pool's level never rises, so the ones before stand
+        // at or over it), the pool downstream falling from its first sample's level to its lake's
+        // (its last sample's, `lake_after`) over the reach.
+        RiverPoint p{s[m].x, s[m].z, water_width(s[m]), s[m].level};
+        if (m < wide_to || m >= wide_from) {
+            p.width = std::max(p.width, static_cast<float>(static_cast<double>(s[m].width) + 6.0 * terrain.spacing()));
+        }
+        if (m < run_from) p.level = s[run_from].level;
+        if (m > run_to && std::isfinite(lake_after) && s[to].along > s[run_to].along) {
+            const double t = (s[m].along - s[run_to].along) / (s[to].along - s[run_to].along);
+            p.level = std::min(p.level, static_cast<float>(s[run_to].level + (lake_after - s[run_to].level) * t));
+        }
         if (!w.path.empty() && w.path.back().x == p.x && w.path.back().z == p.z) continue;
         w.path.push_back(p);
-        depth += static_cast<double>(s[m].level - s[m].bed);
-        ++depths;
+        if (running) {
+            depth += static_cast<double>(s[m].level - s[m].bed);
+            ++depths;
+        }
         next = s[m].along + spacing;
     }
     finish();
@@ -93,8 +133,8 @@ void river_bodies(const std::vector<RecipeChannel::Sample>& s, usize from, usize
 // traces a basin's. Left out, with the reason in `why`, when it is too shallow, too big to look
 // at, has no sample of its own off the walls, spreads to the edge of the ground looked at or onto
 // missing ground, or its shore crosses itself.
-std::optional<Water> pool_lake(const std::vector<RecipeChannel::Sample>& s, usize from, usize to, const Terrain& terrain,
-                               std::string& why) {
+std::optional<Water> pool_lake(const std::vector<RecipeChannel::Sample>& s, const std::vector<usize>& level_with,
+                               usize from, usize to, const Terrain& terrain, std::string& why) {
     const float level = s[to - 1].level; // never rising: the last is the lowest
     double x0 = s[from].x, z0 = s[from].z, x1 = x0, z1 = z0;
     float depth = 0.0f;
@@ -123,10 +163,12 @@ std::optional<Water> pool_lake(const std::vector<RecipeChannel::Sample>& s, usiz
     const double gx1 = grid.origin_x + static_cast<double>(grid.width) * grid.spacing;
     const double gz1 = grid.origin_z + static_cast<double>(grid.height) * grid.spacing;
     // The channel upstream and downstream: a wall over the level. Disks of the channel's half width
-    // at most a quarter of a width apart (and the samples either side of the pool) cover it.
+    // at most a quarter of a width apart (and the samples either side of the pool) cover it, where
+    // its water is off the lake's level (walls_lake).
     double walled_at = -1.0e30;
     for (usize m = 0; m < s.size(); ++m) {
         if (m >= from && m < to) continue;
+        if (!walls_lake(level_with, m, from, to)) continue;
         const double half = 0.5 * static_cast<double>(s[m].width) + grid.spacing;
         const bool beside = m + 1 == from || m == to || m + 1 == s.size() || m == 0;
         if (!beside && s[m].along - walled_at < std::max(grid.spacing, 0.5 * half) &&
@@ -224,15 +266,96 @@ std::vector<Water> recipe_waters(const GroundRecipe& recipe, const RecipePrepare
             continue;
         }
         const std::vector<RecipeChannel::Sample>& s = c.samples;
+        // Each pool's lake first (the rivers either side reach into it only if it is made), kept at
+        // its first sample; pool_start gives a pool's first sample from any of its samples.
+        const std::vector<usize> level_with = level_with_lake(s);
+        std::vector<std::optional<Water>> lakes(s.size());
+        std::vector<std::string> why_not(s.size());
+        std::vector<usize> pool_start(s.size(), 0);
+        for (usize i = 0; i < s.size();) {
+            usize j = i + 1;
+            while (j < s.size() && (s[j].type == ChannelType::pool) == (s[i].type == ChannelType::pool)) ++j;
+            if (s[i].type == ChannelType::pool) {
+                for (usize m = i; m < j; ++m) pool_start[m] = i;
+                lakes[i] = pool_lake(s, level_with, i, j, terrain, why_not[i]);
+                if (lakes[i]) {
+                    lakes[i]->name = label + " pool"; // (checked with a name; named when kept, below)
+                    if (const auto bad = check_water(*lakes[i])) {
+                        why_not[i] = *bad;
+                        lakes[i].reset();
+                    }
+                }
+            }
+            i = j;
+        }
         usize runs = 0, pools = 0;
         for (usize i = 0; i < s.size();) {
             const bool pool = s[i].type == ChannelType::pool;
             usize j = i + 1;
             while (j < s.size() && (s[j].type == ChannelType::pool) == pool) ++j;
             if (!pool) {
-                // From the pool before's last sample to the pool after's first: no dry slit between.
+                // From the pool before's last sample to the pool after's first, and on into each pool
+                // past where its lake is walled off from the channel (pool_lake's walls: disks of half
+                // the channel's width and a sample round each sample outside the pool), until the
+                // river's end is clear of every wall near it by two samples more (the grid's rounding
+                // and the shore traced half a sample out, with a sample to spare). Measured straight,
+                // so a bend or a widening channel by the pool is followed. The river's surface is laid
+                // over the lake's edge, so no dry slit between (water is drawn with no depth of its
+                // own: where two bodies overlap one shows, no flicker); the drawn river stills where it
+                // lies in a lake (WaterMeshes), and its flow is the running stretch's alone.
+                const usize run_from = i > 0 ? i - 1 : i, run_to = j < s.size() ? j : j - 1;
+                const double sp = terrain.spacing();
+                // Whether pool sample `m` lies in (or within two samples of) the wall of the
+                // channel's samples from `edge` on, going `way` (1 downstream, -1 up), for a lake
+                // at `lake` (none where the river runs level with it).
+                const auto walled = [&](usize m, usize edge, int way, usize pool_from, usize pool_to) {
+                    for (usize e = edge; e < s.size() && s[e].type != ChannelType::pool;
+                         e = static_cast<usize>(static_cast<i64>(e) + way)) {
+                        if (std::fabs(s[e].along - s[edge].along) > k_wall_look) break;
+                        if (!walls_lake(level_with, e, pool_from, pool_to)) {
+                            if (way < 0 && e == 0) break;
+                            continue;
+                        }
+                        const double reach = 0.5 * static_cast<double>(s[e].width) + 3.0 * sp;
+                        if (planar(s[m].x - s[e].x, s[m].z - s[e].z) <= reach) return true;
+                        if (way < 0 && e == 0) break;
+                    }
+                    return false;
+                };
+                // Only into a pool whose lake was made (none: the river stops at its first or last
+                // sample, as wide as its water).
+                const bool lake_before = i > 0 && lakes[pool_start[i - 1]].has_value();
+                const bool lake_ahead = j < s.size() && lakes[j].has_value();
+                const usize before_from = i > 0 ? pool_start[i - 1] : 0;
+                usize after_to = j;
+                while (after_to < s.size() && s[after_to].type == ChannelType::pool) ++after_to;
+                const float lake_after = lake_ahead ? s[after_to - 1].level : std::numeric_limits<float>::quiet_NaN();
+                usize from = run_from, to = run_to;
+                if (lake_before) {
+                    while (from > 0 && s[from - 1].type == ChannelType::pool &&
+                           walled(from, i, 1, before_from, i)) {
+                        --from;
+                    }
+                }
+                if (lake_ahead) {
+                    while (to + 1 < s.size() && s[to + 1].type == ChannelType::pool &&
+                           walled(to, j - 1, -1, j, after_to)) {
+                        ++to;
+                    }
+                }
                 std::vector<Water> bodies;
-                river_bodies(s, i > 0 ? i - 1 : i, j < s.size() ? j : j - 1, terrain, bodies);
+                // As wide as the walls reach (river_bodies) from each pool's end for as long as the
+                // river runs level with its lake: the samples before `wide_to` and from `wide_from`.
+                usize wide_to = 0, wide_from = s.size();
+                if (lake_before) {
+                    wide_to = run_from + 1;
+                    while (wide_to <= run_to && !walls_lake(level_with, wide_to, before_from, i)) ++wide_to;
+                }
+                if (lake_ahead) {
+                    wide_from = run_to;
+                    while (wide_from > run_from && !walls_lake(level_with, wide_from - 1, j, after_to)) --wide_from;
+                }
+                river_bodies(s, from, to, run_from, run_to, lake_after, wide_to, wide_from, terrain, bodies);
                 for (Water& w : bodies) {
                     w.name = name_of(runs == 0 ? label : label + " " + std::to_string(runs + 1));
                     ++runs;
@@ -243,18 +366,12 @@ std::vector<Water> recipe_waters(const GroundRecipe& recipe, const RecipePrepare
                     }
                 }
             } else {
-                std::string why;
-                auto lake = pool_lake(s, i, j, terrain, why);
                 const std::string name = label + " pool " + std::to_string(++pools);
-                if (!lake) {
-                    leave_out(name + ": " + why);
+                if (!lakes[i]) {
+                    leave_out(name + ": " + why_not[i]);
                 } else {
-                    lake->name = name_of(name);
-                    if (const auto bad = check_water(*lake)) {
-                        leave_out(lake->name + ": " + *bad);
-                    } else {
-                        out.push_back(std::move(*lake));
-                    }
+                    lakes[i]->name = name_of(name);
+                    out.push_back(std::move(*lakes[i]));
                 }
             }
             i = j;

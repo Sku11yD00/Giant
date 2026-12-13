@@ -101,6 +101,7 @@ void register_editor_commands(ai::CommandRegistry& registry, EditorState& state)
     register_chat_commands(registry, state);
     register_mod_commands(registry, state);
     register_script_commands(registry, state);
+    register_layout_commands(registry, state);
     add(registry,
         {"get_engine_info",
          "Describes the running editor: version, graphics backend and adapter, whether the GPU "

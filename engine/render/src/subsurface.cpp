@@ -88,7 +88,7 @@ gpu::EyeLook to_gpu(const EyeLook& look) {
     return out;
 }
 
-gpu::HairCardLook to_gpu(const HairCardLook& look) {
+gpu::HairCardLook to_gpu(const HairCardLook& look, u32 flow, u32 root, u32 id) {
     const HairCardLook d;
     gpu::HairCardLook out{};
     out.shine = finite_in(look.shine, 0.0f, 4.0f, d.shine);
@@ -101,6 +101,35 @@ gpu::HairCardLook to_gpu(const HairCardLook& look) {
     out.depth_shade = finite_in(look.depth_shade, 0.0f, 1.0f, d.depth_shade);
     out.along_u = look.along_u ? 1.0f : 0.0f;
     out.flip = look.flip ? 1.0f : 0.0f;
+    out.flow_map = flow;
+    out.root_map = root;
+    out.id_map = id;
+    out.id_shift_dark = finite_in(look.id_shift_dark, -0.5f, 0.5f, d.id_shift_dark);
+    out.id_shift_light = finite_in(look.id_shift_light, -0.5f, 0.5f, d.id_shift_light);
+    out.recolor = finite_in(look.recolor, 0.0f, 1.0f, d.recolor);
+    out.root_tip = finite_in(look.root_tip, 0.0f, 1.0f, d.root_tip);
+    const auto color = [](const Vec3& c, const Vec3& fallback, float* to) {
+        to[0] = finite_in(c.x, 0.0f, 1.0f, fallback.x);
+        to[1] = finite_in(c.y, 0.0f, 1.0f, fallback.y);
+        to[2] = finite_in(c.z, 0.0f, 1.0f, fallback.z);
+    };
+    color(look.root_color, d.root_color, out.root_color);
+    color(look.tip_color, d.tip_color, out.tip_color);
+    for (u32 i = 0; i < 2; ++i) {
+        const HairCardLook::Dye& dye = look.dyes[i];
+        const HairCardLook::Dye& dd = d.dyes[i];
+        gpu::HairCardLook::Dye& g = out.dyes[i];
+        color(dye.color, dd.color, g.color);
+        g.strength = finite_in(dye.strength, 0.0f, 1.0f, dd.strength);
+        float range[3] = {finite_in(dye.from, 0.0f, 1.0f, dd.from), finite_in(dye.peak, 0.0f, 1.0f, dd.peak),
+                          finite_in(dye.to, 0.0f, 1.0f, dd.to)};
+        std::sort(range, range + 3);
+        g.from = range[0];
+        g.peak = range[1];
+        g.to = range[2];
+        g.root_mask = finite_in(dye.root_mask, 0.0f, 1.0f, dd.root_mask);
+        g.root_mask_invert = finite_in(dye.root_mask_invert, 0.0f, 1.0f, dd.root_mask_invert);
+    }
     return out;
 }
 

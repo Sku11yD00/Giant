@@ -144,6 +144,40 @@ GIANT_TEST("hair cards: a look for the GPU keeps its values in range, the defaul
     GIANT_CHECK(fixed.shine == 1.0f && fixed.shift == 0.1f && fixed.strands == 96.0f && fixed.backlight == 0.4f);
 }
 
+GIANT_TEST("hair cards: Character Creator's maps, shifts, colours and dyes go to the GPU in range, a dye's range in "
+           "order; none set is the look as before") {
+    HairCardLook look;
+    const gpu::HairCardLook plain = to_gpu(look);
+    // (No maps, no recolouring: resolve.slang reads nothing more and shades as before.)
+    GIANT_CHECK(plain.flow_map == rhi::k_no_descriptor && plain.root_map == rhi::k_no_descriptor &&
+                plain.id_map == rhi::k_no_descriptor && plain.recolor == 0.0f && plain.id_shift_dark == 0.0f &&
+                plain.id_shift_light == 0.0f && plain.dyes[0].strength == 0.0f && plain.dyes[1].strength == 0.0f);
+    const gpu::HairCardLook mapped = to_gpu(look, 3u, 4u, 5u);
+    GIANT_CHECK(mapped.flow_map == 3u && mapped.root_map == 4u && mapped.id_map == 5u);
+    look.id_shift_dark = -2.0f;
+    look.id_shift_light = 0.25f;
+    look.recolor = 3.0f;
+    look.root_tip = std::numeric_limits<float>::quiet_NaN();
+    look.root_color = {2.0f, -1.0f, 0.5f};
+    look.tip_color = {std::numeric_limits<float>::infinity(), 0.25f, 0.5f};
+    look.dyes[0].color = {0.5f, 0.25f, 0.125f};
+    look.dyes[0].strength = 2.0f;
+    look.dyes[0].from = 0.75f; // (out of order: sorted)
+    look.dyes[0].peak = 0.25f;
+    look.dyes[0].to = 0.5f;
+    look.dyes[0].root_mask = -1.0f;
+    look.dyes[0].root_mask_invert = 0.5f;
+    look.dyes[1].from = std::numeric_limits<float>::quiet_NaN();
+    const gpu::HairCardLook kept = to_gpu(look);
+    GIANT_CHECK(kept.id_shift_dark == -0.5f && kept.id_shift_light == 0.25f && kept.recolor == 1.0f && kept.root_tip == 1.0f);
+    GIANT_CHECK(kept.root_color[0] == 1.0f && kept.root_color[1] == 0.0f && kept.root_color[2] == 0.5f &&
+                kept.tip_color[0] == HairCardLook{}.tip_color.x && kept.tip_color[1] == 0.25f);
+    GIANT_CHECK(kept.dyes[0].color[1] == 0.25f && kept.dyes[0].strength == 1.0f && kept.dyes[0].from == 0.25f &&
+                kept.dyes[0].peak == 0.5f && kept.dyes[0].to == 0.75f && kept.dyes[0].root_mask == 0.0f &&
+                kept.dyes[0].root_mask_invert == 0.5f);
+    GIANT_CHECK(kept.dyes[1].from == 0.1f && kept.dyes[1].peak == 0.2f && kept.dyes[1].to == 0.3f);
+}
+
 GIANT_TEST("eyes: an eye look for the GPU keeps its values in range, the defaults for what is not a number") {
     EyeLook look;
     const gpu::EyeLook plain = to_gpu(look);

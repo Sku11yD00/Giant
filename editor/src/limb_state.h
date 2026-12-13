@@ -4,7 +4,9 @@
 // is a fifth of a metre) and with no body of its own (`body` none: a
 // walker, a follower, one of the people) gets a kinematic capsule for each
 // of its bone capsules (MeshLibrary::Skinned::capsules, the ones bullets
-// meet on a character) at least `least_radius` thick, moved each frame to
+// meet on a character) at least `least_radius` thick, and for each foot a
+// convex hull fitted to the foot and its toes (Skinned::hulls: a flat sole,
+// toes solid to their tips, standing for their capsules), moved each frame to
 // where its pose has the bone, its ends drawn out to the joint it turns
 // about and to the next bone's (a fitted capsule stops a radius short of
 // each, which would leave a groove at every knee and ankle to fall into
@@ -99,15 +101,16 @@ private:
     struct Limb {
         sim::BodyId body = sim::k_no_body;
         float made_scale = 0.0f; // the giant's scale as its shape was made
-        Quat turn{};             // as last sent: lays +y along the bone (turned on from frame to frame by the least turn, never spun)
+        Quat turn{};             // as last sent: lays +y along the bone (turned on from frame to frame by the least turn, never spun); a hull's, its foot joint's
         DVec3 at{};              // and its middle
         double moved = 0.0;      // how far it was sent the frame before, metres
         Vec3 a{};                // its ends in its joint's space: the bone capsule's, drawn out to the joints
         Vec3 b{};
+        bool refused = false;    // a foot's hull the physics could not make (its capsules stand in)
     };
     struct Giant {
         std::shared_ptr<const MeshLibrary::Skinned> skinned;
-        std::vector<Limb> limbs; // by capsule
+        std::vector<Limb> limbs; // the feet's hulls (Skinned::hulls), then one by capsule
         bool seen = false;
         DVec3 drawn{};           // where she is drawn (this frame)
     };
