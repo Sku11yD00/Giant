@@ -2308,10 +2308,12 @@ moved, turned off or given other numbers, and the ground follows.
   fall leaving falls out; the water look's foam already follows a level
   falling faster than 2 cm a metre). A body keeps every sample where the
   class changes, so a fall runs from its lip to its foot over a metre,
-  and one wherever its level has fallen 10 cm since the last (drawn
+  and one wherever its level has fallen 10 cm since the last (more if the
+  body would pass half its 4096 points by fall) (drawn
   straight between points, a bending fall would stand off its banks), and
   it stops where there is no ground and begins again past it; runs reach
-  the pools' first and last samples and on into each pool until clear of
+  the pools' first and last samples and, where the pool's lake was made,
+  on into it until clear of
   its lake's walls (below) by two terrain samples more, measured straight
   so bends and a widening channel are followed: the river's surface is
   laid over the lake's edge (no dry strip between; water has no depth of
@@ -2331,8 +2333,10 @@ moved, turned off or given other numbers, and the ground follows.
   256 m round the pool (16 M samples at most), with the river's channel
   outside the pool walled off so the water does not run down it, where
   the river's level is more than 5 cm off the lake's (where it runs level
-  with it, the lake spreads round it: a wall there would leave a dry ring
-  round the river inside the lake). A lake
+  with it, within 200 m of the pool, the lake spreads round it: a wall
+  there would leave a dry ring round the river inside the lake; the
+  river's own first and last samples and other pools are always walled).
+  A lake
   is left out, with its reason in `water_left_out`, when it is too
   shallow, too big to look at, has no sample off the walls, spreads to
   the edge of the ground looked at or onto missing ground, or its shore
