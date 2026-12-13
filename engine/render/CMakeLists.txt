@@ -155,6 +155,7 @@ giant_module_tests(render
     tests/test_brdf.cpp
     tests/test_subsurface.cpp
     tests/test_relief.cpp
+    tests/test_terminator.cpp
     tests/test_water_sim.cpp
 )
 if(GIANT_BUILD_TESTS)

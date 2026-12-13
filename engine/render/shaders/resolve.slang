@@ -197,7 +197,7 @@ Hit no_hit() {
     return h;
 }
 
-// The shadow terminator (Hanika, "Hacking the shadow terminator", Ray Tracing Gems II, ch. 4).
+// The shadow terminator (Hanika, "Hacking the shadow terminator", Ray Tracing Gems II, ch. 4; src/terminator.h is the CPU form, tests/test_terminator.cpp the proof).
 // Skin is lit by its corners' smoothed normals, but the sun's shadow pages hold its flat
 // triangles, so where the light grazes a curve (under a breast, along a flank) each facet's
 // shadow on the next shows: a jagged edge, a step a triangle. A person's triangles are under a
@@ -329,8 +329,10 @@ Hit surface_at(Frame f, Extras e, float4 position, uint2 vis) {
     const float3 corner_sum = to_world_normal(inst, n0 + n1 + n2);
     h.face_n = safe_normalize(dot(face, corner_sum) < 0.0 ? -face : face, h.n);
     h.world = a * w.x + b * w.y + c * w.z;
-    // Shadows are looked up on the flat skin under relief: the sun's and lamps' depths hold that,
-    // not the relief (whose own shade comes from contact shadows and ambient occlusion).
+    // Shadows are looked up on the flat skin under relief (then lifted to the curved surface,
+    // below): lamps' depths hold the plain triangles, the sun's those and relief's rounded ones
+    // without the displacement map (raster.slang's vs_relief_shadow); the map's own shade comes
+    // from contact shadows and ambient occlusion.
     h.shadow_world = relief ? to_world(inst, flat0 * w.x + flat1 * w.y + flat2 * w.z) : h.world;
     // The material's textures (the CPU keeps the index in range): the
     // texture coordinates and their footprint only for a material with
