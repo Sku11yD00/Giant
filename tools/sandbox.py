@@ -25,7 +25,8 @@ sandbox part 1; named as on a US keyboard):
     T          she speaks: a tone stands for her voice, deeper and louder
                the larger she is
     V          first person / third person (sandbox part 2)
-    Page Up / Page Down   third person: the camera further back / nearer
+    Mouse wheel / Page Up / Page Down   third person: the camera nearer or
+               further back (wheel away: nearer)
     K / L      the list of keys shown / hidden
     Esc        the pause menu (its Quit to editor ends play: her size and
                everything knocked down go back to how they began)
@@ -193,7 +194,7 @@ def key_plan(her):
         ("j", "dismount", {}, None),
         ("t", "speak", {"id": her}, "T  she speaks"),
         ("v", "set_player_view", {"view": "toggle"}, "V  first / third person"),
-        ("page_up", "set_player_view", {"zoom": 1.5}, "Page Up / Down  camera further / nearer"),
+        ("page_up", "set_player_view", {"zoom": 1.5}, "Wheel, Page Down / Up  camera nearer / further"),
         ("page_down", "set_player_view", {"zoom": 0.67}, None),
         ("k", "ui_set_values", {"values": {"keys_shown": True}}, "K / L  this list shown / hidden"),
         ("l", "ui_set_values", {"values": {"keys_shown": False}}, None),
