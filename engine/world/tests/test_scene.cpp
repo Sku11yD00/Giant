@@ -1830,3 +1830,21 @@ GIANT_TEST("world: a scene's list of characters' animation files is stamped anew
     GIANT_CHECK(moved.character_animations().size() == 1 && loaded.character_animations_stamp() == 0 &&
                 loaded.character_animations().empty());
 }
+
+GIANT_TEST("scene: list_edits goes up when the entity list changes, not when an entity does") {
+    world::Scene scene;
+    const u64 start = scene.list_edits();
+    const world::EntityId a = scene.add(world::Entity{});
+    const world::EntityId b = scene.add(world::Entity{});
+    GIANT_CHECK(scene.list_edits() == start + 2);
+    scene.modify(a)->name = "renamed";
+    GIANT_CHECK(scene.list_edits() == start + 2);
+    std::optional<world::Scene::Removed> gone = scene.remove(a);
+    GIANT_CHECK(gone && scene.list_edits() == start + 3);
+    std::vector<world::Scene::Removed> many = scene.remove_many(std::vector<world::EntityId>{b});
+    GIANT_CHECK(scene.list_edits() == start + 4);
+    scene.restore_many(std::move(many));
+    GIANT_CHECK(scene.list_edits() == start + 5);
+    scene.clear();
+    GIANT_CHECK(scene.list_edits() == start + 6);
+}

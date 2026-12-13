@@ -383,6 +383,7 @@ EntityId Scene::add(Entity entity, std::optional<usize> at) {
         if (m_index.contains(entity.id)) return 0;
         const EntityId id = entity.id;
         m_entities.push_back(std::move(entity));
+        ++m_list_edits;
         m_index[id] = m_entities.size() - 1;
         changed(id);
         return id;
@@ -404,6 +405,7 @@ EntityId Scene::add(Entity entity, std::optional<usize> at) {
         // moves, however many stand there).
         const EntityId id = entity.id;
         m_entities.push_back(std::move(m_entities[last]));
+        ++m_list_edits;
         m_index[m_entities.back().id] = m_entities.size() - 1;
         m_entities[last] = std::move(entity);
         m_index[id] = last;
@@ -412,6 +414,7 @@ EntityId Scene::add(Entity entity, std::optional<usize> at) {
     }
     const EntityId id = entity.id;
     m_entities.insert(m_entities.begin() + static_cast<std::ptrdiff_t>(index), std::move(entity));
+    ++m_list_edits;
     reindex(index);
     changed(id);
     return id;
@@ -425,6 +428,7 @@ std::optional<Scene::Removed> Scene::remove(EntityId id) {
     const usize index = it->second;
     Removed removed{std::move(m_entities[index]), index};
     m_entities.erase(m_entities.begin() + static_cast<std::ptrdiff_t>(index));
+    ++m_list_edits;
     m_index.erase(it);
     reindex(index);
     changed(id);
@@ -461,6 +465,7 @@ std::vector<Scene::Removed> Scene::remove_many(std::span<const EntityId> ids) {
         }
     }
     m_entities.erase(m_entities.begin() + static_cast<std::ptrdiff_t>(kept), m_entities.end());
+    ++m_list_edits;
     reindex(first);
     return removed;
 }
@@ -491,6 +496,7 @@ void Scene::restore_many(std::vector<Removed> removed) {
     // Those standing for people stay last (one put back may have landed among the others).
     std::stable_partition(merged.begin(), merged.end(), [](const Entity& e) { return e.person == 0; });
     m_entities = std::move(merged);
+    ++m_list_edits;
     reindex(0);
 }
 
@@ -510,6 +516,7 @@ Entity* Scene::modify(EntityId id) {
 
 void Scene::clear() {
     m_entities.clear();
+    ++m_list_edits;
     m_index.clear();
     m_changes = {{}, true};
     // Ids are never reused within a session, so an undo history that

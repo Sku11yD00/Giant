@@ -220,7 +220,8 @@ void register_asset_commands(ai::CommandRegistry& registry, EditorState& state) 
                 {"type", {{"type", "string"}, {"maxLength", 64}}},
                 {"favorites", {{"type", "boolean"}}},
                 {"tag", {{"type", "string"}, {"maxLength", 32}}},
-                {"select", {{"type", "string"}, {"maxLength", 1024}}}}}},
+                {"select", {{"type", "string"}, {"maxLength", 1024}}},
+                {"open_panel", {{"type", "boolean"}, {"description", "Default true; false leaves the panels as they are (the asset drawer)."}}}}}},
          false,
          [&state](const Json& args, CommandContext&) {
              if (state.assets == nullptr) return CommandResult::failure("no asset browser here");
@@ -244,7 +245,7 @@ void register_asset_commands(ai::CommandRegistry& registry, EditorState& state) 
              if (args.contains("tag")) view.query.tag = clean_tag(args["tag"].get<std::string>());
              if (args.contains("select")) view.selected = args["select"].get<std::string>();
              state.asset_view = std::move(view);
-             (void)state.layout.show("Assets");
+             if (args.value("open_panel", true)) (void)state.layout.show("Assets");
              return CommandResult::success({{"folder", state.asset_view.query.folder},
                                             {"below", state.asset_view.query.below},
                                             {"search", state.asset_view.query.search},

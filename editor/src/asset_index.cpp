@@ -351,6 +351,20 @@ std::optional<u32> AssetIndex::find_folder(std::string_view path) const {
     return std::nullopt;
 }
 
+std::optional<u32> AssetIndex::find_entry(std::string_view path) const {
+    const usize slash = path.find_last_of('/');
+    const std::string_view folder_path = slash == std::string_view::npos ? std::string_view() : path.substr(0, slash);
+    const std::string_view name = slash == std::string_view::npos ? path : path.substr(slash + 1);
+    const std::optional<u32> folder = find_folder(folder_path);
+    if (!folder || name.empty()) return std::nullopt;
+    // Entries are by folder, then by name within it (as scanned).
+    const auto first = std::lower_bound(entries.begin(), entries.end(), *folder, [](const AssetEntry& e, u32 f) { return e.folder < f; });
+    const auto last = std::upper_bound(first, entries.end(), *folder, [](u32 f, const AssetEntry& e) { return f < e.folder; });
+    const auto at = std::lower_bound(first, last, name, [](const AssetEntry& e, std::string_view n) { return e.name() < n; });
+    if (at == last || at->name() != name) return std::nullopt;
+    return static_cast<u32>(at - entries.begin());
+}
+
 bool AssetIndex::same_files(const AssetIndex& other) const {
     if (root != other.root || entries.size() != other.entries.size() || folders.size() != other.folders.size() ||
         truncated != other.truncated) {
