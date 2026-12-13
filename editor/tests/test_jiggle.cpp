@@ -124,3 +124,46 @@ GIANT_TEST("jiggle: a giant's soft parts swing slower and as far for her size; g
     jiggle_step({}, j, st, at, m, 1.0 / 60.0);
     GIANT_CHECK(point(m[2]) == Vec3(0, 1.5f, 0.1f));
 }
+
+GIANT_TEST("jiggle: a soft part without bones springs by its morphs, carried by its turned anchor, and rests at none") {
+    // Hips turned a quarter round y as posed: what the morphs move in bind space is turned with them.
+    anim::Skeleton s;
+    s.names = {"CC_Base_Hip"};
+    s.parents = {-1};
+    s.inverse_bind = {Mat4{}};
+    geometry::SoftPart part;
+    part.name = "glute_l";
+    part.anchor = 0;
+    part.middle = {0.1f, 0.9f, -0.1f};
+    part.unit = 0.02f;
+    part.pace = 1.0f;
+    part.morph[0] = 1;
+    part.morph[1] = 2;
+    part.morph[2] = 3;
+    const std::vector<geometry::SoftPart> parts{part};
+    const Quat quarter = quat_from_axis_angle({0.0f, 1.0f, 0.0f}, 1.5707963f);
+    const Mat4 hips = mat4_from_transform({0.0f, 1.0f, 0.0f}, quarter, {1.0f, 1.0f, 1.0f});
+    const std::vector<Mat4> model{hips};
+    std::vector<float> morphs(4, 0.0f);
+    std::vector<JiggleState> st;
+    world::Transform at;
+    jiggle_soft_parts({}, s, parts, st, at, model, morphs, 0.0);
+    GIANT_CHECK(morphs == std::vector<float>(4, 0.0f));
+    // The body moves 1 cm along x in a frame: the part lags, against it, in the world.
+    at.position.x += 0.01;
+    jiggle_soft_parts({}, s, parts, st, at, model, morphs, 1.0 / 60.0);
+    GIANT_CHECK(morphs[0] == 0.0f); // (not one of its own)
+    const Vec3 bind{morphs[1] * part.unit, morphs[2] * part.unit, morphs[3] * part.unit};
+    const Vec3 moved = pose::apply(hips, bind) - pose::apply(hips, Vec3{});
+    GIANT_CHECK(moved.x < -1e-4f && std::fabs(moved.y) < 1e-5f && std::fabs(moved.z) < 1e-5f);
+    GIANT_CHECK(length(bind) <= part.unit + 1e-6f); // (no further than its reach: its unit)
+    // It springs back and rests at no weight.
+    for (int f = 0; f < 900; ++f) jiggle_soft_parts({}, s, parts, st, at, model, morphs, 1.0 / 60.0);
+    GIANT_CHECK(morphs == std::vector<float>(4, 0.0f));
+    // Off: none.
+    JiggleSettings off;
+    off.on = false;
+    at.position.x += 0.01;
+    jiggle_soft_parts(off, s, parts, st, at, model, morphs, 1.0 / 60.0);
+    GIANT_CHECK(morphs == std::vector<float>(4, 0.0f));
+}

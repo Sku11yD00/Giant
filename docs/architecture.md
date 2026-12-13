@@ -4751,6 +4751,29 @@ shape, in the entity's space. A file that cannot be read is the hair's
 it. A file changed on disk is read again only once its old reading has
 been let go.
 
+### Jiggle and soft parts
+
+Soft parts lag behind the body and spring back (`editor/src/jiggle.h`): a
+damped spring per part toward where the pose puts it, pulled by the body's
+own motion through the world, a giant's swinging slower by the square root
+of her size and straying as far for her size; growing and teleports shake
+nothing. A soft joint (CC's breasts, any joint named for it) moves itself
+and what hangs under it. Buttocks, belly and thighs have no joints on the
+usual rigs, so the import makes them morphs instead
+(`geometry::add_soft_parts`): three targets a part (x, y, z in bind space,
+the most in its middle and fading smoothly to nothing at its edge), found
+from the hips and legs (`find_reach_joints`) and the skin round them at
+rest, only on skin the hips, spine or a thigh above its knee carries (not a
+hand hanging beside a thigh). Each frame the part's middle, carried by its
+anchor joint (the hips, a thigh), springs, and its offset taken back into
+bind space through the anchor's skin matrix sets the three weights; the
+joints then bend that skin as before. Cost: a spring per part (five) on the
+CPU, and on the GPU three more morph entries for each vertex of those
+parts, in the skinning pass that already applies morphs. A mesh short of
+morph slots (512) gets the parts that fit. Left open: a part's shape does
+not change as it moves (a whole patch slides; no squash), and clothes over
+those parts move with them only where they are one mesh with the skin.
+
 ## Ballistics (W1a)
 
 `sim::Ballistics` flies bullets through the physics world as point masses:

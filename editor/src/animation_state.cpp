@@ -969,6 +969,7 @@ void AnimationState::pose(Timed timed) {
                     }
                     if (!a.jiggles.empty()) jiggle_step(jiggle_settings, a.jiggles, a.jiggle, a.at, a.model, a.jiggle_seconds);
                 }
+                const double sprung = a.jiggle_seconds; // (the soft parts' morphs spring by it too, below)
                 a.jiggle_seconds = 0.0;
                 anim::skin_matrices(s.skeleton, a.model, a.skin);
                 const anim::Bounds b = anim::pose_bounds(a.model, a.skin, s.joint_radius);
@@ -982,6 +983,10 @@ void AnimationState::pose(Timed timed) {
                         a.morphs[t] = !std::isnan(a.morphs[t]) ? std::clamp(a.morphs[t], -render::k_max_morph_weight,
                                                                                render::k_max_morph_weight)
                                                                  : 0.0f;
+                    }
+                    // Its soft parts without bones spring by their morphs (jiggle.h), over the clip's.
+                    if (!a.held_pose && !s.soft_parts.empty()) {
+                        jiggle_soft_parts(jiggle_settings, s.skeleton, s.soft_parts, a.soft, a.at, a.model, a.morphs, sprung);
                     }
                 }
             }

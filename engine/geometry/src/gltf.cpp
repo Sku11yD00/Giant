@@ -1381,6 +1381,7 @@ bool import_skinned(const cgltf_data& data, const cgltf_skin& skin, const std::v
             }
         }
         out.capsules = anim::fit_capsules(skeleton, bind, dominant, 2);
+        if (out.mesh.weights.size() == out.mesh.mesh.vertices.size()) out.soft_parts = add_soft_parts(skeleton, dominant, out.mesh);
     }
     // Triangles whose joints mirror them at rest are turned back to face out.
     for (usize t = 0; t + 2 < result.mesh.indices.size(); t += 3) {

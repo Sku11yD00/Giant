@@ -650,7 +650,7 @@ void register_animation_commands(ai::CommandRegistry& registry, EditorState& sta
         if (state.meshes != nullptr) {
             for (const auto& [id, copy] : state.animation->copies()) {
                 const AnimationState::Animated* a = state.animation->find(id);
-                if (a == nullptr || a->jiggles.empty()) continue;
+                if (a == nullptr || a->skinned == nullptr || (a->jiggles.empty() && a->skinned->soft_parts.empty())) continue;
                 // Each soft joint, the most it strays and how far it is out now (metres, at its size).
                 Json joints = Json::array();
                 for (usize i = 0; i < a->jiggles.size(); ++i) {
@@ -661,7 +661,15 @@ void register_animation_commands(ai::CommandRegistry& registry, EditorState& sta
                                       {"reach", jj.reach * size * j.amount},
                                       {"out", out}});
                 }
-                soft.push_back({{"id", id}, {"joints", joints}});
+                // Its soft parts without bones (buttocks, belly, thighs: sprung by morphs), as far out now.
+                Json parts = Json::array();
+                const float size = std::max({std::fabs(a->at.scale.x), std::fabs(a->at.scale.y), std::fabs(a->at.scale.z)});
+                for (usize i = 0; i < a->skinned->soft_parts.size(); ++i) {
+                    const geometry::SoftPart& p = a->skinned->soft_parts[i];
+                    const float out = i < a->soft.size() ? length(a->soft[i].offset) : 0.0f;
+                    parts.push_back({{"part", p.name}, {"reach", p.unit * size * j.amount}, {"out", out}});
+                }
+                soft.push_back({{"id", id}, {"joints", joints}, {"parts", parts}});
             }
         }
         return Json{{"on", j.on}, {"hz", j.hz}, {"damping", j.damping}, {"amount", j.amount}, {"characters", soft}};
@@ -671,7 +679,9 @@ void register_animation_commands(ai::CommandRegistry& registry, EditorState& sta
          "Reports jiggle: the soft parts of animated characters (breasts, and any joint named for "
          "buttocks, belly or jiggle) lagging behind the body and springing back as it moves. `on`, "
          "`hz` (how often a person-sized one swings; a giant's slower by the square root of her size), "
-         "`damping`, `amount`, and `characters`: each animated one with soft joints and which.",
+         "`damping`, `amount`, and `characters`: each animated one with soft parts, its `joints` and its "
+         "`parts` without bones (buttocks, belly and thighs found on the body at import, moved by morphs), "
+         "each with the most it strays and how far it is `out` now (metres).",
          Json{{"type", "object"}, {"additionalProperties", false}, {"properties", Json::object()}},
          true,
          [&state, jiggle_json](const Json&, CommandContext&) {

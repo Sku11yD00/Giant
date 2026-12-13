@@ -296,6 +296,7 @@ public:
         bool jiggles_found = false;
         std::vector<JiggleJoint> jiggles;
         std::vector<JiggleState> jiggle;
+        std::vector<JiggleState> soft; // its soft parts' (Skinned::soft_parts)
         world::Transform at{};
         double jiggle_seconds = 0.0;
         u64 poses = 0;         // handed to the renderer

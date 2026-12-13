@@ -2131,3 +2131,89 @@ GIANT_TEST("gltf: a file of animations alone gives the nodes they move and those
     GIANT_CHECK(whole.ok() && whole.skinned.has_value() && whole.skinned->clips.size() == 3);
     std::filesystem::remove(path);
 }
+
+GIANT_TEST("soft parts: a woman's buttocks, belly and thighs get three morphs each, moving her skin there and nowhere else") {
+    const ImportResult woman = import_gltf_memory(testing::skinned_creator_reacher());
+    GIANT_CHECK(woman.ok() && woman.skinned.has_value());
+    if (!woman.ok() || !woman.skinned) return;
+    const SkinnedImport& s = *woman.skinned;
+    // (Her thighs are boxes with corners only at hip and knee, where a thigh's flesh is still: no thighs.)
+    std::vector<std::string> names{"glute_l", "glute_r", "belly"};
+    GIANT_CHECK(s.soft_parts.size() == names.size());
+    const auto find = [&s](const std::string& name) -> const SoftPart* {
+        for (const SoftPart& p : s.soft_parts) {
+            if (p.name == name) return &p;
+        }
+        return nullptr;
+    };
+    for (const std::string& name : names) {
+        const SoftPart* p = find(name);
+        GIANT_CHECK(p != nullptr);
+        if (p == nullptr) continue;
+        GIANT_CHECK(p->unit > 0.0f && p->reach > 0.0f && p->anchor < s.skeleton.size());
+        for (usize k = 0; k < 3; ++k) {
+            GIANT_CHECK(p->morph[k] < s.mesh.morphs.size());
+            const MorphTarget& t = s.mesh.morphs[p->morph[k]];
+            GIANT_CHECK(t.name == "soft:" + name + ":" + std::string(1, "xyz"[k]) && t.weight == 0.0f && !t.deltas.empty());
+            u32 last = 0;
+            bool first = true;
+            for (const MorphDelta& d : t.deltas) {
+                // Increasing vertices, each moved only its own way, no more than its unit.
+                GIANT_CHECK(d.vertex < s.mesh.mesh.vertices.size() && (first || d.vertex > last));
+                first = false;
+                last = d.vertex;
+                const float own = k == 0 ? d.position.x : k == 1 ? d.position.y : d.position.z;
+                GIANT_CHECK(own > 0.0f && own <= p->unit * 1.0001f && length(d.position) <= own * 1.0001f);
+                const Vec3 at = s.mesh.mesh.vertices[d.vertex].position;
+                // Nothing of her arms, head or shins (all over or under the band her hips and thighs hold).
+                GIANT_CHECK(at.y > 0.45f && at.y < 1.2f && std::fabs(at.x) < 0.25f);
+                if (name.rfind("glute", 0) == 0) GIANT_CHECK(at.z < 0.0f && (name == "glute_l" ? at.x > 0.0f : at.x < 0.0f)); // behind, its side
+                if (name == "belly") GIANT_CHECK(at.z > 0.0f);                                                             // in front
+            }
+        }
+    }
+    // With skin halfway down her thighs, they are soft too: most there.
+    SkinnedTriangleMesh fleshed = s.mesh;
+    std::erase_if(fleshed.morphs, [](const MorphTarget& t) { return t.name.rfind("soft:", 0) == 0; });
+    std::vector<u16> dominant;
+    for (const SkinWeights& w : fleshed.weights) {
+        u16 best = 0xFFFF;
+        u8 most = 0;
+        for (usize k = 0; k < 4; ++k) {
+            if (w.weights[k] > most) {
+                most = w.weights[k];
+                best = w.joints[k];
+            }
+        }
+        dominant.push_back(best);
+    }
+    const anim::ReachJoints rj = anim::find_reach_joints(s.skeleton);
+    const u32 first_new = static_cast<u32>(fleshed.mesh.vertices.size());
+    for (usize side = 0; side < 2; ++side) {
+        Vertex v{};
+        v.position = {side == 0 ? 0.13f : -0.13f, 0.72f, -0.012f}; // (out to its side, near halfway)
+        fleshed.mesh.vertices.push_back(v);
+        fleshed.weights.push_back(fleshed.weights.front());
+        dominant.push_back(static_cast<u16>(rj.thigh[side]));
+    }
+    const std::vector<SoftPart> parts = add_soft_parts(s.skeleton, dominant, fleshed);
+    GIANT_CHECK(parts.size() == 5 && parts[3].name == "thigh_l" && parts[4].name == "thigh_r");
+    for (usize side = 0; side < 2 && parts.size() == 5; ++side) {
+        const SoftPart& thigh = parts[3 + side];
+        GIANT_CHECK(thigh.anchor == rj.thigh[side]);
+        const MorphTarget& t = fleshed.morphs[thigh.morph[0]];
+        // Its own new vertex moved, near a unit; the other thigh's not.
+        bool own = false, other = false;
+        for (const MorphDelta& d : t.deltas) {
+            own = own || (d.vertex == first_new + side && d.position.x > 0.6f * thigh.unit);
+            other = other || d.vertex == first_new + (1 - side);
+        }
+        GIANT_CHECK(own && !other);
+    }
+    // Read again: the same (and the rest pose unmoved: the morphs rest at 0).
+    const ImportResult again = import_gltf_memory(testing::skinned_creator_reacher());
+    GIANT_CHECK(again.skinned.has_value() && again.skinned->soft_parts == s.soft_parts);
+    // A rig with no legs has none.
+    const ImportResult arm = import_gltf_memory(skinned_arm());
+    GIANT_CHECK(arm.ok() && arm.skinned.has_value() && arm.skinned->soft_parts.empty());
+}
