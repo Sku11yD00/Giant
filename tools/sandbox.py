@@ -187,7 +187,7 @@ def key_plan(her):
         ("j", "dismount", {}, None),
         ("t", "speak", {"id": her}, "T  she speaks"),
         ("v", "set_player_view", {"view": "toggle"}, "V  first / third person"),
-        ("page_up", "set_player_view", {"zoom": 1.5}, "Wheel, Page Up / Down  camera nearer / further"),
+        ("page_up", "set_player_view", {"zoom": 1.5}, "Wheel, Page Down / Up  camera nearer / further"),
         ("page_down", "set_player_view", {"zoom": 0.67}, None),
         ("k", "ui_set_values", {"values": {"keys_shown": True}}, "K / L  this list shown / hidden"),
         ("l", "ui_set_values", {"values": {"keys_shown": False}}, None),
