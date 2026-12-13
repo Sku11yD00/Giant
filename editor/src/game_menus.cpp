@@ -211,9 +211,9 @@ Json controls_heading(const std::string& text) {
 }
 
 Json controls_screen() {
-    Json own = {controls_heading("Moving")};
+    Json own = Json::array({controls_heading("Moving")});
     for (const GameMenus::Control& c : GameMenus::player_controls()) own.push_back(control_row(c.keys, c.what));
-    Json bound = {controls_heading("{controls.title}")};
+    Json bound = Json::array({controls_heading("{controls.title}")});
     for (usize i = 0; i < GameMenus::k_control_rows; ++i) {
         const std::string n = "controls." + std::to_string(i);
         bound.push_back(control_row("{" + n + ".keys}", "{" + n + ".what}", n + ".shown"));
