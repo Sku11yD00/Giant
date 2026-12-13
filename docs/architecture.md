@@ -9015,6 +9015,38 @@ Cyrillic yet: the atlas would grow, or glyphs be made on demand on a
 job); no colour emoji; text shaping is per character (no ligatures or
 GPOS beyond Basic Latin's kerning).
 
+## The editor's window (editor UI plan, piece 1)
+
+- **One list of panels** (`editor/src/editor_layout.h`, `EditorState::layout`):
+  each panel is a `PanelSpec` (name, Window-menu group, a line on what it is
+  for, the slot it docks in: left, left_bottom, right, right_bottom, bottom or
+  floating, and a draw function for its contents). The panels draw every open
+  spec in its own window, the Window menu lists them by group, the layouts
+  (`LayoutPreset`: Default, Big viewport, World building, Debug) open and dock
+  them, and `list_panels`, `show_panel` and `set_editor_layout` drive the same
+  list. A new feature is one `add_panel` call. The toolbar's + Add places
+  `Placeable`s (create_entity arguments by group) the same way.
+- **Kept with the layout**: the open panels, the layout picked and the UI's
+  size are a `[GiantEditor][Layout]` section of ImGui's layout file. A file
+  without it is from before these panels: the Default layout is docked anew.
+- **Sharp at any size**: the ImGui layer supports
+  `ImGuiBackendFlags_RendererHasTextures`, so ImGui rasterizes Roboto Medium
+  (built into the engine, `ui::default_font_ttf`) at the size and pixel
+  density it is drawn at. Its textures are made empty (nothing waits) and
+  what ImGui changed is copied inside the frame that draws it
+  (`ImGuiLayer::upload_textures`, staged; usually a few kilobytes, a whole
+  atlas only when the UI's size changes); after the UI is drawn its textures
+  go back to their common state so the next frame can write them. The UI's
+  size is automatic (the window's height in points over 1200, 1 to 2.5, in
+  twentieths: 1.8 on a 4K screen at 100%; followed once a resize has held
+  still 0.3 s) or set (0.5 to 3).
+- **Unsaved changes** in the status bar come from `CommandRegistry::changes()`
+  (each command that recorded a change, each undo and redo) against the count
+  when the world was opened or last saved (`WorldStreaming::saves`), not the
+  world's own diff, which costs too much each frame. The Outliner's search
+  is redone when the search, the scene's size or that count change, at most
+  four times a second.
+
 ## Window events (known limit)
 
 `Window::poll_events` drains SDL's single, process-wide event queue and drops

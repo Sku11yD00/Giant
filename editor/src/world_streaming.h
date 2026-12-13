@@ -134,6 +134,8 @@ public:
     const std::filesystem::path& folder() const { return m_folder; }
     // New on each open, create and close.
     u64 session() const { return m_session; }
+    // Counts the saves that succeeded (save): with session(), tells a view the world was written.
+    u64 saves() const { return m_saves; }
     const world::WorldIndex& index() const { return m_index; }
     // What the world's mods changed as it was opened (mods.h); none when no world is open.
     const ModsLaid& mods_laid() const { return m_mods; }
@@ -290,6 +292,7 @@ private:
     u64 m_generation = 0;
     // The scene object the bookkeeping matches (world::Scene::identity).
     u64 m_scene = 0;
+    u64 m_saves = 0;
     u64 m_session = 0; // new on each open, create and close
     // Which cell's file each entity was read from or last saved to (kept
     // when its cell unloads): an id met again in that cell's file is the
