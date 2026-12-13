@@ -2409,7 +2409,7 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
          "ambient_occlusion: creases, corners and contact darken the ambient light and reflections, found "
          "in this frame's depth out to ambient_occlusion_radius metres (default 1), and the ambient light "
          "comes from the open direction there (default on; lit views; last_frame.ambient_occlusion). "
-         "half_size_bounce: the bounce light (gi) worked out once for each 2 x 2 pixels in a pass of its own and "
+         "half_size_bounce: the bounce light (gi) worked out in a pass of its own, once for each 2 x 2 pixels, and "
          "taken up by the pixels round it that show the same surface; any other works its own out (default on; "
          "lit views with gi; last_frame.half_size_bounce). "
          "contact_shadows: the small shadows the sun's shadow maps are too coarse for (a cup on a table, "

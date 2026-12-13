@@ -416,7 +416,6 @@ Renderer::~Renderer() {
     m_device.destroy(m_ao_raw);
     m_device.destroy(m_ao);
     m_device.destroy(m_bounce_light);
-    m_device.destroy(m_bounce_where);
     m_device.destroy(m_contact);
     m_device.destroy(m_occlusion);
     m_device.destroy(m_terrain_surface);
@@ -2072,10 +2071,8 @@ bool Renderer::ensure_targets(u32 width, u32 height, bool super) {
     m_ao_raw = {};
     m_ao = {};
     m_ao_ready = false;
-    m_device.destroy(m_bounce_light); // (half size, as ambient occlusion's)
-    m_device.destroy(m_bounce_where);
+    m_device.destroy(m_bounce_light); // the frame's size: made again below
     m_bounce_light = {};
-    m_bounce_where = {};
     m_bounce_ready = false;
     m_device.destroy(m_contact); // the frame's size: made again below
     m_contact = {};
@@ -2228,20 +2225,18 @@ bool Renderer::ensure_post_targets() {
     }
     m_ao_ready = m_ao_raw.valid() && m_ao.valid();
     ok = ok && m_ao_ready;
-    // Bounce light at half size: as ambient occlusion's.
-    for (rhi::TextureHandle* t : {&m_bounce_light, &m_bounce_where}) {
-        if (!t->valid()) {
-            rhi::TextureDesc desc;
-            desc.width = m_ao_width;
-            desc.height = m_ao_height;
-            desc.format = t == &m_bounce_light ? rhi::Format::rgba16_float : rhi::Format::rg32_uint;
-            desc.usage = rhi::TextureUsage::sampled | rhi::TextureUsage::shader_write;
-            desc.name = t == &m_bounce_light ? "bounce light (half size)" : "bounce light (half size): where";
-            *t = m_device.create_texture(desc);
-        }
+    // Bounce light in a pass of its own: the frame's size.
+    if (!m_bounce_light.valid()) {
+        rhi::TextureDesc desc;
+        desc.width = m_width;
+        desc.height = m_height;
+        desc.format = rhi::Format::rgba16_float;
+        desc.usage = rhi::TextureUsage::sampled | rhi::TextureUsage::shader_write;
+        desc.name = "bounce light";
+        m_bounce_light = m_device.create_texture(desc);
     }
-    m_bounce_ready = m_bounce_light.valid() && m_bounce_where.valid() && m_bounce_pass.valid();
-    ok = ok && m_bounce_light.valid() && m_bounce_where.valid();
+    m_bounce_ready = m_bounce_light.valid() && m_bounce_pass.valid();
+    ok = ok && m_bounce_light.valid();
     // Particles' sums: half the frame's size, as ambient occlusion's; the
     // light with them over it, the frame's size.
     for (rhi::TextureHandle* t : {&m_particle_accum, &m_particle_reveal, &m_particle_light}) {
@@ -6384,10 +6379,10 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
         m_stats.planar_reflector = mirror.reflector;
         m_stats.planar_water = mirror.water;
     }
-    // Bounce light at half size (the main view's alone: set after the mirror's shading).
+    // Bounce light in a pass of its own (the main view's alone: set after the mirror's shading,
+    // which works its own out).
     const bool half_bounce = frame.settings.half_size_bounce && gi && lit_view && m_bounce_ready;
     extras.bounce = half_bounce ? m_device.read_descriptor(m_bounce_light) : data.frame.descriptor;
-    extras.bounce_where = half_bounce ? m_device.read_descriptor(m_bounce_where) : data.frame.descriptor;
     extras.bounce_on = half_bounce ? 1u : 0u;
     m_stats.half_size_bounce = half_bounce;
     const rhi::TransientMemory extras_memory = cmd.upload(bytes_of_one(extras));
@@ -6400,18 +6395,15 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     if (m_glass_push == nullptr) m_glass_push = std::make_unique<gpu::ResolvePush>();
     *m_glass_push = push; // (draw_glass shades the glass's surfaces with the same)
     if (half_bounce) {
-        // (resolve.slang's cs_bounce: shading's own push, its pixels at half size.)
+        // (resolve.slang's cs_bounce: shading's own push, its target in ps_glass's `behind`.)
         cmd.begin_timing("bounce light");
         cmd.barrier(m_bounce_light, rhi::ResourceState::shader_write);
-        cmd.barrier(m_bounce_where, rhi::ResourceState::shader_write);
         gpu::ResolvePush bounce = push;
-        bounce.behind = m_device.write_descriptor(m_bounce_light); // (its two targets, in ps_glass's two slots)
-        bounce.depth = m_device.write_descriptor(m_bounce_where);
+        bounce.behind = m_device.write_descriptor(m_bounce_light);
         cmd.set_pipeline(m_bounce_pass);
         cmd.push(bounce);
-        cmd.dispatch((m_ao_width + 7) / 8, (m_ao_height + 7) / 8);
+        cmd.dispatch((m_width + 7) / 8, (m_height + 7) / 8);
         cmd.barrier(m_bounce_light, rhi::ResourceState::shader_read);
-        cmd.barrier(m_bounce_where, rhi::ResourceState::shader_read);
         cmd.end_timing();
     }
     // The light in the air (fog_light.slang), which shading's fog reads: from the sun's
