@@ -39,6 +39,17 @@ struct PickHit {
 std::optional<PickHit> pick(const world::Scene& scene, const MeshLibrary* meshes, const Ray& ray,
                             double max_distance = 1e6);
 
+// Where something dropped along the ray lands: the nearer of the first
+// entity it meets and the ground (the terrain) within max_distance; else the
+// level y = 0 if the ray goes down to it within 2 km; else `fallback`
+// metres ahead. `entity` 0 for the ground.
+struct DropHit {
+    DVec3 point;
+    world::EntityId entity = 0;
+};
+DropHit drop_point(const world::Scene& scene, const MeshLibrary* meshes, const Ray& ray, double max_distance = 20000.0,
+                   double fallback = 10.0);
+
 // A ball holding all of an entity as the scene puts it (focus_entity frames it).
 struct Reach {
     DVec3 centre;
@@ -59,6 +70,13 @@ namespace giant::editor {
 // relative to the camera (rule 3): an entity's, back to a transform, and an
 // OpenGL-style perspective with a far plane (the handles need only where
 // things fall on the screen).
+// Where a world point falls in a window `width` x `height` points (as
+// camera_ray casts them, its inverse); none behind the camera.
+struct WindowPoint {
+    float x = 0.0f;
+    float y = 0.0f;
+};
+std::optional<WindowPoint> project_to_window(const EditorCamera& camera, const DVec3& point, float width, float height);
 // The point `metres` ahead of the camera, where new things are put (+ Add, the asset browser).
 DVec3 ahead_of_camera(const EditorCamera& camera, double metres);
 Mat4 handle_matrix(const world::Transform& transform, const DVec3& camera);

@@ -29,6 +29,25 @@
 
 namespace giant::editor {
 
+// What double-clicking, or dropping, an asset does: this command with these
+// arguments. `label` says it beside the pointer while one is dragged over the
+// viewport ("Place here", "Paint onto Crate"); with no command, it says why
+// it cannot be dropped there.
+struct AssetUse {
+    std::string command;
+    ai::Json args;
+    std::string label;
+};
+
+// Where an asset dragged over the viewport would land: the first thing (or
+// the ground) under the pointer.
+struct AssetDrop {
+    DVec3 point;             // where the pointer's ray meets it
+    u64 entity = 0;          // the entity it meets (0: the ground, or nothing near)
+    std::string entity_name; // its name, or its shape's
+    bool paintable = false;  // the entity draws a look of its own (a kit's pieces have theirs)
+};
+
 struct AssetType {
     std::string name;                    // "model": unique, what list_assets' `type` takes
     std::string label;                   // "Model"
@@ -44,6 +63,9 @@ struct AssetType {
     std::string command;
     std::string verb;
     std::function<ai::Json(const std::string& path, const DVec3& ahead)> args;
+    // Dropping one in the viewport (dragged from the browser): what it does
+    // there (none: it is not dropped in the world, and the pointer says so).
+    std::function<AssetUse(const std::string& path, const AssetDrop& drop)> drop;
 };
 
 class AssetTypes {
@@ -126,11 +148,13 @@ AssetIndex scan_assets(const std::filesystem::path& root, const AssetTypes& type
                        const std::atomic<bool>* stop = nullptr);
 
 // The command (and its arguments) double-clicking an asset runs, or none.
-struct AssetUse {
-    std::string command;
-    ai::Json args;
-};
 std::optional<AssetUse> asset_use(const AssetType& type, const std::string& path, const DVec3& ahead);
+// What dropping it there does (the label says why not, with no command).
+AssetUse asset_drop(const AssetType& type, const std::string& path, const AssetDrop& drop);
+// Which of a material's maps (maps_schema) an image is for, by its file name's
+// usual words: "normal" (_normal, _nrm, _n), "roughness", "metallic",
+// "occlusion" (_ao), "opacity" (_alpha, _mask), else "base_color".
+std::string_view texture_map_for(std::string_view file_name);
 
 // A search's result, with the list it indexes (kept alive by it).
 struct AssetAnswer {

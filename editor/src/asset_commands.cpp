@@ -158,7 +158,7 @@ void register_asset_commands(ai::CommandRegistry& registry, EditorState& state) 
              if (args.contains("search")) view.query.search = args["search"].get<std::string>();
              if (args.contains("select")) view.selected = args["select"].get<std::string>();
              state.asset_view = std::move(view);
-             (void)state.layout.set_open("Assets", true);
+             (void)state.layout.show("Assets");
              return CommandResult::success({{"folder", state.asset_view.query.folder},
                                             {"below", state.asset_view.query.below},
                                             {"search", state.asset_view.query.search},

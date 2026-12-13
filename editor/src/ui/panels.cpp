@@ -220,15 +220,42 @@ void EditorPanels::draw(const FrameInfo& frame) {
         }
         ImGui::End();
     }
+    // A panel shown since (show_panel, show_assets): its tab in front, over the fresh layout's choice in its place,
+    // until it has stayed in front a few frames (a tab bar picks each tab newly added to it).
+    for (std::string& name : m_state.layout.take_to_front()) {
+        std::erase_if(m_shown_tabs, [&name](const ShownTab& t) { return t.name == name; });
+        m_shown_tabs.push_back({std::move(name), m_frame_number + 60, 0});
+    }
+    const auto in_front = [](const std::string& name) {
+        ImGuiWindow* w = ImGui::FindWindowByName(name.c_str());
+        if (w == nullptr || w->DockNode == nullptr || w->DockNode->TabBar == nullptr) return false;
+        if (w->DockNode->TabBar->SelectedTabId == w->TabId) return true;
+        w->DockNode->TabBar->NextSelectedTabId = w->TabId;
+        // (A tab bar keeps the focused window's tab chosen: the focus moves to this one if it was in the same place.)
+        const ImGuiContext& g = *ImGui::GetCurrentContext();
+        if (g.NavWindow != nullptr && g.NavWindow->RootWindow != nullptr && g.NavWindow->RootWindow->DockNode == w->DockNode) {
+            ImGui::FocusWindow(w);
+        }
+        return false;
+    };
+    std::erase_if(m_shown_tabs, [&](ShownTab& t) {
+        const PanelSpec* panel = m_state.layout.find(t.name);
+        if (panel == nullptr || !panel->open || m_frame_number > t.until) return true;
+        t.frames_in_front = in_front(t.name) ? t.frames_in_front + 1 : 0;
+        return t.frames_in_front >= 3;
+    });
     // A fresh layout: each place shows its first panel's tab (Assets, not the Log, under the viewport),
     // chosen in its tab bar over the layout's first few frames, while the windows are docked there.
     if (!m_front_tabs.empty()) {
-        std::erase_if(m_front_tabs, [this](const std::string& name) {
+        std::erase_if(m_front_tabs, [this, &in_front](const std::string& name) {
             const PanelSpec* panel = m_state.layout.find(name);
             if (panel == nullptr || !panel->open || m_frame_number > m_front_tabs_until) return true;
-            ImGuiWindow* w = ImGui::FindWindowByName(name.c_str());
-            // (Chosen again each of those frames: a tab bar picks each tab newly added to it.)
-            if (w != nullptr && w->DockNode != nullptr && w->DockNode->TabBar != nullptr) w->DockNode->TabBar->NextSelectedTabId = w->TabId;
+            // (Not over a panel shown in the same place.)
+            for (const ShownTab& t : m_shown_tabs) {
+                const PanelSpec* shown = m_state.layout.find(t.name);
+                if (shown != nullptr && shown->slot == panel->slot) return true;
+            }
+            (void)in_front(name);
             return false;
         });
     }

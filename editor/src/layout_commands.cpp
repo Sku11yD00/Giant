@@ -32,7 +32,8 @@ void register_layout_commands(ai::CommandRegistry& registry, EditorState& state)
 
     add(registry,
         {"show_panel",
-         "Opens (or with open false, closes) one of the editor's panels by name (list_panels names them). View state: "
+         "Opens (or with open false, closes) one of the editor's panels by name (list_panels names them), its tab brought "
+         "to the front of its place. View state: "
          "not undoable.",
          Json::parse(R"({"type": "object", "additionalProperties": false, "required": ["name"],
              "properties": {"name": {"type": "string", "minLength": 1, "maxLength": 128},
@@ -40,7 +41,8 @@ void register_layout_commands(ai::CommandRegistry& registry, EditorState& state)
          false,
          [&state](const Json& args, CommandContext&) {
              const std::string name = args["name"].get<std::string>();
-             if (!state.layout.set_open(name, args.value("open", true))) {
+             const bool open = args.value("open", true);
+             if (!(open ? state.layout.show(name) : state.layout.set_open(name, false))) {
                  return CommandResult::failure("no panel named " + name + " (list_panels)");
              }
              return CommandResult::success({{"name", name}, {"open", args.value("open", true)}});

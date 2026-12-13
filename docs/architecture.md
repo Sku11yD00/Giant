@@ -9423,6 +9423,31 @@ made or freed while browsing. Files over 64 MB, and ones that cannot be read
 badge. A fresh layout shows the first panel of each place in front (the
 Assets tab under the viewport).
 
+## Dragging assets into the world (editor UI plan, piece 5)
+
+Any tile or list row of the Assets panel can be dragged out (ImGui drag and
+drop, payload `GIANT_ASSET`: the path and its kind's name). Over the
+viewport (no panel under the pointer, no menu open) it shows where it would
+land: a half-metre ring on the nearer of the first entity the pointer's ray
+meets (`pick`) and the ground (`terrain_ray_hit`), else the level y = 0
+within 2 km, else 10 m ahead (`drop_point`), with what letting go does
+beside the pointer, green, or why not, red. The ray is cast again only when
+the pointer, the camera, the asset or the scene (the commands' change count)
+moved, so holding still costs nothing. Letting go runs the kind's drop
+command (`AssetType::drop`, data like its double-click command: one more
+kind is one function), one undo step, and selects what it made: a model is
+`create_entity` standing where it lands; a texture is `set_entity` on the
+thing it lands on, as the map its file name says (`texture_map_for`: the
+last word of _normal/_nrm/_n, _roughness, _metallic, _ao, _opacity, else the
+colour map; the plain value it multiplies set to 1 so it shows as painted).
+Kits (their pieces have their own looks), decals and cloth (maps kept, not
+drawn) are not painted; other kinds say they are not put in the world.
+
+`show_panel` and `show_assets` bring the panel's tab to the front of its
+place (`EditorLayout::show`), and the keyboard focus with it when the
+focused panel shared that place (a tab bar keeps the focused window's tab
+chosen), over a fresh layout's own choice for that place.
+
 ## Window events (known limit)
 
 `Window::poll_events` drains SDL's single, process-wide event queue and drops

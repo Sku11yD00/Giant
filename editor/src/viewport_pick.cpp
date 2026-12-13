@@ -1,5 +1,7 @@
 #include "viewport_pick.h"
 
+#include "viewport_camera.h"
+
 #include "giant/sim/cloth.h"
 
 #include <algorithm>
@@ -206,6 +208,35 @@ std::optional<float> hit_entity(const world::Scene& scene, const world::Entity& 
 }
 
 } // namespace
+
+DropHit drop_point(const world::Scene& scene, const MeshLibrary* meshes, const Ray& ray, double max_distance, double fallback) {
+    const DVec3 d{ray.direction.x, ray.direction.y, ray.direction.z};
+    const auto along = [&](double s) { return DVec3{ray.origin.x + d.x * s, ray.origin.y + d.y * s, ray.origin.z + d.z * s}; };
+    const std::optional<PickHit> hit = pick(scene, meshes, ray, max_distance);
+    // The ground only nearer than the thing met (its march is the dearer of the two).
+    const double ground_reach = hit ? hit->distance : max_distance;
+    if (const std::optional<DVec3> ground = terrain_ray_hit(scene.terrain, ray.origin, ray.direction, ground_reach)) {
+        const DVec3 g = *ground - ray.origin;
+        if (!hit || std::sqrt(g.x * g.x + g.y * g.y + g.z * g.z) < hit->distance) return {*ground, 0};
+    }
+    if (hit) return {hit->point, hit->entity};
+    if (d.y < -1e-6) {
+        const double s = -ray.origin.y / d.y;
+        if (s >= 0.0 && s <= 2000.0) return {along(s), 0};
+    }
+    return {along(fallback), 0};
+}
+
+std::optional<WindowPoint> project_to_window(const EditorCamera& camera, const DVec3& point, float width, float height) {
+    if (width <= 0.0f || height <= 0.0f) return std::nullopt;
+    const render::View view = to_view(camera);
+    const Vec3 v = rotate(conjugate(view.orientation), to_camera_relative(point, camera.position));
+    if (v.z > -1e-3f) return std::nullopt;
+    const float t = std::tan(view.vertical_fov_degrees * 0.5f * 3.14159265358979f / 180.0f);
+    const float nx = v.x / (-v.z) / (t * (width / height));
+    const float ny = v.y / (-v.z) / t;
+    return WindowPoint{(nx + 1.0f) * 0.5f * width, (1.0f - ny) * 0.5f * height};
+}
 
 Reach entity_reach(const world::Scene& scene, const MeshLibrary* meshes, const world::Entity& e) {
     const world::Transform& t = e.transform;

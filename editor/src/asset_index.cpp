@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <initializer_list>
 #include <system_error>
 #include <utility>
 
@@ -80,26 +81,90 @@ AssetTypes default_asset_types() {
     // (Colours: ImGui's ABGR, 0xAABBGGRR.)
     AssetType model{"model", "Model", "3D", {".glb", ".gltf", ".fbx"}, 0xffd08a3c,
                     "A 3D model (glTF or FBX): double-click to place it ahead of the camera.", "", "create_entity",
-                    "Place ahead of the camera", nullptr};
+                    "Place ahead of the camera", nullptr, nullptr};
     model.args = [](const std::string& path, const DVec3& ahead) {
         return ai::Json{{"shape", "mesh"}, {"mesh", path}, {"position", ai::Json::array({ahead.x, ahead.y, ahead.z})}};
     };
+    // Dropped: stood where the pointer meets the ground or a thing (its origin there: models are made standing on it).
+    model.drop = [](const std::string& path, const AssetDrop& drop) {
+        return AssetUse{"create_entity",
+                        ai::Json{{"shape", "mesh"}, {"mesh", path}, {"position", ai::Json::array({drop.point.x, drop.point.y, drop.point.z})}},
+                        drop.entity != 0 ? "Place on " + drop.entity_name : "Place here"};
+    };
     types.add(std::move(model));
-    types.add({"texture", "Texture", "IMG", {".png", ".jpg", ".jpeg", ".tga", ".bmp"}, 0xff4fae5b,
-               "An image a material can use as a map.", "", "", "", nullptr});
-    types.add({"sound", "Sound", "SND", {".wav"}, 0xff3cb8e0, "A sound (WAV).", "", "", "", nullptr});
-    types.add({"script", "Script", "C#", {".cs"}, 0xffb05fa8, "A C# script.", "", "", "", nullptr});
+    AssetType texture{"texture", "Texture", "IMG", {".png", ".jpg", ".jpeg", ".tga", ".bmp"}, 0xff4fae5b,
+                      "An image a material can use as a map: drag it onto a thing to paint it.", "", "", "", nullptr, nullptr};
+    // Dropped on a thing: its map of the kind the file's name says (a colour map shows as painted).
+    texture.drop = [](const std::string& path, const AssetDrop& drop) {
+        if (drop.entity == 0) return AssetUse{"", {}, "Drop it onto a thing to paint it"};
+        if (!drop.paintable) return AssetUse{"", {}, drop.entity_name + " has no look of its own to paint"};
+        const std::string_view map = texture_map_for(std::string_view(path).substr(path.find_last_of('/') + 1));
+        ai::Json args{{"id", drop.entity}, {"maps", {{std::string(map), path}}}};
+        // The plain value the map multiplies, made 1 so it shows as painted.
+        if (map == "base_color") args["base_color"] = ai::Json::array({1.0, 1.0, 1.0});
+        if (map == "roughness") args["roughness"] = 1.0;
+        if (map == "metallic") args["metallic"] = 1.0;
+        const std::string what = map == "base_color" ? "colour" : std::string(map);
+        return AssetUse{"set_entity", std::move(args), "Paint onto " + drop.entity_name + " (" + what + " map)"};
+    };
+    types.add(std::move(texture));
+    types.add({"sound", "Sound", "SND", {".wav"}, 0xff3cb8e0, "A sound (WAV).", "", "", "", nullptr, nullptr});
+    types.add({"script", "Script", "C#", {".cs"}, 0xffb05fa8, "A C# script.", "", "", "", nullptr, nullptr});
     AssetType world{"world", "World", "WLD", {}, 0xff3c6ee0, "A world (a folder holding world.json): double-click to open it.",
-                    "world.json", "open_world", "Open this world", nullptr};
+                    "world.json", "open_world", "Open this world", nullptr, nullptr};
     world.args = [](const std::string& path, const DVec3&) { return ai::Json{{"folder", path}}; };
     types.add(std::move(world));
-    types.add({"data", "Data", "{}", {".json"}, 0xff8c8c8c, "A text data file (JSON).", "", "", "", nullptr});
+    types.add({"data", "Data", "{}", {".json"}, 0xff8c8c8c, "A text data file (JSON).", "", "", "", nullptr, nullptr});
     return types;
 }
 
 std::optional<AssetUse> asset_use(const AssetType& type, const std::string& path, const DVec3& ahead) {
     if (type.command.empty() || !type.args) return std::nullopt;
-    return AssetUse{type.command, type.args(path, ahead)};
+    return AssetUse{type.command, type.args(path, ahead), type.verb};
+}
+
+AssetUse asset_drop(const AssetType& type, const std::string& path, const AssetDrop& drop) {
+    if (!type.drop) return {"", {}, "A " + ascii_lower(type.label) + " is not put in the world"};
+    return type.drop(path, drop);
+}
+
+std::string_view texture_map_for(std::string_view file_name) {
+    std::string n = ascii_lower(file_name);
+    if (const usize dot = n.find_last_of('.'); dot != std::string::npos) n.resize(dot);
+    // The words, split at _ - . and spaces: "rock_wall_Nrm" is rock, wall, nrm.
+    std::vector<std::string_view> words;
+    usize at = 0;
+    while (at <= n.size()) {
+        const usize end = std::min(n.find_first_of("_-. ", at), n.size());
+        if (end > at) words.emplace_back(std::string_view(n).substr(at, end - at));
+        at = end + 1;
+    }
+    const auto has = [&words](std::initializer_list<std::string_view> any) {
+        // (One-letter words only as the last: "m_crate" is no metal map.)
+        return std::any_of(words.begin(), words.end(), [&any](std::string_view w) {
+            return w.size() > 1 && std::find(any.begin(), any.end(), w) != any.end();
+        });
+    };
+    // The last word first ("albedo_normal" is a normal map), then any.
+    const auto last_is = [&words](std::initializer_list<std::string_view> any) {
+        return !words.empty() && std::find(any.begin(), any.end(), words.back()) != any.end();
+    };
+    static constexpr std::initializer_list<std::string_view> normal{"normal", "normals", "nrm", "nor", "norm", "n", "normalgl", "normaldx"};
+    static constexpr std::initializer_list<std::string_view> roughness{"roughness", "rough", "rgh", "r"};
+    static constexpr std::initializer_list<std::string_view> metallic{"metallic", "metalness", "metal", "mtl", "m"};
+    static constexpr std::initializer_list<std::string_view> occlusion{"ao", "occlusion", "ambientocclusion", "occ"};
+    static constexpr std::initializer_list<std::string_view> opacity{"opacity", "alpha", "mask", "transparency"};
+    static constexpr std::initializer_list<std::string_view> colour{"albedo", "basecolor", "base", "color", "colour", "diffuse", "diff", "col", "d"};
+    if (last_is(colour)) return "base_color"; // "metal_plate_albedo"
+    for (const bool only_last : {true, false}) {
+        const auto any = [&](std::initializer_list<std::string_view> w) { return only_last ? last_is(w) : has(w); };
+        if (any(normal)) return "normal";
+        if (any(roughness)) return "roughness";
+        if (any(metallic)) return "metallic";
+        if (any(occlusion)) return "occlusion";
+        if (any(opacity)) return "opacity";
+    }
+    return "base_color";
 }
 
 bool skipped_folder(std::string_view name) {

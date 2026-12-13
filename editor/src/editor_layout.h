@@ -15,6 +15,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace giant::editor {
@@ -74,6 +75,12 @@ public:
     const PanelSpec* find(std::string_view name) const;
     // False if there is no such panel.
     bool set_open(std::string_view name, bool open);
+    // Opens it and brings its tab to the front of its place (show_panel,
+    // show_assets): a panel opened behind another tab is not shown. False if
+    // there is no such panel.
+    bool show(std::string_view name);
+    // The panels show() asked to bring forward since the last call, once.
+    std::vector<std::string> take_to_front() { return std::exchange(m_to_front, {}); }
 
     // Opens the preset's panels and closes the others; its docking is built
     // at the next frame (take_dock_request). False if there is no such preset.
@@ -114,6 +121,7 @@ private:
     std::vector<LayoutPreset> m_presets;
     std::vector<std::string> m_default_open; // the panels open as added (the Default layout)
     std::optional<std::string> m_dock_request;
+    std::vector<std::string> m_to_front;
     std::string m_preset = "Default";
     float m_ui_scale = 0.0f;
     bool m_settings_read = false;

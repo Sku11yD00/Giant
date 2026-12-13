@@ -1,5 +1,7 @@
 #include "viewport_tools.h"
 
+#include "asset_browser.h"
+
 #include "../play_state.h"
 #include "../viewport_pick.h"
 
@@ -9,6 +11,8 @@
 #include <ImGuizmo.h>
 
 #include <cmath>
+#include <cstring>
+#include <optional>
 
 namespace giant::editor {
 
@@ -47,6 +51,7 @@ void ViewportTools::draw(float view_min_x, float view_min_y, float view_max_x, f
     ImGuizmo::BeginFrame();
     if (playing(m_state) || m_state.game_mode) {
         m_dragging = false;
+        m_drop.valid = false;
         return;
     }
     keys();
@@ -67,7 +72,98 @@ void ViewportTools::draw(float view_min_x, float view_min_y, float view_max_x, f
         if (in_view && moved < 4.0f) run("pick_entity", {{"x", mouse.x}, {"y", mouse.y}});
         m_pressed_in_view = false;
     }
+    draw_drop(view_min_x, view_min_y, view_max_x, view_max_y);
     draw_strip(view_min_x + ImGui::GetStyle().WindowPadding.x, view_min_y + ImGui::GetStyle().WindowPadding.y);
+}
+
+void ViewportTools::draw_drop(float view_min_x, float view_min_y, float view_max_x, float view_max_y) {
+    const ImGuiPayload* payload = ImGui::GetDragDropPayload();
+    if (payload == nullptr || !payload->IsDataType(k_asset_payload) || payload->DataSize != static_cast<int>(sizeof(AssetPayload)) ||
+        m_state.assets == nullptr) {
+        m_drop.valid = false;
+        return;
+    }
+    const ImGuiIO& io = ImGui::GetIO();
+    const ImVec2 mouse = io.MousePos;
+    // Over the viewport, not a panel (the dragged item stays active: a panel under it is still hovered).
+    const bool over = mouse.x >= view_min_x && mouse.y >= view_min_y && mouse.x < view_max_x && mouse.y < view_max_y &&
+                      !ImGui::IsWindowHovered(ImGuiHoveredFlags_AnyWindow | ImGuiHoveredFlags_AllowWhenBlockedByActiveItem) &&
+                      !any_popup();
+    if (!over) return;
+    AssetPayload asset{};
+    std::memcpy(&asset, payload->Data, sizeof asset);
+    asset.path[sizeof asset.path - 1] = '\0';
+    asset.type[sizeof asset.type - 1] = '\0';
+    const AssetType* type = m_state.assets->types().find(asset.type);
+    if (type == nullptr) return;
+
+    // Where it lands (the pick and the ground march only when something moved).
+    const float width = io.DisplaySize.x;
+    const float height = io.DisplaySize.y;
+    const u64 changes = m_commands.changes();
+    const EditorCamera& camera = m_state.camera;
+    if (!m_drop.valid || m_drop.x != mouse.x || m_drop.y != mouse.y || !(m_drop.camera == camera.position) ||
+        m_drop.yaw != camera.yaw_degrees || m_drop.pitch != camera.pitch_degrees || m_drop.fov != camera.vertical_fov_degrees || m_drop.changes != changes ||
+        m_drop.path != asset.path) {
+        const Ray ray{camera.position, camera_ray(camera, mouse.x, mouse.y, width, height)};
+        const DropHit hit = drop_point(m_state.scene, m_state.meshes, ray);
+        AssetDrop where{hit.point, hit.entity, "", false};
+        if (const world::Entity* e = m_state.scene.find(hit.entity)) {
+            where.entity_name = e->name.empty() ? world::to_string(e->shape) : e->name;
+            // (A kit's pieces have their own looks; decals and cloth keep maps but do not draw them.)
+            where.paintable = e->shape != world::Shape::kit && e->shape != world::Shape::decal && e->shape != world::Shape::cloth;
+        }
+        m_drop.x = mouse.x;
+        m_drop.y = mouse.y;
+        m_drop.camera = camera.position;
+        m_drop.yaw = camera.yaw_degrees;
+        m_drop.pitch = camera.pitch_degrees;
+        m_drop.fov = camera.vertical_fov_degrees;
+        m_drop.changes = changes;
+        m_drop.path = asset.path;
+        m_drop.use = asset_drop(*type, asset.path, where);
+        m_drop.where = std::move(where);
+        m_drop.valid = true;
+    }
+    const bool can = !m_drop.use.command.empty();
+
+    // The ring where it lands (half a metre round, flat), and what letting go does, over the scene.
+    ImDrawList* draw = ImGui::GetBackgroundDrawList();
+    const ImU32 colour = can ? IM_COL32(110, 220, 140, 230) : IM_COL32(235, 110, 90, 230);
+    constexpr int k_ring = 32;
+    ImVec2 ring[k_ring];
+    int points = 0;
+    for (int i = 0; i < k_ring; ++i) {
+        const double a = 6.283185307179586 * i / k_ring;
+        const DVec3 p{m_drop.where.point.x + 0.5 * std::cos(a), m_drop.where.point.y, m_drop.where.point.z + 0.5 * std::sin(a)};
+        const std::optional<WindowPoint> w = project_to_window(camera, p, width, height);
+        if (!w) {
+            points = 0;
+            break;
+        }
+        ring[points++] = ImVec2(w->x, w->y);
+    }
+    if (points == k_ring) draw->AddPolyline(ring, points, colour, ImDrawFlags_Closed, 2.0f);
+    if (const std::optional<WindowPoint> c = project_to_window(camera, m_drop.where.point, width, height)) {
+        draw->AddCircleFilled(ImVec2(c->x, c->y), 3.0f, colour);
+    }
+    const char* text = m_drop.use.label.c_str();
+    const ImVec2 size = ImGui::CalcTextSize(text);
+    const ImVec2 at(mouse.x + ImGui::GetFontSize() * 1.2f, mouse.y - size.y - ImGui::GetFontSize() * 0.6f);
+    const float pad = ImGui::GetStyle().FramePadding.x;
+    draw->AddRectFilled(ImVec2(at.x - pad, at.y - pad * 0.5f), ImVec2(at.x + size.x + pad, at.y + size.y + pad * 0.5f),
+                        IM_COL32(20, 20, 24, 210), ImGui::GetStyle().FrameRounding);
+    draw->AddText(at, colour, text);
+
+    // Let go: its kind's command (one undo step), and what it made is picked.
+    if (!ImGui::IsMouseReleased(ImGuiMouseButton_Left) || !can) return;
+    const ai::CommandResult result = m_commands.execute(m_drop.use.command, m_drop.use.args, {});
+    if (!result.ok) {
+        log_warning("editor", m_drop.use.command + ": " + result.error);
+    } else if (result.value.is_object() && result.value.contains("id")) {
+        run("select_entity", {{"id", result.value["id"]}});
+    }
+    m_drop.valid = false;
 }
 
 void ViewportTools::keys() {
