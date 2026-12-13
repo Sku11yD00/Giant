@@ -1567,8 +1567,73 @@ void EditorPanels::draw_lighting() {
                            ImGuiSliderFlags_Logarithmic)) {
         set("exposure", std::clamp(exposure, 0.01f, 100.0f));
     }
+    draw_look();
     ImGui::TextDisabled("Colours are linear. Undo with Ctrl+Z.");
     ImGui::TextDisabled("Fly: hold right mouse, W A S D, Q / E, Shift.");
+}
+
+void EditorPanels::draw_look() {
+    ImGui::SeparatorText("Look");
+    const render::RenderSettings& r = m_state.render_settings;
+    const char* const labels[] = {"PBR Neutral",     "AgX",          "AgX punchy",          "AgX golden",
+                                  "ACES",            "ACES (fast)",  "Filmic (Uncharted 2)", "Gran Turismo",
+                                  "Lottes (AMD)",    "Reinhard",     "Reinhard (luminance)", "Unreal classic",
+                                  "Linear",          "Exposure check"};
+    static_assert(IM_ARRAYSIZE(labels) == render::k_tone_mapper_count);
+    int mapper = static_cast<int>(r.tone_mapper);
+    if (ImGui::Combo("Tone mapper", &mapper, labels, IM_ARRAYSIZE(labels))) {
+        run("set_render_settings", {{"tone_mapper", render::k_tone_mapper_names[mapper]}});
+    }
+    if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip("How the light is brought into the screen's range. Changes at once,\n"
+                          "also while the game runs, at no cost.\n"
+                          "PBR Neutral: base colours true. AgX: bright colours go gently to white.\n"
+                          "ACES: film-like contrast. Filmic: soft toe and shoulder.\n"
+                          "Gran Turismo: true contrast, soft shoulder. Lottes: bright, long shoulder.\n"
+                          "Reinhard: flat. Unreal classic: punchy, dark shadows. Linear: none, clipped.\n"
+                          "Exposure check: brightness in one-stop colour bands, cyan is middle grey.");
+    }
+    const bool has_white = r.tone_mapper == render::ToneMapper::aces || r.tone_mapper == render::ToneMapper::filmic ||
+                           r.tone_mapper == render::ToneMapper::lottes || r.tone_mapper == render::ToneMapper::reinhard ||
+                           r.tone_mapper == render::ToneMapper::reinhard_luminance;
+    ImGui::BeginDisabled(!has_white);
+    float white = r.tone_white;
+    if (ImGui::SliderFloat("White point", &white, 0.1f, 64.0f, "%.2f", ImGuiSliderFlags_Logarithmic)) {
+        run("set_render_settings", {{"tone_white", std::clamp(white, 0.1f, 64.0f)}});
+    }
+    ImGui::EndDisabled();
+    float contrast = r.tone_contrast;
+    if (ImGui::SliderFloat("Contrast", &contrast, 0.5f, 2.0f, "%.2f")) {
+        run("set_render_settings", {{"tone_contrast", std::clamp(contrast, 0.5f, 2.0f)}});
+    }
+    float saturation = r.tone_saturation;
+    if (ImGui::SliderFloat("Saturation", &saturation, 0.0f, 2.0f, "%.2f")) {
+        run("set_render_settings", {{"tone_saturation", std::clamp(saturation, 0.0f, 2.0f)}});
+    }
+    float compensation = r.exposure_compensation;
+    if (ImGui::SliderFloat("Exposure compensation", &compensation, -5.0f, 5.0f, "%.2f stops")) {
+        run("set_render_settings", {{"exposure_compensation", std::clamp(compensation, -10.0f, 10.0f)}});
+    }
+    bool bloom = r.bloom;
+    if (ImGui::Checkbox("Bloom", &bloom)) {
+        run("set_render_settings", {{"bloom", bloom}});
+    }
+    ImGui::SameLine();
+    float bloom_strength = r.bloom_strength;
+    ImGui::BeginDisabled(!r.bloom);
+    if (ImGui::SliderFloat("##bloom_strength", &bloom_strength, 0.0f, 0.3f, "strength %.3f")) {
+        run("set_render_settings", {{"bloom_strength", std::clamp(bloom_strength, 0.0f, 1.0f)}});
+    }
+    ImGui::EndDisabled();
+    if (ImGui::Button("Reset look")) {
+        run("set_render_settings", {{"tone_mapper", "pbr_neutral"},
+                                    {"tone_white", 6.0},
+                                    {"tone_contrast", 1.0},
+                                    {"tone_saturation", 1.0},
+                                    {"exposure_compensation", 0.0},
+                                    {"bloom", true},
+                                    {"bloom_strength", 0.04}});
+    }
 }
 
 void EditorPanels::draw_weather() {

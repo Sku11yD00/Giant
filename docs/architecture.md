@@ -2188,12 +2188,31 @@ cut into tiles, one per world cell, kept in `Scene::terrain`:
     Lamps' light and what glows are added after it and keep their colour.
     Without it a moonlit field came out teal and walls lime, auto exposure
     lifting the sky's blue light on green as if it were day.
-  - **Tone mapping** (`tone_mapper`): Khronos PBR Neutral (default: base
-    colours true until highlights roll off) or AgX (Wrensch's fit of
-    Sobotka's: very bright colours go gently over to white). Middle grey
-    (0.18) shows as about sRGB 105 under PBR Neutral, 129 under AgX. It writes the sRGB image SMAA then
-    smooths. The dust over a flat background (no sky) is tone mapped in
-    shading, with the same tone mapper (`FrameConstants::tone_mapper`).
+  - **Tone mapping** (`tone_mapper`, `shaders/tone_map.slang`): fourteen
+    built-in curves, the ones the big engines ship: Khronos PBR Neutral
+    (default: base colours true until highlights roll off), AgX
+    (Wrensch's fit of Sobotka's: very bright colours go gently over to
+    white) and its Blender looks punchy and golden, ACES (Hill's fit, as
+    Godot and Unity have it) and ACES fast (Narkowicz's, the one most
+    games used), Filmic (Hable's, Uncharted 2), Gran Turismo
+    (Uchimura's), Lottes (AMD's), Reinhard and Reinhard on luminance
+    (hue kept), Unreal classic (Unreal Engine 3's curve, its gamma taken
+    out), Linear (clipped) and an exposure check (Filament's display
+    range: one-stop colour bands, cyan middle grey; no look). Middle grey
+    (0.18) shows as about sRGB 105 under PBR Neutral, 129 under AgX. The
+    look: `tone_white` (the exposed light that comes out white with ACES,
+    Filmic, Lottes and both Reinhards; default 6), `tone_contrast` (stops
+    from middle grey scaled before the curve, 0.5 to 2) and
+    `tone_saturation` (after it, 0 to 2); bad values (NaN, out of range)
+    are clamped or fall back on the CPU. The curve and look go in the
+    frame constants (`FrameConstants::tone_mapper`, `tone`), and every
+    place that tone maps (post, the dust over a flat background, hair and
+    particles over what is shown as it is) calls `tone_map_frame`, a
+    branch on a uniform: switching curves while the game runs makes no
+    pipeline and costs nothing (the editor's Lighting panel has a Look
+    section that does it live). It writes the sRGB image SMAA then
+    smooths. Tony McMapface and Blender's old Filmic need lookup tables
+    and are not built in yet.
 
   `RenderStats` (`last_frame.exposure` over MCP) gives the multiplier
   used, whether a measurement has come back and the scene's brightness in

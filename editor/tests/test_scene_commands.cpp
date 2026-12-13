@@ -270,7 +270,23 @@ GIANT_TEST("editor: render settings are view state") {
     GIANT_CHECK(!rs.auto_exposure && rs.exposure_compensation == 1.5f && rs.exposure_min == -4.0f &&
                 rs.exposure_max == 6.0f && rs.exposure_speed_up == 5.0f && rs.exposure_speed_down == 2.0f &&
                 !rs.bloom && std::abs(rs.bloom_strength - 0.1f) < 1e-6f && rs.tone_mapper == render::ToneMapper::agx);
-    GIANT_CHECK(!f.run("set_render_settings", {{"tone_mapper", "aces"}}).ok);
+    GIANT_CHECK(!f.run("set_render_settings", {{"tone_mapper", "hable"}}).ok);
+    // Every built-in tone mapper by name, shown back by the same name.
+    for (u32 i = 0; i < render::k_tone_mapper_count; ++i) {
+        const auto picked = f.run("set_render_settings", {{"tone_mapper", render::k_tone_mapper_names[i]}});
+        GIANT_CHECK(picked.ok && picked.value["tone_mapper"] == render::k_tone_mapper_names[i] &&
+                    static_cast<u32>(rs.tone_mapper) == i);
+    }
+    // The look, and its limits.
+    GIANT_CHECK(shown.value["tone_white"] == 6.0 && shown.value["tone_contrast"] == 1.0 &&
+                shown.value["tone_saturation"] == 1.0);
+    const auto look = f.run("set_render_settings", {{"tone_white", 11.2}, {"tone_contrast", 1.25}, {"tone_saturation", 0.5}});
+    GIANT_CHECK(look.ok && std::abs(rs.tone_white - 11.2f) < 1e-5f && rs.tone_contrast == 1.25f &&
+                rs.tone_saturation == 0.5f);
+    GIANT_CHECK(!f.run("set_render_settings", {{"tone_white", 0}}).ok);
+    GIANT_CHECK(!f.run("set_render_settings", {{"tone_contrast", 3}}).ok);
+    GIANT_CHECK(!f.run("set_render_settings", {{"tone_saturation", -1}}).ok && rs.tone_saturation == 0.5f);
+    GIANT_CHECK(f.run("set_render_settings", {{"tone_white", 6}, {"tone_contrast", 1}, {"tone_saturation", 1}}).ok);
     GIANT_CHECK(!f.run("set_render_settings", {{"bloom_strength", 2}}).ok);
     GIANT_CHECK(shown.value["night_vision"] == 1.0 && rs.night_vision == 1.0f);
     GIANT_CHECK(f.run("set_render_settings", {{"night_vision", 0.25}}).ok && rs.night_vision == 0.25f);
