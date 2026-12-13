@@ -3,7 +3,7 @@
 // position: from above, and from the sides too where it is steep
 // (triplanar, weights |n|^4, so flat ground takes one sample a texture),
 // with a slow variation in brightness against the textures' repeats.
-// Painted weights (part 5c-2, TerrainPaintStore) cover as bands do, the
+// Painted weights (part 5c-2, GroundTileStore) cover as bands do, the
 // larger counting; a textured layer's edge is sharpened by its texture's
 // brightness as a height (stones show through sand before the sand ends).
 //
@@ -48,7 +48,7 @@ struct TerrainPush {
     uint sample_vis;
     float camera_y;      // the camera's height (metres above y = 0)
     float2 camera_xz;    // the camera's x and z modulo k_macro_period
-    // Painted layers (TerrainPaintStore): a table, a 16-byte header (the
+    // Painted layers (GroundTileStore): a table, a 16-byte header (the
     // painted tiles' min x, min z, max x, max z) then 16-byte entries (tile
     // x, z, its block's byte offset in the pool or ~0 empty, 0), paint_mask
     // + 1 of them, open addressing by paint_hash; paint_pool k_no_texture: none.
@@ -112,7 +112,7 @@ static const uint k_paint_bytes = 8; // a sample: layers 1 to 7, a spare
 // its texture's bright parts (high, as stones over sand) cover first.
 static const float k_height_blend = 0.3;
 
-// TerrainPaintStore's terrain_paint_hash.
+// GroundTileStore's terrain_paint_hash.
 uint paint_hash(int x, int z) {
     uint h = (uint(x) * 0x9E3779B1u) ^ (uint(z) * 0x85EBCA77u);
     h ^= h >> 15;

@@ -402,9 +402,18 @@ void EditorPanels::draw_scatter() {
             }
         }
         float spacing = l.spacing;
-        if (ImGui::SliderFloat("Spacing (m)", &spacing, std::max(1.0f, fewest), 64.0f, "%.2f",
-                               ImGuiSliderFlags_Logarithmic)) {
+        // (A dense layer, grass and pebbles grown by the GPU, stands far closer.)
+        if (ImGui::SliderFloat("Spacing (m)", &spacing, l.dense ? fewest : std::max(1.0f, fewest), l.dense ? 8.0f : 64.0f,
+                               "%.2f", ImGuiSliderFlags_Logarithmic)) {
             set("spacing", std::clamp(spacing, fewest, world::k_max_scatter_spacing));
+        }
+        if (l.dense) {
+            ImGui::TextDisabled("Dense: grown by the GPU round the camera");
+            float reach = l.reach;
+            if (ImGui::SliderFloat("Reach (m)", &reach, world::k_min_dense_reach, world::k_max_dense_reach, "%.0f",
+                                   ImGuiSliderFlags_Logarithmic)) {
+                set("reach", std::clamp(reach, world::k_min_dense_reach, world::k_max_dense_reach));
+            }
         }
         float density = l.density;
         if (ImGui::SliderFloat("Density", &density, 0.0f, 1.0f, "%.2f")) set("density", std::clamp(density, 0.0f, 1.0f));

@@ -20,6 +20,7 @@
 #include "giant/sim/forest.h"
 #include "giant/sim/physics.h"
 #include "giant/sim/scene_physics.h"
+#include "giant/world/crush_map.h"
 #include "giant/world/ground_damage.h"
 #include "giant/world/scene.h"
 #include "hit_targets.h"
@@ -128,6 +129,10 @@ public:
     static constexpr usize k_dents_kept = 64;
     std::vector<DentMark> take_dents() { return std::exchange(m_dents, {}); }
     const world::GroundDamage& ground() const { return m_ground; }
+    // What stomps did to the GPU's small foliage (bent, torn out), and the cells whose crush changed
+    // since last taken (the renderer's copy follows).
+    const world::CrushMap& crush() const { return m_crush; }
+    std::vector<world::CellCoord> take_crushed();
     // Ground that slid while simulating (WaterWake::Worn, piece 5a: a
     // crater's wall slumped under water): the terrain's samples inside
     // the cells i0..i1, j0..j1 of that square each take what the cells
@@ -348,6 +353,8 @@ private:
     std::vector<DentMark> m_dents;
     world::EntityId m_blow_from = 0;
     world::GroundDamage m_ground;
+    world::CrushMap m_crush;
+    std::vector<world::CellCoord> m_crushed; // cells whose crush changed, not yet taken
     world::GroundDamage m_game_ground; // under m_ground's dents
     std::vector<world::Water> m_water_left; // lakes left while simulating, in the scene's water now
     bool m_water_lifted = false;            // (taken out for a GroundAsSaved)

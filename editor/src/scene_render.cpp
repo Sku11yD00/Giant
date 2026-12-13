@@ -1072,6 +1072,8 @@ void start_over(const world::Scene& scene, const TerrainMeshes* terrain, const F
     out.material_textures.clear();
     out.material_kind.clear();
     out.users.clear();
+    out.foliage.clear();
+    out.foliage_held.clear(); // (their users went with the table)
     out.order.clear();
     out.instances.clear(); // laid out afresh
     out.free.clear();
@@ -1415,6 +1417,68 @@ world::Transform place(const world::Transform& parent, const world::Transform& c
     return out;
 }
 
+// The scene's dense scatter layers (world::ScatterLayer::dense) as the
+// renderer's foliage kinds: each visible item whose mesh is here, its share
+// of the layer's density by weight (at most render::k_max_foliage_kinds in
+// all). Their materials are held one user a kind, so the table keeps them.
+// True when the kinds' materials changed.
+bool dense_foliage(const world::Scene& scene, const render::Renderer& renderer, const MeshLibrary& meshes,
+                   SceneFrame& out) {
+    std::vector<u32> held;
+    out.foliage.clear();
+    for (usize index = 0; index < scene.scatter.size(); ++index) {
+        const world::ScatterLayer& l = scene.scatter[index];
+        if (!l.dense || !l.visible || l.items.empty()) continue;
+        double total = 0.0;
+        for (const world::ScatterItem& item : l.items) total += std::max(0.0f, item.weight);
+        if (!(total > 0.0)) continue;
+        for (usize k = 0; k < l.items.size() && out.foliage.size() < render::k_max_foliage_kinds; ++k) {
+            const world::ScatterItem& item = l.items[k];
+            const MeshLibrary::Mesh* found = item.shape == world::Shape::mesh ? meshes.find_normalized(item.mesh) : nullptr;
+            render::MeshId mesh = render::k_no_mesh;
+            if (item.shape == world::Shape::mesh) {
+                if (found != nullptr) mesh = found->id;
+            } else if (item.shape != world::Shape::decal && item.shape != world::Shape::kit &&
+                       item.shape != world::Shape::cloth) {
+                mesh = renderer.builtin(builtin(item.shape));
+            }
+            if (mesh == render::k_no_mesh) continue; // (not loaded yet)
+            render::FoliageKind f;
+            f.mesh = mesh;
+            f.material = material_index(item.material, out, has_uvs(item.shape, found));
+            held.push_back(f.material);
+            f.spacing = std::max(l.spacing, render::k_min_foliage_spacing);
+            f.density = static_cast<float>(static_cast<double>(l.density) * std::max(0.0f, item.weight) / total);
+            f.jitter = l.jitter;
+            f.scale_min = item.scale_min;
+            f.scale_max = item.scale_max;
+            f.height_min = l.height_min;
+            f.height_max = l.height_max;
+            f.slope_min = l.slope_min;
+            f.slope_max = l.slope_max;
+            f.align = item.align;
+            f.sink = item.sink;
+            if (l.clump_size > 0.0f) {
+                f.clump_size = l.clump_size;
+                f.clumping = l.clumping;
+            } else {
+                f.clumping = 0.0f;
+            }
+            f.reach = std::min(l.reach, render::k_max_foliage_reach);
+            // (Each layer's items, and two layers left at the same seed, on grids of their own.)
+            f.seed = l.seed * 0x9E3779B1u + static_cast<u32>(k) * 0x85EBCA77u + static_cast<u32>(index) * 0xC2B2AE3Du;
+            out.foliage.push_back(f);
+        }
+    }
+    // (Last frame's let go after this frame's are held: none drops to no users between.)
+    for (const u32 m : out.foliage_held) {
+        if (m < out.users.size() && out.users[m] > 0) --out.users[m];
+    }
+    const bool changed = held != out.foliage_held;
+    out.foliage_held = std::move(held);
+    return changed;
+}
+
 void scene_frame(world::Scene& scene, const render::Renderer& renderer, const MeshLibrary& meshes,
                  SceneFrame& out, TerrainMeshes* terrain, FarGround* far, ScatterPlacer* scatter,
                  const std::unordered_map<world::EntityId, world::Transform>* poses,
@@ -1690,7 +1754,8 @@ void scene_frame(world::Scene& scene, const render::Renderer& renderer, const Me
     out.skinned_parts = nullptr;
     out.cloth = nullptr;
     out.fallen = nullptr;
-    const bool layer_textures = terrain_layers(scene, out);
+    const bool foliage_materials = dense_foliage(scene, renderer, meshes, out);
+    const bool layer_textures = terrain_layers(scene, out) || foliage_materials;
     // The textures drawn materials use, when that may have changed: the
     // rest leave the GPU after a while.
     if (out.textures != nullptr && (!rebuilt.empty() || compact || layer_textures || figures_materials)) {
@@ -1860,6 +1925,112 @@ void TerrainPaintSync::update(world::Terrain& terrain, render::Renderer& rendere
         for (const auto& [cell, paint] : terrain.paints()) send(cell);
     } else {
         for (const world::CellCoord c : changes.tiles) send(c);
+    }
+}
+
+// (The crush texels as world::CrushMap keeps them are what the GPU reads.)
+static_assert(world::k_crush_side == render::k_foliage_crush_side);
+static_assert(world::k_crush_ticks == render::k_foliage_crush_ticks);
+static_assert(static_cast<u32>(world::k_stand_seconds / world::k_crush_tick + 0.5f) == render::k_foliage_stand_ticks);
+static_assert(world::k_max_dense_scatter_kinds == render::k_max_foliage_kinds);
+static_assert(world::k_max_dense_reach == render::k_max_foliage_reach);
+
+void FoliageGroundSync::drop(render::Renderer& renderer) {
+    if (!m_heights.empty() || !m_crush.empty()) renderer.clear_foliage_ground();
+    m_heights.clear();
+    m_crush.clear();
+}
+
+void FoliageGroundSync::update(const world::Terrain& terrain, const world::CrushMap& crush,
+                               std::span<const world::CellCoord> crushed, const DVec3& around, double reach,
+                               render::Renderer& renderer) {
+    m_sent = 0;
+    reach = std::min(reach, static_cast<double>(render::k_max_foliage_reach));
+    if (!(reach > 0.0) || terrain.empty() || !std::isfinite(around.x) || !std::isfinite(around.z)) {
+        drop(renderer);
+        return;
+    }
+    if (terrain.identity() != m_identity || terrain.tile_size() != m_tile_size || terrain.samples() != m_samples) {
+        drop(renderer);
+        m_identity = terrain.identity();
+        m_tile_size = terrain.tile_size();
+        m_samples = terrain.samples();
+        renderer.set_foliage_ground_grid(m_tile_size, m_samples); // drops what it had
+    }
+    const double size = m_tile_size;
+    const bool crushes = size == world::k_cell_size;
+    const auto span = [&](double margin, double v, i64& lo, i64& hi) {
+        lo = static_cast<i64>(std::floor((v - reach - margin) / size));
+        hi = static_cast<i64>(std::floor((v + reach + margin) / size));
+    };
+    // Kept: within two tiles past the reach (so walking a tile's edge does not send it again and again).
+    i64 kx0 = 0, kx1 = 0, kz0 = 0, kz1 = 0;
+    span(2.0 * size, around.x, kx0, kx1);
+    span(2.0 * size, around.z, kz0, kz1);
+    const auto kept = [&](world::CellCoord c) { return c.x >= kx0 && c.x <= kx1 && c.z >= kz0 && c.z <= kz1; };
+    for (auto it = m_heights.begin(); it != m_heights.end();) {
+        if (kept(it->first)) {
+            ++it;
+            continue;
+        }
+        renderer.set_foliage_heights(it->first.x, it->first.z, {});
+        it = m_heights.erase(it);
+    }
+    for (auto it = m_crush.begin(); it != m_crush.end();) {
+        if (kept(*it)) {
+            ++it;
+            continue;
+        }
+        renderer.set_foliage_crush(it->x, it->z, {});
+        it = m_crush.erase(it);
+    }
+    // Wanted: every tile a point within the reach stands on, and the one past it (a tile's last
+    // samples blend into the next's first).
+    const auto send_crush = [&](world::CellCoord c) {
+        const world::CrushTile* t = crush.find(c);
+        if (t != nullptr) {
+            if (renderer.set_foliage_crush(c.x, c.z, t->texels)) {
+                m_crush.insert(c);
+                ++m_sent;
+            }
+        } else if (m_crush.erase(c) > 0) {
+            renderer.set_foliage_crush(c.x, c.z, {});
+            ++m_sent;
+        }
+    };
+    i64 x0 = 0, x1 = 0, z0 = 0, z1 = 0;
+    span(size, around.x, x0, x1);
+    span(size, around.z, z0, z1);
+    // (At most k_max_dense_reach plus a tile each way: a few hundred tiles to look at.)
+    for (i64 z = z0; z <= z1; ++z) {
+        for (i64 x = x0; x <= x1; ++x) {
+            const world::CellCoord c{static_cast<i32>(x), static_cast<i32>(z)};
+            const u64 version = terrain.version(c);
+            const auto had = m_heights.find(c);
+            if (version == 0) {
+                if (had != m_heights.end()) {
+                    renderer.set_foliage_heights(c.x, c.z, {});
+                    m_heights.erase(had);
+                    ++m_sent;
+                }
+                if (m_crush.erase(c) > 0) { // (sent again with its heights, should they come back)
+                    renderer.set_foliage_crush(c.x, c.z, {});
+                    ++m_sent;
+                }
+                continue;
+            }
+            if (had != m_heights.end() && had->second == version) continue;
+            const world::Terrain::Heights* h = terrain.find(c);
+            if (h == nullptr || !renderer.set_foliage_heights(c.x, c.z, *h)) continue;
+            const bool fresh = had == m_heights.end();
+            m_heights[c] = version;
+            ++m_sent;
+            if (fresh && crushes && crush.find(c) != nullptr) send_crush(c); // (come into the window crushed)
+        }
+    }
+    if (!crushes) return;
+    for (const world::CellCoord c : crushed) {
+        if (m_heights.contains(c)) send_crush(c); // (the rest: sent when they come into the window)
     }
 }
 

@@ -1193,3 +1193,172 @@ GIANT_TEST("scatter placer: a layer reaching further while the world is being ma
     place(fresh, scene);
     for (i32 x = 0; x <= 9; ++x) GIANT_CHECK(points_in(p, {x, 0}) == points_in(fresh, {x, 0}));
 }
+
+GIANT_TEST("dense scatter layers: grown on the GPU, not placed; their own rules; saved") {
+    Fixture f;
+    GIANT_CHECK(f.run("create_terrain", {{"from", {0, 0}}, {"to", {127, 63}}, {"samples", 16}, {"height", 1}}).ok);
+    ai::CommandResult r = f.run("add_scatter_layer", {{"name", "grass"},
+                                                     {"items", {{{"shape", "plane"}, {"scale", {0.5, 1}}}}},
+                                                     {"spacing", 0.5},
+                                                     {"dense", true},
+                                                     {"reach", 30}});
+    GIANT_CHECK(r.ok && r.value["dense"] == true && r.value["reach"] == 30.0);
+    f.scatter.finish(f.state.scene, f.state.scene.terrain.take_changes());
+    r = f.run("get_scatter");
+    GIANT_CHECK(r.ok && r.value["points"] == 0); // none placed per cell
+    // Its own rules: no graph, area, outline, avoid; no kits or trees; reach in range.
+    GIANT_CHECK(!f.run("set_scatter_layer", {{"name", "grass"}, {"area", {{"from", {0, 0}}, {"to", {10, 10}}}}}).ok);
+    GIANT_CHECK(!f.run("set_scatter_layer", {{"name", "grass"}, {"reach", 300}}).ok);
+    GIANT_CHECK(!f.run("set_scatter_layer", {{"name", "grass"}, {"items", {{{"tree", {{"height", 2}, {"trunk_radius", 0.1}}}}}}}).ok);
+    // No layer avoids it.
+    GIANT_CHECK(!f.run("add_scatter_layer", {{"name", "rocks"},
+                                             {"items", {{{"shape", "sphere"}}}},
+                                             {"avoid", {{{"layer", "grass"}, {"distance", 1}}}}})
+                     .ok);
+    GIANT_CHECK(f.state.scene.scatter.size() == 1);
+    // Saved and read back.
+    world::Scene back;
+    GIANT_CHECK(!world::load_scene(world::save_scene(f.state.scene), back).has_value());
+    GIANT_CHECK(back.scatter.size() == 1 && back.scatter[0].dense && back.scatter[0].reach == 30.0f);
+    GIANT_CHECK(f.run("set_scatter_layer", {{"name", "grass"}, {"dense", false}}).ok);
+    f.scatter.finish(f.state.scene, f.state.scene.terrain.take_changes());
+    r = f.run("get_scatter");
+    GIANT_CHECK(r.ok && r.value["points"].get<u64>() > 1000); // placed per cell now
+}
+
+GIANT_TEST("dense scatter layers: drawn as the renderer's foliage kinds, each item its share, materials kept") {
+    rhi::DeviceDesc desc;
+    desc.backend = rhi::Backend::null;
+    auto device = rhi::create_device(desc);
+    auto renderer = render::Renderer::create(*device);
+    if (renderer == nullptr) return;
+    MeshLibrary meshes(renderer.get());
+    world::Scene scene;
+    flat(scene.terrain, 0, 0, 1, 0, 3.0f);
+    world::ScatterLayer l = stones(0.5f);
+    l.name = "grass";
+    l.dense = true;
+    l.reach = 25.0f;
+    l.density = 0.6f;
+    l.items[0].material.base_color = {0.1f, 0.5f, 0.1f};
+    world::ScatterItem twig = l.items[0];
+    twig.shape = world::Shape::cube;
+    twig.weight = 2.0f;
+    twig.material.base_color = {0.4f, 0.3f, 0.2f};
+    l.items.push_back(twig);
+    scene.scatter.push_back(l);
+    ScatterPlacer p;
+    place(p, scene);
+    SceneFrame frame;
+    scene_frame(scene, *renderer, meshes, frame, nullptr, nullptr, &p);
+    GIANT_CHECK(frame.foliage.size() == 2);
+    GIANT_CHECK(std::fabs(frame.foliage[0].density - 0.2f) < 1e-6f && std::fabs(frame.foliage[1].density - 0.4f) < 1e-6f);
+    GIANT_CHECK(frame.foliage[0].reach == 25.0f && frame.foliage[0].seed != frame.foliage[1].seed);
+    GIANT_CHECK(frame.foliage[0].material != frame.foliage[1].material);
+    const render::Material grass = frame.materials[frame.foliage[0].material];
+    GIANT_CHECK(grass.base_color.y == 0.5f);
+    GIANT_CHECK(frame.users[frame.foliage[0].material] == 1); // held once, frame after frame
+    scene_frame(scene, *renderer, meshes, frame, nullptr, nullptr, &p);
+    GIANT_CHECK(frame.users[frame.foliage[0].material] == 1);
+    for (const render::Instance& i : frame.instances) GIANT_CHECK(i.mesh == render::k_no_mesh); // none placed
+    scene.scatter[0].visible = false;
+    scene_frame(scene, *renderer, meshes, frame, nullptr, nullptr, &p);
+    GIANT_CHECK(frame.foliage.empty());
+}
+
+GIANT_TEST("stomps crush foliage: bent where pressed, gone where deep, standing again; stopping lets go") {
+    PhysicsState physics;
+    EditorState state;
+    state.physics = &physics;
+    ai::CommandRegistry commands;
+    register_scene_commands(commands, state);
+    register_physics_commands(commands, state);
+    const auto run = [&](const char* name, const Json& args = Json::object()) { return commands.execute(name, args, {}); };
+    world::Scene& scene = state.scene;
+    flat(scene.terrain, 0, 0, 1, 0, 2.0f);
+    GIANT_CHECK(run("simulate", {{"on", true}}).ok);
+    GIANT_CHECK(run("dent_ground", {{"point", {32.0, 0.0, 32.0}}, {"radius", 6.0}, {"depth", 3.0}}).ok);
+    GIANT_CHECK(physics.crush().gone_at(32.0, 32.0));        // deep: torn out
+    GIANT_CHECK(physics.crush().bent_at(32.0 + 7.0, 32.0) > 0.9f); // on the rim: flat
+    GIANT_CHECK(!physics.crush().gone_at(32.0 + 7.0, 32.0));
+    GIANT_CHECK(physics.crush().bent_at(32.0 + 20.0, 32.0) == 0.0f);
+    std::vector<CellCoord> crushed = physics.take_crushed();
+    GIANT_CHECK(crushed.size() == 1 && crushed[0] == (CellCoord{0, 0}));
+    GIANT_CHECK(physics.take_crushed().empty());
+    // Time passes: it stands up again (the gone stays gone).
+    for (int i = 0; i < 100; ++i) physics.update(scene, {}, 1.0);
+    GIANT_CHECK(physics.crush().bent_at(32.0 + 7.0, 32.0) == 0.0f && physics.crush().gone_at(32.0, 32.0));
+    GIANT_CHECK(!physics.take_crushed().empty());
+    // Stopping: all whole again.
+    GIANT_CHECK(run("simulate", {{"on", false}}).ok);
+    physics.update(scene, {}, 0.0);
+    GIANT_CHECK(!physics.crush().gone_at(32.0, 32.0) && physics.crush().tiles() == 0);
+}
+
+GIANT_TEST("foliage ground sync: hands the renderer the tiles within reach, changed ones again, crush as it comes") {
+    rhi::DeviceDesc desc;
+    desc.backend = rhi::Backend::null;
+    auto device = rhi::create_device(desc);
+    auto renderer = render::Renderer::create(*device);
+    if (renderer == nullptr) return;
+    world::Terrain t;
+    flat(t, -4, -4, 4, 4, 1.0f);
+    world::CrushMap crush;
+    FoliageGroundSync sync;
+    const DVec3 eye{32.0, 0.0, 32.0};
+    sync.update(t, crush, {}, eye, 10.0, *renderer);
+    GIANT_CHECK(sync.sent() == 9 && sync.tiles() == 9); // the tile and a tile each way
+    GIANT_CHECK(renderer->foliage_ground_waiting() == 9);
+    sync.update(t, crush, {}, eye, 10.0, *renderer);
+    GIANT_CHECK(sync.sent() == 0);
+    (*t.modify({0, 0}))[3] = 2.0f;
+    sync.update(t, crush, {}, eye, 10.0, *renderer);
+    GIANT_CHECK(sync.sent() == 1);
+    // A stomp: its tile's crush goes up.
+    std::vector<CellCoord> changed;
+    world::Dent dent;
+    dent.radius = 3.0;
+    crush.press(dent, 40.0, 40.0, changed);
+    sync.update(t, crush, changed, eye, 10.0, *renderer);
+    GIANT_CHECK(sync.sent() == 1 && renderer->foliage_ground_waiting() == 10);
+    // Walking away: new tiles come; those two tiles behind go (the crushed one with its crush).
+    sync.update(t, crush, {}, {32.0 + 4 * 64.0, 0.0, 32.0}, 10.0, *renderer);
+    GIANT_CHECK(sync.tiles() == 6 && sync.sent() == 6); // x 3 and 4 (5 has no ground), 3 rows; the rest gone
+    // Coming back: the crushed tile's crush comes with its heights.
+    sync.update(t, crush, {}, eye, 10.0, *renderer);
+    GIANT_CHECK(sync.tiles() == 9 && sync.sent() == 10);
+    // The crush let go (stopping simulating): its tile leaves the renderer.
+    changed.clear();
+    crush.clear(changed);
+    sync.update(t, crush, changed, eye, 10.0, *renderer);
+    GIANT_CHECK(sync.sent() == 1);
+    // A tile's ground removed under the camera: heights go (and crush with them).
+    GIANT_CHECK(t.remove({0, 0}).has_value());
+    sync.update(t, crush, {}, eye, 10.0, *renderer);
+    GIANT_CHECK(sync.sent() == 1 && sync.tiles() == 8);
+    // No reach: all gone.
+    sync.update(t, crush, {}, eye, 0.0, *renderer);
+    GIANT_CHECK(sync.tiles() == 0 && renderer->foliage_ground_waiting() == 0);
+}
+
+GIANT_TEST("dense scatter layers: a graph may not avoid one; changing one places nothing again") {
+    Fixture f;
+    GIANT_CHECK(f.run("create_terrain", {{"from", {0, 0}}, {"to", {127, 63}}, {"samples", 16}, {"height", 1}}).ok);
+    GIANT_CHECK(f.run("add_scatter_layer", {{"name", "grass"}, {"items", {{{"shape", "plane"}}}}, {"spacing", 0.5}, {"dense", true}}).ok);
+    GIANT_CHECK(f.run("add_scatter_layer", {{"name", "rocks"}, {"items", {{{"shape", "sphere"}}}}, {"spacing", 4}}).ok);
+    GIANT_CHECK(!f.run("set_scatter_layer",
+                       {{"name", "rocks"},
+                        {"graph", {{"nodes", {{{"id", "s"}, {"op", "sample"}, {"spacing", 4}},
+                                              {{"id", "clear"}, {"op", "avoid_layer"}, {"inputs", {"s"}}, {"layer", "grass"}, {"distance", 1}}}},
+                                   {"output", "clear"}}}})
+                     .ok);
+    f.scatter.finish(f.state.scene, f.state.scene.terrain.take_changes());
+    ai::CommandResult r = f.run("get_scatter");
+    const u64 points = r.value["points"].get<u64>();
+    GIANT_CHECK(points > 100 && r.value["layers"][1]["points"] == points); // the rocks alone
+    // The grass's density and reach change: the rocks' cells are not placed again.
+    GIANT_CHECK(f.run("set_scatter_layer", {{"name", "grass"}, {"density", 0.3}, {"reach", 20}}).ok);
+    const u64 placed = f.scatter.stats().placed;
+    f.scatter.finish(f.state.scene, f.state.scene.terrain.take_changes());
+    GIANT_CHECK(f.scatter.stats().placed == placed);
+}
