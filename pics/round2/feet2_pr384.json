@@ -1,0 +1,11203 @@
+{
+ "build": "Downloads/giant-editor-pr384",
+ "sizes": {
+  "30": {
+   "foot": {
+    "x": 4.5,
+    "tip_y": 0.36,
+    "tip_z": 6.687877655029297,
+    "top": [
+     [
+      6.688,
+      0.347,
+      [
+       -0.154,
+       0.263,
+       0.952
+      ]
+     ],
+     [
+      6.538,
+      0.477,
+      [
+       -0.194,
+       0.81,
+       0.554
+      ]
+     ],
+     [
+      6.388,
+      0.58,
+      [
+       -0.194,
+       0.81,
+       0.554
+      ]
+     ],
+     [
+      6.238,
+      0.682,
+      [
+       -0.194,
+       0.81,
+       0.554
+      ]
+     ],
+     [
+      6.088,
+      0.782,
+      [
+       0.104,
+       0.827,
+       0.552
+      ]
+     ],
+     [
+      5.938,
+      0.882,
+      [
+       0.104,
+       0.827,
+       0.552
+      ]
+     ],
+     [
+      5.788,
+      0.982,
+      [
+       0.104,
+       0.827,
+       0.552
+      ]
+     ],
+     [
+      5.638,
+      1.082,
+      [
+       0.104,
+       0.827,
+       0.552
+      ]
+     ],
+     [
+      5.488,
+      1.182,
+      [
+       0.104,
+       0.827,
+       0.552
+      ]
+     ],
+     [
+      5.338,
+      1.282,
+      [
+       0.104,
+       0.827,
+       0.552
+      ]
+     ],
+     [
+      5.188,
+      1.382,
+      [
+       0.104,
+       0.827,
+       0.552
+      ]
+     ],
+     [
+      5.038,
+      1.482,
+      [
+       0.104,
+       0.827,
+       0.552
+      ]
+     ],
+     [
+      4.888,
+      1.582,
+      [
+       0.104,
+       0.827,
+       0.552
+      ]
+     ],
+     [
+      4.738,
+      1.682,
+      [
+       0.104,
+       0.827,
+       0.552
+      ]
+     ],
+     [
+      4.588,
+      1.782,
+      [
+       0.104,
+       0.827,
+       0.552
+      ]
+     ],
+     [
+      4.438,
+      1.882,
+      [
+       0.104,
+       0.827,
+       0.552
+      ]
+     ],
+     [
+      4.288,
+      1.982,
+      [
+       0.104,
+       0.827,
+       0.552
+      ]
+     ],
+     [
+      4.138,
+      2.082,
+      [
+       0.104,
+       0.827,
+       0.552
+      ]
+     ],
+     [
+      3.988,
+      2.182,
+      [
+       0.104,
+       0.827,
+       0.552
+      ]
+     ],
+     [
+      3.838,
+      2.282,
+      [
+       0.104,
+       0.827,
+       0.552
+      ]
+     ],
+     [
+      3.688,
+      2.382,
+      [
+       0.104,
+       0.827,
+       0.552
+      ]
+     ],
+     [
+      3.538,
+      2.482,
+      [
+       0.104,
+       0.827,
+       0.552
+      ]
+     ],
+     [
+      3.388,
+      2.582,
+      [
+       0.104,
+       0.827,
+       0.552
+      ]
+     ],
+     [
+      3.238,
+      2.682,
+      [
+       0.104,
+       0.827,
+       0.552
+      ]
+     ],
+     [
+      3.088,
+      2.782,
+      [
+       0.104,
+       0.827,
+       0.552
+      ]
+     ],
+     [
+      2.938,
+      6.0,
+      [
+       0.584,
+       -0.06,
+       0.809
+      ]
+     ],
+     [
+      2.788,
+      6.0,
+      [
+       0.658,
+       -0.037,
+       0.752
+      ]
+     ],
+     [
+      2.638,
+      6.0,
+      [
+       0.744,
+       -0.007,
+       0.668
+      ]
+     ],
+     [
+      2.488,
+      6.0,
+      [
+       0.838,
+       0.033,
+       0.544
+      ]
+     ],
+     [
+      2.338,
+      6.0,
+      [
+       0.926,
+       0.082,
+       0.367
+      ]
+     ],
+     [
+      2.188,
+      6.0,
+      [
+       0.981,
+       0.136,
+       0.136
+      ]
+     ],
+     [
+      2.038,
+      6.0,
+      [
+       0.975,
+       0.185,
+       -0.12
+      ]
+     ],
+     [
+      1.888,
+      6.0,
+      [
+       0.909,
+       0.219,
+       -0.354
+      ]
+     ],
+     [
+      1.738,
+      6.0,
+      [
+       0.811,
+       0.238,
+       -0.535
+      ]
+     ],
+     [
+      1.588,
+      6.0,
+      [
+       0.708,
+       0.246,
+       -0.662
+      ]
+     ],
+     [
+      1.438,
+      6.0,
+      [
+       0.616,
+       0.247,
+       -0.748
+      ]
+     ],
+     [
+      1.288,
+      6.0,
+      [
+       0.537,
+       0.245,
+       -0.807
+      ]
+     ],
+     [
+      1.138,
+      5.923,
+      [
+       0.47,
+       0.242,
+       -0.849
+      ]
+     ],
+     [
+      0.988,
+      5.379,
+      [
+       0.388,
+       0.237,
+       -0.891
+      ]
+     ],
+     [
+      0.838,
+      4.796,
+      [
+       0.3,
+       0.229,
+       -0.926
+      ]
+     ],
+     [
+      0.688,
+      4.167,
+      [
+       0.206,
+       0.219,
+       -0.954
+      ]
+     ]
+    ]
+   },
+   "top_y": 6.0,
+   "walk_in": {
+    "0.0": {
+     "rows": [
+      {
+       "t": 0.25,
+       "pos": [
+        4.5,
+        0.0,
+        13.721
+       ],
+       "on_ground": true,
+       "standing_on": 0,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        -0.0,
+        -4.0
+       ]
+      },
+      {
+       "t": 0.5,
+       "pos": [
+        4.5,
+        0.0,
+        12.721
+       ],
+       "on_ground": true,
+       "standing_on": 0,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        0.0,
+        -4.0
+       ]
+      },
+      {
+       "t": 0.75,
+       "pos": [
+        4.5,
+        0.0,
+        11.721
+       ],
+       "on_ground": true,
+       "standing_on": 0,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        0.0,
+        -4.0
+       ]
+      },
+      {
+       "t": 1.0,
+       "pos": [
+        4.5,
+        0.0,
+        10.655
+       ],
+       "on_ground": true,
+       "standing_on": 0,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        0.0,
+        -4.0
+       ]
+      },
+      {
+       "t": 1.25,
+       "pos": [
+        4.5,
+        0.0,
+        9.655
+       ],
+       "on_ground": true,
+       "standing_on": 0,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        0.0,
+        -4.0
+       ]
+      },
+      {
+       "t": 1.5,
+       "pos": [
+        4.5,
+        -0.0,
+        8.588
+       ],
+       "on_ground": true,
+       "standing_on": 0,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        -0.0,
+        -4.0
+       ]
+      },
+      {
+       "t": 1.75,
+       "pos": [
+        4.5,
+        0.0,
+        7.521
+       ],
+       "on_ground": true,
+       "standing_on": 0,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        0.0,
+        -4.0
+       ]
+      },
+      {
+       "t": 2.0,
+       "pos": [
+        4.51,
+        0.379,
+        6.775
+       ],
+       "on_ground": true,
+       "standing_on": 1,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        -0.057,
+        1.199,
+        -1.781
+       ]
+      },
+      {
+       "t": 2.25,
+       "pos": [
+        4.485,
+        0.726,
+        6.259
+       ],
+       "on_ground": true,
+       "standing_on": 1,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        -0.111,
+        1.317,
+        -1.959
+       ]
+      },
+      {
+       "t": 2.5,
+       "pos": [
+        4.438,
+        1.053,
+        5.769
+       ],
+       "on_ground": true,
+       "standing_on": 1,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        -0.316,
+        1.295,
+        -1.966
+       ]
+      },
+      {
+       "t": 2.75,
+       "pos": [
+        4.304,
+        1.397,
+        5.217
+       ],
+       "on_ground": true,
+       "standing_on": 1,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        -0.749,
+        1.318,
+        -2.296
+       ]
+      },
+      {
+       "t": 3.0,
+       "pos": [
+        3.979,
+        1.653,
+        4.494
+       ],
+       "on_ground": true,
+       "standing_on": 1,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        -1.329,
+        0.885,
+        -2.947
+       ]
+      },
+      {
+       "t": 3.25,
+       "pos": [
+        3.697,
+        1.957,
+        3.613
+       ],
+       "on_ground": false,
+       "standing_on": 1,
+       "sliding": true,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        -1.794,
+        -0.134,
+        -2.988
+       ]
+      },
+      {
+       "t": 3.5,
+       "pos": [
+        3.348,
+        1.534,
+        2.81
+       ],
+       "on_ground": false,
+       "standing_on": null,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        -0.805,
+        -2.337,
+        -3.547
+       ]
+      },
+      {
+       "t": 3.75,
+       "pos": [
+        3.293,
+        0.54,
+        1.775
+       ],
+       "on_ground": false,
+       "standing_on": null,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        -4.953,
+        -4.0
+       ]
+      },
+      {
+       "t": 4.0,
+       "pos": [
+        3.293,
+        -0.0,
+        0.775
+       ],
+       "on_ground": true,
+       "standing_on": 0,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        -0.0,
+        -4.0
+       ]
+      },
+      {
+       "t": 4.25,
+       "pos": [
+        3.293,
+        0.0,
+        -0.29
+       ],
+       "on_ground": true,
+       "standing_on": 0,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        0.0,
+        -4.0
+       ]
+      },
+      {
+       "t": 4.5,
+       "pos": [
+        3.293,
+        0.0,
+        -1.29
+       ],
+       "on_ground": true,
+       "standing_on": 0,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        0.0,
+        -4.0
+       ]
+      },
+      {
+       "t": 4.75,
+       "pos": [
+        3.293,
+        0.0,
+        -2.357
+       ],
+       "on_ground": true,
+       "standing_on": 0,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        0.0,
+        -4.0
+       ]
+      },
+      {
+       "t": 5.0,
+       "pos": [
+        3.293,
+        0.0,
+        -3.357
+       ],
+       "on_ground": true,
+       "standing_on": 0,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        0.0,
+        -4.0
+       ]
+      },
+      {
+       "t": 5.25,
+       "pos": [
+        3.293,
+        -0.0,
+        -4.357
+       ],
+       "on_ground": true,
+       "standing_on": 0,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        -0.0,
+        -4.0
+       ]
+      },
+      {
+       "t": 5.5,
+       "pos": [
+        3.293,
+        0.0,
+        -5.424
+       ],
+       "on_ground": true,
+       "standing_on": 0,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        0.0,
+        -4.0
+       ]
+      },
+      {
+       "t": 5.75,
+       "pos": [
+        3.293,
+        0.0,
+        -6.424
+       ],
+       "on_ground": true,
+       "standing_on": 0,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        0.0,
+        -4.0
+       ]
+      },
+      {
+       "t": 6.0,
+       "pos": [
+        3.293,
+        0.0,
+        -7.49
+       ],
+       "on_ground": true,
+       "standing_on": 0,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        -0.0,
+        -4.0
+       ]
+      },
+      {
+       "t": 6.25,
+       "pos": [
+        3.293,
+        0.0,
+        -8.557
+       ],
+       "on_ground": true,
+       "standing_on": 0,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        0.0,
+        -4.0
+       ]
+      },
+      {
+       "t": 6.5,
+       "pos": [
+        3.293,
+        0.0,
+        -9.557
+       ],
+       "on_ground": true,
+       "standing_on": 0,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        0.0,
+        -4.0
+       ]
+      },
+      {
+       "t": 6.75,
+       "pos": [
+        3.293,
+        -0.0,
+        -10.557
+       ],
+       "on_ground": true,
+       "standing_on": 0,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        -0.0,
+        -4.0
+       ]
+      },
+      {
+       "t": 7.0,
+       "pos": [
+        3.293,
+        -0.0,
+        -11.624
+       ],
+       "on_ground": true,
+       "standing_on": 0,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        -0.0,
+        -4.0
+       ]
+      },
+      {
+       "t": 7.25,
+       "pos": [
+        3.293,
+        0.0,
+        -12.624
+       ],
+       "on_ground": true,
+       "standing_on": 0,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        0.0,
+        -4.0
+       ]
+      },
+      {
+       "t": 7.5,
+       "pos": [
+        3.293,
+        0.0,
+        -13.69
+       ],
+       "on_ground": true,
+       "standing_on": 0,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        0.0,
+        -4.0
+       ]
+      },
+      {
+       "t": 7.75,
+       "pos": [
+        3.293,
+        0.0,
+        -14.69
+       ],
+       "on_ground": true,
+       "standing_on": 0,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        0.0,
+        -4.0
+       ]
+      },
+      {
+       "t": 8.0,
+       "pos": [
+        3.293,
+        0.0,
+        -15.757
+       ],
+       "on_ground": true,
+       "standing_on": 0,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        0.0,
+        -4.0
+       ]
+      }
+     ],
+     "min_z_low": -15.757,
+     "max_penetration_low": 22.445,
+     "final": {
+      "t": 8.0,
+      "pos": [
+       3.293,
+       0.0,
+       -15.757
+      ],
+      "on_ground": true,
+      "standing_on": 0,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       0.0,
+       0.0,
+       -4.0
+      ]
+     }
+    },
+    "-0.3": {
+     "rows": [
+      {
+       "t": 0.25,
+       "pos": [
+        4.2,
+        0.0,
+        13.788
+       ],
+       "on_ground": true,
+       "standing_on": 0,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        0.0,
+        -4.0
+       ]
+      },
+      {
+       "t": 0.5,
+       "pos": [
+        4.2,
+        0.0,
+        12.721
+       ],
+       "on_ground": true,
+       "standing_on": 0,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        0.0,
+        -4.0
+       ]
+      },
+      {
+       "t": 0.75,
+       "pos": [
+        4.2,
+        0.0,
+        11.655
+       ],
+       "on_ground": true,
+       "standing_on": 0,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        -0.0,
+        -4.0
+       ]
+      },
+      {
+       "t": 1.0,
+       "pos": [
+        4.2,
+        0.0,
+        10.655
+       ],
+       "on_ground": true,
+       "standing_on": 0,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        0.0,
+        -4.0
+       ]
+      },
+      {
+       "t": 1.25,
+       "pos": [
+        4.2,
+        0.0,
+        9.588
+       ],
+       "on_ground": true,
+       "standing_on": 0,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        -0.0,
+        -4.0
+       ]
+      },
+      {
+       "t": 1.5,
+       "pos": [
+        4.2,
+        0.0,
+        8.588
+       ],
+       "on_ground": true,
+       "standing_on": 0,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        0.0,
+        -4.0
+       ]
+      },
+      {
+       "t": 1.75,
+       "pos": [
+        4.2,
+        -0.0,
+        7.521
+       ],
+       "on_ground": true,
+       "standing_on": 0,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        -0.0,
+        -4.0
+       ]
+      },
+      {
+       "t": 2.0,
+       "pos": [
+        4.143,
+        0.309,
+        6.616
+       ],
+       "on_ground": true,
+       "standing_on": 1,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        -1.325,
+        0.893,
+        -2.955
+       ]
+      },
+      {
+       "t": 2.25,
+       "pos": [
+        3.812,
+        0.563,
+        5.8
+       ],
+       "on_ground": true,
+       "standing_on": 1,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        -0.689,
+        1.672,
+        -3.611
+       ]
+      },
+      {
+       "t": 2.5,
+       "pos": [
+        3.566,
+        0.656,
+        4.903
+       ],
+       "on_ground": false,
+       "standing_on": 1,
+       "sliding": true,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        -1.307,
+        -1.058,
+        -3.491
+       ]
+      },
+      {
+       "t": 2.75,
+       "pos": [
+        3.276,
+        0.054,
+        3.938
+       ],
+       "on_ground": false,
+       "standing_on": null,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        -0.462,
+        -3.453,
+        -3.841
+       ]
+      },
+      {
+       "t": 3.0,
+       "pos": [
+        3.27,
+        0.0,
+        2.94
+       ],
+       "on_ground": true,
+       "standing_on": 0,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        0.0,
+        -4.0
+       ]
+      },
+      {
+       "t": 3.25,
+       "pos": [
+        3.27,
+        -0.0,
+        1.874
+       ],
+       "on_ground": true,
+       "standing_on": 0,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        -0.0,
+        -4.0
+       ]
+      },
+      {
+       "t": 3.5,
+       "pos": [
+        3.27,
+        0.0,
+        0.874
+       ],
+       "on_ground": true,
+       "standing_on": 0,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        0.0,
+        -4.0
+       ]
+      },
+      {
+       "t": 3.75,
+       "pos": [
+        3.27,
+        0.0,
+        -0.192
+       ],
+       "on_ground": true,
+       "standing_on": 0,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        0.0,
+        -4.0
+       ]
+      },
+      {
+       "t": 4.0,
+       "pos": [
+        3.27,
+        -0.0,
+        -1.192
+       ],
+       "on_ground": true,
+       "standing_on": 0,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        0.0,
+        -4.0
+       ]
+      },
+      {
+       "t": 4.25,
+       "pos": [
+        3.27,
+        0.0,
+        -2.192
+       ],
+       "on_ground": true,
+       "standing_on": 0,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        0.0,
+        -4.0
+       ]
+      },
+      {
+       "t": 4.5,
+       "pos": [
+        3.27,
+        0.0,
+        -3.258
+       ],
+       "on_ground": true,
+       "standing_on": 0,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        -0.0,
+        -4.0
+       ]
+      },
+      {
+       "t": 4.75,
+       "pos": [
+        3.27,
+        0.0,
+        -4.325
+       ],
+       "on_ground": true,
+       "standing_on": 0,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        0.0,
+        -4.0
+       ]
+      },
+      {
+       "t": 5.0,
+       "pos": [
+        3.27,
+        -0.0,
+        -5.325
+       ],
+       "on_ground": true,
+       "standing_on": 0,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        -0.0,
+        -4.0
+       ]
+      },
+      {
+       "t": 5.25,
+       "pos": [
+        3.27,
+        0.0,
+        -6.325
+       ],
+       "on_ground": true,
+       "standing_on": 0,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        0.0,
+        -4.0
+       ]
+      },
+      {
+       "t": 5.5,
+       "pos": [
+        3.27,
+        0.0,
+        -7.392
+       ],
+       "on_ground": true,
+       "standing_on": 0,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        0.0,
+        -4.0
+       ]
+      },
+      {
+       "t": 5.75,
+       "pos": [
+        3.27,
+        -0.0,
+        -8.392
+       ],
+       "on_ground": true,
+       "standing_on": 0,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        -0.0,
+        -4.0
+       ]
+      },
+      {
+       "t": 6.0,
+       "pos": [
+        3.27,
+        0.0,
+        -9.458
+       ],
+       "on_ground": true,
+       "standing_on": 0,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        0.0,
+        -4.0
+       ]
+      },
+      {
+       "t": 6.25,
+       "pos": [
+        3.27,
+        -0.0,
+        -10.458
+       ],
+       "on_ground": true,
+       "standing_on": 0,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        -0.0,
+        -4.0
+       ]
+      },
+      {
+       "t": 6.5,
+       "pos": [
+        3.27,
+        -0.0,
+        -11.525
+       ],
+       "on_ground": true,
+       "standing_on": 0,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        -0.0,
+        -4.0
+       ]
+      },
+      {
+       "t": 6.75,
+       "pos": [
+        3.27,
+        0.0,
+        -12.525
+       ],
+       "on_ground": true,
+       "standing_on": 0,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        0.0,
+        -4.0
+       ]
+      },
+      {
+       "t": 7.0,
+       "pos": [
+        3.27,
+        -0.0,
+        -13.592
+       ],
+       "on_ground": true,
+       "standing_on": 0,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        -0.0,
+        -4.0
+       ]
+      },
+      {
+       "t": 7.25,
+       "pos": [
+        3.27,
+        0.0,
+        -14.658
+       ],
+       "on_ground": true,
+       "standing_on": 0,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        0.0,
+        -4.0
+       ]
+      },
+      {
+       "t": 7.5,
+       "pos": [
+        3.27,
+        0.0,
+        -15.658
+       ],
+       "on_ground": true,
+       "standing_on": 0,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        0.0,
+        -4.0
+       ]
+      },
+      {
+       "t": 7.75,
+       "pos": [
+        3.27,
+        -0.0,
+        -16.658
+       ],
+       "on_ground": true,
+       "standing_on": 0,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        -0.0,
+        -4.0
+       ]
+      },
+      {
+       "t": 8.0,
+       "pos": [
+        3.27,
+        0.0,
+        -17.725
+       ],
+       "on_ground": true,
+       "standing_on": 0,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        -0.0,
+        -4.0
+       ]
+      }
+     ],
+     "min_z_low": -17.725,
+     "max_penetration_low": 24.413,
+     "final": {
+      "t": 8.0,
+      "pos": [
+       3.27,
+       0.0,
+       -17.725
+      ],
+      "on_ground": true,
+      "standing_on": 0,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       0.0,
+       -0.0,
+       -4.0
+      ]
+     }
+    },
+    "0.3": {
+     "rows": [
+      {
+       "t": 0.25,
+       "pos": [
+        4.8,
+        0.0,
+        13.788
+       ],
+       "on_ground": true,
+       "standing_on": 0,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        0.0,
+        -4.0
+       ]
+      },
+      {
+       "t": 0.5,
+       "pos": [
+        4.8,
+        0.0,
+        12.721
+       ],
+       "on_ground": true,
+       "standing_on": 0,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        0.0,
+        -4.0
+       ]
+      },
+      {
+       "t": 0.75,
+       "pos": [
+        4.8,
+        0.0,
+        11.655
+       ],
+       "on_ground": true,
+       "standing_on": 0,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        0.0,
+        -4.0
+       ]
+      },
+      {
+       "t": 1.0,
+       "pos": [
+        4.8,
+        0.0,
+        10.655
+       ],
+       "on_ground": true,
+       "standing_on": 0,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        0.0,
+        -4.0
+       ]
+      },
+      {
+       "t": 1.25,
+       "pos": [
+        4.8,
+        0.0,
+        9.588
+       ],
+       "on_ground": true,
+       "standing_on": 0,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        -0.0,
+        -4.0
+       ]
+      },
+      {
+       "t": 1.5,
+       "pos": [
+        4.8,
+        0.0,
+        8.588
+       ],
+       "on_ground": true,
+       "standing_on": 0,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        0.0,
+        -4.0
+       ]
+      },
+      {
+       "t": 1.75,
+       "pos": [
+        4.8,
+        -0.0,
+        7.521
+       ],
+       "on_ground": true,
+       "standing_on": 0,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        -0.0,
+        -4.0
+       ]
+      },
+      {
+       "t": 2.0,
+       "pos": [
+        4.87,
+        0.342,
+        6.626
+       ],
+       "on_ground": true,
+       "standing_on": 1,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        1.08,
+        1.198,
+        -2.504
+       ]
+      },
+      {
+       "t": 2.25,
+       "pos": [
+        5.166,
+        0.652,
+        5.966
+       ],
+       "on_ground": true,
+       "standing_on": 1,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        1.114,
+        1.158,
+        -2.472
+       ]
+      },
+      {
+       "t": 2.5,
+       "pos": [
+        5.445,
+        0.941,
+        5.348
+       ],
+       "on_ground": true,
+       "standing_on": 1,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        1.114,
+        1.158,
+        -2.472
+       ]
+      },
+      {
+       "t": 2.75,
+       "pos": [
+        5.76,
+        1.216,
+        4.602
+       ],
+       "on_ground": true,
+       "standing_on": 1,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        1.2,
+        1.031,
+        -2.918
+       ]
+      },
+      {
+       "t": 3.0,
+       "pos": [
+        5.99,
+        1.354,
+        3.75
+       ],
+       "on_ground": false,
+       "standing_on": 1,
+       "sliding": true,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.687,
+        -0.391,
+        -3.914
+       ]
+      },
+      {
+       "t": 3.25,
+       "pos": [
+        6.101,
+        0.698,
+        2.696
+       ],
+       "on_ground": false,
+       "standing_on": 1,
+       "sliding": true,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.034,
+        -2.631,
+        -4.009
+       ]
+      },
+      {
+       "t": 3.5,
+       "pos": [
+        6.108,
+        0.0,
+        1.694
+       ],
+       "on_ground": true,
+       "standing_on": 0,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        0.0,
+        -4.0
+       ]
+      },
+      {
+       "t": 3.75,
+       "pos": [
+        6.108,
+        0.0,
+        0.627
+       ],
+       "on_ground": true,
+       "standing_on": 0,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        0.0,
+        -4.0
+       ]
+      },
+      {
+       "t": 4.0,
+       "pos": [
+        6.108,
+        -0.0,
+        -0.371
+       ],
+       "on_ground": true,
+       "standing_on": 0,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        -0.0,
+        -4.0
+       ]
+      },
+      {
+       "t": 4.25,
+       "pos": [
+        6.108,
+        0.0,
+        -1.371
+       ],
+       "on_ground": true,
+       "standing_on": 0,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        -0.0,
+        -4.0
+       ]
+      },
+      {
+       "t": 4.5,
+       "pos": [
+        6.108,
+        0.0,
+        -2.437
+       ],
+       "on_ground": true,
+       "standing_on": 0,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        0.0,
+        -4.0
+       ]
+      },
+      {
+       "t": 4.75,
+       "pos": [
+        6.108,
+        0.0,
+        -3.504
+       ],
+       "on_ground": true,
+       "standing_on": 0,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        0.0,
+        -4.0
+       ]
+      },
+      {
+       "t": 5.0,
+       "pos": [
+        6.108,
+        0.0,
+        -4.504
+       ],
+       "on_ground": true,
+       "standing_on": 0,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        0.0,
+        -4.0
+       ]
+      },
+      {
+       "t": 5.25,
+       "pos": [
+        6.108,
+        0.0,
+        -5.571
+       ],
+       "on_ground": true,
+       "standing_on": 0,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        0.0,
+        -4.0
+       ]
+      },
+      {
+       "t": 5.5,
+       "pos": [
+        6.108,
+        -0.0,
+        -6.571
+       ],
+       "on_ground": true,
+       "standing_on": 0,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        -0.0,
+        -4.0
+       ]
+      },
+      {
+       "t": 5.75,
+       "pos": [
+        6.108,
+        0.0,
+        -7.571
+       ],
+       "on_ground": true,
+       "standing_on": 0,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        0.0,
+        -4.0
+       ]
+      },
+      {
+       "t": 6.0,
+       "pos": [
+        6.108,
+        0.0,
+        -8.637
+       ],
+       "on_ground": true,
+       "standing_on": 0,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        0.0,
+        -4.0
+       ]
+      },
+      {
+       "t": 6.25,
+       "pos": [
+        6.108,
+        0.0,
+        -9.637
+       ],
+       "on_ground": true,
+       "standing_on": 0,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        0.0,
+        -4.0
+       ]
+      },
+      {
+       "t": 6.5,
+       "pos": [
+        6.108,
+        0.0,
+        -10.704
+       ],
+       "on_ground": true,
+       "standing_on": 0,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        -0.0,
+        -4.0
+       ]
+      },
+      {
+       "t": 6.75,
+       "pos": [
+        6.108,
+        0.0,
+        -11.704
+       ],
+       "on_ground": true,
+       "standing_on": 0,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        0.0,
+        -4.0
+       ]
+      },
+      {
+       "t": 7.0,
+       "pos": [
+        6.108,
+        0.0,
+        -12.771
+       ],
+       "on_ground": true,
+       "standing_on": 0,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        -0.0,
+        -4.0
+       ]
+      },
+      {
+       "t": 7.25,
+       "pos": [
+        6.108,
+        -0.0,
+        -13.837
+       ],
+       "on_ground": true,
+       "standing_on": 0,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        -0.0,
+        -4.0
+       ]
+      },
+      {
+       "t": 7.5,
+       "pos": [
+        6.108,
+        0.0,
+        -14.837
+       ],
+       "on_ground": true,
+       "standing_on": 0,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        0.0,
+        -4.0
+       ]
+      },
+      {
+       "t": 7.75,
+       "pos": [
+        6.108,
+        0.0,
+        -15.837
+       ],
+       "on_ground": true,
+       "standing_on": 0,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        0.0,
+        -4.0
+       ]
+      },
+      {
+       "t": 8.0,
+       "pos": [
+        6.108,
+        0.0,
+        -16.904
+       ],
+       "on_ground": true,
+       "standing_on": 0,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        -0.0,
+        -4.0
+       ]
+      }
+     ],
+     "min_z_low": -16.904,
+     "max_penetration_low": 23.592,
+     "final": {
+      "t": 8.0,
+      "pos": [
+       6.108,
+       0.0,
+       -16.904
+      ],
+      "on_ground": true,
+      "standing_on": 0,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       0.0,
+       -0.0,
+       -4.0
+      ]
+     }
+    }
+   },
+   "climb": {
+    "rows": [
+     {
+      "t": 0.25,
+      "pos": [
+       4.5,
+       0.0,
+       8.788
+      ],
+      "on_ground": true,
+      "standing_on": 0,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       0.0,
+       0.0,
+       -4.0
+      ]
+     },
+     {
+      "t": 0.5,
+      "pos": [
+       4.5,
+       0.0,
+       7.721
+      ],
+      "on_ground": true,
+      "standing_on": 0,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       0.0,
+       0.0,
+       -4.0
+      ]
+     },
+     {
+      "t": 0.75,
+      "pos": [
+       4.505,
+       0.311,
+       6.86
+      ],
+      "on_ground": true,
+      "standing_on": 1,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       -0.155,
+       0.984,
+       -1.079
+      ]
+     },
+     {
+      "t": 1.0,
+      "pos": [
+       4.397,
+       0.651,
+       6.333
+      ],
+      "on_ground": true,
+      "standing_on": 1,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       -0.615,
+       1.382,
+       -2.24
+      ]
+     },
+     {
+      "t": 1.25,
+      "pos": [
+       4.143,
+       0.958,
+       5.677
+      ],
+      "on_ground": true,
+      "standing_on": 1,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       -1.305,
+       0.931,
+       -2.872
+      ]
+     },
+     {
+      "t": 1.5,
+      "pos": [
+       3.824,
+       1.183,
+       4.921
+      ],
+      "on_ground": true,
+      "standing_on": 1,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       -0.697,
+       1.66,
+       -3.609
+      ]
+     },
+     {
+      "t": 1.75,
+      "pos": [
+       3.503,
+       1.161,
+       4.033
+      ],
+      "on_ground": false,
+      "standing_on": 1,
+      "sliding": true,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       -1.355,
+       -1.357,
+       -3.307
+      ]
+     },
+     {
+      "t": 2.0,
+      "pos": [
+       3.312,
+       0.505,
+       3.127
+      ],
+      "on_ground": false,
+      "standing_on": null,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       -0.136,
+       -3.768,
+       -3.934
+      ]
+     },
+     {
+      "t": 2.25,
+      "pos": [
+       3.311,
+       0.0,
+       2.061
+      ],
+      "on_ground": true,
+      "standing_on": 0,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       0.0,
+       0.0,
+       -4.0
+      ]
+     },
+     {
+      "t": 2.5,
+      "pos": [
+       3.311,
+       -0.0,
+       1.061
+      ],
+      "on_ground": true,
+      "standing_on": 0,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       0.0,
+       -0.0,
+       -4.0
+      ]
+     },
+     {
+      "t": 2.75,
+      "pos": [
+       3.311,
+       0.007,
+       -0.005
+      ],
+      "on_ground": true,
+      "standing_on": 0,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       0.0,
+       0.381,
+       -3.925
+      ]
+     },
+     {
+      "t": 3.0,
+      "pos": [
+       3.311,
+       0.0,
+       -1.005
+      ],
+      "on_ground": true,
+      "standing_on": 0,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       0.0,
+       0.0,
+       -4.0
+      ]
+     },
+     {
+      "t": 3.25,
+      "pos": [
+       3.311,
+       -0.0,
+       -2.071
+      ],
+      "on_ground": true,
+      "standing_on": 0,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       0.0,
+       -0.0,
+       -4.0
+      ]
+     },
+     {
+      "t": 3.5,
+      "pos": [
+       3.311,
+       0.0,
+       -3.071
+      ],
+      "on_ground": true,
+      "standing_on": 0,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       0.0,
+       0.0,
+       -4.0
+      ]
+     },
+     {
+      "t": 3.75,
+      "pos": [
+       3.311,
+       0.0,
+       -4.138
+      ],
+      "on_ground": true,
+      "standing_on": 0,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       0.0,
+       0.0,
+       -4.0
+      ]
+     },
+     {
+      "t": 4.0,
+      "pos": [
+       3.311,
+       0.0,
+       -5.138
+      ],
+      "on_ground": true,
+      "standing_on": 0,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       0.0,
+       0.0,
+       -4.0
+      ]
+     },
+     {
+      "t": 4.25,
+      "pos": [
+       3.311,
+       -0.0,
+       -6.138
+      ],
+      "on_ground": true,
+      "standing_on": 0,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       0.0,
+       -0.0,
+       -4.0
+      ]
+     },
+     {
+      "t": 4.5,
+      "pos": [
+       3.311,
+       0.0,
+       -7.205
+      ],
+      "on_ground": true,
+      "standing_on": 0,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       0.0,
+       0.0,
+       -4.0
+      ]
+     },
+     {
+      "t": 4.75,
+      "pos": [
+       3.311,
+       0.0,
+       -8.205
+      ],
+      "on_ground": true,
+      "standing_on": 0,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       0.0,
+       0.0,
+       -4.0
+      ]
+     },
+     {
+      "t": 5.0,
+      "pos": [
+       3.311,
+       0.0,
+       -9.271
+      ],
+      "on_ground": true,
+      "standing_on": 0,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       0.0,
+       0.0,
+       -4.0
+      ]
+     },
+     {
+      "t": 5.25,
+      "pos": [
+       3.311,
+       0.0,
+       -10.271
+      ],
+      "on_ground": true,
+      "standing_on": 0,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       0.0,
+       0.0,
+       -4.0
+      ]
+     },
+     {
+      "t": 5.5,
+      "pos": [
+       3.311,
+       0.0,
+       -11.338
+      ],
+      "on_ground": true,
+      "standing_on": 0,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       0.0,
+       0.0,
+       -4.0
+      ]
+     },
+     {
+      "t": 5.75,
+      "pos": [
+       3.311,
+       0.0,
+       -12.405
+      ],
+      "on_ground": true,
+      "standing_on": 0,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       0.0,
+       0.0,
+       -4.0
+      ]
+     },
+     {
+      "t": 6.0,
+      "pos": [
+       3.311,
+       0.0,
+       -13.405
+      ],
+      "on_ground": true,
+      "standing_on": 0,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       0.0,
+       0.0,
+       -4.0
+      ]
+     },
+     {
+      "t": 6.25,
+      "pos": [
+       3.311,
+       0.0,
+       -14.405
+      ],
+      "on_ground": true,
+      "standing_on": 0,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       0.0,
+       0.0,
+       -4.0
+      ]
+     },
+     {
+      "t": 6.5,
+      "pos": [
+       3.311,
+       0.0,
+       -15.471
+      ],
+      "on_ground": true,
+      "standing_on": 0,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       0.0,
+       -0.0,
+       -4.0
+      ]
+     },
+     {
+      "t": 6.75,
+      "pos": [
+       3.311,
+       0.0,
+       -16.471
+      ],
+      "on_ground": true,
+      "standing_on": 0,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       0.0,
+       -0.0,
+       -4.0
+      ]
+     },
+     {
+      "t": 7.0,
+      "pos": [
+       3.311,
+       0.0,
+       -17.538
+      ],
+      "on_ground": true,
+      "standing_on": 0,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       0.0,
+       0.0,
+       -4.0
+      ]
+     },
+     {
+      "t": 7.25,
+      "pos": [
+       3.311,
+       -0.0,
+       -18.538
+      ],
+      "on_ground": true,
+      "standing_on": 0,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       0.0,
+       -0.0,
+       -4.0
+      ]
+     },
+     {
+      "t": 7.5,
+      "pos": [
+       3.311,
+       0.0,
+       -19.605
+      ],
+      "on_ground": true,
+      "standing_on": 0,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       0.0,
+       -0.0,
+       -4.0
+      ]
+     },
+     {
+      "t": 7.75,
+      "pos": [
+       3.311,
+       0.0,
+       -20.671
+      ],
+      "on_ground": true,
+      "standing_on": 0,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       0.0,
+       0.0,
+       -4.0
+      ]
+     },
+     {
+      "t": 8.0,
+      "pos": [
+       3.311,
+       0.0,
+       -21.671
+      ],
+      "on_ground": true,
+      "standing_on": 0,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       0.0,
+       0.0,
+       -4.0
+      ]
+     },
+     {
+      "t": 8.25,
+      "pos": [
+       3.311,
+       0.0,
+       -22.671
+      ],
+      "on_ground": true,
+      "standing_on": 0,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       0.0,
+       0.0,
+       -4.0
+      ]
+     },
+     {
+      "t": 8.5,
+      "pos": [
+       3.311,
+       0.0,
+       -23.738
+      ],
+      "on_ground": true,
+      "standing_on": 0,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       0.0,
+       0.0,
+       -4.0
+      ]
+     },
+     {
+      "t": 8.75,
+      "pos": [
+       3.311,
+       0.0,
+       -24.738
+      ],
+      "on_ground": true,
+      "standing_on": 0,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       0.0,
+       0.0,
+       -4.0
+      ]
+     },
+     {
+      "t": 9.0,
+      "pos": [
+       3.311,
+       0.0,
+       -25.805
+      ],
+      "on_ground": true,
+      "standing_on": 0,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       0.0,
+       0.0,
+       -4.0
+      ]
+     },
+     {
+      "t": 9.25,
+      "pos": [
+       3.311,
+       0.0,
+       -26.805
+      ],
+      "on_ground": true,
+      "standing_on": 0,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       0.0,
+       0.0,
+       -4.0
+      ]
+     },
+     {
+      "t": 9.5,
+      "pos": [
+       3.311,
+       0.0,
+       -27.871
+      ],
+      "on_ground": true,
+      "standing_on": 0,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       0.0,
+       0.0,
+       -4.0
+      ]
+     },
+     {
+      "t": 9.75,
+      "pos": [
+       3.311,
+       -0.0,
+       -28.938
+      ],
+      "on_ground": true,
+      "standing_on": 0,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       0.0,
+       -0.0,
+       -4.0
+      ]
+     },
+     {
+      "t": 10.0,
+      "pos": [
+       3.311,
+       0.0,
+       -29.938
+      ],
+      "on_ground": true,
+      "standing_on": 0,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       0.0,
+       0.0,
+       -4.0
+      ]
+     },
+     {
+      "t": 10.25,
+      "pos": [
+       3.311,
+       0.0,
+       -30.938
+      ],
+      "on_ground": true,
+      "standing_on": 0,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       0.0,
+       0.0,
+       -4.0
+      ]
+     },
+     {
+      "t": 10.5,
+      "pos": [
+       3.311,
+       0.0,
+       -32.005
+      ],
+      "on_ground": true,
+      "standing_on": 0,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       0.0,
+       0.0,
+       -4.0
+      ]
+     },
+     {
+      "t": 10.75,
+      "pos": [
+       3.311,
+       -0.0,
+       -33.005
+      ],
+      "on_ground": true,
+      "standing_on": 0,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       0.0,
+       -0.0,
+       -4.0
+      ]
+     },
+     {
+      "t": 11.0,
+      "pos": [
+       3.311,
+       -0.0,
+       -34.071
+      ],
+      "on_ground": true,
+      "standing_on": 0,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       0.0,
+       -0.0,
+       -4.0
+      ]
+     },
+     {
+      "t": 11.25,
+      "pos": [
+       3.311,
+       0.0,
+       -35.071
+      ],
+      "on_ground": true,
+      "standing_on": 0,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       0.0,
+       0.0,
+       -4.0
+      ]
+     },
+     {
+      "t": 11.5,
+      "pos": [
+       3.311,
+       0.0,
+       -36.138
+      ],
+      "on_ground": true,
+      "standing_on": 0,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       0.0,
+       0.0,
+       -4.0
+      ]
+     },
+     {
+      "t": 11.75,
+      "pos": [
+       3.311,
+       -0.0,
+       -37.205
+      ],
+      "on_ground": true,
+      "standing_on": 0,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       0.0,
+       -0.0,
+       -4.0
+      ]
+     },
+     {
+      "t": 12.0,
+      "pos": [
+       3.311,
+       0.0,
+       -38.205
+      ],
+      "on_ground": true,
+      "standing_on": 0,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       0.0,
+       0.0,
+       -4.0
+      ]
+     },
+     {
+      "t": 12.25,
+      "pos": [
+       3.311,
+       -0.0,
+       -39.205
+      ],
+      "on_ground": true,
+      "standing_on": 0,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       0.0,
+       -0.0,
+       -4.0
+      ]
+     },
+     {
+      "t": 12.5,
+      "pos": [
+       3.311,
+       0.0,
+       -40.271
+      ],
+      "on_ground": true,
+      "standing_on": 0,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       0.0,
+       0.0,
+       -4.0
+      ]
+     },
+     {
+      "t": 12.75,
+      "pos": [
+       3.311,
+       0.0,
+       -41.271
+      ],
+      "on_ground": true,
+      "standing_on": 0,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       0.0,
+       0.0,
+       -4.0
+      ]
+     },
+     {
+      "t": 13.0,
+      "pos": [
+       3.311,
+       0.0,
+       -42.338
+      ],
+      "on_ground": true,
+      "standing_on": 0,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       0.0,
+       0.0,
+       -4.0
+      ]
+     },
+     {
+      "t": 13.25,
+      "pos": [
+       3.311,
+       0.0,
+       -43.338
+      ],
+      "on_ground": true,
+      "standing_on": 0,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       0.0,
+       0.0,
+       -4.0
+      ]
+     },
+     {
+      "t": 13.5,
+      "pos": [
+       3.311,
+       0.0,
+       -44.405
+      ],
+      "on_ground": true,
+      "standing_on": 0,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       0.0,
+       0.0,
+       -4.0
+      ]
+     },
+     {
+      "t": 13.75,
+      "pos": [
+       3.311,
+       0.0,
+       -45.471
+      ],
+      "on_ground": true,
+      "standing_on": 0,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       0.0,
+       0.0,
+       -4.0
+      ]
+     },
+     {
+      "t": 14.0,
+      "pos": [
+       3.311,
+       -0.0,
+       -46.471
+      ],
+      "on_ground": true,
+      "standing_on": 0,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       0.0,
+       -0.0,
+       -4.0
+      ]
+     },
+     {
+      "t": 14.25,
+      "pos": [
+       3.311,
+       0.0,
+       -47.471
+      ],
+      "on_ground": true,
+      "standing_on": 0,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       0.0,
+       0.0,
+       -4.0
+      ]
+     },
+     {
+      "t": 14.5,
+      "pos": [
+       3.311,
+       0.0,
+       -48.538
+      ],
+      "on_ground": true,
+      "standing_on": 0,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       0.0,
+       0.0,
+       -4.0
+      ]
+     },
+     {
+      "t": 14.75,
+      "pos": [
+       3.311,
+       -0.0,
+       -49.538
+      ],
+      "on_ground": true,
+      "standing_on": 0,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       0.0,
+       -0.0,
+       -4.0
+      ]
+     },
+     {
+      "t": 15.0,
+      "pos": [
+       3.311,
+       0.0,
+       -50.605
+      ],
+      "on_ground": true,
+      "standing_on": 0,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       0.0,
+       0.0,
+       -4.0
+      ]
+     },
+     {
+      "t": 15.25,
+      "pos": [
+       3.311,
+       0.0,
+       -51.605
+      ],
+      "on_ground": true,
+      "standing_on": 0,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       0.0,
+       -0.0,
+       -4.0
+      ]
+     },
+     {
+      "t": 15.5,
+      "pos": [
+       3.311,
+       -0.0,
+       -52.671
+      ],
+      "on_ground": true,
+      "standing_on": 0,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       0.0,
+       -0.0,
+       -4.0
+      ]
+     },
+     {
+      "t": 15.75,
+      "pos": [
+       3.311,
+       -0.0,
+       -53.738
+      ],
+      "on_ground": true,
+      "standing_on": 0,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       0.0,
+       -0.0,
+       -4.0
+      ]
+     },
+     {
+      "t": 16.0,
+      "pos": [
+       3.311,
+       0.0,
+       -54.738
+      ],
+      "on_ground": true,
+      "standing_on": 0,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       0.0,
+       0.0,
+       -4.0
+      ]
+     },
+     {
+      "t": 16.25,
+      "pos": [
+       3.311,
+       0.0,
+       -55.738
+      ],
+      "on_ground": true,
+      "standing_on": 0,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       0.0,
+       0.0,
+       -4.0
+      ]
+     },
+     {
+      "t": 16.5,
+      "pos": [
+       3.311,
+       0.0,
+       -56.805
+      ],
+      "on_ground": true,
+      "standing_on": 0,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       0.0,
+       0.0,
+       -4.0
+      ]
+     },
+     {
+      "t": 16.75,
+      "pos": [
+       3.311,
+       0.0,
+       -57.805
+      ],
+      "on_ground": true,
+      "standing_on": 0,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       0.0,
+       0.0,
+       -4.0
+      ]
+     },
+     {
+      "t": 17.0,
+      "pos": [
+       3.311,
+       -0.0,
+       -58.871
+      ],
+      "on_ground": true,
+      "standing_on": 0,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       0.0,
+       -0.0,
+       -4.0
+      ]
+     },
+     {
+      "t": 17.25,
+      "pos": [
+       3.311,
+       0.0,
+       -59.871
+      ],
+      "on_ground": true,
+      "standing_on": 0,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       0.0,
+       0.0,
+       -4.0
+      ]
+     },
+     {
+      "t": 17.5,
+      "pos": [
+       3.311,
+       0.0,
+       -60.938
+      ],
+      "on_ground": true,
+      "standing_on": 0,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       0.0,
+       0.0,
+       -4.0
+      ]
+     },
+     {
+      "t": 17.75,
+      "pos": [
+       3.311,
+       0.0,
+       -62.005
+      ],
+      "on_ground": true,
+      "standing_on": 0,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       0.0,
+       0.0,
+       -4.0
+      ]
+     },
+     {
+      "t": 18.0,
+      "pos": [
+       3.311,
+       0.0,
+       -63.005
+      ],
+      "on_ground": true,
+      "standing_on": 0,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       0.0,
+       0.0,
+       -4.0
+      ]
+     },
+     {
+      "t": 18.25,
+      "pos": [
+       3.311,
+       0.007,
+       -64.003
+      ],
+      "on_ground": true,
+      "standing_on": 0,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       0.0,
+       0.396,
+       -3.923
+      ]
+     },
+     {
+      "t": 18.5,
+      "pos": [
+       3.311,
+       0.0,
+       -65.07
+      ],
+      "on_ground": true,
+      "standing_on": 0,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       0.0,
+       0.0,
+       -4.0
+      ]
+     },
+     {
+      "t": 18.75,
+      "pos": [
+       3.311,
+       0.0,
+       -66.137
+      ],
+      "on_ground": true,
+      "standing_on": 0,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       0.0,
+       0.0,
+       -4.0
+      ]
+     },
+     {
+      "t": 19.0,
+      "pos": [
+       3.311,
+       -0.0,
+       -67.137
+      ],
+      "on_ground": true,
+      "standing_on": 0,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       0.0,
+       -0.0,
+       -4.0
+      ]
+     },
+     {
+      "t": 19.25,
+      "pos": [
+       3.311,
+       0.0,
+       -68.137
+      ],
+      "on_ground": true,
+      "standing_on": 0,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       0.0,
+       0.0,
+       -4.0
+      ]
+     },
+     {
+      "t": 19.5,
+      "pos": [
+       3.311,
+       -0.0,
+       -69.203
+      ],
+      "on_ground": true,
+      "standing_on": 0,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       0.0,
+       -0.0,
+       -4.0
+      ]
+     },
+     {
+      "t": 19.75,
+      "pos": [
+       3.311,
+       -0.0,
+       -70.27
+      ],
+      "on_ground": true,
+      "standing_on": 0,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       0.0,
+       -0.0,
+       -4.0
+      ]
+     },
+     {
+      "t": 20.0,
+      "pos": [
+       3.311,
+       0.0,
+       -71.27
+      ],
+      "on_ground": true,
+      "standing_on": 0,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       0.0,
+       0.0,
+       -4.0
+      ]
+     },
+     {
+      "t": 20.25,
+      "pos": [
+       3.311,
+       0.0,
+       -72.337
+      ],
+      "on_ground": true,
+      "standing_on": 0,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       0.0,
+       0.0,
+       -4.0
+      ]
+     },
+     {
+      "t": 20.5,
+      "pos": [
+       3.311,
+       0.0,
+       -73.337
+      ],
+      "on_ground": true,
+      "standing_on": 0,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       0.0,
+       0.0,
+       -4.0
+      ]
+     },
+     {
+      "t": 20.75,
+      "pos": [
+       3.311,
+       0.0,
+       -74.337
+      ],
+      "on_ground": true,
+      "standing_on": 0,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       0.0,
+       0.0,
+       -4.0
+      ]
+     },
+     {
+      "t": 21.0,
+      "pos": [
+       3.311,
+       0.0,
+       -75.403
+      ],
+      "on_ground": true,
+      "standing_on": 0,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       0.0,
+       0.0,
+       -4.0
+      ]
+     },
+     {
+      "t": 21.25,
+      "pos": [
+       3.311,
+       0.0,
+       -76.403
+      ],
+      "on_ground": true,
+      "standing_on": 0,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       0.0,
+       0.0,
+       -4.0
+      ]
+     },
+     {
+      "t": 21.5,
+      "pos": [
+       3.311,
+       -0.0,
+       -77.47
+      ],
+      "on_ground": true,
+      "standing_on": 0,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       0.0,
+       -0.0,
+       -4.0
+      ]
+     },
+     {
+      "t": 21.75,
+      "pos": [
+       3.311,
+       -0.0,
+       -78.537
+      ],
+      "on_ground": true,
+      "standing_on": 0,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       0.0,
+       -0.0,
+       -4.0
+      ]
+     },
+     {
+      "t": 22.0,
+      "pos": [
+       3.311,
+       0.0,
+       -79.537
+      ],
+      "on_ground": true,
+      "standing_on": 0,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       0.0,
+       0.0,
+       -4.0
+      ]
+     },
+     {
+      "t": 22.25,
+      "pos": [
+       3.311,
+       0.0,
+       -80.537
+      ],
+      "on_ground": true,
+      "standing_on": 0,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       0.0,
+       -0.0,
+       -4.0
+      ]
+     },
+     {
+      "t": 22.5,
+      "pos": [
+       3.311,
+       -0.0,
+       -81.603
+      ],
+      "on_ground": true,
+      "standing_on": 0,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       0.0,
+       -0.0,
+       -4.0
+      ]
+     },
+     {
+      "t": 22.75,
+      "pos": [
+       3.311,
+       -0.0,
+       -82.603
+      ],
+      "on_ground": true,
+      "standing_on": 0,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       0.0,
+       -0.0,
+       -4.0
+      ]
+     },
+     {
+      "t": 23.0,
+      "pos": [
+       3.311,
+       -0.0,
+       -83.67
+      ],
+      "on_ground": true,
+      "standing_on": 0,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       0.0,
+       -0.0,
+       -4.0
+      ]
+     },
+     {
+      "t": 23.25,
+      "pos": [
+       3.311,
+       0.0,
+       -84.67
+      ],
+      "on_ground": true,
+      "standing_on": 0,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       0.0,
+       0.0,
+       -4.0
+      ]
+     },
+     {
+      "t": 23.5,
+      "pos": [
+       3.311,
+       0.0,
+       -85.737
+      ],
+      "on_ground": true,
+      "standing_on": 0,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       0.0,
+       0.0,
+       -4.0
+      ]
+     },
+     {
+      "t": 23.75,
+      "pos": [
+       3.311,
+       0.0,
+       -86.803
+      ],
+      "on_ground": true,
+      "standing_on": 0,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       0.0,
+       0.0,
+       -4.0
+      ]
+     },
+     {
+      "t": 24.0,
+      "pos": [
+       3.311,
+       0.0,
+       -87.803
+      ],
+      "on_ground": true,
+      "standing_on": 0,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       0.0,
+       0.0,
+       -4.0
+      ]
+     },
+     {
+      "t": 24.25,
+      "pos": [
+       3.311,
+       -0.0,
+       -88.803
+      ],
+      "on_ground": true,
+      "standing_on": 0,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       0.0,
+       0.0,
+       -4.0
+      ]
+     },
+     {
+      "t": 24.5,
+      "pos": [
+       3.311,
+       -0.0,
+       -89.87
+      ],
+      "on_ground": true,
+      "standing_on": 0,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       0.0,
+       0.0,
+       -4.0
+      ]
+     },
+     {
+      "t": 24.75,
+      "pos": [
+       3.311,
+       0.0,
+       -90.87
+      ],
+      "on_ground": true,
+      "standing_on": 0,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       0.0,
+       0.0,
+       -4.0
+      ]
+     },
+     {
+      "t": 25.0,
+      "pos": [
+       3.311,
+       -0.0,
+       -91.937
+      ],
+      "on_ground": true,
+      "standing_on": 0,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       0.0,
+       -0.0,
+       -4.0
+      ]
+     },
+     {
+      "t": 25.25,
+      "pos": [
+       3.311,
+       -0.0,
+       -92.037
+      ],
+      "on_ground": true,
+      "standing_on": 0,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       0.0,
+       0.0,
+       0.0
+      ]
+     },
+     {
+      "t": 25.5,
+      "pos": [
+       3.311,
+       -0.0,
+       -92.037
+      ],
+      "on_ground": true,
+      "standing_on": 0,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       0.0,
+       0.0,
+       0.0
+      ]
+     },
+     {
+      "t": 25.75,
+      "pos": [
+       3.311,
+       -0.0,
+       -92.037
+      ],
+      "on_ground": true,
+      "standing_on": 0,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       0.0,
+       0.0,
+       0.0
+      ]
+     },
+     {
+      "t": 26.0,
+      "pos": [
+       3.311,
+       -0.0,
+       -92.037
+      ],
+      "on_ground": true,
+      "standing_on": 0,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       0.0,
+       0.0,
+       0.0
+      ]
+     }
+    ],
+    "max_y": 1.183,
+    "first_on_top_t": null,
+    "final": {
+     "t": 26.0,
+     "pos": [
+      3.311,
+      -0.0,
+      -92.037
+     ],
+     "on_ground": true,
+     "standing_on": 0,
+     "sliding": false,
+     "climbing": false,
+     "mantling": false,
+     "vel": [
+      0.0,
+      0.0,
+      0.0
+     ]
+    }
+   },
+   "stand": {
+    "instep": {
+     "put": [
+      4.5,
+      2.116371917724609,
+      4.137877655029296
+     ],
+     "rows": [
+      {
+       "t": 0.0,
+       "pos": [
+        4.5,
+        2.086,
+        4.138
+       ],
+       "on_ground": true,
+       "standing_on": 1,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        0.0,
+        0.0
+       ]
+      },
+      {
+       "t": 0.25,
+       "pos": [
+        4.5,
+        2.086,
+        4.138
+       ],
+       "on_ground": true,
+       "standing_on": 1,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        0.0,
+        0.0
+       ]
+      },
+      {
+       "t": 0.5,
+       "pos": [
+        4.5,
+        2.086,
+        4.138
+       ],
+       "on_ground": true,
+       "standing_on": 1,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        0.0,
+        0.0
+       ]
+      },
+      {
+       "t": 0.75,
+       "pos": [
+        4.5,
+        2.086,
+        4.138
+       ],
+       "on_ground": true,
+       "standing_on": 1,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        0.0,
+        0.0
+       ]
+      },
+      {
+       "t": 1.0,
+       "pos": [
+        4.5,
+        2.086,
+        4.138
+       ],
+       "on_ground": true,
+       "standing_on": 1,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        0.0,
+        0.0
+       ]
+      },
+      {
+       "t": 1.25,
+       "pos": [
+        4.5,
+        2.086,
+        4.138
+       ],
+       "on_ground": true,
+       "standing_on": 1,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        0.0,
+        0.0
+       ]
+      },
+      {
+       "t": 1.5,
+       "pos": [
+        4.5,
+        2.086,
+        4.138
+       ],
+       "on_ground": true,
+       "standing_on": 1,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        0.0,
+        0.0
+       ]
+      },
+      {
+       "t": 1.75,
+       "pos": [
+        4.5,
+        2.086,
+        4.138
+       ],
+       "on_ground": true,
+       "standing_on": 1,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        0.0,
+        0.0
+       ]
+      },
+      {
+       "t": 2.0,
+       "pos": [
+        4.5,
+        2.086,
+        4.138
+       ],
+       "on_ground": true,
+       "standing_on": 1,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        0.0,
+        0.0
+       ]
+      },
+      {
+       "t": 2.25,
+       "pos": [
+        4.5,
+        2.086,
+        4.138
+       ],
+       "on_ground": true,
+       "standing_on": 1,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        0.0,
+        0.0
+       ]
+      },
+      {
+       "t": 2.5,
+       "pos": [
+        4.5,
+        2.086,
+        4.138
+       ],
+       "on_ground": true,
+       "standing_on": 1,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        0.0,
+        0.0
+       ]
+      },
+      {
+       "t": 2.75,
+       "pos": [
+        4.5,
+        2.086,
+        4.138
+       ],
+       "on_ground": true,
+       "standing_on": 1,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        0.0,
+        0.0
+       ]
+      },
+      {
+       "t": 3.0,
+       "pos": [
+        4.5,
+        2.086,
+        4.138
+       ],
+       "on_ground": true,
+       "standing_on": 1,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        0.0,
+        0.0
+       ]
+      },
+      {
+       "t": 3.25,
+       "pos": [
+        4.5,
+        2.086,
+        4.138
+       ],
+       "on_ground": true,
+       "standing_on": 1,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        0.0,
+        0.0
+       ]
+      },
+      {
+       "t": 3.5,
+       "pos": [
+        4.505,
+        2.115,
+        4.162
+       ],
+       "on_ground": true,
+       "standing_on": 1,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        0.0,
+        0.0
+       ]
+      },
+      {
+       "t": 3.75,
+       "pos": [
+        4.505,
+        2.115,
+        4.162
+       ],
+       "on_ground": true,
+       "standing_on": 1,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        0.0,
+        0.0
+       ]
+      },
+      {
+       "t": 4.0,
+       "pos": [
+        4.505,
+        2.115,
+        4.162
+       ],
+       "on_ground": true,
+       "standing_on": 1,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        0.0,
+        0.0
+       ]
+      },
+      {
+       "t": 4.25,
+       "pos": [
+        4.505,
+        2.115,
+        4.162
+       ],
+       "on_ground": true,
+       "standing_on": 1,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        0.0,
+        0.0
+       ]
+      },
+      {
+       "t": 4.5,
+       "pos": [
+        4.505,
+        2.115,
+        4.162
+       ],
+       "on_ground": true,
+       "standing_on": 1,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        0.0,
+        0.0
+       ]
+      },
+      {
+       "t": 4.75,
+       "pos": [
+        4.505,
+        2.115,
+        4.162
+       ],
+       "on_ground": true,
+       "standing_on": 1,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        0.0,
+        0.0
+       ]
+      },
+      {
+       "t": 5.0,
+       "pos": [
+        4.505,
+        2.115,
+        4.162
+       ],
+       "on_ground": true,
+       "standing_on": 1,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        0.0,
+        0.0
+       ]
+      },
+      {
+       "t": 5.25,
+       "pos": [
+        4.505,
+        2.115,
+        4.162
+       ],
+       "on_ground": true,
+       "standing_on": 1,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        0.0,
+        0.0
+       ]
+      },
+      {
+       "t": 5.5,
+       "pos": [
+        4.505,
+        2.115,
+        4.162
+       ],
+       "on_ground": true,
+       "standing_on": 1,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        0.0,
+        0.0
+       ]
+      },
+      {
+       "t": 5.75,
+       "pos": [
+        4.505,
+        2.115,
+        4.162
+       ],
+       "on_ground": true,
+       "standing_on": 1,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        0.0,
+        0.0
+       ]
+      },
+      {
+       "t": 6.0,
+       "pos": [
+        4.505,
+        2.115,
+        4.162
+       ],
+       "on_ground": true,
+       "standing_on": 1,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        0.0,
+        0.0
+       ]
+      },
+      {
+       "t": 6.25,
+       "pos": [
+        4.505,
+        2.115,
+        4.162
+       ],
+       "on_ground": true,
+       "standing_on": 1,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        0.0,
+        0.0
+       ]
+      },
+      {
+       "t": 6.5,
+       "pos": [
+        4.505,
+        2.115,
+        4.162
+       ],
+       "on_ground": true,
+       "standing_on": 1,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        0.0,
+        0.0
+       ]
+      },
+      {
+       "t": 6.75,
+       "pos": [
+        4.505,
+        2.115,
+        4.162
+       ],
+       "on_ground": true,
+       "standing_on": 1,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        0.0,
+        0.0
+       ]
+      },
+      {
+       "t": 7.0,
+       "pos": [
+        4.505,
+        2.115,
+        4.162
+       ],
+       "on_ground": true,
+       "standing_on": 1,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        0.0,
+        0.0
+       ]
+      },
+      {
+       "t": 7.25,
+       "pos": [
+        4.505,
+        2.115,
+        4.162
+       ],
+       "on_ground": true,
+       "standing_on": 1,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        0.0,
+        0.0
+       ]
+      },
+      {
+       "t": 7.5,
+       "pos": [
+        4.505,
+        2.115,
+        4.162
+       ],
+       "on_ground": true,
+       "standing_on": 1,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        0.0,
+        0.0
+       ]
+      },
+      {
+       "t": 7.75,
+       "pos": [
+        4.505,
+        2.115,
+        4.162
+       ],
+       "on_ground": true,
+       "standing_on": 1,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        0.0,
+        0.0
+       ]
+      },
+      {
+       "t": 8.0,
+       "pos": [
+        4.505,
+        2.115,
+        4.161
+       ],
+       "on_ground": true,
+       "standing_on": 1,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        0.0,
+        0.0
+       ]
+      },
+      {
+       "t": 8.25,
+       "pos": [
+        4.505,
+        2.115,
+        4.161
+       ],
+       "on_ground": true,
+       "standing_on": 1,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        0.0,
+        0.0
+       ]
+      },
+      {
+       "t": 8.5,
+       "pos": [
+        4.505,
+        2.115,
+        4.161
+       ],
+       "on_ground": true,
+       "standing_on": 1,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        0.0,
+        0.0
+       ]
+      },
+      {
+       "t": 8.75,
+       "pos": [
+        4.505,
+        2.115,
+        4.161
+       ],
+       "on_ground": true,
+       "standing_on": 1,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        0.0,
+        0.0
+       ]
+      },
+      {
+       "t": 9.0,
+       "pos": [
+        4.505,
+        2.115,
+        4.161
+       ],
+       "on_ground": true,
+       "standing_on": 1,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        0.0,
+        0.0
+       ]
+      },
+      {
+       "t": 9.25,
+       "pos": [
+        4.506,
+        2.115,
+        4.161
+       ],
+       "on_ground": true,
+       "standing_on": 1,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        0.0,
+        0.0
+       ]
+      },
+      {
+       "t": 9.5,
+       "pos": [
+        4.506,
+        2.115,
+        4.161
+       ],
+       "on_ground": true,
+       "standing_on": 1,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        0.0,
+        0.0
+       ]
+      },
+      {
+       "t": 9.75,
+       "pos": [
+        4.506,
+        2.115,
+        4.161
+       ],
+       "on_ground": true,
+       "standing_on": 1,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        0.0,
+        0.0
+       ]
+      },
+      {
+       "t": 10.0,
+       "pos": [
+        4.506,
+        2.115,
+        4.161
+       ],
+       "on_ground": true,
+       "standing_on": 1,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        0.0,
+        0.0
+       ]
+      }
+     ],
+     "drift": {
+      "seconds": 10.0,
+      "delta": [
+       0.006,
+       0.029,
+       0.023
+      ],
+      "dist_m": 0.037,
+      "m_per_s": 0.0037,
+      "horiz_m_per_s": 0.0024,
+      "all_on_her": true,
+      "any_sliding": false
+     }
+    },
+    "mid": {
+     "put": [
+      4.5,
+      1.4148762702941895,
+      5.187877655029297
+     ],
+     "rows": [
+      {
+       "t": 0.0,
+       "pos": [
+        4.501,
+        1.414,
+        5.212
+       ],
+       "on_ground": true,
+       "standing_on": 1,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        -0.003,
+        0.0,
+        0.0
+       ]
+      },
+      {
+       "t": 0.25,
+       "pos": [
+        4.501,
+        1.414,
+        5.212
+       ],
+       "on_ground": true,
+       "standing_on": 1,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        -0.003,
+        0.0,
+        0.0
+       ]
+      },
+      {
+       "t": 0.5,
+       "pos": [
+        4.5,
+        1.414,
+        5.212
+       ],
+       "on_ground": true,
+       "standing_on": 1,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        -0.003,
+        0.0,
+        0.0
+       ]
+      },
+      {
+       "t": 0.75,
+       "pos": [
+        4.499,
+        1.414,
+        5.212
+       ],
+       "on_ground": true,
+       "standing_on": 1,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        -0.004,
+        0.0,
+        0.0
+       ]
+      },
+      {
+       "t": 1.0,
+       "pos": [
+        4.498,
+        1.414,
+        5.212
+       ],
+       "on_ground": true,
+       "standing_on": 1,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        -0.004,
+        0.0,
+        0.0
+       ]
+      },
+      {
+       "t": 1.25,
+       "pos": [
+        4.497,
+        1.414,
+        5.212
+       ],
+       "on_ground": true,
+       "standing_on": 1,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        -0.005,
+        0.0,
+        0.0
+       ]
+      },
+      {
+       "t": 1.5,
+       "pos": [
+        4.496,
+        1.414,
+        5.212
+       ],
+       "on_ground": true,
+       "standing_on": 1,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        -0.005,
+        0.0,
+        0.0
+       ]
+      },
+      {
+       "t": 1.75,
+       "pos": [
+        4.494,
+        1.414,
+        5.212
+       ],
+       "on_ground": true,
+       "standing_on": 1,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        -0.006,
+        0.0,
+        0.0
+       ]
+      },
+      {
+       "t": 2.0,
+       "pos": [
+        4.493,
+        1.414,
+        5.212
+       ],
+       "on_ground": true,
+       "standing_on": 1,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        -0.006,
+        0.0,
+        0.0
+       ]
+      },
+      {
+       "t": 2.25,
+       "pos": [
+        4.491,
+        1.414,
+        5.212
+       ],
+       "on_ground": true,
+       "standing_on": 1,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        -0.007,
+        0.0,
+        0.0
+       ]
+      },
+      {
+       "t": 2.5,
+       "pos": [
+        4.489,
+        1.414,
+        5.212
+       ],
+       "on_ground": true,
+       "standing_on": 1,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        -0.007,
+        0.0,
+        0.0
+       ]
+      },
+      {
+       "t": 2.75,
+       "pos": [
+        4.487,
+        1.414,
+        5.213
+       ],
+       "on_ground": true,
+       "standing_on": 1,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        -0.008,
+        0.0,
+        0.0
+       ]
+      },
+      {
+       "t": 3.0,
+       "pos": [
+        4.485,
+        1.414,
+        5.213
+       ],
+       "on_ground": true,
+       "standing_on": 1,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        -0.009,
+        0.0,
+        0.0
+       ]
+      },
+      {
+       "t": 3.25,
+       "pos": [
+        4.483,
+        1.414,
+        5.213
+       ],
+       "on_ground": true,
+       "standing_on": 1,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        -0.01,
+        0.0,
+        0.0
+       ]
+      },
+      {
+       "t": 3.5,
+       "pos": [
+        4.48,
+        1.414,
+        5.213
+       ],
+       "on_ground": true,
+       "standing_on": 1,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        -0.011,
+        -0.0,
+        0.0
+       ]
+      },
+      {
+       "t": 3.75,
+       "pos": [
+        4.477,
+        1.414,
+        5.213
+       ],
+       "on_ground": true,
+       "standing_on": 1,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        -0.012,
+        -0.0,
+        0.0
+       ]
+      },
+      {
+       "t": 4.0,
+       "pos": [
+        4.474,
+        1.414,
+        5.213
+       ],
+       "on_ground": true,
+       "standing_on": 1,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        -0.013,
+        -0.0,
+        0.0
+       ]
+      },
+      {
+       "t": 4.25,
+       "pos": [
+        4.472,
+        1.408,
+        5.222
+       ],
+       "on_ground": true,
+       "standing_on": 1,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        -0.051,
+        0.076
+       ]
+      },
+      {
+       "t": 4.5,
+       "pos": [
+        4.472,
+        1.396,
+        5.241
+       ],
+       "on_ground": true,
+       "standing_on": 1,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        -0.051,
+        0.076
+       ]
+      },
+      {
+       "t": 4.75,
+       "pos": [
+        4.472,
+        1.382,
+        5.261
+       ],
+       "on_ground": true,
+       "standing_on": 1,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        -0.0,
+        -0.051,
+        0.076
+       ]
+      },
+      {
+       "t": 5.0,
+       "pos": [
+        4.472,
+        1.368,
+        5.281
+       ],
+       "on_ground": true,
+       "standing_on": 1,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        -0.001,
+        -0.051,
+        0.076
+       ]
+      },
+      {
+       "t": 5.25,
+       "pos": [
+        4.472,
+        1.356,
+        5.3
+       ],
+       "on_ground": true,
+       "standing_on": 1,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        -0.001,
+        -0.051,
+        0.076
+       ]
+      },
+      {
+       "t": 5.5,
+       "pos": [
+        4.472,
+        1.342,
+        5.32
+       ],
+       "on_ground": true,
+       "standing_on": 1,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        -0.001,
+        -0.051,
+        0.076
+       ]
+      },
+      {
+       "t": 5.75,
+       "pos": [
+        4.471,
+        1.329,
+        5.339
+       ],
+       "on_ground": true,
+       "standing_on": 1,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        -0.002,
+        -0.051,
+        0.076
+       ]
+      },
+      {
+       "t": 6.0,
+       "pos": [
+        4.471,
+        1.316,
+        5.358
+       ],
+       "on_ground": true,
+       "standing_on": 1,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        -0.002,
+        -0.051,
+        0.076
+       ]
+      },
+      {
+       "t": 6.25,
+       "pos": [
+        4.47,
+        1.303,
+        5.378
+       ],
+       "on_ground": true,
+       "standing_on": 1,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        -0.003,
+        -0.051,
+        0.076
+       ]
+      },
+      {
+       "t": 6.5,
+       "pos": [
+        4.469,
+        1.289,
+        5.398
+       ],
+       "on_ground": true,
+       "standing_on": 1,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        -0.004,
+        -0.051,
+        0.076
+       ]
+      },
+      {
+       "t": 6.75,
+       "pos": [
+        4.469,
+        1.276,
+        5.417
+       ],
+       "on_ground": true,
+       "standing_on": 1,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        -0.004,
+        -0.051,
+        0.076
+       ]
+      },
+      {
+       "t": 7.0,
+       "pos": [
+        4.467,
+        1.263,
+        5.437
+       ],
+       "on_ground": true,
+       "standing_on": 1,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        -0.005,
+        -0.051,
+        0.076
+       ]
+      },
+      {
+       "t": 7.25,
+       "pos": [
+        4.466,
+        1.25,
+        5.456
+       ],
+       "on_ground": true,
+       "standing_on": 1,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        -0.006,
+        -0.051,
+        0.076
+       ]
+      },
+      {
+       "t": 7.5,
+       "pos": [
+        4.464,
+        1.236,
+        5.476
+       ],
+       "on_ground": true,
+       "standing_on": 1,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        -0.007,
+        -0.051,
+        0.076
+       ]
+      },
+      {
+       "t": 7.75,
+       "pos": [
+        4.463,
+        1.223,
+        5.495
+       ],
+       "on_ground": true,
+       "standing_on": 1,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        -0.007,
+        -0.052,
+        0.076
+       ]
+      },
+      {
+       "t": 8.0,
+       "pos": [
+        4.461,
+        1.21,
+        5.514
+       ],
+       "on_ground": true,
+       "standing_on": 1,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        -0.008,
+        -0.052,
+        0.076
+       ]
+      },
+      {
+       "t": 8.25,
+       "pos": [
+        4.458,
+        1.197,
+        5.534
+       ],
+       "on_ground": true,
+       "standing_on": 1,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        -0.01,
+        -0.052,
+        0.075
+       ]
+      },
+      {
+       "t": 8.5,
+       "pos": [
+        4.456,
+        1.184,
+        5.553
+       ],
+       "on_ground": true,
+       "standing_on": 1,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        -0.011,
+        -0.052,
+        0.075
+       ]
+      },
+      {
+       "t": 8.75,
+       "pos": [
+        4.453,
+        1.17,
+        5.573
+       ],
+       "on_ground": true,
+       "standing_on": 1,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        -0.012,
+        -0.052,
+        0.075
+       ]
+      },
+      {
+       "t": 9.0,
+       "pos": [
+        4.452,
+        1.161,
+        5.585
+       ],
+       "on_ground": true,
+       "standing_on": 1,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.013,
+        0.001,
+        0.0
+       ]
+      },
+      {
+       "t": 9.25,
+       "pos": [
+        4.452,
+        1.154,
+        5.595
+       ],
+       "on_ground": true,
+       "standing_on": 1,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        -0.013,
+        -0.052,
+        0.075
+       ]
+      },
+      {
+       "t": 9.5,
+       "pos": [
+        4.453,
+        1.149,
+        5.603
+       ],
+       "on_ground": true,
+       "standing_on": 1,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.013,
+        0.001,
+        0.0
+       ]
+      },
+      {
+       "t": 9.75,
+       "pos": [
+        4.453,
+        1.142,
+        5.613
+       ],
+       "on_ground": true,
+       "standing_on": 1,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        -0.013,
+        -0.052,
+        0.075
+       ]
+      },
+      {
+       "t": 10.0,
+       "pos": [
+        4.454,
+        1.137,
+        5.621
+       ],
+       "on_ground": true,
+       "standing_on": 1,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.013,
+        0.001,
+        0.0
+       ]
+      }
+     ],
+     "drift": {
+      "seconds": 10.0,
+      "delta": [
+       -0.047,
+       -0.277,
+       0.409
+      ],
+      "dist_m": 0.496,
+      "m_per_s": 0.0496,
+      "horiz_m_per_s": 0.0412,
+      "all_on_her": true,
+      "any_sliding": false
+     }
+    }
+   }
+  },
+  "100": {
+   "foot": {
+    "x": 15.0,
+    "tip_y": 0.4,
+    "tip_z": 22.173124313354492,
+    "top": [
+     [
+      22.173,
+      1.178,
+      [
+       -0.208,
+       0.337,
+       0.918
+      ]
+     ],
+     [
+      21.673,
+      1.58,
+      [
+       -0.194,
+       0.81,
+       0.554
+      ]
+     ],
+     [
+      21.173,
+      1.922,
+      [
+       -0.194,
+       0.81,
+       0.554
+      ]
+     ],
+     [
+      20.673,
+      2.263,
+      [
+       -0.194,
+       0.81,
+       0.554
+      ]
+     ],
+     [
+      20.173,
+      2.605,
+      [
+       -0.194,
+       0.81,
+       0.554
+      ]
+     ],
+     [
+      19.673,
+      2.947,
+      [
+       -0.194,
+       0.81,
+       0.554
+      ]
+     ],
+     [
+      19.173,
+      3.289,
+      [
+       -0.194,
+       0.81,
+       0.554
+      ]
+     ],
+     [
+      18.673,
+      3.625,
+      [
+       0.104,
+       0.827,
+       0.552
+      ]
+     ],
+     [
+      18.173,
+      3.958,
+      [
+       0.104,
+       0.827,
+       0.552
+      ]
+     ],
+     [
+      17.673,
+      4.292,
+      [
+       0.104,
+       0.827,
+       0.552
+      ]
+     ],
+     [
+      17.173,
+      4.625,
+      [
+       0.104,
+       0.827,
+       0.552
+      ]
+     ],
+     [
+      16.673,
+      4.958,
+      [
+       0.104,
+       0.827,
+       0.552
+      ]
+     ],
+     [
+      16.173,
+      5.292,
+      [
+       0.104,
+       0.827,
+       0.552
+      ]
+     ],
+     [
+      15.673,
+      5.625,
+      [
+       0.104,
+       0.827,
+       0.552
+      ]
+     ],
+     [
+      15.173,
+      5.959,
+      [
+       0.104,
+       0.827,
+       0.552
+      ]
+     ],
+     [
+      14.673,
+      6.292,
+      [
+       0.104,
+       0.827,
+       0.552
+      ]
+     ],
+     [
+      14.173,
+      6.626,
+      [
+       0.104,
+       0.827,
+       0.552
+      ]
+     ],
+     [
+      13.673,
+      6.959,
+      [
+       0.104,
+       0.827,
+       0.552
+      ]
+     ],
+     [
+      13.173,
+      7.293,
+      [
+       0.104,
+       0.827,
+       0.552
+      ]
+     ],
+     [
+      12.673,
+      7.626,
+      [
+       0.104,
+       0.827,
+       0.552
+      ]
+     ],
+     [
+      12.173,
+      7.959,
+      [
+       0.104,
+       0.827,
+       0.552
+      ]
+     ],
+     [
+      11.673,
+      8.293,
+      [
+       0.104,
+       0.827,
+       0.552
+      ]
+     ],
+     [
+      11.173,
+      8.626,
+      [
+       0.104,
+       0.827,
+       0.552
+      ]
+     ],
+     [
+      10.673,
+      8.96,
+      [
+       0.104,
+       0.827,
+       0.552
+      ]
+     ],
+     [
+      10.173,
+      9.293,
+      [
+       0.104,
+       0.827,
+       0.552
+      ]
+     ],
+     [
+      9.673,
+      20.0,
+      [
+       0.57,
+       -0.063,
+       0.819
+      ]
+     ],
+     [
+      9.173,
+      20.0,
+      [
+       0.644,
+       -0.04,
+       0.764
+      ]
+     ],
+     [
+      8.673,
+      20.0,
+      [
+       0.732,
+       -0.01,
+       0.681
+      ]
+     ],
+     [
+      8.173,
+      20.0,
+      [
+       0.83,
+       0.03,
+       0.557
+      ]
+     ],
+     [
+      7.673,
+      20.0,
+      [
+       0.923,
+       0.081,
+       0.376
+      ]
+     ],
+     [
+      7.173,
+      20.0,
+      [
+       0.981,
+       0.136,
+       0.136
+      ]
+     ],
+     [
+      6.673,
+      20.0,
+      [
+       0.974,
+       0.186,
+       -0.13
+      ]
+     ],
+     [
+      6.173,
+      20.0,
+      [
+       0.902,
+       0.22,
+       -0.371
+      ]
+     ],
+     [
+      5.673,
+      20.0,
+      [
+       0.798,
+       0.238,
+       -0.554
+      ]
+     ],
+     [
+      5.173,
+      20.0,
+      [
+       0.692,
+       0.245,
+       -0.679
+      ]
+     ],
+     [
+      4.673,
+      20.0,
+      [
+       0.599,
+       0.245,
+       -0.762
+      ]
+     ],
+     [
+      4.173,
+      20.0,
+      [
+       0.521,
+       0.243,
+       -0.818
+      ]
+     ],
+     [
+      3.673,
+      19.83,
+      [
+       0.455,
+       0.24,
+       -0.858
+      ]
+     ],
+     [
+      3.173,
+      17.976,
+      [
+       0.371,
+       0.234,
+       -0.899
+      ]
+     ],
+     [
+      2.673,
+      15.983,
+      [
+       0.282,
+       0.226,
+       -0.933
+      ]
+     ],
+     [
+      2.173,
+      13.834,
+      [
+       0.185,
+       0.215,
+       -0.959
+      ]
+     ]
+    ]
+   },
+   "top_y": 20.0,
+   "walk_in": {
+    "0.0": {
+     "rows": [
+      {
+       "t": 0.25,
+       "pos": [
+        15.0,
+        0.0,
+        29.273
+       ],
+       "on_ground": true,
+       "standing_on": 0,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        -0.0,
+        -4.0
+       ]
+      },
+      {
+       "t": 0.5,
+       "pos": [
+        15.0,
+        -0.0,
+        28.206
+       ],
+       "on_ground": true,
+       "standing_on": 0,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        -0.0,
+        -4.0
+       ]
+      },
+      {
+       "t": 0.75,
+       "pos": [
+        15.0,
+        0.0,
+        27.206
+       ],
+       "on_ground": true,
+       "standing_on": 0,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        0.0,
+        -4.0
+       ]
+      },
+      {
+       "t": 1.0,
+       "pos": [
+        15.0,
+        0.0,
+        26.14
+       ],
+       "on_ground": true,
+       "standing_on": 0,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        0.0,
+        -4.0
+       ]
+      },
+      {
+       "t": 1.25,
+       "pos": [
+        15.0,
+        0.0,
+        25.14
+       ],
+       "on_ground": true,
+       "standing_on": 0,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        0.0,
+        -4.0
+       ]
+      },
+      {
+       "t": 1.5,
+       "pos": [
+        15.0,
+        0.0,
+        24.073
+       ],
+       "on_ground": true,
+       "standing_on": 0,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        0.0,
+        -4.0
+       ]
+      },
+      {
+       "t": 1.75,
+       "pos": [
+        15.0,
+        0.0,
+        23.073
+       ],
+       "on_ground": true,
+       "standing_on": 0,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        -0.0,
+        -4.0
+       ]
+      },
+      {
+       "t": 2.0,
+       "pos": [
+        15.089,
+        -0.0,
+        22.609
+       ],
+       "on_ground": true,
+       "standing_on": 0,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.852,
+        -0.0,
+        -0.281
+       ]
+      },
+      {
+       "t": 2.25,
+       "pos": [
+        15.324,
+        0.0,
+        22.532
+       ],
+       "on_ground": true,
+       "standing_on": 0,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        1.166,
+        0.0,
+        -0.382
+       ]
+      },
+      {
+       "t": 2.5,
+       "pos": [
+        15.544,
+        0.0,
+        22.46
+       ],
+       "on_ground": true,
+       "standing_on": 0,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        1.166,
+        0.0,
+        -0.382
+       ]
+      },
+      {
+       "t": 2.75,
+       "pos": [
+        15.791,
+        0.0,
+        22.374
+       ],
+       "on_ground": true,
+       "standing_on": 0,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        1.268,
+        0.0,
+        -0.472
+       ]
+      },
+      {
+       "t": 3.0,
+       "pos": [
+        16.115,
+        0.0,
+        22.253
+       ],
+       "on_ground": true,
+       "standing_on": 0,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        1.307,
+        -0.0,
+        -0.486
+       ]
+      },
+      {
+       "t": 3.25,
+       "pos": [
+        16.381,
+        0.0,
+        22.154
+       ],
+       "on_ground": true,
+       "standing_on": 0,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        1.289,
+        0.0,
+        -0.479
+       ]
+      },
+      {
+       "t": 3.5,
+       "pos": [
+        16.624,
+        0.0,
+        22.064
+       ],
+       "on_ground": true,
+       "standing_on": 0,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        1.289,
+        0.0,
+        -0.479
+       ]
+      },
+      {
+       "t": 3.75,
+       "pos": [
+        16.889,
+        0.0,
+        21.965
+       ],
+       "on_ground": true,
+       "standing_on": 0,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        1.289,
+        0.0,
+        -0.479
+       ]
+      },
+      {
+       "t": 4.0,
+       "pos": [
+        17.217,
+        0.0,
+        21.841
+       ],
+       "on_ground": true,
+       "standing_on": 0,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        1.353,
+        0.0,
+        -0.576
+       ]
+      },
+      {
+       "t": 4.25,
+       "pos": [
+        17.64,
+        0.0,
+        21.611
+       ],
+       "on_ground": true,
+       "standing_on": 0,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        1.701,
+        -0.0,
+        -0.968
+       ]
+      },
+      {
+       "t": 4.5,
+       "pos": [
+        18.07,
+        0.0,
+        21.364
+       ],
+       "on_ground": true,
+       "standing_on": 0,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        1.726,
+        0.0,
+        -0.99
+       ]
+      },
+      {
+       "t": 4.75,
+       "pos": [
+        18.425,
+        0.0,
+        21.161
+       ],
+       "on_ground": true,
+       "standing_on": 0,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        1.71,
+        0.0,
+        -0.981
+       ]
+      },
+      {
+       "t": 5.0,
+       "pos": [
+        18.822,
+        0.405,
+        20.858
+       ],
+       "on_ground": true,
+       "standing_on": 1,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        1.495,
+        0.609,
+        -1.367
+       ]
+      },
+      {
+       "t": 5.25,
+       "pos": [
+        19.162,
+        0.635,
+        20.18
+       ],
+       "on_ground": true,
+       "standing_on": 1,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        1.201,
+        1.031,
+        -2.915
+       ]
+      },
+      {
+       "t": 5.5,
+       "pos": [
+        19.462,
+        0.893,
+        19.451
+       ],
+       "on_ground": true,
+       "standing_on": 1,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        1.201,
+        1.031,
+        -2.915
+       ]
+      },
+      {
+       "t": 5.75,
+       "pos": [
+        19.783,
+        1.168,
+        18.674
+       ],
+       "on_ground": true,
+       "standing_on": 1,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        1.201,
+        1.031,
+        -2.915
+       ]
+      },
+      {
+       "t": 6.0,
+       "pos": [
+        20.083,
+        1.426,
+        17.945
+       ],
+       "on_ground": true,
+       "standing_on": 1,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        1.201,
+        1.031,
+        -2.915
+       ]
+      },
+      {
+       "t": 6.25,
+       "pos": [
+        20.403,
+        1.701,
+        17.167
+       ],
+       "on_ground": true,
+       "standing_on": 1,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        1.201,
+        1.031,
+        -2.915
+       ]
+      },
+      {
+       "t": 6.5,
+       "pos": [
+        20.697,
+        1.947,
+        16.427
+       ],
+       "on_ground": true,
+       "standing_on": 1,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.928,
+        0.57,
+        -3.449
+       ]
+      },
+      {
+       "t": 6.75,
+       "pos": [
+        20.922,
+        1.835,
+        15.479
+       ],
+       "on_ground": false,
+       "standing_on": 1,
+       "sliding": true,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        1.123,
+        -1.103,
+        -3.843
+       ]
+      },
+      {
+       "t": 7.0,
+       "pos": [
+        21.288,
+        1.33,
+        14.458
+       ],
+       "on_ground": false,
+       "standing_on": null,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        1.125,
+        -2.724,
+        -3.864
+       ]
+      },
+      {
+       "t": 7.25,
+       "pos": [
+        21.385,
+        0.233,
+        13.403
+       ],
+       "on_ground": false,
+       "standing_on": null,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        -5.34,
+        -4.0
+       ]
+      },
+      {
+       "t": 7.5,
+       "pos": [
+        21.385,
+        -0.0,
+        12.403
+       ],
+       "on_ground": true,
+       "standing_on": 0,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        -0.0,
+        -4.0
+       ]
+      },
+      {
+       "t": 7.75,
+       "pos": [
+        21.385,
+        0.0,
+        11.336
+       ],
+       "on_ground": true,
+       "standing_on": 0,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        0.0,
+        -4.0
+       ]
+      },
+      {
+       "t": 8.0,
+       "pos": [
+        21.385,
+        -0.0,
+        10.336
+       ],
+       "on_ground": true,
+       "standing_on": 0,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        -0.0,
+        -4.0
+       ]
+      }
+     ],
+     "min_z_low": 10.336,
+     "max_penetration_low": 11.837,
+     "final": {
+      "t": 8.0,
+      "pos": [
+       21.385,
+       -0.0,
+       10.336
+      ],
+      "on_ground": true,
+      "standing_on": 0,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       0.0,
+       -0.0,
+       -4.0
+      ]
+     }
+    },
+    "-0.3": {
+     "rows": [
+      {
+       "t": 0.25,
+       "pos": [
+        14.7,
+        0.0,
+        29.206
+       ],
+       "on_ground": true,
+       "standing_on": 0,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        0.0,
+        -4.0
+       ]
+      },
+      {
+       "t": 0.5,
+       "pos": [
+        14.7,
+        -0.0,
+        28.206
+       ],
+       "on_ground": true,
+       "standing_on": 0,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        -0.0,
+        -4.0
+       ]
+      },
+      {
+       "t": 0.75,
+       "pos": [
+        14.7,
+        -0.0,
+        27.14
+       ],
+       "on_ground": true,
+       "standing_on": 0,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        -0.0,
+        -4.0
+       ]
+      },
+      {
+       "t": 1.0,
+       "pos": [
+        14.7,
+        0.0,
+        26.14
+       ],
+       "on_ground": true,
+       "standing_on": 0,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        0.0,
+        -4.0
+       ]
+      },
+      {
+       "t": 1.25,
+       "pos": [
+        14.7,
+        0.0,
+        25.073
+       ],
+       "on_ground": true,
+       "standing_on": 0,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        0.0,
+        -4.0
+       ]
+      },
+      {
+       "t": 1.5,
+       "pos": [
+        14.7,
+        -0.0,
+        24.073
+       ],
+       "on_ground": true,
+       "standing_on": 0,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        -0.0,
+        -4.0
+       ]
+      },
+      {
+       "t": 1.75,
+       "pos": [
+        14.7,
+        0.0,
+        23.006
+       ],
+       "on_ground": true,
+       "standing_on": 0,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        0.0,
+        -4.0
+       ]
+      },
+      {
+       "t": 2.0,
+       "pos": [
+        14.574,
+        -0.0,
+        22.554
+       ],
+       "on_ground": true,
+       "standing_on": 0,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        -0.877,
+        -0.0,
+        -0.202
+       ]
+      },
+      {
+       "t": 2.25,
+       "pos": [
+        14.33,
+        0.0,
+        22.487
+       ],
+       "on_ground": true,
+       "standing_on": 0,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        -1.14,
+        0.0,
+        -0.531
+       ]
+      },
+      {
+       "t": 2.5,
+       "pos": [
+        13.857,
+        0.0,
+        22.056
+       ],
+       "on_ground": true,
+       "standing_on": 0,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        -1.995,
+        -0.0,
+        -1.908
+       ]
+      },
+      {
+       "t": 2.75,
+       "pos": [
+        13.491,
+        0.0,
+        21.575
+       ],
+       "on_ground": true,
+       "standing_on": 0,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        -1.878,
+        -0.0,
+        -2.669
+       ]
+      },
+      {
+       "t": 3.0,
+       "pos": [
+        13.218,
+        0.0,
+        20.867
+       ],
+       "on_ground": true,
+       "standing_on": 0,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        -0.795,
+        0.0,
+        -3.835
+       ]
+      },
+      {
+       "t": 3.25,
+       "pos": [
+        13.053,
+        0.0,
+        20.074
+       ],
+       "on_ground": true,
+       "standing_on": 0,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        -0.795,
+        0.0,
+        -3.835
+       ]
+      },
+      {
+       "t": 3.5,
+       "pos": [
+        12.876,
+        0.0,
+        19.216
+       ],
+       "on_ground": true,
+       "standing_on": 0,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        -0.795,
+        0.0,
+        -3.835
+       ]
+      },
+      {
+       "t": 3.75,
+       "pos": [
+        12.677,
+        -0.0,
+        18.258
+       ],
+       "on_ground": true,
+       "standing_on": 0,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        -0.795,
+        -0.0,
+        -3.835
+       ]
+      },
+      {
+       "t": 4.0,
+       "pos": [
+        12.5,
+        0.0,
+        17.4
+       ],
+       "on_ground": true,
+       "standing_on": 0,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        -0.758,
+        0.0,
+        -3.849
+       ]
+      },
+      {
+       "t": 4.25,
+       "pos": [
+        12.353,
+        0.0,
+        16.6
+       ],
+       "on_ground": true,
+       "standing_on": 0,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        -0.465,
+        0.0,
+        -3.941
+       ]
+      },
+      {
+       "t": 4.5,
+       "pos": [
+        12.337,
+        0.0,
+        15.535
+       ],
+       "on_ground": true,
+       "standing_on": 0,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        0.0,
+        -4.0
+       ]
+      },
+      {
+       "t": 4.75,
+       "pos": [
+        12.337,
+        0.0,
+        14.535
+       ],
+       "on_ground": true,
+       "standing_on": 0,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        -0.0,
+        -4.0
+       ]
+      },
+      {
+       "t": 5.0,
+       "pos": [
+        12.337,
+        0.0,
+        13.468
+       ],
+       "on_ground": true,
+       "standing_on": 0,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        0.0,
+        -4.0
+       ]
+      },
+      {
+       "t": 5.25,
+       "pos": [
+        12.337,
+        0.0,
+        12.468
+       ],
+       "on_ground": true,
+       "standing_on": 0,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        0.0,
+        -4.0
+       ]
+      },
+      {
+       "t": 5.5,
+       "pos": [
+        12.337,
+        0.0,
+        11.401
+       ],
+       "on_ground": true,
+       "standing_on": 0,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        0.0,
+        -4.0
+       ]
+      },
+      {
+       "t": 5.75,
+       "pos": [
+        12.337,
+        0.0,
+        10.401
+       ],
+       "on_ground": true,
+       "standing_on": 0,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        0.0,
+        -4.0
+       ]
+      },
+      {
+       "t": 6.0,
+       "pos": [
+        12.337,
+        0.0,
+        9.335
+       ],
+       "on_ground": true,
+       "standing_on": 0,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        0.0,
+        -4.0
+       ]
+      },
+      {
+       "t": 6.25,
+       "pos": [
+        12.337,
+        -0.0,
+        8.335
+       ],
+       "on_ground": true,
+       "standing_on": 0,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        -0.0,
+        -4.0
+       ]
+      },
+      {
+       "t": 6.5,
+       "pos": [
+        12.337,
+        0.0,
+        7.268
+       ],
+       "on_ground": true,
+       "standing_on": 0,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        0.0,
+        -4.0
+       ]
+      },
+      {
+       "t": 6.75,
+       "pos": [
+        12.337,
+        0.0,
+        6.268
+       ],
+       "on_ground": true,
+       "standing_on": 0,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        0.0,
+        -4.0
+       ]
+      },
+      {
+       "t": 7.0,
+       "pos": [
+        12.337,
+        0.0,
+        5.201
+       ],
+       "on_ground": true,
+       "standing_on": 0,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        0.0,
+        -4.0
+       ]
+      },
+      {
+       "t": 7.25,
+       "pos": [
+        12.337,
+        0.0,
+        4.201
+       ],
+       "on_ground": true,
+       "standing_on": 0,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        0.0,
+        -4.0
+       ]
+      },
+      {
+       "t": 7.5,
+       "pos": [
+        12.337,
+        0.0,
+        3.135
+       ],
+       "on_ground": true,
+       "standing_on": 0,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        -0.0,
+        -4.0
+       ]
+      },
+      {
+       "t": 7.75,
+       "pos": [
+        12.337,
+        0.0,
+        2.135
+       ],
+       "on_ground": true,
+       "standing_on": 0,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        0.0,
+        -4.0
+       ]
+      },
+      {
+       "t": 8.0,
+       "pos": [
+        12.337,
+        0.0,
+        1.068
+       ],
+       "on_ground": true,
+       "standing_on": 0,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        0.0,
+        -4.0
+       ]
+      }
+     ],
+     "min_z_low": 1.068,
+     "max_penetration_low": 21.105,
+     "final": {
+      "t": 8.0,
+      "pos": [
+       12.337,
+       0.0,
+       1.068
+      ],
+      "on_ground": true,
+      "standing_on": 0,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       0.0,
+       0.0,
+       -4.0
+      ]
+     }
+    },
+    "0.3": {
+     "rows": [
+      {
+       "t": 0.25,
+       "pos": [
+        15.3,
+        0.0,
+        29.273
+       ],
+       "on_ground": true,
+       "standing_on": 0,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        0.0,
+        -4.0
+       ]
+      },
+      {
+       "t": 0.5,
+       "pos": [
+        15.3,
+        0.0,
+        28.206
+       ],
+       "on_ground": true,
+       "standing_on": 0,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        0.0,
+        -4.0
+       ]
+      },
+      {
+       "t": 0.75,
+       "pos": [
+        15.3,
+        0.0,
+        27.206
+       ],
+       "on_ground": true,
+       "standing_on": 0,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        0.0,
+        -4.0
+       ]
+      },
+      {
+       "t": 1.0,
+       "pos": [
+        15.3,
+        0.0,
+        26.14
+       ],
+       "on_ground": true,
+       "standing_on": 0,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        0.0,
+        -4.0
+       ]
+      },
+      {
+       "t": 1.25,
+       "pos": [
+        15.3,
+        0.0,
+        25.14
+       ],
+       "on_ground": true,
+       "standing_on": 0,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        -0.0,
+        -4.0
+       ]
+      },
+      {
+       "t": 1.5,
+       "pos": [
+        15.3,
+        0.0,
+        24.073
+       ],
+       "on_ground": true,
+       "standing_on": 0,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        -0.0,
+        -4.0
+       ]
+      },
+      {
+       "t": 1.75,
+       "pos": [
+        15.3,
+        0.0,
+        23.006
+       ],
+       "on_ground": true,
+       "standing_on": 0,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        -0.0,
+        -4.0
+       ]
+      },
+      {
+       "t": 2.0,
+       "pos": [
+        15.459,
+        0.0,
+        22.492
+       ],
+       "on_ground": true,
+       "standing_on": 0,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        1.183,
+        0.0,
+        -0.387
+       ]
+      },
+      {
+       "t": 2.25,
+       "pos": [
+        15.699,
+        0.0,
+        22.411
+       ],
+       "on_ground": true,
+       "standing_on": 0,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        1.205,
+        0.0,
+        -0.458
+       ]
+      },
+      {
+       "t": 2.5,
+       "pos": [
+        15.943,
+        0.0,
+        22.321
+       ],
+       "on_ground": true,
+       "standing_on": 0,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        1.289,
+        0.0,
+        -0.479
+       ]
+      },
+      {
+       "t": 2.75,
+       "pos": [
+        16.291,
+        0.0,
+        22.191
+       ],
+       "on_ground": true,
+       "standing_on": 0,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        1.307,
+        0.0,
+        -0.486
+       ]
+      },
+      {
+       "t": 3.0,
+       "pos": [
+        16.617,
+        0.0,
+        22.07
+       ],
+       "on_ground": true,
+       "standing_on": 0,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        1.307,
+        0.0,
+        -0.486
+       ]
+      },
+      {
+       "t": 3.25,
+       "pos": [
+        16.883,
+        0.0,
+        21.971
+       ],
+       "on_ground": true,
+       "standing_on": 0,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        1.289,
+        0.0,
+        -0.479
+       ]
+      },
+      {
+       "t": 3.5,
+       "pos": [
+        17.21,
+        0.0,
+        21.847
+       ],
+       "on_ground": true,
+       "standing_on": 0,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        1.348,
+        0.0,
+        -0.571
+       ]
+      },
+      {
+       "t": 3.75,
+       "pos": [
+        17.632,
+        0.0,
+        21.618
+       ],
+       "on_ground": true,
+       "standing_on": 0,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        1.701,
+        0.0,
+        -0.969
+       ]
+      },
+      {
+       "t": 4.0,
+       "pos": [
+        18.063,
+        0.0,
+        21.371
+       ],
+       "on_ground": true,
+       "standing_on": 0,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        1.726,
+        -0.0,
+        -0.99
+       ]
+      },
+      {
+       "t": 4.25,
+       "pos": [
+        18.523,
+        0.0,
+        21.107
+       ],
+       "on_ground": true,
+       "standing_on": 0,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        1.726,
+        0.0,
+        -0.99
+       ]
+      },
+      {
+       "t": 4.5,
+       "pos": [
+        18.816,
+        0.406,
+        20.864
+       ],
+       "on_ground": true,
+       "standing_on": 1,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        1.488,
+        0.609,
+        -1.363
+       ]
+      },
+      {
+       "t": 4.75,
+       "pos": [
+        19.155,
+        0.637,
+        20.187
+       ],
+       "on_ground": true,
+       "standing_on": 1,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        1.201,
+        1.031,
+        -2.915
+       ]
+      },
+      {
+       "t": 5.0,
+       "pos": [
+        19.456,
+        0.895,
+        19.458
+       ],
+       "on_ground": true,
+       "standing_on": 1,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        1.201,
+        1.031,
+        -2.915
+       ]
+      },
+      {
+       "t": 5.25,
+       "pos": [
+        19.756,
+        1.152,
+        18.729
+       ],
+       "on_ground": true,
+       "standing_on": 1,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        1.201,
+        1.031,
+        -2.915
+       ]
+      },
+      {
+       "t": 5.5,
+       "pos": [
+        20.076,
+        1.427,
+        17.952
+       ],
+       "on_ground": true,
+       "standing_on": 1,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        1.201,
+        1.031,
+        -2.915
+       ]
+      },
+      {
+       "t": 5.75,
+       "pos": [
+        20.376,
+        1.685,
+        17.223
+       ],
+       "on_ground": true,
+       "standing_on": 1,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        1.201,
+        1.031,
+        -2.915
+       ]
+      },
+      {
+       "t": 6.0,
+       "pos": [
+        20.691,
+        1.95,
+        16.435
+       ],
+       "on_ground": true,
+       "standing_on": 1,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.95,
+        0.582,
+        -3.416
+       ]
+      },
+      {
+       "t": 6.25,
+       "pos": [
+        20.885,
+        1.902,
+        15.407
+       ],
+       "on_ground": false,
+       "standing_on": 1,
+       "sliding": true,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        1.028,
+        -0.944,
+        -3.877
+       ]
+      },
+      {
+       "t": 6.5,
+       "pos": [
+        21.225,
+        1.429,
+        14.446
+       ],
+       "on_ground": false,
+       "standing_on": null,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        1.417,
+        -2.221,
+        -3.838
+       ]
+      },
+      {
+       "t": 6.75,
+       "pos": [
+        21.382,
+        0.547,
+        13.464
+       ],
+       "on_ground": false,
+       "standing_on": null,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        -4.673,
+        -4.0
+       ]
+      },
+      {
+       "t": 7.0,
+       "pos": [
+        21.382,
+        0.0,
+        12.397
+       ],
+       "on_ground": true,
+       "standing_on": 0,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        -0.0,
+        -4.0
+       ]
+      },
+      {
+       "t": 7.25,
+       "pos": [
+        21.382,
+        -0.0,
+        11.397
+       ],
+       "on_ground": true,
+       "standing_on": 0,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        -0.0,
+        -4.0
+       ]
+      },
+      {
+       "t": 7.5,
+       "pos": [
+        21.382,
+        -0.0,
+        10.331
+       ],
+       "on_ground": true,
+       "standing_on": 0,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        -0.0,
+        -4.0
+       ]
+      },
+      {
+       "t": 7.75,
+       "pos": [
+        21.382,
+        0.0,
+        9.331
+       ],
+       "on_ground": true,
+       "standing_on": 0,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        0.0,
+        -4.0
+       ]
+      },
+      {
+       "t": 8.0,
+       "pos": [
+        21.382,
+        0.0,
+        8.264
+       ],
+       "on_ground": true,
+       "standing_on": 0,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        0.0,
+        -4.0
+       ]
+      }
+     ],
+     "min_z_low": 8.264,
+     "max_penetration_low": 13.909,
+     "final": {
+      "t": 8.0,
+      "pos": [
+       21.382,
+       0.0,
+       8.264
+      ],
+      "on_ground": true,
+      "standing_on": 0,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       0.0,
+       0.0,
+       -4.0
+      ]
+     }
+    }
+   },
+   "climb": {
+    "rows": [
+     {
+      "t": 0.25,
+      "pos": [
+       15.0,
+       0.0,
+       24.273
+      ],
+      "on_ground": true,
+      "standing_on": 0,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       0.0,
+       -0.0,
+       -4.0
+      ]
+     },
+     {
+      "t": 0.5,
+      "pos": [
+       15.0,
+       0.0,
+       23.206
+      ],
+      "on_ground": true,
+      "standing_on": 0,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       0.0,
+       0.0,
+       -4.0
+      ]
+     },
+     {
+      "t": 0.75,
+      "pos": [
+       14.899,
+       0.294,
+       22.259
+      ],
+      "on_ground": false,
+      "standing_on": null,
+      "sliding": false,
+      "climbing": true,
+      "mantling": true,
+      "vel": [
+       -0.763,
+       1.729,
+       -3.829
+      ]
+     },
+     {
+      "t": 1.0,
+      "pos": [
+       15.024,
+       1.181,
+       21.983
+      ],
+      "on_ground": false,
+      "standing_on": null,
+      "sliding": false,
+      "climbing": true,
+      "mantling": true,
+      "vel": [
+       1.767,
+       4.999,
+       1.905
+      ]
+     },
+     {
+      "t": 1.25,
+      "pos": [
+       15.107,
+       1.573,
+       21.834
+      ],
+      "on_ground": true,
+      "standing_on": 1,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       -0.027,
+       1.283,
+       -1.907
+      ]
+     },
+     {
+      "t": 1.5,
+      "pos": [
+       15.135,
+       1.905,
+       21.334
+      ],
+      "on_ground": true,
+      "standing_on": 1,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       0.309,
+       1.417,
+       -2.185
+      ]
+     },
+     {
+      "t": 1.75,
+      "pos": [
+       15.222,
+       2.296,
+       20.732
+      ],
+      "on_ground": true,
+      "standing_on": 1,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       0.325,
+       1.473,
+       -2.27
+      ]
+     },
+     {
+      "t": 2.0,
+      "pos": [
+       15.303,
+       2.664,
+       20.164
+      ],
+      "on_ground": true,
+      "standing_on": 1,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       0.325,
+       1.473,
+       -2.27
+      ]
+     },
+     {
+      "t": 2.25,
+      "pos": [
+       15.39,
+       3.057,
+       19.559
+      ],
+      "on_ground": true,
+      "standing_on": 1,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       0.325,
+       1.473,
+       -2.27
+      ]
+     },
+     {
+      "t": 2.5,
+      "pos": [
+       15.522,
+       3.4,
+       19.002
+      ],
+      "on_ground": true,
+      "standing_on": 1,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       0.914,
+       1.131,
+       -2.169
+      ]
+     },
+     {
+      "t": 2.75,
+      "pos": [
+       15.813,
+       3.708,
+       18.35
+      ],
+      "on_ground": true,
+      "standing_on": 1,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       1.114,
+       1.158,
+       -2.471
+      ]
+     },
+     {
+      "t": 3.0,
+      "pos": [
+       16.091,
+       3.997,
+       17.733
+      ],
+      "on_ground": true,
+      "standing_on": 1,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       1.114,
+       1.158,
+       -2.471
+      ]
+     },
+     {
+      "t": 3.25,
+      "pos": [
+       16.388,
+       4.306,
+       17.074
+      ],
+      "on_ground": true,
+      "standing_on": 1,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       1.114,
+       1.158,
+       -2.471
+      ]
+     },
+     {
+      "t": 3.5,
+      "pos": [
+       16.667,
+       4.596,
+       16.456
+      ],
+      "on_ground": true,
+      "standing_on": 1,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       1.114,
+       1.158,
+       -2.471
+      ]
+     },
+     {
+      "t": 3.75,
+      "pos": [
+       16.964,
+       4.904,
+       15.797
+      ],
+      "on_ground": true,
+      "standing_on": 1,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       1.114,
+       1.158,
+       -2.471
+      ]
+     },
+     {
+      "t": 4.0,
+      "pos": [
+       17.242,
+       5.194,
+       15.179
+      ],
+      "on_ground": true,
+      "standing_on": 1,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       1.114,
+       1.158,
+       -2.471
+      ]
+     },
+     {
+      "t": 4.25,
+      "pos": [
+       17.524,
+       5.473,
+       14.553
+      ],
+      "on_ground": true,
+      "standing_on": 1,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       1.176,
+       0.877,
+       -2.797
+      ]
+     },
+     {
+      "t": 4.5,
+      "pos": [
+       17.844,
+       5.747,
+       13.778
+      ],
+      "on_ground": true,
+      "standing_on": 1,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       1.201,
+       1.031,
+       -2.915
+      ]
+     },
+     {
+      "t": 4.75,
+      "pos": [
+       18.164,
+       6.022,
+       13.0
+      ],
+      "on_ground": true,
+      "standing_on": 1,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       1.201,
+       1.031,
+       -2.915
+      ]
+     },
+     {
+      "t": 5.0,
+      "pos": [
+       18.424,
+       6.254,
+       12.191
+      ],
+      "on_ground": true,
+      "standing_on": 1,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       0.879,
+       0.905,
+       -3.552
+      ]
+     },
+     {
+      "t": 5.25,
+      "pos": [
+       18.601,
+       6.3,
+       11.242
+      ],
+      "on_ground": false,
+      "standing_on": 1,
+      "sliding": true,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       0.817,
+       -0.601,
+       -3.915
+      ]
+     },
+     {
+      "t": 5.5,
+      "pos": [
+       18.834,
+       5.636,
+       10.201
+      ],
+      "on_ground": false,
+      "standing_on": 1,
+      "sliding": true,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       0.383,
+       -3.434,
+       -3.958
+      ]
+     },
+     {
+      "t": 5.75,
+      "pos": [
+       18.943,
+       4.681,
+       9.111
+      ],
+      "on_ground": false,
+      "standing_on": 1,
+      "sliding": true,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       0.698,
+       -4.36,
+       -4.173
+      ]
+     },
+     {
+      "t": 6.0,
+      "pos": [
+       19.195,
+       3.372,
+       8.048
+      ],
+      "on_ground": false,
+      "standing_on": 1,
+      "sliding": true,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       1.288,
+       -6.003,
+       -4.322
+      ]
+     },
+     {
+      "t": 6.25,
+      "pos": [
+       19.554,
+       1.635,
+       6.958
+      ],
+      "on_ground": false,
+      "standing_on": null,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       1.108,
+       -7.959,
+       -4.278
+      ]
+     },
+     {
+      "t": 6.5,
+      "pos": [
+       19.65,
+       0.0,
+       5.867
+      ],
+      "on_ground": true,
+      "standing_on": 0,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       0.0,
+       0.0,
+       -4.0
+      ]
+     },
+     {
+      "t": 6.75,
+      "pos": [
+       19.65,
+       0.0,
+       4.867
+      ],
+      "on_ground": true,
+      "standing_on": 0,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       0.0,
+       -0.0,
+       -4.0
+      ]
+     },
+     {
+      "t": 7.0,
+      "pos": [
+       19.65,
+       0.0,
+       3.801
+      ],
+      "on_ground": true,
+      "standing_on": 0,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       0.0,
+       0.0,
+       -4.0
+      ]
+     },
+     {
+      "t": 7.25,
+      "pos": [
+       19.65,
+       -0.0,
+       2.801
+      ],
+      "on_ground": true,
+      "standing_on": 0,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       0.0,
+       0.0,
+       -4.0
+      ]
+     },
+     {
+      "t": 7.5,
+      "pos": [
+       19.65,
+       -0.0,
+       1.734
+      ],
+      "on_ground": true,
+      "standing_on": 0,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       0.0,
+       -0.0,
+       -4.0
+      ]
+     },
+     {
+      "t": 7.75,
+      "pos": [
+       19.65,
+       0.0,
+       0.734
+      ],
+      "on_ground": true,
+      "standing_on": 0,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       0.0,
+       0.0,
+       -4.0
+      ]
+     },
+     {
+      "t": 8.0,
+      "pos": [
+       19.65,
+       0.0,
+       -0.331
+      ],
+      "on_ground": true,
+      "standing_on": 0,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       0.0,
+       -0.0,
+       -4.0
+      ]
+     },
+     {
+      "t": 8.25,
+      "pos": [
+       19.65,
+       0.0,
+       -1.331
+      ],
+      "on_ground": true,
+      "standing_on": 0,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       0.0,
+       0.0,
+       -4.0
+      ]
+     },
+     {
+      "t": 8.5,
+      "pos": [
+       19.65,
+       0.0,
+       -2.398
+      ],
+      "on_ground": true,
+      "standing_on": 0,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       0.0,
+       0.0,
+       -4.0
+      ]
+     },
+     {
+      "t": 8.75,
+      "pos": [
+       19.65,
+       -0.0,
+       -3.398
+      ],
+      "on_ground": true,
+      "standing_on": 0,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       0.0,
+       -0.0,
+       -4.0
+      ]
+     },
+     {
+      "t": 9.0,
+      "pos": [
+       19.65,
+       0.0,
+       -4.465
+      ],
+      "on_ground": true,
+      "standing_on": 0,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       0.0,
+       0.0,
+       -4.0
+      ]
+     },
+     {
+      "t": 9.25,
+      "pos": [
+       19.65,
+       0.0,
+       -5.465
+      ],
+      "on_ground": true,
+      "standing_on": 0,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       0.0,
+       0.0,
+       -4.0
+      ]
+     },
+     {
+      "t": 9.5,
+      "pos": [
+       19.65,
+       -0.0,
+       -6.531
+      ],
+      "on_ground": true,
+      "standing_on": 0,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       0.0,
+       0.0,
+       -4.0
+      ]
+     },
+     {
+      "t": 9.75,
+      "pos": [
+       19.65,
+       -0.0,
+       -7.531
+      ],
+      "on_ground": true,
+      "standing_on": 0,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       0.0,
+       -0.0,
+       -4.0
+      ]
+     },
+     {
+      "t": 10.0,
+      "pos": [
+       19.65,
+       0.0,
+       -8.598
+      ],
+      "on_ground": true,
+      "standing_on": 0,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       0.0,
+       0.0,
+       -4.0
+      ]
+     },
+     {
+      "t": 10.25,
+      "pos": [
+       19.65,
+       -0.0,
+       -9.598
+      ],
+      "on_ground": true,
+      "standing_on": 0,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       0.0,
+       0.0,
+       -4.0
+      ]
+     },
+     {
+      "t": 10.5,
+      "pos": [
+       19.65,
+       0.0,
+       -10.665
+      ],
+      "on_ground": true,
+      "standing_on": 0,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       0.0,
+       0.0,
+       -4.0
+      ]
+     },
+     {
+      "t": 10.75,
+      "pos": [
+       19.65,
+       -0.0,
+       -11.665
+      ],
+      "on_ground": true,
+      "standing_on": 0,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       0.0,
+       -0.0,
+       -4.0
+      ]
+     },
+     {
+      "t": 11.0,
+      "pos": [
+       19.65,
+       0.0,
+       -12.731
+      ],
+      "on_ground": true,
+      "standing_on": 0,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       0.0,
+       0.0,
+       -4.0
+      ]
+     },
+     {
+      "t": 11.25,
+      "pos": [
+       19.65,
+       0.0,
+       -13.798
+      ],
+      "on_ground": true,
+      "standing_on": 0,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       0.0,
+       0.0,
+       -4.0
+      ]
+     },
+     {
+      "t": 11.5,
+      "pos": [
+       19.65,
+       0.0,
+       -14.798
+      ],
+      "on_ground": true,
+      "standing_on": 0,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       0.0,
+       -0.0,
+       -4.0
+      ]
+     },
+     {
+      "t": 11.75,
+      "pos": [
+       19.65,
+       0.0,
+       -15.798
+      ],
+      "on_ground": true,
+      "standing_on": 0,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       0.0,
+       0.0,
+       -4.0
+      ]
+     },
+     {
+      "t": 12.0,
+      "pos": [
+       19.65,
+       -0.0,
+       -16.865
+      ],
+      "on_ground": true,
+      "standing_on": 0,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       0.0,
+       0.0,
+       -4.0
+      ]
+     },
+     {
+      "t": 12.25,
+      "pos": [
+       19.65,
+       0.0,
+       -17.865
+      ],
+      "on_ground": true,
+      "standing_on": 0,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       0.0,
+       0.0,
+       -4.0
+      ]
+     },
+     {
+      "t": 12.5,
+      "pos": [
+       19.65,
+       0.0,
+       -18.931
+      ],
+      "on_ground": true,
+      "standing_on": 0,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       0.0,
+       0.0,
+       -4.0
+      ]
+     },
+     {
+      "t": 12.75,
+      "pos": [
+       19.65,
+       -0.0,
+       -19.931
+      ],
+      "on_ground": true,
+      "standing_on": 0,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       0.0,
+       0.0,
+       -4.0
+      ]
+     },
+     {
+      "t": 13.0,
+      "pos": [
+       19.65,
+       -0.0,
+       -20.998
+      ],
+      "on_ground": true,
+      "standing_on": 0,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       0.0,
+       -0.0,
+       -4.0
+      ]
+     },
+     {
+      "t": 13.25,
+      "pos": [
+       19.65,
+       -0.0,
+       -21.998
+      ],
+      "on_ground": true,
+      "standing_on": 0,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       0.0,
+       0.0,
+       -4.0
+      ]
+     },
+     {
+      "t": 13.5,
+      "pos": [
+       19.65,
+       0.0,
+       -23.065
+      ],
+      "on_ground": true,
+      "standing_on": 0,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       0.0,
+       0.0,
+       -4.0
+      ]
+     },
+     {
+      "t": 13.75,
+      "pos": [
+       19.65,
+       0.0,
+       -24.065
+      ],
+      "on_ground": true,
+      "standing_on": 0,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       0.0,
+       0.026,
+       -4.0
+      ]
+     },
+     {
+      "t": 14.0,
+      "pos": [
+       19.65,
+       -0.0,
+       -25.131
+      ],
+      "on_ground": true,
+      "standing_on": 0,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       0.0,
+       0.0,
+       -4.0
+      ]
+     },
+     {
+      "t": 14.25,
+      "pos": [
+       19.65,
+       0.0,
+       -26.131
+      ],
+      "on_ground": true,
+      "standing_on": 0,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       0.0,
+       0.0,
+       -4.0
+      ]
+     },
+     {
+      "t": 14.5,
+      "pos": [
+       19.65,
+       0.0,
+       -27.198
+      ],
+      "on_ground": true,
+      "standing_on": 0,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       0.0,
+       0.0,
+       -4.0
+      ]
+     },
+     {
+      "t": 14.75,
+      "pos": [
+       19.65,
+       0.0,
+       -28.198
+      ],
+      "on_ground": true,
+      "standing_on": 0,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       0.0,
+       0.0,
+       -4.0
+      ]
+     },
+     {
+      "t": 15.0,
+      "pos": [
+       19.65,
+       0.0,
+       -29.265
+      ],
+      "on_ground": true,
+      "standing_on": 0,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       0.0,
+       0.0,
+       -4.0
+      ]
+     },
+     {
+      "t": 15.25,
+      "pos": [
+       19.65,
+       0.0,
+       -30.265
+      ],
+      "on_ground": true,
+      "standing_on": 0,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       0.0,
+       -0.0,
+       -4.0
+      ]
+     },
+     {
+      "t": 15.5,
+      "pos": [
+       19.65,
+       0.0,
+       -31.331
+      ],
+      "on_ground": true,
+      "standing_on": 0,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       0.0,
+       0.0,
+       -4.0
+      ]
+     },
+     {
+      "t": 15.75,
+      "pos": [
+       19.65,
+       0.0,
+       -32.331
+      ],
+      "on_ground": true,
+      "standing_on": 0,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       0.0,
+       0.0,
+       -4.0
+      ]
+     },
+     {
+      "t": 16.0,
+      "pos": [
+       19.65,
+       0.0,
+       -33.398
+      ],
+      "on_ground": true,
+      "standing_on": 0,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       0.0,
+       0.0,
+       -4.0
+      ]
+     },
+     {
+      "t": 16.25,
+      "pos": [
+       19.65,
+       -0.0,
+       -34.398
+      ],
+      "on_ground": true,
+      "standing_on": 0,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       0.0,
+       -0.0,
+       -4.0
+      ]
+     },
+     {
+      "t": 16.5,
+      "pos": [
+       19.65,
+       -0.0,
+       -35.465
+      ],
+      "on_ground": true,
+      "standing_on": 0,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       0.0,
+       0.0,
+       -4.0
+      ]
+     },
+     {
+      "t": 16.75,
+      "pos": [
+       19.65,
+       0.0,
+       -36.465
+      ],
+      "on_ground": true,
+      "standing_on": 0,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       0.0,
+       0.0,
+       -4.0
+      ]
+     },
+     {
+      "t": 17.0,
+      "pos": [
+       19.65,
+       0.0,
+       -37.531
+      ],
+      "on_ground": true,
+      "standing_on": 0,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       0.0,
+       0.0,
+       -4.0
+      ]
+     },
+     {
+      "t": 17.25,
+      "pos": [
+       19.65,
+       -0.0,
+       -38.531
+      ],
+      "on_ground": true,
+      "standing_on": 0,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       0.0,
+       -0.0,
+       -4.0
+      ]
+     },
+     {
+      "t": 17.5,
+      "pos": [
+       19.65,
+       -0.0,
+       -39.598
+      ],
+      "on_ground": true,
+      "standing_on": 0,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       0.0,
+       0.0,
+       -4.0
+      ]
+     },
+     {
+      "t": 17.75,
+      "pos": [
+       19.65,
+       0.0,
+       -40.598
+      ],
+      "on_ground": true,
+      "standing_on": 0,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       0.0,
+       0.0,
+       -4.0
+      ]
+     },
+     {
+      "t": 18.0,
+      "pos": [
+       19.65,
+       -0.0,
+       -41.665
+      ],
+      "on_ground": true,
+      "standing_on": 0,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       0.0,
+       0.0,
+       -4.0
+      ]
+     },
+     {
+      "t": 18.25,
+      "pos": [
+       19.65,
+       -0.0,
+       -42.665
+      ],
+      "on_ground": true,
+      "standing_on": 0,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       0.0,
+       -0.0,
+       -4.0
+      ]
+     },
+     {
+      "t": 18.5,
+      "pos": [
+       19.65,
+       -0.0,
+       -43.731
+      ],
+      "on_ground": true,
+      "standing_on": 0,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       0.0,
+       -0.0,
+       -4.0
+      ]
+     },
+     {
+      "t": 18.75,
+      "pos": [
+       19.65,
+       0.0,
+       -44.731
+      ],
+      "on_ground": true,
+      "standing_on": 0,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       0.0,
+       0.0,
+       -4.0
+      ]
+     },
+     {
+      "t": 19.0,
+      "pos": [
+       19.65,
+       0.0,
+       -45.798
+      ],
+      "on_ground": true,
+      "standing_on": 0,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       0.0,
+       0.0,
+       -4.0
+      ]
+     },
+     {
+      "t": 19.25,
+      "pos": [
+       19.65,
+       -0.0,
+       -46.798
+      ],
+      "on_ground": true,
+      "standing_on": 0,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       0.0,
+       -0.0,
+       -4.0
+      ]
+     },
+     {
+      "t": 19.5,
+      "pos": [
+       19.65,
+       0.0,
+       -47.865
+      ],
+      "on_ground": true,
+      "standing_on": 0,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       0.0,
+       0.0,
+       -4.0
+      ]
+     },
+     {
+      "t": 19.75,
+      "pos": [
+       19.65,
+       -0.0,
+       -48.865
+      ],
+      "on_ground": true,
+      "standing_on": 0,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       0.0,
+       -0.0,
+       -4.0
+      ]
+     },
+     {
+      "t": 20.0,
+      "pos": [
+       19.65,
+       0.0,
+       -49.931
+      ],
+      "on_ground": true,
+      "standing_on": 0,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       0.0,
+       0.0,
+       -4.0
+      ]
+     },
+     {
+      "t": 20.25,
+      "pos": [
+       19.65,
+       0.0,
+       -50.931
+      ],
+      "on_ground": true,
+      "standing_on": 0,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       0.0,
+       0.0,
+       -4.0
+      ]
+     },
+     {
+      "t": 20.5,
+      "pos": [
+       19.65,
+       -0.0,
+       -51.998
+      ],
+      "on_ground": true,
+      "standing_on": 0,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       0.0,
+       -0.0,
+       -4.0
+      ]
+     },
+     {
+      "t": 20.75,
+      "pos": [
+       19.65,
+       -0.0,
+       -52.998
+      ],
+      "on_ground": true,
+      "standing_on": 0,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       0.0,
+       0.0,
+       -4.0
+      ]
+     },
+     {
+      "t": 21.0,
+      "pos": [
+       19.65,
+       -0.0,
+       -54.065
+      ],
+      "on_ground": true,
+      "standing_on": 0,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       0.0,
+       -0.0,
+       -4.0
+      ]
+     },
+     {
+      "t": 21.25,
+      "pos": [
+       19.65,
+       0.0,
+       -55.065
+      ],
+      "on_ground": true,
+      "standing_on": 0,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       0.0,
+       0.0,
+       -4.0
+      ]
+     },
+     {
+      "t": 21.5,
+      "pos": [
+       19.65,
+       0.0,
+       -56.131
+      ],
+      "on_ground": true,
+      "standing_on": 0,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       0.0,
+       -0.026,
+       -4.0
+      ]
+     },
+     {
+      "t": 21.75,
+      "pos": [
+       19.65,
+       -0.0,
+       -57.131
+      ],
+      "on_ground": true,
+      "standing_on": 0,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       0.0,
+       0.0,
+       -4.0
+      ]
+     },
+     {
+      "t": 22.0,
+      "pos": [
+       19.65,
+       0.0,
+       -58.198
+      ],
+      "on_ground": true,
+      "standing_on": 0,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       0.0,
+       0.0,
+       -4.0
+      ]
+     },
+     {
+      "t": 22.25,
+      "pos": [
+       19.65,
+       -0.0,
+       -59.198
+      ],
+      "on_ground": true,
+      "standing_on": 0,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       0.0,
+       -0.0,
+       -4.0
+      ]
+     },
+     {
+      "t": 22.5,
+      "pos": [
+       19.65,
+       -0.0,
+       -60.265
+      ],
+      "on_ground": true,
+      "standing_on": 0,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       0.0,
+       -0.0,
+       -4.0
+      ]
+     },
+     {
+      "t": 22.75,
+      "pos": [
+       19.65,
+       0.0,
+       -61.265
+      ],
+      "on_ground": true,
+      "standing_on": 0,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       0.0,
+       0.0,
+       -4.0
+      ]
+     },
+     {
+      "t": 23.0,
+      "pos": [
+       19.65,
+       -0.0,
+       -62.331
+      ],
+      "on_ground": true,
+      "standing_on": 0,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       0.0,
+       0.0,
+       -4.0
+      ]
+     },
+     {
+      "t": 23.25,
+      "pos": [
+       19.65,
+       -0.0,
+       -63.331
+      ],
+      "on_ground": true,
+      "standing_on": 0,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       0.0,
+       0.0,
+       -4.0
+      ]
+     },
+     {
+      "t": 23.5,
+      "pos": [
+       19.65,
+       0.0,
+       -64.396
+      ],
+      "on_ground": true,
+      "standing_on": 0,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       0.0,
+       0.0,
+       -4.0
+      ]
+     },
+     {
+      "t": 23.75,
+      "pos": [
+       19.65,
+       0.0,
+       -65.396
+      ],
+      "on_ground": true,
+      "standing_on": 0,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       0.0,
+       -0.0,
+       -4.0
+      ]
+     },
+     {
+      "t": 24.0,
+      "pos": [
+       19.65,
+       0.0,
+       -66.463
+      ],
+      "on_ground": true,
+      "standing_on": 0,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       0.0,
+       -0.0,
+       -4.0
+      ]
+     },
+     {
+      "t": 24.25,
+      "pos": [
+       19.65,
+       0.0,
+       -67.463
+      ],
+      "on_ground": true,
+      "standing_on": 0,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       0.0,
+       0.0,
+       -4.0
+      ]
+     },
+     {
+      "t": 24.5,
+      "pos": [
+       19.65,
+       0.0,
+       -68.53
+      ],
+      "on_ground": true,
+      "standing_on": 0,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       0.0,
+       0.0,
+       -4.0
+      ]
+     },
+     {
+      "t": 24.75,
+      "pos": [
+       19.65,
+       0.0,
+       -69.53
+      ],
+      "on_ground": true,
+      "standing_on": 0,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       0.0,
+       -0.0,
+       -4.0
+      ]
+     },
+     {
+      "t": 25.0,
+      "pos": [
+       19.65,
+       0.0,
+       -70.596
+      ],
+      "on_ground": true,
+      "standing_on": 0,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       0.0,
+       0.0,
+       -4.0
+      ]
+     },
+     {
+      "t": 25.25,
+      "pos": [
+       19.65,
+       -0.0,
+       -70.696
+      ],
+      "on_ground": true,
+      "standing_on": 0,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       0.0,
+       0.0,
+       0.0
+      ]
+     },
+     {
+      "t": 25.5,
+      "pos": [
+       19.65,
+       -0.0,
+       -70.696
+      ],
+      "on_ground": true,
+      "standing_on": 0,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       0.0,
+       0.0,
+       0.0
+      ]
+     },
+     {
+      "t": 25.75,
+      "pos": [
+       19.65,
+       -0.0,
+       -70.696
+      ],
+      "on_ground": true,
+      "standing_on": 0,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       0.0,
+       0.0,
+       0.0
+      ]
+     },
+     {
+      "t": 26.0,
+      "pos": [
+       19.65,
+       -0.0,
+       -70.696
+      ],
+      "on_ground": true,
+      "standing_on": 0,
+      "sliding": false,
+      "climbing": false,
+      "mantling": false,
+      "vel": [
+       0.0,
+       0.0,
+       0.0
+      ]
+     }
+    ],
+    "max_y": 6.3,
+    "first_on_top_t": null,
+    "final": {
+     "t": 26.0,
+     "pos": [
+      19.65,
+      -0.0,
+      -70.696
+     ],
+     "on_ground": true,
+     "standing_on": 0,
+     "sliding": false,
+     "climbing": false,
+     "mantling": false,
+     "vel": [
+      0.0,
+      0.0,
+      0.0
+     ]
+    }
+   },
+   "stand": {
+    "instep": {
+     "put": [
+      15.0,
+      7.021233367919922,
+      13.673124313354492
+     ],
+     "rows": [
+      {
+       "t": 0.0,
+       "pos": [
+        15.0,
+        6.991,
+        13.673
+       ],
+       "on_ground": true,
+       "standing_on": 1,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        0.0,
+        0.0
+       ]
+      },
+      {
+       "t": 0.25,
+       "pos": [
+        15.0,
+        6.991,
+        13.673
+       ],
+       "on_ground": true,
+       "standing_on": 1,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        0.0,
+        0.0
+       ]
+      },
+      {
+       "t": 0.5,
+       "pos": [
+        15.0,
+        6.991,
+        13.673
+       ],
+       "on_ground": true,
+       "standing_on": 1,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        0.0,
+        0.0
+       ]
+      },
+      {
+       "t": 0.75,
+       "pos": [
+        15.0,
+        6.991,
+        13.673
+       ],
+       "on_ground": true,
+       "standing_on": 1,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        0.0,
+        0.0
+       ]
+      },
+      {
+       "t": 1.0,
+       "pos": [
+        15.0,
+        6.991,
+        13.673
+       ],
+       "on_ground": true,
+       "standing_on": 1,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        0.0,
+        0.0
+       ]
+      },
+      {
+       "t": 1.25,
+       "pos": [
+        15.0,
+        6.991,
+        13.673
+       ],
+       "on_ground": true,
+       "standing_on": 1,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        0.0,
+        0.0
+       ]
+      },
+      {
+       "t": 1.5,
+       "pos": [
+        15.0,
+        6.991,
+        13.673
+       ],
+       "on_ground": true,
+       "standing_on": 1,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        0.0,
+        0.0
+       ]
+      },
+      {
+       "t": 1.75,
+       "pos": [
+        15.0,
+        6.991,
+        13.673
+       ],
+       "on_ground": true,
+       "standing_on": 1,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        0.0,
+        0.0
+       ]
+      },
+      {
+       "t": 2.0,
+       "pos": [
+        15.0,
+        6.991,
+        13.673
+       ],
+       "on_ground": true,
+       "standing_on": 1,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        0.0,
+        0.0
+       ]
+      },
+      {
+       "t": 2.25,
+       "pos": [
+        15.0,
+        6.991,
+        13.673
+       ],
+       "on_ground": true,
+       "standing_on": 1,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        0.0,
+        0.0
+       ]
+      },
+      {
+       "t": 2.5,
+       "pos": [
+        15.0,
+        6.991,
+        13.673
+       ],
+       "on_ground": true,
+       "standing_on": 1,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        0.0,
+        0.0
+       ]
+      },
+      {
+       "t": 2.75,
+       "pos": [
+        15.0,
+        6.991,
+        13.673
+       ],
+       "on_ground": true,
+       "standing_on": 1,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        0.0,
+        0.0
+       ]
+      },
+      {
+       "t": 3.0,
+       "pos": [
+        15.0,
+        6.991,
+        13.673
+       ],
+       "on_ground": true,
+       "standing_on": 1,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        0.0,
+        0.0
+       ]
+      },
+      {
+       "t": 3.25,
+       "pos": [
+        15.0,
+        6.991,
+        13.673
+       ],
+       "on_ground": true,
+       "standing_on": 1,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        0.0,
+        0.0
+       ]
+      },
+      {
+       "t": 3.5,
+       "pos": [
+        15.005,
+        7.021,
+        13.698
+       ],
+       "on_ground": true,
+       "standing_on": 1,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        0.0,
+        0.0
+       ]
+      },
+      {
+       "t": 3.75,
+       "pos": [
+        15.004,
+        7.021,
+        13.698
+       ],
+       "on_ground": true,
+       "standing_on": 1,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        0.0,
+        0.0
+       ]
+      },
+      {
+       "t": 4.0,
+       "pos": [
+        15.004,
+        7.021,
+        13.698
+       ],
+       "on_ground": true,
+       "standing_on": 1,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        0.0,
+        0.0
+       ]
+      },
+      {
+       "t": 4.25,
+       "pos": [
+        15.004,
+        7.021,
+        13.698
+       ],
+       "on_ground": true,
+       "standing_on": 1,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        0.0,
+        0.0
+       ]
+      },
+      {
+       "t": 4.5,
+       "pos": [
+        15.004,
+        7.021,
+        13.698
+       ],
+       "on_ground": true,
+       "standing_on": 1,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        0.0,
+        0.0
+       ]
+      },
+      {
+       "t": 4.75,
+       "pos": [
+        15.004,
+        7.021,
+        13.698
+       ],
+       "on_ground": true,
+       "standing_on": 1,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        0.0,
+        0.0
+       ]
+      },
+      {
+       "t": 5.0,
+       "pos": [
+        15.004,
+        7.021,
+        13.698
+       ],
+       "on_ground": true,
+       "standing_on": 1,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        0.0,
+        0.0
+       ]
+      },
+      {
+       "t": 5.25,
+       "pos": [
+        15.004,
+        7.021,
+        13.698
+       ],
+       "on_ground": true,
+       "standing_on": 1,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        0.0,
+        0.0
+       ]
+      },
+      {
+       "t": 5.5,
+       "pos": [
+        15.004,
+        7.021,
+        13.698
+       ],
+       "on_ground": true,
+       "standing_on": 1,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        0.0,
+        0.0
+       ]
+      },
+      {
+       "t": 5.75,
+       "pos": [
+        15.004,
+        7.021,
+        13.698
+       ],
+       "on_ground": true,
+       "standing_on": 1,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        0.0,
+        0.0
+       ]
+      },
+      {
+       "t": 6.0,
+       "pos": [
+        15.004,
+        7.021,
+        13.698
+       ],
+       "on_ground": true,
+       "standing_on": 1,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        0.0,
+        0.0
+       ]
+      },
+      {
+       "t": 6.25,
+       "pos": [
+        15.004,
+        7.021,
+        13.698
+       ],
+       "on_ground": true,
+       "standing_on": 1,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        0.0,
+        0.0
+       ]
+      },
+      {
+       "t": 6.5,
+       "pos": [
+        15.004,
+        7.021,
+        13.698
+       ],
+       "on_ground": true,
+       "standing_on": 1,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        0.0,
+        0.0
+       ]
+      },
+      {
+       "t": 6.75,
+       "pos": [
+        15.004,
+        7.021,
+        13.698
+       ],
+       "on_ground": true,
+       "standing_on": 1,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        0.0,
+        0.0
+       ]
+      },
+      {
+       "t": 7.0,
+       "pos": [
+        15.004,
+        7.021,
+        13.698
+       ],
+       "on_ground": true,
+       "standing_on": 1,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        0.0,
+        0.0
+       ]
+      },
+      {
+       "t": 7.25,
+       "pos": [
+        15.004,
+        7.021,
+        13.699
+       ],
+       "on_ground": true,
+       "standing_on": 1,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        0.0,
+        0.0
+       ]
+      },
+      {
+       "t": 7.5,
+       "pos": [
+        15.004,
+        7.021,
+        13.699
+       ],
+       "on_ground": true,
+       "standing_on": 1,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        0.0,
+        0.0
+       ]
+      },
+      {
+       "t": 7.75,
+       "pos": [
+        15.004,
+        7.021,
+        13.699
+       ],
+       "on_ground": true,
+       "standing_on": 1,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        0.0,
+        0.0
+       ]
+      },
+      {
+       "t": 8.0,
+       "pos": [
+        15.004,
+        7.021,
+        13.699
+       ],
+       "on_ground": true,
+       "standing_on": 1,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        0.0,
+        0.0
+       ]
+      },
+      {
+       "t": 8.25,
+       "pos": [
+        15.003,
+        7.021,
+        13.699
+       ],
+       "on_ground": true,
+       "standing_on": 1,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        0.0,
+        0.0
+       ]
+      },
+      {
+       "t": 8.5,
+       "pos": [
+        15.003,
+        7.021,
+        13.699
+       ],
+       "on_ground": true,
+       "standing_on": 1,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        0.0,
+        0.0
+       ]
+      },
+      {
+       "t": 8.75,
+       "pos": [
+        15.003,
+        7.021,
+        13.699
+       ],
+       "on_ground": true,
+       "standing_on": 1,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        0.0,
+        0.0
+       ]
+      },
+      {
+       "t": 9.0,
+       "pos": [
+        15.003,
+        7.021,
+        13.699
+       ],
+       "on_ground": true,
+       "standing_on": 1,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        0.0,
+        0.0
+       ]
+      },
+      {
+       "t": 9.25,
+       "pos": [
+        15.003,
+        7.021,
+        13.699
+       ],
+       "on_ground": true,
+       "standing_on": 1,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        0.0,
+        0.0
+       ]
+      },
+      {
+       "t": 9.5,
+       "pos": [
+        15.003,
+        7.021,
+        13.7
+       ],
+       "on_ground": true,
+       "standing_on": 1,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        0.0,
+        0.0
+       ]
+      },
+      {
+       "t": 9.75,
+       "pos": [
+        15.003,
+        7.021,
+        13.7
+       ],
+       "on_ground": true,
+       "standing_on": 1,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        0.0,
+        0.0
+       ]
+      },
+      {
+       "t": 10.0,
+       "pos": [
+        15.003,
+        7.021,
+        13.7
+       ],
+       "on_ground": true,
+       "standing_on": 1,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        0.0,
+        0.0
+       ]
+      }
+     ],
+     "drift": {
+      "seconds": 10.0,
+      "delta": [
+       0.003,
+       0.03,
+       0.027
+      ],
+      "dist_m": 0.04,
+      "m_per_s": 0.004,
+      "horiz_m_per_s": 0.0027,
+      "all_on_her": true,
+      "any_sliding": false
+     }
+    },
+    "mid": {
+     "put": [
+      15.0,
+      4.6892602920532225,
+      17.173124313354492
+     ],
+     "rows": [
+      {
+       "t": 0.0,
+       "pos": [
+        15.004,
+        4.688,
+        17.198
+       ],
+       "on_ground": true,
+       "standing_on": 1,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        0.0,
+        0.0
+       ]
+      },
+      {
+       "t": 0.25,
+       "pos": [
+        15.004,
+        4.688,
+        17.198
+       ],
+       "on_ground": true,
+       "standing_on": 1,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        0.0,
+        0.0
+       ]
+      },
+      {
+       "t": 0.5,
+       "pos": [
+        15.004,
+        4.688,
+        17.198
+       ],
+       "on_ground": true,
+       "standing_on": 1,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        0.0,
+        0.0
+       ]
+      },
+      {
+       "t": 0.75,
+       "pos": [
+        15.004,
+        4.688,
+        17.198
+       ],
+       "on_ground": true,
+       "standing_on": 1,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        0.0,
+        0.0
+       ]
+      },
+      {
+       "t": 1.0,
+       "pos": [
+        15.004,
+        4.688,
+        17.198
+       ],
+       "on_ground": true,
+       "standing_on": 1,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        0.0,
+        0.0
+       ]
+      },
+      {
+       "t": 1.25,
+       "pos": [
+        15.004,
+        4.688,
+        17.198
+       ],
+       "on_ground": true,
+       "standing_on": 1,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        0.0,
+        0.0
+       ]
+      },
+      {
+       "t": 1.5,
+       "pos": [
+        15.004,
+        4.688,
+        17.198
+       ],
+       "on_ground": true,
+       "standing_on": 1,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        0.0,
+        0.0
+       ]
+      },
+      {
+       "t": 1.75,
+       "pos": [
+        15.004,
+        4.688,
+        17.198
+       ],
+       "on_ground": true,
+       "standing_on": 1,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        0.0,
+        0.0
+       ]
+      },
+      {
+       "t": 2.0,
+       "pos": [
+        15.003,
+        4.688,
+        17.198
+       ],
+       "on_ground": true,
+       "standing_on": 1,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        0.0,
+        0.0
+       ]
+      },
+      {
+       "t": 2.25,
+       "pos": [
+        15.003,
+        4.688,
+        17.199
+       ],
+       "on_ground": true,
+       "standing_on": 1,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        0.0,
+        0.0
+       ]
+      },
+      {
+       "t": 2.5,
+       "pos": [
+        15.003,
+        4.688,
+        17.199
+       ],
+       "on_ground": true,
+       "standing_on": 1,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        0.0,
+        0.0
+       ]
+      },
+      {
+       "t": 2.75,
+       "pos": [
+        15.003,
+        4.688,
+        17.199
+       ],
+       "on_ground": true,
+       "standing_on": 1,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        0.0,
+        0.0
+       ]
+      },
+      {
+       "t": 3.0,
+       "pos": [
+        15.003,
+        4.688,
+        17.199
+       ],
+       "on_ground": true,
+       "standing_on": 1,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        0.0,
+        0.0
+       ]
+      },
+      {
+       "t": 3.25,
+       "pos": [
+        15.003,
+        4.688,
+        17.199
+       ],
+       "on_ground": true,
+       "standing_on": 1,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        0.0,
+        0.0
+       ]
+      },
+      {
+       "t": 3.5,
+       "pos": [
+        15.003,
+        4.688,
+        17.199
+       ],
+       "on_ground": true,
+       "standing_on": 1,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        0.0,
+        0.0
+       ]
+      },
+      {
+       "t": 3.75,
+       "pos": [
+        15.003,
+        4.688,
+        17.199
+       ],
+       "on_ground": true,
+       "standing_on": 1,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        0.0,
+        0.0
+       ]
+      },
+      {
+       "t": 4.0,
+       "pos": [
+        15.003,
+        4.688,
+        17.199
+       ],
+       "on_ground": true,
+       "standing_on": 1,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        0.0,
+        0.0
+       ]
+      },
+      {
+       "t": 4.25,
+       "pos": [
+        15.003,
+        4.688,
+        17.2
+       ],
+       "on_ground": true,
+       "standing_on": 1,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        0.0,
+        0.0
+       ]
+      },
+      {
+       "t": 4.5,
+       "pos": [
+        15.002,
+        4.688,
+        17.2
+       ],
+       "on_ground": true,
+       "standing_on": 1,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        0.0,
+        0.0
+       ]
+      },
+      {
+       "t": 4.75,
+       "pos": [
+        15.002,
+        4.688,
+        17.2
+       ],
+       "on_ground": true,
+       "standing_on": 1,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        0.0,
+        0.0
+       ]
+      },
+      {
+       "t": 5.0,
+       "pos": [
+        15.002,
+        4.688,
+        17.2
+       ],
+       "on_ground": true,
+       "standing_on": 1,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        -0.0,
+        -0.0,
+        -0.0
+       ]
+      },
+      {
+       "t": 5.25,
+       "pos": [
+        15.002,
+        4.688,
+        17.2
+       ],
+       "on_ground": true,
+       "standing_on": 1,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        0.0,
+        0.0
+       ]
+      },
+      {
+       "t": 5.5,
+       "pos": [
+        15.002,
+        4.688,
+        17.2
+       ],
+       "on_ground": true,
+       "standing_on": 1,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        0.0,
+        0.0
+       ]
+      },
+      {
+       "t": 5.75,
+       "pos": [
+        15.002,
+        4.688,
+        17.2
+       ],
+       "on_ground": true,
+       "standing_on": 1,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        0.0,
+        0.0
+       ]
+      },
+      {
+       "t": 6.0,
+       "pos": [
+        15.002,
+        4.688,
+        17.2
+       ],
+       "on_ground": true,
+       "standing_on": 1,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        0.0,
+        0.0
+       ]
+      },
+      {
+       "t": 6.25,
+       "pos": [
+        15.002,
+        4.688,
+        17.2
+       ],
+       "on_ground": true,
+       "standing_on": 1,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        0.0,
+        0.0
+       ]
+      },
+      {
+       "t": 6.5,
+       "pos": [
+        15.002,
+        4.688,
+        17.201
+       ],
+       "on_ground": true,
+       "standing_on": 1,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        0.0,
+        0.0
+       ]
+      },
+      {
+       "t": 6.75,
+       "pos": [
+        15.002,
+        4.688,
+        17.201
+       ],
+       "on_ground": true,
+       "standing_on": 1,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        -0.0,
+        -0.0,
+        -0.0
+       ]
+      },
+      {
+       "t": 7.0,
+       "pos": [
+        15.002,
+        4.688,
+        17.201
+       ],
+       "on_ground": true,
+       "standing_on": 1,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        0.0,
+        0.0
+       ]
+      },
+      {
+       "t": 7.25,
+       "pos": [
+        15.001,
+        4.688,
+        17.201
+       ],
+       "on_ground": true,
+       "standing_on": 1,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        0.0,
+        0.0
+       ]
+      },
+      {
+       "t": 7.5,
+       "pos": [
+        15.001,
+        4.688,
+        17.201
+       ],
+       "on_ground": true,
+       "standing_on": 1,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        0.0,
+        0.0
+       ]
+      },
+      {
+       "t": 7.75,
+       "pos": [
+        15.001,
+        4.688,
+        17.201
+       ],
+       "on_ground": true,
+       "standing_on": 1,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        0.0,
+        0.0
+       ]
+      },
+      {
+       "t": 8.0,
+       "pos": [
+        15.001,
+        4.688,
+        17.201
+       ],
+       "on_ground": true,
+       "standing_on": 1,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        0.0,
+        0.0
+       ]
+      },
+      {
+       "t": 8.25,
+       "pos": [
+        15.001,
+        4.688,
+        17.201
+       ],
+       "on_ground": true,
+       "standing_on": 1,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        0.0,
+        0.0
+       ]
+      },
+      {
+       "t": 8.5,
+       "pos": [
+        15.001,
+        4.688,
+        17.202
+       ],
+       "on_ground": true,
+       "standing_on": 1,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        0.0,
+        0.0
+       ]
+      },
+      {
+       "t": 8.75,
+       "pos": [
+        15.001,
+        4.688,
+        17.202
+       ],
+       "on_ground": true,
+       "standing_on": 1,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        0.0,
+        0.0
+       ]
+      },
+      {
+       "t": 9.0,
+       "pos": [
+        15.001,
+        4.688,
+        17.202
+       ],
+       "on_ground": true,
+       "standing_on": 1,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        0.0,
+        0.0
+       ]
+      },
+      {
+       "t": 9.25,
+       "pos": [
+        15.001,
+        4.688,
+        17.202
+       ],
+       "on_ground": true,
+       "standing_on": 1,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        0.0,
+        0.0
+       ]
+      },
+      {
+       "t": 9.5,
+       "pos": [
+        15.0,
+        4.688,
+        17.202
+       ],
+       "on_ground": true,
+       "standing_on": 1,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        0.0,
+        0.0
+       ]
+      },
+      {
+       "t": 9.75,
+       "pos": [
+        15.0,
+        4.688,
+        17.202
+       ],
+       "on_ground": true,
+       "standing_on": 1,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        0.0,
+        0.0
+       ]
+      },
+      {
+       "t": 10.0,
+       "pos": [
+        15.0,
+        4.688,
+        17.202
+       ],
+       "on_ground": true,
+       "standing_on": 1,
+       "sliding": false,
+       "climbing": false,
+       "mantling": false,
+       "vel": [
+        0.0,
+        0.0,
+        0.0
+       ]
+      }
+     ],
+     "drift": {
+      "seconds": 10.0,
+      "delta": [
+       -0.004,
+       0.0,
+       0.004
+      ],
+      "dist_m": 0.006,
+      "m_per_s": 0.0006,
+      "horiz_m_per_s": 0.0006,
+      "all_on_her": true,
+      "any_sliding": false
+     }
+    }
+   }
+  }
+ }
+}
