@@ -441,7 +441,7 @@ BoneHull fit_hull(const Skeleton& skeleton, std::span<const Vec3> bind_positions
     under[joint] = true;
     for (usize j = joint + 1; j < n; ++j) {
         const i32 p = skeleton.parents[j];
-        under[j] = p >= 0 && under[static_cast<usize>(p)];
+        under[j] = p >= 0 && static_cast<usize>(p) < j && under[static_cast<usize>(p)];
     }
     const Mat4& to_joint = skeleton.inverse_bind[joint];
     std::vector<Vec3> local;
