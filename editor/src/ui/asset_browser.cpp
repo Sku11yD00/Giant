@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <cfloat>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
@@ -77,10 +78,11 @@ void AssetBrowser::draw() {
         m_search[n] = '\0';
     }
     // A new search when the view or the list changed (on the worker; the last answer shows meanwhile).
-    if (m_asked_version != scanner->version() || !(m_asked == m_state.asset_view.query)) {
+    if (m_asked_version != scanner->version() || !(m_asked == m_state.asset_view.query) || m_asked_notes != m_state.asset_notes) {
         m_asked = m_state.asset_view.query;
         m_asked_version = scanner->version();
-        scanner->ask(m_asked);
+        m_asked_notes = m_state.asset_notes;
+        scanner->ask(m_asked, m_asked_notes);
     }
     draw_bar(index);
 
@@ -98,11 +100,15 @@ void AssetBrowser::draw() {
             const AssetAnswer* answer = scanner->answer();
             if (index.entries.empty()) {
                 ImGui::TextDisabled(scanner->scanning() || !scanner->asked() ? "Looking at the files..."
-                                                                             : "No assets under the working folder yet.");
+                                                                             : "No assets yet: drop files or folders here from Explorer.");
             } else if (answer == nullptr) {
                 ImGui::TextDisabled("Searching...");
             } else if (answer->found.empty()) {
-                ImGui::TextDisabled(scanner->searching() ? "Searching..." : "Nothing here matches.");
+                const AssetQuery& q = m_state.asset_view.query;
+                ImGui::TextDisabled("%s", scanner->searching()                            ? "Searching..."
+                                          : q.favorites                                   ? "No favourites yet: click a tile's star to add one."
+                                          : q.search.empty() && q.tag.empty() && q.type.empty() ? "Empty: drop files here from Explorer to bring them in."
+                                                                                          : "Nothing here matches.");
             } else if (m_tiles) {
                 draw_tiles(*answer);
             } else {
@@ -112,12 +118,19 @@ void AssetBrowser::draw() {
         ImGui::EndChild();
         ImGui::EndTable();
     }
+    // F2 renames the picked asset (as Explorer), while the panel has the keyboard.
+    if (!m_state.asset_view.selected.empty() && ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) &&
+        !ImGui::GetIO().WantTextInput && ImGui::IsKeyPressed(ImGuiKey_F2, false)) {
+        m_rename_path = m_state.asset_view.selected;
+        m_open_rename = true;
+    }
+    draw_popups();
 }
 
 void AssetBrowser::draw_bar(const AssetIndex& index) {
     const AssetQuery& view = m_state.asset_view.query;
     // Where: each folder up the path is a button back to it.
-    if (ImGui::SmallButton("All")) show({{"folder", ""}});
+    if (ImGui::SmallButton("All")) show({{"folder", ""}, {"favorites", false}, {"tag", ""}});
     const std::string folder = view.folder;
     usize at = 0;
     while (at < folder.size()) {
@@ -194,8 +207,27 @@ void AssetBrowser::draw_folders(const AssetIndex& index) {
             }
         }
     }
-    const std::string& current = m_state.asset_view.query.folder;
+    const AssetQuery& view = m_state.asset_view.query;
+    const std::string& current = view.folder;
     const float indent = ImGui::GetFontSize();
+    // Favourites and each tag, above the folders.
+    {
+        char label[128];
+        std::snprintf(label, sizeof label, "Favourites (%zu)", m_state.asset_notes->favorites.size());
+        ImGui::Dummy(ImVec2(ImGui::GetFrameHeight(), ImGui::GetFrameHeight()));
+        ImGui::SameLine();
+        if (ImGui::Selectable(label, view.favorites)) show({{"favorites", !view.favorites}, {"tag", ""}, {"folder", ""}});
+        for (const auto& [tag, count] : m_state.asset_notes->all_tags()) {
+            std::snprintf(label, sizeof label, "#%s (%zu)", tag.c_str(), count);
+            ImGui::Dummy(ImVec2(ImGui::GetFrameHeight(), ImGui::GetFrameHeight()));
+            ImGui::SameLine();
+            ImGui::PushID(tag.c_str());
+            if (ImGui::Selectable(label, view.tag == tag)) show({{"tag", view.tag == tag ? std::string() : tag}, {"favorites", false}, {"folder", ""}});
+            ImGui::PopID();
+        }
+        ImGui::Separator();
+    }
+    const bool filtered = view.favorites || !view.tag.empty();
     ImGuiListClipper clipper; // thousands of folders cost what a screenful does
     clipper.Begin(static_cast<int>(m_folder_rows.size()));
     while (clipper.Step()) {
@@ -222,18 +254,154 @@ void AssetBrowser::draw_folders(const AssetIndex& index) {
             ImGui::SameLine();
             char label[512];
             std::snprintf(label, sizeof label, "%s (%u)", id == 0 ? "All" : f.name.c_str(), f.assets);
-            if (ImGui::Selectable(label, f.path == current)) show({{"folder", f.path}});
+            if (ImGui::Selectable(label, !filtered && f.path == current)) show({{"folder", f.path}, {"favorites", false}, {"tag", ""}});
+            move_target(f.path);
+            folder_menu(f.path);
             ImGui::PopID();
         }
     }
     clipper.End();
 }
 
+void AssetBrowser::toggle_favorite(const std::string& path) {
+    run("set_asset_favorite", {{"paths", {path}}, {"favorite", !m_state.asset_notes->favorite(path)}});
+}
+
 void AssetBrowser::context_menu(const AssetEntry& entry, const AssetType& type) {
     if (ImGui::BeginPopupContextItem("##asset_menu")) {
         if (!type.verb.empty() && ImGui::MenuItem(type.verb.c_str())) use(entry, type);
+        const bool fav = m_state.asset_notes->favorite(entry.path);
+        if (ImGui::MenuItem(fav ? "Remove from favourites" : "Add to favourites")) toggle_favorite(entry.path);
+        if (ImGui::MenuItem("Tags...")) {
+            m_tags_path = entry.path;
+            m_open_tags = true;
+        }
+        ImGui::Separator();
+        if (ImGui::MenuItem("Rename...", "F2")) {
+            m_rename_path = entry.path;
+            m_open_rename = true;
+        }
+        if (ImGui::MenuItem("Show in Explorer")) run("reveal_asset", {{"path", entry.path}});
         if (ImGui::MenuItem("Copy its path")) ImGui::SetClipboardText(entry.path.c_str());
         ImGui::EndPopup();
+    }
+}
+
+void AssetBrowser::folder_menu(const std::string& folder) {
+    if (ImGui::BeginPopupContextItem("##folder_menu")) {
+        if (ImGui::MenuItem("New folder...")) {
+            m_new_folder_in = folder;
+            m_open_new_folder = true;
+        }
+        if (!folder.empty() && ImGui::MenuItem("Rename...")) {
+            m_rename_path = folder;
+            m_open_rename = true;
+        }
+        if (ImGui::MenuItem("Show in Explorer")) run("reveal_asset", {{"path", folder}});
+        ImGui::EndPopup();
+    }
+}
+
+void AssetBrowser::move_target(const std::string& folder) {
+    if (!ImGui::BeginDragDropTarget()) return;
+    if (const ImGuiPayload* p = ImGui::AcceptDragDropPayload(k_asset_payload)) {
+        if (p->DataSize == static_cast<int>(sizeof(AssetPayload))) {
+            AssetPayload asset{};
+            std::memcpy(&asset, p->Data, sizeof asset);
+            asset.path[sizeof asset.path - 1] = '\0';
+            const std::string from = asset.path;
+            const std::string name = from.substr(from.find_last_of('/') + 1);
+            const std::string to = folder.empty() ? name : folder + "/" + name;
+            if (to != from) run("rename_asset", {{"path", from}, {"to", to}});
+        }
+    }
+    ImGui::EndDragDropTarget();
+}
+
+void AssetBrowser::draw_popups() {
+    const auto copy = [](auto& box, std::string_view text) {
+        const usize n = std::min(text.size(), box.size() - 1);
+        std::memcpy(box.data(), text.data(), n);
+        box[n] = '\0';
+    };
+    if (m_open_rename) {
+        m_open_rename = false;
+        copy(m_name, std::string_view(m_rename_path).substr(m_rename_path.find_last_of('/') + 1));
+        ImGui::OpenPopup("Rename##asset");
+    }
+    if (m_open_new_folder) {
+        m_open_new_folder = false;
+        copy(m_name, "New folder");
+        ImGui::OpenPopup("New folder##asset");
+    }
+    if (m_open_tags) {
+        m_open_tags = false;
+        m_tag[0] = '\0';
+        ImGui::OpenPopup("Tags##asset");
+    }
+    const ImGuiInputTextFlags enter = ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_AutoSelectAll;
+    if (ImGui::BeginPopup("Rename##asset")) {
+        ImGui::TextUnformatted(m_rename_path.c_str());
+        if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
+        ImGui::SetNextItemWidth(ImGui::GetFontSize() * 18.0f);
+        const bool done = ImGui::InputText("##name", m_name.data(), m_name.size(), enter);
+        ImGui::TextDisabled("The open world's references follow it (Ctrl+Z undoes it)");
+        if ((done || ImGui::Button("Rename")) && m_name[0] != '\0') {
+            const usize slash = m_rename_path.find_last_of('/');
+            const std::string folder = slash == std::string::npos ? std::string() : m_rename_path.substr(0, slash + 1);
+            run("rename_asset", {{"path", m_rename_path}, {"to", folder + m_name.data()}});
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::EndPopup();
+    }
+    if (ImGui::BeginPopup("New folder##asset")) {
+        if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
+        ImGui::SetNextItemWidth(ImGui::GetFontSize() * 18.0f);
+        const bool done = ImGui::InputText("##name", m_name.data(), m_name.size(), enter);
+        if ((done || ImGui::Button("Make it")) && m_name[0] != '\0') {
+            const std::string path = m_new_folder_in.empty() ? std::string(m_name.data()) : m_new_folder_in + "/" + m_name.data();
+            run("make_asset_folder", {{"path", path}});
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::EndPopup();
+    }
+    if (ImGui::BeginPopup("Tags##asset")) {
+        ImGui::TextUnformatted(m_tags_path.c_str());
+        // Its tags, each a button that takes it off.
+        for (const std::string& t : m_state.asset_notes->tags_of(m_tags_path)) {
+            ImGui::PushID(t.c_str());
+            if (ImGui::SmallButton(("#" + t + "  x").c_str())) {
+                run("tag_assets", {{"paths", {m_tags_path}}, {"remove", {t}}});
+                ImGui::PopID();
+                break; // (the list changed)
+            }
+            ImGui::SetItemTooltip("Take this tag off");
+            ImGui::PopID();
+            ImGui::SameLine();
+        }
+        ImGui::NewLine();
+        if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
+        ImGui::SetNextItemWidth(ImGui::GetFontSize() * 12.0f);
+        if (ImGui::InputTextWithHint("##tag", "add a tag (Enter)", m_tag.data(), m_tag.size(), enter) && m_tag[0] != '\0') {
+            run("tag_assets", {{"paths", {m_tags_path}}, {"add", {std::string(m_tag.data())}}});
+            m_tag[0] = '\0';
+            ImGui::SetKeyboardFocusHere(-1);
+        }
+        ImGui::EndPopup();
+    }
+}
+
+void AssetBrowser::star(ImDrawList* draw, float cx, float cy, float r, ImU32 colour, bool filled) {
+    ImVec2 points[10];
+    for (int i = 0; i < 10; ++i) {
+        const float a = -1.5707963f + static_cast<float>(i) * 0.62831853f;
+        const float rr = (i % 2 == 0) ? r : r * 0.45f;
+        points[i] = ImVec2(cx + std::cos(a) * rr, cy + std::sin(a) * rr);
+    }
+    if (filled) {
+        draw->AddConcavePolyFilled(points, 10, colour);
+    } else {
+        draw->AddPolyline(points, 10, colour, ImDrawFlags_Closed, std::max(1.0f, r * 0.15f));
     }
 }
 
@@ -288,13 +456,29 @@ void AssetBrowser::draw_tiles(const AssetAnswer& answer) {
                 const ImVec2 at = ImGui::GetCursorScreenPos();
                 ImGui::InvisibleButton("##tile", ImVec2(side, side + label));
                 const bool hovered = ImGui::IsItemHovered();
-                if (ImGui::IsItemClicked() && selected != e.path) show({{"select", e.path}});
-                if (hovered && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) use(e, type);
+                // The star in the top right corner (shown when it is a favourite, or the pointer is on the tile).
+                const float star_r = std::max(6.0f, side * 0.09f);
+                const ImVec2 star_at(at.x + side - star_r * 1.6f, at.y + star_r * 1.6f);
+                const ImVec2 m = ImGui::GetIO().MousePos;
+                const bool on_star = hovered && std::abs(m.x - star_at.x) <= star_r * 1.4f && std::abs(m.y - star_at.y) <= star_r * 1.4f;
+                if (ImGui::IsItemClicked() && on_star) {
+                    toggle_favorite(e.path);
+                } else if (ImGui::IsItemClicked() && selected != e.path) {
+                    show({{"select", e.path}});
+                }
+                if (hovered && !on_star && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) use(e, type);
                 drag_source(index, e, type);
                 context_menu(e, type);
                 if (hovered && !(ImGui::GetDragDropPayload() != nullptr)) {
-                    ImGui::SetTooltip("%s\n%s%s\n%s", e.path.c_str(), type.label.c_str(),
-                                      e.bytes > 0 ? (", " + size_text(e.bytes)).c_str() : "", type.about.c_str());
+                    if (on_star) {
+                        ImGui::SetTooltip("%s", m_state.asset_notes->favorite(e.path) ? "Remove from favourites" : "Add to favourites");
+                    } else {
+                        std::string tags;
+                        for (const std::string& t : m_state.asset_notes->tags_of(e.path)) tags += (tags.empty() ? "#" : "  #") + t;
+                        ImGui::SetTooltip("%s\n%s%s\n%s%s%s", e.path.c_str(), type.label.c_str(),
+                                          e.bytes > 0 ? (", " + size_text(e.bytes)).c_str() : "", type.about.c_str(),
+                                          tags.empty() ? "" : "\n", tags.c_str());
+                    }
                 }
                 const float round = style.FrameRounding + 2.0f;
                 draw->AddRectFilled(at, ImVec2(at.x + side, at.y + side), dimmed(type.color, hovered ? 0.8f : 0.55f), round);
@@ -313,6 +497,10 @@ void AssetBrowser::draw_tiles(const AssetAnswer& answer) {
                     const ImVec2 badge = ImGui::GetFont()->CalcTextSizeA(big, FLT_MAX, 0.0f, type.badge.c_str());
                     draw->AddText(ImGui::GetFont(), big, ImVec2(at.x + (side - badge.x) * 0.5f, at.y + (side - badge.y) * 0.5f),
                                   0xe0ffffffu, type.badge.c_str());
+                }
+                const bool fav = m_state.asset_notes->favorite(e.path);
+                if (fav || hovered) {
+                    star(draw, star_at.x, star_at.y, star_r, fav ? IM_COL32(255, 205, 60, 255) : (on_star ? 0xf0ffffffu : 0x90ffffffu), fav);
                 }
                 // The name under it, cut to the tile.
                 const std::string_view name = e.name();

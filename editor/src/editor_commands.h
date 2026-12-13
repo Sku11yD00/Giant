@@ -8,6 +8,7 @@
 #include "giant/render/renderer.h"
 #include "giant/rhi/rhi.h"
 #include "giant/world/scene.h"
+#include "asset_files.h"
 #include "asset_index.h"
 #include "chat.h"
 #include "editor_layout.h"
@@ -17,6 +18,7 @@
 #include <array>
 #include <filesystem>
 #include <functional>
+#include <memory>
 #include <optional>
 #include <span>
 #include <string>
@@ -293,6 +295,11 @@ struct EditorState {
     Thumbnails* thumbnails = nullptr;
     // What the Assets panel shows (show_assets): view state.
     AssetView asset_view;
+    // Favourites and tags (asset_notes.h): replaced whole by each change (searches on workers hold the old one).
+    // Read from and written to giant_assets.json in the working folder (asset_notes_file).
+    std::shared_ptr<const AssetNotes> asset_notes = std::make_shared<const AssetNotes>();
+    // Copies files brought in from Explorer (asset_files.h); set by main (and tests). Null: import_assets is refused.
+    AssetImporter* importer = nullptr;
     // Material textures cooked from image files (get_textures); set by main
     // (and tests). Null: materials draw their plain values.
     TextureLibrary* textures = nullptr;
@@ -568,6 +575,11 @@ void register_layout_commands(ai::CommandRegistry& registry, EditorState& state)
 void register_viewport_commands(ai::CommandRegistry& registry, EditorState& state);
 // The asset browser's: list_asset_types, list_assets, rescan_assets (asset_commands.cpp).
 void register_asset_commands(ai::CommandRegistry& registry, EditorState& state);
+// Its file work and notes: import_assets, rename_asset, make_asset_folder, reveal_asset, set_asset_favorite,
+// tag_assets, list_asset_tags (asset_file_commands.cpp).
+void register_asset_file_commands(ai::CommandRegistry& registry, EditorState& state);
+// Once a frame (main): finished copies said in the log, looked at again and picked in the Assets panel.
+void take_imports(EditorState& state);
 // The person's answer to EditorState::mods_scripts_request, given in the editor's window (the panels'
 // button) and on purpose by no command: a command may come from an AI or a script. Allows the scripts
 // of the mod and world the request named, or not; the request is gone either way. What to tell the person.

@@ -359,6 +359,7 @@ void ImGuiLayer::begin_frame(float delta_seconds, const std::vector<InputEvent>&
         }
         case InputEvent::Type::text: io.AddInputCharactersUTF8(e.text.c_str()); break;
         case InputEvent::Type::focus: io.AddFocusEvent(e.down); break;
+        case InputEvent::Type::file_dropped: break; // (main: import_assets)
         }
     }
     ImGui::NewFrame();

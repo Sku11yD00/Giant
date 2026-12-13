@@ -257,7 +257,7 @@ AssetIndex scan_assets(const std::filesystem::path& root, const AssetTypes& type
             if (kind == fs::file_type::directory) {
                 f.folder = true;
             } else if (kind == fs::file_type::regular) {
-                if (!types.for_file(f.name)) continue;
+                if (!types.for_file(f.name) || f.name == "giant_assets.json") continue; // (the browser's own notes)
                 std::error_code size_error, time_error; // (the entry's own: read with the listing where the system gives them)
                 const uintmax_t bytes = e.file_size(size_error);
                 const fs::file_time_type when = e.last_write_time(time_error);
@@ -341,7 +341,7 @@ bool AssetIndex::same_files(const AssetIndex& other) const {
     return true;
 }
 
-std::vector<u32> AssetIndex::query(const AssetQuery& q) const {
+std::vector<u32> AssetIndex::query(const AssetQuery& q, const AssetNotes* notes) const {
     std::vector<std::string> words;
     {
         const std::string s = ascii_lower(q.search);
@@ -364,13 +364,23 @@ std::vector<u32> AssetIndex::query(const AssetQuery& q) const {
     while (!folder.empty() && folder.back() == '/') folder.pop_back();
     const std::optional<u32> folder_id = find_folder(folder);
     if (!folder_id) return {};
+    if ((q.favorites || !q.tag.empty()) && notes == nullptr) return {};
+    static const std::vector<std::string> no_tags;
     std::vector<u32> out;
     for (usize i = 0; i < entries.size(); ++i) {
         const AssetEntry& e = entries[i];
         if (type && e.type != *type) continue;
         if (q.below ? !starts_with_folder(e.path, folder) : e.folder != *folder_id) continue;
+        if (q.favorites && !notes->favorite(e.path)) continue;
+        const std::vector<std::string>& tags = notes != nullptr ? notes->tags_of(e.path) : no_tags;
+        if (!q.tag.empty() && std::find(tags.begin(), tags.end(), q.tag) == tags.end()) continue;
         bool all = true;
-        for (const std::string& w : words) all = all && holds(e.path, w);
+        for (const std::string& w : words) {
+            const bool tag_only = w.size() > 1 && w[0] == '#';
+            const std::string_view word = tag_only ? std::string_view(w).substr(1) : std::string_view(w);
+            const bool in_tags = std::any_of(tags.begin(), tags.end(), [word](const std::string& t) { return t.find(word) != std::string::npos; });
+            all = all && (in_tags || (!tag_only && holds(e.path, w)));
+        }
         if (!all) continue;
         out.push_back(static_cast<u32>(i));
     }
@@ -415,18 +425,19 @@ void AssetScanner::finish() {
     (void)poll();
 }
 
-void AssetScanner::ask(const AssetQuery& query) {
+void AssetScanner::ask(const AssetQuery& query, std::shared_ptr<const AssetNotes> notes) {
     const u64 asked_for = m_asked.fetch_add(1) + 1;
     m_searches_running.fetch_add(1);
     std::shared_ptr<const AssetIndex> index = m_index;
-    m_search_jobs->submit(m_search_group, [this, query, index = std::move(index), asked_for] {
+    m_search_jobs->submit(m_search_group, [this, query, index = std::move(index), notes = std::move(notes), asked_for] {
         const Running running(m_searches_running);
         if (asked_for != m_asked.load() || m_stop.load()) return; // a newer search is queued
         try {
             auto answer = std::make_shared<AssetAnswer>();
             answer->query = query;
             answer->index = index;
-            answer->found = index->query(query);
+            answer->notes = notes;
+            answer->found = index->query(query, notes.get());
             const std::lock_guard lock(m_mutex);
             m_answered = std::move(answer);
         } catch (const std::exception&) {

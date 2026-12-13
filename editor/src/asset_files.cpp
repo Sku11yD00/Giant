@@ -1,0 +1,300 @@
+#include "asset_files.h"
+
+#include "asset_index.h"
+
+#include "giant/ai/commands.h"
+#include "giant/core/text.h"
+#include "giant/core/thread_time.h"
+
+#include <fstream>
+#include <sstream>
+#include <system_error>
+
+namespace giant::editor {
+
+namespace fs = std::filesystem;
+
+namespace {
+
+usize rename_one(std::string& path, const std::string& from, const std::string& to) {
+    if (path == from) {
+        path = to;
+        return 1;
+    }
+    if (path.size() > from.size() && path.compare(0, from.size(), from) == 0 && path[from.size()] == '/') {
+        path = to + path.substr(from.size());
+        return 1;
+    }
+    // A file inside a glTF ("rock.glb#image2") follows its file.
+    if (path.size() > from.size() && path.compare(0, from.size(), from) == 0 && path[from.size()] == '#') {
+        path = to + path.substr(from.size());
+        return 1;
+    }
+    return 0;
+}
+
+usize rename_maps(world::MaterialMaps& m, const std::string& from, const std::string& to) {
+    usize n = 0;
+    for (std::string* p : {&m.base_color, &m.normal, &m.roughness_metal, &m.occlusion, &m.roughness, &m.metallic, &m.opacity}) {
+        n += rename_one(*p, from, to);
+    }
+    return n;
+}
+
+usize rename_material(world::Material& m, const std::string& from, const std::string& to) {
+    usize n = rename_maps(m.maps, from, to);
+    if (m.skin) {
+        n += rename_one(m.skin->detail_normal, from, to);
+        n += rename_one(m.skin->displacement, from, to);
+    }
+    return n;
+}
+
+usize rename_parts(std::vector<world::PartLook>& parts, const std::string& from, const std::string& to) {
+    usize n = 0;
+    for (world::PartLook& p : parts) n += rename_material(p.material, from, to);
+    return n;
+}
+
+} // namespace
+
+usize rename_asset_paths(world::Scene& scene, const std::string& from, const std::string& to) {
+    if (from.empty() || from == to) return 0;
+    usize n = 0;
+    std::vector<world::EntityId> ids;
+    ids.reserve(scene.entities().size());
+    for (const world::Entity& e : scene.entities()) ids.push_back(e.id);
+    for (const world::EntityId id : ids) {
+        // Only those that name it are modified (a modified entity is sent to the renderer again).
+        world::Entity copy = *scene.find(id);
+        usize here = rename_one(copy.mesh, from, to);
+        here += rename_material(copy.material, from, to);
+        here += rename_parts(copy.parts, from, to);
+        here += rename_one(copy.hair.file, from, to);
+        if (here == 0) continue;
+        *scene.modify(id) = std::move(copy);
+        n += here;
+    }
+    for (world::Kit& k : scene.kits) {
+        for (world::KitPiece& p : k.pieces) {
+            n += rename_one(p.mesh, from, to);
+            n += rename_material(p.material, from, to);
+        }
+    }
+    for (world::ScatterLayer& layer : scene.scatter) {
+        for (world::ScatterItem& item : layer.items) {
+            n += rename_one(item.mesh, from, to);
+            n += rename_material(item.material, from, to);
+        }
+    }
+    for (world::PersonLook& look : scene.person_looks) {
+        n += rename_one(look.mesh, from, to);
+        n += rename_material(look.material, from, to);
+        n += rename_parts(look.parts, from, to);
+        n += rename_one(look.hair.file, from, to);
+    }
+    std::vector<world::CharacterAnimations> animations = scene.character_animations();
+    usize in_animations = 0;
+    for (world::CharacterAnimations& c : animations) {
+        in_animations += rename_one(c.mesh, from, to);
+        for (std::string& f : c.files) in_animations += rename_one(f, from, to);
+    }
+    if (in_animations > 0) scene.set_character_animations(std::move(animations));
+    n += in_animations;
+    for (world::TerrainLayer& layer : scene.terrain.material.layers) {
+        n += rename_maps(layer.maps, from, to);
+        n += rename_one(layer.relief_map, from, to);
+    }
+    return n;
+}
+
+fs::path free_path(const fs::path& wanted) {
+    std::error_code ec;
+    if (!fs::exists(wanted, ec)) return wanted;
+    const fs::path folder = wanted.parent_path();
+    const std::string stem = path_to_utf8(wanted.stem());
+    const std::string ext = path_to_utf8(wanted.extension());
+    for (int i = 2; i < 10'000; ++i) {
+        const fs::path p = folder / path_from_utf8(stem + " (" + std::to_string(i) + ")" + ext);
+        if (!fs::exists(p, ec)) return p;
+    }
+    return folder / path_from_utf8(stem + " (copy)" + ext);
+}
+
+namespace {
+
+// `p` under `root` (both made absolute and plain): its relative UTF-8 path with forward slashes, or none.
+std::optional<std::string> under(const fs::path& p, const fs::path& root) {
+    std::error_code ec;
+    const fs::path a = fs::weakly_canonical(p, ec);
+    if (ec) return std::nullopt;
+    const fs::path r = fs::weakly_canonical(root, ec);
+    if (ec) return std::nullopt;
+    const fs::path rel = a.lexically_relative(r);
+    if (rel.empty() || *rel.begin() == "..") return std::nullopt;
+    if (rel == ".") return std::string();
+    std::string s = path_to_utf8(rel);
+    for (char& c : s) c = c == '\\' ? '/' : c;
+    return s;
+}
+
+struct Copier {
+    const fs::path& root;
+    ImportLimits limits;
+    const std::atomic<bool>* stop;
+    ImportReport report;
+    usize files = 0;
+    u64 bytes = 0;
+
+    bool stopped() {
+        if (stop != nullptr && stop->load()) report.stopped = true;
+        if (files >= limits.files || bytes >= limits.bytes) report.stopped = true;
+        return report.stopped;
+    }
+
+    // One file to `to` (written beside, then renamed).
+    bool file(const fs::path& from, const fs::path& to) {
+        if (stopped()) return false;
+        std::error_code ec;
+        const u64 size = fs::file_size(from, ec);
+        if (ec) {
+            report.failed.push_back(path_to_utf8(from) + ": " + ec.message());
+            return false;
+        }
+        if (bytes + size > limits.bytes) {
+            report.stopped = true;
+            return false;
+        }
+        fs::create_directories(to.parent_path(), ec);
+        fs::path part = to;
+        part += ".part";
+        fs::copy_file(from, part, fs::copy_options::overwrite_existing, ec);
+        if (!ec) fs::rename(part, to, ec);
+        if (ec) {
+            fs::remove(part, ec);
+            report.failed.push_back(path_to_utf8(from) + ": " + ec.message());
+            return false;
+        }
+        ++files;
+        bytes += size;
+        if (const auto rel = under(to, root)) report.copied.push_back(*rel);
+        return true;
+    }
+
+    // A glTF's own files, named relative to it, beside its copy (when not there already).
+    void gltf_files(const fs::path& from, const fs::path& to) {
+        std::ifstream in(from, std::ios::binary);
+        std::stringstream text;
+        text << in.rdbuf();
+        const ai::Json json = ai::Json::parse(text.str(), nullptr, false);
+        if (json.is_discarded() || !json.is_object()) return;
+        for (const char* list : {"buffers", "images"}) {
+            if (!json.contains(list) || !json[list].is_array()) continue;
+            for (const ai::Json& item : json[list]) {
+                if (!item.is_object() || !item.contains("uri") || !item["uri"].is_string()) continue;
+                const std::string uri = item["uri"].get<std::string>();
+                if (uri.empty() || uri.rfind("data:", 0) == 0 || uri.find("://") != std::string::npos || uri.find("..") != std::string::npos ||
+                    uri[0] == '/') {
+                    continue; // inside the file, on the web, or outside its folder
+                }
+                // (Percent-escaped spaces, as exporters write them.)
+                std::string plain;
+                for (usize i = 0; i < uri.size(); ++i) {
+                    if (uri[i] == '%' && i + 2 < uri.size() && uri.compare(i, 3, "%20") == 0) {
+                        plain.push_back(' ');
+                        i += 2;
+                    } else {
+                        plain.push_back(uri[i]);
+                    }
+                }
+                const fs::path src = from.parent_path() / path_from_utf8(plain);
+                const fs::path dst = to.parent_path() / path_from_utf8(plain);
+                std::error_code ec;
+                if (fs::is_regular_file(src, ec) && !fs::exists(dst, ec)) file(src, dst);
+            }
+        }
+    }
+
+    void folder(const fs::path& from, const fs::path& to) {
+        std::error_code ec;
+        fs::create_directories(to, ec);
+        for (fs::directory_iterator it(from, fs::directory_options::skip_permission_denied, ec), end; !ec && it != end; it.increment(ec)) {
+            if (stopped()) return;
+            const fs::file_status st = it->symlink_status(ec);
+            if (ec || fs::is_symlink(st)) continue; // links are not followed
+            const fs::path name = it->path().filename();
+            if (fs::is_directory(st)) {
+                if (!skipped_folder(path_to_utf8(name))) folder(it->path(), to / name);
+            } else if (fs::is_regular_file(st)) {
+                file(it->path(), to / name);
+            }
+        }
+    }
+};
+
+} // namespace
+
+ImportReport import_files(const std::vector<fs::path>& files, const fs::path& root, const std::string& folder,
+                          ImportLimits limits, const std::atomic<bool>* stop) {
+    Copier copier{root, limits, stop, {}, 0, 0};
+    const fs::path into = folder.empty() ? root : root / path_from_utf8(folder);
+    for (const fs::path& source : files) {
+        if (copier.stopped()) break;
+        std::error_code ec;
+        const fs::file_status st = fs::symlink_status(source, ec);
+        if (ec || !fs::exists(st)) {
+            copier.report.failed.push_back(path_to_utf8(source) + ": not found");
+            continue;
+        }
+        if (const auto here = under(source, root)) {
+            copier.report.already.push_back(*here);
+            continue;
+        }
+        const fs::path to = free_path(into / source.filename());
+        if (fs::is_directory(st)) {
+            copier.folder(source, to);
+        } else if (fs::is_regular_file(st)) {
+            if (copier.file(source, to) && ascii_lower(path_to_utf8(source.extension())) == ".gltf") copier.gltf_files(source, to);
+        } else {
+            copier.report.failed.push_back(path_to_utf8(source) + ": not a file or folder");
+        }
+    }
+    return copier.report;
+}
+
+AssetImporter::AssetImporter() : m_jobs(std::make_unique<JobSystem>(1)) {}
+
+AssetImporter::~AssetImporter() {
+    m_stop.store(true);
+    m_jobs->wait(m_group);
+}
+
+void AssetImporter::import(std::vector<fs::path> files, fs::path root, std::string folder) {
+    m_running.fetch_add(1);
+    m_jobs->submit(m_group, [this, files = std::move(files), root = std::move(root), folder = std::move(folder)] {
+        defer_this_thread();
+        ImportReport report;
+        try {
+            report = import_files(files, root, folder, {}, &m_stop);
+        } catch (const std::exception& e) {
+            report.failed.push_back(std::string("import: ") + e.what());
+        }
+        {
+            const std::lock_guard lock(m_mutex);
+            m_done.push_back(std::move(report));
+        }
+        m_running.fetch_sub(1);
+    });
+}
+
+void AssetImporter::finish() { m_jobs->wait(m_group); }
+
+std::optional<ImportReport> AssetImporter::poll() {
+    const std::lock_guard lock(m_mutex);
+    if (m_done.empty()) return std::nullopt;
+    ImportReport r = std::move(m_done.front());
+    m_done.erase(m_done.begin());
+    return r;
+}
+
+} // namespace giant::editor

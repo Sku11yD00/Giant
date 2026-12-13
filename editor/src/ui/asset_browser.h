@@ -16,7 +16,10 @@
 
 #include "giant/ai/commands.h"
 
+#include <imgui.h>
+
 #include <array>
+#include <memory>
 #include <string>
 #include <unordered_set>
 #include <vector>
@@ -43,6 +46,14 @@ private:
     void draw_tiles(const AssetAnswer& answer);
     void draw_list(const AssetAnswer& answer);
     void context_menu(const AssetEntry& entry, const AssetType& type);
+    void folder_menu(const std::string& folder);
+    // Accepts an asset dragged onto the last item (a folder row): moved there (rename_asset).
+    void move_target(const std::string& folder);
+    // The rename, new folder and tags boxes (popups of the panel's own).
+    void draw_popups();
+    void toggle_favorite(const std::string& path);
+    // The star in a tile's corner: where it is (the tile's top right) for a tile at `at`, `side` wide.
+    static void star(ImDrawList* draw, float cx, float cy, float r, ImU32 fill, bool filled);
     // The last item is where it can be dragged from (with its picture beside the pointer).
     void drag_source(const AssetIndex& index, const AssetEntry& entry, const AssetType& type);
     void use(const AssetEntry& entry, const AssetType& type);
@@ -63,6 +74,14 @@ private:
     // The folder tree's rows in sight (opened folders' children), redone when the list or an opening changes.
     std::unordered_set<std::string> m_open_folders{""};
     std::vector<u32> m_folder_rows;
+    std::shared_ptr<const AssetNotes> m_asked_notes; // the notes the newest search was asked with
+    // The popups: what they are for, and what is typed.
+    std::string m_rename_path;       // the asset or folder renamed
+    std::string m_new_folder_in;     // the folder a new one goes in
+    std::string m_tags_path;         // the asset whose tags are edited
+    std::array<char, 256> m_name{};  // the rename and new folder boxes
+    std::array<char, 64> m_tag{};    // a tag to add
+    bool m_open_rename = false, m_open_new_folder = false, m_open_tags = false;
     u64 m_rows_version = ~u64{0};
     bool m_rows_stale = true;
 };
