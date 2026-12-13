@@ -1683,6 +1683,38 @@ cut into tiles, one per world cell, kept in `Scene::terrain`:
   Limits: until new features swap in, cells keep the old ones (a frame or
   more); a lake's level change alone does not re-place; the marks are
   kept for the session (at most 2^20 cells, then all change once).
+
+  **Dense GPU foliage (PCG piece 3).** A layer marked `dense` is not
+  placed per cell: each visible item becomes a `render::FoliageKind`
+  (`SceneFrame::foliage`, its material held one user a kind), and the
+  renderer grows it every frame round the camera. `foliage.slang`'s
+  `cs_grow` runs a thread per point of the kind's world-fixed grid within
+  its reach (`spacing` apart, at most 1024 a side), takes it by integer
+  hashes of (seed, i, j) alone (density, value-noise clumps, a fade over
+  the last third of the reach that grows the kept ones by 1/sqrt of the
+  keep share, at most twice), reads the ground's height and normal from
+  the heights store and the crush store, tests the main view's frustum,
+  and appends a 64-byte instance with an atomic counter into room the
+  `InstanceStore` keeps after the scene's instances (anchored at the
+  camera, their not-drawn bits set until the shader clears them), so
+  culling, raster, shading and wind take them like any other instance.
+  `render/src/foliage.h` is its CPU twin, tested. The ground reaches the
+  GPU through two `GroundTileStore`s (the terrain paint store,
+  generalised: 4-byte samples, hash table of tiles): heights on the
+  terrain's grid, and crush texels 0.25 m apart. `world::CrushMap`
+  (`world/crush_map.h`) is fed by `PhysicsState::dent` (craters and
+  footfalls): a texel holds the clock tick it stands up again at (ticks
+  of 0.25 s, wrapping at 65535; 90 s to stand) and a gone bit where the
+  dent lowered the ground 0.12 m or more; `stand` lets tiles go once all
+  is up and none gone; stopping the simulation clears it. The editor's
+  `FoliageGroundSync` sends the tiles within the largest reach (plus a
+  tile) of the camera when their version changes, the crushed ones
+  (`PhysicsState::take_crushed`) among them, and drops tiles two tiles
+  behind. Limits: generated foliage casts no sun shadow yet (the shadow
+  cache plans from CPU instances), mirrors see only what the main view
+  grew, at most 16 kinds and `RendererDesc::foliage_instances` (65,536)
+  a frame (`last_frame.foliage.wanted` past `grown` says how many were
+  left out), and crush follows the terrain only on 64 m tiles.
   `scatter_cell` reads only the cell's tile and its neighbours', so the
   editor's `ScatterPlacer` (`editor/src/scatter_placer.h`) copies those 9
   tiles to a worker job (2 workers) and swaps a cell's points in whole

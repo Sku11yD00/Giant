@@ -938,7 +938,7 @@ float sun_in_air(Shadows s, float3 world, float size) {
 // current's (while the current view is being drawn, and as the one faded
 // from); else the current's first, the previous standing in.
 float sun_visibility_from(Shadows s, float3 world, float3 n, float3 l, float pixel_size, bool soften, bool old_first,
-                          bool full = true) {
+                          bool full = true, float steepest = 4.0) {
     ByteAddressBuffer levels = read_buffer(s.levels);
     ByteAddressBuffer table = read_buffer(s.table);
     ByteAddressBuffer atlas = read_buffer(s.atlas);
@@ -947,7 +947,7 @@ float sun_visibility_from(Shadows s, float3 world, float3 n, float3 l, float pix
     const float wanted = log2(max(pixel_size / s.texel, 1.0));
     const uint first = min(uint(wanted), count - 1);
     const float n_dot_l = saturate(dot(n, l));
-    const float tangent = min(sqrt(max(1.0 - n_dot_l * n_dot_l, 0.0)) / max(n_dot_l, 1e-3), 4.0);
+    const float tangent = min(sqrt(max(1.0 - n_dot_l * n_dot_l, 0.0)) / max(n_dot_l, 1e-3), steepest);
     const ShadowView current = shadow_view(s, count, false);
     const ShadowView before = shadow_view(s, count, true);
     // Where the view asked first is looked up: leant to the real sun
@@ -1076,7 +1076,10 @@ float sun_visibility_from(Shadows s, float3 world, float3 n, float3 l, float pix
 }
 
 // `full`: the 3 x 3 filter (else 2 x 2, with no soft edge: an edge pixel's other surfaces).
-float sun_visibility(Shadows s, float3 world, float3 n, float3 l, float pixel_size, bool soften = true, bool full = true) {
+// `steepest`: the most depth slack a lookup takes for a surface slanted from the sun, in its
+// texels per texel across (sun_visibility_from's tangent; skin's more: resolve.slang).
+float sun_visibility(Shadows s, float3 world, float3 n, float3 l, float pixel_size, bool soften = true, bool full = true,
+                     float steepest = 4.0) {
     g_shadow_search = float3(0.0, 0.0, 0.0); // (this lookup's alone)
     g_shadow_filter = float3(0.0, 0.0, 0.0);
     if (s.level_count == 0u) {
@@ -1090,7 +1093,7 @@ float sun_visibility(Shadows s, float3 world, float3 n, float3 l, float pixel_si
     [loop] for (uint turn = 0; turn < (both ? 2u : 1u); ++turn) {
         const bool old_first = s.prev_on != 0u && s.current_weight < 1.0 && turn == 0u;
         const float share = !both ? 1.0 : turn == 0u ? 1.0 - s.current_weight : s.current_weight;
-        lit += share * sun_visibility_from(s, world, n, l, pixel_size, soften && full, old_first, full);
+        lit += share * sun_visibility_from(s, world, n, l, pixel_size, soften && full, old_first, full, steepest);
     }
     return lit;
 }

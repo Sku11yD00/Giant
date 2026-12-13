@@ -185,8 +185,8 @@ float4 wall_of_leaves(float3 world, float3 off) {
 // on its risers, not flat panels), xyz the wall's normal there (only with `walls`: else -2); w 0 to 1: on a crown carved in
 // the band, how high on it (0 between crowns, 1 on a top), xyz the crown's normal there; w -1:
 // the slab's flat top (not carved). `shift`: camera-relative to world (y for the walls).
-float enter_woods(float3 p, float3 dir, float3 inv_dir, float3 lo, float3 hi, bool carved, float top, float dip,
-                  float3 shift, bool walls, out float4 woods) {
+float enter_woods(float3 p, float3 dir, float3 inv_dir, float3 lo, float3 hi, bool carved, float top, float band_dip,
+                  float3 shift, bool walls, bool outside, out float4 woods) {
     const float t_in = enter_distance(p, inv_dir, lo, hi);
     const float3 at = p + dir * max(t_in, 0.0);
     const bool side = t_in >= 0.0 && at.y < hi.y - 1e-3 * (hi.x - lo.x);
@@ -197,6 +197,16 @@ float enter_woods(float3 p, float3 dir, float3 inv_dir, float3 lo, float3 hi, bo
     if (t_in < 0.0) {
         return t_in;
     }
+    // Come in through a side face from outside the woods (`outside`: no wood's voxel met on the way
+    // here; the view's, `walls`), the voxel its wood's top: the crowns carved down to the slab's
+    // floor, not the band alone, so where a wood steps up a voxel (a slope, a taller stand) its riser
+    // is a row of crowns against what is behind, not a box's wall (seen from up high the far woods
+    // were a field of boxes and steps, the owner's PC, 2026-12-12). (From a wood's voxel next to it,
+    // between its crowns, it stays the band: no holes down a flat wood's voxels' faces.)
+    // (Twice the band at most: deeper, crowns k_crown_size apart would stand as spires.)
+    const float dip = side && walls && outside && carved && top <= hi.y + 1e-3 * (hi.x - lo.x)
+                          ? max(band_dip, min(top - lo.y, 2.0 * k_crown_dip))
+                          : band_dip;
     const float band = top - dip; // (under it: solid)
     if (!carved || at.y <= band) {
         if (wall) {
@@ -256,9 +266,10 @@ float enter_woods(float3 p, float3 dir, float3 inv_dir, float3 lo, float3 hi, bo
             // on a voxel's face cutting a crown (the first sample, a side) it is lower, down to
             // the band's floor (so the face is not striped by the crowns' tops over it), and the
             // slope less with it.
-            const float met = saturate(1.0 - (top - (p.y + dir.y * t_hit)) / max(dip, 1e-4));
+            // (By the band's depth, as on a top: a riser carved deeper is lit as its crowns' tops.)
+            const float met = saturate(1.0 - (top - (p.y + dir.y * t_hit)) / max(band_dip, 1e-4));
             const float cut = saturate(1.0 - 3.0 * (h_hit - met));
-            woods = float4(normalize(float3(-dip * cut * slope_hit.x, 1.0, -dip * cut * slope_hit.y)), min(h_hit, met));
+            woods = float4(normalize(float3(-band_dip * cut * slope_hit.x, 1.0, -band_dip * cut * slope_hit.y)), min(h_hit, met));
             return t_hit;
         }
     }
@@ -332,6 +343,7 @@ bool march_voxels_carved(VoxelWorld w, float3 origin, float3 dir, uint first_lev
     const bool stand_ins = (w.stand_ins & 1u) != 0u;
 
     float t = t_start;
+    bool outside = true; // no wood's voxel met yet (enter_woods)
     // A ray leaves each window (a box) once for good, so once past a
     // level's window it only goes up. (One from far off may yet enter a
     // finer window, nearer the camera: it stays on the coarser level,
@@ -496,7 +508,8 @@ bool march_voxels_carved(VoxelWorld w, float3 origin, float3 dir, uint first_lev
                 const float3 shift = float3(sample_brick) * sample_size - sample_min; // camera-relative to world
                 into = enter_woods(p, dir, inv_dir, cell_min + float3(0.0, cut_bottom(found) * voxel, 0.0),
                                    cell_min + float3(voxel, cut_top(found) * voxel, voxel), carved, top,
-                                   top - max(top - dip, lowest), shift, walls, woods);
+                                   top - max(top - dip, lowest), shift, walls, outside, woods);
+                outside = false; // (a wood's voxel passed: what comes next is among its crowns)
             }
             if (into >= 0.0 && t + into < t_limit) {
                 hit_t = t + into;

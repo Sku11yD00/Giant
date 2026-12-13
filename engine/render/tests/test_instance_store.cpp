@@ -221,12 +221,12 @@ GIANT_TEST("terrain paint: a full pool keeps new tiles waiting, in order, while 
     rhi::DeviceDesc desc;
     desc.backend = rhi::Backend::null;
     auto device = rhi::create_device(desc);
-    render::TerrainPaintStore store(*device, 2 * 8 * 8 * render::k_terrain_paint_channels); // two tiles' room
+    render::GroundTileStore store(*device, 2 * 8 * 8 * render::k_terrain_paint_channels); // two tiles' room
     store.set_grid(64.0, 8);
     const std::vector<u8> tile(8 * 8 * render::k_terrain_paint_channels, 3);
     const auto frame = [&](bool table) {
         rhi::CommandList* cmd = device->begin_frame(nullptr);
-        render::TerrainPaintStore::Frame out;
+        render::GroundTileStore::Frame out;
         const bool drawn = store.update(*cmd, 1u << 20, table, out);
         device->end_frame();
         return drawn;
@@ -242,4 +242,37 @@ GIANT_TEST("terrain paint: a full pool keeps new tiles waiting, in order, while 
     GIANT_CHECK(frame(true) && store.waiting() == 1 && store.tiles() == 3);
     store.clear();
     GIANT_CHECK(!frame(true) && store.tiles() == 0 && store.waiting() == 0);
+}
+
+GIANT_TEST("instance store: room for the GPU's own instances after the scene's, not drawn, anchored at the camera") {
+    Store s;
+    std::vector<Instance> in{at(1000.0, 0.0), at(1010.0, 5.0)};
+    rhi::CommandList* cmd = s.device->begin_frame(nullptr);
+    const std::vector<u32> drawn{0, 1};
+    GIANT_CHECK(s.store->update(*cmd, in, {}, 4, {1000.0, 0.0, 0.0}, drawn, 100));
+    s.device->end_frame();
+    GIANT_CHECK(s.store->generated_first() == 2);
+    GIANT_CHECK(s.drawn(0) && s.drawn(1));
+    for (u32 i = 2; i < 102; ++i) GIANT_CHECK(!s.drawn(i)); // (the GPU clears what it writes)
+    // Their anchor is the camera: zero.
+    const std::vector<u8> b = s.device->read_buffer(s.store->buffer());
+    float a[3];
+    std::memcpy(a, b.data() + s.store->generated_anchor(), sizeof(a));
+    GIANT_CHECK(a[0] == 0.0f && a[1] == 0.0f && a[2] == 0.0f);
+    GIANT_CHECK(std::fabs(s.translation(1).x - 10.0f) < 1e-4f);
+}
+
+GIANT_TEST("ground tile store: samples of any size (GPU foliage's heights and crush, 4 bytes each)") {
+    rhi::DeviceDesc desc;
+    desc.backend = rhi::Backend::null;
+    auto device = rhi::create_device(desc);
+    render::GroundTileStore store(*device, u64{1} << 20, 4, "test heights");
+    store.set_grid(64.0, 16);
+    GIANT_CHECK(!store.set(0, 0, std::vector<u8>(16 * 16, 1))); // a byte a sample: the wrong size
+    GIANT_CHECK(store.set(0, 0, std::vector<u8>(16 * 16 * 4, 1)));
+    rhi::CommandList* cmd = device->begin_frame(nullptr);
+    render::GroundTileStore::Frame out;
+    GIANT_CHECK(store.update(*cmd, 1u << 20, true, out));
+    device->end_frame();
+    GIANT_CHECK(store.tiles() == 1 && store.waiting() == 0);
 }

@@ -228,6 +228,15 @@ Json layer_properties() {
                   {"description", "Another seed, other points. Default 1."}}},
         {"visible", {{"type", "boolean"}}},
         {"graph", graph_schema()},
+        {"dense", {{"type", "boolean"},
+                   {"description", "Grass, twigs, pebbles: not placed per cell but grown by the GPU each frame "
+                                   "about the camera out to `reach`, bent flat by stomps (standing again over 90 s) "
+                                   "and torn out by deep ones. Items: meshes or built-in shapes (no kits or trees); "
+                                   "no area, outline, avoid or graph; no layer may avoid it. At most 16 items "
+                                   "over all dense layers are drawn. Default false."}}},
+        {"reach", number(world::k_min_dense_reach, world::k_max_dense_reach,
+                         "Dense only: metres from the camera it grows to (thinned out over the last third). "
+                         "Default 40.")},
     };
 }
 
@@ -337,6 +346,8 @@ std::string apply_layer(const Json& args, ScatterLayer& l, EditorState& state) {
     }
     l.seed = args.value("seed", l.seed);
     l.visible = args.value("visible", l.visible);
+    l.dense = args.value("dense", l.dense);
+    l.reach = args.value("reach", l.reach);
     if (const auto bad = world::check_scatter_layer(l)) return *bad;
     return {};
 }
@@ -388,7 +399,9 @@ Json layer_json(const ScatterLayer& l) {
                 {"slope_min", l.slope_min},
                 {"slope_max", l.slope_max},
                 {"seed", l.seed},
-                {"visible", l.visible}};
+                {"visible", l.visible},
+                {"dense", l.dense},
+                {"reach", l.reach}};
     out["area"] = l.area ? Json{{"from", {l.area->from_x, l.area->from_z}}, {"to", {l.area->to_x, l.area->to_z}}}
                          : Json(nullptr);
     Json outline = Json::array();

@@ -64,7 +64,7 @@ struct SkyParams;
 class GeometryStreamer; // src/streaming.h
 class VoxelScene;       // src/voxel_scene.h
 class InstanceStore;    // src/instance_store.h
-class TerrainPaintStore; // src/terrain_paint.h
+class GroundTileStore; // src/terrain_paint.h
 class ShadowPages;      // src/shadow_pages.h
 class VoxelLight;       // src/voxel_light.h
 class VoxelLightBudget; // src/voxel_light.h
@@ -441,6 +441,46 @@ struct Instance {
     // never stands in for it). It bounces no light.
     bool moves = false;
 };
+
+// Small foliage the GPU grows round the camera each frame (PCG piece 3):
+// grass clumps, twigs, pebbles, small plants, as instances of a mesh it
+// writes itself (they are culled, drawn, shaded and sway like any other).
+// Each kind stands on its own grid `spacing` metres apart about the camera,
+// a point taken by chance (`density`, thinned in clumps), jittered, kept
+// within its height and slope (degrees) on the ground given by
+// set_foliage_ground, thinned out (and the rest grown to cover) over the
+// last third of `reach`, bent flat where stomps pressed it and left out
+// where they tore it out (set_foliage_crush). Grown for the main view's
+// frustum only: a mirror or a shadow sees just what that view grew.
+struct FoliageKind {
+    MeshId mesh = 0;
+    u32 material = 0; // into FrameInput::materials
+    float spacing = 0.5f;
+    float density = 1.0f;
+    float jitter = 0.9f;
+    float scale_min = 0.8f;
+    float scale_max = 1.2f;
+    float height_min = -10000.0f;
+    float height_max = 10000.0f;
+    float slope_min = 0.0f;
+    float slope_max = 40.0f;
+    float align = 0.0f; // 0 upright, 1 along the ground
+    float sink = 0.0f;  // metres into the ground
+    float clump_size = 8.0f; // metres across a clump of the noise that thins it
+    float clumping = 0.0f;   // 0 even, 1 only in clumps
+    float reach = 40.0f;     // metres from the camera it grows to (at most k_max_foliage_reach)
+    u32 seed = 1;
+    bool operator==(const FoliageKind&) const = default;
+};
+inline constexpr u32 k_max_foliage_kinds = 16;
+inline constexpr float k_max_foliage_reach = 256.0f;
+inline constexpr float k_min_foliage_spacing = 0.1f;
+// The crush grid's texels a ground tile's side (set_foliage_crush).
+inline constexpr u32 k_foliage_crush_side = 256;
+// A crush texel: the tick it stands up again at in the low 16 bits (0: standing), bit 16: torn out.
+inline constexpr u32 k_foliage_gone_bit = 1u << 16;
+inline constexpr u32 k_foliage_crush_ticks = 65535;     // ticks run 1 to this and wrap
+inline constexpr u32 k_foliage_stand_ticks = 360;       // from flat to standing
 
 // The mask a decal stamps (shapes for now; image stamps arrive with textures).
 enum class DecalShape : u32 {
@@ -944,6 +984,10 @@ struct RenderSettings {
     // and displaced, within RendererDesc::relief_triangles a frame. Off:
     // its triangles as they are.
     bool skin_relief = true;
+    // GPU foliage (FrameInput::foliage), and how far it reaches (each
+    // kind's reach times this, 0.25 to 2).
+    bool foliage = true;
+    float foliage_distance = 1.0f;
     // Characters in the light (lit views, FrameInput::occluders): their
     // bodies shut the sky's and bounced light out round them (a person
     // standing on the ground darkens it round their feet) and give back
@@ -1400,6 +1444,10 @@ struct FrameInput {
     Underwater underwater;
     // Water that moves (see WaterSimInput).
     WaterSimInput water_sim;
+    // Small foliage the GPU grows (the first k_max_foliage_kinds), and the
+    // crush clock's tick now (1 to k_foliage_crush_ticks; 0: nothing bent).
+    std::span<const FoliageKind> foliage;
+    u32 crush_now = 0;
 };
 
 struct RenderStats {
@@ -1525,6 +1573,11 @@ struct RenderStats {
     bool weather_cover = false; // the cover map made (sheltered places stay dry)
     u32 weather_cover_bodies = 0; // big bodies' capsules sheltering in it (k_cover_body_radius)
     u32 dust_puffs = 0;         // dust puffs drawn
+    u32 foliage_kinds = 0;      // GPU foliage kinds grown this frame (their meshes ready)
+    u32 foliage_ground_waiting = 0; // its ground tiles (heights and crush) not uploaded yet
+    u32 foliage_grown = 0;      // instances grown (from the GPU a frame or two late; at most RendererDesc::foliage_instances)
+    u32 foliage_wanted = 0;     // instances the kinds asked for: past foliage_grown, the rest were left out
+    float foliage_thin = 1.0f;  // the share of each kind's density grown: under 1 while it asks for more than there is room for
     u32 particles = 0;          // alive (the ring's span from the oldest alive to the newest)
     u32 particles_born = 0;     // born this frame
     u32 particles_dropped = 0;  // left out this frame: past the caps a frame, bad numbers or styles, too far
@@ -1592,6 +1645,12 @@ struct RendererDesc {
     // Painted terrain tiles uploaded per frame (Renderer::set_terrain_paint;
     // at least one while any wait).
     u64 terrain_paint_bytes_per_frame = 8ull << 20;
+    // GPU foliage: instances it may grow a frame (64 bytes each, with the
+    // scene's; 0: none), and its ground's heights and crush uploaded per
+    // frame (set_foliage_heights, set_foliage_crush; at least one tile of
+    // each while any wait).
+    u32 foliage_instances = 1u << 16;
+    u64 foliage_ground_bytes_per_frame = 2ull << 20;
     // The voxel world: its levels, and GPU memory for its bricks (2176
     // bytes each; the default is 68 MiB).
     voxel::ClipmapDesc voxel_clipmap{};
@@ -1831,6 +1890,22 @@ public:
     // before a grid is set. From the thread that calls render().
     bool set_terrain_paint(i32 tile_x, i32 tile_z, std::vector<u8> weights);
     void clear_terrain_paint();
+    // GPU foliage's ground (FoliageKind): heights on the same grid as the
+    // terrain (tiles `tile_size` metres square, `samples` a side, sample
+    // (0, 0) at the corner; between a tile's last sample and the next
+    // tile's first, both blend), and what stomps did there
+    // (k_foliage_crush_side^2 texels a tile, a quarter of tile_size / 64
+    // apart for 64 m tiles, texel (i, j) at row j). Give the tiles about
+    // the camera within the kinds' reach, and take away those left behind
+    // (an empty vector removes); a tile without heights grows nothing, one
+    // without crush grows all standing. A change of grid drops both. False
+    // (nothing changes) for the wrong size or before a grid is set.
+    // Uploaded in render() under foliage_ground_bytes_per_frame.
+    void set_foliage_ground_grid(double tile_size, u32 samples);
+    bool set_foliage_heights(i32 tile_x, i32 tile_z, std::vector<float> heights);
+    bool set_foliage_crush(i32 tile_x, i32 tile_z, std::vector<u32> texels);
+    void clear_foliage_ground();
+    usize foliage_ground_waiting() const;
     usize terrain_paint_tiles() const;   // painted, uploaded or not
     usize terrain_paint_waiting() const; // not uploaded yet
     // The whole texture's description (all its levels, resident or not);
@@ -2034,6 +2109,9 @@ private:
                      const Vec3& background); // the voxel debug view, in place of shading
     void select_on_cpu(const FrameInput& frame, const Mat4& view_proj, u32 height, u32 frame_number);
     void cull_on_gpu(rhi::CommandList& cmd, const FrameData& data);
+    // GPU foliage: its ground uploaded (every frame, within the budget), and this frame's grown
+    // into the instance buffer's room after the scene's (m_foliage_kinds, m_foliage_grown).
+    void grow_foliage(rhi::CommandList& cmd, const FrameData& data, const FrameInput& frame, float distance);
     // Skin relief's lists for a raster pass of the main view (relief_build.slang).
     void build_relief(rhi::CommandList& cmd, const FrameData& data, u32 pass);
     void draw_relief(rhi::CommandList& cmd, const FrameData& data);
@@ -2143,7 +2221,9 @@ private:
     std::vector<std::pair<DVec3, DVec3>> m_local_changed; // this frame's changed caster boxes
     std::unique_ptr<VoxelScene> m_voxels;
     std::unique_ptr<InstanceStore> m_store; // the instances, on the GPU by cell
-    std::unique_ptr<TerrainPaintStore> m_paint; // painted terrain tiles
+    std::unique_ptr<GroundTileStore> m_paint; // painted terrain tiles
+    std::unique_ptr<GroundTileStore> m_foliage_heights; // GPU foliage's ground
+    std::unique_ptr<GroundTileStore> m_foliage_crush;
     std::unique_ptr<ParticleRing> m_particles;  // the particles alive (their births and spans)
     std::unique_ptr<WaterSim> m_water_sim;      // water that moves (made at init, one window)
     u64 m_water_sim_start = 0;
@@ -2277,6 +2357,15 @@ private:
     std::vector<gpu::GpuCoverBody> m_cloud_bodies;          // this frame's big bodies in the cloud layer (scratch)
     std::vector<std::pair<float, u32>> m_occluder_order;    // (scratch)
     rhi::PipelineHandle m_terrain_pass;   // terrain layers (terrain.slang's cs_terrain)
+    rhi::PipelineHandle m_foliage_grow;   // GPU foliage (foliage.slang's cs_grow)
+    rhi::BufferHandle m_foliage_counter;  // its instances written this frame (a uint)
+    std::vector<FoliageKind> m_foliage_kinds; // grown this frame (their meshes ready)
+    u32 m_foliage_grown = 0;               // room for them after the scene's instances (0: none grown)
+    // Over that room, every kind is thinned alike (its points with the lowest picks kept, the
+    // same ones frame to frame) and grown to cover, and filled out again when room comes back:
+    // its share, and frames until the GPU's count reflects the last change.
+    float m_foliage_thin = 1.0f;
+    u32 m_foliage_thin_wait = 0;
     rhi::TextureHandle m_terrain_surface; // their colour and roughness, full size
     rhi::TextureHandle m_terrain_normal;  // and shading normal
     bool m_terrain_ready = false;
