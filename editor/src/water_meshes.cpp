@@ -33,6 +33,38 @@ double order_level(const world::Water& w) {
     return top;
 }
 
+// A river's points that lie in a lake at its ends (its first ones up to the
+// first that does not, and its last ones likewise), 1 each: still there, so
+// where a river runs on into a lake (as the ground recipe's do, over the
+// lake's edge) its flow fades out over the stretch it crosses the shore by,
+// not at a line in the lake. A lake counts where the river's surface is at its
+// level (within k_still_level). Empty: none, or not a river.
+std::vector<u8> still_ends(std::span<const world::Water> water, const world::Water& river) {
+    constexpr float k_still_level = 0.25f; // metres
+    std::vector<u8> still;
+    if (river.kind != world::WaterKind::river || !river.visible || river.path.size() < 2) return still;
+    const auto in_lake = [&](const world::RiverPoint& p) {
+        for (const world::Water& l : water) {
+            if (l.kind != world::WaterKind::lake || !l.visible || !(std::fabs(l.level - p.level) <= k_still_level)) {
+                continue;
+            }
+            double x0, z0, x1, z1, nearness = 0.0;
+            if (!world::water_bounds(l, x0, z0, x1, z1) || p.x < x0 || p.x > x1 || p.z < z0 || p.z > z1) continue;
+            if (world::water_part_at(l, 0, p.x, p.z, nearness)) return true;
+        }
+        return false;
+    };
+    const usize n = river.path.size();
+    usize front = 0, back = 0;
+    while (front < n && in_lake(river.path[front])) ++front;
+    while (back < n - front && in_lake(river.path[n - 1 - back])) ++back;
+    if (front == 0 && back == 0) return still;
+    still.assign(n, 0);
+    for (usize p = 0; p < front; ++p) still[p] = 1;
+    for (usize p = 0; p < back; ++p) still[n - 1 - p] = 1;
+    return still;
+}
+
 } // namespace
 
 render::WaterLook water_look(const world::Water& w) {
@@ -220,11 +252,12 @@ void WaterMeshes::update(std::span<const world::Water> water) {
         std::vector<u8> taken(m_bodies.size(), 0);
         for (usize i = 0; i < water.size(); ++i) {
             const world::Water& w = water[i];
+            const std::vector<u8> still = still_ends(water, w);
             // Kept if its shape is the same as before (where it was, or by
             // name): its look and a lake's level are put on when put together.
             const auto same_shape = [&](const Body& b) {
                 return b.water.kind == w.kind && b.water.visible == w.visible && b.water.outline == w.outline &&
-                       b.water.path == w.path && b.water.flow == w.flow;
+                       b.water.path == w.path && b.water.flow == w.flow && b.still == still;
             };
             usize kept = taken.size();
             if (i < m_bodies.size() && taken[i] == 0 && same_shape(m_bodies[i])) kept = i;
@@ -239,6 +272,7 @@ void WaterMeshes::update(std::span<const world::Water> water) {
             }
             Body b;
             b.water = w;
+            b.still = still;
             if (!w.visible) {
                 // Hidden: nothing to cut until shown.
             } else if (w.kind == world::WaterKind::lake) {
@@ -317,8 +351,9 @@ void WaterMeshes::update(std::span<const world::Water> water) {
                         }
                     }
                     const double slope = stretches > 0 ? sum / stretches : 0.0;
+                    const float flow = still.empty() || still[p] == 0 ? w.flow : 0.0f;
                     banks[p] = {rp.x - tz * half, rp.z + tx * half, rp.x + tz * half, rp.z - tx * half, tx, tz,
-                                static_cast<float>(tx) * w.flow, static_cast<float>(tz) * w.flow,
+                                static_cast<float>(tx) * flow, static_cast<float>(tz) * flow,
                                 static_cast<float>(tx * slope), static_cast<float>(tz * slope)};
                 }
                 // How white each stretch runs: where its surface falls steeply (a
@@ -378,22 +413,24 @@ void WaterMeshes::update(std::span<const world::Water> water) {
                         }
                     }
                     if (cuts.back().t < 1.0) cuts.push_back({1.0, last});
-                    for (usize k = 0; k + 1 < cuts.size(); ++k) {
-                        const u32 first = static_cast<u32>(b.vertices.size());
-                        for (const Across& cut : {cuts[k], cuts[k + 1]}) {
-                            const Bank bank = lerp_bank(banks[p], banks[p + 1], cut.t);
-                            const float level =
-                                w.path[p].level + (w.path[p + 1].level - w.path[p].level) * static_cast<float>(cut.t);
-                            for (const bool left : {true, false}) {
-                                render::WaterVertex v =
-                                    vertex(left ? bank.lx : bank.rx, level, left ? bank.lz : bank.rz, bank.fx, bank.fz);
-                                v.rapids = cut.rapids;
-                                v.slope_x = sheer ? static_cast<float>(bank.tx * own) : bank.slope_x;
-                                v.slope_z = sheer ? static_cast<float>(bank.tz * own) : bank.slope_z;
-                                b.vertices.push_back(v);
-                            }
+                    // Two corners across at each cut, shared by the quads either side of it.
+                    const u32 first = static_cast<u32>(b.vertices.size());
+                    for (const Across& cut : cuts) {
+                        const Bank bank = lerp_bank(banks[p], banks[p + 1], cut.t);
+                        const float level =
+                            w.path[p].level + (w.path[p + 1].level - w.path[p].level) * static_cast<float>(cut.t);
+                        for (const bool left : {true, false}) {
+                            render::WaterVertex v =
+                                vertex(left ? bank.lx : bank.rx, level, left ? bank.lz : bank.rz, bank.fx, bank.fz);
+                            v.rapids = cut.rapids;
+                            v.slope_x = sheer ? static_cast<float>(bank.tx * own) : bank.slope_x;
+                            v.slope_z = sheer ? static_cast<float>(bank.tz * own) : bank.slope_z;
+                            b.vertices.push_back(v);
                         }
-                        b.indices.insert(b.indices.end(), {first, first + 2, first + 1, first + 1, first + 2, first + 3});
+                    }
+                    for (usize k = 0; k + 1 < cuts.size(); ++k) {
+                        const u32 at = first + static_cast<u32>(2 * k);
+                        b.indices.insert(b.indices.end(), {at, at + 2, at + 1, at + 1, at + 2, at + 3});
                     }
                 }
             }

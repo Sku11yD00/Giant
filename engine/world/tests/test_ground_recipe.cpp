@@ -683,11 +683,31 @@ GIANT_TEST("recipe water: a river runs on into the lakes either side of it, no d
     for (double x = 2.0; x <= 62.0; x += 0.25) {
         for (const double z : {31.0, 32.0, 33.0}) GIANT_CHECK(water_at(w, x, z));
     }
-    // The rivers reach into the pool past where its lake begins and ends, but no further than they must.
+    // The rivers reach into the pool until clear of its walls (pool_lake's: half the width and a sample
+    // round the samples outside the pool, at x 19 and 45) by two samples more, and no further; the one
+    // below meets the lake at its level (the pool's last, 0.5 m), with the lake's waves.
+    const double clear = 2.0 + 3.0 * t.spacing();
     for (const Water& b : w) {
         if (b.kind != WaterKind::river) continue;
-        if (b.path.front().x < 20.0) GIANT_CHECK(b.path.back().x > 20.0 && b.path.back().x <= 20.0 + 2.0 + 3.0 * t.spacing() + 1e-9);
-        if (b.path.back().x > 44.0) GIANT_CHECK(b.path.front().x < 44.0 && b.path.front().x >= 44.0 - 2.0 - 3.0 * t.spacing() - 1e-9);
+        GIANT_CHECK(b.waves == 0.5f);
+        if (b.path.front().x < 20.0) GIANT_CHECK(b.path.back().x - 19.0 > clear && b.path.back().x - 1.0 - 19.0 <= clear);
+        if (b.path.back().x > 44.0) {
+            GIANT_CHECK(45.0 - b.path.front().x > clear && 45.0 - b.path.front().x - 1.0 <= clear);
+            for (const RiverPoint& p : b.path) {
+                if (p.x <= 44.0) GIANT_CHECK(p.level == 0.5f);
+            }
+        }
+    }
+    // Its flow is the running stretches' own (to the pool's first and last samples): the same however
+    // deep the pool's bed lies inside them.
+    std::vector<RecipeChannel::Sample> deep = s;
+    for (RecipeChannel::Sample& c : deep) {
+        if (c.type == ChannelType::pool && c.x > 20.0 && c.x < 44.0) c.bed = c.level - 3.0f;
+    }
+    const std::vector<Water> w2 = pool_water(t, deep, left_out);
+    GIANT_CHECK(left_out.empty() && w2.size() == w.size());
+    for (usize k = 0; k < w.size() && k < w2.size(); ++k) {
+        if (w[k].kind == WaterKind::river) GIANT_CHECK(w2[k].flow == w[k].flow);
     }
 }
 
