@@ -243,7 +243,9 @@ GIANT_TEST("script host: C# scripts run commands, survive a crash and unload") {
         const std::filesystem::path second = std::filesystem::path(GIANT_TEST_MANAGED_DIR) / "tests/ReloadTests2/ReloadTests.dll";
         std::filesystem::copy_file(first, live, std::filesystem::copy_options::overwrite_existing);
         calls.clear();
+        set_console_logging(false); // (StartFails throws on purpose)
         GIANT_CHECK(host->load_scripts(live) && host->running_scripts() == 3);
+        set_console_logging(true);
         for (int i = 0; i < 3; ++i) {
             host->update(0.016f);
         }
@@ -261,9 +263,12 @@ GIANT_TEST("script host: C# scripts run commands, survive a crash and unload") {
         // The rebuilt one.
         std::filesystem::copy_file(second, live, std::filesystem::copy_options::overwrite_existing);
         calls.clear();
-        GIANT_CHECK(host->reload_scripts(live) && host->running_scripts() == 3);
+        GIANT_CHECK(host->reload_scripts(live) && host->running_scripts() == 4);
         GIANT_CHECK(has("record {\"what\":\"keeper reload\",\"frames\":4,\"name\":\"first\",\"mood\":\"Angry\",\"seen\":4,"
-                        "\"at\":3,\"far\":123456789.25,\"gate\":2.5,\"fresh\":1,\"helper\":true,\"lives\":3,\"changed\":-1,\"added\":7}"));
+                        "\"at\":3,\"far\":123456789.25,\"gate\":2.5,\"fresh\":1,\"helper\":true,\"lives\":3,\"changed\":-1,\"added\":7,"
+                        "\"based\":11,\"statics\":0,\"mode\":0,\"maybe\":8,\"maybeMood\":\"Angry\",\"moods\":0,\"objects\":0,"
+                        "\"lambdaSet\":0,\"ordinal\":true,\"nested\":0}"));
+        GIANT_CHECK(has("\"what\":\"start fails start\",\"set\":-1") && !has("start fails reload"));
         GIANT_CHECK(!has("keeper start") && !has("keeper stop"));
         GIANT_CHECK(has("first only stop") && has("second only start"));
         GIANT_CHECK(has("restarter stop") && has("restarter start") && !has("restarter reload"));

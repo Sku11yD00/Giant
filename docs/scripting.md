@@ -176,18 +176,28 @@ their state:
   name, and `OnReload` instead of `OnStart`; the old one gets no `OnStop`.
 - Fields of plain kinds are carried: numbers, text, `bool`, `decimal`,
   times, `Guid`, `System.Numerics` vectors and matrices, `WorldPosition`,
-  enums (by name: a renamed or removed name leaves the field's default),
-  and arrays, `List`, `HashSet`, `Dictionary`, `Queue` and `Stack` of
-  those. A field holding the script assembly's own classes, structs or
+  enum fields (by name: a renamed or removed name leaves the field's
+  default; enums inside collections start fresh), and arrays, `List`,
+  `HashSet`, `Dictionary`, `Queue` and `Stack` of the others (sets and
+  dictionaries only with the default or a built-in `StringComparer`). A
+  field holding the script assembly's own classes, structs or
   delegates (or a collection of them) starts as the new build makes it:
   carrying it would keep the old build loaded. The log says which.
 - A field whose type changed, or that is new, keeps the new build's
   value; a field gone is dropped. Static fields start fresh.
 - `[FreshOnReload]` on a field (or auto-property) leaves it as the new
-  build makes it; on a script class, that script restarts (`OnStop`,
-  then `OnStart`).
+  build makes it; on a script class (and the classes made from it), that
+  script restarts (`OnStop`, then `OnStart`).
 - Classes the new build dropped get `OnStop`; new classes get `OnStart`.
-- Awaits the old scripts had pending are dropped.
+- Awaits the old scripts had pending are dropped. So `OnReload` is where
+  a script restarts what does not carry over: an `async` loop it began in
+  `OnStart`, statics, fields of its own types. Do not spawn again what
+  `OnStart` spawned: the ids of it were carried.
+- A script that was stopped because it threw in `OnUpdate` or an event
+  runs again (with `OnReload`): the rebuild is likely its fix. One whose
+  `OnStart` threw starts over (`OnStart`, with the new build's fields).
+- Only the file `load_scripts` loaded reloads this way; mods' scripts
+  load with their world.
 - If the new build cannot load, nothing changes: the old scripts run on,
   and the log says why.
 

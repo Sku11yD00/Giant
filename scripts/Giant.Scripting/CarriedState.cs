@@ -18,7 +18,7 @@ namespace Giant;
 internal sealed class CarriedState
 {
     // (An enum value from the old build: matched to the new build's enum by name.)
-    private sealed record EnumValue(string Name, long Number);
+    private sealed record EnumValue(string Name);
 
     private readonly Dictionary<string, List<(string Field, object? Value)>> _byClass = new();
     private readonly HashSet<string> _keptClasses = new();
@@ -62,9 +62,9 @@ internal sealed class CarriedState
         {
             Type type = script.GetType();
             string name = type.FullName ?? "";
-            if (!freshClasses.Contains(name) || type.GetCustomAttribute<FreshOnReloadAttribute>() != null)
+            if (!freshClasses.Contains(name) || type.GetCustomAttribute<FreshOnReloadAttribute>() != null || old.NeverStarted(script))
             {
-                continue;
+                continue; // (one whose OnStart threw starts again: OnStart, with the new build's fields)
             }
             carried._keptClasses.Add(name);
             var fields = new List<(string, object?)>();
@@ -78,9 +78,9 @@ internal sealed class CarriedState
                 object? value = field.GetValue(script);
                 if (value is Enum e)
                 {
-                    fields.Add((Key(field), new EnumValue(e.ToString(), Convert.ToInt64(e))));
+                    fields.Add((Key(field), new EnumValue(e.ToString())));
                 }
-                else if (value == null || (Plain(value.GetType(), scripts, 0) && !ComparesWithScriptCode(value, scripts)))
+                else if (value == null || (Plain(value.GetType(), scripts, 0) && OnlyKnownComparers(value, 0)))
                 {
                     fields.Add((Key(field), value));
                 }
@@ -192,11 +192,65 @@ internal sealed class CarriedState
         return target.IsAssignableFrom(value.GetType());
     }
 
-    // A set or dictionary made with the script's own comparer would keep the old assembly loaded.
-    private static bool ComparesWithScriptCode(object value, Assembly scripts)
+    // Sets and dictionaries (at any depth) compare with the framework's own comparers only: any other
+    // (the script's class, or one EqualityComparer.Create made round its lambdas) would keep the old build loaded.
+    private static bool OnlyKnownComparers(object value, int depth)
     {
-        PropertyInfo? comparer = value.GetType().GetProperty("Comparer", BindingFlags.Instance | BindingFlags.Public);
-        return comparer != null && comparer.GetValue(value)?.GetType().Assembly == scripts;
+        if (depth > 4)
+        {
+            return false;
+        }
+        Type type = value.GetType();
+        Type[] arguments = type.IsGenericType ? type.GetGenericArguments() : Type.EmptyTypes;
+        if (type.IsGenericType &&
+            (type.GetGenericTypeDefinition() == typeof(HashSet<>) || type.GetGenericTypeDefinition() == typeof(Dictionary<,>)))
+        {
+            object? comparer = type.GetProperty("Comparer", BindingFlags.Instance | BindingFlags.Public)?.GetValue(value);
+            if (!KnownComparer(comparer, arguments[0]))
+            {
+                return false;
+            }
+        }
+        // (Inner collections are looked into; plain values need no look.)
+        Type? element = type.IsArray ? type.GetElementType() : null;
+        bool nested = element != null ? !element.IsValueType && element != typeof(string) : Array.Exists(arguments, a => !a.IsValueType && a != typeof(string));
+        if (!nested)
+        {
+            return true;
+        }
+        IEnumerable items = value is IDictionary dictionary ? Both(dictionary) : (IEnumerable)value;
+        foreach (object? item in items)
+        {
+            if (item != null && !OnlyKnownComparers(item, depth + 1))
+            {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static IEnumerable Both(IDictionary dictionary)
+    {
+        foreach (object key in dictionary.Keys)
+        {
+            yield return key;
+        }
+        foreach (object? item in dictionary.Values)
+        {
+            yield return item;
+        }
+    }
+
+    private static bool KnownComparer(object? comparer, Type key)
+    {
+        if (comparer == null)
+        {
+            return true;
+        }
+        object? standard = typeof(EqualityComparer<>).MakeGenericType(key).GetProperty("Default")?.GetValue(null);
+        return ReferenceEquals(comparer, standard) || ReferenceEquals(comparer, StringComparer.Ordinal) ||
+               ReferenceEquals(comparer, StringComparer.OrdinalIgnoreCase) || ReferenceEquals(comparer, StringComparer.InvariantCulture) ||
+               ReferenceEquals(comparer, StringComparer.InvariantCultureIgnoreCase);
     }
 
     // Kinds that hold nothing of the script assembly, so carrying them keeps none of it loaded.

@@ -41,7 +41,9 @@ public abstract class Script
     /// rebuilt and reloaded keeping state (<c>load_scripts</c> again on the same
     /// file): this new instance already holds the old one's fields. The old
     /// one got no <see cref="OnStop"/>. Awaits the old one had pending were
-    /// dropped, and static fields start fresh.
+    /// dropped, and static fields start fresh: restart here what does not
+    /// carry over (an async loop begun in OnStart, statics, fields of the
+    /// script's own types), but do not spawn again what OnStart spawned.
     /// </summary>
     public virtual void OnReload() { }
 }
@@ -51,7 +53,7 @@ public abstract class Script
 /// (its initialiser) instead of carrying the old value. On a script class:
 /// the whole script restarts on a reload (old <c>OnStop</c>, new <c>OnStart</c>).
 /// </summary>
-[AttributeUsage(AttributeTargets.Field | AttributeTargets.Property | AttributeTargets.Class, Inherited = false)]
+[AttributeUsage(AttributeTargets.Field | AttributeTargets.Property | AttributeTargets.Class, Inherited = true)]
 public sealed class FreshOnReloadAttribute : Attribute
 {
 }

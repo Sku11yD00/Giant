@@ -17,9 +17,25 @@ public sealed class Helper
     public int Value { get; set; } = 5;
 }
 
-/// <summary>Keeps its state over a reload; the second build reports what it got.</summary>
-public sealed class Keeper : Script
+public abstract class KeeperBase : Script
 {
+    private int _baseCount;
+
+    protected int BaseCount { get => _baseCount; set => _baseCount = value; }
+}
+
+/// <summary>Keeps its state over a reload; the second build reports what it got.</summary>
+public sealed class Keeper : KeeperBase
+{
+    private static int s_static;
+    [FreshOnReload] public int Mode { get; set; }
+    private int? _maybe = 4;
+    private Mood? _maybeMood;
+    private List<Mood> _moods = new();
+    private List<object> _objects = new();
+    private HashSet<string> _lambdaSet = new(EqualityComparer<string>.Create((a, b) => a == b, s => s!.Length));
+    private HashSet<string> _ordinalSet = new(System.StringComparer.OrdinalIgnoreCase);
+    private List<HashSet<string>> _nested = new();
     private int _frames;
     private string _name = "unset";
     private Mood _mood;
@@ -48,6 +64,16 @@ public sealed class Keeper : Script
         _fresh = 99;
         _helper = new Helper();
         Lives = 3;
+        BaseCount = 11;
+        s_static = 9;
+        Mode = 5;
+        _maybe = 8;
+        _maybeMood = Mood.Angry;
+        _moods.Add(Mood.Angry);
+        _objects.Add(new Helper());
+        _lambdaSet.Add("x");
+        _ordinalSet.Add("A");
+        _nested.Add(new HashSet<string>(EqualityComparer<string>.Create((a, b) => a == b, s => s!.Length)) { "y" });
 #if !SECOND
         _removed = 4;
         _changed = "changed";
@@ -85,6 +111,16 @@ public sealed class Keeper : Script
             lives = Lives,
             changed = _changed,
             added = _added,
+            based = BaseCount,
+            statics = s_static,
+            mode = Mode,
+            maybe = _maybe,
+            maybeMood = _maybeMood?.ToString(),
+            moods = _moods.Count,
+            objects = _objects.Count,
+            lambdaSet = _lambdaSet.Count,
+            ordinal = _ordinalSet.Contains("a"),
+            nested = _nested.Count,
         });
 #endif
 }
@@ -108,4 +144,22 @@ public sealed class Restarter : Script
     public override void OnStart() => Engine.Execute("record", new { what = "restarter start" });
     public override void OnStop() => Engine.Execute("record", new { what = "restarter stop" });
     public override void OnReload() => Engine.Execute("record", new { what = "restarter reload" });
+}
+
+/// <summary>Its OnStart throws in the first build: a reload starts it again (OnStart), not OnReload.</summary>
+public sealed class StartFails : Script
+{
+    private int _set = -1;
+
+    public override void OnStart()
+    {
+#if SECOND
+        Engine.Execute("record", new { what = "start fails start", set = _set });
+#else
+        _set = 1;
+        throw new System.InvalidOperationException("start fails on purpose");
+#endif
+    }
+
+    public override void OnReload() => Engine.Execute("record", new { what = "start fails reload" });
 }

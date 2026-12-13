@@ -121,7 +121,7 @@ public static unsafe class NativeHost
         try
         {
             string full = Path.GetFullPath(path);
-            if (s_scripts == null || s_scripts.FullPath != full)
+            if (s_scripts == null || !ScriptSet.SamePath(s_scripts.FullPath, full))
             {
                 UnloadCurrent();
                 s_scripts = ScriptSet.Load(path);
@@ -136,9 +136,20 @@ public static unsafe class NativeHost
             Log(3, "could not load scripts: " + e);
             return 1;
         }
+        CarriedState carried;
         try
         {
-            ReplaceKeepingState(fresh);
+            carried = CarriedState.Capture(s_scripts, fresh);
+        }
+        catch (Exception e)
+        {
+            Log(3, "could not reload scripts (the running ones run on): " + e);
+            Drop(fresh);
+            return 1;
+        }
+        try
+        {
+            ReplaceKeepingState(fresh, carried);
             return 0;
         }
         catch (Exception e)
@@ -150,11 +161,10 @@ public static unsafe class NativeHost
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)] // no references to the old scripts left in the caller's frame
-    private static void ReplaceKeepingState(ScriptSet fresh)
+    private static void ReplaceKeepingState(ScriptSet fresh, CarriedState carried)
     {
         ScriptSet old = s_scripts!;
         s_scripts = null; // (nothing reaches a half-replaced set)
-        CarriedState carried = CarriedState.Capture(old, fresh);
         // Classes the new build no longer has stop as on unload; the others just go (their state moves on).
         WeakReference context;
         try
@@ -171,10 +181,29 @@ public static unsafe class NativeHost
             context = old.Unload();
         }
         old = null!;
+        try
+        {
+            carried.Restore(fresh);
+        }
+        catch
+        {
+            Drop(fresh); // (never started: it goes without OnStop)
+            LetGo(context, null);
+            throw;
+        }
         s_scripts = fresh;
-        carried.Restore(fresh);
         RunScripts(fresh, (starting, _) => starting.StartAfterReload(carried), 0f);
         Log(1, carried.Summary);
+        LetGo(context, null);
+    }
+
+    // A set loaded but never started: unloaded without any of its code running.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void Drop(ScriptSet set)
+    {
+        set.Context.Close();
+        WeakReference context = set.Unload();
+        set = null!;
         LetGo(context, null);
     }
 
@@ -583,6 +612,7 @@ internal sealed class ScriptSet
 {
     private readonly List<Script> _scripts = new();
     private readonly HashSet<Script> _stopped = new();
+    private readonly HashSet<Script> _startFailed = new();
     private ScriptLoadContext? _context;
 
     // Where `await` in one of its scripts resumes: queued, then run on the main
@@ -631,7 +661,18 @@ internal sealed class ScriptSet
         NativeHost.Log(1, $"loaded {_scripts.Count} script(s) from {Path.GetFileName(full)}");
     }
 
-    public void Start() => Each("OnStart", static (s, _) => s.OnStart(), 0f);
+    public void Start()
+    {
+        Each("OnStart", static (s, _) => s.OnStart(), 0f);
+        _startFailed.UnionWith(_stopped); // (all stopped so far stopped in OnStart)
+    }
+
+    // True for a script whose OnStart threw: a reload starts it again (OnStart), not OnReload.
+    public bool NeverStarted(Script script) => _startFailed.Contains(script);
+
+    // Two spellings of one file (Windows' names ignore case).
+    public static bool SamePath(string a, string b) =>
+        string.Equals(a, b, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);
 
     // Static lambdas with the state passed in: nothing allocates per frame.
     public void Update(float deltaSeconds) => Each("OnUpdate", static (s, delta) => s.OnUpdate(delta), deltaSeconds);
@@ -683,6 +724,10 @@ internal sealed class ScriptSet
             else
             {
                 Run("OnStart", script, static (s, _) => s.OnStart(), 0f);
+                if (_stopped.Contains(script))
+                {
+                    _startFailed.Add(script);
+                }
             }
         }
     }
@@ -692,6 +737,7 @@ internal sealed class ScriptSet
     {
         _scripts.Clear();
         _stopped.Clear();
+        _startFailed.Clear();
         var weak = new WeakReference(_context);
         _context?.Unload();
         _context = null;

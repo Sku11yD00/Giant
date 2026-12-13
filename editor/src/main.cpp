@@ -349,10 +349,19 @@ public:
                 const std::filesystem::path file(std::u8string(path.begin(), path.end()));
                 // (The loaded file again: a rebuild, reloaded keeping state unless asked fresh. If it cannot
                 // load, the running scripts run on and stay listed.)
-                const bool keep = !m_state.scripts_fresh && path == m_state.scripts_loaded;
+                const auto same_file = [&] {
+                    if (path == m_state.scripts_loaded) return true;
+                    const std::string a = editor::script_file_key(file);
+                    const std::string b = editor::script_file_key(
+                        std::filesystem::path(std::u8string(m_state.scripts_loaded.begin(), m_state.scripts_loaded.end())));
+                    return !a.empty() && a == b; // (two spellings of one file)
+                };
+                const bool keep = !m_state.scripts_fresh && !m_state.scripts_loaded.empty() && same_file();
                 m_state.scripts_fresh = false;
                 if (keep) {
-                    (void)m_host->reload_scripts(file);
+                    if (!m_host->reload_scripts(file) && m_host->running_scripts() == 0) {
+                        m_state.scripts_loaded.clear(); // (the reload failed past the point the old ones could run on)
+                    }
                 } else {
                     m_state.scripts_loaded = m_host->load_scripts(file) ? path : std::string();
                 }
