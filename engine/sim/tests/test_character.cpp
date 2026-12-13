@@ -825,14 +825,18 @@ GIANT_TEST("character: climbing, gets up onto a ledge too high to step, its face
     JobSystem jobs(2);
     PhysicsWorld physics(jobs);
     physics.add(ground());
-    // A 1.2 m face at x = 2 (a giant's toes), its top rising back at 34 degrees from there (her instep).
-    physics.add(box({4.0, 0.6, 0.0}, {2.0f, 0.6f, 3.0f}));
+    // A 1.2 m face at x = 2 (a giant's toes), its top rising back at 34 degrees from there (her instep):
+    // one body of two parts, as her foot is one.
     const double a = 34.0 * std::numbers::pi / 180.0;
-    BodyDesc top = box({}, {4.0f, 0.5f, 3.0f});
     const float h = static_cast<float>(a * 0.5);
-    top.rotation = {0.0f, 0.0f, std::sin(h), std::cos(h)};
-    top.position = {2.0 + 4.0 * std::cos(a) + 0.5 * std::sin(a), 1.2 + 4.0 * std::sin(a) - 0.5 * std::cos(a), 0.0};
-    const BodyId slope = physics.add(top);
+    BodyDesc foot;
+    foot.position = {4.0, 0.6, 0.0};
+    foot.parts.push_back({BoxShape{{2.0f, 0.6f, 3.0f}}});
+    foot.parts.push_back({BoxShape{{4.0f, 0.5f, 3.0f}},
+                          {static_cast<float>(-2.0 + 4.0 * std::cos(a) + 0.5 * std::sin(a)),
+                           static_cast<float>(0.6 + 4.0 * std::sin(a) - 0.5 * std::cos(a)), 0.0f},
+                          {0.0f, 0.0f, std::sin(h), std::cos(h)}});
+    const BodyId slope = physics.add(foot);
     CharacterDesc desc;
     desc.position = {0.0, 0.0, 0.0};
     const CharacterId walker = physics.add_character(desc);
@@ -856,4 +860,58 @@ GIANT_TEST("character: climbing, gets up onto a ledge too high to step, its face
     run(physics, 1.0);
     s = state(physics, walker);
     GIANT_CHECK(s.on_ground && s.position.y > 1.5);
+}
+
+GIANT_TEST("character: rolls off a box's edge it stands on past; climbing, no vault onto a table past its leg or partway up steep stairs") {
+    JobSystem jobs(2);
+    PhysicsWorld physics(jobs);
+    physics.add(ground());
+    // A 2 m block to x = 2: a character put down with its middle 0.15 m past the edge falls off.
+    physics.add(box({0.0, 1.0, 0.0}, {2.0f, 1.0f, 2.0f}));
+    CharacterDesc desc;
+    desc.position = {2.15, 2.05, 0.0};
+    const CharacterId edge = physics.add_character(desc);
+    run(physics, 2.0);
+    CharacterState s = state(physics, edge);
+    GIANT_CHECK(s.position.y < 0.1 && s.on_ground);
+    physics.remove_character(edge);
+    // A table at z = 10: a 0.1 m leg at x = 2, its top (0.76 m, 0.05 thick) reaching on to x = 3.
+    physics.add(box({2.05, 0.355, 10.0}, {0.05f, 0.355f, 0.05f}));
+    physics.add(box({2.5, 0.735, 10.0}, {0.5f, 0.025f, 0.6f}));
+    desc.position = {0.5, 0.0, 10.0};
+    const CharacterId diner = physics.add_character(desc);
+    CharacterInput in{{1.5f, 0.0f, 0.0f}};
+    in.climb = true;
+    physics.set_character_input(diner, in);
+    bool mantled = false;
+    for (int i = 0; i < 2 * 60; ++i) {
+        physics.step(1.0 / 60.0);
+        mantled = mantled || state(physics, diner).mantling;
+    }
+    GIANT_CHECK(!mantled && state(physics, diner).position.y < 0.3);
+    physics.remove_character(diner);
+    // Stairs at z = 20 (0.2 m rise, 0.2 m run, from x = 1): run up with climb on, never mantled, as fast as without.
+    for (int k = 0; k < 20; ++k) {
+        const double top = 0.2 * (k + 1);
+        physics.add(box({1.0 + 0.2 * k + 0.1 + 2.0, top * 0.5, 20.0}, {2.1f, static_cast<float>(top * 0.5), 1.0f}));
+    }
+    const auto up_stairs = [&](bool climb) {
+        CharacterDesc d;
+        d.position = {0.0, 0.0, 20.0};
+        const CharacterId c = physics.add_character(d);
+        CharacterInput go{{4.0f, 0.0f, 0.0f}};
+        go.climb = climb;
+        physics.set_character_input(c, go);
+        bool any = false;
+        for (int i = 0; i < 60; ++i) {
+            physics.step(1.0 / 60.0);
+            any = any || state(physics, c).mantling;
+        }
+        const double x = state(physics, c).position.x;
+        physics.remove_character(c);
+        return std::pair{x, any};
+    };
+    const auto [plain, plain_mantled] = up_stairs(false);
+    const auto [climbing, climb_mantled] = up_stairs(true);
+    GIANT_CHECK(!plain_mantled && !climb_mantled && plain > 2.0 && std::fabs(climbing - plain) < 0.3);
 }
