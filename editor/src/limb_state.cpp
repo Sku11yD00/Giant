@@ -170,7 +170,7 @@ void LimbState::update(const Around& around) {
             her->skinned = skinned;
             const MeshLibrary::Skinned& sk = *skinned;
             const anim::ReachJoints reach_joints = anim::find_reach_joints(sk.skeleton);
-            her->limbs.assign(sk.capsules.size(), {});
+            her->limbs.assign(sk.capsules.size() + sk.hulls.size(), {}); // (the feet's hulls after the capsules)
             for (usize i = 0; i < sk.capsules.size(); ++i) {
                 const anim::BoneCapsule& b = sk.capsules[i];
                 Limb& limb = her->limbs[i];
@@ -246,15 +246,38 @@ void LimbState::update(const Around& around) {
             if (const HandState::Hand* h = around.hands->find(id); h != nullptr && h->palm_made) hand = h->joints.hand[h->side];
         }
         u32 has = 0;
-        for (usize i = 0; i < sk.capsules.size() && i < her.limbs.size(); ++i) {
-            const anim::BoneCapsule& b = sk.capsules[i];
+        for (usize i = 0; i < her.limbs.size(); ++i) {
             Limb& limb = her.limbs[i];
-            bool wanted = b.joint < model.size() && finite(root.position);
+            // A foot's hull (anim::fit_hull: flat under, toes in), turned as the foot is; it stands for the
+            // capsules of the foot and its toes.
+            const bool is_hull = i >= sk.capsules.size();
+            const anim::BoneHull* hull = is_hull && i - sk.capsules.size() < sk.hulls.size() ? &sk.hulls[i - sk.capsules.size()] : nullptr;
+            if (is_hull && hull == nullptr) continue;
+            const u32 joint = is_hull ? hull->joint : sk.capsules[i].joint;
+            bool wanted = joint < model.size() && finite(root.position);
+            if (!is_hull) {
+                for (const anim::BoneHull& h : sk.hulls) wanted = wanted && !under(sk.skeleton, joint, h.joint);
+            }
             float radius = 0.0f;
             DVec3 middle{};
             Vec3 way{0.0f, 1.0f, 0.0f};
             float half = 0.0f;
-            if (wanted) {
+            Quat hull_turn{};
+            Vec3 hull_scale{};
+            if (wanted && is_hull) {
+                const Mat4& m = model[joint];
+                const anim::JointTransform t = anim::decompose(m);
+                hull_scale = t.scale * scale;
+                float extent = 0.0f;
+                for (const Vec3& p : hull->points) extent = std::max(extent, length(p));
+                radius = extent * std::max({std::fabs(hull_scale.x), std::fabs(hull_scale.y), std::fabs(hull_scale.z)}) * 0.5f;
+                middle = place(root, apply(m, Vec3{}));
+                hull_turn = normalize(root.rotation * t.rotation);
+                wanted = finite(middle) && std::isfinite(radius) && radius >= m_settings.least_radius && radius <= 10000.0f &&
+                         std::isfinite(hull_scale.x) && std::isfinite(hull_scale.y) && std::isfinite(hull_scale.z) &&
+                         !(hand != anim::k_no_reach_joint && under(sk.skeleton, joint, hand));
+            } else if (wanted) {
+                const anim::BoneCapsule& b = sk.capsules[i];
                 const Mat4& m = model[b.joint];
                 radius = b.radius * stretch(m) * scale;
                 const DVec3 pa = place(root, apply(m, limb.a));
@@ -288,7 +311,7 @@ void LimbState::update(const Around& around) {
             // 4 m or its width more than three times what it moved the frame before, whatever the
             // frame rate: a fast limb keeps its speed, and pushes.)
             const auto send = [&]() {
-                limb.turn = normalize(least_turn(rotate(limb.turn, Vec3{0.0f, 1.0f, 0.0f}), way) * limb.turn);
+                limb.turn = is_hull ? hull_turn : normalize(least_turn(rotate(limb.turn, Vec3{0.0f, 1.0f, 0.0f}), way) * limb.turn);
                 const DVec3 step = middle - limb.at;
                 const double moved = std::sqrt(dot(step, step));
                 if (moved > std::max(4.0, 2.0 * static_cast<double>(radius)) + 3.0 * limb.moved) {
@@ -321,14 +344,21 @@ void LimbState::update(const Around& around) {
                 continue;
             }
             sim::BodyDesc desc;
-            desc.parts.push_back({sim::CapsuleShape{half, radius}, {}, {}});
+            if (is_hull) {
+                sim::ConvexShape shape;
+                shape.points.reserve(hull->points.size());
+                for (const Vec3& p : hull->points) shape.points.push_back({p.x * hull_scale.x, p.y * hull_scale.y, p.z * hull_scale.z});
+                desc.parts.push_back({std::move(shape), {}, {}});
+            } else {
+                desc.parts.push_back({sim::CapsuleShape{half, radius}, {}, {}});
+            }
             desc.motion = sim::Motion::kinematic;
             desc.friction = 0.9f;
             desc.user = id;
             // Made again at its new size where the old one is, then sent on like any other (what
             // stands on it goes on with it); a first one where its bone is.
             if (!have) {
-                limb.turn = along_y(way);
+                limb.turn = is_hull ? hull_turn : along_y(way);
                 limb.at = middle;
                 limb.moved = 0.0;
             }

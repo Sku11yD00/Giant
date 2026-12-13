@@ -175,6 +175,20 @@ struct BoneCapsule {
 std::vector<BoneCapsule> fit_capsules(const Skeleton& skeleton, std::span<const Vec3> bind_positions,
                                       std::span<const u16> dominant, usize min_vertices = 8);
 
+// A part's hit shape where a capsule fits it badly (a foot: flat under, wide at the toes,
+// sloping over the top): the convex shape round the vertices `joint` and every joint under it
+// move most, in `joint`'s space, as the farthest of them along k_hull_directions ways spread
+// over the sphere (corners kept, the rest of a flat face left out).
+struct BoneHull {
+    u32 joint = 0;
+    std::vector<Vec3> points;
+    bool operator==(const BoneHull&) const = default;
+};
+inline constexpr usize k_hull_directions = 64;
+// None (no points) when fewer than `min_vertices` are moved by it, or they lie in a plane.
+BoneHull fit_hull(const Skeleton& skeleton, std::span<const Vec3> bind_positions, std::span<const u16> dominant, u32 joint,
+                  usize min_vertices = 8);
+
 // The inverse of an affine matrix (its last row 0 0 0 1); the identity when
 // it has none (a zero scale).
 Mat4 affine_inverse(const Mat4& m);

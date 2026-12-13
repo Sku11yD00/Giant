@@ -428,6 +428,67 @@ float percentile(std::vector<float>& values, float share) {
 
 } // namespace
 
+BoneHull fit_hull(const Skeleton& skeleton, std::span<const Vec3> bind_positions, std::span<const u16> dominant, u32 joint,
+                  usize min_vertices) {
+    BoneHull out;
+    out.joint = joint;
+    const usize n = skeleton.size();
+    if (joint >= n || skeleton.inverse_bind.size() != n || skeleton.parents.size() != n || dominant.size() != bind_positions.size()) {
+        return out;
+    }
+    // The joint and every joint under it (parents come before their children).
+    std::vector<bool> under(n, false);
+    under[joint] = true;
+    for (usize j = joint + 1; j < n; ++j) {
+        const i32 p = skeleton.parents[j];
+        under[j] = p >= 0 && under[static_cast<usize>(p)];
+    }
+    const Mat4& to_joint = skeleton.inverse_bind[joint];
+    std::vector<Vec3> local;
+    for (usize v = 0; v < bind_positions.size(); ++v) {
+        if (dominant[v] < n && under[dominant[v]] && finite(bind_positions[v])) local.push_back(transform_point(to_joint, bind_positions[v]));
+    }
+    if (local.size() < std::max<usize>(min_vertices, 4)) return out;
+    // The farthest along each of k_hull_directions ways (a Fibonacci sphere), each point once.
+    std::vector<u32> chosen;
+    for (usize d = 0; d < k_hull_directions; ++d) {
+        const float y = 1.0f - 2.0f * (static_cast<float>(d) + 0.5f) / static_cast<float>(k_hull_directions);
+        const float r = std::sqrt(std::max(0.0f, 1.0f - y * y));
+        const float a = 2.39996323f * static_cast<float>(d); // the golden angle
+        const Vec3 way{r * std::cos(a), y, r * std::sin(a)};
+        u32 best = 0;
+        for (usize i = 1; i < local.size(); ++i) {
+            if (dot(local[i], way) > dot(local[best], way)) best = static_cast<u32>(i);
+        }
+        if (std::find(chosen.begin(), chosen.end(), best) == chosen.end()) chosen.push_back(best);
+    }
+    std::vector<Vec3> points;
+    for (const u32 i : chosen) points.push_back(local[i]);
+    // Not flat: some point well off the plane through the widest triangle of them (a hull needs a volume).
+    bool solid = false;
+    if (points.size() >= 4) {
+        usize b = 0, c = 0;
+        for (usize i = 1; i < points.size(); ++i) {
+            if (length(points[i] - points[0]) > length(points[b] - points[0])) b = i;
+        }
+        const float extent = length(points[b] - points[0]);
+        float widest = 0.0f;
+        for (usize i = 1; i < points.size(); ++i) {
+            const float area = length(cross(points[b] - points[0], points[i] - points[0]));
+            if (area > widest) {
+                widest = area;
+                c = i;
+            }
+        }
+        if (extent > 0.0f && widest > 1e-6f * extent * extent) {
+            const Vec3 unit = normalize_or_zero(cross(points[b] - points[0], points[c] - points[0]));
+            for (const Vec3& p : points) solid = solid || std::fabs(dot(p - points[0], unit)) > 1e-3f * extent;
+        }
+    }
+    if (solid) out.points = std::move(points);
+    return out;
+}
+
 std::vector<BoneCapsule> fit_capsules(const Skeleton& skeleton, std::span<const Vec3> bind_positions,
                                       std::span<const u16> dominant, usize min_vertices) {
     std::vector<BoneCapsule> out;

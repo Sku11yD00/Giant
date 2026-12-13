@@ -399,6 +399,51 @@ GIANT_TEST("anim: bone capsules fit round the vertices each joint moves most, al
     GIANT_CHECK(fit_capsules(s, points, std::span<const u16>(dominant.data(), 3)).empty());
 }
 
+GIANT_TEST("anim: a part's hull holds the vertices it and the joints under it move most, flat faces kept flat, in its space") {
+    const Skeleton s = arm(); // shoulder at 0, elbow (its child) at 1 m up
+    std::vector<Vec3> points;
+    std::vector<u16> dominant;
+    // A box 0.4 by 0.2 by 0.6 m over the elbow (the elbow's vertices), a grid on each face; and the shoulder's,
+    // below, left out of the elbow's hull but in the shoulder's (the elbow is under it).
+    for (int i = 0; i <= 4; ++i) {
+        for (int j = 0; j <= 4; ++j) {
+            const float u = static_cast<float>(i) / 4.0f, v = static_cast<float>(j) / 4.0f;
+            for (const Vec3 p : {Vec3{-0.2f + 0.4f * u, 1.0f, -0.3f + 0.6f * v}, Vec3{-0.2f + 0.4f * u, 1.2f, -0.3f + 0.6f * v},
+                                 Vec3{-0.2f, 1.0f + 0.2f * u, -0.3f + 0.6f * v}, Vec3{0.2f, 1.0f + 0.2f * u, -0.3f + 0.6f * v}}) {
+                points.push_back(p);
+                dominant.push_back(1);
+            }
+        }
+    }
+    points.push_back({0.0f, 0.5f, 0.0f});
+    dominant.push_back(0);
+    const BoneHull elbow = fit_hull(s, points, dominant, 1);
+    GIANT_CHECK(elbow.joint == 1 && elbow.points.size() >= 8 && elbow.points.size() <= k_hull_directions);
+    // In the elbow's space (its origin at 1 m up): the box from 0 to 0.2 m up, every corner in, nothing outside.
+    Vec3 lo{1e9f, 1e9f, 1e9f}, hi{-1e9f, -1e9f, -1e9f};
+    for (const Vec3& p : elbow.points) {
+        lo = {std::min(lo.x, p.x), std::min(lo.y, p.y), std::min(lo.z, p.z)};
+        hi = {std::max(hi.x, p.x), std::max(hi.y, p.y), std::max(hi.z, p.z)};
+    }
+    GIANT_CHECK(std::fabs(lo.x + 0.2f) < 1e-4f && std::fabs(hi.x - 0.2f) < 1e-4f && std::fabs(lo.y) < 1e-4f && std::fabs(hi.y - 0.2f) < 1e-4f &&
+                std::fabs(lo.z + 0.3f) < 1e-4f && std::fabs(hi.z - 0.3f) < 1e-4f);
+    // The shoulder's holds the elbow's too (under it), and its own point below.
+    const BoneHull shoulder = fit_hull(s, points, dominant, 0);
+    float lowest = 1e9f;
+    for (const Vec3& p : shoulder.points) lowest = std::min(lowest, p.y);
+    GIANT_CHECK(!shoulder.points.empty() && std::fabs(lowest - 0.5f) < 1e-4f);
+    // Flat (all in one plane), too few, a joint past the skeleton or mismatched sizes: none.
+    std::vector<Vec3> flat;
+    std::vector<u16> flat_dominant;
+    for (int i = 0; i < 25; ++i) {
+        flat.push_back({static_cast<float>(i % 5), 1.0f, static_cast<float>(i / 5)});
+        flat_dominant.push_back(1);
+    }
+    GIANT_CHECK(fit_hull(s, flat, flat_dominant, 1).points.empty());
+    GIANT_CHECK(fit_hull(s, points, dominant, 1, 1000).points.empty() && fit_hull(s, points, dominant, 7).points.empty());
+    GIANT_CHECK(fit_hull(s, points, std::span<const u16>(dominant.data(), 3), 1).points.empty());
+}
+
 namespace {
 
 // Morph target `target` going from `from` to `to` over a second.

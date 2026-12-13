@@ -4474,7 +4474,16 @@ measured (no such town in a test yet; a layer of their own that is not
 tested against fixed bodies is the answer if it shows). Nothing while not
 simulating. Nothing view-dependent (a headset changes nothing). View
 state: not saved (they follow from the scene, the poses and the sizes).
-Left open: the bodies are capsules, not her skin (a hand's width off at
+Her feet are not capsules: each foot (`find_reach_joints`) gets a convex
+hull fitted at import to the skin its joint and its toes carry
+(`anim::fit_hull`: the farthest vertex along 64 directions, in the foot
+joint's bind space), turned and scaled with the foot joint, standing for
+the capsules of the foot and its toes. So her sole is flat, her toes are
+solid to their tips (a capsule ran short of them and round over them) and
+her instep is a slope the player stands on and climbs onto, not a curve
+they slide off. One hull body a foot, the same cost as a capsule. Toes
+that bend ride the foot's hull as it is.
+Left open: the other bodies are capsules, not her skin (a hand's width off at
 her waist, round where she is flat), and trail the drawn pose by a step;
 a giant with a body of its own (`fixed`, `dynamic`) keeps that and gets no
 limbs; a limb swung fast through the player pushes them out by the
