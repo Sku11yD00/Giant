@@ -834,23 +834,18 @@ def physics_gate(tool, call, check):
         return e["simulated"]["position"] if "simulated" in e else e["position"]
 
     def fall(entity, rest_y, what):
-        # Frames move it (no step_physics): about 2 s of falling, then a moment to fall asleep.
-        # Judged by the physics steps taken (15 s of them), not the clock: a frame takes at most
-        # a few steps, so on a slow software GPU (seconds a frame) 2 minutes of clock were only
-        # ~3 s of physics. The clock bound only stops a hang.
+        # Frames move it (no step_physics): about 2 s of falling, then still long enough to
+        # sleep. Judged by the clock, so a slow software GPU only takes longer, and a frame
+        # rate with no vsync cannot run out (CI's debug build on a software GPU draws a frame
+        # in 2 to 3 s: 2 minutes was only about 40 frames, too few to settle and sleep).
         started = time.monotonic()
-        first = tool("get_physics")["steps"]
         y = None
-        state = None
-        while time.monotonic() - started < 1200:
+        while time.monotonic() - started < 360:
             call("ping")
             y = where(entity)[1]
-            state = tool("get_physics")
-            if abs(y - rest_y) < 0.03 and state["active"] == 0:
+            if abs(y - rest_y) < 0.03 and tool("get_physics")["active"] == 0:
                 return
-            if state["steps"] - first > 15 * 60:
-                break
-        check(False, f"{what}: comes to rest at y {rest_y} in real time, at {y}, physics {state}")
+        check(False, f"{what}: comes to rest at y {rest_y} in real time, at {y}")
 
     fall(ball, 0.5, "the ball")
     state = tool("get_physics")

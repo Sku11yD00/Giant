@@ -149,6 +149,26 @@ inline ai::Json skin_schema() {
              "left out keep their value (the defaults when it was not skin). Not on the ground."}};
 }
 
+// An image file a look names over MCP (`given`, any spelling) into `to`: "" clears it;
+// otherwise returns what is wrong (`what`: no such file), or "".
+inline std::string look_image(const std::string& given, const char* what, std::string& to) {
+    if (given.empty()) {
+        to.clear();
+        return {};
+    }
+    const std::string path = MeshLibrary::normalize(given);
+    std::string file = path;
+    u32 image = 0;
+    TextureLibrary::split_image_ref(path, file, image);
+    std::error_code ec;
+    const std::u8string utf8(file.begin(), file.end());
+    if (!std::filesystem::is_regular_file(std::filesystem::path(utf8), ec)) {
+        return std::string(what) + ": no file " + path;
+    }
+    to = path;
+    return {};
+}
+
 // Applies `json` (skin_schema) to `skin`; returns what is wrong (a detail
 // map file that does not exist), or "".
 inline std::string apply_skin(const ai::Json& json, std::optional<world::SkinLook>& skin) {
@@ -171,37 +191,13 @@ inline std::string apply_skin(const ai::Json& json, std::optional<world::SkinLoo
     s.displacement_depth = json.value("displacement_depth", s.displacement_depth);
     s.relief_levels = json.value("relief_levels", s.relief_levels);
     if (const auto detail = json.find("detail_normal"); detail != json.end()) {
-        const std::string given = detail->get<std::string>();
-        if (given.empty()) {
-            s.detail_normal.clear();
-        } else {
-            const std::string path = MeshLibrary::normalize(given);
-            std::string file = path;
-            u32 image = 0;
-            TextureLibrary::split_image_ref(path, file, image);
-            std::error_code ec;
-            const std::u8string utf8(file.begin(), file.end());
-            if (!std::filesystem::is_regular_file(std::filesystem::path(utf8), ec)) {
-                return "skin.detail_normal: no file " + path;
-            }
-            s.detail_normal = path;
+        if (std::string bad = look_image(detail->get<std::string>(), "skin.detail_normal", s.detail_normal); !bad.empty()) {
+            return bad;
         }
     }
     if (const auto map = json.find("displacement"); map != json.end()) {
-        const std::string given = map->get<std::string>();
-        if (given.empty()) {
-            s.displacement.clear();
-        } else {
-            const std::string path = MeshLibrary::normalize(given);
-            std::string file = path;
-            u32 image = 0;
-            TextureLibrary::split_image_ref(path, file, image);
-            std::error_code ec;
-            const std::u8string utf8(file.begin(), file.end());
-            if (!std::filesystem::is_regular_file(std::filesystem::path(utf8), ec)) {
-                return "skin.displacement: no file " + path;
-            }
-            s.displacement = path;
+        if (std::string bad = look_image(map->get<std::string>(), "skin.displacement", s.displacement); !bad.empty()) {
+            return bad;
         }
     }
     skin = std::move(s);
@@ -304,6 +300,28 @@ inline ai::Json hair_cards_schema() {
     const auto number = [](double lo, double hi, const char* description) {
         return ai::Json{{"type", "number"}, {"minimum", lo}, {"maximum", hi}, {"description", description}};
     };
+    const auto path = [](const char* description) {
+        return ai::Json{{"type", "string"}, {"maxLength", world::k_max_mesh_path_bytes}, {"description", description}};
+    };
+    const auto color = [](const char* description) {
+        return ai::Json{{"type", "array"},
+                        {"items", {{"type", "number"}, {"minimum", 0}, {"maximum", 1}}},
+                        {"minItems", 3},
+                        {"maxItems", 3},
+                        {"description", description}};
+    };
+    const ai::Json dye = {
+        {"type", "object"},
+        {"additionalProperties", false},
+        {"properties",
+         {{"color", color("The dye, linear RGB. Default white.")},
+          {"strength", number(0, 1, "How much of it shows at its peak. Default 0 (none).")},
+          {"from", number(0, 1, "The lowest strand ID it dyes. Default 0.1.")},
+          {"peak", number(0, 1, "The ID it dyes wholly (from <= peak <= to). Default 0.2.")},
+          {"to", number(0, 1, "The highest strand ID it dyes. Default 0.3.")},
+          {"root_mask", number(0, 1, "How much of it is kept to the tips by the root map (none at the "
+                                     "roots). Default 0.")},
+          {"root_mask_invert", number(0, 1, "Turns that toward the roots instead. Default 0.")}}}};
     return {{"type", "object"},
             {"additionalProperties", false},
             {"properties",
@@ -324,7 +342,36 @@ inline ai::Json hair_cards_schema() {
               {"along_u", {{"type", "boolean"},
                            {"description", "The strands run along the uvs' u, not v. Default false."}}},
               {"flip", {{"type", "boolean"},
-                        {"description", "The roots are at 1 of the uvs, not 0. Default false."}}}}},
+                        {"description", "The roots are at 1 of the uvs, not 0. Default false."}}},
+              {"flow_map", path("Character Creator's Hair Flow Map: each texel's strand direction (red along "
+                                "+u, green up the image, as a normal map's slopes; linear), turning both "
+                                "highlights with the strands. \"\" for none (the default: the cards' uvs).")},
+              {"flow_green_down", {{"type", "boolean"},
+                                   {"description", "The flow map's green points down the image "
+                                                   "(Character Creator's TangentMapFlipGreen). Default false."}}},
+              {"root_map", path("Character Creator's Hair Root Map: grey, 0 at a strand's root to 1 at its "
+                                "tip (linear), in the uvs' place for root_darkness, root_tip and the dyes. "
+                                "\"\" for none.")},
+              {"id_map", path("Character Creator's Hair ID Map: grey, each strand's own number (linear), in "
+                              "place of the hashed strands for variation, the ID shifts and the dyes. \"\" "
+                              "for none.")},
+              {"id_shift_dark", number(-0.5, 0.5, "With an id_map: how far the highlights of strands of ID "
+                                                  "0 move on top of shift. Default 0.")},
+              {"id_shift_light", number(-0.5, 0.5, "The same for strands of ID 1 (between: blended). "
+                                                   "Default 0.")},
+              {"recolor", number(0, 1, "How much of the colour map gives way to a colour made from its "
+                                       "lightness (root_tip and the dyes): 0 the map as painted (the "
+                                       "default), 1 all of it.")},
+              {"root_tip", number(0, 1, "Of that colour, how much is the blend from root_color to "
+                                        "tip_color. Default 1.")},
+              {"root_color", color("The roots' colour, linear RGB.")},
+              {"tip_color", color("The tips' colour, linear RGB.")},
+              {"dyes", {{"type", "array"},
+                        {"maxItems", 2},
+                        {"items", dye},
+                        {"description", "Up to two dyes over the recoloured strands, by the id_map (none "
+                                        "without one). Given, the list replaces both (one: the second "
+                                        "is none)."}}}}},
             {"description",
              "Hair on cards (characters): strips of mesh with the hair painted on them, lit as hair (two "
              "highlights across the strands, soft wrapped light, light glowing through from behind), not as "
@@ -337,11 +384,12 @@ inline ai::Json hair_cards_schema() {
              "off. Not on the ground."}};
 }
 
-// (Nothing here can fail either.)
-inline void apply_hair_cards(const ai::Json& json, std::optional<world::HairCardLook>& cards) {
+// Returns what is wrong (a map file that does not exist, a dye whose peak is out of its
+// range), or "".
+inline std::string apply_hair_cards(const ai::Json& json, std::optional<world::HairCardLook>& cards) {
     if (!json.value("on", true)) {
         cards.reset();
-        return;
+        return {};
     }
     world::HairCardLook h = cards.value_or(world::HairCardLook{});
     h.shine = json.value("shine", h.shine);
@@ -354,7 +402,45 @@ inline void apply_hair_cards(const ai::Json& json, std::optional<world::HairCard
     h.depth_shade = json.value("depth_shade", h.depth_shade);
     h.along_u = json.value("along_u", h.along_u);
     h.flip = json.value("flip", h.flip);
+    const struct {
+        const char* key;
+        std::string* to;
+    } images[] = {{"flow_map", &h.flow_map}, {"root_map", &h.root_map}, {"id_map", &h.id_map}};
+    for (const auto& image : images) {
+        if (const auto given = json.find(image.key); given != json.end()) {
+            const std::string what = std::string("hair_cards.") + image.key;
+            if (std::string bad = look_image(given->get<std::string>(), what.c_str(), *image.to); !bad.empty()) return bad;
+        }
+    }
+    h.flow_green_down = json.value("flow_green_down", h.flow_green_down);
+    h.id_shift_dark = json.value("id_shift_dark", h.id_shift_dark);
+    h.id_shift_light = json.value("id_shift_light", h.id_shift_light);
+    h.recolor = json.value("recolor", h.recolor);
+    h.root_tip = json.value("root_tip", h.root_tip);
+    const auto vec3 = [](const ai::Json& c) { return Vec3{c[0].get<float>(), c[1].get<float>(), c[2].get<float>()}; };
+    if (const auto c = json.find("root_color"); c != json.end()) h.root_color = vec3(*c);
+    if (const auto c = json.find("tip_color"); c != json.end()) h.tip_color = vec3(*c);
+    if (const auto dyes = json.find("dyes"); dyes != json.end()) {
+        for (usize i = 0; i < 2; ++i) {
+            world::HairDye dye;
+            if (i < dyes->size()) {
+                const ai::Json& d = (*dyes)[i];
+                if (const auto c = d.find("color"); c != d.end()) dye.color = vec3(*c);
+                dye.strength = d.value("strength", dye.strength);
+                dye.from = d.value("from", dye.from);
+                dye.peak = d.value("peak", dye.peak);
+                dye.to = d.value("to", dye.to);
+                dye.root_mask = d.value("root_mask", dye.root_mask);
+                dye.root_mask_invert = d.value("root_mask_invert", dye.root_mask_invert);
+                if (!(dye.from <= dye.peak && dye.peak <= dye.to)) {
+                    return "hair_cards.dyes[" + std::to_string(i) + "]: peak must lie from `from` to `to`";
+                }
+            }
+            h.dyes[i] = dye;
+        }
+    }
     cards = h;
+    return {};
 }
 
 inline ai::Json hair_cards_json(const world::HairCardLook& h) {
@@ -368,6 +454,32 @@ inline ai::Json hair_cards_json(const world::HairCardLook& h) {
                   {"depth_shade", h.depth_shade}};
     if (h.along_u) j["along_u"] = true;
     if (h.flip) j["flip"] = true;
+    // (Character Creator's maps and colours: only when set, as in scene files.)
+    const world::HairCardLook d;
+    const auto vec3 = [](const Vec3& v) { return ai::Json::array({v.x, v.y, v.z}); };
+    if (!h.flow_map.empty()) j["flow_map"] = h.flow_map;
+    if (h.flow_green_down) j["flow_green_down"] = true;
+    if (!h.root_map.empty()) j["root_map"] = h.root_map;
+    if (!h.id_map.empty()) j["id_map"] = h.id_map;
+    if (h.id_shift_dark != d.id_shift_dark) j["id_shift_dark"] = h.id_shift_dark;
+    if (h.id_shift_light != d.id_shift_light) j["id_shift_light"] = h.id_shift_light;
+    if (h.recolor != d.recolor) j["recolor"] = h.recolor;
+    if (h.root_tip != d.root_tip) j["root_tip"] = h.root_tip;
+    if (h.root_color != d.root_color) j["root_color"] = vec3(h.root_color);
+    if (h.tip_color != d.tip_color) j["tip_color"] = vec3(h.tip_color);
+    if (h.dyes[0] != d.dyes[0] || h.dyes[1] != d.dyes[1]) {
+        ai::Json dyes = ai::Json::array();
+        for (const world::HairDye& dye : h.dyes) {
+            dyes.push_back({{"color", vec3(dye.color)},
+                            {"strength", dye.strength},
+                            {"from", dye.from},
+                            {"peak", dye.peak},
+                            {"to", dye.to},
+                            {"root_mask", dye.root_mask},
+                            {"root_mask_invert", dye.root_mask_invert}});
+        }
+        j["dyes"] = std::move(dyes);
+    }
     return j;
 }
 
@@ -390,7 +502,7 @@ inline std::string apply_skin_and_eye(const ai::Json& args, world::Material& mat
         }
     }
     if (args.contains("hair_cards")) {
-        apply_hair_cards(args["hair_cards"], material.hair_cards);
+        if (std::string bad = apply_hair_cards(args["hair_cards"], material.hair_cards); !bad.empty()) return bad;
         if (material.hair_cards) {
             material.skin.reset();
             material.eye.reset();

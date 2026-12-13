@@ -107,12 +107,20 @@ CcMaterial read_material(const Json& m) {
         }
         if (const Json* images = member(*custom, "Image")) {
             out.micro_normal = inside(member(*images, "MicroNormal"));
+            out.hair_flow = inside(member(*images, "Hair Flow Map"));
+            out.hair_root = inside(member(*images, "Hair Root Map"));
+            out.hair_id = inside(member(*images, "Hair ID Map"));
         }
         if (const Json* variables = member(*custom, "Variable"); variables != nullptr && variables->is_object()) {
-            for (auto it = variables->begin(); it != variables->end() && out.numbers.size() < 512; ++it) {
-                if (!it->is_number()) continue;
-                const double value = it->get<double>();
-                if (std::isfinite(value)) out.numbers.emplace(it.key(), value);
+            for (auto it = variables->begin(); it != variables->end() && out.numbers.size() + out.triples.size() < 512; ++it) {
+                if (it->is_number()) {
+                    const double value = it->get<double>();
+                    if (std::isfinite(value)) out.numbers.emplace(it.key(), value);
+                } else if (it->is_array() && it->size() == 3 && (*it)[0].is_number() && (*it)[1].is_number() &&
+                           (*it)[2].is_number()) {
+                    const std::array<double, 3> v{(*it)[0].get<double>(), (*it)[1].get<double>(), (*it)[2].get<double>()};
+                    if (std::isfinite(v[0]) && std::isfinite(v[1]) && std::isfinite(v[2])) out.triples.emplace(it.key(), v);
+                }
             }
         }
     }
@@ -171,6 +179,65 @@ CcMaterial read_material(const Json& m) {
     return out;
 }
 
+// Hair's look from RLHair's numbers and maps (`file`: an image the JSON names as a file of
+// the folder, "" when missing). What the JSON leaves out keeps the engine's default.
+template <class File>
+world::HairCardLook cc_hair_look(const CcMaterial& cc, const File& file) {
+    world::HairCardLook h;
+    const auto unit = [](double v, double lo, double hi) { return static_cast<float>(std::clamp(v, lo, hi)); };
+    // (Colours in bytes, taken as linear as the Blender importer takes them.)
+    const auto color = [&](std::string_view name, const Vec3& otherwise, double strength) {
+        const std::array<double, 3> c = cc.triple(name, {otherwise.x * 255.0, otherwise.y * 255.0, otherwise.z * 255.0});
+        const double s = std::clamp(strength, 0.0, 1.0) / 255.0;
+        return Vec3{unit(c[0] * s, 0.0, 1.0), unit(c[1] * s, 0.0, 1.0), unit(c[2] * s, 0.0, 1.0)};
+    };
+    h.flow_map = file(cc.hair_flow);
+    h.flow_green_down = !h.flow_map.empty() && cc.number("TangentMapFlipGreen", 1.0) > 0.5;
+    h.root_map = file(cc.hair_root);
+    h.id_map = file(cc.hair_id);
+    // Its shine: the white highlight, the coloured one, the light through it (the engine's
+    // backlight of 0.4 is Character Creator's usual 0.2), and whether its occlusion map
+    // shades the lights too.
+    h.shine = unit(cc.number("Specular Strength", h.shine), 0.0, 4.0);
+    h.second_shine = unit(cc.number("Secondary Specular Strength", h.second_shine), 0.0, 4.0);
+    h.backlight = unit(cc.number("Transmission Strength", h.backlight / 2.0) * 2.0, 0.0, 1.0);
+    h.depth_shade = unit(cc.number("AO Map Occlude All Lighting", h.depth_shade), 0.0, 1.0);
+    // Each strand's highlights moved by its ID, from the darkest's to the lightest's.
+    h.id_shift_dark = unit(cc.number("BlackColor Reflection Offset Z", 0.0), -0.5, 0.5);
+    h.id_shift_light = unit(cc.number("WhiteColor Reflection Offset Z", 0.0), -0.5, 0.5);
+    // (Its roots are painted: the engine's own darkening is for hair that has no root map.)
+    if (!h.root_map.empty()) h.root_darkness = 0.0f;
+    // Colour: only when its "change hair colour" is on.
+    h.recolor = unit(cc.number("ActiveChangeHairColor", 0.0), 0.0, 1.0);
+    h.root_tip = unit(cc.number("UseRootTipColor", h.root_tip), 0.0, 1.0);
+    h.root_color = color("RootColor", h.root_color, cc.number("RootColorStrength", 1.0));
+    h.tip_color = color("TipColor", h.tip_color, cc.number("TipColorStrength", 1.0));
+    const bool inverted = cc.number("InvertRootTip", 0.0) > 0.5;
+    if (inverted) std::swap(h.root_color, h.tip_color);
+    const char* const names[2] = {"_1st", "_2nd"};
+    const char* const words[2] = {"1st", "2nd"};
+    for (u32 i = 0; i < 2; ++i) {
+        world::HairDye& dye = h.dyes[i];
+        const std::string at(names[i]);
+        const std::string word(words[i]);
+        dye.color = color(at + " Dye Color", dye.color, 1.0);
+        dye.strength = unit(cc.number(at + " Dye Strength", 0.0), 0.0, 1.0);
+        // (The IDs it dyes, in bytes of the ID map: start, middle, end.)
+        std::array<double, 3> range = cc.triple(at + " Dye Distribution from Grayscale",
+                                                {dye.from * 255.0, dye.peak * 255.0, dye.to * 255.0});
+        for (double& r : range) r = std::clamp(r / 255.0, 0.0, 1.0);
+        std::sort(range.begin(), range.end());
+        dye.from = static_cast<float>(range[0]);
+        dye.peak = static_cast<float>(range[1]);
+        dye.to = static_cast<float>(range[2]);
+        dye.root_mask = unit(cc.number("Mask " + word + " Dye by RootMap", 0.0), 0.0, 1.0);
+        dye.root_mask_invert = unit(cc.number("Invert " + word + " Dye RootMap Mask", 0.0), 0.0, 1.0);
+        // (Its root map read the other way round: the same strands, from the other end.)
+        if (inverted) dye.root_mask_invert = 1.0f - dye.root_mask_invert;
+    }
+    return h;
+}
+
 } // namespace
 
 std::vector<std::string> cc_crease_shapes(std::string_view crease) {
@@ -226,6 +293,11 @@ std::vector<std::string> cc_crease_shapes(std::string_view crease) {
 double CcMaterial::number(std::string_view name, double otherwise) const {
     const auto at = numbers.find(name);
     return at == numbers.end() ? otherwise : at->second;
+}
+
+std::array<double, 3> CcMaterial::triple(std::string_view name, std::array<double, 3> otherwise) const {
+    const auto at = triples.find(name);
+    return at == triples.end() ? otherwise : at->second;
 }
 
 std::optional<CcCharacter> read_cc_character(std::string_view text, std::string& error) {
@@ -298,6 +370,12 @@ std::vector<std::string> cc_image_names(const CcCharacter& character) {
     for (const auto& [name, m] : character.materials) {
         for (const std::string* image : {&m.base_color, &m.normal, &m.roughness, &m.metallic, &m.occlusion, &m.opacity, &m.micro_normal}) {
             if (!image->empty() && std::find(names.begin(), names.end(), *image) == names.end()) names.push_back(*image);
+        }
+        // (Hair's own maps only where they are used: hair cards by its shader.)
+        if (m.shader == CcShader::hair) {
+            for (const std::string* image : {&m.hair_flow, &m.hair_root, &m.hair_id}) {
+                if (!image->empty() && std::find(names.begin(), names.end(), *image) == names.end()) names.push_back(*image);
+            }
         }
         // (A displacement map only where it is used: a skin look's relief.)
         if (takes_skin_look(drawn_as(m.shader, name)) && !m.displacement.empty() && std::find(names.begin(), names.end(), m.displacement) == names.end()) {
@@ -461,9 +539,14 @@ CcPart apply_cc_material(const CcMaterial& cc, std::string_view name, const std:
     case CcShader::hair:
         if (!maps.base_color.empty()) {
             cut_out(0.3f, true);
-            material.hair_cards = world::HairCardLook{};
+            material.hair_cards = cc_hair_look(cc, file);
             material.two_sided = true;
             material.metallic = 0.0f;
+            // (Its roughness map's strength, as the public Blender importer reads it: by its
+            // square root; and its colour map's.)
+            if (!maps.roughness.empty()) material.roughness = unit(std::sqrt(unit(cc.number("Hair Roughness Map Strength", 1.0), 0.0, 1.0)), 0.0, 1.0);
+            const float diffuse = unit(cc.number("Diffuse Strength", 1.0), 0.0, 1.0);
+            material.base_color = {material.base_color.x * diffuse, material.base_color.y * diffuse, material.base_color.z * diffuse};
         }
         break;
     case CcShader::plain:

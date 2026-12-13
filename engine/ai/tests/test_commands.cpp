@@ -259,3 +259,23 @@ GIANT_TEST("commands: history names come in the same order as the history") {
     GIANT_CHECK((f.registry.redo_names() == std::vector<std::string>{"set_value", "bump_value"}));
     GIANT_CHECK(f.registry.redo_history().front().command == "set_value");
 }
+
+GIANT_TEST("commands: the change count moves with each command that may change something, and only those") {
+    Fixture f;
+    const u64 start = f.registry.changes();
+    GIANT_CHECK(f.registry.execute("get_value").ok);
+    GIANT_CHECK(!f.registry.execute("set_then_fail").ok);
+    GIANT_CHECK(!f.registry.execute("nope").ok);
+    GIANT_CHECK(f.registry.changes() == start); // read-only, failed, unknown: nothing changed
+    GIANT_CHECK(f.registry.execute("set_value", {{"value", 3}}).ok);
+    const u64 after_set = f.registry.changes();
+    GIANT_CHECK(after_set > start);
+    GIANT_CHECK(f.registry.undo());
+    GIANT_CHECK(f.registry.changes() > after_set);
+    const u64 after_undo = f.registry.changes();
+    GIANT_CHECK(f.registry.redo());
+    GIANT_CHECK(f.registry.changes() > after_undo);
+    // Recorded or not (game logic), a change is counted.
+    GIANT_CHECK(f.registry.execute("set_value", {{"value", 4}}, {0, false}).ok);
+    GIANT_CHECK(f.registry.changes() > after_undo + 1);
+}

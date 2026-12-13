@@ -202,6 +202,16 @@ struct RecipeChannel {
     std::vector<std::pair<u64, u32>> squares;
 };
 
+// A river's running samples that stand level with a pool's lake (its water within
+// k_level_with_lake of the pool's last, lowest level), next to the pool and within
+// k_lake_level_reach of it either side, not the river's first or last sample. The lake is not walled
+// off from them (recipe_water): it spreads round the river there, where a wall would leave a dry
+// ring round the river inside the lake. For each sample, the first
+// sample of the pool whose lake it stands level with; samples.size() for none.
+inline constexpr float k_level_with_lake = 0.05f;   // metres
+inline constexpr double k_lake_level_reach = 200.0; // metres along the river
+std::vector<usize> level_with_lake(const std::vector<RecipeChannel::Sample>& samples);
+
 // What a recipe's rivers, paths and erode steps need, worked out once for many heights: `channels[i]`
 // for one at `steps[i]`, empty for the other steps.
 struct RecipePrepared {
