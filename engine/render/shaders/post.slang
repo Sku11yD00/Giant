@@ -26,7 +26,7 @@ struct PostPush {
     uint target; // write: the level made, or the histogram's bins
     uint width;  // of what is made (the histogram: the image)
     uint height;
-    uint flags;  // bit 0: the first level down; bit 1: AgX; bit 2: bloom; bit 3: the first level uncapped
+    uint flags;  // bit 0: the first level down; bit 2: bloom; bit 3: the first level uncapped
     float strength; // bloom
     float levels;   // bloom: how many levels make its top
     uint pad[2];
@@ -193,6 +193,6 @@ float4 ps_main(float4 position : SV_Position) : SV_Target {
         }
     }
     light *= f.exposure;
-    const float3 shown = (push.flags & 2u) != 0u ? tone_map_agx(light) : tone_map(light);
+    const float3 shown = tone_map_frame(f, light);
     return float4(shown, 1.0);
 }

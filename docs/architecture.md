@@ -2230,12 +2230,36 @@ cut into tiles, one per world cell, kept in `Scene::terrain`:
     Lamps' light and what glows are added after it and keep their colour.
     Without it a moonlit field came out teal and walls lime, auto exposure
     lifting the sky's blue light on green as if it were day.
-  - **Tone mapping** (`tone_mapper`): Khronos PBR Neutral (default: base
-    colours true until highlights roll off) or AgX (Wrensch's fit of
-    Sobotka's: very bright colours go gently over to white). Middle grey
-    (0.18) shows as about sRGB 105 under PBR Neutral, 129 under AgX. It writes the sRGB image SMAA then
-    smooths. The dust over a flat background (no sky) is tone mapped in
-    shading, with the same tone mapper (`FrameConstants::tone_mapper`).
+  - **Tone mapping** (`tone_mapper`, `shaders/tone_map.slang`): fourteen
+    built-in curves, the ones the big engines ship: Khronos PBR Neutral
+    (default: base colours true until highlights roll off), AgX
+    (Wrensch's fit of Sobotka's: very bright colours go gently over to
+    white) and its Blender looks punchy and golden, ACES (Hill's fit, as
+    Godot and Unity have it) and ACES fast (Narkowicz's, the one most
+    games used, its input scaled by 0.6 as he gives it), Filmic (Hable's, Uncharted 2), Gran Turismo
+    (Uchimura's), Lottes (AMD's), Reinhard (extended) and Reinhard on luminance
+    (hue kept), Unreal classic (Unreal Engine 3's curve, its gamma taken
+    out), Linear (clipped) and an exposure check (Filament's display
+    range: one-stop colour bands, cyan middle grey; no look). Middle grey
+    (0.18) shows as about sRGB 105 under PBR Neutral, 129 under AgX. The
+    look: `tone_white` (the exposed light that comes out white with ACES,
+    Filmic, Lottes and both Reinhards; 0.5 to 64, default 6), `tone_contrast` (stops
+    from middle grey scaled before the curve, 0.5 to 2) and
+    `tone_saturation` (after it, 0 to 2); contrast is per channel, so
+    it moves saturation a little too, as a film's does. Light is held
+    under 65504 before any curve, so a blazing highlight never makes
+    inf / inf. Bad values (NaN, out of range)
+    are clamped or fall back on the CPU. The curve and look go in the
+    frame constants (`FrameConstants::tone_mapper`, `tone`), and every
+    place that tone maps (post, the dust over a flat background, hair and
+    particles over what is shown as it is) calls `tone_map_frame`, a
+    branch on a uniform: switching curves while the game runs makes no
+    pipeline and costs nothing (the editor's Lighting panel has a Look
+    section that does it live). It writes the sRGB image SMAA then
+    smooths. Tony McMapface and Blender's old Filmic need lookup tables
+    and are not built in yet. The look is view state, as all render
+    settings are (not saved with the scene yet; not undoable: the panel's
+    Reset look restores it).
 
   `RenderStats` (`last_frame.exposure` over MCP) gives the multiplier
   used, whether a measurement has come back and the scene's brightness in
@@ -4883,6 +4907,43 @@ shape, in the entity's space. A file that cannot be read is the hair's
 `problem`, and is tried again once the setting changes or nothing wears
 it. A file changed on disk is read again only once its old reading has
 been let go.
+
+### Jiggle and soft parts
+
+Soft parts lag behind the body and spring back (`editor/src/jiggle.h`): a
+damped spring per part toward where the pose puts it, driven by how the
+body's motion through the world speeds up and slows down (moving at a
+steady speed, walking or running, it sits where the pose puts it; a start,
+stop, turn or landing swings it), a giant's swinging slower by the square
+root of her height and straying as far for her size; growing and teleports
+(faster than 60 heights a second) shake nothing. Sub-steps are short
+enough for the spring to stay stable at any size. A soft joint, by name
+(`geometry::soft_joint_name`, by whole words: CC's breasts, a rig's glute
+or belly joints; not "Breastplate" or "Button"), moves itself and what
+hangs under it. Buttocks, belly and thighs have no joints on the usual
+rigs, so the import makes them morphs instead (`geometry::add_soft_parts`):
+three targets a part (x, y, z in bind space, the most in its middle and
+fading smoothly to nothing at its edge), found from the hips, legs and arms
+(`find_reach_joints`; the body's root is the joint all four hang from) and
+the skin round them at rest, only on skin carried by that root below the
+chest, or a thigh above its knee (not an arm, a hand hanging beside a
+thigh, a soft joint's skin, the neck, head or hair). A rig with its own
+glute or belly joints keeps those instead. Each frame the part's middle,
+carried by its anchor joint (the one carrying most of its skin), springs,
+and its offset taken back into bind space through the anchor's skin matrix
+sets the three weights (not those `set_morphs` holds); the joints then bend
+that skin as before. A character posed less often than 15 times a second
+(small on screen) or held (a ragdoll) does not jiggle; one whose spring is
+out is posed until it rests. Cost: a spring per part on the CPU (a few
+dozen sub-steps a frame each), and on the GPU up to six more morph entries
+for each vertex of those parts (where two overlap), in the skinning pass
+that already applies morphs; a humanoid that had no morphs now runs that
+pass's morph lookups. A mesh short of morph slots (512) gets the parts that
+fit, both sides of a pair or neither. Left open: a part's shape does not
+change as it moves (a whole patch slides; no squash), skin carried by
+other joints than the anchor turns its move with them (a little shear when
+a hip is bent far), and clothes over those parts move with them only where
+they are one mesh with the skin.
 
 ## Ballistics (W1a)
 
@@ -8532,8 +8593,11 @@ and load, settings), which also route the real mouse and keys to screens.
 - **Menus** (part 4, editor `game_menus.h`): screens made as JSON in code
   (`menu.pause`, `menu.saves`, `menu.settings`, layer 900) and driven by
   values. In play, Esc no longer stops play (`PlayState::escape_stops`
-  off): it opens the pause menu (resume, save, load, settings, quit to
-  editor). While a menu is open over play, `GameMenus::game_seconds` is 0:
+  off): it opens the pause menu (resume, save, load, controls, settings,
+  quit to editor). Controls (`menu.controls`, from the main menu too)
+  lists the player's own keys and, beside them, the world's binds that
+  have a `label` (world::KeyBind), by key, 24 at most and the rest
+  counted. While a menu is open over play, `GameMenus::game_seconds` is 0:
   the frame loop gives that to the player, physics (bullets and dust
   with it), walkers, animation, cloth, swings, weather, scripts and the
   play clock (audio and the UI's own fades keep real time), the mouse is
