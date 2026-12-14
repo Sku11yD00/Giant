@@ -67,4 +67,15 @@ inline constexpr const char* k_soft_morph_prefix = "soft:";
 // already has soft morphs.
 std::vector<SoftPart> add_soft_parts(const anim::Skeleton& skeleton, std::span<const u16> dominant, SkinnedTriangleMesh& mesh);
 
+// Swell morphs: for each breast joint of the rig (soft_joint_name breast, not under another), one
+// morph target named k_swell_morph_prefix + the joint's name ("swell:CC_Base_L_Breast") that
+// fills the breast out all round at weight 1, by about its own radius: each vertex the joint (and
+// what hangs under it) carries moves out along its normal, leaning a little away from the
+// breast's middle, by its share of that joint's weight (smoothed, the most at the fullest), so
+// the breast grows round, not pointed (scaling the joint itself stretches the skin toward its
+// tip: it carries the tip fully and the base hardly). A growth pulse sets it
+// (AnimationState::set_swell). None when it has one already or no room (k_max_morph_targets).
+inline constexpr const char* k_swell_morph_prefix = "swell:";
+usize add_swell_morphs(const anim::Skeleton& skeleton, SkinnedTriangleMesh& mesh);
+
 } // namespace giant::geometry

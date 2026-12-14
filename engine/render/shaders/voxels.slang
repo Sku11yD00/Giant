@@ -5,6 +5,7 @@
 //
 // Layout: VoxelPush in src/gpu_layout.h.
 #include "voxel_gi.slang"
+#include "tone_map.slang"
 
 struct VoxelPush {
     uint frame;
@@ -60,7 +61,7 @@ float4 ps_main(float4 position : SV_Position) : SV_Target {
             const float3 ambient = ambient_light(f, normal);
             lit = albedo * (sun + ambient) * f.exposure;
         }
-        return float4(lit / (1.0 + lit), 1.0); // simple tone map: a debug view
+        return float4(display_output(f, lit / (1.0 + lit)), 1.0); // simple tone map: a debug view
     }
-    return float4(push.background.rgb, 1.0);
+    return float4(display_output(f, push.background.rgb), 1.0);
 }

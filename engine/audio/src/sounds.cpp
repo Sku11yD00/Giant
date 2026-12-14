@@ -353,6 +353,78 @@ Sound synth_click() {
     return s;
 }
 
+Sound synth_growth_pulse(u32 seed) {
+    Sound s;
+    const float length = 3.0f;
+    const usize n = static_cast<usize>(static_cast<float>(k_sample_rate) * length);
+    s.samples.resize(n);
+    Noise noise(seed);
+    Noise grains(seed * 31u + 7u);
+    const float rate = static_cast<float>(k_sample_rate);
+    // A resonant band (state-variable filter) whose middle glides: the body stretching.
+    float band_low = 0.0f, band_mid = 0.0f;
+    float hiss = 0.0f, hiss_low = 0.0f, rush = 0.0f, rush_low = 0.0f;
+    const float a_hiss = pole(9000.0f), a_hiss_low = pole(2500.0f);
+    const float a_rush = pole(5000.0f), a_rush_low = pole(900.0f);
+    float surge_phase = 0.0f, sub_phase = 0.0f, sub2_phase = 0.0f;
+    std::array<float, 3> ring_phase{};
+    float grain = 0.0f;       // the creak's roughness: short swells of the band
+    float crackle = 0.0f;     // a click's ringing, high
+    float crackle_low = 0.0f;
+    for (usize i = 0; i < n; ++i) {
+        const float t = static_cast<float>(i) / rate;
+        // The surge: a tone falling from 260 Hz to 55 Hz in about a third of a second, with its
+        // octave and fifth, in over 5 ms, dying over half a second (slowed for a giant, still at
+        // 25 Hz and over).
+        const float surge_hz = 55.0f + 205.0f * std::exp(-t / 0.11f);
+        surge_phase += 2.0f * k_pi * surge_hz / rate;
+        const float surge = (std::sin(surge_phase) + 0.45f * std::sin(2.0f * surge_phase) + 0.2f * std::sin(1.5f * surge_phase)) *
+                            std::min(t / 0.005f, 1.0f) * std::exp(-t / 0.45f);
+        // The throb under it: 34 Hz and 47 Hz swelling in 80 ms, beating slowly, fading over two seconds.
+        sub_phase += 2.0f * k_pi * 34.0f / rate;
+        sub2_phase += 2.0f * k_pi * 47.0f / rate;
+        const float throb = (std::sin(sub_phase) + 0.6f * std::sin(sub2_phase)) * (1.0f - std::exp(-t / 0.08f)) *
+                            std::exp(-t / 0.9f) * (0.75f + 0.25f * std::sin(2.0f * k_pi * 5.0f * t));
+        // The stretch: noise through a narrow band gliding from 160 Hz to 620 Hz over 1.3 s, in rough
+        // grains (a creak), loudest at 0.3 s.
+        const float x = noise.next();
+        const float mid_hz = 160.0f + 460.0f * std::min(t / 1.3f, 1.0f);
+        const float f = 2.0f * std::sin(k_pi * mid_hz / rate);
+        const float q = 0.12f;
+        band_low += f * band_mid;
+        const float band_high = x - band_low - q * band_mid;
+        band_mid += f * band_high;
+        if (grains.next() > 0.9985f) grain = 1.0f; // about 35 swells a second
+        grain *= 0.9992f;
+        const float creak = band_mid * (0.35f + 0.65f * grain) * (t / 0.3f) * std::exp(1.0f - t / 0.3f) * std::exp(-t / 1.2f);
+        // A rush of air: bright noise rising to 0.15 s, gone by a second.
+        rush += a_rush * (x - rush);
+        rush_low += a_rush_low * (x - rush_low);
+        const float whoosh = (rush - rush_low) * (t / 0.15f) * std::exp(1.0f - t / 0.15f) * std::exp(-t / 0.5f);
+        // Crackle: sparse high clicks, many at first, fewer by 1.5 s.
+        const float density = 0.004f * std::exp(-t / 0.4f);
+        if (grains.next() * 0.5f + 0.5f < density) crackle = (grains.next() > 0.0f ? 1.0f : -1.0f);
+        hiss += a_hiss * (crackle - hiss);
+        hiss_low += a_hiss_low * (crackle - hiss_low);
+        crackle *= 0.97f;
+        crackle_low = hiss - hiss_low;
+        // The shimmer: a ring at 1.1 kHz with two partials a little off true, wavering, rising from
+        // 0.4 s to its height at 1.4 s and gone by the end.
+        const float ring_hz[3] = {1108.0f, 1663.0f, 2212.0f};
+        float ring = 0.0f;
+        for (usize k = 0; k < 3; ++k) {
+            ring_phase[k] += 2.0f * k_pi * ring_hz[k] * (1.0f + 0.004f * std::sin(2.0f * k_pi * (5.5f + static_cast<float>(k)) * t)) / rate;
+            ring += std::sin(ring_phase[k]) * (k == 0 ? 1.0f : 0.4f / static_cast<float>(k));
+        }
+        const float ring_t = std::max(t - 0.4f, 0.0f);
+        const float shimmer = ring * (ring_t / 1.0f) * std::exp(1.0f - ring_t / 1.0f) * (0.7f + 0.3f * std::sin(2.0f * k_pi * 7.0f * t));
+        const float fade = std::min({t / 0.001f, (length - t) / 0.05f, 1.0f});
+        s.samples[i] = (surge * 0.9f + throb * 0.6f + creak * 1.4f + whoosh * 0.9f + crackle_low * 0.5f + shimmer * 0.06f) * fade;
+    }
+    normalize(s, 1.0f);
+    return s;
+}
+
 Sound synth_tone(float hz, float seconds, float level) {
     Sound s;
     const double len = std::isfinite(seconds) ? std::clamp(static_cast<double>(seconds), 0.0, 60.0) : 0.0;

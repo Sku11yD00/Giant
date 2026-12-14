@@ -20,6 +20,7 @@
 #include <span>
 #include <unordered_map>
 #include <unordered_set>
+#include <set>
 #include <vector>
 
 namespace giant::editor {
@@ -89,6 +90,15 @@ struct SceneFrame {
     };
     std::vector<Face> faces;
     std::vector<render::SkinWrinkles> skin_wrinkles; // the renderer's, one a face (pose_faces)
+    // Animated characters whose skin can glow (a growth pulse): those of `glow_wanted` (set by
+    // the game; null: none) take a slot when their cell is built (at most render::k_max_skin_glows;
+    // one no longer wanted gives its slot up to the next; past them: no glow), their skin looks
+    // name it (their own: the rest share theirs), and the game fills skin_glows, one a slot
+    // (strength 0: none), each frame before the renderer takes it. Whoever changes glow_wanted
+    // redraws the entities it adds or drops (GrowthPulses::take_redraw).
+    const std::set<world::EntityId>* glow_wanted = nullptr;
+    std::vector<world::EntityId> glow_entities;
+    std::vector<render::SkinGlow> skin_glows;
     // Eye materials' looks (render::Material::eye_look), shared and capped
     // the same way.
     std::vector<render::EyeLook> eye_looks;

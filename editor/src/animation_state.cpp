@@ -643,6 +643,63 @@ std::string AnimationState::set_morphs(const world::Scene& scene, const MeshLibr
     return {};
 }
 
+bool AnimationState::set_swell(world::EntityId id, std::span<const std::pair<std::string_view, float>> swell) {
+    const auto it = m_animated.find(id);
+    if (it == m_animated.end() || it->second->skinned == nullptr) return false;
+    Animated& a = *it->second;
+    const std::vector<std::string>& names = a.skinned->skeleton.names;
+    bool same = a.swell_rig == a.skinned.get() && a.swell_names.size() == swell.size();
+    for (usize i = 0; same && i < swell.size(); ++i) {
+        same = a.swell_names[i].data() == swell[i].first.data() && a.swell_names[i].size() == swell[i].first.size();
+    }
+    if (!same) {
+        a.swell_rig = a.skinned.get();
+        a.swell_names.clear();
+        a.swell_found.clear();
+        a.swell_morph_found.clear();
+        const std::vector<geometry::MorphTarget>& targets = a.skinned->clusters().morphs;
+        std::string morph_name;
+        for (const auto& [name, factor] : swell) {
+            const auto at = std::find(names.begin(), names.end(), name);
+            a.swell_names.push_back(name);
+            a.swell_found.push_back(at != names.end() ? static_cast<u32>(at - names.begin()) : anim::k_no_joint);
+            // A joint with a swell morph (a breast) fills out by it, round, not by its scale.
+            morph_name.assign(geometry::k_swell_morph_prefix).append(name);
+            const auto t = std::find_if(targets.begin(), targets.end(), [&](const geometry::MorphTarget& m) { return m.name == morph_name; });
+            a.swell_morph_found.push_back(at != names.end() && t != targets.end() ? static_cast<u32>(t - targets.begin())
+                                              : k_no_swell_morph);
+        }
+    }
+    m_swell_scratch.clear();
+    m_swell_morph_scratch.clear();
+    for (usize i = 0; i < swell.size(); ++i) {
+        const float factor = swell[i].second;
+        if (!std::isfinite(factor) || factor == 1.0f || a.swell_found[i] == anim::k_no_joint) continue;
+        if (a.swell_morph_found[i] != k_no_swell_morph) {
+            // (Weight 1: about its own radius further out all round, as a scale of 2 would.)
+            m_swell_morph_scratch.emplace_back(a.swell_morph_found[i], std::clamp(factor, 0.25f, 4.0f) - 1.0f);
+            continue;
+        }
+        m_swell_scratch.emplace_back(a.swell_found[i], std::clamp(factor, 0.25f, 4.0f));
+    }
+    if (m_swell_scratch == a.swell && m_swell_morph_scratch == a.swell_morphs) return true;
+    a.swell.assign(m_swell_scratch.begin(), m_swell_scratch.end());
+    a.swell_morphs.assign(m_swell_morph_scratch.begin(), m_swell_morph_scratch.end());
+    a.dirty = true;
+    return true;
+}
+
+bool AnimationState::kick_jiggle(world::EntityId id, JiggleKick kick) {
+    const auto it = m_animated.find(id);
+    if (it == m_animated.end() || it->second->skinned == nullptr) return false;
+    if (!std::isfinite(kick.out) || !std::isfinite(kick.up)) return true;
+    Animated& a = *it->second;
+    a.jiggle_kick.out = std::clamp(a.jiggle_kick.out + kick.out, -4.0f, 4.0f);
+    a.jiggle_kick.up = std::clamp(a.jiggle_kick.up + kick.up, -4.0f, 4.0f);
+    a.changed = true;
+    return true;
+}
+
 std::string AnimationState::hold_pose(const world::Scene& scene, const MeshLibrary& meshes, world::EntityId id) {
     const world::Entity* e = scene.find(id);
     if (e == nullptr) return "no entity " + std::to_string(id);
@@ -959,6 +1016,9 @@ void AnimationState::pose(Timed timed) {
                     const float t = 1.0f - a.rise_left / a.rise_seconds;
                     anim::blend(a.rise_from, a.local, t * t * (3.0f - 2.0f * t), a.local); // eased at both ends
                 }
+                for (const auto& [joint, factor] : a.swell) {
+                    if (!a.held_pose && joint < a.local.size()) a.local[joint].scale = a.local[joint].scale * factor;
+                }
                 if (!a.held_pose) {
                     if (a.reaching) {
                         anim::apply_reach(s.skeleton, a.reach_joints, a.reach, a.local, a.model);
@@ -981,10 +1041,14 @@ void AnimationState::pose(Timed timed) {
                         anim::model_matrices(s.skeleton, s.skeleton.rest, rest);
                         a.jiggles = jiggle_joints(s.skeleton, rest);
                     }
-                    if (!a.jiggles.empty()) jiggle_step(jiggle_settings, a.jiggles, a.jiggle, a.at, a.model, a.jiggle_seconds);
+                    if (!a.jiggles.empty()) {
+                        jiggle_step(jiggle_settings, a.jiggles, a.jiggle, a.at, a.model, a.jiggle_seconds, a.jiggle_kick);
+                    }
                 }
                 const double sprung = a.jiggle_seconds; // (the soft parts' morphs spring by it too, below)
                 a.jiggle_seconds = 0.0;
+                const JiggleKick kick = jiggles ? a.jiggle_kick : JiggleKick{}; // (taken: theirs too)
+                a.jiggle_kick = {};
                 // Posed again while a spring is out, until it comes to rest (a clip that ended, a body moved).
                 a.jiggling = jiggle_out(a.jiggle) || jiggle_out(a.soft);
                 anim::skin_matrices(s.skeleton, a.model, a.skin);
@@ -1000,10 +1064,20 @@ void AnimationState::pose(Timed timed) {
                                                                                render::k_max_morph_weight)
                                                                  : 0.0f;
                     }
+                    // Swelled by a growth pulse (set_swell): its swell morphs over the clip's (not those held).
+                    if (!a.held_pose) {
+                        for (const auto& [t, w] : a.swell_morphs) {
+                            if (t < a.morphs.size() && a.holding[t] == 0) {
+                                a.morphs[t] = std::clamp(a.morphs[t] + w, -render::k_max_morph_weight, render::k_max_morph_weight);
+                            }
+                        }
+                    }
                     // Its soft parts without bones spring by their morphs (jiggle.h), over the clip's.
                     if (jiggles && !s.soft_parts.empty()) {
-                        jiggle_soft_parts(jiggle_settings, s.skeleton, s.soft_parts, a.soft, a.at, a.model, a.morphs, a.holding, sprung);
+                        jiggle_soft_parts(jiggle_settings, s.skeleton, s.soft_parts, a.soft, a.at, a.model, a.morphs, a.holding, sprung,
+                                          kick);
                     }
+                    if (jiggles && jiggle_out(a.soft)) a.jiggling = true; // (kicked or swinging now: posed again)
                 }
             }
         });

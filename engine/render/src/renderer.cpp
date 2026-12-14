@@ -47,6 +47,38 @@ namespace {
 // RenderStats::overflow says so); streaming (N1 part 4) revisits them.
 constexpr float k_night_most = 0.85f;          // night vision: the most of a colour lost (a night sky's blue stays)
 
+// HDR output's paper white and peak, nits (RenderSettings::hdr_*): the
+// peak the setting's, else the screen's, else 1000; never under the paper.
+struct DisplayRange {
+    float paper = 200.0f;
+    float peak = 1000.0f;
+};
+
+DisplayRange display_range_of(const RenderSettings& settings, float screen_peak) {
+    DisplayRange r;
+    if (std::isfinite(settings.hdr_paper_white_nits)) r.paper = std::clamp(settings.hdr_paper_white_nits, 80.0f, 1000.0f);
+    if (std::isfinite(settings.hdr_peak_nits) && settings.hdr_peak_nits > 0.0f) {
+        r.peak = std::clamp(settings.hdr_peak_nits, 400.0f, 10000.0f);
+    } else if (std::isfinite(screen_peak) && screen_peak > 0.0f) {
+        r.peak = std::clamp(screen_peak, 100.0f, 10000.0f);
+    }
+    r.peak = std::max(r.peak, r.paper);
+    return r;
+}
+
+// giant/display.slang's hdr10_encode on the CPU (clear colours): linear
+// Rec.709, 1 the paper white, to the PQ signal of BT.2020.
+Vec3 hdr10_encode(const Vec3& c, float paper_nits) {
+    const auto pq = [](float nits) {
+        const float y = std::pow(std::clamp(nits / 10000.0f, 0.0f, 1.0f), 0.1593017578125f);
+        return std::pow((0.8359375f + 18.8515625f * y) / (1.0f + 18.6875f * y), 78.84375f);
+    };
+    const Vec3 l{std::max(c.x, 0.0f), std::max(c.y, 0.0f), std::max(c.z, 0.0f)};
+    return {pq((0.6274040f * l.x + 0.3292820f * l.y + 0.0433136f * l.z) * paper_nits),
+            pq((0.0690970f * l.x + 0.9195400f * l.y + 0.0113612f * l.z) * paper_nits),
+            pq((0.0163916f * l.x + 0.0880132f * l.y + 0.8955950f * l.z) * paper_nits)};
+}
+
 // Night vision's amount (common.slang night_seen): by the night_vision
 // setting and how dim the light from above is (full moonlight's 0.06
 // against a low sun's 0.4 and more; and the sky's light as dim as a
@@ -386,11 +418,11 @@ Renderer::~Renderer() {
           m_raster_vertex_samples8[3],
           m_resolve, m_cull_reset, m_cull_prepare, m_cull_instances,
           m_cull_traverse, m_cull_retest, m_hzb_first, m_hzb_down, m_smaa_edges, m_smaa_weights,
-          m_smaa_blend, m_shrink, m_voxel_view, m_reflect, m_resolve_direct, m_shadow_mesh, m_shadow_vertex,
+          m_smaa_blend, m_shrink, m_voxel_view, m_smaa_blend_hdr, m_shrink_hdr, m_voxel_view_hdr, m_post_hdr, m_reflect, m_resolve_direct, m_shadow_mesh, m_shadow_vertex,
           m_shadow_clear_pages, m_shadow_clear_words, m_light_clear, m_light_voxels, m_sky_view_pass,
           m_cloud_map_pass, m_cloud_shadow_pass, m_cloud_stir_pass, m_clouds_pass, m_cover_pass, m_sky_multi_pass, m_sky_aerial_pass,
           m_air_light_pass, m_sky_ambient_pass, m_skin, m_histogram_clear, m_histogram, m_bloom_down, m_bloom_up, m_post,
-          m_ao_gtao, m_ao_denoise, m_contact_pass, m_occlusion_pass, m_terrain_pass, m_foliage_grow, m_water_copy, m_water, m_particle_prepare, m_particle_draw, m_particle_composite,
+          m_ao_gtao, m_ao_denoise, m_bounce_pass, m_contact_pass, m_occlusion_pass, m_terrain_pass, m_foliage_grow, m_water_copy, m_water, m_particle_prepare, m_particle_draw, m_particle_composite,
           m_resolve_spread, m_resolve_direct_spread, m_subsurface_pass, m_hair_pose, m_hair_shadow_front,
           m_hair_shadow_sums, m_hair_light_pass, m_hair_front, m_hair_draw, m_hair_composite, m_hair_depth_pass,
           m_relief_step, m_relief_pick, m_relief_need, m_relief_emit, m_raster_relief[0], m_raster_relief[1],
@@ -415,6 +447,7 @@ Renderer::~Renderer() {
     m_device.destroy(m_particle_light);
     m_device.destroy(m_ao_raw);
     m_device.destroy(m_ao);
+    m_device.destroy(m_bounce_light);
     m_device.destroy(m_contact);
     m_device.destroy(m_occlusion);
     m_device.destroy(m_terrain_surface);
@@ -603,6 +636,7 @@ bool Renderer::init() {
     m_histogram = compute(shaders::histogram_cs(), "exposure: histogram");
     m_bloom_down = compute(shaders::bloom_down_cs(), "bloom: down");
     m_ao_gtao = compute(shaders::ao_gtao_cs(), "ambient occlusion");
+    m_bounce_pass = compute(shaders::resolve_bounce_cs(), "bounce light at half size");
     m_ao_denoise = compute(shaders::ao_denoise_cs(), "ambient occlusion: denoise");
     m_contact_pass = compute(shaders::ao_contact_cs(), "contact shadows");
     m_occlusion_pass = compute(shaders::occlusion_cs(), "character occlusion");
@@ -888,6 +922,9 @@ bool Renderer::init() {
     post.cull = rhi::CullMode::none;
     post.name = "bloom, exposure and tone mapping";
     m_post = m_device.create_pipeline(post);
+    post.color_formats[0] = rhi::Format::rgb10a2_unorm;
+    post.name = "bloom, exposure and tone mapping (HDR10)";
+    m_post_hdr = m_device.create_pipeline(post);
     rhi::GraphicsPipelineDesc smaa;
     smaa.vertex = shaders::smaa_vs();
     smaa.cull = rhi::CullMode::none;
@@ -902,6 +939,9 @@ bool Renderer::init() {
     smaa.color_formats[0] = rhi::Format::rgba8_srgb;
     smaa.name = "SMAA: blend";
     m_smaa_blend = m_device.create_pipeline(smaa);
+    smaa.color_formats[0] = rhi::Format::rgb10a2_unorm;
+    smaa.name = "SMAA: blend (HDR10)";
+    m_smaa_blend_hdr = m_device.create_pipeline(smaa);
     rhi::GraphicsPipelineDesc shrink;
     shrink.vertex = shaders::shrink_vs();
     shrink.pixel = shaders::shrink_ps();
@@ -909,6 +949,9 @@ bool Renderer::init() {
     shrink.color_formats[0] = rhi::Format::rgba8_srgb;
     shrink.name = "supersampling: shrink";
     m_shrink = m_device.create_pipeline(shrink);
+    shrink.color_formats[0] = rhi::Format::rgb10a2_unorm;
+    shrink.name = "supersampling: shrink (HDR10)";
+    m_shrink_hdr = m_device.create_pipeline(shrink);
     rhi::GraphicsPipelineDesc voxels;
     voxels.vertex = shaders::voxels_vs();
     voxels.pixel = shaders::voxels_ps();
@@ -916,14 +959,18 @@ bool Renderer::init() {
     voxels.cull = rhi::CullMode::none;
     voxels.name = "voxel view";
     m_voxel_view = m_device.create_pipeline(voxels);
+    voxels.color_formats[0] = rhi::Format::rgb10a2_unorm;
+    voxels.name = "voxel view (HDR10)";
+    m_voxel_view_hdr = m_device.create_pipeline(voxels);
     for (const rhi::PipelineHandle p :
          {m_cull_reset, m_cull_prepare, m_cull_instances, m_cull_traverse, m_cull_retest, m_hzb_first,
           m_hzb_down, m_raster_vertex[0], m_raster_vertex[1], m_raster_vertex[2], m_raster_vertex[3],
           m_shadow_vertex_cut, m_resolve, m_smaa_edges, m_smaa_weights, m_smaa_blend, m_shrink, m_voxel_view,
+          m_smaa_blend_hdr, m_shrink_hdr, m_voxel_view_hdr, m_post_hdr,
           m_reflect, m_resolve_direct, m_shadow_vertex, m_shadow_clear_pages, m_shadow_clear_words, m_light_clear,
           m_light_voxels, m_sky_view_pass, m_cloud_map_pass, m_cloud_shadow_pass, m_cloud_stir_pass, m_clouds_pass, m_cover_pass,
           m_sky_multi_pass, m_sky_aerial_pass, m_air_light_pass, m_sky_ambient_pass, m_skin, m_histogram_clear, m_histogram,
-          m_bloom_down, m_bloom_up, m_post, m_ao_gtao, m_ao_denoise, m_contact_pass, m_occlusion_pass, m_terrain_pass, m_foliage_grow, m_water_copy,
+          m_bloom_down, m_bloom_up, m_post, m_ao_gtao, m_ao_denoise, m_bounce_pass, m_contact_pass, m_occlusion_pass, m_terrain_pass, m_foliage_grow, m_water_copy,
           m_water, m_particle_prepare, m_particle_draw, m_particle_composite, m_resolve_spread,
           m_resolve_direct_spread, m_subsurface_pass, m_hair_pose, m_hair_shadow_front, m_hair_shadow_sums,
           m_hair_light_pass, m_hair_front, m_hair_draw, m_hair_composite, m_hair_depth_pass, m_glass}) {
@@ -2031,11 +2078,36 @@ Mat4 Renderer::view_projection(const View& view, float aspect) {
     return perspective_reverse_z(fov, aspect, near_plane) * view_from_orientation(view.orientation);
 }
 
-bool Renderer::ensure_targets(u32 width, u32 height, bool super) {
-    if (m_super.valid() == super && m_depth.valid() && m_vis.valid() && m_hzb.valid() && m_color.valid() && m_edges.valid() &&
-        m_weights.valid() && m_radiance.valid() && m_gloss.valid() && m_fallback.valid() && m_scene.valid() &&
-        m_width == width && m_height == height) {
+bool Renderer::ensure_targets(u32 width, u32 height, bool super, bool hdr) {
+    const bool kept = m_super.valid() == super && m_depth.valid() && m_vis.valid() && m_hzb.valid() && m_color.valid() &&
+                      m_edges.valid() && m_weights.valid() && m_radiance.valid() && m_gloss.valid() &&
+                      m_fallback.valid() && m_scene.valid() && m_width == width && m_height == height;
+    if (kept && m_targets_hdr == hdr) {
         return true;
+    }
+    if (kept) {
+        // Only the screen's kind changed (HDR switched, or a screenshot's
+        // sRGB target): the two images that take the target's format alone
+        // are made again; the rest, and what was learnt (exposure,
+        // occlusion), stay.
+        rhi::TextureDesc desc;
+        desc.width = width;
+        desc.height = height;
+        desc.format = hdr ? rhi::Format::rgb10a2_unorm : rhi::Format::rgba8_srgb;
+        desc.usage = rhi::TextureUsage::render_target | rhi::TextureUsage::sampled;
+        m_device.destroy(m_color);
+        desc.name = "shaded image";
+        m_color = m_device.create_texture(desc);
+        if (super) {
+            m_device.destroy(m_super);
+            desc.name = "supersampled image";
+            m_super = m_device.create_texture(desc);
+        }
+        m_targets_hdr = hdr;
+        if (m_color.valid() && (!super || m_super.valid())) {
+            return true;
+        }
+        // (Out of memory: everything made again below.)
     }
     m_device.destroy(m_depth);
     m_device.destroy(m_vis);
@@ -2069,6 +2141,9 @@ bool Renderer::ensure_targets(u32 width, u32 height, bool super) {
     m_ao_raw = {};
     m_ao = {};
     m_ao_ready = false;
+    m_device.destroy(m_bounce_light); // the frame's size: made again below
+    m_bounce_light = {};
+    m_bounce_ready = false;
     m_device.destroy(m_contact); // the frame's size: made again below
     m_contact = {};
     m_contact_ready = false;
@@ -2117,7 +2192,10 @@ bool Renderer::ensure_targets(u32 width, u32 height, bool super) {
     desc.name = "visibility buffer";
     m_vis = m_device.create_texture(desc);
     // Anti-aliasing: the shaded image, then SMAA's two working images.
-    desc.format = rhi::Format::rgba8_srgb;
+    // (For an HDR10 target, as it is: PQ encoded, which SMAA's edges and
+    // blending take as they take sRGB's, both curves being perceptual.)
+    m_targets_hdr = hdr;
+    desc.format = hdr ? rhi::Format::rgb10a2_unorm : rhi::Format::rgba8_srgb;
     desc.name = "shaded image";
     m_color = m_device.create_texture(desc);
     if (super) {
@@ -2220,6 +2298,18 @@ bool Renderer::ensure_post_targets() {
     }
     m_ao_ready = m_ao_raw.valid() && m_ao.valid();
     ok = ok && m_ao_ready;
+    // Bounce light in a pass of its own: the frame's size.
+    if (!m_bounce_light.valid()) {
+        rhi::TextureDesc desc;
+        desc.width = m_width;
+        desc.height = m_height;
+        desc.format = rhi::Format::rgba16_float;
+        desc.usage = rhi::TextureUsage::sampled | rhi::TextureUsage::shader_write;
+        desc.name = "bounce light";
+        m_bounce_light = m_device.create_texture(desc);
+    }
+    m_bounce_ready = m_bounce_light.valid() && m_bounce_pass.valid();
+    ok = ok && m_bounce_light.valid();
     // Particles' sums: half the frame's size, as ambient occlusion's; the
     // light with them over it, the frame's size.
     for (rhi::TextureHandle* t : {&m_particle_accum, &m_particle_reveal, &m_particle_light}) {
@@ -4628,11 +4718,18 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     upload_grooms(cmd);
     mark(CpuSection::particles);
     const rhi::TextureDesc* target_desc = m_device.describe(target);
-    GIANT_ASSERT(target_desc != nullptr && target_desc->format == rhi::Format::rgba8_srgb,
-                 "the renderer draws into a live rgba8_srgb render target");
+    GIANT_ASSERT(target_desc != nullptr && (target_desc->format == rhi::Format::rgba8_srgb ||
+                                            target_desc->format == rhi::Format::rgb10a2_unorm),
+                 "the renderer draws into a live rgba8_srgb or rgb10a2_unorm (HDR10) render target");
     if (target_desc == nullptr) {
         return;
     }
+    m_hdr = target_desc->format == rhi::Format::rgb10a2_unorm;
+    {
+        const DisplayRange range = display_range_of(frame.settings, frame.display_peak_nits);
+        m_display = {range.paper, range.peak};
+    }
+
     const RenderSettings& settings = frame.settings;
     // Supersampling: the frame is drawn larger than the target and averaged
     // down into it at the end (shrink).
@@ -4659,7 +4756,7 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
         height = target_height;
         shrinks = false;
     }
-    if (!ensure_targets(width, height, shrinks)) {
+    if (!ensure_targets(width, height, shrinks, m_hdr)) {
         if (!shrinks) {
             return;
         }
@@ -4668,7 +4765,7 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
         width = target_width;
         height = target_height;
         shrinks = false;
-        if (!ensure_targets(width, height, false)) {
+        if (!ensure_targets(width, height, false, m_hdr)) {
             return;
         }
     }
@@ -5218,6 +5315,10 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     k.tone[0] = in_range(settings.tone_white, 0.5f, 64.0f, 6.0f);
     k.tone[1] = in_range(settings.tone_contrast, 0.5f, 2.0f, 1.0f);
     k.tone[2] = in_range(settings.tone_saturation, 0.0f, 2.0f, 1.0f);
+    // The screen: an HDR10 target's paper white and how far over it the peak is.
+    k.display[0] = m_hdr ? 1.0f : 0.0f;
+    k.display[1] = m_display.paper;
+    k.display[2] = m_display.peak / m_display.paper;
     k.exposure = update_exposure(frame, lit_view);
     k.debug_view = static_cast<u32>(settings.debug_view);
     k.threshold = lod_error_of(settings) * m_super_scale; // (in the frame's pixels)
@@ -5408,8 +5509,19 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
                 m_wrinkle_at[w] = static_cast<u32>(looks * sizeof(gpu::SkinLook)) + wrinkled++ * gpu::k_skin_wrinkle_bytes;
             }
         }
-        data.skin_looks =
-            cmd.allocate(static_cast<u32>(looks * sizeof(gpu::SkinLook)) + wrinkled * gpu::k_skin_wrinkle_bytes);
+        // Glows after the wrinkles, each once (only those a look names that glow at all).
+        const usize glows = std::min<usize>(frame.skin_glows.size(), k_max_skin_glows);
+        m_glow_at.assign(glows, 0xFFFFFFFFu);
+        const u32 glow_from = static_cast<u32>(looks * sizeof(gpu::SkinLook)) + wrinkled * gpu::k_skin_wrinkle_bytes;
+        u32 glowing = 0;
+        for (usize i = 0; i < looks; ++i) {
+            const u32 g = frame.skin_looks[i].glow;
+            if (g < glows && m_glow_at[g] == 0xFFFFFFFFu) {
+                m_glow_at[g] = skin_glow_shows(frame.skin_glows[g]) ? glow_from + glowing++ * gpu::k_skin_glow_bytes
+                                                                    : 0xFFFFFFFEu; // looked at: none
+            }
+        }
+        data.skin_looks = cmd.allocate(glow_from + glowing * gpu::k_skin_glow_bytes);
         if (data.skin_looks.data == nullptr) {
             data.skin = false; // (out of memory: shaded as plain this frame)
             data.spread = false;
@@ -5420,6 +5532,7 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
                                          texture_descriptor(look.displacement, false));
                 relief_looks = relief_looks || g.relief_levels > 0;
                 if (look.wrinkles < faces && m_wrinkle_at[look.wrinkles] < 0xFFFFFFFEu) g.wrinkles = m_wrinkle_at[look.wrinkles];
+                if (look.glow < glows && m_glow_at[look.glow] < 0xFFFFFFFEu) g.glow = m_glow_at[look.glow];
                 std::memcpy(data.skin_looks.data + i * sizeof(gpu::SkinLook), &g, sizeof(g));
             }
             for (usize w = 0; w < faces; ++w) {
@@ -5443,6 +5556,11 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
                 std::memcpy(data.skin_looks.data + m_wrinkle_at[w], &g, sizeof(g));
                 std::memcpy(data.skin_looks.data + m_wrinkle_at[w] + sizeof(g), face.weights.data(),
                             face.weights.size() * sizeof(u32));
+            }
+            for (usize i = 0; i < glows; ++i) {
+                if (m_glow_at[i] >= 0xFFFFFFFEu) continue;
+                const gpu::SkinGlow g = to_gpu(frame.skin_glows[i], frame.view.position);
+                std::memcpy(data.skin_looks.data + m_glow_at[i], &g, sizeof(g));
             }
             data.skin_look_count = static_cast<u32>(looks);
         }
@@ -5899,7 +6017,7 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     if (settings.debug_view == DebugView::voxels) {
         draw_voxels(cmd, target, data, light.background);
         if (shrinks) {
-            shrink(cmd, shown, light.background);
+            shrink(cmd, shown, on_screen(light.background));
         }
         finish_stats(data);
         mark(CpuSection::shading);
@@ -6385,6 +6503,12 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
         m_stats.planar_reflector = mirror.reflector;
         m_stats.planar_water = mirror.water;
     }
+    // Bounce light in a pass of its own (the main view's alone: set after the mirror's shading,
+    // which works its own out).
+    const bool half_bounce = frame.settings.half_size_bounce && gi && lit_view && m_bounce_ready;
+    extras.bounce = half_bounce ? m_device.read_descriptor(m_bounce_light) : data.frame.descriptor;
+    extras.bounce_on = half_bounce ? 1u : 0u;
+    m_stats.half_size_bounce = half_bounce;
     const rhi::TransientMemory extras_memory = cmd.upload(bytes_of_one(extras));
     m_shading_extras = extras_memory; // the water's lighting too (this frame's)
     push.extras = extras_memory.data != nullptr ? extras_memory.descriptor : data.frame.descriptor;
@@ -6394,6 +6518,18 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     }
     if (m_glass_push == nullptr) m_glass_push = std::make_unique<gpu::ResolvePush>();
     *m_glass_push = push; // (draw_glass shades the glass's surfaces with the same)
+    if (half_bounce) {
+        // (resolve.slang's cs_bounce: shading's own push, its target in ps_glass's `behind`.)
+        cmd.begin_timing("bounce light");
+        cmd.barrier(m_bounce_light, rhi::ResourceState::shader_write);
+        gpu::ResolvePush bounce = push;
+        bounce.behind = m_device.write_descriptor(m_bounce_light);
+        cmd.set_pipeline(m_bounce_pass);
+        cmd.push(bounce);
+        cmd.dispatch((m_width + 7) / 8, (m_height + 7) / 8);
+        cmd.barrier(m_bounce_light, rhi::ResourceState::shader_read);
+        cmd.end_timing();
+    }
     // The light in the air (fog_light.slang), which shading's fog reads: from the sun's
     // shadows and the lamps, as shading has them.
     if (sky && m_air_light_on) {
@@ -6529,11 +6665,11 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     }
     if (antialias) {
         cmd.begin_timing("anti-aliasing");
-        smaa(cmd, target, bg);
+        smaa(cmd, target, on_screen(bg));
         cmd.end_timing();
     }
     if (shrinks) {
-        shrink(cmd, shown, bg);
+        shrink(cmd, shown, on_screen(bg));
     }
     finish_stats(data);
     mark(CpuSection::shading);
@@ -7338,11 +7474,11 @@ void Renderer::post(rhi::CommandList& cmd, const FrameData& data, const FrameInp
         }
     }
     // Exposure and tone mapping into the image.
-    const Vec3& bg = frame.lighting.background;
+    const Vec3 bg = on_screen(frame.lighting.background);
     rhi::RenderPassDesc pass;
     pass.colors[0] = {shaded, rhi::LoadOp::clear, {bg.x, bg.y, bg.z, 1.0f}};
     cmd.begin_render_pass(pass);
-    cmd.set_pipeline(m_post);
+    cmd.set_pipeline(m_hdr ? m_post_hdr : m_post);
     push.source = light_read;
     push.add = bloom ? m_device.read_descriptor(m_bloom_ups[0]) : light_read;
     push.target = 0;
@@ -7360,6 +7496,9 @@ void Renderer::post(rhi::CommandList& cmd, const FrameData& data, const FrameInp
 }
 
 void Renderer::finish_stats(const FrameData& data) {
+    m_stats.hdr = m_hdr;
+    m_stats.hdr_peak_nits = m_hdr ? m_display.peak : 0.0f;
+    m_stats.hdr_paper_white_nits = m_hdr ? m_display.paper : 0.0f;
     copy_streaming_stats();
     m_stats.auto_exposure = m_measure_exposure;
     m_stats.exposure = m_frame_exposure;
@@ -7392,10 +7531,11 @@ void Renderer::draw_voxels(rhi::CommandList& cmd, rhi::TextureHandle target, con
         if (lamps_in_voxels()) cmd.barrier(m_voxel_lamps, rhi::ResourceState::shader_write);
     }
     rhi::RenderPassDesc pass;
-    pass.colors[0] = {target, rhi::LoadOp::clear, {background.x, background.y, background.z, 1.0f}};
+    const Vec3 clear = on_screen(background);
+    pass.colors[0] = {target, rhi::LoadOp::clear, {clear.x, clear.y, clear.z, 1.0f}};
     cmd.begin_render_pass(pass);
     if (data.voxel_levels.data != nullptr) {
-        cmd.set_pipeline(m_voxel_view);
+        cmd.set_pipeline(m_hdr ? m_voxel_view_hdr : m_voxel_view);
         gpu::VoxelPush push{};
         push.frame = data.frame.descriptor;
         push.frame_offset = data.frame.offset;
@@ -7424,6 +7564,8 @@ void Renderer::draw_voxels(rhi::CommandList& cmd, rhi::TextureHandle target, con
     cmd.end_timing();
 }
 
+Vec3 Renderer::on_screen(const Vec3& c) const { return m_hdr ? hdr10_encode(c, m_display.paper) : c; }
+
 void Renderer::smaa(rhi::CommandList& cmd, rhi::TextureHandle target, const Vec3& background) {
     gpu::SmaaPush push{};
     push.metrics[0] = 1.0f / static_cast<float>(m_width);
@@ -7435,6 +7577,7 @@ void Renderer::smaa(rhi::CommandList& cmd, rhi::TextureHandle target, const Vec3
     push.weights = m_device.read_descriptor(m_weights);
     push.area = m_device.read_descriptor(m_smaa_area);
     push.search = m_device.read_descriptor(m_smaa_search);
+    push.hdr_white = m_hdr ? 1.0f / std::max(hdr10_encode({1.0f, 1.0f, 1.0f}, m_display.paper).y, 1e-3f) : 0.0f;
     // Each pass reads the one before. The first two clear to zero: the
     // edges pass skips pixels without an edge, and zero means "none".
     const auto pass = [&](rhi::PipelineHandle pipeline, rhi::TextureHandle out, rhi::Color clear) {
@@ -7457,7 +7600,7 @@ void Renderer::smaa(rhi::CommandList& cmd, rhi::TextureHandle target, const Vec3
     cmd.barrier(m_weights, rhi::ResourceState::shader_read);
     // Every pixel is written; the clear (cheap) keeps the target's contents
     // defined where no draw is recorded, as on the null device.
-    pass(m_smaa_blend, target, {background.x, background.y, background.z, 1.0f});
+    pass(m_hdr ? m_smaa_blend_hdr : m_smaa_blend, target, {background.x, background.y, background.z, 1.0f});
 }
 
 void Renderer::shrink(rhi::CommandList& cmd, rhi::TextureHandle target, const Vec3& background) {
@@ -7472,13 +7615,14 @@ void Renderer::shrink(rhi::CommandList& cmd, rhi::TextureHandle target, const Ve
     push.size[0] = static_cast<float>(m_width);
     push.size[1] = static_cast<float>(m_height);
     push.color = m_device.read_descriptor(m_super);
+    push.hdr = m_hdr ? 1u : 0u;
     cmd.barrier(m_super, rhi::ResourceState::shader_read);
     rhi::RenderPassDesc desc;
     // Every pixel is written; the clear keeps the target's contents defined
     // where no draw is recorded, as on the null device.
     desc.colors[0] = {target, rhi::LoadOp::clear, {background.x, background.y, background.z, 1.0f}};
     cmd.begin_render_pass(desc);
-    cmd.set_pipeline(m_shrink);
+    cmd.set_pipeline(m_hdr ? m_shrink_hdr : m_shrink);
     cmd.push(push);
     cmd.draw(3);
     cmd.end_render_pass();

@@ -926,6 +926,7 @@ Json render_settings_json(const EditorState& state) {
             {"glossy_reflections", state.render_settings.glossy_reflections},
             {"ambient_occlusion", state.render_settings.ambient_occlusion},
             {"ambient_occlusion_radius", state.render_settings.ambient_occlusion_radius},
+            {"half_size_bounce", state.render_settings.half_size_bounce},
             {"contact_shadows", state.render_settings.contact_shadows},
             {"contact_shadow_length", state.render_settings.contact_shadow_length},
             {"shadow_softness", state.render_settings.shadow_softness},
@@ -961,6 +962,9 @@ Json render_settings_json(const EditorState& state) {
             {"tone_white", state.render_settings.tone_white},
             {"tone_contrast", state.render_settings.tone_contrast},
             {"tone_saturation", state.render_settings.tone_saturation},
+            {"hdr_output", state.render_settings.hdr_output},
+            {"hdr_paper_white_nits", state.render_settings.hdr_paper_white_nits},
+            {"hdr_peak_nits", state.render_settings.hdr_peak_nits},
             {"clouds", state.render_settings.clouds},
             {"cloud_steps", state.render_settings.cloud_steps},
             {"cloud_shadows", state.render_settings.cloud_shadows},
@@ -1031,6 +1035,7 @@ Json render_settings_json(const EditorState& state) {
                 {"bodies", s.gi_bodies}}},
               {"reflections", {{"voxel", s.reflections}, {"screen", s.screen_reflections}, {"glossy", s.glossy_reflections}}},
               {"ambient_occlusion", s.ambient_occlusion},
+              {"half_size_bounce", s.half_size_bounce},
               {"contact_shadows", s.contact_shadows},
               {"subsurface_scattering", s.subsurface_scattering},
               {"skin_relief", {{"triangles", s.relief_triangles}, {"clusters", s.relief_clusters},
@@ -1048,6 +1053,13 @@ Json render_settings_json(const EditorState& state) {
                 {"measured", s.exposure_measured},
                 {"scene_stops", s.scene_stops},
                 {"bloom", s.bloom}}},
+              {"hdr",
+               {{"on", s.hdr},
+                {"peak_nits", s.hdr_peak_nits},
+                {"paper_white_nits", s.hdr_paper_white_nits},
+                {"screen_hdr", state.display.hdr_capable},
+                {"screen_peak_nits", state.display.peak_nits},
+                {"screen_full_frame_nits", state.display.full_frame_nits}}},
               {"sky",
                {{"on", s.sky},
                 {"physical", s.physical_sky},
@@ -2431,6 +2443,9 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
          "ambient_occlusion: creases, corners and contact darken the ambient light and reflections, found "
          "in this frame's depth out to ambient_occlusion_radius metres (default 1), and the ambient light "
          "comes from the open direction there (default on; lit views; last_frame.ambient_occlusion). "
+         "half_size_bounce: the bounce light (gi) worked out in a pass of its own, once for each 2 x 2 pixels, and "
+         "taken up by the pixels round it that show the same surface; any other works its own out (default on; "
+         "lit views with gi; last_frame.half_size_bounce). "
          "contact_shadows: the small shadows the sun's shadow maps are too coarse for (a cup on a table, "
          "the crease under a rock), from this frame's depth marched towards the sun for "
          "contact_shadow_length metres (default 0.3, never past 48 pixels; default on; lit views; "
@@ -2509,7 +2524,11 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
          "(Uchimura's), lottes (AMD's), reinhard, reinhard_luminance (hue kept), unreal_classic (Unreal Engine 3's), linear "
          "(none, clipped) or exposure_bands (an exposure check: one-stop colour bands, cyan middle grey). tone_white: the "
          "exposed light that comes out white with aces, filmic, lottes and both reinhards (default 6). tone_contrast: stops from middle "
-         "grey scaled before the curve (default 1: none). tone_saturation: colour after it (default 1; 0 grey). last_frame.exposure has this frame's multiplier and the scene's measured "
+         "grey scaled before the curve (default 1: none). tone_saturation: colour after it (default 1; 0 grey). hdr_output (default on): HDR10 output where the window's screen is in "
+         "HDR mode (Windows' Use HDR): the picture as on an SDR screen up to the middle of the curve, highlights carried on to "
+         "the screen's peak; hdr_paper_white_nits how bright white paper and the UI are (80 to 1000, default 200), "
+         "hdr_peak_nits the brightest shown (400 to 10000; 0, the default: the screen's own). last_frame.hdr says if it is on "
+         "and what the screen is. last_frame.exposure has this frame's multiplier and the scene's measured "
          "brightness in stops. "
          "clouds: with a weather set (set_weather), its clouds marched at half resolution, cloud_steps "
          "steps a ray (default 48; fewer is faster and grainier), and cloud_shadows their shadows on the "
@@ -2559,6 +2578,7 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
                 {"glossy_reflections", {{"type", "boolean"}}},
                 {"ambient_occlusion", {{"type", "boolean"}}},
                 {"ambient_occlusion_radius", number(0.1, 4, "Metres creases and contact are looked for out to. Default 1.")},
+                {"half_size_bounce", {{"type", "boolean"}}},
                 {"contact_shadows", {{"type", "boolean"}}},
                 {"contact_shadow_length", number(0.05, 2, "Metres contact shadows are looked for towards the sun. Default 0.3.")},
                 {"shadow_softness", number(0, 4, "How soft the sun's shadows get with distance from what casts them. 1: the real sun; 0.5: the default; 0: hard.")},
@@ -2596,6 +2616,9 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
                 {"tone_white", number(0.5, 64, "Exposed light that comes out white with aces, filmic, lottes and both reinhards. Default 6.")},
                 {"tone_contrast", number(0.5, 2, "Contrast around middle grey before the tone mapper. Default 1: none.")},
                 {"tone_saturation", number(0, 2, "Colour after the tone mapper. Default 1; 0 grey.")},
+                {"hdr_output", {{"type", "boolean"}}},
+                {"hdr_paper_white_nits", number(80, 1000, "HDR: how bright white paper (SDR white, the UI) is, nits. Default 200.")},
+                {"hdr_peak_nits", number(0, 10000, "HDR: the brightest shown, nits (400 to 10000); 0, the default: the screen's own.")},
                 {"clouds", {{"type", "boolean"}}},
                 {"cloud_steps", {{"type", "integer"}, {"minimum", 8}, {"maximum", 256},
                                  {"description", "Steps a cloud ray. Default 48."}}},
@@ -2652,6 +2675,15 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
                                   "none past the budget. Default 96."}}}}}},
          false,
          [&state](const Json& args, CommandContext&) {
+             // (Checked before anything changes: a refused call leaves every setting as it was.)
+             if (const float peak = args.value("hdr_peak_nits", 0.0f); peak > 0.0f && peak < 400.0f) {
+                 return CommandResult::failure("hdr_peak_nits: 0 (the screen's own) or 400 to 10000");
+             }
+             if (args.contains("tone_mapper") &&
+                 std::find(std::begin(render::k_tone_mapper_names), std::end(render::k_tone_mapper_names),
+                           args["tone_mapper"].get<std::string>()) == std::end(render::k_tone_mapper_names)) {
+                 return CommandResult::failure("unknown tone_mapper: " + args["tone_mapper"].get<std::string>());
+             }
              render::RenderSettings& r = state.render_settings;
              r.lod_error_pixels = args.value("lod_error_pixels", r.lod_error_pixels);
              if (args.contains("debug_view")) {
@@ -2688,6 +2720,7 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
              r.glossy_reflections = args.value("glossy_reflections", r.glossy_reflections);
              r.ambient_occlusion = args.value("ambient_occlusion", r.ambient_occlusion);
              r.ambient_occlusion_radius = args.value("ambient_occlusion_radius", r.ambient_occlusion_radius);
+             r.half_size_bounce = args.value("half_size_bounce", r.half_size_bounce);
              r.contact_shadows = args.value("contact_shadows", r.contact_shadows);
              r.contact_shadow_length = args.value("contact_shadow_length", r.contact_shadow_length);
              r.shadow_softness = args.value("shadow_softness", r.shadow_softness);
@@ -2720,17 +2753,16 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
              r.bloom_strength = args.value("bloom_strength", r.bloom_strength);
              r.night_vision = args.value("night_vision", r.night_vision);
              if (args.contains("tone_mapper")) {
-                 const std::string name = args["tone_mapper"].get<std::string>();
                  const auto* const names = std::begin(render::k_tone_mapper_names);
-                 const auto* const found = std::find(names, std::end(render::k_tone_mapper_names), name);
-                 if (found == std::end(render::k_tone_mapper_names)) {
-                     return CommandResult::failure("unknown tone_mapper: " + name);
-                 }
-                 r.tone_mapper = static_cast<render::ToneMapper>(found - names);
+                 r.tone_mapper = static_cast<render::ToneMapper>(
+                     std::find(names, std::end(render::k_tone_mapper_names), args["tone_mapper"].get<std::string>()) - names);
              }
              r.tone_white = args.value("tone_white", r.tone_white);
              r.tone_contrast = args.value("tone_contrast", r.tone_contrast);
              r.tone_saturation = args.value("tone_saturation", r.tone_saturation);
+             r.hdr_output = args.value("hdr_output", r.hdr_output);
+             r.hdr_paper_white_nits = args.value("hdr_paper_white_nits", r.hdr_paper_white_nits);
+             r.hdr_peak_nits = args.value("hdr_peak_nits", r.hdr_peak_nits);
              r.clouds = args.value("clouds", r.clouds);
              r.cloud_steps = args.value("cloud_steps", r.cloud_steps);
              r.cloud_shadows = args.value("cloud_shadows", r.cloud_shadows);

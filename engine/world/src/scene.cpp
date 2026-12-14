@@ -1082,6 +1082,13 @@ Json recipe_json(const GroundRecipe& recipe) {
     return out;
 }
 
+// Brush dabs as JSON: [x, z, radius] each.
+Json dabs_json(const std::vector<ScatterDab>& dabs) {
+    Json out = Json::array();
+    for (const ScatterDab& d : dabs) out.push_back(Json::array({d.x, d.z, d.radius}));
+    return out;
+}
+
 // A scatter graph as JSON: each node's id, op, inputs and only the fields its op uses.
 Json scatter_graph_json(const ScatterGraph& g) {
     Json nodes = Json::array();
@@ -1165,6 +1172,12 @@ Json scatter_graph_json(const ScatterGraph& g) {
             j["max"] = n.max;
             j["seed"] = n.seed;
             break;
+        case ScatterOp::paint:
+            j["spacing"] = n.spacing;
+            j["jitter"] = n.jitter;
+            j["seed"] = n.seed;
+            j["dabs"] = dabs_json(n.dabs);
+            break;
         }
         nodes.push_back(std::move(j));
     }
@@ -1201,6 +1214,7 @@ Json scatter_json(std::span<const ScatterLayer> layers) {
             for (const ScatterAvoid& a : l.avoid) avoid.push_back({{"layer", a.layer}, {"distance", a.distance}});
             layer["avoid"] = std::move(avoid);
         }
+        if (!l.erase.empty()) layer["erase"] = dabs_json(l.erase);
         if (l.graph) layer["graph"] = scatter_graph_json(*l.graph);
         if (l.dense) layer["dense"] = true;
         if (l.dense || l.reach != none.reach) layer["reach"] = l.reach;
@@ -3405,6 +3419,21 @@ void read_kits(Reader& root, std::vector<Kit>& out, std::string& error) {
     }
 }
 
+// Brush dabs from JSON ([x, z, radius] each, at most k_max_scatter_dabs): false when not so.
+bool read_dabs(const Json& v, std::vector<ScatterDab>& out) {
+    if (!v.is_array() || v.size() > k_max_scatter_dabs) return false;
+    for (const Json& d : v) {
+        if (!d.is_array() || d.size() != 3 || !d[0].is_number() || !d[1].is_number() || !d[2].is_number()) return false;
+        const ScatterDab dab{d[0].get<double>(), d[1].get<double>(), d[2].get<float>()};
+        if (!std::isfinite(dab.x) || !std::isfinite(dab.z) || std::fabs(dab.x) > 1e8 || std::fabs(dab.z) > 1e8 ||
+            !std::isfinite(dab.radius) || dab.radius < k_min_scatter_dab_radius || dab.radius > k_max_scatter_dab_radius) {
+            return false;
+        }
+        out.push_back(dab);
+    }
+    return true;
+}
+
 // A pair of numbers [a, b], each within +-limit.
 bool read_pair(const Json& v, double limit, double& a, double& b) {
     if (!v.is_array() || v.size() != 2 || !v[0].is_number() || !v[1].is_number()) return false;
@@ -3622,6 +3651,15 @@ void read_scatter_graph(const Json& json, const std::string& path, ScatterGraph&
             seed();
             break;
         }
+        case ScatterOp::paint:
+            nr.number("spacing", n.spacing, k_min_scatter_spacing, k_max_scatter_spacing);
+            nr.number("jitter", n.jitter, 0, 1);
+            seed();
+            if (const Json* d = nr.get("dabs", false); d != nullptr && nr.ok() && !read_dabs(*d, n.dabs)) {
+                nr.fail("dabs", "must be an array of at most " + std::to_string(k_max_scatter_dabs) +
+                                    " [x, z, radius] dabs (within 1e8 metres, radius 0.1 to 256)");
+            }
+            break;
         }
         nr.finish();
         g.nodes.push_back(std::move(n));
@@ -3688,6 +3726,10 @@ void read_scatter_layer(const Json& json, const std::string& path, ScatterLayer&
             ar.finish();
             l.avoid.push_back(std::move(a));
         }
+    }
+    if (const Json* erase = r.get("erase", false); erase != nullptr && r.ok() && !read_dabs(*erase, l.erase)) {
+        r.fail("erase", "must be an array of at most " + std::to_string(k_max_scatter_dabs) +
+                            " [x, z, radius] dabs (within 1e8 metres, radius 0.1 to 256)");
     }
     if (const Json* graph = r.get("graph", false); graph != nullptr && r.ok() && !graph->is_null()) {
         ScatterGraph g;

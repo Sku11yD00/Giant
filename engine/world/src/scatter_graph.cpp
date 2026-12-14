@@ -20,7 +20,7 @@ struct OpName {
     ScatterOp op;
     const char* name;
 };
-constexpr std::array<OpName, 17> k_ops{{{ScatterOp::sample, "sample"},
+constexpr std::array<OpName, 18> k_ops{{{ScatterOp::sample, "sample"},
                                         {ScatterOp::noise, "noise"},
                                         {ScatterOp::keep, "keep"},
                                         {ScatterOp::density, "density"},
@@ -36,7 +36,8 @@ constexpr std::array<OpName, 17> k_ops{{{ScatterOp::sample, "sample"},
                                         {ScatterOp::merge, "merge"},
                                         {ScatterOp::distance_to, "distance_to"},
                                         {ScatterOp::along, "along"},
-                                        {ScatterOp::around, "around"}}};
+                                        {ScatterOp::around, "around"},
+                                        {ScatterOp::paint, "paint"}}};
 
 // Metres within which distance_to looks for the world's things (further: far).
 constexpr double k_far = 256.0;
@@ -162,7 +163,9 @@ std::optional<std::string> check_scatter_graph(const ScatterGraph& g, usize item
         if (n.id.empty() || n.id.size() > k_max_name_bytes) return "a node's id is 1 to 128 bytes";
         if (find_node(g, n.id, i)) return "node id \"" + n.id + "\" is used twice";
         usize least = 1, most = 1;
-        if (n.op == ScatterOp::sample || n.op == ScatterOp::along || n.op == ScatterOp::around) least = most = 0;
+        if (n.op == ScatterOp::sample || n.op == ScatterOp::along || n.op == ScatterOp::around || n.op == ScatterOp::paint) {
+            least = most = 0;
+        }
         if (n.op == ScatterOp::subtract) least = most = 2;
         if (n.op == ScatterOp::merge) most = k_max_scatter_node_inputs;
         if (n.inputs.size() < least || n.inputs.size() > most) {
@@ -181,6 +184,11 @@ std::optional<std::string> check_scatter_graph(const ScatterGraph& g, usize item
         case ScatterOp::sample:
             if (!range(n.spacing, k_min_scatter_spacing, k_max_scatter_spacing)) return at + "spacing is 0.25 to 1000 metres";
             if (!range(n.jitter, 0.0f, 1.0f)) return at + "jitter is 0 to 1";
+            break;
+        case ScatterOp::paint:
+            if (!range(n.spacing, k_min_scatter_spacing, k_max_scatter_spacing)) return at + "spacing is 0.25 to 1000 metres";
+            if (!range(n.jitter, 0.0f, 1.0f)) return at + "jitter is 0 to 1";
+            if (auto bad = check_scatter_dabs(n.dabs)) return at + *bad;
             break;
         case ScatterOp::noise:
             if (!range(n.size, 1.0f, 100000.0f)) return at + "size is 1 to 100000 metres";
@@ -305,7 +313,7 @@ std::optional<std::string> check_scatter_graph(const ScatterGraph& g, usize item
         };
         const double d2 = static_cast<double>(n.distance) * static_cast<double>(n.distance) * k_pi;
         double pairs = 0.0;
-        if (n.op == ScatterOp::sample) {
+        if (n.op == ScatterOp::sample || n.op == ScatterOp::paint) { // (paint: at most a sample's)
             const double side = (k_cell_size + 2.0 * (need[i] + margin)) / static_cast<double>(n.spacing) + 3.0;
             most[i] = side * side;
         } else if (n.op == ScatterOp::along || n.op == ScatterOp::around) {
@@ -361,7 +369,7 @@ float scatter_layer_spacing(const ScatterLayer& layer) {
     if (!layer.graph) return layer.spacing;
     float finest = k_max_scatter_spacing;
     for (const ScatterNode& n : layer.graph->nodes) {
-        if (n.op == ScatterOp::sample) finest = std::min(finest, n.spacing);
+        if (n.op == ScatterOp::sample || n.op == ScatterOp::paint) finest = std::min(finest, n.spacing);
     }
     return finest;
 }
@@ -938,8 +946,11 @@ void scatter_detail::graph_placements(std::span<const ScatterLayer> layers, usiz
         const u64 salt = salt_of(node);
         Pts pts;
         switch (node.op) {
-        case ScatterOp::sample: {
+        case ScatterOp::sample:
+        case ScatterOp::paint: {
             const Box region = box.grown(need[n]);
+            const DabsNear painted(node.op == ScatterOp::paint ? node.dabs : std::vector<ScatterDab>{}, region);
+            if (node.op == ScatterOp::paint && painted.empty()) break;
             const double s = node.spacing;
             const double jitter = std::clamp(static_cast<double>(node.jitter), 0.0, 1.0);
             const u32 seed = static_cast<u32>(mix(u64{layer_seed} << 32 | node.seed) ^ salt);
@@ -953,6 +964,7 @@ void scatter_detail::graph_placements(std::span<const ScatterLayer> layers, usiz
                     p.x = (static_cast<double>(gx) + 0.5 + (unit(h0) - 0.5) * jitter) * s;
                     p.z = (static_cast<double>(gz) + 0.5 + (unit(h1) - 0.5) * jitter) * s;
                     if (!region.holds(p.x, p.z)) continue;
+                    if (node.op == ScatterOp::paint && !painted.holds(p.x, p.z)) continue;
                     const u64 h2 = mix(h1);
                     p.yaw = static_cast<float>(unit(h2) * 2.0 * k_pi);
                     p.hash = mix(h2);
@@ -1241,8 +1253,9 @@ void scatter_detail::graph_placements(std::span<const ScatterLayer> layers, usiz
         }
         made[n] = std::move(pts);
     }
+    const DabsNear erased(layer.erase, box);
     for (Pt& p : made[*output]) {
-        if (!box.holds(p.x, p.z) || !on_ground(p, terrain)) continue;
+        if (!box.holds(p.x, p.z) || erased.holds(p.x, p.z) || !on_ground(p, terrain)) continue;
         const u32 item = p.item >= 0 ? static_cast<u32>(p.item) : pick_item(layer.items, {}, chance(p.hash, k_pick_salt));
         const ScatterItem& it = layer.items[item];
         const float scale =

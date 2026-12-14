@@ -182,9 +182,17 @@ std::vector<BoneCapsule> fit_capsules(const Skeleton& skeleton, std::span<const 
 struct BoneHull {
     u32 joint = 0;
     std::vector<Vec3> points;
+    // It stands for `joint` and every joint under it (a foot, its toes too: fit_hull); else
+    // for `joint` alone (fit_bone_hull).
+    bool subtree = true;
+    // And these joints too, whose skin it holds (a twist or share joint along its bone: a knee's,
+    // the lower half of a shin's), which then have no hull of their own.
+    std::vector<u32> holds;
     bool operator==(const BoneHull&) const = default;
 };
-inline constexpr usize k_hull_directions = 64;
+// Whether `hull` stands for `joint`: its own, one of `holds`, or (a foot's) one under it.
+bool stands_for(const Skeleton& skeleton, const BoneHull& hull, u32 joint);
+inline constexpr usize k_hull_directions = 128;
 // With `leg` (a joint above it, the shin): the vertices of the leg's other joints that lie past
 // `joint` when bound, away from `leg` (under the ankle), and within the part's own box and a fifth
 // of its size round it, as a heel's underside is often moved most by the shin's twist joints (a
@@ -192,6 +200,10 @@ inline constexpr usize k_hull_directions = 64;
 // they lie in a plane.
 BoneHull fit_hull(const Skeleton& skeleton, std::span<const Vec3> bind_positions, std::span<const u16> dominant, u32 joint,
                   u32 leg = ~u32{0}, usize min_vertices = 8);
+// The convex shape round `points` (bind space: the vertices one bone moves, a shin's, a chest's),
+// in `joint`'s space, as fit_hull takes it; standing for `joint` alone. None when fewer than
+// `min_vertices` are given, `joint` is past the skeleton, or they lie in a plane.
+BoneHull fit_bone_hull(const Skeleton& skeleton, u32 joint, std::span<const Vec3> points, usize min_vertices = 8);
 
 // The inverse of an affine matrix (its last row 0 0 0 1); the identity when
 // it has none (a zero scale).

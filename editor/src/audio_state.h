@@ -87,7 +87,7 @@ private:
 
 class AudioState {
 public:
-    AudioState(); // the made sounds added: gunshot, crack, impact, click, tone, footfall; lapping, sea, river, underwater
+    AudioState(); // the made sounds added: gunshot, crack, impact, click, tone, footfall, growth_pulse; lapping, sea, river, underwater
     ~AudioState();
     AudioState(const AudioState&) = delete;
     AudioState& operator=(const AudioState&) = delete;
@@ -140,11 +140,16 @@ public:
     // Sounds by size (giant-scale characters, part 13). Something `size` times a person sounds lower
     // and slower: its footfalls are played at size_rate (size to the power -0.2: 0.63 at ten times,
     // held at k_least_size_rate from a hundred times, where the thud is still at 30 Hz and over: what
-    // ordinary speakers play), its voice at voice_rate (size to the power -0.15, k_least_voice_rate
-    // at most: 0.71 at ten times, half from a hundred; a voice slowed more is not understood).
-    static constexpr float k_least_size_rate = 0.4f, k_least_voice_rate = 0.5f;
+    // ordinary speakers play), its voice at voice_rate (size to the power `pitch`, within
+    // k_least_voice_rate and k_most_voice_rate): k_voice_pitch deepens it (0.71 at ten times, half
+    // from a hundred: a voice slowed more is not understood); a game may raise it instead (the
+    // sample sandbox, the owner's choice of 2026-12-13: 0.07, 1.17 at ten times, 1.5 from 330).
+    static constexpr float k_least_size_rate = 0.4f, k_least_voice_rate = 0.5f, k_most_voice_rate = 1.5f;
+    static constexpr float k_voice_pitch = -0.15f;
     static float size_rate(float size);
-    static float voice_rate(float size);
+    static float voice_rate(float size, float pitch = k_voice_pitch);
+    // What speak's voices follow (-0.5 to 0.5; set_growth_pulse's voice_pitch).
+    float voice_pitch = k_voice_pitch;
     // A foot put down (FootfallState: `impulse` its blow, N s) at `at` on the ground: the footfall
     // sound at that rate, from a quarter of `size` metres over it, 25 m at most (the ankle: a rise in the ground or
     // its own print's rim does not stand in its way), as loud at 1 m as footfall_loudness (0.05 times
@@ -169,6 +174,22 @@ public:
     audio::Heard speak(const world::Scene& scene, const PhysicsState* physics, audio::SoundId sound, const DVec3& at,
                        float size, float loudness, const audio::EchoSettings& settings, float rate = 0.0f);
     static float voice_gain(float size);
+    // How far a voice's echoes are looked for, by the speaker's size: a person's as a knock's (16
+    // rays within 300 m, no bending: cheap); larger, farther surfaces (300 m times size^0.75, at
+    // most 8 km: a giantess's laugh comes back off hills kilometres away, seconds late), more rays
+    // from 3 times a person (to 96 at 100 times), bent over ridges from 10 times (it carries past them).
+    static audio::EchoSettings voice_echoes(float size);
+    // A growth pulse (GrowthPulses) of something `size` times a person, from `at` (her middle):
+    // the growth_pulse sound at pulse_rate (size to the power -0.1, from k_least_pulse_rate: a
+    // giant's lower and longer, but kept near the pulse it goes with), as loud at 1 m as
+    // pulse_loudness (2 times its size to the power 0.8) times `gain`, held to k_pulse_most at
+    // the listener (beside her it is a blow, not a flat-topped mix), echoed as a voice. False:
+    // not played (no such sound, `gain` 0, or unheard: as footfall's).
+    static constexpr float k_least_pulse_rate = 0.7f, k_pulse_most = 0.9f;
+    static float pulse_rate(float size);
+    static float pulse_loudness(float size);
+    bool growth_pulse(const world::Scene& scene, const PhysicsState* physics, const DVec3& at, float size, float gain = 1.0f);
+    u64 pulses() const { return m_pulses; }
     u64 played() const { return m_played; }
     const std::optional<audio::Heard>& last() const { return m_last; }
 
@@ -245,7 +266,7 @@ private:
     DVec3 m_listener{};
     Vec3 m_right{1, 0, 0}, m_up{0, 1, 0};
     u64 m_played = 0;
-    u64 m_shots = 0, m_impacts = 0, m_splashes = 0, m_footfalls = 0;
+    u64 m_shots = 0, m_impacts = 0, m_splashes = 0, m_footfalls = 0, m_pulses = 0;
     u32 m_impacts_this_frame = 0, m_shots_this_frame = 0, m_splashes_this_frame = 0, m_footfalls_this_frame = 0;
     float m_last_footfall = 0.0f, m_last_footfall_rate = 1.0f, m_last_footfall_heard = 0.0f;
     float m_last_splash = 0.0f;

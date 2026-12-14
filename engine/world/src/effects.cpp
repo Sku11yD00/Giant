@@ -170,6 +170,47 @@ std::vector<ParticleLook> make_looks() {
         out.push_back(l);
     }
     {
+        ParticleLook l = look("pulse_sparkle"); // a giant's growth pulse: bright pink flecks rising off her skin
+        l.life_min = 0.8f;
+        l.life_max = 1.8f;
+        l.size_start = 0.035f;
+        l.size_end = 0.01f;
+        l.color_start = {0.0f, 0.0f, 0.0f};
+        l.color_end = {0.0f, 0.0f, 0.0f};
+        l.opacity_start = 1.0f;
+        l.opacity_end = 0.0f;
+        l.emissive = {9.0f, 1.6f, 4.5f};
+        l.emissive_end = 0.1f;
+        l.gravity = 0.0f;
+        l.buoyancy = 0.6f;
+        l.drag = 2.0f;
+        l.wind = 0.3f;
+        l.wobble = 0.15f;
+        l.lit = false;
+        l.soft = 0.01f;
+        out.push_back(l);
+    }
+    {
+        ParticleLook l = look("pulse_aura"); // the haze of light round her as a pulse goes through
+        l.life_min = 0.5f;
+        l.life_max = 0.9f;
+        l.size_start = 0.5f;
+        l.size_end = 0.9f;
+        l.color_start = {0.0f, 0.0f, 0.0f};
+        l.color_end = {0.0f, 0.0f, 0.0f};
+        l.opacity_start = 0.18f;
+        l.opacity_end = 0.0f;
+        l.emissive = {2.4f, 0.35f, 1.1f};
+        l.emissive_end = 0.0f;
+        l.gravity = 0.0f;
+        l.buoyancy = 0.2f;
+        l.drag = 4.0f;
+        l.wind = 0.0f;
+        l.lit = false;
+        l.soft = 0.4f;
+        out.push_back(l);
+    }
+    {
         ParticleLook l = look("debris_chips"); // bits of stone or wood knocked off: thrown and falling
         l.life_min = 1.0f;
         l.life_max = 2.0f;
@@ -322,6 +363,18 @@ std::vector<Effect> make_effects() {
         e.shape = EmitterShape::disc;
         e.size = {2.0f, 0.0f, 0.0f};
         out.push_back({"grit", {e}, 5.0f, {}});
+    }
+    {
+        Emitter e = emitter("pulse_sparkle", 0.0f, 60, 180.0f, 0.2f, 1.2f, false);
+        e.shape = EmitterShape::sphere;
+        e.size = {0.6f, 0.0f, 0.0f};
+        out.push_back({"pulse_sparkle", {e}, 0.0f, {}});
+    }
+    {
+        Emitter e = emitter("pulse_aura", 0.0f, 16, 180.0f, 0.1f, 0.4f, false);
+        e.shape = EmitterShape::sphere;
+        e.size = {0.5f, 0.0f, 0.0f};
+        out.push_back({"pulse_aura", {e}, 0.0f, {}});
     }
     return out;
 }

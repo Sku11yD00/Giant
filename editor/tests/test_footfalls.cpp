@@ -283,6 +283,14 @@ GIANT_TEST("footfalls: each is heard, lower and louder by its size, and shakes t
     GIANT_CHECK(AudioState::size_rate(0.5f) > 1.1f && AudioState::size_rate(1e-9f) == audio::k_max_rate);
     GIANT_CHECK(AudioState::voice_rate(1.0f) == 1.0f && std::fabs(AudioState::voice_rate(10.0f) - 0.708f) < 0.001f);
     GIANT_CHECK(AudioState::voice_rate(1000.0f) == 0.5f && AudioState::voice_rate(-1.0f) == 1.0f);
+    // (A game may raise it as she grows instead.)
+    GIANT_CHECK(std::fabs(AudioState::voice_rate(10.0f, 0.07f) - 1.175f) < 0.001f && AudioState::voice_rate(1000.0f, 0.07f) == 1.5f);
+    // Her voice's echoes: a person's few and near; huge, many, kilometres off and bent over ridges.
+    const audio::EchoSettings near = AudioState::voice_echoes(1.0f), huge = AudioState::voice_echoes(100.0f);
+    GIANT_CHECK(near.rays == 16 && near.max_distance == 300.0 && !near.diffract);
+    GIANT_CHECK(huge.rays == 96 && huge.max_distance == 8000.0 && huge.diffract);
+    GIANT_CHECK(AudioState::voice_echoes(10.0f).rays > 16 && AudioState::voice_echoes(10.0f).max_distance > 1600.0);
+    GIANT_CHECK(AudioState::voice_echoes(std::nanf("")).rays == 16 && AudioState::voice_echoes(1000.0f).rays == 96);
     const FootfallState::Settings defaults;
     const float person = FootfallState::blow(defaults, 1.0f).impulse, ten = FootfallState::blow(defaults, 10.0f).impulse;
     GIANT_CHECK(std::fabs(AudioState::footfall_loudness(person) - 0.207f) < 0.01f);

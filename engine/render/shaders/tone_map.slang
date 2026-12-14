@@ -6,6 +6,7 @@
 // game runs makes no pipeline and costs nothing.
 #pragma once
 #include "common.slang"
+#include "giant/display.slang"
 
 // Khronos PBR Neutral tone mapping.
 float3 tone_map(float3 color) {
@@ -264,3 +265,47 @@ float3 tone_map_by(uint mapper, float4 tone, float3 color) {
 }
 
 float3 tone_map_frame(Frame f, float3 color) { return tone_map_by(f.tone_mapper, f.tone, color); }
+
+// HDR output: the tone mapped image (`shown`, 0 to 1, its curve and look)
+// given the screen's range above the paper white, `peak` times it: up to
+// the middle of the curve nothing changes (so turning HDR on does not
+// brighten the picture), and as the curve rolls the highlights off they
+// are brought up towards the exposed light's own brightness (`exposed`),
+// held under the peak by a soft shoulder (PBR Neutral's, reaching `peak`
+// instead of 1). The highlight's colour goes over from the curve's to the
+// exposed light's own, its channels scaled alike: an SDR curve fades a
+// bright red lamp to white to fit it under 1, but an HDR screen has the
+// room to show it red.
+float3 hdr_extend(float3 exposed, float3 shown, float peak) {
+    const float most_shown = max(shown.r, max(shown.g, shown.b));
+    if (peak <= 1.0 || most_shown <= 0.5) {
+        return shown;
+    }
+    const float start = 0.8;
+    float held = max(exposed.r, max(exposed.g, exposed.b));
+    if (held > start) {
+        const float d = peak - start;
+        held = peak - d * d / (held + d - start);
+    }
+    const float t = smoothstep(0.5, 1.0, most_shown);
+    const float most_exposed = max(exposed.r, max(exposed.g, exposed.b));
+    const float3 bright = most_exposed > 0.0 ? exposed * (max(held, most_shown) / most_exposed) : shown;
+    return lerp(shown, bright, t);
+}
+
+// The exposed light tone mapped for the frame's screen, not yet encoded:
+// for an HDR one carried on into its range (not the exposure check). What
+// is drawn "as it is" (a: 0, post passes it on) uses this too.
+float3 tone_map_screen(Frame f, float3 exposed) {
+    const float3 shown = tone_map_frame(f, exposed);
+    if (f.display.x <= 0.0 || f.tone_mapper == k_tone_exposure_bands) {
+        return shown;
+    }
+    return hdr_extend(clamp(exposed, float3(0.0, 0.0, 0.0), float3(65504.0, 65504.0, 65504.0)), shown, f.display.z);
+}
+
+// What the target takes: sRGB targets the colour as it is (the view
+// encodes it); an HDR10 target its PQ signal, the paper white at f.display.y nits.
+float3 display_output(Frame f, float3 shown) {
+    return f.display.x > 0.0 ? hdr10_encode(shown, f.display.y) : shown;
+}

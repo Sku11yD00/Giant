@@ -255,8 +255,43 @@ struct SkinLook {
     u32 relief_levels = 5;           // 0 to 6
     // Its expression wrinkles (FrameInput::skin_wrinkles; k_no_skin_wrinkles: none).
     u32 wrinkles = 0xFFFFFFFFu;
+    // A glow over it this frame (FrameInput::skin_glows; k_no_skin_glow: none).
+    u32 glow = 0xFFFFFFFFu;
 };
 inline constexpr u32 k_no_skin_wrinkles = 0xFFFFFFFFu;
+inline constexpr u32 k_no_skin_glow = 0xFFFFFFFFu;
+
+// Light of its own over a character's skin (a giant's growth pulse): every skin
+// surface whose look names it (SkinLook::glow) gives off `color` times `strength`
+// times the sum of these shares: `even` everywhere; `rim` at grazing angles (her
+// outline against what is behind her, which the bloom spreads into a halo);
+// `lines`, thin bright lines winding over the skin (laid out over its uvs,
+// `line_scale` to a uv unit, drifting with `flow` seconds; kept sharp at any
+// distance); `band`, a bright ring `band_width` of her height wide at `band_at`
+// (0 her feet, 1 the top of her `height` metres over `feet`, along +y), which
+// the game moves up her; and `core`, the skin within `core_radius` metres of
+// `core_at` (a heart, a belly) brightest at it. One whose strength is 0 is not
+// sent and costs nothing; one that glows costs only its own skin's pixels a
+// little arithmetic (no texture reads). Not in the voxel world's bounce light
+// (light of the game's: a LocalLight lights what is round her).
+struct SkinGlow {
+    Vec3 color{1.0f, 0.25f, 0.6f}; // linear
+    float strength = 0.0f;         // 0 to 1000
+    float even = 0.1f;             // shares, 0 to 16 each
+    float rim = 1.0f;
+    float lines = 1.0f;
+    float line_scale = 6.0f;       // 0.5 to 256
+    float flow = 0.0f;             // seconds (wrapped)
+    float band = 0.0f;
+    float band_at = 0.0f;          // -1 to 2
+    float band_width = 0.08f;      // 0.005 to 1
+    DVec3 feet{};
+    float height = 1.8f;           // metres (0.01 to 100000)
+    DVec3 core_at{};
+    float core_radius = 0.0f;      // metres (0: none; to 100000)
+    float core = 0.0f;
+};
+inline constexpr u32 k_max_skin_glows = 16; // a frame (past them: no glow)
 
 // Expression wrinkles of one face this frame: up to three sets of maps
 // drawn over the skin's own (each a whole map of the same uvs: the face
@@ -976,6 +1011,12 @@ struct RenderSettings {
     // comes from the open direction there (the bent normal).
     bool ambient_occlusion = true;
     float ambient_occlusion_radius = 1.0f;
+    // Bounce light (gi) for what each pixel shows worked out in a pass of its own
+    // (resolve.slang's cs_bounce), once for each 2 x 2 pixels, and taken up by the pixels about
+    // each that show the same surface (within half a voxel, facing alike); a pixel none of whose
+    // nearest match works its own out. The same light (it changes over metres), a quarter of the
+    // lookups, and out of the shading pass. Off: shading works each pixel's out itself.
+    bool half_size_bounce = true;
     // Contact shadows (lit views): the small shadows the sun's shadow maps
     // are too coarse for (a cup on a table, grass blades on the ground,
     // the crease under a rock), from this frame's depth marched towards
@@ -1121,6 +1162,17 @@ struct RenderSettings {
     float tone_white = 6.0f;
     float tone_contrast = 1.0f;
     float tone_saturation = 1.0f;
+    // HDR output. hdr_output: asks the window for HDR10 back buffers where
+    // the screen is in HDR mode (the editor's swap chain follows it; the
+    // renderer draws HDR whenever its target is rgb10a2_unorm). Its
+    // picture: the tone mapped image as on an SDR screen up to the middle
+    // of the curve, the highlights carried on up to the screen's peak.
+    // hdr_paper_white_nits: how bright white paper (SDR white, the UI) is
+    // (80 to 1000, default 200). hdr_peak_nits: the brightest shown (400
+    // to 10000; 0, the default: the screen's own, 1000 when it does not say).
+    bool hdr_output = true;
+    float hdr_paper_white_nits = 200.0f;
+    float hdr_peak_nits = 0.0f;
     // Night vision (lit views): by night (the light from above as dim as
     // the moon's), what the moon and the night sky light loses its colour
     // as eyes see in the dark, going a cool grey; lamplit and glowing
@@ -1427,6 +1479,9 @@ struct FrameInput {
     Lighting lighting;
     Sky sky;
     RenderSettings settings;
+    // The screen's brightest, nits (rhi::DisplayInfo::peak_nits; 0: not
+    // known): HDR output's peak when RenderSettings::hdr_peak_nits is 0.
+    float display_peak_nits = 0.0f;
     std::span<const Instance> instances;
     // Optional. When given, the cells cover `instances` end to end, in
     // order, and the renderer looks for changes only in the cells that
@@ -1471,6 +1526,8 @@ struct FrameInput {
     std::span<const SkinLook> skin_looks;
     // Faces' expression wrinkles (SkinLook::wrinkles; at most k_max_skin_wrinkles).
     std::span<const SkinWrinkles> skin_wrinkles;
+    // Glows over skin (SkinLook::glow; at most k_max_skin_glows).
+    std::span<const SkinGlow> skin_glows;
     // Eye looks (Material::eye_look; at most k_max_eye_looks count).
     std::span<const EyeLook> eye_looks;
     // Hair card looks (Material::hair_card_look; at most k_max_hair_card_looks count).
@@ -1601,6 +1658,7 @@ struct RenderStats {
     bool planar_water = false;       // the view drawn is water's surface's
     bool air_light = false;          // the light in the air (light shafts, lamps in fog) worked out
     bool ambient_occlusion = false;  // GTAO on
+    bool half_size_bounce = false;   // bounce light worked out at half size (RenderSettings::half_size_bounce)
     bool contact_shadows = false;    // the sun's contact shadows marched
     bool subsurface_scattering = false; // skin's light spread this frame
     u32 occluders = 0;               // characters' capsules shading the light round them
@@ -1613,6 +1671,11 @@ struct RenderStats {
     float scene_stops = 0.0f;     // the brightness auto exposure last read (log2 of the light, before exposure)
     bool exposure_measured = false; // a measurement has been read back (scene_stops holds it)
     bool bloom = false;
+    // HDR output (this frame): drawn into an HDR10 target, with the peak
+    // and paper white used (nits).
+    bool hdr = false;
+    float hdr_peak_nits = 0.0f;
+    float hdr_paper_white_nits = 0.0f;
     bool clouds = false;        // clouds marched
     bool cloud_shadows = false; // and their shadows cast
     bool falling = false;       // rain or snow drawn falling
@@ -2127,7 +2190,7 @@ private:
     struct FrameData; // this frame's uploads and descriptors (renderer.cpp)
 
     bool init();
-    bool ensure_targets(u32 width, u32 height, bool super);
+    bool ensure_targets(u32 width, u32 height, bool super, bool hdr);
     void shrink(rhi::CommandList& cmd, rhi::TextureHandle target, const Vec3& background);
     // Multisampling: its targets made (or dropped) for the frame's size and
     // the setting; whether this frame is multisampled. And the pass that
@@ -2359,6 +2422,21 @@ private:
     rhi::PipelineHandle m_smaa_blend;
     rhi::PipelineHandle m_shrink; // supersampling's last step
     rhi::PipelineHandle m_voxel_view;
+    // The same into HDR10 (rgb10a2_unorm) targets, made at init with the
+    // rest (rule 9: switching HDR on makes no pipeline).
+    rhi::PipelineHandle m_smaa_blend_hdr;
+    rhi::PipelineHandle m_shrink_hdr;
+    rhi::PipelineHandle m_voxel_view_hdr;
+    rhi::PipelineHandle m_post_hdr;
+    bool m_hdr = false;         // this frame's target is HDR10
+    struct DisplayNits {
+        float paper = 200.0f;
+        float peak = 1000.0f;
+    };
+    DisplayNits m_display; // this frame's paper white and peak (HDR10)
+    // A colour as the frame's target takes it (clears): PQ encoded for HDR10.
+    Vec3 on_screen(const Vec3& c) const;
+    bool m_targets_hdr = false; // m_color and m_super are rgb10a2_unorm
     rhi::PipelineHandle m_reflect; // screen reflections, into m_scene
     rhi::PipelineHandle m_water_copy; // water (shaders/water.slang): the light under it, then
     rhi::PipelineHandle m_water;      // the surfaces, into m_water_light
@@ -2382,6 +2460,11 @@ private:
     u32 m_ao_width = 0;
     u32 m_ao_height = 0;
     bool m_ao_ready = false;     // its textures made for this size
+    // Bounce light in a pass of its own (RenderSettings::half_size_bounce; resolve.slang's
+    // cs_bounce): each pixel's light and its trust (rgba16_float), the frame's size.
+    rhi::PipelineHandle m_bounce_pass;
+    rhi::TextureHandle m_bounce_light;
+    bool m_bounce_ready = false;
     rhi::PipelineHandle m_contact_pass; // contact shadows (ao.slang's cs_contact)
     rhi::TextureHandle m_contact;       // the sun let through, full size
     bool m_contact_ready = false;
@@ -2691,6 +2774,7 @@ private:
     std::deque<u32> m_texture_changes;   // slots with a change waiting or under way, oldest first
     bool m_texture_kind_logged = false;
     std::vector<u32> m_wrinkle_at; // this frame: each face's wrinkles in the skin looks' buffer (render scratch)
+    std::vector<u32> m_glow_at;    // and each skin glow's
     u64 m_texture_bytes = 0;             // resident, all slots
     rhi::BufferHandle m_feedback;        // u32 per material: ceil(-log2 footprint) + 1, largest
     rhi::BufferHandle m_feedback_zero;   // zeros, copied over it each frame

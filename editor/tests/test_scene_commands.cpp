@@ -287,6 +287,16 @@ GIANT_TEST("editor: render settings are view state") {
     GIANT_CHECK(!f.run("set_render_settings", {{"tone_contrast", 3}}).ok);
     GIANT_CHECK(!f.run("set_render_settings", {{"tone_saturation", -1}}).ok && rs.tone_saturation == 0.5f);
     GIANT_CHECK(f.run("set_render_settings", {{"tone_white", 6}, {"tone_contrast", 1}, {"tone_saturation", 1}}).ok);
+    // HDR output's settings, and what the last frame says of it.
+    GIANT_CHECK(shown.value["hdr_output"] == true && shown.value["hdr_paper_white_nits"] == 200.0 &&
+                shown.value["hdr_peak_nits"] == 0.0 && shown.value["last_frame"].contains("hdr"));
+    const auto hdr = f.run("set_render_settings", {{"hdr_output", false}, {"hdr_paper_white_nits", 300}, {"hdr_peak_nits", 1500}});
+    GIANT_CHECK(hdr.ok && !rs.hdr_output && rs.hdr_paper_white_nits == 300.0f && rs.hdr_peak_nits == 1500.0f);
+    // A peak under 400 (but not 0) is refused, and nothing else in the call changes.
+    GIANT_CHECK(!f.run("set_render_settings", {{"hdr_peak_nits", 200}, {"hdr_output", true}}).ok);
+    GIANT_CHECK(rs.hdr_peak_nits == 1500.0f && !rs.hdr_output);
+    GIANT_CHECK(!f.run("set_render_settings", {{"hdr_paper_white_nits", 50}}).ok);
+    GIANT_CHECK(f.run("set_render_settings", {{"hdr_output", true}, {"hdr_paper_white_nits", 200}, {"hdr_peak_nits", 0}}).ok);
     GIANT_CHECK(!f.run("set_render_settings", {{"bloom_strength", 2}}).ok);
     GIANT_CHECK(shown.value["night_vision"] == 1.0 && rs.night_vision == 1.0f);
     GIANT_CHECK(f.run("set_render_settings", {{"night_vision", 0.25}}).ok && rs.night_vision == 0.25f);

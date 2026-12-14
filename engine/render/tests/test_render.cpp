@@ -11,6 +11,7 @@
 #include <cstddef>
 #include <cstdlib>
 #include <cstdio>
+#include <cstring>
 #include <limits>
 #include <set>
 #include <string>
@@ -622,21 +623,21 @@ GIANT_TEST("render: passes are timed on the GPU, in order") {
     };
     frame.settings.gpu_culling = false;
     s.draw(frame);
-    GIANT_CHECK(names() == (std::vector<std::string>{"streaming", "voxels", "gi", "raster", "multisampling", "ambient occlusion", "contact shadows", "shading", "screen reflections", "post",
+    GIANT_CHECK(names() == (std::vector<std::string>{"streaming", "voxels", "gi", "raster", "multisampling", "ambient occlusion", "contact shadows", "bounce light", "shading", "screen reflections", "post",
                                                      "anti-aliasing"}));
     frame.settings.gpu_culling = true;
     frame.settings.occlusion_culling = true;
     frame.settings.antialiasing = false;
     s.draw(frame);
     GIANT_CHECK(names() == (std::vector<std::string>{"streaming", "voxels", "gi", "culling", "raster", "HZB", "culling",
-                                                     "raster", "HZB", "shadows", "multisampling", "ambient occlusion", "contact shadows", "shading", "screen reflections", "post"}));
+                                                     "raster", "HZB", "shadows", "multisampling", "ambient occlusion", "contact shadows", "bounce light", "shading", "screen reflections", "post"}));
     GIANT_CHECK(s.renderer->last_stats().ambient_occlusion);
     // Ambient occlusion off, or a debug view: no pass.
     frame.settings.ambient_occlusion = false;
     s.draw(frame);
     GIANT_CHECK(!s.renderer->last_stats().ambient_occlusion);
     GIANT_CHECK(names() == (std::vector<std::string>{"streaming", "voxels", "gi", "culling", "raster", "HZB", "culling",
-                                                     "raster", "HZB", "shadows", "multisampling", "contact shadows", "shading", "screen reflections", "post"}));
+                                                     "raster", "HZB", "shadows", "multisampling", "contact shadows", "bounce light", "shading", "screen reflections", "post"}));
     frame.settings.ambient_occlusion = true;
     frame.settings.ambient_occlusion_radius = NAN; // (kept in range)
     frame.settings.debug_view = DebugView::clusters;
@@ -654,14 +655,14 @@ GIANT_TEST("render: passes are timed on the GPU, in order") {
     s.draw(frame);
     GIANT_CHECK(!s.renderer->last_stats().contact_shadows);
     GIANT_CHECK(names() == (std::vector<std::string>{"streaming", "voxels", "gi", "culling", "raster", "HZB", "culling",
-                                                     "raster", "HZB", "shadows", "multisampling", "ambient occlusion", "shading", "screen reflections", "post"}));
+                                                     "raster", "HZB", "shadows", "multisampling", "ambient occlusion", "bounce light", "shading", "screen reflections", "post"}));
     frame.settings.contact_shadows = true;
     // Screen reflections: timed apart from shading, only when on.
     frame.settings.screen_space_reflections = false;
     s.draw(frame);
     GIANT_CHECK(names() == (std::vector<std::string>{"streaming", "voxels", "gi", "culling", "raster", "HZB", "culling",
                                                      "raster", "HZB", "shadows", "multisampling", "ambient occlusion", "contact shadows",
-                                                     "shading", "post"}));
+                                                     "bounce light", "shading", "post"}));
     frame.settings.screen_space_reflections = true;
     frame.settings.debug_view = DebugView::clusters;
     s.draw(frame);
@@ -693,13 +694,13 @@ GIANT_TEST("render: skin spreads its light in a pass of its own after shading, w
     s.draw(frame);
     GIANT_CHECK(s.renderer->last_stats().subsurface_scattering);
     GIANT_CHECK(names() == (std::vector<std::string>{"streaming", "voxels", "gi", "raster", "multisampling", "ambient occlusion",
-                                                     "contact shadows", "shading", "subsurface scattering",
+                                                     "contact shadows", "bounce light", "shading", "subsurface scattering",
                                                      "screen reflections", "post"}));
     // Without screen reflections: straight on to post.
     frame.settings.screen_space_reflections = false;
     s.draw(frame);
     GIANT_CHECK(names() == (std::vector<std::string>{"streaming", "voxels", "gi", "raster", "multisampling", "ambient occlusion",
-                                                     "contact shadows", "shading", "subsurface scattering", "post"}));
+                                                     "contact shadows", "bounce light", "shading", "subsurface scattering", "post"}));
     frame.settings.screen_space_reflections = true;
     // The setting off, a debug view, no looks, or a look past them: no pass.
     frame.settings.subsurface_scattering = false;
@@ -2308,6 +2309,28 @@ GIANT_TEST("render: d3d12 global illumination bounces colour and shuts out the s
         const u32 open = column(-4.0);
         GIANT_CHECK(std::abs(at(lit, open, y, 1) - at(flat, open, y, 1)) <= at(flat, open, y, 1) / 8 + 2);
     }
+    // The bounce light worked out at half size (the default) and taken up by the pixels round
+    // each, against every pixel its own: the same picture, but for a level here and there (the
+    // light changes over metres; a pixel at the wall's edge works its own out).
+    GIANT_CHECK(st.half_size_bounce);
+    frame.settings.half_size_bounce = false;
+    const auto own = draw(true);
+    GIANT_CHECK(!renderer->last_stats().half_size_bounce);
+    frame.settings.half_size_bounce = true;
+    if (own.size() == lit.size() && lit.size() == k_w * k_h * 4) {
+        int most = 0;
+        double total = 0.0;
+        for (usize i = 0; i < lit.size(); ++i) {
+            if (i % 4 == 3) continue;
+            const int d = std::abs(int{lit[i]} - int{own[i]});
+            most = std::max(most, d);
+            total += d;
+        }
+        const double mean = total / (static_cast<double>(k_w) * k_h * 3.0);
+        std::printf("half size bounce against each pixel's own: largest step %d, mean %.3f levels\n", most, mean);
+        GIANT_CHECK(most <= 6);
+        GIANT_CHECK(mean <= 0.5);
+    }
     // The light alone: plain white-grey surfaces, open ground grey and lit.
     frame.settings.debug_view = DebugView::lighting;
     const auto light_only = draw(true);
@@ -3225,12 +3248,12 @@ GIANT_TEST("render: the sky's passes run before shading in lit views, the clouds
     frame.sky.on = true;
     st = s.draw(frame); // no cover: the air alone
     GIANT_CHECK(st.sky && st.physical_sky && !st.clouds && !st.cloud_shadows);
-    GIANT_CHECK(names() == (std::vector<std::string>{"streaming", "voxels", "gi", "raster", "multisampling", "sky", "ambient occlusion", "contact shadows", "air light", "shading", "screen reflections", "post"}));
+    GIANT_CHECK(names() == (std::vector<std::string>{"streaming", "voxels", "gi", "raster", "multisampling", "sky", "ambient occlusion", "contact shadows", "bounce light", "air light", "shading", "screen reflections", "post"}));
     // The physical sky's passes run inside "sky"; off, the single-scattered sky and the flat ambient colours.
     frame.settings.physical_sky = false;
     st = s.draw(frame);
     GIANT_CHECK(st.sky && !st.physical_sky);
-    GIANT_CHECK(names() == (std::vector<std::string>{"streaming", "voxels", "gi", "raster", "multisampling", "sky", "ambient occlusion", "contact shadows", "air light", "shading", "screen reflections", "post"}));
+    GIANT_CHECK(names() == (std::vector<std::string>{"streaming", "voxels", "gi", "raster", "multisampling", "sky", "ambient occlusion", "contact shadows", "bounce light", "air light", "shading", "screen reflections", "post"}));
     frame.settings.physical_sky = true;
     frame.settings.aerial_distance = NAN; // (kept in range)
     st = s.draw(frame);
@@ -3240,7 +3263,7 @@ GIANT_TEST("render: the sky's passes run before shading in lit views, the clouds
     st = s.draw(frame);
     GIANT_CHECK(st.sky && st.clouds && st.cloud_shadows);
     GIANT_CHECK(names() ==
-                (std::vector<std::string>{"streaming", "voxels", "gi", "raster", "multisampling", "sky", "clouds", "ambient occlusion", "contact shadows", "air light", "shading", "screen reflections", "post"}));
+                (std::vector<std::string>{"streaming", "voxels", "gi", "raster", "multisampling", "sky", "clouds", "ambient occlusion", "contact shadows", "bounce light", "air light", "shading", "screen reflections", "post"}));
     // Settings turn them off; a sun below the horizon casts no cloud shadows.
     frame.settings.cloud_shadows = false;
     st = s.draw(frame);
@@ -5975,6 +5998,119 @@ GIANT_TEST("render: d3d12 bloom spreads a bright light round it; AgX keeps grey 
     frame.settings.tone_contrast = 1.0f;
     frame.settings.tone_white = 6.0f;
     frame.settings.tone_saturation = 1.0f;
+    GIANT_CHECK(!w.device->device_lost());
+    GIANT_CHECK(w.device->validation_errors() == 0);
+}
+
+namespace {
+// An HDR10 pixel (rgb10a2_unorm, PQ) back to nits, its three channels.
+std::array<float, 3> hdr10_nits(const std::vector<u8>& image, u32 width, u32 x, u32 y) {
+    const usize i = (static_cast<usize>(y) * width + x) * 4;
+    if (image.size() < i + 4) {
+        return {0.0f, 0.0f, 0.0f};
+    }
+    u32 v = 0;
+    std::memcpy(&v, image.data() + i, 4);
+    std::array<float, 3> out{};
+    for (u32 c = 0; c < 3; ++c) {
+        const float e = static_cast<float>((v >> (10u * c)) & 1023u) / 1023.0f;
+        const float p = std::pow(e, 1.0f / 78.84375f);
+        const float y_ = std::pow(std::max(p - 0.8359375f, 0.0f) / (18.8515625f - 18.6875f * p), 1.0f / 0.1593017578125f);
+        out[c] = y_ * 10000.0f;
+    }
+    return out;
+}
+} // namespace
+
+GIANT_TEST("render: d3d12 HDR10 output keeps the SDR picture's middle and carries highlights past paper white") {
+    WarpScene w;
+    if (!w.make()) {
+        return; // not on Windows
+    }
+    // The bloom test's scene: a grey ground and a blazing white ball.
+    std::vector<Instance> instances(2);
+    instances[0].mesh = w.renderer->builtin(BuiltinMesh::plane);
+    instances[0].scale = {200.0f, 1.0f, 200.0f};
+    instances[0].always_mesh = true;
+    instances[0].material = 0;
+    instances[1].mesh = w.renderer->builtin(BuiltinMesh::sphere);
+    instances[1].position = {0.0, 0.5, 0.0};
+    instances[1].scale = {1.0f, 1.0f, 1.0f};
+    instances[1].always_mesh = true;
+    instances[1].material = 1;
+    std::vector<Material> materials(2);
+    materials[0].base_color = {0.5f, 0.5f, 0.5f};
+    materials[0].roughness = 0.9f;
+    materials[1].base_color = {0.0f, 0.0f, 0.0f};
+    materials[1].emissive = {200.0f, 200.0f, 200.0f};
+    FrameInput frame;
+    frame.view.position = {0.0, 10.0, 0.0};
+    frame.view.orientation = quat_from_axis_angle({1.0f, 0.0f, 0.0f}, -k_pi * 0.5f);
+    frame.instances = instances;
+    frame.materials = materials;
+    frame.lighting.sun_direction = {0.0f, 1.0f, 0.0f};
+    frame.lighting.sun_light = {0.0f, 0.0f, 0.0f};
+    frame.lighting.sky_light = {0.3f, 0.3f, 0.3f};
+    frame.lighting.ground_light = {0.0f, 0.0f, 0.0f};
+    frame.settings.gi = false;
+    frame.settings.voxel_world = false;
+    frame.settings.shadows = false;
+    frame.settings.reflections = false;
+    frame.settings.auto_exposure = false;
+    frame.settings.bloom = false;
+    frame.settings.antialiasing = true; // SMAA into the HDR10 target too
+    const auto sdr = w.draw(frame, 2);
+    GIANT_CHECK(!w.renderer->last_stats().hdr);
+    const u32 cx = WarpScene::k_w / 2, cy = WarpScene::k_h / 2;
+    const auto ground_sdr = WarpScene::px(sdr, 2, 2);
+    // The same into an HDR10 target: paper white 200 nits, the peak 1000.
+    rhi::TextureDesc t;
+    t.width = WarpScene::k_w;
+    t.height = WarpScene::k_h;
+    t.format = rhi::Format::rgb10a2_unorm;
+    t.usage = rhi::TextureUsage::render_target;
+    w.target = w.device->create_texture(t);
+    GIANT_CHECK(w.target.valid());
+    frame.settings.hdr_paper_white_nits = 200.0f;
+    frame.display_peak_nits = 1000.0f;
+    const auto hdr = w.draw(frame, 2);
+    const RenderStats& stats = w.renderer->last_stats();
+    GIANT_CHECK(stats.hdr && stats.hdr_peak_nits == 1000.0f && stats.hdr_paper_white_nits == 200.0f);
+    const auto ground = hdr10_nits(hdr, WarpScene::k_w, 2, 2);
+    const auto ball = hdr10_nits(hdr, WarpScene::k_w, cx, cy);
+    // The SDR ground's sRGB byte as light, times the paper white.
+    const float sdr_linear = std::pow((static_cast<float>(ground_sdr[1]) / 255.0f + 0.055f) / 1.055f, 2.4f);
+    std::printf("HDR10: ground %.1f %.1f %.1f nits (SDR %d: %.1f), ball %.0f nits\n", ground[0], ground[1], ground[2],
+                ground_sdr[1], sdr_linear * 200.0f, ball[1]);
+    GIANT_CHECK(std::abs(ground[1] - sdr_linear * 200.0f) < 0.08f * sdr_linear * 200.0f + 1.0f); // the middle kept
+    GIANT_CHECK(std::abs(ground[0] - ground[1]) < 0.03f * ground[1] + 0.5f &&
+                std::abs(ground[2] - ground[1]) < 0.03f * ground[1] + 0.5f); // grey kept grey
+    GIANT_CHECK(ball[1] > 400.0f && ball[1] <= 1000.0f * 1.02f); // past paper white, held under the peak
+    // A peak set by hand wins over the screen's.
+    frame.settings.hdr_peak_nits = 600.0f;
+    const auto ball600 = hdr10_nits(w.draw(frame, 2), WarpScene::k_w, cx, cy);
+    GIANT_CHECK(ball600[1] > 300.0f && ball600[1] <= 600.0f * 1.02f && w.renderer->last_stats().hdr_peak_nits == 600.0f);
+    frame.settings.hdr_peak_nits = 0.0f;
+    // Supersampling averages the light, not the PQ code: the ground stays as bright.
+    frame.settings.supersampling = 2.0f;
+    const auto ground_super = hdr10_nits(w.draw(frame, 2), WarpScene::k_w, 2, 2);
+    std::printf("HDR10 supersampled: ground %.1f nits\n", ground_super[1]);
+    GIANT_CHECK(std::abs(ground_super[1] - ground[1]) < 0.05f * ground[1] + 1.0f);
+    frame.settings.supersampling = 1.0f;
+    // A coloured highlight keeps its hue: a red lamp stays red, not pink.
+    materials[1].emissive = {200.0f, 40.0f, 10.0f};
+    const auto red = hdr10_nits(w.draw(frame, 2), WarpScene::k_w, cx, cy);
+    std::printf("HDR10 red ball: %.0f %.0f %.0f nits\n", red[0], red[1], red[2]);
+    GIANT_CHECK(red[0] > 400.0f && red[0] > 2.0f * red[1] && red[1] > red[2]);
+    materials[1].emissive = {200.0f, 200.0f, 200.0f};
+    // The exposure check and the voxel view (debug views) draw into it without trouble.
+    frame.settings.tone_mapper = ToneMapper::exposure_bands;
+    w.draw(frame, 1);
+    frame.settings.tone_mapper = ToneMapper::pbr_neutral;
+    frame.settings.voxel_world = true;
+    frame.settings.debug_view = DebugView::voxels;
+    w.draw(frame, 2);
+    GIANT_CHECK(w.renderer->last_stats().hdr);
     GIANT_CHECK(!w.device->device_lost());
     GIANT_CHECK(w.device->validation_errors() == 0);
 }

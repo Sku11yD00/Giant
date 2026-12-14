@@ -547,6 +547,17 @@ struct ScatterArea {
     bool operator==(const ScatterArea&) const = default;
 };
 
+// A dab of a scatter brush: a circle on the ground (metres), from a painting or erasing stroke.
+struct ScatterDab {
+    double x = 0.0;
+    double z = 0.0;
+    float radius = 1.0f;
+    bool operator==(const ScatterDab&) const = default;
+};
+constexpr usize k_max_scatter_dabs = 4096; // a layer's erase, or a paint node's
+constexpr float k_min_scatter_dab_radius = 0.1f;
+constexpr float k_max_scatter_dab_radius = 256.0f;
+
 // A rule that keeps a layer's points away from another's: none within `distance` metres (on the
 // ground, x and z) of a point of `layer`, which must come before it in the list and avoid nothing
 // itself (so each layer is worked out from the rules alone, in one pass).
@@ -593,6 +604,7 @@ enum class ScatterOp : u8 {
     distance_to, // keeps points `min` to `max` metres from the world's `to` (water, a path), fading over `fade`
     along,       // points every `spacing` metres along the world's `to` lines, `offset` out from their edge; no inputs
     around,      // `count` points `min` to `max` metres round each place tagged `match`; no inputs
+    paint,       // points about `spacing` apart (as sample) inside its brush `dabs` only; no inputs
 };
 enum class ScatterPruneBy : u8 { random, larger, denser };
 // What in the world a distance_to, along or around node looks at (see scatter_graph.h's ScatterFeatures):
@@ -633,6 +645,7 @@ struct ScatterNode {
     float offset = 0.0f;                        // along: metres out from the line's edge (middle: from its middle)
     ScatterSides sides = ScatterSides::both;    // along
     u32 count = 8;                              // around: points round each place
+    std::vector<ScatterDab> dabs;               // paint: where it was painted (brush_scatter)
     bool operator==(const ScatterNode&) const = default;
 };
 struct ScatterGraph {
@@ -664,6 +677,9 @@ struct ScatterLayer {
     std::optional<ScatterArea> area; // none: wherever there is ground
     std::vector<GroundPoint> outline; // none, or 3 or more points: only inside them (and the area)
     std::vector<ScatterAvoid> avoid;  // keeps clear of earlier layers' points
+    // Erased by hand (brush_scatter): no point of the layer, its rules' or its graph's, inside
+    // these dabs (layers avoiding it see them gone too). Not on dense layers.
+    std::vector<ScatterDab> erase;
     // A graph places the points instead of the rules above (spacing to
     // avoid are then not used; area, outline and avoid must be left out:
     // they are nodes of the graph).

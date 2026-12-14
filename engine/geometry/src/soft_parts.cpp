@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <unordered_map>
 
 namespace giant::geometry {
 
@@ -299,6 +300,101 @@ std::vector<SoftPart> add_soft_parts(const anim::Skeleton& skeleton, std::span<c
         if (pair.size() == 2) add(std::move(pair));
     }
     return out;
+}
+
+usize add_swell_morphs(const anim::Skeleton& skeleton, SkinnedTriangleMesh& mesh) {
+    const usize n = skeleton.size();
+    const std::vector<Vertex>& vertices = mesh.mesh.vertices;
+    if (n == 0 || skeleton.parents.size() != n || skeleton.names.size() != n || mesh.weights.size() != vertices.size()) return 0;
+    for (const MorphTarget& m : mesh.morphs) {
+        if (m.name.rfind(k_swell_morph_prefix, 0) == 0) return 0;
+    }
+    // Each joint's breast (the breast joint it is, or hangs under), none: n.
+    std::vector<usize> breast_of(n, n);
+    std::vector<u32> breasts;
+    for (usize j = 0; j < n; ++j) {
+        const i32 p = skeleton.parents[j];
+        if (p >= 0 && static_cast<usize>(p) < j && breast_of[static_cast<usize>(p)] < n) {
+            breast_of[j] = breast_of[static_cast<usize>(p)];
+            continue;
+        }
+        if (soft_joint_name(skeleton.names[j]) != SoftKind::breast) continue;
+        breast_of[j] = breasts.size();
+        breasts.push_back(static_cast<u32>(j));
+    }
+    usize added = 0;
+    std::vector<float> weight(vertices.size());
+    for (usize b = 0; b < breasts.size(); ++b) {
+        if (mesh.morphs.size() >= k_max_morph_targets) break;
+        // Its weight on each vertex (the joint's and what hangs under it), and the most of it.
+        float most = 0.0f;
+        for (usize v = 0; v < vertices.size(); ++v) {
+            const SkinWeights& w = mesh.weights[v];
+            float sum = 0.0f;
+            for (usize k = 0; k < 4; ++k) {
+                if (w.joints[k] < n && breast_of[w.joints[k]] == b) sum += static_cast<float>(w.weights[k]) / 255.0f;
+            }
+            weight[v] = finite3(vertices[v].position) && finite3(vertices[v].normal) ? std::min(sum, 1.0f) : 0.0f;
+            most = std::max(most, weight[v]);
+        }
+        if (!(most > 0.05f)) continue;
+        // Its middle and radius, by the skin it carries most (weights squared).
+        double total = 0.0;
+        DVec3 sum{};
+        for (usize v = 0; v < vertices.size(); ++v) {
+            const double w = static_cast<double>(weight[v] / most) * static_cast<double>(weight[v] / most);
+            if (!(w > 0.0)) continue;
+            const Vec3& p = vertices[v].position;
+            sum += DVec3{p.x * w, p.y * w, p.z * w};
+            total += w;
+        }
+        if (!(total > 0.0)) continue;
+        const Vec3 middle{static_cast<float>(sum.x / total), static_cast<float>(sum.y / total), static_cast<float>(sum.z / total)};
+        double far = 0.0;
+        for (usize v = 0; v < vertices.size(); ++v) {
+            const double w = static_cast<double>(weight[v] / most) * static_cast<double>(weight[v] / most);
+            if (w > 0.0) far += w * static_cast<double>(length(vertices[v].position - middle));
+        }
+        const float radius = static_cast<float>(far / total);
+        if (!(radius > 0.0f) || !std::isfinite(radius)) continue;
+        // Vertices at one place (split normals, a seam between materials) move as one: their normals
+        // summed and their most weight, by the place (welded within a thousandth of the radius).
+        struct Place {
+            Vec3 normal{};
+            float weight = 0.0f;
+        };
+        std::unordered_map<u64, Place> places;
+        const float cell = 1e-3f * radius;
+        const auto key = [cell](const Vec3& p) {
+            const auto q = [cell](float x) { return static_cast<u64>(static_cast<i64>(std::llround(x / cell)) & 0x1FFFFF); };
+            return q(p.x) | (q(p.y) << 21) | (q(p.z) << 42);
+        };
+        for (usize v = 0; v < vertices.size(); ++v) {
+            if (!(weight[v] > 0.0f)) continue;
+            Place& at = places[key(vertices[v].position)];
+            at.normal += vertices[v].normal;
+            at.weight = std::max(at.weight, weight[v]);
+        }
+        MorphTarget& t = mesh.morphs.emplace_back();
+        t.name = std::string(k_swell_morph_prefix) + skeleton.names[breasts[b]];
+        for (usize v = 0; v < vertices.size(); ++v) {
+            if (!(weight[v] > 0.0f)) continue;
+            const Place& at = places[key(vertices[v].position)];
+            const float x = saturate(at.weight / most);
+            const float s = x * x * (3.0f - 2.0f * x); // (smooth to nothing at its edge)
+            if (!(s > 1e-3f)) continue;
+            const Vec3 from = vertices[v].position - middle;
+            const float away = length(from);
+            const float nl = length(at.normal);
+            const Vec3 normal = nl > 1e-6f ? at.normal / nl : vertices[v].normal;
+            Vec3 way = normal + (away > 1e-6f * radius ? from / away : Vec3{}) * 0.35f;
+            const float wl = length(way);
+            if (!(wl > 1e-6f)) continue;
+            t.deltas.push_back({static_cast<u32>(v), way * (s * radius / wl), {}});
+        }
+        ++added;
+    }
+    return added;
 }
 
 } // namespace giant::geometry

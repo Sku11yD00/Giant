@@ -1097,6 +1097,47 @@ GIANT_TEST("geometry: a skinned glTF imports its skeleton, weights, rigid parts 
     GIANT_CHECK(near3(at(tip), {-0.5f, 2.0f, 0.0f}));    // the sword's (1, 1.5) corner
 }
 
+GIANT_TEST("geometry: a skinned glTF's bones get hulls; a twist joint's skin is its bone's, a head on its neck its own") {
+    // The person, with a twist joint along her left shin (its lower half, two fifths of its skin's weight
+    // the shin's, as rigs skin a twist): one hull for the shin holds it. Her head (skinned whole to
+    // itself, a leaf on her spine) and her finger (small beside her) keep their own.
+    std::vector<PersonJoint> joints(std::begin(k_person), std::end(k_person));
+    joints.push_back({"LeftLegTwist", 8, {0.1f, 0.28f, 0.0f}, {0.1f, 0.05f, 0.0f}, 0.05f, 8});
+    const ImportResult r = import_gltf_memory(skinned_figure(joints.data(), joints.size()));
+    GIANT_CHECK(r.ok() && r.skinned.has_value());
+    if (!r.ok() || !r.skinned) return;
+    const anim::Skeleton& sk = r.skinned->skeleton;
+    const auto joint = [&](std::string_view name) {
+        for (u32 j = 0; j < sk.size(); ++j) {
+            if (sk.names[j] == name) return j;
+        }
+        return ~u32{0};
+    };
+    const auto hull_of = [&](u32 j) -> const anim::BoneHull* {
+        for (const anim::BoneHull& h : r.skinned->hulls) {
+            if (!h.subtree && h.joint == j) return &h;
+        }
+        return nullptr;
+    };
+    const u32 shin = joint("LeftLeg"), twist = joint("LeftLegTwist"), head = joint("Head"), spine = joint("Spine");
+    const anim::BoneHull* leg = hull_of(shin);
+    GIANT_CHECK(leg != nullptr && hull_of(twist) == nullptr);
+    if (leg == nullptr) return;
+    GIANT_CHECK(leg->holds == std::vector<u32>{twist});
+    GIANT_CHECK(anim::stands_for(sk, *leg, twist) && anim::stands_for(sk, *leg, shin) && !anim::stands_for(sk, *leg, joint("LeftUpLeg")));
+    // (The shin's hull reaches down its whole length, in the shin's space: its top at 0, its foot 0.45 below.)
+    float low = 0.0f;
+    for (const Vec3& p : leg->points) low = std::min(low, p.y);
+    GIANT_CHECK(std::fabs(low + 0.45f) < 0.01f);
+    const anim::BoneHull* own = hull_of(head);
+    GIANT_CHECK(own != nullptr && own->holds.empty() && hull_of(spine) != nullptr && hull_of(spine)->holds.empty());
+    for (const anim::BoneHull& h : r.skinned->hulls) GIANT_CHECK(!anim::stands_for(sk, h, joint("LeftHandIndex1")) || h.joint == joint("LeftHandIndex1"));
+    // A foot's hull stands for every joint under it.
+    anim::BoneHull foot;
+    foot.joint = joint("LeftUpLeg");
+    GIANT_CHECK(anim::stands_for(sk, foot, twist) && anim::stands_for(sk, foot, shin) && !anim::stands_for(sk, foot, head));
+}
+
 GIANT_TEST("geometry: a skinned glTF's lines are hair curves where its joints hold them at rest") {
     SkinOptions o;
     o.hair_lines = true;
@@ -2244,4 +2285,67 @@ GIANT_TEST("soft parts: a woman's buttocks, belly and thighs get three morphs ea
     // A rig with no legs has none.
     const ImportResult arm = import_gltf_memory(skinned_arm());
     GIANT_CHECK(arm.ok() && arm.skinned.has_value() && arm.skinned->soft_parts.empty());
+}
+
+GIANT_TEST("swell morphs: a breast fills out round (each of its vertices out by about as much), nothing else moves") {
+    anim::Skeleton sk;
+    sk.names = {"CC_Base_Spine02", "CC_Base_L_Breast", "L_Nipple"};
+    sk.parents = {-1, 0, 1};
+    SkinnedTriangleMesh m;
+    const Vec3 middle{0.1f, 1.3f, 0.12f};
+    const float r = 0.06f;
+    // A ball of breast (carried by the breast joint, its front by the nipple under it) and chest beside it.
+    for (int a = 0; a < 12; ++a) {
+        for (int b = 1; b < 6; ++b) {
+            const float th = 6.2831853f * static_cast<float>(a) / 12.0f, ph = 3.1415927f * static_cast<float>(b) / 6.0f;
+            const Vec3 n{std::sin(ph) * std::cos(th), std::cos(ph), std::sin(ph) * std::sin(th)};
+            m.mesh.vertices.push_back({middle + n * r, n});
+            SkinWeights w;
+            w.joints = {static_cast<u16>(n.z > 0.5f ? 2 : 1), 0, 0, 0};
+            w.weights = {255, 0, 0, 0};
+            m.weights.push_back(w);
+        }
+    }
+    const usize ball = m.mesh.vertices.size();
+    for (int i = 0; i < 6; ++i) {
+        m.mesh.vertices.push_back({{-0.1f + 0.02f * static_cast<float>(i), 1.2f, 0.05f}, {0, 0, 1}});
+        SkinWeights w;
+        w.weights = {255, 0, 0, 0};
+        m.weights.push_back(w);
+    }
+    GIANT_CHECK(add_swell_morphs(sk, m) == 1);
+    GIANT_CHECK(add_swell_morphs(sk, m) == 0); // (once)
+    GIANT_CHECK(m.morphs.size() == 1 && m.morphs[0].name == "swell:CC_Base_L_Breast");
+    if (m.morphs.size() != 1) return;
+    GIANT_CHECK(m.morphs[0].deltas.size() == ball);
+    float least = 1e9f, most = 0.0f;
+    for (const MorphDelta& d : m.morphs[0].deltas) {
+        GIANT_CHECK(d.vertex < ball);
+        const Vec3 out = m.mesh.vertices[d.vertex].position - middle;
+        GIANT_CHECK(dot(d.position, out) > 0.0f); // outward
+        least = std::min(least, length(d.position));
+        most = std::max(most, length(d.position));
+    }
+    // Round: every side out by about its radius, the tip no more than the rest.
+    GIANT_CHECK(least > 0.8f * r && most < 1.2f * r);
+}
+
+GIANT_TEST("swell morphs: vertices at one place with split normals move together (no crack)") {
+    anim::Skeleton sk;
+    sk.names = {"CC_Base_Spine02", "CC_Base_R_Breast"};
+    sk.parents = {-1, 0};
+    SkinnedTriangleMesh m;
+    SkinWeights w;
+    w.joints = {1, 0, 0, 0};
+    w.weights = {255, 0, 0, 0};
+    const Vec3 p{0.0f, 1.3f, 0.15f};
+    m.mesh.vertices.push_back({p, {0, 0, 1}});
+    m.mesh.vertices.push_back({p, Vec3{0.70710678f, 0.0f, 0.70710678f}}); // (the same place, another normal)
+    m.mesh.vertices.push_back({{0.0f, 1.3f, 0.05f}, {0, 0, -1}});
+    m.mesh.vertices.push_back({{0.05f, 1.3f, 0.1f}, {1, 0, 0}});
+    for (usize i = 0; i < m.mesh.vertices.size(); ++i) m.weights.push_back(w);
+    GIANT_CHECK(add_swell_morphs(sk, m) == 1 && m.morphs.size() == 1);
+    if (m.morphs.size() != 1 || m.morphs[0].deltas.size() < 2) return;
+    GIANT_CHECK(m.morphs[0].deltas[0].vertex == 0 && m.morphs[0].deltas[1].vertex == 1);
+    GIANT_CHECK(length(m.morphs[0].deltas[0].position - m.morphs[0].deltas[1].position) < 1e-6f);
 }

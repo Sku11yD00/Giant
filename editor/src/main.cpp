@@ -57,6 +57,7 @@
 #include "ragdoll_state.h"
 #include "walker_state.h"
 #include "audio_state.h"
+#include "growth_pulse.h"
 #include "growth_state.h"
 #include "follower_state.h"
 #include "hand_state.h"
@@ -541,10 +542,12 @@ int run(const Options& options) {
     sc_desc.width = window->pixel_width();
     sc_desc.height = window->pixel_height();
     sc_desc.vsync = options.vsync && kept.vsync; // (--no-vsync is the run's; the setting the person's)
+    sc_desc.hdr = render::RenderSettings{}.hdr_output; // (the setting's default: followed each frame)
     auto swap_chain = device->create_swap_chain(sc_desc);
     if (swap_chain == nullptr) {
         return 1;
     }
+    auto display_checked = std::chrono::steady_clock::now();
 
     auto renderer = render::Renderer::create(*device);
     if (renderer == nullptr) {
@@ -554,6 +557,7 @@ int run(const Options& options) {
 
     editor::MeshLibrary meshes(renderer.get()); // after the renderer: released first
     editor::EditorState state;
+    state.display = swap_chain->display();
     state.vsync_now = sc_desc.vsync;
     try {
         state.program = path_to_utf8(program_file());
@@ -620,6 +624,8 @@ int run(const Options& options) {
     state.walkers = &walkers;
     editor::GrowthState growth;
     state.growth = &growth;
+    editor::GrowthPulses pulses; // growth pulses on those grown: their glow, swell, sparkles and sound
+    state.pulses = &pulses;
     editor::FootfallState footfalls;
     state.footfalls = &footfalls;
     editor::WaterWake water_wake; // water stirred up where the ground is struck
@@ -808,7 +814,7 @@ int run(const Options& options) {
     std::vector<render::Decal> frame_decals; // the scene's and those
     std::vector<render::LocalLight> frame_lights; // the scene's lamps and the effects' lights
     std::vector<render::Reflector> frame_reflectors; // the scene's mirrors and the lakes' surfaces
-    frame_lights.reserve(render::k_max_lights + editor::EffectsState::k_max_effect_lights);
+    frame_lights.reserve(render::k_max_lights + editor::EffectsState::k_max_effect_lights + editor::GrowthPulses::k_max_pulsing);
     float render_seconds = 1.0f / 60.0f; // since the last frame (auto exposure eases over it)
     float particle_seconds = 0.0f;       // the game's since the last frame (particles move by it)
     editor::ViewJump view_jump;          // the world coming in round a view that jumped
@@ -929,6 +935,9 @@ int run(const Options& options) {
         redraw.insert(redraw.end(), walker_redraw.begin(), walker_redraw.end());
         const std::vector<world::EntityId> ragdoll_redraw = ragdolls.take_redraw();
         redraw.insert(redraw.end(), ragdoll_redraw.begin(), ragdoll_redraw.end());
+        const std::vector<world::EntityId> glow_redraw = pulses.take_redraw(); // (able to glow from now, or no longer)
+        redraw.insert(redraw.end(), glow_redraw.begin(), glow_redraw.end());
+        scene_frame.glow_wanted = &pulses.glowing();
         // Only drawn elsewhere: moved in place where they can be.
         std::vector<world::EntityId> moved = physics.take_redraw();
         const std::vector<world::EntityId> swung = swing.take_moved();
@@ -964,6 +973,7 @@ int run(const Options& options) {
             input.sky.ground_color = state.scene.terrain.material.base_color;
         }
         input.settings = state.render_settings;
+        input.display_peak_nits = state.display.peak_nits;
         // (The far field begins where the far scatter's tiles do, if nearer: they have no mesh to show before it.)
         input.settings.far_field_distance =
             static_cast<float>(std::min(static_cast<double>(input.settings.far_field_distance), far_scatter.far_field_limit()));
@@ -1012,11 +1022,15 @@ int run(const Options& options) {
         }
         input.lights = scene_frame.lights;
         input.reflectors = scene_frame.reflectors;
-        if (!effects.lights().empty()) { // (a fire's glow: last update's, as its particles)
+        if (!effects.lights().empty() || !pulses.pulsing().empty()) { // (a fire's glow: last update's, as its particles)
             frame_lights.assign(scene_frame.lights.begin(), scene_frame.lights.end());
             frame_lights.insert(frame_lights.end(), effects.lights().begin(), effects.lights().end());
             input.lights = frame_lights;
         }
+        // Skin glowing with growth pulses, and the light they give (that of the pulses' last update).
+        editor::pulse_glows(state, scene_frame.glow_entities, scene_frame.skin_glows, frame_lights);
+        if (!pulses.pulsing().empty()) input.lights = frame_lights;
+        input.skin_glows = scene_frame.skin_glows;
         // The sea's swell (floated on by physics at this same clock).
         const world::Swell& swell = swell_track.swell();
         for (u32 i = 0; i < world::k_swell_waves; ++i) {
@@ -1098,7 +1112,7 @@ int run(const Options& options) {
         ui_lists.clear();
         if (game_ui.shown()) ui_lists.push_back(game_ui.list()); // under the panels
         for (const rhi::UiDrawList& l : ui->frame().lists) ui_lists.push_back(l);
-        cmd.draw_ui(target, rhi::UiFrame{ui_lists});
+        cmd.draw_ui(target, rhi::UiFrame{ui_lists, state.render_settings.hdr_paper_white_nits});
         ui->after_draw(cmd);
         cmd.end_timing();
         mark(editor::FramePhase::ui_draw);
@@ -1383,6 +1397,7 @@ int run(const Options& options) {
                           played ? played->position : state.camera.position});
         }
         growth.update(state.scene, physics.simulating(), physics.runs(), game_delta); // drawn at its new size next frame
+        pulses.update(state.scene, physics.simulating(), physics.runs(), game_delta);
         footfalls.update(state.scene, physics, growth, &walkers, &animation, game_delta); // what its steps do to the world
         water_wake.update(state.scene, physics.take_dents(), footfalls.feet_now(), game_delta, physics.simulating(),
                           physics.runs());
@@ -1425,6 +1440,8 @@ int run(const Options& options) {
                 },
                 [&pw](const DVec3& p) { return editor::WeatherEffects::sheltered_in(pw, p); });
         }
+        // The pulses' sparkles, stones and dust (after the weather's: they never take its share), sound, shake, swell.
+        editor::pulse_world(state);
         mark(editor::FramePhase::effects);
         nav.update(state.scene); // tiles taken and started, searches moved on (bounded)
         mark(editor::FramePhase::nav);
@@ -1455,6 +1472,15 @@ int run(const Options& options) {
             menus.note_window(window->point_width(), window->point_height());
         if (window->take_resized()) {
             swap_chain->resize(window->pixel_width(), window->pixel_height());
+        }
+        // HDR output as the setting asks, and the screen looked at again once a second (the
+        // window may have moved to another, or HDR been switched in Windows): the back
+        // buffers are made again only when what they should be changes.
+        swap_chain->set_hdr(state.render_settings.hdr_output);
+        if (const auto now = std::chrono::steady_clock::now(); now - display_checked >= std::chrono::seconds(1)) {
+            display_checked = now;
+            swap_chain->refresh_display();
+            state.display = swap_chain->display();
         }
         rhi::CommandList* cmd = device->begin_frame(swap_chain.get());
         mark(editor::FramePhase::begin_frame);

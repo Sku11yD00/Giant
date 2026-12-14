@@ -58,11 +58,13 @@ public:
         double seconds = 0.0; // (0: no spurt under way)
         double elapsed = 0.0;
         bool linear = false;
+        bool surge = false;   // fast at first, easing out (a pulse); not kept by saves (eased as usual)
         bool growing() const { return seconds > 0.0 && elapsed < seconds; }
     };
 
-    // The size a spurt has `elapsed` of `seconds` in (pure; a spurt of no length is at its end).
-    static float size_at(float from, float to, double elapsed, double seconds, bool linear);
+    // The size a spurt has `elapsed` of `seconds` in (pure; a spurt of no length is at its end):
+    // eased in and out, `linear`, or a `surge` (most of the way in the first third, easing out).
+    static float size_at(float from, float to, double elapsed, double seconds, bool linear, bool surge = false);
 
     // Where one grown is kept and from how far it is seen (seen_more).
     struct Seen {
@@ -73,7 +75,8 @@ public:
     // Grows `id` to `to` times the scene's scale over `seconds` (0: at once) from the size it
     // has now (to the scene's own at once: it is let go of, as reset; to the size it has: no spurt). Empty: done; else why not (no such entity, a cloth, a mirror, too many growing,
     // a size or a time out of range). The caller sees that the physics simulates (follow()).
-    std::string grow(const world::Scene& scene, world::EntityId id, float to, double seconds, bool linear = false);
+    std::string grow(const world::Scene& scene, world::EntityId id, float to, double seconds, bool linear = false,
+                     bool surge = false);
     // Its spurt ends at the size it has now. False: none under way.
     bool stop(world::EntityId id);
     // Back to the scene's size at once, whether or not its entity is in. False: it had not grown.

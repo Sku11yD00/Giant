@@ -492,11 +492,15 @@ void FarScatter::update(const world::Scene& scene, const ScatterPlacer& placer, 
     // takes its stamp.
     m_world = &placer.world();
     if (!world::same_placed_layers(scene.scatter, *m_layers)) {
+        // Brush strokes alone: the placer marked where (its world's stamp), and the groups there are made again.
+        const bool brushed = world::brushed_areas(scene.scatter, *m_layers).has_value();
         m_layers = std::make_shared<const std::vector<world::ScatterLayer>>(world::placed_layers(scene.scatter));
-        ++m_inputs;
-        m_shape_wait = 0;
-        m_shape_tries = 0;
-        m_shapes_known = false;
+        if (!brushed) {
+            ++m_inputs;
+            m_shape_wait = 0;
+            m_shape_tries = 0;
+            m_shapes_known = false;
+        }
     }
     if (!on || !can_show || m_layers->empty()) {
         if (!m_groups.empty() || !m_held.empty()) drop_all();

@@ -130,7 +130,9 @@ GIANT_TEST("limbs: a giant with no body of its own gets a body for each bone thi
     f.frame();
     const u32 first = f.limbs.stats().bodies;
     GIANT_CHECK(first > 0 && first <= 2 * k_limbs_a_frame);
-    f.frames(0.2);
+    // (Her hulls' shapes are made within a millisecond a frame, her capsules standing in till
+    // then: a slow (debug) build's take more frames.)
+    f.frames(1.5);
     const LimbState::Stats st = f.limbs.stats();
     GIANT_CHECK(st.giants == 1 && st.bodies >= 12 && st.bodies == f.limbs.bodies_of(id) && st.waiting == 0 && st.left_out == 0);
     GIANT_CHECK(f.limbs.bodies_of(bodied) == 0); // (its `body` is not none: left to whatever body that gives it)
@@ -211,10 +213,12 @@ GIANT_TEST("limbs: bodies are made again as she grows, a few a frame, and the ha
     GIANT_CHECK(f.run("set_animation", {{"id", id}, {"clip", "idle"}}).ok);
     f.simulate();
     GIANT_CHECK(f.growth.grow(f.state.scene, id, 20.0f, 0.0).empty());
-    f.frames(0.3);
+    // (As above: a slow build's hull shapes take more frames, its capsules standing in and made
+    // first.)
+    f.frames(1.5);
     const u32 all = f.limbs.stats().bodies;
     const u64 made = f.limbs.stats().made;
-    GIANT_CHECK(all >= 12 && made == all);
+    GIANT_CHECK(all >= 12 && made >= all && f.limbs.stats().waiting == 0);
     // Growing a little: not made again (under a twentieth).
     GIANT_CHECK(f.growth.grow(f.state.scene, id, 20.5f, 0.0).empty());
     f.frames(0.2);
@@ -437,4 +441,39 @@ GIANT_TEST("limbs: her foot is a hull as flat as her sole and her instep: the pl
         stood = p.on_ground && !p.climbing && f.limbs.owner(p.ground) == id && p.position.y > 2.1;
     }
     GIANT_CHECK(stood);
+}
+
+GIANT_TEST("limbs: her bones' hulls stand for their capsules, a twist joint's too; made again as she grows, where her skin is") {
+    // The person with a twist joint along her left shin (its skin weighted two fifths to the shin):
+    // the shin's hull holds it, so it gets no body of its own; every capsule has a hull standing for it.
+    std::vector<geometry::testing::PersonJoint> joints(std::begin(geometry::testing::k_person), std::end(geometry::testing::k_person));
+    joints.push_back({"LeftLegTwist", 8, {0.1f, 0.28f, 0.0f}, {0.1f, 0.05f, 0.0f}, 0.05f, 8});
+    const std::filesystem::path path = std::filesystem::temp_directory_path() / "giant_limb_tests" / "twisted.glb";
+    std::filesystem::create_directories(path.parent_path());
+    const std::vector<u8> bytes = geometry::testing::skinned_figure(joints.data(), joints.size());
+    std::ofstream(path, std::ios::binary).write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+    Fixture f;
+    f.file = path.generic_string();
+    const world::EntityId id = f.figure();
+    f.simulate();
+    GIANT_CHECK(f.growth.grow(f.state.scene, id, 25.0f, 0.0).empty());
+    f.frames(0.3);
+    const MeshLibrary::Mesh* mesh = f.meshes.find_normalized(f.file);
+    GIANT_CHECK(mesh != nullptr && mesh->skinned != nullptr);
+    if (mesh == nullptr || mesh->skinned == nullptr) return;
+    const usize hulls = mesh->skinned->hulls.size();
+    GIANT_CHECK(hulls + 1 == mesh->skinned->capsules.size()); // (a hull a bone, the twist joint's in the shin's)
+    GIANT_CHECK(f.limbs.stats().waiting == 0 && f.limbs.bodies_of(id) == hulls);
+    // Her left shin's front, from above at its middle: her skin, 0.055 m out from the bone (1.4 m at 25x).
+    const auto shin = [&](float size) {
+        return f.physics.world().raycast({0.1 * size, 0.3 * size, 2.0 * size}, {0.0f, 0.0f, -1.0f}, 4.0 * size);
+    };
+    std::optional<sim::RayHit> hit = shin(25.0f);
+    GIANT_CHECK(hit && f.limbs.owner(hit->body) == id && std::fabs(hit->point.z - 0.055 * 25.0) < 0.1);
+    // Grown to 40 times: made again (scaled), where her skin is now.
+    GIANT_CHECK(f.growth.grow(f.state.scene, id, 40.0f, 0.0).empty());
+    f.frames(0.3);
+    GIANT_CHECK(f.limbs.stats().waiting == 0 && f.limbs.bodies_of(id) == hulls);
+    hit = shin(40.0f);
+    GIANT_CHECK(hit && f.limbs.owner(hit->body) == id && std::fabs(hit->point.z - 0.055 * 40.0) < 0.15);
 }

@@ -4,6 +4,7 @@ growth system at work, on keys.
 
     python sandbox.py <path to giant_editor> [--character FILE]
                       [--animations FILE...] [--figure FILE] [--mannequin]
+                      [--pulse-voices FILE...]
                       [--clock SPEED] [--check] [editor options...]
 
 The editor opens, builds the town by commands (as any game would: nothing
@@ -15,6 +16,8 @@ sandbox part 1; named as on a US keyboard):
     G / H      she grows by half again / shrinks back by as much
     1 to 5     her size: 1, 3, 10, 30 and 100 times a person's
     N          a growth spurt stops where it is
+    B          a growth pulse: she surges bigger, swells, glows, sparkles and
+               laughs (press again while it runs: they stack)
     F / X      she follows you / stays where she is
     R          she comes to you
     O / P      she lays a hand on the ground by you (within her reach: R
@@ -22,7 +25,7 @@ sandbox part 1; named as on a US keyboard):
     E / Z      she picks you up (from size 10) / puts you down
     Q / J      she sets you on her shoulder, where your keys walk her
                (from size 10) / you get off it into her hand
-    T          she speaks: a tone stands for her voice, deeper and louder
+    T          she speaks: a tone stands for her voice, higher and louder
                the larger she is
     V          first person / third person (sandbox part 2)
     Mouse wheel / Page Up / Page Down   third person: the camera nearer or
@@ -58,6 +61,10 @@ or .gltf of the same skeleton, no mesh needed), their clips added to
 hers before she is placed (`add_animations`), so a new animation needs no
 new export of the character. One or more files after it, up to the next
 option; it can be given again. Needs --character.
+`--pulse-voices FILE...`: WAV files of her voice (laughs, moans), one played
+at random as each growth pulse (B) starts, never the same twice running.
+Without it, the WAV files in the Giant settings folder's sounds/pulse_voice
+(%APPDATA%/Giant/sounds/pulse_voice on Windows) are used, if there are any.
 The character and animations given are remembered (sandbox_last.json,
 beside this script): run with neither and the last ones are used again,
 while their files are still there. `--mannequin`: the stand-in this time
@@ -109,6 +116,7 @@ PLAYER_START = (0.0, 36.0)
 POND = (52.0, 30.0, 16.0)  # x, z, radius
 SIZES = (1, 3, 10, 30, 100)
 GROW_BY = 1.5
+VOICE_PITCH = 0.07       # her voice's rate is her size to this power: higher as she grows huge
 ALWAYS_OK = ("1", "2", "3", "4", "5", "n", "x", "r", "f", "t", "v", "page_up", "page_down", "l", "k")
 PICK_UP_FROM = 10        # the size on a key from which her palm holds a person (it does from HOLDS_FROM)
 HOLDS_FROM = 8.1         # the stand-in's palm is longer and wider than a person from here
@@ -184,6 +192,8 @@ def key_plan(her):
                      f"her size: {size} times a person's"))
     plan += [
         ("n", "stop_growth", {"id": her}, "N  her growth stops", "her growth stops where it is"),
+        ("b", "growth_pulse", {"id": her}, "B  a growth pulse (again: they stack)",
+         "a growth pulse: she surges bigger, glows and laughs (press again: they stack)"),
         ("f", "order", {"id": her, "order": "follow"}, "F / X  she follows / stays (X before climbing her: W held)",
          "she follows you"),
         ("x", "order", {"id": her, "order": "stay"}, None, "she stays (then W held into her foot: climb her)"),
@@ -264,7 +274,7 @@ def parse(argv):
     if len(argv) < 2 or argv[1].startswith("--"):
         raise SystemExit(__doc__)
     out = {"editor": argv[1], "character": None, "animations": [], "figure": None, "check": False, "clock": 6.0,
-           "options": [], "mannequin": False}
+           "options": [], "voices": None, "mannequin": False}
     rest = argv[2:]
     while rest:
         arg = rest.pop(0)
@@ -278,6 +288,15 @@ def parse(argv):
                 path = path.replace("\\", "/")
                 if path not in out["animations"]:
                     out["animations"].append(path)
+        elif arg == "--pulse-voices":
+            if not rest or rest[0].startswith("--"):
+                raise SystemExit("--pulse-voices wants one or more WAV files")
+            out["voices"] = out["voices"] or []
+            while rest and not rest[0].startswith("--"):
+                path = os.path.abspath(rest.pop(0))
+                if not os.path.isfile(path):
+                    raise SystemExit(f"--pulse-voices: no file at {path}")
+                out["voices"].append(path.replace("\\", "/"))
         elif arg in ("--character", "--figure"):
             if not rest:
                 raise SystemExit(f"{arg} wants a file")
@@ -477,6 +496,36 @@ def place_characters(tool, town_h, character, figure, folder, animations=()):
     return her, body, notes
 
 
+def voice_folder():
+    """Where her pulse voices are looked for without --pulse-voices: the Giant settings folder's sounds/pulse_voice."""
+    base = os.environ.get("APPDATA") or os.path.join(os.path.expanduser("~"), ".config")
+    return os.path.join(base, "Giant", "sounds", "pulse_voice")
+
+
+def voice_files(given, folder=None):
+    """Her pulse voices: those given, else the WAV files in `folder` (voice_folder()), in name order."""
+    if given is not None:
+        return list(given)
+    folder = folder or voice_folder()
+    if not os.path.isdir(folder):
+        return []
+    return [os.path.join(folder, n).replace("\\", "/") for n in sorted(os.listdir(folder)) if n.lower().endswith(".wav")][:32]
+
+
+def set_pulse_voices(tool, files, notes):
+    """Loads her pulse voices and hands them to the growth pulses (one at random each pulse)."""
+    names = []
+    for i, path in enumerate(files):
+        try:
+            tool("load_sound", {"name": f"pulse_voice_{i + 1}", "path": path})
+            names.append(f"pulse_voice_{i + 1}")
+        except RuntimeError as problem:
+            notes.append(f"{os.path.basename(path)}: not loaded ({problem})")
+    # Her voice rises as she grows huge (the owner's choice; the engine's own deepens it).
+    tool("set_growth_pulse", {"voices": names, "voice_pitch": VOICE_PITCH})
+    return names
+
+
 def begin_play(tool, town_h, her, body, plan):
     """The keys, the screen, the camera and play itself."""
     for key, command, args, _, label in plan:
@@ -662,8 +711,17 @@ def check(editor, her, body, plan, town_h):
     expect(until(lambda: tool("get_footfalls")["count"] >= trodden + 2),
            f"her steps strike the world as she walks: {trodden} before, {tool('get_footfalls')}")
     spoken = tool("speak", {"id": her})
-    expect(press("t").get("ok") is True and spoken["size"] > 11 and spoken["rate"] < 0.75,
-           f"T: she speaks lower at her size: {spoken}")
+    expect(press("t").get("ok") is True and spoken["size"] > 11 and spoken["rate"] > 1.15,
+           f"T: she speaks higher at her size: {spoken}")
+    # B: a growth pulse surges her a step bigger and runs a while; two stack.
+    before = size()
+    expect(press("b").get("ok") is True and press("b").get("ok") is True, "B: two growth pulses")
+    pulsing = tool("get_growth_pulses")["pulsing"]
+    expect(len(pulsing) == 1 and pulsing[0]["id"] == her and pulsing[0]["pulses"] == 2,
+           f"B: both pulses run on her: {pulsing}")
+    expect(until(lambda: not growing()) and abs(size() - before * 1.12 * 1.12) < 1e-2 * before,
+           f"B: each pulse is 1.12 times bigger: {before} to {size()}")
+    expect(until(lambda: not tool("get_growth_pulses")["pulsing"]), "B: the pulses end")
     tool("play", {"on": False})
     return failures
 
@@ -679,6 +737,7 @@ def main():
             her, body, notes = place_characters(editor.tool, town_h, wanted["character"], wanted["figure"], folder,
                                                 wanted["animations"])
             plan = key_plan(her)
+            set_pulse_voices(editor.tool, voice_files(wanted["voices"]), notes)
             begin_play(editor.tool, town_h, her, body, plan)
             for note in notes:
                 print(f"sandbox: {note}")
