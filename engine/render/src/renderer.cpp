@@ -5492,8 +5492,19 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
                 m_wrinkle_at[w] = static_cast<u32>(looks * sizeof(gpu::SkinLook)) + wrinkled++ * gpu::k_skin_wrinkle_bytes;
             }
         }
-        data.skin_looks =
-            cmd.allocate(static_cast<u32>(looks * sizeof(gpu::SkinLook)) + wrinkled * gpu::k_skin_wrinkle_bytes);
+        // Glows after the wrinkles, each once (only those a look names that glow at all).
+        const usize glows = std::min<usize>(frame.skin_glows.size(), k_max_skin_glows);
+        m_glow_at.assign(glows, 0xFFFFFFFFu);
+        const u32 glow_from = static_cast<u32>(looks * sizeof(gpu::SkinLook)) + wrinkled * gpu::k_skin_wrinkle_bytes;
+        u32 glowing = 0;
+        for (usize i = 0; i < looks; ++i) {
+            const u32 g = frame.skin_looks[i].glow;
+            if (g < glows && m_glow_at[g] == 0xFFFFFFFFu) {
+                m_glow_at[g] = skin_glow_shows(frame.skin_glows[g]) ? glow_from + glowing++ * gpu::k_skin_glow_bytes
+                                                                    : 0xFFFFFFFEu; // looked at: none
+            }
+        }
+        data.skin_looks = cmd.allocate(glow_from + glowing * gpu::k_skin_glow_bytes);
         if (data.skin_looks.data == nullptr) {
             data.skin = false; // (out of memory: shaded as plain this frame)
             data.spread = false;
@@ -5504,6 +5515,7 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
                                          texture_descriptor(look.displacement, false));
                 relief_looks = relief_looks || g.relief_levels > 0;
                 if (look.wrinkles < faces && m_wrinkle_at[look.wrinkles] < 0xFFFFFFFEu) g.wrinkles = m_wrinkle_at[look.wrinkles];
+                if (look.glow < glows && m_glow_at[look.glow] < 0xFFFFFFFEu) g.glow = m_glow_at[look.glow];
                 std::memcpy(data.skin_looks.data + i * sizeof(gpu::SkinLook), &g, sizeof(g));
             }
             for (usize w = 0; w < faces; ++w) {
@@ -5527,6 +5539,11 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
                 std::memcpy(data.skin_looks.data + m_wrinkle_at[w], &g, sizeof(g));
                 std::memcpy(data.skin_looks.data + m_wrinkle_at[w] + sizeof(g), face.weights.data(),
                             face.weights.size() * sizeof(u32));
+            }
+            for (usize i = 0; i < glows; ++i) {
+                if (m_glow_at[i] >= 0xFFFFFFFEu) continue;
+                const gpu::SkinGlow g = to_gpu(frame.skin_glows[i], frame.view.position);
+                std::memcpy(data.skin_looks.data + m_glow_at[i], &g, sizeof(g));
             }
             data.skin_look_count = static_cast<u32>(looks);
         }

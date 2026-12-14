@@ -311,3 +311,35 @@ GIANT_TEST("jiggle: a pose that jumps (a clip cut without a blend) barely kicks,
     }
     GIANT_CHECK(ahead > 0.5f * j[0].reach);
 }
+
+GIANT_TEST("jiggle: a growth pulse's kick throws a soft part up and out, as far for her size, and it settles") {
+    const anim::Skeleton s = body();
+    const std::vector<JiggleJoint> j = jiggle_joints(s, rest());
+    // Up and out from the middle line: a breast forward, a point on the middle line only up.
+    const Vec3 k = jiggle_kick_at({0, 1.5f, 0.1f}, {0.5f, 1.0f});
+    GIANT_CHECK(std::fabs(k.z - 0.5f) < 1e-6f && k.x == 0.0f && k.y == 1.0f);
+    GIANT_CHECK(jiggle_kick_at({0, 1.5f, 0}, {0.5f, 1.0f}) == Vec3(0, 1.0f, 0) && jiggle_kick_at({1, 1, 1}, {}) == Vec3{});
+    float highest[2] = {0.0f, 0.0f};
+    for (int big = 0; big < 2; ++big) {
+        std::vector<JiggleState> st;
+        world::Transform at;
+        const float size = big == 0 ? 1.0f : 100.0f;
+        at.scale = {size, size, size};
+        std::vector<Mat4> m = rest();
+        jiggle_step({}, j, st, at, m, 0.0, {0.0f, 1.0f}); // kicked as it starts
+        GIANT_CHECK(!st.empty() && jiggle_out(st));
+        bool rested = false;
+        for (int f = 0; f < 60 * 120 && !rested; ++f) {
+            m = rest();
+            jiggle_step({}, j, st, at, m, 1.0 / 60.0);
+            highest[big] = std::max(highest[big], m[2].m[13] - 1.5f); // (model units: her size undone)
+            rested = !jiggle_out(st);
+        }
+        GIANT_CHECK(rested);
+        GIANT_CHECK(m[2].m[13] == 1.5f); // back where the pose puts it
+    }
+    // Up about its reach (k_jiggle_reach of the 0.6 m body: 1 cm), at her size as at a person's.
+    const float reach = 0.6f * k_jiggle_reach;
+    GIANT_CHECK(highest[0] > 0.5f * reach && highest[0] <= reach * 1.0001f);
+    GIANT_CHECK(std::fabs(highest[1] - highest[0]) < 0.05f * reach);
+}

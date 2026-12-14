@@ -212,3 +212,34 @@ GIANT_TEST("eyes: an eye look for the GPU keeps its values in range, the default
     GIANT_CHECK(fixed.iris_radius == 0.15f && fixed.iris_depth == 0.35f && fixed.iris_color[1] == 0.4f &&
                 fixed.cornea_roughness == 0.06f);
 }
+
+GIANT_TEST("subsurface: a skin glow for the GPU: colour times strength, shares in range, places camera-relative") {
+    SkinGlow g;
+    GIANT_CHECK(!skin_glow_shows(g)); // (strength 0 by default: not sent)
+    g.strength = 4.0f;
+    g.color = {1.0f, 0.5f, 0.25f};
+    g.rim = 2.0f;
+    g.lines = 99.0f;
+    g.band_width = 0.0f;
+    g.feet = {1000.0, 5.0, -2000.0};
+    g.core_at = {1000.0, 6.0, -2000.0};
+    g.core_radius = 0.2f;
+    g.core = 3.0f;
+    g.flow = 1234.5f;
+    GIANT_CHECK(skin_glow_shows(g));
+    const gpu::SkinGlow out = to_gpu(g, DVec3{999.0, 0.0, -2000.0});
+    GIANT_CHECK(out.color_strength[0] == 4.0f && out.color_strength[1] == 2.0f && out.color_strength[2] == 1.0f);
+    GIANT_CHECK(out.rim == 2.0f && out.lines == 16.0f && out.band_width == 0.005f);
+    GIANT_CHECK(out.feet[0] == 1.0f && out.feet[1] == 5.0f && out.feet[2] == 0.0f && out.core_at[1] == 6.0f);
+    GIANT_CHECK(out.core == 3.0f && out.core_radius == 0.2f && std::fabs(out.flow - 234.5f) < 1e-3f);
+    // Nothing that is not a number gets through; a place that is not one is no glow.
+    g.rim = std::nanf("");
+    g.core_radius = 0.0f;
+    const gpu::SkinGlow plain = to_gpu(g, DVec3{});
+    GIANT_CHECK(plain.rim == SkinGlow{}.rim && plain.core == 0.0f);
+    g.feet.x = std::numeric_limits<double>::infinity();
+    GIANT_CHECK(!skin_glow_shows(g) && to_gpu(g, DVec3{}).color_strength[0] == 0.0f);
+    g.feet.x = 0.0;
+    g.color = {0.0f, 0.0f, 0.0f};
+    GIANT_CHECK(!skin_glow_shows(g)); // (black gives off nothing)
+}

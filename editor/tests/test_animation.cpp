@@ -2781,3 +2781,32 @@ GIANT_TEST("character animations: a walk exported in place walks her when matche
     }
     GIANT_CHECK(left > 0.12f && right > 0.12f);
 }
+
+GIANT_TEST("animation: set_swell scales named joints over the pose, passes over others, and lets go") {
+    Fixture f;
+    const world::EntityId arm = f.add_arm();
+    // Not animated yet: nothing to swell.
+    static constexpr std::pair<std::string_view, float> k_elbow[] = {{"elbow", 1.5f}, {"no_such_joint", 2.0f}};
+    GIANT_CHECK(!f.animation->set_swell(arm, k_elbow));
+    GIANT_CHECK(f.run("set_animation", {{"id", arm}, {"clip", "bend"}}).ok);
+    f.frame_step(0.0);
+    const AnimationState::Animated* a = f.animation->find(arm);
+    GIANT_CHECK(a != nullptr && a->model.size() == 2);
+    if (a == nullptr || a->model.size() != 2) return;
+    const auto column = [](const Mat4& m) { return std::sqrt(m.m[0] * m.m[0] + m.m[1] * m.m[1] + m.m[2] * m.m[2]); };
+    const float before = column(a->model[1]);
+    const u64 poses = a->poses;
+    // The elbow half again as big (and its children); the joint it lacks passed over.
+    GIANT_CHECK(f.animation->set_swell(arm, k_elbow) && a->swell.size() == 1 && a->swell[0].first == 1u);
+    f.frame_step(0.0);
+    const float shoulder = column(a->model[0]);
+    GIANT_CHECK(near(column(a->model[1]), before * 1.5) && near(shoulder, 1.0) && a->poses > poses);
+    // The same names again: nothing looked up, nothing posed again; then let go.
+    const u64 swelled = a->poses;
+    GIANT_CHECK(f.animation->set_swell(arm, k_elbow));
+    f.frame_step(0.0);
+    GIANT_CHECK(a->poses == swelled);
+    GIANT_CHECK(f.animation->set_swell(arm, {}) && a->swell.empty());
+    f.frame_step(0.0);
+    GIANT_CHECK(near(column(a->model[1]), before));
+}

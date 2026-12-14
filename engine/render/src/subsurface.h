@@ -56,6 +56,12 @@ std::array<float, 3> skin_transmittance(float mm);
 // displacement map's.
 gpu::SkinLook to_gpu(const SkinLook& look, u32 detail, u32 displacement = rhi::k_no_descriptor);
 
+// A glow over skin for the GPU, its values kept in range (non-finite ones taken as the
+// defaults, a non-finite place as no glow), its places made relative to `camera`.
+// skin_glow_shows: whether it gives off any light (else it is not sent).
+gpu::SkinGlow to_gpu(const SkinGlow& glow, const DVec3& camera);
+bool skin_glow_shows(const SkinGlow& glow);
+
 // An eye look for the GPU, its values kept in range (non-finite ones
 // taken as the defaults).
 gpu::EyeLook to_gpu(const EyeLook& look);

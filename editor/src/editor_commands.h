@@ -17,6 +17,7 @@
 #include <filesystem>
 #include <functional>
 #include <optional>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -76,6 +77,7 @@ class KeyBinds;
 class RideState;
 class FootfallState;
 class GrowthState;
+class GrowthPulses;
 class PeopleState;
 class PeopleFigures;
 class PeopleRoutines;
@@ -319,6 +321,8 @@ struct EditorState {
     WalkerState* walkers = nullptr;
     // Entities grown on screen (grow); set by main (and tests). Null: none grow.
     GrowthState* growth = nullptr;
+    // Growth pulses on those (growth_pulse.h); set by main (and tests). Null: none pulse.
+    GrowthPulses* pulses = nullptr;
     // What the steps of those grown do (footfall_state.h); set by main (and tests).
     FootfallState* footfalls = nullptr;
     // Entities that follow the player or another (follow); set by main (and tests). Null: none follow.
@@ -500,6 +504,14 @@ void register_package_commands(ai::CommandRegistry& registry, EditorState& state
 void connect_walkers(EditorState& state);
 // Those growing grown on with step_physics's fixed steps (after connect_walkers and connect_ragdolls).
 void connect_growth(EditorState& state);
+// Growth pulses made real (growth_pulse.h), each frame after the effects' update: their beats
+// heard, their sparkles, haze, stones and dust given to the effects, the player's view shaken,
+// their swell put on the pose (and let go of when they end).
+void pulse_world(EditorState& state);
+// This frame's skin glows, one a glow slot of the scene frame (SceneFrame::glow_entities: an
+// entity pulsing glows, the rest have strength 0), and the pulses' lights added to `lights`.
+void pulse_glows(const EditorState& state, std::span<const world::EntityId> glow_entities,
+                 std::vector<render::SkinGlow>& glows, std::vector<render::LocalLight>& lights);
 // follow, stop_following, get_followers (follower_commands.cpp).
 void register_follower_commands(ai::CommandRegistry& registry, EditorState& state);
 // The followers sent after their leaders before the walkers are steered, with step_physics's

@@ -255,8 +255,43 @@ struct SkinLook {
     u32 relief_levels = 5;           // 0 to 6
     // Its expression wrinkles (FrameInput::skin_wrinkles; k_no_skin_wrinkles: none).
     u32 wrinkles = 0xFFFFFFFFu;
+    // A glow over it this frame (FrameInput::skin_glows; k_no_skin_glow: none).
+    u32 glow = 0xFFFFFFFFu;
 };
 inline constexpr u32 k_no_skin_wrinkles = 0xFFFFFFFFu;
+inline constexpr u32 k_no_skin_glow = 0xFFFFFFFFu;
+
+// Light of its own over a character's skin (a giant's growth pulse): every skin
+// surface whose look names it (SkinLook::glow) gives off `color` times `strength`
+// times the sum of these shares: `even` everywhere; `rim` at grazing angles (her
+// outline against what is behind her, which the bloom spreads into a halo);
+// `lines`, thin bright lines winding over the skin (laid out over its uvs,
+// `line_scale` to a uv unit, drifting with `flow` seconds; kept sharp at any
+// distance); `band`, a bright ring `band_width` of her height wide at `band_at`
+// (0 her feet, 1 the top of her `height` metres over `feet`, along +y), which
+// the game moves up her; and `core`, the skin within `core_radius` metres of
+// `core_at` (a heart, a belly) brightest at it. One whose strength is 0 is not
+// sent and costs nothing; one that glows costs only its own skin's pixels a
+// little arithmetic (no texture reads). Not in the voxel world's bounce light
+// (light of the game's: a LocalLight lights what is round her).
+struct SkinGlow {
+    Vec3 color{1.0f, 0.25f, 0.6f}; // linear
+    float strength = 0.0f;         // 0 to 1000
+    float even = 0.1f;             // shares, 0 to 16 each
+    float rim = 1.0f;
+    float lines = 1.0f;
+    float line_scale = 6.0f;       // 0.5 to 256
+    float flow = 0.0f;             // seconds (wrapped)
+    float band = 0.0f;
+    float band_at = 0.0f;          // -1 to 2
+    float band_width = 0.08f;      // 0.005 to 1
+    DVec3 feet{};
+    float height = 1.8f;           // metres (0.01 to 100000)
+    DVec3 core_at{};
+    float core_radius = 0.0f;      // metres (0: none; to 100000)
+    float core = 0.0f;
+};
+inline constexpr u32 k_max_skin_glows = 16; // a frame (past them: no glow)
 
 // Expression wrinkles of one face this frame: up to three sets of maps
 // drawn over the skin's own (each a whole map of the same uvs: the face
@@ -1485,6 +1520,8 @@ struct FrameInput {
     std::span<const SkinLook> skin_looks;
     // Faces' expression wrinkles (SkinLook::wrinkles; at most k_max_skin_wrinkles).
     std::span<const SkinWrinkles> skin_wrinkles;
+    // Glows over skin (SkinLook::glow; at most k_max_skin_glows).
+    std::span<const SkinGlow> skin_glows;
     // Eye looks (Material::eye_look; at most k_max_eye_looks count).
     std::span<const EyeLook> eye_looks;
     // Hair card looks (Material::hair_card_look; at most k_max_hair_card_looks count).
@@ -2725,6 +2762,7 @@ private:
     std::deque<u32> m_texture_changes;   // slots with a change waiting or under way, oldest first
     bool m_texture_kind_logged = false;
     std::vector<u32> m_wrinkle_at; // this frame: each face's wrinkles in the skin looks' buffer (render scratch)
+    std::vector<u32> m_glow_at;    // and each skin glow's
     u64 m_texture_bytes = 0;             // resident, all slots
     rhi::BufferHandle m_feedback;        // u32 per material: ceil(-log2 footprint) + 1, largest
     rhi::BufferHandle m_feedback_zero;   // zeros, copied over it each frame

@@ -754,7 +754,7 @@ struct SkinLook {
     float detail_tiling;
     u32 wrinkles; // byte offset of its SkinWrinkles in the looks' buffer (0xFFFFFFFF: none)
     float detail_strength; // 0 to 1
-    u32 pad1;
+    u32 glow; // byte offset of its SkinGlow in the looks' buffer (0xFFFFFFFF: none)
     u32 pad2;
     // Skin relief (relief.slang): the displacement map (read descriptor;
     // rhi::k_no_descriptor: none), mesh units its whole range spans, and
@@ -765,6 +765,7 @@ struct SkinLook {
     u32 pad3;
 };
 static_assert(sizeof(SkinLook) == 64);
+static_assert(offsetof(SkinLook, glow) == 40); // resolve.slang's k_skin_glow_look
 inline constexpr u32 k_skin_look_bytes = 64; // resolve.slang's and relief.slang's
 
 // A face's expression wrinkles (render::SkinWrinkles), after the looks in
@@ -778,6 +779,22 @@ struct SkinWrinkles {
 };
 static_assert(sizeof(SkinWrinkles) == 48);
 inline constexpr u32 k_skin_wrinkle_bytes = 48 + 64 * 64 * 4; // with its grid
+
+// A glow over skin (render::SkinGlow, resolve.slang's skin_glow), after the
+// looks and wrinkles in their buffer; positions camera-relative.
+struct SkinGlow {
+    float color_strength[4]; // rgb times strength, a unused
+    float even, rim, lines, line_scale;
+    float flow, band, band_at, band_width;
+    float feet[3];
+    float height;
+    float core_at[3];
+    float core_radius;
+    float core;
+    u32 pad[3];
+};
+static_assert(sizeof(SkinGlow) == 96);
+inline constexpr u32 k_skin_glow_bytes = 96; // resolve.slang's
 
 // The separable skin blur (subsurface.slang): one direction a dispatch.
 struct SubsurfacePush {

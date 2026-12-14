@@ -306,6 +306,7 @@ AudioState::AudioState() {
     m_names["click"] = m_mixer.add_sound(audio::synth_click());
     m_names["tone"] = m_mixer.add_sound(audio::synth_tone(440.0f, 1.0f));
     m_names["footfall"] = m_mixer.add_sound(audio::synth_footfall());
+    m_names["growth_pulse"] = m_mixer.add_sound(audio::synth_growth_pulse());
     // The water's, played round and round (set_water).
     m_names["lapping"] = m_mixer.add_sound(audio::synth_lapping());
     m_names["sea"] = m_mixer.add_sound(audio::synth_lapping(11));
@@ -414,9 +415,10 @@ float AudioState::size_rate(float size) {
     return std::clamp(std::pow(size, -0.2f), k_least_size_rate, audio::k_max_rate);
 }
 
-float AudioState::voice_rate(float size) {
+float AudioState::voice_rate(float size, float pitch) {
     if (!std::isfinite(size) || size <= 0.0f) return 1.0f;
-    return std::clamp(std::pow(size, -0.15f), k_least_voice_rate, 2.0f);
+    pitch = std::isfinite(pitch) ? std::clamp(pitch, -0.5f, 0.5f) : k_voice_pitch;
+    return std::clamp(std::pow(size, pitch), k_least_voice_rate, k_most_voice_rate);
 }
 
 float AudioState::footfall_loudness(float impulse) {
@@ -427,6 +429,16 @@ float AudioState::footfall_loudness(float impulse) {
 float AudioState::voice_gain(float size) {
     if (!std::isfinite(size) || size <= 0.0f) return 1.0f;
     return std::clamp(size, 0.01f, 1000.0f);
+}
+
+audio::EchoSettings AudioState::voice_echoes(float size) {
+    audio::EchoSettings echoes;
+    const float big = std::isfinite(size) ? std::clamp(size, 0.01f, 1000.0f) : 1.0f;
+    const float t = std::clamp(std::log(big / 3.0f) / std::log(100.0f / 3.0f), 0.0f, 1.0f); // 3x to 100x
+    echoes.rays = 16 + static_cast<u32>(std::lround(80.0f * t));
+    echoes.max_distance = std::clamp(300.0 * std::pow(static_cast<double>(big), 0.75), 300.0, 8000.0);
+    echoes.diffract = big >= 10.0f;
+    return echoes;
 }
 
 bool AudioState::footfall(const world::Scene& scene, const PhysicsState* physics, const DVec3& at, float size, float impulse,
@@ -469,9 +481,49 @@ bool AudioState::footfall(const world::Scene& scene, const PhysicsState* physics
     return true;
 }
 
+float AudioState::pulse_rate(float size) {
+    if (!std::isfinite(size) || size <= 0.0f) return 1.0f;
+    return std::clamp(std::pow(size, -0.1f), k_least_pulse_rate, 1.3f);
+}
+
+float AudioState::pulse_loudness(float size) {
+    if (!std::isfinite(size) || size <= 0.0f) return 0.0f;
+    return 2.0f * std::pow(std::clamp(size, 0.01f, 1000.0f), 0.8f);
+}
+
+bool AudioState::growth_pulse(const world::Scene& scene, const PhysicsState* physics, const DVec3& at, float size, float gain) {
+    if (!std::isfinite(gain) || gain <= 0.0f) return false;
+    const float loudness = pulse_loudness(size) * std::min(gain, 4.0f);
+    const DVec3 to = at - m_listener;
+    const double far_off = std::sqrt(dot(to, to));
+    if (!(loudness > 0.0f) || !std::isfinite(far_off) || far_off > k_footfall_reach ||
+        static_cast<double>(loudness) < static_cast<double>(k_unheard) * std::max(far_off, 1.0)) {
+        return false;
+    }
+    const std::optional<audio::SoundId> sound = find("growth_pulse");
+    if (!sound) return false;
+    audio::EchoSettings s;
+    s.rays = 16;
+    s.max_distance = 300.0;
+    s.diffract = false;
+    audio::Play p = audio::to_play(*sound, trace_only(scene, physics, at, s), loudness);
+    const float most = k_pulse_most * std::min(gain, 1.0f);
+    float loudest = 0.0f;
+    for (const audio::Tap& t : p.taps) loudest = std::max(loudest, t.gain);
+    if (loudest > most) {
+        const float scale = most / loudest;
+        for (audio::Tap& t : p.taps) t.gain *= scale;
+        p.reverb_send *= scale;
+    }
+    p.rate = pulse_rate(size);
+    ++m_pulses;
+    m_mixer.play(std::move(p));
+    return true;
+}
+
 audio::Heard AudioState::speak(const world::Scene& scene, const PhysicsState* physics, audio::SoundId sound,
                                const DVec3& at, float size, float loudness, const audio::EchoSettings& settings, float rate) {
-    return play(scene, physics, sound, at, loudness * voice_gain(size), settings, rate > 0.0f ? rate : voice_rate(size));
+    return play(scene, physics, sound, at, loudness * voice_gain(size), settings, rate > 0.0f ? rate : voice_rate(size, voice_pitch));
 }
 
 void AudioState::set_weather(const world::Weather* shown, const world::Ground& ground) {
