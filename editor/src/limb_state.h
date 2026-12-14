@@ -4,9 +4,12 @@
 // is a fifth of a metre) and with no body of its own (`body` none: a
 // walker, a follower, one of the people) gets a kinematic capsule for each
 // of its bone capsules (MeshLibrary::Skinned::capsules, the ones bullets
-// meet on a character) at least `least_radius` thick, and for each foot a
-// convex hull fitted to the foot and its toes (Skinned::hulls: a flat sole,
-// toes solid to their tips, standing for their capsules), moved each frame to
+// meet on a character) at least `least_radius` thick, or the convex hull in
+// its place where one was fitted (Skinned::hulls: each foot's round the foot
+// and its toes, a flat sole, toes solid to their tips, standing for all their
+// capsules; every other bone's round its own skin, a shin's, a thigh's, a
+// chest's, as a capsule is thinner than much of the skin and the player's
+// head would go into her leg), moved each frame to
 // where its pose has the bone, its ends drawn out to the joint it turns
 // about and to the next bone's (a fitted capsule stops a radius short of
 // each, which would leave a groove at every knee and ankle to fall into
@@ -131,6 +134,7 @@ private:
     u64 m_seen_growth = ~u64{0};
     bool m_seen_settings = false;
     std::vector<std::pair<double, world::EntityId>> m_order; // scratch
+    std::vector<const anim::BoneHull*> m_hulled;             // scratch: one giant's hulls wanted this frame
     Stats m_stats;
     u64 m_scene = 0;
 };

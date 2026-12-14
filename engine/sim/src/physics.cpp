@@ -1371,9 +1371,21 @@ struct PhysicsWorld::Impl {
             // back than that is taken and let go at once, as before.)
             std::optional<Hit> wall = look(chest, dir, r + 0.35f);
             if (!wall) wall = look(feet + up * std::max(h - r, 0.5f * h), dir, r + 0.35f);
+            // (Or an underside sloping down toward it over its head, that it has walked in under: a
+            // giant's heel lifted off the ground. It climbs out along that and up the heel's back.)
+            bool under_it = false;
+            if (!wall) {
+                const JPH::Vec3 slant = (dir + up).Normalized();
+                std::optional<Hit> over = look(feet + up * std::max(h - r, 0.5f * h), slant, r + 0.6f);
+                const JPH::Vec3 level = over ? JPH::Vec3(over->normal.x, 0.0f, over->normal.z) : JPH::Vec3::sZero();
+                if (over && !over->dynamic && over->normal.y < -0.2f && level.Length() > 0.1f && level.Normalized().Dot(dir) < -0.3f) {
+                    wall = over;
+                    under_it = true;
+                }
+            }
             if (!wall || wall->dynamic) return false; // (a crate walked into is pushed)
             JPH::Vec3 flat(wall->normal.x, 0.0f, wall->normal.z);
-            if (std::fabs(wall->normal.y) >= steep || flat.LengthSq() < 1e-4f) return false;
+            if ((std::fabs(wall->normal.y) >= steep && !under_it) || flat.LengthSq() < 1e-4f) return false;
             flat = flat.Normalized();
             if (flat.Dot(dir) > -0.5f) return false; // along it, not into it
             c.climbing = true;
@@ -1420,30 +1432,107 @@ struct PhysicsWorld::Impl {
                 }
             }
         }
-        if (!wall || wall->dynamic || std::fabs(wall->normal.y) >= steep) {
+        // What leans out over it, before its head: a giant's shin leaning out, the underside of her
+        // knee or thigh, thicker than what it holds at the chest. The head is kept off it and the
+        // climb goes out and up along it, round the overhang, instead of being stopped there with
+        // the head pressed in (and its hold lost or stuck).
+        const JPH::RVec3 head_at = feet + up * std::max(h - r, 0.5f * h);
+        std::optional<Hit> head = look(head_at, -n, r + 0.6f);
+        if (head && (head->dynamic || head->normal.y >= steep)) head.reset();
+        std::optional<Hit> roof = look(head_at, up, r + 0.3f);
+        if (roof && (roof->dynamic || roof->normal.y > -0.2f)) roof.reset();
+        // Or what its head is pressed against from above off to one side, which the ray up the
+        // middle misses or meets further up (an underside's edge just over its brow, a step out from
+        // a shin to the thigh above): the most downward-facing of its contacts round the top of its
+        // head, touching it.
+        {
+            bool touched = false;
+            for (const JPH::CharacterContact& k : cv.GetActiveContacts()) {
+                if (!k.mHadCollision || k.mWasDiscarded || k.mIsSensorB || k.mCharacterB != nullptr ||
+                    k.mMotionTypeB == JPH::EMotionType::Dynamic || k.mContactNormal.GetY() > -0.2f ||
+                    k.mPosition.GetY() < head_at.GetY() || (touched && k.mContactNormal.GetY() >= roof->normal.y)) {
+                    continue;
+                }
+                Hit top;
+                top.distance = r; // (touching)
+                top.point = from_jolt_r(k.mPosition);
+                top.normal = from_jolt(k.mContactNormal);
+                top.body = k.mBodyB;
+                roof = top;
+                touched = true;
+            }
+        }
+        const bool held = wall && !wall->dynamic && std::fabs(wall->normal.y) < steep;
+        // (Its head pressed under an underside, it hangs on by that while it works out from under.)
+        const bool under = roof && roof->distance < r + 0.3f;
+        // Or what it is pressed against that the rays level from its chest and head pass over: a face
+        // leaning back (the top of a giant's breast, her upper chest), met only by its feet: a ray
+        // there, else the one of its contacts facing most the way it faces out.
+        std::optional<Hit> touch = look(feet + up * (r + 0.05f), -n, r + 0.6f); // (by its feet)
+        // (Held on to past where it could stand, to where it lies near flat: on the round of a giant's
+        // shoulder or buttock the slope eases from too steep to standing ground, and letting go just
+        // short of that left it sliding back down the steep part.)
+        if (touch && (touch->dynamic || touch->normal.y < 0.2f || touch->normal.y >= std::max(steep, 0.9f))) touch.reset();
+        if (!held && !head && !under && !touch) {
+            float best = -0.5f;
+            for (const JPH::CharacterContact& k : cv.GetActiveContacts()) {
+                const JPH::Vec3 kn = k.mContactNormal;
+                if (!k.mHadCollision || k.mWasDiscarded || k.mIsSensorB || k.mCharacterB != nullptr ||
+                    k.mMotionTypeB == JPH::EMotionType::Dynamic || kn.GetY() < 0.2f || kn.GetY() >= std::max(steep, 0.9f) ||
+                    kn.Dot(n) <= best) {
+                    continue;
+                }
+                best = kn.Dot(n);
+                Hit t;
+                t.distance = r; // (touching)
+                t.point = from_jolt_r(k.mPosition);
+                t.normal = from_jolt(kn);
+                t.body = k.mBodyB;
+                touch = t;
+            }
+        }
+        if (!held && !head && !under && !touch) {
             // Nothing to hold: past an edge, onto ground it can walk, or what
             // it held came loose (a wall knocked down).
             c.climbing = false;
             return false;
         }
-        JPH::Vec3 flat(wall->normal.x, 0.0f, wall->normal.z);
-        if (flat.LengthSq() > 1e-4f) c.wall_normal = from_jolt(flat.Normalized());
-        c.wall = wall->body;
+        // The nearer of what is at its chest and at its head is what it climbs along.
+        const Hit& grip = !held && !head ? (touch ? *touch : *roof) : !held || (head && head->distance < wall->distance) ? *head : *wall;
+        JPH::Vec3 flat(grip.normal.x, 0.0f, grip.normal.z);
+        if (flat.LengthSq() > 1e-4f && (held || head || touch)) c.wall_normal = from_jolt(flat.Normalized());
+        c.wall = grip.body;
         // Down on the ground, climbing down: lets go.
         if (climb < 0.0f && cv.GetGroundState() == JPH::CharacterVirtual::EGroundState::OnGround) {
             c.climbing = false;
             return false;
         }
-        // Kept just off the wall, moving with it.
-        const float gap = wall->distance - r;
-        const JPH::Vec3 hold = -n * std::clamp((gap - 0.05f) * 10.0f, -1.0f, 3.0f);
+        // Kept just off the wall, moving with it: square to it, as near as the nearer end of its body is
+        // (a face leaning back is touched by its feet, one leaning over by its head; measured level
+        // from its chest either seems further than it is, and pressing level into an overhang presses
+        // the head up into it).
+        const JPH::Vec3 face = to_jolt(grip.normal);
+        const JPH::RVec3 on = to_jolt(grip.point);
+        const float gap = std::min(JPH::Vec3(feet + up * r - on).Dot(face), JPH::Vec3(feet + up * (h - r) - on).Dot(face)) - r;
+        JPH::Vec3 hold = -face * std::clamp((gap - 0.05f) * 10.0f, -1.0f, 3.0f);
         // Up along the surface where it leans (out and up under an overhang, in and up on a steep
         // slope: straight up would press it into the one and lift it off the other).
         JPH::Vec3 rise = up;
-        const JPH::Vec3 facing = to_jolt(wall->normal);
+        JPH::Vec3 facing = to_jolt(grip.normal);
+        if (under) {
+            // Its head under an underside: along that, out from under it (kept just off it, not held
+            // in to the wall below it).
+            // (Taken as facing out from the wall: an edge met where two of a giant's limbs overlap can
+            // face back in, and climbing along that goes into her.)
+            const JPH::Vec3 below = to_jolt(roof->normal);
+            const float level = JPH::Vec3(below.GetX(), 0.0f, below.GetZ()).Length();
+            facing = (n * std::max(level, 0.3f) + up * below.GetY()).Normalized();
+            hold = -facing * std::clamp((roof->distance - r + 0.02f) * 10.0f, -1.0f, 3.0f); // (pressed on lightly: kept)
+        }
         const JPH::Vec3 along = up - facing * up.Dot(facing);
         if (along.LengthSq() > 0.09f) rise = along.Normalized();
-        JPH::Vec3 out = rise * climb + across * side + hold + surface_velocity(wall->body, to_jolt(wall->point));
+        else if (climb > 0.0f) rise = n; // (flat over it: out)
+        JPH::Vec3 out = rise * climb + across * side + hold + surface_velocity(grip.body, to_jolt(grip.point));
         const float fast = out.Length();
         if (!(fast <= k_max_character_speed)) out = fast > 0.0f ? out * (k_max_character_speed / fast) : JPH::Vec3::sZero();
         cv.SetLinearVelocity(out);

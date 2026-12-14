@@ -8,6 +8,7 @@
 #include "walker_state.h"
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <cmath>
 #include <cstdio>
@@ -60,6 +61,42 @@ float top_over(const Vec3& a, const Vec3& b, float radius, const Vec3& middle, f
     return top;
 }
 
+// The highest a convex hull (`points`, model space) reaches over a level square (`half` to each side
+// of `middle`, in x and z), from its planes facing k_ways ways (a little over it, never under it);
+// lower than anything (-inf) where it lies beside the square. Sampled on a grid over the square.
+float hull_top_over(const std::vector<Vec3>& points, const Vec3& middle, float half) {
+    constexpr usize k_ways = 96;
+    constexpr int k_grid = 6;
+    std::array<Vec3, k_ways> ways;
+    std::array<float, k_ways> reach;
+    for (usize d = 0; d < k_ways; ++d) {
+        const float y = 1.0f - 2.0f * (static_cast<float>(d) + 0.5f) / static_cast<float>(k_ways);
+        const float r = std::sqrt(std::max(0.0f, 1.0f - y * y));
+        const float a = 2.39996323f * static_cast<float>(d);
+        ways[d] = {r * std::cos(a), y, r * std::sin(a)};
+        reach[d] = -std::numeric_limits<float>::infinity();
+        for (const Vec3& p : points) reach[d] = std::max(reach[d], dot(p, ways[d]));
+    }
+    float top = -std::numeric_limits<float>::infinity();
+    for (int i = 0; i <= k_grid; ++i) {
+        for (int k = 0; k <= k_grid; ++k) {
+            const float x = middle.x + half * (2.0f * static_cast<float>(i) / k_grid - 1.0f);
+            const float z = middle.z + half * (2.0f * static_cast<float>(k) / k_grid - 1.0f);
+            float hi = std::numeric_limits<float>::infinity();
+            float lo = -std::numeric_limits<float>::infinity();
+            bool beside = false;
+            for (usize d = 0; d < k_ways && !beside; ++d) {
+                const float rest = reach[d] - ways[d].x * x - ways[d].z * z;
+                if (ways[d].y > 1e-3f) hi = std::min(hi, rest / ways[d].y);
+                else if (ways[d].y < -1e-3f) lo = std::max(lo, rest / ways[d].y);
+                else beside = rest < 0.0f;
+            }
+            if (!beside && lo <= hi && std::isfinite(hi)) top = std::max(top, hi);
+        }
+    }
+    return top;
+}
+
 // The seat over a shoulder as a pose has it: its middle (world), how it is turned (level: about
 // +y only) and half its sizes. False: no place.
 bool seat_of(const RideState::Ride& r, const std::vector<Mat4>& model, const world::Transform& root, DVec3& middle,
@@ -106,7 +143,7 @@ std::string RideState::prepare(const Around& around, Ride& to) const {
     anim::model_matrices(skeleton, skeleton.rest, to.rest);
     to.upper_arm = length(place_of(to.rest[to.joints.forearm[to.side]]) - place_of(to.rest[to.joints.upper_arm[to.side]]));
     if (!(to.upper_arm > 1e-5f)) return name + " has no shoulders to ride on";
-    // The seat clear of the flesh under it: over the top of every bone capsule that rises from
+    // The seat clear of the flesh under it: over the top of every bone capsule (or hull) that rises from
     // below her shoulder joint to under the seat, as they stand at rest (her upper arm's, her
     // collar's, and her chest's: a Character Creator rig's shoulder is skinned to a twist bone
     // of the arm, and its chest is one ball that rises over the round of the shoulder). Her own
@@ -126,9 +163,31 @@ std::string RideState::prepare(const Around& around, Ride& to) const {
         }
         return false;
     };
-    float top = joint_y + 0.3f * to.upper_arm;
+    // (With no hull under it, at least a little over the joint: a capsule is thinner than the flesh.)
+    float top = -std::numeric_limits<float>::infinity();
+    bool hull_under = false;
+    // (Where a bone's body is its hull (LimbState), the hull's top over the square, not its capsule's.)
+    const auto hulled = [&file, &skeleton](u32 joint) {
+        return std::any_of(file->hulls.begin(), file->hulls.end(), [&](const anim::BoneHull& h) { return !h.subtree && anim::stands_for(skeleton, h, joint); });
+    };
+    for (const anim::BoneHull& h : file->hulls) {
+        if (h.subtree || h.joint >= to.rest.size()) continue;
+        const bool own = h.joint == arm || static_cast<i32>(h.joint) == collar;
+        float low = std::numeric_limits<float>::infinity();
+        std::vector<Vec3> posed;
+        posed.reserve(h.points.size());
+        for (const Vec3& p : h.points) {
+            posed.push_back(pose::apply(to.rest[h.joint], p));
+            low = std::min(low, posed.back().y);
+        }
+        const float over = hull_top_over(posed, middle, wide);
+        if (!own && (low > joint_y || by_neck(h.joint))) continue;
+        top = std::max(top, over);
+        hull_under = hull_under || over > joint_y;
+    }
+    if (!hull_under) top = std::max(top, joint_y + 0.3f * to.upper_arm);
     for (const anim::BoneCapsule& c : file->capsules) {
-        if (c.joint >= to.rest.size()) continue;
+        if (c.joint >= to.rest.size() || hulled(c.joint)) continue;
         const Vec3 ea = pose::apply(to.rest[c.joint], c.a), eb = pose::apply(to.rest[c.joint], c.b);
         const bool own = c.joint == arm || static_cast<i32>(c.joint) == collar;
         if (!own && (std::min(ea.y, eb.y) > joint_y || by_neck(c.joint))) continue;

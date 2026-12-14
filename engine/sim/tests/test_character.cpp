@@ -1018,3 +1018,87 @@ GIANT_TEST("character: walking up a slope it stays on the ground over the crest 
     }
     GIANT_CHECK(airborne < 5); // (a vertical lift onto the slope instead left it in the air 75 steps here)
 }
+
+GIANT_TEST("character: climbs a giant's leg that leans out over it, shin, knee and thigh, to its top") {
+    JobSystem jobs(2);
+    PhysicsWorld physics(jobs);
+    physics.add(ground());
+    // A leg at about 30 times a person's size, its lower part leaning out toward the climber (who
+    // comes from +z): a shin 1.3 m thick at the ankle 2 m up, out 1.9 m by the knee 14 m up, then a
+    // thicker thigh leaning back in to the hip 26 m up. Capsules, as a giant's limbs are.
+    const auto limb = [&](DVec3 a, DVec3 b, float radius) {
+        const DVec3 d{b.x - a.x, b.y - a.y, b.z - a.z};
+        const double len = std::sqrt(d.x * d.x + d.y * d.y + d.z * d.z);
+        const Vec3 way{static_cast<float>(d.x / len), static_cast<float>(d.y / len), static_cast<float>(d.z / len)};
+        BodyDesc body;
+        body.parts.push_back({CapsuleShape{static_cast<float>(0.5 * len), radius}, {}, {}});
+        body.position = {0.5 * (a.x + b.x), 0.5 * (a.y + b.y), 0.5 * (a.z + b.z)};
+        // (Y turned onto `way`.)
+        const Vec3 y{0.0f, 1.0f, 0.0f};
+        Vec3 axis{y.y * way.z - y.z * way.y, y.z * way.x - y.x * way.z, y.x * way.y - y.y * way.x};
+        const float s = std::sqrt(axis.x * axis.x + axis.y * axis.y + axis.z * axis.z);
+        const float c = way.y;
+        if (s > 1e-6f) {
+            axis = {axis.x / s, axis.y / s, axis.z / s};
+            const float half = 0.5f * std::atan2(s, c);
+            body.rotation = Quat{axis.x * std::sin(half), axis.y * std::sin(half), axis.z * std::sin(half), std::cos(half)};
+        }
+        return physics.add(body);
+    };
+    physics.add(box({0.0, 1.0, 0.8}, {1.2f, 1.0f, 2.6f})); // foot: 2 m high, toes out to z 3.4
+    limb({0.0, 2.0, 0.0}, {0.0, 14.0, 1.9}, 1.3f);  // shin
+    limb({0.0, 14.0, 1.9}, {0.0, 26.0, 0.5}, 2.0f); // thigh
+    CharacterDesc desc;
+    desc.position = {0.0, 0.0, 7.0};
+    const CharacterId climber = physics.add_character(desc);
+    run(physics, 0.3);
+    CharacterInput in;
+    in.velocity = {0.0f, 0.0f, -2.0f};
+    in.climb = true;
+    physics.set_character_input(climber, in);
+    double top = 0.0;
+    for (int i = 0; i < 60 * 60; ++i) {
+        physics.step(1.0 / 60.0);
+        top = std::max(top, state(physics, climber).position.y);
+    }
+    GIANT_CHECK(top > 25.0);
+}
+
+GIANT_TEST("character: climbs a giant's back, out along the underside of her buttock and up a face leaning back, to the top") {
+    JobSystem jobs(2);
+    PhysicsWorld physics(jobs);
+    physics.add(ground());
+    // Her back at about 30 times a person's size, the climber coming from +z: a wall 24 m high (face
+    // at z 0), a buttock bulging 3 m out of it between 7 m and 17 m up (a ball: its underside slopes
+    // out and up over the climber's head, its top eases back to near flat), and over the wall a face
+    // leaning back up to 32 m (too steep to stand on, 55 degrees, met only by the climber's feet).
+    physics.add(box({0.0, 12.0, -3.0}, {6.0f, 12.0f, 3.0f}));
+    BodyDesc bulge;
+    bulge.parts.push_back({SphereShape{5.0f}, {}, {}});
+    bulge.position = {0.0, 12.0, -2.0};
+    physics.add(bulge);
+    BodyDesc lean;
+    lean.parts.push_back({BoxShape{{6.0f, 5.0f, 3.0f}}, {}, {}});
+    lean.position = {0.0, 26.37, -5.33}; // (its face's lower edge on the wall's top edge, 24 m up)
+    const float tilt = 0.5f * (90.0f - 55.0f) * std::numbers::pi_v<float> / 180.0f; // (about x: its face leans back)
+    lean.rotation = Quat{-std::sin(tilt), 0.0f, 0.0f, std::cos(tilt)};
+    physics.add(lean);
+    CharacterDesc desc;
+    desc.position = {0.0, 0.0, 6.0};
+    const CharacterId climber = physics.add_character(desc);
+    run(physics, 0.3);
+    CharacterInput in;
+    in.velocity = {0.0f, 0.0f, -2.0f};
+    in.climb = true;
+    physics.set_character_input(climber, in);
+    double top = 0.0;
+    double drop = 0.0; // (the most it fell back on the way up)
+    for (int i = 0; i < 60 * 60; ++i) {
+        physics.step(1.0 / 60.0);
+        const double y = state(physics, climber).position.y;
+        if (top < 31.0) drop = std::max(drop, top - y);
+        top = std::max(top, y);
+    }
+    GIANT_CHECK(top > 31.0);
+    GIANT_CHECK(drop < 1.0); // (never let go on the way)
+}

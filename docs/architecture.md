@@ -2746,14 +2746,21 @@ the camera and simulating back as they were.
 ### Climbing and being carried (N4 part 9)
 
 A character told it may climb (`CharacterInput::climb`, on for the player)
-takes hold of what it walks into when a ray from its chest (or, that finding nothing, from its head: an overhang stops it head first; up is then along the surface, out and up round a limb's underside) finds a surface
+takes hold of what it walks into when a ray from its chest (or, that finding nothing, from its head: an overhang stops it head first; up is then along the surface, out and up round a limb's underside; or a ray slanting up from its head to an underside over it, a lifted heel's) finds a surface
 too steep to walk, facing it, within a third of a metre, and not a dynamic
 body (a crate is pushed, not climbed). On the wall its step is its own,
 before the walking step: its input turns into the wall's frame (into the
 wall is up, away is down, across is along, at `climb_speed`), it is held
 5 cm off the surface (re-found by a ray each step, so it follows round
 corners of a convex wall and a moving wall's surface speed), and swept
-with no gravity. It lets go when the ray finds nothing to hold (past an
+with no gravity. Its head pressed under an underside (a ray up, or the
+most downward-facing of its contacts over its head) it hangs on by that
+and works out from under, along it and away from the wall; a face leaning
+back (up to near flat: a giant's thigh top, her upper chest) is held by a
+ray from its feet. Held, the gap is measured from the nearer end of its
+capsule. While held, the player's keys turn with the wall (forward is into
+it, right is along it) when the camera faces it. It lets go when nothing
+holds it (past an
 edge, or what it held came loose and is dynamic now), when climbing down
 reaches the ground, when told not to climb, and when a jump pushes it off
 (away and up; no hold again for 0.4 s); a jump asked for as it meets a
@@ -4615,15 +4622,33 @@ Her feet are not capsules: each foot (`find_reach_joints`) gets a convex
 hull fitted at import to the skin its joint and its toes carry, and the
 shin's below the ankle within a fifth of the foot's size round it (a
 heel's underside is often the shin's twist joints'; a skirt's hem is not
-taken) (`anim::fit_hull`: the farthest vertex along 64 directions, in the foot
+taken) (`anim::fit_hull`: the farthest vertex along 128 directions, in the foot
 joint's bind space), turned and scaled with the foot joint, standing for
 the capsules of the foot and its toes. So her sole is flat, her toes are
 solid to their tips (a capsule ran short of them and round over them) and
 her instep is a slope the player stands on and climbs onto, not a curve
 they slide off. One hull body a foot, the same cost as a capsule. Toes
 that bend ride the foot's hull as it is.
-Left open: the other bodies are capsules, not her skin (a hand's width off at
-her waist, round where she is flat), and trail the drawn pose by a step;
+Every other bone with a capsule gets a hull too (`anim::fit_bone_hull`, at
+import: the skin it moves a quarter or more of, `k_bone_hull_share`, in its
+bind space; `BoneHull::subtree` false: it stands for that joint alone), so
+her shins, thighs, hips, chest, arms and head are solid as the skin is, a
+climber's head meets her leg's skin and not a capsule a hand's width
+inside it. A bone skinned whole as a box (no blend between) is drawn out
+to the joint of each child with flesh of its own, with the child's skin
+round it, so no gap opens between two hulls. A twist or share joint (a
+leaf with a capsule, as thick as a quarter to all of the bone it sits on,
+sharing two fifths of its skin with it, turning within one and a half of
+that bone's thickness of its capsule: a shin's lower twist, a knee's share
+joint) has no hull of its own: its skin goes into that bone's hull
+(`BoneHull::also`, `anim::stands_for`), so a shin is one shape with no
+seam between rigid pieces for a climber's head to wedge in (the 100x knee
+cap's edge stood out 2-3 m over the shin as she was posed). A head on its
+neck (skinned whole to itself) keeps its own. Seats on her shoulder are
+measured on the hulls (`RideState`).
+Left open: hulls are rigid with their bone, so where skin bends round a
+joint they stand out or fall short by up to ~4 cm at 1x (her walk); they
+trail the drawn pose by a step;
 a giant with a body of its own (`fixed`, `dynamic`) keeps that and gets no
 limbs; a limb swung fast through the player pushes them out by the
 physics' own recovery (no blow, no damage); the camera is not kept out of

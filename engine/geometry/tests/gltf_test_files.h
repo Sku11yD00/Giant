@@ -456,6 +456,7 @@ struct PersonJoint {
     float at[3];   // in model space
     float to[3];   // its box runs from `at` to here
     float thick;   // half its box's width across
+    int blend = -1; // a joint its box's vertices weigh two fifths to (a twist joint's bone), -1 none
 };
 inline constexpr PersonJoint k_person[] = {
     {"Hips", -1, {0.0f, 1.0f, 0.0f}, {0.0f, 1.15f, 0.0f}, 0.12f},
@@ -514,8 +515,13 @@ inline std::vector<u8> skinned_figure(const PersonJoint* figure, usize figure_jo
             }
             len = std::sqrt(len);
             normals.insert(normals.end(), {out[0] / len, out[1] / len, out[2] / len});
-            joints.insert(joints.end(), {static_cast<u16>(j), 0, 0, 0});
-            weights.insert(weights.end(), {1.0f, 0.0f, 0.0f, 0.0f});
+            if (p.blend >= 0) {
+                joints.insert(joints.end(), {static_cast<u16>(j), static_cast<u16>(p.blend), 0, 0});
+                weights.insert(weights.end(), {0.6f, 0.4f, 0.0f, 0.0f});
+            } else {
+                joints.insert(joints.end(), {static_cast<u16>(j), 0, 0, 0});
+                weights.insert(weights.end(), {1.0f, 0.0f, 0.0f, 0.0f});
+            }
         }
         // (Corner bits: x 1, y 2, z 4.)
         for (const u32 i : {0u, 2u, 1u, 1u, 2u, 3u, 4u, 5u, 6u, 5u, 7u, 6u, 0u, 1u, 4u, 1u, 5u, 4u,

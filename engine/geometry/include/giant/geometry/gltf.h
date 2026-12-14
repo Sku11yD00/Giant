@@ -111,6 +111,9 @@ struct ImportedMaterial {
 
 inline constexpr u16 k_default_material = 0xffff;
 
+// Of 255: the weight a bone gives a vertex that puts the vertex in that bone's hull (SkinnedImport::hulls).
+inline constexpr u8 k_bone_hull_share = 64;
+
 struct SkinnedImport {
     SkinnedTriangleMesh mesh;
     anim::Skeleton skeleton;
@@ -123,7 +126,8 @@ struct SkinnedImport {
     // Soft parts without bones (add_soft_parts: buttocks, belly, thighs), their morphs in `mesh`.
     std::vector<SoftPart> soft_parts;
     // The feet's (anim::find_reach_joints), each with its toes and heel (anim::fit_hull, the shin's skin under the ankle too): what a giant's foot
-    // is to walk into, climb and stand on, flat under and sloping over the top as the foot is.
+    // is to walk into, climb and stand on, flat under and sloping over the top as the foot is. Then every other bone's that has a capsule
+    // (anim::fit_bone_hull, round the vertices it moves k_bone_hull_share or more of): her legs, body and arms as the skin is, to climb.
     std::vector<anim::BoneHull> hulls;
 };
 

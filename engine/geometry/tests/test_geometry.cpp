@@ -1097,6 +1097,47 @@ GIANT_TEST("geometry: a skinned glTF imports its skeleton, weights, rigid parts 
     GIANT_CHECK(near3(at(tip), {-0.5f, 2.0f, 0.0f}));    // the sword's (1, 1.5) corner
 }
 
+GIANT_TEST("geometry: a skinned glTF's bones get hulls; a twist joint's skin is its bone's, a head on its neck its own") {
+    // The person, with a twist joint along her left shin (its lower half, two fifths of its skin's weight
+    // the shin's, as rigs skin a twist): one hull for the shin holds it. Her head (skinned whole to
+    // itself, a leaf on her spine) and her finger (small beside her) keep their own.
+    std::vector<PersonJoint> joints(std::begin(k_person), std::end(k_person));
+    joints.push_back({"LeftLegTwist", 8, {0.1f, 0.28f, 0.0f}, {0.1f, 0.05f, 0.0f}, 0.05f, 8});
+    const ImportResult r = import_gltf_memory(skinned_figure(joints.data(), joints.size()));
+    GIANT_CHECK(r.ok() && r.skinned.has_value());
+    if (!r.ok() || !r.skinned) return;
+    const anim::Skeleton& sk = r.skinned->skeleton;
+    const auto joint = [&](std::string_view name) {
+        for (u32 j = 0; j < sk.size(); ++j) {
+            if (sk.names[j] == name) return j;
+        }
+        return ~u32{0};
+    };
+    const auto hull_of = [&](u32 j) -> const anim::BoneHull* {
+        for (const anim::BoneHull& h : r.skinned->hulls) {
+            if (!h.subtree && h.joint == j) return &h;
+        }
+        return nullptr;
+    };
+    const u32 shin = joint("LeftLeg"), twist = joint("LeftLegTwist"), head = joint("Head"), spine = joint("Spine");
+    const anim::BoneHull* leg = hull_of(shin);
+    GIANT_CHECK(leg != nullptr && hull_of(twist) == nullptr);
+    if (leg == nullptr) return;
+    GIANT_CHECK(leg->also == std::vector<u32>{twist});
+    GIANT_CHECK(anim::stands_for(sk, *leg, twist) && anim::stands_for(sk, *leg, shin) && !anim::stands_for(sk, *leg, joint("LeftUpLeg")));
+    // (The shin's hull reaches down its whole length, in the shin's space: its top at 0, its foot 0.45 below.)
+    float low = 0.0f;
+    for (const Vec3& p : leg->points) low = std::min(low, p.y);
+    GIANT_CHECK(std::fabs(low + 0.45f) < 0.01f);
+    const anim::BoneHull* own = hull_of(head);
+    GIANT_CHECK(own != nullptr && own->also.empty() && hull_of(spine) != nullptr && hull_of(spine)->also.empty());
+    for (const anim::BoneHull& h : r.skinned->hulls) GIANT_CHECK(!anim::stands_for(sk, h, joint("LeftHandIndex1")) || h.joint == joint("LeftHandIndex1"));
+    // A foot's hull stands for every joint under it.
+    anim::BoneHull foot;
+    foot.joint = joint("LeftUpLeg");
+    GIANT_CHECK(anim::stands_for(sk, foot, twist) && anim::stands_for(sk, foot, shin) && !anim::stands_for(sk, foot, head));
+}
+
 GIANT_TEST("geometry: a skinned glTF's lines are hair curves where its joints hold them at rest") {
     SkinOptions o;
     o.hair_lines = true;

@@ -249,9 +249,9 @@ void LimbState::update(const Around& around) {
             if (const HandState::Hand* h = around.hands->find(id); h != nullptr && h->palm_made) hand = h->joints.hand[h->side];
         }
         u32 has = 0;
-        // The feet whose hulls are wanted this frame: their capsules and their toes' are not (a foot whose
-        // hull is not wanted, or cannot be made, keeps its capsules).
-        std::array<u32, 2> hull_feet{anim::k_no_reach_joint, anim::k_no_reach_joint};
+        // The hulls wanted this frame: the capsules they stand for are not (a foot's and its toes', a bone's
+        // own). A hull not wanted, or that cannot be made, leaves its capsules.
+        m_hulled.clear();
         for (usize i = 0; i < her.limbs.size(); ++i) {
             Limb& limb = her.limbs[i];
             // A foot's hull (anim::fit_hull: flat under, toes and heel in), turned as the foot is; it stands for the
@@ -263,7 +263,7 @@ void LimbState::update(const Around& around) {
             const u32 joint = is_hull ? hull->joint : sk.capsules[capsule].joint;
             bool wanted = joint < model.size() && finite(root.position) && !(is_hull && limb.refused);
             if (!is_hull) {
-                for (const u32 foot : hull_feet) wanted = wanted && !(foot != anim::k_no_reach_joint && under(sk.skeleton, joint, foot));
+                for (const anim::BoneHull* h : m_hulled) wanted = wanted && !anim::stands_for(sk.skeleton, *h, joint);
             }
             float radius = 0.0f;
             DVec3 middle{};
@@ -285,7 +285,7 @@ void LimbState::update(const Around& around) {
                          std::isfinite(hull_scale.x) && std::isfinite(hull_scale.y) && std::isfinite(hull_scale.z) &&
                          least_scale > 1e-3f * std::max({std::fabs(hull_scale.x), std::fabs(hull_scale.y), std::fabs(hull_scale.z)}) &&
                          !(hand != anim::k_no_reach_joint && under(sk.skeleton, joint, hand));
-                if (wanted) hull_feet[i < hull_feet.size() ? i : 0] = joint;
+                if (wanted) m_hulled.push_back(hull);
             } else if (wanted) {
                 const anim::BoneCapsule& b = sk.capsules[capsule];
                 const Mat4& m = model[b.joint];

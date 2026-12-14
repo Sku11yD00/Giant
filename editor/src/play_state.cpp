@@ -248,6 +248,20 @@ void PlayState::apply_input() {
     const Vec3 forward{-std::sin(yaw), 0.0f, -std::cos(yaw)};
     const Vec3 right{std::cos(yaw), 0.0f, -std::sin(yaw)};
     Vec3 move = forward * m_input.forward + right * m_input.right;
+    // On a wall it looks at (within 75 degrees): forward climbs straight up it and right goes along it
+    // to the right, whatever way it looks (round a giant's leg, a curved face turns under it as it
+    // climbs, and keys read against the view would carry it round and off the far side).
+    if (m_input.climb) {
+        if (const std::optional<sim::CharacterState> s = m_physics.world().character_state(m_player); s && s->climbing) {
+            const Vec3 into{-s->wall_normal.x, 0.0f, -s->wall_normal.z};
+            const float flat = std::sqrt(into.x * into.x + into.z * into.z);
+            if (flat > 1e-3f && (forward.x * into.x + forward.z * into.z) > 0.26f * flat) {
+                const Vec3 in_dir = into * (1.0f / flat);
+                const Vec3 along{-in_dir.z, 0.0f, in_dir.x}; // (its right, facing the wall)
+                move = in_dir * m_input.forward + along * m_input.right;
+            }
+        }
+    }
     const float length = std::sqrt(move.x * move.x + move.z * move.z);
     if (length > 1.0f) move = move * (1.0f / length); // diagonals no faster
     sim::CharacterInput in;
