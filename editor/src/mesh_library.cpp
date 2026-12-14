@@ -909,6 +909,22 @@ MeshLibrary::Loaded MeshLibrary::import(const std::string& path, Mesh* replace) 
             mesh->coarsest_triangles += c.triangle_count;
         }
     }
+    if (!clusters.vertices.empty()) {
+        mesh->box_min = mesh->box_max = clusters.vertices.front().position;
+        for (const geometry::Vertex& v : clusters.vertices) {
+            mesh->box_min = {std::min(mesh->box_min.x, v.position.x), std::min(mesh->box_min.y, v.position.y), std::min(mesh->box_min.z, v.position.z)};
+            mesh->box_max = {std::max(mesh->box_max.x, v.position.x), std::max(mesh->box_max.y, v.position.y), std::max(mesh->box_max.z, v.position.z)};
+        }
+    }
+    if (mesh->coarsest_triangles <= k_max_pick_triangles) {
+        mesh->pick_triangles.reserve(static_cast<usize>(mesh->coarsest_triangles) * 3);
+        for (const geometry::Cluster& c : clusters.clusters) {
+            if (clusters.groups[c.group].simplified.error < geometry::k_terminal_error) continue;
+            for (u32 i = 0; i < c.triangle_count * 3; ++i) {
+                mesh->pick_triangles.push_back(clusters.vertices[clusters.indices[c.first_index + i]].position);
+            }
+        }
+    }
     mesh->warnings = std::move(imported.warnings);
     for (std::string& w : seam_warnings) mesh->warnings.push_back(std::move(w));
     mesh->has_uvs = imported.has_uvs;

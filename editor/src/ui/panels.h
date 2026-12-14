@@ -11,6 +11,7 @@
 #include "../editor_commands.h"
 #include "../people_list.h"
 #include "../steady_passes.h"
+#include "viewport_tools.h"
 
 #include "giant/ai/commands.h"
 #include "giant/core/log_history.h"
@@ -77,6 +78,7 @@ private:
     EditorState& m_state;
     const LogHistory& m_log;
 
+    ViewportTools m_viewport; // click to pick, the handles, the viewport's keys
     FrameInfo m_frame; // this frame's (the Engine panel and the status bar show it)
     std::vector<ShownPass> m_gpu_rows; // the Engine panel's GPU pass rows (steady_passes)
     u64 m_gpu_rows_frame = 0;

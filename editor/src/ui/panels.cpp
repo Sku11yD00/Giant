@@ -84,7 +84,7 @@ bool contains_ignoring_case(const std::string& text, const std::string& needle) 
 } // namespace
 
 EditorPanels::EditorPanels(ai::CommandRegistry& commands, EditorState& state, const LogHistory& log)
-    : m_commands(commands), m_state(state), m_log(log) {
+    : m_commands(commands), m_state(state), m_log(log), m_viewport(commands, state) {
     // Every panel, in one list (editor_layout.h): a new one is one more line here (or an add_panel from
     // its own file), and it is in the Window menu, the layouts and list_panels/show_panel by itself.
     EditorLayout& layout = m_state.layout;
@@ -191,6 +191,9 @@ void EditorPanels::draw(const FrameInfo& frame) {
         build_default_layout(dockspace); // first run, or a layout from before these panels
     }
     m_layout_built = true;
+    if (const ImGuiDockNode* central = ImGui::DockBuilderGetCentralNode(dockspace)) {
+        m_viewport.draw(central->Pos.x, central->Pos.y, central->Pos.x + central->Size.x, central->Pos.y + central->Size.y);
+    }
 
     // Global shortcuts, unless a text field has the keyboard.
     if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_Z, ImGuiInputFlags_RouteGlobal)) {
@@ -1278,7 +1281,7 @@ void EditorPanels::create_ahead(ai::Json args) {
     args["position"] = {at.x, at.y, at.z};
     const ai::CommandResult result = m_commands.execute("create_entity", args, {});
     if (result.ok) {
-        m_state.selected = result.value["id"].get<world::EntityId>();
+        run("select_entity", {{"id", result.value["id"]}});
     } else {
         log_warning("editor", "create_entity: " + result.error);
     }
@@ -1340,7 +1343,10 @@ void EditorPanels::draw_outliner() {
                 ImGui::PushID(static_cast<int>(e.id));
                 const std::string label = e.name.empty() ? "(unnamed)" : e.name;
                 if (ImGui::Selectable(label.c_str(), e.id == m_state.selected)) {
-                    m_state.selected = e.id; // selection is view state
+                    run("select_entity", {{"id", e.id}});
+                }
+                if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
+                    run("focus_entity", {{"id", e.id}}); // (as Unreal and Unity: a double click frames it)
                 }
                 if (!e.visible) {
                     ImGui::SameLine();

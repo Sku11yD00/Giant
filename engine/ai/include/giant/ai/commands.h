@@ -120,7 +120,8 @@ public:
                           ExecuteOptions options = {});
 
     // Counts the changes made: each successful command that recorded a change
-    // (kept in the history or not), and each undo and redo. View state (the
+    // (kept in the history or not) or joined an undo step (CommandContext::
+    // merging), and each undo and redo. View state (the
     // camera, panels) records none. A number views compare to tell cheaply
     // whether anything changed since they last looked.
     u64 changes() const { return m_changes; }

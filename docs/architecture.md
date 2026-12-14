@@ -9151,6 +9151,32 @@ GPOS beyond Basic Latin's kerning).
   is redone when the search, the scene's size or that count change, at most
   four times a second.
 
+## The viewport's mouse and keys (editor UI plan, piece 2)
+
+A click in the viewport (pressed and let go there, moved under 4 points,
+not on the handles, the brush off) runs `pick_entity`; the outliner runs
+`select_entity` and, on a double click, `focus_entity`. W, E and R switch
+the handles (ImGuizmo, pinned: third_party/README.md) between move, turn and
+size; F frames the picked entity, Delete deletes it, Ctrl+D copies it
+(`duplicate_entities`). The keys are routed as global shortcuts, so they
+work with a panel focused but not while typing. Every handle change is a
+`set_entity` run in one merge group a drag; `set_entity` keeps one change a
+step and updates what it redoes to (`CommandContext::merging`), so a long
+drag is one undo step holding one change, not one a frame.
+
+Picking (`viewport_pick.h`) walks the scene once a click: a ball round each
+entity rejects it unless it can be nearer than the nearest hit so far, then
+built-in shapes are met by their form, imported meshes by their coarsest
+triangles (kept at import, at most 20,000 a mesh; past that, its box), kits
+by their pieces placed as the renderer places them, cloth by its sheet's own
+size. A convex shape is not met from inside it, and a mesh whose box is hit
+but none of its triangles is a miss, so a click through a doorway or
+branches finds what is behind. Picking sees entities where the scene puts
+them, not as simulated, swung, grown or posed. The handles work relative to
+the camera (rule 3) and take the pointer only over the viewport itself (no
+window hovered: the dock space's central node lets it through), not while
+flying.
+
 ## Window events (known limit)
 
 `Window::poll_events` drains SDL's single, process-wide event queue and drops
