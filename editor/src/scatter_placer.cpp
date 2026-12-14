@@ -143,10 +143,11 @@ void ScatterPlacer::update(const world::Scene& scene, const world::TerrainChange
             kits = mix(kits, kit == nullptr ? 0 : kit->pieces.size() + 1);
         }
     }
-    if (!world::same_placed_layers(scene.scatter, *m_layers) || kits != m_kits) {
+    if (!world::same_placed_layers(scene.scatter, scene.scatter_graphs, *m_layers) || kits != m_kits) {
         // Brush strokes alone: only the cells near them are placed again (their keys take the stamp).
-        const auto brushed = kits == m_kits ? world::brushed_areas(scene.scatter, *m_layers) : std::nullopt;
-        m_layers = std::make_shared<const Layers>(world::placed_layers(scene.scatter)); // (dense layers blanked)
+        const auto brushed = kits == m_kits ? world::brushed_areas(scene.scatter, scene.scatter_graphs, *m_layers) : std::nullopt;
+        // (Subgraphs expanded, dense layers blanked.)
+        m_layers = std::make_shared<const Layers>(world::placed_layers(scene.scatter, scene.scatter_graphs));
         m_kits = kits;
         if (brushed) {
             m_world.mark(*brushed, world::k_max_scatter_brush_reach);
@@ -156,7 +157,7 @@ void ScatterPlacer::update(const world::Scene& scene, const world::TerrainChange
         }
     }
     // The world the graphs look at (made on a worker): where it changed, the cells near are placed again.
-    m_world.update(scene);
+    m_world.update(scene, *m_layers);
     std::vector<world::ScatterArea> world_areas;
     if (m_world.serial() != m_world_serial) {
         if (auto areas = m_world.changed_since(m_world_serial)) {
@@ -421,7 +422,7 @@ void ScatterPlacer::finish(const world::Scene& scene, const world::TerrainChange
     const usize budget = instances_per_frame;
     looks_per_frame = cells_in_flight = std::numeric_limits<u32>::max();
     instances_per_frame = std::numeric_limits<usize>::max();
-    m_world.finish(scene);
+    m_world.finish(scene, world::placed_layers(scene.scatter, scene.scatter_graphs));
     update(scene, changes);
     for (;;) {
         m_jobs.wait(m_jobs_done);

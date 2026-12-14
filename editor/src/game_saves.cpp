@@ -263,6 +263,7 @@ u64 GameSaves::world_identity(const WorldStreaming& world) {
     kept.kits = index.kits;
     kept.kits.insert(kept.kits.end(), world.mods_laid().kits.begin(), world.mods_laid().kits.end());
     kept.scatter = index.scatter;
+    kept.scatter_graphs = index.scatter_graphs;
     kept.terrain_samples = index.terrain_samples;
     return save::hash_text(world::save_world_index(kept));
 }

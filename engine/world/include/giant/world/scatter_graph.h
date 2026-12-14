@@ -32,6 +32,25 @@
 //   avoid_layer drops points within `distance` of layer `layer`'s (listed before, avoiding nothing)
 //   items       gives each point one of `items` (the layer's items, by index), by their weights; `seed`
 //   merge       its inputs' points, one after another (1 to 8 inputs)
+//   paint       points like sample, but only inside its brush `dabs` (brush_scatter paints them)
+//
+// Subgraphs: graphs of the scene's library (Scene::scatter_graphs), each written once and run by
+// any layer's graph (or another library graph) by name:
+//   subgraph    runs the library graph `subgraph` on its inputs (0 to 8): its points are that
+//               graph's output's
+//   input       (in a library graph) the points of the caller's input number `index` (from 0)
+// A library graph's items nodes pick among the calling layer's items (by index: a library graph
+// used by layers with other items picks other things), its avoid_layer nodes name the calling
+// scene's layers, and it has no paint nodes (brushes paint a layer's own graph). Before a layer
+// is placed its graph is expanded (expand_scatter_graph): each subgraph node is replaced by the
+// library graph's nodes, their ids prefixed by its own and '/' (call "a" of a graph with node "k":
+// "a/k"), followed by a merge of the graph's output with the subgraph node's own id; each input
+// node becomes a merge of the caller's input under its prefixed id. Each run of a library graph
+// thus makes its own random choices (ids are in every node's), while its noise is the same.
+// Library graphs run inside library graphs at most k_max_scatter_call_depth deep, never
+// themselves, and a layer's graph expanded holds at most k_max_expanded_scatter_nodes nodes;
+// the caps on points and reach hold over the expanded graph. A one-input merge hands its points
+// on without copying them, so the merges an expansion adds cost nothing.
 //
 // Nodes that look at the world (ScatterFeatures, gathered from the scene):
 //   distance_to keeps points `min` to `max` metres from `to` (`match`: only the water or recipe step of
@@ -145,6 +164,28 @@ std::vector<double> scatter_graph_reach(const ScatterGraph& graph);
 // `margin`: metres more round the cell it is worked out over (a layer
 // avoiding this one reads its points that far past its own cell).
 std::optional<std::string> check_scatter_graph(const ScatterGraph& graph, usize items, double margin = 0.0);
+
+// Whether a graph runs library graphs (or stands for a caller's input): has subgraph or input nodes.
+bool has_subgraph_nodes(const ScatterGraph& graph);
+// Whether a graph runs the library graph `name` itself (not through others).
+bool scatter_graph_runs(const ScatterGraph& graph, std::string_view name);
+// `graph` with every subgraph node expanded from `library` (see above), into `out` (left alone on
+// failure): what is wrong (a graph not in the library, one running itself, nested too deep, an
+// input it is not given, too many nodes), or none. A graph without subgraph nodes is its own
+// expansion. Wires, ranges and caps are not checked: check_scatter_graph checks the result.
+std::optional<std::string> expand_scatter_graph(const ScatterGraph& graph, std::span<const ScatterSubgraph> library,
+                                                ScatterGraph& out);
+// Whether `flat` is `graph` as placed_layers expands it against `library` (a graph that cannot be
+// expanded: one with no nodes, placing nothing). Allocates nothing: cheap to ask each frame.
+bool expands_to(const ScatterGraph& graph, std::span<const ScatterSubgraph> library, const ScatterGraph& flat);
+// Why a graph as written (a layer's or a library graph) cannot be used, before it is expanded: 1 to
+// k_max_scatter_nodes nodes, ids of 1 to 128 bytes, input indices, subgraph names. Or none.
+std::optional<std::string> check_written_scatter_graph(const ScatterGraph& graph);
+// Why library graph `index` cannot be used (its name, a paint node, and anything check_scatter_graph
+// finds in it run on stand-ins for its inputs, expanded against `library`), or none.
+std::optional<std::string> check_scatter_subgraph(std::span<const ScatterSubgraph> library, usize index);
+// The same for every graph of the library, and their names unique (at most k_max_scatter_subgraphs).
+std::optional<std::string> check_scatter_subgraphs(std::span<const ScatterSubgraph> library);
 
 // Whether a layer keeps clear of other layers (avoid rules, avoid_layer nodes).
 bool scatter_layer_avoids_others(const ScatterLayer& layer);

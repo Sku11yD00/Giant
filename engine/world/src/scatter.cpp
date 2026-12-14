@@ -403,7 +403,7 @@ std::optional<std::string> check_scatter_dabs(std::span<const ScatterDab> dabs) 
     return std::nullopt;
 }
 
-std::optional<std::string> check_scatter_layer(const ScatterLayer& l) {
+std::optional<std::string> check_scatter_layer(const ScatterLayer& l, std::span<const ScatterSubgraph> graphs) {
     const auto range = [](float v, float lo, float hi) { return std::isfinite(v) && v >= lo && v <= hi; };
     if (l.name.empty() || l.name.size() > k_max_name_bytes) return "a layer's name is 1 to 128 bytes";
     if (l.items.empty() || l.items.size() > k_max_scatter_items) {
@@ -443,7 +443,14 @@ std::optional<std::string> check_scatter_layer(const ScatterLayer& l) {
             return "a layer with a graph places by its nodes: give its area, outline and avoid rules as area, "
                    "outline and avoid_layer nodes";
         }
-        if (auto bad = check_scatter_graph(*l.graph, l.items.size())) return "its graph: " + *bad;
+        if (auto bad = check_written_scatter_graph(*l.graph)) return "its graph: " + *bad;
+        if (has_subgraph_nodes(*l.graph)) {
+            ScatterGraph flat;
+            if (auto bad = expand_scatter_graph(*l.graph, graphs, flat)) return "its graph: " + *bad;
+            if (auto bad = check_scatter_graph(flat, l.items.size())) return "its graph, its subgraphs expanded: " + *bad;
+        } else if (auto bad = check_scatter_graph(*l.graph, l.items.size())) {
+            return "its graph: " + *bad;
+        }
     }
     if (auto bad = check_scatter_dabs(l.erase)) return "erase: " + *bad;
     if (l.dense) {
@@ -501,7 +508,9 @@ std::optional<std::string> check_scatter_layer(const ScatterLayer& l) {
     return std::nullopt;
 }
 
-std::optional<std::string> check_scatter_layers(std::span<const ScatterLayer> layers) {
+namespace {
+
+std::optional<std::string> check_layers_together(std::span<const ScatterLayer> layers) {
     // Layer `i` keeps `distance` from layer `name`'s points.
     const auto check = [&](usize i, const std::string& name, float distance) -> std::optional<std::string> {
         usize other = 0;
@@ -566,6 +575,32 @@ std::optional<std::string> check_scatter_layers(std::span<const ScatterLayer> la
     return std::nullopt;
 }
 
+// The layer with its graph expanded (none: it cannot be).
+std::optional<ScatterLayer> expanded(const ScatterLayer& l, std::span<const ScatterSubgraph> graphs) {
+    ScatterLayer out = l;
+    if (l.graph && has_subgraph_nodes(*l.graph) && expand_scatter_graph(*l.graph, graphs, *out.graph)) return std::nullopt;
+    return out;
+}
+bool runs_subgraphs(const ScatterLayer& l) { return !l.dense && l.graph && has_subgraph_nodes(*l.graph); }
+
+} // namespace
+
+std::optional<std::string> check_scatter_layers(std::span<const ScatterLayer> layers, std::span<const ScatterSubgraph> graphs) {
+    if (std::none_of(layers.begin(), layers.end(), runs_subgraphs)) return check_layers_together(layers);
+    // Their graphs as placed: the avoid_layer nodes of the subgraphs they run are theirs too.
+    std::vector<ScatterLayer> flat;
+    flat.reserve(layers.size());
+    for (const ScatterLayer& l : layers) {
+        std::optional<ScatterLayer> e = expanded(l, graphs);
+        if (!e) {
+            ScatterGraph unused;
+            return "layer \"" + l.name + "\": its graph: " + expand_scatter_graph(*l.graph, graphs, unused).value_or("");
+        }
+        flat.push_back(std::move(*e));
+    }
+    return check_layers_together(flat);
+}
+
 namespace {
 ScatterLayer blank_dense(const ScatterLayer& l) {
     ScatterLayer b;
@@ -575,10 +610,23 @@ ScatterLayer blank_dense(const ScatterLayer& l) {
 }
 } // namespace
 
-std::vector<ScatterLayer> placed_layers(std::span<const ScatterLayer> layers) {
+std::vector<ScatterLayer> placed_layers(std::span<const ScatterLayer> layers, std::span<const ScatterSubgraph> graphs) {
     std::vector<ScatterLayer> out;
     out.reserve(layers.size());
-    for (const ScatterLayer& l : layers) out.push_back(l.dense ? blank_dense(l) : l);
+    for (const ScatterLayer& l : layers) {
+        if (l.dense) {
+            out.push_back(blank_dense(l));
+        } else if (runs_subgraphs(l)) {
+            std::optional<ScatterLayer> e = expanded(l, graphs);
+            if (!e) {
+                e = l;
+                e->graph = ScatterGraph{}; // (checks refuse such a layer: if one is here, it places nothing)
+            }
+            out.push_back(std::move(*e));
+        } else {
+            out.push_back(l);
+        }
+    }
     return out;
 }
 
@@ -609,8 +657,16 @@ bool cell_before(CellCoord a, CellCoord b) { return a.z != b.z ? a.z < b.z : a.x
 } // namespace
 
 std::optional<std::vector<ScatterArea>> brushed_areas(std::span<const ScatterLayer> layers,
+                                                      std::span<const ScatterSubgraph> graphs,
                                                       std::span<const ScatterLayer> placed) {
     if (layers.size() != placed.size()) return std::nullopt;
+    // Compared with their graphs expanded as placed: a library graph changed changes more than dabs.
+    // (Brushes paint only layers' own graphs, so the dabs are where they were.)
+    std::vector<ScatterLayer> flat;
+    if (std::any_of(layers.begin(), layers.end(), runs_subgraphs)) {
+        flat = placed_layers(layers, graphs);
+        layers = flat;
+    }
     // The 64 m cells the changed dabs touch (a stroke's hundreds of dabs: a few cells).
     std::vector<CellCoord> cells;
     bool too_many = false;
@@ -664,11 +720,38 @@ std::optional<std::vector<ScatterArea>> brushed_areas(std::span<const ScatterLay
     return out;
 }
 
-bool same_placed_layers(std::span<const ScatterLayer> layers, std::span<const ScatterLayer> placed) {
+namespace {
+
+// Whether two layers are alike but for their graphs. Every field is bound, so a field added to
+// ScatterLayer stops this compiling until it is compared here too.
+bool same_but_graph(const ScatterLayer& a, const ScatterLayer& b) {
+    [[maybe_unused]] const auto& [a_name, a_items, a_spacing, a_density, a_jitter, a_clump_size, a_clumping, a_height_min,
+                                  a_height_max, a_slope_min, a_slope_max, a_area, a_outline, a_avoid, a_erase, a_graph,
+                                  a_dense, a_reach, a_seed, a_visible] = a;
+    [[maybe_unused]] const auto& [b_name, b_items, b_spacing, b_density, b_jitter, b_clump_size, b_clumping, b_height_min,
+                                  b_height_max, b_slope_min, b_slope_max, b_area, b_outline, b_avoid, b_erase, b_graph,
+                                  b_dense, b_reach, b_seed, b_visible] = b;
+    return std::tie(a_name, a_items, a_spacing, a_density, a_jitter, a_clump_size, a_clumping, a_height_min, a_height_max,
+                    a_slope_min, a_slope_max, a_area, a_outline, a_avoid, a_erase, a_dense, a_reach, a_seed, a_visible) ==
+           std::tie(b_name, b_items, b_spacing, b_density, b_jitter, b_clump_size, b_clumping, b_height_min, b_height_max,
+                    b_slope_min, b_slope_max, b_area, b_outline, b_avoid, b_erase, b_dense, b_reach, b_seed, b_visible);
+}
+
+} // namespace
+
+bool same_placed_layers(std::span<const ScatterLayer> layers, std::span<const ScatterSubgraph> graphs,
+                        std::span<const ScatterLayer> placed) {
     if (layers.size() != placed.size()) return false;
     for (usize i = 0; i < layers.size(); ++i) {
         const ScatterLayer& l = layers[i];
-        if (l.dense ? !(placed[i].dense && placed[i].name == l.name) : !(l == placed[i])) return false;
+        const ScatterLayer& p = placed[i];
+        if (l.dense) {
+            if (!(p.dense && p.name == l.name)) return false;
+        } else if (runs_subgraphs(l)) {
+            if (!p.graph || !same_but_graph(l, p) || !expands_to(*l.graph, graphs, *p.graph)) return false;
+        } else if (!(l == p)) {
+            return false;
+        }
     }
     return true;
 }

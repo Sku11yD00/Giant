@@ -17,6 +17,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <map>
 #include <thread>
 
 using namespace giant;
@@ -1424,4 +1425,439 @@ GIANT_TEST("brush_scatter: erase and paint by stroke, only the cells near it pla
     const std::string text = world::save_scene(f.state.scene);
     world::Scene loaded;
     GIANT_CHECK(!world::load_scene(text, loaded).has_value() && loaded.scatter == f.state.scene.scatter);
+}
+
+GIANT_TEST("scatter subgraphs: set by command, undone and redone, saved; a layer running one places as the flat graph, again when it changes") {
+    Fixture f;
+    GIANT_CHECK(f.run("create_terrain", {{"from", {0, 0}}, {"to", {127, 63}}, {"samples", 16}, {"height", 1}}).ok);
+    const Json thin = {{"nodes",
+                        {{{"id", "in"}, {"op", "input"}, {"index", 0}},
+                         {{"id", "k"}, {"op", "keep"}, {"inputs", {"in"}}, {"share", 0.5}},
+                         {{"id", "i"}, {"op", "items"}, {"inputs", {"k"}}, {"items", {1}}}}}};
+    ai::CommandResult r = f.run("set_scatter_subgraph", {{"name", "thin"}, {"graph", thin}});
+    GIANT_CHECK(r.ok && r.value["graph"]["nodes"].size() == 3 && r.value["used_by"].empty());
+    // Refused: a paint node, an unknown graph run, changing a graph not there without one.
+    Json painted = thin;
+    painted["nodes"].push_back({{"id", "p"}, {"op", "paint"}});
+    GIANT_CHECK(!f.run("set_scatter_subgraph", {{"name", "thin"}, {"graph", painted}}).ok);
+    GIANT_CHECK(!f.run("set_scatter_subgraph", {{"name", "x"}, {"graph", {{"nodes", {{{"id", "c"}, {"op", "subgraph"}, {"subgraph", "nope"}}}}}}}).ok);
+    GIANT_CHECK(!f.run("set_scatter_subgraph", {{"name", "y"}, {"new_name", "z"}}).ok);
+    // A layer running it, and the same graph flattened by hand.
+    const Json items = {{{"shape", "sphere"}}, {{"shape", "cube"}}};
+    const Json calling = {{"nodes", {{{"id", "s"}, {"op", "sample"}, {"spacing", 2}},
+                                     {{"id", "a"}, {"op", "subgraph"}, {"subgraph", "thin"}, {"inputs", {"s"}}}}}};
+    const Json by_hand = {{"nodes", {{{"id", "s"}, {"op", "sample"}, {"spacing", 2}},
+                                     {{"id", "a/in"}, {"op", "merge"}, {"inputs", {"s"}}},
+                                     {{"id", "a/k"}, {"op", "keep"}, {"inputs", {"a/in"}}, {"share", 0.5}},
+                                     {{"id", "a/i"}, {"op", "items"}, {"inputs", {"a/k"}}, {"items", {1}}},
+                                     {{"id", "a"}, {"op", "merge"}, {"inputs", {"a/i"}}}}}};
+    GIANT_CHECK(f.run("add_scatter_layer", {{"name", "runs"}, {"items", items}, {"graph", calling}}).ok);
+    GIANT_CHECK(f.run("add_scatter_layer", {{"name", "flat"}, {"items", items}, {"graph", by_hand}, {"visible", false}}).ok);
+    // (A layer with one item runs it with an item it has not: refused.)
+    GIANT_CHECK(!f.run("add_scatter_layer", {{"name", "one"}, {"items", {{{"shape", "sphere"}}}}, {"graph", calling}}).ok);
+    const auto all_points = [&](usize layer) {
+        f.scatter.finish(f.state.scene, f.state.scene.terrain.take_changes());
+        std::vector<world::ScatterPoint> out;
+        for (const CellCoord c : f.scatter.cells()) {
+            for (const world::ScatterPoint& p : f.scatter.find(c)->points) {
+                if (p.layer == layer) out.push_back(p);
+            }
+        }
+        return out;
+    };
+    const std::vector<world::ScatterPoint> placed = all_points(0);
+    GIANT_CHECK(placed.size() > 800);
+    for (const world::ScatterPoint& p : placed) GIANT_CHECK(p.item == 1);
+    GIANT_CHECK(f.run("set_scatter_layer", {{"name", "flat"}, {"visible", true}}).ok);
+    GIANT_CHECK(f.run("set_scatter_layer", {{"name", "runs"}, {"visible", false}}).ok);
+    const std::vector<world::ScatterPoint> flat_points = all_points(1);
+    GIANT_CHECK(flat_points.size() == placed.size());
+    for (usize k = 0; k < std::min(placed.size(), flat_points.size()); k += 97) {
+        GIANT_CHECK(placed[k].transform == flat_points[k].transform && placed[k].item == flat_points[k].item);
+    }
+    GIANT_CHECK(f.run("set_scatter_layer", {{"name", "runs"}, {"visible", true}}).ok);
+    GIANT_CHECK(f.run("set_scatter_layer", {{"name", "flat"}, {"visible", false}}).ok);
+    GIANT_CHECK(all_points(0).size() == placed.size());
+    // Used: removing and renaming are refused, and get_scatter_subgraphs says by whom.
+    GIANT_CHECK(!f.run("set_scatter_subgraph", {{"name", "thin"}, {"graph", nullptr}}).ok);
+    GIANT_CHECK(!f.run("set_scatter_subgraph", {{"name", "thin"}, {"new_name", "thinner"}}).ok);
+    r = f.run("get_scatter_subgraphs");
+    GIANT_CHECK(r.ok && r.value["graphs"].size() == 1 && r.value["graphs"][0]["used_by"][0] == "layer \"runs\"");
+    // Changed in the library: the layer running it is placed again; a change breaking it is refused.
+    Json fewer = thin;
+    fewer["nodes"][1]["share"] = 0.25;
+    const u64 placed_before = f.scatter.stats().placed;
+    GIANT_CHECK(f.run("set_scatter_subgraph", {{"name", "thin"}, {"graph", fewer}}).ok);
+    const usize thinned = all_points(0).size();
+    GIANT_CHECK(thinned < placed.size() * 2 / 3 && thinned > placed.size() / 3);
+    GIANT_CHECK(f.scatter.stats().placed > placed_before);
+    Json item_five = thin;
+    item_five["nodes"][2]["items"] = {5};
+    GIANT_CHECK(!f.run("set_scatter_subgraph", {{"name", "thin"}, {"graph", item_five}}).ok);
+    // Undone: the first graph and its points again; redone: the change.
+    GIANT_CHECK(f.run("undo").ok && f.state.scene.scatter_graphs[0].graph.nodes[1].share == 0.5f);
+    GIANT_CHECK(all_points(0).size() == placed.size());
+    GIANT_CHECK(f.run("redo").ok && all_points(0).size() == thinned);
+    // Saved with the scene and read back.
+    world::Scene loaded;
+    GIANT_CHECK(!world::load_scene(world::save_scene(f.state.scene), loaded).has_value());
+    GIANT_CHECK(loaded.scatter_graphs == f.state.scene.scatter_graphs && loaded.scatter == f.state.scene.scatter);
+    // Unused: removed (and undone).
+    GIANT_CHECK(f.run("remove_scatter_layer", {{"name", "runs"}}).ok);
+    GIANT_CHECK(f.run("set_scatter_subgraph", {{"name", "thin"}, {"new_name", "thinner"}}).ok);
+    GIANT_CHECK(f.run("set_scatter_subgraph", {{"name", "thinner"}, {"graph", nullptr}}).ok && f.state.scene.scatter_graphs.empty());
+    GIANT_CHECK(f.run("undo").ok && f.state.scene.scatter_graphs.size() == 1 && f.state.scene.scatter_graphs[0].name == "thinner");
+}
+
+GIANT_TEST("add_scatter_biome: each preset adds valid layers running shared library graphs, placed on the ground; undone whole") {
+    const Json tree = {{{"shape", "cube"}, {"scale", {1, 3}}, {"tree", {{"trunk_radius", 0.3}, {"height", 8}}}}};
+    const Json shape = {{{"shape", "sphere"}, {"scale", {0.3, 0.6}}}};
+    const Json blade = {{{"shape", "plane"}, {"scale", {0.2, 0.4}}}};
+    for (const char* preset : {"forest", "meadow", "riverbank", "rocky_slope"}) {
+        Fixture f;
+        GIANT_CHECK(f.run("create_terrain", {{"from", {0, 0}}, {"to", {255, 255}}, {"samples", 16}, {"height", 1}}).ok);
+        if (std::string(preset) == "riverbank") { // (its layers keep to the water)
+            world::Water lake;
+            lake.name = "pond";
+            lake.level = 1.5f;
+            lake.outline = {{60.0, 60.0}, {200.0, 60.0}, {200.0, 200.0}, {60.0, 200.0}};
+            f.state.scene.water.push_back(lake);
+        }
+        Json items = {{"trees", tree}, {"bushes", shape}, {"rocks", shape}, {"grass", blade}, {"flowers", blade}};
+        if (std::string(preset) == "riverbank") items["reeds"] = blade;
+        if (std::string(preset) == "rocky_slope") items.erase("rocks"); // (on flat ground its rocks find none)
+        ai::CommandResult r = f.run("add_scatter_biome", {{"preset", preset}, {"items", items}});
+        GIANT_CHECK(r.ok && r.value["layers"].size() == items.size() && !r.value["graphs_added"].empty());
+        if (!r.ok) continue;
+        const world::Scene& scene = f.state.scene;
+        GIANT_CHECK(!world::check_scatter_layers(scene.scatter, scene.scatter_graphs).has_value());
+        GIANT_CHECK(!world::check_scatter_subgraphs(scene.scatter_graphs).has_value());
+        bool shared = false;
+        for (const world::ScatterLayer& l : scene.scatter) {
+            GIANT_CHECK(l.name.starts_with(std::string(preset) + "_"));
+            GIANT_CHECK(!world::check_scatter_layer(l, scene.scatter_graphs).has_value());
+            if (l.name.ends_with("_grass") || l.name.ends_with("_flowers")) GIANT_CHECK(l.dense);
+            shared = shared || (l.graph && world::has_subgraph_nodes(*l.graph));
+        }
+        GIANT_CHECK(shared);
+        f.scatter.camera = {128.0, 0.0, 128.0};
+        f.scatter.finish(f.state.scene, f.state.scene.terrain.take_changes());
+        const u64 points = f.run("get_scatter").value["points"].get<u64>();
+        GIANT_CHECK(points > 100);
+        // Undone: every layer and graph it added goes.
+        GIANT_CHECK(f.run("undo").ok && scene.scatter.empty() && scene.scatter_graphs.empty());
+        GIANT_CHECK(f.run("redo").ok && scene.scatter.size() == items.size());
+        // Again with the same prefix: refused; another prefix shares the library graphs already there.
+        GIANT_CHECK(!f.run("add_scatter_biome", {{"preset", preset}, {"items", items}}).ok);
+        const usize graphs = scene.scatter_graphs.size();
+        r = f.run("add_scatter_biome", {{"preset", preset}, {"prefix", "more"}, {"items", {{"bushes", shape}}}});
+        GIANT_CHECK(r.ok && r.value["layers"].size() == 1 && r.value["graphs_added"].empty() && scene.scatter_graphs.size() == graphs);
+    }
+    Fixture f;
+    // Roles left out drop their layers (and the nodes keeping clear of them); a role a preset has not is refused.
+    ai::CommandResult r = f.run("add_scatter_biome", {{"preset", "forest"}, {"items", {{"bushes", shape}}}});
+    GIANT_CHECK(r.ok && r.value["layers"].size() == 1 && f.state.scene.scatter.size() == 1);
+    for (const world::ScatterNode& n : f.state.scene.scatter[0].graph->nodes) GIANT_CHECK(n.op != world::ScatterOp::avoid_layer);
+    GIANT_CHECK(!f.run("add_scatter_biome", {{"preset", "forest"}, {"prefix", "b"}, {"items", {{"reeds", blade}}}}).ok);
+    GIANT_CHECK(!f.run("add_scatter_biome", {{"preset", "forest"}, {"prefix", "b"}, {"items", {{"cacti", blade}}}}).ok);
+    GIANT_CHECK(!f.run("add_scatter_biome", {{"preset", "desert"}, {"items", {{"trees", tree}}}}).ok);
+    GIANT_CHECK(!f.run("add_scatter_biome", {{"preset", "meadow"}, {"items", Json::object()}}).ok);
+    // A tree in a dense role is refused (dense layers draw meshes and shapes only).
+    GIANT_CHECK(!f.run("add_scatter_biome", {{"preset", "meadow"}, {"items", {{"grass", tree}}}}).ok);
+    GIANT_CHECK(f.state.scene.scatter.size() == 1);
+}
+
+namespace {
+
+// Ground over cells 0..3 x 0..3 (256 m square) rising along x as 0.003 x^2: flat at x = 0, 45 degrees
+// at x = 167, 57 degrees at x = 255; low and flat ground under a pond at x < 26.
+void ramp(world::Scene& scene) {
+    Terrain& t = scene.terrain;
+    t.set_samples(16);
+    const double step = t.spacing();
+    for (i32 cz = 0; cz < 4; ++cz) {
+        for (i32 cx = 0; cx < 4; ++cx) {
+            Terrain::Heights h(256);
+            for (u32 j = 0; j < 16; ++j) {
+                for (u32 i = 0; i < 16; ++i) {
+                    const double x = cx * 64.0 + i * step;
+                    h[j * 16 + i] = static_cast<float>(0.003 * x * x);
+                }
+            }
+            t.set({cx, cz}, std::move(h));
+        }
+    }
+}
+
+world::Water pond(float level, std::vector<world::WaterPoint> outline) {
+    world::Water w;
+    w.name = "pond";
+    w.kind = world::WaterKind::lake;
+    w.level = level;
+    w.outline = std::move(outline);
+    return w;
+}
+
+// Every placement of the scene's layer named `name` (none: of every layer), by cell.
+std::map<CellCoord, std::vector<world::ScatterPoint>, bool (*)(const CellCoord&, const CellCoord&)>
+placed_by_cell(const ScatterPlacer& p, const world::Scene& scene, const std::string& name = {}) {
+    std::map<CellCoord, std::vector<world::ScatterPoint>, bool (*)(const CellCoord&, const CellCoord&)> out(
+        [](const CellCoord& a, const CellCoord& b) { return a.x != b.x ? a.x < b.x : a.z < b.z; });
+    for (const CellCoord c : p.cells()) {
+        const ScatterPlacer::Cell* cell = p.find(c);
+        for (const world::ScatterPoint& q : cell->points) {
+            if (name.empty() || (*cell->layers)[q.layer].name == name) out[c].push_back(q);
+        }
+    }
+    (void)scene;
+    return out;
+}
+std::vector<world::ScatterPoint> placed_of(const ScatterPlacer& p, const world::Scene& scene, const std::string& name) {
+    std::vector<world::ScatterPoint> out;
+    for (const auto& [c, points] : placed_by_cell(p, scene, name)) out.insert(out.end(), points.begin(), points.end());
+    return out;
+}
+double nearest(const std::vector<world::ScatterPoint>& a, const std::vector<world::ScatterPoint>& b, bool same_set) {
+    double best = 1e30;
+    for (usize i = 0; i < a.size(); ++i) {
+        for (usize j = same_set ? i + 1 : 0; j < b.size(); ++j) {
+            best = std::min(best, std::hypot(a[i].transform.position.x - b[j].transform.position.x,
+                                             a[i].transform.position.z - b[j].transform.position.z));
+        }
+    }
+    return best;
+}
+
+const Json k_tree = {{{"shape", "cube"}, {"scale", {1, 3}}, {"tree", {{"trunk_radius", 0.3}, {"height", 8}}}}};
+const Json k_shape = {{{"shape", "sphere"}, {"scale", {0.3, 0.6}}}};
+const Json k_blade = {{{"shape", "plane"}, {"scale", {0.2, 0.4}}}};
+
+Json all_roles(const std::string& preset) {
+    Json items = {{"trees", k_tree}, {"bushes", k_shape}, {"rocks", k_shape}, {"grass", k_blade}, {"flowers", k_blade}};
+    if (preset == "riverbank") items["reeds"] = k_blade;
+    return items;
+}
+
+} // namespace
+
+GIANT_TEST("scatter subgraphs: avoid_layer in a library graph keeps clear, follows a rename (undo, redo); removing its layer is refused naming the graph") {
+    Fixture f;
+    GIANT_CHECK(f.run("create_terrain", {{"from", {0, 0}}, {"to", {127, 63}}, {"samples", 16}, {"height", 1}}).ok);
+    GIANT_CHECK(f.run("add_scatter_layer", {{"name", "trees"}, {"items", k_shape}, {"spacing", 10}}).ok);
+    const Json clear = {{"nodes", {{{"id", "in"}, {"op", "input"}, {"index", 0}},
+                                   {{"id", "a"}, {"op", "avoid_layer"}, {"inputs", {"in"}}, {"layer", "trees"}, {"distance", 3}}}}};
+    GIANT_CHECK(f.run("set_scatter_subgraph", {{"name", "clear"}, {"graph", clear}}).ok);
+    const Json calling = {{"nodes", {{{"id", "s"}, {"op", "sample"}, {"spacing", 1}},
+                                     {{"id", "c"}, {"op", "subgraph"}, {"subgraph", "clear"}, {"inputs", {"s"}}}}}};
+    GIANT_CHECK(f.run("add_scatter_layer", {{"name", "grass"}, {"items", k_shape}, {"graph", calling}}).ok);
+    f.scatter.finish(f.state.scene, f.state.scene.terrain.take_changes());
+    const std::vector<world::ScatterPoint> trees = placed_of(f.scatter, f.state.scene, "trees");
+    const std::vector<world::ScatterPoint> grass = placed_of(f.scatter, f.state.scene, "grass");
+    GIANT_CHECK(trees.size() > 50 && grass.size() > 4000 && grass.size() < 128 * 64);
+    GIANT_CHECK(nearest(trees, grass, false) >= 3.0);
+    // Renamed: the library graph's node follows, in one undo step.
+    const auto node_layer = [&] { return f.state.scene.scatter_graphs[0].graph.nodes[1].layer; };
+    GIANT_CHECK(f.run("set_scatter_layer", {{"name", "trees"}, {"new_name", "oaks"}}).ok);
+    GIANT_CHECK(node_layer() == "oaks" && f.state.scene.scatter[0].name == "oaks");
+    GIANT_CHECK(!world::check_scatter_layers(f.state.scene.scatter, f.state.scene.scatter_graphs).has_value());
+    GIANT_CHECK(f.run("undo").ok && node_layer() == "trees" && f.state.scene.scatter[0].name == "trees");
+    GIANT_CHECK(f.run("redo").ok && node_layer() == "oaks" && f.state.scene.scatter[0].name == "oaks");
+    f.scatter.finish(f.state.scene, f.state.scene.terrain.take_changes());
+    GIANT_CHECK(placed_of(f.scatter, f.state.scene, "grass").size() == grass.size());
+    // Removing the layer the graph keeps clear of: refused, naming the graph and its node.
+    const ai::CommandResult r = f.run("remove_scatter_layer", {{"name", "oaks"}});
+    GIANT_CHECK(!r.ok && r.error.find("library graph \"clear\"") != std::string::npos &&
+                r.error.find("layer \"grass\"") != std::string::npos);
+    // set_scatter_subgraph: removing and renaming at once is refused.
+    GIANT_CHECK(f.run("remove_scatter_layer", {{"name", "grass"}}).ok);
+    const ai::CommandResult both = f.run("set_scatter_subgraph", {{"name", "clear"}, {"graph", nullptr}, {"new_name", "x"}});
+    GIANT_CHECK(!both.ok && both.error.find("one or the other") != std::string::npos);
+    GIANT_CHECK(f.run("remove_scatter_layer", {{"name", "oaks"}}).ok);
+}
+
+GIANT_TEST("add_scatter_biome: rocky_slope places rocks on a slope; every preset stays within its instance budget a cell") {
+    // The presets' budget: half a million instances within the placer's 2 km (about 3070 cells), so
+    // about 160 a cell on average, the biome's layers together; at most 300 in the densest cell (a pond's shore of reeds).
+    constexpr double k_mean_budget = 160.0;
+    constexpr usize k_cell_budget = 300;
+    for (const char* preset : {"forest", "meadow", "riverbank", "rocky_slope"}) {
+        Fixture f;
+        ramp(f.state.scene);
+        f.state.scene.water.push_back(pond(2.0f, {{0.0, 40.0}, {26.0, 40.0}, {26.0, 216.0}, {0.0, 216.0}}));
+        const ai::CommandResult r = f.run("add_scatter_biome", {{"preset", preset}, {"items", all_roles(preset)}});
+        GIANT_CHECK(r.ok);
+        f.scatter.camera = {128.0, 0.0, 128.0};
+        f.scatter.finish(f.state.scene, f.state.scene.terrain.take_changes());
+        usize most = 0, all = 0;
+        for (const auto& [c, points] : placed_by_cell(f.scatter, f.state.scene)) {
+            most = std::max(most, points.size());
+            all += points.size();
+        }
+        const double mean = static_cast<double>(all) / 16.0; // (the ramp's cells)
+        GIANT_CHECK(all > 100);
+        GIANT_CHECK(mean <= k_mean_budget && most <= k_cell_budget);
+        if (std::string(preset) == "rocky_slope") {
+            const std::vector<world::ScatterPoint> rocks = placed_of(f.scatter, f.state.scene, "rocky_slope_rocks");
+            GIANT_CHECK(rocks.size() > 100);
+            for (const world::ScatterPoint& q : rocks) GIANT_CHECK(q.transform.position.x > 45.0); // (18 degrees: x past 54 m)
+        }
+    }
+}
+
+GIANT_TEST("add_scatter_biome: trees kept apart, bushes clear of trees, reeds on the shore, grass and flowers out of the lake") {
+    for (const char* preset : {"forest", "meadow", "riverbank", "rocky_slope"}) {
+        Fixture f;
+        ramp(f.state.scene);
+        f.state.scene.water.push_back(pond(2.0f, {{0.0, 40.0}, {26.0, 40.0}, {26.0, 216.0}, {0.0, 216.0}}));
+        GIANT_CHECK(f.run("add_scatter_biome", {{"preset", preset}, {"items", all_roles(preset)}}).ok);
+        f.scatter.camera = {128.0, 0.0, 128.0};
+        f.scatter.finish(f.state.scene, f.state.scene.terrain.take_changes());
+        const std::string p = preset;
+        const std::vector<world::ScatterPoint> trees = placed_of(f.scatter, f.state.scene, p + "_trees");
+        const std::vector<world::ScatterPoint> bushes = placed_of(f.scatter, f.state.scene, p + "_bushes");
+        GIANT_CHECK(!trees.empty() && !bushes.empty());
+        // Trees: at least their prune distance apart where they have one (forest 4 m, riverbank 5, rocky_slope 6).
+        const double apart = p == "forest" ? 4.0 : p == "riverbank" ? 5.0 : p == "rocky_slope" ? 6.0 : 0.0;
+        GIANT_CHECK(nearest(trees, trees, true) >= apart - 1e-6);
+        // Bushes: their distance from trees (forest 2.5 m, meadow 4, riverbank 2.5).
+        const double clear = p == "meadow" ? 4.0 : p == "rocky_slope" ? 0.0 : 2.5;
+        GIANT_CHECK(nearest(trees, bushes, false) >= clear - 1e-6);
+        // Grass and flowers above the pond's level.
+        for (const world::ScatterLayer& l : f.state.scene.scatter) {
+            if (l.dense) GIANT_CHECK(l.height_min > 2.0f && l.height_min < 2.2f);
+        }
+        // Nothing placed per cell in the pond (but reeds and shore stones, at its edge).
+        for (const world::ScatterLayer& l : f.state.scene.scatter) {
+            if (l.dense || l.name.ends_with("_reeds") || l.name == "riverbank_rocks") continue;
+            for (const world::ScatterPoint& q : placed_of(f.scatter, f.state.scene, l.name)) {
+                const double x = q.transform.position.x, z = q.transform.position.z;
+                GIANT_CHECK(!(x < 25.0 && z > 41.0 && z < 215.0));
+            }
+        }
+        if (p != "riverbank") continue;
+        // Reeds: all within the shore band, a metre or so either side of the pond's edge.
+        const std::vector<world::ScatterPoint> reeds = placed_of(f.scatter, f.state.scene, "riverbank_reeds");
+        GIANT_CHECK(reeds.size() > 100);
+        for (const world::ScatterPoint& q : reeds) {
+            const double x = q.transform.position.x, z = q.transform.position.z;
+            const double dx = std::max({0.0 - x, x - 26.0, 0.0}), dz = std::max({40.0 - z, z - 216.0, 0.0});
+            const double outside = std::hypot(dx, dz);
+            const double inside = std::min({x - 0.0, 26.0 - x, z - 40.0, 216.0 - z});
+            const double from_edge = outside > 0.0 ? outside : inside;
+            GIANT_CHECK(from_edge <= 1.2);
+        }
+    }
+    // With no lake or sea, dense layers grow anywhere.
+    Fixture f;
+    ramp(f.state.scene);
+    GIANT_CHECK(f.run("add_scatter_biome", {{"preset", "meadow"}, {"items", all_roles("meadow")}}).ok);
+    for (const world::ScatterLayer& l : f.state.scene.scatter) {
+        if (l.dense) GIANT_CHECK(l.height_min == -world::k_max_terrain_height);
+    }
+}
+
+GIANT_TEST("add_scatter_biome: area and outline hold its graph layers' points; too many dense items refused") {
+    Fixture f;
+    GIANT_CHECK(f.run("create_terrain", {{"from", {0, 0}}, {"to", {255, 255}}, {"samples", 16}, {"height", 1}}).ok);
+    ai::CommandResult r = f.run("add_scatter_biome", {{"preset", "forest"}, {"items", all_roles("forest")},
+                                                       {"area", {{"from", {100, 20}}, {"to", {10, 120}}}},
+                                                       {"outline", {{0, 0}, {200, 0}, {0, 200}}}});
+    GIANT_CHECK(r.ok);
+    f.scatter.camera = {128.0, 0.0, 128.0};
+    f.scatter.finish(f.state.scene, f.state.scene.terrain.take_changes());
+    usize placed = 0;
+    for (const world::ScatterLayer& l : f.state.scene.scatter) {
+        if (l.dense) {
+            GIANT_CHECK(!l.area && l.outline.empty() && !l.graph);
+            continue;
+        }
+        for (const world::ScatterPoint& q : placed_of(f.scatter, f.state.scene, l.name)) {
+            const double x = q.transform.position.x, z = q.transform.position.z;
+            GIANT_CHECK(x >= 10.0 && x <= 100.0 && z >= 20.0 && z <= 120.0 && x + z <= 200.0);
+            ++placed;
+        }
+    }
+    GIANT_CHECK(placed > 100);
+    // A bad outline is refused.
+    GIANT_CHECK(!f.run("add_scatter_biome", {{"preset", "meadow"}, {"items", {{"trees", k_tree}}}, {"outline", {{0, 0}, {1, 1}}}}).ok);
+    // Dense items: 16 over all dense layers. The forest's two dense layers hold 2; 15 more refused.
+    Json many = Json::array();
+    for (int k = 0; k < 15; ++k) many.push_back({{"shape", "plane"}});
+    r = f.run("add_scatter_biome", {{"preset", "meadow"}, {"items", {{"grass", many}}}});
+    GIANT_CHECK(!r.ok && r.error.find("16") != std::string::npos);
+    many.erase(many.size() - 1);
+    GIANT_CHECK(f.run("add_scatter_biome", {{"preset", "meadow"}, {"items", {{"grass", many}}}}).ok);
+}
+
+GIANT_TEST("scatter subgraphs: placements are the same from fresh placers and after saving and loading the scene") {
+    Fixture f;
+    ramp(f.state.scene);
+    f.state.scene.water.push_back(pond(2.0f, {{0.0, 40.0}, {26.0, 40.0}, {26.0, 216.0}, {0.0, 216.0}}));
+    GIANT_CHECK(f.run("add_scatter_biome", {{"preset", "forest"}, {"items", all_roles("forest")}}).ok);
+    GIANT_CHECK(f.run("add_scatter_biome", {{"preset", "riverbank"}, {"prefix", "rb"},
+                                            {"items", {{"reeds", k_blade}, {"rocks", k_shape}}}}).ok);
+    f.scatter.camera = {128.0, 0.0, 128.0};
+    f.scatter.finish(f.state.scene, f.state.scene.terrain.take_changes());
+    const auto first = placed_by_cell(f.scatter, f.state.scene);
+    const auto same_as_first = [&](const world::Scene& scene) {
+        ScatterPlacer fresh;
+        fresh.camera = {128.0, 0.0, 128.0};
+        world::Scene copy = scene; // (a copy's terrain is all changed)
+        fresh.finish(copy, copy.terrain.take_changes());
+        const auto again = placed_by_cell(fresh, copy);
+        if (again.size() != first.size()) return false;
+        for (const auto& [c, points] : first) {
+            const auto it = again.find(c);
+            if (it == again.end() || it->second.size() != points.size()) return false;
+            for (usize k = 0; k < points.size(); ++k) {
+                const world::ScatterPoint &a = points[k], &b = it->second[k];
+                if (a.layer != b.layer || a.item != b.item || !(a.transform == b.transform)) return false;
+            }
+        }
+        return true;
+    };
+    GIANT_CHECK(first.size() == 16);
+    GIANT_CHECK(same_as_first(f.state.scene));
+    GIANT_CHECK(same_as_first(f.state.scene));
+    world::Scene loaded;
+    GIANT_CHECK(!world::load_scene(world::save_scene(f.state.scene), loaded).has_value());
+    world::Scene reloaded = f.state.scene;
+    reloaded.scatter = loaded.scatter;
+    reloaded.scatter_graphs = loaded.scatter_graphs;
+    reloaded.water = loaded.water;
+    GIANT_CHECK(reloaded.scatter == f.state.scene.scatter && reloaded.scatter_graphs == f.state.scene.scatter_graphs);
+    GIANT_CHECK(same_as_first(reloaded));
+}
+
+GIANT_TEST("brush_scatter: erasing a layer that runs a subgraph takes its points out there, placing only nearby cells again") {
+    Fixture f;
+    GIANT_CHECK(f.run("create_terrain", {{"from", {0, 0}}, {"to", {511, 63}}, {"samples", 16}, {"height", 1}}).ok);
+    const Json thin = {{"nodes", {{{"id", "in"}, {"op", "input"}, {"index", 0}},
+                                  {{"id", "k"}, {"op", "keep"}, {"inputs", {"in"}}, {"share", 0.5}}}}};
+    GIANT_CHECK(f.run("set_scatter_subgraph", {{"name", "thin"}, {"graph", thin}}).ok);
+    const Json calling = {{"nodes", {{{"id", "s"}, {"op", "sample"}, {"spacing", 1.5}},
+                                     {{"id", "a"}, {"op", "subgraph"}, {"subgraph", "thin"}, {"inputs", {"s"}}}}}};
+    GIANT_CHECK(f.run("add_scatter_layer", {{"name", "rocks"}, {"items", k_shape}, {"graph", calling}}).ok);
+    f.scatter.camera = {256.0, 0.0, 32.0};
+    const auto count = [&] {
+        f.scatter.finish(f.state.scene, f.state.scene.terrain.take_changes());
+        return f.run("get_scatter").value["points"].get<u64>();
+    };
+    const u64 all = count();
+    GIANT_CHECK(all > 5000);
+    const u64 placed = f.scatter.stats().placed;
+    const world::ScatterPoint* const far_cell = f.scatter.find({7, 0})->points.data();
+    const ai::CommandResult r =
+        f.run("brush_scatter", {{"layer", "rocks"}, {"mode", "erase"}, {"points", {{80, 30}, {100, 30}}}, {"radius", 5}});
+    GIANT_CHECK(r.ok && r.value["dabs_changed"].get<u64>() > 1);
+    const u64 erased = count();
+    GIANT_CHECK(erased < all && erased > all - 200);
+    const u64 again = f.scatter.stats().placed - placed;
+    GIANT_CHECK(again >= 1 && again <= 4);
+    GIANT_CHECK(f.scatter.find({7, 0})->points.data() == far_cell);
+    for (const world::ScatterPoint& q : f.scatter.find({1, 0})->points) {
+        const double x = q.transform.position.x, z = q.transform.position.z;
+        GIANT_CHECK(!(x >= 80.0 && x <= 100.0 && std::fabs(z - 30.0) < 4.9));
+    }
+    GIANT_CHECK(f.run("undo").ok && count() == all);
 }

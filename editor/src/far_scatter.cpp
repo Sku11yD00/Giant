@@ -491,10 +491,11 @@ void FarScatter::update(const world::Scene& scene, const ScatterPlacer& placer, 
     // The world the graphs read is the placer's (made on its worker); where it changed, a group's key
     // takes its stamp.
     m_world = &placer.world();
-    if (!world::same_placed_layers(scene.scatter, *m_layers)) {
+    if (!world::same_placed_layers(scene.scatter, scene.scatter_graphs, *m_layers)) {
         // Brush strokes alone: the placer marked where (its world's stamp), and the groups there are made again.
-        const bool brushed = world::brushed_areas(scene.scatter, *m_layers).has_value();
-        m_layers = std::make_shared<const std::vector<world::ScatterLayer>>(world::placed_layers(scene.scatter));
+        const bool brushed = world::brushed_areas(scene.scatter, scene.scatter_graphs, *m_layers).has_value();
+        m_layers = std::make_shared<const std::vector<world::ScatterLayer>>(
+            world::placed_layers(scene.scatter, scene.scatter_graphs));
         if (!brushed) {
             ++m_inputs;
             m_shape_wait = 0;

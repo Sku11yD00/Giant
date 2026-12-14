@@ -6,6 +6,7 @@
 #include "far_scatter.h"
 #include "material_maps.h"
 #include "mesh_library.h"
+#include "scatter_biomes.h"
 #include "scatter_placer.h"
 
 #include "giant/core/assert.h"
@@ -14,6 +15,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <map>
 #include <memory>
 #include <string>
 #include <unordered_map>
@@ -108,7 +110,7 @@ Json graph_schema() {
                   {"description", "Unique in the graph; other nodes name it in their inputs."}}},
           {"op", {{"enum", {"sample", "noise", "keep", "density", "height", "slope", "area", "outline", "transform",
                             "prune", "subtract", "avoid_layer", "items", "merge", "distance_to", "along",
-                            "around", "paint"}}}},
+                            "around", "paint", "input", "subgraph"}}}},
           {"inputs", {{"type", "array"},
                       {"items", {{"type", "string"}}},
                       {"maxItems", world::k_max_scatter_node_inputs},
@@ -158,6 +160,11 @@ Json graph_schema() {
                      {"minItems", 1},
                      {"maxItems", world::k_max_scatter_items},
                      {"description", "items: the layer's items (indices from 0) to pick from, by their weights."}}},
+          {"index", {{"type", "integer"}, {"minimum", 0}, {"maximum", world::k_max_scatter_node_inputs - 1},
+                     {"description", "input (in a library graph): which of the caller's inputs, from 0."}}},
+          {"subgraph", {{"type", "string"}, {"minLength", 1}, {"maxLength", world::k_max_name_bytes},
+                        {"description", "subgraph: a graph of the scene's library (set_scatter_subgraph) to run on "
+                                        "its inputs; its points are that graph's output's."}}},
           {"dabs", {{"type", "array"},
                     {"items", {{"type", "array"}, {"items", {{"type", "number"}}}, {"minItems", 3}, {"maxItems", 3}}},
                     {"maxItems", world::k_max_scatter_dabs},
@@ -181,7 +188,8 @@ Json graph_schema() {
              "keeps those min to max metres from water, rivers, paths or places (fade thins near the ends); along makes "
              "points down rivers, paths and shores (offset out from the edge, sides); around makes count points round "
              "each place of a tag; paint makes points like sample but only inside its brush dabs (brush_scatter paints "
-             "them). The same "
+             "them); subgraph runs a graph of the scene's library (set_scatter_subgraph) on its inputs, whose input nodes "
+             "(index) stand for them and whose items nodes pick among this layer's items. The same "
              "every time, cell by cell, with no seam at cells' edges; distances added along the wires reach 48 m at "
              "most. Null: the layer's own rules again. inspect_scatter_graph shows what each node did."}};
 }
@@ -353,7 +361,7 @@ std::string apply_layer(const Json& args, ScatterLayer& l, EditorState& state) {
     l.visible = args.value("visible", l.visible);
     l.dense = args.value("dense", l.dense);
     l.reach = args.value("reach", l.reach);
-    if (const auto bad = world::check_scatter_layer(l)) return *bad;
+    if (const auto bad = world::check_scatter_layer(l, state.scene.scatter_graphs)) return *bad;
     return {};
 }
 
@@ -429,6 +437,50 @@ void record(EditorState& state, CommandContext& context, Layers before, Layers a
         [&state, after = std::move(after)] { state.scene.scatter = after; }));
 }
 
+using Graphs = std::vector<world::ScatterSubgraph>;
+
+// Records the layers and the library of graphs, `before` -> `after`.
+void record_all(EditorState& state, CommandContext& context, Layers layers_before, Graphs graphs_before, Layers layers_after,
+                Graphs graphs_after) {
+    context.record(scene_change(
+        state,
+        [&state, layers = std::move(layers_before), graphs = std::move(graphs_before)] {
+            state.scene.scatter = layers;
+            state.scene.scatter_graphs = graphs;
+        },
+        [&state, layers = std::move(layers_after), graphs = std::move(graphs_after)] {
+            state.scene.scatter = layers;
+            state.scene.scatter_graphs = graphs;
+        }));
+}
+
+// Why `layers` cannot be used with the library `graphs` (each layer, the library, the layers together), or none.
+std::optional<std::string> check_with_library(const Layers& layers, const Graphs& graphs) {
+    if (auto bad = world::check_scatter_subgraphs(graphs)) return bad;
+    for (const ScatterLayer& l : layers) {
+        if (auto bad = world::check_scatter_layer(l, graphs)) return "layer \"" + l.name + "\": " + *bad;
+    }
+    return world::check_scatter_layers(layers, graphs);
+}
+
+// Who runs library graph `name` itself: "layer \"x\"" or "graph \"y\"" (empty: nobody).
+std::vector<std::string> runners(const EditorState& state, const std::string& name) {
+    std::vector<std::string> out;
+    for (const ScatterLayer& l : state.scene.scatter) {
+        if (l.graph && world::scatter_graph_runs(*l.graph, name)) out.push_back("layer \"" + l.name + "\"");
+    }
+    for (const world::ScatterSubgraph& g : state.scene.scatter_graphs) {
+        if (world::scatter_graph_runs(g.graph, name)) out.push_back("graph \"" + g.name + "\"");
+    }
+    return out;
+}
+
+Json subgraph_json(const EditorState& state, const world::ScatterSubgraph& g) {
+    Json used = Json::array();
+    for (const std::string& who : runners(state, g.name)) used.push_back(who);
+    return {{"name", g.name}, {"graph", Json::parse(world::scatter_graph_text(g.graph))}, {"used_by", std::move(used)}};
+}
+
 ScatterLayer* find(Layers& layers, const std::string& name) {
     const auto it = std::find_if(layers.begin(), layers.end(), [&](const ScatterLayer& l) { return l.name == name; });
     return it == layers.end() ? nullptr : &*it;
@@ -480,7 +532,7 @@ void register_scatter_commands(ai::CommandRegistry& registry, EditorState& state
              if (std::string bad = apply_layer(args, layer, state); !bad.empty()) return CommandResult::failure(bad);
              Layers after = layers;
              after.push_back(layer);
-             if (const auto bad = world::check_scatter_layers(after)) return CommandResult::failure(*bad);
+             if (const auto bad = world::check_scatter_layers(after, state.scene.scatter_graphs)) return CommandResult::failure(*bad);
              Layers before = layers;
              layers.push_back(layer);
              record(state, context, std::move(before), layers);
@@ -493,7 +545,8 @@ void register_scatter_commands(ai::CommandRegistry& registry, EditorState& state
         {"set_scatter_layer",
          "Changes a scatter layer (by name): only the fields given (items, outline and avoid replace their "
          "lists; area null scatters wherever there is ground; new_name renames it, and other layers' avoid "
-         "rules follow the new name). Its placements follow, and those of layers that avoid it. Undoable.",
+         "rules and the avoid_layer nodes of layers' and library graphs follow the new name). Its placements "
+         "follow, and those of layers that avoid it. Undoable.",
          Json{{"type", "object"}, {"additionalProperties", false}, {"required", {"name"}}, {"properties", set_props}},
          false,
          [&state](const Json& args, CommandContext& context) {
@@ -531,10 +584,29 @@ void register_scatter_commands(ai::CommandRegistry& registry, EditorState& state
                      }
                  }
              }
-             if (const auto bad = world::check_scatter_layers(after)) return CommandResult::failure(*bad);
-             Layers before = layers;
-             layers = after;
-             record(state, context, std::move(before), layers);
+             // So do the avoid_layer nodes of the library's graphs.
+             Graphs graphs = state.scene.scatter_graphs;
+             bool graphs_changed = false;
+             if (changed.name != name) {
+                 for (world::ScatterSubgraph& g : graphs) {
+                     for (world::ScatterNode& n : g.graph.nodes) {
+                         if (n.op == world::ScatterOp::avoid_layer && n.layer == name) {
+                             n.layer = changed.name;
+                             graphs_changed = true;
+                         }
+                     }
+                 }
+             }
+             if (const auto bad = world::check_scatter_layers(after, graphs)) return CommandResult::failure(*bad);
+             if (graphs_changed) {
+                 record_all(state, context, layers, state.scene.scatter_graphs, after, graphs);
+                 layers = std::move(after);
+                 state.scene.scatter_graphs = std::move(graphs);
+             } else {
+                 Layers before = layers;
+                 layers = after;
+                 record(state, context, std::move(before), layers);
+             }
              return CommandResult::success(layer_json(changed));
          }});
 
@@ -620,7 +692,7 @@ void register_scatter_commands(ai::CommandRegistry& registry, EditorState& state
                  std::vector<world::ScatterDab>& to = mode == "erase" ? changed.erase : paint->dabs;
                  changed_dabs = world::add_dabs(to, stroke);
              }
-             if (const auto bad = world::check_scatter_layer(changed)) return CommandResult::failure(*bad);
+             if (const auto bad = world::check_scatter_layer(changed, state.scene.scatter_graphs)) return CommandResult::failure(*bad);
              Json out = {{"layer", name}, {"mode", mode}, {"dabs_changed", changed_dabs},
                          {"erased_dabs", changed.erase.size()}};
              if (paint != nullptr) out["painted_dabs"] = paint->dabs.size();
@@ -690,7 +762,8 @@ void register_scatter_commands(ai::CommandRegistry& registry, EditorState& state
 
     add(registry,
         {"remove_scatter_layer",
-         "Removes a scatter layer (by name) and everything it placed; refused while another layer avoids it. Undoable.",
+         "Removes a scatter layer (by name) and everything it placed; refused while another layer avoids it (an "
+         "avoid rule, or an avoid_layer node of its graph or a library graph it runs). Undoable.",
          Json{{"type", "object"},
               {"additionalProperties", false},
               {"required", {"name"}},
@@ -714,8 +787,25 @@ void register_scatter_commands(ai::CommandRegistry& registry, EditorState& state
                      }
                  }
              }
+             Layers after = layers;
+             std::erase_if(after, [&](const ScatterLayer& l) { return l.name == name; });
+             // The avoid_layer nodes of the library graphs layers run.
+             if (const auto bad = world::check_scatter_layers(after, state.scene.scatter_graphs)) {
+                 for (const world::ScatterSubgraph& g : state.scene.scatter_graphs) {
+                     for (const world::ScatterNode& n : g.graph.nodes) {
+                         if (n.op != world::ScatterOp::avoid_layer || n.layer != name) continue;
+                         std::string users;
+                         for (const std::string& u : runners(state, g.name)) users += (users.empty() ? "" : ", ") + u;
+                         if (users.empty()) continue;
+                         return CommandResult::failure("library graph \"" + g.name + "\"'s node \"" + n.id + "\" avoids \"" +
+                                                       name + "\" (run by " + users +
+                                                       "): take that node out first (set_scatter_subgraph)");
+                     }
+                 }
+                 return CommandResult::failure(*bad + ": change that first");
+             }
              Layers before = layers;
-             std::erase_if(layers, [&](const ScatterLayer& l) { return l.name == name; });
+             layers = std::move(after);
              record(state, context, std::move(before), layers);
              return CommandResult::success({{"removed", name}});
          }});
@@ -768,7 +858,8 @@ void register_scatter_commands(ai::CommandRegistry& registry, EditorState& state
                 {"point", pair(-1e8, 1e8, "[x, z] metres: a place in the cell to look at.")}}}},
          true,
          [&state](const Json& args, CommandContext&) {
-             const Layers& layers = state.scene.scatter;
+             // As placed: the subgraphs it runs expanded (their nodes listed as "<subgraph node>/<id>").
+             const Layers layers = world::placed_layers(state.scene.scatter, state.scene.scatter_graphs);
              const std::string name = args["layer"].get<std::string>();
              const auto it = std::find_if(layers.begin(), layers.end(), [&](const ScatterLayer& l) { return l.name == name; });
              if (it == layers.end()) return CommandResult::failure("no scatter layer named \"" + name + "\"");
@@ -776,7 +867,7 @@ void register_scatter_commands(ai::CommandRegistry& registry, EditorState& state
              const usize index = static_cast<usize>(it - layers.begin());
              const world::CellCoord cell = world::cell_of({args["point"][0].get<double>(), 0.0, args["point"][1].get<double>()});
              // The placer's features when they are the world as it is now, else made here.
-             ScatterWorld::Features features = state.scatter != nullptr ? state.scatter->world().current(state.scene) : nullptr;
+             ScatterWorld::Features features = state.scatter != nullptr ? state.scatter->world().current(state.scene, layers) : nullptr;
              if (features == nullptr) {
                  features = std::make_shared<const world::ScatterFeatures>(
                      world::make_scatter_features(world::scatter_feature_inputs(state.scene, layers)));
@@ -788,6 +879,214 @@ void register_scatter_commands(ai::CommandRegistry& registry, EditorState& state
                  nodes.push_back({{"id", s.id}, {"used", s.used}, {"points", s.points}, {"ms", s.ms}});
              }
              return CommandResult::success({{"cell", {cell.x, cell.z}}, {"nodes", std::move(nodes)}, {"placed", seen.placed}});
+         }});
+
+    Json subgraph_schema = graph_schema();
+    subgraph_schema["description"] =
+        "The graph, as a layer's (set_scatter_layer graph): its input nodes (op input, index) stand for the inputs "
+        "of the subgraph node running it, its items nodes pick among the running layer's items, and it has no "
+        "paint nodes. Null removes it (refused while a layer or another graph runs it).";
+    add(registry,
+        {"set_scatter_subgraph",
+         "Adds or changes a graph of the scene's scatter library by `name`: a graph written once and run by any "
+         "layer's graph (or another library graph) through a subgraph node (op subgraph, subgraph: the name), so "
+         "shared rules live in one place. Every layer running it is checked and placed again. `graph` null removes "
+         "it; `new_name` renames it; both refused while something runs it (get_scatter_subgraphs: used_by), and "
+         "the two together refused. "
+         "Saved with the scene. Undoable.",
+         Json{{"type", "object"},
+              {"additionalProperties", false},
+              {"required", {"name"}},
+              {"properties",
+               {{"name", {{"type", "string"}, {"minLength", 1}, {"maxLength", world::k_max_name_bytes}}},
+                {"new_name", {{"type", "string"}, {"minLength", 1}, {"maxLength", world::k_max_name_bytes}}},
+                {"graph", subgraph_schema}}}},
+         false,
+         [&state](const Json& args, CommandContext& context) {
+             const std::string name = args["name"].get<std::string>();
+             Graphs after = state.scene.scatter_graphs;
+             const auto it = std::find_if(after.begin(), after.end(), [&](const world::ScatterSubgraph& g) { return g.name == name; });
+             const std::vector<std::string> users = runners(state, name);
+             const auto used = [&](const char* doing) {
+                 std::string list;
+                 for (const std::string& u : users) list += (list.empty() ? "" : ", ") + u;
+                 return CommandResult::failure("cannot " + std::string(doing) + " \"" + name + "\": " + list +
+                                               " runs it; change those first");
+             };
+             if (args.contains("graph") && args["graph"].is_null()) {
+                 if (args.contains("new_name") && args["new_name"] != name) {
+                     return CommandResult::failure("graph null removes \"" + name +
+                                                   "\", new_name renames it: give one or the other");
+                 }
+                 if (it == after.end()) return CommandResult::failure("no scatter graph named \"" + name + "\"");
+                 if (!users.empty()) return used("remove");
+                 after.erase(it);
+                 record_all(state, context, state.scene.scatter, state.scene.scatter_graphs, state.scene.scatter, after);
+                 state.scene.scatter_graphs = std::move(after);
+                 return CommandResult::success({{"removed", name}});
+             }
+             world::ScatterSubgraph changed;
+             changed.name = name;
+             if (it != after.end()) changed = *it;
+             if (args.contains("graph")) {
+                 if (const auto bad = world::read_scatter_graph_text(args["graph"].dump(), changed.graph)) {
+                     return CommandResult::failure(*bad);
+                 }
+             } else if (it == after.end()) {
+                 return CommandResult::failure("no scatter graph named \"" + name + "\": give `graph` to add it");
+             }
+             if (args.contains("new_name") && args["new_name"] != name) {
+                 if (it == after.end()) return CommandResult::failure("no scatter graph named \"" + name + "\" to rename");
+                 if (!users.empty()) return used("rename");
+                 changed.name = args["new_name"].get<std::string>();
+                 if (std::any_of(after.begin(), after.end(), [&](const world::ScatterSubgraph& g) { return g.name == changed.name; })) {
+                     return CommandResult::failure("there is a scatter graph named \"" + changed.name + "\" already");
+                 }
+             }
+             if (it != after.end()) {
+                 *it = changed;
+             } else {
+                 if (after.size() >= world::k_max_scatter_subgraphs) {
+                     return CommandResult::failure("a scene has at most " + std::to_string(world::k_max_scatter_subgraphs) +
+                                                   " scatter graphs");
+                 }
+                 after.push_back(changed);
+             }
+             if (const auto bad = check_with_library(state.scene.scatter, after)) return CommandResult::failure(*bad);
+             record_all(state, context, state.scene.scatter, state.scene.scatter_graphs, state.scene.scatter, after);
+             state.scene.scatter_graphs = std::move(after);
+             const auto now = std::find_if(state.scene.scatter_graphs.begin(), state.scene.scatter_graphs.end(),
+                                           [&](const world::ScatterSubgraph& g) { return g.name == changed.name; });
+             return CommandResult::success(subgraph_json(state, *now));
+         }});
+
+    add(registry,
+        {"get_scatter_subgraphs",
+         "Lists the graphs of the scene's scatter library (set_scatter_subgraph): each one's `name`, `graph` and "
+         "`used_by` (the layers and graphs running it themselves).",
+         Json{{"type", "object"}, {"additionalProperties", false}},
+         true,
+         [&state](const Json&, CommandContext&) {
+             Json graphs = Json::array();
+             for (const world::ScatterSubgraph& g : state.scene.scatter_graphs) graphs.push_back(subgraph_json(state, g));
+             return CommandResult::success({{"graphs", std::move(graphs)}});
+         }});
+
+    Json roles = Json::object();
+    for (const char* role : {"trees", "bushes", "rocks", "grass", "reeds", "flowers"}) {
+        roles[role] = {{"type", "array"}, {"items", item_schema()}, {"minItems", 1}, {"maxItems", world::k_max_scatter_items}};
+    }
+    Json biome_area = layer_properties()["area"];
+    biome_area["description"] = "The graph layers only within this rectangle (an area node in each graph); dense "
+                                "layers (grass, flowers) cannot be held to it. Null or left out: everywhere.";
+    Json biome_outline = layer_properties()["outline"];
+    biome_outline["description"] = "The graph layers only inside this outline, 3 or more [x, z] points (an outline "
+                                   "node in each graph; inside `area` too when both are given); dense layers cannot "
+                                   "be held to it.";
+    Json biome_names = Json::array();
+    for (const std::string_view b : scatter_biome_names()) biome_names.push_back(std::string(b));
+    add(registry,
+        {"add_scatter_biome",
+         "Adds a ready-made set of scatter layers for a biome, from the items you give by role (each a list of "
+         "items as add_scatter_layer's): forest (trees, bushes, rocks, grass, flowers: trees in clumps on gentle "
+         "dry ground kept apart, bushes and rocks clear of them), meadow (trees, bushes, rocks, grass, flowers: "
+         "lone trees, sparse bushes, thick grass), riverbank (trees, bushes, reeds, rocks, grass, flowers: trees "
+         "and bushes in a band by the water, reeds and stones along lakes' shores and rivers' banks (not the "
+         "sea's); needs water: create_water) or "
+         "rocky_slope (rocks, trees, bushes, grass, flowers: rocks on steep ground, sparse trees between). A role "
+         "left out has no layer. Grass and flowers are dense layers (grown on the GPU about the camera; meshes or "
+         "shapes only; at most 16 items over all the scene's dense layers, more refused): `area` and `outline` "
+         "cannot hold them, and with a lake or the sea in the scene they grow only above the lowest one's level "
+         "(not kept out of rivers or higher lakes). `area` and `outline` hold the other layers. The layers are "
+         "named \"<prefix>_<role>\" (prefix default: the preset's name) and placed "
+         "by graphs whose shared rules are graphs of the scene's library (biome/gentle_ground, biome/steep_ground, "
+         "biome/thin_by_noise, biome/dry_land, biome/near_water), added when missing (ones there are "
+         "kept: edit them with set_scatter_subgraph and every biome layer follows). Undoable as one.",
+         Json{{"type", "object"},
+              {"additionalProperties", false},
+              {"required", {"preset", "items"}},
+              {"properties",
+               {{"preset", {{"enum", biome_names}}},
+                {"prefix", {{"type", "string"}, {"minLength", 1}, {"maxLength", 64}}},
+                {"items", {{"type", "object"}, {"additionalProperties", false}, {"properties", roles},
+                           {"description", "Items by role (trees, bushes, rocks, grass, reeds, flowers): those of the preset."}}},
+                {"seed", {{"type", "integer"}, {"minimum", 0}, {"maximum", 1000000},
+                          {"description", "Another seed, other points. Default 1."}}},
+                {"area", biome_area},
+                {"outline", biome_outline}}}},
+         false,
+         [&state](const Json& args, CommandContext& context) {
+             const std::string preset = args["preset"].get<std::string>();
+             const std::string prefix = args.value("prefix", preset);
+             std::map<std::string, std::vector<ScatterItem>> items;
+             for (const auto& [role, list] : args["items"].items()) {
+                 ScatterLayer holder; // (items read as a layer's)
+                 holder.name = role;
+                 if (std::string bad = apply_layer(Json{{"items", list}}, holder, state); !bad.empty()) {
+                     return CommandResult::failure(role + ": " + bad);
+                 }
+                 items[role] = std::move(holder.items);
+             }
+             ScatterBiomeBounds bounds;
+             {
+                 ScatterLayer holder; // (area and outline read as a layer's)
+                 holder.name = "area";
+                 holder.items = {ScatterItem{}};
+                 Json where = Json::object();
+                 for (const char* key : {"area", "outline"}) {
+                     if (args.contains(key)) where[key] = args[key];
+                 }
+                 if (std::string bad = apply_layer(where, holder, state); !bad.empty()) return CommandResult::failure(bad);
+                 bounds.area = holder.area;
+                 bounds.outline = holder.outline;
+             }
+             // Grass and flowers out of the water: above the lowest lake or sea (rivers run downhill, so no
+             // one level keeps them out of a river).
+             for (const world::Water& w : state.scene.water) {
+                 if (!w.visible || w.kind == world::WaterKind::river) continue;
+                 const float above = w.level + 0.05f;
+                 bounds.dry_above = bounds.dry_above ? std::min(*bounds.dry_above, above) : above;
+             }
+             ScatterBiome biome;
+             if (auto bad = make_scatter_biome(preset, prefix, items, args.value("seed", 1u), bounds, biome)) {
+                 return CommandResult::failure(*bad);
+             }
+             // Dense layers' items are drawn up to k_max_dense_scatter_kinds over them all: no more.
+             usize dense_items = 0;
+             for (const ScatterLayer& l : state.scene.scatter) dense_items += l.dense ? l.items.size() : 0;
+             usize adding = 0;
+             for (const ScatterLayer& l : biome.layers) adding += l.dense ? l.items.size() : 0;
+             if (dense_items + adding > world::k_max_dense_scatter_kinds) {
+                 return CommandResult::failure(
+                     "the biome's dense layers (grass, flowers) have " + std::to_string(adding) + " items and the scene's " +
+                     std::to_string(dense_items) + ": at most " + std::to_string(world::k_max_dense_scatter_kinds) +
+                     " over all dense layers are drawn (give fewer, or leave grass or flowers out)");
+             }
+             Layers layers = state.scene.scatter;
+             if (layers.size() + biome.layers.size() > world::k_max_scatter_layers) {
+                 return CommandResult::failure("a scene has at most " + std::to_string(world::k_max_scatter_layers) +
+                                               " scatter layers");
+             }
+             Json added = Json::array();
+             for (const ScatterLayer& l : biome.layers) {
+                 if (find(layers, l.name) != nullptr) {
+                     return CommandResult::failure("there is a scatter layer named \"" + l.name + "\" already: give another prefix");
+                 }
+                 added.push_back(l.name);
+             }
+             layers.insert(layers.end(), biome.layers.begin(), biome.layers.end());
+             Graphs graphs = state.scene.scatter_graphs;
+             Json graphs_added = Json::array();
+             for (const world::ScatterSubgraph& g : biome.graphs) {
+                 if (std::any_of(graphs.begin(), graphs.end(), [&](const world::ScatterSubgraph& h) { return h.name == g.name; })) continue;
+                 graphs.push_back(g);
+                 graphs_added.push_back(g.name);
+             }
+             if (const auto bad = check_with_library(layers, graphs)) return CommandResult::failure(*bad);
+             record_all(state, context, state.scene.scatter, state.scene.scatter_graphs, layers, graphs);
+             state.scene.scatter = std::move(layers);
+             state.scene.scatter_graphs = std::move(graphs);
+             return CommandResult::success({{"layers", std::move(added)}, {"graphs_added", std::move(graphs_added)}});
          }});
 
     add(registry,

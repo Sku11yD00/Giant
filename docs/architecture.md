@@ -1700,6 +1700,46 @@ cut into tiles, one per world cell, kept in `Scene::terrain`:
   the layer; far scatter re-makes its groups there by the same stamp.
   Dabs are binned by `DabsNear` so a point tests only the few of its
   square, and undo keeps the dabs a stroke added, not the layers.
+  **Subgraphs and biome presets (PCG piece 4b).** The scene keeps a
+  library of named graphs (`Scene::scatter_graphs`, `world::ScatterSubgraph`,
+  saved as `scatter_graphs` in scenes and world.json). A `subgraph` node runs
+  one on its inputs, which the library graph's `input` nodes (`index`) stand
+  for; its `items` nodes index the running layer's items, its `avoid_layer`
+  nodes the scene's layers, and it has no `paint` nodes (brushes paint only a
+  layer's own graph). `placed_layers(layers, graphs)` expands each layer's
+  graph (`expand_scatter_graph`): a call's nodes go in its place with ids
+  `<call>/<id>`, then a one-input merge with the call's own id (an `input`
+  node becomes one too), so wires only gain prefixes and the layer's own ids
+  and output stay; a one-input merge hands its points on without a copy.
+  Calls nest at most 4 deep, never recursively, and a layer's expanded graph
+  holds at most 256 nodes (64 a graph as written); the reach, point and pair
+  caps are checked over the expanded graph (`check_scatter_layer` with the
+  library), and a library graph alone is checked run on sample stand-ins for
+  its inputs with 64 items. Everything downstream (evaluation, reach, the
+  world nodes' kinds, `ScatterWorld`, `brushed_areas`) reads only the expanded
+  layers. `same_placed_layers(layers, graphs, placed)` walks the expansion
+  against the placed graph without allocating (`expands_to`), so a library
+  edit changing what some layer runs is a change of the layers (and the
+  placer, as for any change of a layer, places the scatter again: it does
+  not re-place layer by layer), while an edit to a graph no layer runs
+  changes nothing and is skipped; `brushed_areas` compares expanded graphs,
+  so such an edit is never taken for brush strokes. When the point cap adds
+  up a graph's nodes, a one-input merge nothing else reads (the ends of a
+  call) is not counted again: it hands its input's points on as they are. `set_scatter_subgraph` refuses removing or renaming a
+  graph while anything runs it. `add_scatter_biome` builds forest, meadow,
+  riverbank and rocky-slope layer sets from C++ data (graphs as JSON text)
+  for the items the user gives by role: grass and flowers dense, trees,
+  bushes, rocks and reeds graphs sharing library graphs `biome/...` (ground
+  slope, noise thinning, distance to water), added when missing so a user
+  edits the rule once. Its `area` and `outline` go in as nodes after each
+  graph's first points (`points`); dense layers cannot be held so, but their
+  `height_min` is set just over the lowest lake or sea (rivers and higher
+  lakes are not kept out). Reeds and shore stones are made `along` the
+  water's lines rather than sampled everywhere and filtered. Spacings keep a
+  whole biome near 160 instances a cell on average (half a million within
+  the placer's 2 km); a biome whose dense items would pass the 16 foliage
+  kinds is refused rather than having kinds dropped. Nodes have no cell size of their own: points come
+  from world-space jittered grids, so a cell's size only batches the work.
   **Dense GPU foliage (PCG piece 3).** A layer marked `dense` is not
   placed per cell: each visible item becomes a `render::FoliageKind`
   (`SceneFrame::foliage`, its material held one user a kind), and the
