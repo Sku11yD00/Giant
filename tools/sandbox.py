@@ -668,6 +668,11 @@ def check(editor, her, body, plan, town_h):
 
     # At a size that holds a person: R she comes; O her hand lies by the player, P takes it back; E she takes
     # them; Q onto her shoulder; J back into her hand; Z set down. Each needs the one before.
+    # (The player is first put 30 m before her: grown at once where she stands, her solid feet would
+    # come up round them, and her idle shove them about, wherever she then lays her hand.)
+    feet = tool("get_walker", {"id": her})["walker"]["feet"]
+    tool("travel_player", {"position": [feet[0], town_h + 1.7, feet[2] - 30.0], "yaw": 0})
+    editor.hover(30)
     tool("grow", {"id": her, "size": 12, "seconds": 0})
     editor.hover(30)
     expect(abs(size() - 12) < 1e-3, "she is 12 times a person's size")
