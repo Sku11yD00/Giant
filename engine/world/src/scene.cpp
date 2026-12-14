@@ -94,6 +94,7 @@ const char* to_string(LampKind kind) {
     switch (kind) {
     case LampKind::point: return "point";
     case LampKind::spot: return "spot";
+    case LampKind::rect: return "rect";
     }
     return "point";
 }
@@ -132,7 +133,7 @@ std::optional<MirrorFacing> mirror_facing_from_string(std::string_view name) {
 }
 
 std::optional<LampKind> lamp_kind_from_string(std::string_view name) {
-    for (const LampKind k : {LampKind::point, LampKind::spot}) {
+    for (const LampKind k : {LampKind::point, LampKind::spot, LampKind::rect}) {
         if (name == to_string(k)) {
             return k;
         }
@@ -787,17 +788,22 @@ void write_look(Json& out, Shape shape, const std::string& mesh, const std::stri
 }
 
 Json lamp_json(const Lamp& l) {
-    return {{"on", l.on},
-            {"kind", to_string(l.kind)},
-            {"color", vec3_json(l.color)},
-            {"intensity", l.intensity},
-            {"range", l.range},
-            {"offset", vec3_json(l.offset)},
-            {"inner_degrees", l.inner_degrees},
-            {"outer_degrees", l.outer_degrees},
-            {"source_radius", l.source_radius},
-            {"shadows", l.shadows},
-            {"shadow_near", l.shadow_near}};
+    Json out = {{"on", l.on},
+                {"kind", to_string(l.kind)},
+                {"color", vec3_json(l.color)},
+                {"intensity", l.intensity},
+                {"range", l.range},
+                {"offset", vec3_json(l.offset)},
+                {"inner_degrees", l.inner_degrees},
+                {"outer_degrees", l.outer_degrees},
+                {"source_radius", l.source_radius},
+                {"shadows", l.shadows},
+                {"shadow_near", l.shadow_near}};
+    if (l.kind == LampKind::rect || l.width != Lamp{}.width || l.height != Lamp{}.height) {
+        out["width"] = l.width; // (left out where unused: older scenes read the same)
+        out["height"] = l.height;
+    }
+    return out;
 }
 
 Json mirror_json(const Mirror& m) {
@@ -2440,7 +2446,7 @@ void read_lamp(Reader& r, const std::string& path, Lamp& l, std::string& error) 
             if (const auto parsed = lamp_kind_from_string(kind)) {
                 l.kind = *parsed;
             } else {
-                lr.fail("kind", "must be point or spot");
+                lr.fail("kind", "must be point, spot or rect");
             }
         }
         lr.vec3("color", l.color, 0, 1);
@@ -2450,6 +2456,8 @@ void read_lamp(Reader& r, const std::string& path, Lamp& l, std::string& error) 
         lr.number("inner_degrees", l.inner_degrees, 0, 89);
         lr.number("outer_degrees", l.outer_degrees, 0.1, 89);
         lr.number("source_radius", l.source_radius, 0, 10);
+        lr.number("width", l.width, 0.01, 100);
+        lr.number("height", l.height, 0.01, 100);
         lr.boolean("shadows", l.shadows);
         lr.number("shadow_near", l.shadow_near, 0.01, 10);
         lr.finish();

@@ -1635,7 +1635,7 @@ void EditorPanels::draw_properties() {
         }
         if (e->lamp.on) {
             int kind = static_cast<int>(e->lamp.kind);
-            const char* const kinds[] = {"point", "spot"};
+            const char* const kinds[] = {"point", "spot", "rect"};
             if (ImGui::Combo("Light", &kind, kinds, IM_ARRAYSIZE(kinds))) {
                 set("lamp", {{"kind", kinds[kind]}});
             }
@@ -1667,9 +1667,21 @@ void EditorPanels::draw_properties() {
                     set("lamp", {{"outer_degrees", std::clamp(outer, 0.1f, 89.0f)}});
                 }
             }
-            float radius = e->lamp.source_radius;
-            if (ImGui::SliderFloat("Bulb size", &radius, 0.0f, 10.0f, "%.2f m", ImGuiSliderFlags_Logarithmic)) {
-                set("lamp", {{"source_radius", std::clamp(radius, 0.0f, 10.0f)}});
+            if (e->lamp.kind == world::LampKind::rect) {
+                float size[2] = {e->lamp.width, e->lamp.height};
+                if (ImGui::DragFloat2("Panel size", size, 0.01f, 0.01f, 100.0f, "%.2f m")) {
+                    set("lamp", {{"width", std::max(static_cast<double>(std::clamp(size[0], 0.01f, 100.0f)), 0.01)},
+                                 {"height", std::max(static_cast<double>(std::clamp(size[1], 0.01f, 100.0f)), 0.01)}});
+                }
+                if (ImGui::IsItemHovered()) {
+                    ImGui::SetTooltip("Width along the entity's own X, height along its own Z (scaled with it; plain metres on cloth).\n"
+                                      "It shines down its own -Y: rotate the entity to aim it.");
+                }
+            } else {
+                float radius = e->lamp.source_radius;
+                if (ImGui::SliderFloat("Bulb size", &radius, 0.0f, 10.0f, "%.2f m", ImGuiSliderFlags_Logarithmic)) {
+                    set("lamp", {{"source_radius", std::clamp(radius, 0.0f, 10.0f)}});
+                }
             }
             bool shadows = e->lamp.shadows;
             if (ImGui::Checkbox("Casts shadows", &shadows)) {

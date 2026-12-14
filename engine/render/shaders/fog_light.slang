@@ -60,8 +60,7 @@ float3 lamps_in_air(Extras e, Frame f, float2 position, float3 eye, float3 dir, 
         const float3 l = to_light * rsqrt(d2);
         const float q = d2 / r2;
         const float window = saturate(1.0 - q * q);
-        const float cone = saturate(dot(-l, lamp.direction) * lamp.spot_scale + lamp.spot_offset);
-        float reach = window * window * cone * cone;
+        float reach = window * window * light_cone(lamp, l);
         if (reach <= 0.0) {
             continue;
         }

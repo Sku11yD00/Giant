@@ -7,6 +7,7 @@
 #include "decals.h"
 #include "occluders.h"
 #include "lights.h"
+#include "ltc.h"
 #include "mirror.h"
 #include "local_shadows.h"
 #include "voxel_bodies.h"
@@ -1048,9 +1049,16 @@ bool Renderer::init() {
         }
     }
     // The split-sum BRDF table (8 KiB; some 50 ms of CPU, so made once a
-    // process and shared by every renderer).
+    // process and shared by every renderer), and after it the rect lights'
+    // LTC table (src/ltc.h, 128 KiB): shading.extras' dfg finds both.
     {
-        static const std::vector<float> dfg = make_dfg_table();
+        static const std::vector<float> dfg = [] {
+            std::vector<float> t = make_dfg_table();
+            GIANT_ASSERT(t.size() == usize{k_dfg_size} * k_dfg_size * 2, "the LTC table follows the BRDF table");
+            const std::vector<float> ltc = make_ltc_table();
+            t.insert(t.end(), ltc.begin(), ltc.end());
+            return t;
+        }();
         rhi::BufferDesc desc;
         desc.size = dfg.size() * sizeof(float);
         desc.usage = rhi::BufferUsage::shader_read;

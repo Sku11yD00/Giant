@@ -541,6 +541,12 @@ GIANT_TEST("world: lamps on entities and kit pieces save and load, only when set
     off.lamp.range = 3.0f; // kept while off
     scene.add(off);
     scene.add(named("Rock"));
+    Entity window = named("Window glow");
+    window.lamp.on = true;
+    window.lamp.kind = LampKind::rect;
+    window.lamp.width = 2.5f;
+    window.lamp.height = 1.25f;
+    scene.add(window);
     Kit kit;
     kit.name = "Lamp post";
     KitPiece post;
@@ -554,15 +560,20 @@ GIANT_TEST("world: lamps on entities and kit pieces save and load, only when set
     const std::string text = save_scene(scene);
     usize lamps = 0;
     for (usize at = text.find("\"lamp\": {"); at != std::string::npos; at = text.find("\"lamp\": {", at + 1)) ++lamps;
-    GIANT_CHECK(lamps == 3); // the lamp's, the off one's and the bulb's; not the rock's or the post's
+    GIANT_CHECK(lamps == 4); // the lamp's, the off one's, the window's and the bulb's; not the rock's or the post's
+    // A panel's size is written for a rect, left out of the others' (older scenes read the same).
+    GIANT_CHECK(text.find("\"width\": 2.5") != std::string::npos && text.find("\"kind\": \"rect\"") != std::string::npos);
+    GIANT_CHECK(text.find("\"height\": 1.0") == std::string::npos);
     Scene loaded;
     GIANT_CHECK(!load_scene(text, loaded).has_value());
     GIANT_CHECK(loaded.find(1) && loaded.find(1)->lamp == lamp.lamp);
     GIANT_CHECK(loaded.find(2) && loaded.find(2)->lamp == off.lamp && !loaded.find(2)->lamp.on);
     GIANT_CHECK(loaded.find(3) && loaded.find(3)->lamp == Lamp{});
+    GIANT_CHECK(loaded.find(4) && loaded.find(4)->lamp == window.lamp);
     GIANT_CHECK(loaded.kits.size() == 1 && loaded.kits[0] == kit);
     GIANT_CHECK(save_scene(loaded) == text);
-    GIANT_CHECK(lamp_kind_from_string("spot") == LampKind::spot && !lamp_kind_from_string("area"));
+    GIANT_CHECK(lamp_kind_from_string("spot") == LampKind::spot && lamp_kind_from_string("rect") == LampKind::rect &&
+                !lamp_kind_from_string("area"));
     for (const char* bad_scene :
          {R"({"format": "giant-scene", "version": 1, "entities": [{"id": 1, "lamp": {"kind": "area"}}]})",
           R"({"format": "giant-scene", "version": 1, "entities": [{"id": 1, "lamp": {"range": 0}}]})",
@@ -571,6 +582,8 @@ GIANT_TEST("world: lamps on entities and kit pieces save and load, only when set
           R"({"format": "giant-scene", "version": 1, "entities": [{"id": 1, "lamp": {"intensity": -1}}]})",
           R"({"format": "giant-scene", "version": 1, "entities": [{"id": 1, "lamp": {"glow": true}}]})",
           R"({"format": "giant-scene", "version": 1, "entities": [{"id": 1, "lamp": {"shadow_near": 0}}]})",
+          R"({"format": "giant-scene", "version": 1, "entities": [{"id": 1, "lamp": {"width": 0}}]})",
+          R"({"format": "giant-scene", "version": 1, "entities": [{"id": 1, "lamp": {"height": 101}}]})",
           R"({"format": "giant-scene", "version": 1, "entities": [{"id": 1, "lamp": {"shadows": 1}}]})",
           R"({"format": "giant-scene", "version": 1, "kits": [{"name": "k", "pieces": [{"lamp": {"on": 1}}]}]})"}) {
         Scene bad;

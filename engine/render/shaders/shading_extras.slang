@@ -35,7 +35,7 @@ struct Extras {
     uint dust_count;
     uint texture_feedback;   // write descriptor: u32 per material (feedback_materials 0: off)
     uint feedback_materials;
-    uint dfg;                // the split-sum BRDF table (src/brdf.h): dfg_size^2 float2
+    uint dfg;                // the split-sum BRDF table (src/brdf.h): dfg_size^2 float2; then the LTC table (src/ltc.h)
     uint dfg_size;
     uint ao;                 // ambient occlusion (ao.slang), half size (ao_on 0: off)
     uint ao_on;

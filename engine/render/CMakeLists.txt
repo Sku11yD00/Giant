@@ -4,6 +4,7 @@ giant_module(render
     src/decals.cpp
     src/occluders.cpp
     src/lights.cpp
+    src/ltc.cpp
     src/mirror.cpp
     src/local_shadows.cpp
     src/streaming.cpp
@@ -132,7 +133,7 @@ giant_shaders(render
     shaders/post.slang:ps_main:pixel:post_ps
 )
 # SMAA's precomputed area and search tables (headers only).
-target_link_libraries(giant_render PRIVATE third_party::smaa)
+target_link_libraries(giant_render PRIVATE third_party::smaa third_party::ltc)
 
 giant_module_tests(render
   SOURCES

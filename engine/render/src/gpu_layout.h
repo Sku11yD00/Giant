@@ -156,7 +156,9 @@ static_assert(sizeof(Decal) == 96);
 
 // A local light (src/lights.h), camera-relative. Spot: the cone's light is
 // saturate(dot(-l, direction) * spot_scale + spot_offset)^2 (a point
-// light: scale 0, offset 1).
+// light and a rect: scale 0, offset 1). Rect (half_width > 0): a panel at
+// `position` facing `direction`, `right` along its width (its face's
+// brightness: color / its area).
 struct Light {
     float position[3];
     float range;
@@ -166,9 +168,12 @@ struct Light {
     float spot_scale;
     float spot_offset;
     u32 shadow; // 0: none; else 1 + its LightShadow's index
-    u32 pad[2];
+    float half_width;  // rect: metres (0: not a rect)
+    float half_height; // rect: metres
+    float right[3];    // rect: along its width (unit, square to direction)
+    u32 pad;
 };
-static_assert(sizeof(Light) == 64);
+static_assert(sizeof(Light) == 80);
 
 // A local light's shadow tiles (src/local_shadows.h): the first tile (a
 // spot has one, a point light six: +x, -x, +y, -y, +z, -z), which are

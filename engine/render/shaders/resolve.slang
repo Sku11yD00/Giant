@@ -788,6 +788,11 @@ float3 local_lighting(Extras e, Frame f, float2 position, float3 world, float3 s
     const float n_dot_v = max(dot(n, v), 1e-4);
     const float2 ab = dfg_lookup(e, n_dot_v, sqrt(alpha));
     const float3 energy = 1.0 + f0 * (1.0 / max(ab.x + ab.y, 0.05) - 1.0);
+    // Rects' lobe (lights.slang's LTC): the pixel's, made at its first rect.
+    bool ltc_ready = false;
+    float3x3 ltc_diffuse = float3x3(1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0);
+    float3x3 ltc_specular = ltc_diffuse;
+    float3 ltc_colour = float3(0.0, 0.0, 0.0);
     [loop] for (uint i = 0; i < listed.y; ++i) {
         const uint index = b.Load(e.local.entries + (listed.x + i) * 4u);
         const LocalLight light = load_light(b, e.local.lights + index * k_light_bytes);
@@ -796,13 +801,17 @@ float3 local_lighting(Extras e, Frame f, float2 position, float3 world, float3 s
         if (d2 >= light.range * light.range || d2 < 1e-8) {
             continue;
         }
+        const bool rect = light_is_rect(light);
+        if (rect && dot(light.direction, world - light.position) <= 0.0) {
+            continue; // behind the panel (or in its plane)
+        }
         const float inv_d = rsqrt(d2);
         const float3 l = to_light * inv_d;
         const float n_dot_l = saturate(dot(n, l));
         const bool through =
             skin_through.x > 0.0 && dot(n, l) < 0.3 && light.shadow != 0u && e.local.atlas_on != 0u;
-        if (n_dot_l <= 0.0 && !through && !lobes.hair) {
-            continue;
+        if (n_dot_l <= 0.0 && !through && !lobes.hair && !rect) {
+            continue; // (a rect's corners may rise over the horizon where its middle does not)
         }
         float falloff = light_falloff(light, to_light, l);
         if (falloff <= 0.0) {
@@ -835,6 +844,34 @@ float3 local_lighting(Extras e, Frame f, float2 position, float3 world, float3 s
                              (falloff * skin_through.x);
             sum += t;
             diffuse_part += t;
+        }
+        if (rect) {
+            // The whole panel (lights.slang's LTC): its highlight is its
+            // shape, its light the broad face's. Its shadow is from its
+            // middle (a point light's tiles), the window by its middle too.
+            float reach = light_window(light, d2);
+            if (light.shadow != 0u && e.local.atlas_on != 0u && reach > 0.0) {
+                reach *= light_shadow(e.local, b, light, shadow_world, surface_n);
+            }
+            if (reach <= 0.0 || e.dfg_size < 2u) {
+                continue;
+            }
+            if (!ltc_ready) {
+                ltc_ready = true;
+                const LtcFit fit = ltc_lookup(read_buffer(e.dfg), e.dfg_size * e.dfg_size * 8u, sqrt(alpha), n_dot_v);
+                ltc_diffuse = ltc_frame(n, v);
+                ltc_specular = ltc_to_lobe(ltc_diffuse, fit.m);
+                ltc_colour = (f0 * fit.fresnel.x + (1.0 - f0) * fit.fresnel.y) * energy;
+            }
+            const float spread = ltc_rect(light, world, ltc_diffuse);
+            const float shine = ltc_rect(light, world, ltc_specular);
+            // The face's brightness: the light's intensity (straight out) over its area.
+            const float3 face = light.color * (reach / max(4.0 * light.half_width * light.half_height, 1e-8));
+            const float3 diffuse = (1.0 - f_schlick(f0, n_dot_v)) * diffuse_color * spread;
+            const float3 specular = ltc_colour * shine;
+            sum += (diffuse + specular) * face;
+            diffuse_part += diffuse * face;
+            continue;
         }
         if (n_dot_l <= 0.0) {
             continue;

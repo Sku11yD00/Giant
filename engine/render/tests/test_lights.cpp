@@ -259,6 +259,48 @@ GIANT_TEST("lights: GPU records clamp and shape the cone") {
     GIANT_CHECK(std::isfinite(g.spot_scale) && std::isfinite(g.spot_offset));
 }
 
+GIANT_TEST("lights: a rect's GPU record: its half sizes, its width's way square to its face, all round no cone") {
+    LocalLight l;
+    l.kind = LightKind::rect;
+    l.position = {0.0, 3.0, 0.0};
+    l.intensity = 8.0f;
+    l.direction = {0.0f, -3.0f, 0.0f};
+    l.right = {1.0f, 1.0f, 0.0f}; // leans into its facing: made square to it
+    l.width = 2.0f;
+    l.height = 0.5f;
+    gpu::Light g = to_gpu(l, {});
+    GIANT_CHECK(std::fabs(g.direction[1] + 1.0f) < 1e-6f);
+    GIANT_CHECK(std::fabs(g.right[0] - 1.0f) < 1e-5f && std::fabs(g.right[1]) < 1e-5f && std::fabs(g.right[2]) < 1e-5f);
+    GIANT_CHECK(g.half_width == 1.0f && g.half_height == 0.25f);
+    GIANT_CHECK(g.spot_scale == 0.0f && g.spot_offset == 1.0f);
+    GIANT_CHECK(g.color[0] == 8.0f); // colour x intensity, as a point light's (the shader spreads it over the face)
+    // Its width along its facing, or none: some way square to it.
+    l.right = {0.0f, 1.0f, 0.0f};
+    g = to_gpu(l, {});
+    const float along = g.right[0] * g.direction[0] + g.right[1] * g.direction[1] + g.right[2] * g.direction[2];
+    const float len = std::sqrt(g.right[0] * g.right[0] + g.right[1] * g.right[1] + g.right[2] * g.right[2]);
+    GIANT_CHECK(std::fabs(along) < 1e-5f && std::fabs(len - 1.0f) < 1e-5f);
+    l.right = {NAN, 0.0f, 0.0f};
+    l.width = NAN;
+    l.height = 1000.0f;
+    g = to_gpu(l, {});
+    GIANT_CHECK(std::isfinite(g.right[0] + g.right[1] + g.right[2]));
+    GIANT_CHECK(g.half_width == 0.5f && g.half_height == 50.0f);
+    // A long strip lights all along it: its reach is at least its size across.
+    l.width = 30.0f;
+    l.height = 0.2f;
+    l.range = 5.0f;
+    g = to_gpu(l, {});
+    GIANT_CHECK(g.range >= 30.0f && g.range < 30.1f);
+    Vec3 c;
+    float r = 0.0f;
+    light_bounds(l, {}, c, r);
+    GIANT_CHECK(r >= 30.0f);
+    // Points and spots are not rects.
+    l.kind = LightKind::point;
+    GIANT_CHECK(to_gpu(l, {}).half_width == 0.0f);
+}
+
 GIANT_TEST("lights: a spot's bounding sphere holds its cone") {
     std::mt19937 rng(3);
     std::uniform_real_distribution<float> u(-1.0f, 1.0f);
