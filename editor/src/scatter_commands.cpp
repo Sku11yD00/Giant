@@ -168,7 +168,11 @@ Json graph_schema() {
           {"dabs", {{"type", "array"},
                     {"items", {{"type", "array"}, {"items", {{"type", "number"}}}, {"minItems", 3}, {"maxItems", 3}}},
                     {"maxItems", world::k_max_scatter_dabs},
-                    {"description", "paint: [x, z, radius] circles painted (brush_scatter adds them)."}}}}}};
+                    {"description", "paint: [x, z, radius] circles painted (brush_scatter adds them)."}}},
+          {"x", number(-world::k_max_scatter_node_xy, world::k_max_scatter_node_xy,
+                       "Where the editor's Scatter graph panel draws the node (with y; both or neither). Never read "
+                       "in placing: moving a node places nothing again.")},
+          {"y", number(-world::k_max_scatter_node_xy, world::k_max_scatter_node_xy, "See x.")}}}};
     return {{"type", {"object", "null"}},
             {"additionalProperties", false},
             {"required", {"nodes"}},

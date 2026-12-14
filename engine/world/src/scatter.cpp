@@ -651,6 +651,12 @@ ScatterLayer without_dabs(ScatterLayer l) {
 bool dab_before(const ScatterDab& a, const ScatterDab& b) {
     return std::tie(a.x, a.z, a.radius) < std::tie(b.x, b.z, b.radius);
 }
+// Whether two layers place alike: equal but for where the editor draws their graphs' nodes.
+bool same_but_graph(const ScatterLayer& a, const ScatterLayer& b);
+bool same_placing(const ScatterLayer& a, const ScatterLayer& b) {
+    if (!same_but_graph(a, b) || a.graph.has_value() != b.graph.has_value()) return false;
+    return !a.graph || same_placed_graph(*a.graph, *b.graph);
+}
 constexpr usize k_max_brushed_cells = 64; // more: one box round them all
 bool cell_before(CellCoord a, CellCoord b) { return a.z != b.z ? a.z < b.z : a.x < b.x; }
 
@@ -677,8 +683,8 @@ std::optional<std::vector<ScatterArea>> brushed_areas(std::span<const ScatterLay
             if (!(placed[i].dense && placed[i].name == l.name)) return std::nullopt;
             continue;
         }
-        if (l == placed[i]) continue;
-        if (!(without_dabs(l) == without_dabs(placed[i]))) return std::nullopt;
+        if (same_placing(l, placed[i])) continue;
+        if (!same_placing(without_dabs(l), without_dabs(placed[i]))) return std::nullopt;
         // The dabs in one list and not the same list of the other (painted, erased, or taken back;
         // a dab moved from one list to another counts in both).
         std::vector<std::vector<ScatterDab>> now = dab_lists(l), was = dab_lists(placed[i]);
@@ -749,7 +755,7 @@ bool same_placed_layers(std::span<const ScatterLayer> layers, std::span<const Sc
             if (!(p.dense && p.name == l.name)) return false;
         } else if (runs_subgraphs(l)) {
             if (!p.graph || !same_but_graph(l, p) || !expands_to(*l.graph, graphs, *p.graph)) return false;
-        } else if (!(l == p)) {
+        } else if (!same_placing(l, p)) { // (a node moved in the editor places nothing again)
             return false;
         }
     }

@@ -84,7 +84,7 @@ bool contains_ignoring_case(const std::string& text, const std::string& needle) 
 } // namespace
 
 EditorPanels::EditorPanels(ai::CommandRegistry& commands, EditorState& state, const LogHistory& log)
-    : m_commands(commands), m_state(state), m_log(log), m_viewport(commands, state) {
+    : m_commands(commands), m_state(state), m_log(log), m_viewport(commands, state), m_scatter_graph(commands, state) {
     // Every panel, in one list (editor_layout.h): a new one is one more line here (or an add_panel from
     // its own file), and it is in the Window menu, the layouts and list_panels/show_panel by itself.
     EditorLayout& layout = m_state.layout;
@@ -113,6 +113,9 @@ EditorPanels::EditorPanels(ai::CommandRegistry& commands, EditorState& state, co
         draw_ground_recipe();
     });
     add(k_scatter, "World", DockSlot::left_bottom, "Plants and rocks spread over the ground.", [this] { draw_scatter(); });
+    add(ScatterGraphPanel::k_name, "World", DockSlot::bottom,
+        "A scatter layer's graph as wired boxes, its points shown live, and the scatter brush.",
+        [this] { m_scatter_graph.draw(); }, false);
     add(k_water, "World", DockSlot::left_bottom, "Lakes, rivers and the sea.", [this] { draw_water(); });
     add(k_effects, "World", DockSlot::left_bottom, "Effects running, and buttons to play each once.", [this] { draw_effects(); });
     add(k_people, "World", DockSlot::right_bottom, "The people: who they are, what they do and why.", [this] { draw_people(); });
@@ -122,6 +125,7 @@ EditorPanels::EditorPanels(ai::CommandRegistry& commands, EditorState& state, co
     add(k_engine, "Debug", DockSlot::bottom, "Frame times, GPU passes and counts.", [this] { draw_engine(m_frame); });
     // (Not every frame: whenever it is next looked at, the chat's box takes the keys only when asked.)
     layout.find(k_chat)->hidden = [this] { m_chat_focus = false; };
+    layout.find(ScatterGraphPanel::k_name)->hidden = [this] { m_scatter_graph.hidden(); };
 
     layout.add_preset({"Big viewport", "Only the outliner and the details: the most room for the scene.", {k_outliner, k_details}});
     layout.add_preset({"World building",
@@ -193,6 +197,10 @@ void EditorPanels::draw(const FrameInfo& frame) {
     m_layout_built = true;
     if (const ImGuiDockNode* central = ImGui::DockBuilderGetCentralNode(dockspace)) {
         m_viewport.draw(central->Pos.x, central->Pos.y, central->Pos.x + central->Size.x, central->Pos.y + central->Size.y);
+    }
+    if (!m_state.game_mode) {
+        const PanelSpec* graph_panel = layout.find(ScatterGraphPanel::k_name);
+        m_scatter_graph.draw_overlay(graph_panel != nullptr && graph_panel->open);
     }
 
     // Global shortcuts, unless a text field has the keyboard.
@@ -713,6 +721,30 @@ void EditorPanels::draw_scatter() {
         };
         bool visible = l.visible;
         if (ImGui::Checkbox(name.c_str(), &visible)) set("visible", visible);
+        if (!l.dense) {
+            ImGui::SameLine();
+            if (ImGui::SmallButton(l.graph ? "Edit graph" : "Graph...")) {
+                m_scatter_graph.show_layer(name);
+                m_state.layout.set_open(ScatterGraphPanel::k_name, true);
+                ImGui::SetWindowFocus(ScatterGraphPanel::k_name);
+            }
+            ImGui::SameLine();
+            // On and off; on brings up the Scatter graph panel (its settings), and closing it turns it off.
+            const bool brushing = m_state.scatter_brush.enabled && m_state.scatter_brush.layer == name;
+            if (brushing) ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_ButtonActive));
+            if (ImGui::SmallButton(brushing ? "Brush: on###brush" : "Brush: off###brush")) {
+                if (brushing) {
+                    m_state.scatter_brush.enabled = false;
+                } else {
+                    m_scatter_graph.brush_layer(name);
+                    m_state.layout.set_open(ScatterGraphPanel::k_name, true);
+                    ImGui::SetWindowFocus(ScatterGraphPanel::k_name);
+                }
+            }
+            if (brushing) ImGui::PopStyleColor();
+            ImGui::SetItemTooltip("Erase, paint or restore it by dragging over the ground (Scatter graph panel: its settings; "
+                                  "closing that panel turns the brush off)");
+        }
         if (l.graph) { // its nodes say where (set_scatter_layer graph; inspect_scatter_graph)
             ImGui::TextDisabled("Placed by a graph of %zu nodes", l.graph->nodes.size());
             ImGui::PopID();
@@ -851,7 +883,9 @@ void EditorPanels::draw_effects() {
 void EditorPanels::draw_terrain_brush() {
     ImGui::SeparatorText("Terrain brush");
     BrushSettings& b = m_state.brush;
-    ImGui::Checkbox("Sculpt or paint (left mouse in the viewport)", &b.enabled);
+    if (ImGui::Checkbox("Sculpt or paint (left mouse in the viewport)", &b.enabled) && b.enabled) {
+        m_state.scatter_brush.enabled = false; // (one brush has the mouse)
+    }
     static constexpr const char* k_ops[] = {"raise", "lower", "smooth", "flatten", "paint", "erase"};
     constexpr int ops = 6;
     int op = 0;

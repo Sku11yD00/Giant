@@ -431,17 +431,18 @@ const ScatterNode& pass_node() {
     return pass;
 }
 
-// Whether two nodes are alike but for their ids and inputs. Every field is bound, so a field added
+// Whether two nodes are alike but for their ids and inputs (and where the editor draws them: x, y,
+// has_xy, never compared). Every field is bound, so a field added
 // to ScatterNode stops this compiling until it is compared here too.
 bool same_but_wires(const ScatterNode& a, const ScatterNode& b) {
     [[maybe_unused]] const auto& [a_id, a_op, a_inputs, a_seed, a_spacing, a_jitter, a_size, a_amount, a_share, a_min,
                                   a_max, a_area, a_outline, a_outside, a_scale_min, a_scale_max, a_yaw_min, a_yaw_max,
                                   a_align, a_sink, a_distance, a_by, a_layer, a_items, a_to, a_match, a_fade, a_offset,
-                                  a_sides, a_count, a_dabs, a_index, a_subgraph] = a;
+                                  a_sides, a_count, a_dabs, a_index, a_subgraph, a_x, a_y, a_has_xy] = a;
     [[maybe_unused]] const auto& [b_id, b_op, b_inputs, b_seed, b_spacing, b_jitter, b_size, b_amount, b_share, b_min,
                                   b_max, b_area, b_outline, b_outside, b_scale_min, b_scale_max, b_yaw_min, b_yaw_max,
                                   b_align, b_sink, b_distance, b_by, b_layer, b_items, b_to, b_match, b_fade, b_offset,
-                                  b_sides, b_count, b_dabs, b_index, b_subgraph] = b;
+                                  b_sides, b_count, b_dabs, b_index, b_subgraph, b_x, b_y, b_has_xy] = b;
     return std::tie(a_op, a_seed, a_spacing, a_jitter, a_size, a_amount, a_share, a_min, a_max, a_area, a_outline,
                     a_outside, a_scale_min, a_scale_max, a_yaw_min, a_yaw_max, a_align, a_sink, a_distance, a_by,
                     a_layer, a_items, a_to, a_match, a_fade, a_offset, a_sides, a_count, a_dabs, a_index, a_subgraph) ==
@@ -565,6 +566,16 @@ bool expands_to(const ScatterGraph& graph, std::span<const ScatterSubgraph> libr
                                        return same_but_wires(node != nullptr ? *node : pass_node(), n);
                                    });
     return !bad && next == flat.nodes.size();
+}
+
+bool same_placed_graph(const ScatterGraph& a, const ScatterGraph& b) {
+    if (a.output != b.output || a.nodes.size() != b.nodes.size()) return false;
+    for (usize k = 0; k < a.nodes.size(); ++k) {
+        const ScatterNode& m = a.nodes[k];
+        const ScatterNode& n = b.nodes[k];
+        if (m.id != n.id || m.inputs != n.inputs || !same_but_wires(m, n)) return false;
+    }
+    return true;
 }
 
 std::optional<std::string> check_written_scatter_graph(const ScatterGraph& graph) {
@@ -1194,10 +1205,11 @@ u32 pick_item(const std::vector<ScatterItem>& items, std::span<const u32> only, 
 
 void scatter_detail::graph_placements(std::span<const ScatterLayer> layers, usize index, const Terrain& terrain,
                                       const Box& box, std::vector<Placement>& out, const ScatterFeatures* features,
-                                      std::vector<ScatterNodeStats>* stats) {
+                                      std::vector<ScatterNodeStats>* stats, const ScatterGraph* graph,
+                                      std::vector<ScatterNodePoint>* points) {
     const ScatterLayer& layer = layers[index];
     if (!layer.graph || layer.items.empty()) return;
-    const ScatterGraph& g = *layer.graph;
+    const ScatterGraph& g = graph != nullptr ? *graph : *layer.graph;
     const std::optional<usize> output = scatter_graph_output(g);
     if (!output) return;
     const std::vector<double> need = scatter_graph_reach(g);
@@ -1547,6 +1559,12 @@ void scatter_detail::graph_placements(std::span<const ScatterLayer> layers, usiz
         }
         made[n] = std::move(pts);
     }
+    if (points != nullptr) {
+        for (Pt& p : made[*output]) {
+            if (box.holds(p.x, p.z) && on_ground(p, terrain)) points->push_back({p.x, p.ground, p.z, p.density});
+        }
+        return;
+    }
     const DabsNear erased(layer.erase, box);
     for (Pt& p : made[*output]) {
         if (!box.holds(p.x, p.z) || erased.holds(p.x, p.z) || !on_ground(p, terrain)) continue;
@@ -1568,6 +1586,26 @@ ScatterGraphInspection inspect_scatter_graph(std::span<const ScatterLayer> layer
                      Box{cell.x * k_cell_size, cell.z * k_cell_size, (cell.x + 1) * k_cell_size, (cell.z + 1) * k_cell_size},
                      placed, features, &out.nodes);
     for (const Placement& p : placed) out.placed += cell_of({p.x, 0.0, p.z}) == cell ? 1u : 0u;
+    return out;
+}
+
+std::vector<ScatterNodePoint> scatter_node_points(std::span<const ScatterLayer> layers, usize index, std::string_view node,
+                                                  const Terrain& terrain, CellCoord cell, const ScatterFeatures* features) {
+    std::vector<ScatterNodePoint> out;
+    if (index >= layers.size() || !layers[index].graph || terrain.find(cell) == nullptr) return out;
+    const ScatterGraph& g = *layers[index].graph;
+    if (std::none_of(g.nodes.begin(), g.nodes.end(), [&](const ScatterNode& n) { return n.id == node; })) return out;
+    // The graph up to the node, with it as the output (what comes after it is never worked out).
+    ScatterGraph upto;
+    upto.output = std::string(node);
+    for (const ScatterNode& n : g.nodes) {
+        upto.nodes.push_back(n);
+        if (n.id == node) break;
+    }
+    std::vector<Placement> unused;
+    graph_placements(layers, index, terrain,
+                     Box{cell.x * k_cell_size, cell.z * k_cell_size, (cell.x + 1) * k_cell_size, (cell.z + 1) * k_cell_size},
+                     unused, features, nullptr, &upto, &out);
     return out;
 }
 

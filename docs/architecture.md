@@ -1740,6 +1740,72 @@ cut into tiles, one per world cell, kept in `Scene::terrain`:
   the placer's 2 km); a biome whose dense items would pass the 16 foliage
   kinds is refused rather than having kinds dropped. Nodes have no cell size of their own: points come
   from world-space jittered grids, so a cell's size only batches the work.
+  **Scatter graph panel (PCG piece 5).** The editor's "Scatter graph" panel
+  (World menu, closed by default; `editor/src/ui/scatter_graph_panel.cpp`,
+  drawing only) shows a layer's graph, or a library graph, as boxes on a
+  canvas drawn with ImGui's draw lists (no node-editor library): pan by
+  dragging the background or with the middle button, zoom with the wheel,
+  drag from an output pin to an input pin to wire, right click for the
+  add-node menu (every op) or a node's menu (set as output, delete), and the
+  picked node's fields at the side. The edits are plain functions on a copy
+  of the graph (`scatter_graph_edit.h`: a wire puts the nodes back in an
+  order where each follows what it reads, refusing a loop; deleting a node
+  rewires its readers to its first input, a merge reading each node once, and refuses
+  to leave a node short of inputs or a subtract taking a node from itself),
+  sent whole through `set_scatter_layer` or `set_scatter_subgraph`, so they
+  are undoable, seen over MCP and checked there; a refusal is shown above
+  the canvas. A graph's output left empty means its last node; since adding
+  a node appends it and a wire may reorder the nodes, the panel first pins
+  such an output to the node it is (`graph.output` set), and deleting the
+  output hands it to that node's first input (refused for one reading
+  nothing). Nodes that do not lead to the output are dimmed. Commands are
+  queued while the panel draws and run after, so it draws from the scene's
+  graph without a copy a frame; a value dragged in the inspector is edited
+  on a copy of the node and sent at most 10 times a second and on release,
+  under one merge group. A node's
+  `x`/`y` (`ScatterNode::has_xy`) are editor-only: saved when set, compared
+  by `==` (so world.json knows it is unsaved) but not by
+  `same_placed_graph`, which `same_placed_layers` and `brushed_areas` use,
+  so moving a node places nothing again; nodes never placed by hand are laid
+  out by depth, and the first drag fixes them all where they are drawn. A
+  "biome" button runs `add_scatter_biome` with one item a role picked from
+  the built-in shapes, the scene's kits and the imported meshes. **Live
+  preview**: while the panel shows a picked node, `ScatterPreview`
+  (`scatter_preview.h`) works out on its own worker
+  `world::scatter_node_points` (the node's points as if it were the
+  output: the graph cut after it) for the 3x3 cells round the camera, from
+  copies of the layer and the layers it reads (its avoid rules' and
+  avoid_layer nodes', placed) and the 5x5 tiles of ground round them, at
+  most 24576 points (each cell thinned as it is made, then the cap shared
+  by count with one at least a cell), with each node's count in the
+  camera's cell (`inspect_scatter_graph`, which works the graph out once
+  more for that cell) shown on its box; it starts again only when nothing
+  is in flight and the commands' change count, the ground, the scatter
+  world's serial, the node or the camera's cell changed, and for the same
+  node at most 10 times a second, so a frame never waits and a slider
+  dragged costs one job at a time. A result carries its layer and node,
+  and is shown only for them. The points are drawn as small squares on
+  ImGui's background list (`ViewProjector`, the inverse of `camera_ray`),
+  at most 8192 of them, projected again only when the camera, the window
+  or the result changed. **Brush**: with the panel's
+  brush on (`EditorState::scatter_brush`, view state; turning it on turns
+  the terrain brush off and the other way), `ScatterBrushTool`
+  (`scatter_brush_tool.h`) casts the pointer's ray only when the pointer,
+  camera or ground moved, draws its circle on the ground, and on a
+  left-drag over the viewport keeps points half a radius apart
+  (`ScatterStroke`; the last point met is kept when the drag ends) and
+  sends them as `brush_scatter` strokes at most 8 a second (or 64 points),
+  each led by the last point sent, all under one merge group: a drag is
+  one undo step and re-places only the cells near each batch. Leaving the
+  ground mid-drag ends the run there; the next point starts a new one (no
+  line across the gap). The brush belongs to the panel: closing it, or
+  leaving it hidden behind another tab for a few frames, turns the brush
+  off (the Scatter panel's "Brush" button is an on/off toggle that brings
+  the panel up), and renaming the paint node it paints carries it along. `EditorState::mouse_tool_active()` (either brush) makes the
+  viewport's click picking and move handles stand aside. No keys are
+  taken. Limits: a library graph's preview shows it inside the first layer
+  that runs it directly (none: no preview); an outline node's points are
+  edited by command, not on the canvas.
   **Dense GPU foliage (PCG piece 3).** A layer marked `dense` is not
   placed per cell: each visible item becomes a `render::FoliageKind`
   (`SceneFrame::foliage`, its material held one user a kind), and the

@@ -57,7 +57,7 @@ void ViewportTools::draw(float view_min_x, float view_min_y, float view_max_x, f
     const ImVec2 mouse = io.MousePos;
     const bool in_view = mouse.x >= view_min_x && mouse.y >= view_min_y && mouse.x < view_max_x && mouse.y < view_max_y && over_viewport();
     if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
-        m_pressed_in_view = in_view && !m_state.brush.enabled;
+        m_pressed_in_view = in_view && !m_state.mouse_tool_active();
         m_pressed_on_handles = ImGuizmo::IsOver() || ImGuizmo::IsUsing();
         m_press_x = mouse.x;
         m_press_y = mouse.y;
@@ -90,7 +90,7 @@ void ViewportTools::keys() {
 
 void ViewportTools::draw_handles() {
     const world::Entity* e = movable_selection(m_state);
-    if (e == nullptr || m_state.brush.enabled) {
+    if (e == nullptr || m_state.mouse_tool_active()) {
         m_dragging = false;
         return;
     }

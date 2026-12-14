@@ -49,6 +49,19 @@ struct BrushSettings {
     u32 layer = 1; // paint / erase: paint_terrain's layer (1 to 7: the second layer to the eighth)
 };
 
+// The viewport's scatter brush (editor/src/scatter_brush_tool.h): view state, set in the Scatter
+// graph panel. Dragging over the ground sends brush_scatter strokes.
+struct ScatterBrushSettings {
+    bool enabled = false;
+    std::string mode = "erase"; // brush_scatter's: erase, paint or restore
+    float radius = 4.0f;        // metres (brush_scatter's radius: 0.1 to 256)
+    std::string layer;          // the layer brushed
+    std::string node;           // paint: the paint node's id (empty: the graph's only one)
+    // Where the pointer meets the ground now (the tool sets it while on; none: off the ground).
+    std::optional<DVec3> hover;
+    std::string error; // why the last stroke was refused (empty: it was not)
+};
+
 class MeshLibrary;
 class TextureLibrary;
 class TerrainMeshes;
@@ -261,6 +274,10 @@ struct EditorState {
     u64 next_scene_generation = 2;
     EditorCamera camera;
     BrushSettings brush;
+    ScatterBrushSettings scatter_brush;
+    // Whether a brush has the viewport's left mouse button (the terrain's or the scatter's): picking
+    // and the move handles then stand aside.
+    bool mouse_tool_active() const { return brush.enabled || scatter_brush.enabled; }
     world::EntityId selected = 0; // in the outliner; view state
     // The editor window's panels, Add menu, layouts and UI size (editor_layout.h): view state.
     EditorLayout layout;
