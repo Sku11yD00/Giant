@@ -3,6 +3,7 @@
 #include "editor_commands.h"
 #include "far_ground.h"
 #include "game_saves.h"
+#include "key_binds.h"
 #include "game_ui.h"
 #include "play_state.h"
 #include "pose_bakes.h"
@@ -65,6 +66,7 @@ Json pause_screen() {
                                       button("resume", "Resume"),
                                       button("save", "Save game"),
                                       button("load", "Load game"),
+                                      button("controls", "Controls"),
                                       button("settings", "Settings"),
                                       button("quit", "{menu.quit}")});
 }
@@ -84,6 +86,7 @@ Json main_screen() {
                                      std::move(again),
                                      button("new", "New game"),
                                      button("load", "Load game"),
+                                     button("controls", "Controls"),
                                      button("settings", "Settings"),
                                      button("quit", "Quit")});
 }
@@ -118,6 +121,7 @@ const char* screen_of(GameMenus::Menu menu) {
     case GameMenus::Menu::settings: return "menu.settings";
     case GameMenus::Menu::main: return "menu.main";
     case GameMenus::Menu::loading: return "menu.loading";
+    case GameMenus::Menu::controls: return "menu.controls";
     case GameMenus::Menu::none: break;
     }
     return "";
@@ -190,6 +194,49 @@ Json settings_screen() {
                                          button("back", "Back")});
 }
 
+// One line of the Controls page: the keys, then what they do.
+Json control_row(const std::string& keys, const std::string& what, const std::string& shown_by = {}) {
+    Json row = {{"type", "panel"},
+                {"layout", "row"},
+                {"gap", 16},
+                {"children",
+                 {{{"type", "text"}, {"text", keys}, {"size", {190, 28}}, {"font_size", 21}, {"color", "#ffd27a"}},
+                  {{"type", "text"}, {"text", what}, {"size", {470, 0}}, {"font_size", 21}, {"wrap", true}}}}};
+    if (!shown_by.empty()) row["visible"] = shown_by;
+    return row;
+}
+
+Json controls_heading(const std::string& text) {
+    return {{"type", "text"}, {"text", text}, {"font_size", 24}, {"color", "#c9d4e0"}};
+}
+
+Json controls_screen() {
+    Json own = Json::array({controls_heading("Moving")});
+    for (const GameMenus::Control& c : GameMenus::player_controls()) own.push_back(control_row(c.keys, c.what));
+    Json bound = Json::array({controls_heading("{controls.title}")});
+    for (usize i = 0; i < GameMenus::k_control_rows; ++i) {
+        const std::string n = "controls." + std::to_string(i);
+        bound.push_back(control_row("{" + n + ".keys}", "{" + n + ".what}", n + ".shown"));
+    }
+    bound.push_back({{"type", "text"}, {"text", "{controls.more}"}, {"visible", "controls.more"}, {"font_size", 19}, {"color", "#a0a8b0"}});
+    return menu_screen("menu.controls",
+                       {title("Controls"),
+                        {{"type", "panel"}, {"size", {0, 8}}},
+                        {{"type", "panel"},
+                         {"layout", "row"},
+                         {"gap", 48},
+                         {"anchor", {0.5, 0}},
+                         {"children",
+                          {{{"type", "panel"}, {"layout", "column"}, {"gap", 4}, {"children", std::move(own)}},
+                           {{"type", "panel"}, {"layout", "column"}, {"gap", 4}, {"children", std::move(bound)}}}}},
+                        {{"type", "panel"}, {"size", {0, 8}}},
+                        [] {
+                            Json back = button("back", "Back");
+                            back["anchor"] = {0.5, 0};
+                            return back;
+                        }()});
+}
+
 std::string when(i64 unix_seconds) {
     if (unix_seconds <= 0) return "?";
     const std::time_t t = static_cast<std::time_t>(unix_seconds);
@@ -238,8 +285,49 @@ const char* GameMenus::to_string(Menu menu) {
     case Menu::settings: return "settings";
     case Menu::main: return "main";
     case Menu::loading: return "loading";
+    case Menu::controls: return "controls";
     }
     return "none";
+}
+
+const std::vector<GameMenus::Control>& GameMenus::player_controls() {
+    // (PlayState's own keys: they are the same in every game.)
+    static const std::vector<Control> list = {
+        {"Mouse", "look"},
+        {"W A S D", "walk (W held into what can be climbed: climb)"},
+        {"Shift", "run"},
+        {"Space", "jump (held in water: swim up)"},
+        {"C", "held in water: swim down"},
+        {"Mouse wheel", "third person: the camera nearer / further"},
+        {"Esc", "the pause menu (in a menu: back)"},
+    };
+    return list;
+}
+
+std::string GameMenus::key_shown(std::string_view name) {
+    std::string out;
+    bool word_start = true;
+    for (const char ch : name) {
+        if (ch == '_') {
+            out += ' ';
+            word_start = true;
+            continue;
+        }
+        // (One letter, or a word's first: upper case. "f1" is "F1".)
+        const bool upper = word_start || name.size() == 1 || (name.size() <= 3 && name[0] == 'f');
+        out += upper && ch >= 'a' && ch <= 'z' ? static_cast<char>(ch - 'a' + 'A') : ch;
+        word_start = false;
+    }
+    return out;
+}
+
+std::vector<GameMenus::Control> GameMenus::bound_controls() const {
+    std::vector<Control> out;
+    for (const world::KeyBind& b : m_state.scene.key_binds) {
+        // (Not one a file had that does not run: key_bind_refusal.)
+        if (!b.label.empty() && key_bind_refusal(b).empty()) out.push_back({key_shown(b.key), b.label}); // (by key, as the scene keeps them)
+    }
+    return out;
 }
 
 GameMenus::GameMenus(EditorState& state) : m_state(state) {
@@ -258,7 +346,7 @@ void GameMenus::load_screens() {
     if (m_state.game_ui == nullptr) return;
     for (const auto& [name, screen] : {std::pair{"menu.pause", pause_screen()}, std::pair{"menu.saves", saves_screen()},
                                        std::pair{"menu.settings", settings_screen()}, std::pair{"menu.main", main_screen()},
-                                       std::pair{"menu.loading", loading_screen()}}) {
+                                       std::pair{"menu.loading", loading_screen()}, std::pair{"menu.controls", controls_screen()}}) {
         std::string error;
         // (The loading screen over every screen a game may load: nothing of the half-made world shows.)
         const int layer = std::string_view(name) == "menu.loading" ? GameUi::k_top_layer : k_layer;
@@ -505,6 +593,22 @@ void GameMenus::show_values() {
     v.set("menu.settings", m_menu == Menu::settings);
     v.set("menu.main", m_menu == Menu::main);
     v.set("menu.loading", m_menu == Menu::loading);
+    v.set("menu.controls", m_menu == Menu::controls);
+    // The Controls page: the world's labelled keys as they are when it opens (and as values are set again).
+    {
+        const std::vector<Control> bound = m_menu == Menu::controls ? bound_controls() : std::vector<Control>{};
+        m_controls_shown = m_menu == Menu::controls ? m_state.scene.key_binds : std::vector<world::KeyBind>{};
+        v.set("controls.title", std::string(bound.empty() ? "" : "This game"));
+        for (usize i = 0; i < k_control_rows; ++i) {
+            const std::string n = "controls." + std::to_string(i);
+            const bool shown = i < bound.size();
+            v.set(n + ".shown", shown);
+            v.set(n + ".keys", shown ? bound[i].keys : std::string());
+            v.set(n + ".what", shown ? bound[i].what : std::string());
+        }
+        v.set("controls.more", bound.size() > k_control_rows ? "and " + std::to_string(bound.size() - k_control_rows) + " more keys"
+                                                             : std::string());
+    }
     v.set("loading.progress", static_cast<double>(m_arriving.progress));
     // The main menu: the world's name over it, Continue when a game of this world can be loaded, and
     // what went wrong (not the saves' own "Reading saves...").
@@ -783,12 +887,14 @@ void GameMenus::press(const std::string& screen, const std::string& id) {
             view_from_start(); // (the world's start as it is now)
             begin_play();
         } else if (id == "load") open(Menu::saves, false);
+        else if (id == "controls") open(Menu::controls);
         else if (id == "settings") open(Menu::settings);
         else if (id == "quit") m_state.quit_requested = true;
     } else if (screen == "menu.pause") {
         if (id == "resume") close();
         else if (id == "save") open(Menu::saves, true);
         else if (id == "load") open(Menu::saves, false);
+        else if (id == "controls") open(Menu::controls);
         else if (id == "settings") open(Menu::settings);
         else if (id == "quit") {
             close();
@@ -831,6 +937,8 @@ void GameMenus::press(const std::string& screen, const std::string& id) {
             return;
         }
         close(); // back to the game ("Saved" shows when it is written)
+    } else if (screen == "menu.controls") {
+        if (id == "back") open(before());
     } else if (screen == "menu.settings") {
         Settings s = m_settings;
         if (id == "back") {
@@ -870,6 +978,8 @@ bool GameMenus::update(const std::vector<platform::InputEvent>& events, float pi
     // Only drawn menus pause the game and take the input (the game UI hidden: Esc stops play).
     const bool can_show = ui != nullptr && ui->showing(m_state);
     if (!can_show && m_menu != Menu::none && playing) close();
+    // The Controls page follows the binds while it is open (bind_key, undo, a load).
+    if (m_menu == Menu::controls && m_state.scene.key_binds != m_controls_shown) show_values();
     // Esc in play: the pause menu.
     if (playing && play->take_escape() && m_menu == Menu::none) {
         if (can_show) open(Menu::pause);

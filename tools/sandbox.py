@@ -175,29 +175,33 @@ def townsfolk():
 
 
 def key_plan(her):
-    """The keys: (key, command, args, what it says on screen)."""
-    plan = [("g", "grow", {"id": her, "by": GROW_BY, "seconds": 6}, "G / H  she grows / shrinks"),
-            ("h", "grow", {"id": her, "by": round(1.0 / GROW_BY, 6), "seconds": 6}, None)]
+    """The keys: (key, command, args, what it says on screen, what the pause menu's Controls page says)."""
+    plan = [("g", "grow", {"id": her, "by": GROW_BY, "seconds": 6}, "G / H  she grows / shrinks", "she grows by half again"),
+            ("h", "grow", {"id": her, "by": round(1.0 / GROW_BY, 6), "seconds": 6}, None, "she shrinks back by as much")]
     for i, size in enumerate(SIZES):
         plan.append((str(i + 1), "grow", {"id": her, "size": size, "seconds": 10},
-                     "1 to 5  her size: " + ", ".join(str(s) for s in SIZES) + " times" if i == 0 else None))
+                     "1 to 5  her size: " + ", ".join(str(s) for s in SIZES) + " times" if i == 0 else None,
+                     f"her size: {size} times a person's"))
     plan += [
-        ("n", "stop_growth", {"id": her}, "N  her growth stops"),
-        ("f", "order", {"id": her, "order": "follow"}, "F / X  she follows / stays (X before climbing her: W held)"),
-        ("x", "order", {"id": her, "order": "stay"}, None),
-        ("r", "order", {"id": her, "order": "come"}, "R  she comes to you"),
-        ("o", "offer_hand", {"id": her}, "O / P  her hand down by you (R first) / back"),
-        ("p", "withdraw_hand", {"id": her}, None),
-        ("e", "order", {"id": her, "order": "pick_up"}, f"E / Z  picks you up (size {PICK_UP_FROM} up) / puts you down"),
-        ("z", "order", {"id": her, "order": "put_down"}, None),
-        ("q", "order", {"id": her, "order": "ride"}, f"Q / J  onto her shoulder (size {PICK_UP_FROM} up) / off it"),
-        ("j", "dismount", {}, None),
-        ("t", "speak", {"id": her}, "T  she speaks"),
-        ("v", "set_player_view", {"view": "toggle"}, "V  first / third person"),
-        ("page_up", "set_player_view", {"zoom": 1.5}, "Wheel, Page Down / Up  camera nearer / further"),
-        ("page_down", "set_player_view", {"zoom": 0.67}, None),
-        ("k", "ui_set_values", {"values": {"keys_shown": True}}, "K / L  this list shown / hidden"),
-        ("l", "ui_set_values", {"values": {"keys_shown": False}}, None),
+        ("n", "stop_growth", {"id": her}, "N  her growth stops", "her growth stops where it is"),
+        ("f", "order", {"id": her, "order": "follow"}, "F / X  she follows / stays (X before climbing her: W held)",
+         "she follows you"),
+        ("x", "order", {"id": her, "order": "stay"}, None, "she stays (then W held into her foot: climb her)"),
+        ("r", "order", {"id": her, "order": "come"}, "R  she comes to you", "she comes to you"),
+        ("o", "offer_hand", {"id": her}, "O / P  her hand down by you (R first) / back", "her hand down by you (R first)"),
+        ("p", "withdraw_hand", {"id": her}, None, "she takes her hand back"),
+        ("e", "order", {"id": her, "order": "pick_up"}, f"E / Z  picks you up (size {PICK_UP_FROM} up) / puts you down",
+         f"she picks you up (size {PICK_UP_FROM} and up)"),
+        ("z", "order", {"id": her, "order": "put_down"}, None, "she puts you down"),
+        ("q", "order", {"id": her, "order": "ride"}, f"Q / J  onto her shoulder (size {PICK_UP_FROM} up) / off it",
+         f"onto her shoulder, your keys walk her (size {PICK_UP_FROM} up)"),
+        ("j", "dismount", {}, None, "off her shoulder, into her hand"),
+        ("t", "speak", {"id": her}, "T  she speaks", "she speaks"),
+        ("v", "set_player_view", {"view": "toggle"}, "V  first / third person", "first / third person"),
+        ("page_up", "set_player_view", {"zoom": 1.5}, "Wheel, Page Down / Up  camera nearer / further", "third person: the camera further (or the mouse wheel)"),
+        ("page_down", "set_player_view", {"zoom": 0.67}, None, "third person: the camera nearer"),
+        ("k", "ui_set_values", {"values": {"keys_shown": True}}, "K / L  this list shown / hidden", "the key list on screen shown"),
+        ("l", "ui_set_values", {"values": {"keys_shown": False}}, None, "the key list on screen hidden"),
     ]
     return plan
 
@@ -208,7 +212,7 @@ def hud_screen(plan):
              "color": "#ffe9b0", "outline": 1},
             {"type": "text", "text": "{note}", "font_size": 15, "color": "#ffb0a0", "outline": 1, "visible": "note"}]
     lines = [{"type": "text", "text": says, "font_size": 14, "color": "#ffffff", "outline": 1}
-             for _, _, _, says in plan if says]
+             for _, _, _, says, _ in plan if says]
     lines.append({"type": "text", "text": "W A S D walk, Shift runs, Space jumps, Esc the menu", "font_size": 14,
                   "color": "#c8c8c8", "outline": 1})
     return {"type": "panel", "stretch": [True, True], "children": [
@@ -475,8 +479,8 @@ def place_characters(tool, town_h, character, figure, folder, animations=()):
 
 def begin_play(tool, town_h, her, body, plan):
     """The keys, the screen, the camera and play itself."""
-    for key, command, args, _ in plan:
-        tool("bind_key", {"key": key, "command": command, "args": args})
+    for key, command, args, _, label in plan:
+        tool("bind_key", {"key": key, "command": command, "args": args, "label": label})
     tool("ui_load_screen", {"name": "sandbox", "screen": hud_screen(plan)})
     tool("ui_set_values", {"values": {"her_size": 1.0, "her_height": 1.8, "note": "", "keys_shown": True}})
     tool("set_camera", {"position": [PLAYER_START[0], town_h + 1.7, PLAYER_START[1]],
@@ -577,7 +581,7 @@ def check(editor, her, body, plan, town_h):
     people = tool("get_people")
     expect(people["total"] == len(townsfolk()), f"the townsfolk are in: {people['total']}")
     shown = tool("get_ui_screen", {"name": "sandbox"})["widgets"]
-    expect(sum(1 for w in shown if w.get("shown")) >= len([1 for _, _, _, says in plan if says]) + 2,
+    expect(sum(1 for w in shown if w.get("shown")) >= len([1 for _, _, _, says, _ in plan if says]) + 2,
            f"the keys are listed on screen: {len(shown)} widgets")
 
     def listed():
