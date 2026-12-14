@@ -1711,7 +1711,16 @@ cut into tiles, one per world cell, kept in `Scene::terrain`:
   `FoliageGroundSync` sends the tiles within the largest reach (plus a
   tile) of the camera when their version changes, the crushed ones
   (`PhysicsState::take_crushed`) among them, and drops tiles two tiles
-  behind. Limits: generated foliage casts no sun shadow yet (the shadow
+  behind. A kind's two-sided material is shaded as blades
+  (`gpu::k_material_blades`, set by the renderer): at multisampled edges
+  blades of one material and any instances within 6% in depth are one
+  surface (`samples.slang`), and a blade takes the leaves' one shadow
+  lookup on its side towards the sun (soft-edged on a pixel's own
+  surface, like the ground beside it) and no screen reflection
+  (`resolve.slang`); without it a field's every pixel was an edge of
+  three blades, shaded three times over (5 to 10 ms at 4K on the owner's
+  5090). Blades still get ambient occlusion from the screen, and
+  contact shadows on faces towards the sun. Limits: generated foliage casts no sun shadow yet (the shadow
   cache plans from CPU instances), mirrors see only what the main view
   grew, at most 16 kinds and `RendererDesc::foliage_instances` (65,536)
   a frame (`last_frame.foliage.wanted` past `grown` says how many were
@@ -2221,12 +2230,36 @@ cut into tiles, one per world cell, kept in `Scene::terrain`:
     Lamps' light and what glows are added after it and keep their colour.
     Without it a moonlit field came out teal and walls lime, auto exposure
     lifting the sky's blue light on green as if it were day.
-  - **Tone mapping** (`tone_mapper`): Khronos PBR Neutral (default: base
-    colours true until highlights roll off) or AgX (Wrensch's fit of
-    Sobotka's: very bright colours go gently over to white). Middle grey
-    (0.18) shows as about sRGB 105 under PBR Neutral, 129 under AgX. It writes the sRGB image SMAA then
-    smooths. The dust over a flat background (no sky) is tone mapped in
-    shading, with the same tone mapper (`FrameConstants::tone_mapper`).
+  - **Tone mapping** (`tone_mapper`, `shaders/tone_map.slang`): fourteen
+    built-in curves, the ones the big engines ship: Khronos PBR Neutral
+    (default: base colours true until highlights roll off), AgX
+    (Wrensch's fit of Sobotka's: very bright colours go gently over to
+    white) and its Blender looks punchy and golden, ACES (Hill's fit, as
+    Godot and Unity have it) and ACES fast (Narkowicz's, the one most
+    games used, its input scaled by 0.6 as he gives it), Filmic (Hable's, Uncharted 2), Gran Turismo
+    (Uchimura's), Lottes (AMD's), Reinhard (extended) and Reinhard on luminance
+    (hue kept), Unreal classic (Unreal Engine 3's curve, its gamma taken
+    out), Linear (clipped) and an exposure check (Filament's display
+    range: one-stop colour bands, cyan middle grey; no look). Middle grey
+    (0.18) shows as about sRGB 105 under PBR Neutral, 129 under AgX. The
+    look: `tone_white` (the exposed light that comes out white with ACES,
+    Filmic, Lottes and both Reinhards; 0.5 to 64, default 6), `tone_contrast` (stops
+    from middle grey scaled before the curve, 0.5 to 2) and
+    `tone_saturation` (after it, 0 to 2); contrast is per channel, so
+    it moves saturation a little too, as a film's does. Light is held
+    under 65504 before any curve, so a blazing highlight never makes
+    inf / inf. Bad values (NaN, out of range)
+    are clamped or fall back on the CPU. The curve and look go in the
+    frame constants (`FrameConstants::tone_mapper`, `tone`), and every
+    place that tone maps (post, the dust over a flat background, hair and
+    particles over what is shown as it is) calls `tone_map_frame`, a
+    branch on a uniform: switching curves while the game runs makes no
+    pipeline and costs nothing (the editor's Lighting panel has a Look
+    section that does it live). It writes the sRGB image SMAA then
+    smooths. Tony McMapface and Blender's old Filmic need lookup tables
+    and are not built in yet. The look is view state, as all render
+    settings are (not saved with the scene yet; not undoable: the panel's
+    Reset look restores it).
 
   `RenderStats` (`last_frame.exposure` over MCP) gives the multiplier
   used, whether a measurement has come back and the scene's brightness in
@@ -9117,6 +9150,32 @@ GPOS beyond Basic Latin's kerning).
   world's own diff, which costs too much each frame. The Outliner's search
   is redone when the search, the scene's size or that count change, at most
   four times a second.
+
+## The viewport's mouse and keys (editor UI plan, piece 2)
+
+A click in the viewport (pressed and let go there, moved under 4 points,
+not on the handles, the brush off) runs `pick_entity`; the outliner runs
+`select_entity` and, on a double click, `focus_entity`. W, E and R switch
+the handles (ImGuizmo, pinned: third_party/README.md) between move, turn and
+size; F frames the picked entity, Delete deletes it, Ctrl+D copies it
+(`duplicate_entities`). The keys are routed as global shortcuts, so they
+work with a panel focused but not while typing. Every handle change is a
+`set_entity` run in one merge group a drag; `set_entity` keeps one change a
+step and updates what it redoes to (`CommandContext::merging`), so a long
+drag is one undo step holding one change, not one a frame.
+
+Picking (`viewport_pick.h`) walks the scene once a click: a ball round each
+entity rejects it unless it can be nearer than the nearest hit so far, then
+built-in shapes are met by their form, imported meshes by their coarsest
+triangles (kept at import, at most 20,000 a mesh; past that, its box), kits
+by their pieces placed as the renderer places them, cloth by its sheet's own
+size. A convex shape is not met from inside it, and a mesh whose box is hit
+but none of its triangles is a miss, so a click through a doorway or
+branches finds what is behind. Picking sees entities where the scene puts
+them, not as simulated, swung, grown or posed. The handles work relative to
+the camera (rule 3) and take the pointer only over the viewport itself (no
+window hovered: the dock space's central node lets it through), not while
+flying.
 
 ## Window events (known limit)
 

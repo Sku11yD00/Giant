@@ -545,7 +545,7 @@ float4 ps_composite(float4 position : SV_Position) : SV_Target0 {
     if (under.a <= 0.0) {
         // Over what is shown as it is: exposed and tone mapped here.
         const float3 exposed = light * f.exposure;
-        light = f.tone_mapper == 1u ? tone_map_agx(exposed) : tone_map(exposed);
+        light = tone_map_frame(f, exposed);
     }
     return float4(lerp(under.rgb, light, 1.0 - shows), under.a);
 }

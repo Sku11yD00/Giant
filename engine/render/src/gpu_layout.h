@@ -41,7 +41,7 @@ struct FrameConstants {
     u32 skip_offset;  // instance buffer byte offset of the not-drawn bits (InstanceStore)
     u32 sky_ambient;  // read descriptor: the sky's light from all round (9 spherical harmonics)
     u32 sky_flags;    // bit 0: ambient light from sky_ambient (else sky_light and ground_light)
-    u32 tone_mapper;  // RenderSettings::tone_mapper: 0 PBR Neutral, 1 AgX
+    u32 tone_mapper;  // RenderSettings::tone_mapper, as ToneMapper's numbers (tone_map.slang k_tone_*)
     // Wind (giant/core/wind.h; common.slang's wind_offset).
     float wind[4];        // velocity xyz (m/s), w: gustiness
     float wind_clock[4];  // the gusts' drift (x, z metres), the sway and flutter clocks
@@ -57,8 +57,10 @@ struct FrameConstants {
     // of the eye (y: half a pixel there), so nothing drawn is thinner than
     // a pixel.
     float grow[4];
+    // The tone mapper's look: white point, contrast, saturation (w unused).
+    float tone[4];
 };
-static_assert(sizeof(FrameConstants) == 528);
+static_assert(sizeof(FrameConstants) == 544);
 inline constexpr float k_no_sea = -1.0e30f;
 
 // 64 bytes, kept on the GPU from frame to frame (InstanceStore). The
@@ -97,6 +99,9 @@ inline constexpr u32 k_material_hair_cards = 32; // Material::flags: hair on car
 inline constexpr u32 k_material_glass = 64;      // Material::flags: glass (never terrain, skin, an eye, hair or a cut-out; its refraction in translucency)
 inline constexpr u32 k_material_skin_sized = 128; // Material::flags: skin whose scatter is times its instance's largest scale
 inline constexpr u32 k_material_look_shift = 8;
+// Material::flags (set by the renderer, not a Material's own): a GPU foliage kind's two-sided
+// material (FoliageKind), shaded and multisampled as blades (samples.slang, resolve.slang).
+inline constexpr u32 k_material_blades = 1u << 16;
 // A material's kind, as the visibility raster draws it in its own pass
 // (RasterPush::kinds): opaque one-sided 0, opaque two-sided 1, cut-out
 // one-sided 2, cut-out two-sided 3.
@@ -984,7 +989,7 @@ struct PostPush {
     u32 target; // write descriptor: the level made, or the histogram's bins
     u32 width;  // of what is made (the histogram: the image)
     u32 height;
-    u32 flags;  // bit 0: the first level down; bit 1: AgX; bit 2: bloom; bit 3: the first level uncapped
+    u32 flags;  // bit 0: the first level down; bit 2: bloom; bit 3: the first level uncapped
     float strength;
     float levels;
     u32 pad[2];

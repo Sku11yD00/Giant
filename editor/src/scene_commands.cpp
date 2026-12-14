@@ -15,9 +15,11 @@
 #include "giant/core/text.h"
 
 #include <algorithm>
+#include <memory>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <optional>
 #include <sstream>
 
@@ -32,6 +34,12 @@ using world::Entity;
 using world::EntityId;
 
 constexpr usize k_max_batch = 10'000;
+
+// set_entity's newest undo step: its merge group and the entity it redoes to.
+struct SetEntityStep {
+    u64 group = 0;
+    Entity after;
+};
 
 void add(ai::CommandRegistry& registry, ai::CommandDesc desc) {
     const bool added = registry.add(std::move(desc));
@@ -949,7 +957,10 @@ Json render_settings_json(const EditorState& state) {
             {"bloom", state.render_settings.bloom},
             {"bloom_strength", state.render_settings.bloom_strength},
             {"night_vision", state.render_settings.night_vision},
-            {"tone_mapper", state.render_settings.tone_mapper == render::ToneMapper::agx ? "agx" : "pbr_neutral"},
+            {"tone_mapper", render::k_tone_mapper_names[static_cast<u32>(state.render_settings.tone_mapper) % render::k_tone_mapper_count]},
+            {"tone_white", state.render_settings.tone_white},
+            {"tone_contrast", state.render_settings.tone_contrast},
+            {"tone_saturation", state.render_settings.tone_saturation},
             {"clouds", state.render_settings.clouds},
             {"cloud_steps", state.render_settings.cloud_steps},
             {"cloud_shadows", state.render_settings.cloud_shadows},
@@ -1026,7 +1037,7 @@ Json render_settings_json(const EditorState& state) {
                                {"plain", s.relief_plain}, {"step", s.relief_step}}},
               {"occluders", s.occluders},
               {"foliage", {{"kinds", s.foliage_kinds}, {"grown", s.foliage_grown}, {"wanted", s.foliage_wanted},
-                           {"ground_waiting", s.foliage_ground_waiting}}},
+                           {"ground_waiting", s.foliage_ground_waiting}, {"thin", s.foliage_thin}}},
               {"water", {{"triangles", s.water_triangles}, {"dropped", s.water_dropped}, {"overflow", s.water_overflow},
                          {"broken_lakes", state.water_broken_lakes}, {"underwater", s.underwater},
                          {"swell", state.water_swell},
@@ -1713,7 +1724,11 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
               {"required", {"id"}},
               {"properties", set_properties}},
          false,
-         [&state](const Json& args, CommandContext& context) {
+         // A drag (the move handles, a Details field) runs this every frame in
+         // one merge group: the runs joining the step's change for the same
+         // entity update what it redoes to, instead of adding one a frame.
+         [&state, step = std::make_shared<std::shared_ptr<SetEntityStep>>()](const Json& args,
+                                                                            CommandContext& context) {
              const EntityId id = args["id"].get<EntityId>();
              const Entity* found = state.scene.find(id);
              if (found == nullptr) {
@@ -1732,13 +1747,20 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
                  return CommandResult::failure(error);
              }
              *state.scene.modify(id) = after;
+             std::shared_ptr<SetEntityStep>& last = *step;
+             if (context.merging() && last != nullptr && last->group == context.merge_group() &&
+                 last->after.id == id) {
+                 last->after = after; // (the step's undo still puts back where the drag began)
+                 return CommandResult::success(entity_json(after));
+             }
              const auto set = [&state](const Entity& value) {
                  if (Entity* target = state.scene.modify(value.id)) {
                      *target = value;
                  }
              };
-             context.record(
-                 scene_change(state, [set, before] { set(before); }, [set, after] { set(after); }));
+             last = std::make_shared<SetEntityStep>(SetEntityStep{context.merge_group(), after});
+             context.record(scene_change(state, [set, before] { set(before); },
+                                         [set, made = last] { set(made->after); }));
              return CommandResult::success(entity_json(after));
          }});
 
@@ -2481,8 +2503,13 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
          "(default -16 to 3.6: a dark place is brightened no further, unless that leaves it more than exposure_dark stops, default 2.5, under: a moonless night is not left black), eased at exposure_speed_up stops a second brightening (default 3) and "
          "exposure_speed_down darkening (default 1.5); set_lighting's exposure multiplies it (alone when "
          "off). bloom: light spread round bright things (default on), bloom_strength of each pixel's light "
-         "(default 0.04). night_vision: light too dim for colour (moonlight, starlight) goes a cool grey as eyes see it in the dark, lamplit and daylit things keep theirs (0 to 1, default 1). tone_mapper: pbr_neutral (default: base colours true) or agx (filmic: bright colours "
-         "go gently to white). last_frame.exposure has this frame's multiplier and the scene's measured "
+         "(default 0.04). night_vision: light too dim for colour (moonlight, starlight) goes a cool grey as eyes see it in the dark, lamplit and daylit things keep theirs (0 to 1, default 1). tone_mapper, changed freely while the game runs at no cost: pbr_neutral (default: base colours true), agx (Blender's: "
+         "bright colours go gently to white), agx_punchy (more contrast and colour), agx_golden (warm, soft), aces (film-like, "
+         "Godot's and Unity's), aces_fast (the quick ACES fit most games used), filmic (Hable's, Uncharted 2), gran_turismo "
+         "(Uchimura's), lottes (AMD's), reinhard, reinhard_luminance (hue kept), unreal_classic (Unreal Engine 3's), linear "
+         "(none, clipped) or exposure_bands (an exposure check: one-stop colour bands, cyan middle grey). tone_white: the "
+         "exposed light that comes out white with aces, filmic, lottes and both reinhards (default 6). tone_contrast: stops from middle "
+         "grey scaled before the curve (default 1: none). tone_saturation: colour after it (default 1; 0 grey). last_frame.exposure has this frame's multiplier and the scene's measured "
          "brightness in stops. "
          "clouds: with a weather set (set_weather), its clouds marched at half resolution, cloud_steps "
          "steps a ray (default 48; fewer is faster and grainier), and cloud_shadows their shadows on the "
@@ -2564,7 +2591,11 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
                 {"bloom", {{"type", "boolean"}}},
                 {"bloom_strength", number(0, 1, "Share of each pixel's light spread round. Default 0.04.")},
                 {"night_vision", number(0, 1, "How much light too dim for colour (moon, stars) goes a cool grey, as eyes see in the dark. Default 1; 0 off.")},
-                {"tone_mapper", {{"enum", {"pbr_neutral", "agx"}}}},
+                {"tone_mapper", {{"enum", std::vector<std::string>(std::begin(render::k_tone_mapper_names),
+                                                                  std::end(render::k_tone_mapper_names))}}},
+                {"tone_white", number(0.5, 64, "Exposed light that comes out white with aces, filmic, lottes and both reinhards. Default 6.")},
+                {"tone_contrast", number(0.5, 2, "Contrast around middle grey before the tone mapper. Default 1: none.")},
+                {"tone_saturation", number(0, 2, "Colour after the tone mapper. Default 1; 0 grey.")},
                 {"clouds", {{"type", "boolean"}}},
                 {"cloud_steps", {{"type", "integer"}, {"minimum", 8}, {"maximum", 256},
                                  {"description", "Steps a cloud ray. Default 48."}}},
@@ -2689,9 +2720,17 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
              r.bloom_strength = args.value("bloom_strength", r.bloom_strength);
              r.night_vision = args.value("night_vision", r.night_vision);
              if (args.contains("tone_mapper")) {
-                 r.tone_mapper = args["tone_mapper"].get<std::string>() == "agx" ? render::ToneMapper::agx
-                                                                                 : render::ToneMapper::pbr_neutral;
+                 const std::string name = args["tone_mapper"].get<std::string>();
+                 const auto* const names = std::begin(render::k_tone_mapper_names);
+                 const auto* const found = std::find(names, std::end(render::k_tone_mapper_names), name);
+                 if (found == std::end(render::k_tone_mapper_names)) {
+                     return CommandResult::failure("unknown tone_mapper: " + name);
+                 }
+                 r.tone_mapper = static_cast<render::ToneMapper>(found - names);
              }
+             r.tone_white = args.value("tone_white", r.tone_white);
+             r.tone_contrast = args.value("tone_contrast", r.tone_contrast);
+             r.tone_saturation = args.value("tone_saturation", r.tone_saturation);
              r.clouds = args.value("clouds", r.clouds);
              r.cloud_steps = args.value("cloud_steps", r.cloud_steps);
              r.cloud_shadows = args.value("cloud_shadows", r.cloud_shadows);

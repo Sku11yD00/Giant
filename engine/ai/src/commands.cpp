@@ -212,8 +212,12 @@ CommandResult CommandRegistry::execute(std::string_view name, const Json& args_i
         roll_back();
         return result;
     }
-    if (!context.changes().empty()) {
-        ++m_changes; // (recorded in the history or not)
+    if (!context.changes().empty() || context.m_merging) {
+        ++m_changes; // (recorded in the history or not; a run joining a step may keep its change in the step's own record)
+    }
+    if (context.changes().empty() && context.m_merging) {
+        m_undo.back().what.args = args; // joined the step without a change of its own
+        return result;
     }
     if (!context.changes().empty() && options.record_history) {
         if (merge_group != 0 && !m_undo.empty() && m_redo.empty() &&

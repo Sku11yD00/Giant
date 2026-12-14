@@ -11,6 +11,7 @@
 #include "../editor_commands.h"
 #include "../people_list.h"
 #include "../steady_passes.h"
+#include "viewport_tools.h"
 
 #include "giant/ai/commands.h"
 #include "giant/core/log_history.h"
@@ -48,6 +49,7 @@ private:
     void create_ahead(ai::Json args); // create_entity 5 m in front of the camera, selected
     void draw_properties();
     void draw_lighting();
+    void draw_look(); // the tone mapper and its look, changed live
     void draw_weather();
     void draw_clock();
     void draw_terrain_brush(); // the viewport brush's settings (EditorState::brush)
@@ -76,6 +78,7 @@ private:
     EditorState& m_state;
     const LogHistory& m_log;
 
+    ViewportTools m_viewport; // click to pick, the handles, the viewport's keys
     FrameInfo m_frame; // this frame's (the Engine panel and the status bar show it)
     std::vector<ShownPass> m_gpu_rows; // the Engine panel's GPU pass rows (steady_passes)
     u64 m_gpu_rows_frame = 0;

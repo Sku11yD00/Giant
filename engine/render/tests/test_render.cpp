@@ -4753,6 +4753,52 @@ GIANT_TEST("render: d3d12 multisampled, a pixel that holds three surfaces shows 
     // (Every pixel here that holds three surfaces holds the upper sheet over both leaves, or the
     // lower sheet, a leaf, its own over the floor alone: none differs.)
     GIANT_CHECK(under_changed == 0);
+    // Blades (GPU foliage's two-sided materials, gpu::k_material_blades): the two sheets, two
+    // instances of one plain two-sided material, the lower now a tenth of a metre under the upper
+    // (a 1% step in depth), that material a foliage kind's (growing nothing: no density). Blades
+    // of one material and any instances this near in depth are one surface, so the crossing is the
+    // upper sheet's three quarters and the floor's quarter, the same with two shaded and four;
+    // as plain two-sided sheets, two shaded leave the floor out there (as above) and show it pale.
+    instances[1].position.y = -0.1;
+    instances[2].material = 1;
+    materials.push_back(materials[0]);
+    materials[4].two_sided = true;
+    materials.push_back(materials[4]);
+    materials[5].base_color = {0.9f, 0.9f, 0.9f};
+    instances[0].material = 4;
+    instances[1].material = 4;
+    frame.materials = materials;
+    frame.instances = instances;
+    const std::vector<int> plain_two = draw(2);
+    const std::vector<int> plain_four = draw(4);
+    renderer->set_foliage_ground_grid(64.0, 2);
+    GIANT_CHECK(renderer->set_foliage_heights(100, 100, std::vector<float>(4, 0.0f)));
+    std::vector<FoliageKind> kinds(2);
+    kinds[0].mesh = renderer->builtin(BuiltinMesh::plane);
+    kinds[0].material = 4;
+    kinds[0].density = 0.0f;
+    kinds[1] = kinds[0];
+    kinds[1].material = 5;
+    frame.foliage = kinds;
+    const std::vector<int> blade_two = draw(2);
+    const std::vector<int> blade_four = draw(4);
+    std::printf("    as blades: the crossing %d with two shaded, %d with four (plain two-sided sheets %d and %d)\n",
+                blade_two[crossing], blade_four[crossing], plain_two[crossing], plain_four[crossing]);
+    GIANT_CHECK(std::abs(blade_two[crossing] - blade_four[crossing]) <= 2);
+    GIANT_CHECK(std::abs(blade_four[crossing] - plain_four[crossing]) <= 2);
+    if (std::abs(plain_two[crossing] - plain_four[crossing]) > 3) {
+        GIANT_CHECK(std::abs(blade_two[crossing] - plain_two[crossing]) > 3); // (merged: the floor's quarter shaded too)
+    }
+    // Blades of two kinds (a paler lower sheet, a material of its own) stay apart: the crossing as
+    // plain sheets with two shaded (a pixel whose own surface is a blade lists one other at most).
+    instances[1].material = 5;
+    frame.instances = instances;
+    const std::vector<int> kinds_four = draw(4);
+    frame.foliage = {};
+    const std::vector<int> unkind_two = draw(2);
+    std::printf("    blades of two kinds: the crossing %d (plain, two shaded, %d)\n", kinds_four[crossing], unkind_two[crossing]);
+    GIANT_CHECK(std::abs(kinds_four[crossing] - unkind_two[crossing]) <= 2);
+    GIANT_CHECK(std::abs(kinds_four[crossing] - blade_four[crossing]) > 3); // (not merged as one kind's)
     GIANT_CHECK(!device->device_lost() && device->validation_errors() == 0);
     device->destroy(target);
 }
@@ -5878,6 +5924,57 @@ GIANT_TEST("render: d3d12 bloom spreads a bright light round it; AgX keeps grey 
     GIANT_CHECK(std::abs(ground_agx[0] - ground_agx[1]) <= 2 && std::abs(ground_agx[1] - ground_agx[2]) <= 2);
     GIANT_CHECK(ground_agx[1] != corner_off[1]);
     GIANT_CHECK(ground_agx[1] > 20 && WarpScene::px(agx, cx, cy)[1] > 220);
+    // Every built-in tone mapper, switched frame to frame: the blazing ball
+    // shows bright, the ground is lit, and the ones without a tint keep
+    // grey grey. The curves differ, so at least half the ground values do.
+    std::vector<int> grounds;
+    for (u32 i = 0; i < k_tone_mapper_count; ++i) {
+        frame.settings.tone_mapper = static_cast<ToneMapper>(i);
+        const auto shot = w.draw(frame, 2);
+        const auto ground = WarpScene::px(shot, 2, 2);
+        const auto ball = WarpScene::px(shot, cx, cy);
+        std::printf("%s: ground %d %d %d, ball %d\n", k_tone_mapper_names[i], ground[0], ground[1], ground[2], ball[1]);
+        if (frame.settings.tone_mapper == ToneMapper::exposure_bands) {
+            GIANT_CHECK(ball[0] > 240 && ball[1] > 240 && ball[2] > 240); // blown: white
+            continue;
+        }
+        GIANT_CHECK(ground[1] > 10 && ball[1] > 200);
+        if (frame.settings.tone_mapper != ToneMapper::agx_golden) {
+            GIANT_CHECK(std::abs(ground[0] - ground[1]) <= 3 && std::abs(ground[1] - ground[2]) <= 3);
+        }
+        if (std::find(grounds.begin(), grounds.end(), ground[1]) == grounds.end()) grounds.push_back(ground[1]);
+    }
+    GIANT_CHECK(grounds.size() >= (k_tone_mapper_count - 1) / 2);
+    // The look: saturation 0 greys, contrast moves the ground away from
+    // middle grey, a bad value (NaN) falls back instead of blacking out.
+    frame.settings.tone_mapper = ToneMapper::aces;
+    const auto aces_ground = WarpScene::px(w.draw(frame, 2), 2, 2);
+    frame.settings.tone_contrast = 1.5f;
+    const auto contrast_ground = WarpScene::px(w.draw(frame, 2), 2, 2);
+    GIANT_CHECK(contrast_ground[1] != aces_ground[1]);
+    frame.settings.tone_contrast = 0.75f;
+    const auto soft_ground = WarpScene::px(w.draw(frame, 2), 2, 2);
+    GIANT_CHECK(soft_ground[1] != aces_ground[1] && soft_ground[1] != contrast_ground[1]);
+    frame.settings.tone_contrast = 1.0f;
+    // AgX golden tints grey warm; saturation 0 takes the tint out again.
+    frame.settings.tone_mapper = ToneMapper::agx_golden;
+    const auto golden = WarpScene::px(w.draw(frame, 2), 2, 2);
+    frame.settings.tone_saturation = 0.0f;
+    const auto golden_grey = WarpScene::px(w.draw(frame, 2), 2, 2);
+    std::printf("AgX golden: ground %d %d %d, saturation 0: %d %d %d\n", golden[0], golden[1], golden[2],
+                golden_grey[0], golden_grey[1], golden_grey[2]);
+    GIANT_CHECK(golden[0] > golden[2] + 3);
+    GIANT_CHECK(std::abs(golden_grey[0] - golden_grey[2]) <= 2 && std::abs(golden_grey[0] - golden_grey[1]) <= 2);
+    frame.settings.tone_saturation = 1.0f;
+    frame.settings.tone_mapper = ToneMapper::aces;
+    frame.settings.tone_contrast = NAN;
+    frame.settings.tone_white = NAN;
+    frame.settings.tone_saturation = NAN;
+    const auto nan_ground = WarpScene::px(w.draw(frame, 2), 2, 2);
+    GIANT_CHECK(std::abs(nan_ground[1] - aces_ground[1]) <= 1);
+    frame.settings.tone_contrast = 1.0f;
+    frame.settings.tone_white = 6.0f;
+    frame.settings.tone_saturation = 1.0f;
     GIANT_CHECK(!w.device->device_lost());
     GIANT_CHECK(w.device->validation_errors() == 0);
 }

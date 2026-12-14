@@ -845,10 +845,30 @@ struct View {
 };
 
 // How the exposed light is brought into the screen's 0 to 1 (lit views).
+// Any of them can be changed while the game runs: the shaders pick the
+// curve by a number in the frame's constants, so no pipeline is made.
+// The numbers are tone_map.slang's k_tone_*.
 enum class ToneMapper : u32 {
-    pbr_neutral, // Khronos PBR Neutral: base colours kept true until the highlights roll off
-    agx,         // AgX: a filmic curve; bright colours go gently over to white
+    pbr_neutral,        // Khronos PBR Neutral: base colours kept true until the highlights roll off
+    agx,                // AgX (Blender's default): bright colours go gently over to white
+    agx_punchy,         // AgX with Blender's "punchy" look: more contrast and colour
+    agx_golden,         // AgX with Blender's "golden" look: warm and soft
+    aces,               // ACES (Stephen Hill's fit, as Godot and Unity have it): film-like, warm soft highlights
+    aces_fast,          // ACES, Narkowicz's quick fit: the curve most games used; more contrast and colour
+    filmic,             // John Hable's filmic curve (Uncharted 2): a soft toe and shoulder
+    gran_turismo,       // Uchimura's (Gran Turismo): a long true-contrast middle, a soft shoulder
+    lottes,             // Timothy Lottes's (AMD): bright middle, a long shoulder up to tone_white
+    reinhard,           // Reinhard, extended: tone_white comes out white; flat, true colours
+    reinhard_luminance, // Reinhard on brightness alone: colours keep their hue and saturation
+    unreal_classic,     // Unreal Engine 3's filmic curve: punchy, dark shadows
+    linear,             // none: the exposed light clipped at 1
+    exposure_bands,     // an exposure check, not a look: brightness in one-stop colour bands, cyan middle grey
 };
+inline constexpr const char* k_tone_mapper_names[] = {
+    "pbr_neutral", "agx",     "agx_punchy",         "agx_golden",     "aces",   "aces_fast",     "filmic",
+    "gran_turismo", "lottes", "reinhard", "reinhard_luminance", "unreal_classic", "linear", "exposure_bands"};
+inline constexpr u32 k_tone_mapper_count = 14;
+static_assert(sizeof(k_tone_mapper_names) / sizeof(k_tone_mapper_names[0]) == k_tone_mapper_count);
 
 // What the image shows: the lit scene, or how the geometry is built.
 enum class DebugView : u32 {
@@ -1126,6 +1146,16 @@ struct RenderSettings {
     bool bloom = true;
     float bloom_strength = 0.04f;
     ToneMapper tone_mapper = ToneMapper::pbr_neutral;
+    // The tone mapper's look (lit views; changed freely while the game
+    // runs). tone_white: the exposed light that comes out white with ACES,
+    // Filmic, Lottes and both Reinhards (0.5 to 64; the others have their
+    // own).
+    // tone_contrast: stops from middle grey scaled before the curve (0.5
+    // to 2; 1: none). tone_saturation: colour after it (0 grey to 2; 1:
+    // none).
+    float tone_white = 6.0f;
+    float tone_contrast = 1.0f;
+    float tone_saturation = 1.0f;
     // Night vision (lit views): by night (the light from above as dim as
     // the moon's), what the moon and the night sky light loses its colour
     // as eyes see in the dark, going a cool grey; lamplit and glowing

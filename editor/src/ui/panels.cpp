@@ -84,7 +84,7 @@ bool contains_ignoring_case(const std::string& text, const std::string& needle) 
 } // namespace
 
 EditorPanels::EditorPanels(ai::CommandRegistry& commands, EditorState& state, const LogHistory& log)
-    : m_commands(commands), m_state(state), m_log(log) {
+    : m_commands(commands), m_state(state), m_log(log), m_viewport(commands, state) {
     // Every panel, in one list (editor_layout.h): a new one is one more line here (or an add_panel from
     // its own file), and it is in the Window menu, the layouts and list_panels/show_panel by itself.
     EditorLayout& layout = m_state.layout;
@@ -191,6 +191,9 @@ void EditorPanels::draw(const FrameInfo& frame) {
         build_default_layout(dockspace); // first run, or a layout from before these panels
     }
     m_layout_built = true;
+    if (const ImGuiDockNode* central = ImGui::DockBuilderGetCentralNode(dockspace)) {
+        m_viewport.draw(central->Pos.x, central->Pos.y, central->Pos.x + central->Size.x, central->Pos.y + central->Size.y);
+    }
 
     // Global shortcuts, unless a text field has the keyboard.
     if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_Z, ImGuiInputFlags_RouteGlobal)) {
@@ -1278,7 +1281,7 @@ void EditorPanels::create_ahead(ai::Json args) {
     args["position"] = {at.x, at.y, at.z};
     const ai::CommandResult result = m_commands.execute("create_entity", args, {});
     if (result.ok) {
-        m_state.selected = result.value["id"].get<world::EntityId>();
+        run("select_entity", {{"id", result.value["id"]}});
     } else {
         log_warning("editor", "create_entity: " + result.error);
     }
@@ -1340,7 +1343,10 @@ void EditorPanels::draw_outliner() {
                 ImGui::PushID(static_cast<int>(e.id));
                 const std::string label = e.name.empty() ? "(unnamed)" : e.name;
                 if (ImGui::Selectable(label.c_str(), e.id == m_state.selected)) {
-                    m_state.selected = e.id; // selection is view state
+                    run("select_entity", {{"id", e.id}});
+                }
+                if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
+                    run("focus_entity", {{"id", e.id}}); // (as Unreal and Unity: a double click frames it)
                 }
                 if (!e.visible) {
                     ImGui::SameLine();
@@ -1837,8 +1843,74 @@ void EditorPanels::draw_lighting() {
                            ImGuiSliderFlags_Logarithmic)) {
         set("exposure", std::clamp(exposure, 0.01f, 100.0f));
     }
+    draw_look();
     ImGui::TextDisabled("Colours are linear. Undo with Ctrl+Z.");
     ImGui::TextDisabled("Fly: hold right mouse, W A S D, Q / E, Shift.");
+}
+
+void EditorPanels::draw_look() {
+    ImGui::SeparatorText("Look");
+    const render::RenderSettings& r = m_state.render_settings;
+    const char* const labels[] = {"PBR Neutral",     "AgX",          "AgX punchy",          "AgX golden",
+                                  "ACES",            "ACES (fast)",  "Filmic (Uncharted 2)", "Gran Turismo",
+                                  "Lottes (AMD)",    "Reinhard",     "Reinhard (luminance)", "Unreal classic",
+                                  "Linear",          "Exposure check"};
+    static_assert(IM_ARRAYSIZE(labels) == render::k_tone_mapper_count);
+    int mapper = static_cast<int>(r.tone_mapper);
+    if (ImGui::Combo("Tone mapper", &mapper, labels, IM_ARRAYSIZE(labels))) {
+        run("set_render_settings", {{"tone_mapper", render::k_tone_mapper_names[mapper]}});
+    }
+    if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip("How the light is brought into the screen's range. Changes at once,\n"
+                          "also while the game runs, at no cost.\n"
+                          "PBR Neutral: base colours true. AgX: bright colours go gently to white.\n"
+                          "ACES: film-like contrast. Filmic: soft toe and shoulder.\n"
+                          "Gran Turismo: true contrast, soft shoulder. Lottes: bright, long shoulder.\n"
+                          "Reinhard: flat. Unreal classic: punchy, dark shadows. Linear: none, clipped.\n"
+                          "Exposure check: brightness in one-stop colour bands, cyan is middle grey.");
+    }
+    const bool has_white = r.tone_mapper == render::ToneMapper::aces || r.tone_mapper == render::ToneMapper::filmic ||
+                           r.tone_mapper == render::ToneMapper::lottes || r.tone_mapper == render::ToneMapper::reinhard ||
+                           r.tone_mapper == render::ToneMapper::reinhard_luminance;
+    ImGui::BeginDisabled(!has_white);
+    float white = r.tone_white;
+    if (ImGui::SliderFloat("White point", &white, 0.5f, 64.0f, "%.2f", ImGuiSliderFlags_Logarithmic)) {
+        run("set_render_settings", {{"tone_white", std::clamp(white, 0.5f, 64.0f)}});
+    }
+    ImGui::EndDisabled();
+    float contrast = r.tone_contrast;
+    if (ImGui::SliderFloat("Contrast", &contrast, 0.5f, 2.0f, "%.2f")) {
+        run("set_render_settings", {{"tone_contrast", std::clamp(contrast, 0.5f, 2.0f)}});
+    }
+    float saturation = r.tone_saturation;
+    if (ImGui::SliderFloat("Saturation", &saturation, 0.0f, 2.0f, "%.2f")) {
+        run("set_render_settings", {{"tone_saturation", std::clamp(saturation, 0.0f, 2.0f)}});
+    }
+    float compensation = r.exposure_compensation;
+    if (ImGui::SliderFloat("Exposure compensation", &compensation, -10.0f, 10.0f, "%.2f stops")) {
+        run("set_render_settings", {{"exposure_compensation", std::clamp(compensation, -10.0f, 10.0f)}});
+    }
+    bool bloom = r.bloom;
+    if (ImGui::Checkbox("Bloom", &bloom)) {
+        run("set_render_settings", {{"bloom", bloom}});
+    }
+    ImGui::SameLine();
+    float bloom_strength = r.bloom_strength;
+    ImGui::BeginDisabled(!r.bloom);
+    if (ImGui::SliderFloat("##bloom_strength", &bloom_strength, 0.0f, 0.3f, "strength %.3f")) {
+        run("set_render_settings", {{"bloom_strength", std::clamp(bloom_strength, 0.0f, 1.0f)}});
+    }
+    ImGui::EndDisabled();
+    ImGui::TextDisabled("The look is a view setting: Reset look, not Ctrl+Z, undoes it.");
+    if (ImGui::Button("Reset look")) {
+        run("set_render_settings", {{"tone_mapper", "pbr_neutral"},
+                                    {"tone_white", 6.0},
+                                    {"tone_contrast", 1.0},
+                                    {"tone_saturation", 1.0},
+                                    {"exposure_compensation", 0.0},
+                                    {"bloom", true},
+                                    {"bloom_strength", 0.04}});
+    }
 }
 
 void EditorPanels::draw_weather() {

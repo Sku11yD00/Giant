@@ -534,6 +534,8 @@ void register_script_commands(ai::CommandRegistry& registry, EditorState& state)
 void register_mod_commands(ai::CommandRegistry& registry, EditorState& state);
 // list_panels, show_panel, set_editor_layout (editor_layout.h).
 void register_layout_commands(ai::CommandRegistry& registry, EditorState& state);
+// select_entity, pick_entity, focus_entity, duplicate_entities (viewport_pick.h).
+void register_viewport_commands(ai::CommandRegistry& registry, EditorState& state);
 // The person's answer to EditorState::mods_scripts_request, given in the editor's window (the panels'
 // button) and on purpose by no command: a command may come from an AI or a script. Allows the scripts
 // of the mod and world the request named, or not; the request is gone either way. What to tell the person.
