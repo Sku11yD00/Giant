@@ -33,14 +33,15 @@ public:
     ScatterWorld& operator=(const ScatterWorld&) = delete;
 
     // Once a frame (the placer calls it): swaps in features made, and starts making them again
-    // when the world the graphs look at changed.
-    void update(const world::Scene& scene);
+    // when the world the graphs of `layers` look at changed. `layers`: as placed
+    // (world::placed_layers: the subgraphs they run expanded).
+    void update(const world::Scene& scene, std::span<const world::ScatterLayer> layers);
     // Blocks until the world as the scene has it now is in (tests and tools; never in a frame).
-    void finish(const world::Scene& scene);
+    void finish(const world::Scene& scene, std::span<const world::ScatterLayer> layers);
 
     const Features& features() const { return m_features; }
     // The features when they are the scene's world as it is now (made and in), else null.
-    Features current(const world::Scene& scene) const;
+    Features current(const world::Scene& scene, std::span<const world::ScatterLayer> layers) const;
     u64 serial() const { return m_serial; } // another each time features swap in or mark() marks
     // The areas changed after `serial` (grown by the reach), or none when they are not all kept
     // (then look at every cell: only those whose stamp changed are placed again).

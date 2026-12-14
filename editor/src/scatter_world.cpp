@@ -70,13 +70,13 @@ void ScatterWorld::note(std::span<const world::ScatterArea> areas, bool all, dou
     }
 }
 
-void ScatterWorld::update(const world::Scene& scene) {
+void ScatterWorld::update(const world::Scene& scene, std::span<const world::ScatterLayer> layers) {
     // The layers may reach further than when the making in flight started (their placements are
     // made again with what is in now): its changes are grown by the furthest.
-    if (m_in_flight) m_reach = std::max(m_reach, world::scatter_world_reach(scene.scatter));
+    if (m_in_flight) m_reach = std::max(m_reach, world::scatter_world_reach(layers));
     take_made();
-    if (m_in_flight || !world::scatter_world_changed(m_seen, scene, scene.scatter)) return;
-    world::ScatterFeatureInputs inputs = world::scatter_feature_inputs(scene, scene.scatter);
+    if (m_in_flight || !world::scatter_world_changed(m_seen, scene, layers)) return;
+    world::ScatterFeatureInputs inputs = world::scatter_feature_inputs(scene, layers);
     // Other kinds looked at (the layers changed): everything; else where the shapes differ.
     const auto kinds = [](const world::ScatterFeatureInputs& i) {
         bool sea = false;
@@ -85,7 +85,7 @@ void ScatterWorld::update(const world::Scene& scene) {
     };
     m_pending_all = kinds(inputs) != kinds(m_seen);
     m_pending = world::scatter_world_changes(m_seen, inputs);
-    m_reach = world::scatter_world_reach(scene.scatter);
+    m_reach = world::scatter_world_reach(layers);
     m_seen = inputs;
     m_in_flight = true;
     m_jobs.submit(m_done, [this, inputs = std::move(inputs)] {
@@ -95,16 +95,16 @@ void ScatterWorld::update(const world::Scene& scene) {
     });
 }
 
-void ScatterWorld::finish(const world::Scene& scene) {
+void ScatterWorld::finish(const world::Scene& scene, std::span<const world::ScatterLayer> layers) {
     for (int k = 0; k < 2; ++k) { // (a change seen while one was being made is made next)
-        update(scene);
+        update(scene, layers);
         m_jobs.wait(m_done);
         take_made();
     }
 }
 
-ScatterWorld::Features ScatterWorld::current(const world::Scene& scene) const {
-    if (m_in_flight || world::scatter_world_changed(m_seen, scene, scene.scatter)) return nullptr;
+ScatterWorld::Features ScatterWorld::current(const world::Scene& scene, std::span<const world::ScatterLayer> layers) const {
+    if (m_in_flight || world::scatter_world_changed(m_seen, scene, layers)) return nullptr;
     return m_features;
 }
 
