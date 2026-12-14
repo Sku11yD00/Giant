@@ -2497,7 +2497,8 @@ void cs_bounce(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID, uint i
                 high = max(high, gs_bounce_at[i].xyz);
             }
         }
-        if (same_count > 0.0 && length(high - low) > max(k_bounce_near, k_bounce_far * length(low))) {
+        // (And only all of them: one alone, beside an edge, may lie a voxel off.)
+        if (same_count < 0.999 || length(high - low) > max(k_bounce_near, k_bounce_far * length(low))) {
             same_count = 0.0;
         }
         float3 world;
