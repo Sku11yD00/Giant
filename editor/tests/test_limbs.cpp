@@ -130,7 +130,9 @@ GIANT_TEST("limbs: a giant with no body of its own gets a body for each bone thi
     f.frame();
     const u32 first = f.limbs.stats().bodies;
     GIANT_CHECK(first > 0 && first <= 2 * k_limbs_a_frame);
-    f.frames(0.2);
+    // (Her hulls' shapes are made within a millisecond a frame, her capsules standing in till
+    // then: a slow (debug) build's take more frames.)
+    f.frames(1.5);
     const LimbState::Stats st = f.limbs.stats();
     GIANT_CHECK(st.giants == 1 && st.bodies >= 12 && st.bodies == f.limbs.bodies_of(id) && st.waiting == 0 && st.left_out == 0);
     GIANT_CHECK(f.limbs.bodies_of(bodied) == 0); // (its `body` is not none: left to whatever body that gives it)
@@ -211,10 +213,12 @@ GIANT_TEST("limbs: bodies are made again as she grows, a few a frame, and the ha
     GIANT_CHECK(f.run("set_animation", {{"id", id}, {"clip", "idle"}}).ok);
     f.simulate();
     GIANT_CHECK(f.growth.grow(f.state.scene, id, 20.0f, 0.0).empty());
-    f.frames(0.3);
+    // (As above: a slow build's hull shapes take more frames, its capsules standing in and made
+    // first.)
+    f.frames(1.5);
     const u32 all = f.limbs.stats().bodies;
     const u64 made = f.limbs.stats().made;
-    GIANT_CHECK(all >= 12 && made == all);
+    GIANT_CHECK(all >= 12 && made >= all && f.limbs.stats().waiting == 0);
     // Growing a little: not made again (under a twentieth).
     GIANT_CHECK(f.growth.grow(f.state.scene, id, 20.5f, 0.0).empty());
     f.frames(0.2);
