@@ -40,6 +40,7 @@
 #include "giant/core/math.h"
 #include "giant/core/types.h"
 #include "giant/platform/input.h"
+#include "giant/world/scene.h"
 
 #include <chrono>
 #include <memory>
@@ -56,7 +57,7 @@ struct EditorState;
 
 class GameMenus {
 public:
-    enum class Menu : u8 { none, pause, saves, settings, main, loading };
+    enum class Menu : u8 { none, pause, saves, settings, main, loading, controls };
     static const char* to_string(Menu menu);
 
     // Its screens loaded on `state.game_ui` (none: nothing shown).
@@ -169,6 +170,19 @@ public:
     void wait();
     static constexpr usize k_rows = 8;
 
+    // The Controls page (pause menu and main menu): the player's own keys, then the keys the world
+    // binds that have a label (world::KeyBind::label), by key, k_control_rows at most (the rest
+    // counted under them). `keys` as the player reads them ("G", "Page Up", "F1").
+    struct Control {
+        std::string keys, what;
+    };
+    static const std::vector<Control>& player_controls();
+    // The world's labelled binds as the page lists them now (all of them, past k_control_rows too).
+    std::vector<Control> bound_controls() const;
+    static constexpr usize k_control_rows = 24;
+    // A key's name as binds keep it ("page_up") as the player reads it ("Page Up").
+    static std::string key_shown(std::string_view name);
+
     // The values the menus' screens show (menu.*, saves.*, slot.N.*,
     // settings.*) set again: done as they change, and after MCP sets values.
     void show_values();
@@ -227,6 +241,7 @@ private:
     std::shared_ptr<Keeper> m_keeper = std::make_shared<Keeper>();
     void write_later();
     std::vector<Slot> m_slots;
+    std::vector<world::KeyBind> m_controls_shown; // the binds the Controls page shows (while it is open)
     std::string m_message;
     bool m_was_playing = false;
     // A load begun from the menus, until it is in or has failed (a game then plays it, or says why not).

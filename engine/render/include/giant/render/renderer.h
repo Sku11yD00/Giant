@@ -169,7 +169,9 @@ inline constexpr u32 k_max_hair_card_looks = 255;
 // lies (white: on top), and the deep ones take less of the lights too, by
 // `depth_shade`. Metal is not used. With multisampling a card's cut-out
 // edge over anything but its own head's other cards takes its share of
-// the pixel, so thin tips fade and do not blink.
+// the pixel, so thin tips fade and do not blink (its cards within 2% of
+// the distance of each other, of one instance, are one surface:
+// RenderSettings::multisampling_hair_layers).
 struct HairCardLook {
     float shine = 1.0f;         // 0 to 4
     float second_shine = 0.6f;  // 0 to 4
@@ -1207,6 +1209,15 @@ struct RenderSettings {
     u32 multisampling_surfaces = 3;
     // (Leaves, a two-sided material with `canopy`, apart: such an instance's samples near in depth
     // are one surface and a leaf's pixel shades one other at most, whatever this says: samples.slang.)
+    // Hair on cards in layers, as leaves are: a hairstyle's cards of one instance within 2% of
+    // the distance of each other are one surface (lit alike), a pixel whose own surface is hair
+    // shades one other at most and any other pixel one hair surface among its others. A head of
+    // cut-out cards is otherwise an edge of three hair surfaces nearly everywhere, each shaded in
+    // full (12 ms of shading at 4K with a giant's hair over half the screen, the owner's
+    // machine, 2026-12-13). The hair's edge against anything else (a face, the sky) stays smooth;
+    // strands over strands are as sharp as the cut-out. Off: the layers are shaded apart, to
+    // compare look and time (docs/architecture.md, "Hair on cards").
+    bool multisampling_hair_layers = true;
     // Samples a pixel the visibility buffer and depth are drawn with: 4 or
     // 8 (anything else: 4). An edge crossing a pixel fades in by that many
     // steps, so with 8 thin far things (trunks, railings) against a bright
@@ -2428,6 +2439,7 @@ private:
     bool m_multisampled = false;        // this frame draws into them
     u32 m_sample_count = 0;             // samples a pixel they were made with (4 or 8; 0: not made)
     u32 m_sample_surfaces = 3;          // RenderSettings::multisampling_surfaces this frame
+    bool m_sample_hair_layers = true;   // RenderSettings::multisampling_hair_layers this frame
     u32 m_samples_failed = 0;           // the count they could not be made with at this size (not tried again until the size changes or multisampling is turned off and on)
     rhi::TextureHandle m_edges;   // SMAA edges (rgba8_unorm)
     rhi::TextureHandle m_weights; // SMAA blend weights (rgba8_unorm)

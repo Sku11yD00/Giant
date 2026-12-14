@@ -956,7 +956,8 @@ an offline cooker can use it without a device.
   Leaves made as triangles of their own (a two-sided material with
   `canopy`: "Trees made from rules") are sorted apart, for by the rule
   above each leaf is a surface and a crown's every pixel an edge of
-  three: samples of one such instance within 2% in depth of its first
+  three (and hair on cards with them, layer on layer of cut-out cards:
+  "Hair on cards"): samples of one such instance within 2% in depth of its first
   are one surface (shown by the triangle most of them see, at its
   depth), a pixel whose own surface is a leaf lists one other at
   most, and one whose own surface is no leaf lists one leaf among its
@@ -3820,8 +3821,17 @@ cut-out edges against anything else are multisampling's, so thin tips
 over a face or the sky fade by their share of a pixel with no blending
 over frames; a card's edge over another card of the same head, a few
 millimetres behind, is one surface to `samples.slang` (as a leaf over
-its neighbour is) and shaded once, so edges inside the hair are as
-sharp as the cut-out. Each eye of a headset draws it as it draws any
+its neighbour is: samples of one hair-card instance within 2% of the
+distance of each other, shown by the card most of them see) and shaded
+once, so edges inside the hair are as sharp as the cut-out; a pixel whose
+own surface is hair lists one other surface at most, and any other pixel
+one hair surface among its others
+(`RenderSettings::multisampling_hair_layers`, on as it comes). Before
+that was so (the rule for one surface's depths running on, half a
+percent, held only for a head seen from afar) nearly every pixel of a
+hairstyle was an edge of three hair surfaces, each shaded in full: 12 ms
+of shading at 4K with a giant's hair over half the screen, the owner's
+RTX 5090, 2026-12-13. Off, to compare: the layers shaded apart. Each eye of a headset draws it as it draws any
 mesh; nothing in it reads the pixel's place or the frame's number. The
 ambient light is the plain material's (no strand lobe for the sky's
 light yet), cards cast the shadows their cut-outs do (no softening for
@@ -4888,6 +4898,43 @@ shape, in the entity's space. A file that cannot be read is the hair's
 `problem`, and is tried again once the setting changes or nothing wears
 it. A file changed on disk is read again only once its old reading has
 been let go.
+
+### Jiggle and soft parts
+
+Soft parts lag behind the body and spring back (`editor/src/jiggle.h`): a
+damped spring per part toward where the pose puts it, driven by how the
+body's motion through the world speeds up and slows down (moving at a
+steady speed, walking or running, it sits where the pose puts it; a start,
+stop, turn or landing swings it), a giant's swinging slower by the square
+root of her height and straying as far for her size; growing and teleports
+(faster than 60 heights a second) shake nothing. Sub-steps are short
+enough for the spring to stay stable at any size. A soft joint, by name
+(`geometry::soft_joint_name`, by whole words: CC's breasts, a rig's glute
+or belly joints; not "Breastplate" or "Button"), moves itself and what
+hangs under it. Buttocks, belly and thighs have no joints on the usual
+rigs, so the import makes them morphs instead (`geometry::add_soft_parts`):
+three targets a part (x, y, z in bind space, the most in its middle and
+fading smoothly to nothing at its edge), found from the hips, legs and arms
+(`find_reach_joints`; the body's root is the joint all four hang from) and
+the skin round them at rest, only on skin carried by that root below the
+chest, or a thigh above its knee (not an arm, a hand hanging beside a
+thigh, a soft joint's skin, the neck, head or hair). A rig with its own
+glute or belly joints keeps those instead. Each frame the part's middle,
+carried by its anchor joint (the one carrying most of its skin), springs,
+and its offset taken back into bind space through the anchor's skin matrix
+sets the three weights (not those `set_morphs` holds); the joints then bend
+that skin as before. A character posed less often than 15 times a second
+(small on screen) or held (a ragdoll) does not jiggle; one whose spring is
+out is posed until it rests. Cost: a spring per part on the CPU (a few
+dozen sub-steps a frame each), and on the GPU up to six more morph entries
+for each vertex of those parts (where two overlap), in the skinning pass
+that already applies morphs; a humanoid that had no morphs now runs that
+pass's morph lookups. A mesh short of morph slots (512) gets the parts that
+fit, both sides of a pair or neither. Left open: a part's shape does not
+change as it moves (a whole patch slides; no squash), skin carried by
+other joints than the anchor turns its move with them (a little shear when
+a hip is bent far), and clothes over those parts move with them only where
+they are one mesh with the skin.
 
 ## Ballistics (W1a)
 
@@ -8537,8 +8584,11 @@ and load, settings), which also route the real mouse and keys to screens.
 - **Menus** (part 4, editor `game_menus.h`): screens made as JSON in code
   (`menu.pause`, `menu.saves`, `menu.settings`, layer 900) and driven by
   values. In play, Esc no longer stops play (`PlayState::escape_stops`
-  off): it opens the pause menu (resume, save, load, settings, quit to
-  editor). While a menu is open over play, `GameMenus::game_seconds` is 0:
+  off): it opens the pause menu (resume, save, load, controls, settings,
+  quit to editor). Controls (`menu.controls`, from the main menu too)
+  lists the player's own keys and, beside them, the world's binds that
+  have a `label` (world::KeyBind), by key, 24 at most and the rest
+  counted. While a menu is open over play, `GameMenus::game_seconds` is 0:
   the frame loop gives that to the player, physics (bullets and dust
   with it), walkers, animation, cloth, swings, weather, scripts and the
   play clock (audio and the UI's own fades keep real time), the mouse is

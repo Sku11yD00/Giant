@@ -478,6 +478,9 @@ void register_game_ui_commands(ai::CommandRegistry& registry, EditorState& state
 
     const auto menu_json = [&state]() {
         const GameMenus& m = *state.menus;
+        Json controls = Json::array();
+        for (const GameMenus::Control& c : GameMenus::player_controls()) controls.push_back({{"keys", c.keys}, {"what", c.what}});
+        for (const GameMenus::Control& c : m.bound_controls()) controls.push_back({{"keys", c.keys}, {"what", c.what}, {"bound", true}});
         Json slots = Json::array();
         for (const GameMenus::Slot& slot : m.slots())
             slots.push_back({{"name", slot.name}, {"info", slot.info}, {"of_this_world", slot.of_this_world}});
@@ -487,6 +490,7 @@ void register_game_ui_commands(ai::CommandRegistry& registry, EditorState& state
                     {"saving", m.saving()},
                     {"paused", m.paused()},
                     {"slots", slots},
+                    {"controls", controls},
                     {"message", m.message()},
                     {"notice", m.notice()},
                     {"loading",
@@ -519,7 +523,9 @@ void register_game_ui_commands(ai::CommandRegistry& registry, EditorState& state
 
     add(registry,
         {"get_menu",
-         "The game's menus over play: `menu` open (none, pause, saves, settings, main, loading; Esc in play opens pause), "
+         "The game's menus over play: `menu` open (none, pause, saves, settings, main, loading, controls; Esc in play opens pause), "
+         "`controls` (what the Controls page lists: the player's own keys, then the world's binds with a label, each `keys` and "
+         "`what`, `bound` true for a bind's), "
          "`loading` (a game being loaded from a menu or about to be played, one loaded in play held still, while it and the "
          "world round the player come in behind the screen menu.loading: `on`, `game` the saved game itself still being read, "
          "the `cells` streaming is still bringing, the `textures` cooking, uploading or reading finer levels, the `ground` "
@@ -537,7 +543,7 @@ void register_game_ui_commands(ai::CommandRegistry& registry, EditorState& state
          "[width, height] in points as last seen while a plain window, `kept_in` the file a game keeps them in, "
          "empty in the editor, and what the program has now: `fullscreen_now` its window's, `vsync_now` as it "
          "started). Its buttons are on the screens "
-         "menu.pause (resume, save, load, settings, quit), menu.saves (slot.0 to slot.7, new, back) and "
+         "menu.pause (resume, save, load, controls, settings, quit), menu.controls (back), menu.saves (slot.0 to slot.7, new, back) and "
          "menu.settings (ui_scale.down/up, fov.down/up, look.down/up, fullscreen.toggle, vsync.toggle, back): press them with ui_click.",
          Json{{"type", "object"}, {"additionalProperties", false}, {"properties", Json::object()}},
          true,
@@ -549,13 +555,13 @@ void register_game_ui_commands(ai::CommandRegistry& registry, EditorState& state
     add(registry,
         {"open_menu",
          "Opens one of the game's menus (as Esc and its buttons would): `menu` none (closes: play goes on), "
-         "pause, saves (`saving` true to save, default false to load: the slots are read now) or settings. "
+         "pause, saves (`saving` true to save, default false to load: the slots are read now), settings or controls (the player's keys and the world's labelled binds). "
          "Over play it pauses the game. Returns get_menu.",
          Json{{"type", "object"},
               {"additionalProperties", false},
               {"required", Json::array({"menu"})},
               {"properties",
-               {{"menu", {{"type", "string"}, {"enum", Json::array({"none", "pause", "saves", "settings"})}}},
+               {{"menu", {{"type", "string"}, {"enum", Json::array({"none", "pause", "saves", "settings", "controls"})}}},
                 {"saving", {{"type", "boolean"}}}}}},
          false,
          [&state, menu_json](const Json& args, CommandContext&) {
@@ -564,6 +570,7 @@ void register_game_ui_commands(ai::CommandRegistry& registry, EditorState& state
              state.menus->open(m == "pause"      ? GameMenus::Menu::pause
                                : m == "saves"    ? GameMenus::Menu::saves
                                : m == "settings" ? GameMenus::Menu::settings
+                               : m == "controls" ? GameMenus::Menu::controls
                                                  : GameMenus::Menu::none,
                                args.value("saving", false));
              return CommandResult::success(menu_json());
