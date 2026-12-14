@@ -194,6 +194,16 @@ GIANT_TEST("eyes: an eye look for the GPU keeps its values in range, the default
     GIANT_CHECK(plain.limbal == 0.15f && plain.limbal_darkness == 0.7f && plain.painted == 0.0f);
     GIANT_CHECK(plain.iris_color[0] == 0.25f && plain.iris_color[2] == 0.55f);
     GIANT_CHECK(plain.cornea_roughness == 0.06f && plain.bulge == 0.3f && plain.shade == 0.5f);
+    GIANT_CHECK(plain.shade_color[0] == 0.0f && plain.white_brightness == 1.0f && plain.iris_brightness == 1.0f);
+    {
+        EyeLook bright;
+        bright.white_brightness = 5.0f;
+        bright.iris_brightness = -1.0f;
+        bright.shade_color = {2.0f, 0.5f, std::numeric_limits<float>::quiet_NaN()};
+        const gpu::EyeLook b = to_gpu(bright);
+        GIANT_CHECK(b.white_brightness == 2.0f && b.iris_brightness == 0.0f);
+        GIANT_CHECK(b.shade_color[0] == 1.0f && b.shade_color[1] == 0.5f && b.shade_color[2] == 0.0f);
+    }
     look.iris_radius = 9.0f;
     look.pupil_radius = 2.0f;
     look.iris_depth = -1.0f;

@@ -92,7 +92,7 @@ struct SceneFrame {
     // Eye materials' looks (render::Material::eye_look), shared and capped
     // the same way.
     std::vector<render::EyeLook> eye_looks;
-    std::vector<u32> eye_key; // each look's twelve key words (MaterialKey bits 29 to 40)
+    std::vector<u32> eye_key; // each look's key words (MaterialKey bits 29 to 40, then the eye's more words: scene_render.cpp's k_eye_key_words)
     // Hair card materials' looks (render::Material::hair_card_look), shared
     // and capped the same way.
     std::vector<render::HairCardLook> hair_card_looks;
@@ -200,8 +200,9 @@ struct SceneFrame {
         // when it is, and their ten values; then skin's detail strength;
         // then skin relief's displacement map's ref, its depth and levels;
         // then hair cards' Character Creator numbers and their maps' refs;
-        // then skin's gloss (k_skin_gloss_word).
-        u32 bits[57 + k_hair_key_more_words];
+        // then skin's gloss (k_skin_gloss_word); then an eye's shade colour and
+        // white's and iris's brightness (k_eye_more_word).
+        u32 bits[62 + k_hair_key_more_words];
         bool operator==(const MaterialKey&) const = default;
     };
     struct MaterialHash {

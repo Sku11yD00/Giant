@@ -738,9 +738,13 @@ struct EyeLook {
     float cornea_roughness;
     float bulge;
     float shade;
+    float shade_color[3]; // linear
+    float white_brightness;
+    float iris_brightness;
+    float pad[3];
 };
-static_assert(sizeof(EyeLook) == 48);
-inline constexpr u32 k_eye_look_bytes = 48; // resolve.slang's
+static_assert(sizeof(EyeLook) == 80);
+inline constexpr u32 k_eye_look_bytes = 80; // resolve.slang's
 
 // A skin look (render::SkinLook, cleaned): resolve.slang's two-lobe
 // highlight and subsurface.slang's spread.

@@ -699,6 +699,9 @@ void write_wind(Json& material, const Material& m) {
         eye["cornea_roughness"] = e.cornea_roughness;
         eye["bulge"] = e.bulge;
         eye["shade"] = e.shade;
+        if (e.shade_color != Vec3{0.0f, 0.0f, 0.0f}) eye["shade_color"] = vec3_json(e.shade_color);
+        if (e.white_brightness != 1.0f) eye["white_brightness"] = e.white_brightness;
+        if (e.iris_brightness != 1.0f) eye["iris_brightness"] = e.iris_brightness;
         material["eye"] = std::move(eye);
     }
     // (Nor hair cards with either: the other alone is kept.)
@@ -2275,6 +2278,9 @@ void read_eye(Reader& r, const std::string& path, Material& material, std::strin
         er.number("cornea_roughness", e.cornea_roughness, 0.045, 1);
         er.number("bulge", e.bulge, 0, 1);
         er.number("shade", e.shade, 0, 1);
+        er.vec3("shade_color", e.shade_color, 0, 1);
+        er.number("white_brightness", e.white_brightness, 0, 2);
+        er.number("iris_brightness", e.iris_brightness, 0, 2);
         er.finish();
         if (er.ok()) material.eye = e;
     }

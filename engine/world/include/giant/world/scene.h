@@ -274,7 +274,11 @@ struct SkinLook {
 // colour as the white. A dark ring `limbal` wide (0 to 0.5 of the iris
 // radius), `limbal_darkness` deep (0 to 1), rims the iris. The eye is wet:
 // its highlight at `cornea_roughness` (0.045 to 1) off a cornea bulging by
-// `bulge` (0 to 1); `shade` (0 to 1) darkens the white toward the lids.
+// `bulge` (0 to 1); `shade` (0 to 1) darkens the white toward the lids,
+// toward `shade_color` (linear; black: darker alone, Character Creator's
+// Eye Corner Darkness Color a warm grey). The white is drawn
+// `white_brightness` (0 to 2) as bright, the iris `iris_brightness` (0 to
+// 2): Character Creator's ScleraBrightness and Iris Color Brightness.
 struct EyeLook {
     float iris_radius = 0.15f;
     float pupil_radius = 0.3f;
@@ -286,6 +290,9 @@ struct EyeLook {
     float cornea_roughness = 0.06f;
     float bulge = 0.3f;
     float shade = 0.5f;
+    Vec3 shade_color{0.0f, 0.0f, 0.0f};
+    float white_brightness = 1.0f;
+    float iris_brightness = 1.0f;
     bool operator==(const EyeLook&) const = default;
 };
 

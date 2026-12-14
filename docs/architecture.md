@@ -3334,10 +3334,18 @@ parts):
   share of the image Character Creator paints it to (0.147 of the JSON's
   "Sclera UV Radius"). The cornea's mesh is drawn as the eye when it has
   a colour map, and the eyeball under it is then no part at all; else
-  the eyeball is the eye and the cornea no part. The lids' shade and the
-  tear line (`RLEyeOcclusion`, `RLEyeTearline`: blended shells) are no
-  parts either: the eye look's own shade stands in. What is no part is
-  not built, posed or counted;
+  the eyeball is the eye and the cornea no part. As Character Creator
+  draws it: the white at "ScleraBrightness" and the iris at "Iris Color
+  Brightness" (0.65 and 0.8 on the owner's character), the limbal ring
+  "Limbus UV Width Color" of "Iris UV Radius" wide, the white darkening
+  toward its corners to "Eye Corner Darkness Color" (bytes as linear),
+  and wet at the lesser of "Sclera Roughness" and "_Iris Roughness"
+  (0.045 at least). The lids' shade (`RLEyeOcclusion`, a blended shell)
+  is no part: the eye look's own shade stands in. What is no part is not
+  built, posed or counted. The tear line (`RLEyeTearline`) is clear glass
+  bending nothing, at its "_Roughness" (0.25): the wet glint along the
+  lids (glass blurs what is behind it by its roughness: a few pixels);
+- skin's gloss: see "Skin at giant sizes";
 - teeth (`RLTeethGum`): non-metal, dimmed by the JSON's "Teeth
   Brightness" as its shader dims them, as rough as its "Front Roughness";
   the tongue (`RLTongue`): flesh, a skin look with less scatter;

@@ -59,7 +59,9 @@ const char* k_json = R"({
                                          "Displacement": {"Texture Path": "textures/eye_Displacement.png"}},
                             "Custom Shader": {"Shader Name": "RLEye", "Variable": {"Iris UV Radius": 0.16}}},
               "Std_Cornea_L": {"Textures": {"Base Color": {"Texture Path": "textures/eye.png"}},
-                               "Custom Shader": {"Shader Name": "RLEye", "Variable": {"Iris UV Radius": 0.16, "Limbus Dark Scale": 8}}},
+                               "Custom Shader": {"Shader Name": "RLEye", "Variable": {"Iris UV Radius": 0.16, "Limbus Dark Scale": 8,
+                                 "Limbus UV Width Color": 0.04, "ScleraBrightness": 0.65, "Iris Color Brightness": 0.8,
+                                 "Eye Corner Darkness Color": [134, 121, 109], "Sclera Roughness": 0.04, "_Iris Roughness": 0.05}}},
               "Std_Skin_Body": {"Custom Shader": {"Shader Name": "RLHair"}}
             }
           },
@@ -223,6 +225,14 @@ GIANT_TEST("character creator: skin, eyes, teeth, tongue and hair take the engin
         // (Painted: where the iris lies in the image, 0.147 of the sclera's 0.93, not the eye's own size.)
         GIANT_CHECK(cornea.eye->painted && std::abs(cornea.eye->iris_radius - 0.147f / 0.93f) < 1e-5f);
         GIANT_CHECK(std::abs(cornea.eye->limbal_darkness - 0.8f) < 1e-6f && cornea.eye->bulge == 0.1f);
+        // As Character Creator draws it: the ring 0.04 of the iris's 0.16 uv wide, the white and
+        // iris dimmer, the corners darkening toward a warm grey, wet at the sclera's 0.04 (the
+        // least the engine draws, 0.045).
+        GIANT_CHECK(std::abs(cornea.eye->limbal - 0.25f) < 1e-6f);
+        GIANT_CHECK(std::abs(cornea.eye->white_brightness - 0.65f) < 1e-6f && std::abs(cornea.eye->iris_brightness - 0.8f) < 1e-6f);
+        GIANT_CHECK(std::abs(cornea.eye->shade_color.x - 134.0f / 255.0f) < 1e-6f &&
+                    std::abs(cornea.eye->shade_color.z - 109.0f / 255.0f) < 1e-6f);
+        GIANT_CHECK(cornea.eye->cornea_roughness == 0.045f);
     }
     GIANT_CHECK(cornea.maps.base_color == folder.at("eye.png"));
     world::Material eyeball;
@@ -231,14 +241,20 @@ GIANT_TEST("character creator: skin, eyes, teeth, tongue and hair take the engin
     world::Material lone;
     part = apply_cc_material(of("Std_Eye_L"), "Std_Eye_L", folder.name, false, false, lone, warnings);
     GIANT_CHECK(!part.hidden && lone.eye.has_value() && lone.eye->bulge == world::EyeLook{}.bulge);
+    // (And with no numbers of its own, the engine's look.)
+    GIANT_CHECK(lone.eye && lone.eye->white_brightness == 1.0f && lone.eye->shade_color == world::EyeLook{}.shade_color &&
+                lone.eye->cornea_roughness == world::EyeLook{}.cornea_roughness);
     world::Material bare;
     CcMaterial no_map = of("Std_Cornea_L");
     no_map.base_color.clear();
     GIANT_CHECK(apply_cc_material(no_map, "Std_Cornea_L", folder.name, false, false, bare, warnings).hidden);
-    // The lids' shade and the tear line: the eye's look gives them.
+    // The lids' shade: the eye's look gives it. The tear line: a wet line of clear glass.
     world::Material shell;
     GIANT_CHECK(apply_cc_material(of("Std_Eye_Occlusion_L"), "Std_Eye_Occlusion_L", folder.name, false, false, shell, warnings).hidden);
-    GIANT_CHECK(apply_cc_material(of("Std_Tearline_L"), "Std_Tearline_L", folder.name, false, false, shell, warnings).hidden);
+    world::Material tear;
+    part = apply_cc_material(of("Std_Tearline_L"), "Std_Tearline_L", folder.name, false, false, tear, warnings);
+    GIANT_CHECK(!part.hidden && part.solid && tear.glass && tear.refraction == 0.0f && tear.roughness == 0.25f);
+    GIANT_CHECK(!tear.skin && !tear.eye && tear.maps.base_color.empty() && tear.base_color.x == 1.0f && tear.base_color.z == 1.0f);
 
     // Teeth are wet and no metal; a tongue is flesh.
     world::Material teeth;
@@ -492,7 +508,7 @@ std::string parts_fbx(const std::vector<std::pair<const char*, int>>& materials)
 
 } // namespace
 
-GIANT_TEST("character creator: a character's parts: skin first, the eye's shells and the eyeball under its cornea no parts at all") {
+GIANT_TEST("character creator: a character's parts: skin first, the lids' shade and the eyeball under its cornea no parts at all") {
     const Folder folder("giant_cc_parts");
     for (const char* file : {"eye.png", "hair.png", "hair_Opacity.png", "lash.png", "lash_Opacity.png", "body_Normal.png",
                              "body_Roughness.png", "body_Metallic.png", "body_AO.png", "pores.png"}) {
@@ -520,10 +536,10 @@ GIANT_TEST("character creator: a character's parts: skin first, the eye's shells
         }
         return nullptr;
     };
-    // Eight parts of the eleven materials: the lids' shade, the tear line and the eyeball are none.
-    GIANT_CHECK(mesh.parts.size() == 8 && part("Std_Eye_Occlusion_L") == nullptr && part("Std_Tearline_L") == nullptr &&
-                part("Std_Eye_L") == nullptr);
-    if (mesh.parts.size() != 8) return;
+    // Nine parts of the eleven materials: the lids' shade and the eyeball are none; the tear line is glass.
+    GIANT_CHECK(mesh.parts.size() == 9 && part("Std_Eye_Occlusion_L") == nullptr && part("Std_Eye_L") == nullptr);
+    GIANT_CHECK(part("Std_Tearline_L") != nullptr && part("Std_Tearline_L")->material && part("Std_Tearline_L")->material->glass);
+    if (mesh.parts.size() != 9) return;
     // The body's skin is the entity's own look, though the hair has more triangles.
     GIANT_CHECK(mesh.parts[0].name == "Std_Skin_Body" && !mesh.parts[0].hidden && !mesh.parts[0].cut_out);
     GIANT_CHECK(mesh.material && mesh.material->skin.has_value() && mesh.material->maps.normal == folder.at("body_Normal.png"));
@@ -559,7 +575,7 @@ GIANT_TEST("character creator: a character's parts: skin first, the eye's shells
         has_cornea = has_cornea || p.name == "Std_Cornea_L";
         eyeball_eye = eyeball_eye || (p.name == "Std_Eye_L" && p.material && p.material->eye.has_value() && !p.material->eye->painted);
     }
-    GIANT_CHECK(!has_cornea && eyeball_eye && again.mesh->parts.size() == 8);
+    GIANT_CHECK(!has_cornea && eyeball_eye && again.mesh->parts.size() == 9);
 }
 
 GIANT_TEST("character creator: a head's wrinkle block: three sets of maps, and rules that name their set and crease") {

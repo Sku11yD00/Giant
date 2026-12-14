@@ -253,7 +253,18 @@ inline ai::Json eye_schema() {
               {"cornea_roughness", number(0.045, 1, "The wet highlight's roughness. Default 0.06.")},
               {"bulge", number(0, 1, "How far the cornea bulges over the iris. Default 0.3.")},
               {"shade", number(0, 1, "Darkens the white toward its edge, where the lids shade it. "
-                                     "Default 0.5.")}}},
+                                     "Default 0.5.")},
+              {"shade_color", {{"type", "array"},
+                               {"items", {{"type", "number"}, {"minimum", 0}, {"maximum", 1}}},
+                               {"minItems", 3},
+                               {"maxItems", 3},
+                               {"description", "The colour the shade darkens the white toward, linear RGB "
+                                               "(Character Creator's Eye Corner Darkness Color). Default "
+                                               "black."}}},
+              {"white_brightness", number(0, 2, "How bright the white is drawn, of its colour "
+                                                "(Character Creator's ScleraBrightness). Default 1.")},
+              {"iris_brightness", number(0, 2, "How bright the iris is drawn, of its colour "
+                                               "(Character Creator's Iris Color Brightness). Default 1.")}}},
             {"description",
              "An eye (characters): a mesh with uvs whose iris is centred at uv (0.5, 0.5). The iris and "
              "pupil show through a clear, wet cornea and shift under it as the eye turns; base_color is "
@@ -281,6 +292,11 @@ inline void apply_eye(const ai::Json& json, std::optional<world::EyeLook>& eye) 
     e.cornea_roughness = json.value("cornea_roughness", e.cornea_roughness);
     e.bulge = json.value("bulge", e.bulge);
     e.shade = json.value("shade", e.shade);
+    if (const auto c = json.find("shade_color"); c != json.end()) {
+        e.shade_color = {(*c)[0].get<float>(), (*c)[1].get<float>(), (*c)[2].get<float>()};
+    }
+    e.white_brightness = json.value("white_brightness", e.white_brightness);
+    e.iris_brightness = json.value("iris_brightness", e.iris_brightness);
     eye = e;
 }
 
@@ -293,7 +309,10 @@ inline ai::Json eye_json(const world::EyeLook& e) {
                   {"iris_color", ai::Json::array({e.iris_color.x, e.iris_color.y, e.iris_color.z})},
                   {"cornea_roughness", e.cornea_roughness},
                   {"bulge", e.bulge},
-                  {"shade", e.shade}};
+                  {"shade", e.shade},
+                  {"shade_color", ai::Json::array({e.shade_color.x, e.shade_color.y, e.shade_color.z})},
+                  {"white_brightness", e.white_brightness},
+                  {"iris_brightness", e.iris_brightness}};
     if (e.painted) j["painted"] = true;
     return j;
 }

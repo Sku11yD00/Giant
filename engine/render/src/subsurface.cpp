@@ -86,6 +86,11 @@ gpu::EyeLook to_gpu(const EyeLook& look) {
     out.cornea_roughness = finite_in(look.cornea_roughness, 0.045f, 1.0f, d.cornea_roughness);
     out.bulge = finite_in(look.bulge, 0.0f, 1.0f, d.bulge);
     out.shade = finite_in(look.shade, 0.0f, 1.0f, d.shade);
+    out.shade_color[0] = finite_in(look.shade_color.x, 0.0f, 1.0f, d.shade_color.x);
+    out.shade_color[1] = finite_in(look.shade_color.y, 0.0f, 1.0f, d.shade_color.y);
+    out.shade_color[2] = finite_in(look.shade_color.z, 0.0f, 1.0f, d.shade_color.z);
+    out.white_brightness = finite_in(look.white_brightness, 0.0f, 2.0f, d.white_brightness);
+    out.iris_brightness = finite_in(look.iris_brightness, 0.0f, 2.0f, d.iris_brightness);
     return out;
 }
 

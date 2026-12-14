@@ -1418,7 +1418,7 @@ void hair_cards(Extras e, Hit s, float3 n, float depth, inout Lobes k, inout flo
     k.strand2 = safe_normalize(strand + out_n * (vary * 0.2 * moved + own + a.z), strand);
 }
 
-static const uint k_eye_look_bytes = 48; // gpu::EyeLook
+static const uint k_eye_look_bytes = 80; // gpu::EyeLook
 static const float k_cornea_index = 1.376;
 
 // What an eye pixel shows (gpu::EyeLook).
@@ -1433,6 +1433,9 @@ struct Eye {
     bool painted;
     float roughness;
     float shade;
+    float3 shade_color;
+    float white_brightness;
+    float iris_brightness;
     float variance; // the cornea's normal's change over the pixel (specular anti-aliasing's)
 };
 
@@ -1454,6 +1457,9 @@ Eye eye_surface(Extras e, inout Hit s, float3 view, inout float3 n) {
     o.painted = true;
     o.roughness = 1.0;
     o.shade = 0.0;
+    o.shade_color = float3(0.0, 0.0, 0.0);
+    o.white_brightness = 1.0;
+    o.iris_brightness = 1.0;
     o.variance = 0.0;
     const uint look = (s.flags >> k_material_look_shift) & 255u;
     // (Seen from behind, a two-sided one: not an eye.)
@@ -1465,6 +1471,8 @@ Eye eye_surface(Extras e, inout Hit s, float3 view, inout float3 n) {
     const float4 a = asfloat(looks.Load4(at));      // iris radius, pupil radius, iris depth, limbal
     const float4 b = asfloat(looks.Load4(at + 16)); // iris colour, painted
     const float4 c = asfloat(looks.Load4(at + 32)); // limbal darkness, cornea roughness, bulge, shade
+    const float4 g = asfloat(looks.Load4(at + 48)); // shade colour, white's brightness
+    const float iris_brightness = asfloat(looks.Load(at + 64));
     const float radius = max(a.x, 1e-3);
     const float2 from_centre = (s.uv - 0.5) / radius;
     const float r = length(from_centre);
@@ -1490,6 +1498,9 @@ Eye eye_surface(Extras e, inout Hit s, float3 view, inout float3 n) {
     o.painted = b.a > 0.5;
     o.roughness = c.y;
     o.shade = c.w;
+    o.shade_color = g.rgb;
+    o.white_brightness = g.a;
+    o.iris_brightness = iris_brightness;
     // Its normal turns by about bulge / radius a uv over the iris: a small
     // far eye's highlight is widened to its pixel, not left to flicker.
     const float turn = r < 1.05 ? c.z / radius : 0.0;
@@ -1510,8 +1521,11 @@ void eye_colors(Eye o, inout float3 base, inout float rough, inout float metal) 
         const float3 iris = o.iris_color * (lerp(0.7, 1.0, smoothstep(o.pupil_radius, 1.0, o.ring)) * pupil);
         base = lerp(iris, base, smoothstep(0.97, 1.03, o.ring));
     }
+    // (The white's and the iris's brightness, as Character Creator's eye draws them.)
+    base *= lerp(o.iris_brightness, o.white_brightness, smoothstep(0.97, 1.03, o.ring));
     const float ring = smoothstep(1.0 - o.limbal, 1.0, o.ring) * (1.0 - smoothstep(1.0, 1.0 + 0.5 * o.limbal + 1e-3, o.ring));
-    base *= (1.0 - o.limbal_darkness * ring) * (1.0 - o.shade * o.edge * o.edge);
+    base *= (1.0 - o.limbal_darkness * ring);
+    base *= lerp(float3(1.0, 1.0, 1.0), o.shade_color, o.shade * o.edge * o.edge);
     rough = o.roughness;
     metal = 0.0;
 }

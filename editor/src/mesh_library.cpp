@@ -619,7 +619,7 @@ MeshLibrary::Loaded MeshLibrary::import(const std::string& path, Mesh* replace) 
         return cc && material != geometry::k_default_material ? cc->find(imported.materials[material].name) : nullptr;
     };
     // What of it is not drawn at all is no part (it would be posed and counted for nothing):
-    // the lids' shade and the tear line, which the eye's look gives; the eyeball under a cornea
+    // the lids' shade, which the eye's look gives (the tear line is drawn: wet glass); the eyeball under a cornea
     // drawn as the eye; a cornea with no colour map (the eyeball is then the eye).
     std::vector<u8> undrawn(imported.materials.size(), 0);
     if (cc) {
@@ -627,7 +627,7 @@ MeshLibrary::Loaded MeshLibrary::import(const std::string& path, Mesh* replace) 
             const CcMaterial* material = cc_of(static_cast<u16>(m));
             if (material == nullptr) continue;
             const std::string& name = imported.materials[m].name;
-            if (material->shader == CcShader::eye_occlusion || material->shader == CcShader::tearline) {
+            if (material->shader == CcShader::eye_occlusion) {
                 undrawn[m] = 1;
             } else if (material->shader == CcShader::eye && cc_is_cornea(name)) {
                 if (cc_is_file(folder, imported.materials[m].base_color_image.path) || cc_is_file(folder, material->base_color)) {
