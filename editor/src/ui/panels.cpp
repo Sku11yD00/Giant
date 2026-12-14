@@ -1901,6 +1901,54 @@ void EditorPanels::draw_look() {
         run("set_render_settings", {{"bloom_strength", std::clamp(bloom_strength, 0.0f, 1.0f)}});
     }
     ImGui::EndDisabled();
+    ImGui::SeparatorText("HDR screen");
+    bool hdr = r.hdr_output;
+    if (ImGui::Checkbox("HDR output", &hdr)) {
+        run("set_render_settings", {{"hdr_output", hdr}});
+    }
+    if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip("HDR10 output where this window's screen is in HDR mode.\n"
+                          "The picture is as on an SDR screen up to the middle tones;\n"
+                          "highlights (sun, sky, lamps, fire) go on up to the screen's peak.");
+    }
+    const rhi::DisplayInfo& screen = m_state.display;
+    if (m_state.scene_stats.hdr) {
+        ImGui::SameLine();
+        ImGui::TextColored(ImVec4(0.4f, 1.0f, 0.5f, 1.0f), "on, up to %.0f nits", m_state.scene_stats.hdr_peak_nits);
+    } else if (r.hdr_output && !screen.hdr_capable) {
+        ImGui::SameLine();
+        ImGui::TextDisabled("(turn on Use HDR in Windows' display settings)");
+    } else if (r.hdr_output) {
+        ImGui::SameLine();
+        ImGui::TextDisabled("(the screen refused HDR10: showing SDR)");
+    }
+    ImGui::BeginDisabled(!r.hdr_output);
+    float paper = r.hdr_paper_white_nits;
+    if (ImGui::SliderFloat("Paper white (nits)", &paper, 80.0f, 1000.0f, "%.0f")) {
+        run("set_render_settings", {{"hdr_paper_white_nits", std::clamp(paper, 80.0f, 1000.0f)}});
+    }
+    if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip("How bright white paper and the UI are on an HDR screen. Raise it in a bright room.");
+    }
+    bool own_peak = r.hdr_peak_nits > 0.0f;
+    if (ImGui::Checkbox("Set the peak myself", &own_peak)) {
+        const float screen_peak = screen.peak_nits >= 400.0f ? screen.peak_nits : 1000.0f;
+        run("set_render_settings", {{"hdr_peak_nits", own_peak ? std::min(screen_peak, 10000.0f) : 0.0f}});
+    }
+    if (!own_peak) {
+        ImGui::SameLine();
+        if (screen.peak_nits > 0.0f) {
+            ImGui::TextDisabled("(the screen says %.0f nits)", screen.peak_nits);
+        } else {
+            ImGui::TextDisabled("(the screen does not say: 1000 nits)");
+        }
+    } else {
+        float peak = r.hdr_peak_nits;
+        if (ImGui::SliderFloat("Peak (nits)", &peak, 400.0f, 10000.0f, "%.0f", ImGuiSliderFlags_Logarithmic)) {
+            run("set_render_settings", {{"hdr_peak_nits", std::clamp(peak, 400.0f, 10000.0f)}});
+        }
+    }
+    ImGui::EndDisabled();
     ImGui::TextDisabled("The look is a view setting: Reset look, not Ctrl+Z, undoes it.");
     if (ImGui::Button("Reset look")) {
         run("set_render_settings", {{"tone_mapper", "pbr_neutral"},

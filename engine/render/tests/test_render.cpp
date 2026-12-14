@@ -11,6 +11,7 @@
 #include <cstddef>
 #include <cstdlib>
 #include <cstdio>
+#include <cstring>
 #include <limits>
 #include <set>
 #include <string>
@@ -5975,6 +5976,119 @@ GIANT_TEST("render: d3d12 bloom spreads a bright light round it; AgX keeps grey 
     frame.settings.tone_contrast = 1.0f;
     frame.settings.tone_white = 6.0f;
     frame.settings.tone_saturation = 1.0f;
+    GIANT_CHECK(!w.device->device_lost());
+    GIANT_CHECK(w.device->validation_errors() == 0);
+}
+
+namespace {
+// An HDR10 pixel (rgb10a2_unorm, PQ) back to nits, its three channels.
+std::array<float, 3> hdr10_nits(const std::vector<u8>& image, u32 width, u32 x, u32 y) {
+    const usize i = (static_cast<usize>(y) * width + x) * 4;
+    if (image.size() < i + 4) {
+        return {0.0f, 0.0f, 0.0f};
+    }
+    u32 v = 0;
+    std::memcpy(&v, image.data() + i, 4);
+    std::array<float, 3> out{};
+    for (u32 c = 0; c < 3; ++c) {
+        const float e = static_cast<float>((v >> (10u * c)) & 1023u) / 1023.0f;
+        const float p = std::pow(e, 1.0f / 78.84375f);
+        const float y_ = std::pow(std::max(p - 0.8359375f, 0.0f) / (18.8515625f - 18.6875f * p), 1.0f / 0.1593017578125f);
+        out[c] = y_ * 10000.0f;
+    }
+    return out;
+}
+} // namespace
+
+GIANT_TEST("render: d3d12 HDR10 output keeps the SDR picture's middle and carries highlights past paper white") {
+    WarpScene w;
+    if (!w.make()) {
+        return; // not on Windows
+    }
+    // The bloom test's scene: a grey ground and a blazing white ball.
+    std::vector<Instance> instances(2);
+    instances[0].mesh = w.renderer->builtin(BuiltinMesh::plane);
+    instances[0].scale = {200.0f, 1.0f, 200.0f};
+    instances[0].always_mesh = true;
+    instances[0].material = 0;
+    instances[1].mesh = w.renderer->builtin(BuiltinMesh::sphere);
+    instances[1].position = {0.0, 0.5, 0.0};
+    instances[1].scale = {1.0f, 1.0f, 1.0f};
+    instances[1].always_mesh = true;
+    instances[1].material = 1;
+    std::vector<Material> materials(2);
+    materials[0].base_color = {0.5f, 0.5f, 0.5f};
+    materials[0].roughness = 0.9f;
+    materials[1].base_color = {0.0f, 0.0f, 0.0f};
+    materials[1].emissive = {200.0f, 200.0f, 200.0f};
+    FrameInput frame;
+    frame.view.position = {0.0, 10.0, 0.0};
+    frame.view.orientation = quat_from_axis_angle({1.0f, 0.0f, 0.0f}, -k_pi * 0.5f);
+    frame.instances = instances;
+    frame.materials = materials;
+    frame.lighting.sun_direction = {0.0f, 1.0f, 0.0f};
+    frame.lighting.sun_light = {0.0f, 0.0f, 0.0f};
+    frame.lighting.sky_light = {0.3f, 0.3f, 0.3f};
+    frame.lighting.ground_light = {0.0f, 0.0f, 0.0f};
+    frame.settings.gi = false;
+    frame.settings.voxel_world = false;
+    frame.settings.shadows = false;
+    frame.settings.reflections = false;
+    frame.settings.auto_exposure = false;
+    frame.settings.bloom = false;
+    frame.settings.antialiasing = true; // SMAA into the HDR10 target too
+    const auto sdr = w.draw(frame, 2);
+    GIANT_CHECK(!w.renderer->last_stats().hdr);
+    const u32 cx = WarpScene::k_w / 2, cy = WarpScene::k_h / 2;
+    const auto ground_sdr = WarpScene::px(sdr, 2, 2);
+    // The same into an HDR10 target: paper white 200 nits, the peak 1000.
+    rhi::TextureDesc t;
+    t.width = WarpScene::k_w;
+    t.height = WarpScene::k_h;
+    t.format = rhi::Format::rgb10a2_unorm;
+    t.usage = rhi::TextureUsage::render_target;
+    w.target = w.device->create_texture(t);
+    GIANT_CHECK(w.target.valid());
+    frame.settings.hdr_paper_white_nits = 200.0f;
+    frame.display_peak_nits = 1000.0f;
+    const auto hdr = w.draw(frame, 2);
+    const RenderStats& stats = w.renderer->last_stats();
+    GIANT_CHECK(stats.hdr && stats.hdr_peak_nits == 1000.0f && stats.hdr_paper_white_nits == 200.0f);
+    const auto ground = hdr10_nits(hdr, WarpScene::k_w, 2, 2);
+    const auto ball = hdr10_nits(hdr, WarpScene::k_w, cx, cy);
+    // The SDR ground's sRGB byte as light, times the paper white.
+    const float sdr_linear = std::pow((static_cast<float>(ground_sdr[1]) / 255.0f + 0.055f) / 1.055f, 2.4f);
+    std::printf("HDR10: ground %.1f %.1f %.1f nits (SDR %d: %.1f), ball %.0f nits\n", ground[0], ground[1], ground[2],
+                ground_sdr[1], sdr_linear * 200.0f, ball[1]);
+    GIANT_CHECK(std::abs(ground[1] - sdr_linear * 200.0f) < 0.08f * sdr_linear * 200.0f + 1.0f); // the middle kept
+    GIANT_CHECK(std::abs(ground[0] - ground[1]) < 0.03f * ground[1] + 0.5f &&
+                std::abs(ground[2] - ground[1]) < 0.03f * ground[1] + 0.5f); // grey kept grey
+    GIANT_CHECK(ball[1] > 400.0f && ball[1] <= 1000.0f * 1.02f); // past paper white, held under the peak
+    // A peak set by hand wins over the screen's.
+    frame.settings.hdr_peak_nits = 600.0f;
+    const auto ball600 = hdr10_nits(w.draw(frame, 2), WarpScene::k_w, cx, cy);
+    GIANT_CHECK(ball600[1] > 300.0f && ball600[1] <= 600.0f * 1.02f && w.renderer->last_stats().hdr_peak_nits == 600.0f);
+    frame.settings.hdr_peak_nits = 0.0f;
+    // Supersampling averages the light, not the PQ code: the ground stays as bright.
+    frame.settings.supersampling = 2.0f;
+    const auto ground_super = hdr10_nits(w.draw(frame, 2), WarpScene::k_w, 2, 2);
+    std::printf("HDR10 supersampled: ground %.1f nits\n", ground_super[1]);
+    GIANT_CHECK(std::abs(ground_super[1] - ground[1]) < 0.05f * ground[1] + 1.0f);
+    frame.settings.supersampling = 1.0f;
+    // A coloured highlight keeps its hue: a red lamp stays red, not pink.
+    materials[1].emissive = {200.0f, 40.0f, 10.0f};
+    const auto red = hdr10_nits(w.draw(frame, 2), WarpScene::k_w, cx, cy);
+    std::printf("HDR10 red ball: %.0f %.0f %.0f nits\n", red[0], red[1], red[2]);
+    GIANT_CHECK(red[0] > 400.0f && red[0] > 2.0f * red[1] && red[1] > red[2]);
+    materials[1].emissive = {200.0f, 200.0f, 200.0f};
+    // The exposure check and the voxel view (debug views) draw into it without trouble.
+    frame.settings.tone_mapper = ToneMapper::exposure_bands;
+    w.draw(frame, 1);
+    frame.settings.tone_mapper = ToneMapper::pbr_neutral;
+    frame.settings.voxel_world = true;
+    frame.settings.debug_view = DebugView::voxels;
+    w.draw(frame, 2);
+    GIANT_CHECK(w.renderer->last_stats().hdr);
     GIANT_CHECK(!w.device->device_lost());
     GIANT_CHECK(w.device->validation_errors() == 0);
 }

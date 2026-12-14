@@ -1121,6 +1121,17 @@ struct RenderSettings {
     float tone_white = 6.0f;
     float tone_contrast = 1.0f;
     float tone_saturation = 1.0f;
+    // HDR output. hdr_output: asks the window for HDR10 back buffers where
+    // the screen is in HDR mode (the editor's swap chain follows it; the
+    // renderer draws HDR whenever its target is rgb10a2_unorm). Its
+    // picture: the tone mapped image as on an SDR screen up to the middle
+    // of the curve, the highlights carried on up to the screen's peak.
+    // hdr_paper_white_nits: how bright white paper (SDR white, the UI) is
+    // (80 to 1000, default 200). hdr_peak_nits: the brightest shown (400
+    // to 10000; 0, the default: the screen's own, 1000 when it does not say).
+    bool hdr_output = true;
+    float hdr_paper_white_nits = 200.0f;
+    float hdr_peak_nits = 0.0f;
     // Night vision (lit views): by night (the light from above as dim as
     // the moon's), what the moon and the night sky light loses its colour
     // as eyes see in the dark, going a cool grey; lamplit and glowing
@@ -1427,6 +1438,9 @@ struct FrameInput {
     Lighting lighting;
     Sky sky;
     RenderSettings settings;
+    // The screen's brightest, nits (rhi::DisplayInfo::peak_nits; 0: not
+    // known): HDR output's peak when RenderSettings::hdr_peak_nits is 0.
+    float display_peak_nits = 0.0f;
     std::span<const Instance> instances;
     // Optional. When given, the cells cover `instances` end to end, in
     // order, and the renderer looks for changes only in the cells that
@@ -1613,6 +1627,11 @@ struct RenderStats {
     float scene_stops = 0.0f;     // the brightness auto exposure last read (log2 of the light, before exposure)
     bool exposure_measured = false; // a measurement has been read back (scene_stops holds it)
     bool bloom = false;
+    // HDR output (this frame): drawn into an HDR10 target, with the peak
+    // and paper white used (nits).
+    bool hdr = false;
+    float hdr_peak_nits = 0.0f;
+    float hdr_paper_white_nits = 0.0f;
     bool clouds = false;        // clouds marched
     bool cloud_shadows = false; // and their shadows cast
     bool falling = false;       // rain or snow drawn falling
@@ -2127,7 +2146,7 @@ private:
     struct FrameData; // this frame's uploads and descriptors (renderer.cpp)
 
     bool init();
-    bool ensure_targets(u32 width, u32 height, bool super);
+    bool ensure_targets(u32 width, u32 height, bool super, bool hdr);
     void shrink(rhi::CommandList& cmd, rhi::TextureHandle target, const Vec3& background);
     // Multisampling: its targets made (or dropped) for the frame's size and
     // the setting; whether this frame is multisampled. And the pass that
@@ -2359,6 +2378,21 @@ private:
     rhi::PipelineHandle m_smaa_blend;
     rhi::PipelineHandle m_shrink; // supersampling's last step
     rhi::PipelineHandle m_voxel_view;
+    // The same into HDR10 (rgb10a2_unorm) targets, made at init with the
+    // rest (rule 9: switching HDR on makes no pipeline).
+    rhi::PipelineHandle m_smaa_blend_hdr;
+    rhi::PipelineHandle m_shrink_hdr;
+    rhi::PipelineHandle m_voxel_view_hdr;
+    rhi::PipelineHandle m_post_hdr;
+    bool m_hdr = false;         // this frame's target is HDR10
+    struct DisplayNits {
+        float paper = 200.0f;
+        float peak = 1000.0f;
+    };
+    DisplayNits m_display; // this frame's paper white and peak (HDR10)
+    // A colour as the frame's target takes it (clears): PQ encoded for HDR10.
+    Vec3 on_screen(const Vec3& c) const;
+    bool m_targets_hdr = false; // m_color and m_super are rgb10a2_unorm
     rhi::PipelineHandle m_reflect; // screen reflections, into m_scene
     rhi::PipelineHandle m_water_copy; // water (shaders/water.slang): the light under it, then
     rhi::PipelineHandle m_water;      // the surfaces, into m_water_light

@@ -2,6 +2,7 @@
 // in gamma space. Indices and vertices are pulled from this frame's
 // transient memory (no input assembler).
 #include "giant/bindless.slang"
+#include "giant/display.slang"
 
 struct UiPush {
     float2 scale;       // pixels to clip space: (2 / width, -2 / height)
@@ -14,6 +15,7 @@ struct UiPush {
     uint shade;         // rhi::UiShade: 0 plain, 1 signed distance
     float outline;      // sdf: distance units the outline reaches out
     uint outline_color; // sdf: RGBA8
+    float paper_white;  // into an HDR10 target: the UI's white, nits; 0: an rgba8 target
 };
 ConstantBuffer<UiPush> push : register(b0);
 
@@ -38,8 +40,7 @@ VsOut vs_main(uint vertex_id : SV_VertexID) {
     return o;
 }
 
-[shader("pixel")]
-float4 ps_main(VsOut i) : SV_Target {
+float4 ui_colour(VsOut i) {
     const float4 t = read_texture(push.texture).Sample(get_sampler(k_sampler_linear_clamp), i.uv);
     if (push.shade != 1) return i.color * t;
     // Distance to coverage over about a pixel on screen, whatever the size drawn.
@@ -55,4 +56,16 @@ float4 ps_main(VsOut i) : SV_Target {
     const float a = a_fill + a_out;
     if (a <= 0.0) return float4(0.0, 0.0, 0.0, 0.0);
     return float4((i.color.rgb * a_fill + o.rgb * a_out) / a, a);
+}
+
+// Into an HDR10 target: the UI's gamma-space colour as light, its white at
+// the paper white, PQ encoded (blended there, as it is blended in gamma
+// space into rgba8: close to how it looks on an SDR screen).
+[shader("pixel")]
+float4 ps_main(VsOut i) : SV_Target {
+    const float4 c = ui_colour(i);
+    if (push.paper_white <= 0.0) {
+        return c;
+    }
+    return float4(hdr10_encode(srgb_to_linear(c.rgb), push.paper_white), c.a);
 }

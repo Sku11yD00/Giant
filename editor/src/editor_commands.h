@@ -378,6 +378,9 @@ struct EditorState {
     render::RenderSettings render_settings;
     // Last frame's renderer counts, updated by the main loop.
     render::RenderStats scene_stats;
+    // The screen the window is on (HDR mode, brightness), updated by the
+    // main loop from the swap chain.
+    rhi::DisplayInfo display;
     u32 water_broken_lakes = 0; // lakes not drawn: their shore crosses itself (WaterMeshes)
     float water_swell = 0.0f;   // the most the sea's swell rises now (world::swell_most, before a sea's waves)
     FrameTimes frame_times; // updated by the main loop

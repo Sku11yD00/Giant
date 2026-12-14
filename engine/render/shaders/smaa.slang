@@ -19,7 +19,7 @@ struct SmaaPush {
     uint weights;   // the weights pass's output
     uint area;      // area texture (rg in rgba8)
     uint search;    // search texture (r in rgba8)
-    uint pad0;
+    float hdr_white; // HDR10 (PQ) image: 1 / the paper white's signal; 0: sRGB
     uint pad1;
     uint pad2;
 };
@@ -49,10 +49,13 @@ float4 sample_offset(uint texture, float2 coord, int2 offset) {
 }
 
 // Perceptual luma: the image is read as linear light; its square root is
-// close to the gamma-encoded value SMAA's threshold is tuned for.
+// close to the gamma-encoded value SMAA's threshold is tuned for. An HDR10
+// image's PQ signal is perceptual already: taken as it is, over the paper
+// white's (so SDR's range spans 0 to 1 there too).
 float luma(float2 coord) {
     const float3 c = read_texture(push.color).SampleLevel(get_sampler(k_sampler_point_clamp), coord, 0.0).rgb;
-    return sqrt(max(dot(c, float3(0.2126, 0.7152, 0.0722)), 0.0));
+    const float l = max(dot(c, float3(0.2126, 0.7152, 0.0722)), 0.0);
+    return push.hdr_white > 0.0 ? l * push.hdr_white : sqrt(l);
 }
 
 // --- 1. Edges ---------------------------------------------------------------

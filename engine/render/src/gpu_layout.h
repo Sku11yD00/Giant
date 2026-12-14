@@ -59,8 +59,12 @@ struct FrameConstants {
     float grow[4];
     // The tone mapper's look: white point, contrast, saturation (w unused).
     float tone[4];
+    // The screen (tone_map.slang display_output): x 1 for an HDR10 target
+    // (0: sRGB), y the paper white (nits), z the brightest shown over the
+    // paper white (1 or more), w unused.
+    float display[4];
 };
-static_assert(sizeof(FrameConstants) == 544);
+static_assert(sizeof(FrameConstants) == 560);
 inline constexpr float k_no_sea = -1.0e30f;
 
 // 64 bytes, kept on the GPU from frame to frame (InstanceStore). The
@@ -1064,7 +1068,10 @@ struct SmaaPush {
     u32 weights;
     u32 area;
     u32 search;
-    u32 pad[3];
+    // HDR10 (PQ) image: its luma read as it is (already perceptual), over
+    // the paper white's signal (hdr_white: 1 / PQ(paper white)); 0: sRGB.
+    float hdr_white;
+    u32 pad[2];
 };
 static_assert(sizeof(SmaaPush) == 48);
 
@@ -1073,7 +1080,8 @@ struct ShrinkPush {
     float scale[2]; // source texels a target pixel spans, each way
     float size[2];  // the source, texels
     u32 color;
-    u32 pad[3];
+    u32 hdr; // 1: HDR10 (PQ) source and target: decoded, averaged, encoded
+    u32 pad[2];
 };
 static_assert(sizeof(ShrinkPush) == 32);
 

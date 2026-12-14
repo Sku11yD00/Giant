@@ -124,6 +124,7 @@ DXGI_FORMAT resource_format(Format f) {
     case Format::rgba8_unorm:
     case Format::rgba8_srgb: return DXGI_FORMAT_R8G8B8A8_TYPELESS;
     case Format::rgba16_float: return DXGI_FORMAT_R16G16B16A16_FLOAT;
+    case Format::rgb10a2_unorm: return DXGI_FORMAT_R10G10B10A2_UNORM;
     case Format::rgba32_float: return DXGI_FORMAT_R32G32B32A32_FLOAT;
     case Format::r32_float: return DXGI_FORMAT_R32_FLOAT;
     case Format::r32_uint: return DXGI_FORMAT_R32_UINT;
@@ -341,9 +342,20 @@ public:
     u32 height() const override { return m_height; }
     TextureHandle current_texture() const override { return textures[current]; }
     void resize(u32 width, u32 height) override;
+    bool hdr_requested() const override { return hdr_wanted; }
+    bool hdr() const override { return hdr_on; }
+    void set_hdr(bool on) override;
+    bool refresh_display() override;
+    DisplayInfo display() const override { return screen; }
 
     D3D12Device* device = nullptr;
     ComPtr<IDXGISwapChain3> swap_chain;
+    HWND window = nullptr;
+    bool hdr_wanted = false;
+    bool hdr_on = false;   // the back buffers are HDR10 now
+    DisplayInfo screen{};  // the screen the window is most on, as last looked at
+    HMONITOR monitor = nullptr;      // that screen's (looked at again only when it changes or the factory is stale)
+    HMONITOR refused_on = nullptr;   // a screen whose HDR mode the swap chain could not present to (tried once)
     std::array<TextureHandle, k_max_back_buffers> textures{};
     u32 buffer_count = 0;
     u32 current = 0;
@@ -355,6 +367,8 @@ public:
 
     bool acquire_buffers();
     void release_buffers();
+    void look_at_screen();    // fills `screen` from the output the window covers most
+    bool match_buffers();     // HDR10 or sRGB back buffers as hdr_wanted and the screen say; true when changed
 };
 
 class D3D12CommandList final : public CommandList {
@@ -488,6 +502,7 @@ public:
     D3D12_CPU_DESCRIPTOR_HANDLE rtv(u32 slot) const { return m_rtv_heap.cpu(slot); }
     D3D12_CPU_DESCRIPTOR_HANDLE dsv(u32 slot) const { return m_dsv_heap.cpu(slot); }
     PipelineHandle ui_pipeline() const { return m_ui_pipeline; }
+    PipelineHandle ui_hdr_pipeline() const { return m_ui_hdr_pipeline; }
     ID3D12CommandSignature* draw_signature() const { return m_draw_signature.Get(); }
     ID3D12CommandSignature* dispatch_signature() const { return m_dispatch_signature.Get(); }
     ID3D12CommandSignature* mesh_signature() const { return m_mesh_signature.Get(); }
@@ -495,7 +510,7 @@ public:
     bool recording() const { return m_recording; }
     bool check_gpu(HRESULT hr, const char* what);
     void bind_globals(ID3D12GraphicsCommandList* list);
-    TextureHandle add_swap_chain_texture(ComPtr<ID3D12Resource> resource, u32 width, u32 height);
+    TextureHandle add_swap_chain_texture(ComPtr<ID3D12Resource> resource, u32 width, u32 height, bool hdr);
     void remove_swap_chain_texture(TextureHandle texture);
     BufferHandle create_transient_chunk(u32 size);
     // Buffers decay to COMMON when the list that used them finishes (D3D12's
@@ -570,6 +585,7 @@ private:
     ComPtr<ID3D12InfoQueue> m_info_queue; // set when the debug layer runs
     mutable u32 m_validation_errors = 0;
     bool m_tearing_supported = false;
+    UINT m_factory_flags = 0; // to make the factory again when the screens change (HDR switched, plugged)
     bool m_lost = false;
 
     ComPtr<ID3D12RootSignature> m_root;
@@ -671,6 +687,7 @@ private:
     u64 m_timings_frame = 0; // the frame (frames begun) they came from
 
     PipelineHandle m_ui_pipeline;
+    PipelineHandle m_ui_hdr_pipeline; // into HDR10 back buffers (made at init with the other)
     std::vector<BufferHandle> m_decaying; // gpu buffers moved out of COMMON
 
     friend class D3D12SwapChain;
@@ -718,6 +735,7 @@ bool D3D12Device::init(const DeviceDesc& desc) {
     if (!check(CreateDXGIFactory2(factory_flags, IID_PPV_ARGS(&m_factory)), "CreateDXGIFactory2")) {
         return false;
     }
+    m_factory_flags = factory_flags;
     BOOL tearing = FALSE;
     if (SUCCEEDED(m_factory->CheckFeatureSupport(DXGI_FEATURE_PRESENT_ALLOW_TEARING, &tearing,
                                                  sizeof(tearing)))) {
@@ -993,7 +1011,10 @@ bool D3D12Device::init_globals() {
     ui.blend = BlendMode::alpha;
     ui.name = "UI";
     m_ui_pipeline = create_pipeline(ui);
-    return m_ui_pipeline.valid();
+    ui.color_formats[0] = Format::rgb10a2_unorm;
+    ui.name = "UI (HDR10)";
+    m_ui_hdr_pipeline = create_pipeline(ui);
+    return m_ui_pipeline.valid() && m_ui_hdr_pipeline.valid();
 }
 
 D3D12Device::~D3D12Device() {
@@ -1018,6 +1039,7 @@ D3D12Device::~D3D12Device() {
         frame.chunks.clear();
     }
     destroy(m_ui_pipeline);
+    destroy(m_ui_hdr_pipeline);
     m_retired.clear();
     if (m_fence_event != nullptr) {
         CloseHandle(m_fence_event);
@@ -1999,11 +2021,11 @@ void D3D12Device::destroy(TextureHandle handle) {
 }
 
 TextureHandle D3D12Device::add_swap_chain_texture(ComPtr<ID3D12Resource> resource, u32 width,
-                                                  u32 height) {
+                                                  u32 height, bool hdr) {
     DxTexture t;
     t.desc.width = width;
     t.desc.height = height;
-    t.desc.format = Format::rgba8_srgb;
+    t.desc.format = hdr ? Format::rgb10a2_unorm : Format::rgba8_srgb;
     t.desc.usage = TextureUsage::render_target;
     t.desc.name = "back buffer";
     t.state = ResourceState::present;
@@ -2015,10 +2037,11 @@ TextureHandle D3D12Device::add_swap_chain_texture(ComPtr<ID3D12Resource> resourc
         return {};
     }
     D3D12_RENDER_TARGET_VIEW_DESC rtv{};
-    rtv.Format = DXGI_FORMAT_R8G8B8A8_UNORM_SRGB;
+    rtv.Format = hdr ? DXGI_FORMAT_R10G10B10A2_UNORM : DXGI_FORMAT_R8G8B8A8_UNORM_SRGB;
     rtv.ViewDimension = D3D12_RTV_DIMENSION_TEXTURE2D;
     m_device->CreateRenderTargetView(resource.Get(), &rtv, m_rtv_heap.cpu(t.rtv));
-    rtv.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+    // (HDR10: the UI writes the same PQ values through the same view.)
+    rtv.Format = hdr ? DXGI_FORMAT_R10G10B10A2_UNORM : DXGI_FORMAT_R8G8B8A8_UNORM;
     m_device->CreateRenderTargetView(resource.Get(), &rtv, m_rtv_heap.cpu(t.ui_rtv));
     t.resource = std::move(resource);
     return m_textures.add(std::move(t));
@@ -2237,7 +2260,113 @@ std::unique_ptr<SwapChain> D3D12Device::create_swap_chain(const SwapChainDesc& d
         return nullptr;
     }
     sc->valid = true;
+    sc->window = hwnd;
+    sc->hdr_wanted = desc.hdr;
+    sc->look_at_screen();
+    sc->match_buffers();
     return sc;
+}
+
+void D3D12SwapChain::look_at_screen() {
+    if (window == nullptr) {
+        return;
+    }
+    // Cheap most times: the window's screen, by the monitor it is most on.
+    // The outputs are walked only when that changed or the factory went
+    // stale (HDR switched on in Windows, a screen plugged in: a factory
+    // made before keeps telling of the screens as they were).
+    const HMONITOR now_on = MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST);
+    const bool fresh = device->m_factory->IsCurrent() != FALSE;
+    if (fresh && now_on == monitor && monitor != nullptr) {
+        return;
+    }
+    if (!fresh) {
+        ComPtr<IDXGIFactory6> remade;
+        if (SUCCEEDED(CreateDXGIFactory2(device->m_factory_flags, IID_PPV_ARGS(&remade)))) {
+            device->m_factory = std::move(remade);
+        }
+        refused_on = nullptr; // (the screen's mode may have changed: worth trying again)
+    }
+    monitor = now_on;
+    // That screen's output, on any adapter (a laptop's may hang off the other GPU).
+    ComPtr<IDXGIAdapter1> adapter;
+    for (UINT a = 0; device->m_factory->EnumAdapters1(a, &adapter) != DXGI_ERROR_NOT_FOUND; ++a) {
+        ComPtr<IDXGIOutput> output;
+        for (UINT o = 0; adapter->EnumOutputs(o, &output) != DXGI_ERROR_NOT_FOUND; ++o) {
+            ComPtr<IDXGIOutput6> output6;
+            DXGI_OUTPUT_DESC1 desc{};
+            if (FAILED(output.As(&output6)) || FAILED(output6->GetDesc1(&desc)) || desc.Monitor != now_on) {
+                continue;
+            }
+            screen.hdr_capable = desc.ColorSpace == DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020;
+            screen.peak_nits = desc.MaxLuminance;
+            screen.full_frame_nits = desc.MaxFullFrameLuminance;
+            return;
+        }
+    }
+    // (Not found: what was known is kept.)
+}
+
+bool D3D12SwapChain::match_buffers() {
+    const bool want = hdr_wanted && screen.hdr_capable && refused_on != monitor;
+    if (want == hdr_on && valid) {
+        return false;
+    }
+    device->wait_idle();
+    if (device->device_lost()) {
+        return false;
+    }
+    const UINT flags = allow_tearing ? DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING : 0;
+    const auto make = [&](bool hdr) {
+        release_buffers();
+        hdr_on = hdr;
+        // (The size kept: the window's own may have changed, and is the next resize's.)
+        if (!device->check_gpu(swap_chain->ResizeBuffers(buffer_count, m_width, m_height,
+                                                         hdr ? DXGI_FORMAT_R10G10B10A2_UNORM : k_swap_chain_format, flags),
+                               "ResizeBuffers (HDR)")) {
+            return false;
+        }
+        return acquire_buffers();
+    };
+    valid = make(want);
+    if (valid && want) {
+        // Asked only once the buffers are 10-bit: DXGI answers for the format they are.
+        UINT support = 0;
+        if (FAILED(swap_chain->CheckColorSpaceSupport(DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020, &support)) ||
+            (support & DXGI_SWAP_CHAIN_COLOR_SPACE_SUPPORT_FLAG_PRESENT) == 0) {
+            log_warning("rhi", "d3d12: the screen is in HDR mode but the swap chain cannot show HDR10 there; SDR");
+            refused_on = monitor; // not tried again on this screen until the screens change
+            valid = make(false);
+        }
+    }
+    if (valid) {
+        device->check_gpu(swap_chain->SetColorSpace1(hdr_on ? DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020
+                                                            : DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709),
+                          "SetColorSpace1");
+        log_info("rhi", hdr_on ? "d3d12: HDR10 output on" : "d3d12: SDR output");
+    } else {
+        log_error("rhi", "d3d12: switching the back buffers for HDR failed; frames are skipped until the next "
+                         "successful resize");
+    }
+    return true;
+}
+
+void D3D12SwapChain::set_hdr(bool on) {
+    GIANT_ASSERT(!device->recording(), "set_hdr inside a frame");
+    if (on == hdr_wanted) {
+        return;
+    }
+    hdr_wanted = on;
+    if (on) {
+        look_at_screen();
+    }
+    match_buffers();
+}
+
+bool D3D12SwapChain::refresh_display() {
+    GIANT_ASSERT(!device->recording(), "refresh_display inside a frame");
+    look_at_screen();
+    return match_buffers();
 }
 
 D3D12SwapChain::~D3D12SwapChain() {
@@ -2258,7 +2387,7 @@ bool D3D12SwapChain::acquire_buffers() {
         if (!check(swap_chain->GetBuffer(i, IID_PPV_ARGS(&buffer)), "GetBuffer")) {
             return false;
         }
-        textures[i] = device->add_swap_chain_texture(std::move(buffer), m_width, m_height);
+        textures[i] = device->add_swap_chain_texture(std::move(buffer), m_width, m_height, hdr_on);
         if (!textures[i].valid()) {
             return false;
         }
@@ -2916,11 +3045,15 @@ void D3D12CommandList::draw_ui(TextureHandle target, const UiFrame& ui) {
     GIANT_ASSERT(!m_in_pass, "draw_ui opens its own pass");
     DxTexture* t = m_device.texture(target);
     GIANT_ASSERT(t != nullptr && t->ui_rtv != k_no_descriptor &&
-                     (t->desc.format == Format::rgba8_unorm || t->desc.format == Format::rgba8_srgb),
-                 "draw_ui needs a live rgba8 render target");
+                     (t->desc.format == Format::rgba8_unorm || t->desc.format == Format::rgba8_srgb ||
+                      t->desc.format == Format::rgb10a2_unorm),
+                 "draw_ui needs a live rgba8 or rgb10a2 render target");
     if (t == nullptr) {
         return;
     }
+    const bool hdr = t->desc.format == Format::rgb10a2_unorm;
+    const float paper_white =
+        std::isfinite(ui.paper_white_nits) ? std::clamp(ui.paper_white_nits, 80.0f, 1000.0f) : 200.0f;
     u64 vertex_count = 0;
     u64 index_count = 0;
     for (const UiDrawList& list : ui.lists) {
@@ -2972,7 +3105,7 @@ void D3D12CommandList::draw_ui(TextureHandle target, const UiFrame& ui) {
     const float h = static_cast<float>(t->desc.height);
     const D3D12_VIEWPORT viewport{0.0f, 0.0f, w, h, 0.0f, 1.0f};
     m_list->RSSetViewports(1, &viewport);
-    set_pipeline(m_device.ui_pipeline());
+    set_pipeline(hdr ? m_device.ui_hdr_pipeline() : m_device.ui_pipeline());
 
     struct UiPush {
         float scale[2];
@@ -2985,6 +3118,7 @@ void D3D12CommandList::draw_ui(TextureHandle target, const UiFrame& ui) {
         u32 shade;
         float outline;
         u32 outline_color;
+        float paper_white; // ui.slang: 0 for an rgba8 target
     };
     static_assert(sizeof(UiVertex) == 20, "ui.slang reads 20-byte vertices");
 
@@ -3028,6 +3162,7 @@ void D3D12CommandList::draw_ui(TextureHandle target, const UiFrame& ui) {
             push.shade = static_cast<u32>(cmd.shade);
             push.outline = std::isfinite(cmd.outline) ? std::clamp(cmd.outline, 0.0f, 0.5f) : 0.0f;
             push.outline_color = cmd.outline_color;
+            push.paper_white = hdr ? paper_white : 0.0f;
             set_push_constants(&push, sizeof(push));
             flush_push(false);
             m_list->DrawInstanced(cmd.index_count, 1, 0, 0);

@@ -961,6 +961,9 @@ Json render_settings_json(const EditorState& state) {
             {"tone_white", state.render_settings.tone_white},
             {"tone_contrast", state.render_settings.tone_contrast},
             {"tone_saturation", state.render_settings.tone_saturation},
+            {"hdr_output", state.render_settings.hdr_output},
+            {"hdr_paper_white_nits", state.render_settings.hdr_paper_white_nits},
+            {"hdr_peak_nits", state.render_settings.hdr_peak_nits},
             {"clouds", state.render_settings.clouds},
             {"cloud_steps", state.render_settings.cloud_steps},
             {"cloud_shadows", state.render_settings.cloud_shadows},
@@ -1048,6 +1051,13 @@ Json render_settings_json(const EditorState& state) {
                 {"measured", s.exposure_measured},
                 {"scene_stops", s.scene_stops},
                 {"bloom", s.bloom}}},
+              {"hdr",
+               {{"on", s.hdr},
+                {"peak_nits", s.hdr_peak_nits},
+                {"paper_white_nits", s.hdr_paper_white_nits},
+                {"screen_hdr", state.display.hdr_capable},
+                {"screen_peak_nits", state.display.peak_nits},
+                {"screen_full_frame_nits", state.display.full_frame_nits}}},
               {"sky",
                {{"on", s.sky},
                 {"physical", s.physical_sky},
@@ -2509,7 +2519,11 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
          "(Uchimura's), lottes (AMD's), reinhard, reinhard_luminance (hue kept), unreal_classic (Unreal Engine 3's), linear "
          "(none, clipped) or exposure_bands (an exposure check: one-stop colour bands, cyan middle grey). tone_white: the "
          "exposed light that comes out white with aces, filmic, lottes and both reinhards (default 6). tone_contrast: stops from middle "
-         "grey scaled before the curve (default 1: none). tone_saturation: colour after it (default 1; 0 grey). last_frame.exposure has this frame's multiplier and the scene's measured "
+         "grey scaled before the curve (default 1: none). tone_saturation: colour after it (default 1; 0 grey). hdr_output (default on): HDR10 output where the window's screen is in "
+         "HDR mode (Windows' Use HDR): the picture as on an SDR screen up to the middle of the curve, highlights carried on to "
+         "the screen's peak; hdr_paper_white_nits how bright white paper and the UI are (80 to 1000, default 200), "
+         "hdr_peak_nits the brightest shown (400 to 10000; 0, the default: the screen's own). last_frame.hdr says if it is on "
+         "and what the screen is. last_frame.exposure has this frame's multiplier and the scene's measured "
          "brightness in stops. "
          "clouds: with a weather set (set_weather), its clouds marched at half resolution, cloud_steps "
          "steps a ray (default 48; fewer is faster and grainier), and cloud_shadows their shadows on the "
@@ -2596,6 +2610,9 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
                 {"tone_white", number(0.5, 64, "Exposed light that comes out white with aces, filmic, lottes and both reinhards. Default 6.")},
                 {"tone_contrast", number(0.5, 2, "Contrast around middle grey before the tone mapper. Default 1: none.")},
                 {"tone_saturation", number(0, 2, "Colour after the tone mapper. Default 1; 0 grey.")},
+                {"hdr_output", {{"type", "boolean"}}},
+                {"hdr_paper_white_nits", number(80, 1000, "HDR: how bright white paper (SDR white, the UI) is, nits. Default 200.")},
+                {"hdr_peak_nits", number(0, 10000, "HDR: the brightest shown, nits (400 to 10000); 0, the default: the screen's own.")},
                 {"clouds", {{"type", "boolean"}}},
                 {"cloud_steps", {{"type", "integer"}, {"minimum", 8}, {"maximum", 256},
                                  {"description", "Steps a cloud ray. Default 48."}}},
@@ -2652,6 +2669,15 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
                                   "none past the budget. Default 96."}}}}}},
          false,
          [&state](const Json& args, CommandContext&) {
+             // (Checked before anything changes: a refused call leaves every setting as it was.)
+             if (const float peak = args.value("hdr_peak_nits", 0.0f); peak > 0.0f && peak < 400.0f) {
+                 return CommandResult::failure("hdr_peak_nits: 0 (the screen's own) or 400 to 10000");
+             }
+             if (args.contains("tone_mapper") &&
+                 std::find(std::begin(render::k_tone_mapper_names), std::end(render::k_tone_mapper_names),
+                           args["tone_mapper"].get<std::string>()) == std::end(render::k_tone_mapper_names)) {
+                 return CommandResult::failure("unknown tone_mapper: " + args["tone_mapper"].get<std::string>());
+             }
              render::RenderSettings& r = state.render_settings;
              r.lod_error_pixels = args.value("lod_error_pixels", r.lod_error_pixels);
              if (args.contains("debug_view")) {
@@ -2720,17 +2746,16 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
              r.bloom_strength = args.value("bloom_strength", r.bloom_strength);
              r.night_vision = args.value("night_vision", r.night_vision);
              if (args.contains("tone_mapper")) {
-                 const std::string name = args["tone_mapper"].get<std::string>();
                  const auto* const names = std::begin(render::k_tone_mapper_names);
-                 const auto* const found = std::find(names, std::end(render::k_tone_mapper_names), name);
-                 if (found == std::end(render::k_tone_mapper_names)) {
-                     return CommandResult::failure("unknown tone_mapper: " + name);
-                 }
-                 r.tone_mapper = static_cast<render::ToneMapper>(found - names);
+                 r.tone_mapper = static_cast<render::ToneMapper>(
+                     std::find(names, std::end(render::k_tone_mapper_names), args["tone_mapper"].get<std::string>()) - names);
              }
              r.tone_white = args.value("tone_white", r.tone_white);
              r.tone_contrast = args.value("tone_contrast", r.tone_contrast);
              r.tone_saturation = args.value("tone_saturation", r.tone_saturation);
+             r.hdr_output = args.value("hdr_output", r.hdr_output);
+             r.hdr_paper_white_nits = args.value("hdr_paper_white_nits", r.hdr_paper_white_nits);
+             r.hdr_peak_nits = args.value("hdr_peak_nits", r.hdr_peak_nits);
              r.clouds = args.value("clouds", r.clouds);
              r.cloud_steps = args.value("cloud_steps", r.cloud_steps);
              r.cloud_shadows = args.value("cloud_shadows", r.cloud_shadows);
