@@ -2288,3 +2288,23 @@ GIANT_TEST("swell morphs: a breast fills out round (each of its vertices out by 
     // Round: every side out by about its radius, the tip no more than the rest.
     GIANT_CHECK(least > 0.8f * r && most < 1.2f * r);
 }
+
+GIANT_TEST("swell morphs: vertices at one place with split normals move together (no crack)") {
+    anim::Skeleton sk;
+    sk.names = {"CC_Base_Spine02", "CC_Base_R_Breast"};
+    sk.parents = {-1, 0};
+    SkinnedTriangleMesh m;
+    SkinWeights w;
+    w.joints = {1, 0, 0, 0};
+    w.weights = {255, 0, 0, 0};
+    const Vec3 p{0.0f, 1.3f, 0.15f};
+    m.mesh.vertices.push_back({p, {0, 0, 1}});
+    m.mesh.vertices.push_back({p, Vec3{0.70710678f, 0.0f, 0.70710678f}}); // (the same place, another normal)
+    m.mesh.vertices.push_back({{0.0f, 1.3f, 0.05f}, {0, 0, -1}});
+    m.mesh.vertices.push_back({{0.05f, 1.3f, 0.1f}, {1, 0, 0}});
+    for (usize i = 0; i < m.mesh.vertices.size(); ++i) m.weights.push_back(w);
+    GIANT_CHECK(add_swell_morphs(sk, m) == 1 && m.morphs.size() == 1);
+    if (m.morphs.size() != 1 || m.morphs[0].deltas.size() < 2) return;
+    GIANT_CHECK(m.morphs[0].deltas[0].vertex == 0 && m.morphs[0].deltas[1].vertex == 1);
+    GIANT_CHECK(length(m.morphs[0].deltas[0].position - m.morphs[0].deltas[1].position) < 1e-6f);
+}

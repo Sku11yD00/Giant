@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <unordered_map>
 
 namespace giant::geometry {
 
@@ -356,15 +357,37 @@ usize add_swell_morphs(const anim::Skeleton& skeleton, SkinnedTriangleMesh& mesh
         }
         const float radius = static_cast<float>(far / total);
         if (!(radius > 0.0f) || !std::isfinite(radius)) continue;
+        // Vertices at one place (split normals, a seam between materials) move as one: their normals
+        // summed and their most weight, by the place (welded within a thousandth of the radius).
+        struct Place {
+            Vec3 normal{};
+            float weight = 0.0f;
+        };
+        std::unordered_map<u64, Place> places;
+        const float cell = 1e-3f * radius;
+        const auto key = [cell](const Vec3& p) {
+            const auto q = [cell](float x) { return static_cast<u64>(static_cast<i64>(std::llround(x / cell)) & 0x1FFFFF); };
+            return q(p.x) | (q(p.y) << 21) | (q(p.z) << 42);
+        };
+        for (usize v = 0; v < vertices.size(); ++v) {
+            if (!(weight[v] > 0.0f)) continue;
+            Place& at = places[key(vertices[v].position)];
+            at.normal += vertices[v].normal;
+            at.weight = std::max(at.weight, weight[v]);
+        }
         MorphTarget& t = mesh.morphs.emplace_back();
         t.name = std::string(k_swell_morph_prefix) + skeleton.names[breasts[b]];
         for (usize v = 0; v < vertices.size(); ++v) {
-            const float x = saturate(weight[v] / most);
+            if (!(weight[v] > 0.0f)) continue;
+            const Place& at = places[key(vertices[v].position)];
+            const float x = saturate(at.weight / most);
             const float s = x * x * (3.0f - 2.0f * x); // (smooth to nothing at its edge)
             if (!(s > 1e-3f)) continue;
             const Vec3 from = vertices[v].position - middle;
             const float away = length(from);
-            Vec3 way = vertices[v].normal + (away > 1e-6f * radius ? from / away : Vec3{}) * 0.35f;
+            const float nl = length(at.normal);
+            const Vec3 normal = nl > 1e-6f ? at.normal / nl : vertices[v].normal;
+            Vec3 way = normal + (away > 1e-6f * radius ? from / away : Vec3{}) * 0.35f;
             const float wl = length(way);
             if (!(wl > 1e-6f)) continue;
             t.deltas.push_back({static_cast<u32>(v), way * (s * radius / wl), {}});
