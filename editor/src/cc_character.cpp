@@ -19,6 +19,10 @@ constexpr usize k_max_cc_materials = 4096;
 // The depth a Character Creator displacement map's whole range spans at Strength 100, metres:
 // a person's pores and fine wrinkles (its own scale is not in the export; a guess to tune).
 constexpr double k_cc_displacement_metres = 0.002;
+// Skin's gloss from Character Creator's Specular (Reallusion's Unity importer's
+// CombineSpecularToSmoothness): Specular^power, at most `most`.
+constexpr double k_cc_gloss_most = 0.897; // (its MAX_SMOOTHNESS)
+constexpr double k_cc_gloss_power = 0.1568201; // ln(0.897) / ln(0.5): Specular 0.5 reaches the most
 
 std::filesystem::path from_utf8(const std::string& text) {
     return std::filesystem::path(std::u8string(text.begin(), text.end()));
@@ -476,6 +480,17 @@ CcPart apply_cc_material(const CcMaterial& cc, std::string_view name, const std:
         skin.detail_tiling = unit(tiling, 1.0, 256.0);
         // (Character Creator's own depth for its fine normals: 0.4 on a face, 0.8 on a body.)
         skin.detail_strength = unit(cc.number("MicroNormal Strength", 1.0), 0.0, 1.0);
+        // How glossy, as Reallusion's own Unity importer makes it: its Specular as a ceiling on
+        // the smoothness (Specular^0.157, at most 0.897, which Specular 0.5 reaches), times
+        // 1 less its roughness scales (Micro Roughness Scale and Unmasked Roughness Scale, both
+        // over the whole skin). Taken plainly, the roughness map left skin wet and oily (the
+        // owner's PC, 2026-12-14). A Specular of 0 (a head exported with baked skin) or none: 0.5.
+        {
+            const double specular = cc.number("_Specular", 0.5);
+            const double ceiling = std::min(std::pow(specular > 0.0 ? specular : 0.5, k_cc_gloss_power), k_cc_gloss_most);
+            const double scales = 1.0 - cc.number("Micro Roughness Scale", 0.0) - cc.number("Unmasked Roughness Scale", 0.0);
+            skin.gloss = unit(ceiling * scales, 0.0, 1.0);
+        }
         if (cc.scatter_radius) skin.scatter = unit(*cc.scatter_radius * 0.01, 0.0005, 0.1); // (centimetres)
         skin.strength = strength;
         // Skin relief's heights: Character Creator's Displacement channel, its Strength (0 to

@@ -76,7 +76,7 @@ struct SceneFrame {
     std::vector<render::SkinLook> skin_looks;
     std::vector<u32> skin_detail;
     std::vector<u32> skin_displacement;
-    std::vector<u32> skin_key; // each look's key words (k_skin_key_words: MaterialKey bits 19 to 27, then 52 to 55)
+    std::vector<u32> skin_key; // each look's key words (k_skin_key_words: MaterialKey bits 19 to 27, 52 to 55, then its gloss)
     // Faces with expression wrinkles (FaceWrinkles): an animated entity whose mesh has them
     // takes a slot (at most render::k_max_skin_wrinkles; later ones show none), its head's
     // skin look names it, and pose_faces fills its grid from the entity's pose each frame.
@@ -199,8 +199,9 @@ struct SceneFrame {
         // eye: 1 when it is, and its twelve values; then hair cards: 1
         // when it is, and their ten values; then skin's detail strength;
         // then skin relief's displacement map's ref, its depth and levels;
-        // then hair cards' Character Creator numbers and their maps' refs.
-        u32 bits[56 + k_hair_key_more_words];
+        // then hair cards' Character Creator numbers and their maps' refs;
+        // then skin's gloss (k_skin_gloss_word).
+        u32 bits[57 + k_hair_key_more_words];
         bool operator==(const MaterialKey&) const = default;
     };
     struct MaterialHash {

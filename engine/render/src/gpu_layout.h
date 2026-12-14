@@ -754,7 +754,7 @@ struct SkinLook {
     float detail_tiling;
     u32 wrinkles; // byte offset of its SkinWrinkles in the looks' buffer (0xFFFFFFFF: none)
     float detail_strength; // 0 to 1
-    u32 pad1;
+    float gloss;           // 0 to 1
     u32 pad2;
     // Skin relief (relief.slang): the displacement map (read descriptor;
     // rhi::k_no_descriptor: none), mesh units its whole range spans, and

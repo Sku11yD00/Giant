@@ -125,6 +125,9 @@ inline ai::Json skin_schema() {
                                                 "(Character Creator's MicroNormal Strength). Seen so close "
                                                 "its texels grow past a pixel (a giant's skin), finer copies "
                                                 "fade in below. Default 1.")},
+              {"gloss", number(0, 1, "How glossy the skin is: its roughness is 1 - gloss times "
+                                     "(1 - the material's), so 1 keeps the material's and less is "
+                                     "rougher. Character Creator skin imports about 0.85. Default 1.")},
               {"detail_green_down", {{"type", "boolean"},
                                      {"description", "The detail map was made for DirectX. Default false."}}},
               {"displacement", {{"type", "string"},
@@ -187,6 +190,7 @@ inline std::string apply_skin(const ai::Json& json, std::optional<world::SkinLoo
     s.transmission = json.value("transmission", s.transmission);
     s.detail_tiling = json.value("detail_tiling", s.detail_tiling);
     s.detail_strength = json.value("detail_strength", s.detail_strength);
+    s.gloss = json.value("gloss", s.gloss);
     s.detail_green_down = json.value("detail_green_down", s.detail_green_down);
     s.displacement_depth = json.value("displacement_depth", s.displacement_depth);
     s.relief_levels = json.value("relief_levels", s.relief_levels);
@@ -212,6 +216,7 @@ inline ai::Json skin_json(const world::SkinLook& s) {
                   {"transmission", s.transmission},
                   {"detail_tiling", s.detail_tiling},
                   {"detail_strength", s.detail_strength},
+                  {"gloss", s.gloss},
                   {"displacement_depth", s.displacement_depth},
                   {"relief_levels", s.relief_levels}};
     if (!s.displacement.empty()) j["displacement"] = s.displacement;

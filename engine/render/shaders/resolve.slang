@@ -173,6 +173,7 @@ struct Hit {
     float radius;
     float scale; // the instance's largest scale
     bool always_mesh; // never a far-field stand-in (terrain tiles)
+    float detail_variance; // skin's detail bumps too fine to draw, as normal_variance's (skin_detail sets it)
 };
 
 Hit no_hit() {
@@ -196,6 +197,7 @@ Hit no_hit() {
     h.radius = 0.0;
     h.scale = 1.0;
     h.always_mesh = false;
+    h.detail_variance = 0.0;
     return h;
 }
 
@@ -1045,6 +1047,18 @@ uint skin_look_at(Extras e, uint flags) {
 // the same seen square on. (The copies fade in by the longer axis, as
 // before: at grazing angles fewer are in at all.)
 //
+// A giant's pores keep a person's size: the map's bumps (and its copies')
+// are drawn 1/scale as deep on a character's skin (k_material_skin_sized)
+// drawn `scale` times a person's. What is not drawn, because of that or
+// because the map's texels are finer than a pixel (its levels average its
+// slopes away: at a person's size and usual distances, nearly all of
+// them), is not lost: it roughens the highlight instead (`lost`, as
+// normal_variance's: a share of k_detail_slope_variance, the slopes'
+// spread, by depth squared). Drawn whole at a giant's size, the pores
+// were centimetres across, an orange peel whose highlight glittered as
+// she walked; averaged away at a person's, the skin read wet and oily
+// (the owner's PC, 2026-12-14).
+//
 // `edge`: one of a multisampled edge pixel's other surfaces, a share of one
 // pixel: the copies and mean as any pixel (where skin meets skin the band
 // is as bumpy as either side), the map itself plainly (one read in place
@@ -1056,6 +1070,9 @@ static const float2 k_detail_layer_turn = float2(-0.7374, 0.6755); // cos, sin o
 static const float k_detail_uv_steps = 2097152.0; // 2^21: texels across the uvs a float uv still steps
 static const float k_detail_least_fade = 0.0625; // a copy's weight from 0 here (of the way it comes in) to whole
 static const float k_detail_copy_aniso = 2.0;    // a copy's level: the longer axis counts at most this times the shorter
+// The mean square of a detail map's slopes (R and G, -1 to 1, about their mean): Character
+// Creator's skin micro normal map (4096 square) measures 0.070.
+static const float k_detail_slope_variance = 0.07;
 
 // `bump` (x, y along the tangent frame turned to `n`, z along `n`) as a normal.
 float3 detail_bent(Hit s, float3 n, float3 bump) {
@@ -1066,17 +1083,21 @@ float3 detail_bent(Hit s, float3 n, float3 bump) {
 
 float2 turned(float2 v, float2 by) { return float2(v.x * by.x - v.y * by.y, v.x * by.y + v.y * by.x); }
 
-float3 skin_detail(Extras e, Hit s, float3 n, bool edge) {
+float3 skin_detail(Extras e, Hit s, float3 n, bool edge, out float lost) {
+    lost = 0.0;
     const uint at = skin_look_at(e, s.flags);
     if (at == 0xFFFFFFFFu) {
         return n;
     }
     ByteAddressBuffer looks = read_buffer(e.skin_looks);
     const uint2 d = looks.Load2(at + 24);
-    const float strength = asfloat(looks.Load(at + 36));
-    if (d.x == k_no_texture || !(strength > 0.0)) {
+    const float whole = asfloat(looks.Load(at + 36));
+    if (d.x == k_no_texture || !(whole > 0.0)) {
         return n;
     }
+    // (A giant's: her pores a person's size, drawn 1/scale as deep.)
+    const bool sized = (s.flags & k_material_skin_sized) != 0u && s.scale > 1.0;
+    const float strength = sized ? whole / s.scale : whole;
     Texture2D<float4> map = read_texture_nonuniform(d.x);
     const SamplerState wrap = get_sampler(k_sampler_anisotropic_wrap);
     const float tiling = asfloat(d.y);
@@ -1089,6 +1110,10 @@ float3 skin_detail(Extras e, Hit s, float3 n, bool edge) {
     map.GetDimensions(0u, w, h, levels);
     const float2 size = float2(max(w, 1u), max(h, 1u));
     const float own_texels = texels_per_pixel(dx, dy, size);
+    // (What is drawn of the bumps' spread: the depth drawn, and of the map's texels a pixel
+    // holds, about one in that many (their mean's spread over the pixel's).)
+    const float drawn = strength / whole * min(1.0, 1.0 / max(own_texels, 1e-6));
+    lost = 2.0 * k_detail_slope_variance * whole * whole * saturate(1.0 - drawn * drawn);
     if (!(own_texels < 1.0)) {
         // (Its texels a pixel or finer: the map as any normal map.)
         const float2 xy = map.SampleGrad(wrap, uv, dx, dy).rg * 2.0 - 1.0;
@@ -1529,7 +1554,7 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
                      bool own, bool screen, inout float4 lent, inout bool lendable, inout SunLent sun_lent) {
     const uint2 pixel = uint2(position.xy);
     const bool hit = vis.x != 0;
-    float variance = normal_change;
+    float variance = normal_change + s.detail_variance;
     // The far field: past far_start the meshes are left out (the CPU drops
     // instances wholly beyond it) and the voxel world stands in, in front
     // of whatever mesh is drawn there (lit views only).
@@ -1726,6 +1751,8 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
         const float2 b = asfloat(looks.Load2(skin_at + 16));
         lobes.on = true;
         lobes.scale = a.zw;
+        // (Its gloss: rougher by 1 - gloss of its smoothness, gpu::SkinLook::gloss.)
+        rough = 1.0 - asfloat(looks.Load(skin_at + 40)) * (1.0 - saturate(rough));
         lobes.mix = b.x;
         // (A character's: over as much of her as of a person, whatever her size; within what
         // the look itself may be, src/subsurface.cpp's to_gpu.)
@@ -2099,7 +2126,7 @@ Shaded shade_pixel(float4 position, bool spread) {
     Hit s = no_hit();
     if (vis.x != 0u) {
         s = surface_at(f, extras, position, vis);
-        s.shading_n = skin_detail(extras, s, skin_wrinkle_normal(extras, s, bent_normal(s, false)), false);
+        s.shading_n = skin_detail(extras, s, skin_wrinkle_normal(extras, s, bent_normal(s, false)), false, s.detail_variance);
     }
     // Every pixel of the quad reaches this, drawn or not. The shading
     // normal's change: a normal map's bumps widen the highlight too.
@@ -2159,7 +2186,7 @@ Shaded shade_pixel(float4 position, bool spread) {
                 h = surface_at(f, extras, through, v);
                 // (A share of the pixel: skin's own normal map and its detail map read plainly, but
                 // the detail's finer copies as any pixel's.)
-                h.shading_n = skin_detail(extras, h, skin_wrinkle_normal(extras, h, bent_normal(h, true)), true);
+                h.shading_n = skin_detail(extras, h, skin_wrinkle_normal(extras, h, bent_normal(h, true)), true, h.detail_variance);
                 beside = vis.x != 0u && abs(length(h.world) - own_far) <= max(0.25, 0.01 * own_far);
             }
             // (The own surface's change of normal stands in on the same instance.)

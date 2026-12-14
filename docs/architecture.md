@@ -3702,6 +3702,24 @@ in `resolve.slang`, costing nothing at a person's size and usual distances:
   steps them (a high tiling on a big map gets fewer). Streaming a sharper
   level in changes the texels a pixel at once, so a copy's fade can step
   in one frame up close (not a flicker: once).
+- Pores keep a person's size, and what is not drawn roughens instead. On
+  a character's skin drawn `scale` times a person's (k_material_skin_sized,
+  scale over 1) the map's bumps and its copies are drawn 1/scale as deep.
+  What is not drawn, by that or because the map's texels are finer than a
+  pixel (its levels average its slopes away: at a person's size and usual
+  distances, nearly all of them; about one in the texels a pixel stays),
+  goes into the highlight's width as specular AA's variance
+  (`Hit::detail_variance`: 2 x 0.07, the mean square slope of Character
+  Creator's micro normal map, x depth^2 x the share not drawn). Before
+  (the owner's PC, 2026-12-14): at 20x, 2 m from her thigh, the pores
+  were centimetres across, an orange peel whose highlight glittered as
+  she walked; at a person's size the skin read wet and oily. Costs no
+  read.
+- Skin's `gloss` (0 to 1): roughness 1 - gloss x (1 - the material's), on
+  every skin pixel. A Character Creator import takes Reallusion's own
+  Unity importer's mapping: Specular^0.157 (at most 0.897, Specular 0.5)
+  times 1 - Micro Roughness Scale - Unmasked Roughness Scale (the owner's
+  character: 0.847, the body's median roughness 0.39 becoming 0.48).
 - `bent_normal` reads a skin material's own normal map through a cubic
   B-spline (`sample_smooth`, four bilinear reads of its largest level)
   where its texels are wider than a pixel (fully from two pixels a texel),

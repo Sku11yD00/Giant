@@ -62,6 +62,7 @@ gpu::SkinLook to_gpu(const SkinLook& look, u32 detail, u32 displacement) {
     out.detail_normal = detail;
     out.detail_tiling = finite_in(look.detail_tiling, 1.0f, 256.0f, 16.0f);
     out.detail_strength = finite_in(look.detail_strength, 0.0f, 1.0f, 1.0f);
+    out.gloss = finite_in(look.gloss, 0.0f, 1.0f, 1.0f);
     out.wrinkles = 0xFFFFFFFFu; // (the renderer places them)
     out.displacement = displacement;
     out.displacement_depth = finite_in(look.displacement_depth, 0.0f, 1.0f, 0.0f);

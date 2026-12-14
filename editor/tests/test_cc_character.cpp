@@ -45,7 +45,8 @@ const char* k_json = R"({
                 "Custom Shader": {
                   "Shader Name": "RLSkin",
                   "Image": {"MicroNormal": {"Texture Path": "textures/pores.png"}},
-                  "Variable": {"MicroNormal Tiling": 25, "MicroNormal Strength": 0.4, "Skin Color": [255, 200, 180], "Odd": "text"}
+                  "Variable": {"MicroNormal Tiling": 25, "MicroNormal Strength": 0.4, "Skin Color": [255, 200, 180], "Odd": "text",
+                               "_Specular": 0.6, "Micro Roughness Scale": 0.166, "Unmasked Roughness Scale": -0.11}
                 },
                 "Subsurface Scatter": {"Falloff": [255, 94, 66], "Radius": 1.5}
               },
@@ -119,7 +120,7 @@ GIANT_TEST("character creator: the export's JSON is read by material: its maps, 
     GIANT_CHECK(skin.base_color == "textures/body_Diffuse.png" && skin.normal == "textures/body_Normal.png");
     GIANT_CHECK(skin.roughness == "textures/body_Roughness.png" && skin.metallic == "textures/body_Metallic.png");
     GIANT_CHECK(skin.occlusion == "textures/body_AO.png" && skin.opacity.empty() && skin.micro_normal == "textures/pores.png");
-    GIANT_CHECK(skin.number("MicroNormal Tiling", 0.0) == 25.0 && skin.number("Odd", -1.0) == -1.0 && skin.numbers.size() == 2);
+    GIANT_CHECK(skin.number("MicroNormal Tiling", 0.0) == 25.0 && skin.number("Odd", -1.0) == -1.0 && skin.numbers.size() == 5);
     GIANT_CHECK(skin.scatter_radius && *skin.scatter_radius == 1.5);
     GIANT_CHECK(skin.displacement == "textures/body_Displacement.png" && skin.displacement_strength == 50.0);
     // A game's files take skin's displacement maps along, and no other's (only skin's relief reads one).
@@ -195,6 +196,9 @@ GIANT_TEST("character creator: skin, eyes, teeth, tongue and hair take the engin
     if (body.skin) {
         GIANT_CHECK(body.skin->detail_normal == folder.at("pores.png") && body.skin->detail_tiling == 25.0f);
         GIANT_CHECK(std::abs(body.skin->detail_strength - 0.4f) < 1e-6f); // (Character Creator's MicroNormal Strength)
+        // Gloss as Reallusion's Unity importer: Specular 0.6^0.157 (at most 0.897), times
+        // 1 - 0.166 + 0.11 for its roughness scales.
+        GIANT_CHECK(std::abs(body.skin->gloss - 0.897f * 0.944f) < 1e-4f);
         GIANT_CHECK(std::abs(body.skin->scatter - 0.015f) < 1e-6f);
         // Skin relief's heights: the Displacement channel, its Strength (50 of 100) of 2 mm.
         GIANT_CHECK(body.skin->displacement == folder.at("body_Displacement.png"));
@@ -206,7 +210,8 @@ GIANT_TEST("character creator: skin, eyes, teeth, tongue and hair take the engin
     world::Material nails;
     apply_cc_material(of("Std_Nails"), "Std_Nails", folder.name, false, false, nails, warnings);
     GIANT_CHECK(nails.skin.has_value() && nails.skin->detail_normal.empty() && nails.skin->detail_tiling == 20.0f &&
-                nails.skin->detail_strength == 1.0f && nails.skin->displacement.empty() &&
+                nails.skin->detail_strength == 1.0f && std::abs(nails.skin->gloss - 0.897f) < 1e-4f &&
+                nails.skin->displacement.empty() &&
                 nails.skin->displacement_depth == 0.0f && warnings.empty());
 
     // The cornea with a colour map is the eye; the eyeball under it is then not drawn.

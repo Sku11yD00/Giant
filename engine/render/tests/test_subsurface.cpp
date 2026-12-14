@@ -69,7 +69,16 @@ GIANT_TEST("subsurface: a skin look for the GPU keeps its values in range, its d
     GIANT_CHECK(plain.scatter == 0.012f && plain.strength == 1.0f && plain.lobe_mix == 0.15f);
     GIANT_CHECK(plain.lobe_roughness[0] == 0.75f && plain.lobe_roughness[1] == 1.3f);
     GIANT_CHECK(plain.transmission == 1.0f && plain.detail_normal == 7u && plain.detail_tiling == 16.0f);
-    GIANT_CHECK(plain.detail_strength == 1.0f);
+    GIANT_CHECK(plain.detail_strength == 1.0f && plain.gloss == 1.0f);
+    look.gloss = 0.85f;
+    GIANT_CHECK(to_gpu(look, 7u).gloss == 0.85f);
+    look.gloss = 2.0f;
+    GIANT_CHECK(to_gpu(look, 7u).gloss == 1.0f);
+    look.gloss = -1.0f;
+    GIANT_CHECK(to_gpu(look, 7u).gloss == 0.0f);
+    look.gloss = std::numeric_limits<float>::quiet_NaN();
+    GIANT_CHECK(to_gpu(look, 7u).gloss == 1.0f);
+    look.gloss = 1.0f;
     look.scatter = 500.0f; // (a giant's goes to 100)
     look.strength = -1.0f;
     look.lobe_roughness[0] = 0.0f;

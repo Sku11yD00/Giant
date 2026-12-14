@@ -234,6 +234,10 @@ std::optional<Surface> surface_from_string(std::string_view name);
 // `detail_strength` (0 to 1) as deep as the map's. Seen so close that the
 // map's texels grow past a pixel (a giant's skin), finer copies of it fade
 // in below, so the skin never turns soft however large it is drawn.
+// `gloss` (0 to 1) is how glossy the skin is of its roughness map's
+// smoothness: roughness 1 - gloss * (1 - the material's), so 1 keeps the
+// material's and less is rougher (Character Creator's Specular and
+// roughness scales: their importers' "smoothness max", about 0.85).
 // Relief (skinned characters near the camera; architecture.md, "Skin
 // relief"): their triangles are cut finer where their edges pass a few
 // pixels on screen, each edge into at most 2^`relief_levels` (0 to 6; 0:
@@ -251,6 +255,7 @@ struct SkinLook {
     std::string detail_normal;
     float detail_tiling = 16.0f;
     float detail_strength = 1.0f;
+    float gloss = 1.0f;
     bool detail_green_down = false; // the detail map is DirectX-authored
     std::string displacement;
     float displacement_depth = 0.0f;
