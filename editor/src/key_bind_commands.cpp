@@ -31,6 +31,7 @@ Json binds_json(const EditorState& state) {
     for (const world::KeyBind& b : state.scene.key_binds) {
         Json args = Json::parse(b.args, nullptr, false);
         Json one{{"key", b.key}, {"command", b.command}, {"args", args.is_object() ? std::move(args) : Json::object()}};
+        if (!b.label.empty()) one["label"] = b.label;
         // (One a file had that bind_key would not have made: it does not run.)
         if (std::string refusal = key_bind_refusal(b); !refusal.empty()) one["refused"] = std::move(refusal);
         binds.push_back(std::move(one));
@@ -81,7 +82,9 @@ void register_key_bind_commands(ai::CommandRegistry& registry, EditorState& stat
          "command runs once a press (not while held; shift may be down, ctrl, alt or super not), not while a "
          "menu is open or a text field has the keys, in the frame of the press (what it costs is that "
          "frame's), and as a game's own logic does: nothing goes on the undo history, and what it returns is "
-         "dropped. A press whose command fails is logged and shown by get_key_binds `last`. At most 64 binds, "
+         "dropped. A press whose command fails is logged and shown by get_key_binds `last`. `label` says what it "
+         "does in the player's words (\"she grows\", at most 80 bytes on one line): the pause menu's Controls page "
+         "lists the binds that have one, by key, beside the player's own keys. At most 64 binds, "
          "args of at most 2048 bytes. Saved with the scene or world. Undoable. Returns get_key_binds's report.",
          Json{{"type", "object"},
               {"additionalProperties", false},
@@ -89,7 +92,8 @@ void register_key_bind_commands(ai::CommandRegistry& registry, EditorState& stat
               {"properties",
                {{"key", key_schema()},
                 {"command", {{"type", "string"}, {"minLength", 1}, {"maxLength", 64}}},
-                {"args", {{"type", "object"}}}}}},
+                {"args", {{"type", "object"}}},
+                {"label", {{"type", "string"}, {"maxLength", world::k_max_key_bind_label}}}}}},
          false,
          [&state, &registry](const Json& args, CommandContext& context) {
              world::KeyBind bind;
@@ -97,6 +101,7 @@ void register_key_bind_commands(ai::CommandRegistry& registry, EditorState& stat
              bind.command = args["command"].get<std::string>();
              const Json bound_args = args.contains("args") ? args["args"] : Json::object();
              bind.args = bound_args.dump();
+             bind.label = args.value("label", std::string());
              const ai::CommandDesc* command = registry.find(bind.command);
              if (command == nullptr) return CommandResult::failure("there is no command '" + bind.command + "'");
              if (std::string refusal = key_bind_refusal(bind); !refusal.empty()) return CommandResult::failure(std::move(refusal));
@@ -168,8 +173,8 @@ void register_key_bind_commands(ai::CommandRegistry& registry, EditorState& stat
 
     add(registry,
         {"get_key_binds",
-         "The keys that run commands while playing (bind_key): `binds` (each `key`, `command`, `args`, and "
-         "`refused` with why for one a file had that does not run), by key; `commands`, what a key may run; `most` (how many there may be); `presses`, how many bound keys were pressed since the program "
+         "The keys that run commands while playing (bind_key): `binds` (each `key`, `command`, `args`, `label` "
+         "when it has one, and `refused` with why for one a file had that does not run), by key; `commands`, what a key may run; `most` (how many there may be); `presses`, how many bound keys were pressed since the program "
          "began; and `last`, what the last one did (`key`, `command`, `ok`, and `error` when it failed).",
          Json{{"type", "object"}, {"additionalProperties", false}},
          true,

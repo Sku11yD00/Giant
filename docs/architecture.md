@@ -8560,8 +8560,11 @@ and load, settings), which also route the real mouse and keys to screens.
 - **Menus** (part 4, editor `game_menus.h`): screens made as JSON in code
   (`menu.pause`, `menu.saves`, `menu.settings`, layer 900) and driven by
   values. In play, Esc no longer stops play (`PlayState::escape_stops`
-  off): it opens the pause menu (resume, save, load, settings, quit to
-  editor). While a menu is open over play, `GameMenus::game_seconds` is 0:
+  off): it opens the pause menu (resume, save, load, controls, settings,
+  quit to editor). Controls (`menu.controls`, from the main menu too)
+  lists the player's own keys and, beside them, the world's binds that
+  have a `label` (world::KeyBind), by key, 24 at most and the rest
+  counted. While a menu is open over play, `GameMenus::game_seconds` is 0:
   the frame loop gives that to the player, physics (bullets and dust
   with it), walkers, animation, cloth, swings, weather, scripts and the
   play clock (audio and the UI's own fades keep real time), the mouse is
