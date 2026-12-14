@@ -2271,7 +2271,9 @@ cut into tiles, one per world cell, kept in `Scene::terrain`:
     middle of its curve (so turning HDR on does not brighten the
     picture), and where the curve rolls the highlights off they go over
     to the exposed light itself, held under the peak by PBR Neutral's
-    shoulder reaching it, the channels scaled alike (hue kept). White
+    shoulder reaching it, the channels scaled alike, the colour the
+    exposed light's own (an SDR curve fades a bright red lamp to white
+    to fit it under 1; an HDR screen shows it red). White
     paper (SDR white, background and debug views, the hair and dust
     composited as they are, and the UI) shows at
     `hdr_paper_white_nits` (80 to 1000, default 200); the peak is

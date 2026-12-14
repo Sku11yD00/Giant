@@ -272,8 +272,10 @@ float3 tone_map_frame(Frame f, float3 color) { return tone_map_by(f.tone_mapper,
 // brighten the picture), and as the curve rolls the highlights off they
 // are brought up towards the exposed light's own brightness (`exposed`),
 // held under the peak by a soft shoulder (PBR Neutral's, reaching `peak`
-// instead of 1). The three channels are scaled alike, so the curve's and
-// the look's colour is kept.
+// instead of 1). The highlight's colour goes over from the curve's to the
+// exposed light's own, its channels scaled alike: an SDR curve fades a
+// bright red lamp to white to fit it under 1, but an HDR screen has the
+// room to show it red.
 float3 hdr_extend(float3 exposed, float3 shown, float peak) {
     const float most_shown = max(shown.r, max(shown.g, shown.b));
     if (peak <= 1.0 || most_shown <= 0.5) {
@@ -286,7 +288,9 @@ float3 hdr_extend(float3 exposed, float3 shown, float peak) {
         held = peak - d * d / (held + d - start);
     }
     const float t = smoothstep(0.5, 1.0, most_shown);
-    return shown * lerp(1.0, max(held / most_shown, 1.0), t);
+    const float most_exposed = max(exposed.r, max(exposed.g, exposed.b));
+    const float3 bright = most_exposed > 0.0 ? exposed * (max(held, most_shown) / most_exposed) : shown;
+    return lerp(shown, bright, t);
 }
 
 // The exposed light tone mapped for the frame's screen, not yet encoded:
