@@ -72,6 +72,9 @@ float light_slice_scale();
 u32 light_slice(float depth);
 
 // The GPU record of one light (camera-relative).
+// A light's range as shaded (clamped; a rect's at least its own size across).
+float light_reach(const LocalLight& light);
+
 gpu::Light to_gpu(const LocalLight& light, const DVec3& camera);
 
 // The sphere around what a light reaches, camera-relative (a spot's around

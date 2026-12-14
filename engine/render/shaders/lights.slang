@@ -8,7 +8,7 @@
 static const uint k_light_columns = 16;
 static const uint k_light_rows = 9;
 static const uint k_light_slices = 24;
-static const uint k_light_bytes = 64; // gpu::Light
+static const uint k_light_bytes = 80; // gpu::Light
 
 struct LocalLights {
     uint buffer;   // lights, clusters and entries (count 0: none)
@@ -32,6 +32,9 @@ struct LocalLight {
     float spot_scale; // cone: saturate(dot(-l, direction) * spot_scale + spot_offset)^2
     float spot_offset;
     uint shadow;      // 0: none; else 1 + its LightShadow's index
+    float half_width; // rect (> 0): a panel at `position` facing `direction`
+    float half_height;
+    float3 right;     // rect: along its width
 };
 
 LocalLight load_light(ByteAddressBuffer b, uint at) {
@@ -45,10 +48,25 @@ LocalLight load_light(ByteAddressBuffer b, uint at) {
     l.source_radius = c.w;
     l.direction = d.xyz;
     l.spot_scale = d.w;
-    const uint2 tail = b.Load2(at + 48);
+    const uint4 tail = b.Load4(at + 48);
     l.spot_offset = asfloat(tail.x);
     l.shadow = tail.y;
+    l.half_width = asfloat(tail.z);
+    l.half_height = asfloat(tail.w);
+    l.right = asfloat(b.Load3(at + 64));
     return l;
+}
+
+bool light_is_rect(LocalLight light) {
+    return light.half_width > 0.0;
+}
+
+// The light's spread by direction, towards `l` (from the lit point to the
+// light): a spot's cone (squared, as it has always been), a rect's face
+// (Lambert: none behind it), 1 all round for a point light.
+float light_cone(LocalLight light, float3 l) {
+    const float c = saturate(dot(-l, light.direction) * light.spot_scale + light.spot_offset);
+    return light_is_rect(light) ? c * saturate(dot(-l, light.direction)) : c * c;
 }
 
 // Shadows (src/local_shadows.h): a spot's one tile, a point light's six
@@ -226,7 +244,99 @@ float light_falloff(LocalLight light, float3 to_light, float3 l) {
     const float r2 = light.range * light.range;
     const float q = d2 / r2;
     const float window = saturate(1.0 - q * q);
-    float falloff = window * window / (d2 + light.source_radius * light.source_radius);
-    const float cone = saturate(dot(-l, light.direction) * light.spot_scale + light.spot_offset);
-    return falloff * cone * cone;
+    const float falloff = window * window / (d2 + light.source_radius * light.source_radius);
+    return falloff * light_cone(light, l);
+}
+
+// The range's window alone (a rect's light ends there too).
+float light_window(LocalLight light, float d2) {
+    const float q = d2 / (light.range * light.range);
+    const float window = saturate(1.0 - q * q);
+    return window * window;
+}
+
+// --- Rect lights: linearly transformed cosines (Heitz, Dupuy, Hill and
+// Neubelt 2016). The panel's four corners, carried into the space where
+// the surface's GGX lobe is a plain cosine, are integrated in closed form
+// (the polygon's vector form factor, edge by edge, then the horizon's
+// clip as the clipped sphere approximates it; Hill and Heitz 2016). The
+// lobe's transform and its Fresnel split come from the LTC table (src/ltc.h):
+// 64 x 64 points of 8 floats, by perceptual roughness and sqrt(1 - n.v).
+static const uint k_ltc_size = 64;
+
+struct LtcFit {
+    float4 m;       // the inverse transform's free entries: its first column's x, z, its third's x, z
+    float2 fresnel; // specular colour = f0 * x + (1 - f0) * y
+};
+
+LtcFit ltc_lookup(ByteAddressBuffer table, uint at, float roughness, float n_dot_v) {
+    const float last = float(k_ltc_size - 1u);
+    const float2 p = float2(saturate(roughness), sqrt(saturate(1.0 - n_dot_v))) * last;
+    const uint2 i = min(uint2(p), uint2(k_ltc_size - 2u, k_ltc_size - 2u));
+    const float2 t = saturate(p - float2(i));
+    const uint row = k_ltc_size * 32u;
+    const uint a = at + (i.y * k_ltc_size + i.x) * 32u;
+    const float4 m00 = asfloat(table.Load4(a));
+    const float4 m10 = asfloat(table.Load4(a + 32u));
+    const float4 m01 = asfloat(table.Load4(a + row));
+    const float4 m11 = asfloat(table.Load4(a + row + 32u));
+    const float2 f00 = asfloat(table.Load2(a + 16u));
+    const float2 f10 = asfloat(table.Load2(a + 48u));
+    const float2 f01 = asfloat(table.Load2(a + row + 16u));
+    const float2 f11 = asfloat(table.Load2(a + row + 48u));
+    LtcFit o;
+    o.m = lerp(lerp(m00, m10, t.x), lerp(m01, m11, t.x), t.y);
+    o.fresnel = lerp(lerp(f00, f10, t.x), lerp(f01, f11, t.x), t.y);
+    return o;
+}
+
+// One edge's part of the vector form factor (unit vectors in): a rational
+// fit of theta / sin(theta) / 2 pi, as Hill's.
+float3 ltc_edge(float3 v1, float3 v2) {
+    const float x = dot(v1, v2);
+    const float y = abs(x);
+    const float a = 0.8543985 + (0.4965155 + 0.0145206 * y) * y;
+    const float b = 3.4175940 + (4.1616724 + y) * y;
+    const float v = a / b;
+    const float theta_sintheta = x > 0.0 ? v : 0.5 * rsqrt(max(1.0 - x * x, 1e-7)) - v;
+    return cross(v1, v2) * theta_sintheta;
+}
+
+// The surface's frame for the LTC (a pixel's, the same for every rect):
+// x towards the view in the surface's plane, z its normal.
+float3x3 ltc_frame(float3 n, float3 v) {
+    float3 t1 = v - n * dot(v, n);
+    const float t1_len = length(t1);
+    t1 = t1_len > 1e-5 ? t1 / t1_len : (abs(n.y) < 0.9 ? normalize(cross(float3(0.0, 1.0, 0.0), n))
+                                                     : normalize(cross(n, float3(1.0, 0.0, 0.0))));
+    const float3 t2 = -cross(n, t1); // (mirrored, as the fits were made: it keeps the winding's sign)
+    return float3x3(t1, t2, n);
+}
+
+// World space to the lobe's cosine space: the frame, then the fit's inverse
+// transform (`m`: LtcFit::m; the table's four are the matrix's columns' x
+// and z, m.x and m.y the first column's).
+float3x3 ltc_to_lobe(float3x3 frame, float4 m) {
+    const float3x3 m_inv = float3x3(m.x, 0.0, m.z, 0.0, 1.0, 0.0, m.y, 0.0, m.w);
+    return mul(m_inv, frame);
+}
+
+// What a rect sends a point at `world` through a lobe (`to_lobe`:
+// ltc_to_lobe's, or ltc_frame's alone for Lambert): the form factor, 0 to 1
+// (times the panel's brightness, the light). The caller has the point in
+// front of the panel.
+float ltc_rect(LocalLight light, float3 world, float3x3 to_lobe) {
+    // The corners, counter-clockwise seen from in front.
+    const float3 up = cross(light.direction, light.right);
+    const float3 w = light.right * light.half_width;
+    const float3 h = up * light.half_height;
+    const float3 c = light.position - world;
+    const float3 p0 = normalize(mul(to_lobe, c - w - h));
+    const float3 p1 = normalize(mul(to_lobe, c + w - h));
+    const float3 p2 = normalize(mul(to_lobe, c + w + h));
+    const float3 p3 = normalize(mul(to_lobe, c - w + h));
+    const float3 f = ltc_edge(p0, p1) + ltc_edge(p1, p2) + ltc_edge(p2, p3) + ltc_edge(p3, p0);
+    // The horizon's clip (the clipped sphere's form factor, Hill's fit).
+    const float len = length(f);
+    return max((len * len + f.z) / (len + 1.0), 0.0);
 }

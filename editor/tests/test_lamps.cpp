@@ -141,6 +141,30 @@ GIANT_TEST("lamps: an entity's lamp is drawn where it is, offset with it, and go
     GIANT_CHECK(!f.run("set_entity", {{"id", post}, {"lamp", {{"outer_degrees", 95.0}}}}).ok);
 }
 
+GIANT_TEST("lamps: a rect lamp is a panel its entity's X by Z, scaled and turned with it, facing its -Y") {
+    Fixture f;
+    const world::EntityId panel =
+        f.create({{"shape", "plane"},
+                  {"position", {0.0, 3.0, 0.0}},
+                  {"scale", {2.0, 1.0, 0.5}},
+                  {"rotation", {{"yaw", 90.0}}}, // +x turns to -z
+                  {"lamp", {{"on", true}, {"kind", "rect"}, {"intensity", 10.0}, {"width", 1.5}, {"height", 0.8}}}});
+    const auto got = f.run("get_entity", {{"id", panel}});
+    GIANT_CHECK(got.ok && got.value["lamp"]["kind"] == "rect" && got.value["lamp"]["width"] == 1.5);
+    f.frame_step();
+    GIANT_CHECK(f.frame.lights.size() == 1);
+    if (f.frame.lights.size() == 1) {
+        const render::LocalLight& l = f.frame.lights[0];
+        GIANT_CHECK(l.kind == render::LightKind::rect && std::fabs(l.direction.y + 1.0f) < 1e-5f);
+        GIANT_CHECK(std::fabs(l.width - 3.0f) < 1e-5f && std::fabs(l.height - 0.4f) < 1e-5f);
+        GIANT_CHECK(std::fabs(l.right.z + 1.0f) < 1e-4f); // its own X, turned
+    }
+    GIANT_CHECK(!f.run("set_entity", {{"id", panel}, {"lamp", {{"width", 0.0}}}}).ok);
+    GIANT_CHECK(!f.run("set_entity", {{"id", panel}, {"lamp", {{"height", 200.0}}}}).ok);
+    GIANT_CHECK(f.run("set_entity", {{"id", panel}, {"lamp", {{"height", 2.0}}}}).ok);
+    GIANT_CHECK(f.run("get_entity", {{"id", panel}}).value["lamp"]["height"] == 2.0);
+}
+
 GIANT_TEST("lamps: a kit piece's lamp lights every placement; changing the kit changes them all") {
     Fixture f;
     const auto made = f.run("create_kit",

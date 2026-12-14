@@ -8,6 +8,7 @@
 #include "giant/render/renderer.h"
 #include "giant/rhi/rhi.h"
 #include "giant/world/scene.h"
+#include "asset_index.h"
 #include "chat.h"
 #include "editor_layout.h"
 #include "mods.h"
@@ -284,6 +285,11 @@ struct EditorState {
     // Imported meshes; set by main (and tests). Entities with shape mesh
     // name a file in it.
     MeshLibrary* meshes = nullptr;
+    // The asset browser's list of files under the working folder (asset_index.h);
+    // set by main (and tests). Null: list_assets is refused.
+    AssetScanner* assets = nullptr;
+    // What the Assets panel shows (show_assets): view state.
+    AssetView asset_view;
     // Material textures cooked from image files (get_textures); set by main
     // (and tests). Null: materials draw their plain values.
     TextureLibrary* textures = nullptr;
@@ -556,6 +562,8 @@ void register_mod_commands(ai::CommandRegistry& registry, EditorState& state);
 void register_layout_commands(ai::CommandRegistry& registry, EditorState& state);
 // select_entity, pick_entity, focus_entity, duplicate_entities (viewport_pick.h).
 void register_viewport_commands(ai::CommandRegistry& registry, EditorState& state);
+// The asset browser's: list_asset_types, list_assets, rescan_assets (asset_commands.cpp).
+void register_asset_commands(ai::CommandRegistry& registry, EditorState& state);
 // The person's answer to EditorState::mods_scripts_request, given in the editor's window (the panels'
 // button) and on purpose by no command: a command may come from an AI or a script. Allows the scripts
 // of the mod and world the request named, or not; the request is gone either way. What to tell the person.

@@ -1,6 +1,7 @@
 #include "panels.h"
 
 #include "../mesh_library.h"
+#include "../viewport_pick.h"
 #include "../physics_state.h"
 #include "../play_state.h"
 #include "../people_routines.h"
@@ -50,6 +51,7 @@ constexpr const char* k_water = "Water";
 constexpr const char* k_effects = "Effects";
 constexpr const char* k_people = "People";
 constexpr const char* k_chat = "Chat";
+constexpr const char* k_assets = "Assets";
 constexpr const char* k_log = "Log";
 constexpr const char* k_commands = "Commands";
 constexpr const char* k_engine = "Engine";
@@ -84,7 +86,7 @@ bool contains_ignoring_case(const std::string& text, const std::string& needle) 
 } // namespace
 
 EditorPanels::EditorPanels(ai::CommandRegistry& commands, EditorState& state, const LogHistory& log)
-    : m_commands(commands), m_state(state), m_log(log), m_viewport(commands, state), m_scatter_graph(commands, state) {
+    : m_commands(commands), m_state(state), m_log(log), m_viewport(commands, state), m_scatter_graph(commands, state), m_assets(commands, state) {
     // Every panel, in one list (editor_layout.h): a new one is one more line here (or an add_panel from
     // its own file), and it is in the Window menu, the layouts and list_panels/show_panel by itself.
     EditorLayout& layout = m_state.layout;
@@ -121,16 +123,18 @@ EditorPanels::EditorPanels(ai::CommandRegistry& commands, EditorState& state, co
     add(k_people, "World", DockSlot::right_bottom, "The people: who they are, what they do and why.", [this] { draw_people(); });
     add(k_chat, "Tools", DockSlot::right_bottom, "Talk with Claude, who can drive the editor.", [this] { draw_chat(); });
     add(k_commands, "Tools", DockSlot::right_bottom, "Undo history and every command.", [this] { draw_commands(); });
+    add(k_assets, "Scene", DockSlot::bottom, "The models, textures, sounds and worlds in the working folder: double-click to use one.",
+        [this] { m_assets.draw(); });
     add(k_log, "Debug", DockSlot::bottom, "Messages, warnings and errors.", [this] { draw_log(); });
     add(k_engine, "Debug", DockSlot::bottom, "Frame times, GPU passes and counts.", [this] { draw_engine(m_frame); });
     // (Not every frame: whenever it is next looked at, the chat's box takes the keys only when asked.)
     layout.find(k_chat)->hidden = [this] { m_chat_focus = false; };
     layout.find(ScatterGraphPanel::k_name)->hidden = [this] { m_scatter_graph.hidden(); };
 
-    layout.add_preset({"Big viewport", "Only the outliner and the details: the most room for the scene.", {k_outliner, k_details}});
+    layout.add_preset({"Big viewport", "Only the outliner, the details and the assets: the most room for the scene.", {k_outliner, k_details, k_assets}});
     layout.add_preset({"World building",
                        "The ground, plants, water and light beside the scene.",
-                       {k_outliner, k_details, k_lighting, k_terrain, k_scatter, k_water, k_log}});
+                       {k_outliner, k_details, k_lighting, k_terrain, k_scatter, k_water, k_assets, k_log}});
     layout.add_preset({"Debug", "The log, commands and engine numbers.", {k_outliner, k_details, k_log, k_commands, k_engine}});
     for (Placeable& p : default_placeables()) (void)layout.add_placeable(std::move(p));
 
@@ -1308,10 +1312,7 @@ void EditorPanels::draw_ground_recipe() {
 
 void EditorPanels::create_ahead(ai::Json args) {
     // In front of the camera, so it shows up where the person looks.
-    const EditorCamera& c = m_state.camera;
-    const Quat q = quat_from_euler({c.pitch_degrees, c.yaw_degrees, 0.0f});
-    const Vec3 ahead = rotate(q, {0.0f, 0.0f, -5.0f});
-    const DVec3 at = c.position + DVec3{ahead.x, ahead.y, ahead.z};
+    const DVec3 at = ahead_of_camera(m_state.camera, 5.0);
     args["position"] = {at.x, at.y, at.z};
     const ai::CommandResult result = m_commands.execute("create_entity", args, {});
     if (result.ok) {
@@ -1668,7 +1669,7 @@ void EditorPanels::draw_properties() {
         }
         if (e->lamp.on) {
             int kind = static_cast<int>(e->lamp.kind);
-            const char* const kinds[] = {"point", "spot"};
+            const char* const kinds[] = {"point", "spot", "rect"};
             if (ImGui::Combo("Light", &kind, kinds, IM_ARRAYSIZE(kinds))) {
                 set("lamp", {{"kind", kinds[kind]}});
             }
@@ -1700,9 +1701,21 @@ void EditorPanels::draw_properties() {
                     set("lamp", {{"outer_degrees", std::clamp(outer, 0.1f, 89.0f)}});
                 }
             }
-            float radius = e->lamp.source_radius;
-            if (ImGui::SliderFloat("Bulb size", &radius, 0.0f, 10.0f, "%.2f m", ImGuiSliderFlags_Logarithmic)) {
-                set("lamp", {{"source_radius", std::clamp(radius, 0.0f, 10.0f)}});
+            if (e->lamp.kind == world::LampKind::rect) {
+                float size[2] = {e->lamp.width, e->lamp.height};
+                if (ImGui::DragFloat2("Panel size", size, 0.01f, 0.01f, 100.0f, "%.2f m")) {
+                    set("lamp", {{"width", std::max(static_cast<double>(std::clamp(size[0], 0.01f, 100.0f)), 0.01)},
+                                 {"height", std::max(static_cast<double>(std::clamp(size[1], 0.01f, 100.0f)), 0.01)}});
+                }
+                if (ImGui::IsItemHovered()) {
+                    ImGui::SetTooltip("Width along the entity's own X, height along its own Z (scaled with it; plain metres on cloth).\n"
+                                      "It shines down its own -Y: rotate the entity to aim it.");
+                }
+            } else {
+                float radius = e->lamp.source_radius;
+                if (ImGui::SliderFloat("Bulb size", &radius, 0.0f, 10.0f, "%.2f m", ImGuiSliderFlags_Logarithmic)) {
+                    set("lamp", {{"source_radius", std::clamp(radius, 0.0f, 10.0f)}});
+                }
             }
             bool shadows = e->lamp.shadows;
             if (ImGui::Checkbox("Casts shadows", &shadows)) {

@@ -1,5 +1,7 @@
 #include "local_shadows.h"
 
+#include "lights.h"
+
 #include <algorithm>
 #include <bit>
 #include <cmath>
@@ -327,7 +329,7 @@ void LocalShadows::plan(std::span<const ShadowCandidate> candidates, const DVec3
         const auto twice = std::find_if(taken.begin(), taken.end(), [id](const Taken& t) { return t.id == id; });
         if (twice != taken.end()) continue; // one shadow per id (the nearest light with it)
         Taken t{c.light, id, l, l.kind == LightKind::spot ? 1u : 6u, k_local_shadow_size, 0.0f, 0.0f, false};
-        t.range = std::isfinite(l.range) ? std::clamp(l.range, 0.01f, 1000.0f) : 0.01f;
+        t.range = light_reach(l);
         t.near_at = clamped_near(l, t.range);
         // Small tiles where a texel of one, on what the light shows half its range away, is no
         // more than `small_texels` pixels of the view. One that has tiles keeps their size

@@ -726,7 +726,19 @@ an offline cooker can use it without a device.
   d is colour x intensity / d^2 in the sun's relative units, eased to
   nothing at `range` by a windowed falloff (`(1 - (d/range)^4)^2`), with
   the source's radius added to d^2 so close surfaces never flare, and its
-  highlights widened by that radius (Karis 2013). Like
+  highlights widened by that radius (Karis 2013). Rects (`LightKind::rect`:
+  a window, a TV, a softbox) are panels `width` x `height` facing
+  `direction`, `intensity` straight out of the face (so seen from far they
+  light as a point light of it, Lambert: none behind); surfaces are lit by
+  the whole face with linearly transformed cosines (Heitz et al. 2016):
+  the four corners carried into the space where the GGX lobe is a cosine
+  and integrated edge by edge in closed form, the horizon clipped by
+  Hill's sphere fit, the lobe's transform and Fresnel split from the LTC
+  table (`src/ltc.h`, 64 x 64, three.js's copy of the fits, MIT; 128 KiB
+  after the BRDF table in the same buffer). Diffuse uses the same
+  integral with no transform. A rect's shadow is a point light's cube
+  from its middle; hair, water, particles, fog and the voxel light take it
+  as a point with a Lambert lobe (`light_cone`). Like
   decals, they are binned on the CPU each frame (never late): the view is
   cut into 16 x 9 screen tiles by 24 depth slices spaced evenly in log
   depth from 0.5 m to 4096 m, each light's bounding sphere (a spot's is
@@ -9375,6 +9387,38 @@ them, not as simulated, swung, grown or posed. The handles work relative to
 the camera (rule 3) and take the pointer only over the viewport itself (no
 window hovered: the dock space's central node lets it through), not while
 flying.
+
+## The asset browser (editor UI plan, piece 3)
+
+The Assets panel shows the files under the working folder (UTF-8 paths, as
+entities and materials name them) as coloured tiles or a list: folders on
+the left (those holding assets), a search box (every word in the path, any
+case), a kind filter, sub-folders on or off. What it shows is
+`EditorState::asset_view`, which `show_assets` sets too (rule 7: the AI can
+"show the rocks folder"). Kinds of asset are one list (`AssetTypes`,
+asset_index.h): a name, file endings, a colour, a badge, a marker file that
+makes a folder one asset (a world: world.json), and the command
+double-clicking one runs with its arguments (a model: `create_entity` ahead
+of the camera; a world: `open_world`). A new kind is one `add` (data, no
+switch to extend); `AssetScanner::add_type` takes more until the first look.
+Build trees, caches, saves, dot folders, links and junctions are not looked
+into; at most 200,000 assets and 50,000 folders.
+
+Nothing heavy runs on the main thread (rule 9): the files are walked on a
+worker of the scanner's own (when the panel opens, every 30 s while it is
+open, and on `rescan_assets`); a look that finds the same files is not
+swapped in, only the newest asked for runs, and old lists are freed on a
+worker. Searches run on a second worker (`ask`), each answer carrying the
+list it indexes, so the panel draws the last answer until the next lands.
+The tiles, the list and the folder tree draw only the rows in sight
+(ImGuiListClipper). Commands: `list_asset_types`, `list_assets` (folder,
+below, search, type, offset, limit; it starts a first look if none was
+asked), `rescan_assets` (wait: for scripts and tests; the editor pauses) and
+`show_assets`.
+
+Known limit: placing a model imports it on the main thread the first time
+(as + Add's "Model from a file" does, "Frame budget"); a big model pauses
+the editor then. Thumbnails are piece 4.
 
 ## Window events (known limit)
 

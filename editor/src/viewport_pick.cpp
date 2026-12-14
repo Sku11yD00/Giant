@@ -290,6 +290,11 @@ std::optional<PickHit> pick(const world::Scene& scene, const MeshLibrary* meshes
 
 namespace giant::editor {
 
+DVec3 ahead_of_camera(const EditorCamera& camera, double metres) {
+    const Vec3 forward = rotate(quat_from_euler({camera.pitch_degrees, camera.yaw_degrees, 0.0f}), Vec3{0.0f, 0.0f, -1.0f});
+    return camera.position + DVec3{forward.x * metres, forward.y * metres, forward.z * metres};
+}
+
 Mat4 handle_matrix(const world::Transform& transform, const DVec3& camera) {
     return mat4_from_transform(to_camera_relative(transform.position, camera), transform.rotation, transform.scale);
 }
