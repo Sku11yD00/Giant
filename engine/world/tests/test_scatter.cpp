@@ -1325,11 +1325,11 @@ GIANT_TEST("scatter brush: brushed_areas tells strokes alone apart from any othe
     ScatterLayer g = graphed({s, p, m});
     const std::vector<ScatterLayer> before{l, g};
     std::vector<ScatterLayer> after = before;
-    auto same = brushed_areas(after, placed_layers(before));
+    auto same = brushed_areas(after, {}, placed_layers(before, {}));
     GIANT_CHECK(same.has_value() && same->empty());
     after[0].erase = {{10.0, 20.0, 2.0f}};
     after[1].graph->nodes[1].dabs = {{-5.0, 5.0, 1.0f}};
-    const auto areas = brushed_areas(after, placed_layers(before));
+    const auto areas = brushed_areas(after, {}, placed_layers(before, {}));
     GIANT_CHECK(areas.has_value() && areas->size() == 2); // the cells they touch
     GIANT_CHECK((*areas)[0] == (ScatterArea{-64.0, 0.0, 0.0, 64.0}));
     GIANT_CHECK((*areas)[1] == (ScatterArea{0.0, 0.0, 64.0, 64.0}));
@@ -1337,19 +1337,263 @@ GIANT_TEST("scatter brush: brushed_areas tells strokes alone apart from any othe
     std::vector<ScatterLayer> erased = before, painted = before;
     erased[1].erase = {{10.0, 10.0, 2.0f}};
     painted[1].graph->nodes[1].dabs = {{10.0, 10.0, 2.0f}};
-    const auto moved = brushed_areas(painted, placed_layers(erased));
+    const auto moved = brushed_areas(painted, {}, placed_layers(erased, {}));
     GIANT_CHECK(moved.has_value() && moved->size() == 1);
     // A long stroke over many cells: one box round it.
     std::vector<ScatterLayer> long_stroke = before;
     long_stroke[0].erase = stroke_dabs(std::vector<GroundPoint>{{0.0, 0.0}, {6000.0, 0.0}}, 100.0f);
-    const auto wide = brushed_areas(long_stroke, placed_layers(before));
+    const auto wide = brushed_areas(long_stroke, {}, placed_layers(before, {}));
     GIANT_CHECK(wide.has_value() && wide->size() == 1 && (*wide)[0].from_x == -100.0 && (*wide)[0].to_x == 6100.0);
     // Taken back: the same box again.
-    const auto back = brushed_areas(before, placed_layers(after));
+    const auto back = brushed_areas(before, {}, placed_layers(after, {}));
     GIANT_CHECK(back.has_value() && back->size() == 2);
     // Anything else: none (everything again).
     std::vector<ScatterLayer> other = after;
     other[0].spacing = 3.0f;
-    GIANT_CHECK(!brushed_areas(other, placed_layers(before)).has_value());
-    GIANT_CHECK(!brushed_areas(std::vector<ScatterLayer>{l}, placed_layers(before)).has_value());
+    GIANT_CHECK(!brushed_areas(other, {}, placed_layers(before, {})).has_value());
+    GIANT_CHECK(!brushed_areas(std::vector<ScatterLayer>{l}, {}, placed_layers(before, {})).has_value());
+}
+
+// --- Subgraphs (PCG piece 4b) ---
+
+namespace {
+
+ScatterNode call(const char* id, const char* graph, std::vector<std::string> inputs = {}) {
+    ScatterNode n = node(id, ScatterOp::subgraph, std::move(inputs));
+    n.subgraph = graph;
+    return n;
+}
+ScatterNode input(const char* id, u32 index) {
+    ScatterNode n = node(id, ScatterOp::input);
+    n.index = index;
+    return n;
+}
+
+// "thin": keeps half of input 0's points, then gives them item `item`.
+ScatterSubgraph thin(u32 item = 1) {
+    ScatterNode k = node("k", ScatterOp::keep, {"in"});
+    k.share = 0.5f;
+    ScatterNode i = node("i", ScatterOp::items, {"k"});
+    i.items = {item};
+    return {"thin", ScatterGraph{{input("in", 0), k, i}, ""}};
+}
+
+} // namespace
+
+GIANT_TEST("scatter subgraphs: expanded with prefixed ids, inputs wired to the caller's, nested") {
+    ScatterNode s = node("s", ScatterOp::sample);
+    s.spacing = 2.0f;
+    const ScatterGraph g{{s, call("a", "thin", {"s"})}, ""};
+    const std::vector<ScatterSubgraph> library{thin()};
+    ScatterGraph flat;
+    GIANT_CHECK(!expand_scatter_graph(g, library, flat).has_value());
+    // s, a/in (the caller's s), a/k, a/i, then a: a merge of the output.
+    GIANT_CHECK(flat.nodes.size() == 5 && flat.output.empty());
+    GIANT_CHECK(flat.nodes[0] == s);
+    GIANT_CHECK(flat.nodes[1].id == "a/in" && flat.nodes[1].op == ScatterOp::merge && flat.nodes[1].inputs == std::vector<std::string>{"s"});
+    GIANT_CHECK(flat.nodes[2].id == "a/k" && flat.nodes[2].op == ScatterOp::keep && flat.nodes[2].inputs == std::vector<std::string>{"a/in"});
+    GIANT_CHECK(flat.nodes[3].id == "a/i" && flat.nodes[3].items == std::vector<u32>{1});
+    GIANT_CHECK(flat.nodes[4].id == "a" && flat.nodes[4].op == ScatterOp::merge && flat.nodes[4].inputs == std::vector<std::string>{"a/i"});
+    GIANT_CHECK(!check_scatter_graph(flat, 2).has_value());
+    GIANT_CHECK(expands_to(g, library, flat));
+    // Nested: "twice" runs thin on its input, then thin again.
+    const ScatterSubgraph twice{"twice", ScatterGraph{{input("x", 0), call("one", "thin", {"x"}), call("two", "thin", {"one"})}, ""}};
+    const std::vector<ScatterSubgraph> both{thin(), twice};
+    GIANT_CHECK(!check_scatter_subgraphs(both).has_value());
+    const ScatterGraph outer{{s, call("t", "twice", {"s"})}, ""};
+    GIANT_CHECK(!expand_scatter_graph(outer, both, flat).has_value());
+    GIANT_CHECK(flat.nodes.size() == 1 + 1 + 4 + 4 + 1); // s, t/x, each run of thin (and its merge), t
+    GIANT_CHECK(flat.nodes[2].id == "t/one/in" && flat.nodes[2].inputs == std::vector<std::string>{"t/x"});
+    GIANT_CHECK(flat.nodes[6].id == "t/two/in" && flat.nodes[6].inputs == std::vector<std::string>{"t/one"});
+    GIANT_CHECK(flat.nodes.back().id == "t" && flat.nodes.back().inputs == std::vector<std::string>{"t/two"});
+    GIANT_CHECK(!check_scatter_graph(flat, 2).has_value() && expands_to(outer, both, flat));
+    // A graph without calls is its own expansion.
+    GIANT_CHECK(!expand_scatter_graph(ScatterGraph{{s}, ""}, {}, flat).has_value() && flat == (ScatterGraph{{s}, ""}));
+}
+
+GIANT_TEST("scatter subgraphs: unknown names, running itself, nesting too deep, missing inputs and too many nodes are refused") {
+    ScatterNode s = node("s", ScatterOp::sample);
+    ScatterGraph flat;
+    // Not in the library.
+    auto bad = expand_scatter_graph(ScatterGraph{{s, call("a", "nope", {"s"})}, ""}, {}, flat);
+    GIANT_CHECK(bad.has_value() && bad->find("nope") != std::string::npos);
+    // Running itself, directly and through another.
+    const ScatterSubgraph self{"self", ScatterGraph{{input("in", 0), call("again", "self", {"in"})}, ""}};
+    bad = check_scatter_subgraphs(std::vector<ScatterSubgraph>{self});
+    GIANT_CHECK(bad.has_value() && bad->find("itself") != std::string::npos);
+    const ScatterSubgraph ping{"ping", ScatterGraph{{input("in", 0), call("c", "pong", {"in"})}, ""}};
+    const ScatterSubgraph pong{"pong", ScatterGraph{{input("in", 0), call("c", "ping", {"in"})}, ""}};
+    bad = expand_scatter_graph(ScatterGraph{{s, call("a", "ping", {"s"})}, ""}, std::vector<ScatterSubgraph>{ping, pong}, flat);
+    GIANT_CHECK(bad.has_value() && bad->find("itself") != std::string::npos);
+    // Nested five deep: refused; four: allowed.
+    std::vector<ScatterSubgraph> chain{thin()};
+    for (const char* name : {"d1", "d2", "d3", "d4"}) {
+        const std::string inner = chain.back().name;
+        ScatterSubgraph next{name, ScatterGraph{{input("in", 0), call("c", inner.c_str(), {"in"})}, ""}};
+        chain.push_back(std::move(next));
+    }
+    GIANT_CHECK(!expand_scatter_graph(ScatterGraph{{s, call("a", "d3", {"s"})}, ""}, chain, flat).has_value());
+    bad = expand_scatter_graph(ScatterGraph{{s, call("a", "d4", {"s"})}, ""}, chain, flat);
+    GIANT_CHECK(bad.has_value() && bad->find("deep") != std::string::npos);
+    // An input the call does not pass; an input node in a layer's own graph.
+    bad = expand_scatter_graph(ScatterGraph{{call("a", "thin")}, ""}, std::vector<ScatterSubgraph>{thin()}, flat);
+    GIANT_CHECK(bad.has_value() && bad->find("input 0") != std::string::npos);
+    GIANT_CHECK(expand_scatter_graph(ScatterGraph{{input("in", 0)}, ""}, {}, flat).has_value());
+    // Expanded past 256 nodes: a library graph of 60 nodes run five times.
+    ScatterSubgraph big{"big", {}};
+    big.graph.nodes.push_back(input("in", 0));
+    for (int k = 1; k < 60; ++k) {
+        const std::string prev = big.graph.nodes.back().id;
+        ScatterNode keep = node("k", ScatterOp::keep, {prev});
+        keep.id = "k" + std::to_string(k);
+        big.graph.nodes.push_back(keep);
+    }
+    const std::vector<ScatterSubgraph> bigs{big};
+    GIANT_CHECK(!check_scatter_subgraphs(bigs).has_value());
+    ScatterGraph many{{s}, ""};
+    for (int k = 0; k < 5; ++k) many.nodes.push_back(call(("c" + std::to_string(k)).c_str(), "big", {"s"}));
+    bad = expand_scatter_graph(many, bigs, flat);
+    GIANT_CHECK(bad.has_value() && bad->find("256") != std::string::npos);
+    many.nodes.pop_back();
+    GIANT_CHECK(!expand_scatter_graph(many, bigs, flat).has_value() && flat.nodes.size() == 1 + 4 * 61);
+    // A paint node in a library graph, and two graphs of one name.
+    ScatterSubgraph painted = thin();
+    painted.graph.nodes.push_back(node("p", ScatterOp::paint));
+    GIANT_CHECK(check_scatter_subgraphs(std::vector<ScatterSubgraph>{painted}).has_value());
+    GIANT_CHECK(check_scatter_subgraphs(std::vector<ScatterSubgraph>{thin(), thin()}).has_value());
+    // A library graph is checked as it runs: an item a layer could not have, a prune distance too long.
+    GIANT_CHECK(check_scatter_subgraphs(std::vector<ScatterSubgraph>{thin(64)}).has_value());
+}
+
+GIANT_TEST("scatter subgraphs: a layer running one places what the graph flattened by hand does, items the caller's") {
+    const Terrain t = flat(-1, -1, 1, 1, 2.0f);
+    const std::vector<ScatterSubgraph> library{thin(1)};
+    ScatterNode s = node("s", ScatterOp::sample);
+    s.spacing = 2.0f;
+    const ScatterLayer l = graphed({s, call("a", "thin", {"s"})});
+    // Checked against the library: without it, the name is not there.
+    GIANT_CHECK(!check_scatter_layer(l, library).has_value() && check_scatter_layer(l).has_value());
+    GIANT_CHECK(!check_scatter_layers(std::vector<ScatterLayer>{l}, library).has_value());
+    // Flattened by hand.
+    ScatterNode in = node("a/in", ScatterOp::merge, {"s"});
+    ScatterNode k = node("a/k", ScatterOp::keep, {"a/in"});
+    k.share = 0.5f;
+    ScatterNode i = node("a/i", ScatterOp::items, {"a/k"});
+    i.items = {1};
+    const ScatterLayer by_hand = graphed({s, in, k, i, node("a", ScatterOp::merge, {"a/i"})});
+    const std::vector<ScatterLayer> placed = placed_layers(std::vector<ScatterLayer>{l}, library);
+    GIANT_CHECK(placed.size() == 1 && placed[0] == by_hand);
+    const std::vector<ScatterPoint> p = points(placed[0], t, {0, 0});
+    GIANT_CHECK(same(p, points(by_hand, t, {0, 0})) && p.size() > 400 && p.size() < 640);
+    for (const ScatterPoint& q : p) GIANT_CHECK(q.item == 1); // the calling layer's item 1 (its cube)
+    // Run twice, each run makes its own choices.
+    const ScatterLayer two = graphed({s, call("a", "thin", {"s"}), call("b", "thin", {"s"})});
+    const std::vector<ScatterLayer> both = placed_layers(std::vector<ScatterLayer>{two}, library);
+    ScatterLayer only_b = both[0];
+    only_b.graph->output = "b";
+    GIANT_CHECK(!same(points(only_b, t, {0, 0}), p));
+    // A layer whose graph cannot be expanded places nothing.
+    const std::vector<ScatterLayer> none = placed_layers(std::vector<ScatterLayer>{l}, {});
+    GIANT_CHECK(none[0].graph.has_value() && none[0].graph->nodes.empty() && points(none[0], t, {0, 0}).empty());
+}
+
+GIANT_TEST("scatter subgraphs: a library edit is a change to every layer running it; never taken for brush strokes") {
+    std::vector<ScatterSubgraph> library{thin(1)};
+    ScatterNode s = node("s", ScatterOp::sample);
+    ScatterNode p = node("p", ScatterOp::paint);
+    const ScatterLayer l = graphed({s, p, node("m", ScatterOp::merge, {"s", "p"}), call("a", "thin", {"m"})});
+    const std::vector<ScatterLayer> layers{rocks(), l};
+    const std::vector<ScatterLayer> placed = placed_layers(layers, library);
+    GIANT_CHECK(same_placed_layers(layers, library, placed));
+    GIANT_CHECK(!same_placed_layers(layers, {}, placed)); // the graph gone from the library
+    // A field of a node in the library graph.
+    std::vector<ScatterSubgraph> edited = library;
+    edited[0].graph.nodes[1].share = 0.25f;
+    GIANT_CHECK(!same_placed_layers(layers, edited, placed));
+    GIANT_CHECK(!brushed_areas(layers, edited, placed).has_value());
+    GIANT_CHECK(same_placed_layers(layers, edited, placed_layers(layers, edited)));
+    // Its output, and a node's id.
+    edited = library;
+    edited[0].graph.output = "k";
+    GIANT_CHECK(!same_placed_layers(layers, edited, placed) && !brushed_areas(layers, edited, placed).has_value());
+    edited = library;
+    edited[0].graph.nodes[2].id = "j";
+    GIANT_CHECK(!same_placed_layers(layers, edited, placed));
+    // A graph no layer runs: nothing changes.
+    edited = library;
+    edited.push_back({"unused", ScatterGraph{{s}, ""}});
+    GIANT_CHECK(same_placed_layers(layers, edited, placed));
+    // The layer's own fields and its root nodes still count; a paint stroke alone is brushed.
+    std::vector<ScatterLayer> changed = layers;
+    changed[1].seed = 5;
+    GIANT_CHECK(!same_placed_layers(changed, library, placed));
+    changed = layers;
+    changed[1].graph->nodes[1].dabs = {{10.0, 10.0, 2.0f}};
+    GIANT_CHECK(!same_placed_layers(changed, library, placed));
+    const auto brushed = brushed_areas(changed, library, placed);
+    GIANT_CHECK(brushed.has_value() && brushed->size() == 1);
+    // Saved with the scene and read back; a layer running a graph not in the library is refused.
+    Scene scene;
+    scene.scatter = layers;
+    scene.scatter_graphs = library;
+    Scene loaded;
+    const std::string text = save_scene(scene);
+    GIANT_CHECK(!load_scene(text, loaded).has_value() && loaded.scatter == scene.scatter && loaded.scatter_graphs == library);
+    scene.scatter_graphs.clear();
+    GIANT_CHECK(load_scene(save_scene(scene), loaded).has_value());
+}
+
+GIANT_TEST("scatter subgraphs: an avoid_layer node in a library graph is the running layer's: its points keep clear") {
+    const Terrain t = flat(-1, -1, 1, 1);
+    ScatterLayer trees = rocks(10.0f);
+    trees.name = "trees";
+    ScatterNode a = node("a", ScatterOp::avoid_layer, {"in"});
+    a.layer = "trees";
+    a.distance = 4.0f;
+    const std::vector<ScatterSubgraph> library{{"clear", ScatterGraph{{input("in", 0), a}, ""}}};
+    ScatterNode s = node("s", ScatterOp::sample);
+    s.spacing = 1.0f;
+    const ScatterLayer grass = graphed({s, call("c", "clear", {"s"})}, "grass");
+    const std::vector<ScatterLayer> layers{trees, grass};
+    GIANT_CHECK(!check_scatter_layers(layers, library).has_value());
+    const std::vector<ScatterLayer> placed = placed_layers(layers, library);
+    const std::vector<ScatterPoint> kept = cells_points(placed, 1, t, 0, 0, 0, 0);
+    GIANT_CHECK(kept.size() > 1000 && kept.size() < 64 * 64);
+    GIANT_CHECK(closest(cells_points(placed, 0, t, -1, -1, 1, 1), kept, false) >= 4.0);
+    // Naming a layer not there, or one after it: refused, the node named by its expanded id.
+    const std::vector<ScatterLayer> after{grass, trees};
+    const auto bad = check_scatter_layers(after, library);
+    GIANT_CHECK(bad.has_value() && bad->find("c/a") != std::string::npos);
+    GIANT_CHECK(check_scatter_layers(std::vector<ScatterLayer>{grass}, library).has_value());
+}
+
+GIANT_TEST("scatter graph: the points cap counts a one-input merge nothing else reads once, as it hands its points on") {
+    ScatterNode s = node("s", ScatterOp::sample);
+    s.spacing = 0.25f; // some 67000 points a cell
+    // Fifteen pass-through merges after it, as nested subgraph calls' ends make: the points once.
+    std::vector<ScatterNode> passes{s};
+    std::vector<ScatterNode> keeps{s};
+    for (int k = 0; k < 15; ++k) {
+        const std::string prev = passes.back().id;
+        ScatterNode m = node("m", ScatterOp::merge, {prev});
+        m.id = "m" + std::to_string(k);
+        passes.push_back(m);
+        ScatterNode kp = node("k", ScatterOp::keep, {keeps.back().id});
+        kp.id = "k" + std::to_string(k);
+        keeps.push_back(kp);
+    }
+    GIANT_CHECK(!check_scatter_graph(ScatterGraph{passes, ""}, 2).has_value());
+    // Fifteen keeps each hold their own: past the cap.
+    const auto too_many = check_scatter_graph(ScatterGraph{keeps, ""}, 2);
+    GIANT_CHECK(too_many.has_value() && too_many->find("together") != std::string::npos);
+}
+
+GIANT_TEST("scatter subgraphs: an expanded id too long is told as one, not as a written id") {
+    ScatterNode s = node("s", ScatterOp::sample);
+    s.id = std::string(400, 'a') + "/" + std::string(400, 'b');
+    const auto bad = check_scatter_graph(ScatterGraph{{s}, ""}, 1);
+    GIANT_CHECK(bad.has_value() && bad->find("subgraph nodes it lies in") != std::string::npos &&
+                bad->find("each id 1 to 128 bytes") != std::string::npos);
+    s.id.clear();
+    GIANT_CHECK(check_scatter_graph(ScatterGraph{{s}, ""}, 1) == std::optional<std::string>("a node's id is 1 to 128 bytes"));
 }

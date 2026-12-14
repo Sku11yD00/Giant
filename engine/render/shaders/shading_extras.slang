@@ -65,6 +65,10 @@ struct Extras {
     uint hair_card_looks;    // gpu::HairCardLook each at hair_card_looks_offset (hair_card_look_count 0: none)
     uint hair_card_looks_offset;
     uint hair_card_look_count;
+    // Bounce light from its own pass (resolve.slang's cs_bounce): each pixel's light and trust,
+    // the frame's size; bounce_on 0: none (each pixel works its own out).
+    uint bounce;
+    uint bounce_on;
     // A mirror (planar reflections, src/mirror.h): the mirrored view's light,
     // which the reflector's own pixels show (planar_on 0: none; 1: a
     // mirror, shading's; 2: water's surface, the water pass's).
@@ -191,6 +195,9 @@ Extras load_extras(uint descriptor, uint offset) {
     o.hair_card_looks = cards.x;
     o.hair_card_looks_offset = cards.y;
     o.hair_card_look_count = cards.z;
+    const uint4 bl = b.Load4(at + 496);
+    o.bounce = bl.x;
+    o.bounce_on = bl.z;
     o.shadows.giant = asfloat(b.Load4(at + 480));
     const uint4 pl = b.Load4(at + 368);
     o.planar = pl.x;

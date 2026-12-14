@@ -64,9 +64,52 @@ gpu::SkinLook to_gpu(const SkinLook& look, u32 detail, u32 displacement) {
     out.detail_strength = finite_in(look.detail_strength, 0.0f, 1.0f, 1.0f);
     out.gloss = finite_in(look.gloss, 0.0f, 1.0f, 1.0f);
     out.wrinkles = 0xFFFFFFFFu; // (the renderer places them)
+    out.glow = 0xFFFFFFFFu;     // (and these)
     out.displacement = displacement;
     out.displacement_depth = finite_in(look.displacement_depth, 0.0f, 1.0f, 0.0f);
     out.relief_levels = std::min(look.relief_levels, k_relief_most_levels);
+    return out;
+}
+
+bool skin_glow_shows(const SkinGlow& glow) {
+    const float strength = finite_in(glow.strength, 0.0f, 1000.0f, 0.0f);
+    const float most = std::max({glow.color.x, glow.color.y, glow.color.z});
+    const auto finite = [](const DVec3& p) { return std::isfinite(p.x) && std::isfinite(p.y) && std::isfinite(p.z); };
+    return strength > 0.0f && std::isfinite(most) && most > 0.0f && finite(glow.feet) && finite(glow.core_at);
+}
+
+gpu::SkinGlow to_gpu(const SkinGlow& glow, const DVec3& camera) {
+    const SkinGlow d;
+    gpu::SkinGlow out{};
+    const float strength = skin_glow_shows(glow) ? finite_in(glow.strength, 0.0f, 1000.0f, 0.0f) : 0.0f;
+    out.color_strength[0] = finite_in(glow.color.x, 0.0f, 1.0f, d.color.x) * strength;
+    out.color_strength[1] = finite_in(glow.color.y, 0.0f, 1.0f, d.color.y) * strength;
+    out.color_strength[2] = finite_in(glow.color.z, 0.0f, 1.0f, d.color.z) * strength;
+    out.even = finite_in(glow.even, 0.0f, 16.0f, d.even);
+    out.rim = finite_in(glow.rim, 0.0f, 16.0f, d.rim);
+    out.lines = finite_in(glow.lines, 0.0f, 16.0f, d.lines);
+    out.line_scale = finite_in(glow.line_scale, 0.5f, 256.0f, d.line_scale);
+    // (Wrapped, so a long game keeps its float precision: the lines' pattern repeats each 1000 s.)
+    out.flow = std::isfinite(glow.flow) ? static_cast<float>(std::fmod(static_cast<double>(glow.flow), 1000.0)) : 0.0f;
+    out.band = finite_in(glow.band, 0.0f, 16.0f, 0.0f);
+    out.band_at = finite_in(glow.band_at, -1.0f, 2.0f, 0.0f);
+    out.band_width = finite_in(glow.band_width, 0.005f, 1.0f, d.band_width);
+    const Vec3 feet = to_camera_relative(glow.feet, camera);
+    const Vec3 core = to_camera_relative(glow.core_at, camera);
+    const auto finite3 = [](const Vec3& v) { return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z); };
+    if (finite3(feet)) {
+        out.feet[0] = feet.x;
+        out.feet[1] = feet.y;
+        out.feet[2] = feet.z;
+    }
+    out.height = finite_in(glow.height, 0.01f, 100000.0f, d.height);
+    if (finite3(core)) {
+        out.core_at[0] = core.x;
+        out.core_at[1] = core.y;
+        out.core_at[2] = core.z;
+        out.core_radius = finite_in(glow.core_radius, 0.0f, 100000.0f, 0.0f);
+        out.core = out.core_radius > 0.0f ? finite_in(glow.core, 0.0f, 16.0f, 0.0f) : 0.0f;
+    }
     return out;
 }
 

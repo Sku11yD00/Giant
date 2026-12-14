@@ -253,7 +253,8 @@ Scene::Identity& Scene::Identity::operator=(const Identity&) {
 }
 
 Scene::Scene(const Scene& other)
-    : lighting(other.lighting), kits(other.kits), terrain(other.terrain), scatter(other.scatter), recipe(other.recipe),
+    : lighting(other.lighting), kits(other.kits), terrain(other.terrain), scatter(other.scatter), scatter_graphs(other.scatter_graphs),
+      recipe(other.recipe),
       weather(other.weather), clock(other.clock), player_start(other.player_start), key_binds(other.key_binds),
       water(other.water), places(other.places),
       person_looks(other.person_looks), people(other.people), next_person_id(other.next_person_id),
@@ -267,7 +268,7 @@ Scene::Scene(const Scene& other)
 
 Scene::Scene(Scene&& other) noexcept
     : lighting(other.lighting), kits(std::move(other.kits)), terrain(std::move(other.terrain)),
-      scatter(std::move(other.scatter)), recipe(std::move(other.recipe)), weather(other.weather), clock(other.clock), player_start(other.player_start),
+      scatter(std::move(other.scatter)), scatter_graphs(std::move(other.scatter_graphs)), recipe(std::move(other.recipe)), weather(other.weather), clock(other.clock), player_start(other.player_start),
       key_binds(std::move(other.key_binds)),
       water(std::move(other.water)), places(std::move(other.places)), person_looks(std::move(other.person_looks)),
       people(std::move(other.people)), next_person_id(other.next_person_id),
@@ -307,6 +308,7 @@ Scene& Scene::operator=(Scene&& other) noexcept {
         kits = std::move(other.kits);
         terrain = std::move(other.terrain);
         scatter = std::move(other.scatter);
+        scatter_graphs = std::move(other.scatter_graphs);
         recipe = std::move(other.recipe);
         weather = other.weather;
         clock = other.clock;
@@ -1186,11 +1188,19 @@ Json scatter_graph_json(const ScatterGraph& g) {
             j["seed"] = n.seed;
             j["dabs"] = dabs_json(n.dabs);
             break;
+        case ScatterOp::input: j["index"] = n.index; break;
+        case ScatterOp::subgraph: j["subgraph"] = n.subgraph; break;
         }
         nodes.push_back(std::move(j));
     }
     Json out = {{"nodes", std::move(nodes)}};
     if (!g.output.empty()) out["output"] = g.output;
+    return out;
+}
+
+Json scatter_graphs_json(std::span<const ScatterSubgraph> graphs) {
+    Json out = Json::array();
+    for (const ScatterSubgraph& g : graphs) out.push_back({{"name", g.name}, {"graph", scatter_graph_json(g.graph)}});
     return out;
 }
 
@@ -1607,6 +1617,9 @@ std::string save_scene(const Scene& scene) {
     }
     if (!scene.scatter.empty()) {
         out["scatter"] = scatter_json(scene.scatter);
+    }
+    if (!scene.scatter_graphs.empty()) {
+        out["scatter_graphs"] = scatter_graphs_json(scene.scatter_graphs);
     }
     if (!scene.recipe.steps.empty()) {
         out["ground_recipe"] = recipe_json(scene.recipe);
@@ -3478,7 +3491,7 @@ void read_scatter_graph(const Json& json, const std::string& path, ScatterGraph&
                 n.op = *parsed;
             } else {
                 nr.fail("op", "must be sample, noise, keep, density, height, slope, area, outline, transform, prune, "
-                              "subtract, avoid_layer, items, merge, distance_to, along or around");
+                              "subtract, avoid_layer, items, merge, distance_to, along, around, paint, input or subgraph");
             }
         }
         if (const Json* in = nr.get("inputs", false); in != nullptr && nr.ok()) {
@@ -3676,6 +3689,14 @@ void read_scatter_graph(const Json& json, const std::string& path, ScatterGraph&
                                     " [x, z, radius] dabs (within 1e8 metres, radius 0.1 to 256)");
             }
             break;
+        case ScatterOp::input: {
+            double index = 0.0;
+            nr.number("index", index, 0, static_cast<double>(k_max_scatter_node_inputs - 1));
+            if (nr.ok() && index != std::floor(index)) nr.fail("index", "must be a whole number");
+            n.index = static_cast<u32>(index);
+            break;
+        }
+        case ScatterOp::subgraph: nr.string("subgraph", n.subgraph, true, k_max_name_bytes); break;
         }
         nr.finish();
         g.nodes.push_back(std::move(n));
@@ -3683,7 +3704,8 @@ void read_scatter_graph(const Json& json, const std::string& path, ScatterGraph&
     r.finish();
 }
 
-void read_scatter_layer(const Json& json, const std::string& path, ScatterLayer& l, std::string& error) {
+void read_scatter_layer(const Json& json, const std::string& path, ScatterLayer& l, std::span<const ScatterSubgraph> graphs,
+                        std::string& error) {
     Reader r(json, path, error);
     r.string("name", l.name, true, k_max_name_bytes);
     r.number("spacing", l.spacing, k_min_scatter_spacing, k_max_scatter_spacing);
@@ -3820,7 +3842,7 @@ void read_scatter_layer(const Json& json, const std::string& path, ScatterLayer&
     }
     r.finish();
     if (error.empty()) {
-        if (const auto bad = check_scatter_layer(l)) error = path + ": " + *bad;
+        if (const auto bad = check_scatter_layer(l, graphs)) error = path + ": " + *bad;
     }
 }
 
@@ -3967,8 +3989,33 @@ void read_recipe(Reader& root, GroundRecipe& out, std::string& error) {
     }
 }
 
-// After read_kits: a kit item names one of `kits`.
-void read_scatter(Reader& root, const std::vector<Kit>& kits, std::vector<ScatterLayer>& out, std::string& error) {
+// The library of scatter graphs ("scatter_graphs"), checked together (calls name graphs of it).
+void read_scatter_graphs(Reader& root, std::vector<ScatterSubgraph>& out, std::string& error) {
+    const Json* graphs = root.get("scatter_graphs", false);
+    if (graphs == nullptr || !root.ok()) return;
+    if (!graphs->is_array() || graphs->size() > k_max_scatter_subgraphs) {
+        root.fail("scatter_graphs", "must be an array of at most " + std::to_string(k_max_scatter_subgraphs) + " graphs");
+        return;
+    }
+    for (usize i = 0; i < graphs->size() && error.empty(); ++i) {
+        const std::string path = "scatter_graphs[" + std::to_string(i) + "]";
+        Reader r((*graphs)[i], path, error);
+        ScatterSubgraph g;
+        r.string("name", g.name, true, k_max_name_bytes);
+        if (const Json* graph = r.get("graph", true); graph != nullptr && r.ok()) {
+            read_scatter_graph(*graph, path + ".graph", g.graph, error);
+        }
+        r.finish();
+        if (error.empty()) out.push_back(std::move(g));
+    }
+    if (error.empty()) {
+        if (const auto bad = check_scatter_subgraphs(out)) error = "scatter_graphs: " + *bad;
+    }
+}
+
+// After read_kits and read_scatter_graphs: a kit item names one of `kits`, a subgraph node one of `graphs`.
+void read_scatter(Reader& root, const std::vector<Kit>& kits, std::span<const ScatterSubgraph> graphs,
+                  std::vector<ScatterLayer>& out, std::string& error) {
     const Json* layers = root.get("scatter", false);
     if (layers == nullptr || !root.ok()) return;
     if (!layers->is_array() || layers->size() > k_max_scatter_layers) {
@@ -3978,7 +4025,7 @@ void read_scatter(Reader& root, const std::vector<Kit>& kits, std::vector<Scatte
     for (usize i = 0; i < layers->size() && error.empty(); ++i) {
         const std::string path = "scatter[" + std::to_string(i) + "]";
         ScatterLayer layer;
-        read_scatter_layer((*layers)[i], path, layer, error);
+        read_scatter_layer((*layers)[i], path, layer, graphs, error);
         if (error.empty() &&
             std::any_of(out.begin(), out.end(), [&](const ScatterLayer& l) { return l.name == layer.name; })) {
             error = path + ".name \"" + layer.name + "\" is used twice";
@@ -3993,7 +4040,7 @@ void read_scatter(Reader& root, const std::vector<Kit>& kits, std::vector<Scatte
         if (error.empty()) out.push_back(std::move(layer));
     }
     if (error.empty()) {
-        if (const auto bad = check_scatter_layers(out)) error = "scatter: " + *bad;
+        if (const auto bad = check_scatter_layers(out, graphs)) error = "scatter: " + *bad;
     }
 }
 
@@ -4069,7 +4116,8 @@ std::optional<LoadError> load_scene(std::string_view text, Scene& out) {
     read_character_animations(root, animated, error);
     if (!animated.empty()) scene.set_character_animations(std::move(animated));
     read_kits(root, scene.kits, error);
-    read_scatter(root, scene.kits, scene.scatter, error);
+    read_scatter_graphs(root, scene.scatter_graphs, error);
+    read_scatter(root, scene.kits, scene.scatter_graphs, scene.scatter, error);
     read_recipe(root, scene.recipe, error);
     read_water(root, scene.water, error);
     read_people(root, scene.places, scene.person_looks, scene.routines, scene.people, scene.next_person_id, error);
@@ -4196,6 +4244,9 @@ std::string save_world_index(const WorldIndex& world) {
     if (!world.scatter.empty()) {
         out["scatter"] = scatter_json(world.scatter);
     }
+    if (!world.scatter_graphs.empty()) {
+        out["scatter_graphs"] = scatter_graphs_json(world.scatter_graphs);
+    }
     if (!world.recipe.steps.empty()) {
         out["ground_recipe"] = recipe_json(world.recipe);
     }
@@ -4296,7 +4347,8 @@ std::optional<LoadError> load_world_index(std::string_view text, WorldIndex& out
     read_key_binds(root, world.key_binds, error);
     read_character_animations(root, world.character_animations, error);
     read_kits(root, world.kits, error);
-    read_scatter(root, world.kits, world.scatter, error);
+    read_scatter_graphs(root, world.scatter_graphs, error);
+    read_scatter(root, world.kits, world.scatter_graphs, world.scatter, error);
     read_recipe(root, world.recipe, error);
     read_water(root, world.water, error);
     read_people(root, world.places, world.person_looks, world.routines, world.people, world.next_person_id, error);

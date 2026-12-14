@@ -1006,6 +1006,68 @@ uint skin_look_at(Extras e, uint flags) {
     return e.skin_looks_offset + (look - 1u) * k_skin_look_bytes;
 }
 
+// A glow over skin (gpu::SkinGlow, render::SkinGlow): where its look names one
+// (0xFFFFFFFF: none), and the light it gives off at a pixel.
+static const uint k_skin_glow_look = 40; // gpu::SkinLook::glow
+static const uint k_skin_gloss_look = 44; // gpu::SkinLook::gloss
+float glow_hash(float2 p) {
+    p = frac(p * float2(123.34, 456.21));
+    p += dot(p, p + 45.32);
+    return frac(p.x * p.y);
+}
+float glow_noise(float2 p) {
+    const float2 i = floor(p);
+    const float2 f = frac(p);
+    const float2 u = f * f * (3.0 - 2.0 * f);
+    return lerp(lerp(glow_hash(i), glow_hash(i + float2(1.0, 0.0)), u.x),
+                lerp(glow_hash(i + float2(0.0, 1.0)), glow_hash(i + float2(1.0, 1.0)), u.x), u.y);
+}
+// Thin winding lines over the uvs (a noise's middle contour, its field bent by another
+// noise), drifting with `flow`; `footprint`: the pixel's size in uv. Lines thinner than a
+// pixel would sparkle, so far off they fade into their average.
+float glow_lines(float2 uv, float scale, float flow, float footprint) {
+    float2 p = uv * scale;
+    p += float2(glow_noise(p * 0.5 + flow * 0.15), glow_noise(p * 0.5 + float2(17.3, 5.1) - flow * 0.15)) * 1.5;
+    const float v = glow_noise(p + float2(flow * 0.3, 0.0));
+    // (The bent field changes about three times as fast as the uvs: a pixel spans that much of it.)
+    const float pixel = footprint * scale * 3.0;
+    const float width = 0.035 + pixel * 0.5;
+    const float line = 1.0 - smoothstep(0.0, width, abs(v - 0.5));
+    // Further, faded into what it averages to (a line's share of the field) before it is under a pixel.
+    return lerp(line, min(width * 1.2, 1.0), saturate((pixel - 0.1) * 4.0));
+}
+float3 skin_glow(Extras e, uint look_at, Hit s, float3 world, float3 n, float3 to_eye) {
+    ByteAddressBuffer b = read_buffer(e.skin_looks);
+    const uint w = b.Load(look_at + k_skin_glow_look);
+    if (w == 0xFFFFFFFFu) {
+        return float3(0.0, 0.0, 0.0);
+    }
+    const uint at = e.skin_looks_offset + w;
+    const float4 color = asfloat(b.Load4(at));
+    const float4 shares = asfloat(b.Load4(at + 16)); // even, rim, lines, line scale
+    const float4 band = asfloat(b.Load4(at + 32));   // flow, band, band at, band width
+    const float4 feet = asfloat(b.Load4(at + 48));   // xyz, height
+    const float4 core = asfloat(b.Load4(at + 64));   // xyz, radius
+    const float core_strength = asfloat(b.Load(at + 80));
+    const float facing = saturate(abs(dot(n, to_eye)));
+    const float rim = (1.0 - facing) * (1.0 - facing) * (1.0 - facing);
+    float glow = shares.x + shares.y * rim;
+    if (shares.z > 0.0) {
+        const float footprint = max(length(s.uv_dx), length(s.uv_dy));
+        glow += shares.z * glow_lines(s.uv, shares.w, band.x, footprint);
+    }
+    if (band.y > 0.0) {
+        const float h = (world.y - feet.y) / max(feet.w, 1e-3);
+        const float d = (h - band.z) / max(band.w, 1e-3);
+        glow += band.y * exp(-d * d);
+    }
+    if (core.w > 0.0) {
+        const float3 to_core = world - core.xyz;
+        glow += core_strength * exp(-dot(to_core, to_core) / (core.w * core.w));
+    }
+    return color.rgb * glow;
+}
+
 // Skin's detail normals (gpu::SkinLook::detail_normal) over the shading
 // normal `n`: the map's bumps, at the look's tiling of the uvs and its
 // detail_strength deep, in the tangent frame turned to `n` (so they ride
@@ -1566,6 +1628,10 @@ SunLent no_sun_lent() {
     return l;
 }
 
+// Bounce light from its own pass (RenderSettings::half_size_bounce, cs_bounce): shade_pixel's
+// own pixels, the main view's frame alone.
+static bool g_bounce_pass = false;
+
 // `spread`: skin's diffuse light goes to Shaded::subsurface (for
 // subsurface.slang to spread) instead of radiance.
 // What one surface in a pixel shows: `vis` its triangle (x 0: nothing
@@ -1783,7 +1849,7 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
         // (Its gloss: rougher by 1 - gloss of its smoothness, gpu::SkinLook::gloss. Then the
         // detail's bumps too fine to draw (skin_detail): rougher whatever specular AA's
         // setting, and so for its reflections too.)
-        rough = 1.0 - asfloat(looks.Load(skin_at + 40)) * (1.0 - saturate(rough));
+        rough = 1.0 - asfloat(looks.Load(skin_at + k_skin_gloss_look)) * (1.0 - saturate(rough));
         rough = sqrt(sqrt(rough * rough * rough * rough + 2.0 * k_specular_aa_variance * s.detail_variance));
         lobes.mix = b.x;
         // (A character's: over as much of her as of a person, whatever her size; within what
@@ -1792,6 +1858,7 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
         scatter = sized ? clamp(a.x * s.scale, 0.0005, 100.0) : a.x;
         scatter_strength = spread ? saturate(a.y) : 0.0;
         skin_through = float2(b.y, k_skin_reach_mm / max(scatter, 1e-4));
+        emissive += skin_glow(extras, skin_at, s, world, n, safe_normalize(-from_eye, n));
     }
     hair_cards(extras, s, n, occlusion, lobes, base, metal);
     const float canopy = asfloat(materials.Load(material_at + 60));
@@ -1973,6 +2040,8 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
         // changes over metres, and a wrong share at a silhouette is a pixel's quarter of it.)
         if (!own && lendable) {
             bounce = lent;
+        } else if (own && g_bounce_pass && extras.bounce_on != 0u) {
+            bounce = read_texture(extras.bounce).Load(int3(int2(pixel), 0));
         } else {
             bounce = voxel_bounce(w, write_buffer(extras.gi_light), world, surface_n);
         }
@@ -2151,6 +2220,7 @@ float mix_in(inout Mixed m, Frame f, float4 radiance, float share) {
 }
 
 Shaded shade_pixel(float4 position, bool spread) {
+    g_bounce_pass = true;
     const uint2 pixel = uint2(position.xy);
     const uint2 vis = read_texture_uint2(push.vis).Load(int3(int2(pixel), 0));
     const Frame f = load_frame(push.frame, push.frame_offset);
@@ -2414,3 +2484,201 @@ float4 ps_glass(float4 position : SV_Position) : SV_Target {
     const float3 shown = own.radiance.rgb + max(through - air, float3(0.0, 0.0, 0.0)) * tint * (1.0 - fresnel);
     return float4(min(shown, float3(60000.0, 60000.0, 60000.0)), 1.0);
 }
+
+// Bounce light in a pass of its own (RenderSettings::half_size_bounce), for shade_pixel's own
+// surfaces: worked out once for each 2 x 2 pixels, at the first (top left) pixel's surface, as
+// shade_surface would there (the surface's own normal, turned to the viewer on a two-sided
+// material seen from behind), and taken up by every pixel about it that shows the same surface;
+// a pixel none of whose nearest match works its own out. Bounce light changes over metres (a
+// voxel is a quarter metre near and about a 128th of the distance beyond): the light is the
+// pixel's own, at a point within half a voxel of it. No frame is blended with another.
+// A group is 8 x 8 pixels and its 5 x 5 points (the next group's first row and column too, so an
+// odd pixel at the edge has both its neighbours). Out of the shading pass, whose size keeps few
+// of its waves in flight, the lookups' reads one after another cost a fraction (the owner's PC at
+// 4K, 2026-12-13: bounce light was 2.3 to 2.9 ms of the woods' shading).
+// Shading's own push: `behind` holds the target (rgba16_float: the light and its trust).
+static const float k_bounce_near = 0.15;   // metres apart a point may be at the least (a near voxel is 0.25)
+static const float k_bounce_far = 0.006;   // of the distance, beyond
+static const float k_bounce_facing = 0.7;  // the normals' dot (a leaf's: k_bounce_leaf)
+static const float k_bounce_leaf = 0.5;
+
+groupshared float4 gs_bounce_light[25];
+groupshared float4 gs_bounce_at[25]; // xyz the point (camera-relative), w its normal packed (0: nothing)
+groupshared uint2 gs_bounce_vis[25]; // the point's triangle (vis), 0: nothing
+groupshared uint gs_bounce_misses;  // pixels no point fits, queued
+groupshared float4 gs_bounce_miss_at[64];
+groupshared uint gs_bounce_miss_pixel[64];
+
+// What shade_surface's lookup works with at a pixel: the point, its normal, whether it is a leaf
+// (two-sided with `canopy`). False where nothing is drawn.
+bool bounce_surface(Frame f, Extras e, uint2 pixel, out float3 world, out float3 n, out bool leaf) {
+    world = float3(0.0, 0.0, 0.0);
+    n = float3(0.0, 1.0, 0.0);
+    leaf = false;
+    if (any(pixel >= uint2(uint(f.width), uint(f.height)))) {
+        return false;
+    }
+    const uint2 vis = read_texture_uint2(push.vis).Load(int3(int2(pixel), 0));
+    if (vis.x == 0u) {
+        return false;
+    }
+    const Hit s = surface_at(f, e, float4(float2(pixel) + 0.5, 0.5, 1.0), vis);
+    ByteAddressBuffer materials = read_buffer(push.materials);
+    const uint material_at = push.material_offset + min(s.material, push.material_count) * k_material_bytes;
+    const uint flags = materials.Load(material_at + 48);
+    n = s.n;
+    world = s.world;
+    const bool two_sided = (flags & k_material_two_sided) != 0u;
+    if (two_sided && dot(s.face_n, s.world - eye_of(f)) > 0.0) {
+        n = -n;
+    }
+    leaf = two_sided && asfloat(materials.Load(material_at + 60)) > 0.0;
+    return true;
+}
+
+VoxelWorld bounce_world(Extras e) {
+    VoxelWorld w;
+    w.pool = e.voxel_pool;
+    w.table = e.voxel_table;
+    w.levels = e.voxel_levels;
+    w.levels_offset = e.voxel_levels_offset;
+    w.level_count = e.voxel_level_count;
+    w.bricks_per_axis = e.voxel_bricks_per_axis;
+    w.stand_ins = 1u;
+    w.lamps = e.gi_lamps;
+    w.lamps_on = e.gi_on != 0u ? e.gi_lamps_on : 0u;
+    return w;
+}
+
+// How much point k of the four about a pixel (k & 1 a step across, k >> 1 one down) counts for it: as
+// far between them as it lies (a pixel in line with two points takes only those, half each), so
+// light across flat ground changes evenly from point to point, with no steps.
+float bounce_weight(uint2 odd, uint k) {
+    const float across = odd.x != 0u ? 0.5 : ((k & 1u) == 0u ? 1.0 : 0.0);
+    const float down = odd.y != 0u ? 0.5 : ((k >> 1u) == 0u ? 1.0 : 0.0);
+    return across * down;
+}
+
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void cs_bounce(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID, uint index : SV_GroupIndex) {
+    const Frame f = load_frame(push.frame, push.frame_offset);
+    const Extras extras = load_extras(push.extras, push.extras_offset);
+    const VoxelWorld w = bounce_world(extras);
+    const uint2 first = group.xy * 8u;
+    // The points: 25 of the group's lanes, one each.
+    if (index < 25u) {
+        const uint2 at = first + uint2(index % 5u, index / 5u) * 2u;
+        float3 p;
+        float3 pn;
+        bool unused;
+        float4 light = float4(0.0, 0.0, 0.0, 0.0);
+        float4 where = float4(0.0, 0.0, 0.0, 0.0);
+        uint2 vis = uint2(0u, 0u);
+        if (all(at < uint2(uint(f.width), uint(f.height)))) {
+            vis = read_texture_uint2(push.vis).Load(int3(int2(at), 0));
+        }
+        gs_bounce_vis[index] = vis;
+        if (vis.x != 0u && bounce_surface(f, extras, at, p, pn, unused)) {
+            light = voxel_bounce(w, write_buffer(extras.gi_light), p, pn);
+            where = float4(p, asfloat(pack_vertex_normal(pn) | 1u)); // (never 0)
+        }
+        gs_bounce_light[index] = light;
+        gs_bounce_at[index] = where;
+    }
+    if (index == 0u) {
+        gs_bounce_misses = 0u;
+    }
+    GroupMemoryBarrierWithGroupSync();
+    const uint2 pixel = first + thread.xy;
+    const uint2 home = thread.xy >> 1u;
+    const uint2 odd = thread.xy & 1u;
+    RWTexture2D<float4> target = write_texture(push.behind);
+    const bool on_screen = all(pixel < uint2(uint(f.width), uint(f.height)));
+    if (on_screen && !any(odd != 0u)) {
+        // An even pixel is its own point: nothing to look up again.
+        const uint i = home.y * 5u + home.x;
+        if (asuint(gs_bounce_at[i].w) != 0u) {
+            const float4 own = gs_bounce_light[i];
+            target[pixel] = float4(min(own.rgb, float3(60000.0, 60000.0, 60000.0)), own.w);
+        }
+    } else if (on_screen) {
+        // First the points on its own triangle: one plane, its side, a pixel or two away; the
+        // light without looking the surface up at all.
+        const uint2 vis = read_texture_uint2(push.vis).Load(int3(int2(pixel), 0));
+        // (Only while those points lie close together: then the pixel between them does too.)
+        float3 same_sum = float3(0.0, 0.0, 0.0);
+        float same_trust = 0.0;
+        float same_count = 0.0;
+        float3 low = float3(1e30, 1e30, 1e30);
+        float3 high = float3(-1e30, -1e30, -1e30);
+        [unroll] for (uint k = 0; k < 4; ++k) {
+            const uint i = (home.y + (k >> 1u)) * 5u + home.x + (k & 1u);
+            const float4 got = gs_bounce_light[i];
+            const float near = bounce_weight(odd, k);
+            if (near > 0.0 && vis.x != 0u && all(gs_bounce_vis[i] == vis) && got.w > 0.0) {
+                same_sum += got.rgb * (got.w * near);
+                same_trust += got.w * near;
+                same_count += near;
+                low = min(low, gs_bounce_at[i].xyz);
+                high = max(high, gs_bounce_at[i].xyz);
+            }
+        }
+        // (And only all of them: one alone, beside an edge, may lie a voxel off.)
+        if (same_count < 0.999 || length(high - low) > max(k_bounce_near, k_bounce_far * length(low))) {
+            same_count = 0.0;
+        }
+        float3 world;
+        float3 n;
+        bool leaf;
+        if (same_count > 0.0) {
+            const float4 bounce = float4(same_sum / same_trust, same_trust / same_count);
+            target[pixel] = float4(min(bounce.rgb, float3(60000.0, 60000.0, 60000.0)), bounce.w);
+        } else if (vis.x != 0u && bounce_surface(f, extras, pixel, world, n, leaf)) {
+            // The four points about it, those close enough and facing the same way, by their trust.
+            const float most = max(k_bounce_near, k_bounce_far * length(world));
+            const float facing = leaf ? k_bounce_leaf : k_bounce_facing;
+            float3 sum = float3(0.0, 0.0, 0.0);
+            float trust = 0.0;
+            float count = 0.0;
+            [unroll] for (uint k = 0; k < 4; ++k) {
+                const uint i = (home.y + (k >> 1u)) * 5u + home.x + (k & 1u);
+                const float4 at = gs_bounce_at[i];
+                const float near = bounce_weight(odd, k);
+                if (near <= 0.0 || asuint(at.w) == 0u) {
+                    continue;
+                }
+                const float3 an = unpack_vertex_normal(asuint(at.w));
+                if (dot(an, n) < facing || length(at.xyz - world) > most) {
+                    continue;
+                }
+                const float4 got = gs_bounce_light[i];
+                if (got.w <= 0.0) {
+                    continue; // (it saw nothing: the pixel looks for itself, a window's edge may lie between)
+                }
+                sum += got.rgb * (got.w * near);
+                trust += got.w * near;
+                count += near;
+            }
+            if (count > 0.0) {
+                const float4 bounce = float4(sum / trust, trust / count);
+                target[pixel] = float4(min(bounce.rgb, float3(60000.0, 60000.0, 60000.0)), bounce.w);
+            } else {
+                // No point fits: queued, so the group's lookups run packed in as few waves as can be.
+                uint slot;
+                InterlockedAdd(gs_bounce_misses, 1u, slot);
+                gs_bounce_miss_at[slot] = float4(world, asfloat(pack_vertex_normal(n) | 1u));
+                gs_bounce_miss_pixel[slot] = index;
+            }
+        }
+    }
+    GroupMemoryBarrierWithGroupSync();
+    if (index < gs_bounce_misses) {
+        const float4 at = gs_bounce_miss_at[index];
+        const uint who = gs_bounce_miss_pixel[index];
+        const float4 bounce = voxel_bounce(w, write_buffer(extras.gi_light), at.xyz, unpack_vertex_normal(asuint(at.w)));
+        const uint2 to = first + uint2(who % 8u, who / 8u);
+        target[to] = float4(min(bounce.rgb, float3(60000.0, 60000.0, 60000.0)), bounce.w);
+    }
+}
+

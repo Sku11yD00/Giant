@@ -108,23 +108,31 @@ std::vector<ScatterDab> stroke_dabs(std::span<const GroundPoint> path, float rad
 // another's, to a thousandth of its radius): how many were added. (A stroke gone over again, either
 // way, adds nothing.)
 usize add_dabs(std::vector<ScatterDab>& dabs, std::span<const ScatterDab> stroke);
-// Why a layer cannot be used (names, spacing, items, ranges), or none.
-std::optional<std::string> check_scatter_layer(const ScatterLayer& layer);
+// Why a layer cannot be used (names, spacing, items, ranges), or none. Its graph's subgraph nodes
+// run graphs of `graphs` (the scene's scatter_graphs): the graph is checked expanded.
+std::optional<std::string> check_scatter_layer(const ScatterLayer& layer, std::span<const ScatterSubgraph> graphs = {});
 // Why a scene's layers cannot be used together (an avoid rule naming no layer, a later one, or one
-// that avoids others itself), or none.
-std::optional<std::string> check_scatter_layers(std::span<const ScatterLayer> layers);
+// that avoids others itself; avoid_layer nodes inside the subgraphs they run too), or none.
+std::optional<std::string> check_scatter_layers(std::span<const ScatterLayer> layers,
+                                                std::span<const ScatterSubgraph> graphs = {});
 
-// The layers as placing them sees them: each dense layer (grown on the GPU, never placed)
-// blanked to its name alone, at its place in the list (points name layers by index), so
-// changing one places nothing again.
-std::vector<ScatterLayer> placed_layers(std::span<const ScatterLayer> layers);
-// Whether `layers` place what `placed` (made by placed_layers) does: without copying them.
-bool same_placed_layers(std::span<const ScatterLayer> layers, std::span<const ScatterLayer> placed);
+// The layers as placing them sees them: each graph with its subgraphs expanded from `graphs` (the
+// scene's scatter_graphs; one that cannot be expanded has no nodes and places nothing), and each
+// dense layer (grown on the GPU, never placed) blanked to its name alone, at its place in the list
+// (points name layers by index), so changing one places nothing again. Everything placing
+// reads (scatter_cell, scatter_graph_reach, the world nodes' reach) takes these.
+std::vector<ScatterLayer> placed_layers(std::span<const ScatterLayer> layers, std::span<const ScatterSubgraph> graphs);
+// Whether `layers` with `graphs` place what `placed` (made by placed_layers) does: without copying
+// them (a changed library graph changes every layer running it).
+bool same_placed_layers(std::span<const ScatterLayer> layers, std::span<const ScatterSubgraph> graphs,
+                        std::span<const ScatterLayer> placed);
 // Where `layers` place otherwise than `placed` (made by placed_layers) when only brush dabs differ
 // (a layer's erase, a paint node's): the 64 m cells the dabs added or taken away touch (more than
 // 64: one box round them all). What reads points near them lies within k_max_scatter_brush_reach
-// of them. None when anything else differs (then everything is placed again).
+// of them. None when anything else differs, a library graph a layer runs among it (then everything
+// is placed again).
 std::optional<std::vector<ScatterArea>> brushed_areas(std::span<const ScatterLayer> layers,
+                                                      std::span<const ScatterSubgraph> graphs,
                                                       std::span<const ScatterLayer> placed);
 // How far past a changed point a placement can change: a graph's reach, which check_scatter_layers
 // also holds an avoiding layer's distance plus the avoided graph's reach to (avoided layers avoid

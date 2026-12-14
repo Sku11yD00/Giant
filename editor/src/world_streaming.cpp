@@ -231,6 +231,7 @@ std::optional<std::string> WorldStreaming::open(const std::filesystem::path& fol
     base.lighting = index.lighting;
     base.kits = index.kits;
     base.scatter = index.scatter;
+    base.scatter_graphs = index.scatter_graphs;
     base.weather = index.weather;
     base.clock = index.clock;
     base.player_start = index.player_start;
@@ -795,6 +796,7 @@ WorldStreaming::Saved WorldStreaming::create(const std::filesystem::path& folder
     m_index.lighting = scene.lighting;
     m_index.kits = scene.kits;
     m_index.scatter = scene.scatter;
+    m_index.scatter_graphs = scene.scatter_graphs;
     m_index.weather = scene.weather;
     m_index.clock = scene.clock;
     m_index.player_start = scene.player_start;
@@ -1160,6 +1162,7 @@ WorldStreaming::Saved WorldStreaming::write(const world::Scene& scene, std::vect
     m_index.lighting = scene.lighting;
     m_index.kits = std::move(owned.kits);
     m_index.scatter = scene.scatter;
+    m_index.scatter_graphs = scene.scatter_graphs;
     m_index.weather = scene.weather;
     m_index.clock = scene.clock;
     m_index.player_start = scene.player_start;
@@ -1385,7 +1388,7 @@ bool WorldStreaming::unsaved_settings(const world::Scene& scene) const {
                              scene.people == m_index.people && scene.kits == m_index.kits;
     }
     return !(scene.lighting == m_index.lighting) ||
-           !(scene.scatter == m_index.scatter) || !(scene.recipe == m_index.recipe) || !(scene.weather == m_index.weather) ||
+           !(scene.scatter == m_index.scatter) || !(scene.scatter_graphs == m_index.scatter_graphs) || !(scene.recipe == m_index.recipe) || !(scene.weather == m_index.weather) ||
            !(scene.clock == m_index.clock) || !(scene.player_start == m_index.player_start) || !(scene.key_binds == m_index.key_binds) || !(scene.character_animations() == m_index.character_animations) || !(scene.water == m_index.water) || !same_people_things ||
            scene.next_person_id != m_index.next_person_id ||
            !(scene.routes == m_index.routes) ||

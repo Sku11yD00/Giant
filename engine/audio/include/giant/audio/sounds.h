@@ -26,6 +26,12 @@ Sound synth_impact(u32 seed = 7);
 // 900 Hz) and the grit under it. Played slower for something larger (Play::rate): a giant's is
 // lower and longer by as much, and at 0.4 still within what ordinary speakers play.
 Sound synth_footfall(u32 seed = 23);
+// A giant's growth pulse (3 s; peak 1): a surge (a tone falling from 260 Hz to 55 Hz over a
+// third of a second, with its octave and fifth), a throb under it (34 and 47 Hz, fading over
+// two seconds), the body stretching (a creak: rough noise in a narrow band gliding from 160 to
+// 620 Hz), a rush of air, a crackle that thins out, and a wavering ring at 1.1 kHz that rises
+// as the rest fades. Played slower for something larger (Play::rate), as a footfall.
+Sound synth_growth_pulse(u32 seed = 41);
 // Something going into water (water plan W5e; peak 1): a splash (1.2 s:
 // the slap on the surface, the spray falling back, the low thump of the
 // hole closing and a run of bubbles) for anything big, a plop (0.25 s: a

@@ -20,7 +20,7 @@ struct OpName {
     ScatterOp op;
     const char* name;
 };
-constexpr std::array<OpName, 18> k_ops{{{ScatterOp::sample, "sample"},
+constexpr std::array<OpName, 20> k_ops{{{ScatterOp::sample, "sample"},
                                         {ScatterOp::noise, "noise"},
                                         {ScatterOp::keep, "keep"},
                                         {ScatterOp::density, "density"},
@@ -37,7 +37,9 @@ constexpr std::array<OpName, 18> k_ops{{{ScatterOp::sample, "sample"},
                                         {ScatterOp::distance_to, "distance_to"},
                                         {ScatterOp::along, "along"},
                                         {ScatterOp::around, "around"},
-                                        {ScatterOp::paint, "paint"}}};
+                                        {ScatterOp::paint, "paint"},
+                                        {ScatterOp::input, "input"},
+                                        {ScatterOp::subgraph, "subgraph"}}};
 
 // Metres within which distance_to looks for the world's things (further: far).
 constexpr double k_far = 256.0;
@@ -49,6 +51,10 @@ constexpr usize k_max_world_points = 1u << 16;
 constexpr double k_max_graph_points = 1u << 19, k_max_graph_all_points = 1u << 20;
 // Pairs of points a prune or subtract may look at in a cell (60 to 90 ms on one core at worst).
 constexpr double k_max_graph_pairs = 1u << 29;
+
+// A node's id in a graph with its subgraphs expanded: the ids of the subgraph nodes it lies in,
+// outermost first, then its own, joined by '/'.
+constexpr usize k_max_expanded_id_bytes = (k_max_scatter_call_depth + 1) * (k_max_name_bytes + 1);
 
 std::optional<usize> find_node(const ScatterGraph& g, const std::string& id, usize before) {
     for (usize i = 0; i < before && i < g.nodes.size(); ++i) {
@@ -153,14 +159,22 @@ std::vector<double> scatter_graph_reach(const ScatterGraph& g) {
 }
 
 std::optional<std::string> check_scatter_graph(const ScatterGraph& g, usize items, double margin) {
-    if (g.nodes.empty() || g.nodes.size() > k_max_scatter_nodes) {
-        return "a graph has 1 to " + std::to_string(k_max_scatter_nodes) + " nodes";
+    // (A graph as written holds at most k_max_scatter_nodes, with ids of k_max_name_bytes:
+    // check_scatter_layer and check_scatter_subgraph hold it so. Here it may be one expanded.)
+    if (g.nodes.empty() || g.nodes.size() > k_max_expanded_scatter_nodes) {
+        return "a graph has 1 to " + std::to_string(k_max_scatter_nodes) + " nodes (" +
+               std::to_string(k_max_expanded_scatter_nodes) + " with its subgraphs expanded)";
     }
     const auto range = [](float v, float lo, float hi) { return std::isfinite(v) && v >= lo && v <= hi; };
     for (usize i = 0; i < g.nodes.size(); ++i) {
         const ScatterNode& n = g.nodes[i];
         const std::string at = "node \"" + n.id + "\" (" + to_string(n.op) + "): ";
-        if (n.id.empty() || n.id.size() > k_max_name_bytes) return "a node's id is 1 to 128 bytes";
+        if (n.id.empty()) return "a node's id is 1 to 128 bytes";
+        if (n.id.size() > k_max_expanded_id_bytes) {
+            // (Only an expanded id can be this long: "<subgraph node>/.../<id>", each part 1 to 128 bytes.)
+            return "node \"" + n.id.substr(0, 256) + "...\": its id with the ids of the subgraph nodes it lies in is at most " +
+                   std::to_string(k_max_expanded_id_bytes) + " bytes (each id 1 to 128 bytes)";
+        }
         if (find_node(g, n.id, i)) return "node id \"" + n.id + "\" is used twice";
         usize least = 1, most = 1;
         if (n.op == ScatterOp::sample || n.op == ScatterOp::along || n.op == ScatterOp::around || n.op == ScatterOp::paint) {
@@ -288,6 +302,10 @@ std::optional<std::string> check_scatter_graph(const ScatterGraph& g, usize item
                 return at + "min and max are 0 to 256 metres from the place, min first";
             }
             break;
+        case ScatterOp::input:
+        case ScatterOp::subgraph:
+            return at + "runs a graph of the scene's library: the layer's graph is checked with its subgraphs "
+                        "expanded (check_scatter_layer with the scene's scatter_graphs)";
         }
     }
     if (!scatter_graph_output(g)) return "its output \"" + g.output + "\" is not a node";
@@ -313,6 +331,7 @@ std::optional<std::string> check_scatter_graph(const ScatterGraph& g, usize item
         };
         const double d2 = static_cast<double>(n.distance) * static_cast<double>(n.distance) * k_pi;
         double pairs = 0.0;
+        bool pass = false;
         if (n.op == ScatterOp::sample || n.op == ScatterOp::paint) { // (paint: at most a sample's)
             const double side = (k_cell_size + 2.0 * (need[i] + margin)) / static_cast<double>(n.spacing) + 3.0;
             most[i] = side * side;
@@ -320,12 +339,23 @@ std::optional<std::string> check_scatter_graph(const ScatterGraph& g, usize item
             most[i] = static_cast<double>(k_max_world_points); // as many as they may make
         } else if (n.op == ScatterOp::merge) {
             for (usize k = 0; k < n.inputs.size(); ++k) most[i] += most[input(k)];
+            // A merge of one input that nothing else reads hands its points on as they are (moved,
+            // not copied: the ends of a subgraph call), so it holds no more of them.
+            if (n.inputs.size() == 1) {
+                const usize from = input(0);
+                usize readers = 0;
+                for (usize j = from + 1; j < g.nodes.size(); ++j) {
+                    if (need[j] < 0.0) continue;
+                    for (const std::string& in : g.nodes[j].inputs) readers += in == g.nodes[from].id ? usize{1} : usize{0};
+                }
+                pass = readers == 1;
+            }
         } else {
             most[i] = most[input(0)];
             if (n.op == ScatterOp::prune) pairs = most[i] * most[i] * d2 / area(0);
             if (n.op == ScatterOp::subtract) pairs = most[i] * most[input(1)] * d2 / area(1);
         }
-        all += most[i];
+        if (!pass) all += most[i];
         if (most[i] > k_max_graph_points) {
             return "node \"" + n.id + "\" may hold about " + std::to_string(static_cast<u64>(most[i])) +
                    " points a cell with its reach: at most " + std::to_string(static_cast<u64>(k_max_graph_points)) +
@@ -340,6 +370,266 @@ std::optional<std::string> check_scatter_graph(const ScatterGraph& g, usize item
     if (all > k_max_graph_all_points) {
         return "its nodes may hold about " + std::to_string(static_cast<u64>(all)) + " points a cell together: at most " +
                std::to_string(static_cast<u64>(k_max_graph_all_points));
+    }
+    return std::nullopt;
+}
+
+namespace {
+
+// The subgraph nodes a node of an expanded graph lies in, innermost last (null: none, the layer's own graph).
+struct CallPrefix {
+    const CallPrefix* outer = nullptr;
+    std::string_view call;
+};
+// A graph being expanded: the layer's own, or a library graph run by the subgraph node `call` of `caller`.
+struct CallFrame {
+    const ScatterGraph* graph = nullptr;
+    const CallPrefix* prefix = nullptr;
+    const ScatterNode* call = nullptr;
+    const CallFrame* caller = nullptr;
+    std::string_view name; // the library graph's (empty: the layer's own)
+    usize depth = 0;
+};
+
+void append_prefix(const CallPrefix* p, std::string& out) {
+    if (p == nullptr) return;
+    append_prefix(p->outer, out);
+    out.append(p->call);
+    out.push_back('/');
+}
+std::string flat_id(const CallPrefix* p, std::string_view id) {
+    std::string out;
+    append_prefix(p, out);
+    out.append(id);
+    return out;
+}
+// Whether `s` begins with the prefix's calls, each followed by '/' (taking them off `s`).
+bool strip_prefix(const CallPrefix* p, std::string_view& s) {
+    if (p == nullptr) return true;
+    if (!strip_prefix(p->outer, s)) return false;
+    const usize n = p->call.size();
+    if (s.size() <= n || s.substr(0, n) != p->call || s[n] != '/') return false;
+    s.remove_prefix(n + 1);
+    return true;
+}
+bool is_flat_id(const CallPrefix* p, std::string_view id, std::string_view s) { return strip_prefix(p, s) && s == id; }
+
+const ScatterSubgraph* find_subgraph(std::span<const ScatterSubgraph> library, std::string_view name) {
+    for (const ScatterSubgraph& g : library) {
+        if (g.name == name) return &g;
+    }
+    return nullptr;
+}
+
+// What an input or subgraph node becomes once expanded: a merge of its one input (handed on as it is).
+const ScatterNode& pass_node() {
+    static const ScatterNode pass = [] {
+        ScatterNode n;
+        n.op = ScatterOp::merge;
+        return n;
+    }();
+    return pass;
+}
+
+// Whether two nodes are alike but for their ids and inputs. Every field is bound, so a field added
+// to ScatterNode stops this compiling until it is compared here too.
+bool same_but_wires(const ScatterNode& a, const ScatterNode& b) {
+    [[maybe_unused]] const auto& [a_id, a_op, a_inputs, a_seed, a_spacing, a_jitter, a_size, a_amount, a_share, a_min,
+                                  a_max, a_area, a_outline, a_outside, a_scale_min, a_scale_max, a_yaw_min, a_yaw_max,
+                                  a_align, a_sink, a_distance, a_by, a_layer, a_items, a_to, a_match, a_fade, a_offset,
+                                  a_sides, a_count, a_dabs, a_index, a_subgraph] = a;
+    [[maybe_unused]] const auto& [b_id, b_op, b_inputs, b_seed, b_spacing, b_jitter, b_size, b_amount, b_share, b_min,
+                                  b_max, b_area, b_outline, b_outside, b_scale_min, b_scale_max, b_yaw_min, b_yaw_max,
+                                  b_align, b_sink, b_distance, b_by, b_layer, b_items, b_to, b_match, b_fade, b_offset,
+                                  b_sides, b_count, b_dabs, b_index, b_subgraph] = b;
+    return std::tie(a_op, a_seed, a_spacing, a_jitter, a_size, a_amount, a_share, a_min, a_max, a_area, a_outline,
+                    a_outside, a_scale_min, a_scale_max, a_yaw_min, a_yaw_max, a_align, a_sink, a_distance, a_by,
+                    a_layer, a_items, a_to, a_match, a_fade, a_offset, a_sides, a_count, a_dabs, a_index, a_subgraph) ==
+           std::tie(b_op, b_seed, b_spacing, b_jitter, b_size, b_amount, b_share, b_min, b_max, b_area, b_outline,
+                    b_outside, b_scale_min, b_scale_max, b_yaw_min, b_yaw_max, b_align, b_sink, b_distance, b_by,
+                    b_layer, b_items, b_to, b_match, b_fade, b_offset, b_sides, b_count, b_dabs, b_index, b_subgraph);
+}
+
+// Walks the graph of `f` as expanded, calling `emit(node, prefix, id, in_prefix, in_ids)` for each
+// node of the expanded graph in order: `node` the node copied (null: an input or subgraph node,
+// which becomes pass_node()), its id `id` under `prefix`, its inputs `in_ids` under `in_prefix`.
+// What is wrong, or none; an empty error when `emit` returned false (it stopped the walk).
+template <typename Emit>
+std::optional<std::string> walk_expanded(const CallFrame& f, std::span<const ScatterSubgraph> library, usize& count,
+                                         const Emit& emit) {
+    const ScatterGraph& g = *f.graph;
+    const auto counted = [&]() -> std::optional<std::string> {
+        if (++count <= k_max_expanded_scatter_nodes) return std::nullopt;
+        return "with its subgraphs expanded the graph has more than " + std::to_string(k_max_expanded_scatter_nodes) +
+               " nodes";
+    };
+    for (usize i = 0; i < g.nodes.size(); ++i) {
+        const ScatterNode& n = g.nodes[i];
+        const auto at = [&] { return "node \"" + flat_id(f.prefix, n.id) + "\" (" + to_string(n.op) + "): "; };
+        if (n.op == ScatterOp::input) {
+            if (f.call == nullptr) return at() + "stands for a caller's input: only graphs of the scene's library have them";
+            if (!n.inputs.empty()) return at() + "takes no inputs (its points are the caller's)";
+            if (n.index >= f.call->inputs.size()) {
+                return at() + "reads input " + std::to_string(n.index) + ", but the subgraph node \"" +
+                       flat_id(f.caller->prefix, f.call->id) + "\" passes " + std::to_string(f.call->inputs.size()) +
+                       " (counted from 0)";
+            }
+            if (auto bad = counted()) return bad;
+            if (!emit(nullptr, f.prefix, n.id, f.caller->prefix, std::span<const std::string>(&f.call->inputs[n.index], 1))) {
+                return std::string{};
+            }
+            continue;
+        }
+        if (n.op != ScatterOp::subgraph) {
+            if (auto bad = counted()) return bad;
+            if (!emit(&n, f.prefix, n.id, f.prefix, std::span<const std::string>(n.inputs))) return std::string{};
+            continue;
+        }
+        if (n.inputs.size() > k_max_scatter_node_inputs) {
+            return at() + "takes at most " + std::to_string(k_max_scatter_node_inputs) + " inputs";
+        }
+        for (const std::string& in : n.inputs) {
+            if (!find_node(g, in, i)) return at() + "input \"" + in + "\" is not a node listed before it";
+        }
+        const ScatterSubgraph* sub = find_subgraph(library, n.subgraph);
+        if (sub == nullptr) return at() + "runs \"" + n.subgraph + "\", which is not a graph of the scene's scatter_graphs";
+        for (const CallFrame* c = &f; c != nullptr; c = c->caller) {
+            if (c->name == n.subgraph) {
+                return at() + "runs \"" + n.subgraph + "\" inside itself: a graph may not run itself, directly or through others";
+            }
+        }
+        if (f.depth >= k_max_scatter_call_depth) {
+            return at() + "subgraphs run inside subgraphs at most " + std::to_string(k_max_scatter_call_depth) + " deep";
+        }
+        if (sub->graph.nodes.empty()) return at() + "\"" + sub->name + "\" has no nodes";
+        const std::string& out = sub->graph.output.empty() ? sub->graph.nodes.back().id : sub->graph.output;
+        if (!find_node(sub->graph, out, sub->graph.nodes.size())) {
+            return at() + "the output \"" + out + "\" of \"" + sub->name + "\" is not one of its nodes";
+        }
+        const CallPrefix inner{f.prefix, n.id};
+        const CallFrame next{&sub->graph, &inner, &n, &f, sub->name, f.depth + 1};
+        if (auto bad = walk_expanded(next, library, count, emit)) return bad;
+        if (auto bad = counted()) return bad;
+        if (!emit(nullptr, f.prefix, n.id, &inner, std::span<const std::string>(&out, 1))) return std::string{};
+    }
+    return std::nullopt;
+}
+
+} // namespace
+
+bool has_subgraph_nodes(const ScatterGraph& graph) {
+    return std::any_of(graph.nodes.begin(), graph.nodes.end(),
+                       [](const ScatterNode& n) { return n.op == ScatterOp::subgraph || n.op == ScatterOp::input; });
+}
+
+std::optional<std::string> expand_scatter_graph(const ScatterGraph& graph, std::span<const ScatterSubgraph> library,
+                                                ScatterGraph& out) {
+    ScatterGraph flat;
+    flat.output = graph.output;
+    usize count = 0;
+    const CallFrame root{&graph, nullptr, nullptr, nullptr, {}, 0};
+    auto bad = walk_expanded(root, library, count,
+                             [&](const ScatterNode* node, const CallPrefix* prefix, std::string_view id,
+                                 const CallPrefix* in_prefix, std::span<const std::string> ins) {
+                                 ScatterNode n = node != nullptr ? *node : pass_node();
+                                 n.id = flat_id(prefix, id);
+                                 n.inputs.clear();
+                                 for (const std::string& in : ins) n.inputs.push_back(flat_id(in_prefix, in));
+                                 flat.nodes.push_back(std::move(n));
+                                 return true;
+                             });
+    if (bad) return bad;
+    out = std::move(flat);
+    return std::nullopt;
+}
+
+bool expands_to(const ScatterGraph& graph, std::span<const ScatterSubgraph> library, const ScatterGraph& flat) {
+    usize count = 0;
+    const CallFrame root{&graph, nullptr, nullptr, nullptr, {}, 0};
+    if (flat.nodes.empty()) {
+        // A graph that cannot be expanded places nothing: placed_layers gives it no nodes.
+        const auto bad = walk_expanded(root, library, count, [](const ScatterNode*, const CallPrefix*, std::string_view, const CallPrefix*, std::span<const std::string>) { return true; });
+        return bad ? flat.output.empty() : graph.nodes.empty() && flat.output == graph.output;
+    }
+    if (flat.output != graph.output) return false;
+    usize next = 0;
+    const auto bad = walk_expanded(root, library, count,
+                                   [&](const ScatterNode* node, const CallPrefix* prefix, std::string_view id,
+                                       const CallPrefix* in_prefix, std::span<const std::string> ins) {
+                                       if (next >= flat.nodes.size()) return false;
+                                       const ScatterNode& n = flat.nodes[next++];
+                                       if (!is_flat_id(prefix, id, n.id) || n.inputs.size() != ins.size()) return false;
+                                       for (usize k = 0; k < ins.size(); ++k) {
+                                           if (!is_flat_id(in_prefix, ins[k], n.inputs[k])) return false;
+                                       }
+                                       return same_but_wires(node != nullptr ? *node : pass_node(), n);
+                                   });
+    return !bad && next == flat.nodes.size();
+}
+
+std::optional<std::string> check_written_scatter_graph(const ScatterGraph& graph) {
+    if (graph.nodes.empty() || graph.nodes.size() > k_max_scatter_nodes) {
+        return "a graph has 1 to " + std::to_string(k_max_scatter_nodes) + " nodes";
+    }
+    for (const ScatterNode& n : graph.nodes) {
+        if (n.id.empty() || n.id.size() > k_max_name_bytes) return "a node's id is 1 to 128 bytes";
+        if (n.op == ScatterOp::input && n.index >= k_max_scatter_node_inputs) {
+            return "node \"" + n.id + "\" (input): index is 0 to " + std::to_string(k_max_scatter_node_inputs - 1);
+        }
+        if (n.op == ScatterOp::subgraph && (n.subgraph.empty() || n.subgraph.size() > k_max_name_bytes)) {
+            return "node \"" + n.id + "\" (subgraph): names a graph of the scene's scatter_graphs (1 to 128 bytes)";
+        }
+    }
+    return std::nullopt;
+}
+
+bool scatter_graph_runs(const ScatterGraph& graph, std::string_view name) {
+    return std::any_of(graph.nodes.begin(), graph.nodes.end(),
+                       [&](const ScatterNode& n) { return n.op == ScatterOp::subgraph && n.subgraph == name; });
+}
+
+std::optional<std::string> check_scatter_subgraph(std::span<const ScatterSubgraph> library, usize index) {
+    const ScatterSubgraph& sub = library[index];
+    if (sub.name.empty() || sub.name.size() > k_max_name_bytes) return "a library graph's name is 1 to 128 bytes";
+    const std::string at = "graph \"" + sub.name + "\": ";
+    if (auto bad = check_written_scatter_graph(sub.graph)) return at + *bad;
+    u32 inputs = 0;
+    for (const ScatterNode& n : sub.graph.nodes) {
+        if (n.op == ScatterOp::paint) {
+            return at + "node \"" + n.id + "\" (paint): brushes paint a layer's own graph, so a library graph has no paint nodes";
+        }
+        if (n.op == ScatterOp::input) inputs = std::max(inputs, n.index + 1);
+    }
+    // Run as a layer would, on stand-ins for its inputs (sample nodes) with as many items as a layer
+    // may have: wires, ranges, reach and caps are checked as for a layer's graph (each layer running
+    // it is checked again with its own inputs and items).
+    ScatterGraph runs;
+    ScatterNode call;
+    call.id = sub.name;
+    call.op = ScatterOp::subgraph;
+    call.subgraph = sub.name;
+    for (u32 k = 0; k < inputs; ++k) {
+        ScatterNode stand_in;
+        stand_in.id = "input " + std::to_string(k);
+        call.inputs.push_back(stand_in.id);
+        runs.nodes.push_back(std::move(stand_in));
+    }
+    runs.nodes.push_back(std::move(call));
+    ScatterGraph flat;
+    if (auto bad = expand_scatter_graph(runs, library, flat)) return *bad;
+    if (auto bad = check_scatter_graph(flat, k_max_scatter_items)) return *bad;
+    return std::nullopt;
+}
+
+std::optional<std::string> check_scatter_subgraphs(std::span<const ScatterSubgraph> library) {
+    if (library.size() > k_max_scatter_subgraphs) {
+        return "a scene has at most " + std::to_string(k_max_scatter_subgraphs) + " library graphs";
+    }
+    for (usize i = 0; i < library.size(); ++i) {
+        for (usize j = 0; j < i; ++j) {
+            if (library[j].name == library[i].name) return "graph name \"" + library[i].name + "\" is used twice";
+        }
+        if (auto bad = check_scatter_subgraph(library, i)) return bad;
     }
     return std::nullopt;
 }
@@ -1240,11 +1530,15 @@ void scatter_detail::graph_placements(std::span<const ScatterLayer> layers, usiz
             break;
         }
         case ScatterOp::merge:
-            for (usize k = 0; k < inputs[n].size(); ++k) {
+            // (One input, as an expanded subgraph's ends are: handed on, not copied.)
+            pts = take(n, 0);
+            for (usize k = 1; k < inputs[n].size(); ++k) {
                 Pts more = take(n, k);
                 pts.insert(pts.end(), more.begin(), more.end());
             }
             break;
+        case ScatterOp::input:
+        case ScatterOp::subgraph: break; // (expanded away before placing: placed_layers)
         }
         if (stats != nullptr) {
             (*stats)[n].points = pts.size();

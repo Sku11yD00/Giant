@@ -19,18 +19,23 @@ float in_range(float size) {
 
 } // namespace
 
-float GrowthState::size_at(float from, float to, double elapsed, double seconds, bool linear) {
+float GrowthState::size_at(float from, float to, double elapsed, double seconds, bool linear, bool surge) {
     from = in_range(from);
     to = in_range(to);
     if (!(seconds > 0.0) || !(elapsed < seconds)) return to;
     double t = std::clamp(elapsed / seconds, 0.0, 1.0);
-    if (!linear) t = t * t * (3.0 - 2.0 * t);
+    if (surge) {
+        t = 1.0 - (1.0 - t) * (1.0 - t) * (1.0 - t);
+    } else if (!linear) {
+        t = t * t * (3.0 - 2.0 * t);
+    }
     // By the same share each moment: evenly in the size's logarithm.
     const double size = static_cast<double>(from) * std::pow(static_cast<double>(to) / static_cast<double>(from), t);
     return in_range(static_cast<float>(size));
 }
 
-std::string GrowthState::grow(const world::Scene& scene, world::EntityId id, float to, double seconds, bool linear) {
+std::string GrowthState::grow(const world::Scene& scene, world::EntityId id, float to, double seconds, bool linear,
+                              bool surge) {
     const world::Entity* e = scene.find(id);
     if (e == nullptr) return "no such entity";
     if (e->shape == world::Shape::cloth) return "a cloth has no size to grow (its mesh is its own)";
@@ -58,6 +63,7 @@ std::string GrowthState::grow(const world::Scene& scene, world::EntityId id, flo
     g.seconds = seconds;
     g.elapsed = 0.0;
     g.linear = linear;
+    g.surge = surge;
     if (!(seconds > 0.0) && g.size != to) {
         g.size = to;
         ++m_serial;
@@ -119,7 +125,7 @@ void GrowthState::update(const world::Scene& scene, bool simulating, u64 run, do
         Growth& g = it->second;
         if (passes && g.growing()) {
             g.elapsed = std::min(g.elapsed + seconds, g.seconds);
-            const float size = size_at(g.from, g.to, g.elapsed, g.seconds, g.linear);
+            const float size = size_at(g.from, g.to, g.elapsed, g.seconds, g.linear, g.surge);
             if (size != g.size) {
                 g.size = size;
                 ++m_serial;

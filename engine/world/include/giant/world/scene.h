@@ -624,6 +624,8 @@ enum class ScatterOp : u8 {
     along,       // points every `spacing` metres along the world's `to` lines, `offset` out from their edge; no inputs
     around,      // `count` points `min` to `max` metres round each place tagged `match`; no inputs
     paint,       // points about `spacing` apart (as sample) inside its brush `dabs` only; no inputs
+    input,       // in a library graph: the points of its caller's input number `index`; no inputs
+    subgraph,    // the library graph `subgraph` run on its inputs (its input nodes' points): that graph's output
 };
 enum class ScatterPruneBy : u8 { random, larger, denser };
 // What in the world a distance_to, along or around node looks at (see scatter_graph.h's ScatterFeatures):
@@ -665,6 +667,8 @@ struct ScatterNode {
     ScatterSides sides = ScatterSides::both;    // along
     u32 count = 8;                              // around: points round each place
     std::vector<ScatterDab> dabs;               // paint: where it was painted (brush_scatter)
+    u32 index = 0;                              // input: which of the caller's inputs (from 0)
+    std::string subgraph;                       // subgraph: the name of a graph of Scene::scatter_graphs
     bool operator==(const ScatterNode&) const = default;
 };
 struct ScatterGraph {
@@ -672,7 +676,19 @@ struct ScatterGraph {
     std::string output; // a node's id; empty: the last node
     bool operator==(const ScatterGraph&) const = default;
 };
-constexpr usize k_max_scatter_nodes = 64;
+constexpr usize k_max_scatter_nodes = 64; // a graph as written (a layer's, or a library graph)
+// A reusable graph of the scene's library (Scene::scatter_graphs), run by subgraph nodes
+// (scatter_graph.h, expand_scatter_graph). Its input nodes stand for the caller's inputs, and its
+// items nodes pick among the calling layer's items. It has no paint nodes: brushes act on layers'
+// own graphs.
+struct ScatterSubgraph {
+    std::string name; // unique in the library
+    ScatterGraph graph;
+    bool operator==(const ScatterSubgraph&) const = default;
+};
+constexpr usize k_max_scatter_subgraphs = 64;
+constexpr usize k_max_scatter_call_depth = 4;       // subgraph nodes inside library graphs, nested
+constexpr usize k_max_expanded_scatter_nodes = 256; // a layer's graph with every call expanded
 constexpr usize k_max_scatter_node_inputs = 8;
 // Metres past a cell a graph may read points from (prune, subtract and
 // avoid_layer distances added up along the wires): within the cells round it.
@@ -1133,6 +1149,8 @@ public:
     // What is strewn over the ground (scatter.h), by name, in order (not
     // tracked: compare).
     std::vector<ScatterLayer> scatter;
+    // The graphs layers' subgraph nodes run, by name, in order (not tracked: compare).
+    std::vector<ScatterSubgraph> scatter_graphs;
     // How the ground is made from height maps (ground_recipe.h): steps in order (not tracked:
     // compare). The terrain's tiles hold what it made, with what was shaped by hand on top.
     GroundRecipe recipe;
@@ -1281,6 +1299,7 @@ struct WorldIndex {
     Lighting lighting;
     std::vector<Kit> kits;
     std::vector<ScatterLayer> scatter;
+    std::vector<ScatterSubgraph> scatter_graphs;
     GroundRecipe recipe;
     std::optional<Weather> weather;
     Clock clock;
