@@ -2377,6 +2377,7 @@ static const float k_bounce_leaf = 0.5;
 
 groupshared float4 gs_bounce_light[25];
 groupshared float4 gs_bounce_at[25]; // xyz the point (camera-relative), w its normal packed (0: nothing)
+groupshared uint2 gs_bounce_vis[25]; // the point's triangle (vis), 0: nothing
 groupshared uint gs_bounce_misses;  // pixels no point fits, queued
 groupshared float4 gs_bounce_miss_at[64];
 groupshared uint gs_bounce_miss_pixel[64];
@@ -2437,7 +2438,12 @@ void cs_bounce(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID, uint i
         bool unused;
         float4 light = float4(0.0, 0.0, 0.0, 0.0);
         float4 where = float4(0.0, 0.0, 0.0, 0.0);
-        if (bounce_surface(f, extras, at, p, pn, unused)) {
+        uint2 vis = uint2(0u, 0u);
+        if (all(at < uint2(uint(f.width), uint(f.height)))) {
+            vis = read_texture_uint2(push.vis).Load(int3(int2(at), 0));
+        }
+        gs_bounce_vis[index] = vis;
+        if (vis.x != 0u && bounce_surface(f, extras, at, p, pn, unused)) {
             light = voxel_bounce(w, write_buffer(extras.gi_light), p, pn);
             where = float4(p, asfloat(pack_vertex_normal(pn) | 1u)); // (never 0)
         }
@@ -2461,10 +2467,28 @@ void cs_bounce(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID, uint i
             target[pixel] = float4(min(own.rgb, float3(60000.0, 60000.0, 60000.0)), own.w);
         }
     } else if (on_screen) {
+        // First the points on its own triangle: one plane, its side, a pixel or two away; the
+        // light without looking the surface up at all.
+        const uint2 vis = read_texture_uint2(push.vis).Load(int3(int2(pixel), 0));
+        float3 same_sum = float3(0.0, 0.0, 0.0);
+        float same_trust = 0.0;
+        float same_count = 0.0;
+        [unroll] for (uint k = 0; k < 4; ++k) {
+            const uint i = (home.y + (k >> 1u)) * 5u + home.x + (k & 1u);
+            const float4 got = gs_bounce_light[i];
+            if (vis.x != 0u && all(gs_bounce_vis[i] == vis) && got.w > 0.0) {
+                same_sum += got.rgb * got.w;
+                same_trust += got.w;
+                same_count += 1.0;
+            }
+        }
         float3 world;
         float3 n;
         bool leaf;
-        if (bounce_surface(f, extras, pixel, world, n, leaf)) {
+        if (same_count > 0.0) {
+            const float4 bounce = float4(same_sum / same_trust, same_trust / same_count);
+            target[pixel] = float4(min(bounce.rgb, float3(60000.0, 60000.0, 60000.0)), bounce.w);
+        } else if (vis.x != 0u && bounce_surface(f, extras, pixel, world, n, leaf)) {
             // The four points about it, those close enough and facing the same way, by their trust.
             const float most = max(k_bounce_near, k_bounce_far * length(world));
             const float facing = leaf ? k_bounce_leaf : k_bounce_facing;

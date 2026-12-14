@@ -50,8 +50,13 @@ CHANGES = (
 
 
 def shading(editor):
+    """The shading pass's time plus the bounce light pass ahead of it, where there is one (that part of
+    shading's work moved there)."""
     passes = editor.gpu_passes(30)
-    return passes.get("shading"), passes
+    ms = passes.get("shading")
+    if ms is not None:
+        ms += passes.get("bounce light", 0.0)
+    return ms, passes
 
 
 def walk(editor, town_h):
@@ -144,7 +149,10 @@ def main() -> int:
                 tool("capture_screenshot", {"max_width": 3840, "file_name": f"woods_{name}_{view}"})
             tool("set_render_settings", {"debug_view": "lit"})
             editor.hover(20)
-            for label, change in (() if QUICK else CHANGES):
+            changes = CHANGES
+            if "half_size_bounce" in base:
+                changes = changes + (("bounce pass off", {"half_size_bounce": False}),)
+            for label, change in (() if QUICK else changes):
                 on, _ = shading(editor)
                 undo = {key: base.get(key) for key in change}
                 tool("set_render_settings", change)
@@ -157,6 +165,14 @@ def main() -> int:
                     editor.hover(20)
                     tool("capture_screenshot", {"max_width": 3840, "file_name": f"woods_{name}_{tag}_lighting"})
                     tool("set_render_settings", {"debug_view": "lit"})
+                if label == "bounce pass off":
+                    # (Against the pictures above: the same light looked up in shading itself.)
+                    tool("set_render_settings", {"debug_view": "lighting"})
+                    editor.hover(20)
+                    tool("capture_screenshot", {"max_width": 3840, "file_name": f"woods_{name}_nobounce_lighting"})
+                    tool("set_render_settings", {"debug_view": "lit"})
+                    editor.hover(20)
+                    tool("capture_screenshot", {"max_width": 3840, "file_name": f"woods_{name}_nobounce_lit"})
                 if label == "multisampling off":
                     tool("capture_screenshot", {"max_width": 3840, "file_name": f"woods_{name}_nomsaa"})
                 tool("set_render_settings", undo)
