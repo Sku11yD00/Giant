@@ -3386,10 +3386,21 @@ parts):
   share of the image Character Creator paints it to (0.147 of the JSON's
   "Sclera UV Radius"). The cornea's mesh is drawn as the eye when it has
   a colour map, and the eyeball under it is then no part at all; else
-  the eyeball is the eye and the cornea no part. The lids' shade and the
-  tear line (`RLEyeOcclusion`, `RLEyeTearline`: blended shells) are no
-  parts either: the eye look's own shade stands in. What is no part is
-  not built, posed or counted;
+  the eyeball is the eye and the cornea no part. As Character Creator
+  draws it: the white at "ScleraBrightness" and the iris at "Iris Color
+  Brightness" (0.65 and 0.8 on the owner's character), the limbal ring
+  "Limbus UV Width Color" of its 0.15 iris wide (Reallusion's Unity
+  importer scales both by its iris scale), the white darkening toward its
+  corners to "Eye Corner Darkness Color" (bytes as linear) wholly from
+  "Shadow Radius" x "Sclera UV Radius" out from the centre, fading in
+  from "Shadow Hardness" of that, and wet at "_Iris Roughness" (0.045 at
+  least). The lids' shade and the tear line (`RLEyeOcclusion`,
+  `RLEyeTearline`: blended shells) are no parts: the eye look's own
+  shade stands in. (The tear line as glass would turn on the glass
+  passes, a full-screen pass and its targets, for every character, and
+  blur the lid's edge: a highlight-only shell is a follow-up.) What is no
+  part is not built, posed or counted;
+- skin's gloss: see "Skin at giant sizes";
 - teeth (`RLTeethGum`): non-metal, dimmed by the JSON's "Teeth
   Brightness" as its shader dims them, as rough as its "Front Roughness";
   the tongue (`RLTongue`): flesh, a skin look with less scatter;
@@ -3754,6 +3765,34 @@ in `resolve.slang`, costing nothing at a person's size and usual distances:
   steps them (a high tiling on a big map gets fewer). Streaming a sharper
   level in changes the texels a pixel at once, so a copy's fade can step
   in one frame up close (not a flicker: once).
+- Pores keep a person's size, and what is not drawn roughens instead. On
+  a mesh entity's skin drawn `scale` times a person's (k_material_skin_sized,
+  scale over 1: a character, or anything skinned scaled up) the map's bumps
+  are drawn 1/scale as deep; its copies as fine as a person's pores
+  (scale/4^k under 1) are drawn whole, so her pores come back up close.
+  What is not drawn, by that or because the map's texels are finer than a
+  pixel (its levels average its slopes away: at a person's size and usual
+  distances, nearly all of them; about one in the texels a pixel stays),
+  roughens the skin (`Hit::detail_variance`: alpha^2 widened by 0.07, the
+  mean square slope R^2 + G^2 of Character Creator's micro normal map, taken
+  for every detail map, x depth^2 x the share not drawn; folded into the
+  roughness after `gloss`, so it holds with specular AA off and its
+  reflections see it). Before
+  (the owner's PC, 2026-12-14): at 20x, 2 m from her thigh, the pores
+  were centimetres across, an orange peel whose highlight glittered as
+  she walked; at a person's size the skin read wet and oily. Costs no
+  read.
+- Skin's `gloss` (0 to 1): roughness 1 - gloss x (1 - the material's), on
+  every skin pixel. A Character Creator import takes Reallusion's own
+  Unity importer's mapping: Specular^0.157 (at most 0.897, Specular 0.5)
+  times 1 - Micro Roughness Scale - Unmasked Roughness Scale (the owner's
+  character: 0.847, the body's median roughness 0.39 becoming 0.48). Left
+  out: the importer takes the unmasked scale only outside the RGBA mask's
+  areas, and a head's areas' own scales and cavity; a head exported with
+  Specular 0 takes 0.5 (the importer, the body's). A tongue's from its
+  Front Specular alone; flesh (RLSSS) keeps its roughness (gloss 1). A
+  scene saved before this kept gloss 1 on the entity's own part (the file's
+  other parts take it fresh): set the mesh again to take the file's.
 - `bent_normal` reads a skin material's own normal map through a cubic
   B-spline (`sample_smooth`, four bilinear reads of its largest level)
   where its texels are wider than a pixel (fully from two pixels a texel),

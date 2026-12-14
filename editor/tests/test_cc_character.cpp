@@ -45,11 +45,12 @@ const char* k_json = R"({
                 "Custom Shader": {
                   "Shader Name": "RLSkin",
                   "Image": {"MicroNormal": {"Texture Path": "textures/pores.png"}},
-                  "Variable": {"MicroNormal Tiling": 25, "MicroNormal Strength": 0.4, "Skin Color": [255, 200, 180], "Odd": "text"}
+                  "Variable": {"MicroNormal Tiling": 25, "MicroNormal Strength": 0.4, "Skin Color": [255, 200, 180], "Odd": "text",
+                               "_Specular": 0.6, "Micro Roughness Scale": 0.166, "Unmasked Roughness Scale": -0.11}
                 },
                 "Subsurface Scatter": {"Falloff": [255, 94, 66], "Radius": 1.5}
               },
-              "Std_Nails": {"Custom Shader": {"Shader Name": "RLSkin"}}
+              "Std_Nails": {"Custom Shader": {"Shader Name": "RLSkin", "Variable": {"_Specular": 0.3}}}
             }
           },
           "CC_Base_Eye": {
@@ -58,14 +59,16 @@ const char* k_json = R"({
                                          "Displacement": {"Texture Path": "textures/eye_Displacement.png"}},
                             "Custom Shader": {"Shader Name": "RLEye", "Variable": {"Iris UV Radius": 0.16}}},
               "Std_Cornea_L": {"Textures": {"Base Color": {"Texture Path": "textures/eye.png"}},
-                               "Custom Shader": {"Shader Name": "RLEye", "Variable": {"Iris UV Radius": 0.16, "Limbus Dark Scale": 8}}},
+                               "Custom Shader": {"Shader Name": "RLEye", "Variable": {"Iris UV Radius": 0.16, "Limbus Dark Scale": 8,
+                                 "Limbus UV Width Color": 0.04, "ScleraBrightness": 0.65, "Iris Color Brightness": 0.8,
+                                 "Eye Corner Darkness Color": [134, 121, 109], "Sclera Roughness": 0.04, "_Iris Roughness": 0.05}}},
               "Std_Skin_Body": {"Custom Shader": {"Shader Name": "RLHair"}}
             }
           },
           "CC_Base_EyeOcclusion": {"Materials": {"Std_Eye_Occlusion_L": {"Custom Shader": {"Shader Name": "RLEyeOcclusion_Plus"}}}},
           "CC_Base_Tearline": {"Materials": {"Std_Tearline_L": {"Custom Shader": {"Shader Name": "RLEyeTearline"}}}},
           "CC_Base_Teeth": {"Materials": {"Std_Upper_Teeth": {"Custom Shader": {"Shader Name": "RLTeethGum"}}}},
-          "CC_Base_Tongue": {"Materials": {"Std_Tongue": {"Custom Shader": {"Shader Name": "RLTongue"}}}},
+          "CC_Base_Tongue": {"Materials": {"Std_Tongue": {"Custom Shader": {"Shader Name": "RLTongue", "Variable": {"Front Specular": 0.259, "Micro Roughness Scale": 0.5}}}}},
           "Hair": {"Materials": {
             "Hair_Transparency": {"Two Side": true,
               "Textures": {"Base Color": {"Texture Path": "textures/hair.png"}, "Opacity": {"Texture Path": "textures/hair_Opacity.png"}},
@@ -119,7 +122,7 @@ GIANT_TEST("character creator: the export's JSON is read by material: its maps, 
     GIANT_CHECK(skin.base_color == "textures/body_Diffuse.png" && skin.normal == "textures/body_Normal.png");
     GIANT_CHECK(skin.roughness == "textures/body_Roughness.png" && skin.metallic == "textures/body_Metallic.png");
     GIANT_CHECK(skin.occlusion == "textures/body_AO.png" && skin.opacity.empty() && skin.micro_normal == "textures/pores.png");
-    GIANT_CHECK(skin.number("MicroNormal Tiling", 0.0) == 25.0 && skin.number("Odd", -1.0) == -1.0 && skin.numbers.size() == 2);
+    GIANT_CHECK(skin.number("MicroNormal Tiling", 0.0) == 25.0 && skin.number("Odd", -1.0) == -1.0 && skin.numbers.size() == 5);
     GIANT_CHECK(skin.scatter_radius && *skin.scatter_radius == 1.5);
     GIANT_CHECK(skin.displacement == "textures/body_Displacement.png" && skin.displacement_strength == 50.0);
     // A game's files take skin's displacement maps along, and no other's (only skin's relief reads one).
@@ -195,6 +198,9 @@ GIANT_TEST("character creator: skin, eyes, teeth, tongue and hair take the engin
     if (body.skin) {
         GIANT_CHECK(body.skin->detail_normal == folder.at("pores.png") && body.skin->detail_tiling == 25.0f);
         GIANT_CHECK(std::abs(body.skin->detail_strength - 0.4f) < 1e-6f); // (Character Creator's MicroNormal Strength)
+        // Gloss as Reallusion's Unity importer: Specular 0.6^0.157 (at most 0.897), times
+        // 1 - 0.166 + 0.11 for its roughness scales.
+        GIANT_CHECK(std::abs(body.skin->gloss - 0.897f * 0.944f) < 1e-4f);
         GIANT_CHECK(std::abs(body.skin->scatter - 0.015f) < 1e-6f);
         // Skin relief's heights: the Displacement channel, its Strength (50 of 100) of 2 mm.
         GIANT_CHECK(body.skin->displacement == folder.at("body_Displacement.png"));
@@ -206,7 +212,8 @@ GIANT_TEST("character creator: skin, eyes, teeth, tongue and hair take the engin
     world::Material nails;
     apply_cc_material(of("Std_Nails"), "Std_Nails", folder.name, false, false, nails, warnings);
     GIANT_CHECK(nails.skin.has_value() && nails.skin->detail_normal.empty() && nails.skin->detail_tiling == 20.0f &&
-                nails.skin->detail_strength == 1.0f && nails.skin->displacement.empty() &&
+                nails.skin->detail_strength == 1.0f && std::abs(nails.skin->gloss - 0.82795f) < 1e-4f &&
+                nails.skin->displacement.empty() &&
                 nails.skin->displacement_depth == 0.0f && warnings.empty());
 
     // The cornea with a colour map is the eye; the eyeball under it is then not drawn.
@@ -218,6 +225,17 @@ GIANT_TEST("character creator: skin, eyes, teeth, tongue and hair take the engin
         // (Painted: where the iris lies in the image, 0.147 of the sclera's 0.93, not the eye's own size.)
         GIANT_CHECK(cornea.eye->painted && std::abs(cornea.eye->iris_radius - 0.147f / 0.93f) < 1e-5f);
         GIANT_CHECK(std::abs(cornea.eye->limbal_darkness - 0.8f) < 1e-6f && cornea.eye->bulge == 0.1f);
+        // As Character Creator draws it: the ring 0.04 of its 0.15 iris wide, the white and iris
+        // dimmer, the corners darkening toward a warm grey wholly from 0.279 (its Shadow Radius'
+        // default) x 0.93 (Sclera UV Radius') of the uv out, fading in from half that, wet at the
+        // iris's 0.05.
+        GIANT_CHECK(std::abs(cornea.eye->limbal - 0.04f / 0.15f) < 1e-6f);
+        GIANT_CHECK(cornea.eye->shade == 1.0f && std::abs(cornea.eye->shade_to - 0.279f * 0.93f) < 1e-5f &&
+                    std::abs(cornea.eye->shade_from - 0.5f * 0.279f * 0.93f) < 1e-5f);
+        GIANT_CHECK(std::abs(cornea.eye->white_brightness - 0.65f) < 1e-6f && std::abs(cornea.eye->iris_brightness - 0.8f) < 1e-6f);
+        GIANT_CHECK(std::abs(cornea.eye->shade_color.x - 134.0f / 255.0f) < 1e-6f &&
+                    std::abs(cornea.eye->shade_color.z - 109.0f / 255.0f) < 1e-6f);
+        GIANT_CHECK(std::abs(cornea.eye->cornea_roughness - 0.05f) < 1e-6f);
     }
     GIANT_CHECK(cornea.maps.base_color == folder.at("eye.png"));
     world::Material eyeball;
@@ -226,6 +244,10 @@ GIANT_TEST("character creator: skin, eyes, teeth, tongue and hair take the engin
     world::Material lone;
     part = apply_cc_material(of("Std_Eye_L"), "Std_Eye_L", folder.name, false, false, lone, warnings);
     GIANT_CHECK(!part.hidden && lone.eye.has_value() && lone.eye->bulge == world::EyeLook{}.bulge);
+    // (And with no numbers of its own, the engine's look.)
+    GIANT_CHECK(lone.eye && lone.eye->white_brightness == 1.0f && lone.eye->iris_brightness == 1.0f &&
+                lone.eye->shade_color == world::EyeLook{}.shade_color && lone.eye->shade_to == 0.0f &&
+                lone.eye->limbal == world::EyeLook{}.limbal && lone.eye->cornea_roughness == world::EyeLook{}.cornea_roughness);
     world::Material bare;
     CcMaterial no_map = of("Std_Cornea_L");
     no_map.base_color.clear();
@@ -244,6 +266,8 @@ GIANT_TEST("character creator: skin, eyes, teeth, tongue and hair take the engin
     world::Material tongue;
     apply_cc_material(of("Std_Tongue"), "Std_Tongue", folder.name, false, false, tongue, warnings);
     GIANT_CHECK(tongue.skin.has_value() && tongue.skin->strength == 0.6f && tongue.roughness == 0.3f);
+    // (Its gloss from its Front Specular, 0.259^0.157, no roughness scales.)
+    GIANT_CHECK(tongue.skin && std::abs(tongue.skin->gloss - 0.80908f) < 1e-4f);
 
     // Hair: cards cut out by the opacity map, lit as hair, from both sides.
     world::Material hair;

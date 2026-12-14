@@ -137,7 +137,11 @@ inline constexpr u32 k_max_eye_looks = 255;
 // rims the iris. The whole eye is wet: non-metal, its highlight at
 // `cornea_roughness`, off a cornea bulging out over the iris (`bulge`: how
 // far its normal leans from the centre at the rim). `shade` darkens the
-// white toward its edge, where lids and lashes shade it.
+// white toward its edge, where lids and lashes shade it, toward
+// `shade_color` (linear; black: darker alone): from 1.5 iris radii to the
+// edge, or wholly past `shade_to` fading in from `shade_from` (uv from the
+// centre). The white is drawn
+// `white_brightness` (0 to 2) as bright, the iris `iris_brightness`.
 struct EyeLook {
     float iris_radius = 0.15f;      // uv (0.02 to 0.5)
     float pupil_radius = 0.3f;      // of the iris radius (0 to 0.95)
@@ -149,6 +153,11 @@ struct EyeLook {
     float cornea_roughness = 0.06f; // 0.045 to 1
     float bulge = 0.3f;             // 0 to 1
     float shade = 0.5f;             // 0 to 1
+    Vec3 shade_color{0.0f, 0.0f, 0.0f}; // 0 to 1
+    float white_brightness = 1.0f;  // 0 to 2
+    float iris_brightness = 1.0f;   // 0 to 2
+    float shade_from = 0.0f;        // uv from the centre (0 to shade_to)
+    float shade_to = 0.0f;          // uv (0.02 to 1; 0: from 1.5 iris radii to the edge, squared)
 };
 
 inline constexpr u32 k_no_hair_card_look = ~0u;
@@ -250,6 +259,7 @@ struct SkinLook {
     TextureId detail_normal = k_no_texture;
     float detail_tiling = 16.0f; // 1 to 256
     float detail_strength = 1.0f; // 0 to 1: how deep its bumps are, of the map's
+    float gloss = 1.0f; // 0 to 1: roughness 1 - gloss * (1 - the material's) (world::SkinLook::gloss)
     TextureId displacement = k_no_texture;
     float displacement_depth = 0.0f; // mesh units (0 to 1)
     u32 relief_levels = 5;           // 0 to 6

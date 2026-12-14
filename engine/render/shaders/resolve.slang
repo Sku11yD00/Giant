@@ -173,6 +173,7 @@ struct Hit {
     float radius;
     float scale; // the instance's largest scale
     bool always_mesh; // never a far-field stand-in (terrain tiles)
+    float detail_variance; // skin's detail bumps too fine to draw, as normal_variance's (skin_detail sets it)
 };
 
 Hit no_hit() {
@@ -196,6 +197,7 @@ Hit no_hit() {
     h.radius = 0.0;
     h.scale = 1.0;
     h.always_mesh = false;
+    h.detail_variance = 0.0;
     return h;
 }
 
@@ -1044,6 +1046,7 @@ uint skin_look_at(Extras e, uint flags) {
 // A glow over skin (gpu::SkinGlow, render::SkinGlow): where its look names one
 // (0xFFFFFFFF: none), and the light it gives off at a pixel.
 static const uint k_skin_glow_look = 40; // gpu::SkinLook::glow
+static const uint k_skin_gloss_look = 44; // gpu::SkinLook::gloss
 float glow_hash(float2 p) {
     p = frac(p * float2(123.34, 456.21));
     p += dot(p, p + 45.32);
@@ -1143,6 +1146,18 @@ float3 skin_glow(Extras e, uint look_at, Hit s, float3 world, float3 n, float3 t
 // the same seen square on. (The copies fade in by the longer axis, as
 // before: at grazing angles fewer are in at all.)
 //
+// A giant's pores keep a person's size: the map's bumps (and its copies')
+// are drawn 1/scale as deep on a character's skin (k_material_skin_sized)
+// drawn `scale` times a person's. What is not drawn, because of that or
+// because the map's texels are finer than a pixel (its levels average its
+// slopes away: at a person's size and usual distances, nearly all of
+// them), is not lost: it roughens the highlight instead (`lost`, as
+// normal_variance's: a share of k_detail_slope_variance, the slopes'
+// spread, by depth squared). Drawn whole at a giant's size, the pores
+// were centimetres across, an orange peel whose highlight glittered as
+// she walked; averaged away at a person's, the skin read wet and oily
+// (the owner's PC, 2026-12-14).
+//
 // `edge`: one of a multisampled edge pixel's other surfaces, a share of one
 // pixel: the copies and mean as any pixel (where skin meets skin the band
 // is as bumpy as either side), the map itself plainly (one read in place
@@ -1154,6 +1169,13 @@ static const float2 k_detail_layer_turn = float2(-0.7374, 0.6755); // cos, sin o
 static const float k_detail_uv_steps = 2097152.0; // 2^21: texels across the uvs a float uv still steps
 static const float k_detail_least_fade = 0.0625; // a copy's weight from 0 here (of the way it comes in) to whole
 static const float k_detail_copy_aniso = 2.0;    // a copy's level: the longer axis counts at most this times the shorter
+// The mean square of a detail map's slopes (R^2 + G^2, -1 to 1, about their mean: both axes
+// together, which is what GGX's alpha^2 widens by): Character Creator's skin micro normal map
+// (4096 square) measures 0.070. Taken for every detail map.
+static const float k_detail_slope_variance = 0.07;
+// `lost` in normal_variance's units, which lobe_alpha takes at k_specular_aa_variance twice
+// over (alpha^2 += 0.5 x it): so twice the slopes' mean square.
+static const float k_detail_lost = k_detail_slope_variance / (2.0 * k_specular_aa_variance);
 
 // `bump` (x, y along the tangent frame turned to `n`, z along `n`) as a normal.
 float3 detail_bent(Hit s, float3 n, float3 bump) {
@@ -1164,17 +1186,21 @@ float3 detail_bent(Hit s, float3 n, float3 bump) {
 
 float2 turned(float2 v, float2 by) { return float2(v.x * by.x - v.y * by.y, v.x * by.y + v.y * by.x); }
 
-float3 skin_detail(Extras e, Hit s, float3 n, bool edge) {
+float3 skin_detail(Extras e, Hit s, float3 n, bool edge, out float lost) {
+    lost = 0.0;
     const uint at = skin_look_at(e, s.flags);
     if (at == 0xFFFFFFFFu) {
         return n;
     }
     ByteAddressBuffer looks = read_buffer(e.skin_looks);
     const uint2 d = looks.Load2(at + 24);
-    const float strength = asfloat(looks.Load(at + 36));
-    if (d.x == k_no_texture || !(strength > 0.0)) {
+    const float whole = asfloat(looks.Load(at + 36));
+    if (d.x == k_no_texture || !(whole > 0.0)) {
         return n;
     }
+    // (A giant's: her pores a person's size, the map's drawn 1/scale as deep.)
+    const float giant = (s.flags & k_material_skin_sized) != 0u && s.scale > 1.0 ? s.scale : 1.0;
+    const float strength = whole / giant;
     Texture2D<float4> map = read_texture_nonuniform(d.x);
     const SamplerState wrap = get_sampler(k_sampler_anisotropic_wrap);
     const float tiling = asfloat(d.y);
@@ -1187,6 +1213,11 @@ float3 skin_detail(Extras e, Hit s, float3 n, bool edge) {
     map.GetDimensions(0u, w, h, levels);
     const float2 size = float2(max(w, 1u), max(h, 1u));
     const float own_texels = texels_per_pixel(dx, dy, size);
+    // (What is drawn of the bumps' spread: the depth drawn, and of the map's texels a pixel
+    // holds, about one in that many (their mean's spread over the pixel's). Up close a copy
+    // as fine as a person's pores draws them again (below).)
+    float drawn = min(1.0, 1.0 / max(own_texels, 1e-6)) / giant;
+    lost = k_detail_lost * whole * whole * saturate(1.0 - drawn * drawn);
     if (!(own_texels < 1.0)) {
         // (Its texels a pixel or finer: the map as any normal map.)
         const float2 xy = map.SampleGrad(wrap, uv, dx, dy).rg * 2.0 - 1.0;
@@ -1203,7 +1234,7 @@ float3 skin_detail(Extras e, Hit s, float3 n, bool edge) {
     float lods[k_detail_layers];
     {
         float scale = 1.0;
-        float depth = strength;
+        float depth = whole;
         float2 turn = float2(1.0, 0.0);
         float texels = own_texels;
         bool on = levels > 1u; // (copies only of a map with its smaller levels: its smallest is its mean)
@@ -1218,10 +1249,15 @@ float3 skin_detail(Extras e, Hit s, float3 n, bool edge) {
             turn = turned(turn, k_detail_layer_turn);
             places[layer] = turned(uv * scale, turn) + float2(0.37, 0.61) * float(layer + 1u);
             turns[layer] = turn;
-            weights[layer] = on ? depth * fade : 0.0;
+            // (A copy as fine as a person's pores or finer is drawn whole on a giant: her
+            // pores come back up close.)
+            const float person = min(1.0, scale / giant);
+            weights[layer] = on ? depth * fade * person : 0.0;
+            drawn = on ? max(drawn, fade * person) : drawn;
             lods[layer] = max(log2(max(texels / k_detail_copy_aniso, own_shorter * scale)), 0.0);
         }
     }
+    lost = k_detail_lost * whole * whole * saturate(1.0 - drawn * drawn);
     // Every read at once: the map's own (plainly on an edge's share), its mean, each copy.
     const float2 xy = edge ? map.SampleGrad(wrap, uv, dx, dy).rg * 2.0 - 1.0
                            : sharp_slopes(map, uv, dx, dy, size, own_texels);
@@ -1481,7 +1517,7 @@ void hair_cards(Extras e, Hit s, float3 n, float depth, inout Lobes k, inout flo
     k.strand2 = safe_normalize(strand + out_n * (vary * 0.2 * moved + own + a.z), strand);
 }
 
-static const uint k_eye_look_bytes = 48; // gpu::EyeLook
+static const uint k_eye_look_bytes = 80; // gpu::EyeLook
 static const float k_cornea_index = 1.376;
 
 // What an eye pixel shows (gpu::EyeLook).
@@ -1496,6 +1532,10 @@ struct Eye {
     bool painted;
     float roughness;
     float shade;
+    float3 shade_color;
+    float white_brightness;
+    float iris_brightness;
+    float corner;   // how much of the white's shade_color (0 to 1)
     float variance; // the cornea's normal's change over the pixel (specular anti-aliasing's)
 };
 
@@ -1517,6 +1557,10 @@ Eye eye_surface(Extras e, inout Hit s, float3 view, inout float3 n) {
     o.painted = true;
     o.roughness = 1.0;
     o.shade = 0.0;
+    o.shade_color = float3(0.0, 0.0, 0.0);
+    o.white_brightness = 1.0;
+    o.iris_brightness = 1.0;
+    o.corner = 0.0;
     o.variance = 0.0;
     const uint look = (s.flags >> k_material_look_shift) & 255u;
     // (Seen from behind, a two-sided one: not an eye.)
@@ -1528,6 +1572,8 @@ Eye eye_surface(Extras e, inout Hit s, float3 view, inout float3 n) {
     const float4 a = asfloat(looks.Load4(at));      // iris radius, pupil radius, iris depth, limbal
     const float4 b = asfloat(looks.Load4(at + 16)); // iris colour, painted
     const float4 c = asfloat(looks.Load4(at + 32)); // limbal darkness, cornea roughness, bulge, shade
+    const float4 g = asfloat(looks.Load4(at + 48)); // shade colour, white's brightness
+    const float3 h = asfloat(looks.Load3(at + 64)); // iris's brightness, shade from, shade to
     const float radius = max(a.x, 1e-3);
     const float2 from_centre = (s.uv - 0.5) / radius;
     const float r = length(from_centre);
@@ -1553,6 +1599,12 @@ Eye eye_surface(Extras e, inout Hit s, float3 view, inout float3 n) {
     o.painted = b.a > 0.5;
     o.roughness = c.y;
     o.shade = c.w;
+    o.shade_color = g.rgb;
+    o.white_brightness = g.a;
+    o.iris_brightness = h.x;
+    // (The shade: from 1.5 iris radii to the edge, squared; or Character Creator's, wholly from
+    // shade_to out (uv from the centre), fading in from shade_from.)
+    o.corner = h.z > 0.0 ? smoothstep(h.y, h.z + 1e-4, length(s.uv - 0.5)) : o.edge * o.edge;
     // Its normal turns by about bulge / radius a uv over the iris: a small
     // far eye's highlight is widened to its pixel, not left to flicker.
     const float turn = r < 1.05 ? c.z / radius : 0.0;
@@ -1573,8 +1625,11 @@ void eye_colors(Eye o, inout float3 base, inout float rough, inout float metal) 
         const float3 iris = o.iris_color * (lerp(0.7, 1.0, smoothstep(o.pupil_radius, 1.0, o.ring)) * pupil);
         base = lerp(iris, base, smoothstep(0.97, 1.03, o.ring));
     }
-    const float ring = smoothstep(1.0 - o.limbal, 1.0, o.ring) * (1.0 - smoothstep(1.0, 1.0 + 0.5 * o.limbal + 1e-3, o.ring));
-    base *= (1.0 - o.limbal_darkness * ring) * (1.0 - o.shade * o.edge * o.edge);
+    // (The white's and the iris's brightness, as Character Creator's eye draws them.)
+    base = min(base * lerp(o.iris_brightness, o.white_brightness, smoothstep(0.97, 1.03, o.ring)), 1.0);
+    const float ring = smoothstep(1.0 - o.limbal - 1e-3, 1.0, o.ring) * (1.0 - smoothstep(1.0, 1.0 + 0.5 * o.limbal + 1e-3, o.ring));
+    base *= (1.0 - o.limbal_darkness * ring);
+    base *= lerp(float3(1.0, 1.0, 1.0), o.shade_color, o.shade * o.corner);
     rough = o.roughness;
     metal = 0.0;
 }
@@ -1828,6 +1883,11 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
         const float2 b = asfloat(looks.Load2(skin_at + 16));
         lobes.on = true;
         lobes.scale = a.zw;
+        // (Its gloss: rougher by 1 - gloss of its smoothness, gpu::SkinLook::gloss. Then the
+        // detail's bumps too fine to draw (skin_detail): rougher whatever specular AA's
+        // setting, and so for its reflections too.)
+        rough = 1.0 - asfloat(looks.Load(skin_at + k_skin_gloss_look)) * (1.0 - saturate(rough));
+        rough = sqrt(sqrt(rough * rough * rough * rough + 2.0 * k_specular_aa_variance * s.detail_variance));
         lobes.mix = b.x;
         // (A character's: over as much of her as of a person, whatever her size; within what
         // the look itself may be, src/subsurface.cpp's to_gpu.)
@@ -2205,7 +2265,7 @@ Shaded shade_pixel(float4 position, bool spread) {
     Hit s = no_hit();
     if (vis.x != 0u) {
         s = surface_at(f, extras, position, vis);
-        s.shading_n = skin_detail(extras, s, skin_wrinkle_normal(extras, s, bent_normal(s, false)), false);
+        s.shading_n = skin_detail(extras, s, skin_wrinkle_normal(extras, s, bent_normal(s, false)), false, s.detail_variance);
     }
     // Every pixel of the quad reaches this, drawn or not. The shading
     // normal's change: a normal map's bumps widen the highlight too.
@@ -2265,7 +2325,7 @@ Shaded shade_pixel(float4 position, bool spread) {
                 h = surface_at(f, extras, through, v);
                 // (A share of the pixel: skin's own normal map and its detail map read plainly, but
                 // the detail's finer copies as any pixel's.)
-                h.shading_n = skin_detail(extras, h, skin_wrinkle_normal(extras, h, bent_normal(h, true)), true);
+                h.shading_n = skin_detail(extras, h, skin_wrinkle_normal(extras, h, bent_normal(h, true)), true, h.detail_variance);
                 beside = vis.x != 0u && abs(length(h.world) - own_far) <= max(0.25, 0.01 * own_far);
             }
             // (The own surface's change of normal stands in on the same instance.)

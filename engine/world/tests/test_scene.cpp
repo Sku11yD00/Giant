@@ -1385,6 +1385,7 @@ GIANT_TEST("world: skin saves and loads, only when set, and is checked") {
     skin.detail_normal = "maps/pores.png";
     skin.detail_tiling = 32.0f;
     skin.detail_strength = 0.4f;
+    skin.gloss = 0.85f;
     skin.detail_green_down = true;
     skin.displacement = "maps/heights.png";
     skin.displacement_depth = 0.002f;
@@ -1413,15 +1414,15 @@ GIANT_TEST("world: skin saves and loads, only when set, and is checked") {
                      .has_value());
     GIANT_CHECK(sparse.find(1) && sparse.find(1)->material.skin && sparse.find(1)->material.skin->scatter == 0.03f &&
                 sparse.find(1)->material.skin->transmission == 1.0f && sparse.find(1)->material.skin->detail_tiling == 16.0f &&
-                sparse.find(1)->material.skin->detail_strength == 1.0f);
+                sparse.find(1)->material.skin->detail_strength == 1.0f && sparse.find(1)->material.skin->gloss == 1.0f);
     GIANT_CHECK(sparse.find(1)->material.skin->displacement.empty() &&
                 sparse.find(1)->material.skin->displacement_depth == 0.0f && sparse.find(1)->material.skin->relief_levels == 5);
     // (Full strength, the default, is left out of the file: scenes saved before it read the same; so is relief's.)
     const std::string sparse_text = save_scene(sparse);
-    GIANT_CHECK(sparse_text.find("detail_strength") == std::string::npos);
+    GIANT_CHECK(sparse_text.find("detail_strength") == std::string::npos && sparse_text.find("gloss") == std::string::npos);
     GIANT_CHECK(sparse_text.find("displacement") == std::string::npos && sparse_text.find("relief_levels") == std::string::npos);
     for (const char* bad_skin : {R"({"scatter": 0.5})", R"({"lobe_roughness": [0.05, 1]})", R"({"lobe_roughness": [1]})",
-                                 R"({"transmission": 2})", R"({"detail_tiling": 0.5})", R"({"detail_strength": 1.5})", R"({"glow": 1})",
+                                 R"({"transmission": 2})", R"({"detail_tiling": 0.5})", R"({"detail_strength": 1.5})", R"({"gloss": -0.1})", R"({"glow": 1})",
                                  R"({"displacement_depth": 0.5})", R"({"displacement_depth": -0.001})", R"({"relief_levels": 7})",
                                  R"({"relief_levels": 2.5})", R"({"displacement": 3})"}) {
         Scene bad;
@@ -1446,6 +1447,11 @@ GIANT_TEST("world: an eye saves and loads, only when set, is checked, and is nev
     eye.cornea_roughness = 0.1f;
     eye.bulge = 0.5f;
     eye.shade = 0.25f;
+    eye.shade_color = {0.5f, 0.45f, 0.4f};
+    eye.white_brightness = 0.65f;
+    eye.iris_brightness = 0.8f;
+    eye.shade_from = 0.1f;
+    eye.shade_to = 0.25f;
     ball.material.eye = eye;
     scene.add(ball);
     scene.add(named("Rock"));
@@ -1479,9 +1485,14 @@ GIANT_TEST("world: an eye saves and loads, only when set, is checked, and is nev
                             sparse)
                      .has_value());
     GIANT_CHECK(sparse.find(1) && sparse.find(1)->material.eye && sparse.find(1)->material.eye->bulge == 0.5f &&
-                sparse.find(1)->material.eye->iris_radius == 0.15f && !sparse.find(1)->material.eye->painted);
+                sparse.find(1)->material.eye->iris_radius == 0.15f && !sparse.find(1)->material.eye->painted &&
+                sparse.find(1)->material.eye->white_brightness == 1.0f && sparse.find(1)->material.eye->shade_color == Vec3{});
+    // (The colour and brightnesses at their defaults are left out of the file: scenes saved before them read the same.)
+    GIANT_CHECK(save_scene(sparse).find("white_brightness") == std::string::npos && save_scene(sparse).find("shade_color") == std::string::npos);
     for (const char* bad_eye : {R"({"iris_radius": 0.9})", R"({"iris_depth": 0.8})", R"({"iris_color": [1, 2, 0]})",
-                                R"({"iris_color": [1, 1]})", R"({"cornea_roughness": 0.01})", R"({"lashes": 1})"}) {
+                                R"({"iris_color": [1, 1]})", R"({"cornea_roughness": 0.01})", R"({"lashes": 1})",
+                                R"({"white_brightness": 3})", R"({"shade_color": [0, 0, 2]})",
+                                R"({"shade_from": 0.3, "shade_to": 0.2})", R"({"shade_to": 0.01})"}) {
         Scene bad;
         const std::string json = std::string(R"({"format": "giant-scene", "version": 1, "entities": [{"id": 1, "material": {"eye": )") +
                                  bad_eye + "}}]}";
