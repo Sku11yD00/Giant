@@ -33,11 +33,21 @@ void ScatterWorld::take_made() {
     if (made == nullptr) return;
     m_in_flight = false;
     m_features = std::move(made);
+    note(m_pending, m_pending_all, m_reach);
+    m_pending.clear();
+}
+
+void ScatterWorld::mark(std::span<const world::ScatterArea> areas, double reach) {
+    if (areas.empty()) return;
+    note(areas, false, reach);
+}
+
+void ScatterWorld::note(std::span<const world::ScatterArea> areas, bool all, double reach) {
     ++m_serial;
-    bool everything = m_pending_all;
-    for (world::ScatterArea a : m_pending) {
+    bool everything = all;
+    for (world::ScatterArea a : areas) {
         if (everything) break;
-        a.from_x -= m_reach, a.from_z -= m_reach, a.to_x += m_reach, a.to_z += m_reach;
+        a.from_x -= reach, a.from_z -= reach, a.to_x += reach, a.to_z += reach;
         const world::CellCoord lo = world::cell_of({a.from_x, 0.0, a.from_z}), hi = world::cell_of({a.to_x, 0.0, a.to_z});
         if ((double(hi.x) - lo.x + 1.0) * (double(hi.z) - lo.z + 1.0) > k_max_marked) {
             everything = true;
@@ -58,7 +68,6 @@ void ScatterWorld::take_made() {
         m_changes_from = m_changes[drop - 1].serial;
         m_changes.erase(m_changes.begin(), m_changes.begin() + static_cast<std::ptrdiff_t>(drop));
     }
-    m_pending.clear();
 }
 
 void ScatterWorld::update(const world::Scene& scene) {

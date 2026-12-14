@@ -108,7 +108,7 @@ Json graph_schema() {
                   {"description", "Unique in the graph; other nodes name it in their inputs."}}},
           {"op", {{"enum", {"sample", "noise", "keep", "density", "height", "slope", "area", "outline", "transform",
                             "prune", "subtract", "avoid_layer", "items", "merge", "distance_to", "along",
-                            "around"}}}},
+                            "around", "paint"}}}},
           {"inputs", {{"type", "array"},
                       {"items", {{"type", "string"}}},
                       {"maxItems", world::k_max_scatter_node_inputs},
@@ -157,7 +157,11 @@ Json graph_schema() {
                      {"items", {{"type", "integer"}, {"minimum", 0}, {"maximum", world::k_max_scatter_items - 1}}},
                      {"minItems", 1},
                      {"maxItems", world::k_max_scatter_items},
-                     {"description", "items: the layer's items (indices from 0) to pick from, by their weights."}}}}}};
+                     {"description", "items: the layer's items (indices from 0) to pick from, by their weights."}}},
+          {"dabs", {{"type", "array"},
+                    {"items", {{"type", "array"}, {"items", {{"type", "number"}}}, {"minItems", 3}, {"maxItems", 3}}},
+                    {"maxItems", world::k_max_scatter_dabs},
+                    {"description", "paint: [x, z, radius] circles painted (brush_scatter adds them)."}}}}}};
     return {{"type", {"object", "null"}},
             {"additionalProperties", false},
             {"required", {"nodes"}},
@@ -176,7 +180,8 @@ Json graph_schema() {
              "items picks among some of the layer's items (else all, by weight); merge joins its inputs; distance_to "
              "keeps those min to max metres from water, rivers, paths or places (fade thins near the ends); along makes "
              "points down rivers, paths and shores (offset out from the edge, sides); around makes count points round "
-             "each place of a tag. The same "
+             "each place of a tag; paint makes points like sample but only inside its brush dabs (brush_scatter paints "
+             "them). The same "
              "every time, cell by cell, with no seam at cells' edges; distances added along the wires reach 48 m at "
              "most. Null: the layer's own rules again. inspect_scatter_graph shows what each node did."}};
 }
@@ -411,6 +416,7 @@ Json layer_json(const ScatterLayer& l) {
     for (const world::ScatterAvoid& a : l.avoid) avoid.push_back({{"layer", a.layer}, {"distance", a.distance}});
     out["avoid"] = std::move(avoid);
     out["graph"] = l.graph ? Json::parse(world::scatter_graph_text(*l.graph)) : Json(nullptr);
+    out["erased_dabs"] = l.erase.size(); // (brush_scatter's; the scene file lists them)
     return out;
 }
 
@@ -530,6 +536,156 @@ void register_scatter_commands(ai::CommandRegistry& registry, EditorState& state
              layers = after;
              record(state, context, std::move(before), layers);
              return CommandResult::success(layer_json(changed));
+         }});
+
+    add(registry,
+        {"brush_scatter",
+         "Paints or erases a scatter layer by hand, like a brush: a stroke through `points` ([x, z] metres, one "
+         "or more) `radius` metres wide. erase: no point of the layer (its rules' or its graph's) is placed "
+         "within the stroke, and layers avoiding it see them gone (not on dense layers). paint: the layer's "
+         "graph's paint node (`node`, or its only one) makes points inside the stroke too, about its spacing "
+         "apart; add one to the graph first (op paint, wired into what places, e.g. a merge with the rest). "
+         "restore: takes erased dabs back where the stroke passes (their middles within it). clear: forgets all "
+         "erased dabs (and, with `node`, that node's painted ones). Only cells near the stroke are placed again. "
+         "Strokes are saved with the scene (at most 4096 dabs each list). Undoable.",
+         Json{{"type", "object"},
+              {"additionalProperties", false},
+              {"required", {"layer", "mode"}},
+              {"properties",
+               {{"layer", {{"type", "string"}}},
+                {"mode", {{"enum", {"erase", "paint", "restore", "clear"}}}},
+                {"node", {{"type", "string"}, {"description", "paint (and clear): the paint node's id."}}},
+                {"points", {{"type", "array"}, {"items", pair(-1e8, 1e8, "[x, z] metres.")}, {"maxItems", 256},
+                            {"description", "The stroke's path (needed but for clear)."}}},
+                {"radius", number(0.1, 256, "Metres: half the stroke's width (0.1 to 256). Default 2.")}}}},
+         false,
+         [&state](const Json& args, CommandContext& context) {
+             Layers& layers = state.scene.scatter;
+             const std::string name = args["layer"].get<std::string>();
+             ScatterLayer* layer = find(layers, name);
+             if (layer == nullptr) return CommandResult::failure("no scatter layer named \"" + name + "\"");
+             const std::string mode = args["mode"].get<std::string>();
+             const float radius = args.value("radius", 2.0f);
+             std::vector<world::GroundPoint> path;
+             for (const Json& p : args.value("points", Json::array())) path.push_back({p[0].get<double>(), p[1].get<double>()});
+             if (mode != "clear" && path.empty()) return CommandResult::failure("a stroke needs one or more points");
+             ScatterLayer changed = *layer;
+             world::ScatterNode* paint = nullptr;
+             if (mode == "paint" || (mode == "clear" && args.contains("node"))) {
+                 if (!changed.graph) {
+                     return CommandResult::failure("the layer has no graph, so no paint node (set_scatter_layer graph: "
+                                                   "add one, op paint)");
+                 }
+                 const std::string id = args.value("node", std::string{});
+                 for (world::ScatterNode& n : changed.graph->nodes) {
+                     if (n.op != world::ScatterOp::paint || (!id.empty() && n.id != id)) continue;
+                     if (paint != nullptr) {
+                         return CommandResult::failure("the graph has more than one paint node: name one in `node`");
+                     }
+                     paint = &n;
+                 }
+                 if (paint == nullptr) {
+                     return CommandResult::failure(id.empty() ? "the graph has no paint node (add one: op paint)"
+                                                              : "no paint node \"" + id + "\" in the graph");
+                 }
+             }
+             std::vector<std::pair<usize, world::ScatterDab>> restored; // (where it was, the dab)
+             const std::vector<world::ScatterDab> stroke = world::stroke_dabs(path, radius);
+             if (stroke.size() > world::k_max_scatter_dabs) {
+                 return CommandResult::failure("the stroke is too long for its radius (at most " +
+                                               std::to_string(world::k_max_scatter_dabs) + " dabs, one every half radius)");
+             }
+             usize changed_dabs = 0;
+             if (mode == "clear") {
+                 changed_dabs = changed.erase.size() + (paint != nullptr ? paint->dabs.size() : 0);
+                 changed.erase.clear();
+                 if (paint != nullptr) paint->dabs.clear();
+             } else if (mode == "restore") {
+                 std::vector<world::ScatterDab> kept;
+                 for (usize i = 0; i < changed.erase.size(); ++i) {
+                     const world::ScatterDab& d = changed.erase[i];
+                     const bool under = std::any_of(stroke.begin(), stroke.end(), [&](const world::ScatterDab& s) {
+                         const double dx = d.x - s.x, dz = d.z - s.z;
+                         return dx * dx + dz * dz <= double{s.radius} * s.radius;
+                     });
+                     if (under) {
+                         restored.push_back({i, d});
+                     } else {
+                         kept.push_back(d);
+                     }
+                 }
+                 changed.erase = std::move(kept);
+                 changed_dabs = restored.size();
+             } else {
+                 std::vector<world::ScatterDab>& to = mode == "erase" ? changed.erase : paint->dabs;
+                 changed_dabs = world::add_dabs(to, stroke);
+             }
+             if (const auto bad = world::check_scatter_layer(changed)) return CommandResult::failure(*bad);
+             Json out = {{"layer", name}, {"mode", mode}, {"dabs_changed", changed_dabs},
+                         {"erased_dabs", changed.erase.size()}};
+             if (paint != nullptr) out["painted_dabs"] = paint->dabs.size();
+             if (changed_dabs == 0) return CommandResult::success(out); // (nothing to undo)
+             // Undo keeps the dabs alone, not the layers (a dragged brush runs every frame): the ones a
+             // stroke added, or a list as it was for restore and clear.
+             const std::string node_id = paint != nullptr ? paint->id : std::string{};
+             const auto list = [&state, name](const std::string& node) -> std::vector<world::ScatterDab>* {
+                 ScatterLayer* l = find(state.scene.scatter, name);
+                 if (l == nullptr) return nullptr;
+                 if (node.empty()) return &l->erase;
+                 if (!l->graph) return nullptr;
+                 for (world::ScatterNode& n : l->graph->nodes) {
+                     if (n.id == node) return &n.dabs;
+                 }
+                 return nullptr;
+             };
+             if (mode == "erase" || mode == "paint") {
+                 const std::string at = mode == "erase" ? std::string{} : node_id;
+                 std::vector<world::ScatterDab>* to = list(at);
+                 const usize was = to->size();
+                 const std::vector<world::ScatterDab>& now = mode == "erase" ? changed.erase : paint->dabs;
+                 std::vector<world::ScatterDab> added(now.begin() + static_cast<std::ptrdiff_t>(was), now.end());
+                 *to = now;
+                 context.record(scene_change(
+                     state, [list, at, was] { if (auto* d = list(at); d != nullptr && d->size() >= was) d->resize(was); },
+                     [list, at, added] { if (auto* d = list(at)) d->insert(d->end(), added.begin(), added.end()); }));
+                 return CommandResult::success(out);
+             }
+             if (mode == "restore") {
+                 // The dabs taken back and where they were (a dragged restore keeps no whole lists).
+                 *list({}) = changed.erase;
+                 context.record(scene_change(
+                     state,
+                     [list, restored] {
+                         if (auto* d = list({})) {
+                             for (const auto& [at, dab] : restored) d->insert(d->begin() + static_cast<std::ptrdiff_t>(std::min(at, d->size())), dab);
+                         }
+                     },
+                     [list, restored] {
+                         if (auto* d = list({})) {
+                             for (auto it = restored.rbegin(); it != restored.rend(); ++it) {
+                                 if (it->first < d->size()) d->erase(d->begin() + static_cast<std::ptrdiff_t>(it->first));
+                             }
+                         }
+                     }));
+                 return CommandResult::success(out);
+             }
+             std::vector<world::ScatterDab> erase_before = layer->erase, erase_after = changed.erase;
+             std::vector<world::ScatterDab> paint_before, paint_after;
+             if (paint != nullptr) {
+                 paint_before = *list(node_id);
+                 paint_after = paint->dabs;
+             }
+             *list({}) = erase_after;
+             if (paint != nullptr) *list(node_id) = paint_after;
+             const auto put = [list, node_id](const std::vector<world::ScatterDab>& erase, const std::vector<world::ScatterDab>& painted) {
+                 if (auto* d = list({})) *d = erase;
+                 if (!node_id.empty()) {
+                     if (auto* d = list(node_id)) *d = painted;
+                 }
+             };
+             context.record(scene_change(state, [put, erase_before, paint_before] { put(erase_before, paint_before); },
+                                         [put, erase_after, paint_after] { put(erase_after, paint_after); }));
+             return CommandResult::success(out);
          }});
 
     add(registry,

@@ -144,10 +144,16 @@ void ScatterPlacer::update(const world::Scene& scene, const world::TerrainChange
         }
     }
     if (!world::same_placed_layers(scene.scatter, *m_layers) || kits != m_kits) {
+        // Brush strokes alone: only the cells near them are placed again (their keys take the stamp).
+        const auto brushed = kits == m_kits ? world::brushed_areas(scene.scatter, *m_layers) : std::nullopt;
         m_layers = std::make_shared<const Layers>(world::placed_layers(scene.scatter)); // (dense layers blanked)
         m_kits = kits;
-        ++m_layers_serial;
-        all = true;
+        if (brushed) {
+            m_world.mark(*brushed, world::k_max_scatter_brush_reach);
+        } else {
+            ++m_layers_serial;
+            all = true;
+        }
     }
     // The world the graphs look at (made on a worker): where it changed, the cells near are placed again.
     m_world.update(scene);

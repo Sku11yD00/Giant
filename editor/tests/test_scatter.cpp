@@ -1362,3 +1362,66 @@ GIANT_TEST("dense scatter layers: a graph may not avoid one; changing one places
     f.scatter.finish(f.state.scene, f.state.scene.terrain.take_changes());
     GIANT_CHECK(f.scatter.stats().placed == placed);
 }
+
+GIANT_TEST("brush_scatter: erase and paint by stroke, only the cells near it placed again; restore, clear, undo") {
+    Fixture f;
+    GIANT_CHECK(f.run("create_terrain", {{"from", {0, 0}}, {"to", {511, 63}}, {"samples", 16}, {"height", 1}}).ok);
+    GIANT_CHECK(f.run("add_scatter_layer", {{"name", "rocks"}, {"items", {{{"shape", "sphere"}}}}, {"spacing", 2}}).ok);
+    f.scatter.camera = {256.0, 0.0, 32.0};
+    f.scatter.finish(f.state.scene, f.state.scene.terrain.take_changes());
+    const auto count = [&] {
+        f.scatter.finish(f.state.scene, f.state.scene.terrain.take_changes());
+        return f.run("get_scatter").value["points"].get<u64>();
+    };
+    const u64 all = count();
+    GIANT_CHECK(all > 5000);
+    const u64 placed = f.scatter.stats().placed;
+    const world::ScatterPoint* const far_cell = f.scatter.find({7, 0})->points.data();
+    // An erasing stroke in cell 1: the points under it go; cells 0 to 2 at most are placed again.
+    ai::CommandResult r = f.run("brush_scatter", {{"layer", "rocks"}, {"mode", "erase"}, {"points", {{80, 30}, {100, 30}}}, {"radius", 5}});
+    GIANT_CHECK(r.ok && r.value["dabs_changed"].get<u64>() > 1 && r.value["erased_dabs"] == r.value["dabs_changed"]);
+    const u64 erased = count();
+    GIANT_CHECK(erased < all && erased > all - 200);
+    const u64 again = f.scatter.stats().placed - placed;
+    GIANT_CHECK(again >= 1 && again <= 4);
+    GIANT_CHECK(f.scatter.find({7, 0})->points.data() == far_cell);
+    for (const world::ScatterPoint& q : f.scatter.find({1, 0})->points) {
+        GIANT_CHECK(std::hypot(q.transform.position.x - 90.0, q.transform.position.z - 30.0) > 4.9 ||
+                    std::fabs(q.transform.position.z - 30.0) > 4.9);
+    }
+    // The same stroke again changes nothing; restore takes it back; undo and redo follow.
+    r = f.run("brush_scatter", {{"layer", "rocks"}, {"mode", "erase"}, {"points", {{80, 30}, {100, 30}}}, {"radius", 5}});
+    GIANT_CHECK(r.ok && r.value["dabs_changed"] == 0);
+    r = f.run("brush_scatter", {{"layer", "rocks"}, {"mode", "restore"}, {"points", {{90, 30}}}, {"radius", 20}});
+    GIANT_CHECK(r.ok && r.value["erased_dabs"] == 0);
+    GIANT_CHECK(count() == all);
+    GIANT_CHECK(f.run("undo").ok);
+    GIANT_CHECK(count() == erased);
+    GIANT_CHECK(f.run("undo").ok); // the erasing stroke itself
+    GIANT_CHECK(count() == all && f.state.scene.scatter[0].erase.empty());
+    GIANT_CHECK(f.run("redo").ok);
+    GIANT_CHECK(count() == erased);
+    GIANT_CHECK(f.run("brush_scatter", {{"layer", "rocks"}, {"mode", "erase"}, {"points", {{0, 0}}}, {"radius", 0.1}}).ok);
+    GIANT_CHECK(f.run("brush_scatter", {{"layer", "rocks"}, {"mode", "clear"}}).ok);
+    GIANT_CHECK(count() == all);
+    // Painting needs a graph with a paint node.
+    GIANT_CHECK(!f.run("brush_scatter", {{"layer", "rocks"}, {"mode", "paint"}, {"points", {{90, 30}}}}).ok);
+    GIANT_CHECK(f.run("set_scatter_layer",
+                      {{"name", "rocks"},
+                       {"graph", {{"nodes", {{{"id", "s"}, {"op", "sample"}, {"spacing", 8}},
+                                             {{"id", "p"}, {"op", "paint"}, {"spacing", 1}},
+                                             {{"id", "m"}, {"op", "merge"}, {"inputs", {"s", "p"}}}}}}}})
+                    .ok);
+    const u64 sparse = count();
+    r = f.run("brush_scatter", {{"layer", "rocks"}, {"mode", "paint"}, {"points", {{300, 30}}}, {"radius", 4}});
+    GIANT_CHECK(r.ok && r.value["painted_dabs"] == 1);
+    const u64 painted = count();
+    GIANT_CHECK(painted > sparse + 20 && painted < sparse + 80); // about pi x 16 m2 at 1 m spacing
+    GIANT_CHECK(!f.run("brush_scatter", {{"layer", "rocks"}, {"mode", "paint"}, {"node", "s"}, {"points", {{300, 30}}}}).ok);
+    GIANT_CHECK(!f.run("brush_scatter", {{"layer", "rocks"}, {"mode", "erase"}}).ok); // no points
+    GIANT_CHECK(!f.run("brush_scatter", {{"layer", "nope"}, {"mode", "erase"}, {"points", {{0, 0}}}}).ok);
+    // Saved with the scene.
+    const std::string text = world::save_scene(f.state.scene);
+    world::Scene loaded;
+    GIANT_CHECK(!world::load_scene(text, loaded).has_value() && loaded.scatter == f.state.scene.scatter);
+}

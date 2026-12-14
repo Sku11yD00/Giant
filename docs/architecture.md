@@ -1685,6 +1685,21 @@ cut into tiles, one per world cell, kept in `Scene::terrain`:
   more); a lake's level change alone does not re-place; the marks are
   kept for the session (at most 2^20 cells, then all change once).
 
+  **Scatter brush (PCG piece 4a).** `brush_scatter` paints or erases
+  by hand on top of the rules: a stroke becomes dabs (circles every half
+  radius). A layer's `erase` dabs leave out its points inside them, in
+  `for_points` and after a graph's output, so layers avoiding it see
+  the gap; a graph's `paint` node samples like `sample` but only inside
+  its own `dabs`. When only dabs changed, `world::brushed_areas` gives
+  the 64 m cells the changed dabs touch (one box round them past 64 cells),
+  and the placer marks the cells near those (grown by
+  `k_max_scatter_brush_reach`, 48 m: the graph reach, which
+  `check_scatter_layers` also holds an avoider's distance plus the
+  avoided graph's reach to) through `ScatterWorld::mark`, the same
+  stamps a world change uses, so a stroke re-places a few cells, never
+  the layer; far scatter re-makes its groups there by the same stamp.
+  Dabs are binned by `DabsNear` so a point tests only the few of its
+  square, and undo keeps the dabs a stroke added, not the layers.
   **Dense GPU foliage (PCG piece 3).** A layer marked `dense` is not
   placed per cell: each visible item becomes a `render::FoliageKind`
   (`SceneFrame::foliage`, its material held one user a kind), and the

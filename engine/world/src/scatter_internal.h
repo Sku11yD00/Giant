@@ -68,6 +68,66 @@ struct Box {
     bool holds(double x, double z) const { return x >= x0 && x <= x1 && z >= z0 && z <= z1; }
 };
 
+// The dabs of a brush that reach a box (a cell and its reach), to tell points inside any of them:
+// binned in squares about two of their mean radius wide, so a point looks at the few dabs of its
+// square (thousands of dabs over a cell cost a placement no more than a few).
+struct DabsNear {
+    std::vector<ScatterDab> dabs;
+    Box bounds{0.0, 0.0, -1.0, -1.0}; // all of them (empty: none)
+    double bin = 1.0;
+    i64 side_x = 0, side_z = 0;
+    std::vector<u32> first; // per square: where its dabs start in `in` (one more at the end)
+    std::vector<u32> in;    // dabs' indices, square by square
+    DabsNear(const std::vector<ScatterDab>& all, const Box& box) {
+        double sum = 0.0;
+        for (const ScatterDab& d : all) {
+            const double r = d.radius;
+            if (!(d.x + r >= box.x0 && d.x - r <= box.x1 && d.z + r >= box.z0 && d.z - r <= box.z1)) continue;
+            if (dabs.empty()) bounds = {d.x - r, d.z - r, d.x + r, d.z + r};
+            bounds = {std::min(bounds.x0, d.x - r), std::min(bounds.z0, d.z - r), std::max(bounds.x1, d.x + r),
+                      std::max(bounds.z1, d.z + r)};
+            dabs.push_back(d);
+            sum += r;
+        }
+        if (dabs.size() <= 8) return; // (a few: looked at one by one)
+        constexpr i64 k_most = 128;   // squares a side at most
+        const double w = bounds.x1 - bounds.x0, h = bounds.z1 - bounds.z0;
+        bin = std::max({2.0 * sum / static_cast<double>(dabs.size()), w / k_most, h / k_most, 1e-3});
+        side_x = std::min<i64>(k_most, static_cast<i64>(w / bin) + 1);
+        side_z = std::min<i64>(k_most, static_cast<i64>(h / bin) + 1);
+        const auto squares = [&](const ScatterDab& d, auto&& each) {
+            const i64 x0 = square(d.x - d.radius, bounds.x0, side_x), x1 = square(d.x + d.radius, bounds.x0, side_x);
+            const i64 z0 = square(d.z - d.radius, bounds.z0, side_z), z1 = square(d.z + d.radius, bounds.z0, side_z);
+            for (i64 z = z0; z <= z1; ++z) {
+                for (i64 x = x0; x <= x1; ++x) each(static_cast<usize>(z * side_x + x));
+            }
+        };
+        first.assign(static_cast<usize>(side_x * side_z) + 1, 0);
+        for (const ScatterDab& d : dabs) squares(d, [&](usize k) { ++first[k + 1]; });
+        for (usize k = 1; k < first.size(); ++k) first[k] += first[k - 1];
+        in.resize(first.back());
+        std::vector<u32> at(first.begin(), first.end() - 1);
+        for (u32 i = 0; i < dabs.size(); ++i) squares(dabs[i], [&](usize k) { in[at[k]++] = i; });
+    }
+    i64 square(double v, double from, i64 side) const {
+        return std::clamp<i64>(static_cast<i64>(std::floor((v - from) / bin)), 0, side - 1);
+    }
+    bool empty() const { return dabs.empty(); }
+    bool holds(double x, double z) const {
+        if (!bounds.holds(x, z)) return false;
+        const auto inside = [&](const ScatterDab& d) {
+            const double dx = x - d.x, dz = z - d.z, r = d.radius;
+            return dx * dx + dz * dz <= r * r;
+        };
+        if (first.empty()) return std::any_of(dabs.begin(), dabs.end(), inside);
+        const usize k = static_cast<usize>(square(z, bounds.z0, side_z) * side_x + square(x, bounds.x0, side_x));
+        for (u32 j = first[k]; j < first[k + 1]; ++j) {
+            if (inside(dabs[in[j]])) return true;
+        }
+        return false;
+    }
+};
+
 // A placement before it is a transform: where it stands, its item, its
 // scale (all told), turn about up (radians), lean (0 upright to 1 along
 // the ground) and how far it sinks at scale 1 (metres).
