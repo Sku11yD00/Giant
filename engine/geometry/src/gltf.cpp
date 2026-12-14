@@ -1391,6 +1391,138 @@ bool import_skinned(const cgltf_data& data, const cgltf_skin& skin, const std::v
             anim::BoneHull hull = anim::fit_hull(skeleton, bind, dominant, foot, joints.calf[side]);
             if (!hull.points.empty()) out.hulls.push_back(std::move(hull));
         }
+        // Every other bone with a capsule: the hull round the vertices it moves a quarter or more of (so
+        // a bone's hull and its neighbour's overlap at the seam, no groove between them), the skin's own
+        // shape, as a capsule fits a shin or a chest only loosely (thinner than most of it, poking out
+        // elsewhere): what a giant's legs and body are to climb. (Not under a foot with a hull.)
+        const usize feet_hulls = out.hulls.size();
+        const auto under_hulled_foot = [&](u32 j) {
+            for (usize h = 0; h < feet_hulls; ++h) {
+                for (u32 k = j, guard = 0; k < skeleton.parents.size() && guard <= skeleton.parents.size(); ++guard) {
+                    if (k == out.hulls[h].joint) return true;
+                    if (skeleton.parents[k] < 0) break;
+                    k = static_cast<u32>(skeleton.parents[k]);
+                }
+            }
+            return false;
+        };
+        std::vector<std::vector<Vec3>> moved(skeleton.size());
+        for (usize v = 0; v < bound.vertices.size(); ++v) {
+            const SkinWeights& w = out.mesh.weights[v];
+            for (usize k = 0; k < 4; ++k) {
+                if (w.weights[k] >= k_bone_hull_share && w.joints[k] < moved.size()) moved[w.joints[k]].push_back(bind[v]);
+            }
+        }
+        // And where each child bone with flesh of its own (a capsule at least a quarter as thick, not a
+        // hair strand's or a finger's) turns, when that lies within twice its thickness of its capsule,
+        // with the child's skin round that joint on this side of it: a part skinned whole to one bone (a box for a chest,
+        // another for an arm) is drawn out to the part that hangs from it, as its capsule was, with no
+        // gap between the two to fall into. (On a skinned body that is flesh both hulls nearly hold.)
+        std::vector<const anim::BoneCapsule*> capsule_of(skeleton.size(), nullptr);
+        for (const anim::BoneCapsule& c : out.capsules) {
+            if (c.joint < capsule_of.size()) capsule_of[c.joint] = &c;
+        }
+        const auto in_joint = [&](u32 j, const Vec3& p) {
+            const Mat4& m = skeleton.inverse_bind[j];
+            return Vec3{m.at(0, 0) * p.x + m.at(0, 1) * p.y + m.at(0, 2) * p.z + m.at(0, 3),
+                        m.at(1, 0) * p.x + m.at(1, 1) * p.y + m.at(1, 2) * p.z + m.at(1, 3),
+                        m.at(2, 0) * p.x + m.at(2, 1) * p.y + m.at(2, 2) * p.z + m.at(2, 3)};
+        };
+        // How much of a joint's skin another moves too (a tenth or more of it, k_shared_weight): a
+        // twist joint shares most of its own with the bone it turns along, a head with the neck it
+        // turns on only a seam, a part skinned whole as a box none. (In one pass over the skin.)
+        std::vector<u32> own_skin(skeleton.size(), 0);
+        std::unordered_map<u64, u32> both_skin;
+        for (const SkinWeights& w : out.mesh.weights) {
+            for (usize k = 0; k < 4; ++k) {
+                if (w.weights[k] < k_bone_hull_share || w.joints[k] >= skeleton.size()) continue;
+                ++own_skin[w.joints[k]];
+                for (usize m = 0; m < 4; ++m) {
+                    if (m != k && w.weights[m] >= k_shared_weight && w.joints[m] != w.joints[k]) {
+                        ++both_skin[static_cast<u64>(w.joints[k]) << 32 | w.joints[m]];
+                    }
+                }
+            }
+        }
+        const auto shared = [&](u32 joint, u32 with) {
+            const auto it = both_skin.find(static_cast<u64>(joint) << 32 | with);
+            return own_skin[joint] > 0 && it != both_skin.end() ? static_cast<float>(it->second) / static_cast<float>(own_skin[joint]) : 0.0f;
+        };
+        // A twist or share joint (one with a capsule but none under it, no thicker than the bone it sits
+        // on nor under a quarter of it, sharing two fifths or more of its skin with it, its turn within
+        // one and a half of that bone's thickness of its capsule: a shin's lower twist, a knee's share
+        // joint; not a head on its neck) is held by the hull of that bone (its parent's; a sibling's only
+        // when the parent has no capsule, moving no skin, as a CC calf), not one of its own: a shin is one
+        // shape, with no seam between two rigid pieces of it for a climber's head to wedge in, nor a knee
+        // cap's edge standing out over it when she is posed.
+        constexpr u32 k_none = ~u32{0};
+        std::vector<u32> into(skeleton.size(), k_none);
+        {
+            std::vector<bool> has_below(skeleton.size(), false);
+            for (usize j = skeleton.size(); j-- > 0;) {
+                const i32 p = skeleton.parents[j];
+                if (p >= 0 && static_cast<usize>(p) < j && (has_below[j] || capsule_of[j] != nullptr)) has_below[static_cast<usize>(p)] = true;
+            }
+            float thickest = 0.0f;
+            for (const anim::BoneCapsule& c : out.capsules) thickest = std::max(thickest, c.radius);
+            for (const anim::BoneCapsule& l : out.capsules) {
+                // (Not a finger's tip, an eye or a tooth: small beside the body, they turn on their own.)
+                if (l.joint >= skeleton.size() || has_below[l.joint] || under_hulled_foot(l.joint) || l.radius < 0.08f * thickest) continue;
+                const i32 parent = skeleton.parents[l.joint];
+                if (parent < 0) continue;
+                float best = 1.5f;
+                const bool parent_bone = capsule_of[static_cast<usize>(parent)] != nullptr;
+                for (const anim::BoneCapsule& c : out.capsules) {
+                    if (c.joint == l.joint || c.joint >= skeleton.size() || !has_below[c.joint] || under_hulled_foot(c.joint) ||
+                        !(static_cast<i32>(c.joint) == parent || (!parent_bone && skeleton.parents[c.joint] == parent)) ||
+                        l.radius > c.radius || l.radius < 0.25f * c.radius) {
+                        continue;
+                    }
+                    const Vec3 at = in_joint(c.joint, origin[l.joint]);
+                    const Vec3 ab = c.b - c.a;
+                    const float t = dot(ab, ab) > 0.0f ? std::clamp(dot(at - c.a, ab) / dot(ab, ab), 0.0f, 1.0f) : 0.0f;
+                    const float off = length(at - (c.a + ab * t)) / c.radius;
+                    if (off > best || shared(l.joint, c.joint) < 0.4f) continue;
+                    best = off;
+                    into[l.joint] = c.joint;
+                }
+                if (into[l.joint] != k_none) {
+                    std::vector<Vec3>& to = moved[into[l.joint]];
+                    to.insert(to.end(), moved[l.joint].begin(), moved[l.joint].end());
+                }
+            }
+        }
+        for (const anim::BoneCapsule& c : out.capsules) {
+            if (c.joint >= moved.size() || under_hulled_foot(c.joint) || into[c.joint] != k_none) continue;
+            for (u32 child = c.joint + 1; child < skeleton.size(); ++child) {
+                const anim::BoneCapsule* k = capsule_of[child];
+                // (Only a part skinned whole, with no blend into this one: a skinned body's two hulls already
+                // overlap where their skin blends, and taking the child's here would stand rigid in this
+                // bone's frame as the child turns, a thigh's top at her hip as she lifts her leg.)
+                if (skeleton.parents[child] != static_cast<i32>(c.joint) || k == nullptr || k->radius < 0.25f * c.radius || into[child] != k_none ||
+                    shared(child, c.joint) > 0.05f) {
+                    continue;
+                }
+                const Vec3 at = in_joint(c.joint, origin[child]);
+                const Vec3 ab = c.b - c.a;
+                const float t = dot(ab, ab) > 0.0f ? std::clamp(dot(at - c.a, ab) / dot(ab, ab), 0.0f, 1.0f) : 0.0f;
+                if (length(at - (c.a + ab * t)) > 2.0f * c.radius) continue;
+                // (Its own skin round that joint, as far as its capsule is thick there, so the two hulls meet whole.)
+                moved[c.joint].push_back(origin[child]);
+                const usize own = moved[child].size(); // (the child's, not what it takes from its own children: they come later)
+                const float reach = 1.25f * std::min(k->radius, c.radius);
+                const Vec3 back = -normalize_or_zero(at); // (toward this joint, in its space)
+                for (usize i = 0; i < own; ++i) {
+                    const Vec3 p = in_joint(c.joint, moved[child][i]) - at;
+                    if (length(p) <= reach && dot(p, back) >= -0.05f * reach) moved[c.joint].push_back(moved[child][i]);
+                }
+            }
+            anim::BoneHull hull = anim::fit_bone_hull(skeleton, c.joint, moved[c.joint]);
+            for (u32 j = 0; j < into.size(); ++j) {
+                if (into[j] == c.joint) hull.holds.push_back(j);
+            }
+            if (!hull.points.empty()) out.hulls.push_back(std::move(hull));
+        }
     }
     // Triangles whose joints mirror them at rest are turned back to face out.
     for (usize t = 0; t + 2 < result.mesh.indices.size(); t += 3) {

@@ -62,6 +62,7 @@ struct CapsuleShape {
 // The smallest convex shape around the points (an ellipsoid, a rock).
 struct ConvexShape {
     std::vector<Vec3> points;
+    float rounding = -1.0f; // its corners' round, metres; below 0: Jolt's own (5 cm, less on a small one)
 };
 // A square grid of heights (y) over x and z: sample (i, j) is at
 // (i, j) * spacing from the body's origin, at heights[j * samples + i].
@@ -368,6 +369,10 @@ public:
     // The shape of `desc` (its parts and motion), made now on the calling
     // thread: any thread, while this world lives. Then add_many with it.
     PreparedShape prepare(const BodyDesc& desc) const;
+    // `shape` scaled along its own axes (a negative one mirrors it), sharing what was made for it: a
+    // convex hull made once and scaled again as a giant grows costs next to nothing. Invalid when
+    // `shape` was, or a scale is zero or not finite.
+    PreparedShape scaled(const PreparedShape& shape, Vec3 scale) const;
     // As add_many, each body made with its prepared shape (`shapes` as many
     // as `descs`; their parts are not looked at). An invalid shape is refused.
     std::vector<BodyId> add_many(std::span<const BodyDesc> descs, std::span<const PreparedShape> shapes);

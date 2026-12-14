@@ -266,6 +266,8 @@ Json player_json(const EditorState& state) {
     // The wall climbed: an entity's id, 0 for something else (the ground, a tree), null for none.
     out["wall"] = s->climbing && s->wall != sim::k_no_body ? Json(state.physics->entity_of(s->wall))
                                                             : Json(nullptr);
+    // Level, out of it toward the player: forward climbs against it, right goes along it.
+    out["wall_normal"] = s->climbing ? Json::array({s->wall_normal.x, s->wall_normal.y, s->wall_normal.z}) : Json(nullptr);
     const std::optional<world::EntityId> carrier = play.carried_by();
     out["carried_by"] = carrier ? Json(*carrier) : (s->carrier != sim::k_no_body ? Json(0) : Json(nullptr));
     out["input"] = {{"forward", play.input().forward},
@@ -1126,7 +1128,8 @@ void register_physics_commands(ai::CommandRegistry& registry, EditorState& state
         {"get_player",
          "Reports play mode: whether playing and, while it is, the player's feet (`position`), `eye` (the "
          "camera), `velocity`, `on_ground`, `sliding` (on a slope too steep), `standing_on` (an entity's id, "
-         "0 the ground, null nothing), `climbing` (on a wall: `wall` its entity, 0 something else), "
+         "0 the ground, null nothing), `climbing` (on a wall: `wall` its entity, 0 something else, and `wall_normal`, level "
+         "and out of it: while the view faces it within 75 degrees, forward climbs it and right goes along it), "
          "`mantling` (pulling itself up onto a ledge), `carried_by` (carry_player: the entity, 0 a body that "
          "is no entity's (or one just removed), null none), "
          "`yaw`, `pitch`, its `input`, `waiting_for_ground` (held still while the ground under it is "

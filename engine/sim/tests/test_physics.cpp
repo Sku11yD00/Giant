@@ -144,3 +144,32 @@ GIANT_TEST("physics: height fields hold the ground; bad descriptions are refused
     GIANT_CHECK(ids.size() == 3 && ids[0] != k_no_body && ids[1] == k_no_body && ids[2] != k_no_body);
     GIANT_CHECK(physics.size() == 4);
 }
+
+GIANT_TEST("physics: a convex hull made once is scaled and mirrored without being made again; bad scales refused") {
+    JobSystem jobs(2);
+    PhysicsWorld physics(jobs);
+    // A unit cube's corners as a hull, made once with a small round, then scaled 2, 3 and 4 along x, y, z.
+    BodyDesc d;
+    d.motion = Motion::kinematic;
+    ConvexShape cube;
+    for (int i = 0; i < 8; ++i) cube.points.push_back({(i & 1) ? 0.5f : -0.5f, (i & 2) ? 0.5f : -0.5f, (i & 4) ? 0.5f : -0.5f});
+    cube.rounding = 0.001f;
+    d.parts.push_back({cube, {}, {}});
+    const PreparedShape unit = physics.prepare(d);
+    GIANT_CHECK(unit.valid());
+    const PreparedShape big = physics.scaled(unit, {2.0f, 3.0f, -4.0f}); // (mirrored along z)
+    GIANT_CHECK(big.valid());
+    GIANT_CHECK(!physics.scaled(unit, {0.0f, 1.0f, 1.0f}).valid() && !physics.scaled(PreparedShape{}, {1.0f, 1.0f, 1.0f}).valid());
+    GIANT_CHECK(!physics.scaled(unit, {1.0f, std::nanf(""), 1.0f}).valid());
+    d.position = {10.0, 0.0, 0.0};
+    const std::vector<BodyId> ids = physics.add_many(std::span<const BodyDesc>(&d, 1), std::span<const PreparedShape>(&big, 1));
+    GIANT_CHECK(ids.size() == 1 && ids[0] != k_no_body);
+    // Its faces where the scale puts them: x 1, y 1.5, z 2 from its middle (a mirror is still the box).
+    const auto hit_at = [&](DVec3 from, Vec3 way) {
+        const std::optional<RayHit> h = physics.raycast(from, way, 20.0);
+        return h ? h->distance : -1.0;
+    };
+    GIANT_CHECK(std::fabs(hit_at({0.0, 0.0, 0.0}, {1.0f, 0.0f, 0.0f}) - 9.0) < 0.01);
+    GIANT_CHECK(std::fabs(hit_at({10.0, 10.0, 0.0}, {0.0f, -1.0f, 0.0f}) - 8.5) < 0.01);
+    GIANT_CHECK(std::fabs(hit_at({10.0, 0.0, 10.0}, {0.0f, 0.0f, -1.0f}) - 8.0) < 0.01);
+}
