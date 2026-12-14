@@ -1070,9 +1070,13 @@ static const float2 k_detail_layer_turn = float2(-0.7374, 0.6755); // cos, sin o
 static const float k_detail_uv_steps = 2097152.0; // 2^21: texels across the uvs a float uv still steps
 static const float k_detail_least_fade = 0.0625; // a copy's weight from 0 here (of the way it comes in) to whole
 static const float k_detail_copy_aniso = 2.0;    // a copy's level: the longer axis counts at most this times the shorter
-// The mean square of a detail map's slopes (R and G, -1 to 1, about their mean): Character
-// Creator's skin micro normal map (4096 square) measures 0.070.
+// The mean square of a detail map's slopes (R^2 + G^2, -1 to 1, about their mean: both axes
+// together, which is what GGX's alpha^2 widens by): Character Creator's skin micro normal map
+// (4096 square) measures 0.070. Taken for every detail map.
 static const float k_detail_slope_variance = 0.07;
+// `lost` in normal_variance's units, which lobe_alpha takes at k_specular_aa_variance twice
+// over (alpha^2 += 0.5 x it): so twice the slopes' mean square.
+static const float k_detail_lost = k_detail_slope_variance / (2.0 * k_specular_aa_variance);
 
 // `bump` (x, y along the tangent frame turned to `n`, z along `n`) as a normal.
 float3 detail_bent(Hit s, float3 n, float3 bump) {
@@ -1095,9 +1099,9 @@ float3 skin_detail(Extras e, Hit s, float3 n, bool edge, out float lost) {
     if (d.x == k_no_texture || !(whole > 0.0)) {
         return n;
     }
-    // (A giant's: her pores a person's size, drawn 1/scale as deep.)
-    const bool sized = (s.flags & k_material_skin_sized) != 0u && s.scale > 1.0;
-    const float strength = sized ? whole / s.scale : whole;
+    // (A giant's: her pores a person's size, the map's drawn 1/scale as deep.)
+    const float giant = (s.flags & k_material_skin_sized) != 0u && s.scale > 1.0 ? s.scale : 1.0;
+    const float strength = whole / giant;
     Texture2D<float4> map = read_texture_nonuniform(d.x);
     const SamplerState wrap = get_sampler(k_sampler_anisotropic_wrap);
     const float tiling = asfloat(d.y);
@@ -1111,9 +1115,10 @@ float3 skin_detail(Extras e, Hit s, float3 n, bool edge, out float lost) {
     const float2 size = float2(max(w, 1u), max(h, 1u));
     const float own_texels = texels_per_pixel(dx, dy, size);
     // (What is drawn of the bumps' spread: the depth drawn, and of the map's texels a pixel
-    // holds, about one in that many (their mean's spread over the pixel's).)
-    const float drawn = strength / whole * min(1.0, 1.0 / max(own_texels, 1e-6));
-    lost = 2.0 * k_detail_slope_variance * whole * whole * saturate(1.0 - drawn * drawn);
+    // holds, about one in that many (their mean's spread over the pixel's). Up close a copy
+    // as fine as a person's pores draws them again (below).)
+    float drawn = min(1.0, 1.0 / max(own_texels, 1e-6)) / giant;
+    lost = k_detail_lost * whole * whole * saturate(1.0 - drawn * drawn);
     if (!(own_texels < 1.0)) {
         // (Its texels a pixel or finer: the map as any normal map.)
         const float2 xy = map.SampleGrad(wrap, uv, dx, dy).rg * 2.0 - 1.0;
@@ -1130,7 +1135,7 @@ float3 skin_detail(Extras e, Hit s, float3 n, bool edge, out float lost) {
     float lods[k_detail_layers];
     {
         float scale = 1.0;
-        float depth = strength;
+        float depth = whole;
         float2 turn = float2(1.0, 0.0);
         float texels = own_texels;
         bool on = levels > 1u; // (copies only of a map with its smaller levels: its smallest is its mean)
@@ -1145,10 +1150,15 @@ float3 skin_detail(Extras e, Hit s, float3 n, bool edge, out float lost) {
             turn = turned(turn, k_detail_layer_turn);
             places[layer] = turned(uv * scale, turn) + float2(0.37, 0.61) * float(layer + 1u);
             turns[layer] = turn;
-            weights[layer] = on ? depth * fade : 0.0;
+            // (A copy as fine as a person's pores or finer is drawn whole on a giant: her
+            // pores come back up close.)
+            const float person = min(1.0, scale / giant);
+            weights[layer] = on ? depth * fade * person : 0.0;
+            drawn = on ? max(drawn, fade * person) : drawn;
             lods[layer] = max(log2(max(texels / k_detail_copy_aniso, own_shorter * scale)), 0.0);
         }
     }
+    lost = k_detail_lost * whole * whole * saturate(1.0 - drawn * drawn);
     // Every read at once: the map's own (plainly on an edge's share), its mean, each copy.
     const float2 xy = edge ? map.SampleGrad(wrap, uv, dx, dy).rg * 2.0 - 1.0
                            : sharp_slopes(map, uv, dx, dy, size, own_texels);
@@ -1554,7 +1564,7 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
                      bool own, bool screen, inout float4 lent, inout bool lendable, inout SunLent sun_lent) {
     const uint2 pixel = uint2(position.xy);
     const bool hit = vis.x != 0;
-    float variance = normal_change + s.detail_variance;
+    float variance = normal_change;
     // The far field: past far_start the meshes are left out (the CPU drops
     // instances wholly beyond it) and the voxel world stands in, in front
     // of whatever mesh is drawn there (lit views only).
@@ -1751,8 +1761,11 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
         const float2 b = asfloat(looks.Load2(skin_at + 16));
         lobes.on = true;
         lobes.scale = a.zw;
-        // (Its gloss: rougher by 1 - gloss of its smoothness, gpu::SkinLook::gloss.)
+        // (Its gloss: rougher by 1 - gloss of its smoothness, gpu::SkinLook::gloss. Then the
+        // detail's bumps too fine to draw (skin_detail): rougher whatever specular AA's
+        // setting, and so for its reflections too.)
         rough = 1.0 - asfloat(looks.Load(skin_at + 40)) * (1.0 - saturate(rough));
+        rough = sqrt(sqrt(rough * rough * rough * rough + 2.0 * k_specular_aa_variance * s.detail_variance));
         lobes.mix = b.x;
         // (A character's: over as much of her as of a person, whatever her size; within what
         // the look itself may be, src/subsurface.cpp's to_gpu.)

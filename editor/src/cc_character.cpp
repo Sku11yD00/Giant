@@ -474,23 +474,26 @@ CcPart apply_cc_material(const CcMaterial& cc, std::string_view name, const std:
         maps.opacity.clear();
     };
     const auto unit = [](double v, double lo, double hi) { return static_cast<float>(std::clamp(v, lo, hi)); };
-    const auto skin_of = [&](double tiling, float strength) {
+    // How glossy skin is, as Reallusion's own Unity importer makes it: its Specular as a ceiling
+    // on the smoothness (Specular^0.157, at most 0.897, which Specular 0.5 reaches), times 1 less
+    // its roughness scales (Micro Roughness Scale and Unmasked Roughness Scale; the importer's
+    // shader takes the unmasked one only outside the RGBA mask's areas and a head's areas' own
+    // scales too: here both over the whole skin, the areas' left out). Taken plainly, the
+    // roughness map left skin wet and oily (the owner's PC, 2026-12-14). A Specular of 0 (a head
+    // exported with baked skin, which the importer gives the body's) or none: 0.5, the most.
+    const auto skin_gloss = [&](std::string_view specular_name, bool scales) {
+        const double specular = cc.number(specular_name, 0.5);
+        const double ceiling = std::min(std::pow(specular > 0.0 ? specular : 0.5, k_cc_gloss_power), k_cc_gloss_most);
+        const double by = scales ? 1.0 - cc.number("Micro Roughness Scale", 0.0) - cc.number("Unmasked Roughness Scale", 0.0) : 1.0;
+        return unit(ceiling * by, 0.0, 1.0);
+    };
+    const auto skin_of = [&](double tiling, float strength, float gloss) {
         world::SkinLook skin;
         skin.detail_normal = file(cc.micro_normal);
         skin.detail_tiling = unit(tiling, 1.0, 256.0);
         // (Character Creator's own depth for its fine normals: 0.4 on a face, 0.8 on a body.)
         skin.detail_strength = unit(cc.number("MicroNormal Strength", 1.0), 0.0, 1.0);
-        // How glossy, as Reallusion's own Unity importer makes it: its Specular as a ceiling on
-        // the smoothness (Specular^0.157, at most 0.897, which Specular 0.5 reaches), times
-        // 1 less its roughness scales (Micro Roughness Scale and Unmasked Roughness Scale, both
-        // over the whole skin). Taken plainly, the roughness map left skin wet and oily (the
-        // owner's PC, 2026-12-14). A Specular of 0 (a head exported with baked skin) or none: 0.5.
-        {
-            const double specular = cc.number("_Specular", 0.5);
-            const double ceiling = std::min(std::pow(specular > 0.0 ? specular : 0.5, k_cc_gloss_power), k_cc_gloss_most);
-            const double scales = 1.0 - cc.number("Micro Roughness Scale", 0.0) - cc.number("Unmasked Roughness Scale", 0.0);
-            skin.gloss = unit(ceiling * scales, 0.0, 1.0);
-        }
+        skin.gloss = gloss;
         if (cc.scatter_radius) skin.scatter = unit(*cc.scatter_radius * 0.01, 0.0005, 0.1); // (centimetres)
         skin.strength = strength;
         // Skin relief's heights: Character Creator's Displacement channel, its Strength (0 to
@@ -506,11 +509,11 @@ CcPart apply_cc_material(const CcMaterial& cc, std::string_view name, const std:
     switch (drawn_as(cc.shader, name)) {
     case CcShader::skin:
         solid();
-        skin_of(cc.number("MicroNormal Tiling", 20.0), 1.0f);
+        skin_of(cc.number("MicroNormal Tiling", 20.0), 1.0f, skin_gloss("_Specular", true));
         break;
     case CcShader::flesh:
         solid();
-        skin_of(cc.number("MicroNormal Tiling", 20.0), 0.5f);
+        skin_of(cc.number("MicroNormal Tiling", 20.0), 0.5f, 1.0f); // (its roughness as painted)
         break;
     case CcShader::eye: {
         const bool cornea = cc_is_cornea(name);
@@ -546,7 +549,8 @@ CcPart apply_cc_material(const CcMaterial& cc, std::string_view name, const std:
     }
     case CcShader::tongue: {
         solid();
-        skin_of(cc.number("MicroNormal Tiling", 4.0), 0.6f);
+        // (Its Front Specular, as the importer's tongue.)
+        skin_of(cc.number("MicroNormal Tiling", 4.0), 0.6f, skin_gloss("Front Specular", false));
         material.skin->scatter = 0.008f;
         if (maps.roughness.empty() && maps.roughness_metal.empty()) material.roughness = unit(cc.number("Front Roughness", 0.3), 0.05, 1.0);
         break;

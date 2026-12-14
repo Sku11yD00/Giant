@@ -175,7 +175,8 @@ u32 material_index(const world::Material& m, SceneFrame& out, bool textured = fa
         key.bits[53] = displacement;
         std::memcpy(&key.bits[54], &s.displacement_depth, 4);
         key.bits[55] = s.relief_levels;
-        std::memcpy(&key.bits[k_skin_gloss_word], &s.gloss, 4);
+        const float gloss = std::isfinite(s.gloss) ? std::clamp(s.gloss, 0.0f, 1.0f) + 0.0f : 1.0f; // (as the renderer takes it)
+        std::memcpy(&key.bits[k_skin_gloss_word], &gloss, 4);
         key.bits[14] |= skin_sized ? 4u : 0u;
     }
     if (m.eye && !terrain) {

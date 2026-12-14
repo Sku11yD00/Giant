@@ -237,7 +237,9 @@ std::optional<Surface> surface_from_string(std::string_view name);
 // `gloss` (0 to 1) is how glossy the skin is of its roughness map's
 // smoothness: roughness 1 - gloss * (1 - the material's), so 1 keeps the
 // material's and less is rougher (Character Creator's Specular and
-// roughness scales: their importers' "smoothness max", about 0.85).
+// roughness scales: their importers' "smoothness max", about 0.85). A
+// giant's detail bumps (a mesh entity drawn larger than its file) keep a
+// person's size: what is too fine to draw roughens the skin instead.
 // Relief (skinned characters near the camera; architecture.md, "Skin
 // relief"): their triangles are cut finer where their edges pass a few
 // pixels on screen, each edge into at most 2^`relief_levels` (0 to 6; 0:

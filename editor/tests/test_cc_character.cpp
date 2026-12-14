@@ -50,7 +50,7 @@ const char* k_json = R"({
                 },
                 "Subsurface Scatter": {"Falloff": [255, 94, 66], "Radius": 1.5}
               },
-              "Std_Nails": {"Custom Shader": {"Shader Name": "RLSkin"}}
+              "Std_Nails": {"Custom Shader": {"Shader Name": "RLSkin", "Variable": {"_Specular": 0.3}}}
             }
           },
           "CC_Base_Eye": {
@@ -66,7 +66,7 @@ const char* k_json = R"({
           "CC_Base_EyeOcclusion": {"Materials": {"Std_Eye_Occlusion_L": {"Custom Shader": {"Shader Name": "RLEyeOcclusion_Plus"}}}},
           "CC_Base_Tearline": {"Materials": {"Std_Tearline_L": {"Custom Shader": {"Shader Name": "RLEyeTearline"}}}},
           "CC_Base_Teeth": {"Materials": {"Std_Upper_Teeth": {"Custom Shader": {"Shader Name": "RLTeethGum"}}}},
-          "CC_Base_Tongue": {"Materials": {"Std_Tongue": {"Custom Shader": {"Shader Name": "RLTongue"}}}},
+          "CC_Base_Tongue": {"Materials": {"Std_Tongue": {"Custom Shader": {"Shader Name": "RLTongue", "Variable": {"Front Specular": 0.259, "Micro Roughness Scale": 0.5}}}}},
           "Hair": {"Materials": {
             "Hair_Transparency": {"Two Side": true,
               "Textures": {"Base Color": {"Texture Path": "textures/hair.png"}, "Opacity": {"Texture Path": "textures/hair_Opacity.png"}},
@@ -210,7 +210,7 @@ GIANT_TEST("character creator: skin, eyes, teeth, tongue and hair take the engin
     world::Material nails;
     apply_cc_material(of("Std_Nails"), "Std_Nails", folder.name, false, false, nails, warnings);
     GIANT_CHECK(nails.skin.has_value() && nails.skin->detail_normal.empty() && nails.skin->detail_tiling == 20.0f &&
-                nails.skin->detail_strength == 1.0f && std::abs(nails.skin->gloss - 0.897f) < 1e-4f &&
+                nails.skin->detail_strength == 1.0f && std::abs(nails.skin->gloss - 0.82795f) < 1e-4f &&
                 nails.skin->displacement.empty() &&
                 nails.skin->displacement_depth == 0.0f && warnings.empty());
 
@@ -249,6 +249,8 @@ GIANT_TEST("character creator: skin, eyes, teeth, tongue and hair take the engin
     world::Material tongue;
     apply_cc_material(of("Std_Tongue"), "Std_Tongue", folder.name, false, false, tongue, warnings);
     GIANT_CHECK(tongue.skin.has_value() && tongue.skin->strength == 0.6f && tongue.roughness == 0.3f);
+    // (Its gloss from its Front Specular, 0.259^0.157, no roughness scales.)
+    GIANT_CHECK(tongue.skin && std::abs(tongue.skin->gloss - 0.80908f) < 1e-4f);
 
     // Hair: cards cut out by the opacity map, lit as hair, from both sides.
     world::Material hair;
