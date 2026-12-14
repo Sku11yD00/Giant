@@ -99,6 +99,9 @@ inline constexpr u32 k_material_hair_cards = 32; // Material::flags: hair on car
 inline constexpr u32 k_material_glass = 64;      // Material::flags: glass (never terrain, skin, an eye, hair or a cut-out; its refraction in translucency)
 inline constexpr u32 k_material_skin_sized = 128; // Material::flags: skin whose scatter is times its instance's largest scale
 inline constexpr u32 k_material_look_shift = 8;
+// Material::flags (set by the renderer, not a Material's own): a GPU foliage kind's two-sided
+// material (FoliageKind), shaded and multisampled as blades (samples.slang, resolve.slang).
+inline constexpr u32 k_material_blades = 1u << 16;
 // A material's kind, as the visibility raster draws it in its own pass
 // (RasterPush::kinds): opaque one-sided 0, opaque two-sided 1, cut-out
 // one-sided 2, cut-out two-sided 3.

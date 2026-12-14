@@ -4775,6 +4775,52 @@ GIANT_TEST("render: d3d12 multisampled, a pixel that holds three surfaces shows 
     // (Every pixel here that holds three surfaces holds the upper sheet over both leaves, or the
     // lower sheet, a leaf, its own over the floor alone: none differs.)
     GIANT_CHECK(under_changed == 0);
+    // Blades (GPU foliage's two-sided materials, gpu::k_material_blades): the two sheets, two
+    // instances of one plain two-sided material, the lower now a tenth of a metre under the upper
+    // (a 1% step in depth), that material a foliage kind's (growing nothing: no density). Blades
+    // of one material and any instances this near in depth are one surface, so the crossing is the
+    // upper sheet's three quarters and the floor's quarter, the same with two shaded and four;
+    // as plain two-sided sheets, two shaded leave the floor out there (as above) and show it pale.
+    instances[1].position.y = -0.1;
+    instances[2].material = 1;
+    materials.push_back(materials[0]);
+    materials[4].two_sided = true;
+    materials.push_back(materials[4]);
+    materials[5].base_color = {0.9f, 0.9f, 0.9f};
+    instances[0].material = 4;
+    instances[1].material = 4;
+    frame.materials = materials;
+    frame.instances = instances;
+    const std::vector<int> plain_two = draw(2);
+    const std::vector<int> plain_four = draw(4);
+    renderer->set_foliage_ground_grid(64.0, 2);
+    GIANT_CHECK(renderer->set_foliage_heights(100, 100, std::vector<float>(4, 0.0f)));
+    std::vector<FoliageKind> kinds(2);
+    kinds[0].mesh = renderer->builtin(BuiltinMesh::plane);
+    kinds[0].material = 4;
+    kinds[0].density = 0.0f;
+    kinds[1] = kinds[0];
+    kinds[1].material = 5;
+    frame.foliage = kinds;
+    const std::vector<int> blade_two = draw(2);
+    const std::vector<int> blade_four = draw(4);
+    std::printf("    as blades: the crossing %d with two shaded, %d with four (plain two-sided sheets %d and %d)\n",
+                blade_two[crossing], blade_four[crossing], plain_two[crossing], plain_four[crossing]);
+    GIANT_CHECK(std::abs(blade_two[crossing] - blade_four[crossing]) <= 2);
+    GIANT_CHECK(std::abs(blade_four[crossing] - plain_four[crossing]) <= 2);
+    if (std::abs(plain_two[crossing] - plain_four[crossing]) > 3) {
+        GIANT_CHECK(std::abs(blade_two[crossing] - plain_two[crossing]) > 3); // (merged: the floor's quarter shaded too)
+    }
+    // Blades of two kinds (a paler lower sheet, a material of its own) stay apart: the crossing as
+    // plain sheets with two shaded (a pixel whose own surface is a blade lists one other at most).
+    instances[1].material = 5;
+    frame.instances = instances;
+    const std::vector<int> kinds_four = draw(4);
+    frame.foliage = {};
+    const std::vector<int> unkind_two = draw(2);
+    std::printf("    blades of two kinds: the crossing %d (plain, two shaded, %d)\n", kinds_four[crossing], unkind_two[crossing]);
+    GIANT_CHECK(std::abs(kinds_four[crossing] - unkind_two[crossing]) <= 2);
+    GIANT_CHECK(std::abs(kinds_four[crossing] - blade_four[crossing]) > 3); // (not merged as one kind's)
     GIANT_CHECK(!device->device_lost() && device->validation_errors() == 0);
     device->destroy(target);
 }
