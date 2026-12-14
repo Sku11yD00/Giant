@@ -4,6 +4,8 @@
 
 #include "giant_test.h"
 
+#include "giant/core/text.h"
+
 #include <filesystem>
 #include <fstream>
 #include <chrono>
@@ -22,8 +24,10 @@ std::filesystem::path asset_folder() {
     const fs::path dir = fs::temp_directory_path() / ("giant_asset_tests_" + std::to_string(std::random_device{}()));
     fs::create_directories(dir);
     const auto file = [&dir](const char* path, const char* text = "x") {
-        fs::create_directories((dir / path).parent_path());
-        std::ofstream(dir / path) << text;
+        // As UTF-8 on every system (a plain char path is the code page on Windows).
+        const fs::path at = dir / path_from_utf8(path);
+        fs::create_directories(at.parent_path());
+        std::ofstream(at) << text;
     };
     file("assets/trees/Oak.GLB", "0123456789");
     file("assets/trees/pine.gltf");
