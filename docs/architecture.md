@@ -9310,6 +9310,38 @@ the camera (rule 3) and take the pointer only over the viewport itself (no
 window hovered: the dock space's central node lets it through), not while
 flying.
 
+## The asset browser (editor UI plan, piece 3)
+
+The Assets panel shows the files under the working folder (UTF-8 paths, as
+entities and materials name them) as coloured tiles or a list: folders on
+the left (those holding assets), a search box (every word in the path, any
+case), a kind filter, sub-folders on or off. What it shows is
+`EditorState::asset_view`, which `show_assets` sets too (rule 7: the AI can
+"show the rocks folder"). Kinds of asset are one list (`AssetTypes`,
+asset_index.h): a name, file endings, a colour, a badge, a marker file that
+makes a folder one asset (a world: world.json), and the command
+double-clicking one runs with its arguments (a model: `create_entity` ahead
+of the camera; a world: `open_world`). A new kind is one `add` (data, no
+switch to extend); `AssetScanner::add_type` takes more until the first look.
+Build trees, caches, saves, dot folders, links and junctions are not looked
+into; at most 200,000 assets and 50,000 folders.
+
+Nothing heavy runs on the main thread (rule 9): the files are walked on a
+worker of the scanner's own (when the panel opens, every 30 s while it is
+open, and on `rescan_assets`); a look that finds the same files is not
+swapped in, only the newest asked for runs, and old lists are freed on a
+worker. Searches run on a second worker (`ask`), each answer carrying the
+list it indexes, so the panel draws the last answer until the next lands.
+The tiles, the list and the folder tree draw only the rows in sight
+(ImGuiListClipper). Commands: `list_asset_types`, `list_assets` (folder,
+below, search, type, offset, limit; it starts a first look if none was
+asked), `rescan_assets` (wait: for scripts and tests; the editor pauses) and
+`show_assets`.
+
+Known limit: placing a model imports it on the main thread the first time
+(as + Add's "Model from a file" does, "Frame budget"); a big model pauses
+the editor then. Thumbnails are piece 4.
+
 ## Window events (known limit)
 
 `Window::poll_events` drains SDL's single, process-wide event queue and drops

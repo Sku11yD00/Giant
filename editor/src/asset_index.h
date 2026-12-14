@@ -1,0 +1,197 @@
+// The asset browser's list of files (editor UI plan, piece 3): what kinds of
+// asset there are (one list, AssetTypes: a new kind is one add() with its
+// file endings, colour and the command double-clicking it runs), and the
+// files under the working folder by folder, found on a worker of the
+// scanner's own (AssetScanner) so a big folder never holds up a frame (rule
+// 9). Searches over the list run on another worker of its own (ask(), the
+// answer swapped in by poll()). The main thread only swaps in finished work,
+// once a frame.
+//
+// Paths are as entities and materials name files: UTF-8, relative to the
+// working folder, with forward slashes. Folders nobody keeps assets in are
+// not looked into: build trees, caches, saves, dot folders.
+#pragma once
+
+#include "giant/ai/commands.h"
+#include "giant/core/jobs.h"
+#include "giant/core/math.h"
+#include "giant/core/types.h"
+
+#include <atomic>
+#include <filesystem>
+#include <functional>
+#include <memory>
+#include <mutex>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace giant::editor {
+
+struct AssetType {
+    std::string name;                    // "model": unique, what list_assets' `type` takes
+    std::string label;                   // "Model"
+    std::string badge;                   // "3D": shown on its tile until thumbnails come
+    std::vector<std::string> extensions; // lower case with the dot (".glb")
+    u32 color = 0xff808080;              // its tiles' colour (ImGui's ABGR)
+    std::string about;                   // one line for the tooltip and the AI
+    // A folder holding this file is one asset of this kind (a world: "world.json"), not a folder to look in.
+    std::string folder_marker;
+    // Double-clicking one runs this command (none: nothing) with these
+    // arguments, from its path and the point ahead of the camera; `verb`
+    // names it in its right-click menu. An "id" in the result is selected.
+    std::string command;
+    std::string verb;
+    std::function<ai::Json(const std::string& path, const DVec3& ahead)> args;
+};
+
+class AssetTypes {
+public:
+    // False (adding nothing) for a name or a file ending already taken.
+    bool add(AssetType type);
+    const std::vector<AssetType>& all() const { return m_types; }
+    const AssetType* find(std::string_view name) const;
+    // Its index in all() for a file's name (any case), or none.
+    std::optional<u32> for_file(std::string_view file_name) const;
+
+private:
+    std::vector<AssetType> m_types;
+};
+
+// Models (placed: create_entity), textures, sounds, scripts, worlds (opened:
+// open_world), data (.json).
+AssetTypes default_asset_types();
+
+struct AssetEntry {
+    std::string path;   // "assets/trees/oak.glb" (a world: its folder)
+    u32 name_at = 0;    // where its name starts in path
+    u32 folder = 0;     // index into AssetIndex::folders
+    u32 type = 0;       // index into AssetIndex::types
+    u64 bytes = 0;
+    i64 modified = 0;   // seconds (the file clock's)
+
+    std::string_view name() const { return std::string_view(path).substr(name_at); }
+};
+
+struct AssetFolder {
+    std::string path;           // "" for the working folder itself, else "assets/trees"
+    std::string name;           // "trees" ("" for the root)
+    u32 parent = 0;             // (the root: itself)
+    u32 depth = 0;
+    std::vector<u32> folders;   // sub-folders, by name
+    u32 assets = 0;             // assets in it and under it
+};
+
+struct AssetQuery {
+    std::string folder;         // "" the root
+    bool below = true;          // its sub-folders' assets too
+    std::string search;         // words, each in the path (any case); empty: all
+    std::string type;           // a type's name; empty: any
+    bool operator==(const AssetQuery&) const = default;
+};
+
+// What the Assets panel shows (view state, like the camera: show_assets sets it).
+struct AssetView {
+    AssetQuery query;
+    std::string selected;       // an asset's path
+};
+
+struct AssetIndex {
+    std::filesystem::path root;
+    std::vector<AssetType> types;     // as scanned with
+    std::vector<AssetFolder> folders; // [0] the root; each folder before its sub-folders
+    std::vector<AssetEntry> entries;  // by folder, then name
+    bool truncated = false;           // stopped at a limit
+    double seconds = 0.0;             // how long the scan took
+
+    std::optional<u32> find_folder(std::string_view path) const;
+    // The same files, folders and sizes (a rescan that found nothing new is not swapped in).
+    bool same_files(const AssetIndex& other) const;
+    // The matching entries' indices (all of them; the caller pages), by folder then name.
+    std::vector<u32> query(const AssetQuery& q) const;
+};
+
+struct AssetLimits {
+    usize assets = 200'000;
+    usize folders = 50'000;
+};
+
+// Not looked into, by name (any case): where nobody keeps assets.
+bool skipped_folder(std::string_view name);
+
+// Walks `root` (the calling thread: AssetScanner runs it on its worker).
+// `stop` set: returns early with what it has.
+AssetIndex scan_assets(const std::filesystem::path& root, const AssetTypes& types, AssetLimits limits = {},
+                       const std::atomic<bool>* stop = nullptr);
+
+// The command (and its arguments) double-clicking an asset runs, or none.
+struct AssetUse {
+    std::string command;
+    ai::Json args;
+};
+std::optional<AssetUse> asset_use(const AssetType& type, const std::string& path, const DVec3& ahead);
+
+// A search's result, with the list it indexes (kept alive by it).
+struct AssetAnswer {
+    AssetQuery query;
+    std::shared_ptr<const AssetIndex> index;
+    std::vector<u32> found;
+};
+
+// Scans on a worker of its own, searches on another; poll() swaps in what finished.
+class AssetScanner {
+public:
+    explicit AssetScanner(AssetTypes types, AssetLimits limits = {});
+    ~AssetScanner();
+    AssetScanner(const AssetScanner&) = delete;
+    AssetScanner& operator=(const AssetScanner&) = delete;
+
+    // Adds a kind of asset; false once the first scan was asked for (or as AssetTypes::add).
+    bool add_type(AssetType type);
+    const AssetTypes& types() const { return m_types; }
+
+    // Asks for a scan of `root` (only the newest asked for runs; a scan going on finishes first).
+    void rescan(const std::filesystem::path& root);
+    bool asked() const { return m_requested.load() > 0; }
+    bool scanning() const { return m_scans_running.load() > 0; }
+    // Blocks until every scan asked for so far is done and swapped in (scripts and tests).
+    void finish();
+
+    // Asks for a search of the list now (only the newest asked for runs).
+    void ask(const AssetQuery& query);
+    bool searching() const { return m_searches_running.load() > 0; }
+
+    // Main thread, once a frame: swaps in a finished scan and search. True when either came.
+    bool poll();
+    // The list now (empty before the first scan finishes). Changes only in poll().
+    const AssetIndex& index() const { return *m_index; }
+    // Counts the lists swapped in: views compare it to know when to search again.
+    u64 version() const { return m_version; }
+    // The newest search's result swapped in (null before one).
+    const AssetAnswer* answer() const { return m_answer.get(); }
+
+private:
+    AssetTypes m_types;
+    AssetLimits m_limits;
+    std::shared_ptr<const AssetIndex> m_index;
+    u64 m_version = 0;
+    std::shared_ptr<const AssetAnswer> m_answer;
+
+    std::mutex m_mutex;                          // guards m_done and m_answered
+    std::shared_ptr<const AssetIndex> m_done;    // finished, not yet swapped in
+    std::shared_ptr<const AssetAnswer> m_answered;
+    std::mutex m_scan_mutex;                     // one scan at a time (a waiting thread may run one too)
+    std::shared_ptr<const AssetIndex> m_last;    // the newest scan published (m_scan_mutex)
+    std::atomic<u64> m_requested{0};
+    std::atomic<u64> m_asked{0};
+    std::atomic<i64> m_scans_running{0};
+    std::atomic<i64> m_searches_running{0};
+    std::atomic<bool> m_stop{false};
+    WaitGroup m_scan_group;
+    WaitGroup m_search_group;
+    std::unique_ptr<JobSystem> m_search_jobs;
+    std::unique_ptr<JobSystem> m_jobs; // last: destroyed first, finishing what is queued
+};
+
+} // namespace giant::editor
