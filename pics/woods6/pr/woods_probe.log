@@ -1,0 +1,227 @@
+[info] editor: the main thread runs a step ahead of the worker threads
+[info] platform: window created (1600x900 pixels, video driver windows)
+[info] rhi: device: d3d12 on NVIDIA GeForce RTX 5090, mesh shaders yes, shader model 6.6 yes
+[info] editor: renderer ready
+[info] audio: playing on wasapi
+[info] editor: commands ready
+[info] editor: MCP server listening on stdin/stdout
+[info] editor: first frame drawn
+[info] editor: imported @tree/broadleaf/1/wood: 23427 triangles, 489 clusters in 9 levels (0.12 s)
+[info] editor: imported @tree/broadleaf/1/leaves: 175896 triangles, 4641 clusters in 10 levels (0.20 s)
+[info] editor: imported @tree/broadleaf/2/wood: 25686 triangles, 526 clusters in 9 levels (0.12 s)
+[info] editor: imported @tree/broadleaf/2/leaves: 176208 triangles, 4684 clusters in 10 levels (0.20 s)
+[info] editor: imported @tree/broadleaf/3/wood: 24030 triangles, 481 clusters in 9 levels (0.12 s)
+[info] editor: imported @tree/broadleaf/3/leaves: 176064 triangles, 4688 clusters in 10 levels (0.20 s)
+[info] editor: imported @tree/conifer/1/wood: 28328 triangles, 679 clusters in 9 levels (0.17 s)
+[info] editor: imported @tree/conifer/1/leaves: 197584 triangles, 8322 clusters in 11 levels (0.34 s)
+[info] editor: imported @tree/conifer/2/wood: 35502 triangles, 862 clusters in 10 levels (0.19 s)
+[info] editor: imported @tree/conifer/2/leaves: 197000 triangles, 8305 clusters in 11 levels (0.34 s)
+[info] editor: imported C:/Users/gagem/AppData/Local/Temp/tmpghgkkq45/person.glb: 43760 triangles, 720 clusters in 10 levels (0.30 s), 3 parts, skinned: 19 joints, 3 clips
+[info] editor: frame time 44.305773 ms
+[info] editor: frame time 20.330616 ms
+[info] editor: frame time 20.446816 ms
+[info] editor: frame time 19.549793 ms
+[info] editor: frame time 18.675688 ms
+[info] editor: frame time 18.170745 ms
+[info] editor: frame time 18.397024 ms
+[info] editor: frame time 17.419369 ms
+[info] editor: frame time 17.706071 ms
+[info] editor: frame time 19.364615 ms
+[info] editor: frame time 18.569744 ms
+[info] editor: frame time 36.342553 ms
+[info] editor: frame time 17.554693 ms
+[info] editor: frame time 23.194959 ms
+[info] editor: frame time 15.852212 ms
+[info] editor: frame time 15.109359 ms
+[info] editor: frame time 14.935720 ms
+[info] editor: frame time 18.404796 ms
+[info] editor: frame time 18.737244 ms
+[info] editor: frame time 15.945396 ms
+[info] editor: frame time 16.036351 ms
+[info] editor: frame time 17.685413 ms
+[info] editor: frame time 16.632158 ms
+[info] editor: frame time 18.537169 ms
+[info] editor: frame time 14.024853 ms
+[info] editor: frame time 13.690857 ms
+[info] editor: frame time 15.126124 ms
+[info] editor: frame time 16.099023 ms
+[info] editor: frame time 14.107865 ms
+[info] editor: frame time 14.373279 ms
+[info] editor: frame time 14.552340 ms
+[info] editor: frame time 19.483423 ms
+[info] editor: frame time 19.756933 ms
+[info] editor: frame time 30.722048 ms
+[info] editor: frame time 20.185142 ms
+[info] editor: frame time 19.053672 ms
+[info] editor: frame time 17.483559 ms
+[info] editor: frame time 21.540639 ms
+[info] editor: frame time 21.416212 ms
+[info] editor: frame time 21.354246 ms
+[info] editor: frame time 19.694636 ms
+[info] editor: frame time 19.818601 ms
+[info] editor: frame time 19.831445 ms
+[info] editor: frame time 24.247188 ms
+[info] editor: frame time 19.018887 ms
+[info] editor: frame time 23.586950 ms
+[info] editor: frame time 23.259072 ms
+[info] editor: frame time 18.547446 ms
+[info] editor: frame time 17.967938 ms
+[info] editor: frame time 17.082623 ms
+[info] editor: frame time 22.362628 ms
+[info] editor: frame time 24.078813 ms
+[info] editor: frame time 18.653530 ms
+[info] editor: frame time 18.792127 ms
+[info] editor: frame time 18.993602 ms
+[info] editor: frame time 21.396070 ms
+[info] editor: frame time 18.100010 ms
+[info] editor: frame time 17.192077 ms
+[info] editor: frame time 16.724506 ms
+[info] editor: frame time 14.147163 ms
+[info] editor: frame time 13.209009 ms
+[info] editor: frame time 16.194962 ms
+[info] editor: frame time 15.475808 ms
+[info] editor: frame time 14.587236 ms
+[info] editor: frame time 14.758430 ms
+[info] editor: frame time 16.710845 ms
+[info] editor: frame time 16.364219 ms
+[info] editor: frame time 20.852090 ms
+[info] editor: frame time 14.650326 ms
+[info] editor: frame time 13.769830 ms
+[info] editor: frame time 17.746356 ms
+[info] editor: frame time 18.064390 ms
+[info] editor: frame time 14.667975 ms
+[info] editor: frame time 14.950825 ms
+[info] editor: frame time 15.098577 ms
+[info] editor: frame time 18.680021 ms
+[info] editor: frame time 18.922018 ms
+[info] editor: frame time 19.346271 ms
+[info] editor: frame time 15.248469 ms
+[info] editor: frame time 14.287475 ms
+[info] editor: frame time 18.597690 ms
+[info] editor: frame time 18.915877 ms
+[info] editor: frame time 15.389674 ms
+[info] editor: frame time 15.574908 ms
+[info] editor: frame time 15.660538 ms
+[info] editor: rendered 24285 frames
+woods_probe: NVIDIA GeForce RTX 5090 (d3d12)
+(the window is a background one: never focused, so Windows may give it less time than a window in front; the budgets were set in front)
+woods_probe: 3840x2054 pixels
+woods_probe: settings: lod_error_pixels 2.0, multisampling True, multisampling_surfaces 3, multisampling_samples 4, shadow_softness 0.5, gi True, shadows True, supersampling 1.0, grow_pixels 0.5
+woods_probe: walk 0 at (-60, 150): shading 15.88 ms, multisampled True, samples 4, shadows 0.6301760077476501, frame None
+woods_probe: walk 1 at (-56, 153): shading 15.61 ms, multisampled True, samples 4, shadows 0.5924800038337708, frame None
+woods_probe: walk 2 at (-52, 156): shading 15.02 ms, multisampled True, samples 4, shadows 0.5909119844436646, frame None
+woods_probe: walk 3 at (-48, 159): shading 15.92 ms, multisampled True, samples 4, shadows 0.5740159749984741, frame None
+woods_probe: walk 4 at (-44, 162): shading 15.96 ms, multisampled True, samples 4, shadows 0.5150079727172852, frame None
+woods_probe: walk 5 at (-40, 165): shading 15.28 ms, multisampled True, samples 4, shadows 0.5192319750785828, frame None
+woods_probe: walk 6 at (-36, 168): shading 15.06 ms, multisampled True, samples 4, shadows 0.5647040009498596, frame None
+woods_probe: walk 7 at (-32, 171): shading 15.14 ms, multisampled True, samples 4, shadows 0.6021119952201843, frame None
+woods_probe: walk 8 at (-28, 174): shading 14.53 ms, multisampled True, samples 4, shadows 0.5445119738578796, frame None
+woods_probe: walk 9 at (-24, 177): shading 14.25 ms, multisampled True, samples 4, shadows 0.5762559771537781, frame None
+woods_probe: walk 10 at (-20, 180): shading 14.19 ms, multisampled True, samples 4, shadows 0.45344001054763794, frame None
+woods_probe: walk 11 at (-16, 183): shading 13.79 ms, multisampled True, samples 4, shadows 0.5077760219573975, frame None
+woods_probe: walk 12 at (-12, 186): shading 13.6 ms, multisampled True, samples 4, shadows 0.5308480262756348, frame None
+woods_probe: walk 13 at (-8, 189): shading 12.99 ms, multisampled True, samples 4, shadows 0.48848000168800354, frame None
+woods_probe: walk 14 at (-4, 192): shading 13.94 ms, multisampled True, samples 4, shadows 0.611519992351532, frame None
+woods_probe: walk 15 at (0, 195): shading 13.85 ms, multisampled True, samples 4, shadows 0.44361600279808044, frame None
+woods_probe: walk 16 at (4, 198): shading 14.15 ms, multisampled True, samples 4, shadows 0.5158720016479492, frame None
+woods_probe: walk 17 at (8, 201): shading 13.96 ms, multisampled True, samples 4, shadows 0.4997760057449341, frame None
+woods_probe: walk 18 at (12, 204): shading 12.54 ms, multisampled True, samples 4, shadows 0.5004799962043762, frame None
+woods_probe: walk 19 at (16, 207): shading 12.62 ms, multisampled True, samples 4, shadows 0.525600016117096, frame None
+woods_probe: walk 20 at (20, 210): shading 13.19 ms, multisampled True, samples 4, shadows 0.49433600902557373, frame None
+woods_probe: walk 21 at (24, 213): shading 12.33 ms, multisampled True, samples 4, shadows 0.5447999835014343, frame None
+woods_probe: walk 22 at (28, 216): shading 12.3 ms, multisampled True, samples 4, shadows 0.5154880285263062, frame None
+woods_probe: walk 23 at (32, 219): shading 12.65 ms, multisampled True, samples 4, shadows 0.510208010673523, frame None
+woods_probe: walk 24 at (36, 222): shading 13.83 ms, multisampled True, samples 4, shadows 0.5669119954109192, frame None
+woods_probe: walk 25 at (40, 225): shading 14.86 ms, multisampled True, samples 4, shadows 0.559935986995697, frame None
+woods_probe: walk 26 at (44, 228): shading 14.12 ms, multisampled True, samples 4, shadows 0.4938240051269531, frame None
+woods_probe: walk 27 at (48, 231): shading 14.6 ms, multisampled True, samples 4, shadows 0.5260800123214722, frame None
+woods_probe: walk 28 at (52, 234): shading 14.99 ms, multisampled True, samples 4, shadows 0.46345600485801697, frame None
+woods_probe: walk 29 at (56, 237): shading 14.12 ms, multisampled True, samples 4, shadows 0.5608639717102051, frame None
+woods_probe: walk 30 at (60, 240): shading 12.06 ms, multisampled True, samples 4, shadows 0.5561599731445312, frame None
+woods_probe: walk most 0: point 4, shading 15.96 ms
+woods_probe: walk most 1: point 3, shading 15.92 ms
+woods_probe: deep: settled True; average 16.01 ms, 99th percentile 16.52 ms, worst 16.60 ms, 0 hitches; GPU ms: shading 10.54, gi 1.05, bounce light 1.03, raster 0.67, screen reflections 0.51, shadows 0.46, ambient occlusion 0.24, post 0.21, culling 0.20, HZB 0.16; triangles 4077537, multisampled True, samples 4, overflow False
+woods_probe: deep: multisampling off: shading 7.49 ms against 11.59 / 11.53 all on
+woods_probe: deep: surfaces 2: shading 10.68 ms against 11.57 / 11.58 all on
+woods_probe: deep: gi off: shading 9.44 ms against 11.57 / 11.57 all on
+woods_probe: deep: sun shadows off: shading 8.30 ms against 11.61 / 11.60 all on
+woods_probe: deep: softness 0: shading 10.17 ms against 11.61 / 11.59 all on
+woods_probe: deep: softness 1: shading 11.95 ms against 11.56 / 11.58 all on
+woods_probe: deep: reflections off: shading 10.99 ms against 11.59 / 11.55 all on
+woods_probe: deep: ao off: shading 11.35 ms against 11.60 / 11.58 all on
+woods_probe: deep: contact shadows off: shading 11.50 ms against 11.58 / 11.58 all on
+woods_probe: deep: local lights off: shading 11.61 ms against 11.57 / 11.61 all on
+woods_probe: deep: bounce pass off: shading 12.14 ms against 11.60 / 11.59 all on
+woods_probe: edge: settled True; average 14.32 ms, 99th percentile 14.82 ms, worst 14.89 ms, 0 hitches; GPU ms: shading 9.43, gi 1.09, shadows 0.68, bounce light 0.63, screen reflections 0.50, raster 0.26, post 0.20, ambient occlusion 0.20, culling 0.18, HZB 0.16; triangles 1402855, multisampled True, samples 4, overflow False
+woods_probe: edge: multisampling off: shading 6.44 ms against 10.01 / 10.01 all on
+woods_probe: edge: surfaces 2: shading 9.39 ms against 10.05 / 10.01 all on
+woods_probe: edge: gi off: shading 8.45 ms against 10.01 / 10.06 all on
+woods_probe: edge: sun shadows off: shading 7.95 ms against 10.01 / 10.05 all on
+woods_probe: edge: softness 0: shading 9.51 ms against 10.00 / 10.02 all on
+woods_probe: edge: softness 1: shading 10.03 ms against 10.06 / 10.02 all on
+woods_probe: edge: reflections off: shading 9.22 ms against 9.96 / 10.01 all on
+woods_probe: edge: ao off: shading 9.83 ms against 10.04 / 10.05 all on
+woods_probe: edge: contact shadows off: shading 9.98 ms against 9.99 / 10.00 all on
+woods_probe: edge: local lights off: shading 9.94 ms against 10.01 / 10.01 all on
+woods_probe: edge: bounce pass off: shading 10.57 ms against 10.04 / 10.00 all on
+woods_probe: floor: settled True; average 19.74 ms, 99th percentile 20.41 ms, worst 20.49 ms, 0 hitches; GPU ms: shading 13.70, bounce light 1.09, gi 1.05, shadows 0.77, raster 0.67, screen reflections 0.38, ambient occlusion 0.31, post 0.23, culling 0.20, HZB 0.16; triangles 3553375, multisampled True, samples 4, overflow False
+woods_probe: floor: multisampling off: shading 11.26 ms against 14.74 / 14.76 all on
+woods_probe: floor: surfaces 2: shading 13.68 ms against 14.76 / 14.77 all on
+woods_probe: floor: gi off: shading 12.88 ms against 14.75 / 14.82 all on
+woods_probe: floor: sun shadows off: shading 8.90 ms against 14.78 / 14.71 all on
+woods_probe: floor: softness 0: shading 11.00 ms against 14.75 / 14.74 all on
+woods_probe: floor: softness 1: shading 14.16 ms against 14.75 / 14.75 all on
+woods_probe: floor: reflections off: shading 14.00 ms against 14.71 / 14.75 all on
+woods_probe: floor: ao off: shading 14.52 ms against 14.76 / 14.75 all on
+woods_probe: floor: contact shadows off: shading 14.67 ms against 14.77 / 14.77 all on
+woods_probe: floor: local lights off: shading 14.61 ms against 14.75 / 14.72 all on
+woods_probe: floor: bounce pass off: shading 15.05 ms against 14.75 / 14.74 all on
+woods_probe: west: settled True; average 18.92 ms, 99th percentile 19.55 ms, worst 19.68 ms, 0 hitches; GPU ms: shading 12.51, bounce light 1.38, raster 1.11, gi 1.06, shadows 0.53, screen reflections 0.39, ambient occlusion 0.31, post 0.22, culling 0.21, HZB 0.17; triangles 5975777, multisampled True, samples 4, overflow False
+woods_probe: west: multisampling off: shading 9.85 ms against 13.89 / 13.88 all on
+woods_probe: west: surfaces 2: shading 12.70 ms against 13.85 / 13.88 all on
+woods_probe: west: gi off: shading 11.47 ms against 13.91 / 13.89 all on
+woods_probe: west: sun shadows off: shading 9.00 ms against 13.87 / 13.87 all on
+woods_probe: west: softness 0: shading 10.98 ms against 13.84 / 13.85 all on
+woods_probe: west: softness 1: shading 14.35 ms against 13.88 / 13.88 all on
+woods_probe: west: reflections off: shading 13.01 ms against 13.87 / 13.83 all on
+woods_probe: west: ao off: shading 13.56 ms against 13.89 / 13.85 all on
+woods_probe: west: contact shadows off: shading 13.84 ms against 13.84 / 13.85 all on
+woods_probe: west: local lights off: shading 13.88 ms against 13.85 / 13.88 all on
+woods_probe: west: bounce pass off: shading 14.33 ms against 13.88 / 13.87 all on
+woods_probe: down: settled True; average 14.68 ms, 99th percentile 15.19 ms, worst 15.26 ms, 0 hitches; GPU ms: shading 9.75, gi 1.08, bounce light 0.67, screen reflections 0.50, raster 0.45, shadows 0.43, ambient occlusion 0.32, post 0.21, culling 0.20, HZB 0.16; triangles 2566781, multisampled True, samples 4, overflow False
+woods_probe: down: multisampling off: shading 9.07 ms against 10.43 / 10.42 all on
+woods_probe: down: surfaces 2: shading 10.02 ms against 10.45 / 10.48 all on
+woods_probe: down: gi off: shading 9.45 ms against 10.46 / 10.46 all on
+woods_probe: down: sun shadows off: shading 5.49 ms against 10.45 / 10.45 all on
+woods_probe: down: softness 0: shading 7.16 ms against 10.48 / 10.44 all on
+woods_probe: down: softness 1: shading 10.12 ms against 10.41 / 10.48 all on
+woods_probe: down: reflections off: shading 10.19 ms against 10.44 / 10.45 all on
+woods_probe: down: ao off: shading 10.21 ms against 10.47 / 10.47 all on
+woods_probe: down: contact shadows off: shading 10.43 ms against 10.49 / 10.49 all on
+woods_probe: down: local lights off: shading 10.45 ms against 10.42 / 10.45 all on
+woods_probe: down: bounce pass off: shading 10.77 ms against 10.48 / 10.47 all on
+woods_probe: high: settled True; average 14.98 ms, 99th percentile 15.41 ms, worst 15.47 ms, 0 hitches; GPU ms: shading 9.48, bounce light 1.12, gi 1.09, raster 0.60, shadows 0.58, screen reflections 0.48, clouds 0.22, post 0.21, culling 0.18, HZB 0.16; triangles 3065577, multisampled True, samples 4, overflow False
+woods_probe: high: multisampling off: shading 6.86 ms against 10.61 / 10.62 all on
+woods_probe: high: surfaces 2: shading 9.16 ms against 10.61 / 10.60 all on
+woods_probe: high: gi off: shading 9.24 ms against 10.61 / 10.62 all on
+woods_probe: high: sun shadows off: shading 8.24 ms against 10.64 / 10.61 all on
+woods_probe: high: softness 0: shading 10.10 ms against 10.62 / 10.61 all on
+woods_probe: high: softness 1: shading 10.65 ms against 10.62 / 10.59 all on
+woods_probe: high: reflections off: shading 9.79 ms against 10.59 / 10.61 all on
+woods_probe: high: ao off: shading 10.42 ms against 10.60 / 10.61 all on
+woods_probe: high: contact shadows off: shading 10.56 ms against 10.66 / 10.65 all on
+woods_probe: high: local lights off: shading 10.62 ms against 10.63 / 10.60 all on
+woods_probe: high: bounce pass off: shading 11.12 ms against 10.62 / 10.61 all on
+woods_probe: high_west: settled True; average 15.65 ms, 99th percentile 16.18 ms, worst 16.27 ms, 0 hitches; GPU ms: shading 9.85, bounce light 1.25, gi 1.08, raster 0.70, shadows 0.66, screen reflections 0.51, clouds 0.22, post 0.22, culling 0.18, HZB 0.16; triangles 3518560, multisampled True, samples 4, overflow False
+woods_probe: high_west: multisampling off: shading 6.98 ms against 11.09 / 11.12 all on
+woods_probe: high_west: surfaces 2: shading 9.58 ms against 11.09 / 11.13 all on
+woods_probe: high_west: gi off: shading 9.57 ms against 11.13 / 11.13 all on
+woods_probe: high_west: sun shadows off: shading 8.60 ms against 11.12 / 11.13 all on
+woods_probe: high_west: softness 0: shading 10.61 ms against 11.11 / 11.12 all on
+woods_probe: high_west: softness 1: shading 11.20 ms against 11.14 / 11.15 all on
+woods_probe: high_west: reflections off: shading 10.40 ms against 11.14 / 11.11 all on
+woods_probe: high_west: ao off: shading 10.91 ms against 11.11 / 11.14 all on
+woods_probe: high_west: contact shadows off: shading 11.10 ms against 11.16 / 11.13 all on
+woods_probe: high_west: local lights off: shading 11.13 ms against 11.14 / 11.16 all on
+woods_probe: high_west: bounce pass off: shading 11.54 ms against 11.16 / 11.09 all on
+woods_probe: done (town ground 20.33 m)
