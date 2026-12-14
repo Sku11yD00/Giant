@@ -6,6 +6,8 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <iterator>
+#include <tuple>
 
 namespace giant::world {
 
@@ -51,7 +53,7 @@ usize scatter_candidates(const ScatterLayer& layer, CellCoord cell) {
     if (!layer.graph) return count(layer.spacing);
     usize sum = 0; // each sample node's, over the cell
     for (const ScatterNode& n : layer.graph->nodes) {
-        if (n.op == ScatterOp::sample) sum += count(n.spacing);
+        if (n.op == ScatterOp::sample || n.op == ScatterOp::paint) sum += count(n.spacing);
     }
     return sum;
 }
@@ -84,6 +86,7 @@ void for_points(const ScatterLayer& layer, const Terrain& terrain, double x0, do
             ox0 = std::min(ox0, p.x), ox1 = std::max(ox1, p.x), oz0 = std::min(oz0, p.z), oz1 = std::max(oz1, p.z);
         }
     }
+    const DabsNear erased(layer.erase, Box{x0, z0, x1, z1});
     // One square more each side: a point on a square's edge can round into the next.
     const i64 gx0 = static_cast<i64>(std::floor(x0 / s)) - 1, gx1 = static_cast<i64>(std::floor(x1 / s)) + 1;
     const i64 gz0 = static_cast<i64>(std::floor(z0 / s)) - 1, gz1 = static_cast<i64>(std::floor(z1 / s)) + 1;
@@ -103,6 +106,7 @@ void for_points(const ScatterLayer& layer, const Terrain& terrain, double x0, do
                 continue;
             }
             if (outlined && (x < ox0 || x > ox1 || z < oz0 || z > oz1 || !inside_outline(layer.outline, x, z))) continue;
+            if (erased.holds(x, z)) continue;
             double keep = layer.density;
             if (layer.clump_size > 0.0f && layer.clumping > 0.0f) {
                 const double n = smoothstep(0.35, 0.65, clump_noise(layer.seed, x, z, layer.clump_size));
@@ -347,6 +351,58 @@ bool Canopy::empty() const {
     return true;
 }
 
+std::vector<ScatterDab> stroke_dabs(std::span<const GroundPoint> path, float radius) {
+    std::vector<ScatterDab> out;
+    if (path.empty() || !(radius > 0.0f) || !std::isfinite(radius)) return out;
+    for (const GroundPoint& p : path) {
+        if (!std::isfinite(p.x) || !std::isfinite(p.z)) return out;
+    }
+    const double step = 0.5 * static_cast<double>(radius);
+    out.push_back({path[0].x, path[0].z, radius});
+    for (usize i = 1; i < path.size(); ++i) {
+        const GroundPoint& a = path[i - 1];
+        const GroundPoint& b = path[i];
+        const double length = std::hypot(b.x - a.x, b.z - a.z);
+        // (A huge stroke is cut short at the dabs a list can hold: check_scatter_dabs then refuses it.)
+        const usize steps = static_cast<usize>(std::min(std::ceil(length / step), double{k_max_scatter_dabs}));
+        for (usize k = 1; k <= steps && out.size() <= k_max_scatter_dabs; ++k) {
+            const double t = static_cast<double>(k) / static_cast<double>(steps);
+            out.push_back({a.x + (b.x - a.x) * t, a.z + (b.z - a.z) * t, radius});
+        }
+    }
+    return out;
+}
+
+usize add_dabs(std::vector<ScatterDab>& dabs, std::span<const ScatterDab> stroke) {
+    usize added = 0;
+    for (const ScatterDab& d : stroke) {
+        // Covered: inside one there, but for a thousandth of its radius (a stroke gone over again,
+        // either way, adds nothing; one a little aside adds its dabs, which reach past the old).
+        const bool covered = std::any_of(dabs.begin(), dabs.end(), [&](const ScatterDab& e) {
+            const double reach = static_cast<double>(e.radius) - 0.999 * static_cast<double>(d.radius);
+            const double dx = d.x - e.x, dz = d.z - e.z;
+            return reach >= 0.0 && dx * dx + dz * dz <= reach * reach;
+        });
+        if (covered) continue;
+        dabs.push_back(d);
+        ++added;
+    }
+    return added;
+}
+
+std::optional<std::string> check_scatter_dabs(std::span<const ScatterDab> dabs) {
+    if (dabs.size() > k_max_scatter_dabs) return "at most " + std::to_string(k_max_scatter_dabs) + " brush dabs";
+    for (const ScatterDab& d : dabs) {
+        if (!std::isfinite(d.x) || !std::isfinite(d.z) || std::fabs(d.x) > 1e8 || std::fabs(d.z) > 1e8) {
+            return "a brush dab is within 1e8 metres";
+        }
+        if (!std::isfinite(d.radius) || d.radius < k_min_scatter_dab_radius || d.radius > k_max_scatter_dab_radius) {
+            return "a brush dab's radius is 0.1 to 256 metres";
+        }
+    }
+    return std::nullopt;
+}
+
 std::optional<std::string> check_scatter_layer(const ScatterLayer& l) {
     const auto range = [](float v, float lo, float hi) { return std::isfinite(v) && v >= lo && v <= hi; };
     if (l.name.empty() || l.name.size() > k_max_name_bytes) return "a layer's name is 1 to 128 bytes";
@@ -389,7 +445,9 @@ std::optional<std::string> check_scatter_layer(const ScatterLayer& l) {
         }
         if (auto bad = check_scatter_graph(*l.graph, l.items.size())) return "its graph: " + *bad;
     }
+    if (auto bad = check_scatter_dabs(l.erase)) return "erase: " + *bad;
     if (l.dense) {
+        if (!l.erase.empty()) return "a dense layer has no erased dabs (stomps and crush clear it)";
         if (l.graph || l.area || !l.outline.empty() || !l.avoid.empty()) {
             return "a dense layer grows about the camera by its own rules: no graph, area, outline or avoid";
         }
@@ -521,6 +579,88 @@ std::vector<ScatterLayer> placed_layers(std::span<const ScatterLayer> layers) {
     std::vector<ScatterLayer> out;
     out.reserve(layers.size());
     for (const ScatterLayer& l : layers) out.push_back(l.dense ? blank_dense(l) : l);
+    return out;
+}
+
+namespace {
+
+// A layer's brush dabs, each list apart (its erase first, then each paint node's), and the layer
+// without them.
+std::vector<std::vector<ScatterDab>> dab_lists(const ScatterLayer& l) {
+    std::vector<std::vector<ScatterDab>> out{l.erase};
+    if (l.graph) {
+        for (const ScatterNode& n : l.graph->nodes) out.push_back(n.dabs);
+    }
+    return out;
+}
+ScatterLayer without_dabs(ScatterLayer l) {
+    l.erase.clear();
+    if (l.graph) {
+        for (ScatterNode& n : l.graph->nodes) n.dabs.clear();
+    }
+    return l;
+}
+bool dab_before(const ScatterDab& a, const ScatterDab& b) {
+    return std::tie(a.x, a.z, a.radius) < std::tie(b.x, b.z, b.radius);
+}
+constexpr usize k_max_brushed_cells = 64; // more: one box round them all
+bool cell_before(CellCoord a, CellCoord b) { return a.z != b.z ? a.z < b.z : a.x < b.x; }
+
+} // namespace
+
+std::optional<std::vector<ScatterArea>> brushed_areas(std::span<const ScatterLayer> layers,
+                                                      std::span<const ScatterLayer> placed) {
+    if (layers.size() != placed.size()) return std::nullopt;
+    // The 64 m cells the changed dabs touch (a stroke's hundreds of dabs: a few cells).
+    std::vector<CellCoord> cells;
+    bool too_many = false;
+    ScatterArea all{1e300, 1e300, -1e300, -1e300};
+    for (usize i = 0; i < layers.size(); ++i) {
+        const ScatterLayer& l = layers[i];
+        if (l.dense) {
+            if (!(placed[i].dense && placed[i].name == l.name)) return std::nullopt;
+            continue;
+        }
+        if (l == placed[i]) continue;
+        if (!(without_dabs(l) == without_dabs(placed[i]))) return std::nullopt;
+        // The dabs in one list and not the same list of the other (painted, erased, or taken back;
+        // a dab moved from one list to another counts in both).
+        std::vector<std::vector<ScatterDab>> now = dab_lists(l), was = dab_lists(placed[i]);
+        for (usize k = 0; k < now.size(); ++k) {
+            std::vector<ScatterDab>& a = now[k];
+            std::vector<ScatterDab>& b = was[k];
+            if (a == b) continue;
+            std::sort(a.begin(), a.end(), dab_before);
+            std::sort(b.begin(), b.end(), dab_before);
+            std::vector<ScatterDab> changed;
+            std::set_symmetric_difference(a.begin(), a.end(), b.begin(), b.end(), std::back_inserter(changed), dab_before);
+            for (const ScatterDab& d : changed) {
+                const double r = d.radius;
+                all = {std::min(all.from_x, d.x - r), std::min(all.from_z, d.z - r), std::max(all.to_x, d.x + r),
+                       std::max(all.to_z, d.z + r)};
+                if (too_many) continue;
+                const CellCoord lo = cell_of({d.x - r, 0.0, d.z - r}), hi = cell_of({d.x + r, 0.0, d.z + r});
+                for (i64 z = lo.z; z <= hi.z; ++z) {
+                    for (i64 x = lo.x; x <= hi.x; ++x) cells.push_back({static_cast<i32>(x), static_cast<i32>(z)});
+                }
+                if (cells.size() > k_max_brushed_cells * 16) { // (dedupe now and then: a stroke's dabs share cells)
+                    std::sort(cells.begin(), cells.end(), cell_before);
+                    cells.erase(std::unique(cells.begin(), cells.end()), cells.end());
+                    too_many = cells.size() > k_max_brushed_cells;
+                }
+            }
+        }
+    }
+    std::sort(cells.begin(), cells.end(), cell_before);
+    cells.erase(std::unique(cells.begin(), cells.end()), cells.end());
+    std::vector<ScatterArea> out;
+    if (too_many || cells.size() > k_max_brushed_cells) {
+        out.push_back(all);
+        return out;
+    }
+    for (const CellCoord c : cells) {
+        out.push_back({c.x * k_cell_size, c.z * k_cell_size, (c.x + 1) * k_cell_size, (c.z + 1) * k_cell_size});
+    }
     return out;
 }
 

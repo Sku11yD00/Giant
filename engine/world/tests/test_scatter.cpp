@@ -1194,3 +1194,162 @@ GIANT_TEST("scatter graph: along and around are held to the caps by what they ma
     const std::optional<std::string> pruned = check_scatter_layer(graphed({r, p}));
     GIANT_CHECK(!pruned.has_value() || pruned->find("pairs") != std::string::npos);
 }
+
+GIANT_TEST("scatter brush: erase clears a stroke of rules and graph layers; layers avoiding it see the gap") {
+    const Terrain t = flat(-1, -1, 1, 1);
+    const auto near = [](const std::vector<ScatterPoint>& p, double x, double z, double r) {
+        usize n = 0;
+        for (const ScatterPoint& q : p) n += std::hypot(q.transform.position.x - x, q.transform.position.z - z) <= r;
+        return n;
+    };
+    ScatterLayer l = rocks(2.0f);
+    const std::vector<ScatterPoint> before = points(l, t, {0, 0});
+    GIANT_CHECK(near(before, 20.0, 20.0, 6.0) > 10);
+    // A stroke from (10, 20) to (30, 20), 6 m wide each side.
+    const std::vector<GroundPoint> path{{10.0, 20.0}, {30.0, 20.0}};
+    const std::vector<ScatterDab> stroke = stroke_dabs(path, 6.0f);
+    GIANT_CHECK(stroke.size() == 8); // the first, then every 3 m over 20 m
+    GIANT_CHECK(add_dabs(l.erase, stroke) == stroke.size());
+    GIANT_CHECK(add_dabs(l.erase, stroke) == 0); // gone over again: nothing new
+    const std::vector<GroundPoint> back{{30.0, 20.0}, {10.0, 20.0}};
+    GIANT_CHECK(add_dabs(l.erase, stroke_dabs(back, 6.0f)) == 0); // nor backwards
+    std::vector<ScatterDab> aside = l.erase;
+    GIANT_CHECK(add_dabs(aside, stroke_dabs(std::vector<GroundPoint>{{10.0, 21.0}, {30.0, 21.0}}, 6.0f)) == 8); // a metre aside: all
+    GIANT_CHECK(!check_scatter_layer(l).has_value());
+    const std::vector<ScatterPoint> after = points(l, t, {0, 0});
+    GIANT_CHECK(near(after, 20.0, 20.0, 5.9) == 0 && near(after, 10.0, 20.0, 5.9) == 0);
+    // Only inside the stroke: every point outside it is still there, as it was.
+    usize kept = 0;
+    for (const ScatterPoint& q : before) {
+        bool in = false;
+        for (const ScatterDab& d : l.erase) {
+            in = in || std::hypot(q.transform.position.x - d.x, q.transform.position.z - d.z) <= d.radius;
+        }
+        if (in) continue;
+        ++kept;
+        GIANT_CHECK(std::any_of(after.begin(), after.end(), [&](const ScatterPoint& a) { return a.transform == q.transform; }));
+    }
+    GIANT_CHECK(kept == after.size());
+    // Many dabs of mixed sizes (looked up binned): every point left is outside all of them, and every
+    // point taken was inside one.
+    ScatterLayer many = rocks(1.0f);
+    add_dabs(many.erase, stroke_dabs(std::vector<GroundPoint>{{2.0, 2.0}, {60.0, 50.0}, {5.0, 60.0}}, 1.5f));
+    add_dabs(many.erase, stroke_dabs(std::vector<GroundPoint>{{40.0, 10.0}}, 9.0f));
+    add_dabs(many.erase, stroke_dabs(std::vector<GroundPoint>{{-10.0, 30.0}}, 40.0f));
+    GIANT_CHECK(many.erase.size() > 100);
+    const auto inside_any = [&](double x, double z) {
+        return std::any_of(many.erase.begin(), many.erase.end(), [&](const ScatterDab& d) {
+            return std::hypot(x - d.x, z - d.z) <= d.radius;
+        });
+    };
+    ScatterLayer whole = many;
+    whole.erase.clear();
+    const std::vector<ScatterPoint> left = points(many, t, {0, 0});
+    usize taken = 0;
+    for (const ScatterPoint& q : points(whole, t, {0, 0})) {
+        const bool in = inside_any(q.transform.position.x, q.transform.position.z);
+        taken += in ? 1u : 0u;
+        const bool stayed = std::any_of(left.begin(), left.end(), [&](const ScatterPoint& a) { return a.transform == q.transform; });
+        GIANT_CHECK(stayed != in);
+    }
+    GIANT_CHECK(taken > 500);
+    // A graph layer is erased alike.
+    ScatterNode s = node("s", ScatterOp::sample);
+    s.spacing = 2.0f;
+    ScatterLayer g = graphed({s});
+    g.erase = l.erase;
+    GIANT_CHECK(near(points(g, t, {0, 0}), 20.0, 20.0, 5.9) == 0);
+    // A layer avoiding the erased one is no longer kept from the points erased.
+    ScatterLayer under = rocks(1.0f);
+    under.name = "under";
+    under.avoid = {{"rocks", 1.5f}};
+    ScatterLayer plain = rocks(2.0f);
+    const std::vector<ScatterLayer> with{l, under}, without{plain, under};
+    GIANT_CHECK(!check_scatter_layers(with).has_value());
+    std::vector<ScatterPoint> a, b;
+    scatter_cell(with, 1, t, {0, 0}, a);
+    scatter_cell(without, 1, t, {0, 0}, b);
+    GIANT_CHECK(near(a, 20.0, 20.0, 4.0) > near(b, 20.0, 20.0, 4.0));
+    // Bad dabs are refused; dense layers take none.
+    ScatterLayer bad = l;
+    bad.erase.push_back({0.0, 0.0, 0.0f});
+    GIANT_CHECK(check_scatter_layer(bad).has_value());
+    bad.erase = std::vector<ScatterDab>(k_max_scatter_dabs + 1, ScatterDab{});
+    GIANT_CHECK(check_scatter_layer(bad).has_value());
+    ScatterLayer dense = rocks();
+    dense.dense = true;
+    dense.erase = {{0.0, 0.0, 1.0f}};
+    GIANT_CHECK(check_scatter_layer(dense).has_value());
+}
+
+GIANT_TEST("scatter brush: a paint node places points inside its dabs only, merged with the rest; saved as text") {
+    const Terrain t = flat(-1, -1, 1, 1);
+    ScatterNode s = node("s", ScatterOp::sample);
+    s.spacing = 8.0f;
+    ScatterNode p = node("p", ScatterOp::paint);
+    p.spacing = 1.0f;
+    ScatterNode m = node("m", ScatterOp::merge, {"s", "p"});
+    ScatterLayer l = graphed({s, p, m});
+    GIANT_CHECK(!check_scatter_layer(l).has_value());
+    const usize plain = points(l, t, {0, 0}).size(); // the sample's alone: no dabs, nothing painted
+    l.graph->nodes[1].dabs = {{20.0, 20.0, 3.0f}};
+    GIANT_CHECK(!check_scatter_layer(l).has_value());
+    const std::vector<ScatterPoint> painted = points(l, t, {0, 0});
+    usize inside = 0;
+    for (const ScatterPoint& q : painted) {
+        inside += std::hypot(q.transform.position.x - 20.0, q.transform.position.z - 20.0) <= 3.0 ? 1u : 0u;
+    }
+    GIANT_CHECK(inside >= 20 && painted.size() - plain >= 20 && painted.size() - plain <= inside);
+    GIANT_CHECK(scatter_candidates(l, {0, 0}) > 64 * 64);
+    // Text both ways, the dabs and an erase list with them.
+    Scene scene;
+    l.erase = {{40.0, 40.0, 2.5f}};
+    scene.scatter = {l};
+    Scene loaded;
+    GIANT_CHECK(!load_scene(save_scene(scene), loaded).has_value());
+    GIANT_CHECK(loaded.scatter.size() == 1 && loaded.scatter[0] == l);
+    // A paint node takes no inputs and checks its dabs.
+    ScatterLayer wired = l;
+    wired.graph->nodes[1].inputs = {"s"};
+    GIANT_CHECK(check_scatter_layer(wired).has_value());
+    ScatterLayer far = l;
+    far.graph->nodes[1].dabs = {{2e8, 0.0, 1.0f}};
+    GIANT_CHECK(check_scatter_layer(far).has_value());
+}
+
+GIANT_TEST("scatter brush: brushed_areas tells strokes alone apart from any other change") {
+    ScatterLayer l = rocks();
+    ScatterNode s = node("s", ScatterOp::sample);
+    ScatterNode p = node("p", ScatterOp::paint);
+    ScatterNode m = node("m", ScatterOp::merge, {"s", "p"});
+    ScatterLayer g = graphed({s, p, m});
+    const std::vector<ScatterLayer> before{l, g};
+    std::vector<ScatterLayer> after = before;
+    auto same = brushed_areas(after, placed_layers(before));
+    GIANT_CHECK(same.has_value() && same->empty());
+    after[0].erase = {{10.0, 20.0, 2.0f}};
+    after[1].graph->nodes[1].dabs = {{-5.0, 5.0, 1.0f}};
+    const auto areas = brushed_areas(after, placed_layers(before));
+    GIANT_CHECK(areas.has_value() && areas->size() == 2); // the cells they touch
+    GIANT_CHECK((*areas)[0] == (ScatterArea{-64.0, 0.0, 0.0, 64.0}));
+    GIANT_CHECK((*areas)[1] == (ScatterArea{0.0, 0.0, 64.0, 64.0}));
+    // A dab moved from the erase list to the paint node is a change (both of its lists).
+    std::vector<ScatterLayer> erased = before, painted = before;
+    erased[1].erase = {{10.0, 10.0, 2.0f}};
+    painted[1].graph->nodes[1].dabs = {{10.0, 10.0, 2.0f}};
+    const auto moved = brushed_areas(painted, placed_layers(erased));
+    GIANT_CHECK(moved.has_value() && moved->size() == 1);
+    // A long stroke over many cells: one box round it.
+    std::vector<ScatterLayer> long_stroke = before;
+    long_stroke[0].erase = stroke_dabs(std::vector<GroundPoint>{{0.0, 0.0}, {6000.0, 0.0}}, 100.0f);
+    const auto wide = brushed_areas(long_stroke, placed_layers(before));
+    GIANT_CHECK(wide.has_value() && wide->size() == 1 && (*wide)[0].from_x == -100.0 && (*wide)[0].to_x == 6100.0);
+    // Taken back: the same box again.
+    const auto back = brushed_areas(before, placed_layers(after));
+    GIANT_CHECK(back.has_value() && back->size() == 2);
+    // Anything else: none (everything again).
+    std::vector<ScatterLayer> other = after;
+    other[0].spacing = 3.0f;
+    GIANT_CHECK(!brushed_areas(other, placed_layers(before)).has_value());
+    GIANT_CHECK(!brushed_areas(std::vector<ScatterLayer>{l}, placed_layers(before)).has_value());
+}

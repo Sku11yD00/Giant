@@ -99,6 +99,15 @@ Canopy scatter_canopy(std::span<const ScatterLayer> layers, std::span<const std:
 // side (none where there is no ground).
 std::optional<Vec3> ground_normal(const Terrain& terrain, double x, double z, double step);
 
+// Why brush dabs (a layer's erase, a paint node's) cannot be used (how many, where, radius), or none.
+std::optional<std::string> check_scatter_dabs(std::span<const ScatterDab> dabs);
+// A brush stroke along `path` as dabs `radius` wide: one at each point and between them every half
+// radius (a single point: one dab).
+std::vector<ScatterDab> stroke_dabs(std::span<const GroundPoint> path, float radius);
+// Adds `stroke` to `dabs`, leaving out each dab already covered by one there (its circle inside
+// another's, to a thousandth of its radius): how many were added. (A stroke gone over again, either
+// way, adds nothing.)
+usize add_dabs(std::vector<ScatterDab>& dabs, std::span<const ScatterDab> stroke);
 // Why a layer cannot be used (names, spacing, items, ranges), or none.
 std::optional<std::string> check_scatter_layer(const ScatterLayer& layer);
 // Why a scene's layers cannot be used together (an avoid rule naming no layer, a later one, or one
@@ -111,5 +120,15 @@ std::optional<std::string> check_scatter_layers(std::span<const ScatterLayer> la
 std::vector<ScatterLayer> placed_layers(std::span<const ScatterLayer> layers);
 // Whether `layers` place what `placed` (made by placed_layers) does: without copying them.
 bool same_placed_layers(std::span<const ScatterLayer> layers, std::span<const ScatterLayer> placed);
+// Where `layers` place otherwise than `placed` (made by placed_layers) when only brush dabs differ
+// (a layer's erase, a paint node's): the 64 m cells the dabs added or taken away touch (more than
+// 64: one box round them all). What reads points near them lies within k_max_scatter_brush_reach
+// of them. None when anything else differs (then everything is placed again).
+std::optional<std::vector<ScatterArea>> brushed_areas(std::span<const ScatterLayer> layers,
+                                                      std::span<const ScatterLayer> placed);
+// How far past a changed point a placement can change: a graph's reach, which check_scatter_layers
+// also holds an avoiding layer's distance plus the avoided graph's reach to (avoided layers avoid
+// nothing, and prune looks once).
+inline constexpr double k_max_scatter_brush_reach = double{k_max_scatter_graph_reach};
 
 } // namespace giant::world

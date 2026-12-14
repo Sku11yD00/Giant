@@ -17,6 +17,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <span>
 #include <unordered_map>
 #include <vector>
 
@@ -40,7 +41,7 @@ public:
     const Features& features() const { return m_features; }
     // The features when they are the scene's world as it is now (made and in), else null.
     Features current(const world::Scene& scene) const;
-    u64 serial() const { return m_serial; } // another each time features swap in
+    u64 serial() const { return m_serial; } // another each time features swap in or mark() marks
     // The areas changed after `serial` (grown by the reach), or none when they are not all kept
     // (then look at every cell: only those whose stamp changed are placed again).
     std::optional<std::vector<world::ScatterArea>> changed_since(u64 serial) const;
@@ -48,6 +49,9 @@ public:
     // whether everything changed since): a cell's key takes it.
     u64 stamp(double x0, double z0, double x1, double z1) const;
     bool building() const { return m_in_flight; }
+    // Marks the cells near `areas` (grown by `reach`) changed now, as a swap does: brush strokes,
+    // which change the layers' points there alone (world::brushed_areas).
+    void mark(std::span<const world::ScatterArea> areas, double reach);
 
 private:
     struct Change {
@@ -55,6 +59,7 @@ private:
         u64 serial = 0;
     };
     void take_made();
+    void note(std::span<const world::ScatterArea> areas, bool all, double reach); // a new serial marking them
 
     world::ScatterFeatureInputs m_seen; // what the last making started from
     Features m_features = std::make_shared<const world::ScatterFeatures>();
