@@ -165,6 +165,7 @@ public:
     // sprung), swinging them from its next pose; near ones only (those that jiggle). Only on one
     // animated now (false: not). View state.
     bool kick_jiggle(world::EntityId id, JiggleKick kick);
+
     // Its lips move with a line being said (audio::LipSync, from its start,
     // `rate` times as fast: its voice's rate), the mouth shapes laid over its
     // morph weights (lip_shapes.h) until the line ends; a new line replaces

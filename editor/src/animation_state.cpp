@@ -698,6 +698,8 @@ bool AnimationState::kick_jiggle(world::EntityId id, JiggleKick kick) {
     a.jiggle_kick.up = std::clamp(a.jiggle_kick.up + kick.up, -4.0f, 4.0f);
     a.changed = true;
     return true;
+}
+
 std::string AnimationState::speak(const world::Scene& scene, const MeshLibrary& meshes, world::EntityId id,
                                   std::shared_ptr<const audio::LipSync> sync, float rate, LipRig* rig) {
     if (sync == nullptr) return "no lip sync";
