@@ -41,7 +41,7 @@ struct Frame {
     uint skip_offset;     // byte offset, in the instance buffer, of the bits of instances not drawn this frame
     uint sky_ambient;     // read descriptor: the sky's light from all round (9 by 1, sky.slang's cs_sky_ambient)
     uint sky_flags;       // bit 0: ambient light from sky_ambient (else sky_light and ground_light)
-    uint tone_mapper;     // RenderSettings::tone_mapper: 0 PBR Neutral, 1 AgX
+    uint tone_mapper;     // RenderSettings::tone_mapper (tone_map.slang's k_tone_*)
     // Wind (wind_offset below).
     float4 wind;          // velocity xyz (m/s), w: gustiness
     float4 wind_clock;    // the gusts' drift (x, z metres), the sway and flutter clocks (turns)
@@ -53,6 +53,9 @@ struct Frame {
     // Growing (grow_by below): x metres every vertex grows by, y metres more for each metre it is in front of the eye.
     // z: supersampling, the frame's pixels down one of the target's (shown_pixels below; 0 in a shadow's frame).
     float4 grow;
+    // The tone mapper's look (tone_map.slang tone_map_by): x the white
+    // point, y contrast, z saturation.
+    float4 tone;
 };
 static const float k_no_sea = -1.0e30;
 
@@ -75,7 +78,7 @@ float3 night_seen_by(float amount, float3 c) {
 }
 
 float3 night_seen(Frame f, float3 c, float share = 1.0) { return night_seen_by(f.sky_light.w * share, c); }
-static const uint k_frame_bytes = 528;
+static const uint k_frame_bytes = 544;
 
 float4 load4(ByteAddressBuffer b, uint at) { return asfloat(b.Load4(at)); }
 
@@ -146,7 +149,8 @@ Frame load_frame(uint descriptor, uint offset) {
     f.wind_clock = load4(b, at); at += 16;
     f.wind_camera = load4(b, at); at += 16;
     const uint4 w = b.Load4(at); at += 16;
-    f.grow = load4(b, at);
+    f.grow = load4(b, at); at += 16;
+    f.tone = load4(b, at);
     f.wind_table = w.x;
     f.wind_table_offset = w.y;
     f.wind_table_count = w.z;
