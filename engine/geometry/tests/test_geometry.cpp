@@ -1123,14 +1123,14 @@ GIANT_TEST("geometry: a skinned glTF's bones get hulls; a twist joint's skin is 
     const anim::BoneHull* leg = hull_of(shin);
     GIANT_CHECK(leg != nullptr && hull_of(twist) == nullptr);
     if (leg == nullptr) return;
-    GIANT_CHECK(leg->also == std::vector<u32>{twist});
+    GIANT_CHECK(leg->holds == std::vector<u32>{twist});
     GIANT_CHECK(anim::stands_for(sk, *leg, twist) && anim::stands_for(sk, *leg, shin) && !anim::stands_for(sk, *leg, joint("LeftUpLeg")));
     // (The shin's hull reaches down its whole length, in the shin's space: its top at 0, its foot 0.45 below.)
     float low = 0.0f;
     for (const Vec3& p : leg->points) low = std::min(low, p.y);
     GIANT_CHECK(std::fabs(low + 0.45f) < 0.01f);
     const anim::BoneHull* own = hull_of(head);
-    GIANT_CHECK(own != nullptr && own->also.empty() && hull_of(spine) != nullptr && hull_of(spine)->also.empty());
+    GIANT_CHECK(own != nullptr && own->holds.empty() && hull_of(spine) != nullptr && hull_of(spine)->holds.empty());
     for (const anim::BoneHull& h : r.skinned->hulls) GIANT_CHECK(!anim::stands_for(sk, h, joint("LeftHandIndex1")) || h.joint == joint("LeftHandIndex1"));
     // A foot's hull stands for every joint under it.
     anim::BoneHull foot;

@@ -9,7 +9,9 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
+#include <span>
 
 namespace giant::editor {
 
@@ -171,9 +173,29 @@ void LimbState::update(const Around& around) {
             her->skinned = skinned;
             const MeshLibrary::Skinned& sk = *skinned;
             const anim::ReachJoints reach_joints = anim::find_reach_joints(sk.skeleton);
-            // The feet's hulls first: they are what a player on the ground meets, so they are made first
-            // and are the last left out when bodies run short.
+            // The hulls first (the feet's, then the bones'): a foot is what a player on the ground meets,
+            // so they are made first and are the last left out when bodies run short.
             her->limbs.assign(sk.hulls.size() + sk.capsules.size(), {});
+            // Which hull stands for each capsule (the first: a foot's before a bone's), and each hull's
+            // size and its bone's thickness, worked out once.
+            her->stood_by.assign(sk.capsules.size(), -1);
+            for (usize c = 0; c < sk.capsules.size(); ++c) {
+                for (usize h = 0; h < sk.hulls.size(); ++h) {
+                    if (anim::stands_for(sk.skeleton, sk.hulls[h], sk.capsules[c].joint)) {
+                        her->stood_by[c] = static_cast<i32>(h);
+                        break;
+                    }
+                }
+            }
+            her->extent.assign(sk.hulls.size(), 0.0f);
+            her->thick.assign(sk.hulls.size(), -1.0f);
+            for (usize h = 0; h < sk.hulls.size(); ++h) {
+                for (const Vec3& p : sk.hulls[h].points) her->extent[h] = std::max(her->extent[h], length(p));
+                if (sk.hulls[h].subtree) continue;
+                for (const anim::BoneCapsule& b : sk.capsules) {
+                    if (b.joint == sk.hulls[h].joint) her->thick[h] = b.radius;
+                }
+            }
             for (usize i = 0; i < sk.capsules.size(); ++i) {
                 const anim::BoneCapsule& b = sk.capsules[i];
                 Limb& limb = her->limbs[sk.hulls.size() + i];
@@ -218,6 +240,9 @@ void LimbState::update(const Around& around) {
     }
     // (Files no longer loaded are forgotten now and then.)
     if (m_thickest.size() > 256) std::erase_if(m_thickest, [](const auto& t) { return t.second.of.expired(); });
+    if (m_shapes.size() > 64) std::erase_if(m_shapes, [](const auto& t) { return t.second.of.expired(); });
+    const auto started = std::chrono::steady_clock::now();
+    bool shaped = false; // (a hull shape made this frame: at least one is, whatever the time)
     std::sort(m_order.begin(), m_order.end());
     const u64 made_before = m_stats.made;
     m_stats = {};
@@ -249,21 +274,34 @@ void LimbState::update(const Around& around) {
             if (const HandState::Hand* h = around.hands->find(id); h != nullptr && h->palm_made) hand = h->joints.hand[h->side];
         }
         u32 has = 0;
-        // The hulls wanted this frame: the capsules they stand for are not (a foot's and its toes', a bone's
-        // own). A hull not wanted, or that cannot be made, leaves its capsules.
-        m_hulled.clear();
+        // A hull with a body: the capsules it stands for have none (a foot's and its toes', a bone's own and
+        // its twist joints'). A hull not wanted, not made yet, or that cannot be made leaves its capsules.
+        Shapes* shapes = nullptr;
+        if (!sk.hulls.empty()) {
+            shapes = &m_shapes[her.skinned.get()];
+            if (shapes->of.lock() != her.skinned) {
+                shapes->of = her.skinned;
+                shapes->unit.assign(sk.hulls.size(), {});
+                shapes->state.assign(sk.hulls.size(), 0);
+            }
+        }
+        // (Even: the giant scaled alike along every axis, not mirrored; her hulls are then their joint's
+        // shape scaled.)
+        m_covered.assign(sk.hulls.size(), 0);
+        const bool even = root.scale.x > 0.0f && std::fabs(root.scale.y - root.scale.x) <= 1e-5f * root.scale.x &&
+                          std::fabs(root.scale.z - root.scale.x) <= 1e-5f * root.scale.x;
         for (usize i = 0; i < her.limbs.size(); ++i) {
             Limb& limb = her.limbs[i];
-            // A foot's hull (anim::fit_hull: flat under, toes and heel in), turned as the foot is; it stands for the
-            // capsules of the foot and its toes. (The hulls come first, then the capsules.)
+            // A hull (a foot's, anim::fit_hull: flat under, toes and heel in; a bone's, anim::fit_bone_hull: its
+            // skin), turned as its joint is. (The hulls come first, then the capsules.)
             const bool is_hull = i < sk.hulls.size();
             const anim::BoneHull* hull = is_hull ? &sk.hulls[i] : nullptr;
             const usize capsule = is_hull ? 0 : i - sk.hulls.size();
             if (!is_hull && capsule >= sk.capsules.size()) continue;
             const u32 joint = is_hull ? hull->joint : sk.capsules[capsule].joint;
             bool wanted = joint < model.size() && finite(root.position) && !(is_hull && limb.refused);
-            if (!is_hull) {
-                for (const anim::BoneHull* h : m_hulled) wanted = wanted && !anim::stands_for(sk.skeleton, *h, joint);
+            if (!is_hull && capsule < her.stood_by.size() && her.stood_by[capsule] >= 0) {
+                wanted = wanted && m_covered[static_cast<usize>(her.stood_by[capsule])] == 0;
             }
             float radius = 0.0f;
             DVec3 middle{};
@@ -275,17 +313,17 @@ void LimbState::update(const Around& around) {
                 const Mat4& m = model[joint];
                 const anim::JointTransform t = anim::decompose(m);
                 hull_scale = t.scale * scale;
-                float extent = 0.0f;
-                for (const Vec3& p : hull->points) extent = std::max(extent, length(p));
-                radius = extent * std::max({std::fabs(hull_scale.x), std::fabs(hull_scale.y), std::fabs(hull_scale.z)}) * 0.5f;
+                radius = her.extent[i] * std::max({std::fabs(hull_scale.x), std::fabs(hull_scale.y), std::fabs(hull_scale.z)}) * 0.5f;
+                // (A bone's as thick as its capsule, as thin ones get none: a finger's, an eye's; a foot's by its size.)
+                const float thick = her.thick[i] >= 0.0f ? her.thick[i] * stretch(m) * scale : radius;
                 middle = place(root, apply(m, Vec3{}));
                 hull_turn = normalize(root.rotation * t.rotation);
                 const float least_scale = std::min({std::fabs(hull_scale.x), std::fabs(hull_scale.y), std::fabs(hull_scale.z)});
-                wanted = finite(middle) && std::isfinite(radius) && radius >= m_settings.least_radius && radius <= 10000.0f &&
+                wanted = finite(middle) && std::isfinite(radius) && thick >= m_settings.least_radius && radius <= 10000.0f &&
                          std::isfinite(hull_scale.x) && std::isfinite(hull_scale.y) && std::isfinite(hull_scale.z) &&
                          least_scale > 1e-3f * std::max({std::fabs(hull_scale.x), std::fabs(hull_scale.y), std::fabs(hull_scale.z)}) &&
                          !(hand != anim::k_no_reach_joint && under(sk.skeleton, joint, hand));
-                if (wanted) m_hulled.push_back(hull);
+                m_covered[i] = wanted ? 1 : 0;
             } else if (wanted) {
                 const anim::BoneCapsule& b = sk.capsules[capsule];
                 const Mat4& m = model[b.joint];
@@ -354,18 +392,45 @@ void LimbState::update(const Around& around) {
                 continue;
             }
             sim::BodyDesc desc;
-            if (is_hull) {
-                // Its points as drawn, in the body's frame (the foot joint's turn): exact for a giant scaled
+            sim::PreparedShape shape;
+            if (is_hull && even && shapes != nullptr) {
+                // Its joint's shape (made once a file, within the frame's time for them), scaled as drawn.
+                if (shapes->state[i] == 0) {
+                    const double spent = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
+                    if (shaped && spent > k_hull_shapes_ms) {
+                        // (Next frame: what it has keeps following meanwhile; its capsules stand in.)
+                        ++m_stats.waiting;
+                        if (have) {
+                            send();
+                            ++has;
+                        } else {
+                            m_covered[i] = 0;
+                        }
+                        continue;
+                    }
+                    sim::BodyDesc unit;
+                    unit.motion = sim::Motion::kinematic;
+                    unit.parts.push_back({sim::ConvexShape{hull->points, k_hull_rounding * her.extent[i]}, {}, {}});
+                    shapes->unit[i] = world.prepare(unit);
+                    shapes->state[i] = shapes->unit[i].valid() ? 1 : 2;
+                    shaped = true;
+                }
+                if (shapes->state[i] == 1) shape = world.scaled(shapes->unit[i], hull_scale);
+            } else if (is_hull) {
+                // Its points as drawn, in the body's frame (the joint's turn): exact for a giant scaled
                 // unevenly or mirrored, as the hull of the points carried is the carried hull.
                 const Mat4& m = model[joint];
                 const Quat back = conjugate(hull_turn);
-                sim::ConvexShape shape;
-                shape.points.reserve(hull->points.size());
+                sim::ConvexShape points;
+                points.points.reserve(hull->points.size());
                 for (const Vec3& p : hull->points) {
                     const DVec3 d = place(root, apply(m, p)) - middle;
-                    shape.points.push_back(rotate(back, Vec3{static_cast<float>(d.x), static_cast<float>(d.y), static_cast<float>(d.z)}));
+                    points.points.push_back(rotate(back, Vec3{static_cast<float>(d.x), static_cast<float>(d.y), static_cast<float>(d.z)}));
                 }
-                desc.parts.push_back({std::move(shape), {}, {}});
+                sim::BodyDesc drawn;
+                drawn.motion = sim::Motion::kinematic;
+                drawn.parts.push_back({std::move(points), {}, {}});
+                shape = world.prepare(drawn);
             } else {
                 desc.parts.push_back({sim::CapsuleShape{half, radius}, {}, {}});
             }
@@ -381,14 +446,16 @@ void LimbState::update(const Around& around) {
             }
             desc.position = limb.at;
             desc.rotation = limb.turn;
-            // A hull the physics cannot make (points nearly in a plane as posed) is not a full world: the foot
-            // keeps its capsules from the next frame on, and the hull is not tried again for her.
-            if (is_hull && !world.prepare(desc).valid()) {
+            // A hull the physics cannot make (points nearly in a plane) is not a full world: its capsules
+            // stand in from the next frame on, and the hull is not tried again for her.
+            if (is_hull && !shape.valid()) {
                 limb.refused = true;
+                m_covered[i] = 0;
                 if (have) forget(physics, limb, true);
                 continue;
             }
-            const sim::BodyId made = world.add(desc);
+            const sim::BodyId made = is_hull ? world.add_many(std::span<const sim::BodyDesc>(&desc, 1), std::span<const sim::PreparedShape>(&shape, 1)).front()
+                                             : world.add(desc);
             if (made == sim::k_no_body) {
                 full = true;
                 if (have) {

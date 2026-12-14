@@ -436,8 +436,13 @@ std::vector<Vec3> hull_corners(const std::vector<Vec3>& local) {
         const float a = 2.39996323f * static_cast<float>(d); // the golden angle
         const Vec3 way{r * std::cos(a), y, r * std::sin(a)};
         u32 best = 0;
+        float most = dot(local[0], way);
         for (usize i = 1; i < local.size(); ++i) {
-            if (dot(local[i], way) > dot(local[best], way)) best = static_cast<u32>(i);
+            const float along = dot(local[i], way);
+            if (along > most) {
+                most = along;
+                best = static_cast<u32>(i);
+            }
         }
         if (std::find(chosen.begin(), chosen.end(), best) == chosen.end()) chosen.push_back(best);
     }
@@ -527,7 +532,7 @@ BoneHull fit_hull(const Skeleton& skeleton, std::span<const Vec3> bind_positions
 }
 
 bool stands_for(const Skeleton& skeleton, const BoneHull& hull, u32 joint) {
-    if (joint == hull.joint || std::find(hull.also.begin(), hull.also.end(), joint) != hull.also.end()) return true;
+    if (joint == hull.joint || std::find(hull.holds.begin(), hull.holds.end(), joint) != hull.holds.end()) return true;
     if (!hull.subtree) return false;
     for (usize guard = 0; joint < skeleton.parents.size() && guard <= skeleton.parents.size(); ++guard) {
         if (joint == hull.joint) return true;

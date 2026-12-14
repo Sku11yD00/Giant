@@ -28,6 +28,7 @@
 #include <Jolt/Physics/Collision/Shape/ConvexHullShape.h>
 #include <Jolt/Physics/Collision/Shape/HeightFieldShape.h>
 #include <Jolt/Physics/Collision/Shape/RotatedTranslatedShape.h>
+#include <Jolt/Physics/Collision/Shape/ScaledShape.h>
 #include <Jolt/Physics/Collision/Shape/SphereShape.h>
 #include <Jolt/Physics/Collision/Shape/StaticCompoundShape.h>
 #include <Jolt/Physics/PhysicsSettings.h>
@@ -234,7 +235,9 @@ JPH::RefConst<JPH::Shape> make_shape(const Shape& shape, bool moving) {
             if (!finite(p)) return nullptr;
             points.push_back(to_jolt(p));
         }
-        result = JPH::ConvexHullShapeSettings(points).Create();
+        result = convex->rounding >= 0.0f && std::isfinite(convex->rounding)
+                     ? JPH::ConvexHullShapeSettings(points, convex->rounding).Create()
+                     : JPH::ConvexHullShapeSettings(points).Create();
     } else if (const auto* height = std::get_if<HeightShape>(&shape)) {
         // Fixed only: Jolt does not move height fields.
         if (moving || height->samples < 2 || !std::isfinite(height->spacing) || height->spacing < k_min_size ||
@@ -568,6 +571,7 @@ struct PhysicsWorld::Impl {
         JPH::BodyID wall;
         Vec3 wall_normal{};
         float climb_wait = 0.0f; // seconds before it may take hold again (pushed off)
+        float out_from_under = 0.0f; // seconds it still reaches further for a face (just out from under an underside)
         // Pulling itself up onto a ledge: from, to, and how far (0 to 1);
         // with a ledge body, from and to are in its frame (a moving ledge).
         bool mantling = false;
@@ -1291,6 +1295,7 @@ struct PhysicsWorld::Impl {
         const float r = c.desc.radius;
         const float steep = std::cos(JPH::DegreesToRadians(c.desc.max_slope_degrees));
         c.climb_wait = std::max(0.0f, c.climb_wait - dt);
+        c.out_from_under = std::max(0.0f, c.out_from_under - dt);
         if (c.mantling) {
             // Up first, then over the edge (a jump pressed meanwhile lasts its fifth of a second).
             c.jump_wait = std::max(0.0f, c.jump_wait - dt);
@@ -1408,7 +1413,10 @@ struct PhysicsWorld::Impl {
             cv.SetLinearVelocity(push);
             return false;
         }
-        const std::optional<Hit> wall = look(chest, -n, r + 0.6f);
+        // (Just out from under an underside, the face it leads to may lie a little further in than the
+        // reach it holds by: a lifted heel's back, met past the heel's edge. It reaches for that.)
+        const float reach = c.out_from_under > 0.0f ? r + 1.2f : r + 0.6f;
+        const std::optional<Hit> wall = look(chest, -n, reach);
         const JPH::Vec3 across = up.Cross(n).Normalized();
         float climb = want.Dot(-n); // into it: up
         float side = want.Dot(across);
@@ -1437,7 +1445,7 @@ struct PhysicsWorld::Impl {
         // climb goes out and up along it, round the overhang, instead of being stopped there with
         // the head pressed in (and its hold lost or stuck).
         const JPH::RVec3 head_at = feet + up * std::max(h - r, 0.5f * h);
-        std::optional<Hit> head = look(head_at, -n, r + 0.6f);
+        std::optional<Hit> head = look(head_at, -n, reach);
         if (head && (head->dynamic || head->normal.y >= steep)) head.reset();
         std::optional<Hit> roof = look(head_at, up, r + 0.3f);
         if (roof && (roof->dynamic || roof->normal.y > -0.2f)) roof.reset();
@@ -1465,6 +1473,7 @@ struct PhysicsWorld::Impl {
         const bool held = wall && !wall->dynamic && std::fabs(wall->normal.y) < steep;
         // (Its head pressed under an underside, it hangs on by that while it works out from under.)
         const bool under = roof && roof->distance < r + 0.3f;
+        if (under || (head && !held && head->normal.y < 0.0f)) c.out_from_under = 0.5f; // (and while it hangs by its head round one leaning out)
         // Or what it is pressed against that the rays level from its chest and head pass over: a face
         // leaning back (the top of a giant's breast, her upper chest), met only by its feet: a ray
         // there, else the one of its contacts facing most the way it faces out.
@@ -1490,6 +1499,20 @@ struct PhysicsWorld::Impl {
                 t.body = k.mBodyB;
                 touch = t;
             }
+        }
+        if (!held && !head && !under && !touch && c.out_from_under > 0.0f && climb > 0.0f) {
+            // Just out past the edge of an underside (a balcony's, a thigh's over a shin), with its
+            // face over its head: up and in, to the face, not let go under it.
+            JPH::Vec3 out = up * climb - n * 0.5f * climb + across * side;
+            const float fast = out.Length();
+            if (!(fast <= k_max_character_speed)) out = fast > 0.0f ? out * (k_max_character_speed / fast) : JPH::Vec3::sZero();
+            cv.SetLinearVelocity(out);
+            const JPH::RVec3 from = cv.GetPosition();
+            cv.Update(dt, JPH::Vec3::sZero(), system.GetDefaultBroadPhaseLayerFilter(layers::moving),
+                      system.GetDefaultLayerFilter(layers::moving), {}, {}, temp);
+            c.velocity = from_jolt(JPH::Vec3(cv.GetPosition() - from) / dt);
+            c.vertical = 0.0f;
+            return true;
         }
         if (!held && !head && !under && !touch) {
             // Nothing to hold: past an edge, onto ground it can walk, or what
@@ -2132,6 +2155,16 @@ PreparedShape PhysicsWorld::prepare(const BodyDesc& desc) const {
     if (!valid_desc(desc)) return out;
     JPH::RefConst<JPH::Shape> shape = body_shape(desc);
     if (shape != nullptr) out.m_data = std::make_shared<const PreparedShapeData>(PreparedShapeData{std::move(shape)});
+    return out;
+}
+
+PreparedShape PhysicsWorld::scaled(const PreparedShape& shape, Vec3 scale) const {
+    PreparedShape out;
+    if (!shape.valid() || !finite(scale) || scale.x == 0.0f || scale.y == 0.0f || scale.z == 0.0f) return out;
+    const JPH::Vec3 by = to_jolt(scale);
+    if (!shape.m_data->shape->IsValidScale(by)) return out;
+    JPH::RefConst<JPH::Shape> made = new JPH::ScaledShape(shape.m_data->shape, by);
+    out.m_data = std::make_shared<const PreparedShapeData>(PreparedShapeData{std::move(made)});
     return out;
 }
 

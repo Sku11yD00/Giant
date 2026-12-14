@@ -170,18 +170,24 @@ std::string RideState::prepare(const Around& around, Ride& to) const {
     const auto hulled = [&file, &skeleton](u32 joint) {
         return std::any_of(file->hulls.begin(), file->hulls.end(), [&](const anim::BoneHull& h) { return !h.subtree && anim::stands_for(skeleton, h, joint); });
     };
+    std::vector<Vec3> posed;
     for (const anim::BoneHull& h : file->hulls) {
         if (h.subtree || h.joint >= to.rest.size()) continue;
         const bool own = h.joint == arm || static_cast<i32>(h.joint) == collar;
         float low = std::numeric_limits<float>::infinity();
-        std::vector<Vec3> posed;
-        posed.reserve(h.points.size());
+        Vec3 lo{std::numeric_limits<float>::infinity(), 0.0f, std::numeric_limits<float>::infinity()};
+        Vec3 hi = -lo;
+        posed.clear();
         for (const Vec3& p : h.points) {
             posed.push_back(pose::apply(to.rest[h.joint], p));
             low = std::min(low, posed.back().y);
+            lo = {std::min(lo.x, posed.back().x), 0.0f, std::min(lo.z, posed.back().z)};
+            hi = {std::max(hi.x, posed.back().x), 0.0f, std::max(hi.z, posed.back().z)};
         }
-        const float over = hull_top_over(posed, middle, wide);
+        // (Beside the seat, or not under the square at all: nothing to measure.)
         if (!own && (low > joint_y || by_neck(h.joint))) continue;
+        if (hi.x < middle.x - wide || lo.x > middle.x + wide || hi.z < middle.z - wide || lo.z > middle.z + wide) continue;
+        const float over = hull_top_over(posed, middle, wide);
         top = std::max(top, over);
         hull_under = hull_under || over > joint_y;
     }

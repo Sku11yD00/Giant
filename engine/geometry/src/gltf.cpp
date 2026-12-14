@@ -1428,38 +1428,41 @@ bool import_skinned(const cgltf_data& data, const cgltf_skin& skin, const std::v
                         m.at(1, 0) * p.x + m.at(1, 1) * p.y + m.at(1, 2) * p.z + m.at(1, 3),
                         m.at(2, 0) * p.x + m.at(2, 1) * p.y + m.at(2, 2) * p.z + m.at(2, 3)};
         };
+        // How much of a joint's skin another moves too (a tenth or more of it, k_shared_weight): a
+        // twist joint shares most of its own with the bone it turns along, a head with the neck it
+        // turns on only a seam, a part skinned whole as a box none. (In one pass over the skin.)
+        std::vector<u32> own_skin(skeleton.size(), 0);
+        std::unordered_map<u64, u32> both_skin;
+        for (const SkinWeights& w : out.mesh.weights) {
+            for (usize k = 0; k < 4; ++k) {
+                if (w.weights[k] < k_bone_hull_share || w.joints[k] >= skeleton.size()) continue;
+                ++own_skin[w.joints[k]];
+                for (usize m = 0; m < 4; ++m) {
+                    if (m != k && w.weights[m] >= k_shared_weight && w.joints[m] != w.joints[k]) {
+                        ++both_skin[static_cast<u64>(w.joints[k]) << 32 | w.joints[m]];
+                    }
+                }
+            }
+        }
+        const auto shared = [&](u32 joint, u32 with) {
+            const auto it = both_skin.find(static_cast<u64>(joint) << 32 | with);
+            return own_skin[joint] > 0 && it != both_skin.end() ? static_cast<float>(it->second) / static_cast<float>(own_skin[joint]) : 0.0f;
+        };
         // A twist or share joint (one with a capsule but none under it, no thicker than the bone it sits
         // on nor under a quarter of it, sharing two fifths or more of its skin with it, its turn within
         // one and a half of that bone's thickness of its capsule: a shin's lower twist, a knee's share
-        // joint; not a head on its neck) is held by the hull of that bone (its parent's, or a sibling's when
-        // the bone itself moves no skin, as a CC calf), not one of its own: a shin is one shape, with no
-        // seam between two rigid pieces of it for a climber's head to wedge in, nor a knee cap's edge
-        // standing out over it when she is posed.
-        constexpr u32 none = ~u32{0};
-        std::vector<u32> into(skeleton.size(), none);
+        // joint; not a head on its neck) is held by the hull of that bone (its parent's; a sibling's only
+        // when the parent has no capsule, moving no skin, as a CC calf), not one of its own: a shin is one
+        // shape, with no seam between two rigid pieces of it for a climber's head to wedge in, nor a knee
+        // cap's edge standing out over it when she is posed.
+        constexpr u32 k_none = ~u32{0};
+        std::vector<u32> into(skeleton.size(), k_none);
         {
             std::vector<bool> has_below(skeleton.size(), false);
             for (usize j = skeleton.size(); j-- > 0;) {
                 const i32 p = skeleton.parents[j];
                 if (p >= 0 && static_cast<usize>(p) < j && (has_below[j] || capsule_of[j] != nullptr)) has_below[static_cast<usize>(p)] = true;
             }
-            // How much of a joint's skin the other moves too (a tenth or more): a twist joint shares
-            // most of its own with the bone it turns along, a head with the neck it turns on only a seam.
-            const auto shared = [&](u32 joint, u32 with) {
-                usize own = 0, both = 0;
-                for (const SkinWeights& w : out.mesh.weights) {
-                    u8 mine = 0, theirs = 0;
-                    for (usize k = 0; k < 4; ++k) {
-                        if (w.joints[k] == joint) mine = std::max(mine, w.weights[k]);
-                        if (w.joints[k] == with) theirs = std::max(theirs, w.weights[k]);
-                    }
-                    if (mine >= k_bone_hull_share) {
-                        ++own;
-                        if (theirs >= 26) ++both;
-                    }
-                }
-                return own > 0 ? static_cast<float>(both) / static_cast<float>(own) : 0.0f;
-            };
             float thickest = 0.0f;
             for (const anim::BoneCapsule& c : out.capsules) thickest = std::max(thickest, c.radius);
             for (const anim::BoneCapsule& l : out.capsules) {
@@ -1468,9 +1471,11 @@ bool import_skinned(const cgltf_data& data, const cgltf_skin& skin, const std::v
                 const i32 parent = skeleton.parents[l.joint];
                 if (parent < 0) continue;
                 float best = 1.5f;
+                const bool parent_bone = capsule_of[static_cast<usize>(parent)] != nullptr;
                 for (const anim::BoneCapsule& c : out.capsules) {
                     if (c.joint == l.joint || c.joint >= skeleton.size() || !has_below[c.joint] || under_hulled_foot(c.joint) ||
-                        !(static_cast<i32>(c.joint) == parent || skeleton.parents[c.joint] == parent) || l.radius > c.radius || l.radius < 0.25f * c.radius) {
+                        !(static_cast<i32>(c.joint) == parent || (!parent_bone && skeleton.parents[c.joint] == parent)) ||
+                        l.radius > c.radius || l.radius < 0.25f * c.radius) {
                         continue;
                     }
                     const Vec3 at = in_joint(c.joint, origin[l.joint]);
@@ -1481,17 +1486,23 @@ bool import_skinned(const cgltf_data& data, const cgltf_skin& skin, const std::v
                     best = off;
                     into[l.joint] = c.joint;
                 }
-                if (into[l.joint] != none) {
+                if (into[l.joint] != k_none) {
                     std::vector<Vec3>& to = moved[into[l.joint]];
                     to.insert(to.end(), moved[l.joint].begin(), moved[l.joint].end());
                 }
             }
         }
         for (const anim::BoneCapsule& c : out.capsules) {
-            if (c.joint >= moved.size() || under_hulled_foot(c.joint) || into[c.joint] != none) continue;
+            if (c.joint >= moved.size() || under_hulled_foot(c.joint) || into[c.joint] != k_none) continue;
             for (u32 child = c.joint + 1; child < skeleton.size(); ++child) {
                 const anim::BoneCapsule* k = capsule_of[child];
-                if (skeleton.parents[child] != static_cast<i32>(c.joint) || k == nullptr || k->radius < 0.25f * c.radius || into[child] != none) continue;
+                // (Only a part skinned whole, with no blend into this one: a skinned body's two hulls already
+                // overlap where their skin blends, and taking the child's here would stand rigid in this
+                // bone's frame as the child turns, a thigh's top at her hip as she lifts her leg.)
+                if (skeleton.parents[child] != static_cast<i32>(c.joint) || k == nullptr || k->radius < 0.25f * c.radius || into[child] != k_none ||
+                    shared(child, c.joint) > 0.05f) {
+                    continue;
+                }
                 const Vec3 at = in_joint(c.joint, origin[child]);
                 const Vec3 ab = c.b - c.a;
                 const float t = dot(ab, ab) > 0.0f ? std::clamp(dot(at - c.a, ab) / dot(ab, ab), 0.0f, 1.0f) : 0.0f;
@@ -1508,7 +1519,7 @@ bool import_skinned(const cgltf_data& data, const cgltf_skin& skin, const std::v
             }
             anim::BoneHull hull = anim::fit_bone_hull(skeleton, c.joint, moved[c.joint]);
             for (u32 j = 0; j < into.size(); ++j) {
-                if (into[j] == c.joint) hull.also.push_back(j);
+                if (into[j] == c.joint) hull.holds.push_back(j);
             }
             if (!hull.points.empty()) out.hulls.push_back(std::move(hull));
         }

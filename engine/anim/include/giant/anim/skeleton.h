@@ -187,10 +187,10 @@ struct BoneHull {
     bool subtree = true;
     // And these joints too, whose skin it holds (a twist or share joint along its bone: a knee's,
     // the lower half of a shin's), which then have no hull of their own.
-    std::vector<u32> also;
+    std::vector<u32> holds;
     bool operator==(const BoneHull&) const = default;
 };
-// Whether `hull` stands for `joint`: its own, one of `also`, or (a foot's) one under it.
+// Whether `hull` stands for `joint`: its own, one of `holds`, or (a foot's) one under it.
 bool stands_for(const Skeleton& skeleton, const BoneHull& hull, u32 joint);
 inline constexpr usize k_hull_directions = 128;
 // With `leg` (a joint above it, the shin): the vertices of the leg's other joints that lie past

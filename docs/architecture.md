@@ -2755,7 +2755,11 @@ wall is up, away is down, across is along, at `climb_speed`), it is held
 corners of a convex wall and a moving wall's surface speed), and swept
 with no gravity. Its head pressed under an underside (a ray up, or the
 most downward-facing of its contacts over its head) it hangs on by that
-and works out from under, along it and away from the wall; a face leaning
+and works out from under, along it and away from the wall, and for half a
+second after (or after hanging by its head round a face leaning out) it
+reaches twice as far for a face, and past the underside's edge with
+nothing held it goes up and in to the face over it (round a balcony's
+edge, a lifted heel's back) instead of letting go; a face leaning
 back (up to near flat: a giant's thigh top, her upper chest) is held by a
 ray from its feet. Held, the gap is measured from the nearer end of its
 capsule. While held, the player's keys turn with the wall (forward is into
@@ -4596,7 +4600,12 @@ where the old one is and then sent on like any other, when she has
 grown or shrunk by a twentieth of the size it was made at, at most 24 a
 frame, 16 of them made again (the rest keep following as they are a frame
 longer: no hitch as she grows, and a third of the frame's makes are kept
-for bodies she has none of yet), and `most` in all (512, at most
+for bodies she has none of yet; a hull's shape is made once a file, in its
+joint's space, within a millisecond a frame (`k_hull_shapes_ms`; her
+capsules stand in meanwhile), and scaled for each giant and size
+(`PhysicsWorld::scaled`, next to nothing: about 0.25 ms a hull made
+again would be 5-12 ms a frame as she grows); a giant scaled unevenly or
+mirrored gets hers made as drawn), and `most` in all (512, at most
 1024), the giants nearest the player (the camera when nobody plays) first
 (`left_out` counts what got none); one further from there than `within`
 metres (150) and 20 of her thickest radii has none (`too_far`: nobody is
@@ -4610,7 +4619,7 @@ GPU. With no giant the update returns at once until who is skinned, a held
 pose, a size or a setting changes (`AnimationState::followed`, not every
 pose: a town of people playing clips is walked once, a few lookups each,
 the file's thickest capsule kept by file). A giant's bodies are a few dozen kinematic
-capsules sent a frame (a hash lookup each in `move_kinematic`), awake
+hulls and capsules sent a frame (a hash lookup each in `move_kinematic`), awake
 every step while she moves: each is tested in the physics' broad phase
 against what lies in its box, which for a thigh 40 m long over a dense
 town is many fixed bodies turned away one by one. That part is not
@@ -4627,27 +4636,34 @@ joint's bind space), turned and scaled with the foot joint, standing for
 the capsules of the foot and its toes. So her sole is flat, her toes are
 solid to their tips (a capsule ran short of them and round over them) and
 her instep is a slope the player stands on and climbs onto, not a curve
-they slide off. One hull body a foot, the same cost as a capsule. Toes
+they slide off. One hull body a foot (up to 128 points: queries against it
+cost more than a capsule's, not measured apart). Toes
 that bend ride the foot's hull as it is.
 Every other bone with a capsule gets a hull too (`anim::fit_bone_hull`, at
 import: the skin it moves a quarter or more of, `k_bone_hull_share`, in its
 bind space; `BoneHull::subtree` false: it stands for that joint alone), so
 her shins, thighs, hips, chest, arms and head are solid as the skin is, a
 climber's head meets her leg's skin and not a capsule a hand's width
-inside it. A bone skinned whole as a box (no blend between) is drawn out
+inside it. A bone skinned whole as a box (its child's skin shares none of
+it: `k_shared_weight`, a tenth, on a twentieth of the child's skin at most) is drawn out
 to the joint of each child with flesh of its own, with the child's skin
 round it, so no gap opens between two hulls. A twist or share joint (a
 leaf with a capsule, as thick as a quarter to all of the bone it sits on,
 sharing two fifths of its skin with it, turning within one and a half of
 that bone's thickness of its capsule: a shin's lower twist, a knee's share
 joint) has no hull of its own: its skin goes into that bone's hull
-(`BoneHull::also`, `anim::stands_for`), so a shin is one shape with no
+(`BoneHull::holds`, `anim::stands_for`; a sibling's hull only where the
+parent has no capsule, a CC calf), so a shin is one shape with no
 seam between rigid pieces for a climber's head to wedge in (the 100x knee
 cap's edge stood out 2-3 m over the shin as she was posed). A head on its
 neck (skinned whole to itself) keeps its own. Seats on her shoulder are
 measured on the hulls (`RideState`).
 Left open: hulls are rigid with their bone, so where skin bends round a
-joint they stand out or fall short by up to ~4 cm at 1x (her walk); they
+joint they stand out or fall short by up to ~4 cm at 1x (her walk, the
+CC test character, measured by hand; no test); a jaw or a hand with no
+finger capsules, weighted two fifths or more with its parent, would be
+held by the parent's hull (rigs seen so far: none); a hull's thickness
+for `least_radius` is its bone capsule's (a foot's, half its size); they
 trail the drawn pose by a step;
 a giant with a body of its own (`fixed`, `dynamic`) keeps that and gets no
 limbs; a limb swung fast through the player pushes them out by the

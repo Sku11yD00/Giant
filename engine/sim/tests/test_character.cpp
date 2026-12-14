@@ -1102,3 +1102,65 @@ GIANT_TEST("character: climbs a giant's back, out along the underside of her but
     GIANT_CHECK(top > 31.0);
     GIANT_CHECK(drop < 1.0); // (never let go on the way)
 }
+
+GIANT_TEST("character: walks in under a lifted heel, takes hold of its underside and climbs out and up its back without letting go") {
+    JobSystem jobs(2);
+    PhysicsWorld physics(jobs);
+    physics.add(ground());
+    // A heel lifted off the ground: a box tipped about x so its underside slopes down away from the
+    // climber (its lower back edge 2.3 m up at z 0), nothing at chest height to hold.
+    BodyDesc heel = box({0.0, 2.3, -4.472}, {3.0f, 2.0f, 4.0f});
+    const float tilt = -0.5f * 26.57f * std::numbers::pi_v<float> / 180.0f;
+    heel.rotation = Quat{std::sin(tilt), 0.0f, 0.0f, std::cos(tilt)};
+    physics.add(heel);
+    CharacterDesc desc;
+    desc.position = {0.0, 0.0, 3.0};
+    const CharacterId climber = physics.add_character(desc);
+    run(physics, 0.3);
+    CharacterInput in;
+    in.velocity = {0.0f, 0.0f, -2.0f};
+    in.climb = true;
+    physics.set_character_input(climber, in);
+    bool took = false;
+    double top = 0.0;
+    double drop = 0.0; // (the most it fell back on the way up)
+    for (int i = 0; i < 60 * 12; ++i) {
+        physics.step(1.0 / 60.0);
+        const CharacterState s = state(physics, climber);
+        took = took || s.climbing;
+        if (took && top < 5.5) drop = std::max(drop, top - s.position.y);
+        top = std::max(top, s.position.y);
+    }
+    GIANT_CHECK(took);
+    GIANT_CHECK(top > 5.5); // (onto its top)
+    GIANT_CHECK(drop < 0.1); // (never let go on the way: coming out from under, it reaches for the heel's back)
+}
+
+GIANT_TEST("character: climbing a wall under a flat overhang it works out along its underside and up its edge onto it, not let go there") {
+    JobSystem jobs(2);
+    PhysicsWorld physics(jobs);
+    physics.add(ground());
+    physics.add(box({0.0, 5.0, -2.0}, {4.0f, 5.0f, 2.0f})); // a wall, its face at z 0, 10 m high
+    physics.add(box({0.0, 4.25, 1.0}, {4.0f, 0.25f, 1.0f})); // a slab 2 m out from it, its underside 4 m up, 0.5 m thick
+    CharacterDesc desc;
+    desc.position = {0.0, 0.0, 1.0};
+    const CharacterId climber = physics.add_character(desc);
+    run(physics, 0.3);
+    CharacterInput in;
+    in.velocity = {0.0f, 0.0f, -2.0f};
+    in.climb = true;
+    physics.set_character_input(climber, in);
+    bool took = false;
+    double top = 0.0;
+    double drop = 0.0;
+    for (int i = 0; i < 60 * 10; ++i) {
+        physics.step(1.0 / 60.0);
+        const CharacterState s = state(physics, climber);
+        took = took || s.climbing;
+        if (took && top < 4.5) drop = std::max(drop, top - s.position.y);
+        top = std::max(top, s.position.y);
+    }
+    GIANT_CHECK(took);
+    GIANT_CHECK(top > 4.4);   // (onto the slab, 4.5 m up)
+    GIANT_CHECK(drop < 0.1); // (never let go under it or at its edge)
+}

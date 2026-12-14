@@ -1129,7 +1129,7 @@ void register_physics_commands(ai::CommandRegistry& registry, EditorState& state
          "Reports play mode: whether playing and, while it is, the player's feet (`position`), `eye` (the "
          "camera), `velocity`, `on_ground`, `sliding` (on a slope too steep), `standing_on` (an entity's id, "
          "0 the ground, null nothing), `climbing` (on a wall: `wall` its entity, 0 something else, and `wall_normal`, level "
-         "and out of it: forward climbs it, right goes along it), "
+         "and out of it: while the view faces it within 75 degrees, forward climbs it and right goes along it), "
          "`mantling` (pulling itself up onto a ledge), `carried_by` (carry_player: the entity, 0 a body that "
          "is no entity's (or one just removed), null none), "
          "`yaw`, `pitch`, its `input`, `waiting_for_ground` (held still while the ground under it is "

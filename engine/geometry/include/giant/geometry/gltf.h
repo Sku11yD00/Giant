@@ -113,6 +113,8 @@ inline constexpr u16 k_default_material = 0xffff;
 
 // Of 255: the weight a bone gives a vertex that puts the vertex in that bone's hull (SkinnedImport::hulls).
 inline constexpr u8 k_bone_hull_share = 64;
+// A joint's weight on a vertex that counts as its sharing that skin (a tenth).
+inline constexpr u8 k_shared_weight = 26;
 
 struct SkinnedImport {
     SkinnedTriangleMesh mesh;
