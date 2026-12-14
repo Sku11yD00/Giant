@@ -946,12 +946,12 @@ void ScatterGraphPanel::draw_overlay(bool panel_open) {
     // The brush's circle on the ground.
     const ScatterBrushSettings& b = m_state.scatter_brush;
     if (b.enabled && b.hover) {
-        constexpr int k_sides = 48;
-        ImVec2 ring[k_sides];
+        constexpr int k_ring_sides = 48;
+        ImVec2 ring[k_ring_sides];
         int n = 0;
         const world::Terrain& t = m_state.scene.terrain;
-        for (int k = 0; k < k_sides; ++k) {
-            const double a = 2.0 * 3.14159265358979 * k / k_sides;
+        for (int k = 0; k < k_ring_sides; ++k) {
+            const double a = 2.0 * 3.14159265358979 * k / k_ring_sides;
             const double x = b.hover->x + std::cos(a) * b.radius, z = b.hover->z + std::sin(a) * b.radius;
             const auto at = project({x, t.height_at(x, z).value_or(b.hover->y) + 0.05, z});
             if (!at) {
@@ -962,7 +962,7 @@ void ScatterGraphPanel::draw_overlay(bool panel_open) {
         }
         const ImU32 colour = b.mode == "erase" ? IM_COL32(255, 110, 90, 255) : b.mode == "paint" ? IM_COL32(120, 230, 120, 255)
                                                                                                     : IM_COL32(120, 180, 255, 255);
-        if (n == k_sides) dl->AddPolyline(ring, n, colour, ImDrawFlags_Closed, 2.0f);
+        if (n == k_ring_sides) dl->AddPolyline(ring, n, colour, ImDrawFlags_Closed, 2.0f);
     }
 }
 
