@@ -3452,8 +3452,9 @@ whether its normal maps are green-up (taken so) and the radius's unit
 are not checked either. An export
 copied without that folder says so once: the first three missing images
 are named and the rest counted. A face of this kind has near 500 blend
-shapes, so a mesh keeps up to 512 morph targets
-(`geometry::k_max_morph_targets`, 256 before; the skinning pass reads a
+shapes, and grafts, soft parts and swells add theirs, so a mesh keeps up
+to 2048 morph targets (`geometry::k_max_morph_targets`, 512 before, 256
+before that; the skinning pass reads a
 vertex's moves only, so the cost is by what moves a vertex, not by the
 count). Not read yet: each
 map's "Strength", the materials' "Diffuse Color", the sclera's own image
@@ -5122,7 +5123,7 @@ out is posed until it rests. Cost: a spring per part on the CPU (a few
 dozen sub-steps a frame each), and on the GPU up to six more morph entries
 for each vertex of those parts (where two overlap), in the skinning pass
 that already applies morphs; a humanoid that had no morphs now runs that
-pass's morph lookups. A mesh short of morph slots (512) gets the parts that
+pass's morph lookups. A mesh short of morph slots (2048) gets the parts that
 fit, both sides of a pair or neither. Left open: a part's shape does not
 change as it moves (a whole patch slides; no squash), skin carried by
 other joints than the anchor turns its move with them (a little shear when

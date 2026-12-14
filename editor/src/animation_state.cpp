@@ -6,7 +6,9 @@
 #include <array>
 #include <cmath>
 #include <cstring>
+#include <string_view>
 #include <thread>
+#include <unordered_map>
 
 namespace giant::editor {
 
@@ -613,16 +615,29 @@ std::string AnimationState::set_morphs(const world::Scene& scene, const MeshLibr
     if (mesh == nullptr) return "entity " + std::to_string(id) + " does not draw a skinned mesh (or is hidden)";
     const std::vector<geometry::MorphTarget>& targets = mesh->skinned->clusters().morphs;
     // All checked before anything changes.
+    // (By name: a map once many are asked of many, as a face with grafts has, up to
+    // geometry::k_max_morph_targets; the first of a name, as the search finds.)
+    std::unordered_map<std::string_view, u32> by_name;
+    if (weights.size() > 8 && targets.size() > 64) {
+        by_name.reserve(targets.size());
+        for (u32 t = 0; t < targets.size(); ++t) by_name.emplace(targets[t].name, t);
+    }
     std::vector<u32> index(weights.size());
     for (usize i = 0; i < weights.size(); ++i) {
         const auto& [name, weight] = weights[i];
-        const auto it = std::find_if(targets.begin(), targets.end(),
-                                     [&name](const geometry::MorphTarget& t) { return t.name == name; });
-        if (it == targets.end()) return mesh->path + " has no morph target named \"" + name + "\"";
+        u32 found = static_cast<u32>(targets.size());
+        if (!by_name.empty()) {
+            if (const auto it = by_name.find(name); it != by_name.end()) found = it->second;
+        } else {
+            const auto it = std::find_if(targets.begin(), targets.end(),
+                                         [&name](const geometry::MorphTarget& t) { return t.name == name; });
+            found = static_cast<u32>(it - targets.begin());
+        }
+        if (found == targets.size()) return mesh->path + " has no morph target named \"" + name + "\"";
         if (weight && !(std::fabs(*weight) <= k_max_morph_set)) {
             return "a morph weight must be a number within +-" + std::to_string(static_cast<int>(k_max_morph_set));
         }
-        index[i] = static_cast<u32>(it - targets.begin());
+        index[i] = found;
     }
     // Nothing to hold on one not animating: nothing to start.
     const bool holds = std::any_of(weights.begin(), weights.end(), [](const auto& w) { return w.second.has_value(); });
