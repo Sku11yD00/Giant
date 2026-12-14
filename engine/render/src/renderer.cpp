@@ -5441,6 +5441,16 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
             note_wanted(displacement, k_sharpest);
         }
     }
+    // GPU foliage's two-sided materials are blades: thin, packed, each a share of a pixel.
+    // (Not skin, an eye, hair cards or glass: those keep their own shading.)
+    for (const FoliageKind& f : m_foliage_kinds) {
+        if (f.material >= m_gpu_materials.size()) continue;
+        gpu::Material& m = m_gpu_materials[f.material];
+        const u32 own_look = gpu::k_material_skin | gpu::k_material_eye | gpu::k_material_hair_cards | gpu::k_material_glass;
+        if ((m.flags & gpu::k_material_two_sided) != 0u && (m.flags & own_look) == 0u) {
+            m.flags |= gpu::k_material_blades;
+        }
+    }
     m_gpu_materials.push_back(to_gpu(Material{}, texture_descriptor, 0, 0, 0));
     data.kinds = 0;
     data.skin = false;
