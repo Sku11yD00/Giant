@@ -159,6 +159,7 @@ public:
     // Only on one animated now
     // (false: not); posed again at once when it changed. View state.
     bool set_swell(world::EntityId id, std::span<const std::pair<std::string_view, float>> swell);
+    static constexpr u32 k_no_swell_morph = 0xFFFFFFFFu;
     // A throb through its soft parts (a growth pulse: jiggle.h's JiggleKick, added to any not yet
     // sprung), swinging them from its next pose; near ones only (those that jiggle). Only on one
     // animated now (false: not). View state.
@@ -303,6 +304,8 @@ public:
         const void* swell_rig = nullptr;
         std::vector<std::string_view> swell_names;
         std::vector<u32> swell_found;
+        std::vector<u32> swell_morph_found; // per name, its swell morph (geometry::add_swell_morphs) or k_no_morph
+        std::vector<std::pair<u32, float>> swell_morphs; // morph, weight: over its pose's (set_swell)
         // A reach over its pose (set_reach).
         bool reaching = false;
         anim::ReachJoints reach_joints;
@@ -471,6 +474,7 @@ private:
     void drop_copies(Animated& a);
     std::vector<world::EntityId> m_redraw;
     std::vector<std::pair<u32, float>> m_swell_scratch; // set_swell's
+    std::vector<std::pair<u32, float>> m_swell_morph_scratch;
     std::vector<Animated*> m_work; // scratch
     std::vector<Animated*> m_due;  // scratch
     bool m_view_set = false;

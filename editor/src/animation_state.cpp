@@ -656,20 +656,35 @@ bool AnimationState::set_swell(world::EntityId id, std::span<const std::pair<std
         a.swell_rig = a.skinned.get();
         a.swell_names.clear();
         a.swell_found.clear();
+        a.swell_morph_found.clear();
+        const std::vector<geometry::MorphTarget>& targets = a.skinned->clusters().morphs;
+        std::string morph_name;
         for (const auto& [name, factor] : swell) {
             const auto at = std::find(names.begin(), names.end(), name);
             a.swell_names.push_back(name);
             a.swell_found.push_back(at != names.end() ? static_cast<u32>(at - names.begin()) : anim::k_no_joint);
+            // A joint with a swell morph (a breast) fills out by it, round, not by its scale.
+            morph_name.assign(geometry::k_swell_morph_prefix).append(name);
+            const auto t = std::find_if(targets.begin(), targets.end(), [&](const geometry::MorphTarget& m) { return m.name == morph_name; });
+            a.swell_morph_found.push_back(at != names.end() && t != targets.end() ? static_cast<u32>(t - targets.begin())
+                                              : k_no_swell_morph);
         }
     }
     m_swell_scratch.clear();
+    m_swell_morph_scratch.clear();
     for (usize i = 0; i < swell.size(); ++i) {
         const float factor = swell[i].second;
         if (!std::isfinite(factor) || factor == 1.0f || a.swell_found[i] == anim::k_no_joint) continue;
+        if (a.swell_morph_found[i] != k_no_swell_morph) {
+            // (Weight 1: about its own radius further out all round, as a scale of 2 would.)
+            m_swell_morph_scratch.emplace_back(a.swell_morph_found[i], std::clamp(factor, 0.25f, 4.0f) - 1.0f);
+            continue;
+        }
         m_swell_scratch.emplace_back(a.swell_found[i], std::clamp(factor, 0.25f, 4.0f));
     }
-    if (m_swell_scratch == a.swell) return true;
+    if (m_swell_scratch == a.swell && m_swell_morph_scratch == a.swell_morphs) return true;
     a.swell.assign(m_swell_scratch.begin(), m_swell_scratch.end());
+    a.swell_morphs.assign(m_swell_morph_scratch.begin(), m_swell_morph_scratch.end());
     a.dirty = true;
     return true;
 }
@@ -1048,6 +1063,14 @@ void AnimationState::pose(Timed timed) {
                         a.morphs[t] = !std::isnan(a.morphs[t]) ? std::clamp(a.morphs[t], -render::k_max_morph_weight,
                                                                                render::k_max_morph_weight)
                                                                  : 0.0f;
+                    }
+                    // Swelled by a growth pulse (set_swell): its swell morphs over the clip's (not those held).
+                    if (!a.held_pose) {
+                        for (const auto& [t, w] : a.swell_morphs) {
+                            if (t < a.morphs.size() && a.holding[t] == 0) {
+                                a.morphs[t] = std::clamp(a.morphs[t] + w, -render::k_max_morph_weight, render::k_max_morph_weight);
+                            }
+                        }
                     }
                     // Its soft parts without bones spring by their morphs (jiggle.h), over the clip's.
                     if (jiggles && !s.soft_parts.empty()) {

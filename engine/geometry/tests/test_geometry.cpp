@@ -2245,3 +2245,46 @@ GIANT_TEST("soft parts: a woman's buttocks, belly and thighs get three morphs ea
     const ImportResult arm = import_gltf_memory(skinned_arm());
     GIANT_CHECK(arm.ok() && arm.skinned.has_value() && arm.skinned->soft_parts.empty());
 }
+
+GIANT_TEST("swell morphs: a breast fills out round (each of its vertices out by about as much), nothing else moves") {
+    anim::Skeleton sk;
+    sk.names = {"CC_Base_Spine02", "CC_Base_L_Breast", "L_Nipple"};
+    sk.parents = {-1, 0, 1};
+    SkinnedTriangleMesh m;
+    const Vec3 middle{0.1f, 1.3f, 0.12f};
+    const float r = 0.06f;
+    // A ball of breast (carried by the breast joint, its front by the nipple under it) and chest beside it.
+    for (int a = 0; a < 12; ++a) {
+        for (int b = 1; b < 6; ++b) {
+            const float th = 6.2831853f * static_cast<float>(a) / 12.0f, ph = 3.1415927f * static_cast<float>(b) / 6.0f;
+            const Vec3 n{std::sin(ph) * std::cos(th), std::cos(ph), std::sin(ph) * std::sin(th)};
+            m.mesh.vertices.push_back({middle + n * r, n});
+            SkinWeights w;
+            w.joints = {static_cast<u16>(n.z > 0.5f ? 2 : 1), 0, 0, 0};
+            w.weights = {255, 0, 0, 0};
+            m.weights.push_back(w);
+        }
+    }
+    const usize ball = m.mesh.vertices.size();
+    for (int i = 0; i < 6; ++i) {
+        m.mesh.vertices.push_back({{-0.1f + 0.02f * static_cast<float>(i), 1.2f, 0.05f}, {0, 0, 1}});
+        SkinWeights w;
+        w.weights = {255, 0, 0, 0};
+        m.weights.push_back(w);
+    }
+    GIANT_CHECK(add_swell_morphs(sk, m) == 1);
+    GIANT_CHECK(add_swell_morphs(sk, m) == 0); // (once)
+    GIANT_CHECK(m.morphs.size() == 1 && m.morphs[0].name == "swell:CC_Base_L_Breast");
+    if (m.morphs.size() != 1) return;
+    GIANT_CHECK(m.morphs[0].deltas.size() == ball);
+    float least = 1e9f, most = 0.0f;
+    for (const MorphDelta& d : m.morphs[0].deltas) {
+        GIANT_CHECK(d.vertex < ball);
+        const Vec3 out = m.mesh.vertices[d.vertex].position - middle;
+        GIANT_CHECK(dot(d.position, out) > 0.0f); // outward
+        least = std::min(least, length(d.position));
+        most = std::max(most, length(d.position));
+    }
+    // Round: every side out by about its radius, the tip no more than the rest.
+    GIANT_CHECK(least > 0.8f * r && most < 1.2f * r);
+}

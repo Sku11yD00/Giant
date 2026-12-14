@@ -301,4 +301,77 @@ std::vector<SoftPart> add_soft_parts(const anim::Skeleton& skeleton, std::span<c
     return out;
 }
 
+usize add_swell_morphs(const anim::Skeleton& skeleton, SkinnedTriangleMesh& mesh) {
+    const usize n = skeleton.size();
+    const std::vector<Vertex>& vertices = mesh.mesh.vertices;
+    if (n == 0 || skeleton.parents.size() != n || skeleton.names.size() != n || mesh.weights.size() != vertices.size()) return 0;
+    for (const MorphTarget& m : mesh.morphs) {
+        if (m.name.rfind(k_swell_morph_prefix, 0) == 0) return 0;
+    }
+    // Each joint's breast (the breast joint it is, or hangs under), none: n.
+    std::vector<usize> breast_of(n, n);
+    std::vector<u32> breasts;
+    for (usize j = 0; j < n; ++j) {
+        const i32 p = skeleton.parents[j];
+        if (p >= 0 && static_cast<usize>(p) < j && breast_of[static_cast<usize>(p)] < n) {
+            breast_of[j] = breast_of[static_cast<usize>(p)];
+            continue;
+        }
+        if (soft_joint_name(skeleton.names[j]) != SoftKind::breast) continue;
+        breast_of[j] = breasts.size();
+        breasts.push_back(static_cast<u32>(j));
+    }
+    usize added = 0;
+    std::vector<float> weight(vertices.size());
+    for (usize b = 0; b < breasts.size(); ++b) {
+        if (mesh.morphs.size() >= k_max_morph_targets) break;
+        // Its weight on each vertex (the joint's and what hangs under it), and the most of it.
+        float most = 0.0f;
+        for (usize v = 0; v < vertices.size(); ++v) {
+            const SkinWeights& w = mesh.weights[v];
+            float sum = 0.0f;
+            for (usize k = 0; k < 4; ++k) {
+                if (w.joints[k] < n && breast_of[w.joints[k]] == b) sum += static_cast<float>(w.weights[k]) / 255.0f;
+            }
+            weight[v] = finite3(vertices[v].position) && finite3(vertices[v].normal) ? std::min(sum, 1.0f) : 0.0f;
+            most = std::max(most, weight[v]);
+        }
+        if (!(most > 0.05f)) continue;
+        // Its middle and radius, by the skin it carries most (weights squared).
+        double total = 0.0;
+        DVec3 sum{};
+        for (usize v = 0; v < vertices.size(); ++v) {
+            const double w = static_cast<double>(weight[v] / most) * static_cast<double>(weight[v] / most);
+            if (!(w > 0.0)) continue;
+            const Vec3& p = vertices[v].position;
+            sum += DVec3{p.x * w, p.y * w, p.z * w};
+            total += w;
+        }
+        if (!(total > 0.0)) continue;
+        const Vec3 middle{static_cast<float>(sum.x / total), static_cast<float>(sum.y / total), static_cast<float>(sum.z / total)};
+        double far = 0.0;
+        for (usize v = 0; v < vertices.size(); ++v) {
+            const double w = static_cast<double>(weight[v] / most) * static_cast<double>(weight[v] / most);
+            if (w > 0.0) far += w * static_cast<double>(length(vertices[v].position - middle));
+        }
+        const float radius = static_cast<float>(far / total);
+        if (!(radius > 0.0f) || !std::isfinite(radius)) continue;
+        MorphTarget& t = mesh.morphs.emplace_back();
+        t.name = std::string(k_swell_morph_prefix) + skeleton.names[breasts[b]];
+        for (usize v = 0; v < vertices.size(); ++v) {
+            const float x = saturate(weight[v] / most);
+            const float s = x * x * (3.0f - 2.0f * x); // (smooth to nothing at its edge)
+            if (!(s > 1e-3f)) continue;
+            const Vec3 from = vertices[v].position - middle;
+            const float away = length(from);
+            Vec3 way = vertices[v].normal + (away > 1e-6f * radius ? from / away : Vec3{}) * 0.35f;
+            const float wl = length(way);
+            if (!(wl > 1e-6f)) continue;
+            t.deltas.push_back({static_cast<u32>(v), way * (s * radius / wl), {}});
+        }
+        ++added;
+    }
+    return added;
+}
+
 } // namespace giant::geometry

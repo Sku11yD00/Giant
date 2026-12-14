@@ -1383,7 +1383,10 @@ bool import_skinned(const cgltf_data& data, const cgltf_skin& skin, const std::v
             }
         }
         out.capsules = anim::fit_capsules(skeleton, bind, dominant, 2);
-        if (out.mesh.weights.size() == out.mesh.mesh.vertices.size()) out.soft_parts = add_soft_parts(skeleton, dominant, out.mesh);
+        if (out.mesh.weights.size() == out.mesh.mesh.vertices.size()) {
+            out.soft_parts = add_soft_parts(skeleton, dominant, out.mesh);
+            add_swell_morphs(skeleton, out.mesh); // (after: the soft parts' place in the morphs is kept)
+        }
         const anim::ReachJoints joints = anim::find_reach_joints(skeleton);
         for (usize side = 0; side < 2; ++side) {
             const u32 foot = joints.foot[side];
