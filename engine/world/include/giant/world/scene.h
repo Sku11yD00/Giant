@@ -276,7 +276,10 @@ struct SkinLook {
 // its highlight at `cornea_roughness` (0.045 to 1) off a cornea bulging by
 // `bulge` (0 to 1); `shade` (0 to 1) darkens the white toward the lids,
 // toward `shade_color` (linear; black: darker alone, Character Creator's
-// Eye Corner Darkness Color a warm grey). The white is drawn
+// Eye Corner Darkness Color a warm grey), over the white from 1.5 iris
+// radii out to the edge (squared); or, with `shade_to` (uv from the eye's
+// centre, 0.02 to 1; 0: that), wholly from shade_to out, fading in from
+// `shade_from` (0 to shade_to). The white is drawn
 // `white_brightness` (0 to 2) as bright, the iris `iris_brightness` (0 to
 // 2): Character Creator's ScleraBrightness and Iris Color Brightness.
 struct EyeLook {
@@ -293,6 +296,8 @@ struct EyeLook {
     Vec3 shade_color{0.0f, 0.0f, 0.0f};
     float white_brightness = 1.0f;
     float iris_brightness = 1.0f;
+    float shade_from = 0.0f;
+    float shade_to = 0.0f;
     bool operator==(const EyeLook&) const = default;
 };
 

@@ -264,7 +264,12 @@ inline ai::Json eye_schema() {
               {"white_brightness", number(0, 2, "How bright the white is drawn, of its colour "
                                                 "(Character Creator's ScleraBrightness). Default 1.")},
               {"iris_brightness", number(0, 2, "How bright the iris is drawn, of its colour "
-                                               "(Character Creator's Iris Color Brightness). Default 1.")}}},
+                                               "(Character Creator's Iris Color Brightness). Default 1.")},
+              {"shade_to", number(0, 1, "Where the shade is whole: uv from the eye's centre (0.02 "
+                                        "and up), fading in from shade_from. 0 (default): from 1.5 "
+                                        "iris radii out to the edge.")},
+              {"shade_from", number(0, 1, "Where the shade starts fading in, uv from the centre (up to "
+                                          "shade_to). Default 0.")}}},
             {"description",
              "An eye (characters): a mesh with uvs whose iris is centred at uv (0.5, 0.5). The iris and "
              "pupil show through a clear, wet cornea and shift under it as the eye turns; base_color is "
@@ -297,6 +302,8 @@ inline void apply_eye(const ai::Json& json, std::optional<world::EyeLook>& eye) 
     }
     e.white_brightness = json.value("white_brightness", e.white_brightness);
     e.iris_brightness = json.value("iris_brightness", e.iris_brightness);
+    e.shade_to = json.value("shade_to", e.shade_to);
+    e.shade_from = json.value("shade_from", e.shade_from);
     eye = e;
 }
 
@@ -312,7 +319,9 @@ inline ai::Json eye_json(const world::EyeLook& e) {
                   {"shade", e.shade},
                   {"shade_color", ai::Json::array({e.shade_color.x, e.shade_color.y, e.shade_color.z})},
                   {"white_brightness", e.white_brightness},
-                  {"iris_brightness", e.iris_brightness}};
+                  {"iris_brightness", e.iris_brightness},
+                  {"shade_from", e.shade_from},
+                  {"shade_to", e.shade_to}};
     if (e.painted) j["painted"] = true;
     return j;
 }

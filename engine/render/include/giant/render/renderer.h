@@ -138,7 +138,9 @@ inline constexpr u32 k_max_eye_looks = 255;
 // `cornea_roughness`, off a cornea bulging out over the iris (`bulge`: how
 // far its normal leans from the centre at the rim). `shade` darkens the
 // white toward its edge, where lids and lashes shade it, toward
-// `shade_color` (linear; black: darker alone). The white is drawn
+// `shade_color` (linear; black: darker alone): from 1.5 iris radii to the
+// edge, or wholly past `shade_to` fading in from `shade_from` (uv from the
+// centre). The white is drawn
 // `white_brightness` (0 to 2) as bright, the iris `iris_brightness`.
 struct EyeLook {
     float iris_radius = 0.15f;      // uv (0.02 to 0.5)
@@ -154,6 +156,8 @@ struct EyeLook {
     Vec3 shade_color{0.0f, 0.0f, 0.0f}; // 0 to 1
     float white_brightness = 1.0f;  // 0 to 2
     float iris_brightness = 1.0f;   // 0 to 2
+    float shade_from = 0.0f;        // uv from the centre (0 to shade_to)
+    float shade_to = 0.0f;          // uv (0.02 to 1; 0: from 1.5 iris radii to the edge, squared)
 };
 
 inline constexpr u32 k_no_hair_card_look = ~0u;

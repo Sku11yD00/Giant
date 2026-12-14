@@ -531,8 +531,10 @@ CcPart apply_cc_material(const CcMaterial& cc, std::string_view name, const std:
         eye.limbal_darkness = unit(cc.number("Limbus Dark Scale", 9.0) / 10.0, 0.0, 1.0);
         // Its ring's width: Character Creator's Limbus UV Width Color, in the uvs as its Iris UV
         // Radius is.
+        // Reallusion's Unity importer scales both by its Iris Scale, so the ring is the width of
+        // its 0.15 iris.
         if (const double width = cc.number("Limbus UV Width Color", -1.0); width >= 0.0) {
-            eye.limbal = unit(width / std::max(cc.number("Iris UV Radius", 0.15), 0.02), 0.0, 0.5);
+            eye.limbal = unit(width / 0.15, 0.0, 0.5);
         }
         // Character Creator draws the white and the iris dimmer than painted (ScleraBrightness,
         // Iris Color Brightness), the white darkening toward the corners toward its Eye Corner
@@ -540,12 +542,17 @@ CcPart apply_cc_material(const CcMaterial& cc, std::string_view name, const std:
         // its sclera's and iris's roughness.
         eye.white_brightness = unit(cc.number("ScleraBrightness", 1.0), 0.0, 2.0);
         eye.iris_brightness = unit(cc.number("Iris Color Brightness", 1.0), 0.0, 2.0);
+        // The corners' shade as its shader masks it: wholly that colour from Shadow Radius x
+        // Sclera UV Radius out from the eye's centre (uv), fading in from Shadow Hardness of that.
         if (const auto corner = cc.triple("Eye Corner Darkness Color", {-1.0, -1.0, -1.0}); corner[0] >= 0.0) {
             eye.shade_color = {unit(corner[0] / 255.0, 0.0, 1.0), unit(corner[1] / 255.0, 0.0, 1.0), unit(corner[2] / 255.0, 0.0, 1.0)};
+            eye.shade = 1.0f;
+            const double to = std::clamp(cc.number("Shadow Radius", 0.279) * cc.number("Sclera UV Radius", 0.93), 0.02, 1.0);
+            eye.shade_to = unit(to, 0.02, 1.0);
+            eye.shade_from = unit(to * std::clamp(cc.number("Shadow Hardness", 0.5), 0.0, 0.99), 0.0, 1.0);
         }
-        if (const double wet = std::min(cc.number("Sclera Roughness", 1.0), cc.number("_Iris Roughness", 1.0)); wet < 1.0) {
-            eye.cornea_roughness = unit(wet, 0.045, 1.0);
-        }
+        // (The cornea's: its iris's roughness, as the Blender importer's cornea.)
+        if (const double wet = cc.number("_Iris Roughness", -1.0); wet >= 0.0) eye.cornea_roughness = unit(wet, 0.045, 1.0);
         // (A cornea's mesh bulges over the iris itself: the look's own bulge only a little on top.)
         if (cornea) eye.bulge = 0.1f;
         material.metallic = 0.0f;
@@ -553,20 +560,11 @@ CcPart apply_cc_material(const CcMaterial& cc, std::string_view name, const std:
         material.eye = eye;
         break;
     }
-    case CcShader::eye_occlusion: part.hidden = true; break; // (the eye's own shade stands in)
-    case CcShader::tearline:
-        // The wet line along the lids: clear glass, its highlight at its _Roughness (0.25), bending
-        // nothing; a thin shell, so no shadow (glass casts none).
-        solid();
-        material.glass = true;
-        material.refraction = 0.0f;
-        material.base_color = {1.0f, 1.0f, 1.0f};
-        material.metallic = 0.0f;
-        material.roughness = unit(cc.number("_Roughness", 0.25), 0.05, 1.0);
-        maps = world::MaterialMaps{};
-        material.skin.reset();
-        material.eye.reset();
-        break;
+    case CcShader::eye_occlusion:
+    // (The tear line: a blended wet shell CC draws as a highlight alone. As glass it would turn on
+    // the glass passes, a full-screen pass and its targets, for every character, and blur the
+    // lid's edge: left out, a follow-up.)
+    case CcShader::tearline: part.hidden = true; break;
     case CcShader::teeth: {
         solid();
         material.metallic = 0.0f;

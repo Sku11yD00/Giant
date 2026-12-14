@@ -23,7 +23,7 @@ constexpr usize k_skin_gloss_word = 56 + SceneFrame::k_hair_key_more_words;
 // SceneFrame::eye_key's words a look: MaterialKey bits 29 to 40, then the k_eye_more_words from
 // k_eye_more_word (MaterialKey's last).
 constexpr usize k_eye_more_word = k_skin_gloss_word + 1;
-constexpr usize k_eye_more_words = 5;
+constexpr usize k_eye_more_words = 7;
 constexpr usize k_eye_key_words = 12 + k_eye_more_words;
 // A hair card look's key words: MaterialKey bits 42 to 51, then from k_hair_key_more on
 // (SceneFrame::k_hair_key_more_words of them: Character Creator's numbers and maps).
@@ -191,8 +191,8 @@ u32 material_index(const world::Material& m, SceneFrame& out, bool textured = fa
                                e.limbal_darkness, e.iris_color.x, e.iris_color.y, e.iris_color.z,
                                e.painted ? 1.0f : 0.0f, e.cornea_roughness, e.bulge, e.shade};
         std::memcpy(&key.bits[29], eye, sizeof(eye));
-        const float more[k_eye_more_words] = {e.shade_color.x, e.shade_color.y, e.shade_color.z, e.white_brightness,
-                                              e.iris_brightness};
+        const float more[k_eye_more_words] = {e.shade_color.x,      e.shade_color.y,     e.shade_color.z, e.white_brightness,
+                                              e.iris_brightness,    e.shade_from,        e.shade_to};
         std::memcpy(&key.bits[k_eye_more_word], more, sizeof(more));
     }
     std::array<u32, 3> hair_maps{TextureLibrary::k_no_ref, TextureLibrary::k_no_ref, TextureLibrary::k_no_ref};
@@ -317,6 +317,8 @@ u32 material_index(const world::Material& m, SceneFrame& out, bool textured = fa
                 look.shade_color = e.shade_color;
                 look.white_brightness = e.white_brightness;
                 look.iris_brightness = e.iris_brightness;
+                look.shade_from = e.shade_from;
+                look.shade_to = e.shade_to;
                 r.eye_look = static_cast<u32>(out.eye_looks.size());
                 out.eye_looks.push_back(look);
             }

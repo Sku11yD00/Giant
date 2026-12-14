@@ -741,7 +741,9 @@ struct EyeLook {
     float shade_color[3]; // linear
     float white_brightness;
     float iris_brightness;
-    float pad[3];
+    float shade_from;
+    float shade_to; // 0: the old shade
+    float pad;
 };
 static_assert(sizeof(EyeLook) == 80);
 inline constexpr u32 k_eye_look_bytes = 80; // resolve.slang's

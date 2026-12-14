@@ -91,6 +91,9 @@ gpu::EyeLook to_gpu(const EyeLook& look) {
     out.shade_color[2] = finite_in(look.shade_color.z, 0.0f, 1.0f, d.shade_color.z);
     out.white_brightness = finite_in(look.white_brightness, 0.0f, 2.0f, d.white_brightness);
     out.iris_brightness = finite_in(look.iris_brightness, 0.0f, 2.0f, d.iris_brightness);
+    out.shade_to = finite_in(look.shade_to, 0.0f, 1.0f, d.shade_to);
+    if (out.shade_to > 0.0f) out.shade_to = std::max(out.shade_to, 0.02f);
+    out.shade_from = finite_in(look.shade_from, 0.0f, out.shade_to, 0.0f);
     return out;
 }
 

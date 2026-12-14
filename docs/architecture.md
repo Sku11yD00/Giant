@@ -3337,14 +3337,17 @@ parts):
   the eyeball is the eye and the cornea no part. As Character Creator
   draws it: the white at "ScleraBrightness" and the iris at "Iris Color
   Brightness" (0.65 and 0.8 on the owner's character), the limbal ring
-  "Limbus UV Width Color" of "Iris UV Radius" wide, the white darkening
-  toward its corners to "Eye Corner Darkness Color" (bytes as linear),
-  and wet at the lesser of "Sclera Roughness" and "_Iris Roughness"
-  (0.045 at least). The lids' shade (`RLEyeOcclusion`, a blended shell)
-  is no part: the eye look's own shade stands in. What is no part is not
-  built, posed or counted. The tear line (`RLEyeTearline`) is clear glass
-  bending nothing, at its "_Roughness" (0.25): the wet glint along the
-  lids (glass blurs what is behind it by its roughness: a few pixels);
+  "Limbus UV Width Color" of its 0.15 iris wide (Reallusion's Unity
+  importer scales both by its iris scale), the white darkening toward its
+  corners to "Eye Corner Darkness Color" (bytes as linear) wholly from
+  "Shadow Radius" x "Sclera UV Radius" out from the centre, fading in
+  from "Shadow Hardness" of that, and wet at "_Iris Roughness" (0.045 at
+  least). The lids' shade and the tear line (`RLEyeOcclusion`,
+  `RLEyeTearline`: blended shells) are no parts: the eye look's own
+  shade stands in. (The tear line as glass would turn on the glass
+  passes, a full-screen pass and its targets, for every character, and
+  blur the lid's edge: a highlight-only shell is a follow-up.) What is no
+  part is not built, posed or counted;
 - skin's gloss: see "Skin at giant sizes";
 - teeth (`RLTeethGum`): non-metal, dimmed by the JSON's "Teeth
   Brightness" as its shader dims them, as rough as its "Front Roughness";

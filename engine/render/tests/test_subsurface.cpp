@@ -203,6 +203,10 @@ GIANT_TEST("eyes: an eye look for the GPU keeps its values in range, the default
         const gpu::EyeLook b = to_gpu(bright);
         GIANT_CHECK(b.white_brightness == 2.0f && b.iris_brightness == 0.0f);
         GIANT_CHECK(b.shade_color[0] == 1.0f && b.shade_color[1] == 0.5f && b.shade_color[2] == 0.0f);
+        GIANT_CHECK(b.shade_to == 0.0f && b.shade_from == 0.0f); // (the old shade)
+        bright.shade_to = 0.001f;
+        bright.shade_from = 0.5f;
+        GIANT_CHECK(to_gpu(bright).shade_to == 0.02f && to_gpu(bright).shade_from == 0.02f);
     }
     look.iris_radius = 9.0f;
     look.pupil_radius = 2.0f;

@@ -1436,6 +1436,7 @@ struct Eye {
     float3 shade_color;
     float white_brightness;
     float iris_brightness;
+    float corner;   // how much of the white's shade_color (0 to 1)
     float variance; // the cornea's normal's change over the pixel (specular anti-aliasing's)
 };
 
@@ -1460,6 +1461,7 @@ Eye eye_surface(Extras e, inout Hit s, float3 view, inout float3 n) {
     o.shade_color = float3(0.0, 0.0, 0.0);
     o.white_brightness = 1.0;
     o.iris_brightness = 1.0;
+    o.corner = 0.0;
     o.variance = 0.0;
     const uint look = (s.flags >> k_material_look_shift) & 255u;
     // (Seen from behind, a two-sided one: not an eye.)
@@ -1472,7 +1474,7 @@ Eye eye_surface(Extras e, inout Hit s, float3 view, inout float3 n) {
     const float4 b = asfloat(looks.Load4(at + 16)); // iris colour, painted
     const float4 c = asfloat(looks.Load4(at + 32)); // limbal darkness, cornea roughness, bulge, shade
     const float4 g = asfloat(looks.Load4(at + 48)); // shade colour, white's brightness
-    const float iris_brightness = asfloat(looks.Load(at + 64));
+    const float3 h = asfloat(looks.Load3(at + 64)); // iris's brightness, shade from, shade to
     const float radius = max(a.x, 1e-3);
     const float2 from_centre = (s.uv - 0.5) / radius;
     const float r = length(from_centre);
@@ -1500,7 +1502,10 @@ Eye eye_surface(Extras e, inout Hit s, float3 view, inout float3 n) {
     o.shade = c.w;
     o.shade_color = g.rgb;
     o.white_brightness = g.a;
-    o.iris_brightness = iris_brightness;
+    o.iris_brightness = h.x;
+    // (The shade: from 1.5 iris radii to the edge, squared; or Character Creator's, wholly from
+    // shade_to out (uv from the centre), fading in from shade_from.)
+    o.corner = h.z > 0.0 ? smoothstep(h.y, h.z + 1e-4, length(s.uv - 0.5)) : o.edge * o.edge;
     // Its normal turns by about bulge / radius a uv over the iris: a small
     // far eye's highlight is widened to its pixel, not left to flicker.
     const float turn = r < 1.05 ? c.z / radius : 0.0;
@@ -1522,10 +1527,10 @@ void eye_colors(Eye o, inout float3 base, inout float rough, inout float metal) 
         base = lerp(iris, base, smoothstep(0.97, 1.03, o.ring));
     }
     // (The white's and the iris's brightness, as Character Creator's eye draws them.)
-    base *= lerp(o.iris_brightness, o.white_brightness, smoothstep(0.97, 1.03, o.ring));
-    const float ring = smoothstep(1.0 - o.limbal, 1.0, o.ring) * (1.0 - smoothstep(1.0, 1.0 + 0.5 * o.limbal + 1e-3, o.ring));
+    base = min(base * lerp(o.iris_brightness, o.white_brightness, smoothstep(0.97, 1.03, o.ring)), 1.0);
+    const float ring = smoothstep(1.0 - o.limbal - 1e-3, 1.0, o.ring) * (1.0 - smoothstep(1.0, 1.0 + 0.5 * o.limbal + 1e-3, o.ring));
     base *= (1.0 - o.limbal_darkness * ring);
-    base *= lerp(float3(1.0, 1.0, 1.0), o.shade_color, o.shade * o.edge * o.edge);
+    base *= lerp(float3(1.0, 1.0, 1.0), o.shade_color, o.shade * o.corner);
     rough = o.roughness;
     metal = 0.0;
 }

@@ -1437,6 +1437,8 @@ GIANT_TEST("world: an eye saves and loads, only when set, is checked, and is nev
     eye.shade_color = {0.5f, 0.45f, 0.4f};
     eye.white_brightness = 0.65f;
     eye.iris_brightness = 0.8f;
+    eye.shade_from = 0.1f;
+    eye.shade_to = 0.25f;
     ball.material.eye = eye;
     scene.add(ball);
     scene.add(named("Rock"));
@@ -1476,7 +1478,8 @@ GIANT_TEST("world: an eye saves and loads, only when set, is checked, and is nev
     GIANT_CHECK(save_scene(sparse).find("white_brightness") == std::string::npos && save_scene(sparse).find("shade_color") == std::string::npos);
     for (const char* bad_eye : {R"({"iris_radius": 0.9})", R"({"iris_depth": 0.8})", R"({"iris_color": [1, 2, 0]})",
                                 R"({"iris_color": [1, 1]})", R"({"cornea_roughness": 0.01})", R"({"lashes": 1})",
-                                R"({"white_brightness": 3})", R"({"shade_color": [0, 0, 2]})"}) {
+                                R"({"white_brightness": 3})", R"({"shade_color": [0, 0, 2]})",
+                                R"({"shade_from": 0.3, "shade_to": 0.2})", R"({"shade_to": 0.01})"}) {
         Scene bad;
         const std::string json = std::string(R"({"format": "giant-scene", "version": 1, "entities": [{"id": 1, "material": {"eye": )") +
                                  bad_eye + "}}]}";
