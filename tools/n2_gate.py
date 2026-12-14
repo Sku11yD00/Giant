@@ -146,13 +146,13 @@ LIGHT_OFF = {"gi": False, "reflections": False, "screen_space_reflections": Fals
              "ambient_occlusion": False, "contact_shadows": False}
 REFLECTIONS_OFF = {"reflections": False}  # voxel cones and screen reflections
 # Passes timed on their own (the rest of the light's cost is inside "shading").
-LIGHT_PASSES = ("gi", "ambient occlusion", "contact shadows", "screen reflections")
+LIGHT_PASSES = ("gi", "bounce light", "ambient occlusion", "contact shadows", "screen reflections")
 
 
 def light_cost(editor, at, rounds=3):
     """GPU ms of global illumination, ambient occlusion, contact shadows and
     reflections at a camera stop, the median over `rounds`: their own passes
-    ("gi", "ambient occlusion", "contact shadows", "screen reflections")
+    ("gi", "bounce light", "ambient occlusion", "contact shadows", "screen reflections")
     plus what shading takes over shading without them, with reflections'
     share of it (the voxel cones and writing the screen reflections'
     inputs: shading with reflections over shading without) told apart from

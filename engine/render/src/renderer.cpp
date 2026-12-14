@@ -422,7 +422,7 @@ Renderer::~Renderer() {
           m_shadow_clear_pages, m_shadow_clear_words, m_light_clear, m_light_voxels, m_sky_view_pass,
           m_cloud_map_pass, m_cloud_shadow_pass, m_cloud_stir_pass, m_clouds_pass, m_cover_pass, m_sky_multi_pass, m_sky_aerial_pass,
           m_air_light_pass, m_sky_ambient_pass, m_skin, m_histogram_clear, m_histogram, m_bloom_down, m_bloom_up, m_post,
-          m_ao_gtao, m_ao_denoise, m_contact_pass, m_occlusion_pass, m_terrain_pass, m_foliage_grow, m_water_copy, m_water, m_particle_prepare, m_particle_draw, m_particle_composite,
+          m_ao_gtao, m_ao_denoise, m_bounce_pass, m_contact_pass, m_occlusion_pass, m_terrain_pass, m_foliage_grow, m_water_copy, m_water, m_particle_prepare, m_particle_draw, m_particle_composite,
           m_resolve_spread, m_resolve_direct_spread, m_subsurface_pass, m_hair_pose, m_hair_shadow_front,
           m_hair_shadow_sums, m_hair_light_pass, m_hair_front, m_hair_draw, m_hair_composite, m_hair_depth_pass,
           m_relief_step, m_relief_pick, m_relief_need, m_relief_emit, m_raster_relief[0], m_raster_relief[1],
@@ -447,6 +447,7 @@ Renderer::~Renderer() {
     m_device.destroy(m_particle_light);
     m_device.destroy(m_ao_raw);
     m_device.destroy(m_ao);
+    m_device.destroy(m_bounce_light);
     m_device.destroy(m_contact);
     m_device.destroy(m_occlusion);
     m_device.destroy(m_terrain_surface);
@@ -635,6 +636,7 @@ bool Renderer::init() {
     m_histogram = compute(shaders::histogram_cs(), "exposure: histogram");
     m_bloom_down = compute(shaders::bloom_down_cs(), "bloom: down");
     m_ao_gtao = compute(shaders::ao_gtao_cs(), "ambient occlusion");
+    m_bounce_pass = compute(shaders::resolve_bounce_cs(), "bounce light at half size");
     m_ao_denoise = compute(shaders::ao_denoise_cs(), "ambient occlusion: denoise");
     m_contact_pass = compute(shaders::ao_contact_cs(), "contact shadows");
     m_occlusion_pass = compute(shaders::occlusion_cs(), "character occlusion");
@@ -968,7 +970,7 @@ bool Renderer::init() {
           m_reflect, m_resolve_direct, m_shadow_vertex, m_shadow_clear_pages, m_shadow_clear_words, m_light_clear,
           m_light_voxels, m_sky_view_pass, m_cloud_map_pass, m_cloud_shadow_pass, m_cloud_stir_pass, m_clouds_pass, m_cover_pass,
           m_sky_multi_pass, m_sky_aerial_pass, m_air_light_pass, m_sky_ambient_pass, m_skin, m_histogram_clear, m_histogram,
-          m_bloom_down, m_bloom_up, m_post, m_ao_gtao, m_ao_denoise, m_contact_pass, m_occlusion_pass, m_terrain_pass, m_foliage_grow, m_water_copy,
+          m_bloom_down, m_bloom_up, m_post, m_ao_gtao, m_ao_denoise, m_bounce_pass, m_contact_pass, m_occlusion_pass, m_terrain_pass, m_foliage_grow, m_water_copy,
           m_water, m_particle_prepare, m_particle_draw, m_particle_composite, m_resolve_spread,
           m_resolve_direct_spread, m_subsurface_pass, m_hair_pose, m_hair_shadow_front, m_hair_shadow_sums,
           m_hair_light_pass, m_hair_front, m_hair_draw, m_hair_composite, m_hair_depth_pass, m_glass}) {
@@ -2139,6 +2141,9 @@ bool Renderer::ensure_targets(u32 width, u32 height, bool super, bool hdr) {
     m_ao_raw = {};
     m_ao = {};
     m_ao_ready = false;
+    m_device.destroy(m_bounce_light); // the frame's size: made again below
+    m_bounce_light = {};
+    m_bounce_ready = false;
     m_device.destroy(m_contact); // the frame's size: made again below
     m_contact = {};
     m_contact_ready = false;
@@ -2293,6 +2298,18 @@ bool Renderer::ensure_post_targets() {
     }
     m_ao_ready = m_ao_raw.valid() && m_ao.valid();
     ok = ok && m_ao_ready;
+    // Bounce light in a pass of its own: the frame's size.
+    if (!m_bounce_light.valid()) {
+        rhi::TextureDesc desc;
+        desc.width = m_width;
+        desc.height = m_height;
+        desc.format = rhi::Format::rgba16_float;
+        desc.usage = rhi::TextureUsage::sampled | rhi::TextureUsage::shader_write;
+        desc.name = "bounce light";
+        m_bounce_light = m_device.create_texture(desc);
+    }
+    m_bounce_ready = m_bounce_light.valid() && m_bounce_pass.valid();
+    ok = ok && m_bounce_light.valid();
     // Particles' sums: half the frame's size, as ambient occlusion's; the
     // light with them over it, the frame's size.
     for (rhi::TextureHandle* t : {&m_particle_accum, &m_particle_reveal, &m_particle_light}) {
@@ -6486,6 +6503,12 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
         m_stats.planar_reflector = mirror.reflector;
         m_stats.planar_water = mirror.water;
     }
+    // Bounce light in a pass of its own (the main view's alone: set after the mirror's shading,
+    // which works its own out).
+    const bool half_bounce = frame.settings.half_size_bounce && gi && lit_view && m_bounce_ready;
+    extras.bounce = half_bounce ? m_device.read_descriptor(m_bounce_light) : data.frame.descriptor;
+    extras.bounce_on = half_bounce ? 1u : 0u;
+    m_stats.half_size_bounce = half_bounce;
     const rhi::TransientMemory extras_memory = cmd.upload(bytes_of_one(extras));
     m_shading_extras = extras_memory; // the water's lighting too (this frame's)
     push.extras = extras_memory.data != nullptr ? extras_memory.descriptor : data.frame.descriptor;
@@ -6495,6 +6518,18 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     }
     if (m_glass_push == nullptr) m_glass_push = std::make_unique<gpu::ResolvePush>();
     *m_glass_push = push; // (draw_glass shades the glass's surfaces with the same)
+    if (half_bounce) {
+        // (resolve.slang's cs_bounce: shading's own push, its target in ps_glass's `behind`.)
+        cmd.begin_timing("bounce light");
+        cmd.barrier(m_bounce_light, rhi::ResourceState::shader_write);
+        gpu::ResolvePush bounce = push;
+        bounce.behind = m_device.write_descriptor(m_bounce_light);
+        cmd.set_pipeline(m_bounce_pass);
+        cmd.push(bounce);
+        cmd.dispatch((m_width + 7) / 8, (m_height + 7) / 8);
+        cmd.barrier(m_bounce_light, rhi::ResourceState::shader_read);
+        cmd.end_timing();
+    }
     // The light in the air (fog_light.slang), which shading's fog reads: from the sun's
     // shadows and the lamps, as shading has them.
     if (sky && m_air_light_on) {

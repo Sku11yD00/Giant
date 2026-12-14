@@ -623,21 +623,21 @@ GIANT_TEST("render: passes are timed on the GPU, in order") {
     };
     frame.settings.gpu_culling = false;
     s.draw(frame);
-    GIANT_CHECK(names() == (std::vector<std::string>{"streaming", "voxels", "gi", "raster", "multisampling", "ambient occlusion", "contact shadows", "shading", "screen reflections", "post",
+    GIANT_CHECK(names() == (std::vector<std::string>{"streaming", "voxels", "gi", "raster", "multisampling", "ambient occlusion", "contact shadows", "bounce light", "shading", "screen reflections", "post",
                                                      "anti-aliasing"}));
     frame.settings.gpu_culling = true;
     frame.settings.occlusion_culling = true;
     frame.settings.antialiasing = false;
     s.draw(frame);
     GIANT_CHECK(names() == (std::vector<std::string>{"streaming", "voxels", "gi", "culling", "raster", "HZB", "culling",
-                                                     "raster", "HZB", "shadows", "multisampling", "ambient occlusion", "contact shadows", "shading", "screen reflections", "post"}));
+                                                     "raster", "HZB", "shadows", "multisampling", "ambient occlusion", "contact shadows", "bounce light", "shading", "screen reflections", "post"}));
     GIANT_CHECK(s.renderer->last_stats().ambient_occlusion);
     // Ambient occlusion off, or a debug view: no pass.
     frame.settings.ambient_occlusion = false;
     s.draw(frame);
     GIANT_CHECK(!s.renderer->last_stats().ambient_occlusion);
     GIANT_CHECK(names() == (std::vector<std::string>{"streaming", "voxels", "gi", "culling", "raster", "HZB", "culling",
-                                                     "raster", "HZB", "shadows", "multisampling", "contact shadows", "shading", "screen reflections", "post"}));
+                                                     "raster", "HZB", "shadows", "multisampling", "contact shadows", "bounce light", "shading", "screen reflections", "post"}));
     frame.settings.ambient_occlusion = true;
     frame.settings.ambient_occlusion_radius = NAN; // (kept in range)
     frame.settings.debug_view = DebugView::clusters;
@@ -655,14 +655,14 @@ GIANT_TEST("render: passes are timed on the GPU, in order") {
     s.draw(frame);
     GIANT_CHECK(!s.renderer->last_stats().contact_shadows);
     GIANT_CHECK(names() == (std::vector<std::string>{"streaming", "voxels", "gi", "culling", "raster", "HZB", "culling",
-                                                     "raster", "HZB", "shadows", "multisampling", "ambient occlusion", "shading", "screen reflections", "post"}));
+                                                     "raster", "HZB", "shadows", "multisampling", "ambient occlusion", "bounce light", "shading", "screen reflections", "post"}));
     frame.settings.contact_shadows = true;
     // Screen reflections: timed apart from shading, only when on.
     frame.settings.screen_space_reflections = false;
     s.draw(frame);
     GIANT_CHECK(names() == (std::vector<std::string>{"streaming", "voxels", "gi", "culling", "raster", "HZB", "culling",
                                                      "raster", "HZB", "shadows", "multisampling", "ambient occlusion", "contact shadows",
-                                                     "shading", "post"}));
+                                                     "bounce light", "shading", "post"}));
     frame.settings.screen_space_reflections = true;
     frame.settings.debug_view = DebugView::clusters;
     s.draw(frame);
@@ -694,13 +694,13 @@ GIANT_TEST("render: skin spreads its light in a pass of its own after shading, w
     s.draw(frame);
     GIANT_CHECK(s.renderer->last_stats().subsurface_scattering);
     GIANT_CHECK(names() == (std::vector<std::string>{"streaming", "voxels", "gi", "raster", "multisampling", "ambient occlusion",
-                                                     "contact shadows", "shading", "subsurface scattering",
+                                                     "contact shadows", "bounce light", "shading", "subsurface scattering",
                                                      "screen reflections", "post"}));
     // Without screen reflections: straight on to post.
     frame.settings.screen_space_reflections = false;
     s.draw(frame);
     GIANT_CHECK(names() == (std::vector<std::string>{"streaming", "voxels", "gi", "raster", "multisampling", "ambient occlusion",
-                                                     "contact shadows", "shading", "subsurface scattering", "post"}));
+                                                     "contact shadows", "bounce light", "shading", "subsurface scattering", "post"}));
     frame.settings.screen_space_reflections = true;
     // The setting off, a debug view, no looks, or a look past them: no pass.
     frame.settings.subsurface_scattering = false;
@@ -2309,6 +2309,28 @@ GIANT_TEST("render: d3d12 global illumination bounces colour and shuts out the s
         const u32 open = column(-4.0);
         GIANT_CHECK(std::abs(at(lit, open, y, 1) - at(flat, open, y, 1)) <= at(flat, open, y, 1) / 8 + 2);
     }
+    // The bounce light worked out at half size (the default) and taken up by the pixels round
+    // each, against every pixel its own: the same picture, but for a level here and there (the
+    // light changes over metres; a pixel at the wall's edge works its own out).
+    GIANT_CHECK(st.half_size_bounce);
+    frame.settings.half_size_bounce = false;
+    const auto own = draw(true);
+    GIANT_CHECK(!renderer->last_stats().half_size_bounce);
+    frame.settings.half_size_bounce = true;
+    if (own.size() == lit.size() && lit.size() == k_w * k_h * 4) {
+        int most = 0;
+        double total = 0.0;
+        for (usize i = 0; i < lit.size(); ++i) {
+            if (i % 4 == 3) continue;
+            const int d = std::abs(int{lit[i]} - int{own[i]});
+            most = std::max(most, d);
+            total += d;
+        }
+        const double mean = total / (static_cast<double>(k_w) * k_h * 3.0);
+        std::printf("half size bounce against each pixel's own: largest step %d, mean %.3f levels\n", most, mean);
+        GIANT_CHECK(most <= 6);
+        GIANT_CHECK(mean <= 0.5);
+    }
     // The light alone: plain white-grey surfaces, open ground grey and lit.
     frame.settings.debug_view = DebugView::lighting;
     const auto light_only = draw(true);
@@ -3226,12 +3248,12 @@ GIANT_TEST("render: the sky's passes run before shading in lit views, the clouds
     frame.sky.on = true;
     st = s.draw(frame); // no cover: the air alone
     GIANT_CHECK(st.sky && st.physical_sky && !st.clouds && !st.cloud_shadows);
-    GIANT_CHECK(names() == (std::vector<std::string>{"streaming", "voxels", "gi", "raster", "multisampling", "sky", "ambient occlusion", "contact shadows", "air light", "shading", "screen reflections", "post"}));
+    GIANT_CHECK(names() == (std::vector<std::string>{"streaming", "voxels", "gi", "raster", "multisampling", "sky", "ambient occlusion", "contact shadows", "bounce light", "air light", "shading", "screen reflections", "post"}));
     // The physical sky's passes run inside "sky"; off, the single-scattered sky and the flat ambient colours.
     frame.settings.physical_sky = false;
     st = s.draw(frame);
     GIANT_CHECK(st.sky && !st.physical_sky);
-    GIANT_CHECK(names() == (std::vector<std::string>{"streaming", "voxels", "gi", "raster", "multisampling", "sky", "ambient occlusion", "contact shadows", "air light", "shading", "screen reflections", "post"}));
+    GIANT_CHECK(names() == (std::vector<std::string>{"streaming", "voxels", "gi", "raster", "multisampling", "sky", "ambient occlusion", "contact shadows", "bounce light", "air light", "shading", "screen reflections", "post"}));
     frame.settings.physical_sky = true;
     frame.settings.aerial_distance = NAN; // (kept in range)
     st = s.draw(frame);
@@ -3241,7 +3263,7 @@ GIANT_TEST("render: the sky's passes run before shading in lit views, the clouds
     st = s.draw(frame);
     GIANT_CHECK(st.sky && st.clouds && st.cloud_shadows);
     GIANT_CHECK(names() ==
-                (std::vector<std::string>{"streaming", "voxels", "gi", "raster", "multisampling", "sky", "clouds", "ambient occlusion", "contact shadows", "air light", "shading", "screen reflections", "post"}));
+                (std::vector<std::string>{"streaming", "voxels", "gi", "raster", "multisampling", "sky", "clouds", "ambient occlusion", "contact shadows", "bounce light", "air light", "shading", "screen reflections", "post"}));
     // Settings turn them off; a sun below the horizon casts no cloud shadows.
     frame.settings.cloud_shadows = false;
     st = s.draw(frame);

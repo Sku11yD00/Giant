@@ -681,8 +681,15 @@ struct ResolveExtras {
     // shadows' x and y axes), the ball's radius with the edge's width, metres, and that width
     // (0: none). Points under it look for her high above them, for an edge that wide.
     float shadow_giant[4];
+    // Bounce light from its own pass (RenderSettings::half_size_bounce): resolve.slang's
+    // cs_bounce's light and trust for each pixel (rgba16_float, the frame's size; bounce_on 0:
+    // none, each pixel works its own out).
+    u32 bounce;
+    u32 pad_bounce_where;
+    u32 bounce_on;
+    u32 pad_bounce;
 };
-static_assert(sizeof(ResolveExtras) == 496);
+static_assert(sizeof(ResolveExtras) == 512);
 
 // A hair card look (render::HairCardLook, cleaned): resolve.slang's
 // hair_cards.

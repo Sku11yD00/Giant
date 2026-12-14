@@ -1011,6 +1011,12 @@ struct RenderSettings {
     // comes from the open direction there (the bent normal).
     bool ambient_occlusion = true;
     float ambient_occlusion_radius = 1.0f;
+    // Bounce light (gi) for what each pixel shows worked out in a pass of its own
+    // (resolve.slang's cs_bounce), once for each 2 x 2 pixels, and taken up by the pixels about
+    // each that show the same surface (within half a voxel, facing alike); a pixel none of whose
+    // nearest match works its own out. The same light (it changes over metres), a quarter of the
+    // lookups, and out of the shading pass. Off: shading works each pixel's out itself.
+    bool half_size_bounce = true;
     // Contact shadows (lit views): the small shadows the sun's shadow maps
     // are too coarse for (a cup on a table, grass blades on the ground,
     // the crease under a rock), from this frame's depth marched towards
@@ -1652,6 +1658,7 @@ struct RenderStats {
     bool planar_water = false;       // the view drawn is water's surface's
     bool air_light = false;          // the light in the air (light shafts, lamps in fog) worked out
     bool ambient_occlusion = false;  // GTAO on
+    bool half_size_bounce = false;   // bounce light worked out at half size (RenderSettings::half_size_bounce)
     bool contact_shadows = false;    // the sun's contact shadows marched
     bool subsurface_scattering = false; // skin's light spread this frame
     u32 occluders = 0;               // characters' capsules shading the light round them
@@ -2453,6 +2460,11 @@ private:
     u32 m_ao_width = 0;
     u32 m_ao_height = 0;
     bool m_ao_ready = false;     // its textures made for this size
+    // Bounce light in a pass of its own (RenderSettings::half_size_bounce; resolve.slang's
+    // cs_bounce): each pixel's light and its trust (rgba16_float), the frame's size.
+    rhi::PipelineHandle m_bounce_pass;
+    rhi::TextureHandle m_bounce_light;
+    bool m_bounce_ready = false;
     rhi::PipelineHandle m_contact_pass; // contact shadows (ao.slang's cs_contact)
     rhi::TextureHandle m_contact;       // the sun let through, full size
     bool m_contact_ready = false;
