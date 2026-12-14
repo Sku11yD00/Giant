@@ -36,12 +36,12 @@ struct SamplesPush {
     uint visible;        // read: the visible list ((instance, cluster) entries)
     uint visible_offset;
     uint surfaces;       // of a pixel that are listed to be shaded, its own with them (2 to 4)
-    uint instances;      // read: the instance buffer and the materials, to tell a leaf's samples
+    uint instances;      // read: the instance buffer and the materials, to tell a leaf's or a hair card's samples
     uint instance_offset;
     uint materials;
     uint material_offset;
     uint material_count;
-    uint leaves;         // 1: leaves are told (0 where the buffers are not there)
+    uint layered;        // what is told (0 where the buffers are not there): k_layered_leaves, k_layered_hair
 };
 ConstantBuffer<SamplesPush> push : register(b0);
 
@@ -59,9 +59,25 @@ static const float k_same_surface = 0.005;
 // leaf (the sky or a branch with leaves across it) lists one leaf among its others at most, the
 // one with the most samples: the rest of what it holds (a wall's edge, a wire, the sky) is listed
 // as anywhere, and the leaves left out are lit much as the one shaded.
+//
+// Hair on cards (a material with a hair card look) is told the same way, and for the same reason:
+// a hairstyle is layer on layer of cut-out cards a few millimetres apart (centimetres on a giant,
+// whose layers lie as far apart against her head as a person's against theirs), so where the
+// cut-out keeps part of a pixel the card behind shows through and nearly every pixel of the hair
+// was an edge of three hair surfaces, each shaded in full (sun shadow, strand highlights, lamps):
+// three shadings a pixel over most of it (the owner's machine, 2026-12-13: 12 ms of shading at
+// 4K with a giant's hair over half the screen). The layers of one hairstyle are lit
+// alike (one look, the same light a few centimetres apart), so they are one surface, as leaves
+// are: the cut-out still smooths the hair's edge against what it is not (a face, a shoulder, the
+// sky), and the edges of strands over strands are as sharp as the cut-out, which the hair cards'
+// docs always meant (architecture.md, "Hair on cards"). RenderSettings::multisampling_hair_layers
+// turns it off, to compare.
 static const float k_leaf_depth = 0.02;
 static const uint k_material_bytes = 64; // gpu::Material; flags at +48, canopy at +60
 static const uint k_material_two_sided = 2u;
+static const uint k_material_hair_cards = 32u; // gpu::k_material_hair_cards
+static const uint k_layered_leaves = 1u;       // gpu::k_layered_leaves
+static const uint k_layered_hair = 2u;         // gpu::k_layered_hair
 
 [shader("vertex")]
 float4 vs_main(uint vertex_id : SV_VertexID) : SV_Position {
@@ -107,17 +123,18 @@ Sorted sorted<let N : uint>(int2 pixel) {
     }
     // Each sample's instance (nothing drawn: none).
     uint instance[N];
-    bool leafy[N]; // a leaf's (a two-sided material with `canopy`)
+    bool leafy[N]; // in layers: a leaf's (a two-sided material with `canopy`) or a hair card's
     [unroll] for (uint i = 0; i < N; ++i) {
         instance[i] = 0xFFFFFFFFu;
         leafy[i] = false;
         if (v[i].x != 0u) {
             instance[i] = read_buffer(push.visible).Load(push.visible_offset + (v[i].x - 1u) * 8u);
-            if (push.leaves != 0u) {
+            if (push.layered != 0u) {
                 const uint material = read_buffer(push.instances).Load(push.instance_offset + instance[i] * k_instance_bytes + 52u) & 0x7FFFFFFFu;
                 const uint look = read_buffer(push.materials).Load(push.material_offset + min(material, push.material_count) * k_material_bytes + 48u);
                 const float canopy = asfloat(read_buffer(push.materials).Load(push.material_offset + min(material, push.material_count) * k_material_bytes + 60u));
-                leafy[i] = canopy > 0.0 && (look & k_material_two_sided) != 0u;
+                leafy[i] = ((push.layered & k_layered_leaves) != 0u && canopy > 0.0 && (look & k_material_two_sided) != 0u) ||
+                           ((push.layered & k_layered_hair) != 0u && (look & k_material_hair_cards) != 0u);
             }
         }
     }

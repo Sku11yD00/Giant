@@ -3117,7 +3117,8 @@ void Renderer::sort_samples(rhi::CommandList& cmd, const FrameData& data, bool g
     push.materials = data.materials.descriptor != rhi::k_no_descriptor ? data.materials.descriptor : data.frame.descriptor;
     push.material_offset = data.materials.offset;
     push.material_count = data.material_count;
-    push.leaves = data.instances.descriptor != rhi::k_no_descriptor && data.materials.descriptor != rhi::k_no_descriptor ? 1u : 0u;
+    const bool tables = data.instances.descriptor != rhi::k_no_descriptor && data.materials.descriptor != rhi::k_no_descriptor;
+    push.layered = !tables ? 0u : gpu::k_layered_leaves | (m_sample_hair_layers ? gpu::k_layered_hair : 0u);
     if (gpu && m_cull.visible.valid()) {
         cmd.barrier(m_cull.visible, rhi::ResourceState::shader_read);
         push.visible = m_device.read_descriptor(m_cull.visible);
@@ -4690,6 +4691,7 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     }
     m_multisampled = ensure_sample_targets(!settings.multisampling ? 0u : settings.multisampling_samples == 8 ? 8u : 4u) != 0;
     m_sample_surfaces = settings.multisampling_surfaces;
+    m_sample_hair_layers = settings.multisampling_hair_layers;
     // The frame's pixels down one of the target's, and the view's shape:
     // the target's own (the two sides round apart, so the frame's pixels
     // may be a hair off square; what the caller lays over the target with
@@ -5225,7 +5227,14 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
                              m_sky_ambient.valid() && !m_sky_failed;
     k.sky_ambient = sky_ambient ? m_device.read_descriptor(m_sky_ambient) : 0u;
     k.sky_flags = sky_ambient ? 1u : 0u;
-    k.tone_mapper = settings.tone_mapper == ToneMapper::agx ? 1u : 0u;
+    k.tone_mapper = static_cast<u32>(settings.tone_mapper) < k_tone_mapper_count ? static_cast<u32>(settings.tone_mapper) : 0u;
+    // (Kept in range, NaN to the default: a bad value never blacks the image out.)
+    const auto in_range = [](float v, float lo, float hi, float fallback) {
+        return v >= lo && v <= hi ? v : (v < lo ? lo : (v > hi ? hi : fallback));
+    };
+    k.tone[0] = in_range(settings.tone_white, 0.5f, 64.0f, 6.0f);
+    k.tone[1] = in_range(settings.tone_contrast, 0.5f, 2.0f, 1.0f);
+    k.tone[2] = in_range(settings.tone_saturation, 0.0f, 2.0f, 1.0f);
     k.exposure = update_exposure(frame, lit_view);
     k.debug_view = static_cast<u32>(settings.debug_view);
     k.threshold = lod_error_of(settings) * m_super_scale; // (in the frame's pixels)
@@ -7364,7 +7373,7 @@ void Renderer::post(rhi::CommandList& cmd, const FrameData& data, const FrameInp
     push.target = 0;
     push.width = m_width;
     push.height = m_height;
-    push.flags = (settings.tone_mapper == ToneMapper::agx ? 2u : 0u) | (bloom ? 4u : 0u);
+    push.flags = bloom ? 4u : 0u; // (the tone mapper and its look: from the frame's constants)
     push.strength = strength;
     push.levels = static_cast<float>(k_bloom_levels);
     cmd.push(push);

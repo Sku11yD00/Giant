@@ -33,6 +33,7 @@
 #include "giant/anim/player.h"
 #include "giant/core/types.h"
 #include "giant/geometry/clusters.h"
+#include "giant/geometry/soft_parts.h"
 #include "giant/render/renderer.h"
 #include "giant/world/scene.h"
 
@@ -71,6 +72,7 @@ public:
         std::vector<std::string> clip_file_names;
         std::vector<float> joint_radius; // per joint, for anim::pose_bounds
         std::vector<anim::BoneCapsule> capsules; // hit shapes round the bones (joint space)
+        std::vector<geometry::SoftPart> soft_parts; // buttocks, belly, thighs: sprung by morphs (jiggle.h)
         std::vector<anim::BoneHull> hulls;       // the feet's, toes and heel in (joint space): their limb bodies (LimbState)
         float thickest_capsule = 0.0f;           // the widest of their radii
         std::vector<Mat4> rest_model;            // each joint's model matrix in the rest pose
