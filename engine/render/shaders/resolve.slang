@@ -2423,6 +2423,15 @@ VoxelWorld bounce_world(Extras e) {
     return w;
 }
 
+// How much point k of the four about a pixel (k & 1 a step across, k >> 1 one down) counts for it: as
+// far between them as it lies (a pixel in line with two points takes only those, half each), so
+// light across flat ground changes evenly from point to point, with no steps.
+float bounce_weight(uint2 odd, uint k) {
+    const float across = odd.x != 0u ? 0.5 : ((k & 1u) == 0u ? 1.0 : 0.0);
+    const float down = odd.y != 0u ? 0.5 : ((k >> 1u) == 0u ? 1.0 : 0.0);
+    return across * down;
+}
+
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void cs_bounce(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID, uint index : SV_GroupIndex) {
@@ -2470,17 +2479,26 @@ void cs_bounce(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID, uint i
         // First the points on its own triangle: one plane, its side, a pixel or two away; the
         // light without looking the surface up at all.
         const uint2 vis = read_texture_uint2(push.vis).Load(int3(int2(pixel), 0));
+        // (Only while those points lie close together: then the pixel between them does too.)
         float3 same_sum = float3(0.0, 0.0, 0.0);
         float same_trust = 0.0;
         float same_count = 0.0;
+        float3 low = float3(1e30, 1e30, 1e30);
+        float3 high = float3(-1e30, -1e30, -1e30);
         [unroll] for (uint k = 0; k < 4; ++k) {
             const uint i = (home.y + (k >> 1u)) * 5u + home.x + (k & 1u);
             const float4 got = gs_bounce_light[i];
-            if (vis.x != 0u && all(gs_bounce_vis[i] == vis) && got.w > 0.0) {
-                same_sum += got.rgb * got.w;
-                same_trust += got.w;
-                same_count += 1.0;
+            const float near = bounce_weight(odd, k);
+            if (near > 0.0 && vis.x != 0u && all(gs_bounce_vis[i] == vis) && got.w > 0.0) {
+                same_sum += got.rgb * (got.w * near);
+                same_trust += got.w * near;
+                same_count += near;
+                low = min(low, gs_bounce_at[i].xyz);
+                high = max(high, gs_bounce_at[i].xyz);
             }
+        }
+        if (same_count > 0.0 && length(high - low) > max(k_bounce_near, k_bounce_far * length(low))) {
+            same_count = 0.0;
         }
         float3 world;
         float3 n;
@@ -2498,7 +2516,8 @@ void cs_bounce(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID, uint i
             [unroll] for (uint k = 0; k < 4; ++k) {
                 const uint i = (home.y + (k >> 1u)) * 5u + home.x + (k & 1u);
                 const float4 at = gs_bounce_at[i];
-                if (asuint(at.w) == 0u) {
+                const float near = bounce_weight(odd, k);
+                if (near <= 0.0 || asuint(at.w) == 0u) {
                     continue;
                 }
                 const float3 an = unpack_vertex_normal(asuint(at.w));
@@ -2509,9 +2528,9 @@ void cs_bounce(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID, uint i
                 if (got.w <= 0.0) {
                     continue; // (it saw nothing: the pixel looks for itself, a window's edge may lie between)
                 }
-                sum += got.rgb * got.w;
-                trust += got.w;
-                count += 1.0;
+                sum += got.rgb * (got.w * near);
+                trust += got.w * near;
+                count += near;
             }
             if (count > 0.0) {
                 const float4 bounce = float4(sum / trust, trust / count);
