@@ -78,6 +78,7 @@ static const uint k_material_hair_cards = 32u; // gpu::k_material_hair_cards (it
 static const uint k_material_skin_sized = 128u; // gpu::k_material_skin_sized (its scatter times the instance's largest scale)
 static const uint k_material_glass = 64u;     // gpu::k_material_glass (how far it bends what is behind it in translucency's place)
 static const uint k_material_look_shift = 8u;
+static const uint k_material_blades = 0x10000u; // gpu::k_material_blades (GPU foliage's two-sided: shaded as leaves)
 static const uint k_no_texture = 0xFFFFFFFFu; // rhi::k_no_descriptor
 
 
@@ -1787,7 +1788,11 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
     // sun (that serves its lit face, or the sun through it where it faces away), and without the
     // soft edge, which costs the most where shadows are all edge and shows the least on things a
     // hand wide. (A crown as one closed mesh with `canopy` is not this: it keeps its soft shadows.)
-    const bool leaf = canopy > 0.0 && (material_flags & k_material_two_sided) != 0u && !lobes.hair;
+    // GPU foliage's blades (k_material_blades: grass and the like, a field of them) likewise.
+    // (But a blade, the own surface of a pixel, keeps the soft edge: a field is ground-sized, and a
+    // hard edge on the grass beside the ground's soft one is the sharp and blurred mix seen as wrong.)
+    const bool blade = (material_flags & k_material_blades) != 0u && !lobes.hair;
+    const bool leaf = ((canopy > 0.0 && (material_flags & k_material_two_sided) != 0u) || blade) && !lobes.hair;
     const bool leaf_away = leaf && dot(surface_n, f.sun_direction.xyz) < 0.0;
     // (Hair cards are lit from either side: shadowed on the sun's.)
     const float3 sun_side = lobes.hair ? hair_shadow_side(surface_n, f.sun_direction.xyz)
@@ -1811,7 +1816,7 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
     if (!same_face) {
         // (An edge pixel's other surfaces, a share of a pixel each: 4 taps, not 16. Under trees most
         // pixels are edges: the owner's PC at 4K, 2026-12-12, multisampling a third of the shading pass.)
-        sun = sun_visibility(extras.shadows, s.shadow_world, sun_side, f.sun_direction.xyz, pixel_size * shown_pixels(f), !leaf && own,
+        sun = sun_visibility(extras.shadows, s.shadow_world, sun_side, f.sun_direction.xyz, pixel_size * shown_pixels(f), (!leaf || blade) && own,
                              own || lobes.hair, steepest);
         shadow_seen = f.debug_view == k_view_shadow_filter ? g_shadow_filter : g_shadow_search; // (this lookup's)
     }
@@ -2034,7 +2039,7 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
         o.subsurface = float4(min(spread_light * through, float3(60000.0, 60000.0, 60000.0)), scatter);
     }
     const float screen_weight =
-        (extras.reflect_on & 2u) != 0u && !lobes.hair
+        (extras.reflect_on & 2u) != 0u && !lobes.hair && !blade // (blades: wet grass shows no images, a ray a blade a pixel)
             ? saturate((((extras.reflect_on & 4u) != 0u ? k_glossy_reflection_rough : k_screen_reflection_rough) - rough) /
                        k_reflection_fade) *
                   (1.0 - planar) // (a mirror has its image)

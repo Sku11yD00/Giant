@@ -73,6 +73,15 @@ static const float k_same_surface = 0.005;
 // docs always meant (architecture.md, "Hair on cards"). RenderSettings::multisampling_hair_layers
 // turns it off, to compare.
 static const float k_leaf_depth = 0.02;
+// GPU foliage's blades (a two-sided material the renderer marks gpu::k_material_blades: grass,
+// ferns, the clumps foliage.slang grows): leaves too, and more so: a field's clumps overlap, so
+// samples of any two blades of one material this near in depth (k_blade_depth: clumps a few
+// tenths of a metre apart, seen from a few metres) are one surface, whatever instance each is of
+// (one clump of grass lit as the next; a flower among grass stays its own). Without it every pixel of a field was an edge of three
+// blades, shaded three times over (the owner's machine, 2026-12-13, 4K: grass cost 5 to 10 ms
+// of shading). Their edge against the ground, a stone or the sky is as smooth as before.
+static const uint k_material_blades = 0x10000u; // gpu::k_material_blades
+static const float k_blade_depth = 0.06;
 static const uint k_material_bytes = 64; // gpu::Material; flags at +48, canopy at +60
 static const uint k_material_two_sided = 2u;
 static const uint k_material_hair_cards = 32u; // gpu::k_material_hair_cards
@@ -123,17 +132,23 @@ Sorted sorted<let N : uint>(int2 pixel) {
     }
     // Each sample's instance (nothing drawn: none).
     uint instance[N];
-    bool leafy[N]; // in layers: a leaf's (a two-sided material with `canopy`) or a hair card's
+    bool leafy[N]; // in layers: a leaf's (a two-sided material with `canopy`), a blade's or a hair card's
+    bool blade[N]; // a blade's (k_material_blades)
+    uint blade_material[N];
     [unroll] for (uint i = 0; i < N; ++i) {
+        blade_material[i] = 0u;
         instance[i] = 0xFFFFFFFFu;
         leafy[i] = false;
+        blade[i] = false;
         if (v[i].x != 0u) {
             instance[i] = read_buffer(push.visible).Load(push.visible_offset + (v[i].x - 1u) * 8u);
             if (push.layered != 0u) {
                 const uint material = read_buffer(push.instances).Load(push.instance_offset + instance[i] * k_instance_bytes + 52u) & 0x7FFFFFFFu;
                 const uint look = read_buffer(push.materials).Load(push.material_offset + min(material, push.material_count) * k_material_bytes + 48u);
                 const float canopy = asfloat(read_buffer(push.materials).Load(push.material_offset + min(material, push.material_count) * k_material_bytes + 60u));
-                leafy[i] = ((push.layered & k_layered_leaves) != 0u && canopy > 0.0 && (look & k_material_two_sided) != 0u) ||
+                blade[i] = (push.layered & k_layered_leaves) != 0u && (look & k_material_blades) != 0u;
+                blade_material[i] = material;
+                leafy[i] = blade[i] || ((push.layered & k_layered_leaves) != 0u && canopy > 0.0 && (look & k_material_two_sided) != 0u) ||
                            ((push.layered & k_layered_hair) != 0u && (look & k_material_hair_cards) != 0u);
             }
         }
@@ -152,8 +167,10 @@ Sorted sorted<let N : uint>(int2 pixel) {
                     const float carried = z[j] + dot(slope[j], place[i] - place[j]);
                     same = abs(z[i] - carried) <= k_same_surface * max(z[i], z[j]);
                     if (!same && leafy[i] && leafy[j]) {
-                        same = abs(z[i] - z[j]) <= k_leaf_depth * max(z[i], z[j]);
+                        same = abs(z[i] - z[j]) <= (blade[i] && blade[j] ? k_blade_depth : k_leaf_depth) * max(z[i], z[j]);
                     }
+                } else if (!same && blade[i] && blade[j] && blade_material[i] == blade_material[j]) {
+                    same = abs(z[i] - z[j]) <= k_blade_depth * max(z[i], z[j]);
                 }
                 if (same) {
                     leader[i] = j;
