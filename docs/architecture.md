@@ -956,7 +956,8 @@ an offline cooker can use it without a device.
   Leaves made as triangles of their own (a two-sided material with
   `canopy`: "Trees made from rules") are sorted apart, for by the rule
   above each leaf is a surface and a crown's every pixel an edge of
-  three: samples of one such instance within 2% in depth of its first
+  three (and hair on cards with them, layer on layer of cut-out cards:
+  "Hair on cards"): samples of one such instance within 2% in depth of its first
   are one surface (shown by the triangle most of them see, at its
   depth), a pixel whose own surface is a leaf lists one other at
   most, and one whose own surface is no leaf lists one leaf among its
@@ -2220,12 +2221,36 @@ cut into tiles, one per world cell, kept in `Scene::terrain`:
     Lamps' light and what glows are added after it and keep their colour.
     Without it a moonlit field came out teal and walls lime, auto exposure
     lifting the sky's blue light on green as if it were day.
-  - **Tone mapping** (`tone_mapper`): Khronos PBR Neutral (default: base
-    colours true until highlights roll off) or AgX (Wrensch's fit of
-    Sobotka's: very bright colours go gently over to white). Middle grey
-    (0.18) shows as about sRGB 105 under PBR Neutral, 129 under AgX. It writes the sRGB image SMAA then
-    smooths. The dust over a flat background (no sky) is tone mapped in
-    shading, with the same tone mapper (`FrameConstants::tone_mapper`).
+  - **Tone mapping** (`tone_mapper`, `shaders/tone_map.slang`): fourteen
+    built-in curves, the ones the big engines ship: Khronos PBR Neutral
+    (default: base colours true until highlights roll off), AgX
+    (Wrensch's fit of Sobotka's: very bright colours go gently over to
+    white) and its Blender looks punchy and golden, ACES (Hill's fit, as
+    Godot and Unity have it) and ACES fast (Narkowicz's, the one most
+    games used, its input scaled by 0.6 as he gives it), Filmic (Hable's, Uncharted 2), Gran Turismo
+    (Uchimura's), Lottes (AMD's), Reinhard (extended) and Reinhard on luminance
+    (hue kept), Unreal classic (Unreal Engine 3's curve, its gamma taken
+    out), Linear (clipped) and an exposure check (Filament's display
+    range: one-stop colour bands, cyan middle grey; no look). Middle grey
+    (0.18) shows as about sRGB 105 under PBR Neutral, 129 under AgX. The
+    look: `tone_white` (the exposed light that comes out white with ACES,
+    Filmic, Lottes and both Reinhards; 0.5 to 64, default 6), `tone_contrast` (stops
+    from middle grey scaled before the curve, 0.5 to 2) and
+    `tone_saturation` (after it, 0 to 2); contrast is per channel, so
+    it moves saturation a little too, as a film's does. Light is held
+    under 65504 before any curve, so a blazing highlight never makes
+    inf / inf. Bad values (NaN, out of range)
+    are clamped or fall back on the CPU. The curve and look go in the
+    frame constants (`FrameConstants::tone_mapper`, `tone`), and every
+    place that tone maps (post, the dust over a flat background, hair and
+    particles over what is shown as it is) calls `tone_map_frame`, a
+    branch on a uniform: switching curves while the game runs makes no
+    pipeline and costs nothing (the editor's Lighting panel has a Look
+    section that does it live). It writes the sRGB image SMAA then
+    smooths. Tony McMapface and Blender's old Filmic need lookup tables
+    and are not built in yet. The look is view state, as all render
+    settings are (not saved with the scene yet; not undoable: the panel's
+    Reset look restores it).
 
   `RenderStats` (`last_frame.exposure` over MCP) gives the multiplier
   used, whether a measurement has come back and the scene's brightness in
@@ -2691,8 +2716,14 @@ along walls, walking up steps, sticking to the floor going down them and
 sliding off slopes over its limit. Jolt keeps the speed it was asked for,
 not the one it got, so the character keeps both: how it really moved (a
 wall stops it) and its own speed up or down (so a step up is never taken
-for a leap). A kinematic body inside it lets rays and falling things meet
-it. `PhysicsWorld::clear` keeps characters, made again where they were.
+for a leap). Walking up a slope it can stand on that also leans sideways (a giant's
+instep), it is asked a little further into the slope across (by the
+contact's normal; not on a jump's step, not down a slope): Jolt takes
+the part into the slope off, and what is left is the way it was asked
+over the ground, so it is not turned off along the slope (nor is that
+drift fed back by the speed measured). No speed up or down is added: it
+stays on bumpy ground and over crests as before. A kinematic
+body inside it lets rays and falling things meet it. `PhysicsWorld::clear` keeps characters, made again where they were.
 
 Play mode in the editor (`editor/src/play_state.h`) puts one on what is
 under the camera, turns simulating on and puts the camera at its eyes,
@@ -3790,8 +3821,17 @@ cut-out edges against anything else are multisampling's, so thin tips
 over a face or the sky fade by their share of a pixel with no blending
 over frames; a card's edge over another card of the same head, a few
 millimetres behind, is one surface to `samples.slang` (as a leaf over
-its neighbour is) and shaded once, so edges inside the hair are as
-sharp as the cut-out. Each eye of a headset draws it as it draws any
+its neighbour is: samples of one hair-card instance within 2% of the
+distance of each other, shown by the card most of them see) and shaded
+once, so edges inside the hair are as sharp as the cut-out; a pixel whose
+own surface is hair lists one other surface at most, and any other pixel
+one hair surface among its others
+(`RenderSettings::multisampling_hair_layers`, on as it comes). Before
+that was so (the rule for one surface's depths running on, half a
+percent, held only for a head seen from afar) nearly every pixel of a
+hairstyle was an edge of three hair surfaces, each shaded in full: 12 ms
+of shading at 4K with a giant's hair over half the screen, the owner's
+RTX 5090, 2026-12-13. Off, to compare: the layers shaded apart. Each eye of a headset draws it as it draws any
 mesh; nothing in it reads the pixel's place or the frame's number. The
 ambient light is the plain material's (no strand lobe for the sky's
 light yet), cards cast the shadows their cut-outs do (no softening for
@@ -4571,7 +4611,18 @@ measured (no such town in a test yet; a layer of their own that is not
 tested against fixed bodies is the answer if it shows). Nothing while not
 simulating. Nothing view-dependent (a headset changes nothing). View
 state: not saved (they follow from the scene, the poses and the sizes).
-Left open: the bodies are capsules, not her skin (a hand's width off at
+Her feet are not capsules: each foot (`find_reach_joints`) gets a convex
+hull fitted at import to the skin its joint and its toes carry, and the
+shin's below the ankle within a fifth of the foot's size round it (a
+heel's underside is often the shin's twist joints'; a skirt's hem is not
+taken) (`anim::fit_hull`: the farthest vertex along 64 directions, in the foot
+joint's bind space), turned and scaled with the foot joint, standing for
+the capsules of the foot and its toes. So her sole is flat, her toes are
+solid to their tips (a capsule ran short of them and round over them) and
+her instep is a slope the player stands on and climbs onto, not a curve
+they slide off. One hull body a foot, the same cost as a capsule. Toes
+that bend ride the foot's hull as it is.
+Left open: the other bodies are capsules, not her skin (a hand's width off at
 her waist, round where she is flat), and trail the drawn pose by a step;
 a giant with a body of its own (`fixed`, `dynamic`) keeps that and gets no
 limbs; a limb swung fast through the player pushes them out by the
@@ -4847,6 +4898,43 @@ shape, in the entity's space. A file that cannot be read is the hair's
 `problem`, and is tried again once the setting changes or nothing wears
 it. A file changed on disk is read again only once its old reading has
 been let go.
+
+### Jiggle and soft parts
+
+Soft parts lag behind the body and spring back (`editor/src/jiggle.h`): a
+damped spring per part toward where the pose puts it, driven by how the
+body's motion through the world speeds up and slows down (moving at a
+steady speed, walking or running, it sits where the pose puts it; a start,
+stop, turn or landing swings it), a giant's swinging slower by the square
+root of her height and straying as far for her size; growing and teleports
+(faster than 60 heights a second) shake nothing. Sub-steps are short
+enough for the spring to stay stable at any size. A soft joint, by name
+(`geometry::soft_joint_name`, by whole words: CC's breasts, a rig's glute
+or belly joints; not "Breastplate" or "Button"), moves itself and what
+hangs under it. Buttocks, belly and thighs have no joints on the usual
+rigs, so the import makes them morphs instead (`geometry::add_soft_parts`):
+three targets a part (x, y, z in bind space, the most in its middle and
+fading smoothly to nothing at its edge), found from the hips, legs and arms
+(`find_reach_joints`; the body's root is the joint all four hang from) and
+the skin round them at rest, only on skin carried by that root below the
+chest, or a thigh above its knee (not an arm, a hand hanging beside a
+thigh, a soft joint's skin, the neck, head or hair). A rig with its own
+glute or belly joints keeps those instead. Each frame the part's middle,
+carried by its anchor joint (the one carrying most of its skin), springs,
+and its offset taken back into bind space through the anchor's skin matrix
+sets the three weights (not those `set_morphs` holds); the joints then bend
+that skin as before. A character posed less often than 15 times a second
+(small on screen) or held (a ragdoll) does not jiggle; one whose spring is
+out is posed until it rests. Cost: a spring per part on the CPU (a few
+dozen sub-steps a frame each), and on the GPU up to six more morph entries
+for each vertex of those parts (where two overlap), in the skinning pass
+that already applies morphs; a humanoid that had no morphs now runs that
+pass's morph lookups. A mesh short of morph slots (512) gets the parts that
+fit, both sides of a pair or neither. Left open: a part's shape does not
+change as it moves (a whole patch slides; no squash), skin carried by
+other joints than the anchor turns its move with them (a little shear when
+a hip is bent far), and clothes over those parts move with them only where
+they are one mesh with the skin.
 
 ## Ballistics (W1a)
 
@@ -8496,8 +8584,11 @@ and load, settings), which also route the real mouse and keys to screens.
 - **Menus** (part 4, editor `game_menus.h`): screens made as JSON in code
   (`menu.pause`, `menu.saves`, `menu.settings`, layer 900) and driven by
   values. In play, Esc no longer stops play (`PlayState::escape_stops`
-  off): it opens the pause menu (resume, save, load, settings, quit to
-  editor). While a menu is open over play, `GameMenus::game_seconds` is 0:
+  off): it opens the pause menu (resume, save, load, controls, settings,
+  quit to editor). Controls (`menu.controls`, from the main menu too)
+  lists the player's own keys and, beside them, the world's binds that
+  have a `label` (world::KeyBind), by key, 24 at most and the rest
+  counted. While a menu is open over play, `GameMenus::game_seconds` is 0:
   the frame loop gives that to the player, physics (bullets and dust
   with it), walkers, animation, cloth, swings, weather, scripts and the
   play clock (audio and the UI's own fades keep real time), the mouse is
@@ -8798,7 +8889,11 @@ and load, settings), which also route the real mouse and keys to screens.
   kept from the stand-in person); the clock runs an hour every three minutes
   from late afternoon, so dusk comes after about ten. She stands
   across the square from the player (`--character FILE`: any rigged
-  file, read where it is; else `gate_person.py`'s stand-in, also the
+  file, read where it is, remembered with its `--animations` in
+  `tools/sandbox_last.json` beside the script, git-ignored, so a run
+  that names none uses them again while their files are there:
+  `--mannequin` the stand-in for one run, `--check` neither reads nor
+  writes it; else `gate_person.py`'s stand-in, also the
   townsfolk's look and the player's figure, `--figure FILE` for
   another), her clips motion matched (standing in her idle, or her
   first clip, until they are read; a file with no clips stands in its
@@ -8819,7 +8914,7 @@ and load, settings), which also route the real mouse and keys to screens.
   of reach, an order's or a hand's `why`, a refused key's own error; shown for
   eight seconds from when it comes up or a key is pressed: `Notes`); a command refused there (her
   entity gone with another scene) is passed over, and only the editor
-  closing ends it. Nothing is packaged or saved: a size, a hand, a ride
+  closing ends it. Nothing else is packaged or saved: a size, a hand, a ride
   and the figure are a run's own, and the keys name her by an entity id
   that only this scene has. `--check` builds the same town on any
   device, presses every key through `press_key` and follows each
@@ -9713,7 +9808,21 @@ the view, so every mesh casts at the detail its shadow texels need.
   box as before, a texel of the coarsest tier wider.
   `last_frame.shadows.giants` and `giant_joints_moved` count them. CPU:
   one ball a joint and four compares each frame she is posed (some
-  0.1 ms for 300 joints); no GPU work added. At load: which joints
+  0.1 ms for 300 joints); no GPU work added. The pages her joints dirty
+  are marked hers (`invalidate(..., giant)`, the frame of her move; her
+  whole box too, where she was and where she is, when she is taken
+  whole): past the frame's budget `plan` draws up to
+  `giant_shadow_pages_per_frame` (96) more of them, of those drawn before
+  and dirtied by her within 30 frames, finest levels first, longest dirty
+  first within a level. With the
+  budget alone a walking giant left 50-80 pages waiting, about 300 while
+  she grew (64 a frame), so her shadow near the camera was drawn piece
+  by piece frames apart and showed seams that moved with her
+  (`last_frame.shadows.giant`: those drawn past the budget). GPU: up to
+  that many more pages a frame, only while she moves; they sit on the
+  fine levels near the camera, and a level's pages are rasterized in one
+  rectangle round all of them, so a budget page far from her on the same
+  level widens what is drawn (not yet measured on a mainstream card). At load: which joints
   share triangles is found on the thread that adds the mesh, over every
   triangle of every level (see the frame budget's known gaps).
 - Not yet: finer geometry streaming in does not redraw the pages it falls

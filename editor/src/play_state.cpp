@@ -186,6 +186,12 @@ void PlayState::handle_input(const std::vector<InputEvent>& events, bool ui_has_
             }
             break;
         }
+        case InputEvent::Type::mouse_wheel:
+            // In third person the wheel brings the camera nearer (rolled away) or further back.
+            if (m_view == View::third && std::isfinite(e.y) && e.y != 0.0f) {
+                set_view_distance(m_view_distance * std::pow(k_wheel_step, -std::clamp(e.y, -10.0f, 10.0f)));
+            }
+            break;
         case InputEvent::Type::focus:
             if (!e.down) { // focus lost: no release will arrive
                 m_keys = {};

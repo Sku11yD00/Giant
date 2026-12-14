@@ -169,7 +169,9 @@ inline constexpr u32 k_max_hair_card_looks = 255;
 // lies (white: on top), and the deep ones take less of the lights too, by
 // `depth_shade`. Metal is not used. With multisampling a card's cut-out
 // edge over anything but its own head's other cards takes its share of
-// the pixel, so thin tips fade and do not blink.
+// the pixel, so thin tips fade and do not blink (its cards within 2% of
+// the distance of each other, of one instance, are one surface:
+// RenderSettings::multisampling_hair_layers).
 struct HairCardLook {
     float shine = 1.0f;         // 0 to 4
     float second_shine = 0.6f;  // 0 to 4
@@ -808,10 +810,30 @@ struct View {
 };
 
 // How the exposed light is brought into the screen's 0 to 1 (lit views).
+// Any of them can be changed while the game runs: the shaders pick the
+// curve by a number in the frame's constants, so no pipeline is made.
+// The numbers are tone_map.slang's k_tone_*.
 enum class ToneMapper : u32 {
-    pbr_neutral, // Khronos PBR Neutral: base colours kept true until the highlights roll off
-    agx,         // AgX: a filmic curve; bright colours go gently over to white
+    pbr_neutral,        // Khronos PBR Neutral: base colours kept true until the highlights roll off
+    agx,                // AgX (Blender's default): bright colours go gently over to white
+    agx_punchy,         // AgX with Blender's "punchy" look: more contrast and colour
+    agx_golden,         // AgX with Blender's "golden" look: warm and soft
+    aces,               // ACES (Stephen Hill's fit, as Godot and Unity have it): film-like, warm soft highlights
+    aces_fast,          // ACES, Narkowicz's quick fit: the curve most games used; more contrast and colour
+    filmic,             // John Hable's filmic curve (Uncharted 2): a soft toe and shoulder
+    gran_turismo,       // Uchimura's (Gran Turismo): a long true-contrast middle, a soft shoulder
+    lottes,             // Timothy Lottes's (AMD): bright middle, a long shoulder up to tone_white
+    reinhard,           // Reinhard, extended: tone_white comes out white; flat, true colours
+    reinhard_luminance, // Reinhard on brightness alone: colours keep their hue and saturation
+    unreal_classic,     // Unreal Engine 3's filmic curve: punchy, dark shadows
+    linear,             // none: the exposed light clipped at 1
+    exposure_bands,     // an exposure check, not a look: brightness in one-stop colour bands, cyan middle grey
 };
+inline constexpr const char* k_tone_mapper_names[] = {
+    "pbr_neutral", "agx",     "agx_punchy",         "agx_golden",     "aces",   "aces_fast",     "filmic",
+    "gran_turismo", "lottes", "reinhard", "reinhard_luminance", "unreal_classic", "linear", "exposure_bands"};
+inline constexpr u32 k_tone_mapper_count = 14;
+static_assert(sizeof(k_tone_mapper_names) / sizeof(k_tone_mapper_names[0]) == k_tone_mapper_count);
 
 // What the image shows: the lit scene, or how the geometry is built.
 enum class DebugView : u32 {
@@ -1089,6 +1111,16 @@ struct RenderSettings {
     bool bloom = true;
     float bloom_strength = 0.04f;
     ToneMapper tone_mapper = ToneMapper::pbr_neutral;
+    // The tone mapper's look (lit views; changed freely while the game
+    // runs). tone_white: the exposed light that comes out white with ACES,
+    // Filmic, Lottes and both Reinhards (0.5 to 64; the others have their
+    // own).
+    // tone_contrast: stops from middle grey scaled before the curve (0.5
+    // to 2; 1: none). tone_saturation: colour after it (0 grey to 2; 1:
+    // none).
+    float tone_white = 6.0f;
+    float tone_contrast = 1.0f;
+    float tone_saturation = 1.0f;
     // Night vision (lit views): by night (the light from above as dim as
     // the moon's), what the moon and the night sky light loses its colour
     // as eyes see in the dark, going a cool grey; lamplit and glowing
@@ -1116,6 +1148,11 @@ struct RenderSettings {
     // shadow_pages_per_frame), so their shadows sway too.
     float wind_distance = 150.0f;
     u32 wind_shadow_pages_per_frame = 32;
+    // Pages under a giant whose joints moved (she walks, turns, grows) drawn
+    // past shadow_pages_per_frame a frame at most, finest levels (nearest the
+    // camera) first: her shadow kept up with her near the player, not drawn
+    // a piece at a time from several moments. 0: none past the budget.
+    u32 giant_shadow_pages_per_frame = 96;
     // Growing: every mesh vertex is drawn this many pixels further out
     // across the screen (texels, in the sun's shadow pages), along the way
     // its mesh says it grows (geometry's grow_directions). At a half, the
@@ -1172,6 +1209,15 @@ struct RenderSettings {
     u32 multisampling_surfaces = 3;
     // (Leaves, a two-sided material with `canopy`, apart: such an instance's samples near in depth
     // are one surface and a leaf's pixel shades one other at most, whatever this says: samples.slang.)
+    // Hair on cards in layers, as leaves are: a hairstyle's cards of one instance within 2% of
+    // the distance of each other are one surface (lit alike), a pixel whose own surface is hair
+    // shades one other at most and any other pixel one hair surface among its others. A head of
+    // cut-out cards is otherwise an edge of three hair surfaces nearly everywhere, each shaded in
+    // full (12 ms of shading at 4K with a giant's hair over half the screen, the owner's
+    // machine, 2026-12-13). The hair's edge against anything else (a face, the sky) stays smooth;
+    // strands over strands are as sharp as the cut-out. Off: the layers are shaded apart, to
+    // compare look and time (docs/architecture.md, "Hair on cards").
+    bool multisampling_hair_layers = true;
     // Samples a pixel the visibility buffer and depth are drawn with: 4 or
     // 8 (anything else: 4). An edge crossing a pixel fades in by that many
     // steps, so with 8 thin far things (trunks, railings) against a bright
@@ -1524,6 +1570,7 @@ struct RenderStats {
     u32 shadow_capacity = 0;  // the pool, pages
     u32 shadow_drawn = 0;     // pages drawn this frame
     u32 shadow_swayed = 0;    // of them, drawn again for what sways on them (RenderSettings::wind_shadow_pages_per_frame)
+    u32 shadow_giant = 0;     // of them, under a giant that moved, past the budget (RenderSettings::giant_shadow_pages_per_frame)
     // A sun step under way: the view before it is still held (shown first until the new one is
     // whole, then faded from), and how much of the new one shows (1 with no step under way).
     bool shadow_previous = false;
@@ -2392,6 +2439,7 @@ private:
     bool m_multisampled = false;        // this frame draws into them
     u32 m_sample_count = 0;             // samples a pixel they were made with (4 or 8; 0: not made)
     u32 m_sample_surfaces = 3;          // RenderSettings::multisampling_surfaces this frame
+    bool m_sample_hair_layers = true;   // RenderSettings::multisampling_hair_layers this frame
     u32 m_samples_failed = 0;           // the count they could not be made with at this size (not tried again until the size changes or multisampling is turned off and on)
     rhi::TextureHandle m_edges;   // SMAA edges (rgba8_unorm)
     rhi::TextureHandle m_weights; // SMAA blend weights (rgba8_unorm)

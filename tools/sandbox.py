@@ -3,7 +3,7 @@
 growth system at work, on keys.
 
     python sandbox.py <path to giant_editor> [--character FILE]
-                      [--animations FILE...] [--figure FILE]
+                      [--animations FILE...] [--figure FILE] [--mannequin]
                       [--clock SPEED] [--check] [editor options...]
 
 The editor opens, builds the town by commands (as any game would: nothing
@@ -25,7 +25,8 @@ sandbox part 1; named as on a US keyboard):
     T          she speaks: a tone stands for her voice, deeper and louder
                the larger she is
     V          first person / third person (sandbox part 2)
-    Page Up / Page Down   third person: the camera further back / nearer
+    Mouse wheel / Page Up / Page Down   third person: the camera nearer or
+               further back (wheel away: nearer)
     K / L      the list of keys shown / hidden
     Esc        the pause menu (its Quit to editor ends play: her size and
                everything knocked down go back to how they began)
@@ -57,17 +58,24 @@ or .gltf of the same skeleton, no mesh needed), their clips added to
 hers before she is placed (`add_animations`), so a new animation needs no
 new export of the character. One or more files after it, up to the next
 option; it can be given again. Needs --character.
+The character and animations given are remembered (sandbox_last.json,
+beside this script): run with neither and the last ones are used again,
+while their files are still there. `--mannequin`: the stand-in this time
+(what is remembered is kept). `--check` neither reads nor writes it.
+`--animations` alone adds its files to the remembered character's.
 `--figure FILE`: the body drawn as yours in third person (default: the
 stand-in).
 
 The script stays connected while you play (it keeps her size on screen):
 close the editor's window to end it. Nothing is saved: a size, a hand, a
-ride and the keys' targets belong to this run.
+ride and the keys' targets belong to this run (only the character and
+animations given are remembered, as above).
 
 `--check` (no window needed: add --hidden --backend null): builds the
 same town, presses every key through `press_key` and checks what each
 did, then closes. The automated test of this script.
 """
+import json
 import math
 import os
 import sys
@@ -167,29 +175,33 @@ def townsfolk():
 
 
 def key_plan(her):
-    """The keys: (key, command, args, what it says on screen)."""
-    plan = [("g", "grow", {"id": her, "by": GROW_BY, "seconds": 6}, "G / H  she grows / shrinks"),
-            ("h", "grow", {"id": her, "by": round(1.0 / GROW_BY, 6), "seconds": 6}, None)]
+    """The keys: (key, command, args, what it says on screen, what the pause menu's Controls page says)."""
+    plan = [("g", "grow", {"id": her, "by": GROW_BY, "seconds": 6}, "G / H  she grows / shrinks", "she grows by half again"),
+            ("h", "grow", {"id": her, "by": round(1.0 / GROW_BY, 6), "seconds": 6}, None, "she shrinks back by as much")]
     for i, size in enumerate(SIZES):
         plan.append((str(i + 1), "grow", {"id": her, "size": size, "seconds": 10},
-                     "1 to 5  her size: " + ", ".join(str(s) for s in SIZES) + " times" if i == 0 else None))
+                     "1 to 5  her size: " + ", ".join(str(s) for s in SIZES) + " times" if i == 0 else None,
+                     f"her size: {size} times a person's"))
     plan += [
-        ("n", "stop_growth", {"id": her}, "N  her growth stops"),
-        ("f", "order", {"id": her, "order": "follow"}, "F / X  she follows / stays (X before climbing her: W held)"),
-        ("x", "order", {"id": her, "order": "stay"}, None),
-        ("r", "order", {"id": her, "order": "come"}, "R  she comes to you"),
-        ("o", "offer_hand", {"id": her}, "O / P  her hand down by you (R first) / back"),
-        ("p", "withdraw_hand", {"id": her}, None),
-        ("e", "order", {"id": her, "order": "pick_up"}, f"E / Z  picks you up (size {PICK_UP_FROM} up) / puts you down"),
-        ("z", "order", {"id": her, "order": "put_down"}, None),
-        ("q", "order", {"id": her, "order": "ride"}, f"Q / J  onto her shoulder (size {PICK_UP_FROM} up) / off it"),
-        ("j", "dismount", {}, None),
-        ("t", "speak", {"id": her}, "T  she speaks"),
-        ("v", "set_player_view", {"view": "toggle"}, "V  first / third person"),
-        ("page_up", "set_player_view", {"zoom": 1.5}, "Page Up / Down  camera further / nearer"),
-        ("page_down", "set_player_view", {"zoom": 0.67}, None),
-        ("k", "ui_set_values", {"values": {"keys_shown": True}}, "K / L  this list shown / hidden"),
-        ("l", "ui_set_values", {"values": {"keys_shown": False}}, None),
+        ("n", "stop_growth", {"id": her}, "N  her growth stops", "her growth stops where it is"),
+        ("f", "order", {"id": her, "order": "follow"}, "F / X  she follows / stays (X before climbing her: W held)",
+         "she follows you"),
+        ("x", "order", {"id": her, "order": "stay"}, None, "she stays (then W held into her foot: climb her)"),
+        ("r", "order", {"id": her, "order": "come"}, "R  she comes to you", "she comes to you"),
+        ("o", "offer_hand", {"id": her}, "O / P  her hand down by you (R first) / back", "her hand down by you (R first)"),
+        ("p", "withdraw_hand", {"id": her}, None, "she takes her hand back"),
+        ("e", "order", {"id": her, "order": "pick_up"}, f"E / Z  picks you up (size {PICK_UP_FROM} up) / puts you down",
+         f"she picks you up (size {PICK_UP_FROM} and up)"),
+        ("z", "order", {"id": her, "order": "put_down"}, None, "she puts you down"),
+        ("q", "order", {"id": her, "order": "ride"}, f"Q / J  onto her shoulder (size {PICK_UP_FROM} up) / off it",
+         f"onto her shoulder, your keys walk her (size {PICK_UP_FROM} up)"),
+        ("j", "dismount", {}, None, "off her shoulder, into her hand"),
+        ("t", "speak", {"id": her}, "T  she speaks", "she speaks"),
+        ("v", "set_player_view", {"view": "toggle"}, "V  first / third person", "first / third person"),
+        ("page_up", "set_player_view", {"zoom": 1.5}, "Wheel, Page Down / Up  camera nearer / further", "third person: the camera further (or the mouse wheel)"),
+        ("page_down", "set_player_view", {"zoom": 0.67}, None, "third person: the camera nearer"),
+        ("k", "ui_set_values", {"values": {"keys_shown": True}}, "K / L  this list shown / hidden", "the key list on screen shown"),
+        ("l", "ui_set_values", {"values": {"keys_shown": False}}, None, "the key list on screen hidden"),
     ]
     return plan
 
@@ -200,7 +212,7 @@ def hud_screen(plan):
              "color": "#ffe9b0", "outline": 1},
             {"type": "text", "text": "{note}", "font_size": 15, "color": "#ffb0a0", "outline": 1, "visible": "note"}]
     lines = [{"type": "text", "text": says, "font_size": 14, "color": "#ffffff", "outline": 1}
-             for _, _, _, says in plan if says]
+             for _, _, _, says, _ in plan if says]
     lines.append({"type": "text", "text": "W A S D walk, Shift runs, Space jumps, Esc the menu", "font_size": 14,
                   "color": "#c8c8c8", "outline": 1})
     return {"type": "panel", "stretch": [True, True], "children": [
@@ -252,7 +264,7 @@ def parse(argv):
     if len(argv) < 2 or argv[1].startswith("--"):
         raise SystemExit(__doc__)
     out = {"editor": argv[1], "character": None, "animations": [], "figure": None, "check": False, "clock": 6.0,
-           "options": []}
+           "options": [], "mannequin": False}
     rest = argv[2:]
     while rest:
         arg = rest.pop(0)
@@ -282,11 +294,44 @@ def parse(argv):
                 raise SystemExit("--clock wants game seconds a real second, 0 to 86400 (6: a day in four hours)")
         elif arg == "--check":
             out["check"] = True
+        elif arg == "--mannequin":
+            out["mannequin"] = True
         else:
             out["options"].append(arg)
-    if out["animations"] and out["character"] is None:
-        raise SystemExit("--animations wants --character: the files' clips are added to her")
     return out
+
+
+LAST = os.path.join(os.path.dirname(os.path.abspath(__file__)), "sandbox_last.json")
+
+
+def remembered(wanted, last=LAST):
+    """`wanted` with the character and animations of the last run that gave one, when this one gives none (not
+    --mannequin, not --check) and those files are all still there; and what is given now remembered."""
+    if wanted["check"]:
+        return wanted
+    if wanted["character"] is not None:
+        try:
+            with open(last, "w", encoding="utf-8") as f:
+                json.dump({"character": wanted["character"], "animations": wanted["animations"]}, f, indent=1)
+        except OSError:
+            pass  # (a folder it may not write to: nothing remembered)
+        return wanted
+    if wanted["mannequin"]:
+        return wanted
+    try:
+        with open(last, encoding="utf-8") as f:
+            kept = json.load(f)
+        character, animations = kept["character"], list(kept.get("animations", []))
+    except (OSError, ValueError, KeyError, TypeError):
+        return wanted
+    if not isinstance(character, str) or not all(isinstance(a, str) for a in animations):
+        return wanted
+    if not os.path.isfile(character) or not all(os.path.isfile(a) for a in animations):
+        print(f"sandbox: the character used last ({character}) or one of its animations is gone: the stand-in")
+        return wanted
+    print(f"sandbox: your character from last time: {character} (--mannequin for the stand-in)")
+    # (Animation files given now are added to hers.)
+    return dict(wanted, character=character, animations=animations + [a for a in wanted["animations"] if a not in animations])
 
 
 def rest_clip(names):
@@ -434,8 +479,8 @@ def place_characters(tool, town_h, character, figure, folder, animations=()):
 
 def begin_play(tool, town_h, her, body, plan):
     """The keys, the screen, the camera and play itself."""
-    for key, command, args, _ in plan:
-        tool("bind_key", {"key": key, "command": command, "args": args})
+    for key, command, args, _, label in plan:
+        tool("bind_key", {"key": key, "command": command, "args": args, "label": label})
     tool("ui_load_screen", {"name": "sandbox", "screen": hud_screen(plan)})
     tool("ui_set_values", {"values": {"her_size": 1.0, "her_height": 1.8, "note": "", "keys_shown": True}})
     tool("set_camera", {"position": [PLAYER_START[0], town_h + 1.7, PLAYER_START[1]],
@@ -536,7 +581,7 @@ def check(editor, her, body, plan, town_h):
     people = tool("get_people")
     expect(people["total"] == len(townsfolk()), f"the townsfolk are in: {people['total']}")
     shown = tool("get_ui_screen", {"name": "sandbox"})["widgets"]
-    expect(sum(1 for w in shown if w.get("shown")) >= len([1 for _, _, _, says in plan if says]) + 2,
+    expect(sum(1 for w in shown if w.get("shown")) >= len([1 for _, _, _, says, _ in plan if says]) + 2,
            f"the keys are listed on screen: {len(shown)} widgets")
 
     def listed():
@@ -619,7 +664,9 @@ def check(editor, her, body, plan, town_h):
 
 
 def main():
-    wanted = parse(sys.argv)
+    wanted = remembered(parse(sys.argv))
+    if wanted["animations"] and wanted["character"] is None:
+        raise SystemExit("--animations wants --character (given now or last time): the files' clips are added to her")
     editor = Editor(wanted["editor"], wanted["options"], "sandbox", timeout=7 * 24 * 3600)
     try:
         with tempfile.TemporaryDirectory() as folder:

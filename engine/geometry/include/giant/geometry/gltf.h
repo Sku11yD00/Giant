@@ -49,6 +49,7 @@
 #include "giant/core/math.h"
 #include "giant/core/types.h"
 #include "giant/geometry/mesh.h"
+#include "giant/geometry/soft_parts.h"
 
 #include <filesystem>
 #include <optional>
@@ -119,6 +120,11 @@ struct SkinnedImport {
     std::vector<float> joint_radius;
     // Hit shapes round the bones (anim::fit_capsules): what bullets meet.
     std::vector<anim::BoneCapsule> capsules;
+    // Soft parts without bones (add_soft_parts: buttocks, belly, thighs), their morphs in `mesh`.
+    std::vector<SoftPart> soft_parts;
+    // The feet's (anim::find_reach_joints), each with its toes and heel (anim::fit_hull, the shin's skin under the ankle too): what a giant's foot
+    // is to walk into, climb and stand on, flat under and sloping over the top as the foot is.
+    std::vector<anim::BoneHull> hulls;
 };
 
 struct ImportResult {

@@ -7,7 +7,7 @@ import tempfile
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from sandbox import (ALWAYS_OK, FOREST_FROM, GROW_BY, HALF, HER_START, HOUSES_A_SIDE, HOUSE_SPACING,  # noqa: E402
                      PICK_UP_FROM, PLAYER_START, POND, SIZES, SQUARE, STREET_HALF, TOWN_RADIUS, crates,
-                     forest_areas, grove_areas, houses, hud_screen, key_plan, lanterns, note_for, Notes, NOTE_SECONDS, parse,
+                     forest_areas, grove_areas, houses, hud_screen, key_plan, lanterns, note_for, Notes, NOTE_SECONDS, parse, remembered,
                      place_characters, rest_clip, stalls,
                      townsfolk, tree_kit, tree_reach, TREE_REACH, TREES)
 
@@ -83,24 +83,28 @@ def main():
 
     # The keys: none the player's own, none twice, each a command a key may run, each grow a real change.
     plan = key_plan(7)
-    keys = [key for key, _, _, _ in plan]
+    keys = [key for key, _, _, _, _ in plan]
     check(len(set(keys)) == len(keys), "no key bound twice")
     check(not set(keys) & PLAYERS_KEYS, "none of the player's own keys")
-    check(all(command in KEY_COMMANDS for _, command, _, _ in plan), "only commands a key may run")
-    check(all(args.get("id", 7) == 7 for _, _, args, _ in plan), "her commands name her")
-    check(not any(set(args) & {"wait", "force", "resolve"} for _, _, args, _ in plan), "no argument a key may not carry")
-    grows = {key: args for key, command, args, _ in plan if command == "grow"}
+    check(all(command in KEY_COMMANDS for _, command, _, _, _ in plan), "only commands a key may run")
+    check(all(args.get("id", 7) == 7 for _, _, args, _, _ in plan), "her commands name her")
+    check(not any(set(args) & {"wait", "force", "resolve"} for _, _, args, _, _ in plan), "no argument a key may not carry")
+    grows = {key: args for key, command, args, _, _ in plan if command == "grow"}
     check(abs(grows["g"]["by"] * grows["h"]["by"] - 1.0) < 1e-5 and grows["g"]["by"] == GROW_BY, "H undoes G")
     check([grows[str(i + 1)]["size"] for i in range(len(SIZES))] == list(SIZES), "the digits are the sizes in order")
     check(all(0.01 <= size <= 1000 for size in SIZES), "sizes grow takes")
     check(set(ALWAYS_OK) <= set(keys), "the keys the check holds to are bound")
-    orders = [args["order"] for _, command, args, _ in plan if command == "order"]
+    labels = [label for _, _, _, _, label in plan]
+    check(all(isinstance(l, str) and 0 < len(l.encode()) <= 80 and l.isprintable() for l in labels),
+          "every key says what it does on the pause menu's Controls page, in one short line")
+    check(len(set(labels)) == len(labels), "no two keys say the same")
+    orders = [args["order"] for _, command, args, _, _ in plan if command == "order"]
     check(sorted(orders) == ["come", "follow", "pick_up", "put_down", "ride", "stay"], f"the orders on keys: {orders}")
 
     # The screen: a line for her size, one for each thing said, and nothing the UI's format lacks.
     screen = hud_screen(plan)
     lines = screen["children"][0]["children"]
-    said = [says for _, _, _, says in plan if says]
+    said = [says for _, _, _, says, _ in plan if says]
     head, hint, listed = lines[:2], lines[2], lines[3]
     check("{her_size:1}" in head[0]["text"] and "{her_height:1}" in head[0]["text"], "her size is filled in")
     check(head[1]["text"] == "{note}" and head[1]["visible"] == "note", "the note shows only when there is one")
@@ -109,7 +113,7 @@ def main():
           "each key's line and the player's own keys, shown and hidden by a value")
     check(all(line["type"] == "text" and "{" not in line["text"] and len(line["text"]) <= 64
               for line in listed["children"]), "all text, short, none taking a value")
-    shows = {key: args["values"]["keys_shown"] for key, command, args, _ in plan if command == "ui_set_values"}
+    shows = {key: args["values"]["keys_shown"] for key, command, args, _, _ in plan if command == "ui_set_values"}
     check(shows == {"k": True, "l": False}, "K shows the keys and L hides them")
     check(str(PICK_UP_FROM) in "".join(said) and PICK_UP_FROM in SIZES, "the size she picks up from is said and on a key")
 
@@ -156,6 +160,35 @@ def main():
                        "--animations", idle, "--hidden"])
         check(moves["animations"] == [idle.replace("\\", "/"), walk.replace("\\", "/")] and moves["check"]
               and moves["options"] == ["--hidden"], f"--animations takes the files up to the next option, each once: {moves}")
+        # The character given is remembered beside it and used again when none is given; not with --mannequin or
+        # --check, nor once its files are gone.
+        last = os.path.join(folder, "last.json")
+        given = parse(["sandbox.py", "editor", "--character", mine, "--animations", idle, walk])
+        check(remembered(given, last) == given and os.path.isfile(last), "a character given is remembered")
+        again = remembered(parse(["sandbox.py", "editor"]), last)
+        check(again["character"] == given["character"] and again["animations"] == given["animations"],
+              f"none given: the last one again: {again}")
+        check(remembered(parse(["sandbox.py", "editor", "--mannequin"]), last)["character"] is None,
+              "--mannequin: the stand-in")
+        check(remembered(parse(["sandbox.py", "editor", "--check"]), last)["character"] is None, "--check: as given")
+        other = os.path.join(folder, "other.glb")
+        open(other, "wb").close()
+        remembered(parse(["sandbox.py", "editor", "--character", other, "--check"]), last)
+        check(remembered(parse(["sandbox.py", "editor"]), last)["character"] == given["character"],
+              "--check with a character remembers nothing")
+        more = os.path.join(folder, "run.fbx")
+        open(more, "wb").close()
+        added = remembered(parse(["sandbox.py", "editor", "--animations", more, walk]), last)
+        check(added["character"] == given["character"] and added["animations"] == given["animations"] + [more.replace("\\", "/")],
+              f"--animations alone: added to the remembered character's: {added}")
+        check(remembered(parse(["sandbox.py", "editor"]), os.path.join(folder, "none.json"))["character"] is None,
+              "nothing remembered: the stand-in")
+        with open(last, "w", encoding="utf-8") as f:
+            f.write('{"character": "' + os.path.join(folder, "gone.fbx").replace("\\", "/") + '", "animations": []}')
+        check(remembered(parse(["sandbox.py", "editor"]), last)["character"] is None, "its file gone: the stand-in")
+        with open(last, "w", encoding="utf-8") as f:
+            f.write("not json")
+        check(remembered(parse(["sandbox.py", "editor"]), last)["character"] is None, "a broken file: the stand-in")
         fast = parse(["sandbox.py", "editor", "--clock", "20"])
         check(fast["clock"] == 20.0 and fast["options"] == [], f"--clock 20: {fast}")
         for wrong in (["sandbox.py"], ["sandbox.py", "--check"], ["sandbox.py", "editor", "--character"],
@@ -164,8 +197,7 @@ def main():
                       ["sandbox.py", "editor", "--clock", "-1"],
                       ["sandbox.py", "editor", "--character", mine, "--animations"],
                       ["sandbox.py", "editor", "--character", mine, "--animations", "--check"],
-                      ["sandbox.py", "editor", "--character", mine, "--animations", os.path.join(folder, "none.fbx")],
-                      ["sandbox.py", "editor", "--animations", idle]):
+                      ["sandbox.py", "editor", "--character", mine, "--animations", os.path.join(folder, "none.fbx")]):
             try:
                 parse(wrong)
                 check(False, f"{wrong} should be refused")

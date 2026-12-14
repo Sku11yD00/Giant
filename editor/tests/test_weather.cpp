@@ -285,6 +285,13 @@ GIANT_TEST("weather: the wind near the ground follows it, gusting harder in a st
     GIANT_CHECK(f.state.render_settings.wind_distance == 80.0f && f.state.render_settings.wind_shadow_pages_per_frame == 0);
     GIANT_CHECK(f.run("get_render_settings").value["wind_distance"].get<float>() == 80.0f);
     GIANT_CHECK(!f.run("set_render_settings", {{"wind_distance", -1}}).ok);
+    // A giant's shadow pages drawn past the budget: 96 as it comes, set and read back, held to 4096.
+    GIANT_CHECK(f.run("get_render_settings").value["giant_shadow_pages_per_frame"].get<u32>() == 96);
+    GIANT_CHECK(f.run("set_render_settings", {{"giant_shadow_pages_per_frame", 0}}).ok &&
+                f.state.render_settings.giant_shadow_pages_per_frame == 0);
+    GIANT_CHECK(f.run("get_render_settings").value["giant_shadow_pages_per_frame"].get<u32>() == 0);
+    GIANT_CHECK(!f.run("set_render_settings", {{"giant_shadow_pages_per_frame", 5000}}).ok);
+    GIANT_CHECK(f.run("set_render_settings", {{"giant_shadow_pages_per_frame", 96}}).ok);
     // Growing (nothing drawn thinner than a pixel): half a pixel as it comes, set and read back, held to 0 to 2.
     GIANT_CHECK(f.run("get_render_settings").value["grow_pixels"].get<float>() == 0.5f);
     GIANT_CHECK(f.run("set_render_settings", {{"grow_pixels", 0}}).ok && f.state.render_settings.grow_pixels == 0.0f);
@@ -314,6 +321,12 @@ GIANT_TEST("weather: the wind near the ground follows it, gusting harder in a st
     GIANT_CHECK(f.run("get_render_settings").value["multisampling_samples"].get<int>() == 8);
     GIANT_CHECK(!f.run("set_render_settings", {{"multisampling_samples", 6}}).ok && !f.run("set_render_settings", {{"multisampling_samples", 16}}).ok);
     GIANT_CHECK(f.run("set_render_settings", {{"multisampling_samples", 4}}).ok);
+    // Hair cards in layers: on as it comes, set and read back.
+    GIANT_CHECK(f.run("get_render_settings").value["multisampling_hair_layers"].get<bool>());
+    GIANT_CHECK(f.run("set_render_settings", {{"multisampling_hair_layers", false}}).ok && !f.state.render_settings.multisampling_hair_layers);
+    GIANT_CHECK(!f.run("get_render_settings").value["multisampling_hair_layers"].get<bool>());
+    GIANT_CHECK(!f.run("set_render_settings", {{"multisampling_hair_layers", 2}}).ok);
+    GIANT_CHECK(f.run("set_render_settings", {{"multisampling_hair_layers", true}}).ok && f.state.render_settings.multisampling_hair_layers);
 }
 
 GIANT_TEST("weather state: a changing weather wanders by its clock, and a storm overhead rains on the camera") {

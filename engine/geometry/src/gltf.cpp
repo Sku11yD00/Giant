@@ -2,6 +2,8 @@
 
 #include "gltf_bytes.h"
 
+#include "giant/anim/reach.h"
+
 #include <cgltf.h>
 
 #include <algorithm>
@@ -1381,6 +1383,14 @@ bool import_skinned(const cgltf_data& data, const cgltf_skin& skin, const std::v
             }
         }
         out.capsules = anim::fit_capsules(skeleton, bind, dominant, 2);
+        if (out.mesh.weights.size() == out.mesh.mesh.vertices.size()) out.soft_parts = add_soft_parts(skeleton, dominant, out.mesh);
+        const anim::ReachJoints joints = anim::find_reach_joints(skeleton);
+        for (usize side = 0; side < 2; ++side) {
+            const u32 foot = joints.foot[side];
+            if (foot == anim::k_no_reach_joint) continue;
+            anim::BoneHull hull = anim::fit_hull(skeleton, bind, dominant, foot, joints.calf[side]);
+            if (!hull.points.empty()) out.hulls.push_back(std::move(hull));
+        }
     }
     // Triangles whose joints mirror them at rest are turned back to face out.
     for (usize t = 0; t + 2 < result.mesh.indices.size(); t += 3) {

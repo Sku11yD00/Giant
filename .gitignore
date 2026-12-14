@@ -12,3 +12,4 @@ obj/
 giant_editor_layout.ini
 /.downloads/
 giant_cache/
+tools/sandbox_last.json
