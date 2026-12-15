@@ -1894,7 +1894,11 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
         const bool sized = (material_flags & k_material_skin_sized) != 0u && s.scale > 0.0;
         scatter = sized ? clamp(a.x * s.scale, 0.0005, 100.0) : a.x;
         scatter_strength = spread ? saturate(a.y) : 0.0;
-        skin_through = float2(b.y, k_skin_reach_mm / max(scatter, 1e-4));
+        // (Light through her, though, crosses her own flesh: by the look's own scatter, not one
+        // grown with her. A grown hand is as thick as it looks, and lets nothing through: at the
+        // grown scatter it glowed red as a person's, and its shade sides speckled red where the
+        // shadow map's depths are a texel off, from about 10x.)
+        skin_through = float2(b.y, k_skin_reach_mm / max(a.x, 1e-4));
         emissive += skin_glow(extras, skin_at, s, world, n, safe_normalize(-from_eye, n));
     }
     hair_cards(extras, s, n, occlusion, lobes, base, metal);
