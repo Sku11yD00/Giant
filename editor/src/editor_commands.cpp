@@ -104,6 +104,7 @@ void register_editor_commands(ai::CommandRegistry& registry, EditorState& state)
     register_layout_commands(registry, state);
     register_viewport_commands(registry, state);
     register_asset_commands(registry, state);
+    register_asset_file_commands(registry, state);
     add(registry,
         {"get_engine_info",
          "Describes the running editor: version, graphics backend and adapter, whether the GPU "

@@ -9552,6 +9552,58 @@ keyboard focus moves with it only when it was in that place (a tab bar keeps
 the focused window's tab chosen) and nothing is being typed in or dragged;
 elsewhere the tab is chosen without taking the focus.
 
+## Bringing assets in, favourites, tags and renaming (editor UI plan, piece 6)
+
+Files and folders dropped on the editor's window from Explorer (SDL's file
+drop, `InputEvent::file_dropped`) are copied into the folder the Assets
+panel shows (`import_assets`), on the importer's own worker at a lower
+priority (`AssetImporter`, `defer_this_thread`): a folder of 4K maps never
+holds a frame. Each file is written beside and renamed; a name taken gets
+" (2)"; a glTF's own .bin and images (relative uris inside its folder) come
+with it; links are not followed and build trees are left out; a drop stops at
+20,000 files or 16 GB. Files already under the working folder are shown, not
+copied. When a copy finishes (`take_imports`, once a frame) the list is
+looked at again and the first file picked.
+
+Favourites and tags (`AssetNotes`) are text in giant_assets.json in the
+working folder (rule 8; hidden from the browser), changed by
+`set_asset_favorite` and `tag_assets` (undoable, written beside and renamed
+on each change). Searches run on the scanner's worker, so each change makes
+a new snapshot the next search takes (`AssetScanner::ask(query, notes)`). A
+tile's star toggles its favourite; "Favourites" and each "#tag" sit above
+the folders; a search word matches paths and tags ("#rock": tags only).
+
+`rename_asset` renames or moves a file or folder (F2, the menu, or a tile
+dragged onto a folder row) and everything the open world names under it
+follows (`rename_asset_paths`: meshes, material, part, skin and ground maps,
+"file.glb#image" paths, hair, kits, scatter items, people's looks,
+characters' animation files), as do its notes and the panel's view; undo
+renames back. Worlds not open keep the old names (said in its description).
+`make_asset_folder` and `reveal_asset` (the folder in Explorer, through
+SDL_OpenURL) finish the panel's menus. A renamed mesh is imported again
+under its new name the next time it is drawn (as any mesh first used).
+
+Safeguards: names Windows keeps for devices (CON, NUL, COM1...) are refused;
+the editor's own files (giant_cache, giant_assets.json, the layout) and the
+open world's folder stay put; a rename that only changes case goes through a
+name of its own first (Windows sees both as one file); links that lead out
+of the working folder are refused; folders made for a move that fails are
+removed again; undo and redo move a file back only if it is still the one
+renamed (size and time), never a new file made at that name since. A
+giant_assets.json that cannot be read is kept aside as .bad, not written
+over. Cells of the open world not loaded keep the old names too.
+
+The panel says "Copying... N files" while a drop is copied, then shows the
+folder it went into with every filter cleared. The rename box picks the name
+without its ending (as Explorer) and stays open saying why a name is refused.
+The list view has a star column; right-clicking empty space offers New
+folder, Show in Explorer and Look again; F2 renames only an asset in sight.
+
+A tool or plugin adds its own right-click command for some kinds of asset in
+one call, `AssetTypes::add_action({label, command, args, kinds})`, "{path}"
+in args becoming the asset's path; `list_asset_types` lists them, so the AI
+sees what the menu offers.
+
 ## Window events (known limit)
 
 `Window::poll_events` drains SDL's single, process-wide event queue and drops

@@ -292,6 +292,27 @@ bool Window::take_handled() {
     return handled;
 }
 
+bool open_in_file_manager(const std::filesystem::path& folder) {
+    // A file URL: forward slashes, spaces and other bytes escaped (UTF-8).
+    std::u8string utf8 = folder.generic_u8string();
+    std::string url = "file://";
+    if (!utf8.empty() && utf8[0] != u8'/') url += '/'; // (C:/... on Windows)
+    static constexpr char k_hex[] = "0123456789ABCDEF";
+    for (const char8_t c8 : utf8) {
+        const auto c = static_cast<unsigned char>(c8);
+        const bool plain = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '/' || c == '-' ||
+                           c == '_' || c == '.' || c == '~' || c == ':';
+        if (plain) {
+            url += static_cast<char>(c);
+        } else {
+            url += '%';
+            url += k_hex[c >> 4];
+            url += k_hex[c & 15];
+        }
+    }
+    return SDL_OpenURL(url.c_str());
+}
+
 bool Window::wait_events(i32 timeout_ms) {
     SDL_WaitEventTimeout(nullptr, timeout_ms); // wakes on any event, leaves it queued
     return poll_events();
@@ -383,6 +404,16 @@ bool Window::poll_events() {
                 InputEvent input;
                 input.type = InputEvent::Type::focus;
                 input.down = event.type == SDL_EVENT_WINDOW_FOCUS_GAINED;
+                m_input.push_back(std::move(input));
+            }
+            break;
+        case SDL_EVENT_DROP_FILE:
+            if (is_ours(event.drop.windowID, window) && event.drop.data != nullptr) {
+                InputEvent input;
+                input.type = InputEvent::Type::file_dropped;
+                input.x = event.drop.x;
+                input.y = event.drop.y;
+                input.text = event.drop.data;
                 m_input.push_back(std::move(input));
             }
             break;
