@@ -4,6 +4,7 @@
 #include "../src/editor_commands.h"
 #include "../src/effects_state.h"
 #include "../src/event_effects.h"
+#include "../src/water_falls.h"
 #include "../src/weather_effects.h"
 #include "../src/physics_state.h"
 #include "../src/mesh_library.h"
@@ -1111,4 +1112,31 @@ GIANT_TEST("weather effects: the physics' probes: the first surface down, someth
     GIANT_CHECK(WeatherEffects::sheltered_in(physics, {1.0, 0.0, 1.0}) && !WeatherEffects::sheltered_in(physics, {10.0, 0.0, 1.0}));
     const std::optional<double> level = WeatherEffects::water_in(physics, 25.0, 0.0);
     GIANT_CHECK(level && std::abs(*level - 0.5) < 1e-6 && !WeatherEffects::water_in(physics, 0.0, 0.0));
+}
+
+GIANT_TEST("effects commands: waterfalls' mist and spray turned off, their amount set, the falls listed") {
+    Fixture f;
+    GIANT_CHECK(!f.run("set_water_falls", {{"on", false}}).ok); // (none in main's place)
+    GIANT_CHECK(!f.run("get_water_falls").ok);
+    WaterFalls falls;
+    f.state.water_falls = &falls;
+    world::Water w;
+    w.name = "beck";
+    w.kind = world::WaterKind::river;
+    w.flow = 2.0f;
+    w.path = {{0.0, 0.0, 10.0f, 50.0f}, {100.0, 0.0, 10.0f, 50.0f}, {104.0, 0.0, 10.0f, 30.0f},
+              {200.0, 0.0, 10.0f, 29.5f}};
+    f.state.scene.water.push_back(w);
+    EffectsState fx;
+    falls.update(fx, f.state.scene.water, 1, {150.0, 40.0, 0.0}, 0.1);
+    ai::CommandResult r = f.run("set_water_falls", {{"on", false}, {"amount", 2.5}});
+    GIANT_CHECK(r.ok && r.value["on"] == false && r.value["amount"] == 2.5 && falls.settings().amount == 2.5f);
+    GIANT_CHECK(!f.run("set_water_falls", {{"amount", 5}}).ok); // (past 4)
+    r = f.run("get_water_falls");
+    GIANT_CHECK(r.ok && r.value["found"] == 1 && r.value["falls"].size() == 1);
+    GIANT_CHECK(r.value["falls"][0]["river"] == "beck" && r.value["falls"][0]["foot"] == 2 &&
+                r.value["falls"][0]["drop"] == 20.0);
+    GIANT_CHECK(f.run("get_water_falls", {{"most", 0}}).value["falls"].empty());
+    // Only what is given changes.
+    GIANT_CHECK(f.run("set_water_falls", {{"on", true}}).value["amount"] == 2.5);
 }

@@ -344,7 +344,7 @@ Json water_falls_json(const WaterFalls& falls, std::span<const world::Water> wat
     }
     return {{"on", falls.settings().on},
             {"amount", falls.settings().amount},
-            {"count", st.falls},
+            {"found", st.falls},
             {"near", st.near},
             {"mist", st.mist},
             {"spray", st.spray},
@@ -649,8 +649,8 @@ void register_effects_commands(ai::CommandRegistry& registry, EditorState& state
          }});
     add(registry,
         {"get_water_falls",
-         "Waterfalls' mist and spray (set_water_falls): the settings and, as of the last frame, the `falls` "
-         "found (their river, path points `top` and `foot`, `at` its foot, `drop`, `width`, `flow`, `power`; "
+         "Waterfalls' mist and spray (set_water_falls): the settings and, as of the last frame, how many were "
+         "`found`, the `falls` (their river, path points `top` and `foot`, `at` its foot, `drop`, `width`, `flow`, `power`; "
          "the first `most`, default 64), those `near` the camera giving, the mist and spray particles given "
          "and those `cut` by the budget.",
          Json{{"type", "object"},
@@ -729,7 +729,7 @@ void register_effects_commands(ai::CommandRegistry& registry, EditorState& state
                  }
                  if (state.water_falls != nullptr) {
                      const WaterFalls::Stats& f = state.water_falls->stats();
-                     emitting["water_falls"] = {{"falls", f.falls}, {"near", f.near}, {"mist", f.mist},
+                     emitting["water_falls"] = {{"found", f.falls}, {"near", f.near}, {"mist", f.mist},
                                                 {"spray", f.spray}, {"cut", f.cut}, {"born", st.water},
                                                 {"budget_cut", st.water_cut}};
                  }

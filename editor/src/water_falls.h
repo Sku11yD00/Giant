@@ -18,8 +18,9 @@
 // gives fewer.
 //
 // A river RiverBelow runs (a hole above it filling) falls with the share of
-// its flow still coming down (RiverFlow), and the step it puts in at the
-// window's side (a centimetre long) is no fall.
+// its flow still coming down to its foot (RiverFlow; above the window all
+// of it), and the step it puts in at the window's side (a centimetre long)
+// is no fall.
 //
 // Near the camera all of it; farther, fewer and bigger mist puffs (the cloud
 // still seen from afar, for less), no spray past k_spray_reach, nothing past
@@ -35,6 +36,7 @@
 #include "giant/core/types.h"
 #include "giant/world/scene.h"
 
+#include <functional>
 #include <span>
 #include <string_view>
 #include <utility>
@@ -92,10 +94,11 @@ public:
     // Numbers that are none, or out of range, are put within it.
     void set_settings(const Settings& settings);
 
-    // A river RiverBelow runs: its name and the share of its flow coming down below the window (0 to 1).
+    // A river RiverBelow runs: its name and the share of its flow coming down
+    // to each of its path points (0 to 1; RiverBelow::flow_at; none: all of it).
     struct RiverFlow {
         std::string_view river;
-        double share = 1.0;
+        std::function<double(usize point)> share;
     };
 
     struct Stats {
@@ -117,7 +120,7 @@ public:
                 double seconds, const RiverFlow& running);
     void update(EffectsState& effects, std::span<const world::Water> water, u64 version, const DVec3& camera,
                 double seconds) {
-        update(effects, water, version, camera, seconds, RiverFlow{std::string_view(), 1.0});
+        update(effects, water, version, camera, seconds, RiverFlow{});
     }
     std::span<const Fall> falls() const { return m_falls; }
     const Stats& stats() const { return m_stats; }

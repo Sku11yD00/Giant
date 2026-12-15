@@ -77,23 +77,19 @@ std::vector<WaterFalls::Fall> WaterFalls::find(std::span<const world::Water> wat
             dx = static_cast<float>(x / len);
             dz = static_cast<float>(z / len);
         };
-        usize p = 0;
-        while (p + 1 < n) {
-            if (!steep(p)) {
-                ++p;
-                continue;
-            }
-            usize end = p; // (the run's stretches p .. end - 1)
-            while (end + 1 < n && steep(end)) ++end;
-            // Its steepest part: round its steepest stretch, those at least k_fall_core as steep.
-            usize most = p;
-            for (usize q = p; q < end; ++q) {
+        // The falls among stretches lo .. hi - 1 (all steep), in order down the river: the steepest
+        // part, and what is on either side of it looked at again (a fall of its own, or none).
+        const auto split = [&](auto& self, usize lo, usize hi) -> void {
+            if (lo >= hi) return;
+            usize most = lo;
+            for (usize q = lo; q < hi; ++q) {
                 if (slope(q) > slope(most)) most = q;
             }
             const double core = k_fall_core * slope(most);
             usize top = most, foot = most + 1;
-            while (top > p && slope(top - 1) >= core) --top;
-            while (foot < end && slope(foot) >= core) ++foot;
+            while (top > lo && slope(top - 1) >= core) --top;
+            while (foot < hi && slope(foot) >= core) ++foot;
+            self(self, lo, top);
             const double drop = static_cast<double>(path[top].level) - static_cast<double>(path[foot].level);
             if (drop >= k_fall_least) {
                 Fall f;
@@ -107,7 +103,7 @@ std::vector<WaterFalls::Fall> WaterFalls::find(std::span<const world::Water> wat
                 f.flow = w.flow;
                 f.shortest = along(top);
                 for (usize q = top; q < foot; ++q) f.shortest = std::min(f.shortest, along(q));
-                // Where its spray falls back: the lowest water within a width or two downstream.
+                // Where its spray falls back: the lowest water within two widths downstream.
                 f.land = f.at.y;
                 const double limit = 2.0 * static_cast<double>(f.width);
                 double gone = 0.0;
@@ -124,7 +120,18 @@ std::vector<WaterFalls::Fall> WaterFalls::find(std::span<const world::Water> wat
                 f.land -= 0.02;
                 out.push_back(f);
             }
-            p = foot; // (the rest of the run is looked at again: a fall of its own, or none)
+            self(self, foot, hi);
+        };
+        usize p = 0;
+        while (p + 1 < n) {
+            if (!steep(p)) {
+                ++p;
+                continue;
+            }
+            usize end = p; // (the run's stretches p .. end - 1)
+            while (end + 1 < n && steep(end)) ++end;
+            split(split, p, end);
+            p = end;
         }
     }
     return out;
@@ -167,7 +174,8 @@ void WaterFalls::update(EffectsState& effects, std::span<const world::Water> wat
         double flowing = 1.0;
         if (!running.river.empty() && f.water < water.size() && water[f.water].name == running.river) {
             if (f.shortest < k_step_least) continue;
-            flowing = std::isfinite(running.share) ? std::clamp(running.share, 0.0, 1.0) : 1.0;
+            const double got = running.share ? running.share(f.foot) : 1.0;
+            flowing = std::isfinite(got) ? std::clamp(got, 0.0, 1.0) : 1.0;
         }
         ++m_stats.near;
         const double share = std::clamp(k_full_near / std::max(distance, 1.0), k_least_share, 1.0);
@@ -192,7 +200,9 @@ void WaterFalls::update(EffectsState& effects, std::span<const world::Water> wat
         const double ground = static_cast<double>(f.width) * (ahead + static_cast<double>(size)); // (its cloud's)
         const double puff = 7.07 * static_cast<double>(size * size); // (one puff's, 3 sizes across on average)
         const double thick = k_mist_layers * ground / puff / k_mist_life; // (a second, to keep that many)
-        const double mist_rate = std::min({k_mist_per_power * power, thick, k_mist_most}) * amount * share;
+        // (`amount` past 1 thickens it only up to the most its foot holds.)
+        const double mist_rate =
+            std::min({k_mist_per_power * power * amount, thick * std::min(amount, 1.0), k_mist_most}) * share;
         const u32 mists = owed(m_mist_carry[k], mist_rate, seconds, k_most_bursts);
         for (u32 m = 0; m < mists; ++m) {
             const u32 seed = seed_of(m_count++, 7);

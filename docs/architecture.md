@@ -5688,7 +5688,9 @@ made by themselves from the scene's rivers: a fall is a run of a visible,
 flowing river's stretches whose surface drops at least 0.35 m a metre,
 1.5 m or more in all (a sheer fall, two points a hair apart, too), cut
 down to its steepest part (the stretches round its steepest at least half
-as steep: steep rapids below a sheer drop are a fall of their own), its
+as steep), what lies on either side of that looked at again (steep rapids
+below a sheer drop, or a cascade above a sheer lip, are falls of their
+own), its
 foot that part's last point. Off each foot, across its width and a little
 downstream, the built-in `mist` (born up to 0.3 of the drop high, rising
 slowly, drifting on the current and the wind, puffs 0.6 plus 0.12 times
@@ -5701,8 +5703,9 @@ of its cloud's ground (so its puffs, and the overdraw of standing in
 them, stay bounded however much power falls). Within 250 m of the camera
 all of it; farther, fewer mist puffs and bigger (down to a tenth), no
 spray past 500 m, nothing past 2.5 km; the nearest first. A river
-RiverBelow runs falls with the share of its flow still coming down below
-the window, and its centimetre step at the window's side is no fall.
+RiverBelow runs falls with the share of its flow coming down to the
+fall's foot (`RiverBelow::flow_at`: above the window all of it), and its
+centimetre step at the window's side is no fall.
 Given to EffectsState within the waterfalls' own budgets (`add_burst`
 `Share::water`, a sixteenth of the renderer's births, apart from the
 weather's and the effects'), on the game clock (paused: none),

@@ -1538,7 +1538,7 @@ int run(const Options& options) {
         // Waterfalls' mist and spray (their own share of the births).
         water_falls.update(effects, state.scene.water, water_meshes.version(), state.camera.position, game_delta,
                            {river_below.running() ? std::string_view(river_below.river()) : std::string_view(),
-                            river_below.flow_below()});
+                            [&river_below](usize point) { return river_below.flow_at(point); }});
         // The pulses' sparkles, stones and dust (after the weather's: they never take its share), sound, shake, swell.
         editor::pulse_world(state);
         mark(editor::FramePhase::effects);

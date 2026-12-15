@@ -246,8 +246,8 @@ void EffectsState::update(const world::Scene& scene, const DVec3& camera, double
         m_grounded = 0;
         m_weather_born = 0;
         m_weather_grounded = 0;
-    m_water_born = 0;
-    m_water_grounded = 0;
+        m_water_born = 0;
+        m_water_grounded = 0;
         m_taken = false;
     }
     m_stats = {};
