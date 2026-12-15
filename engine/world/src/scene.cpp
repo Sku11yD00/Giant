@@ -1197,6 +1197,10 @@ Json scatter_graph_json(const ScatterGraph& g) {
         case ScatterOp::input: j["index"] = n.index; break;
         case ScatterOp::subgraph: j["subgraph"] = n.subgraph; break;
         }
+        if (n.has_xy) { // (where the editor's graph panel draws it: never read in placing)
+            j["x"] = n.x;
+            j["y"] = n.y;
+        }
         nodes.push_back(std::move(j));
     }
     Json out = {{"nodes", std::move(nodes)}};
@@ -3705,6 +3709,15 @@ void read_scatter_graph(const Json& json, const std::string& path, ScatterGraph&
             break;
         }
         case ScatterOp::subgraph: nr.string("subgraph", n.subgraph, true, k_max_name_bytes); break;
+        }
+        // Where the editor draws it: both or neither.
+        const Json* x = nr.get("x", false);
+        const Json* y = nr.get("y", false);
+        if (nr.ok() && (x != nullptr) != (y != nullptr)) nr.fail(x != nullptr ? "y" : "x", "goes with x and y both, or neither");
+        if (nr.ok() && x != nullptr) {
+            nr.number("x", n.x, -k_max_scatter_node_xy, k_max_scatter_node_xy);
+            nr.number("y", n.y, -k_max_scatter_node_xy, k_max_scatter_node_xy);
+            n.has_xy = true;
         }
         nr.finish();
         g.nodes.push_back(std::move(n));

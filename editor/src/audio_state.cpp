@@ -9,6 +9,9 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
 
 namespace giant::editor {
 
@@ -349,8 +352,50 @@ std::string AudioState::load(const std::string& name, const std::string& path) {
     std::optional<audio::Sound> sound = audio::load_wav(path);
     if (!sound) return "not a WAV file it reads (16-bit PCM or 32-bit float): " + path;
     if (sound->samples.empty()) return "the file holds no sound: " + path;
-    m_names[name] = m_mixer.add_sound(std::move(*sound));
+    const audio::SoundId id = m_mixer.add_sound(std::move(*sound));
+    m_names[name] = id;
+    m_paths[name] = path;
+    // Its lip sync beside it, if any (a bad one is said, and the sound still loads).
+    const std::string sync_path = audio::lipsync_path_for(path);
+    std::error_code size_error;
+    const auto sync_bytes = std::filesystem::file_size(sync_path, size_error);
+    if (!size_error && sync_bytes > 16u * 1024u * 1024u) {
+        log_warning("audio", sync_path + ": over 16 MB, not read (600 s of lip sync is under 9 MB)");
+    } else if (std::ifstream file(sync_path, std::ios::binary); file) {
+        const std::string text((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+        std::string error;
+        if (auto sync = audio::load_lipsync(text, error)) {
+            m_lipsync[id] = std::make_shared<const audio::LipSync>(std::move(*sync));
+        } else {
+            log_warning("audio", sync_path + ": " + error);
+        }
+    }
     return {};
+}
+
+std::shared_ptr<const audio::LipSync> AudioState::lipsync(const std::string& name) const {
+    const auto id = find(name);
+    return id ? lipsync(*id) : nullptr;
+}
+
+std::shared_ptr<const audio::LipSync> AudioState::lipsync(audio::SoundId sound) const {
+    const auto it = m_lipsync.find(sound);
+    return it == m_lipsync.end() ? nullptr : it->second;
+}
+
+void AudioState::set_lipsync(const std::string& name, std::shared_ptr<const audio::LipSync> sync) {
+    const auto id = find(name);
+    if (!id) return;
+    if (sync) {
+        m_lipsync[*id] = std::move(sync);
+    } else {
+        m_lipsync.erase(*id);
+    }
+}
+
+std::string AudioState::path_of(const std::string& name) const {
+    const auto it = m_paths.find(name);
+    return it == m_paths.end() ? std::string{} : it->second;
 }
 
 void AudioState::update(const EditorCamera& camera, double seconds) {

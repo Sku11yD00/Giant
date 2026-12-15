@@ -1979,8 +1979,13 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
     if (!same_face) {
         // (An edge pixel's other surfaces, a share of a pixel each: 4 taps, not 16. Under trees most
         // pixels are edges: the owner's PC at 4K, 2026-12-12, multisampling a third of the shading pass.)
-        sun = sun_visibility(extras.shadows, s.shadow_world, sun_side, f.sun_direction.xyz, pixel_size * shown_pixels(f), (!leaf || blade) && own,
-                             own || lobes.hair, steepest);
+        // (The own surface's from its pass, cs_sun, but where that left it to here.)
+        const float passed = own && g_bounce_pass && extras.sun_on != 0u && !lobes.hair
+                                 ? read_texture_float(extras.sun).Load(int3(int2(pixel), 0))
+                                 : -1.0;
+        sun = passed >= 0.0 ? passed
+                            : sun_visibility(extras.shadows, s.shadow_world, sun_side, f.sun_direction.xyz,
+                                             pixel_size * shown_pixels(f), (!leaf || blade) && own, own || lobes.hair, steepest);
         shadow_seen = f.debug_view == k_view_shadow_filter ? g_shadow_filter : g_shadow_search; // (this lookup's)
     }
     if (own) {
@@ -2719,3 +2724,51 @@ void cs_bounce(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID, uint i
     }
 }
 
+
+// ---------------------------------------------------------------------------------------------
+// The sun's shadows in a pass of their own (RenderSettings::sun_pass), as the bounce light: the
+// own surface of each pixel, its lookup as shade_surface makes it, out of the shading pass, whose
+// size keeps few of its waves in flight while the lookup's reads follow one another (the owner's
+// PC at 4K, 2026-12-13: sun shadows 3 to 6 ms of the woods' shading). Shading's own push:
+// `behind` holds the target (r32_float: the sun's share; -1 where shading looks for itself, hair
+// cards, whose side towards the sun is their own).
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void cs_sun(uint3 id : SV_DispatchThreadID) {
+    const Frame f = load_frame(push.frame, push.frame_offset);
+    const uint2 pixel = id.xy;
+    if (any(pixel >= uint2(uint(f.width), uint(f.height)))) {
+        return;
+    }
+    RWTexture2D<float> target = write_texture_float(push.behind);
+    const uint2 vis = read_texture_uint2(push.vis).Load(int3(int2(pixel), 0));
+    if (vis.x == 0u) {
+        return; // (nothing drawn: shading reads none)
+    }
+    const Extras extras = load_extras(push.extras, push.extras_offset);
+    const Hit s = surface_at(f, extras, float4(float2(pixel) + 0.5, 0.5, 1.0), vis);
+    ByteAddressBuffer materials = read_buffer(push.materials);
+    const uint material_at = push.material_offset + min(s.material, push.material_count) * k_material_bytes;
+    const uint material_flags = materials.Load(material_at + 48);
+    if ((material_flags & k_material_hair_cards) != 0u) {
+        target[pixel] = -1.0;
+        return;
+    }
+    // As shade_surface: seen from behind, two-sided, the viewer's side; a leaf (or blade) facing
+    // away looked up on its side towards the sun, without the soft edge but for a blade.
+    const float3 from_eye = s.world - eye_of(f);
+    float3 surface_n = s.n;
+    if ((material_flags & k_material_two_sided) != 0u && dot(s.face_n, from_eye) > 0.0) {
+        surface_n = -surface_n;
+    }
+    const float canopy = asfloat(materials.Load(material_at + 60));
+    const bool blade = (material_flags & k_material_blades) != 0u;
+    const bool leaf = (canopy > 0.0 && (material_flags & k_material_two_sided) != 0u) || blade;
+    const bool leaf_away = leaf && dot(surface_n, f.sun_direction.xyz) < 0.0;
+    const float3 sun_side = leaf_away ? -surface_n : surface_n;
+    const float skin_grows = saturate(log2(max(s.scale, 1.0) / 3.0) / log2(10.0));
+    const float steepest = (material_flags & k_material_skin) != 0u ? lerp(4.0, 16.0, skin_grows) : 4.0;
+    const float pixel_size = length(from_eye) * 2.0 / max(f.p11 * f.height, 1e-6);
+    target[pixel] = sun_visibility(extras.shadows, s.shadow_world, sun_side, f.sun_direction.xyz,
+                                   pixel_size * shown_pixels(f), !leaf || blade, true, steepest);
+}

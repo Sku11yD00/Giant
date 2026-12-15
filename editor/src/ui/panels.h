@@ -11,6 +11,7 @@
 #include "../editor_commands.h"
 #include "../people_list.h"
 #include "../steady_passes.h"
+#include "scatter_graph_panel.h"
 #include "asset_browser.h"
 #include "viewport_tools.h"
 
@@ -80,6 +81,7 @@ private:
     const LogHistory& m_log;
 
     ViewportTools m_viewport; // click to pick, the handles, the viewport's keys
+    ScatterGraphPanel m_scatter_graph; // the Scatter graph panel, its preview and the scatter brush's circle
     AssetBrowser m_assets;    // the Assets panel
     std::vector<std::string> m_front_tabs; // a fresh layout's front tab in each place, chosen once docked
     u64 m_front_tabs_until = 0;            // (given up after a few frames)

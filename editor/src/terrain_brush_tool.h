@@ -9,6 +9,7 @@
 #include "giant/platform/input.h"
 #include "giant/world/terrain.h"
 
+#include <array>
 #include <optional>
 #include <vector>
 
@@ -17,6 +18,24 @@ namespace giant::editor {
 // The direction (unit) from the camera through a point of the window, in
 // points from its top-left, for a window `width` x `height` points.
 Vec3 camera_ray(const EditorCamera& camera, float x, float y, float width, float height);
+
+// The other way: where a point of the world falls in the window (points from its top-left), or
+// none when it is behind the camera (or within `near` metres of its plane). camera_ray through
+// the place given points back at it.
+std::optional<std::array<float, 2>> view_point(const EditorCamera& camera, const DVec3& point, float width, float height,
+                                               double near = 0.1);
+// The same for many points: the camera's turn and lens worked out once.
+class ViewProjector {
+public:
+    ViewProjector(const EditorCamera& camera, float width, float height, double near = 0.1);
+    std::optional<std::array<float, 2>> operator()(const DVec3& point) const;
+
+private:
+    DVec3 m_camera;
+    Quat m_inverse;
+    float m_width, m_height, m_x_scale = 1.0f, m_y_scale = 1.0f;
+    double m_near;
+};
 
 // Where a ray first meets the ground (the terrain's tiles), within
 // `max_distance` metres: marched at half the sample spacing near the

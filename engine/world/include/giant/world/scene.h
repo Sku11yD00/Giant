@@ -674,6 +674,11 @@ struct ScatterNode {
     std::vector<ScatterDab> dabs;               // paint: where it was painted (brush_scatter)
     u32 index = 0;                              // input: which of the caller's inputs (from 0)
     std::string subgraph;                       // subgraph: the name of a graph of Scene::scatter_graphs
+    // Where the editor's graph panel draws it (editor only: saved, never read in placing it, so
+    // moving a node is no change of what the layer places: same_placed_graph). has_xy false: not
+    // placed by hand yet (the panel lays it out itself).
+    float x = 0.0f, y = 0.0f;
+    bool has_xy = false;
     bool operator==(const ScatterNode&) const = default;
 };
 struct ScatterGraph {
@@ -682,6 +687,7 @@ struct ScatterGraph {
     bool operator==(const ScatterGraph&) const = default;
 };
 constexpr usize k_max_scatter_nodes = 64; // a graph as written (a layer's, or a library graph)
+constexpr float k_max_scatter_node_xy = 1e6f; // ScatterNode x, y: the editor's canvas units, either way
 // A reusable graph of the scene's library (Scene::scatter_graphs), run by subgraph nodes
 // (scatter_graph.h, expand_scatter_graph). Its input nodes stand for the caller's inputs, and its
 // items nodes pick among the calling layer's items. It has no paint nodes: brushes act on layers'

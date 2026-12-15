@@ -119,6 +119,7 @@ struct SkinOptions {
     bool morphs = false;
     bool morph_names = true; // targetNames given (else none)
     bool repeated_names = false; // the arm's targets both named "smile"
+    std::string arm_target_names; // the arm's two targets' names in their stead, a JSON list ("": smile, blink)
     bool mirrored_uvs = false; // uvs mirrored across the middle row (its vertices split for tangents)
     // With morphs: clips "smile" (the body's weights, linear over bend's
     // keys: smile 0 to 1, blink 0 to 0.5), "wink" (the sword's one target,
@@ -254,8 +255,9 @@ inline std::vector<u8> skinned_arm(const SkinOptions& o = {}) {
         sword_targets = R"(,"targets":[{"POSITION":)" + n(tip) + "}]";
         arm_mesh_extra = R"("name":"arm","weights":[)" + std::to_string(o.smile_rest) + R"(,0],)";
         if (o.morph_names) {
-            arm_mesh_extra += o.repeated_names ? R"("extras":{"targetNames":["smile","smile"]},)"
-                                               : R"("extras":{"targetNames":["smile","blink"]},)";
+            arm_mesh_extra += !o.arm_target_names.empty() ? R"("extras":{"targetNames":)" + o.arm_target_names + "},"
+                              : o.repeated_names          ? R"("extras":{"targetNames":["smile","smile"]},)"
+                                                          : R"("extras":{"targetNames":["smile","blink"]},)";
             sword_mesh_extra = R"("extras":{"targetNames":["smile"]},)";
         }
     }

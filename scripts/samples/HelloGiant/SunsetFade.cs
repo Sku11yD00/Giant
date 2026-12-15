@@ -10,6 +10,9 @@ namespace HelloGiant;
 /// </summary>
 public sealed class SunsetFade : Script
 {
+    // Named once: each frame's call then allocates nothing (no garbage collector pauses).
+    private static readonly Command SetClearColor = new("set_clear_color");
+
     private float _time;
 
     public override void OnStart()
@@ -23,12 +26,11 @@ public sealed class SunsetFade : Script
         _time += deltaSeconds;
         // 0 = day, 1 = sunset, over a 20 second cycle.
         float t = 0.5f - 0.5f * MathF.Cos(_time * MathF.Tau / 20f);
-        Engine.Execute("set_clear_color", new
-        {
-            r = Lerp(0.15f, 0.80f, t),
-            g = Lerp(0.34f, 0.25f, t),
-            b = Lerp(0.71f, 0.08f, t),
-        });
+        using CommandArgs color = Engine.Args();
+        color.Number("r"u8, Lerp(0.15f, 0.80f, t));
+        color.Number("g"u8, Lerp(0.34f, 0.25f, t));
+        color.Number("b"u8, Lerp(0.71f, 0.08f, t));
+        Engine.Call(SetClearColor, color);
     }
 
     public override void OnStop() => Engine.Log("SunsetFade stopped.");

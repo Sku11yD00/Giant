@@ -16,6 +16,7 @@
 // of it is saved or undone.
 #pragma once
 
+#include "giant/audio/lipsync.h"
 #include "giant/core/types.h"
 #include "giant/rhi/rhi.h"
 #include "giant/ui/canvas.h"
@@ -53,6 +54,29 @@ public:
     void toast(std::string text, double seconds = 3.0);
     static constexpr usize k_max_toasts = 4;
     static constexpr usize k_max_toast_bytes = 256;
+
+    // Subtitles: the lines of what is being said (audio::LipSync's, each
+    // shown while its part is spoken), bottom centre over the toasts,
+    // "Speaker: text", the newest line lowest (at most k_max_spoken at once).
+    // A player's settings: on, and their size (0.5 to 2, times the UI's).
+    struct SubtitleSettings {
+        bool on = true;
+        float size = 1.0f;
+        bool speaker_names = true;
+    };
+    SubtitleSettings subtitles;
+    // A line starts being said (its sound played `rate` times as fast: a
+    // giant's slowed voice, its subtitles as slow). The same speaker's last
+    // line, still running, stops. Null or one with no lines: nothing shown.
+    void say(std::string speaker, std::shared_ptr<const audio::LipSync> sync, float rate = 1.0f);
+    static constexpr usize k_max_spoken = 4;
+    struct ShownLine {
+        std::string speaker;
+        std::string text;
+    };
+    // The lines showing now, oldest first (whether or not the UI is drawn).
+    std::vector<ShownLine> subtitle_lines() const;
+    void stop_speech(); // every line said stops (a new scene, stop_sounds)
 
     // Screens: loaded from JSON under `name` (1 to 64 bytes; the same name
     // replaced, its focus kept), drawn by `layer` (higher on top; the same
@@ -154,6 +178,13 @@ private:
     std::string m_error;
     ui::Canvas m_canvas;
     std::deque<Toast> m_toasts;
+    struct Spoken {
+        std::string speaker;
+        std::shared_ptr<const audio::LipSync> sync;
+        float rate = 1.0f;
+        double seconds = 0.0; // into the line (its sound's time)
+    };
+    std::vector<Spoken> m_spoken;
     bool m_shown = false;
     float m_scale = 1.0f;
     float m_width = 0.0f, m_height = 0.0f; // the last frame's (0: none yet)

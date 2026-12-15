@@ -55,6 +55,47 @@ public static class Engine
         return JsonNode.Parse(reply);
     }
 
+    /// <summary>
+    /// Opens arguments for <see cref="Call(Command, in CommandArgs)"/>, written
+    /// straight into a buffer the engine keeps. Dispose them after the call
+    /// (<c>using var a = Engine.Args();</c>). Opening new ones ends any still open.
+    /// </summary>
+    public static CommandArgs Args() => FastCalls.Open();
+
+    /// <summary>
+    /// Runs a command like <see cref="Execute"/>, but allocates nothing: for
+    /// what a script does every frame. The reply is read in place and is good
+    /// until the next command call.
+    /// </summary>
+    /// <exception cref="CommandFailedException">The command failed.</exception>
+    public static CommandReply Call(Command command, in CommandArgs arguments)
+    {
+        ArgumentNullException.ThrowIfNull(command);
+        return Run(command, arguments.Finish());
+    }
+
+    /// <summary>Runs a command with no arguments, allocating nothing (see <see cref="Call(Command, in CommandArgs)"/>).</summary>
+    /// <exception cref="CommandFailedException">The command failed.</exception>
+    public static CommandReply Call(Command command)
+    {
+        ArgumentNullException.ThrowIfNull(command);
+        return Run(command, "{}"u8);
+    }
+
+    private static CommandReply Run(Command command, ReadOnlySpan<byte> json)
+    {
+        NativeHost.CheckMainThread("Engine.Call");
+        ++FastCalls.Calls; // (earlier replies are gone from here on)
+        bool ok = NativeHost.ExecuteUtf8(command.Utf8, json, out ReadOnlySpan<byte> reply);
+        // Stamped after: a command that ran scripts' calls inside it still leaves this answer the latest.
+        int call = ++FastCalls.Calls;
+        if (!ok)
+        {
+            throw new CommandFailedException(command.Name, System.Text.Encoding.UTF8.GetString(reply));
+        }
+        return new CommandReply(reply, call);
+    }
+
     /// <summary>Writes an info line to the engine log.</summary>
     public static void Log(string text) => NativeHost.Log(1, text);
 

@@ -1597,3 +1597,91 @@ GIANT_TEST("scatter subgraphs: an expanded id too long is told as one, not as a 
     s.id.clear();
     GIANT_CHECK(check_scatter_graph(ScatterGraph{{s}, ""}, 1) == std::optional<std::string>("a node's id is 1 to 128 bytes"));
 }
+
+GIANT_TEST("scatter graph panel: a node's x and y are saved only when set, and moving one places nothing again") {
+    ScatterNode s = node("s", ScatterOp::sample);
+    ScatterNode k = node("k", ScatterOp::keep, {"s"});
+    k.share = 0.5f;
+    k.x = 120.0f;
+    k.y = -40.5f;
+    k.has_xy = true;
+    ScatterNode p = node("p", ScatterOp::paint);
+    ScatterNode m = node("m", ScatterOp::merge, {"k", "p"});
+    const ScatterLayer l = graphed({s, k, p, m});
+    // Saved (only the node given a place has x and y) and read back.
+    const std::string text = scatter_graph_text(*l.graph);
+    GIANT_CHECK(text.find("\"x\"") != std::string::npos && text.find("120") != std::string::npos);
+    ScatterGraph back;
+    GIANT_CHECK(!read_scatter_graph_text(text, back).has_value() && back == *l.graph);
+    GIANT_CHECK(back.nodes[1].has_xy && back.nodes[1].x == 120.0f && back.nodes[1].y == -40.5f && !back.nodes[0].has_xy);
+    Scene scene;
+    scene.scatter = {l};
+    Scene loaded;
+    GIANT_CHECK(!load_scene(save_scene(scene), loaded).has_value() && loaded.scatter == scene.scatter);
+    // Both or neither, and finite.
+    GIANT_CHECK(read_scatter_graph_text(R"({"nodes": [{"id": "s", "op": "sample", "x": 1}]})", back).has_value());
+    GIANT_CHECK(read_scatter_graph_text(R"({"nodes": [{"id": "s", "op": "sample", "x": 1, "y": 1e9}]})", back).has_value());
+    // Moved (or given a place for the first time): the same placing, but no longer equal (so it is saved).
+    const std::vector<ScatterLayer> layers{rocks(), l};
+    const std::vector<ScatterLayer> placed = placed_layers(layers, {});
+    std::vector<ScatterLayer> moved = layers;
+    moved[1].graph->nodes[1].x = 300.0f;
+    moved[1].graph->nodes[0].has_xy = true;
+    GIANT_CHECK(!(moved == layers));
+    GIANT_CHECK(same_placed_layers(moved, {}, placed));
+    GIANT_CHECK(same_placed_graph(*moved[1].graph, *layers[1].graph));
+    // A move with a stroke is still brushed alone; a field change is not.
+    moved[1].graph->nodes[2].dabs = {{10.0, 10.0, 2.0f}};
+    GIANT_CHECK(!same_placed_layers(moved, {}, placed));
+    const auto brushed = brushed_areas(moved, {}, placed);
+    GIANT_CHECK(brushed.has_value() && brushed->size() == 1);
+    moved[1].graph->nodes[1].share = 0.25f;
+    GIANT_CHECK(!brushed_areas(moved, {}, placed).has_value() && !same_placed_graph(*moved[1].graph, *layers[1].graph));
+    // In a library graph a layer runs, too.
+    std::vector<ScatterSubgraph> library{thin(1)};
+    const std::vector<ScatterLayer> running{rocks(), graphed({s, call("a", "thin", {"s"})})};
+    const std::vector<ScatterLayer> placed_running = placed_layers(running, library);
+    library[0].graph.nodes[1].x = 5.0f;
+    library[0].graph.nodes[1].has_xy = true;
+    GIANT_CHECK(same_placed_layers(running, library, placed_running));
+}
+
+GIANT_TEST("scatter graph panel: a node's points in a cell are what the graph hands on there with it as the output") {
+    const Terrain t = flat(-2, -2, 2, 2, 2.0f);
+    ScatterNode s = node("s", ScatterOp::sample);
+    s.spacing = 3.0f;
+    ScatterNode k = node("k", ScatterOp::keep, {"s"});
+    k.share = 0.5f;
+    ScatterNode pr = node("p", ScatterOp::prune, {"k"});
+    pr.distance = 4.0f;
+    ScatterNode i = node("i", ScatterOp::items, {"p"});
+    i.items = {0};
+    std::vector<ScatterLayer> layers{graphed({s, k, pr, i})};
+    for (const CellCoord c : {CellCoord{0, 0}, CellCoord{-1, 1}}) {
+        // The output: its placements.
+        const std::vector<ScatterPoint> placed = cells_points(layers, 0, t, c.x, c.z, c.x, c.z);
+        const std::vector<ScatterNodePoint> out = scatter_node_points(layers, 0, "i", t, c);
+        GIANT_CHECK(out.size() == placed.size() && !out.empty());
+        for (usize n = 0; n < out.size() && n < placed.size(); ++n) {
+            GIANT_CHECK(out[n].x == placed[n].transform.position.x && out[n].z == placed[n].transform.position.z &&
+                        out[n].y == 2.0);
+        }
+        // A node before it: what the graph places with that node as its output.
+        for (const char* id : {"s", "k"}) {
+            std::vector<ScatterLayer> upto = layers;
+            upto[0].graph->output = id;
+            const std::vector<ScatterPoint> want = cells_points(upto, 0, t, c.x, c.z, c.x, c.z);
+            const std::vector<ScatterNodePoint> got = scatter_node_points(layers, 0, id, t, c);
+            GIANT_CHECK(got.size() == want.size() && !got.empty());
+            for (usize n = 0; n < got.size() && n < want.size(); ++n) {
+                GIANT_CHECK(got[n].x == want[n].transform.position.x && got[n].z == want[n].transform.position.z);
+            }
+        }
+        GIANT_CHECK(scatter_node_points(layers, 0, "s", t, c).size() > scatter_node_points(layers, 0, "k", t, c).size());
+    }
+    // A node not there, a cell with no ground, a layer with no graph: nothing.
+    GIANT_CHECK(scatter_node_points(layers, 0, "nope", t, {0, 0}).empty());
+    GIANT_CHECK(scatter_node_points(layers, 0, "s", t, {9, 9}).empty());
+    layers.push_back(rocks());
+    GIANT_CHECK(scatter_node_points(layers, 1, "s", t, {0, 0}).empty());
+}

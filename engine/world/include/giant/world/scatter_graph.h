@@ -178,6 +178,9 @@ std::optional<std::string> expand_scatter_graph(const ScatterGraph& graph, std::
 // Whether `flat` is `graph` as placed_layers expands it against `library` (a graph that cannot be
 // expanded: one with no nodes, placing nothing). Allocates nothing: cheap to ask each frame.
 bool expands_to(const ScatterGraph& graph, std::span<const ScatterSubgraph> library, const ScatterGraph& flat);
+// Whether two graphs place the same: equal but for where the editor draws their nodes (ScatterNode
+// x, y, has_xy). Allocates nothing.
+bool same_placed_graph(const ScatterGraph& a, const ScatterGraph& b);
 // Why a graph as written (a layer's or a library graph) cannot be used, before it is expanded: 1 to
 // k_max_scatter_nodes nodes, ids of 1 to 128 bytes, input indices, subgraph names. Or none.
 std::optional<std::string> check_written_scatter_graph(const ScatterGraph& graph);
@@ -210,6 +213,19 @@ struct ScatterGraphInspection {
 };
 ScatterGraphInspection inspect_scatter_graph(std::span<const ScatterLayer> layers, usize index, const Terrain& terrain,
                                              CellCoord cell, const ScatterFeatures* features = nullptr);
+
+// The points node `node` of layer `index`'s graph hands on standing in `cell`, as if it were the
+// graph's output (the editor's preview of a node): where they stand (on the ground; points with no
+// ground under them left out) and their density, in a fixed order. `layers` as placed
+// (placed_layers: a subgraph's nodes are "<call>/<id>"). Nothing for no such node or a cell with no
+// tile. The layer's erase dabs are not applied (they act after the output).
+struct ScatterNodePoint {
+    double x = 0.0, y = 0.0, z = 0.0;
+    float density = 1.0f;
+};
+std::vector<ScatterNodePoint> scatter_node_points(std::span<const ScatterLayer> layers, usize index, std::string_view node,
+                                                  const Terrain& terrain, CellCoord cell,
+                                                  const ScatterFeatures* features = nullptr);
 
 // A graph as the text of its JSON (as a scene saves it), and back: what is
 // wrong with the text, or none.

@@ -691,9 +691,9 @@ struct ResolveExtras {
     // cs_bounce's light and trust for each pixel (rgba16_float, the frame's size; bounce_on 0:
     // none, each pixel works its own out).
     u32 bounce;
-    u32 pad_bounce_where;
+    u32 sun; // the sun's shadows in a pass of their own (r32_float), its descriptor (RenderSettings::sun_pass)
     u32 bounce_on;
-    u32 pad_bounce;
+    u32 sun_on; // 1: shading takes the own surface's sun from `sun`
 };
 static_assert(sizeof(ResolveExtras) == 512);
 

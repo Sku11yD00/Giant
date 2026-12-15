@@ -1037,6 +1037,11 @@ struct RenderSettings {
     // nearest match works its own out. The same light (it changes over metres), a quarter of the
     // lookups, and out of the shading pass. Off: shading works each pixel's out itself.
     bool half_size_bounce = true;
+    // The sun's shadows for each pixel's own surface looked up in a pass of their own before
+    // shading ("sun shadows" in the GPU's timings), read by shading: the same answer, cheaper,
+    // as the lookup's reads one after another stall the shading pass's few waves less there.
+    // False: shading looks them up itself. (The shadow views always do.)
+    bool sun_pass = true;
     // Contact shadows (lit views): the small shadows the sun's shadow maps
     // are too coarse for (a cup on a table, grass blades on the ground,
     // the crease under a rock), from this frame's depth marched towards
@@ -1679,6 +1684,7 @@ struct RenderStats {
     bool air_light = false;          // the light in the air (light shafts, lamps in fog) worked out
     bool ambient_occlusion = false;  // GTAO on
     bool half_size_bounce = false;   // bounce light worked out at half size (RenderSettings::half_size_bounce)
+    bool sun_pass = false;           // sun shadows looked up in their own pass (RenderSettings::sun_pass)
     bool contact_shadows = false;    // the sun's contact shadows marched
     bool subsurface_scattering = false; // skin's light spread this frame
     u32 occluders = 0;               // characters' capsules shading the light round them
@@ -2485,6 +2491,10 @@ private:
     rhi::PipelineHandle m_bounce_pass;
     rhi::TextureHandle m_bounce_light;
     bool m_bounce_ready = false;
+    // The sun's shadows in a pass of their own (RenderSettings::sun_pass; resolve.slang's cs_sun).
+    rhi::PipelineHandle m_sun_pass;
+    rhi::TextureHandle m_sun_shadow;
+    bool m_sun_ready = false;
     rhi::PipelineHandle m_contact_pass; // contact shadows (ao.slang's cs_contact)
     rhi::TextureHandle m_contact;       // the sun let through, full size
     bool m_contact_ready = false;
