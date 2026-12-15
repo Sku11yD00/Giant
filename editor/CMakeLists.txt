@@ -291,7 +291,7 @@ if(GIANT_BUILD_TESTS)
     tests/test_water_carve.cpp
     tests/test_ground_recipe_commands.cpp
     tests/test_water_looks.cpp tests/test_tree_meshes.cpp tests/test_physics.cpp tests/test_wet.cpp tests/test_animation.cpp tests/test_cloth.cpp tests/test_hair.cpp tests/test_pose_bakes.cpp tests/test_figures.cpp tests/test_swing.cpp tests/test_lamps.cpp tests/test_mirrors.cpp tests/test_nav.cpp tests/test_walkers.cpp tests/test_walker_size.cpp tests/test_footfalls.cpp tests/test_followers.cpp tests/test_hands.cpp tests/test_limbs.cpp tests/test_rides.cpp tests/test_key_binds.cpp tests/test_play_view.cpp tests/test_growth.cpp tests/test_ragdolls.cpp tests/test_audio.cpp tests/test_game_saves.cpp tests/test_game_ui.cpp tests/test_game_menus.cpp tests/test_view_jump.cpp tests/test_game_package.cpp tests/test_textures.cpp tests/test_cc_character.cpp tests/test_face_wrinkles.cpp tests/test_chat.cpp tests/test_script_commands.cpp tests/test_mods.cpp tests/test_mcp_pump.cpp tests/test_editor_layout.cpp tests/test_viewport_pick.cpp tests/test_asset_index.cpp tests/test_asset_thumbnails.cpp tests/test_steady_passes.cpp tests/test_jiggle.cpp
-    tests/test_scatter_graph_panel.cpp
+    tests/test_scatter_graph_panel.cpp tests/test_asset_drop.cpp
                  src/scene_commands.cpp src/terrain_commands.cpp src/terrain_meshes.cpp src/ground_relief.cpp src/far_ground.cpp src/terrain_brush_tool.cpp src/viewport_camera.cpp
                  src/scatter_brush_tool.cpp src/scatter_graph_edit.cpp src/scatter_preview.cpp
                  src/scatter_placer.cpp

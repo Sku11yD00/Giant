@@ -237,6 +237,32 @@ void AssetBrowser::context_menu(const AssetEntry& entry, const AssetType& type) 
     }
 }
 
+void AssetBrowser::drag_source(const AssetIndex& index, const AssetEntry& entry, const AssetType& type) {
+    AssetPayload payload{};
+    if (entry.path.size() >= sizeof payload.path || type.name.size() >= sizeof payload.type) return;
+    if (!ImGui::BeginDragDropSource(ImGuiDragDropFlags_None)) return;
+    std::memcpy(payload.path, entry.path.data(), entry.path.size());
+    std::memcpy(payload.type, type.name.data(), type.name.size());
+    ImGui::SetDragDropPayload(k_asset_payload, &payload, sizeof payload, ImGuiCond_Once);
+    const ThumbnailRef picture = m_state.thumbnails != nullptr ? m_state.thumbnails->get(index.root, entry, type.name) : ThumbnailRef{};
+    const float side = ImGui::GetFontSize() * 3.0f;
+    if (picture.texture != 0) {
+        ImGui::Image(ImTextureRef(static_cast<ImTextureID>(picture.texture)), ImVec2(side, side), ImVec2(0.0f, picture.v0),
+                     ImVec2(1.0f, picture.v1));
+        ImGui::SameLine();
+    }
+    ImGui::BeginGroup();
+    const std::string name(entry.name());
+    ImGui::TextUnformatted(name.c_str());
+    if (type.drop) {
+        ImGui::TextDisabled("Drop it in the viewport");
+    } else {
+        ImGui::TextDisabled("%s: not put in the world", type.label.c_str());
+    }
+    ImGui::EndGroup();
+    ImGui::EndDragDropSource();
+}
+
 void AssetBrowser::draw_tiles(const AssetAnswer& answer) {
     const AssetIndex& index = *answer.index;
     const ImGuiStyle& style = ImGui::GetStyle();
@@ -264,8 +290,9 @@ void AssetBrowser::draw_tiles(const AssetAnswer& answer) {
                 const bool hovered = ImGui::IsItemHovered();
                 if (ImGui::IsItemClicked() && selected != e.path) show({{"select", e.path}});
                 if (hovered && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) use(e, type);
+                drag_source(index, e, type);
                 context_menu(e, type);
-                if (hovered) {
+                if (hovered && !(ImGui::GetDragDropPayload() != nullptr)) {
                     ImGui::SetTooltip("%s\n%s%s\n%s", e.path.c_str(), type.label.c_str(),
                                       e.bytes > 0 ? (", " + size_text(e.bytes)).c_str() : "", type.about.c_str());
                 }
@@ -324,7 +351,8 @@ void AssetBrowser::draw_list(const AssetAnswer& answer) {
                 if (selected != e.path) show({{"select", e.path}});
                 if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) use(e, type);
             }
-            ImGui::SetItemTooltip("%s", e.path.c_str());
+            drag_source(index, e, type);
+            if (!(ImGui::GetDragDropPayload() != nullptr)) ImGui::SetItemTooltip("%s", e.path.c_str());
             context_menu(e, type);
             ImGui::PopID();
             ImGui::TableSetColumnIndex(1);

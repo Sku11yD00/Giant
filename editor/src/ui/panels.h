@@ -85,6 +85,12 @@ private:
     AssetBrowser m_assets;    // the Assets panel
     std::vector<std::string> m_front_tabs; // a fresh layout's front tab in each place, chosen once docked
     u64 m_front_tabs_until = 0;            // (given up after a few frames)
+    struct ShownTab {
+        std::string name;
+        u64 until = 0;           // given up after this frame
+        u32 frames_in_front = 0; // in a row
+    };
+    std::vector<ShownTab> m_shown_tabs; // panels show_panel or show_assets showed, brought to the front
     u64 m_frame_number = 0;
     FrameInfo m_frame; // this frame's (the Engine panel and the status bar show it)
     std::vector<ShownPass> m_gpu_rows; // the Engine panel's GPU pass rows (steady_passes)

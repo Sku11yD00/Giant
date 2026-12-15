@@ -1,5 +1,7 @@
 #include "viewport_tools.h"
 
+#include "asset_browser.h"
+
 #include "../play_state.h"
 #include "../viewport_pick.h"
 
@@ -9,6 +11,8 @@
 #include <ImGuizmo.h>
 
 #include <cmath>
+#include <cstring>
+#include <optional>
 
 namespace giant::editor {
 
@@ -47,6 +51,7 @@ void ViewportTools::draw(float view_min_x, float view_min_y, float view_max_x, f
     ImGuizmo::BeginFrame();
     if (playing(m_state) || m_state.game_mode) {
         m_dragging = false;
+        m_drop.valid = false;
         return;
     }
     keys();
@@ -67,7 +72,107 @@ void ViewportTools::draw(float view_min_x, float view_min_y, float view_max_x, f
         if (in_view && moved < 4.0f) run("pick_entity", {{"x", mouse.x}, {"y", mouse.y}});
         m_pressed_in_view = false;
     }
+    draw_drop(view_min_x, view_min_y, view_max_x, view_max_y);
     draw_strip(view_min_x + ImGui::GetStyle().WindowPadding.x, view_min_y + ImGui::GetStyle().WindowPadding.y);
+}
+
+void ViewportTools::draw_drop(float view_min_x, float view_min_y, float view_max_x, float view_max_y) {
+    const ImGuiPayload* payload = ImGui::GetDragDropPayload();
+    if (payload == nullptr || !payload->IsDataType(k_asset_payload) || payload->DataSize != static_cast<int>(sizeof(AssetPayload)) ||
+        m_state.assets == nullptr) {
+        m_drop.valid = false;
+        return;
+    }
+    const ImGuiIO& io = ImGui::GetIO();
+    const ImVec2 mouse = io.MousePos;
+    // Over the viewport, not a panel (the dragged item stays active: a panel under it is still hovered).
+    const bool over = mouse.x >= view_min_x && mouse.y >= view_min_y && mouse.x < view_max_x && mouse.y < view_max_y &&
+                      !ImGui::IsWindowHovered(ImGuiHoveredFlags_AnyWindow | ImGuiHoveredFlags_AllowWhenBlockedByActiveItem) &&
+                      !any_popup();
+    if (!over) return;
+    AssetPayload asset{};
+    std::memcpy(&asset, payload->Data, sizeof asset);
+    asset.path[sizeof asset.path - 1] = '\0';
+    asset.type[sizeof asset.type - 1] = '\0';
+    const AssetType* type = m_state.assets->types().find(asset.type);
+    if (type == nullptr) return;
+
+    // Where it lands: the pick and the ground march only when something they read moved, and always again on
+    // the frame it is let go (a body the simulation moves, a mesh streamed in).
+    const float width = io.DisplaySize.x;
+    const float height = io.DisplaySize.y;
+    const bool letting_go = ImGui::IsMouseReleased(ImGuiMouseButton_Left);
+    const EditorCamera& camera = m_state.camera;
+    DropLook key;
+    key.x = mouse.x;
+    key.y = mouse.y;
+    key.width = width;
+    key.height = height;
+    key.camera = camera.position;
+    key.yaw = camera.yaw_degrees;
+    key.pitch = camera.pitch_degrees;
+    key.fov = camera.vertical_fov_degrees;
+    key.changes = m_commands.changes();
+    key.scene = m_state.scene_generation;
+    key.meshes = m_state.meshes != nullptr ? m_state.meshes->version() : 0;
+    key.path = asset.path;
+    if (letting_go || !m_drop.valid || !m_drop.same_place(key)) {
+        const Ray ray{camera.position, camera_ray(camera, mouse.x, mouse.y, width, height)};
+        key.use = plan_asset_drop(m_state.scene, m_state.meshes, *type, key.path, ray, &key.where);
+        key.valid = true;
+        m_drop = std::move(key);
+    }
+    const bool can = !m_drop.use.command.empty();
+    if (!can) ImGui::SetMouseCursor(ImGuiMouseCursor_NotAllowed);
+
+    // The ring where it lands (flat, half a metre round, or wider far off so it stays in sight), and what letting
+    // go does: green, amber (in the air), red (not here). Lines and text as big as the UI.
+    const float ui = ImGui::GetFontSize() / 13.0f;
+    ImDrawList* draw = ImGui::GetBackgroundDrawList();
+    const ImU32 colour = !can ? IM_COL32(235, 110, 90, 235) : m_drop.use.caution ? IM_COL32(240, 190, 80, 235) : IM_COL32(110, 220, 140, 235);
+    const DVec3& at = m_drop.where.point;
+    const DVec3 rel = at - camera.position;
+    const double distance = std::sqrt(rel.x * rel.x + rel.y * rel.y + rel.z * rel.z);
+    const double pixels_per_metre =
+        height / (2.0 * std::tan(static_cast<double>(camera.vertical_fov_degrees) * 0.5 * 3.14159265358979 / 180.0) * std::max(distance, 0.01));
+    const double radius = std::max(0.5, 12.0 * static_cast<double>(ui) / pixels_per_metre);
+    constexpr int k_ring = 32;
+    ImVec2 ring[k_ring];
+    int points = 0;
+    for (int i = 0; i < k_ring; ++i) {
+        const double a = 6.283185307179586 * i / k_ring;
+        const DVec3 p{at.x + radius * std::cos(a), at.y, at.z + radius * std::sin(a)};
+        const std::optional<WindowPoint> w = project_to_window(camera, p, width, height);
+        if (!w) {
+            points = 0;
+            break;
+        }
+        ring[points++] = ImVec2(w->x, w->y);
+    }
+    if (points == k_ring) draw->AddPolyline(ring, points, colour, ImDrawFlags_Closed, 2.0f * ui);
+    if (const std::optional<WindowPoint> c = project_to_window(camera, at, width, height)) {
+        draw->AddCircleFilled(ImVec2(c->x, c->y), 3.0f * ui, colour);
+    }
+    // Beside the pointer, kept inside the viewport.
+    const char* text = m_drop.use.label.c_str();
+    const ImVec2 size = ImGui::CalcTextSize(text);
+    const float pad = ImGui::GetStyle().FramePadding.x;
+    ImVec2 label(mouse.x + ImGui::GetFontSize() * 1.2f, mouse.y - size.y - ImGui::GetFontSize() * 0.6f);
+    label.x = std::max(view_min_x + pad, std::min(label.x, view_max_x - size.x - pad));
+    label.y = std::max(view_min_y + pad, std::min(label.y, view_max_y - size.y - pad));
+    draw->AddRectFilled(ImVec2(label.x - pad, label.y - pad * 0.5f), ImVec2(label.x + size.x + pad, label.y + size.y + pad * 0.5f),
+                        IM_COL32(20, 20, 24, 220), ImGui::GetStyle().FrameRounding);
+    draw->AddText(label, colour, text);
+
+    // Let go: its kind's command (one undo step), and what it made is picked.
+    if (!letting_go || !can) return;
+    const ai::CommandResult result = m_commands.execute(m_drop.use.command, m_drop.use.args, {});
+    if (!result.ok) {
+        log_warning("editor", m_drop.use.command + ": " + result.error);
+    } else if (result.value.is_object() && result.value.contains("id")) {
+        run("select_entity", {{"id", result.value["id"]}});
+    }
+    m_drop.valid = false;
 }
 
 void ViewportTools::keys() {

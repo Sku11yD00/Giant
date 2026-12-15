@@ -93,6 +93,12 @@ bool EditorLayout::set_open(std::string_view name, bool open) {
     return true;
 }
 
+bool EditorLayout::show(std::string_view name) {
+    if (!set_open(name, true)) return false;
+    if (std::find(m_to_front.begin(), m_to_front.end(), name) == m_to_front.end()) m_to_front.emplace_back(name);
+    return true;
+}
+
 bool EditorLayout::apply_preset(std::string_view name) {
     const auto it = std::find_if(m_presets.begin(), m_presets.end(), [name](const LayoutPreset& p) { return p.name == name; });
     if (it == m_presets.end()) return false;

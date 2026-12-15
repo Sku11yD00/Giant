@@ -7,6 +7,8 @@
 // shows is EditorState::asset_view (show_assets sets it too); the search runs
 // on the scanner's worker (AssetScanner::ask) whenever the view or the list
 // changes, never on the main thread, and only the rows in sight are drawn.
+// Drag one out into the viewport to drop it there (ViewportTools: a model
+// stands where it lands, a texture paints the thing it lands on).
 #pragma once
 
 #include "../asset_index.h"
@@ -21,6 +23,13 @@
 
 namespace giant::editor {
 
+// An asset being dragged (ImGui's drag and drop payload of this type).
+inline constexpr const char* k_asset_payload = "GIANT_ASSET";
+struct AssetPayload {
+    char path[1024]; // AssetEntry::path, ended by a 0
+    char type[64];   // its AssetType::name
+};
+
 class AssetBrowser {
 public:
     AssetBrowser(ai::CommandRegistry& commands, EditorState& state) : m_commands(commands), m_state(state) {}
@@ -34,6 +43,8 @@ private:
     void draw_tiles(const AssetAnswer& answer);
     void draw_list(const AssetAnswer& answer);
     void context_menu(const AssetEntry& entry, const AssetType& type);
+    // The last item is where it can be dragged from (with its picture beside the pointer).
+    void drag_source(const AssetIndex& index, const AssetEntry& entry, const AssetType& type);
     void use(const AssetEntry& entry, const AssetType& type);
     void show(const ai::Json& args);
     void run(const char* command, const ai::Json& args = ai::Json::object());

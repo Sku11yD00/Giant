@@ -4,11 +4,17 @@
 // a small strip of the same over the viewport's corner. Every change is a
 // command (select_entity, pick_entity, set_entity, focus_entity,
 // delete_entities, duplicate_entities), so it is one undo step a drag.
+// An asset dragged from the Assets panel over the viewport shows where it
+// would land (a ring on the ground or the thing under the pointer, and what
+// letting go does); letting go runs its kind's drop command (AssetType::drop).
 #pragma once
 
+#include "../asset_index.h"
 #include "../editor_commands.h"
 
 #include "giant/ai/commands.h"
+
+#include <string>
 
 namespace giant::editor {
 
@@ -27,6 +33,7 @@ private:
     void draw_strip(float x, float y);
     void draw_handles();
     void keys();
+    void draw_drop(float view_min_x, float view_min_y, float view_max_x, float view_max_y);
 
     ai::CommandRegistry& m_commands;
     EditorState& m_state;
@@ -41,6 +48,23 @@ private:
     float m_press_x = 0.0f, m_press_y = 0.0f;
     bool m_pressed_in_view = false;
     bool m_pressed_on_handles = false;
+    // The drop under the pointer, found again only when the pointer, the camera, the asset or the scene moved.
+    struct DropLook {
+        float x = -1.0f, y = -1.0f, width = 0.0f, height = 0.0f;
+        DVec3 camera{};
+        float yaw = 0.0f, pitch = 0.0f, fov = 0.0f;
+        u64 changes = 0, scene = 0, meshes = 0;
+        std::string path;
+        AssetDrop where;
+        AssetUse use;
+        bool valid = false;
+        bool same_place(const DropLook& o) const {
+            return x == o.x && y == o.y && width == o.width && height == o.height && camera == o.camera && yaw == o.yaw &&
+                   pitch == o.pitch && fov == o.fov && changes == o.changes && scene == o.scene && meshes == o.meshes &&
+                   path == o.path;
+        }
+    };
+    DropLook m_drop;
 };
 
 } // namespace giant::editor

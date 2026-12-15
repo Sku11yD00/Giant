@@ -9489,6 +9489,49 @@ made or freed while browsing. Files over 64 MB, and ones that cannot be read
 badge. A fresh layout shows the first panel of each place in front (the
 Assets tab under the viewport).
 
+## Dragging assets into the world (editor UI plan, piece 5)
+
+Any tile or list row of the Assets panel can be dragged out (ImGui drag and
+drop, payload `GIANT_ASSET`: the path and its kind's name). Over the
+viewport (no panel under the pointer, no menu open) it shows where it would
+land: a ring on the nearer of the first entity the pointer's ray meets
+(`pick`) and the ground (`terrain_ray_hit`; not where a ray from under the
+ground starts), else the level y = 0 within 2 km, else 10 m ahead
+(`drop_point`; those last two are "in the air" where there is ground
+elsewhere). The ring is half a metre round, wider far off so it stays about
+12 points across; beside the pointer, kept inside the viewport, it says
+what letting go does: green, amber (in the air), or red with why not (and a
+"not allowed" pointer). Esc cancels the drag. The ray is cast again only when
+the pointer, the window, the camera, the asset, the scene (the commands'
+change count, the scene's generation) or the loaded meshes changed, and
+always on the frame it is let go.
+
+Letting go runs the kind's drop command (`AssetType::drop`, data like its
+double-click command: one more kind is one function), one undo step, and
+selects what it made. A model is `create_entity` with `stand`: lifted so
+its lowest point (its file's box, turned and sized) rests where it lands. A
+texture is `set_entity` on the thing it lands on, as the map its file name
+says (`texture_map_for`: the last word, sizes and variants like _4k, _1001,
+_gl skipped; _albedo/_diff colour, _nrm/_nor normal with DirectX ones
+(_dx) green down, _arm/_orm packed roughness-metal, _roughness, _metallic,
+_ao, _opacity; height, displacement, specular, gloss and emissive images
+refused; an unknown name is a colour map), the plain value it multiplies set
+to 1 so it shows as painted; a separate roughness or metal map replaces a
+packed one. People (set_person_look), kits (their pieces have their own
+looks), decals and cloth (maps kept, not drawn) and meshes with no uvs are
+not painted; a mesh drawn in parts gets it on its main part (said so).
+`plan_asset_drop` gives an AI agent the same: what a drop at a point of the
+view (or along a ray) would do and the command to run, changing nothing.
+Known limit: picking walks every entity (a ball test each), so on very
+large scenes a moving pointer costs a little each frame; the first drop of
+a model not yet imported reads it on the main thread, as a double-click does.
+
+`show_panel` and `show_assets` bring the panel's tab to the front of its
+place (`EditorLayout::show`), over a fresh layout's own choice there. The
+keyboard focus moves with it only when it was in that place (a tab bar keeps
+the focused window's tab chosen) and nothing is being typed in or dragged;
+elsewhere the tab is chosen without taking the focus.
+
 ## Window events (known limit)
 
 `Window::poll_events` drains SDL's single, process-wide event queue and drops
