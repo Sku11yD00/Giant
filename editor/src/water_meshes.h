@@ -52,6 +52,21 @@ public:
     // A river's surface slope given to the renderer (render::WaterVertex::slope_*,
     // a waterfall's too) is at most this (metres a metre).
     static constexpr double k_slope_most = 10.0;
+    // A river's mouth (where it runs on into a lake or the sea): its current
+    // carried out as a plume (river_plume), k_plume_widths of its width long
+    // (k_plume_least to k_plume_most metres), k_plume_fan times as wide at its
+    // end, its sides slowing over k_plume_side widths; churning white where it
+    // comes in (k_churn_per_speed a metre a second, at most k_churn_most) over
+    // k_churn_widths; cut across every k_plume_piece of its length.
+    static constexpr double k_plume_widths = 6.0;
+    static constexpr double k_plume_least = 20.0;
+    static constexpr double k_plume_most = 300.0;
+    static constexpr double k_plume_fan = 2.5;
+    static constexpr double k_plume_side = 1.5;
+    static constexpr float k_churn_per_speed = 0.15f;
+    static constexpr float k_churn_most = 0.5f;
+    static constexpr double k_churn_widths = 2.0;
+    static constexpr double k_plume_piece = 0.125;
 
     // Follows the scene's water (bodies that changed made again).
     void update(std::span<const world::Water> water);
@@ -91,6 +106,12 @@ private:
         std::vector<u8> still; // its points still in a lake at its ends (rivers; empty: none)
     };
     void assemble();
+    // One stretch (p to p + 1) of a river out in a lake or the sea from its
+    // mouth (the last point that runs, `mouth`), `into_a` and `into_b` metres
+    // out at its ends, its directions downstream there: its plume's corners.
+    static void river_plume(const world::Water& w, usize mouth, usize p, double into_a, double into_b, double ta_x,
+                            double ta_z, double tb_x, double tb_z, float mouth_rapids,
+                            std::vector<render::WaterVertex>& vertices, std::vector<u32>& indices);
     std::vector<Body> m_bodies; // as the scene has them
     std::vector<world::Water> m_seen;
     bool m_built = false;
