@@ -1060,8 +1060,15 @@ float glow_noise(float2 p) {
     return lerp(lerp(glow_hash(i), glow_hash(i + float2(1.0, 0.0)), u.x),
                 lerp(glow_hash(i + float2(0.0, 1.0)), glow_hash(i + float2(1.0, 1.0)), u.x), u.y);
 }
+// (pcg3d, Jarzynski and Olano 2020: one integer hash a lattice corner.)
 float glow_hash3(float3 p) {
-    return glow_hash(p.xy + glow_hash(p.zx + float2(3.7, 11.1)) * 71.3 + p.z * float2(0.31, 0.57));
+    uint3 v = uint3(int3(p)) * 1664525u + 1013904223u;
+    v.x += v.y * v.z;
+    v.y += v.z * v.x;
+    v.z += v.x * v.y;
+    v ^= v >> 16u;
+    v.x += v.y * v.z;
+    return float(v.x >> 8u) * (1.0 / 16777216.0);
 }
 float glow_noise3(float3 p) {
     const float3 i = floor(p);
@@ -1105,6 +1112,7 @@ float3 skin_glow(Extras e, uint look_at, Hit s, float3 world, float3 n, float3 t
     const float core_strength = asfloat(b.Load(at + 80));
     const float facing = saturate(abs(dot(n, to_eye)));
     const float rim = (1.0 - facing) * (1.0 - facing) * (1.0 - facing);
+    pixel_size /= max(facing, 0.25); // (a slanting surface's pixel spans more of her: the rim's lines fade sooner)
     float glow = shares.x + shares.y * rim;
     if (shares.z > 0.0) {
         const float height = max(feet.w, 1e-3);
