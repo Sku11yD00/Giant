@@ -397,6 +397,7 @@ struct MorphEntry {
 };
 static_assert(sizeof(MorphEntry) == 20);
 inline constexpr float k_morph_normal_range = 2.0f;
+inline constexpr u32 k_morph_vertex_entries = 2048; // skin.slang's: a vertex's moves at most, one a target
 inline constexpr u32 k_skin_dispatch_width = 65535; // cluster groups along x (skin.slang)
 
 struct HzbPush {

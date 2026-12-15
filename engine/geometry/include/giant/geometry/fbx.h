@@ -16,7 +16,7 @@
 // from the moved surface, as files' own are not to be trusted), and each
 // animation stack as a clip of the joints and blend shape weights it moves,
 // sampled 30 times a second.
-// As for glTF, a character keeps k_max_morph_targets morph targets (512,
+// As for glTF, a character keeps k_max_morph_targets morph targets (2048,
 // after merging by name): shapes past them are skipped, warned of, and so
 // are their weights' curves.
 //
@@ -39,8 +39,9 @@ namespace giant::geometry {
 
 // The budget of a file's blend shapes: the vertices its shapes move, and
 // the values the glTF read of them visits (about three a vertex of each
-// part a shape touches), each at most this many (more: refused).
-inline constexpr u64 k_max_fbx_morph_values = 8 * k_max_import_vertices;
+// part a shape touches), each at most this many (more: refused); grown
+// with k_max_morph_targets (4x since 512).
+inline constexpr u64 k_max_fbx_morph_values = 32 * k_max_import_vertices;
 
 // Reads an .fbx file (at most k_max_import_file_bytes).
 ImportResult import_fbx_file(const std::filesystem::path& path);
