@@ -300,6 +300,8 @@ AssetIndex scan_assets(const std::filesystem::path& root, const AssetTypes& type
             const u32 name_at = static_cast<u32>(path.size() - f.name.size());
             if (f.folder) {
                 if (skipped_folder(f.name)) continue;
+                // The screenshot command's own output (editor_commands.cpp), right in the working folder.
+                if (folder_path.empty() && ascii_lower(f.name) == "screenshots") continue;
                 // A folder holding a kind's marker file is one asset of that kind.
                 std::optional<u32> marked;
                 for (usize t = 0; t < index.types.size() && !marked; ++t) {
