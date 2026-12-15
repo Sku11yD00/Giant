@@ -103,14 +103,26 @@ private:
         std::vector<render::WaterVertex> vertices; // look 0 (set when put together)
         std::vector<u32> indices;                  // into `vertices`
         bool broken = false;
-        std::vector<u8> still; // its points still in a lake at its ends (rivers; empty: none)
+        std::vector<u8> still; // its points out in a lake (or the sea, at its last end) at its ends (rivers; empty: none)
     };
     void assemble();
-    // One stretch (p to p + 1) of a river out in a lake or the sea from its
-    // mouth (the last point that runs, `mouth`), `into_a` and `into_b` metres
-    // out at its ends, its directions downstream there: its plume's corners.
-    static void river_plume(const world::Water& w, usize mouth, usize p, double into_a, double into_b, double ta_x,
-                            double ta_z, double tb_x, double tb_z, float mouth_rapids,
+    // A river's plume out in a lake or the sea from its mouth (river_plume):
+    // how far it reaches, the width and half-width it starts at, its speed,
+    // how white it churns where it comes in and how white the river is at its
+    // mouth, and its surface's slope (level water: none).
+    struct Plume {
+        double reach = 20.0, width = 1.0, half = 0.5;
+        float speed = 0.0f, churn = 0.0f, rapids = 0.0f, slope_x = 0.0f, slope_z = 0.0f;
+    };
+    // One end of a piece of plume: where, its level and width, which way is
+    // downstream there, and how far out from the mouth.
+    struct PlumeEnd {
+        double x = 0.0, z = 0.0;
+        float level = 0.0f;
+        double width = 0.0, tx = 1.0, tz = 0.0, into = 0.0;
+    };
+    // A piece of plume from `a` to `c`: its corners.
+    static void river_plume(const Plume& plume, const PlumeEnd& a, const PlumeEnd& c,
                             std::vector<render::WaterVertex>& vertices, std::vector<u32>& indices);
     std::vector<Body> m_bodies; // as the scene has them
     std::vector<world::Water> m_seen;
