@@ -969,6 +969,7 @@ Json render_settings_json(const EditorState& state) {
             {"ambient_occlusion_radius", state.render_settings.ambient_occlusion_radius},
             {"half_size_bounce", state.render_settings.half_size_bounce},
             {"sun_pass", state.render_settings.sun_pass},
+            {"shared_edges", state.render_settings.shared_edges},
             {"contact_shadows", state.render_settings.contact_shadows},
             {"contact_shadow_length", state.render_settings.contact_shadow_length},
             {"shadow_softness", state.render_settings.shadow_softness},
@@ -2499,6 +2500,9 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
          "sun_pass: the sun's shadows for what each pixel shows looked up in a pass of their own before shading, "
          "the same answer, cheaper (default on; lit views with shadows, but the shadow views; GPU timing \"sun shadows\"; "
          "last_frame.sun_pass). "
+         "shared_edges: multisampling's edge pixels' other surfaces dealt out over the GPU's wave, one to a lane, "
+         "so a wave shades as many rounds as its surfaces fill, not as many as its busiest pixel holds: the same "
+         "picture, cheaper under trees (default on; false: each pixel shades its own). "
          "contact_shadows: the small shadows the sun's shadow maps are too coarse for (a cup on a table, "
          "the crease under a rock), from this frame's depth marched towards the sun for "
          "contact_shadow_length metres (default 0.3, never past 48 pixels; default on; lit views; "
@@ -2633,6 +2637,7 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
                 {"ambient_occlusion_radius", number(0.1, 4, "Metres creases and contact are looked for out to. Default 1.")},
                 {"half_size_bounce", {{"type", "boolean"}}},
                 {"sun_pass", {{"type", "boolean"}}},
+                {"shared_edges", {{"type", "boolean"}}},
                 {"contact_shadows", {{"type", "boolean"}}},
                 {"contact_shadow_length", number(0.05, 2, "Metres contact shadows are looked for towards the sun. Default 0.3.")},
                 {"shadow_softness", number(0, 4, "How soft the sun's shadows get with distance from what casts them. 1: the real sun; 0.5: the default; 0: hard.")},
@@ -2776,6 +2781,7 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
              r.ambient_occlusion_radius = args.value("ambient_occlusion_radius", r.ambient_occlusion_radius);
              r.half_size_bounce = args.value("half_size_bounce", r.half_size_bounce);
              r.sun_pass = args.value("sun_pass", r.sun_pass);
+             r.shared_edges = args.value("shared_edges", r.shared_edges);
              r.contact_shadows = args.value("contact_shadows", r.contact_shadows);
              r.contact_shadow_length = args.value("contact_shadow_length", r.contact_shadow_length);
              r.shadow_softness = args.value("shadow_softness", r.shadow_softness);

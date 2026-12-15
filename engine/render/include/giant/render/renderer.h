@@ -1042,6 +1042,11 @@ struct RenderSettings {
     // as the lookup's reads one after another stall the shading pass's few waves less there.
     // False: shading looks them up itself. (The shadow views always do.)
     bool sun_pass = true;
+    // Multisampling's edge pixels' other surfaces shared out over the GPU's wave: each lane of a
+    // wave shades one of them, any pixel's, so a wave shades as many rounds as its surfaces fill
+    // and not as many as its busiest pixel holds. The same picture, cheaper under trees, where
+    // nearly every wave holds a pixel of three surfaces. False: each pixel shades its own.
+    bool shared_edges = true;
     // Contact shadows (lit views): the small shadows the sun's shadow maps
     // are too coarse for (a cup on a table, grass blades on the ground,
     // the crease under a rock), from this frame's depth marched towards

@@ -154,6 +154,8 @@ def main() -> int:
                 changes = changes + (("bounce pass off", {"half_size_bounce": False}),)
             if "sun_pass" in base:
                 changes = changes + (("sun pass off", {"sun_pass": False}),)
+            if "shared_edges" in base:
+                changes = changes + (("shared edges off", {"shared_edges": False}),)
             for label, change in (() if QUICK else changes):
                 on, _ = shading(editor)
                 undo = {key: base.get(key) for key in change}

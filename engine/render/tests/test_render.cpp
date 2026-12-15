@@ -4828,6 +4828,18 @@ GIANT_TEST("render: d3d12 multisampled, a pixel that holds three surfaces shows 
         from_three = std::max(from_three, std::abs(usual[i] - three[i]));
     }
     GIANT_CHECK(RenderSettings{}.multisampling_surfaces == 3 && from_three <= 1);
+    // The other surfaces shared out over the wave (the default) against each pixel shading its
+    // own: the same picture.
+    GIANT_CHECK(RenderSettings{}.shared_edges);
+    frame.settings.shared_edges = false;
+    const std::vector<int> own_four = draw(4);
+    frame.settings.shared_edges = true;
+    int from_own = 0;
+    for (usize i = 0; i < own_four.size() && i < four.size(); ++i) {
+        from_own = std::max(from_own, std::abs(own_four[i] - four[i]));
+    }
+    std::printf("    shared out over the wave against each pixel its own, four surfaces: %d apart at most\n", from_own);
+    GIANT_CHECK(own_four.size() == four.size() && from_own <= 1);
     // Where two and four differ: the pixels that hold three surfaces (the
     // crossing, and the upper sheet's other long edge where it crosses the
     // lower one's, if that edge parts a pixel's samples too).

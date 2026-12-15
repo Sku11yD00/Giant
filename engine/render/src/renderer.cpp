@@ -6554,7 +6554,7 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
                           frame.settings.debug_view != DebugView::shadow_search &&
                           frame.settings.debug_view != DebugView::shadow_filter;
     extras.sun = sun_pass ? m_device.read_descriptor(m_sun_shadow) : data.frame.descriptor;
-    extras.sun_on = sun_pass ? 1u : 0u;
+    extras.pass_flags = (sun_pass ? gpu::k_pass_sun : 0u) | (frame.settings.shared_edges ? gpu::k_pass_shared_edges : 0u);
     m_stats.sun_pass = sun_pass;
     const rhi::TransientMemory extras_memory = cmd.upload(bytes_of_one(extras));
     m_shading_extras = extras_memory; // the water's lighting too (this frame's)

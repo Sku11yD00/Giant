@@ -691,10 +691,13 @@ struct ResolveExtras {
     // cs_bounce's light and trust for each pixel (rgba16_float, the frame's size; bounce_on 0:
     // none, each pixel works its own out).
     u32 bounce;
-    u32 sun; // the sun's shadows in a pass of their own (r32_float), its descriptor (RenderSettings::sun_pass)
+    u32 sun; // the sun's shadows in a pass of their own (rg32_uint), its descriptor (RenderSettings::sun_pass)
     u32 bounce_on;
-    u32 sun_on; // 1: shading takes the own surface's sun from `sun`
+    u32 pass_flags; // k_pass_sun: shading takes the own surface's sun from `sun`; k_pass_shared_edges
 };
+// ResolveExtras::pass_flags (resolve.slang's, shading_extras.slang's).
+inline constexpr u32 k_pass_sun = 1u;          // the sun pass ran (RenderSettings::sun_pass)
+inline constexpr u32 k_pass_shared_edges = 2u; // RenderSettings::shared_edges
 static_assert(sizeof(ResolveExtras) == 512);
 
 // A hair card look (render::HairCardLook, cleaned): resolve.slang's
