@@ -19,6 +19,7 @@
 #include "giant/world/scatter_graph.h"
 
 #include <cmath>
+#include <limits>
 
 using namespace giant;
 using namespace giant::editor;
@@ -604,4 +605,14 @@ GIANT_TEST("show_scatter_graph: another layer brushed drops the paint node; a ta
     GIANT_CHECK(f.run("set_scatter_subgraph", {{"name", "lib"}, {"graph", nullptr}}).ok);
     const ai::CommandResult lib = f.run("show_scatter_graph", {{"node", "in"}});
     GIANT_CHECK(!lib.ok && lib.error.find("library graph lib shown before is gone") != std::string::npos);
+}
+
+GIANT_TEST("scatter graph panel: the preview's markers grow with the UI font and the screen") {
+    GIANT_CHECK(preview_mark_scale(13.0f, 1080.0f) == 1.0f);
+    GIANT_CHECK(preview_mark_scale(8.0f, 600.0f) == 1.0f); // never under 1
+    // A 4K screen (3840x2054) at UI scale 1 (16 px): by the screen's height; at UI scale 2: by the font.
+    GIANT_CHECK(std::abs(preview_mark_scale(16.0f, 2054.0f) - 2054.0f / 1080.0f) < 1e-5f);
+    GIANT_CHECK(std::abs(preview_mark_scale(32.0f, 2054.0f) - 32.0f / 13.0f) < 1e-5f);
+    GIANT_CHECK(preview_mark_scale(1e9f, 1e9f) == 8.0f);
+    GIANT_CHECK(preview_mark_scale(std::nanf(""), std::numeric_limits<float>::infinity()) == 1.0f);
 }

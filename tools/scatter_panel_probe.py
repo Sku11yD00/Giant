@@ -18,11 +18,12 @@ screenshots/scatter_panel_<what>.png next to the editor; a JSON summary
 is printed last.
 """
 import json
+import math
 import os
+import struct
 import sys
 import tempfile
 
-from foliage_probe import grass_clump, pebble
 from gate_common import Editor, frame_stats
 from n2_gate import set_resolution
 import sandbox
@@ -32,6 +33,77 @@ AREA = ((92.0, -40.0), (124.0, 40.0))  # the stones: the field between the town 
 STROKE = [[100.0, -12.0], [108.0, 0.0], [116.0, 12.0]]
 FOREST_AREA = ((128.0, -90.0), (230.0, 90.0))
 CAMERA = ((70.0, 14.0, 0.0), (112.0, 0.0, 0.0))  # over the ground there, looked at over it
+
+
+# The two meshes, as foliage_probe.py writes them: copied so this probe runs from the Windows
+# package alone.
+def write_glb(path, positions, normals, indices):
+    vertex_bytes = b"".join(struct.pack("<6f", *p, *n) for p, n in zip(positions, normals))
+    index_bytes = struct.pack(f"<{len(indices)}I", *indices)
+    lo = [min(p[k] for p in positions) for k in range(3)]
+    hi = [max(p[k] for p in positions) for k in range(3)]
+    gltf = {
+        "asset": {"version": "2.0"}, "scenes": [{"nodes": [0]}], "nodes": [{"mesh": 0}],
+        "meshes": [{"primitives": [{"attributes": {"POSITION": 0, "NORMAL": 1}, "indices": 2}]}],
+        "buffers": [{"byteLength": len(vertex_bytes) + len(index_bytes)}],
+        "bufferViews": [{"buffer": 0, "byteLength": len(vertex_bytes), "byteStride": 24},
+                        {"buffer": 0, "byteOffset": len(vertex_bytes), "byteLength": len(index_bytes)}],
+        "accessors": [
+            {"bufferView": 0, "componentType": 5126, "count": len(positions), "type": "VEC3", "min": lo, "max": hi},
+            {"bufferView": 0, "byteOffset": 12, "componentType": 5126, "count": len(positions), "type": "VEC3"},
+            {"bufferView": 1, "componentType": 5125, "count": len(indices), "type": "SCALAR"}],
+    }
+    text = json.dumps(gltf).encode()
+    text += b" " * (-len(text) % 4)
+    binary = vertex_bytes + index_bytes
+    binary += b"\0" * (-len(binary) % 4)
+    with open(path, "wb") as out:
+        out.write(struct.pack("<III", 0x46546C67, 2, 12 + 8 + len(text) + 8 + len(binary)))
+        out.write(struct.pack("<II", len(text), 0x4E4F534A) + text)
+        out.write(struct.pack("<II", len(binary), 0x004E4942) + binary)
+    return len(indices) // 3
+
+
+def grass_clump(path, blades=9, height=0.45):
+    """Blades round a point, each a tapered strip of 3 segments leaning out: 5 triangles a blade."""
+    positions, normals, indices = [], [], []
+    for b in range(blades):
+        yaw = 2.0 * math.pi * (b * 0.618034 % 1.0)
+        out = 0.03 + 0.05 * ((b * 0.37) % 1.0)
+        tall = height * (0.7 + 0.3 * ((b * 0.53) % 1.0))
+        dx, dz = math.cos(yaw), math.sin(yaw)
+        sx, sz = -dz, dx  # across the blade
+        n = (dx, 0.3, dz)
+        first = len(positions)
+        for k in range(4):
+            t = k / 3.0
+            half = 0.012 * (1.0 - t) + 0.001
+            lean = out + 0.12 * t * t
+            cx, cy, cz = dx * lean, tall * t, dz * lean
+            positions += [(cx - sx * half, cy, cz - sz * half), (cx + sx * half, cy, cz + sz * half)]
+            normals += [n, n]
+        for k in range(3):
+            a = first + 2 * k
+            indices += [a, a + 2, a + 1, a + 1, a + 2, a + 3]
+    return write_glb(path, positions, normals, indices)
+
+
+def pebble(path, segments=8, rings=4):
+    positions, normals, indices = [], [], []
+    for r in range(rings + 1):
+        theta = math.pi * r / rings
+        for s in range(segments + 1):
+            phi = 2 * math.pi * s / segments
+            n = (math.sin(theta) * math.cos(phi), math.cos(theta), math.sin(theta) * math.sin(phi))
+            bump = 1.0 + 0.15 * math.sin(phi * 3 + r)
+            positions.append((0.06 * n[0] * bump, 0.03 * n[1] * bump + 0.01, 0.045 * n[2] * bump))
+            normals.append(n)
+    row = segments + 1
+    for r in range(rings):
+        for s in range(segments):
+            a = r * row + s
+            indices += [a, a + row, a + 1, a + 1, a + row, a + row + 1]
+    return write_glb(path, positions, normals, indices)
 
 
 def stones_graph():
