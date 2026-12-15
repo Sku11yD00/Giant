@@ -442,8 +442,9 @@ struct EditorState {
     // (and tests). Null: no game saves.
     GameSaves* saves = nullptr;
     // The water that moves where the ground is struck, and the lakes it left still rising
-    // (get_physics's `moving_water`); set by main. Null: none.
-    const WaterWake* water_wake = nullptr;
+    // (get_physics's `moving_water`); also the water moving after an edit in the editor
+    // (settle_water, set_live_water); set by main. Null: none.
+    WaterWake* water_wake = nullptr;
     const LakesFilling* lakes_filling = nullptr;
     const RiverBelow* river_below = nullptr;
     // The game's own UI over the scene (get_game_ui, show_toast); set by main.

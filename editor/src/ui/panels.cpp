@@ -21,6 +21,7 @@
 #include "giant/world/effects.h"
 #include "../effects_state.h"
 #include "../water_falls.h"
+#include "../water_wake.h"
 #include "../hair_state.h"
 #include "giant/world/weather.h"
 
@@ -909,6 +910,23 @@ void EditorPanels::draw_scatter() {
 }
 
 void EditorPanels::draw_water() {
+    if (m_state.water_wake != nullptr) {
+        // Live water: an edit moves the water to its new shape, then it bakes (set_live_water, settle_water).
+        const WaterWake& wake = *m_state.water_wake;
+        bool live = wake.settings().on && wake.settings().live_edits;
+        if (ImGui::Checkbox("Live water (edits flow, then bake)", &live)) run("set_live_water", {{"on", live}}, 0);
+        if (wake.editing()) {
+            ImGui::SameLine();
+            if (wake.ready_to_bake()) {
+                ImGui::TextDisabled("baking");
+            } else {
+                ImGui::TextDisabled("water moving (still %.0f s)", wake.still_for());
+            }
+        } else if (wake.bakes() > 0) {
+            ImGui::SameLine();
+            ImGui::TextDisabled("baked");
+        }
+    }
     if (m_state.scene.water.empty()) {
         ImGui::TextDisabled("No water (create_water adds a lake, a river or the sea).");
         return;

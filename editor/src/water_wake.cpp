@@ -256,6 +256,7 @@ void WaterWake::set_settings(const Settings& settings) {
     s.still_flow = std::isfinite(s.still_flow) ? std::clamp(s.still_flow, 0.001f, 10.0f) : 0.05f;
     s.still_seconds =
         std::isfinite(s.still_seconds) ? std::clamp(s.still_seconds, 1.0f, 600.0f) : 5.0f;
+    s.edit_pull = std::isfinite(s.edit_pull) ? std::clamp(s.edit_pull, 0.1f, 100.0f) : 1.0f;
     s.slump_seconds =
         std::isfinite(s.slump_seconds) ? std::clamp(s.slump_seconds, 0.05f, 2.0f) : 0.125f;
     const auto slope = [](float v, float or_else) {
@@ -324,6 +325,7 @@ void WaterWake::clear(bool keep_worn) {
     m_input.lift = {};
     m_input.bed = {};
     m_input.hold = {};
+    m_edit = false;
 }
 
 void WaterWake::float_on(sim::PhysicsWorld& physics, render::WaterSimSurface* surface) {
@@ -1066,6 +1068,12 @@ std::optional<WaterMeshes::Cut> WaterWake::cut() const {
 void WaterWake::update(const world::Scene& scene, std::span<const PhysicsState::DentMark> dents,
                        std::span<const FootfallState::FootNow> feet, double seconds,
                        bool simulating, u64 run) {
+    if (m_edit && m_grid) {
+        if (!simulating && m_settings.on && scene.identity() == m_scene) {
+            return; // (an edit's: follow_edits moves it)
+        }
+        clear(false); // (played now, or another scene: an edit's water is the scene's again)
+    }
     if (!simulating || !m_settings.on || scene.identity() != m_scene || run != m_run) {
         clear(false); // (another scene, or the ground as authored again: what slid is gone with it)
         m_scene = scene.identity();
@@ -1446,27 +1454,58 @@ void WaterWake::slump(double seconds) {
     ++m_input.bed_version;
 }
 
-void WaterWake::wake(const world::Scene& scene, const PhysicsState::DentMark& mark,
-                     const world::WaterHere& here) {
-    const double radius = mark.dent.radius;
-    const double reach = world::dent_reach(mark.dent);
-    const float spacing = m_settings.spacing > 0.0f
-                              ? m_settings.spacing
-                              : std::clamp(static_cast<float>(radius / 4.0), 0.5f, 4.0f);
-    const u32 n = m_settings.cells;
-    auto grid = std::make_unique<ShallowWater>(n, n, spacing);
-    const double side = static_cast<double>(spacing) * n;
-    m_origin = {mark.x - 0.5 * side, static_cast<double>(here.level), mark.z - 0.5 * side};
-    std::vector<float> flow_x(grid->cells(), 0.0f), flow_z(grid->cells(), 0.0f);
-    m_woken.assign(grid->cells(), k_dry);
-    m_hole.assign(grid->cells(), 0);
-    m_worn.assign(grid->cells(), 0.0f);
-    m_slid.assign(grid->cells(), 0.0f);
-    m_rest.assign(grid->cells(), 0.0f);
-    m_loose.assign(grid->cells(), k_ground_fixed);
+// The bed as rough as keeps the water woken at its flow down its own slope (m_woken: its
+// level a cell as woken, k_dry where none).
+void WaterWake::fit_roughness(ShallowWater& grid, const std::vector<float>& flow_x, const std::vector<float>& flow_z) {
+    const u32 n = grid.width();
+    const float spacing = grid.spacing();
+    {
+        double rough = 0.0, weight = 0.0;
+        bool river_cells = false;
+        const float dry = k_dry * 0.5f; // (m_woken: k_dry where no water)
+        for (u32 j = 1; j + 1 < n; ++j) {
+            for (u32 i = 1; i + 1 < n; ++i) {
+                const usize c = grid.cell(i, j);
+                const double speed = std::sqrt(static_cast<double>(flow_x[c]) * flow_x[c] + static_cast<double>(flow_z[c]) * flow_z[c]);
+                const double deep = static_cast<double>(grid.depth()[c]);
+                const float west = m_woken[c - 1], east = m_woken[c + 1], south = m_woken[c - n], north = m_woken[c + n];
+                if (!(speed > 0.1) || !(deep > 0.05) || !std::isfinite(speed) || west <= dry || east <= dry ||
+                    south <= dry || north <= dry) {
+                    continue;
+                }
+                river_cells = true;
+                // How steeply its surface falls the way it runs.
+                const double fall = -(static_cast<double>(east - west) * flow_x[c] + static_cast<double>(north - south) * flow_z[c]) /
+                                    (2.0 * static_cast<double>(spacing) * speed);
+                if (!(fall > 0.0)) {
+                    continue; // (level there, or made running uphill: nothing to learn from)
+                }
+                // (By depth; each within what a bed can be: one beside another water's level
+                // reads a fall that is not there.)
+                rough += deep * std::clamp(std::cbrt(deep * deep) * std::sqrt(fall) / speed, k_rough_least, k_rough_most);
+                weight += deep;
+            }
+        }
+        if (weight > 0.0) {
+            grid.set_roughness(static_cast<float>(std::clamp(rough / weight, k_rough_least, k_rough_most)));
+        } else if (river_cells) {
+            // A river level all along (or made uphill): it coasts on its held speed.
+            grid.set_roughness(static_cast<float>(k_rough_least));
+        }
+    }
+}
+
+// A new window's state, before its cells are filled in (wake, wake_edit).
+void WaterWake::begin_window(usize cells) {
+    m_woken.assign(cells, k_dry);
+    m_hole.assign(cells, 0);
+    m_worn.assign(cells, 0.0f);
+    m_slid.assign(cells, 0.0f);
+    m_rest.assign(cells, 0.0f);
+    m_loose.assign(cells, k_ground_fixed);
     m_loose_box = {1, 1, 0, 0}; // (none)
     m_free_box = {1, 1, 0, 0};
-    m_carve_sum.assign(grid->cells(), 0.0f);
+    m_carve_sum.assign(cells, 0.0f);
     m_carve_read = m_read;
     m_carve_since = 0.0;
     m_carve_held = 0.0;
@@ -1479,6 +1518,21 @@ void WaterWake::wake(const world::Scene& scene, const PhysicsState::DentMark& ma
     m_slumped = 0.0;
     m_carved = 0.0;
     m_lack = -1.0;
+}
+
+void WaterWake::wake(const world::Scene& scene, const PhysicsState::DentMark& mark,
+                     const world::WaterHere& here) {
+    const double radius = mark.dent.radius;
+    const double reach = world::dent_reach(mark.dent);
+    const float spacing = m_settings.spacing > 0.0f
+                              ? m_settings.spacing
+                              : std::clamp(static_cast<float>(radius / 4.0), 0.5f, 4.0f);
+    const u32 n = m_settings.cells;
+    auto grid = std::make_unique<ShallowWater>(n, n, spacing);
+    const double side = static_cast<double>(spacing) * n;
+    m_origin = {mark.x - 0.5 * side, static_cast<double>(here.level), mark.z - 0.5 * side};
+    std::vector<float> flow_x(grid->cells(), 0.0f), flow_z(grid->cells(), 0.0f);
+    begin_window(grid->cells());
     const u32 sponge = std::min(m_settings.sponge, n / 4);
     // The water at a cell's middle: looked up on corners of blocks of
     // k_block cells first; a block whose corners all lie in the same still
@@ -1547,40 +1601,7 @@ void WaterWake::wake(const world::Scene& scene, const PhysicsState::DentMark& ma
     // on), and the bed is as rough as keeps it at that flow down its own slope: the river as
     // made is the window's water at rest.
     grid->set_held_velocity(flow_x, flow_z);
-    {
-        double rough = 0.0, weight = 0.0;
-        bool river_cells = false;
-        const float dry = k_dry * 0.5f; // (m_woken: k_dry where no water)
-        for (u32 j = 1; j + 1 < n; ++j) {
-            for (u32 i = 1; i + 1 < n; ++i) {
-                const usize c = grid->cell(i, j);
-                const double speed = std::sqrt(static_cast<double>(flow_x[c]) * flow_x[c] + static_cast<double>(flow_z[c]) * flow_z[c]);
-                const double deep = static_cast<double>(grid->depth()[c]);
-                const float west = m_woken[c - 1], east = m_woken[c + 1], south = m_woken[c - n], north = m_woken[c + n];
-                if (!(speed > 0.1) || !(deep > 0.05) || !std::isfinite(speed) || west <= dry || east <= dry ||
-                    south <= dry || north <= dry) {
-                    continue;
-                }
-                river_cells = true;
-                // How steeply its surface falls the way it runs.
-                const double fall = -(static_cast<double>(east - west) * flow_x[c] + static_cast<double>(north - south) * flow_z[c]) /
-                                    (2.0 * static_cast<double>(spacing) * speed);
-                if (!(fall > 0.0)) {
-                    continue; // (level there, or made running uphill: nothing to learn from)
-                }
-                // (By depth; each within what a bed can be: one beside another water's level
-                // reads a fall that is not there.)
-                rough += deep * std::clamp(std::cbrt(deep * deep) * std::sqrt(fall) / speed, k_rough_least, k_rough_most);
-                weight += deep;
-            }
-        }
-        if (weight > 0.0) {
-            grid->set_roughness(static_cast<float>(std::clamp(rough / weight, k_rough_least, k_rough_most)));
-        } else if (river_cells) {
-            // A river level all along (or made uphill): it coasts on its held speed.
-            grid->set_roughness(static_cast<float>(k_rough_least));
-        }
-    }
+    fit_roughness(*grid, flow_x, flow_z);
     m_grid = std::move(grid);
     m_water = scene.water; // (changed while awake: it sleeps)
     m_bed = m_grid->bed();
@@ -1598,6 +1619,7 @@ void WaterWake::wake(const world::Scene& scene, const PhysicsState::DentMark& ma
         m_own[c] = std::isfinite(own) ? own : 0.0f;
     }
     m_body = static_cast<u32>(here.water - scene.water.data());
+    m_edit = false;
     m_input.lift = m_lift;
     m_input.bed = m_bed;
     m_hold = m_grid->hold();
@@ -1693,6 +1715,274 @@ void WaterWake::stand(std::span<const FootfallState::FootNow> feet) {
         m_input.lift = m_lift;
         ++m_input.lift_version;
     }
+}
+
+// --- Live water in the editor (piece 3a) ---
+
+std::vector<world::Water> WaterWake::standing(const world::Scene& scene, std::vector<world::Water> lakes, double step) {
+    if (!(step > 0.0) || !std::isfinite(step)) step = 1.0;
+    // (Water let go goes on draining: what runs into it drains too.)
+    // Only bodies near them are looked at (a scene of many is not walked for each point).
+    double bx0 = 1e300, bz0 = 1e300, bx1 = -1e300, bz1 = -1e300;
+    for (const world::Water& lake : lakes) {
+        double x0 = 0.0, z0 = 0.0, x1 = 0.0, z1 = 0.0;
+        if (!world::water_bounds(lake, x0, z0, x1, z1)) continue;
+        bx0 = std::min(bx0, x0 - 2.0 * step);
+        bz0 = std::min(bz0, z0 - 2.0 * step);
+        bx1 = std::max(bx1, x1 + 2.0 * step);
+        bz1 = std::max(bz1, z1 + 2.0 * step);
+    }
+    std::vector<world::Water> all;
+    for (const world::Water& w : scene.water) {
+        double x0 = 0.0, z0 = 0.0, x1 = 0.0, z1 = 0.0;
+        if (w.kind == world::WaterKind::sea || (world::water_bounds(w, x0, z0, x1, z1) && x1 >= bx0 && x0 <= bx1 &&
+                                                z1 >= bz0 && z0 <= bz1)) {
+            all.push_back(w);
+        }
+    }
+    all.insert(all.end(), lakes.begin(), lakes.end());
+    bool dropped = true;
+    while (dropped && !lakes.empty()) {
+        dropped = false;
+        for (usize k = 0; k < lakes.size(); ++k) {
+            const world::Water& lake = lakes[k];
+            const std::span<const world::Water> own(&lakes[k], 1);
+            // (Its own level among `all` is never lower than itself: only others' count.)
+            bool drains = false;
+            const usize every = std::max<usize>(1, lake.outline.size() / 256); // (at most 256 points a lake)
+            for (usize v = 0; v < lake.outline.size(); v += every) {
+                const world::WaterPoint& p = lake.outline[v];
+                for (const auto& [dx, dz] : {std::pair{step, 0.0}, std::pair{-step, 0.0}, std::pair{0.0, step}, std::pair{0.0, -step}}) {
+                    const double x = p.x + dx, z = p.z + dz;
+                    if (world::water_at(own, x, z)) continue; // (inside it)
+                    const std::optional<double> ground = scene.terrain.height_at(x, z);
+                    if (!ground || !(*ground < static_cast<double>(lake.level))) continue; // (its rim)
+                    const auto there = world::water_at(all, x, z);
+                    if (there && there->level < lake.level - 0.02f && static_cast<double>(there->level) > *ground) {
+                        drains = true;
+                        break;
+                    }
+                }
+                if (drains) break;
+            }
+            if (drains) {
+                lakes.erase(lakes.begin() + static_cast<std::ptrdiff_t>(k));
+                dropped = true;
+                break;
+            }
+        }
+    }
+    return lakes;
+}
+
+std::optional<WaterWake::EditBox> WaterWake::edited(std::span<const world::Water> before,
+                                                    std::span<const world::Water> after) {
+    std::optional<EditBox> box;
+    const auto take = [&](const world::Water& w) {
+        double x0 = 0.0, z0 = 0.0, x1 = 0.0, z1 = 0.0;
+        if (!world::water_bounds(w, x0, z0, x1, z1)) return;
+        if (!box) {
+            box = EditBox{x0, z0, x1, z1, 0};
+            return;
+        }
+        box->x0 = std::min(box->x0, x0);
+        box->z0 = std::min(box->z0, z0);
+        box->x1 = std::max(box->x1, x1);
+        box->z1 = std::max(box->z1, z1);
+    };
+    const auto same_shape = [](const world::Water& a, const world::Water& b) {
+        return a.kind == b.kind && a.visible == b.visible && a.level == b.level && a.outline == b.outline &&
+               a.path == b.path && a.flow == b.flow;
+    };
+    std::optional<u32> body;
+    for (usize i = 0; i < after.size(); ++i) {
+        const world::Water& w = after[i];
+        if (w.kind == world::WaterKind::sea || w.from_recipe || !w.visible) continue;
+        const auto was = std::ranges::find_if(before, [&](const world::Water& b) { return b.name == w.name; });
+        if (was != before.end() && same_shape(*was, w)) continue;
+        take(w);
+        if (was != before.end() && was->visible && was->kind != world::WaterKind::sea) take(*was);
+        if (!body) body = static_cast<u32>(i);
+    }
+    if (box && body) box->body = *body;
+    return body ? box : std::nullopt;
+}
+
+bool WaterWake::wake_edit(const world::Scene& scene, std::span<const world::Water> before, const EditBox& box,
+                          const render::WaterSimSurface* surface) {
+    if (box.body >= scene.water.size()) return false;
+    const double wide = std::max({box.x1 - box.x0, box.z1 - box.z0, 1.0});
+    const double want = wide * (1.0 + 2.0 * k_edit_margin);
+    const float spacing = m_settings.spacing > 0.0f
+                              ? m_settings.spacing
+                              : std::clamp(static_cast<float>(want / m_settings.cells), 0.5f, 4.0f);
+    // Its side: the box, a margin round it of at least 8 cells, a whole number of quads.
+    u32 n = std::max(m_settings.cells, static_cast<u32>(std::ceil(want / spacing)) + 16u);
+    n += n % 2u;
+    if (n > render::k_water_sim_cells) return false;
+
+    // What was moving, to start from (the window as the GPU last finished it).
+    const bool from_surface = surface != nullptr && m_grid && surface->start == m_wakes && surface->across >= 2 &&
+                              surface->down >= 2 && surface->spacing > 0.0f &&
+                              surface->level.size() == static_cast<usize>(surface->across) * surface->down;
+    const DVec3 was_origin = m_origin;
+    const auto was_level = [&](double x, double z) -> std::optional<double> {
+        const double u = (x - was_origin.x) / static_cast<double>(surface->spacing);
+        const double v = (z - was_origin.z) / static_cast<double>(surface->spacing);
+        if (!(u >= 0.0) || !(v >= 0.0) || u > static_cast<double>(surface->across - 1) ||
+            v > static_cast<double>(surface->down - 1)) {
+            return std::nullopt;
+        }
+        const u32 i = std::min(static_cast<u32>(u), surface->across - 2);
+        const u32 j = std::min(static_cast<u32>(v), surface->down - 2);
+        const double fu = u - i, fv = v - j;
+        const auto at = [&](u32 a, u32 b) {
+            return static_cast<double>(surface->level[static_cast<usize>(b) * surface->across + a]);
+        };
+        const double l = (at(i, j) * (1.0 - fu) + at(i + 1, j) * fu) * (1.0 - fv) +
+                         (at(i, j + 1) * (1.0 - fu) + at(i + 1, j + 1) * fu) * fv;
+        return was_origin.y + l;
+    };
+
+    const world::Water& body = scene.water[box.body];
+    const double base = body.kind == world::WaterKind::river && !body.path.empty()
+                            ? static_cast<double>(body.path.front().level)
+                            : static_cast<double>(body.level);
+    const double side = static_cast<double>(spacing) * n;
+    const double cx = 0.5 * (box.x0 + box.x1), cz = 0.5 * (box.z0 + box.z1);
+    auto grid = std::make_unique<ShallowWater>(n, n, spacing);
+    begin_window(grid->cells());
+    m_origin = {cx - 0.5 * side, std::isfinite(base) ? base : 0.0, cz - 0.5 * side};
+    const WaterOver old_water(before, m_origin.x, m_origin.z, spacing, n, n);
+    const WaterOver new_water(scene.water, m_origin.x, m_origin.z, spacing, n, n);
+    std::vector<float> flow_x(grid->cells(), 0.0f), flow_z(grid->cells(), 0.0f);
+    std::vector<float> held_x(grid->cells(), 0.0f), held_z(grid->cells(), 0.0f);
+    const u32 sponge = std::min(m_settings.sponge, n / 4);
+    for (u32 j = 0; j < n; ++j) {
+        for (u32 i = 0; i < n; ++i) {
+            const usize c = grid->cell(i, j);
+            const double x = m_origin.x + (i + 0.5) * spacing;
+            const double z = m_origin.z + (j + 0.5) * spacing;
+            const std::optional<double> ground = scene.terrain.height_at(x, z);
+            const float bed = ground ? static_cast<float>(*ground - m_origin.y) : k_no_ground;
+            grid->bed()[c] = bed;
+            m_rest[c] = bed;
+            // The water before: as it was moving, else as the scene had it.
+            std::optional<double> start;
+            if (from_surface) start = was_level(x, z);
+            const std::optional<world::WaterHere> old = old_water.at(i, j);
+            if (!start && old) {
+                start = static_cast<double>(old->level);
+                flow_x[c] = old->flow_x;
+                flow_z[c] = old->flow_z;
+            }
+            const float start_level = start ? static_cast<float>(*start - m_origin.y) : bed;
+            const float deep = ground ? std::max(start_level - bed, 0.0f) : 0.0f;
+            grid->depth()[c] = deep;
+            if (deep > 0.0f) m_woken[c] = start_level;
+            // After: held at its new level where there was water before too, round the side too.
+            const std::optional<world::WaterHere> now = new_water.at(i, j);
+            if (!now) continue;
+            const float level = static_cast<float>(static_cast<double>(now->level) - m_origin.y);
+            if (!ground || !(level > bed)) continue; // (its outline over ground higher than it: no water there)
+            held_x[c] = now->flow_x;
+            held_z[c] = now->flow_z;
+            float rate = deep > 0.0f ? m_settings.edit_pull : 0.0f;
+            const u32 in = std::min(std::min(i, j), std::min(n - 1 - i, n - 1 - j));
+            if (in < sponge) {
+                const float out = 1.0f - static_cast<float>(in) / static_cast<float>(sponge);
+                rate = std::max(rate, m_settings.pull * out * out);
+            }
+            if (rate > 0.0f) {
+                grid->hold()[c] = level;
+                grid->hold_rate()[c] = rate;
+            }
+        }
+    }
+    grid->set_velocity(flow_x, flow_z);
+    grid->set_held_velocity(held_x, held_z);
+    fit_roughness(*grid, held_x, held_z);
+    m_grid = std::move(grid);
+    m_scene = scene.identity();
+    m_water = scene.water;
+    m_bed = m_grid->bed();
+    m_lift.assign(m_grid->cells(), 0.0f);
+    m_next_lift = m_lift;
+    ++m_wakes;
+    ++m_edit_wakes;
+    m_input = {};
+    m_input.start = m_wakes;
+    m_input.grid = m_grid.get();
+    m_input.origin = m_origin;
+    m_input.look = look_of(scene, &body);
+    m_own.assign(m_grid->cells(), 0.0f);
+    for (usize c = 0; c < m_own.size(); ++c) {
+        const float own = std::sqrt(held_x[c] * held_x[c] + held_z[c] * held_z[c]);
+        m_own[c] = std::isfinite(own) ? own : 0.0f;
+    }
+    m_body = box.body;
+    m_input.lift = m_lift;
+    m_input.bed = m_bed;
+    m_hold = m_grid->hold();
+    m_input.hold = m_hold;
+    m_out_drop = 0.0f;
+    m_still = 0.0;
+    m_film = 0.0;
+    m_level.clear();
+    m_edit = true;
+    m_since_wake = 0.0;
+    return true;
+}
+
+void WaterWake::follow_edits(const world::Scene& scene, double seconds, bool simulating,
+                             const render::WaterSimSurface* surface) {
+    if (!std::isfinite(seconds) || seconds < 0.0) seconds = 0.0;
+    if (simulating || !m_settings.on || !m_settings.live_edits || scene.identity() != m_seen_scene) {
+        // (Played, off, or another scene: nothing moves for an edit, and what was seen is now.)
+        if (m_edit && m_grid && (!m_settings.on || !m_settings.live_edits || scene.identity() != m_seen_scene)) {
+            clear(false);
+        }
+        m_seen = scene.water;
+        m_seen_scene = scene.identity();
+        m_pending = false;
+        m_pending_from.clear();
+        return;
+    }
+    if (!std::ranges::equal(scene.water, m_seen)) {
+        if (!m_pending) m_pending_from = m_seen; // (the water before this edit)
+        m_pending = true;
+        m_quiet = 0.0;
+        m_seen = scene.water;
+    } else {
+        m_quiet += seconds;
+    }
+    m_since_wake += seconds;
+    if (m_pending && (!editing() || m_since_wake >= k_rewake_seconds)) {
+        std::optional<EditBox> box = edited(m_pending_from, scene.water);
+        if (box && editing()) { // (and what is moving still)
+            const std::optional<WaterMeshes::Cut> now = cut();
+            box->x0 = std::min(box->x0, now->x0 + 8.0 * m_grid->spacing());
+            box->z0 = std::min(box->z0, now->z0 + 8.0 * m_grid->spacing());
+            box->x1 = std::max(box->x1, now->x1 - 8.0 * m_grid->spacing());
+            box->z1 = std::max(box->z1, now->z1 - 8.0 * m_grid->spacing());
+        }
+        if (box && !wake_edit(scene, m_pending_from, *box, editing() ? surface : nullptr)) {
+            clear(false); // (too wide: the new shape stands at once)
+        } else if (!box && editing()) {
+            m_water = scene.water; // (a body removed, or a look changed: what moves goes on)
+        }
+        m_pending = false;
+        m_pending_from.clear();
+    }
+    if (!editing()) {
+        m_input.on = false;
+        return;
+    }
+    m_input.on = true;
+    m_input.seconds = seconds;
+    m_clock += seconds;
+    m_input.max_speed = m_settings.max_speed;
+    m_input.max_steps = m_settings.max_steps;
 }
 
 } // namespace giant::editor

@@ -77,6 +77,11 @@ class WaterWake {
         // Part of that pass: with `slump` off nothing is carved either.
         bool carve = true;
         GroundCarveSettings carving;
+        // Live water in the editor (piece 3a): an edit to a lake or a river
+        // (not simulating) wakes a window over what changed, and the water
+        // moves to its new shape (wake_edit).
+        bool live_edits = true;
+        float edit_pull = 1.0f; // how fast water both before and after an edit is drawn to its new level (1/s; 0.1 to 100)
     };
     const Settings& settings() const { return m_settings; }
     // Numbers that are none, or out of range, are put within it.
@@ -92,6 +97,55 @@ class WaterWake {
                 std::span<const FootfallState::FootNow> feet, double seconds, bool simulating,
                 u64 run = 0);
     void clear() { clear(false); }
+
+    // Live water in the editor (piece 3a). Each frame while not simulating,
+    // after update(): the scene's water compared with the last frame's; a
+    // lake or river added or changed (not one the ground recipe makes, not
+    // the sea; one removed is simply gone) wakes a window over what changed
+    // (EditBox, with a margin), started from the water as it was before on
+    // the ground as it is now (or, woken already, from its surface as the
+    // GPU last finished it: `surface`, null with none), its cells wet both
+    // before and after held at their new level and flow (edit_pull), those
+    // round its side at the scene's: water climbs a shore and floods what
+    // lies under a lake's new level, drains back from what it left, runs
+    // into a river's new bed. More edits wake it again, at most every
+    // k_rewake_seconds. It runs on `seconds` (the editor's own clock: it
+    // moves while the game stands still), dents, feet and sliding ground
+    // apart (the editor's ground never moves). When it is settled() and
+    // nothing has been edited for k_edit_quiet seconds, ready_to_bake():
+    // the caller bakes it (settle_water: leave() as a game's, the lakes it
+    // leaves added as one undo step), and it sleeps. Too wide an edit (more
+    // than the widest window at 4 m a cell) moves no water: the new shape
+    // stands at once, as before.
+    static constexpr double k_rewake_seconds = 0.25;
+    static constexpr double k_edit_quiet = 0.5;
+    static constexpr double k_edit_margin = 0.15; // of the box's side, round it (at least 8 cells)
+    struct EditBox {
+        double x0 = 0.0, z0 = 0.0, x1 = 0.0, z1 = 0.0;
+        u32 body = 0; // a changed body in the water after (its look)
+    };
+    // What an edit changed, from the water before to after (none: nothing
+    // live to move).
+    static std::optional<EditBox> edited(std::span<const world::Water> before, std::span<const world::Water> after);
+    void follow_edits(const world::Scene& scene, double seconds, bool simulating,
+                      const render::WaterSimSurface* surface);
+    // Woken by an edit (wake_edit): false when the box is too wide.
+    bool wake_edit(const world::Scene& scene, std::span<const world::Water> before, const EditBox& box,
+                   const render::WaterSimSurface* surface);
+    bool editing() const { return m_grid != nullptr && m_edit; }
+    bool ready_to_bake() const { return editing() && settled() && m_quiet >= k_edit_quiet && !m_pending; }
+    // Of the lakes leave() gave after an edit, those standing: a lake with
+    // water lower than it just outside its shore (the scene's, or another
+    // of them), over ground lower than it there, is water still draining
+    // into it (a sheet running down a bank the lake drew back from: it
+    // would go on) and is let go, and so on until all left stand in a
+    // hollow of their own. `step`: metres out from its shore looked at
+    // (the surface's square).
+    static std::vector<world::Water> standing(const world::Scene& scene, std::vector<world::Water> lakes, double step);
+    // The scene's water baked (by the caller, from leave()): taken as seen, nothing woken by it.
+    void baked(const world::Scene& scene) { m_seen = scene.water; m_seen_scene = scene.identity(); ++m_bakes; }
+    u64 edit_wakes() const { return m_edit_wakes; }
+    u64 bakes() const { return m_bakes; }
 
     bool awake() const { return m_grid != nullptr; }
     // What the renderer is to do this frame (FrameInput::water_sim).
@@ -260,6 +314,8 @@ class WaterWake {
                       std::span<const float> flow_x, std::span<const float> flow_z);
     double lack(const render::WaterSimSurface& surface, const std::vector<u8>& wet) const;
     void wet_corners(const render::WaterSimSurface& surface, std::vector<u8>& wet) const;
+    void fit_roughness(ShallowWater& grid, const std::vector<float>& flow_x, const std::vector<float>& flow_z);
+    void begin_window(usize cells);
 
     Settings m_settings;
     u64 m_scene = 0;
@@ -305,6 +361,18 @@ class WaterWake {
     double m_lack = -1.0;
     float m_out_drop = 0.0f;
     u64 m_wakes = 0;
+    // Live water in the editor (follow_edits): woken by an edit, the water
+    // as last seen and its scene, an edit waiting to wake it (from the
+    // water before it), seconds since the last edit and wake.
+    bool m_edit = false;
+    std::vector<world::Water> m_seen;
+    u64 m_seen_scene = 0;
+    bool m_pending = false;
+    std::vector<world::Water> m_pending_from;
+    double m_quiet = 0.0;
+    double m_since_wake = 0.0;
+    u64 m_edit_wakes = 0;
+    u64 m_bakes = 0;
     u64 m_outside = 0;
     // Loose ground sliding (piece 5a): the cells that may slide, how far
     // each cell's ground stands from the terrain's own by it (what the

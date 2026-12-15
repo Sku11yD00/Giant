@@ -6287,6 +6287,35 @@ swimmers use the same lookup. Not yet: the surface's slope (bodies do
 not lean with its waves), and water beside a standing foot reads up to
 its lift high.
 
+**Live water in the editor (water reacting, piece 3a).** While not
+simulating, `WaterWake::follow_edits` compares the scene's water each frame
+with the last: a lake or river added, or its level, shore, path or flow
+changed (not a look; not the sea or the ground recipe's own water, which
+the recipe makes exactly; a body removed is simply gone) wakes a window
+over what changed, before and after, with a margin of 15 % and at least 8
+cells (`wake_edit`; cells of `Settings::spacing`, else the side over
+`cells`, 0.5 to 4 m; too wide for 512 cells at 4 m, the new shape stands at
+once as before). It starts from the water as it was on the ground as it
+is now (woken already, from its surface as the GPU last finished it, so a
+drag carries on), holds its cells that are water both before and after at
+their new level and flow (`edit_pull`, 1 a second) and those round its side
+at the scene's (`pull`), and lets the rest run: raised, a lake climbs its
+shore and floods what lies under its new level; lowered, it draws back and
+a hollow keeps what ran into it; a river's new bed fills and runs. A body's
+outline over ground higher than its level holds nothing there. More edits
+wake it again at most every quarter second. It runs on the editor's own
+clock (the game's stands still while not simulating), and never moves the
+editor's ground (no dents, feet, slides or carving). Settled (as below) and
+nothing edited for half a second (`ready_to_bake`), the editor runs
+`settle_water`: `leave()` as a game's, then `WaterWake::standing` lets go of
+any lake with lower water just outside its shore over ground lower than it
+(the sheet still draining down a bank the lake drew back from, which would
+go on: dropped in turn until all left stand in hollows of their own); the
+rest are added to the scene as one undo step, and it sleeps (`baked`: the
+bake wakes nothing, and nor does undoing it). Playing, another scene, or
+`set_live_water` `on` false ends it. `get_live_water` reports it; the Water
+panel has its switch and whether water is moving.
+
 **Still again: it sleeps, and leaves a lake (piece 4a).** The window does
 not stay awake. `WaterWake` compares the surface read back for floating
 against the one half a second of the game's clock before (a frame apart
