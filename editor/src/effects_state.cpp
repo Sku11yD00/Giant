@@ -94,6 +94,8 @@ void EffectsState::clear() {
     m_grounded = 0;
     m_weather_born = 0;
     m_weather_grounded = 0;
+    m_water_born = 0;
+    m_water_grounded = 0;
     m_taken = true;
     m_scene = 0; // the next follow looks over every entity again
     m_spawn_scene = 0;
@@ -244,6 +246,8 @@ void EffectsState::update(const world::Scene& scene, const DVec3& camera, double
         m_grounded = 0;
         m_weather_born = 0;
         m_weather_grounded = 0;
+    m_water_born = 0;
+    m_water_grounded = 0;
         m_taken = false;
     }
     m_stats = {};
@@ -332,20 +336,27 @@ void EffectsState::update(const world::Scene& scene, const DVec3& camera, double
     m_stats.bursts = static_cast<u32>(m_bursts.size());
 }
 
-bool EffectsState::add_burst(std::string_view look, render::ParticleBurst burst) {
+bool EffectsState::add_burst(std::string_view look, render::ParticleBurst burst, Share share) {
+    const bool water = share == Share::water;
+    u32& born = water ? m_water_born : m_weather_born;
+    u32& grounded_born = water ? m_water_grounded : m_weather_grounded;
+    const u32 births = water ? water_births_per_frame : weather_births_per_frame;
+    const u32 grounds = water ? water_grounded_per_frame : weather_grounded_per_frame;
+    u32& given = water ? m_stats.water : m_stats.weather;
+    u32& cut = water ? m_stats.water_cut : m_stats.weather_cut;
     const std::optional<u32> style = style_index(look);
     const bool grounded = burst.ground > -1.0e29; // (as the renderer counts landing ones)
     if (!style || burst.count == 0 || m_bursts.size() >= k_max_bursts ||
-        burst.count > weather_births_per_frame - std::min(m_weather_born, weather_births_per_frame) ||
-        (grounded && burst.count > weather_grounded_per_frame - std::min(m_weather_grounded, weather_grounded_per_frame))) {
-        m_stats.weather_cut = m_stats.weather_cut + std::min(burst.count, ~0u - m_stats.weather_cut); // (saturating)
+        burst.count > births - std::min(born, births) ||
+        (grounded && burst.count > grounds - std::min(grounded_born, grounds))) {
+        cut = cut + std::min(burst.count, ~0u - cut); // (saturating)
         return false;
     }
     burst.style = *style;
     m_bursts.push_back(burst);
-    m_weather_born += burst.count;
-    if (grounded) m_weather_grounded += burst.count;
-    m_stats.weather += burst.count;
+    born += burst.count;
+    if (grounded) grounded_born += burst.count;
+    given += burst.count;
     return true;
 }
 

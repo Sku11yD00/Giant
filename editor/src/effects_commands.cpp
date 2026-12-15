@@ -327,6 +327,31 @@ void add(ai::CommandRegistry& registry, ai::CommandDesc desc) {
 
 } // namespace
 
+// The waterfalls' settings and, as of the last frame, what they gave and where they are (the first `most`).
+Json water_falls_json(const WaterFalls& falls, std::span<const world::Water> water, usize most) {
+    const WaterFalls::Stats& st = falls.stats();
+    Json list = Json::array();
+    for (const WaterFalls::Fall& f : falls.falls()) {
+        if (list.size() >= most) break;
+        list.push_back({{"river", f.water < water.size() ? water[f.water].name : std::string()},
+                        {"top", f.top},
+                        {"foot", f.foot},
+                        {"at", {f.at.x, f.at.y, f.at.z}},
+                        {"drop", f.drop},
+                        {"width", f.width},
+                        {"flow", f.flow},
+                        {"power", f.power()}});
+    }
+    return {{"on", falls.settings().on},
+            {"amount", falls.settings().amount},
+            {"count", st.falls},
+            {"near", st.near},
+            {"mist", st.mist},
+            {"spray", st.spray},
+            {"cut", st.cut},
+            {"falls", std::move(list)}};
+}
+
 void register_effects_commands(ai::CommandRegistry& registry, EditorState& state) {
     Json look_props = look_properties();
     look_props["new_name"] = name_schema();
@@ -603,6 +628,41 @@ void register_effects_commands(ai::CommandRegistry& registry, EditorState& state
          }});
 
     add(registry,
+        {"set_water_falls",
+         "Waterfalls' mist and spray, made by themselves at the foot of every fall on the scene's rivers "
+         "(a run of a river's path dropping 0.35 m a metre or more, 1.5 m or more in all), as much as its drop x "
+         "flow x width gives (mist as thick as its foot holds), near the camera, on the game clock. `on` "
+         "false: none; `amount` (0 to 4, default 1) times the rates. Only what is given changes. View "
+         "state: not saved.",
+         Json{{"type", "object"},
+              {"additionalProperties", false},
+              {"properties",
+               {{"on", {{"type", "boolean"}}}, {"amount", {{"type", "number"}, {"minimum", 0}, {"maximum", 4}}}}}},
+         false,
+         [&state](const Json& args, CommandContext&) {
+             if (state.water_falls == nullptr) return CommandResult::failure("waterfalls are not available");
+             WaterFalls::Settings s = state.water_falls->settings();
+             if (args.contains("on")) s.on = args["on"].get<bool>();
+             if (args.contains("amount")) s.amount = args["amount"].get<float>();
+             state.water_falls->set_settings(s);
+             return CommandResult::success(water_falls_json(*state.water_falls, state.scene.water, 0));
+         }});
+    add(registry,
+        {"get_water_falls",
+         "Waterfalls' mist and spray (set_water_falls): the settings and, as of the last frame, the `falls` "
+         "found (their river, path points `top` and `foot`, `at` its foot, `drop`, `width`, `flow`, `power`; "
+         "the first `most`, default 64), those `near` the camera giving, the mist and spray particles given "
+         "and those `cut` by the budget.",
+         Json{{"type", "object"},
+              {"additionalProperties", false},
+              {"properties", {{"most", {{"type", "integer"}, {"minimum", 0}, {"maximum", 4096}}}}}},
+         true,
+         [&state](const Json& args, CommandContext&) {
+             if (state.water_falls == nullptr) return CommandResult::failure("waterfalls are not available");
+             const usize most = args.contains("most") ? args["most"].get<usize>() : 64;
+             return CommandResult::success(water_falls_json(*state.water_falls, state.scene.water, most));
+         }});
+    add(registry,
         {"get_effects",
          std::string("Lists the scene's particle looks and effects (every field; an effect naming a look found "
                      "nowhere lists it in missing_looks), the built-in ones' names (") + k_built_ins +
@@ -670,7 +730,8 @@ void register_effects_commands(ai::CommandRegistry& registry, EditorState& state
                  if (state.water_falls != nullptr) {
                      const WaterFalls::Stats& f = state.water_falls->stats();
                      emitting["water_falls"] = {{"falls", f.falls}, {"near", f.near}, {"mist", f.mist},
-                                                {"spray", f.spray}, {"cut", f.cut}};
+                                                {"spray", f.spray}, {"cut", f.cut}, {"born", st.water},
+                                                {"budget_cut", st.water_cut}};
                  }
                  emitting["events"] = {{"hits", ev.hits},   {"splashes", ev.splashes}, {"dust", ev.dust},
                                        {"steps", ev.steps}, {"refused", ev.refused}};

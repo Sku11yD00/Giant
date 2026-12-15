@@ -955,6 +955,8 @@ void EditorPanels::draw_effects() {
             const WaterFalls::Stats& f = m_state.water_falls->stats();
             ImGui::TextDisabled("Waterfalls: %u (%u near), mist %u, spray %u, %u cut", f.falls, f.near, f.mist,
                                 f.spray, f.cut);
+            bool on = m_state.water_falls->settings().on;
+            if (ImGui::Checkbox("Waterfall mist and spray", &on)) run("set_water_falls", {{"on", on}}, 0);
         }
         const EffectsState::EventCounts& ev = m_state.effects->events;
         ImGui::TextDisabled("From events: %llu hits, %llu splashes, %llu dust, %llu steps, %llu refused",

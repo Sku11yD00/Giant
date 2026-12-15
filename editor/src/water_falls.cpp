@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 
 namespace giant::editor {
 
@@ -34,6 +35,11 @@ constexpr double k_gravity = 9.81;
 
 } // namespace
 
+void WaterFalls::set_settings(const Settings& settings) {
+    m_settings = settings;
+    m_settings.amount = std::isfinite(settings.amount) ? std::clamp(settings.amount, 0.0f, 4.0f) : 1.0f;
+}
+
 std::vector<WaterFalls::Fall> WaterFalls::find(std::span<const world::Water> water) {
     std::vector<Fall> out;
     for (usize i = 0; i < water.size(); ++i) {
@@ -41,13 +47,18 @@ std::vector<WaterFalls::Fall> WaterFalls::find(std::span<const world::Water> wat
         if (w.kind != world::WaterKind::river || !w.visible || !(w.flow > 0.0f) || w.path.size() < 2) continue;
         const std::vector<world::RiverPoint>& path = w.path;
         const usize n = path.size();
-        // Whether stretch p (point p to p + 1) falls: k_fall_slope a metre along, or any drop over none.
-        const auto steep = [&](usize p) {
-            const double drop = static_cast<double>(path[p].level) - static_cast<double>(path[p + 1].level);
-            if (!(drop > 0.0)) return false;
-            const double along = std::hypot(path[p + 1].x - path[p].x, path[p + 1].z - path[p].z);
-            return drop >= k_fall_slope * along;
+        const auto along = [&](usize p) { return std::hypot(path[p + 1].x - path[p].x, path[p + 1].z - path[p].z); };
+        const auto drop_of = [&](usize p) {
+            return static_cast<double>(path[p].level) - static_cast<double>(path[p + 1].level);
         };
+        // Stretch p's slope (point p to p + 1): its drop a metre along (a drop over none: as steep as can be).
+        const auto slope = [&](usize p) {
+            const double d = drop_of(p);
+            if (!(d > 0.0)) return 0.0;
+            const double a = along(p);
+            return a > 1e-9 ? d / a : std::numeric_limits<double>::infinity();
+        };
+        const auto steep = [&](usize p) { return slope(p) >= k_fall_slope; };
         // Downstream at point q: along the stretches beside it with any length (level, unit).
         const auto downstream = [&](usize q, float& dx, float& dz) {
             const usize from = q > 0 ? q - 1 : q, to = q + 1 < n ? q + 1 : q;
@@ -72,9 +83,17 @@ std::vector<WaterFalls::Fall> WaterFalls::find(std::span<const world::Water> wat
                 ++p;
                 continue;
             }
-            const usize top = p;
-            while (p + 1 < n && steep(p)) ++p;
-            const usize foot = p; // (the run's last point)
+            usize end = p; // (the run's stretches p .. end - 1)
+            while (end + 1 < n && steep(end)) ++end;
+            // Its steepest part: round its steepest stretch, those at least k_fall_core as steep.
+            usize most = p;
+            for (usize q = p; q < end; ++q) {
+                if (slope(q) > slope(most)) most = q;
+            }
+            const double core = k_fall_core * slope(most);
+            usize top = most, foot = most + 1;
+            while (top > p && slope(top - 1) >= core) --top;
+            while (foot < end && slope(foot) >= core) ++foot;
             const double drop = static_cast<double>(path[top].level) - static_cast<double>(path[foot].level);
             if (drop >= k_fall_least) {
                 Fall f;
@@ -86,15 +105,33 @@ std::vector<WaterFalls::Fall> WaterFalls::find(std::span<const world::Water> wat
                 f.drop = static_cast<float>(drop);
                 f.width = std::max(path[foot].width, 0.1f);
                 f.flow = w.flow;
+                f.shortest = along(top);
+                for (usize q = top; q < foot; ++q) f.shortest = std::min(f.shortest, along(q));
+                // Where its spray falls back: the lowest water within a width or two downstream.
+                f.land = f.at.y;
+                const double limit = 2.0 * static_cast<double>(f.width);
+                double gone = 0.0;
+                for (usize q = foot; q + 1 < n; ++q) {
+                    const double a = along(q);
+                    if (gone + a >= limit) { // (the level part way along this stretch)
+                        const double t = a > 1e-9 ? (limit - gone) / a : 1.0;
+                        f.land = std::min(f.land, static_cast<double>(path[q].level) - t * drop_of(q));
+                        break;
+                    }
+                    gone += a;
+                    f.land = std::min(f.land, static_cast<double>(path[q + 1].level));
+                }
+                f.land -= 0.02;
                 out.push_back(f);
             }
+            p = foot; // (the rest of the run is looked at again: a fall of its own, or none)
         }
     }
     return out;
 }
 
 void WaterFalls::update(EffectsState& effects, std::span<const world::Water> water, u64 version,
-                        const DVec3& camera, double seconds) {
+                        const DVec3& camera, double seconds, const RiverFlow& running) {
     if (!m_found || version != m_version) {
         std::vector<Fall> found = find(water);
         if (found.size() != m_falls.size()) { // (else each keeps its carry: the same falls, moved a little)
@@ -107,41 +144,61 @@ void WaterFalls::update(EffectsState& effects, std::span<const world::Water> wat
     }
     m_stats = {};
     m_stats.falls = static_cast<u32>(m_falls.size());
-    if (!(seconds > 0.0) || !std::isfinite(seconds)) return;
+    if (!m_settings.on || !(m_settings.amount > 0.0f) || !(seconds > 0.0) || !std::isfinite(seconds)) return;
+    // The near ones, nearest first (a far one never takes the budget a near one wanted).
+    m_order.clear();
+    const double reach2 = k_reach * k_reach;
     for (usize k = 0; k < m_falls.size(); ++k) {
         const Fall& f = m_falls[k];
         const double dx = f.at.x - camera.x, dy = f.at.y - camera.y, dz = f.at.z - camera.z;
-        const double distance = std::sqrt(dx * dx + dy * dy + dz * dz);
-        if (!(distance <= k_reach)) {
+        const double d2 = dx * dx + dy * dy + dz * dz;
+        if (d2 <= reach2) {
+            m_order.emplace_back(std::sqrt(d2), static_cast<u32>(k));
+        } else {
             m_mist_carry[k] = 0.0;
             m_spray_carry[k] = 0.0;
-            continue;
+        }
+    }
+    std::sort(m_order.begin(), m_order.end());
+    const double amount = static_cast<double>(m_settings.amount);
+    for (const auto& [distance, k] : m_order) {
+        const Fall& f = m_falls[k];
+        // A river RiverBelow runs: what still comes down, and its step at the window's side no fall.
+        double flowing = 1.0;
+        if (!running.river.empty() && f.water < water.size() && water[f.water].name == running.river) {
+            if (f.shortest < k_step_least) continue;
+            flowing = std::isfinite(running.share) ? std::clamp(running.share, 0.0, 1.0) : 1.0;
         }
         ++m_stats.near;
         const double share = std::clamp(k_full_near / std::max(distance, 1.0), k_least_share, 1.0);
-        const double power = static_cast<double>(f.power());
+        const double power = static_cast<double>(f.power()) * flowing;
         const double fall_speed = std::sqrt(2.0 * k_gravity * static_cast<double>(f.drop)); // (at its foot)
         const double half = 0.5 * static_cast<double>(f.width);
         const double side_x = -static_cast<double>(f.dir_z), side_z = static_cast<double>(f.dir_x);
-        // A point across the foot, up to `ahead` metres downstream of it (from a seed).
+        // A point across the foot, up to `ahead` metres downstream of it and `up` over it (from a seed).
         const auto across = [&](u32 seed, double ahead, double up) {
             const double s = (2.0 * static_cast<double>(unit(mix(seed ^ 0x61u))) - 1.0) * half;
             const double a = ahead * static_cast<double>(unit(mix(seed ^ 0x62u)));
-            return DVec3{f.at.x + side_x * s + static_cast<double>(f.dir_x) * a, f.at.y + up,
+            const double h = up * static_cast<double>(unit(mix(seed ^ 0x63u)));
+            return DVec3{f.at.x + side_x * s + static_cast<double>(f.dir_x) * a, f.at.y + h,
                          f.at.z + side_z * s + static_cast<double>(f.dir_z) * a};
         };
 
-        // Mist: rising slowly off the foot and drifting downstream, on the wind.
+        // Mist: rising slowly off the foot and drifting downstream, on the wind; as thick as its foot is big.
         const float size = std::min(
             k_mist_size_from + k_mist_size_per * static_cast<float>(std::sqrt(static_cast<double>(f.drop * f.width))),
             k_mist_size_most);
-        const u32 mists = owed(m_mist_carry[k], std::min(k_mist_per_power * power, k_mist_most) * share, seconds,
-                               k_most_bursts);
+        const double ahead = half + 0.1 * static_cast<double>(f.drop);
+        const double ground = static_cast<double>(f.width) * (ahead + static_cast<double>(size)); // (its cloud's)
+        const double puff = 7.07 * static_cast<double>(size * size); // (one puff's, 3 sizes across on average)
+        const double thick = k_mist_layers * ground / puff / k_mist_life; // (a second, to keep that many)
+        const double mist_rate = std::min({k_mist_per_power * power, thick, k_mist_most}) * amount * share;
+        const u32 mists = owed(m_mist_carry[k], mist_rate, seconds, k_most_bursts);
         for (u32 m = 0; m < mists; ++m) {
             const u32 seed = seed_of(m_count++, 7);
             render::ParticleBurst b;
             b.count = 1;
-            b.position = across(seed, half + 0.1 * static_cast<double>(f.drop), 0.3 * static_cast<double>(size));
+            b.position = across(seed, ahead, 0.3 * static_cast<double>(size) + k_mist_climb * static_cast<double>(f.drop));
             b.spread = 0.25f * size;
             b.direction = {0.0f, 1.0f, 0.0f};
             b.cone_degrees = 70.0f;
@@ -151,7 +208,7 @@ void WaterFalls::update(EffectsState& effects, std::span<const world::Water> wat
             b.velocity = {f.dir_x * drift, 0.0f, f.dir_z * drift};
             b.size_scale = static_cast<float>(size / std::sqrt(share)); // (fewer far off: each bigger)
             b.seed = seed;
-            if (effects.add_burst("mist", b)) {
+            if (effects.add_burst("mist", b, EffectsState::Share::water)) {
                 m_stats.mist += b.count;
             } else {
                 m_stats.cut += b.count;
@@ -163,7 +220,7 @@ void WaterFalls::update(EffectsState& effects, std::span<const world::Water> wat
             m_spray_carry[k] = 0.0;
             continue;
         }
-        const u32 sprays = owed(m_spray_carry[k], std::min(k_spray_per_power * power, k_spray_most) * share,
+        const u32 sprays = owed(m_spray_carry[k], std::min(k_spray_per_power * power, k_spray_most) * amount * share,
                                 seconds, k_most_bursts);
         const float speed = static_cast<float>(std::min(0.3 * fall_speed, 20.0));
         for (u32 m = 0; m < sprays; ++m) {
@@ -179,9 +236,9 @@ void WaterFalls::update(EffectsState& effects, std::span<const world::Water> wat
             b.speed_min = 0.6f * speed;
             b.speed_max = speed;
             b.size_scale = std::min(1.0f + 0.05f * f.drop, 3.0f);
-            b.ground = f.at.y - 0.02; // (they end on the water)
+            b.ground = f.land; // (they end on the water)
             b.seed = seed;
-            if (effects.add_burst("spray", b)) {
+            if (effects.add_burst("spray", b, EffectsState::Share::water)) {
                 m_stats.spray += b.count;
             } else {
                 m_stats.cut += b.count;

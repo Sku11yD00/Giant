@@ -1535,8 +1535,10 @@ int run(const Options& options) {
                 },
                 [&pw](const DVec3& p) { return editor::WeatherEffects::sheltered_in(pw, p); });
         }
-        // Waterfalls' mist and spray (after the weather's: they never take its share).
-        water_falls.update(effects, state.scene.water, water_meshes.version(), state.camera.position, game_delta);
+        // Waterfalls' mist and spray (their own share of the births).
+        water_falls.update(effects, state.scene.water, water_meshes.version(), state.camera.position, game_delta,
+                           {river_below.running() ? std::string_view(river_below.river()) : std::string_view(),
+                            river_below.flow_below()});
         // The pulses' sparkles, stones and dust (after the weather's: they never take its share), sound, shake, swell.
         editor::pulse_world(state);
         mark(editor::FramePhase::effects);
