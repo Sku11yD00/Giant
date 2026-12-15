@@ -1143,7 +1143,10 @@ float sun_thickness_on(Shadows s, ByteAddressBuffer levels, ByteAddressBuffer ta
         // Nothing held (0): nothing in the way, not even the surface.
         const float raw = (stored - depth) / s.depth_scale + slant;
         known = known && stored > 0.0 && raw >= -2.0 * lv.texel_size;
-        through[k] = max(raw, 0.0);
+        // (At least half a texel: a depth a texel off read as nothing in the way lit a grown
+        // character's shade side through her, red speckles on her hands at 10x; a person's ear
+        // or finger, thicker than that up close, is unchanged.)
+        through[k] = max(raw, 0.5 * lv.texel_size);
     }
     if (!known) {
         return -1.0;
