@@ -7,6 +7,7 @@
 #include "../src/footfall_state.h"
 #include "../src/growth_state.h"
 #include "../src/hit_targets.h"
+#include "../src/lip_shapes.h"
 #include "../src/physics_state.h"
 #include "../src/mesh_library.h"
 #include "../src/nav_state.h"
@@ -1078,6 +1079,104 @@ GIANT_TEST("animation: a line said with lip sync opens a face's mouth (ARKit or 
     // Settings.
     GIANT_CHECK(f.run("set_subtitles", {{"on", false}, {"size", 1.5}}).ok && !ui.subtitles.on && ui.subtitles.size == 1.5f);
     GIANT_CHECK(!f.run("set_subtitles", {{"size", 3.0}}).ok);
+}
+
+GIANT_TEST("animation: drop-in lip sync: a sound loaded with no .lipsync is baked in the background and moves a face's mouth") {
+    Fixture f;
+    const std::filesystem::path cache = std::filesystem::temp_directory_path() / "giant_animation_tests" / "lip_cache";
+    std::filesystem::remove_all(cache);
+    AudioState audio(cache);
+    GameUi ui(nullptr);
+    f.state.audio = &audio;
+    f.state.game_ui = &ui;
+    register_audio_commands(f.commands, f.state);
+    const std::string wav = vowel_wav("drop_in_line.wav");
+    std::filesystem::remove(audio::lipsync_path_for(wav));
+    // Loaded while the bake is held: being baked, and a line said meanwhile has no lips yet.
+    audio.hold_lip_bakes(true);
+    const auto loaded = f.run("load_sound", {{"name", "line"}, {"path", wav}});
+    GIANT_CHECK(loaded.ok && loaded.value["lips"] == "baking");
+    f.arm = lip_arm_file(R"(["jawOpen","mouthFunnel"])", "lip_arm_arkit.glb");
+    const world::EntityId arm = f.add_arm();
+    f.frame_step(0.0);
+    const auto early = f.run("speak", {{"id", arm}, {"sound", "line"}, {"rate", 1.0}});
+    GIANT_CHECK(early.ok && early.value["lips"] == "baking" && !early.value.contains("subtitles"));
+    GIANT_CHECK(!f.animation->speaking(arm));
+    // Baked: taken on, kept in the cache and not beside the sound.
+    audio.hold_lip_bakes(false);
+    audio.finish_lip_bakes();
+    GIANT_CHECK(audio.lips("line") == AudioState::Lips::ready && audio.lips_baked() == 1 && audio.lips_cached() == 0);
+    GIANT_CHECK(!std::filesystem::exists(audio::lipsync_path_for(wav)));
+    usize kept = 0;
+    for (const auto& entry : std::filesystem::directory_iterator(cache)) kept += entry.path().extension() == ".lipsync" ? 1u : 0u;
+    GIANT_CHECK(kept == 1);
+    // Said now: the mouth opens with the vowel; no text, so no subtitles.
+    const auto said = f.run("speak", {{"id", arm}, {"sound", "line"}, {"rate", 1.0}});
+    GIANT_CHECK(said.ok && said.value["lips"] == "arkit" && said.value["subtitles"] == 0);
+    f.frame_step(0.25);
+    f.frame_step(0.25);
+    const double open = f.get(arm)["morphs"]["jawOpen"].get<double>();
+    std::printf("    jawOpen at 0.5 s, baked by itself: %.3f\n", open);
+    GIANT_CHECK(open > 0.2);
+    // Turned off: none.
+    const auto off = f.run("load_sound", {{"name", "line_off"}, {"path", wav}, {"auto_lips", false}});
+    GIANT_CHECK(off.ok && off.value["lips"] == "none" && audio.lips("line_off") == AudioState::Lips::none);
+}
+
+GIANT_TEST("animation: a face with no mouth shapes speaks with its jaw joint") {
+    GIANT_CHECK(jaw_joint_name("CC_Base_JawRoot") && jaw_joint_name("jaw") && jaw_joint_name("mixamorig:Jaw") &&
+                jaw_joint_name("DEF-jaw") && jaw_joint_name("Armature|jaw_bone") && jaw_joint_name("head_jaw"));
+    GIANT_CHECK(!jaw_joint_name("jawOpen") && !jaw_joint_name("elbow") && !jaw_joint_name("Jaw_upper") && !jaw_joint_name(""));
+    Fixture f;
+    AudioState audio;
+    GameUi ui(nullptr);
+    f.state.audio = &audio;
+    f.state.game_ui = &ui;
+    register_audio_commands(f.commands, f.state);
+    const std::string wav = vowel_wav("jaw_line.wav");
+    std::filesystem::remove(audio::lipsync_path_for(wav));
+    GIANT_CHECK(f.run("bake_lip_sync", {{"path", wav}}).ok);
+    GIANT_CHECK(f.run("load_sound", {{"name", "line"}, {"path", wav}}).ok && audio.lips("line") == AudioState::Lips::ready);
+    // An arm whose elbow is named as Mixamo's jaw, with no morph targets at all.
+    const std::filesystem::path path = std::filesystem::temp_directory_path() / "giant_animation_tests" / "jaw_arm.glb";
+    geometry::testing::SkinOptions o;
+    o.elbow_name = "mixamorig:Jaw";
+    const std::vector<u8> bytes = geometry::testing::skinned_arm(o);
+    std::ofstream(path, std::ios::binary).write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+    f.arm = path.generic_string();
+    const world::EntityId arm = f.add_arm();
+    f.frame_step(0.0);
+    const auto said = f.run("speak", {{"id", arm}, {"sound", "line"}, {"rate", 1.0}});
+    GIANT_CHECK(said.ok && said.value["lips"] == "jaw" && !said.value.contains("lips_error"));
+    GIANT_CHECK(f.animation->speaking(arm));
+    const auto skinned = AnimationState::skinned_of(f.state.scene, *f.meshes, arm);
+    GIANT_CHECK(skinned != nullptr);
+    if (skinned == nullptr) return;
+    const anim::Skeleton& skeleton = skinned->skeleton;
+    const LipJaw jaw = find_jaw(skeleton);
+    GIANT_CHECK(jaw.joint < skeleton.size() && skeleton.names[jaw.joint] == "mixamorig:Jaw");
+    if (jaw.joint >= skeleton.size()) return;
+    // How far the jaw's own y axis has turned from rest, degrees, and toward +z (the chin down).
+    std::vector<Mat4> rest(skeleton.size());
+    anim::model_matrices(skeleton, skeleton.rest, rest);
+    const auto turned = [&](float* toward_z) {
+        const AnimationState::Animated* a = f.animation->find(arm);
+        if (a == nullptr || a->model.size() != skeleton.size()) return -1.0;
+        const Vec4 now = a->model[jaw.joint].column(1), was = rest[jaw.joint].column(1);
+        const Vec3 n = normalize_or_zero(Vec3{now.x, now.y, now.z}), w = normalize_or_zero(Vec3{was.x, was.y, was.z});
+        if (toward_z != nullptr) *toward_z = n.z - w.z;
+        return static_cast<double>(std::acos(std::clamp(dot(n, w), -1.0f, 1.0f))) * 180.0 / 3.14159265358979;
+    };
+    // Into the vowel: open, by most of k_jaw_open_degrees and never past it, the chin going down.
+    f.frame_step(0.25);
+    f.frame_step(0.25);
+    float toward_z = 0.0f;
+    const double open = turned(&toward_z);
+    std::printf("    the jaw at 0.5 s: %.2f degrees open\n", open);
+    GIANT_CHECK(open > 0.5 * k_jaw_open_degrees && open <= k_jaw_open_degrees + 0.01 && toward_z > 0.0f);
+    // The line over: shut again.
+    for (int i = 0; i < 6; ++i) f.frame_step(0.25);
+    GIANT_CHECK(!f.animation->speaking(arm) && turned(nullptr) >= 0.0 && turned(nullptr) < 0.05);
 }
 
 GIANT_TEST("animation: morph targets: listed, played by clips, held by set_morphs and let go") {
