@@ -18,6 +18,29 @@ Vec3 camera_ray(const EditorCamera& camera, float x, float y, float width, float
     return normalize_or_zero(rotate(view.orientation, Vec3{nx * t * aspect, ny * t, -1.0f}));
 }
 
+ViewProjector::ViewProjector(const EditorCamera& camera, float width, float height, double near)
+    : m_camera(camera.position), m_width(width), m_height(height), m_near(near) {
+    const render::View view = to_view(camera);
+    m_inverse = conjugate(view.orientation);
+    const float t = std::tan(view.vertical_fov_degrees * 0.5f * 3.14159265358979f / 180.0f);
+    m_x_scale = height > 0.0f ? t * width / height : 1.0f;
+    m_y_scale = t;
+}
+
+std::optional<std::array<float, 2>> ViewProjector::operator()(const DVec3& point) const {
+    // Relative to the camera first (rule 3), then into its own axes.
+    const Vec3 local = rotate(m_inverse, to_camera_relative(point, m_camera));
+    if (!(-local.z > m_near) || m_width <= 0.0f || m_height <= 0.0f) return std::nullopt;
+    const float nx = local.x / (-local.z * m_x_scale);
+    const float ny = local.y / (-local.z * m_y_scale);
+    return std::array<float, 2>{(nx + 1.0f) * 0.5f * m_width, (1.0f - ny) * 0.5f * m_height};
+}
+
+std::optional<std::array<float, 2>> view_point(const EditorCamera& camera, const DVec3& point, float width, float height,
+                                               double near) {
+    return ViewProjector(camera, width, height, near)(point);
+}
+
 std::optional<DVec3> terrain_ray_hit(const world::Terrain& terrain, const DVec3& origin, const Vec3& direction,
                                      double max_distance) {
     if (terrain.empty()) return std::nullopt;

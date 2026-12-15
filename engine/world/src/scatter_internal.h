@@ -153,9 +153,13 @@ void layer_points_in(std::span<const ScatterLayer> layers, usize index, const Te
                      std::vector<GroundXZ>& out, const ScatterFeatures* features);
 
 // Appends the placements of `layers[index]`'s graph standing in `box`, in a
-// fixed order; with `stats`, what each node did. In scatter_graph.cpp.
+// fixed order; with `stats`, what each node did. With `graph`, that graph
+// stands in for the layer's; with `points`, the output's points standing in
+// `box` go there instead of placements (scatter_node_points). In
+// scatter_graph.cpp.
 void graph_placements(std::span<const ScatterLayer> layers, usize index, const Terrain& terrain, const Box& box,
                       std::vector<Placement>& out, const ScatterFeatures* features,
-                      std::vector<ScatterNodeStats>* stats = nullptr);
+                      std::vector<ScatterNodeStats>* stats = nullptr, const ScatterGraph* graph = nullptr,
+                      std::vector<ScatterNodePoint>* points = nullptr);
 
 } // namespace giant::world::scatter_detail

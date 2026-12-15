@@ -76,6 +76,7 @@
 #include "water_wake.h"
 #include "giant/world/water.h"
 #include "weather_state.h"
+#include "scatter_brush_tool.h"
 #include "terrain_brush_tool.h"
 #include "terrain_meshes.h"
 #include "ground_relief.h"
@@ -794,6 +795,7 @@ int run(const Options& options) {
         }
     }
     editor::TerrainBrushTool terrain_brush;
+    editor::ScatterBrushTool scatter_brush;
     // Records the scene and the panels into `target` (an sRGB image).
     // Where the main thread's time goes each frame (get_engine_info's
     // phases_since): mark(p) gives p the time since the last mark.
@@ -1295,6 +1297,8 @@ int run(const Options& options) {
         } else if (!state.game_mode) { // (a game has no editor camera, brush or panels: its menus only)
             viewport_camera.handle_input(input, ui->wants_mouse());
             terrain_brush.update(input, ui->wants_mouse(), static_cast<float>(window->point_width()),
+                                 static_cast<float>(window->point_height()), delta, state, commands);
+            scatter_brush.update(input, ui->wants_mouse(), static_cast<float>(window->point_width()),
                                  static_cast<float>(window->point_height()), delta, state, commands);
             viewport_camera.update(state.camera, delta);
         }
