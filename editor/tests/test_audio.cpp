@@ -302,6 +302,7 @@ GIANT_TEST("editor audio: drop-in lip sync: baked once into the cache and read f
         for (float& x : take) x *= 0.5f;
         GIANT_CHECK(audio::save_wav(wav, take, 1) && !ec);
         std::filesystem::last_write_time(wav, when, ec);
+        GIANT_CHECK(!ec);
         AudioState h(cache);
         GIANT_CHECK(h.load("line", wav).empty());
         h.finish_lip_bakes();

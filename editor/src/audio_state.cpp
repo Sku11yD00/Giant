@@ -86,7 +86,11 @@ LipFound find_or_bake_lips(const std::string& sound_path, const std::filesystem:
     {
         std::error_code ec;
         const auto size = std::filesystem::file_size(std::filesystem::path(sound_path), ec);
-        if (ec || size > k_most_wav_bytes) return {};
+        if (ec) return {};
+        if (size > k_most_wav_bytes) {
+            log_warning("audio", "lip sync not worked out: over 256 MB (" + std::to_string(size / (1024u * 1024u)) + " MB)");
+            return {};
+        }
         std::ifstream in(std::filesystem::path(sound_path), std::ios::binary);
         if (!in) return {};
         bytes.resize(static_cast<usize>(size));

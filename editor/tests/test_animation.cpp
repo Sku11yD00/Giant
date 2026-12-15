@@ -1135,7 +1135,7 @@ GIANT_TEST("animation: a jaw joint opens downward whichever way the face looks")
         float mirror;
         bool chin;
     };
-    for (const Case c : {Case{1.0f, 1.0f, true}, Case{-1.0f, 1.0f, true}, Case{1.0f, -1.0f, true}, Case{1.0f, 1.0f, false}}) {
+    for (const Case c : {Case{1.0f, 1.0f, true}, Case{-1.0f, 1.0f, true}, Case{1.0f, -1.0f, true}, Case{1.0f, 1.0f, false}, Case{-1.0f, 1.0f, false}}) {
         anim::Skeleton s;
         s.names = {"head", "Jaw"};
         s.parents = {-1, 0};
@@ -1160,8 +1160,8 @@ GIANT_TEST("animation: a jaw joint opens downward whichever way the face looks")
         std::vector<Mat4> before(s.size()), after(s.size());
         anim::model_matrices(s, s.rest, before);
         anim::model_matrices(s, local, after);
-        // The chin (or, with none, a point ahead of the jaw at +z) drops.
-        const Vec4 tip{0.0f, 0.0f, c.chin ? 0.0f : 0.1f, 1.0f};
+        // The chin (or, with none, a point ahead of the jaw, the way it lies from the head) drops.
+        const Vec4 tip{0.0f, 0.0f, c.chin ? 0.0f : 0.1f * c.ahead, 1.0f};
         const usize at = c.chin ? 2u : 1u;
         const float dropped = (before[at] * tip).y - (after[at] * tip).y;
         std::printf("    ahead %+.0f, mirror %+.0f, chin %d: dropped %.4f\n", c.ahead, c.mirror, c.chin ? 1 : 0, dropped);

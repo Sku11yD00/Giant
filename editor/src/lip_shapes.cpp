@@ -142,7 +142,7 @@ LipJaw find_jaw(const anim::Skeleton& skeleton) {
     // turned both ways, so a face looking down -z (VRoid's, some Z-up exports') or a mirrored
     // parent opens its mouth too. The point: the jaw's farthest child joint (the chin or teeth);
     // when that hangs straight down or up from the jaw (both ways drop it alike) or there is none,
-    // a step towards model +z, where most characters face.
+    // a step the way the jaw lies ahead of its parent; else towards model +z, where most face.
     const Vec3 forward = into_axes(rest[jaw.joint], Vec3{0.0f, 0.0f, 1.0f});
     Vec3 child{};
     float farthest = 0.0f;
@@ -165,7 +165,14 @@ LipJaw find_jaw(const anim::Skeleton& skeleton) {
     const Mat4 opened = turned_jaw(1.0f), other = turned_jaw(-1.0f);
     const Vec4 side = rest[jaw.joint].column(0);
     const float scale = length(Vec3{side.x, side.y, side.z}); // (the jaw's own: a rig in centimetres)
-    for (const Vec3& probe : {child, forward}) {
+    // The jaw's step forward from its parent (a jaw sits ahead of the head), level: the face's way.
+    Vec3 ahead{};
+    if (p >= 0) {
+        const Vec4 at = rest[jaw.joint].column(3), from = rest[static_cast<usize>(p)].column(3);
+        const Vec3 step{at.x - from.x, 0.0f, at.z - from.z};
+        if (length(step) > 0.25f * length(Vec3{at.x - from.x, at.y - from.y, at.z - from.z})) ahead = into_axes(rest[jaw.joint], normalize_or_zero(step));
+    }
+    for (const Vec3& probe : {child, ahead, forward}) {
         const float reach = length(probe);
         if (!(reach > 0.0f)) continue;
         // How much higher the point ends turned this way than the other (a share of its reach).
