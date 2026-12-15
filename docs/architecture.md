@@ -9552,6 +9552,53 @@ keyboard focus moves with it only when it was in that place (a tab bar keeps
 the focused window's tab chosen) and nothing is being typed in or dragged;
 elsewhere the tab is chosen without taking the focus.
 
+## Finding leaks: live-object snapshots
+
+Something made on every load, stomp or reload and never let go does not
+show in a frame time; it shows hours later as a full card or a stutter
+when the OS starts paging. `take_snapshot` (editor/src/live_snapshot.h,
+snapshot_commands.cpp) records what is alive now and `compare_snapshots`
+lines snapshots up, in the spirit of Unity's Memory Profiler diff:
+
+- GPU: `Device::live_resources()` walks the buffer and texture pools and
+  groups them by name and kind (bytes: buffer sizes and `texture_bytes`,
+  the driver's padding not counted); `live_pipelines()`; and
+  `video_memory()` (DXGI `QueryVideoMemoryInfo`, what the driver counts
+  for the program, and its budget). All buffers and all textures are rows
+  too: a leak of resources each named apart (a cell's, an entity's) only
+  shows in the sum. Mesh geometry lives in the shared cluster pool, a
+  buffer of fixed size, so `Renderer::live_counts()` (meshes, skinned
+  meshes, textures) is added as well. A `BufferDesc`/`TextureDesc` name is the caller's
+  pointer, which may die with a `std::string`: the device now keeps its
+  own copy of each different name (`rhi/src/labels.h`, at most 4096,
+  then "(more names)"), so `describe()` hands out names that stay good too.
+- The program's memory: `platform::process_memory()` (Windows: working
+  set and private bytes, `K32GetProcessMemoryInfo`; Linux: `/proc/self/status`
+  RssAnon + VmSwap, so memory never touched counts on Linux only once used).
+- C# scripts: `ScriptHost::memory()` (managed `MemoryReport`: GC heap,
+  committed bytes, bytes allocated, assemblies loaded, and unloaded
+  assemblies not gone: every `ScriptSet.Unload` registers a weak
+  reference, so a context something holds, a static, an event handler, a
+  thread, shows on every path, failed loads too). .NET's numbers are the
+  whole process's (the scripts, Giant.Scripting, the chat). Never starts .NET.
+- The editor's systems add rows through `report_live(LiveReport&)`
+  (meshes, textures, physics, effects, people; container bytes are their
+  elements' own size, not what those point to; hair, nav, animation's
+  copies), plus the scene's lists and the undo steps. What grows by design
+  (caches kept for the session, the capped undo steps, the streamed pool)
+  is added with `add_by_design`/`cache`: shown, never marked.
+
+The method: take a snapshot, repeat one action several times taking a
+snapshot after each, compare them all. A row that grew at every step and
+never fell (`grew_every_step`) is the likely leak; with four or more,
+`grew_most_steps` (never fell, grew at all steps but one) catches a leak
+on most repeats. Churn (made and let go) does not show, and `totals` move
+with everything so are never marked. Two snapshots can mark nothing: the
+command says so. Between the first and last, `managed_allocated_bytes_per_frame`
+checks the C# side of rule 9.
+Taking a snapshot walks every resource and makes JSON: it is a tool, not
+something for every frame (rule 9).
+
 ## Bringing assets in, favourites, tags and renaming (editor UI plan, piece 6)
 
 Files and folders dropped on the editor's window from Explorer (SDL's file

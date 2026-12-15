@@ -30,6 +30,8 @@
 
 namespace giant::editor {
 
+class LiveReport;
+
 // A look as the renderer draws it.
 render::ParticleStyle to_style(const world::ParticleLook& look);
 
@@ -121,6 +123,9 @@ public:
     // Seconds of the game clock the effects have run (flickers follow it).
     double clock() const { return m_clock; }
     const Stats& stats() const { return m_stats; }
+
+    // Its counts, for take_snapshot (live_snapshot.h).
+    void report_live(LiveReport& report) const;
 
 private:
     struct Runner {

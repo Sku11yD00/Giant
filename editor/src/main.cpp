@@ -29,6 +29,7 @@
 #include "chat_bridge.h"
 #include "editor_commands.h"
 #include "lakes_filling.h"
+#include "live_snapshot.h"
 #include "mcp_pump.h"
 #include "mesh_library.h"
 #include "asset_index.h"
@@ -333,7 +334,29 @@ std::filesystem::path settings_folder() {
 class ScriptRunner {
 public:
     ScriptRunner(ai::CommandRegistry& commands, editor::EditorState& state)
-        : m_commands(commands), m_state(state) {}
+        : m_commands(commands), m_state(state) {
+        // take_snapshot's scripts rows: only once .NET runs (a snapshot never starts it).
+        m_state.report_scripts = [this](editor::LiveReport& report) {
+            if (m_host == nullptr) {
+                return;
+            }
+            const script::ManagedMemory memory = m_host->memory();
+            if (!memory.known) {
+                return;
+            }
+            report.add("assemblies loaded", memory.sets);
+            report.add("unloaded assemblies still held", memory.lingering_sets);
+            report.add("scripts running", memory.scripts);
+            editor::LiveReport totals = report.group(editor::k_live_totals);
+            // (.NET's numbers are the whole process's: the scripts, Giant.Scripting and the chat.)
+            totals.add("managed heap (all .NET)", 0, memory.heap_bytes);
+            totals.add("managed memory held from the OS (all .NET, as of its last collection)", 0, memory.committed_bytes);
+            totals.add(editor::k_managed_allocated, 0, memory.allocated_bytes);
+        };
+    }
+    ~ScriptRunner() { m_state.report_scripts = nullptr; }
+    ScriptRunner(const ScriptRunner&) = delete;
+    ScriptRunner& operator=(const ScriptRunner&) = delete;
 
     void update(float delta_seconds) {
         if (m_state.scripts_unload_requested) {
@@ -602,6 +625,7 @@ int run(const Options& options) {
             if (!notes_error.empty()) log_warning("editor", "asset notes: " + notes_error);
         }
     }
+    state.renderer = renderer.get();
     // Cooked material textures are kept beside the working folder's assets
     // between sessions (cooking a 4K map takes seconds; reading it back, not).
     editor::TextureLibrary textures(renderer.get(), "giant_cache/textures"); // after the renderer: released first

@@ -2072,6 +2072,15 @@ public:
     void render(rhi::CommandList& cmd, rhi::TextureHandle target, const FrameInput& frame);
 
     const RenderStats& last_stats() const { return m_stats; }
+    // What it holds now, for finding leaks (the editor's take_snapshot):
+    // meshes added and not removed (their geometry is in the shared cluster
+    // pool, which no GPU buffer row shows), skinned meshes (copies too), textures.
+    struct LiveCounts {
+        u32 meshes = 0;
+        u32 skinned = 0;
+        u32 textures = 0;
+    };
+    LiveCounts live_counts() const;
     // The moving water's surface the GPU is done with (WaterSimSurface): false
     // when there is none from the last few frames (or no GPU: nothing runs).
     // Fills `out`'s vectors (no allocation once they are as big).

@@ -50,6 +50,11 @@ GIANT_TEST("script host: C# scripts run commands, survive a crash and unload") {
     live_host = host.get();
     GIANT_CHECK(host->load_scripts(scripts));
     GIANT_CHECK(host->running_scripts() == 8); // all but the abstract one
+    {
+        const ManagedMemory memory = host->memory();
+        GIANT_CHECK(memory.known && memory.sets == 1 && memory.scripts == 8 && memory.lingering_sets == 0);
+        GIANT_CHECK(memory.heap_bytes > 0 && memory.allocated_bytes >= memory.heap_bytes / 2);
+    }
 
     const auto has = [&calls](const std::string& needle) {
         for (const auto& call : calls) {
@@ -293,6 +298,18 @@ GIANT_TEST("script host: C# scripts run commands, survive a crash and unload") {
         still_referenced = still_referenced || record.text.find("still referenced") != std::string::npos;
     }
     GIANT_CHECK(!still_referenced);
+    GIANT_CHECK(host->memory().lingering_sets == 0);
+    // A script that keeps its assembly alive after unloading (a handler on .NET's own event): the memory
+    // report counts it as held. Last: it stays held for the rest of the process.
+    {
+        const std::filesystem::path pin = std::filesystem::path(GIANT_TEST_MANAGED_DIR) / "tests/PinTests/PinTests.dll";
+        GIANT_CHECK(host->load_scripts(pin) && host->running_scripts() == 1);
+        set_console_logging(false); // ("still referenced": expected here)
+        host->unload_scripts();
+        set_console_logging(true);
+        const ManagedMemory memory = host->memory();
+        GIANT_CHECK(memory.known && memory.sets == 0 && memory.lingering_sets == 1 && memory.scripts == 0);
+    }
     set_console_logging(false);
     GIANT_CHECK(!host->load_scripts("does/not/exist.dll"));
     set_console_logging(true);

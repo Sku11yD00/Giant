@@ -1,5 +1,7 @@
 #include "hair_state.h"
 
+#include "live_snapshot.h"
+
 #include "pose_math.h"
 
 #include "giant/core/log.h"
@@ -14,6 +16,12 @@
 #include <string>
 
 namespace giant::editor {
+
+void HairState::report_live(LiveReport& report) const {
+    report.container("hair worn", m_worn);
+    report.container("hair jobs of hair removed", m_abandoned);
+    report.container("groom files held", m_files);
+}
 
 namespace {
 

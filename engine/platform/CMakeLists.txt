@@ -4,6 +4,7 @@ giant_module(platform
     src/crash_report.cpp
     src/line_reader.cpp
     src/line_writer.cpp
+    src/process_memory.cpp
     src/window_sdl.cpp
   DEPENDS core
 )
@@ -14,6 +15,7 @@ giant_module_tests(platform
     tests/test_audio_output.cpp
     tests/test_line_reader.cpp
     tests/test_line_writer.cpp
+    tests/test_process_memory.cpp
     tests/test_window.cpp
 )
 # The tests post synthetic OS events, so they see SDL directly.

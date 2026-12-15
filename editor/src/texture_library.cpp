@@ -1,5 +1,7 @@
 #include "texture_library.h"
 
+#include "live_snapshot.h"
+
 #include "mesh_library.h"
 
 #include "giant/core/log.h"
@@ -17,6 +19,24 @@
 #include <thread>
 
 namespace giant::editor {
+
+void TextureLibrary::report_live(LiveReport& report) const {
+    u64 ready = 0, ready_bytes = 0, failed = 0, unloaded = 0, cooking = 0;
+    for (const Entry& e : m_entries) {
+        switch (e.status) {
+        case Status::ready: ++ready; ready_bytes += e.bytes; break;
+        case Status::failed: ++failed; break;
+        case Status::unloaded: ++unloaded; break;
+        case Status::cooking: ++cooking; break;
+        }
+    }
+    report.container("textures known", m_entries);
+    report.add("textures on the GPU", ready, ready_bytes);
+    report.add("textures failed", failed);
+    report.add("textures unloaded", unloaded);
+    report.add("textures cooking", cooking);
+    report.cache("texture names", m_lookup); // (every spelling asked for, kept)
+}
 
 namespace {
 

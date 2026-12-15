@@ -12,6 +12,7 @@
 
 #include "giant/core/types.h"
 
+#include <array>
 #include <filesystem>
 #include <functional>
 #include <memory>
@@ -34,6 +35,21 @@ struct PersonEvent {
     std::string_view from;
     std::string_view to;
     double seconds = 0.0; // the simulation's, when it happened
+};
+
+// The C# scripts' memory, as .NET's collector counts it (ScriptHost::memory).
+struct ManagedMemory {
+    bool known = false;       // false if the report failed
+    u64 heap_bytes = 0;       // objects alive as of the last collection, plus those made since
+    u64 committed_bytes = 0;  // memory the collector holds from the OS, as of its last collection (0 before the first)
+    u64 allocated_bytes = 0;  // allocated since .NET started (rises: take differences)
+    std::array<u32, 3> collections{}; // collections of each generation since start
+    u32 sets = 0;             // script assemblies loaded
+    // Unloaded assemblies not gone: something still holds them (a static,
+    // an event handler, a thread), so their code and objects stay. A leak to
+    // fix. (Every unload, failed loads too, collects before this is asked.)
+    u32 lingering_sets = 0;
+    u32 scripts = 0;          // scripts running
 };
 
 using CommandHandler = std::function<CommandReply(std::string_view name, std::string_view args_json)>;
@@ -89,6 +105,8 @@ public:
     void unload_added_scripts();
     // Scripts running now, of every assembly (a script that threw is stopped and not counted).
     u32 running_scripts() const;
+    // The scripts' memory now (forces no collection; cheap, but not for every frame).
+    ManagedMemory memory() const;
 
     // A function of another C# assembly, for parts of the editor written in
     // C# (its chat): a static method marked [UnmanagedCallersOnly] of
