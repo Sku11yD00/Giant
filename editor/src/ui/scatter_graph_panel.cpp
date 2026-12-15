@@ -120,6 +120,13 @@ void ScatterGraphPanel::send_draft(const ScatterGraph& g) {
 }
 
 void ScatterGraphPanel::hidden() {
+    // (Not while show_scatter_graph's request waits: the panel is being brought forward to take it,
+    // for as long as the editor tries, panels.cpp's 30 frames, and a few more.)
+    const ScatterGraphView& v = m_state.scatter_graph_view;
+    if (v.taken != v.serial) {
+        if (m_waited_for != v.serial) m_waited_for = v.serial, m_waited_frames = 0;
+        if (++m_waited_frames <= k_request_wait_frames) return;
+    }
     if (++m_hidden_frames >= 3) keep_scatter_brush_with_panel(m_state.scatter_brush, false);
 }
 
@@ -128,6 +135,7 @@ void ScatterGraphPanel::brush_layer(const std::string& name) {
     if (b.layer != name) b.node.clear();
     b.layer = name;
     b.enabled = true;
+    b.ring_at.reset(); // (show_scatter_graph's circle: the pointer shows it now)
     m_state.brush.enabled = false; // (one brush has the mouse)
     m_hidden_frames = 0;           // (the panel is brought up: a few frames to show)
 }
@@ -151,10 +159,46 @@ std::optional<std::pair<std::string, std::string>> ScatterGraphPanel::preview_pl
     return std::nullopt;
 }
 
+void ScatterGraphPanel::take_request() {
+    ScatterGraphView& v = m_state.scatter_graph_view;
+    if (v.taken == v.serial) return;
+    v.taken = v.serial;
+    if (!v.asked.name.empty() && !(m_target == Target{v.asked.library, v.asked.name})) {
+        m_target = {v.asked.library, v.asked.name};
+        m_show_tab = true;
+    }
+    m_selected = v.asked.node;
+}
+
+void ScatterGraphPanel::report() {
+    ScatterGraphView& v = m_state.scatter_graph_view;
+    v.shown.library = m_target.library;
+    v.shown.name = m_target.name; // (no allocation once as long)
+    v.shown.node = m_selected;
+    // None while the preview's result is not of the place and node shown (picked since, or none).
+    const auto place = preview_place();
+    if (!place || m_selected.empty() || !m_preview.shows(place->first, place->second + m_selected)) {
+        if (v.preview.serial != 0) v.preview = {};
+        v.preview.building = m_preview.building();
+        return;
+    }
+    v.preview.building = m_preview.building();
+    if (v.preview.serial == m_preview.serial()) return; // (copied only when a new result is in)
+    const ScatterPreviewResult& r = m_preview.result();
+    v.preview.serial = m_preview.serial();
+    v.preview.layer = m_preview.layer();
+    v.preview.node = m_preview.node();
+    v.preview.points = r.points.size();
+    v.preview.cut = r.cut;
+    v.preview.counts = r.counts;
+}
+
 void ScatterGraphPanel::draw() {
     m_hidden_frames = 0;
+    take_request();
     draw_contents();
     run_queued(); // (after everything drawn from the scene's graph)
+    report();
 }
 
 void ScatterGraphPanel::draw_contents() {
@@ -880,6 +924,7 @@ void ScatterGraphPanel::draw_brush() {
     bool on = b.enabled;
     if (ImGui::Checkbox("Brush (left mouse in the viewport)", &on)) {
         b.enabled = on;
+        b.ring_at.reset(); // (show_scatter_graph's circle: the pointer shows it now)
         if (on) m_state.brush.enabled = false; // (one brush has the mouse)
     }
     if (ImGui::BeginCombo("Brushes", b.layer.empty() ? "(pick a layer)" : b.layer.c_str())) {
@@ -944,16 +989,19 @@ void ScatterGraphPanel::draw_overlay(bool panel_open) {
         for (const Marker& m : m_markers) dl->AddRectFilled(ImVec2(m.x - 1.5f, m.y - 1.5f), ImVec2(m.x + 1.5f, m.y + 1.5f), m.colour);
     }
     // The brush's circle on the ground.
+    // At the pointer's ground while it is over the viewport; else at ring_at (show_scatter_graph's).
     const ScatterBrushSettings& b = m_state.scatter_brush;
-    if (b.enabled && b.hover) {
+    const bool pointer_on_view = ImGui::IsMousePosValid() && !io.WantCaptureMouse;
+    const std::optional<DVec3>& centre = pointer_on_view || !b.ring_at ? b.hover : b.ring_at;
+    if (b.enabled && centre) {
         constexpr int k_ring_sides = 48;
         ImVec2 ring[k_ring_sides];
         int n = 0;
         const world::Terrain& t = m_state.scene.terrain;
         for (int k = 0; k < k_ring_sides; ++k) {
             const double a = 2.0 * 3.14159265358979 * k / k_ring_sides;
-            const double x = b.hover->x + std::cos(a) * b.radius, z = b.hover->z + std::sin(a) * b.radius;
-            const auto at = project({x, t.height_at(x, z).value_or(b.hover->y) + 0.05, z});
+            const double x = centre->x + std::cos(a) * b.radius, z = centre->z + std::sin(a) * b.radius;
+            const auto at = project({x, t.height_at(x, z).value_or(centre->y) + 0.05, z});
             if (!at) {
                 n = 0;
                 break;

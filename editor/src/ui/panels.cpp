@@ -219,6 +219,20 @@ void EditorPanels::draw(const FrameInfo& frame) {
         save();
     }
 
+    // show_scatter_graph asked: its panel brought forward (its tab picked) until it takes the request.
+    const ScatterGraphView& graph_view = m_state.scatter_graph_view;
+    if (graph_view.serial != m_scatter_graph_asked) {
+        m_scatter_graph_asked = graph_view.serial;
+        m_scatter_graph_focus = 30; // (given up after: the window may not appear at once)
+    }
+    if (m_scatter_graph_focus > 0) {
+        --m_scatter_graph_focus;
+        if (graph_view.taken == graph_view.serial) {
+            m_scatter_graph_focus = 0;
+        } else if (ImGui::FindWindowByName(ScatterGraphPanel::k_name) != nullptr) {
+            ImGui::SetWindowFocus(ScatterGraphPanel::k_name);
+        }
+    }
     for (PanelSpec& panel : layout.panels()) {
         if (!panel.open) continue;
         if (ImGui::Begin(panel.name.c_str(), &panel.open, panel.window_flags)) {
@@ -806,6 +820,7 @@ void EditorPanels::draw_scatter() {
             if (ImGui::SmallButton(brushing ? "Brush: on###brush" : "Brush: off###brush")) {
                 if (brushing) {
                     m_state.scatter_brush.enabled = false;
+                    m_state.scatter_brush.ring_at.reset();
                 } else {
                     m_scatter_graph.brush_layer(name);
                     m_state.layout.set_open(ScatterGraphPanel::k_name, true);
