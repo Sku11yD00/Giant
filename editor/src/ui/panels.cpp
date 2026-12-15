@@ -20,6 +20,7 @@
 #include "giant/world/water.h"
 #include "giant/world/effects.h"
 #include "../effects_state.h"
+#include "../water_falls.h"
 #include "../hair_state.h"
 #include "giant/world/weather.h"
 
@@ -950,6 +951,11 @@ void EditorPanels::draw_effects() {
         ImGui::TextDisabled("%u effect lights (%u past the nearest %u)", st.lights, st.lights_cut,
                             EffectsState::k_max_effect_lights);
         ImGui::TextDisabled("Weather: %u particles, %u cut", st.weather, st.weather_cut);
+        if (m_state.water_falls != nullptr && m_state.water_falls->stats().falls > 0) {
+            const WaterFalls::Stats& f = m_state.water_falls->stats();
+            ImGui::TextDisabled("Waterfalls: %u (%u near), mist %u, spray %u, %u cut", f.falls, f.near, f.mist,
+                                f.spray, f.cut);
+        }
         const EffectsState::EventCounts& ev = m_state.effects->events;
         ImGui::TextDisabled("From events: %llu hits, %llu splashes, %llu dust, %llu steps, %llu refused",
                             static_cast<unsigned long long>(ev.hits), static_cast<unsigned long long>(ev.splashes),

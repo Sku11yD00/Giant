@@ -5683,6 +5683,25 @@ waves' clock is the game's time (not a screenshot's; paused, it stands
 still; it keeps up with physics stepped by a command). `set_render_settings` `water` turns it
 off; `last_frame.water` counts triangles drawn, dropped and overflow.
 
+Waterfalls throw up mist and spray (W4d, `editor/src/water_falls.h`),
+made by themselves from the scene's rivers: a fall is a run of a visible,
+flowing river's stretches whose surface drops at least 0.35 m a metre,
+1.5 m or more in all (a sheer fall, two points a hair apart, too), its
+foot the run's last point. Off each foot, across its width and a little
+downstream, the built-in `mist` (rising slowly, drifting on the current
+and the wind, puffs 0.6 plus 0.12 times the root of drop times width the
+look's size, at most 6) and `spray` (thrown up and out downstream at up
+to 0.3 of the falling water's speed, ending on the water) are born at
+rates by the fall's power, drop times flow times width (mist 0.12 a
+second for each, at most 160; spray 0.6, at most 600). Within 250 m of
+the camera all of it; farther, fewer mist puffs and bigger (down to a
+tenth, each as much bigger as keeps the cloud), no spray past 500 m,
+nothing past 2.5 km. Given to EffectsState within the weather's budgets
+(`add_burst`, after the weather's own), on the game clock (paused: none),
+deterministic; the falls found again only when the drawn water changes
+(`WaterMeshes::version`). `get_effects` `emitting.water_falls` and the
+Effects panel count them.
+
 Under the surface (W3): FrameInput::underwater names the water the
 camera is over (the editor's camera_water: world::water_at at the camera,
 off in a room under it, PhysicsWorld::water_reaches as the physics keeps

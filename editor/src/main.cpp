@@ -39,6 +39,7 @@
 #include "scene_render.h"
 #include "effects_state.h"
 #include "event_effects.h"
+#include "water_falls.h"
 #include "weather_effects.h"
 #include "ui/imgui_layer.h"
 #include "viewport_camera.h"
@@ -680,6 +681,8 @@ int run(const Options& options) {
     state.effects = &effects;
     editor::WeatherEffects weather_effects; // rain splashing, a storm's leaves and grit, near the camera
     state.weather_effects = &weather_effects;
+    editor::WaterFalls water_falls; // mist and spray at the foot of every waterfall
+    state.water_falls = &water_falls;
     editor::NavState nav(renderer.get(), &meshes, &scatter); // after what it reads
     state.nav = &nav;
     editor::WalkerState walkers(physics, nav); // after both: its characters and searches go first
@@ -1532,6 +1535,8 @@ int run(const Options& options) {
                 },
                 [&pw](const DVec3& p) { return editor::WeatherEffects::sheltered_in(pw, p); });
         }
+        // Waterfalls' mist and spray (after the weather's: they never take its share).
+        water_falls.update(effects, state.scene.water, water_meshes.version(), state.camera.position, game_delta);
         // The pulses' sparkles, stones and dust (after the weather's: they never take its share), sound, shake, swell.
         editor::pulse_world(state);
         mark(editor::FramePhase::effects);

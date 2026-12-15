@@ -2,6 +2,7 @@
 // (saved with the scene and the world's world.json, undoable).
 #include "editor_commands.h"
 #include "effects_state.h"
+#include "water_falls.h"
 #include "weather_effects.h"
 #include "world_streaming.h"
 
@@ -665,6 +666,11 @@ void register_effects_commands(ai::CommandRegistry& registry, EditorState& state
                      const WeatherEffects::Stats& w = state.weather_effects->stats();
                      emitting["weather"].update({{"splashes", w.splashes}, {"on_water", w.on_water},
                                                  {"leaves", w.leaves}, {"grit", w.grit}, {"sheltered", w.sheltered}});
+                 }
+                 if (state.water_falls != nullptr) {
+                     const WaterFalls::Stats& f = state.water_falls->stats();
+                     emitting["water_falls"] = {{"falls", f.falls}, {"near", f.near}, {"mist", f.mist},
+                                                {"spray", f.spray}, {"cut", f.cut}};
                  }
                  emitting["events"] = {{"hits", ev.hits},   {"splashes", ev.splashes}, {"dust", ev.dust},
                                        {"steps", ev.steps}, {"refused", ev.refused}};

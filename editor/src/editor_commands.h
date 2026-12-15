@@ -116,6 +116,7 @@ class PoseBakes;
 class SwingState;
 class EffectsState;
 class WeatherEffects;
+class WaterFalls;
 class NavState;
 class WalkerState;
 class FollowerState;
@@ -389,6 +390,8 @@ struct EditorState {
     // The weather's particles (rain splashes, storm leaves and grit); set by
     // main (and tests). Null: none.
     WeatherEffects* weather_effects = nullptr;
+    // Waterfalls' mist and spray (water_falls.h); set by main (and tests). Null: none.
+    WaterFalls* water_falls = nullptr;
     // Where people can walk and paths over it; set by main (and tests).
     // Null: no navigation.
     NavState* nav = nullptr;
