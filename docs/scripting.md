@@ -33,6 +33,61 @@ public sealed class SunsetFade : Script
 throws `CommandFailedException` when it fails. Changes made by scripts are
 game logic, so they are not added to the editor's undo history.
 
+### Every frame: `Engine.Call`, which allocates nothing
+
+`Engine.Execute` builds its arguments and its answer as .NET objects, so
+each call leaves garbage, and garbage every frame means collector pauses
+(rule 9: scripts must not allocate every frame). For what a script does
+every frame, use `Engine.Call`: the arguments are written straight into a
+buffer the engine keeps, and the answer is read where the engine left it.
+
+```csharp
+private static readonly Command GetCamera = new("get_camera");   // named once
+private static readonly Command SetEntity = new("set_entity");
+
+public override void OnUpdate(float deltaSeconds)
+{
+    WorldPosition eye;
+    double yaw;
+    {
+        CommandReply camera = Engine.Call(GetCamera);
+        eye = camera["position"u8].Position();      // [x, y, z], double precision
+        yaw = camera["yaw"u8].Number();             // degrees
+    }                                               // (read before the next call)
+    using CommandArgs a = Engine.Args();
+    a.Number("id"u8, _lantern);
+    a.Position("position"u8, new WorldPosition(eye.X, eye.Y - 0.5, eye.Z));
+    Engine.Call(SetEntity, a);
+}
+```
+
+- Name commands once with `new Command("...")` in a `static readonly`
+  field, and argument names as UTF-8 literals (`"id"u8`).
+- Arguments: `Number`, `Bool`, `Text`, `Position` (a world position in
+  double precision), `Vector` (`[x, y, z]`, float), `Rotation` (a quaternion
+  `[x, y, z, w]`; entities take `{pitch, yaw, roll}` degrees: write those
+  with `BeginObject`), and `BeginObject`/`EndObject`, `BeginList`/`Item`/
+  `EndList` for nested ones. Opening new arguments ends the old;
+  dispose it (`using`) after the call; send it once. NaN or infinity throws.
+- The answer: `reply["name"u8]` (and `[i]` for a list item) finds a part;
+  read it with `Number`, `Whole`, `Id`, `Bool`, `Position`, `Vector`, `Rotation`,
+  `TextIs` or `Count` (all allocate nothing), or `Text()` (allocates a
+  string). A missing part reads as the fallback you give. The answer is
+  good until the next command call: reading it (or any part of it) after
+  another call throws.
+- A failed command throws `CommandFailedException` (that path allocates).
+- The same commands and rules as `Execute`: only the way in and out differs.
+  Only the script's side is garbage-free: the engine still parses and
+  checks each command, so prefer commands with small answers every frame
+  (`get_entity` answers some 25 fields; while simulating, an entity's
+  live place is under `simulated`, not `position`).
+- Opening new arguments ends any still open (they refuse to write), and
+  only the main thread may open them.
+- `foreach (JsonPart item in reply["list"u8].Items)` walks a list in one
+  pass; `part[i]` and `Count` each read the list from its start. Read
+  what you need from it before calling another command (a call inside the
+  loop ends the answer it walks).
+
 Rules the host enforces:
 
 - Call the engine from the main thread: `OnStart`, `OnUpdate`, `OnStop`,

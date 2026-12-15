@@ -68,6 +68,11 @@ GIANT_TEST("script host: C# scripts run commands, survive a crash and unload") {
                     "\"span\":1.5,\"id\":\"00000000-0000-0000-0000-000000000000\","
                     "\"v\":{\"X\":1,\"Y\":2,\"Z\":3},\"pair\":{\"Key\":\"a\",\"Value\":1}"));
     GIANT_CHECK(has("opaque refused"));
+    // The garbage-free path: 1000 calls with arguments and replies read allocate nothing.
+    GIANT_CHECK(has("record {\"what\":\"fast\",\"allocated\":0,\"sum\":499500,\"all\":true,"
+                    "\"failed\":\"no such command\",\"stale\":\"refused\",\"twice\":\"refused\","
+                    "\"part\":\"refused\",\"again\":\"refused\",\"walked\":7}"));
+    GIANT_CHECK(has("echo {\"id\":7,\"position\":[1.5,-2,7],\"name\":\"gate\",\"open\":true,\"far\":[123456789.125,0,-1],\"list\":[0.25,7]}"));
 
     set_console_logging(false);
     for (int i = 0; i < 3; ++i) {
