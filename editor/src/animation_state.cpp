@@ -6,7 +6,9 @@
 #include <array>
 #include <cmath>
 #include <cstring>
+#include <string_view>
 #include <thread>
+#include <unordered_map>
 
 namespace giant::editor {
 
@@ -613,16 +615,29 @@ std::string AnimationState::set_morphs(const world::Scene& scene, const MeshLibr
     if (mesh == nullptr) return "entity " + std::to_string(id) + " does not draw a skinned mesh (or is hidden)";
     const std::vector<geometry::MorphTarget>& targets = mesh->skinned->clusters().morphs;
     // All checked before anything changes.
+    // (By name: a map once many are asked of many, as a face with grafts has, up to
+    // geometry::k_max_morph_targets; the first of a name, as the search finds.)
+    std::unordered_map<std::string_view, u32> by_name;
+    if (weights.size() > 8 && targets.size() > 64) {
+        by_name.reserve(targets.size());
+        for (u32 t = 0; t < targets.size(); ++t) by_name.emplace(targets[t].name, t);
+    }
     std::vector<u32> index(weights.size());
     for (usize i = 0; i < weights.size(); ++i) {
         const auto& [name, weight] = weights[i];
-        const auto it = std::find_if(targets.begin(), targets.end(),
-                                     [&name](const geometry::MorphTarget& t) { return t.name == name; });
-        if (it == targets.end()) return mesh->path + " has no morph target named \"" + name + "\"";
+        u32 found = static_cast<u32>(targets.size());
+        if (!by_name.empty()) {
+            if (const auto it = by_name.find(name); it != by_name.end()) found = it->second;
+        } else {
+            const auto it = std::find_if(targets.begin(), targets.end(),
+                                         [&name](const geometry::MorphTarget& t) { return t.name == name; });
+            found = static_cast<u32>(it - targets.begin());
+        }
+        if (found == targets.size()) return mesh->path + " has no morph target named \"" + name + "\"";
         if (weight && !(std::fabs(*weight) <= k_max_morph_set)) {
             return "a morph weight must be a number within +-" + std::to_string(static_cast<int>(k_max_morph_set));
         }
-        index[i] = static_cast<u32>(it - targets.begin());
+        index[i] = found;
     }
     // Nothing to hold on one not animating: nothing to start.
     const bool holds = std::any_of(weights.begin(), weights.end(), [](const auto& w) { return w.second.has_value(); });
@@ -698,6 +713,47 @@ bool AnimationState::kick_jiggle(world::EntityId id, JiggleKick kick) {
     a.jiggle_kick.up = std::clamp(a.jiggle_kick.up + kick.up, -4.0f, 4.0f);
     a.changed = true;
     return true;
+}
+
+std::string AnimationState::speak(const world::Scene& scene, const MeshLibrary& meshes, world::EntityId id,
+                                  std::shared_ptr<const audio::LipSync> sync, float rate, LipRig* rig) {
+    if (sync == nullptr) return "no lip sync";
+    const world::Entity* e = scene.find(id);
+    if (e == nullptr) return "no entity " + std::to_string(id);
+    const MeshLibrary::Mesh* mesh = skinned_mesh(*e, meshes);
+    if (mesh == nullptr) return "entity " + std::to_string(id) + " does not draw a skinned mesh (or is hidden)";
+    LipRig found = LipRig::none;
+    std::vector<LipShape> shapes = lip_shapes(mesh->skinned->clusters().morphs, &found);
+    if (rig != nullptr) *rig = found;
+    if (shapes.empty()) {
+        return mesh->path + " has no mouth shapes (Character Creator's V_Open, V_Wide ... or ARKit's jawOpen, mouthFunnel ...)";
+    }
+    std::string error;
+    Animated* a = animate_now(scene, meshes, id, error);
+    if (a == nullptr) return error;
+    m_commanded.insert(id);
+    m_wanted.insert(id);
+    a->lips = std::move(shapes);
+    a->rig = found;
+    a->lips_found = true;
+    a->speech = std::move(sync);
+    a->speech_seconds = 0.0;
+    a->speech_rate = std::isfinite(rate) && rate > 0.0f ? std::clamp(rate, 0.1f, 4.0f) : 1.0f;
+    a->dirty = true;
+    return {};
+}
+
+bool AnimationState::speaking(world::EntityId id) const {
+    const auto it = m_animated.find(id);
+    return it != m_animated.end() && it->second->speech != nullptr;
+}
+
+void AnimationState::stop_speech() {
+    for (const auto& [id, a] : m_animated) {
+        if (a->speech == nullptr) continue;
+        a->speech.reset();
+        a->dirty = true;
+    }
 }
 
 std::string AnimationState::hold_pose(const world::Scene& scene, const MeshLibrary& meshes, world::EntityId id) {
@@ -875,6 +931,17 @@ void AnimationState::fill(const world::Scene& scene, const MeshLibrary& meshes) 
     for (const world::EntityId id : failed) {
         m_wanted.erase(id);
         m_commanded.erase(id);
+    }
+}
+
+void AnimationState::advance_speech(double seconds) {
+    if (!(seconds > 0.0)) return;
+    for (const auto& [id, a] : m_animated) {
+        if (a->speech != nullptr) { // a line said: its lips move on with its sound, paused or not
+            a->speech_seconds += seconds * static_cast<double>(a->speech_rate);
+            if (a->speech_seconds >= a->speech->seconds()) a->speech.reset();
+            a->changed = true;
+        }
     }
 }
 
@@ -1078,6 +1145,7 @@ void AnimationState::pose(Timed timed) {
                                           kick);
                     }
                     if (jiggles && jiggle_out(a.soft)) a.jiggling = true; // (kicked or swinging now: posed again)
+                    if (a.speech != nullptr) apply_lips(a.lips, audio::sample_visemes(*a.speech, a.speech_seconds), a.morphs);
                 }
             }
         });
@@ -1161,6 +1229,7 @@ void AnimationState::run(const world::Scene& scene, const MeshLibrary& meshes, c
         }
     }
     const bool moves = !m_paused && seconds > 0.0;
+    advance_speech(seconds); // (the voice plays on while animation is paused)
     if (moves) advance(seconds);
     if (by_frame) lod(scene); // (screen sizes: once a frame)
     pose(by_frame ? (moves ? Timed::frame : Timed::still) : Timed::none);

@@ -59,3 +59,10 @@ GIANT_TEST("thread time: the frame's thread is put ahead where the system allows
     GIANT_CHECK(again == preferred);
     GIANT_CHECK(ran >= 2.0);
 }
+
+GIANT_TEST("thread time: a background thread can step behind the others") {
+    bool deferred = false;
+    std::thread thread([&deferred] { deferred = defer_this_thread(); });
+    thread.join();
+    GIANT_CHECK(deferred);
+}

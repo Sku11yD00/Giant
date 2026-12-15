@@ -3452,10 +3452,21 @@ parts):
   share of the image Character Creator paints it to (0.147 of the JSON's
   "Sclera UV Radius"). The cornea's mesh is drawn as the eye when it has
   a colour map, and the eyeball under it is then no part at all; else
-  the eyeball is the eye and the cornea no part. The lids' shade and the
-  tear line (`RLEyeOcclusion`, `RLEyeTearline`: blended shells) are no
-  parts either: the eye look's own shade stands in. What is no part is
-  not built, posed or counted;
+  the eyeball is the eye and the cornea no part. As Character Creator
+  draws it: the white at "ScleraBrightness" and the iris at "Iris Color
+  Brightness" (0.65 and 0.8 on the owner's character), the limbal ring
+  "Limbus UV Width Color" of its 0.15 iris wide (Reallusion's Unity
+  importer scales both by its iris scale), the white darkening toward its
+  corners to "Eye Corner Darkness Color" (bytes as linear) wholly from
+  "Shadow Radius" x "Sclera UV Radius" out from the centre, fading in
+  from "Shadow Hardness" of that, and wet at "_Iris Roughness" (0.045 at
+  least). The lids' shade and the tear line (`RLEyeOcclusion`,
+  `RLEyeTearline`: blended shells) are no parts: the eye look's own
+  shade stands in. (The tear line as glass would turn on the glass
+  passes, a full-screen pass and its targets, for every character, and
+  blur the lid's edge: a highlight-only shell is a follow-up.) What is no
+  part is not built, posed or counted;
+- skin's gloss: see "Skin at giant sizes";
 - teeth (`RLTeethGum`): non-metal, dimmed by the JSON's "Teeth
   Brightness" as its shader dims them, as rough as its "Front Roughness";
   the tongue (`RLTongue`): flesh, a skin look with less scatter;
@@ -3507,8 +3518,9 @@ whether its normal maps are green-up (taken so) and the radius's unit
 are not checked either. An export
 copied without that folder says so once: the first three missing images
 are named and the rest counted. A face of this kind has near 500 blend
-shapes, so a mesh keeps up to 512 morph targets
-(`geometry::k_max_morph_targets`, 256 before; the skinning pass reads a
+shapes, and grafts, soft parts and swells add theirs, so a mesh keeps up
+to 2048 morph targets (`geometry::k_max_morph_targets`, 512 before, 256
+before that; the skinning pass reads a
 vertex's moves only, so the cost is by what moves a vertex, not by the
 count). Not read yet: each
 map's "Strength", the materials' "Diffuse Color", the sclera's own image
@@ -3820,6 +3832,34 @@ in `resolve.slang`, costing nothing at a person's size and usual distances:
   steps them (a high tiling on a big map gets fewer). Streaming a sharper
   level in changes the texels a pixel at once, so a copy's fade can step
   in one frame up close (not a flicker: once).
+- Pores keep a person's size, and what is not drawn roughens instead. On
+  a mesh entity's skin drawn `scale` times a person's (k_material_skin_sized,
+  scale over 1: a character, or anything skinned scaled up) the map's bumps
+  are drawn 1/scale as deep; its copies as fine as a person's pores
+  (scale/4^k under 1) are drawn whole, so her pores come back up close.
+  What is not drawn, by that or because the map's texels are finer than a
+  pixel (its levels average its slopes away: at a person's size and usual
+  distances, nearly all of them; about one in the texels a pixel stays),
+  roughens the skin (`Hit::detail_variance`: alpha^2 widened by 0.07, the
+  mean square slope R^2 + G^2 of Character Creator's micro normal map, taken
+  for every detail map, x depth^2 x the share not drawn; folded into the
+  roughness after `gloss`, so it holds with specular AA off and its
+  reflections see it). Before
+  (the owner's PC, 2026-12-14): at 20x, 2 m from her thigh, the pores
+  were centimetres across, an orange peel whose highlight glittered as
+  she walked; at a person's size the skin read wet and oily. Costs no
+  read.
+- Skin's `gloss` (0 to 1): roughness 1 - gloss x (1 - the material's), on
+  every skin pixel. A Character Creator import takes Reallusion's own
+  Unity importer's mapping: Specular^0.157 (at most 0.897, Specular 0.5)
+  times 1 - Micro Roughness Scale - Unmasked Roughness Scale (the owner's
+  character: 0.847, the body's median roughness 0.39 becoming 0.48). Left
+  out: the importer takes the unmasked scale only outside the RGBA mask's
+  areas, and a head's areas' own scales and cavity; a head exported with
+  Specular 0 takes 0.5 (the importer, the body's). A tongue's from its
+  Front Specular alone; flesh (RLSSS) keeps its roughness (gloss 1). A
+  scene saved before this kept gloss 1 on the entity's own part (the file's
+  other parts take it fresh): set the mesh again to take the file's.
 - `bent_normal` reads a skin material's own normal map through a cubic
   B-spline (`sample_smooth`, four bilinear reads of its largest level)
   where its texels are wider than a pixel (fully from two pixels a texel),
@@ -5149,7 +5189,7 @@ out is posed until it rests. Cost: a spring per part on the CPU (a few
 dozen sub-steps a frame each), and on the GPU up to six more morph entries
 for each vertex of those parts (where two overlap), in the skinning pass
 that already applies morphs; a humanoid that had no morphs now runs that
-pass's morph lookups. A mesh short of morph slots (512) gets the parts that
+pass's morph lookups. A mesh short of morph slots (2048) gets the parts that
 fit, both sides of a pair or neither. Left open: a part's shape does not
 change as it moves (a whole patch slides; no squash), skin carried by
 other joints than the anchor turns its move with them (a little shear when
@@ -9418,7 +9458,36 @@ asked), `rescan_assets` (wait: for scripts and tests; the editor pauses) and
 
 Known limit: placing a model imports it on the main thread the first time
 (as + Add's "Model from a file" does, "Frame budget"); a big model pauses
-the editor then. Thumbnails are piece 4.
+the editor then.
+
+## Asset thumbnails (editor UI plan, piece 4)
+
+Tiles show a 128-texel picture of the asset where its kind has a maker
+(`Thumbnails::add_maker`, asset_thumbnails.h): models are drawn by a small
+software rasteriser on the thumbnails' own worker (imported as the editor
+would; each triangle its material's base colour times its colour map's
+average, glass and other see-through shells left out; a three-quarter view
+from the front, right and above with its outline fitted to the picture; a
+key light and the sky; drawn at twice the size and averaged down), images
+are shrunk keeping their shape. The worker runs a step behind the engine's
+other threads (`defer_this_thread`). A picture is made only when its tile is
+in sight, the newest asked first (at most 256 waiting; the oldest asked are
+forgotten and asked again when seen), and kept on disk in
+giant_cache/thumbnails, one file per version of an asset (its project
+folder, path, size and time hashed; written beside and renamed), so the next
+session reads it back; the cache is cut back to 192 MB, oldest first, when
+it passes 256 MB.
+
+On the GPU the pictures share a sheet of four pages, each one picture wide
+and 128 tall (8 MB a page, made the first time it is needed with no texels,
+so nothing waits). A finished picture is written into a free slot with
+`write_texture` inside the frame, at most 8 a frame, once a frame (a
+screenshot's second pass writes none); a full sheet gives the least lately
+drawn picture's slot (never one drawn this frame or the last). No texture is
+made or freed while browsing. Files over 64 MB, and ones that cannot be read
+(an FBX or glTF the importer refuses, a broken image), keep their kind's
+badge. A fresh layout shows the first panel of each place in front (the
+Assets tab under the viewport).
 
 ## Window events (known limit)
 

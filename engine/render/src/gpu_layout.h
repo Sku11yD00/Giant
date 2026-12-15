@@ -397,6 +397,7 @@ struct MorphEntry {
 };
 static_assert(sizeof(MorphEntry) == 20);
 inline constexpr float k_morph_normal_range = 2.0f;
+inline constexpr u32 k_morph_vertex_entries = 2048; // skin.slang's: a vertex's moves at most, one a target
 inline constexpr u32 k_skin_dispatch_width = 65535; // cluster groups along x (skin.slang)
 
 struct HzbPush {
@@ -750,9 +751,15 @@ struct EyeLook {
     float cornea_roughness;
     float bulge;
     float shade;
+    float shade_color[3]; // linear
+    float white_brightness;
+    float iris_brightness;
+    float shade_from;
+    float shade_to; // 0: the old shade
+    float pad;
 };
-static_assert(sizeof(EyeLook) == 48);
-inline constexpr u32 k_eye_look_bytes = 48; // resolve.slang's
+static_assert(sizeof(EyeLook) == 80);
+inline constexpr u32 k_eye_look_bytes = 80; // resolve.slang's
 
 // A skin look (render::SkinLook, cleaned): resolve.slang's two-lobe
 // highlight and subsurface.slang's spread.
@@ -767,7 +774,7 @@ struct SkinLook {
     u32 wrinkles; // byte offset of its SkinWrinkles in the looks' buffer (0xFFFFFFFF: none)
     float detail_strength; // 0 to 1
     u32 glow; // byte offset of its SkinGlow in the looks' buffer (0xFFFFFFFF: none)
-    u32 pad2;
+    float gloss; // 0 to 1
     // Skin relief (relief.slang): the displacement map (read descriptor;
     // rhi::k_no_descriptor: none), mesh units its whole range spans, and
     // the most levels an edge is cut (0: no relief).
@@ -778,6 +785,7 @@ struct SkinLook {
 };
 static_assert(sizeof(SkinLook) == 64);
 static_assert(offsetof(SkinLook, glow) == 40); // resolve.slang's k_skin_glow_look
+static_assert(offsetof(SkinLook, gloss) == 44); // resolve.slang's k_skin_gloss_look
 inline constexpr u32 k_skin_look_bytes = 64; // resolve.slang's and relief.slang's
 
 // A face's expression wrinkles (render::SkinWrinkles), after the looks in

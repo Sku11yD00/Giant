@@ -1,6 +1,8 @@
 // Skinned entities playing their clips: the saved animation, the view's
 // commands, the limit on how many animate, and their own posed copies drawn.
 #include "../src/animation_state.h"
+#include "../src/audio_state.h"
+#include "../src/game_ui.h"
 #include "../src/editor_commands.h"
 #include "../src/footfall_state.h"
 #include "../src/growth_state.h"
@@ -21,7 +23,10 @@
 
 #include "giant/rhi/rhi.h"
 #include "giant/world/scene.h"
+#include "giant/audio/lipsync.h"
+#include "giant/audio/sounds.h"
 
+#include <algorithm>
 #include <cmath>
 #include <limits>
 #include <cstdio>
@@ -975,7 +980,105 @@ std::string morph_arm_file(float smile_rest = 0.25f) {
     return path.generic_string();
 }
 
+// The arm again, its two targets named as ARKit's or Character Creator's mouth shapes.
+std::string lip_arm_file(const char* names, const char* file) {
+    const std::filesystem::path dir = std::filesystem::temp_directory_path() / "giant_animation_tests";
+    std::filesystem::create_directories(dir);
+    const std::filesystem::path path = dir / file;
+    geometry::testing::SkinOptions o;
+    o.morphs = true;
+    o.smile_rest = 0.0f;
+    o.arm_target_names = names;
+    const std::vector<u8> bytes = geometry::testing::skinned_arm(o);
+    std::ofstream(path, std::ios::binary).write(reinterpret_cast<const char*>(bytes.data()),
+                                                static_cast<std::streamsize>(bytes.size()));
+    return path.generic_string();
+}
+
+// A voice line: an open vowel (a 120 Hz pulse through resonators at 760 and 1300 Hz), silence round it.
+std::string vowel_wav(const char* file) {
+    std::vector<float> samples(static_cast<usize>(0.3 * audio::k_sample_rate), 0.0f);
+    const float rate = static_cast<float>(audio::k_sample_rate);
+    float y[2][2] = {};
+    const float hz[2] = {760.0f, 1300.0f};
+    for (usize i = 0; i < static_cast<usize>(0.8 * audio::k_sample_rate); ++i) {
+        float x = i % (audio::k_sample_rate / 120) == 0 ? 1.0f : 0.0f;
+        for (int k = 0; k < 2; ++k) {
+            const float r = std::exp(-3.14159265f * 90.0f / rate);
+            const float v = (1.0f - r) * x + 2.0f * r * std::cos(2.0f * 3.14159265f * hz[k] / rate) * y[k][0] - r * r * y[k][1];
+            y[k][1] = y[k][0];
+            y[k][0] = v;
+            x = v;
+        }
+        samples.push_back(x * 20.0f);
+    }
+    samples.resize(samples.size() + static_cast<usize>(0.3 * audio::k_sample_rate), 0.0f);
+    float peak = 0.0f;
+    for (const float v : samples) peak = std::max(peak, std::fabs(v));
+    for (float& v : samples) v *= 0.4f / std::max(peak, 1e-9f);
+    const std::filesystem::path path = std::filesystem::temp_directory_path() / "giant_animation_tests" / file;
+    GIANT_CHECK(audio::save_wav(path.generic_string(), samples, 1));
+    return path.generic_string();
+}
+
 } // namespace
+
+GIANT_TEST("animation: a line said with lip sync opens a face's mouth (ARKit or Character Creator shapes) and shows subtitles") {
+    Fixture f;
+    AudioState audio;
+    GameUi ui(nullptr);
+    f.state.audio = &audio;
+    f.state.game_ui = &ui;
+    register_audio_commands(f.commands, f.state);
+    const std::string wav = vowel_wav("lip_line.wav");
+    std::filesystem::remove(audio::lipsync_path_for(wav));
+    // Baked: written beside it; a sound loaded from it then takes it.
+    const auto baked = f.run("bake_lip_sync", {{"path", wav}, {"text", "Open the gate."}, {"speaker", "Guard"}});
+    GIANT_CHECK(baked.ok && baked.value["lines"].size() == 1 && baked.value["shapes"]["aa"].get<double>() > 0.2);
+    GIANT_CHECK(std::filesystem::exists(audio::lipsync_path_for(wav)));
+    GIANT_CHECK(f.run("load_sound", {{"name", "line"}, {"path", wav}}).ok && audio.lipsync("line") != nullptr);
+    GIANT_CHECK(!f.run("bake_lip_sync", {{"path", "no/such.wav"}}).ok);
+    for (const bool character_creator : {false, true}) {
+        f.arm = character_creator ? lip_arm_file(R"(["V_Open","V_Tight"])", "lip_arm_cc.glb")
+                                  : lip_arm_file(R"(["jawOpen","mouthFunnel"])", "lip_arm_arkit.glb");
+        const world::EntityId arm = f.add_arm(character_creator ? 4.0 : 0.0);
+        f.frame_step(0.0);
+        const auto said = f.run("speak", {{"id", arm}, {"sound", "line"}, {"rate", 1.0}});
+        GIANT_CHECK(said.ok && said.value["lips"] == (character_creator ? "character_creator" : "arkit") &&
+                    said.value["subtitles"] == 1);
+        GIANT_CHECK(f.animation->speaking(arm));
+        // Into the vowel: the jaw (or V_Open) open; the subtitle showing, by the baked speaker's name.
+        f.frame_step(0.25);
+        f.frame_step(0.25);
+        ui.update(f.state, 0.5, 1920.0f, 1080.0f);
+        const Json a = f.get(arm);
+        const char* open = character_creator ? "V_Open" : "jawOpen";
+        std::printf("    %s at 0.5 s: %.3f\n", open, a["morphs"][open].get<double>());
+        GIANT_CHECK(a["morphs"][open].get<double>() > 0.2);
+        const auto shown = f.run("get_subtitles");
+        GIANT_CHECK(shown.ok && shown.value["lines"].size() == 1 && shown.value["lines"][0]["speaker"] == "Guard" &&
+                    shown.value["lines"][0]["text"] == "Open the gate.");
+        // The line over: the mouth back to rest, the subtitle gone.
+        for (int i = 0; i < 6; ++i) f.frame_step(0.25);
+        ui.update(f.state, 1.5, 1920.0f, 1080.0f);
+        GIANT_CHECK(!f.animation->speaking(arm) && f.get(arm)["morphs"][open].get<double>() < 0.01);
+        GIANT_CHECK(f.run("get_subtitles").value["lines"].empty());
+    }
+    // Stopped mid-line: lips and subtitles go with the sound.
+    const world::EntityId again = f.add_arm(8.0);
+    f.frame_step(0.0);
+    GIANT_CHECK(f.run("speak", {{"id", again}, {"sound", "line"}}).ok && f.animation->speaking(again));
+    GIANT_CHECK(f.run("stop_sounds").ok && !f.animation->speaking(again) && f.run("get_subtitles").value["lines"].empty());
+    // A face with no mouth shapes: said, heard, but `lips` none and why.
+    f.arm = morph_arm_file();
+    const world::EntityId plain = f.add_arm(12.0);
+    f.frame_step(0.0);
+    const auto mute = f.run("speak", {{"id", plain}, {"sound", "line"}});
+    GIANT_CHECK(mute.ok && mute.value["lips"] == "none" && mute.value.contains("lips_error"));
+    // Settings.
+    GIANT_CHECK(f.run("set_subtitles", {{"on", false}, {"size", 1.5}}).ok && !ui.subtitles.on && ui.subtitles.size == 1.5f);
+    GIANT_CHECK(!f.run("set_subtitles", {{"size", 3.0}}).ok);
+}
 
 GIANT_TEST("animation: morph targets: listed, played by clips, held by set_morphs and let go") {
     for (const bool gpu : {false, true}) {

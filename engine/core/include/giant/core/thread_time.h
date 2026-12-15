@@ -22,4 +22,8 @@ bool prefer_this_thread();
 // worker threads. False where there is no such boost to turn off, or refused.
 bool no_wake_boost_for_this_thread();
 
+// The calling thread is put one step behind the engine's others from here on: for
+// background work nobody waits for (the editor's asset pictures). False where refused.
+bool defer_this_thread();
+
 } // namespace giant

@@ -64,6 +64,7 @@ struct ScatterBrushSettings {
 };
 
 class MeshLibrary;
+class Thumbnails;
 class TextureLibrary;
 class TerrainMeshes;
 class GroundRelief;
@@ -288,6 +289,8 @@ struct EditorState {
     // The asset browser's list of files under the working folder (asset_index.h);
     // set by main (and tests). Null: list_assets is refused.
     AssetScanner* assets = nullptr;
+    // The asset browser's tile pictures (asset_thumbnails.h); set by main. Null: badges only.
+    Thumbnails* thumbnails = nullptr;
     // What the Assets panel shows (show_assets): view state.
     AssetView asset_view;
     // Material textures cooked from image files (get_textures); set by main

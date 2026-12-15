@@ -239,6 +239,12 @@ std::optional<Surface> surface_from_string(std::string_view name);
 // `detail_strength` (0 to 1) as deep as the map's. Seen so close that the
 // map's texels grow past a pixel (a giant's skin), finer copies of it fade
 // in below, so the skin never turns soft however large it is drawn.
+// `gloss` (0 to 1) is how glossy the skin is of its roughness map's
+// smoothness: roughness 1 - gloss * (1 - the material's), so 1 keeps the
+// material's and less is rougher (Character Creator's Specular and
+// roughness scales: their importers' "smoothness max", about 0.85). A
+// giant's detail bumps (a mesh entity drawn larger than its file) keep a
+// person's size: what is too fine to draw roughens the skin instead.
 // Relief (skinned characters near the camera; architecture.md, "Skin
 // relief"): their triangles are cut finer where their edges pass a few
 // pixels on screen, each edge into at most 2^`relief_levels` (0 to 6; 0:
@@ -256,6 +262,7 @@ struct SkinLook {
     std::string detail_normal;
     float detail_tiling = 16.0f;
     float detail_strength = 1.0f;
+    float gloss = 1.0f;
     bool detail_green_down = false; // the detail map is DirectX-authored
     std::string displacement;
     float displacement_depth = 0.0f;
@@ -272,7 +279,14 @@ struct SkinLook {
 // colour as the white. A dark ring `limbal` wide (0 to 0.5 of the iris
 // radius), `limbal_darkness` deep (0 to 1), rims the iris. The eye is wet:
 // its highlight at `cornea_roughness` (0.045 to 1) off a cornea bulging by
-// `bulge` (0 to 1); `shade` (0 to 1) darkens the white toward the lids.
+// `bulge` (0 to 1); `shade` (0 to 1) darkens the white toward the lids,
+// toward `shade_color` (linear; black: darker alone, Character Creator's
+// Eye Corner Darkness Color a warm grey), over the white from 1.5 iris
+// radii out to the edge (squared); or, with `shade_to` (uv from the eye's
+// centre, 0.02 to 1; 0: that), wholly from shade_to out, fading in from
+// `shade_from` (0 to shade_to). The white is drawn
+// `white_brightness` (0 to 2) as bright, the iris `iris_brightness` (0 to
+// 2): Character Creator's ScleraBrightness and Iris Color Brightness.
 struct EyeLook {
     float iris_radius = 0.15f;
     float pupil_radius = 0.3f;
@@ -284,6 +298,11 @@ struct EyeLook {
     float cornea_roughness = 0.06f;
     float bulge = 0.3f;
     float shade = 0.5f;
+    Vec3 shade_color{0.0f, 0.0f, 0.0f};
+    float white_brightness = 1.0f;
+    float iris_brightness = 1.0f;
+    float shade_from = 0.0f;
+    float shade_to = 0.0f;
     bool operator==(const EyeLook&) const = default;
 };
 

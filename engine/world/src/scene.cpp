@@ -682,6 +682,7 @@ void write_wind(Json& material, const Material& m) {
         if (!s.detail_normal.empty()) skin["detail_normal"] = s.detail_normal;
         skin["detail_tiling"] = s.detail_tiling;
         if (s.detail_strength != 1.0f) skin["detail_strength"] = s.detail_strength;
+        if (s.gloss != 1.0f) skin["gloss"] = s.gloss;
         if (s.detail_green_down) skin["detail_green_down"] = true;
         if (!s.displacement.empty()) skin["displacement"] = s.displacement;
         if (s.displacement_depth != 0.0f) skin["displacement_depth"] = s.displacement_depth;
@@ -701,6 +702,13 @@ void write_wind(Json& material, const Material& m) {
         eye["cornea_roughness"] = e.cornea_roughness;
         eye["bulge"] = e.bulge;
         eye["shade"] = e.shade;
+        if (e.shade_color != Vec3{0.0f, 0.0f, 0.0f}) eye["shade_color"] = vec3_json(e.shade_color);
+        if (e.white_brightness != 1.0f) eye["white_brightness"] = e.white_brightness;
+        if (e.iris_brightness != 1.0f) eye["iris_brightness"] = e.iris_brightness;
+        if (e.shade_to != 0.0f) {
+            eye["shade_from"] = e.shade_from;
+            eye["shade_to"] = e.shade_to;
+        }
         material["eye"] = std::move(eye);
     }
     // (Nor hair cards with either: the other alone is kept.)
@@ -2266,6 +2274,7 @@ void read_skin(Reader& r, const std::string& path, std::optional<SkinLook>& out,
         sr.string("detail_normal", s.detail_normal, false, k_max_mesh_path_bytes);
         sr.number("detail_tiling", s.detail_tiling, 1, 256);
         sr.number("detail_strength", s.detail_strength, 0, 1);
+        sr.number("gloss", s.gloss, 0, 1);
         sr.boolean("detail_green_down", s.detail_green_down);
         sr.string("displacement", s.displacement, false, k_max_mesh_path_bytes);
         sr.number("displacement_depth", s.displacement_depth, 0, 0.05);
@@ -2296,6 +2305,13 @@ void read_eye(Reader& r, const std::string& path, Material& material, std::strin
         er.number("cornea_roughness", e.cornea_roughness, 0.045, 1);
         er.number("bulge", e.bulge, 0, 1);
         er.number("shade", e.shade, 0, 1);
+        er.vec3("shade_color", e.shade_color, 0, 1);
+        er.number("white_brightness", e.white_brightness, 0, 2);
+        er.number("iris_brightness", e.iris_brightness, 0, 2);
+        er.number("shade_to", e.shade_to, 0, 1);
+        er.number("shade_from", e.shade_from, 0, 1);
+        if (e.shade_from > e.shade_to) er.fail("shade_from", "must not be past shade_to");
+        if (e.shade_to > 0.0f && e.shade_to < 0.02f) er.fail("shade_to", "must be 0 or from 0.02 to 1");
         er.finish();
         if (er.ok()) material.eye = e;
     }
