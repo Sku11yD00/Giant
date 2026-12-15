@@ -498,11 +498,9 @@ std::string AudioState::load(const std::string& name, const std::string& path, b
                 done.sync = std::move(found.sync);
                 done.cached = found.cached;
             }
-            {
-                const std::lock_guard lock(m_lip_mutex);
-                m_lip_done.push_back(std::move(done));
-            }
-            m_lips_landed.fetch_add(1, std::memory_order_release);
+            const std::lock_guard lock(m_lip_mutex);
+            m_lip_done.push_back(std::move(done));
+            m_lips_landed.fetch_add(1, std::memory_order_release); // (under the lock: take_lip_bakes zeroes it there)
         });
     }
     return {};
@@ -519,8 +517,8 @@ void AudioState::take_lip_bakes() {
     for (LipBake& d : done) {
         m_lips_baking.erase(d.sound);
         if (d.sync == nullptr) continue;
-        ++(d.cached ? m_lips_cached : m_lips_baked);
-        m_lipsync.try_emplace(d.sound, std::move(d.sync)); // (one set meanwhile, bake_lip_sync's, stays)
+        // (One set meanwhile, bake_lip_sync's, stays: this one is dropped and not counted.)
+        if (m_lipsync.try_emplace(d.sound, std::move(d.sync)).second) ++(d.cached ? m_lips_cached : m_lips_baked);
     }
 }
 

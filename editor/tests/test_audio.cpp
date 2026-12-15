@@ -16,6 +16,7 @@
 #include <cmath>
 #include <cstdio>
 #include <limits>
+#include <memory>
 #include <span>
 #include <filesystem>
 #include <fstream>
@@ -308,8 +309,19 @@ GIANT_TEST("editor audio: drop-in lip sync: baked once into the cache and read f
         GIANT_CHECK(e.lips_baked() == 0 && e.lips_cached() == 0 && e.lipsync("line") != nullptr &&
                     e.lipsync("line")->lines.size() == 1 && e.lipsync("line")->speaker == "Guard");
     }
-    // Through the commands: load_sound and get_audio say how it stands.
     std::filesystem::remove(audio::lipsync_path_for(wav));
+    // A lip sync set while the bake is under way (bake_lip_sync's) stays; the bake is dropped.
+    {
+        AudioState g;
+        g.hold_lip_bakes(true);
+        GIANT_CHECK(g.load("line", wav).empty() && g.lips("line") == AudioState::Lips::baking);
+        auto manual = std::make_shared<const audio::LipSync>(audio::bake_lipsync(*audio::load_wav(wav), "Halt.", "Guard"));
+        g.set_lipsync("line", manual);
+        g.hold_lip_bakes(false);
+        g.finish_lip_bakes();
+        GIANT_CHECK(g.lipsync("line") == manual && g.lips_baked() == 0 && g.lips("line") == AudioState::Lips::ready);
+    }
+    // Through the commands: load_sound and get_audio say how it stands.
     {
         Fixture f;
         ai::CommandResult r = f.run("load_sound", {{"name", "line"}, {"path", wav}});

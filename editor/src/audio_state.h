@@ -134,9 +134,9 @@ public:
     static const char* to_string(Lips lips);
     // Waits for the lip sync bakes under way and takes them on (tests, tools; a frame never waits).
     void finish_lip_bakes();
-    // Bakes wait until let go again (tests: what shows meanwhile).
+    // Bakes wait until let go again (tests: what shows meanwhile; finish_lip_bakes waits for ever while held).
     void hold_lip_bakes(bool hold) { m_lip_hold->store(hold, std::memory_order_release); }
-    u64 lips_baked() const { return m_lips_baked; }   // bakes taken on, ever
+    u64 lips_baked() const { return m_lips_baked; }   // bakes taken on, ever (one a lip sync set meanwhile beat: not)
     u64 lips_cached() const { return m_lips_cached; } // read from the lip cache, ever
     const std::filesystem::path& lip_cache() const { return m_lip_cache; }
     // A sound's lip sync (null: none). Shared: a line being spoken keeps its own.
