@@ -50,12 +50,12 @@ CHANGES = (
 
 
 def shading(editor):
-    """The shading pass's time plus the bounce light pass ahead of it, where there is one (that part of
-    shading's work moved there)."""
+    """The shading pass's time plus the bounce light and sun shadow passes ahead of it, where there are
+    some (those parts of shading's work moved there)."""
     passes = editor.gpu_passes(30)
     ms = passes.get("shading")
     if ms is not None:
-        ms += passes.get("bounce light", 0.0)
+        ms += passes.get("bounce light", 0.0) + passes.get("sun shadows", 0.0)
     return ms, passes
 
 
@@ -152,6 +152,8 @@ def main() -> int:
             changes = CHANGES
             if "half_size_bounce" in base:
                 changes = changes + (("bounce pass off", {"half_size_bounce": False}),)
+            if "sun_pass" in base:
+                changes = changes + (("sun pass off", {"sun_pass": False}),)
             for label, change in (() if QUICK else changes):
                 on, _ = shading(editor)
                 undo = {key: base.get(key) for key in change}
