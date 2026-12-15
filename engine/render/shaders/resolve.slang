@@ -1060,13 +1060,36 @@ float glow_noise(float2 p) {
     return lerp(lerp(glow_hash(i), glow_hash(i + float2(1.0, 0.0)), u.x),
                 lerp(glow_hash(i + float2(0.0, 1.0)), glow_hash(i + float2(1.0, 1.0)), u.x), u.y);
 }
-// Thin winding lines over the uvs (a noise's middle contour, its field bent by another
-// noise), drifting with `flow`; `footprint`: the pixel's size in uv. Lines thinner than a
-// pixel would sparkle, so far off they fade into their average.
-float glow_lines(float2 uv, float scale, float flow, float footprint) {
-    float2 p = uv * scale;
-    p += float2(glow_noise(p * 0.5 + flow * 0.15), glow_noise(p * 0.5 + float2(17.3, 5.1) - flow * 0.15)) * 1.5;
-    const float v = glow_noise(p + float2(flow * 0.3, 0.0));
+// (pcg3d, Jarzynski and Olano 2020: one integer hash a lattice corner.)
+float glow_hash3(float3 p) {
+    uint3 v = uint3(int3(p)) * 1664525u + 1013904223u;
+    v.x += v.y * v.z;
+    v.y += v.z * v.x;
+    v.z += v.x * v.y;
+    v ^= v >> 16u;
+    v.x += v.y * v.z;
+    return float(v.x >> 8u) * (1.0 / 16777216.0);
+}
+float glow_noise3(float3 p) {
+    const float3 i = floor(p);
+    const float3 f = frac(p);
+    const float3 u = f * f * (3.0 - 2.0 * f);
+    const float a = lerp(lerp(glow_hash3(i), glow_hash3(i + float3(1, 0, 0)), u.x),
+                         lerp(glow_hash3(i + float3(0, 1, 0)), glow_hash3(i + float3(1, 1, 0)), u.x), u.y);
+    const float b = lerp(lerp(glow_hash3(i + float3(0, 0, 1)), glow_hash3(i + float3(1, 0, 1)), u.x),
+                         lerp(glow_hash3(i + float3(0, 1, 1)), glow_hash3(i + float3(1, 1, 1)), u.x), u.y);
+    return lerp(a, b, u.z);
+}
+// Thin winding lines over her body (a noise's middle contour, its field bent by another
+// noise), drifting with `flow`; `at`: the point from her feet in heights of her, so the
+// lines run on across her skin's parts (by their uvs they broke at each part's seam: a
+// hard edge round her hips); `footprint`: the pixel's size in her heights. Lines thinner
+// than a pixel would sparkle, so far off they fade into their average.
+float glow_lines(float3 at, float scale, float flow, float footprint) {
+    float3 p = at * scale;
+    p += float3(glow_noise3(p * 0.5 + flow * 0.15), glow_noise3(p * 0.5 + float3(17.3, 5.1, 2.9) - flow * 0.15),
+                glow_noise3(p * 0.5 + float3(4.2, 9.7, 13.5) + flow * 0.1)) * 1.5;
+    const float v = glow_noise3(p + float3(flow * 0.3, 0.0, 0.0));
     // (The bent field changes about three times as fast as the uvs: a pixel spans that much of it.)
     const float pixel = footprint * scale * 3.0;
     const float width = 0.035 + pixel * 0.5;
@@ -1074,7 +1097,7 @@ float glow_lines(float2 uv, float scale, float flow, float footprint) {
     // Further, faded into what it averages to (a line's share of the field) before it is under a pixel.
     return lerp(line, min(width * 1.2, 1.0), saturate((pixel - 0.1) * 4.0));
 }
-float3 skin_glow(Extras e, uint look_at, Hit s, float3 world, float3 n, float3 to_eye) {
+float3 skin_glow(Extras e, uint look_at, Hit s, float3 world, float3 n, float3 to_eye, float pixel_size) {
     ByteAddressBuffer b = read_buffer(e.skin_looks);
     const uint w = b.Load(look_at + k_skin_glow_look);
     if (w == 0xFFFFFFFFu) {
@@ -1089,10 +1112,11 @@ float3 skin_glow(Extras e, uint look_at, Hit s, float3 world, float3 n, float3 t
     const float core_strength = asfloat(b.Load(at + 80));
     const float facing = saturate(abs(dot(n, to_eye)));
     const float rim = (1.0 - facing) * (1.0 - facing) * (1.0 - facing);
+    pixel_size /= max(facing, 0.25); // (a slanting surface's pixel spans more of her: the rim's lines fade sooner)
     float glow = shares.x + shares.y * rim;
     if (shares.z > 0.0) {
-        const float footprint = max(length(s.uv_dx), length(s.uv_dy));
-        glow += shares.z * glow_lines(s.uv, shares.w, band.x, footprint);
+        const float height = max(feet.w, 1e-3);
+        glow += shares.z * glow_lines((world - feet.xyz) / height, shares.w, band.x, pixel_size / height);
     }
     if (band.y > 0.0) {
         const float h = (world.y - feet.y) / max(feet.w, 1e-3);
@@ -1910,7 +1934,8 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
         // specks on her shaded hand at 10x; a person's thin ears and fingers are unchanged.
         skin_through = float3(b.y, k_skin_reach_mm / max(a.x, 1e-4),
                               sized ? k_skin_least_through * max(s.scale - 1.0, 0.0) : 0.0);
-        emissive += skin_glow(extras, skin_at, s, world, n, safe_normalize(-from_eye, n));
+        emissive += skin_glow(extras, skin_at, s, world, n, safe_normalize(-from_eye, n),
+                              length(from_eye) * 2.0 / max(f.p11 * f.height, 1e-6));
     }
     hair_cards(extras, s, n, occlusion, lobes, base, metal);
     const float canopy = asfloat(materials.Load(material_at + 60));

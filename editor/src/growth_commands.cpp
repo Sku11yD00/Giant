@@ -220,7 +220,7 @@ void pulse_glows(const EditorState& state, std::span<const world::EntityId> glow
         g.even = 0.12f * n.glow;
         g.rim = 1.2f * n.glow;
         g.lines = 1.5f * n.lines;
-        g.line_scale = 7.0f;
+        g.line_scale = 18.0f; // (lines a height of her: about 10 cm apart on a person)
         g.flow = static_cast<float>(n.flow);
         g.band = 2.5f * n.band;
         g.band_at = n.band_at;
