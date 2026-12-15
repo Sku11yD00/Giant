@@ -40,6 +40,8 @@ public:
     // Each frame, over the viewport: the brush's circle, and the picked node's points while the
     // panel is open. The brush goes off while the panel is closed.
     void draw_overlay(bool panel_open);
+    // Each draw it takes show_scatter_graph's request (EditorState::scatter_graph_view: a target and
+    // a node) and writes back what it shows and the preview's last result.
     // Shows layer `name`'s graph (the Scatter panel's "Edit graph").
     void show_layer(const std::string& name);
     // Turns the brush on for layer `name` (the Scatter panel's "Brush"; the caller opens the panel).
@@ -67,6 +69,10 @@ private:
     // (a library graph's: inside the first layer running it, "<call>/"). None: no layer runs it.
     std::optional<std::pair<std::string, std::string>> preview_place() const;
 
+    // show_scatter_graph's request (EditorState::scatter_graph_view) taken in at the start of a draw,
+    // and what is shown and the preview's last result written back at its end.
+    void take_request();
+    void report();
     void draw_contents();
     void draw_target_picker();
     void draw_canvas(const world::ScatterGraph& graph, float width);

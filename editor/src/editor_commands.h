@@ -20,6 +20,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace giant::editor {
@@ -60,7 +61,37 @@ struct ScatterBrushSettings {
     std::string node;           // paint: the paint node's id (empty: the graph's only one)
     // Where the pointer meets the ground now (the tool sets it while on; none: off the ground).
     std::optional<DVec3> hover;
+    // Where the circle is drawn while the pointer is not over the viewport (none: only at the
+    // pointer): show_scatter_graph's brush ring_at, so a picture can show it with no mouse there.
+    std::optional<DVec3> ring_at;
     std::string error; // why the last stroke was refused (empty: it was not)
+};
+
+// What the Scatter graph panel shows (view state, like the camera). The panel is the UI's and
+// commands run without it (headless), so show_scatter_graph only asks: it sets `asked` and counts
+// `serial` up, the panel takes the request at its next draw (`taken`), and writes back what it
+// shows and its live preview's last result for show_scatter_graph to report.
+struct ScatterGraphView {
+    struct Target {
+        bool library = false; // a graph of the scene's library (else a layer's)
+        std::string name;     // the layer's or the graph's (empty: none)
+        std::string node;     // the node picked (empty: none; its points are shown while one is)
+    };
+    Target asked;
+    u64 serial = 0; // counts up with each request
+    Target shown;   // as the panel last drew
+    u64 taken = 0;  // the last request the panel took
+    // What it shows now: the request while the panel has not taken it, else what it drew.
+    const Target& now() const { return serial != taken ? asked : shown; }
+    struct Preview {
+        std::string layer, node; // the layer placing and the node's id as placed (empty: none yet)
+        u64 points = 0;          // shown (at most k_max_preview_points)
+        bool cut = false;        // more there than that: every so many shown
+        bool building = false;   // another being worked out
+        u64 serial = 0;          // counts up with each result taken in
+        std::vector<std::pair<std::string, u64>> counts; // each node's points in the camera's cell
+    };
+    Preview preview;
 };
 
 class MeshLibrary;
@@ -277,6 +308,8 @@ struct EditorState {
     EditorCamera camera;
     BrushSettings brush;
     ScatterBrushSettings scatter_brush;
+    // What the Scatter graph panel shows (show_scatter_graph): view state.
+    ScatterGraphView scatter_graph_view;
     // Whether a brush has the viewport's left mouse button (the terrain's or the scatter's): picking
     // and the move handles then stand aside.
     bool mouse_tool_active() const { return brush.enabled || scatter_brush.enabled; }
@@ -562,7 +595,7 @@ void register_chat_commands(ai::CommandRegistry& registry, EditorState& state);
 void register_script_commands(ai::CommandRegistry& registry, EditorState& state);
 // The mod commands (mods_commands.cpp).
 void register_mod_commands(ai::CommandRegistry& registry, EditorState& state);
-// list_panels, show_panel, set_editor_layout (editor_layout.h).
+// list_panels, show_panel, set_editor_layout (editor_layout.h), show_scatter_graph (ScatterGraphView).
 void register_layout_commands(ai::CommandRegistry& registry, EditorState& state);
 // select_entity, pick_entity, focus_entity, duplicate_entities (viewport_pick.h).
 void register_viewport_commands(ai::CommandRegistry& registry, EditorState& state);

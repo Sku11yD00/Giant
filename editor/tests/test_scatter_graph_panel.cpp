@@ -498,3 +498,70 @@ GIANT_TEST("viewport: points behind the camera or within its near plane fall now
         GIANT_CHECK(back && std::fabs((*back)[0] - x) < 0.05f && std::fabs((*back)[1] - y) < 0.05f);
     }
 }
+
+GIANT_TEST("show_scatter_graph: names are checked, the request and the brush set, the view reported headless") {
+    Fixture f;
+    register_layout_commands(f.commands, f.state);
+    PanelSpec panel;
+    panel.name = "Scatter graph";
+    panel.open = false;
+    GIANT_CHECK(f.state.layout.add_panel(std::move(panel)));
+    rocks(f);
+    GIANT_CHECK(f.run("set_scatter_subgraph", {{"name", "lib"}, {"graph", {{"nodes", {{{"id", "in"}, {"op", "input"}, {"index", 0}}}}}}}).ok);
+    GIANT_CHECK(f.run("add_scatter_layer", {{"name", "grass"}, {"dense", true}, {"items", {{{"shape", "cube"}}}}}).ok);
+
+    // With no arguments: nothing changes, the view is reported.
+    const ai::CommandResult empty = f.run("show_scatter_graph");
+    GIANT_CHECK(empty.ok && !empty.value["open"].get<bool>() && empty.value["layer"] == "" && empty.value["preview"].is_null());
+    GIANT_CHECK(f.state.scatter_graph_view.serial == 0);
+
+    // Refused: nothing taken.
+    GIANT_CHECK(!f.run("show_scatter_graph", {{"layer", "nope"}}).ok);
+    GIANT_CHECK(!f.run("show_scatter_graph", {{"layer", "grass"}}).ok); // dense: no graph
+    GIANT_CHECK(!f.run("show_scatter_graph", {{"subgraph", "nope"}}).ok);
+    GIANT_CHECK(!f.run("show_scatter_graph", {{"layer", "rocks"}, {"subgraph", "lib"}}).ok);
+    GIANT_CHECK(!f.run("show_scatter_graph", {{"node", "s"}}).ok); // no target yet
+    GIANT_CHECK(!f.run("show_scatter_graph", {{"layer", "rocks"}, {"node", "nope"}}).ok);
+    GIANT_CHECK(!f.run("show_scatter_graph", {{"layer", "rocks"}, {"brush", {{"mode", "smudge"}}}}).ok);
+    GIANT_CHECK(!f.run("show_scatter_graph", {{"layer", "rocks"}, {"brush", {{"node", "s"}}}}).ok); // not a paint node
+    GIANT_CHECK(!f.run("show_scatter_graph", {{"layer", "rocks"}, {"brush", {{"layer", "grass"}}}}).ok);
+    GIANT_CHECK(!f.run("show_scatter_graph", {{"layer", "rocks"}, {"brush", {{"radius", 0.0}}}}).ok);
+    GIANT_CHECK(f.state.scatter_graph_view.serial == 0 && !f.state.layout.find("Scatter graph")->open);
+    GIANT_CHECK(!f.state.scatter_brush.enabled && f.state.scatter_brush.layer.empty());
+
+    // A layer and its node: asked for, the panel opened.
+    const ai::CommandResult shown = f.run("show_scatter_graph", {{"layer", "rocks"}, {"node", "k"}});
+    GIANT_CHECK(shown.ok && shown.value["layer"] == "rocks" && shown.value["node"] == "k" && shown.value["open"].get<bool>());
+    GIANT_CHECK(!shown.value["taken"].get<bool>()); // (no panel drew it)
+    const ScatterGraphView& view = f.state.scatter_graph_view;
+    GIANT_CHECK(view.serial == 1 && !view.asked.library && view.asked.name == "rocks" && view.asked.node == "k");
+    GIANT_CHECK(f.state.layout.find("Scatter graph")->open);
+
+    // The node alone: in the layer shown. The brush: on, for the layer shown, its circle put down.
+    f.state.brush.enabled = true;
+    const ai::CommandResult brushed =
+        f.run("show_scatter_graph", {{"node", "p"}, {"brush", {{"enabled", true}, {"mode", "restore"}, {"radius", 6.5}, {"ring_at", {10.0, 20.0}}}}});
+    GIANT_CHECK(brushed.ok && brushed.value["layer"] == "rocks" && brushed.value["node"] == "p");
+    const ScatterBrushSettings& b = f.state.scatter_brush;
+    GIANT_CHECK(b.enabled && b.mode == "restore" && b.radius == 6.5f && b.layer == "rocks" && !f.state.brush.enabled);
+    GIANT_CHECK(b.ring_at && b.ring_at->x == 10.0 && b.ring_at->z == 20.0 && std::fabs(b.ring_at->y - 1.0) < 0.01);
+    GIANT_CHECK(brushed.value["brush"]["ring_at"] == Json::array({10.0, 20.0}) && brushed.value["brush"]["enabled"].get<bool>());
+    GIANT_CHECK(f.run("show_scatter_graph", {{"brush", {{"ring_at", nullptr}}}}).ok && !f.state.scatter_brush.ring_at);
+
+    // A graph of the library; the node cleared.
+    const ai::CommandResult library = f.run("show_scatter_graph", {{"subgraph", "lib"}, {"node", "in"}});
+    GIANT_CHECK(library.ok && library.value["subgraph"] == "lib" && view.asked.library && view.asked.node == "in");
+    GIANT_CHECK(f.run("show_scatter_graph", {{"node", ""}}).ok && view.asked.node.empty() && view.asked.name == "lib");
+
+    // What a panel writes back is what is reported once it took the request.
+    f.state.scatter_graph_view.taken = view.serial;
+    f.state.scatter_graph_view.shown = {false, "rocks", "s"};
+    f.state.scatter_graph_view.preview.serial = 3;
+    f.state.scatter_graph_view.preview.layer = "rocks";
+    f.state.scatter_graph_view.preview.node = "s";
+    f.state.scatter_graph_view.preview.points = 42;
+    f.state.scatter_graph_view.preview.counts = {{"s", 40}, {"k", 20}};
+    const ai::CommandResult read = f.run("show_scatter_graph");
+    GIANT_CHECK(read.ok && read.value["taken"].get<bool>() && read.value["layer"] == "rocks" && read.value["node"] == "s");
+    GIANT_CHECK(read.value["preview"]["points"] == 42 && read.value["preview"]["counts"]["k"] == 20 && !read.value["preview"]["cut"].get<bool>());
+}
