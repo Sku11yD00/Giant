@@ -31,6 +31,7 @@
 #include <cmath>
 #include <limits>
 #include <cstdio>
+#include <random>
 #include <filesystem>
 #include <fstream>
 #include <utility>
@@ -1083,7 +1084,8 @@ GIANT_TEST("animation: a line said with lip sync opens a face's mouth (ARKit or 
 
 GIANT_TEST("animation: drop-in lip sync: a sound loaded with no .lipsync is baked in the background and moves a face's mouth") {
     Fixture f;
-    const std::filesystem::path cache = std::filesystem::temp_directory_path() / "giant_animation_tests" / "lip_cache";
+    const std::filesystem::path cache =
+        std::filesystem::temp_directory_path() / "giant_animation_tests" / ("lip_cache_" + std::to_string(std::random_device{}()));
     std::filesystem::remove_all(cache);
     AudioState audio(cache);
     GameUi ui(nullptr);
@@ -1095,12 +1097,12 @@ GIANT_TEST("animation: drop-in lip sync: a sound loaded with no .lipsync is bake
     // Loaded while the bake is held: being baked, and a line said meanwhile has no lips yet.
     audio.hold_lip_bakes(true);
     const auto loaded = f.run("load_sound", {{"name", "line"}, {"path", wav}});
-    GIANT_CHECK(loaded.ok && loaded.value["lips"] == "baking");
+    GIANT_CHECK(loaded.ok && loaded.value["lip_sync"] == "baking");
     f.arm = lip_arm_file(R"(["jawOpen","mouthFunnel"])", "lip_arm_arkit.glb");
     const world::EntityId arm = f.add_arm();
     f.frame_step(0.0);
     const auto early = f.run("speak", {{"id", arm}, {"sound", "line"}, {"rate", 1.0}});
-    GIANT_CHECK(early.ok && early.value["lips"] == "baking" && !early.value.contains("subtitles"));
+    GIANT_CHECK(early.ok && early.value["lip_sync"] == "baking" && !early.value.contains("lips") && !early.value.contains("subtitles"));
     GIANT_CHECK(!f.animation->speaking(arm));
     // Baked: taken on, kept in the cache and not beside the sound.
     audio.hold_lip_bakes(false);
@@ -1120,12 +1122,59 @@ GIANT_TEST("animation: drop-in lip sync: a sound loaded with no .lipsync is bake
     GIANT_CHECK(open > 0.2);
     // Turned off: none.
     const auto off = f.run("load_sound", {{"name", "line_off"}, {"path", wav}, {"auto_lips", false}});
-    GIANT_CHECK(off.ok && off.value["lips"] == "none" && audio.lips("line_off") == AudioState::Lips::none);
+    GIANT_CHECK(off.ok && off.value["lip_sync"] == "none" && audio.lips("line_off") == AudioState::Lips::none);
+    std::error_code ignored;
+    std::filesystem::remove_all(cache, ignored);
+}
+
+GIANT_TEST("animation: a jaw joint opens downward whichever way the face looks") {
+    // head -> jaw -> chin, the chin ahead of the jaw and below it: ahead is +z, or -z for a face
+    // looking the other way (VRoid's), or +z under a mirrored head.
+    struct Case {
+        float ahead;
+        float mirror;
+        bool chin;
+    };
+    for (const Case c : {Case{1.0f, 1.0f, true}, Case{-1.0f, 1.0f, true}, Case{1.0f, -1.0f, true}, Case{1.0f, 1.0f, false}}) {
+        anim::Skeleton s;
+        s.names = {"head", "Jaw"};
+        s.parents = {-1, 0};
+        s.rest.resize(2);
+        s.rest[0].translation = {0.0f, 1.6f, 0.0f};
+        s.rest[0].scale = {c.mirror, 1.0f, 1.0f};
+        s.rest[1].translation = {0.0f, -0.03f, 0.02f * c.ahead};
+        if (c.chin) {
+            s.names.push_back("chin");
+            s.parents.push_back(1);
+            anim::JointTransform chin;
+            chin.translation = {0.0f, -0.04f, 0.09f * c.ahead};
+            s.rest.push_back(chin);
+        }
+        s.inverse_bind.assign(s.size(), Mat4{});
+        s.root = Mat4{};
+        const LipJaw jaw = find_jaw(s);
+        GIANT_CHECK(jaw.joint == 1);
+        if (jaw.joint != 1) continue;
+        std::vector<anim::JointTransform> local = s.rest;
+        open_jaw(jaw, 1.0f, local);
+        std::vector<Mat4> before(s.size()), after(s.size());
+        anim::model_matrices(s, s.rest, before);
+        anim::model_matrices(s, local, after);
+        // The chin (or, with none, a point ahead of the jaw at +z) drops.
+        const Vec4 tip{0.0f, 0.0f, c.chin ? 0.0f : 0.1f, 1.0f};
+        const usize at = c.chin ? 2u : 1u;
+        const float dropped = (before[at] * tip).y - (after[at] * tip).y;
+        std::printf("    ahead %+.0f, mirror %+.0f, chin %d: dropped %.4f\n", c.ahead, c.mirror, c.chin ? 1 : 0, dropped);
+        GIANT_CHECK(dropped > 0.005f);
+    }
 }
 
 GIANT_TEST("animation: a face with no mouth shapes speaks with its jaw joint") {
     GIANT_CHECK(jaw_joint_name("CC_Base_JawRoot") && jaw_joint_name("jaw") && jaw_joint_name("mixamorig:Jaw") &&
                 jaw_joint_name("DEF-jaw") && jaw_joint_name("Armature|jaw_bone") && jaw_joint_name("head_jaw"));
+    GIANT_CHECK(jaw_joint_name("FACIAL_C_Jaw") && jaw_joint_name("jawbone.x") && jaw_joint_name("Jaw_01") &&
+                jaw_joint_name("jaw.001") && jaw_joint_name("ValveBiped.Bip01_Jaw") && jaw_joint_name("DEF-jaw.002"));
+    GIANT_CHECK(!jaw_joint_name("jaw.L") && !jaw_joint_name("teeth.001") && !jaw_joint_name("_01") && !jaw_joint_name(".x"));
     GIANT_CHECK(!jaw_joint_name("jawOpen") && !jaw_joint_name("elbow") && !jaw_joint_name("Jaw_upper") && !jaw_joint_name(""));
     Fixture f;
     AudioState audio;

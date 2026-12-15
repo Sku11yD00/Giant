@@ -47,9 +47,10 @@ struct LipJaw {
 // How far the jaw opens at the loudest open vowel. Speech opens a jaw some 5 to 15 degrees
 // (a yawn or a shout 25 and more); 12 reads as speaking on a face seen from a few metres.
 inline constexpr float k_jaw_open_degrees = 12.0f;
-// Whether a joint is a jaw by its name (any case, a namespace before ':' or '|' left out):
-// CC_Base_JawRoot (Character Creator), jaw (Unreal's, VRoid's, most rigs'), mixamorig:Jaw,
-// DEF-jaw (Blender's Rigify), jaw_bone, jawbone, jaw_root, lower_jaw, head_jaw and the like.
+// Whether a joint is a jaw by its name (any case; a namespace before ':', '|' or '.' and a copy's
+// ending such as .001, _01 or .x left out): CC_Base_JawRoot (Character Creator), jaw (Unreal's,
+// VRoid's, most rigs'), mixamorig:Jaw, DEF-jaw (Blender's Rigify), FACIAL_C_Jaw (MetaHuman),
+// ValveBiped.Bip01_Jaw, jawbone.x (Auto-Rig Pro), jaw_bone, jaw_root, lower_jaw and the like.
 bool jaw_joint_name(std::string_view name);
 // The skeleton's jaw (joint k_no_jaw: none), the first by the order jaw_joint_name lists them
 // (CC_Base_JawRoot before a plain "jaw"). It turns open about the character's side to side

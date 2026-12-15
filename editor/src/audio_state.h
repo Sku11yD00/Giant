@@ -118,14 +118,20 @@ public:
     // Drop-in lip sync: with no file beside it and `auto_lips`, a sound of
     // at most k_auto_lips_seconds is given lip sync of its own (no text, so
     // no subtitles) on a worker: read from the lip cache when that holds it
-    // for this file (its whole path, size and time written unchanged), else
-    // baked (audio::bake_lipsync) and kept there. Never written beside the
-    // sound: the user's folder is theirs. It is taken on by the next update
-    // (or finish_lip_bakes), and a lip sync set meanwhile (bake_lip_sync)
-    // stays. Every sound loaded is baked, not only those spoken: the first
-    // line said then has its lips too, a bake costs a worker a fraction of
-    // the sound's length once (the cache keeps it), and what is loaded by
-    // name is mostly voices (the effects are made here).
+    // for this file (its whole path and its bytes unchanged), else baked
+    // (audio::bake_lipsync) and kept there. Never written beside the sound:
+    // the user's folder is theirs. It is taken on by the first update after
+    // it is done (or finish_lip_bakes), and a lip sync set meanwhile
+    // (bake_lip_sync) stays. Every sound loaded is baked, not only those
+    // spoken: the first line said then has its lips too, a bake costs a
+    // worker a fraction of the sound's length once (the cache keeps it), and
+    // what is loaded by name is mostly voices (the effects are made here;
+    // sounds never spoken, such as pulse voices, are loaded with auto_lips
+    // off). Closing waits for a bake already running (it stops between its
+    // steps, so at most one step: under a second for a long line); bakes not
+    // begun are dropped. The cache is never pruned but for the same file's
+    // older entries and temp files an editor stopping mid-write left (an
+    // entry is some 15 kB a second of sound).
     std::string load(const std::string& name, const std::string& path, bool auto_lips = true);
     static constexpr double k_auto_lips_seconds = 120.0;
     // Whether a sound has lip sync: none, being baked (or read from the cache), or ready.

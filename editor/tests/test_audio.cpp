@@ -13,6 +13,7 @@
 #include "giant/world/scene.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <limits>
@@ -292,6 +293,36 @@ GIANT_TEST("editor audio: drop-in lip sync: baked once into the cache and read f
         GIANT_CHECK(c.lips_baked() == 1 && c.lips_cached() == 0 && lipsync_files(cache) == 1);
         GIANT_CHECK(c.lipsync("line") != nullptr && std::fabs(c.lipsync("line")->seconds() - 1.5) < 0.02);
     }
+    // Another take of the same length and the same time written (a size and a time can match):
+    // its bytes differ, so baked again.
+    {
+        std::error_code ec;
+        const auto when = std::filesystem::last_write_time(wav, ec);
+        std::vector<float> take = voice_like(1.5);
+        for (float& x : take) x *= 0.5f;
+        GIANT_CHECK(audio::save_wav(wav, take, 1) && !ec);
+        std::filesystem::last_write_time(wav, when, ec);
+        AudioState h(cache);
+        GIANT_CHECK(h.load("line", wav).empty());
+        h.finish_lip_bakes();
+        GIANT_CHECK(h.lips_baked() == 1 && h.lips_cached() == 0 && lipsync_files(cache) == 1);
+    }
+    // A temp file an editor stopped mid-write left (over an hour old) goes with the next bake;
+    // a fresh one (being written now) stays.
+    {
+        std::ofstream(cache / "left.lipsync.0123.tmp") << "half";
+        std::ofstream(cache / "fresh.lipsync.4567.tmp") << "half";
+        std::error_code ec;
+        std::filesystem::last_write_time(cache / "left.lipsync.0123.tmp",
+                                         std::filesystem::file_time_type::clock::now() - std::chrono::hours(2), ec);
+        GIANT_CHECK(!ec);
+        GIANT_CHECK(audio::save_wav(wav, voice_like(1.0), 1));
+        AudioState k(cache);
+        GIANT_CHECK(k.load("line", wav).empty());
+        k.finish_lip_bakes();
+        GIANT_CHECK(k.lips_baked() == 1 && !std::filesystem::exists(cache / "left.lipsync.0123.tmp") &&
+                    std::filesystem::exists(cache / "fresh.lipsync.4567.tmp"));
+    }
     // Turned off: none.
     {
         AudioState d(cache);
@@ -325,12 +356,12 @@ GIANT_TEST("editor audio: drop-in lip sync: baked once into the cache and read f
     {
         Fixture f;
         ai::CommandResult r = f.run("load_sound", {{"name", "line"}, {"path", wav}});
-        GIANT_CHECK(r.ok && r.value["lips"] == "baking");
+        GIANT_CHECK(r.ok && r.value["lip_sync"] == "baking");
         f.audio.finish_lip_bakes();
         r = f.run("get_audio");
-        GIANT_CHECK(r.ok && r.value["lips"]["line"] == "ready" && r.value["lips_baked"] == 1 && !r.value["lips"].contains("tone"));
+        GIANT_CHECK(r.ok && r.value["lip_sync"]["line"] == "ready" && r.value["lip_sync_baked"] == 1 && !r.value["lip_sync"].contains("tone"));
         r = f.run("load_sound", {{"name", "quiet"}, {"path", wav}, {"auto_lips", false}});
-        GIANT_CHECK(r.ok && r.value["lips"] == "none");
+        GIANT_CHECK(r.ok && r.value["lip_sync"] == "none");
     }
     std::error_code ignored;
     std::filesystem::remove_all(dir, ignored);

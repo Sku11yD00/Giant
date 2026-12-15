@@ -517,7 +517,8 @@ def set_pulse_voices(tool, files, notes):
     names = []
     for i, path in enumerate(files):
         try:
-            tool("load_sound", {"name": f"pulse_voice_{i + 1}", "path": path})
+            # (Never spoken by a face: no lip sync worked out for them.)
+            tool("load_sound", {"name": f"pulse_voice_{i + 1}", "path": path, "auto_lips": False})
             names.append(f"pulse_voice_{i + 1}")
         except RuntimeError as problem:
             notes.append(f"{os.path.basename(path)}: not loaded ({problem})")

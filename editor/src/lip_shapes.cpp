@@ -65,16 +65,27 @@ std::vector<LipShape> find(std::span<const geometry::MorphTarget> targets, std::
 // Jaw joints' names, lower case, the best first.
 constexpr std::string_view k_jaw_names[] = {
     "cc_base_jawroot", "jaw", "jawroot", "jaw_root", "jaw_bone", "jawbone", "def-jaw", "def_jaw",
-    "lowerjaw", "lower_jaw", "jaw_lower", "jaw_jnt", "head_jaw", "bip01_jaw", "bip01 jaw",
+    "lowerjaw", "lower_jaw", "jaw_lower", "jaw_jnt", "head_jaw", "bip01_jaw", "bip01 jaw", "facial_c_jaw",
 };
 
 // What each viseme opens the jaw by (a share of k_jaw_open_degrees), in the enum's order: rest,
 // mbp, fv, ss, ch, aa, e, ih, oh, ou.
 constexpr std::array<float, audio::k_viseme_count> k_jaw_open{0.0f, 0.0f, 0.1f, 0.1f, 0.15f, 1.0f, 0.55f, 0.35f, 0.7f, 0.3f};
 
-// The order of a jaw name in k_jaw_names (none: the list's length).
+// The order of a jaw name in k_jaw_names (none: the list's length). Left out first: a namespace
+// (up to the last ':', '|' or '.': mixamorig:Jaw, ValveBiped.Bip01_Jaw), then an ending a tool
+// numbers or sides copies with (jaw.001, Jaw_01, jawbone.x: a '.' or '_' and digits, or ".x").
 usize jaw_rank(std::string_view name) {
-    const usize cut = name.find_last_of(":|");
+    const auto digits = [](std::string_view s) {
+        return !s.empty() && std::all_of(s.begin(), s.end(), [](char c) { return c >= '0' && c <= '9'; });
+    };
+    // The ending first (a '.' in it would be taken for a namespace's).
+    const usize end_cut = name.find_last_of("._");
+    if (end_cut != std::string_view::npos && end_cut > 0) {
+        const std::string_view ending = name.substr(end_cut + 1);
+        if (digits(ending) || (name[end_cut] == '.' && (ending == "x" || ending == "X"))) name = name.substr(0, end_cut);
+    }
+    const usize cut = name.find_last_of(":|.");
     if (cut != std::string_view::npos) name = name.substr(cut + 1);
     if (name.size() > 32) return std::size(k_jaw_names);
     char lower[32];
@@ -86,6 +97,23 @@ usize jaw_rank(std::string_view name) {
         if (low == k_jaw_names[i]) return i;
     }
     return std::size(k_jaw_names);
+}
+
+// A matrix's rotation's transpose times model `v` (its columns, scale taken out, dotted with it):
+// `v` in that joint's own axes.
+Vec3 into_axes(const Mat4& m, const Vec3& v) {
+    Vec3 out{};
+    for (int c = 0; c < 3; ++c) {
+        const Vec4 col = m.column(c);
+        const Vec3 unit = normalize_or_zero(Vec3{col.x, col.y, col.z});
+        (c == 0 ? out.x : c == 1 ? out.y : out.z) = dot(unit, v);
+    }
+    return out;
+}
+
+Vec3 point_of(const Mat4& m, const Vec3& p) {
+    const Vec4 q = m * Vec4{p.x, p.y, p.z, 1.0f};
+    return {q.x, q.y, q.z};
 }
 
 } // namespace
@@ -103,20 +131,49 @@ LipJaw find_jaw(const anim::Skeleton& skeleton) {
         }
     }
     if (jaw.joint == k_no_jaw || skeleton.rest.size() != skeleton.size()) return LipJaw{};
-    // Model +x in the parent's space at rest: the parent's axes (its matrix's columns, scale
-    // taken out) dotted with it (the rotation's transpose).
+    // Turned about model x, in the parent's own axes at rest.
     std::vector<Mat4> rest(skeleton.size());
     anim::model_matrices(skeleton, skeleton.rest, rest);
     const i32 p = skeleton.parents[jaw.joint];
     const Mat4& parent = p < 0 ? skeleton.root : rest[static_cast<usize>(p)];
-    Vec3 axis{};
-    for (int c = 0; c < 3; ++c) {
-        const Vec4 col = parent.column(c);
-        const Vec3 unit = normalize_or_zero(Vec3{col.x, col.y, col.z});
-        (c == 0 ? axis.x : c == 1 ? axis.y : axis.z) = unit.x;
-    }
-    axis = normalize_or_zero(axis);
+    Vec3 axis = normalize_or_zero(into_axes(parent, Vec3{1.0f, 0.0f, 0.0f}));
     if (axis == Vec3{}) axis = {1.0f, 0.0f, 0.0f};
+    // Which way opens it: a point the jaw carries must drop, not rise. Read from the rest pose
+    // turned both ways, so a face looking down -z (VRoid's, some Z-up exports') or a mirrored
+    // parent opens its mouth too. The point: the jaw's farthest child joint (the chin or teeth);
+    // when that hangs straight down or up from the jaw (both ways drop it alike) or there is none,
+    // a step towards model +z, where most characters face.
+    const Vec3 forward = into_axes(rest[jaw.joint], Vec3{0.0f, 0.0f, 1.0f});
+    Vec3 child{};
+    float farthest = 0.0f;
+    for (usize c = jaw.joint + 1; c < skeleton.size(); ++c) {
+        if (skeleton.parents[c] != static_cast<i32>(jaw.joint)) continue;
+        const float d = length(skeleton.rest[c].translation);
+        if (d > farthest) {
+            farthest = d;
+            child = skeleton.rest[c].translation;
+        }
+    }
+    const auto turned_jaw = [&](float sign) {
+        std::vector<anim::JointTransform> local(skeleton.rest.begin(), skeleton.rest.end());
+        local[jaw.joint].rotation =
+            normalize(quat_from_axis_angle(axis, sign * degrees_to_radians(k_jaw_open_degrees)) * local[jaw.joint].rotation);
+        std::vector<Mat4> model(skeleton.size());
+        anim::model_matrices(skeleton, local, model);
+        return model[jaw.joint];
+    };
+    const Mat4 opened = turned_jaw(1.0f), other = turned_jaw(-1.0f);
+    const Vec4 side = rest[jaw.joint].column(0);
+    const float scale = length(Vec3{side.x, side.y, side.z}); // (the jaw's own: a rig in centimetres)
+    for (const Vec3& probe : {child, forward}) {
+        const float reach = length(probe);
+        if (!(reach > 0.0f)) continue;
+        // How much higher the point ends turned this way than the other (a share of its reach).
+        const float higher = (point_of(opened, probe).y - point_of(other, probe).y) / (reach * scale + 1e-20f);
+        if (std::fabs(higher) < 0.05f) continue; // (straight down or up: no telling)
+        if (higher > 0.0f) axis = -axis;
+        break;
+    }
     jaw.axis = axis;
     return jaw;
 }
