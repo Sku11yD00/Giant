@@ -630,14 +630,14 @@ GIANT_TEST("render: passes are timed on the GPU, in order") {
     frame.settings.antialiasing = false;
     s.draw(frame);
     GIANT_CHECK(names() == (std::vector<std::string>{"streaming", "voxels", "gi", "culling", "raster", "HZB", "culling",
-                                                     "raster", "HZB", "shadows", "multisampling", "ambient occlusion", "contact shadows", "bounce light", "shading", "screen reflections", "post"}));
+                                                     "raster", "HZB", "shadows", "multisampling", "ambient occlusion", "contact shadows", "bounce light", "sun shadows", "shading", "screen reflections", "post"}));
     GIANT_CHECK(s.renderer->last_stats().ambient_occlusion);
     // Ambient occlusion off, or a debug view: no pass.
     frame.settings.ambient_occlusion = false;
     s.draw(frame);
     GIANT_CHECK(!s.renderer->last_stats().ambient_occlusion);
     GIANT_CHECK(names() == (std::vector<std::string>{"streaming", "voxels", "gi", "culling", "raster", "HZB", "culling",
-                                                     "raster", "HZB", "shadows", "multisampling", "contact shadows", "bounce light", "shading", "screen reflections", "post"}));
+                                                     "raster", "HZB", "shadows", "multisampling", "contact shadows", "bounce light", "sun shadows", "shading", "screen reflections", "post"}));
     frame.settings.ambient_occlusion = true;
     frame.settings.ambient_occlusion_radius = NAN; // (kept in range)
     frame.settings.debug_view = DebugView::clusters;
@@ -655,14 +655,14 @@ GIANT_TEST("render: passes are timed on the GPU, in order") {
     s.draw(frame);
     GIANT_CHECK(!s.renderer->last_stats().contact_shadows);
     GIANT_CHECK(names() == (std::vector<std::string>{"streaming", "voxels", "gi", "culling", "raster", "HZB", "culling",
-                                                     "raster", "HZB", "shadows", "multisampling", "ambient occlusion", "bounce light", "shading", "screen reflections", "post"}));
+                                                     "raster", "HZB", "shadows", "multisampling", "ambient occlusion", "bounce light", "sun shadows", "shading", "screen reflections", "post"}));
     frame.settings.contact_shadows = true;
     // Screen reflections: timed apart from shading, only when on.
     frame.settings.screen_space_reflections = false;
     s.draw(frame);
     GIANT_CHECK(names() == (std::vector<std::string>{"streaming", "voxels", "gi", "culling", "raster", "HZB", "culling",
                                                      "raster", "HZB", "shadows", "multisampling", "ambient occlusion", "contact shadows",
-                                                     "bounce light", "shading", "post"}));
+                                                     "bounce light", "sun shadows", "shading", "post"}));
     frame.settings.screen_space_reflections = true;
     frame.settings.debug_view = DebugView::clusters;
     s.draw(frame);
@@ -1621,6 +1621,20 @@ GIANT_TEST("render: d3d12 a shadow's edge is soft far from what casts it and sha
     const auto soft = draw(1.0f);
     const auto hazy = draw(NAN); // (not a number: the real sun's)
     GIANT_CHECK(renderer->last_stats().shadows && renderer->last_stats().shadow_waiting == 0);
+    // The sun's shadows in a pass of their own (the default) against shading's own lookup: the same.
+    GIANT_CHECK(renderer->last_stats().sun_pass);
+    frame.settings.sun_pass = false;
+    const auto in_shading = draw(1.0f);
+    GIANT_CHECK(!renderer->last_stats().sun_pass);
+    frame.settings.sun_pass = true;
+    if (in_shading.size() == soft.size()) {
+        int most = 0;
+        for (usize i = 0; i < soft.size(); ++i) {
+            if (i % 4 != 3) most = std::max(most, std::abs(int{soft[i]} - int{in_shading[i]}));
+        }
+        std::printf("soft shadows: their own pass against shading's lookup, the largest difference %d\n", most);
+        GIANT_CHECK(most <= 2);
+    }
     GIANT_CHECK(hard.size() == k_w * k_h * 4 && soft.size() == hard.size() && hazy.size() == hard.size());
     if (hard.size() == k_w * k_h * 4 && soft.size() == hard.size() && hazy.size() == hard.size()) {
         const auto at = [](const std::vector<u8>& p, u32 x, u32 y) { return int{p[(static_cast<usize>(y) * k_w + x) * 4]}; };
