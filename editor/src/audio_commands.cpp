@@ -1,7 +1,10 @@
 // Sound commands: a sound played somewhere in the scene, heard at the
 // camera as the world shapes it (audio_state.h); recorded to a WAV file;
 // the mixer's state. View state, not undoable.
+#include "animation_state.h"
 #include "audio_state.h"
+#include "game_ui.h"
+#include "lip_shapes.h"
 #include "footfall_state.h"
 #include "growth_state.h"
 #include "play_state.h"
@@ -9,10 +12,15 @@
 #include "editor_commands.h"
 #include "physics_state.h"
 
+#include "giant/audio/lipsync.h"
 #include "giant/audio/sounds.h"
 #include "giant/core/assert.h"
 
 #include <algorithm>
+#include <array>
+#include <filesystem>
+#include <fstream>
+#include <memory>
 #include <cmath>
 #include <span>
 #include <functional>
@@ -170,6 +178,19 @@ Json hear_shot(EditorState& state, const DVec3& origin, const Vec3& velocity, fl
     return out;
 }
 
+namespace {
+
+Json subtitles_json(const GameUi& ui) {
+    Json lines = Json::array();
+    for (const GameUi::ShownLine& l : ui.subtitle_lines()) lines.push_back({{"speaker", l.speaker}, {"text", l.text}});
+    return {{"on", ui.subtitles.on},
+            {"size", ui.subtitles.size},
+            {"speaker_names", ui.subtitles.speaker_names},
+            {"lines", lines}};
+}
+
+} // namespace
+
 void register_audio_commands(ai::CommandRegistry& registry, EditorState& state) {
     add(registry,
         {"play_sound",
@@ -215,8 +236,13 @@ void register_audio_commands(ai::CommandRegistry& registry, EditorState& state) 
          "(1000 times at most), then heard as play_sound has it: late by its distance, echoed and muffled "
          "by the world. Its size is how much it has grown (as its footfalls': one only placed large "
          "sounds as a person). A sound is sped or slowed whole (its pace with its pitch); nothing is said for it: "
-         "the game picks the sound. Not undoable, nothing is saved. Returns `at` (the mouth), `size`, "
-         "`rate`, `loudness` (at 1 m, as played) and how it is heard, as play_sound.",
+         "the game picks the sound. A sound with lip sync (bake_lip_sync; load_sound reads it from beside the "
+         "file) moves the speaker's mouth with it (a skinned character whose face has Character Creator's "
+         "visemes or ARKit's mouth shapes; slowed with the voice) and shows its subtitles in the game's UI "
+         "(set_subtitles). Not undoable, nothing is saved. Returns `at` (the mouth), `size`, "
+         "`rate`, `loudness` (at 1 m, as played), how it is heard, as play_sound, and with lip sync `lips` "
+         "(the face's shapes used: character_creator, arkit, or none with `lips_error` saying why) and "
+         "`subtitles` (its lines).",
          Json{{"type", "object"},
               {"additionalProperties", false},
               {"required", Json::array({"id"})},
@@ -258,7 +284,132 @@ void register_audio_commands(ai::CommandRegistry& registry, EditorState& state) 
              out["rate"] = args.contains("rate") ? p->rate : AudioState::voice_rate(size, state.audio->voice_pitch);
              out["loudness"] = p->loudness * AudioState::voice_gain(size);
              out["device"] = state.audio->device();
+             // Its lips and subtitles, where the sound has lip sync.
+             if (const auto sync = state.audio->lipsync(with_sound["sound"].get<std::string>())) {
+                 const float rate = args.contains("rate") ? p->rate : AudioState::voice_rate(size, state.audio->voice_pitch);
+                 std::string lips_error = "animation is not available";
+                 LipRig rig = LipRig::none;
+                 if (state.animation != nullptr && state.meshes != nullptr) {
+                     state.animation->follow_now(state.scene, *state.meshes, state.scene.untaken_changes());
+                     lips_error = state.animation->speak(state.scene, *state.meshes, id, sync, rate, &rig);
+                 }
+                 out["lips"] = !lips_error.empty()                  ? "none"
+                               : rig == LipRig::character_creator ? "character_creator"
+                                                                  : "arkit";
+                 if (!lips_error.empty()) out["lips_error"] = lips_error;
+                 if (state.game_ui != nullptr) {
+                     state.game_ui->say(!sync->speaker.empty() ? sync->speaker : e->name, sync, rate);
+                 }
+                 out["subtitles"] = sync->lines.size();
+             }
              return CommandResult::success(std::move(out));
+         }});
+
+    add(registry,
+        {"bake_lip_sync",
+         "Works out a voice line's lip sync and subtitles from its sound, once, and saves them beside it "
+         "(`path` line.wav -> line.lipsync, readable JSON), so speak moves a face's mouth with it and shows "
+         "its subtitles. No text is needed for the mouth (any language: it reads how loud the voice is, "
+         "where it hisses, and its vowels from their formants, 100 times a second, the lips a little ahead "
+         "of the sound); `text` gives the subtitles, its sentences spread over the spoken stretches by "
+         "their length, each starting at a pause (one longer than 84 characters is cut at a word). "
+         "`speaker` is shown before them (else the speaking entity's name). A sound loaded under a name "
+         "from that file takes it at once. Not undoable (it writes a file). Returns `path` written, "
+         "`seconds`, `frames`, the `lines` and how much of the line each mouth shape holds (`shapes`).",
+         Json{{"type", "object"},
+              {"additionalProperties", false},
+              {"required", Json::array({"path"})},
+              {"properties",
+               {{"path", {{"type", "string"}, {"minLength", 1}, {"maxLength", 1024}, {"description", "The voice line's WAV file."}}},
+                {"text", {{"type", "string"}, {"maxLength", 65536}, {"description", "What is said, for the subtitles (default none)."}}},
+                {"speaker", {{"type", "string"}, {"maxLength", 128}, {"description", "Who says it (default: the entity speaking)."}}}}}},
+         false,
+         [&state](const Json& args, CommandContext&) {
+             const std::string path = args["path"].get<std::string>();
+             const std::optional<audio::Sound> sound = audio::load_wav(path);
+             if (!sound) return CommandResult::failure("not a WAV file it reads (16-bit PCM or 32-bit float): " + path);
+             const audio::LipSync sync =
+                 audio::bake_lipsync(*sound, args.value("text", std::string{}), args.value("speaker", std::string{}));
+             const std::string out_path = audio::lipsync_path_for(path);
+             {
+                 // (Written beside it, then moved over it: a failed write leaves the old file whole.)
+                 const std::string text = audio::save_lipsync(sync);
+                 const std::string temp = out_path + ".writing";
+                 bool written = false;
+                 {
+                     std::ofstream file(temp, std::ios::binary | std::ios::trunc);
+                     written = file && file.write(text.data(), static_cast<std::streamsize>(text.size())) && file.flush();
+                 }
+                 if (!written) {
+                     std::error_code ignored;
+                     std::filesystem::remove(temp, ignored);
+                     return CommandResult::failure("could not write " + out_path);
+                 }
+                 std::error_code moved;
+                 std::filesystem::rename(temp, out_path, moved);
+                 if (moved) {
+                     std::filesystem::remove(temp, moved);
+                     return CommandResult::failure("could not write " + out_path);
+                 }
+             }
+             if (state.audio != nullptr) {
+                 const auto shared = std::make_shared<const audio::LipSync>(sync);
+                 const auto same_file = [](const std::string& a, const std::string& b) {
+                     std::error_code e1, e2;
+                     if (a == b) return true;
+                     const auto ca = std::filesystem::weakly_canonical(a, e1), cb = std::filesystem::weakly_canonical(b, e2);
+                     return !e1 && !e2 && !ca.empty() && ca == cb;
+                 };
+                 for (const std::string& name : state.audio->names()) {
+                     if (same_file(state.audio->path_of(name), path)) state.audio->set_lipsync(name, shared);
+                 }
+             }
+             Json lines = Json::array();
+             for (const audio::SubtitleLine& l : sync.lines) lines.push_back({{"start", l.start}, {"end", l.end}, {"text", l.text}});
+             Json shapes = Json::object();
+             std::array<double, audio::k_viseme_count> sums{};
+             for (const auto& f : sync.frames) {
+                 for (usize v = 0; v < audio::k_viseme_count; ++v) sums[v] += f[v] / 255.0;
+             }
+             for (usize v = 0; v < audio::k_viseme_count; ++v) {
+                 shapes[audio::to_string(static_cast<audio::Viseme>(v))] =
+                     sync.frames.empty() ? 0.0 : std::round(sums[v] / static_cast<double>(sync.frames.size()) * 1000.0) / 1000.0;
+             }
+             return CommandResult::success({{"path", out_path},
+                                            {"seconds", sync.seconds()},
+                                            {"frames", sync.frames.size()},
+                                            {"lines", lines},
+                                            {"shapes", shapes}});
+         }});
+
+    add(registry,
+        {"set_subtitles",
+         "The player's subtitle settings: `on` (default on), `size` (0.5 to 2 times the UI's, default 1), "
+         "`speaker_names` (\"Name: line\", default on). Shown in the game's UI (while it shows: get_game_ui). "
+         "View state: not saved or undone. Returns them and the lines showing now.",
+         Json{{"type", "object"},
+              {"additionalProperties", false},
+              {"properties",
+               {{"on", {{"type", "boolean"}}},
+                {"size", {{"type", "number"}, {"minimum", 0.5}, {"maximum", 2}}},
+                {"speaker_names", {{"type", "boolean"}}}}}},
+         false,
+         [&state](const Json& args, CommandContext&) {
+             if (state.game_ui == nullptr) return CommandResult::failure("the game's UI is not available");
+             GameUi::SubtitleSettings& s = state.game_ui->subtitles;
+             s.on = args.value("on", s.on);
+             s.size = args.value("size", s.size);
+             s.speaker_names = args.value("speaker_names", s.speaker_names);
+             return CommandResult::success(subtitles_json(*state.game_ui));
+         }});
+
+    add(registry,
+        {"get_subtitles",
+         "The subtitle settings (set_subtitles) and the lines showing now (`lines`: `speaker`, `text`, oldest first).",
+         Json{{"type", "object"}, {"additionalProperties", false}, {"properties", Json::object()}}, false,
+         [&state](const Json&, CommandContext&) {
+             if (state.game_ui == nullptr) return CommandResult::failure("the game's UI is not available");
+             return CommandResult::success(subtitles_json(*state.game_ui));
          }});
 
     Json record_props = play_properties();
@@ -316,11 +467,13 @@ void register_audio_commands(ai::CommandRegistry& registry, EditorState& state) 
          }});
 
     add(registry,
-        {"stop_sounds", "Stops every sound playing (and the reverb tail). The water heard round the camera carries on (set again each frame from the water still there).",
+        {"stop_sounds", "Stops every sound playing (and the reverb tail, and the lines being said: their lips and subtitles). The water heard round the camera carries on (set again each frame from the water still there).",
          Json{{"type", "object"}, {"additionalProperties", false}, {"properties", Json::object()}}, false,
          [&state](const Json&, CommandContext&) {
              if (state.audio == nullptr) return CommandResult::failure("audio is not available");
              state.audio->mixer().stop_all();
+             if (state.animation != nullptr) state.animation->stop_speech(); // (their lines go with them)
+             if (state.game_ui != nullptr) state.game_ui->stop_speech();
              return CommandResult::success({{"stopped", true}});
          }});
 
