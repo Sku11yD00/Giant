@@ -776,6 +776,7 @@ void EditorPanels::draw_scatter() {
             if (ImGui::SmallButton(brushing ? "Brush: on###brush" : "Brush: off###brush")) {
                 if (brushing) {
                     m_state.scatter_brush.enabled = false;
+                    m_state.scatter_brush.ring_at.reset();
                 } else {
                     m_scatter_graph.brush_layer(name);
                     m_state.layout.set_open(ScatterGraphPanel::k_name, true);

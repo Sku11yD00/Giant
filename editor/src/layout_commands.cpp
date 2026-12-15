@@ -8,6 +8,9 @@
 #include "giant/world/scatter_graph.h"
 #include "giant/world/terrain.h"
 
+#include <optional>
+#include <string>
+
 namespace giant::editor {
 
 namespace {
@@ -72,6 +75,15 @@ CommandResult show_scatter_graph(const Json& args, EditorState& state) {
     ScatterGraphView& view = state.scatter_graph_view;
     if (args.contains("layer") && args.contains("subgraph")) return CommandResult::failure("give a layer or a subgraph, not both");
     ScatterGraphView::Target target = view.now();
+    // The target shown before (no layer or subgraph given) may have been removed since: refused where it is used.
+    const bool from_before = !args.contains("layer") && !args.contains("subgraph");
+    const auto gone = [&]() -> std::optional<std::string> {
+        if (!from_before || target.name.empty()) return std::nullopt;
+        const bool there = target.library ? target_graph(scene, true, target.name) != nullptr : find_layer(scene, target.name) != nullptr;
+        if (there) return std::nullopt;
+        return std::string(target.library ? "the library graph " : "the layer ") + target.name +
+               " shown before is gone (removed since): give a layer or a subgraph";
+    };
     if (args.contains("layer")) {
         const std::string name = args["layer"].get<std::string>();
         const world::ScatterLayer* l = find_layer(scene, name);
@@ -89,6 +101,7 @@ CommandResult show_scatter_graph(const Json& args, EditorState& state) {
         const std::string node = args["node"].get<std::string>();
         if (!node.empty()) {
             if (target.name.empty()) return CommandResult::failure("node needs a layer or a subgraph to be in");
+            if (const auto why = gone()) return CommandResult::failure(*why);
             const world::ScatterGraph* g = target_graph(scene, target.library, target.name);
             if (g == nullptr) return CommandResult::failure("layer " + target.name + " is placed by its own rules: it has no nodes");
             const bool there = std::any_of(g->nodes.begin(), g->nodes.end(), [&](const world::ScatterNode& n) { return n.id == node; });
@@ -106,13 +119,16 @@ CommandResult show_scatter_graph(const Json& args, EditorState& state) {
     ScatterBrushSettings brush = state.scatter_brush;
     if (args.contains("brush")) {
         const Json& b = args["brush"];
+        const std::string layer_before = brush.layer;
         if (b.contains("layer")) {
             brush.layer = b["layer"].get<std::string>();
         } else if (args.contains("layer")) {
             brush.layer = target.name; // (the layer shown: the one brushed)
-        } else if (brush.layer.empty() && !target.library) {
+        } else if (brush.layer.empty() && !target.library && !target.name.empty()) {
+            if (const auto why = gone()) return CommandResult::failure("brush: " + *why);
             brush.layer = target.name;
         }
+        if (brush.layer != layer_before && !b.contains("node")) brush.node.clear(); // (another layer's paint node)
         if (!brush.layer.empty()) {
             const world::ScatterLayer* l = find_layer(scene, brush.layer);
             if (l == nullptr) return CommandResult::failure("brush: no scatter layer named " + brush.layer);
@@ -162,7 +178,8 @@ void register_layout_commands(ai::CommandRegistry& registry, EditorState& state)
          "Opens the Scatter graph panel on a layer's graph (layer) or one of the scene's library (subgraph), picks a "
          "node (node; \"\" none) so its points round the camera are shown live in the viewport, and sets the scatter "
          "brush (brush: on or off, mode, radius in metres, the layer brushed (default: the one shown), the paint node, "
-         "and ring_at [x, z] to draw its circle there while the pointer is not over the viewport, null: not). Fields "
+         "and ring_at [x, z] to draw its circle there while the pointer is not over the viewport, null: not; turning the "
+         "brush on or off in the panels clears it). Fields "
          "left out stay as they are. With no arguments it changes nothing and reports: what the panel shows (taken: "
          "the panel has drawn the last request), the brush, and the live preview's last result (the layer and node "
          "as placed, points shown, cut: more there than shown, each node's count of points in the camera's cell). "

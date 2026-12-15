@@ -67,16 +67,16 @@ def add_layers(tool, folder):
                                                            "base_color": [0.16, 0.3, 0.07], "two_sided": True}]}})
 
 
-def wait_preview(editor, node, frames=600):
-    """Hovers until the panel took the last request and its preview of `node` is in (not building)."""
+def wait_preview(editor, layer, node, frames=600):
+    """Hovers until the panel took the last request and its preview of `layer`'s `node` is in (not building)."""
     view = {}
     for _ in range(frames // 5):
         editor.hover(5)
         view = editor.tool("show_scatter_graph")
         p = view.get("preview")
-        if view["taken"] and p and p["node"].endswith(node) and not p["building"]:
+        if view["taken"] and p and p["layer"] == layer and p["node"].endswith(node) and not p["building"]:
             return view
-    print(f"scatter_panel_probe: the preview of {node} was not in after {frames} frames: {json.dumps(view)}")
+    print(f"scatter_panel_probe: the preview of {layer}'s {node} was not in after {frames} frames: {json.dumps(view)}")
     return view
 
 
@@ -139,7 +139,7 @@ def main() -> int:
             # (a) The panel on the stones' graph, docked under the viewport, a node picked: its points shown.
             tool("show_scatter_graph", {"layer": STONES, "node": "keep"})
             tool("set_editor_layout", {"redock": True})
-            view = wait_preview(editor, "keep")
+            view = wait_preview(editor, STONES, "keep")
             summary["preview_keep"] = view.get("preview")
             summary["frames_panel_open"] = frame_times(editor)
             shot(tool, "graph")
@@ -148,7 +148,7 @@ def main() -> int:
             mid = STROKE[1]
             tool("show_scatter_graph", {"node": "apart", "brush": {"enabled": True, "mode": "erase", "radius": 6.0,
                                                                    "ring_at": mid}})
-            view = wait_preview(editor, "apart")
+            view = wait_preview(editor, STONES, "apart")
             summary["preview_before_erase"] = view.get("preview")
             summary["brush"] = view.get("brush")
             shot(tool, "brush")
@@ -159,7 +159,7 @@ def main() -> int:
             erased = tool("brush_scatter", {"layer": STONES, "mode": "erase", "points": STROKE, "radius": 6.0})
             summary["erase"] = erased
             editor.hover(5)
-            view = wait_preview(editor, "apart")
+            view = wait_preview(editor, STONES, "apart")
             summary["preview_after_erase"] = view.get("preview")
             summary["stones_placed_after_erase"] = placed(editor, STONES)
             shot(tool, "erased")
@@ -170,7 +170,7 @@ def main() -> int:
                 last = trees["graph"]["nodes"][-1]["id"]
                 tool("show_scatter_graph", {"layer": "probe_trees", "node": last,
                                             "brush": {"enabled": False, "ring_at": None}})
-                view = wait_preview(editor, last)
+                view = wait_preview(editor, "probe_trees", last)
                 summary["preview_biome_trees"] = view.get("preview")
                 shot(tool, "biome")
         summary["town_height"] = town_h

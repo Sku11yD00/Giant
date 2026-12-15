@@ -565,3 +565,43 @@ GIANT_TEST("show_scatter_graph: names are checked, the request and the brush set
     GIANT_CHECK(read.ok && read.value["taken"].get<bool>() && read.value["layer"] == "rocks" && read.value["node"] == "s");
     GIANT_CHECK(read.value["preview"]["points"] == 42 && read.value["preview"]["counts"]["k"] == 20 && !read.value["preview"]["cut"].get<bool>());
 }
+
+GIANT_TEST("show_scatter_graph: another layer brushed drops the paint node; a target removed since is refused plainly") {
+    Fixture f;
+    register_layout_commands(f.commands, f.state);
+    PanelSpec panel;
+    panel.name = "Scatter graph";
+    GIANT_CHECK(f.state.layout.add_panel(std::move(panel)));
+    rocks(f);
+    const Json painted = {{"nodes", {{{"id", "d"}, {"op", "paint"}, {"spacing", 1}}}}};
+    GIANT_CHECK(f.run("add_scatter_layer", {{"name", "ferns"}, {"items", {{{"shape", "cube"}}}}, {"graph", painted}}).ok);
+    GIANT_CHECK(f.run("set_scatter_subgraph", {{"name", "lib"}, {"graph", {{"nodes", {{{"id", "in"}, {"op", "input"}, {"index", 0}}}}}}}).ok);
+
+    // The ferns' paint node picked; the brush moved to the rocks (shown) without one: it is dropped.
+    GIANT_CHECK(f.run("show_scatter_graph", {{"layer", "ferns"}, {"brush", {{"mode", "paint"}, {"node", "d"}}}}).ok);
+    GIANT_CHECK(f.state.scatter_brush.layer == "ferns" && f.state.scatter_brush.node == "d");
+    GIANT_CHECK(f.run("show_scatter_graph", {{"layer", "ferns"}, {"brush", {{"radius", 3.0}}}}).ok);
+    GIANT_CHECK(f.state.scatter_brush.node == "d"); // (the same layer: kept)
+    GIANT_CHECK(f.run("show_scatter_graph", {{"layer", "rocks"}, {"brush", {{"radius", 4.0}}}}).ok);
+    GIANT_CHECK(f.state.scatter_brush.layer == "rocks" && f.state.scatter_brush.node.empty());
+    GIANT_CHECK(f.run("show_scatter_graph", {{"brush", {{"layer", "ferns"}, {"node", "d"}}}}).ok);
+    GIANT_CHECK(f.run("show_scatter_graph", {{"brush", {{"layer", "rocks"}}}}).ok && f.state.scatter_brush.node.empty());
+
+    // The layer shown removed since: a node or a brush for it refused, saying so.
+    GIANT_CHECK(f.run("show_scatter_graph", {{"layer", "ferns"}}).ok);
+    f.state.scatter_brush = {};
+    GIANT_CHECK(f.run("remove_scatter_layer", {{"name", "ferns"}}).ok);
+    const u64 serial = f.state.scatter_graph_view.serial;
+    const ai::CommandResult node = f.run("show_scatter_graph", {{"node", "d"}});
+    GIANT_CHECK(!node.ok && node.error.find("ferns shown before is gone") != std::string::npos);
+    const ai::CommandResult brush = f.run("show_scatter_graph", {{"brush", {{"enabled", true}}}});
+    GIANT_CHECK(!brush.ok && brush.error.find("ferns shown before is gone") != std::string::npos);
+    GIANT_CHECK(f.state.scatter_graph_view.serial == serial && !f.state.scatter_brush.enabled);
+    GIANT_CHECK(f.run("show_scatter_graph", {{"layer", "rocks"}, {"node", "k"}}).ok); // (another given: fine)
+
+    // A library graph removed since, likewise.
+    GIANT_CHECK(f.run("show_scatter_graph", {{"subgraph", "lib"}}).ok);
+    GIANT_CHECK(f.run("set_scatter_subgraph", {{"name", "lib"}, {"graph", nullptr}}).ok);
+    const ai::CommandResult lib = f.run("show_scatter_graph", {{"node", "in"}});
+    GIANT_CHECK(!lib.ok && lib.error.find("library graph lib shown before is gone") != std::string::npos);
+}

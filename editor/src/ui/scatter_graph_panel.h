@@ -124,6 +124,10 @@ private:
     Target m_draft_of;
     double m_draft_sent_at = -1.0;
     u32 m_hidden_frames = 0;
+    // show_scatter_graph's request waited for while hidden (its serial), and for how many frames.
+    u64 m_waited_for = 0;
+    u32 m_waited_frames = 0;
+    static constexpr u32 k_request_wait_frames = 40;
 
     ScatterPreview m_preview;
     // The preview's points as drawn (screen points and colour), kept while the camera, the window
