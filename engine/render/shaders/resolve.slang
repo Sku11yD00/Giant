@@ -764,12 +764,13 @@ float3 shade(Extras e, Frame f, float3 world, float3 n, float3 base, float rough
 // the same energy compensation), with highlights widened by the source's
 // size (Karis 2013; the widened lobe keeps its energy), shadowed by their
 // tiles where they have them. `skin_through`: skin's light through thin
-// parts (x how much, y mm of the profile per metre; x 0: none), from
+// parts (x how much, y mm of the profile per metre, z the least metres it
+// is taken to be: grown skin's, through_skin; x 0: none), from
 // shadowed lights only (the others' tiles do not say how thick it is).
 // `shadow_world`: where its shadows and thickness are looked up (skin relief's flat point;
 // else `world`; skin's lifted by terminator_point).
 float3 local_lighting(Extras e, Frame f, float2 position, float3 world, float3 shadow_world, float3 n, float3 surface_n,
-                      float3 base, float rough, float metal, float variance, Lobes lobes, float2 skin_through,
+                      float3 base, float rough, float metal, float variance, Lobes lobes, float3 skin_through,
                       out float3 diffuse_part) {
     float3 sum = float3(0.0, 0.0, 0.0);
     diffuse_part = sum;
@@ -842,7 +843,7 @@ float3 local_lighting(Extras e, Frame f, float2 position, float3 world, float3 s
         }
         if (through) {
             const float thickness = light_thickness(e.local, b, light, shadow_world, surface_n);
-            const float3 t = through_skin(diffuse_color, n, l, light.color, thickness, skin_through.y) *
+            const float3 t = through_skin(diffuse_color, n, l, light.color, thickness, skin_through.y, skin_through.z) *
                              (falloff * skin_through.x);
             sum += t;
             diffuse_part += t;
@@ -1370,16 +1371,18 @@ float3 skin_transmittance(float mm) {
            float3(0.358, 0.004, 0.0) * exp(s / 1.99) + float3(0.078, 0.0, 0.0) * exp(s / 7.41);
 }
 
+static const float k_skin_least_through = 0.002; // metres a size grown past 1 (a thin ear's)
+
 // Light through thin skin from a light in direction `l` (unit) whose light
 // is `light`, crossing `thickness` metres of it (negative: not known):
 // the diffuse it gives the far side, wrapped a little past the terminator
 // (Jimenez's 0.3); `mm_per_metre` scales the look's skin to the measured
-// profile.
-float3 through_skin(float3 base, float3 n, float3 l, float3 light, float thickness, float mm_per_metre) {
+// profile; taken `least` metres thick at least.
+float3 through_skin(float3 base, float3 n, float3 l, float3 light, float thickness, float mm_per_metre, float least) {
     if (thickness < 0.0) {
         return float3(0.0, 0.0, 0.0);
     }
-    return skin_transmittance(thickness * mm_per_metre) * base * (saturate(0.3 - dot(n, l)) / k_pi) * light;
+    return skin_transmittance(max(thickness, least) * mm_per_metre) * base * (saturate(0.3 - dot(n, l)) / k_pi) * light;
 }
 
 static const uint k_hair_card_look_bytes = 192; // gpu::HairCardLook
@@ -1668,6 +1671,9 @@ SunLent no_sun_lent() {
 // Bounce light from its own pass (RenderSettings::half_size_bounce, cs_bounce): shade_pixel's
 // own pixels, the main view's frame alone.
 static bool g_bounce_pass = false;
+// Set by the lean entries (ps_main_lean and the rest), the main view's with the sun pass on: the
+// sun's shadows read from cs_sun's, no soft lookup in the shader at all (a constant once inlined).
+static bool g_lean = false;
 
 // `spread`: skin's diffuse light goes to Shaded::subsurface (for
 // subsurface.slang to spread) instead of radiance.
@@ -1729,7 +1735,8 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
                 const float3 world = dir * t;
                 const float3 vn = unpack_normal(packed);
                 const float far_pixel = t * 2.0 / max(f.p11 * f.height, 1e-6);
-                float sun = sun_visibility(extras.shadows, world, vn, f.sun_direction.xyz, far_pixel * shown_pixels(f));
+                // (The lean shading's 4 taps: a far wood's shadows are coarse texels already.)
+                float sun = sun_visibility(extras.shadows, world, vn, f.sun_direction.xyz, far_pixel * shown_pixels(f), !g_lean, !g_lean);
                 if (sky_on) {
                     sun *= cloud_shadow(sky, world);
                 }
@@ -1875,7 +1882,7 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
     Lobes lobes = one_lobe();
     float scatter = 0.0;
     float scatter_strength = 0.0;
-    float2 skin_through = float2(0.0, 0.0); // how much passes, mm of the profile per metre
+    float3 skin_through = float3(0.0, 0.0, 0.0); // how much passes, mm of the profile per metre, least metres
     const uint skin_at = skin_look_at(extras, material_flags);
     if (skin_at != 0xFFFFFFFFu) {
         ByteAddressBuffer looks = read_buffer(extras.skin_looks);
@@ -1898,7 +1905,11 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
         // grown with her. A grown hand is as thick as it looks, and lets nothing through: at the
         // grown scatter it glowed red as a person's, and its shade sides speckled red where the
         // shadow map's depths are a texel off, from about 10x.)
-        skin_through = float2(b.y, k_skin_reach_mm / max(a.x, 1e-4));
+        // And a grown character's is at least k_skin_least_through times what she grew by
+        // past 1 thick: a depth a shadow texel off read as nothing in the way left tiny red
+        // specks on her shaded hand at 10x; a person's thin ears and fingers are unchanged.
+        skin_through = float3(b.y, k_skin_reach_mm / max(a.x, 1e-4),
+                              sized ? k_skin_least_through * max(s.scale - 1.0, 0.0) : 0.0);
         emissive += skin_glow(extras, skin_at, s, world, n, safe_normalize(-from_eye, n));
     }
     hair_cards(extras, s, n, occlusion, lobes, base, metal);
@@ -1983,13 +1994,16 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
     if (!same_face) {
         // (An edge pixel's other surfaces, a share of a pixel each: 4 taps, not 16. Under trees most
         // pixels are edges: the owner's PC at 4K, 2026-12-12, multisampling a third of the shading pass.)
-        // (The own surface's from its pass, cs_sun, but where that left it to here.)
-        const float passed = own && g_bounce_pass && extras.sun_on != 0u && !lobes.hair
-                                 ? read_texture_float(extras.sun).Load(int3(int2(pixel), 0))
-                                 : -1.0;
-        sun = passed >= 0.0 ? passed
-                            : sun_visibility(extras.shadows, s.shadow_world, sun_side, f.sun_direction.xyz,
-                                             pixel_size * shown_pixels(f), (!leaf || blade) && own, own || lobes.hair, steepest);
+        // (The own surface's from its pass, cs_sun, in the lean shading (g_lean), which holds no
+        // soft lookup of its own: the others' 4 taps there, hair cards' too.)
+        if (g_lean) {
+            sun = own ? asfloat(read_texture_uint2(extras.sun).Load(int3(int2(pixel), 0)).x)
+                      : sun_visibility(extras.shadows, s.shadow_world, sun_side, f.sun_direction.xyz,
+                                       pixel_size * shown_pixels(f), false, false, steepest);
+        } else {
+            sun = sun_visibility(extras.shadows, s.shadow_world, sun_side, f.sun_direction.xyz,
+                                 pixel_size * shown_pixels(f), (!leaf || blade) && own, own || lobes.hair, steepest);
+        }
         shadow_seen = f.debug_view == k_view_shadow_filter ? g_shadow_filter : g_shadow_search; // (this lookup's)
     }
     if (own) {
@@ -2166,7 +2180,7 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
         // pages say how much is in the way, the skin's own and any other).
         const float thickness = sun_thickness(extras.shadows, s.shadow_world, surface_n, pixel_size * shown_pixels(f));
         const float3 t = through_skin(base * (1.0 - saturate(metal)), n, f.sun_direction.xyz, f.sun_light.rgb,
-                                      thickness, skin_through.y) *
+                                      thickness, skin_through.y, skin_through.z) *
                          (skin_through.x * clouds);
         color += t;
         diffuse_sun += t;
@@ -2191,9 +2205,12 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
         const float back = leaf ? (leaf_away ? saturate(-dot(surface_n, f.sun_direction.xyz)) : 0.0)
                                 : saturate(-dot(n, f.sun_direction.xyz));
         if (back > 0.0) {
-            const float shine = leaf ? leaf_shine
-                                     : sun_visibility(extras.shadows, s.shadow_world, -surface_n, f.sun_direction.xyz, pixel_size * shown_pixels(f),
-                                                      true, true, steepest) * clouds;
+            const float shine = leaf  ? leaf_shine
+                                : g_lean ? (own ? asfloat(read_texture_uint2(extras.sun).Load(int3(int2(pixel), 0)).y)
+                                                : sun_visibility(extras.shadows, s.shadow_world, -surface_n, f.sun_direction.xyz,
+                                                                 pixel_size * shown_pixels(f), false, false, steepest)) * clouds
+                                : sun_visibility(extras.shadows, s.shadow_world, -surface_n, f.sun_direction.xyz, pixel_size * shown_pixels(f),
+                                                 true, true, steepest) * clouds;
             color += base * ((1.0 - saturate(metal)) * translucency * back * shine / k_pi) * f.sun_light.rgb;
         }
     }
@@ -2445,6 +2462,47 @@ DirectSpread ps_direct_spread(float4 position : SV_Position) {
 static const float k_glass_bend = 0.25;  // metres to the side at refraction 1, for a normal square to the view
 static const float k_glass_blur = 40.0;  // pixels (at 1080 lines) a wholly rough glass spreads what is behind it
 static const uint k_glass_taps = 9u;
+
+// The same with the sun from cs_sun (g_lean).
+
+[shader("pixel")]
+Output ps_main_lean(float4 position : SV_Position) {
+    g_lean = true;
+    const Shaded s = shade_pixel(position, false);
+    Output o;
+    o.radiance = s.radiance;
+    o.gloss = s.gloss;
+    o.reflected = s.reflected;
+    return o;
+}
+
+[shader("pixel")]
+float4 ps_direct_lean(float4 position : SV_Position) : SV_Target {
+    g_lean = true;
+    return shade_pixel(position, false).radiance;
+}
+
+[shader("pixel")]
+OutputSpread ps_spread_lean(float4 position : SV_Position) {
+    g_lean = true;
+    const Shaded s = shade_pixel(position, true);
+    OutputSpread o;
+    o.radiance = s.radiance;
+    o.gloss = s.gloss;
+    o.reflected = s.reflected;
+    o.subsurface = s.subsurface;
+    return o;
+}
+
+[shader("pixel")]
+DirectSpread ps_direct_spread_lean(float4 position : SV_Position) {
+    g_lean = true;
+    const Shaded s = shade_pixel(position, true);
+    DirectSpread o;
+    o.radiance = s.radiance;
+    o.subsurface = s.subsurface;
+    return o;
+}
 
 [shader("pixel")]
 float4 ps_glass(float4 position : SV_Position) : SV_Target {
@@ -2731,11 +2789,12 @@ void cs_bounce(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID, uint i
 
 // ---------------------------------------------------------------------------------------------
 // The sun's shadows in a pass of their own (RenderSettings::sun_pass), as the bounce light: the
-// own surface of each pixel, its lookup as shade_surface makes it, out of the shading pass, whose
-// size keeps few of its waves in flight while the lookup's reads follow one another (the owner's
-// PC at 4K, 2026-12-13: sun shadows 3 to 6 ms of the woods' shading). Shading's own push:
-// `behind` holds the target (r32_float: the sun's share; -1 where shading looks for itself, hair
-// cards, whose side towards the sun is their own).
+// own surface of each pixel, its lookups as shade_surface makes them, out of the shading pass, whose
+// size keeps few of its waves in flight while the lookups' reads follow one another (the owner's
+// PC at 4K, 2026-12-13: sun shadows 3 to 6 ms of the woods' shading). With them here the shading
+// pass that reads them (ps_*_lean, g_lean) holds no soft lookup of its own at all, and is smaller.
+// Shading's own push: `behind` holds the target (rg32_uint: x the sun's share on the side towards
+// it, y through from behind for a thin surface that is not a leaf, both as floats).
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void cs_sun(uint3 id : SV_DispatchThreadID) {
@@ -2744,35 +2803,44 @@ void cs_sun(uint3 id : SV_DispatchThreadID) {
     if (any(pixel >= uint2(uint(f.width), uint(f.height)))) {
         return;
     }
-    RWTexture2D<float> target = write_texture_float(push.behind);
     const uint2 vis = read_texture_uint2(push.vis).Load(int3(int2(pixel), 0));
     if (vis.x == 0u) {
         return; // (nothing drawn: shading reads none)
     }
+    RWTexture2D<uint2> target = write_texture_uint2(push.behind);
     const Extras extras = load_extras(push.extras, push.extras_offset);
     const Hit s = surface_at(f, extras, float4(float2(pixel) + 0.5, 0.5, 1.0), vis);
     ByteAddressBuffer materials = read_buffer(push.materials);
     const uint material_at = push.material_offset + min(s.material, push.material_count) * k_material_bytes;
     const uint material_flags = materials.Load(material_at + 48);
-    if ((material_flags & k_material_hair_cards) != 0u) {
-        target[pixel] = -1.0;
-        return;
-    }
-    // As shade_surface: seen from behind, two-sided, the viewer's side; a leaf (or blade) facing
-    // away looked up on its side towards the sun, without the soft edge but for a blade.
+    // As shade_surface: seen from behind, two-sided, the viewer's side; hair cards (hair_cards'
+    // test) on the sun's side of the card; a leaf (or blade) facing away looked up on its side
+    // towards the sun, without the soft edge but for a blade.
+    const float3 l = f.sun_direction.xyz;
     const float3 from_eye = s.world - eye_of(f);
     float3 surface_n = s.n;
     if ((material_flags & k_material_two_sided) != 0u && dot(s.face_n, from_eye) > 0.0) {
         surface_n = -surface_n;
     }
+    const uint look = (s.flags >> k_material_look_shift) & 255u;
+    const bool hair = (s.flags & k_material_hair_cards) != 0u && look >= 1u && look <= extras.hair_card_look_count;
     const float canopy = asfloat(materials.Load(material_at + 60));
-    const bool blade = (material_flags & k_material_blades) != 0u;
-    const bool leaf = (canopy > 0.0 && (material_flags & k_material_two_sided) != 0u) || blade;
-    const bool leaf_away = leaf && dot(surface_n, f.sun_direction.xyz) < 0.0;
-    const float3 sun_side = leaf_away ? -surface_n : surface_n;
+    const bool blade = (material_flags & k_material_blades) != 0u && !hair;
+    const bool leaf = ((canopy > 0.0 && (material_flags & k_material_two_sided) != 0u) || blade) && !hair;
+    const bool leaf_away = leaf && dot(surface_n, l) < 0.0;
+    const float3 sun_side = hair ? hair_shadow_side(surface_n, l) : leaf_away ? -surface_n : surface_n;
     const float skin_grows = saturate(log2(max(s.scale, 1.0) / 3.0) / log2(10.0));
     const float steepest = (material_flags & k_material_skin) != 0u ? lerp(4.0, 16.0, skin_grows) : 4.0;
-    const float pixel_size = length(from_eye) * 2.0 / max(f.p11 * f.height, 1e-6);
-    target[pixel] = sun_visibility(extras.shadows, s.shadow_world, sun_side, f.sun_direction.xyz,
-                                   pixel_size * shown_pixels(f), !leaf || blade, true, steepest);
+    const float pixel_size = length(from_eye) * 2.0 / max(f.p11 * f.height, 1e-6) * shown_pixels(f);
+    const float sun = sun_visibility(extras.shadows, s.shadow_world, sun_side, l, pixel_size, !leaf || blade, true, steepest);
+    // Through from behind (shade_surface's translucency, but for leaves, which reuse `sun`, and
+    // hair cards, which have their backlight): looked up whichever way the shaded normal turns.
+    const bool glass = (material_flags & k_material_glass) != 0u;
+    const float translucency = glass ? 0.0 : asfloat(materials.Load(material_at + 52));
+    // (Not where the sun lights the side seen: shading's light from behind needs its shaded normal
+    // turned away from the sun, which a normal map bends from this one by well under 45 degrees.)
+    const float back = translucency > 0.0 && !leaf && !hair && dot(surface_n, l) < 0.7
+                           ? sun_visibility(extras.shadows, s.shadow_world, -surface_n, l, pixel_size, true, true, steepest)
+                           : 1.0;
+    target[pixel] = uint2(asuint(sun), asuint(back));
 }

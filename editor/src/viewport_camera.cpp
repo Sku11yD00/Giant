@@ -73,7 +73,8 @@ void ViewportCamera::handle_input(const std::vector<InputEvent>& events, bool ui
         case InputEvent::Type::mouse_left:
             m_have_mouse = false;
             break;
-        case InputEvent::Type::text: break;
+        case InputEvent::Type::text:
+        case InputEvent::Type::file_dropped: break;
         }
     }
 }

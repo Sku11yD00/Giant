@@ -32,7 +32,8 @@ void register_asset_commands(ai::CommandRegistry& registry, EditorState& state) 
         {"list_asset_types",
          "The kinds of asset the browser knows: name (what list_assets' type takes), label, file endings, and the "
          "command double-clicking one runs (empty: none; create_entity places a model, open_world opens a world), and "
-         "whether one can be dropped in the viewport (drops; plan_asset_drop).",
+         "whether one can be dropped in the viewport (drops; plan_asset_drop). actions: the commands tools added to "
+         "the panel's right-click menu (\"{path}\" in args is the asset's path).",
          Json{{"type", "object"}, {"additionalProperties", false}},
          true,
          [&state](const Json&, CommandContext&) {
@@ -46,7 +47,11 @@ void register_asset_commands(ai::CommandRegistry& registry, EditorState& state) 
                                   {"drops", static_cast<bool>(t.drop)},
                                   {"about", t.about}});
              }
-             return CommandResult::success({{"types", std::move(types)}});
+             Json actions = Json::array();
+             for (const AssetAction& a : state.assets->types().actions()) {
+                 actions.push_back({{"label", a.label}, {"command", a.command}, {"args", a.args}, {"kinds", a.kinds}});
+             }
+             return CommandResult::success({{"types", std::move(types)}, {"actions", std::move(actions)}});
          }});
 
     add(registry,
@@ -126,6 +131,8 @@ void register_asset_commands(ai::CommandRegistry& registry, EditorState& state) 
                 {"below", {{"type", "boolean"}}},
                 {"search", {{"type", "string"}, {"maxLength", 256}}},
                 {"type", {{"type", "string"}, {"maxLength", 64}}},
+                {"favorites", {{"type", "boolean"}, {"description", "Only favourites."}}},
+                {"tag", {{"type", "string"}, {"maxLength", 32}, {"description", "Only those with this tag."}}},
                 {"offset", {{"type", "integer"}, {"minimum", 0}, {"maximum", 10000000}}},
                 {"limit", {{"type", "integer"}, {"minimum", 1}, {"maximum", 5000}}}}}},
          true,
@@ -142,6 +149,8 @@ void register_asset_commands(ai::CommandRegistry& registry, EditorState& state) 
              q.below = args.value("below", true);
              q.search = args.value("search", std::string{});
              q.type = args.value("type", std::string{});
+             q.favorites = args.value("favorites", false);
+             q.tag = clean_tag(args.value("tag", std::string{}));
              if (!q.type.empty() && state.assets->types().find(q.type) == nullptr) {
                  return CommandResult::failure("no asset type '" + q.type + "'; list_asset_types lists them");
              }
@@ -149,13 +158,17 @@ void register_asset_commands(ai::CommandRegistry& registry, EditorState& state) 
              if (!folder && !index.folders.empty()) {
                  return CommandResult::failure("no folder '" + q.folder + "' among the assets");
              }
-             const std::vector<u32> found = index.query(q);
+             const AssetNotes* notes = state.asset_notes.get();
+             const std::vector<u32> found = index.query(q, notes);
              const usize offset = args.value("offset", usize{0});
              const usize limit = args.value("limit", usize{200});
              Json assets = Json::array();
              for (usize i = offset; i < found.size() && i < offset + limit; ++i) {
                  const AssetEntry& e = index.entries[found[i]];
-                 assets.push_back({{"path", e.path}, {"name", std::string(e.name())}, {"type", index.types[e.type].name}, {"bytes", e.bytes}});
+                 Json a{{"path", e.path}, {"name", std::string(e.name())}, {"type", index.types[e.type].name}, {"bytes", e.bytes}};
+                 if (notes != nullptr && notes->favorite(e.path)) a["favorite"] = true;
+                 if (notes != nullptr && !notes->tags_of(e.path).empty()) a["tags"] = notes->tags_of(e.path);
+                 assets.push_back(std::move(a));
              }
              Json folders = Json::array();
              if (folder) {
@@ -195,7 +208,8 @@ void register_asset_commands(ai::CommandRegistry& registry, EditorState& state) 
     add(registry,
         {"show_assets",
          "Sets what the Assets panel shows and opens it: a folder (\"\" the working folder), sub-folders' assets too "
-         "or not, search words, a kind (list_asset_types; \"\" any), and the asset picked there (its path). Fields "
+         "or not, search words (\"#rock\": the tag rock), a kind (list_asset_types; \"\" any), favourites only, one tag "
+         "(\"\" any), and the asset picked there (its path). Fields "
          "left out stay as they are. View state: not undoable.",
          Json{{"type", "object"},
               {"additionalProperties", false},
@@ -204,6 +218,8 @@ void register_asset_commands(ai::CommandRegistry& registry, EditorState& state) 
                 {"below", {{"type", "boolean"}}},
                 {"search", {{"type", "string"}, {"maxLength", 255}}},
                 {"type", {{"type", "string"}, {"maxLength", 64}}},
+                {"favorites", {{"type", "boolean"}}},
+                {"tag", {{"type", "string"}, {"maxLength", 32}}},
                 {"select", {{"type", "string"}, {"maxLength", 1024}}}}}},
          false,
          [&state](const Json& args, CommandContext&) {
@@ -224,6 +240,8 @@ void register_asset_commands(ai::CommandRegistry& registry, EditorState& state) 
              }
              if (args.contains("below")) view.query.below = args["below"].get<bool>();
              if (args.contains("search")) view.query.search = args["search"].get<std::string>();
+             if (args.contains("favorites")) view.query.favorites = args["favorites"].get<bool>();
+             if (args.contains("tag")) view.query.tag = clean_tag(args["tag"].get<std::string>());
              if (args.contains("select")) view.selected = args["select"].get<std::string>();
              state.asset_view = std::move(view);
              (void)state.layout.show("Assets");
@@ -231,6 +249,8 @@ void register_asset_commands(ai::CommandRegistry& registry, EditorState& state) 
                                             {"below", state.asset_view.query.below},
                                             {"search", state.asset_view.query.search},
                                             {"type", state.asset_view.query.type},
+                                            {"favorites", state.asset_view.query.favorites},
+                                            {"tag", state.asset_view.query.tag},
                                             {"selected", state.asset_view.selected}});
          }});
 }

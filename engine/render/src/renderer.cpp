@@ -424,7 +424,7 @@ Renderer::~Renderer() {
           m_cloud_map_pass, m_cloud_shadow_pass, m_cloud_stir_pass, m_clouds_pass, m_cover_pass, m_sky_multi_pass, m_sky_aerial_pass,
           m_air_light_pass, m_sky_ambient_pass, m_skin, m_histogram_clear, m_histogram, m_bloom_down, m_bloom_up, m_post,
           m_ao_gtao, m_ao_denoise, m_bounce_pass, m_sun_pass, m_contact_pass, m_occlusion_pass, m_terrain_pass, m_foliage_grow, m_water_copy, m_water, m_particle_prepare, m_particle_draw, m_particle_composite,
-          m_resolve_spread, m_resolve_direct_spread, m_subsurface_pass, m_hair_pose, m_hair_shadow_front,
+          m_resolve_spread, m_resolve_direct_spread, m_resolve_lean, m_resolve_direct_lean, m_resolve_spread_lean, m_resolve_direct_spread_lean, m_subsurface_pass, m_hair_pose, m_hair_shadow_front,
           m_hair_shadow_sums, m_hair_light_pass, m_hair_front, m_hair_draw, m_hair_composite, m_hair_depth_pass,
           m_relief_step, m_relief_pick, m_relief_need, m_relief_emit, m_raster_relief[0], m_raster_relief[1],
           m_raster_relief[2]}) {
@@ -805,12 +805,18 @@ bool Renderer::init() {
     resolve.cull = rhi::CullMode::none;
     resolve.name = "shade visibility";
     m_resolve = m_device.create_pipeline(resolve);
+    resolve.pixel = shaders::resolve_lean_ps(); // the same, the sun from cs_sun (RenderSettings::sun_pass)
+    resolve.name = "shade visibility (sun from its pass)";
+    m_resolve_lean = m_device.create_pipeline(resolve);
     resolve.pixel = shaders::resolve_direct_ps(); // without screen reflections: the radiance alone
     resolve.color_formats = {};
     resolve.color_formats[0] = rhi::Format::rgba16_float;
     resolve.color_count = 1;
     resolve.name = "shade visibility (no screen reflections)";
     m_resolve_direct = m_device.create_pipeline(resolve);
+    resolve.pixel = shaders::resolve_direct_lean_ps();
+    resolve.name = "shade visibility (no screen reflections; sun from its pass)";
+    m_resolve_direct_lean = m_device.create_pipeline(resolve);
     // Glass over the light (ps_glass): the same vertex shader and push constants.
     resolve.pixel = shaders::resolve_glass_ps();
     resolve.name = "glass";
@@ -821,6 +827,9 @@ bool Renderer::init() {
     resolve.color_count = 2;
     resolve.name = "shade visibility, skin set aside (no screen reflections)";
     m_resolve_direct_spread = m_device.create_pipeline(resolve);
+    resolve.pixel = shaders::resolve_direct_spread_lean_ps();
+    resolve.name = "shade visibility, skin set aside (no screen reflections; sun from its pass)";
+    m_resolve_direct_spread_lean = m_device.create_pipeline(resolve);
     resolve.pixel = shaders::resolve_spread_ps();
     resolve.color_formats[0] = rhi::Format::rgba16_float;
     resolve.color_formats[1] = rhi::Format::rg32_uint;
@@ -829,6 +838,9 @@ bool Renderer::init() {
     resolve.color_count = 4;
     resolve.name = "shade visibility, skin set aside";
     m_resolve_spread = m_device.create_pipeline(resolve);
+    resolve.pixel = shaders::resolve_spread_lean_ps();
+    resolve.name = "shade visibility, skin set aside (sun from its pass)";
+    m_resolve_spread_lean = m_device.create_pipeline(resolve);
     rhi::GraphicsPipelineDesc reflect;
     reflect.vertex = shaders::reflect_vs();
     reflect.pixel = shaders::reflect_ps();
@@ -975,7 +987,7 @@ bool Renderer::init() {
           m_sky_multi_pass, m_sky_aerial_pass, m_air_light_pass, m_sky_ambient_pass, m_skin, m_histogram_clear, m_histogram,
           m_bloom_down, m_bloom_up, m_post, m_ao_gtao, m_ao_denoise, m_bounce_pass, m_sun_pass, m_contact_pass, m_occlusion_pass, m_terrain_pass, m_foliage_grow, m_water_copy,
           m_water, m_particle_prepare, m_particle_draw, m_particle_composite, m_resolve_spread,
-          m_resolve_direct_spread, m_subsurface_pass, m_hair_pose, m_hair_shadow_front, m_hair_shadow_sums,
+          m_resolve_direct_spread, m_resolve_lean, m_resolve_direct_lean, m_resolve_spread_lean, m_resolve_direct_spread_lean, m_subsurface_pass, m_hair_pose, m_hair_shadow_front, m_hair_shadow_sums,
           m_hair_light_pass, m_hair_front, m_hair_draw, m_hair_composite, m_hair_depth_pass, m_glass}) {
         if (!p.valid()) {
             log_error("render", "could not create the renderer's pipelines");
@@ -2338,12 +2350,13 @@ bool Renderer::ensure_post_targets() {
         rhi::TextureDesc desc;
         desc.width = m_width;
         desc.height = m_height;
-        desc.format = rhi::Format::r32_float;
+        desc.format = rhi::Format::rg32_uint; // (the sun on its side and through from behind, as floats)
         desc.usage = rhi::TextureUsage::sampled | rhi::TextureUsage::shader_write;
         desc.name = "sun shadows";
         m_sun_shadow = m_device.create_texture(desc);
     }
-    m_sun_ready = m_sun_shadow.valid() && m_sun_pass.valid();
+    m_sun_ready = m_sun_shadow.valid() && m_sun_pass.valid() && m_resolve_lean.valid() && m_resolve_direct_lean.valid() &&
+                  m_resolve_spread_lean.valid() && m_resolve_direct_spread_lean.valid();
     ok = ok && m_sun_shadow.valid();
     // Particles' sums: half the frame's size, as ambient occlusion's; the
     // light with them over it, the frame's size.
@@ -6609,8 +6622,13 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     }
     cmd.begin_timing("shading"); // (after the mirror's own)
     cmd.begin_render_pass(pass);
-    cmd.set_pipeline(screen_reflections ? (spread ? m_resolve_spread : m_resolve)
-                                        : (spread ? m_resolve_direct_spread : m_resolve_direct));
+    if (sun_pass) {
+        cmd.set_pipeline(screen_reflections ? (spread ? m_resolve_spread_lean : m_resolve_lean)
+                                            : (spread ? m_resolve_direct_spread_lean : m_resolve_direct_lean));
+    } else {
+        cmd.set_pipeline(screen_reflections ? (spread ? m_resolve_spread : m_resolve)
+                                            : (spread ? m_resolve_direct_spread : m_resolve_direct));
+    }
     cmd.push(push);
     cmd.draw(3);
     ++m_stats.draws;

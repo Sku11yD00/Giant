@@ -613,6 +613,18 @@ int run(const Options& options) {
     // The asset browser's list of files (looked at on a worker of its own when the Assets panel is open).
     editor::AssetScanner assets(editor::default_asset_types());
     state.assets = &assets;
+    // Files dropped on the window from Explorer are copied in on a worker; favourites and tags are read once.
+    editor::AssetImporter importer;
+    state.importer = &importer;
+    {
+        std::error_code cwd_error;
+        const std::filesystem::path cwd = std::filesystem::current_path(cwd_error);
+        if (!cwd_error) {
+            std::string notes_error;
+            state.asset_notes = std::make_shared<const editor::AssetNotes>(editor::load_asset_notes(editor::asset_notes_file(cwd), &notes_error));
+            if (!notes_error.empty()) log_warning("editor", "asset notes: " + notes_error);
+        }
+    }
     state.renderer = renderer.get();
     // Cooked material textures are kept beside the working folder's assets
     // between sessions (cooking a 4K map takes seconds; reading it back, not).
@@ -1243,6 +1255,27 @@ int run(const Options& options) {
         }
         mark(editor::FramePhase::mcp);
         const auto input = window->take_input_events();
+        // Files dropped on the window from Explorer: copied into the folder the Assets panel shows (import_assets).
+        {
+            ai::Json dropped = ai::Json::array();
+            usize left_out = 0;
+            for (const platform::InputEvent& e : input) {
+                if (e.type != platform::InputEvent::Type::file_dropped) continue;
+                if (dropped.size() < 1000) {
+                    dropped.push_back(e.text);
+                } else {
+                    ++left_out;
+                }
+            }
+            if (left_out > 0) {
+                log_warning("editor", "dropped files: " + std::to_string(left_out) + " left out (1,000 at once; drop their folder instead)");
+            }
+            if (!dropped.empty()) {
+                const ai::CommandResult r = commands.execute("import_assets", {{"files", std::move(dropped)}}, {});
+                if (!r.ok) log_warning("editor", "import_assets: " + r.error);
+                (void)commands.execute("show_assets", ai::Json::object(), {});
+            }
+        }
         if (window->minimized()) {
             // Nothing to show: idle instead of spinning a CPU core.
             window->wait_events(100);
@@ -1302,6 +1335,7 @@ int run(const Options& options) {
         }
         // Build the UI first: what it changes shows in this frame.
         (void)assets.poll(); // a finished look at the files, swapped in
+        editor::take_imports(state); // files copied in from Explorer
         thumbnails.new_frame();
         ui->set_ui_scale(state.layout.settled_ui_scale(static_cast<float>(window->point_height()), std::chrono::duration<double>(clock::now().time_since_epoch()).count()));
         ui->begin_frame(delta, input);

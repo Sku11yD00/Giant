@@ -33,7 +33,7 @@ constexpr u8 super = 8;
 } // namespace modifier
 
 struct InputEvent {
-    enum class Type : u8 { mouse_move, mouse_button, mouse_wheel, key, text, focus, mouse_left };
+    enum class Type : u8 { mouse_move, mouse_button, mouse_wheel, key, text, focus, mouse_left, file_dropped };
     Type type = Type::mouse_move;
     // mouse_move and mouse_button: position in screen points from the
     // top-left of the window. mouse_wheel: scroll amount (+y is away from
@@ -49,7 +49,8 @@ struct InputEvent {
     u8 modifiers = 0;                       // key: modifier:: bits held
     bool down = false;                      // mouse_button, key, focus (gained)
     bool repeat = false;                    // key: down again from being held (the system repeating it)
-    std::string text;                       // text: UTF-8 typed text
+    std::string text;                       // text: UTF-8 typed text; file_dropped: the file's or folder's path (UTF-8),
+                                            // dropped from the desktop at x, y
 };
 
 } // namespace giant::platform

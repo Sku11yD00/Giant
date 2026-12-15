@@ -2516,6 +2516,11 @@ private:
     // freed after a while without skin) and the kernel.
     rhi::PipelineHandle m_resolve_spread;
     rhi::PipelineHandle m_resolve_direct_spread;
+    // The same four with the sun's shadows from cs_sun (resolve.slang's g_lean: no soft lookup).
+    rhi::PipelineHandle m_resolve_lean;
+    rhi::PipelineHandle m_resolve_direct_lean;
+    rhi::PipelineHandle m_resolve_spread_lean;
+    rhi::PipelineHandle m_resolve_direct_spread_lean;
     rhi::PipelineHandle m_subsurface_pass;
     std::array<rhi::TextureHandle, 2> m_subsurface{};
     bool m_subsurface_logged = false;

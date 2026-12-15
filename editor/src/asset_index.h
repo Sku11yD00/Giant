@@ -12,6 +12,8 @@
 // not looked into: build trees, caches, saves, dot folders.
 #pragma once
 
+#include "asset_notes.h"
+
 #include "giant/ai/commands.h"
 #include "giant/core/jobs.h"
 #include "giant/core/math.h"
@@ -73,10 +75,26 @@ struct AssetType {
     std::function<AssetUse(const std::string& path, const AssetDrop& drop)> drop;
 };
 
+// A command on the Assets panel's right-click menu, for assets of some kinds: a tool or plugin adds its own
+// with one add_action (before the scanner is made). Each string "{path}" in args becomes the asset's path.
+struct AssetAction {
+    std::string label;              // "Make a collision mesh": its menu item, unique
+    std::string command;            // a registered command
+    ai::Json args = ai::Json::object();
+    std::vector<std::string> kinds; // AssetType names it is for; empty: every kind
+    bool for_kind(std::string_view kind) const;
+};
+
+// `args` with each string "{path}" in it (at any depth) replaced by `path`.
+ai::Json action_args(const AssetAction& action, const std::string& path);
+
 class AssetTypes {
 public:
     // False (adding nothing) for a name or a file ending already taken.
     bool add(AssetType type);
+    // False (adding nothing) for no label or command, or a label taken.
+    bool add_action(AssetAction action);
+    const std::vector<AssetAction>& actions() const { return m_actions; }
     const std::vector<AssetType>& all() const { return m_types; }
     const AssetType* find(std::string_view name) const;
     // Its index in all() for a file's name (any case), or none.
@@ -84,6 +102,7 @@ public:
 
 private:
     std::vector<AssetType> m_types;
+    std::vector<AssetAction> m_actions;
 };
 
 // Models (placed: create_entity), textures, sounds, scripts, worlds (opened:
@@ -115,6 +134,8 @@ struct AssetQuery {
     bool below = true;          // its sub-folders' assets too
     std::string search;         // words, each in the path (any case); empty: all
     std::string type;           // a type's name; empty: any
+    bool favorites = false;     // only favourites (AssetNotes)
+    std::string tag;            // only those with this tag; empty: any
     bool operator==(const AssetQuery&) const = default;
 };
 
@@ -135,8 +156,9 @@ struct AssetIndex {
     std::optional<u32> find_folder(std::string_view path) const;
     // The same files, folders and sizes (a rescan that found nothing new is not swapped in).
     bool same_files(const AssetIndex& other) const;
-    // The matching entries' indices (all of them; the caller pages), by folder then name.
-    std::vector<u32> query(const AssetQuery& q) const;
+    // The matching entries' indices (all of them; the caller pages), by folder then name. A search word
+    // matches a path or a tag ("#rock": a tag only); favorites and tag read `notes` (none: nothing has any).
+    std::vector<u32> query(const AssetQuery& q, const AssetNotes* notes = nullptr) const;
 };
 
 struct AssetLimits {
@@ -173,6 +195,7 @@ TextureMap texture_map_for(std::string_view file_name);
 struct AssetAnswer {
     AssetQuery query;
     std::shared_ptr<const AssetIndex> index;
+    std::shared_ptr<const AssetNotes> notes; // what it was searched with
     std::vector<u32> found;
 };
 
@@ -195,8 +218,8 @@ public:
     // Blocks until every scan asked for so far is done and swapped in (scripts and tests).
     void finish();
 
-    // Asks for a search of the list now (only the newest asked for runs).
-    void ask(const AssetQuery& query);
+    // Asks for a search of the list now, with these notes (only the newest asked for runs).
+    void ask(const AssetQuery& query, std::shared_ptr<const AssetNotes> notes = {});
     bool searching() const { return m_searches_running.load() > 0; }
 
     // Main thread, once a frame: swaps in a finished scan and search. True when either came.
