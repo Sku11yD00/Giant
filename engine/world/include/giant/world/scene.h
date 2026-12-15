@@ -1133,6 +1133,9 @@ public:
     // In creation order (the outliner's order).
     const std::vector<Entity>& entities() const { return m_entities; }
     usize size() const { return m_entities.size(); }
+    // Goes up whenever entities are added, removed or moved in the list (not when one is changed): an index
+    // into entities() kept from before means another entity once it moves. A copy counts afresh (identity).
+    u64 list_edits() const { return m_list_edits; }
     // How many are the scene's own: those not standing for people, which
     // come first in the list (and are what is saved).
     usize authored() const;
@@ -1264,6 +1267,7 @@ private:
     Damage m_game;
     std::unordered_multimap<EntityId, CellCoord> m_game_kits;
     u64 m_damage_edits = 0;
+    u64 m_list_edits = 0;
     SceneChanges m_changes{{}, true};
     Identity m_identity;
 };

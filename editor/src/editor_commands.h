@@ -12,6 +12,7 @@
 #include "asset_index.h"
 #include "chat.h"
 #include "editor_layout.h"
+#include "find_anything.h"
 #include "mods.h"
 
 #include <algorithm>
@@ -333,6 +334,13 @@ struct EditorState {
     std::shared_ptr<const AssetNotes> asset_notes = std::make_shared<const AssetNotes>();
     // Copies files brought in from Explorer (asset_files.h); set by main (and tests). Null: import_assets is refused.
     AssetImporter* importer = nullptr;
+    // What find anything (Ctrl+P, find_anything) looks through: things, assets, panels, layouts, the Add menu,
+    // commands (find_anything.h). A feature adds its own with add_find_source.
+    std::vector<FindSource> find_sources;
+    // The find box asked open with these words (show_find_anything); the panels take it. View state.
+    std::optional<std::string> find_request;
+    // The asset drawer (Ctrl+Space): the Assets panel over the bottom of the viewport. View state.
+    bool asset_drawer = false;
     // Material textures cooked from image files (get_textures); set by main
     // (and tests). Null: materials draw their plain values.
     TextureLibrary* textures = nullptr;
@@ -611,6 +619,8 @@ void register_asset_commands(ai::CommandRegistry& registry, EditorState& state);
 // Its file work and notes: import_assets, rename_asset, make_asset_folder, reveal_asset, set_asset_favorite,
 // tag_assets, list_asset_tags (asset_file_commands.cpp).
 void register_asset_file_commands(ai::CommandRegistry& registry, EditorState& state);
+// find_anything, show_find_anything, show_asset_drawer (find_commands.cpp); adds the default find sources.
+void register_find_commands(ai::CommandRegistry& registry, EditorState& state);
 // Once a frame (main): finished copies said in the log, looked at again and picked in the Assets panel.
 void take_imports(EditorState& state);
 // The person's answer to EditorState::mods_scripts_request, given in the editor's window (the panels'

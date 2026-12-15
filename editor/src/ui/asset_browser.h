@@ -20,6 +20,7 @@
 
 #include <array>
 #include <memory>
+#include <optional>
 #include <string>
 #include <unordered_set>
 #include <vector>
@@ -35,7 +36,9 @@ struct AssetPayload {
 
 class AssetBrowser {
 public:
-    AssetBrowser(ai::CommandRegistry& commands, EditorState& state) : m_commands(commands), m_state(state) {}
+    // `drawer`: drawn in the asset drawer (ui/quick_find.h): what it shows changes without opening the panel.
+    AssetBrowser(ai::CommandRegistry& commands, EditorState& state, bool drawer = false)
+        : m_commands(commands), m_state(state), m_in_drawer(drawer) {}
 
     // Inside the Assets panel's window.
     void draw();
@@ -56,6 +59,9 @@ private:
     // The rename, new folder and tags boxes (popups of the panel's own).
     void draw_popups();
     void toggle_favorite(const std::string& path);
+    // The preview pane: the picked asset big, what it is, and buttons for what can be done with it.
+    void draw_preview(const AssetIndex& index);
+    const AssetEntry* selected_entry(const AssetIndex& index);
     // The star in a tile's corner: where it is (the tile's top right) for a tile at `at`, `side` wide.
     static void star(ImDrawList* draw, float cx, float cy, float r, ImU32 fill, bool filled);
     // The last item is where it can be dragged from (with its picture beside the pointer).
@@ -68,8 +74,13 @@ private:
 
     ai::CommandRegistry& m_commands;
     EditorState& m_state;
+    bool m_in_drawer = false;
     std::array<char, 256> m_search{};    // the box (show_assets' search is copied in when it differs)
     bool m_tiles = true;
+    bool m_preview = true;               // the preview pane (when the panel is wide enough)
+    std::string m_preview_path;          // the pick looked up, in the list of this version
+    u64 m_preview_version = ~u64{0};
+    std::optional<u32> m_preview_entry;
     float m_tile_size = 5.5f;            // in font heights
 
     AssetQuery m_asked;                  // the newest search asked for

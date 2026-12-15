@@ -86,7 +86,7 @@ bool contains_ignoring_case(const std::string& text, const std::string& needle) 
 } // namespace
 
 EditorPanels::EditorPanels(ai::CommandRegistry& commands, EditorState& state, const LogHistory& log)
-    : m_commands(commands), m_state(state), m_log(log), m_viewport(commands, state), m_scatter_graph(commands, state), m_assets(commands, state) {
+    : m_commands(commands), m_state(state), m_log(log), m_viewport(commands, state), m_scatter_graph(commands, state), m_assets(commands, state), m_quick(commands, state) {
     // Every panel, in one list (editor_layout.h): a new one is one more line here (or an add_panel from
     // its own file), and it is in the Window menu, the layouts and list_panels/show_panel by itself.
     EditorLayout& layout = m_state.layout;
@@ -199,8 +199,12 @@ void EditorPanels::draw(const FrameInfo& frame) {
         build_default_layout(dockspace); // first run, or a layout from before these panels
     }
     m_layout_built = true;
+    ImVec2 view_min(0.0f, 0.0f);
+    ImVec2 view_max = ImGui::GetIO().DisplaySize;
     if (const ImGuiDockNode* central = ImGui::DockBuilderGetCentralNode(dockspace)) {
-        m_viewport.draw(central->Pos.x, central->Pos.y, central->Pos.x + central->Size.x, central->Pos.y + central->Size.y);
+        view_min = central->Pos;
+        view_max = ImVec2(central->Pos.x + central->Size.x, central->Pos.y + central->Size.y);
+        m_viewport.draw(view_min.x, view_min.y, view_max.x, view_max.y);
     }
     if (!m_state.game_mode) {
         const PanelSpec* graph_panel = layout.find(ScatterGraphPanel::k_name);
@@ -242,6 +246,7 @@ void EditorPanels::draw(const FrameInfo& frame) {
         }
         ImGui::End();
     }
+    m_quick.draw(view_min.x, view_min.y, view_max.x, view_max.y); // over the panels
     // A panel shown since (show_panel, show_assets): its tab in front, over the fresh layout's choice in its place,
     // until it has stayed in front a few frames (a tab bar picks each tab newly added to it).
     for (std::string& name : m_state.layout.take_to_front()) {
