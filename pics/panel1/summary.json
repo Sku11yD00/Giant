@@ -1,0 +1,117 @@
+{
+  "adapter": "NVIDIA GeForce RTX 5090 (d3d12)",
+  "pixels": [
+    3840,
+    2054
+  ],
+  "biome_layers": [
+    "probe_trees",
+    "probe_rocks",
+    "probe_grass"
+  ],
+  "frames_panel_closed": {
+    "frames": 240,
+    "average_ms": 20.318,
+    "median_ms": 20.331,
+    "p99_ms": 21.282,
+    "worst_ms": 21.487,
+    "hitches": 0
+  },
+  "preview_keep": {
+    "building": false,
+    "counts": {
+      "apart": 109,
+      "clumps": 211,
+      "field": 211,
+      "keep": 124,
+      "sample": 719
+    },
+    "cut": false,
+    "layer": "probe_stones",
+    "node": "keep",
+    "points": 167,
+    "serial": 1
+  },
+  "frames_panel_open": {
+    "frames": 240,
+    "average_ms": 20.174,
+    "median_ms": 20.233,
+    "p99_ms": 21.06,
+    "worst_ms": 21.433,
+    "hitches": 0
+  },
+  "preview_before_erase": {
+    "building": false,
+    "counts": {
+      "apart": 109,
+      "clumps": 211,
+      "field": 211,
+      "keep": 124,
+      "sample": 719
+    },
+    "cut": false,
+    "layer": "probe_stones",
+    "node": "apart",
+    "points": 148,
+    "serial": 2
+  },
+  "brush": {
+    "enabled": true,
+    "layer": "probe_stones",
+    "mode": "erase",
+    "node": "",
+    "radius": 6.0,
+    "ring_at": [
+      108.0,
+      0.0
+    ]
+  },
+  "stones_placed_before_erase": 148,
+  "erase": {
+    "dabs_changed": 11,
+    "erased_dabs": 11,
+    "layer": "probe_stones",
+    "mode": "erase"
+  },
+  "preview_after_erase": {
+    "building": false,
+    "counts": {
+      "apart": 109,
+      "clumps": 211,
+      "field": 211,
+      "keep": 124,
+      "sample": 719
+    },
+    "cut": false,
+    "layer": "probe_stones",
+    "node": "apart",
+    "points": 148,
+    "serial": 4
+  },
+  "stones_placed_after_erase": 129,
+  "preview_biome_trees": {
+    "building": false,
+    "counts": {
+      "apart": 0,
+      "clumps": 0,
+      "clumps/clumps": 5,
+      "clumps/in": 5,
+      "clumps/keep": 0,
+      "dry": 0,
+      "dry/dry": 0,
+      "dry/in": 0,
+      "ground": 5,
+      "ground/in": 5,
+      "ground/slope": 5,
+      "points": 80,
+      "size": 0,
+      "within_area": 5
+    },
+    "cut": false,
+    "layer": "probe_trees",
+    "node": "size",
+    "points": 63,
+    "serial": 5
+  },
+  "town_height": 20.33
+}
