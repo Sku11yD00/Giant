@@ -62,6 +62,7 @@ gpu::SkinLook to_gpu(const SkinLook& look, u32 detail, u32 displacement) {
     out.detail_normal = detail;
     out.detail_tiling = finite_in(look.detail_tiling, 1.0f, 256.0f, 16.0f);
     out.detail_strength = finite_in(look.detail_strength, 0.0f, 1.0f, 1.0f);
+    out.gloss = finite_in(look.gloss, 0.0f, 1.0f, 1.0f);
     out.wrinkles = 0xFFFFFFFFu; // (the renderer places them)
     out.glow = 0xFFFFFFFFu;     // (and these)
     out.displacement = displacement;
@@ -128,6 +129,14 @@ gpu::EyeLook to_gpu(const EyeLook& look) {
     out.cornea_roughness = finite_in(look.cornea_roughness, 0.045f, 1.0f, d.cornea_roughness);
     out.bulge = finite_in(look.bulge, 0.0f, 1.0f, d.bulge);
     out.shade = finite_in(look.shade, 0.0f, 1.0f, d.shade);
+    out.shade_color[0] = finite_in(look.shade_color.x, 0.0f, 1.0f, d.shade_color.x);
+    out.shade_color[1] = finite_in(look.shade_color.y, 0.0f, 1.0f, d.shade_color.y);
+    out.shade_color[2] = finite_in(look.shade_color.z, 0.0f, 1.0f, d.shade_color.z);
+    out.white_brightness = finite_in(look.white_brightness, 0.0f, 2.0f, d.white_brightness);
+    out.iris_brightness = finite_in(look.iris_brightness, 0.0f, 2.0f, d.iris_brightness);
+    out.shade_to = finite_in(look.shade_to, 0.0f, 1.0f, d.shade_to);
+    if (out.shade_to > 0.0f) out.shade_to = std::max(out.shade_to, 0.02f);
+    out.shade_from = finite_in(look.shade_from, 0.0f, out.shade_to, 0.0f);
     return out;
 }
 

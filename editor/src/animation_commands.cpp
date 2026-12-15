@@ -609,7 +609,8 @@ void register_animation_commands(ai::CommandRegistry& registry, EditorState& sta
              std::vector<std::pair<std::string, std::optional<float>>> weights;
              if (args.contains("weights")) {
                  if (args["weights"].size() > geometry::k_max_morph_targets) {
-                     return CommandResult::failure("at most 512 morph targets at once");
+                     return CommandResult::failure("at most " + std::to_string(geometry::k_max_morph_targets) +
+                                                   " morph targets at once");
                  }
                  for (const auto& [name, value] : args["weights"].items()) {
                      if (!value.is_null() && !value.is_number()) {

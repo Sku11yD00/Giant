@@ -63,6 +63,9 @@ namespace giant::geometry {
 inline constexpr u64 k_max_import_triangles = 16'000'000;
 inline constexpr u64 k_max_import_vertices = 3 * k_max_import_triangles; // read, over all nodes
 inline constexpr u64 k_max_import_file_bytes = u64{2} << 30; // 2 GiB, buffers included
+// The values a glTF's morph targets may have read (about three a vertex of
+// each part a target touches): grown with k_max_morph_targets (4x since 512).
+inline constexpr u64 k_max_gltf_morph_values = 4 * k_max_import_vertices;
 inline constexpr u64 k_max_import_curves = 262144;          // hair curves kept (the first)
 inline constexpr u64 k_max_import_curve_points = 16'000'000; // over all of them
 

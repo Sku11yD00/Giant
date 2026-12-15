@@ -2271,13 +2271,13 @@ GIANT_TEST("soft parts: a woman's buttocks, belly and thighs get three morphs ea
         }
         GIANT_CHECK(own && !other);
     }
-    // Short of morph slots: both sides of a pair or neither (507 of 512 taken: room for the belly alone).
+    // Short of morph slots: both sides of a pair or neither (all but 5 taken: room for the belly alone).
     {
         SkinnedTriangleMesh full = fleshed;
         std::erase_if(full.morphs, [](const MorphTarget& t) { return t.name.rfind("soft:", 0) == 0; });
-        while (full.morphs.size() < 507) full.morphs.emplace_back().name = "face#" + std::to_string(full.morphs.size());
+        while (full.morphs.size() < k_max_morph_targets - 5) full.morphs.emplace_back().name = "face#" + std::to_string(full.morphs.size());
         const std::vector<SoftPart> some = add_soft_parts(s.skeleton, dominant, full);
-        GIANT_CHECK(some.size() == 1 && some[0].name == "belly" && full.morphs.size() == 510);
+        GIANT_CHECK(some.size() == 1 && some[0].name == "belly" && full.morphs.size() == k_max_morph_targets - 2);
     }
     // Read again: the same (and the rest pose unmoved: the morphs rest at 0).
     const ImportResult again = import_gltf_memory(testing::skinned_creator_reacher());

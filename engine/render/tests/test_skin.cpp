@@ -1205,6 +1205,24 @@ GIANT_TEST("skin: morph targets: unsound ones refused, weights checked, a change
     bad = morphed_balls();
     bad.morphs.resize(geometry::k_max_morph_targets + 1);
     GIANT_CHECK(r.add_skinned_mesh(std::move(bad), 2) == k_no_mesh);
+    // As many as a mesh may have (a Character Creator face with grafts, soft parts and swells):
+    // taken, and a weight for each of them (the last one, index 2047, moving it) accepted.
+    geometry::SkinnedClusterMesh many = morphed_balls();
+    static_assert(geometry::k_max_morph_targets >= 2048);
+    many.morphs.resize(geometry::k_max_morph_targets);
+    many.morphs.back() = morphed_balls().morphs[0];
+    many.morphs.back().name = "last";
+    const geometry::Sphere many_bounds = many.mesh.bounds;
+    const MeshId full = r.add_skinned_mesh(std::move(many), 2);
+    GIANT_CHECK(full != k_no_mesh && r.morph_targets(full) == geometry::k_max_morph_targets);
+    if (full != k_no_mesh) {
+        std::vector<float> weights(geometry::k_max_morph_targets, 0.0f);
+        weights.back() = 1.0f;
+        GIANT_CHECK(r.set_pose(full, std::array<Mat4, 2>{}, many_bounds, weights));
+        weights.push_back(0.0f); // (one too many)
+        GIANT_CHECK(!r.set_pose(full, std::array<Mat4, 2>{}, many_bounds, weights));
+        r.remove_mesh(full);
+    }
     // The same vertex in two targets is fine.
     geometry::SkinnedClusterMesh twice = morphed_balls();
     twice.morphs[1].deltas = {twice.morphs[0].deltas.front()};

@@ -127,7 +127,8 @@ struct MorphTarget {
     float weight = 0.0f;
     std::vector<MorphDelta> deltas;
 };
-inline constexpr u32 k_max_morph_targets = 512;     // per mesh (a Character Creator face has near 500)
+inline constexpr u32 k_max_morph_targets = 2048;    // per mesh (a Character Creator face has near 500, and
+                                                    // grafts, soft parts and swells add theirs)
 inline constexpr usize k_max_morph_name_bytes = 128; // UTF-8
 
 // A mesh in its bind space (giant/anim/skeleton.h), one weight per vertex,

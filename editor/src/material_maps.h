@@ -125,6 +125,9 @@ inline ai::Json skin_schema() {
                                                 "(Character Creator's MicroNormal Strength). Seen so close "
                                                 "its texels grow past a pixel (a giant's skin), finer copies "
                                                 "fade in below. Default 1.")},
+              {"gloss", number(0, 1, "How glossy the skin is: its roughness is 1 - gloss times "
+                                     "(1 - the material's), so 1 keeps the material's and less is "
+                                     "rougher. Character Creator skin imports about 0.85. Default 1.")},
               {"detail_green_down", {{"type", "boolean"},
                                      {"description", "The detail map was made for DirectX. Default false."}}},
               {"displacement", {{"type", "string"},
@@ -187,6 +190,7 @@ inline std::string apply_skin(const ai::Json& json, std::optional<world::SkinLoo
     s.transmission = json.value("transmission", s.transmission);
     s.detail_tiling = json.value("detail_tiling", s.detail_tiling);
     s.detail_strength = json.value("detail_strength", s.detail_strength);
+    s.gloss = json.value("gloss", s.gloss);
     s.detail_green_down = json.value("detail_green_down", s.detail_green_down);
     s.displacement_depth = json.value("displacement_depth", s.displacement_depth);
     s.relief_levels = json.value("relief_levels", s.relief_levels);
@@ -212,6 +216,7 @@ inline ai::Json skin_json(const world::SkinLook& s) {
                   {"transmission", s.transmission},
                   {"detail_tiling", s.detail_tiling},
                   {"detail_strength", s.detail_strength},
+                  {"gloss", s.gloss},
                   {"displacement_depth", s.displacement_depth},
                   {"relief_levels", s.relief_levels}};
     if (!s.displacement.empty()) j["displacement"] = s.displacement;
@@ -248,7 +253,23 @@ inline ai::Json eye_schema() {
               {"cornea_roughness", number(0.045, 1, "The wet highlight's roughness. Default 0.06.")},
               {"bulge", number(0, 1, "How far the cornea bulges over the iris. Default 0.3.")},
               {"shade", number(0, 1, "Darkens the white toward its edge, where the lids shade it. "
-                                     "Default 0.5.")}}},
+                                     "Default 0.5.")},
+              {"shade_color", {{"type", "array"},
+                               {"items", {{"type", "number"}, {"minimum", 0}, {"maximum", 1}}},
+                               {"minItems", 3},
+                               {"maxItems", 3},
+                               {"description", "The colour the shade darkens the white toward, linear RGB "
+                                               "(Character Creator's Eye Corner Darkness Color). Default "
+                                               "black."}}},
+              {"white_brightness", number(0, 2, "How bright the white is drawn, of its colour "
+                                                "(Character Creator's ScleraBrightness). Default 1.")},
+              {"iris_brightness", number(0, 2, "How bright the iris is drawn, of its colour "
+                                               "(Character Creator's Iris Color Brightness). Default 1.")},
+              {"shade_to", number(0, 1, "Where the shade is whole: uv from the eye's centre (0.02 "
+                                        "and up), fading in from shade_from. 0 (default): from 1.5 "
+                                        "iris radii out to the edge.")},
+              {"shade_from", number(0, 1, "Where the shade starts fading in, uv from the centre (up to "
+                                          "shade_to). Default 0.")}}},
             {"description",
              "An eye (characters): a mesh with uvs whose iris is centred at uv (0.5, 0.5). The iris and "
              "pupil show through a clear, wet cornea and shift under it as the eye turns; base_color is "
@@ -276,6 +297,13 @@ inline void apply_eye(const ai::Json& json, std::optional<world::EyeLook>& eye) 
     e.cornea_roughness = json.value("cornea_roughness", e.cornea_roughness);
     e.bulge = json.value("bulge", e.bulge);
     e.shade = json.value("shade", e.shade);
+    if (const auto c = json.find("shade_color"); c != json.end()) {
+        e.shade_color = {(*c)[0].get<float>(), (*c)[1].get<float>(), (*c)[2].get<float>()};
+    }
+    e.white_brightness = json.value("white_brightness", e.white_brightness);
+    e.iris_brightness = json.value("iris_brightness", e.iris_brightness);
+    e.shade_to = json.value("shade_to", e.shade_to);
+    e.shade_from = json.value("shade_from", e.shade_from);
     eye = e;
 }
 
@@ -288,7 +316,12 @@ inline ai::Json eye_json(const world::EyeLook& e) {
                   {"iris_color", ai::Json::array({e.iris_color.x, e.iris_color.y, e.iris_color.z})},
                   {"cornea_roughness", e.cornea_roughness},
                   {"bulge", e.bulge},
-                  {"shade", e.shade}};
+                  {"shade", e.shade},
+                  {"shade_color", ai::Json::array({e.shade_color.x, e.shade_color.y, e.shade_color.z})},
+                  {"white_brightness", e.white_brightness},
+                  {"iris_brightness", e.iris_brightness},
+                  {"shade_from", e.shade_from},
+                  {"shade_to", e.shade_to}};
     if (e.painted) j["painted"] = true;
     return j;
 }

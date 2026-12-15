@@ -12,7 +12,10 @@
 
 #include <chrono>
 #else
+#include <sys/resource.h>
+#include <sys/syscall.h>
 #include <time.h>
+#include <unistd.h>
 #endif
 
 namespace giant {
@@ -54,6 +57,10 @@ bool prefer_this_thread() {
 bool no_wake_boost_for_this_thread() {
     return SetThreadPriorityBoost(GetCurrentThread(), TRUE) != 0; // (TRUE: boosts off)
 }
+
+bool defer_this_thread() {
+    return SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL) != 0;
+}
 #else
 double thread_cpu_ms() {
     timespec t{};
@@ -69,6 +76,11 @@ bool prefer_this_thread() {
 
 bool no_wake_boost_for_this_thread() {
     return false;
+}
+
+bool defer_this_thread() {
+    // (Linux: a thread's nice value is its own; raising it needs no privileges.)
+    return setpriority(PRIO_PROCESS, static_cast<id_t>(syscall(SYS_gettid)), 5) == 0;
 }
 #endif
 

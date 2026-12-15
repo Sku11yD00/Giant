@@ -19,6 +19,10 @@ constexpr usize k_max_cc_materials = 4096;
 // The depth a Character Creator displacement map's whole range spans at Strength 100, metres:
 // a person's pores and fine wrinkles (its own scale is not in the export; a guess to tune).
 constexpr double k_cc_displacement_metres = 0.002;
+// Skin's gloss from Character Creator's Specular (Reallusion's Unity importer's
+// CombineSpecularToSmoothness): Specular^power, at most `most`.
+constexpr double k_cc_gloss_most = 0.897; // (its MAX_SMOOTHNESS)
+constexpr double k_cc_gloss_power = 0.1568201; // ln(0.897) / ln(0.5): Specular 0.5 reaches the most
 
 std::filesystem::path from_utf8(const std::string& text) {
     return std::filesystem::path(std::u8string(text.begin(), text.end()));
@@ -470,12 +474,26 @@ CcPart apply_cc_material(const CcMaterial& cc, std::string_view name, const std:
         maps.opacity.clear();
     };
     const auto unit = [](double v, double lo, double hi) { return static_cast<float>(std::clamp(v, lo, hi)); };
-    const auto skin_of = [&](double tiling, float strength) {
+    // How glossy skin is, as Reallusion's own Unity importer makes it: its Specular as a ceiling
+    // on the smoothness (Specular^0.157, at most 0.897, which Specular 0.5 reaches), times 1 less
+    // its roughness scales (Micro Roughness Scale and Unmasked Roughness Scale; the importer's
+    // shader takes the unmasked one only outside the RGBA mask's areas and a head's areas' own
+    // scales too: here both over the whole skin, the areas' left out). Taken plainly, the
+    // roughness map left skin wet and oily (the owner's PC, 2026-12-14). A Specular of 0 (a head
+    // exported with baked skin, which the importer gives the body's) or none: 0.5, the most.
+    const auto skin_gloss = [&](std::string_view specular_name, bool scales) {
+        const double specular = cc.number(specular_name, 0.5);
+        const double ceiling = std::min(std::pow(specular > 0.0 ? specular : 0.5, k_cc_gloss_power), k_cc_gloss_most);
+        const double by = scales ? 1.0 - cc.number("Micro Roughness Scale", 0.0) - cc.number("Unmasked Roughness Scale", 0.0) : 1.0;
+        return unit(ceiling * by, 0.0, 1.0);
+    };
+    const auto skin_of = [&](double tiling, float strength, float gloss) {
         world::SkinLook skin;
         skin.detail_normal = file(cc.micro_normal);
         skin.detail_tiling = unit(tiling, 1.0, 256.0);
         // (Character Creator's own depth for its fine normals: 0.4 on a face, 0.8 on a body.)
         skin.detail_strength = unit(cc.number("MicroNormal Strength", 1.0), 0.0, 1.0);
+        skin.gloss = gloss;
         if (cc.scatter_radius) skin.scatter = unit(*cc.scatter_radius * 0.01, 0.0005, 0.1); // (centimetres)
         skin.strength = strength;
         // Skin relief's heights: Character Creator's Displacement channel, its Strength (0 to
@@ -491,11 +509,11 @@ CcPart apply_cc_material(const CcMaterial& cc, std::string_view name, const std:
     switch (drawn_as(cc.shader, name)) {
     case CcShader::skin:
         solid();
-        skin_of(cc.number("MicroNormal Tiling", 20.0), 1.0f);
+        skin_of(cc.number("MicroNormal Tiling", 20.0), 1.0f, skin_gloss("_Specular", true));
         break;
     case CcShader::flesh:
         solid();
-        skin_of(cc.number("MicroNormal Tiling", 20.0), 0.5f);
+        skin_of(cc.number("MicroNormal Tiling", 20.0), 0.5f, 1.0f); // (its roughness as painted)
         break;
     case CcShader::eye: {
         const bool cornea = cc_is_cornea(name);
@@ -511,6 +529,30 @@ CcPart apply_cc_material(const CcMaterial& cc, std::string_view name, const std:
         eye.iris_radius = eye.painted ? unit(0.147 / std::clamp(cc.number("Sclera UV Radius", 0.93), 0.3, 1.0), 0.02, 0.5)
                                       : unit(cc.number("Iris UV Radius", 0.15), 0.02, 0.5);
         eye.limbal_darkness = unit(cc.number("Limbus Dark Scale", 9.0) / 10.0, 0.0, 1.0);
+        // Its ring's width: Character Creator's Limbus UV Width Color, in the uvs as its Iris UV
+        // Radius is.
+        // Reallusion's Unity importer scales both by its Iris Scale, so the ring is the width of
+        // its 0.15 iris.
+        if (const double width = cc.number("Limbus UV Width Color", -1.0); width >= 0.0) {
+            eye.limbal = unit(width / 0.15, 0.0, 0.5);
+        }
+        // Character Creator draws the white and the iris dimmer than painted (ScleraBrightness,
+        // Iris Color Brightness), the white darkening toward the corners toward its Eye Corner
+        // Darkness Color (bytes, taken as linear as hair's colours are), and the whole eye wet at
+        // its sclera's and iris's roughness.
+        eye.white_brightness = unit(cc.number("ScleraBrightness", 1.0), 0.0, 2.0);
+        eye.iris_brightness = unit(cc.number("Iris Color Brightness", 1.0), 0.0, 2.0);
+        // The corners' shade as its shader masks it: wholly that colour from Shadow Radius x
+        // Sclera UV Radius out from the eye's centre (uv), fading in from Shadow Hardness of that.
+        if (const auto corner = cc.triple("Eye Corner Darkness Color", {-1.0, -1.0, -1.0}); corner[0] >= 0.0) {
+            eye.shade_color = {unit(corner[0] / 255.0, 0.0, 1.0), unit(corner[1] / 255.0, 0.0, 1.0), unit(corner[2] / 255.0, 0.0, 1.0)};
+            eye.shade = 1.0f;
+            const double to = std::clamp(cc.number("Shadow Radius", 0.279) * cc.number("Sclera UV Radius", 0.93), 0.02, 1.0);
+            eye.shade_to = unit(to, 0.02, 1.0);
+            eye.shade_from = unit(to * std::clamp(cc.number("Shadow Hardness", 0.5), 0.0, 0.99), 0.0, 1.0);
+        }
+        // (The cornea's: its iris's roughness, as the Blender importer's cornea.)
+        if (const double wet = cc.number("_Iris Roughness", -1.0); wet >= 0.0) eye.cornea_roughness = unit(wet, 0.045, 1.0);
         // (A cornea's mesh bulges over the iris itself: the look's own bulge only a little on top.)
         if (cornea) eye.bulge = 0.1f;
         material.metallic = 0.0f;
@@ -519,6 +561,9 @@ CcPart apply_cc_material(const CcMaterial& cc, std::string_view name, const std:
         break;
     }
     case CcShader::eye_occlusion:
+    // (The tear line: a blended wet shell CC draws as a highlight alone. As glass it would turn on
+    // the glass passes, a full-screen pass and its targets, for every character, and blur the
+    // lid's edge: left out, a follow-up.)
     case CcShader::tearline: part.hidden = true; break;
     case CcShader::teeth: {
         solid();
@@ -531,7 +576,8 @@ CcPart apply_cc_material(const CcMaterial& cc, std::string_view name, const std:
     }
     case CcShader::tongue: {
         solid();
-        skin_of(cc.number("MicroNormal Tiling", 4.0), 0.6f);
+        // (Its Front Specular, as the importer's tongue.)
+        skin_of(cc.number("MicroNormal Tiling", 4.0), 0.6f, skin_gloss("Front Specular", false));
         material.skin->scatter = 0.008f;
         if (maps.roughness.empty() && maps.roughness_metal.empty()) material.roughness = unit(cc.number("Front Roughness", 0.3), 0.05, 1.0);
         break;

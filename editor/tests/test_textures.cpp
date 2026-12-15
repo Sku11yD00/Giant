@@ -692,6 +692,22 @@ GIANT_TEST("textures: skin looks go to the renderer, one per skin material; thei
         GIANT_CHECK(shallow_looks == 1);
     }
     {
+        // So is a glossier or rougher skin (and it carries its gloss).
+        world::Scene glosses;
+        glosses.add(face);
+        world::Entity matte = face;
+        matte.material.skin->gloss = 0.85f;
+        matte.transform.position = {2.0, 0.0, 0.0};
+        glosses.add(matte);
+        SceneFrame gloss_frame;
+        gloss_frame.textures = &textures;
+        scene_frame(glosses, *renderer, meshes, gloss_frame);
+        GIANT_CHECK(gloss_frame.materials.size() == 2 && gloss_frame.skin_looks.size() == 2);
+        usize matte_looks = 0;
+        for (const render::SkinLook& l : gloss_frame.skin_looks) matte_looks += l.gloss == 0.85f ? 1 : 0;
+        GIANT_CHECK(matte_looks == 1);
+    }
+    {
         // Relief: a displacement map (asked for as one channel), its depth and levels make a
         // look of their own; without depth or levels the map is not asked for (each of those
         // alone in a scene first: the library's keys outlive a scene, so a scene that asks
