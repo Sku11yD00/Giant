@@ -7359,18 +7359,25 @@ GIANT_TEST("render: d3d12 skin lets the sun and a shadowed lamp through a thin s
     instances[0].scale.y = 0.3f; // as thick as a body: nothing gets through
     instances[0].position.y = 0.0075 - 0.15;
     const auto sun_thick = draw(true, false);
-    instances[0].scale.y = 0.015f;
+    // A character's skin grown 10x (sized: its scatter grown with it), as thick as her thin
+    // parts then: still her flesh's thickness to the light, so nothing gets through.
+    materials[0].skin_sized = true;
+    instances[0].scale = {10.0f, 0.15f, 10.0f};
+    instances[0].position.y = 0.0075 - 0.075;
+    const auto sun_grown = draw(true, false);
+    materials[0].skin_sized = false;
+    instances[0].scale = {1.0f, 0.015f, 1.0f};
     instances[0].position.y = 0.0;
     const auto lamp_thin = draw(false, true);
     lights[0].shadow_id = 0; // no tile: how thick it is is not known
     const auto lamp_unshadowed = draw(false, true);
-    std::printf("    through skin: sun thin %d %d %d, slant %d %d %d, none %d, plain %d, thick %d; lamp thin %d %d %d, "
-                "no shadow %d\n",
+    std::printf("    through skin: sun thin %d %d %d, slant %d %d %d, none %d, plain %d, thick %d, grown %d; lamp thin %d "
+                "%d %d, no shadow %d\n",
                 sun_thin[0], sun_thin[1], sun_thin[2], sun_slant[0], sun_slant[1], sun_slant[2], sun_none[0],
-                sun_plain[0], sun_thick[0], lamp_thin[0], lamp_thin[1], lamp_thin[2], lamp_unshadowed[0]);
+                sun_plain[0], sun_thick[0], sun_grown[0], lamp_thin[0], lamp_thin[1], lamp_thin[2], lamp_unshadowed[0]);
     GIANT_CHECK(sun_thin[0] > 40 && sun_thin[0] > sun_thin[1] + 15 && sun_thin[1] >= sun_thin[2]);
     GIANT_CHECK(sun_slant[0] > 25 && sun_slant[0] + 5 < sun_thin[0] && sun_slant[1] * 3 < sun_slant[0]);
-    GIANT_CHECK(sun_none[0] <= 3 && sun_plain[0] <= 3 && sun_thick[0] <= 3);
+    GIANT_CHECK(sun_none[0] <= 3 && sun_plain[0] <= 3 && sun_thick[0] <= 3 && sun_grown[0] <= 3);
     GIANT_CHECK(lamp_thin[0] > 40 && lamp_thin[0] > lamp_thin[1] + 15 && lamp_thin[1] >= lamp_thin[2]);
     GIANT_CHECK(lamp_unshadowed[0] <= 3);
     GIANT_CHECK(!device->device_lost() && device->validation_errors() == 0);

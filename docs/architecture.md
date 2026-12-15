@@ -4181,12 +4181,15 @@ largest scale its instance is drawn at (`render::Material::skin_sized`,
 `gpu::k_material_skin_sized`: `resolve.slang` multiplies the look's
 scatter by `Instance::max_scale`, so one look serves every size and one
 growing changes nothing in the material or look tables): a giant's skin is a
-person's seen bigger, the spread as far across her and light through her
-ears as red (the renderer takes scatter to 100 m; the pass's reach stays
-at most 64 pixels, so it costs no more; a tap is weighed by the lesser
+person's seen bigger, the spread as far across her (the renderer takes
+scatter to 100 m; the pass's reach stays at most 64 pixels, so it costs no more; a tap is weighed by the lesser
 of the two skins' scatter, so a person before her does not bleed onto
-her). Shapes, and scattered things whatever their size, keep the look's
-own; people's figures go by their look's height as their entities do.
+her). Light through her thin parts goes by the look's own scatter, not
+the grown one: a grown hand is as thick as it looks and lets nothing
+through (at the grown scatter a 10x hand glowed red, and its shade side
+speckled red where the shadow map's depth was a texel off). Shapes, and
+scattered things whatever their size, keep the look's own; people's
+figures go by their look's height as their entities do.
 
 Playing them (editor). `MeshLibrary` keeps a skinned file's skeleton,
 clips and bind-space clusters beside its rest-pose mesh, which every
