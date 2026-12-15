@@ -2826,7 +2826,9 @@ void cs_sun(uint3 id : SV_DispatchThreadID) {
     // hair cards, which have their backlight): looked up whichever way the shaded normal turns.
     const bool glass = (material_flags & k_material_glass) != 0u;
     const float translucency = glass ? 0.0 : asfloat(materials.Load(material_at + 52));
-    const float back = translucency > 0.0 && !leaf && !hair
+    // (Not where the sun lights the side seen: shading's light from behind needs its shaded normal
+    // turned away from the sun, which a normal map bends from this one by well under 45 degrees.)
+    const float back = translucency > 0.0 && !leaf && !hair && dot(surface_n, l) < 0.7
                            ? sun_visibility(extras.shadows, s.shadow_world, -surface_n, l, pixel_size, true, true, steepest)
                            : 1.0;
     target[pixel] = uint2(asuint(sun), asuint(back));
