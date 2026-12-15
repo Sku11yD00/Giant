@@ -5,8 +5,15 @@
 #include "giant/world/scatter.h"
 
 #include <algorithm>
+#include <cmath>
 
 namespace giant::editor {
+
+float preview_mark_scale(float font_px, float screen_height) {
+    const float by_font = std::isfinite(font_px) ? font_px / 13.0f : 0.0f;
+    const float by_screen = std::isfinite(screen_height) ? screen_height / 1080.0f : 0.0f;
+    return std::clamp(std::max(by_font, by_screen), 1.0f, 8.0f);
+}
 
 void thin_evenly(std::vector<world::ScatterNodePoint>& points, usize cap) {
     if (points.size() <= cap) return;
