@@ -264,6 +264,7 @@ std::filesystem::path find_dotnet_root() {
 struct ScriptHost::Api {
     int (*initialize)(const NativeApi* api, int size) = nullptr;
     int (*load_scripts)(const char* path) = nullptr;
+    int (*reload_scripts)(const char* path) = nullptr;
     int (*update)(float delta_seconds) = nullptr;
     int (*unload_scripts)() = nullptr;
     int (*add_scripts)(const char* path) = nullptr;
@@ -367,6 +368,7 @@ std::unique_ptr<ScriptHost> ScriptHost::create(const ScriptHostDesc& desc) {
     };
     get(GIANT_NAME("Initialize"), api->initialize);
     get(GIANT_NAME("LoadScripts"), api->load_scripts);
+    get(GIANT_NAME("ReloadScripts"), api->reload_scripts);
     get(GIANT_NAME("Update"), api->update);
     get(GIANT_NAME("UnloadScripts"), api->unload_scripts);
     get(GIANT_NAME("AddScripts"), api->add_scripts);
@@ -399,6 +401,10 @@ ScriptHost::~ScriptHost() {
 
 bool ScriptHost::load_scripts(const std::filesystem::path& assembly) {
     return m_api->load_scripts(path_to_utf8(assembly).c_str()) == 0;
+}
+
+bool ScriptHost::reload_scripts(const std::filesystem::path& assembly) {
+    return m_api->reload_scripts(path_to_utf8(assembly).c_str()) == 0;
 }
 
 void ScriptHost::update(float delta_seconds) { m_api->update(delta_seconds); }

@@ -183,3 +183,14 @@ GIANT_TEST("scripts: a link is the file it points to; pointed elsewhere, that fi
     const ai::CommandResult r = f.load(path_to_utf8(link));
     GIANT_CHECK(r.ok && r.value["asked"] == true && r.value["file"] == key_b && f.state.scripts_to_load.empty());
 }
+
+GIANT_TEST("scripts: loading the loaded file again keeps state unless asked fresh") {
+    Fixture f("giant_script_commands_test_fresh");
+    f.state.scripts_consent = ScriptsConsent::by_command;
+    const std::string a = f.file("A.dll");
+    GIANT_CHECK(f.load(a).ok && f.state.scripts_to_load == a && !f.state.scripts_fresh);
+    GIANT_CHECK(f.commands.execute("load_scripts", {{"path", a}, {"fresh", true}}).ok && f.state.scripts_fresh);
+    GIANT_CHECK(f.load(a).ok && !f.state.scripts_fresh); // (the latest request wins)
+    GIANT_CHECK(!f.commands.execute("load_scripts", {{"path", a}, {"fresh", "yes"}}).ok);
+    GIANT_CHECK(f.commands.find("load_scripts")->description.find("KEEPING STATE") != std::string::npos);
+}

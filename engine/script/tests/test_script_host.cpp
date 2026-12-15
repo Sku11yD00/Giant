@@ -6,6 +6,8 @@
 #include "giant_test.h"
 
 #include <chrono>
+#include <filesystem>
+#include <fstream>
 #include <string>
 #include <thread>
 #include <vector>
@@ -230,6 +232,61 @@ GIANT_TEST("script host: C# scripts run commands, survive a crash and unload") {
 
     host->unload_scripts();
     GIANT_CHECK(host->running_scripts() == 0);
+
+    // A rebuilt assembly reloads keeping its scripts' state: same classes get
+    // their fields and OnReload; dropped classes OnStop, new ones OnStart.
+    {
+        const std::filesystem::path dir = std::filesystem::temp_directory_path() / "giant_reload_test";
+        std::filesystem::create_directories(dir);
+        const std::filesystem::path live = dir / "ReloadTests.dll";
+        const std::filesystem::path first = std::filesystem::path(GIANT_TEST_MANAGED_DIR) / "tests/ReloadTests1/ReloadTests.dll";
+        const std::filesystem::path second = std::filesystem::path(GIANT_TEST_MANAGED_DIR) / "tests/ReloadTests2/ReloadTests.dll";
+        std::filesystem::copy_file(first, live, std::filesystem::copy_options::overwrite_existing);
+        calls.clear();
+        set_console_logging(false); // (StartFails throws on purpose)
+        GIANT_CHECK(host->load_scripts(live) && host->running_scripts() == 3);
+        set_console_logging(true);
+        for (int i = 0; i < 3; ++i) {
+            host->update(0.016f);
+        }
+        GIANT_CHECK(has("\"what\":\"first update\",\"frame\":3"));
+        // A build that cannot load leaves the running scripts as they are.
+        {
+            std::ofstream broken(live, std::ios::binary | std::ios::trunc);
+            broken << "not an assembly";
+        }
+        set_console_logging(false);
+        GIANT_CHECK(!host->reload_scripts(live));
+        set_console_logging(true);
+        host->update(0.016f);
+        GIANT_CHECK(host->running_scripts() == 3 && has("\"what\":\"first update\",\"frame\":4"));
+        // The rebuilt one.
+        std::filesystem::copy_file(second, live, std::filesystem::copy_options::overwrite_existing);
+        calls.clear();
+        GIANT_CHECK(host->reload_scripts(live) && host->running_scripts() == 4);
+        GIANT_CHECK(has("record {\"what\":\"keeper reload\",\"frames\":4,\"name\":\"first\",\"mood\":\"Angry\",\"seen\":4,"
+                        "\"at\":3,\"far\":123456789.25,\"gate\":2.5,\"fresh\":1,\"helper\":true,\"lives\":3,\"changed\":-1,\"added\":7,"
+                        "\"based\":11,\"statics\":0,\"mode\":0,\"maybe\":8,\"maybeMood\":\"Angry\",\"moods\":0,\"objects\":0,"
+                        "\"lambdaSet\":0,\"ordinal\":true,\"nested\":0}"));
+        GIANT_CHECK(has("\"what\":\"start fails start\",\"set\":-1") && !has("start fails reload"));
+        GIANT_CHECK(!has("keeper start") && !has("keeper stop"));
+        GIANT_CHECK(has("first only stop") && has("second only start"));
+        GIANT_CHECK(has("restarter stop") && has("restarter start") && !has("restarter reload"));
+        host->update(0.016f);
+        GIANT_CHECK(has("\"what\":\"second update\",\"frame\":5"));
+        bool told = false;
+        for (const auto& record : log.recent(100, LogLevel::info)) {
+            told = told || (record.text.find("reloaded keeping state: 1 script(s)") != std::string::npos &&
+                            record.text.find("_helper (Helper)") != std::string::npos);
+        }
+        GIANT_CHECK(told);
+        // Another file than the loaded one loads fresh.
+        calls.clear();
+        GIANT_CHECK(host->reload_scripts(second) && has("keeper stop") && has("keeper start"));
+        host->unload_scripts();
+        std::error_code ignored;
+        std::filesystem::remove_all(dir, ignored);
+    }
     // Old assemblies were really unloaded (nothing kept them alive).
     bool still_referenced = false;
     for (const auto& record : log.recent(100, LogLevel::warning)) {

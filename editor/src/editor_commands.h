@@ -432,6 +432,7 @@ struct EditorState {
     // and done by the main loop right after the command.
     std::string scripts_loaded;      // path of the loaded assembly, empty if none
     std::string scripts_to_load;     // set by load_scripts
+    bool scripts_fresh = false;      // load_scripts `fresh`: restart instead of keeping state on a reload
     bool scripts_unload_requested = false;
     u32 scripts_running = 0;         // updated by the main loop
     bool dotnet_available = true;    // false once starting .NET failed

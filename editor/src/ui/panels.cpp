@@ -2899,6 +2899,16 @@ void EditorPanels::draw_engine(const FrameInfo& frame) {
             if (ImGui::Button("Reload")) {
                 run("load_scripts", {{"path", m_state.scripts_loaded}});
             }
+            if (ImGui::IsItemHovered()) {
+                ImGui::SetTooltip("Loads the rebuilt .dll keeping the scripts' state (their fields; OnReload, not OnStart).");
+            }
+            ImGui::SameLine();
+            if (ImGui::Button("Restart")) {
+                run("load_scripts", {{"path", m_state.scripts_loaded}, {"fresh", true}});
+            }
+            if (ImGui::IsItemHovered()) {
+                ImGui::SetTooltip("Loads the .dll again from the start (OnStop, then OnStart).");
+            }
             ImGui::SameLine();
             if (ImGui::Button("Unload")) {
                 run("unload_scripts");

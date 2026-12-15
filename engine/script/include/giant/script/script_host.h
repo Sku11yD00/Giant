@@ -62,6 +62,13 @@ public:
     // stopped and unloaded first; those added stay) and starts its scripts.
     // False on failure (logged).
     [[nodiscard]] bool load_scripts(const std::filesystem::path& assembly);
+    // Loads the assembly again (rebuilt) keeping the running scripts' state:
+    // each script of the same class gets its old fields (those of plain
+    // kinds: numbers, text, vectors, lists of them; enums by name) and
+    // OnReload instead of OnStart; classes gone get OnStop, new ones
+    // OnStart. Another file than the loaded one: as load_scripts. If the new
+    // build cannot load, the running scripts run on untouched (false, logged).
+    [[nodiscard]] bool reload_scripts(const std::filesystem::path& assembly);
     // Calls OnUpdate on every running script.
     void update(float delta_seconds);
     // Calls OnPersonEvent on every running script, for each event in order

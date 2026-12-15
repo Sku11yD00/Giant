@@ -80,6 +80,7 @@ std::string answer_scripts_request(EditorState& state, bool allow) {
         state.scripts_allowed.push_back(file);
     }
     state.scripts_to_load = file;
+    state.scripts_fresh = false;
     state.scripts_unload_requested = false;
     return "the scripts of " + file + " are allowed until the editor is closed, and are loading";
 }
@@ -94,7 +95,9 @@ void register_script_commands(ai::CommandRegistry& registry, EditorState& state)
         {"load_scripts",
          "Loads a compiled C# script assembly (.dll built against Giant.Scripting) and starts its "
          "scripts; replaces the assembly loaded before (its scripts get OnStop first; the open world's mods' scripts run on). Rebuild the .dll and call "
-         "this again to reload. Scripts change the scene through commands, but as game logic: "
+         "this again to reload: the same file reloads KEEPING STATE (each script of the same class keeps its fields of plain kinds and gets "
+         "OnReload instead of OnStart; classes gone get OnStop, new ones OnStart; a build that cannot load leaves the running scripts as they are); "
+         "`fresh`: true restarts them all instead. Scripts change the scene through commands, but as game logic: "
          "their changes are not added to the undo history. Check get_log afterwards for script "
          "errors. A script is a program that runs with the person's rights on their machine, so a file is "
          "loaded only once they allowed it: the first time a file is named they are asked in the editor's window "
@@ -105,7 +108,8 @@ void register_script_commands(ai::CommandRegistry& registry, EditorState& state)
          "--allow-scripts-by-command, for automated runs, loads at once; one with no window refuses.)",
          Json::parse(R"({"type": "object", "additionalProperties": false, "required": ["path"],
              "properties": {"path": {"type": "string", "minLength": 1, "maxLength": 1024,
-                                     "description": "Path to the script .dll."}}})"),
+                                     "description": "Path to the script .dll."},
+                            "fresh": {"type": "boolean", "description": "Reloading the loaded file: restart its scripts (OnStop, OnStart) instead of keeping their state. Default false."}}})"),
          false,
          [&state](const Json& args, CommandContext&) {
              if (!state.dotnet_available) {
@@ -149,6 +153,7 @@ void register_script_commands(ai::CommandRegistry& registry, EditorState& state)
              }
              state.scripts_request.reset(); // (a question about another file: this request is the latest)
              state.scripts_to_load = load;
+             state.scripts_fresh = args.value("fresh", false);
              state.scripts_unload_requested = false; // the latest request wins
              return CommandResult::success({{"loading", load}, {"note", "starts after this frame"}});
          }});
