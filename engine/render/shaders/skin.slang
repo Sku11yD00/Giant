@@ -55,6 +55,8 @@ groupshared uint g_radius;
 
 static const uint k_morph_entry_bytes = 20;
 static const float k_morph_normal_range = 2.0;
+// A vertex's moves at most: one a target (geometry::k_max_morph_targets).
+static const uint k_morph_vertex_entries = 2048;
 
 // A signed 10-bit number (bits `shift` up) over -1..1.
 float snorm10(uint packed, uint shift) {
@@ -111,7 +113,7 @@ void cs_skin(uint3 group_id : SV_GroupID, uint tid : SV_GroupIndex) {
             ByteAddressBuffer morph_weights = read_buffer(push.matrices);
             const uint2 range = read_buffer(push.morph_ranges).Load2((first + tid) * 8);
             ByteAddressBuffer entries = read_buffer(push.morph_entries);
-            const uint count = min(range.y, 512u);
+            const uint count = min(range.y, k_morph_vertex_entries);
             for (uint k = 0; k < count; ++k) {
                 const uint e = (range.x + k) * k_morph_entry_bytes;
                 const uint target = entries.Load(e + 16);

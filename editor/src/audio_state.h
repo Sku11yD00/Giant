@@ -5,6 +5,7 @@
 // what it is made of. View state: playing is not undoable.
 #pragma once
 
+#include "giant/audio/lipsync.h"
 #include "giant/audio/mixer.h"
 #include "giant/audio/propagation.h"
 #include "giant/audio/shot.h"
@@ -103,8 +104,16 @@ public:
     // Named sounds.
     std::optional<audio::SoundId> find(const std::string& name) const;
     std::vector<std::string> names() const;
-    // A WAV file as `name` (replacing none: a name is kept for good). Empty: done; else why not.
+    // A WAV file as `name` (replacing none: a name is kept for good), with
+    // its lip sync and subtitles where a .lipsync file lies beside it
+    // (audio::lipsync_path_for). Empty: done; else why not.
     std::string load(const std::string& name, const std::string& path);
+    // A sound's lip sync (null: none). Shared: a line being spoken keeps its own.
+    std::shared_ptr<const audio::LipSync> lipsync(const std::string& name) const;
+    std::shared_ptr<const audio::LipSync> lipsync(audio::SoundId sound) const;
+    void set_lipsync(const std::string& name, std::shared_ptr<const audio::LipSync> sync);
+    // Where `name` was loaded from (empty: made here, or not a sound).
+    std::string path_of(const std::string& name) const;
     static constexpr usize k_max_sounds = 256;
 
     // Each frame: the listener at the camera; with no speakers, `seconds` of
@@ -263,6 +272,8 @@ private:
     audio::Mixer m_mixer;
     std::unique_ptr<platform::AudioOutput> m_output; // after the mixer: closed first
     std::map<std::string, audio::SoundId> m_names;
+    std::map<std::string, std::string> m_paths;
+    std::map<audio::SoundId, std::shared_ptr<const audio::LipSync>> m_lipsync;
     DVec3 m_listener{};
     Vec3 m_right{1, 0, 0}, m_up{0, 1, 0};
     u64 m_played = 0;

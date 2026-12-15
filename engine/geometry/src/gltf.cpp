@@ -238,7 +238,7 @@ public:
         const cgltf_size target_count = gm.primitives_count > 0 ? gm.primitives[0].targets_count : 0;
         if (target.morphs != nullptr && target_count > 0) {
             if (target_count > k_max_morph_targets * 4) {
-                return fail("a mesh has more than 1024 morph targets");
+                return fail("a mesh has more than " + std::to_string(k_max_morph_targets * 4) + " morph targets");
             }
             // (Bounded per node too: a mesh may be shown by many.)
             m_morph_values_read += target_count;
@@ -281,7 +281,8 @@ public:
                     m_morph_slots.emplace(name, slot);
                     target.morphs->emplace_back().name = std::move(name);
                 } else {
-                    warn_once(m_warned_morph_count, "morph targets past the 512th were skipped");
+                    warn_once(m_warned_morph_count,
+                              "morph targets past the " + std::to_string(k_max_morph_targets) + "th were skipped");
                     m_morph_slot.push_back(-1);
                     continue;
                 }
@@ -328,7 +329,7 @@ public:
         return false;
     }
 
-    void warn_once(bool& flag, const char* text) {
+    void warn_once(bool& flag, const std::string& text) {
         if (!flag) {
             flag = true;
             m_result.warnings.emplace_back(text);
@@ -990,7 +991,7 @@ private:
     std::vector<i32> m_morph_slot; // per mesh: each of its targets' morph (-1: dropped)
     std::vector<Vec3> m_delta_p, m_delta_n; // one morph target's, per primitive vertex
     u64 m_morph_values_read = 0;
-    u64 m_morph_values = k_max_import_vertices; // read at most
+    u64 m_morph_values = k_max_gltf_morph_values; // read at most
     bool m_warned_morph_count = false;
     bool m_warned_morph_names = false;
     const std::vector<MorphTarget>* m_morph_owner = nullptr; // what m_morph_slots indexes
@@ -1668,7 +1669,7 @@ bool import_animations_alone(const cgltf_data& data, Importer& importer, ImportR
 
 // `animations_only`: as import_gltf_animations.
 ImportResult import(std::span<const u8> bytes, const std::string& path_utf8, bool allow_files,
-                    u64 morph_values = k_max_import_vertices, bool animations_only = false) {
+                    u64 morph_values = k_max_gltf_morph_values, bool animations_only = false) {
     ImportResult result;
     FileContext context;
     context.allow_files = allow_files;
@@ -1862,7 +1863,7 @@ ImportResult import_gltf_path(const std::filesystem::path& path, bool animations
     std::string full;
     ImportResult result;
     if (!read_gltf_bytes(path, bytes, full, result.error)) return result;
-    return import(bytes, full, true, k_max_import_vertices, animations_only);
+    return import(bytes, full, true, k_max_gltf_morph_values, animations_only);
 }
 
 } // namespace

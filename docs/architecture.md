@@ -3452,8 +3452,9 @@ whether its normal maps are green-up (taken so) and the radius's unit
 are not checked either. An export
 copied without that folder says so once: the first three missing images
 are named and the rest counted. A face of this kind has near 500 blend
-shapes, so a mesh keeps up to 512 morph targets
-(`geometry::k_max_morph_targets`, 256 before; the skinning pass reads a
+shapes, and grafts, soft parts and swells add theirs, so a mesh keeps up
+to 2048 morph targets (`geometry::k_max_morph_targets`, 512 before, 256
+before that; the skinning pass reads a
 vertex's moves only, so the cost is by what moves a vertex, not by the
 count). Not read yet: each
 map's "Strength", the materials' "Diffuse Color", the sclera's own image
@@ -5122,7 +5123,7 @@ out is posed until it rests. Cost: a spring per part on the CPU (a few
 dozen sub-steps a frame each), and on the GPU up to six more morph entries
 for each vertex of those parts (where two overlap), in the skinning pass
 that already applies morphs; a humanoid that had no morphs now runs that
-pass's morph lookups. A mesh short of morph slots (512) gets the parts that
+pass's morph lookups. A mesh short of morph slots (2048) gets the parts that
 fit, both sides of a pair or neither. Left open: a part's shape does not
 change as it moves (a whole patch slides; no squash), skin carried by
 other joints than the anchor turns its move with them (a little shear when
@@ -9391,7 +9392,36 @@ asked), `rescan_assets` (wait: for scripts and tests; the editor pauses) and
 
 Known limit: placing a model imports it on the main thread the first time
 (as + Add's "Model from a file" does, "Frame budget"); a big model pauses
-the editor then. Thumbnails are piece 4.
+the editor then.
+
+## Asset thumbnails (editor UI plan, piece 4)
+
+Tiles show a 128-texel picture of the asset where its kind has a maker
+(`Thumbnails::add_maker`, asset_thumbnails.h): models are drawn by a small
+software rasteriser on the thumbnails' own worker (imported as the editor
+would; each triangle its material's base colour times its colour map's
+average, glass and other see-through shells left out; a three-quarter view
+from the front, right and above with its outline fitted to the picture; a
+key light and the sky; drawn at twice the size and averaged down), images
+are shrunk keeping their shape. The worker runs a step behind the engine's
+other threads (`defer_this_thread`). A picture is made only when its tile is
+in sight, the newest asked first (at most 256 waiting; the oldest asked are
+forgotten and asked again when seen), and kept on disk in
+giant_cache/thumbnails, one file per version of an asset (its project
+folder, path, size and time hashed; written beside and renamed), so the next
+session reads it back; the cache is cut back to 192 MB, oldest first, when
+it passes 256 MB.
+
+On the GPU the pictures share a sheet of four pages, each one picture wide
+and 128 tall (8 MB a page, made the first time it is needed with no texels,
+so nothing waits). A finished picture is written into a free slot with
+`write_texture` inside the frame, at most 8 a frame, once a frame (a
+screenshot's second pass writes none); a full sheet gives the least lately
+drawn picture's slot (never one drawn this frame or the last). No texture is
+made or freed while browsing. Files over 64 MB, and ones that cannot be read
+(an FBX or glTF the importer refuses, a broken image), keep their kind's
+badge. A fresh layout shows the first panel of each place in front (the
+Assets tab under the viewport).
 
 ## Window events (known limit)
 
