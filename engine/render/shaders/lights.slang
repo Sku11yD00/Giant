@@ -215,7 +215,7 @@ float light_thickness(LocalLights ls, ByteAddressBuffer b, LocalLight light, flo
         if (stored <= 0.0 || raw < -2.0 * t.texel) {
             return -1.0;
         }
-        through[k] = max(raw, 0.5 * t.texel); // (as sun_thickness_on: a texel's error is not see-through)
+        through[k] = max(raw, 0.0);
     }
     return lerp(lerp(through[0], through[1], w.x), lerp(through[2], through[3], w.x), w.y);
 }
