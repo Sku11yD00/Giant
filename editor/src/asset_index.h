@@ -154,6 +154,8 @@ struct AssetIndex {
     double seconds = 0.0;             // how long the scan took
 
     std::optional<u32> find_folder(std::string_view path) const;
+    // The entry with this path (its folder found, then a binary search in it), or none.
+    std::optional<u32> find_entry(std::string_view path) const;
     // The same files, folders and sizes (a rescan that found nothing new is not swapped in).
     bool same_files(const AssetIndex& other) const;
     // The matching entries' indices (all of them; the caller pages), by folder then name. A search word

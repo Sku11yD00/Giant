@@ -182,7 +182,8 @@ void register_layout_commands(ai::CommandRegistry& registry, EditorState& state)
          "brush on or off in the panels clears it). Fields "
          "left out stay as they are. With no arguments it changes nothing and reports: what the panel shows (taken: "
          "the panel has drawn the last request), the brush, and the live preview's last result (the layer and node "
-         "as placed, points shown, cut: more there than shown, each node's count of points in the camera's cell). "
+         "as placed, points: shown over all 9 cells round the camera, cut: more there than shown, counts: each node's "
+         "points in the middle cell, the camera's, as the node boxes show them). "
          "View state: not undoable. Nothing changes if any argument is refused.",
          Json::parse(R"({"type": "object", "additionalProperties": false,
              "properties": {"layer": {"type": "string", "minLength": 1, "maxLength": 128},

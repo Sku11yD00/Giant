@@ -44,6 +44,11 @@ ScatterPreviewResult scatter_preview(std::span<const world::ScatterLayer> placed
 // cap allows, picked evenly through it. Exactly `cap` when there are more.
 std::vector<world::ScatterNodePoint> thin_preview_points(std::span<const std::vector<world::ScatterNodePoint>> cells,
                                                          std::span<const usize> counts, usize cap);
+// How much bigger than at a 13 px font on a 1080 pixel high screen the preview's markers and the
+// brush's circle are drawn: the larger of `font_px` / 13 and `screen_height` / 1080, never under
+// 1 (a 4K screen: about 2), so they stay seen however large the UI and the screen are.
+float preview_mark_scale(float font_px, float screen_height);
+
 // `points` thinned evenly to `cap` at most (every so many kept).
 void thin_evenly(std::vector<world::ScatterNodePoint>& points, usize cap);
 

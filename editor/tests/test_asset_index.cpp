@@ -40,6 +40,7 @@ std::filesystem::path asset_folder() {
     file("worlds/valley/cells/0_0.json", "{}");
     file("build/dev/model.glb");              // a build tree: skipped
     file("giant_cache/textures/a.png");       // a cache: skipped
+    file("screenshots/shot_1.png");           // the screenshot command's output: skipped
     file(".git/thing.json");                  // a dot folder: skipped
     file("assets/\xe6\xa0\x91/leaf.png");       // a folder named in Chinese (UTF-8)
     return dir;
@@ -78,6 +79,7 @@ GIANT_TEST("asset index: files by folder and kind, worlds as one, build trees an
     GIANT_CHECK(has(all, "assets/trees/Oak.GLB") && has(all, "assets/rocks/boulder.fbx") && has(all, "sounds/wind.wav"));
     GIANT_CHECK(has(all, "worlds/valley") && !has(all, "worlds/valley/cells/0_0.json"));
     GIANT_CHECK(!has(all, "build/dev/model.glb") && !has(all, "giant_cache/textures/a.png") && !has(all, ".git/thing.json"));
+    GIANT_CHECK(!has(all, "screenshots/shot_1.png"));
     GIANT_CHECK(!has(all, "assets/notes.txt"));
     const std::optional<u32> trees = index.find_folder("assets/trees");
     GIANT_CHECK(trees && index.folders[*trees].assets == 3 && index.folders[0].assets == 8);

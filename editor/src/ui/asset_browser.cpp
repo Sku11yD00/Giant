@@ -13,6 +13,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <ctime>
 #include <filesystem>
 
 namespace giant::editor {
@@ -46,7 +47,15 @@ ai::CommandResult AssetBrowser::try_run(const char* command, const ai::Json& arg
 
 void AssetBrowser::run(const char* command, const ai::Json& args) { (void)try_run(command, args); }
 
-void AssetBrowser::show(const ai::Json& args) { run("show_assets", args); }
+void AssetBrowser::show(const ai::Json& args) {
+    if (!m_in_drawer) {
+        run("show_assets", args);
+        return;
+    }
+    ai::Json quiet = args;
+    quiet["open_panel"] = false;
+    run("show_assets", quiet);
+}
 
 void AssetBrowser::use(const AssetEntry& entry, const AssetType& type) {
     const std::optional<AssetUse> u = asset_use(type, entry.path, ahead_of_camera(m_state.camera, 5.0));
@@ -66,7 +75,8 @@ void AssetBrowser::draw() {
         return;
     }
     const double now = ImGui::GetTime();
-    if (!m_scanned || now >= m_next_look) {
+    // (the drawer leaves looking again to the panel's timer, unless it is the only one open)
+    if (!m_scanned || (now >= m_next_look && (!m_in_drawer || !m_state.layout.find("Assets") || !m_state.layout.find("Assets")->open))) {
         m_scanned = true;
         m_next_look = now + k_look_again_seconds;
         if (!scanner->scanning()) run("rescan_assets");
@@ -90,9 +100,13 @@ void AssetBrowser::draw() {
     }
     draw_bar(index);
 
-    if (ImGui::BeginTable("##assets_split", 2, ImGuiTableFlags_Resizable | ImGuiTableFlags_BordersInnerV, ImVec2(0.0f, 0.0f))) {
+    // The preview pane on the right: shown when asked for and there is room (a narrow panel keeps its tiles).
+    const bool preview = m_preview && ImGui::GetContentRegionAvail().x > ImGui::GetFontSize() * 40.0f;
+    // (two tables: each keeps its own column widths when the preview comes and goes)
+    if (ImGui::BeginTable(preview ? "##assets_split3" : "##assets_split", preview ? 3 : 2, ImGuiTableFlags_Resizable | ImGuiTableFlags_BordersInnerV, ImVec2(0.0f, 0.0f))) {
         ImGui::TableSetupColumn("folders", ImGuiTableColumnFlags_WidthFixed, ImGui::GetFontSize() * 12.0f);
         ImGui::TableSetupColumn("assets", ImGuiTableColumnFlags_WidthStretch);
+        if (preview) ImGui::TableSetupColumn("preview", ImGuiTableColumnFlags_WidthFixed, ImGui::GetFontSize() * 15.0f);
         ImGui::TableNextRow();
         ImGui::TableSetColumnIndex(0);
         if (ImGui::BeginChild("##asset_folders", ImVec2(0.0f, 0.0f))) {
@@ -125,6 +139,11 @@ void AssetBrowser::draw() {
             }
         }
         ImGui::EndChild();
+        if (preview) {
+            ImGui::TableSetColumnIndex(2);
+            if (ImGui::BeginChild("##asset_preview", ImVec2(0.0f, 0.0f))) draw_preview(index);
+            ImGui::EndChild();
+        }
         ImGui::EndTable();
     }
     // F2 renames the picked asset (as Explorer), while the panel has the keyboard and it is in sight (not one
@@ -189,6 +208,9 @@ void AssetBrowser::draw_bar(const AssetIndex& index) {
     ImGui::SetItemTooltip("Show the assets in folders below this one too");
     ImGui::SameLine();
     if (ImGui::SmallButton(m_tiles ? "List" : "Tiles")) m_tiles = !m_tiles;
+    ImGui::SameLine();
+    ImGui::Checkbox("Preview", &m_preview);
+    ImGui::SetItemTooltip("The picked asset, big, with what it is and what can be done with it");
     if (m_tiles) {
         ImGui::SameLine();
         ImGui::SetNextItemWidth(ImGui::GetFontSize() * 5.0f);
@@ -453,6 +475,101 @@ void AssetBrowser::draw_popups() {
             ImGui::SetKeyboardFocusHere(-1);
         }
         ImGui::EndPopup();
+    }
+}
+
+const AssetEntry* AssetBrowser::selected_entry(const AssetIndex& index) {
+    const std::string& path = m_state.asset_view.selected;
+    // Looked up once a list or a pick (not each frame).
+    if (path != m_preview_path || m_preview_version != m_state.assets->version()) {
+        m_preview_path = path;
+        m_preview_version = m_state.assets->version();
+        m_preview_entry = path.empty() ? std::nullopt : index.find_entry(path);
+    }
+    return m_preview_entry && *m_preview_entry < index.entries.size() ? &index.entries[*m_preview_entry] : nullptr;
+}
+
+void AssetBrowser::draw_preview(const AssetIndex& index) {
+    const AssetEntry* e = selected_entry(index);
+    if (e == nullptr) {
+        ImGui::TextDisabled("Pick an asset to see it here.");
+        return;
+    }
+    const AssetType& type = index.types[e->type];
+    const float side = std::min(ImGui::GetContentRegionAvail().x, ImGui::GetFontSize() * 16.0f);
+    const ImVec2 at = ImGui::GetCursorScreenPos();
+    ImDrawList* draw = ImGui::GetWindowDrawList();
+    const ThumbnailRef picture = m_state.thumbnails != nullptr ? m_state.thumbnails->get(index.root, *e, type.name) : ThumbnailRef{};
+    draw->AddRectFilled(at, ImVec2(at.x + side, at.y + side), dimmed(type.color, 0.45f), ImGui::GetStyle().FrameRounding + 2.0f);
+    if (picture.texture != 0) {
+        draw->AddImage(ImTextureRef(static_cast<ImTextureID>(picture.texture)), at, ImVec2(at.x + side, at.y + side), ImVec2(0.0f, picture.v0),
+                       ImVec2(1.0f, picture.v1));
+    } else {
+        const float big = ImGui::GetFontSize() * 3.0f;
+        const ImVec2 badge = ImGui::GetFont()->CalcTextSizeA(big, FLT_MAX, 0.0f, type.badge.c_str());
+        draw->AddText(ImGui::GetFont(), big, ImVec2(at.x + (side - badge.x) * 0.5f, at.y + (side - badge.y) * 0.5f), 0xe0ffffffu,
+                      type.badge.c_str());
+    }
+    ImGui::InvisibleButton("##preview_picture", ImVec2(side, side));
+    // Dragged from here as from its tile (a button: a drag needs an item with an id).
+    drag_source(index, *e, type);
+
+    const std::string_view name = e->name();
+    ImGui::PushTextWrapPos(0.0f);
+    ImGui::TextUnformatted(name.data(), name.data() + name.size());
+    ImGui::PopTextWrapPos();
+    ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(type.color), "%s", type.label.c_str());
+    if (e->bytes > 0) {
+        ImGui::SameLine();
+        ImGui::TextDisabled("%s", size_text(e->bytes).c_str());
+    }
+    if (e->modified > 0) {
+        const std::time_t t = static_cast<std::time_t>(e->modified);
+        std::tm when{};
+#if defined(_WIN32)
+        localtime_s(&when, &t);
+#else
+        localtime_r(&t, &when);
+#endif
+        char text[64];
+        std::strftime(text, sizeof text, "%Y-%m-%d %H:%M", &when);
+        ImGui::TextDisabled("Changed %s", text);
+    }
+    ImGui::PushTextWrapPos(0.0f);
+    ImGui::TextDisabled("%s", e->path.c_str());
+    ImGui::TextDisabled("%s", type.about.c_str());
+    ImGui::PopTextWrapPos();
+
+    // Its tags, and the things to do with it (each a command).
+    const std::vector<std::string>& tags = m_state.asset_notes->tags_of(e->path);
+    if (!tags.empty()) {
+        std::string line;
+        for (const std::string& t : tags) line += (line.empty() ? "#" : "  #") + t;
+        ImGui::TextWrapped("%s", line.c_str());
+    }
+    ImGui::Spacing();
+    const AssetEntry& entry = *e;
+    if (!type.verb.empty() && ImGui::Button(type.verb.c_str())) {
+        const AssetEntry chosen = entry; // (copied: the command it runs may look at the files again)
+        use(chosen, type);
+        return;
+    }
+    const bool fav = m_state.asset_notes->favorite(entry.path);
+    if (ImGui::Button(fav ? "Unstar" : "Star")) toggle_favorite(entry.path);
+    ImGui::SetItemTooltip("%s", fav ? "Remove from favourites" : "Add to favourites");
+    ImGui::SameLine();
+    if (ImGui::Button("Tags...")) {
+        m_tags_path = entry.path;
+        m_open_tags = true;
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("Rename...")) {
+        m_rename_path = entry.path;
+        m_open_rename = true;
+    }
+    if (ImGui::Button("Show in Explorer")) run("reveal_asset", {{"path", entry.path}});
+    for (const AssetAction& a : m_state.assets->types().actions()) {
+        if (a.for_kind(type.name) && ImGui::Button(a.label.c_str())) run(a.command.c_str(), action_args(a, entry.path));
     }
 }
 

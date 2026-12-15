@@ -9651,6 +9651,44 @@ one call, `AssetTypes::add_action({label, command, args, kinds})`, "{path}"
 in args becoming the asset's path; `list_asset_types` lists them, so the AI
 sees what the menu offers.
 
+## Find anything, the asset drawer and the preview pane (editor UI plan, piece 7)
+
+Ctrl+P opens one box over the top of the viewport that finds, as letters are
+typed, things in the scene (picked and framed), assets (shown in their folder
+and picked in the Assets panel), panels, layouts, what the Add menu places
+(made ahead of the camera) and every command (run when it needs no
+arguments, else the Commands panel). Letters match in order ("rkbig" finds
+rock_big.glb), each word must match, whole words and name starts count
+most; a word naming a kind ("add cube", "panel log") puts that kind first.
+Up and Down pick, Enter chooses, Esc closes.
+
+Each kind is a `FindSource` in `EditorState::find_sources` (find_anything.h):
+a count, a name by index, a version that changes with its items, and the hit
+an item makes, whose `steps` are commands (rule 7). A feature adds its own
+with one `add_find_source`. The search runs a little each frame
+(`FindAnything::step`, under a millisecond, the clock read every 256 items,
+the short lists first), so 200,000 assets never hold a frame; the best 50 so
+far show meanwhile, and a source whose version changes (the scene's things
+go by `Scene::list_edits`, which streaming and people move too) is searched
+again alone. `find_anything` gives the same hits to the AI in one go (known
+limit: tens of milliseconds over 200,000 assets, as list_assets);
+`show_find_anything` opens the box.
+
+Ctrl+Space (or `show_asset_drawer`) opens the asset drawer: an Assets panel
+of its own sliding up over the foot of the viewport, as Unreal's content
+drawer, sharing the panel's view (`show_assets` with open_panel false, so
+the docked panel is not opened). It closes on Esc, Ctrl+Space, a click
+elsewhere, or an asset dropped in the world; once an asset dragged from it
+leaves it, it fades and lets the pointer through (let go over it then, the
+asset lands in the world under it; a drag kept inside, onto one of its
+folders, moves the file as in the panel).
+
+The Assets panel has a preview pane on the right (when the panel is wide
+enough; "Preview" turns it off): the picked asset big (its thumbnail, so a
+128-texel picture drawn larger), its kind, size, date, path, tags, and
+buttons for its kind's command, star, tags, rename, Explorer and the tools'
+own actions. It can be dragged into the world as its tile can.
+
 ## Window events (known limit)
 
 `Window::poll_events` drains SDL's single, process-wide event queue and drops

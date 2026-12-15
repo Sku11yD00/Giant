@@ -495,7 +495,8 @@ void ScatterGraphPanel::draw_canvas(const ScatterGraph& g, float width) {
             if (g.nodes[k].id == m_wire_to && m_wire_slot < boxes[k].ins.size()) wire(mouse, boxes[k].ins[m_wire_slot], IM_COL32(255, 210, 90, 255));
         }
     }
-    // The boxes: op and id, the points counted in the camera's cell, the pins.
+    // The boxes: op and id, the points counted in the camera's cell (the middle one of the nine the
+    // markers and the inspector's count cover), the pins.
     // Nodes not leading to the output are dimmed: they place nothing.
     const std::optional<usize> output = world::scatter_graph_output(g);
     const std::vector<double> reach = world::scatter_graph_reach(g);
@@ -520,7 +521,7 @@ void ScatterGraphPanel::draw_canvas(const ScatterGraph& g, float width) {
         if (counted) {
             const std::string flat = place->second + n.id;
             const auto c = std::find_if(seen.counts.begin(), seen.counts.end(), [&](const auto& e) { return e.first == flat; });
-            if (c != seen.counts.end()) count += "  " + std::to_string(c->second) + " pts";
+            if (c != seen.counts.end()) count += "  " + std::to_string(c->second) + " pts (this cell)";
         }
         dl->AddText(ImGui::GetFont(), font, ImVec2(b.min.x + 6.0f * z, b.min.y + line + 2.0f * z), IM_COL32(190, 195, 205, alpha),
                     count.c_str(), nullptr, 0.0f, &clip);
@@ -853,7 +854,7 @@ void ScatterGraphPanel::draw_inspector(const ScatterGraph& g) {
     }
     if (const auto place = preview_place()) {
         const bool shown = m_preview.shows(place->first, place->second + node.id);
-        ImGui::TextDisabled("%zu points shown round the camera%s%s", shown ? m_preview.result().points.size() : usize{0},
+        ImGui::TextDisabled("%zu points shown around the camera (9 cells; node boxes: this cell)%s%s", shown ? m_preview.result().points.size() : usize{0},
                             shown && m_preview.result().cut ? " (thinned)" : "", m_preview.building() || !shown ? " ..." : "");
     } else {
         ImGui::TextDisabled("No layer runs this graph: nothing to show");
@@ -967,6 +968,7 @@ void ScatterGraphPanel::draw_overlay(bool panel_open) {
     if (width <= 0.0f || height <= 0.0f) return;
     ImDrawList* dl = ImGui::GetBackgroundDrawList();
     const ViewProjector project(m_state.camera, width, height);
+    const float scale = preview_mark_scale(ImGui::GetFontSize(), height);
     // The picked node's points: small squares, brighter the denser. Projected again only when the
     // camera, the window or the points changed, at most k_most_markers of them.
     const auto place = preview_place();
@@ -986,7 +988,11 @@ void ScatterGraphPanel::draw_overlay(bool panel_open) {
                 m_markers.push_back({(*at)[0], (*at)[1], IM_COL32(255, shade, 60, 230)});
             }
         }
-        for (const Marker& m : m_markers) dl->AddRectFilled(ImVec2(m.x - 1.5f, m.y - 1.5f), ImVec2(m.x + 1.5f, m.y + 1.5f), m.colour);
+        // Each a square scale * 2.5 px across the half, on a dark one a pixel or two wider so it reads on
+        // grass and rock alike: 3 px squares were lost on a 4K screen.
+        const float half = 2.5f * scale, rim = half + std::max(1.0f, scale);
+        for (const Marker& m : m_markers) dl->AddRectFilled(ImVec2(m.x - rim, m.y - rim), ImVec2(m.x + rim, m.y + rim), IM_COL32(10, 10, 12, 200));
+        for (const Marker& m : m_markers) dl->AddRectFilled(ImVec2(m.x - half, m.y - half), ImVec2(m.x + half, m.y + half), m.colour);
     }
     // The brush's circle on the ground.
     // At the pointer's ground while it is over the viewport; else at ring_at (show_scatter_graph's).
@@ -1010,7 +1016,10 @@ void ScatterGraphPanel::draw_overlay(bool panel_open) {
         }
         const ImU32 colour = b.mode == "erase" ? IM_COL32(255, 110, 90, 255) : b.mode == "paint" ? IM_COL32(120, 230, 120, 255)
                                                                                                     : IM_COL32(120, 180, 255, 255);
-        if (n == k_ring_sides) dl->AddPolyline(ring, n, colour, ImDrawFlags_Closed, 2.0f);
+        if (n == k_ring_sides) {
+            dl->AddPolyline(ring, n, IM_COL32(10, 10, 12, 160), ImDrawFlags_Closed, 2.0f * scale + 2.0f);
+            dl->AddPolyline(ring, n, colour, ImDrawFlags_Closed, 2.0f * scale);
+        }
     }
 }
 
