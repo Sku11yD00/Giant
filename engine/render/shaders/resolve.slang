@@ -2347,59 +2347,78 @@ Shaded shade_pixel(float4 position, bool spread) {
     // woods' shading). Only with every lane of the wave there (helper lanes and lanes gone are
     // not dealt to); else each pixel its own, one a turn.
     const uint others = surfaces - 1u;
-    const bool shared = (extras.pass_flags & k_pass_shared_edges) != 0u && WaveActiveCountBits(true) == WaveGetLaneCount();
     const uint lanes = WaveGetLaneCount();
     const uint lane = WaveGetLaneIndex();
-    const uint first = shared ? WavePrefixSum(others) : 0u; // this lane's others in the wave's list
-    const uint total = shared ? WaveActiveSum(others) : others;
+    const bool whole = (extras.pass_flags & k_pass_shared_edges) != 0u && WaveActiveCountBits(true) == WaveGetLaneCount();
+    const uint first = whole ? WavePrefixSum(others) : 0u; // this lane's others in the wave's list
+    const uint total = whole ? WaveActiveSum(others) : others;
+    // (Shared only where it saves turns: a wave whose pixels have one other each, leaves' and
+    // grass's mostly, goes round as often either way.)
+    const bool shared = whole && total != 0u && WaveActiveMax(others) > (total + lanes - 1u) / lanes;
     const uint turns = shared ? 1u + (total + lanes - 1u) / lanes : surfaces;
-    const bool drawn = vis.x != 0u;
+    const uint most = shared ? WaveActiveMax(others) : 0u; // (others a pixel of the wave has, at most)
+    // What the others' shading takes from the own surface's, shared only where some lane has it.
+    const bool share_sun = shared && WaveActiveAnyTrue(sun_lent.on);
+    const bool share_seen = share_sun && (f.debug_view == k_view_shadow_search || f.debug_view == k_view_shadow_filter);
+    const bool share_lent = shared && extras.gi_on != 0;
+    const uint packed_pixel = pixel.x | (pixel.y << 16u);
+    const uint bits = (vis.x != 0u ? 1u : 0u) | (lendable ? 2u : 0u) | (sun_lent.on ? 4u : 0u);
     [loop] for (uint turn = 0u; turn < turns; ++turn) {
         const bool own = turn == 0u;
         // The surface this lane shades this turn: its own, or one of a pixel's others, that
-        // pixel's (`at_lane`'s) `other`th.
-        uint at_lane = lane;
+        // pixel's `other`th (the pixel of lane `at_lane` when shared).
         uint other = turn - 1u;
         bool dealt = !own;
-        if (shared && !own) {
-            const uint k = (turn - 1u) * lanes + lane;
-            uint lo = 0u;
-            uint hi = lanes - 1u;
-            [unroll] for (uint step = 0u; step < 7u; ++step) { // (waves of up to 128 lanes)
-                const uint mid = (lo + hi + 1u) >> 1u;
-                if (WaveReadLaneAt(first, mid) <= k) {
-                    lo = mid; // (the last lane whose others start at or before k)
-                } else {
-                    hi = mid - 1u; // (mid > 0: lane 0's start at 0)
-                }
-            }
-            at_lane = lo;
-            other = k - WaveReadLaneAt(first, at_lane);
-            dealt = k < total;
-        }
-        // That pixel's, as it is there (all the same lane's when not shared).
-        const uint2 o_pixel = shared ? uint2(WaveReadLaneAt(pixel.x, at_lane), WaveReadLaneAt(pixel.y, at_lane)) : pixel;
-        const float2 o_depth = shared ? float2(WaveReadLaneAt(position.z, at_lane), WaveReadLaneAt(position.w, at_lane)) : position.zw;
-        const uint o_groups = shared ? WaveReadLaneAt(groups, at_lane) : groups;
-        const bool o_drawn = shared ? WaveReadLaneAt(drawn, at_lane) : drawn;
-        const float o_far = shared ? WaveReadLaneAt(own_far, at_lane) : own_far;
-        const uint o_instance = shared ? WaveReadLaneAt(s.instance, at_lane) : s.instance;
-        const float o_variance = shared ? WaveReadLaneAt(variance, at_lane) : variance;
+        uint2 o_pixel = pixel;
+        uint o_groups = groups;
+        bool o_drawn = vis.x != 0u;
+        float o_far = own_far;
+        uint o_instance = s.instance;
+        float o_variance = variance;
         float4 use_lent = lent;
         bool use_lendable = lendable;
         SunLent use_sun = sun_lent;
         if (shared && !own) {
-            use_lent = float4(WaveReadLaneAt(lent.x, at_lane), WaveReadLaneAt(lent.y, at_lane), WaveReadLaneAt(lent.z, at_lane),
-                              WaveReadLaneAt(lent.w, at_lane));
-            use_lendable = WaveReadLaneAt(lendable, at_lane);
-            use_sun.n = float3(WaveReadLaneAt(sun_lent.n.x, at_lane), WaveReadLaneAt(sun_lent.n.y, at_lane),
-                               WaveReadLaneAt(sun_lent.n.z, at_lane));
-            use_sun.world = float3(WaveReadLaneAt(sun_lent.world.x, at_lane), WaveReadLaneAt(sun_lent.world.y, at_lane),
-                                   WaveReadLaneAt(sun_lent.world.z, at_lane));
-            use_sun.sun = WaveReadLaneAt(sun_lent.sun, at_lane);
-            use_sun.seen = float3(WaveReadLaneAt(sun_lent.seen.x, at_lane), WaveReadLaneAt(sun_lent.seen.y, at_lane),
-                                  WaveReadLaneAt(sun_lent.seen.z, at_lane));
-            use_sun.on = WaveReadLaneAt(sun_lent.on, at_lane);
+            const uint k = (turn - 1u) * lanes + lane;
+            // The last lane whose others start at or before k (lane 0's start at 0).
+            uint at_lane = 0u;
+            uint at_first = 0u;
+            [loop] for (uint bit = lanes >> 1u; bit != 0u; bit >>= 1u) {
+                const uint start = WaveReadLaneAt(first, at_lane | bit);
+                if (start <= k) {
+                    at_lane |= bit;
+                    at_first = start;
+                }
+            }
+            other = k - at_first;
+            dealt = k < total;
+            const uint p = WaveReadLaneAt(packed_pixel, at_lane);
+            o_pixel = uint2(p & 0xFFFFu, p >> 16u);
+            o_groups = WaveReadLaneAt(groups, at_lane);
+            const uint b = WaveReadLaneAt(bits, at_lane);
+            o_drawn = (b & 1u) != 0u;
+            o_far = WaveReadLaneAt(own_far, at_lane);
+            o_instance = WaveReadLaneAt(s.instance, at_lane);
+            o_variance = WaveReadLaneAt(variance, at_lane);
+            use_lendable = false;
+            if (share_lent) {
+                use_lent = float4(WaveReadLaneAt(lent.x, at_lane), WaveReadLaneAt(lent.y, at_lane), WaveReadLaneAt(lent.z, at_lane),
+                                  WaveReadLaneAt(lent.w, at_lane));
+                use_lendable = (b & 2u) != 0u;
+            }
+            use_sun = no_sun_lent();
+            if (share_sun) {
+                use_sun.n = float3(WaveReadLaneAt(sun_lent.n.x, at_lane), WaveReadLaneAt(sun_lent.n.y, at_lane),
+                                   WaveReadLaneAt(sun_lent.n.z, at_lane));
+                use_sun.world = float3(WaveReadLaneAt(sun_lent.world.x, at_lane), WaveReadLaneAt(sun_lent.world.y, at_lane),
+                                       WaveReadLaneAt(sun_lent.world.z, at_lane));
+                use_sun.sun = WaveReadLaneAt(sun_lent.sun, at_lane);
+                use_sun.on = (b & 4u) != 0u;
+                if (share_seen) {
+                    use_sun.seen = float3(WaveReadLaneAt(sun_lent.seen.x, at_lane), WaveReadLaneAt(sun_lent.seen.y, at_lane),
+                                          WaveReadLaneAt(sun_lent.seen.z, at_lane));
+                }
+            }
         }
         float4 radiance = float4(0.0, 0.0, 0.0, 0.0);
         if (own || dealt) {
@@ -2407,7 +2426,7 @@ Shaded shade_pixel(float4 position, bool spread) {
                 Texture2DMS<uint2> samples = read_texture_ms_uint2(extras.sample_vis);
                 const int at = int(group_sample(o_groups, other));
                 v = samples.Load(int2(o_pixel), at);
-                through = float4(float2(o_pixel) + 0.5 + samples.GetSamplePosition(at), o_depth);
+                through = float4(float2(o_pixel) + 0.5 + samples.GetSamplePosition(at), position.zw); // (zw: unread)
                 h = no_hit();
                 beside = false;
                 if (v.x != 0u) {
@@ -2440,7 +2459,7 @@ Shaded shade_pixel(float4 position, bool spread) {
         if (shared) {
             // Each lane's own others back from the lanes they were dealt to, in their order.
             const uint base = (turn - 1u) * lanes;
-            [unroll] for (uint j = 0u; j < 3u; ++j) {
+            [loop] for (uint j = 0u; j < most; ++j) {
                 const uint idx = first + j;
                 const bool take = j < others && idx >= base && idx < base + lanes;
                 const float4 r = WaveReadLaneAt(radiance, take ? idx - base : lane);
