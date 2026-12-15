@@ -581,6 +581,7 @@ bool Renderer::init() {
     m_paint = std::make_unique<GroundTileStore>(m_device);
     m_foliage_heights = std::make_unique<GroundTileStore>(m_device, u64{1} << 28, 4, "foliage heights");
     m_foliage_crush = std::make_unique<GroundTileStore>(m_device, u64{1} << 28, 4, "foliage crush");
+    m_foliage_mask = std::make_unique<GroundTileStore>(m_device, u64{1} << 26, 2, "foliage mask");
     m_particles = std::make_unique<ParticleRing>();
     m_water_sim = std::make_unique<WaterSim>(m_device); // its pipelines and window at load, never mid-game
     m_grooms = std::make_unique<Grooms>();
@@ -1819,6 +1820,7 @@ void Renderer::set_foliage_ground_grid(double tile_size, u32 samples) {
     }
     m_foliage_heights->set_grid(tile_size, samples);
     m_foliage_crush->set_grid(tile_size, k_foliage_crush_side);
+    m_foliage_mask->set_grid(tile_size, k_foliage_mask_side);
 }
 
 bool Renderer::set_foliage_heights(i32 tile_x, i32 tile_z, std::vector<float> heights) {
@@ -1833,12 +1835,21 @@ bool Renderer::set_foliage_crush(i32 tile_x, i32 tile_z, std::vector<u32> texels
     return m_foliage_crush->set(tile_x, tile_z, std::move(bytes));
 }
 
+bool Renderer::set_foliage_mask(i32 tile_x, i32 tile_z, std::vector<u16> texels) {
+    std::vector<u8> bytes(texels.size() * sizeof(u16));
+    if (!texels.empty()) std::memcpy(bytes.data(), texels.data(), bytes.size());
+    return m_foliage_mask->set(tile_x, tile_z, std::move(bytes));
+}
+
 void Renderer::clear_foliage_ground() {
     m_foliage_heights->clear();
     m_foliage_crush->clear();
+    m_foliage_mask->clear();
 }
 
-usize Renderer::foliage_ground_waiting() const { return m_foliage_heights->waiting() + m_foliage_crush->waiting(); }
+usize Renderer::foliage_ground_waiting() const {
+    return m_foliage_heights->waiting() + m_foliage_crush->waiting() + m_foliage_mask->waiting();
+}
 
 const rhi::TextureDesc* Renderer::texture(TextureId id) const {
     const TextureSlot* t = texture_slot(id);
@@ -3360,10 +3371,15 @@ void Renderer::cull_walk(rhi::CommandList& cmd, const CullBuffers& c, const gpu:
 // scene's (their not-drawn bits cleared), before culling.
 void Renderer::grow_foliage(rhi::CommandList& cmd, const FrameData& data, const FrameInput& frame, float distance) {
     const bool growing = m_foliage_grown > 0 && data.instances.buffer.valid();
-    const u64 budget = std::max<u64>(m_desc.foliage_ground_bytes_per_frame, 1);
-    GroundTileStore::Frame heights, crush;
+    // One budget for the three stores, the heights first (each still sends a tile a frame at least).
+    u64 budget = std::max<u64>(m_desc.foliage_ground_bytes_per_frame, 1);
+    const auto rest = [&](const GroundTileStore::Frame& f) { budget = std::max<u64>(budget - std::min(budget, f.sent), 1); };
+    GroundTileStore::Frame heights, crush, mask;
     const bool have_heights = m_foliage_heights->update(cmd, budget, growing, heights);
+    rest(heights);
     const bool have_crush = m_foliage_crush->update(cmd, budget, growing, crush);
+    rest(crush);
+    const bool have_mask = m_foliage_mask->update(cmd, budget, growing, mask);
     m_stats.foliage_ground_waiting = static_cast<u32>(foliage_ground_waiting());
     m_stats.foliage_kinds = 0;
     if (!growing || !have_heights) return;
@@ -3465,6 +3481,16 @@ void Renderer::grow_foliage(rhi::CommandList& cmd, const FrameData& data, const 
             g.crush_pool = m_device.read_descriptor(crush.pool);
         }
         g.crush_texel = static_cast<float>(tile / k_foliage_crush_side);
+        // Masked (a bit of the mask's texels): no mask uploaded, none grows.
+        g.mask_bit = f.mask < k_max_foliage_kinds ? f.mask : rhi::k_no_descriptor;
+        g.mask_pool = rhi::k_no_descriptor;
+        if (g.mask_bit != rhi::k_no_descriptor && have_mask) {
+            g.mask_table = mask.table.descriptor;
+            g.mask_table_offset = mask.table.offset;
+            g.mask_mask = mask.table_mask;
+            g.mask_pool = m_device.read_descriptor(mask.pool);
+        }
+        g.mask_texel = static_cast<float>(tile / k_foliage_mask_side);
         g.crush_now = frame.crush_now;
         g.tile_x = static_cast<i32>(tx);
         g.tile_z = static_cast<i32>(tz);

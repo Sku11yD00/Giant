@@ -1534,9 +1534,24 @@ bool dense_foliage(const world::Scene& scene, const render::Renderer& renderer, 
                    SceneFrame& out) {
     std::vector<u32> held;
     out.foliage.clear();
+    // The masked layers' bits, as the mask's tiles have them (only kept out of water, with none:
+    // not masked).
+    const bool wet = world::has_water(scene.water);
+    world::DenseMaskBits in_order;
+    const world::DenseMaskBits* bits = out.mask_bits;
+    if (bits == nullptr) {
+        in_order.update(scene.scatter, wet);
+        bits = &in_order;
+    }
     for (usize index = 0; index < scene.scatter.size(); ++index) {
         const world::ScatterLayer& l = scene.scatter[index];
         if (!l.dense || !l.visible || l.items.empty()) continue;
+        u32 mask = render::k_no_foliage_mask;
+        if (world::dense_layer_masked(l, wet)) {
+            const i32 bit = bits->bit_of(l.name);
+            if (bit < 0) continue; // (no bit yet: not drawn, never unmasked)
+            mask = static_cast<u32>(bit);
+        }
         double total = 0.0;
         for (const world::ScatterItem& item : l.items) total += std::max(0.0f, item.weight);
         if (!(total > 0.0)) continue;
@@ -1575,6 +1590,7 @@ bool dense_foliage(const world::Scene& scene, const render::Renderer& renderer, 
             f.reach = std::min(l.reach, render::k_max_foliage_reach);
             // (Each layer's items, and two layers left at the same seed, on grids of their own.)
             f.seed = l.seed * 0x9E3779B1u + static_cast<u32>(k) * 0x85EBCA77u + static_cast<u32>(index) * 0xC2B2AE3Du;
+            f.mask = mask;
             out.foliage.push_back(f);
         }
     }
@@ -2054,6 +2070,8 @@ static_assert(world::k_crush_ticks == render::k_foliage_crush_ticks);
 static_assert(static_cast<u32>(world::k_stand_seconds / world::k_crush_tick + 0.5f) == render::k_foliage_stand_ticks);
 static_assert(world::k_max_dense_scatter_kinds == render::k_max_foliage_kinds);
 static_assert(world::k_max_dense_reach == render::k_max_foliage_reach);
+static_assert(world::k_dense_mask_side == render::k_foliage_mask_side);
+static_assert(world::k_max_dense_masks <= render::k_max_foliage_kinds);
 
 void FoliageGroundSync::drop(render::Renderer& renderer) {
     if (!m_heights.empty() || !m_crush.empty()) renderer.clear_foliage_ground();

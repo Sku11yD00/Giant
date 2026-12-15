@@ -811,12 +811,14 @@ void EditorPanels::draw_scatter() {
         };
         bool visible = l.visible;
         if (ImGui::Checkbox(name.c_str(), &visible)) set("visible", visible);
-        if (!l.dense) {
-            ImGui::SameLine();
-            if (ImGui::SmallButton(l.graph ? "Edit graph" : "Graph...")) {
-                m_scatter_graph.show_layer(name);
-                m_state.layout.set_open(ScatterGraphPanel::k_name, true);
-                ImGui::SetWindowFocus(ScatterGraphPanel::k_name);
+        {
+            if (!l.dense) {
+                ImGui::SameLine();
+                if (ImGui::SmallButton(l.graph ? "Edit graph" : "Graph...")) {
+                    m_scatter_graph.show_layer(name);
+                    m_state.layout.set_open(ScatterGraphPanel::k_name, true);
+                    ImGui::SetWindowFocus(ScatterGraphPanel::k_name);
+                }
             }
             ImGui::SameLine();
             // On and off; on brings up the Scatter graph panel (its settings), and closing it turns it off.
@@ -833,8 +835,10 @@ void EditorPanels::draw_scatter() {
                 }
             }
             if (brushing) ImGui::PopStyleColor();
-            ImGui::SetItemTooltip("Erase, paint or restore it by dragging over the ground (Scatter graph panel: its settings; "
-                                  "closing that panel turns the brush off)");
+            ImGui::SetItemTooltip(l.dense ? "Erase or restore it by dragging over the ground (Scatter graph panel: its "
+                                            "settings; closing that panel turns the brush off)"
+                                          : "Erase, paint or restore it by dragging over the ground (Scatter graph panel: its "
+                                            "settings; closing that panel turns the brush off)");
         }
         if (l.graph) { // its nodes say where (set_scatter_layer graph; inspect_scatter_graph)
             ImGui::TextDisabled("Placed by a graph of %zu nodes", l.graph->nodes.size());
@@ -856,6 +860,14 @@ void EditorPanels::draw_scatter() {
         }
         if (l.dense) {
             ImGui::TextDisabled("Dense: grown by the GPU round the camera");
+            bool dry = l.keep_out_of_water;
+            if (ImGui::Checkbox("Keep out of water", &dry)) set("keep_out_of_water", dry);
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("Off ground under lakes, rivers and the sea (no cost without water)");
+            const bool outlined = l.outline.size() >= 3;
+            if (l.area || outlined || !l.erase.empty()) {
+                ImGui::TextDisabled("%s%s%zu erased dabs", l.area ? "Inside an area; " : "", outlined ? "inside an outline; " : "",
+                                    l.erase.size());
+            }
             float reach = l.reach;
             if (ImGui::SliderFloat("Reach (m)", &reach, world::k_min_dense_reach, world::k_max_dense_reach, "%.0f",
                                    ImGuiSliderFlags_Logarithmic)) {

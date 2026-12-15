@@ -132,6 +132,7 @@ bool GroundTileStore::update(rhi::CommandList& cmd, u64 budget, bool table, Fram
         // Those not reached keep their place after those passed over.
         for (; next < m_waiting.size(); ++next) m_waiting[kept++] = m_waiting[next];
         m_waiting.resize(kept);
+        out.sent = sent;
     }
     if (m_pool.valid()) cmd.barrier(m_pool, rhi::ResourceState::shader_read);
     if (!table) return false;

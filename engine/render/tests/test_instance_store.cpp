@@ -276,3 +276,31 @@ GIANT_TEST("ground tile store: samples of any size (GPU foliage's heights and cr
     device->end_frame();
     GIANT_CHECK(store.tiles() == 1 && store.waiting() == 0);
 }
+
+GIANT_TEST("ground tile store: GPU foliage's mask, 2 bytes a texel") {
+    rhi::DeviceDesc desc;
+    desc.backend = rhi::Backend::null;
+    auto device = rhi::create_device(desc);
+    render::GroundTileStore store(*device, u64{1} << 20, 2, "test mask");
+    store.set_grid(64.0, render::k_foliage_mask_side);
+    const usize texels = usize{render::k_foliage_mask_side} * render::k_foliage_mask_side;
+    GIANT_CHECK(!store.set(0, 0, std::vector<u8>(texels * 4, 1)));
+    GIANT_CHECK(store.set(0, 0, std::vector<u8>(texels * 2, 1)));
+    GIANT_CHECK(store.set(1, 0, std::vector<u8>(texels * 2, 1)));
+    rhi::CommandList* cmd = device->begin_frame(nullptr);
+    render::GroundTileStore::Frame out;
+    GIANT_CHECK(store.update(*cmd, 1u << 20, true, out));
+    device->end_frame();
+    GIANT_CHECK(store.tiles() == 2 && store.waiting() == 0);
+    GIANT_CHECK(out.sent == texels * 4); // (what it sent, for the stores sharing a budget)
+    // Within a budget: one tile a frame at least, none past it after the first.
+    for (i32 x = 2; x < 5; ++x) GIANT_CHECK(store.set(x, 0, std::vector<u8>(texels * 2, 1)));
+    cmd = device->begin_frame(nullptr);
+    GIANT_CHECK(store.update(*cmd, 1, true, out));
+    device->end_frame();
+    GIANT_CHECK(out.sent == texels * 2 && store.waiting() == 2);
+    cmd = device->begin_frame(nullptr);
+    GIANT_CHECK(store.update(*cmd, texels * 4, true, out));
+    device->end_frame();
+    GIANT_CHECK(out.sent == texels * 4 && store.waiting() == 0);
+}

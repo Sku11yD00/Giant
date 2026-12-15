@@ -1761,9 +1761,8 @@ cut into tiles, one per world cell, kept in `Scene::terrain`:
   bushes, rocks and reeds graphs sharing library graphs `biome/...` (ground
   slope, noise thinning, distance to water), added when missing so a user
   edits the rule once. Its `area` and `outline` go in as nodes after each
-  graph's first points (`points`); dense layers cannot be held so, but their
-  `height_min` is set just over the lowest lake or sea (rivers and higher
-  lakes are not kept out). Reeds and shore stones are made `along` the
+  graph's first points (`points`); dense layers take them as their own
+  `area` and `outline` and keep out of water (grass masks, below). Reeds and shore stones are made `along` the
   water's lines rather than sampled everywhere and filtered. Spacings keep a
   whole biome near 160 instances a cell on average (half a million within
   the placer's 2 km); a biome whose dense items would pass the 16 foliage
@@ -1870,7 +1869,68 @@ cut into tiles, one per world cell, kept in `Scene::terrain`:
   (`resolve.slang`); without it a field's every pixel was an edge of
   three blades, shaded three times over (5 to 10 ms at 4K on the owner's
   5090). Blades still get ambient occlusion from the screen, and
-  contact shadows on faces towards the sun. Limits: generated foliage casts no sun shadow yet (the shadow
+  contact shadows on faces towards the sun.
+  **Grass masks (dense layers: area, outline, erase, water).** A dense
+  layer takes an `area`, an `outline` and erased dabs (`brush_scatter`
+  erase, restore and clear; never paint) like any other, and
+  `keep_out_of_water` (default on) keeps it off ground under a lake, a
+  river or the sea, in a scene that has visible water: with none it is no
+  rule at all (no bit, no tiles, no work; a layer only kept out of water
+  grows unmasked). Under water means the ground under the surface of a
+  body that covers the texel's centre, as `water_at` has it: inside a
+  lake's shore (the even-odd crossing test), within half a river's width
+  of the nearest of its stretches that reaches the point (its level taken
+  along it), or anywhere for the sea; where bodies overlap the highest
+  surface counts, the same test physics and the water's look use, so
+  recipe rivers and the higher lakes are kept out too, which the biome
+  presets' `height_min` over the lowest lake never did. `cs_grow` cannot
+  afford polygons and dab lists a point, so the CPU bakes them
+  (`world/dense_mask.h`): a third `GroundTileStore` beside heights and
+  crush holds per ground tile 128 x 128 texels (0.5 m on 64 m tiles) of a
+  u16, bit b set where the masked layer of bit b may grow (the visible
+  masked dense layers with items, at most 16: as many as kinds can be
+  drawn; `FoliageKind::mask`). Bits are kept by layer name
+  (`DenseMaskBits`, which the sync owns and `SceneFrame::mask_bits` reads):
+  hiding or emptying a layer leaves the others' bits, so the tiles' old
+  texels stay right for them while they are made again, and a bit let go
+  is given again only once no tile shows it. Layers with none of those
+  rules have no bit and never read it. A masked kind tests its bit after the
+  frustum test (so only points in view pay: one table probe and one load,
+  like the crush) and grows nothing on a tile without a mask; a 32 KB
+  tile, about 5.4 MB for the 13 x 13 tiles the widest reach keeps. The
+  three foliage stores share `foliage_ground_bytes_per_frame`, heights
+  first (each still sends one tile a frame).
+  `editor/src/foliage_mask_sync.h`'s `FoliageMaskSync` keeps the tiles
+  FoliageGroundSync keeps while some drawn layer is masked: each frame
+  `same_dense_mask` asks, without allocating, whether the rules (or the
+  water's shapes and levels, not its looks) changed; a stroke going on
+  (dabs added at the end) only adds its new dabs (`extend_dense_mask`, in
+  place when no making reads the mask; the water is shared between masks);
+  otherwise `dense_mask_changes` gives the areas to make again (a changed
+  dab's circle, a body's old and new bounds) or none for everywhere (an
+  area, outline, bit or the sea changed). A lake whose level alone moved
+  skips the tiles over both levels, or under both and wholly inside its
+  shore (`dense_mask_keeps_tile`). A tile is made again when its ground,
+  or the tiles past it its last texels blend into, change only if some
+  body's bounds reach it (or there is a sea): a crater dent far from water
+  costs nothing. Tiles are made on its own worker 8 at a time, tiles with
+  no mask yet first (a masked kind grows nothing there), then nearest,
+  from a copy of the rules and of the ground they read (only where water
+  reaches), and handed over when done: a stroke remakes one or two tiles a
+  fraction of a millisecond each, off the frame; until a tile's new mask
+  is in it shows the old one. `dense_mask_tile` reads the ground from the
+  tile's samples directly (as `height_at` would), skips a body whose
+  surface is under all the tile's ground, compares heights alone (or fills
+  the tile) where a lake's shore holds the whole tile or for the sea, and
+  otherwise crosses each row with only the shore edges reaching the tile
+  and bins rivers' stretches near it; it is tested texel for texel against
+  `dense_mask_allows` (lakes holding a tile, crossing it, missing it, the
+  sea), the GPU's rule against `foliage_point`'s `mask`, and on WARP
+  (`render: d3d12 a masked foliage kind ...`: none without tiles, all bits
+  as unmasked, half the tile bits about half). Limits: a texel's centre
+  stands for it (a dab under 0.25 m may miss every centre); water anywhere
+  in the scene masks layers kept out of it on every tile (tiles far from
+  it are made once, all set). Limits: generated foliage casts no sun shadow yet (the shadow
   cache plans from CPU instances), mirrors see only what the main view
   grew, at most 16 kinds and `RendererDesc::foliage_instances` (65,536)
   a frame (`last_frame.foliage.wanted` past `grown` says how many were

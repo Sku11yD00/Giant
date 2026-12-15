@@ -1547,7 +1547,13 @@ struct FoliageGrow {
     i32 tile_z = 0;
     float origin_x = 0.0f;
     float origin_z = 0.0f;
-    u32 pad[12] = {};
+    u32 mask_table = 0;
+    u32 mask_table_offset = 0;
+    u32 mask_mask = 0;
+    u32 mask_pool = 0;  // ~0: none (a masked kind then grows nothing)
+    float mask_texel = 0.0f;
+    u32 mask_bit = ~0u; // ~0: not masked
+    u32 pad[6] = {};
 };
 static_assert(sizeof(FoliageGrow) == 256);
 struct FoliagePush {

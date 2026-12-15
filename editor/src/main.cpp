@@ -34,6 +34,7 @@
 #include "asset_index.h"
 #include "asset_thumbnails.h"
 #include "texture_library.h"
+#include "foliage_mask_sync.h"
 #include "scene_render.h"
 #include "effects_state.h"
 #include "event_effects.h"
@@ -617,6 +618,7 @@ int run(const Options& options) {
     state.terrain_meshes = &terrain_meshes;
     editor::TerrainPaintSync terrain_paint; // the tiles' paint, handed to the renderer
     editor::FoliageGroundSync foliage_ground; // the ground (and stomps) GPU foliage grows on
+    editor::FoliageMaskSync foliage_mask;     // where its masked layers may grow (areas, erased, water)
     terrain_meshes.skirt_depth = 8.0f; // hides the gaps where the far ground's chunks meet the tiles
     // The ground near the camera pushed up by its layers' relief images (after the ground's
     // meshes, which it draws in place of: released first).
@@ -787,6 +789,7 @@ int run(const Options& options) {
     std::vector<rhi::UiDrawList> ui_lists; // the game's UI, then the panels
     // Before the scripts: their OnStop may run commands (a raycast reads it).
     editor::SceneFrame scene_frame; // reused every frame
+    scene_frame.mask_bits = &foliage_mask.bits(); // (the bits its tiles are made with)
     scene_frame.textures = &textures;
     physics.take_frame_changes = [&scene_frame] { return scene_frame.take_for_followers(); };
     editor::EditorPanels panels(commands, state, log_history);
@@ -1046,6 +1049,7 @@ int run(const Options& options) {
             }
             const std::vector<world::CellCoord> crushed = physics.take_crushed();
             foliage_ground.update(state.scene.terrain, physics.crush(), crushed, state.camera.position, reach, *renderer);
+            foliage_mask.update(state.scene, state.camera.position, reach, *renderer);
             input.foliage = scene_frame.foliage;
             input.crush_now = physics.crush().now();
         }
