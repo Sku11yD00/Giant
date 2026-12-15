@@ -63,6 +63,17 @@ TileSurface tile_surface(const TileHeights& in) {
     const auto ground = [&](u32 i, u32 j) { return !std::isnan(h(i + 1, j + 1)); }; // vertex (i, j)
     out.mesh.vertices.resize(usize{row} * row);
     out.edge.resize(usize{row} * row);
+    // Which edge vertices are locked: with skirts, every (n / 8)th (corners included), so far
+    // levels thin the edges too; where neighbours drawn at different levels meet, the sliver
+    // between them (a few times the sum of their errors) falls on the skirts.
+    // Every one locked kept a 64-sample tile at 1,280 triangles at its farthest, 1,024 of them
+    // skirt. Without skirts every edge vertex is locked, so tiles meet exactly.
+    const u32 stride = in.skirt > 0.0f ? std::max(1u, n / 8) : 1u;
+    const auto locked = [&](u32 i, u32 j) {
+        const bool x_edge = i == 0 || i == n;
+        const bool z_edge = j == 0 || j == n;
+        return (x_edge && j % stride == 0) || (z_edge && i % stride == 0) || (x_edge && j == n) || (z_edge && i == n);
+    };
     for (u32 j = 0; j <= n; ++j) {
         for (u32 i = 0; i <= n; ++i) {
             const usize v = usize{j} * row + i;
@@ -71,7 +82,7 @@ TileSurface tile_surface(const TileHeights& in) {
             const float dz = slope(h(i + 1, j), y, h(i + 1, j + 2), s);
             out.mesh.vertices[v].position = {static_cast<float>(i) * s, y, static_cast<float>(j) * s};
             out.mesh.vertices[v].normal = normalize_or_zero(Vec3{-dx, 1.0f, -dz}); // y is 1: never zero
-            out.edge[v] = (i == 0 || j == 0 || i == n || j == n) ? 1 : 0;
+            out.edge[v] = locked(i, j) ? 1 : 0;
         }
     }
     out.mesh.indices.reserve(usize{n} * n * 6);
@@ -92,35 +103,58 @@ TileSurface tile_surface(const TileHeights& in) {
     }
     if (in.skirt > 0.0f) {
         // A wall hanging from each edge, seen from both sides, to fill the
-        // gaps where a coarser or finer tile meets this one.
-        const auto add = [&](u32 i, u32 j) {
-            const usize v = usize{j} * row + i;
+        // gaps where a coarser or finer tile meets this one. Its bottom has
+        // corners only under the locked tops (every stride-th), all locked:
+        // as far levels drop the tops between, the wall's top follows them
+        // but the wall can never fold away. (Bottoms under every top, unlocked, folded up into the tops
+        // at no cost to the simplifier, and the walls vanished.) A span
+        // with no ground at some top keeps a bottom under each top it has,
+        // its tops locked too, so a hole's outline is the same either side.
+        const auto bottom_at = [&](u32 v, float y) {
             geometry::Vertex bottom = out.mesh.vertices[v];
-            bottom.position.y -= in.skirt;
+            bottom.position.y = y;
             out.mesh.vertices.push_back(bottom);
             out.edge.push_back(1);
             return static_cast<u32>(out.mesh.vertices.size() - 1);
         };
+        const auto both_ways = [&](u32 a, u32 b, u32 c) {
+            out.mesh.indices.insert(out.mesh.indices.end(), {a, b, c, a, c, b});
+        };
         const auto edge = [&](u32 i0, u32 j0, u32 di, u32 dj) {
-            u32 prev_top = 0;
-            u32 prev_bottom = 0;
-            bool prev = false;
-            for (u32 k = 0; k <= n; ++k) {
-                const u32 i = i0 + k * di;
-                const u32 j = j0 + k * dj;
-                if (!ground(i, j)) {
-                    prev = false;
+            const auto top_of = [&](u32 k) { return (j0 + k * dj) * row + (i0 + k * di); };
+            const auto has = [&](u32 k) { return ground(i0 + k * di, j0 + k * dj); };
+            for (u32 first = 0; first < n; first += stride) {
+                const u32 last = std::min(first + stride, n);
+                bool whole = true;
+                float lowest = std::numeric_limits<float>::max();
+                for (u32 k = first; k <= last; ++k) {
+                    whole = whole && has(k);
+                    if (has(k)) lowest = std::min(lowest, out.mesh.vertices[top_of(k)].position.y);
+                }
+                if (whole) {
+                    // (Straight below the span's lowest top, so every top stays above the bottom.)
+                    // The tops between fan from the first, so no edge joins one to a bottom: the
+                    // simplifier can only slide it along the edge, never down into the wall (on
+                    // rough ground it did, and the ground dipped into the skirt). The fan covers
+                    // where the edge rises over the line from first to last top, the quad under
+                    // that line the rest.
+                    const u32 b0 = bottom_at(top_of(first), lowest - in.skirt);
+                    const u32 b1 = bottom_at(top_of(last), lowest - in.skirt);
+                    both_ways(top_of(first), b0, b1);
+                    both_ways(top_of(first), b1, top_of(last));
+                    for (u32 k = first + 1; k < last; ++k) both_ways(top_of(first), top_of(k), top_of(k + 1));
                     continue;
                 }
-                const u32 top = j * row + i;
-                const u32 bottom = add(i, j);
-                if (prev) {
-                    out.mesh.indices.insert(out.mesh.indices.end(), {prev_top, prev_bottom, bottom, prev_top, bottom, top,
-                                                                     prev_top, bottom, prev_bottom, prev_top, top, bottom});
+                // A hole in the span: a quad under each grounded step, every corner locked.
+                for (u32 k = first; k < last; ++k) {
+                    if (!has(k) || !has(k + 1)) continue;
+                    const u32 t0 = top_of(k), t1 = top_of(k + 1);
+                    out.edge[t0] = out.edge[t1] = 1;
+                    const u32 b0 = bottom_at(t0, out.mesh.vertices[t0].position.y - in.skirt);
+                    const u32 b1 = bottom_at(t1, out.mesh.vertices[t1].position.y - in.skirt);
+                    both_ways(t0, b0, b1);
+                    both_ways(t0, b1, t1);
                 }
-                prev_top = top;
-                prev_bottom = bottom;
-                prev = true;
             }
         };
         edge(0, 0, 1, 0); // z = 0

@@ -139,7 +139,7 @@ GIANT_TEST("far ground: a tile's surface leaves out triangles with no ground, an
     const TileSurface walled = tile_surface(heights);
     // 4 edges of 9 vertices: 8 quads each, both sides (4 triangles).
     GIANT_CHECK(walled.mesh.indices.size() == plain.mesh.indices.size() + 4u * 8u * 4u * 3u);
-    GIANT_CHECK(walled.mesh.vertices.size() == plain.mesh.vertices.size() + 4u * 9u);
+    GIANT_CHECK(walled.mesh.vertices.size() == plain.mesh.vertices.size() + 4u * 8u * 2u); // (a bottom at each end of each span)
     GIANT_CHECK(walled.mesh.vertices.back().position.y == 2.0f - 10.0f && walled.edge.back() == 1);
 }
 

@@ -1378,7 +1378,24 @@ cut into tiles, one per world cell, kept in `Scene::terrain`:
   job makes the triangles and normals and runs `geometry::build_clusters`
   with the tile's edge vertices locked (`meshopt_SimplifyVertex_Lock`),
   so every level of detail keeps the edge and tiles drawn at different
-  detail meet without cracks. Finished meshes are uploaded a few a frame
+  detail meet without cracks. With skirts (the editor's tiles and far
+  ground chunks) only every (samples / 8)th edge vertex is locked, corners
+  included: far levels thin the edges too, and where neighbours drawn at
+  different levels meet, the sliver between them (a few times the sum of
+  their errors on smooth ground, more on very rough ground) falls on the
+  skirts. A skirt's bottom has
+  corners only under the locked tops (at the span's lowest top less the
+  skirt depth), all locked; the span's tops fan from its first top and a
+  quad joins the first and last tops to the bottoms, so no edge joins an
+  unlocked top to a bottom: the simplifier only slides tops along the
+  edge, and the wall follows its edge but never folds away (nor does the
+  ground dip into it on rough terrain); a span with a hole at
+  an edge sample keeps a quad under each step with ground, its tops
+  locked. Sloppy simplification is off for any mesh with locked vertices
+  (it dropped triangles between locked corners). Locking every edge
+  vertex kept a 64-sample tile at 1,280 triangles at its farthest (1,024
+  of them skirt; ~2.3 million for the tiles in a 1,536 m load radius);
+  now about 160. Ground relief tiles still lock every edge vertex. Finished meshes are uploaded a few a frame
   (`uploads_per_frame`, and for at most `upload_ms_per_frame` after the
   first: handing one to the renderer makes its tables and buffers on this
   thread, 0.3 to 0.5 ms a tile, and eight arriving together were the

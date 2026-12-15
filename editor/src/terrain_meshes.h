@@ -5,8 +5,9 @@
 //
 // A tile's mesh reaches one sample into each neighbour (its far edge, and
 // the normals at its edges), so a changed tile rebuilds its eight
-// neighbours too. Edge vertices are locked at every level of detail, so
-// tiles drawn at different detail still meet without cracks.
+// neighbours too. Edge vertices are locked at every level of detail (with
+// skirts, one in every samples / 8), so tiles drawn at different detail
+// still meet without cracks (with skirts, without visible ones).
 #pragma once
 
 #include "more_workers.h"
@@ -42,7 +43,11 @@ TileHeights tile_heights(const world::Terrain& terrain, world::CellCoord cell);
 // vertices with normals from the heights around them, two triangles a
 // square (split as world::Terrain::height_at; none with a corner where
 // there is no ground), a wall ("skirt") down from each edge if
-// heights.skirt, and which vertices are on the edge (to lock).
+// heights.skirt, and which edge vertices to lock: all of them without a
+// skirt; with one, every (samples / 8)th (corners too) and the skirt's
+// bottom corners, which sit only under those, so far levels thin the edges
+// while the walls stay whole (they fill the slivers where neighbours at
+// different levels meet).
 struct TileSurface {
     geometry::TriangleMesh mesh;
     std::vector<u8> edge;
