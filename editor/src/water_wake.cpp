@@ -140,6 +140,15 @@ class WaterOver {
         }
         m_crossings.resize(m_near.size() * down);
         m_stretches.resize(m_near.size() * down);
+        // Each row's bodies (a window over many lakes looks at the few its row crosses).
+        m_rows.resize(down);
+        for (usize k = 0; down > 0 && k < m_near.size(); ++k) {
+            const double first = std::floor((m_near[k].z0 - z) / spacing - 0.5);
+            const double last = std::ceil((m_near[k].z1 - z) / spacing - 0.5);
+            const u32 j0 = static_cast<u32>(std::clamp(first, 0.0, static_cast<double>(down - 1)));
+            const u32 j1 = static_cast<u32>(std::clamp(last, 0.0, static_cast<double>(down - 1)));
+            for (u32 j = j0; j <= j1; ++j) m_rows[j].push_back(static_cast<u32>(k));
+        }
         for (usize k = 0; k < m_near.size(); ++k) {
             const std::vector<world::WaterPoint>& shore = m_near[k].water->outline;
             if (m_near[k].water->kind == world::WaterKind::river) {
@@ -190,7 +199,8 @@ class WaterOver {
         const double x = m_x + (i + 0.5) * m_spacing;
         const double z = m_z + (j + 0.5) * m_spacing;
         std::optional<world::WaterHere> best;
-        for (usize k = 0; k < m_near.size(); ++k) {
+        if (j >= m_rows.size()) return best;
+        for (const u32 k : m_rows[j]) {
             const Near& near = m_near[k];
             if (x < near.x0 || x > near.x1 || z < near.z0 || z > near.z1) {
                 continue; // (dry, without walking its outline)
@@ -234,6 +244,7 @@ class WaterOver {
     u32 m_down;
     std::vector<Near> m_near;
     std::vector<std::vector<double>> m_crossings; // a lake's shore along a row: [body * down + row]
+    std::vector<std::vector<u32>> m_rows;         // the bodies whose bounds a row's cells may lie in
     struct Stretch {
         u32 segment;
         double x0, x1;
@@ -2096,6 +2107,12 @@ void WaterWake::let_go(const world::Scene& scene) {
     m_pending_from.clear();
 }
 
+bool WaterWake::near_edit(const EditBox& a, const EditBox& b) {
+    const double side = std::max({a.x1 - a.x0, a.z1 - a.z0, b.x1 - b.x0, b.z1 - b.z0});
+    const double gap = std::max(k_edit_near, 0.25 * side);
+    return a.x0 - gap <= b.x1 && b.x0 - gap <= a.x1 && a.z0 - gap <= b.z1 && b.z0 - gap <= a.z1;
+}
+
 void WaterWake::follow_edits(const world::Scene& scene, double seconds, bool simulating,
                              const render::WaterSimSurface* surface) {
     if (!std::isfinite(seconds) || seconds < 0.0) seconds = 0.0;
@@ -2133,11 +2150,20 @@ void WaterWake::follow_edits(const world::Scene& scene, double seconds, bool sim
     if (m_pending && (!editing() || m_since_wake >= k_rewake_seconds)) {
         // (Moving already, a body taken away counts too: its water drains.)
         std::optional<EditBox> box = edited(m_pending_from, scene.water, editing());
-        if (box && editing()) { // (and what is moving still: the last edit's box)
-            box->x0 = std::min(box->x0, m_edit_box.x0);
-            box->z0 = std::min(box->z0, m_edit_box.z0);
-            box->x1 = std::max(box->x1, m_edit_box.x1);
-            box->z1 = std::max(box->z1, m_edit_box.z1);
+        if (box && editing()) {
+            if (near_edit(*box, m_edit_box)) { // (and what is moving still: the last edit's box)
+                box->x0 = std::min(box->x0, m_edit_box.x0);
+                box->z0 = std::min(box->z0, m_edit_box.z0);
+                box->x1 = std::max(box->x1, m_edit_box.x1);
+                box->z1 = std::max(box->z1, m_edit_box.z1);
+            } else if (const std::optional<EditBox> own = edited(m_pending_from, scene.water)) {
+                // (Far from what moves: one window over both would be wide and coarse, and slow
+                // to make on every edit. What moved stands as its shape now; this edit's own.)
+                clear(false);
+                box = own;
+            } else {
+                box.reset(); // (only a body far off taken away: simply gone, as when asleep; what moves goes on)
+            }
         }
         if (box && !wake_edit(scene, m_pending_from, *box, editing() ? surface : nullptr)) {
             clear(false); // (too wide: the new shape stands at once)

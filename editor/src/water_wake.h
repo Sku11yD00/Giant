@@ -116,7 +116,8 @@ class WaterWake {
     // the caller bakes it (settle_water: leave() as a game's, the lakes it
     // leaves added as one undo step), and it sleeps. Too wide an edit (more
     // than the widest window at 4 m a cell) moves no water: the new shape
-    // stands at once, as before.
+    // stands at once, as before; so does what moves when an edit far from
+    // it comes (near_edit).
     static constexpr double k_rewake_seconds = 0.25;
     static constexpr double k_edit_quiet = 0.5;
     static constexpr double k_edit_margin = 0.15; // of the box's side, round it (at least 8 cells)
@@ -129,6 +130,11 @@ class WaterWake {
     // With `removals`, a body taken away too (its water drains).
     static std::optional<EditBox> edited(std::span<const world::Water> before, std::span<const world::Water> after,
                                          bool removals = false);
+    // Whether a new edit's box is near enough the one moving to share its
+    // window (within k_edit_near metres or a quarter of the larger side):
+    // else what moves stands as its shape and the new edit wakes its own.
+    static constexpr double k_edit_near = 32.0;
+    static bool near_edit(const EditBox& a, const EditBox& b);
     void follow_edits(const world::Scene& scene, double seconds, bool simulating,
                       const render::WaterSimSurface* surface);
     // Woken by an edit (wake_edit): false when the box is too wide. Woken

@@ -1171,9 +1171,11 @@ float3 skin_glow(Extras e, uint look_at, Hit s, float3 world, float3 n, float3 t
 // the same seen square on. (The copies fade in by the longer axis, as
 // before: at grazing angles fewer are in at all.)
 //
-// A giant's pores keep a person's size: the map's bumps (and its copies')
-// are drawn 1/scale as deep on a character's skin (k_material_skin_sized)
-// drawn `scale` times a person's. What is not drawn, because of that or
+// A giant's pores keep near a person's size: the map's bumps (and its
+// copies') are drawn scale^-k_giant_detail_fade as deep on a character's
+// skin (k_material_skin_sized) drawn `scale` times a person's (0.63 of the
+// depth at 10x, 0.4 at 100x: at 1/scale her skin read smooth from 3x, at a
+// whole depth a coarse pebbled hide; the owner's PC, 2026-12-16). What is not drawn, because of that or
 // because the map's texels are finer than a pixel (its levels average its
 // slopes away: at a person's size and usual distances, nearly all of
 // them), is not lost: it roughens the highlight instead (`lost`, as
@@ -1188,6 +1190,7 @@ float3 skin_glow(Extras e, uint look_at, Hit s, float3 world, float3 n, float3 t
 // is as bumpy as either side), the map itself plainly (one read in place
 // of sample_smooth's four).
 static const uint k_detail_layers = 3;          // finer copies at most (64 times finer than the map)
+static const float k_giant_detail_fade = 0.2;   // a giant's bumps: scale^-this as deep
 static const float k_detail_layer_step = 4.0;   // each copy's uvs: the one above's times this (two mip levels)
 static const float k_detail_layer_depth = 0.6;  // each copy's bumps: this deep of the one above's
 static const float2 k_detail_layer_turn = float2(-0.7374, 0.6755); // cos, sin of the golden angle (2.4 radians)
@@ -1223,8 +1226,9 @@ float3 skin_detail(Extras e, Hit s, float3 n, bool edge, out float lost) {
     if (d.x == k_no_texture || !(whole > 0.0)) {
         return n;
     }
-    // (A giant's: her pores a person's size, the map's drawn 1/scale as deep.)
-    const float giant = (s.flags & k_material_skin_sized) != 0u && s.scale > 1.0 ? s.scale : 1.0;
+    // (A giant's: her pores nearer a person's size, the map's drawn shallower as she grows.)
+    const float scale_of = (s.flags & k_material_skin_sized) != 0u && s.scale > 1.0 ? s.scale : 1.0;
+    const float giant = pow(scale_of, k_giant_detail_fade); // (how much shallower)
     const float strength = whole / giant;
     Texture2D<float4> map = read_texture_nonuniform(d.x);
     const SamplerState wrap = get_sampler(k_sampler_anisotropic_wrap);
@@ -1276,7 +1280,7 @@ float3 skin_detail(Extras e, Hit s, float3 n, bool edge, out float lost) {
             turns[layer] = turn;
             // (A copy as fine as a person's pores or finer is drawn whole on a giant: her
             // pores come back up close.)
-            const float person = min(1.0, scale / giant);
+            const float person = max(min(1.0, scale / scale_of), 1.0 / giant); // (and as deep as the map at least)
             weights[layer] = on ? depth * fade * person : 0.0;
             drawn = on ? max(drawn, fade * person) : drawn;
             lods[layer] = max(log2(max(texels / k_detail_copy_aniso, own_shorter * scale)), 0.0);

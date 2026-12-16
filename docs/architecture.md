@@ -1977,9 +1977,12 @@ cut into tiles, one per world cell, kept in `Scene::terrain`:
   expected) while their tops keep it all. Voxel bounce light still sees a
   meadow's ground in full sun. Limits: generated foliage casts no sun shadow onto other things (the shadow
   cache plans from CPU instances), mirrors see only what the main view
-  grew, at most 16 kinds and `RendererDesc::foliage_instances` (65,536)
-  a frame (`last_frame.foliage.wanted` past `grown` says how many were
-  left out), and crush follows the terrain only on 64 m tiles.
+  grew, at most 16 kinds and `RendererDesc::foliage_instances` (524,288,
+  32 MiB; the editor's `--foliage-instances` launch option sets it, never
+  mid-game, and `last_frame.foliage.room` reports it) a frame
+  (`last_frame.foliage.wanted` past `grown` says how many were left out;
+  `tools/grass_stress_probe.py` measures a four-layer meadow at several
+  rooms), and crush follows the terrain only on 64 m tiles.
   `scatter_cell` reads only the cell's tile and its neighbours', so the
   editor's `ScatterPlacer` (`editor/src/scatter_placer.h`) copies those 9
   tiles to a worker job (2 workers) and swaps a cell's points in whole
@@ -1987,7 +1990,10 @@ cut into tiles, one per world cell, kept in `Scene::terrain`:
   `radius` (2048 m) of the camera are placed, nearest first; a cell draws
   at most 16384 instances (a frame swaps in one whole, about 1.5 ms;
   otherwise `instances_per_frame` is 4096, since every part of the
-  renderer looks at each placement the frame it arrives) and
+  renderer looks at each placement the frame it arrives; a cell whose
+  layers come to more is thinned evenly over all of them and all its
+  ground by a stable hash of each point's place, `ScatterPlacer::thin_to`,
+  never its later layers or rows dropped whole) and
   all cells together `max_instances` (524288; a kit item counts its
   pieces, and a kit's piece count is part of every cell's key). A cell
   arriving over the budget takes room from farther cells, cells out of
@@ -5689,7 +5695,8 @@ The editor draws its water (W2c, editor/src/water_meshes.h): each visible
 body gets its own look (colour, absorption, turbidity, waves); a lake's
 shore is cut into triangles at its level by ear clipping (a shore that
 crosses itself is not drawn, counted in the stats panel and
-`last_frame.water.broken_lakes`), a river is a strip down its path (each
+`last_frame.water.broken_lakes`; the water commands refuse one,
+`world::check_lake_shore`, but a scene saved with one still opens), a river is a strip down its path (each
 point's width and level, widened at bends so each stretch keeps its
 width, at most doubled; square ends, as physics' `water_at` has them: no
 water past a river's first or last point, and past a point inside it the
@@ -6371,7 +6378,12 @@ body's outline over ground higher than its level holds nothing there.
 Roughness is fitted to the water as it will be. Edits close together wake
 it again at most every quarter second, in the same window while what
 changed fits it (8 cells to spare), so a long drag does not walk or grow the
-window; a lake's level alone dragged further (`shift_levels`) only moves
+window; an edit far from what moves (`near_edit`: over 32 m or a quarter of
+the larger box's side away) lets what moves stand as its shape and wakes a
+window of its own, so edits across a big map do not stretch one coarse,
+slow window over them all (the cells look only at the bodies their row
+crosses, so a window over many lakes stays cheap to wake); a body far off
+only taken away is simply gone, and what moves goes on; a lake's level alone dragged further (`shift_levels`) only moves
 its held cells' levels (a new `hold_version` uploaded), nothing woken,
 unless a held cell would come to stand under its ground or the bodies are
 no longer the wake's. It runs on the

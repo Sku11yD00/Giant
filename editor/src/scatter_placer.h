@@ -50,6 +50,16 @@ public:
     // 1.5 ms; a layer at 0.5 m spacing fills one).
     static constexpr usize k_max_instances_per_cell = 1u << 14;
 
+    // A cell's points (with `weights[first[layer] + item]` instances each) kept under `most` instances
+    // alike over all its layers and all its ground: those whose places hash under `below` (spot_hash),
+    // `below` lowered to the hash of the first left out when they come to more (so it is called again as
+    // each layer's points are added, and those it left out stay out). A full cell is evenly thinner,
+    // never its first layers whole and its later ones gone, nor its first rows whole and the rest bare.
+    // Returns the instances kept.
+    static u64 thin_to(std::vector<world::ScatterPoint>& points, const std::vector<u32>& weights,
+                       const std::vector<u32>& first, u64 most, u64& below);
+    static u64 spot_hash(const world::ScatterPoint& p); // (the same every time for the same place and layer)
+
     ScatterPlacer();
     ~ScatterPlacer();
     ScatterPlacer(const ScatterPlacer&) = delete;

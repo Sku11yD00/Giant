@@ -123,7 +123,16 @@ std::optional<std::string> add_scatter_node(ScatterGraph& graph, ScatterNode nod
     if (pins.least > 0 || (pins.most > 0 && !from.empty())) {
         if (from.empty()) return std::string("a ") + world::to_string(node.op) + " node reads another's points: pick one first";
         if (find(graph, from) == nullptr) return no_node(from);
-        node.inputs.assign(std::max<usize>(pins.least, 1), std::string(from));
+        node.inputs.emplace_back(from);
+        // An op taking more than one (subtract: points, then those cutting them) reads others too,
+        // each once (a graph refuses a node read twice): the latest nodes besides `from`.
+        for (auto n = graph.nodes.rbegin(); n != graph.nodes.rend() && node.inputs.size() < pins.least; ++n) {
+            if (std::find(node.inputs.begin(), node.inputs.end(), n->id) == node.inputs.end()) node.inputs.push_back(n->id);
+        }
+        if (node.inputs.size() < pins.least) {
+            return std::string("a ") + world::to_string(node.op) + " node reads " + std::to_string(pins.least) +
+                   " different nodes' points: add another node first";
+        }
     }
     node.x = std::clamp(x, -world::k_max_scatter_node_xy, world::k_max_scatter_node_xy);
     node.y = std::clamp(y, -world::k_max_scatter_node_xy, world::k_max_scatter_node_xy);

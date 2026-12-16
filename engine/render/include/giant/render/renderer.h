@@ -1727,6 +1727,7 @@ struct RenderStats {
     u32 dust_puffs = 0;         // dust puffs drawn
     u32 foliage_kinds = 0;      // GPU foliage kinds grown this frame (their meshes ready)
     u32 foliage_ground_waiting = 0; // its ground tiles (heights, crush and masks) not uploaded yet
+    u32 foliage_room = 0;       // RendererDesc::foliage_instances: the most it may grow a frame
     u32 foliage_grown = 0;      // instances grown (from the GPU a frame or two late; at most RendererDesc::foliage_instances)
     u32 foliage_wanted = 0;     // instances the kinds asked for: past foliage_grown, the rest were left out
     float foliage_thin = 1.0f;  // the share of each kind's density grown: under 1 while it asks for more than there is room for
@@ -1800,8 +1801,12 @@ struct RendererDesc {
     // GPU foliage: instances it may grow a frame (64 bytes each, with the
     // scene's; 0: none), and its ground's heights and crush uploaded per
     // frame (set_foliage_heights, set_foliage_crush; at least one tile of
-    // each while any wait).
-    u32 foliage_instances = 1u << 16;
+    // each while any wait). 2^19 (32 MiB of instances; with the store's headroom and the
+    // cull queues sized for them about 120 MiB of GPU memory): a meadow 0.25 m apart out to
+    // 256 m grows about 106,000 clumps on screen, which 2^16 thinned to
+    // little over half; with 24- to 48-blade clumps that is millions of
+    // blades for about a millisecond on a fast GPU.
+    u32 foliage_instances = 1u << 19;
     u64 foliage_ground_bytes_per_frame = 2ull << 20;
     // The voxel world: its levels, and GPU memory for its bricks (2176
     // bytes each; the default is 68 MiB).
