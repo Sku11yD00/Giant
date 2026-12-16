@@ -478,3 +478,73 @@ GIANT_TEST("live water: an edit far from what moves wakes its own window; one ne
     run.frames(0.3);
     GIANT_CHECK(wake.editing() && wake.edit_wakes() == woken_again && wake.origin().x == far_at.x);
 }
+
+GIANT_TEST("live water: ground dug beside a lake wakes it and the lake runs into the hole; ground edited far "
+           "from water, or while playing, wakes nothing") {
+    world::Scene scene = slope_scene();
+    scene.terrain.set({10, 10}, world::Terrain::Heights(64 * 64, 1.0f)); // (far from any water)
+    JobSystem jobs(2);
+    sim::PhysicsWorld physics(jobs);
+    WaterWake wake;
+    wake.set_settings(small_window());
+    Run run{scene, wake, physics, nullptr, 0};
+    run.frames(0.2);
+    GIANT_CHECK(!wake.awake());
+    // Far ground raised: nothing.
+    (*scene.terrain.modify({10, 10}))[0] = 3.0f;
+    run.frames(0.3);
+    GIANT_CHECK(!wake.awake() && wake.edit_wakes() == 0);
+    // A channel dug into the south bank from the lake's shallows (x 30 to 50, the bank's ground 7 m up,
+    // down to 0 from z 30 to the lake at 64): outside the lake's outline, dry, until the lake runs in.
+    {
+        world::Terrain::Heights& h = *scene.terrain.modify({0, 0});
+        for (u32 j = 30; j < 64; ++j) {
+            for (u32 i = 30; i <= 50; ++i) h[j * 64 + i] = 0.0f;
+        }
+    }
+    run.frames(0.3);
+    GIANT_CHECK(wake.editing() && wake.edit_wakes() == 1);
+    run.frames(15.0);
+    GIANT_CHECK(run.level_at(40.0, 45.0) > 1.0); // (water in the channel, the lake's level 2 drawing it)
+    GIANT_CHECK(run.level_at(40.0, 45.0) < 2.2);
+    // Played: the game's ground moves (a stomp), and stopping is no ground edit.
+    wake.follow_edits(scene, 0.1, true, nullptr);
+    (*scene.terrain.modify({1, 0}))[5] = 0.5f;
+    wake.update(scene, {}, {}, 0.1, true);
+    GIANT_CHECK(!wake.awake());
+    const u64 woken = wake.edit_wakes();
+    for (int k = 0; k < 6; ++k) wake.follow_edits(scene, 0.1, false, nullptr);
+    GIANT_CHECK(wake.edit_wakes() == woken && !wake.awake());
+}
+
+GIANT_TEST("live water: edits waiting together wake as clusters: the last one's and those near it, or those near "
+           "what moves; far ones stand at once") {
+    using Box = WaterWake::EditBox;
+    // Three lakes made all over a map in one quarter second: the last one's window alone.
+    std::vector<Box> parts{{0, 0, 80, 80, 1, false}, {1000, 0, 1080, 80, 2, false}, {2000, 0, 2080, 80, 3, false}};
+    std::optional<Box> b = WaterWake::gather(parts, nullptr);
+    GIANT_CHECK(b && b->x0 == 2000.0 && b->x1 == 2080.0 && b->body == 3);
+    // A ground tile beside the first and the first: together (the last one's cluster grows over those near it).
+    parts = {{2000, 0, 2080, 80, 3, false}, {0, 0, 80, 80, 1, false}, {90, 0, 154, 64, 1, false}};
+    b = WaterWake::gather(parts, nullptr);
+    GIANT_CHECK(b && b->x0 == 0.0 && b->x1 == 154.0 && b->body == 1);
+    // A chain: each near the next, all gathered.
+    parts = {{0, 0, 64, 64, 0, false}, {80, 0, 144, 64, 0, false}, {160, 0, 224, 64, 0, false}};
+    b = WaterWake::gather(parts, nullptr);
+    GIANT_CHECK(b && b->x0 == 0.0 && b->x1 == 224.0);
+    // Moving: those near it join it (its box kept in); far ones alone wake a window of their own.
+    const Box moving{0, 0, 100, 100, 5, false};
+    parts = {{110, 0, 150, 40, 2, false}, {3000, 0, 3040, 40, 4, false}};
+    b = WaterWake::gather(parts, &moving);
+    GIANT_CHECK(b && b->x0 == 0.0 && b->x1 == 150.0 && b->body == 2);
+    parts = {{3000, 0, 3040, 40, 4, false}};
+    b = WaterWake::gather(parts, &moving);
+    GIANT_CHECK(b && b->x0 == 3000.0 && b->body == 4);
+    // A body taken away near what moves drains with it; far from it, it is simply gone.
+    parts = {{20, 20, 40, 40, 0, true}};
+    b = WaterWake::gather(parts, &moving);
+    GIANT_CHECK(b && b->x0 == 0.0 && b->x1 == 100.0 && b->body == 0 && !b->removal);
+    parts = {{3000, 0, 3040, 40, 0, true}};
+    GIANT_CHECK(!WaterWake::gather(parts, &moving));
+    GIANT_CHECK(!WaterWake::gather({}, &moving) && !WaterWake::gather({}, nullptr));
+}
