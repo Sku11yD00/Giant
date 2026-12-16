@@ -363,11 +363,7 @@ struct SlotFreed {
 CutsceneExport::CutsceneExport() : m_jobs(std::make_unique<JobSystem>(k_workers)) {}
 
 CutsceneExport::~CutsceneExport() {
-    m_stop.store(true, std::memory_order_release);
-    {
-        std::lock_guard<std::mutex> lock(m_feed_mutex);
-    }
-    m_feed.notify_all();
+    stop_workers();
     m_jobs.reset(); // (what is queued runs, stopped: it writes nothing more; ffmpeg is killed)
 }
 
@@ -437,11 +433,19 @@ void CutsceneExport::worker_failed(std::string why) {
         if (m_error.empty()) m_error = std::move(why);
     }
     m_failed.store(true, std::memory_order_release);
+    stop_workers();
+}
+
+void CutsceneExport::stop_workers() {
     m_stop.store(true, std::memory_order_release);
     {
         std::lock_guard<std::mutex> lock(m_feed_mutex); // (the feeder woken, not left to its next look)
     }
     m_feed.notify_all();
+    // (A write ffmpeg no longer takes, while it runs on, ends when it is killed; one started after
+    // this sees `m_stop` set.)
+    std::lock_guard<std::mutex> lock(m_ffmpeg_mutex);
+    if (m_ffmpeg != nullptr) m_ffmpeg->kill();
 }
 
 void CutsceneExport::guarded(const char* what, const std::function<void()>& body) {
@@ -463,6 +467,7 @@ void CutsceneExport::prepare() {
 }
 
 void CutsceneExport::feed_ffmpeg() {
+    if (m_stop.load(std::memory_order_acquire)) return; // (cancelled before it ran: nothing touched)
     prepare();
     // The sound first, whole (ffmpeg reads it as it reads the frames).
     const u64 sound_frames = m_frames * (audio::k_sample_rate / m_job.fps);
@@ -484,6 +489,22 @@ void CutsceneExport::feed_ffmpeg() {
         worker_failed("ffmpeg could not be run: " + error);
         return;
     }
+    // Where stop_workers can kill it (from the main thread) until it is waited for. (`m_stop` set
+    // before this: the loop below sees it.)
+    struct Reachable {
+        CutsceneExport& e;
+        Reachable(CutsceneExport& x, platform::Process& p) : e(x) {
+            std::lock_guard<std::mutex> lock(e.m_ffmpeg_mutex);
+            e.m_ffmpeg = &p;
+        }
+        Reachable(const Reachable&) = delete;
+        Reachable& operator=(const Reachable&) = delete;
+        ~Reachable() {
+            std::lock_guard<std::mutex> lock(e.m_ffmpeg_mutex);
+            e.m_ffmpeg = nullptr;
+        }
+    };
+    const Reachable reachable(*this, ffmpeg);
     bool complete = true;
     for (u64 frame = 0; frame < m_frames; ++frame) {
         Slot& slot = m_slots[frame % k_frames_in_flight];
@@ -651,11 +672,17 @@ void CutsceneExport::frame_drawn() {
 void CutsceneExport::cancel(CutsceneState* cutscenes) {
     if (!running()) return;
     m_cancelled = true;
-    m_stop.store(true, std::memory_order_release);
-    {
-        std::lock_guard<std::mutex> lock(m_feed_mutex);
-    }
-    m_feed.notify_all();
+    stop_workers();
+    stop_frames(cutscenes);
+}
+
+void CutsceneExport::fail(std::string why, CutsceneState* cutscenes) {
+    if (!taking_frames()) return;
+    worker_failed(std::move(why));
+    stop_frames(cutscenes);
+}
+
+void CutsceneExport::stop_frames(CutsceneState* cutscenes) {
     if (m_phase == Phase::frames && cutscenes != nullptr && cutscenes->playing() && cutscenes->serial() == m_job.serial) {
         cutscenes->cancel();
     }

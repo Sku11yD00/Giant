@@ -13,6 +13,10 @@
 #include <thread>
 #include <vector>
 
+#if !defined(_WIN32)
+#include <unistd.h>
+#endif
+
 using namespace giant;
 using namespace giant::platform;
 namespace fs = std::filesystem;
@@ -179,6 +183,79 @@ GIANT_TEST("process: the log is never opened through a link; PATH's relative fol
     GIANT_CHECK(find_on_path("giant_probe_tool") == dir / "bin" / "giant_probe_tool");
     setenv("PATH", before.c_str(), 1);
     fs::current_path(cwd);
+    std::error_code ec;
+    fs::remove_all(dir, ec);
+}
+#endif
+
+#if !defined(_WIN32)
+GIANT_TEST("process: a program that reads nothing, never ending: write ends on stop or kill() within a moment") {
+    using clock = std::chrono::steady_clock;
+    const fs::path shell = find_on_path("sh");
+    GIANT_CHECK(!shell.empty());
+    const std::vector<std::string> deaf = {"-c", "exec sleep 5"}; // (its input never read)
+    const std::vector<u8> bytes(64 * 1024 * 1024, 3);
+    {
+        Process p;
+        GIANT_CHECK(p.start(shell, deaf, {}, true).empty());
+        std::atomic<bool> stop{false};
+        std::atomic<clock::rep> stopped_at{0};
+        std::thread stopper([&] {
+            std::this_thread::sleep_for(std::chrono::milliseconds(50));
+            stopped_at.store(clock::now().time_since_epoch().count());
+            stop.store(true, std::memory_order_release);
+        });
+        const auto began = clock::now();
+        GIANT_CHECK(!p.write(bytes, &stop));
+        const auto returned = clock::now();
+        stopper.join();
+        const auto after_stop = returned - clock::time_point(clock::duration(stopped_at.load()));
+        const double ms = std::chrono::duration<double, std::milli>(after_stop).count();
+        std::printf("  write stopped %.1f ms after stop (%.1f ms in all)\n", ms,
+                    std::chrono::duration<double, std::milli>(returned - began).count());
+        GIANT_CHECK(ms < 100.0);
+        const ProcessResult r = p.wait(&stop);
+        GIANT_CHECK(r.started && r.stopped);
+        GIANT_CHECK(clock::now() - began < std::chrono::seconds(2)); // (not its 5 s)
+    }
+    {
+        // Killed from another thread (cancel): the write ends, wait says stopped.
+        Process p;
+        GIANT_CHECK(p.start(shell, deaf, {}, true).empty());
+        std::thread killer([&p] {
+            std::this_thread::sleep_for(std::chrono::milliseconds(50));
+            p.kill();
+        });
+        const auto began = clock::now();
+        GIANT_CHECK(!p.write(bytes));
+        killer.join();
+        const ProcessResult r = p.wait();
+        GIANT_CHECK(r.started && r.stopped && !p.running());
+        GIANT_CHECK(clock::now() - began < std::chrono::seconds(2));
+        p.kill(); // (reaped: nothing to kill, no pid another program may have now)
+    }
+}
+
+GIANT_TEST("process: the pipe works with the standard input closed (its ends never 0, 1 or 2)") {
+    const fs::path dir = fs::temp_directory_path() / ("giant_process_fd0_" + std::to_string(std::random_device{}()));
+    fs::create_directories(dir);
+    const int saved = ::dup(0);
+    ::close(0); // (the pipe's read end would be made at 0)
+    {
+        Process p;
+        GIANT_CHECK(p.start(find_on_path("sh"), std::vector<std::string>{"-c", "wc -c"}, dir / "count.log", true).empty());
+        GIANT_CHECK(p.write(std::vector<u8>(100000, 4)));
+        const ProcessResult r = p.wait();
+        GIANT_CHECK(r.started && r.exit_code == 0);
+    }
+    if (saved >= 0) {
+        ::dup2(saved, 0);
+        ::close(saved);
+    }
+    std::ifstream in(dir / "count.log");
+    const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    GIANT_CHECK(text.find("100000") != std::string::npos);
+    in.close();
     std::error_code ec;
     fs::remove_all(dir, ec);
 }

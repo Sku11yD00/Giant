@@ -264,6 +264,13 @@ void put(Cutscenes& list, const std::string& name, const std::optional<Cutscene>
 void follow_edit(EditorState& state, const std::string& name) {
     ++state.cutscene_edits; // (the Timeline panel lays its rows out again)
     CutsceneState* playing = state.cutscenes;
+    // An export taking this one's frames (the edits are refused then, not an undo or redo of
+    // one): failed, said why, rather than its frames made two cutscenes'.
+    CutsceneExport* exporter = state.cutscene_export;
+    if (exporter != nullptr && exporter->taking_frames() && exporter->job().cutscene == name) {
+        exporter->fail("the cutscene was changed while its frames were taken (an undo or redo of " + name + ")", playing);
+        if (playing != nullptr) playing->apply_camera(state.camera); // (the view handed back)
+    }
     if (playing == nullptr || !playing->playing() || playing->cutscene().name != name) return;
     if (const Cutscene* c = find(state.scene.cutscenes, name)) {
         playing->refresh(*c);

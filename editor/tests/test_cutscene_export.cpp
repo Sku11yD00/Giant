@@ -766,6 +766,41 @@ GIANT_TEST("export: step_cutscene and the cutscene edits are refused while it ta
     GIANT_CHECK(f.run("change_cutscene", {{"name", "walk"}, {"seconds", 3.0}}).ok);
 }
 
+GIANT_TEST("export: an undo or redo of its cutscene while it takes frames fails it, said why; another's does not") {
+    Fixture f("undone");
+    const world::EntityId id = f.entity({0, 0, 0});
+    GIANT_CHECK(f.run("set_cutscene", simple_cut(id, 0.5)).ok);
+    GIANT_CHECK(f.run("change_cutscene", {{"name", "walk"}, {"seconds", 1.0}}).ok);
+    GIANT_CHECK(f.run("export_cutscene", {{"name", "walk"}, {"width", 32}, {"height", 32}, {"video", false}}).ok);
+    for (int i = 0; i < 6; ++i) f.frame();
+    GIANT_CHECK(f.exporter.taking_frames());
+    GIANT_CHECK(f.run("undo").ok); // (not refused: undo is the scene's)
+    GIANT_CHECK(f.state.scene.cutscenes[0].seconds == 0.5);
+    f.exporter.finish();
+    GIANT_CHECK(f.exporter.phase() == CutsceneExport::Phase::failed);
+    GIANT_CHECK(f.exporter.last_error().find("the cutscene was changed while its frames were taken") != std::string::npos);
+    GIANT_CHECK(!f.cutscenes.playing());
+    // Redo, the same.
+    GIANT_CHECK(f.run("export_cutscene", {{"name", "walk"}, {"width", 32}, {"height", 32}, {"video", false}}).ok);
+    f.frame();
+    GIANT_CHECK(f.run("redo").ok && f.state.scene.cutscenes[0].seconds == 1.0);
+    f.exporter.finish();
+    GIANT_CHECK(f.exporter.phase() == CutsceneExport::Phase::failed);
+    GIANT_CHECK(f.exporter.last_error().find("changed while its frames were taken") != std::string::npos);
+    // Another cutscene's undo: the export goes on.
+    GIANT_CHECK(f.run("set_cutscene", [&] {
+                     Json c = simple_cut(id, 0.5);
+                     c["name"] = "other";
+                     return c;
+                 }())
+                    .ok);
+    GIANT_CHECK(f.run("export_cutscene", {{"name", "walk"}, {"width", 32}, {"height", 32}, {"video", false}}).ok);
+    f.frame();
+    GIANT_CHECK(f.run("undo").ok && f.state.scene.cutscenes.size() == 1);
+    f.run_out();
+    GIANT_CHECK(f.exporter.phase() == CutsceneExport::Phase::done);
+}
+
 GIANT_TEST("export: the events its step passed all run before its frame is drawn (more than a frame's 32)") {
     Fixture f("queued");
     const world::EntityId id = f.entity({0, 0, 0});
@@ -914,6 +949,43 @@ GIANT_TEST("export video: ffmpeg writes <name>.part.mp4, renamed once it succeed
     GIANT_CHECK(f.exporter.phase() == CutsceneExport::Phase::cancelled);
     GIANT_CHECK(!fs::exists(folder / "walk.part.mp4") && !fs::exists(folder / "walk.mp4"));
     GIANT_CHECK(f.exporter.held() == 0);
+}
+
+GIANT_TEST("export video: cancelled while ffmpeg reads nothing and runs on, it is killed at once (no hang)") {
+    Fixture f("deaf");
+    const world::EntityId id = f.entity({0, 0, 0});
+    GIANT_CHECK(f.run("set_cutscene", simple_cut(id, 1.0)).ok);
+    // A stand-in that never reads the frames, nor ends (a frame fills the pipe: its write waits).
+    const fs::path deaf = f.dir / "deaf";
+    std::ofstream(deaf) << "#!/bin/sh\nexec sleep 30\n";
+    fs::permissions(deaf, fs::perms::owner_all);
+    f.exporter.find_ffmpeg = [deaf] { return deaf; };
+    GIANT_CHECK(f.run("export_cutscene", {{"name", "walk"}, {"width", 256}, {"height", 256}}).ok);
+    for (int i = 0; i < 20; ++i) f.frame();
+    GIANT_CHECK(f.exporter.taken() >= 1);
+    const auto began = std::chrono::steady_clock::now();
+    GIANT_CHECK(f.run("cancel_export").ok);
+    f.exporter.finish();
+    const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - began).count();
+    std::printf("  cancel with ffmpeg stuck: done in %.1f ms\n", ms);
+    GIANT_CHECK(ms < 2000.0);
+    GIANT_CHECK(f.exporter.phase() == CutsceneExport::Phase::cancelled);
+    GIANT_CHECK(!fs::exists(f.dir / "exports" / "walk" / "walk.part.mp4"));
+    // Its destructor too: one under way with ffmpeg stuck goes at once.
+    const auto again = std::chrono::steady_clock::now();
+    {
+        CutsceneExport e;
+        e.find_ffmpeg = [deaf] { return deaf; };
+        f.state.cutscene_export = &e;
+        GIANT_CHECK(f.run("export_cutscene", {{"name", "walk"}, {"width", 256}, {"height", 256}}).ok);
+        for (int i = 0; i < 20; ++i) {
+            const std::optional<double> step = e.begin_frame(f.cutscenes);
+            f.cutscenes.advance(f.state.scene, step.value_or(0.0));
+            if (e.capturing()) e.frame_drawn();
+        }
+        f.state.cutscene_export = &f.exporter;
+    }
+    GIANT_CHECK(std::chrono::steady_clock::now() - again < std::chrono::seconds(3));
 }
 #endif
 

@@ -225,6 +225,9 @@ public:
     void frame_drawn();
     // Stops it (ffmpeg killed; what was written stays) and the cutscene with it when it is still its own.
     void cancel(CutsceneState* cutscenes);
+    // (While taking frames) fails it for `why` (something changed its cutscene: an undo or redo of
+    // it), stopped as cancel stops it.
+    void fail(std::string why, CutsceneState* cutscenes);
     // The workers' news taken: a failure, the frames and sound all written (ffmpeg started), the end.
     void poll();
     // Waits until the workers are done (tests, tools; a frame never waits).
@@ -256,6 +259,11 @@ public:
 
 private:
     void worker_failed(std::string why); // (any thread) the first failure kept, everything stopped
+    // (Any thread) `m_stop` set, the feeder woken and the ffmpeg it feeds killed (a write it no
+    // longer reads ends).
+    void stop_workers();
+    // (Main) the frames ended: the cutscene stopped when still its own.
+    void stop_frames(CutsceneState* cutscenes);
     void end_frames();
     // (A worker) `body` run; anything it throws is the export's failure, not the editor's end.
     void guarded(const char* what, const std::function<void()>& body);
@@ -295,6 +303,8 @@ private:
     std::atomic<bool> m_prepared{false}; // the folder readied (old frames cleared)
     std::mutex m_feed_mutex;             // a frame handed over or freed, stopped: the feeder woken
     std::condition_variable m_feed;
+    std::mutex m_ffmpeg_mutex;               // (any thread) the ffmpeg fed frames, while it runs
+    platform::Process* m_ffmpeg = nullptr;   // (m_ffmpeg_mutex) feed_ffmpeg's: killed by stop_workers
     WaitGroup m_work;  // frames and the sound
     WaitGroup m_video; // ffmpeg
     std::unique_ptr<JobSystem> m_jobs; // last: destroyed first (what is queued runs, stopped)

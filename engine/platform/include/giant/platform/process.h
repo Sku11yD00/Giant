@@ -11,6 +11,7 @@
 
 #include <atomic>
 #include <filesystem>
+#include <mutex>
 #include <span>
 #include <string>
 #include <string_view>
@@ -52,10 +53,15 @@ public:
     // started; else why not.
     std::string start(const std::filesystem::path& program, std::span<const std::string> args,
                       const std::filesystem::path& log, bool piped = false);
-    // All of `bytes` written to its input (waits while it reads behind), a
-    // megabyte at a time with `stop` looked at between. False: it no longer
-    // reads (ended, or closed its input; no signal raised here), or stopped.
+    // All of `bytes` written to its input (waits while it reads behind), with
+    // `stop` looked at every 20 ms meanwhile, also while it reads nothing
+    // (POSIX: the pipe written without blocking; Windows: a write it never
+    // takes ends when kill() is called). False: it no longer reads (ended,
+    // killed, or closed its input; no signal raised here), or stopped.
     bool write(std::span<const u8> bytes, const std::atomic<bool>* stop = nullptr);
+    // (Any thread, while another writes to it or waits for it.) Kills it, when
+    // running: a write() waiting on it ends (false), and wait() says `stopped`.
+    void kill();
     // Its input closed: the end of what it reads.
     void close_input();
     // Waits for it to end. While it runs `stop` (when given) is looked at
@@ -65,6 +71,10 @@ public:
 
 private:
     void kill_and_reap();
+    // Held to change which program this is (started, reaped) and by kill(): it
+    // never kills one already reaped (its pid or handle taken by another).
+    std::mutex m_mutex;
+    std::atomic<bool> m_killed{false};
 #if defined(_WIN32)
     void* m_process = nullptr; // HANDLE
     void* m_input = nullptr;   // HANDLE: the pipe's end written here

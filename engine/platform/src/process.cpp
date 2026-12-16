@@ -23,6 +23,7 @@
 #include <csignal>
 #include <cstring>
 #include <fcntl.h>
+#include <poll.h>
 #include <pthread.h>
 #include <spawn.h>
 #include <sys/stat.h>
@@ -186,9 +187,11 @@ std::string Process::start(const fs::path& program, std::span<const std::string>
     HANDLE input = INVALID_HANDLE_VALUE;
     HANDLE feed = INVALID_HANDLE_VALUE; // the pipe's end written here (not inherited)
     if (piped) {
+        // (Made with neither end inheritable; then only the end the program reads is: the one
+        // written here is never inheritable, not even for a moment.)
         HANDLE read_end = nullptr, write_end = nullptr;
-        if (!CreatePipe(&read_end, &write_end, &inherit, 1u << 20)) return last_error_text("CreatePipe");
-        if (!SetHandleInformation(write_end, HANDLE_FLAG_INHERIT, 0)) {
+        if (!CreatePipe(&read_end, &write_end, nullptr, 1u << 20)) return last_error_text("CreatePipe");
+        if (!SetHandleInformation(read_end, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT)) {
             const std::string why = last_error_text("SetHandleInformation");
             close_handle(read_end);
             close_handle(write_end);
@@ -211,7 +214,8 @@ std::string Process::start(const fs::path& program, std::span<const std::string>
         close_handle(feed);
     };
     if (input == INVALID_HANDLE_VALUE || output == INVALID_HANDLE_VALUE) {
-        const std::string why = output == INVALID_HANDLE_VALUE ? "the log " + path_to_utf8(log) + " could not be made" : "NUL could not be opened";
+        const std::string why = input != INVALID_HANDLE_VALUE && !log.empty() ? "the log " + path_to_utf8(log) + " could not be made"
+                                                                              : "NUL could not be opened";
         close_all();
         return why;
     }
@@ -254,7 +258,11 @@ std::string Process::start(const fs::path& program, std::span<const std::string>
         return why;
     }
     CloseHandle(process.hThread);
-    m_process = process.hProcess;
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        m_process = process.hProcess;
+        m_killed.store(false, std::memory_order_release);
+    }
     m_input = piped ? feed : nullptr;
     return {};
 }
@@ -264,9 +272,11 @@ bool Process::write(std::span<const u8> bytes, const std::atomic<bool>* stop) {
     usize at = 0;
     while (at < bytes.size()) {
         if (stop != nullptr && stop->load(std::memory_order_acquire)) return false;
+        if (m_killed.load(std::memory_order_acquire)) return false;
         const DWORD n = static_cast<DWORD>(std::min(bytes.size() - at, k_piece));
         DWORD wrote = 0;
-        // (Its reader gone: ERROR_BROKEN_PIPE or ERROR_NO_DATA, no signal.)
+        // (Its reader gone: ERROR_BROKEN_PIPE or ERROR_NO_DATA, no signal. Blocked while it reads
+        // nothing, kill() from another thread ends it so: its end of the pipe goes with it.)
         if (!WriteFile(as_handle(m_input), bytes.data() + at, n, &wrote, nullptr) || wrote == 0) return false;
         at += wrote;
     }
@@ -281,7 +291,15 @@ void Process::close_input() {
 
 bool Process::running() const { return m_process != nullptr; }
 
+void Process::kill() {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    if (m_process == nullptr) return;
+    m_killed.store(true, std::memory_order_release);
+    TerminateProcess(as_handle(m_process), 1);
+}
+
 void Process::kill_and_reap() {
+    std::lock_guard<std::mutex> lock(m_mutex);
     if (m_process == nullptr) return;
     TerminateProcess(as_handle(m_process), 1);
     WaitForSingleObject(as_handle(m_process), INFINITE);
@@ -311,8 +329,10 @@ ProcessResult Process::wait(const std::atomic<bool>* stop) {
             return out;
         }
     }
+    std::lock_guard<std::mutex> lock(m_mutex);
+    out.stopped = m_killed.load(std::memory_order_acquire); // (killed by kill(): no exit code of its own)
     DWORD code = 0;
-    if (GetExitCodeProcess(as_handle(m_process), &code)) out.exit_code = static_cast<int>(code);
+    if (!out.stopped && GetExitCodeProcess(as_handle(m_process), &code)) out.exit_code = static_cast<int>(code);
     CloseHandle(as_handle(m_process));
     m_process = nullptr;
     return out;
@@ -340,6 +360,12 @@ std::string Process::start(const fs::path& program, std::span<const std::string>
 
     // Its input: a pipe (both ends kept from any other program started meanwhile), or nothing.
     int pipe_ends[2] = {-1, -1};
+    const auto close_pipe = [&pipe_ends] {
+        for (int& end : pipe_ends) {
+            if (end >= 0) ::close(end);
+            end = -1;
+        }
+    };
     if (piped) {
 #if defined(__linux__)
         if (pipe2(pipe_ends, O_CLOEXEC) != 0) return errno_text("pipe2", errno);
@@ -348,16 +374,31 @@ std::string Process::start(const fs::path& program, std::span<const std::string>
         (void)fcntl(pipe_ends[0], F_SETFD, FD_CLOEXEC);
         (void)fcntl(pipe_ends[1], F_SETFD, FD_CLOEXEC);
 #endif
+        // (Both above the standard three: the read end at 0 would be dup2'd onto itself, its
+        // close-on-exec kept, and closed in the program; at 1 or 2 the log would replace it.)
+        for (int& end : pipe_ends) {
+            if (end > 2) continue;
+            const int moved = fcntl(end, F_DUPFD_CLOEXEC, 3);
+            if (moved < 0) {
+                const int error = errno;
+                close_pipe();
+                return errno_text("fcntl(F_DUPFD_CLOEXEC)", error);
+            }
+            ::close(end);
+            end = moved;
+        }
+        // (The end written here never blocks: write() waits in poll, `stop` looked at. The
+        // program's end is another open file, still blocking.)
+        const int flags = fcntl(pipe_ends[1], F_GETFL);
+        if (flags < 0 || fcntl(pipe_ends[1], F_SETFL, flags | O_NONBLOCK) != 0) {
+            const int error = errno;
+            close_pipe();
+            return errno_text("fcntl(O_NONBLOCK)", error);
+        }
 #if defined(F_SETNOSIGPIPE)
         (void)fcntl(pipe_ends[1], F_SETNOSIGPIPE, 1); // (its reader gone: EPIPE, no signal)
 #endif
     }
-    const auto close_pipe = [&pipe_ends] {
-        for (int& end : pipe_ends) {
-            if (end >= 0) ::close(end);
-            end = -1;
-        }
-    };
 
     posix_spawn_file_actions_t actions;
     if (posix_spawn_file_actions_init(&actions) != 0) {
@@ -404,7 +445,11 @@ std::string Process::start(const fs::path& program, std::span<const std::string>
         close_pipe();
         return errno_text("posix_spawn", failed);
     }
-    m_pid = static_cast<int>(pid);
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        m_pid = static_cast<int>(pid);
+        m_killed.store(false, std::memory_order_release);
+    }
     m_input = pipe_ends[1];
     return {};
 }
@@ -422,19 +467,37 @@ bool Process::write(std::span<const u8> bytes, const std::atomic<bool>* stop) {
     bool ok = true, broken = false;
     usize at = 0;
     while (at < bytes.size()) {
-        if (stop != nullptr && stop->load(std::memory_order_acquire)) {
+        if ((stop != nullptr && stop->load(std::memory_order_acquire)) || m_killed.load(std::memory_order_acquire)) {
             ok = false;
             break;
         }
         const usize n = std::min(bytes.size() - at, k_piece);
-        const ssize_t wrote = ::write(m_input, bytes.data() + at, n);
-        if (wrote < 0) {
-            if (errno == EINTR) continue;
-            broken = errno == EPIPE;
-            ok = false;
-            break;
+        const ssize_t wrote = ::write(m_input, bytes.data() + at, n); // (as much as the pipe has room for)
+        if (wrote >= 0) {
+            at += static_cast<usize>(wrote);
+            continue;
         }
-        at += static_cast<usize>(wrote);
+        const int error = errno;
+        if (error == EINTR) continue;
+#if EAGAIN != EWOULDBLOCK
+        const bool full = error == EAGAIN || error == EWOULDBLOCK;
+#else
+        const bool full = error == EAGAIN;
+#endif
+        if (full) {
+            // The pipe full: waited for room, 20 ms at most, then `stop` looked at again (a program
+            // that reads nothing more, never ending, is not waited for forever). Its reader gone,
+            // the next write says so.
+            pollfd room{m_input, POLLOUT, 0};
+            if (::poll(&room, 1, static_cast<int>(k_poll.count())) < 0 && errno != EINTR) {
+                ok = false;
+                break;
+            }
+            continue;
+        }
+        broken = error == EPIPE;
+        ok = false;
+        break;
     }
 #if !defined(F_SETNOSIGPIPE)
     if (broken) {
@@ -457,10 +520,18 @@ void Process::close_input() {
 
 bool Process::running() const { return m_pid > 0; }
 
+void Process::kill() {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    if (m_pid <= 0) return; // (not started, or reaped: its pid may be another program's now)
+    m_killed.store(true, std::memory_order_release);
+    ::kill(static_cast<pid_t>(m_pid), SIGKILL);
+}
+
 void Process::kill_and_reap() {
+    std::lock_guard<std::mutex> lock(m_mutex);
     if (m_pid <= 0) return;
     const pid_t pid = static_cast<pid_t>(m_pid);
-    kill(pid, SIGKILL);
+    ::kill(pid, SIGKILL);
     int status = 0;
     while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {
     }
@@ -478,11 +549,23 @@ ProcessResult Process::wait(const std::atomic<bool>* stop) {
     const pid_t pid = static_cast<pid_t>(m_pid);
     int status = 0;
     for (;;) {
-        const pid_t done = waitpid(pid, &status, WNOHANG);
-        if (done == pid) break;
-        if (done < 0 && errno != EINTR) {
+        bool ended = false;
+        int failed = 0;
+        {
+            // (Reaped under the lock: kill() never sends to its pid once another program may have it.)
+            std::lock_guard<std::mutex> lock(m_mutex);
+            const pid_t done = waitpid(pid, &status, WNOHANG);
+            if (done == pid) {
+                m_pid = -1;
+                ended = true;
+            } else if (done < 0 && errno != EINTR) {
+                failed = errno;
+            }
+        }
+        if (ended) break;
+        if (failed != 0) {
             // (Not left running unwatched: killed and waited for.)
-            out.error = errno_text("waitpid", errno);
+            out.error = errno_text("waitpid", failed);
             kill_and_reap();
             return out;
         }
@@ -493,8 +576,9 @@ ProcessResult Process::wait(const std::atomic<bool>* stop) {
         }
         std::this_thread::sleep_for(k_poll);
     }
-    m_pid = -1;
-    if (WIFEXITED(status)) {
+    if (m_killed.load(std::memory_order_acquire)) {
+        out.stopped = true; // (killed by kill(): no exit code of its own)
+    } else if (WIFEXITED(status)) {
         out.exit_code = WEXITSTATUS(status);
     } else if (WIFSIGNALED(status)) {
         out.exit_code = 128 + WTERMSIG(status);

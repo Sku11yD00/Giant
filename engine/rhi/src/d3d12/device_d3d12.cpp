@@ -655,6 +655,10 @@ private:
 
     ComPtr<ID3D12CommandAllocator> m_immediate_allocator;
     ComPtr<ID3D12GraphicsCommandList> m_immediate_list;
+    // read_texture_into's READBACK buffer, kept for the next read (frames read one
+    // after another: none made each time); made again only when a larger one is needed.
+    ComPtr<ID3D12Resource> m_texture_readback;
+    u64 m_texture_readback_bytes = 0;
     // Copies of initial data for resources created inside the frame being
     // recorded (open while m_upload_open), on the slot's upload allocator.
     ComPtr<ID3D12GraphicsCommandList> m_upload_list;
@@ -1054,6 +1058,7 @@ D3D12Device::~D3D12Device() {
     }
     destroy(m_ui_pipeline);
     destroy(m_ui_hdr_pipeline);
+    m_texture_readback.Reset();
     m_retired.clear();
     if (m_fence_event != nullptr) {
         CloseHandle(m_fence_event);
@@ -2610,12 +2615,19 @@ bool D3D12Device::read_texture_into(TextureHandle handle, std::vector<u8>& pixel
     D3D12_PLACED_SUBRESOURCE_FOOTPRINT footprint{};
     UINT64 total = 0;
     m_device->GetCopyableFootprints(&rd, 0, 1, 0, &footprint, nullptr, nullptr, &total);
-    ComPtr<ID3D12Resource> readback = create_committed_buffer(
-        D3D12_HEAP_TYPE_READBACK, total, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_FLAG_NONE,
-        "texture readback");
-    if (readback == nullptr) {
-        return false;
+    // (The GPU idle: the one kept from the read before is free to reuse.)
+    if (m_texture_readback == nullptr || m_texture_readback_bytes < total) {
+        m_texture_readback.Reset();
+        m_texture_readback_bytes = 0;
+        m_texture_readback = create_committed_buffer(D3D12_HEAP_TYPE_READBACK, total,
+                                                     D3D12_RESOURCE_STATE_COPY_DEST,
+                                                     D3D12_RESOURCE_FLAG_NONE, "texture readback");
+        if (m_texture_readback == nullptr) {
+            return false;
+        }
+        m_texture_readback_bytes = total;
     }
+    ID3D12Resource* readback = m_texture_readback.Get();
     ID3D12GraphicsCommandList* list = begin_immediate();
     const D3D12_RESOURCE_STATES before = to_d3d(t->state);
     if (before != D3D12_RESOURCE_STATE_COPY_SOURCE) {
@@ -2623,7 +2635,7 @@ bool D3D12Device::read_texture_into(TextureHandle handle, std::vector<u8>& pixel
         list->ResourceBarrier(1, &b);
     }
     D3D12_TEXTURE_COPY_LOCATION dst{};
-    dst.pResource = readback.Get();
+    dst.pResource = readback;
     dst.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
     dst.PlacedFootprint = footprint;
     D3D12_TEXTURE_COPY_LOCATION src{};
