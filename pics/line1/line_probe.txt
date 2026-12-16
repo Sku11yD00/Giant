@@ -1,0 +1,32 @@
+line_down759_all.png camera [758.7, 38.0, 35.3] looking at [758.7, 8.0, 34.8] change {}
+line_down759_planar_off.png camera [758.7, 38.0, 35.3] looking at [758.7, 8.0, 34.8] change {'planar_water': False}
+line_down759_screen_off.png camera [758.7, 38.0, 35.3] looking at [758.7, 8.0, 34.8] change {'screen_space_reflections': False}
+line_down759_gi_off.png camera [758.7, 38.0, 35.3] looking at [758.7, 8.0, 34.8] change {'gi': False}
+line_down759_reflections_off.png camera [758.7, 38.0, 35.3] looking at [758.7, 8.0, 34.8] change {'reflections': False}
+line_down759_shadows_off.png camera [758.7, 38.0, 35.3] looking at [758.7, 8.0, 34.8] change {'shadows': False}
+line_down759_msaa_off.png camera [758.7, 38.0, 35.3] looking at [758.7, 8.0, 34.8] change {'multisampling': False}
+line_down759_water_off.png camera [758.7, 38.0, 35.3] looking at [758.7, 8.0, 34.8] change {'water': False}
+line_above100_all.png camera [100.0, 88.0, 57.9] looking at [100.0, 28.0, 56.9] change {}
+line_above100_planar_off.png camera [100.0, 88.0, 57.9] looking at [100.0, 28.0, 56.9] change {'planar_water': False}
+line_above100_screen_off.png camera [100.0, 88.0, 57.9] looking at [100.0, 28.0, 56.9] change {'screen_space_reflections': False}
+line_above100_gi_off.png camera [100.0, 88.0, 57.9] looking at [100.0, 28.0, 56.9] change {'gi': False}
+line_above100_reflections_off.png camera [100.0, 88.0, 57.9] looking at [100.0, 28.0, 56.9] change {'reflections': False}
+line_above100_shadows_off.png camera [100.0, 88.0, 57.9] looking at [100.0, 28.0, 56.9] change {'shadows': False}
+line_above100_msaa_off.png camera [100.0, 88.0, 57.9] looking at [100.0, 28.0, 56.9] change {'multisampling': False}
+line_above100_water_off.png camera [100.0, 88.0, 57.9] looking at [100.0, 28.0, 56.9] change {'water': False}
+line_lake3_all.png camera [700.0, 10.5, 40.0] looking at [790.0, 8.0, 30.0] change {}
+line_lake3_planar_off.png camera [700.0, 10.5, 40.0] looking at [790.0, 8.0, 30.0] change {'planar_water': False}
+line_lake3_screen_off.png camera [700.0, 10.5, 40.0] looking at [790.0, 8.0, 30.0] change {'screen_space_reflections': False}
+line_lake3_gi_off.png camera [700.0, 10.5, 40.0] looking at [790.0, 8.0, 30.0] change {'gi': False}
+line_lake3_reflections_off.png camera [700.0, 10.5, 40.0] looking at [790.0, 8.0, 30.0] change {'reflections': False}
+line_lake3_shadows_off.png camera [700.0, 10.5, 40.0] looking at [790.0, 8.0, 30.0] change {'shadows': False}
+line_lake3_msaa_off.png camera [700.0, 10.5, 40.0] looking at [790.0, 8.0, 30.0] change {'multisampling': False}
+line_lake3_water_off.png camera [700.0, 10.5, 40.0] looking at [790.0, 8.0, 30.0] change {'water': False}
+line_lake3_far_all.png camera [690.0, 16.0, 60.0] looking at [800.0, 8.0, 20.0] change {}
+line_lake3_far_planar_off.png camera [690.0, 16.0, 60.0] looking at [800.0, 8.0, 20.0] change {'planar_water': False}
+line_lake3_far_screen_off.png camera [690.0, 16.0, 60.0] looking at [800.0, 8.0, 20.0] change {'screen_space_reflections': False}
+line_lake3_far_gi_off.png camera [690.0, 16.0, 60.0] looking at [800.0, 8.0, 20.0] change {'gi': False}
+line_lake3_far_reflections_off.png camera [690.0, 16.0, 60.0] looking at [800.0, 8.0, 20.0] change {'reflections': False}
+line_lake3_far_shadows_off.png camera [690.0, 16.0, 60.0] looking at [800.0, 8.0, 20.0] change {'shadows': False}
+line_lake3_far_msaa_off.png camera [690.0, 16.0, 60.0] looking at [800.0, 8.0, 20.0] change {'multisampling': False}
+line_lake3_far_water_off.png camera [690.0, 16.0, 60.0] looking at [800.0, 8.0, 20.0] change {'water': False}
